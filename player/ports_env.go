@@ -424,9 +424,17 @@ func portBuildLaunchPlan(config *Config, script string, master bool) portLaunchP
 			// PortMaster's scripts die at once: run it directly instead, under
 			// the bash JukaHub supplies (portmaster_runtime.go), once it is
 			// there.
-			if fw != "" && via == "auto" && pmFirmwareHasNoBash() && privateGlibcBashReady() {
+			// OldBits Hub is the one port kept on that launcher: it starts from
+			// MainUI's Ports entry (the same launch.sh) and stopped starting on a
+			// Smart Pro when the direct path took it, so its known-good route
+			// stays unless the player chose "Try it directly" for it above.
+			oldBits := strings.EqualFold(filepath.Base(script), oldBitsHubScriptName)
+			if fw != "" && via == "auto" && pmFirmwareHasNoBash() && privateGlibcBashReady() && !oldBits {
 				plan.Notes = append(plan.Notes, "not through the firmware's Ports launcher "+fw+": this firmware has no full bash, so JukaHub runs the script with its own")
 				fw = ""
+			}
+			if fw != "" && oldBits {
+				plan.Notes = append(plan.Notes, "OldBits Hub goes through the firmware's Ports launcher, as it does from MainUI")
 			}
 		}
 	}

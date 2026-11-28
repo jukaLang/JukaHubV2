@@ -430,6 +430,51 @@ func TestAutoUpdateCheckDue(t *testing.T) {
 	}
 }
 
+// TestAutoUpdateLaunchDue pins the check a launch runs: a stamp from an earlier
+// launch no longer hides a release published since, while a check from minutes
+// ago still guards a crash-restart loop.
+func TestAutoUpdateLaunchDue(t *testing.T) {
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name string
+		last string
+		want bool
+	}{
+		{"missing stamp checks", "", true},
+		{"garbled stamp checks", "not-a-time", true},
+		{"a stamp from an earlier launch checks", now.Add(-3 * time.Hour).Format(time.RFC3339), true},
+		{"a check this launch already ran waits", now.Add(-2 * time.Minute).Format(time.RFC3339), false},
+		{"future stamp (clock rolled back) checks", now.Add(3 * time.Hour).Format(time.RFC3339), true},
+		{"pre-sane clock stamp checks", "2001-01-01T00:00:00Z", true},
+	}
+	for _, tc := range cases {
+		if got := autoUpdateLaunchDue(tc.last, now); got != tc.want {
+			t.Errorf("%s: autoUpdateLaunchDue(%q) = %v, want %v", tc.name, tc.last, got, tc.want)
+		}
+	}
+}
+
+// TestAutoUpdateNextWait pins the pace after a check: the interval after one
+// that answered, a short retry while another Patch operation owns the device,
+// and a back-off that reaches the interval when the network is down.
+func TestAutoUpdateNextWait(t *testing.T) {
+	if got := autoUpdateNextWait(nil, 0); got != autoUpdateCheckInterval {
+		t.Errorf("after a check that answered = %v, want %v", got, autoUpdateCheckInterval)
+	}
+	if got := autoUpdateNextWait(errAutoUpdateInProgress, 3); got != autoUpdateBusyRetry {
+		t.Errorf("busy retry = %v, want %v", got, autoUpdateBusyRetry)
+	}
+	if got := autoUpdateNextWait(context.DeadlineExceeded, 1); got != autoUpdateRetryStep {
+		t.Errorf("first failed check = %v, want %v", got, autoUpdateRetryStep)
+	}
+	if got := autoUpdateNextWait(context.DeadlineExceeded, 3); got != 3*autoUpdateRetryStep {
+		t.Errorf("third failed check = %v, want %v", got, 3*autoUpdateRetryStep)
+	}
+	if got := autoUpdateNextWait(context.DeadlineExceeded, 99); got != autoUpdateCheckInterval {
+		t.Errorf("a long outage = %v, want the interval %v", got, autoUpdateCheckInterval)
+	}
+}
+
 // TestReleaseAssetDigest pins the release archive checksum: only a well-formed
 // sha256 digest is used, and anything else leaves the download unverified
 // instead of rejecting a release the API described differently.

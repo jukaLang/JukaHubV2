@@ -1,6 +1,6 @@
 # JukaHub engineering backlog
 
-Open tasks: **52**.
+Open tasks: **46**.
 
 Open work an agent can finish and check without a person at the device —
 builds, tests, static checks, scripted probes, screenshots it can read — plus
@@ -106,13 +106,6 @@ next fix; a push with unchanged inputs says "Reused … from run N".
 checksum-verified tarball into `DEPS_PREFIX` and found through
 `-DOPENSSL_ROOT_DIR`; `BUILDINFO.txt` names its version; NEEDED is unchanged.
 
-### TEST-17 — Every helper dependency from a verified source, offline configure (P2, S) [NET]
-**Where.** `player/native/build-helpers.sh` (`MINIUPNPC_*`, `LIBEVENT_VERSION`).
-**Done when.** miniupnpc is built statically into `DEPS_PREFIX` like the other
-dependencies; configure runs with `-DFETCHCONTENT_FULLY_DISCONNECTED=ON` and
-BUILDINFO lists nothing fetched by configure; libevent is 2.1.13-stable with its
-tarball's SHA-256 checked against the signed release.
-
 ---
 
 ## UX and design (UX)
@@ -185,7 +178,7 @@ open for the owner.
 **Where.** `retroachievements.go`, `raach_settings.go` (hardcore and the other
 switches), `raach_unlocks.go` (the LED flash on unlock), `gmeta_ui.go`.
 **Done when.** A game's page lists its achievements with the player's
-progress, and the RetroAchievements key is kept in the secret store (SEC-8).
+progress, and the RetroAchievements key is kept in the device-bound secret store.
 
 ### LIB-15 — A game page worth opening (P2, M)
 **Done when.** The game page (`gmeta_ui.go`) shows the hero art, description,
@@ -352,16 +345,6 @@ release build uses `-trimpath`, `SOURCE_DATE_EPOCH` and pinned toolchains and
 carries an SPDX SBOM and SLSA provenance; asset names match `patch_swap.go`;
 release notes come from the tag's CHANGELOG section.
 
-### REL-15 — Watch updates on the JukaHub OS SD image too (P2, M)
-**Where.** `player/cmd/jukaboot/launch_linux.go`, `os/smartpro/launch.sh`,
-`player/updrescue.go`, `player/startcheck.go`.
-**Done when.** jukaboot exports the variable and runs the same watchdog (ready
-within the limit, a `SIGABRT` dump, one restore, `.update-rescued`), and
-a stub launcher that hangs before its first frame is put back by the same
-watchdog.
-
----
-
 ## Languages (I18N)
 
 ### I18N-1 — The string catalogue, finished (P1, M)
@@ -385,14 +368,6 @@ plugin folder, run programs, settings); the install sheet lists them; scripts ru
 with a minimal environment, a working directory inside the plugin, a timeout and
 (on Linux) a dropped-privilege user if the image allows; catalogue plugins are
 signed and sideloaded ones say so; an ADR in `docs/adr/` records the sandbox.
-
-### SEC-8 — Secrets that are actually secret (P1, M)
-**Where.** `crypto.go`, `retroachievements.go`, `chat.go`.
-**Done when.** The key is device-bound (Windows DPAPI; TrimUI: random key in a
-`0600` file outside the user-visible tree, created on first run); existing
-secrets are re-encrypted; a config copied to another device asks for its secrets
-again instead of failing; RA and every API key go through the store; Discord
-uses bot or OAuth tokens only.
 
 ### SEC-29 — Build the arm64 parts as an unprivileged user (P3, S)
 **Where.** `.github/scripts/build-root.sh` (`in_root`, `build`, `check`),
@@ -430,32 +405,11 @@ of the marked rows, Files has a filter-as-you-type search, and copy and move
 run off-thread with progress (the extraction queue in `files_extract.go` is
 the model: one job at a time, a staging folder, a drain on the SDL thread).
 
-### APP-10 — Live bindings between ES modules (P2, M)
-**Where.** `webdom_module.go` (references to imported names),
-`webdom/85_scripts.js` (`modContext`, the namespaces).
-**Done when.** References to an imported name in a module body read the
-exporting module's namespace (with scope analysis in the rewrite, so local
-variables and property names of the same spelling stay untouched), cycles
-evaluate in the standard's order, and a test links a two-module cycle that
-reassigns an exported `let`.
-
-### APP-22 — Typing in Windows programs (P2, M)
-**Where.** `vcursor_bridge_linux.go` (the "JukaHub Mouse" uinput device, which
-already declares keys 1–255), `companion*.go`.
-**Done when.** Text typed on the phone companion (or picked letter by letter
-with a pad chord) reaches the running program as key presses through the
-JukaHub Mouse device, and the pad is the mouse again afterwards.
-
 ---
 
 ## Windows desktop (DESK)
 
 ## Web builder (WEB)
-
-### WEB-1 — Split `script.js` into modules (P1, L)
-**Done when.** ES modules by concern (canvas, inspector, scenes, export/import,
-validation, gallery, AI panel), the CSP still holds (`_headers`), and the jsdom
-+ Playwright suites pass unchanged.
 
 ## Waiting on Juka (OWNER)
 
@@ -516,8 +470,7 @@ are rough.
   `themeloader.go`.
 - **Toys** (S–M each): time capsule / sealed notes, secret modes, playable
   credits, virtual pet, retro OS skin pack, arcade kiosk.
-- **Save forensics** (M): list + diff two snapshots.
-- **Randomizer suite** (L): start with an IPS/BPS patch applier.
+- **Randomizer suite** (L): the IPS/BPS applier is done (`--apply-patch`); what remains is generating shuffled patches per game and offering them from the game page.
 - **Speedrun timer/splits** (M): no auto-split (needs memory reads).
 - **LAN arcade leaderboard** (S–M) for JukaHub's own games.
 - **Bigger projects**: Steam Deck pairing (L), Juka playground (M), fantasy
@@ -530,7 +483,6 @@ are rough.
   Reduce motion.
 - **Per-game hakuX settings** (S): once the package's per-title settings layout
   is known, the game options sheet opens it for Xbox games.
-- **More webhook events** (S): a game launch already POSTs to an opt-in HTTPS receiver through the bounded, secret-free queue; trophy unlocks and install completions still need wiring to their callbacks.
 - **Community widgets** (M): a widget for Home's Widgets layout
   (`home_widgetdraw.go`) as a sandboxed JSON descriptor (text or a number from a
   local source, refresh interval) delivered as a package; no code.
@@ -546,9 +498,7 @@ are rough.
   carts) and the Nearby devices transfer are the natural carriers.
 - **Kodi remote** (S–M): drive a Kodi box on the home network over its
   JSON-RPC API (play, pause, seek, browse) from the Media screen.
-- **Xbox 360 digital games** (S): list STFS packages under `Roms/XBOX360`
-  (no extension; `LIVE`, `PIRS` or `CON ` magic), titled from the package
-  header, for Xenia Canary.
+- **Xbox 360 games in the library UI** (S): `--list-xbox360` already finds extensionless LIVE/PIRS/CON packages and reads their titles; what remains is adding them to the Games library and launching them through Xenia Canary.
 - **Package split, step 4** (XL): chat, Wi-Fi, party and peers, JukaLand,
   minigames, smart home and RetroAchievements each behind a small interface to
   `main`, one task per island, once the earlier split steps have landed.
@@ -567,8 +517,10 @@ are rough.
   and the dock, with OLED-safe pixel shift, as a theme token.
 - **Right-to-left layout** (L): a mirrored Home grid, lists and footers with
   `golang.org/x/text/unicode/bidi`, once an Arabic or Hebrew catalogue exists.
-- **Discord Rich Presence on a PC** (S): opt-in, over Discord's local IPC pipe;
-  no account tokens.
+- **Discord Rich Presence in the UI** (S): the opt-in local-IPC client is done
+  (`discordPresence`, `discordClientID`); what remains is a Settings row for
+  the switch and id, plus showing connect/disconnect status. No account tokens
+  are used, and a real Discord client id must be supplied by the user.
 - **A motion system** (M): enter, exit, focus and sheet transitions on
   `motion.go`'s curves everywhere, honouring reduced motion and the Animations
   speed, with one entrance for the Start menu, sheets and toasts.
@@ -577,7 +529,7 @@ are rough.
   file.
 - **Recent screens switcher** (S): hold Start (Alt+Tab on a keyboard) for the
   last five screens as cards.
-- **TV guide** (M): XMLTV now/next for M3U playlists that name one (`url-tvg`).
+- **TV guide in the player** (S): an XMLTV reader and `JukaHub --tvguide` now exist; the remaining work is showing now/next on the IPTV card and following `url-tvg` in an M3U automatically.
 - **Move to a new device** (M): Send my settings also carries the wallpaper,
   the theme files and the installed package list, reinstalled in one flow.
 - **Import from the stock launcher** (M): MainUI favourites, recents and
@@ -589,7 +541,5 @@ are rough.
   notifications while minimised (the AUMID comes with the installer).
 - **Keyboard profiles** (M): key-to-action bindings in the control-profile
   engine (`inmap*.go`), read by the hint layer.
-- **The builder as a PWA** (M): a service worker with a versioned cache and a
-  "new version" prompt.
 - **Verified dumps** (M): No-Intro and Redump DATs as a package, background
   CRC/SHA-1 checks, Verified / Unknown / Bad dump badges.

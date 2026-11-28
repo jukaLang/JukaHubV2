@@ -58,6 +58,24 @@ func TestLoadingScreenVisible(t *testing.T) {
 		t.Fatal("a video being prepared did not hold the idle screen off")
 	}
 	finishVideoPrepare(seq)
+
+	// A browser page still on the wire holds it off too: its markup is drawn
+	// long before its pictures and fonts are in, which is where cnn.com sits
+	// on handheld Wi-Fi.
+	textBrowserRequestMutex.Lock()
+	textBrowserRequestCancels["browser_content_test"] = func() {}
+	textBrowserRequestMutex.Unlock()
+	defer func() {
+		textBrowserRequestMutex.Lock()
+		delete(textBrowserRequestCancels, "browser_content_test")
+		textBrowserRequestMutex.Unlock()
+	}()
+	if !browserPageLoading() {
+		t.Fatal("a page load on the wire did not report itself")
+	}
+	if !loadingScreenVisible(cfg) {
+		t.Fatal("a page load on the wire did not hold the idle screen off")
+	}
 }
 
 func TestAIHoldsScreenAwake(t *testing.T) {

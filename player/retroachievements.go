@@ -152,27 +152,67 @@ func raLoadSettings() raSettings {
 		}
 		return raSettings{}
 	}
-	var s raSettings
-	if err := json.Unmarshal(data, &s); err != nil {
+	var stored raSettings
+	if err := json.Unmarshal(data, &stored); err != nil {
 		// Never include the file content in the log: it holds the API key.
 		logRA("settings file is not valid JSON")
 		return raSettings{}
 	}
-	s.Username = strings.TrimSpace(s.Username)
-	s.APIKey = strings.TrimSpace(s.APIKey)
+	s := raSettings{Username: strings.TrimSpace(stored.Username)}
+	storedKey := strings.TrimSpace(stored.APIKey)
+	needsSeal := false
+	switch {
+	case storedKey == "":
+	case isEncryptedSecret(storedKey):
+		plain, err := DecryptAPIToken(storedKey, "retroachievements.apiKey")
+		if err != nil {
+			// A key from another device is not a corrupted file. Clear it and
+			// let the RA settings screen ask for the key again.
+			secretStoreNotice("retroachievements API key")
+			needsSeal = true
+		} else {
+			s.APIKey = plain
+		}
+	default:
+		// Older builds wrote the key in plaintext. Keep it usable now and
+		// seal it on disk immediately below.
+		s.APIKey = storedKey
+		needsSeal = true
+	}
 	raSettingsState.data = s
+	if needsSeal {
+		if err := raWriteSettingsFile(s); err != nil {
+			logRA("cannot seal settings: %v", err)
+		}
+	}
 	return s
 }
 
-func raSaveSettings(next raSettings) error {
+// raWriteSettingsFile writes the on-disk form: the API key is always an ENC:
+// value when one is present. The in-memory raSettings stays plaintext so the
+// request builder and the settings panel do not decrypt on every use.
+func raWriteSettingsFile(next raSettings) error {
 	next.Username = strings.TrimSpace(next.Username)
 	next.APIKey = strings.TrimSpace(next.APIKey)
+	if next.APIKey != "" && !isEncryptedSecret(next.APIKey) {
+		sealed, err := EncryptAPIToken(next.APIKey, "retroachievements.apiKey")
+		if err != nil {
+			return err
+		}
+		next.APIKey = sealed
+	}
 	data, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
 		return err
 	}
 	data = append(data, '\n')
-	if err := raWriteFileAtomic(raSettingsPath(), data, 0o600); err != nil {
+	return raWriteFileAtomic(raSettingsPath(), data, 0o600)
+}
+
+func raSaveSettings(next raSettings) error {
+	next.Username = strings.TrimSpace(next.Username)
+	next.APIKey = strings.TrimSpace(next.APIKey)
+	if err := raWriteSettingsFile(next); err != nil {
 		return err
 	}
 	raSettingsState.mu.Lock()

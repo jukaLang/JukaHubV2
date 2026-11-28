@@ -140,10 +140,10 @@ create() {
     printf '%s\n' 'Acquire::Languages "none";' \
         'Acquire::Check-Valid-Until "false";' \
         | sudo tee "$ROOTFS/etc/apt/apt.conf.d/99jukahub-build-root" > /dev/null
-    # The security and bug-fix updates too: OpenSSL is linked statically, so
-    # whatever libssl-dev holds is what ships. Focal's public update pockets
-    # froze when its standard support ended (2025-05-31), so a fresh build
-    # links the same OpenSSL as a reused one (TEST-16).
+    # The security and bug-fix updates too. The helpers build their own
+    # checksum-pinned OpenSSL in native mode (TEST-16); libssl-dev is kept for
+    # the tools and for any cross-build need. Focal's public update pockets
+    # froze when its standard support ended (2025-05-31).
     printf '%s\n' \
         "deb $MIRROR focal main universe" \
         "deb $MIRROR focal-updates main universe" \

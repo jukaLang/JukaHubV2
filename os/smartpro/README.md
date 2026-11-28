@@ -262,9 +262,13 @@ independent steps side by side:
   `JUKAHUB` partition is found and mounted.
 - JukaHub starts at once, through the same loop as [`launch.sh`](launch.sh)
   (same environment, `boot.log` lines, boot frame checks and restart rules),
-  written in Go. When `/dev/fb0` is not there yet (a display driver that is a
-  module), the boot frame goes on the panel as soon as the driver is in, still
-  before JukaHub draws.
+  written in Go. That includes the update probation: after either launcher
+  exports `JUKAHUB_UPDATE_PROBATION=1`, a JukaHub installed from an update
+  must report `ready <pid>` in `.start-check` within 120 seconds (45 on a
+  retry), or it is stopped with SIGABRT, the saved files are put back, and
+  `.update-rescued` records why. When `/dev/fb0` is not there yet (a display
+  driver that is a module), the boot frame goes on the panel as soon as the
+  driver is in, still before JukaHub draws.
 - The kernel modules are loaded with `finit_module`, several at once along
   their dependencies (`MODULE_DEPS` in `board.env`: the stock `/proc/modules`
   "used by" column and `modules.dep`). Modules of one kind (display, GPU,

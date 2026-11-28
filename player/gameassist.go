@@ -230,6 +230,24 @@ func gameAssistFrame(config *Config) {
 
 // ── The link with the pad watcher ────────────────────────────────────────
 
+// gaTakeAt is when JukaHub last took a game's screen for itself: the pad
+// grabbed for the in-game menu or the assistant, and the game stopped under
+// the overlay. A crash in the seconds after is the emulator's under that
+// take, not a renderer that could not draw — the game had been drawing until
+// then (ps2_video.go) — and the core build is not judged by it either.
+var gaTakeAt atomic.Int64
+
+// gaNoteScreenTaken records that JukaHub just took the game's screen for
+// itself.
+func gaNoteScreenTaken() { gaTakeAt.Store(time.Now().UnixNano()) }
+
+// gaScreenTakenWithin reports whether JukaHub took a game's screen within d.
+// Any goroutine.
+func gaScreenTakenWithin(d time.Duration) bool {
+	at := gaTakeAt.Load()
+	return at != 0 && time.Since(time.Unix(0, at)) <= d
+}
+
 // gaLink is what the pad watcher (gameassist_linux.go) and the main thread
 // share. request: the chord fired and the pad is held, the overlay should
 // open. held: the watcher holds the pad. lost: the pad went away while held.
@@ -381,6 +399,7 @@ func gaOpen(config *Config, mode gaMode) bool {
 	// Written down before the stop: a JukaHub killed while the game is paused
 	// leaves the next start the way to let it go (gaRecoverPaused).
 	gaPausedNote(cmds)
+	gaNoteScreenTaken()
 	var paused []*exec.Cmd
 	for _, cmd := range cmds {
 		if err := alarmSignalChild(cmd, true); err != nil {

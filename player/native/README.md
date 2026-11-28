@@ -41,7 +41,7 @@ player/native/bin/BUILDINFO.txt   native mode: versions, commits, NEEDED, highes
 CI builds them in native mode with
 [`remote-play-helpers.yml`](../../.github/workflows/remote-play-helpers.yml)
 (an Ubuntu 20.04 arm64 root, glibc 2.31, which
-[`build-root.sh`](../../.github/scripts/build-root.sh) makes; the five static
+[`build-root.sh`](../../.github/scripts/build-root.sh) makes; the static
 dependencies build side by side); the release workflows, `release.sh`
 and `package-sdcard.sh` copy them into every TrimUI package as
 `Apps/JukaHub/bin/`, and `docker-image.yml` and `release.sh` also attach them

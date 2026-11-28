@@ -270,6 +270,7 @@ func trophyCelebrateRA(title, game string, points int) {
 	})
 	// JukaHub's own RetroAchievements trophies count the unlocks a sync brings.
 	trophyEvent(tkRAUnlock)
+	eventWebhookNotify(appConfig, "trophy_unlocked", title)
 }
 
 // trophyRANewUnlocksMax bounds the cards one sync can queue; the queue folds

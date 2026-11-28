@@ -58,6 +58,35 @@ func main() {
 		os.Exit(code)
 	}
 
+	// Comic page index: `JukaHub --comic-pages <cbz|folder>` prints the
+	// reading order without decoding or rendering a page.
+	if handled, code := handleComicPagesCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Xbox 360 digital packages: a read-only scanner for Roms/XBOX360.
+	if handled, code := handleListXbox360Command(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// TV guide: `JukaHub --tvguide <guide.xml> [channel]` prints now/next from
+	// an XMLTV file without opening the UI.
+	if handled, code := handleTVGuideCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Randomizer's first step: a local IPS/BPS patch applier, usable without
+	// starting the UI (patchapply.go).
+	if handled, code := handlePatchApplyCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Save forensics: `JukaHub --diff-saves <a> <b>` prints what changed
+	// between two Save Manager snapshots, without restoring either one.
+	if handled, code := handleSaveDiffCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
 	// "Add JukaHub to Steam": write a non-Steam shortcut without opening a
 	// window (steam_add.go).
 	if handled, code := handleSteamShortcutCommand(os.Args[1:]); handled {
@@ -224,6 +253,11 @@ func main() {
 		logFatal("startup", "Failed to load config: %v", err)
 	}
 	LogScene("init").Info("config loaded", "path", configPath, "loadErrors", configHealth.LoadErrors)
+	// SEC-8: values from the old built-in key are resealed with this device's
+	// key, and a config copied from another device has its unreadable secrets
+	// cleared so the UI asks for them instead of showing ENC: blobs. This runs
+	// before user settings merge, so every store sees one key for the session.
+	migrateStoredSecretsAtStartup(config, configPath)
 	startupMarkNow("config")
 
 	// Validate and apply defaults.
@@ -993,6 +1027,9 @@ func main() {
 	if notice := takeConfigRecoveryNotice(); notice != "" {
 		ShowToast(notice, ToastKindWarning)
 	}
+	if notice := takeSecretReentryNotice(); notice != "" {
+		ShowToast(notice, ToastKindWarning)
+	}
 	// The recovery card: the chord's recovery choices, why this launch is in
 	// safe mode, or "JukaHub closed unexpectedly" after a crash (recoverycard.go).
 	recoveryCardOpenAtBoot(config)
@@ -1132,7 +1169,9 @@ func main() {
 		// and applied here, on the main loop, so a phone keypress takes the same
 		// path as the handheld's own input. While the game assistant is up over
 		// a paused game they wait, as they do while the game owns the screen: a
-		// phone "launch" must not start something behind a stopped game.
+		// phone "launch" must not start something behind a stopped game. Text and
+		// keys for a Windows-app session take companionSink's direct route instead
+		// (wineInputQueueCompanion), because this loop is parked then.
 		if !gameAssistOverlayActive() && !startupLocked() {
 			drainCompanionQueue(config)
 			// A VNC viewer's keys, mouse and clipboard (vncserver_input.go).

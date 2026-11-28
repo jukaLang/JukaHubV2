@@ -150,6 +150,18 @@ test('share sanitizer removes secrets before a design becomes a link', () => {
   assert.equal(clean.variables.nested.ok, 1);
 });
 
+test('the builder is installable offline with a versioned service worker', () => {
+  const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+  const manifest = JSON.parse(read('manifest.webmanifest'));
+  assert.equal(manifest.display, 'standalone');
+  assert.ok(manifest.icons.some(i => fs.existsSync(path.join(root, i.src))));
+  const worker = read('sw.js');
+  assert.match(worker, /const CACHE = 'jukahub-builder-v\d+'/);
+  assert.match(worker, /addEventListener\('fetch'/);
+  assert.match(read('index.html'), /rel="manifest" href="manifest\.webmanifest"/);
+  assert.match(read('script.js'), /serviceWorker\.register\('\.\/sw\.js'\)/);
+});
+
 test('the editor produces a JSON-serializable config with scenes', () => {
   const config = dom.window.buildEditorConfig();
   const round = JSON.parse(JSON.stringify(config));

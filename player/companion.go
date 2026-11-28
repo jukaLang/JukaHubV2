@@ -7,7 +7,9 @@ package main
 // This file is deliberately free of SDL so it can be unit-tested headless.
 // HTTP handlers never touch UI state: they append to companionQueue and the
 // main loop drains it (see drainCompanionQueue in companionui.go), so a phone
-// keystroke travels the same route as a real one.
+// keystroke travels the same route as a real one. The one exception is a
+// Windows-app session that owns the screen: companionSink sends text and keys
+// to its uinput keyboard, because the main loop is parked until it ends.
 
 import (
 	"context"
@@ -80,6 +82,17 @@ func enqueueCompanion(ev companionEvent) {
 		companionQueue.items = append([]companionEvent(nil), companionQueue.items[1:]...)
 	}
 	companionQueue.items = append(companionQueue.items, ev)
+}
+
+// companionSink is the production queue's front door. While a Windows-app
+// bridge owns the screen the main loop is parked, so text and key presses go
+// straight to its uinput keyboard; everything else waits for the main loop as
+// before.
+func companionSink(ev companionEvent) {
+	if wineInputQueueCompanion(ev) {
+		return
+	}
+	enqueueCompanion(ev)
 }
 
 func drainCompanionEvents() []companionEvent {

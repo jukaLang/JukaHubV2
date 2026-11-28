@@ -31,11 +31,11 @@
 #       handheld's: the Smart Pro has glibc 2.33 since firmware 1.0.4, and a
 #       binary linked against a newer glibc does not even start there. The
 #       release builds inside an Ubuntu 20.04 (glibc 2.31) arm64 root, see
-#       .github/workflows/remote-play-helpers.yml. FFmpeg (the H.264 and HEVC
-#       decoders only), opus, json-c and libevent are built from pinned,
-#       checksum-verified sources into DEPS_PREFIX and linked statically,
-#       OpenSSL statically from the distribution (libssl-dev), so the binaries
-#       need nothing from the handheld but its C library and its SDL2 — the
+#       .github/workflows/remote-play-helpers.yml. OpenSSL, FFmpeg (the H.264
+#       and HEVC decoders only), opus, json-c, libevent and miniupnpc are built
+#       from pinned, checksum-verified sources into DEPS_PREFIX and linked
+#       statically, so the binaries need nothing from the handheld but its C
+#       library and its SDL2 — the
 #       firmware's SDL2 is the one that knows the display, and it must stay
 #       dynamic. They link against
 #       SDL2 2.26.1, the version the TrimUI firmware ships, built here only for
@@ -55,9 +55,8 @@
 # Requirements (both): cmake (>= 3.24 recommended), ninja, git, python3 with
 # grpcio-tools and protobuf (nanopb's protoc wrapper) — the exact versions the
 # release uses are in helper-build-requirements.txt next to this script. Native
-# mode also needs a C compiler, make, pkg-config, curl or wget, xz, sha256sum,
-# readelf/objdump and OpenSSL's static libraries (libssl-dev); patchelf is used
-# when present.
+# mode also needs a C compiler, make, perl, pkg-config, curl or wget, xz,
+# sha256sum and readelf/objdump; patchelf is used when present.
 #
 # Every dependency build, chiaki-ng's configure and the compile write their
 # output to LOG_DIR (one log per step) instead of the console, which shows one
@@ -67,10 +66,10 @@
 # and say nothing until something fails; a failed step prints the end of its
 # log (the compiler's own error for a compile) and stops the build.
 #
-# In native mode the five dependency builds run side by side, while chiaki-ng
-# and miniupnpc download: each configure runs mostly on one core, so one after
-# the other they left most of the machine idle. Each part's lines appear once
-# it has finished, in a fixed order. DEPS_PARALLEL=0 builds them one after the
+# In native mode the dependency builds run side by side, while chiaki-ng and
+# miniupnpc download: each configure runs mostly on one core, so one after the
+# other they left most of the machine idle. Each part's lines appear once it
+# has finished, in a fixed order. DEPS_PARALLEL=0 builds them one after the
 # other, the way to read a dependency's lines as they happen.
 #
 # Usage: ./build-helpers.sh
@@ -87,13 +86,13 @@ CHIAKI_REPO="${CHIAKI_REPO:-https://github.com/chiaki-ng/chiaki-ng.git}"
 CHIAKI_SOURCE="${CHIAKI_SOURCE:-/tmp/chiaki-ng-upstream}"
 CHIAKI_COMMIT="${CHIAKI_COMMIT:-a9a2805884cfa83865fdfcc09ca3ddfcd628aa42}"
 BUILD_DIR="${BUILD_DIR:-/tmp/jukahub-chiaki-build}"
-MINIUPNPC_SOURCE="${MINIUPNPC_SOURCE:-/tmp/miniupnp-src}"
-MINIUPNPC_REPO="${MINIUPNPC_REPO:-https://github.com/miniupnp/miniupnp.git}"
 MINIUPNPC_TAG="${MINIUPNPC_TAG:-miniupnpc_2_2_8}"
-# The full id of the commit that tag names ("miniupnpc version 2.2.8"). A tag
-# can be moved and a short prefix can be forged cheaply, so the source is
-# fetched by this id, the way chiaki-ng's is, and checked against all of it.
-MINIUPNPC_COMMIT="${MINIUPNPC_COMMIT:-b55145ec095652289a59c33603f3abafee898273}"
+# The release tarball is checksum-pinned like every other dependency: the tag
+# is not fetched as a mutable git ref. Its SHA-256 is the digest of the GitHub
+# archive for the commit the tag names; bump the version and digest together.
+MINIUPNPC_TARBALL="miniupnp-$MINIUPNPC_TAG.tar.gz"
+MINIUPNPC_SHA256=3d0d49f761f09c1321ceb663d1b008825361d7bd242640c60ae467e82642502a
+MINIUPNPC_URL="https://github.com/miniupnp/miniupnp/archive/refs/tags/$MINIUPNPC_TAG.tar.gz"
 # moonlight-common-c (GPLv3), for moonlight-stream. No full commit id could be
 # looked up when this was written, so the default is empty: the master tip of
 # the day, recorded as NOT PINNED. Put the id BUILDINFO.txt reports here (40 hex
@@ -120,6 +119,11 @@ fi
 # whether they build side by side (1) or one after the other (0).
 DEPS_PREFIX="${DEPS_PREFIX:-/opt/jukahub-deps}"
 DEPS_SRC="${DEPS_SRC:-/tmp/jukahub-deps-src}"
+# The tarball unpacks to this folder. It is named here, not where fetch_sources
+# runs: that may be a part of its own (a subshell), and build_miniupnpc in the
+# parent needs the same path. Set MINIUPNPC_SOURCE to an unpacked checkout to
+# build a local copy instead.
+MINIUPNPC_SOURCE="${MINIUPNPC_SOURCE:-$DEPS_SRC/miniupnp-$MINIUPNPC_TAG}"
 DEPS_PARALLEL="${DEPS_PARALLEL:-1}"
 GLIBC_MAX="${GLIBC_MAX:-2.31}"
 # Set once fetch_sources has run as one of those side-by-side parts.
@@ -305,7 +309,7 @@ stop_parts() {
 }
 
 # locked CMD... runs CMD holding DEPS_SRC/.install.lock while parts run side
-# by side, so the five installs into DEPS_PREFIX take turns: libtool's finish
+# by side, so the installs into DEPS_PREFIX take turns: libtool's finish
 # step in opus's install runs `ldconfig -n` over the prefix's lib/, which makes
 # the same symbolic link SDL2's install makes. Without flock (util-linux), CMD
 # simply runs.
@@ -491,20 +495,21 @@ libevent_cmake_dir() {
     done
 }
 
-# build_miniupnpc installs the commit-pinned source into DEPS_PREFIX as a
-# static library, the same way the other dependencies are installed. chiaki-ng
-# then finds it through pkg-config (pkg_search_module(MINIUPNPC REQUIRED
-# miniupnpc) in its lib/CMakeLists.txt) and its FetchContent never runs
-# (TEST-17). Called only after fetch_sources has checked the checkout out.
+# build_miniupnpc installs the checksum-pinned tarball's source into
+# DEPS_PREFIX as a static library, the same way the other dependencies are
+# installed. chiaki-ng then finds it through pkg-config
+# (pkg_search_module(MINIUPNPC REQUIRED miniupnpc) in its lib/CMakeLists.txt)
+# and its FetchContent never runs (TEST-17). Called only after fetch_sources has
+# unpacked the tarball.
 build_miniupnpc() {
     if [ -f "$DEPS_PREFIX/lib/pkgconfig/miniupnpc.pc" ]; then
         return 0
     fi
-    # MINIUPNPC_SOURCE is the miniupnp repository, which holds several projects
-    # side by side (miniupnpc, miniupnpc-async, miniupnpc-libevent, miniupnpd,
-    # ...): miniupnpc's own CMake project is in its miniupnpc/ directory and the
-    # repository has no CMakeLists.txt at its top. A release tarball of
-    # miniupnpc on its own does have one there, so both layouts are accepted.
+    # The pinned GitHub archive holds several projects side by side
+    # (miniupnpc, miniupnpc-async, miniupnpc-libevent, miniupnpd, ...):
+    # miniupnpc's CMake project is in its miniupnpc/ directory, with no
+    # CMakeLists.txt at the archive root. A standalone release tarball would
+    # have one at its root, so both layouts are accepted.
     mu_source="$MINIUPNPC_SOURCE"
     if [ ! -f "$mu_source/CMakeLists.txt" ]; then
         mu_source="$MINIUPNPC_SOURCE/miniupnpc"
@@ -635,7 +640,7 @@ verify_native() {
         echo "built:      $(date -u +%Y-%m-%dT%H:%M:%SZ)"
         echo "build root: Ubuntu focal snapshot ${BUILD_ROOT_SNAPSHOT:-not named}"
         echo "chiaki-ng:  $CHIAKI_REPO @ $CHIAKI_COMMIT"
-        echo "miniupnpc:  $MINIUPNPC_TAG @ $(git -C "$MINIUPNPC_SOURCE" rev-parse HEAD 2>/dev/null || echo unknown) (static, DEPS_PREFIX)"
+        echo "miniupnpc:  $MINIUPNPC_TAG from $MINIUPNPC_URL sha256 $MINIUPNPC_SHA256 (static, DEPS_PREFIX)"
         echo "FFmpeg:     $FFMPEG_VERSION (static: h264, hevc, swscale; avformat without formats)"
         echo "opus:       $OPUS_VERSION (static)"
         echo "json-c:     $JSONC_VERSION (static)"
@@ -746,18 +751,23 @@ fetch_sources() {
     git -C "$CHIAKI_SOURCE" submodule update --init --depth 1 \
         third-party/curl third-party/nanopb third-party/gf-complete third-party/jerasure
 
-    # miniupnpc, fetched by its full commit id like chiaki-ng.
-    if [ ! -d "$MINIUPNPC_SOURCE/.git" ]; then
-        mkdir -p "$MINIUPNPC_SOURCE"
-        git -C "$MINIUPNPC_SOURCE" init -q
-        git -C "$MINIUPNPC_SOURCE" remote add origin "$MINIUPNPC_REPO"
-    fi
-    if [ "$(git -C "$MINIUPNPC_SOURCE" rev-parse HEAD 2>/dev/null || true)" != "$MINIUPNPC_COMMIT" ]; then
-        git -C "$MINIUPNPC_SOURCE" fetch -q --depth 1 origin "$MINIUPNPC_COMMIT"
-        git -C "$MINIUPNPC_SOURCE" checkout -q --detach "$MINIUPNPC_COMMIT"
-    fi
-    if [ "$(git -C "$MINIUPNPC_SOURCE" rev-parse HEAD)" != "$MINIUPNPC_COMMIT" ]; then
-        die "miniupnp checkout is not the $MINIUPNPC_TAG commit $MINIUPNPC_COMMIT"
+    # miniupnpc, from the release tarball whose digest is pinned above
+    # (TEST-17). The cross build uses the SDK's copy, so this is native only.
+    # The default source is re-unpacked on every build, so a stale or modified
+    # tree cannot bypass the digest check; a caller-supplied MINIUPNPC_SOURCE
+    # is a local checkout and is used as it is.
+    if [ "$NATIVE_MODE" = "1" ]; then
+        if [ "$MINIUPNPC_SOURCE" = "$DEPS_SRC/miniupnp-$MINIUPNPC_TAG" ]; then
+            mkdir -p "$DEPS_SRC"
+            fetch "$MINIUPNPC_TARBALL" "$MINIUPNPC_SHA256" "$MINIUPNPC_URL"
+            rm -rf "$MINIUPNPC_SOURCE"
+            tar -xzf "$DEPS_SRC/$MINIUPNPC_TARBALL" -C "$DEPS_SRC"
+        elif [ ! -f "$MINIUPNPC_SOURCE/miniupnpc/CMakeLists.txt" ]; then
+            die "miniupnpc source is missing at $MINIUPNPC_SOURCE (the local checkout has no miniupnpc/CMakeLists.txt)"
+        fi
+        if [ ! -f "$MINIUPNPC_SOURCE/miniupnpc/CMakeLists.txt" ]; then
+            die "miniupnpc source is missing at $MINIUPNPC_SOURCE (the verified tarball did not unpack it)"
+        fi
     fi
 }
 
@@ -1024,13 +1034,13 @@ if [ "$NATIVE_MODE" = "1" ]; then
     export PKG_CONFIG_PATH
     say "Dependencies (logs in $LOG_DIR)"
     if [ "$DEPS_PARALLEL" = "1" ]; then
-        # Five independent builds, each from its own download into its own
+        # Six independent builds, each from its own download into its own
         # folder, installing (one at a time: locked) files no other installs,
-        # and the two git downloads beside them. Nothing a part sets is needed
+        # and the source downloads beside them. Nothing a part sets is needed
         # afterwards but files: libevent's CMake package is looked up below.
         # The downloads come last in the list, so a slow one does not hold
         # back the lines of the builds.
-        echo "    SDL2, OpenSSL, opus, FFmpeg, json-c and libevent build side by side while chiaki-ng and miniupnpc download;"
+        echo "    SDL2, OpenSSL, opus, FFmpeg, json-c and libevent build side by side while chiaki-ng and the miniupnpc tarball download;"
         echo "    each part's lines follow once it has finished"
         trap stop_parts INT TERM HUP
         start_part sdl2 build_sdl2

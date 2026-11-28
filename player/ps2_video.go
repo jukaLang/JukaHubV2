@@ -372,6 +372,14 @@ func ps2LaunchPrepare(launcher string, game libraryGame) {
 	if !ps2IsCore(core) {
 		core = ps2FindCore()
 	}
+	// RetroArch must have the core's system id before the game starts: its
+	// GET_STATUS answer copies one that is missing and takes RetroArch down,
+	// and the in-game menu asks for the status as it opens (coreinfo.go). A
+	// card from before JukaHub wrote this file gets it repaired here, without
+	// a reinstall.
+	if core != "" {
+		ps2EnsureCoreInfo(core)
+	}
 	want, why := ps2RendererWanted(ps2RendererFrom(appConfig), ps2RetroArchFor(launcher), core)
 	ps2RendererWrite(launcher, game.Path, want, why)
 }
@@ -474,30 +482,66 @@ const ps2CrashWindow = 30 * time.Second
 // ps2StartTrouble is gamediag's look at a start in the ARMSX2 core that
 // ended after ran: crash is the signal it crashed on within ps2CrashWindow
 // (SIGABRT, SIGBUS or SIGSEGV; 0 for anything else and for a start JukaHub
-// stopped), quiet is ps2QuietFailure. Reaper goroutine.
-func ps2StartTrouble(game libraryGame, launcher, logPath string, waitErr error, ran time.Duration, stopped bool) (crash int, quiet bool) {
+// stopped), taken is the same signal when JukaHub had just taken the screen
+// for itself (the core was drawing until the grab, so its renderer is not
+// what failed), and quiet is ps2QuietFailure. Reaper goroutine.
+func ps2StartTrouble(game libraryGame, launcher, logPath string, waitErr error, ran time.Duration, stopped bool) (crash, taken int, quiet bool) {
 	if ps2SoC() == "" || !ps2LauncherPlays(launcher, game.System) {
-		return 0, false
+		return 0, 0, false
 	}
-	if _, sig := gameLaunchExitStatus(waitErr); !stopped && ran <= ps2CrashWindow {
-		switch sig {
+	sig := 0
+	if _, s := gameLaunchExitStatus(waitErr); !stopped {
+		switch s {
 		case 6, 7, 11: // SIGABRT, SIGBUS, SIGSEGV
-			crash = sig
+			sig = s
 		}
 	}
-	return crash, ps2QuietFailure(game, launcher, logPath)
+	if sig != 0 && gaScreenTakenWithin(ps2ScreenTakenWindow) {
+		// Select + L2 (or a Home take) grabbed the pad and JukaHub stopped
+		// the game: a crash here came from that stop, or from the core
+		// answering it, not from a renderer that had been drawing fine —
+		// whether the game had run for 14 seconds or two minutes.
+		taken = sig
+	} else if sig != 0 && ran <= ps2CrashWindow {
+		crash = sig
+	}
+	return crash, taken, ps2QuietFailure(game, launcher, logPath)
 }
+
+// ps2ScreenTakenWindow is how long after JukaHub takes a game's screen a
+// crash still counts as that take's doing rather than the renderer's: the
+// reaper notices a dead game within a second, and the grab, the stop and the
+// overlay's first frame come right after it.
+const ps2ScreenTakenWindow = 4 * time.Second
 
 // ps2AfterGame is the reaper's hook for a start in the ARMSX2 core that did
 // not get going, that crashed in its first half minute (crashSig, the
-// signal; 0 for none), or that ended after the core never drew
-// (gamediag.go): a core that looked for its resources folder on disk gets it
-// at the next start (ps2_setup.go's ResNeeded); a renderer that could not
-// draw — or that the start crashed with, when its log names nothing else —
-// is replaced by the next one, or, chosen in Settings, named on the card. ok
-// is false for every other start. Reaper goroutine.
-func ps2AfterGame(game libraryGame, launcher, logPath string, crashSig int) (issue launchIssue, ok bool) {
-	if ps2SoC() == "" || (strings.TrimSpace(logPath) == "" && crashSig == 0) || !ps2LauncherPlays(launcher, game.System) {
+// signal; 0 for none), that crashed while JukaHub took the screen
+// (takenSig: the renderer was drawing, so it is left alone), or that ended
+// after the core never drew (gamediag.go): a core that looked for its
+// resources folder on disk gets it at the next start (ps2_setup.go's
+// ResNeeded); a renderer that could not draw — or that the start crashed
+// with, when its log names nothing else — is replaced by the next one, or,
+// chosen in Settings, named on the card. ok is false for every other start.
+// Reaper goroutine.
+func ps2AfterGame(game libraryGame, launcher, logPath string, crashSig, takenSig int) (issue launchIssue, ok bool) {
+	if ps2SoC() == "" || !ps2LauncherPlays(launcher, game.System) {
+		return launchIssue{}, false
+	}
+	if takenSig != 0 {
+		// JukaHub grabbed the pad and stopped the game for itself (the
+		// in-game menu or the assistant) when the core ended: ARMSX2 had been
+		// drawing until then, so no renderer change is offered, and the card
+		// says what happened instead of quoting a line that was never in the
+		// log.
+		return launchIssue{
+			Level: int(gameDiagSure),
+			Title: "ARMSX2 crashed while JukaHub took the screen",
+			Detail: "The core ended on signal " + strconv.Itoa(takenSig) + " (" + gameDiagSignalName(takenSig) + ") while JukaHub was grabbing the pad and stopping the game for its in-game menu (or the assistant). " +
+				"ARMSX2 had been drawing until then, so JukaHub left its GS Renderer as it is. Start the game again; if it ends the same way every time that menu opens, the core is what fails on this device.",
+		}, true
+	}
+	if strings.TrimSpace(logPath) == "" && crashSig == 0 {
 		return launchIssue{}, false
 	}
 	core := launcher
@@ -509,16 +553,22 @@ func ps2AfterGame(game libraryGame, launcher, logPath string, crashSig int) (iss
 			return issue, true
 		}
 	}
+	// What JukaHub knows, in the card's words: RetroArch's own line about a
+	// driver it could not open, or the signal this start ended on. A GPU
+	// driver that falls over while the renderer starts leaves no line —
+	// RetroArch's last lines die with it — and none is ever made up for the
+	// card to quote as its log.
 	line := ps2VideoFailureIn(logPath)
-	if line == "" && crashSig > 0 {
-		// A GPU driver that falls over while the renderer starts leaves no
-		// line of its own: RetroArch's last lines die with it.
-		line = "RetroArch crashed (signal " + strconv.Itoa(crashSig) + ", " + gameDiagSignalName(crashSig) + ") while ARMSX2 started"
-	}
-	if line == "" {
+	quoted := ""
+	switch {
+	case line != "":
+		quoted = "its log: \"" + line + "\""
+	case crashSig > 0:
+		line = "it ended on signal " + strconv.Itoa(crashSig) + " (" + gameDiagSignalName(crashSig) + ") while ARMSX2 started"
+		quoted = line
+	default:
 		return launchIssue{}, false
 	}
-	quoted := "its log: \"" + line + "\""
 	if mode := ps2RendererModeNow(); mode != ps2RendererAuto {
 		logWarn("emulators", "PS2: ARMSX2 could not draw with %s, chosen in Settings (%s)", mode, line)
 		return launchIssue{
@@ -630,13 +680,15 @@ func ps2QuietFailure(game libraryGame, launcher, logPath string) bool {
 
 // ps2VideoFailedStart reports whether a start in the ARMSX2 core stopped with
 // the renderer failing to draw, or crashed in its first half minute
-// (crashSig, ps2StartTrouble). The core build is not what failed then, as far
-// as the card can tell, so gamediag.go keeps such a start out of a new
-// build's probation and lets ps2AfterGame switch the renderer instead.
-// Reaper goroutine.
-func ps2VideoFailedStart(game libraryGame, launcher, logPath string, crashSig int) bool {
+// (crashSig, ps2StartTrouble), or crashed while JukaHub took the screen
+// (takenSig: the core had been drawing, so its build is not what failed). The
+// core build is not what failed then, as far as the card can tell, so
+// gamediag.go keeps such a start out of a new build's probation and lets
+// ps2AfterGame switch the renderer, or leave it alone, instead. Reaper
+// goroutine.
+func ps2VideoFailedStart(game libraryGame, launcher, logPath string, crashSig, takenSig int) bool {
 	return ps2SoC() != "" && ps2LauncherPlays(launcher, game.System) &&
-		(crashSig > 0 || (strings.TrimSpace(logPath) != "" && ps2VideoFailureIn(logPath) != ""))
+		(takenSig != 0 || crashSig > 0 || (strings.TrimSpace(logPath) != "" && ps2VideoFailureIn(logPath) != ""))
 }
 
 // ps2VideoFailureIn is the last line of the end of RetroArch's log at path

@@ -269,9 +269,11 @@ func installBarDetail(msg string) {
 // installBarDone marks the install successful; the card shows a check mark
 // briefly and then hides itself.
 func installBarDone() {
+	label := installBarTitle()
 	installBar.mu.Lock()
-	defer installBar.mu.Unlock()
 	installBarDoneLocked()
+	installBar.mu.Unlock()
+	eventWebhookNotify(appConfig, "install_finished", label)
 }
 
 // installBarDoneLocked is installBarDone with installBar.mu held.

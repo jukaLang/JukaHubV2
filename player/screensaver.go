@@ -846,9 +846,16 @@ func idleScreenHoldOffFrom(uiBlocked, musicPlaying, musicPaused, videoBusy, down
 // two in-scene wait states that have no modal: a video being resolved by
 // yt-dlp before the decoder starts, and a site video search in flight.
 // videoHoldsScreenAwake only sees the decoder's phase, which is still "idle"
-// during the first — and often longest — part of a cold video load.
+// during the first — and often longest — part of a cold video load. A browser
+// page still on the wire counts too (browserPageLoading): the reader publishes
+// its markup early, so the card that was holding the screen off is gone while
+// the page keeps fetching, and cnn.com on the handheld's Wi-Fi spends a long
+// time there with the page looking finished.
 func loadingScreenVisible(config *Config) bool {
 	if videoPrepareActive() || transitionPhase != "none" {
+		return true
+	}
+	if browserPageLoading() {
 		return true
 	}
 	if config != nil && config.Variables.LoadingSpinner && !mediaHubIsCurrent(config) {

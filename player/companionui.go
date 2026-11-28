@@ -145,7 +145,7 @@ func companionStart() {
 		}
 	}
 	companion.pin = pin
-	srv := newCompanionServer(pin, ftpRootDir(), enqueueCompanion)
+	srv := newCompanionServer(pin, ftpRootDir(), companionSink)
 	srv.reportEndpoint = bugrepEndpointURL()
 	if appConfig != nil {
 		srv.reportVersion = versionString(appConfig)

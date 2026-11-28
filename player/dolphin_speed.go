@@ -40,6 +40,12 @@ package main
 // games at full speed already. The audio resampler is the Emulation page's,
 // whose Automatic picks the fast one for GameCube, Wii and PS2 (ratuning.go).
 //
+// A build from before the dual-core fix does not get dual core, whatever the
+// level: dolphinPrepareLibraryLaunch replaces such a core before it starts, but
+// a core that could not be fetched (offline, the buildbot down, a full card)
+// still plays, and dual core in it is the freeze libretro/dolphin#462 fixed
+// about ten seconds into a game (dolphinSpeedSingleCore).
+//
 // A choice someone made wins, as with N64 graphics (n64light.go): an option is
 // written while the file holds nothing for it, a value Dolphin ships with, or
 // the value written here — except dual core, background shaders, duplicate
@@ -157,6 +163,36 @@ func dolphinSpeedTable(level string) []dolphinSpeedOpt {
 	return nil
 }
 
+// dolphinSpeedSingleCore is table with Dolphin's CPU on one thread, whatever
+// the options file holds. A build from before dolphinRaceFixed (dolphin_setup.go)
+// freezes about ten seconds into a game with the dual-core option: the libretro
+// core's aarch64 JIT raced its own CPU thread (libretro/dolphin#462). Such a
+// build is exactly what plays when it could not be replaced, so its one safe
+// setting is the one that keeps the handheld from locking up. Pure.
+func dolphinSpeedSingleCore(table []dolphinSpeedOpt) []dolphinSpeedOpt {
+	out := slices.Clone(table)
+	for i := range out {
+		if out[i].Key != "dolphin_main_cpu_thread" {
+			continue
+		}
+		out[i].Value, out[i].Old = "disabled", ""
+		out[i].Defaults = nil
+		out[i].Always = true
+	}
+	return out
+}
+
+// dolphinSpeedStaleCore reports whether the Dolphin this launch runs is a build
+// from before its dual-core fix (dolphinCoreStale, dolphin_setup.go). Main
+// thread, at a launch: two stats and the record.
+func dolphinSpeedStaleCore(launcher string) bool {
+	core := launcher
+	if !dolphinIsCore(core) {
+		core = dolphinFindCore()
+	}
+	return core != "" && dolphinCoreStale(core)
+}
+
 // dolphinSpeedConfigValues are a level's RetroArch settings. Pure.
 func dolphinSpeedConfigValues(level string) []raScopeValue {
 	if level != dolphinSpeedFast && level != dolphinSpeedFastest {
@@ -247,6 +283,15 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 	if len(targets) == 0 {
 		return
 	}
+	// The options this launch writes. A core from before the dual-core fix
+	// gets one thread whatever the level says: it is the setting that froze
+	// these handhelds ten seconds into a game, and the player is looking at
+	// the game, not at why the core is old.
+	table := dolphinSpeedTable(level)
+	if dolphinSpeedStaleCore(launcher) {
+		table = dolphinSpeedSingleCore(table)
+		logWarn("emulation", "GameCube speed: this Dolphin is older than its dual-core fix; its CPU runs on one thread so the game does not freeze")
+	}
 	var set []string
 	// RetroArch's own settings, in each config of its install and, for a key
 	// it sets itself, in Dolphin's override, which RetroArch reads last.
@@ -288,7 +333,7 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 			logWarn("emulation", "GameCube speed: cannot read %s: %v", opt, err)
 			break
 		}
-		values, kept := dolphinSpeedValues(string(raw), dolphinSpeedTable(level))
+		values, kept := dolphinSpeedValues(string(raw), table)
 		if len(kept) > 0 {
 			logInfo("emulation", "GameCube speed: kept your own %s", strings.Join(kept, ", "))
 		}

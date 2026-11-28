@@ -741,10 +741,12 @@ cd player
 ./JukaHub -check-secrets                   # which values decrypt, and why not
 ```
 
-Set `JUKAHUB_CRYPTO_KEY` (and optionally `JUKAHUB_CRYPTO_SALT`) before
-launching; encrypted values look like `ENC:default-v3-enhanced/…` in the
-config, and the player warns about plaintext secrets, the built-in default key
-and tokens that fail validation. Never commit a config with real credentials —
+No key setup is needed: the first run creates a device key (DPAPI on Windows, a
+`0600` file under `.userdata/jukahub` on the card) and encrypted values look like
+`ENC:device-…/…`. Set `JUKAHUB_CRYPTO_KEY` (and optionally
+`JUKAHUB_CRYPTO_SALT`) only for a scripted setup where the same key must be used
+on several machines. The player warns about plaintext secrets, the built-in
+fallback key and tokens that fail validation. Never commit a config with real credentials —
 `jukaconfig.json` and `jukauser.json` are git-ignored for that reason.
 
 Full details: [SECURITY.md](../SECURITY.md).

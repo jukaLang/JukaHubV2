@@ -268,6 +268,64 @@ func ps2FindCore() string {
 	return core
 }
 
+// ps2CoreInfoText is ARMSX2's .info as JukaHub writes it beside the core it
+// installs. The core's release archive holds the .so alone, and RetroArch
+// builds its core info for a core from <core>.info in libretro_info_path —
+// this folder. Without the file RetroArch has no system id for the core, and
+// its GET_STATUS answer (the command interface the in-game menu's own pause
+// asks) copies that missing id and takes RetroArch down with it (2026-11-28:
+// Select + L2 ended a PS2 game after 93 seconds). The systemid line is what
+// makes that answer safe; the rest is what RetroArch's core list shows.
+const ps2CoreInfoText = `# ARMSX2 — written by JukaHub beside the core it installs.
+# RetroArch reads this file for the core: libretro_info_path, this folder.
+# The systemid line is not cosmetic: RetroArch's GET_STATUS answer copies a
+# core info without one and crashes (coreinfo.go).
+display_name = "Sony - PlayStation 2 (ARMSX2)"
+corename = "ARMSX2"
+manufacturer = "Sony"
+systemname = "Sony PlayStation 2"
+systemid = "playstation2"
+supported_extensions = "elf|iso|ciso|chd|cso|zso|bin|mdf|nrg|dump|gz|img|irx|m3u"
+supports_no_game = "false"
+savestate = "true"
+savestate_features = "basic"
+disk_control = "true"
+needs_fullpath = "true"
+`
+
+// ps2EnsureCoreInfo makes sure the .info RetroArch reads for core names its
+// system: written whole when there is none, given a systemid line when it has
+// none, and left alone otherwise (a build that ships its own .info keeps it,
+// and so does anything the player edited). It reports whether the file now
+// names the system. Card I/O: one small read, and one small write only when
+// something is missing.
+func ps2EnsureCoreInfo(core string) bool {
+	infoPath := coreInfoPath(core)
+	if infoPath == "" {
+		return false
+	}
+	text := ""
+	if data, err := os.ReadFile(infoPath); err == nil {
+		text = string(data)
+	} else if !os.IsNotExist(err) {
+		logWarn("library", "PS2: cannot read %s: %v", infoPath, err)
+		return false
+	}
+	if v, ok := raConfigGet(text, "systemid"); ok && strings.TrimSpace(v) != "" {
+		return true
+	}
+	updated := ps2CoreInfoText
+	if strings.TrimSpace(text) != "" {
+		updated, _ = raConfigSet(text, "systemid", "playstation2")
+	}
+	if err := AtomicWrite(infoPath, []byte(updated), 0o644); err != nil {
+		logWarn("library", "PS2: cannot write %s: %v", infoPath, err)
+		return false
+	}
+	logInfo("library", "PS2: ARMSX2's core info written beside the core (%s)", infoPath)
+	return true
+}
+
 // ps2CoreIsOurs reports whether core is the file this setup installed, as it
 // was then (not replaced since by RetroArch's updater or by hand).
 func ps2CoreIsOurs(core string, rec ps2Record) bool {
@@ -1139,6 +1197,9 @@ func ps2InstallCore(ctx context.Context, client *http.Client, pick ps2Pick, curr
 	if found == "" {
 		return "", "", errors.New("the ARMSX2 core is in, but there is no RetroArch beside it to start it")
 	}
+	// The archive holds the .so alone: RetroArch needs the .info beside it for
+	// the system id its GET_STATUS answer copies (coreinfo.go).
+	ps2EnsureCoreInfo(found)
 	st, err := os.Stat(found)
 	if err != nil {
 		return "", "", err

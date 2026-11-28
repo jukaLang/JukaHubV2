@@ -257,9 +257,9 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 	// the signal) is its renderer's as likely as anything, and a core that
 	// never drew keeps RetroArch on a black screen until the player leaves
 	// (ps2Quiet).
-	ps2Crash, ps2Quiet := 0, false
+	ps2Crash, ps2Taken, ps2Quiet := 0, 0, false
 	if d.port == "" {
-		ps2Crash, ps2Quiet = ps2StartTrouble(d.game, d.launcher, d.logPath, waitErr, ran, d.stopped)
+		ps2Crash, ps2Taken, ps2Quiet = ps2StartTrouble(d.game, d.launcher, d.logPath, waitErr, ran, d.stopped)
 	}
 	if ran > quick+screenSettleDelay && ps2Crash == 0 && !ps2Quiet {
 		// A game that got going proves the core build it ran: a build on
@@ -342,7 +342,7 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 	// nothing about the core build: the driver is switched below instead of
 	// the build being put back (dolphin_video.go). The same for ARMSX2's
 	// renderer (ps2_video.go).
-	if ownGame && !dolphinVideoFailedStart(d.game, d.launcher, d.logPath) && !ps2VideoFailedStart(d.game, d.launcher, d.logPath, ps2Crash) {
+	if ownGame && !dolphinVideoFailedStart(d.game, d.launcher, d.logPath) && !ps2VideoFailedStart(d.game, d.launcher, d.logPath, ps2Crash, ps2Taken) {
 		if outcome, why := gameDiagCoreOutcome(report, failed, code, sig); outcome != coreRunUnclear {
 			core, path := d.coreUsed()
 			if note := coreProbationJudge(core, path, outcome, why); note != "" {
@@ -377,8 +377,8 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 	// and after one the player left — by RetroArch's menu or JukaHub's —
 	// whose core never drew (its Null GS keeps RetroArch on a black screen)
 	// or looked for its resources folder on disk.
-	if d.port == "" && !probation && ((ownGame && (code != 0 || failed || killed || brief)) || ps2Quiet || ps2Crash != 0) {
-		if fix, ok := ps2AfterGame(d.game, d.launcher, d.logPath, ps2Crash); ok {
+	if d.port == "" && !probation && ((ownGame && (code != 0 || failed || killed || brief)) || ps2Quiet || ps2Crash != 0 || ps2Taken != 0) {
+		if fix, ok := ps2AfterGame(d.game, d.launcher, d.logPath, ps2Crash, ps2Taken); ok {
 			report.Issues = append([]launchIssue{fix}, report.Issues...)
 			strong = true
 		}
@@ -829,6 +829,22 @@ func gameDiagCoreLoadIssue(core, path, problem string) launchIssue {
 			Title: "The " + coreConfigDisplayName(core) + " core cannot load on this device",
 			Where: path,
 			Detail: problem + ". The file on the card is not the whole program, so RetroArch stops as soon as it opens it — " +
+				"every game this core plays, not only this one. Starting the game again lets JukaHub put a build for this device in " +
+				"its place; the Emulators page installs one too (L1 to update, or Get more cores).",
+		}
+	}
+	// A file that is not a program this device can run at all — the Windows
+	// build of a core saved under a .so name (JH-H5Q37R: pcsx2_libretro.so),
+	// an empty copy — is as certain as a damaged one: nothing here can open it,
+	// so every game the core plays stops the moment it loads, not only this
+	// one. The title keeps the wording corefix.go's after-game repair looks
+	// for: starting the game again fetches a build for this device.
+	if strings.Contains(problem, "not a program this device can run") {
+		return launchIssue{
+			Level: int(gameDiagSure),
+			Title: "The " + coreConfigDisplayName(core) + " core cannot load on this device",
+			Where: path,
+			Detail: problem + ". RetroArch stops as soon as it opens the core — " +
 				"every game this core plays, not only this one. Starting the game again lets JukaHub put a build for this device in " +
 				"its place; the Emulators page installs one too (L1 to update, or Get more cores).",
 		}

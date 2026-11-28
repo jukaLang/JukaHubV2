@@ -23,7 +23,7 @@ type KeyInfo struct {
 	IsEnhanced bool // Enhanced encryption uses per-value salts
 }
 
-// Global key info (set at initialization)
+// Global key info (set when the lazy key is first used)
 var currentKeyInfo KeyInfo
 
 // currentKeyLegacyID is the ID values written before 2026-11-17 carry for the
@@ -88,60 +88,6 @@ func deriveKeyFromSecret(secret, salt []byte) []byte {
 	return key
 }
 
-// cryptoKey is the encryption key used for all sensitive values in the config.
-// It is loaded from the JUKAHUB_CRYPTO_KEY environment variable if set, otherwise
-// derived from a built-in secret using HKDF-like expansion for backward compatibility.
-//
-// IMPORTANT: For production use, set JUKAHUB_CRYPTO_KEY to a strong random 32-byte
-// hex string. Example:
-//
-//	export JUKAHUB_CRYPTO_KEY="$(openssl rand -hex 32)"
-var cryptoKey = func() []byte {
-	now := time.Now()
-
-	// Check for environment variable override first
-	if envKey := os.Getenv("JUKAHUB_CRYPTO_KEY"); envKey != "" {
-		// Try to decode as hex (64 hex chars = 32 bytes)
-		if len(envKey) == 64 {
-			key, err := hex.DecodeString(envKey)
-			if err == nil && len(key) == 32 {
-				currentKeyInfo = KeyInfo{
-					ID:         fmt.Sprintf("env-%x", sha256.Sum256(key))[:12], // a fingerprint, never key bytes (SEC-2)
-					CreatedAt:  now,
-					IsDefault:  false,
-					IsEnhanced: true,
-				}
-				currentKeyLegacyID = "env-" + strings.ToLower(envKey[:8])
-				logDebug("crypto", "Using encryption key from JUKAHUB_CRYPTO_KEY env var (key ID: %s, enhanced: %v)", currentKeyInfo.ID, currentKeyInfo.IsEnhanced)
-				return key
-			}
-		}
-		// If not valid hex, derive key from it using HKDF
-		key := deriveKeyFromSecret([]byte(envKey), encryptionSalt)
-		currentKeyInfo = KeyInfo{
-			ID:         "env-derived",
-			CreatedAt:  now,
-			IsDefault:  false,
-			IsEnhanced: true,
-		}
-		logDebug("crypto", "Using derived key from JUKAHUB_CRYPTO_KEY (key ID: %s)", currentKeyInfo.ID)
-		return key
-	}
-
-	// Enhanced default key derivation using HKDF-like expansion
-	// This is more secure than the old simple XOR method
-	secret := []byte(defaultSecretText)
-	key := deriveKeyFromSecret(secret, encryptionSalt)
-	currentKeyInfo = KeyInfo{
-		ID:         "default-v3-enhanced",
-		CreatedAt:  now,
-		IsDefault:  true,
-		IsEnhanced: true,
-	}
-	logDebug("crypto", "Using enhanced built-in encryption key (NOT recommended for production) (key ID: %s)", currentKeyInfo.ID)
-	return key
-}()
-
 // legacyDecryptionKeys returns keys that earlier builds used for the same key
 // ID ("default-v3-enhanced"). The salt literal used to be fed to the KDF
 // untrimmed; a later change normalised it to 32 bytes, which silently changed
@@ -160,8 +106,10 @@ func legacyDecryptionKeys() [][]byte {
 
 //
 
-// getCryptoKey returns the player's encryption key.
+// getCryptoKey returns the player's encryption key, loading the device store
+// on first use. Defined in secretstore.go's loadCryptoKey.
 func getCryptoKey() []byte {
+	cryptoKeyOnce.Do(loadCryptoKey)
 	return cryptoKey
 }
 
@@ -186,7 +134,8 @@ func init() {
 // Returns format: ENC:<keyID>/<hex(nonce+ciphertext)>
 // Each encryption produces a unique ciphertext even for the same plaintext.
 func EncryptString(plaintext string) (string, error) {
-	return EncryptStringWithKey(plaintext, getCryptoKey(), currentKeyInfo.ID)
+	key := getCryptoKey()
+	return EncryptStringWithKey(plaintext, key, cryptoKeyInfo().ID)
 }
 
 // EncryptStringWithKey encrypts plaintext with a specific key and key ID.
@@ -216,6 +165,9 @@ func EncryptStringWithKey(plaintext string, key []byte, keyID string) (string, e
 // DecryptString decrypts an ENC:<hex> value back to plaintext.
 // If the value doesn't start with "ENC:", it's returned as-is (legacy plain text).
 // Supports both old format (ENC:<hex>) and new format (ENC:<keyID>/<hex>).
+// The old built-in key is tried only for values that name the old key ID (or
+// use the old prefix): a value written by another device's device key must not
+// silently fall back to a key compiled into every copy of the app.
 func DecryptString(token string) (string, error) {
 	if token == "" {
 		return "", nil
@@ -240,7 +192,7 @@ func DecryptString(token string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("invalid encrypted token format: %w", err)
 	}
-	plaintext, err := decryptData(data)
+	plaintext, err := decryptData(data, legacyKeyMayOpen(keyID, legacyFormat))
 	if err != nil {
 		if hint := keyMismatchHint(keyID); hint != "" {
 			return "", fmt.Errorf("decryption failed: %s", hint)
@@ -257,24 +209,40 @@ func DecryptString(token string) (string, error) {
 // running build is not using. Without it, a wrong JUKAHUB_CRYPTO_KEY looks like
 // corrupted data and sends people looking for the wrong problem.
 func keyMismatchHint(keyID string) string {
-	if keyID == "" || keyID == currentKeyInfo.ID ||
+	info := cryptoKeyInfo()
+	if keyID == "" || keyID == info.ID ||
 		(currentKeyLegacyID != "" && strings.EqualFold(keyID, currentKeyLegacyID)) {
 		return ""
 	}
-	return fmt.Sprintf("value was encrypted with key %q but this build uses %q; start the app with the JUKAHUB_CRYPTO_KEY (and salt) that created it", keyID, currentKeyInfo.ID)
+	if strings.HasPrefix(keyID, "device-") {
+		return fmt.Sprintf("value was encrypted on another device (key %q); this device uses %q, so enter the secret again here", keyID, info.ID)
+	}
+	return fmt.Sprintf("value was encrypted with key %q but this build uses %q; start the app with the JUKAHUB_CRYPTO_KEY (and salt) that created it", keyID, info.ID)
 }
 
-// decryptData opens AES-GCM data with the active key and then with the keys of
-// earlier builds that share the same key ID. Only the active key is ever used
-// for encryption.
-func decryptData(data []byte) ([]byte, error) {
+// legacyKeyMayOpen says whether the old built-in key is allowed to open a
+// value. It is only a migration path: values carrying a device key ID are never
+// offered to the built-in key, even if the value is corrupt.
+func legacyKeyMayOpen(keyID string, legacyFormat bool) bool {
+	if keyID == "" || legacyFormat {
+		return true
+	}
+	return strings.EqualFold(keyID, "default-v3-enhanced")
+}
+
+// decryptData opens AES-GCM data with the active key and, for a legacy value
+// only, with the keys of earlier builds that share the old key ID. Only the
+// active key is ever used for encryption.
+func decryptData(data []byte, allowLegacy bool) ([]byte, error) {
 	plaintext, currentErr := decryptAESGCM(getCryptoKey(), data)
 	if currentErr == nil {
 		return plaintext, nil
 	}
-	for _, key := range legacyDecryptionKeys() {
-		if old, err := decryptAESGCM(key, data); err == nil {
-			return old, nil
+	if allowLegacy {
+		for _, key := range legacyDecryptionKeys() {
+			if old, err := decryptAESGCM(key, data); err == nil {
+				return old, nil
+			}
 		}
 	}
 	return nil, currentErr

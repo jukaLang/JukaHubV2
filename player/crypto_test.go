@@ -83,7 +83,7 @@ func TestDecryptRejectsWrongKeyWithHint(t *testing.T) {
 	if !strings.Contains(err.Error(), "env-other1234") {
 		t.Fatalf("error does not name the key that encrypted the value: %v", err)
 	}
-	if !strings.Contains(err.Error(), currentKeyInfo.ID) {
+	if !strings.Contains(err.Error(), cryptoKeyInfo().ID) {
 		t.Fatalf("error does not name the running key: %v", err)
 	}
 }

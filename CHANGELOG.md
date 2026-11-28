@@ -11,6 +11,129 @@ what the About screen and the updater read.
 
 ### Added
 
+- Opt-in Discord Rich Presence over Discord's local IPC pipe: with `discordPresence: true` and your own Discord application id in `discordClientID` in `jukauser.json`, a game launch publishes the title and "Playing on JukaHub" through the named pipe (Windows) or Unix socket. No account token, HTTP call or background process is used; the handshake/activity/close framing is tested against a fake pipe, and a missing or unreachable Discord is silent.
+
+- Secrets are now tied to the device instead of a key compiled into every
+  build (SEC-8). Windows seals a random key with DPAPI in
+  `%APPDATA%\JukaHub\secret.key`; Linux and the Smart Pro use a random `0600` file in the hidden
+  `.userdata/jukahub` folder, mixed with `/etc/machine-id`, so copying the card
+  does not copy a usable key. Existing ENC: values are opened once with the old
+  built-in key and re-encrypted by the startup sweep across the config and the
+  JSON stores. A config copied from another device is detected by its
+  `device-…` key id: the unreadable setting is cleared and a toast asks for it
+  again instead of showing an ENC: blob. RetroAchievements keys are sealed in
+  `retroachievements.json` (plaintext files migrate on load), and Discord now
+  accepts only bot or OAuth bearer tokens, never a user/self-bot token.
+  Verification: Windows tests cover DPAPI creation, round trip and copied-key
+  failure; Linux/WSL tests cover the `0600` key file, migration, RA sealing and
+  the bearer/bot header choice. The real Windows binary's `-set-secret` /
+  `-check-secrets` commands wrote a `device-…` value, checked it with its own
+  key, and failed with exit 1 and an "encrypted on another device" message
+  when given a second key file. Not checked: a real handheld or copying a card
+  between two units, because this host has no device.
+
+- `JukaHub --list-xbox360 <folder>` finds extensionless Xbox 360 STFS packages (`LIVE`, `PIRS`, `CON `) and titles them from the header's display-name field, with the title-name field as a fallback. The scan reads only each file's first 8 KiB and never changes a package.
+
+- TV guide reader: `JukaHub --tvguide <guide.xml> [channel]` prints now/next from an XMLTV file, with correct XMLTV UTC offsets and a channel filter. The parser and time comparison are pure and tested; the player card still needs to show the result automatically.
+
+- The JukaHub OS launcher now watches updates like `player/launch.sh`
+  (REL-15): `player/cmd/jukaboot/launch_linux.go` exports
+  `JUKAHUB_UPDATE_PROBATION=1` and `os/smartpro/launch.sh` supports the same
+  `.update-probation` / `.start-check` protocol. A new build that does not
+  report `ready` within 120 seconds (45 on a retry) gets SIGABRT, its saved
+  files are restored once, and `.update-rescued` tells the restored build what
+  happened; an interrupted restore is finished on the next start. Verification:
+  the Linux jukaboot tests (parser, restore, counters, verdict, hang and ready
+  watchdog) pass in WSL, a temporary integration test drove the real
+  `runLauncher` loop with a hanging stub and got the old build back, and an
+  end-to-end WSL run of `os/smartpro/launch.sh` restored the old build and
+  wrote `.update-rescued`; the ready and interrupted-restore paths also
+  passed. Not checked: a real handheld or the jukaboot-as-process-1 boot,
+  because this host is x86_64 and has no device.
+
+- Remote Play helper dependencies come only from checksum-pinned sources
+  (TEST-17): miniupnpc is fetched from the `miniupnpc_2_2_8` GitHub archive
+  with its SHA-256 checked instead of a mutable git checkout, and
+  `BUILDINFO.txt` records that URL and digest. libevent's release digest was
+  rechecked, and chiaki-ng's configure still runs with
+  `-DFETCHCONTENT_FULLY_DISCONNECTED=ON`. Verification: extracted the pinned
+  tarball and confirmed `miniupnpc/CMakeLists.txt`; built and installed
+  `libminiupnpc.a` and `miniupnpc.pc` with the same static, no-shared CMake
+  options in an Alpine WSL environment; `build-helpers.sh` and
+  `build-root.sh` pass `bash -n`. Not checked: the full aarch64 helper build
+  and NEEDED sweep on the release root, because this host is x86_64.
+
+- The randomizer's IPS/BPS applier: `JukaHub --apply-patch <patch> <input> <output>` writes a patched copy atomically without touching the original. Truncated or oversized records are refused, and tests cover IPS writes/RLE, all four BPS commands and the file path.
+
+- Save forensics: `JukaHub --diff-saves <older> <newer>` compares two Save Manager snapshot directories by manifest and prints added, removed and changed files (root slug kept, so two games' `save1.sav` do not collide). Restoring is never touched; the diff itself is pure and tested.
+
+- The web builder's single `script.js` is split into ES modules by concern (WEB-1)
+  under `web/builder/` (canvas, inspector, scenes, history, elements,
+  export/import, validation, settings, widgets, AI, actions), with
+  `web/builder/main.js` as the module graph and the existing gallery and live
+  device files imported as modules too. `script.js` is now only the shared
+  classic bootstrap (the service-worker registration), loaded once in both
+  paths; `index.html` loads the same concern files as `nomodule` scripts so
+  jsdom and older browsers keep the old execution order. Modern Chromium runs
+  the shared bootstrap and the module graph, never the nomodule concerns. The
+  concern files publish the original top-level functions and state through
+  live `globalThis` properties, so existing callers and tests keep their public
+  surface. The CSP is unchanged (`script-src 'self'`, no inline/eval).
+  `tests/web/module-split.test.mjs` checks the module entry, the complete
+  fallback order, the shared bootstrap (exactly one service-worker
+  registration), the per-concern files, and the CSP; it fails against the old
+  page (`index.html has no module entry`) and passes now. Verification: the
+  full jsdom suite (187 tests) and the Playwright suite (17 tests, real
+  Chromium under `_headers`) both pass. Offline verification found a separate
+  release blocker in the other process's service worker: its v1 install cache
+  still lists only the pre-split files, so a fresh install followed by an
+  offline reload served the cached `index.html` but never initialized the
+  builder (`buildEditorConfig` was absent). Required change in `sw.js`: add
+  `./web/builder/main.js` and every `./web/builder/*.js` concern to `FILES`, and
+  bump `CACHE` to a new version (for example `jukahub-builder-v2`) so existing
+  clients do not keep the stale shell. The same probe also showed pre-existing
+  uncached first-party requests for `normalize-loader.js`, the Inter font
+  files and `favicon.svg`; they do not prevent the builder from initializing,
+  but must be added too for a completely failure-free offline reload. `sw.js`
+  was left untouched because it is in-flight PWA work from another process.
+
+- Trophy unlocks and completed installs now post to the opt-in webhook as well as game launches, and the web builder is a PWA: a versioned service worker caches its own files for offline use and a toast offers a reload when a new version finishes installing.
+
+- Text typed on the Phone Companion reaches a running Windows program through
+  the JukaHub Mouse device (APP-22). While a Wine/Weston session owns the
+  screen, `companionSink` sends text and named keys to the session's uinput
+  keyboard instead of the parked main loop; the bridge types them on its own
+  loop, so the mouse engine and the pad's mouse state are untouched. Text is
+  converted to a US-layout key plan with Shift for uppercase and punctuation,
+  and each key gets its own press/release frame. Backend:
+  `vcursor_bridge_linux.go` (typing queue, `typePending`), `vcursor_evdev.go`
+  (`mbridgeTextEvents`, `mbridgeNamedKeyEvents`), `companion.go`
+  (`companionSink`); `vcursor_evdev_test.go` checks the exact `Hi!` event
+  sequence, keyboard-row letters, Shift and named Enter, and that unsupported
+  Unicode produces no events. The test fails against a no-op converter (no
+  events) and passes with the real one. Limitation: only what a US layout can
+  type is sent; accented and non-Latin characters are left out. Not checked:
+  an actual uinput device with a Windows program on the handheld.
+
+- ES module imports are live bindings (APP-10). The module transform no
+  longer copies imported names with `const`; it exposes them through
+  `__jh.scope`, a small object of per-name getters, and wraps the module body
+  in a `with` around the strict async function. JavaScript's own lexical scope
+  resolves a local declaration or a property name first, so the rewrite needs
+  no spelling-based substitution, while every imported reference reads the
+  exporting module's namespace at use time. An exported `let` changed after
+  the importer ran is therefore seen, including across a cycle where the
+  existing loader evaluates dependencies first and exposes not-yet-run
+  namespaces through forwarding stubs. Backend: `webdom_module.go` (scope
+  entries in place of import bindings), `webdom/85_scripts.js`
+  (`modContext.scope`); `webdom_module_live_test.go` runs two transformed
+  modules in goja in a cycle, reassigns an exported `let`, and checks a local
+  variable and an object property with the imported spelling stay untouched.
+  The test fails against the pre-change transform (`read after bump = 0`,
+  imported binding was a copy) and passes against this one. Not checked: a
+  real site in the browser UI, or a full page with the production script
+  loader.
+
 - Opt-in event webhooks: with `eventWebhooks: true` and an HTTPS `eventWebhookURL` in `jukauser.json`, a game launch POSTs a small JSON event (`event`, `name`, `at`) through a bounded queue that drops the oldest when the receiver is down. No config, keys or device identifiers are sent, and a slow or offline endpoint never holds up play.
 
 - `JukaHub --add-steam-shortcut [account id]` adds JukaHub to the signed-in Steam library without opening a window (idea: Add JukaHub to Steam). The binary KeyValues file is appended to rather than rewritten, so existing shortcuts keep their exact bytes and value types; tests check the entry and the append.
@@ -26,7 +149,8 @@ what the About screen and the updater read.
   (including a podcast episode in a multi-episode queue); a played-to-the-end
   downloaded episode removes its file and finished Downloads row. Backend:
   `podcast_offline.go`, `podcastEpisode.ChaptersURL`/`podcastEpisodeTracks` in
-  `podcasts.go`, the podcast fields and end hook in `musicplayer.go`, and the
+  `podcasts.go`, the podcast fields, chapter-row condition and end hook in
+  `musicplayer.go`, and the
   podcast case in `musicChapters`/`musicPlayChapter` in
   `audiobook_chapters.go`; `podcast_offline_test.go` uses synthetic OPML and
   chapter JSON, an in-memory download runner writing a temporary file, and the
@@ -1086,7 +1210,7 @@ what the About screen and the updater read.
 - A typed short-video site's Play now prefers a stream that carries both picture and sound; the old format ranking could pick a video-only MP4 and leave the clip silent. The whole-file fallback asks for a muxed file too, keeping the joined-stream fallback for sites that have none.
 - No built-in text names a particular short-video host: the site screen and docs speak generically, and only a domain you typed appears on its own tile or in a search message.
 - Less work on a frame: thumbnail crop sizes are cached with the decoded texture instead of queried through SDL for every card, the browser memoizes containing-block rectangles and closes paint runs with a string builder, the media hub reuses the network state sampled by its tick, and the video overlay reads the frame texture and its size under one lock. Playtime pruning filters its log in place rather than allocating a second 5000-record slice on every append (`BenchmarkPlaytimeSessionNote`: ~391 µs/525 KB → ~53 µs/360 B); smart-folder grouping no longer copies year/player strings or lowercases each genre twice (~980 µs/6224 allocs → ~765 µs/5724 allocs).
-- The idle screen and Auto sleep wait out a loading screen: a video being resolved before playback starts, the modal loading card, a scene transition and a video-site search all keep the panel awake. The idle countdown restarts when the wait ends instead of dropping straight onto the screensaver.
+- The idle screen and Auto sleep wait out a loading screen: a video being resolved before playback starts, the modal loading card, a scene transition and a video-site search all keep the panel awake. The idle countdown restarts when the wait ends instead of dropping straight onto the screensaver. A browser page still on the wire counts as loading too, which is most of a heavy site's wait: the reader draws the page before its scripts, sheets and pictures arrive, so cnn.com on the handheld's Wi-Fi had no card holding the panel and the screensaver appeared over the page the user was waiting on (`browserPageLoading`, `player/browser_progress.go`, wired into `loadingScreenVisible` and the dock's `ambientAutoTick`).
 - Video links on sites other than YouTube start faster: one neutral yt-dlp call instead of three YouTube player-client attempts, the first few site results warmed in the background, and downloads try the muxed file first. Site searches reuse their token and fetch posters in parallel.
 - The game audio plugin's RetroArch and LADSPA interfaces are checked field by field against the upstream headers, and the DSP API version 1 choice is recorded (SND-9)
 - Media player: smoother, with controls that step aside
@@ -1252,6 +1376,16 @@ what the About screen and the updater read.
 - Power tools reads as a list instead of a stack of labels
 
 ### Fixed
+
+- A GameCube game in a Dolphin core from before 2026-10-23's dual-core fix no longer freezes about ten seconds in and costs the handheld a hard restart: every GameCube speed level forced `dolphin_main_cpu_thread` on (the setting that matters most on four slow cores), including in a core build JukaHub could not replace because the download failed or the handheld was offline. Such a build now runs the emulated CPU on one thread, whatever the options file says, and the log says why (`dolphinSpeedSingleCore`/`dolphinSpeedStaleCore` in `player/dolphin_speed.go`; `dolphin_speed_test.go` pins both the old build's one thread and a fixed build's dual core). Not checked: a launch on a handheld with an old Dolphin core.
+
+- A PS2 game no longer takes RetroArch down when Select + L2 opens the in-game menu (JH-ZCUCJG, JH-4GTJER): JukaHub installed ARMSX2's core without the `armsx2_libretro.info` beside it, and RetroArch 1.20's GET_STATUS answer — the command interface the menu's own pause uses — copies the running core's system id without checking it, so the missing id ended RetroArch on SIGSEGV at 0x0 the moment the menu asked. JukaHub now writes (and repairs) the core's `.info` with `systemid = "playstation2"` when it installs the core and before every PS2 launch, and a core whose `.info` names no system is given no commands at all instead of a status question. The card also stops blaming ARMSX2's renderer for a crash in the seconds after JukaHub grabs the pad (it used to switch the GS Renderer to Software, which draws a black screen on this device) and never quotes a log line that was not in the log; ARMSX2's own build is no longer described as a buildbot build that "links no GPU library". Backend: `coreinfo.go`, `ps2EnsureCoreInfo` in `player/ps2_setup.go`, the port guard in `prepareGameMenuStates`, the take timestamp in `gameassist.go`/`ps2_video.go`, and `coreOriginOf`/`coreReplacedIssue`; `coreinfo_test.go` pins the writer and the core-file check. Not checked: a launch on the handheld.
+
+- The app checks for its own updates at every launch again, and keeps checking while it stays open: the startup check used to be skipped when the last check was less than 30 minutes old, so a release published between two launches was only found by **Tools → Patch → Check for updates** (and a handheld started before its Wi-Fi associated heard nothing for the whole session). The launch now runs its own check unless one happened in the last five minutes (a crash-restart loop), retries sooner when the boot's core pass or a tool install holds the Patch lock or when GitHub cannot be reached, and repeats every 30 minutes after a check that answered. Backend: `autoUpdateLaunchDue` / `autoUpdateNextWait` and the checker loop in `player/autoupdate.go`; `autoupdate_test.go` pins the launch stamp handling and the retry pace. Not checked: a device start with Wi-Fi coming up late.
+
+- The JukaHub update shows its real download: the install bar used to read "Received 0 B" with an indeterminate shimmer for the whole archive because the app-update download reported no bytes, so the percentage, the size and the time left were never shown. It now drives the same progress path every other download uses. Backend: `downloadToFileProgress` with `installBarProgress` in `StageJukaHubUpdate` (`player/autoupdate.go`). Not checked: an update downloaded on a handheld.
+
+- OldBits Hub starts on the Smart Pro again: its launcher was moved onto JukaHub's direct bash path with the other bash-dependent ports, which stopped it from starting there, so it keeps the firmware's Ports launcher (the same one MainUI uses) unless **Try it directly** was chosen for it. Backend: the `oldBitsHubScriptName` exemption in `portBuildLaunchPlan` (`player/ports_env.go`), with the launch note recorded in the port's log. Not checked: a launch on a Smart Pro.
 
 - A game started on JukaHub's glibc gets its own `/dev/shm` when the firmware has none (JH-HW3M9G): the buildbot's SwanStation build of 2026-11-28 keeps its memory arena in a POSIX shared mapping, CrossMix on the Smart Pro S mounts no `/dev/shm`, so `shm_open` returned `ENOENT` and the game stopped after 1.1 s with `[Create] shm_open failed: 2` and `Failed to allocate memory` — which the card read as a bad core build and rolled back. The launch's setup script now creates the folder and mounts a mode-1777 tmpfs over it inside the game's own mount namespace, keeps a `/dev/shm` the firmware does have as it is, and says so on the launch's stderr when neither works; nothing outside the game sees a change. Backend: `raGlibcSetupText` in `player/ra_glibc.go` (the firmware's `mkdir` beside `mount` and `readlink`); `ra_glibc_test.go` pins the step and that it sits after the namespace check. Not checked: a launch on a handheld with no `/dev/shm` (the fix is reasoned from the report's RetroArch log; no device run), and the shell script was only syntax-checked, not run.
 

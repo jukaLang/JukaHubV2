@@ -689,8 +689,8 @@ function modNamespace() {
 // the live binding. Before that — an importer in a cycle reading it, the Vite pattern where a vendor chunk
 // imports the preload helper back from the entry chunk that imports it — a name that has no value yet reads
 // as a forwarding stub instead of undefined: calling it, constructing it or reading a property of it reaches
-// the real binding at that later moment. Import bindings are copies taken when the importer starts (goja has
-// no live module bindings), so without the stub such an importer would keep undefined for good.
+// the real binding at that later moment. The transformed module's `with` scope reads this namespace on every
+// use, so an exported `let` is live even across a cycle (webdom_module.go, __jh.scope).
 function modNamespaceFor(m) {
   var target = modNamespace();
   m.nsTarget = target;
@@ -771,6 +771,30 @@ function modImportType(opts) {
 function modContext(m) {
   return {
     imp: function (i) { var d = m.deps[i]; return d ? d.ns : modNamespace(); },
+    // The transformed module wraps its body in `with (__jh.scope([...]))`.
+    // Each entry is [local name, dependency index, export name]; every read
+    // goes through the dependency's live namespace, so an exported `let`
+    // stays live and a cycle sees it once its module has run. A local
+    // declaration shadows the with object by the language's own scope rules;
+    // property names never resolve through it. Imported bindings are
+    // read-only, as in a module.
+    scope: function (entries) {
+      var s = objCreate(null);
+      for (var i = 0; i < entries.length; i++) {
+        (function (local, idx, name) {
+          defineProperty(s, local, {
+            enumerable: true,
+            get: function () {
+              var d = m.deps[idx];
+              var ns = d ? d.ns : modNamespace();
+              return name === '*' ? ns : ns[name];
+            },
+            set: function () { throw new TypeError('Assignment to constant variable.'); }
+          });
+        })(str(entries[i][0]), entries[i][1] | 0, str(entries[i][2]));
+      }
+      return s;
+    },
     exp: function (map) {
       var keys = Object.keys(map);
       for (var i = 0; i < keys.length; i++) modExport(m, keys[i], map[keys[i]]);

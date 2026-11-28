@@ -23,6 +23,24 @@ func browserLoadInFlight(variable string) bool {
 	return running
 }
 
+// browserPageLoading reports whether a reader load is still on the wire. A
+// page is published as soon as its markup is parsed, and its scripts, style
+// sheets and pictures keep arriving afterwards — on a heavy site (cnn.com on
+// handheld Wi-Fi) that is most of the wait, and the modal loading card is long
+// gone by then. The screensaver and the dock hold off while a load runs
+// (screensaver.go loadingScreenVisible, ambient.go ambientAutoTick): the page
+// on screen is the one the user is waiting on, not an idle device.
+func browserPageLoading() bool {
+	textBrowserRequestMutex.Lock()
+	defer textBrowserRequestMutex.Unlock()
+	for _, cancel := range textBrowserRequestCancels {
+		if cancel != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // brwDrawLoadProgress draws the running line along the top edge of the page
 // at rect: a band of accent that sweeps across a faint track, 3 px tall.
 // Reduced motion keeps the band still at the left. Render thread.

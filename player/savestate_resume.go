@@ -195,6 +195,22 @@ func prepareGameMenuStates(launcher, romPath string) {
 			}
 		}
 	}
+	// A core whose .info names no system gets no commands at all: RetroArch
+	// 1.20's GET_STATUS answer copies that missing id without checking it and
+	// crashes, and JukaHub asks for the status from the in-game menu
+	// (coreinfo.go, gamepause_ra.go). JukaHub writes ARMSX2's .info itself
+	// (ps2_setup.go); a core installed by hand without one is left alone.
+	if port > 0 && coreFileIsCore(launcher) {
+		if ps2IsCore(launcher) {
+			// This runs before the prepare hooks, and ARMSX2's .info is
+			// JukaHub's own to write (ps2_setup.go).
+			ps2EnsureCoreInfo(launcher)
+		}
+		if coreInfoSystemID(launcher) == "" {
+			logWarn("resume", "%s has no .info with a system id beside it: RetroArch crashes answering GET_STATUS for such a core, so this launch gets no save slots and no pause of its own", filepath.Base(launcher))
+			port = 0
+		}
+	}
 	if port > 0 {
 		gmStatesNoteLaunch(romPath, port)
 	}

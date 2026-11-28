@@ -55,10 +55,26 @@ var (
 const (
 	jukaHubReleaseDownloadBase = "https://github.com/jukaLang/JukaHubV2/releases/latest/download/"
 	releaseInfoFileName        = "release-info.json"
-	// autoUpdateCheckInterval is the anti-flap cooldown between background
-	// release checks. The check itself runs at every startup; the cooldown
-	// only stops a crash-restart loop from hammering the GitHub API.
+	// autoUpdateCheckInterval is how long the background checker waits after a
+	// check that answered, so a release published while the app stays open is
+	// still offered in that session without spending GitHub's hourly lookup
+	// budget.
 	autoUpdateCheckInterval = 30 * time.Minute
+	// autoUpdateLaunchGrace is the crash-loop guard for the check a launch
+	// runs. Only a stamp this recent stands in for it: a check from an earlier
+	// launch may predate a release, and the offer then waited until the user
+	// opened Patch.
+	autoUpdateLaunchGrace = 5 * time.Minute
+	// autoUpdateBusyRetry is how soon the launch tries again when another
+	// Patch operation owned the device at the moment its check ran (the boot's
+	// core pass, a tool install, the update cache). Nothing was asked of the
+	// network, so a short retry costs nothing.
+	autoUpdateBusyRetry = 90 * time.Second
+	// autoUpdateRetryStep spaces the retries after a check that could not reach
+	// GitHub: 5 minutes, then 10, up to autoUpdateCheckInterval. A handheld can
+	// spend its first minutes after power-on associating, and one failure used
+	// to leave the whole session with no offer at all.
+	autoUpdateRetryStep = 5 * time.Minute
 	// autoUpdateMaxFiles bounds a staged release. The TrimUI archive holds
 	// about 40 files now (androidrt/, bin/, lib/, stock_fastboot/ beside the
 	// program); 128 was close enough that one more bundled folder would have
@@ -225,10 +241,11 @@ func releaseStampISO(rel *githubRelease) string {
 // never suppress a check.
 var minSaneClock = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// autoUpdateCheckDue reports whether the background release check may run,
-// given the stamp of the last successful check. Only a recent, sane, past
-// stamp suppresses a check: a missing, garbled, future (a clock that rolled
-// backwards after a power cycle) or implausibly old stamp all allow it.
+// autoUpdateCheckDue reports whether a check that is not a launch's own (the
+// phone page's, companion_update.go) may run, given the stamp of the last
+// successful check. Only a recent, sane, past stamp suppresses a check: a
+// missing, garbled, future (a clock that rolled backwards after a power cycle)
+// or implausibly old stamp all allow it.
 func autoUpdateCheckDue(last string, now time.Time) bool {
 	t, ok := parseReleaseTimestamp(last)
 	if !ok {
@@ -238,6 +255,41 @@ func autoUpdateCheckDue(last string, now time.Time) bool {
 		return true
 	}
 	return now.Sub(t) >= autoUpdateCheckInterval
+}
+
+// autoUpdateLaunchDue reports whether the check a launch runs should go out
+// now. The stamp of the last check is not a reason to stay quiet for the whole
+// launch: a release published since that check is new to this launch, and
+// waiting for Patch → Check for updates is exactly what the startup check
+// exists to spare. Only a check from the last few minutes is trusted to stand
+// in for it, which keeps a crash-restart loop from spending GitHub's hourly
+// lookup budget.
+func autoUpdateLaunchDue(last string, now time.Time) bool {
+	t, ok := parseReleaseTimestamp(last)
+	if !ok || now.Before(t) || t.Before(minSaneClock) || now.Before(minSaneClock) {
+		return true
+	}
+	return now.Sub(t) >= autoUpdateLaunchGrace
+}
+
+// autoUpdateNextWait is how long the background checker waits after a check:
+// the normal interval after one that answered, a short retry while another
+// Patch operation owns the device, and a back-off (failures past 0) after one
+// that could not reach GitHub, capped at autoUpdateCheckInterval.
+func autoUpdateNextWait(err error, failures int) time.Duration {
+	switch {
+	case err == nil:
+		return autoUpdateCheckInterval
+	case errors.Is(err, errAutoUpdateInProgress):
+		return autoUpdateBusyRetry
+	}
+	if failures < 1 {
+		failures = 1
+	}
+	if max := int(autoUpdateCheckInterval / autoUpdateRetryStep); failures > max {
+		failures = max
+	}
+	return time.Duration(failures) * autoUpdateRetryStep
 }
 
 // installedReleaseTime returns the stamped release of the running install.
@@ -606,10 +658,11 @@ func announceAvailableUpdate() {
 		Action: notifAction{Label: "Install update", Kind: notifActUpdate}})
 }
 
-// startAutoUpdateCheck runs the startup update check in the background. It is
-// best-effort and never installs: a newer release is only advertised, and the
-// Patch scene asks the user before anything is downloaded. Offline launches and
-// API failures are logged, never surfaced as startup errors.
+// startAutoUpdateCheck runs the launch's update check in the background, and
+// keeps it going while the app stays open. It is best-effort and never
+// installs: a newer release is only advertised, and the Patch scene asks the
+// user before anything is downloaded. Offline launches and API failures are
+// logged, never surfaced as startup errors.
 func startAutoUpdateCheck(config *Config) {
 	// The deferred startup queue runs on the main thread, the only place the
 	// settings may be read; the goroutines below read the mirrors.
@@ -628,7 +681,6 @@ func startAutoUpdateCheck(config *Config) {
 		// that never reaches it used to keep the chip and the boot toast forever.
 		pruneStaleUpdateAdvertisement()
 		patchStateMu.Lock()
-		last := patchState.AutoUpdateCheckedAt
 		pending := patchState.AvailableUpdateTag != ""
 		patchStateMu.Unlock()
 
@@ -639,16 +691,43 @@ func startAutoUpdateCheck(config *Config) {
 			announceAvailableUpdate()
 		}
 
-		if !autoUpdateCheckDue(last, time.Now()) {
-			return
-		}
-		_, err := runAutoUpdateAttempts(func() error { return checkForUpdateOnce(config) }, autoUpdateCheckAttempts, time.Sleep, func(attempt int, err error) {
-			logPatch("auto-update check failed (%d/%d): %v", attempt, autoUpdateCheckAttempts, err)
-		})
-		if errors.Is(err, errAutoUpdateInProgress) {
-			// Worth a log line: a skipped check means this boot never reaches
-			// the release feed, which otherwise looks like a silent updater.
-			logPatch("auto-update: check skipped, another Patch operation is running")
+		// The launch's own check, then one every autoUpdateCheckInterval for as
+		// long as the app stays open. A single check at start was not enough: a
+		// handheld spends its first seconds after power-on associating, and a
+		// release published while the app was left running waited for the user
+		// to open Patch. A check that found another Patch operation or no
+		// network is tried again sooner, so the offer still appears in this
+		// session.
+		wait := time.Duration(0)
+		failures := 0
+		for {
+			if wait > 0 {
+				time.Sleep(wait)
+			}
+			patchStateMu.Lock()
+			last := patchState.AutoUpdateCheckedAt
+			patchStateMu.Unlock()
+			if wait == 0 && !autoUpdateLaunchDue(last, time.Now()) {
+				// A check minutes ago (a crash-restart loop, or the phone's page)
+				// is recent enough: wait for the normal interval instead of asking
+				// GitHub twice.
+				wait = autoUpdateCheckInterval
+				continue
+			}
+			_, err := runAutoUpdateAttempts(func() error { return checkForUpdateOnce(config) }, autoUpdateCheckAttempts, time.Sleep, func(attempt int, err error) {
+				logPatch("auto-update check failed (%d/%d): %v", attempt, autoUpdateCheckAttempts, err)
+			})
+			if errors.Is(err, errAutoUpdateInProgress) {
+				// Worth a log line: a skipped check means this boot never reaches
+				// the release feed, which otherwise looks like a silent updater.
+				logPatch("auto-update: check skipped, another Patch operation is running")
+			}
+			if err != nil {
+				failures++
+			} else {
+				failures = 0
+			}
+			wait = autoUpdateNextWait(err, failures)
 		}
 	}()
 }
@@ -816,7 +895,11 @@ func StageJukaHubUpdate(ctx context.Context, config *Config, rel *githubRelease)
 	// A truncated or swapped archive is caught here, before it is unpacked: the
 	// handheld's Wi-Fi drops mid-download often enough that a corrupt file used
 	// to surface as "archive contains no JukaHub executable".
-	if err := downloadToFile(ctx, client, assetURL, archivePath, expectSHA, patchMaxDownload); err != nil {
+	// The install bar is up when the caller opened it (the header chip and the
+	// prompt do); reporting the bytes is what turns its indeterminate shimmer
+	// into a real percentage, with the transferred size and the time left under
+	// it. Without this the card read "Received 0 B" for the whole download.
+	if err := downloadToFileProgress(ctx, client, assetURL, archivePath, expectSHA, patchMaxDownload, installBarProgress); err != nil {
 		patchRowStatus(ComponentApp, StatusFailed)
 		return fmt.Errorf("download failed: %w", err)
 	}

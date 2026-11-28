@@ -1,9 +1,79 @@
 package main
 
 import (
+	"reflect"
 	"testing"
 	"time"
 )
+
+func TestMBridgeTextEventsTypePhoneText(t *testing.T) {
+	// H is shifted, i is a plain letter, and ! is Shift+1: the three shapes
+	// the phone's textarea sends. Each key has its own press and release frame.
+	want := []evdevEvent{
+		{Type: evdevEvKey, Code: evdevKeyLeftShift, Value: 1},
+		{Type: evdevEvKey, Code: 35, Value: 1},
+		{Type: evdevEvSyn, Code: evdevSynReport},
+		{Type: evdevEvKey, Code: 35, Value: 0},
+		{Type: evdevEvKey, Code: evdevKeyLeftShift, Value: 0},
+		{Type: evdevEvSyn, Code: evdevSynReport},
+		{Type: evdevEvKey, Code: 23, Value: 1},
+		{Type: evdevEvSyn, Code: evdevSynReport},
+		{Type: evdevEvKey, Code: 23, Value: 0},
+		{Type: evdevEvSyn, Code: evdevSynReport},
+		{Type: evdevEvKey, Code: evdevKeyLeftShift, Value: 1},
+		{Type: evdevEvKey, Code: 2, Value: 1},
+		{Type: evdevEvSyn, Code: evdevSynReport},
+		{Type: evdevEvKey, Code: 2, Value: 0},
+		{Type: evdevEvKey, Code: evdevKeyLeftShift, Value: 0},
+		{Type: evdevEvSyn, Code: evdevSynReport},
+	}
+	if got := mbridgeTextEvents("Hi!"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("Hi! events = %#v\nwant %#v", got, want)
+	}
+}
+
+func TestMBridgeTextKeyUsesKeyboardRows(t *testing.T) {
+	for _, tc := range []struct {
+		r    rune
+		code uint16
+	}{
+		{'q', 16}, {'p', 25},
+		{'a', 30}, {'l', 38},
+		{'z', 44}, {'m', 50},
+		{'0', 11}, {'9', 10},
+	} {
+		code, shift, ok := mbridgeTextKey(tc.r)
+		if !ok || shift || code != tc.code {
+			t.Errorf("%q = (%d, %v, %v), want code %d without Shift", tc.r, code, shift, ok, tc.code)
+		}
+	}
+	code, shift, ok := mbridgeTextKey('A')
+	if !ok || !shift || code != 30 {
+		t.Fatalf("A = (%d, %v, %v), want Shift+30", code, shift, ok)
+	}
+	if events := mbridgeTextEvents("é"); len(events) != 0 {
+		t.Fatalf("unsupported text produced %#v; want nothing", events)
+	}
+}
+
+func TestMBridgeNamedKeyEvents(t *testing.T) {
+	events, ok := mbridgeNamedKeyEvents("enter")
+	if !ok {
+		t.Fatal("enter is not a named key")
+	}
+	want := []evdevEvent{
+		{Type: evdevEvKey, Code: evdevKeyEnter, Value: 1},
+		{Type: evdevEvSyn, Code: evdevSynReport},
+		{Type: evdevEvKey, Code: evdevKeyEnter, Value: 0},
+		{Type: evdevEvSyn, Code: evdevSynReport},
+	}
+	if !reflect.DeepEqual(events, want) {
+		t.Fatalf("enter events = %#v\nwant %#v", events, want)
+	}
+	if _, ok := mbridgeNamedKeyEvents("a"); ok {
+		t.Fatal("a gamepad button was accepted as a Windows key")
+	}
+}
 
 func TestWineStartTogglesKeyboardWithoutChangingQuitChord(t *testing.T) {
 	now := time.Unix(100, 0)

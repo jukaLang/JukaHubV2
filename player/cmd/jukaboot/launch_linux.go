@@ -6,8 +6,11 @@ package main
 // shell and its forks. Same folders, boot.log lines, environment, boot frame
 // checks and restart rules (the in-place update restart, the screen
 // hand-off, "Restart JukaHub", a start that failed only because the drivers
-// were still loading, three quick failures). launch.sh stays in the image for
-// the shell init; a change to one belongs in the other.
+// were still loading, three quick failures). It also watches an update's
+// first starts like launch.sh: the same probation plan and .start-check, a
+// SIGABRT when the new build is not ready in time, and the same restore and
+// .update-rescued note. launch.sh stays in the image for the shell init; a
+// change to one belongs in the other.
 //
 // One addition: when /dev/fb0 is not there yet at the start (the display
 // driver is a module still loading), the boot frame is put on the panel as
@@ -70,6 +73,12 @@ func (b *booter) runLauncher() {
 		if !isDir(appDir) {
 			break
 		}
+		// Finish a restore a power cut stopped before the update check starts
+		// another one. Then watch this start if a plan is in force.
+		if isFile(appDir + "/" + probationRestoring) {
+			probationResume(appDir, logPath)
+		}
+		probation := probationStart(appDir, logPath)
 		out, err := unix.Open(logPath, unix.O_WRONLY|unix.O_APPEND|unix.O_CREAT|unix.O_CLOEXEC, 0o644)
 		if err != nil {
 			out = -1
@@ -80,6 +89,16 @@ func (b *booter) runLauncher() {
 		}
 		pid, done, err := b.spawn(appDir+"/JukaHub", []string{"./JukaHub"}, spawnOpts{
 			dir: appDir, env: setEnv(env, "JUKAHUB_BOOTFRAME", flag), out: out, commit: true, wait: true})
+		var watchStop chan struct{}
+		var watchDone chan struct{}
+		if err == nil && probation != nil {
+			watchStop = make(chan struct{})
+			watchDone = make(chan struct{})
+			go func(st *probationState, appPID int) {
+				defer close(watchDone)
+				probationWatch(appDir, logPath, appPID, st.plan, st.limit, watchStop)
+			}(probation, pid)
+		}
 		if out >= 0 {
 			_ = unix.Close(out)
 		}
@@ -97,6 +116,12 @@ func (b *booter) runLauncher() {
 			status = <-done
 			b.tl.mark("JukaHub ended with status " + strconv.Itoa(status))
 		}
+		// The watchdog goes as soon as the app is gone, before the verdict
+		// reads what it left. It never acts on a later process.
+		if watchStop != nil {
+			close(watchStop)
+			<-watchDone
+		}
 		_ = os.WriteFile(appDir+"/.last-exit", []byte(strconv.Itoa(status)+" "+strconv.Itoa(pid)+"\n"), 0o644)
 		if b.shuttingDown.Load() {
 			return
@@ -113,6 +138,26 @@ func (b *booter) runLauncher() {
 				time.Sleep(100 * time.Millisecond)
 			}
 			continue
+		}
+		// The update check's verdict. A start that failed it is undone and
+		// the restored build starts right away, as launch.sh does.
+		if probation != nil {
+			st := probation
+			probation = nil
+			if why, seen, undo := probationVerdict(appDir, logPath, st, pid, status, b.shuttingDown.Load()); undo {
+				appendLine(logPath, "update check: "+st.plan.To+" did not start ("+why+", exit code "+strconv.Itoa(status)+"); putting "+probationFrom(st.plan)+" back")
+				if err := probationRestore(appDir, st.plan, why, seen, status, pid, st.logAt); err == nil {
+					probationDrop(appDir)
+					_ = os.Remove(appDir + "/.restart-now")
+					_ = os.Remove(appDir + "/.screen-handoff")
+					syncAll()
+					appendLine(logPath, "update check: "+probationFrom(st.plan)+" is back; starting it")
+					continue
+				} else {
+					appendLine(logPath, "update check: cannot put the previous version back: "+err.Error())
+				}
+				probationDrop(appDir)
+			}
 		}
 		if isFile(appDir + "/.screen-handoff") {
 			handoff := firstLine(appDir + "/.screen-handoff")
@@ -177,6 +222,7 @@ func (b *booter) jukahubEnv() []string {
 		{"HOME", dataDir},
 		{"JUKAHUB_LAUNCHED_BY", "launch.sh"},
 		{"JUKAHUB_SCREEN_HANDOFF", "1"},
+		{"JUKAHUB_UPDATE_PROBATION", "1"},
 		{"JUKAHUB_DEVICE_MODEL", "trimui-smart-pro"},
 		{"CLR_OPENSSL_VERSION_OVERRIDE", "1.1"},
 		{"BIOS_PATH", cardDir + "/Bios"},

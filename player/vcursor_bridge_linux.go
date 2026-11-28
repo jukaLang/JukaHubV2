@@ -43,7 +43,9 @@ package main
 // differently (wineInputStart): the device is made before Weston starts, so
 // Weston finds it, whatever the switch says; the pad is the mouse from the
 // start; the device also types the keys of the Windows-app layout (layoutKey,
-// vcursor_evdev.go); and the chord or Menu only lets go of the pad — the
+// vcursor_evdev.go) and the text a phone sends through the Phone Companion
+// (companion.go, companionSink; read the text while the screen is parked, so
+// it does not wait for the program to end); and the chord or Menu only lets go of the pad — the
 // device stays until the session ends, because a compositor that looks for
 // devices once would not find a new one.
 
@@ -100,6 +102,23 @@ var wineInput struct {
 	done    chan struct{}
 	once    *sync.Once
 	live    atomic.Bool
+	// textMu guards typing, the phone companion's text waiting for the
+	// program's first frame or for the next bridge step. It is separate from
+	// mu: HTTP handlers append without taking the session-start lock.
+	textMu sync.Mutex
+	typing []wineInputAction
+}
+
+// wineInputTypingMax bounds text the phone sent faster than the bridge could
+// type it. The oldest chunks go first: a stale keystroke is worse than a
+// missing one.
+const wineInputTypingMax = 32
+
+// wineInputAction is one piece of phone input: text to type, or one named key
+// to tap. key is one of mbridgeNamedKeyEvents' names.
+type wineInputAction struct {
+	text string
+	key  string
 }
 
 func init() {
@@ -191,6 +210,7 @@ func wineInputStart(p mbridgeParams, quit func()) (func(), error) {
 	if wineInput.running {
 		return func() {}, errors.New("the pad is already a mouse for another Windows program")
 	}
+	wineInputResetTyping()
 	s := &mbridgeSession{padFD: -1, mouseFD: -1, buf: make([]byte, mbridgeReadEvents*evdevEventSize), wine: true, wantOn: true, quit: quit}
 	s.eng.p = p
 	now := time.Now()
@@ -230,6 +250,65 @@ func wineInputShutdown() {
 	}
 }
 
+// wineInputQueueCompanion routes a phone companion action into the running
+// Windows-app bridge. It returns false when no such bridge is live, so the
+// caller can put the action in the ordinary main-loop queue instead. While a
+// program owns the screen the main loop is parked, so text would otherwise
+// wait until the program ended.
+func wineInputQueueCompanion(ev companionEvent) bool {
+	if ev.Kind != companionEventText && ev.Kind != companionEventKey {
+		return false
+	}
+	wineInput.mu.Lock()
+	running := wineInput.running
+	wineInput.mu.Unlock()
+	if !running {
+		return false
+	}
+	if ev.Kind == companionEventText {
+		wineInputQueueTyping(wineInputAction{text: ev.Text})
+		return true
+	}
+	// The bridge knows the keys a Windows program needs; a gamepad button name
+	// has no meaning to the uinput keyboard. It is dropped rather than left in
+	// the main-loop queue, where it would fire after the program ended.
+	if _, ok := mbridgeNamedKeyEvents(ev.Text); !ok {
+		return true
+	}
+	wineInputQueueTyping(wineInputAction{key: ev.Text})
+	return true
+}
+
+// wineInputQueueTyping appends one action, dropping the oldest when a phone
+// sends faster than the bridge can type.
+func wineInputQueueTyping(a wineInputAction) {
+	wineInput.textMu.Lock()
+	defer wineInput.textMu.Unlock()
+	if len(wineInput.typing) >= wineInputTypingMax {
+		wineInput.typing = append([]wineInputAction(nil), wineInput.typing[1:]...)
+	}
+	wineInput.typing = append(wineInput.typing, a)
+}
+
+// wineInputTakeTyping removes and returns the queued actions.
+func wineInputTakeTyping() []wineInputAction {
+	wineInput.textMu.Lock()
+	defer wineInput.textMu.Unlock()
+	if len(wineInput.typing) == 0 {
+		return nil
+	}
+	actions := wineInput.typing
+	wineInput.typing = nil
+	return actions
+}
+
+// wineInputResetTyping discards text from a previous session.
+func wineInputResetTyping() {
+	wineInput.textMu.Lock()
+	wineInput.typing = nil
+	wineInput.textMu.Unlock()
+}
+
 // mbridgeRunWine is a Windows-app session's goroutine: the pad stays the
 // mouse until the session ends (stop), the user hands it back (the chord or
 // Menu, and the chord again takes it), or an alarm rings — JukaHub then needs
@@ -247,6 +326,7 @@ func mbridgeRunWine(s *mbridgeSession, stop <-chan struct{}, done chan<- struct{
 		close(done)
 	}()
 	defer s.closeAll()
+	defer wineInputResetTyping()
 	var retryAt time.Time
 	for {
 		select {
@@ -254,6 +334,7 @@ func mbridgeRunWine(s *mbridgeSession, stop <-chan struct{}, done chan<- struct{
 			return
 		default:
 		}
+		s.typePending()
 		now := time.Now()
 		if alarmFiringActive() {
 			// The pad is let go and closed (the device stays): the presses
@@ -375,6 +456,35 @@ func mbridgeRun(p mbridgeParams, stop <-chan struct{}, done chan<- struct{}) {
 			time.Sleep(mbridgeMoveEvery)
 		} else {
 			time.Sleep(mbridgeWatchEvery)
+		}
+	}
+}
+
+// typePending writes the phone companion's queued text to the JukaHub Mouse
+// device. It waits until the program has its first frame (wineInputLive), so
+// text sent during Windows startup cannot land in JukaHub's own screen, and it
+// leaves the queue alone while the device does not exist. Typing does not
+// touch the mouse engine: the pad stays the program's mouse.
+func (s *mbridgeSession) typePending() {
+	if !s.wine || s.mouseFD < 0 || !wineInput.live.Load() || alarmFiringActive() {
+		return
+	}
+	for _, action := range wineInputTakeTyping() {
+		var events []evdevEvent
+		if action.text != "" {
+			events = mbridgeTextEvents(action.text)
+		} else {
+			var ok bool
+			if events, ok = mbridgeNamedKeyEvents(action.key); !ok {
+				continue
+			}
+		}
+		if len(events) == 0 {
+			continue
+		}
+		if err := s.writeEvents(s.mouseFD, events); err != nil {
+			s.note("the keyboard stopped: " + err.Error())
+			return
 		}
 	}
 }

@@ -1560,6 +1560,14 @@ func ambientAutoTick(config *Config, now time.Time) {
 	if installInProgress() || patchInstallBusy() {
 		return
 	}
+	// A browser page still on the wire is progress the user is watching, and
+	// the reader draws it before its pictures and fonts arrive
+	// (browserPageLoading). Restart the idle clock, as the screensaver's gate
+	// does, so the dock waits its full timeout after the load ends.
+	if browserPageLoading() {
+		noteUserInputTime(now)
+		return
+	}
 	if ambientShouldEnter(ambientReadStatus(now).charging, userInputAge(now), ambientDockIdleTimeout, screensaverIdleTimeout) {
 		ambientEnter(config)
 	}
