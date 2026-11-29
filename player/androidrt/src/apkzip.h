@@ -5,9 +5,9 @@
  * fit the 1 GB device's tmpfs — Minecraft ships several hundred MB),
  * AndroidManifest.xml (package and activity names) and classes*.dex (which
  * Java classes the app defines — the JNI layer's notion of "this class
- * exists"). Stored entries are read in place with pread; deflated ones are
- * inflated through the device's own zlib (dlopen("libz.so.1"), no headers
- * or link-time dependency). ZIP64 central directories are supported.
+ * exists"). Stored entries are read in place; deflated ones are decoded by
+ * inflate.c, this runtime's own RFC 1951 decoder, so no zlib has to exist on
+ * the device or on a host. ZIP64 central directories are supported.
  */
 #ifndef ANDROIDRT_APKZIP_H
 #define ANDROIDRT_APKZIP_H
@@ -60,7 +60,8 @@ int64_t apak_zipStreamSeek(ApakZipStream *s, int64_t offset, int whence);
 int64_t apak_zipStreamTell(const ApakZipStream *s);
 void apak_zipStreamClose(ApakZipStream *s);
 
-/* Which zlib the runtime inflates with ("" when none could be loaded). */
+/* What inflates a deflated entry: always "built-in" now that inflate.c is
+ * part of the runtime. Kept because the runner and the asset log name it. */
 const char *apak_zipInflateLib(void);
 
 #endif /* ANDROIDRT_APKZIP_H */

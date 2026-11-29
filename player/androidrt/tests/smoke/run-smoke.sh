@@ -88,12 +88,239 @@ case "$(uname -s)" in
     *) PLATFORM=linux ;;
 esac
 
+JNILIBS=""
+if [ "$PLATFORM" = linux ]; then JNILIBS="-ldl -lm"; fi
+
 MAPBIN="$WORK/gamepadmap"
 [ "$PLATFORM" = windows ] && MAPBIN="$MAPBIN.exe"
 $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/fake_gamepadmap.c" "$SRC/gamepadmap.c" \
     -o "$MAPBIN" -lm
 run_to "$WORK/gamepadmap.log" "$MAPBIN"
 expect_rc "controller mapping and axis calibration" 0
+
+# ── 0a. the WAV decoder and mixer behind SoundPool ──────────────
+# android.media.SoundPool plays a game's own WAV effects (src/wavmix.c). The
+# test builds the WAV variants a title ships, decodes them, and mixes frames
+# itself, so the level, panning, rate and looping are checked as numbers.
+# Without a sound device the mixer paces silently, which is this host.
+echo "== SoundPool: the WAV decoder and mixer =="
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/wavmix_test.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/dlport.c" \
+    -o "$WORK/wavmix" $JNILIBS -pthread -lm
+run_to "$WORK/wavmix.log" "$WORK/wavmix"
+expect_rc "the WAV decoder and mixer" 0
+expect "every mixer check passed" "$WORK/wavmix.log" "SUCCESS: every wavmix check passed"
+if grep -q '^FAIL: ' "$WORK/wavmix.log"; then grep '^FAIL: ' "$WORK/wavmix.log"; fi
+
+# ── 0. the services an app asks for at startup ────────────────────────
+# jnibase.c answers getSystemService for connectivity, power (and its wake
+# lock), the vibrator, the battery and the display, plus android.os.Environment
+# — the classes a native app that is not a game reaches for before its first
+# frame. The test drives them through the JNIEnv function table the way
+# compiled JNI code does, with no runner, device or GPU involved.
+echo "== JNI services: what getSystemService answers =="
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jniservices_test.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+    "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
+    "$SRC/logshim.c" \
+    -o "$WORK/jniservices" $JNILIBS -pthread -lm
+rm -rf "$WORK/jnisvc"
+run_to "$WORK/jniservices.log" env JNISERVICES_ROOT="$WORK/jnisvc" "$WORK/jniservices"
+expect_rc "the services an app asks for answer" 0
+expect "every service check passed" "$WORK/jniservices.log" "SUCCESS: every service check passed"
+if grep -q '^FAIL: ' "$WORK/jniservices.log"; then grep '^FAIL: ' "$WORK/jniservices.log"; fi
+
+# ── 0a2. assets read out of a real APK, every deflate shape ───────────
+# An app's assets live inside its APK and are nearly all DEFLATE, so the
+# runtime decodes them itself (src/inflate.c) instead of depending on the
+# firmware's zlib. The test writes a real zip whose entries are stored, a
+# fixed-Huffman block, a dynamic-Huffman block, several blocks in one stream
+# and an entry far from the start of the file, then reads them back through
+# apkzip and requires the exact bytes; bad streams must be clean errors.
+# With a real APK it then decodes every entry that archive declares.
+APK="${ANDROIDRT_APK:-}"
+for candidate in "$HERE/../../../../tmp/apkstore-trial/penguin.apk" "$HERE/fixtures/penguin-dash.apk"; do
+    if [ -z "$APK" ] && [ -f "$candidate" ]; then APK="$candidate"; fi
+done
+echo "== APK assets: stored, fixed, dynamic, multi-block =="
+APKZIP_TEST="$WORK/apkzip_test"
+[ "$PLATFORM" = windows ] && APKZIP_TEST="$APKZIP_TEST.exe"
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/apkzip_test.c" "$SRC/apkzip.c" "$SRC/inflate.c" \
+    -o "$APKZIP_TEST" -pthread
+APKZIP_ARGS="$WORK/apk-assets.zip"
+if [ -n "${APK:-}" ] && [ -f "$APK" ]; then APKZIP_ARGS="$APKZIP_ARGS $APK"; fi
+run_to "$WORK/apkzip.log" "$APKZIP_TEST" $APKZIP_ARGS
+expect_rc "the APK entry reader" 0
+expect "every entry shape decodes to exact bytes" "$WORK/apkzip.log" \
+    "SUCCESS: every APK entry check passed"
+expect "a fixed-Huffman entry decodes" "$WORK/apkzip.log" \
+    "PASS: a fixed-Huffman entry decodes to exact bytes"
+expect "a dynamic-Huffman entry decodes" "$WORK/apkzip.log" \
+    "PASS: a dynamic-Huffman entry decodes to exact bytes"
+expect "a multi-block entry decodes" "$WORK/apkzip.log" \
+    "PASS: a multi-block entry decodes to exact bytes"
+expect "an entry at a non-zero offset decodes" "$WORK/apkzip.log" \
+    "PASS: an entry at a non-zero offset decodes to exact bytes"
+expect "a truncated stream is a clean error" "$WORK/apkzip.log" \
+    "PASS: a truncated stream is a clean error with a reason"
+if [ -z "${APK:-}" ] || [ ! -f "$APK" ]; then
+    echo "  (no APK on this host: the fixture archive is the whole check)"
+else
+    expect "every entry in the real APK decodes to its declared size" "$WORK/apkzip.log" \
+        "PASS: every entry in the real APK decodes to its declared size"
+fi
+if grep -q '^FAIL: ' "$WORK/apkzip.log"; then grep '^FAIL: ' "$WORK/apkzip.log"; fi
+
+# ── 0b. one real title's Java surface, measured from its APK ──────────
+# Penguin Dash is the store's tested free game. Its classes.dex holds only
+# BuildConfig/R, so it starts in native code, and its library names exactly
+# three framework classes (java/lang/String, android/media/SoundPool,
+# android/media/MediaPlayer). Those names are read back out of the APK here
+# when one is available, and every call the app makes on them is then driven
+# through the JNIEnv tables with GetMethodID — an instance lookup, so a
+# member registered as static by mistake would not be found. The report the
+# run prints must say zero unknown classes and zero unimplemented members.
+echo "== Penguin Dash: the Java surface its APK asks for =="
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jniapp_test.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+    "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
+    "$SRC/logshim.c" \
+    -o "$WORK/jniapp" $JNILIBS -pthread -lm
+rm -rf "$WORK/jniapp-roots"
+# No extracted .so and no extracted effect: the library, the surface and the
+# effect all come out of the archive through apkzip + inflate.c.
+run_to "$WORK/jniapp.log" env JNISERVICES_ROOT="$WORK/jniapp-roots" "$WORK/jniapp" "$APK"
+expect_rc "Penguin Dash's startup JNI calls answer" 0
+expect "every call the app makes is implemented" "$WORK/jniapp.log" "SUCCESS: Penguin Dash's startup path is answered"
+expect "its compatibility report is clean" "$WORK/jniapp.log" \
+    "report: 0 unknown classes, 0 APK classes without implementation, 0 unimplemented members (0 called)"
+if [ -n "$APK" ]; then
+    expect "the surface was read out of the APK" "$WORK/jniapp.log" "the library asks for android/media/SoundPool"
+    expect "the game's effect is read from inside the APK" "$WORK/jniapp.log" \
+        "PASS: AAsset_read returns exactly the archive's bytes"
+    expect "SoundPool decodes the effect straight from the APK" "$WORK/jniapp.log" \
+        "PASS: SoundPool.load decodes it straight out of the APK"
+    expect "the decoded effect is the file's own length" "$WORK/jniapp.log" \
+        "PASS: the decoded effect is the file's own length"
+fi
+if grep -q '^FAIL: ' "$WORK/jniapp.log"; then grep '^FAIL: ' "$WORK/jniapp.log"; fi
+
+# ── 0c. a second real app, measured from its own library ─────────────
+# GameBase ships no DEX at all: a manifest, assets, and one 94 MB
+# lib/arm64-v8a/libgame_base.so (a Rust game on the jni crate). Its Java
+# surface is read out of that library and driven through the JNIEnv tables —
+# the Activity's window, decor view, assets and Application, the
+# KeyCharacterMap and InputDevice an android-activity launch asks for,
+# Build$VERSION.SDK_INT, and the audio devices an audio backend enumerates
+# before it opens a stream. The compatibility report must stay clean.
+GAMEAPK="${ANDROIDRT_GAME_APK:-}"
+if [ -z "$GAMEAPK" ] && [ -f "$HERE/../../../../tmp/apkstore-trial/gamebase.apk" ]; then
+    GAMEAPK="$HERE/../../../../tmp/apkstore-trial/gamebase.apk"
+fi
+if [ -n "$GAMEAPK" ] && [ -f "$GAMEAPK" ]; then
+    echo "== GameBase: a second app's Java surface, measured from its library =="
+    JNIGAME_BIN="$WORK/jnigame"
+    [ "$PLATFORM" = windows ] && JNIGAME_BIN="$JNIGAME_BIN.exe"
+    $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jnigame_test.c" \
+        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+        "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
+        -o "$JNIGAME_BIN" $JNILIBS -pthread -lm
+    rm -rf "$WORK/jnigame-root"
+    run_to "$WORK/jnigame.log" env JNIGAME_ROOT="$WORK/jnigame-root" "$JNIGAME_BIN" "$GAMEAPK"
+    expect_rc "the second app's measured calls answer" 0
+    expect "its surface is answered" "$WORK/jnigame.log" \
+        "SUCCESS: the second app's measured Java surface is answered"
+    expect "its compatibility report is clean" "$WORK/jnigame.log" \
+        "report: 0 unknown classes, 0 APK classes without implementation, 0 unimplemented members (0 called)"
+    expect "its audio devices enumerate" "$WORK/jnigame.log" \
+        "PASS: AudioManager.getDevices() lists the speaker and the microphone"
+    if grep -q '^FAIL: ' "$WORK/jnigame.log"; then grep '^FAIL: ' "$WORK/jnigame.log"; fi
+else
+    echo "== GameBase: skipped (no gamebase.apk on this host) =="
+fi
+
+# ── 0d. a shipped title's music: Ogg Vorbis out of the APK, decoded ────
+# Penguin Dash's effects are WAV; its ten music tracks are Ogg Vorbis, and it
+# plays them through android.media.MediaPlayer (SFML's sf::Music hands the file
+# to MediaPlayer on Android). The test reads two real tracks out of the APK —
+# one 44.1 kHz, one already 48 kHz — decodes them through the mixer's PCM entry
+# point, checks the decoded length against the stream's own granule position,
+# mixes a second of it and requires audible RMS, then drives MediaPlayer's
+# setDataSource/prepare/start/getDuration/getCurrentPosition/seekTo/pause/
+# release through the JNIEnv tables and mixes the player's own audio.
+MUSICAPK="${ANDROIDRT_MUSIC_APK:-}"
+if [ -z "$MUSICAPK" ] && [ -f "$HERE/../../../../tmp/apkstore-trial/penguin.apk" ]; then
+    MUSICAPK="$HERE/../../../../tmp/apkstore-trial/penguin.apk"
+fi
+if [ -n "$MUSICAPK" ] && [ -f "$MUSICAPK" ]; then
+    echo "== Ogg Vorbis music: a real title's tracks, decoded and played =="
+    OGGBIN="$WORK/oggmusic"
+    [ "$PLATFORM" = windows ] && OGGBIN="$OGGBIN.exe"
+    $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/oggmusic_test.c" \
+        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+        "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
+        -o "$OGGBIN" $JNILIBS -pthread -lm
+    rm -rf "$WORK/oggmusic-root"
+    run_to "$WORK/oggmusic.log" env OGGMUSIC_ROOT="$WORK/oggmusic-root" "$OGGBIN" "$MUSICAPK"
+    expect_rc "a real title's music decodes and plays" 0
+    expect "the decoded track is audible" "$WORK/oggmusic.log" \
+        "PASS: assets/music/race1-jt.ogg's decoded PCM is audible (nonzero RMS)"
+    expect "its duration is the file's own" "$WORK/oggmusic.log" \
+        "getDuration() is the decoded track's real length"
+    expect "its music reaches the sink through MediaPlayer" "$WORK/oggmusic.log" \
+        "the player's music reaches the sink as audible PCM"
+    if grep -q '^FAIL: ' "$WORK/oggmusic.log"; then grep '^FAIL: ' "$WORK/oggmusic.log"; fi
+else
+    echo "== Ogg Vorbis music: skipped (no penguin.apk on this host) =="
+fi
+
+# ── 0e. a second title's own audio: GameBase's bounce.wav ────────────
+# GameBase is Bevy → cpal → oboe → OpenSL ES: it decodes its own sound and
+# pushes float32 through an Android simple buffer queue. The test reads
+# assets/bounce.wav out of the APK, decodes it through the mixer's PCM entry
+# point (length checked against the RIFF header, not the decoder), answers the
+# AudioTrack.getMinBufferSize probe cpal makes before it picks a stream config
+# (96 kHz refused, 48 kHz stereo float32 accepted, so the app lands on the
+# mixer's own rate), then creates a player exactly as oboe does — PCM_EX
+# float32, ANDROIDSIMPLEBUFFERQUEUE, ANDROIDCONFIGURATION — and requires the
+# title's own samples to reach the mixer with the play interface reporting the
+# track's position, state and buffer callbacks. MediaPlayer on the same asset
+# closes the loop on duration and isPlaying.
+if [ -n "$GAMEAPK" ] && [ -f "$GAMEAPK" ]; then
+    echo "== GameBase audio: its bounce.wav, from the APK to the sink =="
+    GBAUDIO_BIN="$WORK/gbaudio"
+    [ "$PLATFORM" = windows ] && GBAUDIO_BIN="$GBAUDIO_BIN.exe"
+    $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/gbaudio_test.c" \
+        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+        "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" "$SRC/openslessim.c" \
+        -o "$GBAUDIO_BIN" $JNILIBS -pthread -lm
+    mkdir -p "$WORK/gbaudio-root"
+    # The mixer's writer thread is off so the probe drives the mix itself and
+    # nothing here depends on wall-clock pacing; the archive is the title's.
+    run_to "$WORK/gbaudio.log" env WAVMIX_NO_THREAD=1 ANDROIDPAK_APK="$GAMEAPK" \
+        GBAUDIO_ROOT="$WORK/gbaudio-root" "$GBAUDIO_BIN" "$GAMEAPK"
+    expect_rc "GameBase's own audio decodes and reaches the sink" 0
+    expect "its asset decodes through the mixer's PCM entry point" "$WORK/gbaudio.log" \
+        "PASS: the mixer decodes bounce.wav through its PCM entry point"
+    expect "the decoded length is the header's own 180 ms" "$WORK/gbaudio.log" \
+        "PASS: the decoded length is the header's own 180 ms"
+    expect "the decoded PCM is audible" "$WORK/gbaudio.log" \
+        "PASS: the decoded PCM is audible (nonzero RMS)"
+    expect "the app's PCM_EX float32 player is created" "$WORK/gbaudio.log" \
+        "PASS: CreateAudioPlayer takes Android's buffer queue + PCM_EX float32"
+    expect "the app's float32 PCM is audible through the mixer" "$WORK/gbaudio.log" \
+        "PASS: the app's own audio reaches the mixer and is audible"
+    expect "every enqueued buffer called back" "$WORK/gbaudio.log" \
+        "PASS: every enqueued buffer completed and called back"
+    expect "the player reports the track's own position" "$WORK/gbaudio.log" \
+        "PASS: GetPosition reaches the track's own 180 ms"
+    expect "96 kHz is refused so the app lands on 48 kHz" "$WORK/gbaudio.log" \
+        "PASS: 96 kHz is refused (the board's codec cannot play it)"
+    expect "MediaPlayer reports the asset's duration" "$WORK/gbaudio.log" \
+        "PASS: getDuration() is the file's own length"
+    if grep -q '^FAIL: ' "$WORK/gbaudio.log"; then grep '^FAIL: ' "$WORK/gbaudio.log"; fi
+else
+    echo "== GameBase audio: skipped (no gamebase.apk on this host) =="
+fi
 
 if [ "$PLATFORM" = windows ]; then
     echo "== Windows host: legacy subset (no ELF loader here) =="
@@ -102,7 +329,7 @@ if [ "$PLATFORM" = windows ]; then
     $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" \
         "$SRC/runner.c" "$SRC/activity.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" \
         "$SRC/jnistub.c" "$SRC/logshim.c" "$SRC/openslessim.c" "$SRC/surface.c" "$SRC/dlport.c" \
-        "$SRC/apkzip.c" "$SRC/device.c" -o "$LOADER" -pthread
+        "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/device.c" -o "$LOADER" -pthread -lm
     run_to "$WORK/legacy.log" env ANDROIDPAK_MAINLIB=lib/arm64-v8a/fake_game.dll ANDROIDRT_SMOKE_FRAMES=5 "$LOADER"
     expect_rc "legacy lifecycle (LoadLibrary)" 0
     $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" -DSURFACE_PROBE_MAIN "$SRC/surface.c" "$SRC/dlport.c" -o "$WORK/probe.exe"
@@ -111,8 +338,8 @@ if [ "$PLATFORM" = windows ]; then
     $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" -DVULKAN_PROBE_MAIN "$SRC/vulkan_probe.c" "$SRC/dlport.c" "$SRC/device.c" -o "$WORK/vulkan_probe.exe"
     run_to "$WORK/vulkan_probe.log" "$WORK/vulkan_probe.exe"
     expect_rc "vulkan probe" 0
-    $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/fake_audio.c" "$SRC/openslessim.c" "$SRC/dlport.c" \
-        -o "$WORK/audio_probe.exe" -pthread
+    $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/fake_audio.c" "$SRC/openslessim.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/dlport.c" \
+        -o "$WORK/audio_probe.exe" -pthread -lm
     run_to "$WORK/audio.log" "$WORK/audio_probe.exe"
     expect_rc "audio probe" 0
     echo "SKIP: bionic loader, looper/input and present-layer suites need Linux"
@@ -124,7 +351,9 @@ fi
 # ── 1. the runner ─────────────────────────────────────────────────────
 # The runtime's sources (build-tsp.sh compiles the same list for the device).
 RUNTIME_SRCS="$SRC/runner.c $SRC/activity.c $SRC/androidshim.c $SRC/inputshim.c $SRC/looper.c \
-$SRC/jnienv.c $SRC/jnibase.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/apkzip.c $SRC/apkmeta.c \
+$SRC/jnienv.c $SRC/jnibase.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/apkzip.c \
+$SRC/inflate.c $SRC/apkmeta.c \
+$SRC/wavmix.c $SRC/oggvorbis.c \
 $SRC/device.c $SRC/logshim.c $SRC/openslessim.c $SRC/surface.c $SRC/eglpresent.c $SRC/dlport.c \
 $SRC/elfdyn.c $SRC/bionicld.c $SRC/bioniccompat.c $SRC/bionicpthread.c $SRC/bionicjmp.S $SRC/sysprops.c $SRC/vulkan.c"
 LOADER="$WORK/loader"
@@ -716,15 +945,16 @@ expect_not "the runner's probe starts no SDL video of its own" "$WORK/probe-runn
 # ── 9. ALooper + AInputQueue probe ────────────────────────────────────
 echo "== looper/input probe =="
 $CC -O1 -g -std=gnu11 $WARN -I"$SRC" "$HERE/fake_input.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
-    "$SRC/looper.c" "$SRC/surface.c" "$SRC/dlport.c" "$SRC/apkzip.c" "$SRC/device.c" -o "$WORK/input_probe" \
+    "$SRC/looper.c" "$SRC/surface.c" "$SRC/dlport.c" "$SRC/apkzip.c" "$SRC/inflate.c" \
+    "$SRC/device.c" -o "$WORK/input_probe" \
     -pthread -ldl
 run_to "$WORK/input.log" $TO "$WORK/input_probe"
 expect_rc "looper + input queue contract" 0
 
 # ── 10. OpenSL ES audio probe ─────────────────────────────────────────
 echo "== audio probe =="
-$CC -O1 -g -std=gnu11 $WARN -I"$SRC" "$HERE/fake_audio.c" "$SRC/openslessim.c" "$SRC/dlport.c" \
-    -o "$WORK/audio_probe" -pthread -ldl
+$CC -O1 -g -std=gnu11 $WARN -I"$SRC" "$HERE/fake_audio.c" "$SRC/openslessim.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/dlport.c" \
+    -o "$WORK/audio_probe" -pthread -ldl -lm
 run_to "$WORK/audio.log" $TO "$WORK/audio_probe"
 expect_rc "OpenSL ES path (silent pacing without ALSA)" 0
 

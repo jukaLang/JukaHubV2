@@ -40,17 +40,30 @@ package main
 // games at full speed already. The audio resampler is the Emulation page's,
 // whose Automatic picks the fast one for GameCube, Wii and PS2 (ratuning.go).
 //
-// A build from before the dual-core fix does not get dual core, whatever the
-// level: dolphinPrepareLibraryLaunch replaces such a core before it starts, but
-// a core that could not be fetched (offline, the buildbot down, a full card)
-// still plays, and dual core in it is the freeze libretro/dolphin#462 fixed
-// about ten seconds into a game (dolphinSpeedSingleCore).
+// Fast and Fastest put Dolphin's CPU on a thread of its own beside its GPU's —
+// "dual core", the name Dolphin gives running on two of the chip's cores, and
+// the one setting every level forces: a four-core chip is all this emulator
+// gets, so both cores it can use are worth more than any picture trade. A
+// build from before the dual-core fix is the exception:
+// dolphinPrepareLibraryLaunch replaces such a core before it starts, but a core
+// that could not be fetched (offline, the buildbot down, a full card) still
+// plays, and dual core in it is the freeze libretro/dolphin#462 fixed about ten
+// seconds into a game, so that one build runs the emulated CPU on one thread
+// (dolphinSpeedSingleCore) — one thread that runs beats two that lock the
+// handheld up. On a card RetroArch has not written an options file on yet the
+// core's own file is made for that launch to hold it
+// (dolphinSpeedNewOptionsFile): a fresh install is exactly where such a core
+// used to freeze.
 //
 // A choice someone made wins, as with N64 graphics (n64light.go): an option is
 // written while the file holds nothing for it, a value Dolphin ships with, or
 // the value written here — except dual core, background shaders, duplicate
-// frames and deferred EFB copies, which Fast sets whatever the file holds
-// (Dolphin's own leaves them to the player). A game's own options file
+// frames and deferred EFB copies, which Fast sets whatever the file holds.
+// "Dolphin's own" leaves all of them to the player and to Dolphin, dual core
+// included (Dolphin's own default is on), so the level that promises to change
+// nothing really changes nothing; an old build under it can freeze, and the log
+// says which build it is instead of quietly taking a core away. A game's own
+// options file
 // (RetroArch's "Save Game Options") is not touched at all. An older core build
 // spelled some values differently (the CPU clock as "100%", the resolution as
 // "x1 (640 x 528)"); the spelling of the value in the file is followed. A
@@ -178,8 +191,40 @@ func dolphinSpeedSingleCore(table []dolphinSpeedOpt) []dolphinSpeedOpt {
 		out[i].Value, out[i].Old = "disabled", ""
 		out[i].Defaults = nil
 		out[i].Always = true
+		return out
 	}
-	return out
+	// A level with no options of its own still gets this one: the freeze is
+	// the build's, not a trade the player chose.
+	return append(out, dolphinSpeedOpt{Key: "dolphin_main_cpu_thread", Value: "disabled", Always: true})
+}
+
+// dolphinSpeedNewOptionsFile is the core's own options file, made for a launch
+// that has none: <menu config dir>/<core>/<core>.opt, the file RetroArch reads
+// for the core's options. It is only made where RetroArch already keeps that
+// folder, and an empty file is what RetroArch would have written on its first
+// run. "" when there is nowhere to put it: a config whose folder RetroArch has
+// not made yet (nothing RetroArch would read).
+func dolphinSpeedNewOptionsFile(cfgPath, core string) (string, error) {
+	folders := raTuneCoreFolders[core]
+	if len(folders) == 0 {
+		return "", nil
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(raTuneMenuConfigDir(string(raw), cfgPath), folders[0])
+	if !dirExists(dir) {
+		return "", nil
+	}
+	path := filepath.Join(dir, folders[0]+".opt")
+	if regularFile(path) {
+		return path, nil
+	}
+	if err := AtomicWrite(path, nil, 0o644); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 // dolphinSpeedStaleCore reports whether the Dolphin this launch runs is a build
@@ -276,18 +321,25 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 		return
 	}
 	level := dolphinSpeedLevel(appConfig)
+	// A core from before the dual-core fix gets one thread whatever its own
+	// options file says, and on a card RetroArch has not written one on yet
+	// the branch below makes the file for it: it is the setting that froze
+	// these handhelds ten seconds into a game, and the player is looking at
+	// the game, not at why the core is old. "Dolphin's own" is the level that
+	// changes nothing, dual core included, so it is left exactly as it is —
+	// the warning below is all JukaHub says about that build there.
+	stale := dolphinSpeedStaleCore(launcher)
 	if level == dolphinSpeedOwn {
+		if stale {
+			logWarn("emulation", "GameCube speed: Dolphin's own settings, in a core older than its dual-core fix; it can freeze about ten seconds into a game (update it in Emulators → Dolphin)")
+		}
 		return
 	}
 	targets := raScopeTargets(raLaunchCandidates(launcher, raTuneCandidates()))
 	if len(targets) == 0 {
 		return
 	}
-	// The options this launch writes. A core from before the dual-core fix
-	// gets one thread whatever the level says: it is the setting that froze
-	// these handhelds ten seconds into a game, and the player is looking at
-	// the game, not at why the core is old.
-	stale := dolphinSpeedStaleCore(launcher)
+	// The options this launch writes: every level's table, dual core on top.
 	table := dolphinSpeedTable(level)
 	if stale {
 		table = dolphinSpeedSingleCore(table)
@@ -325,7 +377,30 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 	opt := raTuneCoreOptionFile(targets[0], core, game.Path)
 	switch {
 	case opt == "":
-		logInfo("emulation", "GameCube speed: %s has no options file yet; Dolphin's own options this launch", core)
+		// The card RetroArch has written no options file on yet (the first
+		// game after install). A level's table has nowhere to go, but the one
+		// thread an old build needs does: the core's own file is made for
+		// this launch, and raScopeApply takes the key out again when
+		// RetroArch exits (racfgscope.go), leaving the empty file RetroArch
+		// would have written itself.
+		made := ""
+		if stale {
+			path, err := dolphinSpeedNewOptionsFile(targets[0], core)
+			switch {
+			case err != nil:
+				logWarn("emulation", "GameCube speed: cannot make %s's options file: %v", core, err)
+			case path != "":
+				if _, err := raScopeApply(path, []raScopeValue{{Key: "dolphin_main_cpu_thread", Value: "disabled"}}); err != nil {
+					logWarn("emulation", "GameCube speed: cannot give this launch one thread in %s: %v", path, err)
+				} else {
+					made = path
+					set = append(set, "dolphin_main_cpu_thread = disabled")
+				}
+			}
+		}
+		if made == "" {
+			logInfo("emulation", "GameCube speed: %s has no options file yet; Dolphin's own options this launch", core)
+		}
 	case dolphinSpeedGameFile(opt):
 		// Its own options are the player's, and they stay — except the one
 		// thread a build from before its dual-core fix needs, for this launch

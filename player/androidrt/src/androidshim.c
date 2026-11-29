@@ -359,7 +359,7 @@ void android_wakeLooper(void) {
  * Two sources, in this order: the staged assets/ tree (small games: JukaHub
  * extracted them to tmpfs) and the APK itself on the SD card (large games:
  * JukaHub stages only lib/<abi>; stored entries are read in place, deflated
- * ones inflated through the device's zlib). AAsset_openFileDescriptor on a
+ * ones decoded by the runtime's own inflate.c). AAsset_openFileDescriptor on a
  * stored APK entry returns the APK's descriptor with the entry's offset —
  * exactly what Android does — and -1 for a compressed one. */
 

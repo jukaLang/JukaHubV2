@@ -299,7 +299,8 @@ func handleKeyProfileCommand(args []string) (bool, int) {
 			fmt.Fprintln(os.Stderr, "JukaHub: key profile:", err)
 			return true, 1
 		}
-		fmt.Printf("%s\t%s\t%s\n", combo.Key, binding.Action, binding.Scene)
+		resolved := kbActionFor(profile, binding.Scene, binding.Combo)
+		fmt.Printf("%s\t%s\t%s\t%s\n", combo.Key, binding.Action, binding.Scene, resolved)
 	}
 	return true, 0
 }

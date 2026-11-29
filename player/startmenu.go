@@ -328,6 +328,10 @@ func startMenuGroups(config *Config) []startMenuGroup {
 		// Say what to open (voicecmd.go); the phone's keyboard microphone works
 		// too, so the row stays on a device without a microphone.
 		{name: "Voice command", icon: "O", action: func(c *Config) { voiceOpen(c) }},
+		// The last five screens, newest first (recentswitch.go). Ctrl+Tab
+		// opens the same sheet without reaching for the pad, and so does
+		// holding Start and letting go.
+		{name: "Recent screens", icon: "R", glyph: "grid", action: func(c *Config) { openRecentScreensSheet(c) }},
 		{name: "Accessibility", icon: "Y", action: func(c *Config) { a11yOpenSettings(c) }},
 	}
 	if IsTrimuiDevice() || hasPPSSPPInstall(ppssppSearchRoots()) {

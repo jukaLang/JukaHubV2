@@ -1,6 +1,9 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -105,22 +108,58 @@ func TestNsSetupTextCoversEveryFolder(t *testing.T) {
 	}
 }
 
-func TestRetroArchWrapperStartsTheCardOne(t *testing.T) {
-	text := portRetroArchWrapperText("/mnt/SDCARD/RetroArch/ra64.trimui")
+// The port gives its key mapper the name retroarch ($GPTOKEYB "retroarch" runs
+// gptokeyb -sudokill retroarch), and the mapper's exit hotkey ends the port's
+// program by that name (pidof/pgrep/killall retroarch). The wrapper therefore
+// starts a link named retroarch, never the card's file name.
+func TestRetroArchWrapperStartsTheCardOneAsRetroarch(t *testing.T) {
+	link := "/tmp/jukahub/retroarch-0123456789ab/retroarch"
+	text := portRetroArchWrapperText("/mnt/SDCARD/RetroArch/ra64.trimui", link)
 	for _, want := range []string{
 		"#!/bin/sh",
 		"ra='/mnt/SDCARD/RetroArch'",
 		"HOME=$ra",
 		"export HOME",
-		"exec '/mnt/SDCARD/RetroArch/ra64.trimui' \"$@\"",
+		"exec '/tmp/jukahub/retroarch-0123456789ab/retroarch' \"$@\"",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("wrapper lacks %q:\n%s", want, text)
 		}
 	}
+	if strings.Contains(text, "ra64.trimui") {
+		t.Errorf("wrapper starts the card's file name, so nothing is named retroarch:\n%s", text)
+	}
 	// The working folder stays the port's, so a core it names relatively
 	// still resolves.
 	if strings.Contains(text, "cd ") {
 		t.Errorf("wrapper changes folder:\n%s", text)
+	}
+}
+
+// portRetroArchWrapper puts a link named retroarch beside the script, pointing
+// at the card's binary; a second ask reuses both.
+func TestRetroArchWrapperNamesTheLinkRetroarch(t *testing.T) {
+	bin := filepath.ToSlash(filepath.Join(t.TempDir(), "ra64.trimui"))
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path, err := portRetroArchWrapper(bin)
+	if err != nil {
+		// A Windows host without the right to make links is no test of it.
+		if runtime.GOOS == "windows" {
+			t.Skipf("no symlinks on this host: %v", err)
+		}
+		t.Fatalf("wrapper: %v", err)
+	}
+	link := filepath.Join(filepath.Dir(path), portRetroArchName)
+	if to, err := os.Readlink(link); err != nil || filepath.Clean(to) != filepath.Clean(bin) {
+		t.Fatalf("link %s -> %q (%v), want %s", link, to, err, bin)
+	}
+	if old, err := os.ReadFile(path); err != nil || !strings.Contains(string(old), shellQuote(filepath.ToSlash(link))) {
+		t.Errorf("wrapper %s does not start %s (%v)", path, link, err)
+	}
+	again, err := portRetroArchWrapper(bin)
+	if err != nil || again != path {
+		t.Errorf("second ask: %q (%v), want %q", again, err, path)
 	}
 }

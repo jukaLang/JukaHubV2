@@ -14,6 +14,21 @@ shelf or cover column) beside a large preview of the highlighted game's box art
 or video snap. **B** goes back to the consoles, and **B** on the consoles
 closes the library.
 
+### Game page
+
+**A** on a game opens its page rather than starting it. The page leads with the
+game's own art, the developer's description, a graph of the last two weeks'
+play, the playtime total and when it was last played, its RetroAchievements
+progress and its local milestones, and the save states with their screenshots.
+The first three actions are **Play**, **Resume** and **Options**; then **More**
+(manual, guide, controls, saves, Game Lab), **Favorite**, **Tags**, **Rate**,
+**Description**, **Notes** and **History**.
+
+**Resume** starts from the newest save state and falls back to **Play** when the
+game has none, so the button is never dead. **X** favourites the game, **Y**
+looks it up again and **Start** (or **O**) opens Options, the same sheet as the
+button.
+
 ### Console look
 
 How the console buttons look is a saved choice, **Covers** by default:
@@ -926,12 +941,21 @@ than its ISO.
   the buildbot has a new build nearly every day), JukaHub's own build is only
   ever replaced by a newer one of its own, and **Get more cores** does not
   fetch it.
-- **No freeze ten seconds in.** A Dolphin core built before 23 October 2026
-  froze an aarch64 RetroArch about ten seconds into a game with its dual-core
-  mode on (libretro/dolphin#462). A start in such a core fetches the newest one
-  first (offline it starts with a warning), and a start that could not get the
-  new build — offline, or the card full — runs the emulated CPU on one thread,
-  whatever GameCube speed says, so the game does not freeze the handheld.
+- **All the cores Dolphin can use, with a freeze guard.** Every GameCube speed
+  level JukaHub writes turns on Dolphin's dual-core mode — its CPU on a thread
+  of its own beside the GPU's, both cores this four-core handheld can give an
+  emulator that is already far below speed — and a fixed core is never held to
+  one. A core built before 23 October 2026 froze an aarch64 RetroArch about ten
+  seconds into a game with that mode on (libretro/dolphin#462). A start in such
+  a core fetches the newest one first (offline it starts with a warning), and a
+  start that could not get the new build — offline, or the card full — runs the
+  emulated CPU on one thread instead, so the game does not freeze the handheld;
+  a card RetroArch has not written a core options file on yet (the first game
+  after install) gets the core's own file made for that launch
+  (`config/dolphin-emu/dolphin-emu.opt`) so the one thread has somewhere to go,
+  and the setting is taken out again when RetroArch exits. **Dolphin's own**
+  changes nothing at all, dual core included (Dolphin's own default is on); with
+  an old core the log names the build instead of quietly taking a core away.
 - **Smoother first play.** The core's first start here gets shaders compiled in
   the background, skipping an object for the frame or two its shader takes,
   instead of a pause at every new effect. Change it in RetroArch's core options

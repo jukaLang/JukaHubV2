@@ -4,9 +4,16 @@ package main
 // Dolphin build from before its aarch64 dual-core fix: the setting every level
 // forces is also the one that froze these handhelds about ten seconds into a
 // game (libretro/dolphin#462), and such a build is what plays when its update
-// could not be fetched.
+// could not be fetched. Also that every level JukaHub writes runs Dolphin on
+// both cores it can use (dual core), that "Dolphin's own" writes nothing, and
+// that a card with no options file yet still gets the one thread an old build
+// needs.
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 // dolphinSpeedOptValue is the value a table writes for key, "" when it writes
 // none.
@@ -29,6 +36,72 @@ func TestDolphinSpeedSingleCoreOverridesTheFile(t *testing.T) {
 	values, kept := dolphinSpeedValues("dolphin_main_cpu_thread = \"enabled\"\n", table)
 	if got := dolphinSpeedOptValue(values, "dolphin_main_cpu_thread"); got != "disabled" {
 		t.Fatalf("the file's dual core survived the one-thread table: %q (kept %v)", got, kept)
+	}
+}
+
+func TestDolphinSpeedRunsOnAllCores(t *testing.T) {
+	// Dual core is Dolphin's name for running its CPU on a thread of its own
+	// beside the GPU's — both cores a 4-core handheld can give it — and every
+	// level JukaHub writes turns it on, whatever the file held.
+	for _, level := range []string{dolphinSpeedFast, dolphinSpeedFastest} {
+		table := dolphinSpeedTable(level)
+		if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_main_cpu_thread = \"disabled\"\n", table), "dolphin_main_cpu_thread"); got != "enabled" {
+			t.Errorf("%s wrote dual core = %q, want enabled", dolphinSpeedLabel(level), got)
+		}
+	}
+	// "Dolphin's own" writes nothing at all: Dolphin's own default is dual
+	// core, and the level promises to change nothing.
+	if table := dolphinSpeedTable(dolphinSpeedOwn); len(table) != 0 {
+		t.Fatalf("Dolphin's own writes %v, want nothing", table)
+	}
+}
+
+func TestDolphinSpeedSingleCoreAloneIsOneThread(t *testing.T) {
+	// A table with no dual-core entry of its own (a level that writes no
+	// options) still gets the one thread: that is the freeze, not a trade.
+	table := dolphinSpeedSingleCore(dolphinSpeedTable(dolphinSpeedOwn))
+	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "", table), "dolphin_main_cpu_thread"); got != "disabled" {
+		t.Fatalf("a table with no dual-core entry wrote dual core = %q, want disabled", got)
+	}
+	// The core's file already says enabled — the value that freezes it.
+	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_main_cpu_thread = \"enabled\"\n", table), "dolphin_main_cpu_thread"); got != "disabled" {
+		t.Fatalf("the file's dual core survived the one-thread table: %q", got)
+	}
+}
+
+func TestDolphinSpeedMakesTheCoreOptionsFileWhenThereIsNone(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "retroarch.cfg")
+	if err := os.WriteFile(cfg, []byte("global_core_options = \"false\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// No config/dolphin-emu folder yet: there is no file RetroArch would read,
+	// so nothing is made (the first game after install has one only once
+	// RetroArch has run the core).
+	if p, err := dolphinSpeedNewOptionsFile(cfg, dolphinCoreName); err != nil || p != "" {
+		t.Fatalf("made a file with no folder to keep it in: %q, %v", p, err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "config", "dolphin-emu"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p, err := dolphinSpeedNewOptionsFile(cfg, dolphinCoreName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(dir, "config", "dolphin-emu", "dolphin-emu.opt")
+	if p != want {
+		t.Fatalf("options file = %q, want %q", p, want)
+	}
+	if !regularFile(p) {
+		t.Fatalf("%s was not made", p)
+	}
+	// The core's own file, not a game's: later launches give it the level.
+	if dolphinSpeedGameFile(p) {
+		t.Fatalf("%s reads as a game's own options", p)
+	}
+	// A second call finds the file instead of writing it again.
+	if again, err := dolphinSpeedNewOptionsFile(cfg, dolphinCoreName); err != nil || again != p {
+		t.Fatalf("second call = %q, %v; want the same file", again, err)
 	}
 }
 

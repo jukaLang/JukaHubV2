@@ -124,6 +124,10 @@ func newPlaytimeData() playtimeData {
 // used to announce a dozen of them, every start, while the record kept being
 // written back to its boot copy (saveUserConfigFile).
 func playtimeInit(config *Config) {
+	// The trophies' switch is cached before anything reads it: the launch, a
+	// profile switch and a backup restore all come through here, and the
+	// catch-up below must already know whether trophies are off.
+	trophiesBind(config)
 	// The days by game are read again too, from whoever's folder is current
 	// (a profile switch calls this after moving the paths).
 	playtimePeriodsReload()
@@ -842,6 +846,41 @@ func playtimeCreditGameGap(gapStart, gapEnd time.Time) {
 	playtime.dirty = true
 	playtime.rev++
 	playtimeCheckAchievements()
+}
+
+// gmetaPlayDays sums one game's finished sessions into a figure per day for
+// the last days days, oldest first with today last. It reads the bounded
+// session log (playtime_store.go) rather than the per-day store, which counts
+// the whole device instead of one game; a day with no session is 0, and the
+// console is matched too, so a title on two consoles keeps two graphs.
+func gmetaPlayDays(sessions []playtimeSession, system, title string, days int, now time.Time) []int64 {
+	if days <= 0 {
+		return nil
+	}
+	out := make([]int64, days)
+	index := make(map[string]int, days)
+	for i := 0; i < days; i++ {
+		index[now.AddDate(0, 0, -(days-1-i)).Format(wrappedDayKey)] = i
+	}
+	for _, s := range sessions {
+		if s.System != system || s.Title != title {
+			continue
+		}
+		if i, ok := index[s.Day]; ok {
+			out[i] += s.Seconds
+		}
+	}
+	return out
+}
+
+// gmetaPlayDaysTotal is the time a gmetaPlayDays graph holds, so the page can
+// leave the graph out when there is nothing to show.
+func gmetaPlayDaysTotal(days []int64) int64 {
+	var total int64
+	for _, d := range days {
+		total += d
+	}
+	return total
 }
 
 // ── Days, the clock and the calendar ──────────────────────────────────────────
@@ -1721,6 +1760,11 @@ func playtimeCheckAchievements() {
 // pass; the collection trophies and the platinum see the unlocks made earlier
 // in it.
 func trophyUnlockPass(d *playtimeData, now time.Time) []playtimeAchievement {
+	// Trophies off (trophy_events.go): nothing new is recorded, so nothing
+	// unlocks while the switch is off.
+	if !trophiesOn() {
+		return nil
+	}
 	if d.Unlocked == nil {
 		d.Unlocked = map[string]string{}
 	}

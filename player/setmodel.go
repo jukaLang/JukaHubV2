@@ -657,6 +657,25 @@ func setBuildSections() []setSection {
 				// (profiles_ui.go).
 				profilesSettingsRow(),
 				{
+					// The whole trophy system's switch (trophy_events.go): no
+					// celebration card, no cup count and no new awards. What was
+					// earned stays in the room, and the celebration style and the
+					// cup's place in the top bar keep their own settings.
+					ID: "trophies", Label: "Trophies", Kind: setKindToggle,
+					Detail: func(c *Config) string {
+						if trophiesEnabledFor(c) {
+							return "Celebration cards, the cup's count and new awards"
+						}
+						return "Off: no new trophies or cards · the ones you earned stay in Trophies"
+					},
+					Get: trophiesEnabledFor,
+					Set: func(c *Config, on bool) {
+						setStoreBool(c, trophiesEnabledKey, on)
+						trophiesBind(c)
+						setToast("Trophies: " + setOnOff(on))
+					},
+				},
+				{
 					// The interface language (i18n.go); each stop is named in
 					// its own language so it can be found from any of them.
 					ID: "uiLanguage", Label: "Language", Kind: setKindChoice,
@@ -1963,6 +1982,23 @@ func setBuildSections() []setSection {
 					Options: idleScreenOptions,
 					Current: idleScreenIndex,
 					Choose:  idleScreenChoose,
+				},
+				{
+					// The dock's Play (ambient.go): A starts the music folder and,
+					// with none, internet radio. Off, it only pauses or resumes what
+					// is already loaded, so an idle screen never starts audio.
+					ID: "idleMusic", Label: "Music on the idle screen", Kind: setKindToggle,
+					Detail: func(c *Config) string {
+						if ambientMusicAllowed(c) {
+							return "A on the clock dock plays your music, or internet radio when there is none"
+						}
+						return "A only pauses or resumes what is already playing"
+					},
+					Get: ambientMusicAllowed,
+					Set: func(c *Config, on bool) {
+						setStoreBool(c, ambientMusicKey, on)
+						setToast("Music on the idle screen: " + setOnOff(on))
+					},
 				},
 				// Off until chosen; handheld only (devpower.go).
 				autoSleepSettingsRow(),

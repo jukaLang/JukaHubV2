@@ -352,14 +352,16 @@ func handleControllerEvent(e *sdl.ControllerButtonEvent, config *Config) bool {
 	if e.Button == sdl.CONTROLLER_BUTTON_START && mailStartSends(config) {
 		return true
 	}
-	// Start opens the menu from every ordinary screen. Scenes that bind Start
-	// themselves (the arcade pause menu, Ambient) keep it, and no panel is
-	// covered up by a menu drawn beneath it.
+	// Start opens the menu from every ordinary screen, on its release: a tap
+	// opens the menu, a hold the recent-screens sheet (recentswitch.go). Waiting
+	// for the release keeps the menu from flashing up under a hold. Scenes that
+	// bind Start themselves (the arcade pause menu, Ambient) keep it, and no
+	// panel is covered up by a menu drawn beneath it.
 	if e.Button == sdl.CONTROLLER_BUTTON_START && !virtualKeyboardActive &&
 		!modalPanelBlocksShoulders() {
 		if currentSceneIndex < 0 || currentSceneIndex >= len(config.Scenes) ||
 			!sceneClaimsStart(config.Scenes[currentSceneIndex].Name) {
-			startMenuToggle()
+			recentStartArm(e)
 			return true
 		}
 	}

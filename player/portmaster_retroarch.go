@@ -21,6 +21,14 @@ package main
 // it is, and the launch log says which. The Custom setting portRetroArch:
 // "off" turns it off.
 //
+// The program is started as `retroarch`, not as the card's file name: a port
+// hands that name to its key mapper ($GPTOKEYB "retroarch", which control.txt
+// turns into `gptokeyb -sudokill retroarch`), and the mapper's exit hotkey
+// ends the port's program by it (`pidof`/`pgrep`/`killall retroarch`), as does
+// the port script's own cleanup. A process named ra64.trimui would run but
+// never be found, so the wrapper starts a link named retroarch to the card's
+// binary: the kernel names the process after the file it execs.
+//
 // What it cannot do is make up a RetroArch: a card without one gets a line in
 // the launch log and a cause on the launch card (gamediag_port.go) saying
 // RetroArch is not installed, instead of "No cause JukaHub knows matched".
@@ -39,6 +47,8 @@ const (
 	// portRetroArchPath is where a port script looks for RetroArch on a
 	// firmware control.txt does not name (the `else` branch of its CFW test).
 	portRetroArchPath = "/usr/bin/retroarch"
+	// portRetroArchName is the name a port expects its RetroArch to run as.
+	portRetroArchName = "retroarch"
 )
 
 // portRetroArchOff reads the portRetroArch setting.
@@ -52,9 +62,9 @@ func portRetroArchOff(config *Config) bool {
 
 // portRetroArchBin is the RetroArch a port can be given: the card's, where
 // JukaHub installs one and where the firmware's launch scripts find it, else
-// one the handheld keeps in its own folders, else the one the last search
-// found. "" when the card has none. Cheap enough for the main thread (a few
-// stats, and the read of a binary's first bytes).
+// one in the firmware's own RetroArch folders. "" when there is none. Cheap
+// enough for the main thread (a few stats, and the read of a binary's first
+// bytes).
 func portRetroArchBin() string {
 	if dir := raGetTargetDir(); dir != "" {
 		if p := raBinaryIn(dir, false); p != "" {
@@ -66,40 +76,50 @@ func portRetroArchBin() string {
 			return p
 		}
 	}
-	if loc, ok := raLocateCached(); ok && loc.Bin != "" && executableFile(loc.Bin) {
-		return loc.Bin
-	}
 	return ""
 }
 
 // portRetroArchWrapperText is the /usr/bin/retroarch a port gets: the card's
 // RetroArch, started with HOME in its folder, as the firmware's launch scripts
-// start it (the build keeps its retroarch.cfg there). The port's own folder
-// stays the working directory, so a core it names relatively still resolves.
-func portRetroArchWrapperText(bin string) string {
+// start it (the build keeps its retroarch.cfg there), and through the link
+// named retroarch, so the process carries the name the port's key mapper ends
+// it by. The port's own folder stays the working directory, so a core it names
+// relatively still resolves.
+func portRetroArchWrapperText(bin, link string) string {
 	// The script runs on the handheld, whatever a test runs on: shell paths.
 	dir := filepath.ToSlash(filepath.Dir(bin))
 	return "#!/bin/sh\n" +
 		"# Written by JukaHub (portmaster_retroarch.go): this firmware has no\n" +
-		"# /usr/bin/retroarch, so a port that starts one gets the card's.\n" +
+		"# /usr/bin/retroarch, so a port that starts one gets the card's, started\n" +
+		"# as retroarch: the name the port gives its key mapper, which ends the\n" +
+		"# program by it, as the port script's own cleanup does.\n" +
 		"ra=" + shellQuote(dir) + "\n" +
 		"HOME=$ra\n" +
 		"export HOME\n" +
-		"exec " + shellQuote(filepath.ToSlash(bin)) + " \"$@\"\n"
+		"exec " + shellQuote(filepath.ToSlash(link)) + " \"$@\"\n"
 }
 
-// portRetroArchWrapper writes the wrapper for bin (named after its content, so
-// a running launch never reads a rewritten file) and returns its path.
+// portRetroArchWrapper puts the card's RetroArch in a folder of its own with a
+// link named retroarch to it, and returns the wrapper script the port's
+// /usr/bin/retroarch is. Folder, link and script are named after the binary,
+// so a launch that is already running never reads a rewritten file.
 func portRetroArchWrapper(bin string) (string, error) {
-	text := portRetroArchWrapperText(bin)
-	sum := sha256.Sum256([]byte(text))
+	sum := sha256.Sum256([]byte(bin))
 	dir := filepath.Join(os.TempDir(), pmTmpDirName, "retroarch-"+hex.EncodeToString(sum[:])[:12])
-	path := filepath.Join(dir, "retroarch")
-	if old, err := os.ReadFile(path); err == nil && string(old) == text && executableFile(path) {
-		return path, nil
-	}
+	link := filepath.Join(dir, portRetroArchName)
+	text := portRetroArchWrapperText(bin, link)
+	path := filepath.Join(dir, "run")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
+	}
+	if to, err := os.Readlink(link); err != nil || to != bin {
+		_ = os.Remove(link)
+		if err := os.Symlink(bin, link); err != nil {
+			return "", err
+		}
+	}
+	if old, err := os.ReadFile(path); err == nil && string(old) == text && executableFile(path) {
+		return path, nil
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, []byte(text), 0o755); err != nil {
@@ -117,14 +137,14 @@ func portRetroArchWrapper(bin string) (string, error) {
 // it gets none. The note (the launch log's line) is "" when the firmware has
 // its own and nothing is said about it.
 func portRetroArchAsk(config *Config) (pmNsAsk, string, bool) {
-	// The firmware has its own RetroArch only if /usr/bin/retroarch is a real
-	// (non-symlink) executable file. A symlink, even to a working binary, is
-	// not trusted: stock TrimUI keeps one that points where the launch cannot
-	// reach (report JH-SGEFJ2, "/usr/bin/retroarch: No such file or
-	// directory"), so the bridge replaces it with the card's RetroArch.
-	if info, err := os.Lstat(portRetroArchPath); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
-		// The firmware has one: a port starts it as it is.
-		return pmNsAsk{}, "", false
+	// The firmware has its own when /usr/bin/retroarch leads to a program. A
+	// link that leads nowhere is not one a launch can start — stock TrimUI
+	// keeps such a one, and a port died on it (report JH-SGEFJ2) — so that, and
+	// no file at all, gets the card's RetroArch.
+	if p, err := filepath.EvalSymlinks(portRetroArchPath); err == nil {
+		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+			return pmNsAsk{}, "", false
+		}
 	}
 	if portRetroArchOff(config) {
 		return pmNsAsk{}, portRetroArchPath + " is not on this firmware and portRetroArch is off, so a port script that starts it stops", false
@@ -144,9 +164,9 @@ func portRetroArchAsk(config *Config) (pmNsAsk, string, bool) {
 	}
 	return pmNsAsk{
 		path: portRetroArchPath,
-		adds: []pmNsEntry{{name: "retroarch", to: wrapper}},
+		adds: []pmNsEntry{{name: portRetroArchName, to: wrapper}},
 		what: portRetroArchPath,
 		desc: "the card's RetroArch (" + bin + ")",
 	}, portRetroArchPath + " is not on this firmware, so this launch's own mount namespace gives a port that starts it the card's RetroArch " +
-		bin + " (the first line of the output below says whether that worked)", true
+		bin + ", started as retroarch as the port's key mapper expects (the first line of the output below says whether that worked)", true
 }

@@ -263,7 +263,8 @@ profile runtime](GAME_PROFILES.md) is the hub's side of exactly this path:
   whose `assets/` and `res/` unpack to more than 64 MiB stages only its
   libraries, the manifest and `resources.arsc`: AndroidRT reads its assets
   straight from the APK on the card (stored entries in place, deflated ones
-  inflated), because hundreds of MB of assets in tmpfs are RAM the handheld
+  decoded by the runtime's own inflater, below), because hundreds of MB of
+  assets in tmpfs are RAM the handheld
   does not have. A tmpfs that fills up anyway is named in the error, with
   `JUKAHUB_ANDROID_STAGE` (a folder on the card) as the way round it.
 * **Launch.** AndroidRT (see [Where AndroidRT comes from](#where-androidrt-comes-from))
@@ -302,9 +303,13 @@ with its own bionic ELF loader (NDK imports are versioned `@LIBC` symbols that
 glibc's `dlopen` refuses), gives it a Java side through its own JNI
 environment (below), drives NativeActivity and androidx GameActivity entry
 points, and presents through the firmware's SDL2 and EGL. The host smoke
-suite (202 assertions, about 15 s with the host compiler) exercises the loader
-(and its harmless `loader --version`), the bionic compatibility layer, the JNI
-environment with the Minecraft class pack, the GameActivity bridge with a fake
+suite (207 assertions, 208 when a real APK is at hand, about 15 s with the host
+compiler) exercises the loader (and its harmless `loader --version`), the
+bionic compatibility layer, the service classes `getSystemService` answers
+(`tests/smoke/jniservices_test.c`), one real title's measured Java surface —
+Penguin Dash's APK is scanned for the framework names its library asks for and
+those calls are driven through the JNI tables (`tests/smoke/jniapp_test.c`) —
+the JNI environment with the Minecraft class pack, the GameActivity bridge with a fake
 GameActivity glue, the present layer against a mock GPU stack (including the
 stock-TrimUI defaults) and its SDL-hosted backend against a fake firmware
 SDL2, the looper/input queue and the OpenSL ES path — without a device.
@@ -363,6 +368,88 @@ JNI (`activity->env`, `JNI_OnLoad`). AndroidRT answers those calls itself
   back), `AttachCurrentThread` for game threads.
 * **`android.os.Build`** answers with the handheld (manufacturer TrimUI, the
   model JukaHub detected, `SDK_INT` 28).
+* **The services an app asks for.** `getSystemService` answers `window`,
+  `activity` and `audio`, and now also `connectivity` (a `NetworkInfo` whose
+  `isConnected` is the interface JukaHub runs on), `power` (a `PowerManager`
+  whose `newWakeLock` hands back a lock that acquires and releases — the screen
+  stays on for the whole run anyway), `vibrator` (`hasVibrator` is false:
+  there is no motor), `batteryservice` (`getIntProperty` reads the firmware's
+  `/sys/class/power_supply` files, `Integer.MIN_VALUE` for a property it has
+  none of, as Android answers) and `display` (the one panel).
+  `android.os.Environment` gives the folders an app saves into — external
+  storage is the runtime's own external folder — and `Context`'s `*_SERVICE`
+  constants hold the names `getSystemService` answers, so an app that reads
+  `Context.CONNECTIVITY_SERVICE` gets the same string. A service the device
+  really has not (`sensor`, `location`, `bluetooth`, …) is still `null`, and
+  says so once in the log.
+* **The sound classes a title loads samples and music with.**
+  `android.media.SoundPool` is real: it decodes the WAV effects a title ships
+  (8- or 16-bit PCM, mono or stereo, any rate — resampled to 48 kHz stereo,
+  `src/wavmix.c`) and mixes every playing voice into ALSA, the same
+  `libasound` the OpenSL ES shim writes to, so a title that reaches sound
+  through Java rather than OpenSL ES plays its effects. An effect is found
+  where the app names it — a path, the game's data folder, or the APK's own
+  `assets/` — a pool owns the samples it loaded so `release()` takes them away
+  again, and per-channel volume, `getRate`, `setLoop` and
+  `stop`/`pause`/`resume` act on the voice, with silence-at-real-time pacing
+  when the firmware has no sound device. Ogg Vorbis decodes too — the format
+  every title's music ships in — through the same entry point
+  (`src/oggvorbis.c` + the public-domain `src/stb_vorbis.c`), so a sound or
+  music file in either format lands as one 48 kHz stereo sample. MP3 is not
+  decoded and says so once. `android.media.MediaPlayer` is the music path:
+  `setDataSource(String)` takes the path the app passes — including the
+  absolute `<dataDir>/assets/…` form an engine builds for itself, which is
+  resolved into the APK's own entry — `prepare()` decodes it, `start()` plays
+  that sample as a looping voice into the same ALSA device, and
+  `getDuration()`, `getCurrentPosition()` and `seekTo()` are exact because the
+  whole track is decoded rather than guessed at. That is what makes SFML's
+  `sf::Music` (which hands its `.ogg` to `MediaPlayer` on Android) audible.
+* **Assets straight out of the APK.** `AAssetManager_open`/`AAsset_read` —
+  the calls an app's native code binds to `libandroid.so` — serve any entry
+  the archive holds, `assets/…` and `res/…` alike, whether the packer stored
+  it or DEFLATE'd it. Compression is decoded by the runtime's own RFC 1951
+  inflater (`src/inflate.c`: stored, fixed-Huffman and dynamic-Huffman
+  blocks, every length/distance code), so nothing has to be extracted to
+  disk first and no zlib has to exist on the device — the same decoder runs
+  in the host tests. A stored entry is read in place; a deflated one has its
+  compressed bytes read once and decoded through a 32 KiB window, so the
+  uncompressed entry never sits in memory whole. A corrupt, truncated or unsupported entry is a clean
+  error with a reason (`AAssetManager_open` answers `NULL`), never a short
+  buffer handed to the app as data.
+* **A second title, measured the same way.** GameBase ships no DEX at all —
+  a manifest, assets, and one 94 MB `lib/arm64-v8a/libgame_base.so` (a Rust
+  game built on the `jni` crate) — so its whole surface is readable from that
+  binary: 213 ELF imports, every one answered by the runtime or by the libc it
+  binds to, and thirteen Java class names. Twelve were already answered; the
+  one that was not is `android.media.AudioDeviceInfo`, which an audio backend
+  enumerates before it opens a stream — `AudioManager.getDevices` now lists the
+  handheld's speaker and its microphone, with their type, sample rate, channel
+  counts and encoding. The same measurement found `InputDevice.getDevice`
+  answering a device for any id at all; it answers `null` for an id the
+  handheld does not have now, as Android does. Host test, driven through the
+  `JNIEnv` tables: `tests/smoke/jnigame_test.c`. Whether the game itself starts
+  is still a device question — its library is 94 MB and it wants a
+  NativeActivity launch.
+* **GameBase's own audio.** The title is Bevy → cpal → oboe → OpenSL ES, so
+  its sound arrives as float32 through an Android simple buffer queue rather
+  than as a file. `CreateAudioPlayer` now accepts
+  `SL_DATALOCATOR_ANDROIDSIMPLEBUFFERQUEUE` and `SL_ANDROID_DATAFORMAT_PCM_EX`
+  (signed-int and float representations; float is converted once to the
+  mixer's S16), routes `SL_IID_ANDROIDCONFIGURATION` for the stream-type key
+  oboe sets before Realize, and hands the PCM to a mixer feed instead of a
+  second ALSA stream — a bounded ring the app writes into at its own rate and
+  channel count, resampled once into the same 48 kHz stereo mix as every
+  decoded voice, whose back-pressure keeps the player's callback and
+  `GetPosition` in step with what actually played. `AudioTrack.getMinBufferSize`
+  answers only for the rates this board plays (96 and 192 kHz answer
+  `ERROR_BAD_VALUE`, as a device does), so cpal settles on 48 kHz stereo
+  float32 — the mixer's own rate — instead of probing upward. Host test:
+  `tests/smoke/gbaudio_test.c` reads the title's `assets/bounce.wav` out of
+  the APK, decodes and mixes it, then pushes the same samples through an
+  oboe-shaped player; the RIFF header's own 180 ms is the expectation
+  throughout. MP3/AAC still have no decoder, and a title that opens
+  `libaaudio.so` directly instead of taking oboe's OpenSL fallback still has
+  no AAudio shim.
 * **What the APK says about itself.** The binary `AndroidManifest.xml` names
   the package and the launcher activity; the `classes*.dex` index says which
   Java classes the app defines and what they extend (`src/apkmeta.c`). An app
@@ -549,17 +636,28 @@ is chosen like `auto`). The first device run's `[androidrt][present] backend
 * **One game has been played on hardware.** Penguin Dash v0.5.0 reached its main
   loop and presented frames through the Smart Pro's PowerVR GLES display.
   Physical A, B, left stick and X controls worked through menus and a race;
-  backing out returned to JukaHub with exit status 0. Sound remains untested. The store's
+  backing out returned to JukaHub with exit status 0. Its WAV effects and its
+  ten Ogg Vorbis music tracks now decode and mix inside the runtime
+  (host-tested, out of its own APK); sound on the device is still untested.
+  The store's
   reading, triage, verdicts, profiles, catalogue and Waydroid probe also have
   host-side tests; other Android games need individual device tests.
 
 ## Next slices
 
 1. **Verify game audio** — exercise Penguin Dash's sound output on the Smart
-   Pro. The Store's Install and Run buttons, race controls and normal exit have
-   been tested on the device.
+   Pro. Its WAV effects and its Ogg Vorbis music both decode and mix in the
+   runtime (`src/wavmix.c`, `src/oggvorbis.c`; host tests in
+   `tests/smoke/wavmix_test.c`, its own APK's effect in `jniapp_test.c`, and
+   `tests/smoke/oggmusic_test.c`, which decodes two of its real tracks out of
+   the APK and plays them through `MediaPlayer`'s own calls); what is unproven
+   is the sound that comes out of the speaker. The Store's Install and Run
+   buttons, race controls and normal exit have been tested on the device.
 2. **More catalogue entries** — test other free NDK games on hardware before
-   offering their author-published APKs in the Store.
+   offering their author-published APKs in the Store. GameBase
+   (`libgame_base.so`) is the next one: its Java surface and ELF imports are
+   measured and answered on the host, so what is left to prove is the launch
+   itself.
 3. **Container data** — expose Waydroid's data directory to the Save Manager
    so an app's state can be snapshotted like a game save.
 

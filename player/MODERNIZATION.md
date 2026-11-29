@@ -1,6 +1,6 @@
 # JukaHub engineering backlog
 
-Open tasks: **44**.
+Open tasks: **41**.
 
 Open work an agent can finish and check without a person at the device —
 builds, tests, static checks, scripted probes, screenshots it can read — plus
@@ -180,12 +180,6 @@ switches), `raach_unlocks.go` (the LED flash on unlock), `gmeta_ui.go`.
 **Done when.** A game's page lists its achievements with the player's
 progress, and the RetroAchievements key is kept in the device-bound secret store.
 
-### LIB-15 — A game page worth opening (P2, M)
-**Done when.** The game page (`gmeta_ui.go`) shows the hero art, description,
-screenshots, achievements, last played, playtime graph, the save-state strip
-and Play / Resume / Options as the first three actions (manuals and guides are
-under More → Manual & guide).
-
 ## Android games (AND)
 
 ### AND-4 — Text input for Android games (P2, M)
@@ -299,14 +293,6 @@ written `"<pad> / <key>"`; the table stays in step.
 ### INP-7 — Mouse and touch parity (P2, M)
 **Done when.** Every footer hint badge is clickable (generalise `emuHintHits`),
 right-click is the screen's secondary action (X), the wheel scrolls every list.
-
-### INP-11 — Players and pad status beyond the Bluetooth page (P3, M)
-**Where.** `bt_padinfo.go`, `quicksettings.go`, `gamepad_hotplug.go`,
-`hotseat.go`.
-**Done when.** Quick Settings lists each connected pad with its player number
-and battery (Bluetooth from `bt_padinfo.go`, others from
-`SDL_JoystickCurrentPowerLevel`, so Windows too); the player LED is set where
-the pad has one; hotseat uses the same numbering.
 
 ### INP-12 — Hint truth checker (P2, M) [WIN]
 **Where.** A `tools/hintcheck` program (or a mode of the app, like the scene
@@ -428,21 +414,15 @@ are reviewed for Home and Settings; Japanese, Korean and Chinese (Simplified),
 machine-translated on 2026-11-24 (about 1,070 strings each), are reviewed by
 speakers.
 
-### I18N-UK-1 — The Ukrainian catalogue, finished (P3, M)
-**Where.** `player/i18n/uk.json`, a new `player/i18n/uk.tour.json`.
-**Done when.** Every key of `ru.json` and `ru.tour.json` has a Ukrainian value
-written or checked by a Ukrainian speaker, and the catalogue test passes.
-
----
 
 ## Ideas parking lot
 
 Not tasks yet: each needs a *Why* and a *Done when* before it moves up. Sizes
 are rough.
 
-- **Theme from an image in the web builder** (M): Main now has **From image**
-  and **Themes** tiles, with a Files picker that installs and applies the
-  generated palette; an import button in the browser builder is still to do.
+- **Theme from an image: live preview in the builder** (M): the palette can be
+  imported into the browser builder with a toolbar button and validated patch;
+  rendering every one of the 18 roles in the canvas preview is still to do.
 - **More toys** (S–M each): time capsules (`--time-capsule`) and secret pad
   gestures (`--secret-code`) are done with tested guards and persistence;
   playable credits, a virtual pet, a retro OS skin pack and an arcade kiosk
@@ -514,19 +494,21 @@ are rough.
 - **Battery estimates per activity** (M): a learned drain rate per activity in
   `battery_eta.go`, and a stream's rate from the Remote Play helper's status
   file.
-- **Recent screens switcher** (S): hold Start (Alt+Tab on a keyboard) for the
-  last five screens as cards.
-- **TV guide in the player** (S): an XMLTV reader and `JukaHub --tvguide` now exist; the remaining work is showing now/next on the IPTV card and following `url-tvg` in an M3U automatically.
-- **Move to a new device** (M): Send my settings also carries the wallpaper,
-  the theme files and the installed package list, reinstalled in one flow.
+- **TV guide on the IPTV card** (S): the XMLTV reader, `url-tvg` lookup with a
+  bounded cached fetch and `--tvguide-url` are done; showing now/next on the
+  card automatically is still to do.
+- **Move to a new device in the UI** (M): a checksummed settings bundle with an
+  explicit allowlist is done (`--bundle export|import`), covering settings and
+  theme files with path-traversal protection; carrying the wallpaper and
+  installed-package list through a one-flow restore is still to do.
 - **Import from the stock launcher** (M): MainUI favourites, recents and
   playtime, and muOS collections, offered at the first start.
 - **Discrete 5.1 and 7.1 in the audio backend** (M): ITU channel positions,
   identity and downmix matrices are done (`--surround`) with golden vectors;
   rendering each channel through its own virtual loudspeaker remains.
-- **Steam Input as a hint vocabulary** (S): a non-Steam shortcut is already added by `--add-steam-shortcut`; what remains is naming Steam Input's virtual pad in the hints.
-- **Windows toasts** (S): downloads, alarms and updates as Windows
-  notifications while minimised (the AUMID comes with the installer).
+- **Windows toasts in the app** (S): an opt-in, escaped ToastGeneric payload
+  builder and Windows sender are done (`--toast`, `windowsToasts` plus
+  `toastAUMID`); wiring download, alarm and update events to it remains.
 - **Keyboard profiles in the input runtime** (M): profile parsing, validation,
   scene-specific actions and config storage are done (`--key-profile`), with
   tested combos and allowlisted actions; binding SDL events and the hint layer

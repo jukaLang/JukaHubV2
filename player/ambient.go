@@ -145,6 +145,17 @@ func ambientModeEnabled(config *Config) bool {
 	return ambientCustomBool(config, "ambientMode", true)
 }
 
+// ambientMusicKey is the dock's Play switch (Settings → Power & battery →
+// Music on the idle screen). Off, the dock never starts the music folder or
+// internet radio: an idle screen cannot begin playing anything by itself. What
+// is already loaded still pauses and resumes.
+const ambientMusicKey = "idleMusic"
+
+// ambientMusicAllowed reports whether the dock's Play may start playback.
+func ambientMusicAllowed(config *Config) bool {
+	return ambientCustomBool(config, ambientMusicKey, true)
+}
+
 // ambientCustomBool reads an optional boolean from the user config. Missing
 // keys and unparseable values fall back to def, so a typo never turns a display
 // off by accident.
@@ -294,8 +305,11 @@ func ambientEnter(config *Config) {
 	// The status chips are re-read as the dock appears.
 	saverWifiInvalidate()
 	// A card with no music gets the radio station list ready for Play, in the
-	// background and at most once a week (saverradio.go).
-	saverRadioPrefetch(config)
+	// background and at most once a week (saverradio.go). With Music on the
+	// idle screen off the dock will never play it, so nothing is fetched.
+	if ambientMusicAllowed(config) {
+		saverRadioPrefetch(config)
+	}
 }
 
 // ambientLeave returns to the normal UI and drops the photo textures.
@@ -828,6 +842,13 @@ func ambientTogglePlayback() {
 		musicTogglePause()
 		return
 	}
+	// Music on the idle screen off: A pauses and resumes what is already
+	// loaded (above), but the dock never loads anything of its own — no music
+	// folder, no internet radio.
+	if !ambientMusicAllowed(appConfig) {
+		showToast("Music from the idle screen is off (Settings → Power & battery)", ToastInfo())
+		return
+	}
 	// A radio list that ran out tunes in to new stations rather than retrying
 	// the last dead link; offline there is nothing to tune in to.
 	if saverRadioNeedsRetune() {
@@ -1350,9 +1371,9 @@ type saverDockChip struct {
 }
 
 // ambientDrawButtons lays out the bottom button row, records the hit rects and
-// returns the row's top edge. Each button is glass with the pad button that
-// presses it, its glyph and its name; on a narrow screen the badges go first,
-// then the secondary labels, so a button is never cut.
+// returns the row's top edge. Each button is glass with the button that presses
+// it, its glyph and its name; on a narrow screen the labels go first, so the
+// prompt that names the button is never the thing that is cut.
 func ambientDrawButtons(renderer *sdl.Renderer, config *Config, now time.Time) int32 {
 	h := saverScaled(46, 32)
 	top := screenHeight - h - saverScaled(22, 8)
@@ -1381,6 +1402,15 @@ func ambientDrawButtons(renderer *sdl.Renderer, config *Config, now time.Time) i
 		{ambientActionExit, "B", "back", "Exit", true},
 	}
 
+	// The badge is the prompt that says which button presses a chip, so it is
+	// written in the words the device is using right now (inputhints.go): the
+	// pad's own buttons, a keyboard's keys, or the physical button an
+	// Accessibility remap moved the action to.
+	var badges [6]string
+	for i, c := range chips {
+		badges[i] = hintKeyFor(c.badge, c.label)
+	}
+
 	pad := saverScaled(14, 8)
 	gap := saverScaled(8, 5)
 	iconSize := saverScaled(20, 14)
@@ -1388,21 +1418,27 @@ func ambientDrawButtons(renderer *sdl.Renderer, config *Config, now time.Time) i
 	badgeH := h - saverScaled(18, 12)
 	badgePad := saverScaled(12, 8)
 	avail := screenWidth - 2*saverScaled(40, 12)
-	// Measure each layout, richest first, and keep the first that fits: with
-	// badges, then without, then with only Play keeping its label.
+	// Measure each layout, richest first, and keep the first that fits: every
+	// badge with every label, then the badges with only Play's label, then the
+	// labels alone. The badges go last, not first: the Brick's 4:3 panel is
+	// too narrow for the full row, and dropping them left its idle screen with
+	// six buttons and nothing saying which button pressed one — the Smart Pro's
+	// 16:9 panel fits the badges, which is why the same row named its buttons
+	// there. A Brick owner looking for the way out had no prompt to read.
+	layouts := [3][2]bool{{true, true}, {true, false}, {false, true}}
 	var widths [6]int32
 	var total int32
-	var badges, labels bool
-	for mode := 0; mode < 3; mode++ {
-		badges, labels = mode == 0, mode < 2
+	var showBadges, showLabels bool
+	for _, layout := range layouts {
+		showBadges, showLabels = layout[0], layout[1]
 		total = spacing * int32(len(chips)-1)
 		for i, c := range chips {
 			w := pad + iconSize + pad
-			if badges {
-				bw, _ := measureText(font, c.badge)
+			if showBadges {
+				bw, _ := measureText(font, badges[i])
 				w += bw + badgePad + gap
 			}
-			if labels || i == 0 {
+			if showLabels || i == 0 {
 				lw, _ := measureText(font, c.label)
 				w += gap + lw
 			}
@@ -1424,7 +1460,8 @@ func ambientDrawButtons(renderer *sdl.Renderer, config *Config, now time.Time) i
 		pressed := flashing && saverDockFlash.action == c.action
 		hovered := pointInRect(mouseX, mouseY, rect)
 		saverDockDrawButton(renderer, font, rect, c, g, saverDockButtonLook{
-			badge: badges, label: labels || i == 0, pressed: pressed, hovered: hovered,
+			badge: showBadges, badgeText: badges[i], label: showLabels || i == 0,
+			pressed: pressed, hovered: hovered,
 			badgeH: badgeH, badgePad: badgePad, pad: pad, gap: gap, icon: iconSize,
 		})
 		ambientButtons = append(ambientButtons, ambientButton{action: c.action, rect: rect})
@@ -1436,6 +1473,7 @@ func ambientDrawButtons(renderer *sdl.Renderer, config *Config, now time.Time) i
 // saverDockButtonLook is how one bottom-row button is drawn this frame.
 type saverDockButtonLook struct {
 	badge, label     bool
+	badgeText        string // the badge in this frame's words (hintKeyFor)
 	pressed, hovered bool
 	badgeH, badgePad int32
 	pad, gap, icon   int32
@@ -1465,12 +1503,12 @@ func saverDockDrawButton(renderer *sdl.Renderer, font *ttf.Font, rect sdl.Rect, 
 	x := rect.X + look.pad
 	cy := rect.Y + rect.H/2
 	if look.badge {
-		bw, bh := measureText(font, c.badge)
+		bw, bh := measureText(font, look.badgeText)
 		pill := sdl.Rect{X: x, Y: cy - look.badgeH/2, W: bw + look.badgePad, H: look.badgeH}
 		pillFill := g.ink
 		pillFill.A = 34
 		fillRoundedRect(renderer, pill.X, pill.Y, pill.W, pill.H, pill.H/2, pillFill)
-		drawText(renderer, font, c.badge, pill.X+(pill.W-bw)/2, cy-bh/2, g.muted, textAlignLeft)
+		drawText(renderer, font, look.badgeText, pill.X+(pill.W-bw)/2, cy-bh/2, g.muted, textAlignLeft)
 		x += pill.W + look.gap
 	}
 	iconRect := sdl.Rect{X: x, Y: cy - look.icon/2, W: look.icon, H: look.icon}

@@ -389,6 +389,44 @@ test('importing an oversized file is refused before it is read', () => {
   assert.ok(toasts().some(t => /too large/i.test(t)), 'user is told why: ' + toasts().join(' | '));
 });
 
+test('a theme JSON made from an image can be imported in the builder', () => {
+  const { window } = dom;
+  const page = window.document;
+  assert.ok(page.getElementById('loadThemeFile'), 'theme import input is on the toolbar');
+  const roles = ['background', 'buttonColor', 'labelColor', 'inputColor',
+    'surface', 'surfaceAlt', 'surfaceRaised', 'textPrimary', 'textSecondary',
+    'textTertiary', 'borderSubtle', 'borderDefault', 'borderFocus',
+    'success', 'warning', 'danger', 'info', 'overlay'];
+  const theme = { name: 'Ocean' };
+  for (const [i, role] of roles.entries()) theme[role] = '#' + i.toString(16).padStart(2, '0').repeat(3);
+  const patch = window.eval(`themePatchFromImport(${JSON.stringify(theme)})`);
+  assert.equal(patch.buttonColor, theme.buttonColor);
+  assert.equal(patch.background, theme.background);
+  assert.equal(patch.theme_import.name, 'Ocean');
+  assert.equal(Object.keys(patch.theme_import.colours).length, 18);
+
+  const broken = { ...theme, danger: 'not-a-colour' };
+  assert.throws(() => window.eval(`themePatchFromImport(${JSON.stringify(broken)})`), /danger/);
+  assert.throws(() => window.eval('themePatchFromImport({})'), /theme object|missing/i);
+
+  // The file input drives the same import path with a real FileReader.
+  let read = false;
+  const RealReader = window.FileReader;
+  window.FileReader = class {
+    readAsText() {
+      read = true;
+      this.onload({ target: { result: JSON.stringify(theme) } });
+    }
+  };
+  try {
+    window.eval(`importThemeFile({ name: 'ocean.json', size: 100 })`);
+  } finally {
+    window.FileReader = RealReader;
+  }
+  assert.equal(read, true, 'the theme file must be read');
+  assert.equal(window.variables.Custom.theme_import.name, 'Ocean');
+});
+
 test('the 60-second demo loads a controller-navigable shell in preview', async () => {
   const { window } = dom;
   const doc = window.document;

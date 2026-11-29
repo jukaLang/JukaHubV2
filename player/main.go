@@ -141,6 +141,22 @@ func main() {
 		os.Exit(code)
 	}
 
+	// Windows toast payload: print a ToastGeneric XML notification.
+	if handled, code := handleToastCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Settings bundle: export or import the small files that move to a new
+	// device, with every entry checksummed.
+	if handled, code := handleSettingsBundleCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// TV guide from a playlist's url-tvg attribute: --tvguide-url <m3u>.
+	if handled, code := handleTVGuideURLCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
 	// TV guide: `JukaHub --tvguide <guide.xml> [channel]` prints now/next from
 	// an XMLTV file without opening the UI.
 	if handled, code := handleTVGuideCommand(os.Args[1:]); handled {
@@ -3507,6 +3523,13 @@ func main() {
 				// became, and one they held back for a hold, a double tap or the
 				// Select + R1 switch is settled (inmap_runtime.go).
 				if e.Type == sdl.CONTROLLERBUTTONUP && inmapButtonUp(e, config) {
+					continue
+				}
+				// A Start held where the menu would open settles on its release:
+				// a tap opens the menu, a hold the recent-screens sheet
+				// (recentswitch.go). After the control profile, so a press it
+				// rewrote is settled as what it became.
+				if e.Type == sdl.CONTROLLERBUTTONUP && recentStartRelease(e, config) {
 					continue
 				}
 				if e.Type == sdl.CONTROLLERBUTTONDOWN && ambientHandleController(e) {

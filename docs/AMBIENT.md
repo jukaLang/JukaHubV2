@@ -54,7 +54,7 @@ cards still work.
 
 | Button | Action |
 |--------|--------|
-| A / Enter / Space | Play / pause the current track (starts the music folder when idle) |
+| A / Enter / Space | Play / pause the current track (starts the music folder when idle, unless Music on the idle screen is off) |
 | Left / Right (L1 / R1) | Previous / next track |
 | Up / Down | Volume up / down |
 | Y | Cycle the sleep timer: off → 15 → 30 → 60 → 90 minutes → off |
@@ -64,8 +64,20 @@ cards still work.
 | B / Start / Escape | Leave ambient mode |
 
 Every action is also a chip along the bottom of the screen, so a touchscreen or
-mouse can do the same thing without a controller. The pad in the Phone
+mouse can do the same thing without a controller. Each chip names the button
+that presses it (**B** on Exit), and the row keeps those names on the Brick's
+4:3 panel, which is too narrow for the badges and the labels together. The pad in the Phone
 Companion web UI presses the same buttons, including waking a darked panel.
+
+## Music on the idle screen
+
+**A** is the dock's Play: it starts the music folder, and with no music on the
+card it tunes in to internet radio. **Settings → Power & battery → Music on the
+idle screen** turns that off (`"idleMusic": false` in `jukauser.json`): **A**
+then only pauses or resumes what is already loaded, the dock never starts audio
+or downloads a station list of its own, and a press on an idle screen cannot
+begin playing anything. The sleep timer, screen off, the clock and the photos
+work as before.
 
 ## Sleep timer and screen-off audio
 
@@ -91,6 +103,7 @@ config):
 | `ambientMode` | bool | `true` | `false` restores the classic screensaver and disables auto-entry |
 | `ambientWeather` | bool | `true` | show the forecast on the dock (independent of the header chip) |
 | `ambientPhotos` | string | detected | folder for the slideshow; an absolute path is best |
+| `idleMusic` | bool | `true` | the dock's **A** may start your music folder, and internet radio when there is none; off, it only pauses or resumes what is already loaded |
 
 ```json
 {

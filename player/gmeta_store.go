@@ -773,7 +773,9 @@ var gmetaCelebrations = true
 // gmetaCelebrate queues a milestone's card through the trophy celebration and
 // files it in the notification centre.
 func gmetaCelebrate(m gmetaMilestone, game string) {
-	if !gmetaCelebrations {
+	// Trophies off (trophy_events.go): a milestone is a trophy card too, and
+	// its notification row goes with it.
+	if !gmetaCelebrations || !trophiesOn() {
 		return
 	}
 	trophyEnqueue(trophyToast{

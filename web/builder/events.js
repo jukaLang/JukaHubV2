@@ -435,6 +435,17 @@ globalThis.setupEventListeners = function setupEventListeners() {
     e.target.value = '';
   });
 
+  // Import a theme JSON made from an image (theme from image, Main screen).
+  const themeFileInput = document.getElementById('loadThemeFile');
+  if (themeFileInput) {
+    themeFileInput.addEventListener('change', function (e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      importThemeFile(file);
+      e.target.value = '';
+    });
+  }
+
   // Clear button
   clearButton.addEventListener('click', clearAll);
 

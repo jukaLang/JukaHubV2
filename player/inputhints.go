@@ -69,6 +69,7 @@ const (
 	hintPadStyleXbox        = "xbox"
 	hintPadStylePlayStation = "playstation"
 	hintPadStyleNintendo    = "nintendo"
+	hintPadStyleSteam       = "steam"
 )
 
 // hintPadFamily is the printed vocabulary of the pad the hints name.
@@ -78,6 +79,7 @@ const (
 	hintPadFamilyXbox hintPadFamily = iota
 	hintPadFamilyPlayStation
 	hintPadFamilyNintendo
+	hintPadFamilySteam
 )
 
 // hintUsed is the device pressed last since the connected set last changed.
@@ -1164,6 +1166,8 @@ func hintPadStyleOf(c *Config) string {
 		return hintPadStylePlayStation
 	case hintPadStyleNintendo:
 		return hintPadStyleNintendo
+	case hintPadStyleSteam:
+		return hintPadStyleSteam
 	}
 	return hintPadStyleAuto
 }
@@ -1178,6 +1182,8 @@ func hintPadFamilyFor(c *Config, padName string) hintPadFamily {
 		return hintPadFamilyPlayStation
 	case hintPadStyleNintendo:
 		return hintPadFamilyNintendo
+	case hintPadStyleSteam:
+		return hintPadFamilySteam
 	}
 	return hintPadFamilyForName(padName)
 }
@@ -1242,6 +1248,27 @@ func hintPadFamilyToken(label string, fam hintPadFamily) string {
 		case "Y":
 			return "△"
 		}
+	case hintPadFamilySteam:
+		// Steam Input's default labels for a controller: Xbox face letters,
+		// but shoulders and the two small buttons carry their own names.
+		switch label {
+		case "Start":
+			return "Menu"
+		case "Select":
+			return "View"
+		case "L1":
+			return "LB"
+		case "R1":
+			return "RB"
+		case "L2":
+			return "LT"
+		case "R2":
+			return "RT"
+		case "L3":
+			return "LS"
+		case "R3":
+			return "RS"
+		}
 	case hintPadFamilyNintendo:
 		switch label {
 		case "A":
@@ -1272,6 +1299,7 @@ func hintPadStyleOptions(*Config) []setOption {
 		{Value: hintPadStyleXbox, Label: "Xbox", Note: "A B X Y with L1 / R1"},
 		{Value: hintPadStylePlayStation, Label: "PlayStation", Note: "✕ ○ □ △ with L1 / R1"},
 		{Value: hintPadStyleNintendo, Label: "Nintendo", Note: "B A Y X with L / R and ZL / ZR"},
+		{Value: hintPadStyleSteam, Label: "Steam Input", Note: "A B X Y with LB / RB and Menu / View"},
 	}
 }
 
@@ -1284,6 +1312,8 @@ func hintPadStyleCurrent(c *Config) int {
 		return 2
 	case hintPadStyleNintendo:
 		return 3
+	case hintPadStyleSteam:
+		return 4
 	}
 	return 0
 }
@@ -1304,6 +1334,8 @@ func hintPadFamilyLabel(f hintPadFamily) string {
 		return "PlayStation"
 	case hintPadFamilyNintendo:
 		return "Nintendo"
+	case hintPadFamilySteam:
+		return "Steam Input"
 	}
 	return "Xbox"
 }
@@ -1311,7 +1343,7 @@ func hintPadFamilyLabel(f hintPadFamily) string {
 // hintSetPadStyle stores the setting and applies it on the next frame.
 func hintSetPadStyle(c *Config, value string) {
 	switch value {
-	case hintPadStyleXbox, hintPadStylePlayStation, hintPadStyleNintendo:
+	case hintPadStyleXbox, hintPadStylePlayStation, hintPadStyleNintendo, hintPadStyleSteam:
 	default:
 		value = hintPadStyleAuto
 	}

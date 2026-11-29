@@ -25,13 +25,14 @@ func dolphinCrashValuesMap(t *testing.T, table []dolphinSpeedOpt) map[string]str
 }
 
 func TestDolphinCrashTableRestoresAccuracyAndKeepsTheSpeed(t *testing.T) {
-	got := dolphinCrashValuesMap(t, dolphinCrashTable(dolphinSpeedFastest, false))
+	got := dolphinCrashValuesMap(t, dolphinCrashTable(dolphinSpeedFastest))
 	want := map[string]string{
 		// The three trades back at Dolphin's own values.
 		"dolphin_efb_access_enable": "enabled",
 		"dolphin_defer_efb_copies":  "disabled",
 		"dolphin_cpu_clock_rate":    "1.00",
-		// The settings that cost no game its picture stay.
+		// The settings that cost no game its picture stay, dual core first:
+		// a game's own file never pins one thread.
 		"dolphin_main_cpu_thread":         "enabled",
 		"dolphin_shader_compilation_mode": "3",
 		"dolphin_skip_dupe_frames":        "enabled",
@@ -47,7 +48,7 @@ func TestDolphinCrashTableRestoresAccuracyAndKeepsTheSpeed(t *testing.T) {
 func TestDolphinCrashTableLeavesAFastLevelFast(t *testing.T) {
 	// Fast never wrote the EFB read skip or the CPU clock, so the table gains
 	// them at Dolphin's values and nothing else changes.
-	got := dolphinCrashValuesMap(t, dolphinCrashTable(dolphinSpeedFast, false))
+	got := dolphinCrashValuesMap(t, dolphinCrashTable(dolphinSpeedFast))
 	for _, key := range []string{"dolphin_efb_access_enable", "dolphin_defer_efb_copies", "dolphin_cpu_clock_rate"} {
 		if _, ok := got[key]; !ok {
 			t.Errorf("%s was not written for a Fast game that crashed", key)
@@ -107,7 +108,7 @@ func TestDolphinCrashGameFileIsTheGamesOwn(t *testing.T) {
 func TestDolphinCrashWriteIsIdempotent(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "dolphin-emu", "game.opt")
-	table := dolphinCrashTable(dolphinSpeedFastest, false)
+	table := dolphinCrashTable(dolphinSpeedFastest)
 	already, err := dolphinCrashWrite(path, table)
 	if err != nil || already {
 		t.Fatalf("first write: already=%v err=%v", already, err)

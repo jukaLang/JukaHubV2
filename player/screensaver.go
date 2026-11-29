@@ -415,14 +415,26 @@ func screensaverBackdropNotice(now time.Time) bool {
 	return !ss.backdropClearedAt.IsZero() && now.Sub(ss.backdropClearedAt) <= ssBackdropNoticeTTL
 }
 
-// screensaverBackdropHint is the line the idle screen draws above its "press any
-// key" hint: what the clear button does right now, or the receipt for having
-// done it. Empty when there is no photo to forget, so a default saver is exactly
-// the screen it was before.
+// saverWakeWord names what wakes the idle screen in the words of the input the
+// device is using now (inputhints.go). A TrimUI handheld has no keyboard, so
+// its screen says "button": "Press any key to wake" told a Brick owner to
+// press a key that is not on the device, and the way out of the idle screen is
+// exactly what that line is for.
+func saverWakeWord() string {
+	if hintsUseKeyboard() {
+		return "key"
+	}
+	return "button"
+}
+
+// screensaverBackdropHint is the line the idle screen draws above its wake
+// hint: what the clear button does right now, or the receipt for having done
+// it. Empty when there is no photo to forget, so a default saver is exactly the
+// screen it was before.
 func screensaverBackdropHint(config *Config, now time.Time) string {
 	switch {
 	case screensaverBackdropNotice(now):
-		return "Backdrop cleared · any key wakes"
+		return "Backdrop cleared · any " + saverWakeWord() + " wakes"
 	case !screensaverBackdropClearable(config):
 		return ""
 	case screensaverBackdropArmed(now):
@@ -631,7 +643,7 @@ func saverDrawWakeHints(renderer *sdl.Renderer, config *Config, tick uint64, now
 	if hintFont == nil {
 		return
 	}
-	hint := "Press any key to wake"
+	hint := "Press any " + saverWakeWord() + " to wake"
 	hw, hh := measureText(hintFont, hint)
 	hy := screenHeight - 50
 	pulse := 0.55 + 0.35*math.Sin(float64(tick)*0.003)

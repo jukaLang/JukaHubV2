@@ -58,7 +58,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -67,19 +66,10 @@ const (
 	pmBinBashKey = "portBinBash"
 	// pmBinBashSystem is the path a script's `#!/bin/bash` line names.
 	pmBinBashSystem = "/bin/bash"
-	// pmNsMaxEntries bounds the firmware folder listing that is mirrored.
-	pmNsMaxEntries = 4096
 	// pmNsHostEnv hands the setup script JukaHub's mount namespace; the script
 	// removes it before the launch's command runs.
 	pmNsHostEnv = "JUKAHUB_NS_HOST"
 )
-
-// pmNsFarmMemo keeps the folders made this session, keyed by what each was
-// made from.
-var pmNsFarmMemo struct {
-	mu sync.Mutex
-	m  map[string]string
-}
 
 // pmBinBashOff reads the portBinBash setting.
 func pmBinBashOff(config *Config) bool {
@@ -234,8 +224,8 @@ func pmNsFarm(c pmNsCover) (pmNsCover, error) {
 	if err != nil {
 		return c, err
 	}
-	if len(entries) == 0 || len(entries) > pmNsMaxEntries {
-		return c, fmt.Errorf("%s has %d entries", c.dir, len(entries))
+	if len(entries) == 0 {
+		return c, fmt.Errorf("%s has no entries", c.dir)
 	}
 	base := filepath.Join(os.TempDir(), pmTmpDirName, "ns")
 	orig := filepath.Join(base, "orig-"+pmNsFolderName(c.dir))
@@ -261,12 +251,6 @@ func pmNsFarm(c pmNsCover) (pmNsCover, error) {
 	}
 	key := hex.EncodeToString(h.Sum(nil))[:16]
 	c.orig = orig
-	pmNsFarmMemo.mu.Lock()
-	defer pmNsFarmMemo.mu.Unlock()
-	if farm, ok := pmNsFarmMemo.m[key]; ok && pmNsFarmComplete(farm, c.adds, len(links)) && dirExists(orig) {
-		c.farm = farm
-		return c, nil
-	}
 	if err := os.MkdirAll(orig, 0o755); err != nil {
 		return c, err
 	}
@@ -300,10 +284,6 @@ func pmNsFarm(c pmNsCover) (pmNsCover, error) {
 			return c, err
 		}
 	}
-	if pmNsFarmMemo.m == nil {
-		pmNsFarmMemo.m = map[string]string{}
-	}
-	pmNsFarmMemo.m[key] = farm
 	c.farm = farm
 	return c, nil
 }
@@ -450,21 +430,19 @@ func pmNsPrepare(config *Config, wantRetroArch bool) (*pmNsPlan, []string) {
 	c := pmRuntimeSnapshot()
 	var notes []string
 	var asks []pmNsAsk
-	if c.Done {
-		if ask, why, ok := pmBinBashAsk(config, c); ok {
-			asks = append(asks, ask)
-			notes = append(notes, why)
-		} else if why != "" {
+	add := func(a pmNsAsk, why string, ok bool) {
+		if ok {
+			asks = append(asks, a)
+		}
+		if why != "" {
 			notes = append(notes, why)
 		}
 	}
+	if c.Done {
+		add(pmBinBashAsk(config, c))
+	}
 	if wantRetroArch {
-		if ask, why, ok := portRetroArchAsk(config); ok {
-			asks = append(asks, ask)
-			notes = append(notes, why)
-		} else if why != "" {
-			notes = append(notes, why)
-		}
+		add(portRetroArchAsk(config))
 	}
 	if len(asks) == 0 {
 		return nil, notes

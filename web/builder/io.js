@@ -457,6 +457,63 @@ globalThis.importConfigFile = function importConfigFile(file) {
   };
   reader.readAsText(file);
 };
+// A theme JSON from --theme-from-image carries the 18 colour roles. The
+// builder applies the three typed colours and the background it can actually
+// preview, and keeps the full palette in Custom so it survives an export.
+globalThis.themePatchFromImport = function themePatchFromImport(theme) {
+  if (!theme || typeof theme !== 'object' || Array.isArray(theme)) {
+    throw new Error('That is not a theme object');
+  }
+  const roles = ['background', 'buttonColor', 'labelColor', 'inputColor',
+    'surface', 'surfaceAlt', 'surfaceRaised', 'textPrimary', 'textSecondary',
+    'textTertiary', 'borderSubtle', 'borderDefault', 'borderFocus',
+    'success', 'warning', 'danger', 'info', 'overlay'];
+  const colour = /^#[0-9a-f]{6}([0-9a-f]{2})?$/i;
+  const patch = {};
+  for (const role of roles) {
+    const value = theme[role];
+    if (typeof value !== 'string' || !colour.test(value.trim())) {
+      throw new Error(`Theme is missing a valid ${role} colour`);
+    }
+    patch[role] = value.trim().toLowerCase();
+  }
+  const name = typeof theme.name === 'string' ? theme.name.trim() : '';
+  if (!name) throw new Error('Theme has no name');
+  return {
+    buttonColor: patch.buttonColor,
+    labelColor: patch.labelColor,
+    inputColor: patch.inputColor,
+    background: patch.background,
+    theme_import: { name, colours: patch },
+  };
+};
+globalThis.importThemeFile = function importThemeFile(file) {
+  if (!file) return;
+  if (file.size > MAX_CONFIG_BYTES) {
+    showToast('That theme file is too large', 'error');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onerror = () => showToast('Could not read that theme', 'error');
+  reader.onload = event => {
+    try {
+      const patch = themePatchFromImport(JSON.parse(String(event.target.result || '')));
+      if (typeof pushUndo === 'function') pushUndo('import theme');
+      if (!globalThis.variables || typeof globalThis.variables !== 'object') globalThis.variables = {};
+      if (!globalThis.variables.Custom || typeof globalThis.variables.Custom !== 'object') globalThis.variables.Custom = {};
+      Object.assign(globalThis.variables, patch);
+      Object.assign(globalThis.variables.Custom, patch);
+      if (typeof applyPreviewVariables === 'function') applyPreviewVariables();
+      if (typeof renderCanvas === 'function') renderCanvas();
+      if (typeof scheduleAutoSave === 'function') scheduleAutoSave();
+      showToast(`Theme "${patch.theme_import.name}" applied`, 'success');
+      announce(`Imported theme ${patch.theme_import.name}.`);
+    } catch (error) {
+      showToast('Theme import failed: ' + error.message, 'error');
+    }
+  };
+  reader.readAsText(file);
+};
 globalThis.setupConfigDrop = function setupConfigDrop() {
   const dropZone = document.getElementById('canvasWrapper') || canvas;
   if (!dropZone) return;

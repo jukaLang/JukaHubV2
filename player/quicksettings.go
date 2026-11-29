@@ -95,6 +95,9 @@ const (
 	// Power: the Exit card (Sleep, Restart, Power off), from any screen — the
 	// switch-off a tester missed.
 	qsLinkPower
+	// Controllers (padstatus.go): the pads with their player numbers and
+	// battery, opening the Bluetooth page for the details (INP-11).
+	qsLinkPads
 )
 
 type qsLink struct {
@@ -231,6 +234,42 @@ func qsInit() {
 	if user := loadUserConfig(); user != nil && user.Variables.BrightnessSet {
 		brightnessNoteSavedLevel(user.Variables.Brightness)
 	}
+}
+
+// qsRefreshPads rescans the connected pads when the panel opens: the
+// Controllers row lists them (P1, P2, … with their battery) and is left out
+// when none is connected, and every pad with a seat gets its player's colour on
+// its light where it has one (INP-11). The scan is here rather than per frame:
+// it opens each device to ask its power level.
+func qsRefreshPads() {
+	scanned := padScanRows()
+	for _, s := range scanned {
+		if port := hotseatPlayerIndex(s.ID); port >= 0 {
+			padSetPlayerLED(s.Index, port)
+		}
+	}
+	detail := padStatusLine(padStatuses(scanned, btPadBatteries(), hotseatPlayerIndex))
+	for i := range qs.links {
+		if qs.links[i].Action != qsLinkPads {
+			continue
+		}
+		qs.links[i].Detail = detail
+		qs.links[i].Available = detail != ""
+		return
+	}
+	if detail == "" {
+		return
+	}
+	link := qsLink{Label: "Controllers", Icon: "[P]", Action: qsLinkPads, Available: true, Detail: detail}
+	at := len(qs.links)
+	for i, l := range qs.links {
+		if l.Action == qsLinkBluetooth {
+			at = i + 1
+		}
+	}
+	qs.links = append(qs.links, qsLink{})
+	copy(qs.links[at+1:], qs.links[at:])
+	qs.links[at] = link
 }
 
 // qsWithBluetoothLink puts "Bluetooth Devices" after "Wi-Fi Networks" where
@@ -663,6 +702,7 @@ func qsToggleOpen() {
 		} else {
 			qsRefreshAvailability()
 		}
+		qsRefreshPads()
 		// The first button of this layout's arrangement takes the focus.
 		qsLay.slots = qsLay.slots[:0]
 		qsLayoutSync(appConfig)
@@ -745,6 +785,11 @@ func qsOpenLink(l qsLink) {
 		wifiScrOpen(appConfig)
 	case qsLinkBluetooth:
 		// So does the Bluetooth page (btScreenOpen closes it).
+		btScreenOpen(appConfig)
+	case qsLinkPads:
+		// The Controllers row lists the pads; their details live on the
+		// Bluetooth page, which lists each one with its battery (INP-11).
+		qs.open = false
 		btScreenOpen(appConfig)
 	case qsLinkControls:
 		// The legend is a modal of its own: the panel steps aside so two

@@ -1,5 +1,27 @@
 # Hardware validation log
 
+## 2026-11-29 — Quick Settings' Controllers row (pending)
+
+INP-11's data side is covered by the suite (`TestPad*`: the seat order, the
+kernel's reading winning over SDL's band, an unnamed pad getting no figure, and
+the line the row shows), and the panel compiles in both builds. What needs a
+real pad is the rest: whether the row appears and fits the panel at 1280×720
+and on the Brick's smaller canvas, whether a DualSense's BlueZ percentage is the
+figure the row shows, whether SDL reports a power level for an Xbox pad on a PC
+(the path Windows uses), and whether a pad with a light takes its player's
+colour (most have none; a DualSense has). No pad was connected for this.
+
+## 2026-11-29 — Game page: playtime graph and the Play / Resume / Options row (pending)
+
+LIB-15's data side is covered by the suite (`gmetaPlayDays`: the fourteen-day
+window, the console-and-title match, a day with no session and the total), and
+the page compiles in both release builds. What still needs eyes on a real
+canvas is the drawing: the fourteen-bar graph under the description at
+1280×720 and on the Brick's smaller canvas, the ten-button row (whether the
+last entries still fit before the row drops them, and the smaller font's
+fallback), and Resume with and without save states. No display check has been
+done.
+
 ## 2026-11-27 — Windows desktop, DPI and window state (pending)
 
 DESK-2 and DESK-3 are implemented and `build.bat` builds JukaHub.exe with the

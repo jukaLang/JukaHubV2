@@ -200,6 +200,7 @@ and why.
 | L1 / R1 where they switch tabs | Tab (Shift+Tab goes back) |
 | Select + Start (quit) | Alt+F4 on a PC; the pad's chord on a TrimUI |
 | Quick Settings | Ctrl+Q, which also closes it |
+| Hold Start, then let go (recent screens) | Ctrl+Tab, showing the last five screens you left |
 | Search | F2 anywhere, **/** on Home |
 | Menu: the voice orb (hold it to talk) | F4 anywhere (hold it to talk) |
 | Menu held: screenshot (in a game too) | F12 |

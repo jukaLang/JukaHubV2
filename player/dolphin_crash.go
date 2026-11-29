@@ -22,8 +22,9 @@ package main
 // (config/dolphin-emu/<game>.opt). Every GameCube speed level leaves a game's
 // own options alone from then on (dolphinSpeedGameFile), and the rest of the
 // level is copied in beside them, so the game still gets the settings that cost
-// no game its picture — background shaders, one thread for the CPU and the GPU,
-// duplicate frames not presented. A second crash with that file in place says
+// no game its picture — background shaders, Dolphin's CPU on a thread of its
+// own beside its GPU's (dual core: all the cores it can use), duplicate frames
+// not presented. A second crash with that file in place says
 // the trades were not the cause, and the card says where to look instead.
 //
 // Only a signal that is the program's own counts: SIGABRT, SIGBUS or SIGSEGV.
@@ -86,15 +87,14 @@ func dolphinCrashSignal(sig int) bool {
 	return false
 }
 
-// dolphinCrashTable is level's table with the accuracy trades restored, and
-// one thread on a core from before its dual-core fix (dolphinSpeedSingleCore).
+// dolphinCrashTable is level's table with the accuracy trades restored. Dual
+// core stays: what this hands back is the game that crashed, and the one thread
+// a core from before its dual-core fix needs is written by the launch itself,
+// for that launch only (dolphinSpeedPrepare) — a game's own file must not keep
+// it once a fixed core is in place, or that game would run on one core for good.
 // Pure.
-func dolphinCrashTable(level string, stale bool) []dolphinSpeedOpt {
-	table := dolphinSpeedTable(level)
-	if stale {
-		table = dolphinSpeedSingleCore(table)
-	}
-	out := slices.Clone(table)
+func dolphinCrashTable(level string) []dolphinSpeedOpt {
+	out := slices.Clone(dolphinSpeedTable(level))
 	for _, acc := range dolphinCrashAccuracyOpts {
 		replaced := false
 		for i := range out {
@@ -207,7 +207,7 @@ func dolphinCrashAfterGame(game libraryGame, launcher, logPath string, sig int, 
 		logWarn("emulators", "GameCube: could not give %s its own Dolphin options after the crash: %v", game.Title, err)
 		return launchIssue{}, false
 	}
-	already, err := dolphinCrashWrite(path, dolphinCrashTable(level, dolphinSpeedStaleCore(launcher)))
+	already, err := dolphinCrashWrite(path, dolphinCrashTable(level))
 	if err != nil {
 		logWarn("emulators", "GameCube: could not write %s after the crash: %v", path, err)
 		return launchIssue{}, false
