@@ -182,6 +182,16 @@ fi
 # --- TrimUI Linux arm64 targets ---
 # These identifiers match DeviceModel values and the updater's strict target map.
 TRIMUI_DEVICES=(trimui-smart-pro trimui-smart-pro-s trimui-brick trimui-brick-pro trimui-hammer)
+
+# The firmware floor is per board, not a single number for every TrimUI:
+# TG5050 (Smart Pro S) never shipped 1.0.4/1.1.0 — its official versions are
+# 1.0.1 and 1.0.2. Keep the older A133P floor for the other models.
+min_firmware_for_device() {
+    case "$1" in
+        trimui-smart-pro-s) printf '%s' '1.0.1' ;;
+        *) printf '%s' '1.0.4' ;;
+    esac
+}
 # Offline speech (about 120 MB) ships only as its own release asset: the Smart
 # Pro downloads it by itself after ffmpeg (stt_install.go), so no TrimUI archive
 # carries juka-whisper/. package-stt.sh verifies every pinned file first.
@@ -269,7 +279,7 @@ for device in "${TRIMUI_DEVICES[@]}"; do
     if [[ -n "$TARGETS_JSON" ]]; then
         TARGETS_JSON+=$',\n'
     fi
-    TARGETS_JSON+="    {\"device\": \"${device}\", \"os\": \"linux\", \"arch\": \"arm64\", \"asset\": \"${ASSET}\", \"sha256\": \"${SHA}\", \"size\": ${SIZE}, \"min_firmware\": \"1.0.4\", \"files\": [${FILES_JSON}]}"
+    TARGETS_JSON+="    {\"device\": \"${device}\", \"os\": \"linux\", \"arch\": \"arm64\", \"asset\": \"${ASSET}\", \"sha256\": \"${SHA}\", \"size\": ${SIZE}, \"min_firmware\": \"$(min_firmware_for_device "$device")\", \"files\": [${FILES_JSON}]}"
 done
 
 cat > "$OUT/manifest.json" <<EOF

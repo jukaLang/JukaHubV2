@@ -539,12 +539,32 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 		add(gameDiagSure, title, detail+". This build cannot load here — look for an update of the port, or a firmware with newer libraries.", glibc, nil)
 	}
 	if lib != "" {
-		detail := "Neither the port's own libs folder nor the firmware has it. Reinstall the port (Update in its details); if it stays, this build does not suit this firmware."
-		if pmRuntimeApplies() && pmCodecCoversLibs(libs) {
-			detail = "PortMaster's LÖVE runtime loads this one from the firmware, and this firmware does not have it. " +
-				"JukaHub installs Ubuntu's copy (about 200 KB) when a port starts with Wi-Fi on; without a connection the port cannot start."
+		// Where each library actually is, rather than a claim that it is
+		// nowhere: the card used to say neither the port's libs folder nor
+		// the firmware had it without looking in either (JH-PFWRRR: Cave
+		// Story-evo, libpng16.so.16).
+		places, missing := gameDiagPortLibPlaces(libs, script)
+		switch {
+		case pmRuntimeApplies() && pmCodecCoversLibs(libs):
+			add(gameDiagSure, "A library it needs is not on this handheld",
+				"PortMaster's LÖVE runtime loads this one from the firmware, and this firmware does not have it. "+
+					"JukaHub installs Ubuntu's copy (about 200 KB) when a port starts with Wi-Fi on; without a connection the port cannot start.",
+				lib, gameDiagListFiles(libs, 6))
+		case len(missing) == 0:
+			add(gameDiagSure, "A library it needs is there, but the program could not load it",
+				"The program stopped saying it could not open this library, and "+gameDiagPortLibPlacesText(places, libs)+
+					". A copy built for the other processor (32-bit beside a 64-bit program, or the reverse), a copy cut short "+
+					"when the card was written, or a folder the launch does not put on its library path are the usual reasons. "+
+					"Reinstall the port (Update in its details); if it stays, this build does not suit this firmware.",
+				lib, gameDiagListFiles(append(foundLibPaths(places, libs), missing...), 6))
+		default:
+			detail := "The port's own libs folder and the firmware's library folders do not have it. Reinstall the port (Update in its details); if it stays, this build does not suit this firmware."
+			if len(places) > 0 {
+				detail = "The port's own libs folder and the firmware's library folders do not have " + strings.Join(missing, ", ") +
+					" (" + gameDiagPortLibPlacesText(places, libs) + "). Reinstall the port (Update in its details); if it stays, this build does not suit this firmware."
+			}
+			add(gameDiagSure, "A library it needs is not on this handheld", detail, lib, gameDiagListFiles(missing, 6))
 		}
-		add(gameDiagSure, "A library it needs is not on this handheld", detail, lib, gameDiagListFiles(libs, 6))
 	}
 	if execLine != "" {
 		detail := "The program is missing from the port's folder, or it is built for another processor or C library (a 32-bit ARM build, for one), which this firmware cannot run. Reinstall the port; if it stays, this build does not suit this handheld."
@@ -595,6 +615,66 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 		}
 	}
 	return issues, evidence, fromOutput
+}
+
+// gameDiagPortLibSearchDirs are the folders a port's program looks in for a
+// library: the port's own libs folder (its script puts that first on
+// LD_LIBRARY_PATH), its own folder, then the firmware's (the launch's
+// LD_LIBRARY_PATH is /usr/trimui/lib on a stock TrimUI, beside the system's
+// own library folders).
+func gameDiagPortLibSearchDirs(script string) []string {
+	var dirs []string
+	if dir, _ := gameDiagPortDir(script); dir != "" {
+		dirs = append(dirs, filepath.Join(dir, "libs"), filepath.Join(dir, "lib"), dir)
+	}
+	return append(dirs, "/usr/trimui/lib", filepath.Join(portMasterSDRoot, "System", "lib"),
+		"/usr/lib", "/lib", "/usr/lib64", "/lib64")
+}
+
+// gameDiagPortLibPlaces looks for each library the program named: the folder
+// each one was found in, and the ones not found anywhere it looks.
+func gameDiagPortLibPlaces(libs []string, script string) (map[string]string, []string) {
+	dirs := gameDiagPortLibSearchDirs(script)
+	places := make(map[string]string, len(libs))
+	var missing []string
+	for _, name := range libs {
+		found := ""
+		for _, dir := range dirs {
+			if info, err := os.Stat(filepath.Join(dir, name)); err == nil && !info.IsDir() {
+				found = dir
+				break
+			}
+		}
+		if found == "" {
+			missing = append(missing, name)
+			continue
+		}
+		places[name] = found
+	}
+	return places, missing
+}
+
+// gameDiagPortLibPlacesText says what was found, for the card: "<folder> has
+// libpng16.so.16".
+func gameDiagPortLibPlacesText(places map[string]string, libs []string) string {
+	var parts []string
+	for _, name := range libs {
+		if dir, ok := places[name]; ok {
+			parts = append(parts, dir+" has "+name)
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// foundLibPaths is the full path of each library that was found.
+func foundLibPaths(places map[string]string, libs []string) []string {
+	var out []string
+	for _, name := range libs {
+		if dir, ok := places[name]; ok {
+			out = append(out, filepath.Join(dir, name))
+		}
+	}
+	return out
 }
 
 // gameDiagPortGuardRe is a port script's own check that a file of the game's

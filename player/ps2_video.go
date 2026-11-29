@@ -359,6 +359,18 @@ func ps2LaunchPrepare(launcher string, game libraryGame) {
 		return
 	}
 	targets := raScopeTargets(raLaunchCandidates(launcher, raTuneCandidates()))
+	// On TrimUI handhelds, show FPS + framecount + memory stats so the player
+	// can see how fast the game is running (especially on Trimui Smart Pro).
+	// This scopes the "stats" preset's display switches for this launch only;
+	// the player's own OSD preset goes back when RetroArch exits.
+	if IsTrimuiDevice() {
+		osdValues := osdPresetScopeValues("stats")
+		for _, path := range targets {
+			if _, err := raScopeApply(path, osdValues); err != nil {
+				logWarn("emulators", "PS2: cannot show FPS stats in %s: %v", path, err)
+			}
+		}
+	}
 	for _, path := range targets {
 		if _, err := raScopeApply(path, ps2LaunchConfigValues); err != nil {
 			logWarn("emulators", "PS2: cannot set RetroArch's video settings in %s: %v", path, err)

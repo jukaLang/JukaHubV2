@@ -239,7 +239,11 @@ the next package is added when someone writes, tests and submits one.
   build declares no device; a package that works anywhere says `all`. There is
   no `min_firmware` field in the package manifest today — the app *release*
   manifest carries a per-device firmware floor, packages do not — so do not
-  invent one or rely on it.
+  invent one or rely on it. The release floor is per board: TG5040 and the
+  other A133P models use `1.0.4`, while TG5050 (Smart Pro S) uses `1.0.1`
+  because `1.0.4` and `1.1.0` were never released for that board. JukaHub
+  itself only *shows* the installed firmware (`/etc/version`); it does not
+  read or write `MinFwVersion.txt`, which belongs to other installers.
 - **Dependencies are real.** `depends`, `conflicts` and `provides` are resolved
   before anything is touched, so a package that needs an emulator or a tool has
 to name it rather than assume it is there.

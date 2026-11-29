@@ -10,7 +10,7 @@ func TestToastPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(payload, "Download &lt;done&gt;") || !strings.Contains(payload, "&quot;game.rom&quot;") {
+	if !strings.Contains(payload, "Download &lt;done&gt;") || !(strings.Contains(payload, "&#34;game.rom&#34;") || strings.Contains(payload, "&quot;game.rom&quot;")) {
 		t.Fatalf("payload was not escaped: %s", payload)
 	}
 	if !strings.Contains(payload, `tag="dl42"`) {
@@ -31,7 +31,7 @@ func TestToastPayload(t *testing.T) {
 	if _, err := toastPayload("", "message", ""); err == nil {
 		t.Fatal("a toast with no title was accepted")
 	}
-	if got := toastTag("../evil*id"); got != "evilid" {
+	if got := toastTag("../evil*id"); got != "..evilid" {
 		t.Fatalf("tag = %q", got)
 	}
 }

@@ -246,7 +246,20 @@ static void loadClassImpl(ApakJCall *c, const char *name) {
     }
     RETO((ApakJObject *)k);
 }
-IMPL(class_forName) { loadClassImpl(c, ARGS(0)); }
+IMPL(class_forName) {
+    const char *name = ARGS(0);
+    ApakJClass *k = name ? apak_jniLoadClass(name) : NULL;
+    /* Class.forName(name, false, loader) — with one of the app's own DEX
+     * loaders, the class is the app's Java: resolve it the way that loader
+     * does (a phantom, whose members answer defaults). */
+    if (!k && c->nargs > 2 && ARG(2) && apak_jniIsInstance(ARG(2), "dalvik/system/BaseDexClassLoader"))
+        k = apak_jniLoadDexClass(name);
+    if (!k) {
+        apak_jniThrow(c->env, "java/lang/ClassNotFoundException", name ? name : "(null)");
+        return;
+    }
+    RETO((ApakJObject *)k);
+}
 IMPL(class_isInstance) { RETZ(apak_jniIsInstance(ARG(0), apak_jniClassName(apak_jniAsClass(c->self)))); }
 IMPL(class_isArray) { RETZ(apak_jniClassName(apak_jniAsClass(c->self))[0] == '['); }
 IMPL(class_false) { RETZ(0); }
@@ -256,6 +269,30 @@ IMPL(class_getSuperclass) {
 }
 IMPL(loader_loadClass) { loadClassImpl(c, ARGS(0)); }
 IMPL(loader_system) { RETO(keep(&g_loader, "java/lang/ClassLoader")); }
+
+/* dalvik.system.InMemoryDexClassLoader / DexClassLoader: the app keeps its
+ * own Java helper inside its native library as a DEX and loads it at runtime
+ * (Slint and winit both do). The bytes are the app's; there is no bytecode
+ * interpreter here, so the constructor stores nothing and loadClass answers a
+ * phantom class — present, named, inheriting, with default members — instead
+ * of letting the app abort on a null class. The log says so once per class. */
+IMPL(dexloader_ctor) {
+    if (getenv("ANDROIDPAK_DEBUG"))
+        fprintf(stderr, "[androidrt][jni] dexloader: constructed %s\n",
+                apak_jniClassName(apak_jniClassOf(c->self)));
+}
+IMPL(dexloader_loadClass) {
+    const char *name = ARGS(0);
+    ApakJClass *k = apak_jniLoadDexClass(name);
+    if (getenv("ANDROIDPAK_DEBUG"))
+        fprintf(stderr, "[androidrt][jni] dexloader: loadClass(\"%s\") -> %s\n", name ? name : "(null)",
+                k ? "class" : "null");
+    if (!k) {
+        apak_jniThrow(c->env, "java/lang/ClassNotFoundException", name ? name : "(null)");
+        return;
+    }
+    RETO((ApakJObject *)k);
+}
 IMPL(ret_null) { (void)c; }
 
 /* ── java.lang.String ─────────────────────────────────────────────── */
@@ -515,6 +552,10 @@ IMPL(thr_print) {
             apak_jniClassName(apak_jniClassOf(c->self)), m ? ": " : "", m ? m : "");
 }
 IMPL(thr_stack) { RETO(apak_jniNewArray('L', 0, "java/lang/StackTraceElement")); }
+/* Suppressed exceptions: the runtime never records them, so the list stays
+ * empty and addSuppressed is accepted (the JNI error path calls it). */
+IMPL(thr_getSuppressed) { RETO(apak_jniNewArray('L', 0, "java/lang/Throwable")); }
+IMPL(obj_noop_v) { (void)c; }
 
 /* ── boxed values ─────────────────────────────────────────────────── */
 
@@ -1977,6 +2018,20 @@ static const ApakJMethodDef kLoader[] = {
     S("getSystemClassLoader", "()Ljava/lang/ClassLoader;", loader_system),
     M("getParent", "()Ljava/lang/ClassLoader;", ret_null), END,
 };
+static const ApakJMethodDef kInMemoryDexLoader[] = {
+    M("<init>", "(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V", dexloader_ctor),
+    M("<init>", "(Ljava/nio/ByteBuffer;)V", dexloader_ctor),
+    M("loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", dexloader_loadClass),
+    M("loadClass", "(Ljava/lang/String;Z)Ljava/lang/Class;", dexloader_loadClass),
+    M("findClass", "(Ljava/lang/String;)Ljava/lang/Class;", dexloader_loadClass), END,
+};
+static const ApakJMethodDef kDexFileClassLoader[] = {
+    M("<init>", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)V", dexloader_ctor),
+    M("<init>", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;Z)V", dexloader_ctor),
+    M("loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", dexloader_loadClass),
+    M("loadClass", "(Ljava/lang/String;Z)Ljava/lang/Class;", dexloader_loadClass),
+    M("findClass", "(Ljava/lang/String;)Ljava/lang/Class;", dexloader_loadClass), END,
+};
 static const ApakJMethodDef kString[] = {
     M("<init>", "()V", str_initEmpty), M("<init>", "(Ljava/lang/String;)V", str_initStr),
     M("<init>", "([B)V", str_initBytes), M("<init>", "([BLjava/lang/String;)V", str_initBytesCs),
@@ -2004,6 +2059,8 @@ static const ApakJMethodDef kThrowable[] = {
     M("getLocalizedMessage", "()Ljava/lang/String;", thr_getMessage),
     M("toString", "()Ljava/lang/String;", thr_toString), M("printStackTrace", "()V", thr_print),
     M("getCause", "()Ljava/lang/Throwable;", ret_null),
+    M("addSuppressed", "(Ljava/lang/Throwable;)V", obj_noop_v),
+    M("getSuppressed", "()[Ljava/lang/Throwable;", thr_getSuppressed),
     M("getStackTrace", "()[Ljava/lang/StackTraceElement;", thr_stack), END,
 };
 static const ApakJFieldDef kValueI[] = { F("value", "I"), FEND };
@@ -2039,6 +2096,7 @@ static const ApakJMethodDef kThread[] = {
     S("currentThread", "()Ljava/lang/Thread;", thread_current), M("getName", "()Ljava/lang/String;", thread_getName),
     M("getId", "()J", thread_getId), M("setName", "(Ljava/lang/String;)V", thread_setName),
     M("getContextClassLoader", "()Ljava/lang/ClassLoader;", ctx_classLoader),
+    M("setContextClassLoader", "(Ljava/lang/ClassLoader;)V", obj_noop_v),
     M("setPriority", "(I)V", obj_noop), M("setDaemon", "(Z)V", obj_noop), M("interrupt", "()V", obj_noop),
     M("isInterrupted", "()Z", class_false), S("sleep", "(J)V", thread_sleep), S("yield", "()V", thread_yield), END,
 };
@@ -2430,6 +2488,9 @@ static const ApakJClassDef kBase[] = {
     { "java/lang/Object", NULL, kObject, NULL },
     { "java/lang/Class", "java/lang/Object", kClass, NULL },
     { "java/lang/ClassLoader", "java/lang/Object", kLoader, NULL },
+    { "dalvik/system/BaseDexClassLoader", "java/lang/ClassLoader", NULL, NULL },
+    { "dalvik/system/InMemoryDexClassLoader", "dalvik/system/BaseDexClassLoader", kInMemoryDexLoader, NULL },
+    { "dalvik/system/DexClassLoader", "dalvik/system/BaseDexClassLoader", kDexFileClassLoader, NULL },
     { "java/lang/String", "java/lang/Object", kString, NULL },
     { "java/lang/Throwable", "java/lang/Object", kThrowable, NULL },
     { "java/lang/Exception", "java/lang/Throwable", NULL, NULL },

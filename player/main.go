@@ -823,11 +823,17 @@ func main() {
 	// resolves.
 	disableSyntheticTouchMouse()
 
-	renderer, err := sdl.CreateRenderer(window, -1, sdl.RENDERER_ACCELERATED)
+	// Glass, backdrops and several effects render through textures. Ask for
+	// target support explicitly: without the flag a driver may hand back a
+	// renderer that cannot create them, and the missing effect looks like a
+	// theme bug rather than a renderer capability. The startup log records
+	// what was actually granted (renderPipeline.TargetTextures).
+	const renderFlags = sdl.RENDERER_ACCELERATED | sdl.RENDERER_TARGETTEXTURE
+	renderer, err := sdl.CreateRenderer(window, -1, renderFlags)
 	if err != nil {
 		// Fall back to a software renderer when the accelerated backend is
 		// unavailable (e.g. dummy/offscreen drivers used in CI/headless).
-		renderer, err = sdl.CreateRenderer(window, -1, sdl.RENDERER_SOFTWARE)
+		renderer, err = sdl.CreateRenderer(window, -1, sdl.RENDERER_SOFTWARE|sdl.RENDERER_TARGETTEXTURE)
 		if err != nil {
 			logFatal("startup", "Renderer creation error: %v", err)
 		}

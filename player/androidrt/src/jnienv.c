@@ -338,6 +338,9 @@ static const char *defaultName(char t) {
 static void normalizeName(const char *in, char *out, size_t cap) {
     size_t n = 0;
     if (!in) in = "";
+    /* A binary name in the default package is spelled ".Name" by the JNI
+     * bindings Slint uses; the leading dot is not part of the class name. */
+    while (*in == '.' || *in == '/') in++;
     while (*in && n + 1 < cap) {
         out[n++] = *in == '.' ? '/' : *in;
         in++;
@@ -1245,6 +1248,36 @@ static int ffiCall(void *fn, ApakJEnv *e, void *thisOrClass, const char *types, 
 
 /* ── dispatch ────────────────────────────────────────────────────────── */
 
+/* A helper the app loads from its own DEX is a phantom: its Java never runs,
+ * so its members answer defaults. Three of those answers are dereferenced by
+ * the caller (Slint reads the Rect of get_safe_area/get_view_rect and the text
+ * of get_clipboard), and null there aborts the app, so they get honest
+ * values: no insets, the panel the runtime presents, an empty clipboard. */
+static void rectSetInt(ApakJObject *r, const char *field, int32_t v) {
+    ApakJValue x;
+    memset(&x, 0, sizeof x);
+    x.i = v;
+    apak_jniFieldSet(r, field, x);
+}
+static int phantomAnswer(ApakJEnv *e, const ApakJMethod *m, ApakJValue *ret) {
+    if (strcmp(m->name, "get_safe_area") == 0 || strcmp(m->name, "get_view_rect") == 0) {
+        int view = strcmp(m->name, "get_view_rect") == 0;
+        ApakJObject *r = apak_jniNewInstance("android/graphics/Rect");
+        if (!r) return 0;
+        rectSetInt(r, "left", 0);
+        rectSetInt(r, "top", 0);
+        rectSetInt(r, "right", view ? apak_jniConfig()->panelW : 0);
+        rectSetInt(r, "bottom", view ? apak_jniConfig()->panelH : 0);
+        ret->l = localRef(e, r);
+        return 1;
+    }
+    if (strcmp(m->name, "get_clipboard") == 0) {
+        ret->l = localRef(e, apak_jniNewString(""));
+        return 1;
+    }
+    return 0;
+}
+
 static ApakJMethod *resolveVirtualLocked(ApakJObject *self, ApakJMethod *m) {
     ApakJClass *k;
     int depth = 0;
@@ -1305,6 +1338,7 @@ static void invoke(ApakJEnv *e, int mode, ApakJObject *self, ApakJClass *c, Apak
                 args, target->ret, ret);
         return;
     }
+    if (phantomAnswer(e, target, ret)) return;
     {
         char key[640];
         snprintf(key, sizeof key, "call %s.%s%s", target->cls->name, target->name, target->sig);
@@ -2999,6 +3033,34 @@ int apak_jniIsInstance(ApakJObject *o, const char *className) {
 /* The class object behind a ClassLoader/Class.forName request. */
 ApakJClass *apak_jniLoadClass(const char *dottedOrSlashed);
 ApakJClass *apak_jniLoadClass(const char *name) { return apak_jniFindClass(name); }
+
+/* A DEX the app carried inside its own library (Slint's Java helper is a
+ * ByteBuffer of bytecode handed to InMemoryDexClassLoader at startup). There
+ * is no bytecode interpreter, so the class is a phantom: it exists, it has a
+ * name and a superclass, and its members answer defaults — which is exactly
+ * what the runtime does for the classes an APK's classes.dex defines. */
+ApakJClass *apak_jniLoadDexClass(const char *rawName) {
+    ApakJClass *c;
+    char name[512], key[600];
+    if (!rawName || !*rawName) return NULL;
+    normalizeName(rawName, name, sizeof name); /* ".Name" and "a.b" are one class */
+    if (!name[0]) return NULL;
+    lock();
+    c = findClassLocked(name, 1);
+    if (!c) {
+        c = newClassLocked(name, "java/lang/Object");
+        if (c) {
+            c->phantom = 1;
+            c->fromApk = 1;
+            reportAdd(&g_apkClasses, &g_nApkClasses, name);
+            snprintf(key, sizeof key, "dex %s", name);
+            apak_jniLogOnce(key, "class %s comes from a DEX the app loaded itself — its Java code is not "
+                                 "executed here; its members answer with defaults", name);
+        }
+    }
+    unlock();
+    return c;
+}
 
 int apak_jniHasNative(const char *className, const char *name, const char *sig) {
     ApakJClass *c;

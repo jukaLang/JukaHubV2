@@ -112,6 +112,24 @@ func TestBugrepScrubRemovesPersonalData(t *testing.T) {
 	}
 }
 
+// The library's stand-in launcher names are not files on the card, so a report
+// names neither them nor their absence: reading one as a path said a healthy
+// port script was MISSING (JH-BX7RA2, a launch JukaHub refused before it ran
+// anything, while the script sat there executable).
+func TestLaunchReportSkipsStandInLaunchers(t *testing.T) {
+	for _, name := range []string{portsLibraryLauncher, androidLibraryLauncher, html5LibraryLauncher} {
+		if got := launchReportLauncherFile(&launchRecord{Launcher: name}); got != "" {
+			t.Errorf("%q was read as a file: %q", name, got)
+		}
+	}
+	if got := launchReportLauncherFile(&launchRecord{Launcher: "/mnt/SDCARD/RetroArch/ra64.trimui"}); got == "" {
+		t.Error("a real launcher path was dropped")
+	}
+	if got := launchReportLauncherFile(nil); got != "" {
+		t.Errorf("a nil record gave %q", got)
+	}
+}
+
 // A launch report (launchreport.go) keeps the folders and files a launch bug
 // turns on, and still drops what must never leave the device: credentials,
 // account names, the paths of links, addresses, and the values of the

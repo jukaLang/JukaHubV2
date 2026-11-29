@@ -317,6 +317,81 @@ func TestInstalledPortNeedsFirmwareGlibc(t *testing.T) {
 	}
 }
 
+// A 32-bit ARM build is refused only where the firmware cannot start one.
+// JukaHub is a 64-bit program, but the stock TrimUI firmware is built of
+// 32-bit ARM programs (its own apps, /usr/trimui/lib, and PortMaster's probe
+// declaring DEVICE_HAS_ARMHF="Y"), so an armhf-only port was blocked after
+// JukaHub's store had installed it (JH-BX7RA2: Chip n Dale).
+func TestPortCompatOnARM32Firmware(t *testing.T) {
+	armhf := classifyPort([]string{"armhf"})
+	if got := portCompatOnHost(armhf, false); got.State != portCompat32BitOnly || !portCompatBlocked(got.State) {
+		t.Fatalf("an armhf port was allowed on a firmware that runs no 32-bit code: %+v", got)
+	}
+	got := portCompatOnHost(armhf, true)
+	if got.State != portCompat32BitARM || portCompatBlocked(got.State) {
+		t.Fatalf("an armhf port was refused on a firmware that starts 32-bit ARM programs: %+v", got)
+	}
+	if badge := portCompatBadge(got.State); badge != "32-bit build" {
+		t.Fatalf("badge = %q", badge)
+	}
+	if !strings.Contains(got.Note, "armhf only") || !strings.Contains(got.Note, "runs 32-bit ARM") {
+		t.Fatalf("note = %q, want the arch and why it is allowed", got.Note)
+	}
+	if x86 := portCompatOnHost(classifyPort([]string{"i386"}), true); !portCompatBlocked(x86.State) {
+		t.Fatalf("an x86 build passed on an ARM firmware: %+v", x86)
+	}
+	if mixed := portCompatOnHost(classifyPort([]string{"armhf", "x86_64"}), true); !portCompatBlocked(mixed.State) {
+		t.Fatalf("a mixed armhf/x86 build passed: %+v", mixed)
+	}
+}
+
+// The library finding says where the library is, and looks for it first: the
+// card used to answer "Neither the port's own libs folder nor the firmware has
+// it" without looking in either (JH-PFWRRR: Cave Story-evo, libpng16.so.16).
+func TestPortLibFindingLooksForTheLibrary(t *testing.T) {
+	base := t.TempDir()
+	game := filepath.Join(base, "nxengine-evo")
+	if err := os.MkdirAll(filepath.Join(game, "libs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(base, "Cave Story.sh")
+	src := "#!/bin/sh\nGAMEDIR=\"" + filepath.ToSlash(game) + "\"\n./nxengine-evo\n"
+	if err := os.WriteFile(script, []byte(src), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	libLine := func(name string) string {
+		return "./nxengine-evo: error while loading shared libraries: " + name + ": cannot open shared object file: No such file or directory"
+	}
+
+	// A copy in the port's own libs folder: the program could not load what
+	// is already there, which is a different cause and a different card.
+	present := "libjukahubtestpresent.so.9"
+	if err := os.WriteFile(filepath.Join(game, "libs", present), []byte("\x7fELF"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	issues, _, _ := gameDiagPortLogFindings(nil, []string{libLine(present)}, script)
+	if len(issues) != 1 || !strings.Contains(issues[0].Title, "is there") {
+		t.Fatalf("issues = %+v, want the library found where it was looked for", issues)
+	}
+	if !strings.Contains(issues[0].Detail, filepath.Join(game, "libs")) {
+		t.Fatalf("detail does not name the folder it was found in: %q", issues[0].Detail)
+	}
+
+	// Nowhere: the card names what is missing (its Files line), and it may
+	// say the folders do not have it because this is where it looked.
+	absent := "libjukahubtestabsent.so.9"
+	issues, _, _ = gameDiagPortLogFindings(nil, []string{libLine(absent)}, script)
+	if len(issues) != 1 || !strings.Contains(issues[0].Title, "not on this handheld") {
+		t.Fatalf("issues = %+v, want the library missing", issues)
+	}
+	if len(issues[0].Files) != 1 || issues[0].Files[0] != absent {
+		t.Fatalf("files = %v, want the library named", issues[0].Files)
+	}
+	if !strings.Contains(issues[0].Detail, "do not have") {
+		t.Fatalf("detail = %q, want the folders it looked in named", issues[0].Detail)
+	}
+}
+
 // A port that stops at once is explained from what it printed (outside
 // text): JukaHub's launch log splits into notes and output, and each known
 // failure line lands in its cause — and only there.

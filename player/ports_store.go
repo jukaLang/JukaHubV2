@@ -975,7 +975,7 @@ func pstoreInstallerMode() string {
 // pstoreWhyNot says why an entry's own metadata rules this handheld out, or
 // "" when it does not (portCatalogMayRun's checks, in words).
 func pstoreWhyNot(e mcCatalogEntry) string {
-	if !mcCatalogArchOK(e.Arch) {
+	if !portArchFitsThisHost(e.Arch) {
 		return "it is built for " + strings.Join(e.Arch, ", ") + ", not 64-bit ARM"
 	}
 	if e.MinGlibc != "" && pstore.glibc != "" &&

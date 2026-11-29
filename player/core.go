@@ -5587,6 +5587,23 @@ func showToastPrimitive(message string, kind ToastKind) {
 // showToastPrimitiveMode is showToastPrimitive with the Quiet Mode answer
 // supplied by the caller, so alarm messages can deliberately bypass it.
 func showToastPrimitiveMode(message string, kind ToastKind, quiet bool) {
+	showToastFeedbackMode(message, kind, quiet, true)
+}
+
+// showToastNoFeedback shows the message without the error beep and motor
+// pulse. Background retries use it: on a handheld a failed auto-install that
+// keeps coming back would otherwise buzz and rattle the shell for minutes.
+func showToastNoFeedback(message string, kind ToastKind) {
+	showToastFeedbackMode(message, kind, false, false)
+}
+
+// showToastNoFeedbackColor is the legacy-colour form for callers that still
+// pass ToastWarn()/ToastError() colours.
+func showToastNoFeedbackColor(message string, color sdl.Color) {
+	showToastNoFeedback(message, toastKindForColor(color))
+}
+
+func showToastFeedbackMode(message string, kind ToastKind, quiet, feedback bool) {
 	msg := strings.TrimSpace(message)
 	if quiet && msg != "" {
 		return
@@ -5619,6 +5636,9 @@ func showToastPrimitiveMode(message string, kind ToastKind, quiet bool) {
 		return
 	}
 	narrateToast(msg, kind) // read aloud after the focus (narrate.go)
+	if !feedback {
+		return
+	}
 	switch kind {
 	case ToastKindError, ToastKindWarning:
 		PlayErrorSound()

@@ -297,6 +297,28 @@ func launchReportDetails(rec *launchRecord, summary string, issues []launchIssue
 	return launchReportCompose(rec, summary, issues, true)
 }
 
+// launchReportStandInLaunchers are the library's own launcher names: each
+// stands in for an emulator path so the library's "is there a launcher for
+// this console" checks pass, and the launch itself hands the game to its own
+// loader (ports_library.go, game_library_androidgames.go, html5_games.go).
+var launchReportStandInLaunchers = []string{portsLibraryLauncher, androidLibraryLauncher, html5LibraryLauncher}
+
+// launchReportLauncherFile is the launcher to name and read from the card, or
+// "" when the launcher is a stand-in. Reading a stand-in as a path said a
+// healthy port script was "MISSING" in the report of a launch JukaHub refused
+// before it ran anything (JH-BX7RA2: Chip n Dale, whose script was there).
+func launchReportLauncherFile(rec *launchRecord) string {
+	if rec == nil {
+		return ""
+	}
+	for _, name := range launchReportStandInLaunchers {
+		if rec.Launcher == name {
+			return ""
+		}
+	}
+	return rec.Launcher
+}
+
 // launchReportCompose writes the details; with full false it reads nothing
 // from the card — the record, the device, the findings and JukaHub's log only
 // — for a Submit whose full details stalled (launchReportWaitTick).
@@ -319,7 +341,7 @@ func launchReportCompose(rec *launchRecord, summary string, issues []launchIssue
 	line("What", strings.TrimSpace(rec.Kind+" "+strconv.Quote(rec.Title)))
 	line("System", rec.System)
 	line("Game file", rec.ROM)
-	line("Emulator", rec.Launcher)
+	line("Emulator", launchReportLauncherFile(rec))
 	if full {
 		if core, corePath, how := launchReportCore(rec); core != "" {
 			if corePath != "" {
@@ -443,8 +465,8 @@ func launchReportFiles(b *strings.Builder, rec *launchRecord, line func(key, val
 	if rec.ROM != "" {
 		line("Game file", launchReportFileFacts(rec.ROM, rec.Env))
 	}
-	if rec.Launcher != "" {
-		line("Emulator", launchReportFileFacts(rec.Launcher, rec.Env))
+	if launcher := launchReportLauncherFile(rec); launcher != "" {
+		line("Emulator", launchReportFileFacts(launcher, rec.Env))
 	}
 	if filepath.IsAbs(rec.Program) && !launchReportSamePath(rec.Program, rec.Launcher) {
 		line("Program", launchReportFileFacts(rec.Program, rec.Env))

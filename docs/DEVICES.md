@@ -35,6 +35,9 @@ as a Brick (same chip and panel resolution).
 Settings → About → **Drivers & hardware** lists every part with OK / not found / not used on
 this model, and the driver and node behind it. Settings → About → About JukaHub shows the
 identification evidence (model, how it was identified, panel, firmware names, chip).
+On stock firmware `/etc/model` is read as a board id (`TG5040`/`TG5050`) and
+wins over a shared launcher binary or the 1280×720 panel both Smart Pros have;
+the A523 chip check settles the same pair when the board id is missing.
 
 Three more rows in Settings → About answer the questions a bug report usually starts with:
 

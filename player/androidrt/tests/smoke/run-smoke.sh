@@ -129,6 +129,37 @@ expect_rc "the services an app asks for answer" 0
 expect "every service check passed" "$WORK/jniservices.log" "SUCCESS: every service check passed"
 if grep -q '^FAIL: ' "$WORK/jniservices.log"; then grep '^FAIL: ' "$WORK/jniservices.log"; fi
 
+# ── 0b. the DEX class loader a title loads its own Java through ───────
+# A title can carry Java inside its native library as a DEX and load it at
+# run time (Slint does, so Cedinia does): InMemoryDexClassLoader /
+# DexClassLoader, Class.forName(name, false, loader), loadClass(). Its Java
+# never runs here, so the class is a phantom — but the Rect and String the app
+# dereferences must be real, and the loader must not leave an exception.
+echo "== JNI DEX loader: a title's own Java, loaded at startup =="
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jnidexloader_test.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+    "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
+    "$SRC/logshim.c" \
+    -o "$WORK/jnidexloader" $JNILIBS -pthread -lm
+rm -rf "$WORK/jnisvc-dl"
+run_to "$WORK/jnidexloader.log" env JNISERVICES_ROOT="$WORK/jnisvc-dl" "$WORK/jnidexloader"
+expect_rc "a DEX class loader answers the startup path" 0
+expect "every DEX loader check passed" "$WORK/jnidexloader.log" "SUCCESS: every DEX loader check passed"
+if grep -q '^FAIL: ' "$WORK/jnidexloader.log"; then grep '^FAIL: ' "$WORK/jnidexloader.log"; fi
+
+# ── 0c. the null GLES a real title draws against ────────────
+# A title's gl* imports are bound to whatever libGLESv2 beside the chosen EGL
+# exports; a function missing from the mock is not a build error here, it is
+# "undefined symbol" in a title's run and a zero at the call. This names the
+# surface raylib (Glory of Rome) and wgpu (GameBase) need, so losing one fails
+# at the link instead of de-fanging the next run.
+echo "== null GLES: the surface a real renderer asks for =="
+$CC -O0 -g -std=gnu11 $WARN "$HERE/mockgl_test.c" "$HERE/mock_gles.c" -o "$WORK/mockgl"
+run_to "$WORK/mockgl.log" "$WORK/mockgl"
+expect_rc "the null GLES answers its whole surface" 0
+expect "every null-GLES check passed" "$WORK/mockgl.log" "SUCCESS: every null-GLES check passed"
+if grep -q '^FAIL: ' "$WORK/mockgl.log"; then grep '^FAIL: ' "$WORK/mockgl.log"; fi
+
 # ── 0a2. assets read out of a real APK, every deflate shape ───────────
 # An app's assets live inside its APK and are nearly all DEFLATE, so the
 # runtime decodes them itself (src/inflate.c) instead of depending on the
@@ -322,13 +353,44 @@ else
     echo "== GameBase audio: skipped (no gamebase.apk on this host) =="
 fi
 
+# ── 0f. AAudio: the library modern titles probe before OpenSL ES ───────
+# SDL2 (2.0.22+), oboe, cpal and miniaudio all reach for libaaudio.so first,
+# and a title that links it instead of probing does not load at all without
+# one. The shim (src/aaudiosim.c) opens an output stream, calls the app's data
+# callback for every burst and pushes what the app produced into the mixer's
+# pushed-PCM feed; this drives the whole path with the mixer pulled by hand,
+# so "audible" and the stream clock are numbers. close() from inside the data
+# callback is part of the contract it checks.
+echo "== AAudio: an app's own PCM, through libaaudio.so =="
+AAUDIOBIN="$WORK/aaudio"
+[ "$PLATFORM" = windows ] && AAUDIOBIN="$AAUDIOBIN.exe"
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/aaudio_test.c" \
+    "$SRC/aaudiosim.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/dlport.c" \
+    -o "$AAUDIOBIN" $JNILIBS -pthread -lm
+run_to "$WORK/aaudio.log" env WAVMIX_NO_THREAD=1 "$AAUDIOBIN"
+expect_rc "the AAudio shim plays an app's own PCM" 0
+expect "an oboe-shaped stream opens with the app's config" "$WORK/aaudio.log" \
+    "PASS: the stream reports the app's rate, channels, format and direction"
+expect "the app's data callback drives the sink" "$WORK/aaudio.log" \
+    "PASS: the app's own PCM is audible through the mixer"
+expect "the stream clock answers" "$WORK/aaudio.log" \
+    "PASS: the timestamp advances monotonically"
+expect "the write() path reaches the mixer" "$WORK/aaudio.log" \
+    "PASS: the app's float32 PCM is audible through the mixer"
+expect "rates the board cannot play are refused" "$WORK/aaudio.log" \
+    "PASS: 96 kHz is refused (the board's codec cannot play it)"
+expect "close() from the data callback is safe" "$WORK/aaudio.log" \
+    "PASS: close() from the data callback ends the stream cleanly"
+expect "every AAudio check passed" "$WORK/aaudio.log" "SUCCESS: every AAudio check passed"
+if grep -q '^FAIL: ' "$WORK/aaudio.log"; then grep '^FAIL: ' "$WORK/aaudio.log"; fi
+
 if [ "$PLATFORM" = windows ]; then
     echo "== Windows host: legacy subset (no ELF loader here) =="
     LOADER="$WORK/loader.exe"
     $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" -shared "$HERE/fake_game.c" -o "$LIBDIR/fake_game.dll"
     $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" \
         "$SRC/runner.c" "$SRC/activity.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" \
-        "$SRC/jnistub.c" "$SRC/logshim.c" "$SRC/openslessim.c" "$SRC/surface.c" "$SRC/dlport.c" \
+        "$SRC/jnistub.c" "$SRC/logshim.c" "$SRC/openslessim.c" "$SRC/aaudiosim.c" "$SRC/surface.c" "$SRC/dlport.c" \
         "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/device.c" -o "$LOADER" -pthread -lm
     run_to "$WORK/legacy.log" env ANDROIDPAK_MAINLIB=lib/arm64-v8a/fake_game.dll ANDROIDRT_SMOKE_FRAMES=5 "$LOADER"
     expect_rc "legacy lifecycle (LoadLibrary)" 0
@@ -354,7 +416,7 @@ RUNTIME_SRCS="$SRC/runner.c $SRC/activity.c $SRC/androidshim.c $SRC/inputshim.c 
 $SRC/jnienv.c $SRC/jnibase.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/apkzip.c \
 $SRC/inflate.c $SRC/apkmeta.c \
 $SRC/wavmix.c $SRC/oggvorbis.c \
-$SRC/device.c $SRC/logshim.c $SRC/openslessim.c $SRC/surface.c $SRC/eglpresent.c $SRC/dlport.c \
+$SRC/device.c $SRC/logshim.c $SRC/openslessim.c $SRC/aaudiosim.c $SRC/surface.c $SRC/eglpresent.c $SRC/dlport.c \
 $SRC/elfdyn.c $SRC/bionicld.c $SRC/bioniccompat.c $SRC/bionicpthread.c $SRC/bionicjmp.S $SRC/sysprops.c $SRC/vulkan.c"
 LOADER="$WORK/loader"
 echo "== building the runner =="

@@ -58,6 +58,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -1311,9 +1312,14 @@ func gameDiagListFiles(names []string, max int) []string {
 	return append(append([]string(nil), names[:max]...), "and "+strconv.Itoa(len(names)-max)+" more")
 }
 
+// gameDiagArchiveMemberRe finds the archive and the member RetroArch names when
+// a core wants the game uncompressed and it could not be extracted: the log
+// writes them as one quoted path, "…/[日]… .zip#J ħ… .sfc".
+var gameDiagArchiveMemberRe = regexp.MustCompile(`"([^"]+\.(?:zip|7z|rar|zipx))#([^"]*)"`)
+
 // gameDiagLogFindings reads RetroArch's log: an arcade core's missing ROM
-// files and parent/BIOS sets, firmware a core reports missing, and a core
-// RetroArch could not open.
+// files and parent/BIOS sets, firmware a core reports missing, a core
+// RetroArch could not open, and a game it could not unpack from its archive.
 func gameDiagLogFindings(lines []string, romPath, sysDir string) (issues []launchIssue, excerpt []string, failed bool) {
 	excerpt, failed = gameDiagExcerpt(lines)
 	romDir := filepath.Dir(romPath)
@@ -1330,6 +1336,7 @@ func gameDiagLogFindings(lines []string, romPath, sysDir string) (issues []launc
 		*list = append(*list, name)
 	}
 	coreProblem := ""
+	var unpack, unpackArchive, unpackMember string
 	for _, line := range lines {
 		if m := gameDiagFBNeoSearch.FindStringSubmatch(line); m != nil {
 			searched[strings.ToLower(m[2])] = m[3]
@@ -1373,6 +1380,16 @@ func gameDiagLogFindings(lines []string, romPath, sysDir string) (issues []launc
 			// optional library logs one in a game that runs.
 			if coreProblem == "" {
 				coreProblem = strings.TrimSpace(line)
+			}
+		case strings.Contains(lower, "[error]") && gameDiagArchiveMemberRe.MatchString(line):
+			// A core that wants the game uncompressed and a zip RetroArch
+			// could not unpack: nothing the core's build can be blamed for
+			// (JH-2NGU95: bsnes, rolled back over this).
+			if unpack == "" {
+				unpack = line
+				if m := gameDiagArchiveMemberRe.FindStringSubmatch(line); m != nil {
+					unpackArchive, unpackMember = m[1], m[2]
+				}
 			}
 		case (strings.Contains(lower, "bios") || strings.Contains(lower, "firmware")) &&
 			gameDiagHasAny(lower, []string{"missing", "not found", "required", "fail", "could not", "cannot", "unable", "error"}):
@@ -1424,6 +1441,29 @@ func gameDiagLogFindings(lines []string, romPath, sysDir string) (issues []launc
 			Files:  gameDiagListFiles(firmware, 8),
 			Where:  sysDir,
 			Detail: "Named by the core in RetroArch's log. Copy the files into RetroArch's BIOS folder with exactly these names.",
+		})
+	}
+	if unpack != "" {
+		// A non-core finding, so a core build on probation is not put back
+		// for it (gameDiagCoreOutcome reads it as another cause).
+		files, where := []string{}, ""
+		if unpackArchive != "" {
+			files = append(files, filepath.Base(unpackArchive))
+			where = filepath.Dir(unpackArchive)
+		}
+		detail := "The core needs the game uncompressed, and RetroArch could not extract it from this archive, so the core was given no game at all. "
+		if !utf8.ValidString(unpackMember) {
+			detail += "The game's name inside the archive is not UTF-8 (the zip was written by a Windows set to a Chinese or Japanese code page, and the card's tools cannot carry that name): "
+		} else {
+			detail += "The usual cause is a name inside the archive the extraction cannot write (a code page other than UTF-8): "
+		}
+		detail += "unzip it on a PC and copy the game file beside the archive, then start that file. The core build is not at fault."
+		issues = append(issues, launchIssue{
+			Level:  int(gameDiagSure),
+			Title:  "The game cannot be unpacked from its zip",
+			Files:  files,
+			Where:  where,
+			Detail: detail,
 		})
 	}
 	if coreProblem != "" {

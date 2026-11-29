@@ -224,7 +224,7 @@ func ytNativeCaptions(ctx context.Context, videoID, lang string) ([]subtitleCue,
 		return nil, errors.New("the native client is cooling down")
 	}
 	var lastErr error
-	for _, client := range ytNativeClients {
+	for _, client := range ytActiveClients() {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}

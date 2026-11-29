@@ -122,6 +122,9 @@ static const VirtualLib kVirtual[] = {
     { "liblog.so", VK_RUNNER, NULL, NULL },
     { "libandroid.so", VK_RUNNER, NULL, NULL },
     { "libOpenSLES.so", VK_RUNNER, NULL, NULL },
+    /* AAudio: what SDL2 2.0.22+, oboe, cpal and miniaudio ask for before
+     * OpenSL ES. A title that links it must find it or it does not load. */
+    { "libaaudio.so", VK_RUNNER, NULL, NULL },
     { "libjnigraphics.so", VK_RUNNER, NULL, NULL },
     { "libnativewindow.so", VK_RUNNER, NULL, NULL },
     { "libEGL.so", VK_HOST, "libEGL.so.1", "ANDROIDPAK_EGL_LIB" },

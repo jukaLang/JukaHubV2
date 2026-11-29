@@ -430,6 +430,68 @@ JNI (`activity->env`, `JNI_OnLoad`). AndroidRT answers those calls itself
   `JNIEnv` tables: `tests/smoke/jnigame_test.c`. Whether the game itself starts
   is still a device question — its library is 94 MB and it wants a
   NativeActivity launch.
+* **A third title, and the Java a native app loads itself.** Cedinia
+  (`io.github.qarmin.cedinia`, Czkawka's Android app) ships no DEX in its APK:
+  its Java is *inside* `lib/arm64-v8a/libcedinia.so` as two DEX blobs (its own
+  `CediniaActivity`/`CediniaFilePicker`/`CediniaPickerFragment` and Slint's
+  `SlintAndroidJavaHelper`/`SlintInputView`). Slint hands the second one to
+  `dalvik.system.InMemoryDexClassLoader` while its window is built, and the
+  runtime answered `null`, so the app panicked at
+  `androidwindowadapter.rs:177` (`NullPtr("FindClass result")`) before any
+  window existed. `dalvik/system/BaseDexClassLoader`,
+  `InMemoryDexClassLoader` and the `DexClassLoader` fallback are real classes
+  now; the classes they resolve are phantoms — named, inheriting, members
+  answering defaults — because there is still no bytecode interpreter.
+  `Class.forName(name, false, loader)` consults the app's loader, `.Name` and
+  `Name` are one class, and the three queries the caller dereferences
+  (`get_safe_area`, `get_view_rect`, `get_clipboard`) answer real objects: no
+  insets, the panel the runtime presents, an empty clipboard. `Throwable`'s
+  suppressed list and `Thread.setContextClassLoader` answer too. The second
+  gap the run found was the frame: `onNativeWindowRedrawNeeded` was in the
+  callbacks table but never delivered, so an app that draws on it (Slint
+  does) created its window and idled; the runner now asks for a frame at the
+  display rate while the window is up and focused, as the framework's VSYNC
+  does. Proved by running the real ARM64 binary (cross-built runtime under
+  `qemu-aarch64`): Activity created and resumed, `android_main`, window
+  1280×720, EGL context and surface, Skia's surface, then 1020 `eglSwapBuffers`
+  in 20 s with zero undefined imports and no panic — against the runtime's
+  mock EGL/GLES, since this host has no GPU. Host test:
+  `tests/smoke/jnidexloader_test.c`.
+* **A fourth title, and a constant that was one off.** Glory of Rome
+  (`com.danheskett.gloryofrome`) is a raylib game in one 24 MB
+  `libgloryofrome.so` plus a two-class DEX; it launches as a NativeActivity
+  title. The run is clean by the numbers the runtime itself prints: 295 ELF
+  imports bound and `undefined symbols: 0 — every import resolved`, its own
+  `GloryOfRomeActivity` answered as the APK's Java code with defaults, then
+  `onCreate → onStart → onResume → onNativeWindowCreated 1280x720 →
+  onWindowFocusChanged(1)`, the game's own `[boot] resources loaded, opening
+  the window`, `[boot] font ready`, and **1,560 `eglSwapBuffers` in 30 s**
+  (≈52 fps) with no panic. What it needed first was GL ES 2.0 state the null
+  GLES had not been asked for before — `glBlendFuncSeparate`,
+  `glBlendEquationSeparate`, `glDepthFunc`, `glClearDepthf`, `glDetachShader`,
+  `glVertexAttrib1fv` and `glGetFloatv` (answering the identity for a matrix:
+  zeros draw nothing) — without which three of its calls trapped to zero and
+  seven of its imports stayed unresolved. Its own Java answers `null` for
+  `getDisplay()`, which is honest (there is no `Display` object to hand out)
+  and which raylib survives with `GetCurrentMonitor() couldn't get the display
+  object`. Host test for the GL surface: `tests/smoke/mockgl_test.c`. Two
+  things this run could not prove: the frames were counted against that null
+  GLES, and the app's own `eglCreateWindowSurface` call carried a **null**
+  native window (the log says `native=null`), which the mock accepts and a
+  device would refuse — a presentation question for hardware, not something a
+  GPU-less host can settle.
+* **AAudio's error codes were one off the platform's.** `src/aaudiosim.c`
+  defined `AAUDIO_ERROR_ILLEGAL_ARGUMENT` as −901 where Android has −898,
+  `INVALID_HANDLE` as −904 where it is −892, `INVALID_STATE` as −903 where it
+  is −895, and so on down the list. Nothing in this repo compared them by name
+  because nothing here turned them into an enum — but an app does: oboe's C++
+  maps an AAudio result into its own `Result`, and oboe's Rust side looks that
+  number up in a table generated from its `Result` enum with `unwrap()`. The
+  measurement was GameBase (Bevy → cpal → oboe) panicking at
+  `oboe-0.6.1/src/definitions.rs:141` with "called `Option::unwrap()` on a
+  `None` value" from inside its first audio data callback, after the stream had
+  opened and started. With the platform's own values (−880…−899, gaps
+  included), that callback runs and the title moves past audio.
 * **GameBase's own audio.** The title is Bevy → cpal → oboe → OpenSL ES, so
   its sound arrives as float32 through an Android simple buffer queue rather
   than as a file. `CreateAudioPlayer` now accepts
@@ -447,9 +509,25 @@ JNI (`activity->env`, `JNI_OnLoad`). AndroidRT answers those calls itself
   `tests/smoke/gbaudio_test.c` reads the title's `assets/bounce.wav` out of
   the APK, decodes and mixes it, then pushes the same samples through an
   oboe-shaped player; the RIFF header's own 180 ms is the expectation
-  throughout. MP3/AAC still have no decoder, and a title that opens
-  `libaaudio.so` directly instead of taking oboe's OpenSL fallback still has
-  no AAudio shim.
+  throughout. MP3/AAC still have no decoder.
+* **AAudio, the library modern titles look for first.** SDL2 from 2.0.22,
+  oboe, cpal and miniaudio all reach for `libaaudio.so` before OpenSL ES, and
+  a title that names it in `DT_NEEDED` did not load at all while the runtime
+  had no such library. `src/aaudiosim.c` is that library now: builder and
+  output stream, a data callback for every burst or the app's own
+  `AAudioStream_write`, the state machine an app waits on
+  (`STARTED`/`PAUSED`/`STOPPED`, `waitForStateChange`), and a stream clock
+  (`getFramesWritten`, `getFramesRead`, `getTimestamp`) that reports what the
+  sink actually took. Its PCM goes into the same mixer feed the OpenSL ES
+  player writes to, so S16 and float32 streams from either API are one 48 kHz
+  stereo mix rather than two devices. Rates this board cannot play answer
+  `AAUDIO_ERROR_INVALID_RATE` (so an app lands on a rate it can hear), capture
+  answers `AAUDIO_ERROR_UNIMPLEMENTED` instead of being faked, and `close()`
+  from inside the data callback frees the stream cleanly instead of
+  deadlocking. Host test: `tests/smoke/aaudio_test.c` drives an oboe-shaped
+  stream, the write() path, every refusal and a self-closing stream through
+  the real ABI, with the mixer pulled by hand so "audible" and the stream
+  clock are numbers.
 * **What the APK says about itself.** The binary `AndroidManifest.xml` names
   the package and the launcher activity; the `classes*.dex` index says which
   Java classes the app defines and what they extend (`src/apkmeta.c`). An app

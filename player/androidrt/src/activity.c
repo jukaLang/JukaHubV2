@@ -110,6 +110,23 @@ static void deliverWindowCreated(ANativeActivity *activity, ANativeWindow *windo
     if (cbs(activity)->onContentRectChanged) cbs(activity)->onContentRectChanged(activity, &activity->contentRect);
 }
 
+/* Android posts APP_CMD_WINDOW_REDRAW_NEEDED for a live surface, and a
+ * NativeActivity app renders on it (Slint's window adapter draws exactly
+ * here). The runner is the framework: with the window up and focused it asks
+ * for a frame at the display rate, which is what the framework's VSYNC does
+ * on a device. */
+static void deliverRedraw(ANativeActivity *activity) {
+    ANativeWindow *w = android_currentWindow();
+    if (!w) return;
+    if (cbs(activity)->onNativeWindowRedrawNeeded) cbs(activity)->onNativeWindowRedrawNeeded(activity, w);
+}
+
+static int64_t monoMs(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
 static void deliverWindowDestroyed(ANativeActivity *activity, ANativeWindow *window) {
     if (!window) return;
     trace("onNativeWindowDestroyed");
@@ -207,6 +224,19 @@ void runOneActivity(ActivityRunner *runner, void *onCreateVoid, void *onFrameVoi
             smokeInput = 0;
         }
         apak_jniPump(); /* Java-side callbacks posted to the main thread */
+        {
+            static int64_t nextRedraw;
+            static int redrawAnnounced;
+            int64_t now = monoMs();
+            if (focused && android_currentWindow() && now >= nextRedraw) {
+                if (!redrawAnnounced) {
+                    trace("onNativeWindowRedrawNeeded (the runner asks for a frame at ~60 Hz)");
+                    redrawAnnounced = 1;
+                }
+                nextRedraw = now + 16;
+                deliverRedraw(&activity);
+            }
+        }
         event = runner_poll();
         switch (event) {
             case APP_EVENT_WINDOW_CREATE:

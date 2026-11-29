@@ -336,6 +336,42 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 		return
 	}
 	targets := raScopeTargets(raLaunchCandidates(launcher, raTuneCandidates()))
+	// On TrimUI handhelds, show FPS + framecount + memory stats so the player
+	// can see how fast the game is running (especially on Trimui Smart Pro).
+	// This scopes the "stats" preset's display switches for this launch only;
+	// the player's own OSD preset goes back when RetroArch exits.
+	if IsTrimuiDevice() {
+		osdValues := osdPresetScopeValues("stats")
+		for _, path := range targets {
+			if _, err := raScopeApply(path, osdValues); err != nil {
+				logWarn("emulation", "GameCube speed: cannot show FPS stats in %s: %v", path, err)
+			}
+		}
+	}
+	// On TrimUI handhelds with no Vulkan driver (Smart Pro, Brick, Brick Pro,
+	// Hammer: PowerVR GE8300), Dolphin's Automatic tries Vulkan first and falls
+	// back to OpenGL ES when it fails — a failed start, a "could not draw" card
+	// and a retry. Pre-seed Dolphin's own override (config/dolphin-emu/
+	// dolphin-emu.cfg) to OpenGL ES where it does not already name a driver, so
+	// the first start uses the driver that works here. A driver the player set
+	// themselves (or a RetroArch that has Vulkan) is left alone.
+	if IsTrimuiDevice() && dolphinVulkanPresent() {
+		// This chip has Vulkan: leave the driver to Dolphin's own choice.
+	} else if IsTrimuiDevice() {
+		if _, override := dolphinOverridePaths(launcher); override != "" {
+			if raw, err := os.ReadFile(override); err == nil {
+				if cur, has := raConfigGet(string(raw), "video_driver"); !has || strings.TrimSpace(cur) == "" {
+					if err := dolphinOverrideWrite(override, string(raw), dolphinVideoGL); err != nil {
+						logWarn("emulation", "GameCube speed: cannot pre-seed the video driver in %s: %v", override, err)
+					} else {
+						logInfo("emulation", "GameCube speed: video driver pre-seeded to OpenGL ES for this TrimUI (%s)", override)
+					}
+				}
+			} else if !os.IsNotExist(err) {
+				logWarn("emulation", "GameCube speed: cannot read %s: %v", override, err)
+			}
+		}
+	}
 	if len(targets) == 0 {
 		return
 	}

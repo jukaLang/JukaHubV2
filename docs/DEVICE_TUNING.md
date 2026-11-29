@@ -587,9 +587,19 @@ PortMaster ports declare their architectures in `port.json`
 reads that manifest and flags what this chip cannot run:
 
 - `64-bit ready` — a 64-bit (or architecture-independent) build is present.
-- `32-bit only` — the only builds are `armhf`/`i386`; the row says so, appears in
-  the panel summary (`2 ports · 1 cannot run here (32-bit only)`), and pressing
-  it explains instead of launching a binary that cannot load.
+- `32-bit build` — the only builds are `armhf`, and this firmware starts 32-bit
+  ARM programs (it has a 32-bit loader, as the stock TrimUI firmware does: its
+  own apps and `/usr/trimui/lib` are 32-bit, and PortMaster's probe declares
+  `DEVICE_HAS_ARMHF="Y"`). The port is offered and launched like any other.
+- `32-bit only` — the only builds are `armhf`/`i386` and this firmware runs
+  neither (an x86 build, or an armhf one on a 64-bit-only CFW); the row says so,
+  appears in the panel summary (`2 ports · 1 cannot run here (32-bit only)`),
+  and pressing it explains instead of launching a binary that cannot load.
+
+The same rule judges the Ports Store before a download, so a store port the
+launch would allow is not greyed out over its architecture. JukaHub being a
+64-bit program says nothing about a port: what counts is whether the firmware
+has a 32-bit ARM loader.
 
 A small curated map in `port_compat.go` pins ports the community has
 hand-checked; it overrides the manifest by folder name. Unknown ports get no

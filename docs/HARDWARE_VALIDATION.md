@@ -1,5 +1,51 @@
 # Hardware validation log
 
+## 2026-11-29 — Storage by kind, clean-up and the card's dirty flag (pending)
+
+SYS-8's data side is covered by the suite (`TestStorageKindTotalsCountsEachRootOnce`,
+`TestStorageDirUsageStopsAtTheLimit`,
+`TestStorageCleanRunEmptiesOnlyItsOwnFolders`, `TestStorageCleanPathSafe`,
+`TestStorageFullWarningAtNinetyPercent`, `TestFATDirtyFlag`): the eight rows and
+their order, a repeated root counted once, the per-kind file bound, what a clean
+removes and what it refuses (a `Roms` folder stays), the keep-one version rule,
+the 90 % warning, the FAT[1] status bits and the longest-mount lookup. What
+needs a card is the rest: the **By kind** view's layout at 1280×720 and on the
+Brick's smaller canvas (eight rows and the footer), whether the real folders
+add up to what the drive reports, a clean on the actual caches/trash/versions
+with the toast, and the boot dirty check on a FAT32 card (the app must be able
+to read `/dev/mmcblk0p1`; without permission the screen correctly says nothing).
+The Windows build never reads a FAT device, so the check is Linux-only there by
+design. No card or handheld was available for any of this.
+
+## 2026-11-29 — RetroAchievements list on a game's page (pending)
+
+LIB-12's data side is covered by the suite (`TestRAParseGameInfo*`,
+`TestRAGameCache*`): both answer shapes the API has used, display order,
+per-achievement earned and hardcore dates, the progress line, the cache bound
+and the validation of a hand-edited cache. The key half of the task was
+already tested (`TestRetroAchievementsKeyIsSealedAtRest`: the Web API key is
+written sealed as `ENC:device-`). What no test here can show is the live list:
+this machine has no RetroAchievements account, so the API call itself, the
+card's layout at 1280×720 and on the Brick's smaller canvas, scrolling a full
+50-achievement set with the d-pad and a click, and the More row's second line
+were not seen. A signed-in device should show **Achievements** in the page's
+More sheet, open the card, and refresh it after 24 hours; with Wi-Fi off the
+last cached list should still open with the warning line in its footer.
+
+## 2026-11-29 — YouTube client table from a release (pending)
+
+MED-24's data side is covered by the suite (`TestParseYTClientTable*`,
+`TestYTClientTableFetchChecksTheSignedHash`, `TestYTClientTableInstalledTableIsUsedAheadOfBuiltIn`):
+the file's order, every field the player call sends, the signed hash, and the
+installed table winning over the built-in one. What no test can show is the
+live path, because no release publishes `youtube-clients.json` yet: the owner
+has to attach the file to a release and list it with `-asset` when signing
+`release.json`. Then a device's log should show one `YouTube client table from
+release …` line on the first play of the day, a table changed in the release
+should be tried before the built-in one on the next start, and a tampered or
+unsigned file should leave only a `YouTube client table ignored:` debug line
+with playback unchanged. None of that was seen.
+
 ## 2026-11-29 — Quick Settings' Controllers row (pending)
 
 INP-11's data side is covered by the suite (`TestPad*`: the seat order, the

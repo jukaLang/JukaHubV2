@@ -166,6 +166,11 @@ void apak_jniStringSet(ApakJObject *str, const uint16_t *chars, int32_t len);
 void apak_jniStringSetUtf8(ApakJObject *str, const char *utf8, size_t len);
 /* Class.forName / ClassLoader.loadClass ("com.foo.Bar" or "com/foo/Bar"). */
 ApakJClass *apak_jniLoadClass(const char *name);
+/* A class the app declared in a DEX it loaded itself (dalvik/system/
+ * InMemoryDexClassLoader, DexClassLoader): its Java code is not executed
+ * here, so it becomes a phantom that answers defaults — the same model the
+ * runtime already uses for the classes an APK's own DEX defines. */
+ApakJClass *apak_jniLoadDexClass(const char *name);
 /* The invocation API's JNI_GetCreatedJavaVMs, for libraries that ask it. */
 int32_t apak_jniGetCreatedJavaVMs(void **vms, int32_t cap, int32_t *count);
 ApakJObject *apak_jniRetain(ApakJObject *o);

@@ -1,6 +1,6 @@
 # JukaHub engineering backlog
 
-Open tasks: **41**.
+Open tasks: **38**.
 
 Open work an agent can finish and check without a person at the device —
 builds, tests, static checks, scripted probes, screenshots it can read — plus
@@ -174,12 +174,6 @@ videos and manuals exist only behind that authenticated API, so there is
 nothing to fetch, open or measure against the cache budget without it. Left
 open for the owner.
 
-### LIB-12 — RetroAchievements: the game's list, and the key (P2, M) [NET]
-**Where.** `retroachievements.go`, `raach_settings.go` (hardcore and the other
-switches), `raach_unlocks.go` (the LED flash on unlock), `gmeta_ui.go`.
-**Done when.** A game's page lists its achievements with the player's
-progress, and the RetroAchievements key is kept in the device-bound secret store.
-
 ## Android games (AND)
 
 ### AND-4 — Text input for Android games (P2, M)
@@ -197,13 +191,6 @@ current with a pbuffer stays raw; the context-first smoke case asserts 5
 
 ## Media (MED)
 
-### MED-24 — A YouTube client table that updates without a release (P2, M) [NET]
-**Where.** `youtubenative.go`, `youtubesearch.go`, the update channel.
-**Done when.** A small JSON (client name, version, user agent, client ID,
-order), fetched at most daily and checked (signature or a pinned hash list), is
-cached and used ahead of the built-in table; a bad or unverifiable file is
-ignored with a log line.
-
 ---
 
 ## System and sync (SYS)
@@ -215,13 +202,6 @@ ignored with a log line.
 copy / Keep this one / Keep both"; ports' and standalone emulators' save
 folders take part; hashing on the launch path is budgeted; a launch waits for
 that game's running push.
-
-### SYS-8 — Storage you can clean up (P2, M)
-**Where.** `systool_disk.go` (Storage), `spaceuse.go` (What's using space),
-`cardtidy.go`, `sdhealth.go`.
-**Done when.** Storage shows usage by kind (games, media, downloads, saves,
-caches, backups, old versions, trash) with one-press clean-ups and warns at
-90 % full; the card's file-system dirty flag is checked at boot.
 
 ### SYS-23 — JukaHub OS, second round (P2, M)
 **Where.** `jukaos*.go`, `emulators.go` (`deviceRetroArchCoresDir`),

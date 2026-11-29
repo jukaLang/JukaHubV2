@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/veandco/go-sdl2/sdl"
 )
 
 // ──────────────────────────────────────────────────────────────────────
@@ -700,6 +702,17 @@ func checkToolPresence(tool string) (string, bool) {
 	return "", false
 }
 
+// toolWarn routes a background tool failure to a toast that does not beep or
+// buzz. The card still says what is missing and a press retries: only the
+// automatic feedback is suppressed.
+func toolWarn(message string, color sdl.Color, feedback bool) {
+	if feedback {
+		showToast(message, color)
+		return
+	}
+	showToastNoFeedbackColor(message, color)
+}
+
 // toolUnavailableMessage explains a missing helper tool in one line. Offline
 // launches happen on the TrimUI before WiFi is joined, so that case gets its
 // own wording instead of a generic exec error.
@@ -717,19 +730,53 @@ func toolUnavailableMessage(tool string, err error) string {
 // tools that are still missing, so connecting WiFi after an offline launch
 // finishes the setup without an app restart.
 func installMissingToolsAfterReconnect() {
+	// A flaky internet probe turns "online" on and off many times a session.
+	// Each transition used to clear the one-shot guard and start all missing
+	// downloads again, which on a handheld meant repeated error sounds, motor
+	// pulses and a busy spinner that kept the device warm. Two quiet retries
+	// per run, at least a cooldown apart, are enough to finish a real setup.
 	toolHealthState.mu.Lock()
+	now := time.Now()
+	if !toolReconnectAllowed(now) {
+		toolHealthState.mu.Unlock()
+		return
+	}
+	toolReconnectTries++
+	toolReconnectAt = now
 	for _, t := range autoInstallTools {
 		delete(toolsAutoAttempted, t)
 	}
 	toolHealthState.mu.Unlock()
 	ttsVoiceAutoRetry()
 	sttAutoRetry()
-	refreshToolHealth()
+	refreshToolHealthWith(false)
+}
+
+const (
+	toolReconnectRetries  = 2
+	toolReconnectCooldown = 5 * time.Minute
+)
+
+var (
+	toolReconnectTries int
+	toolReconnectAt    time.Time
+)
+
+// toolReconnectAllowed is the pure guard for reconnect-triggered installs: a
+// cooldown between tries and a per-run cap so a flapping internet probe cannot
+// start an unbounded series of failed downloads.
+func toolReconnectAllowed(now time.Time) bool {
+	if toolReconnectTries >= toolReconnectRetries {
+		return false
+	}
+	return toolReconnectAt.IsZero() || now.Sub(toolReconnectAt) >= toolReconnectCooldown
 }
 
 // refreshToolHealth re-checks the required tools and publishes a summary
 // variable plus per-tool status entries.
-func refreshToolHealth() {
+func refreshToolHealth() { refreshToolHealthWith(true) }
+
+func refreshToolHealthWith(feedback bool) {
 	tools := autoInstallTools
 	toolHealthState.mu.Lock()
 	statuses := make(map[string]string, len(tools))
@@ -777,11 +824,11 @@ func refreshToolHealth() {
 		// cover it up.
 	case len(missing) == 0:
 	case !IsOnline():
-		showToast("Offline — connect WiFi to install "+strings.Join(missing, ", "), ToastWarn())
+		toolWarn("Offline — connect WiFi to install "+strings.Join(missing, ", "), ToastWarn(), feedback)
 	case len(failures) > 0:
-		showToast("Could not install "+strings.Join(missing, ", ")+hintSentence(" — press %s to retry", "A", "Retry"), ToastError())
+		toolWarn("Could not install "+strings.Join(missing, ", ")+hintSentence(" — press %s to retry", "A", "Retry"), ToastError(), feedback)
 	default:
-		showToast("Missing tools: "+strings.Join(missing, ", ")+" — restart JukaHub to install", ToastWarn())
+		toolWarn("Missing tools: "+strings.Join(missing, ", ")+" — restart JukaHub to install", ToastWarn(), feedback)
 	}
 
 	if len(toFetch) > 0 {
@@ -824,7 +871,7 @@ func refreshToolHealth() {
 				}
 			}
 			ttsToolsInstalling.Add(-1)
-			refreshToolHealth()
+			refreshToolHealthWith(feedback)
 		}(toFetch)
 	} else {
 		// Nothing of the tools' own left to fetch (ffmpeg is in, or failed

@@ -27,7 +27,8 @@ type portCompatState int
 const (
 	portCompatUnknown        portCompatState = iota // no manifest to judge by
 	portCompatSupported                             // ships an aarch64 (or arch-independent) build
-	portCompat32BitOnly                             // armhf/i386 only: cannot run here
+	portCompat32BitOnly                             // armhf/i386 only, and this firmware runs neither
+	portCompat32BitARM                              // armhf only, and this firmware starts 32-bit ARM programs
 	portCompatNeedsNewerLibc                        // architecture fits, firmware libc is too old
 )
 
@@ -280,6 +281,12 @@ func portCompatForLauncher(launcher string) portCompat {
 }
 
 func portCompatibility(dir string) portCompat {
+	return portCompatOnHost(portCompatibilityManifest(dir), portHostRunsARM32())
+}
+
+// portCompatibilityManifest is the verdict the manifest and the curated list
+// give on their own, before this firmware's own abilities are weighed.
+func portCompatibilityManifest(dir string) portCompat {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		return portCompat{State: portCompatUnknown}
@@ -302,6 +309,52 @@ func portCompatibility(dir string) portCompat {
 		}
 	}
 	return c
+}
+
+// portHostRunsARM32 reports whether this firmware can start 32-bit ARM
+// programs at all, which is the same question the port launches ask
+// (spatialArm32Possible: the firmware has a 32-bit loader or it does not).
+var portHostRunsARM32 = spatialArm32Possible
+
+// portCompatOnHost weighs a port's arch list against what this firmware can
+// actually start. A manifest's arch list says which builds a port ships, not
+// what the chip under it executes: on the stock TrimUI firmware the system's
+// own programs and /usr/trimui/lib are 32-bit (its PortMaster probe declares
+// DEVICE_HAS_ARMHF="Y"), so an armhf-only build is exactly what that firmware
+// is made of. Refusing every one of them there hid ports that run — JukaHub's
+// own store installed Chip n Dale and the launch then refused it (JH-BX7RA2).
+// An x86-only build stays refused: no firmware here runs it either way.
+func portCompatOnHost(c portCompat, arm32 bool) portCompat {
+	if c.State != portCompat32BitOnly || !arm32 || !portArchRunsARM32(c.Arch) {
+		return c
+	}
+	return portCompat{State: portCompat32BitARM, Arch: c.Arch, Note: c.Note + " — this firmware runs 32-bit ARM"}
+}
+
+// portArchRunsARM32 reports whether every build the arch list names is 32-bit
+// ARM. A list that also names an x86 build is no: that build cannot run here,
+// and a mixed list is not something to vouch for.
+func portArchRunsARM32(arch []string) bool {
+	saw := false
+	for _, a := range normalizeArchList(arch) {
+		switch classifyArch(a) {
+		case archARM32:
+			saw = true
+		case archX86:
+			return false
+		}
+	}
+	return saw
+}
+
+// portArchFitsThisHost reports whether this firmware can run one of arch's
+// builds, for the Ports Store: the same question as portCompatOnHost, asked
+// before anything is downloaded.
+func portArchFitsThisHost(arch []string) bool {
+	if mcCatalogArchOK(arch) {
+		return true
+	}
+	return portHostRunsARM32() && portArchRunsARM32(arch)
 }
 
 func portCompatWithGlibc(c portCompat, need, have string) portCompat {
@@ -346,6 +399,8 @@ func portCompatBadge(state portCompatState) string {
 		return "64-bit ready"
 	case portCompat32BitOnly:
 		return "32-bit only"
+	case portCompat32BitARM:
+		return "32-bit build"
 	case portCompatNeedsNewerLibc:
 		return "Newer GLIBC"
 	}

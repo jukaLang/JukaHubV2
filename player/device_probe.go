@@ -47,6 +47,10 @@ var (
 		"/etc/trimui/version",
 		"/etc/version",
 	}
+	// deviceModelCodePath is the stock firmware's own board id ("TG5040" or
+	// "TG5050"). An SD bootloader script on the S checks this file; JukaHub
+	// should not trust a shared 1280x720 panel or a launcher binary over it.
+	deviceModelCodePath = "/etc/model"
 	// deviceFirmwareDirs prove "this is a TrimUI image" even when no file says
 	// which model it is.
 	deviceFirmwareDirs = []string{
@@ -86,6 +90,7 @@ type deviceIdentity struct {
 	Compatible  string // device-tree compatible list
 	CPUInfo     string // /proc/cpuinfo Hardware/Revision values
 	Hostname    string
+	ModelFile   string   // /etc/model, the stock firmware's own board id
 	Names       []string // model strings found in the firmware
 	PanelW      int32
 	PanelH      int32
@@ -103,6 +108,7 @@ func readDeviceIdentity() deviceIdentity {
 		EnvDevice:   os.Getenv("DEVICE"),
 		EnvPlatform: os.Getenv("PLATFORM"),
 		Hostname:    readDeviceModelFile("/etc/hostname"),
+		ModelFile:   readDeviceModelFile(deviceModelCodePath),
 		CPUInfo:     cpuInfoIdentity(deviceCPUInfoPath),
 	}
 	if runtime.GOOS == "linux" {
@@ -483,6 +489,13 @@ func classifyDevice(id deviceIdentity) (DeviceModel, string) {
 func classifyDeviceDirect(id deviceIdentity) (DeviceModel, string) {
 	if d := deviceFromEnvHints(id.EnvDevice, id.EnvPlatform, id.EnvModel); d != DeviceUnknown {
 		return d, "launcher env"
+	}
+	// The stock firmware's own board id beats a shared launcher binary and a
+	// panel size that both Smart Pros have. Without this, a TG5050 with
+	// incomplete A523 evidence is classified as a TG5040 and loses every
+	// S-only behaviour (fan, Home key, DRM, driver layer).
+	if d := DeviceModelForHardwareID(id.ModelFile); d != DeviceUnknown {
+		return d, "/etc/model"
 	}
 	if d := detectDeviceForHardware("linux", id.Model, id.Compatible); d != DeviceUnknown {
 		return d, "device tree"
