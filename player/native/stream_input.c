@@ -457,14 +457,47 @@ void si_output(const SiState *s, uint32_t now, SiOutput *out)
     if(s->modal) return;
     uint32_t held = s->held & ~s->swallow & ~s->latched;
     uint32_t b = 0;
+    /* L1 + L2 on one pad is L3 and R1 + R2 is R3: the stick clicks of tips that
+     * cannot press in. The trigger has to be pulled past SI_CHORD_PULL, and both
+     * buttons of the chord stay off the console while it lasts. Only the
+     * handheld's own pad does this - a Bluetooth pad's L1 and L2 are aim and
+     * fire, and its own stick clicks already work - unless no pad is marked
+     * built-in, when every pad gets the handheld layout. */
+    bool any_builtin = builtin_present(s, NULL);
+    bool l1_plain = false, r1_plain = false, l3_chord = false, r3_chord = false;
+    int l2_pull = 0, r2_pull = 0;
+    for(int i = 0; i < SI_MAX_PADS; i++) {
+        const SiPad *pad = &s->pads[i];
+        if(!pad->used) continue;
+        bool chord_pad = !any_builtin || (pad->flags & SI_PAD_BUILTIN);
+        uint32_t live = pad->held & ~s->swallow & ~s->latched;
+        bool l1 = (live & BIT(SI_IN_L1)) != 0;
+        bool r1 = (live & BIT(SI_IN_R1)) != 0;
+        int l2 = pad->axis[SI_AXIS_L2];
+        int r2 = pad->axis[SI_AXIS_R2];
+        if(l1 && chord_pad && l2 >= SI_CHORD_PULL) {
+            l3_chord = true;
+        } else {
+            if(l1) l1_plain = true;
+            if(l2 > l2_pull) l2_pull = l2;
+        }
+        if(r1 && chord_pad && r2 >= SI_CHORD_PULL) {
+            r3_chord = true;
+        } else {
+            if(r1) r1_plain = true;
+            if(r2 > r2_pull) r2_pull = r2;
+        }
+    }
     if(held & BIT(SI_IN_SOUTH)) b |= SI_OUT_CROSS;
     if(held & BIT(SI_IN_EAST)) b |= SI_OUT_MOON;
     if(held & BIT(SI_IN_WEST)) b |= SI_OUT_BOX;
     if(held & BIT(SI_IN_NORTH)) b |= SI_OUT_PYRAMID;
-    if(held & BIT(SI_IN_L1)) b |= SI_OUT_L1;
-    if(held & BIT(SI_IN_R1)) b |= SI_OUT_R1;
-    if(held & BIT(SI_IN_L3)) b |= SI_OUT_L3;
+    if(l1_plain) b |= SI_OUT_L1;
+    if(r1_plain) b |= SI_OUT_R1;
+    if((held & BIT(SI_IN_L3)) || l3_chord) b |= SI_OUT_L3;
     if(held & BIT(SI_IN_R3)) b |= s->r3_alt ? SI_OUT_TOUCHPAD : SI_OUT_R3;
+    /* A chord is always the stick click, never the Menu + R3 touchpad click. */
+    if(r3_chord) b |= SI_OUT_R3;
     if(held & BIT(SI_IN_TOUCHPAD)) b |= SI_OUT_TOUCHPAD;
     if(held & BIT(SI_IN_PS)) b |= SI_OUT_PS;
     if(!s->quit_hold) {
@@ -475,7 +508,6 @@ void si_output(const SiState *s, uint32_t now, SiOutput *out)
     /* The D-pad mode is for the stickless handhelds' own D-pad: an external
      * pad's D-pad stays a D-pad while the built-in pad is there. */
     const uint32_t dpad_bits = BIT(SI_IN_UP) | BIT(SI_IN_DOWN) | BIT(SI_IN_LEFT) | BIT(SI_IN_RIGHT);
-    bool any_builtin = builtin_present(s, NULL);
     uint32_t stick_dpad = 0, plain_dpad = 0;
     for(int i = 0; i < SI_MAX_PADS; i++) {
         const SiPad *pad = &s->pads[i];
@@ -503,10 +535,8 @@ void si_output(const SiState *s, uint32_t now, SiOutput *out)
         out->rx = merged_axis(s, SI_AXIS_RX);
         out->ry = merged_axis(s, SI_AXIS_RY);
     }
-    int16_t l2 = merged_axis(s, SI_AXIS_L2);
-    int16_t r2 = merged_axis(s, SI_AXIS_R2);
-    out->l2 = l2 > 0 ? (uint8_t)(l2 >> 7) : 0;
-    out->r2 = r2 > 0 ? (uint8_t)(r2 >> 7) : 0;
+    out->l2 = l2_pull > 0 ? (uint8_t)(l2_pull >> 7) : 0;
+    out->r2 = r2_pull > 0 ? (uint8_t)(r2_pull >> 7) : 0;
 
     /* A real touchpad wins; otherwise slot 0 is the Menu finger, slot 1 a swipe. */
     int slot = 0;

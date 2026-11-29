@@ -108,6 +108,9 @@ if [ "$PLATFORM" = windows ]; then
     $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" -DSURFACE_PROBE_MAIN "$SRC/surface.c" "$SRC/dlport.c" -o "$WORK/probe.exe"
     run_to "$WORK/probe.log" "$WORK/probe.exe"
     expect_rc "surface probe completes" 0
+    $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" -DVULKAN_PROBE_MAIN "$SRC/vulkan_probe.c" "$SRC/dlport.c" "$SRC/device.c" -o "$WORK/vulkan_probe.exe"
+    run_to "$WORK/vulkan_probe.log" "$WORK/vulkan_probe.exe"
+    expect_rc "vulkan probe" 0
     $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/fake_audio.c" "$SRC/openslessim.c" "$SRC/dlport.c" \
         -o "$WORK/audio_probe.exe" -pthread
     run_to "$WORK/audio.log" "$WORK/audio_probe.exe"
@@ -123,7 +126,7 @@ fi
 RUNTIME_SRCS="$SRC/runner.c $SRC/activity.c $SRC/androidshim.c $SRC/inputshim.c $SRC/looper.c \
 $SRC/jnienv.c $SRC/jnibase.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/apkzip.c $SRC/apkmeta.c \
 $SRC/device.c $SRC/logshim.c $SRC/openslessim.c $SRC/surface.c $SRC/eglpresent.c $SRC/dlport.c \
-$SRC/elfdyn.c $SRC/bionicld.c $SRC/bioniccompat.c $SRC/bionicpthread.c $SRC/bionicjmp.S $SRC/sysprops.c"
+$SRC/elfdyn.c $SRC/bionicld.c $SRC/bioniccompat.c $SRC/bionicpthread.c $SRC/bionicjmp.S $SRC/sysprops.c $SRC/vulkan.c"
 LOADER="$WORK/loader"
 echo "== building the runner =="
 $CC -O1 -g -std=gnu11 $WARN -fvisibility=hidden -I"$SRC" \

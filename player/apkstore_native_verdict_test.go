@@ -1,7 +1,6 @@
 package main
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -37,8 +36,8 @@ func TestApkStoreNativeEntryBehindJavaLauncherIsExperimental(t *testing.T) {
 		ChosenABI: "arm64-v8a", Engine: apkEngineNativeActivity,
 		HasCode: true, Launcher: "org.example.NativeLauncher", Entry: apkEntryFound,
 	}
-	if tier, _, _ := apkStoreVerdict(in); tier != apkTierMaybe || !tier.canAdd() {
-		t.Errorf("Java subclass with native entry = %v, want addable but uncertain", tier)
+	if tier, verdict, _ := apkStoreVerdict(in); tier != apkTierNative || !tier.canAdd() {
+		t.Errorf("Java subclass with native entry = %v (%q), want addable native (entry found is tryable)", tier, verdict)
 	}
 	in.Entry = apkEntryNone
 	if tier, _, _ := apkStoreVerdict(in); tier != apkTierJava || tier.canAdd() {
@@ -46,18 +45,55 @@ func TestApkStoreNativeEntryBehindJavaLauncherIsExperimental(t *testing.T) {
 	}
 }
 
-// A Qt streaming app (Colosseum's APK: Qt 6 libraries named per ABI, libmpv)
-// is a Java app here, and its verdict says where films play instead.
-func TestApkStoreQtStreamingAppPointsToMedia(t *testing.T) {
-	libs := []string{"libQt6Core_arm64-v8a.so", "libQt6Quick_arm64-v8a.so", "libmpv.so"}
-	launcher := "org.qtproject.qt.android.bindings.QtActivity"
-	engine := apkStoreDetectEngine(libs, []string{launcher}, launcher, false, false)
-	if engine != apkEngineQt || !apkStoreMediaApp(libs) {
-		t.Fatalf("engine = %q, media = %v", engine, apkStoreMediaApp(libs))
+// An SDL APK (Java launcher SDLActivity) that exports a NativeActivity entry
+// is tryable: AndroidRT skips the Java start and calls the native entry.
+// Before the change, apkStoreJavaEngine would have rejected it as "Java-only SDL".
+func TestApkStoreSdlWithNativeEntryIsTryable(t *testing.T) {
+	in := apkStoreVerdictInput{
+		ChosenABI: "arm64-v8a", Engine: apkEngineSDL,
+		HasCode: true, Launcher: "org.libsdl.app.SDLActivity", Entry: apkEntryFound,
 	}
-	in := apkStoreVerdictInput{ChosenABI: "arm64-v8a", Engine: engine, HasCode: true, Launcher: launcher, Media: true}
-	tier, _, why := apkStoreVerdict(in)
-	if tier != apkTierJava || tier.canAdd() || !strings.HasSuffix(why, apkStoreMediaRoute) {
-		t.Errorf("Qt streaming app = %v %q", tier, why)
+	tier, verdict, _ := apkStoreVerdict(in)
+	if tier != apkTierNative || !tier.canAdd() {
+		t.Errorf("SDL APK with a native entry = %v (%q), want addable native", tier, verdict)
+	}
+}
+
+// An APK whose libraries are too large to read fully (apkEntryUnknown) but that
+// is otherwise a clear native game (arm64-v8a, hasCode=false) is offered as try it.
+func TestApkStoreEntryUnknownClearNativeGameIsTryable(t *testing.T) {
+	in := apkStoreVerdictInput{
+		ChosenABI: "arm64-v8a", HasCode: false,
+		Launcher: "android.app.NativeActivity", Entry: apkEntryUnknown,
+	}
+	tier, verdict, _ := apkStoreVerdict(in)
+	if tier != apkTierNative || !tier.canAdd() {
+		t.Errorf("entry-unknown clear native game = %v (%q), want addable native", tier, verdict)
+	}
+}
+
+// An APK whose libraries are too large to read fully but that is a Java app
+// (hasCode=true, Java launcher, no native entry) stays "may not run".
+func TestApkStoreEntryUnknownJavaGameIsMayNotRun(t *testing.T) {
+	in := apkStoreVerdictInput{
+		ChosenABI: "arm64-v8a", HasCode: true,
+		Launcher: "com.example.MainActivity", Entry: apkEntryUnknown,
+	}
+	tier, verdict, _ := apkStoreVerdict(in)
+	if tier != apkTierMaybe || tier.canAdd() {
+		t.Errorf("entry-unknown Java game = %v (%q), want may-not-run", tier, verdict)
+	}
+}
+
+// A GameActivity APK whose launcher is the real GameActivity class and which has
+// a native entry is tryable (entry-found + native-start both hold).
+func TestApkStoreGameActivityFoundEntryIsTryable(t *testing.T) {
+	in := apkStoreVerdictInput{
+		ChosenABI: "arm64-v8a", Engine: apkEngineGameActivity,
+		HasCode: true, Launcher: "com.google.androidgamesdk.GameActivity", Entry: apkEntryFound,
+	}
+	tier, verdict, _ := apkStoreVerdict(in)
+	if tier != apkTierNative || !tier.canAdd() {
+		t.Errorf("GameActivity APK with a native entry = %v (%q), want addable native", tier, verdict)
 	}
 }

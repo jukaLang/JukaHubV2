@@ -561,6 +561,10 @@ func emuSpeedPrepare(launcher string, game libraryGame) {
 			logInfo("emulation", "emulator speed: %s has no options file yet (RetroArch writes one when it exits); its own options this launch", core)
 		case emuSpeedGameFile(opt, core):
 			logInfo("emulation", "emulator speed: %s has options of its own (%s); they stay", game.Title, filepath.Base(opt))
+		case normalizeCoreName(core) == ps2CoreName && ps2AccurateChosen(game.Path):
+			// The last start crashed with the EE hacks on: this one runs with
+			// ARMSX2's own timing (ps2_video.go).
+			logInfo("emulation", "emulator speed: ARMSX2's own timing this start (the last one crashed with JukaHub's speed hacks)")
 		default:
 			raw, err := os.ReadFile(opt)
 			if err != nil {

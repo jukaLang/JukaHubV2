@@ -300,6 +300,8 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 	// A fatal signal JukaHub did not send: the emulator's own program ended,
 	// and that is a finding of its own — a launch like that used to reach the
 	// card with nothing to say (gamediag_crash.go: JH-N8NGPX, JH-RW63TU).
+	// The Dolphin hook below (dolphin_crash.go) hands its crash-prone trades
+	// back for the game that crashed.
 	if killed {
 		d.gameDiagCrashAdd(&report, sig)
 	}
@@ -367,6 +369,17 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 		// that failed, not a player who quit within seconds.
 		if code != 0 || failed || killed || brief {
 			if fix, ok := dolphinAfterGame(d.game, d.launcher, d.logPath); ok {
+				report.Issues = append([]launchIssue{fix}, report.Issues...)
+				strong = true
+			}
+		}
+		// A GameCube or Wii game that crashed in Dolphin gets the trades
+		// JukaHub made for it handed back, for that game only
+		// (dolphin_crash.go). A signal JukaHub sent, or a crash while it
+		// held the screen, is not the game's doing and is the hook's own
+		// test.
+		if killed {
+			if fix, ok := dolphinCrashAfterGame(d.game, d.launcher, d.logPath, sig, d.stopped, ran); ok {
 				report.Issues = append([]launchIssue{fix}, report.Issues...)
 				strong = true
 			}

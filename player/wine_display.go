@@ -229,7 +229,7 @@ type wineDisplayPlan struct {
 	// binbash gives the session's own `#!/bin/bash` scripts a real bash in a
 	// mount namespace of its own (portmaster_binbash.go); nil when the
 	// firmware's /bin/bash is one, or when none can be given.
-	binbash *pmBinBashPlan
+	binbash *pmNsPlan
 	// The upstream wrapper does `cd $game_dir` without quotes and returns 0
 	// even when its app fails. It starts in launchDir (a safe /tmp path), while
 	// the private script changes to the app's real folder and writes appStatus.
@@ -760,7 +760,7 @@ func westonPickShell(env []string, phase func(string), log wineLog) (shell, dir,
 // `#!/bin/bash` line then gets shell too. nil when shell is not a bash, when
 // /bin/bash is one, when portBinBash is off, or when no namespace can be made;
 // the note (for the log) says which. Off the main thread.
-func westonBinBashPlan(shell string, env []string, off bool) (*pmBinBashPlan, string) {
+func westonBinBashPlan(shell string, env []string, off bool) (*pmNsPlan, string) {
 	if !pmRuntimeApplies() || filepath.Base(shell) != "bash" || !filepath.IsAbs(shell) {
 		return nil, ""
 	}
@@ -775,11 +775,12 @@ func westonBinBashPlan(shell string, env []string, off bool) (*pmBinBashPlan, st
 	if off {
 		return nil, why + "; portBinBash is off, so a script's own #!/bin/bash line gets the firmware's"
 	}
-	plan, target, err := pmBinBashMake(c)
+	covers, _ := pmNsGroup([]pmNsAsk{pmBinBashCoverAsk(shell)}, pmNsRealDir)
+	plan, err := pmNsMake(covers)
 	if err != nil {
 		return nil, why + "; the session keeps it: " + err.Error()
 	}
-	return plan, why + ", so the session runs in its own mount namespace where /bin/bash is " + target
+	return plan, why + ", so the session runs in its own mount namespace where /bin/bash is " + shell
 }
 
 // westonHomeBase is the HOME westonwrap.sh runs with: JukaHub's PortMaster

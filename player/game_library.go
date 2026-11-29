@@ -813,7 +813,7 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	// writes captures to, so the Recordings screen can list them. Standalone
 	// emulators are left alone.
 	shaderSpeedCancel()
-	prepareSavestateResume(launcher)
+	prepareSavestateResume(launcher, game.System)
 	// The previous auto save, and the in-game menu's save slots (savestate_resume.go).
 	prepareGameMenuStates(launcher, game.Path)
 	prepareRetroTransport(launcher, game.Path, game.System)

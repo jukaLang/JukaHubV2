@@ -59,6 +59,12 @@ static void shot(int w, int h, const char *name, int screen)
         case 6:
             osd_draw_quit(&osd, 0.6f);
             break;
+        case 7:
+            osd_draw_volume(&osd, 60, 1.0f);
+            break;
+        case 8:
+            osd_draw_volume(&osd, -1, 1.0f); /* the level is not known */
+            break;
     }
     snprintf(path, sizeof(path), "%s/%s.ppm", out_dir, name);
     fake_save_ppm(r, path);
@@ -70,8 +76,8 @@ static void shot(int w, int h, const char *name, int screen)
 int main(int argc, char **argv)
 {
     if(argc > 1) out_dir = argv[1];
-    const char *names[] = {"connect", "pin", "overlay", "menu", "controls", "error", "quit"};
-    for(int i = 0; i < 7; i++) {
+    const char *names[] = {"connect", "pin", "overlay", "menu", "controls", "error", "quit", "volume", "volume-unknown"};
+    for(int i = 0; i < 9; i++) {
         char n[64];
         snprintf(n, sizeof(n), "%s-720", names[i]);
         shot(1280, 720, n, i);

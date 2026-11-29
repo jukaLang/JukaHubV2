@@ -106,6 +106,11 @@ var (
 	// from its folder ("line 38: ./game: No such file or directory"): the
 	// file, or its loader (a 32-bit one), is not there.
 	gameDiagPortNoProgRe = regexp.MustCompile(`line \d+: (\./[^\s:]+): No such file or directory`)
+	// gameDiagPortRetroArchRe is a port script starting a RetroArch the
+	// firmware does not keep where it looks: `…: line 55: /usr/bin/retroarch:
+	// No such file or directory` (2048 on a stock Smart Pro, JH-SGEFJ2), or
+	// the same name reported as not found.
+	gameDiagPortRetroArchRe = regexp.MustCompile(`(?i)((?:/[^\s:]*/)?(?:retroarch(?:64|32)?|ra(?:64|32)\.[a-z0-9_]+)): (?:no such file or directory|not found|command not found)`)
 	// gameDiagPortUnsetRe is a shell's own report of a variable nothing had
 	// set: bash's `script: line 5: $1: unbound variable` (the script runs
 	// with `set -u`) and BusyBox's or dash's `script: 5: $1: parameter not
@@ -335,6 +340,7 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 	// The first line of each cause, and what the lines name.
 	var sh, control, pmBroken, store, glibc, lib, execLine, ownBash, gfx, crash, mem, rt, perm, cmd string
 	var unset, unsetVar string
+	var ra, raPath string
 	var shFile, glibcBy string
 	var glibcNeeds, libs, progs, cmds []string
 	addOnce := func(list []string, s string) []string {
@@ -353,6 +359,11 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 		lower := strings.ToLower(line)
 		missing, broken := gameDiagPortControlLine(line, lower)
 		switch {
+		case gameDiagPortRetroArchRe.MatchString(line):
+			if ra == "" {
+				ra = line
+				raPath = gameDiagPortRetroArchRe.FindStringSubmatch(line)[1]
+			}
 		case gameDiagPortShRe.MatchString(line) && !gameDiagHasAny(lower, gameDiagPortBashOwnErrors):
 			file := gameDiagPortLineFile(line)
 			// Under a working bash only a script started by its own
@@ -478,6 +489,10 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 	var found []gameDiagPortFound
 	add := func(level gameDiagLevel, title, detail, line string, files []string) {
 		found = append(found, gameDiagPortFound{issue: launchIssue{Level: int(level), Title: title, Files: files, Detail: detail}, line: line})
+	}
+	if ra != "" {
+		add(gameDiagSure, "This port needs RetroArch, which this firmware does not have",
+			gameDiagPortRetroArchDetail(raPath), ra, []string{raPath})
 	}
 	if sh != "" {
 		add(gameDiagSure, gameDiagPortBusyBoxTitle, gameDiagPortShDetail(shFile, script, fwLauncher), sh, nil)
@@ -675,6 +690,20 @@ func gameDiagPortGuardStops(body []string) bool {
 // read, and one of its own lines could not open a file in PortMaster's folder
 // (device_info.txt, funcs.txt). A line of control.txt that could not open
 // anything else — TRIMUI_EX's ex_config — is neither: PortMaster was found.
+// gameDiagPortRetroArchDetail says what to do about a port that started a
+// RetroArch the firmware does not keep where its script looks. JukaHub gives
+// such a port the card's RetroArch in its launch's own mount namespace
+// (portmaster_retroarch.go), so a card that has one needs only a new start.
+func gameDiagPortRetroArchDetail(path string) string {
+	if bin := portRetroArchBin(); bin != "" {
+		return "Its script starts " + path + ", where a custom firmware keeps its RetroArch; this firmware has none there. " +
+			"The card's RetroArch (" + bin + ") is what JukaHub gives a port at " + portRetroArchPath +
+			" when it starts one — start the port again, and if its JukaHub log says the same, attach it to a bug report."
+	}
+	return "Its script starts " + path + ", where a custom firmware keeps its RetroArch; this firmware has none there, " +
+		"and the card has no RetroArch to give it. Install RetroArch (Emulators → RetroArch, or Get more cores), then start the port again."
+}
+
 func gameDiagPortControlLine(line, lower string) (missing, broken bool) {
 	if !strings.Contains(lower, "control.txt") || !gameDiagHasAny(lower, gameDiagPortControlMissWords) {
 		return false, false

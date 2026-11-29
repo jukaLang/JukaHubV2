@@ -263,6 +263,51 @@ int main(int argc, char **argv) {
     /* Before the game loads: its EGL imports must bind to the present layer. */
     apak_presentInit();
 
+    /* Vulkan: before the game loads, bind the device's libvulkan.so.1 as
+     * the virtual "libvulkan.so" the game imports (bionicld.c kVirtual[] does
+     * that by default — host soname libvulkan.so.1). A game that ships its own
+     * libvulkan.so wins over the host (coreVirtual excludes libvulkan.so from
+     * the "always-virtual" set at bionicld.c:387-390). apak_vulkanPrepare adds
+     * the runner-level plumbing: open the host library (ANDROIDPAK_VULKAN_LIB
+     * overrides), bind it for the virtual name, and report what it did.
+     * Vulkan's vkGetInstanceProcAddr / vkGetDeviceProcAddr come from the host
+     * library the game loads — not from the runner — so right now the runner
+     * does not intercept the game's Vulkan dispatch (src/vulkan.c is scaffolding
+     * for a later swapchain-present path). */
+    {
+        const char *vkLib = getenv("ANDROIDPAK_VULKAN_LIB");
+        char vkName[256];
+        void *vkHandle = NULL;
+        if (vkLib && *vkLib) {
+            vkHandle = rt_dlopen(vkLib, 0);
+            snprintf(vkName, sizeof vkName, "%s (ANDROIDPAK_VULKAN_LIB)", vkLib);
+        } else {
+            /* Host's libvulkan.so.1 — the same soname bionicld.c's kVirtual[]
+             * uses for the "libvulkan.so" virtual. If the device has no Vulkan
+             * loader, this silently stays NULL and the game's Vulkan imports go
+             * unresolved (reported by the loader's undefined-symbol line). */
+            vkHandle = rt_dlopen("libvulkan.so.1", 0);
+            snprintf(vkName, sizeof vkName, "libvulkan.so.1 (host)");
+        }
+        if (vkHandle) {
+            apak_ldSetHostLib("libvulkan.so", vkHandle, vkName);
+            fprintf(stderr, "[androidrt][vulkan] host libvulkan.so bound — %s\n", vkName);
+            /* Vulkan games routinely query extension functions that don't exist
+             * on this device; a missing vkGet*ProcAddr result must not trap. Set
+             * the forgiving policy so unknown Vulkan symbols return 0/NULL and
+             * the game can fall back (e.g. to GLES) or degrade instead of aborting
+             * at its first missing extension. */
+            if (!getenv("ANDROIDPAK_MISSING") ||
+                (strcmp(getenv("ANDROIDPAK_MISSING"), "trap") == 0)) {
+                setenv("ANDROIDPAK_MISSING", "zero", 1);
+                fprintf(stderr, "[androidrt][vulkan] ANDROIDPAK_MISSING=zero (Vulkan: unknown symbols return 0/NULL)\n");
+            }
+        } else {
+            fprintf(stderr, "[androidrt][vulkan] no host libvulkan.so found (%s) — Vulkan games will report missing Vulkan imports\n",
+                    vkLib && *vkLib ? rt_dlerror() : "libvulkan.so.1 not present on this device");
+        }
+    }
+
     /* What the APK says about itself: package, launcher activity and its
      * superclass chain (classes*.dex), read straight from the APK. */
     {
@@ -338,6 +383,31 @@ int main(int argc, char **argv) {
          * that is the entry, not some other library's NativeActivity. */
         gameActivity = 1;
         if (apak_jniEnabled()) apak_gameActivityDefine();
+    }
+    /* Some GameActivity games export GameActivity_onCreate rather than the
+     * full glue's initializeNativeCode. AndroidRT's main library may not export
+     * it, but another staged library can (apkstore_scan.go's entry needles search
+     * all of them for it). Search the other staged libraries for it, and if one
+     * exports it, load that library as the entry. */
+    if (!onCreate && !gameActivity && strcmp(entry, "ANativeActivity_onCreate") == 0) {
+        static const char *const gameActivityOnCreateNeedles[] = {
+            "GameActivity_onCreate",
+            "Java_com_google_androidgamesdk_GameActivity_initializeNativeCode",
+            NULL
+        };
+        char other[4096];
+        const char *needle;
+        for (needle = gameActivityOnCreateNeedles[0]; needle; needle = gameActivityOnCreateNeedles[1]) {
+            /* apak_ldFindExporter searches the other loaded libraries for an export
+             * of `needle`; skip the main library itself (already tried above). */
+            if (apak_ldFindExporter(needle, other, sizeof other) && strcmp(other, runner.mainLib) != 0) {
+                fprintf(stderr, "[androidrt] %s exports no %s; %s exports %s — loading it as the entry library\n",
+                        runner.mainLib, entry, other, needle);
+                game = apak_ldOpen(other);
+                onCreate = game ? apak_ldSymSelf(game, entry) : NULL;
+                if (onCreate) break;
+            }
+        }
     }
     if (!onCreate && !gameActivity) {
         char other[4096];

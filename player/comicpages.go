@@ -167,14 +167,20 @@ func handleComicPagesCommand(args []string) (bool, int) {
 	if len(args) == 0 || args[0] != "--comic-pages" {
 		return false, 0
 	}
-	if len(args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: JukaHub --comic-pages <comic.cbz|folder>")
+	if len(args) < 2 || len(args) > 3 {
+		fmt.Fprintln(os.Stderr, "usage: JukaHub --comic-pages <comic.cbz|folder> [ltr|rtl]")
 		return true, 2
 	}
 	pages, err := comicPages(args[1])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "JukaHub: comic pages:", err)
 		return true, 1
+	}
+	if len(args) == 3 && (args[2] == "ltr" || args[2] == "rtl") {
+		for i, spread := range comicSpreads(pages, args[2] == "rtl", true) {
+			fmt.Printf("%d\t%s\n", i+1, strings.Join(spread, " "))
+		}
+		return true, 0
 	}
 	for i, page := range pages {
 		fmt.Printf("%d\t%s\n", i+1, page)

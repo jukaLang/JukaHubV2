@@ -982,6 +982,94 @@ func upchRunScheduled(atStart bool) {
 	tbxPost(func() { upchStartScheduledInstall(e, s.When) })
 }
 
+// ── An offer nobody answered for a day ────────────────────────────────────────
+//
+// The two choices above are answers: install at the next start, or while
+// charging and idle. This section is what happens when there is no answer at
+// all. A release can sit in the header as the Update pill for weeks — the offer
+// is one toast a launch and one modal a launch, and a player who lives in
+// JukaLand never opens Patch — so after upchNoAnswerAfter the cached release is
+// scheduled exactly the way "while charging and idle" installs it: on the
+// charger, after fifteen minutes untouched, never over a game, and with the
+// battery gate still refusing below 30%. Nobody chose anything, so the least
+// intrusive install wins by default.
+//
+// A release the user skipped (Version history's "Skip this version", uhist.go)
+// is never scheduled: that is an answer, and the choice is kept. A device with
+// no room for the archive or no network keeps the offer — upchNudge asks the
+// downloader for it and this rule looks again at the next check, and a release
+// that is not in the cache is never installed by this path.
+
+// upchNoAnswerAfter is how long an offer may sit unanswered before it is
+// scheduled for the charger.
+const upchNoAnswerAfter = 24 * time.Hour
+
+// upchDayOutPlan is what the day-out rule decides for one offer.
+type upchDayOutPlan int
+
+const (
+	// upchDayOutIdle: not a day yet, already answered, or not an offer at
+	// all — nothing to do.
+	upchDayOutIdle upchDayOutPlan = iota
+	// upchDayOutWait: a day gone but the release is not in the cache yet; ask
+	// the downloader for it and look again at the next check.
+	upchDayOutWait
+	// upchDayOutNow: a day gone and the verified archive is cached; schedule
+	// the install.
+	upchDayOutNow
+)
+
+// upchDayOutPlanFor decides from the offer's state: when it was first
+// advertised, whether the user skipped that release, whether something is
+// already scheduled for it, and whether the verified archive is in the cache.
+// Pure.
+func upchDayOutPlanFor(seen time.Time, seenOK, skipped, scheduled, cached bool, now time.Time) upchDayOutPlan {
+	if !seenOK || skipped || scheduled || now.Sub(seen) < upchNoAnswerAfter {
+		return upchDayOutIdle
+	}
+	if !cached {
+		return upchDayOutWait
+	}
+	return upchDayOutNow
+}
+
+// upchDayOut applies that rule to the offered release: schedules the cached
+// one for the charger, and asks for the download when the day has gone but the
+// archive has not arrived. Any thread; the toast is posted to the main thread.
+func upchDayOut() bool {
+	tag := availableUpdateTag()
+	if tag == "" || advertisedUpdateIsStale() {
+		return false
+	}
+	seen, seenOK := availableUpdateSeen()
+	scheduled := upchScheduled()
+	cached := false
+	if e, ok := upchBestReady(); ok && strings.EqualFold(e.Tag, tag) {
+		cached = true
+	}
+	switch upchDayOutPlanFor(seen, seenOK, uhistSkipped(tag),
+		scheduled.When != "" && strings.EqualFold(scheduled.Tag, tag), cached, time.Now()) {
+	case upchDayOutWait:
+		// The scheduled install only ever takes the cached archive.
+		upchNudge()
+		return false
+	case upchDayOutNow:
+		label := upchTagLabel(tag, "")
+		logPatch("update: %s waited %s without an answer; it installs while charging and idle, never over a game",
+			tag, shortDuration(upchNoAnswerAfter))
+		upchSetSchedule(tag, upchWhenCharging)
+		tbxPost(func() {
+			ShowToast("JukaHub "+label+" waited a day: it installs while charging and idle — never during a game", ToastKindInfo)
+		})
+		notifPost(notifSpec{
+			Message:  "JukaHub " + label + " installs while charging and idle: it waited a day for an answer",
+			Priority: notifInfo, Source: notifSrcUpdates, Key: "update-day",
+		})
+		return true
+	}
+	return false
+}
+
 // upchStartScheduledInstall runs the scheduled install (main thread).
 func upchStartScheduledInstall(e upchEntry, when string) {
 	if gameScreenSuspended() || videoFullscreen || upchMediaPlaying() {

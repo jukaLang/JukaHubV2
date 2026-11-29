@@ -25,6 +25,7 @@ mkdir -p "$OUT"
 # The parts without SDL compile once.
 $CC $FLAGS -I"$NATIVE" -c "$NATIVE/stream_input.c" -o "$OUT/stream_input.o"
 $CC $FLAGS -I"$NATIVE" -c "$NATIVE/stream_sys.c" -o "$OUT/stream_sys.o"
+$CC $FLAGS -I"$NATIVE" -c "$NATIVE/volume_keys.c" -o "$OUT/volume_keys.o"
 
 echo "== stream_input"
 $CC $FLAGS -I"$NATIVE" "$HERE/test_stream_input.c" "$OUT/stream_input.o" -o "$OUT/test_stream_input"
@@ -34,15 +35,21 @@ echo "== stream_sys"
 $CC $FLAGS -I"$NATIVE" "$HERE/test_stream_sys.c" "$OUT/stream_sys.o" -lm -o "$OUT/test_stream_sys"
 "$OUT/test_stream_sys" "$OUT"
 
+echo "== volume_keys"
+$CC $FLAGS -I"$NATIVE" "$HERE/test_volume_keys.c" "$OUT/volume_keys.o" -o "$OUT/test_volume_keys"
+"$OUT/test_volume_keys"
+
 # The whole helper, against both generations of the stub SDL headers: 2.0.14+
-# (touchpad events compiled in) and older (compiled out).
+# (touchpad events compiled in) and older (compiled out). The volume keys are
+# read from an empty folder here, so a test run never picks up a real key.
+mkdir -p "$OUT/input"
 for patch in 14 10; do
     echo "== chiaki-stream end to end (SDL 2.0.$patch headers)"
-    STUB="-DSTUB_SDL_PATCH=$patch -I$HERE/stubs -I$NATIVE"
+    STUB="-DSTUB_SDL_PATCH=$patch -DVK_INPUT_DIR=\"$OUT/input\" -I$HERE/stubs -I$NATIVE"
     $CC $FLAGS $STUB -Dmain=stream_main -c "$NATIVE/chiaki-stream.c" -o "$OUT/chiaki-stream.o"
     $CC $FLAGS $STUB -c "$NATIVE/stream_osd.c" -o "$OUT/stream_osd.o"
     $CC $FLAGS $STUB "$HERE/test_stream_e2e.c" "$HERE/fake_runtime.c" "$HERE/fake_draw.c" \
-        "$OUT/chiaki-stream.o" "$OUT/stream_osd.o" "$OUT/stream_input.o" "$OUT/stream_sys.o" \
+        "$OUT/chiaki-stream.o" "$OUT/stream_osd.o" "$OUT/stream_input.o" "$OUT/stream_sys.o" "$OUT/volume_keys.o" \
         -lm -ldl -o "$OUT/test_stream_e2e"
     "$OUT/test_stream_e2e" "$OUT" > "$OUT/e2e-$patch.log" 2>&1 || { cat "$OUT/e2e-$patch.log"; exit 1; }
     tail -n 1 "$OUT/e2e-$patch.log"

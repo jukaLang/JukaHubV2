@@ -466,17 +466,23 @@ written or checked by a Ukrainian speaker, and the catalogue test passes.
 Not tasks yet: each needs a *Why* and a *Done when* before it moves up. Sizes
 are rough.
 
-- **Theme from an image** (M): median-cut palette into the 16 theme roles, on
-  `themeloader.go`.
+- **Theme from an image in the gallery** (M): median-cut extraction and the
+  role mapping are done (`--theme-from-image`) with tested colour handling;
+  adding an import button to the builder and the on-device gallery remains.
 - **Toys** (S–M each): time capsule / sealed notes, secret modes, playable
   credits, virtual pet, retro OS skin pack, arcade kiosk.
 - **Randomizer suite** (L): the IPS/BPS applier is done (`--apply-patch`); what remains is generating shuffled patches per game and offering them from the game page.
-- **Speedrun timer/splits** (M): no auto-split (needs memory reads).
-- **LAN arcade leaderboard** (S–M) for JukaHub's own games.
+- **Speedrun timer in the UI** (M): a stopwatch with named splits and saved
+  personal bests is done (`--speedrun`) with tested timing maths; showing it
+  in-game and auto-splitting (which needs memory reads) remain.
+- **LAN arcade leaderboard sharing** (S–M): a local bounded, deduplicating
+  score table is done (`--arcade-score`, `--arcade-top`) with tested ranking;
+  exchanging tables between machines on the LAN is still to do.
 - **Bigger projects**: Steam Deck pairing (L), Juka playground (M), fantasy
   console (XL). (Paint already draws pixel art.)
-- **Per-game colour filters** (S, muOS has them): a colour matrix per game on
-  top of the accessibility palettes.
+- **Per-game colour filters in the renderer** (S): presets and per-game storage
+  are done (`--game-filter`, `--color-filter`), and the matrix algebra is
+  tested; applying the stored filter to a game's rendered frame is still to do.
 - **Tabs Home extras** (S each): an unread dot on the tab that holds Chat; a
   per-tab accent tint of the strip's pill; each tab's scroll kept across
   restarts; hold A on the strip to arrange; a crossfade between tabs under
@@ -496,8 +502,9 @@ are rough.
   D-pad (a tile map, a sprite, a few rules) and share its cartridge with
   another JukaHub; a single-file cart (like the fantasy consoles' picture
   carts) and the Nearby devices transfer are the natural carriers.
-- **Kodi remote** (S–M): drive a Kodi box on the home network over its
-  JSON-RPC API (play, pause, seek, browse) from the Media screen.
+- **Kodi remote in the UI** (S–M): a JSON-RPC client and CLI are done
+  (`--kodi <host> <command>`) with tested requests and local-server replies;
+  a card on the Media screen, discovery and library browsing remain.
 - **Xbox 360 games in the library UI** (S): `--list-xbox360` already finds extensionless LIVE/PIRS/CON packages and reads their titles; what remains is adding them to the Games library and launching them through Xenia Canary.
 - **Package split, step 4** (XL): chat, Wi-Fi, party and peers, JukaLand,
   minigames, smart home and RetroAchievements each behind a small interface to
@@ -507,14 +514,18 @@ are rough.
   compatibility reports ask for them.
 - **Terraria through FNA** (M): a PortMaster-style recipe that runs the PC
   version with FNA and Mono on aarch64 from files the user copies.
-- **A built-in comic reader** (M): CBZ/CBR/CB7 with fit width or height, a
-  two-page spread and right-to-left; "Open with KOReader" covers them today.
-- **Sound packs** (M): chime and UI-sound variants as a package category, as
-  scores and constants rather than samples.
+- **Comic reader UI** (M): CBZ/ZIP and loose-page folders are indexed in reading
+  order with a tested natural sort and spread grouping (`--comic-pages`), but
+  the fit-width/height canvas, right-to-left toggle and CBR/CB7 decoding are
+  still to do; "Open with KOReader" covers those today.
+- **Sound packs in the package manager** (M): five note scores plus quiet
+  variants render to WAV (`--sound-pack list|name`), with tested PCM synthesis;
+  exposing them as an installable package category is still to do.
 - **Builder element factory** (M): the web builder's element markup from one
   component factory instead of per-type assembly.
-- **Clock faces** (M): analogue, digital and minimal faces for the screensaver
-  and the dock, with OLED-safe pixel shift, as a theme token.
+- **Clock faces in the screensaver and dock** (M): analogue, digital and
+  minimal faces render as SVG with a tested OLED-safe shift
+  (`--clock-face`); using them as a theme token in the two UIs is still to do.
 - **Right-to-left layout** (L): a mirrored Home grid, lists and footers with
   `golang.org/x/text/unicode/bidi`, once an Arabic or Hebrew catalogue exists.
 - **Discord Rich Presence in the UI** (S): the opt-in local-IPC client is done

@@ -350,6 +350,10 @@ type PatchState struct {
 	// (jukaHubReleaseFromPage).
 	AvailableUpdateDigest string `json:"available_update_digest,omitempty"`
 	AvailableUpdateSize   int64  `json:"available_update_size,omitempty"`
+	// When this release was first offered on this device. A re-check that
+	// finds the same release keeps the first stamp, so the day-out rule
+	// (upch.go) counts from the offer the user first saw.
+	AvailableUpdateSeenAt string `json:"available_update_seen_at,omitempty"`
 	// Release notes are cached so the in-app changelog can open immediately
 	// after a restart, before (or without) a network round trip. The body is
 	// GitHub's release markdown or notes from its tagged commits.

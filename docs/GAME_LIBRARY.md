@@ -929,7 +929,9 @@ than its ISO.
 - **No freeze ten seconds in.** A Dolphin core built before 23 October 2026
   froze an aarch64 RetroArch about ten seconds into a game with its dual-core
   mode on (libretro/dolphin#462). A start in such a core fetches the newest one
-  first (offline it starts with a warning).
+  first (offline it starts with a warning), and a start that could not get the
+  new build — offline, or the card full — runs the emulated CPU on one thread,
+  whatever GameCube speed says, so the game does not freeze the handheld.
 - **Smoother first play.** The core's first start here gets shaders compiled in
   the background, skipping an object for the frame or two its shader takes,
   instead of a pause at every new effect. Change it in RetroArch's core options
@@ -951,6 +953,20 @@ than its ISO.
   even Fastest leaves the heavy 3D games far from full speed; the lighter games
   gain the most. Disc images load fastest as ISO, or as RVZ compressed with
   Zstandard: LZMA and bzip2 take these chips long to unpack.
+- **A crash hands the trades back.** Dolphin's own documentation warns that
+  skipping the CPU's reads of the picture, deferring the frame-buffer copies
+  and holding the console's CPU at half its clock can each make a game that
+  reads the screen or times itself crash or hang — which on this device looks
+  like the game crashing and the handheld needing a restart. When a start ends
+  on SIGABRT, SIGBUS or SIGSEGV, that game gets its own Dolphin options
+  (`config/dolphin-emu/<game>.opt`) with those three back at Dolphin's values
+  and the rest of the level kept, so it stays as fast as it can be without the
+  crash-prone part; the launch card says so. A second crash with that file in
+  place says the trades were not the cause and points at the game file, the
+  build and the GPU driver instead. The file is yours: delete it, or change the
+  values in RetroArch's Core Options, to go back. Inside native is as low as
+  Dolphin renders — its Internal Resolution starts at x1 (640 × 528) — so
+  nothing here can render the picture smaller than the console's own frame.
 - **The video driver.** When a start stops because RetroArch's video driver
   could not draw for Dolphin, the card says so and Dolphin's own override
   (`config/dolphin-emu/dolphin-emu.cfg`) switches between OpenGL ES and Vulkan
@@ -1008,16 +1024,23 @@ ISO. A stray `.bin` is not listed as a game.
   the Smart Pro's firmware 1.0.4; Mali's on the Smart Pro S) and the RetroArch
   that starts the game was built with Vulkan (TrimUI's own RetroArch is, since
   its April 2024 SD package; JukaHub reads each RetroArch binary once to be
-  sure), else OpenGL. For that start RetroArch may switch its video driver to
-  the one the core asks for and does not thread video. When a start stops
-  because the renderer could not draw, crashes in its first half minute, or
-  ends at any time after the core never drew (its "Null GS": RetroArch stays
-  on a black screen until you leave), the card says so and the next start uses
-  the next renderer: after Vulkan the software renderer (the CPU draws; slow,
-  but the GPU only shows the picture), then OpenGL. **Settings → Games &
-  emulators → PS2 renderer** picks one by hand (`ps2Renderer`); while it is
-  Automatic, a renderer you set in RetroArch (Quick Menu → Core Options → GS
-  Renderer) stays.
+  sure), else OpenGL. ARMSX2 is a Vulkan core — its own `.info` requires
+  Vulkan and it draws through the frontend's Vulkan context — so a RetroArch
+  that has Vulkan gets Vulkan and nothing else from Automatic: on this
+  firmware neither the software renderer nor OpenGL ever created a render
+  device, and both stay available only as a choice by hand. For that start
+  RetroArch may switch its video driver to the one the core asks for and does
+  not thread video. When a start stops because the renderer could not draw,
+  or ends at any time after the core never drew (its "Null GS": RetroArch
+  stays on a black screen until you leave), the card says so. A crash in the
+  first half minute is first retried once per game with ARMSX2's own timing
+  when **PS2 speed** was Fastest — the EE at 100%, no cycle skipping, the
+  BIOS intro — because those speedhacks are the other thing a loading screen
+  can die on; a crash after that says the game or the ARMSX2 build is what
+  failed rather than switching to a renderer that cannot draw here.
+  **Settings → Games & emulators → PS2 renderer** picks one by hand
+  (`ps2Renderer`); while it is Automatic, a renderer you set in RetroArch
+  (Quick Menu → Core Options → GS Renderer) stays.
 - **Speed.** Native resolution and multi-threaded VU1 are the core's defaults
   and stay. Settings → Games & emulators → **PS2 speed** (the PS2's own
   [Emulator speed](DEVICE_TUNING.md#emulator-speed) level) is **Fastest** on
@@ -1027,7 +1050,13 @@ ISO. A stray `.bin` is not listed as a game.
   instead of the whole game crawling, and a game that breaks plays at **Fast**
   (the PS2's own timing) or **Emulators' own**. A value you set in RetroArch's
   Core Options stays. A PS2 game gets what **Heavy-game boost** gives an Xbox
-  game. The Smart Pro's two sticks are the DualShock 2's; the Brick and Hammer
+  game.
+- **Save states.** A PS2 start leaves RetroArch's automatic save-state off:
+  ARMSX2's states are PCSX2 snapshots tied to the core build, the GS renderer
+  and the settings they were made with, so auto-loading one after an update or
+  a renderer change can end the core before the game draws. Memory-card saves
+  still work (and are flushed periodically), and the in-game menu's save slots
+  are still there when you ask for one. The Smart Pro's two sticks are the DualShock 2's; the Brick and Hammer
   have none, so a game that needs a stick is hard to play there.
 
 ### Per-game launch options

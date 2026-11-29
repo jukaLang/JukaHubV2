@@ -174,6 +174,13 @@ type ps2Record struct {
 	RendererPath   string   `json:"rendererPath,omitempty"`
 	RendererFailed []string `json:"rendererFailed,omitempty"`
 	RendererCore   string   `json:"rendererCore,omitempty"`
+	// AccurateGame is a game whose start crashed while JukaHub's Fastest PS2
+	// speed level had ARMSX2's EE cycle hacks on: its next start runs with the
+	// core's own timing (ps2_video.go). AccurateTried is the "<game>|<core>"
+	// retry that start has already been given, so a game that crashes both
+	// ways is not retried for ever.
+	AccurateGame  string `json:"accurateGame,omitempty"`
+	AccurateTried string `json:"accurateTried,omitempty"`
 }
 
 var ps2State struct {
@@ -268,29 +275,56 @@ func ps2FindCore() string {
 	return core
 }
 
+// ps2CoreInfoMark is the first line of every .info JukaHub writes: it tells a
+// file JukaHub may upgrade from one a build or the player put there.
+const ps2CoreInfoMark = "# ARMSX2 — written by JukaHub beside the core it installs."
+
 // ps2CoreInfoText is ARMSX2's .info as JukaHub writes it beside the core it
-// installs. The core's release archive holds the .so alone, and RetroArch
-// builds its core info for a core from <core>.info in libretro_info_path —
-// this folder. Without the file RetroArch has no system id for the core, and
-// its GET_STATUS answer (the command interface the in-game menu's own pause
-// asks) copies that missing id and takes RetroArch down with it (2026-11-28:
-// Select + L2 ended a PS2 game after 93 seconds). The systemid line is what
-// makes that answer safe; the rest is what RetroArch's core list shows.
-const ps2CoreInfoText = `# ARMSX2 — written by JukaHub beside the core it installs.
+// installs: ARMSX2's own armsx2_libretro.info, with the marker above. The
+// core's release archive holds the .so alone, and RetroArch builds its core
+// info for a core from <core>.info in libretro_info_path — this folder.
+//
+// The systemid line is not cosmetic: without it RetroArch's GET_STATUS answer
+// (the command interface the in-game menu's own pause asks) copies a missing id
+// and takes RetroArch down (2026-11-28: Select + L2 ended a PS2 game after 93
+// seconds). hw_render and required_hw_api are not cosmetic either: they are
+// how RetroArch knows ARMSX2 draws through the frontend's Vulkan context
+// rather than its own picture, and core_options is what puts the core's GS
+// Renderer and speed options in RetroArch's menu at all.
+const ps2CoreInfoText = ps2CoreInfoMark + `
 # RetroArch reads this file for the core: libretro_info_path, this folder.
 # The systemid line is not cosmetic: RetroArch's GET_STATUS answer copies a
-# core info without one and crashes (coreinfo.go).
+# core info without one and crashes (coreinfo.go). hw_render and
+# required_hw_api say ARMSX2 draws through the frontend's Vulkan context.
 display_name = "Sony - PlayStation 2 (ARMSX2)"
+authors = "PCSX2 Team|bmdhacks|WizzardSK"
+supported_extensions = "elf|iso|ciso|chd|cso|zso|bin|mdf|nrg|dump|gz|img|irx|m3u"
 corename = "ARMSX2"
+categories = "Emulator"
+license = "GPLv3"
+permissions = ""
+display_version = "Git"
 manufacturer = "Sony"
 systemname = "Sony PlayStation 2"
 systemid = "playstation2"
-supported_extensions = "elf|iso|ciso|chd|cso|zso|bin|mdf|nrg|dump|gz|img|irx|m3u"
+database = "Sony - PlayStation 2"
 supports_no_game = "false"
 savestate = "true"
 savestate_features = "basic"
-disk_control = "true"
+cheats = "false"
+input_descriptors = "false"
+memory_descriptors = "false"
+libretro_saves = "false"
+core_options = "true"
+core_options_version = "2.0"
+load_subsystem = "false"
+hw_render = "true"
+required_hw_api = "Vulkan >= 1.1"
 needs_fullpath = "true"
+disk_control = "true"
+is_experimental = "true"
+notes = "A PS2 BIOS dump goes in 'pcsx2/bios' in RetroArch's system folder; a build before 2026-09-08 also reads its 'resources' folder from 'pcsx2/resources'. The core draws through the frontend's Vulkan context."
+description = "A libretro port of ARMSX2, a PlayStation 2 emulator forked from PCSX2 for ARM devices, with native arm64 recompilers and mobile-GPU fixes. The core renders through the frontend's Vulkan context and hands finished frames back to it."
 `
 
 // ps2EnsureCoreInfo makes sure the .info RetroArch reads for core names its
@@ -311,8 +345,25 @@ func ps2EnsureCoreInfo(core string) bool {
 		logWarn("library", "PS2: cannot read %s: %v", infoPath, err)
 		return false
 	}
-	if v, ok := raConfigGet(text, "systemid"); ok && strings.TrimSpace(v) != "" {
-		return true
+	if strings.TrimSpace(text) != "" {
+		_, hasSystem := raConfigGet(text, "systemid")
+		_, hasHW := raConfigGet(text, "hw_render")
+		// A file an older JukaHub wrote: it has the marker and the system id
+		// but not the core's own hardware declaration. Replace it whole, so a
+		// card set up before this version gets the fields RetroArch needs
+		// without a reinstall. A file the player edited (or a build's own) is
+		// never replaced whole.
+		if strings.HasPrefix(strings.TrimSpace(text), ps2CoreInfoMark) && (!hasSystem || !hasHW) {
+			if err := AtomicWrite(infoPath, []byte(ps2CoreInfoText), 0o644); err != nil {
+				logWarn("library", "PS2: cannot write %s: %v", infoPath, err)
+				return false
+			}
+			logInfo("library", "PS2: ARMSX2's core info updated beside the core (%s)", infoPath)
+			return true
+		}
+		if v, ok := raConfigGet(text, "systemid"); ok && strings.TrimSpace(v) != "" {
+			return true
+		}
 	}
 	updated := ps2CoreInfoText
 	if strings.TrimSpace(text) != "" {

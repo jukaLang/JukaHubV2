@@ -430,7 +430,15 @@ func markUpdateAvailable(rel *githubRelease) {
 		strings.EqualFold(patchState.AvailableUpdateAsset, asset) {
 		digest, size = patchState.AvailableUpdateDigest, patchState.AvailableUpdateSize
 	}
+	// When this offer was first made on this device: the day-out rule
+	// (upch.go) counts from it, so a check that finds the same release again
+	// keeps the first stamp instead of restarting the clock.
+	seenAt := patchState.AvailableUpdateSeenAt
+	if !strings.EqualFold(patchState.AvailableUpdateTag, rel.TagName) || seenAt == "" {
+		seenAt = time.Now().UTC().Format(time.RFC3339)
+	}
 	patchState.AvailableUpdateTag = rel.TagName
+	patchState.AvailableUpdateSeenAt = seenAt
 	patchState.AvailableUpdateAt = releaseStampISO(rel)
 	patchState.AvailableUpdateAsset = asset
 	patchState.AvailableUpdateDigest = digest
@@ -446,6 +454,7 @@ func clearAvailableUpdate() {
 	had := patchState.AvailableUpdateTag != ""
 	patchState.AvailableUpdateTag = ""
 	patchState.AvailableUpdateAt = ""
+	patchState.AvailableUpdateSeenAt = ""
 	patchState.AvailableUpdateAsset = ""
 	patchState.AvailableUpdateDigest = ""
 	patchState.AvailableUpdateSize = 0
@@ -492,6 +501,21 @@ func advertisedReleaseTime() (time.Time, bool) {
 		return t, true
 	}
 	return releaseTimeFromTag(tag)
+}
+
+// availableUpdateSeen is when the offered release was first advertised on this
+// device. The day-out rule (upch.go) counts from it: an offer that has waited a
+// day without an answer is installed while charging and idle. An offer that
+// predates the stamp — an upgrade from a build that did not keep one — counts
+// from the first check that saw it, which is the honest reading of "offered".
+func availableUpdateSeen() (time.Time, bool) {
+	patchStateMu.Lock()
+	at := patchState.AvailableUpdateSeenAt
+	patchStateMu.Unlock()
+	if t, ok := parseReleaseTimestamp(at); ok {
+		return t, true
+	}
+	return time.Time{}, false
 }
 
 // advertisedUpdateIsStale reports that the advertised release is not newer than
@@ -690,6 +714,11 @@ func startAutoUpdateCheck(config *Config) {
 		if pending {
 			announceAvailableUpdate()
 		}
+		// An offer nobody has answered for a day installs while charging and
+		// idle (upch.go): a device whose owner never opens Patch must not keep
+		// an old build forever. This runs before the network check, so an
+		// offer already in the cache is scheduled even offline.
+		upchDayOut()
 
 		// The launch's own check, then one every autoUpdateCheckInterval for as
 		// long as the app stays open. A single check at start was not enough: a
@@ -727,6 +756,9 @@ func startAutoUpdateCheck(config *Config) {
 			} else {
 				failures = 0
 			}
+			// The check may just have started the offer's day; the day-out rule
+			// looks again after every check while the app stays open.
+			upchDayOut()
 			wait = autoUpdateNextWait(err, failures)
 		}
 	}()
@@ -1419,6 +1451,7 @@ func confirmAppliedUpdate() {
 	patchState.LastUpdateVer = ""
 	patchState.AvailableUpdateTag = ""
 	patchState.AvailableUpdateAt = ""
+	patchState.AvailableUpdateSeenAt = ""
 	patchState.AvailableUpdateAsset = ""
 	patchState.AvailableUpdateDigest = ""
 	patchState.AvailableUpdateSize = 0

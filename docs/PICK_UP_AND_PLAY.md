@@ -161,6 +161,15 @@ version back if needed.
 
 Good to know:
 
+- An update nobody answers installs by itself after a day. The offer is a
+  toast once a launch and the **Update** pill in the header, so a handheld whose
+  owner never opens Patch could sit on an old version for months. Once a release
+  has been on offer for a day, JukaHub schedules it the way **When charging**
+  does: it installs while the handheld is on the charger and has been left
+  alone for fifteen minutes, never over a game, and never below 30% battery.
+  **Skip this version** in Version history is still an answer — a skipped
+  release is never installed by itself, and the next newer one is offered
+  normally.
 - The watching starts with the update *after* the one that brought this
   feature: the launcher that is running during an update is the one that
   watches it.

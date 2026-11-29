@@ -286,12 +286,27 @@ func editRetroArchConfigWith(path string, edit func(string) (string, bool), dura
 // fails a launch: a read-only card or a missing config is logged and the game
 // still starts. The switches hold for this launch only (racfgscope.go). It
 // reports whether a RetroArch config was found and configured.
-func prepareSavestateResume(launcher string) bool {
+//
+// A PS2 start gets the two switches off instead: ARMSX2's save states are
+// PCSX2 snapshots, tied to the core build, the GS renderer and the settings
+// they were made with, and auto-loading one at the next start is how a state
+// from an older build, another renderer or a crash mid-write takes the core
+// down before the game draws (ps2_video.go). Its memory-card saves stay —
+// RetroArch's SRAM autosave below still applies — and the in-game menu's save
+// slots are still there for a state the player asks for.
+func prepareSavestateResume(launcher, system string) bool {
 	if !savestateResumeEnabled() || !retroArchLauncher(launcher) {
 		return false
 	}
 	configured := false
 	values := savestateResumeValues()
+	if ps2LauncherPlays(launcher, system) {
+		values = []raScopeValue{
+			{Key: savestateAutoSaveKey, Value: "false"},
+			{Key: savestateAutoLoadKey, Value: "false"},
+		}
+		logInfo("resume", "PS2: RetroArch's auto save-state is off for ARMSX2 — a PCSX2 state is tied to its build, renderer and settings; memory-card saves and the in-game menu's slots stay")
+	}
 	if flush, ok := savestateSRAMFlushValue(); ok {
 		values = append(values, flush)
 	}

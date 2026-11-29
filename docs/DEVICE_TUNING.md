@@ -224,6 +224,31 @@ and process it starts begins at nice 0 again and games and helpers run as
 before; the Heavy-game boost still steps it back behind a boosted game.
 `JUKAHUB_UI_PRIORITY=0` in the environment leaves it alone for one run.
 
+### The hub's own real-time apps
+
+JukaLand, Solitaire, CHIP8, Pads and Synth are not menus: their picture moves
+while nobody presses anything, and their frames are what the player watches.
+They used to inherit both of the menus' trades — the handheld's 30 fps cadence,
+which idles to 24 and then 15 fps, and Automatic CPU speed's menu class with its
+1.2 GHz start and 816 MHz floor — so once a thumb stopped, JukaLand's world was
+drawn at a quarter of the screen's rate on a menu's clock. That was the "frame
+rate dropped" report from the Smart Pro: nothing on the screen had got slower,
+nothing on it was asking for frames either. Now:
+
+- the main loop gives them a 60 fps frame budget, the same one an HTML5 game
+gets (`html5FramePace`): the frame's own cost comes out of the budget instead
+  of being added on top of a menu's sleep, and a thumb at rest does not slow the
+  picture to a menu's cadence;
+- Automatic CPU speed classes them heavy, as it already classes the Synth and
+  HTML5 games: the session starts at the top of the table and never goes below
+  1.2 GHz, under the heat guard's dial as always, and the settings row shows
+  the app's name where a menu shows `Home`.
+
+The list is by scene name (`player/realtimeapps.go`). A game or app the hub
+launches takes the launch profile's full clock anyway, so it does not need to
+be in it; Battery Saver's own budget still stretches these frames when it is
+on.
+
 ### Faster game starts
 
 The seconds between **A** and a game's first frame went to three things, and

@@ -809,11 +809,13 @@ is Settings → Games & emulators → **PS2 renderer**: the `armsx2_renderer` co
 option every PS2 start writes into the options file RetroArch reads for ARMSX2.
 `auto` (**Automatic**) picks Vulkan where the firmware has a Vulkan driver and
 the RetroArch binary was built with Vulkan and its `khr_display` context, else
-OpenGL; a start that stops with the renderer failing, crashes in its first
-half minute, or after which the core never drew (its "Null GS"), moves to the
-next one for that core build —
-Software after Vulkan, then OpenGL — and a value you set in RetroArch's own
-menu stays. Any other value is written at every start. Each PS2 start also
+OpenGL. ARMSX2 is a Vulkan core, so a RetroArch with Vulkan gets Vulkan and
+nothing else from Automatic (Software and OpenGL stay a manual choice). A
+start that stops with the renderer failing, or after which the core never
+drew (its "Null GS"), names that renderer in the card; a crash in its first
+half minute is first retried with ARMSX2's own timing when **PS2 speed** was
+Fastest. A value you set in RetroArch's own menu stays. Any other value is
+written at every start. Each PS2 start also
 gets `driver_switch_enable = "true"` and `video_threaded = "false"` for that
 start only.
 

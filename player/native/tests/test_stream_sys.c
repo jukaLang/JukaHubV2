@@ -585,6 +585,28 @@ static void test_motion(void)
     CHECK(near(fabsf(m.orient[1]), sinf(0.25f), 0.01f));
 }
 
+static void test_firmware_volume(void)
+{
+    int pct = -1;
+    /* The firmware's settings file: "vol" runs 0..20, 5% a step. */
+    CHECK(ss_volume_level_from("{\n  \"vol\": 12,\n  \"brightness\": 5\n}", &pct) && pct == 60);
+    CHECK(ss_volume_level_from("{\"vol\":0}", &pct) && pct == 0);
+    CHECK(ss_volume_level_from("{\"vol\": 20}", &pct) && pct == 100);
+    /* Nothing beyond the firmware's own scale. */
+    CHECK(ss_volume_level_from("{\"vol\": 44}", &pct) && pct == 100);
+    /* The headphones' level is another key, and a missing one is not 0%. */
+    CHECK(!ss_volume_level_from("{\"hpvol\": 9}", &pct));
+    CHECK(!ss_volume_level_from("{\"brightness\": 5}", &pct));
+    CHECK(!ss_volume_level_from("{\"vol\": \"loud\"}", &pct));
+    CHECK(!ss_volume_level_from("", &pct));
+    /* The file, which is where the card reads the level from. */
+    char path[400];
+    snprintf(path, sizeof(path), "%s/system.json", tmpdir);
+    write_file(path, "{\"hpvol\": 3, \"vol\": 7}");
+    CHECK(ss_read_volume_level(path, &pct) && pct == 35);
+    CHECK(!ss_read_volume_level("/nonexistent-dir/x/system.json", &pct));
+}
+
 int main(int argc, char **argv)
 {
     const char *base = argc > 1 ? argv[1] : "/tmp";
@@ -604,6 +626,7 @@ int main(int argc, char **argv)
     test_motor_crash_guard();
     test_sony_mapping();
     test_motion();
+    test_firmware_volume();
     printf("stream_sys: %d checks, %d failures\n", checks, failures);
     char cmd[400];
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", tmpdir);

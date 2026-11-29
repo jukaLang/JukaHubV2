@@ -947,6 +947,88 @@ func apkStoreDownloadEntry(e apkStoreCatalogEntry) {
 	}()
 }
 
+// apkStoreDownloadAndInspectEntry downloads a catalogue entry's APK, triages it,
+// and shows a sheet with the verdict and an Add to Games button if it is a native
+// candidate. This is the Store tab's equivalent of the F-Droid "Download & check"
+// flow: the user does not have to go to Your APKs to see the result.
+func apkStoreDownloadAndInspectEntry(config *Config, e apkStoreCatalogEntry) {
+	if _, busy := apkStoreUI.busy[e.ID]; busy {
+		return
+	}
+	if !IsOnline() {
+		PlayErrorSound()
+		ShowToast("Downloading needs internet", ToastKindWarning)
+		return
+	}
+	apkStoreSetBusy(e.ID, "Downloading…")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), patchDownloadTimeout)
+		defer cancel()
+		dest, err := apkStoreDownload(ctx, e)
+		if err != nil {
+			tbxPost(func() {
+				apkStoreSetBusy(e.ID, "")
+				PlayErrorSound()
+				ShowToast("Download failed: "+err.Error(), ToastKindError)
+			})
+			return
+		}
+		info := apkStoreAnalyze(dest, true)
+		tbxPost(func() {
+			apkStoreSetBusy(e.ID, "")
+			if tbxCurrentScene(appConfig) == apkStoreSceneName {
+				apkStoreStartScan()
+			}
+			canPlay, why := apkStoreCanPlay()
+			var body strings.Builder
+			body.WriteString(e.Summary)
+			body.WriteString("\n\n## Downloaded and checked\n")
+			body.WriteString(info.Verdict + "\n\n" + info.Why)
+			if info.Manifest.Package != "" {
+				body.WriteString("\n\nPackage: " + info.Manifest.Package)
+			}
+			if info.ManifestErr != "" {
+				body.WriteString("\n\nManifest: could not be read (" + info.ManifestErr + ")")
+			}
+			body.WriteString("\n\nFile: " + dest)
+			buttons := []tbxSheetButton{}
+			if info.Tier == apkTierBroken {
+				body.WriteString("\n\nThe APK could not be read as an Android package. It may be corrupted.")
+			} else if info.Tier.canAdd() {
+				if canPlay {
+					buttons = append(buttons, tbxSheetButton{label: "Add to Games", primary: true, run: func() { apkStoreAddOrOffer(config, info) }})
+				} else if apkStoreRuntimeMissing() {
+					body.WriteString("\n\n" + why + " Adding it now is fine: it is ready the moment AndroidRT is.")
+					buttons = append(buttons, tbxSheetButton{label: "Add to Games", primary: true, run: func() { apkStoreAddOrOffer(config, info) }})
+				} else {
+					body.WriteString("\n\n" + why + " This machine can check APKs but not play them.")
+				}
+			} else {
+				body.WriteString("\n\nThis APK cannot run on AndroidRT. It stays in Your APKs for inspection.")
+			}
+			buttons = append(buttons, tbxSheetButton{label: "Your APKs", run: func() { apkStoreSwitchTab(apkTabMine) }})
+			if info.Tier.canAdd() || info.Tier == apkTierBroken {
+				buttons = append(buttons, tbxSheetButton{label: "Details", run: func() { apkStoreOpenDetails(config, info) }})
+			}
+			focus := 0
+			for i, b := range buttons {
+				if b.primary {
+					focus = i
+				}
+			}
+			if tbxCurrentScene(appConfig) == apkStoreSceneName {
+				tbxOpenSheet(config, tbxSheetSpec{
+					title: e.Title, subtitle: "Downloaded and checked", icon: apkStoreGlyph,
+					body: body.String(), buttons: buttons, focus: focus,
+				})
+			} else {
+				ShowToast("Checked "+e.Title+" — "+info.Verdict, ToastKindInfo)
+			}
+			PlaySuccessSound()
+		})
+	}()
+}
+
 // apkStoreCatalogInstalled finds a Store entry that the store downloaded and
 // added to Games. It only uses the scanned card state, so drawing a row never
 // hashes a large APK or reads a profile from disk.
@@ -973,55 +1055,123 @@ func apkStoreCatalogInstalled(e apkStoreCatalogEntry) (apkStoreInfo, bool) {
 // apkStoreInstallEntry downloads a pinned APK, checks its actual package and
 // native entry, then creates the Games profile. The row stays busy until both
 // the download and profile write have finished.
-func apkStoreInstallEntry(e apkStoreCatalogEntry) {
+func apkStoreCheckAndAdd(e apkStoreCatalogEntry, info apkStoreInfo) (GameProfile, error) {
+	if err := apkStoreCheckInstall(e, info); err != nil {
+		return GameProfile{}, err
+	}
+	return apkStoreAddProfile(info)
+}
+
+func apkStoreFinishInstall(e apkStoreCatalogEntry, info apkStoreInfo, profile GameProfile) {
+	if apkStoreUI.games == nil {
+		apkStoreUI.games = map[string]apkStoreGameState{}
+	}
+	apkStoreUI.games[info.Path] = apkStoreGameState{ID: profile.ID, Ours: true, Title: profile.Title}
+	found := false
+	for i := range apkStoreUI.apks {
+		if apkStoreUI.apks[i].Path == info.Path {
+			apkStoreUI.apks[i] = info
+			found = true
+			break
+		}
+	}
+	if !found {
+		apkStoreUI.apks = append(apkStoreUI.apks, info)
+	}
+	apkStoreSort(apkStoreUI.apks)
+	apkStoreUI.scanned = true
+	apkStoreRebuildText()
+	PlaySuccessSound()
+	ShowToast("Installed "+profile.Title+" in Games — open it here to run it (experimental)", ToastKindSuccess)
+	if apkStoreOnScreen() {
+		apkStoreStartScan()
+	}
+	if apkStoreRuntimeMissing() {
+		androidRTStartInstall(nil)
+	}
+}
+
+func apkStoreInstallEntry(config *Config, e apkStoreCatalogEntry) {
 	if _, busy := apkStoreUI.busy[e.ID]; busy {
 		return
 	}
 	if !androidRTSupported() {
-		apkStoreDownloadEntry(e)
+		apkStoreDownloadAndInspectEntry(config, e)
 		return
 	}
-	apkStoreSetBusy(e.ID, "Installing…")
+	apkStoreSetBusy(e.ID, "Downloading…")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), patchDownloadTimeout)
 		defer cancel()
-		info, p, err := apkStoreInstallCatalogAPK(ctx, e)
+		path, err := apkStoreDownload(ctx, e)
+		if err != nil {
+			tbxPost(func() {
+				apkStoreSetBusy(e.ID, "")
+				PlayErrorSound()
+				ShowToast("Download failed: "+err.Error(), ToastKindError)
+			})
+			return
+		}
+		info := apkStoreAnalyze(path, true)
 		tbxPost(func() {
 			apkStoreSetBusy(e.ID, "")
-			if err != nil {
-				PlayErrorSound()
-				ShowToast("Could not install "+e.Title+": "+err.Error(), ToastKindError)
-				if info.Path != "" && apkStoreOnScreen() {
-					apkStoreStartScan() // show the downloaded APK and its verdict
+			canPlay, why := apkStoreCanPlay()
+			var body strings.Builder
+			body.WriteString(e.Summary)
+			body.WriteString("\n\n## Downloaded and checked\n")
+			body.WriteString(info.Verdict + "\n\n" + info.Why)
+			if info.Manifest.Package != "" {
+				body.WriteString("\n\nPackage: " + info.Manifest.Package)
+			}
+			if info.ManifestErr != "" {
+				body.WriteString("\n\nManifest: could not be read (" + info.ManifestErr + ")")
+			}
+			body.WriteString("\n\nFile: " + path)
+			buttons := []tbxSheetButton{}
+			if info.Tier.canAdd() {
+				if _, already := apkStoreUI.games[info.Path]; already {
+					body.WriteString("\n\nThis APK is already in Games.")
+				} else {
+					buttons = append(buttons, tbxSheetButton{label: "Install and play", primary: true, run: func() {
+						if _, already := apkStoreUI.games[info.Path]; already {
+							ShowToast(info.Label+" is already in Games", ToastKindInfo)
+							return
+						}
+						profile, err := apkStoreCheckAndAdd(e, info)
+						if err != nil {
+							tbxPost(func() {
+								apkStoreSetBusy(e.ID, "")
+								PlayErrorSound()
+								ShowToast("Could not install "+e.Title+": "+err.Error(), ToastKindError)
+							})
+							return
+						}
+						apkStoreSetBusy(e.ID, "Installing…")
+						apkStoreFinishInstall(e, info, profile)
+					}})
 				}
-				return
+			} else {
+				body.WriteString("\n\nThis APK cannot run on AndroidRT. It stays in Your APKs for inspection.")
 			}
-			if apkStoreUI.games == nil {
-				apkStoreUI.games = map[string]apkStoreGameState{}
+			buttons = append(buttons, tbxSheetButton{label: "Your APKs", run: func() { apkStoreSwitchTab(apkTabMine) }})
+			if info.Tier.canAdd() || info.Tier == apkTierBroken {
+				buttons = append(buttons, tbxSheetButton{label: "Details", run: func() { apkStoreOpenDetails(config, info) }})
 			}
-			apkStoreUI.games[info.Path] = apkStoreGameState{ID: p.ID, Ours: true, Title: p.Title}
-			found := false
-			for i := range apkStoreUI.apks {
-				if apkStoreUI.apks[i].Path == info.Path {
-					apkStoreUI.apks[i] = info
-					found = true
-					break
+			focus := 0
+			for i, b := range buttons {
+				if b.primary {
+					focus = i
 				}
 			}
-			if !found {
-				apkStoreUI.apks = append(apkStoreUI.apks, info)
+			if tbxCurrentScene(appConfig) == apkStoreSceneName {
+				tbxOpenSheet(config, tbxSheetSpec{
+					title: e.Title, subtitle: "Downloaded and checked", icon: apkStoreGlyph,
+					body: body.String(), buttons: buttons, focus: focus,
+				})
+			} else {
+				ShowToast("Checked "+e.Title+" — "+info.Verdict, ToastKindInfo)
 			}
-			apkStoreSort(apkStoreUI.apks)
-			apkStoreUI.scanned = true
-			apkStoreRebuildText()
 			PlaySuccessSound()
-			ShowToast("Installed "+p.Title+" in Games — open it here to run it (experimental)", ToastKindSuccess)
-			if apkStoreOnScreen() {
-				apkStoreStartScan()
-			}
-			if apkStoreRuntimeMissing() {
-				androidRTStartInstall(nil)
-			}
 		})
 	}()
 }
@@ -1361,9 +1511,9 @@ func apkStoreOpenCatalogEntry(config *Config, e apkStoreCatalogEntry) {
 			b.WriteString("\n\nThe publisher's APK is checked against its SHA-256 before it is kept (" + humanBytes(e.Size) + ").")
 			if e.installable() && androidRTSupported() {
 				b.WriteString(" Its package and native ARM64 entry are checked before it is added to Games. This does not guarantee the app will run: AndroidRT is experimental.")
-				buttons = append(buttons, tbxSheetButton{label: "Install verified APK", primary: !local.Found, run: func() { apkStoreInstallEntry(e) }})
+				buttons = append(buttons, tbxSheetButton{label: "Install verified APK", primary: !local.Found, run: func() { apkStoreInstallEntry(config, e) }})
 			} else {
-				buttons = append(buttons, tbxSheetButton{label: "Download", primary: !local.Found, run: func() { apkStoreDownloadEntry(e) }})
+				buttons = append(buttons, tbxSheetButton{label: "Download & check", primary: !local.Found, run: func() { apkStoreDownloadAndInspectEntry(config, e) }})
 			}
 		} else if e.Kind == "title" && e.Status == apkStatusExperimental && !local.Found {
 			b.WriteString("\n\nListed for reference. There is no verified Store download for this title yet.")

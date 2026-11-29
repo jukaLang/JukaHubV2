@@ -28,10 +28,10 @@ func TestComicNaturalSort(t *testing.T) {
 	if !reflect.DeepEqual(names, want) {
 		t.Fatalf("order = %q, want %q", names, want)
 	}
-	if !comicNaturalLess("a2b10", "a2b9") {
+	if !comicNaturalLess("a2b9", "a2b10") || comicNaturalLess("a2b10", "a2b9") {
 		t.Fatal("a later digit run was not compared")
 	}
-	if comicNaturalLess("page", "page1") == false {
+	if !comicNaturalLess("page", "page1") {
 		t.Fatal("a prefix should sort before the longer name")
 	}
 }

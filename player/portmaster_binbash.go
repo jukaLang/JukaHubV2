@@ -32,13 +32,21 @@ package main
 // (a new one gets a new name); one a port deletes through its /tmp path
 // breaks only that launch's /bin, and the next launch makes a new one.
 //
+// The same namespace gives a port the one other thing its script may start and
+// the firmware lacks: /usr/bin/retroarch, with the firmware's own /usr/bin
+// entries kept beside it (portmaster_retroarch.go says why, and which binary).
+// A cover is one folder treated this way; folders that are the same folder
+// after their links (a merged /usr) get one cover with both additions, since a
+// second bind over the same folder would undo the first.
+//
 // The setup script is named `sh` and gets JukaHub's mount namespace through
 // the environment, so whatever names a running child after its arguments
 // (Close all, Verified on this device) still finds the port's script.
 //
 // Whatever fails — no namespace, no mount program, a bind — the launch runs as
 // it did before, and its log (data/gamediag/ports/<script>.log) says so. The
-// Custom setting portBinBash: "off" turns this off.
+// Custom setting portBinBash: "off" turns the bash cover off, portRetroArch:
+// "off" the RetroArch one.
 
 import (
 	"context"
@@ -59,19 +67,18 @@ const (
 	pmBinBashKey = "portBinBash"
 	// pmBinBashSystem is the path a script's `#!/bin/bash` line names.
 	pmBinBashSystem = "/bin/bash"
-	// pmBinBashMaxEntries bounds the firmware /bin listing that is mirrored.
-	pmBinBashMaxEntries = 4096
-	// pmBinBashHostEnv hands the setup script JukaHub's mount namespace; the
-	// script removes it before the launch's command runs.
-	pmBinBashHostEnv = "JUKAHUB_BINBASH_HOST"
+	// pmNsMaxEntries bounds the firmware folder listing that is mirrored.
+	pmNsMaxEntries = 4096
+	// pmNsHostEnv hands the setup script JukaHub's mount namespace; the script
+	// removes it before the launch's command runs.
+	pmNsHostEnv = "JUKAHUB_NS_HOST"
 )
 
-// pmBinBashMemo keeps the folder made this session, keyed by what it was made
-// from.
-var pmBinBashMemo struct {
-	mu   sync.Mutex
-	key  string
-	farm string
+// pmNsFarmMemo keeps the folders made this session, keyed by what each was
+// made from.
+var pmNsFarmMemo struct {
+	mu sync.Mutex
+	m  map[string]string
 }
 
 // pmBinBashOff reads the portBinBash setting.
@@ -121,159 +128,256 @@ func pmBinBashTarget(c pmRuntimeCheck) string {
 	return ""
 }
 
-// pmBinBashLink is where the farm's entry for one /bin entry points. Most
-// point at the same name in orig, where the setup script binds the firmware's
-// /bin. A link with a relative target that climbs out of its folder
-// ("../../bin/busybox", common when /bin is usr/bin) would climb out of orig
-// instead, so it points at what it reaches from bin: inside bin, that file in
-// orig; elsewhere, that path as it is.
-func pmBinBashLink(bin, orig, name, target string) string {
+// pmNsLink is where the farm's entry for one firmware folder entry points.
+// Most point at the same name in orig, where the setup script binds the
+// firmware's folder. A link with a relative target that climbs out of its
+// folder ("../../bin/busybox", common when /bin is usr/bin) would climb out of
+// orig instead, so it points at what it reaches from dir: inside dir, that
+// file in orig; elsewhere, that path as it is.
+func pmNsLink(dir, orig, name, target string) string {
 	if target == "" || filepath.IsAbs(target) || !strings.Contains(target, "..") {
 		return filepath.Join(orig, name)
 	}
-	abs := filepath.Clean(filepath.Join(bin, target))
-	if rel, err := filepath.Rel(bin, abs); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	abs := filepath.Clean(filepath.Join(dir, target))
+	if rel, err := filepath.Rel(dir, abs); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return filepath.Join(orig, rel)
 	}
 	return abs
 }
 
-// pmBinBashFarm makes (once per firmware /bin and target) the folder that is
-// bound over /bin: a link per entry of the firmware's /bin (pmBinBashLink) and
-// bash → target. bin is /bin with its links followed (the folder that is
-// actually covered), orig the spare folder the setup script binds it at.
-func pmBinBashFarm(target string) (farm, orig, bin string, err error) {
-	bin, err = filepath.EvalSymlinks("/bin")
+// pmNsEntry is one link a cover puts in place of the firmware folder's own
+// entry of that name: bash, retroarch.
+type pmNsEntry struct{ name, to string }
+
+// pmNsAsk is one folder a launch must see differently: path is the name a
+// script uses, adds what goes in place of the firmware's own entries there,
+// and what and desc are the launch log's words for it.
+type pmNsAsk struct {
+	path string
+	adds []pmNsEntry
+	what string
+	desc string
+}
+
+// pmNsCover is one folder of a launch's namespace: the firmware's folder bound
+// read-only at orig, the folder of links bound over it, and the log's words.
+// adds is used only while the cover is made.
+type pmNsCover struct {
+	dir, orig, farm string
+	adds            []pmNsEntry
+	what, desc      string
+}
+
+// pmNsRealDir is a folder with its links followed — the folder a bind over the
+// name covers — and whether it is one.
+func pmNsRealDir(path string) (string, bool) {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil || !filepath.IsAbs(real) || !dirExists(real) {
+		return "", false
+	}
+	return real, true
+}
+
+// pmNsGroup sorts the folders a launch wants covered into covers, one per real
+// folder: a /bin and /usr/bin that are the same folder after their links (a
+// merged /usr) share one cover with both additions, which a second bind over
+// the same folder would otherwise undo. real resolves a folder; the notes say
+// what could not be covered.
+func pmNsGroup(asks []pmNsAsk, real func(string) (string, bool)) ([]pmNsCover, []string) {
+	var covers []pmNsCover
+	var notes []string
+	index := map[string]int{}
+	for _, ask := range asks {
+		dir, ok := real(ask.path)
+		if !ok {
+			notes = append(notes, ask.path+" is not a folder on this firmware, so there was nothing to cover there")
+			continue
+		}
+		if i, seen := index[dir]; seen {
+			covers[i].adds = append(covers[i].adds, ask.adds...)
+			covers[i].what += ", " + ask.what
+			covers[i].desc += ", " + ask.desc
+			continue
+		}
+		index[dir] = len(covers)
+		covers = append(covers, pmNsCover{dir: dir, adds: ask.adds, what: ask.what, desc: ask.desc})
+	}
+	return covers, notes
+}
+
+// pmNsFolderName is a folder name for a firmware path: /bin is bin, /usr/bin
+// is usr-bin.
+func pmNsFolderName(path string) string {
+	name := strings.Trim(strings.TrimPrefix(filepath.ToSlash(path), "/"), "/")
+	if name == "" {
+		return "root"
+	}
+	return strings.ReplaceAll(name, "/", "-")
+}
+
+// pmNsAddsName reports whether the additions replace an entry of that name.
+func pmNsAddsName(adds []pmNsEntry, name string) bool {
+	for _, a := range adds {
+		if a.name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// pmNsFarm makes (once per firmware folder and additions) the folder to bind
+// over cover.dir: a link per entry of the firmware's folder (pmNsLink), with
+// the cover's additions in place of the entries they name. The returned cover
+// has orig and farm filled in.
+func pmNsFarm(c pmNsCover) (pmNsCover, error) {
+	entries, err := os.ReadDir(c.dir)
 	if err != nil {
-		return "", "", "", err
+		return c, err
 	}
-	if !filepath.IsAbs(bin) || !dirExists(bin) {
-		return "", "", "", fmt.Errorf("%s is not a folder", bin)
-	}
-	entries, err := os.ReadDir(bin)
-	if err != nil {
-		return "", "", "", err
-	}
-	if len(entries) == 0 || len(entries) > pmBinBashMaxEntries {
-		return "", "", "", fmt.Errorf("%s has %d entries", bin, len(entries))
+	if len(entries) == 0 || len(entries) > pmNsMaxEntries {
+		return c, fmt.Errorf("%s has %d entries", c.dir, len(entries))
 	}
 	base := filepath.Join(os.TempDir(), pmTmpDirName, "ns")
-	orig = filepath.Join(base, "orig-bin")
+	orig := filepath.Join(base, "orig-"+pmNsFolderName(c.dir))
 	type link struct{ name, to string }
 	links := make([]link, 0, len(entries))
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\n%s\n%s\n", target, bin, orig)
+	fmt.Fprintf(h, "%s\n%s\n", c.dir, orig)
+	for _, a := range c.adds {
+		fmt.Fprintf(h, "=%s\x00%s\n", a.name, a.to)
+	}
 	for _, e := range entries {
 		name := e.Name()
-		if name == "bash" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
+		if name == "." || name == ".." || strings.ContainsAny(name, "/\x00") || pmNsAddsName(c.adds, name) {
 			continue
 		}
 		t := ""
 		if e.Type()&os.ModeSymlink != 0 {
-			t, _ = os.Readlink(filepath.Join(bin, name))
+			t, _ = os.Readlink(filepath.Join(c.dir, name))
 		}
-		to := pmBinBashLink(bin, orig, name, t)
+		to := pmNsLink(c.dir, orig, name, t)
 		links = append(links, link{name, to})
 		fmt.Fprintf(h, "%s\x00%s\n", name, to)
 	}
 	key := hex.EncodeToString(h.Sum(nil))[:16]
-	pmBinBashMemo.mu.Lock()
-	defer pmBinBashMemo.mu.Unlock()
-	if pmBinBashMemo.key == key && pmBinBashFarmComplete(pmBinBashMemo.farm, target, len(links)) && dirExists(orig) {
-		return pmBinBashMemo.farm, orig, bin, nil
+	c.orig = orig
+	pmNsFarmMemo.mu.Lock()
+	defer pmNsFarmMemo.mu.Unlock()
+	if farm, ok := pmNsFarmMemo.m[key]; ok && pmNsFarmComplete(farm, c.adds, len(links)) && dirExists(orig) {
+		c.farm = farm
+		return c, nil
 	}
 	if err := os.MkdirAll(orig, 0o755); err != nil {
-		return "", "", "", err
+		return c, err
 	}
-	farm = filepath.Join(base, "bin-"+key)
+	farm := filepath.Join(base, "farm-"+key)
 	// A folder of this name was renamed into place only after its last link,
 	// but a launch may have changed it since: such a one is left alone (a
 	// running launch may still see it) and a new one is made beside it.
-	if !pmBinBashFarmComplete(farm, target, len(links)) {
+	if !pmNsFarmComplete(farm, c.adds, len(links)) {
 		if _, err := os.Lstat(farm); err == nil {
 			farm = fmt.Sprintf("%s-%d", farm, time.Now().UnixNano())
 		}
 		tmp := fmt.Sprintf("%s.tmp-%d", farm, os.Getpid())
 		_ = os.RemoveAll(tmp) // only ever a half-made folder of this process
 		if err := os.MkdirAll(tmp, 0o755); err != nil {
-			return "", "", "", err
+			return c, err
 		}
 		for _, l := range links {
 			if err := os.Symlink(l.to, filepath.Join(tmp, l.name)); err != nil {
 				_ = os.RemoveAll(tmp)
-				return "", "", "", err
+				return c, err
 			}
 		}
-		if err := os.Symlink(target, filepath.Join(tmp, "bash")); err != nil {
-			_ = os.RemoveAll(tmp)
-			return "", "", "", err
+		for _, a := range c.adds {
+			if err := os.Symlink(a.to, filepath.Join(tmp, a.name)); err != nil {
+				_ = os.RemoveAll(tmp)
+				return c, err
+			}
 		}
 		if err := os.Rename(tmp, farm); err != nil {
 			_ = os.RemoveAll(tmp)
-			return "", "", "", err
+			return c, err
 		}
 	}
-	pmBinBashMemo.key, pmBinBashMemo.farm = key, farm
-	return farm, orig, bin, nil
+	if pmNsFarmMemo.m == nil {
+		pmNsFarmMemo.m = map[string]string{}
+	}
+	pmNsFarmMemo.m[key] = farm
+	c.farm = farm
+	return c, nil
 }
 
-// pmBinBashFarmComplete reports a farm folder whose bash link names target
-// and that holds every other link (entries + bash).
-func pmBinBashFarmComplete(farm, target string, entries int) bool {
+// pmNsFarmComplete reports a farm folder whose additions name what adds asks
+// for and that holds every other link (the entries that were not replaced,
+// plus the additions).
+func pmNsFarmComplete(farm string, adds []pmNsEntry, entries int) bool {
 	if farm == "" {
 		return false
 	}
-	link, err := os.Readlink(filepath.Join(farm, "bash"))
-	if err != nil || link != target {
-		return false
+	for _, a := range adds {
+		to, err := os.Readlink(filepath.Join(farm, a.name))
+		if err != nil || to != a.to {
+			return false
+		}
 	}
 	list, err := os.ReadDir(farm)
-	return err == nil && len(list) == entries+1
+	return err == nil && len(list) == entries+len(adds)
 }
 
-// pmBinBashSetupText is the first program of a launch with a real bash at
-// /bin/bash. JukaHub's own mount namespace comes in pmBinBashHostEnv; the
-// arguments are the launch's command. Whatever fails, that command runs, and
-// /bin is never left covered by a writable bind.
-func pmBinBashSetupText(mountBin, umountBin, readlinkBin, bin, orig, farm string) string {
+// pmNsSetupText is the first program of a launch whose namespace covers
+// covers. JukaHub's own mount namespace comes in pmNsHostEnv; the arguments
+// are the launch's command. Whatever fails, that command runs, and a folder is
+// never left covered by a writable bind.
+func pmNsSetupText(mountBin, umountBin, readlinkBin string, covers []pmNsCover) string {
 	m, u := shellQuote(mountBin), shellQuote(umountBin)
-	b, o, f := shellQuote(bin), shellQuote(orig), shellQuote(farm)
-	return "#!/bin/sh\n" +
-		"# Written by JukaHub (portmaster_binbash.go): the first program of a PortMaster\n" +
-		"# launch on firmware whose /bin/bash is not bash. In the launch's own mount\n" +
-		"# namespace the firmware's /bin is bound read-only at a spare folder, and a\n" +
-		"# read-only folder of links to it plus a real bash is bound over /bin; then the\n" +
-		"# launch's command runs. Nothing outside the launch changes; its mounts end with it.\n" +
-		"host=\"$" + pmBinBashHostEnv + "\"\n" +
-		"unset " + pmBinBashHostEnv + "\n" +
-		"ns=$(" + shellQuote(readlinkBin) + " /proc/self/ns/mnt 2>/dev/null)\n" +
-		"if [ -z \"$host\" ] || [ -z \"$ns\" ] || [ \"$ns\" = \"$host\" ]; then\n" +
-		"\techo \"jukahub: /bin/bash stays the firmware's: the launch has no mount namespace of its own\" >&2\n" +
-		"\texec \"$@\"\n" +
-		"fi\n" +
-		// The two-argument remount first: BusyBox's one-argument form looks the
-		// folder up in /etc/mtab, which a -n bind never entered when that is a
-		// file. The one-argument form keeps the mount's other flags, which a
-		// kernel may insist on.
-		"jh_ro() {\n" +
-		"\t" + m + " -n -o remount,bind,ro \"$1\" \"$2\" 2>/dev/null || " + m + " -n -o remount,bind,ro \"$2\"\n" +
-		"}\n" +
-		"if " + m + " -n -o bind " + b + " " + o + " && jh_ro " + b + " " + o + "; then\n" +
-		"\tif " + m + " -n -o bind " + f + " " + b + "; then\n" +
-		"\t\tif jh_ro " + f + " " + b + "; then\n" +
-		"\t\t\techo \"jukahub: /bin/bash is a real bash for this launch (its own mount namespace)\" >&2\n" +
-		"\t\telse\n" +
-		"\t\t\t" + u + " -n " + b + " 2>/dev/null\n" +
-		"\t\t\techo \"jukahub: /bin/bash stays the firmware's: /bin could not be made read-only\" >&2\n" +
-		"\t\tfi\n" +
-		"\telse\n" +
-		"\t\techo \"jukahub: /bin/bash stays the firmware's: binding over /bin failed\" >&2\n" +
-		"\tfi\n" +
-		"else\n" +
-		"\t" + u + " -n " + o + " 2>/dev/null\n" +
-		"\techo \"jukahub: /bin/bash stays the firmware's: binding /bin read-only failed\" >&2\n" +
-		"fi\n" +
-		"exec \"$@\"\n"
+	var whats []string
+	for _, c := range covers {
+		whats = append(whats, c.what)
+	}
+	var b strings.Builder
+	b.WriteString("#!/bin/sh\n")
+	b.WriteString("# Written by JukaHub (portmaster_binbash.go, portmaster_retroarch.go): the\n")
+	b.WriteString("# first program of a PortMaster launch on a firmware that lacks what its ports\n")
+	b.WriteString("# call. In the launch's own mount namespace each folder below is bound read-only\n")
+	b.WriteString("# at a spare folder, and a read-only folder of links to it plus what the port\n")
+	b.WriteString("# needs is bound over it; then the launch's command runs. Nothing outside the\n")
+	b.WriteString("# launch changes, and its mounts end with it.\n")
+	b.WriteString("host=\"$" + pmNsHostEnv + "\"\n")
+	b.WriteString("unset " + pmNsHostEnv + "\n")
+	b.WriteString("ns=$(" + shellQuote(readlinkBin) + " /proc/self/ns/mnt 2>/dev/null)\n")
+	b.WriteString("if [ -z \"$host\" ] || [ -z \"$ns\" ] || [ \"$ns\" = \"$host\" ]; then\n")
+	b.WriteString("\techo " + shellQuote("jukahub: "+strings.Join(whats, " and ")+" stays the firmware's: the launch has no mount namespace of its own") + " >&2\n")
+	b.WriteString("\texec \"$@\"\n")
+	b.WriteString("fi\n")
+	// The two-argument remount first: BusyBox's one-argument form looks the
+	// folder up in /etc/mtab, which a -n bind never entered when that is a
+	// file. The one-argument form keeps the mount's other flags, which a
+	// kernel may insist on.
+	b.WriteString("jh_ro() {\n")
+	b.WriteString("\t" + m + " -n -o remount,bind,ro \"$1\" \"$2\" 2>/dev/null || " + m + " -n -o remount,bind,ro \"$2\"\n")
+	b.WriteString("}\n")
+	for _, c := range covers {
+		d, o, f := shellQuote(c.dir), shellQuote(c.orig), shellQuote(c.farm)
+		b.WriteString("if " + m + " -n -o bind " + d + " " + o + " && jh_ro " + d + " " + o + "; then\n")
+		b.WriteString("\tif " + m + " -n -o bind " + f + " " + d + "; then\n")
+		b.WriteString("\t\tif jh_ro " + f + " " + d + "; then\n")
+		b.WriteString("\t\t\techo " + shellQuote("jukahub: "+c.what+" is "+c.desc+" for this launch (its own mount namespace)") + " >&2\n")
+		b.WriteString("\t\telse\n")
+		b.WriteString("\t\t\t" + u + " -n " + d + " 2>/dev/null\n")
+		b.WriteString("\t\t\techo " + shellQuote("jukahub: "+c.what+" stays the firmware's: "+c.dir+" could not be made read-only") + " >&2\n")
+		b.WriteString("\t\tfi\n")
+		b.WriteString("\telse\n")
+		b.WriteString("\t\t" + u + " -n " + o + " 2>/dev/null\n")
+		b.WriteString("\t\techo " + shellQuote("jukahub: "+c.what+" stays the firmware's: binding over "+c.dir+" failed") + " >&2\n")
+		b.WriteString("\tfi\n")
+		b.WriteString("else\n")
+		b.WriteString("\t" + u + " -n " + o + " 2>/dev/null\n")
+		b.WriteString("\techo " + shellQuote("jukahub: "+c.what+" stays the firmware's: binding "+c.dir+" read-only failed") + " >&2\n")
+		b.WriteString("fi\n")
+	}
+	b.WriteString("exec \"$@\"\n")
+	return b.String()
 }
 
 // pmBinBashWriteSetup writes the setup script as <ns>/binbash-<hash>/sh
@@ -301,68 +405,122 @@ func pmBinBashWriteSetup(base, text string) (string, error) {
 	return file, nil
 }
 
-// pmBinBashPlan is a prepared /bin/bash cover for one launch.
-type pmBinBashPlan struct {
+// pmBinBashCoverAsk is the /bin/bash cover for a launch that has target (a
+// real bash) to put there.
+func pmBinBashCoverAsk(target string) pmNsAsk {
+	return pmNsAsk{
+		path: pmBinBashSystem,
+		adds: []pmNsEntry{{name: "bash", to: target}},
+		what: pmBinBashSystem,
+		desc: "a real bash (" + target + ")",
+	}
+}
+
+// pmNsPlan is a launch's own mount namespace, prepared.
+type pmNsPlan struct {
 	sh, setup, host string
 }
 
-// pmBinBashPrepare decides whether a PortMaster or port launch needs a real
-// /bin/bash of its own and gets the folder and the setup script ready. The
-// note is for the launch log ("" when nothing was needed); a nil plan leaves
-// the launch as it is. Main thread.
-func pmBinBashPrepare(config *Config) (*pmBinBashPlan, string) {
-	if !pmRuntimeApplies() {
-		return nil, ""
+// pmBinBashAsk is the /bin/bash cover for a launch, or why it gets none.
+func pmBinBashAsk(config *Config, c pmRuntimeCheck) (pmNsAsk, string, bool) {
+	if c.BinBashOK {
+		return pmNsAsk{}, "", false
 	}
-	c := pmRuntimeSnapshot()
-	if !c.Done || c.BinBashOK {
-		return nil, ""
-	}
-	why := setOr(c.BinBashNote, "/bin/bash is not bash")
+	why := setOr(c.BinBashNote, pmBinBashSystem+" is not bash")
 	if pmBinBashOff(config) {
-		return nil, why + "; portBinBash is off, so a script's own #!/bin/bash line gets the firmware's"
+		return pmNsAsk{}, why + "; portBinBash is off, so a script's own #!/bin/bash line gets the firmware's", false
 	}
-	plan, target, err := pmBinBashMake(c)
-	if err != nil {
-		logWarn("portmaster", "/bin/bash stays the firmware's for this launch: %v", err)
-		return nil, why + "; JukaHub could not give this launch its own: " + err.Error()
-	}
-	return plan, why + ", so this launch runs in its own mount namespace where /bin/bash is " + target +
-		" (the first line of the output below says whether that worked)"
-}
-
-// pmBinBashMake does pmBinBashPrepare's work.
-func pmBinBashMake(c pmRuntimeCheck) (*pmBinBashPlan, string, error) {
 	target := pmBinBashTarget(c)
 	if target == "" {
-		return nil, "", errors.New("no real bash is installed yet")
+		return pmNsAsk{}, why + "; no real bash is installed yet", false
+	}
+	return pmBinBashCoverAsk(target), why + ", so this launch runs in its own mount namespace where /bin/bash is " + target +
+		" (the first line of the output below says whether that worked)", true
+}
+
+// pmNsPrepare decides what a PortMaster or port launch must see differently
+// from the firmware — a real /bin/bash, and, for a port, /usr/bin/retroarch
+// (portmaster_retroarch.go) — and gets the covers and the setup script ready.
+// The notes are for the launch log (none when nothing was needed); a nil plan
+// leaves the launch as it is. Main thread.
+func pmNsPrepare(config *Config, wantRetroArch bool) (*pmNsPlan, []string) {
+	if !pmRuntimeApplies() {
+		return nil, nil
+	}
+	c := pmRuntimeSnapshot()
+	var notes []string
+	var asks []pmNsAsk
+	if c.Done {
+		if ask, why, ok := pmBinBashAsk(config, c); ok {
+			asks = append(asks, ask)
+			notes = append(notes, why)
+		} else if why != "" {
+			notes = append(notes, why)
+		}
+	}
+	if wantRetroArch {
+		if ask, why, ok := portRetroArchAsk(config); ok {
+			asks = append(asks, ask)
+			notes = append(notes, why)
+		} else if why != "" {
+			notes = append(notes, why)
+		}
+	}
+	if len(asks) == 0 {
+		return nil, notes
+	}
+	covers, groupNotes := pmNsGroup(asks, pmNsRealDir)
+	notes = append(notes, groupNotes...)
+	var made []pmNsCover
+	for _, cov := range covers {
+		done, err := pmNsFarm(cov)
+		if err != nil {
+			logWarn("portmaster", "%s stays the firmware's for this launch: %v", cov.what, err)
+			notes = append(notes, "JukaHub could not prepare "+cov.dir+": "+err.Error())
+			continue
+		}
+		made = append(made, done)
+	}
+	if len(made) == 0 {
+		return nil, notes
+	}
+	plan, err := pmNsMake(made)
+	if err != nil {
+		logWarn("portmaster", "the launch keeps the firmware's folders: %v", err)
+		return nil, append(notes, "JukaHub could not give this launch its own mount namespace: "+err.Error())
+	}
+	return plan, notes
+}
+
+// pmNsMake writes the setup script that makes the covers and returns the plan
+// that starts a launch through it (apply).
+func pmNsMake(covers []pmNsCover) (*pmNsPlan, error) {
+	if len(covers) == 0 {
+		return nil, errors.New("nothing to cover")
 	}
 	host, err := os.Readlink("/proc/self/ns/mnt")
 	if err != nil || host == "" {
-		return nil, "", errors.New("this system does not show mount namespaces")
+		return nil, errors.New("this system does not show mount namespaces")
 	}
 	sh, mountBin, umountBin, readlinkBin := raGlibcTool("sh"), raGlibcTool("mount"), raGlibcTool("umount"), raGlibcTool("readlink")
 	if sh == "" || mountBin == "" || umountBin == "" || readlinkBin == "" {
-		return nil, "", errors.New("the firmware has no sh, mount, umount or readlink program")
+		return nil, errors.New("the firmware has no sh, mount, umount or readlink program")
 	}
 	if !raGlibcNamespaceOK() {
-		return nil, "", errors.New("a launch cannot have a mount namespace of its own here")
+		return nil, errors.New("a launch cannot have a mount namespace of its own here")
 	}
-	farm, orig, bin, err := pmBinBashFarm(target)
+	base := filepath.Join(os.TempDir(), pmTmpDirName, "ns")
+	setup, err := pmBinBashWriteSetup(base, pmNsSetupText(mountBin, umountBin, readlinkBin, covers))
 	if err != nil {
-		return nil, "", fmt.Errorf("preparing the /bin folder: %w", err)
+		return nil, fmt.Errorf("writing the setup script: %w", err)
 	}
-	setup, err := pmBinBashWriteSetup(filepath.Dir(farm), pmBinBashSetupText(mountBin, umountBin, readlinkBin, bin, orig, farm))
-	if err != nil {
-		return nil, "", fmt.Errorf("writing the setup script: %w", err)
-	}
-	return &pmBinBashPlan{sh: sh, setup: setup, host: host}, target, nil
+	return &pmNsPlan{sh: sh, setup: setup, host: host}, nil
 }
 
 // apply makes cmd start in a mount namespace of its own through the setup
 // script. It runs last, after screenChildGroupConfigure (which reads the
 // command as it was) and just before the start; a nil plan does nothing.
-func (p *pmBinBashPlan) apply(cmd *exec.Cmd) {
+func (p *pmNsPlan) apply(cmd *exec.Cmd) {
 	if p == nil || cmd == nil || cmd.Process != nil || cmd.Err != nil || cmd.Path == "" || len(cmd.Args) == 0 {
 		return
 	}
@@ -373,7 +531,7 @@ func (p *pmBinBashPlan) apply(cmd *exec.Cmd) {
 	if !raGlibcNamespace(cmd) {
 		return
 	}
-	cmd.Env = append(pmEnvDrop(env, pmBinBashHostEnv), pmBinBashHostEnv+"="+p.host)
+	cmd.Env = append(pmEnvDrop(env, pmNsHostEnv), pmNsHostEnv+"="+p.host)
 	cmd.Args = append([]string{"sh", p.setup, cmd.Path}, cmd.Args[1:]...)
 	cmd.Path = p.sh
 }

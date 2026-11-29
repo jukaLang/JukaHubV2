@@ -401,6 +401,8 @@ static const char *const controls_rows[][2] = {
     {"Menu + right stick", "Finger on the touchpad"},
     {"Menu + R3", "Touchpad click"},
     {"Menu + L3", NULL},
+    {"L1 + L2", "L3 (stick click)"},
+    {"R1 + R2", "R3 (stick click)"},
     {"Hold Menu", "This menu"},
     {"Hold Start + Select", "Quit Remote Play"},
 };
@@ -456,6 +458,35 @@ void osd_draw_toast(Osd *osd, const char *text, OsdToastKind kind, float alpha)
     osd_fill(osd, x, y, w, h, h / 2, fade(OSD_PANEL, alpha));
     osd_fill(osd, x + S(osd, 20), y + (h - d) / 2, d, d, d / 2, fade(dot, alpha));
     osd_text(osd, line, x + S(osd, 42), y + (h - osd_line_height(osd, px)) / 2, px, fade(OSD_TEXT, alpha));
+}
+
+void osd_draw_volume(Osd *osd, int pct, float alpha)
+{
+    if(alpha <= 0.0f) return;
+    bool known = pct >= 0;
+    if(!known) pct = 0;
+    if(pct > 100) pct = 100;
+    int w = imin(S(osd, 460), osd->out_w - S(osd, 40));
+    int h = S(osd, known ? 116 : 76);
+    int x = (osd->out_w - w) / 2;
+    int y = osd->out_h - h - S(osd, 34);
+    int pad = S(osd, 24);
+    osd_fill(osd, x, y, w, h, S(osd, 16), fade(OSD_PANEL, alpha));
+    osd_text(osd, "Volume", x + pad, y + S(osd, 14), 22, fade(OSD_TEXT, alpha));
+    if(!known) return;
+    char value[16];
+    textf(value, sizeof(value), "%d%%", pct);
+    int value_w = osd_text_width(osd, value, 22);
+    osd_text(osd, value, x + w - pad - value_w, y + S(osd, 14), 22, fade(OSD_TEXT, alpha));
+    int bar_h = imax(6, S(osd, 10));
+    int bar_x = x + pad, bar_w = w - 2 * pad;
+    int bar_y = y + h - S(osd, 28) - bar_h / 2;
+    osd_fill(osd, bar_x, bar_y, bar_w, bar_h, bar_h / 2, fade(OSD_TRACK, alpha));
+    if(pct > 0) {
+        int fill = iround((float)bar_w * (float)pct / 100.0f);
+        if(fill < bar_h) fill = bar_h;
+        osd_fill(osd, bar_x, bar_y, fill, bar_h, bar_h / 2, fade(OSD_ACCENT, alpha));
+    }
 }
 
 void osd_draw_quit(Osd *osd, float progress)

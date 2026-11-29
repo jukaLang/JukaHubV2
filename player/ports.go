@@ -866,13 +866,12 @@ func startPortScript(name, path string) error {
 	// The environment is the port's alone, so JukaHub's own audio, libraries
 	// and the next launch are untouched even if the port crashes.
 	cmd.Env = plan.Env
-	// A script's own #!/bin/bash line gets a real bash too, in the launch's
-	// own mount namespace, when the firmware's /bin/bash is not one
-	// (portmaster_binbash.go). Applied just before the start.
-	binBash, binBashNote := pmBinBashPrepare(appConfig)
-	if binBashNote != "" {
-		plan.Notes = append(plan.Notes, binBashNote)
-	}
+	// The launch's own mount namespace gives a script's #!/bin/bash line a
+	// real bash, and a port that starts this firmware's RetroArch the card's
+	// (portmaster_binbash.go, portmaster_retroarch.go). Applied just before
+	// the start.
+	nsPlan, nsNotes := pmNsPrepare(appConfig, !master)
+	plan.Notes = append(plan.Notes, nsNotes...)
 	logFile, logPath := portLogOpen(name, path, plan)
 	if logFile != nil {
 		cmd.Stdout, cmd.Stderr = logFile, logFile
@@ -888,7 +887,7 @@ func startPortScript(name, path string) error {
 	// process group, so a wrapper script that backgrounds the game keeps the
 	// screen parked until the game itself exits.
 	screenChildGroupConfigure(cmd)
-	binBash.apply(cmd)
+	nsPlan.apply(cmd)
 	err = screenChildStart(cmd)
 	if logFile != nil {
 		_ = logFile.Close() // the child has its own copy

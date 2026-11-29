@@ -27,19 +27,25 @@ package main
 //
 // So every start says the renderer (ps2LaunchPrepare): Vulkan where the
 // firmware has a Vulkan driver and the RetroArch that starts the game was
-// built with it — read from its binary once per build (ps2RAVulkan) — else
-// OpenGL; RetroArch is told for that start that it may switch drivers and
-// not to thread video. A start that stops at once with the renderer or its
-// GPU context failing in RetroArch's log (ps2VideoFailureLine), that crashes
-// in its first half minute (a GPU driver that falls over takes RetroArch's
-// last log lines with it), or that ends at any time after the core fell back
-// to its Null GS, moves the core to the next renderer for the next start —
-// after Vulkan the software renderer (still presented through the Vulkan
-// context, which is there even when the GPU renderer could not start on this
-// driver), then OpenGL — and the card says so first (gamediag.go). Each
-// renderer is tried once per core build; when all failed, the card says this
-// RetroArch cannot draw for ARMSX2. Settings → Games & emulators → "PS2
-// renderer" picks one by hand instead.
+// built with it — read from its binary once per build (ps2RAVulkan). ARMSX2's
+// own .info requires Vulkan (ps2CoreInfoText), and on this firmware neither
+// its software renderer nor OpenGL ever created a render device: a RetroArch
+// with Vulkan gets Vulkan and nothing else from Automatic (Software and
+// OpenGL stay as a manual choice in Settings), while a RetroArch without it
+// gets OpenGL, then the software renderer. RetroArch is told for that start
+// that it may switch drivers and not to thread video. A start that stops at
+// once with the renderer or its GPU context failing in RetroArch's log
+// (ps2VideoFailureLine), that crashes in its first half minute (a GPU driver
+// that falls over takes RetroArch's last log lines with it), or that ends at
+// any time after the core fell back to its Null GS, marks that renderer
+// failed and the card says so first (gamediag.go).
+//
+// A crash in the first half minute is first retried with ARMSX2's own timing
+// when JukaHub's Fastest PS2 speed level was on: that level writes the EE at
+// 75% with mild cycle skipping, speedhacks PCSX2's own documentation warns
+// about, and a game that dies on a loading screen is as likely to be their
+// timing as the renderer's. One retry per game and core build (AccurateGame),
+// then the renderer is the suspect.
 //
 // The renderer goes into the options file RetroArch reads for the core (the
 // game's own .opt when it has one), where the file holds nothing for it, the
@@ -56,6 +62,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -272,10 +279,14 @@ func ps2VulkanUsable(bin string) bool {
 }
 
 // ps2RendererChain is the order the renderers are tried in through the
-// RetroArch at bin (see the file comment).
+// RetroArch at bin (see the file comment). ARMSX2 is a Vulkan core: its own
+// .info requires Vulkan >= 1.1 and it draws through the frontend's Vulkan
+// context, so nothing else is tried by itself on a RetroArch that has Vulkan —
+// on this firmware Software and OpenGL both failed to create a render device,
+// and switching to them only spent starts. They stay a manual choice.
 func ps2RendererChain(bin string) []string {
 	if ps2VulkanUsable(bin) {
-		return []string{ps2RendererVulkan, ps2RendererSoftware, ps2RendererGL}
+		return []string{ps2RendererVulkan}
 	}
 	return []string{ps2RendererGL, ps2RendererSoftware}
 }
@@ -368,10 +379,7 @@ func ps2LaunchPrepare(launcher string, game libraryGame) {
 			}
 		}
 	}
-	core := launcher
-	if !ps2IsCore(core) {
-		core = ps2FindCore()
-	}
+	core := ps2CoreFor(launcher)
 	// RetroArch must have the core's system id before the game starts: its
 	// GET_STATUS answer copies one that is missing and takes RetroArch down,
 	// and the in-game menu asks for the status as it opens (coreinfo.go). A
@@ -380,8 +388,92 @@ func ps2LaunchPrepare(launcher string, game libraryGame) {
 	if core != "" {
 		ps2EnsureCoreInfo(core)
 	}
+	// What this start's speed level asks ARMSX2 for. A crash in the first half
+	// minute with the EE hacks on gets one accurate-timing retry before the
+	// renderer is blamed (ps2AfterGame).
+	ps2HacksForLaunch.Store(emuSpeedLevelFor(appConfig, ps2SystemName) == emuSpeedFastest)
 	want, why := ps2RendererWanted(ps2RendererFrom(appConfig), ps2RetroArchFor(launcher), core)
 	ps2RendererWrite(launcher, game.Path, want, why)
+	// A game whose last start crashed with those hacks on runs this once with
+	// the core's own timing.
+	ps2AccuratePrepare(launcher, game.Path)
+}
+
+// ps2HacksForLaunch is what the last PS2 launch's speed level asked ARMSX2
+// for: true when it was Fastest, whose EE cycle rate (75%) and cycle skipping
+// (mild) are JukaHub's own. ps2LaunchPrepare sets it on the main thread and
+// ps2AfterGame reads it on the reaper's.
+var ps2HacksForLaunch atomic.Bool
+
+// ps2CoreFor is the ARMSX2 core a start in launcher runs: the core file
+// itself, or the active build a RetroArch script starts.
+func ps2CoreFor(launcher string) string {
+	if ps2IsCore(launcher) {
+		return launcher
+	}
+	return ps2FindCore()
+}
+
+// ps2AccurateKey identifies one game's accurate-timing retry for the core
+// build at core: a new build (or a reinstalled one) gets a new try.
+func ps2AccurateKey(romPath, core string) string {
+	return filepath.Clean(romPath) + "|" + dolphinCoreIdentity(core)
+}
+
+// ps2AccurateChosen reports whether the game at romPath is the one whose
+// crash asked for an accurate-timing start: true until that start proves
+// itself (ps2StartTrouble) or crashes too (ps2AfterGame). emuSpeedPrepare
+// reads it to leave the speed hacks off whatever order the launch hooks run
+// in; ps2AccuratePrepare writes the core's own timing for the same start.
+func ps2AccurateChosen(romPath string) bool {
+	gamePath := strings.TrimSpace(romPath)
+	if gamePath == "" {
+		return false
+	}
+	rec := ps2RecordGet()
+	return rec.AccurateGame != "" && filepath.Clean(rec.AccurateGame) == filepath.Clean(gamePath)
+}
+
+// ps2AccuratePending reports whether the game at romPath still needs its
+// accurate-timing values written: it is the retry's game and this core build
+// has not had its one try yet.
+func ps2AccuratePending(launcher, romPath string) bool {
+	if !ps2AccurateChosen(romPath) {
+		return false
+	}
+	return ps2RecordGet().AccurateTried != ps2AccurateKey(romPath, ps2CoreFor(launcher))
+}
+
+// ps2AccuratePrepare writes ARMSX2's own timing for a game whose last start
+// crashed with JukaHub's speed hacks on — the EE at 100%, no cycle skipping,
+// the BIOS intro on — and records that the retry was given. One launch, put
+// back afterwards (raScopeApply). Main thread.
+func ps2AccuratePrepare(launcher, romPath string) {
+	if !ps2AccuratePending(launcher, romPath) {
+		return
+	}
+	optPath := ps2OptionsPath(launcher, romPath)
+	if optPath == "" {
+		logInfo("emulators", "PS2: no options file for the accurate-timing retry; ARMSX2's own timing unless RetroArch's options say otherwise")
+		return
+	}
+	values := []raScopeValue{
+		{Key: "armsx2_ee_cycle_rate", Value: "100%"},
+		{Key: "armsx2_ee_cycle_skip", Value: "disabled"},
+		{Key: "armsx2_fast_boot", Value: "disabled"},
+	}
+	if _, err := raScopeApply(optPath, values); err != nil {
+		logWarn("emulators", "PS2: could not set ARMSX2's own timing in %s: %v", optPath, err)
+		return
+	}
+	core := ps2CoreFor(launcher)
+	ps2RecordUpdate(func(r *ps2Record) {
+		// AccurateGame stays until this start either proves itself past the
+		// crash window (ps2StartTrouble) or crashes too (ps2AfterGame), so a
+		// launch hook that runs after this one still leaves the hacks off.
+		r.AccurateTried = ps2AccurateKey(romPath, core)
+	})
+	logInfo("emulators", "PS2: %s runs with ARMSX2's own timing this start (EE at 100%%, no cycle skipping, the BIOS intro); the last start crashed with JukaHub's speed hacks on", filepath.Base(romPath))
 }
 
 // ps2OverridePath is ARMSX2's RetroArch override (config/ARMSX2/ARMSX2.cfg)
@@ -496,6 +588,13 @@ func ps2StartTrouble(game libraryGame, launcher, logPath string, waitErr error, 
 			sig = s
 		}
 	}
+	// A start that got past the crash window proves the accurate-timing retry
+	// it was given: the speed level applies again next time.
+	if ran > ps2CrashWindow && !stopped {
+		if rec := ps2RecordGet(); rec.AccurateGame != "" && filepath.Clean(rec.AccurateGame) == filepath.Clean(game.Path) {
+			ps2RecordUpdate(func(r *ps2Record) { r.AccurateGame = "" })
+		}
+	}
 	if sig != 0 && gaScreenTakenWithin(ps2ScreenTakenWindow) {
 		// Select + L2 (or a Home take) grabbed the pad and JukaHub stopped
 		// the game: a crash here came from that stop, or from the core
@@ -520,14 +619,16 @@ const ps2ScreenTakenWindow = 4 * time.Second
 // (takenSig: the renderer was drawing, so it is left alone), or that ended
 // after the core never drew (gamediag.go): a core that looked for its
 // resources folder on disk gets it at the next start (ps2_setup.go's
-// ResNeeded); a renderer that could not draw — or that the start crashed
-// with, when its log names nothing else — is replaced by the next one, or,
-// chosen in Settings, named on the card. ok is false for every other start.
-// Reaper goroutine.
+// ResNeeded); a crash in the first half minute with JukaHub's speed hacks on
+// gets one accurate-timing retry first (ps2AccuratePrepare); then a renderer
+// that could not draw — or that the start crashed with, when its log names
+// nothing else — is replaced by the next one, or, chosen in Settings, named on
+// the card. ok is false for every other start. Reaper goroutine.
 func ps2AfterGame(game libraryGame, launcher, logPath string, crashSig, takenSig int) (issue launchIssue, ok bool) {
 	if ps2SoC() == "" || !ps2LauncherPlays(launcher, game.System) {
 		return launchIssue{}, false
 	}
+	core := ps2CoreFor(launcher)
 	if takenSig != 0 {
 		// JukaHub grabbed the pad and stopped the game for itself (the
 		// in-game menu or the assistant) when the core ended: ARMSX2 had been
@@ -544,10 +645,6 @@ func ps2AfterGame(game libraryGame, launcher, logPath string, crashSig, takenSig
 	if strings.TrimSpace(logPath) == "" && crashSig == 0 {
 		return launchIssue{}, false
 	}
-	core := launcher
-	if !ps2IsCore(core) {
-		core = ps2FindCore()
-	}
 	if line := ps2LogLastLine(logPath, ps2ResourcesFailureLine); line != "" {
 		if issue, ok := ps2ResourcesAfterGame(core, line); ok {
 			return issue, true
@@ -559,6 +656,7 @@ func ps2AfterGame(game libraryGame, launcher, logPath string, crashSig, takenSig
 	// RetroArch's last lines die with it — and none is ever made up for the
 	// card to quote as its log.
 	line := ps2VideoFailureIn(logPath)
+	rendererLine := line
 	quoted := ""
 	switch {
 	case line != "":
@@ -569,12 +667,37 @@ func ps2AfterGame(game libraryGame, launcher, logPath string, crashSig, takenSig
 	default:
 		return launchIssue{}, false
 	}
+	// A crash in the start's first half minute while JukaHub's Fastest PS2
+	// speed hacks were on gets one retry with the core's own timing before the
+	// renderer is suspected: the EE at 75% with mild cycle skipping is exactly
+	// the kind of speedhack a loading screen's timing breaks on, and PCSX2
+	// itself ships it off. One retry per game and core build, then the renderer
+	// logic below takes over.
+	if crashSig > 0 && rendererLine == "" && ps2HacksForLaunch.Load() && strings.TrimSpace(game.Path) != "" {
+		rec := ps2RecordGet()
+		if rec.AccurateTried == ps2AccurateKey(game.Path, core) {
+			// The accurate-timing start crashed too: the retry is done, and the
+			// game's speed level is not to be held down for ever.
+			if rec.AccurateGame != "" {
+				ps2RecordUpdate(func(r *ps2Record) { r.AccurateGame = "" })
+			}
+		} else {
+			ps2RecordUpdate(func(r *ps2Record) { r.AccurateGame = filepath.Clean(game.Path) })
+			logWarn("emulators", "PS2: ARMSX2 crashed while it started %s with JukaHub's speed hacks on; the next start uses the core's own timing", filepath.Base(game.Path))
+			return launchIssue{
+				Level: int(gameDiagSure),
+				Title: "ARMSX2 crashed while it started",
+				Detail: "The core ended on signal " + strconv.Itoa(crashSig) + " (" + gameDiagSignalName(crashSig) + ") in its first half minute, with JukaHub's Fastest PS2 speed setting on: the emulated EE at 75% with mild cycle skipping. " +
+					"The next start runs with ARMSX2's own timing (EE at 100%, no cycle skipping, the BIOS intro), which is what PCSX2 is built for. If that start crashes too, the game or this ARMSX2 build is what fails, not the speed setting.",
+			}, true
+		}
+	}
 	if mode := ps2RendererModeNow(); mode != ps2RendererAuto {
 		logWarn("emulators", "PS2: ARMSX2 could not draw with %s, chosen in Settings (%s)", mode, line)
 		return launchIssue{
 			Level:  int(gameDiagLikely),
 			Title:  "ARMSX2 could not draw with " + ps2RendererLabel(mode),
-			Detail: "RetroArch stopped before the game drew, or never showed a picture (" + quoted + "). " + ps2RendererLabel(mode) + " is chosen in Settings → Games & emulators → PS2 renderer: Automatic tries the others in turn.",
+			Detail: "RetroArch stopped before the game drew, or never showed a picture (" + quoted + "). " + ps2RendererLabel(mode) + " is chosen in Settings → Games & emulators → PS2 renderer: Automatic uses Vulkan where this RetroArch has it, and Software and OpenGL are a choice by hand there.",
 		}, true
 	}
 	optPath := ps2OptionsPath(launcher, game.Path)
@@ -619,6 +742,20 @@ func ps2AfterGame(game libraryGame, launcher, logPath string, crashSig, takenSig
 			labels = append(labels, ps2RendererLabel(r))
 		}
 		tried := strings.Join(labels, " and ")
+		if crashSig > 0 && rendererLine == "" {
+			// The core ended on a signal with no renderer failure in its log:
+			// the renderer had been set up, so switching it is not the answer
+			// (and with Vulkan the only one this RetroArch offers ARMSX2, there
+			// is none to switch to).
+			logWarn("emulators", "PS2: ARMSX2 crashed while it started this game with %s (%s)", tried, line)
+			return launchIssue{
+				Level: int(gameDiagSure),
+				Title: "ARMSX2 crashed while it started this game",
+				Detail: "The core ended on signal " + strconv.Itoa(crashSig) + " (" + gameDiagSignalName(crashSig) + ") while it started." +
+					" Its log names no renderer failure, and " + tried + " is the only renderer this RetroArch gives ARMSX2, so the game or this ARMSX2 build is what failed: " +
+					"Settings → Games & emulators → PS2 emulator installs a newer ARMSX2, and another game tells you whether it is the build or this game. Settings → PS2 renderer can force Software for a test, but it is slow and may not draw at all here.",
+			}, true
+		}
 		logWarn("emulators", "PS2: RetroArch could not draw for ARMSX2 with %s (%s)", tried, line)
 		return launchIssue{
 			Level:  int(gameDiagLikely),

@@ -286,6 +286,9 @@ printed on the TrimUI (which has Nintendo's layout):
 | D-pad | D-pad (or the left stick while *D-pad = left stick* is on) |
 | L1, R1 / L2, R2 / sticks | the same (L2 and R2 are analog) |
 | L3, R3 (stick clicks; F1, F2 on a Brick) | L3, R3 |
+| L1 + L2 (pull the trigger most of the way) | L3 |
+| R1 + R2 (pull the trigger most of the way) | R3 |
+| Volume up / Volume down | The volume, with JukaHub's volume card on screen |
 | Start | Options |
 | Select | Touchpad click (or Create: the **Select button** row) |
 | Menu, tapped (let go within about a second, nothing else pressed) | PS button, sent as Menu is let go |
@@ -296,6 +299,22 @@ printed on the TrimUI (which has Nintendo's layout):
 | Menu + L3 | *D-pad = left stick* on/off (on by default on the Brick and Hammer, which have no sticks) |
 | Hold Menu for a second | The stream menu: resume, quit, **Hold PS (Home)**, the Select button, the D-pad mode, rumble, the stream volume, statistics and this table |
 | Hold Start + Select (about 1.2 s, both on one pad) | Quit the stream (an on-screen bar fills first). Once both are down, neither reaches the console again until it is let go, so letting go of one early sends nothing |
+
+A handheld whose sticks do not press in (the original Smart Pro's do not) still
+has L3 and R3: hold **L1 + L2** for L3, and **R1 + R2** for R3. The trigger has
+to be pulled most of the way (three quarters, so a part throttle is still a
+trigger), both buttons stay off the console while the chord
+is held, and letting go of the trigger gives the shoulder back. Only the
+handheld's own pad does this: a Bluetooth or USB pad keeps its own stick clicks,
+and its L1 and L2 stay aim and fire.
+
+The volume keys are still the volume's: keymon moves the level exactly as it
+does outside a stream, and the stream shows JukaHub's volume card (the level and
+a bar) for a moment with it. The helper reads the same input devices without
+grabbing them, and takes the level from the firmware's settings file
+(`system.json`, whose `vol` step runs 0-20, so the card is on JukaHub's 5% grid)
+once the press has landed; a held key keeps stepping and keeps the card up. The
+card says only *Volume* when that file cannot be read.
 
 **Hold PS (Home)** in the stream menu closes the menu and holds the PS button
 for about 1.2 seconds: the long press a Menu tap cannot give (the PS5's home

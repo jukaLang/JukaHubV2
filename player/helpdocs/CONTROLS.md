@@ -2053,7 +2053,10 @@ from home and the files.
 
 In a stream the controls are the PlayStation's: a Menu tap is the PS button,
 Select the touchpad click (or Create), Menu + D-pad swipes the touchpad,
-holding Menu opens the stream menu (its **Hold PS (Home)** row gives the long
+L1 + L2 is L3 and R1 + R2 is R3 (the handheld's own pad: its sticks do not
+press in), the volume keys still move the level and put JukaHub's volume card
+on the stream, holding Menu opens the stream menu
+(its **Hold PS (Home)** row gives the long
 PS press) and holding Start + Select on one pad quits. When the console asks
 for the login passcode, Up / Down change a digit, Left / Right move, A sends it
 and B gives up. The full table is in

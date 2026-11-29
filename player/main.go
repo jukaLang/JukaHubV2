@@ -58,6 +58,52 @@ func main() {
 		os.Exit(code)
 	}
 
+	// Speedrun stopwatch: `--speedrun <game> start|split|status|finish|reset`.
+	if handled, code := handleSpeedrunCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Theme from an image: `JukaHub --theme-from-image <image> <out.json>`
+	// extracts a palette and fills the theme roles without opening the UI.
+	if handled, code := handleThemeFromImageCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Kodi remote: drive a box on the LAN over its JSON-RPC interface.
+	if handled, code := handleKodiCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Arcade leaderboard's local table: submit a score or print the top n.
+	if handled, code := handleArcadeScoreCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+	if handled, code := handleArcadeTopCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Sound packs: `JukaHub --sound-pack <name> <out.wav> [rate]` renders a
+	// built-in chime or UI sound without any sample files.
+	if handled, code := handleSoundPackCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Clock faces: `JukaHub --clock-face <face> <out.svg> [HH:MM]` renders a
+	// deterministic face with an OLED-safe shift, without opening a window.
+	if handled, code := handleClockFaceCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Per-game colour filters: `--game-filter` stores one filter per game;
+	// `--color-filter` applies a matrix to an image without a renderer.
+	if handled, code := handleGameFilterCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+	// Per-game colour filters: `JukaHub --color-filter <preset> <in> <out>`
+	if handled, code := handleColorFilterCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
 	// Comic page index: `JukaHub --comic-pages <cbz|folder>` prints the
 	// reading order without decoding or rendering a page.
 	if handled, code := handleComicPagesCommand(os.Args[1:]); handled {
@@ -4660,9 +4706,12 @@ func main() {
 		// cadence, but ends it the moment a press is queued (saver_power.go).
 		// While someone is using the screen the cadence is a budget the frame's
 		// own cost comes out of (adaptive.go Pace).
-		// An open HTML5 game gets a 60 fps frame budget, whatever the menus'
-		// cadence (html5FramePace).
-		if html5GameActive() {
+		// An open HTML5 game, or one of the hub's own real-time apps (JukaLand,
+		// the card table, CHIP8, the instruments), gets a 60 fps frame budget,
+		// whatever the menus' cadence: its picture moves by itself, and the
+		// menu's idle 24 and deep 15 fps were drawn under it (html5FramePace,
+		// realtimeapps.go).
+		if html5GameActive() || realtimeAppActive(config) {
 			saverFrameSleep(html5FramePace(time.Since(frameStart)))
 		} else {
 			saverFrameSleep(frameRateCtrl.Pace(time.Since(frameStart)))

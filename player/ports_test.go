@@ -401,6 +401,10 @@ func TestPortQuickExitLogFindings(t *testing.T) {
 		{script + ": line 5: $1: unbound variable", "A script stopped on a variable that was not set"},
 		{"Data/ports/hakux-disc/launch.sh: 5: $1: parameter not set", "A script stopped on a variable that was not set"},
 		{"/roms/ports/PortMaster/control.txt: line 30: XDG_DATA_HOME: unbound variable", "A script stopped on a variable that was not set"},
+		// A port script started a RetroArch the firmware does not keep where
+		// it looks (JH-SGEFJ2: 2048 on a stock Smart Pro, whose card line said
+		// JukaHub found no cause).
+		{"/mnt/SDCARD/Data/ports/2048.sh: line 55: /usr/bin/retroarch: No such file or directory", "This port needs RetroArch, which this firmware does not have"},
 		// BusyBox refuses a bash builtin's option as `file: export: line 75:
 		// illegal option -f` (JH-AN6U7W: OldBits Hub's `export -f`), naming a
 		// card path that holds a space.

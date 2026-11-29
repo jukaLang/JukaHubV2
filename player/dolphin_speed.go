@@ -287,8 +287,9 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 	// gets one thread whatever the level says: it is the setting that froze
 	// these handhelds ten seconds into a game, and the player is looking at
 	// the game, not at why the core is old.
+	stale := dolphinSpeedStaleCore(launcher)
 	table := dolphinSpeedTable(level)
-	if dolphinSpeedStaleCore(launcher) {
+	if stale {
 		table = dolphinSpeedSingleCore(table)
 		logWarn("emulation", "GameCube speed: this Dolphin is older than its dual-core fix; its CPU runs on one thread so the game does not freeze")
 	}
@@ -326,6 +327,18 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 	case opt == "":
 		logInfo("emulation", "GameCube speed: %s has no options file yet; Dolphin's own options this launch", core)
 	case dolphinSpeedGameFile(opt):
+		// Its own options are the player's, and they stay — except the one
+		// thread a build from before its dual-core fix needs, for this launch
+		// only: raScopeApply puts the file back when RetroArch exits, and a
+		// game that crashed into a file of its own (dolphin_crash.go) reads
+		// it on every start from then on.
+		if stale {
+			if _, err := raScopeApply(opt, []raScopeValue{{Key: "dolphin_main_cpu_thread", Value: "disabled"}}); err != nil {
+				logWarn("emulation", "GameCube speed: cannot give this launch one thread in %s: %v", opt, err)
+			} else {
+				set = append(set, "dolphin_main_cpu_thread = disabled")
+			}
+		}
 		logInfo("emulation", "GameCube speed: %s has options of its own (%s); they stay", game.Title, filepath.Base(opt))
 	default:
 		raw, err := os.ReadFile(opt)

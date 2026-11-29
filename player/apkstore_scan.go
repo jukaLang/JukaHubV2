@@ -610,6 +610,7 @@ func apkStoreAnalyze(p string, withIcon bool) (info apkStoreInfo) {
 		Engine:         engine,
 		HasCode:        m.HasCode || info.ManifestErr != "",
 		Launcher:       m.Launcher,
+		Activities:     m.Activities,
 		MinSDK:         m.MinSDK,
 		Split:          m.Split,
 		SplitsRequired: splitsRequired,

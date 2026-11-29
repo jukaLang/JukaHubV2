@@ -284,7 +284,10 @@ type apkStoreVerdictInput struct {
 	Engine      string
 	HasCode     bool
 	Launcher    string
-	MinSDK      int
+	// Activities is every declared activity class, for the native-activity
+	// prefix heuristic in strongNativeSignals.
+	Activities []string
+	MinSDK     int
 	// Split names the piece when the file is one part of a split app;
 	// SplitsRequired marks the base part of one.
 	Split          string
@@ -308,6 +311,51 @@ func apkStoreSplitWhy(in apkStoreVerdictInput) string {
 	}
 	return what + " AndroidRT needs the whole game in one APK. Get a single (universal) APK instead: some games publish " +
 		"one, and a tool that merges split APKs (such as APKEditor's merge command) can make one from the pieces you own."
+}
+
+// LauncherShort is the activity class without its package prefix, for a
+// verdict sentence that stays readable on a small screen.
+func (in apkStoreVerdictInput) LauncherShort() string {
+	launcher := strings.TrimSpace(in.Launcher)
+	if launcher == "" {
+		return "a Java activity"
+	}
+	if i := strings.LastIndex(launcher, "."); i >= 0 && i+1 < len(launcher) {
+		return launcher[i+1:]
+	}
+	return launcher
+}
+
+// strongNativeSignals reports whether an APK whose entry the store could not
+// fully confirm (apkEntryUnknown) still looks enough like a native game to
+// offer a try. This is a heuristic for APKs where the bounded library read
+// was too small to confirm an entry in every library, but the rest of the APK
+// strongly suggests a native game.
+func strongNativeSignals(in apkStoreVerdictInput) bool {
+	if in.ChosenABI != "arm64-v8a" {
+		return false
+	}
+	// hasCode false is the strongest single signal: the APK ships no DEX at
+	// all, so it is pure native (the kind AndroidRT is built for).
+	if !in.HasCode {
+		return true
+	}
+	// A NativeActivity or GameActivity launcher is a strong signal even with
+	// DEX (thin Java glue whose activity is the native activity).
+	if in.Launcher == "android.app.NativeActivity" || in.Launcher == "com.google.androidgamesdk.GameActivity" {
+		return true
+	}
+	// Known native-activity activity prefixes (a NativeActivity subclass whose
+	// name starts with a known native-activity namespace) are a strong signal.
+	for _, a := range in.Activities {
+		if strings.HasPrefix(a, "org.libsdl.app.") ||
+			strings.HasPrefix(a, "org.anddev.") ||
+			strings.HasPrefix(a, "com.android.game") ||
+			strings.HasPrefix(a, "android.app.") {
+			return true
+		}
+	}
+	return false
 }
 
 // apkStoreVerdict returns the tier, the one-line verdict and the explanation.
@@ -361,8 +409,15 @@ func apkStoreVerdictFor(in apkStoreVerdictInput) (apkStoreTier, string, string) 
 	// stronger signal than a bundled engine library. For example, a native
 	// game can ship libSDL2.so but never use SDLActivity's Java start. AndroidRT
 	// can attempt that APK; classifying it as a Java-only SDL app hid Play.
+	// But an engine label (SDL, Unity, Godot, GameMaker, LÖVE, Cocos2d-x, Unreal,
+	// Flutter, React Native, Xamarin, Qt) is informational: the APK ships that
+	// engine's library as a helper. If the store found a native entry point the
+	// runner can start directly (importantlyEntryFound), the engine does not make
+	// the APK unloadable — AndroidRT skips the Java start and calls the native
+	// entry. Only when no native entry was found does the "Java-only engine"
+	// classification make the APK unloadable.
 	nativeStart := in.Launcher == "android.app.NativeActivity" || in.Launcher == "com.google.androidgamesdk.GameActivity"
-	if why, javaOnly := apkStoreJavaEngine(in.Engine); javaOnly && !nativeStart {
+	if why, javaOnly := apkStoreJavaEngine(in.Engine); javaOnly && !nativeStart && in.Entry != apkEntryFound {
 		return apkTierJava, "Needs Android's Java runtime — can't run on AndroidRT", why
 	}
 	// Triage falls back to 32-bit libraries when there are no 64-bit ones, but
@@ -384,7 +439,7 @@ func apkStoreVerdictFor(in apkStoreVerdictInput) (apkStoreTier, string, string) 
 	note := ""
 	if in.MinSDK > 28 {
 		note = " It asks for a newer Android (API " + strconv.Itoa(in.MinSDK) + ") than the Android 9 (API 28) AndroidRT " +
-			"reports, so it may refuse to start."
+			"reports; many native games ignore the manifest minSdk at runtime, so it may still run — the launch log says."
 	}
 	switch {
 	case !in.HasCode:
@@ -408,10 +463,26 @@ func apkStoreVerdictFor(in apkStoreVerdictInput) (apkStoreTier, string, string) 
 			", and its native libraries are helpers for that Java code: none of them has the NativeActivity or " +
 			"GameActivity entry point AndroidRT starts a game from. Only Android's own runtime (ART) can run it."
 	case apkEntryFound:
-		return apkTierMaybe, "Native entry, Java start — may not run", "One of its libraries has a NativeActivity or " +
-			"GameActivity entry point, but the app starts in " + launcher + ". AndroidRT skips that Java start and calls the " +
-			"native entry directly, so the game may work or may stop early; trying it is safe, and the launch log " +
-			"names what it asked for." + note
+		return apkTierNative, "Native entry found — try it (experimental)", "One of its libraries has a NativeActivity or " +
+			"GameActivity entry point, so AndroidRT can start it even though the app's launcher is " + launcher +
+			". AndroidRT skips that Java start and calls the native entry directly; the game may work or may stop early, " +
+			"and trying it is safe — press Play and the launch log names what it asked for." + note
+	case apkEntryUnknown:
+		// The bounded library read could not confirm an entry point for every
+		// library (the libraries were too large). If the rest of the APK strongly
+		// looks like a native game, offer to try it anyway — the runner will load
+		// the libraries and the launch log will say quickly whether there is an
+		// entry point it can start (or none, and the log says so).
+		if strongNativeSignals(in) {
+			return apkTierNative, "Native game — try it (entry not fully checked)",
+				"The store could not read every library to confirm a NativeActivity or GameActivity entry " +
+					"point, but the APK otherwise looks like a native game: arm64-v8a native code, " +
+					in.LauncherShort() + ". AndroidRT can try to start it — if there is an entry point the runner " +
+					"can start, the game runs; if there is none, the launch stops at once and its log says so." + note
+		}
+		return apkTierMaybe, "Native code, Java start — may not run", "It ships native libraries but starts in " + launcher +
+			", and the store could not read every library to look for the NativeActivity or GameActivity entry point " +
+			"AndroidRT starts a game from. If there is none, the launch stops at once and its log says so." + note
 	}
 	return apkTierMaybe, "Native code, Java start — may not run", "It ships native libraries but starts in " + launcher +
 		", and the store could not read every library to look for the NativeActivity or GameActivity entry point " +

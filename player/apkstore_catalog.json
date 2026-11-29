@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updated": "2026-11-24",
+  "updated": "2026-11-29",
   "entries": [
     {
       "id": "penguin-dash",
@@ -54,7 +54,7 @@
       "kind": "category",
       "status": "experimental",
       "summary": "Some apps start in a Java activity but export a NativeActivity entry. AndroidRT can try the native code directly, although skipped Java setup may stop it.",
-      "get": "Copy your ARM64 APK into the APKs folder. Your APKs looks for the exported native entry and shows a May not run verdict when it finds one.",
+      "get": "Copy your ARM64 APK into the APKs folder. Your APKs looks for the exported native entry and offers to try it when one is found.",
       "notes": "The Store installs a publisher download in this class only after checking its package, ARM64 ABI and exported native entry."
     },
     {
@@ -172,18 +172,101 @@
       "route": "These engines all build for Linux: the game's PC version, or its .love file with LÖVE for Linux, usually runs on the handheld through PortMaster."
     },
     {
-      "id": "f-droid-android",
-      "title": "F-Droid (Android app store)",
-      "package": "org.fdroid.fdroid",
+      "id": "vcmi",
+      "title": "Heroes of Might and Magic III (VCMI)",
+      "package": "is.xyz.vcmi",
       "kind": "title",
-      "status": "wontrun",
-      "summary": "A real Android app store. Its APK runs Java/Kotlin code and needs Android's package manager; AndroidRT cannot start it on stock TrimUI.",
-      "get": "F-Droid publishes its official APK at https://f-droid.org/F-Droid.apk. You can copy it to the APKs folder to inspect its compatibility here.",
-      "notes": "The official APK checked for this entry includes a native graphics helper, but its store and installer still need Android itself.",
-      "route": "On the original TrimUI Smart Pro, boot GammaOS Core from a separate microSD card, then install F-Droid in Android. Waydroid needs Linux binder support, which stock TrimUI lacks."
+      "status": "experimental",
+      "summary": "Free open-source engine for Heroes of Might and Magic III. Its ARM64-v8a APK is checked against its SHA-256 before it is kept. It needs your own HoMM III game data (the RoE expansion helps); the engine alone is not the game.",
+      "get": "Download the verified ARM64 APK from this entry, then copy your own HoMM III (and Restore Nations / Armageddon's Blade) game files into the app.",
+      "notes": "The APK's launcher and native entry are inspected by the store when you download it; the verdict says whether AndroidRT can try it. HoMM III is a turn-based game with mouse-like UI — test its controls on a Smart Pro.",
+      "license": "GPL-2.0-or-later",
+      "url": "https://github.com/vcmi/vcmi/releases/download/1.7.5/VCMI-Android-arm64-v8a.apk",
+      "sha256": "81738076e58c18b050d9b5f46b3dc1455e40afc112292ee439681572f633cbec",
+      "size": 37320788
     },
     {
-      "id": "streaming-apps",
+      "id": "aerofoil",
+      "title": "Aerofoil (Glider PRO)",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Free open-source paper-airplane flight game (a Glider PRO port). It ships its own Android APK (SDL-based) and needs no external game data.",
+      "get": "Get the Android APK from the author's releases at https://github.com/elasota/Aerofoil/releases and copy it into the APKs folder; the store will inspect its launcher and libraries.",
+      "notes": "The last APK-bearing release is 1.1.2 (Aerofoil-1.1.2-android.apk, about 30.7 MB). Later releases carry Windows builds only. SDL-based Android games usually start through SDLActivity; the store checks whether the APK exports a native entry AndroidRT can start.",
+      "license": "MIT"
+    },
+    {
+      "id": "openlara",
+      "title": "Tomb Raider I-III (OpenLara)",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Open-source Tomb Raider engine with an Android app project in its tree. It runs Tomb Raider Classic (TR1, TR2, TR3) from your own game data.",
+      "get": "Follow the Android build notes at https://github.com/XProger/OpenLara and supply your own Tomb Raider Classic game files.",
+      "notes": "No verified Store download is available yet. The Android project's launcher and native entry are unknown until an APK is inspected; build the APK yourself and the store will check it.",
+      "license": "MIT"
+    },
+    {
+      "id": "nethack-android",
+      "title": "NetHack-Android",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Free open-source Android port of NetHack, the classic roguelike. A native port with no external game data needed.",
+      "get": "See the port at https://github.com/gurrhack/NetHack-Android and build or obtain the Android APK; copy it into the APKs folder to inspect its launcher and libraries.",
+      "notes": "Listed for reference; no verified Store download yet. The store inspects the APK's launcher and native entry when you copy it in.",
+      "license": "custom"
+    },
+    {
+      "id": "caesar3-julius",
+      "title": "Caesar III (julius)",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Free open-source re-implementation of Caesar III with Android APKs in its releases. It runs the city-building game from your own Caesar III data.",
+      "get": "Get the Android APK from https://github.com/bvschaik/julius and supply your own Caesar III game data.",
+      "notes": "No verified Store download yet. The APK's launcher and native entry are inspected by the store when you copy it in.",
+      "license": "GPL-3.0"
+    },
+    {
+      "id": "openblack",
+      "title": "Black & White (openblack)",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Free open-source reimplementation of Black & White (2001) in modern C++ with an Android APK built by CI. It runs from your own Black & White game data.",
+      "get": "Build or obtain the Android APK from https://github.com/openblack/openblack and supply your own Black & White game data.",
+      "notes": "No verified Store download yet. The APK's launcher and native entry are unknown until an APK is inspected; the store checks it when you copy it in.",
+      "license": "BSD-2-Clause"
+    },
+    {
+      "id": "openjazz",
+      "title": "Jazz Jackrabbit (openjazz)",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Free open-source engine for the classic Jazz Jackrabbit games with continuous Android builds. It runs from your own Jazz Jackrabbit game data.",
+      "get": "Get the Android build from https://github.com/AlisterT/openjazz and supply your own Jazz Jackrabbit game data.",
+      "notes": "Continuous builds mean the APK changes often; no pinned Store download yet. The store inspects the APK's launcher and native entry when you copy it in.",
+      "license": "GPL-2.0"
+    },
+    {
+      "id": "system-shock-android",
+      "title": "System Shock (system-shock-android)",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Native Android arm64 port of System Shock based on Shockolate, validated on the Retroid Pocket 5. It runs from your own System Shock game data.",
+      "get": "See the port at https://github.com/raposomiguel50/system-shock-android and build or obtain the Android APK; copy it into the APKs folder to inspect its launcher and libraries.",
+      "notes": "No verified Store download yet. The store inspects the APK's launcher and native entry when you copy it in.",
+      "license": "custom"
+    },
+    {
+      "id": "prehistorik2",
+      "title": "Prehistorik 2",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Free open-source port of Prehistorik 2, reconstructed from the original EXE, with an ARM64 Android APK in its releases. It runs from the original game data.",
+      "get": "Get the Android APK from https://github.com/missingno7/pre2_port and supply your own Prehistorik 2 game data.",
+      "notes": "No verified Store download yet. The store inspects the APK's launcher and native entry when you copy it in.",
+      "license": "GPL-2.0"
+    },
+    {
+      "id": "f-droid-android",
       "title": "Movie and TV streaming apps",
       "kind": "category",
       "status": "wontrun",

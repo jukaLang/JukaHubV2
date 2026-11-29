@@ -42,6 +42,24 @@ func TestPs2EnsureCoreInfo(t *testing.T) {
 		t.Fatal("a second call rewrote the .info")
 	}
 
+	// A file an older JukaHub wrote (the marker and a system id, but no
+	// hw_render) is replaced whole: RetroArch needs the core's own hardware
+	// declaration to treat ARMSX2 as a Vulkan core.
+	if err := os.WriteFile(info, []byte(ps2CoreInfoMark+"\ndisplay_name = \"old\"\nsystemid = \"playstation2\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !ps2EnsureCoreInfo(core) {
+		t.Fatal("ps2EnsureCoreInfo did not upgrade an older JukaHub .info")
+	}
+	data, err := os.ReadFile(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if !strings.Contains(text, `hw_render = "true"`) || !strings.Contains(text, `required_hw_api = "Vulkan >= 1.1"`) {
+		t.Fatalf("upgraded .info lacks the core's hardware declaration: %q", text)
+	}
+
 	// One without a system id is given the line and keeps its own settings.
 	if err := os.WriteFile(info, []byte("corename = \"ARMSX2\"\ndisplay_name = \"Mine\"\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -49,11 +67,11 @@ func TestPs2EnsureCoreInfo(t *testing.T) {
 	if !ps2EnsureCoreInfo(core) {
 		t.Fatal("ps2EnsureCoreInfo could not repair an .info without a system id")
 	}
-	data, err := os.ReadFile(info)
+	data, err = os.ReadFile(info)
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := string(data)
+	text = string(data)
 	if !strings.Contains(text, `systemid = "playstation2"`) {
 		t.Fatalf("repaired .info has no system id: %q", text)
 	}
