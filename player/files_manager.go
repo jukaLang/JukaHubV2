@@ -1825,6 +1825,9 @@ func feFilesKey(key sdl.Keycode, config *Config) bool {
 		if bgmPickActive() {
 			return bgmPickFocused(config)
 		}
+		if themeImagePickActive() {
+			return themeImagePickFocused(config)
+		}
 		return feToggleSelectionOnFocused(config)
 	case sdl.K_h, sdl.K_PERIOD:
 		// Ctrl+H / "." are how desktop file managers show dotfiles; plain H
@@ -1861,6 +1864,9 @@ func handleFilesController(e *sdl.ControllerButtonEvent, config *Config) bool {
 		}
 		if bgmPickActive() {
 			return bgmPickFocused(config)
+		}
+		if themeImagePickActive() {
+			return themeImagePickFocused(config)
 		}
 		return feToggleSelectionOnFocused(config)
 	case sdl.CONTROLLER_BUTTON_LEFTSHOULDER:

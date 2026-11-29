@@ -6429,6 +6429,10 @@ func handleTrigger(renderer *sdl.Renderer, config *Config, element Element) {
 			msg += " · " + strconv.Itoa(pruned) + " removed"
 		}
 		showToast(msg, ToastInfo())
+	case "theme_from_image":
+		// Make a theme from a picture. The picker borrows the Files scene and
+		// applies the result when a picture is chosen (themeimage.go).
+		themeImagePickBegin(config)
 	case "community_themes":
 		// Browse the community theme repository from a config button.
 		openThemeCommunityPanel(config)

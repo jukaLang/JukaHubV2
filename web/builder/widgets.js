@@ -449,6 +449,8 @@ const HOME_ICON_NAMES = {
   chat: 'chat',
   tools: 'sliders',
   settings: 'settings',
+  palette: 'palette',
+  image: 'image',
   clock: 'clock',
   gamepad: 'gamepad',
   emulator: 'gamepad',

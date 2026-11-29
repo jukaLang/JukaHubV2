@@ -92,6 +92,17 @@ in_root() {
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "$@"
 }
 
+# in_root_as runs a build or check command as the unprivileged build user, so
+# the build never owns the root's system files or the runner's checkout. Only
+# the folders it needs (DEPS_PREFIX, the native build output, the logs) are
+# handed to it by create().
+in_root_as() {
+    sudo chroot "$ROOTFS" /usr/bin/env -i HOME=/home/jukabuild LANG=C.UTF-8 \
+        DEBIAN_FRONTEND=noninteractive \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        runuser -u jukabuild -- /usr/bin/env "$@"
+}
+
 # quietly NAME CMD...: CMD's output goes to LOG_DIR/NAME.log and the job log
 # shows one line for it; a failure shows the end of that log and stops.
 quietly() {
@@ -155,6 +166,16 @@ create() {
     sudo mount -t proc proc "$ROOTFS/proc"
     sudo mount --bind /dev "$ROOTFS/dev"
     quietly apt-update in_root apt-get -o Acquire::Retries=3 update -q
+    # An unprivileged build user owns only the folders it needs; create stays
+    # root because it installs the system and mounts the checkout.
+    quietly build-user in_root useradd -m -s /bin/sh jukabuild
+    # Only the folders the build actually needs are handed to that user; the
+    # system, the toolchain and the mounted checkout stay root-owned.
+    quietly build-dirs in_root mkdir -p /opt/jukahub-deps /src/player/native/bin \
+        /tmp/jukahub-runtime-logs /tmp/jukahub-ppsspp-logs /tmp/jukahub-cores-logs
+    quietly build-ownership in_root chown -R jukabuild:jukabuild \
+        /opt/jukahub-deps /src/player/native/bin \
+        /tmp/jukahub-runtime-logs /tmp/jukahub-ppsspp-logs /tmp/jukahub-cores-logs
     # zip and unzip: build-runtimes.sh packages and checks the runtimes.
     quietly build-packages in_root apt-get -o Acquire::Retries=3 install -y -q \
         --no-install-recommends \
@@ -202,7 +223,7 @@ source_commit() {
 build() {
     case "$1" in
         helpers)
-            in_root JOBS="$JOBS" JUKAHUB_HELPERS_NATIVE=1 DEPS_PREFIX=/opt/jukahub-deps \
+            in_root_as JOBS="$JOBS" JUKAHUB_HELPERS_NATIVE=1 DEPS_PREFIX=/opt/jukahub-deps \
                 BUILD_ROOT_SNAPSHOT="$SNAPSHOT" \
                 /bin/sh /src/player/native/build-helpers.sh
             ;;
@@ -212,7 +233,7 @@ build() {
             # rebuilds to the same zip byte for byte. git runs here, on the
             # runner: inside the root it may refuse the mounted checkout.
             bd_src="$(part_commit androidrt 2> /dev/null || true)"
-            in_root SOURCE_COMMIT="$(source_commit)" SOURCE_KEY="$(part_key androidrt 2> /dev/null || true)" \
+            in_root_as SOURCE_COMMIT="$(source_commit)" SOURCE_KEY="$(part_key androidrt 2> /dev/null || true)" \
                 BUILD_ROOT_SNAPSHOT="$SNAPSHOT" \
                 ANDROIDRT_COMMIT="${bd_src%% *}" SOURCE_DATE_EPOCH="${bd_src#* }" \
                 OUT_DIR=/src/player/native/bin LOG_DIR=/tmp/jukahub-runtime-logs/androidrt \
@@ -237,7 +258,7 @@ build() {
                     echo "reusable=false" >> "$GITHUB_OUTPUT"
                 fi
             fi
-            in_root JOBS="$JOBS" BOX64_CC="$bd_cc" SOURCE_COMMIT="$(source_commit)" \
+            in_root_as JOBS="$JOBS" BOX64_CC="$bd_cc" SOURCE_COMMIT="$(source_commit)" \
                 BUILD_ROOT_SNAPSHOT="$SNAPSHOT" \
                 SOURCE_KEY="$(part_key box64 2> /dev/null || true)" \
                 OUT_DIR=/src/player/native/bin LOG_DIR=/tmp/jukahub-runtime-logs/wine \
@@ -250,20 +271,20 @@ build() {
             if [ -n "${GL_DIR:-}" ] && [ -d "$GL_DIR" ]; then
                 bd_gl="/src/${GL_DIR#"$WORKSPACE"/}"
             fi
-            in_root JOBS="$JOBS" PPSSPP_TAG="${PPSSPP_TAG:?set PPSSPP_TAG}" GL_DIR="$bd_gl" \
+            in_root_as JOBS="$JOBS" PPSSPP_TAG="${PPSSPP_TAG:?set PPSSPP_TAG}" GL_DIR="$bd_gl" \
                 SOURCE_COMMIT="$(source_commit)" OUT_DIR=/src/player/native/bin \
                 LOG_DIR=/tmp/jukahub-ppsspp-logs /bin/sh /src/player/native/build-ppsspp.sh
             ;;
         cores)
-            in_root JOBS="$JOBS" CORES="${CORES:-}" SOURCE_COMMIT="$(source_commit)" \
+            in_root_as JOBS="$JOBS" CORES="${CORES:-}" SOURCE_COMMIT="$(source_commit)" \
                 OUT_DIR=/src/player/native/bin/cores LOG_DIR=/tmp/jukahub-cores-logs \
                 /bin/sh /src/player/native/build-cores.sh
             ;;
         stt)
-            in_root JOBS="$JOBS" /bin/sh /src/player/native/build-stt.sh
+            in_root_as JOBS="$JOBS" /bin/sh /src/player/native/build-stt.sh
             ;;
         llm)
-            in_root JOBS="$JOBS" /bin/sh /src/player/native/build-llm.sh
+            in_root_as JOBS="$JOBS" /bin/sh /src/player/native/build-llm.sh
             ;;
         *) usage ;;
     esac
@@ -272,11 +293,11 @@ build() {
 check() {
     case "$1" in
         androidrt)
-            in_root LOG_DIR=/tmp/jukahub-runtime-logs/androidrt \
+            in_root_as LOG_DIR=/tmp/jukahub-runtime-logs/androidrt \
                 /bin/sh /src/player/native/build-runtimes.sh smoke
             ;;
         box64)
-            in_root LOG_DIR=/tmp/jukahub-runtime-logs/wine \
+            in_root_as LOG_DIR=/tmp/jukahub-runtime-logs/wine \
                 /bin/sh /src/player/native/build-runtimes.sh wine-check
             ;;
         *) usage ;;

@@ -105,4 +105,14 @@ func TestThemeFromImageCommand(t *testing.T) {
 	if theme.Name != "Ocean" || theme.Background == "" || theme.TextPrimary == "" {
 		t.Fatalf("theme = %+v", theme)
 	}
+	fromFile, err := themeFromImageFile(input, "Ocean")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fromFile != theme {
+		t.Fatalf("file route = %+v, CLI route = %+v", fromFile, theme)
+	}
+	if _, err := themeFromImageFile(filepath.Join(dir, "missing.png"), "x"); err == nil {
+		t.Fatal("a missing image was accepted")
+	}
 }

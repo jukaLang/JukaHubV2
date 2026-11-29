@@ -7,6 +7,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -282,6 +283,26 @@ func imageThemeRoles(theme themeFile) map[string]string {
 	}
 }
 
+// themeFromImageFile decodes a picture and builds a theme from it. The UI
+// file picker hands us a path; the CLI and the button share this one route so
+// they cannot disagree about what a theme looks like.
+func themeFromImageFile(path, name string) (themeFile, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return themeFile{}, err
+	}
+	img, _, err := image.Decode(f)
+	_ = f.Close()
+	if err != nil {
+		return themeFile{}, fmt.Errorf("not a supported image: %w", err)
+	}
+	theme := themeFromImage(img, name)
+	if !imageThemeValid(theme) {
+		return themeFile{}, errors.New("the image produced an invalid theme")
+	}
+	return theme, nil
+}
+
 // imageThemeValid checks every role is a six-digit hex colour before a theme
 // is written, so a bad input image cannot produce a file the loader rejects.
 func imageThemeValid(theme themeFile) bool {
@@ -308,24 +329,13 @@ func handleThemeFromImageCommand(args []string) (bool, int) {
 		fmt.Fprintln(os.Stderr, "usage: JukaHub --theme-from-image <image> <out.json> [name]")
 		return true, 2
 	}
-	f, err := os.Open(args[1])
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "JukaHub: theme from image:", err)
-		return true, 1
-	}
-	img, _, err := image.Decode(f)
-	_ = f.Close()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "JukaHub: theme from image:", err)
-		return true, 1
-	}
 	name := filepath.Base(args[1])
 	if len(args) == 4 {
 		name = args[3]
 	}
-	theme := themeFromImage(img, name)
-	if !imageThemeValid(theme) {
-		fmt.Fprintln(os.Stderr, "JukaHub: theme from image: the image produced an invalid colour")
+	theme, err := themeFromImageFile(args[1], name)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "JukaHub: theme from image:", err)
 		return true, 1
 	}
 	data, err := json.MarshalIndent(theme, "", "  ")

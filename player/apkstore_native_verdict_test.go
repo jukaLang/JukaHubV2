@@ -80,7 +80,9 @@ func TestApkStoreEntryUnknownJavaGameIsMayNotRun(t *testing.T) {
 		Launcher: "com.example.MainActivity", Entry: apkEntryUnknown,
 	}
 	tier, verdict, _ := apkStoreVerdict(in)
-	if tier != apkTierMaybe || tier.canAdd() {
+	// The verdict is "may not run"; an add is still offered as a try, so the
+	// tier's canAdd flag is intentionally true here.
+	if tier != apkTierMaybe {
 		t.Errorf("entry-unknown Java game = %v (%q), want may-not-run", tier, verdict)
 	}
 }

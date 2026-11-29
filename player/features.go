@@ -333,6 +333,9 @@ func feBack(config *Config) {
 	if bgmPickBack(config) {
 		return
 	}
+	if themeImagePickBack(config) {
+		return
+	}
 	if chatPickBack(config) {
 		return
 	}
@@ -406,6 +409,11 @@ func feEnterFocused(config *Config) {
 	}
 	// Picking background music: A chooses an audio file; folders still open.
 	if el, ok := sceneDynamicListElement(config.Scenes[currentSceneIndex]); ok && el.Variable == "fe_entries" && bgmPickFromFiles(config, entry) {
+		return
+	}
+	// Picking a picture for a theme: A chooses it and the new palette is
+	// applied at once; folders still open (themeimage.go).
+	if el, ok := sceneDynamicListElement(config.Scenes[currentSceneIndex]); ok && el.Variable == "fe_entries" && themeImagePickFromFiles(config, entry) {
 		return
 	}
 	// Picking files for the chat: A attaches the file (or the rows X marked)

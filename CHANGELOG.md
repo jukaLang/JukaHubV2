@@ -11,6 +11,16 @@ what the About screen and the updater read.
 
 ### Added
 
+- Build root: `build` and `check` now run as an unprivileged `jukabuild` user (via `chroot ... runuser`), owning only `DEPS_PREFIX`, `/tmp/jukahub-*` and `player/native/bin`; `create` and package installs stay root. Shell syntax checked.
+
+- Keyboard profiles: `--key-profile list|save|name|file.json` validates key combos against a small action allowlist, rejects duplicate bindings and stores named profiles in `jukauser.json`; scene-specific bindings win over global ones. Community widgets: `--widget list|status|add|remove|grid` manages a six-widget catalogue, stores enabled ids and packs them into a bounded row-major grid. Both have pure, tested parsing and persistence.
+
+- Surround layout maths: `JukaHub --surround <from> <to> [samples]` prints ITU channel positions and applies a tested downmix (5.1→stereo, 7.1→5.1). Layout-to-layout mapping stays the identity, upmixing is refused, and short frames count missing channels as silence.
+
+- Two toys: `JukaHub --time-capsule seal|list|open <...>` seals a note until a future date and refuses to reveal the text early (a toy guard, not encryption), and `--secret-code up,right,down,left` matches bounded pad gestures and remembers unlocked ids in `jukauser.json`. Both have pure, tested matching and file round trips.
+
+- Main gained two tiles: **Themes** opens the theme gallery and **From image** borrows the Files screen to make a palette from a picture, saves it as a normal theme and applies it immediately. The bottom row is now eight equal tiles in both shipped configs, with focus-graph edges and tests for the new cards. Theme ids are slugs plus a short path hash so two pictures with the same name stay separate.
+
 - A speedrun stopwatch: `JukaHub --speedrun <game> <start|split|status|splits|finish|reset> [name]` records named splits and a saved personal best in `data/speedruns.json`. A split clock that moves backwards cannot make a split negative; formatting, split maths, best tracking and file round trip are tested. Auto-splitting is not included — it needs game memory reads.
 
 - Kodi remote: `JukaHub --kodi <host[:port]> <ping|status|now|play|pause|stop|next|previous|volume|seek> [arg]` talks JSON-RPC to a box on the LAN. Credentials come from `KODI_USER`/`KODI_PASS` rather than the command line; requests, replies, Kodi errors and now-playing titles are tested against a local server.

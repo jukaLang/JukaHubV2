@@ -1,6 +1,6 @@
 # JukaHub engineering backlog
 
-Open tasks: **46**.
+Open tasks: **45**.
 
 Open work an agent can finish and check without a person at the device —
 builds, tests, static checks, scripted probes, screenshots it can read — plus
@@ -369,14 +369,6 @@ with a minimal environment, a working directory inside the plugin, a timeout and
 (on Linux) a dropped-privilege user if the image allows; catalogue plugins are
 signed and sideloaded ones say so; an ADR in `docs/adr/` records the sandbox.
 
-### SEC-29 — Build the arm64 parts as an unprivileged user (P3, S)
-**Where.** `.github/scripts/build-root.sh` (`in_root`, `build`, `check`),
-`player/native/build-helpers.sh`, `build-runtimes.sh`.
-**Done when.** `build` and `check` run the scripts as a build user (`chroot
---userspec`) owning only the folders they write (`DEPS_PREFIX`,
-`/tmp/jukahub-*`, `player/native/bin`); `create` and package installs stay
-root; one helper and one Box64 run still pass, with `id` in the log.
-
 ### SEC-30 — Startup lock, the remaining paths (P2, M)
 **Where.** `peernet.go`, `livebuilder.go`, the Steam OpenID return,
 `powersleep.go` and the parked game loop in `main.go`, Reset settings, backup
@@ -466,11 +458,13 @@ written or checked by a Ukrainian speaker, and the catalogue test passes.
 Not tasks yet: each needs a *Why* and a *Done when* before it moves up. Sizes
 are rough.
 
-- **Theme from an image in the gallery** (M): median-cut extraction and the
-  role mapping are done (`--theme-from-image`) with tested colour handling;
-  adding an import button to the builder and the on-device gallery remains.
-- **Toys** (S–M each): time capsule / sealed notes, secret modes, playable
-  credits, virtual pet, retro OS skin pack, arcade kiosk.
+- **Theme from an image in the web builder** (M): Main now has **From image**
+  and **Themes** tiles, with a Files picker that installs and applies the
+  generated palette; an import button in the browser builder is still to do.
+- **More toys** (S–M each): time capsules (`--time-capsule`) and secret pad
+  gestures (`--secret-code`) are done with tested guards and persistence;
+  playable credits, a virtual pet, a retro OS skin pack and an arcade kiosk
+  remain. Wiring gestures to actual hidden modes is still to do.
 - **Randomizer suite** (L): the IPS/BPS applier is done (`--apply-patch`); what remains is generating shuffled patches per game and offering them from the game page.
 - **Speedrun timer in the UI** (M): a stopwatch with named splits and saved
   personal bests is done (`--speedrun`) with tested timing maths; showing it
@@ -489,9 +483,9 @@ are rough.
   Reduce motion.
 - **Per-game hakuX settings** (S): once the package's per-title settings layout
   is known, the game options sheet opens it for Xbox games.
-- **Community widgets** (M): a widget for Home's Widgets layout
-  (`home_widgetdraw.go`) as a sandboxed JSON descriptor (text or a number from a
-  local source, refresh interval) delivered as a package; no code.
+- **Community widget packages** (M): a six-widget catalogue with tested
+  enable/disable rules and row-major grid packing (`--widget`) exists; the
+  descriptor-driven package format and `home_widgetdraw.go` cards remain.
 - **Ghost Challenges for RetroArch games** (L): the arcade games race a
   friend's run since 2026-11-24 (`ghost.go`); for an emulated game, record
   RetroArch's input replay (`-R` / `-P`, a BSV file that starts from a save
@@ -545,12 +539,15 @@ are rough.
   the theme files and the installed package list, reinstalled in one flow.
 - **Import from the stock launcher** (M): MainUI favourites, recents and
   playtime, and muOS collections, offered at the first start.
-- **Discrete 5.1 and 7.1 under spatial audio** (M): each channel from its own
-  virtual loudspeaker (`spatial_dsp.go`), with golden vectors.
+- **Discrete 5.1 and 7.1 in the audio backend** (M): ITU channel positions,
+  identity and downmix matrices are done (`--surround`) with golden vectors;
+  rendering each channel through its own virtual loudspeaker remains.
 - **Steam Input as a hint vocabulary** (S): a non-Steam shortcut is already added by `--add-steam-shortcut`; what remains is naming Steam Input's virtual pad in the hints.
 - **Windows toasts** (S): downloads, alarms and updates as Windows
   notifications while minimised (the AUMID comes with the installer).
-- **Keyboard profiles** (M): key-to-action bindings in the control-profile
-  engine (`inmap*.go`), read by the hint layer.
+- **Keyboard profiles in the input runtime** (M): profile parsing, validation,
+  scene-specific actions and config storage are done (`--key-profile`), with
+  tested combos and allowlisted actions; binding SDL events and the hint layer
+  remains.
 - **Verified dumps** (M): No-Intro and Redump DATs as a package, background
   CRC/SHA-1 checks, Verified / Unknown / Bad dump badges.

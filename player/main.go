@@ -58,6 +58,32 @@ func main() {
 		os.Exit(code)
 	}
 
+	// Community widgets: list the catalogue, enable one and pack a grid.
+	if handled, code := handleWidgetCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Keyboard profiles: validate, list and store key → action bindings.
+	if handled, code := handleKeyProfileCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Surround layouts: `JukaHub --surround <from> <to> [samples]` prints the
+	// channel positions and a tested downmix matrix.
+	if handled, code := handleSurroundCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Secret modes toy: a pad gesture remembers an unlocked id in config.
+	if handled, code := handleSecretCodeCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Time capsule toy: seal a note until a date, list the box, open one.
+	if handled, code := handleTimeCapsuleCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
 	// Speedrun stopwatch: `--speedrun <game> start|split|status|finish|reset`.
 	if handled, code := handleSpeedrunCommand(os.Args[1:]); handled {
 		os.Exit(code)

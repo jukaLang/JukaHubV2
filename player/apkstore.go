@@ -1127,6 +1127,9 @@ func apkStoreInstallEntry(config *Config, e apkStoreCatalogEntry) {
 				body.WriteString("\n\nManifest: could not be read (" + info.ManifestErr + ")")
 			}
 			body.WriteString("\n\nFile: " + path)
+			if !canPlay {
+				body.WriteString("\n\nAndroidRT cannot start games on this machine: " + why)
+			}
 			buttons := []tbxSheetButton{}
 			if info.Tier.canAdd() {
 				if _, already := apkStoreUI.games[info.Path]; already {
@@ -1508,8 +1511,18 @@ func apkStoreOpenCatalogEntry(config *Config, e apkStoreCatalogEntry) {
 			}
 		}
 		if e.downloadable() {
+			installedFromCatalog := false
+			if e.installable() {
+				// Built-in catalog entries that the store can install: once a card
+				// scan lands the APK, installedFromCatalog is set below.
+				if _, ok := apkStoreCatalogInstalled(e); ok {
+					installedFromCatalog = true
+				}
+			}
 			b.WriteString("\n\nThe publisher's APK is checked against its SHA-256 before it is kept (" + humanBytes(e.Size) + ").")
-			if e.installable() && androidRTSupported() {
+			if installedFromCatalog {
+				b.WriteString(" It is installed in Games from this catalogue entry.")
+			} else if e.installable() && androidRTSupported() {
 				b.WriteString(" Its package and native ARM64 entry are checked before it is added to Games. This does not guarantee the app will run: AndroidRT is experimental.")
 				buttons = append(buttons, tbxSheetButton{label: "Install verified APK", primary: !local.Found, run: func() { apkStoreInstallEntry(config, e) }})
 			} else {

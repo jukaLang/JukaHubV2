@@ -279,6 +279,7 @@ func bgmSetPrefs(c *Config, on bool, source string, pct int) {
 func bgmTick(c *Config) {
 	bgmPickTick(c)
 	webPickTick(c)
+	themeImagePickTick(c)
 	bgmBind(c)
 	bgmMainHold.Store(screensaverAsleep() || powerSleepActive() || voiceOrbActive() ||
 		vkVoiceActive() || alarmFiringActive())
