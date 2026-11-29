@@ -260,6 +260,7 @@ func feListDirectory(config *Config) {
 		// why it is empty, rather than a raw error toast over an empty panel.
 		logWarn("features", "File Explorer: cannot read %q: %v", path, err)
 	}
+	list = feFilterEntries(list)
 	feSortEntries(list, feSortModeOf(config))
 	config.Variables.Custom["fe_entries"] = list
 	config.Variables.Custom["fe_path"] = path

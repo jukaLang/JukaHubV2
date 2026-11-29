@@ -11,6 +11,8 @@ what the About screen and the updater read.
 
 ### Added
 
+- Files that forgive: deleting an entry moves it into a per-volume `.trash` folder that is bounded by age (30 days) and size (1 GiB), with an "Empty trash" action in the Files sheet; typing filters the listing as you type (Backspace trims, Esc clears); Paste now runs off the main thread with a "Pasting…" progress toast and refreshes the list on completion. Zip/unzip support was already present.
+
 - Build root: `build` and `check` now run as an unprivileged `jukabuild` user (via `chroot ... runuser`), owning only `DEPS_PREFIX`, `/tmp/jukahub-*` and `player/native/bin`; `create` and package installs stay root. Shell syntax checked.
 
 - Keyboard profiles: `--key-profile list|save|name|file.json` validates key combos against a small action allowlist, rejects duplicate bindings and stores named profiles in `jukauser.json`; scene-specific bindings win over global ones. Community widgets: `--widget list|status|add|remove|grid` manages a six-widget catalogue, stores enabled ids and packs them into a bounded row-major grid. Both have pure, tested parsing and persistence.

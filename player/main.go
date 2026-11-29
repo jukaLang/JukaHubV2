@@ -4844,6 +4844,12 @@ func handleTextInputEvent(e *sdl.TextInputEvent, config *Config) {
 		chatComposerInsert(text)
 		return
 	}
+	// Files: typing filters the listing as you type.
+	if feSceneActive(config) {
+		feSetFilter(feFilter + text)
+		feListDirectory(config)
+		return
+	}
 	if currentSceneIndex >= 0 && currentSceneIndex < len(config.Scenes) {
 		// Route text input to scene-specific handlers.
 		switch config.Scenes[currentSceneIndex].Name {

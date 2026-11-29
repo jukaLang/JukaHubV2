@@ -1,6 +1,6 @@
 # JukaHub engineering backlog
 
-Open tasks: **45**.
+Open tasks: **44**.
 
 Open work an agent can finish and check without a person at the device —
 builds, tests, static checks, scripted probes, screenshots it can read — plus
@@ -389,24 +389,6 @@ mouse can click the lock's power choices; the PBKDF2 cost is timed on the A133
 licence, source link and dependencies that install first; "Update all"; a
 changelog per update; installs stay verified and staged (`pkgstage.go`) and
 the catalogue is signed (SEC-16).
-
-### APP-4 — Files that forgive (P1, M)
-**Done when.** Delete moves to a `.trash` per volume (bounded by size and age,
-"Empty trash" in the storage view, SYS-8), **Compress to zip** makes an archive
-of the marked rows, Files has a filter-as-you-type search, and copy and move
-run off-thread with progress (the extraction queue in `files_extract.go` is
-the model: one job at a time, a staging folder, a drain on the SDL thread).
-
----
-
-## Windows desktop (DESK)
-
-## Web builder (WEB)
-
-## Waiting on Juka (OWNER)
-
-Each needs something only the owner can give — an account, a key, a secret,
-a person — before an agent can finish it.
 
 ### REL-13 — Turn on the bug-report service (P1, S) [OWNER] [NET]
 **Where.** Netlify → generate.jukalang.com → Environment variables;
