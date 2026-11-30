@@ -68,10 +68,10 @@ const (
 	// memSwapQuietAfter: the setup waits this long after start.
 	memSwapQuietAfter = 2 * time.Minute
 	memSwapFileMB     = 256
-	memSwapFileBigMB  = 512
+	memSwapFileBigMB  = 3800
 	memSwapBigFreeGB  = 16 // free space that earns the bigger file
 	memSwapReserveMB  = 1024
-	memSwapZramMaxMB  = 512
+	memSwapZramMaxMB  = 768
 	// memSwapFileSwappiness: the file is a safety net, not a habit.
 	memSwapFileSwappiness = 10
 )
@@ -302,8 +302,20 @@ func memSwapHeaderOK(page []byte, pages uint64) bool {
 // memSwapFileSizeMB is the swap file's size for a card with freeMB free: 0
 // when the card cannot spare it and memSwapReserveMB beside it. Pure.
 func memSwapFileSizeMB(freeMB uint64) uint64 {
+	return memSwapFileSizeMBFor(freeMB, deviceRAMMB())
+}
+
+// memSwapFileSizeMBFor picks the file size from free card space and RAM. A
+// 1 GB handheld gets the larger 512 MB file whenever the card can spare the
+// reserve: ARMSX2 and the other heavy cores can address far more than the
+// device's memory, and the old 256 MB file ran out during long PS2 sessions.
+// Bigger cards keep the same rule for every model. The reserve is never
+// spent, so the card still has room for the game and its saves.
+func memSwapFileSizeMBFor(freeMB, ramMB uint64) uint64 {
 	switch {
 	case freeMB >= memSwapBigFreeGB<<10:
+		return memSwapFileBigMB
+	case ramMB > 0 && ramMB <= memWatchSmallMB && freeMB >= memSwapFileBigMB+memSwapReserveMB:
 		return memSwapFileBigMB
 	case freeMB >= memSwapFileMB+memSwapReserveMB:
 		return memSwapFileMB

@@ -215,7 +215,7 @@ func memSwapZram(totalKB uint64) (string, uint64, error) {
 		_ = os.WriteFile(sys+"/comp_algorithm", []byte("lz4\n"), 0o644)
 	}
 	page := uint64(os.Getpagesize())
-	size := min(totalKB*1024/2, memSwapZramMaxMB<<20) / page * page
+	size := min(totalKB*1024*3/4, memSwapZramMaxMB<<20) / page * page
 	if size < 16<<20 {
 		undo()
 		return "", 0, errors.New("too little RAM for zram")

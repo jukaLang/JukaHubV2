@@ -76,6 +76,11 @@ var raGetRun struct {
 	running bool
 	tries   int  // start-up tries that failed this session
 	told    bool // the Off note was shown
+	// canceledByGame remembers that the last "a game" install was stopped by
+	// the handover when a doomed game took the screen. Without it every
+	// failed launch starts that install again, the next game cancels it
+	// again, and the card never gets a RetroArch.
+	canceledByGame bool
 	// last is this session's latest install, for the diagnostics; look the
 	// start-up's latest look and what it decided, lookAt when.
 	last   raGetOutcome
@@ -115,10 +120,12 @@ func raGetNoteEnd(res raGetResult, err error) {
 	switch {
 	case errors.Is(err, errRaGetPresent):
 		last.note = "a RetroArch turned up on the card meanwhile"
+		raGetRun.canceledByGame = false
 	case err != nil:
 		last.err = firstLine(err.Error())
 	default:
 		last.note = raGetDoneMessage(res, false)
+		raGetRun.canceledByGame = false
 	}
 }
 
@@ -206,11 +213,32 @@ func raGetStart(why string) bool {
 	if !raGetClaim() {
 		return true
 	}
+	// A deliberate press (the tile, a core install) starts a fresh attempt;
+	// only automatic game-failure requests inherit the cancel memory.
+	if why != "a game" {
+		raGetRun.mu.Lock()
+		raGetRun.canceledByGame = false
+		raGetRun.mu.Unlock()
+	}
 	go func() {
 		defer raGetRelease()
-		_ = raGetRunFirst(why, false)
+		err := raGetRunFirst(why, false)
+		if why == "a game" && errors.Is(err, context.Canceled) {
+			raGetRun.mu.Lock()
+			raGetRun.canceledByGame = true
+			raGetRun.mu.Unlock()
+			logInfo("emulators", "RetroArch install stopped by a game that could not start; not retried on every launch (open Emulators → RetroArch)")
+		}
 	}()
 	return true
+}
+
+// raGetGameInstallCanceled is the guard raGetLaunchNote reads before it asks
+// for another automatic install after a failed game.
+func raGetGameInstallCanceled() bool {
+	raGetRun.mu.Lock()
+	defer raGetRun.mu.Unlock()
+	return raGetRun.canceledByGame
 }
 
 // raGetRunFirst is one first install with the install bar and the toasts, on
@@ -643,10 +671,14 @@ func raGetLaunchNote() string {
 	switch {
 	case raGetBusy():
 		return " JukaHub is installing RetroArch now (the install bar shows how far): start the game again when it is done."
+	case raGetGameInstallCanceled():
+		// The handover hid the install bar, so "start again when it finishes"
+		// would send the player straight into another exit 127.
+		return " The RetroArch install stopped when this game took the screen. Open Emulators → RetroArch to finish it, then start the game again."
 	case !IsOnline():
 		return " Connect to Wi-Fi: JukaHub then installs TrimUI's newest RetroArch for the " + name + " by itself (or Emulators → RetroArch)."
 	case raGetStart("a game"):
-		return " JukaHub is installing TrimUI's newest RetroArch for the " + name + " now: start the game again when the install bar finishes."
+		return " JukaHub is installing TrimUI's newest RetroArch for the " + name + " now: start the game again when the install finishes."
 	}
 	return ""
 }

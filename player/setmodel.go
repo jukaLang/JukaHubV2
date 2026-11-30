@@ -1824,6 +1824,28 @@ func setBuildSections() []setSection {
 				ps2EmulatorRow(),
 				// "PS2 speed": the PlayStation 2's Speed level (emuspeed.go).
 				ps2SpeedSettingsRow(),
+				// "PS2 uses all cores": the Smart Pro S's A523 has eight;
+				// on by default so the heavy-game boost does not pin ARMSX2
+				// to the four fast ones (emuspeed.go).
+				ps2AllCoresSettingsRow(),
+				// "Auto-download emulators": when a game starts with a core
+				// missing, fetch a compatible one and hold that launch
+				// (autoemugate.go). On by default; hand installs always work.
+				{
+					ID: autoEmuSetting, Label: "Download emulators for games", Kind: setKindToggle,
+					Visible: func(*Config) bool { return IsTrimuiDevice() && emuCoreInstallSupported() },
+					Detail: func(*Config) string {
+						if autoEmuEnabled(appConfig) {
+							return "On · a missing core is downloaded before the game starts"
+						}
+						return "Off · install cores from the Emulators page"
+					},
+					Get: autoEmuEnabled,
+					Set: func(c *Config, on bool) {
+						setStoreBool(c, autoEmuSetting, on)
+						setToast("Download emulators for games: " + setOnOff(on))
+					},
+				},
 				// "PS2 renderer": Automatic, or Vulkan, OpenGL ES or Software
 				// by hand (ps2_video.go).
 				ps2RendererSettingsRow(),

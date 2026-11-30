@@ -86,6 +86,7 @@ const (
 	gameReadyKindFile gameReadyKind = iota
 	gameReadyKindDisc
 	gameReadyKindEmulator
+	gameReadyKindRetroArch
 	gameReadyKindCore
 	gameReadyKindBIOS
 	gameReadyKindController
@@ -213,6 +214,13 @@ func gameReadyCompute(game libraryGame, launcher string, quick bool) gameReadyRe
 		// is checked by the launch path, emuStandaloneLaunchCheck).
 		return res
 	}
+	// The binary the script calls is the first thing that can stop the game.
+	// Check it before the core and BIOS so a card with no RetroArch gets one
+	// clear finding instead of a doomed "Play anyway" and exit 127.
+	if is, ok := gameReadyRetroArchQuick(launcher); ok {
+		res.add(is, gameReadyKindRetroArch, true)
+		return res
+	}
 	var core string
 	var known bool
 	var coreIssues []launchIssue
@@ -289,6 +297,34 @@ func gameReadyCoreBeside(launcher, core string) bool {
 		}
 	}
 	return false
+}
+
+// gameReadyRetroArchQuick reads only the head of a RetroArch launch script and
+// reports the RetroArch binary it calls when that file is missing. It is the
+// gate's cheap form — no walk of the card, no ELF inspection — so it can run
+// on the main thread before a game starts.
+func gameReadyRetroArchQuick(launcher string) (launchIssue, bool) {
+	head, err := gameDiagReadHead(launcher)
+	if err != nil {
+		return launchIssue{}, false
+	}
+	calls := raScriptCallsText(string(head), filepath.Dir(launcher))
+	if len(calls) == 0 {
+		return launchIssue{}, false
+	}
+	called := calls[0]
+	problem, present := raBinaryProblem(called, false)
+	if present || problem == "" || problem != "missing" {
+		return launchIssue{}, false
+	}
+	return launchIssue{
+		Level: int(gameDiagSure),
+		Title: "The launch script could not find RetroArch",
+		Files: []string{called},
+		Where: filepath.Dir(launcher),
+		Detail: filepath.Base(launcher) + " starts " + filepath.Base(called) + ", which is missing. " +
+			"Install RetroArch on the Emulators page, then start this game again.",
+	}, true
 }
 
 // gameReadyCoreQuick is gameDiagCoreIssues without reading the core: the one
@@ -809,12 +845,14 @@ func gameReadySetQuiet(path string, quiet bool) {
 }
 
 // gameReadyNotePlayedAnyway counts a "Play anyway" and reports whether it
-// made the game quiet.
-func gameReadyNotePlayedAnyway(path string) bool {
+// made the game quiet. A certain finding that holds the launch must not be
+// quieted by pressing through it: that turned a missing core into a silent
+// exit 1 with no card the next time.
+func gameReadyNotePlayedAnyway(path string, allowQuiet bool) bool {
 	gameReadyMemoryLoad()
 	g := gameReadyMemory.file.Games[path]
 	g.PlayedAnyway++
-	quieted := !g.Quiet && g.PlayedAnyway >= gameReadyQuietAfter
+	quieted := allowQuiet && !g.Quiet && g.PlayedAnyway >= gameReadyQuietAfter
 	if quieted {
 		g.Quiet = true
 	}

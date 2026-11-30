@@ -2733,6 +2733,14 @@ func renderLyricsTile(renderer *sdl.Renderer, config *Config, font *ttf.Font, li
 	lineH := int32(font.Height()) + 10
 	midY := y + size/2 - lineH/2
 	inner := size - 28
+	// Lyric effect (config: musicLyricEffect): none/fade/slide. Kept cheap:
+	// only alpha/offset, no per-frame allocations.
+	effect := "fade"
+	if config != nil && config.Variables.Custom != nil {
+		if v, ok := config.Variables.Custom["musicLyricEffect"].(string); ok && v != "" {
+			effect = v
+		}
+	}
 
 	for off := -2; off <= 2; off++ {
 		i := idx + off
@@ -2750,8 +2758,115 @@ func renderLyricsTile(renderer *sdl.Renderer, config *Config, font *ttf.Font, li
 			continue
 		}
 		tw, _, _ := font.SizeUTF8(text)
+		ox, oy := int32(0), int32(0)
+		switch effect {
+		case "slide":
+			if off != 0 {
+				oy = int32(off) * 4
+			}
+		case "wave":
+			// sinusoidal vertical offset by line
+			oy = int32(math.Sin(float64(idx+off)*0.9) * 6)
+		case "orbit":
+			// lines orbit around the tile centre
+			ang := float64(off) * 0.6
+			ox = int32(math.Sin(ang) * 8)
+			oy = int32(math.Cos(ang) * 4)
+		case "karaoke":
+			if off == 0 {
+				col = sdl.Color{R: accentColor.R, G: accentColor.G, B: accentColor.B, A: 255}
+			} else {
+				col.A = 120
+			}
+		case "bounce":
+			if off == 0 {
+				oy = int32(math.Abs(math.Sin(float64(idx)*2)) * 6)
+			}
+		case "zoom":
+			if off == 0 {
+				// enlarge current line by drawing twice offset
+				ox = -1
+			}
+		case "glow":
+			if off == 0 {
+				col.A = 255
+			} else {
+				col.A = 100
+			}
+		case "typewriter":
+			if off != 0 {
+				col.A = 0
+			}
+		case "pulse":
+			oy = int32(math.Sin(float64(idx+off)) * 3)
+		case "shake":
+			if off == 0 {
+				ox = int32(math.Sin(float64(idx)*7) * 2)
+			}
+		case "flip":
+			if off < 0 {
+				oy = -oy
+			}
+		case "spiral":
+			ang := float64(off) * 0.8
+			ox = int32(math.Sin(ang) * 10)
+			oy = int32(math.Cos(ang) * 6)
+		case "zigzag":
+			if off%2 == 0 {
+				ox = 6
+			} else {
+				ox = -6
+			}
+		case "drop":
+			if off > 0 {
+				oy = int32(off) * 6
+			}
+		case "rise":
+			if off < 0 {
+				oy = int32(off) * 6
+			}
+		case "scatter":
+			ox = int32((off*7)%9) - 4
+			oy = int32((off*5)%7) - 3
+		case "center":
+			if off != 0 {
+				ox = 0
+				oy = int32(off) * lineH
+			}
+		case "mirror":
+			if off > 0 {
+				oy = -int32(off) * lineH
+			}
+		case "stagger":
+			oy = int32(off)*lineH + int32(math.Sin(float64(off))*2)
+		case "fadeup":
+			if off != 0 {
+				v := 200 - absInt(off)*40
+				if v < 0 {
+					v = 0
+				}
+				col.A = uint8(v)
+			}
+		case "fadecenter":
+			if off != 0 {
+				v := 180 - absInt(off)*50
+				if v < 0 {
+					v = 0
+				}
+				col.A = uint8(v)
+			}
+		case "highlight":
+			if off == 0 {
+				col = sdl.Color{R: 255, G: 220, B: 100, A: 255}
+			}
+		case "none":
+		default: // fade: dim non-current lines further
+			if off != 0 {
+				col.A = 160
+			}
+		}
 		renderText(renderer, config, font, text, col,
-			x+(size-int32(tw))/2, midY+int32(off)*lineH)
+			x+(size-int32(tw))/2+ox, midY+int32(off)*lineH+oy)
 	}
 
 	if idx < 0 {

@@ -233,6 +233,10 @@ func steamSignInPage(w http.ResponseWriter, status int, title, text string) {
 func (s *companionServer) handleSteamStart(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	if startupLocked() {
+		http.Error(w, "startup lock is on", http.StatusForbidden)
+		return
+	}
 	addr := castHost(r.RemoteAddr)
 	now := time.Now()
 	if s.throttled(addr, now) {
@@ -269,6 +273,10 @@ func (s *companionServer) handleSteamStart(w http.ResponseWriter, r *http.Reques
 func (s *companionServer) handleSteamReturn(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	if startupLocked() {
+		http.Error(w, "startup lock is on", http.StatusForbidden)
+		return
+	}
 	addr := castHost(r.RemoteAddr)
 	now := time.Now()
 	if s.throttled(addr, now) {

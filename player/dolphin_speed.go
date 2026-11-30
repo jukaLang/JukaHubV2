@@ -103,13 +103,11 @@ func dolphinSpeedFrom(c *Config) string {
 	return dolphinSpeedAuto
 }
 
-// dolphinSpeedAutoLevel is what Automatic means here: Fastest on the A133P,
-// Fast on any other chip.
+// dolphinSpeedAutoLevel is what Automatic means here: Fastest everywhere, so
+// the handheld gets the most frames it can; a game that needs accuracy can be
+// switched to Fast or "Dolphin's own" in Settings.
 func dolphinSpeedAutoLevel() string {
-	if dolphinSoC() == socA133P {
-		return dolphinSpeedFastest
-	}
-	return dolphinSpeedFast
+	return dolphinSpeedFastest
 }
 
 // dolphinSpeedLevel is the level launches use: fastest, fast or own.

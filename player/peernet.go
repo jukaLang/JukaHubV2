@@ -321,6 +321,10 @@ func peerGuard(pairedOnly bool, next peerHandlerFunc) http.HandlerFunc {
 			http.Error(w, "nearby devices is off on this device", http.StatusServiceUnavailable)
 			return
 		}
+		if startupLocked() {
+			http.Error(w, "JukaHub is locked", http.StatusLocked)
+			return
+		}
 		id := peerRequestFingerprint(r)
 		if id == "" {
 			http.Error(w, "a client certificate is required", http.StatusUnauthorized)

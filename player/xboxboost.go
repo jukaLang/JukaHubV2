@@ -126,6 +126,7 @@ type xboxBoostSession struct {
 	kind    xboxBoostKind
 	target  string
 	label   string
+	system  string // the game's system, when the launch path knows it
 	begun   time.Time
 	applied chan struct{} // closed when the start's background half is done
 
@@ -295,7 +296,7 @@ func xboxBoostPowerConfig(cfg powerProfileConfig) powerProfileConfig {
 // launch already running. Main thread, just before beginLaunchPowerProfile:
 // the cores come online before the launch profile sets their governor, and
 // JukaHub's textures can only be freed here.
-func xboxBoostBegin(kind xboxBoostKind, target, label string) *xboxBoostSession {
+func xboxBoostBegin(kind xboxBoostKind, target, label string, system ...string) *xboxBoostSession {
 	if kind == xboxBoostNone || !xboxBoostSupported() || !xboxBoostEnabled(appConfig) {
 		return nil
 	}
@@ -304,7 +305,11 @@ func xboxBoostBegin(kind xboxBoostKind, target, label string) *xboxBoostSession 
 	if label == "" {
 		label = strings.TrimSuffix(filepath.Base(target), filepath.Ext(target))
 	}
-	s := &xboxBoostSession{kind: kind, target: target, label: label, begun: time.Now(), applied: make(chan struct{})}
+	gameSystem := ""
+	if len(system) > 0 {
+		gameSystem = system[0]
+	}
+	s := &xboxBoostSession{kind: kind, target: target, label: label, system: gameSystem, begun: time.Now(), applied: make(chan struct{})}
 	// The game's own CPU options win over the boost's (gameLaunchPowerConfig
 	// runs after xboxBoostPowerConfig); the summary says so.
 	opts := gameOptionsFor(target)
@@ -481,6 +486,15 @@ func (s *xboxBoostSession) wifiOff() {
 	xboxBoostSaveMarker(marker)
 }
 
+// xboxBoostShouldPin is the per-launch decision: hold the child to the fast
+// cluster, unless this is a PS2 launch that may use all the cores. Pure.
+func xboxBoostShouldPin(system string, config *Config) bool {
+	if canonicalCompatSystem(system) == ps2SystemName && ps2AllCores(config) {
+		return false
+	}
+	return true
+}
+
 // started is called once the game's process has started: its process group
 // goes ahead of the background.
 func (s *xboxBoostSession) started(pid int) {
@@ -488,12 +502,16 @@ func (s *xboxBoostSession) started(pid int) {
 		return
 	}
 	// The fast cluster first: the script has not started the emulator yet,
-	// which inherits it (xboxboost_hub_linux.go).
-	if cpus := xboxBoostPin(pid); cpus != "" {
-		s.mu.Lock()
-		s.pinned = cpus
-		s.details = append(s.details, "game held to the fast cluster (CPUs "+cpus+")")
-		s.mu.Unlock()
+	// which inherits it (xboxboost_hub_linux.go). A PS2 launch keeps all the
+	// cores by default: ARMSX2 can use them and the A523 has four more than
+	// the fast cluster, so pinning would throw them away.
+	if xboxBoostShouldPin(s.system, appConfig) {
+		if cpus := xboxBoostPin(pid); cpus != "" {
+			s.mu.Lock()
+			s.pinned = cpus
+			s.details = append(s.details, "game held to the fast cluster (CPUs "+cpus+")")
+			s.mu.Unlock()
+		}
 	}
 	if err := xboxBoostRenice(pid); err != nil {
 		s.detail(fmt.Sprintf("priority unchanged (%v)", err))

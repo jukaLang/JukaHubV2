@@ -131,6 +131,33 @@ func gameReadyClose(sound bool) {
 	}
 }
 
+// gameReadyHasBlockingIssue reports whether the open card holds a certain
+// finding. Pressing through such a card must never make it quiet.
+func gameReadyHasBlockingIssue() bool {
+	for _, is := range gameReadyUI.issues {
+		if is.block {
+			return true
+		}
+	}
+	return false
+}
+
+// gameReadyNamedCoreInstallable says whether the exact core a launch script
+// names can be installed from the buildbot. The finding already proved the
+// file is missing, so no inventory scan is needed here; the index and the GPU
+// refusal are in memory and cheap to read on the main thread.
+func gameReadyNamedCoreInstallable(file string, index []coreIndexEntry) (string, bool) {
+	name := filepath.Base(file)
+	core := normalizeCoreName(strings.TrimSuffix(name, filepath.Ext(name)))
+	if core == "" || coreGPUNoBuildHere(core) != "" {
+		return "", false
+	}
+	if _, ok := coreIndexEntryFor(index, core); !ok {
+		return "", false
+	}
+	return core, true
+}
+
 // gameReadyFixFor is A: the fix of the first finding that has one.
 func gameReadyFixFor(game libraryGame, res gameReadyResult, issues []gameReadyIssue) (string, func()) {
 	system := game.System
@@ -144,9 +171,27 @@ func gameReadyFixFor(game libraryGame, res gameReadyResult, issues []gameReadyIs
 				return "Get cores", func() { emuMoreCoresStart(system) }
 			}
 			return "Open Emulators", func() { gameReadyOpenEmulators(system) }
+		case gameReadyKindRetroArch:
+			if !IsOnline() {
+				return "Open Emulators", func() { gameReadyOpenEmulators(system) }
+			}
+			// Install while Game Ready still owns the screen, so the game
+			// launch cannot cancel the install it needs.
+			return "Install RetroArch", func() { raGetStart("Game Ready") }
 		case gameReadyKindCore:
 			if !is.block {
 				continue
+			}
+			// Install the exact core the script names when the buildbot
+			// publishes one for this handheld. "Get cores" only offers a
+			// ranked shortlist, so a core like tgbdual was never reachable.
+			if len(is.Files) > 0 && IsOnline() {
+				if core, ok := gameReadyNamedCoreInstallable(is.Files[0], emuPublishedCores()); ok {
+					name := coreConfigDisplayName(core)
+					return "Install " + name, func() {
+						startEmulatorInstall(emuEntry{Name: name, Core: core})
+					}
+				}
 			}
 			if emuMoreCoresAvailableFor(system, true) > 0 {
 				return "Get cores", func() { emuMoreCoresStart(system) }
@@ -276,7 +321,7 @@ func gameReadyPlayAnyway() {
 		return
 	}
 	game, launcher := ui.game, ui.launcher
-	quieted := gameReadyNotePlayedAnyway(game.Path)
+	quieted := gameReadyNotePlayedAnyway(game.Path, !gameReadyHasBlockingIssue())
 	logInfo("library", "Game Ready: %s started anyway", filepath.Base(game.Path))
 	gameReadyClose(false)
 	note := ""

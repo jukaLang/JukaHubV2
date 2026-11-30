@@ -758,6 +758,40 @@ func emuSpeedSettingsRow() setRow {
 	}
 }
 
+const ps2AllCoresKey = "ps2AllCores"
+
+// ps2AllCores reports whether a PS2 launch may use every core. It is on by
+// default: the A523 has eight, and an emulator that can use them should not
+// be held to the four fast ones by the heavy-game boost. A player who finds a
+// game faster when the scheduler keeps the main thread on the fast cluster
+// can turn it off.
+func ps2AllCores(c *Config) bool {
+	if c == nil {
+		return true
+	}
+	return customBool(c.Variables.Custom, ps2AllCoresKey, true)
+}
+
+// ps2AllCoresSettingsRow is the Smart Pro S's "PS2 all cores" switch, next to
+// the PS2 speed row.
+func ps2AllCoresSettingsRow() setRow {
+	return setRow{
+		ID: "ps2AllCores", Label: "PS2 uses all cores", Kind: setKindToggle,
+		Visible: func(c *Config) bool { return DetectDevice() == DeviceTrimuiSmartProS && ps2Enabled(c) },
+		Detail: func(*Config) string {
+			if ps2AllCores(appConfig) {
+				return "On · ARMSX2 may run on all eight A523 cores"
+			}
+			return "Off · the heavy-game boost holds ARMSX2 to the four fast cores"
+		},
+		Get: ps2AllCores,
+		Set: func(c *Config, on bool) {
+			setStoreBool(c, ps2AllCoresKey, on)
+			setToast("PS2 uses all cores: " + setOnOff(on) + " · from the next game")
+		},
+	}
+}
+
 // ps2SpeedSettingsRow is Settings → Games & emulators → "PS2 speed", under
 // "PS2 emulator": the PlayStation 2's own Speed (the Emulation page's row with
 // PlayStation 2 picked, the same key), beside the switches it belongs with,

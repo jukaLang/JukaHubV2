@@ -127,6 +127,9 @@ type launchRecord struct {
 	LogPath string
 	// Notes are facts a launch path adds (the hand-off script's steps).
 	Notes []string
+	// ROMCleanup, if set, removes a temporary extracted ROM directory created
+	// for a non-ASCII archive entry; called when the game exits.
+	ROMCleanup func()
 	// logMark is JukaHub's log line count when the launch began, and
 	// logTitle names the log section ("" for "JukaHub log since the launch").
 	logMark  uint64
