@@ -205,7 +205,7 @@ func renderCastReceiver(renderer *sdl.Renderer, config *Config) {
 		}
 		if font != nil {
 			for i, line := range lines {
-				w, _, _ := font.SizeUTF8(line)
+				w, _, _ := measureUIText(font, line)
 				renderText(renderer, config, font, line, ColorTextSecondary(),
 					(screenWidth-int32(w))/2, screenHeight/2-40+int32(i)*int32(font.Height()+10))
 			}
@@ -235,7 +235,7 @@ func renderCastReceiver(renderer *sdl.Renderer, config *Config) {
 		renderText(renderer, config, font, name, ColorTextSecondary(), 16, screenHeight-28)
 	}
 	if font != nil {
-		w, _, _ := font.SizeUTF8("B to close")
+		w, _, _ := measureUIText(font, "B to close")
 		renderText(renderer, config, font, "B to close", ColorTextTertiary(), screenWidth-int32(w)-16, screenHeight-28)
 	}
 }

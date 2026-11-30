@@ -533,7 +533,7 @@ func renderCommunityBIOSDoctor(renderer *sdl.Renderer, config *Config, font *ttf
 	lineH := int32(font.Height()) + 7
 	// Under the shared page header's measured band, not a number guessed here.
 	y := panelY + headerH + 16
-	charW, _, _ := font.SizeUTF8("M")
+	charW, _, _ := measureUIText(font, "M")
 	if charW < 1 {
 		charW = 1
 	}
@@ -566,7 +566,7 @@ func renderCommunityBIOSDoctor(renderer *sdl.Renderer, config *Config, font *ttf
 	}
 	footer := hintLine(FooterHint{"Up/Down", "Scroll"}, FooterHint{"Y", "Rescan"}, FooterHint{"B", "Back"}) +
 		"   Files stay untouched"
-	fw, _, _ := font.SizeUTF8(footer)
+	fw, _, _ := measureUIText(font, footer)
 	renderText(renderer, config, font, footer, ColorTextTertiary(),
 		panelX+(panelW-int32(fw))/2, panelY+panelH-30)
 }

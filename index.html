@@ -966,6 +966,33 @@
         </div>
     </div>
 
+    <!-- Ask / confirm dialog: the in-app replacement for window.prompt and
+         window.confirm (variable name and value, clear project, delete scene).
+         Same modal pattern as the panels above: labelled, focus-trapped, Escape
+         cancels, and closing returns focus to whatever opened it. -->
+    <div id="askDialog" class="guide-modal" role="dialog" aria-modal="true" aria-labelledby="askTitle" aria-describedby="askMessage" hidden>
+        <div class="guide-backdrop" data-close-ask></div>
+        <form id="askForm" class="guide-content ask-content" novalidate>
+            <div class="guide-header">
+                <div>
+                    <h2 id="askTitle">Enter a value</h2>
+                    <p class="guide-subtitle" id="askMessage" hidden></p>
+                </div>
+            </div>
+            <div class="guide-body ask-body">
+                <div class="ask-field" id="askFieldRow">
+                    <label for="askInput" id="askLabel">Value</label>
+                    <input id="askInput" class="share-url ask-input" type="text" autocomplete="off" spellcheck="false">
+                    <p class="field-help" id="askError" role="alert" hidden></p>
+                </div>
+            </div>
+            <div class="validate-actions">
+                <button type="button" class="action-button" data-close-ask id="askCancel">Cancel</button>
+                <button type="submit" class="action-button primary" id="askConfirm">Save</button>
+            </div>
+        </form>
+    </div>
+
     <!-- Preview chrome: stays visible while the editor chrome is hidden -->
     <div id="previewBar" class="preview-bar" role="toolbar" aria-label="Preview controls" hidden>
         <div class="preview-bar-info">

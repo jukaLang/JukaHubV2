@@ -118,6 +118,111 @@ globalThis.trapDialogFocus = function trapDialogFocus(panel) {
     }).observe(panel, { attributes: true, attributeFilter: ['hidden'] });
   }
 };
+// --- In-app ask/confirm dialog ---------------------------------------------
+// window.prompt and window.confirm stop the whole page, cannot be styled, and
+// are read out by the browser rather than by the app. One dialog replaces both:
+// a labelled text field for the prompt cases, or just a message for the confirm
+// ones. It traps Tab like the other modals, Escape cancels, closing returns the
+// focus to whatever opened it, and every close path settles the promise so the
+// caller's "cancelled" branch always runs.
+let askResolve = null;
+let askOpener = null;
+let askKind = 'ask';
+
+globalThis.closeAskDialog = function closeAskDialog(result) {
+  const dialog = document.getElementById('askDialog');
+  const settle = askResolve;
+  const opener = askOpener;
+  const kind = askKind;
+  const answer = result === undefined ? (kind === 'confirm' ? false : null) : result;
+  askResolve = null;
+  askOpener = null;
+  askKind = 'ask';
+  if (dialog) {
+    dialog.setAttribute('hidden', '');
+    dialog.setAttribute('aria-hidden', 'true');
+  }
+  if (opener && document.contains(opener) && typeof opener.focus === 'function') opener.focus();
+  if (settle) settle(answer);
+};
+
+globalThis.openAskDialog = function openAskDialog(options) {
+  const opts = options || {};
+  const kind = opts.kind === 'confirm' ? 'confirm' : 'ask';
+  const dialog = document.getElementById('askDialog');
+  if (!dialog) return Promise.resolve(kind === 'confirm' ? false : null);
+  // One dialog at a time: a second request cancels the first rather than
+  // leaving its caller waiting on a promise nothing will settle.
+  if (askResolve) closeAskDialog();
+
+  askKind = kind;
+  askOpener = document.activeElement;
+
+  const title = document.getElementById('askTitle');
+  const message = document.getElementById('askMessage');
+  const field = document.getElementById('askFieldRow');
+  const label = document.getElementById('askLabel');
+  const input = document.getElementById('askInput');
+  const error = document.getElementById('askError');
+  const form = document.getElementById('askForm');
+  const confirmBtn = document.getElementById('askConfirm');
+  const cancelBtn = document.getElementById('askCancel');
+
+  title.textContent = opts.title || (kind === 'confirm' ? 'Are you sure?' : 'Enter a value');
+  message.textContent = opts.message || '';
+  message.hidden = !opts.message;
+  label.textContent = opts.label || 'Value';
+  input.value = kind === 'confirm' ? '' : (opts.value == null ? '' : String(opts.value));
+  input.placeholder = opts.placeholder || '';
+  input.removeAttribute('aria-invalid');
+  error.textContent = '';
+  error.hidden = true;
+  field.hidden = kind === 'confirm';
+  confirmBtn.textContent = opts.confirmText || (kind === 'confirm' ? 'Continue' : 'Save');
+  confirmBtn.className = 'action-button primary' + (opts.danger ? ' danger' : '');
+  cancelBtn.textContent = opts.cancelText || 'Cancel';
+
+  const cancel = () => closeAskDialog(kind === 'confirm' ? false : null);
+
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (askKind === 'confirm') {
+      closeAskDialog(true);
+      return;
+    }
+    const value = input.value;
+    const problem = typeof opts.validate === 'function' ? opts.validate(value) : null;
+    if (problem) {
+      // The dialog stays open and says why: the caller never sees an invalid
+      // answer, and the message is in a role=alert plus the live region.
+      error.textContent = problem;
+      error.hidden = false;
+      input.setAttribute('aria-invalid', 'true');
+      input.focus();
+      announce(problem);
+      return;
+    }
+    input.removeAttribute('aria-invalid');
+    closeAskDialog(value);
+  };
+  cancelBtn.onclick = cancel;
+  dialog.querySelectorAll('[data-close-ask]').forEach(el => { el.onclick = cancel; });
+  dialog.onkeydown = event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancel();
+  };
+
+  dialog.removeAttribute('hidden');
+  dialog.setAttribute('aria-hidden', 'false');
+  announce([title.textContent, opts.message].filter(Boolean).join('. '));
+  if (kind === 'confirm') confirmBtn.focus();
+  else { input.focus(); input.select(); }
+
+  return new Promise(resolve => { askResolve = resolve; });
+};
+
 globalThis.controlLabelFor = function controlLabelFor(input) {
   if (!input) return 'edit';
   const group = input.closest('.control-group, .size-group, .field, .form-group');
@@ -201,6 +306,22 @@ globalThis.setupEditorQuality = function setupEditorQuality() {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
       const next = mobileTabs[(index + (event.key === 'ArrowRight' ? 1 : mobileTabs.length - 1)) % mobileTabs.length];
+      next.focus();
+      next.click();
+    });
+  });
+
+  // Inspector tabs: the same arrow-key walk the phone tab strip has. The
+  // markup is a real tablist (role="tab", aria-controls, role="tabpanel"), and
+  // a tablist whose tabs can only be reached with Tab does not behave like one:
+  // Left/Right move the selection, and only the selected tab is a Tab stop.
+  const inspectorTabs = Array.from(document.querySelectorAll('.properties-tab'));
+  inspectorTabs.forEach((tab, index) => {
+    tab.tabIndex = tab.getAttribute('aria-selected') === 'true' ? 0 : -1;
+    tab.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      const next = inspectorTabs[(index + (event.key === 'ArrowRight' ? 1 : inspectorTabs.length - 1)) % inspectorTabs.length];
       next.focus();
       next.click();
     });

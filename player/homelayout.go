@@ -2612,6 +2612,17 @@ func ellipsize(font *ttf.Font, text string, maxW int32) string {
 	return fitTextCached(font, text, maxW)
 }
 
+// ellipsizeRaw is ellipsize for content drawn as written (subtitles, messages):
+// it clips at the same measured width but never looks the text up in the
+// interface catalogue, so a content word that happens to be a key stays as
+// written.
+func ellipsizeRaw(font *ttf.Font, text string, maxW int32) string {
+	if font == nil || maxW <= 0 {
+		return text
+	}
+	return fitTextCachedRaw(font, text, maxW)
+}
+
 func insetRect(rect sdl.Rect, inset int32) sdl.Rect {
 	return sdl.Rect{
 		X: rect.X + inset,

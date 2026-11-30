@@ -136,9 +136,33 @@ static const ApakJMethodDef kSdlActivity[] = {
     { NULL, NULL, 0, NULL },
 };
 
+/* SDLActivity's Java onCreate also hands SDL its HID device manager:
+ * HIDDeviceManager.acquire(this) constructs the manager, and that constructor
+ * calls the native HIDDeviceRegisterCallback. The native is what remembers the
+ * JavaVM (env->GetJavaVM into hidapi's g_JVM) and the callback class, and the
+ * bundled hidapi attaches its own thread through that JavaVM in hid_init().
+ * Without the call, the first SDL_Init that touches joysticks dereferences a
+ * null JavaVM (PLATFORM_hid_init, `AttachCurrentThread` on x0 = 0); this host
+ * has no USB or Bluetooth HID manager, so the manager reports no devices. */
+#define SDL_HID_MANAGER "org/libsdl/app/HIDDeviceManager"
+
+IMPL(sdl_hid_true) { c->ret.z = 1; }
+IMPL(sdl_hid_minus1) { c->ret.i = -1; }
+
+static const ApakJMethodDef kSdlHidManager[] = {
+    { "initialize", "(ZZ)Z", 1, sdl_hid_true },
+    { "openDevice", "(I)Z", 1, sdl_false_ },
+    { "sendOutputReport", "(I[B)I", 1, sdl_hid_minus1 },
+    { "sendFeatureReport", "(I[B)I", 1, sdl_hid_minus1 },
+    { "getFeatureReport", "(I[B)Z", 1, sdl_false_ },
+    { "closeDevice", "(I)V", 1, sdl_noop },
+    { NULL, NULL, 0, NULL },
+};
+
 static void sdlDefine(void) {
     static const ApakJClassDef defs[] = {
         { SDL_ACTIVITY, "android/app/Activity", kSdlActivity, NULL },
+        { SDL_HID_MANAGER, "java/lang/Object", kSdlHidManager, NULL },
         { NULL, NULL, NULL, NULL },
     };
     apak_jniDefineAll(defs);
@@ -159,6 +183,32 @@ static int sdlCallOn(void *env, const char *name, const char *sig, const ApakJVa
 static int sdlCall(const char *name, const char *sig, const ApakJValue *args, ApakJValue *ret) {
     return sdlCallOn(apak_jniMainEnv(), name, sig, args, ret);
 }
+
+/* SDLActivity.onCreate also sets up the two Java manager classes SDL talks to
+ * (audio devices and controllers). Their natives are registered on those
+ * classes by SDL's JNI_OnLoad; Java calls them before starting SDL_main, and
+ * SDL_INIT_GAMECONTROLLER expects the controller manager to be set up. */
+/* apak_ldCallSymbolEverywhere's shape: (function we called, arg1, arg2). */
+static void callHidRegister(void *p, void *env, void *thiz) {
+    ((void (*)(void *, void *))p)(env, thiz);
+}
+
+static void sdlCallClass(const char *cls, const char *name, const char *sig) {
+    ApakJClass *c = apak_jniFindClass(cls);
+    if (!c) return;
+    apak_jniCallNative(apak_jniMainEnv(), (ApakJObject *)c, cls, name, sig, NULL, NULL);
+}
+
+/* bionicld.c: the loaded library's own copy, for SDL_GetError below. Weak so
+ * the host SDL driver test (which has no bionic loader) links without it. */
+#if defined(__linux__)
+void *apak_ldSymBundled(const char *name) __attribute__((weak));
+int apak_ldFindExporter(const char *symbol, char *out, size_t cap) __attribute__((weak));
+void *apak_ldOpen(const char *nameOrPath) __attribute__((weak));
+void *apak_ldSymSelf(void *handle, const char *name) __attribute__((weak));
+void apak_ldCallSymbolEverywhere(const char *symbol, void (*fn)(void *, void *, void *), void *a,
+                                 void *b) __attribute__((weak));
+#endif
 
 struct SdlMain {
     const char *lib;
@@ -198,7 +248,20 @@ static void *sdlMainThread(void *arg) {
     apak_jniRelease(func);
     apak_jniRelease(args);
     m->status = status;
-    fprintf(stderr, SDL_TAG "%s returned %d\n", m->func, status);
+    if (status != 0) {
+        /* The game's own main usually reports the reason through SDL's log;
+         * this is the error string it left behind, so a failed start names a
+         * cause instead of only a status. */
+        typedef const char *(*GetErrorFn)(void);
+        GetErrorFn getError = NULL;
+#if defined(__linux__)
+        if (apak_ldSymBundled) getError = (GetErrorFn)apak_ldSymBundled("SDL_GetError");
+#endif
+        fprintf(stderr, SDL_TAG "%s returned %d%s%s\n", m->func, status, getError ? "; SDL error: " : "",
+                getError ? getError() : "");
+    } else {
+        fprintf(stderr, SDL_TAG "%s returned 0\n", m->func);
+    }
     pthread_mutex_lock(&g_main.lock);
     g_main.done = 1;
     g_main.status = status;
@@ -285,6 +348,40 @@ int runSdl2Activity(ActivityRunner *runner, const char *libPath, const char *fun
     /* The surface and its size exist before SDL_main, as they do on a device
      * after onResume: SDL's video init reads Android_SurfaceWidth/Height and
      * asks Java for the Surface. */
+    sdlCallClass("org/libsdl/app/SDLAudioManager", "nativeSetupJNI", "()V");
+    sdlCallClass("org/libsdl/app/SDLControllerManager", "nativeSetupJNI", "()V");
+    /* HIDDeviceManager.acquire(activity) — see kSdlHidManager above. SDL calls
+     * this from Java before SDL_main, and its native half is what gives SDL's
+     * bundled hidapi a JavaVM to attach with. */
+    {
+        ApakJObject *mgr = apak_jniNewInstance(SDL_HID_MANAGER);
+        int ok = 0;
+        if (mgr) {
+            /* The native that fills hidapi's JavaVM lives in whichever library
+             * carries SDL's Java glue. An APK that ships libSDL2.so (Cataclysm,
+             * SRB2) can carry it twice — libSDL2.so and a copy linked into the
+             * app — and each copy has its own hidapi statics, so every exporter
+             * is called, not just the first one found. */
+#if defined(__linux__)
+            if (apak_ldCallSymbolEverywhere) {
+                apak_ldCallSymbolEverywhere(
+                    "Java_org_libsdl_app_HIDDeviceManager_HIDDeviceRegisterCallback", callHidRegister,
+                    apak_jniMainEnv(), mgr);
+                ok = 1;
+            }
+#endif
+            if (!ok && apak_jniCallNative(apak_jniMainEnv(), mgr, SDL_HID_MANAGER, "HIDDeviceRegisterCallback",
+                                          "()V", NULL, NULL) == 0) {
+                ok = 1;
+            }
+        }
+        if (ok)
+            fprintf(stderr, SDL_TAG "HIDDeviceManager registered (no USB/Bluetooth HID devices on this host)\n");
+        else
+            fprintf(stderr, SDL_TAG "no HIDDeviceRegisterCallback in this SDL build — hidapi would start without a JavaVM\n");
+        apak_jniRelease(mgr);
+    }
+
     memset(a, 0, sizeof a);
     a[0].i = w;
     a[1].i = h;

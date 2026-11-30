@@ -126,9 +126,18 @@ func raGameAchievementList(raw json.RawMessage) ([]raGameAchievement, error) {
 	if err := json.Unmarshal(trimmed, &byID); err != nil {
 		return nil, errors.New("achievements list is neither an object nor an array")
 	}
+	// JSON objects have no order and Go's map walk is deliberately random.
+	// The API keys these by id, so walk the keys in order: a hand-edited
+	// duplicate id then keeps its first (the real) entry in raGameCleanList
+	// instead of whichever copy the map happened to visit last.
+	keys := make([]string, 0, len(byID))
+	for key := range byID {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
 	list = make([]raGameAchievement, 0, len(byID))
-	for _, a := range byID {
-		list = append(list, a)
+	for _, key := range keys {
+		list = append(list, byID[key])
 	}
 	return list, nil
 }

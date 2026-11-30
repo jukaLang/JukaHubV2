@@ -435,7 +435,7 @@ func renderThemeCommunityPanel(renderer *sdl.Renderer, config *Config) {
 			if focused {
 				hintColor = focusColor
 			}
-			hw, _, _ := font.SizeUTF8(hint)
+			hw, _, _ := measureUIText(font, hint)
 			renderText(renderer, config, font, hint, hintColor, r.X+r.W-int32(hw)-16, valueY)
 		}
 	}
@@ -448,7 +448,7 @@ func renderThemeCommunityPanel(renderer *sdl.Renderer, config *Config) {
 	if themeCommunityPanel.detail {
 		footer = hintLine(FooterHint{"A", "Install"}, FooterHint{"D-Pad", "Next theme"}, FooterHint{"B", "Back"})
 	}
-	fw, _, _ := font.SizeUTF8(footer)
+	fw, _, _ := measureUIText(font, footer)
 	renderText(renderer, config, font, footer, ColorTextTertiary(),
 		panelX+(panelW-int32(fw))/2, panelY+panelH-30)
 }

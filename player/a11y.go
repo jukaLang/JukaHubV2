@@ -1880,7 +1880,7 @@ func renderAccessibilityPanel(renderer *sdl.Renderer, config *Config) {
 			if focused {
 				value = "< " + value + " >"
 			}
-			vw, _, _ := font.SizeUTF8(value)
+			vw, _, _ := measureUIText(font, value)
 			renderText(renderer, config, font, value, color, r.X+r.W-16-int32(vw), r.Y+10+(medH-smallH)/2)
 		}
 	}

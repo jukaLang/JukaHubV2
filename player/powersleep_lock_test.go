@@ -82,6 +82,7 @@ func TestFrameDrainResumesParkedGame(t *testing.T) {
 		bootLockSlept.Store(false)
 	}()
 	bootLock.mode = bootLockModeOff
+	bootLockSlept.Store(false)
 	bootLockWakeArmed.Store(true)
 	powerSleepRelease(h.held(4545))
 	if h.resumed.Load() != 0 || !powerSleepParked.Load() {

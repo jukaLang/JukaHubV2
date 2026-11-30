@@ -122,7 +122,7 @@ func mlDrawCover(renderer *sdl.Renderer, config *Config, box sdl.Rect, app mlApp
 		return
 	}
 	glyph := appGridGlyph(app.Title)
-	gw, gh, _ := medium.SizeUTF8(glyph)
+	gw, gh, _ := measureUIText(medium, glyph)
 	renderText(renderer, config, medium, glyph, ColorTextPrimary(), box.X+(box.W-int32(gw))/2, box.Y+(box.H-int32(gh))/2)
 }
 

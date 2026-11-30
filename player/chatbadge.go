@@ -139,7 +139,7 @@ func (h *HomeLayout) drawHomeChatBadge(renderer *sdl.Renderer, fonts HomeFonts, 
 	if font == nil {
 		return
 	}
-	tw, th, err := font.SizeUTF8(label)
+	tw, th, err := measureUIText(font, label)
 	if err != nil || tw <= 0 {
 		return
 	}

@@ -288,7 +288,8 @@ globalThis.setupMobileElementAdding = function setupMobileElementAdding() {
     item.addEventListener('click', () => {
       setMobileElementMenuOpen(false);
       // Add element to center of canvas
-      addElement(component.type, canvasWidth / 2 - 60, canvasHeight / 2 - 20);
+      const added = addElement(component.type, canvasWidth / 2 - 60, canvasHeight / 2 - 20);
+      if (added) showToast(`${component.name} added to ${currentScene}`, 'success');
     });
     mobileMenu.appendChild(item);
   });

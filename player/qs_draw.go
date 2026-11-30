@@ -1109,7 +1109,7 @@ func qsDrawFooter(renderer *sdl.Renderer, config *Config, f qsFonts, g qsGeom) {
 		netW, _ := measureText(font, "! Offline")
 		room := g.panel.W - 2*qsPadX - netW - 16
 		line := batteryETALevelLine(bat, getBatteryCharging(), "Charging", "On cable", batteryETA(), func(s string) bool {
-			w, _, _ := font.SizeUTF8(s)
+			w, _, _ := measureUIText(font, s)
 			return int32(w) <= room
 		})
 		renderText(renderer, config, font, line, WithAlpha(ColorTextSecondary(), 200), g.panel.X+qsPadX, infoY)

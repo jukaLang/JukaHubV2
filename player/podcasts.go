@@ -1151,12 +1151,12 @@ func renderPodcastPanel(renderer *sdl.Renderer, config *Config) {
 			renderText(renderer, config, font, title, titleCol, rect.X+14, rect.Y+8)
 			if podcastIsNew(ep) {
 				badge := "NEW"
-				bw, _, _ := font.SizeUTF8(badge)
+				bw, _, _ := measureUIText(font, badge)
 				renderText(renderer, config, font, badge, WithAlpha(focus, 230), rect.X+rect.W-int32(bw)-14, rect.Y+8)
 			} else {
 				meta := podcastEpisodeMeta(ep)
 				if meta != "" {
-					mw, _, _ := font.SizeUTF8(meta)
+					mw, _, _ := measureUIText(font, meta)
 					renderText(renderer, config, font, meta, ColorTextTertiary(), rect.X+rect.W-int32(mw)-14, rect.Y+8)
 				}
 			}
@@ -1200,7 +1200,7 @@ func renderPodcastPanel(renderer *sdl.Renderer, config *Config) {
 		FooterHint{"Start / Del", "Unsubscribe"},
 		FooterHint{"B / Esc", "Close"},
 	)
-	if fw, _, _ := font.SizeUTF8(footer); int32(fw) > panelW-48 {
+	if fw, _, _ := measureUIText(font, footer); int32(fw) > panelW-48 {
 		footer = hintLine(
 			FooterHint{"A", "Open"},
 			FooterHint{"X", "Add Feed"},
@@ -1211,7 +1211,7 @@ func renderPodcastPanel(renderer *sdl.Renderer, config *Config) {
 			FooterHint{"B / Esc", "Close"},
 		)
 	}
-	fw, _, _ := font.SizeUTF8(footer)
+	fw, _, _ := measureUIText(font, footer)
 	renderText(renderer, config, font, footer, ColorTextTertiary(), panelX+(panelW-int32(fw))/2, panelY+panelH-footerH+6)
 }
 

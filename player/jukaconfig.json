@@ -1,4 +1,5 @@
 {
+  "schemaVersion": 1,
   "AppName": "JukaHub",
   "Version": "0.4.0",
   "Width": 1280,
@@ -10,19 +11,19 @@
   "description": "",
   "variables": {
     "buttonColor": {
-      "r": 0,
-      "g": 0,
-      "b": 0
+      "r": 46,
+      "g": 64,
+      "b": 97
     },
     "labelColor": {
-      "r": 0,
-      "g": 0,
-      "b": 0
+      "r": 248,
+      "g": 250,
+      "b": 252
     },
     "inputColor": {
-      "r": 0,
-      "g": 0,
-      "b": 0
+      "r": 28,
+      "g": 40,
+      "b": 57
     },
     "backgroundImage": "background.jpg",
     "fonts": {},
@@ -33,30 +34,40 @@
     "screenWidth": 1280,
     "screenHeight": 720,
     "tools_path": "",
-    "fileExplorerRoot": "",
+    "fileExplorerRoot": "/media",
     "weatherEnabled": false,
     "weatherUnit": "",
     "tspUsername": "",
     "playbackResolution": "720",
     "reducedMotion": true,
-    "netPlayEnabled": true,
-    "swapABButtons": false,
     "lowPower": true,
+    "powerMode": "",
+    "transition": "fade",
+    "focusMotion": "scale",
+    "idleMotion": "ambient",
+    "listScroll": "snap",
+    "ledSync": false,
+    "gridColumns": 5,
+    "searchWidth": 940,
+    "dynamicBg": false,
+    "screensaverTimeout": 0,
+    "clock12": false,
+    "netPlayEnabled": true,
+    "videoPlayerEnabled": false,
+    "screensaverEnabled": false,
+    "launcherEnabled": false,
+    "externalAppEnabled": false,
+    "packageRepoEnabled": false,
+    "themeGalleryEnabled": false,
+    "deviceModel": "",
+    "targetPlatform": "",
+    "defaultOrientation": "",
+    "accentColor": "",
     "Custom": {
       "BackgroundImage": "background.jpg",
-      "ButtonColor": "#2E4061",
-      "Custom": {
-        "discord_token_type": "bot",
-        "google_api_key": "",
-        "groq_api_key": "",
-        "groq_model": "openai/gpt-oss-120b",
-        "youtube_cookies_file": ""
-      },
       "FileExplorerRoot": "/media",
       "Fullscreen": true,
       "GridColumns": 5,
-      "InputColor": "#1C2839",
-      "LabelColor": "#F8FAFC",
       "PlaybackResolution": "720",
       "ScreenHeight": 720,
       "ScreenWidth": 1280,
@@ -64,21 +75,27 @@
       "TSPUsername": "",
       "WeatherEnabled": false,
       "WeatherUnit": "",
+      "buttonColor": "#2e4061",
       "chat_input": "hi",
       "diskpie_data": {
+        "Pct": 0,
         "Total": 0,
-        "Used": 0,
-        "Pct": 0
-      }
+        "Used": 0
+      },
+      "inputColor": "#1c2839",
+      "labelColor": "#f8fafc",
+      "swapABButtons": false
     }
   },
   "channel_profile": {
     "channel_id": "975787212954275916",
-    "token": "ENC:default-v3-enhanced/985e49a4a499a71e1683dff6e5174bdc024f5f3c267d2622c01228ae887d7f2bebcd484ff75984ed2a5f62a4caa8e2d73f0aa9470d28dffc83f1d5f4fe1fc5ce0c1401552d81c5e2aa7e9464d86e68558a97ffe0389a5958955f74ef4acd31d7a0b16300"
+    "token": "ENC:device-ce99b165/289d0275e6200ca5a89245d50218e78d09f4991072928440a1be02a4909f17bcf7b51f2d4c3f68f0c46f3d5db116a87d9ebb6bb07c4e761e84757afbcd66d2fba37954f9b3f1c5c60959ee41a2b79693f87058b07c7335bfdb806b7f4157876abebabffc"
   },
   "scenes": [
     {
       "name": "Main",
+      "icon": "*",
+      "description": "Home screen",
       "background": "#0B0F17",
       "layout": "home",
       "elements": [
@@ -86,12 +103,12 @@
           "type": "button",
           "text": "Continue",
           "color": "#F8FAFC",
-          "x": "32",
-          "y": "160",
+          "x": 32,
+          "y": 160,
           "font": "",
           "bgColor": "#171F2E",
           "trigger": "change_scene:Tube",
-          "triggerTarget": "",
+          "triggerTarget": "Tube",
           "triggerValue": "",
           "image": "",
           "width": "480",
@@ -106,22 +123,27 @@
           "style": "tile",
           "icon": "continue",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
           "text": "Media",
           "color": "#F8FAFC",
-          "x": "528",
-          "y": "160",
+          "x": 528,
+          "y": 160,
           "font": "",
           "bgColor": "#1E3A8A",
           "trigger": "change_scene:Tube",
-          "triggerTarget": "",
+          "triggerTarget": "Tube",
           "triggerValue": "",
           "image": "",
           "width": "720",
@@ -136,22 +158,27 @@
           "style": "tile",
           "icon": "media",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
           "text": "Files",
           "color": "#F8FAFC",
-          "x": "648",
-          "y": "496",
+          "x": 648,
+          "y": 496,
           "font": "",
           "bgColor": "#0F766E",
           "trigger": "change_scene:FileExplorer",
-          "triggerTarget": "",
+          "triggerTarget": "FileExplorer",
           "triggerValue": "",
           "image": "",
           "width": "138",
@@ -166,22 +193,27 @@
           "style": "tile",
           "icon": "files",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
           "text": "Packages",
           "color": "#F8FAFC",
-          "x": "774",
-          "y": "328",
+          "x": 774,
+          "y": 328,
           "font": "",
           "bgColor": "#9A3412",
           "trigger": "change_scene:Packages",
-          "triggerTarget": "",
+          "triggerTarget": "Packages",
           "triggerValue": "",
           "image": "",
           "width": "229",
@@ -196,22 +228,27 @@
           "style": "tile",
           "icon": "packages",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
           "text": "Chat",
           "color": "#F8FAFC",
-          "x": "340",
-          "y": "496",
+          "x": 340,
+          "y": 496,
           "font": "",
           "bgColor": "#5B21B6",
           "trigger": "change_scene:Chat",
-          "triggerTarget": "",
+          "triggerTarget": "Chat",
           "triggerValue": "",
           "image": "",
           "width": "138",
@@ -226,22 +263,27 @@
           "style": "tile",
           "icon": "chat",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
           "text": "Favorites",
           "color": "#F8FAFC",
-          "x": "32",
-          "y": "496",
+          "x": 32,
+          "y": 496,
           "font": "",
           "bgColor": "#9D174D",
           "trigger": "change_scene:Favorites",
-          "triggerTarget": "",
+          "triggerTarget": "Favorites",
           "triggerValue": "",
           "image": "",
           "width": "138",
@@ -256,22 +298,27 @@
           "style": "tile",
           "icon": "favorites",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
           "text": "Apps",
           "color": "#F8FAFC",
-          "x": "1019",
-          "y": "328",
+          "x": 1019,
+          "y": 328,
           "font": "",
           "bgColor": "#334155",
           "trigger": "change_scene:Apps",
-          "triggerTarget": "",
+          "triggerTarget": "Apps",
           "triggerValue": "",
           "image": "",
           "width": "229",
@@ -286,22 +333,27 @@
           "style": "tile",
           "icon": "apps",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
           "text": "Settings",
           "color": "#F8FAFC",
-          "x": "802",
-          "y": "496",
+          "x": 802,
+          "y": 496,
           "font": "",
           "bgColor": "#475569",
           "trigger": "change_scene:Settings",
-          "triggerTarget": "",
+          "triggerTarget": "Settings",
           "triggerValue": "",
           "image": "",
           "width": "138",
@@ -316,18 +368,23 @@
           "style": "tile",
           "icon": "settings",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
           "text": "Themes",
           "color": "#F8FAFC",
-          "x": "956",
-          "y": "496",
+          "x": 956,
+          "y": 496,
           "font": "",
           "bgColor": "#475569",
           "trigger": "community_themes",
@@ -346,18 +403,23 @@
           "style": "tile",
           "icon": "palette",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
           "text": "From image",
           "color": "#F8FAFC",
-          "x": "1110",
-          "y": "496",
+          "x": 1110,
+          "y": 496,
           "font": "",
           "bgColor": "#475569",
           "trigger": "theme_from_image",
@@ -376,18 +438,23 @@
           "style": "tile",
           "icon": "image",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
           "text": "Tools",
           "color": "#F8FAFC",
-          "x": "494",
-          "y": "496",
+          "x": 494,
+          "y": 496,
           "font": "",
           "bgColor": "#0E7490",
           "trigger": "",
@@ -406,18 +473,23 @@
           "style": "tile",
           "icon": "tools",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
           "text": "Browser",
           "color": "#F8FAFC",
-          "x": "186",
-          "y": "496",
+          "x": 186,
+          "y": 496,
           "font": "",
           "bgColor": "#0369A1",
           "trigger": "",
@@ -436,22 +508,27 @@
           "style": "tile",
           "icon": "browser",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
           "text": "Games",
           "color": "#F8FAFC",
-          "x": "528",
-          "y": "328",
+          "x": 528,
+          "y": 328,
           "font": "",
           "bgColor": "#15803D",
           "trigger": "change_scene:Games",
-          "triggerTarget": "",
+          "triggerTarget": "Games",
           "triggerValue": "",
           "image": "",
           "width": "230",
@@ -466,18 +543,23 @@
           "style": "tile",
           "icon": "emulator",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
           "text": "Exit",
           "color": "#F8FAFC",
-          "x": "48",
-          "y": "674",
+          "x": 48,
+          "y": 674,
           "font": "",
           "bgColor": "#334155",
           "trigger": "",
@@ -496,18 +578,23 @@
           "style": "tile",
           "icon": "exit",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "*",
-      "description": "Home screen"
+      ]
     },
     {
       "name": "Tube",
+      "icon": "~",
+      "description": "Video browser",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -535,11 +622,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -565,11 +657,16 @@
           "style": "dark",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -595,11 +692,16 @@
           "style": "dark",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -625,11 +727,16 @@
           "style": "dark",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -655,11 +762,16 @@
           "style": "dark",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "searchresults",
@@ -685,11 +797,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "video",
@@ -715,18 +832,58 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
+        },
+        {
+          "type": "button",
+          "text": "Streams",
+          "color": "$labelColor",
+          "x": 1084,
+          "y": 72,
+          "font": "",
+          "bgColor": "$buttonColor",
+          "trigger": "ip_open",
+          "triggerTarget": "",
+          "triggerValue": "",
+          "image": "",
+          "width": "116",
+          "height": "48",
+          "video": "",
+          "variable": "",
+          "command": "",
+          "listVariable": "",
+          "columns": 0,
+          "rows": 0,
+          "placeholder": "",
+          "style": "",
+          "icon": "",
+          "jsonPath": "",
+          "source": "",
+          "autoRefresh": false,
+          "externalAppPath": "",
+          "externalAppReturn": "",
+          "variableChange": "",
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "~",
-      "description": "Video browser"
+      ]
     },
     {
       "name": "IPStream",
+      "icon": "\u003e\u003e",
+      "description": "IP video streams",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -754,11 +911,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -784,11 +946,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "video",
@@ -814,11 +981,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "label",
@@ -844,18 +1016,58 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
+        },
+        {
+          "type": "button",
+          "text": "Channels",
+          "color": "$labelColor",
+          "x": 912,
+          "y": 72,
+          "font": "",
+          "bgColor": "$buttonColor",
+          "trigger": "ip_open",
+          "triggerTarget": "",
+          "triggerValue": "",
+          "image": "",
+          "width": "160",
+          "height": "48",
+          "video": "",
+          "variable": "",
+          "command": "",
+          "listVariable": "",
+          "columns": 0,
+          "rows": 0,
+          "placeholder": "",
+          "style": "",
+          "icon": "",
+          "jsonPath": "",
+          "source": "",
+          "autoRefresh": false,
+          "externalAppPath": "",
+          "externalAppReturn": "",
+          "variableChange": "",
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": ">>",
-      "description": "IP video streams"
+      ]
     },
     {
       "name": "FileExplorer",
+      "icon": "+",
+      "description": "Browse files",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -883,26 +1095,31 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "+",
-      "description": "Browse files"
+      ]
     },
     {
       "name": "MusicPlayer",
+      "icon": "~",
+      "description": "Audio player: plays songs from any folder with a playlist",
       "background": "#0B0F17",
       "layout": "",
-      "elements": [],
-      "icon": "~",
-      "description": "Audio player: plays songs from any folder with a playlist"
+      "elements": []
     },
     {
       "name": "LiveTV",
+      "icon": "TV",
+      "description": "Live television",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -930,11 +1147,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -960,11 +1182,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -975,7 +1202,7 @@
           "font": "",
           "bgColor": "$buttonColor",
           "trigger": "change_scene:Podcasts",
-          "triggerTarget": "",
+          "triggerTarget": "Podcasts",
           "triggerValue": "",
           "image": "",
           "width": "220",
@@ -990,18 +1217,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "TV",
-      "description": "Live television"
+      ]
     },
     {
       "name": "Podcasts",
+      "icon": "P",
+      "description": "Podcast player",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -1029,11 +1261,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -1059,11 +1296,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -1074,7 +1316,7 @@
           "font": "",
           "bgColor": "$buttonColor",
           "trigger": "change_scene:LiveTV",
-          "triggerTarget": "",
+          "triggerTarget": "LiveTV",
           "triggerValue": "",
           "image": "",
           "width": "140",
@@ -1089,11 +1331,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "label",
@@ -1119,18 +1366,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "dynamiclist",
           "text": "",
           "color": "#141B2B",
           "x": 24,
-          "y": 148,
+          "y": 164,
           "font": "",
           "bgColor": "",
           "trigger": "",
@@ -1138,7 +1390,7 @@
           "triggerValue": "",
           "image": "",
           "width": "1232",
-          "height": "508",
+          "height": "492",
           "video": "",
           "variable": "podcast_entries",
           "command": "",
@@ -1149,18 +1401,58 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
+        },
+        {
+          "type": "button",
+          "text": "Shows",
+          "color": "$labelColor",
+          "x": 1044,
+          "y": 72,
+          "font": "",
+          "bgColor": "$buttonColor",
+          "trigger": "podcast_panel",
+          "triggerTarget": "",
+          "triggerValue": "",
+          "image": "",
+          "width": "150",
+          "height": "48",
+          "video": "",
+          "variable": "",
+          "command": "",
+          "listVariable": "",
+          "columns": 0,
+          "rows": 0,
+          "placeholder": "",
+          "style": "",
+          "icon": "",
+          "jsonPath": "",
+          "source": "",
+          "autoRefresh": false,
+          "externalAppPath": "",
+          "externalAppReturn": "",
+          "variableChange": "",
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "P",
-      "description": "Podcast player"
+      ]
     },
     {
       "name": "Recordings",
+      "icon": "R",
+      "description": "Captures recorded by the emulator",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -1188,11 +1480,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -1203,7 +1500,7 @@
           "font": "",
           "bgColor": "$buttonColor",
           "trigger": "change_scene:Tube",
-          "triggerTarget": "",
+          "triggerTarget": "Tube",
           "triggerValue": "",
           "image": "",
           "width": "120",
@@ -1218,11 +1515,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "label",
@@ -1248,11 +1550,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "dynamiclist",
@@ -1278,18 +1585,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "R",
-      "description": "Captures recorded by the emulator"
+      ]
     },
     {
       "name": "Tickers",
+      "icon": "$",
+      "description": "Financial tickers",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -1317,11 +1629,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -1347,11 +1664,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -1377,11 +1699,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "textlog",
@@ -1407,11 +1734,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -1437,18 +1769,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "$",
-      "description": "Financial tickers"
+      ]
     },
     {
       "name": "Apps",
+      "icon": "A",
+      "description": "Application launcher",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -1476,11 +1813,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "dynamiclist",
@@ -1506,11 +1848,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -1536,11 +1883,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -1566,18 +1918,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "A",
-      "description": "Application launcher"
+      ]
     },
     {
       "name": "Terminal",
+      "icon": "\u003e_",
+      "description": "Command line",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -1605,18 +1962,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": ">_",
-      "description": "Command line"
+      ]
     },
     {
       "name": "Cron",
+      "icon": "!",
+      "description": "Scheduled tasks",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -1644,18 +2006,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "!",
-      "description": "Scheduled tasks"
+      ]
     },
     {
       "name": "NetSpeed",
+      "icon": "net",
+      "description": "Network speed test",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -1683,18 +2050,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "net",
-      "description": "Network speed test"
+      ]
     },
     {
       "name": "Benchmark",
+      "icon": "#",
+      "description": "System benchmark",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -1722,18 +2094,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "#",
-      "description": "System benchmark"
+      ]
     },
     {
       "name": "DiskSpace",
+      "icon": "[D]",
+      "description": "Storage usage",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -1761,18 +2138,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "[D]",
-      "description": "Storage usage"
+      ]
     },
     {
       "name": "Weather",
+      "icon": "@",
+      "description": "Weather forecast",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -1800,18 +2182,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "@",
-      "description": "Weather forecast"
+      ]
     },
     {
       "name": "Hardware",
+      "icon": "hw",
+      "description": "Hardware information",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -1839,18 +2226,93 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
+        },
+        {
+          "type": "button",
+          "text": "Processes",
+          "color": "$labelColor",
+          "x": 60,
+          "y": 611,
+          "font": "",
+          "bgColor": "$buttonColor",
+          "trigger": "processes_open",
+          "triggerTarget": "",
+          "triggerValue": "",
+          "image": "",
+          "width": "160",
+          "height": "45",
+          "video": "",
+          "variable": "",
+          "command": "",
+          "listVariable": "",
+          "columns": 0,
+          "rows": 0,
+          "placeholder": "",
+          "style": "",
+          "icon": "",
+          "jsonPath": "",
+          "source": "",
+          "autoRefresh": false,
+          "externalAppPath": "",
+          "externalAppReturn": "",
+          "variableChange": "",
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
+        },
+        {
+          "type": "button",
+          "text": "Wi-Fi",
+          "color": "$labelColor",
+          "x": 240,
+          "y": 611,
+          "font": "",
+          "bgColor": "$buttonColor",
+          "trigger": "wifi_open",
+          "triggerTarget": "",
+          "triggerValue": "",
+          "image": "",
+          "width": "140",
+          "height": "45",
+          "video": "",
+          "variable": "",
+          "command": "",
+          "listVariable": "",
+          "columns": 0,
+          "rows": 0,
+          "placeholder": "",
+          "style": "",
+          "icon": "",
+          "jsonPath": "",
+          "source": "",
+          "autoRefresh": false,
+          "externalAppPath": "",
+          "externalAppReturn": "",
+          "variableChange": "",
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "hw",
-      "description": "Hardware information"
+      ]
     },
     {
       "name": "LogExporter",
+      "icon": "log",
+      "description": "System logs",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -1878,18 +2340,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "log",
-      "description": "System logs"
+      ]
     },
     {
       "name": "Favorites",
+      "icon": "+",
+      "description": "Saved media",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -1906,7 +2373,7 @@
           "triggerValue": "",
           "image": "",
           "width": "1232",
-          "height": 516,
+          "height": "516",
           "video": "",
           "variable": "",
           "command": "",
@@ -1917,11 +2384,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -1947,11 +2419,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -1977,18 +2454,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "+",
-      "description": "Saved media"
+      ]
     },
     {
       "name": "UnitConverter",
+      "icon": "=",
+      "description": "Unit converter",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -2016,18 +2498,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "=",
-      "description": "Unit converter"
+      ]
     },
     {
       "name": "Packages",
+      "icon": "pkg",
+      "description": "Package manager",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -2055,18 +2542,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "pkg",
-      "description": "Package manager"
+      ]
     },
     {
       "name": "Chat",
+      "icon": "msg",
+      "description": "AI chat assistant",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -2083,7 +2575,7 @@
           "triggerValue": "",
           "image": "",
           "width": "1232",
-          "height": 584,
+          "height": "584",
           "video": "",
           "variable": "",
           "command": "",
@@ -2094,18 +2586,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "msg",
-      "description": "AI chat assistant"
+      ]
     },
     {
       "name": "Shorts",
+      "icon": "[S]",
+      "description": "Short videos",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -2133,11 +2630,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -2163,18 +2665,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "[S]",
-      "description": "Short videos"
+      ]
     },
     {
       "name": "CanvasSandbox",
+      "icon": "{}",
+      "description": "HTML/JS sandbox",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -2202,11 +2709,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "input",
@@ -2232,11 +2744,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -2262,11 +2779,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -2292,26 +2814,31 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "{}",
-      "description": "HTML/JS sandbox"
+      ]
     },
     {
       "name": "JukaLand",
+      "icon": "G",
+      "description": "Sandbox game",
       "background": "#0B0F17",
       "layout": "",
-      "elements": [],
-      "icon": "G",
-      "description": "Sandbox game"
+      "elements": []
     },
     {
       "name": "TextBrowser",
+      "icon": "txt",
+      "description": "System info browser",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -2339,11 +2866,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -2369,11 +2901,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -2399,11 +2936,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -2429,11 +2971,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -2459,18 +3006,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "txt",
-      "description": "System info browser"
+      ]
     },
     {
       "name": "Settings",
+      "icon": "%",
+      "description": "Application settings",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -2483,7 +3035,7 @@
           "font": "",
           "bgColor": "$buttonColor",
           "trigger": "change_scene:SettingsGeneral",
-          "triggerTarget": "",
+          "triggerTarget": "SettingsGeneral",
           "triggerValue": "",
           "image": "",
           "width": "604",
@@ -2498,11 +3050,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -2513,7 +3070,7 @@
           "font": "",
           "bgColor": "$buttonColor",
           "trigger": "change_scene:SettingsAppearance",
-          "triggerTarget": "",
+          "triggerTarget": "SettingsAppearance",
           "triggerValue": "",
           "image": "",
           "width": "604",
@@ -2528,11 +3085,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -2543,7 +3105,7 @@
           "font": "",
           "bgColor": "$buttonColor",
           "trigger": "change_scene:ThemePresets",
-          "triggerTarget": "",
+          "triggerTarget": "ThemePresets",
           "triggerValue": "",
           "image": "",
           "width": "604",
@@ -2558,11 +3120,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -2573,7 +3140,7 @@
           "font": "",
           "bgColor": "$buttonColor",
           "trigger": "change_scene:Plugins",
-          "triggerTarget": "",
+          "triggerTarget": "Plugins",
           "triggerValue": "",
           "image": "",
           "width": "604",
@@ -2588,18 +3155,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "%",
-      "description": "Application settings"
+      ]
     },
     {
       "name": "SettingsGeneral",
+      "icon": "%",
+      "description": "General settings",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -2612,7 +3184,7 @@
           "font": "",
           "bgColor": "",
           "trigger": "",
-          "triggerTarget": "",
+          "triggerTarget": "false",
           "triggerValue": "false",
           "image": "",
           "width": "280",
@@ -2627,11 +3199,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "label",
@@ -2657,11 +3234,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "input",
@@ -2687,11 +3269,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "label",
@@ -2717,11 +3304,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "input",
@@ -2747,29 +3339,86 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "label",
           "text": "Subtitle Language",
           "color": "$labelColor",
           "x": 340,
-          "y": 286
+          "y": 286,
+          "font": "",
+          "bgColor": "",
+          "trigger": "",
+          "triggerTarget": "",
+          "triggerValue": "",
+          "image": "",
+          "width": "",
+          "height": "",
+          "video": "",
+          "variable": "",
+          "command": "",
+          "listVariable": "",
+          "columns": 0,
+          "rows": 0,
+          "placeholder": "",
+          "style": "",
+          "icon": "",
+          "jsonPath": "",
+          "source": "",
+          "autoRefresh": false,
+          "externalAppPath": "",
+          "externalAppReturn": "",
+          "variableChange": "",
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "input",
+          "text": "",
           "color": "$labelColor",
-          "bgColor": "$inputColor",
           "x": 340,
           "y": 320,
+          "font": "",
+          "bgColor": "$inputColor",
+          "trigger": "",
+          "triggerTarget": "",
+          "triggerValue": "",
+          "image": "",
           "width": "280",
           "height": "48",
+          "video": "",
           "variable": "subtitleLanguage",
-          "placeholder": "Language code (default en)"
+          "command": "",
+          "listVariable": "",
+          "columns": 0,
+          "rows": 0,
+          "placeholder": "Language code (default en)",
+          "style": "",
+          "icon": "",
+          "jsonPath": "",
+          "source": "",
+          "autoRefresh": false,
+          "externalAppPath": "",
+          "externalAppReturn": "",
+          "variableChange": "",
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "label",
@@ -2795,11 +3444,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "label",
@@ -2825,11 +3479,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "label",
@@ -2855,11 +3514,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "input",
@@ -2885,11 +3549,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "label",
@@ -2915,11 +3584,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "input",
@@ -2945,11 +3619,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "toggle",
@@ -2960,7 +3639,7 @@
           "font": "",
           "bgColor": "",
           "trigger": "",
-          "triggerTarget": "",
+          "triggerTarget": "false",
           "triggerValue": "false",
           "image": "",
           "width": "280",
@@ -2975,11 +3654,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "label",
@@ -3005,11 +3689,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "input",
@@ -3035,11 +3724,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -3065,11 +3759,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "toggle",
@@ -3080,7 +3779,7 @@
           "font": "",
           "bgColor": "",
           "trigger": "",
-          "triggerTarget": "",
+          "triggerTarget": "false",
           "triggerValue": "false",
           "image": "",
           "width": "280",
@@ -3095,18 +3794,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "%",
-      "description": "General settings"
+      ]
     },
     {
       "name": "SettingsAppearance",
+      "icon": "%",
+      "description": "Theme and appearance",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -3134,11 +3838,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "input",
@@ -3164,11 +3873,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "label",
@@ -3194,11 +3908,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "input",
@@ -3224,11 +3943,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "label",
@@ -3254,11 +3978,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "input",
@@ -3284,11 +4013,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -3314,78 +4048,93 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
-          "autoRefresh": false,
-          "bgColor": "",
-          "color": "$labelColor",
-          "columns": 0,
-          "command": "",
-          "externalAppPath": "",
-          "externalAppReturn": "",
-          "font": "",
-          "height": "",
-          "icon": "",
-          "image": "",
-          "jsonPath": "",
-          "listVariable": "",
-          "placeholder": "",
-          "rows": 0,
-          "style": "",
+          "type": "label",
           "text": "Clock",
+          "color": "$labelColor",
+          "x": 660,
+          "y": 412,
+          "font": "",
+          "bgColor": "",
           "trigger": "",
           "triggerTarget": "",
           "triggerValue": "",
-          "type": "label",
-          "variable": "",
-          "variableChange": "",
-          "variableChangeValue": "",
-          "video": "",
+          "image": "",
           "width": "",
-          "x": 660,
-          "y": 412
-        },
-        {
-          "autoRefresh": false,
-          "bgColor": "",
-          "color": "",
-          "columns": 0,
+          "height": "",
+          "video": "",
+          "variable": "",
           "command": "",
+          "listVariable": "",
+          "columns": 0,
+          "rows": 0,
+          "placeholder": "",
+          "style": "",
+          "icon": "",
+          "jsonPath": "",
+          "source": "",
+          "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
-          "font": "",
-          "height": "48",
-          "icon": "",
-          "image": "",
-          "jsonPath": "",
-          "listVariable": "",
-          "placeholder": "",
-          "rows": 0,
-          "style": "",
-          "text": "12-hour clock",
-          "trigger": "",
-          "triggerTarget": "",
-          "triggerValue": "false",
-          "type": "toggle",
-          "variable": "clock12",
           "variableChange": "",
           "variableChangeValue": "",
-          "video": "",
-          "width": "280",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
+        },
+        {
+          "type": "toggle",
+          "text": "12-hour clock",
+          "color": "",
           "x": 660,
-          "y": 446
+          "y": 446,
+          "font": "",
+          "bgColor": "",
+          "trigger": "",
+          "triggerTarget": "false",
+          "triggerValue": "false",
+          "image": "",
+          "width": "280",
+          "height": "48",
+          "video": "",
+          "variable": "clock12",
+          "command": "",
+          "listVariable": "",
+          "columns": 0,
+          "rows": 0,
+          "placeholder": "",
+          "style": "",
+          "icon": "",
+          "jsonPath": "",
+          "source": "",
+          "autoRefresh": false,
+          "externalAppPath": "",
+          "externalAppReturn": "",
+          "variableChange": "",
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "%",
-      "description": "Theme and appearance"
+      ]
     },
     {
       "name": "ThemePresets",
+      "icon": "%",
+      "description": "Theme presets",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -3413,42 +4162,47 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "%",
-      "description": "Theme presets"
+      ]
     },
     {
       "name": "Plugins",
+      "icon": "ext",
+      "description": "Plugin manager",
       "background": "#0B0F17",
       "layout": "",
-      "elements": [],
-      "icon": "ext",
-      "description": "Plugin manager"
+      "elements": []
     },
     {
       "name": "Patch",
+      "icon": "[P]",
+      "description": "Update and repair JukaHub",
       "background": "#0B0F17",
       "layout": "",
-      "elements": [],
-      "icon": "[P]",
-      "description": "Update and repair JukaHub"
+      "elements": []
     },
     {
       "name": "About",
+      "icon": "i",
+      "description": "Version, credits and license",
       "background": "#0B0F17",
       "layout": "",
-      "elements": [],
-      "icon": "i",
-      "description": "Version, credits and license"
+      "elements": []
     },
     {
       "name": "Exit",
+      "icon": "X",
+      "description": "Exit JukaHub",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -3476,11 +4230,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "label",
@@ -3506,11 +4265,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -3536,11 +4300,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -3566,18 +4335,23 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "X",
-      "description": "Exit JukaHub"
+      ]
     },
     {
       "name": "Games",
+      "icon": "G",
+      "description": "Installed Android apps and games",
       "background": "#0B0F17",
       "layout": "",
       "elements": [
@@ -3605,11 +4379,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "dynamiclist",
@@ -3635,11 +4414,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "button",
@@ -3650,7 +4434,7 @@
           "font": "",
           "bgColor": "$buttonColor",
           "trigger": "change_scene:Packages",
-          "triggerTarget": "",
+          "triggerTarget": "Packages",
           "triggerValue": "",
           "image": "",
           "width": "240",
@@ -3665,11 +4449,16 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         },
         {
           "type": "label",
@@ -3695,15 +4484,18 @@
           "style": "",
           "icon": "",
           "jsonPath": "",
+          "source": "",
           "autoRefresh": false,
           "externalAppPath": "",
           "externalAppReturn": "",
           "variableChange": "",
-          "variableChangeValue": ""
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
-      ],
-      "icon": "G",
-      "description": "Installed Android apps and games"
+      ]
     }
   ]
 }

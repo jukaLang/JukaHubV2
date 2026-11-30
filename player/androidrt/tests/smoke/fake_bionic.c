@@ -73,8 +73,11 @@ typedef unsigned long bpthread_t;
 /* libc.so */
 extern int *__errno(void);
 extern char __sF[];
-extern const char _ctype_[];
-extern const short _tolower_tab_[];
+/* bionic declares these as pointers to the tables, which is why the runtime
+ * exports pointer variables: the Android code loads the pointer, then indexes
+ * the table. */
+extern const char *_ctype_;
+extern const short *_tolower_tab_;
 extern uintptr_t __stack_chk_guard;
 extern int fprintf(void *f, const char *fmt, ...);
 extern int fputs(const char *s, void *f);

@@ -762,7 +762,7 @@ func wifiDiagWrap(font *ttf.Font, text string, maxW int32, maxLines int) []strin
 	if font == nil || maxW <= 0 {
 		return []string{text}
 	}
-	if fits, _, _ := font.SizeUTF8(text); fits <= int(maxW) {
+	if fits, _, _ := measureUIText(font, text); fits <= int(maxW) {
 		return []string{text}
 	}
 	var lines []string
@@ -777,7 +777,7 @@ func wifiDiagWrap(font *ttf.Font, text string, maxW int32, maxLines int) []strin
 		lo, hi := 0, len(remaining)
 		for lo < hi {
 			mid := (lo + hi + 1) / 2
-			if w, _, _ := font.SizeUTF8(string(remaining[:mid])); w <= int(maxW) {
+			if w, _, _ := measureUIText(font, string(remaining[:mid])); w <= int(maxW) {
 				lo = mid
 			} else {
 				hi = mid - 1

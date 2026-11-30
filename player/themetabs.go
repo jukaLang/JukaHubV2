@@ -148,7 +148,7 @@ func drawThemeTabStrip(renderer *sdl.Renderer, config *Config, element Element, 
 			strokeRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, rect.H/2, 1, glassChipEdge())
 		}
 		label := uiT(tab.Label)
-		tw, th, _ := font.SizeUTF8(label)
+		tw, th, _ := measureUIText(font, label)
 		drawTextRaw(renderer, font, label, rect.X+(rect.W-int32(tw))/2,
 			rect.Y+(rect.H-int32(th))/2, ink, textAlignLeft)
 	}
@@ -156,7 +156,7 @@ func drawThemeTabStrip(renderer *sdl.Renderer, config *Config, element Element, 
 		return
 	}
 	last := themeGalleryTabRect(element, len(themeGalleryTabs)-1)
-	hintW, hintH, _ := font.SizeUTF8(hint)
+	hintW, hintH, _ := measureUIText(font, hint)
 	hintX := element.X + getElementWidth(element, 1160) - int32(hintW) - 4
 	if hintX > last.X+last.W+16 {
 		drawText(renderer, font, hint, hintX, last.Y+(last.H-int32(hintH))/2,

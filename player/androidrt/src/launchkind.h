@@ -33,4 +33,14 @@ enum {
  * "a/b/C"). Returns one of the constants above. */
 int apak_launchKind(const char *activity, ApakSuperOf superOf);
 
+/* The DEX walk can only see the activity's superclass chain. A Java activity
+ * that is not an SDLActivity subclass can still be a shell around SDL2: the
+ * APK carries SDL (and its Java classes) itself and exports SDL_main from its
+ * own library, so the Java side only ever called nativeRunMain. Minetest is
+ * that shape (net.minetest.minetest.MainActivity + libluanti.so exporting
+ * SDL_main). `dexKind` is apak_launchKind's answer and `libraryExportsSdlMain`
+ * says whether the main library exports SDL_main; a Java-only activity whose
+ * library does is SDL2, not a refusal. */
+int apak_launchKindResolve(int dexKind, int libraryExportsSdlMain);
+
 #endif

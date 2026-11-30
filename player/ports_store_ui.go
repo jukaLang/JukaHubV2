@@ -183,7 +183,7 @@ func pstoreDrawTabs(renderer *sdl.Renderer, config *Config, fonts tbxFonts, fram
 		if w <= 40 {
 			break
 		}
-		if tw, _, err := fonts.body.SizeUTF8(label); err == nil && int(tw) > int(w-16) {
+		if tw, _, err := measureUIText(fonts.body, label); err == nil && int(tw) > int(w-16) {
 			label = ellipsize(fonts.body, label, w-16)
 		}
 		id := pstoreTabIDs[i]

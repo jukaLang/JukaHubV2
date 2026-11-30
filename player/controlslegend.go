@@ -290,7 +290,7 @@ func renderControlsLegend(renderer *sdl.Renderer, config *Config) {
 	buttonColMax := buttonCol
 	for _, s := range sections {
 		for _, h := range s.Rows {
-			if w, _, err := font.SizeUTF8(hintKeyFor(h.Button, h.Label)); err == nil && buttonCol+int32(w) > buttonColMax {
+			if w, _, err := measureUIText(font, hintKeyFor(h.Button, h.Label)); err == nil && buttonCol+int32(w) > buttonColMax {
 				buttonColMax = buttonCol + int32(w)
 			}
 		}
@@ -317,7 +317,7 @@ func renderControlsLegend(renderer *sdl.Renderer, config *Config) {
 		// B, and the front key that opens the card (frontkeys.go).
 		hint = hintLine(FooterHint{frontKeyLegendClose(), "Close"})
 	}
-	hw, _, _ := font.SizeUTF8(hint)
+	hw, _, _ := measureUIText(font, hint)
 	renderText(renderer, config, font, hint,
 		sdl.Color{R: 90, G: 100, B: 125, A: 190},
 		cardX+(cardW-int32(hw))/2, cardY+cardH-fontH-12)

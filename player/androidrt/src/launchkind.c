@@ -17,6 +17,13 @@ static const char *const kJavaActivities[] = {
     NULL,
 };
 
+/* See launchkind.h: the DEX walk sees classes, the library's own exports see
+ * the SDL2 the APK bundled instead of inheriting. */
+int apak_launchKindResolve(int dexKind, int libraryExportsSdlMain) {
+    if (dexKind == APAK_LAUNCH_JAVA_ONLY && libraryExportsSdlMain) return APAK_LAUNCH_SDL2;
+    return dexKind;
+}
+
 int apak_launchKind(const char *activity, ApakSuperOf superOf) {
     char name[512];
     const char *cur = name, *super = NULL;

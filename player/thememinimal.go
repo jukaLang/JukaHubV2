@@ -134,7 +134,7 @@ func (h *HomeLayout) textRender(renderer *sdl.Renderer, fonts HomeFonts, data Ho
 		title := ellipsize(f, item.Title, maxW)
 		drawText(renderer, f, title, r.X, y, ColorTextPrimary(), textAlignLeft)
 		if sub != nil && item.Subtitle != "" {
-			tw, _, err := f.SizeUTF8(title)
+			tw, _, err := f.SizeUTF8(title) // i18n-raw-content
 			if err == nil {
 				x := r.X + int32(tw) + scaleX(28, h.Width)
 				room := r.X + r.W - x

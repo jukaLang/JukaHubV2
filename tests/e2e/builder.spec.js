@@ -59,6 +59,9 @@ test("adds an element by dropping a palette component on the canvas", async ({ p
   });
 
   await expect.poll(() => page.evaluate(canvasElements)).toBe(before + 1);
+  // Adding a layer used to be silent: the toast container is a live region, so
+  // this is also what a screen reader announces.
+  await expect(page.locator("#toastContainer .toast").last()).toContainText("added to");
   const config = await page.evaluate(() => buildEditorConfig());
   const element = config.scenes[0].elements.at(-1);
   expect(element.type).toBe("button");
@@ -212,7 +215,7 @@ test("delete, undo and Escape keep the selection state consistent", async ({ pag
 // Scene names are what links, menus and exports are keyed on, so add, rename and
 // delete have to keep them unique, safe to look up and consistent.
 test("adding a scene after a delete never replaces an existing scene", async ({ page }) => {
-  const result = await page.evaluate(() => {
+  const result = await page.evaluate(async () => {
     loadJukaApp({
       Width: 1280,
       Height: 720,
@@ -222,10 +225,12 @@ test("adding a scene after a delete never replaces an existing scene", async ({ 
         { name: "Scene 3", elements: [{ type: "label", text: "me too", x: 5, y: 5, width: 100, height: 20 }] },
       ],
     });
-    window.confirm = () => true;
     sceneSelector.value = "Scene 1";
     changeScene();
-    deleteScene(); // two scenes left, so "Scene N+1" would be "Scene 3" again
+    // The delete is confirmed in the app's own dialog now, not window.confirm.
+    const deleting = deleteScene();
+    document.getElementById("askConfirm").click();
+    await deleting; // two scenes left, so "Scene N+1" would be "Scene 3" again
     addScene();
     return {
       names: Object.keys(scenes),
@@ -239,7 +244,7 @@ test("adding a scene after a delete never replaces an existing scene", async ({ 
 });
 
 test("renaming a scene carries the links to it, and quoted names are safe", async ({ page }) => {
-  const result = await page.evaluate(() => {
+  const result = await page.evaluate(async () => {
     loadJukaApp({
       Width: 1280,
       Height: 720,
@@ -257,16 +262,22 @@ test("renaming a scene carries the links to it, and quoted names are safe", asyn
     });
     sceneSelector.value = "Tube";
     changeScene();
-    window.prompt = () => "Videos";
-    renameScene();
+    // Renames and the delete answer through the in-app dialog now.
+    const renaming = renameScene();
+    document.getElementById("askInput").value = "Videos";
+    document.getElementById("askForm").requestSubmit();
+    await renaming;
     const links = buildEditorConfig().scenes[0].elements.map((el) => el.trigger || el.sceneChange);
     // A quote in the name used to throw from the option selector.
     sceneSelector.value = 'The "Tube"';
     changeScene();
-    window.prompt = () => "Plain";
-    renameScene();
-    window.confirm = () => true;
-    deleteScene();
+    const renaming2 = renameScene();
+    document.getElementById("askInput").value = "Plain";
+    document.getElementById("askForm").requestSubmit();
+    await renaming2;
+    const deleting = deleteScene();
+    document.getElementById("askConfirm").click();
+    await deleting;
     return { links, names: Object.keys(scenes) };
   });
   expect(result.links).toEqual(["change_scene:Videos", "Videos"]);
@@ -426,4 +437,127 @@ test("paste does nothing while typing in a field", async ({ page }) => {
   await expect(page.locator("#componentSearch")).toBeFocused();
   await page.keyboard.press("Control+v");
   await expect(page.locator("#canvas .element")).toHaveCount(1);
+});
+
+// The geometry boxes are the only way to type an exact size, and a real number
+// input refuses half-typed text: the box and the layer have to end up agreeing,
+// or the canvas and the exported config disagree.
+test("the Inspector's size boxes commit a drawable number in a real browser", async ({ page }) => {
+  await page.evaluate(() => {
+    addElement("button", 120, 120).click();
+  });
+  const width = page.locator("#dataWidth");
+  const x = page.locator("#datax");
+  const geometry = () =>
+    page.evaluate(() => ({
+      width: currentElement.getAttribute("data-width"),
+      styleWidth: currentElement.style.width,
+      x: currentElement.getAttribute("data-x"),
+    }));
+  const before = await geometry();
+
+  await width.fill("0");
+  await expect(width).toHaveValue("1");
+  expect(await geometry()).toEqual({ width: "1", styleWidth: "1px", x: before.x });
+
+  // Emptying the box must not blank the layer; leaving it shows the real value.
+  await width.fill("");
+  await width.blur();
+  await expect(width).toHaveValue("1");
+
+  await x.fill("-40");
+  await expect(x).toHaveValue("0");
+  expect((await geometry()).x).toBe("0");
+});
+
+// A phone is a supported editing surface (the builder ships a mobile tab strip),
+// so the Inspector it opens must not push its own controls off-screen.
+test("the Inspector fits a 360px phone without clipping its controls", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.evaluate(() => {
+    addElement("button", 40, 40).click();
+  });
+  await page.locator('.mobile-tab[data-target="right"]').click();
+  // The drawer slides in; measure it once it has stopped, not mid-transition.
+  await page.waitForFunction(() => {
+    const drawer = document.getElementById("rightSidebar");
+    const r = drawer.getBoundingClientRect();
+    return r.left >= -1 && r.right <= innerWidth + 1;
+  });
+  const result = await page.evaluate(() => {
+    const panel = document.getElementById("elementPropertiesPanel");
+    const offenders = [];
+    panel.querySelectorAll("input, select, button, label").forEach((el) => {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      if (r.right > innerWidth + 1 || r.left < -1) {
+        offenders.push(`${el.id || el.tagName} ${Math.round(r.left)}..${Math.round(r.right)}`);
+      }
+    });
+    return { offenders, scrollsSideways: document.scrollingElement.scrollWidth > innerWidth + 1 };
+  });
+  expect(result.offenders).toEqual([]);
+  expect(result.scrollsSideways).toBe(false);
+});
+
+// The variable panel replaces window.prompt with the app's own dialog, so it has
+// to behave like the other modals in a real browser: focus inside, Tab trapped,
+// Escape cancels, and the focus comes back to the button that opened it.
+test("the ask dialog traps the keyboard and Escape returns focus to its opener", async ({ page }) => {
+  const variablesBefore = await page.evaluate(() => Object.keys(variables));
+  await page.evaluate(() => {
+    switchTab("app-properties");
+    document.getElementById("addVariableButton").focus();
+  });
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#askDialog")).toBeVisible();
+  await expect(page.locator("#askInput")).toBeFocused();
+
+  for (let press = 1; press <= 8; press += 1) {
+    await page.keyboard.press("Tab");
+    const inside = await page.evaluate(() => document.getElementById("askDialog").contains(document.activeElement));
+    expect(inside, `Tab ${press} left the dialog`).toBe(true);
+  }
+
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#askDialog")).toBeHidden();
+  await expect(page.locator("#addVariableButton")).toBeFocused();
+  expect(await page.evaluate(() => Object.keys(variables))).toEqual(variablesBefore);
+});
+
+// Every Inspector panel is a phone surface too: nothing may be pushed off the
+// side of a 360px screen or make the page scroll sideways.
+test("all three Inspector panels fit a 360px phone", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.evaluate(() => {
+    addElement("button", 40, 40).click();
+  });
+  await page.locator('.mobile-tab[data-target="right"]').click();
+  await page.waitForFunction(() => {
+    const r = document.getElementById("rightSidebar").getBoundingClientRect();
+    return r.left >= -1 && r.right <= innerWidth + 1;
+  });
+
+  const panels = {
+    "element-properties": "elementPropertiesPanel",
+    "focus-properties": "focusPropertiesPanel",
+    "app-properties": "appInfoPanel",
+  };
+  for (const [tab, panelId] of Object.entries(panels)) {
+    await page.evaluate((id) => switchTab(id), tab);
+    const result = await page.evaluate((id) => {
+      const panel = document.getElementById(id);
+      const offenders = [];
+      panel.querySelectorAll("input, select, button, textarea, label").forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        if (r.right > innerWidth + 1 || r.left < -1) {
+          offenders.push(`${el.id || el.tagName} ${Math.round(r.left)}..${Math.round(r.right)}`);
+        }
+      });
+      return { offenders, scrollsSideways: document.scrollingElement.scrollWidth > innerWidth + 1 };
+    }, panelId);
+    expect(result.offenders, `${tab} clips at 360px`).toEqual([]);
+    expect(result.scrollsSideways, `${tab} makes the page scroll sideways`).toBe(false);
+  }
 });

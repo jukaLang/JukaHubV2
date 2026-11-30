@@ -102,7 +102,7 @@ func renderGamesMenu(renderer *sdl.Renderer, config *Config) {
 
 	// Title
 	title := "[G] Games"
-	tw, _, _ := titleFont.SizeUTF8(title)
+	tw, _, _ := measureUIText(titleFont, title)
 	drawText(renderer, titleFont, title, (screenWidth-int32(tw))/2, 40, getAccentColor(config), textAlignLeft)
 
 	games := gameMenuEntries(config)
@@ -195,7 +195,7 @@ func renderGamesMenu(renderer *sdl.Renderer, config *Config) {
 		// the description.
 		if focused && smallFont != nil && !covered && cardH >= 120 {
 			hint := hintSentence("Press %s to play", "A", "Play")
-			hw, _, _ := smallFont.SizeUTF8(hint)
+			hw, _, _ := measureUIText(smallFont, hint)
 			drawText(renderer, smallFont, hint, cx+cardW-int32(hw)-20, cy+cardH-32, getAccentColor(config), textAlignLeft)
 		}
 	}
@@ -203,7 +203,7 @@ func renderGamesMenu(renderer *sdl.Renderer, config *Config) {
 	// Footer
 	if smallFont != nil {
 		footer := hintLine(FooterHint{"D-Pad", "Navigate"}, FooterHint{"A", "Select"}, FooterHint{"B", "Back"})
-		fw, _, _ := smallFont.SizeUTF8(footer)
+		fw, _, _ := measureUIText(smallFont, footer)
 		drawText(renderer, smallFont, footer, (screenWidth-int32(fw))/2, screenHeight-40, ColorTextTertiary(), textAlignLeft)
 	}
 }
@@ -605,7 +605,7 @@ func renderSnake(renderer *sdl.Renderer, config *Config) {
 	font, _ := getCachedFont(config, "medium")
 	if font != nil {
 		scoreText := fmt.Sprintf("Score: %d", gameScore)
-		sw, _, _ := font.SizeUTF8(scoreText)
+		sw, _, _ := measureUIText(font, scoreText)
 		drawText(renderer, font, scoreText, (screenWidth-int32(sw))/2, 20, getAccentColor(config), textAlignLeft)
 	}
 
@@ -1159,12 +1159,12 @@ func render2048(renderer *sdl.Renderer, config *Config) {
 
 			if val != 0 && font != nil {
 				text := fmt.Sprintf("%d", val)
-				tw, th, _ := font.SizeUTF8(text)
+				tw, th, _ := font.SizeUTF8(text) // i18n-raw-content
 				textCol := sdl.Color{R: 249, G: 246, B: 242, A: 255}
 				if val <= 4 {
 					textCol = sdl.Color{R: 119, G: 110, B: 101, A: 255}
 				}
-				drawText(renderer, font, text,
+				drawTextRaw(renderer, font, text,
 					cx+(int32(g2048Cell)-int32(tw))/2,
 					cy+(int32(g2048Cell)-int32(th))/2,
 					textCol, textAlignLeft)
@@ -1318,7 +1318,7 @@ func renderPong(renderer *sdl.Renderer, config *Config) {
 	font, _ := getCachedFont(config, "large")
 	if font != nil {
 		scoreText := fmt.Sprintf("%d", gameScore)
-		sw, _, _ := font.SizeUTF8(scoreText)
+		sw, _, _ := measureUIText(font, scoreText)
 		drawText(renderer, font, scoreText, (screenWidth-int32(sw))/2, offsetY-40, getAccentColor(config), textAlignLeft)
 	}
 
@@ -1328,7 +1328,7 @@ func renderPong(renderer *sdl.Renderer, config *Config) {
 		if smallFont != nil {
 			// "pad / key": B quits on the pad, Q on a keyboard (inputhints.go).
 			hint := hintLine(FooterHint{"Up/Down", "Move Paddle"}, FooterHint{"B / Q", "Quit"})
-			hw, _, _ := smallFont.SizeUTF8(hint)
+			hw, _, _ := measureUIText(smallFont, hint)
 			drawText(renderer, smallFont, hint, (screenWidth-int32(hw))/2, offsetY+pongH+16, ColorTextTertiary(), textAlignLeft)
 		}
 	}
@@ -1355,18 +1355,18 @@ func renderGameOver(renderer *sdl.Renderer, config *Config, title string, score 
 	smallFont, _ := getCachedFont(config, "small")
 
 	if font != nil {
-		tw, _, _ := font.SizeUTF8(title)
-		drawText(renderer, font, title, cx+(cardW-int32(tw))/2, cy+30, getAccentColor(config), textAlignLeft)
+		tw, _, _ := font.SizeUTF8(title) // i18n-raw-content
+		drawTextRaw(renderer, font, title, cx+(cardW-int32(tw))/2, cy+30, getAccentColor(config), textAlignLeft)
 	}
 	if bodyFont != nil {
 		scoreText := fmt.Sprintf("Score: %d", score)
-		sw, _, _ := bodyFont.SizeUTF8(scoreText)
+		sw, _, _ := measureUIText(bodyFont, scoreText)
 		drawText(renderer, bodyFont, scoreText, cx+(cardW-int32(sw))/2, cy+80, ColorTextPrimary(), textAlignLeft)
 	}
 	if smallFont != nil {
 		// Start restarts on the pad (ctrlActiveGame), R on a keyboard.
 		hint := hintLine(FooterHint{"Start / R", "Restart"}, FooterHint{"B / Q", "Quit"})
-		hw, _, _ := smallFont.SizeUTF8(hint)
+		hw, _, _ := measureUIText(smallFont, hint)
 		drawText(renderer, smallFont, hint, cx+(cardW-int32(hw))/2, cy+130, ColorTextTertiary(), textAlignLeft)
 	}
 }
@@ -1816,7 +1816,7 @@ func renderMinesweeper(renderer *sdl.Renderer, config *Config) {
 				n := msNeighborMines(x, y)
 				if n > 0 && font != nil {
 					label := fmt.Sprintf("%d", n)
-					lw, lh, _ := font.SizeUTF8(label)
+					lw, lh, _ := measureUIText(font, label)
 					col := msNumberColors[n]
 					if col == (sdl.Color{}) {
 						col = ColorTextPrimary()
@@ -1824,7 +1824,7 @@ func renderMinesweeper(renderer *sdl.Renderer, config *Config) {
 					drawText(renderer, font, label, px+(msCellSz-int32(lw))/2, py+(msCellSz-int32(lh))/2, col, textAlignLeft)
 				}
 			} else if msFlagged[y][x] && small != nil {
-				fw, fh, _ := small.SizeUTF8("F")
+				fw, fh, _ := measureUIText(small, "F")
 				drawText(renderer, small, "F", px+(msCellSz-int32(fw))/2, py+(msCellSz-int32(fh))/2,
 					sdl.Color{R: 240, G: 190, B: 80, A: 255}, textAlignLeft)
 			}
@@ -1838,7 +1838,7 @@ func renderMinesweeper(renderer *sdl.Renderer, config *Config) {
 
 	if font != nil {
 		header := fmt.Sprintf("Minesweeper   %d/%d cleared   %d flags   %d mines", revealed, msW*msH-msMines, flags, msMines)
-		hw, _, _ := font.SizeUTF8(header)
+		hw, _, _ := measureUIText(font, header)
 		drawText(renderer, font, header, (screenWidth-int32(hw))/2, offsetY-58, getAccentColor(config), textAlignLeft)
 	}
 	if small != nil {
@@ -1849,7 +1849,7 @@ func renderMinesweeper(renderer *sdl.Renderer, config *Config) {
 			hints = append(hints, FooterHint{"R", "Restart"})
 		}
 		hint := hintLine(append(hints, FooterHint{"B / Q", "Quit"})...)
-		hw, _, _ := small.SizeUTF8(hint)
+		hw, _, _ := measureUIText(small, hint)
 		drawText(renderer, small, hint, (screenWidth-int32(hw))/2, offsetY+boardH+18, ColorTextTertiary(), textAlignLeft)
 	}
 	if gameOver {
@@ -2035,7 +2035,7 @@ func renderFlappy(renderer *sdl.Renderer, config *Config) {
 	small, _ := getCachedFont(config, "small")
 	if font != nil {
 		score := fmt.Sprintf("%d", gameScore)
-		sw, _, _ := font.SizeUTF8(score)
+		sw, _, _ := measureUIText(font, score)
 		drawText(renderer, font, score, (screenWidth-int32(sw))/2, offsetY+18, sdl.Color{R: 255, G: 255, B: 255, A: 240}, textAlignLeft)
 	}
 	if small != nil {
@@ -2046,7 +2046,7 @@ func renderFlappy(renderer *sdl.Renderer, config *Config) {
 			hints = append(hints, FooterHint{"R", "Restart"})
 		}
 		hint := hintLine(append(hints, FooterHint{"B / Q", "Quit"})...)
-		hw, _, _ := small.SizeUTF8(hint)
+		hw, _, _ := measureUIText(small, hint)
 		drawText(renderer, small, hint, (screenWidth-int32(hw))/2, offsetY+flappyH+12, ColorTextTertiary(), textAlignLeft)
 	}
 	if gameOver {

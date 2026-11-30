@@ -246,9 +246,10 @@ gap, not a silent promise.
   known: a positioned layer moves by it, and so does a box in the flow without
   leaving its place there (`left: 50%; transform: translateX(-50%)` centres a
   relatively positioned block; a card pulled up into a hero overlaps it).
-  Percentage insets resolve against the containing block; a relative
-  `left`/`right` in percent against its width. A relatively positioned block
-  moves with its background.
+  The individual `translate` property (`translate: -50% -50%`, Tailwind 4's
+  centring utility) adds to it. Percentage insets resolve against the containing
+  block; a relative `left`/`right` in percent against its width. A relatively
+  positioned block moves with its background.
 - `line-clamp` and `-webkit-line-clamp` (on `display: -webkit-box` with
   `-webkit-box-orient: vertical`, the only place browsers honour the prefixed
   form): the element keeps that many lines of its text, and the last kept
@@ -571,7 +572,7 @@ mistaken for working CSS.
 | `position: fixed` too big to pin, and boxes covering the screen | A fixed box taller than the view, or most of it across most of the width (a drawer, a consent panel), scrolls with the page (one on the bottom edge after its last line). A fixed box, or an absolute one with no positioned ancestor (a positioned `<html>`/`<body>` counts as none), that covers the whole screen (`inset: 0`, or most of the viewport both ways: a modal backdrop, a cookie wall) keeps its child blocks in the flow, since the reader cannot press its close button; only its own text is a layer. A positioned box inside another (a close button at a dialog's corner, a badge on a positioned card, a dropdown under a fixed header), up to four deep, is a layer of its own placed against the boxes of the layer it sits in and painted over it; a fixed box inside a layer moves with that layer. |
 | Effects of `isolation`, `filter`, `backdrop-filter`, `will-change`, `contain`, `mix-blend-mode`, `perspective`, `clip-path`, masks | They make stacking contexts (z-index nests inside them) and, for a transform or individual `translate`/`rotate`/`scale`, a filter, perspective, `contain` or `content-visibility`, the containing block of the positioned boxes inside them, but are not drawn: no blur, blend, clip shape or mask. A relatively positioned element is painted over a layer only where it overlaps one; its floats and videos stay with the flow. |
 | `box-shadow` inset; more than one shadow layer; `text-shadow` blur | Only the first visible outer box-shadow layer is painted; a text shadow's blur only lowers its alpha. |
-| `transform` (except `translate`), `transition`, `animation`, `filter`, `clip-path` | Accepted or skipped; rotate, scale and skew are not drawn, so content stays upright (a transformed box is still a stacking context). A translated box in the flow is painted moved and keeps its place in the flow. |
+| `transform` (except `translate`), the individual `rotate`/`scale`, `transition`, `animation`, `filter`, `clip-path` | Accepted or skipped; rotate, scale and skew are not drawn, so content stays upright (a transformed box is still a stacking context). A translated box in the flow is painted moved and keeps its place in the flow; the individual `translate` property is read like `translate()`. |
 | SVG `<text>`, `<image>`, filters, masks, clip paths, patterns, markers, dashes and `<foreignObject>`; external `<use href="sprite.svg#icon">` | Skipped; the rest of the drawing renders. |
 | non-rectangular `grid-template-areas` matrices | Accepted; named areas use the bounding box of their cells. |
 | Table row groups (`thead`/`tbody`/`tfoot`) as separate layout boxes; borders/backgrounds on `colgroup`/`col` | Rows share one table grid; column width and span are applied, but column-level borders/backgrounds are not painted. |

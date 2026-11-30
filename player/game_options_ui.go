@@ -1387,7 +1387,7 @@ func renderGameOptionsPanel(renderer *sdl.Renderer, config *Config) {
 			value = "‹  " + value + "  ›"
 		}
 		value = ellipsize(font, value, innerW/2)
-		vw, _, _ := font.SizeUTF8(value)
+		vw, _, _ := measureUIText(font, value)
 		renderText(renderer, config, font, value, valueColor,
 			rect.X+rect.W-14-int32(vw), rect.Y+(rect.H-smallH)/2)
 	}

@@ -1,5 +1,47 @@
 # Hardware validation log
 
+## 2026-11-30 — Translated-width measurement sweep (pending)
+
+The measurement sweep has converted 321 of the 398 direct `font.SizeUTF8`
+calls (289 through `font`, 109 through other receivers such as `medFont` and
+`small`) to `measureUIText` (the translated, cached `measureText` path). Of the 77 raw calls that remain, 71
+are content that must draw as written — web pages, the PDF viewer, the editor,
+chat, file names, lyrics, terminal and text-browser content, the measurement
+helper itself — 48 marked `i18n-raw-content` and 23 in the web renderer's
+`webpage*.go` files. The other six are UI in the shared `community.go` (row
+hint, footer, QR label, message, "Saved locally" line and footer): they are
+drawn translated but still measured at English width, and I18N-1 is restated
+for exactly those six rather than claiming the sweep complete. `TestTranslatedLabelMeasuresAndWrapsAtTranslatedWidth`
+opens the bundled serif, sets German, and checks that `Settings` measures as
+`Einstellungen` and that a box fitting the English word ellipsizes the German
+one, while the raw content wrapper leaves it alone;
+`TestNoUnmarkedRawTextMeasurement` scans the package's non-test sources and
+fails on any `.SizeUTF8` call that is neither translated nor marked.
+What no test here can show is the screen: the widest German, Spanish, French,
+Russian and Ukrainian labels in centred, right-aligned and wrapped positions
+on the Smart Pro's 1280×720 canvas and the Brick's smaller one, whether any
+converted button, pill, tab or footer hint is now too wide for its card, and
+whether a translated label that was previously clipped now reads in full. No
+handheld was available, so none of this was seen.
+
+## 2026-11-30 — Plural forms in the AutoEq match and headphone counts (pending)
+
+The catalogue's plural values (the completed half of the old I18N-1) are
+covered by the suite (`TestCataloguePluralForms`,
+`TestCataloguePluralFormFallbackAndDrop`, `TestCataloguePluralGroupedCounts`,
+`TestShippedCataloguePluralForms`, `TestPluralCatalogueValues`): French picks
+one/many/other and Russian one/few/many, a missing category falls back to
+`other`, a form with different placeholders is dropped, grouped counts still
+choose a form, and the shipped AutoEq match and headphone entries resolve
+through the same translation function `renderText` calls. What no test here can
+show is the panel: 1, 2 and 5 search matches and headphones in each language,
+whether a longer translated form still reads and fits (the status and the
+row's subtitle are measured after translation now, but the panel's footer hint
+is measured through the same translated path now — the I18N-1 sweep below),
+and whether the Ukrainian, Russian, French,
+Spanish, German, Italian and Brazilian Portuguese wording sounds natural. No
+handheld was available, so none of this was seen.
+
 ## 2026-11-30 — Startup lock over sleep, Live Builder and the settings restore (pending)
 
 SEC-30's data side is covered by the suite

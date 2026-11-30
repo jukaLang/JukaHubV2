@@ -422,7 +422,7 @@ func (h *HomeLayout) carDrawConsoleLabels(renderer *sdl.Renderer, fonts HomeFont
 		return true
 	}
 	text := ellipsize(f, item.Title, scaleX(560, h.Width))
-	tw, _, err := f.SizeUTF8(text)
+	tw, _, err := f.SizeUTF8(text) // i18n-raw-content
 	if err != nil {
 		return true
 	}

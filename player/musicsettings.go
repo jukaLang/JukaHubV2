@@ -540,7 +540,7 @@ func renderMusicSettingsPanel(renderer *sdl.Renderer, config *Config) {
 		renderText(renderer, config, medium, row.label, ColorTextPrimary(),
 			rect.X+16, rect.Y+(rect.H-medH)/2)
 		value := musicSettingsValue(row, config)
-		vw, _, _ := font.SizeUTF8(value)
+		vw, _, _ := measureUIText(font, value)
 		col := ColorTextSecondary()
 		if row.kind == msRowBitPerfect && musicEQ.bitPerfect {
 			col = accentColor
@@ -553,7 +553,7 @@ func renderMusicSettingsPanel(renderer *sdl.Renderer, config *Config) {
 	detailY := listTop + int32(last-musicSettings.scroll)*rowH + 8
 	if musicSettings.cursor < len(rows) {
 		detail := rows[musicSettings.cursor].hint
-		measure := func(s string) int32 { w, _, _ := font.SizeUTF8(s); return int32(w) }
+		measure := func(s string) int32 { w, _, _ := measureUIText(font, s); return int32(w) }
 		for _, line := range wrapMeasured([]rune(detail), panelW-2*OverlayPadX, measure) {
 			renderText(renderer, config, font, line, ColorTextTertiary(), x+OverlayPadX, detailY)
 			detailY += smallH + 2
@@ -562,7 +562,7 @@ func renderMusicSettingsPanel(renderer *sdl.Renderer, config *Config) {
 
 	hint := hintLine(FooterHint{"Up/Down", "Row"}, FooterHint{"Left/Right", "Change"},
 		FooterHint{"A", "Select"}, FooterHint{"Y", "Export"}, FooterHint{"B", "Close"})
-	hw, _, _ := font.SizeUTF8(hint)
+	hw, _, _ := measureUIText(font, hint)
 	renderText(renderer, config, font, hint, sdl.Color{R: 110, G: 125, B: 150, A: 200},
 		x+(panelW-int32(hw))/2, y+panelH-footerH+6)
 }

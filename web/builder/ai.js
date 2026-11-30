@@ -78,6 +78,26 @@ const AI = (() => {
 
   function kil(msg) { throw new Error(msg); }
 
+  // The Send buttons follow the composer text. Everything that writes the box
+  // has to go through these two: voice dictation used to assign .value
+  // directly, which fires no input event, so the transcript appeared in the
+  // box while Suggest and Generate stayed disabled from the empty box they
+  // were disabled for. Clear had the mirror problem, leaving them enabled over
+  // an empty box. setPromptText is what the speech handlers call, and what a
+  // test can call to stand in for them.
+  function syncComposer() {
+    if (!promptEl) return;
+    const empty = !promptEl.value.trim();
+    [suggestBtn, generateBtn].forEach((btn) => { if (btn) btn.disabled = empty; });
+  }
+  function setPromptText(text) {
+    if (!promptEl) return;
+    promptEl.value = text == null ? '' : String(text);
+    promptEl.dispatchEvent(new Event('input', { bubbles: true }));
+    syncComposer();
+  }
+  globalThis.setAiPromptText = setPromptText;
+
   function provider() {
     const val = (providerEl && providerEl.value) || FREE_PROVIDER;
     if (!SUPPORTED_PROVIDERS.has(val)) kil('Unsupported provider: ' + val);
@@ -748,7 +768,7 @@ const AI = (() => {
 
 
   function clear() {
-    promptEl.value = '';
+    setPromptText('');
     status('');
     lastSuggestion = null;
     lastGenerated = null;
@@ -1091,10 +1111,6 @@ const AI = (() => {
     // Chat composer behaviour: Enter sends, Shift+Enter adds a line, and the
     // send buttons stay disabled while there is nothing to send.
     if (promptEl) {
-      const syncComposer = () => {
-        const empty = !promptEl.value.trim();
-        [suggestBtn, generateBtn].forEach((b) => { if (b) b.disabled = empty; });
-      };
       promptEl.addEventListener('input', syncComposer);
       promptEl.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey) {
@@ -1247,14 +1263,12 @@ const AI = (() => {
           }
         }
 
-        if (promptEl) {
-          if (finalTranscript) {
-            promptEl.value = finalTranscript;
-            status('Heard: ' + finalTranscript, 'success');
-          } else {
-            promptEl.value = interimTranscript;
-            status('Listening\u2026 ' + interimTranscript, 'listening');
-          }
+        if (finalTranscript) {
+          setPromptText(finalTranscript);
+          status('Heard: ' + finalTranscript, 'success');
+        } else {
+          setPromptText(interimTranscript);
+          status('Listening\u2026 ' + interimTranscript, 'listening');
         }
       };
 
@@ -1274,7 +1288,7 @@ const AI = (() => {
         setMicListening(false);
         voiceSession = null;
         if (finalTranscript) {
-          if (promptEl) promptEl.value = finalTranscript;
+          setPromptText(finalTranscript);
           status('Voice input ready \u2014 edit or send.', 'success');
           if (autoRunSuggest) {
             try {

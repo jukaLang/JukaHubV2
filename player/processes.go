@@ -434,7 +434,7 @@ func renderProcessPanel(renderer *sdl.Renderer, config *Config) {
 	if processPanel.confirmPID != 0 {
 		footer = hintLine(FooterHint{"A", "Confirm Again"}, FooterHint{"B", "Cancel"})
 	}
-	fw, _, _ := font.SizeUTF8(footer)
+	fw, _, _ := measureUIText(font, footer)
 	footerColor := ColorTextTertiary()
 	if processPanel.confirmPID != 0 {
 		footerColor = ColorToastWarn

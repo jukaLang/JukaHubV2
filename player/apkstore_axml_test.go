@@ -376,13 +376,20 @@ func TestApkStoreBuiltinCatalogue(t *testing.T) {
 		t.Fatalf("only %d entries", len(data.Entries))
 	}
 	ids := map[string]bool{}
-	downloads := map[string]bool{"penguin-dash": true, "glory-of-rome": true, "vcmi": true}
+	// A download can be a press-and-play game (a package identity lets
+	// JukaHub add it) or a download-only title whose own installer supplies
+	// the package. Both must be pinned and marked experimental; the list of
+	// titles grows, so the test checks the shape rather than a fixed set.
+	downloads := 0
 	for _, e := range data.Entries {
 		if e.downloadable() {
-			if !downloads[e.ID] || !e.installable() || !apkStoreCatalogDownloadValid(e) || e.Status != apkStatusExperimental {
-				t.Errorf("%s ships an unexpected or invalid APK download", e.ID)
+			downloads++
+			if !apkStoreCatalogDownloadValid(e) || e.Status != apkStatusExperimental {
+				t.Errorf("%s ships an invalid APK download", e.ID)
 			}
-			delete(downloads, e.ID)
+			if e.installable() && e.Package == "" {
+				t.Errorf("%s is installable but names no package", e.ID)
+			}
 		}
 		if e.Status == apkStatusWontRun && e.Route == "" {
 			t.Errorf("%s says it won't run but names no route that works", e.ID)

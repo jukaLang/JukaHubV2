@@ -845,7 +845,7 @@ func renderTVFilterBar(renderer *sdl.Renderer, config *Config, x, y, w int32) in
 	if q := tvQuery(); q != "" {
 		hint = hintLine(FooterHint{Label: "Filter: " + ellipsize(font, q, 200)}, FooterHint{"X", "Change"})
 	}
-	hw, _, _ := font.SizeUTF8(hint)
+	hw, _, _ := measureUIText(font, hint)
 	hintX := x + w - int32(hw) - 12
 	hintVisible := hintX > tvPrevRect.X+btn+120
 	if hintVisible {
@@ -864,7 +864,7 @@ func renderTVFilterBar(renderer *sdl.Renderer, config *Config, x, y, w int32) in
 		col = ColorTextAccent()
 	}
 	renderText(renderer, config, font, label, col, labelX, textY)
-	lw, _, _ := font.SizeUTF8(label)
+	lw, _, _ := measureUIText(font, label)
 
 	tvNextRect = sdl.Rect{X: labelX + int32(lw) + 10, Y: by, W: btn, H: btn}
 	tvDrawBarButton(renderer, config, font, ">", tvNextRect)
@@ -875,7 +875,7 @@ func renderTVFilterBar(renderer *sdl.Renderer, config *Config, x, y, w int32) in
 func tvDrawBarButton(renderer *sdl.Renderer, config *Config, font *ttf.Font, glyph string, r sdl.Rect) {
 	fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 8, glassChipFill())
 	strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, 8, 1, glassChipEdge())
-	gw, gh, _ := font.SizeUTF8(glyph)
+	gw, gh, _ := measureUIText(font, glyph)
 	renderText(renderer, config, font, glyph, ColorTextSecondary(),
 		r.X+(r.W-int32(gw))/2, r.Y+(r.H-int32(gh))/2)
 }

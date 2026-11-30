@@ -743,7 +743,7 @@ func launchFailureLoadFonts(config *Config) (launchFailureFonts, bool) {
 func launchFailureWrap(st *launchFailureState, f launchFailureFonts, textW int32) {
 	measure := func(font *ttf.Font) func(string) int32 {
 		return func(s string) int32 {
-			w, _, _ := font.SizeUTF8(s)
+			w, _, _ := measureUIText(font, s)
 			return int32(w)
 		}
 	}

@@ -498,12 +498,12 @@ func renderHomeTabsSheet(renderer *sdl.Renderer, config *Config) {
 		}
 		noteW := int32(0)
 		if row.note != "" {
-			nw, _, _ := font.SizeUTF8(row.note)
+			nw, _, _ := font.SizeUTF8(row.note) // i18n-raw-content
 			noteW = int32(nw)
 			if noteW > rect.W/2 {
 				noteW = rect.W / 2
 			}
-			renderText(renderer, config, font, ellipsize(font, row.note, noteW), ColorTextTertiary(),
+			renderTextRaw(renderer, config, font, ellipsizeRaw(font, row.note, noteW), ColorTextTertiary(),
 				rect.X+rect.W-14-noteW, rect.Y+(rect.H-smallH)/2)
 		}
 		labelW := rect.W - 28

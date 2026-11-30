@@ -681,7 +681,7 @@ func renderNotes(renderer *sdl.Renderer, config *Config) {
 		if count == 1 {
 			countStr = "1 note"
 		}
-		cw, _, _ := font.SizeUTF8(countStr)
+		cw, _, _ := measureUIText(font, countStr)
 		renderText(renderer, config, font, countStr,
 			WithAlpha(ColorTextSecondary(), 200),
 			screenWidth-int32(cw)-16, barH+16)
@@ -737,7 +737,7 @@ func notesRenderList(renderer *sdl.Renderer, config *Config, font, medFont *ttf.
 	// Folder tabs.
 	folderX := searchX + searchW + 16
 	for _, folder := range notesFolders() {
-		fw, _, _ := font.SizeUTF8(folder)
+		fw, _, _ := measureUIText(font, folder)
 		fw += 20
 		fY := searchY
 		fH := searchH
@@ -776,12 +776,12 @@ func notesRenderList(renderer *sdl.Renderer, config *Config, font, medFont *ttf.
 			if notes.search != "" {
 				empty = "No notes match"
 			}
-			ew, _, _ := medFont.SizeUTF8(empty)
+			ew, _, _ := measureUIText(medFont, empty)
 			renderText(renderer, config, medFont, empty,
 				WithAlpha(ColorTextTertiary(), 150),
 				(screenWidth-int32(ew))/2, listY+40)
 			hint := hintSentence("Press %s to write a new note", "Y", "New")
-			hw, _, _ := font.SizeUTF8(hint)
+			hw, _, _ := measureUIText(font, hint)
 			renderText(renderer, config, font, hint,
 				WithAlpha(ColorTextTertiary(), 120),
 				(screenWidth-int32(hw))/2, listY+70)
@@ -911,7 +911,7 @@ func notesRenderEditor(renderer *sdl.Renderer, config *Config, font, medFont *tt
 		folderX := int32(32)
 		current := notesFolderOf(notes.editID)
 		for _, folder := range notesNoteFolders() {
-			fw, _, _ := font.SizeUTF8(folder)
+			fw, _, _ := measureUIText(font, folder)
 			fw += 16
 			active := folder == current
 			fill := glassChipFill()

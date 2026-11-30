@@ -287,7 +287,7 @@ func magnifierDraw(renderer *sdl.Renderer, config *Config, dst sdl.Rect) {
 		return
 	}
 	label := strconv.Itoa(a11yClampMagnifierZoom(a11y.magnifierZoom)) + "×"
-	w, h, err := font.SizeUTF8(label)
+	w, h, err := measureUIText(font, label)
 	if err != nil || w <= 0 {
 		return
 	}

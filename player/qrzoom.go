@@ -209,7 +209,7 @@ func renderQRZoom(renderer *sdl.Renderer, config *Config) {
 		top = 4
 	}
 	if title != nil {
-		w, _, _ := title.SizeUTF8(qrZoomTitle())
+		w, _, _ := measureUIText(title, qrZoomTitle())
 		drawText(renderer, title, qrZoomTitle(), (screenWidth-int32(w))/2, top, ink, textAlignLeft)
 	}
 	bottom := card.Y + card.H + 10
@@ -218,7 +218,7 @@ func renderQRZoom(renderer *sdl.Renderer, config *Config) {
 	}
 	hint := qrZoomHint()
 	if hintFont != nil {
-		w, _, _ := hintFont.SizeUTF8(hint)
+		w, _, _ := measureUIText(hintFont, hint)
 		drawText(renderer, hintFont, hint, (screenWidth-int32(w))/2, bottom, dim, textAlignLeft)
 	}
 }

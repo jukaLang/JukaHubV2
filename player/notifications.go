@@ -673,7 +673,7 @@ func notifWrapLines(font *ttf.Font, text string, maxW int32, maxLines int) []str
 		return lines
 	}
 	lines, _ = wrapWordsMeasured(text, maxW, maxLines, func(s string) int32 {
-		w, _, _ := font.SizeUTF8(s)
+		w, _, _ := measureUIText(font, s)
 		return int32(w)
 	})
 	notifWrapMu.Lock()
@@ -898,7 +898,7 @@ func renderNotifDropdown(renderer *sdl.Renderer, config *Config) {
 		nc.clearRect = sdl.Rect{}
 		if len(history) > 0 {
 			clearStr := "Clear All"
-			cw, ch, _ := font.SizeUTF8(clearStr)
+			cw, ch, _ := measureUIText(font, clearStr)
 			clearX := bx + dropW - int32(cw) - 16
 			nc.clearRect = sdl.Rect{X: clearX - 8, Y: by + 6, W: int32(cw) + 16, H: int32(ch) + 12}
 			renderText(renderer, config, font, clearStr,
@@ -994,7 +994,7 @@ func renderNotifDropdown(renderer *sdl.Renderer, config *Config) {
 						fillRoundedRect(renderer, bx+34, timeY+2, fillW, notifBarH-4, (notifBarH-4)/2, installHighlight())
 					}
 					pct := fmt.Sprintf("%d%%", int(frac*100+0.5))
-					pw, _, _ := font.SizeUTF8(pct)
+					pw, _, _ := measureUIText(font, pct)
 					renderText(renderer, config, font, pct, installHighlight(), bx+32+barW-int32(pw), timeY-2)
 				}
 				timeY += notifBarH + 4

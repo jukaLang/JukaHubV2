@@ -1275,6 +1275,58 @@ static int phantomAnswer(ApakJEnv *e, const ApakJMethod *m, ApakJValue *ret) {
         ret->l = localRef(e, apak_jniNewString(""));
         return 1;
     }
+    /* An app whose Java activity is a shell over its own native engine usually
+     * takes its storage locations from that activity by name — Minetest asks
+     * for getUserDataPath() and getCachePath() before it will start, and a null
+     * answer aborts it on its own `!path_cache.empty()` assertion. Those are
+     * the same directories Context.getFilesDir()/getCacheDir() answer, so a
+     * phantom name-based path getter answers the runtime's real path instead
+     * of null. This is a shape, not a package: any get*()String whose name says
+     * Cache, External or Path/Dir/Storage gets the matching directory. */
+    if (m->ret == 'L' && strcmp(m->sig, "()Ljava/lang/String;") == 0 && strncmp(m->name, "get", 3) == 0) {
+        const ApakJniConfig *cfg = apak_jniConfig();
+        const char *p = NULL;
+        if (strstr(m->name, "Cache")) p = cfg->cacheDir;
+        else if (strstr(m->name, "External")) p = cfg->externalDir;
+        else if (strstr(m->name, "Path") || strstr(m->name, "Dir") || strstr(m->name, "Storage")) p = cfg->filesDir;
+        if (p && *p) {
+            ret->l = localRef(e, apak_jniNewString(p));
+            return 1;
+        }
+    }
+    /* The same shell activity hands its native engine the panel metrics it
+     * would otherwise read from the display (Minetest: getDisplayWidth(),
+     * getDisplayHeight(), getDensity()); zeros are not "a small screen", they
+     * are a division by zero in the engine. Answer the panel this runtime
+     * presents, in pixels and in density-independent units. */
+    if (m->ret == 'I' && strcmp(m->sig, "()I") == 0 && strncmp(m->name, "get", 3) == 0) {
+        const ApakJniConfig *cfg = apak_jniConfig();
+        if (strstr(m->name, "Width")) {
+            ret->i = cfg->panelW;
+            return 1;
+        }
+        if (strstr(m->name, "Height")) {
+            ret->i = cfg->panelH;
+            return 1;
+        }
+    }
+    /* A title that asks its own Java whether a runtime permission is granted
+     * (SRB2: SRB2Game.checkPermission(String)Z, before it will touch storage)
+     * treats a false answer as fatal and quits through its error dialog. This
+     * runtime installs no Android permission model and its process owns the
+     * data directories it was given, so a boolean permission probe answers
+     * granted — by shape (name says Permission, takes a String, returns Z),
+     * not by package. */
+    if (m->ret == 'Z' && strncmp(m->sig, "(Ljava/lang/String;", 18) == 0 && strstr(m->name, "ermission")) {
+        ret->z = 1;
+        return 1;
+    }
+    if (m->ret == 'F' && strcmp(m->sig, "()F") == 0 && strncmp(m->name, "get", 3) == 0 &&
+        strstr(m->name, "Density")) {
+        int dpi = apak_jniConfig()->dpi;
+        ret->f = dpi > 0 ? (float)dpi / 160.0f : 1.0f;
+        return 1;
+    }
     return 0;
 }
 

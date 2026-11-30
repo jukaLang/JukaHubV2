@@ -49,11 +49,16 @@ jobs:
         # the loopback servers (peer TLS, SSH/SFTP, FTP, Companion, live
         # builder, save sync, patch downloads, core auto-update, telemetry, the
         # media relay). Add a prefix here when a new test exercises concurrent
-        # code.
+        # code. Every alternative must name a test that exists: `go test -run`
+        # reports nothing for one that does not, so a renamed test silently
+        # stops being raced instead of failing this job. RunBounded and
+        # BrwWpeDownload were dropped for that reason (the bounded install run
+        # and the WPE browser are gone; BrowserFetchToDir covers browser
+        # downloads now).
         env:
           SDL_VIDEODRIVER: dummy
           SDL_AUDIODRIVER: dummy
-          RACE_TESTS: "^Test(ConditionalCache|FetchBounded|Semaphore|RunBounded|DecodeImageRGBAHonoursCancellation|DoWithRetry|InstallBar|DebouncedUserConfigSave|ConfigLoadSchedulesNoUserSave|Peer|SSH|ToggleSSHServer|PublishSSHState|SFTP|FTP|Companion|Synthetic|Hint|HeldKeyRepeat|LiveBuilder|Ssync|PatchDownload|Download|BrowserFetchToDir|BrwWpeDownload|RunInstalledCoreUpdates|Telemetry|MediaRelay|FFmpegReadableInput)"
+          RACE_TESTS: "^Test(ConditionalCache|FetchBounded|Semaphore|DecodeImageRGBAHonoursCancellation|DoWithRetry|InstallBar|DebouncedUserConfigSave|ConfigLoadSchedulesNoUserSave|Peer|SSH|ToggleSSHServer|PublishSSHState|SFTP|FTP|Companion|Synthetic|Hint|HeldKeyRepeat|LiveBuilder|Ssync|PatchDownload|Download|BrowserFetchToDir|RunInstalledCoreUpdates|Telemetry|MediaRelay|FFmpegReadableInput)"
         run: |
           set +e
           go test -race . -run "$RACE_TESTS" -count=1 -timeout 20m 2>&1 | tee "$RUNNER_TEMP/race.log"

@@ -682,7 +682,7 @@ func drawWindowsSetupButton(renderer *sdl.Renderer, config *Config, font *ttf.Fo
 		return
 	}
 	label := "Setup"
-	w, _, _ := font.SizeUTF8(label)
+	w, _, _ := measureUIText(font, label)
 	pad := int32(12)
 	r := sdl.Rect{
 		X: panelX + panelW - 24 - int32(w) - pad*2,
@@ -1007,7 +1007,7 @@ func renderWindowsAppsPanel(renderer *sdl.Renderer, config *Config) {
 			case row.Status == "optional" || row.Status == "not needed" || row.Status == "off":
 				statusColor = ColorTextTertiary()
 			}
-			sw, _, _ := font.SizeUTF8(row.Status)
+			sw, _, _ := measureUIText(font, row.Status)
 			renderText(renderer, config, font, row.Status, statusColor, r.X+r.W-16-int32(sw), r.Y+8+(medH-smallH)/2)
 			renderText(renderer, config, font, ellipsize(font, row.Detail, r.W-32),
 				ColorTextTertiary(), r.X+16, r.Y+8+medH+4)
@@ -1058,7 +1058,7 @@ func renderWindowsAppsPanel(renderer *sdl.Renderer, config *Config) {
 				color = ToastErrorInk()
 			}
 			text = ellipsize(font, text, panelW-2*padX)
-			w, _, _ := font.SizeUTF8(text)
+			w, _, _ := measureUIText(font, text)
 			windowsSampleLineRect = sdl.Rect{X: panelX + padX, Y: y - 2, W: int32(w), H: smallH + 4}
 			renderText(renderer, config, font, text, color, panelX+padX, y)
 			y += smallH + 4
@@ -1112,7 +1112,7 @@ func renderWindowsAppsPanel(renderer *sdl.Renderer, config *Config) {
 			case "Starting…":
 				statusColor = WarningInk()
 			}
-			sw, _, _ := font.SizeUTF8(status)
+			sw, _, _ := measureUIText(font, status)
 			renderText(renderer, config, font, status, statusColor, r.X+r.W-16-int32(sw), r.Y+8+(medH-smallH)/2)
 
 			// The second line: what a starting app is doing (the first launch

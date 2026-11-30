@@ -69,10 +69,24 @@ globalThis.updateAllStoredMenus = function updateAllStoredMenus() {
     });
   }
 };
-globalThis.duplicateScene = function duplicateScene() {
+globalThis.duplicateScene = async function duplicateScene() {
   saveCurrentScene();
-  const newSceneName = prompt('Name for duplicated scene:', `${currentScene} Copy`);
-  if (!newSceneName || sceneExists(newSceneName)) return;
+  const asked = await openAskDialog({
+    title: 'Duplicate scene',
+    message: 'The copy starts out identical and can be edited on its own.',
+    label: 'Name for the copy',
+    value: `${currentScene} Copy`,
+    confirmText: 'Duplicate',
+  });
+  if (asked === null) return; // cancelled: nothing touched
+  const newSceneName = String(asked).trim();
+  if (!newSceneName) return;
+  // Same as a rename: a name already in the scene bar is refused out loud
+  // rather than leaving the duplicate looking like it silently failed.
+  if (sceneExists(newSceneName)) {
+    showToast(`A scene named "${newSceneName}" already exists`, 'warning');
+    return;
+  }
   pushUndo('duplicate scene');
 
   scenes[newSceneName] = scenes[currentScene].map(el => el.cloneNode(true));

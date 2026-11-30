@@ -183,6 +183,14 @@ int main(void) {
           "the extension string and the indexed list agree");
     check(strstr((const char *)glGetString(0x1F02 /* GL_VERSION */), "OpenGL ES 3.2") != NULL,
           "glGetString reports the ES 3.2 whose floors it answers");
+    /* The integer form of that same version (ES 3.0 added it). An engine that
+     * reads it and gets 0.0 thinks the context is older than the string says:
+     * SuperTuxKart's Irrlicht logged "OpenGL version: 0.0", then "OpenGL
+     * version is too old!" and quit. */
+    int major = -1, minor = -1;
+    glGetIntegerv(0x821B /* GL_MAJOR_VERSION */, &major);
+    glGetIntegerv(0x821C /* GL_MINOR_VERSION */, &minor);
+    check(major == 3 && minor == 2, "GL_MAJOR/MINOR_VERSION agree with the ES 3.2 string");
     check(strstr((const char *)glGetString(0x8B8C /* GL_SHADING_LANGUAGE_VERSION */), "3.20") != NULL,
           "the GLSL version is 3.20 (naga refuses cube arrays below it)");
 

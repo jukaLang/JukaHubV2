@@ -36,6 +36,21 @@ const localOnly = requestInterceptor(async request => {
 });
 
 let dom;
+
+// Drive the in-app ask/confirm dialog the way a person does: type into the field
+// (when there is one), then press the confirming or cancelling button and let
+// the awaited promise settle.
+async function answerAskDialog(window, { value, confirm = true } = {}) {
+  const doc = window.document;
+  if (value !== undefined) {
+    const input = doc.getElementById('askInput');
+    input.value = value;
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  }
+  doc.getElementById(confirm ? 'askConfirm' : 'askCancel').click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+}
+
 const pageErrors = [];
 // builder-icons.js warns once per icon name it does not draw.
 const iconWarnings = [];
@@ -130,14 +145,23 @@ test('variable rows render hostile names and values as inert text', () => {
 test('variable row buttons call edit/delete with the exact name, even with quotes', () => {
   const { window } = dom;
   const calls = [];
+  // These two replacements used to leak: every later test saw the recorder
+  // instead of the real functions, so a delete stopped deleting.
+  const realEdit = window.editVariable;
+  const realDelete = window.deleteVariable;
   window.editVariable = name => calls.push(['edit', name]);
   window.deleteVariable = name => calls.push(['delete', name]);
-  const name = `x');alert(1);//`;
-  const item = window.createVariableItem(name, 'v');
-  const [edit, del] = item.querySelectorAll('button');
-  edit.click();
-  del.click();
-  assert.deepEqual(calls, [['edit', name], ['delete', name]]);
+  try {
+    const name = `x');alert(1);//`;
+    const item = window.createVariableItem(name, 'v');
+    const [edit, del] = item.querySelectorAll('button');
+    edit.click();
+    del.click();
+    assert.deepEqual(calls, [['edit', name], ['delete', name]]);
+  } finally {
+    window.editVariable = realEdit;
+    window.deleteVariable = realDelete;
+  }
 });
 
 test('share sanitizer removes secrets before a design becomes a link', () => {
@@ -158,6 +182,20 @@ test('the builder is installable offline with a versioned service worker', () =>
   const worker = read('sw.js');
   assert.match(worker, /const CACHE = 'jukahub-builder-v\d+'/);
   assert.match(worker, /addEventListener\('fetch'/);
+  // Installable offline means the precache holds every file the page needs to
+  // boot, not just the HTML and the stylesheet: a worker that left the module
+  // graph out opened the builder offline to an empty page.
+  const precached = new Set([...worker.matchAll(/'\.\/([^']+)'/g)].map(m => m[1]));
+  assert.ok(precached.has('index.html'));
+  assert.ok(precached.has('fonts/inter.css'), 'the stylesheet carrying the font face is not precached');
+  const html = read('index.html');
+  const scripts = [...html.matchAll(/<script[^>]*\bsrc="([^"]+)"/g)].map(m => m[1]);
+  assert.ok(scripts.length > 0);
+  for (const src of scripts) assert.ok(precached.has(src), `${src} is loaded by index.html but not precached`);
+  for (const m of read('web/builder/main.js').matchAll(/^import '([^']+)';/gm)) {
+    const target = path.posix.normalize(path.posix.join('web/builder', m[1]));
+    assert.ok(precached.has(target), `${target} is imported by the entry point but not precached`);
+  }
   assert.match(read('index.html'), /rel="manifest" href="manifest\.webmanifest"/);
   assert.match(read('script.js'), /serviceWorker\.register\('\.\/sw\.js'\)/);
 });
@@ -467,19 +505,21 @@ test('the 60-second demo loads a controller-navigable shell in preview', async (
   assert.equal(doc.body.classList.contains('preview-mode'), false, 'preview exits');
 
   // Leave the editor object overlay-free for subsequent tests.
-  window.eval("clearAll()");
+  window.eval('clearAll()');
+  await answerAskDialog(window);
 });
 
 // The builder stamps every export with the config schema version the player
 // checks on load. The two constants live in different languages, so this is the
 // only thing that stops them drifting apart.
-test('the exported schemaVersion matches the player ConfigSchemaVersion', () => {
+test('the exported schemaVersion matches the player ConfigSchemaVersion', async () => {
   const go = fs.readFileSync(path.join(root, 'player/config_schema.go'), 'utf8');
   const playerVersion = Number(/const ConfigSchemaVersion\s*=\s*(\d+)/.exec(go)?.[1]);
   assert.ok(playerVersion >= 1, 'could not read ConfigSchemaVersion from player/config_schema.go');
 
   const { window } = dom;
-  window.eval("clearAll()");
+  window.eval('clearAll()');
+  await answerAskDialog(window);
   const exported = window.eval("buildEditorConfig()");
   assert.equal(exported.schemaVersion, playerVersion, 'builder export carries the player schema version');
 });
@@ -625,20 +665,21 @@ test('preview never writes resolved $variables back into the design', async () =
   assert.ok(!texts.includes('Hello'), 'the resolved value never reaches the export');
 });
 
-test('one Undo after Clear All brings the whole project back', () => {
+test('one Undo after Clear All brings the whole project back', async () => {
   const { window } = dom;
-  const realConfirm = window.confirm;
-  window.confirm = () => true;
-  try {
-    const before = window.eval('Object.keys(scenes).length');
-    assert.ok(before > 1, 'the test needs a multi-scene project, got ' + before);
-    window.eval('clearAll()');
-    assert.equal(window.eval('Object.keys(scenes).length'), 1);
-    window.eval('undo()');
-    assert.equal(window.eval('Object.keys(scenes).length'), before, 'Undo restores every scene, not just the new menu');
-  } finally {
-    window.confirm = realConfirm;
-  }
+  // Load its own project: relying on whatever the previous test left behind
+  // made this fail whenever that left a single scene.
+  window.eval(`loadJukaApp({ Width: 1280, Height: 720, scenes: [
+    { name: 'Home', elements: [{ type: 'button', text: 'A', x: 20, y: 20, width: 100, height: 40 }] },
+    { name: 'Tube', elements: [] }
+  ] })`);
+  const before = window.eval('Object.keys(scenes).length');
+  assert.ok(before > 1, 'the test needs a multi-scene project, got ' + before);
+  window.eval('clearAll()');
+  await answerAskDialog(window);
+  assert.equal(window.eval('Object.keys(scenes).length'), 1);
+  window.eval('undo()');
+  assert.equal(window.eval('Object.keys(scenes).length'), before, 'Undo restores every scene, not just the new menu');
 });
 
 test('scene bars share one clock timer instead of leaking one per menu', () => {
@@ -694,6 +735,229 @@ test('switching scenes releases the element the Inspector was editing', () => {
   window.eval('changeScene()');
   assert.equal(window.eval('currentElement'), null, 'no edits may land on a detached element');
   assert.equal(doc.body.classList.contains('element-selected'), false);
+});
+
+// The geometry boxes used to copy whatever was in them straight into data-* and
+// the inline style: an emptied Width wrote data-width="" (the export then
+// invented a size), a 0 or a negative collapsed the layer under a canvas still
+// drawing the old box, and no resize was ever autosaved.
+test('the inspector geometry boxes commit a sane number or keep the old one', () => {
+  const { window } = dom;
+  const doc = window.document;
+  const original = window.eval('captureWorkspace("geometry-boxes")');
+  try {
+    const el = window.addElement('button', 60, 60);
+    el.click();
+    const width = doc.getElementById('dataWidth');
+    const x = doc.getElementById('datax');
+    const before = { width: el.getAttribute('data-width'), x: el.getAttribute('data-x') };
+    const setField = (input, value) => {
+      input.value = value;
+      input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    };
+
+    setField(width, '');
+    assert.equal(el.getAttribute('data-width'), before.width, 'an emptied box does not blank data-width');
+    assert.equal(el.style.width, `${before.width}px`);
+
+    width.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(width.value, before.width, 'leaving the box empty shows the value the layer kept');
+
+    setField(width, '0');
+    assert.equal(el.getAttribute('data-width'), '1', 'a zero width becomes the 1px floor');
+    assert.equal(width.value, '1', 'and the box shows what it committed');
+    setField(x, '-40');
+    assert.equal(el.getAttribute('data-x'), '0', 'a negative x is pulled back onto the canvas');
+    assert.equal(x.value, '0');
+
+    setField(width, '99999');
+    assert.equal(el.getAttribute('data-width'), String(window.eval('canvasWidth')), 'a width cannot exceed the canvas');
+
+    window.eval('if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null; }');
+    setField(x, '24');
+    assert.equal(window.eval('autoSaveTimer !== null'), true, 'a geometry edit queues an autosave');
+    void before.x;
+  } finally {
+    window.restoreSnapshot(original);
+  }
+});
+
+// exportFontSizes writes a size whenever it differs from the default, so a 0 or
+// a negative reached jukaconfig.json while the canvas kept drawing the fallback.
+test('the App Info font size boxes refuse sizes the handheld cannot draw', () => {
+  const { window } = dom;
+  const doc = window.document;
+  const medium = doc.getElementById('mediumSize');
+  const original = medium.value;
+  const exportedBefore = window.exportFontSizes().medium;
+  const change = value => {
+    medium.value = value;
+    medium.dispatchEvent(new window.Event('change', { bubbles: true }));
+  };
+  try {
+    change('0');
+    assert.equal(medium.value, '8', 'a zero size is clamped to the 8px floor');
+    assert.equal(window.getFontSize('medium'), 8);
+    change('-40');
+    assert.equal(medium.value, '8');
+    change('400');
+    assert.equal(medium.value, '96', 'and to the 96px ceiling');
+    change('');
+    assert.equal(medium.value, '24', 'an emptied box reverts to the default instead of exporting a blank');
+    assert.equal(window.exportFontSizes().medium, exportedBefore, 'and the config keeps the size it had');
+  } finally {
+    medium.value = original;
+    medium.dispatchEvent(new window.Event('change', { bubbles: true }));
+  }
+});
+
+// The variables list is this panel's layer list: rows are added, edited through
+// Edit and removed. Delete stopped the page with confirm() and neither add nor
+// delete said anything beyond a row appearing.
+test('variables are added and deleted without a blocking dialog, and say so', async () => {
+  const { window } = dom;
+  const doc = window.document;
+  const original = window.eval('captureWorkspace("variable-panel")');
+  const container = doc.getElementById('toastContainer');
+  const messages = () => [...container.querySelectorAll('.toast')].map(t => t.textContent);
+  try {
+    container.innerHTML = '';
+    const adding = window.addVariable();
+    await answerAskDialog(window, { value: 'TileCount' });
+    await adding;
+    assert.ok(messages().some(t => t.includes('TileCount') && /added/.test(t)), 'adding a variable is confirmed');
+    assert.equal(window.eval('variables.TileCount'), '');
+    container.innerHTML = '';
+    window.deleteVariable('TileCount');
+    assert.equal(window.eval('typeof variables.TileCount'), 'undefined', 'the variable is gone without a confirm()');
+    assert.ok(messages().some(t => t.includes('TileCount') && /deleted/.test(t)), 'the delete is reported');
+    window.eval('undo()');
+    assert.notEqual(window.eval('typeof variables.TileCount'), 'undefined', 'Undo puts the variable back');
+  } finally {
+    container.innerHTML = '';
+    window.restoreSnapshot(original);
+  }
+});
+
+// Bring to Front / Send to Back live only in the element menu, and that menu
+// used to open on a right click alone: a keyboard user could not change the
+// stacking order at all, and Escape would have left focus on a hidden button.
+test('Shift+F10 opens the element menu from the keyboard and Escape returns focus', () => {
+  const { window } = dom;
+  const doc = window.document;
+  const original = window.eval('captureWorkspace("context-menu-keyboard")');
+  const menu = doc.getElementById('contextMenu');
+  try {
+    const el = window.eval("addElement('button', 90, 90)");
+    el.focus();
+    assert.equal(doc.activeElement, el, 'canvas elements take focus');
+    doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }));
+    assert.equal(menu.style.display, 'flex', 'the menu opens from the keyboard');
+    assert.ok(menu.contains(doc.activeElement), 'focus moves onto its first item');
+    doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(menu.style.display, 'none', 'Escape closes it');
+    assert.equal(doc.activeElement, el, 'and the focus comes back to the element');
+  } finally {
+    menu.style.display = 'none';
+    window.restoreSnapshot(original);
+  }
+});
+
+// window.prompt and window.confirm are gone from the panels: one in-app dialog
+// answers both, traps the keyboard, cancels on Escape and hands the focus back
+// to whatever opened it.
+test('the ask dialog keeps the keyboard, refuses bad input in place and cancels on Escape', async () => {
+  const { window } = dom;
+  const doc = window.document;
+  const dialog = doc.getElementById('askDialog');
+  const opener = doc.getElementById('addVariableButton');
+  const form = doc.getElementById('askForm');
+  const before = window.eval('Object.keys(variables).length');
+  try {
+    opener.focus();
+    const pending = window.addVariable();
+    assert.equal(dialog.hasAttribute('hidden'), false, 'the dialog opens instead of a native prompt');
+    assert.equal(dialog.contains(doc.activeElement), true, 'focus moves into the dialog');
+    assert.equal(doc.activeElement.id, 'askInput', 'and onto the field');
+
+    // A name the player could never substitute is refused without closing.
+    doc.getElementById('askInput').value = '9 bad name';
+    form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    assert.equal(dialog.hasAttribute('hidden'), false, 'an invalid name keeps the dialog open');
+    assert.equal(doc.getElementById('askError').hidden, false, 'and says why');
+    assert.match(doc.getElementById('askError').textContent, /letters, digits or underscores/);
+    assert.equal(window.eval('Object.keys(variables).length'), before, 'nothing was added');
+
+    doc.getElementById('askInput').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await pending;
+    assert.equal(dialog.hasAttribute('hidden'), true, 'Escape closes it');
+    assert.equal(doc.activeElement, opener, 'focus returns to the control that opened it');
+    assert.equal(window.eval('Object.keys(variables).length'), before, 'cancel leaves the panel untouched');
+  } finally {
+    window.closeAskDialog();
+  }
+});
+
+// Layer rows: without this the pressed button was destroyed by the re-render
+// and the focus fell to <body> after a single reorder.
+test('the D-pad order list keeps the keyboard on the row it moved and selects it', () => {
+  const { window } = dom;
+  const doc = window.document;
+  const original = window.eval('captureWorkspace("focus-order-keys")');
+  try {
+    window.eval("addElement('button', 40, 40)");
+    window.eval("addElement('button', 40, 200)");
+    window.switchTab('focus-properties');
+    window.renderFocusOrder();
+    const list = doc.getElementById('focusOrderList');
+    const labels = [...list.querySelectorAll('button[data-focus-select]')];
+    assert.ok(labels.length >= 2, 'the list shows the layers');
+    assert.ok(labels[0].getAttribute('aria-label'), 'each row names what it selects');
+
+    const orderBefore = window.eval('focusOrderForScene(currentScene).join(",")');
+    labels[0].focus();
+    labels[0].dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    const orderAfter = window.eval('focusOrderForScene(currentScene).join(",")');
+    assert.notEqual(orderAfter, orderBefore, 'ArrowDown moves the layer down the order');
+    assert.ok(list.contains(doc.activeElement), 'focus stays in the list instead of falling to the body');
+    assert.equal(doc.activeElement.dataset.focusSelect !== undefined, true, 'and stays on the moved row');
+
+    const moved = list.querySelector('button[data-focus-select]');
+    moved.click();
+    assert.equal(
+      window.eval(`currentElement === canvas.children[${moved.dataset.focusSelect}]`),
+      true,
+      'the row selects its layer on the canvas'
+    );
+  } finally {
+    window.restoreSnapshot(original);
+    window.switchTab('element-properties');
+  }
+});
+
+// A clamped grid size has to appear in the box that set it, or the panel shows
+// 99 while the layer and the export carry 8.
+test('the search-results grid boxes show the size they actually commit', () => {
+  const { window } = dom;
+  const doc = window.document;
+  const original = window.eval('captureWorkspace("grid-boxes")');
+  try {
+    const el = window.eval("addElement('searchresults', 40, 40)");
+    el.click();
+    const cols = doc.getElementById('gridColumns');
+    const rows = doc.getElementById('gridRows');
+    assert.ok(cols && rows, 'the grid boxes are there for a results list');
+    cols.value = '99';
+    cols.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(el.getAttribute('data-columns'), '8', 'the layer takes the clamped column count');
+    assert.equal(cols.value, '8', 'and the box shows it');
+    rows.value = '0';
+    rows.dispatchEvent(new window.Event('change', { bubbles: true }));
+    assert.equal(el.getAttribute('data-rows'), '1', 'a zero row count is pulled up to one');
+    assert.equal(rows.value, '1');
+  } finally {
+    window.restoreSnapshot(original);
+  }
 });
 
 test('Export menus keep aria-expanded in step and close on Escape', () => {
@@ -844,6 +1108,179 @@ test('snap to grid is optional and respects zoom, bounds and undo', () => {
   } finally {
     if (toggle.getAttribute('aria-pressed') === 'true') toggle.click();
     window.eval(`canvasScale = ${previousScale}`);
+  }
+});
+
+// A canvas size change is an ordinary action (the picker sits above the
+// canvas), and it used to damage the design: an auto-sized element (Text
+// Browser, Search Results, Text Log carry data-width="auto") had its position
+// turned into NaN, a menu dropped anywhere but the bottom edge was clamped
+// back to where it was dropped instead of following the new height, and a
+// canvas narrower than an element pushed that element to a negative position,
+// off the visible area.
+test('changing the canvas size keeps every element inside it', () => {
+  const { window } = dom;
+  const doc = window.document;
+  const snapshot = window.eval('captureWorkspace("canvas-resize")');
+  const sizeSelect = doc.getElementById('canvasSize');
+  try {
+    const auto = window.addElement('textbrowser', 1200, 700, false);
+    const menu = window.addElement('menu', 40, 100, false);
+    const wide = window.addElement('button', 1200, 660, false);
+
+    sizeSelect.value = '1024x768';
+    window.updateCanvasSize();
+    assert.equal(auto.getAttribute('data-width'), 'auto', 'an auto-sized element keeps its auto width');
+    assert.ok(Number.isFinite(Number(auto.getAttribute('data-x'))), `an auto-sized element's x became ${auto.getAttribute('data-x')}`);
+    assert.ok(Number.isFinite(Number(auto.getAttribute('data-y'))), `an auto-sized element's y became ${auto.getAttribute('data-y')}`);
+    assert.ok(Number(auto.getAttribute('data-x')) <= 1024 && Number(auto.getAttribute('data-y')) <= 768);
+
+    assert.equal(Number(menu.getAttribute('data-y')), 768 - 50, 'the menu follows the new bottom edge');
+    assert.equal(parseFloat(menu.style.top), 768 - 50);
+
+    doc.getElementById('customWidth').value = '100';
+    doc.getElementById('customHeight').value = '30';
+    sizeSelect.value = 'custom';
+    window.updateCanvasSize();
+    assert.equal(Number(wide.getAttribute('data-x')), 0, 'an element wider than the canvas stays at its left edge');
+    assert.equal(Number(wide.getAttribute('data-y')), 0, 'an element taller than the canvas stays at its top edge');
+    assert.ok(window.eval('autoSaveTimer'), 'the new canvas size is queued for the autosave, so a reload keeps it');
+  } finally {
+    window.restoreSnapshot(snapshot);
+    window.eval('syncCanvasSizeControls()');
+  }
+});
+
+// A rename or duplicate onto a name that is already in the scene bar used to
+// return without a word: the name was typed, confirmed and quietly dropped.
+test('a scene name that is already taken is refused out loud', async () => {
+  const { window } = dom;
+  const doc = window.document;
+  const snapshot = window.eval('captureWorkspace("scene-name-clash")');
+  const container = doc.getElementById('toastContainer');
+  const messages = () => [...container.querySelectorAll('.toast')].map(t => t.textContent);
+  try {
+    const scenesBefore = window.eval('Object.keys(scenes).length');
+    const existing = window.eval('Object.keys(scenes).find(n => n !== currentScene) ?? currentScene');
+    const renaming = window.renameScene();
+    await answerAskDialog(window, { value: existing });
+    await renaming;
+    assert.ok(messages().some(t => t.includes(existing) && /already exists/.test(t)), 'the rename says why it did nothing');
+    container.innerHTML = '';
+    const duplicating = window.duplicateScene();
+    await answerAskDialog(window, { value: existing });
+    await duplicating;
+    assert.ok(messages().some(t => t.includes(existing) && /already exists/.test(t)), 'the duplicate says why it did nothing');
+    assert.equal(window.eval('Object.keys(scenes).length'), scenesBefore, 'no scene was replaced or added');
+  } finally {
+    container.innerHTML = '';
+    window.restoreSnapshot(snapshot);
+  }
+});
+
+// The property tabs are marked up as a tablist, so they have to behave like
+// one: Left/Right move the selection and the list is a single Tab stop.
+test('the inspector tablist answers arrow keys', () => {
+  const { window } = dom;
+  const doc = window.document;
+  const tabs = [...doc.querySelectorAll('.properties-tab')];
+  try {
+    assert.equal(tabs.filter(t => t.tabIndex === 0).length, 1, 'one selected tab is the Tab stop');
+    tabs[0].focus();
+    tabs[0].dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    assert.equal(doc.activeElement, tabs[1], 'Right moves to the next tab');
+    assert.equal(tabs[1].getAttribute('aria-selected'), 'true');
+    assert.equal(tabs[1].tabIndex, 0);
+    assert.equal(tabs[0].tabIndex, -1);
+    tabs[1].dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    assert.equal(doc.activeElement, tabs[0], 'Left wraps back');
+  } finally {
+    window.eval("switchTab('element-properties')");
+  }
+});
+
+// Closing a panel that holds the keyboard used to drop the focus on the body,
+// so the next Tab started again from the top of the page. The design check
+// already returned focus to its own button.
+test('closing the AI panel returns focus to the button that opened it', () => {
+  const { window } = dom;
+  const doc = window.document;
+  try {
+    window.setAiPanelOpen(true);
+    const closeBtn = doc.getElementById('aiPanelToggle');
+    closeBtn.focus();
+    assert.equal(doc.activeElement, closeBtn, 'the panel takes the keyboard');
+    window.setAiPanelOpen(false);
+    assert.equal(doc.activeElement.id, 'aiToggleBtn', 'focus returns to the AI toggle, not the body');
+  } finally {
+    window.setAiPanelOpen(false);
+  }
+});
+
+// A clean design left the dialog's fallback focus target as the backdrop, a div
+// that cannot take focus, so the modal opened with the keyboard still on the
+// toolbar behind it.
+test('the design check takes the keyboard into the dialog even when nothing is wrong', () => {
+  const { window } = dom;
+  const doc = window.document;
+  const panel = doc.getElementById('validatePanel');
+  const opener = doc.getElementById('validateBtn');
+  try {
+    // A design with nothing wrong: no issue button to land on.
+    window.eval('__realValidateProject = validateProject');
+    window.eval('validateProject = () => ({ errors: 0, warnings: 0, issues: [] })');
+    opener.focus();
+    window.openValidationPanel();
+    assert.equal(panel.hasAttribute('hidden'), false, 'the dialog opened');
+    assert.notEqual(doc.activeElement, doc.body, 'focus did not fall back to the page');
+    assert.ok(panel.contains(doc.activeElement), `focus is inside the dialog, got #${doc.activeElement && doc.activeElement.id}`);
+  } finally {
+    window.eval('validateProject = __realValidateProject');
+    window.eval('delete globalThis.__realValidateProject');
+    window.closeValidationPanel();
+  }
+});
+
+// Voice dictation wrote the transcript straight into the textarea, which fires
+// no input event, so the words sat in the box while Suggest and Generate stayed
+// disabled; Clear left them enabled over an empty box.
+test('the AI send buttons follow the composer text wherever it comes from', () => {
+  const { window } = dom;
+  const doc = window.document;
+  const prompt = doc.getElementById('aiPrompt');
+  const suggest = doc.getElementById('aiSuggestBtn');
+  const generate = doc.getElementById('aiGenerateBtn');
+  try {
+    prompt.value = '';
+    prompt.dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.equal(suggest.disabled, true, 'an empty box has nothing to send');
+    window.setAiPromptText('add a media tile and a search bar');
+    assert.equal(prompt.value, 'add a media tile and a search bar');
+    assert.equal(suggest.disabled, false, 'dictated words are sendable straight away');
+    assert.equal(generate.disabled, false);
+    doc.getElementById('aiClearBtn').click();
+    assert.equal(prompt.value, '', 'Clear empties the composer');
+    assert.equal(suggest.disabled, true, 'and turns the buttons off again');
+  } finally {
+    window.setAiPromptText('');
+  }
+});
+
+// Every toast lived exactly three seconds, so the sentence an import or a
+// failed share produces disappeared while it was still being read.
+test('a long toast stays up long enough to read it', async () => {
+  const { window } = dom;
+  const container = window.document.getElementById('toastContainer');
+  const long = 'Could not open shared design: ' + 'the link is truncated. '.repeat(9);
+  try {
+    container.innerHTML = '';
+    window.showToast('Saved');
+    window.showToast(long, 'error');
+    await new Promise(resolve => setTimeout(resolve, 4200));
+    const left = [...container.querySelectorAll('.toast')].map(t => t.textContent);
+    assert.deepEqual(left, [long], 'the short toast is gone, the long one is still readable');
+  } finally {
+    container.innerHTML = '';
   }
 });
 
@@ -1026,6 +1463,68 @@ test('a legible, inset design raises no handheld lint warnings', () => {
   // The issue list is a page-realm array, so compare its length rather than
   // deep-comparing across realms.
   assert.equal(offenders.length, 0, `unexpected warnings: ${offenders.map(issue => issue.code).join(', ')}`);
+});
+
+test('the corner warning fires only for controls that reach a rounded corner', () => {
+  // Every control of a design with a 24 px gutter used to be called clipped,
+  // including a search field 72 px below the top edge: only the four corner
+  // squares are cut, so the test has to see both edges.
+  const result = dom.window.validateProject({
+    scenes: [{
+      name: 'Tube',
+      elements: [
+        { type: 'input', text: '', x: 24, y: 72, width: 520, height: 48 },
+        { type: 'button', text: 'Load Playlist', x: 24, y: 600, width: 220, height: 44 },
+        { type: 'button', text: 'Corner', x: 24, y: 8, width: 220, height: 44 },
+      ],
+    }],
+  });
+  const flagged = result.issues.filter(issue => issue.code === 'safe-area');
+  assert.equal(flagged.length, 1, `expected only the control in the corner to be flagged, got: ${flagged.map(issue => issue.where).join(' | ')}`);
+  assert.match(flagged[0].where, /Corner/);
+});
+
+test('the shipped media and games screens raise no corner warnings', () => {
+  const config = JSON.parse(fs.readFileSync(path.join(root, 'player/jukaconfig.json'), 'utf8'));
+  const media = ['Tube', 'IPStream', 'LiveTV', 'Podcasts', 'Recordings', 'Tickers', 'Favorites', 'Games'];
+  const result = dom.window.validateProject(config);
+  const flagged = Array.from(result.issues)
+    .filter(issue => issue.code === 'safe-area' && media.some(name => issue.where.startsWith(`Scene “${name}”`)));
+  // A page-realm array, so compare the length rather than deep-equality.
+  assert.equal(flagged.length, 0, `the app's own media and games controls reach a corner: ${flagged.map(issue => issue.where).join(' | ')}`);
+});
+
+test('no helper label on the media and games screens is drawn over another element', () => {
+  // A label with no size in the config is laid out from its text, the same way
+  // the canvas measures it (font size × 1.4 for a line). The hint above a list
+  // used to start only 25 px below, so its descenders ran through the list's
+  // top edge on the device and the canvas.
+  const config = JSON.parse(fs.readFileSync(path.join(root, 'player/jukaconfig.json'), 'utf8'));
+  const scenes = new Set(['Tube', 'IPStream', 'LiveTV', 'Podcasts', 'Recordings', 'Tickers', 'Favorites', 'Games']);
+  const box = el => {
+    const fontSize = dom.window.getFontSize(el.font || 'medium');
+    const measured = dom.window.calculateTextDimensions(el.text || el.type, fontSize);
+    const width = el.width === '' || el.width === null || el.width === undefined ? measured.width : Number(el.width);
+    const height = el.height === '' || el.height === null || el.height === undefined ? measured.height : Number(el.height);
+    return { x: Number(el.x) || 0, y: Number(el.y) || 0, width, height };
+  };
+  const problems = [];
+  for (const scene of config.scenes) {
+    if (!scenes.has(scene.name)) continue;
+    const boxes = scene.elements.map(el => ({ type: el.type, text: String(el.text || ''), ...box(el) }));
+    boxes.forEach((a, i) => {
+      if (a.type !== 'label') return;
+      boxes.forEach((b, j) => {
+        if (i === j) return;
+        const across = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+        const down = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+        if (across > 1 && down > 1) {
+          problems.push(`${scene.name}: “${a.text.slice(0, 24)}…” covers the ${b.type} at y ${b.y} by ${down} px`);
+        }
+      });
+    });
+  }
+  assert.deepEqual(problems, []);
 });
 
 test('a crowded scene says it will scroll on the handheld', () => {

@@ -359,7 +359,7 @@ func renderCommunityChangelog(renderer *sdl.Renderer, config *Config, font *ttf.
 	}
 
 	footer := hintLine(FooterHint{"Up/Down", "Scroll"}, FooterHint{"B", "Back"})
-	fw, _, _ := font.SizeUTF8(footer)
+	fw, _, _ := measureUIText(font, footer)
 	renderText(renderer, config, font, footer, ColorTextTertiary(),
 		panelX+(panelW-int32(fw))/2, panelY+panelH-30)
 }

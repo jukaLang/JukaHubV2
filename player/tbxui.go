@@ -1074,7 +1074,7 @@ func (c *tbxWrapCache) get(font *ttf.Font, text string, width int32) []string {
 		return c.lines
 	}
 	measure := func(s string) int32 {
-		w, _, err := font.SizeUTF8(s)
+		w, _, err := font.SizeUTF8(s) // i18n-raw-content
 		if err != nil {
 			return 0
 		}

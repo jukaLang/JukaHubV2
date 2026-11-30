@@ -340,7 +340,7 @@ globalThis.setupElementEvents = function setupElementEvents(el) {
   el.addEventListener('contextmenu', (event) => event.preventDefault());
 
   // Double click for editing
-  el.addEventListener('dblclick', (event) => {
+  el.addEventListener('dblclick', async (event) => {
     if (previewMode) return;
     event.stopPropagation();
     const type = el.getAttribute('data-type');
@@ -373,12 +373,26 @@ globalThis.setupElementEvents = function setupElementEvents(el) {
       const input = el.querySelector('.element-input');
       if (input) input.focus();
     } else if (type === 'dynamiclist') {
-      const command = prompt("Enter command path:", el.getAttribute('data-command') || '');
+      // The two prompts that used to stop the page here are the in-app dialog
+      // now; each one still cancels on its own, leaving the other field alone.
+      const command = await openAskDialog({
+        title: 'List command',
+        message: 'Run on the handheld to fill this list.',
+        label: 'Command path',
+        value: el.getAttribute('data-command') || '',
+        confirmText: 'Save command',
+      });
       if (command !== null) {
         el.setAttribute('data-command', command);
       }
 
-      const variable = prompt("Enter variable name:", el.getAttribute('data-variable') || '');
+      const variable = await openAskDialog({
+        title: 'List variable',
+        message: 'Where the picked row is stored.',
+        label: 'Variable name',
+        value: el.getAttribute('data-variable') || '',
+        confirmText: 'Save variable',
+      });
       if (variable !== null) {
         el.setAttribute('data-variable', variable);
       }

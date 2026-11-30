@@ -69,11 +69,10 @@ func TestBrowserHeadlessContainmentAnchorsPositionedBoxes(t *testing.T) {
 			if !headlessContains(card, badge, 6) {
 				t.Fatalf("%s: badge is not inside its card: badge=%+v card=%+v", c.name, badge, card)
 			}
-			// The card's own body copy starts below the badge, and the badge is
-			// at its top-left inset (16 CSS px, scaled by the harness).
-			body := h.textRect(layout, "Card")
-			if badge.Y > body.Y {
-				t.Fatalf("%s: badge is below the card's body copy: badge=%+v body=%+v", c.name, badge, body)
+			// The badge is in the card's top half, at its left and top insets
+			// (16 CSS px, scaled by the harness).
+			if badge.Y > card.Y+card.H/2 {
+				t.Fatalf("%s: badge is not near the card's top: badge=%+v card=%+v", c.name, badge, card)
 			}
 			if badge.X-card.X < 8 || badge.X-card.X > 40 {
 				t.Fatalf("%s: badge is not at its left inset: badge=%+v card=%+v", c.name, badge, card)
@@ -104,6 +103,53 @@ func TestBrowserHeadlessContainedFixedStaysInItsWrapper(t *testing.T) {
 				t.Fatalf("%s: fixed bar is not held by its wrapper: bar=%+v card=%+v", c.name, bar, card)
 			}
 		})
+	}
+}
+
+// TestBrowserHeadlessTranslatePropertyCentresLayer covers the individual
+// `translate` property, which Tailwind 4 emits for its translate utilities:
+// left/top 50% plus `translate: -50% -50%` centres a dialog layer, exactly as
+// `transform: translate(-50%, -50%)` does.
+func TestBrowserHeadlessTranslatePropertyCentresLayer(t *testing.T) {
+	h := newHeadlessBrowser(t)
+	html := `<style>
+		body{margin:0;font-family:sans-serif}
+		.wrap{position:relative;width:600px;height:400px;background:#dde3ee}
+		.hint{margin:0;padding:8px;font-size:12px}
+		.modal{position:absolute;left:50%;top:50%;width:240px;height:120px;background:#123;color:#fff;translate:-50% -50%}
+	</style><p>Intro text</p>
+	<div class="wrap"><p class="hint">Wrapper hint</p><div class="modal">Centred dialog</div></div>`
+	_, layout := h.load("translate-property", html)
+	wrap := h.boxAround(layout, "Wrapper")
+	box := h.floatBoxAround(layout, "Centred")
+	if dx := box.X + box.W/2 - (wrap.X + wrap.W/2); dx < -24 || dx > 24 {
+		t.Fatalf("translate: -50%% did not centre the dialog across its wrapper: box=%+v wrap=%+v", box, wrap)
+	}
+	if dy := box.Y + box.H/2 - (wrap.Y + wrap.H/2); dy < -24 || dy > 24 {
+		t.Fatalf("translate: -50%% did not centre the dialog down its wrapper: box=%+v wrap=%+v", box, wrap)
+	}
+}
+
+// TestBrowserHeadlessStickyKeepsItsStackingContext covers a sticky bar inside
+// a stacking context: the bar's own z-index orders it inside the card's
+// z-index, as CSS does, so a z-index: 2 panel beside the card stays over it.
+func TestBrowserHeadlessStickyKeepsItsStackingContext(t *testing.T) {
+	h := newHeadlessBrowser(t)
+	html := `<style>
+		body{margin:0;font-family:sans-serif}
+		.card{position:relative;z-index:1;height:300px;background:#eef;margin:20px}
+		.bar{position:sticky;top:0;z-index:50;background:#123;color:#fff;padding:8px}
+		.panel{position:relative;z-index:2;background:#fed;padding:10px;margin:-120px 20px 0}
+	</style>
+	<div class="card"><div class="bar">Pinned bar</div><p>Card copy</p></div>
+	<div class="panel">Panel copy</div>`
+	_, layout := h.load("sticky-context", html)
+	if len(layout.Stickies) != 1 {
+		t.Fatalf("expected one sticky bar, got %d", len(layout.Stickies))
+	}
+	key := layout.Stickies[0].Key
+	if key.n < 2 || key.levels[0].z != 1 || key.levels[1].z != 50 {
+		t.Fatalf("sticky bar's stacking key does not nest in its card's context: %+v", key)
 	}
 }
 

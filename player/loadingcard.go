@@ -66,7 +66,7 @@ func wrapLoadingText(font *ttf.Font, text string, maxW int32, maxLines int) []st
 		return []string{text}
 	}
 	measure := func(s string) int32 {
-		w, _, _ := font.SizeUTF8(s)
+		w, _, _ := measureUIText(font, s)
 		return int32(w)
 	}
 
@@ -117,8 +117,8 @@ func loadingCancelLayout(font *ttf.Font, cardX, cardW, y int32) (pill sdl.Rect, 
 		label = "Cancel"
 	)
 	// Measured as drawGlassHintBadge names it: Esc while the hints name keys.
-	bw, bh, _ := font.SizeUTF8(hintKeyFor(loadingCancelButton, label))
-	lw, _, _ := font.SizeUTF8(label)
+	bw, bh, _ := measureUIText(font, hintKeyFor(loadingCancelButton, label))
+	lw, _, _ := measureUIText(font, label)
 	pillW := int32(bw) + padX*2
 	total := pillW + gap + int32(lw)
 	x := cardX + (cardW-total)/2
@@ -154,7 +154,7 @@ func renderLoadingCancelButton(renderer *sdl.Renderer, config *Config, cardX, ca
 	// Home's footer hint exactly: the button's name centred in a glass pill,
 	// its action in the muted ink beside it.
 	drawGlassHintBadge(renderer, config, font, pill, loadingCancelButton, loadingCancelLabel, labelX, labelY)
-	lw, _, _ := font.SizeUTF8(loadingCancelLabel)
+	lw, _, _ := measureUIText(font, loadingCancelLabel)
 	loadingCardHitsSet(sdl.Rect{X: pill.X, Y: pill.Y, W: labelX + int32(lw) - pill.X, H: pill.H}, sdl.Rect{})
 }
 
@@ -202,8 +202,8 @@ func renderLoadingTwoButtons(renderer *sdl.Renderer, config *Config, font *ttf.F
 		pillW, labelW int32
 	}
 	measure := func(button, label string) hint {
-		bw, _, _ := font.SizeUTF8(hintKeyFor(button, label))
-		lw, _, _ := font.SizeUTF8(label)
+		bw, _, _ := measureUIText(font, hintKeyFor(button, label))
+		lw, _, _ := measureUIText(font, label)
 		return hint{button: button, label: label, pillW: int32(bw) + padX*2, labelW: int32(lw)}
 	}
 	width := func(hs ...hint) int32 {
@@ -218,7 +218,7 @@ func renderLoadingTwoButtons(renderer *sdl.Renderer, config *Config, font *ttf.F
 	if width(cancel, bg) > cardW-2*loadingCardPad {
 		bg = measure(ytdlBgButton, ytdlBgLabelShort)
 	}
-	_, bh, _ := font.SizeUTF8(hintKeyFor(loadingCancelButton, loadingCancelLabel))
+	_, bh, _ := measureUIText(font, hintKeyFor(loadingCancelButton, loadingCancelLabel))
 	textY := y + (loadingCancelPillH-int32(bh))/2
 	x := cardX + (cardW-width(cancel, bg))/2
 	var rects [2]sdl.Rect
@@ -285,7 +285,7 @@ func renderLoadingCard(renderer *sdl.Renderer, config *Config) {
 			status = ellipsize(statusFont, dl, cardW-2*loadingCardPad)
 		}
 	}
-	sw, _, _ := statusFont.SizeUTF8(status)
+	sw, _, _ := measureUIText(statusFont, status)
 	renderText(renderer, config, statusFont, status, ColorTextPrimary(),
 		cardX+(cardW-int32(sw))/2, cardY+116)
 	if preparing {
@@ -312,7 +312,7 @@ func renderLoadingCard(renderer *sdl.Renderer, config *Config) {
 	for _, line := range lines {
 		// The slogan sits in a slightly brighter tone than before so it reads
 		// at arm's length on the handheld.
-		lw, _, _ := sloganFont.SizeUTF8(line)
+		lw, _, _ := measureUIText(sloganFont, line)
 		x := cardX + (cardW-int32(lw))/2
 		if x < cardX+loadingCardPad {
 			x = cardX + loadingCardPad

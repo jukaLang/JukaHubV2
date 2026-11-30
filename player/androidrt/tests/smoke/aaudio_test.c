@@ -47,6 +47,7 @@ typedef struct AAudioTimestamp {
 enum {
     AAUDIO_OK = 0,
     AAUDIO_ERROR_UNIMPLEMENTED = -890,
+    AAUDIO_ERROR_INVALID_HANDLE = -892,
     AAUDIO_ERROR_INVALID_STATE = -895,
     AAUDIO_ERROR_INVALID_FORMAT = -883,
     AAUDIO_ERROR_INVALID_RATE = -880
@@ -89,6 +90,8 @@ aaudio_result_t AAudioStream_waitForStateChange(AAudioStream *s, int32_t current
 int32_t AAudioStream_getState(AAudioStream *s);
 aaudio_result_t AAudioStream_write(AAudioStream *s, const void *buffer, int32_t frames,
                                    int64_t timeoutNanos);
+aaudio_result_t AAudioStream_read(AAudioStream *s, void *buffer, int32_t frames,
+                                  int64_t timeoutNanos);
 aaudio_result_t AAudioStream_close(AAudioStream *s);
 const char *AAudio_convertResultToText(aaudio_result_t result);
 const char *AAudio_convertStreamStateToText(int32_t state);
@@ -273,6 +276,14 @@ int main(void) {
     rc = AAudioStream_write(s, pcm, 1024, 20000000ll /* 20 ms */);
     check(rc == 1024, "AAudioStream_write takes every frame", AAudio_convertResultToText(rc));
     check(AAudioStream_getFramesWritten(s) == 1024, "the written frames are the stream's clock", NULL);
+    /* SDL2's aaudio driver resolves every entry point at open time, so read has
+     * to exist for an output-only stream; asking it for capture is the refusal. */
+    rc = AAudioStream_read(s, pcm, 1024, 0);
+    check(rc == AAUDIO_ERROR_UNIMPLEMENTED, "a capture read is the documented refusal, not silence",
+          AAudio_convertResultToText(rc));
+    rc = AAudioStream_read(NULL, pcm, 1024, 0);
+    check(rc == AAUDIO_ERROR_INVALID_HANDLE, "read refuses a handle that is not a stream",
+          AAudio_convertResultToText(rc));
     double peak2 = 0;
     for (i = 0; i < 8; i++) {
         double rms = mixRms(128);

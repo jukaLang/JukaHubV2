@@ -335,11 +335,11 @@ func renderDictionary(renderer *sdl.Renderer, config *Config) {
 		renderText(renderer, config, font, searchText,
 			WithAlpha(ColorTextTertiary(), 150), searchX+36, searchY+12)
 	} else {
-		renderText(renderer, config, font, searchText,
+		renderTextRaw(renderer, config, font, searchText,
 			ColorTextPrimary(), searchX+36, searchY+12)
 		// Blinking cursor.
 		if time.Now().UnixMilli()%1000 < 500 {
-			cw, _, _ := font.SizeUTF8(searchText)
+			cw, _, _ := font.SizeUTF8(searchText) // i18n-raw-content
 			cursorX := searchX + 36 + int32(cw)
 			renderer.SetDrawColor(accentColor.R, accentColor.G, accentColor.B, 200)
 			renderer.FillRect(&sdl.Rect{X: cursorX, Y: searchY + 8, W: 2, H: searchH - 16})
@@ -382,7 +382,7 @@ func renderDictionary(renderer *sdl.Renderer, config *Config) {
 		if medFont != nil {
 			dots := strings.Repeat(".", int(time.Now().UnixMilli()/400)%4)
 			loading := "Looking up" + dots
-			lw, _, _ := medFont.SizeUTF8(loading)
+			lw, _, _ := measureUIText(medFont, loading)
 			renderText(renderer, config, medFont, loading,
 				WithAlpha(ColorTextSecondary(), 200),
 				(screenWidth-int32(lw))/2, resultY+40)
@@ -390,7 +390,7 @@ func renderDictionary(renderer *sdl.Renderer, config *Config) {
 	} else if dict.result.Error != "" {
 		// Error message.
 		if medFont != nil {
-			ew, _, _ := medFont.SizeUTF8(dict.result.Error)
+			ew, _, _ := measureUIText(medFont, dict.result.Error)
 			renderText(renderer, config, medFont, dict.result.Error,
 				sdl.Color{R: 200, G: 120, B: 100, A: 220},
 				(screenWidth-int32(ew))/2, resultY+40)
@@ -398,7 +398,7 @@ func renderDictionary(renderer *sdl.Renderer, config *Config) {
 		// Suggestion.
 		if font != nil {
 			hint := "Try another word, or check your spelling"
-			hw, _, _ := font.SizeUTF8(hint)
+			hw, _, _ := measureUIText(font, hint)
 			renderText(renderer, config, font, hint,
 				WithAlpha(ColorTextTertiary(), 150),
 				(screenWidth-int32(hw))/2, resultY+70)
@@ -455,7 +455,7 @@ func renderDictionary(renderer *sdl.Renderer, config *Config) {
 				}
 				// Definition number.
 				numStr := fmt.Sprintf("%d.", i+1)
-				numW, _, _ := font.SizeUTF8(numStr)
+				numW, _, _ := measureUIText(font, numStr)
 				renderText(renderer, config, font, numStr,
 					sdl.Color{R: accentColor.R, G: accentColor.G, B: accentColor.B, A: 180},
 					contentX, ry)
@@ -488,11 +488,11 @@ func renderDictionary(renderer *sdl.Renderer, config *Config) {
 					break
 				}
 				// Pill.
-				sw, _, _ := font.SizeUTF8(s)
+				sw, _, _ := font.SizeUTF8(s) // i18n-raw-content
 				pillW := int32(sw) + 16
 				fillRoundedRect(renderer, synX, ry, pillW, 20, 10,
 					sdl.Color{R: 40, G: 60, B: 50, A: 150})
-				renderText(renderer, config, font, s,
+				renderTextRaw(renderer, config, font, s,
 					sdl.Color{R: 120, G: 200, B: 140, A: 220}, synX+8, ry+2)
 				synX += pillW + 8
 			}
@@ -518,11 +518,11 @@ func renderDictionary(renderer *sdl.Renderer, config *Config) {
 				if ry > resultY+resultH-20 {
 					break
 				}
-				aw, _, _ := font.SizeUTF8(a)
+				aw, _, _ := font.SizeUTF8(a) // i18n-raw-content
 				pillW := int32(aw) + 16
 				fillRoundedRect(renderer, antX, ry, pillW, 20, 10,
 					sdl.Color{R: 60, G: 35, B: 35, A: 150})
-				renderText(renderer, config, font, a,
+				renderTextRaw(renderer, config, font, a,
 					sdl.Color{R: 220, G: 140, B: 120, A: 220}, antX+8, ry+2)
 				antX += pillW + 8
 			}
@@ -531,14 +531,14 @@ func renderDictionary(renderer *sdl.Renderer, config *Config) {
 		// Empty state.
 		if medFont != nil {
 			hint := "Look up any English word"
-			hw, _, _ := medFont.SizeUTF8(hint)
+			hw, _, _ := measureUIText(medFont, hint)
 			renderText(renderer, config, medFont, hint,
 				WithAlpha(ColorTextTertiary(), 150),
 				(screenWidth-int32(hw))/2, resultY+40)
 		}
 		if font != nil {
 			features := "Definitions • Synonyms • Antonyms • Pronunciation"
-			fw, _, _ := font.SizeUTF8(features)
+			fw, _, _ := measureUIText(font, features)
 			renderText(renderer, config, font, features,
 				WithAlpha(ColorTextTertiary(), 120),
 				(screenWidth-int32(fw))/2, resultY+70)
@@ -553,7 +553,7 @@ func renderDictionary(renderer *sdl.Renderer, config *Config) {
 		if hintsUseKeyboard() {
 			controls = hintLine(FooterHint{Label: "Type to Search"}, FooterHint{"Enter", "Look Up"}, FooterHint{"Esc", "Back"})
 		}
-		cw, _, _ := font.SizeUTF8(controls)
+		cw, _, _ := measureUIText(font, controls)
 		renderText(renderer, config, font, controls,
 			WithAlpha(ColorTextTertiary(), 120),
 			(screenWidth-int32(cw))/2, screenHeight-30)

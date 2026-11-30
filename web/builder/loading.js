@@ -228,8 +228,17 @@ globalThis.xmlToJson = function xmlToJson(xmlStr) {
 
   return config;
 };
-globalThis.clearAll = function clearAll() {
-  if (confirm('Are you sure you want to clear everything and start new?')) {
+globalThis.clearAll = async function clearAll() {
+  // In-app confirm: window.confirm stopped the page and its wording could not
+  // be announced by the app. Cancelling returns before anything is touched.
+  const confirmed = await openAskDialog({
+    kind: 'confirm',
+    title: 'Clear the whole project?',
+    message: 'Every scene, element and variable goes. Undo brings the whole project back.',
+    confirmText: 'Clear project',
+    danger: true,
+  });
+  if (confirmed) {
     pushUndo('clear project');
     // The inspector would otherwise keep editing an element that is gone.
     clearSelectionState();
@@ -285,9 +294,23 @@ globalThis.saveCurrentScene = function saveCurrentScene() {
   scenes[currentScene] = Array.from(canvas.children).map(el => el.cloneNode(true));
   renderFocusOrder();
 };
-globalThis.renameScene = function renameScene() {
-  const newName = prompt('Enter new name for scene:', currentScene);
-  if (!newName || newName === currentScene || sceneExists(newName)) return;
+globalThis.renameScene = async function renameScene() {
+  const asked = await openAskDialog({
+    title: 'Rename scene',
+    message: 'Buttons and triggers that point at this scene follow the new name.',
+    label: 'Scene name',
+    value: currentScene,
+    confirmText: 'Rename',
+  });
+  if (asked === null) return; // cancelled: nothing touched
+  const newName = String(asked).trim();
+  if (!newName || newName === currentScene) return;
+  // Renaming onto an existing scene used to return without a word, so the
+  // name was typed, confirmed and quietly dropped.
+  if (sceneExists(newName)) {
+    showToast(`A scene named "${newName}" already exists`, 'warning');
+    return;
+  }
   pushUndo('rename scene');
   const oldName = currentScene;
 
@@ -316,13 +339,25 @@ globalThis.renameScene = function renameScene() {
   scheduleAutoSave();
   showToast(`Scene renamed to "${newName}"`, 'success');
 };
-globalThis.deleteScene = function deleteScene() {
+globalThis.deleteScene = async function deleteScene() {
   if (Object.keys(scenes).length <= 1) {
-    alert('Cannot delete the only scene.');
+    // A toast, not a native alert: every other refusal in the builder is
+    // non-blocking and announced through the toast container, and a modal
+    // alert here interrupted the scene bar under the clicking pointer.
+    showToast('Cannot delete the only scene.', 'warning');
     return;
   }
 
-  if (confirm(`Are you sure you want to delete "${currentScene}"?`)) {
+  // The in-app confirm leaves the scene untouched on cancel, as the native one
+  // did, without stopping the page.
+  const confirmed = await openAskDialog({
+    kind: 'confirm',
+    title: `Delete "${currentScene}"?`,
+    message: 'Its elements go with it. Undo brings the scene back.',
+    confirmText: 'Delete scene',
+    danger: true,
+  });
+  if (confirmed) {
     pushUndo('delete scene');
     const removedScene = currentScene;
     // Find next scene to show

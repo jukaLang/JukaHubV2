@@ -348,7 +348,7 @@ func renderMusicStockOS(renderer *sdl.Renderer, config *Config) {
 		totalText = formatTime(duration)
 	}
 	renderText(renderer, config, font, formatTime(position), ColorTextSecondary(), seekX, seekY+10)
-	tw, _, _ := font.SizeUTF8(totalText)
+	tw, _, _ := measureUIText(font, totalText)
 	renderText(renderer, config, font, totalText, ColorTextSecondary(), seekX+seekW-int32(tw), seekY+10)
 
 	// Transport and modes on the right of the strip.
@@ -404,13 +404,13 @@ func renderMusicStockOS(renderer *sdl.Renderer, config *Config) {
 	exitW := int32(70)
 	if line := musicExitStatusLine(); line != "" {
 		exitLabel = line
-		if w, _, _ := font.SizeUTF8(exitLabel); int32(w)+24 > exitW {
+		if w, _, _ := measureUIText(font, exitLabel); int32(w)+24 > exitW {
 			exitW = int32(w) + 24
 		}
 	}
 	exitX := stripX + stripW - 16 - exitW
 	searchW := int32(96)
-	if tw, _, _ := font.SizeUTF8("Search"); int32(tw)+24 > searchW {
+	if tw, _, _ := measureUIText(font, "Search"); int32(tw)+24 > searchW {
 		searchW = int32(tw) + 24
 	}
 	searchX := exitX - 10 - searchW
@@ -455,7 +455,7 @@ func renderMusicStockOS(renderer *sdl.Renderer, config *Config) {
 			var durW int32
 			if d := tracks[i].Duration; d > 0 {
 				durText = formatTime(d)
-				dw, _, _ := font.SizeUTF8(durText)
+				dw, _, _ := measureUIText(font, durText)
 				durW = int32(dw)
 			}
 			nameX := row.X + 52
@@ -493,7 +493,7 @@ func renderMusicStockOS(renderer *sdl.Renderer, config *Config) {
 		hints = append(hints, FooterHint{Label: fmt.Sprintf("%d Queued", queued)})
 	}
 	hint := hintLine(hints...)
-	hw, _, _ := font.SizeUTF8(hint)
+	hw, _, _ := measureUIText(font, hint)
 	musicStockOSLayout.hintY = screenHeight - 34
 	musicStockOSLayout.hintInk = ColorTextMuted()
 	renderText(renderer, config, font, hint, musicStockOSLayout.hintInk,

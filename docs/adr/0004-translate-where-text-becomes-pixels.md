@@ -23,8 +23,12 @@ The catalogue is gettext-style: the key is the exact English string, one JSON
 file per language in `player/i18n/`, embedded in the binary. A key with `%d`
 or `%s` is a pattern whose captures may be reordered (`%[2]s`) and are
 themselves looked up; "Label: value" and "part · part" are joined from known
-parts. English is one atomic load and a nil check; another language is one
-map read, with a small bounded cache for strings that are not keys.
+parts. A key with exactly one `%d` may instead carry CLDR plural forms as an
+object (`one`, `few`, `many`, `other`), chosen from the count that pattern
+captured; the player and `tools/i18n-gaps` share one key parser
+(`internal/uikey`). English is one atomic load and a nil check; another
+language is one map read, with a small bounded cache for strings that are not
+keys.
 
 ## Alternatives considered
 
@@ -46,5 +50,7 @@ map read, with a small bounded cache for strings that are not keys.
   are touched.
 - Exact-string keys mean a game called "Settings" is translated in a list:
   rare, and the price of not touching every call site.
-- Plural rules beyond `%d` patterns, and a check that lists untranslated
-  strings per language, are still open in the backlog.
+- A counted key carries CLDR plural forms when its language needs them; a
+  key with two counts ("%d of %d") still uses one wording. `tools/i18n-gaps`
+  lists untranslated strings per language and rejects a malformed plural
+  value.

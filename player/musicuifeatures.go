@@ -539,14 +539,14 @@ func renderMusicSearchOverlay(renderer *sdl.Renderer, config *Config) {
 	if virtualKeyboardActive {
 		hint = "Type the initials on the keyboard, then A to search"
 	}
-	hintW, _, _ := font.SizeUTF8(hint)
+	hintW, _, _ := measureUIText(font, hint)
 	renderText(renderer, config, font, hint, ColorTextTertiary(), px+(panelW-int32(hintW))/2, musicSearchLayout.hint.Y)
 
 	// Keep the exit timer visible behind the panel: a timer the user forgot is
 	// worse than an empty corner.
 	if left := musicExitRemaining(); left > 0 {
 		label := "Exit " + formatSleepRemaining(left)
-		lw, _, _ := font.SizeUTF8(label)
+		lw, _, _ := measureUIText(font, label)
 		renderText(renderer, config, font, label, ColorTextTertiary(), px+panelW-int32(lw)-24, py+18)
 	}
 }
@@ -592,10 +592,10 @@ func musicHeaderButton(renderer *sdl.Renderer, config *Config, font *ttf.Font, x
 	}
 	fillRoundedRect(renderer, x, y, w, h, 8, fill)
 	strokeRoundedRect(renderer, x, y, w, h, 8, 1, border)
-	tw, _, _ := font.SizeUTF8(label)
+	tw, _, _ := measureUIText(font, label)
 	if int32(tw) > w-12 {
 		label = ellipsize(font, label, w-12)
-		tw, _, _ = font.SizeUTF8(label)
+		tw, _, _ = measureUIText(font, label)
 	}
 	renderText(renderer, config, font, label, fg, x+(w-int32(tw))/2, y+(h-int32(font.Height()))/2)
 	return rect

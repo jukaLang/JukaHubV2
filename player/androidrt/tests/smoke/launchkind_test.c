@@ -51,6 +51,9 @@ static const FixtureClass kClasses[] = {
     /* Julius 1.8.0 (com.github.bvschaik.julius): its launcher extends SDL2's
      * Java activity, whose onCreate is the only caller of the game's SDL_main. */
     {"com/github/bvschaik/julius/JuliusMainActivity", "org/libsdl/app/SDLActivity"},
+    /* Luanti 5.18: its manifest activity is the APK's own Java class and the SDL2
+     * it draws with is linked into libluanti.so, so the DEX walk cannot see it. */
+    {"net/minetest/minetest/MainActivity", "android/app/Activity"},
     {"com/example/other/NotAnActivity", "java/lang/Object"},
     {NULL, NULL},
 };
@@ -102,6 +105,20 @@ int main(void) {
           apak_launchKind("com.github.bvschaik.julius.JuliusMainActivity", superOfFixture) == APAK_LAUNCH_SDL2);
     CHECK("SDLActivity itself is classified as SDL2, not as bytecode",
           apak_launchKind("org.libsdl.app.SDLActivity", superOfFixture) == APAK_LAUNCH_SDL2);
+
+    /* The DEX walk sees classes, not symbols: an activity that is plain Java
+     * still runs when its own library carries SDL (Luanti's MainActivity and
+     * libluanti.so, which exports SDL's nativeRunMain). */
+    CHECK("a Java shell whose library exports SDL's natives runs as SDL2",
+          apak_launchKindResolve(apak_launchKind("net.minetest.minetest.MainActivity", superOfFixture), 1) ==
+              APAK_LAUNCH_SDL2);
+    CHECK("the same Java activity without SDL in its library is still refused",
+          apak_launchKindResolve(apak_launchKind("net.minetest.minetest.MainActivity", superOfFixture), 0) ==
+              APAK_LAUNCH_JAVA_ONLY);
+    CHECK("a library's SDL symbols do not reclassify a NativeActivity title",
+          apak_launchKindResolve(APAK_LAUNCH_NATIVE, 1) == APAK_LAUNCH_NATIVE);
+    CHECK("a library's SDL symbols do not make a GameActivity title SDL2",
+          apak_launchKindResolve(APAK_LAUNCH_GAMEACTIVITY, 1) == APAK_LAUNCH_GAMEACTIVITY);
 
     /* Depth and degeneracy: the walk is bounded, and "cannot tell" is not
      * "cannot run" — an unreadable chain keeps the title on the native path,

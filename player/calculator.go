@@ -1486,7 +1486,7 @@ func drawCalcGraph(renderer *sdl.Renderer, config *Config, font *ttf.Font, panel
 	}
 	if message != "" {
 		if font != nil {
-			mw, _, _ := font.SizeUTF8(message)
+			mw, _, _ := measureUIText(font, message)
 			renderText(renderer, config, font, message, ColorTextSecondary(), plot.X+(plot.W-int32(mw))/2, plot.Y+plot.H/2-8)
 		}
 		return
@@ -1608,7 +1608,7 @@ func calcFitFont(config *Config, text string, width int32, maxPx, minPx int) *tt
 		if font == nil {
 			return nil
 		}
-		if w, _, err := font.SizeUTF8(text); err == nil && int32(w) <= width {
+		if w, _, err := measureUIText(font, text); err == nil && int32(w) <= width {
 			return font
 		}
 	}
@@ -1621,13 +1621,13 @@ func calcTail(font *ttf.Font, text string, width int32) string {
 	if font == nil {
 		return text
 	}
-	if w, _, err := font.SizeUTF8(text); err == nil && int32(w) <= width {
+	if w, _, err := measureUIText(font, text); err == nil && int32(w) <= width {
 		return text
 	}
 	rs := []rune(text)
 	for i := 1; i < len(rs); i++ {
 		candidate := "…" + string(rs[i:])
-		if w, _, err := font.SizeUTF8(candidate); err == nil && int32(w) <= width {
+		if w, _, err := measureUIText(font, candidate); err == nil && int32(w) <= width {
 			return candidate
 		}
 	}
@@ -1644,7 +1644,7 @@ func drawCalcDisplay(renderer *sdl.Renderer, config *Config, g calcGeom, small *
 		}
 		renderText(renderer, config, small, mode, ColorTextAccent(), g.modeBtn.X, g.modeBtn.Y+4)
 		if calc.shift {
-			mw, _, _ := small.SizeUTF8(mode + "  ")
+			mw, _, _ := measureUIText(small, mode+"  ")
 			renderText(renderer, config, small, "2nd", ColorTextAccent(), g.modeBtn.X+int32(mw), g.modeBtn.Y+4)
 		}
 	}
@@ -1676,7 +1676,7 @@ func drawCalcDisplay(renderer *sdl.Renderer, config *Config, g calcGeom, small *
 		}
 		if context != "" {
 			context = calcTail(small, context, g.xBtn.X-d.X-24)
-			cw, _, _ := small.SizeUTF8(context)
+			cw, _, _ := measureUIText(small, context)
 			renderText(renderer, config, small, context, ink, g.xBtn.X-12-int32(cw), d.Y+40)
 		}
 	}
@@ -1702,10 +1702,10 @@ func drawCalcDisplay(renderer *sdl.Renderer, config *Config, g calcGeom, small *
 		return
 	}
 	shown := calcTail(font, text, inner)
-	tw, _, _ := font.SizeUTF8(shown)
+	tw, _, _ := measureUIText(font, shown)
 	gw := 0
 	if ghost != "" {
-		gw, _, _ = font.SizeUTF8(ghost)
+		gw, _, _ = measureUIText(font, ghost)
 	}
 	x := d.X + d.W - 16 - int32(tw) - int32(gw)
 	y := d.Y + d.H - int32(font.Height()) - 8
@@ -1759,7 +1759,7 @@ func drawCalcKeys(renderer *sdl.Renderer, config *Config, g calcGeom, font, smal
 			if small != nil && utf8.RuneCountInString(label) > 2 {
 				style.Font = small
 			}
-			if w, _, err := style.Font.SizeUTF8(label); err == nil && int32(w) > rect.W-8 && small != nil {
+			if w, _, err := measureUIText(style.Font, label); err == nil && int32(w) > rect.W-8 && small != nil {
 				style.Font = small
 			}
 			UIButton(renderer, config, rect, label, style, UIButtonState{
@@ -1780,7 +1780,7 @@ func drawCalcHistory(renderer *sdl.Renderer, config *Config, g *calcGeom, small 
 	n := len(calc.history)
 	if n == 0 {
 		empty := "No calculations yet"
-		ew, _, _ := small.SizeUTF8(empty)
+		ew, _, _ := measureUIText(small, empty)
 		renderText(renderer, config, small, empty, ColorTextTertiary(), p.X+(p.W-int32(ew))/2, p.Y+p.H/2-int32(small.Height()))
 		return
 	}
@@ -1816,12 +1816,12 @@ func drawCalcHistory(renderer *sdl.Renderer, config *Config, g *calcGeom, small 
 			strokeRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 10, 2, accentColor)
 		}
 		expr := calcTail(small, entry.Expr, inner)
-		ew, _, _ := small.SizeUTF8(expr)
-		renderText(renderer, config, small, expr, ColorTextTertiary(), p.X+p.W-12-int32(ew), rect.Y+4)
+		ew, _, _ := small.SizeUTF8(expr) // i18n-raw-content
+		renderTextRaw(renderer, config, small, expr, ColorTextTertiary(), p.X+p.W-12-int32(ew), rect.Y+4)
 		result := "= " + calcGrouped(entry.Result)
 		result = calcTail(small, result, inner)
-		rw, _, _ := small.SizeUTF8(result)
-		renderText(renderer, config, small, result, ColorTextPrimary(), p.X+p.W-12-int32(rw), rect.Y+4+lineH)
+		rw, _, _ := small.SizeUTF8(result) // i18n-raw-content
+		renderTextRaw(renderer, config, small, result, ColorTextPrimary(), p.X+p.W-12-int32(rw), rect.Y+4+lineH)
 		g.history = append(g.history, calcHistHit{rect: rect, index: i})
 	}
 }

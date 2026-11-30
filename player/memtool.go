@@ -820,7 +820,7 @@ func renderMemPanel(renderer *sdl.Renderer, config *Config) {
 	}
 
 	footer := memFooter()
-	fw, _, _ := font.SizeUTF8(footer)
+	fw, _, _ := measureUIText(font, footer)
 	renderText(renderer, config, font, footer, ColorTextTertiary(),
 		panelX+(panelW-int32(fw))/2, panelY+panelH-footerH+8)
 }
@@ -955,7 +955,7 @@ func renderMemActionBody(renderer *sdl.Renderer, config *Config, font *ttf.Font,
 		renderText(renderer, config, font, row.label, labelColor, colLabel, rowY+2)
 		renderText(renderer, config, font, row.value, valueColor, colValue, rowY+2)
 		if focused && row.detail != "" {
-			dw, _, _ := font.SizeUTF8(row.value)
+			dw, _, _ := measureUIText(font, row.value)
 			detailX := colValue + int32(dw) + 16
 			maxW := panelX + panelW - padX - detailX
 			if maxW > 40 {

@@ -389,7 +389,7 @@ func renderTextBrowser(renderer *sdl.Renderer, config *Config, element Element) 
 		case textBrowserSourceWeb:
 			sourceLabel = "WEB"
 		}
-		lw, lh, _ := labelFont.SizeUTF8(sourceLabel)
+		lw, lh, _ := measureUIText(labelFont, sourceLabel)
 		textY := headerY + (headerH-int32(lh))/2
 		renderText(renderer, config, labelFont, sourceLabel, TextInk(headerColor), element.X+12, textY)
 
@@ -401,9 +401,9 @@ func renderTextBrowser(renderer *sdl.Renderer, config *Config, element Element) 
 		}
 		if textBrowserLastUpdate > 0 {
 			ts := clockDigitsSeconds(config, time.Unix(textBrowserLastUpdate, 0))
-			tw, _, _ := labelFont.SizeUTF8(ts)
+			tw, _, _ := labelFont.SizeUTF8(ts) // i18n-raw-content
 			tsX := rightEdge - int32(tw)
-			renderText(renderer, config, labelFont, ts, ColorTextMuted(), tsX, textY)
+			renderTextRaw(renderer, config, labelFont, ts, ColorTextMuted(), tsX, textY)
 			rightEdge = tsX - 12
 		}
 		// A zoomed page names its scale on the toolbar chip (see the zoom
@@ -421,7 +421,7 @@ func renderTextBrowser(renderer *sdl.Renderer, config *Config, element Element) 
 			} else {
 				lineInfo = fmt.Sprintf("%d lines", totalLines)
 			}
-			infoW, _, _ := labelFont.SizeUTF8(lineInfo)
+			infoW, _, _ := measureUIText(labelFont, lineInfo)
 			rightEdge -= int32(infoW)
 			renderText(renderer, config, labelFont, lineInfo, ColorTextMuted(), rightEdge, textY)
 			rightEdge -= 12
@@ -492,7 +492,7 @@ func renderTextBrowser(renderer *sdl.Renderer, config *Config, element Element) 
 				y := addressRect.Y + (addressRect.H-int32(labelFont.Height()))/2
 				if styledDoc != nil && browserHTTPSAddress(styledDoc.URL) && strings.HasPrefix(display, "https://") {
 					prefix := "https://"
-					pw, _, _ := labelFont.SizeUTF8(prefix)
+					pw, _, _ := measureUIText(labelFont, prefix)
 					renderText(r, config, labelFont, prefix, SuccessInk(), textX, y)
 					renderText(r, config, labelFont, strings.TrimPrefix(display, prefix), ColorTextPrimary(), textX+int32(pw), y)
 				} else {
@@ -502,10 +502,10 @@ func renderTextBrowser(renderer *sdl.Renderer, config *Config, element Element) 
 			if searchRect.W > 0 {
 				fillRoundedRect(renderer, searchRect.X, searchRect.Y, searchRect.W, searchRect.H, 8, glassChipFill())
 				strokeRoundedRect(renderer, searchRect.X, searchRect.Y, searchRect.W, searchRect.H, 8, 1, WithAlpha(accentColor, 170))
-				sw, sh, _ := labelFont.SizeUTF8("SEARCH")
+				sw, sh, _ := measureUIText(labelFont, "SEARCH")
 				renderText(renderer, config, labelFont, "SEARCH", WithAlpha(accentColor, 235), searchRect.X+(searchRect.W-int32(sw))/2, searchRect.Y+(searchRect.H-int32(sh))/2)
 			}
-			tw, th, _ := labelFont.SizeUTF8("GO")
+			tw, th, _ := measureUIText(labelFont, "GO")
 			// The label takes the accent's contrast ink: white on Home's cyan
 			// was about 1.7:1.
 			fillRoundedRect(renderer, goRect.X, goRect.Y, goRect.W, goRect.H, 8, accentColor)
@@ -531,7 +531,7 @@ func renderTextBrowser(renderer *sdl.Renderer, config *Config, element Element) 
 				}
 				fillRoundedRect(renderer, filterRect.X, filterRect.Y, filterRect.W, filterRect.H, 8, fill)
 				strokeRoundedRect(renderer, filterRect.X, filterRect.Y, filterRect.W, filterRect.H, 8, 1, border)
-				fw, fh, _ := labelFont.SizeUTF8(label)
+				fw, fh, _ := measureUIText(labelFont, label)
 				renderText(renderer, config, labelFont, label, ink,
 					filterRect.X+(filterRect.W-int32(fw))/2, filterRect.Y+(filterRect.H-int32(fh))/2)
 			}
@@ -550,7 +550,7 @@ func renderTextBrowser(renderer *sdl.Renderer, config *Config, element Element) 
 				}
 				fillRoundedRect(renderer, modeRect.X, modeRect.Y, modeRect.W, modeRect.H, 8, fill)
 				strokeRoundedRect(renderer, modeRect.X, modeRect.Y, modeRect.W, modeRect.H, 8, 1, border)
-				mw, mh, _ := labelFont.SizeUTF8(label)
+				mw, mh, _ := measureUIText(labelFont, label)
 				renderText(renderer, config, labelFont, label, ink,
 					modeRect.X+(modeRect.W-int32(mw))/2, modeRect.Y+(modeRect.H-int32(mh))/2)
 			}
@@ -569,7 +569,7 @@ func renderTextBrowser(renderer *sdl.Renderer, config *Config, element Element) 
 				}
 				fillRoundedRect(renderer, zoomRect.X, zoomRect.Y, zoomRect.W, zoomRect.H, 8, fill)
 				strokeRoundedRect(renderer, zoomRect.X, zoomRect.Y, zoomRect.W, zoomRect.H, 8, 1, border)
-				zw, zh, _ := labelFont.SizeUTF8(label)
+				zw, zh, _ := measureUIText(labelFont, label)
 				renderText(renderer, config, labelFont, label, ink,
 					zoomRect.X+(zoomRect.W-int32(zw))/2, zoomRect.Y+(zoomRect.H-int32(zh))/2)
 			}
@@ -748,7 +748,7 @@ func browserDrawFindStatus(renderer *sdl.Renderer, config *Config, element Eleme
 	}
 	elemW := getElementWidth(element, 1100)
 	padX := int32(10)
-	tw, th, err := font.SizeUTF8(label)
+	tw, th, err := measureUIText(font, label)
 	if err != nil || tw <= 0 {
 		return
 	}
@@ -993,7 +993,7 @@ func textBrowserToolbarLayout(config *Config, element Element) (address, mode, s
 		if labelFont == nil {
 			return fallback
 		}
-		if tw, _, err := labelFont.SizeUTF8(label); err == nil && tw > 0 {
+		if tw, _, err := measureUIText(labelFont, label); err == nil && tw > 0 {
 			return int32(tw) + 2*textBrowserChipPad
 		}
 		return fallback
@@ -2384,7 +2384,7 @@ func wrapTextBrowserContent(text string, font *ttf.Font, maxWidth int32) string 
 			if line != "" {
 				candidate = line + " " + word
 			}
-			width, _, _ := font.SizeUTF8(candidate)
+			width, _, _ := font.SizeUTF8(candidate) // i18n-raw-content
 			if line != "" && int32(width) > maxWidth {
 				output = append(output, line)
 				line = word

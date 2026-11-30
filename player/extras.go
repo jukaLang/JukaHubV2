@@ -1981,8 +1981,8 @@ func saveUserConfigToDir(dir string, user *UserConfig) {
 	saveUserConfigFile(dir, user, false)
 }
 
-// saveUserConfigFile writes user into dir's jukauser.json and reports whether
-// the settings reached the disk. sections is the caller's word, never inferred
+// saveUserConfigFile writes user into dir's jukauser.json and returns an error
+// when the settings did not reach the disk. sections is the caller's word, never inferred
 // from user's address: a section save (the cached user config, or the debounced
 // writer's copy of it) is handed in for its favourites, chat or JukaLand, and
 // the cache's Variables — the boot copy — give way to the newest full save's

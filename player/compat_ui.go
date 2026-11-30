@@ -423,7 +423,7 @@ func compatTextLines(font *ttf.Font, text string, maxW int32) []string {
 			if cur != "" {
 				test = cur + " " + word
 			}
-			width, _, _ := font.SizeUTF8(test)
+			width, _, _ := measureUIText(font, test)
 			if cur != "" && int32(width) > maxW {
 				out = append(out, cur)
 				cur = word
@@ -515,7 +515,7 @@ func renderCompatibilityPanel(renderer *sdl.Renderer, config *Config) {
 		if cpPanel.tab == item.tab {
 			labelColor = ColorTextPrimary()
 		}
-		w, _, _ := font.SizeUTF8(item.label)
+		w, _, _ := measureUIText(font, item.label)
 		renderText(renderer, config, font, item.label, labelColor, tabX, tabY)
 		hit := sdl.Rect{X: tabX - 6, Y: tabY - 4, W: int32(w) + 12, H: smallH + 8}
 		compatTabHits = append(compatTabHits, compatTabHit{tab: item.tab, rect: hit})
@@ -631,12 +631,12 @@ func renderCompatGamesList(renderer *sdl.Renderer, config *Config, games []gameA
 		if game.Boosted {
 			label = "BOOSTED · " + label
 		}
-		lw, _, _ := font.SizeUTF8(label)
+		lw, _, _ := measureUIText(font, label)
 		renderText(renderer, config, font, label, labelColor, r.X+r.W-14-int32(lw), r.Y+8+int32(medium.Height()-font.Height())/2)
 		status, statusColor := game.statusLabel(), compatStatusColor(game)
 		renderText(renderer, config, font, status, statusColor, r.X+14, r.Y+8+int32(medium.Height())+3)
 		detail := game.detailLine()
-		dw, _, _ := font.SizeUTF8(status)
+		dw, _, _ := measureUIText(font, status)
 		renderText(renderer, config, font, ellipsize(font, detail, r.W-28-int32(dw)-12), ColorTextTertiary(), r.X+14+int32(dw)+12, r.Y+8+int32(medium.Height())+3)
 	}
 }
@@ -660,7 +660,7 @@ func renderCompatGameDetail(renderer *sdl.Renderer, config *Config, games []game
 	lineY += smallH + 5
 	status := game.statusLabel()
 	renderText(renderer, config, font, status, compatStatusColor(game), x, lineY)
-	statusW, _, _ := font.SizeUTF8(status)
+	statusW, _, _ := measureUIText(font, status)
 	if game.Matched {
 		source := " · community report"
 		if game.Entry.Source != "" {
@@ -688,7 +688,7 @@ func renderCompatGameDetail(renderer *sdl.Renderer, config *Config, games []game
 	}
 	coreLabel := "Core: " + core
 	renderText(renderer, config, font, coreLabel, ColorTextSecondary(), x, lineY)
-	coreLabelW, _, _ := font.SizeUTF8(coreLabel)
+	coreLabelW, _, _ := measureUIText(font, coreLabel)
 	renderText(renderer, config, font, game.CoreDetail, coreColor, x+int32(coreLabelW)+8, lineY)
 	lineY += smallH + 8
 
@@ -760,7 +760,7 @@ func renderCompatCoreList(renderer *sdl.Renderer, config *Config, rows []coreBui
 		}
 		renderText(renderer, config, medium, ellipsize(medium, build.Core, r.W-170), ColorTextPrimary(), r.X+14, r.Y+7)
 		label, labelColor := compatCoreStatusLabel(build)
-		lw, _, _ := font.SizeUTF8(label)
+		lw, _, _ := measureUIText(font, label)
 		renderText(renderer, config, font, label, labelColor, r.X+r.W-14-int32(lw), r.Y+7+int32(medium.Height()-font.Height())/2)
 		renderText(renderer, config, font, ellipsize(font, compatCoreDetailLine(build), r.W-28), ColorTextTertiary(), r.X+14, r.Y+7+int32(medium.Height())+3)
 	}

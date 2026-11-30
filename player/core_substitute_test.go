@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"jukahub/JukaHub/internal/uikey"
+
 	"github.com/veandco/go-sdl2/sdl"
 )
 
@@ -86,30 +88,61 @@ func TestUICataloguesParse(t *testing.T) {
 		if uiLanguageCode() != l.Code {
 			t.Fatalf("%s: catalogue did not load", l.Code)
 		}
-		for k, v := range f.Strings {
+		checkValue := func(k, v string) {
 			if v == "" || k == "" {
 				t.Errorf("%s: empty entry %q -> %q", l.Code, k, v)
 			}
-			if string(uiSortedBytes(uiPlaceholders(k))) != string(uiSortedBytes(uiPlaceholders(v))) {
-				t.Errorf("%s: placeholders differ: %q -> %q", l.Code, k, v)
+			if _, kinds, ok := uikey.Parse(k); ok {
+				if !uikey.SamePlaceholders(kinds, v) {
+					t.Errorf("%s: placeholders differ: %q -> %q", l.Code, k, v)
+				}
+			} else if len(uikey.Placeholders(v)) != 0 {
+				// The player treats this key as exact (the one-word "%s"
+				// prefix rule keeps titles safe) and drops a value that names
+				// a placeholder, so the entry is never drawn.
+				return
 			}
-			if again, ok := f.Strings[v]; ok && again != v {
+			if rawAgain, ok := f.Strings[v]; ok {
+				var again string
 				// A value may legitimately be another key (Network -> Red,
 				// Red -> Rojo). fitTextCached marks the fitted translation,
 				// so the draw lookup must leave it alone.
-				if got := uiT(fitTextCached(font, k, fitW)); got != v {
-					t.Errorf("%s: %q -> %q, which fit/draw retranslates to %q", l.Code, k, v, got)
+				if json.Unmarshal(rawAgain, &again) == nil && again != v {
+					if got := uiT(fitTextCached(font, k, fitW)); got != v {
+						t.Errorf("%s: %q -> %q, which fit/draw retranslates to %q", l.Code, k, v, got)
+					}
 				}
 			}
 			if _, ownFace := uiScriptFaces[l.Code]; ownFace {
 				// Japanese, Korean and Chinese are drawn in their own Noto Sans
 				// (uilangface.go), not in Inter.
-				continue
+				return
 			}
 			for _, r := range v {
 				if r > 0x7f && !fontCoversRune(homeUIFontFile, r) {
 					t.Errorf("%s: %q uses %q, which Inter cannot draw", l.Code, k, r)
 				}
+			}
+		}
+		for k, raw := range f.Strings {
+			var v string
+			if err := json.Unmarshal(raw, &v); err == nil {
+				checkValue(k, v)
+				continue
+			}
+			// A plural key: each form is a translated string drawn with the
+			// key's placeholders; the player drops unknown categories.
+			var forms map[string]string
+			if json.Unmarshal(raw, &forms) != nil || len(forms) == 0 {
+				t.Errorf("%s: %q is neither a string nor a plural object", l.Code, k)
+				continue
+			}
+			for cat, form := range forms {
+				if !uiPluralCategory(cat) {
+					t.Errorf("%s: %q has unknown plural category %q", l.Code, k, cat)
+					continue
+				}
+				checkValue(k, form)
 			}
 		}
 	}

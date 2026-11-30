@@ -316,7 +316,7 @@ func renderWeatherPopover(renderer *sdl.Renderer, config *Config) {
 		city, _, _ := strings.Cut(place, ",")
 		city = strings.TrimSpace(city)
 		for city != "" {
-			if w, _, _ := medium.SizeUTF8(city + " · °" + unit); int32(w)+36 <= r.W {
+			if w, _, _ := measureUIText(medium, city+" · °"+unit); int32(w)+36 <= r.W {
 				break
 			}
 			rs := []rune(city)
@@ -330,8 +330,8 @@ func renderWeatherPopover(renderer *sdl.Renderer, config *Config) {
 	// When the forecast came from the cache, say so instead of pretending it is
 	// live: a saved card is useful, a stale one presented as current is not.
 	if note := weatherFreshnessNote(time.Now()); note != "" {
-		hw, _, _ := medium.SizeUTF8(heading)
-		nw, _, _ := font.SizeUTF8(note)
+		hw, _, _ := measureUIText(medium, heading)
+		nw, _, _ := measureUIText(font, note)
 		if int32(hw)+int32(nw)+60 <= r.W {
 			renderText(renderer, config, font, note, ColorTextTertiary(), r.X+r.W-int32(nw)-18, r.Y+18)
 		}

@@ -3762,6 +3762,30 @@ body.element-selected #elementPropertiesPanel {
   display: none;
 }
 
+/* Ask / confirm dialog (in-app replacement for window.prompt and window.confirm) */
+.ask-content {
+  width: min(440px, 94vw);
+}
+
+.ask-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+/* display:flex above would otherwise beat the hidden attribute. */
+.ask-field[hidden] {
+  display: none;
+}
+
+.ask-input {
+  width: 100%;
+}
+
+.ask-field input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
 .validate-actions {
   display: flex;
   justify-content: flex-end;

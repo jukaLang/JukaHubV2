@@ -176,6 +176,10 @@ rm -rf "$WORK/jnisvc-dl"
 run_to "$WORK/jnidexloader.log" env JNISERVICES_ROOT="$WORK/jnisvc-dl" "$WORK/jnidexloader"
 expect_rc "a DEX class loader answers the startup path" 0
 expect "every DEX loader check passed" "$WORK/jnidexloader.log" "SUCCESS: every DEX loader check passed"
+expect "a shell activity's path getters answer the runtime's directories" "$WORK/jnidexloader.log" \
+    "PASS: getUserDataPath() answers the runtime's data directory"
+expect "the shell's panel metrics answer the runtime's panel" "$WORK/jnidexloader.log" \
+    "PASS: getDisplayWidth() is the panel's width"
 if grep -q '^FAIL: ' "$WORK/jnidexloader.log"; then grep '^FAIL: ' "$WORK/jnidexloader.log"; fi
 
 # ── 0c. the null GLES a real title draws against ────────────
@@ -410,6 +414,10 @@ expect "the write() path reaches the mixer" "$WORK/aaudio.log" \
     "PASS: the app's float32 PCM is audible through the mixer"
 expect "rates the board cannot play are refused" "$WORK/aaudio.log" \
     "PASS: 96 kHz is refused (the board's codec cannot play it)"
+expect "a capture read is the documented refusal" "$WORK/aaudio.log" \
+    "PASS: a capture read is the documented refusal, not silence"
+expect "read refuses a handle that is not a stream" "$WORK/aaudio.log" \
+    "PASS: read refuses a handle that is not a stream"
 expect "close() from the data callback is safe" "$WORK/aaudio.log" \
     "PASS: close() from the data callback ends the stream cleanly"
 expect "every AAudio check passed" "$WORK/aaudio.log" "SUCCESS: every AAudio check passed"
@@ -430,6 +438,10 @@ expect "a libGDX launcher is classified Java-only" "$WORK/launchkind.log" \
     "PASS: a libGDX launcher (bytecode, no native entry) is classified Java-only"
 expect "NativeActivity and GameActivity are still driven" "$WORK/launchkind.log" \
     "PASS: a subclass of GameActivity is driven"
+expect "a Java shell over SDL in its own library runs as SDL2" "$WORK/launchkind.log" \
+    "PASS: a Java shell whose library exports SDL's natives runs as SDL2"
+expect "without those symbols the Java activity is still refused" "$WORK/launchkind.log" \
+    "PASS: the same Java activity without SDL in its library is still refused"
 expect "every launch-kind check passed" "$WORK/launchkind.log" "SUCCESS: every launch-kind check passed"
 if grep -q '^FAIL: ' "$WORK/launchkind.log"; then grep '^FAIL: ' "$WORK/launchkind.log"; fi
 

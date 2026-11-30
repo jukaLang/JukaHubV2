@@ -49,7 +49,10 @@ var frameDirtyFlag atomic.Bool
 // frameMarkDirty asks for a frame on the next iteration. Safe from any
 // goroutine: input arrives from SDL's thread, the companion server and the
 // voice command path.
-func frameMarkDirty() { frameDirtyFlag.Store(true) }
+func frameMarkDirty() {
+	frameDirtyFlag.Store(true)
+	homeStillFrameInvalidate()
+}
 
 // framePresented is what the last presented frame leaves behind for the
 // decision: when it was, which clock minute it showed, whether a toast was on
@@ -168,6 +171,9 @@ func dirtyFrameDue(now time.Time, baseAnimating, starting bool) bool {
 		// A toast appeared or went since the last frame.
 		dirty = true
 		framesPresented.toastShowing = showing
+	}
+	if dirty {
+		homeStillFrameInvalidate()
 	}
 	minute := now.Hour()*60 + now.Minute()
 	if frameShouldPresent(framesPresented.lastPresent, now, dirty, animated, minute, framesPresented.clockMinute) {

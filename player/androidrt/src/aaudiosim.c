@@ -623,6 +623,19 @@ ANDROIDRT_EXPORT aaudio_result_t AAudioStream_write(struct AAudioStream *s, cons
     return done;
 }
 
+/* SDL2's aaudio driver resolves every entry point at open time, so a read that
+ * does not exist fails the *output* stream too ("Couldn't load AAUDIO function
+ * AAudioStream_read"). The sink has no input side: a read is the documented
+ * capture refusal, never silence passed off as recorded audio. */
+ANDROIDRT_EXPORT aaudio_result_t AAudioStream_read(struct AAudioStream *s, void *buffer,
+                                                   int32_t numFrames, int64_t timeoutNanoseconds) {
+    (void)buffer;
+    (void)numFrames;
+    (void)timeoutNanoseconds;
+    if (!isStream(s)) return AAUDIO_ERROR_INVALID_HANDLE;
+    return AAUDIO_ERROR_UNIMPLEMENTED;
+}
+
 /* ── getters ───────────────────────────────────────────────────────────── */
 
 ANDROIDRT_EXPORT int32_t AAudioStream_getFormat(struct AAudioStream *s) {
@@ -717,6 +730,18 @@ ANDROIDRT_EXPORT int64_t AAudioStream_getFramesRead(struct AAudioStream *s) {
 
 ANDROIDRT_EXPORT aaudio_result_t AAudioStream_getTimestamp(struct AAudioStream *s, int32_t clockid,
                                                            AAudioTimestamp *timestamp) {
+    /* Two ABIs wear this name. API 26/27's getTimestamp takes
+     * (stream, clockid, int64_t *framePosition, int64_t *timeNanoseconds) and
+     * SDL2's AAudio backend still calls that shape, with the second pointer in
+     * x3; API 28+ replaced them with one AAudioTimestamp out-parameter. Writing
+     * a 16-byte struct when the caller passed two 8-byte slots in separate
+     * stack words runs over whatever sits after the first one — for SDL that is
+     * the caller's stack canary. Read x3 at entry to tell the shapes apart. */
+    uintptr_t legacyTime = 0;
+#if defined(__aarch64__)
+    __asm__ volatile("mov %0, x3" : "=r"(legacyTime));
+#endif
+    int64_t frame, nanos;
     (void)clockid; /* the shim's stamp is CLOCK_MONOTONIC, AAudio's default */
     if (!isStream(s)) return AAUDIO_ERROR_INVALID_HANDLE;
     if (!timestamp) return AAUDIO_ERROR_NULL;
@@ -731,14 +756,20 @@ ANDROIDRT_EXPORT aaudio_result_t AAudioStream_getTimestamp(struct AAudioStream *
             pthread_mutex_unlock(&s->lock);
             return AAUDIO_ERROR_INVALID_STATE; /* nothing has been played yet */
         }
-        timestamp->framePosition = s->framesWritten;
-        timestamp->timeNanoseconds = monotonicNanos();
-        pthread_mutex_unlock(&s->lock);
-        return AAUDIO_OK;
+        frame = s->framesWritten;
+        nanos = monotonicNanos();
+    } else {
+        frame = s->tsFrame;
+        nanos = s->tsNanos;
     }
-    timestamp->framePosition = s->tsFrame;
-    timestamp->timeNanoseconds = s->tsNanos;
     pthread_mutex_unlock(&s->lock);
+    if (legacyTime) { /* API 26/27: two separate 64-bit out-parameters */
+        *(int64_t *)(void *)timestamp = frame;
+        *(int64_t *)legacyTime = nanos;
+    } else { /* API 28+: one AAudioTimestamp */
+        timestamp->framePosition = frame;
+        timestamp->timeNanoseconds = nanos;
+    }
     return AAUDIO_OK;
 }
 

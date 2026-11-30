@@ -518,7 +518,7 @@ func renderLEDPanel(renderer *sdl.Renderer, config *Config) {
 		FooterHint{"Left/Right", "Adjust"},
 		FooterHint{"B / Esc", "Close"},
 	)
-	fw, _, _ := font.SizeUTF8(footer)
+	fw, _, _ := measureUIText(font, footer)
 	renderText(renderer, config, font, footer, ColorTextTertiary(),
 		panelX+(panelW-int32(fw))/2, panelY+panelH-footerH+6)
 }
@@ -545,7 +545,7 @@ func ledDrawPanelRow(renderer *sdl.Renderer, config *Config, font *ttf.Font, row
 		ledRowValue(renderer, config, font, ledEffectLabel(effect), rect)
 		if ledPolicyFromConfig(config) != ledPolicyCustom {
 			note := "Custom only"
-			nw, _, _ := font.SizeUTF8(note)
+			nw, _, _ := measureUIText(font, note)
 			renderText(renderer, config, font, note, ColorTextTertiary(), rect.X+rect.W-int32(nw)-14, labelY+int32(font.Height())+2)
 		}
 	case ledRowColor:
@@ -558,7 +558,7 @@ func ledDrawPanelRow(renderer *sdl.Renderer, config *Config, font *ttf.Font, row
 		fillCircle(renderer, swatchX, swatchY, swatchR, sdl.Color{R: r, G: g, B: b, A: 255})
 		strokeCircle(renderer, swatchX, swatchY, swatchR, ColorBorderDefault)
 		txt := strings.ToUpper(hex)
-		tw, _, _ := font.SizeUTF8(txt)
+		tw, _, _ := measureUIText(font, txt)
 		renderText(renderer, config, font, txt, ColorTextSecondary(),
 			swatchX-swatchR-10-int32(tw), labelY)
 		// Hue strip: the whole wheel, with a marker on the current hue.
@@ -602,7 +602,7 @@ func ledDrawPanelRow(renderer *sdl.Renderer, config *Config, font *ttf.Font, row
 			knobX = swX + swW - knob - 4
 		}
 		fillCircle(renderer, knobX, swY+swH/2, knob, sdl.Color{R: 255, G: 255, B: 255, A: 240})
-		lw, _, _ := font.SizeUTF8(text)
+		lw, _, _ := measureUIText(font, text)
 		renderText(renderer, config, font, text, ColorTextTertiary(),
 			swX-8-int32(lw), labelY)
 	}
@@ -613,7 +613,7 @@ func ledRowLabel(renderer *sdl.Renderer, config *Config, font *ttf.Font, label s
 }
 
 func ledRowValue(renderer *sdl.Renderer, config *Config, font *ttf.Font, value string, rect sdl.Rect) {
-	vw, _, _ := font.SizeUTF8(value)
+	vw, _, _ := measureUIText(font, value)
 	renderText(renderer, config, font, value, ColorTextTertiary(), rect.X+rect.W-int32(vw)-16, rect.Y+12)
 }
 

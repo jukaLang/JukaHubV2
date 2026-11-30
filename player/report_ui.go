@@ -36,7 +36,7 @@ func renderReportCard(renderer *sdl.Renderer, config *Config, font *ttf.Font,
 	renderer.SetDrawColor(accent.R, accent.G, accent.B, 60)
 	renderer.FillRect(&sdl.Rect{X: contentX, Y: y - 8, W: contentW, H: 1})
 
-	charW, _, _ := font.SizeUTF8("M")
+	charW, _, _ := measureUIText(font, "M")
 	if charW < 1 {
 		charW = 1
 	}
@@ -73,7 +73,7 @@ func renderReportCard(renderer *sdl.Renderer, config *Config, font *ttf.Font,
 		y += lineH
 	}
 	footer := hintLine(hints...)
-	fw, _, _ := font.SizeUTF8(footer)
+	fw, _, _ := measureUIText(font, footer)
 	renderText(renderer, config, font, footer, ColorTextTertiary(),
 		panelX+(panelW-int32(fw))/2, panelY+panelH-30)
 }

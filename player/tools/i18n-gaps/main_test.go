@@ -50,7 +50,11 @@ func TestAnalyzeAndStarter(t *testing.T) {
 	if err := json.Unmarshal(starterBytes, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Language != "ja" || len(doc.Strings) != 3 || doc.Strings["Open"] != "" {
+	var empty string
+	if err := json.Unmarshal(doc.Strings["Open"], &empty); err != nil || empty != "" {
+		t.Fatalf("starter = %+v", doc)
+	}
+	if doc.Language != "ja" || len(doc.Strings) != 3 {
 		t.Fatalf("starter = %+v", doc)
 	}
 }
@@ -124,7 +128,7 @@ func TestReadCataloguesFindsDefects(t *testing.T) {
 		`de.json: "%d games" -> "%s Spiele" names different placeholders`,
 		`de.json: duplicate key "%d files"`,
 		`de.json: "Empty" has an empty value`,
-		`de.json: "" has an empty value`,
+		`de.json: "" has an empty key`,
 		`ru.json: "language" is "pt-BR", want "ru"`,
 	} {
 		if !strings.Contains(joined, want) {
@@ -158,5 +162,109 @@ func TestLeftInEnglish(t *testing.T) {
 	}
 	if leftInEnglish("Settings", "Einstellungen") {
 		t.Error("a translation was called English")
+	}
+}
+
+// TestPluralCatalogueValues: a counted key may carry CLDR plural forms as an
+// object. The report counts the key once, shows a usable form, and names every
+// form the player would drop (unknown category, empty, wrong placeholders),
+// plus an object on a key with no count that could choose a form.
+func TestPluralCatalogueValues(t *testing.T) {
+	dir := t.TempDir()
+	writeCatalogues(t, dir, map[string]string{
+		"fr.json": `{"language":"fr","strings":{
+			"%d headphones":{"one":"%d casque","many":"%d casques","other":"%d casques"}
+		}}`,
+		"ru.json": `{"language":"ru","strings":{
+			"%d headphones":{"one":"%d наушник","few":"%d наушника","many":"%d наушников"}
+		}}`,
+		"de.json": `{"language":"de","strings":{
+			"%d headphones":{"one":"%d Kopfhörer","few":"","zero":"%d Kopfhörer","other":"%s Kopfhörer"}
+		}}`,
+		"es.json": `{"language":"es","strings":{
+			"Settings":{"one":"Ajustes"}
+		}}`,
+		"it.json": `{"language":"it","strings":{"Broken":3}}`,
+	})
+	r, err := readCatalogues(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(r.problems, "\n")
+	for _, want := range []string{
+		`de.json: "%d headphones" names unknown plural category "zero"`,
+		`de.json: "%d headphones" has an empty "few" form`,
+		`de.json: "%d headphones" has a "other" form with different placeholders`,
+		`es.json: "Settings" names plural forms but has no single %d count`,
+		`it.json: "Broken" is neither a string nor a plural object`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("problems do not name %q:\n%s", want, joined)
+		}
+	}
+	if got := r.strings["fr"]["%d headphones"]; got != "%d casques" {
+		t.Errorf("the reported French form = %q", got)
+	}
+	if got := r.strings["de"]["%d headphones"]; got != "%d Kopfhörer" {
+		t.Errorf("the German key was not counted once with its usable form: %q", got)
+	}
+	if _, ok := r.strings["es"]["Settings"]; ok {
+		t.Error("a plural object with no count was counted as translated")
+	}
+	if !r.corpus["%d headphones"] {
+		t.Error("the plural key did not reach the corpus")
+	}
+}
+
+// TestPluralKeyMustBeOneThePlayerCanMatch: the checker shares the player's key
+// parser, so it cannot certify a plural key the player's matcher rejects:
+// adjacent placeholders, a literal shorter than three characters, or indexed
+// key placeholders (the key parser does not read them).
+func TestPluralKeyMustBeOneThePlayerCanMatch(t *testing.T) {
+	dir := t.TempDir()
+	writeCatalogues(t, dir, map[string]string{
+		"fr.json": `{"language":"fr","strings":{
+			"abc %d%s":{"one":"abc %d%s","other":"abc %d%s"},
+			"ab %d":{"one":"ab %d","other":"ab %d"},
+			"%[1]d items":{"one":"%[1]d article","other":"%[1]d articles"},
+			"%[1]d rows":"%[1]d lignes",
+			"%d plus %[1]d items":{"one":"%d article","other":"%d articles"},
+			"%d of %[2]s":"%d de %[2]s",
+			"%d of %[3]s":{"one":"%d de %s","other":"%d de %s"},
+			"%d of %s items":"%[2]s parmi %[1]d",
+			"Settings2":"Réglages",
+			"%d items":{"one":"%d article","other":"%d articles"}
+		}}`,
+	})
+	r, err := readCatalogues(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(r.problems, "\n")
+	for _, key := range []string{"abc %d%s", "ab %d", "%[1]d items", "%d of %[2]s", "%d of %[3]s"} {
+		if _, ok := r.strings["fr"][key]; ok {
+			t.Errorf("%q was counted as translated though the player cannot match it", key)
+		}
+		if !strings.Contains(joined, key) {
+			t.Errorf("no problem names %q:\n%s", key, joined)
+		}
+	}
+	// An exact key's value that names a placeholder is dead, not malformed:
+	// the player drops it, and the checker leaves it out of the count.
+	if _, ok := r.strings["fr"]["%[1]d rows"]; ok {
+		t.Error("a dead exact-key value was counted as translated")
+	}
+	if !r.dead["fr"]["%[1]d rows"] {
+		t.Error("a dead exact-key value was not reported as ignored")
+	}
+	// A real %d beside an indexed placeholder the key parser treats as text
+	// is one count to the player, so the checker must accept it too.
+	if _, ok := r.strings["fr"]["%d plus %[1]d items"]; !ok {
+		t.Error("a key with one real count and one literal indexed placeholder was rejected")
+	}
+	for _, key := range []string{"%d items", "%d of %s items", "Settings2"} {
+		if _, ok := r.strings["fr"][key]; !ok {
+			t.Errorf("the usable key %q was not counted", key)
+		}
 	}
 }

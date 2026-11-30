@@ -53,26 +53,23 @@ HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 REPO="$(CDPATH= cd -- "$HERE/../.." && pwd)"
 WORKSPACE="${GITHUB_WORKSPACE:-$REPO}"
 ROOTFS="${ROOTFS:-/srv/jukahub-focal}"
-# TEST-15: one dated Ubuntu archive snapshot for debootstrap and every apt
-# pocket. The snapshot service serves arm64 under /ubuntu/<id>, the same tree
-# ports.ubuntu.com serves live. Focal's public pockets froze in 2025-05, so
-# this snapshot is also the last state a fresh focal build could ever see.
-# Set SNAPSHOT to move the root deliberately; a malformed id stops the build
-# instead of silently falling back to a moving mirror.
-SNAPSHOT="${SNAPSHOT:-20250530T000000Z}"
+# TEST-15: the dated snapshot id stays in the build keys and the log, but it
+# no longer names the mirror. snapshot.ubuntu.com snapshots the main archive
+# only, not ubuntu-ports: an arm64 debootstrap against /ubuntu/<id> reads
+# Release and then cannot find main/binary-arm64/Packages. The ports mirror
+# is the only tree carrying those indexes, and Focal's public pockets froze
+# in 2025-05, so it is effectively dated. MIRROR is an explicit override.
+SNAPSHOT="${SNAPSHOT:-20240530T000000Z}"
 case "$SNAPSHOT" in
     [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;;
     *) echo "build-root: SNAPSHOT must be YYYYMMDDTHHMMSSZ" >&2; exit 2 ;;
 esac
-# The snapshot service's plain HTTP address is no use on the runners: every
-# request there answers 301 to the HTTPS address, and behind the 301 wget's
-# own retries are minutes per file before "E: Failed getting release file".
-# HTTPS answers that same file in seconds. Keep the dated snapshot pinned;
-# MIRROR is an explicit override for an operator who needs a different
-# transport, never a silent move to a live mirror.
-MIRROR="${MIRROR:-https://snapshot.ubuntu.com/ubuntu/$SNAPSHOT}"
+# arm64 packages are in ubuntu-ports; the main archive's snapshot has no
+# binary-arm64/Packages at any date. Use HTTPS so a 301 cannot turn one index
+# fetch into minutes of wget retries.
+MIRROR="${MIRROR:-https://ports.ubuntu.com/ubuntu-ports}"
 # One attempt must not stall a job forever on a dead connection. The cap is
-# generous because the snapshot service answers a cold fetch slowly rather
+# generous because a cold ports mirror answers slowly rather
 # than refusing it: eight arm64 .deb files fetched one after another took 0.8 s
 # to 51 s each (six of them around 20 s), which is ~10 minutes for minbase's
 # ~30 packages. A cap low enough for a stalled try would abort a healthy one.
@@ -138,7 +135,7 @@ quietly() {
 }
 
 # try_quietly NAME CMD...: quietly's output handling without its exit, for a
-# step that may be retried against the same pinned snapshot.
+# step that may be retried against the same mirror.
 try_quietly() {
     q_name="$1"
     shift
@@ -158,10 +155,10 @@ try_quietly() {
 # debootstrap fetches each package separately. A single failed fetch (in
 # CI: "Couldn't download packages: libc-bin") leaves a partial root that
 # cannot be resumed, so each try starts from an empty directory.
-# DEBOOTSTRAP_TRIES tries against the pinned HTTPS snapshot, each with a
-# wall-clock cap, keep the build dated and reproducible instead of silently
-# moving to a live mirror. The .debs go to a cache on the runner, outside the
-# root each try deletes, so a retry repacks what the failed try already had.
+# DEBOOTSTRAP_TRIES tries against the ports mirror, each with a wall-clock
+# cap, so one slow index cannot hold the job forever. The .debs go to a cache
+# on the runner, outside the root each try deletes, so a retry repacks what
+# the failed try already had.
 debootstrap_root() {
     cr_cache="$LOG_DIR/debootstrap-cache"
     mkdir -p "$cr_cache"
@@ -173,7 +170,7 @@ debootstrap_root() {
     while [ "$cr_try" -le "$DEBOOTSTRAP_TRIES" ]; do
         sudo rm -rf "$ROOTFS" 2> /dev/null || true
         # Each try is quiet until it ends, so name it before the silence: a
-        # slow snapshot and a stalled one look the same in the job log.
+        # a slow mirror and a stalled one look the same in the job log.
         echo "    debootstrap-$cr_try: $MIRROR (capped at ${DEBOOTSTRAP_TIMEOUT} s)"
         # shellcheck disable=SC2086
         if try_quietly "debootstrap-$cr_try" sudo $cr_wrap debootstrap --variant=minbase --arch=arm64 \
@@ -189,7 +186,7 @@ debootstrap_root() {
         fi
         cr_try=$((cr_try + 1))
     done
-    echo "build-root: debootstrap could not fetch the pinned $SNAPSHOT archive" >&2
+    echo "build-root: debootstrap could not fetch the arm64 focal archive from $MIRROR" >&2
     exit 1
 }
 

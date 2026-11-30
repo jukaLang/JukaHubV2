@@ -11,7 +11,9 @@
 // A gap is not a build failure: translation is a person's work. A malformed
 // catalogue is, because the player silently drops the entry and shows English:
 // a duplicate key, an empty value, a "language" that disagrees with the file
-// name, or a translation whose placeholders do not match its key's. -strict
+// name, or a translation whose placeholders do not match its key's. An entry
+// the player can never draw — an exact key whose value names a placeholder — is
+// counted as ignored, not translated, and reported without failing. -strict
 // also fails on gaps, for a language a release promises is complete.
 //
 // Run it from the player folder, or from the repository root with -dir:
@@ -31,18 +33,21 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"jukahub/JukaHub/internal/uikey"
 )
 
 type catalogue struct {
-	Language string            `json:"language"`
-	Name     string            `json:"name"`
-	Strings  map[string]string `json:"strings"`
+	Language string                     `json:"language"`
+	Name     string                     `json:"name"`
+	Strings  map[string]json.RawMessage `json:"strings"`
 }
 
 // report is what the folder's catalogues say and what is wrong with them.
 type report struct {
 	strings  map[string]map[string]string // language -> key -> translated value
 	corpus   map[string]bool              // every key any language translates
+	dead     map[string]map[string]bool   // language -> key the player never draws
 	problems []string                     // defects; a missing key is not one
 }
 
@@ -52,6 +57,7 @@ func readCatalogues(dir string) (report, error) {
 	r := report{
 		strings: map[string]map[string]string{},
 		corpus:  map[string]bool{},
+		dead:    map[string]map[string]bool{},
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -118,15 +124,47 @@ func readCatalogues(dir string) (report, error) {
 		if r.strings[code] == nil {
 			r.strings[code] = map[string]string{}
 		}
-		for key, value := range cat.Strings {
-			if strings.TrimSpace(key) == "" || strings.TrimSpace(value) == "" {
+		for key, raw := range cat.Strings {
+			if strings.TrimSpace(key) == "" {
+				r.problems = append(r.problems, fmt.Sprintf("%s: %q has an empty key (the player drops it)", name, key))
+				continue
+			}
+			value, forms, ok := catalogueValue(raw)
+			if !ok {
+				r.problems = append(r.problems, fmt.Sprintf("%s: %q is neither a string nor a plural object", name, key))
+				continue
+			}
+			if forms != nil {
+				var pluralProblems []string
+				value, pluralProblems = pluralValue(key, forms)
+				for _, p := range pluralProblems {
+					r.problems = append(r.problems, fmt.Sprintf("%s: %q %s", name, key, p))
+				}
+				if value == "" {
+					continue
+				}
+			}
+			if strings.TrimSpace(value) == "" {
 				r.problems = append(r.problems, fmt.Sprintf("%s: %q has an empty value (the player drops it)", name, key))
 				continue
 			}
-			if !samePlaceholders(key, value) {
-				r.problems = append(r.problems, fmt.Sprintf(
-					"%s: %q -> %q names different placeholders (the player drops it)", name, key, value))
-				continue
+			if forms == nil {
+				if _, kinds, ok := uikey.Parse(key); ok {
+					if !uikey.SamePlaceholders(kinds, value) {
+						r.problems = append(r.problems, fmt.Sprintf(
+							"%s: %q -> %q names different placeholders (the player drops it)", name, key, value))
+						continue
+					}
+				} else if len(uikey.Placeholders(value)) != 0 {
+					// The player treats the key as exact and drops a value that
+					// names a placeholder (the one-word "%s" prefix rule keeps
+					// titles safe), so it can never be drawn.
+					if r.dead[code] == nil {
+						r.dead[code] = map[string]bool{}
+					}
+					r.dead[code][key] = true
+					continue
+				}
 			}
 			if part {
 				if _, ok := r.strings[code][key]; ok {
@@ -188,42 +226,69 @@ func duplicateKeys(data []byte) ([]string, error) {
 	return dups, nil
 }
 
-// placeholders lists a string's placeholder letters in order, the way the
-// player reads them (%d, %s, %[n]s and %%, i18n.go's uiPlaceholders).
-func placeholders(s string) []byte {
-	var out []byte
-	for i := 0; i+1 < len(s); i++ {
-		if s[i] != '%' {
-			continue
+// catalogueValue reads a strings entry as either a plain translation or an
+// object of CLDR plural forms. ok is false for a value that is neither.
+func catalogueValue(raw json.RawMessage) (value string, forms map[string]string, ok bool) {
+	if err := json.Unmarshal(raw, &value); err == nil {
+		return value, nil, true
+	}
+	if err := json.Unmarshal(raw, &forms); err != nil {
+		return "", nil, false
+	}
+	return "", forms, true
+}
+
+// pluralValue chooses the form the report shows for a plural entry and names
+// the forms the player would drop. "" means no form is usable.
+func pluralValue(key string, forms map[string]string) (string, []string) {
+	_, kinds, ok := uikey.Parse(key)
+	if !ok {
+		d := 0
+		for _, b := range uikey.Placeholders(key) {
+			if b == 'd' {
+				d++
+			}
 		}
-		switch c := s[i+1]; c {
-		case 'd', 's':
-			out = append(out, c)
-			i++
-		case '%':
-			i++
-		case '[':
-			if i+4 < len(s) && s[i+3] == ']' && (s[i+4] == 'd' || s[i+4] == 's') {
-				out = append(out, s[i+4])
-				i += 4
+		if d != 1 {
+			return "", []string{"names plural forms but has no single %d count (the player cannot choose one)"}
+		}
+		return "", []string{"names plural forms but is not a pattern the player can match"}
+	}
+	d := 0
+	for _, k := range kinds {
+		if k == 'd' {
+			d++
+		}
+	}
+	if d != 1 {
+		return "", []string{"names plural forms but has no single %d count (the player cannot choose one)"}
+	}
+	cats := make([]string, 0, len(forms))
+	for cat := range forms {
+		cats = append(cats, cat)
+	}
+	sort.Strings(cats)
+	var problems []string
+	best := ""
+	for _, cat := range cats {
+		form := forms[cat]
+		switch {
+		case !uikey.PluralCategory(cat):
+			problems = append(problems, fmt.Sprintf("names unknown plural category %q (the player ignores it)", cat))
+		case strings.TrimSpace(form) == "":
+			problems = append(problems, fmt.Sprintf("has an empty %q form (the player drops it)", cat))
+		case !uikey.SamePlaceholders(kinds, form):
+			problems = append(problems, fmt.Sprintf("has a %q form with different placeholders (the player drops it)", cat))
+		default:
+			if best == "" || cat == "other" {
+				best = form
 			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out
-}
-
-func samePlaceholders(key, value string) bool {
-	a, b := placeholders(key), placeholders(value)
-	if len(a) != len(b) {
-		return false
+	if best == "" {
+		problems = append(problems, "has no usable plural form (the player drops it)")
 	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
+	return best, problems
 }
 
 // sameEverywhere are the words that are the same in every shipped language
@@ -265,6 +330,16 @@ func (r report) missing(code string) []string {
 		if _, ok := r.strings[code][key]; !ok {
 			out = append(out, key)
 		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ignored lists the keys whose value the player never draws.
+func (r report) ignored(code string) []string {
+	out := make([]string, 0, len(r.dead[code]))
+	for key := range r.dead[code] {
+		out = append(out, key)
 	}
 	sort.Strings(out)
 	return out
@@ -333,8 +408,12 @@ func main() {
 		if len(r.corpus) > 0 {
 			share = 100.0 * float64(len(r.strings[code])) / float64(len(r.corpus))
 		}
-		fmt.Printf("  %-6s %5d translated %4d missing %4d left in English  %5.1f%%\n",
+		fmt.Printf("  %-6s %5d translated %4d missing %4d left in English  %5.1f%%",
 			code, len(r.strings[code]), len(missing), len(english), share)
+		if n := len(r.dead[code]); n > 0 {
+			fmt.Printf("  %d ignored", n)
+		}
+		fmt.Println()
 		if *quiet || *examples <= 0 {
 			continue
 		}
@@ -343,6 +422,9 @@ func main() {
 		}
 		if len(english) > 0 {
 			fmt.Printf("         English: %s\n", quoted(english, *examples))
+		}
+		if ignored := r.ignored(code); len(ignored) > 0 {
+			fmt.Printf("         ignored: %s\n", quoted(ignored, *examples))
 		}
 		if *out != "" {
 			if err := os.MkdirAll(*out, 0o755); err != nil {

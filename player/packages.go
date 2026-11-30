@@ -272,7 +272,7 @@ func wrapPackageText(text string, font *ttf.Font, maxWidth int32) []string {
 			if cur != "" {
 				test = cur + " " + w
 			}
-			wid, _, _ := font.SizeUTF8(test)
+			wid, _, _ := measureUIText(font, test)
 			if cur != "" && int32(wid) > maxWidth {
 				lines = append(lines, cur)
 				cur = w

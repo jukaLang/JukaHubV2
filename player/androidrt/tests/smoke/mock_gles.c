@@ -314,6 +314,14 @@ EXPORT void glGetIntegerv(unsigned pname, int *params) {
         case GL_NUM_COMPRESSED_TEXTURE_FORMATS: *params = 0; break;
         case GL_MAX_3D_TEXTURE_SIZE: *params = 2048; break;
         case 0x821D: *params = EXTENSION_COUNT; break; /* GL_NUM_EXTENSIONS */
+        /* The integer form of the same version GL_VERSION spells out. A renderer
+         * that parses the string and one that asks these two must agree: through
+         * ES 2 there was only the string, so 3.x added these, and an engine that
+         * reads them and gets 0 reads "OpenGL version: 0.0" — SuperTuxKart's
+         * Irrlicht then logged "OpenGL: OpenGL version is too old!" and shut down
+         * after ~1,100 frames of a 3.2-capable context. */
+        case 0x821B: *params = 3; break; /* GL_MAJOR_VERSION */
+        case 0x821C: *params = 2; break; /* GL_MINOR_VERSION */
         /* counts: a renderer that gets a non-zero count from these walks an
          * array it never filled, so they must say "none" */
         case 0x87FE: /* GL_NUM_PROGRAM_BINARY_FORMATS */

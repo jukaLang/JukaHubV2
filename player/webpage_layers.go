@@ -29,7 +29,11 @@ package main
 //   - Every positioned element has a box (webBoxInfo.anchor when it has no
 //     surface of its own), so it can be a containing block; a positioned
 //     container whose children all left the flow keeps a line of its own
-//     (layerSpacer) so it still has a place and a height.
+//     (layerSpacer) so it still has a place and a height. A box that
+//     establishes containment without positioning — a transform, a filter,
+//     contain: paint, and the rest of webContainingBlockProperty — is an
+//     anchor too, and a fixed box inside one is held by it instead of the
+//     screen (webStyle.ContainsBlock).
 //   - An absolutely positioned inline element (a badge, a ribbon, a label over
 //     a photo) leaves its line and is a layer too (detachInlineLayer); the
 //     line around it goes on as if it were not there.
@@ -126,6 +130,11 @@ type webStickyInfo struct {
 	lastBox  int
 	limitBox int
 	seq      int
+	// key is the bar's stacking key: the stacking contexts around it, then
+	// its own z-index and place in the document. A sticky bar inside a
+	// z-index: 1 card is ordered inside that card's context, so its
+	// z-index: 50 does not lift it over a z-index: 2 panel beside the card.
+	key webStackKey
 }
 
 // webPositionedInfo is one relatively positioned element of the flow: its
@@ -627,6 +636,13 @@ func webStackingProperty(name, value string) bool {
 // start a stacking context (webStackingProperty).
 func webContainingBlockProperty(name, value string) bool {
 	v := strings.ToLower(strings.TrimSpace(value))
+	// These two name `auto`/`normal` as a real value, not as "no effect".
+	switch name {
+	case "content-visibility":
+		return v == "auto" || v == "hidden"
+	case "container-type":
+		return v == "size" || v == "inline-size"
+	}
 	switch v {
 	case "", "none", "auto", "normal", "initial", "unset", "inherit", "revert", "revert-layer", "visible":
 		return false
@@ -651,10 +667,6 @@ func webContainingBlockProperty(name, value string) bool {
 			}
 		}
 		return false
-	case "content-visibility":
-		return v == "auto" || v == "hidden"
-	case "container-type":
-		return v == "size" || v == "inline-size"
 	}
 	return false
 }
@@ -714,7 +726,10 @@ func (p *webParser) newStickyRoot(style webStyle, boxID, seq int) int {
 	if style.TableRole == webTableRoleCell && limit == 0 {
 		return 0
 	}
-	p.doc.Stickies = append(p.doc.Stickies, webStickyInfo{style: style, rootBox: boxID, limitBox: limit, seq: seq})
+	p.doc.Stickies = append(p.doc.Stickies, webStickyInfo{
+		style: style, rootBox: boxID, limitBox: limit, seq: seq,
+		key: p.stackKey(style, seq),
+	})
 	return len(p.doc.Stickies)
 }
 
@@ -1669,7 +1684,7 @@ func webCollectStickies(d *webDocument, layout *webLayout, l *webLayouter) {
 		top := max(a.minY, 0)
 		f := webFloat{
 			Z: s.style.ZIndex, Y: top, H: a.maxY - top, W: a.maxX - a.minX,
-			Key: webFreeStackKey(s.style.ZIndex, s.seq), LimitBox: s.limitBox, Root: s.rootBox,
+			Phase: webLayerPhaseFor(s.key, s.style.ZIndex), Key: s.key, LimitBox: s.limitBox, Root: s.rootBox,
 		}
 		// Rows from the bar's layers came after its own: the painter walks
 		// them top to bottom.

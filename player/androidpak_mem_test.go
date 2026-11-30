@@ -124,6 +124,19 @@ func TestAndroidPakPreflightReportedBoundary(t *testing.T) {
 	t.Logf("the reported case: staged %s + runtime %s + reserve %s = floor %s; the free-up asks for %d MiB",
 		memTestMiB(footprint), memTestMiB(androidPakRuntimeOverhead), memTestMiB(reserve), memTestMiB(floor), need)
 
+	// The pre-flight lets a launch proceed when meminfo cannot be read at all
+	// (Windows has no /proc/meminfo), so the decision these cases exercise is
+	// only reached with a readable one: give it the report's reading. The
+	// headroom above it still comes from the seam, since memHeadroomMB reads
+	// this machine's /proc.
+	meminfo := filepath.Join(t.TempDir(), "meminfo")
+	if err := os.WriteFile(meminfo, []byte("MemTotal:        1012340 kB\nMemAvailable:     335872 kB\n"), 0o644); err != nil {
+		t.Fatalf("write meminfo: %v", err)
+	}
+	prevMeminfo := androidPakMemInfoPath
+	androidPakMemInfoPath = meminfo
+	t.Cleanup(func() { androidPakMemInfoPath = prevMeminfo })
+
 	t.Run("328 MiB free, and the free-up finds the room: the launch is admitted", func(t *testing.T) {
 		asks := withAndroidPakMemSeams(t, []uint64{328, 512}, true)
 		if err := androidPakPreflight(apk, libs); err != nil {

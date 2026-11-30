@@ -199,7 +199,7 @@ func renderPomodoro(renderer *sdl.Renderer, config *Config) {
 	// Phase label above the circle.
 	font, _ := getCachedFont(config, "medium")
 	if font != nil {
-		lw, _, _ := font.SizeUTF8(phaseText)
+		lw, _, _ := measureUIText(font, phaseText)
 		lx := cx - int32(lw)/2
 		ly := cy - r - 36
 		renderText(renderer, config, font, phaseText,
@@ -216,7 +216,7 @@ func renderPomodoro(renderer *sdl.Renderer, config *Config) {
 		bigFont = font
 	}
 	if bigFont != nil {
-		tw, th, _ := bigFont.SizeUTF8(timeStr)
+		tw, th, _ := measureUIText(bigFont, timeStr)
 		tx := cx - int32(tw)/2
 		ty := cy - int32(th)/2
 
@@ -233,7 +233,7 @@ func renderPomodoro(renderer *sdl.Renderer, config *Config) {
 	smallFont, _ := getCachedFont(config, "small")
 	if smallFont != nil {
 		sessionStr := fmt.Sprintf("Completed: %d sessions", pom.completed)
-		sw, _, _ := smallFont.SizeUTF8(sessionStr)
+		sw, _, _ := measureUIText(smallFont, sessionStr)
 		sx := cx - int32(sw)/2
 		sy := cy + r + 18
 		renderText(renderer, config, smallFont, sessionStr,
@@ -241,7 +241,7 @@ func renderPomodoro(renderer *sdl.Renderer, config *Config) {
 
 		// Active session name.
 		if pom.phase == pomWork || (pom.phase == pomPaused && pom.resume == pomWork) {
-			nw, _, _ := smallFont.SizeUTF8(pom.sessionName)
+			nw, _, _ := measureUIText(smallFont, pom.sessionName)
 			nx := cx - int32(nw)/2
 			ny := sy + 20
 			renderText(renderer, config, smallFont, pom.sessionName,

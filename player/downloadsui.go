@@ -662,7 +662,7 @@ func renderDownloadsPanel(renderer *sdl.Renderer, config *Config) {
 		// The panel is narrower than the sentence at a large text scale; keep
 		// the empty state inside the card instead of letting it run off.
 		msg = ellipsize(small, msg, panelW-2*padX)
-		mw, _, _ := small.SizeUTF8(msg)
+		mw, _, _ := measureUIText(small, msg)
 		renderText(renderer, config, small, msg, ColorTextTertiary(),
 			panelX+(panelW-int32(mw))/2, listTop+rowH+gap+12)
 	}
@@ -683,7 +683,7 @@ func renderDownloadsPanel(renderer *sdl.Renderer, config *Config) {
 	// The five hints do not fit a narrow window at a large text scale; the
 	// footer ellipsizes rather than running off both edges of the panel.
 	footer = ellipsize(small, footer, panelW-2*padX)
-	fw, _, _ := small.SizeUTF8(footer)
+	fw, _, _ := measureUIText(small, footer)
 	renderText(renderer, config, small, footer, ColorTextTertiary(),
 		panelX+(panelW-int32(fw))/2, panelY+panelH-footerH+2)
 }
@@ -765,7 +765,7 @@ func drawDownloadTabs(renderer *sdl.Renderer, config *Config, font *ttf.Font, x,
 		if entry.count > 0 {
 			label = fmt.Sprintf("%s %d", label, entry.count)
 		}
-		tw, th, err := font.SizeUTF8(label)
+		tw, th, err := measureUIText(font, label)
 		if err != nil {
 			continue
 		}
@@ -773,7 +773,7 @@ func drawDownloadTabs(renderer *sdl.Renderer, config *Config, font *ttf.Font, x,
 		// a list the user cannot reach at all.
 		if avail := x + w - cx - 16; avail < int32(tw) && avail >= 40 {
 			label = ellipsize(font, label, avail)
-			tw, _, _ = font.SizeUTF8(label)
+			tw, _, _ = measureUIText(font, label)
 		} else if avail < 40 {
 			break
 		}
@@ -841,7 +841,7 @@ func drawDownloadStorageCard(renderer *sdl.Renderer, config *Config, font *ttf.F
 		if avail := rect.X + rect.W - 20 - (iconX + 32 + 24); avail > 0 {
 			summary = ellipsize(font, summary, avail)
 		}
-		if sw, _, err := font.SizeUTF8(summary); err == nil {
+		if sw, _, err := measureUIText(font, summary); err == nil {
 			renderText(renderer, config, font, summary, ColorTextSecondary(),
 				rect.X+rect.W-20-int32(sw), titleY)
 		}
@@ -893,8 +893,8 @@ func drawDownloadStorageCard(renderer *sdl.Renderer, config *Config, font *ttf.F
 	for _, e := range entries {
 		// An entry that does not fit would run under the card's right edge at a
 		// large text scale; stop before it instead of painting half a legend.
-		lw, _, _ := font.SizeUTF8(e.label)
-		vw, _, _ := font.SizeUTF8(e.value)
+		lw, _, _ := measureUIText(font, e.label)
+		vw, _, _ := measureUIText(font, e.value)
 		if lx+16+int32(lw)+6+int32(vw) > rect.X+rect.W-20 {
 			break
 		}
@@ -914,7 +914,7 @@ func drawDownloadSectionLabel(renderer *sdl.Renderer, config *Config, title stri
 		return
 	}
 	label := strings.ToUpper(title)
-	tw, th, _ := font.SizeUTF8(label)
+	tw, th, _ := measureUIText(font, label)
 	renderText(renderer, config, font, label, ColorTextTertiary(), x, y+2)
 	if lx := x + int32(tw) + 12; lx < x+w {
 		renderer.SetDrawColor(ColorBorder.R, ColorBorder.G, ColorBorder.B, 80)
@@ -1019,7 +1019,7 @@ func drawDownloadItemRow(renderer *sdl.Renderer, config *Config, small, medium *
 	textX := ax + art + 14
 	statusW := int32(0)
 	if statusText != "" {
-		if w, _, err := small.SizeUTF8(statusText); err == nil {
+		if w, _, err := measureUIText(small, statusText); err == nil {
 			statusW = int32(w)
 		}
 	}
@@ -1036,7 +1036,7 @@ func drawDownloadItemRow(renderer *sdl.Renderer, config *Config, small, medium *
 		source = it.Err
 	}
 	line := title
-	titleW, _, _ := medium.SizeUTF8(title)
+	titleW, _, _ := measureUIText(medium, title)
 	if source != "" && int32(titleW)+24 < labelW {
 		line = title + " — " + source
 	}

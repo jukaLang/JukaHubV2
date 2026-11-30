@@ -1345,7 +1345,7 @@ func synthTextW(font *ttf.Font, s string) int32 {
 	if font == nil {
 		return 0
 	}
-	w, _, _ := font.SizeUTF8(s)
+	w, _, _ := measureUIText(font, s)
 	return int32(w)
 }
 

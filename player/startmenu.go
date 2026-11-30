@@ -723,13 +723,13 @@ func renderStartMenu(renderer *sdl.Renderer, config *Config) {
 		// ── Header ──────────────────────────────────────────────────────
 		titleY := menuY + 10
 		renderText(renderer, config, font, "Start", ColorTextPrimary(), menuX+20, titleY)
-		tw, th, _ := font.SizeUTF8("Start")
+		tw, th, _ := measureUIText(font, "Start")
 		startMenuLayout.title = sdl.Rect{X: menuX + 20, Y: titleY, W: int32(tw), H: int32(th)}
 		if captionFont != nil {
 			subtitle := "Go to a screen, or run an action"
 			subtitleY := menuY + 10 + int32(font.Height()) + 4
 			renderText(renderer, config, captionFont, subtitle, ColorTextMuted(), menuX+20, subtitleY)
-			sw, sh, _ := captionFont.SizeUTF8(subtitle)
+			sw, sh, _ := measureUIText(captionFont, subtitle)
 			startMenuLayout.subtitle = sdl.Rect{X: menuX + 20, Y: subtitleY, W: int32(sw), H: int32(sh)}
 		}
 

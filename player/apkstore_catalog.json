@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updated": "2026-11-29",
+  "updated": "2026-11-30",
   "entries": [
     {
       "id": "penguin-dash",
@@ -191,9 +191,102 @@
       "kind": "title",
       "status": "experimental",
       "summary": "Free open-source paper-airplane flight game (a Glider PRO port). It ships its own Android APK (SDL-based) and needs no external game data.",
-      "get": "Get the Android APK from the author's releases at https://github.com/elasota/Aerofoil/releases and copy it into the APKs folder; the store will inspect its launcher and libraries.",
-      "notes": "The last APK-bearing release is 1.1.2 (Aerofoil-1.1.2-android.apk, about 30.7 MB). Later releases carry Windows builds only. SDL-based Android games usually start through SDLActivity; the store checks whether the APK exports a native entry AndroidRT can start.",
-      "license": "MIT"
+      "get": "Download the verified ARM64 APK from this entry (about 30.7 MB, checked against its SHA-256), then Play it.",
+      "notes": "1.1.2 is the last APK-bearing release; later ones carry Windows builds only. This is an SDL2 game: its launcher extends org.libsdl.app.SDLActivity, whose Java onCreate is the only caller of the game's SDL_main, and AndroidRT now plays that Java side itself. Measured under AndroidRT (cross-built runtime, qemu-aarch64): SDL2 initialised, the game opened an ANativeWindow at 1280x720 and presented 1,140 eglSwapBuffers in 40 s into the host's null GLES, with no panic. That host has no GPU, so nothing on screen was checked; controls, sound and a real handheld run still need testing.",
+      "license": "MIT",
+      "url": "https://github.com/elasota/Aerofoil/releases/download/1.1.2/Aerofoil-1.1.2-android.apk",
+      "sha256": "69ef74fb7d957df8726b6235f0c1bba5e83bbbfd12f2679d07a3edbb35b9cc24",
+      "size": 30725813
+    },
+    {
+      "id": "flappybird",
+      "title": "FlappyBird (native C)",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "A Flappy Bird clone written in C with rawdraw: 94 KB, android.app.NativeActivity, no game data files and no Java at all.",
+      "get": "Download the verified ARM64 APK from this entry (94,087 bytes, checked against its SHA-256), then Play it.",
+      "notes": "v1.9.2. A pure-NativeActivity C game with no engine library: the APK carries libflappybird.so plus its own PNG/MP3 assets, so nothing external is needed. Measured under AndroidRT (cross-built runtime, qemu-aarch64): the activity started, egCreateWindowSurface reported native=ANativeWindow(1280x720), and the game presented eglSwapBuffers #596340 in 25 s into the host's null GLES, with undefined symbols: 0 and no panic. Nothing on screen was checked (GPU-less host); controls, sound and a handheld run still need testing. Upstream declares no license.",
+      "license": "No license declared upstream",
+      "url": "https://github.com/VadimBoev/FlappyBird/releases/download/v1.9.2/FlappyBird-signed.apk",
+      "sha256": "c7ba740abb6e1d9f969bd440293ddd78ea4d82a43b56ece9b7c91491937e7ef9",
+      "size": 94087
+    },
+    {
+      "id": "srb2",
+      "title": "Sonic Robo Blast 2",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "A 3D Sonic fan game on the Doom engine, with SDL2 in its own libSDL2.so and its data shipped inside the APK.",
+      "get": "Download the verified ARM64 APK from this entry (169,209,727 bytes, checked against its SHA-256), then Play it.",
+      "notes": "SRB2-Android build v2213 patch 1 (2.2.13), package org.stjr.srb2, activity org.stjr.srb2.SRB2Game. An SDL2 title, so the runtime runs SDL's Java side (SDLActivity plus HIDDeviceManager, whose native is called in every library that exports it) and installs the APK's own game data. Measured under AndroidRT (cross-built runtime, qemu-aarch64): eglCreateWindowSurface reported native=ANativeWindow(1280x720) and it presented eglSwapBuffers #1500 in 90 s with no crash line. Its log carries the same twenty unresolved GL ES 1.1/OES entry points as Luanti's (the host's null GLES lacks them; the loader answers zero). Pixels went to the host's null GLES; touch, sound and a handheld run still need testing.",
+      "license": "GPL-2.0-or-later",
+      "url": "https://github.com/SRB2-Mobile/SRB2-Android/releases/download/android-port-build-v2213-patch1/srb2-android-v2213-gameFull-release-patch1.apk",
+      "sha256": "e2523670af2404ce47545230b43e4accc616f48206a8138933606eab8d89d027",
+      "size": 169209727
+    },
+    {
+      "id": "cdda",
+      "title": "Cataclysm: Dark Days Ahead",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "A post-apocalyptic survival roguelike: a native libmain.so beside its own libSDL2.so, with the game's data shipped as an assets/ tree.",
+      "get": "Download the verified ARM64 APK from this entry (168,521,503 bytes, checked against its SHA-256), then Play it.",
+      "notes": "Experimental build 0.I-1 (2026-09-19), package com.cleverraven.cataclysmdda.experimental, activity com.cleverraven.cataclysmdda.SplashScreen — a Java bytecode shell over libmain.so, which the runtime classifies as the SDL2 shape and drives. The APK's assets/ tree is mirrored into the app's external files directory (7,964 files, as its Java does) and SDL's HIDDeviceManager native is called in every loaded library that exports it. Measured under AndroidRT (cross-built runtime, qemu-aarch64): eglCreateWindowSurface reported native=ANativeWindow(1280x720) and it presented eglSwapBuffers #1140 in 90 s with no crash line. Twenty unresolved GL ES 1.1/OES entry points are answered zero by the host's null GLES. Pixels went to the host's null GLES; touch, sound and a handheld run still need testing.",
+      "license": "CC-BY-SA-3.0",
+      "url": "https://github.com/CleverRaven/Cataclysm-DDA/releases/download/0.I-1/cdda-android-x64-2026-09-19-2324.apk",
+      "sha256": "945a054530ccb910f4dfd50806e13eb825ea86f0a13e9246187d77451e6c5d91",
+      "size": 168521503
+    },
+    {
+      "id": "freeminer",
+      "title": "Freeminer",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "A Minetest fork with its own game content, one libfreeminer.so carrying SDL2 inside it and its data shipped as assets.zip.",
+      "get": "Download the verified ARM64 APK from this entry (138,920,538 bytes, checked against its SHA-256), then Play it.",
+      "notes": "F-Droid build 5.17.0 (versionCode 5170000). Same shape as Luanti: a Java activity over an engine that links SDL2, so the runtime plays the SDL Java side (SDLActivity plus HIDDeviceManager), answers the activity's path and panel getters, and installs assets/assets.zip into the app's data directory on first launch. Measured under AndroidRT (cross-built runtime, qemu-aarch64): eglCreateWindowSurface reported native=ANativeWindow(1280x720) and the engine presented eglSwapBuffers #3120 in 120 s, with no crash line. Its log carries the same 20 unresolved GL ES 1.1/OES entry points as Luanti's (the host's null GLES lacks them; the loader answers zero). Pixels went to the host's null GLES; touch, sound and a handheld run still need testing.",
+      "license": "GPL-2.0-or-later",
+      "url": "https://f-droid.org/repo/org.freeminer.freeminer_5170000.apk",
+      "sha256": "b4ec77255b26cb483d3093eb75e344c89638a40ab98a16ce67bad70a2a767a0f",
+      "size": 138920538
+    },
+    {
+      "id": "supertux",
+      "title": "SuperTux",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "The classic 2D jump'n'run: an SDL2 engine in its own libapplication.so, packaged by libsdl-android, with its game data shipped as an assets/ tree.",
+      "get": "Install the verified ARM64 APK (202,550,684 bytes, checked against its SHA-256), then Play it.",
+      "notes": "Build 0.6.3.23, package org.lethargik.supertux2, activity org.lethargik.supertux2.MainActivity — the APK's own class over SDL's Java glue, which the runtime classifies as the SDL2 shape and drives. Its assets/ tree (images, levels, music, locale) is installed into the app's data directory and SUPERTUX2_DATA_DIR points there, as its Java does. Measured under AndroidRT (cross-built runtime, qemu-aarch64): eglCreateWindowSurface reported native=ANativeWindow(1280x720) and the engine presented eglSwapBuffers #2940 in 150 s with no crash line. Its startup needs bionic's ctype shape — _ctype_ is a pointer to the table, not the array — which the runtime now exports that way.",
+      "license": "GPL-3.0-or-later",
+      "sha256": "d654e5388b4937b9130ceebfbf473a8aaf2572c348c90fda769b92f4c43b8e4b",
+      "size": 202550684
+    },
+    {
+      "id": "luanti",
+      "title": "Luanti (Minetest)",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Minetest's engine under its current name: an open voxel world with Lua mods, in one libluanti.so that carries SDL2, Irrlicht and OpenAL inside it.",
+      "get": "Download the verified ARM64 APK from this entry (43,630,259 bytes, checked against its SHA-256), then Play it.",
+      "notes": "F-Droid build 5.18.0. A Java activity (net.minetest.minetest.MainActivity) over its own native engine, so the runtime runs it as an SDL2 Java shell: SDL's nativeRunMain starts the engine's main, the activity's path and panel getters are answered, the runtime plays SDL's HIDDeviceManager Java side (without it SDL's HIDAPI attaches through a null JavaVM), and assets/assets.zip is unpacked into the app's data directory on first launch, as its Java does. Measured under AndroidRT (cross-built runtime, qemu-aarch64): eglCreateWindowSurface reported native=ANativeWindow(1280x720) and the engine presented eglSwapBuffers #1920 in 40 s, with no crash. Its log is also the corpus's one with unresolved symbols: twenty GL ES 1.1 fixed-function/OES entry points the host's null GLES does not implement, answered with zero while Irrlicht's ES2 path draws. Pixels went to the host's null GLES; touch input, sound and a handheld run still need testing.",
+      "license": "LGPL-2.1-or-later",
+      "url": "https://f-droid.org/repo/net.minetest.minetest_5180000.apk",
+      "sha256": "56789725333bed954dae3cc5e8d0ac281a821d962856ce2ade2fe5a12b9f8090",
+      "size": 43630259
+    },
+    {
+      "id": "opensweeper",
+      "title": "OpenSweeper",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Minesweeper in C on raylib 6, with a layout that refits itself to the phone or tablet, and a NativeActivity Android build that needs no external data.",
+      "get": "Download the verified ARM64 APK from this entry (710,038 bytes, checked against its SHA-256), then Play it.",
+      "notes": "Build 24 (release-24), the newest release at the time of measurement. A NativeActivity subclass over raylib, with its assets inside the APK. Measured under AndroidRT (cross-built runtime, qemu-aarch64): the game opened an ANativeWindow at 1280x720 and presented eglSwapBuffers #2220 in 40 s (it draws on onNativeWindowRedrawNeeded like Cedinia, so its rate follows the runtime's redraw tick rather than a frame loop of its own), with undefined symbols: 0 and no panic. Pixels went to the host's null GLES; touch input, sound and a handheld run still need testing.",
+      "license": "MIT",
+      "url": "https://github.com/dannyheskett/opensweeper/releases/download/release-24/opensweeper-build-24-android-arm64.apk",
+      "sha256": "fc10852be0bffb8ded97f972b611ffb148515122d35459a9d1964cbcc9aa267b",
+      "size": 710038
     },
     {
       "id": "openlara",

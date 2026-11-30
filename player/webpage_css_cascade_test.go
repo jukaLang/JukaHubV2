@@ -595,6 +595,8 @@ func TestWebCSSAcceptedPropertiesHaveCoverage(t *testing.T) {
 		// Read as containing blocks for positioned descendants (2026-11-30):
 		// containment properties anchor a layer without `position`.
 		"translate", "rotate", "scale", "-webkit-transform", "-webkit-filter", "content-visibility",
+		// Per-side colours are rendered by the border edge painter.
+		"border-left-color", "border-right-color", "border-top-color", "border-bottom-color",
 	} {
 		classified[name] = true
 	}

@@ -4,7 +4,8 @@ Open tasks: **11**.
 
 Open work an agent can finish and check without a person at the device —
 builds, tests, static checks, scripted probes, screenshots it can read — plus
-an ideas list. Finished work goes to the [changelog](../CHANGELOG.md); checks
+an ideas list. Tasks rejected in the 2026-11-30 pass are listed at the end,
+with the exact reason each could not be finished here. Finished work goes to the [changelog](../CHANGELOG.md); checks
 on a handheld or a PC go to the
 [hardware validation log](../docs/HARDWARE_VALIDATION.md).
 
@@ -117,21 +118,19 @@ release notes come from the tag's CHANGELOG section.
 
 ## Languages (I18N)
 
-### I18N-1 — The catalogue's measurements and plural keys (P1, M)
-**Where.** the `font.SizeUTF8` call sites (about 425; roughly 340 measure UI
-text whose translation is drawn by `drawText`/`renderText`), `textcache.go`,
-`i18n.go` (the plural lookup), `player/i18n/*.json`.
-**Done when.** Every UI measurement goes through `measureText` (or the same
-translated width the draw path uses), so a centred or right-aligned translated
-label is laid out at the width that is drawn; the content paths that must stay
-raw — web page text, the PDF viewer, notes, file names — keep `font.SizeUTF8`
-and are the only ones left. A catalogue key can carry the plural forms
-`pluralForm` returns for its language and the count it is given, with at least
-one shipped string using them (the CLDR rules are in place; no key asks for a
-category yet).
-**Verify.** A test that a long translation is centred at its own width, and a
-catalogue test that picks `one`, `few`, `many` and `other` forms by count; the
-pattern and fallback tests stay green.
+### I18N-1 — Six UI measurements in the shared community file (P1, S) [OWNER]
+**Where.** `community.go`: the Community panel's row hint (`row.hint`) and
+footer, and the diagnostics QR panel's "Scan to download" label, no-link
+message, "Saved locally" line and footer — six direct `font.SizeUTF8` /
+`medium.SizeUTF8` calls.
+**Why it is open.** The measurement sweep converted 321 of the 398 direct
+call sites and left 71 content sites raw (48 marked `i18n-raw-content`, 23 in
+`webpage*.go`). These six are UI drawn through translating `renderText`, so
+they still lay out at English width while the translation is drawn.
+`community.go` is a shared file the sweep was asked not to take ownership of,
+so it was left unedited.
+**Done when.** The six measure through `measureUIText` (or the screen's
+translated path) and the guard's six-site community exception is gone.
 
 ### I18N-4 — Input methods (P2, L)
 **Done when.** The on-screen keyboard has pinyin and kana composition with a
@@ -141,4 +140,44 @@ keyboards get `SDL_TEXTEDITING` handling.
 ## Security and privacy (SEC)
 
 ---
+
+## Rejected this pass — 2026-11-30
+
+Every remaining open task was reviewed for a result that could be implemented
+end to end and verified in code here. None was taken, and no partial edits were
+left behind:
+
+- **PERF-7** (L, [WIN]) needs goja, gopsutil and zeroconf split behind build
+  tags plus per-package size and cold-cache build-time measurements (its Verify
+  asks for those, not an ARM64 build); that is a week-sized dependency change,
+  not a same-pass fix.
+- **PERF-12** (M) is defined by a 60 s idle pprof profile showing 0 allocs/frame
+  on Home, Library and Downloads. The tree has a headless first-frame startup
+  bench (`startup-bench.sh`) and an alloc-free frame-decision benchmark
+  (`dirtyframe_test.go`), but no mode that measures allocations across 60 s of
+  real Home/Library/Downloads frames; a layout probe would not prove the
+  running frame. Smallest next slice: add that 60 s allocation mode to the
+  dummy-driver loop, then record Home's baseline before optimizing.
+- **GPU-2 / GPU-3** (M) are settled by render-target switches and frame-time
+  histograms on the device; neither can be measured to the task's acceptance
+  criterion without the handheld or a GPU-capture session.
+- **ARCH-3 / ARCH-5** (L) move packages out of `main` and split a 7,800-line
+  `core.go` without behaviour change. Both are multi-day, high-regression
+  refactors and would be unsafe to land in one shared-tree pass. Smallest
+  verifiable ARCH-5 slice: extract the pace phase into its own file.
+- **BUILD-6, TEST-16, REL-8** (S/M, [NET]) need GitHub runners, a release
+  artifact, or a checksum-verified OpenSSL/Box64 build to prove their done
+  conditions; they cannot be verified on this machine and no partial CI edit
+  was left.
+- **I18N-4** (L) needs pinyin and kana composition with an on-screen candidate
+  strip, plus `SDL_TEXTEDITING` handling. The editor has no composition engine
+  and the task does not define a smaller complete slice; a kana-only or
+  editing-only slice would not meet its done condition, so it was skipped. A
+  later pass could open a separate SDL_TEXTEDITING task once the composition
+  model is designed; it would not be described as I18N-4 done.
+- **I18N-1** is explicitly blocked: its six UI measurements live in the shared
+  `community.go`, which this pass must not finish.
+
+The measurement sweep is unchanged by this triage: 398 direct `.SizeUTF8`
+sites = 321 translated + 71 raw content + 6 blocked UI in `community.go`.
 

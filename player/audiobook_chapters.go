@@ -399,7 +399,7 @@ func renderMusicChapterRows(renderer *sdl.Renderer, config *Config, font *ttf.Fo
 		renderText(renderer, config, font, strconv.Itoa(i+1)+".", ColorTextTertiary(), row.X+18, textY)
 		renderText(renderer, config, font, ellipsize(font, chapters[i].Title, row.W-62-96), col, row.X+62, textY)
 		at := formatTime(chapters[i].Start)
-		aw, _, _ := font.SizeUTF8(at)
+		aw, _, _ := measureUIText(font, at)
 		renderText(renderer, config, font, at, ColorTextTertiary(), row.X+row.W-int32(aw)-18, textY)
 		musicRects.rows = append(musicRects.rows, row)
 	}

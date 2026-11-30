@@ -209,19 +209,36 @@ globalThis.setupContextMenu = function setupContextMenu() {
   const menu = document.getElementById('contextMenu');
   if (!menu) return;
 
+  // One opener for the mouse and the keyboard: Bring to Front / Send to Back
+  // live only here, so a keyboard user had no way to change an element's
+  // stacking order at all.
+  const showContextMenuFor = (el, x, y) => {
+    contextMenuTarget = el;
+    menu.style.left = Math.min(x, window.innerWidth - 200) + 'px';
+    menu.style.top = Math.min(y, window.innerHeight - 240) + 'px';
+    menu.style.display = 'flex';
+    menu.style.flexDirection = 'column';
+  };
+
   canvas.addEventListener('contextmenu', (e) => {
     const el = e.target.closest('.element');
     if (!el || isMenuElement(el) || previewMode) return;
     e.preventDefault();
-    contextMenuTarget = el;
+    showContextMenuFor(el, e.clientX, e.clientY);
+  });
 
-    // Position the menu
-    const x = Math.min(e.clientX, window.innerWidth - 200);
-    const y = Math.min(e.clientY, window.innerHeight - 240);
-    menu.style.left = x + 'px';
-    menu.style.top = y + 'px';
-    menu.style.display = 'flex';
-    menu.style.flexDirection = 'column';
+  // Shift+F10 and the Menu key are how a keyboard asks for a context menu: open
+  // it for the focused element and move the focus onto its first item, so the
+  // menu is usable rather than just visible.
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
+    const focused = document.activeElement;
+    const el = focused && focused.closest ? focused.closest('.element') : null;
+    if (!el || !canvas.contains(el) || isMenuElement(el) || previewMode) return;
+    e.preventDefault();
+    const rect = el.getBoundingClientRect();
+    showContextMenuFor(el, rect.left + 8, rect.top + 8);
+    menu.querySelector('button[data-action]')?.focus();
   });
 
   document.addEventListener('click', () => {
@@ -258,12 +275,19 @@ globalThis.setupContextMenu = function setupContextMenu() {
     });
   });
 };
-globalThis.editElementText = function editElementText(el) {
+globalThis.editElementText = async function editElementText(el) {
   const type = el && el.getAttribute('data-type');
   if (!['button', 'label', 'video'].includes(type)) return;
   const textSpan = el.querySelector('.text-content');
   if (!textSpan) return;
-  const newText = prompt('Edit text:', textSpan.textContent);
+  // Double-clicking a element is the most common edit in the builder, and it
+  // used to open a native prompt that swallowed the canvas until dismissed.
+  const newText = await openAskDialog({
+    title: 'Edit text',
+    label: 'Text',
+    value: textSpan.textContent,
+    confirmText: 'Save text',
+  });
   if (newText === null || newText === textSpan.textContent) return;
   pushUndo('edit text');
   textSpan.textContent = newText;

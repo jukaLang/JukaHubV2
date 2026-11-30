@@ -3238,6 +3238,15 @@ func parseWebCSSInto(src string, depth int, ps *webCSSParse, rules *[]webRule, c
 				}
 				continue
 			}
+			if strings.HasPrefix(lower, "@property") {
+				// A registered custom property is not a style rule. Reading its
+				// syntax/inherits/initial-value block as declarations appended one
+				// bogus `@property --x` selector per registration (Tailwind CSS 4
+				// ships a hundred); skip the block instead. Tailwind also writes
+				// the same defaults in a universal rule, which the var() scope
+				// already applies.
+				continue
+			}
 			if strings.HasPrefix(lower, "@scope") {
 				// @scope (.card) { img { … } }: the rules inside apply within
 				// their scope root, as if nested in it (`:scope` is the root
@@ -3540,6 +3549,10 @@ var webSupportedProperties = map[string]bool{
 	"border": true, "border-bottom": true, "border-color": true,
 	"border-left": true, "border-radius": true, "border-right": true,
 	"border-top": true, "border-width": true, "color": true,
+	"border-left-color": true, "border-right-color": true,
+	"border-top-color": true, "border-bottom-color": true,
+	"border-top-left-radius": true, "border-top-right-radius": true,
+	"border-bottom-left-radius": true, "border-bottom-right-radius": true,
 	// Logical borders are the physical sides webLogicalBorderDecls rewrites
 	// them to, so an @supports test names them the way the page did.
 	"border-inline": true, "border-inline-start": true, "border-inline-end": true,
@@ -3792,7 +3805,10 @@ func webSupportsProbeStyle(display int, flag bool) webStyle {
 		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 			f.SetInt(97)
 		case reflect.Float32, reflect.Float64:
-			f.SetFloat(97.5)
+			// A negative initial value keeps "only grow" parsers observable:
+			// border-radius longhands keep the larger of the corners, and a
+			// probe at 97.5 made every authored radius look like a no-op.
+			f.SetFloat(-1)
 		case reflect.String:
 			f.SetString("probe")
 		case reflect.Struct:
@@ -4360,6 +4376,39 @@ func webCSSBlockEnd(src string, open int) int {
 				quote = 0
 			}
 			continue
+		}
+		// A backslash outside a string escapes the next character: selectors
+		// write Tailwind's arbitrary values as `.list-image-\[url\(\'data…\)\]`,
+		// and a brace scanner that reads that escaped quote as a string opener
+		// swallows the rest of the sheet, closing brace and all.
+		if c == '\\' {
+			i++
+			continue
+		}
+		// An unquoted url() token is one opaque word: data URIs (an inline SVG
+		// icon, a font) put quotes and braces inside it without escaping them,
+		// and a CSS tokenizer ends the token at its closing parenthesis. Read
+		// them as string delimiters and the whole rule (Tailwind's utilities
+		// layer) loses its closing brace.
+		if (c == 'u' || c == 'U') && i+3 < len(src) && asciiLower(src[i:i+3]) == "url" && src[i+3] == '(' {
+			j := i + 4
+			for j < len(src) && (src[j] == ' ' || src[j] == '\t' || src[j] == '\n' || src[j] == '\r') {
+				j++
+			}
+			if j >= len(src) || (src[j] != '"' && src[j] != '\'') {
+				for j < len(src) {
+					if src[j] == '\\' {
+						j += 2
+						continue
+					}
+					if src[j] == ')' {
+						break
+					}
+					j++
+				}
+				i = j
+				continue
+			}
 		}
 		switch c {
 		case '\'', '"':
@@ -9080,6 +9129,19 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 			st.Isolate = true
 		}
 	}
+	// The individual `translate` property (CSS Transforms Level 2) is what
+	// Tailwind 4 emits for its translate utilities (`translate: -50% -50%`,
+	// often through --tw-translate-* custom properties). It moves a box like
+	// translate() in a transform, on top of any transform translation.
+	if v, ok := decls["translate"]; ok {
+		if x, y, pctX, pctY, valid := webTranslatePropertyValue(v, st.FontPx); valid {
+			st.HasTranslate = true
+			st.TranslateX += x
+			st.TranslateY += y
+			st.TranslatePctX += pctX
+			st.TranslatePctY += pctY
+		}
+	}
 	// A containment property also makes the element the containing block of
 	// the positioned boxes inside it, even though it is not positioned: CSS
 	// Transforms §3, CSS Containment §2, CSS Position 3 §2. Big news cards
@@ -9355,6 +9417,22 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 	if v, ok := decls["border-color"]; ok {
 		if c, valid := webColorInValue(v); valid {
 			st.BorderColor, st.HasBorderColor = c, true
+		}
+	}
+	// Longhand side colours: a card with a grey border and one accented edge
+	// sets these directly, and the side fields already carry the colour.
+	for _, side := range []struct {
+		key  string
+		slot int
+	}{
+		{"border-left-color", 0}, {"border-right-color", 1},
+		{"border-top-color", 2}, {"border-bottom-color", 3},
+	} {
+		if v, ok := decls[side.key]; ok {
+			if c, valid := webColorInValue(v); valid {
+				st.BorderSideColor[side.slot], st.BorderSideHasColor[side.slot] = c, true
+				st.BorderColor, st.HasBorderColor = c, true
+			}
 		}
 	}
 	if !st.HasBorderColor && st.HasColor {

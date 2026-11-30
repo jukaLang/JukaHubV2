@@ -701,6 +701,12 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	if strings.TrimSpace(game.Path) == "" {
 		return fmt.Errorf("no ROM selected")
 	}
+	// Any game gets the swap set up before its working set needs it, not only
+	// the boosted consoles: a 1 GB handheld benefits from swap for every
+	// emulator.
+	if memSwapEnabled(appConfig) {
+		memSwapApply(true)
+	}
 	if !regularFile(game.Path) {
 		// A game on a network drive says where it is (nas_download.go).
 		if err := nasLaunchMissingError(game); err != nil {

@@ -1263,7 +1263,7 @@ func renderPortsPanel(renderer *sdl.Renderer, config *Config) {
 		badge := portCompatBadge(e.Compat.State)
 		badgeW := int32(0)
 		if badge != "" {
-			bw, _, _ := font.SizeUTF8(badge)
+			bw, _, _ := measureUIText(font, badge)
 			badgeW = int32(bw)
 		}
 		label, labelColor := "", ColorTextSecondary()
@@ -1279,7 +1279,7 @@ func renderPortsPanel(renderer *sdl.Renderer, config *Config) {
 			if portCompatBlocked(e.Compat.State) {
 				label, labelColor = portCompatBadge(e.Compat.State), ColorToastWarn
 			}
-			lw, _, _ := font.SizeUTF8(label)
+			lw, _, _ := measureUIText(font, label)
 			statusW = int32(lw)
 		}
 
@@ -1287,7 +1287,7 @@ func renderPortsPanel(renderer *sdl.Renderer, config *Config) {
 		// Without this budget a long port title ran through the chip and the
 		// right-aligned status, then off the row entirely.
 		name := ellipsize(medium, e.Name, portsRowNameWidth(r.W, badgeW, statusW))
-		nw, _, _ := medium.SizeUTF8(name)
+		nw, _, _ := measureUIText(medium, name)
 		renderText(renderer, config, medium, name, ColorTextPrimary(), r.X+16, r.Y+8)
 		if badge != "" {
 			// The chip verdict sits next to the (fitted) name, before the title

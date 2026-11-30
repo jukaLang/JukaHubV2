@@ -893,7 +893,7 @@ func renderDynamicList(renderer *sdl.Renderer, config *Config, element Element) 
 			}
 			if group != "" {
 				g := ellipsize(font, group, rowW/4)
-				gw, _, _ := font.SizeUTF8(g)
+				gw, _, _ := measureUIText(font, g)
 				if int32(gw)+80 < rowW {
 					renderText(renderer, config, font, g, ColorTextTertiary(),
 						rowX+rowW-int32(gw)-14, rowY+9)
@@ -928,12 +928,12 @@ func renderTVEmptyState(renderer *sdl.Renderer, config *Config, font *ttf.Font, 
 		msg = hintSentence("No favorites yet. Highlight a channel and press %s to star it.", "Y", "Favorite")
 	}
 	wrapped := wrapMeasured([]rune(msg), elemW-56, func(s string) int32 {
-		w, _, _ := font.SizeUTF8(s)
+		w, _, _ := measureUIText(font, s)
 		return int32(w)
 	})
 	y := top + 8
 	for _, line := range wrapped {
-		w, _, _ := font.SizeUTF8(line)
+		w, _, _ := measureUIText(font, line)
 		renderText(renderer, config, font, line, ColorTextTertiary(),
 			element.X+(elemW-int32(w))/2, y)
 		y += int32(font.Height()) + 4

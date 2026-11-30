@@ -227,6 +227,39 @@ int main(void) {
         check_no_exception("the helper's queries leave no exception");
     }
 
+    /* 5b. By-shape answers: a Java activity that is a shell over its own native
+     * engine asks its own class for the paths and panel it would otherwise get
+     * from the framework (Luanti: getUserDataPath/getCachePath/getDisplayWidth/
+     * getDisplayHeight/getDensity). Null there aborts the engine, so the phantom
+     * answers the runtime's own directories, panel size and density instead. */
+    if (helper) {
+        const char *s;
+        memset(&ret, 0, sizeof ret);
+        check(call(helper, "getUserDataPath", "()Ljava/lang/String;", NULL, &ret) == 0 && ret.l != NULL,
+              "getUserDataPath() answers the runtime's data directory", "null String");
+        s = ret.l ? apak_jniStringUtf((ApakJObject *)ret.l) : NULL;
+        check(s && strcmp(s, "jnisvc-data/files") == 0, "it is the files directory", s ? s : "null");
+        memset(&ret, 0, sizeof ret);
+        check(call(helper, "getCachePath", "()Ljava/lang/String;", NULL, &ret) == 0 && ret.l != NULL,
+              "getCachePath() answers the cache directory", "null String");
+        s = ret.l ? apak_jniStringUtf((ApakJObject *)ret.l) : NULL;
+        check(s && strcmp(s, "jnisvc-data/cache") == 0, "it is the cache directory", s ? s : "null");
+        memset(&ret, 0, sizeof ret);
+        check(call(helper, "getExternalFilesPath", "()Ljava/lang/String;", NULL, &ret) == 0 && ret.l != NULL,
+              "a get*External*Path() answers the external directory", "null String");
+        s = ret.l ? apak_jniStringUtf((ApakJObject *)ret.l) : NULL;
+        check(s && strcmp(s, "jnisvc-data/external") == 0, "it is the external directory", s ? s : "null");
+        memset(&ret, 0, sizeof ret);
+        check(call(helper, "getDisplayWidth", "()I", NULL, &ret) == 0 && ret.i == 1280,
+              "getDisplayWidth() is the panel's width", "not 1280");
+        check(call(helper, "getDisplayHeight", "()I", NULL, &ret) == 0 && ret.i == 720,
+              "getDisplayHeight() is the panel's height", "not 720");
+        memset(&ret, 0, sizeof ret);
+        check(call(helper, "getDensity", "()F", NULL, &ret) == 0 && ret.f > 1.20f && ret.f < 1.30f,
+              "getDensity() is the panel's dpi/160 (200 dpi -> 1.25)", "not 1.25");
+        check_no_exception("the by-shape answers leave no exception");
+    }
+
     /* 6. The two java.lang members the jni crate reaches during that startup. */
     thr = apak_jniNewInstance("java/lang/Throwable");
     if (thr) {

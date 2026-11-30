@@ -2194,7 +2194,7 @@ func renderChat(renderer *sdl.Renderer, config *Config, element Element) {
 // ellipsizeLine trims a line until it fits with a trailing ellipsis.
 func ellipsizeLine(font *ttf.Font, line string, maxW int32) string {
 	measure := func(v string) int32 {
-		w, _, _ := font.SizeUTF8(v)
+		w, _, _ := font.SizeUTF8(v) // i18n-raw-content
 		return int32(w)
 	}
 	runes := []rune(line)

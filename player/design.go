@@ -849,14 +849,14 @@ func fitTextWidth(renderer *sdl.Renderer, config *Config, font *ttf.Font, text s
 	if font == nil || maxW <= 0 {
 		return text
 	}
-	tw, _, _ := font.SizeUTF8(text)
+	tw, _, _ := measureUIText(font, text)
 	if int32(tw) <= maxW {
 		return text
 	}
 	cur := ""
 	for _, r := range text {
 		test := cur + string(r) + "…"
-		tw, _, _ := font.SizeUTF8(test)
+		tw, _, _ := measureUIText(font, test)
 		if int32(tw) > maxW {
 			break
 		}

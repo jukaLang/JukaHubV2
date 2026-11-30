@@ -211,7 +211,7 @@ func browserSceneElements(config *Config) []Element {
 		}
 	} else {
 		for i, b := range buttons {
-			labelW, _, err := chipFont.SizeUTF8(b.label)
+			labelW, _, err := measureUIText(chipFont, b.label)
 			if err == nil {
 				// Ceil, so the width this is expressed at never rounds the label
 				// down below what the row gives it.

@@ -373,7 +373,7 @@ func renderBrowserCookiePanel(renderer *sdl.Renderer, config *Config) {
 		// floor keeps a long line from squeezing the host out of its own row.
 		budget := rect.W - 140
 		if meta != "" {
-			if w, _, err := font.SizeUTF8(meta); err == nil {
+			if w, _, err := font.SizeUTF8(meta); err == nil { // i18n-raw-content
 				if avail := rect.W - int32(w) - 24; avail < budget {
 					budget = avail
 				}
@@ -382,10 +382,10 @@ func renderBrowserCookiePanel(renderer *sdl.Renderer, config *Config) {
 		if budget < 120 {
 			budget = 120
 		}
-		renderText(renderer, config, font, ellipsize(font, label, budget), ink, rect.X+12, rect.Y+7)
+		renderTextRaw(renderer, config, font, ellipsizeRaw(font, label, budget), ink, rect.X+12, rect.Y+7)
 		if meta != "" {
-			if w, _, err := font.SizeUTF8(meta); err == nil {
-				renderText(renderer, config, font, meta, ColorTextSecondary(),
+			if w, _, err := font.SizeUTF8(meta); err == nil { // i18n-raw-content
+				renderTextRaw(renderer, config, font, meta, ColorTextSecondary(),
 					rect.X+rect.W-12-int32(w), rect.Y+7)
 			}
 		}

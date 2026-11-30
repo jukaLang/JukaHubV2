@@ -1167,7 +1167,7 @@ func bootLockVoiceDrawPill(renderer *sdl.Renderer, f bootLockFontSet, cx, y, h i
 	label := bootLockVoicePillLabel()
 	tw := int32(0)
 	if f.small != nil {
-		if w, _, err := f.small.SizeUTF8(label); err == nil {
+		if w, _, err := measureUIText(f.small, label); err == nil {
 			tw = int32(w)
 		}
 	}

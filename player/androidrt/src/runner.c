@@ -43,6 +43,10 @@
 #if !defined(_WIN32)
 #include <unistd.h>
 #endif
+#if defined(__linux__)
+#include <signal.h>
+#include <ucontext.h>
+#endif
 
 #include "actbridge.h"
 #include "dlport.h"
@@ -118,6 +122,163 @@ static int missingPolicy(void) {
     return APAK_MISSING_TRAP;
 }
 
+/* A title may ship its whole data tree as assets/assets.zip and unpack it into
+ * its own data directory on first launch (Luanti's MainActivity does exactly
+ * that before starting SDL). A runtime that executes no Java still has to
+ * perform that install step, or the engine starts with no fonts, shaders or
+ * builtin Lua. The rule is by shape — any assets.zip under assets/ — never by
+ * package. The archive is unpacked once; a marker in the destination keeps the
+ * next launch from rewriting megabytes of data. */
+/* SDL's Android Java glue (libsdl-android's SDLActivity, and the Java of titles
+ * that use it: SRB2's SRB2Game, Cataclysm's MainActivity) copies the APK's
+ * whole assets/ tree into the app's external files directory on first launch,
+ * because their native code opens those files by path. A runtime that runs no
+ * Java still has to perform that copy, or the engine starts and reports its
+ * data directory missing. Shape-based: any APK with files under assets/ gets
+ * that tree mirrored once, next to where Android would put it. */
+static int mkdirs(const char *path);
+
+static int installAssetTree(const char *apkPath, const char *dest) {
+    char err[256] = { 0 }, marker[4200], path[4096], dir[4096];
+    ApakZip *apk;
+    FILE *markerFile;
+    size_t i, n, copied = 0, skipped = 0;
+    snprintf(marker, sizeof marker, "%s/.androidrt-assets-tree-ok", dest);
+    if (access(marker, F_OK) == 0) return 0;
+    apk = apak_zipOpen(apkPath, err, sizeof err);
+    if (!apk) return -1;
+    n = apak_zipCount(apk);
+    for (i = 0; i < n; i++) {
+        const ApakZipEntry *e = apak_zipAt(apk, i);
+        const char *rel;
+        size_t len, written = 0;
+        void *buf;
+        FILE *f;
+        char *slash;
+        if (!e || !e->name || strncmp(e->name, "assets/", 7) != 0) continue;
+        rel = e->name + 7;
+        if (!rel[0]) continue;
+        if (strcmp(rel, "assets.zip") == 0 || strncmp(rel, "dexopt/", 7) == 0) continue;
+        len = strlen(rel);
+        if (rel[len - 1] == '/' || snprintf(path, sizeof path, "%s/%s", dest, rel) >= (int)sizeof path)
+            continue;
+        snprintf(dir, sizeof dir, "%s", path);
+        slash = strrchr(dir, '/');
+        if (slash) {
+            *slash = '\0';
+            if (mkdirs(dir) != 0) continue;
+        }
+        buf = apak_zipReadAll(apk, e, (size_t)256 * 1024 * 1024, &written, NULL, 0);
+        if (!buf) {
+            skipped++;
+            continue;
+        }
+        f = fopen(path, "wb");
+        if (f) {
+            if (fwrite(buf, 1, written, f) == written) copied++;
+            else skipped++;
+            fclose(f);
+        } else {
+            skipped++;
+        }
+        free(buf);
+    }
+    apak_zipClose(apk);
+    if (copied) {
+        fprintf(stderr, "[androidrt] assets: mirrored the APK's assets/ tree into %s (%zu files, %zu skipped)\n",
+                dest, copied, skipped);
+        markerFile = fopen(marker, "w");
+        if (markerFile) fclose(markerFile);
+    }
+    return 0;
+}
+
+static int mkdirs(const char *path);
+
+static int extractZipTo(ApakZip *z, const char *dest) {
+    size_t i, n = apak_zipCount(z);
+    for (i = 0; i < n; i++) {
+        const ApakZipEntry *e = apak_zipAt(z, i);
+        char path[4096], dir[4096];
+        char *slash;
+        size_t len, written = 0;
+        void *buf;
+        FILE *f;
+        if (!e || !e->name || !e->name[0]) continue;
+        len = strlen(e->name);
+        if (e->name[len - 1] == '/') {
+            snprintf(path, sizeof path, "%s/%s", dest, e->name);
+            if (mkdirs(path) != 0) return -1;
+            continue;
+        }
+        if (snprintf(path, sizeof path, "%s/%s", dest, e->name) >= (int)sizeof path) continue;
+        snprintf(dir, sizeof dir, "%s", path);
+        slash = strrchr(dir, '/');
+        if (slash) {
+            *slash = '\0';
+            if (mkdirs(dir) != 0) return -1;
+        }
+        buf = apak_zipReadAll(z, e, (size_t)256 * 1024 * 1024, &written, NULL, 0);
+        if (!buf) continue;
+        f = fopen(path, "wb");
+        if (f) {
+            fwrite(buf, 1, written, f);
+            fclose(f);
+        }
+        free(buf);
+    }
+    return 0;
+}
+
+static void installAssetArchive(const char *apkPath, const char *dest) {
+    char err[256] = { 0 }, marker[4200], tmp[4200];
+    ApakZip *apk, *inner;
+    const ApakZipEntry *e;
+    size_t len = 0;
+    void *buf;
+    FILE *f;
+    snprintf(marker, sizeof marker, "%s/.androidrt-assets-ok", dest);
+    if (access(marker, F_OK) == 0) return;
+    apk = apak_zipOpen(apkPath, err, sizeof err);
+    if (!apk) return;
+    e = apak_zipFind(apk, "assets/assets.zip");
+    if (!e) {
+        apak_zipClose(apk);
+        return;
+    }
+    fprintf(stderr, "[androidrt] assets: installing assets/assets.zip into %s (the app's Java does this on first run)\n",
+            dest);
+    buf = apak_zipReadAll(apk, e, (size_t)512 * 1024 * 1024, &len, err, sizeof err);
+    apak_zipClose(apk);
+    if (!buf) {
+        fprintf(stderr, "[androidrt] assets: could not read assets.zip: %s\n", err);
+        return;
+    }
+    snprintf(tmp, sizeof tmp, "%s/.androidrt-assets.zip", dest);
+    f = fopen(tmp, "wb");
+    if (!f || fwrite(buf, 1, len, f) != len) {
+        if (f) fclose(f);
+        free(buf);
+        fprintf(stderr, "[androidrt] assets: could not write %s\n", tmp);
+        return;
+    }
+    fclose(f);
+    free(buf);
+    inner = apak_zipOpen(tmp, err, sizeof err);
+    if (!inner) {
+        fprintf(stderr, "[androidrt] assets: assets.zip is not a readable archive: %s\n", err);
+        unlink(tmp);
+        return;
+    }
+    if (extractZipTo(inner, dest) != 0)
+        fprintf(stderr, "[androidrt] assets: installing assets.zip stopped early: %s\n", strerror(errno));
+    apak_zipClose(inner);
+    unlink(tmp);
+    f = fopen(marker, "w");
+    if (f) fclose(f);
+    fprintf(stderr, "[androidrt] assets: assets.zip installed\n");
+}
+
 static int mkdirs(const char *path) {
     char buf[4096];
     size_t i, len = strlen(path);
@@ -180,6 +341,101 @@ static int scanMain(int argc, char **argv) {
 
 #endif /* ANDROIDRT_BIONIC_LOADER */
 
+#if ANDROIDRT_BIONIC_LOADER && defined(__linux__)
+/* A title that dies from its own code used to leave the log at
+ * "qemu: uncaught target signal 11" — true, and useless. The handler names the
+ * signal, the faulting address and the library the pc and lr belong to, so a
+ * failed run says which call failed ("libluanti.so+0x1a2b3c") instead of only
+ * that something did. The resolver is the loader's own module list. */
+int apak_ldDescribeAddr(const void *addr, char *out, size_t cap);
+/* src/bioniccompat.c: the title's own handler, recorded when it installs one. */
+int apak_compatGameSigaction(int sig, struct sigaction *out);
+void apak_compatRestoreGameSigaction(int sig);
+void apak_compatSigGuardEnable(void);
+
+static void crashReport(int sig, siginfo_t *si, void *ucp) {
+    char pcDesc[320] = "(unknown)", lrDesc[320] = "(unknown)", line[900];
+    uintptr_t pc = 0, lr = 0;
+    ucontext_t *uc = (ucontext_t *)ucp;
+    int n;
+#if defined(__aarch64__)
+    pc = (uintptr_t)uc->uc_mcontext.pc;
+    lr = (uintptr_t)uc->uc_mcontext.regs[30];
+#elif defined(__x86_64__)
+    pc = (uintptr_t)uc->uc_mcontext.gregs[REG_RIP];
+    lr = (uintptr_t)uc->uc_mcontext.gregs[REG_RBP];
+#endif
+    apak_ldDescribeAddr((const void *)pc, pcDesc, sizeof pcDesc);
+    apak_ldDescribeAddr((const void *)lr, lrDesc, sizeof lrDesc);
+    n = snprintf(line, sizeof line,
+                 "[androidrt] crash: signal %d at pc 0x%llx (%s), lr 0x%llx (%s), fault address %p\n", sig,
+                 (unsigned long long)pc, pcDesc, (unsigned long long)lr, lrDesc, si ? si->si_addr : NULL);
+#if defined(__aarch64__)
+    if (n > 0 && n < (int)sizeof line) {
+        int m = snprintf(line + n, sizeof line - (size_t)n,
+                         "[androidrt] crash: x0 0x%llx [x0] 0x%llx x1 0x%llx x2 0x%llx x8 0x%llx x29 0x%llx\n",
+                         (unsigned long long)uc->uc_mcontext.regs[0],
+                         uc->uc_mcontext.regs[0] ? *(unsigned long long *)uc->uc_mcontext.regs[0] : 0ull,
+                         (unsigned long long)uc->uc_mcontext.regs[1],
+                         (unsigned long long)uc->uc_mcontext.regs[2],
+                         (unsigned long long)uc->uc_mcontext.regs[8],
+                         (unsigned long long)uc->uc_mcontext.regs[29]);
+        if (m > 0) n += m;
+    }
+    if (n > 0 && n < (int)sizeof line) {
+        /* The callee-saved registers are what a frame several calls deep
+         * holds its working values in (a title's own isspace table, its
+         * string cursor); without them a fault inside an inlined helper
+         * cannot be told apart from a null call. */
+        int m = snprintf(line + n, sizeof line - (size_t)n,
+                         "[androidrt] crash: x19 0x%llx x20 0x%llx x21 0x%llx x22 0x%llx "
+                         "x23 0x%llx x24 0x%llx x25 0x%llx x26 0x%llx x27 0x%llx x28 0x%llx\n",
+                         (unsigned long long)uc->uc_mcontext.regs[19],
+                         (unsigned long long)uc->uc_mcontext.regs[20],
+                         (unsigned long long)uc->uc_mcontext.regs[21],
+                         (unsigned long long)uc->uc_mcontext.regs[22],
+                         (unsigned long long)uc->uc_mcontext.regs[23],
+                         (unsigned long long)uc->uc_mcontext.regs[24],
+                         (unsigned long long)uc->uc_mcontext.regs[25],
+                         (unsigned long long)uc->uc_mcontext.regs[26],
+                         (unsigned long long)uc->uc_mcontext.regs[27],
+                         (unsigned long long)uc->uc_mcontext.regs[28]);
+        if (m > 0) n += m;
+    }
+#endif
+    if (n > 0) {
+        size_t off = 0;
+        while (off < (size_t)n) {
+            ssize_t w = write(2, line + off, (size_t)n - off);
+            if (w <= 0) break;
+            off += (size_t)w;
+        }
+    }
+    /* A title that installed its own handler keeps it: the fault is reported
+     * here first, then the instruction re-fires into the title's handler so
+     * its own crash log and shutdown run as they would on a device. */
+    if (apak_compatGameSigaction(sig, NULL)) {
+        apak_compatRestoreGameSigaction(sig);
+        return;
+    }
+    _exit(4);
+}
+
+static void crashReportInstall(void) {
+    static const int sigs[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT };
+    struct sigaction sa;
+    size_t i;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = crashReport;
+    sa.sa_flags = SA_SIGINFO | SA_NODEFER;
+    sigemptyset(&sa.sa_mask);
+    for (i = 0; i < sizeof sigs / sizeof sigs[0]; i++) sigaction(sigs[i], &sa, NULL);
+    /* From here on, a title's own handler for these signals is recorded and
+     * the reporter stays installed (src/bioniccompat.c). */
+    apak_compatSigGuardEnable();
+}
+#endif
+
 int main(int argc, char **argv) {
     ActivityRunner runner;
     char libPath[4096];
@@ -191,6 +447,10 @@ int main(int argc, char **argv) {
     static ApakManifest manifest;
     const char *data;
     int gameActivity = 0, sdl2 = 0;
+#endif
+
+#if ANDROIDRT_BIONIC_LOADER && defined(__linux__)
+    crashReportInstall();
 #endif
 
     /* Harmless on purpose: no environment, no files, no GPU — it only proves
@@ -238,6 +498,8 @@ int main(int argc, char **argv) {
     if (mkdirs(dataFiles) != 0 || mkdirs(dataExternal) != 0 || mkdirs(dataObb) != 0 || mkdirs(cacheDir) != 0)
         fprintf(stderr, "[androidrt] warn: cannot create the data directories under %s: %s\n", dataRoot,
                 strerror(errno));
+    installAssetArchive(runner.apkPath, dataFiles);
+    installAssetTree(runner.apkPath, dataExternal);
     runner.internalDataPath = dataFiles;
     runner.externalDataPath = dataExternal;
     runner.obbPath = dataObb;
@@ -322,6 +584,23 @@ int main(int argc, char **argv) {
         {
             int launchKind = manifestLaunchKind(&manifest);
             if (launchKind == 2) {
+                /* The DEX walk only sees the activity's superclass chain. A
+                 * Java activity that is not an SDLActivity subclass can still
+                 * be a shell around SDL2 the APK carries itself — Minetest's
+                 * net.minetest.minetest.MainActivity with libluanti.so
+                 * exporting SDL_main is that shape. Ask the library's own
+                 * symbols before refusing, the same way the SDL2 driver asks
+                 * it for SDL_main once the APK is classified. */
+                void *probe = apak_ldOpen(libPath);
+                /* Two shapes of the same thing: SDL compiled as its own
+                 * library exports SDL_main; SDL linked into the game's library
+                 * (Minetest) exports SDL's Java bridge instead, and the app's
+                 * own Java calls nativeRunMain. Either way the Java side is a
+                 * shell this runtime can play. */
+                int hasSdlMain = probe && (apak_ldSymSelf(probe, "SDL_main") != NULL ||
+                                           apak_ldSymSelf(probe, "Java_org_libsdl_app_SDLActivity_nativeRunMain") != NULL);
+                launchKind = apak_launchKindResolve(launchKind, hasSdlMain);
+                if (launchKind == 2) {
                 fprintf(stderr,
                         "[androidrt] %s: activity %s is Java bytecode, not a NativeActivity or\n"
                         "[androidrt]   GameActivity — its native library exports no entry point and this\n"
@@ -329,6 +608,15 @@ int main(int argc, char **argv) {
                         "[androidrt]   refusing by name instead of idling: out of Tier 1 scope.\n",
                         manifest.package, manifest.activity);
                 return 3;
+                }
+                if (hasSdlMain)
+                    fprintf(stderr,
+                            "[androidrt] %s: activity %s is Java bytecode, but %s exports SDL's own\n"
+                            "[androidrt]   natives (nativeRunMain/SDL_main) — the APK carries SDL2 itself and\n"
+                            "[androidrt]   its Java side only started it, so\n"
+                            "[androidrt]   this runtime starts SDL_main through its own SDLActivity side\n"
+                            "[androidrt]   instead of refusing the APK.\n",
+                            manifest.package, manifest.activity, runner.mainLib);
             }
             gameActivity = launchKind == 1;
             sdl2 = launchKind == 3;
@@ -389,6 +677,10 @@ int main(int argc, char **argv) {
     if (sdl2) {
         const char *func = apak_ldSymSelf(game, "SDL_main") ? "SDL_main" : "main";
         int status;
+        /* System.loadLibrary's half, which SDLActivity's Java does before
+         * nativeSetupJNI: SDL's JNI_OnLoad is what remembers the JavaVM its
+         * Java-facing calls attach to. */
+        if (apak_jniEnabled()) apak_ldForEachInitOrder(game, callOnLoad, NULL);
         fprintf(stderr, "[androidrt] lifecycle: SDL2 game, starting %s from %s\n", func, runner.mainLib);
 #ifdef JUKAHUB_EVDEV
         {

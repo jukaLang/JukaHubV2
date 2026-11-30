@@ -632,7 +632,7 @@ func renderMusicPEQPanel(renderer *sdl.Renderer, config *Config) {
 
 	hint := hintLine(FooterHint{"Left/Right", "Band"}, FooterHint{"Up/Down", "Gain"},
 		FooterHint{"Y", "Preset"}, FooterHint{"X", "Flatten Band"}, FooterHint{"B / G", "Close"})
-	hw, _, _ := font.SizeUTF8(hint)
+	hw, _, _ := measureUIText(font, hint)
 	// The band sliders begin 96px down the card. The hint used to be drawn at
 	// the end of the header band, which is below that: on both canvases the
 	// selected slider's outline ran through "Band". Sit the line fully above
@@ -680,7 +680,7 @@ func renderMusicPEQPanel(renderer *sdl.Renderer, config *Config) {
 		// beside a selected one, whose wider label would touch it.
 		if musicPEQLabelShown(band, musicEQ.sel) {
 			label := musicBandLabel(musicPEQFrequencies[band])
-			lw, _, _ := font.SizeUTF8(label)
+			lw, _, _ := measureUIText(font, label)
 			renderText(renderer, config, font, label, ColorTextTertiary(),
 				rect.X+(rect.W-int32(lw))/2, panel.Y+96+rect.H+8)
 		}
@@ -693,7 +693,7 @@ func renderMusicPEQPanel(renderer *sdl.Renderer, config *Config) {
 	if musicEQ.bitPerfect {
 		footer = "Bit-perfect on: EQ, tempo and spatial audio are bypassed until it is turned off"
 	}
-	fw, _, _ := font.SizeUTF8(footer)
+	fw, _, _ := measureUIText(font, footer)
 	renderText(renderer, config, font, footer, ColorTextTertiary(),
 		panel.X+(panel.W-int32(fw))/2, panel.Y+panel.H-34)
 }

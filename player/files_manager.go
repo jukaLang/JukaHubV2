@@ -759,10 +759,10 @@ func feCrumbFit(font *ttf.Font, crumbs []feCrumb, avail int32) []feCrumb {
 		var total int32
 		for i, crumb := range list {
 			if i > 0 {
-				w, _, _ := font.SizeUTF8(feCrumbSep)
+				w, _, _ := measureUIText(font, feCrumbSep)
 				total += int32(w) + feCrumbSepGap
 			}
-			w, _, _ := font.SizeUTF8(crumb.Label)
+			w, _, _ := measureUIText(font, crumb.Label)
 			total += int32(w) + 2*feCrumbPad
 		}
 		return total
@@ -920,7 +920,7 @@ func renderFilesBreadcrumbBar(renderer *sdl.Renderer, config *Config, element El
 	} else if bgmPickActive() && !filesNav.atLocations {
 		sortText = "Use this folder"
 	}
-	sortW, _, _ := font.SizeUTF8(sortText)
+	sortW, _, _ := measureUIText(font, sortText)
 	sortTextW := int32(sortW)
 	chip := sdl.Rect{X: bar.X + bar.W - sortTextW - 28, Y: bar.Y + 9, W: sortTextW + 22, H: bar.H - 18}
 	feSortChipRect = chip
@@ -941,7 +941,7 @@ func renderFilesBreadcrumbBar(renderer *sdl.Renderer, config *Config, element El
 	// Totals between the crumbs and the chip: how much is in this folder, and
 	// how much room is left on the card under it.
 	totals := feFolderTotalsLabel(config)
-	totalsW, _, _ := font.SizeUTF8(totals)
+	totalsW, _, _ := measureUIText(font, totals)
 	totalsW32 := int32(totalsW)
 	totalsInk := ColorTextTertiary()
 	if feSelectionCount() > 0 || chatPickActive() || bgmPickActive() || webPickActive() || feExtractActive() {

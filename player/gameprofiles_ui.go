@@ -539,7 +539,7 @@ func renderGameProfilesPanel(renderer *sdl.Renderer, config *Config) {
 
 			renderText(renderer, config, medium, entry.Profile.Title, ColorTextPrimary(), r.X+16, r.Y+8)
 			label, labelColor := gameProfileStatus(entry)
-			lw, _, _ := font.SizeUTF8(label)
+			lw, _, _ := measureUIText(font, label)
 			renderText(renderer, config, font, label, labelColor, r.X+r.W-16-int32(lw), r.Y+8+(medH-smallH)/2)
 
 			detail := gameProfileDetailLine(entry)

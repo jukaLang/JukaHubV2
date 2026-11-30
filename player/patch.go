@@ -387,7 +387,7 @@ func renderPatchScene(renderer *sdl.Renderer, config *Config) {
 			}
 			chipW := int32(0)
 			if row.risk != "" {
-				ch, _, _ := font.SizeUTF8(row.risk)
+				ch, _, _ := measureUIText(font, row.risk)
 				chipW = int32(ch) + 16
 				fillRoundedRect(r, chipX, chipY, chipW, 22, 11, ColorIconSurface)
 				renderText(r, config, font, row.risk, riskColor, chipX+8, chipY+1)
@@ -428,7 +428,7 @@ func renderPatchScene(renderer *sdl.Renderer, config *Config) {
 		case StatusUnavailable:
 			statusColor = ColorTextTertiary()
 		}
-		sw, _, _ := font.SizeUTF8(row.right)
+		sw, _, _ := measureUIText(font, row.right)
 		renderText(renderer, config, font, row.right, statusColor, screenWidth-24-int32(sw), y+22)
 	}
 
@@ -552,7 +552,7 @@ func renderPatchModal(renderer *sdl.Renderer, config *Config, font, medium *ttf.
 				itemColor = DangerInk()
 			}
 			item = ellipsize(font, item, w-48)
-			iw, _, _ := font.SizeUTF8(item)
+			iw, _, _ := measureUIText(font, item)
 			renderText(renderer, config, font, item, itemColor, x+24+(w-48-int32(iw))/2, itemY+9)
 		}
 		return

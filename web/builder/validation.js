@@ -169,9 +169,15 @@ globalThis.validateProject = function validateProject(config) {
         }
       }
       if (['button', 'input', 'menu', 'toggle'].includes(type) && x !== null && y !== null && w && h) {
+        // Only the four corner squares are cut by the panel's rounded corners.
+        // "Closer than 32 px to any edge" fired on every control of a design
+        // with a 24 px gutter — the app's own media and games screens — and
+        // called a search field 72 px below the top edge clipped.
         const inset = 32;
-        if (x < inset || y < inset || x + w > canvasW - inset || y + h > canvasH - inset) {
-          add('warning', 'safe-area', 'This control sits in the rounded-corner margin the handheld clips.', 'Keep controls 32 px inside the canvas edge.', where, target);
+        const nearLeftOrRight = x < inset || x + w > canvasW - inset;
+        const nearTopOrBottom = y < inset || y + h > canvasH - inset;
+        if (nearLeftOrRight && nearTopOrBottom) {
+          add('warning', 'safe-area', 'This control reaches into a rounded corner the handheld clips.', 'Keep controls 32 px clear of the four corners.', where, target);
         }
       }
       if (['button', 'label'].includes(type) && !text.trim() && !el.variable && type !== 'label') {
@@ -372,8 +378,14 @@ globalThis.openValidationPanel = function openValidationPanel(report) {
   renderValidationPanel(result, report || null);
   panel.removeAttribute('hidden');
   panel.setAttribute('aria-hidden', 'false');
+  // The first control the dialog itself owns. The old fallback looked for
+  // [data-close-validate] and matched the backdrop first, and a backdrop div
+  // cannot take focus: on a design with nothing wrong the dialog opened with
+  // the focus still on the toolbar behind it, so Tab walked the page under an
+  // aria-modal overlay and the checker's own buttons were never reached.
   const firstIssue = panel.querySelector('.validate-issue');
-  (firstIssue || panel.querySelector('[data-close-validate]'))?.focus();
+  const firstControl = panel.querySelector('.guide-content button:not([disabled])');
+  (firstIssue || firstControl)?.focus();
   announce(result.errors || result.warnings
     ? `Design check: ${result.errors} errors, ${result.warnings} warnings.`
     : 'Design check found no problems.');

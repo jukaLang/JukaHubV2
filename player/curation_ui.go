@@ -885,7 +885,7 @@ func renderCurationPanel(renderer *sdl.Renderer, config *Config) {
 		renderText(renderer, config, medium, ellipsize(medium, row.label, r.W-260), labelColor, r.X+16, r.Y+8)
 		if row.value != "" {
 			value := ellipsize(font, row.value, 240)
-			vw, _, _ := font.SizeUTF8(value)
+			vw, _, _ := measureUIText(font, value)
 			renderText(renderer, config, font, value, valueColor, r.X+r.W-16-int32(vw), r.Y+8+(medH-smallH)/2)
 		}
 		if row.detail != "" {

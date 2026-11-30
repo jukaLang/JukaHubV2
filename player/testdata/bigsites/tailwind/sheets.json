@@ -1,0 +1,13 @@
+{
+ "baseURL": "https://tailwindcss.com/",
+ "sheets": [
+  {
+   "start": 2589,
+   "file": "sheets/sheet-00.css"
+  },
+  {
+   "start": 2682,
+   "file": "sheets/sheet-01.css"
+  }
+ ]
+}

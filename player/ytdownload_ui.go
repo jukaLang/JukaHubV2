@@ -117,7 +117,7 @@ func renderYtDownloadCardBody(renderer *sdl.Renderer, config *Config, font *ttf.
 		ytdlDrawIndeterminate(renderer, track)
 	}
 	line := ellipsize(font, ytdlDetailLine(st), w)
-	lw, _, _ := font.SizeUTF8(line)
+	lw, _, _ := measureUIText(font, line)
 	renderText(renderer, config, font, line, loadingSloganInk(), cardX+(cardW-int32(lw))/2, track.Y+track.H+12)
 	return true
 }

@@ -1086,7 +1086,7 @@ func renderFeRemotePanel(renderer *sdl.Renderer, config *Config) {
 		// The panel is narrower than the sentence at a large text scale; keep
 		// the empty state inside the card instead of letting it run off.
 		message = ellipsize(font, message, panelW-32)
-		msgW, _, _ := font.SizeUTF8(message)
+		msgW, _, _ := measureUIText(font, message)
 		renderText(renderer, config, font, message, ink, panelX+(panelW-int32(msgW))/2, panelY+headerH+12)
 	} else {
 		for i := feRemotePanel.scroll; i < len(feRemotePanel.entries) && i < feRemotePanel.scroll+int(maxRows); i++ {
@@ -1107,7 +1107,7 @@ func renderFeRemotePanel(renderer *sdl.Renderer, config *Config) {
 			fillRoundedRect(renderer, chipX, chipY, chipW, chipH, 5, sdl.Color{R: badgeInk.R, G: badgeInk.G, B: badgeInk.B, A: 40})
 			if file.IsDir && file.Name != ".." {
 				drawFeFolderIcon(renderer, chipX, chipY, badgeInk)
-			} else if w, _, err := font.SizeUTF8(badge); err == nil {
+			} else if w, _, err := measureUIText(font, badge); err == nil {
 				renderText(renderer, config, font, badge, badgeInk, chipX+(chipW-int32(w))/2, rect.Y+7)
 			}
 			meta := feEntryMeta(file)
@@ -1116,7 +1116,7 @@ func renderFeRemotePanel(renderer *sdl.Renderer, config *Config) {
 				ink = ColorTextSecondary()
 			}
 			metaW := int32(0)
-			if w, _, err := font.SizeUTF8(meta); err == nil {
+			if w, _, err := measureUIText(font, meta); err == nil {
 				metaW = int32(w)
 			}
 			nameX := chipX + chipW + 12
@@ -1138,7 +1138,7 @@ func renderFeRemotePanel(renderer *sdl.Renderer, config *Config) {
 
 	hint := hintLine(FooterHint{"A / Enter", "Download"}, FooterHint{"Y", "Upload here"},
 		FooterHint{"X", "Address"}, FooterHint{"B / Esc", "Up"})
-	if w, _, err := font.SizeUTF8(hint); err == nil && int32(w) > panelW-44 {
+	if w, _, err := measureUIText(font, hint); err == nil && int32(w) > panelW-44 {
 		hint = hintLine(FooterHint{"A", "Download"}, FooterHint{"Y", "Upload"}, FooterHint{"B / Esc", "Up"})
 	}
 	renderText(renderer, config, font, hint, ColorTextSecondary(), panelX+22, panelY+panelH-footerH+8)

@@ -267,6 +267,7 @@ type textFitKey struct {
 	font *ttf.Font
 	text string
 	maxW int32
+	raw  bool
 }
 
 var (
@@ -297,24 +298,41 @@ func fitTextCached(font *ttf.Font, text string, maxW int32) string {
 	if translated == "" {
 		return ""
 	}
-	if font == nil || maxW <= 0 {
-		return uiMarkTranslated(translated)
-	}
 	// Translate before clipping (i18n.go): a clipped English label is no
 	// longer a catalogue key, so translating after would draw it in English.
-	if len(translated) > maxTextFitLen {
-		return uiMarkTranslated(fitTextToWidth(font, translated, maxW))
+	return uiMarkTranslated(fitTextCachedFor(font, translated, maxW, false))
+}
+
+// fitTextCachedRaw is fitTextCached for content drawn as written: no
+// catalogue lookup, and its answer is cached separately from a UI label with
+// the same characters. The result carries no translated mark.
+func fitTextCachedRaw(font *ttf.Font, text string, maxW int32) string {
+	if text == "" {
+		return ""
 	}
-	key := textFitKey{font: font, text: translated, maxW: maxW}
+	return fitTextCachedFor(font, uiUnmarkTranslated(text), maxW, true)
+}
+
+// fitTextCachedFor is the shared cache behind fitTextCached and
+// fitTextCachedRaw. It returns the fitted text unmarked; the caller decides
+// whether it came from the catalogue and needs the translated provenance.
+func fitTextCachedFor(font *ttf.Font, text string, maxW int32, raw bool) string {
+	if font == nil || maxW <= 0 {
+		return text
+	}
+	if len(text) > maxTextFitLen {
+		return fitTextToWidth(font, text, maxW)
+	}
+	key := textFitKey{font: font, text: text, maxW: maxW, raw: raw}
 	textFitMu.Lock()
 	if got, ok := textFitEntries[key]; ok {
 		textFitHits++
 		textFitMu.Unlock()
-		return uiMarkTranslated(got)
+		return got
 	}
 	textFitMu.Unlock()
 
-	fitted := fitTextToWidth(font, translated, maxW)
+	fitted := fitTextToWidth(font, text, maxW)
 
 	textFitMu.Lock()
 	textFitMisses++
@@ -332,7 +350,7 @@ func fitTextCached(font *ttf.Font, text string, maxW int32) string {
 		textFitOrder = append(textFitOrder, key)
 	}
 	textFitMu.Unlock()
-	return uiMarkTranslated(fitted)
+	return fitted
 }
 
 // clearTextFitCache forgets every fitted label. It runs with the text textures
@@ -391,6 +409,18 @@ func measureText(font *ttf.Font, text string) (int32, int32) {
 	return measureTextRaw(font, uiT(text))
 }
 
+// measureUIText is measureText in font.SizeUTF8's (int, int, error) shape, so
+// layout code that already handles SizeUTF8's error and integer widths can
+// measure what is drawn without a second mechanism: the string goes through
+// measureText (translated, cached) instead of being laid out at its English
+// width while drawText draws the translation. The error is always nil: a nil
+// font or failed measurement is a zero size inside measureText, so callers
+// that kept their SizeUTF8 error branch simply never take it.
+func measureUIText(font *ttf.Font, text string) (int, int, error) {
+	w, h := measureText(font, text)
+	return int(w), int(h), nil
+}
+
 // measureTextRaw is measureText for content drawn as written (chat messages,
 // the composer): no interface-language translation, so a message word that
 // happens to be a catalogue key is measured at the width it is drawn at.
@@ -400,7 +430,7 @@ func measureTextRaw(font *ttf.Font, text string) (int32, int32) {
 		return 0, 0
 	}
 	if len(text) > maxTextFitLen {
-		w, h, err := font.SizeUTF8(text)
+		w, h, err := font.SizeUTF8(text) // i18n-raw-content
 		if err != nil {
 			return 0, 0
 		}
@@ -415,7 +445,7 @@ func measureTextRaw(font *ttf.Font, text string) (int32, int32) {
 	}
 	textMeasureMu.Unlock()
 
-	w, h, err := font.SizeUTF8(text)
+	w, h, err := font.SizeUTF8(text) // i18n-raw-content
 	if err != nil {
 		return 0, 0
 	}

@@ -678,7 +678,7 @@ func renderSaveManagerPanel(renderer *sdl.Renderer, config *Config) {
 		}
 		renderText(renderer, config, medium, ellipsize(medium, row.label, r.W-240), labelColor, r.X+16, r.Y+8)
 		if row.value != "" {
-			vw, _, _ := font.SizeUTF8(row.value)
+			vw, _, _ := measureUIText(font, row.value)
 			renderText(renderer, config, font, ellipsize(font, row.value, 220), valueColor, r.X+r.W-16-int32(vw), r.Y+8+(medH-smallH)/2)
 		}
 		if row.detail != "" {

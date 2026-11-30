@@ -1684,14 +1684,14 @@ func renderMusicFullVisualizer(renderer *sdl.Renderer, config *Config) {
 		meta = fmt.Sprintf("Track %d of %d", cur+1, len(tracks))
 	}
 	fontH := int32(font.Height())
-	titleLine := ellipsize(big, title, nowPlayingLineMax(screenWidth))
-	tw, th, _ := big.SizeUTF8(titleLine)
+	titleLine := ellipsizeRaw(big, title, nowPlayingLineMax(screenWidth))
+	tw, th, _ := big.SizeUTF8(titleLine) // i18n-raw-content
 	titleX := nowPlayingLineX(screenWidth, int32(tw))
-	renderText(renderer, config, big, titleLine, ColorTextPrimary(), titleX, 54)
-	metaLine := ellipsize(font, meta, nowPlayingLineMax(screenWidth))
-	mw, mh, _ := font.SizeUTF8(metaLine)
+	renderTextRaw(renderer, config, big, titleLine, ColorTextPrimary(), titleX, 54)
+	metaLine := ellipsizeRaw(font, meta, nowPlayingLineMax(screenWidth))
+	mw, mh, _ := font.SizeUTF8(metaLine) // i18n-raw-content
 	metaY := 54 + int32(big.Height()) + 10
-	renderText(renderer, config, font, metaLine, ColorTextTertiary(), nowPlayingLineX(screenWidth, int32(mw)), metaY)
+	renderTextRaw(renderer, config, font, metaLine, ColorTextTertiary(), nowPlayingLineX(screenWidth, int32(mw)), metaY)
 	musicVisualizerLayout.title = sdl.Rect{X: titleX, Y: 54, W: int32(tw), H: int32(th)}
 	musicVisualizerLayout.meta = sdl.Rect{X: nowPlayingLineX(screenWidth, int32(mw)), Y: metaY, W: int32(mw), H: int32(mh)}
 
@@ -1743,7 +1743,7 @@ func renderMusicFullVisualizer(renderer *sdl.Renderer, config *Config) {
 		totalText = formatTime(dispDur)
 	}
 	timeText := formatTime(dispPos) + "  /  " + totalText
-	tw, _, _ = font.SizeUTF8(timeText)
+	tw, _, _ = measureUIText(font, timeText)
 	renderText(renderer, config, font, timeText, ColorTextSecondary(), (screenWidth-int32(tw))/2, timeY)
 	musicVisualizerLayout.time = sdl.Rect{X: (screenWidth - int32(tw)) / 2, Y: timeY, W: int32(tw), H: fontH}
 	musicVisualizerLayout.timeLabel = timeText
@@ -1755,7 +1755,7 @@ func renderMusicFullVisualizer(renderer *sdl.Renderer, config *Config) {
 		state = "Paused"
 	}
 	state = fmt.Sprintf("%s   ·   Vol %d%%   ·   %s", state, int(math.Round(volume*100)), musicVizNames[style])
-	sw, _, _ := font.SizeUTF8(state)
+	sw, _, _ := measureUIText(font, state)
 	renderText(renderer, config, font, state, ColorTextTertiary(), (screenWidth-int32(sw))/2, stateY)
 	musicVisualizerLayout.state = sdl.Rect{X: (screenWidth - int32(sw)) / 2, Y: stateY, W: int32(sw), H: fontH}
 
@@ -1763,7 +1763,7 @@ func renderMusicFullVisualizer(renderer *sdl.Renderer, config *Config) {
 	hint := hintLine(FooterHint{"Left/Right", "Visualizer"}, FooterHint{"Y", "Dither"},
 		FooterHint{"Start / V", "Close"}, FooterHint{"X / Space", "Pause"}, FooterHint{"B", "Back"})
 	hint = ellipsize(font, hint, screenWidth-32)
-	hw, _, _ := font.SizeUTF8(hint)
+	hw, _, _ := measureUIText(font, hint)
 	renderText(renderer, config, font, hint, ColorTextMuted(), (screenWidth-int32(hw))/2, hintY)
 	musicVisualizerLayout.hint = sdl.Rect{X: (screenWidth - int32(hw)) / 2, Y: hintY, W: int32(hw), H: fontH}
 }
@@ -1922,7 +1922,7 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 	if showLyrics && len(lyrics) > 0 {
 		stateLabel = "Lyrics"
 	}
-	sw, _, _ := font.SizeUTF8(stateLabel)
+	sw, _, _ := measureUIText(font, stateLabel)
 	renderText(renderer, config, font, stateLabel, ColorTextTertiary(),
 		artX+(artSize-int32(sw))/2, artY+18)
 
@@ -2031,7 +2031,7 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 	musicAuralisLayout.emptyHint = cur < 0 || cur >= len(tracks)
 	timeY := seekY + 16
 	renderText(renderer, config, font, elapsedText, ColorTextSecondary(), seekX, timeY)
-	tw, _, _ := font.SizeUTF8(totalText)
+	tw, _, _ := measureUIText(font, totalText)
 	renderText(renderer, config, font, totalText, ColorTextSecondary(), seekX+seekW-int32(tw), timeY)
 
 	// Transport row, below the times. It is sized to the space the card
@@ -2061,7 +2061,7 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 	repeatLabel := "Repeat " + repeatMode.short()
 	repeatW := int32(0)
 	for _, mode := range []musicRepeatMode{musicRepeatOff, musicRepeatAll, musicRepeatOne} {
-		if w, _, err := font.SizeUTF8("Repeat " + mode.short()); err == nil && int32(w) > repeatW {
+		if w, _, err := measureUIText(font, "Repeat "+mode.short()); err == nil && int32(w) > repeatW {
 			repeatW = int32(w)
 		}
 	}
@@ -2070,7 +2070,7 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 		repeatW = 124
 	}
 	shuffleW := int32(104)
-	if w, _, err := font.SizeUTF8("Shuffle"); err == nil && int32(w)+2*SpaceSM > shuffleW {
+	if w, _, err := measureUIText(font, "Shuffle"); err == nil && int32(w)+2*SpaceSM > shuffleW {
 		shuffleW = int32(w) + 2*SpaceSM
 	}
 	const favW, modeGap = int32(64), int32(8)
@@ -2079,7 +2079,7 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 	volUpX := cardX + cardW - 24 - 44
 	volDownX := volUpX - 52
 	volLabel := fmt.Sprintf("Vol %d%%", int(math.Round(volume*100)))
-	volLabelW, _, _ := font.SizeUTF8(volLabel)
+	volLabelW, _, _ := measureUIText(font, volLabel)
 	volLabelX := volDownX - int32(volLabelW) - 14
 
 	rowStart := textX + 286
@@ -2198,13 +2198,13 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 	exitW := int32(70)
 	if line := musicExitStatusLine(); line != "" {
 		exitLabel = line
-		if tw, _, _ := font.SizeUTF8(exitLabel); int32(tw)+24 > exitW {
+		if tw, _, _ := measureUIText(font, exitLabel); int32(tw)+24 > exitW {
 			exitW = int32(tw) + 24
 		}
 	}
 	exitX := cardX + cardW - 24 - exitW
 	searchW := int32(96)
-	if tw, _, _ := font.SizeUTF8("Search"); int32(tw)+24 > searchW {
+	if tw, _, _ := measureUIText(font, "Search"); int32(tw)+24 > searchW {
 		searchW = int32(tw) + 24
 	}
 	searchX := exitX - 12 - searchW
@@ -2230,7 +2230,7 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 		renderMusicChapterRows(renderer, config, font, chapters, position, cursor, cardX, cardW, rowsTop, visible)
 	} else if len(tracks) == 0 {
 		empty := "No audio files here. Open Files, enter a folder and pick a song."
-		ew, _, _ := font.SizeUTF8(empty)
+		ew, _, _ := measureUIText(font, empty)
 		renderText(renderer, config, font, ellipsize(font, empty, cardW-48), ColorTextTertiary(),
 			cardX+(cardW-int32(ew))/2, rowsTop+28)
 	} else {
@@ -2268,7 +2268,7 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 			renderText(renderer, config, font, ellipsize(font, name, nameW), col, nameX, row.Y+(row.H-int32(font.Height()))/2)
 			if d := tracks[i].Duration; d > 0 {
 				dur := formatTime(d)
-				dw, _, _ := font.SizeUTF8(dur)
+				dw, _, _ := measureUIText(font, dur)
 				renderText(renderer, config, font, dur, ColorTextTertiary(), row.X+row.W-int32(dw)-18, row.Y+(row.H-int32(font.Height()))/2)
 			}
 			musicRects.rows = append(musicRects.rows, row)
@@ -2291,7 +2291,7 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 		// the layout (and its tests), so strip them at this draw boundary
 		// before measuring or storing the line.
 		line = uiUnmarkTranslated(line)
-		hw, _, _ := hintFont.SizeUTF8(line)
+		hw, _, _ := measureUIText(hintFont, line)
 		y := hintTop + int32(i)*(footerFontH+hintGap)
 		renderText(renderer, config, hintFont, line, musicAuralisLayout.hintInk,
 			(screenWidth-int32(hw))/2, y)
@@ -2355,7 +2355,7 @@ func musicLabelWidth(font *ttf.Font, label string, min int32) int32 {
 	if font == nil {
 		return min
 	}
-	tw, _, _ := font.SizeUTF8(label)
+	tw, _, _ := measureUIText(font, label)
 	if w := int32(tw) + 16; w > min {
 		return w
 	}
@@ -2753,11 +2753,11 @@ func renderLyricsTile(renderer *sdl.Renderer, config *Config, font *ttf.Font, li
 		} else if off == -1 || off == 1 {
 			col = ColorTextSecondary()
 		}
-		text := ellipsize(font, strings.TrimSpace(lines[i].Text), inner)
+		text := ellipsizeRaw(font, strings.TrimSpace(lines[i].Text), inner)
 		if text == "" {
 			continue
 		}
-		tw, _, _ := font.SizeUTF8(text)
+		tw, _, _ := font.SizeUTF8(text) // i18n-raw-content
 		ox, oy := int32(0), int32(0)
 		switch effect {
 		case "slide":
@@ -2865,13 +2865,13 @@ func renderLyricsTile(renderer *sdl.Renderer, config *Config, font *ttf.Font, li
 				col.A = 160
 			}
 		}
-		renderText(renderer, config, font, text, col,
+		renderTextRaw(renderer, config, font, text, col,
 			x+(size-int32(tw))/2+ox, midY+int32(off)*lineH+oy)
 	}
 
 	if idx < 0 {
 		text := "…"
-		tw, _, _ := font.SizeUTF8(text)
+		tw, _, _ := measureUIText(font, text)
 		renderText(renderer, config, font, text, ColorTextTertiary(),
 			x+(size-int32(tw))/2, y+size-40)
 	}

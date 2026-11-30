@@ -500,6 +500,11 @@ globalThis.setAiPanelOpen = function setAiPanelOpen(open) {
   const panel = document.getElementById('aiPanel');
   const btn = document.getElementById('aiToggleBtn');
   const launcher = document.getElementById('aiLauncher');
+  // Whether the panel is about to be hidden out from under the keyboard: a
+  // hidden ancestor drops the focus onto the body, so the next Tab started
+  // again from the top of the page. Closing the design check returns focus to
+  // its button the same way.
+  const focusedInside = Boolean(panel && panel.contains(document.activeElement));
   aiPanelOpen = Boolean(open);
   document.body.classList.toggle('ai-open', aiPanelOpen);
   // The stylesheet makes [hidden] beat every author display rule, so the
@@ -515,6 +520,7 @@ globalThis.setAiPanelOpen = function setAiPanelOpen(open) {
   }
   if (launcher) launcher.setAttribute('aria-expanded', String(aiPanelOpen));
   if (!aiPanelOpen && panel) panel.classList.remove('open');
+  if (!aiPanelOpen && focusedInside && btn) btn.focus();
   try {
     localStorage.setItem('jukahub-ai-open', aiPanelOpen ? '1' : '0');
   } catch (e) { /* private mode can deny localStorage */ }

@@ -1636,14 +1636,14 @@ func solDrawInfo(r *sdl.Renderer, config *Config, L *solLayout) {
 		return
 	}
 	clock := solFormatDuration(g.elapsed)
-	if w, _, _ := big.SizeUTF8(clock); int32(w) > right-left-8 {
+	if w, _, _ := measureUIText(big, clock); int32(w) > right-left-8 {
 		big = small
 	}
 	moves := fmt.Sprintf("%d moves", g.moves)
 	if g.moves == 1 {
 		moves = "1 move"
 	}
-	if w, _, _ := small.SizeUTF8(moves); int32(w) > right-left-8 {
+	if w, _, _ := measureUIText(small, moves); int32(w) > right-left-8 {
 		moves = fmt.Sprintf("%d", g.moves)
 	}
 	y := L.top + L.ch/2 - int32(big.Height()+small.Height())/2
@@ -1789,7 +1789,7 @@ func solDrawWinPanel(r *sdl.Renderer, config *Config) {
 	}
 	y += 14
 	label := hintSentence("%s New game", "A", "New game")
-	w, _, _ := font.SizeUTF8(label)
+	w, _, _ := measureUIText(font, label)
 	bw := int32(w) + 48
 	btn := sdl.Rect{X: cx - bw/2, Y: y, W: bw, H: btnH}
 	solUI.winButton = btn

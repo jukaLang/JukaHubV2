@@ -1,0 +1,3 @@
+Fetched from https://www.yahoo.com/ on 2026-11-30 with a desktop Chrome UA.
+page.html is the response body unchanged; sheets/ hold the linked
+stylesheet bodies in document order (media wrapper kept).

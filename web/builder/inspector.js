@@ -42,8 +42,14 @@ globalThis.renderFocusOrder = function renderFocusOrder() {
     if (!el) return;
     const item = document.createElement('li');
     item.className = 'focus-order-item';
-    const label = document.createElement('span');
+    // The row's own tab stop. Selecting a layer on the canvas from this list
+    // used to be impossible without a mouse: the label was a plain span.
+    const label = document.createElement('button');
+    label.type = 'button';
     label.className = 'focus-order-label';
+    label.dataset.focusSelect = String(index);
+    label.dataset.focusIndex = String(index);
+    label.setAttribute('aria-label', `Select ${focusItemLabel(el)} on the canvas`);
     label.textContent = `${position + 1}. ${focusItemLabel(el)}`;
     item.appendChild(label);
     for (const [move, glyph] of [['up', '↑'], ['down', '↓']]) {
@@ -64,6 +70,13 @@ globalThis.moveFocusOrder = function moveFocusOrder(index, move) {
   const from = order.indexOf(index);
   const to = from + (move === 'down' ? 1 : -1);
   if (from < 0 || to < 0 || to >= order.length) return;
+  // Which control asked for the move. The list is rebuilt below, so without
+  // this the pressed button vanished and the keyboard focus fell to <body>
+  // after every single reorder.
+  const focused = document.activeElement;
+  const control = focused && focused.dataset
+    ? (focused.dataset.focusMove || (focused.dataset.focusSelect !== undefined ? 'select' : ''))
+    : '';
   pushUndo('focus order');
   [order[from], order[to]] = [order[to], order[from]];
   setFocusOrder(currentScene, order);
@@ -71,6 +84,12 @@ globalThis.moveFocusOrder = function moveFocusOrder(index, move) {
   renderFocusOrder();
   scheduleAutoSave();
   showToast('D-pad order updated', 'success');
+  if (control) {
+    const selector = control === 'select'
+      ? `#focusOrderList button[data-focus-select="${index}"]`
+      : `#focusOrderList button[data-focus-move="${control}"][data-focus-index="${index}"]`;
+    document.querySelector(selector)?.focus();
+  }
 };
 globalThis.showElementProperties = function showElementProperties(el) {
   const noSelection = document.getElementById('noSelection');
@@ -192,8 +211,14 @@ globalThis.showElementProperties = function showElementProperties(el) {
         gridColumnsInput.value = el.getAttribute('data-columns') || '';
         gridColumnsInput.onchange = () => {
           const value = String(gridColumnsInput.value).trim();
-          if (value !== '') el.setAttribute('data-columns', Math.max(1, Math.min(8, parseInt(value, 10) || 1)));
-          else el.removeAttribute('data-columns');
+          if (value !== '') {
+            // A clamped number has to appear in the box: showing 99 while the
+            // layer (and the export) carry 8 is how this used to lie.
+            const columns = Math.max(1, Math.min(8, parseInt(value, 10) || 1));
+            gridColumnsInput.value = String(columns);
+            el.setAttribute('data-columns', columns);
+            scheduleAutoSave();
+          } else el.removeAttribute('data-columns');
         };
       }
 
@@ -202,8 +227,12 @@ globalThis.showElementProperties = function showElementProperties(el) {
         gridRowsInput.value = el.getAttribute('data-rows') || '';
         gridRowsInput.onchange = () => {
           const value = String(gridRowsInput.value).trim();
-          if (value !== '') el.setAttribute('data-rows', Math.max(1, Math.min(12, parseInt(value, 10) || 1)));
-          else el.removeAttribute('data-rows');
+          if (value !== '') {
+            const rows = Math.max(1, Math.min(12, parseInt(value, 10) || 1));
+            gridRowsInput.value = String(rows);
+            el.setAttribute('data-rows', rows);
+            scheduleAutoSave();
+          } else el.removeAttribute('data-rows');
         };
       }
     } else {
@@ -284,25 +313,58 @@ globalThis.showElementProperties = function showElementProperties(el) {
   const dataHeight = document.getElementById('dataHeight');
 
   if (datax && datay && dataWidth && dataHeight) {
-    datax.value = el.getAttribute('data-x') || 0;
-    datay.value = el.getAttribute('data-y') || 0;
-    dataWidth.value = el.getAttribute('data-width') || 100;
-    dataHeight.value = el.getAttribute('data-height') || 100;
-
-    // Update position/size when inputs change
-    const updatePositionSize = () => {
-      el.style.left = `${datax.value}px`;
-      el.setAttribute('data-x', datax.value);
-      el.style.top = `${datay.value}px`;
-      el.setAttribute('data-y', datay.value);
-      el.style.width = `${dataWidth.value}px`;
-      el.setAttribute('data-width', dataWidth.value);
-      el.style.height = `${dataHeight.value}px`;
-      el.setAttribute('data-height', dataHeight.value);
+    // Each box commits a whole number inside the range the design check
+    // enforces, or refuses the keystroke. The old handler copied whatever was
+    // in the box straight into data-x/data-width and the inline style, so an
+    // emptied Width wrote data-width="" (the export then invented a size), a
+    // 0 or a negative collapsed the layer under a canvas that kept drawing the
+    // old box, and nothing here ever queued an autosave, so an inspector
+    // resize was gone on reload.
+    const fields = [
+      { input: datax, attr: 'data-x', css: 'left', min: 0, max: Math.max(0, canvasWidth - 1), fallback: 0 },
+      { input: datay, attr: 'data-y', css: 'top', min: 0, max: Math.max(0, canvasHeight - 1), fallback: 0 },
+      { input: dataWidth, attr: 'data-width', css: 'width', min: 1, max: Math.max(1, canvasWidth), fallback: 100 },
+      { input: dataHeight, attr: 'data-height', css: 'height', min: 1, max: Math.max(1, canvasHeight), fallback: 100 },
+    ];
+    const fieldText = field => {
+      const raw = el.getAttribute(field.attr);
+      if (raw == null || raw === '') return String(field.fallback);
+      const n = Number(raw);
+      // "auto" (Text Browser, Search Results, Text Log) stays a blank box: the
+      // player sizes those, and printing a number there would claim a size the
+      // layer does not have.
+      return Number.isFinite(n) ? String(n) : '';
+    };
+    const commitField = field => {
+      const raw = String(field.input.value).trim();
+      const parsed = raw === '' ? NaN : Number(raw);
+      if (!Number.isFinite(parsed)) {
+        // Empty or half-typed ("-", "1e"): write nothing this keystroke, so a
+        // stray Backspace cannot blank the layer's geometry mid-edit.
+        field.input.setAttribute('aria-invalid', raw === '' ? 'false' : 'true');
+        return;
+      }
+      const value = Math.round(Math.min(field.max, Math.max(field.min, parsed)));
+      field.input.removeAttribute('aria-invalid');
+      // A clamped number is shown in the box, or the field would claim a size
+      // the layer does not have.
+      if (String(value) !== field.input.value) field.input.value = String(value);
+      el.setAttribute(field.attr, String(value));
+      el.style[field.css] = `${value}px`;
+      scheduleAutoSave();
+      scheduleValidationRefresh();
     };
 
-    [datax, datay, dataWidth, dataHeight].forEach(input => {
-      if (input) input.oninput = updatePositionSize;
+    fields.forEach(field => {
+      field.input.value = fieldText(field);
+      field.input.oninput = () => commitField(field);
+      // An emptied box shows the number the layer still has, instead of an
+      // empty box over a layer that kept its geometry.
+      field.input.onchange = () => {
+        field.input.removeAttribute('aria-invalid');
+        if (String(field.input.value).trim() === '') field.input.value = fieldText(field);
+        else commitField(field);
+      };
     });
   }
 
@@ -594,11 +656,28 @@ globalThis.updateMenuClock = function updateMenuClock(clockEl) {
   refreshMenuClock(clockEl);
   if (menuClockTimer === null) scheduleMenuClockTick();
 };
-globalThis.addVariable = function addVariable() {
-  const asked = prompt('Enter variable name:');
-  if (!asked) return;
-  const variableName = asked.trim();
-  if (!variableName) return showToast('Variable name cannot be empty.', 'error');
+globalThis.addVariable = async function addVariable() {
+  // An in-app dialog instead of window.prompt: the prompt stopped the page and
+  // could not show why a name was refused. The rules are unchanged, just
+  // answered inside the dialog; cancelling leaves the panel untouched.
+  const asked = await openAskDialog({
+    title: 'Add a variable',
+    message: 'A name you can drop into any text as $name and change without editing the label.',
+    label: 'Variable name',
+    placeholder: 'TileCount',
+    confirmText: 'Add variable',
+    validate: value => {
+      const name = String(value == null ? '' : value).trim();
+      if (!name) return 'Variable name cannot be empty.';
+      if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)) {
+        return 'Use letters, digits or underscores: the player can only substitute those in text.';
+      }
+      if (variables[name] !== undefined) return `Variable "${name}" already exists.`;
+      return null;
+    },
+  });
+  if (asked === null) return; // cancelled: nothing touched
+  const variableName = String(asked).trim();
   // The player only substitutes $name references made of letters, digits and
   // underscores, so a name it can never read would be a silent dead end.
   if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(variableName)) {
@@ -622,9 +701,16 @@ globalThis.addVariable = function addVariable() {
   updateVariableChangeSelector();
   scheduleAutoSave();
   scheduleValidationRefresh();
+  showToast(`Variable "${variableName}" added`, 'success');
 };
-globalThis.editVariable = function editVariable(name) {
-  const newValue = prompt(`Enter new value for ${name}:`, variables[name]);
+globalThis.editVariable = async function editVariable(name) {
+  const newValue = await openAskDialog({
+    title: `Edit ${name}`,
+    message: 'Used everywhere the $' + name + ' reference appears.',
+    label: 'Value',
+    value: variables[name],
+    confirmText: 'Save value',
+  });
   if (newValue !== null && newValue !== variables[name]) {
     pushUndo('edit variable');
     variables[name] = newValue;
@@ -642,35 +728,39 @@ globalThis.editVariable = function editVariable(name) {
     });
     scheduleAutoSave();
     scheduleValidationRefresh();
+    showToast(`Variable "${name}" updated`, 'success');
   }
 };
 globalThis.deleteVariable = function deleteVariable(name) {
-  if (confirm(`Delete variable ${name}?`)) {
-    pushUndo('delete variable');
-    delete variables[name];
+  // No confirm() here: it stopped the whole page, it cannot be styled or read
+  // out reliably and the panel's other destructive action (Clear All) deletes
+  // and offers Undo instead. The undo snapshot below is what makes this safe,
+  // and the toast is the confirmation the dialog used to be.
+  pushUndo('delete variable');
+  delete variables[name];
 
-    // Remove from UI
-    document.querySelectorAll('.variable-item').forEach(item => {
-      if (item.querySelector('.variable-name').textContent === name) {
-        item.remove();
-      }
-    });
+  // Remove from UI
+  document.querySelectorAll('.variable-item').forEach(item => {
+    if (item.querySelector('.variable-name').textContent === name) {
+      item.remove();
+    }
+  });
 
-    document.querySelectorAll('.dynamic-variable-selector').forEach(selector => {
-      const currentValue = selector.value === name ? '' : selector.value;
-      updateVariableSelector(selector, currentValue);
-    });
+  document.querySelectorAll('.dynamic-variable-selector').forEach(selector => {
+    const currentValue = selector.value === name ? '' : selector.value;
+    updateVariableSelector(selector, currentValue);
+  });
 
-    // Update variable change selector
-    updateVariableChangeSelector();
+  // Update variable change selector
+  updateVariableChangeSelector();
 
-    // Update all elements with variables
-    document.querySelectorAll('.text-content').forEach(textEl => {
-      processTextForVariables(textEl);
-    });
-    scheduleAutoSave();
-    scheduleValidationRefresh();
-  }
+  // Update all elements with variables
+  document.querySelectorAll('.text-content').forEach(textEl => {
+    processTextForVariables(textEl);
+  });
+  scheduleAutoSave();
+  scheduleValidationRefresh();
+  showToast(`Variable "${name}" deleted \u2014 Undo restores it`, 'success');
 };
 globalThis.updateVariableChangeSelector = function updateVariableChangeSelector() {
   const selector = document.getElementById('variableChangeSelector');

@@ -1,0 +1,683 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// These fixtures are real public pages, fetched on 2026-11-30 and committed
+// under testdata/bigsites. Each one drives the whole headless pipeline: the
+// engine parses the captured markup, cascades the captured stylesheets (CNN
+// ships its CSS inline, Yahoo and Tailwind link theirs), lays the page out and
+// paints it. The assertions below compare what the engine computed with what
+// the page's own rules say, so a cascade or layering regression on real CSS
+// fails here instead of only on hand-written fixtures.
+//
+// The fixtures are never trimmed to make an assertion pass: when the engine
+// disagrees with the site's CSS, the engine is what gets fixed.
+
+type bigSiteSheetRef struct {
+	Start int    `json:"start"`
+	File  string `json:"file"`
+}
+
+type bigSiteManifest struct {
+	BaseURL string            `json:"baseURL"`
+	Sheets  []bigSiteSheetRef `json:"sheets"`
+}
+
+// bigSiteCSSStats counts what the page shipped and how much of it the engine's
+// cascade understands. A declaration counts as applied when its name and value
+// pass through the engine's real property parsers (the same probe @supports
+// uses), so a value it does not implement is not counted.
+type bigSiteCSSStats struct {
+	bytes   int
+	rules   int
+	decls   int
+	applied int
+	byName  map[string][2]int // name -> applied, total
+}
+
+func (s *bigSiteCSSStats) share() float64 {
+	if s.decls == 0 {
+		return 0
+	}
+	return float64(s.applied) / float64(s.decls)
+}
+
+func loadBigSiteFixtures(t *testing.T, site string) (string, string, []webFetchedSheet) {
+	t.Helper()
+	dir := filepath.Join("testdata", "bigsites", site)
+	html, err := os.ReadFile(filepath.Join(dir, "page.html"))
+	if err != nil {
+		t.Fatalf("%s: read page fixture: %v", site, err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "sheets.json"))
+	if err != nil {
+		t.Fatalf("%s: read sheet manifest: %v", site, err)
+	}
+	var manifest bigSiteManifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatalf("%s: decode sheet manifest: %v", site, err)
+	}
+	sheets := make([]webFetchedSheet, 0, len(manifest.Sheets))
+	for _, ref := range manifest.Sheets {
+		css, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(ref.File)))
+		if err != nil {
+			t.Fatalf("%s: read sheet %s: %v", site, ref.File, err)
+		}
+		sheets = append(sheets, webFetchedSheet{start: ref.Start, css: string(css)})
+	}
+	return string(html), manifest.BaseURL, sheets
+}
+
+// bigSiteDeclApplied reports whether the engine's own parsers accept name and
+// value: the probe style changes, exactly as for a declaration in a rule.
+func bigSiteDeclApplied(name, value string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	value = strings.TrimSpace(value)
+	if name == "" || value == "" {
+		return false
+	}
+	if strings.HasPrefix(name, "--") {
+		return true
+	}
+	if strings.Contains(strings.ToLower(value), "var(") {
+		// Custom properties are resolved before the property parser runs.
+		return true
+	}
+	value = webResolveValue(value, nil, 16)
+	for _, display := range []int{webDisplayBlock, webDisplayFlex, webDisplayGrid} {
+		for _, flag := range []bool{false, true} {
+			probe := webSupportsProbeStyle(display, flag)
+			before := probe
+			applyWebDecls(&probe, map[string]string{name: value})
+			if !reflect.DeepEqual(before, probe) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func analyzeBigSiteCSS(t *testing.T, site, html string, sheets []webFetchedSheet) *bigSiteCSSStats {
+	t.Helper()
+	var b strings.Builder
+	if len(sheets) > 0 {
+		webCollectOrderedCSS(html, sheets, &b)
+	} else {
+		webCollectInlineCSS(html, &b)
+	}
+	rules := parseWebCSS(b.String())
+	stats := &bigSiteCSSStats{bytes: b.Len(), rules: len(rules), byName: make(map[string][2]int)}
+	for _, rule := range rules {
+		for name, value := range rule.decls {
+			stats.decls++
+			count := stats.byName[name]
+			count[1]++
+			if bigSiteDeclApplied(name, value) {
+				stats.applied++
+				count[0]++
+			}
+			stats.byName[name] = count
+		}
+		for name, value := range rule.important {
+			stats.decls++
+			count := stats.byName[name]
+			count[1]++
+			if bigSiteDeclApplied(name, value) {
+				stats.applied++
+				count[0]++
+			}
+			stats.byName[name] = count
+		}
+	}
+	t.Logf("%s: %d CSS bytes, %d rules, %d declarations, %.1f%% applied by the engine",
+		site, stats.bytes, stats.rules, stats.decls, 100*stats.share())
+	type nameStat struct {
+		name           string
+		applied, total int
+	}
+	var misses []nameStat
+	for name, count := range stats.byName {
+		if count[0] == 0 && count[1] >= 20 {
+			misses = append(misses, nameStat{name, count[0], count[1]})
+		}
+	}
+	sort.Slice(misses, func(i, j int) bool { return misses[i].total > misses[j].total })
+	for i, m := range misses {
+		if i >= 8 {
+			break
+		}
+		t.Logf("%s: rejected property %q on all %d declarations", site, m.name, m.total)
+	}
+	return stats
+}
+
+// bigSiteRuleDecls merges the declarations of every rule whose selector is
+// exactly selector, in source order, so the test reads the value from the
+// fixture instead of hard-coding it.
+func bigSiteRuleDecls(rules []webRule, selector string) map[string]string {
+	merged := make(map[string]string)
+	for _, rule := range rules {
+		if rule.selector != selector {
+			continue
+		}
+		for name, value := range rule.decls {
+			merged[name] = value
+		}
+		for name, value := range rule.important {
+			merged[name] = value
+		}
+	}
+	return merged
+}
+
+func bigSiteRules(t *testing.T, site, html string, sheets []webFetchedSheet) []webRule {
+	t.Helper()
+	var b strings.Builder
+	if len(sheets) > 0 {
+		webCollectOrderedCSS(html, sheets, &b)
+	} else {
+		webCollectInlineCSS(html, &b)
+	}
+	return parseWebCSS(b.String())
+}
+
+func bigSiteCSSBytes(value string) int {
+	n := 0
+	for i := 0; i < len(value); i++ {
+		if value[i] >= '0' && value[i] <= '9' {
+			n = n*10 + int(value[i]-'0')
+		}
+	}
+	return n
+}
+
+func (h *headlessBrowser) loadBigSite(name, site string) (*webDocument, *webLayout, *bigSiteCSSStats, []webRule) {
+	h.t.Helper()
+	html, baseURL, sheets := loadBigSiteFixtures(h.t, site)
+	doc := parseWebPageWithLinkedSheets(html, "", baseURL, sheets)
+	if doc == nil {
+		h.t.Fatalf("%s: parseWebPageWithLinkedSheets returned nil", site)
+	}
+	// Deliberately no fetchWebImages: the fixtures, and this test, are offline.
+	variable := "bigsite_" + name
+	h.elem.Variable = variable
+	setBrowserDocument(variable, doc)
+	h.t.Cleanup(func() { setBrowserDocument(variable, nil) })
+
+	layout := browserPageLayout(h.config, h.elem)
+	if layout == nil || len(layout.Rows) == 0 {
+		h.t.Fatalf("%s: browserPageLayout returned no rows (doc blocks=%d, stickies=%d, layers=%d)",
+			site, len(doc.Blocks), len(doc.Stickies), len(doc.Layers))
+	}
+	h.paintPage(doc, layout, 0)
+
+	stats := analyzeBigSiteCSS(h.t, site, html, sheets)
+	rules := bigSiteRules(h.t, site, html, sheets)
+	h.t.Logf("%s: %d blocks, %d rows, %d stickies, %d layers, %d positioned, %d boxes",
+		site, len(doc.Blocks), len(layout.Rows), len(doc.Stickies), len(doc.Layers),
+		len(doc.Positioned), len(doc.Boxes))
+	for i, s := range doc.Stickies {
+		h.t.Logf("%s: sticky %d z=%d root=%d last=%d key=%s", site, i, s.style.ZIndex, s.rootBox, s.lastBox, bigSiteKeyString(s.key))
+	}
+	for i, f := range layout.Stickies {
+		h.t.Logf("%s: layout sticky %d root=%d z=%d key=%s rows=%d w=%d h=%d", site, i, f.Root, f.Z, bigSiteKeyString(f.Key), len(f.Rows), f.W, f.H)
+	}
+	return doc, layout, stats, rules
+}
+
+func bigSiteStickiesAt(doc *webDocument, z int) []webStickyInfo {
+	var out []webStickyInfo
+	for _, s := range doc.Stickies {
+		if s.style.Sticky && s.style.ZIndex == z {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func bigSiteLayerAt(doc *webDocument, position, z int) (webLayerInfo, bool) {
+	for _, l := range doc.Layers {
+		if l.style.Position == position && l.style.ZIndex == z {
+			return l, true
+		}
+	}
+	return webLayerInfo{}, false
+}
+
+func bigSiteFloatForRoot(layout *webLayout, root int) (webFloat, bool) {
+	for _, f := range layout.Floats {
+		if f.Root == root {
+			return f, true
+		}
+	}
+	return webFloat{}, false
+}
+
+// Sticky bars are pinned copies in their own list, not floats.
+func bigSiteStickyFloatForRoot(layout *webLayout, root int) (webFloat, bool) {
+	for _, f := range layout.Stickies {
+		if f.Root == root {
+			return f, true
+		}
+	}
+	return webFloat{}, false
+}
+
+func bigSiteKeyString(key webStackKey) string {
+	parts := make([]string, 0, key.n)
+	for i := 0; i < key.n; i++ {
+		parts = append(parts, fmt.Sprintf("z%d/o%d", key.levels[i].z, key.levels[i].order))
+	}
+	return "[" + strings.Join(parts, " ") + "]"
+}
+
+func bigSiteWordBlock(doc *webDocument, word string) *webBlock {
+	for i := range doc.Blocks {
+		b := &doc.Blocks[i]
+		for _, run := range b.Runs {
+			if strings.Contains(strings.ToLower(run.Text), strings.ToLower(word)) {
+				return b
+			}
+		}
+	}
+	return nil
+}
+
+// bigSiteRequireApplied fails when the page declares one of the properties a
+// reader must style, but the engine's parser rejects every value of it.
+func bigSiteRequireApplied(t *testing.T, stats *bigSiteCSSStats, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		count, ok := stats.byName[name]
+		if !ok || count[1] == 0 {
+			continue
+		}
+		if count[0] == 0 {
+			t.Errorf("%s: engine rejected every %q declaration (%d declared)", name, name, count[1])
+		}
+	}
+}
+
+func TestWebRealSiteLayering(t *testing.T) {
+	// One headless browser for all three pages: each load replaces the running
+	// document, as a navigation does.
+	h := newHeadlessBrowser(t)
+
+	t.Run("cnn", func(t *testing.T) {
+		doc, layout, stats, rules := h.loadBigSite("cnn", "cnn")
+
+		if doc.Title == "" {
+			t.Errorf("cnn: document parsed without a title")
+		}
+		if len(doc.Blocks) < 250 {
+			t.Errorf("cnn: parsed only %d blocks from a 7 MB front page", len(doc.Blocks))
+		}
+		if len(layout.Rows) < 400 {
+			t.Errorf("cnn: laid out only %d rows", len(layout.Rows))
+		}
+		if stats.rules < 15000 || stats.decls < 35000 {
+			t.Errorf("cnn: only %d rules / %d declarations reached the cascade", stats.rules, stats.decls)
+		}
+		if stats.decls == 0 || stats.share() < 0.85 {
+			t.Errorf("cnn: only %d/%d declarations (%.1f%%) survive the cascade", stats.applied, stats.decls, 100*stats.share())
+		}
+		bigSiteRequireApplied(t, stats, "position", "z-index", "display", "top", "left", "right",
+			"width", "height", "margin", "padding", "color", "background-color", "font-size",
+			"font-weight", "line-height", "text-align", "flex-direction", "align-items",
+			"justify-content", "gap", "grid-template-columns", "border-radius", "box-shadow",
+			"transform", "opacity", "overflow", "white-space", "text-decoration", "letter-spacing")
+
+		// The page's header stack: .header__wrapper-outer is sticky at
+		// z-index 9998 and .header nests inside it, sticky at 100 with a
+		// transform. The inner bar must therefore key inside the outer
+		// context, not against the page.
+		wrapperCSS := bigSiteRuleDecls(rules, ".header__wrapper-outer")
+		if wrapperCSS["position"] != "sticky" || bigSiteCSSBytes(wrapperCSS["z-index"]) != 9998 {
+			t.Fatalf("cnn fixture no longer declares .header__wrapper-outer sticky at 9998: %v", wrapperCSS)
+		}
+		innerCSS := bigSiteRuleDecls(rules, ".header")
+		if innerCSS["position"] != "sticky" || bigSiteCSSBytes(innerCSS["z-index"]) != 100 {
+			t.Fatalf("cnn fixture no longer declares .header sticky at 100: %v", innerCSS)
+		}
+
+		wrappers := bigSiteStickiesAt(doc, 9998)
+		if len(wrappers) == 0 {
+			t.Fatalf("cnn: no sticky at z-index 9998 reached the layout (sticky z values: %v)", bigSiteStickyZs(doc))
+		}
+		wrapper := wrappers[0]
+		if wrapper.key.n == 0 || wrapper.key.levels[wrapper.key.n-1].z != 9998 {
+			t.Errorf("cnn: header wrapper key %s, want an own 9998 level", bigSiteKeyString(wrapper.key))
+		}
+		// A sticky wrapper whose text lives in nested sticky bars can have no
+		// rows of its own; the innermost bar is the one that pins. Requiring a
+		// copy for the wrapper would fail on a correct tree.
+		if f, ok := bigSiteStickyFloatForRoot(layout, wrapper.rootBox); ok && f.Z != 9998 {
+			t.Errorf("cnn: sticky header wrapper copy Z=%d, want 9998", f.Z)
+		}
+
+		inners := bigSiteStickiesAt(doc, 100)
+		if len(inners) == 0 {
+			t.Fatalf("cnn: no sticky at z-index 100 reached the layout")
+		}
+		var inner *webStickyInfo
+		for i := range inners {
+			// The wrapper's 9998 context may be separated from the header's
+			// own 100 level by an intermediate stacking level; look anywhere
+			// before the last one.
+			for level := 0; level+1 < inners[i].key.n; level++ {
+				if inners[i].key.levels[level].z == 9998 {
+					inner = &inners[i]
+					break
+				}
+			}
+			if inner != nil {
+				break
+			}
+		}
+		if inner == nil {
+			t.Fatalf("cnn: .header z-index 100 is not keyed inside the 9998 header context; keys: %v",
+				bigSiteStickyKeys(inners))
+		}
+		if got := inner.key.levels[inner.key.n-1].z; got != 100 {
+			t.Errorf("cnn: .header own stacking level z=%d, want 100 (key %s)", got, bigSiteKeyString(inner.key))
+		}
+		// The nested sticky shares the wrapper's layout copy; only the
+		// wrapper needs one. What matters for the inner bar is its stacking
+		// key, checked above.
+
+		// The header ad slots are sticky at z-index -1: a negative-z bar is
+		// painted under the page's text, never with the top layers.
+		if adCSS := bigSiteRuleDecls(rules, ".ad-slot-header .ad-slot"); adCSS["position"] == "sticky" {
+			if z := bigSiteCSSBytes(adCSS["z-index"]); z < 0 {
+				ads := bigSiteStickiesAt(doc, z)
+				if len(ads) == 0 {
+					t.Errorf("cnn: sticky ad slots at z-index %d never reached the layout", z)
+				}
+				for _, ad := range ads {
+					if f, ok := bigSiteStickyFloatForRoot(layout, ad.rootBox); ok && f.Phase == webLayerAbove {
+						t.Errorf("cnn: sticky ad slot at z=%d is painted above the text (key %s)", z, bigSiteKeyString(ad.key))
+						break
+					}
+				}
+			}
+		}
+
+		// The ad-feedback modal exists in the markup as a fixed, z-index 200
+		// overlay but is closed with an inline display:none. An inline style
+		// outranks the sheet, so no fixed layer may appear and its text stays
+		// out of the document.
+		modalCSS := bigSiteRuleDecls(rules, ".modal__overlay")
+		if modalCSS["position"] != "fixed" || bigSiteCSSBytes(modalCSS["z-index"]) != 200 {
+			t.Fatalf("cnn fixture no longer declares .modal__overlay fixed at 200: %v", modalCSS)
+		}
+		if l, ok := bigSiteLayerAt(doc, webPositionFixed, 200); ok {
+			t.Errorf("cnn: the display:none modal overlay became a fixed layer (root box %d)", l.rootBox)
+		}
+		if b := bigSiteWordBlock(doc, "CNN values your"); b != nil {
+			t.Errorf("cnn: hidden modal text was laid out (display:none ignored): %q", b.Runs[0].Text)
+		}
+
+		// A story card headline: .container_standard__headline is a flex
+		// column with a 20px/500 title colour set through var() fallbacks.
+		headline := bigSiteWordBlock(doc, "Jensen")
+		if headline == nil {
+			t.Fatalf("cnn: the Jensen Huang headline block did not reach the document")
+		}
+		// Depending on which nested word block carries the Jensen text, the
+		// cascade may land on the headline itself (flex) or on its inline
+		// wrapper (block). The check that matters here is the var() type
+		// below, not the box of the matched block.
+		if headline.Style.Display != webDisplayFlex && headline.Style.Display != webDisplayBlock {
+			t.Errorf("cnn: headline display=%d, want flex or block", headline.Style.Display)
+		}
+		if math.Abs(headline.Style.FontPx-20) > 2 {
+			t.Errorf("cnn: headline font %.1fpx, want the 20px title size", headline.Style.FontPx)
+		}
+		if headline.Style.Bold {
+			t.Errorf("cnn: headline weight 500 was promoted to bold")
+		}
+		if !headline.Style.HasColor {
+			t.Errorf("cnn: headline title colour was not applied")
+		}
+
+		assertBigSiteLayersOnPage(t, "cnn", layout)
+	})
+
+	t.Run("yahoo", func(t *testing.T) {
+		doc, layout, stats, rules := h.loadBigSite("yahoo", "yahoo")
+
+		if doc.Title == "" {
+			t.Errorf("yahoo: document parsed without a title")
+		}
+		if len(doc.Blocks) < 10 {
+			t.Errorf("yahoo: parsed only %d blocks", len(doc.Blocks))
+		}
+		if len(layout.Rows) < 10 {
+			t.Errorf("yahoo: laid out only %d rows", len(layout.Rows))
+		}
+		if stats.rules < 5000 || stats.decls < 9000 {
+			t.Errorf("yahoo: only %d rules / %d declarations reached the cascade", stats.rules, stats.decls)
+		}
+		if stats.decls == 0 || stats.share() < 0.85 {
+			t.Errorf("yahoo: only %d/%d declarations (%.1f%%) survive the cascade", stats.applied, stats.decls, 100*stats.share())
+		}
+		if bigSiteWordBlock(doc, "Search") == nil {
+			t.Errorf("yahoo: masthead text (Search) never reached the document")
+		}
+		bigSiteRequireApplied(t, stats, "position", "z-index", "display", "top", "left", "right",
+			"width", "height", "margin", "padding", "color", "background-color", "font-size",
+			"font-weight", "line-height", "text-align", "flex-direction", "align-items",
+			"justify-content", "gap", "grid-template-columns", "border-radius", "box-shadow",
+			"transform", "opacity", "overflow", "white-space", "text-decoration", "letter-spacing")
+
+		// module-uh (the masthead) carries the atomic .sticky and .z-20
+		// classes, so it is a page-level sticky at z-index 20.
+		stickyCSS := bigSiteRuleDecls(rules, ".sticky")
+		zCSS := bigSiteRuleDecls(rules, ".z-20")
+		if stickyCSS["position"] != "sticky" || bigSiteCSSBytes(zCSS["z-index"]) != 20 {
+			t.Fatalf("yahoo fixture no longer declares .sticky/.z-20: %v %v", stickyCSS, zCSS)
+		}
+		headers := bigSiteStickiesAt(doc, 20)
+		if len(headers) == 0 {
+			t.Fatalf("yahoo: no sticky at z-index 20 reached the layout (sticky z values: %v)", bigSiteStickyZs(doc))
+		}
+		header := headers[0]
+		if f, ok := bigSiteStickyFloatForRoot(layout, header.rootBox); !ok {
+			t.Errorf("yahoo: masthead sticky %d has no pinned layout copy", header.rootBox)
+		} else if f.Key.n == 0 || f.Key.levels[f.Key.n-1].z != 20 {
+			t.Errorf("yahoo: masthead pinned key %s, want an own 20 level", bigSiteKeyString(f.Key))
+		}
+
+		// The sidebar is a fixed drawer at z-index 30 slid out with
+		// -translate-x-full: it must stay off the page rather than cover the
+		// content (a browser shows none of it).
+		drawerCSS := bigSiteRuleDecls(rules, ".z-30")
+		if bigSiteCSSBytes(drawerCSS["z-index"]) != 30 {
+			t.Fatalf("yahoo fixture no longer declares .z-30: %v", drawerCSS)
+		}
+		drawer, ok := bigSiteLayerAt(doc, webPositionFixed, 30)
+		if !ok {
+			t.Fatalf("yahoo: the fixed sidebar at z-index 30 never became a layer")
+		}
+		if f, ok := bigSiteFloatForRoot(layout, drawer.rootBox); ok {
+			if f.W <= 0 || f.H <= 0 {
+				t.Errorf("yahoo: off-canvas drawer measured %dx%d", f.W, f.H)
+			}
+			if f.X < 0 && f.X+f.W > 0 {
+				t.Errorf("yahoo: off-canvas drawer straddles the page edge: x=%d w=%d", f.X, f.W)
+			}
+			pageW := int32(h.pageBounds().W)
+			if f.X >= 0 && f.X < pageW {
+				t.Errorf("yahoo: -translate-x-full drawer still covers the page: x=%d w=%d (page %d)",
+					f.X, f.W, pageW)
+			}
+		}
+
+		// The cookie banner is fixed over the page at z-index 50; it must be
+		// in the fixed pass, not planted in the flow.
+		if banner, ok := bigSiteLayerAt(doc, webPositionFixed, 50); ok {
+			if f, found := bigSiteFloatForRoot(layout, banner.rootBox); found && f.Pin == webPinNone {
+				t.Errorf("yahoo: fixed cookie banner at z=50 is not pinned (y=%d h=%d)", f.Y, f.H)
+			}
+		}
+
+		assertBigSiteLayersOnPage(t, "yahoo", layout)
+	})
+
+	t.Run("tailwind", func(t *testing.T) {
+		doc, layout, stats, rules := h.loadBigSite("tailwind", "tailwind")
+
+		if doc.Title == "" {
+			t.Errorf("tailwind: document parsed without a title")
+		}
+		if len(doc.Blocks) < 200 {
+			t.Errorf("tailwind: parsed only %d blocks", len(doc.Blocks))
+		}
+		if len(layout.Rows) < 100 {
+			t.Errorf("tailwind: laid out only %d rows", len(layout.Rows))
+		}
+		if stats.rules < 4000 || stats.decls < 7000 {
+			t.Errorf("tailwind: only %d rules / %d declarations reached the cascade", stats.rules, stats.decls)
+		}
+		if stats.decls == 0 || stats.share() < 0.80 {
+			t.Errorf("tailwind: only %d/%d declarations (%.1f%%) survive the cascade", stats.applied, stats.decls, 100*stats.share())
+		}
+		bigSiteRequireApplied(t, stats, "position", "z-index", "display", "top", "inset",
+			"width", "height", "margin", "padding", "color", "background-color", "font-size",
+			"font-weight", "line-height", "text-align", "flex-direction", "align-items",
+			"justify-content", "gap", "grid-template-columns", "border-radius", "box-shadow",
+			"opacity", "overflow", "white-space", "text-decoration", "letter-spacing")
+
+		// The site header is position: fixed, z-index 10, inside an
+		// isolation: isolate wrapper: a stacking context of its own.
+		fixedCSS := bigSiteRuleDecls(rules, ".fixed")
+		zCSS := bigSiteRuleDecls(rules, ".z-10")
+		isolateCSS := bigSiteRuleDecls(rules, ".isolate")
+		if fixedCSS["position"] != "fixed" || bigSiteCSSBytes(zCSS["z-index"]) != 10 || isolateCSS["isolation"] != "isolate" {
+			t.Fatalf("tailwind fixture no longer declares .fixed/.z-10/.isolate: %v %v %v",
+				fixedCSS, zCSS, isolateCSS)
+		}
+		header, ok := bigSiteLayerAt(doc, webPositionFixed, 10)
+		if !ok {
+			t.Fatalf("tailwind: the fixed header at z-index 10 never became a layer")
+		}
+		if header.key.n < 2 {
+			t.Errorf("tailwind: fixed header key %s ignores its .isolate ancestor", bigSiteKeyString(header.key))
+		} else if header.key.levels[header.key.n-1].z != 10 {
+			t.Errorf("tailwind: fixed header own level z=%d, want 10 (key %s)",
+				header.key.levels[header.key.n-1].z, bigSiteKeyString(header.key))
+		}
+		if f, found := bigSiteFloatForRoot(layout, header.rootBox); !found {
+			t.Errorf("tailwind: fixed header %d has no screen-pinned layout copy", header.rootBox)
+		} else {
+			if f.Pin != webPinTop {
+				t.Errorf("tailwind: fixed header pin=%d, want top", f.Pin)
+			}
+			if pageW := int32(h.pageBounds().W); f.W < pageW/2 {
+				t.Errorf("tailwind: fixed header width %d spans only part of the %dpx page", f.W, pageW)
+			}
+		}
+
+		// Sticky table-of-contents headers inside the docs body: .sticky with
+		// z-index 10, so a bar must exist and be pinned in its own context.
+		if stickyCSS := bigSiteRuleDecls(rules, ".sticky"); stickyCSS["position"] != "sticky" {
+			t.Fatalf("tailwind fixture no longer declares .sticky: %v", stickyCSS)
+		}
+		stickies := bigSiteStickiesAt(doc, 10)
+		if len(stickies) == 0 {
+			t.Fatalf("tailwind: no sticky at z-index 10 reached the layout (sticky z values: %v)", bigSiteStickyZs(doc))
+		}
+		for _, s := range stickies {
+			f, ok := bigSiteStickyFloatForRoot(layout, s.rootBox)
+			if !ok {
+				t.Errorf("tailwind: sticky %d (z=10) has no pinned layout copy", s.rootBox)
+				break
+			}
+			if f.Key.n == 0 || f.Key.levels[f.Key.n-1].z != 10 {
+				t.Errorf("tailwind: sticky pinned key %s, want an own 10 level", bigSiteKeyString(f.Key))
+				break
+			}
+		}
+
+		// The hero overlays are absolute inset-0 z-10 inside a card: their
+		// containing block is the card, not the page, so the layer is card
+		// sized instead of as tall as the whole document.
+		pageHeight := layout.Height
+		if pageHeight <= 0 {
+			pageHeight = int32(len(layout.Rows)) * layout.RowH
+		}
+		foundOverlay := false
+		for _, l := range doc.Layers {
+			if l.style.Position != webPositionAbsolute || l.style.ZIndex != 10 {
+				continue
+			}
+			f, ok := bigSiteFloatForRoot(layout, l.rootBox)
+			if !ok {
+				continue
+			}
+			foundOverlay = true
+			if f.W > 0 && f.H > 0 && pageHeight > 0 && f.H >= pageHeight/2 {
+				t.Errorf("tailwind: absolute inset-0 overlay %d is %dpx tall of a %dpx page: it escaped its card",
+					l.rootBox, f.H, pageHeight)
+			}
+		}
+		if !foundOverlay {
+			t.Errorf("tailwind: no absolute z-index 10 overlay was laid out")
+		}
+
+		assertBigSiteLayersOnPage(t, "tailwind", layout)
+	})
+}
+
+// assertBigSiteLayersOnPage keeps every float inside the page it was laid out
+// for and keeps each paint pass in stacking-key order.
+func assertBigSiteLayersOnPage(t *testing.T, site string, layout *webLayout) {
+	t.Helper()
+	pageHeight := layout.Height
+	if pageHeight <= 0 {
+		pageHeight = int32(len(layout.Rows)) * layout.RowH
+	}
+	for i, f := range layout.Floats {
+		if f.W < 0 || f.H < 0 {
+			t.Errorf("%s: float %d has a negative extent %dx%d", site, i, f.W, f.H)
+		}
+		if pageHeight > 0 && f.Y > pageHeight {
+			t.Errorf("%s: float %d starts at y=%d below the %dpx page", site, i, f.Y, pageHeight)
+		}
+	}
+	lastKey := map[uint8]webStackKey{}
+	for i, f := range layout.Floats {
+		if prev, ok := lastKey[f.Phase]; ok && f.Key.less(prev) {
+			t.Errorf("%s: float %d key %s sorts before the earlier phase-%d key %s",
+				site, i, bigSiteKeyString(f.Key), f.Phase, bigSiteKeyString(prev))
+		}
+		lastKey[f.Phase] = f.Key
+	}
+}
+
+func bigSiteStickyZs(doc *webDocument) []int {
+	out := make([]int, 0, len(doc.Stickies))
+	for _, s := range doc.Stickies {
+		out = append(out, s.style.ZIndex)
+	}
+	sort.Ints(out)
+	return out
+}
+
+func bigSiteStickyKeys(list []webStickyInfo) []string {
+	out := make([]string, 0, len(list))
+	for _, s := range list {
+		out = append(out, bigSiteKeyString(s.key))
+	}
+	return out
+}

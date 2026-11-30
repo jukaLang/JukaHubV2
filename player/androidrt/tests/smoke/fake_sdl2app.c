@@ -20,6 +20,8 @@ typedef int32_t jint;
 typedef uint8_t jboolean;
 
 enum {
+    S_GetStaticMethodID = 113,
+    S_CallStaticObjectMethod = 114,
     S_GetStringUTFChars = 169,
     S_ReleaseStringUTFChars = 170,
 };
@@ -95,11 +97,20 @@ ANDROIDRT_EXPORT int SDL_main(int argc, char **argv) {
 
 ANDROIDRT_EXPORT jint Java_org_libsdl_app_SDLActivity_nativeRunMain(void *env, jobject cls, jobject library,
                                                                    jobject function, jobject arguments) {
-    char func[32], lib[256];
-    (void)cls;
+    char func[32], lib[256], tmp[256];
+    void *mid;
+    jobject surface;
     (void)arguments;
-    snprintf(func, sizeof func, "%s", utf(env, function, func, sizeof func));
-    snprintf(lib, sizeof lib, "%s", utf(env, library, lib, sizeof lib));
+    /* SDL's own window code asks Java for the Surface exactly this way; the
+     * runtime's SDLActivity class must answer it with the window's Surface. */
+    mid = FN(env, S_GetStaticMethodID, void *(*)(void *, jobject, const char *, const char *))(
+        env, cls, "getNativeSurface", "()Landroid/view/Surface;");
+    surface = mid ? FN(env, S_CallStaticObjectMethod, jobject(*)(void *, jobject, void *))(env, cls, mid) : NULL;
+    fprintf(stderr, "[fakesdl2] getNativeSurface surface=%s\n", surface ? "yes" : "no");
+    snprintf(tmp, sizeof tmp, "%s", utf(env, function, func, sizeof func));
+    snprintf(func, sizeof func, "%s", tmp);
+    snprintf(tmp, sizeof tmp, "%s", utf(env, library, lib, sizeof lib));
+    snprintf(lib, sizeof lib, "%s", tmp);
     snprintf(fake_sdl_state.func, sizeof fake_sdl_state.func, "%s", func);
     snprintf(fake_sdl_state.lib, sizeof fake_sdl_state.lib, "%s", lib);
     fprintf(stderr, "[fakesdl2] nativeRunMain library=%s function=%s\n", lib, func);

@@ -1006,7 +1006,13 @@ static void *pr_eglGetProcAddress(const char *name) {
      * Android NDK loaders commonly ask it for glGetString and friends anyway;
      * the firmware's matching GLES library exports those by name. */
     pthread_once(&g_glesProcsOnce, openGlesProcs);
-    return g_glesProcs ? rt_dlsym(g_glesProcs, name) : NULL;
+    p = g_glesProcs ? rt_dlsym(g_glesProcs, name) : NULL;
+    /* A null here is what an indirect call through a missing GL entry point
+     * faults on, with no name in the log; ANDROIDPAK_EGL_TRACE=1 makes the
+     * loader's answer visible while a title's GL driver is being brought up. */
+    if (!p && getenv("ANDROIDPAK_EGL_TRACE"))
+        fprintf(stderr, "[androidrt][present] eglGetProcAddress(%s) -> null\n", name);
+    return p;
 }
 
 /* ── lifecycle ───────────────────────────────────────────────────────── */

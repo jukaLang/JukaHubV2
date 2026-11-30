@@ -167,8 +167,14 @@ globalThis.closeTransientMenus = function closeTransientMenus() {
   let closed = false;
   const ctx = document.getElementById('contextMenu');
   if (ctx && ctx.style.display !== 'none') {
+    // The menu can be opened from the keyboard (Shift+F10), so leaving the
+    // focus on a button that is about to be hidden would drop it on the body.
+    const hadFocus = ctx.contains(document.activeElement);
     ctx.style.display = 'none';
     closed = true;
+    if (hadFocus && contextMenuTarget && typeof contextMenuTarget.focus === 'function') {
+      contextMenuTarget.focus();
+    }
   }
   contextMenuTarget = null;
   const mobileMenu = document.getElementById('mobileElementMenu');
@@ -257,9 +263,33 @@ globalThis.setupEventListeners = function setupEventListeners() {
       switchTab(tabId);
     });
   });
-  document.getElementById('focusOrderList')?.addEventListener('click', event => {
+  const focusOrderList = document.getElementById('focusOrderList');
+  focusOrderList?.addEventListener('click', event => {
+    // Selecting the layer the row names: the row label is a button now, because
+    // the list only reacted to the two tiny arrows before.
+    const select = event.target.closest('button[data-focus-select]');
+    if (select) {
+      const live = canvas.children[Number(select.dataset.focusSelect)];
+      if (live) {
+        live.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        live.click();
+        live.focus({ preventScroll: true });
+      }
+      return;
+    }
     const button = event.target.closest('button[data-focus-move]');
     if (button) moveFocusOrder(Number(button.dataset.focusIndex), button.dataset.focusMove);
+  });
+  // Arrow keys on a row move it, so reordering does not mean hunting for the
+  // small Up/Down buttons. stopPropagation keeps the canvas nudge handler from
+  // also moving the selected element by a pixel.
+  focusOrderList?.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    const row = event.target.closest('[data-focus-index]');
+    if (!row) return;
+    event.preventDefault();
+    event.stopPropagation();
+    moveFocusOrder(Number(row.dataset.focusIndex), event.key === 'ArrowDown' ? 'down' : 'up');
   });
 
   // Sidebar panel toggles: off-canvas drawers on small screens, collapsible
@@ -396,7 +426,12 @@ globalThis.setupEventListeners = function setupEventListeners() {
     // The canvas is scaled to fit the pane, so screen pixels are not canvas pixels.
     const x = (e.clientX - rect.left) / canvasScale;
     const y = (e.clientY - rect.top) / canvasScale;
-    addElement(type, x, y);
+    const added = addElement(type, x, y);
+    if (added) {
+      // A drop used to add a layer in total silence; the toast container is a
+      // live region, so this is also the announcement.
+      showToast(`${(type || 'element').replace(/^./, ch => ch.toUpperCase())} added to ${currentScene}`, 'success');
+    }
   });
 
   // Canvas click to deselect
@@ -517,11 +552,16 @@ globalThis.showToast = function showToast(message, type = 'info') {
   toast.className = `toast ${type}`;
   toast.textContent = message;
   container.appendChild(toast);
+  // Room to read it. A flat three seconds is plenty for "Exported" and not
+  // for the sentence an import or a failed share produces, which vanished
+  // mid-read; ~24 characters a second, clamped so a wall of text does not
+  // leave toasts stacked over the canvas for a minute.
+  const readableFor = Math.min(9000, 3000 + String(message || '').length * 40);
   setTimeout(() => {
     toast.style.opacity = '0';
     toast.addEventListener('transitionend', () => toast.remove(), { once: true });
     setTimeout(() => toast.remove(), 500);
-  }, 3000);
+  }, readableFor);
 };
 globalThis.setLoading = function setLoading(button, on) {
   if (!button) return;
@@ -565,11 +605,33 @@ globalThis.reloadImportedConfig = function reloadImportedConfig() {
     setLoading(btn, false);
   }
 };
+// The four App Info font sizes are what the canvas paints and what
+// exportFontSizes writes into variables.fontSizes, and the boxes accepted
+// anything: a 0 or a negative left the canvas drawing the fallback size while
+// the export carried the impossible number, so the handheld drew text the
+// editor never showed. Each box now commits a whole number inside the range
+// the design check calls legible (8-96) and shows what it committed.
+globalThis.commitFontSize = function commitFontSize(input, fallback) {
+  if (!input) return;
+  const raw = String(input.value).trim();
+  const parsed = raw === '' ? NaN : Number(raw);
+  const value = Number.isFinite(parsed) ? Math.round(Math.min(96, Math.max(8, parsed))) : fallback;
+  if (String(value) !== input.value) input.value = String(value);
+  input.removeAttribute('aria-invalid');
+  updateAllFontSizes();
+  scheduleAutoSave();
+  scheduleValidationRefresh();
+};
 globalThis.setupFontSizeListeners = function setupFontSizeListeners() {
-  titleSizeInput.addEventListener('change', updateAllFontSizes);
-  bigSizeInput.addEventListener('change', updateAllFontSizes);
-  mediumSizeInput.addEventListener('change', updateAllFontSizes);
-  smallSizeInput.addEventListener('change', updateAllFontSizes);
+  [
+    [titleSizeInput, 48],
+    [bigSizeInput, 36],
+    [mediumSizeInput, 24],
+    [smallSizeInput, 18],
+  ].forEach(([input, fallback]) => {
+    if (!input) return;
+    input.addEventListener('change', () => commitFontSize(input, fallback));
+  });
 };
 globalThis.updateAllFontSizes = function updateAllFontSizes() {
   document.querySelectorAll('.element').forEach(el => {
@@ -592,6 +654,8 @@ globalThis.switchTab = function switchTab(tabId) {
     const isMatch = tab.getAttribute('data-tab') === tabId;
     tab.classList.toggle('active', isMatch);
     tab.setAttribute('aria-selected', String(isMatch));
+    // One Tab stop for the whole tablist, as the tab pattern asks.
+    tab.tabIndex = isMatch ? 0 : -1;
   });
 
   // Show/hide panels
@@ -644,22 +708,39 @@ globalThis.updateCanvasSize = function updateCanvasSize() {
     menu.style.top = `${canvasHeight - 50}px`;
   });
 
-  // Update all elements to stay within new canvas bounds
+  // Update all elements to stay within the new bounds. A menu is pinned to the
+  // bottom edge the block above just moved it to, so only its recorded y moves
+  // with it: clamping it like a free element would put it back where it was
+  // dropped. An auto-sized element (data-width="auto": Text Browser, Search
+  // Results, Text Log) has no number in that attribute, and reading one out of
+  // it turned the element's recorded position into NaN, which the export then
+  // carried into the player. Those keep the box they measure. The clamp never
+  // goes below zero, or a canvas narrower than an element pushed it off the
+  // visible area.
   document.querySelectorAll('.element').forEach(el => {
-    const x = parseInt(el.getAttribute('data-x'));
-    const y = parseInt(el.getAttribute('data-y'));
-    const width = parseInt(el.getAttribute('data-width'));
-    const height = parseInt(el.getAttribute('data-height'));
+    if (el.getAttribute('data-type') === 'menu') {
+      el.setAttribute('data-y', Math.max(0, canvasHeight - 50));
+      return;
+    }
+    const x = parseInt(el.getAttribute('data-x'), 10);
+    const y = parseInt(el.getAttribute('data-y'), 10);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const width = parseInt(el.getAttribute('data-width'), 10) || el.offsetWidth || 0;
+    const height = parseInt(el.getAttribute('data-height'), 10) || el.offsetHeight || 0;
 
     // Ensure element stays within canvas
-    const newX = Math.min(x, canvasWidth - width);
-    const newY = Math.min(y, canvasHeight - height);
+    const newX = Math.max(0, Math.min(x, canvasWidth - width));
+    const newY = Math.max(0, Math.min(y, canvasHeight - height));
 
     el.style.left = `${newX}px`;
     el.style.top = `${newY}px`;
     el.setAttribute('data-x', newX);
     el.setAttribute('data-y', newY);
   });
+  // The size is part of the exported config (and of the autosave snapshot), so
+  // a resize has to queue a save like every other edit: without this, picking
+  // Brick and reloading put the canvas back on the old preset.
+  scheduleAutoSave();
 };
 
 // ---
