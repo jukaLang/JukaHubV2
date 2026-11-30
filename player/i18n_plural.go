@@ -25,12 +25,9 @@ func pluralForm(lang string, n int) string {
 	// A hand-written "pt_BR" is the same language as "pt-BR".
 	lang = strings.ReplaceAll(strings.ToLower(strings.TrimSpace(lang)), "_", "-")
 	switch lang {
-	case "ru", "uk", "be":
+	case "ru", "uk":
 		return pluralFormSlavic(n)
-	case "pl":
-		return pluralFormPolish(n)
-	case "ja", "ko", "zh", "zh-cn", "zh-hans", "zh-hant", "zh-tw",
-		"th", "vi", "id", "ms", "tr", "fil", "lo", "my", "km":
+	case "ja", "ko", "zh", "zh-cn", "zh-hans", "zh-hant", "zh-tw":
 		// One form for every count.
 		return "other"
 	case "fr", "pt", "pt-br":
@@ -70,18 +67,5 @@ func pluralFormSlavic(n int) string {
 		return "few"
 	}
 	// Everything else, zero included ("0 игр").
-	return "many"
-}
-
-// pluralFormPolish implements Polish CLDR rules.
-func pluralFormPolish(n int) string {
-	if n == 1 {
-		return "one"
-	}
-	mod10 := n % 10
-	mod100 := n % 100
-	if mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) {
-		return "few"
-	}
 	return "many"
 }

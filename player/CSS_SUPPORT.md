@@ -200,7 +200,15 @@ gap, not a silent promise.
   `will-change`, `contain: paint`/`layout`, `perspective`, a `clip-path` or a
   mask, or a flex or grid item with a z-index, so a badge's `z-index: 9999`
   inside a `z-index: 1` card stays under a `z-index: 2` header, and a
-  `-z-10` picture in an `isolate` hero stays over the hero's background. A
+  `-z-10` picture in an `isolate` hero stays over the hero's background. A box
+  that establishes containment without positioning — any `transform` or the
+  individual `translate`/`rotate`/`scale`, a `filter` or `backdrop-filter`,
+  `perspective`, `contain: layout`/`paint`, `will-change` of one of those,
+  `content-visibility` or `container-type` — is the containing block of the
+  positioned boxes inside it, as CSS says, so a badge in a
+  `transform: translateZ(0)` or `contain: paint` card sits on the card instead
+  of at the page's corner, and a `position: fixed` bar inside a filtered
+  wrapper stays in that wrapper instead of pinning to the screen. A
   relatively positioned element of the flow is painted, with everything in
   it, in that order with the layers wherever it overlaps one, so a hero's
   `relative z-10` heading is over its `absolute inset-0` picture. An
@@ -561,7 +569,7 @@ mistaken for working CSS.
 | aspect-ratio on a wrapper with no direct block | Accepted for ordinary blocks; a wrapper that only colours its children reserves its ratio through its box, not through a text row. |
 | `position: sticky` | Kept in normal flow and pinned as a copy of the element's whole subtree (a header's logo, menu and buttons, its floats and positioned children) once it scrolls past its inset, until its containing block (a table for a header cell) scrolls away; `bottom` alone sticks to the bottom edge. A bar taller than the view, or taller than two fifths of it across most of the width, scrolls; links in the pinned copy are reached at the bar's place in the page, and nested scroll containers are not modelled. |
 | `position: fixed` too big to pin, and boxes covering the screen | A fixed box taller than the view, or most of it across most of the width (a drawer, a consent panel), scrolls with the page (one on the bottom edge after its last line). A fixed box, or an absolute one with no positioned ancestor (a positioned `<html>`/`<body>` counts as none), that covers the whole screen (`inset: 0`, or most of the viewport both ways: a modal backdrop, a cookie wall) keeps its child blocks in the flow, since the reader cannot press its close button; only its own text is a layer. A positioned box inside another (a close button at a dialog's corner, a badge on a positioned card, a dropdown under a fixed header), up to four deep, is a layer of its own placed against the boxes of the layer it sits in and painted over it; a fixed box inside a layer moves with that layer. |
-| Effects of `isolation`, `filter`, `backdrop-filter`, `will-change`, `contain`, `mix-blend-mode`, `perspective`, `clip-path`, masks | They make stacking contexts (z-index nests inside them) but are not drawn: no blur, blend, clip shape or mask. A relatively positioned element is painted over a layer only where it overlaps one; its floats and videos stay with the flow. |
+| Effects of `isolation`, `filter`, `backdrop-filter`, `will-change`, `contain`, `mix-blend-mode`, `perspective`, `clip-path`, masks | They make stacking contexts (z-index nests inside them) and, for a transform or individual `translate`/`rotate`/`scale`, a filter, perspective, `contain` or `content-visibility`, the containing block of the positioned boxes inside them, but are not drawn: no blur, blend, clip shape or mask. A relatively positioned element is painted over a layer only where it overlaps one; its floats and videos stay with the flow. |
 | `box-shadow` inset; more than one shadow layer; `text-shadow` blur | Only the first visible outer box-shadow layer is painted; a text shadow's blur only lowers its alpha. |
 | `transform` (except `translate`), `transition`, `animation`, `filter`, `clip-path` | Accepted or skipped; rotate, scale and skew are not drawn, so content stays upright (a transformed box is still a stacking context). A translated box in the flow is painted moved and keeps its place in the flow. |
 | SVG `<text>`, `<image>`, filters, masks, clip paths, patterns, markers, dashes and `<foreignObject>`; external `<use href="sprite.svg#icon">` | Skipped; the rest of the drawing renders. |

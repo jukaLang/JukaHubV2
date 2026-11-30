@@ -10,6 +10,7 @@
 #   4. the glibc-linked lifecycle game (host-loader path)
 #  4b. the JNI environment with the Minecraft class pack (fake_jnigame.c)
 #  4c. the androidx GameActivity bridge (fake_gameact.c)
+#  4d. the SDL2 driver: SDLActivity's Java side in C (fake_sdl2app.c)
 #   5. NDK-shaped games linked against versioned stub libc.so/liblog.so/...:
 #      --scan report, the full compat suite, trap/zero/strict policies
 #   6. the android_native_app_glue contract game (looper, input, choreographer)
@@ -469,7 +470,7 @@ fi
 # ── 1. the runner ─────────────────────────────────────────────────────
 # The runtime's sources (build-tsp.sh compiles the same list for the device).
 RUNTIME_SRCS="$SRC/runner.c $SRC/activity.c $SRC/androidshim.c $SRC/inputshim.c $SRC/looper.c \
-$SRC/jnienv.c $SRC/jnibase.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/apkzip.c \
+$SRC/jnienv.c $SRC/jnibase.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/sdlrun.c $SRC/apkzip.c \
 $SRC/inflate.c $SRC/apkmeta.c $SRC/launchkind.c \
 $SRC/wavmix.c $SRC/oggvorbis.c \
 $SRC/device.c $SRC/logshim.c $SRC/openslessim.c $SRC/aaudiosim.c $SRC/surface.c $SRC/eglpresent.c $SRC/dlport.c \
@@ -611,6 +612,33 @@ expect "a button press reaches onKeyDownNative as a KeyEvent" "$WORK/gameact.log
 expect "and its release onKeyUpNative" "$WORK/gameact.log" "[gameact] onKeyUpNative keyCode=96"
 expect "teardown ends in terminateNativeCode" "$WORK/gameact.log" "[gameact] terminateNativeCode handle=ok"
 expect_not "every native got the handle initializeNativeCode returned" "$WORK/gameact.log" "handle=WRONG"
+
+# ── 4d. an SDL2 game (its SDL_main starts in Java's SDLActivity) ─────
+# SDL2's Java class is the only caller of the game's SDL_main. The runtime
+# plays that side itself (src/sdlrun.c): define org.libsdl.app.SDLActivity,
+# nativeSetupJNI, the surface size and callbacks, then nativeRunMain on a
+# thread. The fake glue records each call in SDLActivity's order; the driver
+# must also answer the Java getNativeSurface SDL's window code asks for.
+echo "== SDL2 game driver (SDLActivity's Java side, in C) =="
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" -shared -fPIC -fvisibility=hidden "$HERE/fake_sdl2app.c" \
+    -o "$LIBDIR/libfake_sdl2app.so"
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/sdlapp_test.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/sdlrun.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" \
+    "$SRC/inflate.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
+    "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
+    -o "$WORK/sdlapp" $JNILIBS -pthread -lm -ldl
+run_to "$WORK/sdlapp.log" env ANDROIDPAK_SDL_TEST_ROOT="$WORK/sdlapp-data" ANDROIDRT_SMOKE_FRAMES=60 \
+    "$WORK/sdlapp" "$LIBDIR/libfake_sdl2app.so"
+expect_rc "the SDL2 driver runs a fake SDL2 game" 0
+expect "every SDL2 driver check passed" "$WORK/sdlapp.log" "SUCCESS: every SDL2 driver check passed"
+expect "nativeSetupJNI is called first" "$WORK/sdlapp.log" "[fakesdl2] nativeSetupJNI"
+expect "the panel size reaches SDL's screen-resolution call" "$WORK/sdlapp.log" "[fakesdl2] nativeSetScreenResolution 1280x720"
+expect "the surface exists before the game runs" "$WORK/sdlapp.log" "[fakesdl2] onNativeSurfaceCreated"
+expect "SDL_main runs through nativeRunMain" "$WORK/sdlapp.log" "[fakesdl2] nativeRunMain library=$LIBDIR/libfake_sdl2app.so function=SDL_main"
+expect "SDL's Java getNativeSurface answers the window" "$WORK/sdlapp.log" \
+    "[androidrt][sdl] getNativeSurface answered a Surface with window 1280x720"
+expect_not "SDL never gets a windowless Surface" "$WORK/sdlapp.log" "getNativeSurface answered nothing"
+expect_not "the app's own main is not called by another route" "$WORK/sdlapp.log" "exports no ANativeActivity_onCreate"
 
 # ── 5. NDK-shaped games ───────────────────────────────────────────────
 echo "== NDK-shaped games (versioned stub libc.so etc.) =="

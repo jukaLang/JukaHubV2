@@ -279,11 +279,15 @@ profile runtime](GAME_PROFILES.md) is the hub's side of exactly this path:
   JukaHub log — that symbol is the next shim to write
   ([player/androidrt/README.md](../player/androidrt/README.md)). The staging
   dir is deleted after the game exits.
-* **Room for the launch.** Before anything is staged the free memory
-  (`/proc/meminfo`) is checked against the staged bytes plus a runtime
-  budget; a launch that would not leave the hub itself alive is refused with
-  the numbers, and `JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB` (MiB, `0` disables)
-  opts out. The pre-flight lives in [player/androidpak.go](../player/androidpak.go).
+* **Room for the launch.** Before anything is staged the launch is measured
+  against the staged bytes plus a runtime budget and the room the hub keeps
+  for itself. The measure is the hub's headroom (`MemAvailable` plus the swap
+  credit, as every other start gate counts it), and being short is not a
+  refusal by itself: JukaHub frees what it can first — its caches and idle
+  helpers and the kernel's page cache, which the APK and the hub's own reading
+  have just filled — and only a launch still short after that is refused, with
+  the numbers. `JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB` (MiB, `0` disables) opts out.
+  The pre-flight lives in [player/androidpak.go](../player/androidpak.go).
 * **Input.** The runtime hands games a real `AInputQueue` fed from the
   device's `/dev/input/event*` by the evdev reader; `ANDROIDPAK_INPUT=off`
   launches without it (the game keeps running, just blind), and a node set

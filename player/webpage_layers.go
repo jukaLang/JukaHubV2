@@ -245,11 +245,14 @@ const webMaxLayerDepth = 4
 
 // --- Parser ------------------------------------------------------------------
 
-// webStyleIsAnchor reports a positioned element: the containing block of the
-// absolutely positioned boxes inside it. Such an element always gets a box,
-// so layout can find its rectangle.
+// webStyleIsAnchor reports an element the absolutely positioned boxes inside
+// it are placed against: a positioned one, or one that establishes a
+// containing block through containment — a transform, a filter, contain:
+// paint, and the rest of webContainingBlockProperty — even though it is not
+// positioned (CSS Position 3 §2, CSS Transforms §3). Such an element always
+// gets a box, so layout can find its rectangle.
 func webStyleIsAnchor(st *webStyle) bool {
-	return st.Position != webPositionStatic || st.Sticky
+	return st.Position != webPositionStatic || st.Sticky || st.ContainsBlock
 }
 
 // webStackingContext reports an element whose box starts a stacking context
@@ -375,15 +378,25 @@ func (p *webParser) wantsLayer(style *webStyle) bool {
 	if style.Position != webPositionAbsolute && style.Position != webPositionFixed {
 		return false
 	}
-	if style.Position == webPositionAbsolute {
+	if style.Position == webPositionFixed {
+		// A fixed box is placed against the screen unless a containment
+		// ancestor holds it; only such an ancestor counts here, and then even
+		// a screen-sized box is that ancestor's overlay and a layer.
 		for i := range p.stack {
 			f := &p.stack[i]
-			if f.el.tag == "html" || f.el.tag == "body" {
-				continue
-			}
-			if (f.kind == "block" || f.kind == "list") && webStyleIsAnchor(&f.style) {
+			if (f.kind == "block" || f.kind == "list") && f.style.ContainsBlock {
 				return true
 			}
+		}
+		return !webLayerCoversScreen(style)
+	}
+	for i := range p.stack {
+		f := &p.stack[i]
+		if f.el.tag == "html" || f.el.tag == "body" {
+			continue
+		}
+		if (f.kind == "block" || f.kind == "list") && webStyleIsAnchor(&f.style) {
+			return true
 		}
 	}
 	return !webLayerCoversScreen(style)
@@ -601,6 +614,49 @@ func webStackingProperty(name, value string) bool {
 		return false
 	}
 	return true
+}
+
+// webContainingBlockProperty reports a declaration that makes its element the
+// containing block of the absolutely and fixed positioned boxes inside it,
+// as CSS does without the element being positioned (CSS Position 3 §2, CSS
+// Transforms §3, CSS Containment §2): any transform or individual
+// translate/rotate/scale, a filter or backdrop filter, perspective,
+// contain: layout/paint/strict/content, will-change naming one of those, and
+// content-visibility/container-type (which establish layout containment).
+// Opacity, isolation, a blend mode, a clip path and a mask do not: they only
+// start a stacking context (webStackingProperty).
+func webContainingBlockProperty(name, value string) bool {
+	v := strings.ToLower(strings.TrimSpace(value))
+	switch v {
+	case "", "none", "auto", "normal", "initial", "unset", "inherit", "revert", "revert-layer", "visible":
+		return false
+	}
+	switch name {
+	case "transform", "-webkit-transform", "translate", "rotate", "scale",
+		"filter", "-webkit-filter", "backdrop-filter", "-webkit-backdrop-filter", "perspective":
+		return true
+	case "contain":
+		for _, part := range webCSSSpaceFields(v) {
+			switch part {
+			case "layout", "paint", "strict", "content":
+				return true
+			}
+		}
+		return false
+	case "will-change":
+		for _, part := range strings.Split(v, ",") {
+			switch strings.TrimSpace(part) {
+			case "transform", "translate", "rotate", "scale", "filter", "backdrop-filter", "perspective", "contain":
+				return true
+			}
+		}
+		return false
+	case "content-visibility":
+		return v == "auto" || v == "hidden"
+	case "container-type":
+		return v == "size" || v == "inline-size"
+	}
+	return false
 }
 
 // layerMarker leaves an empty block in the flow where a layer's root is about
@@ -886,7 +942,7 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 			break
 		}
 	}
-	anchor, onPage, clip, hasClip := l.layerAnchor(first, info, padX, contentW, pageH)
+	anchor, onPage, clip, hasClip, contained := l.layerAnchor(first, info, padX, contentW, pageH)
 	if layered && info.parent != 0 {
 		// Inside another layer the containing block is that layer's box, never
 		// the page: a caption at `bottom: 0` sits at its card's foot, not after
@@ -1071,8 +1127,10 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 	// vertical ones against the screen), and translate() moves the box by
 	// lengths and by percentages of its own size: the `left: 50%; transform:
 	// translate(-50%, -50%)` centring idiom.
-	// A fixed box inside another layer stays with that layer.
-	fixed := st.Position == webPositionFixed && info.parent == 0
+	// A fixed box inside another layer stays with that layer, and one held by
+	// a containment ancestor (a filtered wrapper, a transformed card) is
+	// fixed to that ancestor, not pinned to the screen.
+	fixed := st.Position == webPositionFixed && info.parent == 0 && !contained
 	vertical := anchor.H
 	if fixed {
 		vertical = webViewHeightPx(scale, pageH)
@@ -1231,13 +1289,20 @@ func webViewHeightPx(scale float64, fallback int32) int32 {
 // none, and the whole page width for a fixed box (its containing block is the
 // viewport). onPage reports the page; clip is the overflow clip the layer is
 // cut to, when hasClip (layerClip).
-func (l *webLayouter) layerAnchor(first webBlock, info webLayerInfo, padX, contentW, pageH int32) (anchor sdl.Rect, onPage bool, clip sdl.Rect, hasClip bool) {
+func (l *webLayouter) layerAnchor(first webBlock, info webLayerInfo, padX, contentW, pageH int32) (anchor sdl.Rect, onPage bool, clip sdl.Rect, hasClip, contained bool) {
 	if info.style.Position == webPositionFixed {
-		return sdl.Rect{X: 0, Y: 0, W: contentW + 2*padX, H: pageH}, true, sdl.Rect{}, false
+		// A fixed box is placed against the screen unless a containment
+		// ancestor holds it (webContainingBlockProperty). A merely positioned
+		// ancestor does not: CSS keeps a fixed box on the screen.
+		if rect, id, found := l.containmentAnchor(first, info); found {
+			clip, hasClip := l.layerClip(first.Boxes[:min(info.outerBoxes, len(first.Boxes))], id, rect)
+			return rect, false, clip, hasClip, true
+		}
+		return sdl.Rect{X: 0, Y: 0, W: contentW + 2*padX, H: pageH}, true, sdl.Rect{}, false, false
 	}
 	page := sdl.Rect{X: padX, Y: 0, W: contentW, H: pageH}
 	if l.doc == nil {
-		return page, true, sdl.Rect{}, false
+		return page, true, sdl.Rect{}, false, false
 	}
 	for i := min(info.outerBoxes, len(first.Boxes)) - 1; i >= 0; i-- {
 		id := first.Boxes[i]
@@ -1252,10 +1317,30 @@ func (l *webLayouter) layerAnchor(first webBlock, info webLayerInfo, padX, conte
 			// theme's #page) is the page itself.
 			onPage := rect.Y <= l.rowH && rect.Y+rect.H >= pageH-2*l.rowH
 			clip, hasClip := l.layerClip(first.Boxes[:i+1], id, rect)
-			return rect, onPage, clip, hasClip
+			return rect, onPage, clip, hasClip, box.style.ContainsBlock
 		}
 	}
-	return page, true, sdl.Rect{}, false
+	return page, true, sdl.Rect{}, false, false
+}
+
+// containmentAnchor is the innermost ancestor box that holds a fixed layer
+// through containment (webStyle.ContainsBlock): the transformed, filtered or
+// contained wrapper the page fixed the box to, with its rectangle.
+func (l *webLayouter) containmentAnchor(first webBlock, info webLayerInfo) (sdl.Rect, int, bool) {
+	if l.doc == nil {
+		return sdl.Rect{}, 0, false
+	}
+	for i := min(info.outerBoxes, len(first.Boxes)) - 1; i >= 0; i-- {
+		id := first.Boxes[i]
+		box, ok := l.doc.Boxes[id]
+		if !ok || !box.style.ContainsBlock {
+			continue
+		}
+		if rect, found := l.boxFlowRect(id); found {
+			return rect, id, true
+		}
+	}
+	return sdl.Rect{}, 0, false
 }
 
 // layerClip is the overflow clip of a layer whose containing block is the

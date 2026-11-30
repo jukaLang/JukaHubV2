@@ -1,5 +1,26 @@
 # Hardware validation log
 
+## 2026-11-30 — Startup lock over sleep, Live Builder and the settings restore (pending)
+
+SEC-30's data side is covered by the suite
+(`TestLiveBuilderRefusesWhileTheStartupLockIsUp`,
+`TestSleepGameWaitsForStartupUnlock`, `TestSleepGameWaitsForArmedWakeLock`,
+`TestFrameDrainResumesParkedGame`, `TestBootLockPowerHit`,
+`TestConfigHistoryRestoreSurvivesExitSaves`,
+`TestSnapshotMustBeSettingsAndAWriteFailureStopsTheRestore`): the builder's 423
+with the CORS preflight still answered, the wake parking a stopped game behind
+the lock and the first free frame resuming it once, the power row's hit boxes,
+the lock keys carried through a config-history restore, and a snapshot that is
+not a settings document — or cannot be written — refused without changing
+anything. What no test here can show is the device: a real sleep with
+"Lock when" = after sleep and = wake over a paused game (it must not draw or
+run behind the code screen, and must resume on the first real unlock), the
+Live Builder's refusal seen from a browser on another machine, a plugin's
+`onStartup` held until the unlock (and still run when the unlock comes before
+the plugin scan), and the one-time PBKDF2 calibration on the A523 (the log
+should record the measured time and iteration count). No handheld was
+available, so none of this was seen.
+
 ## 2026-11-29 — Storage by kind, clean-up and the card's dirty flag (pending)
 
 SYS-8's data side is covered by the suite (`TestStorageKindTotalsCountsEachRootOnce`,

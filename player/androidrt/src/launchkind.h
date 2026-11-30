@@ -1,13 +1,13 @@
 /* launchkind.h — what kind of entry the manifest's activity has, decided from
  * the APK's own DEX rather than from a class list.
  *
- * The runner needs this before it starts anything: a NativeActivity and a
- * GameActivity have a native entry point, and a plain framework Activity has
- * none — its `onCreate` is bytecode that calls `initialize(...)`, and this
- * runtime executes no bytecode. Deciding it up front is the difference between
- * "starts and runs" and a process that waits for a native main nobody will
- * ever call (Shattered Pixel Dungeon's libGDX launcher used to idle exactly
- * that way).
+ * The runner needs this before it starts anything: a NativeActivity, a
+ * GameActivity and an SDLActivity each have a native entry point, and a plain
+ * framework Activity has none — its `onCreate` is bytecode that calls
+ * `initialize(...)`, and this runtime executes no bytecode. Deciding it up
+ * front is the difference between "starts and runs" and a process that waits
+ * for a native main nobody will ever call (Shattered Pixel Dungeon's libGDX
+ * launcher used to idle exactly that way).
  *
  * The superclass lookup is injected so the decision is testable without an
  * APK: the runner passes the DEX index, tests pass a table.
@@ -22,7 +22,11 @@ typedef int (*ApakSuperOf)(const char *cls, const char **superName);
 enum {
     APAK_LAUNCH_NATIVE = 0,   /* android.app.NativeActivity, or unknown */
     APAK_LAUNCH_GAMEACTIVITY = 1, /* (a subclass of) androidx GameActivity */
-    APAK_LAUNCH_JAVA_ONLY = 2 /* a framework Activity with nothing native between */
+    APAK_LAUNCH_JAVA_ONLY = 2, /* a framework Activity with nothing native between */
+    /* (a subclass of) org.libsdl.app.SDLActivity: SDL2's Java activity is the
+     * only caller of the game's SDL_main, and this runtime plays that part
+     * itself (sdlrun.c) instead of refusing the APK. */
+    APAK_LAUNCH_SDL2 = 3
 };
 
 /* `activity` is the manifest's activity in either spelling ("a.b.C" or

@@ -64,11 +64,24 @@ case "$SNAPSHOT" in
     [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;;
     *) echo "build-root: SNAPSHOT must be YYYYMMDDTHHMMSSZ" >&2; exit 2 ;;
 esac
-MIRROR="http://snapshot.ubuntu.com/ubuntu/$SNAPSHOT"
-# The same dated snapshot over HTTPS is the fallback transport: a single
-# failed package (libc-bin here) is usually a transient mirror fetch, and
-# neither address moves the build away from the pinned snapshot.
-MIRROR_TLS="https://snapshot.ubuntu.com/ubuntu/$SNAPSHOT"
+# The snapshot service's plain HTTP address is no use on the runners: every
+# request there answers 301 to the HTTPS address, and behind the 301 wget's
+# own retries are minutes per file before "E: Failed getting release file".
+# HTTPS answers that same file in seconds. Keep the dated snapshot pinned;
+# MIRROR is an explicit override for an operator who needs a different
+# transport, never a silent move to a live mirror.
+MIRROR="${MIRROR:-https://snapshot.ubuntu.com/ubuntu/$SNAPSHOT}"
+# One attempt must not stall a job forever on a dead connection. The cap is
+# generous because the snapshot service answers a cold fetch slowly rather
+# than refusing it: eight arm64 .deb files fetched one after another took 0.8 s
+# to 51 s each (six of them around 20 s), which is ~10 minutes for minbase's
+# ~30 packages. A cap low enough for a stalled try would abort a healthy one.
+DEBOOTSTRAP_TIMEOUT="${DEBOOTSTRAP_TIMEOUT:-900}"
+DEBOOTSTRAP_TRIES="${DEBOOTSTRAP_TRIES:-2}"
+case "$DEBOOTSTRAP_TRIES" in
+    [1-9]) ;;
+    *) echo "build-root: DEBOOTSTRAP_TRIES must be 1-9" >&2; exit 2 ;;
+esac
 # The logs of create's steps, on the runner (the builds keep theirs inside
 # the root, under /tmp).
 LOG_DIR="${RUNNER_TEMP:-/tmp}/jukahub-build-root-logs"
@@ -144,33 +157,40 @@ try_quietly() {
 
 # debootstrap fetches each package separately. A single failed fetch (in
 # CI: "Couldn't download packages: libc-bin") leaves a partial root that
-# cannot be resumed, so each try starts from an empty directory. Two tries
-# per transport, then the HTTPS address for the very same SNAPSHOT, keep the
-# build on a dated, reproducible archive instead of silently moving to a
-# live mirror.
+# cannot be resumed, so each try starts from an empty directory.
+# DEBOOTSTRAP_TRIES tries against the pinned HTTPS snapshot, each with a
+# wall-clock cap, keep the build dated and reproducible instead of silently
+# moving to a live mirror. The .debs go to a cache on the runner, outside the
+# root each try deletes, so a retry repacks what the failed try already had.
 debootstrap_root() {
-    cr_ok=0
-    cr_try=1
-    for cr_mirror in "$MIRROR" "$MIRROR_TLS"; do
-        cr_pair=1
-        while [ "$cr_pair" -le 2 ]; do
-            sudo rm -rf "$ROOTFS" 2> /dev/null || true
-            if try_quietly "debootstrap-$cr_try" sudo debootstrap --variant=minbase --arch=arm64 \
-                --include=ca-certificates \
-                --keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg \
-                focal "$ROOTFS" "$cr_mirror"; then
-                cr_ok=1
-                break 2
-            fi
-            echo "build-root: debootstrap try $cr_try failed ($cr_mirror); retrying" >&2
-            cr_pair=$((cr_pair + 1))
-            cr_try=$((cr_try + 1))
-        done
-    done
-    if [ "$cr_ok" -ne 1 ]; then
-        echo "build-root: debootstrap could not fetch the pinned $SNAPSHOT archive" >&2
-        exit 1
+    cr_cache="$LOG_DIR/debootstrap-cache"
+    mkdir -p "$cr_cache"
+    cr_wrap=""
+    if command -v timeout > /dev/null 2>&1; then
+        cr_wrap="timeout $DEBOOTSTRAP_TIMEOUT"
     fi
+    cr_try=1
+    while [ "$cr_try" -le "$DEBOOTSTRAP_TRIES" ]; do
+        sudo rm -rf "$ROOTFS" 2> /dev/null || true
+        # Each try is quiet until it ends, so name it before the silence: a
+        # slow snapshot and a stalled one look the same in the job log.
+        echo "    debootstrap-$cr_try: $MIRROR (capped at ${DEBOOTSTRAP_TIMEOUT} s)"
+        # shellcheck disable=SC2086
+        if try_quietly "debootstrap-$cr_try" sudo $cr_wrap debootstrap --variant=minbase --arch=arm64 \
+            --include=ca-certificates --cache-dir="$cr_cache" \
+            --keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg \
+            focal "$ROOTFS" "$MIRROR"; then
+            return 0
+        fi
+        if [ "$cr_try" -lt "$DEBOOTSTRAP_TRIES" ]; then
+            echo "build-root: debootstrap try $cr_try failed ($MIRROR); retrying" >&2
+        else
+            echo "build-root: debootstrap try $cr_try failed ($MIRROR)" >&2
+        fi
+        cr_try=$((cr_try + 1))
+    done
+    echo "build-root: debootstrap could not fetch the pinned $SNAPSHOT archive" >&2
+    exit 1
 }
 
 create() {
@@ -196,8 +216,12 @@ create() {
         'path-exclude=/usr/share/man/*' 'path-exclude=/usr/share/info/*' \
         'path-exclude=/usr/share/locale/*' \
         | sudo tee "$ROOTFS/etc/dpkg/dpkg.cfg.d/jukahub-build-root" > /dev/null
+    # Snapshot fetches are slow but rarely dead; apt's own 120 s read timeout,
+    # left alone, is minutes of stillness per stalled file inside a step that
+    # then installs a few hundred packages.
     printf '%s\n' 'Acquire::Languages "none";' \
         'Acquire::Check-Valid-Until "false";' \
+        'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' \
         | sudo tee "$ROOTFS/etc/apt/apt.conf.d/99jukahub-build-root" > /dev/null
     # The security and bug-fix updates too. The helpers build their own
     # checksum-pinned OpenSSL in native mode (TEST-16); libssl-dev is kept for

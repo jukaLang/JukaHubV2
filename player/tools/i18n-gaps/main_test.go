@@ -76,10 +76,12 @@ func TestPartWithoutItsMainIsRefused(t *testing.T) {
 	}
 }
 
-// TestPartPatternCollisionIsReported: exact keys from the main file win, but
-// a part's patterns are appended and re-sorted with the main file's, so a
-// duplicate pattern has no defined winner and must not pass CI.
-func TestPartPatternCollisionIsReported(t *testing.T) {
+// TestPartPatternDefersToMain: a part's pattern that repeats one of the main
+// file's is not an ambiguity. The player appends the part's patterns and
+// re-sorts stably by literal length; an identical pattern has the same length,
+// so the main file's stays first and wins, exactly like an exact key. CI must
+// not fail on it.
+func TestPartPatternDefersToMain(t *testing.T) {
 	dir := t.TempDir()
 	writeCatalogues(t, dir, map[string]string{
 		"en.json":      `{"language":"en","strings":{"%d games":"%d games"}}`,
@@ -89,8 +91,11 @@ func TestPartPatternCollisionIsReported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if joined := strings.Join(r.problems, "\n"); !strings.Contains(joined, "redefines a main pattern") {
-		t.Fatalf("problems = %v", r.problems)
+	if len(r.problems) != 0 {
+		t.Fatalf("a part repeating the main pattern was called a defect: %v", r.problems)
+	}
+	if got := r.strings["en"]["%d games"]; got != "%d games" {
+		t.Fatalf("the part's pattern won: %q", got)
 	}
 }
 

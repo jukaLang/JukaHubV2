@@ -190,7 +190,7 @@ int main(int argc, char **argv) {
     static char libDir[4096], dataRoot[3072], cacheDir[4096];
     static ApakManifest manifest;
     const char *data;
-    int gameActivity = 0;
+    int gameActivity = 0, sdl2 = 0;
 #endif
 
     /* Harmless on purpose: no environment, no files, no GPU — it only proves
@@ -331,6 +331,13 @@ int main(int argc, char **argv) {
                 return 3;
             }
             gameActivity = launchKind == 1;
+            sdl2 = launchKind == 3;
+            if (sdl2)
+                fprintf(stderr,
+                        "[androidrt] %s: activity %s is an SDL2 game (a subclass of\n"
+                        "[androidrt]   org.libsdl.app.SDLActivity) — its SDL_main starts through this\n"
+                        "[androidrt]   runtime's own SDLActivity side, not Java.\n",
+                        manifest.package, manifest.activity);
         }
         runner.finishOnPrimaryThreadExit =
             strcmp(manifest.package, "com.anathemasit.penguindash") == 0 ||
@@ -378,6 +385,25 @@ int main(int argc, char **argv) {
     if (!game) {
         fprintf(stderr, "[androidrt] could not load %s: %s\n", libPath, apak_ldLastError());
         return 2;
+    }
+    if (sdl2) {
+        const char *func = apak_ldSymSelf(game, "SDL_main") ? "SDL_main" : "main";
+        int status;
+        fprintf(stderr, "[androidrt] lifecycle: SDL2 game, starting %s from %s\n", func, runner.mainLib);
+#ifdef JUKAHUB_EVDEV
+        {
+            const char *inputOpt = getenv("ANDROIDPAK_INPUT");
+            if (!inputOpt || strcmp(inputOpt, "off") != 0) android_inputStartEvdev(manifest.package);
+        }
+#endif
+        runner.running = 1;
+        status = runSdl2Activity(&runner, libPath, func);
+        fprintf(stderr, "[androidrt] lifecycle: done, exit status %d\n", status);
+        apak_jniReport();
+        apak_presentShutdown();
+        fflush(stdout);
+        fflush(stderr);
+        _exit(status);
     }
     onCreate = apak_ldSymSelf(game, entry);
     /* Named steps under ANDROIDPAK_DEBUG: which of them a title stops in is the

@@ -48,6 +48,9 @@ static const FixtureClass kClasses[] = {
     {"b", "c"},
     {"c", "android/app/Activity"},
     {"com/example/gamesdk/MyGameActivity", "com/google/androidgamesdk/GameActivity"},
+    /* Julius 1.8.0 (com.github.bvschaik.julius): its launcher extends SDL2's
+     * Java activity, whose onCreate is the only caller of the game's SDL_main. */
+    {"com/github/bvschaik/julius/JuliusMainActivity", "org/libsdl/app/SDLActivity"},
     {"com/example/other/NotAnActivity", "java/lang/Object"},
     {NULL, NULL},
 };
@@ -93,9 +96,12 @@ int main(void) {
     CHECK("GameActivity is driven",
           apak_launchKind("com.google.androidgamesdk.GameActivity",
                           superOfFixture) == APAK_LAUNCH_GAMEACTIVITY);
-    CHECK("a subclass of GameActivity is driven",
-          apak_launchKind("com.example.gamesdk.MyGameActivity",
-                          superOfFixture) == APAK_LAUNCH_GAMEACTIVITY);
+        CHECK("a subclass of GameActivity is driven",
+          apak_launchKind("com.example.gamesdk.MyGameActivity", superOfFixture) == APAK_LAUNCH_GAMEACTIVITY);
+    CHECK("an SDL2 game is driven through its own SDLActivity side",
+          apak_launchKind("com.github.bvschaik.julius.JuliusMainActivity", superOfFixture) == APAK_LAUNCH_SDL2);
+    CHECK("SDLActivity itself is classified as SDL2, not as bytecode",
+          apak_launchKind("org.libsdl.app.SDLActivity", superOfFixture) == APAK_LAUNCH_SDL2);
 
     /* Depth and degeneracy: the walk is bounded, and "cannot tell" is not
      * "cannot run" — an unreadable chain keeps the title on the native path,

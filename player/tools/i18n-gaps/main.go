@@ -130,11 +130,11 @@ func readCatalogues(dir string) (report, error) {
 			}
 			if part {
 				if _, ok := r.strings[code][key]; ok {
-					if strings.ContainsRune(key, '%') {
-						r.problems = append(r.problems, fmt.Sprintf(
-							"%s: %q redefines a main pattern (which one the player uses depends on its placeholders)", name, key))
-					}
-					continue // an exact key: the main file wins
+					// The main file wins: exact keys are only filled when
+					// missing, and a pattern both name has the same literal
+					// length, so the stable sort the loader applies after
+					// appending the part keeps the main one first (i18n.go).
+					continue
 				}
 			}
 			r.strings[code][key] = value

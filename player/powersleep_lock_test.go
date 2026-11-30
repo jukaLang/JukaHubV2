@@ -68,6 +68,44 @@ func TestSleepGameWaitsForArmedWakeLock(t *testing.T) {
 	}
 }
 
+// TestFrameDrainResumesParkedGame: the frame drain in bootLockTick — not the
+// unlock path — is what gives back a game parked after a wake lock that never
+// came up. The tick must do nothing while the lock is up, and resume exactly
+// once on the first frame that finds the screen free (bootlock.go).
+func TestFrameDrainResumesParkedGame(t *testing.T) {
+	var h holdCounter
+	prevMode := bootLock.mode
+	defer func() {
+		bootLock.mode = prevMode
+		bootLockUp.Store(false)
+		bootLockWakeArmed.Store(false)
+		bootLockSlept.Store(false)
+	}()
+	bootLock.mode = bootLockModeOff
+	bootLockWakeArmed.Store(true)
+	powerSleepRelease(h.held(4545))
+	if h.resumed.Load() != 0 || !powerSleepParked.Load() {
+		t.Fatalf("resumed %d times, parked=%v before any frame", h.resumed.Load(), powerSleepParked.Load())
+	}
+	// The lock went up with the next frame and is still up: the drain waits.
+	bootLockUp.Store(true)
+	bootLockTick(&Config{})
+	if h.resumed.Load() != 0 {
+		t.Fatal("a frame resumed the game behind the lock")
+	}
+	// The unlock clears the flag; the next frame, not the unlock itself, gives
+	// the game back.
+	bootLockUp.Store(false)
+	bootLockTick(&Config{})
+	if h.resumed.Load() != 1 || powerSleepParked.Load() {
+		t.Fatalf("resumed %d times, parked=%v after the free frame", h.resumed.Load(), powerSleepParked.Load())
+	}
+	bootLockTick(&Config{})
+	if h.resumed.Load() != 1 {
+		t.Fatalf("a second frame resumed it again (%d)", h.resumed.Load())
+	}
+}
+
 // TestParkedSleepResumesWhenNoLockComes: the lock can be switched off while
 // "Lock when" is still wake, and the release can park after the frame that
 // would have drained it. Nothing waits for an unlock then; the frame drain

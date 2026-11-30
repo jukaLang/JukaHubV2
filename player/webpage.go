@@ -803,6 +803,17 @@ type webStyle struct {
 	// a mask (webStackingProperty) — so a z-index inside it orders only what
 	// is inside it. Not inherited.
 	Isolate bool
+	// ContainsBlock marks an element that is the containing block of the
+	// absolutely and fixed positioned boxes inside it through a containment
+	// property — a transform or the individual translate/rotate/scale, a
+	// filter or backdrop filter, perspective, contain: layout/paint,
+	// will-change of one of them, content-visibility or container-type — as
+	// CSS does even though the element is not positioned. A badge in a
+	// `transform: translateZ(0)` card then sits on the card instead of at the
+	// page's corner, and a fixed bar inside a filtered wrapper stays in the
+	// wrapper instead of pinning to the screen (webpage_layers.go). Not
+	// inherited.
+	ContainsBlock bool
 	// InsetPct keeps percentage top/right/bottom/left values (in that order;
 	// 0 for a length or auto). A positioned box resolves them against its
 	// containing block, where `left: 50%` is half the anchor's width.
@@ -9069,6 +9080,20 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 			st.Isolate = true
 		}
 	}
+	// A containment property also makes the element the containing block of
+	// the positioned boxes inside it, even though it is not positioned: CSS
+	// Transforms §3, CSS Containment §2, CSS Position 3 §2. Big news cards
+	// park badges and captions in a `transform: translateZ(0)` or
+	// `contain: paint` tile, not in a `position: relative` one.
+	for _, key := range [...]string{
+		"transform", "translate", "rotate", "scale",
+		"filter", "-webkit-filter", "backdrop-filter", "-webkit-backdrop-filter",
+		"perspective", "contain", "will-change", "content-visibility", "container-type",
+	} {
+		if v, ok := decls[key]; ok && webContainingBlockProperty(key, v) {
+			st.ContainsBlock, st.Isolate = true, true
+		}
+	}
 	if v, ok := decls["text-transform"]; ok {
 		st.Transform = webTextTransform(v)
 	}
@@ -13308,7 +13333,7 @@ func webResetElementStyle(st *webStyle) {
 	st.HasBoxShadow, st.BoxShadowX, st.BoxShadowY = false, 0, 0
 	st.BoxShadowColor, st.HasBoxShadowColor = sdl.Color{}, false
 	st.BoxShadowBlur, st.BoxShadowSpread = 0, 0
-	st.HasTranslate, st.Isolate = false, false
+	st.HasTranslate, st.Isolate, st.ContainsBlock = false, false, false
 	st.TranslateX, st.TranslateY, st.TranslatePctX, st.TranslatePctY = 0, 0, 0, 0
 	st.InsetPct = [4]float64{}
 	st.LineClamp = 0

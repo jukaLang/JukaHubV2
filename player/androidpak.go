@@ -35,6 +35,7 @@ package main
 
 import (
 	"archive/zip"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -148,6 +149,19 @@ func androidPakStageWanted(slash, chosenPrefix string, assets bool) bool {
 // fit, with the numbers in the panel instead of a mystery crash.
 var androidPakMemInfoPath = "/proc/meminfo"
 
+// The pre-flight's two side effects, as seams. androidpak_mem_test.go drives
+// the decision through them: the headroom measure reads this machine's
+// /proc/meminfo and /proc/swaps (and Windows has neither), and the free-up
+// stops JukaHub's helpers and drops the kernel's page cache — neither should
+// happen as a side effect of a test, and a 1 GB handheld's boundary case
+// cannot be reproduced by reading the test machine's /proc anyway.
+var (
+	androidPakHeadroomMB = memHeadroomMB
+	androidPakFreeRoom   = func(ctx context.Context, needMB uint64) bool {
+		return memFreeEnsure(ctx, needMB, memFreeGame, "an Android game")
+	}
+)
+
 const (
 	// bionic loader + shim libraries + a typical NDK game's heap/GL command
 	// stream. Deliberately generous — the point is catching the launches
@@ -156,6 +170,13 @@ const (
 
 	// Room the hub itself needs to keep running while the game plays.
 	androidPakHubReserve = 96 << 20
+
+	// androidPakPreflightWait bounds the free-up a launch that is short gets
+	// before it is refused. The launch is already on a goroutine of its own
+	// (the Games Library, the APK Store and the Game Profiles panel all start
+	// AndroidPak games in the background), so seconds here are invisible; they
+	// keep a hopeless launch from stalling the row for longer.
+	androidPakPreflightWait = 8 * time.Second
 )
 
 // androidPakStageFootprint sums the uncompressed sizes of the entries
@@ -225,18 +246,35 @@ func androidPakHubReserveBytes() int64 {
 	return reserve
 }
 
-// androidPakPreflightFloor returns the minimum MemAvailable the launch
-// needs: staged bytes + runtime overhead + the hub's own reserve. The sums
+// androidPakPreflightFloor returns the minimum headroom the launch needs:
+// staged bytes + runtime overhead + the hub's own reserve. The sums
 // saturate: a size an APK declares cannot wrap the floor below zero.
-func androidPakPreflightFloor(stageFootprint int64) int64 {
-	return satAddBytes(satAddBytes(stageFootprint, androidPakRuntimeOverhead), androidPakHubReserveBytes())
+func androidPakPreflightFloor(stageFootprint, reserve int64) int64 {
+	return satAddBytes(satAddBytes(stageFootprint, androidPakRuntimeOverhead), reserve)
 }
 
-// androidPakPreflight checks, before anything is staged, that the device
-// plausibly has room for the launch. A readable but too-small MemAvailable
-// is a refusal with the exact numbers; an unreadable or unparseable meminfo
-// lets the launch proceed — this check must never block a launch it cannot
-// actually know about.
+// androidPakPreflightMB is a byte floor in whole MiB, rounded up: the free-up
+// and the headroom read-out count MiB, and a floor of 333.4 MiB still needs
+// 334 to be met.
+func androidPakPreflightMB(floor int64) uint64 {
+	if floor <= 0 {
+		return 0
+	}
+	mb := uint64(floor >> 20)
+	if floor&((1<<20)-1) != 0 {
+		mb++
+	}
+	return mb
+}
+
+// androidPakPreflight checks, before anything is staged, that the device can
+// make room for the launch. Being short is not a refusal by itself: JukaHub
+// asks memFree for the room first (memfree.go), the way the AI and speech
+// starts do, because on a 1 GB handheld the page cache the APK and the hub's
+// own reading just filled is usually most of what a launch is short of. Only
+// what is still missing afterwards is a refusal, with the exact numbers; an
+// unreadable or unparseable meminfo lets the launch proceed — this check must
+// never block a launch it cannot actually know about.
 func androidPakPreflight(apk string, libs androidPakLibs) error {
 	// JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB=0 is the documented way past the
 	// check (the refusal below says so, docs/ANDROID.md too): the floor
@@ -245,23 +283,38 @@ func androidPakPreflight(apk string, libs androidPakLibs) error {
 	if reserve == 0 {
 		return nil
 	}
+	if androidPakMemAvailable(androidPakMemInfoPath) <= 0 {
+		return nil
+	}
 	footprint, err := androidPakStageFootprint(apk, libs)
 	if err != nil {
 		return err
 	}
-	available := androidPakMemAvailable(androidPakMemInfoPath)
-	if available <= 0 {
-		return nil
+	floor := androidPakPreflightFloor(footprint, reserve)
+	// Headroom, not raw MemAvailable: every other start gate in the hub
+	// measures memHeadroomMB (MemAvailable plus the swap credit, memswap.go),
+	// and a handheld whose user turned on Extra memory (swap) must not be
+	// refused here for room it can actually get.
+	need := androidPakPreflightMB(floor)
+	if androidPakHeadroomMB(need) >= need {
+		return nil // room already there: nothing is given up for it
 	}
-	floor := androidPakPreflightFloor(footprint)
-	if available >= floor {
+	// Short: JukaHub asks memFree for the room before it decides anything
+	// (its caches, its idle helpers, the kernel's page cache the APK and the
+	// hub's own reading just filled). Only the headroom afterwards is what
+	// the refusal reports and is judged on.
+	ctx, cancel := context.WithTimeout(context.Background(), androidPakPreflightWait)
+	defer cancel()
+	androidPakFreeRoom(ctx, need)
+	have := androidPakHeadroomMB(need)
+	if have >= need {
 		return nil
 	}
 	mib := func(n int64) string { return fmt.Sprintf("%d MiB", n>>20) }
 	// The floor is staged + runtime + reserve: the hub keeps the reserve, not
 	// the runtime's share a second time.
-	return fmt.Errorf("not enough free memory for this launch: %s available, launch needs ~%s (staged %s + runtime %s, keeping %s for the hub itself) — free memory or set JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB=0 to launch anyway",
-		mib(available), mib(floor), mib(footprint), mib(androidPakRuntimeOverhead), mib(reserve))
+	return withLaunchFailureKind(launchFailureMemory, fmt.Errorf("not enough free memory for this launch: %d MiB free, launch needs ~%s (staged %s + runtime %s, keeping %s for the hub itself) — JukaHub already freed what it could; free memory or set JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB=0 to launch anyway",
+		have, mib(floor), mib(footprint), mib(androidPakRuntimeOverhead), mib(reserve)))
 }
 
 // inspectAndroidPak triages an APK read-only. If the profile asks for a

@@ -592,6 +592,9 @@ func TestWebCSSAcceptedPropertiesHaveCoverage(t *testing.T) {
 		// their effects are in CSS_SUPPORT.md's not-rendered table.
 		"isolation", "filter", "backdrop-filter", "-webkit-backdrop-filter", "mix-blend-mode", "will-change",
 		"contain", "perspective", "clip-path", "-webkit-clip-path", "mask", "mask-image", "-webkit-mask-image",
+		// Read as containing blocks for positioned descendants (2026-11-30):
+		// containment properties anchor a layer without `position`.
+		"translate", "rotate", "scale", "-webkit-transform", "-webkit-filter", "content-visibility",
 	} {
 		classified[name] = true
 	}

@@ -399,6 +399,70 @@ func TestConfigHistoryRestoreSurvivesExitSaves(t *testing.T) {
 	}
 }
 
+// TestSnapshotMustBeSettingsAndAWriteFailureStopsTheRestore: a restore writes
+// a whole settings file, so a JSON document with no settings is refused before
+// anything is touched, and a write that fails is reported as a failure — the
+// cache the restore installed is put back, so a later section save cannot
+// persist what the user was told was not restored (powertools_backend.go).
+func TestSnapshotMustBeSettingsAndAWriteFailureStopsTheRestore(t *testing.T) {
+	design, err := os.ReadFile("jukaconfig.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("jukaconfig.json", design, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prevCache, prevConfig := userConfigCache, appConfig
+	prevWrites := userConfigWritesEnabled
+	userConfigWritesEnabled = true
+	t.Cleanup(func() {
+		userConfigCache, appConfig = prevCache, prevConfig
+		userConfigWritesEnabled = prevWrites
+	})
+	cancelPendingUserConfigSave(t)
+
+	for _, body := range []string{`{}`, `{"variables":{}}`, `{"favorites":{}}`, `[]`, `not json`} {
+		if err := os.WriteFile("snapshot.json", []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := decodeUserSnapshot("snapshot.json"); err == nil {
+			t.Errorf("%s was accepted as a settings snapshot", body)
+		}
+	}
+	// A document shape the player writes (a populated Variables) passes.
+	if err := os.WriteFile("snapshot.json", []byte(`{"variables":{"reducedMotion":true}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := decodeUserSnapshot("snapshot.json")
+	if err != nil || !snap.Variables.ReducedMotion {
+		t.Fatalf("a real snapshot was refused: %v, %+v", err, snap)
+	}
+
+	// A writer that cannot save must fail the restore before it reloads the
+	// layout, and must leave the cache it found in place.
+	userConfigWritesEnabled = false
+	live, _, err := LoadXMLConfigWithFallback("jukaconfig.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	live.Variables.Custom["theme_preset"] = "Live"
+	before := &UserConfig{Variables: UserVariables{Custom: map[string]interface{}{"theme_preset": "Boot"}}}
+	userConfigCache = before
+	if err := powerRestoreUserSnapshot(live, "snapshot.json"); err == nil {
+		t.Fatal("a restore whose settings could not be written reported success")
+	}
+	if userConfigCache != before {
+		t.Fatal("a failed restore replaced the settings cache")
+	}
+	if live.Variables.Custom["theme_preset"] != "Live" {
+		t.Fatalf("a failed restore reloaded the layout: theme %v", live.Variables.Custom["theme_preset"])
+	}
+	if _, err := os.Stat("jukauser.json"); !os.IsNotExist(err) {
+		t.Fatalf("a failed restore left a settings file: %v", err)
+	}
+}
+
 // A section save (favourites, chat) hands over the cached user config, whose
 // settings are the ones read at boot. It writes the newest full save's
 // settings instead: it used to put the boot copy back over every setting and
