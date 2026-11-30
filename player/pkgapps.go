@@ -10,6 +10,9 @@ package main
 // package installs, the app folders inside it are copied into the Apps folder;
 // removing the package takes those copies away again.
 //
+// A NextUI / NX Redux pak (Tools/<platform>/<Name>.pak) is made an app first
+// (pkgpak.go), so it is listed and copied the same way.
+//
 // An app folder is a folder with a config.json and the launch file it names
 // (default launch.sh), found at the package's top, one level down
 // (DNSChanger/config.json) or under Apps/ (Apps/<Name>/config.json). Each copy
@@ -87,6 +90,16 @@ func pkgFindStockApps(pkgDir string) []string {
 			}
 		}
 	}
+	// NextUI / NX Redux paks, once pkgAdaptPaks has made them apps.
+	seen := make(map[string]bool, len(found))
+	for _, f := range found {
+		seen[filepath.ToSlash(f)] = true
+	}
+	for _, f := range pkgFindPakApps(pkgDir) {
+		if !seen[filepath.ToSlash(f)] {
+			found = append(found, f)
+		}
+	}
 	return found
 }
 
@@ -107,6 +120,7 @@ func pkgPublishApps(pkgDir, appsDir, key string) ([]string, error) {
 	if st, err := os.Stat(appsDir); err != nil || !st.IsDir() {
 		return nil, nil
 	}
+	pkgAdaptPaks(pkgDir)
 	var done []string
 	var firstErr error
 	for _, rel := range pkgFindStockApps(pkgDir) {
