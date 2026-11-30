@@ -571,7 +571,7 @@ func resolveGameLauncher(system string) string {
 	if system == html5LibrarySystem {
 		return html5LibraryLauncher
 	}
-	if system == portsLibrarySystem {
+	if system == portsLibrarySystem || system == oldBitsLibrarySystem {
 		return portsLibraryLauncher // a port is its own launcher (ports_library.go)
 	}
 	if launcher := configuredGameLauncher(system, loadGameLauncherOverrides(gameLauncherOverridesPath())); launcher != "" {

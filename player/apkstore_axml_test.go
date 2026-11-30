@@ -380,10 +380,8 @@ func TestApkStoreBuiltinCatalogue(t *testing.T) {
 	// JukaHub add it) or a download-only title whose own installer supplies
 	// the package. Both must be pinned and marked experimental; the list of
 	// titles grows, so the test checks the shape rather than a fixed set.
-	downloads := 0
 	for _, e := range data.Entries {
 		if e.downloadable() {
-			downloads++
 			if !apkStoreCatalogDownloadValid(e) || e.Status != apkStatusExperimental {
 				t.Errorf("%s ships an invalid APK download", e.ID)
 			}
@@ -395,9 +393,6 @@ func TestApkStoreBuiltinCatalogue(t *testing.T) {
 			t.Errorf("%s says it won't run but names no route that works", e.ID)
 		}
 		ids[e.ID] = true
-	}
-	for missing := range downloads {
-		t.Errorf("%s has no pinned download", missing)
 	}
 	for _, want := range []string{
 		"penguin-dash", "glory-of-rome", "gameactivity-games", "native-java-subclass", "cedinia",

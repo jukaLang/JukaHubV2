@@ -91,6 +91,13 @@ duplicates, errors, settings), runs them, and shows what they found under
 wait for the connection as before (or get one sentence from the offline
 model when there is no key).
 
+With no key at all, **every** typed question is taken: no tool fits it, so
+the installed offline model writes the answer (LOCAL_AI.md) and the reply says
+**"Offline answer."** Where neither is available the reply names both ways to
+get one — install **Offline answers** or add a Groq key — instead of refusing
+the question, and the tab's "Add a Groq API key" banner stays. The three
+tool switches no longer decide whether a typed question is accepted.
+
 ## Using it without typing
 
 - Chips above the composer: six starters, then after each answer up to three

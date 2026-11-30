@@ -1138,6 +1138,18 @@ func discordCreds() (string, string) {
 		} else {
 			discordStatus = "Discord: token is not usable"
 		}
+		// A stored community token that was encrypted on another device (the
+		// shipped config of one build carried such a value, and a reset from
+		// it copied it onto the card) can never open here. The community
+		// channel is not the owner's account, so it falls back to the token
+		// this build ships instead of leaving Chat unconfigured.
+		if strings.Contains(err.Error(), "another device") && discordChannel() == defaultDiscordChannel {
+			if shipped := discordShippedCommunityToken(); shipped != "" {
+				discordStatus = ""
+				logInfo("discord", "the stored community token was encrypted on another device; using the shipped community token")
+				return shipped, defaultDiscordChannel
+			}
+		}
 		return "", defaultDiscordChannel
 	}
 
@@ -1148,6 +1160,30 @@ func discordCreds() (string, string) {
 
 	discordStatus = ""
 	return decrypted, defaultDiscordChannel
+}
+
+// discordShippedCommunityToken is the community channel's token from the config
+// this build ships, decrypted with the key every copy carries (the shipped
+// value uses the legacy built-in key on purpose: see the test). It needs no
+// live state and reads nothing else.
+func discordShippedCommunityToken() string {
+	_, data := cfgdocShippedBytes()
+	var probe struct {
+		ChannelProfile ChannelProfileConfig `json:"channel_profile"`
+	}
+	if json.Unmarshal(data, &probe) != nil {
+		return ""
+	}
+	tok := strings.TrimSpace(probe.ChannelProfile.Token)
+	if !strings.HasPrefix(tok, "ENC:") {
+		return ""
+	}
+	plain, err := DecryptString(tok)
+	if err != nil {
+		logWarn("discord", "the shipped community token does not decrypt: %v", err)
+		return ""
+	}
+	return strings.TrimSpace(plain)
 }
 
 // discordChannel returns the configured Discord channel id, falling back to

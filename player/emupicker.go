@@ -201,7 +201,8 @@ func gameLauncherStillUsable(p string) bool {
 // list, the diagnosis and Reset game read the emulator the game really runs
 // in through it. Safe off the main thread.
 func resolveGameLauncherFor(game libraryGame) string {
-	if game.System == androidLibrarySystem || game.System == html5LibrarySystem || game.System == portsLibrarySystem {
+	if game.System == androidLibrarySystem || game.System == html5LibrarySystem || game.System == portsLibrarySystem ||
+		game.System == oldBitsLibrarySystem {
 		return resolveGameLauncher(game.System)
 	}
 	opts := gameOptionsFor(game.Path)
@@ -351,7 +352,8 @@ func chooseGameLauncher(game libraryGame, launch func(launcher string)) {
 		// behind it) must not replace the game the sheet is asking about.
 		return
 	}
-	if game.System == androidLibrarySystem || game.System == html5LibrarySystem || game.System == portsLibrarySystem {
+	if game.System == androidLibrarySystem || game.System == html5LibrarySystem || game.System == portsLibrarySystem ||
+		game.System == oldBitsLibrarySystem {
 		launch(resolveGameLauncher(game.System))
 		return
 	}

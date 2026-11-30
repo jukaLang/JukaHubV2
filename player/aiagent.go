@@ -675,17 +675,33 @@ func aiLiteAnswer(ctx context.Context, run *aiRun, question string, perTool int)
 	return strings.TrimSpace(b.String()), true
 }
 
-// aiLiteWanted reports whether a question goes to lite mode now: tools on
-// and no way to ask Groq (no key, or no internet and the question is one
-// the tools can answer — anything else waits for the connection as before).
+// aiLiteWanted reports whether a question goes to lite mode now: no way to
+// ask Groq (no key at all, or no internet and the question is one the tools
+// can answer — anything else waits for the connection as before). A question
+// without a key is answered on the device whether or not device tools are on:
+// the tools look first when they are, and the offline model writes the answer
+// when it is installed (aiLiteRunChat).
 func aiLiteWanted(key, question string) bool {
-	if !aiToolsOn() {
-		return false
-	}
 	if strings.TrimSpace(key) == "" {
 		return true
 	}
+	if !aiToolsOn() {
+		return false
+	}
 	return !IsOnline() && !netReconnecting() && len(aiLiteRoute(question)) > 0
+}
+
+// aiOfflineNothingText is the answer when nothing on the device could answer:
+// no tool fits the question and the offline model is not installed. It names
+// both ways to get one, and only the ones this device could actually take.
+func aiOfflineNothingText() string {
+	if offlineAISupported() {
+		return "Offline answers aren't installed yet. Install them in Settings → Voice & AI → Offline answers and ask again, or add a Groq API key for full answers."
+	}
+	if aiToolsOn() {
+		return "Offline, Juka can check storage, logs, a game that won't start, Wi-Fi, battery and settings. Try one of the buttons below, or add a Groq API key for full answers."
+	}
+	return "This one needs a Groq API key: add it in Settings → General → Groq API key. With device tools on, offline Juka can also check storage, logs, a game that won't start, Wi-Fi, battery and settings."
 }
 
 // aiLiteRunChat answers a queued question offline and files the answer
@@ -714,15 +730,15 @@ func aiLiteRunChat(prompt ChatMessage) {
 			}
 		}
 		if body == "" {
-			body = "Offline, Juka can check storage, logs, a game that won't start, Wi-Fi, battery and settings. Try one of the buttons below"
-			if chatRawGroqKey(appConfig) == "" {
-				body += ", or add a Groq API key for full answers"
-			}
-			body += "."
+			body = aiOfflineNothingText()
 		}
 	}
 	chatStreamEnd()
-	reply := "Offline — Juka can look but not change things.\n\n" + body
+	prefix := "Offline — Juka can look but not change things.\n\n"
+	if !aiToolsOn() {
+		prefix = "Offline answer.\n\n"
+	}
+	reply := prefix + body
 	aiSetChips(prompt.ID, nil, "", nil)
 	now := time.Now()
 	answer := ChatMessage{ID: newChatMessageID(), Sender: chatAISender, Text: reply, Timestamp: now}

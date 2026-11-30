@@ -149,7 +149,7 @@ func init() {
 // of their own.
 func gameReadyApplies(game libraryGame) bool {
 	switch game.System {
-	case androidLibrarySystem, html5LibrarySystem, portsLibrarySystem:
+	case androidLibrarySystem, html5LibrarySystem, portsLibrarySystem, oldBitsLibrarySystem:
 		return false
 	}
 	return strings.TrimSpace(game.Path) != "" && !isBuiltInLibraryGame(game)

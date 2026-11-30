@@ -91,7 +91,7 @@ func ctrlLayoutLauncherFacts(game libraryGame, withCore bool) (retroArch bool, c
 // browser games, ports and Android games start no emulator JukaHub remaps.
 func ctrlLayoutOffered(game libraryGame) bool {
 	switch game.System {
-	case html5LibrarySystem, portsLibrarySystem, androidLibrarySystem:
+	case html5LibrarySystem, portsLibrarySystem, androidLibrarySystem, oldBitsLibrarySystem:
 		return false
 	}
 	return !isBuiltInLibraryGame(game)

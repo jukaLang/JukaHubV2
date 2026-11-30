@@ -32,7 +32,7 @@ func gameDeleteBlocked(game libraryGame) string {
 		return game.Title + " is built into JukaHub"
 	case game.System == androidLibrarySystem:
 		return "An Android game is an app · remove it in Packages"
-	case game.System == html5LibrarySystem, game.System == portsLibrarySystem:
+	case game.System == html5LibrarySystem, game.System == portsLibrarySystem, game.System == oldBitsLibrarySystem:
 		return "This game is a folder · remove it in its own manager or in Files"
 	case strings.TrimSpace(game.Path) == "":
 		return "This game has no file to delete"

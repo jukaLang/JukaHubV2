@@ -486,6 +486,13 @@ once when a game starts or memory runs low. A speech package from before this
 change is replaced once, in the background, by one that can do it; until
 then, and for other languages, the clip is recognized after it ends as before.
 
+Voice typing never needs a Groq key: with no key the bundled recognizer does
+the work, and the strip says **"Typed offline — a Groq key makes voice typing
+faster"** once per keyboard after the words are in the field (the strip's pill
+opens the key sheet; the focus stays where you were typing). With neither the
+key nor offline speech, the strip says so and names Settings → Voice & AI,
+where both are set up.
+
 While recording a Chat message, provisional words appear in the keyboard field
 and the Chat composer as you speak. Both recognizers work on clips rather than a
 continuous stream, so the text updates in short bursts and may correct earlier

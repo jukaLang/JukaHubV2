@@ -311,6 +311,14 @@ func dolphinVideoFailureLines(lines []string) string {
 // 3, which is the answer that matters.
 func dolphinVideoFailureLine(line string) bool {
 	l := strings.ToLower(line)
+	if gameDiagCoreNeedsDesktopGL(l) {
+		// Not RetroArch's driver failing: the core was given a context and says
+		// it needs desktop OpenGL ("This core build needs desktop OpenGL" in
+		// gamediag.go). Switching Dolphin's driver cannot give it that, and this
+		// start must stay in the core build's probation (corebuilds_probation.go)
+		// so a build that cannot draw here is put back instead of kept.
+		return false
+	}
 	has := func(subs ...string) bool {
 		for _, s := range subs {
 			if strings.Contains(l, s) {

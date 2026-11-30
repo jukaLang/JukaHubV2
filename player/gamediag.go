@@ -357,6 +357,21 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 			}
 		}
 	}
+	// A core build that asks for desktop OpenGL is remembered as refused even
+	// when no probation watched it (it was installed by an older JukaHub or by
+	// hand, or its watch already ended): no automatic pass fetches that build
+	// again, and the Dolphin setup skips it, so the next start is not another
+	// eight seconds of black screen (JH-ET64GD, Animal Crossing).
+	if ownGame && gameDiagIssuesNeedDesktopGL(report.Issues) {
+		if core, path := d.coreUsed(); core != "" && coreNeedsGPU(core) && strings.TrimSpace(path) != "" {
+			if crc, err := emuCachedCRC32(path); err == nil {
+				if _, refused := coreBuildRefused(core, crc); !refused {
+					coreRefusalRecord(core, crc, "", "it asks for desktop OpenGL, which this device's RetroArch cannot give it")
+					logWarn("emulators", "core %s (crc %s) asks for desktop OpenGL on this device; no automatic pass installs it again", core, crc)
+				}
+			}
+		}
+	}
 	// A core build this firmware cannot open at all (RetroArch's own core
 	// updater installs such nightlies): JukaHub puts one that runs here in its
 	// place (corefix.go), and the card says so first.
@@ -508,9 +523,18 @@ func gameDiagRunManual(game libraryGame) {
 		ShowToast("Android games start through their game profile; nothing to check here", ToastKindInfo)
 		return
 	}
-	if game.System == portsLibrarySystem {
+	if game.System == portsLibrarySystem || game.System == oldBitsLibrarySystem {
 		// A port's own checks: PortMaster, runtimes, game files, its log
-		// (ports_manage.go).
+		// (ports_manage.go). The OldBits row's stand-in path is not the
+		// launcher once the hub is installed (oldbits_install.go).
+		if game.System == oldBitsLibrarySystem {
+			script := oldBitsPortScript()
+			if script == "" {
+				ShowToast("OldBits Hub is not installed yet — "+hintSentence("press %s to install it", "A", "install"), ToastKindInfo)
+				return
+			}
+			game.Path = script
+		}
 		ShowToast("Checking "+game.Label()+"…", ToastKindInfo)
 		portWhyRun(game.Label(), game.Path)
 		return
@@ -826,6 +850,12 @@ func gameDiagGPULogIssue(lines []string) (launchIssue, bool) {
 		switch {
 		case strings.Contains(lower, "compiled against opengles"):
 			return desktopIssue, true
+		case gameDiagCoreNeedsDesktopGL(lower):
+			// The core was given a context and answered that it needs desktop
+			// OpenGL (Dolphin's own "OGL ERROR: Need OpenGL version 3" after
+			// RetroArch made an OpenGL ES one): a build problem, not the driver
+			// and not this game's.
+			return desktopIssue, true
 		case strings.Contains(lower, "cannot use hw context") ||
 			strings.Contains(lower, "verification of hw context failed") || strings.Contains(lower, "verify hw context failed"):
 			// The refusal names the context asked for, on its own line or the
@@ -846,6 +876,35 @@ func gameDiagGPULogIssue(lines []string) (launchIssue, bool) {
 		}
 	}
 	return launchIssue{}, false
+}
+
+// gameDiagCoreNeedsDesktopGL reports a log line where the core itself says the
+// context RetroArch gave it is not the desktop OpenGL it was built for.
+// Dolphin's GPU check prints it after RetroArch has already made an OpenGL ES
+// context ("GPU: OGL ERROR: Need OpenGL version 3."), which is why it is the
+// build that cannot run here and not RetroArch's video driver.
+func gameDiagCoreNeedsDesktopGL(lower string) bool {
+	for _, mark := range []string{
+		"need opengl version", "needs opengl version",
+		"requires opengl version", "requires opengl 3",
+	} {
+		if strings.Contains(lower, mark) {
+			return true
+		}
+	}
+	return false
+}
+
+// gameDiagIssuesNeedDesktopGL reports the desktop OpenGL finding among a
+// report's issues: the build asks for a context this device's RetroArch cannot
+// make.
+func gameDiagIssuesNeedDesktopGL(issues []launchIssue) bool {
+	for _, is := range issues {
+		if strings.Contains(strings.ToLower(is.Title), "needs desktop opengl") {
+			return true
+		}
+	}
+	return false
 }
 
 // gameDiagHWContextRequested is the context a core asked RetroArch for at or

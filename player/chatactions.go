@@ -461,9 +461,9 @@ func activateChatSelectionAction(kind string, config *Config) {
 			chatAskJukaAboutMessage(config, msg, question)
 			return
 		}
-		if chatHasGroqKey() {
-			chatSelectTab(chatTabAI)
-		}
+		// The AI tab takes a typed question with or without a Groq key now,
+		// so the answer is never filed behind the tab the person is on.
+		chatSelectTab(chatTabAI)
 		if chatAskAI(question) {
 			chatJumpToLatest()
 		}

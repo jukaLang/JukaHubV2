@@ -283,7 +283,8 @@ func vfClip(s string, max int) string {
 func vfGameRef(game libraryGame) (kind, id, title string) {
 	base := filepath.Base(strings.ReplaceAll(game.Path, "\\", "/"))
 	title = game.Label()
-	if strings.EqualFold(strings.TrimSpace(game.System), portsLibrarySystem) {
+	if strings.EqualFold(strings.TrimSpace(game.System), portsLibrarySystem) ||
+		game.System == oldBitsLibrarySystem {
 		return vfKindPort, vfNormalizeID(strings.TrimSuffix(base, filepath.Ext(base))), title
 	}
 	system := canonicalCompatSystem(game.System)

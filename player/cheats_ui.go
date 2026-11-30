@@ -83,7 +83,7 @@ func cheatsOptionsValue(romPath string) string {
 // openCheatsSheet opens the sheet for one game. Render thread.
 func openCheatsSheet(game libraryGame) {
 	switch game.System {
-	case androidLibrarySystem, html5LibrarySystem, portsLibrarySystem:
+	case androidLibrarySystem, html5LibrarySystem, portsLibrarySystem, oldBitsLibrarySystem:
 		ShowToast("Cheats are for games that start in RetroArch or NextUI", ToastKindInfo)
 		return
 	}

@@ -269,7 +269,7 @@ func gameRenameBlocked(game libraryGame) string {
 		return game.Title + " is built into JukaHub"
 	case game.System == androidLibrarySystem:
 		return "An Android game is an app · Rename title changes what the library shows"
-	case game.System == html5LibrarySystem, game.System == portsLibrarySystem:
+	case game.System == html5LibrarySystem, game.System == portsLibrarySystem, game.System == oldBitsLibrarySystem:
 		return "This game's files belong to its folder · Rename title changes what the library shows"
 	case strings.TrimSpace(game.Path) == "":
 		return "This game has no file to rename"

@@ -160,6 +160,16 @@ var dolphinSpeedFastOpts = []dolphinSpeedOpt{
 // dolphinSpeedFastestOpts are what Fastest adds.
 var dolphinSpeedFastestOpts = []dolphinSpeedOpt{
 	{Key: "dolphin_efb_access_enable", Value: "disabled", Defaults: []string{"enabled"}},
+	// VI Skip (VBI Skip): Dolphin skips vertical-blank interrupts when it
+	// falls behind, so a slow game can skip frames instead of slowing its
+	// audio. Dolphin's own warning: "can cause freezes and compatibility
+	// issues." Kept as a trade in Fastest; a game that freezes gets it back
+	// via the crash fallback's manual note (dolphin_crash.go). The user asked
+	// for it on by default for maximum speed.
+	{Key: "dolphin_vi_skip", Value: "enabled", Defaults: []string{"disabled"}},
+	// Decode textures on the GPU instead of the CPU: a clear win on these
+	// PowerVR GPUs, and it does not change a game's picture.
+	{Key: "dolphin_gpu_texture_decoding", Value: "enabled", Defaults: []string{"disabled"}},
 	// Half-clock (0.50) was removed from Fastest: it breaks timing-sensitive
 	// games (Luigi's Mansion stalls at the Nintendo logo, boot sequences that
 	// count emulated CPU cycles never advance). A game with cycles to spare can

@@ -47,6 +47,43 @@ func TestDolphinGraphicsDiagnosisUsesAcceptedContext(t *testing.T) {
 	}
 }
 
+// JH-ET64GD: Animal Crossing on a Smart Pro, 2026-12-01. RetroArch made an
+// OpenGL ES 3.2 context, and Dolphin's own GPU check answered that it needs
+// desktop OpenGL. The launch was called a video-driver failure then, so the
+// build that cannot draw here was kept instead of going on probation and being
+// rolled back, and every start repeated it. The core's own complaint is the
+// build's, not RetroArch's driver's.
+func TestDolphinBuildThatNeedsDesktopGLIsNotADriverFailure(t *testing.T) {
+	lines := []string{
+		`[INFO] [Video]: Using configured "gl" driver for GL HW render.`,
+		`[INFO] GLES version = 3.`,
+		`[INFO] [EGL]: Current context: 0x7fb8630c60.`,
+		`[INFO] [GL]: Vendor: Imagination Technologies, Renderer: PowerVR Rogue GE8300.`,
+		`[INFO] [GL]: Version: OpenGL ES 3.2 build 1.19@6345021.`,
+		`[libretro WARN] 47:33:323 DolphinLibretro/Boot.cpp:340 W[COMMON]: Suppressed popup: Warning - GPU: OGL ERROR: Need OpenGL version 3.`,
+		`GPU: Does your video card support OpenGL 3?`,
+	}
+	if got := dolphinVideoFailureLines(lines); got != "" {
+		t.Fatalf("a build that needs desktop OpenGL counted as RetroArch's driver failing: %q", got)
+	}
+	issue, ok := gameDiagGPULogIssue(lines)
+	if !ok || !strings.Contains(strings.ToLower(issue.Title), "desktop opengl") {
+		t.Fatalf("GPU issue = %+v, %v; want the desktop OpenGL finding", issue, ok)
+	}
+	// That finding alone must fail the build: it is what puts it back.
+	if outcome, why := gameDiagCoreOutcome(gameDiagReport{Issues: []launchIssue{issue}}, false, 0, 0); outcome != coreRunFailed || why == "" {
+		t.Fatalf("outcome = %v (%q), want the core build judged failed", outcome, why)
+	}
+	// The same through the file the reaper reads.
+	path := filepath.Join(t.TempDir(), "retroarch.log")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := dolphinVideoFailureIn(path); got != "" {
+		t.Fatalf("the log filed a driver failure: %q", got)
+	}
+}
+
 // JH-KAZ2G3: RetroArch refused ARMSX2's Vulkan context in the same words it
 // refuses a desktop-OpenGL core, and the card told the player a Vulkan core
 // needed desktop OpenGL and should be rolled back.

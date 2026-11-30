@@ -305,9 +305,11 @@ func homeTabsMainItems(c *Config) []homeTabItem {
 		Key: "x:allapps", Title: allAppsEntryName, Sub: "Every app in one grid", Glyph: "apps",
 		Activate: func(c *Config) { allAppsOpen(c) },
 	})
+	// Chat, the third app: the community tab and Juka AI are the two things
+	// people come back to most, so it sits right after Settings and All apps.
+	add(homeTabsCard(c, HomeFocusChat, "", ""))
 	add(m.app(homeTileScenePrefix+playtimeSceneName, "Trophies", "JukaHub achievements", "trophy"))
 	add(m.app(homeTileActionPrefix+"RetroAchievements", "", "RetroArch achievements", "trophy"))
-	add(homeTabsCard(c, HomeFocusChat, "", ""))
 	add(m.app(homeTileActionPrefix+mailcalAppEntryName, "", "Your inbox", "mail"))
 	add(homeTabsCard(c, HomeFocusBrowser, "", ""))
 	out = append(out, homeTabItem{

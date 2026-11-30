@@ -158,3 +158,10 @@ or without internet for a question about storage, a game that won't start,
 Wi-Fi, battery or settings, Juka runs its read-only tools and shows what they
 found ("Offline — Juka can look but not change things"). The model above is
 too small to call tools itself; see [AI_TOOLS.md](AI_TOOLS.md).
+
+Typing works without a key whether or not device tools are on: a question no
+tool answers goes to this model, and its reply is filed under "Offline
+answer." When the model is not installed the reply says to install it in
+**Settings → Voice & AI → Offline answers** (or add a Groq key), and the tab
+keeps its "Add a Groq API key" banner. Pictures and files still need Groq,
+because Groq's vision models read them.

@@ -672,7 +672,8 @@ func openGameOptions() bool {
 	gameOptsUI.coverCard, gameOptsUI.deleteFiles, gameOptsUI.deleteBytes = "", nil, 0
 	gameOptsUI.emulators = nil
 	gameOptsUI.systemLauncher = ""
-	if game.System != androidLibrarySystem && game.System != html5LibrarySystem && game.System != portsLibrarySystem {
+	if game.System != androidLibrarySystem && game.System != html5LibrarySystem && game.System != portsLibrarySystem &&
+		game.System != oldBitsLibrarySystem {
 		// On NextUI the game's own pak leads the ladder (nextui.go).
 		entries := emulatorEntries()
 		launchers := findGameLaunchers(game.System, entries)
@@ -716,7 +717,7 @@ func gameOptionsRows() int {
 	if gameOptsUI.game.System == html5LibrarySystem {
 		return len(gameOptionsHTML5Rows)
 	}
-	if gameOptsUI.game.System == portsLibrarySystem {
+	if gameOptsUI.game.System == portsLibrarySystem || gameOptsUI.game.System == oldBitsLibrarySystem {
 		return len(gameOptionsPortRows)
 	}
 	return gameOptionsDefaultRows() // discpage.go: the Disc row is for multi-disc games
@@ -749,7 +750,7 @@ var gameOptionsPortRows = [...]int{
 func gameOptionsRowAt(pos int) int {
 	var rows []int
 	switch gameOptsUI.game.System {
-	case portsLibrarySystem:
+	case portsLibrarySystem, oldBitsLibrarySystem:
 		rows = gameOptionsPortRows[:]
 	case html5LibrarySystem:
 		rows = gameOptionsHTML5Rows[:]

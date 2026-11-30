@@ -699,7 +699,7 @@ func devCheckExitText(err error) string {
 func devCheckPickGame() (libraryGame, string, bool) {
 	usable := func(system, path string) bool {
 		switch system {
-		case androidLibrarySystem, html5LibrarySystem, portsLibrarySystem, builtInLibrarySystem:
+		case androidLibrarySystem, html5LibrarySystem, portsLibrarySystem, oldBitsLibrarySystem, builtInLibrarySystem:
 			return false
 		}
 		return strings.TrimSpace(path) != "" && regularFile(path)

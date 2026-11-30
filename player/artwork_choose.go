@@ -315,7 +315,7 @@ func romCollectionForSystem(system string) string {
 // (Android, HTML5, ports, built-in games, plugin consoles).
 func artChooseROM(game libraryGame) (scannedROM, bool) {
 	switch game.System {
-	case androidLibrarySystem, html5LibrarySystem, portsLibrarySystem:
+	case androidLibrarySystem, html5LibrarySystem, portsLibrarySystem, oldBitsLibrarySystem:
 		return scannedROM{}, false
 	}
 	if isBuiltInLibraryGame(game) || strings.TrimSpace(game.Path) == "" {

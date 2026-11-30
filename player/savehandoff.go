@@ -123,7 +123,7 @@ func shoGameOf(game libraryGame) shoGame {
 // apps, web games, ports and the built-in games keep theirs elsewhere.
 func shoApplies(game libraryGame) bool {
 	switch game.System {
-	case builtInLibrarySystem, androidLibrarySystem, html5LibrarySystem, portsLibrarySystem:
+	case builtInLibrarySystem, androidLibrarySystem, html5LibrarySystem, portsLibrarySystem, oldBitsLibrarySystem:
 		return false
 	}
 	return ssyncGameStem(game.Path) != ""

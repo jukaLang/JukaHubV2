@@ -689,7 +689,7 @@ func gameResetFilesWord(n int) string {
 // copy to another card can take a moment, and the result is a toast.
 func runGameReset(game libraryGame, states bool) {
 	if strings.TrimSpace(game.Path) == "" || game.System == androidLibrarySystem || game.System == html5LibrarySystem ||
-		game.System == portsLibrarySystem {
+		game.System == portsLibrarySystem || game.System == oldBitsLibrarySystem {
 		ShowToast("This game has nothing to reset here", ToastKindInfo)
 		return
 	}

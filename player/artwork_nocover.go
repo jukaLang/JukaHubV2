@@ -264,7 +264,7 @@ func runGameCoverRestore(game libraryGame) {
 		ShowToast("Cover restored for "+label, ToastKindSuccess)
 		return
 	}
-	if game.System == portsLibrarySystem {
+	if game.System == portsLibrarySystem || game.System == oldBitsLibrarySystem {
 		// A port's picture comes from its own folder (ports_library.go).
 		go func() {
 			portEnsureCover(rom.Path)

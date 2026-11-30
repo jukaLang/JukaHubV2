@@ -210,7 +210,8 @@ var gswAfterGame atomic.Bool
 // gswHasStates reports whether a system's games can have RetroArch states:
 // Android, HTML5 and port games cannot, and are not searched for them.
 func gswHasStates(system string) bool {
-	return system != androidLibrarySystem && system != html5LibrarySystem && system != portsLibrarySystem
+	return system != androidLibrarySystem && system != html5LibrarySystem &&
+		system != portsLibrarySystem && system != oldBitsLibrarySystem
 }
 
 // gswStates reads a game's states: when its auto state was written, and the

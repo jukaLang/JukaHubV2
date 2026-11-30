@@ -99,7 +99,7 @@ func init() {
 // can choose: not Android's, HTML5's or a port's.
 func gameLabSupported(game libraryGame) bool {
 	switch game.System {
-	case androidLibrarySystem, html5LibrarySystem, portsLibrarySystem:
+	case androidLibrarySystem, html5LibrarySystem, portsLibrarySystem, oldBitsLibrarySystem:
 		return false
 	}
 	return strings.TrimSpace(game.Path) != ""

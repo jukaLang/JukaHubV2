@@ -209,7 +209,9 @@ func vkVoiceToggle(config *Config) {
 		vkVoiceSay("No microphone — plug one in to use voice typing", vkVoiceNoAction)
 		return
 	case !sttCanListenFor(config):
-		vkVoiceSay("Set up speech recognition in Settings → Voice & AI", vkVoiceNoAction)
+		// Offline speech is the free path; a Groq key makes it faster (and
+		// handles every language). A opens Settings for both.
+		vkVoiceSay("Voice typing needs a Groq key or offline speech — Settings → Voice & AI", vkVoiceOpenKey)
 		return
 	}
 	// The shared microphone (voicemic.go) tries SDL's default device, then
@@ -486,7 +488,31 @@ func vkVoiceTick(config *Config) {
 			return
 		}
 		vkVoiceInsert(text, config)
+		vkVoiceGroqNudge()
 	}
+}
+
+// vkVoiceGroqNudgeAt is the keyboard session the "a Groq key is faster" line
+// was last shown in: once per keyboard, not after every clip.
+var vkVoiceGroqNudgeAt uint64
+
+// vkVoiceGroqNudge says, once per keyboard, that the offline recognizer typed
+// the words and that a Groq key does the same work faster. The words are
+// already in the field; A opens the key sheet (the strip's pill), and typing
+// stays available without a key either way.
+func vkVoiceGroqNudge() {
+	if strings.TrimSpace(groqAPIKey()) != "" || vkSessionAnim == 0 || vkVoiceGroqNudgeAt == vkSessionAnim {
+		return
+	}
+	vkVoiceGroqNudgeAt = vkSessionAnim
+	// The message does not take the focus the way vkVoiceSay's action does:
+	// the person may carry on typing, and the strip's A is a detour they did
+	// not ask for. It offers the key once the strip is focused.
+	vkVoice.phase = vkVoiceMessage
+	vkVoice.msg = "Typed offline — a Groq key makes voice typing faster"
+	vkVoice.action = vkVoiceOpenKey
+	vkVoice.msgUntil = sdl.GetTicks64() + vkVoiceMessageMs
+	return
 }
 
 // vkVoicePrepareText makes a transcript fit the field at its caret. Interim
@@ -570,7 +596,7 @@ func vkVoiceErrorText(err error) (string, vkVoiceAction) {
 		if relPackRunning(sttPackKey) {
 			return "Offline speech is still downloading — try again when it's ready", vkVoiceNoAction
 		}
-		return "Offline speech isn't installed yet — install it in Settings → Voice & AI", vkVoiceNoAction
+		return "Offline speech isn't installed yet — install it in Settings → Voice & AI, or add a Groq key", vkVoiceOpenKey
 	}
 	if errors.Is(err, errSTTGroqKey) {
 		return "Groq speech needs an API key — add it in Settings", vkVoiceOpenKey
@@ -868,7 +894,12 @@ func vkDrawVoiceBar(renderer *sdl.Renderer, fonts vkFontSet, pal vkPalette, bar 
 			a := uint8(110 + 145*(0.5+0.5*phase))
 			fillRoundedRect(renderer, x+int32(i)*14, cy-4, 8, 8, 4, WithAlpha(pal.accent, a))
 		}
-		drawText(renderer, font, netWaitLabel("Transcribing…"), x+50, textY, pal.ink, textAlignLeft)
+		label := "Transcribing…"
+		if strings.TrimSpace(groqAPIKey()) == "" {
+			// No key: the bundled recognizer writes the words out on the device.
+			label = "Transcribing offline…"
+		}
+		drawText(renderer, font, netWaitLabel(label), x+50, textY, pal.ink, textAlignLeft)
 		cancel := "B cancel"
 		if !P().IsHandheld() {
 			cancel = "Esc cancel"

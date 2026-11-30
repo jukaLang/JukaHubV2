@@ -686,14 +686,33 @@ func pkgFetchTask(ctx context.Context, gen uint64) {
 		pkgPost(pkgEvent{kind: pkgEvFetchDone, gen: gen, err: plainNetworkError(err)})
 		return
 	}
-	entries, perr := pkgParseCatalog([]byte(raw))
+	// The Pak Store's catalogue is merged into the registry so its paks are
+	// listed, searchable and cached with everything else. Failing to fetch it
+	// only costs the paks: the registry list is still shown.
+	merged := []byte(raw)
+	if sfRaw, serr := pkgNextUIStoreFetcher(ctx); serr != nil {
+		if ctx.Err() == nil {
+			logWarn("packages", "NextUI paks: %v", serr)
+		}
+	} else {
+		platform, _ := pkgPakEnv()
+		items, ierr := pkgNextUIPakItems([]byte(sfRaw), platform)
+		if ierr != nil {
+			logWarn("packages", "NextUI paks: %v", ierr)
+		} else if ok, merr := pkgMergeCatalog(merged, items); merr != nil {
+			logWarn("packages", "NextUI paks: %v", merr)
+		} else {
+			merged = ok
+		}
+	}
+	entries, perr := pkgParseCatalog(merged)
 	if perr != nil {
 		logWarn("packages", "parse error: %v", perr)
 		pkgPost(pkgEvent{kind: pkgEvFetchDone, gen: gen, err: "The package list could not be read."})
 		return
 	}
 	now := time.Now()
-	if werr := pkgWriteCatalogCache([]byte(raw), now); werr != nil {
+	if werr := pkgWriteCatalogCache(merged, now); werr != nil {
 		logWarn("packages", "caching the registry: %v", werr)
 	}
 	pkgPost(pkgEvent{kind: pkgEvCatalog, gen: gen, ok: true, network: true, entries: entries, at: now})

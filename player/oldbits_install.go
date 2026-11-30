@@ -2,27 +2,32 @@ package main
 
 // oldbits_install.go — making the OldBits Hub entry in Games install itself.
 //
-// The console added by ports_library.go is launched like any other port, but
+// The console added by ports_library.go is launched like any other port.
 // OldBits Hub is not in PortMaster's catalogue, so when it is missing there is
 // no store row to press. This file supplies the missing piece: on the first
-// launch of the OldBits entry, JukaHub downloads the hub archive and unpacks
-// it into the card's ports folder, then carries on with the normal port launch
-// (which already installs PortMaster's files when they are absent, ports.go).
+// launch of the OldBits entry, JukaHub installs the hub into the card's ports
+// folder (so PortMaster, its launcher menu and Ports Store see it as a port),
+// then carries on with the normal port launch, which installs PortMaster's
+// files when they are absent (ports.go).
 //
-// OldBits publishes the archive through mirrors rather than one stable,\
-// versioned URL on oldbits.net, so the address is configurable:
+// The archive comes from OldBits itself: its catalogue, the same JSON its
+// handheld reads, carries the current hub in "hub" with its URL, size and
+// SHA-256, so an install needs no setting. A configured address still wins,
+// for a mirror or a build OldBits has not published yet:
 //
 //   - data/ports.env: OLDBITS_HUB_URL=https://…/hub.tar.gz
 //   - Custom setting: oldBitsHubURL
 //
-// A missing address is not guessed: the player gets a precise message instead
-// of a silent failure. Both .tar.gz and .zip archives are accepted.
+// .tar.gz, plain .tar and .zip archives are accepted.
 
 import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -40,12 +45,36 @@ const (
 	oldBitsEnvKey = "OLDBITS_HUB_URL"
 	// oldBitsCustomKey names the Custom setting.
 	oldBitsCustomKey = "oldBitsHubURL"
+	// oldBitsCatalogURL is OldBits' catalogue, which carries the current hub
+	// in "hub" (url, size, sha256). It is the same catalogue the hub reads.
+	oldBitsCatalogURL = "https://oldbits.net/api/v1/catalog?kind=web&device_id=jukahub&syslang=en&web=1&page=home"
 	// oldBitsInstallTimeout bounds the download so a hung mirror cannot hold
 	// the UI forever.
 	oldBitsInstallTimeout = 5 * time.Minute
-	// oldBitsMaxArchive caps a downloaded archive (the hub is about 9 MB).
+	// oldBitsCatalogTimeout bounds the catalogue read that finds the archive.
+	oldBitsCatalogTimeout = 20 * time.Second
+	// oldBitsMaxArchive caps a downloaded archive (the hub is about 14 MB).
 	oldBitsMaxArchive = 128 << 20
 )
+
+// oldBitsSource is where the hub archive comes from and what proves it.
+type oldBitsSource struct {
+	URL     string
+	SHA256  string // lower-case hex, "" when the source states none
+	Size    int64  // bytes, 0 when the source states none
+	Version string // "2026.11.30-1807", "" for a configured address
+}
+
+// oldBitsCatalogueDoc is OldBits' catalogue as far as the hub is concerned:
+// its "hub" object.
+type oldBitsCatalogueDoc struct {
+	Hub struct {
+		URL     string `json:"url"`
+		SHA256  string `json:"sha256"`
+		Size    int64  `json:"size"`
+		Version string `json:"version"`
+	} `json:"hub"`
+}
 
 // oldBitsPortScript finds an installed OldBits Hub launcher in the card's
 // ports folders, or "".
@@ -59,8 +88,8 @@ func oldBitsPortScript() string {
 	return ""
 }
 
-// oldBitsHubURL returns the configured download URL, or "".
-func oldBitsHubURL(config *Config) string {
+// oldBitsConfiguredURL returns the address set by hand, or "".
+func oldBitsConfiguredURL(config *Config) string {
 	if config != nil {
 		if v, ok := customString(config.Variables.Custom, oldBitsCustomKey); ok {
 			if u := strings.TrimSpace(v); u != "" {
@@ -74,21 +103,60 @@ func oldBitsHubURL(config *Config) string {
 	return ""
 }
 
+// oldBitsHubSource is where to download the hub from: the address set by
+// hand, else the one OldBits' catalogue publishes.
+func oldBitsHubSource(config *Config) (oldBitsSource, error) {
+	if url := oldBitsConfiguredURL(config); url != "" {
+		return oldBitsSource{URL: url}, nil
+	}
+	if !IsOnline() {
+		return oldBitsSource{}, errors.New("connect to Wi-Fi so JukaHub can fetch OldBits Hub")
+	}
+	return oldBitsCatalogueHub()
+}
+
+// oldBitsCatalogueHub reads the current hub from OldBits' catalogue.
+func oldBitsCatalogueHub() (oldBitsSource, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), oldBitsCatalogTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, oldBitsCatalogURL, nil)
+	if err != nil {
+		return oldBitsSource{}, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return oldBitsSource{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return oldBitsSource{}, fmt.Errorf("the catalogue answered %s", resp.Status)
+	}
+	var cat oldBitsCatalogueDoc
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&cat); err != nil {
+		return oldBitsSource{}, err
+	}
+	url := strings.TrimSpace(cat.Hub.URL)
+	if url == "" {
+		return oldBitsSource{}, errors.New("the catalogue lists no Hub for JukaHub")
+	}
+	return oldBitsSource{
+		URL:     url,
+		SHA256:  strings.ToLower(strings.TrimSpace(cat.Hub.SHA256)),
+		Size:    cat.Hub.Size,
+		Version: cat.Hub.Version,
+	}, nil
+}
+
 // oldBitsEnsureInstalled downloads and installs the hub when it is not there
-// yet, and returns the launcher path. Main thread; it only downloads when a
-// URL was configured, so a missing address gives a useful error rather than a
-// failed launch.
+// yet, and returns the launcher path. Main thread: it downloads on the render
+// thread, as a port's first start already does for PortMaster's files.
 func oldBitsEnsureInstalled(config *Config) (string, error) {
 	if p := oldBitsPortScript(); p != "" {
 		return p, nil
 	}
-	url := oldBitsHubURL(config)
-	if url == "" {
-		return "", fmt.Errorf("OldBits Hub is not installed. Set %s in %s (or %s in Custom) to its hub.tar.gz URL, then open it again",
-			oldBitsEnvKey, portEnvFileName, oldBitsCustomKey)
-	}
-	if !IsOnline() {
-		return "", fmt.Errorf("OldBits Hub is not installed: connect to Wi-Fi so JukaHub can download it")
+	src, err := oldBitsHubSource(config)
+	if err != nil {
+		return "", fmt.Errorf("OldBits Hub is not installed: %w", err)
 	}
 	ShowToast("Downloading OldBits Hub…", ToastKindInfo)
 	dir, err := os.MkdirTemp("", "jukahub-oldbits-")
@@ -96,7 +164,7 @@ func oldBitsEnsureInstalled(config *Config) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(dir)
-	archive, err := oldBitsDownload(url, dir)
+	archive, err := oldBitsDownload(src, dir)
 	if err != nil {
 		return "", fmt.Errorf("could not download OldBits Hub: %w", err)
 	}
@@ -116,14 +184,15 @@ func oldBitsEnsureInstalled(config *Config) (string, error) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return "", err
 	}
-	// Copy the unpacked tree into the ports folder. Only dest paths inside
+	// Copy the unpacked tree into the ports folder (PortMaster's own layout:
+	// "OldBits Hub.sh" beside its oldbits-hub folder). Only dest paths inside
 	// root are written (filepath.Rel check), so an archive cannot escape.
-	src := filepath.Join(dir, "unpacked")
-	if err := filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
-		if err != nil || path == src {
+	srcDir := filepath.Join(dir, "unpacked")
+	if err := filepath.Walk(srcDir, func(path string, info os.FileInfo, err error) error {
+		if err != nil || path == srcDir {
 			return err
 		}
-		rel, err := filepath.Rel(src, path)
+		rel, err := filepath.Rel(srcDir, path)
 		if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
 			return fmt.Errorf("archive entry outside the ports folder: %s", rel)
 		}
@@ -148,14 +217,16 @@ func oldBitsEnsureInstalled(config *Config) (string, error) {
 		ShowToast("OldBits Hub installed", ToastKindSuccess)
 		return p, nil
 	}
-	return "", errors.New("the archive did not contain OldBits Hub.sh")
+	return "", fmt.Errorf("the archive did not contain %s", oldBitsHubScriptName)
 }
 
-// oldBitsDownload fetches url into dir, refusing an oversized body.
-func oldBitsDownload(url, dir string) (string, error) {
+// oldBitsDownload fetches the archive into dir, refusing an oversized body and
+// checking the size and SHA-256 the catalogue states, so a broken or replaced
+// download is not installed.
+func oldBitsDownload(src oldBitsSource, dir string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), oldBitsInstallTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src.URL, nil)
 	if err != nil {
 		return "", err
 	}
@@ -167,50 +238,92 @@ func oldBitsDownload(url, dir string) (string, error) {
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("server answered %s", resp.Status)
 	}
-	name := "hub-archive"
-	if lower := strings.ToLower(url); strings.Contains(lower, ".zip") {
-		name += ".zip"
-	} else {
-		name += ".tar.gz"
-	}
-	path := filepath.Join(dir, name)
+	path := filepath.Join(dir, oldBitsArchiveName(src.URL))
 	f, err := os.Create(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
-	n, err := io.CopyN(f, resp.Body, oldBitsMaxArchive+1)
+	hash := sha256.New()
+	n, err := io.CopyN(io.MultiWriter(f, hash), resp.Body, oldBitsMaxArchive+1)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return "", err
 	}
 	if n > oldBitsMaxArchive {
 		return "", fmt.Errorf("the archive is larger than %d MB", oldBitsMaxArchive>>20)
 	}
+	if ferr := f.Close(); ferr != nil {
+		return "", ferr
+	}
+	if src.Size > 0 && n != src.Size {
+		return "", fmt.Errorf("the download is %d bytes, the catalogue says %d", n, src.Size)
+	}
+	if src.SHA256 != "" {
+		if got := hex.EncodeToString(hash.Sum(nil)); !strings.EqualFold(got, src.SHA256) {
+			return "", errors.New("the download does not match the SHA-256 the catalogue states")
+		}
+	}
 	return path, nil
 }
 
-// oldBitsUnpack extracts a .tar.gz or .zip archive into dir/unpacked. It uses
-// the system tar/unzip when present (they already handle oldbits' own layout);
-// a Go fallback covers a firmware without them.
+// oldBitsArchiveName names the download from its URL, so the unpacker knows
+// the format: ".tar.gz"/".tgz", ".tar" or ".zip".
+func oldBitsArchiveName(url string) string {
+	path := url
+	if i := strings.IndexAny(path, "?#"); i >= 0 {
+		path = path[:i]
+	}
+	name := strings.ToLower(filepath.Base(path))
+	switch {
+	case strings.HasSuffix(name, ".tar.gz"), strings.HasSuffix(name, ".tgz"):
+		return "hub-archive.tar.gz"
+	case strings.HasSuffix(name, ".zip"):
+		return "hub-archive.zip"
+	}
+	return "hub-archive.tar"
+}
+
+// oldBitsUnpack extracts the archive into dir/unpacked. The format is read
+// from the file's own first bytes, so a mirror that serves a renamed archive
+// still installs.
 func oldBitsUnpack(archive, dir string) error {
 	out := filepath.Join(dir, "unpacked")
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	if strings.HasSuffix(strings.ToLower(archive), ".zip") {
-		return oldBitsUnzip(archive, out)
+	f, err := os.Open(archive)
+	if err != nil {
+		return err
 	}
+	head := make([]byte, 4)
+	n, _ := io.ReadFull(f, head)
+	f.Close()
+	head = head[:n]
+	switch {
+	case n >= 2 && head[0] == 'P' && head[1] == 'K':
+		return oldBitsUnzip(archive, out)
+	case n >= 2 && head[0] == 0x1f && head[1] == 0x8b:
+		return oldBitsUntar(archive, out, true)
+	}
+	return oldBitsUntar(archive, out, false)
+}
+
+func oldBitsUntar(archive, out string, gzipped bool) error {
 	f, err := os.Open(archive)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		return err
+	var r io.Reader = f
+	if gzipped {
+		gz, err := gzip.NewReader(f)
+		if err != nil {
+			return err
+		}
+		defer gz.Close()
+		r = gz
 	}
-	defer gz.Close()
-	tr := tar.NewReader(gz)
+	tr := tar.NewReader(r)
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -291,27 +404,38 @@ func oldBitsLaunchScriptPath(config *Config) (string, error) {
 	return oldBitsEnsureInstalled(config)
 }
 
+// oldBitsHubProgramDir finds the hub's program folder beside its launcher: the
+// archive puts it in "oldbits-hub" next to "OldBits Hub.sh", and the launcher
+// also accepts a copy one folder deeper (a zip extracted into its own folder).
+func oldBitsHubProgramDir(script string) string {
+	dir := filepath.Dir(script)
+	candidates := []string{filepath.Join(dir, "oldbits-hub")}
+	if deeper, err := filepath.Glob(filepath.Join(dir, "*", "oldbits-hub")); err == nil {
+		candidates = append(candidates, deeper...)
+	}
+	for _, c := range candidates {
+		if regularFile(filepath.Join(c, "lbhub")) {
+			return c
+		}
+	}
+	return ""
+}
+
 // oldBitsPreflight checks the parts of the hub that make a launch die in its
 // first second: the program and its bundled SDL library. The launcher's own
 // `./lbhub >> data/hub.log 2>&1` hides the reason from JukaHub's stdout capture,
 // so a missing file must be said before the launch rather than after a card.
 func oldBitsPreflight(script string) error {
-	dir, _ := gameDiagPortDir(script)
-	if dir == "" {
-		dir = filepath.Dir(script)
+	hub := oldBitsHubProgramDir(script)
+	if hub == "" {
+		return fmt.Errorf("OldBits Hub is incomplete: its oldbits-hub folder (with lbhub inside) is missing beside %s. Delete its folder in %s and open it again to reinstall it",
+			filepath.Base(script), filepath.Dir(script))
 	}
-	var missing []string
-	if !regularFile(filepath.Join(dir, "lbhub")) {
-		missing = append(missing, filepath.Join(dir, "lbhub"))
-	}
-	if !regularFile(filepath.Join(dir, "lib", "libSDL2-2.0.so.0")) &&
+	if !regularFile(filepath.Join(hub, "lib", "libSDL2-2.0.so.0")) &&
 		!regularFile("/usr/trimui/lib/libSDL2-2.0.so.0") &&
 		!regularFile("/mnt/SDCARD/System/lib/libSDL2-2.0.so.0") {
-		missing = append(missing, filepath.Join(dir, "lib", "libSDL2-2.0.so.0"))
-	}
-	if len(missing) > 0 {
-		return fmt.Errorf("OldBits Hub is incomplete (%s is missing). Set %s in %s to reinstall it",
-			strings.Join(missing, ", "), oldBitsEnvKey, portEnvFileName)
+		return fmt.Errorf("OldBits Hub is incomplete (%s is missing). Delete its folder in %s and open it again to reinstall it",
+			filepath.Join(hub, "lib", "libSDL2-2.0.so.0"), filepath.Dir(script))
 	}
 	return nil
 }

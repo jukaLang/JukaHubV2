@@ -169,7 +169,7 @@ func gameWarmCandidate(game libraryGame) bool {
 		return false
 	}
 	switch game.System {
-	case "", androidLibrarySystem, html5LibrarySystem, portsLibrarySystem:
+	case "", androidLibrarySystem, html5LibrarySystem, portsLibrarySystem, oldBitsLibrarySystem:
 		return false
 	}
 	if isBuiltInLibraryGame(game) {

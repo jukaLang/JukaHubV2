@@ -296,7 +296,11 @@ func recoveryResetSettings(ctx context.Context, appDir, appVersion string) bkupR
 // design config, keeping what describes this device rather than a choice: the
 // fullscreen switch and the device keys (button swap, screen size, model).
 // The library sections and the volume and brightness levels are kept by the
-// merge itself (bkupMergeUser). Main thread.
+// merge itself (bkupMergeUser). Sign-ins are kept too: resetting the settings
+// is not signing the owner out (that is what Erase everything is for), so
+// every saved secret that opens on this device — the Discord and Groq keys,
+// the mail and cloud tokens, a boot lock phrase — stays exactly as it was.
+// Main thread.
 func recoveryResetUser(shipped, live *Config) ([]byte, error) {
 	reset := userConfigFromVariables(shipped)
 	if reset == nil {
@@ -306,12 +310,29 @@ func recoveryResetUser(shipped, live *Config) ([]byte, error) {
 	if current := userConfigFromVariables(live); current != nil {
 		reset.Variables.Fullscreen = current.Variables.Fullscreen
 		for k, v := range current.Variables.Custom {
-			if bkupDeviceKey(k) {
+			if bkupDeviceKey(k) || recoverySecretOpens(v) {
 				reset.Variables.Custom[k] = v
 			}
 		}
 	}
 	return json.Marshal(reset)
+}
+
+// recoverySecretOpens reports whether a stored value is one of JukaHub's
+// encrypted secrets and opens on this device. Only those are carried across a
+// settings reset: a value encrypted on another device would stay unreadable,
+// and the shipped settings are what work here.
+func recoverySecretOpens(v interface{}) bool {
+	s, ok := v.(string)
+	if !ok {
+		return false
+	}
+	s = strings.TrimSpace(s)
+	if !strings.HasPrefix(s, "ENC:") {
+		return false
+	}
+	plain, err := DecryptString(s)
+	return err == nil && strings.TrimSpace(plain) != ""
 }
 
 // ── Restart ────────────────────────────────────────────────────────────────

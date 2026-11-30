@@ -689,8 +689,9 @@ func chatSubmitComposer(text string, askAI bool) {
 	chatJumpToLatest()
 }
 
-// chatAskAI queues a question for Juka. It reports false (and explains) when
-// no Groq key is configured, so the caller can keep the text.
+// chatAskAI queues a question for Juka. It reports false only when the
+// question cannot be taken at all (a file with no Groq key), so the caller can
+// keep the text.
 func chatAskAI(text string) bool {
 	return chatAskAIWith(text, nil)
 }
@@ -703,12 +704,16 @@ func chatAskAIWith(text string, files []ChatFile) bool {
 	if text == "" && len(files) == 0 {
 		return false
 	}
-	// Without a key a question still gets offline Juka's read-only checks
-	// when device tools are on (aiagent.go); a file needs Groq.
-	if groqAPIKey() == "" && (len(files) > 0 || !aiToolsOn()) {
+	// Without a key a typed question is still answered on the device: offline
+	// Juka's read-only checks, then the offline model when it is installed
+	// (aiagent.go, "lite" mode). Only a file needs Groq, because a picture,
+	// a video or a document is read by Groq's vision models.
+	if groqAPIKey() == "" {
 		groqStatus = "Groq: no API key"
-		showToast("Add your Groq API key to talk to Juka", ToastWarn())
-		return false
+		if len(files) > 0 {
+			showToast("Pictures and files need a Groq API key", ToastWarn())
+			return false
+		}
 	}
 	msg := newChatMessage(chatDisplayName(), text)
 	msg.Own = true

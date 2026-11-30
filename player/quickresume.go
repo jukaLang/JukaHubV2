@@ -708,7 +708,7 @@ func quickRunningGameMarker(cmds []*exec.Cmd) (quickResumeMarker, bool) {
 	}
 	g := recent[0]
 	switch g.System {
-	case androidLibrarySystem, html5LibrarySystem, portsLibrarySystem:
+	case androidLibrarySystem, html5LibrarySystem, portsLibrarySystem, oldBitsLibrarySystem:
 		return quickResumeMarker{}, false
 	}
 	if strings.TrimSpace(g.Path) == "" || !quickArgsMention(cmds, filepath.Base(g.Path)) {
