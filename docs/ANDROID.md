@@ -457,6 +457,268 @@ JNI (`activity->env`, `JNI_OnLoad`). AndroidRT answers those calls itself
   in 20 s with zero undefined imports and no panic — against the runtime's
   mock EGL/GLES, since this host has no GPU. Host test:
   `tests/smoke/jnidexloader_test.c`.
+* **A fifth title, and the capability answers that are the spec's floors.**
+  GameBase is Bevy 0.15 → wgpu 23 → GLES: one 94 MB Rust library, no DEX, no
+  game-activity glue. It stopped at wgpu's first bind-group layout
+  (`Too many bindings of type DynamicUniformBuffers in Whole pipeline, limit
+  is 0, count was 2`), because the null GLES behind a GPU-less host answered 0
+  for the GL ES uniform-block limits and wgpu derives
+  `max_dynamic_uniform_buffers_per_pipeline_layout` from them. The numbers now
+  answered are the floors the specification guarantees, not values tuned until
+  the app stopped complaining: GL ES 3.0.6 §6.2 state tables for 12 vertex /
+  12 fragment uniform blocks, 16384-byte uniform blocks, and 1024/896 uniform
+  components per stage; GL ES 3.2's table for 60 combined blocks, 72
+  uniform-buffer bindings, 8 draw buffers and 8 colour attachments; GL ES 3.1's
+  for 16 vertex-attribute bindings and a 2048-byte attribute stride. The
+  version string is ES 3.2 / GLSL ES 3.20 because that is what those numbers
+  answer to, and because naga refuses the title's cube-array textures under a
+  3.00 profile. Two gaps were host fidelity rather than runtime behaviour, and
+  both are things the platform guarantees: Android window surfaces are sRGB
+  (`EGL_KHR_gl_colorspace`, which wgpu turns into `supports_srgb()` — without
+  it Bevy is handed linear formats only, asks for an sRGB *view* of the
+  surface, and wgpu refuses because GLES has no `SURFACE_VIEW_FORMATS`), and ES
+  3.2 makes float colour buffers core (`EXT_color_buffer_float`), without which
+  Bevy's tonemapping pass — an `Rgba16Float` target — is not renderable. With
+  them: Activity created and resumed, window 1280×720, Bevy's
+  `Creating new window "Game Base"`, and **1,140 `eglSwapBuffers` in 40 s**
+  (the latest campaign run; the first run of this round counted 1,020 in 60 s),
+  zero undefined imports, zero panics. What is a test double, plainly: those
+  frames are drawn into the null GLES, so nothing on screen was checked; the
+  numbers say a renderer completed 1,140 frames, and startup under qemu takes
+  ~30 s before the first one. Host tests: `tests/smoke/mockgl_test.c` asserts
+  every floor above by name.
+* **A Java-only title is refused by name.** Shattered Pixel Dungeon
+  (`com.shatteredpixel.shatteredpixeldungeon`, libGDX) loads its 3240 classes
+  and binds `libgdx.so` with zero unresolved imports, but its activity is
+  `AndroidLauncher` — Java bytecode extending `p` extending
+  `android.app.Activity`, whose `onCreate` is what calls
+  `initialize(new GDXGame(), …)`. The library happens to export GameActivity's
+  glue, so the runner used to take that path and wait for a native main that
+  only the app's Java would have started: a silent idle. The runner now
+  classifies the manifest's activity through the APK's own DEX (`GameActivity`
+  → drive it, `NativeActivity` → drive it, a framework `Activity` with nothing
+  native in between → refuse) and prints the reason, exit status 3, in under a
+  second. That is the honest answer for a bytecode title while there is no
+  DEX interpreter, and it is documented as out of Tier 1 scope rather than
+  hidden.
+### The APK corpus, measured title by title
+
+Every APK in the test corpus, classified from its manifest activity through the
+APK's own DEX, then either run or refused. Frames are `eglSwapBuffers` lines
+from that run's log (the counter logs #1–#3, then every 60th, so each number is
+a floor, not an exact count). Unresolved is the loader's own count for that run.
+
+Sixteen titles run and five are bytecode, refused by name. Every frame count below is the
+last `eglSwapBuffers` line of the named log (saved in the campaign's qemu work tree);
+`window` is the count of `eglCreateWindowSurface … native=ANativeWindow(…)` lines, so a
+row with `window 0` would not be a title that ran. Each log also reports
+`undefined symbols: 0` and no panic.
+
+| Title (APK) | Package, manifest activity | Log | Frames | Window |
+|---|---|---|---|---|
+| Alex vs Bus (`alexvsbus.apk`) | `com.github.m374lx.alexvsbus`, `com.github.m374lx.alexvsbus.NativeLoader` | `r2-alexvsbus.log` | **66,060** / 40 s | 1 |
+| Raylib Flying Blocks (`raylibgame.apk`) | `oostap2.raylib.flyingblocks`, `android.app.NativeActivity` | `r2-raylibgame.log` | **13,320** / 40 s | 1 |
+| Penguin Dash (`penguin.apk`) | `com.anathemasit.penguindash`, `android.app.NativeActivity` | `r2-penguin.log` | **8,100** / 120 s | 1 |
+| Raylib Bowling Alley (`RaylibBowlingAlley2026.apk`) | `com.example.raylibbowlingalley2026`, `com.example.raylibbowlingalley2026.MainActivity` | `r2-RaylibBowlingAlley2026.log` | **4,920** / 45 s | 1 |
+| Raylib Arctic Outpost (`RaylibArcticOutpostSurvival2026.apk`) | `com.example.raylibarcticoutpostsurvival2026`, `com.example.raylibarcticoutpostsurvival2026.MainActivity` | `k-RaylibArcticOutpostSurvival2026.log` | **3,840** / 45 s | 1 |
+| Raylib Battle Kart Arena (`RaylibBattleKartArena2026.apk`) | `com.example.raylibbattlekartarena2026`, `com.example.raylibbattlekartarena2026.MainActivity` | `k-RaylibBattleKartArena2026.log` | **2,580** / 45 s | 1 |
+| Raylib Breakout Lab (`RaylibBreakoutLab2026.apk`) | `com.example.raylibbreakoutlab2026`, `com.example.raylibbreakoutlab2026.MainActivity` | `r2-RaylibBreakoutLab2026.log` | **2,520** / 45 s | 1 |
+| Runner (`runnergame.apk`) | `com.mahmoud.deno`, `com.mahmoud.deno.NativeLoader` | `r2-runnergame.log` | **2,340** / 40 s | 1 |
+| OpenTrail (`opentrail.apk`) | `com.danheskett.opentrail`, `com.danheskett.opentrail.OpenTrailActivity` | `r2-opentrail.log` | **2,280** / 40 s | 1 |
+| Raylib Asteroid Salvage (`RaylibAsteroidSalvage2026.apk`) | `com.example.raylibasteroidsalvage2026`, `com.example.raylibasteroidsalvage2026.MainActivity` | `r2-RaylibAsteroidSalvage2026.log` | **2,040** / 45 s | 1 |
+| Raylib Battle City (`raylibbattlecity.apk`) | `com.example.raylibbattlecity`, `com.example.raylibbattlecity.MainActivity` | `r2-raylibbattlecity.log` | **1,920** / 40 s | 1 |
+| Raylib Bomberman 1983 (`RaylibBomberman1983Lite.apk`) | `com.example.raylibbomberman1983lite`, `com.example.raylibbomberman1983lite.MainActivity` | `r2-RaylibBomberman1983Lite.log` | **1,800** / 45 s | 1 |
+| Raylib Arcade Factory (`RaylibArcadeFactoryDefense2026.apk`) | `com.example.raylibarcadefactorydefense2026`, `com.example.raylibarcadefactorydefense2026.MainActivity` | `k-RaylibArcadeFactoryDefense2026.log` | **1,740** / 45 s | 1 |
+| Glory of Rome (`gloryofrome.apk`) | `com.danheskett.gloryofrome`, `com.danheskett.gloryofrome.GloryOfRomeActivity` | `r2-gloryofrome.log` | **1,440** / 30 s | 1 |
+| GameBase (`gamebase.apk`) | `com.gamebase.game`, `android.app.NativeActivity` | `r2-gamebase.log` | **1,140** / 40 s | 1 |
+| Cedinia (`cedinia.apk`) | `io.github.qarmin.cedinia`, `android.app.NativeActivity` | `r2-cedinia.log` | **960** / 20 s | 1 |
+
+The five bytecode titles, each refused before any native code could start — exit status 3,
+the activity named, and the reason:
+
+| Title (APK) | Package, manifest activity | Log | Out-of-scope reason | Result |
+|---|---|---|---|---|
+| Shattered Pixel Dungeon (`spd.apk`) | `com.shatteredpixel.shatteredpixeldungeon`, `com.shatteredpixel.shatteredpixeldungeon.android.AndroidLauncher` | `h-spd.log` | Java bytecode activity (`AndroidLauncher`/`GameActivity`), no native entry point | exit **3** |
+| GLXY (`com.kaeruct.glxy_23.apk`) | `com.kaeruct.glxy`, `com.kaeruct.glxy.AndroidLauncher` | `h-com.kaeruct.glxy_23.log` | Java bytecode activity (`AndroidLauncher`/`GameActivity`), no native entry point | exit **3** |
+| Rocket Guardian (`atm.rocketguardian_1.apk`) | `atm.rocketguardian`, `atm.rocketguardian.AndroidLauncher` | `h-atm.rocketguardian_1.log` | Java bytecode activity (`AndroidLauncher`/`GameActivity`), no native entry point | exit **3** |
+| Tensy (`se.voxelmanip.tensy_2.apk`) | `se.voxelmanip.tensy`, `se.voxelmanip.tensy.GameActivity` | `h-se.voxelmanip.tensy_2.log` | Java bytecode activity (`AndroidLauncher`/`GameActivity`), no native entry point | exit **3** |
+| Meritous (`net.asceai.meritous_4.apk`) | `net.asceai.meritous`, `net.asceai.meritous.MainActivity` | `h-net.asceai.meritous_4.log` | Java bytecode activity (`AndroidLauncher`/`GameActivity`), no native entry point | exit **3** |
+
+Re-run this round, all five still exit 3 before any native code runs: 0.39 s (Meritous),
+0.57 s (Tensy), 0.57 s (GLXY), 0.72 s (Rocket Guardian) and 4.37 s for Shattered Pixel
+Dungeon on a cold APK cache — those wall clocks include the harness's own unzip and the
+loader's APK indexing, which is why the first run of a large APK is slower. Each prints:
+
+After the present-path mutation was reverted, four titles were re-run with the
+rebuilt loader to show the earlier numbers still hold: Cedinia 960 frames / 20 s
+(table: 960), Glory of Rome 1,440 / 30 s (1,440), OpenTrail 2,220 / 40 s (2,280
+— 2.6 % lower, machine load) and Raylib Flying Blocks 23,460 / 40 s (13,320 —
+73 % higher; it renders as fast as the host lets it, so its count moves with
+load rather than with the runtime). All four kept a non-null window, 0 unresolved
+symbols and no panic; the table's numbers stay the numbers of the logs it names.
+
+
+```
+[androidrt] <package>: activity <class> is Java bytecode, not a NativeActivity or
+[androidrt]   GameActivity — its native library exports no entry point and this
+[androidrt]   runtime executes no bytecode, so there is nothing to start.
+[androidrt]   refusing by name instead of idling: out of Tier 1 scope.
+```
+
+### The null native window, and where it came from
+
+Every one of these titles used to reach EGL as `eglCreateWindowSurface(display,
+config, NULL)`. The titles were not at fault: the lifecycle log shows the window
+being handed over (`onNativeWindowCreated 1280x720`) and the app's own glue
+acquiring it (`ANativeWindow_acquire(0x…)`). The handle was lost one layer
+later, inside the present layer: with no framebuffer to describe — a GPU-less
+host, or a device whose fbdev the runtime could not open — `eglpresent.c`
+passed `P.nativeWindowValue`, the *fbdev* `{uint16 width, height}` description,
+which is NULL exactly when there is no fbdev. The title's own `ANativeWindow`,
+a perfectly valid surface target, was dropped right before EGL saw it, and a
+real driver answers that with `EGL_BAD_NATIVE_WINDOW`.
+
+The fix is one line of intent: when there is no framebuffer description to
+give, the window the title brought is what goes to EGL, and the log says so —
+`no framebuffer to describe — the title's own ANativeWindow 0x… goes to EGL`.
+The null GLES then stopped guessing too: it asks the platform API
+(`ANativeWindow_getWidth`/`getHeight`, exported by the runtime) and prints
+`eglCreateWindowSurface config=3 native=ANativeWindow(1280x720) (0x116d350)`.
+A title that genuinely passes `EGL_NO_NATIVE_WINDOW` now reads
+`native=null (nil)`, which is distinguishable from the runtime having no window
+(the lifecycle log then has no pointer at all). Host tests: `fake_game.c`
+registers `onNativeWindowCreated` and asserts the handle, its size through the
+platform API, and that `activity->window` agrees — that runs in the smoke
+suite's lifecycle sections.
+
+Twelve of those sixteen titles would look "unknown" to a test that trusted the
+manifest's activity string: `…alexvsbus.NativeLoader`, `com.mahmoud.deno.NativeLoader`,
+`…gloryofrome.GloryOfRomeActivity`, `…opentrail.OpenTrailActivity` and the eight
+`com.example.raylib*` `MainActivity` classes are the APK's own classes, not
+`android.app.NativeActivity`. They are native because their chain reaches
+`android.app.NativeActivity`, which `src/launchkind.c` follows and
+`tests/smoke/launchkind_test.c` covers with the Alex vs Bus class. The five
+bytecode titles reach `AndroidLauncher`/`GameActivity` classes that never lead
+there, and say so by name.
+
+None of those frames is a claim about pixels: they are presented into the null
+GLES behind a GPU-less host (see the real/stub/test-double note below). What the
+runs do prove is that each title's own renderer reached its swap call that many
+times with its imports bound and no panic.
+
+That decision is no longer a hand-verified anecdote: `src/launchkind.c` holds
+the rule (walk the activity's superclass chain through the APK's DEX: end at
+`GameActivity` → drive it, at `NativeActivity` → drive it, at a framework
+`Activity` with nothing native in between → refuse), and
+`tests/smoke/launchkind_test.c` checks it against a synthetic class table shaped
+exactly like the DEX index's answers, inside the smoke suite.
+
+### The smoke suite's Linux half, and the three defects the skip hid
+
+`tests/smoke/run-smoke.sh` used to end on this machine with "SKIP: bionic
+loader, looper/input and present-layer suites need Linux" after 59 cases — the
+MinGW subset. Building the Linux half for the first time found three real
+defects, all now fixed:
+
+1. **`src/vulkan.c` had never compiled.** It names `VkInstance`/`VkDevice` in
+   the two proc-address shims and includes no Vulkan header: the NDK's
+   `vulkan/vulkan.h` is not in the file, and a host without `libvulkan-dev` has
+   no such type. The two handles are now declared in the file when the header is
+   absent (they are opaque `VK_DEFINE_HANDLE` pointers the shim only forwards),
+   so the loader builds with or without Vulkan headers.
+2. **The present-layer assertions encoded the bug that was fixed last round.**
+   `present-native` required `native=null`, and the fbdev cases expected
+   `native=OTHER(1280x720)` from the mock's old unconditional `{uint16 width,
+   height}` read. The native backend now asserts the window that reached EGL
+   (`native=ANativeWindow(1280x720)`) *and* `expect_not … native=null`, and the
+   fbdev cases declare the framebuffer they model (`MOCKGPU_FBDEV_SIZE=
+   1280x720` / `1024x768`), so the fbdev contract is compared against a stated
+   geometry instead of inferred from bytes.
+3. **The relocation count compared the wrong thing.** readelf's "contains N
+   entries" under-counts a `DT_RELR` bitmap: glibc's `libc.so.6` is 147 RELA
+   entries plus 32 RELR words that expand to 1,067 relocations. The harness
+   summed the section headers (179) and compared that with the reader (1,214).
+   It now counts readelf's expanded relocation rows — what the runtime actually
+   applies — and the two agree on libc, libm and libz.
+
+How it runs here: on the Windows host `sh tests/smoke/run-smoke.sh` now
+re-executes itself inside the WSL distribution that has `cc`, `readelf` and
+`file` (default `Ubuntu-24.04`; `ANDROIDRT_SMOKE_WSL=<distro>` chooses one,
+`ANDROIDRT_SMOKE_WSL=no` keeps the MinGW subset) and reports that run's status.
+This machine's distribution is Ubuntu 24.04 with `build-essential`, `file` and
+`python3` installed (`wsl --install -d Ubuntu-24.04` puts it there); the suite
+needs `cc`, `readelf` and `file`, and says so plainly when a distribution has
+none of them instead of pretending to test.
+The measured run this round, on Ubuntu 24.04 in WSL (gcc 13.3, binutils 2.42,
+file 5.45):
+
+```
+== smoke: 289 passed, 0 failed (logs in …/tests/smoke/tmp) ==
+```
+
+0 skipped, exit 0, with the bionic loader (ELF reader against real libc/libm/libz,
+the APS2 decoder, NDK-stub games, the trap/zero/strict policies), the
+`android_native_app_glue` looper/input/choreographer contract, the EGL present
+layer against the mock libEGL/libgbm/libdrm (gbm, native, stock-firmware
+defaults, the SDL-hosted backend and both automatic fallbacks), and the
+ALooper/AInputQueue, surface and OpenSL ES probes all executing their
+assertions. The MinGW subset is untouched and still passes when it is asked for
+(`ANDROIDRT_SMOKE_WSL=no`: 59 passed, 0 failed).
+
+#### What the suite fails on: three deliberate breaks, one group each
+
+Green is only worth something if the cases can go red. Three minimal breaks were
+put into the runtime itself — not into a test's expected string — one at a time,
+each followed by the whole suite, then reverted:
+
+| Group | Break (in `src/`) | What the suite reported | Exit |
+|---|---|---|---|
+| bionic loader | `elfdyn.c`: `apak_elfForEachReloc` stops enumerating `DT_RELR` relocations | `FAIL: relocations of libc.so.6: 147 vs readelf 1214`, `… libm.so.6: 41 vs readelf 44`, and the NDK-stub games dying with `exit 139` (`FAIL: NDK-shaped game runs to a clean exit`, `FAIL: ANDROIDPAK_MISSING=zero keeps going`) | 1 |
+| looper/input | `looper.c`: `ALooper_pollOnce` returns `ident + 1` for a ready fd | the probe's own `[input-probe] FAIL: pollOnce returns the fd's ident, fd, events and data`, `FAIL: pollAll reports LOOPER_ID_INPUT with the attached data`, then `FAIL: looper + input queue contract (exit 1, wanted 0)` and `FAIL: the looper/input probe ran every assertion` | 1 |
+| present layer | `eglpresent.c`: the native backend hands EGL `P.nativeWindowValue` again — the title's window is withheld, exactly the bug fixed earlier | mock log `eglCreateWindowSurface config=0 native=null ((nil))`, then `FAIL: native backend hands EGL the title's own window` and `FAIL: and never a null native window` | 1 |
+
+Each revert returned the suite to 290 passed / 0 failed / 0 skipped / exit 0.
+The third row is why `present-native` asserts both directions: the window that
+reached EGL (`native=ANativeWindow(1280x720)`) *and* that `native=null` is
+absent, so a withheld window cannot pass by producing some other pointer.
+
+The looper/input group gained a case from this: the probe prints its own verdict,
+so `PASS: the looper/input probe ran every assertion` now pins that it reached the
+end of its assertions — a probe that dies early exits non-zero too, but only this
+line shows the checks were actually executed.
+
+#### A skip is not a pass
+
+`skip()` counts, and the summary refuses to be green with a non-zero count:
+`== smoke: N passed, 0 failed, N skipped ==` followed by
+`INCOMPLETE: … the suite is not green` and **exit 2** (a failing case exits 1).
+The Windows subset no longer exits 0 either — it prints the same INCOMPLETE
+notice naming what did not run and exits 2. Both were measured this round:
+`ANDROIDRT_SMOKE_WSL=no` → 59 passed, 0 failed, 1 skipped, exit 2;
+`ANDROIDRT_SMOKE_WSL=NotADistro` → `NOTE: no Linux host with cc/readelf/file in
+WSL (tried NotADistro)` → 59 passed, 0 failed, 1 skipped, exit 2.
+
+* **Penguin Dash runs again, and what looked like a hang was not the runtime.**
+  `com.anathemasit.penguindash` is a NativeActivity title whose entry blocks
+  inside `onStart` while its own engine thread initialises; on a cold cache it
+  spends ~30 s unpacking its assets over the host's 9p share before the first
+  frame, which read as an idle process with no lifecycle lines. The measured
+  run above is the same binary with that path warm. Its last two unresolved
+  imports were `glVertexAttrib3f`/`glVertexAttrib4f` — constant vertex
+  attributes, GL ES 2.0 §2.8 core, which no driver may be missing — so the null
+  GLES answers them instead of the loader reporting a gap the title cannot
+  work around.
+* **A lifecycle callback that never returns no longer means a process that
+  never starts.** Some glues start their own loop inside `onStart` and do not
+  return until the app is over; that leaves the framework thread inside the
+  app's code, where the surface and the frame tick would normally be created.
+  `activity.c` now starts a helper thread before `onCreate`: if a lifecycle
+  callback has not returned after 2 s, it creates and delivers the surface,
+  then takes over the ~60 Hz redraw tick and the Java callback pump until the
+  main loop starts (or the app exits). Under 2 s the helper exits without doing
+  anything, so the ordinary order is untouched for titles that behave. On a
+  device this pattern is an ANR; here it is the difference between a title that
+  draws and a process that sits still.
 * **A fourth title, and a constant that was one off.** Glory of Rome
   (`com.danheskett.gloryofrome`) is a raylib game in one 24 MB
   `libgloryofrome.so` plus a two-class DEX; it launches as a NativeActivity
@@ -465,8 +727,8 @@ JNI (`activity->env`, `JNI_OnLoad`). AndroidRT answers those calls itself
   `GloryOfRomeActivity` answered as the APK's Java code with defaults, then
   `onCreate → onStart → onResume → onNativeWindowCreated 1280x720 →
   onWindowFocusChanged(1)`, the game's own `[boot] resources loaded, opening
-  the window`, `[boot] font ready`, and **1,560 `eglSwapBuffers` in 30 s**
-  (≈52 fps) with no panic. What it needed first was GL ES 2.0 state the null
+  the window`, `[boot] font ready`, and **1,440 `eglSwapBuffers` in 30 s**
+  (≈48 fps, the latest campaign run) with no panic. What it needed first was GL ES 2.0 state the null
   GLES had not been asked for before — `glBlendFuncSeparate`,
   `glBlendEquationSeparate`, `glDepthFunc`, `glClearDepthf`, `glDetachShader`,
   `glVertexAttrib1fv` and `glGetFloatv` (answering the identity for a matrix:

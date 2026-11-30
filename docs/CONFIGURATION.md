@@ -483,6 +483,14 @@ then the phrase) or `off`, and `startupLockVoiceMisses` counts misses in a row
 (5 rest the phrase until the right code). Removing `startupLockSecret` turns
 voice unlock off with it. Bookkeeping too: a change needs the code.
 
+A new hash uses 120,000 PBKDF2 iterations, or fewer when a one-time
+measurement on the hashing goroutine says this CPU would need longer than
+0.7 s for one (never below 20,000); a stored hash keeps the count it was
+written with. Reset settings, a restore from Backup & restore and a
+config-history rollback carry all seven keys from the running session instead
+of taking the file's, so no settings file can turn the lock off — or on —
+without the code.
+
 JukaHub OS keeps its state outside `jukauser.json`, in `Apps/JukaHub/os/`:
 `os.json` (`enabled` — launch.sh starts `JukaHub --os-session` when it reads
 `"enabled": true` —, `layers` mapping a layer id to on/off, `dropCaches`,

@@ -885,7 +885,7 @@ func handleCommunityWheel(y int32) bool {
 	if !communityPanel.open {
 		return false
 	}
-	if communityPanel.page == communityPageChangelog || communityPanel.page == communityPageBIOSDoctor ||
+	if communityPanel.page == communityPageHome || communityPanel.page == communityPageChangelog || communityPanel.page == communityPageBIOSDoctor ||
 		communityPanel.page == communityPageROMAudit || communityPanel.page == communityPageJournal ||
 		communityPanel.page == communityPageSteamAch {
 		communityPanel.scroll -= int(y) * 3
@@ -1077,8 +1077,13 @@ func renderCommunityPanel(renderer *sdl.Renderer, config *Config) {
 	}
 	rowW := panelW - 2*padX
 	communityRowRects = make([]sdl.Rect, len(rows))
+	scrollPx := int32(communityPanel.scroll) * 4
+	// clip the scrolling content to the card body
+	clip := sdl.Rect{X: panelX, Y: panelY + headerH, W: panelW, H: panelH - headerH - 40}
+	renderer.SetClipRect(&clip)
+	defer renderer.SetClipRect(nil)
 	for i, row := range rows {
-		y := panelY + headerH + int32(i)*rowH
+		y := panelY + headerH + int32(i)*rowH - scrollPx
 		r := sdl.Rect{X: panelX + padX, Y: y, W: rowW, H: rowH - 8}
 		communityRowRects[i] = r
 		focused := i == communityPanel.cursor

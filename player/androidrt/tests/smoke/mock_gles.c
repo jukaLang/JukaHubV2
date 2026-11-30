@@ -27,6 +27,7 @@
         }                                               \
     } while (0)
 
+#define GL_EXTENSIONS 0x1F03
 #define GL_VERSION 0x1F02
 #define GL_VENDOR 0x1F00
 #define GL_RENDERER 0x1F01
@@ -66,11 +67,26 @@
  * result; a void function would leave whatever was in the register. */
 EXPORT unsigned long mockgles_anyProc(void) { return 0; }
 
+/* The extensions this null GLES claims. Short on purpose: each one is a promise
+ * a renderer acts on, and every promise here is part of what an ES 3.2 device
+ * has without being asked. EXT_color_buffer_float is the one wgpu needs to see
+ * before it calls a 16-bit float texture a colour attachment — Bevy renders its
+ * tonemapping pass into an Rgba16Float target, and with no such extension wgpu
+ * marks the format unrenderable and rejects the pipeline ("Color state [0] is
+ * invalid"). ES 3.2 made float colour buffers core (EXT_color_buffer_float was
+ * folded into it), so a 3.2 driver that did not list it would still be expected
+ * to render to them. */
+static const char *const kExtensions[] = {
+    "GL_EXT_color_buffer_float",
+    "GL_EXT_color_buffer_half_float",
+};
+#define EXTENSION_COUNT ((int)(sizeof kExtensions / sizeof kExtensions[0]))
+
 /* The entry points whose return value a renderer acts on. */
 EXPORT const unsigned char *glGetStringi(unsigned name, unsigned index) {
     (void)name;
-    (void)index;
-    return (const unsigned char *)"mockgles";
+    if ((int)index < EXTENSION_COUNT) return (const unsigned char *)kExtensions[index];
+    return (const unsigned char *)"";
 }
 EXPORT void *glMapBufferRange(unsigned target, long offset, long length, unsigned access) {
     (void)target;
@@ -195,6 +211,16 @@ EXPORT const unsigned char *glGetString(unsigned name) {
          * them under a GLSL ES 3.00 profile ("The selected version doesn't
          * support Features(CUBE_TEXTURES_ARRAY)"). Claiming 3.2 is only honest
          * if the numbers below are 3.2's floors, not 3.0's. */
+        case GL_EXTENSIONS: {
+            static char all[512];
+            size_t at = 0;
+            if (!all[0]) {
+                for (int i = 0; i < EXTENSION_COUNT && at + 64 < sizeof all; i++) {
+                    at += (size_t)snprintf(all + at, sizeof all - at, "%s%s", i ? " " : "", kExtensions[i]);
+                }
+            }
+            return (const unsigned char *)all;
+        }
         case GL_VERSION: return (const unsigned char *)("OpenGL ES 3.2 mockgles " MOCKGLES_ID);
         case GL_VENDOR: return (const unsigned char *)"mockgles";
         case GL_RENDERER: return (const unsigned char *)"mockgles (null GLES)";
@@ -260,11 +286,17 @@ EXPORT void glGetIntegerv(unsigned pname, int *params) {
          * ATTACHMENTS 4). wgpu derives `max_color_attachments` from them and
          * refuses every render pipeline with a colour target when they are 0
          * ("The number of color attachments 1 exceeds the limit 0"). */
-        /* ES 3.1's MAX_VERTEX_ATTRIB_STRIDE, floor 2048 (§6.2 Table 20.43
-         * "Implementation Dependent Vertex Shader Limits"); wgpu derives its
-         * max_vertex_buffer_array_stride from it ("Vertex buffer 0 stride 88
-         * exceeds the limit 0" when it is 0). */
+        /* ES 3.1's MAX_VERTEX_ATTRIB_STRIDE (floor 2048, §6.2 Table 20.43
+         * "Implementation Dependent Vertex Shader Limits") and MAX_VERTEX_
+         * ATTRIB_BINDINGS (floor 16, same table). wgpu derives its max_vertex_
+         * buffer_array_stride and max_vertex_buffers from them, and refuses
+         * every vertex-buffer layout when they read 0 ("Vertex buffer 0 stride
+         * 88 exceeds the limit 0"). glow 0.14 asks for the stride under
+         * 0x82E5, so that name is answered as the same limit. */
         case 0x88E5: *params = 2048; break;   /* GL_MAX_VERTEX_ATTRIB_STRIDE */
+        case 0x82E5: *params = 2048; break;   /* the stride, under glow's name */
+        case 0x82DA: *params = 16; break;     /* GL_MAX_VERTEX_ATTRIB_BINDINGS */
+        case 0x8B4B: *params = 1024; break;   /* GL_MAX_VERTEX_UNIFORM_COMPONENTS */
         case 0x8824: *params = 8; break;      /* GL_MAX_DRAW_BUFFERS (ES 3.2 min) */
         case 0x8CDF: *params = 8; break;      /* GL_MAX_COLOR_ATTACHMENTS (ES 3.2 min) */
         case 0x8A2B: *params = 12; break;     /* GL_MAX_VERTEX_UNIFORM_BLOCKS */
@@ -281,9 +313,9 @@ EXPORT void glGetIntegerv(unsigned pname, int *params) {
         case GL_MAX_VIEWPORT_DIMS: params[0] = 16384; params[1] = 16384; break;
         case GL_NUM_COMPRESSED_TEXTURE_FORMATS: *params = 0; break;
         case GL_MAX_3D_TEXTURE_SIZE: *params = 2048; break;
+        case 0x821D: *params = EXTENSION_COUNT; break; /* GL_NUM_EXTENSIONS */
         /* counts: a renderer that gets a non-zero count from these walks an
          * array it never filled, so they must say "none" */
-        case 0x821D: /* GL_NUM_EXTENSIONS */
         case 0x87FE: /* GL_NUM_PROGRAM_BINARY_FORMATS */
         case 0x87FF: /* GL_PROGRAM_BINARY_FORMATS (none written) */
         case 0x8DF9: /* GL_NUM_SHADER_BINARY_FORMATS */
@@ -449,6 +481,19 @@ EXPORT void glDrawElementsInstanced(unsigned mode, int count, unsigned type, con
     (void)type;
     (void)indices;
     (void)instances;
+}
+/* Constant vertex attributes: GL ES 2.0 §2.8 makes them core (glVertexAttrib1f..4f
+ * and the *v forms), so a driver may not be missing them. Penguin Dash asks for
+ * these two by name — they were the last two unresolved imports of the four
+ * shipped titles, and an unresolved import is not a missing capability the title
+ * could work around. Nothing reads the stored value on a null GLES that never
+ * rasterises, which is the only reason keeping it would be dead weight; the call
+ * itself must exist and return. */
+EXPORT void glVertexAttrib3f(unsigned index, float x, float y, float z) {
+    (void)index; (void)x; (void)y; (void)z;
+}
+EXPORT void glVertexAttrib4f(unsigned index, float x, float y, float z, float w) {
+    (void)index; (void)x; (void)y; (void)z; (void)w;
 }
 EXPORT void glVertexAttribDivisor(unsigned index, unsigned divisor) { (void)index; (void)divisor; }
 EXPORT void glVertexAttribIPointer(unsigned index, int size, unsigned type, int stride, const void *pointer) {

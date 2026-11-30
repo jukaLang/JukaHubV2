@@ -35,7 +35,18 @@ package main
 // a row: after bootLockFreeTries each further try waits 30 s, doubling to 5
 // minutes. The count is persisted at once, and a restart re-imposes the
 // current step's whole wait — counted by attempts and timed by SDL's monotonic
-// ticks, never by the wall clock (the TrimUI has no RTC).
+// ticks, never by the wall clock (the TrimUI has no RTC). A new hash uses the
+// default 120,000 iterations, or fewer when a measurement of this CPU (the
+// A133 here, off the render thread) says one hash would take longer than
+// bootLockIterBudget; a stored hash keeps the count it was written with.
+//
+// A settings install — a restore from Backup & restore, Reset settings, a
+// config-history rollback — carries the lock's keys from the live session
+// instead of taking the file's (bootLockKeepOnInstall): neither installing a
+// settings file that has no lock nor rolling back to one from before the lock
+// can turn it off, and a file cannot turn one on either. A game stopped by a
+// sleep waits for the unlock before it resumes, and a plugin's startup action
+// waits too (powerSleepReleaseAfterUnlock, plugRunStartupHooks).
 //
 // While the lock is up (startupLocked) it takes every press first (main.go
 // bootLockEvent), draws over everything but a ringing alarm (bootLockRender),
@@ -52,6 +63,7 @@ import (
 	"encoding/base64"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -79,9 +91,14 @@ const (
 	bootLockKindPassword = "password"
 
 	bootLockHashTag = "jhlock1"
-	bootLockIter    = 120000
-	bootLockSaltLen = 16
-	bootLockKeyLen  = 32
+	// bootLockIter is the default PBKDF2 count: about 0.2 s on a desktop and
+	// up to a second on the A133. A new hash uses bootLockIterations, which
+	// lowers it on a CPU where the default would take longer than the budget.
+	bootLockIter       = 120000
+	bootLockIterMin    = 20000
+	bootLockIterBudget = 700 * time.Millisecond
+	bootLockSaltLen    = 16
+	bootLockKeyLen     = 32
 
 	bootLockCodeMin = 4
 	bootLockCodeMax = 8
@@ -116,12 +133,58 @@ func bootLockHash(kind, secret string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	key, err := pbkdf2.Key(sha256.New, kind+":"+secret, salt, bootLockIter, bootLockKeyLen)
+	iter := bootLockIterations()
+	key, err := pbkdf2.Key(sha256.New, kind+":"+secret, salt, iter, bootLockKeyLen)
 	if err != nil {
 		return "", err
 	}
-	return bootLockHashTag + "$" + kind + "$" + strconv.Itoa(bootLockIter) + "$" +
+	return bootLockHashTag + "$" + kind + "$" + strconv.Itoa(iter) + "$" +
 		bootLockB64.EncodeToString(salt) + "$" + bootLockB64.EncodeToString(key), nil
+}
+
+// bootLockIterations is the count a new hash uses: the default, or fewer when
+// this CPU takes longer than bootLockIterBudget for one. Measured once, on the
+// goroutine that hashes (never the render thread), and remembered; a stored
+// hash keeps the count it wrote, so lowering it never locks an owner out.
+var bootLockIterations = sync.OnceValue(func() int {
+	n := bootLockIter
+	if per, ok := bootLockMeasure(); ok {
+		if n = bootLockIterForCost(per, bootLockIterBudget); n != bootLockIter {
+			logInfo("lock", "startup lock: %d PBKDF2 iterations (about %s per hash on this CPU)",
+				n, (per * time.Duration(n)).Round(time.Millisecond))
+		}
+	}
+	return n
+})
+
+// bootLockMeasure times one PBKDF2 iteration. A probe of a few thousand is
+// long enough for a useful reading and short enough not to be felt.
+func bootLockMeasure() (time.Duration, bool) {
+	const probe = 4000
+	salt := make([]byte, bootLockSaltLen)
+	start := time.Now()
+	if _, err := pbkdf2.Key(sha256.New, "probe:", salt, probe, bootLockKeyLen); err != nil {
+		return 0, false
+	}
+	return time.Since(start) / probe, true
+}
+
+// bootLockIterForCost picks the iteration count for a new hash from the time
+// one takes: as many as fit the budget, never more than the default and never
+// fewer than bootLockIterMin (a lower count would make the stored hash cheap
+// to attack). Pure, for the test.
+func bootLockIterForCost(perIter, budget time.Duration) int {
+	if perIter <= 0 || budget <= 0 {
+		return bootLockIter
+	}
+	n := int(budget / perIter)
+	if n < bootLockIterMin {
+		n = bootLockIterMin
+	}
+	if n > bootLockIter {
+		n = bootLockIter
+	}
+	return n
 }
 
 // bootLockParse reads a stored code. A value it cannot read is no lock (a
@@ -181,6 +244,33 @@ func bootLockWaitFor(fails int) time.Duration {
 }
 
 // ── Stored values ────────────────────────────────────────────────────────
+
+// bootLockKeys are the Custom keys the lock owns: the hashed code and phrase,
+// how the phrase combines, the attempt and miss counts, the never-unlocked
+// mark and "Lock when". A settings install carries them from the live session
+// (bootLockKeepOnInstall).
+var bootLockKeys = [...]string{
+	bootLockSecretKey, bootLockWhenKey, bootLockFailsKey, bootLockPendingKey,
+	bootLockVoiceKey, bootLockVoiceModeKey, bootLockVoiceMissKey,
+}
+
+// bootLockKeepOnInstall copies the lock's keys from the settings in force into
+// a map about to be installed — a restore from Backup & restore, Reset
+// settings, a config-history rollback — and deletes the ones the live session
+// does not have. Whatever the installed file says, a lock that is up stays up
+// and one that is off stays off: neither can be changed without the code.
+func bootLockKeepOnInstall(live, install map[string]interface{}) {
+	if install == nil {
+		return
+	}
+	for _, k := range bootLockKeys {
+		if v, ok := live[k]; ok {
+			install[k] = v
+			continue
+		}
+		delete(install, k)
+	}
+}
 
 func bootLockSecretFrom(m map[string]interface{}) string {
 	s, _ := m[bootLockSecretKey].(string)
@@ -325,6 +415,12 @@ var bootLockUp atomic.Bool
 // bootLockSlept is set as a JukaHub sleep begins (powersleep.go).
 var bootLockSlept atomic.Bool
 
+// bootLockWakeArmed mirrors "Lock when" = wake: a wake is meant to put the
+// lock up. Kept every frame (bootLockTick) because a sleep's release runs
+// before the frame that raises the lock screen: it must already know not to
+// resume a game behind it (powersleep.go).
+var bootLockWakeArmed atomic.Bool
+
 // bootLockBuffer holds the password while it is typed; the keyboard clears it
 // when it closes (vkeyboard.go).
 var bootLockBuffer string
@@ -358,6 +454,7 @@ func bootLockArm(config *Config) {
 		return
 	}
 	when := bootLockWhenFrom(config.Variables.Custom)
+	bootLockWakeArmed.Store(when == bootLockWhenWake)
 	if when == bootLockWhenWake {
 		// Firmware sleeps are seen by the wake watcher, which the network
 		// monitor starts — not in safe mode (wake_resume.go).
@@ -495,10 +592,19 @@ func bootLockTick(config *Config) {
 			slept = true
 		}
 	}
-	if slept && bootLockWhenFrom(config.Variables.Custom) == bootLockWhenWake {
+	// "Lock when" can change while running (Settings, a hot reload): the next
+	// sleep's release reads this, not the setting itself.
+	bootLockWakeArmed.Store(bootLockWhenFrom(config.Variables.Custom) == bootLockWhenWake)
+	if slept && bootLockWakeArmed.Load() {
 		if kind := bootLockKindOf(config); kind != "" {
 			bootLockEngage(config, kind, "after sleep")
 		}
+	}
+	// A sleep's release runs on its own goroutine and can park after this
+	// tick, and no unlock may be coming (the lock can be off): give anything
+	// parked back as soon as the screen is free, every frame.
+	if !startupLocked() && powerSleepParked.Load() {
+		powerSleepReleaseAfterUnlock()
 	}
 	if bootLock.checking {
 		select {
@@ -720,6 +826,10 @@ func bootLockFinish(config *Config, r bootLockResult) {
 			}
 			logInfo("lock", "startup lock: unlocked")
 			bootLockClose()
+			// What waited for the code: a game a sleep stopped, and the
+			// plugins' startup actions.
+			powerSleepReleaseAfterUnlock()
+			plugRunStartupHooks(config)
 			PlayActivateSound()
 			screensaverNotifyInput()
 			return
@@ -875,6 +985,15 @@ func bootLockEvent(config *Config, event sdl.Event) bool {
 	case *sdl.MouseButtonEvent:
 		if e.Type == sdl.MOUSEBUTTONDOWN && e.Button == sdl.BUTTON_LEFT {
 			screensaverNotifyInput()
+			if bootLock.power {
+				// A PC mouse presses the power choices like the pad does.
+				kmx, kmy := physicalToLogical(e.X, e.Y)
+				if i, ok := bootLockPowerHit(kmx, kmy); ok {
+					bootLock.powerFocus = i
+					bootLockPowerPress(i)
+				}
+				return true
+			}
 			if bootLockTyping() {
 				kmx, kmy := physicalToLogical(e.X, e.Y)
 				vkHandlePointerDown(kmx, kmy, vkHoldMouse, config)
@@ -1245,6 +1364,9 @@ func bootLockOpenPower() {
 	}
 	bootLock.power = true
 	bootLock.powerFocus = 0
+	// No hit test against the last card's rows before this one is drawn
+	// (bootLockPowerHit).
+	bootLock.powerRects = bootLock.powerRects[:0]
 	PlayActivateSound()
 }
 

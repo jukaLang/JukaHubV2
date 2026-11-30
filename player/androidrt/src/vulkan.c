@@ -37,6 +37,18 @@
 
 #include "bioniccompat.h"
 
+/* The Vulkan handle types below are opaque pointer-sized handles
+ * (VK_DEFINE_HANDLE) that this shim never dereferences: it only forwards names
+ * to the host library. The NDK ships vulkan/vulkan.h for a device build, but a
+ * host build (the smoke suite's Linux runner) has no Vulkan headers installed,
+ * and pulling in libvulkan-dev just to pass a pointer through would be a
+ * device-shaped dependency on the test host. So the two handles this file
+ * names are declared here when the header is absent. */
+#if !defined(VULKAN_H_) && !defined(VK_VERSION_1_0)
+typedef struct VkInstance_T *VkInstance;
+typedef struct VkDevice_T *VkDevice;
+#endif
+
 #define VK_TAG "[androidrt][vulkan] "
 
 /* ── host library handle ──────────────────────────────────────────────── */

@@ -1,0 +1,32 @@
+/* launchkind.h — what kind of entry the manifest's activity has, decided from
+ * the APK's own DEX rather than from a class list.
+ *
+ * The runner needs this before it starts anything: a NativeActivity and a
+ * GameActivity have a native entry point, and a plain framework Activity has
+ * none — its `onCreate` is bytecode that calls `initialize(...)`, and this
+ * runtime executes no bytecode. Deciding it up front is the difference between
+ * "starts and runs" and a process that waits for a native main nobody will
+ * ever call (Shattered Pixel Dungeon's libGDX launcher used to idle exactly
+ * that way).
+ *
+ * The superclass lookup is injected so the decision is testable without an
+ * APK: the runner passes the DEX index, tests pass a table.
+ */
+#ifndef APAK_LAUNCHKIND_H
+#define APAK_LAUNCHKIND_H
+
+/* 1 when `cls` is known and its superclass name is written to `*superName`
+ * (JNI form, "a/b/C"). 0 when the class is not in the APK. */
+typedef int (*ApakSuperOf)(const char *cls, const char **superName);
+
+enum {
+    APAK_LAUNCH_NATIVE = 0,   /* android.app.NativeActivity, or unknown */
+    APAK_LAUNCH_GAMEACTIVITY = 1, /* (a subclass of) androidx GameActivity */
+    APAK_LAUNCH_JAVA_ONLY = 2 /* a framework Activity with nothing native between */
+};
+
+/* `activity` is the manifest's activity in either spelling ("a.b.C" or
+ * "a/b/C"). Returns one of the constants above. */
+int apak_launchKind(const char *activity, ApakSuperOf superOf);
+
+#endif

@@ -950,12 +950,22 @@ static void runInit(ApakObj *o) {
     if (o->kind != OBJ_BUNDLED || o->initState) return;
     o->initState = 1;
     for (i = 0; i < o->ndeps; i++) runInit(o->deps[i]);
+    /* A library's own constructors are the last thing that can block before
+     * its code is entered, and nothing else names them: under ANDROIDPAK_DEBUG
+     * each one is announced, so a hang inside a C++ static initialiser (libgdx's
+     * is one) is a named line in the log rather than a silent idle. */
+    if (getenv("ANDROIDPAK_DEBUG") && (o->elf.init || o->elf.initArrayCount))
+        fprintf(stderr, "[androidrt] init: %s (%d constructor(s) listed)\n",
+                o->name ? o->name : "library", (int)o->elf.initArrayCount);
     if (o->elf.init) ((InitFn)(o->bias + (uintptr_t)o->elf.init))(g_argc, g_argv, environ);
     if (o->elf.initArray) {
         const uintptr_t *arr = (const uintptr_t *)(o->bias + (uintptr_t)o->elf.initArray);
         for (i = 0; i < o->elf.initArrayCount; i++) {
             uintptr_t fn = arr[i];
             if (fn == 0 || fn == (uintptr_t)-1) continue;
+            if (getenv("ANDROIDPAK_DEBUG"))
+                fprintf(stderr, "[androidrt] init: %s constructor %d of %d\n",
+                        o->name ? o->name : "library", (int)i + 1, (int)o->elf.initArrayCount);
             ((InitFn)fn)(g_argc, g_argv, environ);
         }
     }

@@ -1,6 +1,6 @@
 # JukaHub engineering backlog
 
-Open tasks: **12**.
+Open tasks: **11**.
 
 Open work an agent can finish and check without a person at the device —
 builds, tests, static checks, scripted probes, screenshots it can read — plus
@@ -117,13 +117,21 @@ release notes come from the tag's CHANGELOG section.
 
 ## Languages (I18N)
 
-### I18N-1 — The string catalogue, finished (P1, M)
-**Where.** `i18n.go`, `player/i18n/`, the `SizeUTF8` call sites, a check under
-`tools/`.
-**Done when.** Plurals follow CLDR rules for each shipped language; every
-measurement goes through the translated text; the first start picks the OS or
-firmware locale when a catalogue exists; a CI check lists untranslated strings
-per language; missing translations fall back to English.
+### I18N-1 — The catalogue's measurements and plural keys (P1, M)
+**Where.** the `font.SizeUTF8` call sites (about 425; roughly 340 measure UI
+text whose translation is drawn by `drawText`/`renderText`), `textcache.go`,
+`i18n.go` (the plural lookup), `player/i18n/*.json`.
+**Done when.** Every UI measurement goes through `measureText` (or the same
+translated width the draw path uses), so a centred or right-aligned translated
+label is laid out at the width that is drawn; the content paths that must stay
+raw — web page text, the PDF viewer, notes, file names — keep `font.SizeUTF8`
+and are the only ones left. A catalogue key can carry the plural forms
+`pluralForm` returns for its language and the count it is given, with at least
+one shipped string using them (the CLDR rules are in place; no key asks for a
+category yet).
+**Verify.** A test that a long translation is centred at its own width, and a
+catalogue test that picks `one`, `few`, `many` and `other` forms by count; the
+pattern and fallback tests stay green.
 
 ### I18N-4 — Input methods (P2, L)
 **Done when.** The on-screen keyboard has pinyin and kana composition with a
@@ -131,17 +139,6 @@ candidate strip (`vkeyboard.go` already has a suggestion strip); physical
 keyboards get `SDL_TEXTEDITING` handling.
 
 ## Security and privacy (SEC)
-
-### SEC-30 — Startup lock, the remaining paths (P2, M)
-**Where.** `peernet.go`, `livebuilder.go`, the Steam OpenID return,
-`powersleep.go` and the parked game loop in `main.go`, Reset settings, backup
-restore, config history, plugin startup hooks, `bootlock_ui.go`.
-**Done when.** While locked, paired devices' sync and hand-off, the Live
-Builder and a Steam sign-in are refused; a game paused by sleep stays paused
-under the lock; Reset settings, a restore or a config rollback cannot change
-the lock without the code; plugin startup actions wait for the unlock; a PC
-mouse can click the lock's power choices; the PBKDF2 cost is timed on the A133
-(under about a second, else fewer iterations for new hashes).
 
 ---
 

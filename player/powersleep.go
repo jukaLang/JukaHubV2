@@ -47,7 +47,9 @@ package main
 // powerSleepActive.
 //
 // Every step is undone by a deferred release, panic or not: a game is never
-// left stopped and the screen is never left dark because one step failed.
+// left stopped and the screen is never left dark because one step failed —
+// except behind the startup lock, which is about to own the screen; the unlock
+// gives that one back (bootlock.go).
 //
 // Wi-Fi and Bluetooth are not touched: the drivers handle a system suspend
 // themselves, and wake_resume.go already notices the gap and gets the network
@@ -381,8 +383,31 @@ func powerSleepHold() powerSleepHeld {
 }
 
 // powerSleepRelease gives back what powerSleepHold took. Children first: a
-// game must never be left stopped.
+// game must never be left stopped — except behind the startup lock, which owns
+// the screen until its code is entered: a game that resumed itself there would
+// run, and draw, behind the lock. Those are held until the unlock gives them
+// back (powerSleepReleaseAfterUnlock).
 func powerSleepRelease(held powerSleepHeld) {
+	// The lock screen comes with the next frame, not with the wake itself, so
+	// a "Lock when" = wake that is merely armed counts too (bootLockWakeArmed).
+	if (startupLocked() || bootLockWakeArmed.Load()) && (len(held.children) > 0 || held.music) {
+		// Parked inside the lock: the drain reads the flag under it, so a
+		// bundle joined after a drain is still seen by the next frame.
+		powerSleepLockedHeld.Lock()
+		powerSleepLockedHeld.held = append(powerSleepLockedHeld.held, held)
+		powerSleepParked.Store(true)
+		powerSleepLockedHeld.Unlock()
+		if startupLocked() {
+			logInfo("sleep", "the startup lock is up: what the wake paused stays paused until it is unlocked")
+		}
+		return
+	}
+	powerSleepGiveBack(held)
+}
+
+// powerSleepGiveBack resumes the children and the music a sleep stopped. It
+// does not ask whether the lock is up: the caller owns that decision.
+func powerSleepGiveBack(held powerSleepHeld) {
 	for _, ch := range held.children {
 		if err := ch.stop(false); err != nil {
 			logWarn("sleep", "could not resume the game (pid %d): %v", ch.pid, err)
@@ -394,6 +419,32 @@ func powerSleepRelease(held powerSleepHeld) {
 			music.paused = false
 		}
 		music.mu.Unlock()
+	}
+}
+
+// powerSleepLockedHeld is what a wake held back while the startup lock was up.
+// A slice: a second sleep during the lock finds the children already stopped
+// and holds nothing, but nothing is thrown away either.
+var powerSleepLockedHeld struct {
+	sync.Mutex
+	held []powerSleepHeld
+}
+
+// powerSleepParked is true while a held bundle waits for the screen: the
+// frame that drained may have run before this sleep's release, and no unlock
+// may be coming (the lock can be off), so bootLockTick checks every frame.
+var powerSleepParked atomic.Bool
+
+// powerSleepReleaseAfterUnlock gives back what a wake held while the startup
+// lock was up. Main thread, every frame the lock is down (bootlock.go).
+func powerSleepReleaseAfterUnlock() {
+	powerSleepLockedHeld.Lock()
+	held := powerSleepLockedHeld.held
+	powerSleepLockedHeld.held = nil
+	powerSleepParked.Store(false)
+	powerSleepLockedHeld.Unlock()
+	for _, h := range held {
+		powerSleepGiveBack(h)
 	}
 }
 

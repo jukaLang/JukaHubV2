@@ -275,6 +275,47 @@ func TestLiveBuilderRefusesCaseVariantKeys(t *testing.T) {
 	}
 }
 
+// TestLiveBuilderRefusesWhileTheStartupLockIsUp: the builder reads and
+// replaces the design, so its server is closed while the startup lock is up.
+// The CORS preflight still answers, because otherwise the builder could not
+// read the refusal; the unlock lets the same signed push through.
+func TestLiveBuilderRefusesWhileTheStartupLockIsUp(t *testing.T) {
+	srv, path, reloads := newLiveBuilderTestServer(t, liveBuilderTestConfig("Original"))
+	handler := srv.handler()
+	defer bootLockUp.Store(false)
+	bootLockUp.Store(true)
+
+	pre := httptest.NewRequest(http.MethodOptions, "/api/design", nil)
+	pre.Host = "192.168.1.50:8422"
+	pre.Header.Set("Origin", "https://generate.jukalang.com")
+	pre.Header.Set("Access-Control-Request-Method", "POST")
+	preRec := httptest.NewRecorder()
+	handler.ServeHTTP(preRec, pre)
+	if preRec.Code != http.StatusNoContent {
+		t.Fatalf("preflight while locked = %d, want 204", preRec.Code)
+	}
+
+	push := liveBuilderTestConfig("Pushed behind the lock")
+	rec := liveBuilderRequest(t, handler, http.MethodPost, "/api/design", push, liveBuilderTestCode)
+	if rec.Code != http.StatusLocked {
+		t.Fatalf("push while locked = %d, want 423", rec.Code)
+	}
+	if onDisk, err := os.ReadFile(path); err != nil || !bytes.Equal(onDisk, liveBuilderTestConfig("Original")) {
+		t.Fatalf("a locked device's design changed (%v)", err)
+	}
+	if atomic.LoadInt32(reloads) != 0 {
+		t.Fatal("a locked device reloaded the design")
+	}
+	if rec := liveBuilderRequest(t, handler, http.MethodGet, "/api/design", nil, liveBuilderTestCode); rec.Code != http.StatusLocked {
+		t.Fatalf("pull while locked = %d, want 423", rec.Code)
+	}
+
+	bootLockUp.Store(false)
+	if rec := liveBuilderRequest(t, handler, http.MethodPost, "/api/design", push, liveBuilderTestCode); rec.Code != http.StatusOK {
+		t.Fatalf("push after the unlock = %d, want 200", rec.Code)
+	}
+}
+
 func TestLiveBuilderPullsCurrentDesign(t *testing.T) {
 	initial := liveBuilderTestConfig("Pulled")
 	srv, _, _ := newLiveBuilderTestServer(t, initial)

@@ -32,6 +32,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -233,16 +234,29 @@ func plugAfterToggle(c *Config, name string, on bool) {
 // ── Startup ──────────────────────────────────────────────────────────────
 
 // plugStartupRan is set by the first scan of a launch; the startup actions
-// run once per launch, not on every rescan of the Plugins page.
-var plugStartupRan bool
+// run once per launch, not on every rescan of the Plugins page. Both it and
+// plugScanned are atomic: the startup scan can run on its own goroutine
+// (main.go's deferred tasks) while an unlock calls this from the main thread.
+var plugStartupRan atomic.Bool
+
+// plugScanned is set at the end of a completed LoadPlugins pass: an unlock
+// that came before the scan has no catalog to run actions from, so it must
+// leave the work to the scan's own call.
+var plugScanned atomic.Bool
 
 // plugRunStartupHooks runs the onStartup action of every plugin that is on. A
 // config without a custom block (a test's) runs nothing.
 func plugRunStartupHooks(c *Config) {
-	if plugStartupRan || c == nil || c.Variables.Custom == nil {
+	if plugStartupRan.Load() || c == nil || c.Variables.Custom == nil || !plugScanned.Load() {
 		return
 	}
-	plugStartupRan = true
+	if startupLocked() {
+		// The lock owns the screen until the code: a plugin's startup action
+		// (a backup, a theme switch) must not run behind it. The unlock runs
+		// this again (bootlock.go) and plugStartupRan is still false.
+		return
+	}
+	plugStartupRan.Store(true)
 	today := time.Now().Format("2006-01-02")
 	var days map[string]interface{}
 	for _, e := range plugCatalogEntries() {

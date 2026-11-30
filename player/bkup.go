@@ -1482,14 +1482,17 @@ func bkupCurrentUserConfig(config *Config) *UserConfig {
 // config to reload. mergeUserConfig normally overlays them, which would leave
 // keys absent from the restored settings in memory for the next save to revive.
 func bkupMergeUserIntoLive(config *Config, user *UserConfig) {
+	live := config.Variables.Custom
 	custom := make(map[string]interface{})
-	for k, v := range config.Variables.Custom {
+	for k, v := range live {
 		if volatileCustomVars[k] {
 			custom[k] = v
 		}
 	}
 	config.Variables.Custom = custom
 	mergeUserConfig(config, user)
+	// The startup lock is the live session's, not the backup's (bootlock.go).
+	bootLockKeepOnInstall(live, config.Variables.Custom)
 }
 
 // bkupCommit is the main-thread half of a restore: the user config is merged
@@ -1515,6 +1518,9 @@ func bkupCommit(config *Config, res bkupRestoreResult) error {
 		bkupDropPendingUserSave()
 		current := bkupCurrentUserConfig(config)
 		merged := bkupMergeUser(current, &backup, res.Cats, res.Manifest, bkupHereRoots())
+		// Reset settings, a restore and the recovery card all install settings
+		// here: the startup lock in force stays in force (bootlock.go).
+		bootLockKeepOnInstall(config.Variables.Custom, merged.Variables.Custom)
 		// The cache takes the merged sections first: a save fills any section
 		// it is not given from the cache.
 		userConfigCache.Variables = merged.Variables

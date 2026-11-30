@@ -692,6 +692,9 @@ static EGLSurface pr_eglCreateWindowSurface(EGLDisplay dpy, EGLConfig cfg, void 
     ApakGpu *g = &P.gpu;
     EGLSurface surf = EGL_NO_SURFACE;
     int backend;
+    if (getenv("ANDROIDPAK_DEBUG"))
+        fprintf(stderr, PR_TAG "eglCreateWindowSurface(win=%p, the runtime's window is %p)\n", win,
+                (void *)android_currentWindow());
     if (!win || win != android_currentWindow()) return g->eglCreateWindowSurface(dpy, cfg, win, attribs);
     backend = backendNow();
     if (backend == BACKEND_SDL) {
@@ -706,15 +709,27 @@ static EGLSurface pr_eglCreateWindowSurface(EGLDisplay dpy, EGLConfig cfg, void 
     }
     if (backend == BACKEND_NATIVE) {
         char reason[96];
+        /* The fbdev backend describes the window as the {uint16 width, height}
+         * struct the framebuffer expects. With no framebuffer to describe (the
+         * GPU-less host, or a device whose fbdev the runtime could not open)
+         * that pointer is NULL — and passing NULL on means the title's own
+         * ANativeWindow, a perfectly good native window, is dropped on the floor
+         * right before EGL sees it. A real driver answers that with
+         * EGL_BAD_NATIVE_WINDOW, so the handle the title brought is what goes to
+         * EGL instead; the log says which of the two it was. */
         P.fbdevWindow.width = (uint16_t)ANativeWindow_getWidth(win);
         P.fbdevWindow.height = (uint16_t)ANativeWindow_getHeight(win);
-        surf = g->eglCreateWindowSurface(dpy, cfg, P.nativeWindowValue, attribs);
+        if (!P.nativeWindowValue)
+            fprintf(stderr, PR_TAG "no framebuffer to describe — the title's own ANativeWindow %p goes to EGL\n",
+                    win);
+        surf = g->eglCreateWindowSurface(dpy, cfg, P.nativeWindowValue ? P.nativeWindowValue : win, attribs);
         if (surf != EGL_NO_SURFACE || !P.fallback) return surf;
         snprintf(reason, sizeof reason, "the native window surface was refused (0x%x)", (unsigned)g->eglGetError());
         surf = sdlWindowSurface(dpy, cfg, win, reason);
         /* SDL is not usable either: the native call once more, so the game
          * reads EGL's own error (reading it for the reason cleared it) */
-        if (surf == EGL_NO_SURFACE) surf = g->eglCreateWindowSurface(dpy, cfg, P.nativeWindowValue, attribs);
+        if (surf == EGL_NO_SURFACE)
+            surf = g->eglCreateWindowSurface(dpy, cfg, P.nativeWindowValue ? P.nativeWindowValue : win, attribs);
         return surf;
     }
     if (backend == BACKEND_GBM) {

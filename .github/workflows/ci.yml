@@ -31,3 +31,15 @@ jobs:
             node --check "$f"
           done
           node -e "JSON.parse(require('fs').readFileSync('player/jukaconfig.json','utf8'))"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          # The version the player builds with, read from go.mod (as the
+          # release workflow does). No module cache: nothing is built here.
+          go-version-file: player/go.mod
+          cache: false
+      - name: Check the interface catalogues
+        # A malformed catalogue fails; the untranslated-string table is printed
+        # for the log (player/tools/i18n-gaps). The player's tests cover the
+        # fallback.
+        run: go run ./tools/i18n-gaps -dir i18n
+        working-directory: player

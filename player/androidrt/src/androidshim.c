@@ -155,6 +155,8 @@ ANDROIDRT_EXPORT void ANativeWindow_acquire(ANativeWindow *window) {
     if (!window) return;
     pthread_mutex_lock(&g_window_lock);
     asWindow(window)->refcount++;
+    if (getenv("ANDROIDPAK_DEBUG"))
+        fprintf(stderr, "[androidrt] ANativeWindow_acquire(%p) -> %d\n", (void *)window, asWindow(window)->refcount);
     pthread_mutex_unlock(&g_window_lock);
 }
 
@@ -235,6 +237,13 @@ ANDROIDRT_EXPORT int32_t ANativeWindow_setFrameRate(ANativeWindow *window, float
 ANDROIDRT_EXPORT void ANativeWindow_tryAllocateBuffers(ANativeWindow *window) { (void)window; }
 ANDROIDRT_EXPORT ANativeWindow *ANativeWindow_fromSurface(void *env, void *surface) {
     ANativeWindow *w = android_currentWindow();
+    /* One of the two ways a title can reach a window: the lifecycle callback
+     * hands it one, or it asks for the Surface's window. Both must answer the
+     * same object, and neither may answer NULL while a window exists — that is
+     * how a title ends up calling eglCreateWindowSurface(display, config, NULL)
+     * and being refused by a real driver. */
+    if (getenv("ANDROIDPAK_DEBUG"))
+        fprintf(stderr, "[androidrt] ANativeWindow_fromSurface(env=%p surface=%p) -> %p\n", env, surface, (void *)w);
     (void)env;
     (void)surface;
     if (w) ANativeWindow_acquire(w);

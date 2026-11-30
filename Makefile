@@ -60,7 +60,7 @@ GO_SOURCES := find $(PLAYER) -path '*/vendor' -prune -o -name '*.go' -print
 WEB_SCRIPTS := builder-icons.js script.js builder-device.js builder-gallery.js gallery/layouts.js
 
 .PHONY: help dev build helpdocs run test test-web e2e vet fmt fmt-check lint bench web \
-        release os-package jukaboot clean check coverage workflows docs-links backlog-check deadcode-scan test-scripts test-spatialfx \
+        release os-package jukaboot clean check coverage workflows docs-links backlog-check i18n-check deadcode-scan test-scripts test-spatialfx \
         test-packaging vendor-sync
 
 help: ## List the targets
@@ -173,6 +173,9 @@ docs-links: ## Check that every relative Markdown link resolves (tests/scripts/d
 backlog-check: ## Check the open task count, IDs and local anchors
 	@$(PYTHON) tests/scripts/backlog-check.py
 
+i18n-check: ## List untranslated interface strings per language; fail on a malformed catalogue
+	@cd $(PLAYER) && $(GO) run ./tools/i18n-gaps -dir i18n
+
 deadcode-scan: ## Catch test-only player functions with no documented purpose
 	@$(PYTHON) tests/scripts/deadcode-scan.py $(PLAYER)
 
@@ -189,5 +192,5 @@ test-scripts: ## Check the CI helper scripts (tampered archives refused, release
 test-spatialfx: ## Check the game-audio plugin against its DSP spec (Linux, gcc)
 	@if [ "$$(uname -s 2>/dev/null)" = Linux ]; then sh $(PLAYER)/spatialfx/tests/run-tests.sh >/dev/null && echo "test-spatialfx: ok"; else echo "test-spatialfx: skipped (Linux only)"; fi
 
-check: lint test test-web workflows docs-links backlog-check deadcode-scan test-packaging ## Run local lint and tests (no browser needed); ESLint is skipped by lint until test-web installs it
+check: lint test test-web workflows docs-links backlog-check i18n-check deadcode-scan test-packaging ## Run local lint and tests (no browser needed); ESLint is skipped by lint until test-web installs it
 	@echo "check: ok"

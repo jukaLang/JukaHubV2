@@ -267,26 +267,64 @@ EXPORT EGLBoolean eglGetConfigAttrib(EGLDisplay dpy, EGLConfig config, EGLint at
     if (getenv("MOCKGPU_VERBOSE")) LOG("eglGetConfigAttrib 0x%x -> 0x%x", attribute, (unsigned)*value);
     return EGL_TRUE;
 }
+/* A real ANativeWindow answers its own size through the platform API the runtime
+ * exports, so the null GLES asks instead of guessing from bytes: that is the
+ * difference between "the title handed EGL the window the runtime gave it" and
+ * "the title (or the runtime) dropped it". */
+typedef int32_t (*NwDimFn)(void *);
+static int nativeWindowSize(void *win, unsigned *w, unsigned *h) {
+    static NwDimFn getW, getH;
+    static int tried;
+    int32_t ww, hh;
+    if (!tried) {
+        tried = 1;
+        getW = (NwDimFn)(void *)dlsym(RTLD_DEFAULT, "ANativeWindow_getWidth");
+        getH = (NwDimFn)(void *)dlsym(RTLD_DEFAULT, "ANativeWindow_getHeight");
+    }
+    if (!getW || !getH) return 0;
+    ww = getW(win);
+    hh = getH(win);
+    if (ww <= 0 || hh <= 0) return 0;
+    *w = (unsigned)ww;
+    *h = (unsigned)hh;
+    return 1;
+}
+
 EXPORT EGLSurface eglCreateWindowSurface(EGLDisplay dpy, EGLConfig config, void *win, const EGLint *attribs) {
     int cfg = cfgIndex(config);
     const char *fb = getenv("MOCKGPU_FBDEV_SIZE");
     (void)dpy;
     (void)attribs;
     if (win && win != g_gbmSurface) {
-        /* the fbdev contract is a {uint16 width, height} struct */
-        const unsigned short *wh = (const unsigned short *)win;
-        unsigned fw = 0, fh = 0;
-        if (fb && sscanf(fb, "%ux%u", &fw, &fh) == 2 && (wh[0] != fw || wh[1] != fh)) {
-            LOG("eglCreateWindowSurface config=%d native=OTHER(%ux%u) refused: the framebuffer is %ux%u "
-                "(EGL_BAD_NATIVE_WINDOW)", cfg, wh[0], wh[1], fw, fh);
-            g_err = EGL_BAD_NATIVE_WINDOW;
-            return EGL_NO_SURFACE;
+        unsigned fw = 0, fh = 0, nw = 0, nh = 0;
+        if (fb && sscanf(fb, "%ux%u", &fw, &fh) == 2) {
+            /* the fbdev contract is a {uint16 width, height} struct */
+            const unsigned short *wh = (const unsigned short *)win;
+            if (wh[0] != fw || wh[1] != fh) {
+                LOG("eglCreateWindowSurface config=%d native=OTHER(%ux%u) refused: the framebuffer is %ux%u "
+                    "(EGL_BAD_NATIVE_WINDOW)", cfg, wh[0], wh[1], fw, fh);
+                g_err = EGL_BAD_NATIVE_WINDOW;
+                return EGL_NO_SURFACE;
+            }
+            LOG("eglCreateWindowSurface config=%d native=OTHER(%ux%u)", cfg, wh[0], wh[1]);
+            g_surfW = wh[0];
+            g_surfH = wh[1];
+        } else if (nativeWindowSize(win, &nw, &nh)) {
+            LOG("eglCreateWindowSurface config=%d native=ANativeWindow(%ux%u) (%p)", cfg, nw, nh, win);
+            g_surfW = (EGLint)nw;
+            g_surfH = (EGLint)nh;
+        } else {
+            LOG("eglCreateWindowSurface config=%d native=UNKNOWN(%p)", cfg, win);
+            g_surfW = 1280;
+            g_surfH = 720;
         }
-        LOG("eglCreateWindowSurface config=%d native=OTHER(%ux%u)", cfg, wh[0], wh[1]);
-        g_surfW = wh[0];
-        g_surfH = wh[1];
     } else {
-        LOG("eglCreateWindowSurface config=%d native=%s", cfg, win ? "gbm-surface" : "null");
+        /* The handle is printed: a title that passes EGL_NO_NATIVE_WINDOW shows
+         * 0x0 next to "null", which is what a device refuses with
+         * EGL_BAD_NATIVE_WINDOW, and it is distinguishable from the runtime never
+         * having handed the title a window at all (the lifecycle log then has no
+         * onNativeWindowCreated with a pointer). */
+        LOG("eglCreateWindowSurface config=%d native=%s (%p)", cfg, win ? "gbm-surface" : "null", win);
         g_surfW = win ? (EGLint)g_gbmW : 1280; /* the null window system is the whole panel */
         g_surfH = win ? (EGLint)g_gbmH : 720;
     }

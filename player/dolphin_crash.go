@@ -4,18 +4,17 @@ package main
 // trades JukaHub made for it handed back, for that game only.
 //
 // The GameCube speed levels exist because the A133P cannot play GameCube games
-// at full speed (dolphin_speed.go). Three of their trades can cost more than
+// at full speed (dolphin_speed.go). Two of their trades can cost more than
 // frames, and Dolphin's own documentation warns about each: Fastest skips the
 // emulated CPU's reads of the GPU's picture (dolphin_efb_access_enable — a game
 // that reads the screen, a scan visor or a targeting reticle, can glitch or
-// crash without it), every level emulates the console's CPU at half its clock
-// in Fastest (dolphin_cpu_clock_rate — a game that times itself can hang on a
-// clock that never changes), and every level defers the GPU's copies back to
+// crash without it), and every level defers the GPU's copies back to
 // RAM (dolphin_defer_efb_copies — a game that copies a frame and reads it later
-// can read the wrong one). A crash is reported as the game "crashing and
-// restarting" the handheld, and nothing on screen says a JukaHub setting had
-// anything to do with it: the trades live in RetroArch's Core Options, not in
-// JukaHub's own settings.
+// can read the wrong one). The half-clock trade (dolphin_cpu_clock_rate) was
+// dropped from Fastest: it breaks timing-sensitive games. A crash is reported
+// as the game "crashing and restarting" the handheld, and nothing on screen says
+// a JukaHub setting had anything to do with it: the trades live in RetroArch's
+// Core Options, not in JukaHub's own settings.
 //
 // So a start in Dolphin that a fatal signal ended gets those three back at
 // Dolphin's own values, for that game, in the game's own options file
@@ -225,7 +224,7 @@ func dolphinCrashAfterGame(game libraryGame, launcher, logPath string, sig int, 
 	return launchIssue{
 		Level: int(gameDiagLikely),
 		Title: "Dolphin's crash-prone speed settings are off for this game",
-		Detail: "The game ended on signal " + strconv.Itoa(sig) + " (" + gameDiagSignalName(sig) + ") while JukaHub's GameCube speed settings were in place: Fastest skips the console's reads of the GPU's picture, and the emulated CPU ran at half its clock. A game that reads the screen — a scan visor, a targeting reticle, a picture it takes — or that times itself can hang or crash on either. " +
+		Detail: "The game ended on signal " + strconv.Itoa(sig) + " (" + gameDiagSignalName(sig) + ") while JukaHub's GameCube speed settings were in place: Fastest skips the console's reads of the GPU's picture. A game that reads the screen — a scan visor, a targeting reticle, a picture it takes — can hang or crash without it. " +
 			"This game now has its own Dolphin options (" + path + ") with those two and the deferred frame-buffer copies back at Dolphin's values, and the settings that cost no game its picture kept, so it starts the same way again with the trades off. Start it again; delete that file (or change the values in RetroArch's Core Options) to put everything back.",
 	}, true
 }

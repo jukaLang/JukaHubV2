@@ -65,6 +65,10 @@ case "$SNAPSHOT" in
     *) echo "build-root: SNAPSHOT must be YYYYMMDDTHHMMSSZ" >&2; exit 2 ;;
 esac
 MIRROR="http://snapshot.ubuntu.com/ubuntu/$SNAPSHOT"
+# The same dated snapshot over HTTPS is the fallback transport: a single
+# failed package (libc-bin here) is usually a transient mirror fetch, and
+# neither address moves the build away from the pinned snapshot.
+MIRROR_TLS="https://snapshot.ubuntu.com/ubuntu/$SNAPSHOT"
 # The logs of create's steps, on the runner (the builds keep theirs inside
 # the root, under /tmp).
 LOG_DIR="${RUNNER_TEMP:-/tmp}/jukahub-build-root-logs"
@@ -120,7 +124,54 @@ quietly() {
     exit 1
 }
 
+# try_quietly NAME CMD...: quietly's output handling without its exit, for a
+# step that may be retried against the same pinned snapshot.
+try_quietly() {
+    q_name="$1"
+    shift
+    q_log="$LOG_DIR/$q_name.log"
+    q_start="$(date +%s)"
+    if "$@" > "$q_log" 2>&1; then
+        echo "    $q_name: done in $(( $(date +%s) - q_start )) s"
+        return 0
+    fi
+    echo "---- the end of $q_log ----" >&2
+    tail -n 20 "$q_log" >&2
+    return 1
+}
+
 # ── create ───────────────────────────────────────────────────────────────
+
+# debootstrap fetches each package separately. A single failed fetch (in
+# CI: "Couldn't download packages: libc-bin") leaves a partial root that
+# cannot be resumed, so each try starts from an empty directory. Two tries
+# per transport, then the HTTPS address for the very same SNAPSHOT, keep the
+# build on a dated, reproducible archive instead of silently moving to a
+# live mirror.
+debootstrap_root() {
+    cr_ok=0
+    cr_try=1
+    for cr_mirror in "$MIRROR" "$MIRROR_TLS"; do
+        cr_pair=1
+        while [ "$cr_pair" -le 2 ]; do
+            sudo rm -rf "$ROOTFS" 2> /dev/null || true
+            if try_quietly "debootstrap-$cr_try" sudo debootstrap --variant=minbase --arch=arm64 \
+                --include=ca-certificates \
+                --keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg \
+                focal "$ROOTFS" "$cr_mirror"; then
+                cr_ok=1
+                break 2
+            fi
+            echo "build-root: debootstrap try $cr_try failed ($cr_mirror); retrying" >&2
+            cr_pair=$((cr_pair + 1))
+            cr_try=$((cr_try + 1))
+        done
+    done
+    if [ "$cr_ok" -ne 1 ]; then
+        echo "build-root: debootstrap could not fetch the pinned $SNAPSHOT archive" >&2
+        exit 1
+    fi
+}
 
 create() {
     mkdir -p "$LOG_DIR"
@@ -134,10 +185,7 @@ create() {
     fi
     # Naming the keyring makes an unsigned or wrongly signed archive fatal;
     # without it debootstrap only warns and carries on.
-    quietly debootstrap sudo debootstrap --variant=minbase --arch=arm64 \
-        --include=ca-certificates \
-        --keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg \
-        focal "$ROOTFS" "$MIRROR"
+    debootstrap_root
     # The root lives for one job. dpkg need not sync every file it unpacks to
     # disk (Ubuntu's own container images skip that too), apt needs no
     # translated package descriptions, and no build reads the manuals, the

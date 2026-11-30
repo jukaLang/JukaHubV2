@@ -506,6 +506,11 @@ func uiParseCatalog(code string, data []byte) (*uiCatalog, error) {
 			c.patterns = append(c.patterns, uiPattern{lits: lits, kinds: kinds, value: v})
 			continue
 		}
+		// An exact key's translation has nothing to fill its placeholders
+		// from: drawn as stored, "%s and %s" would appear verbatim on screen.
+		if len(uiPlaceholders(v)) != 0 {
+			continue
+		}
 		c.exact[k] = v
 	}
 	// Longest literal text first: "Deleted %d files from %s" must be tried

@@ -57,6 +57,7 @@ void apak_logInit(void);
 #include "bionicld.h"
 #include "device.h"
 #include "jni.h"
+#include "launchkind.h"
 /* eglpresent.c */
 void apak_presentInit(void);
 void apak_presentShutdown(void);
@@ -135,33 +136,23 @@ static int mkdirs(const char *path) {
 
 /* ── the Java side: manifest, DEX index, class packs ──────────────────── */
 
-#define GAME_ACTIVITY_CLASS "com/google/androidgamesdk/GameActivity"
-
 static ApakDexIndex *g_dex;
 
 static int classInApk(const char *name, const char **superName) {
     return g_dex ? apak_dexLookup(g_dex, name, superName) : 0;
 }
 
-/* 1 when the manifest's activity is (a subclass of) androidx GameActivity,
- * 0 when it is a NativeActivity or unknown. */
-static int manifestGameActivity(const ApakManifest *man) {
-    char name[512];
-    const char *cur = name, *super = NULL;
-    size_t i;
-    int depth;
-    if (!man->activity[0]) return 0;
-    snprintf(name, sizeof name, "%s", man->activity);
-    for (i = 0; name[i]; i++)
-        if (name[i] == '.') name[i] = '/';
-    for (depth = 0; depth < 16 && cur; depth++) {
-        if (strcmp(cur, GAME_ACTIVITY_CLASS) == 0) return 1;
-        if (strcmp(cur, "android/app/NativeActivity") == 0) return 0;
-        super = NULL;
-        if (!classInApk(cur, &super)) return 0;
-        cur = super;
-    }
-    return 0;
+/* What kind of entry the manifest's activity has (launchkind.h carries the
+ * rule and its test): 1 GameActivity, 2 Java-only — bytecode we cannot run, 0
+ * NativeActivity or an unreadable chain. The lookup goes through the APK's own
+ * DEX, so a title is classified from what it ships.
+ * Shattered Pixel Dungeon is the measured case for 2: AndroidLauncher extends
+ * `p` extends android.app.Activity, and the library it loads (libgdx.so) is a
+ * JNI library with GameActivity's glue exported — before this, the runner took
+ * the GameActivity path and idled, waiting for a native main that only the
+ * app's Java would ever have started. */
+static int manifestLaunchKind(const ApakManifest *man) {
+    return apak_launchKind(man->activity, classInApk);
 }
 
 /* System.loadLibrary's second half for every library already loaded. */
@@ -328,7 +319,19 @@ int main(int argc, char **argv) {
             fprintf(stderr, "[androidrt] dex: %zu classes in %zu file(s)\n", apak_dexCount(g_dex), apak_dexFiles(g_dex));
         else if (err[0])
             fprintf(stderr, "[androidrt] dex: %s\n", err);
-        gameActivity = manifestGameActivity(&manifest);
+        {
+            int launchKind = manifestLaunchKind(&manifest);
+            if (launchKind == 2) {
+                fprintf(stderr,
+                        "[androidrt] %s: activity %s is Java bytecode, not a NativeActivity or\n"
+                        "[androidrt]   GameActivity — its native library exports no entry point and this\n"
+                        "[androidrt]   runtime executes no bytecode, so there is nothing to start.\n"
+                        "[androidrt]   refusing by name instead of idling: out of Tier 1 scope.\n",
+                        manifest.package, manifest.activity);
+                return 3;
+            }
+            gameActivity = launchKind == 1;
+        }
         runner.finishOnPrimaryThreadExit =
             strcmp(manifest.package, "com.anathemasit.penguindash") == 0 ||
             (getenv("ANDROIDPAK_EXIT_ON_MAIN_THREAD") &&
@@ -377,6 +380,11 @@ int main(int argc, char **argv) {
         return 2;
     }
     onCreate = apak_ldSymSelf(game, entry);
+    /* Named steps under ANDROIDPAK_DEBUG: which of them a title stops in is the
+     * difference between "no native entry" (a clean refusal below) and a
+     * library whose own code never returns. */
+    if (getenv("ANDROIDPAK_DEBUG"))
+        fprintf(stderr, "[androidrt] entry: %s -> %s\n", entry, onCreate ? "found" : "absent");
     if (!onCreate && !gameActivity &&
         apak_ldSymBundled("Java_com_google_androidgamesdk_GameActivity_initializeNativeCode")) {
         /* No manifest said so, but the library carries GameActivity's glue:
@@ -411,6 +419,8 @@ int main(int argc, char **argv) {
     }
     if (!onCreate && !gameActivity) {
         char other[4096];
+        if (getenv("ANDROIDPAK_DEBUG"))
+            fprintf(stderr, "[androidrt] entry: scanning the staged libraries for %s\n", entry);
         if (apak_ldFindExporter(entry, other, sizeof other) && strcmp(other, libPath) != 0) {
             fprintf(stderr, "[androidrt] %s exports no %s; %s does — loading it as the entry library\n",
                     runner.mainLib, entry, other);

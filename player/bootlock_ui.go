@@ -382,6 +382,18 @@ func bootLockDrawFooter(renderer *sdl.Renderer, config *Config) {
 	vkDrawHintPlan(renderer, config, plan, band)
 }
 
+// bootLockPowerHit is the power row under a point, for a PC mouse
+// (bootLockEvent). The rects are the last frame's; bootLockOpenPower empties
+// them, so a click before the first draw hits nothing.
+func bootLockPowerHit(x, y int32) (int, bool) {
+	for i, r := range bootLock.powerRects {
+		if pointInRect(x, y, r) {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
 // bootLockDrawPower is the power choices over the lock.
 func bootLockDrawPower(renderer *sdl.Renderer, config *Config, f bootLockFontSet) {
 	if f.title == nil || f.body == nil {

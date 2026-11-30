@@ -24,15 +24,15 @@ package main
 //	         again, EFB copies written back to RAM only when they are read; in
 //	         RetroArch no run-ahead, preemptive frames or rewind, each of which
 //	         would run Dolphin twice or save its whole state every frame.
-//	Fastest  Fast, and three trades: the CPU's reads of the GPU's frame
+//	Fastest  Fast, and two trades: the CPU's reads of the GPU's frame
 //	         buffer skipped ("Skip EFB Access from CPU": a read-back on a
 //	         mobile GPU waits for every draw before it; some effects that read
 //	         the screen go — Sunshine's goop, a lens flare, a targeting
-//	         reticle), the GameCube's CPU emulated at half its clock (a game
-//	         with cycles to spare plays as before with half the work per frame;
-//	         a busy scene slows down inside the game instead of the whole game
-//	         crawling), and RetroArch's vsync off (no wait for the panel
-//	         between frames; the picture may tear).
+//	         reticle), and RetroArch's vsync off (no wait for the panel
+//	         between frames; the picture may tear). The half-clock trade was
+//	         dropped: it breaks timing-sensitive games (Luigi's Mansion stalls
+//	         at the Nintendo logo). A game with cycles to spare can still set
+//	         it by hand in Dolphin's own menu.
 //
 // "Dolphin's own" writes nothing but the first start's shader settings
 // (dolphin_video.go). Automatic is Fastest on the A133P models (Smart Pro,
@@ -160,7 +160,10 @@ var dolphinSpeedFastOpts = []dolphinSpeedOpt{
 // dolphinSpeedFastestOpts are what Fastest adds.
 var dolphinSpeedFastestOpts = []dolphinSpeedOpt{
 	{Key: "dolphin_efb_access_enable", Value: "disabled", Defaults: []string{"enabled"}},
-	{Key: "dolphin_cpu_clock_rate", Value: "0.50", Old: "50%", Defaults: []string{"1.00", "1.0", "1", "100%"}},
+	// Half-clock (0.50) was removed from Fastest: it breaks timing-sensitive
+	// games (Luigi's Mansion stalls at the Nintendo logo, boot sequences that
+	// count emulated CPU cycles never advance). A game with cycles to spare can
+	// still set it by hand in Dolphin's own menu; JukaHub no longer writes it.
 }
 
 // dolphinSpeedTable is a level's core options. Pure.
@@ -494,7 +497,7 @@ func dolphinSpeedSettingsRow() setRow {
 			auto := "Automatic · " + dolphinSpeedLabel(dolphinSpeedAutoLevel())
 			notes := map[string]string{
 				dolphinSpeedAuto:    "Fastest on the Smart Pro, Brick and Brick Pro; Fast on the Smart Pro S",
-				dolphinSpeedFastest: "Fast, plus: Dolphin skips the CPU's reads of the picture (some effects vanish), the GameCube's CPU runs at half its clock (busy scenes slow down in the game) and vsync is off (the picture may tear)",
+				dolphinSpeedFastest: "Fast, plus: Dolphin skips the CPU's reads of the picture (some effects vanish) and vsync is off (the picture may tear)",
 				dolphinSpeedFast:    "Dual core, shaders in the background, native resolution, no duplicate frames, no run-ahead or rewind: every game still looks as it should",
 				dolphinSpeedOwn:     "Only what you set in RetroArch's Core Options",
 			}

@@ -43,14 +43,44 @@ WARN="-Wall -Wextra -Wno-unused-parameter"
 TO=""
 command -v timeout >/dev/null 2>&1 && TO="timeout 120"
 
+# ── where the suite can actually run ───────────────────────────────────
+# Half of this file needs an ELF loader, epoll/uinput and a DRM/GBM stack to
+# test against, so it needs Linux. A Windows host with WSL has that Linux right
+# here: re-execute the suite inside the distribution and report its status, so
+# `sh tests/smoke/run-smoke.sh` is the whole suite on this machine instead of a
+# legacy subset with a skip line. ANDROIDRT_SMOKE_WSL names the distribution
+# (default Ubuntu-24.04); ANDROIDRT_SMOKE_WSL=no keeps the MinGW subset.
+case "$(uname -s)" in
+    *MINGW* | *MSYS* | CYGWIN*)
+        if [ "${ANDROIDRT_SMOKE_WSL:-auto}" != no ] && command -v wsl.exe >/dev/null 2>&1; then
+            _distro="${ANDROIDRT_SMOKE_WSL:-Ubuntu-24.04}"
+            if wsl.exe -d "$_distro" -e sh -c 'command -v cc >/dev/null && command -v readelf >/dev/null && command -v file >/dev/null' >/dev/null 2>&1; then
+                _win=$(cygpath -m "$HERE" 2>/dev/null || printf '%s' "$HERE")
+                _wsl=$(wsl.exe -d "$_distro" wslpath -u "$_win" 2>/dev/null | tr -d '\r')
+                if [ -n "$_wsl" ]; then
+                    echo "== this host has Linux ($_distro): the full suite runs there =="
+                    wsl.exe -d "$_distro" -e sh -c "cd '$_wsl' && exec sh run-smoke.sh"
+                    exit $?
+                fi
+            fi
+            echo "NOTE: no Linux host with cc/readelf/file in WSL (tried $_distro) — running the Windows subset"
+        fi
+        ;;
+esac
+
 rm -rf "$WORK"
 mkdir -p "$LIBDIR" "$STAGED/assets" "$WORK/stubs"
 printf 'hello androidrt\n' > "$STAGED/assets/hello.txt"
 
 PASSED=0
 FAILED=0
+SKIPPED=0
 pass() { echo "PASS: $1"; PASSED=$((PASSED + 1)); }
 fail() { echo "FAIL: $1"; FAILED=$((FAILED + 1)); }
+# skip <what>: a case that could not run. Not a pass: the summary refuses to
+# report green while any case was skipped, so a host that lacks a facility can
+# never again look like a suite that checked it.
+skip() { echo "SKIP: $1"; SKIPPED=$((SKIPPED + 1)); }
 # run_to <log> <command...>: run it, keep its output, put the status in RC
 run_to() {
     _log="$1"
@@ -384,6 +414,24 @@ expect "close() from the data callback is safe" "$WORK/aaudio.log" \
 expect "every AAudio check passed" "$WORK/aaudio.log" "SUCCESS: every AAudio check passed"
 if grep -q '^FAIL: ' "$WORK/aaudio.log"; then grep '^FAIL: ' "$WORK/aaudio.log"; fi
 
+# ── 0e. what kind of entry the manifest activity has ──────────────────
+# The rule behind the Java-only refusal, tested from a synthetic class table
+# shaped like the answers the DEX index gives (a class the APK carries and its
+# superclass; framework classes end the chain). This is the automated half of
+# the Shattered Pixel Dungeon refusal, which used to idle instead of exiting.
+echo "== launch kind: NativeActivity / GameActivity / Java-only =="
+LKIN="$WORK/launchkind"
+[ "$PLATFORM" = windows ] && LKIN="$LKIN.exe"
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/launchkind_test.c" "$SRC/launchkind.c" -o "$LKIN"
+run_to "$WORK/launchkind.log" "$LKIN"
+expect_rc "launch-kind classifier" 0
+expect "a libGDX launcher is classified Java-only" "$WORK/launchkind.log" \
+    "PASS: a libGDX launcher (bytecode, no native entry) is classified Java-only"
+expect "NativeActivity and GameActivity are still driven" "$WORK/launchkind.log" \
+    "PASS: a subclass of GameActivity is driven"
+expect "every launch-kind check passed" "$WORK/launchkind.log" "SUCCESS: every launch-kind check passed"
+if grep -q '^FAIL: ' "$WORK/launchkind.log"; then grep '^FAIL: ' "$WORK/launchkind.log"; fi
+
 if [ "$PLATFORM" = windows ]; then
     echo "== Windows host: legacy subset (no ELF loader here) =="
     LOADER="$WORK/loader.exe"
@@ -391,9 +439,11 @@ if [ "$PLATFORM" = windows ]; then
     $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" \
         "$SRC/runner.c" "$SRC/activity.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" \
         "$SRC/jnistub.c" "$SRC/logshim.c" "$SRC/openslessim.c" "$SRC/aaudiosim.c" "$SRC/surface.c" "$SRC/dlport.c" \
-        "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/device.c" -o "$LOADER" -pthread -lm
+        "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/device.c" "$SRC/launchkind.c" -o "$LOADER" -pthread -lm
     run_to "$WORK/legacy.log" env ANDROIDPAK_MAINLIB=lib/arm64-v8a/fake_game.dll ANDROIDRT_SMOKE_FRAMES=5 "$LOADER"
     expect_rc "legacy lifecycle (LoadLibrary)" 0
+    expect "the framework hands the game a real native window" "$WORK/legacy.log" \
+        "PASS: the framework handed the game a real native window"
     $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" -DSURFACE_PROBE_MAIN "$SRC/surface.c" "$SRC/dlport.c" -o "$WORK/probe.exe"
     run_to "$WORK/probe.log" "$WORK/probe.exe"
     expect_rc "surface probe completes" 0
@@ -404,17 +454,23 @@ if [ "$PLATFORM" = windows ]; then
         -o "$WORK/audio_probe.exe" -pthread -lm
     run_to "$WORK/audio.log" "$WORK/audio_probe.exe"
     expect_rc "audio probe" 0
-    echo "SKIP: bionic loader, looper/input and present-layer suites need Linux"
-    echo "== smoke: $PASSED passed, $FAILED failed =="
-    [ "$FAILED" -eq 0 ]
-    exit $?
+    skip "bionic loader, looper/input and present-layer suites need Linux"
+    echo "== smoke: $PASSED passed, $FAILED failed, $SKIPPED skipped =="
+    # A Windows host without a Linux host runs only this legacy subset. That is
+    # not a green suite: say what did not run and exit non-zero, so a future
+    # lack of Linux can never be mistaken for a pass again.
+    echo "INCOMPLETE: the Linux half (bionic loader, looper/input, present layer) did not run here:"
+    echo "  no Linux host with cc/readelf/file (WSL: ANDROIDRT_SMOKE_WSL=<distro>, or install one)."
+    echo "  $PASSED passed, $FAILED failed, $SKIPPED skipped — a Windows-only subset is not a pass; exiting 2."
+    [ "$FAILED" -eq 0 ] || exit 1
+    exit 2
 fi
 
 # ── 1. the runner ─────────────────────────────────────────────────────
 # The runtime's sources (build-tsp.sh compiles the same list for the device).
 RUNTIME_SRCS="$SRC/runner.c $SRC/activity.c $SRC/androidshim.c $SRC/inputshim.c $SRC/looper.c \
 $SRC/jnienv.c $SRC/jnibase.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/apkzip.c \
-$SRC/inflate.c $SRC/apkmeta.c \
+$SRC/inflate.c $SRC/apkmeta.c $SRC/launchkind.c \
 $SRC/wavmix.c $SRC/oggvorbis.c \
 $SRC/device.c $SRC/logshim.c $SRC/openslessim.c $SRC/aaudiosim.c $SRC/surface.c $SRC/eglpresent.c $SRC/dlport.c \
 $SRC/elfdyn.c $SRC/bionicld.c $SRC/bioniccompat.c $SRC/bionicpthread.c $SRC/bionicjmp.S $SRC/sysprops.c $SRC/vulkan.c"
@@ -456,13 +512,18 @@ if command -v readelf >/dev/null 2>&1; then
         else
             fail "dynsym/versions of $lib differ from readelf"
         fi
-        want=$(readelf -r -W "$lib" | awk '/contains [0-9]+ entr/ { s += $(NF - 1) } END { print s + 0 }')
+        # Count the relocations readelf actually lists, not the "contains N
+        # entries" headers: a DT_RELR bitmap is one section of 8-byte words
+        # that expands to many relocations (glibc's libc.so.6 is 32 RELR words
+        # plus 147 RELA entries = 1,214 relocations), and the runtime decodes
+        # the bitmap, so the rows are the like-for-like comparison.
+        want=$(readelf -r -W "$lib" | grep -cE '^[0-9a-f]{8,}')
         got=$("$WORK/elf_list" -s "$lib" | awk '/^RELOCS/ { print $2 }')
-        if [ "$want" = "$got" ]; then pass "relocation count of $(basename "$lib") ($got)"; else fail "relocations of $lib: $got vs readelf $want"; fi
+        if [ "$want" = "$got" ]; then pass "relocation count of $(basename "$lib") ($got, readelf's expanded rows)"; else fail "relocations of $lib: $got vs readelf $want"; fi
         if "$WORK/elf_list" -s "$lib" | grep -q 'fail=0'; then pass "hash lookup finds every export of $(basename "$lib")"; else fail "hash lookup on $lib"; fi
     done
 else
-    echo "SKIP: readelf not installed"
+    skip "readelf not installed"
 fi
 
 # ── 3. APS2 decoder ───────────────────────────────────────────────────
@@ -478,6 +539,10 @@ expect_rc "lifecycle exits 0" 0
 expect "onCreate served" "$WORK/lifecycle.log" "onCreate served"
 expect "Java main looper exists before NativeActivity onCreate" "$WORK/lifecycle.log" "Java main looper present during onCreate"
 expect "Android callback order" "$WORK/lifecycle.log" "lifecycle: onPause"
+expect "the framework hands the game a real native window" "$WORK/lifecycle.log" \
+    "PASS: the framework handed the game a real native window"
+expect "the window's own size is readable through the platform API" "$WORK/lifecycle.log" \
+    "(1280x720, activity->window agrees)"
 if [ -d "$WORK/data/files" ] && [ -d "$WORK/data/obb" ]; then pass "persistent data dirs created"; else fail "persistent data dirs created"; fi
 
 # ── 4b. the Java side: a JNI-heavy game with the Minecraft class pack ─
@@ -570,7 +635,7 @@ $CC $NDKLINK "$WORK/fake_glue.o" -lc -llog -landroid -Wl,-soname,libfake_glue.so
 $CC $NDKLINK "$WORK/fake_egl.o" -lEGL -lc -llog -landroid -Wl,-soname,libfake_egl.so -o "$LIBDIR/libfake_egl.so"
 $CC $NDKLINK "$WORK/fake_egl_gles.o" -lEGL -lGLESv2 -lc -llog -landroid -Wl,-soname,libfake_eglgles.so \
     -o "$LIBDIR/libfake_eglgles.so"
-[ -n "$RELR" ] && pass "dependency linked with DT_RELR" || echo "SKIP: linker without -z pack-relative-relocs"
+[ -n "$RELR" ] && pass "dependency linked with DT_RELR" || skip "linker without -z pack-relative-relocs"
 if readelf -d "$LIBDIR/libfake_bionic.so" | grep -q 'Shared library: \[libc.so\]' &&
     readelf --dyn-syms -W "$LIBDIR/libfake_bionic.so" | grep -q 'pthread_mutex_lock@LIBC'; then
     pass "fake game is NDK-shaped (DT_NEEDED libc.so, imports versioned @LIBC)"
@@ -636,14 +701,15 @@ expect "gbm leaves no SDL_* variables to the game or its children" "$WORK/presen
 run_to "$WORK/present-native.log" env "$MOCK" ANDROIDPAK_PRESENT=native ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfake_egl.so \
     ANDROIDRT_SMOKE_FRAMES=300 $TO "$LOADER"
 expect_rc "EGL game on the native backend exits cleanly" 0
-expect "native backend hands EGL a null native window" "$WORK/present-native.log" "native=null"
+expect "native backend hands EGL the title's own window" "$WORK/present-native.log" "native=ANativeWindow(1280x720)"
+expect_not "and never a null native window" "$WORK/present-native.log" "native=null"
 expect_not "native backend never modesets" "$WORK/present-native.log" "drmModeSetCrtc"
 expect "an explicit native backend sets no SDL_* variables" "$WORK/present-native.log" "[egl-test] SDL environment unset"
 # The stock TrimUI firmware: no DRM card, the firmware's libEGL, SDL's mali
 # fbdev window contract — chosen by auto without any ANDROIDPAK_PRESENT. With
 # no SDL2 to start (this case), auto uses the native backend.
 run_to "$WORK/present-trimui.log" env "$MOCK" ANDROIDPAK_DEVICE=trimui-smart-pro ANDROIDPAK_GBM_LIB=/nonexistent/libgbm.so \
-    ANDROIDPAK_DRM_LIB=/nonexistent/libdrm.so ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfake_egl.so \
+    ANDROIDPAK_DRM_LIB=/nonexistent/libdrm.so MOCKGPU_FBDEV_SIZE=1280x720 ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfake_egl.so \
     ANDROIDRT_SMOKE_FRAMES=5 $TO "$LOADER"
 expect_rc "EGL game on the stock-firmware default exits cleanly" 0
 expect "stock firmware without SDL2 says so" "$WORK/present-trimui.log" \
@@ -665,7 +731,7 @@ expect "a failed ANDROIDPAK_EGL_LIB is named on the stock firmware" "$WORK/prese
     "stock firmware (Smart Pro): ANDROIDPAK_EGL_LIB /nonexistent/libEGL.so not loadable:"
 expect_not "and nothing else stands in for it" "$WORK/present-badegl.log" "searching the library path"
 run_to "$WORK/present-brick.log" env "$MOCK" ANDROIDPAK_DEVICE=trimui-brick ANDROIDPAK_GBM_LIB=/nonexistent/libgbm.so \
-    ANDROIDPAK_DRM_LIB=/nonexistent/libdrm.so ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfake_egl.so \
+    ANDROIDPAK_DRM_LIB=/nonexistent/libdrm.so MOCKGPU_FBDEV_SIZE=1024x768 ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfake_egl.so \
     ANDROIDRT_SMOKE_FRAMES=5 $TO "$LOADER"
 expect "the Brick's window is its 1024x768 panel" "$WORK/present-brick.log" "native=OTHER(1024x768)"
 # The SDL-hosted backend: the firmware's SDL2 (fake_sdl.c drives the same
@@ -708,7 +774,7 @@ expect "the Smart Pro S (Mali) keeps the native backend under auto" "$WORK/prese
     "backend native (EGL $WORK/libmockgpu.so, window: fbdev {width, height} struct)"
 expect_not "the Smart Pro S starts no SDL when native works" "$WORK/present-tg5050.log" "[fakesdl] SDL_InitSubSystem"
 run_to "$WORK/present-sdl.log" env "$MOCK" "$FAKESDL" ANDROIDPAK_PRESENT=sdl $STOCK_NO_KMS \
-    ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfake_egl.so ANDROIDRT_SMOKE_FRAMES=5 $TO "$LOADER"
+    MOCKGPU_FBDEV_SIZE=1280x720 ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfake_egl.so ANDROIDRT_SMOKE_FRAMES=5 $TO "$LOADER"
 expect_rc "EGL game on the sdl backend exits cleanly" 0
 expect "ANDROIDPAK_PRESENT=sdl selects the SDL-hosted backend" "$WORK/present-sdl.log" \
     "[androidrt][present] backend sdl (EGL $WORK/libmockgpu.so, SDL $WORK/libfakesdl.so, video driver mali)"
@@ -1012,6 +1078,9 @@ $CC -O1 -g -std=gnu11 $WARN -I"$SRC" "$HERE/fake_input.c" "$SRC/androidshim.c" "
     -pthread -ldl
 run_to "$WORK/input.log" $TO "$WORK/input_probe"
 expect_rc "looper + input queue contract" 0
+# The probe prints its own verdict: the line proves it reached the end of its
+# assertions instead of dying early and exiting non-zero for the wrong reason.
+expect "the looper/input probe ran every assertion" "$WORK/input.log" "[input-probe] all assertions held"
 
 # ── 10. OpenSL ES audio probe ─────────────────────────────────────────
 echo "== audio probe =="
@@ -1020,5 +1089,19 @@ $CC -O1 -g -std=gnu11 $WARN -I"$SRC" "$HERE/fake_audio.c" "$SRC/openslessim.c" "
 run_to "$WORK/audio.log" $TO "$WORK/audio_probe"
 expect_rc "OpenSL ES path (silent pacing without ALSA)" 0
 
-echo "== smoke: $PASSED passed, $FAILED failed (logs in $WORK) =="
-[ "$FAILED" -eq 0 ]
+echo "== smoke: $PASSED passed, $FAILED failed, $SKIPPED skipped (logs in $WORK) =="
+# A Windows host without a Linux host runs only the legacy subset; that is not
+# a green suite and must never be reported as one.
+if [ "$PLATFORM" != linux ]; then
+    echo "INCOMPLETE: the Linux half (bionic loader, looper/input, present layer) did not run here:"
+    echo "  no Linux host with cc/readelf/file (WSL: ANDROIDRT_SMOKE_WSL=<distro>, or install one)."
+    echo "  $PASSED passed, $FAILED failed — a Windows-only subset is not a pass; exiting 2."
+    exit 2
+fi
+[ "$FAILED" -eq 0 ] || exit 1
+# A skipped case is not a pass either: exit 2 says "incomplete", not "broken".
+if [ "$SKIPPED" -ne 0 ]; then
+    echo "INCOMPLETE: $SKIPPED case(s) could not run here — the suite is not green."
+    exit 2
+fi
+exit 0

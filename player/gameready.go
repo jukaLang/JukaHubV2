@@ -570,7 +570,7 @@ func gameReadyLetThrough(game libraryGame) bool {
 	// was installed, Dolphin or ARMSX2 was set up (dolphin.go and ps2.go set
 	// their markers before the re-entry and read them after the gates) or
 	// hakuX got its build for this screen (hakux_fit.go).
-	if saveSyncAuto.resume == path || raGlibcInstall.resume == path || dolphinResume == path || ps2Resume == path ||
+	if autoEmuResume == path || saveSyncAuto.resume == path || raGlibcInstall.resume == path || dolphinResume == path || ps2Resume == path ||
 		hakuxFitResume == path {
 		return true
 	}

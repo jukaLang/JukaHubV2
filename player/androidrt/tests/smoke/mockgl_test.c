@@ -61,6 +61,7 @@ void glBlitFramebuffer(int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int
 void glGetInternalformativ(unsigned target, unsigned internalformat, unsigned pname, int bufSize,
                            int *params);
 const unsigned char *glGetString(unsigned name);
+const unsigned char *glGetStringi(unsigned name, unsigned index);
 
 static const struct {
     const char *name;
@@ -142,14 +143,48 @@ int main(void) {
     glGetInternalformativ(0x8D40, 0x8058, 0x80A9 /* GL_SAMPLES */, 2, samples);
     check(samples[0] == 4 && samples[1] == 1, "glGetInternalformativ lists 4 and 1");
 
+    /* The GL ES 3.2 limits a renderer derives its own from. The floors are the
+     * spec's "Minimum Value" column (§6.2 State Tables): 12 vertex / 12
+     * fragment uniform blocks, 60 combined blocks and 72 uniform-buffer
+     * bindings in 3.2, 16384-byte block, 8 draw buffers and 8 colour
+     * attachments, 16 vertex-attribute bindings, a 2048-byte attribute stride.
+     * A renderer that reads 0 here rejects every pipeline — that is how
+     * GameBase's Bevy/wgpu start went from "limit is 0" to a running window. */
+    int v = 0;
+    glGetIntegerv(0x8A2B /* GL_MAX_VERTEX_UNIFORM_BLOCKS */, &v);
+    check(v == 12, "uniform blocks: 12 per vertex stage (ES 3.2 floor)");
+    glGetIntegerv(0x8A2D /* GL_MAX_FRAGMENT_UNIFORM_BLOCKS */, &v);
+    check(v == 12, "uniform blocks: 12 per fragment stage (ES 3.2 floor)");
+    glGetIntegerv(0x8A2E /* GL_MAX_COMBINED_UNIFORM_BLOCKS */, &v);
+    check(v == 60, "uniform blocks: 60 combined (ES 3.2 floor)");
+    glGetIntegerv(0x8A2F /* GL_MAX_UNIFORM_BUFFER_BINDINGS */, &v);
+    check(v == 72, "uniform buffer bindings: 72 (ES 3.2 floor)");
+    glGetIntegerv(0x8A30 /* GL_MAX_UNIFORM_BLOCK_SIZE */, &v);
+    check(v == 16384, "uniform block size: 16384 (ES 3.2 floor)");
+    glGetIntegerv(0x8824 /* GL_MAX_DRAW_BUFFERS */, &v);
+    check(v == 8, "draw buffers: 8 (ES 3.2 floor)");
+    glGetIntegerv(0x8CDF /* GL_MAX_COLOR_ATTACHMENTS */, &v);
+    check(v == 8, "colour attachments: 8 (ES 3.2 floor)");
+    glGetIntegerv(0x82DA /* GL_MAX_VERTEX_ATTRIB_BINDINGS */, &v);
+    check(v == 16, "vertex attribute bindings: 16 (ES 3.1/3.2 floor)");
+    glGetIntegerv(0x88E5 /* GL_MAX_VERTEX_ATTRIB_STRIDE */, &v);
+    check(v == 2048, "vertex attribute stride: 2048 (ES 3.1/3.2 floor)");
+
     int max = 0;
     glGetIntegerv(0x0D33 /* GL_MAX_TEXTURE_SIZE */, &max);
     check(max >= 2048, "glGetIntegerv answers a usable texture size");
     int exts = -1;
     glGetIntegerv(0x821D /* GL_NUM_EXTENSIONS */, &exts);
-    check(exts == 0, "glGetIntegerv says no extensions (none are claimed)");
-    check(strstr((const char *)glGetString(0x1F02 /* GL_VERSION */), "OpenGL ES") != NULL,
-          "glGetString reports an OpenGL ES version");
+    check(exts == 2, "glGetIntegerv counts the two extensions the mock claims");
+    check(strstr((const char *)glGetStringi(0x1F03, 0), "color_buffer_float") != NULL ||
+              strstr((const char *)glGetStringi(0x1F03, 1), "color_buffer_float") != NULL,
+          "EXT_color_buffer_float is claimed (ES 3.2 renders to float targets)");
+    check(strstr((const char *)glGetString(0x1F03 /* GL_EXTENSIONS */), "GL_EXT_color_buffer_float") != NULL,
+          "the extension string and the indexed list agree");
+    check(strstr((const char *)glGetString(0x1F02 /* GL_VERSION */), "OpenGL ES 3.2") != NULL,
+          "glGetString reports the ES 3.2 whose floors it answers");
+    check(strstr((const char *)glGetString(0x8B8C /* GL_SHADING_LANGUAGE_VERSION */), "3.20") != NULL,
+          "the GLSL version is 3.20 (naga refuses cube arrays below it)");
 
     if (failed) {
         printf("FAILED: %d check(s)\n", failed);
