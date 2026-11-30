@@ -94,8 +94,46 @@ func pkgPakWrapper(platform, device string) string {
 	return b.String()
 }
 
-// pkgPakLabel is the name a pak shows in Apps: the folder name without .pak.
+// pkgPakMeta is the part of a pak's pak.json the store reads.
+type pkgPakMeta struct {
+	Name      string   `json:"name"`
+	Platforms []string `json:"platforms"`
+}
+
+// pkgReadPakMeta reads dir/pak.json; a pak without one (or with a damaged
+// one) has no name and no platform list.
+func pkgReadPakMeta(dir string) pkgPakMeta {
+	var m pkgPakMeta
+	if raw, err := os.ReadFile(filepath.Join(dir, "pak.json")); err == nil && len(raw) < 1<<20 {
+		if json.Unmarshal(raw, &m) != nil {
+			m = pkgPakMeta{}
+		}
+	}
+	m.Name = strings.TrimSpace(m.Name)
+	return m
+}
+
+// pkgPakSupports reports whether a pak's platform list (empty: not stated)
+// names platform. The Brick's old name tg3040 counts as tg5040.
+func (m pkgPakMeta) supports(platform string) bool {
+	if len(m.Platforms) == 0 {
+		return true
+	}
+	for _, p := range m.Platforms {
+		p = strings.ToLower(strings.TrimSpace(p))
+		if p == platform || (p == "tg3040" && platform == "tg5040") {
+			return true
+		}
+	}
+	return false
+}
+
+// pkgPakLabel is the name a pak shows in Apps: its pak.json name, else the
+// folder name without .pak.
 func pkgPakLabel(dir string) string {
+	if n := pkgReadPakMeta(dir).Name; n != "" {
+		return n
+	}
 	name := filepath.Base(dir)
 	if strings.EqualFold(filepath.Ext(name), ".pak") {
 		name = name[:len(name)-len(".pak")]
@@ -109,6 +147,14 @@ func pkgPakLabel(dir string) string {
 func pkgAdaptPaks(pkgDir string) []string {
 	platform, device := pkgPakEnv()
 	var adapted []string
+	// Many paks (josegonzalez's, for one) are zipped with the pak's own files
+	// at the top, to be unpacked into <Name>.pak: the package folder is the pak.
+	if _, err := os.Stat(filepath.Join(pkgDir, "pak.json")); err == nil {
+		if pkgAdaptPak(pkgDir, platform, device) {
+			adapted = append(adapted, ".")
+		}
+		return adapted
+	}
 	entries := 0
 	_ = filepath.WalkDir(pkgDir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -158,6 +204,9 @@ func pkgAdaptPak(dir, platform, device string) bool {
 	if _, err := os.Stat(filepath.Join(dir, "config.json")); err == nil {
 		return false // already a stock app
 	}
+	if !pkgReadPakMeta(dir).supports(platform) {
+		return false // built for another platform
+	}
 	raw, err := os.ReadFile(launch)
 	if err != nil {
 		return false
@@ -189,6 +238,10 @@ func pkgAdaptPak(dir, platform, device string) bool {
 // folders that function looks in.
 func pkgFindPakApps(pkgDir string) []string {
 	var found []string
+	if raw, err := os.ReadFile(filepath.Join(pkgDir, "launch.sh")); err == nil &&
+		strings.Contains(string(raw), pkgPakWrapperMark) {
+		return []string{"."} // the package is one pak (pkgAdaptPaks)
+	}
 	entries := 0
 	_ = filepath.WalkDir(pkgDir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {

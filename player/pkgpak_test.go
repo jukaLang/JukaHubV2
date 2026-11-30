@@ -106,3 +106,40 @@ func TestPkgAdaptPaksLeavesStockAppsAlone(t *testing.T) {
 		t.Error("launch.sh rewritten")
 	}
 }
+
+func TestPkgAdaptPaksRootLevelPak(t *testing.T) {
+	withPakEnv(t, "tg5040", "smartpro")
+	pkg := t.TempDir()
+	writePak(t, pkg, "#!/bin/sh\necho hi\n")
+	os.WriteFile(filepath.Join(pkg, "pak.json"), []byte(`{"name":"HTTP Filebrowser","platforms":["h700","tg5040"]}`), 0o644)
+
+	got := pkgAdaptPaks(pkg)
+	if len(got) != 1 || got[0] != "." {
+		t.Fatalf("adapted %v", got)
+	}
+	cfg, _ := os.ReadFile(filepath.Join(pkg, "config.json"))
+	if !strings.Contains(string(cfg), `"label":"HTTP Filebrowser"`) {
+		t.Errorf("config.json = %s", cfg)
+	}
+	if apps := pkgFindStockApps(pkg); len(apps) != 1 || apps[0] != "." {
+		t.Errorf("found %v", apps)
+	}
+	apps := t.TempDir()
+	done, err := pkgPublishApps(pkg, apps, "HTTP_Filebrowser")
+	if err != nil || len(done) != 1 || done[0] != "HTTP_Filebrowser" {
+		t.Fatalf("published %v, %v", done, err)
+	}
+}
+
+func TestPkgAdaptPaksSkipsOtherPlatform(t *testing.T) {
+	withPakEnv(t, "tg5040", "")
+	pkg := t.TempDir()
+	writePak(t, pkg, "#!/bin/sh\n")
+	os.WriteFile(filepath.Join(pkg, "pak.json"), []byte(`{"name":"X","platforms":["miyoomini","tg5050"]}`), 0o644)
+	if got := pkgAdaptPaks(pkg); len(got) != 0 {
+		t.Fatalf("adapted a pak built for other platforms: %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(pkg, "config.json")); err == nil {
+		t.Error("config.json written")
+	}
+}
