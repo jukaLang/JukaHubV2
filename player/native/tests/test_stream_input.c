@@ -568,6 +568,74 @@ static void test_guide_released_after_the_builtin_pad_left(void)
     CHECK(out_at(&s, 2101).buttons == SI_OUT_SHARE);
 }
 
+static void test_trigger_chords_are_l3_r3(void)
+{
+    SiState s;
+    si_init(&s, SI_SELECT_TOUCHPAD, false, 1919, 1079);
+    si_pad_attach(&s, 1, SI_PAD_BUILTIN);
+    /* L2 alone is the analog trigger. */
+    si_pad_axis(&s, 1, SI_AXIS_L2, 32767, 0);
+    SiOutput o = out_at(&s, 1);
+    CHECK(o.l2 == 255 && o.buttons == 0);
+    /* L1 + L2 together is the stick click, and neither button gets through. */
+    si_pad_button(&s, 1, SI_IN_L1, true, 2);
+    o = out_at(&s, 3);
+    CHECK(o.buttons == SI_OUT_L3 && o.l2 == 0);
+    /* Letting go of the trigger gives L1 back. */
+    si_pad_axis(&s, 1, SI_AXIS_L2, 0, 4);
+    o = out_at(&s, 5);
+    CHECK(o.buttons == SI_OUT_L1 && o.l2 == 0);
+    si_pad_button(&s, 1, SI_IN_L1, false, 6);
+    CHECK(out_at(&s, 7).buttons == 0);
+    /* A partial pull is still the trigger: the chord needs a real pull. */
+    si_pad_button(&s, 1, SI_IN_L1, true, 10);
+    si_pad_axis(&s, 1, SI_AXIS_L2, 8000, 11);
+    o = out_at(&s, 12);
+    CHECK((o.buttons & SI_OUT_L1) && o.l2 != 0 && !(o.buttons & SI_OUT_L3));
+    si_pad_axis(&s, 1, SI_AXIS_L2, 20000, 12); /* a part-throttle hold */
+    o = out_at(&s, 13);
+    CHECK((o.buttons & SI_OUT_L1) && o.l2 != 0 && !(o.buttons & SI_OUT_L3));
+    si_pad_button(&s, 1, SI_IN_L1, false, 13);
+    si_pad_axis(&s, 1, SI_AXIS_L2, 0, 13);
+    /* R1 + R2 is R3, and R2 on its own stays the trigger. */
+    si_pad_button(&s, 1, SI_IN_R1, true, 20);
+    si_pad_axis(&s, 1, SI_AXIS_R2, 32767, 20);
+    o = out_at(&s, 21);
+    CHECK(o.buttons == SI_OUT_R3 && o.r2 == 0);
+    si_pad_button(&s, 1, SI_IN_R1, false, 22);
+    o = out_at(&s, 23);
+    CHECK(o.buttons == 0 && o.r2 == 255);
+    si_pad_axis(&s, 1, SI_AXIS_R2, 0, 24);
+    /* A Bluetooth pad keeps its own shoulders and triggers: its stick clicks
+     * work, so L1 + L2 is aim and fire there. */
+    si_pad_attach(&s, 2, 0);
+    si_pad_button(&s, 2, SI_IN_L1, true, 30);
+    si_pad_axis(&s, 2, SI_AXIS_L2, 32767, 30);
+    o = out_at(&s, 31);
+    CHECK((o.buttons & SI_OUT_L1) && o.l2 == 255 && !(o.buttons & SI_OUT_L3));
+    /* Both pads at once: the handheld's chord and the pad's own buttons. */
+    si_pad_button(&s, 1, SI_IN_L1, true, 32);
+    si_pad_axis(&s, 1, SI_AXIS_L2, 32767, 32);
+    o = out_at(&s, 33);
+    CHECK((o.buttons & (SI_OUT_L1 | SI_OUT_L3)) == (SI_OUT_L1 | SI_OUT_L3) && o.l2 == 255);
+    /* Nothing reaches the console while a modal screen is up. */
+    si_set_modal(&s, true, 40);
+    o = out_at(&s, 41);
+    CHECK(o.buttons == 0 && o.l2 == 0 && o.r2 == 0);
+}
+
+static void test_chords_without_a_builtin_pad(void)
+{
+    /* With no pad marked built-in (a desktop, or a pad SDL could not name)
+     * every pad gets the handheld layout, chords included. */
+    SiState s;
+    si_init(&s, SI_SELECT_TOUCHPAD, false, 1919, 1079);
+    si_pad_attach(&s, 5, 0);
+    si_pad_button(&s, 5, SI_IN_R1, true, 0);
+    si_pad_axis(&s, 5, SI_AXIS_R2, 32767, 0);
+    CHECK(out_at(&s, 1).buttons == SI_OUT_R3);
+}
+
 static void test_event_queue_overflow(void)
 {
     SiState s;
@@ -618,6 +686,8 @@ int main(void)
     test_dpad_mode_only_on_the_builtin_pad();
     test_quit_combo_from_one_pad();
     test_guide_released_after_the_builtin_pad_left();
+    test_trigger_chords_are_l3_r3();
+    test_chords_without_a_builtin_pad();
     test_event_queue_overflow();
     test_clock_wrap();
     printf("stream_input: %d checks, %d failures\n", checks, failures);

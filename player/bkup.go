@@ -1253,11 +1253,36 @@ func bkupRestoreFiles(ctx context.Context, plan bkupRestorePlan, cats map[string
 			res.UserData, res.HasUser = data, true
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(rf.Dest), 0o755); err != nil {
+		// Restore writes through the destination's os.Root: a symlink already
+		// inside a writable folder must not redirect a verified backup file.
+		destDir := filepath.Dir(rf.Dest)
+		if err := os.MkdirAll(destDir, 0o755); err != nil {
 			res.Skipped = append(res.Skipped, rf.File.Target+": "+err.Error())
 			continue
 		}
-		if err := AtomicWrite(rf.Dest, data, 0o644); err != nil {
+		root, err := os.OpenRoot(destDir)
+		if err != nil {
+			res.Skipped = append(res.Skipped, rf.File.Target+": "+err.Error())
+			continue
+		}
+		name := filepath.Base(rf.Dest)
+		hidden := "." + name + ".jukabak.tmp"
+		out, err := root.OpenFile(hidden, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+		if err == nil {
+			_, err = out.Write(data)
+			if syncErr := out.Sync(); err == nil {
+				err = syncErr
+			}
+			if closeErr := out.Close(); err == nil {
+				err = closeErr
+			}
+		}
+		if err == nil {
+			err = root.Rename(hidden, name)
+		}
+		_ = root.Remove(hidden)
+		root.Close()
+		if err != nil {
 			res.Skipped = append(res.Skipped, rf.File.Target+": "+err.Error())
 			continue
 		}
@@ -1457,14 +1482,17 @@ func bkupCurrentUserConfig(config *Config) *UserConfig {
 // config to reload. mergeUserConfig normally overlays them, which would leave
 // keys absent from the restored settings in memory for the next save to revive.
 func bkupMergeUserIntoLive(config *Config, user *UserConfig) {
+	live := config.Variables.Custom
 	custom := make(map[string]interface{})
-	for k, v := range config.Variables.Custom {
+	for k, v := range live {
 		if volatileCustomVars[k] {
 			custom[k] = v
 		}
 	}
 	config.Variables.Custom = custom
 	mergeUserConfig(config, user)
+	// The startup lock is the live session's, not the backup's (bootlock.go).
+	bootLockKeepOnInstall(live, config.Variables.Custom)
 }
 
 // bkupCommit is the main-thread half of a restore: the user config is merged
@@ -1490,6 +1518,9 @@ func bkupCommit(config *Config, res bkupRestoreResult) error {
 		bkupDropPendingUserSave()
 		current := bkupCurrentUserConfig(config)
 		merged := bkupMergeUser(current, &backup, res.Cats, res.Manifest, bkupHereRoots())
+		// Reset settings, a restore and the recovery card all install settings
+		// here: the startup lock in force stays in force (bootlock.go).
+		bootLockKeepOnInstall(config.Variables.Custom, merged.Variables.Custom)
 		// The cache takes the merged sections first: a save fills any section
 		// it is not given from the cache.
 		userConfigCache.Variables = merged.Variables

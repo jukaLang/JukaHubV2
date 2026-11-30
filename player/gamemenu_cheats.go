@@ -598,7 +598,7 @@ func gmCheatsDraw(renderer *sdl.Renderer, fonts tbxFonts) {
 	}
 	stateW := int32(0)
 	for _, s := range []string{"On", "Off"} {
-		if tw, _, err := fonts.body.SizeUTF8(s); err == nil && int32(tw) > stateW {
+		if tw, _, err := measureUIText(fonts.body, s); err == nil && int32(tw) > stateW {
 			stateW = int32(tw)
 		}
 	}

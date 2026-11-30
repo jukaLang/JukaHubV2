@@ -263,6 +263,18 @@ const (
 	liquidBudgetHold = 3.0
 )
 
+// liquidLowPowerFrameMSFor keeps the Smart Pro S's moving water at the
+// handheld's idle cadence instead of forcing 30 fps past Low Power's cap. The
+// A523 has a fan to cool its Mali, but the water is a continuous GPU load on
+// an idle screen; 24 fps is what the rest of Low Power's UI already draws and
+// a press still gets the full burst, so input latency is unchanged.
+func liquidLowPowerFrameMSFor(model DeviceModel) uint32 {
+	if model == DeviceTrimuiSmartProS {
+		return frameProfileFor(true).Idle
+	}
+	return liquidLowPowerFrameMS
+}
+
 // parseLiquidLevel reads a stored level. Only the level names (and the old
 // "gentle", now Medium) turn the water on; anything else — empty, "on", a
 // typo — is off.
@@ -1885,7 +1897,7 @@ func liquidBackdropBase(renderer *sdl.Renderer, config *Config, w, h int32) liqu
 	// still asks for 30 fps; Battery Saver (the low battery's, or the power
 	// mode) keeps the cap.
 	if effectiveLowPower(config) && !batterySaverActive && currentPowerMode(config) != PowerModeBatterySaver {
-		requestFrameEveryPastLowPower(liquidLowPowerFrameMS)
+		requestFrameEveryPastLowPower(liquidLowPowerFrameMSFor(DetectDevice()))
 	} else {
 		requestFrameEvery(1)
 	}

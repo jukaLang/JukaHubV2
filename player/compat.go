@@ -1448,6 +1448,18 @@ func coreLoadProblemFileWith(source, target string, withRuntime bool) string {
 		return ""
 	}
 	defer f.Close()
+	// A file that is not a program this device can run at all — the Windows
+	// build saved as a .so, an empty copy — cannot be opened by RetroArch
+	// whatever its libraries look like. Unlike the checks below it does not
+	// stand aside for what it cannot read: this is positive evidence.
+	if problem := elfNotProgramProblem(f); problem != "" {
+		return problem
+	}
+	// A file that is not the whole program comes next: every check below
+	// needs to read the binary (elfcompat.go, elfDamageProblem).
+	if problem := elfDamageProblem(f); problem != "" {
+		return problem
+	}
 	env := coreLoadEnvWith(target, withRuntime)
 	if problem := elfLoadProblemFrom(f, env); problem != "" || env.archOnly {
 		return problem
@@ -1472,6 +1484,12 @@ func coreLoadProblemFileWith(source, target string, withRuntime bool) string {
 func coreLoadProblemData(data []byte, target string) string {
 	if runtime.GOOS != "linux" || len(data) > elfCheckMaxSize {
 		return ""
+	}
+	if problem := elfNotProgramProblem(bytes.NewReader(data)); problem != "" {
+		return problem
+	}
+	if problem := elfDamageProblem(bytes.NewReader(data)); problem != "" {
+		return problem
 	}
 	return elfLoadProblemFrom(bytes.NewReader(data), coreLoadEnv(target))
 }

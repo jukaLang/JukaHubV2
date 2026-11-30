@@ -122,6 +122,9 @@ static const VirtualLib kVirtual[] = {
     { "liblog.so", VK_RUNNER, NULL, NULL },
     { "libandroid.so", VK_RUNNER, NULL, NULL },
     { "libOpenSLES.so", VK_RUNNER, NULL, NULL },
+    /* AAudio: what SDL2 2.0.22+, oboe, cpal and miniaudio ask for before
+     * OpenSL ES. A title that links it must find it or it does not load. */
+    { "libaaudio.so", VK_RUNNER, NULL, NULL },
     { "libjnigraphics.so", VK_RUNNER, NULL, NULL },
     { "libnativewindow.so", VK_RUNNER, NULL, NULL },
     { "libEGL.so", VK_HOST, "libEGL.so.1", "ANDROIDPAK_EGL_LIB" },
@@ -947,12 +950,22 @@ static void runInit(ApakObj *o) {
     if (o->kind != OBJ_BUNDLED || o->initState) return;
     o->initState = 1;
     for (i = 0; i < o->ndeps; i++) runInit(o->deps[i]);
+    /* A library's own constructors are the last thing that can block before
+     * its code is entered, and nothing else names them: under ANDROIDPAK_DEBUG
+     * each one is announced, so a hang inside a C++ static initialiser (libgdx's
+     * is one) is a named line in the log rather than a silent idle. */
+    if (getenv("ANDROIDPAK_DEBUG") && (o->elf.init || o->elf.initArrayCount))
+        fprintf(stderr, "[androidrt] init: %s (%d constructor(s) listed)\n",
+                o->name ? o->name : "library", (int)o->elf.initArrayCount);
     if (o->elf.init) ((InitFn)(o->bias + (uintptr_t)o->elf.init))(g_argc, g_argv, environ);
     if (o->elf.initArray) {
         const uintptr_t *arr = (const uintptr_t *)(o->bias + (uintptr_t)o->elf.initArray);
         for (i = 0; i < o->elf.initArrayCount; i++) {
             uintptr_t fn = arr[i];
             if (fn == 0 || fn == (uintptr_t)-1) continue;
+            if (getenv("ANDROIDPAK_DEBUG"))
+                fprintf(stderr, "[androidrt] init: %s constructor %d of %d\n",
+                        o->name ? o->name : "library", (int)i + 1, (int)o->elf.initArrayCount);
             ((InitFn)fn)(g_argc, g_argv, environ);
         }
     }
@@ -1148,6 +1161,47 @@ int apak_ldScan(const char *nameOrPath) {
     return missing;
 }
 
+/* Which loaded library an address belongs to, and how far into it. A signal
+ * handler needs a name, not a bare pointer: "libluanti.so+0x1a2b3c" is the
+ * difference between a crash report and a number. Returns 1 when the address
+ * lies inside a mapped game library. */
+int apak_ldDescribeAddr(const void *addr, char *out, size_t cap) {
+    ApakObj *o;
+    uintptr_t a = (uintptr_t)addr;
+    int found = 0;
+    if (!out || cap == 0) return 0;
+    out[0] = '\0';
+    pthread_mutex_lock(&g_ldLock);
+    for (o = g_objs; o; o = o->next) {
+        if (o->kind != OBJ_BUNDLED || !o->mapped || !o->mapStart || !o->mapSize) continue;
+        if (a >= (uintptr_t)o->mapStart && a < (uintptr_t)o->mapStart + o->mapSize) {
+            uintptr_t off = a - (uintptr_t)o->mapStart;
+            const ApakElfSym *best = NULL;
+            size_t i;
+            for (i = 1; i < o->elf.nsyms; i++) {
+                const ApakElfSym *s = &o->elf.syms[i];
+                unsigned type = APAK_ST_TYPE(s->st_info);
+                if (s->st_shndx == APAK_SHN_UNDEF || s->st_value > off) continue;
+                if (type != APAK_STT_FUNC && type != APAK_STT_OBJECT && type != APAK_STT_GNU_IFUNC) continue;
+                if (s->st_size && off >= s->st_value + s->st_size) continue;
+                if (!best || s->st_value > best->st_value) best = s;
+            }
+            /* The nearest named function is what a failed run should say, not a
+             * bare offset: "libluanti.so+… in PLATFORM_hid_init+0x54". */
+            if (best)
+                snprintf(out, cap, "%s+0x%lx in %s+0x%lx", o->name, (unsigned long)off,
+                         apak_elfStr(&o->elf, best->st_name), (unsigned long)(off - best->st_value));
+            else
+                snprintf(out, cap, "%s+0x%lx", o->name, (unsigned long)off);
+            found = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_ldLock);
+    if (!found) snprintf(out, cap, "(not in a game library)");
+    return found;
+}
+
 void *apak_ldSymSelf(void *handle, const char *name) {
     ApakObj *o = (ApakObj *)handle;
     long i;
@@ -1195,6 +1249,26 @@ void apak_ldForEachInitOrder(void *root, void (*fn)(const char *name, void *hand
     pthread_mutex_unlock(&g_ldLock);
 }
 
+/* Call an exported JNI entry in every loaded library that defines it. SDL's
+ * Java glue can exist more than once in a process — its own libSDL2.so and a
+ * second copy linked by the app — and each copy keeps its own statics (the
+ * JavaVM hidapi attaches with), so "call the one the class-native search found"
+ * is not enough: every exporter has to answer. */
+void apak_ldCallSymbolEverywhere(const char *symbol, void (*fn)(void *, void *, void *), void *a, void *b) {
+    void *handles[64];
+    size_t n = 0, i;
+    ApakObj *o;
+    if (!symbol || !fn) return;
+    pthread_mutex_lock(&g_ldLock);
+    for (o = g_objs; o && n < sizeof handles / sizeof handles[0]; o = o->next) handles[n++] = o;
+    pthread_mutex_unlock(&g_ldLock);
+    for (i = 0; i < n; i++) {
+        void *p = apak_ldSymSelf(handles[i], symbol);
+        if (p) fn(p, a, b);
+    }
+}
+
+void apak_ldCallSymbolEverywhere(const char *symbol, void (*fn)(void *, void *, void *), void *a, void *b);
 int apak_ldFindExporter(const char *symbol, char *out, size_t cap) {
     int d;
     for (d = 0; d < g_nLibDirs; d++) {

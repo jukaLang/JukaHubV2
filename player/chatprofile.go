@@ -911,7 +911,7 @@ func renderChatProfile(renderer *sdl.Renderer, config *Config) {
 	bx := r.X + pad
 	for i := range chatProfile.actions {
 		action := &chatProfile.actions[i]
-		labelW, _, _ := font.SizeUTF8(action.label)
+		labelW, _, _ := measureUIText(font, action.label)
 		w := int32(labelW) + 22
 		if bx+w > r.X+r.W-pad {
 			bx = r.X + pad
@@ -945,7 +945,7 @@ func renderChatMembers(renderer *sdl.Renderer, config *Config) {
 	pad := int32(16)
 	renderText(renderer, config, font, "Members", ColorTextPrimary(), r.X+pad, r.Y+14)
 	count := fmt.Sprintf("%d", len(chatMembers.rows))
-	countW, _, _ := font.SizeUTF8(count)
+	countW, _, _ := measureUIText(font, count)
 	renderText(renderer, config, font, count, ColorTextTertiary(), r.X+r.W-pad-int32(countW), r.Y+14)
 
 	setDrawColor(renderer, glassHairline())
@@ -974,7 +974,7 @@ func renderChatMembers(renderer *sdl.Renderer, config *Config) {
 			}
 			nameW := textW
 			if tag != "" {
-				tw, _, _ := font.SizeUTF8(tag)
+				tw, _, _ := measureUIText(font, tag)
 				nameW = max32(0, textW-int32(tw)-20)
 			}
 			textY := rowRect.Y + max32(0, (rowRect.H-2*int32(font.Height()))/2)
@@ -989,7 +989,7 @@ func renderChatMembers(renderer *sdl.Renderer, config *Config) {
 				renderText(renderer, config, font, ellipsize(font, meta, nameW), ColorTextTertiary(), nameX, textY+int32(font.Height()))
 			}
 			if tag != "" {
-				tw, _, _ := font.SizeUTF8(tag)
+				tw, _, _ := measureUIText(font, tag)
 				chipW := int32(tw) + 12
 				chipX := rowRect.X + rowRect.W - chipW - 8
 				chipH := int32(font.Height()) + 4
@@ -1019,12 +1019,12 @@ func renderChatMembers(renderer *sdl.Renderer, config *Config) {
 	hint := hintLine(FooterHint{"A", "Profile"}, FooterHint{"X", "Select"}, FooterHint{"Y", "Voice"}, FooterHint{"B", "Close"})
 	if len(chatMembers.rows) > layout.visible {
 		withScroll := hintLine(FooterHint{"Up/Down", "Move"}, FooterHint{"X", "Select"}, FooterHint{"Y", "Voice"}, FooterHint{"B", "Close"})
-		if w, _, _ := font.SizeUTF8(withScroll); int32(w) <= r.W-2*pad {
+		if w, _, _ := measureUIText(font, withScroll); int32(w) <= r.W-2*pad {
 			hint = withScroll
 		}
 	}
 	hint = ellipsize(font, hint, max32(1, r.W-2*pad))
-	hintW, _, _ := font.SizeUTF8(hint)
+	hintW, _, _ := measureUIText(font, hint)
 	renderText(renderer, config, font, hint, ColorTextTertiary(), r.X+(r.W-int32(hintW))/2, r.Y+r.H-23)
 }
 

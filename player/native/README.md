@@ -41,7 +41,7 @@ player/native/bin/BUILDINFO.txt   native mode: versions, commits, NEEDED, highes
 CI builds them in native mode with
 [`remote-play-helpers.yml`](../../.github/workflows/remote-play-helpers.yml)
 (an Ubuntu 20.04 arm64 root, glibc 2.31, which
-[`build-root.sh`](../../.github/scripts/build-root.sh) makes; the five static
+[`build-root.sh`](../../.github/scripts/build-root.sh) makes; the static
 dependencies build side by side); the release workflows, `release.sh`
 and `package-sdcard.sh` copy them into every TrimUI package as
 `Apps/JukaHub/bin/`, and `docker-image.yml` and `release.sh` also attach them
@@ -98,6 +98,9 @@ below are the ones on a TrimUI.
 |---|---|
 | B (bottom) / A (right) / Y (left) / X (top) | Cross / Circle / Square / Triangle |
 | D-pad, L1, R1, L2, R2, L3, R3, both sticks | the same (Brick: F1 / F2 are L3 / R3) |
+| L1 + L2 (one pad) | L3: pull the trigger past three quarters; both buttons stay off the console while it is held. Only the handheld's own pad (external pads keep their own clicks) |
+| R1 + R2 (one pad) | R3, the same way |
+| volume up / volume down | the volume, and JukaHub's volume card: volume_keys.c reads the kernel device (never grabs it, keymon still moves the level) and the level comes from `system.json`'s `vol` |
 | Start | Options |
 | Select | Touchpad click (or Create, see `select_button`) |
 | Menu (tap) | PS button |

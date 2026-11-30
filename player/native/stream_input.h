@@ -17,6 +17,9 @@
  *   Menu + right stick       a finger on the touchpad that follows the stick
  *   Menu + R3                touchpad click
  *   Menu + L3                D-pad drives the left stick (toggle)
+ *   L1 + L2 on one pad        L3 (a stick click, for sticks that do not click)
+ *   R1 + R2 on one pad        R3 (the same; only the handheld's own pad does
+ *                            this, a Bluetooth pad's own clicks work)
  *   hold Menu alone          SI_EV_OPEN_MENU (the stream menu)
  *   hold Start + Select      SI_EV_QUIT (both on one pad); neither half reaches
  *                            the console again until that button is let go
@@ -59,6 +62,11 @@
 /* Right-stick deflection that puts the Menu finger down / lifts it again. */
 #define SI_FINGER_ON 11469      /* 35% of 32767 */
 #define SI_FINGER_OFF 7209      /* 22% */
+
+/* How far L2 / R2 have to travel for the L1 + L2 and R1 + R2 chords: three
+ * quarters, so a trigger that is resting, brushed or held part way (a racing
+ * throttle) is still just a trigger. */
+#define SI_CHORD_PULL 24576
 
 /* Output button bits. They mirror chiaki's ChiakiControllerButton values, but
  * chiaki-stream.c's to_chiaki_buttons() maps them bit by bit, so a differing

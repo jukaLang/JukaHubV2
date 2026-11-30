@@ -160,7 +160,7 @@ func hbDrawChips(renderer *sdl.Renderer, config *Config, fonts tbxFonts, frame t
 		if x+w > right && x > frame.x {
 			x, y, row = frame.x, y+hbChipH+8, row+1
 		}
-		if tw, _, err := fonts.small.SizeUTF8(label); err == nil && int(tw) > int(w-16) {
+		if tw, _, err := measureUIText(fonts.small, label); err == nil && int(tw) > int(w-16) {
 			label = ellipsize(fonts.small, label, w-16)
 		}
 		rect := sdl.Rect{X: x, Y: y, W: w, H: hbChipH}

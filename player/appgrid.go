@@ -468,7 +468,7 @@ func drawAppTileIcon(r *sdl.Renderer, config *Config, cell sdl.Rect, entry FileE
 		return
 	}
 	glyph := appGridGlyph(name)
-	gw, gh, _ := glyphFont.SizeUTF8(glyph)
+	gw, gh, _ := measureUIText(glyphFont, glyph)
 	renderText(r, config, glyphFont, glyph, ColorTextPrimary(), x+(box-int32(gw))/2, y+(box-int32(gh))/2)
 }
 
@@ -582,11 +582,11 @@ func renderAppGridEmpty(renderer *sdl.Renderer, config *Config, element Element,
 	DrawHomeIcon(renderer, "apps", glyphBox, false)
 
 	title := ellipsize(font, "No launchable apps yet", elemW-32)
-	tw, th, _ := font.SizeUTF8(title)
+	tw, th, _ := measureUIText(font, title)
 	renderText(renderer, config, font, title, ColorTextPrimary(),
 		element.X+(elemW-int32(tw))/2, element.Y+elemH/2-12)
 	hint := ellipsize(font, "Drop an app in the apps folder next to JukaHub, then refresh", elemW-32)
-	hw, _, _ := font.SizeUTF8(hint)
+	hw, _, _ := measureUIText(font, hint)
 	renderText(renderer, config, font, hint, ColorTextTertiary(),
 		element.X+(elemW-int32(hw))/2, element.Y+elemH/2+int32(th))
 }

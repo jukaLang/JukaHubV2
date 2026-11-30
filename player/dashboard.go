@@ -178,7 +178,7 @@ func renderDashboard(renderer *sdl.Renderer, config *Config) {
 	// Title.
 	title := "System Monitor"
 	if medFont != nil {
-		tw, _, _ := medFont.SizeUTF8(title)
+		tw, _, _ := measureUIText(medFont, title)
 		renderText(renderer, config, medFont, title, ColorTextPrimary(),
 			(screenWidth-int32(tw))/2, 20)
 	}
@@ -247,7 +247,7 @@ func renderDashboard(renderer *sdl.Renderer, config *Config) {
 
 		// Value text in center.
 		if bigFont != nil && g.Current != "" {
-			vw, vh, _ := bigFont.SizeUTF8(g.Current)
+			vw, vh, _ := measureUIText(bigFont, g.Current)
 			vx := gx - int32(vw)/2
 			vy := gy - int32(vh)/2
 			renderText(renderer, config, bigFont, g.Current, ColorTextPrimary(), vx, vy)
@@ -255,7 +255,7 @@ func renderDashboard(renderer *sdl.Renderer, config *Config) {
 
 		// Label below gauge.
 		if font != nil {
-			lw, _, _ := font.SizeUTF8(g.Label)
+			lw, _, _ := measureUIText(font, g.Label)
 			renderText(renderer, config, font, g.Label,
 				WithAlpha(ColorTextTertiary(), 200),
 				gx-int32(lw)/2, gy+gaugeR+12)
@@ -315,7 +315,7 @@ func renderDashboard(renderer *sdl.Renderer, config *Config) {
 	// Controls hint.
 	if font != nil {
 		hint := hintLine(FooterHint{"B / Esc", "Back"})
-		hw, _, _ := font.SizeUTF8(hint)
+		hw, _, _ := measureUIText(font, hint)
 		renderText(renderer, config, font, hint,
 			sdl.Color{R: 80, G: 90, B: 110, A: 120},
 			(screenWidth-int32(hw))/2, screenHeight-30)

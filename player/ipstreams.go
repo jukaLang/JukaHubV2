@@ -1129,7 +1129,7 @@ func renderIPPanel(renderer *sdl.Renderer, config *Config) {
 		name = ellipsize(font, name, nameW)
 		renderText(renderer, config, font, name, textColor, nameX, rowY+3)
 		detail = ellipsize(font, detail, rowW/2)
-		uw, _, _ := font.SizeUTF8(detail)
+		uw, _, _ := measureUIText(font, detail)
 		renderText(renderer, config, font, detail, ColorTextTertiary(), rect.X+rect.W-int32(uw)-12, rowY+3)
 		rowY += lineH
 	}
@@ -1156,17 +1156,17 @@ func renderIPPanel(renderer *sdl.Renderer, config *Config) {
 	footer := hintLine(append(full, FooterHint{"A / Enter", "Open"},
 		FooterHint{"X", "Save Link"}, FooterHint{"Y", "Import"}, FooterHint{"Start / Del", "Remove"},
 		FooterHint{"B / Esc", "Close"})...)
-	if fw, _, _ := font.SizeUTF8(footer); int32(fw) > rowW {
+	if fw, _, _ := measureUIText(font, footer); int32(fw) > rowW {
 		footer = hintLine(FooterHint{"L1/R1", "Tab"}, FooterHint{"A", "Open"}, FooterHint{"X", "Save"},
 			FooterHint{"Start / Del", "Remove"}, FooterHint{"B / Esc", "Close"})
 	}
-	if fw, _, _ := font.SizeUTF8(footer); int32(fw) > rowW {
+	if fw, _, _ := measureUIText(font, footer); int32(fw) > rowW {
 		// The tab hint survives to the last tier: the pill row is the newest
 		// thing on the card, and the one people will not guess is there.
 		footer = hintLine(FooterHint{"L1/R1", "Tab"}, FooterHint{"A", "Open"},
 			FooterHint{"Start / Del", "Remove"}, FooterHint{"B / Esc", "Close"})
 	}
-	fw, _, _ := font.SizeUTF8(footer)
+	fw, _, _ := measureUIText(font, footer)
 	renderText(renderer, config, font, footer, ColorTextTertiary(),
 		panelX+(panelW-int32(fw))/2, panelY+panelH-footerH+8)
 }
@@ -1177,7 +1177,7 @@ func renderIPPanel(renderer *sdl.Renderer, config *Config) {
 func ipPanelDrawTabs(renderer *sdl.Renderer, config *Config, font *ttf.Font, tabs []string, area sdl.Rect, focusColor sdl.Color) int32 {
 	widths := make([]int32, len(tabs))
 	for i, label := range tabs {
-		w, _, _ := font.SizeUTF8(label)
+		w, _, _ := measureUIText(font, label)
 		widths[i] = int32(w) + 22
 	}
 	if ipPanelTabStart < 0 {
@@ -1221,7 +1221,7 @@ func ipPanelDrawTabs(renderer *sdl.Renderer, config *Config, font *ttf.Font, tab
 				WithAlpha(ColorTextTertiary(), 90))
 		}
 		label = ellipsize(font, label, w-12)
-		lw, _, _ := font.SizeUTF8(label)
+		lw, _, _ := measureUIText(font, label)
 		renderText(renderer, config, font, label, color, rect.X+(w-int32(lw))/2, rect.Y+(rect.H-textH)/2)
 		x += w + 6
 	}

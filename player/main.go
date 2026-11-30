@@ -52,6 +52,134 @@ func main() {
 	if handled, code := handleCastAudioTapCommand(os.Args[1:]); handled {
 		os.Exit(code)
 	}
+	// `JukaHub --scene-dump <dir>` walks every configured scene at both
+	// canvases before SDL starts; the parent starts one child per size.
+	if handled, code := handleSceneDumpCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Community widgets: list the catalogue, enable one and pack a grid.
+	if handled, code := handleWidgetCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Keyboard profiles: validate, list and store key → action bindings.
+	if handled, code := handleKeyProfileCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Surround layouts: `JukaHub --surround <from> <to> [samples]` prints the
+	// channel positions and a tested downmix matrix.
+	if handled, code := handleSurroundCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Secret modes toy: a pad gesture remembers an unlocked id in config.
+	if handled, code := handleSecretCodeCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Time capsule toy: seal a note until a date, list the box, open one.
+	if handled, code := handleTimeCapsuleCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Speedrun stopwatch: `--speedrun <game> start|split|status|finish|reset`.
+	if handled, code := handleSpeedrunCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Theme from an image: `JukaHub --theme-from-image <image> <out.json>`
+	// extracts a palette and fills the theme roles without opening the UI.
+	if handled, code := handleThemeFromImageCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Kodi remote: drive a box on the LAN over its JSON-RPC interface.
+	if handled, code := handleKodiCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Arcade leaderboard's local table: submit a score or print the top n.
+	if handled, code := handleArcadeScoreCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+	if handled, code := handleArcadeTopCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Sound packs: `JukaHub --sound-pack <name> <out.wav> [rate]` renders a
+	// built-in chime or UI sound without any sample files.
+	if handled, code := handleSoundPackCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Clock faces: `JukaHub --clock-face <face> <out.svg> [HH:MM]` renders a
+	// deterministic face with an OLED-safe shift, without opening a window.
+	if handled, code := handleClockFaceCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Per-game colour filters: `--game-filter` stores one filter per game;
+	// `--color-filter` applies a matrix to an image without a renderer.
+	if handled, code := handleGameFilterCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+	// Per-game colour filters: `JukaHub --color-filter <preset> <in> <out>`
+	if handled, code := handleColorFilterCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Comic page index: `JukaHub --comic-pages <cbz|folder>` prints the
+	// reading order without decoding or rendering a page.
+	if handled, code := handleComicPagesCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Xbox 360 digital packages: a read-only scanner for Roms/XBOX360.
+	if handled, code := handleListXbox360Command(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Windows toast payload: print a ToastGeneric XML notification.
+	if handled, code := handleToastCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Settings bundle: export or import the small files that move to a new
+	// device, with every entry checksummed.
+	if handled, code := handleSettingsBundleCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// TV guide from a playlist's url-tvg attribute: --tvguide-url <m3u>.
+	if handled, code := handleTVGuideURLCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// TV guide: `JukaHub --tvguide <guide.xml> [channel]` prints now/next from
+	// an XMLTV file without opening the UI.
+	if handled, code := handleTVGuideCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Randomizer's first step: a local IPS/BPS patch applier, usable without
+	// starting the UI (patchapply.go).
+	if handled, code := handlePatchApplyCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// Save forensics: `JukaHub --diff-saves <a> <b>` prints what changed
+	// between two Save Manager snapshots, without restoring either one.
+	if handled, code := handleSaveDiffCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	// "Add JukaHub to Steam": write a non-Steam shortcut without opening a
+	// window (steam_add.go).
+	if handled, code := handleSteamShortcutCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 
 	// JukaHub OS (jukaos_linux.go): launch.sh starts "JukaHub --os-session" in
 	// OS mode; this applies the layers in a private mount namespace and runs
@@ -101,6 +229,7 @@ func main() {
 	// (startup_config.go). Before logging, whose files may be relative.
 	movedFrom := startupFindHome()
 	InitLogging()
+	homeFrameCheckStart()
 	if movedFrom != "" {
 		logInfo("startup", "started in %s without a jukaconfig.json; working from the executable's folder", movedFrom)
 	}
@@ -213,6 +342,11 @@ func main() {
 		logFatal("startup", "Failed to load config: %v", err)
 	}
 	LogScene("init").Info("config loaded", "path", configPath, "loadErrors", configHealth.LoadErrors)
+	// SEC-8: values from the old built-in key are resealed with this device's
+	// key, and a config copied from another device has its unreadable secrets
+	// cleared so the UI asks for them instead of showing ENC: blobs. This runs
+	// before user settings merge, so every store sees one key for the session.
+	migrateStoredSecretsAtStartup(config, configPath)
 	startupMarkNow("config")
 
 	// Validate and apply defaults.
@@ -574,6 +708,18 @@ func main() {
 	// Initialize scene index early so logging and window setup can safely
 	// reference the first scene.
 	currentSceneIndex = 0
+	// "Open with JukaHub": a file association or shortcut can name a scene
+	// and/or a file to open on this start.
+	if openScene, openFile, err := parseOpenWithArgs(os.Args[1:]); err == nil {
+		if openScene != "" {
+			if idx := sceneIndexExact(config, openScene); idx >= 0 {
+				currentSceneIndex = idx
+			}
+		}
+		if openFile != "" {
+			openWithFile = openFile
+		}
+	}
 
 	// Pick the logical canvas for this panel (the Brick/Hammer family needs the
 	// compact 4:3 canvas). Scene geometry is scaled once here, after every
@@ -614,7 +760,7 @@ func main() {
 	// Fullscreen still wins over everything: a session left in fullscreen must
 	// not come back as a small window on a monitor that has since gone away.
 	winX, winY := int32(sdl.WINDOWPOS_CENTERED), int32(sdl.WINDOWPOS_CENTERED)
-	if IsWindows() && !fullscreen {
+	if IsWindows() && !fullscreen && shotMode.canvasW == 0 {
 		if r, ok := rememberedWindowRect(config); ok {
 			winX, winY = int32(r.X), int32(r.Y)
 			screenW, screenH = r.W, r.H
@@ -625,6 +771,11 @@ func main() {
 				windowFlags |= sdl.WINDOW_BORDERLESS
 			}
 		}
+	}
+	// A scene dump lays the same pages out on a named canvas instead of the
+	// remembered window size (screenshotmode.go).
+	if shotMode.canvasW > 0 && shotMode.canvasH > 0 {
+		screenW, screenH = int(shotMode.canvasW), int(shotMode.canvasH)
 	}
 	startupMarkNow("modules")
 	LogSceneOp(config.Scenes[currentSceneIndex].Name, "init").Info("creating window",
@@ -673,11 +824,17 @@ func main() {
 	// resolves.
 	disableSyntheticTouchMouse()
 
-	renderer, err := sdl.CreateRenderer(window, -1, sdl.RENDERER_ACCELERATED)
+	// Glass, backdrops and several effects render through textures. Ask for
+	// target support explicitly: without the flag a driver may hand back a
+	// renderer that cannot create them, and the missing effect looks like a
+	// theme bug rather than a renderer capability. The startup log records
+	// what was actually granted (renderPipeline.TargetTextures).
+	const renderFlags = sdl.RENDERER_ACCELERATED | sdl.RENDERER_TARGETTEXTURE
+	renderer, err := sdl.CreateRenderer(window, -1, renderFlags)
 	if err != nil {
 		// Fall back to a software renderer when the accelerated backend is
 		// unavailable (e.g. dummy/offscreen drivers used in CI/headless).
-		renderer, err = sdl.CreateRenderer(window, -1, sdl.RENDERER_SOFTWARE)
+		renderer, err = sdl.CreateRenderer(window, -1, sdl.RENDERER_SOFTWARE|sdl.RENDERER_TARGETTEXTURE)
 		if err != nil {
 			logFatal("startup", "Renderer creation error: %v", err)
 		}
@@ -904,6 +1061,9 @@ func main() {
 	bootWorkDrain()
 	startupMarkNow("boot-work")
 	config.Variables.LoadingSpinner = false
+	// A file passed to "Open with JukaHub" is handled once the UI is up and
+	// the config watcher is running, not during boot.
+	applyOpenWithFile(config)
 	// Whatever pad is open at exit is closed then — not the one open now: a
 	// hot-plug (gamepad_hotplug.go) may have closed and replaced it, and a
 	// second Close on that handle would be a use-after-free in C.
@@ -962,6 +1122,9 @@ func main() {
 	if notice := takeConfigRecoveryNotice(); notice != "" {
 		ShowToast(notice, ToastKindWarning)
 	}
+	if notice := takeSecretReentryNotice(); notice != "" {
+		ShowToast(notice, ToastKindWarning)
+	}
 	// The recovery card: the chord's recovery choices, why this launch is in
 	// safe mode, or "JukaHub closed unexpectedly" after a crash (recoverycard.go).
 	recoveryCardOpenAtBoot(config)
@@ -993,6 +1156,7 @@ func main() {
 		// The stall watchdog's heartbeat: no beat for 1.5 s logs where the
 		// UI thread is stuck (stallwatch.go).
 		stallWatchBeat()
+		homeFrameCheckTimeoutCheck()
 		if startupGreetingPending && (gameScreenSuspended() || voiceOrbActive()) {
 			startupGreetingPending = false
 		}
@@ -1101,7 +1265,9 @@ func main() {
 		// and applied here, on the main loop, so a phone keypress takes the same
 		// path as the handheld's own input. While the game assistant is up over
 		// a paused game they wait, as they do while the game owns the screen: a
-		// phone "launch" must not start something behind a stopped game.
+		// phone "launch" must not start something behind a stopped game. Text and
+		// keys for a Windows-app session take companionSink's direct route instead
+		// (wineInputQueueCompanion), because this loop is parked then.
 		if !gameAssistOverlayActive() && !startupLocked() {
 			drainCompanionQueue(config)
 			// A VNC viewer's keys, mouse and clipboard (vncserver_input.go).
@@ -3367,6 +3533,13 @@ func main() {
 				if e.Type == sdl.CONTROLLERBUTTONUP && inmapButtonUp(e, config) {
 					continue
 				}
+				// A Start held where the menu would open settles on its release:
+				// a tap opens the menu, a hold the recent-screens sheet
+				// (recentswitch.go). After the control profile, so a press it
+				// rewrote is settled as what it became.
+				if e.Type == sdl.CONTROLLERBUTTONUP && recentStartRelease(e, config) {
+					continue
+				}
 				if e.Type == sdl.CONTROLLERBUTTONDOWN && ambientHandleController(e) {
 					continue
 				}
@@ -3990,7 +4163,10 @@ func main() {
 		// loop's own "something moves by itself" answer; the end of the frame
 		// uses the same value for its cadence.
 		animating := html5GameActive() || transitionPhase != "none" || pressedButtonIndex >= 0 || hoverAnimProgress > 0 || uiAnimating() ||
-			trophyOverlayActive() || chatBadgeAnimating()
+			trophyOverlayActive() || chatBadgeAnimating() ||
+			// A capture walk changes scenes by itself and must draw each one
+			// without waiting for input (dirtyframe.go would park it at 1 Hz).
+			shotMode.tourDir != "" || shotMode.dumpDir != ""
 		// A start's first frames and the work its deferred start is doing
 		// draw every frame: they are the one time the screen is being built.
 		starting := !startupReported || deferredStartupPending || startupGreetingPending
@@ -4026,498 +4202,501 @@ func main() {
 		}
 		// The dock/ambient screen takes the whole panel when it is up, then the
 		// screensaver, then the scene.
-		if ambientIsActive() {
-			renderAmbient(renderer, config)
-		} else if ss.active {
-			renderScreensaver(renderer, config, sdl.GetTicks64())
-		} else if !html5GameActive() {
-			// An open HTML5 game paints the whole panel (html5_inapp_render.go),
-			// so the scene under it is not drawn: on the handheld that was
-			// most of each game frame's cost.
-			renderScene(renderer, config, config.Scenes[currentSceneIndex])
-		} // Full screen video covers the scene and its chrome entirely.
-		if videoFullscreen && playerPhase() != "idle" {
-			renderVideoFullscreen(renderer, config)
-		} else if homeCalendarOpen && !homeLayoutActive {
-			// The clock popover is shared chrome: Home draws it in its own
-			// renderer, every other scene draws it here above the status bar.
-			renderCalendarPopover(renderer, config)
-		}
-		// A video the user backed out of keeps playing in a small window over
-		// the scene. The dock and the screensaver take the whole panel, so the
-		// window stays out of them.
-		if !ambientIsActive() && !ss.active {
-			renderVideoMini(renderer, config)
-		}
-
-		// Scene transition effects. Reduced motion and the transition config
-		// both snap the change instead of waiting out a fade.
-		if (effectiveReducedMotion(config) || motionInstant(config)) && (transitionPhase == "fade-out" || transitionPhase == "fade-in") {
-			if transitionPhase == "fade-out" {
-				completeSceneTransition(config)
-			} else {
-				transitionPhase = "none"
+		if !homeStillFrameFast(renderer, config) {
+			if ambientIsActive() {
+				renderAmbient(renderer, config)
+			} else if ss.active {
+				renderScreensaver(renderer, config, sdl.GetTicks64())
+			} else if !html5GameActive() {
+				// An open HTML5 game paints the whole panel (html5_inapp_render.go),
+				// so the scene under it is not drawn: on the handheld that was
+				// most of each game frame's cost.
+				renderScene(renderer, config, config.Scenes[currentSceneIndex])
+			} // Full screen video covers the scene and its chrome entirely.
+			if videoFullscreen && playerPhase() != "idle" {
+				renderVideoFullscreen(renderer, config)
+			} else if homeCalendarOpen && !homeLayoutActive {
+				// The clock popover is shared chrome: Home draws it in its own
+				// renderer, every other scene draws it here above the status bar.
+				renderCalendarPopover(renderer, config)
 			}
-		}
-		// Scene fade-out -> fade-in, timed by anim.go so the handheld gets a
-		// snappy transition and both phases read the same theme colour.
-		if transitionPhase == "fade-out" || transitionPhase == "fade-in" {
-			elapsed := float64(sdl.GetTicks64() - sceneFadeStart)
-			alive := !uiSceneFadeDone(config, transitionPhase, elapsed)
-			if transitionPhase == "fade-out" {
-				if !alive {
-					sceneFadeAlpha = 255
+			// A video the user backed out of keeps playing in a small window over
+			// the scene. The dock and the screensaver take the whole panel, so the
+			// window stays out of them.
+			if !ambientIsActive() && !ss.active {
+				renderVideoMini(renderer, config)
+			}
+
+			// Scene transition effects. Reduced motion and the transition config
+			// both snap the change instead of waiting out a fade.
+			if (effectiveReducedMotion(config) || motionInstant(config)) && (transitionPhase == "fade-out" || transitionPhase == "fade-in") {
+				if transitionPhase == "fade-out" {
 					completeSceneTransition(config)
 				} else {
-					sceneFadeAlpha = uiSceneScrimAlpha(config, transitionPhase, elapsed)
-				}
-			} else {
-				if !alive {
-					sceneFadeAlpha = 0
 					transitionPhase = "none"
+				}
+			}
+			// Scene fade-out -> fade-in, timed by anim.go so the handheld gets a
+			// snappy transition and both phases read the same theme colour.
+			if transitionPhase == "fade-out" || transitionPhase == "fade-in" {
+				elapsed := float64(sdl.GetTicks64() - sceneFadeStart)
+				alive := !uiSceneFadeDone(config, transitionPhase, elapsed)
+				if transitionPhase == "fade-out" {
+					if !alive {
+						sceneFadeAlpha = 255
+						completeSceneTransition(config)
+					} else {
+						sceneFadeAlpha = uiSceneScrimAlpha(config, transitionPhase, elapsed)
+					}
 				} else {
-					sceneFadeAlpha = uiSceneScrimAlpha(config, transitionPhase, elapsed)
+					if !alive {
+						sceneFadeAlpha = 0
+						transitionPhase = "none"
+					} else {
+						sceneFadeAlpha = uiSceneScrimAlpha(config, transitionPhase, elapsed)
+					}
+				}
+
+				// During fade-out the old scene is covered; during fade-in the new
+				// scene is revealed. sceneFadeAlpha now carries the opacity directly
+				// (255 = covered), which is 0..255 in both phases.
+				if sceneFadeAlpha > 0 {
+					scrim := uiSceneScrimColor()
+					renderer.SetDrawColor(scrim.R, scrim.G, scrim.B, sceneFadeAlpha)
+					renderer.FillRect(&sdl.Rect{X: 0, Y: 0, W: screenWidth, H: screenHeight})
+					// accent sweep along the bottom edge
+					renderer.SetDrawColor(accentColor.R, accentColor.G, accentColor.B, sceneFadeAlpha/2)
+					renderer.FillRect(&sdl.Rect{X: 0, Y: screenHeight - 4, W: screenWidth, H: 4})
 				}
 			}
 
-			// During fade-out the old scene is covered; during fade-in the new
-			// scene is revealed. sceneFadeAlpha now carries the opacity directly
-			// (255 = covered), which is 0..255 in both phases.
-			if sceneFadeAlpha > 0 {
-				scrim := uiSceneScrimColor()
-				renderer.SetDrawColor(scrim.R, scrim.G, scrim.B, sceneFadeAlpha)
-				renderer.FillRect(&sdl.Rect{X: 0, Y: 0, W: screenWidth, H: screenHeight})
-				// accent sweep along the bottom edge
-				renderer.SetDrawColor(accentColor.R, accentColor.G, accentColor.B, sceneFadeAlpha/2)
-				renderer.FillRect(&sdl.Rect{X: 0, Y: screenHeight - 4, W: screenWidth, H: 4})
+			// Image viewer overlay
+			if imageViewerPath != "" {
+				renderImageViewer(renderer, config, imageViewerPath)
 			}
-		}
 
-		// Image viewer overlay
-		if imageViewerPath != "" {
-			renderImageViewer(renderer, config, imageViewerPath)
-		}
+			// Loading overlay (spinner, status line and a wrapped JukaLang slogan).
+			// A video being resolved by yt-dlp uses the same card: it is the moment
+			// the app has nothing else to show, and it also blocks input below.
+			// Media draws loading states inside its own lists. Keep those lists
+			// usable while cached results are shown and refreshed in the background.
+			// Video preparation still needs the modal card and its Cancel control.
+			if (config.Variables.LoadingSpinner && !mediaHubIsCurrent(config)) || transitionPhase != "none" || videoPrepareActive() {
+				renderLoadingCard(renderer, config)
+			}
 
-		// Loading overlay (spinner, status line and a wrapped JukaLang slogan).
-		// A video being resolved by yt-dlp uses the same card: it is the moment
-		// the app has nothing else to show, and it also blocks input below.
-		// Media draws loading states inside its own lists. Keep those lists
-		// usable while cached results are shown and refreshed in the background.
-		// Video preparation still needs the modal card and its Cancel control.
-		if (config.Variables.LoadingSpinner && !mediaHubIsCurrent(config)) || transitionPhase != "none" || videoPrepareActive() {
-			renderLoadingCard(renderer, config)
-		}
-
-		// A held D-pad keeps moving the keyboard highlight; without this a long
-		// walk across the grid was twenty separate presses. Holding a direction
-		// also counts as input, or the idle cadence would drop the repeat rate
-		// after three seconds.
-		if virtualKeyboardActive {
-			vkTickNavRepeat()
-			if dx, dy := vkControllerNavDirection(); dx != 0 || dy != 0 {
+			// A held D-pad keeps moving the keyboard highlight; without this a long
+			// walk across the grid was twenty separate presses. Holding a direction
+			// also counts as input, or the idle cadence would drop the repeat rate
+			// after three seconds.
+			if virtualKeyboardActive {
+				vkTickNavRepeat()
+				if dx, dy := vkControllerNavDirection(); dx != 0 || dy != 0 {
+					frameRateCtrl.NotifyInput()
+				}
+			}
+			// A held D-pad repeats in menus too (navrepeat.go). The keyboard owns the
+			// pad while it is up, so that path stays with vkTickNavRepeat above.
+			if padTickRepeat() && frameRateCtrl != nil {
 				frameRateCtrl.NotifyInput()
 			}
-		}
-		// A held D-pad repeats in menus too (navrepeat.go). The keyboard owns the
-		// pad while it is up, so that path stays with vkTickNavRepeat above.
-		if padTickRepeat() && frameRateCtrl != nil {
-			frameRateCtrl.NotifyInput()
-		}
-		// Control profiles decide their held-back presses here — a hold that
-		// reached its time, a lone tap whose double-tap window closed — and
-		// follow the screen for per-screen profiles; the pass-and-play turn
-		// timer runs from here too (inmap_runtime.go, hotseat.go).
-		if inmapTick(config) && frameRateCtrl != nil {
-			frameRateCtrl.NotifyInput()
-		}
-		// SDL text input stays enabled for the whole session: the on-screen
-		// keyboard, the chat composer and the unit converter all depend on
-		// text-input events, and the keyboard target decides where each
-		// character lands. Toggling it per frame used to swallow keystrokes.
-		if !virtualKeyboardActive {
-			// The chat composer takes typed text only while it is typing inline
-			// (Enter started it). It used to be on whenever the chat element had
-			// focus, which typed "b" into the draft instead of going back.
-			chatInputActive = chatComposerTakesText(config)
-		}
+			// Control profiles decide their held-back presses here — a hold that
+			// reached its time, a lone tap whose double-tap window closed — and
+			// follow the screen for per-screen profiles; the pass-and-play turn
+			// timer runs from here too (inmap_runtime.go, hotseat.go).
+			if inmapTick(config) && frameRateCtrl != nil {
+				frameRateCtrl.NotifyInput()
+			}
+			// SDL text input stays enabled for the whole session: the on-screen
+			// keyboard, the chat composer and the unit converter all depend on
+			// text-input events, and the keyboard target decides where each
+			// character lands. Toggling it per frame used to swallow keystrokes.
+			if !virtualKeyboardActive {
+				// The chat composer takes typed text only while it is typing inline
+				// (Enter started it). It used to be on whenever the chat element had
+				// focus, which typed "b" into the draft instead of going back.
+				chatInputActive = chatComposerTakesText(config)
+			}
 
-		// Patch scene: drain worker events and apply hold-to-confirm progress.
-		PatchSceneFrame()
-		// Watch Party polling and remote playhead correction. It never blocks:
-		// the HTTP request runs on its own goroutine.
-		partyTick(config)
-		// Chat: load the history, notice the scene opening and closing, start
-		// the sender for queued messages, persist what arrived (chatstate.go).
-		chatTick(config)
-		// The goodbye in the user's name is made ahead whenever the name
-		// changes, so quitting says it at once (byevoice.go). A clock read
-		// most frames.
-		byeVoiceTick(config)
-		// Bug reports queued while offline go out on their own once the
-		// device is back online (bugrepsend.go); this is a cheap check.
-		bugrepOutboxTick()
-		// Nearby devices: the listener follows its switch, and handoff samples
-		// what is on screen and asks the paired devices when Home comes up
-		// (peer.go, hoff.go). The per-frame cost is a clock read.
-		peerTick(config)
-		if appRestartRequested.Load() {
-			// A staged update was handed to the swap helper; quit so it can
-			// replace the executable and relaunch JukaHub.
-			running = false
-			continue
-		}
+			// Patch scene: drain worker events and apply hold-to-confirm progress.
+			PatchSceneFrame()
+			// Watch Party polling and remote playhead correction. It never blocks:
+			// the HTTP request runs on its own goroutine.
+			partyTick(config)
+			// Chat: load the history, notice the scene opening and closing, start
+			// the sender for queued messages, persist what arrived (chatstate.go).
+			chatTick(config)
+			// The goodbye in the user's name is made ahead whenever the name
+			// changes, so quitting says it at once (byevoice.go). A clock read
+			// most frames.
+			byeVoiceTick(config)
+			// Bug reports queued while offline go out on their own once the
+			// device is back online (bugrepsend.go); this is a cheap check.
+			bugrepOutboxTick()
+			// Nearby devices: the listener follows its switch, and handoff samples
+			// what is on screen and asks the paired devices when Home comes up
+			// (peer.go, hoff.go). The per-frame cost is a clock read.
+			peerTick(config)
+			if appRestartRequested.Load() {
+				// A staged update was handed to the swap helper; quit so it can
+				// replace the executable and relaunch JukaHub.
+				running = false
+				continue
+			}
 
-		// Offer a newly discovered release once.
-		maybeOfferUpdate()
+			// Offer a newly discovered release once.
+			maybeOfferUpdate()
 
-		// Quick Settings overlay.
-		if qs.open {
-			renderQuickSettings(renderer, config)
-		}
+			// Quick Settings overlay.
+			if qs.open {
+				renderQuickSettings(renderer, config)
+			}
 
-		// Smart Home overlay (Home Assistant, Pi-hole, Tailscale, WireGuard).
-		if smartHomePanel.open {
-			renderSmartHomePanel(renderer, config)
-		}
+			// Smart Home overlay (Home Assistant, Pi-hole, Tailscale, WireGuard).
+			if smartHomePanel.open {
+				renderSmartHomePanel(renderer, config)
+			}
 
-		// PPSSPP stick calibration wizard.
-		if calibrationPanel.open {
-			renderStickCalibrationPanel(renderer, config)
-		}
+			// PPSSPP stick calibration wizard.
+			if calibrationPanel.open {
+				renderStickCalibrationPanel(renderer, config)
+			}
 
-		// A picture from the phone, above every scene and overlay.
-		renderCastReceiver(renderer, config)
+			// A picture from the phone, above every scene and overlay.
+			renderCastReceiver(renderer, config)
 
-		// Community hub (changelog, bug report, telemetry consent).
-		if communityPanel.open {
-			renderCommunityPanel(renderer, config)
-		}
+			// Community hub (changelog, bug report, telemetry consent).
+			if communityPanel.open {
+				renderCommunityPanel(renderer, config)
+			}
 
-		// Community theme library (browse and install palettes from the gallery).
-		if themeCommunityPanel.open {
-			renderThemeCommunityPanel(renderer, config)
-		}
+			// Community theme library (browse and install palettes from the gallery).
+			if themeCommunityPanel.open {
+				renderThemeCommunityPanel(renderer, config)
+			}
 
-		// Developer / power-user tools overlay.
-		if powerTools.open {
-			renderPowerToolsPanel(renderer, config)
-		}
+			// Developer / power-user tools overlay.
+			if powerTools.open {
+				renderPowerToolsPanel(renderer, config)
+			}
 
-		// Process list overlay (inspect and kill processes).
-		if processPanel.open {
-			renderProcessPanel(renderer, config)
-		}
+			// Process list overlay (inspect and kill processes).
+			if processPanel.open {
+				renderProcessPanel(renderer, config)
+			}
 
-		// Files: the action sheet and the remote transfer browser. The
-		// browser is drawn only on the screen it belongs to; the panels
-		// around it are top-bar overlays that belong to every screen.
-		if feSheet.open {
-			renderFeSheet(renderer, config)
-		}
-		if feRemotePanelOnScreen(config) {
-			renderFeRemotePanel(renderer, config)
-		}
+			// Files: the action sheet and the remote transfer browser. The
+			// browser is drawn only on the screen it belongs to; the panels
+			// around it are top-bar overlays that belong to every screen.
+			if feSheet.open {
+				renderFeSheet(renderer, config)
+			}
+			if feRemotePanelOnScreen(config) {
+				renderFeRemotePanel(renderer, config)
+			}
 
-		// Memory panel (RAM scan and edit for one process).
-		if memPanel.open {
-			renderMemPanel(renderer, config)
-		}
+			// Memory panel (RAM scan and edit for one process).
+			if memPanel.open {
+				renderMemPanel(renderer, config)
+			}
 
-		// Text file editor (opened from Files or Patch).
-		if fileEditor.open {
-			renderFileEditor(renderer, config)
-		}
+			// Text file editor (opened from Files or Patch).
+			if fileEditor.open {
+				renderFileEditor(renderer, config)
+			}
 
-		// Controller test (raw axes, drift verdicts, button chips).
-		if ctrldiag.open {
-			renderCtrldiagPanel(renderer, config)
-		}
+			// Controller test (raw axes, drift verdicts, button chips).
+			if ctrldiag.open {
+				renderCtrldiagPanel(renderer, config)
+			}
 
-		// Podcast library overlay (shows, episodes and their resume marks).
-		if podPanel.open {
-			renderPodcastPanel(renderer, config)
-		}
+			// Podcast library overlay (shows, episodes and their resume marks).
+			if podPanel.open {
+				renderPodcastPanel(renderer, config)
+			}
 
-		// LED style panel (mode, effect, colour, brightness, sync).
-		if ledPanel.open {
-			renderLEDPanel(renderer, config)
-		}
+			// LED style panel (mode, effect, colour, brightness, sync).
+			if ledPanel.open {
+				renderLEDPanel(renderer, config)
+			}
 
-		// IPStream library overlay.
-		if ipPanelOpen {
-			renderIPPanel(renderer, config)
-		}
+			// IPStream library overlay.
+			if ipPanelOpen {
+				renderIPPanel(renderer, config)
+			}
 
-		// Downloads overlay (offline music queue and SD card usage).
-		if dlPanel.open {
-			renderDownloadsPanel(renderer, config)
-		}
+			// Downloads overlay (offline music queue and SD card usage).
+			if dlPanel.open {
+				renderDownloadsPanel(renderer, config)
+			}
 
-		// Game library overlay (consoles, games and box art).
-		if gameLib.open {
-			renderGameLibraryPanel(renderer, config)
-		}
+			// Game library overlay (consoles, games and box art).
+			if gameLib.open {
+				renderGameLibraryPanel(renderer, config)
+			}
 
-		// LAN play overlay: sits on top of the library it was opened from.
-		if netplayPanel.open {
-			renderNetplayPanel(renderer, config)
-		}
+			// LAN play overlay: sits on top of the library it was opened from.
+			if netplayPanel.open {
+				renderNetplayPanel(renderer, config)
+			}
 
-		// Emulators overlay (availability list).
-		if emuPanel.open {
-			renderEmuPanel(renderer, config)
-		}
+			// Emulators overlay (availability list).
+			if emuPanel.open {
+				renderEmuPanel(renderer, config)
+			}
 
-		// Game Profiles overlay (Wine/Box64/native launcher).
-		if gpPanel.open {
-			renderGameProfilesPanel(renderer, config)
-		}
+			// Game Profiles overlay (Wine/Box64/native launcher).
+			if gpPanel.open {
+				renderGameProfilesPanel(renderer, config)
+			}
 
-		// Smart Pro Compatibility overlay (reports, boost plans, core builds).
-		if cpPanel.open {
-			renderCompatibilityPanel(renderer, config)
-		}
+			// Smart Pro Compatibility overlay (reports, boost plans, core builds).
+			if cpPanel.open {
+				renderCompatibilityPanel(renderer, config)
+			}
 
-		// Kept core builds overlay: every retained build, with its date.
-		if kbPanel.open {
-			renderCoreBuildsPanel(renderer, config)
-		}
+			// Kept core builds overlay: every retained build, with its date.
+			if kbPanel.open {
+				renderCoreBuildsPanel(renderer, config)
+			}
 
-		// Windows Apps overlay (Wine + WestonPack launcher).
-		if winAppsPanel.open {
-			renderWindowsAppsPanel(renderer, config)
-		}
+			// Windows Apps overlay (Wine + WestonPack launcher).
+			if winAppsPanel.open {
+				renderWindowsAppsPanel(renderer, config)
+			}
 
-		// PS Remote Play overlay (JukaHub's own PS4/PS5 client).
-		if chiakiPanel.open {
-			renderChiakiPanel(renderer, config)
-		}
+			// PS Remote Play overlay (JukaHub's own PS4/PS5 client).
+			if chiakiPanel.open {
+				renderChiakiPanel(renderer, config)
+			}
 
-		// Remote cast: share link, QR and the on/off switch.
-		if castPanel.open {
-			renderCastPanel(renderer, config)
-		}
+			// Remote cast: share link, QR and the on/off switch.
+			if castPanel.open {
+				renderCastPanel(renderer, config)
+			}
 
-		// Audio settings overlay: layout, art opacity, screen-off controls.
-		if musicSettings.open {
-			renderMusicSettingsPanel(renderer, config)
-		}
+			// Audio settings overlay: layout, art opacity, screen-off controls.
+			if musicSettings.open {
+				renderMusicSettingsPanel(renderer, config)
+			}
 
-		// Accessibility overlay: text size, palettes and controller mapping.
-		if a11y.open {
-			renderAccessibilityPanel(renderer, config)
-		}
+			// Accessibility overlay: text size, palettes and controller mapping.
+			if a11y.open {
+				renderAccessibilityPanel(renderer, config)
+			}
 
-		// Save Manager overlay (snapshots, restore, sync preparation).
-		if savePanel.open {
-			renderSaveManagerPanel(renderer, config)
-		}
+			// Save Manager overlay (snapshots, restore, sync preparation).
+			if savePanel.open {
+				renderSaveManagerPanel(renderer, config)
+			}
 
-		// Curation Hub overlay (essentials, UI profiles, compatibility votes).
-		if curationPanel.open {
-			renderCurationPanel(renderer, config)
-		}
+			// Curation Hub overlay (essentials, UI profiles, compatibility votes).
+			if curationPanel.open {
+				renderCurationPanel(renderer, config)
+			}
 
-		// PortMaster Ports overlay (install PortMaster, launch installed ports).
-		if portsPanel.open {
-			renderPortsPanel(renderer, config)
-		}
+			// PortMaster Ports overlay (install PortMaster, launch installed ports).
+			if portsPanel.open {
+				renderPortsPanel(renderer, config)
+			}
 
-		// Apps → Steam: the Steam library (steam_ui.go).
-		if steamPanel.open {
-			renderSteamPanel(renderer, config)
-		}
+			// Apps → Steam: the Steam library (steam_ui.go).
+			if steamPanel.open {
+				renderSteamPanel(renderer, config)
+			}
 
-		// PC streaming (Moonlight): PCs, pairing, games (moonlight_ui*.go).
-		if mlPanel.open {
-			renderMoonlightPanel(renderer, config)
-		}
+			// PC streaming (Moonlight): PCs, pairing, games (moonlight_ui*.go).
+			if mlPanel.open {
+				renderMoonlightPanel(renderer, config)
+			}
 
-		// Browser link picker (anchors extracted from the current page).
-		if browserLinkPanel.open {
-			renderBrowserLinkPanel(renderer, config)
-		}
+			// Browser link picker (anchors extracted from the current page).
+			if browserLinkPanel.open {
+				renderBrowserLinkPanel(renderer, config)
+			}
 
-		// Saved-cookie picker (forget one site instead of the whole jar).
-		if browserCookiePanel.open {
-			renderBrowserCookiePanel(renderer, config)
-		}
+			// Saved-cookie picker (forget one site instead of the whole jar).
+			if browserCookiePanel.open {
+				renderBrowserCookiePanel(renderer, config)
+			}
 
-		// Saved-page picker (open a bookmark, or remove one with X).
-		if browserBookmarkPanel.open {
-			renderBrowserBookmarkPanel(renderer, config)
-		}
+			// Saved-page picker (open a bookmark, or remove one with X).
+			if browserBookmarkPanel.open {
+				renderBrowserBookmarkPanel(renderer, config)
+			}
 
-		// Site info for the page on screen (connection, certificate, headers).
-		if brwInfo.open {
-			brwInfoRender(renderer, config)
-		}
+			// Site info for the page on screen (connection, certificate, headers).
+			if brwInfo.open {
+				brwInfoRender(renderer, config)
+			}
 
-		// The browser's Select menu: every action the full-screen page keeps
-		// out of sight (brw_menu.go).
-		if brwMenu.open {
-			brwMenuRender(renderer, config)
-		}
+			// The browser's Select menu: every action the full-screen page keeps
+			// out of sight (brw_menu.go).
+			if brwMenu.open {
+				brwMenuRender(renderer, config)
+			}
 
-		// RetroAchievements overlay (recent unlocks + game progress).
-		if raPanel.open {
-			renderRetroAchievementsPanel(renderer, config)
-		}
+			// RetroAchievements overlay (recent unlocks + game progress).
+			if raPanel.open {
+				renderRetroAchievementsPanel(renderer, config)
+			}
 
-		// Wallpaper picker overlay.
-		if wpOpen {
-			renderWallpaperPicker(renderer, config)
-		}
+			// Wallpaper picker overlay.
+			if wpOpen {
+				renderWallpaperPicker(renderer, config)
+			}
 
-		// Phone Companion pairing card.
-		if companion.open {
-			renderCompanionOverlay(renderer, config)
-		}
+			// Phone Companion pairing card.
+			if companion.open {
+				renderCompanionOverlay(renderer, config)
+			}
 
-		// Chat overlays: the member list and the speaker's profile card float
-		// above the chat panel (which was drawn with the scene). The card is
-		// drawn last so opening a profile from the list covers it.
-		if chatMembers.open {
-			renderChatMembers(renderer, config)
-		}
-		if chatProfile.open {
-			renderChatProfile(renderer, config)
-		}
-		// A message's list of files (chatfiles.go).
-		if chatFileSheet.open {
-			setSheetDraw(renderer, config, &chatFileSheet)
-		}
+			// Chat overlays: the member list and the speaker's profile card float
+			// above the chat panel (which was drawn with the scene). The card is
+			// drawn last so opening a profile from the list covers it.
+			if chatMembers.open {
+				renderChatMembers(renderer, config)
+			}
+			if chatProfile.open {
+				renderChatProfile(renderer, config)
+			}
+			// A message's list of files (chatfiles.go).
+			if chatFileSheet.open {
+				setSheetDraw(renderer, config, &chatFileSheet)
+			}
 
-		// Update prompt is the topmost modal.
-		if updatePrompt.open {
-			renderUpdatePrompt(renderer, config)
-		}
+			// Update prompt is the topmost modal.
+			if updatePrompt.open {
+				renderUpdatePrompt(renderer, config)
+			}
 
-		// Shortcut hint at bottom (hidden when overlays are open).
-		if !shortcutsOpen && !clipSearchOpen && !globalSearchOpen && !qs.open && !updatePrompt.open && !companion.open && !smartHomePanel.open && !calibrationPanel.open && !chatOverlayOpen() && !ambientIsActive() {
-			renderShortcutHint(renderer, config)
-		}
+			// Shortcut hint at bottom (hidden when overlays are open).
+			if !shortcutsOpen && !clipSearchOpen && !globalSearchOpen && !qs.open && !updatePrompt.open && !companion.open && !smartHomePanel.open && !calibrationPanel.open && !chatOverlayOpen() && !ambientIsActive() {
+				renderShortcutHint(renderer, config)
+			}
 
-		// Overlay renderers (rendered on top of everything).
-		if shortcutsOpen {
-			renderShortcutsOverlay(renderer, config)
-		}
-		// The controller legend sits with the other help overlays, drawn last so
-		// it covers everything it opened over (including Quick Settings rows).
-		if controlsLegend.open {
-			renderControlsLegend(renderer, config)
-		}
-		if clipSearchOpen {
-			renderClipboardOverlay(renderer, config)
-		}
-		if globalSearchOpen {
-			renderGlobalSearch(renderer, config)
-		}
-		// Virtual keyboard overlay (open for chat and input elements). Over
-		// the startup lock it is drawn with the lock (bootLockRender).
-		if virtualKeyboardActive && !bootLockOverlayUp() {
-			renderKeyboard(renderer, config)
-		}
-		// First-run tour sits above every scene and overlay.
-		if onboarding.active {
-			renderOnboarding(renderer, config)
-		}
-		// A Wine game profile that failed on its goroutine (windowsapps.go).
-		wineShowProfileFailure()
-		// A game that quit at once, and what it was missing (gamediag.go).
-		gameDiagShowPending()
-		// The Tabs Home's covers and item sheet (hometabs_collections_ui.go),
-		// under the emulator picker a Play row can open.
-		homeTabsProvidersRender(renderer, config)
-		renderEmuPick(renderer, config)
-		// "<Game> isn't ready yet" (gameready_ui.go), under the launch-failure card.
-		gameReadyRender(renderer, config)
-		shelfCardRender(renderer, config)
-		if launchFailure.open {
-			renderLaunchFailure(renderer, config)
-		}
-		// The recovery card sits above the tour and the launch-failure card.
-		renderRecoveryCard(renderer, config)
-		// An enlarged QR code covers everything: the panel that opened it is
-		// what made it unscannable, so it must not show through.
-		if qrZoomActive() {
-			renderQRZoom(renderer, config)
-		}
-		// The parent code card of Kiosk / Kid mode, under the toasts that
-		// answer it (uimode_unlock.go).
-		uiModeRender(renderer, config)
+			// Overlay renderers (rendered on top of everything).
+			if shortcutsOpen {
+				renderShortcutsOverlay(renderer, config)
+			}
+			// The controller legend sits with the other help overlays, drawn last so
+			// it covers everything it opened over (including Quick Settings rows).
+			if controlsLegend.open {
+				renderControlsLegend(renderer, config)
+			}
+			if clipSearchOpen {
+				renderClipboardOverlay(renderer, config)
+			}
+			if globalSearchOpen {
+				renderGlobalSearch(renderer, config)
+			}
+			// Virtual keyboard overlay (open for chat and input elements). Over
+			// the startup lock it is drawn with the lock (bootLockRender).
+			if virtualKeyboardActive && !bootLockOverlayUp() {
+				renderKeyboard(renderer, config)
+			}
+			// First-run tour sits above every scene and overlay.
+			if onboarding.active {
+				renderOnboarding(renderer, config)
+			}
+			// A Wine game profile that failed on its goroutine (windowsapps.go).
+			wineShowProfileFailure()
+			// A game that quit at once, and what it was missing (gamediag.go).
+			gameDiagShowPending()
+			// The Tabs Home's covers and item sheet (hometabs_collections_ui.go),
+			// under the emulator picker a Play row can open.
+			homeTabsProvidersRender(renderer, config)
+			renderEmuPick(renderer, config)
+			// "<Game> isn't ready yet" (gameready_ui.go), under the launch-failure card.
+			gameReadyRender(renderer, config)
+			shelfCardRender(renderer, config)
+			if launchFailure.open {
+				renderLaunchFailure(renderer, config)
+			}
+			// The recovery card sits above the tour and the launch-failure card.
+			renderRecoveryCard(renderer, config)
+			// An enlarged QR code covers everything: the panel that opened it is
+			// what made it unscannable, so it must not show through.
+			if qrZoomActive() {
+				renderQRZoom(renderer, config)
+			}
+			// The parent code card of Kiosk / Kid mode, under the toasts that
+			// answer it (uimode_unlock.go).
+			uiModeRender(renderer, config)
 
-		// A finished time-lapse is assembled off the render thread; its notice is
-		// shown here, where the toast state belongs.
-		timelapseDrainNotice()
-		renderHTML5GameInApp(renderer, config)
-		renderToast(renderer, config)
-		renderVolumeHUD(renderer, config)
-		renderInstallBar(renderer, config)
-		// The activity strip sits with the installer card so it is drawn over
-		// every scene the way the toasts are, and it can echo the card's own
-		// operation when the card is under it (see activity.go).
-		renderActivityStrip(renderer, config)
-		// A trophy unlock celebrates above every scene and panel (card, confetti,
-		// chime); only a ringing alarm, drawn next, covers it. trophy_celebrate.go.
-		trophyRenderOverlay(renderer, config)
-		// The startup lock covers all of the above, toasts included; only a
-		// ringing alarm, drawn below, goes over it (bootlock_ui.go).
-		bootLockRender(renderer, config)
-		// The game assistant over a paused game covers the screen behind it;
-		// the voice orb is drawn on it below. Every frame it also follows
-		// which game is played, for Juka's prompt (gameassist.go).
-		gameAssistRender(renderer, config)
-		// A ringing alarm covers everything: the toasts, the installer card, the
-		// first-run tour and any panel under them. It is the one thing on screen
-		// that cannot wait for the user to finish what they were doing.
-		if alarmFiringActive() {
-			renderAlarmRing(renderer, config)
-		}
-		// USB storage mode's full-screen card, from Start until JukaHub quits
-		// for the helper: its picture is what the panel keeps (usbstorage_ui.go).
-		usbStorageRender(renderer, config)
+			// A finished time-lapse is assembled off the render thread; its notice is
+			// shown here, where the toast state belongs.
+			timelapseDrainNotice()
+			renderHTML5GameInApp(renderer, config)
+			renderToast(renderer, config)
+			renderVolumeHUD(renderer, config)
+			renderInstallBar(renderer, config)
+			// The activity strip sits with the installer card so it is drawn over
+			// every scene the way the toasts are, and it can echo the card's own
+			// operation when the card is under it (see activity.go).
+			renderActivityStrip(renderer, config)
+			// A trophy unlock celebrates above every scene and panel (card, confetti,
+			// chime); only a ringing alarm, drawn next, covers it. trophy_celebrate.go.
+			trophyRenderOverlay(renderer, config)
+			// The startup lock covers all of the above, toasts included; only a
+			// ringing alarm, drawn below, goes over it (bootlock_ui.go).
+			bootLockRender(renderer, config)
+			// The game assistant over a paused game covers the screen behind it;
+			// the voice orb is drawn on it below. Every frame it also follows
+			// which game is played, for Juka's prompt (gameassist.go).
+			gameAssistRender(renderer, config)
+			// A ringing alarm covers everything: the toasts, the installer card, the
+			// first-run tour and any panel under them. It is the one thing on screen
+			// that cannot wait for the user to finish what they were doing.
+			if alarmFiringActive() {
+				renderAlarmRing(renderer, config)
+			}
+			// USB storage mode's full-screen card, from Start until JukaHub quits
+			// for the helper: its picture is what the panel keeps (usbstorage_ui.go).
+			usbStorageRender(renderer, config)
 
-		// Companion screen view: capture on the render thread only when the
-		// phone asked for a frame (see companion_screen.go).
-		captureCompanionScreen(renderer)
-		// A Screenshot picked from the Start menu lands on the frame the user
-		// was looking at, not on whatever is drawn next.
-		capturePendingScreenshot(renderer)
-		// The camera flash and the screenshot's preview card, after the
-		// capture so neither is in the picture (shotpreview.go).
-		shotFXRender(renderer, config)
-		// The voice orb, after both captures: the screenshot "take a
-		// screenshot" asked for shows the screen, not the orb (voiceorb.go).
-		voiceOrbRender(renderer, config)
-		// The virtual cursor goes on last, after both captures, so it is on
-		// screen but never in a screenshot (virtualcursor.go).
-		vcursorRender(renderer)
-		// The accessibility magnifier draws after the captures above, so a
-		// screenshot or a shared frame is the screen and not the lens, and
-		// before the dimmer, because it copies the finished frame
-		// (magnifier.go).
-		magnifierRender(renderer, config)
-		// Contrast, exposure and colour temperature where the display driver
-		// has none, and the driver's nodes written again after a wake
-		// (displaytune_soft.go): after the captures, before the dimmer.
-		displayTuneSoftRender(renderer)
-		// The brightness controller's main-thread work for the frame (the
-		// probe, a saved level, the header cards a full-screen surface now
-		// covers), then — where no brightness control exists — the software
-		// dimmer, which darkens the finished frame the way a backlight would
-		// (brightnessctl.go): after the captures, so a screenshot is not
-		// darkened with it.
-		brightnessFrameTick()
-		brightnessSoftRender(renderer)
-		// The power key's main-loop half: the setting, the next alarm for a
-		// sleep's RTC wake, and the Exit card a hold asked for (powerkey.go).
-		powerKeyTick(config, false)
-		// Menu + volume brightness, L2 + R2's battery flash (brightkeys.go).
-		hwKeysTick(config, false)
-		homeFocusGlide.endFrame()
-		// Spoken navigation reads the control this frame focused (narrate.go).
-		narrateEndFrame(config)
+			// Companion screen view: capture on the render thread only when the
+			// phone asked for a frame (see companion_screen.go).
+			captureCompanionScreen(renderer)
+			// A Screenshot picked from the Start menu lands on the frame the user
+			// was looking at, not on whatever is drawn next.
+			capturePendingScreenshot(renderer)
+			// The camera flash and the screenshot's preview card, after the
+			// capture so neither is in the picture (shotpreview.go).
+			shotFXRender(renderer, config)
+			// The voice orb, after both captures: the screenshot "take a
+			// screenshot" asked for shows the screen, not the orb (voiceorb.go).
+			voiceOrbRender(renderer, config)
+			// The virtual cursor goes on last, after both captures, so it is on
+			// screen but never in a screenshot (virtualcursor.go).
+			vcursorRender(renderer)
+			// The accessibility magnifier draws after the captures above, so a
+			// screenshot or a shared frame is the screen and not the lens, and
+			// before the dimmer, because it copies the finished frame
+			// (magnifier.go).
+			magnifierRender(renderer, config)
+			// Contrast, exposure and colour temperature where the display driver
+			// has none, and the driver's nodes written again after a wake
+			// (displaytune_soft.go): after the captures, before the dimmer.
+			displayTuneSoftRender(renderer)
+			// The brightness controller's main-thread work for the frame (the
+			// probe, a saved level, the header cards a full-screen surface now
+			// covers), then — where no brightness control exists — the software
+			// dimmer, which darkens the finished frame the way a backlight would
+			// (brightnessctl.go): after the captures, so a screenshot is not
+			// darkened with it.
+			brightnessFrameTick()
+			brightnessSoftRender(renderer)
+			// The power key's main-loop half: the setting, the next alarm for a
+			// sleep's RTC wake, and the Exit card a hold asked for (powerkey.go).
+			powerKeyTick(config, false)
+			// Menu + volume brightness, L2 + R2's battery flash (brightkeys.go).
+			hwKeysTick(config, false)
+			homeFocusGlide.endFrame()
+			// Spoken navigation reads the control this frame focused (narrate.go).
+			narrateEndFrame(config)
+			homeStillFrameCapture(renderer, config)
+		}
 
 		// A screen child may also have started from a queued/background action
 		// while this frame was being assembled. Never present it over the game.
@@ -4587,9 +4766,12 @@ func main() {
 		// cadence, but ends it the moment a press is queued (saver_power.go).
 		// While someone is using the screen the cadence is a budget the frame's
 		// own cost comes out of (adaptive.go Pace).
-		// An open HTML5 game gets a 60 fps frame budget, whatever the menus'
-		// cadence (html5FramePace).
-		if html5GameActive() {
+		// An open HTML5 game, or one of the hub's own real-time apps (JukaLand,
+		// the card table, CHIP8, the instruments), gets a 60 fps frame budget,
+		// whatever the menus' cadence: its picture moves by itself, and the
+		// menu's idle 24 and deep 15 fps were drawn under it (html5FramePace,
+		// realtimeapps.go).
+		if html5GameActive() || realtimeAppActive(config) {
 			saverFrameSleep(html5FramePace(time.Since(frameStart)))
 		} else {
 			saverFrameSleep(frameRateCtrl.Pace(time.Since(frameStart)))
@@ -4694,6 +4876,12 @@ func handleTextInputEvent(e *sdl.TextInputEvent, config *Config) {
 	// the on-screen keyboard was last aimed at.
 	if chatComposerTakesText(config) {
 		chatComposerInsert(text)
+		return
+	}
+	// Files: typing filters the listing as you type.
+	if feSceneActive(config) {
+		feSetFilter(feFilter + text)
+		feListDirectory(config)
 		return
 	}
 	if currentSceneIndex >= 0 && currentSceneIndex < len(config.Scenes) {

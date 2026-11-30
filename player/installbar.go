@@ -269,9 +269,11 @@ func installBarDetail(msg string) {
 // installBarDone marks the install successful; the card shows a check mark
 // briefly and then hides itself.
 func installBarDone() {
+	label := installBarTitle()
 	installBar.mu.Lock()
-	defer installBar.mu.Unlock()
 	installBarDoneLocked()
+	installBar.mu.Unlock()
+	eventWebhookNotify(appConfig, "install_finished", label)
 }
 
 // installBarDoneLocked is installBarDone with installBar.mu held.
@@ -717,7 +719,7 @@ func renderInstallBar(renderer *sdl.Renderer, config *Config) {
 	tx := x + padX
 	ty := y + padY
 	fillRoundedRect(renderer, tx, ty, tile, tile, 12, tileColor)
-	if gw, gh, _ := titleFont.SizeUTF8(glyph); gw > 0 && gh > 0 {
+	if gw, gh, _ := measureUIText(titleFont, glyph); gw > 0 && gh > 0 {
 		renderText(renderer, config, titleFont, glyph, contrastText(tileColor),
 			tx+(tile-int32(gw))/2, ty+(tile-int32(gh))/2)
 	}
@@ -749,7 +751,7 @@ func renderInstallBar(renderer *sdl.Renderer, config *Config) {
 	if status != "" {
 		// Keep a long phase or transfer speed from covering the operation name.
 		status = ellipsize(font, status, (rowRight-textX)/3)
-		pw, _, _ := font.SizeUTF8(status)
+		pw, _, _ := measureUIText(font, status)
 		statusW = int32(pw)
 	}
 	titleW := rowRight - textX
@@ -842,7 +844,7 @@ func renderInstallBar(renderer *sdl.Renderer, config *Config) {
 		}
 	}
 	if pct != "" {
-		pw, _, _ := titleFont.SizeUTF8(pct)
+		pw, _, _ := measureUIText(titleFont, pct)
 		pctW := int32(pw)
 		detailW -= pctW + 12
 		renderText(renderer, config, titleFont, pct, highlight, rowRight-pctW, y+detailY-4)

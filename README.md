@@ -401,12 +401,13 @@ switch sharing off when you are done.
 
 ## Updating
 
-JukaHub updates itself. On launch it checks the latest release and, when a
-newer build exists, offers a **download icon in Home's header** (just left of
-the weather). One press downloads the right archive, checks its SHA-256 against
-the digest GitHub publishes, verifies the signed release manifest when there is
-one, unpacks it, replaces the app files and restarts — with progress over
-whatever screen is open. Settings, favourites and media are untouched, and an
+JukaHub updates itself. On launch it checks the latest release — and again
+every half hour while it stays open — and, when a newer build exists, offers a
+**download icon in Home's header** (just left of the weather). One press
+downloads the right archive, checks its SHA-256 against the digest GitHub
+publishes, verifies the signed release manifest when there is one, unpacks it,
+replaces the app files and restarts — with progress over whatever screen is
+open. Settings, favourites and media are untouched, and an
 interrupted update rolls back at the next launch. **What's new** opens once
 after the restart; **Tools → Patch → Check for updates** runs the check by hand,
 and `JUKAHUB_NO_AUTOUPDATE=1` turns the automatic check off.

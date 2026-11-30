@@ -362,7 +362,7 @@ func drawGameLibraryScrubBubble(renderer *sdl.Renderer, config *Config, area sdl
 		return
 	}
 	label := gameLibScrub.label
-	tw, th, err := font.SizeUTF8(label)
+	tw, th, err := measureUIText(font, label)
 	if err != nil || th <= 0 {
 		return
 	}

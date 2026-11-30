@@ -204,7 +204,7 @@ func saveManagerRows() []saveManagerRow {
 		if len(savePanel.snapshots) == 0 {
 			return []saveManagerRow{{
 				label:   "No snapshots yet",
-				detail:  "Press B and choose Snapshot now to create the first one.",
+				detail:  hintSentence("Press %s and choose Snapshot now to create the first one.", "B", "Back"),
 				enabled: false,
 			}}
 		}
@@ -245,7 +245,7 @@ func saveManagerRows() []saveManagerRow {
 		{
 			label:   "Restore latest",
 			value:   latest,
-			detail:  "Takes a safety snapshot first. Press A twice to confirm.",
+			detail:  hintSentence("Takes a safety snapshot first. Press %s twice to confirm.", "A", "Confirm"),
 			hint:    hintLine(FooterHint{"A", "Restore"}),
 			action:  saveActionRestoreLatest,
 			enabled: len(savePanel.snapshots) > 0,
@@ -345,7 +345,7 @@ func saveManagerActivate() {
 		snap := savePanel.snapshots[savePanel.cursor]
 		if savePanel.confirm != snap.Manifest.ID {
 			savePanel.confirm = snap.Manifest.ID
-			ShowToast("Press A again to restore "+saveSnapshotTime(snap), ToastKindInfo)
+			ShowToast(hintSentence("Press %s again to restore ", "A", "Restore")+saveSnapshotTime(snap), ToastKindInfo)
 			return
 		}
 		restoreSaveManagerSnapshot(snap)
@@ -379,7 +379,7 @@ func saveManagerActivate() {
 		}
 		if savePanel.confirm != snap.Manifest.ID {
 			savePanel.confirm = snap.Manifest.ID
-			ShowToast("Press A again to restore "+saveSnapshotTime(snap), ToastKindWarning)
+			ShowToast(hintSentence("Press %s again to restore ", "A", "Restore")+saveSnapshotTime(snap), ToastKindWarning)
 			return
 		}
 		restoreSaveManagerSnapshot(snap)
@@ -678,7 +678,7 @@ func renderSaveManagerPanel(renderer *sdl.Renderer, config *Config) {
 		}
 		renderText(renderer, config, medium, ellipsize(medium, row.label, r.W-240), labelColor, r.X+16, r.Y+8)
 		if row.value != "" {
-			vw, _, _ := font.SizeUTF8(row.value)
+			vw, _, _ := measureUIText(font, row.value)
 			renderText(renderer, config, font, ellipsize(font, row.value, 220), valueColor, r.X+r.W-16-int32(vw), r.Y+8+(medH-smallH)/2)
 		}
 		if row.detail != "" {

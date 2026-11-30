@@ -1052,7 +1052,7 @@ func renderArtChooseSheet(renderer *sdl.Renderer, config *Config) {
 		if showing && artChoose.previewFailed {
 			msg = "No picture to show"
 		}
-		w, _, _ := font.SizeUTF8(msg)
+		w, _, _ := measureUIText(font, msg)
 		renderText(renderer, config, font, msg, ColorTextTertiary(), box.X+(box.W-int32(w))/2, box.Y+(box.H-smallH)/2)
 	}
 

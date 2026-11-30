@@ -546,11 +546,11 @@ func renderSmartHomePanel(renderer *sdl.Renderer, config *Config) {
 		value := row.value
 		valueW := int32(0)
 		if value != "" {
-			vw, _, _ := font.SizeUTF8(value)
+			vw, _, _ := measureUIText(font, value)
 			valueW = int32(vw)
 			if valueW > r.W/2-16 {
 				value = ellipsize(font, value, r.W/2-16)
-				vw2, _, _ := font.SizeUTF8(value)
+				vw2, _, _ := measureUIText(font, value)
 				valueW = int32(vw2)
 			}
 			renderText(renderer, config, font, value, smartHomeRowValueColour(row),
@@ -607,7 +607,7 @@ func renderSmartHomePanel(renderer *sdl.Renderer, config *Config) {
 		hints = append([]FooterHint{{Label: fmt.Sprintf("%d/%d", smartHomePanel.cursor+1, len(rows))}}, hints...)
 	}
 	footer := hintLine(hints...)
-	fw, _, _ := font.SizeUTF8(footer)
+	fw, _, _ := measureUIText(font, footer)
 	renderText(renderer, config, font, footer, ColorTextSecondary(),
 		panelX+(panelW-int32(fw))/2, panelY+panelH-footerH+8)
 }

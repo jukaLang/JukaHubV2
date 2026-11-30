@@ -728,12 +728,12 @@ func renderAutoEQPanel(renderer *sdl.Renderer, config *Config) {
 		if row >= autoEQFixedRows && label == musicAutoEQName() {
 			ink = accentColor
 		}
-		sw, _, _ := font.SizeUTF8(sub)
-		renderText(renderer, config, font, ellipsize(font, label, r.W-int32(sw)-48), ink, r.X+14, r.Y+(r.H-smallH)/2)
+		sw, _ := measureText(font, sub)
+		renderText(renderer, config, font, ellipsize(font, label, r.W-sw-48), ink, r.X+14, r.Y+(r.H-smallH)/2)
 		renderText(renderer, config, font, sub, ColorTextTertiary(), r.X+r.W-int32(sw)-14, r.Y+(r.H-smallH)/2)
 		autoEQPanel.rows = append(autoEQPanel.rows, r)
 	}
 	hint := hintLine(FooterHint{"A", "Use"}, FooterHint{"Y", "Search"}, FooterHint{"L1/R1", "Page"}, FooterHint{"B", "Close"})
-	hw, _, _ := font.SizeUTF8(hint)
+	hw, _, _ := measureUIText(font, hint)
 	renderText(renderer, config, font, hint, ColorTextTertiary(), card.X+(card.W-int32(hw))/2, card.Y+card.H-smallH-10)
 }

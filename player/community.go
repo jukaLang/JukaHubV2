@@ -76,6 +76,11 @@ var communityRowRects []sdl.Rect
 
 var communityPanelRect sdl.Rect
 
+// communityHomeVisible is the number of landing rows that fitted the last
+// render. The event handlers use it to page the list without needing a font.
+// Render/event thread only.
+var communityHomeVisible = 5
+
 // communityQRRect is the diagnostics code as drawn, so a tap can enlarge it.
 // Render/event thread only; empty when the page has no code to show.
 var communityQRRect sdl.Rect
@@ -209,6 +214,76 @@ func communityPanelMove(delta int) {
 		communityPanel.cursor = 0
 	}
 	PlayNavSound()
+}
+
+// communityHomeWindow returns the scroll and cursor that keep the cursor
+// inside a window of visible rows. It is pure so the paging rules can be
+// checked without a renderer.
+func communityHomeWindow(cursor, scroll, visible, total int) (int, int) {
+	if total <= 0 {
+		return 0, 0
+	}
+	if visible < 1 {
+		visible = 1
+	}
+	if visible > total {
+		visible = total
+	}
+	if cursor < 0 {
+		cursor = 0
+	}
+	if cursor >= total {
+		cursor = total - 1
+	}
+	if scroll > total-visible {
+		scroll = total - visible
+	}
+	if scroll < 0 {
+		scroll = 0
+	}
+	if cursor < scroll {
+		scroll = cursor
+	}
+	if cursor >= scroll+visible {
+		scroll = cursor - visible + 1
+	}
+	return scroll, cursor
+}
+
+// communityHomeScroll pages the landing list and moves the selection with the
+// window. RenderCommunityPanel reconciles the same window on every frame, so
+// a D-pad move that runs before the first render still lands in view.
+func communityHomeScroll(delta int) {
+	communityPanel.scroll, communityPanel.cursor = communityHomePage(
+		communityPanel.cursor, communityPanel.scroll, delta, communityHomeVisible, len(communityRows(appConfig)))
+}
+
+// communityHomePage scrolls by delta rows and brings the cursor with the
+// window, the way a wheel notch or a shoulder button should behave.
+func communityHomePage(cursor, scroll, delta, visible, total int) (int, int) {
+	if total <= 0 {
+		return 0, 0
+	}
+	if visible < 1 {
+		visible = 1
+	}
+	if visible > total {
+		visible = total
+	}
+	scroll += delta
+	if scroll < 0 {
+		scroll = 0
+	}
+	if scroll > total-visible {
+		scroll = total - visible
+	}
+	if cursor < scroll {
+		cursor = scroll
+	}
+	if cursor >= scroll+visible {
+		cursor = scroll + visible - 1
+	}
+	return scroll, cursor
 }
 
 func communityPanelActivate(config *Config) {
@@ -588,6 +663,18 @@ func handleCommunityKey(e *sdl.KeyboardEvent, config *Config) bool {
 		communityPanelMove(-1)
 	case sdl.K_DOWN:
 		communityPanelMove(1)
+	case sdl.K_PAGEUP:
+		communityHomeScroll(-communityHomeVisible)
+	case sdl.K_PAGEDOWN:
+		communityHomeScroll(communityHomeVisible)
+	case sdl.K_HOME:
+		communityPanel.cursor, communityPanel.scroll = 0, 0
+	case sdl.K_END:
+		rows := communityRows(config)
+		if len(rows) > 0 {
+			communityPanel.cursor = len(rows) - 1
+			communityPanel.scroll = 1 << 20
+		}
 	case sdl.K_RETURN, sdl.K_SPACE:
 		communityPanelActivate(config)
 	case sdl.K_ESCAPE, sdl.K_b, sdl.K_BACKSPACE:
@@ -816,6 +903,10 @@ func ctrlCommunity(e *sdl.ControllerButtonEvent, config *Config) bool {
 		communityPanelMove(-1)
 	case sdl.CONTROLLER_BUTTON_DPAD_DOWN:
 		communityPanelMove(1)
+	case sdl.CONTROLLER_BUTTON_LEFTSHOULDER:
+		communityHomeScroll(-communityHomeVisible)
+	case sdl.CONTROLLER_BUTTON_RIGHTSHOULDER:
+		communityHomeScroll(communityHomeVisible)
 	case sdl.CONTROLLER_BUTTON_A:
 		communityPanelActivate(config)
 	case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_BACK:
@@ -884,6 +975,10 @@ func handleCommunityMouse(mx, my int32, config *Config) bool {
 func handleCommunityWheel(y int32) bool {
 	if !communityPanel.open {
 		return false
+	}
+	if communityPanel.page == communityPageHome {
+		communityHomeScroll(-int(y) * 3)
+		return true
 	}
 	if communityPanel.page == communityPageChangelog || communityPanel.page == communityPageBIOSDoctor ||
 		communityPanel.page == communityPageROMAudit || communityPanel.page == communityPageJournal ||
@@ -1077,11 +1172,26 @@ func renderCommunityPanel(renderer *sdl.Renderer, config *Config) {
 	}
 	rowW := panelW - 2*padX
 	communityRowRects = make([]sdl.Rect, len(rows))
-	for i, row := range rows {
+	// clip the scrolling content to the card body
+	clip := sdl.Rect{X: panelX, Y: panelY + headerH, W: panelW, H: panelH - headerH - 40}
+	visible := int(clip.H / rowH)
+	if visible < 1 {
+		visible = 1
+	}
+	if visible > len(rows) {
+		visible = len(rows)
+	}
+	communityHomeVisible = visible
+	communityPanel.scroll, communityPanel.cursor = communityHomeWindow(
+		communityPanel.cursor, communityPanel.scroll, visible, len(rows))
+	renderer.SetClipRect(&clip)
+	for i := 0; i < visible; i++ {
+		idx := communityPanel.scroll + i
+		row := rows[idx]
 		y := panelY + headerH + int32(i)*rowH
 		r := sdl.Rect{X: panelX + padX, Y: y, W: rowW, H: rowH - 8}
-		communityRowRects[i] = r
-		focused := i == communityPanel.cursor
+		communityRowRects[idx] = r
+		focused := idx == communityPanel.cursor
 		rowBg := WithAlpha(ColorSurfaceRow, 190)
 		if focused {
 			rowBg = WithAlpha(focusColor, 46)
@@ -1115,10 +1225,18 @@ func renderCommunityPanel(renderer *sdl.Renderer, config *Config) {
 			renderText(renderer, config, font, row.hint, hintColor, r.X+r.W-int32(hw)-16, valueY)
 		}
 	}
+	if len(rows) > visible {
+		thumbFrac := float64(visible) / float64(len(rows))
+		scrollFrac := float64(communityPanel.scroll) / float64(len(rows)-visible)
+		drawScrollbar(renderer, panelX+panelW-12, panelY+headerH+4, 4, clip.H-8, thumbFrac, scrollFrac)
+	}
+	renderer.SetClipRect(nil)
 
-	noteY := panelY + headerH + int32(len(rows))*rowH + 2
-	note := "Off by default. Never includes designs, files, links or account data."
-	renderText(renderer, config, font, ellipsize(font, note, rowW), ColorTextTertiary(), panelX+padX, noteY)
+	if len(rows) <= visible {
+		noteY := panelY + headerH + int32(len(rows))*rowH + 2
+		note := "Off by default. Never includes designs, files, links or account data."
+		renderText(renderer, config, font, ellipsize(font, note, rowW), ColorTextTertiary(), panelX+padX, noteY)
+	}
 
 	footer := hintLine(FooterHint{"A", "Select"}, FooterHint{"B", "Close"})
 	fw, _, _ := font.SizeUTF8(footer)

@@ -35,6 +35,7 @@
  */
 
 #define _GNU_SOURCE
+#include <math.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -44,11 +45,13 @@
 
 #include "actbridge.h" /* ANDROIDRT_EXPORT */
 #include "dlport.h"
+#include "wavmix.h" /* the one 48 kHz stereo sink every path feeds */
 
 /* ── SLresult / lifecycle constants, byte-for-byte OpenSL ES 1.0.1 ───── */
 typedef uint32_t SLuint32;
 typedef int32_t  SLint32;
 typedef int16_t  SLint16;
+typedef char     SLchar;
 typedef uint32_t SLboolean;
 typedef SLuint32 SLresult;
 typedef SLuint32 SLmillisecond;
@@ -111,6 +114,10 @@ static const struct SLInterfaceID_ kIidVolume = {
 /* Android extension (OpenSLES_Android.h), API level 9. */
 static const struct SLInterfaceID_ kIidAndroidSimpleBufferQueue = {
     0x198e4940, 0xc5d7, 0x11df, 0xa2a6, { 0x00, 0x02, 0xa5, 0xd5, 0xc5, 0x1b } };
+/* SL_IID_ANDROIDCONFIGURATION, the key/value interface oboe sets stream type
+ * and performance mode through before Realize. */
+static const struct SLInterfaceID_ kIidAndroidConfiguration = {
+    0x89f6a7e0, 0xbeac, 0x11df, 0x8b5c, { 0x00, 0x02, 0xa5, 0xd5, 0xc5, 0x1b } };
 
 /* ── the SL_IID_* exports ────────────────────────────────────────────
  * Games never spell interface UUIDs out: they pass the address stored in
@@ -172,7 +179,7 @@ APAK_IID(VISUALIZATION, 0xe46b26a0, 0xdddd, 0x11db, 0x8afd, 0x00, 0x02, 0xa5, 0x
 APAK_IID(ANDROIDEFFECT, 0xae12da60, 0x99ac, 0x11df, 0xb456, 0x00, 0x02, 0xa5, 0xd5, 0xc5, 0x1b)
 APAK_IID(ANDROIDEFFECTCAPABILITIES, 0x6a4f6d60, 0xb5e6, 0x11df, 0xbb3b, 0x00, 0x02, 0xa5, 0xd5, 0xc5, 0x1b)
 APAK_IID(ANDROIDEFFECTSEND, 0x7be462c0, 0xbc43, 0x11df, 0x8670, 0x00, 0x02, 0xa5, 0xd5, 0xc5, 0x1b)
-APAK_IID(ANDROIDCONFIGURATION, 0x89f6a7e0, 0xbeac, 0x11df, 0x8b5c, 0x00, 0x02, 0xa5, 0xd5, 0xc5, 0x1b)
+APAK_IID_ALIAS(ANDROIDCONFIGURATION, kIidAndroidConfiguration)
 APAK_IID(ANDROIDBUFFERQUEUESOURCE, 0x7fc1a460, 0xeec1, 0x11e0, 0xa8a2, 0x00, 0x02, 0xa5, 0xd5, 0xc5, 0x1b)
 APAK_IID(ANDROIDACOUSTICECHOCANCELLATION, 0x7b491460, 0x8d4d, 0x11e0, 0xbd61, 0x00, 0x02, 0xa5, 0xd5, 0xc5, 0x1b)
 APAK_IID(ANDROIDAUTOMATICGAINCONTROL, 0x0a8abfe0, 0x654c, 0x11e0, 0xba26, 0x00, 0x02, 0xa5, 0xd5, 0xc5, 0x1b)
@@ -204,6 +211,18 @@ struct SLDataFormat_PCM {
     SLuint32 channelMask;
     SLuint32 endianness;
 };
+/* SLAndroidDataFormat_PCM_EX: PCM plus the representation field, so one struct
+ * describes S16, float32, and (unused here) fixed point. */
+struct SLDataFormat_PCM_EX {
+    SLuint32 formatType;
+    SLuint32 numChannels;
+    SLuint32 samplesPerSec;
+    SLuint32 bitsPerSample;
+    SLuint32 containerSize;
+    SLuint32 channelMask;
+    SLuint32 endianness;
+    SLuint32 representation;
+};
 struct SLBufferQueueState {
     SLuint32 count;
     SLuint32 playIndex;
@@ -216,6 +235,15 @@ struct SLBufferQueueState {
 #define SL_SPEAKER_FRONT_LEFT      0x00000001u
 #define SL_SPEAKER_FRONT_RIGHT     0x00000002u
 #define SL_SPEAKER_FRONT_CENTER    0x00000004u
+
+/* Android's own extensions (OpenSLES_Android.h). oboe, cpal and SDL create
+ * their players with these: an Android simple buffer queue source and, for
+ * float32 output, the PCM_EX format with an explicit representation. */
+#define SL_DATALOCATOR_ANDROIDSIMPLEBUFFERQUEUE   0x800007BDu
+#define SL_ANDROID_DATAFORMAT_PCM_EX              0x00000004u
+#define SL_ANDROID_PCM_REPRESENTATION_SIGNED_INT  0x00000001u
+#define SL_ANDROID_PCM_REPRESENTATION_FLOAT       0x00000003u
+#define SL_ANDROID_SPEAKER_NON_POSITIONAL_MASK    0x80000000u
 
 #define SLogF(...) fprintf(stderr, "[androidrt][audio] " __VA_ARGS__)
 
@@ -377,6 +405,16 @@ struct SLOutputMixItfVT {
                         SLuint32 *pOutputDeviceIDs);
 };
 
+/* SLAndroidConfigurationItf — 4 methods, order verbatim from the header. */
+struct SLAndroidConfigItfVT {
+    SLresult (*SetConfiguration)(struct SLIface *self, const SLchar *key,
+                                 const void *value, SLuint32 size);
+    SLresult (*GetConfiguration)(struct SLIface *self, const SLchar *key,
+                                 SLuint32 *pSize, void *value);
+    SLresult (*AcquireJavaProxy)(struct SLIface *self, SLuint32 proxyType, void *pProxyObj);
+    SLresult (*ReleaseJavaProxy)(struct SLIface *self, SLuint32 proxyType);
+};
+
 /* SLVolumeItf — 9 methods, order verbatim from the header. */
 struct SLVolumeItfVT {
     SLresult (*SetVolumeLevel)(struct SLIface *self, SLint16 level);
@@ -424,6 +462,7 @@ struct SLObject {
     struct SLIface ifBq;
     struct SLIface ifMix;
     struct SLIface ifVolume;
+    struct SLIface ifAndroidConfig;
     uint32_t unsupportedLogged; /* one log line per distinct unknown IID */
 
     /* player ── */
@@ -440,6 +479,12 @@ struct SLObject {
 
     SLuint32 rateMilliHz;
     SLuint32 channels;
+    uint32_t bytesPerSample;     /* 2 = S16 PCM, 4 = float32 PCM_EX       */
+    int      floatSamples;       /* convert float buffers on the way in   */
+    int      feed;               /* mixer feed id, 0 when it is absent    */
+    int16_t *scratchPcm;         /* float → S16 conversion landing pad    */
+    SLuint32 configValue;        /* last SL_IID_ANDROIDCONFIGURATION value */
+    int      configSet;
 
     SLuint32 playState;
     uint64_t framesDone;         /* consumed by the device while PLAYING */
@@ -483,6 +528,7 @@ static const struct SLPlayItfVT        g_playVt;
 static const struct SLBufferQueueItfVT g_bqVt;
 static const struct SLOutputMixItfVT   g_outputMixVt;
 static const struct SLVolumeItfVT      g_volumeVt;
+static const struct SLAndroidConfigItfVT g_androidConfigVt;
 
 /* ── allocator: one construction path for every object kind ─────────── */
 
@@ -501,6 +547,7 @@ static struct SLObject *objNew(int kind) {
     } else if (kind == OBJ_KIND_PLAYER) {
         o->ifPlay.vt = &g_playVt; o->ifPlay.obj = o;
         o->ifBq.vt   = &g_bqVt;   o->ifBq.obj   = o;
+        o->ifAndroidConfig.vt = &g_androidConfigVt; o->ifAndroidConfig.obj = o;
     } else {
         o->ifMix.vt = &g_outputMixVt; o->ifMix.obj = o;
     }
@@ -511,8 +558,10 @@ static struct SLObject *objNew(int kind) {
  * destroying thread (engine/mix) may run this, never both. */
 static void objFree(struct SLObject *o) {
     if (g_alsa.lib && o->alsaPcm) g_alsa.pcmClose(o->alsaPcm);
+    if (o->feed) apak_wavmixFeedClose(o->feed);
     free(o->pendBuf);
     free(o->zeroPcm);
+    free(o->scratchPcm);
     for (size_t i = 0; i < QUEUE_CAP; i++) free(o->queue[i].data);
     pthread_cond_destroy(&o->cvWake);
     pthread_cond_destroy(&o->cvRoom);
@@ -527,6 +576,33 @@ static void objFree(struct SLObject *o) {
  * wall-clock pacer: the call costs exactly the duration the frame block
  * represents, so callback timing stays truthful in silent mode too. */
 static long dev_write(struct SLObject *p, const uint8_t *bytes, size_t frames) {
+    if (p->feed) {
+        /* The mixer takes S16 only; float buffers are scaled once here so
+         * the conversion lives with the format, not in the mixer. */
+        size_t done = 0;
+        while (done < frames) {
+            size_t n = frames - done;
+            int got;
+            if (p->floatSamples) {
+                const float *src = (const float *)(bytes + done * 4u * p->channels);
+                size_t i, samples = n * p->channels;
+                for (i = 0; i < samples; i++) {
+                    float v = src[i];
+                    if (v > 1.0f) v = 1.0f;
+                    if (v < -1.0f) v = -1.0f;
+                    p->scratchPcm[i] = (int16_t)(v * 32767.0f);
+                }
+                got = apak_wavmixFeedWrite(p->feed, p->scratchPcm, (int)n);
+            } else {
+                got = apak_wavmixFeedWrite(p->feed,
+                                           (const int16_t *)(bytes + done * 2u * p->channels),
+                                           (int)n);
+            }
+            if (got <= 0) break; /* ring full: report what landed, retry next pass */
+            done += (size_t)got;
+        }
+        return (long)done;
+    }
     if (p->alsaPcm && !p->alsaDead) {
         long r = g_alsa.pcmWritei(p->alsaPcm, bytes, (unsigned long)frames);
         if (r < 0) {
@@ -565,7 +641,7 @@ static void *playerWriterThread(void *arg) {
             struct SLBuf *b = &p->queue[p->qHead];
             p->pendBuf        = b->data;      /* ownership moves to worker */
             p->pendPos        = b->data;
-            p->pendFramesLeft = b->size / (2u * p->channels);
+            p->pendFramesLeft = b->size / ((size_t)p->bytesPerSample * p->channels);
             b->data = NULL;
             b->size = 0;
             p->qHead = (p->qHead + 1) % QUEUE_CAP;
@@ -583,7 +659,7 @@ static void *playerWriterThread(void *arg) {
                 p->dropPending = 0;
                 p->pendFramesLeft = 0;
             } else if (wrote > 0) {
-                p->pendPos += (size_t)wrote * 2u * p->channels;
+                p->pendPos += (size_t)wrote * p->bytesPerSample * p->channels;
                 p->pendFramesLeft -= (size_t)wrote;
                 if (p->playState == SL_PLAYSTATE_PLAYING) p->framesDone += (uint64_t)wrote;
                 if (p->pendFramesLeft == 0) {
@@ -599,6 +675,13 @@ static void *playerWriterThread(void *arg) {
                     if (cb) cb(caller, ctx);
                     pthread_mutex_lock(&p->lock);
                 }
+            } else if (wrote == 0) {
+                /* the mixer feed stayed full: back off briefly instead of
+                 * spinning, then every queued frame still plays in order */
+                struct timespec ts = { 0, 2 * 1000 * 1000 };
+                pthread_mutex_unlock(&p->lock);
+                nanosleep(&ts, NULL);
+                pthread_mutex_lock(&p->lock);
             } else if (wrote < 0) {
                 p->alsaDead = 1;    /* died mid-write: silent from here on,
                                      * handle kept so objFree still closes it */
@@ -711,6 +794,10 @@ static SLresult objectGetInterface(struct SLIface *self, SLInterfaceID iid, void
             *pItf = &o->ifBq;
             return SL_RESULT_SUCCESS;
         }
+        if (iidEq(iid, &kIidAndroidConfiguration)) {
+            *pItf = &o->ifAndroidConfig;
+            return SL_RESULT_SUCCESS;
+        }
     }
     if (o->kind == OBJ_KIND_MIX && iidEq(iid, &kIidOutputMix)) {
         *pItf = &o->ifMix;
@@ -754,6 +841,7 @@ static SLresult playSetPlayState(struct SLIface *self, SLuint32 state) {
     if (old == SL_PLAYSTATE_STOPPED && state != SL_PLAYSTATE_STOPPED)
         p->framesDone = 0;   /* stop → play/pause restarts from position 0 */
     p->playState = state;
+    if (p->feed) apak_wavmixFeedSetPlaying(p->feed, state == SL_PLAYSTATE_PLAYING);
     if (state != SL_PLAYSTATE_PLAYING) {
         /* drop queued content; the in-flight buffer discards async */
         for (size_t i = 0; i < QUEUE_CAP; i++) {
@@ -790,6 +878,9 @@ static SLresult playGetDuration(struct SLIface *self, SLmillisecond *pMsec) {
 static SLresult playGetPosition(struct SLIface *self, SLmillisecond *pMsec) {
     struct SLObject *p = ifaceObj(self);
     if (!pMsec) return SL_RESULT_PARAMETER_INVALID;
+    /* framesDone counts the app's own frames accepted by the sink, so the
+     * position is the decoded track's clock: it grows exactly as the mixer
+     * pulls room for the player's buffers, and stops with the stream. */
     uint64_t ms = (uint64_t)p->framesDone * 1000u / ((uint64_t)p->rateMilliHz / 1000u);
     *pMsec = (SLmillisecond)ms;
     return SL_RESULT_SUCCESS;
@@ -845,7 +936,7 @@ static SLresult bqEnqueue(struct SLIface *self, const void *pBuffer, SLuint32 si
     struct SLObject *p = ifaceObj(self);
     if (!pBuffer || size == 0) return SL_RESULT_PARAMETER_INVALID;
     if (p->state != SL_OBJECT_STATE_REALIZED) return SL_RESULT_PRECONDITIONS_VIOLATED;
-    if ((size % (2u * p->channels)) != 0) return SL_RESULT_PARAMETER_INVALID;
+    if ((size % (p->bytesPerSample * p->channels)) != 0) return SL_RESULT_PARAMETER_INVALID;
 
     uint8_t *copy = malloc(size);
     if (!copy) return SL_RESULT_MEMORY_FAILURE;
@@ -927,9 +1018,56 @@ static SLresult mixReRoute(struct SLIface *self, SLint32 numOutputDevices,
     return SL_RESULT_SUCCESS; /* routing is ALSA's business, not the shim's */
 }
 
+/* ── Android configuration (key/value), harmless to store ────────────── */
+
+static SLresult cfgSetConfiguration(struct SLIface *self, const SLchar *key,
+                                    const void *value, SLuint32 size) {
+    struct SLObject *o = ifaceObj(self);
+    (void)key;
+    if (!value || size != sizeof(SLuint32)) return SL_RESULT_PARAMETER_INVALID;
+    o->configValue = *(const SLuint32 *)value;
+    o->configSet = 1;
+    return SL_RESULT_SUCCESS;
+}
+
+static SLresult cfgGetConfiguration(struct SLIface *self, const SLchar *key,
+                                    SLuint32 *pSize, void *value) {
+    struct SLObject *o = ifaceObj(self);
+    (void)key;
+    if (!pSize || !value) return SL_RESULT_PARAMETER_INVALID;
+    if (*pSize < sizeof(SLuint32)) return SL_RESULT_BUFFER_INSUFFICIENT;
+    *(SLuint32 *)value = o->configValue;
+    *pSize = sizeof(SLuint32);
+    return SL_RESULT_SUCCESS;
+}
+
+static SLresult cfgAcquireJavaProxy(struct SLIface *self, SLuint32 proxyType, void *pProxyObj) {
+    (void)self; (void)proxyType; (void)pProxyObj;
+    return SL_RESULT_FEATURE_UNSUPPORTED; /* no Dalvik VM behind this shim */
+}
+
+static SLresult cfgReleaseJavaProxy(struct SLIface *self, SLuint32 proxyType) {
+    (void)self; (void)proxyType;
+    return SL_RESULT_FEATURE_UNSUPPORTED;
+}
+
+static const struct SLAndroidConfigItfVT g_androidConfigVt = {
+    .SetConfiguration = cfgSetConfiguration,
+    .GetConfiguration = cfgGetConfiguration,
+    .AcquireJavaProxy = cfgAcquireJavaProxy,
+    .ReleaseJavaProxy = cfgReleaseJavaProxy,
+};
+
 static SLresult volSetVolumeLevel(struct SLIface *self, SLint16 level) {
     struct SLObject *o = ifaceObj(self);
     o->volumeMB = level;
+    if (o->feed) {
+        /* millibels → linear gain: 0 = full, -9600 = silent */
+        double gain = pow(10.0, (double)level / 2000.0);
+        if (gain < 0.0) gain = 0.0;
+        if (gain > 1.0) gain = 1.0;
+        apak_wavmixFeedSetVolume(o->feed, (float)gain, (float)gain);
+    }
     return SL_RESULT_SUCCESS;
 }
 
@@ -1129,16 +1267,42 @@ static SLresult engineCreateAudioPlayer(struct SLIface *self, void **pPlayer,
     const struct SLDataLocator_BufferQueue *loc =
         (const struct SLDataLocator_BufferQueue *)pAudioSrc->pLocator;
     const struct SLDataFormat_PCM *fmt = (const struct SLDataFormat_PCM *)pAudioSrc->pFormat;
-    if (!loc || loc->locatorType != SL_DATALOCATOR_BUFFERQUEUE) {
-        SLogF("CreateAudioPlayer: source must be SL_DATALOCATOR_BUFFERQUEUE\n");
+    if (!loc || (loc->locatorType != SL_DATALOCATOR_BUFFERQUEUE &&
+                 loc->locatorType != SL_DATALOCATOR_ANDROIDSIMPLEBUFFERQUEUE)) {
+        SLogF("CreateAudioPlayer: source must be a buffer queue, got locator 0x%x\n",
+              loc ? (unsigned)loc->locatorType : 0u);
         return SL_RESULT_CONTENT_UNSUPPORTED;
     }
-    if (!fmt || fmt->formatType != SL_DATAFORMAT_PCM ||
-        fmt->bitsPerSample != 16 || fmt->containerSize != 16) {
-        SLogF("CreateAudioPlayer: need 16/16-bit PCM, got formatType %u bits %u container %u\n",
-              fmt ? (unsigned)fmt->formatType : 0u,
-              fmt ? (unsigned)fmt->bitsPerSample : 0u,
-              fmt ? (unsigned)fmt->containerSize : 0u);
+    if (!fmt) return SL_RESULT_PARAMETER_INVALID;
+
+    /* Two format shapes are wired: 16-bit PCM (SL_DATAFORMAT_PCM) and
+     * Android's PCM_EX, which is how oboe, cpal and SDL ask for float32
+     * output. Both land in the mixer as S16; only the read width differs. */
+    int bps = 2, repr = 0; /* repr: 0 = S16 samples, 1 = float32 */
+    if (fmt->formatType == SL_DATAFORMAT_PCM) {
+        if (fmt->bitsPerSample != 16 || fmt->containerSize != 16) {
+            SLogF("CreateAudioPlayer: need 16/16-bit PCM, got bits %u container %u\n",
+                  (unsigned)fmt->bitsPerSample, (unsigned)fmt->containerSize);
+            return SL_RESULT_CONTENT_UNSUPPORTED;
+        }
+    } else if (fmt->formatType == SL_ANDROID_DATAFORMAT_PCM_EX) {
+        const struct SLDataFormat_PCM_EX *ex = (const struct SLDataFormat_PCM_EX *)fmt;
+        if (ex->representation == SL_ANDROID_PCM_REPRESENTATION_SIGNED_INT &&
+            ex->bitsPerSample == 16 && ex->containerSize == 16) {
+            bps = 2;
+        } else if (ex->representation == SL_ANDROID_PCM_REPRESENTATION_FLOAT &&
+                   ex->bitsPerSample == 32 && ex->containerSize == 32) {
+            bps = 4;
+            repr = 1;
+        } else {
+            SLogF("CreateAudioPlayer: PCM_EX %u/%u-bit representation %u not wired "
+                  "(S16 and float32 are)\n", (unsigned)ex->bitsPerSample,
+                  (unsigned)ex->containerSize, (unsigned)ex->representation);
+            return SL_RESULT_CONTENT_UNSUPPORTED;
+        }
+    } else {
+        SLogF("CreateAudioPlayer: formatType %u not wired (PCM and PCM_EX are)\n",
+              (unsigned)fmt->formatType);
         return SL_RESULT_CONTENT_UNSUPPORTED;
     }
     if (fmt->numChannels != 1 && fmt->numChannels != 2) {
@@ -1146,8 +1310,9 @@ static SLresult engineCreateAudioPlayer(struct SLIface *self, void **pPlayer,
               (unsigned)fmt->numChannels);
         return SL_RESULT_CONTENT_UNSUPPORTED;
     }
-    if (fmt->channelMask != 0 && fmt->channelMask != (SL_SPEAKER_FRONT_LEFT | SL_SPEAKER_FRONT_RIGHT) &&
-        fmt->channelMask != SL_SPEAKER_FRONT_LEFT && fmt->channelMask != SL_SPEAKER_FRONT_CENTER) {
+    SLuint32 mask = fmt->channelMask & ~SL_ANDROID_SPEAKER_NON_POSITIONAL_MASK;
+    if (mask != 0 && mask != (SL_SPEAKER_FRONT_LEFT | SL_SPEAKER_FRONT_RIGHT) &&
+        mask != SL_SPEAKER_FRONT_LEFT && mask != SL_SPEAKER_FRONT_CENTER) {
         SLogF("CreateAudioPlayer: channel mask 0x%x unsupported (uses L/R/LFE/…)\n",
               (unsigned)fmt->channelMask);
         return SL_RESULT_CONTENT_UNSUPPORTED;
@@ -1170,20 +1335,31 @@ static SLresult engineCreateAudioPlayer(struct SLIface *self, void **pPlayer,
 
     struct SLObject *p = objNew(OBJ_KIND_PLAYER);
     if (!p) return SL_RESULT_MEMORY_FAILURE;
-    p->rateMilliHz = fmt->samplesPerSec;
-    p->channels    = fmt->numChannels;
-    p->playState   = SL_PLAYSTATE_STOPPED;
-    p->volumeMB    = 0; /* full volume */
-    p->zeroPcm     = calloc(UNDERRUN_FRAMES * 2u * p->channels, 1);
-    if (!p->zeroPcm) {
+    p->rateMilliHz    = fmt->samplesPerSec;
+    p->channels       = fmt->numChannels;
+    p->bytesPerSample = (uint32_t)bps;
+    p->floatSamples   = repr;
+    p->playState      = SL_PLAYSTATE_STOPPED;
+    p->volumeMB       = 0; /* full volume */
+    p->zeroPcm        = calloc(UNDERRUN_FRAMES * (size_t)bps * p->channels, 1);
+    p->scratchPcm     = (int16_t *)calloc(UNDERRUN_FRAMES * (size_t)p->channels, sizeof(int16_t));
+    if (!p->zeroPcm || !p->scratchPcm) {
         objFree(p);
         return SL_RESULT_MEMORY_FAILURE;
     }
 
-    /* the ABI hands back the SLObjectItf interface handle */
-
+    /* One sink for everything: the player's PCM goes to the mixer, which
+     * resamples it to 48 kHz stereo and mixes it with the decoded voices on
+     * the device the rest of the runtime already plays through. Only if the
+     * mixer has no slot does this player fall back to its own ALSA stream. */
+    p->feed = apak_wavmixFeedOpen((int)(fmt->samplesPerSec / 1000u), (int)fmt->numChannels);
+    if (p->feed) {
+        SLogF("OpenSL ES player: %u Hz, %u ch, %s → mixer feed %d\n",
+              (unsigned)(fmt->samplesPerSec / 1000u), (unsigned)fmt->numChannels,
+              repr ? "float32" : "S16", p->feed);
+    }
     alsa_init();
-    if (g_alsa.lib) {
+    if (!p->feed && g_alsa.lib) {
         void *pcm = NULL;
         int rc = g_alsa.pcmOpen(&pcm, "default", ALSA_STREAM_PLAYBACK, 0, NULL);
         if (rc == 0 && pcm) {
@@ -1204,6 +1380,9 @@ static SLresult engineCreateAudioPlayer(struct SLIface *self, void **pPlayer,
                   g_alsa.pcmStrError ? g_alsa.pcmStrError(NULL, rc) : "?");
         }
     }
+    if (!p->feed && !p->alsaPcm)
+        SLogF("no mixer feed and no ALSA device: this player paces silent at %u Hz\n",
+              (unsigned)(fmt->samplesPerSec / 1000u));
 
     /* the ABI hands back the SLObjectItf interface handle */
     *pPlayer = &p->ifObject;

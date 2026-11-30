@@ -194,15 +194,36 @@ var (
 	// the host stays, the rest goes, as for bugrepURL.
 	bugrepWWW    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\b(www\.[^/\s"'<>]+)/[^\s"'<>]*`) })
 	bugrepWinAbs = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\b[A-Za-z]:\\[^\s"'<>|]*`) })
-	bugrepUnix   = sync.OnceValue(func() *regexp.Regexp {
+	// bugrepIPv6 matches the handheld's own IPv6 addresses: link-local
+	// (fe80::), unique-local (fc00::/7) and the longer global shapes. A clock
+	// ("14:38:06") has two colons and never matches; ::1 stays, as 127.0.0.1
+	// does.
+	bugrepIPv6 = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)\b(?:fe80|f[cd][0-9a-f]{2}):[0-9a-f:]*[0-9a-f](?:%[0-9a-z_.-]+)?\b|\b(?:[0-9a-f]{1,4}:){3,}[0-9a-f:]*[0-9a-f](?:%[0-9a-z_.-]+)?\b`)
+	})
+	// bugrepSSID matches an "ssid=…" or "SSID: …" value, whatever network it
+	// names: the same shape a downloaded log masks (logredact.go).
+	bugrepSSID = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)\b((?:[a-z]+_)?ssid)\b(["']?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;&]+)`)
+	})
+	// bugrepWifiQuoted matches a quoted value on a Wi-Fi or hotspot line, the
+	// shape the keeper and the hotspot log a network's name in ("online on
+	// %q", "joining saved %q", "starting %q"). A quoted tool path
+	// (softap_up="…") is not a name: a quote right after '=' is left alone.
+	bugrepWifiQuoted = regexp.MustCompile(`(^|[^=\w])"([^"\n]{1,64})"`)
+	// bugrepWifiBare matches the name in the log's bare shapes: "join of …
+	// still …", "join of … failed", "save_config failed: … will not be
+	// rejoined after a reboot".
+	bugrepWifiBare = regexp.MustCompile(`(?i)\b(join of |save_config failed: )([^\n,;(]+?)(\s(?:still|failed|will)\b)`)
+	bugrepUnix     = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`(?:^|[\s"'=(])(/(?:mnt|home|root|userdata|storage|media|tmp|var|opt|usr|etc|sdcard|data|Users|Volumes|private)(?:/[^\s"'<>)]*)?)`)
 	})
 )
 
 // bugrepScrub removes what must never leave the device from text about to be
 // sent: credentials and account names (redactDiagnosticText), then URL paths
-// (with or without a scheme, in any letter case), e-mail, IP and MAC addresses
-// and absolute paths.
+// (with or without a scheme, in any letter case), e-mail, the Wi-Fi network's
+// name, IPv4 and IPv6, MAC addresses and absolute paths.
 func bugrepScrub(text string) string {
 	text = bugrepScrubKeepPaths(text)
 	text = bugrepWinAbs().ReplaceAllString(text, "[path]")
@@ -217,22 +238,51 @@ func bugrepScrub(text string) string {
 }
 
 // bugrepScrubKeepPaths is bugrepScrub without its last step: credentials, the
-// account name in a home folder, the path and query of links, e-mail, IP and
-// MAC addresses go, and file and folder names stay. A launch report
-// (launchreport.go) is about which file was not there or would not load, so it
-// keeps them; the card shows the player every line before Submit.
+// account name in a home folder, the path and query of links, e-mail, the
+// Wi-Fi network's name, IP and MAC addresses go, and file and folder names
+// stay. A launch report (launchreport.go) is about which file was not there or
+// would not load, so it keeps them; the card shows the player every line
+// before Submit.
 func bugrepScrubKeepPaths(text string) string {
 	text = redactDiagnosticText(text)
 	text = bugrepURL().ReplaceAllString(text, "$1://$2/…")
 	text = bugrepWWW().ReplaceAllString(text, "$1/…")
 	text = bugrepEmail().ReplaceAllString(text, "[email]")
 	text = bugrepMAC().ReplaceAllString(text, "[mac]")
-	return bugrepIPv4().ReplaceAllStringFunc(text, func(ip string) string {
+	text = bugrepScrubWifi(text)
+	text = bugrepIPv4().ReplaceAllStringFunc(text, func(ip string) string {
 		if ip == "0.0.0.0" || ip == "127.0.0.1" || ip == "1.1.1.1" || ip == "8.8.8.8" {
 			return ip
 		}
 		return "[ip]"
 	})
+	return bugrepIPv6().ReplaceAllString(text, "[ip]")
+}
+
+// bugrepScrubWifi masks the Wi-Fi network's name in text about to leave the
+// device. The name says where the handheld is, so it goes; the state that
+// failed stays, since that is what the report is about. A report filed from a
+// card left one in the log ("keeper: online on \"ILOVETOFU43\""), which the
+// footer said had been removed.
+func bugrepScrubWifi(text string) string {
+	if !logContainsFold(text, "wifi") && !logContainsFold(text, "hotspot") && !logContainsFold(text, "ssid") {
+		return text
+	}
+	text = bugrepSSID().ReplaceAllString(text, "${1}${2}[wifi]")
+	var sb strings.Builder
+	for _, line := range strings.SplitAfter(text, "\n") {
+		body, nl := line, ""
+		if strings.HasSuffix(line, "\n") {
+			body, nl = line[:len(line)-1], "\n"
+		}
+		if logContainsFold(body, "wifi") || logContainsFold(body, "hotspot") {
+			body = bugrepWifiQuoted.ReplaceAllString(body, "${1}\"[wifi]\"")
+			body = bugrepWifiBare.ReplaceAllString(body, "${1}[wifi]${3}")
+		}
+		sb.WriteString(body)
+		sb.WriteString(nl)
+	}
+	return sb.String()
 }
 
 // bugrepClipTail bounds a log to max bytes by dropping its oldest lines: the

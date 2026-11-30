@@ -135,14 +135,14 @@ func resultActionPills(font *ttf.Font, cardX, cardY, cardW, cardH int32) ([]sdl.
 	if font != nil {
 		widest := 0
 		for _, action := range resultActionOrder {
-			if tw, _, err := font.SizeUTF8(resultActionLabel(action)); err == nil && int(tw) > widest {
+			if tw, _, err := measureUIText(font, resultActionLabel(action)); err == nil && int(tw) > widest {
 				widest = int(tw)
 			}
 		}
 		// Every pill is as wide as the longest label any row can show, so a
 		// saved row saying "Saved" does not resize the strip.
 		for _, done := range []string{"Saved", "Queued"} {
-			if tw, _, err := font.SizeUTF8(done); err == nil && int(tw) > widest {
+			if tw, _, err := measureUIText(font, done); err == nil && int(tw) > widest {
 				widest = int(tw)
 			}
 		}
@@ -215,7 +215,7 @@ func drawResultActions(r *sdl.Renderer, config *Config, font *ttf.Font, card sdl
 		if action == resultActionQueue && queued {
 			label = "Queued"
 		}
-		tw, th, err := font.SizeUTF8(label)
+		tw, th, err := measureUIText(font, label)
 		if err != nil {
 			return
 		}

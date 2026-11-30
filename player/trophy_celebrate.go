@@ -85,6 +85,11 @@ var trophyQueue struct {
 
 // trophyEnqueue adds a celebration. The platinum always gets its own card.
 func trophyEnqueue(t trophyToast) {
+	// Trophies off: no card, and no queued card for a switch turned back on
+	// to reveal.
+	if !trophiesOn() {
+		return
+	}
 	// A Guest's trophies are thrown away with the session (profiles_store.go).
 	if profilesGuestActive() {
 		return
@@ -144,6 +149,9 @@ func trophyPointsLabel(t trophyTier) string {
 // trophyAnnounce queues the celebration for a trophy that was just earned and
 // files it in the notification centre, so it can be read again from the bell.
 func trophyAnnounce(a playtimeAchievement) {
+	if !trophiesOn() {
+		return
+	}
 	trophyAnnounceCard(a)
 	notifRecord(trophyEarnedNotice(a), notifSuccess)
 }
@@ -184,6 +192,9 @@ const trophyBurstNamed = 3
 // What a loaded save already earns never comes here: it is recorded quietly
 // (trophyCatchUpQuietly).
 func trophyAnnounceBatch(list []playtimeAchievement) {
+	if !trophiesOn() {
+		return
+	}
 	if len(list) <= trophyBurstSingles {
 		for _, a := range list {
 			trophyAnnounce(a)
@@ -270,6 +281,7 @@ func trophyCelebrateRA(title, game string, points int) {
 	})
 	// JukaHub's own RetroAchievements trophies count the unlocks a sync brings.
 	trophyEvent(tkRAUnlock)
+	eventWebhookNotify(appConfig, "trophy_unlocked", title)
 }
 
 // trophyRANewUnlocksMax bounds the cards one sync can queue; the queue folds

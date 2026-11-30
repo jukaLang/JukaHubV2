@@ -13,6 +13,58 @@ import (
 	"time"
 )
 
+func TestCommunityHomeWindowFollowsCursor(t *testing.T) {
+	tests := []struct {
+		name                    string
+		cursor, scroll, visible int
+		total                   int
+		wantScroll, wantCursor  int
+	}{
+		{"first row", 0, 0, 5, 11, 0, 0},
+		{"one past the window", 5, 0, 5, 11, 1, 5},
+		{"last row", 10, 0, 5, 11, 6, 10},
+		{"back above the window", 2, 6, 5, 11, 2, 2},
+		{"stale scroll is clamped", 10, 99, 5, 11, 6, 10},
+		{"cursor past the end", 99, 0, 5, 11, 6, 10},
+		{"negative cursor", -3, 0, 5, 11, 0, 0},
+		{"window taller than list", 2, 4, 20, 11, 0, 2},
+		{"empty list", 0, 0, 5, 0, 0, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotScroll, gotCursor := communityHomeWindow(tt.cursor, tt.scroll, tt.visible, tt.total)
+			if gotScroll != tt.wantScroll || gotCursor != tt.wantCursor {
+				t.Fatalf("window = (%d, %d), want (%d, %d)", gotScroll, gotCursor, tt.wantScroll, tt.wantCursor)
+			}
+		})
+	}
+}
+
+func TestCommunityHomePageMovesCursorWithWindow(t *testing.T) {
+	tests := []struct {
+		name                                  string
+		cursor, scroll, delta, visible, total int
+		wantScroll, wantCursor                int
+	}{
+		{"page down from the top", 0, 0, 5, 5, 11, 5, 5},
+		{"page up from the bottom", 10, 6, -5, 5, 11, 1, 5},
+		{"wheel down", 0, 0, 3, 5, 11, 3, 3},
+		{"wheel up keeps an in-window cursor", 4, 3, -3, 5, 11, 0, 4},
+		{"page down at the end clamps", 10, 6, 5, 5, 11, 6, 10},
+		{"page up at the start clamps", 0, 0, -5, 5, 11, 0, 0},
+		{"window taller than list", 2, 0, 5, 20, 11, 0, 2},
+		{"empty list", 0, 0, 5, 5, 0, 0, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotScroll, gotCursor := communityHomePage(tt.cursor, tt.scroll, tt.delta, tt.visible, tt.total)
+			if gotScroll != tt.wantScroll || gotCursor != tt.wantCursor {
+				t.Fatalf("page = (%d, %d), want (%d, %d)", gotScroll, gotCursor, tt.wantScroll, tt.wantCursor)
+			}
+		})
+	}
+}
+
 func TestDiagnosticsTextRedactsConfigValues(t *testing.T) {
 	withTempPatchState(t) // DiagnosticsText creates patch/ state folders
 	config := &Config{

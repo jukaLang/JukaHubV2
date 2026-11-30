@@ -46,3 +46,52 @@ func TestDolphinGraphicsDiagnosisUsesAcceptedContext(t *testing.T) {
 		t.Fatal("a start without any accepted context lost its GPU diagnosis")
 	}
 }
+
+// JH-KAZ2G3: RetroArch refused ARMSX2's Vulkan context in the same words it
+// refuses a desktop-OpenGL core, and the card told the player a Vulkan core
+// needed desktop OpenGL and should be rolled back.
+func TestGameDiagGPUIssueReadsTheContextAskedFor(t *testing.T) {
+	cases := []struct {
+		name  string
+		lines []string
+		desk  bool
+	}{
+		{"vulkan refused on one line", []string{
+			`[ERROR] Requesting Vulkan context, but RetroArch has no Vulkan context driver. Cannot use HW context.`,
+		}, false},
+		{"vulkan refused on the next line", []string{
+			`[ERROR] Requesting Vulkan context.`,
+			`[ERROR] Cannot use HW context.`,
+		}, false},
+		{"a newer OpenGL ES version refused", []string{
+			`[ERROR] Requesting OpenGLES3.2 context, but RetroArch is compiled against a lesser version. Cannot use HW context.`,
+		}, false},
+		{"a Vulkan context it could not verify", []string{
+			`[libretro ERROR] Requesting Vulkan context.`,
+			`[libretro ERROR] Verification of HW context failed.`,
+		}, false},
+		{"desktop OpenGL refused on one line", []string{
+			`[ERROR] Requesting OpenGL context, but RetroArch is compiled against OpenGLES. Cannot use HW context.`,
+		}, true},
+		{"desktop OpenGL refused on the next line", []string{
+			`[ERROR] Requesting OpenGL context.`,
+			`[ERROR] Cannot use HW context.`,
+		}, true},
+		{"desktop OpenGL refused after other attempts", []string{
+			`[ERROR] Requesting OpenGLES3 context.`,
+			`[INFO] Requesting OpenGLES3 context.`,
+			`[ERROR] Requesting OpenGL context, but RetroArch is compiled against OpenGLES. Cannot use HW context.`,
+		}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			issue, ok := gameDiagGPULogIssue(c.lines)
+			if ok != c.desk {
+				t.Fatalf("issue = %v (%+v), want a desktop OpenGL finding: %v", ok, issue, c.desk)
+			}
+			if ok && !strings.Contains(strings.ToLower(issue.Title), "desktop opengl") {
+				t.Fatalf("title = %q, want the desktop OpenGL finding", issue.Title)
+			}
+		})
+	}
+}

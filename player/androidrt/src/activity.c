@@ -110,6 +110,139 @@ static void deliverWindowCreated(ANativeActivity *activity, ANativeWindow *windo
     if (cbs(activity)->onContentRectChanged) cbs(activity)->onContentRectChanged(activity, &activity->contentRect);
 }
 
+/* Android posts APP_CMD_WINDOW_REDRAW_NEEDED for a live surface, and a
+ * NativeActivity app renders on it (Slint's window adapter draws exactly
+ * here). The runner is the framework: with the window up and focused it asks
+ * for a frame at the display rate, which is what the framework's VSYNC does
+ * on a device. */
+static void deliverRedraw(ANativeActivity *activity) {
+    ANativeWindow *w = android_currentWindow();
+    if (!w) return;
+    if (cbs(activity)->onNativeWindowRedrawNeeded) cbs(activity)->onNativeWindowRedrawNeeded(activity, w);
+}
+
+/* ── an app whose lifecycle callback never returns ─────────────────────
+ * A NativeActivity app normally hands its loop to its own thread and returns
+ * from onCreate/onStart, so the framework thread goes on to deliver onResume
+ * and the window. Some titles run the whole loop inside a callback instead:
+ * Penguin Dash's Rust entry blocks in onStart. The framework thread is then
+ * inside the app's code forever, the window the loop would have created never
+ * exists, and the app waits for a surface that cannot arrive — a hang, which
+ * this runtime must not do. (On a device that pattern is an ANR; the app never
+ * gets a window there at all.)
+ *
+ * The helper below stands in for the framework from its own thread: if the
+ * main thread is still inside a lifecycle callback after 500 ms, it creates the
+ * surface and delivers onNativeWindowCreated + focus once. Apps that return
+ * from their callbacks reach the loop first and set g_loopStarted, and the
+ * helper exits without doing anything — their order (resume, input queue,
+ * window, focus) is unchanged.
+ */
+static pthread_mutex_t g_windowLock = PTHREAD_MUTEX_INITIALIZER;
+static int g_loopStarted, g_windowDelivered, g_focused, g_resumed, g_inputQueueDelivered;
+static AInputQueue *g_queue;
+
+static void deliverResumeOnce(ANativeActivity *activity) {
+    if (g_resumed) return;
+    g_resumed = 1;
+    trace("onResume");
+    if (cbs(activity)->onResume) cbs(activity)->onResume(activity);
+    apak_jniEvent(APAK_JNI_EV_RESUME);
+}
+
+/* The queue exists before the window, the order the glue relies on (it attaches
+ * the queue to its looper when APP_CMD_INPUT_CHANGED arrives). */
+static void deliverInputQueueOnce(ANativeActivity *activity) {
+    if (g_inputQueueDelivered) return;
+    g_inputQueueDelivered = 1;
+    g_queue = android_inputQueueCreate();
+    if (!g_queue) return;
+    activity->inputQueue = g_queue;
+    trace("onInputQueueCreated");
+    if (cbs(activity)->onInputQueueCreated) cbs(activity)->onInputQueueCreated(activity, g_queue);
+}
+
+static void deliverWindowOnce(ANativeActivity *activity) {
+    pthread_mutex_lock(&g_windowLock);
+    if (g_windowDelivered) {
+        pthread_mutex_unlock(&g_windowLock);
+        return;
+    }
+    g_windowDelivered = 1;
+    pthread_mutex_unlock(&g_windowLock);
+    deliverWindowCreated(activity, android_currentWindow());
+}
+
+static void deliverFocusOnce(ANativeActivity *activity) {
+    if (g_focused) return;
+    g_focused = 1;
+    trace("onWindowFocusChanged(1)");
+    if (cbs(activity)->onWindowFocusChanged) cbs(activity)->onWindowFocusChanged(activity, 1);
+}
+
+struct EarlyPresent {
+    ANativeActivity *activity;
+    ActivityRunner *runner;
+};
+
+static void *blockedLifecycleThread(void *arg) {
+    struct EarlyPresent *p = (struct EarlyPresent *)arg;
+    ANativeActivity *activity = p->activity;
+    struct timespec step = {0, 10 * 1000 * 1000};
+    int i, started, done;
+    /* 2 s, not 500 ms: the ordinary path reaches the loop well inside this even
+     * under qemu, so an app that is merely slow never sees a callback arrive
+     * from this thread. Only an app whose callback has not returned after two
+     * seconds — the hang this exists to prevent — gets the takeover. */
+    for (i = 0; i < 200; i++) {
+        pthread_mutex_lock(&g_windowLock);
+        started = g_loopStarted;
+        pthread_mutex_unlock(&g_windowLock);
+        if (started) return NULL;
+        nanosleep(&step, NULL);
+    }
+    pthread_mutex_lock(&g_windowLock);
+    started = g_loopStarted;
+    done = g_windowDelivered;
+    pthread_mutex_unlock(&g_windowLock);
+    if (started) return NULL;
+    if (done)
+        fprintf(stderr,
+                "[androidrt] lifecycle: the app is still inside a lifecycle callback after 2 s — "
+                "the surface exists; the framework keeps ticking it from here so it can draw\n");
+    else
+        fprintf(stderr,
+                "[androidrt] lifecycle: the app is still inside a lifecycle callback after 2 s — "
+                "the surface is created and delivered from the framework thread so it can draw\n");
+    deliverWindowOnce(activity);
+    deliverFocusOnce(activity);
+
+    /* The main thread is inside the app's own loop, so the framework work that
+     * would normally follow the lifecycle — the display's frame tick and Java
+     * callbacks posted to the main thread — happens here instead, until the
+     * app unwinds (or the loop below takes over, if it ever does). This is the
+     * same redraw pump the main loop runs at ~60 Hz. */
+    {
+        struct timespec tick = {0, 16 * 1000 * 1000};
+        while (__atomic_load_n(&p->runner->running, __ATOMIC_ACQUIRE)) {
+            pthread_mutex_lock(&g_windowLock);
+            started = g_loopStarted;
+            pthread_mutex_unlock(&g_windowLock);
+            if (started || !android_currentWindow()) break;
+            apak_jniPump();
+            deliverRedraw(activity);
+            nanosleep(&tick, NULL);
+        }
+    }
+    return NULL;
+}
+
+static int64_t monoMs(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
 static void deliverWindowDestroyed(ANativeActivity *activity, ANativeWindow *window) {
     if (!window) return;
     trace("onNativeWindowDestroyed");
@@ -128,9 +261,8 @@ void runOneActivity(ActivityRunner *runner, void *onCreateVoid, void *onFrameVoi
     frame_hook_t onFrame = (frame_hook_t)onFrameVoid;
     int smokeLimit = envInt("ANDROIDRT_SMOKE_FRAMES");
     int smokeInput = envInt("ANDROIDRT_SMOKE_INPUT");
-    int iteration = 0, focused = 0;
+    int iteration = 0;
     ANativeActivity activity;
-    AInputQueue *queue;
     int winW = 1280, winH = 720;
 
     /* Android's UI thread already owns an ALooper before NativeActivity's
@@ -161,6 +293,23 @@ void runOneActivity(ActivityRunner *runner, void *onCreateVoid, void *onFrameVoi
 
     android_activityInit(&activity, runner);
 
+    /* The surface exists before the app's code runs, and a helper thread can
+     * deliver it if a lifecycle callback never returns (see the note above).
+     * Android's own order still holds: the *callbacks* arrive after resume. */
+    apak_devicePanel(&winW, &winH); /* ANDROIDRT_WINDOW, ANDROIDPAK_PANEL, the measured panel */
+    android_windowBackend(winW, winH);
+    pthread_mutex_lock(&g_windowLock);
+    g_loopStarted = g_windowDelivered = g_focused = g_resumed = g_inputQueueDelivered = 0;
+    g_queue = NULL;
+    pthread_mutex_unlock(&g_windowLock);
+    {
+        static struct EarlyPresent early; /* one activity per process, as on a device */
+        pthread_t helper;
+        early.activity = &activity;
+        early.runner = runner;
+        if (pthread_create(&helper, NULL, blockedLifecycleThread, &early) == 0) pthread_detach(helper);
+    }
+
     apak_jniEvent(APAK_JNI_EV_BEFORE_ONCREATE);
     trace("onCreate");
 #if defined(__linux__)
@@ -173,25 +322,26 @@ void runOneActivity(ActivityRunner *runner, void *onCreateVoid, void *onFrameVoi
     apak_jniExceptionReport(activity.env, "onCreate");
     apak_jniEvent(APAK_JNI_EV_AFTER_ONCREATE);
 
+    /* The surface is handed over before onStart: a NativeActivity's window
+     * object exists by then (it is created with the activity; the platform only
+     * defers the *callback*), and a glue that reports "resumed" from this point
+     * on — android-activity does — otherwise tells the app it is ready while the
+     * window it reads is still null, which is how a title ends up calling
+     * eglCreateWindowSurface(display, config, NULL): a real driver refuses that
+     * with EGL_BAD_NATIVE_WINDOW. Delivering it first makes the app's own
+     * resumed/window state agree with the surface the runtime owns. */
+    deliverWindowOnce(&activity);
     trace("onStart");
     if (cbs(&activity)->onStart) cbs(&activity)->onStart(&activity);
-    trace("onResume");
-    if (cbs(&activity)->onResume) cbs(&activity)->onResume(&activity);
-    apak_jniEvent(APAK_JNI_EV_RESUME);
+    deliverResumeOnce(&activity);
+    deliverInputQueueOnce(&activity);
 
-    /* The queue exists before the window, the order the glue relies on (it
-     * attaches the queue to its looper when APP_CMD_INPUT_CHANGED arrives). */
-    queue = android_inputQueueCreate();
-    if (queue) {
-        activity.inputQueue = queue;
-        trace("onInputQueueCreated");
-        if (cbs(&activity)->onInputQueueCreated) cbs(&activity)->onInputQueueCreated(&activity, queue);
-    }
-
-    apak_devicePanel(&winW, &winH); /* ANDROIDRT_WINDOW, ANDROIDPAK_PANEL, the measured panel */
     fprintf(stderr, "[androidrt] lifecycle: window %dx%d\n", winW, winH);
-    android_windowBackend(winW, winH);
     runner_post(APP_EVENT_WINDOW_CREATE);
+
+    pthread_mutex_lock(&g_windowLock);
+    g_loopStarted = 1;
+    pthread_mutex_unlock(&g_windowLock);
 
     while (runner->running) {
         int event;
@@ -207,15 +357,24 @@ void runOneActivity(ActivityRunner *runner, void *onCreateVoid, void *onFrameVoi
             smokeInput = 0;
         }
         apak_jniPump(); /* Java-side callbacks posted to the main thread */
+        {
+            static int64_t nextRedraw;
+            static int redrawAnnounced;
+            int64_t now = monoMs();
+            if (g_focused && android_currentWindow() && now >= nextRedraw) {
+                if (!redrawAnnounced) {
+                    trace("onNativeWindowRedrawNeeded (the runner asks for a frame at ~60 Hz)");
+                    redrawAnnounced = 1;
+                }
+                nextRedraw = now + 16;
+                deliverRedraw(&activity);
+            }
+        }
         event = runner_poll();
         switch (event) {
             case APP_EVENT_WINDOW_CREATE:
-                deliverWindowCreated(&activity, android_currentWindow());
-                if (!focused) {
-                    trace("onWindowFocusChanged(1)");
-                    if (cbs(&activity)->onWindowFocusChanged) cbs(&activity)->onWindowFocusChanged(&activity, 1);
-                    focused = 1;
-                }
+                deliverWindowOnce(&activity);
+                deliverFocusOnce(&activity);
                 break;
             case APP_EVENT_WINDOW_RESIZE:
                 if (cbs(&activity)->onNativeWindowResized)
@@ -247,7 +406,7 @@ void runOneActivity(ActivityRunner *runner, void *onCreateVoid, void *onFrameVoi
         return;
     }
 
-    if (focused) {
+    if (g_focused) {
         trace("onWindowFocusChanged(0)");
         if (cbs(&activity)->onWindowFocusChanged) cbs(&activity)->onWindowFocusChanged(&activity, 0);
     }

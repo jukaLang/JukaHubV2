@@ -10,6 +10,7 @@
 #   4. the glibc-linked lifecycle game (host-loader path)
 #  4b. the JNI environment with the Minecraft class pack (fake_jnigame.c)
 #  4c. the androidx GameActivity bridge (fake_gameact.c)
+#  4d. the SDL2 driver: SDLActivity's Java side in C (fake_sdl2app.c)
 #   5. NDK-shaped games linked against versioned stub libc.so/liblog.so/...:
 #      --scan report, the full compat suite, trap/zero/strict policies
 #   6. the android_native_app_glue contract game (looper, input, choreographer)
@@ -43,14 +44,44 @@ WARN="-Wall -Wextra -Wno-unused-parameter"
 TO=""
 command -v timeout >/dev/null 2>&1 && TO="timeout 120"
 
+# ── where the suite can actually run ───────────────────────────────────
+# Half of this file needs an ELF loader, epoll/uinput and a DRM/GBM stack to
+# test against, so it needs Linux. A Windows host with WSL has that Linux right
+# here: re-execute the suite inside the distribution and report its status, so
+# `sh tests/smoke/run-smoke.sh` is the whole suite on this machine instead of a
+# legacy subset with a skip line. ANDROIDRT_SMOKE_WSL names the distribution
+# (default Ubuntu-24.04); ANDROIDRT_SMOKE_WSL=no keeps the MinGW subset.
+case "$(uname -s)" in
+    *MINGW* | *MSYS* | CYGWIN*)
+        if [ "${ANDROIDRT_SMOKE_WSL:-auto}" != no ] && command -v wsl.exe >/dev/null 2>&1; then
+            _distro="${ANDROIDRT_SMOKE_WSL:-Ubuntu-24.04}"
+            if wsl.exe -d "$_distro" -e sh -c 'command -v cc >/dev/null && command -v readelf >/dev/null && command -v file >/dev/null' >/dev/null 2>&1; then
+                _win=$(cygpath -m "$HERE" 2>/dev/null || printf '%s' "$HERE")
+                _wsl=$(wsl.exe -d "$_distro" wslpath -u "$_win" 2>/dev/null | tr -d '\r')
+                if [ -n "$_wsl" ]; then
+                    echo "== this host has Linux ($_distro): the full suite runs there =="
+                    wsl.exe -d "$_distro" -e sh -c "cd '$_wsl' && exec sh run-smoke.sh"
+                    exit $?
+                fi
+            fi
+            echo "NOTE: no Linux host with cc/readelf/file in WSL (tried $_distro) — running the Windows subset"
+        fi
+        ;;
+esac
+
 rm -rf "$WORK"
 mkdir -p "$LIBDIR" "$STAGED/assets" "$WORK/stubs"
 printf 'hello androidrt\n' > "$STAGED/assets/hello.txt"
 
 PASSED=0
 FAILED=0
+SKIPPED=0
 pass() { echo "PASS: $1"; PASSED=$((PASSED + 1)); }
 fail() { echo "FAIL: $1"; FAILED=$((FAILED + 1)); }
+# skip <what>: a case that could not run. Not a pass: the summary refuses to
+# report green while any case was skipped, so a host that lacks a facility can
+# never again look like a suite that checked it.
+skip() { echo "SKIP: $1"; SKIPPED=$((SKIPPED + 1)); }
 # run_to <log> <command...>: run it, keep its output, put the status in RC
 run_to() {
     _log="$1"
@@ -88,6 +119,9 @@ case "$(uname -s)" in
     *) PLATFORM=linux ;;
 esac
 
+JNILIBS=""
+if [ "$PLATFORM" = linux ]; then JNILIBS="-ldl -lm"; fi
+
 MAPBIN="$WORK/gamepadmap"
 [ "$PLATFORM" = windows ] && MAPBIN="$MAPBIN.exe"
 $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/fake_gamepadmap.c" "$SRC/gamepadmap.c" \
@@ -95,35 +129,364 @@ $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/fake_gamepadmap.c" "$SRC/gamepadmap
 run_to "$WORK/gamepadmap.log" "$MAPBIN"
 expect_rc "controller mapping and axis calibration" 0
 
+# ── 0a. the WAV decoder and mixer behind SoundPool ──────────────
+# android.media.SoundPool plays a game's own WAV effects (src/wavmix.c). The
+# test builds the WAV variants a title ships, decodes them, and mixes frames
+# itself, so the level, panning, rate and looping are checked as numbers.
+# Without a sound device the mixer paces silently, which is this host.
+echo "== SoundPool: the WAV decoder and mixer =="
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/wavmix_test.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/dlport.c" \
+    -o "$WORK/wavmix" $JNILIBS -pthread -lm
+run_to "$WORK/wavmix.log" "$WORK/wavmix"
+expect_rc "the WAV decoder and mixer" 0
+expect "every mixer check passed" "$WORK/wavmix.log" "SUCCESS: every wavmix check passed"
+if grep -q '^FAIL: ' "$WORK/wavmix.log"; then grep '^FAIL: ' "$WORK/wavmix.log"; fi
+
+# ── 0. the services an app asks for at startup ────────────────────────
+# jnibase.c answers getSystemService for connectivity, power (and its wake
+# lock), the vibrator, the battery and the display, plus android.os.Environment
+# — the classes a native app that is not a game reaches for before its first
+# frame. The test drives them through the JNIEnv function table the way
+# compiled JNI code does, with no runner, device or GPU involved.
+echo "== JNI services: what getSystemService answers =="
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jniservices_test.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+    "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
+    "$SRC/logshim.c" \
+    -o "$WORK/jniservices" $JNILIBS -pthread -lm
+rm -rf "$WORK/jnisvc"
+run_to "$WORK/jniservices.log" env JNISERVICES_ROOT="$WORK/jnisvc" "$WORK/jniservices"
+expect_rc "the services an app asks for answer" 0
+expect "every service check passed" "$WORK/jniservices.log" "SUCCESS: every service check passed"
+if grep -q '^FAIL: ' "$WORK/jniservices.log"; then grep '^FAIL: ' "$WORK/jniservices.log"; fi
+
+# ── 0b. the DEX class loader a title loads its own Java through ───────
+# A title can carry Java inside its native library as a DEX and load it at
+# run time (Slint does, so Cedinia does): InMemoryDexClassLoader /
+# DexClassLoader, Class.forName(name, false, loader), loadClass(). Its Java
+# never runs here, so the class is a phantom — but the Rect and String the app
+# dereferences must be real, and the loader must not leave an exception.
+echo "== JNI DEX loader: a title's own Java, loaded at startup =="
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jnidexloader_test.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+    "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
+    "$SRC/logshim.c" \
+    -o "$WORK/jnidexloader" $JNILIBS -pthread -lm
+rm -rf "$WORK/jnisvc-dl"
+run_to "$WORK/jnidexloader.log" env JNISERVICES_ROOT="$WORK/jnisvc-dl" "$WORK/jnidexloader"
+expect_rc "a DEX class loader answers the startup path" 0
+expect "every DEX loader check passed" "$WORK/jnidexloader.log" "SUCCESS: every DEX loader check passed"
+expect "a shell activity's path getters answer the runtime's directories" "$WORK/jnidexloader.log" \
+    "PASS: getUserDataPath() answers the runtime's data directory"
+expect "the shell's panel metrics answer the runtime's panel" "$WORK/jnidexloader.log" \
+    "PASS: getDisplayWidth() is the panel's width"
+if grep -q '^FAIL: ' "$WORK/jnidexloader.log"; then grep '^FAIL: ' "$WORK/jnidexloader.log"; fi
+
+# ── 0c. the null GLES a real title draws against ────────────
+# A title's gl* imports are bound to whatever libGLESv2 beside the chosen EGL
+# exports; a function missing from the mock is not a build error here, it is
+# "undefined symbol" in a title's run and a zero at the call. This names the
+# surface raylib (Glory of Rome) and wgpu (GameBase) need, so losing one fails
+# at the link instead of de-fanging the next run.
+echo "== null GLES: the surface a real renderer asks for =="
+$CC -O0 -g -std=gnu11 $WARN "$HERE/mockgl_test.c" "$HERE/mock_gles.c" -o "$WORK/mockgl"
+run_to "$WORK/mockgl.log" "$WORK/mockgl"
+expect_rc "the null GLES answers its whole surface" 0
+expect "every null-GLES check passed" "$WORK/mockgl.log" "SUCCESS: every null-GLES check passed"
+if grep -q '^FAIL: ' "$WORK/mockgl.log"; then grep '^FAIL: ' "$WORK/mockgl.log"; fi
+
+# ── 0a2. assets read out of a real APK, every deflate shape ───────────
+# An app's assets live inside its APK and are nearly all DEFLATE, so the
+# runtime decodes them itself (src/inflate.c) instead of depending on the
+# firmware's zlib. The test writes a real zip whose entries are stored, a
+# fixed-Huffman block, a dynamic-Huffman block, several blocks in one stream
+# and an entry far from the start of the file, then reads them back through
+# apkzip and requires the exact bytes; bad streams must be clean errors.
+# With a real APK it then decodes every entry that archive declares.
+APK="${ANDROIDRT_APK:-}"
+for candidate in "$HERE/../../../../tmp/apkstore-trial/penguin.apk" "$HERE/fixtures/penguin-dash.apk"; do
+    if [ -z "$APK" ] && [ -f "$candidate" ]; then APK="$candidate"; fi
+done
+echo "== APK assets: stored, fixed, dynamic, multi-block =="
+APKZIP_TEST="$WORK/apkzip_test"
+[ "$PLATFORM" = windows ] && APKZIP_TEST="$APKZIP_TEST.exe"
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/apkzip_test.c" "$SRC/apkzip.c" "$SRC/inflate.c" \
+    -o "$APKZIP_TEST" -pthread
+APKZIP_ARGS="$WORK/apk-assets.zip"
+if [ -n "${APK:-}" ] && [ -f "$APK" ]; then APKZIP_ARGS="$APKZIP_ARGS $APK"; fi
+run_to "$WORK/apkzip.log" "$APKZIP_TEST" $APKZIP_ARGS
+expect_rc "the APK entry reader" 0
+expect "every entry shape decodes to exact bytes" "$WORK/apkzip.log" \
+    "SUCCESS: every APK entry check passed"
+expect "a fixed-Huffman entry decodes" "$WORK/apkzip.log" \
+    "PASS: a fixed-Huffman entry decodes to exact bytes"
+expect "a dynamic-Huffman entry decodes" "$WORK/apkzip.log" \
+    "PASS: a dynamic-Huffman entry decodes to exact bytes"
+expect "a multi-block entry decodes" "$WORK/apkzip.log" \
+    "PASS: a multi-block entry decodes to exact bytes"
+expect "an entry at a non-zero offset decodes" "$WORK/apkzip.log" \
+    "PASS: an entry at a non-zero offset decodes to exact bytes"
+expect "a truncated stream is a clean error" "$WORK/apkzip.log" \
+    "PASS: a truncated stream is a clean error with a reason"
+if [ -z "${APK:-}" ] || [ ! -f "$APK" ]; then
+    echo "  (no APK on this host: the fixture archive is the whole check)"
+else
+    expect "every entry in the real APK decodes to its declared size" "$WORK/apkzip.log" \
+        "PASS: every entry in the real APK decodes to its declared size"
+fi
+if grep -q '^FAIL: ' "$WORK/apkzip.log"; then grep '^FAIL: ' "$WORK/apkzip.log"; fi
+
+# ── 0b. one real title's Java surface, measured from its APK ──────────
+# Penguin Dash is the store's tested free game. Its classes.dex holds only
+# BuildConfig/R, so it starts in native code, and its library names exactly
+# three framework classes (java/lang/String, android/media/SoundPool,
+# android/media/MediaPlayer). Those names are read back out of the APK here
+# when one is available, and every call the app makes on them is then driven
+# through the JNIEnv tables with GetMethodID — an instance lookup, so a
+# member registered as static by mistake would not be found. The report the
+# run prints must say zero unknown classes and zero unimplemented members.
+echo "== Penguin Dash: the Java surface its APK asks for =="
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jniapp_test.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+    "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
+    "$SRC/logshim.c" \
+    -o "$WORK/jniapp" $JNILIBS -pthread -lm
+rm -rf "$WORK/jniapp-roots"
+# No extracted .so and no extracted effect: the library, the surface and the
+# effect all come out of the archive through apkzip + inflate.c.
+run_to "$WORK/jniapp.log" env JNISERVICES_ROOT="$WORK/jniapp-roots" "$WORK/jniapp" "$APK"
+expect_rc "Penguin Dash's startup JNI calls answer" 0
+expect "every call the app makes is implemented" "$WORK/jniapp.log" "SUCCESS: Penguin Dash's startup path is answered"
+expect "its compatibility report is clean" "$WORK/jniapp.log" \
+    "report: 0 unknown classes, 0 APK classes without implementation, 0 unimplemented members (0 called)"
+if [ -n "$APK" ]; then
+    expect "the surface was read out of the APK" "$WORK/jniapp.log" "the library asks for android/media/SoundPool"
+    expect "the game's effect is read from inside the APK" "$WORK/jniapp.log" \
+        "PASS: AAsset_read returns exactly the archive's bytes"
+    expect "SoundPool decodes the effect straight from the APK" "$WORK/jniapp.log" \
+        "PASS: SoundPool.load decodes it straight out of the APK"
+    expect "the decoded effect is the file's own length" "$WORK/jniapp.log" \
+        "PASS: the decoded effect is the file's own length"
+fi
+if grep -q '^FAIL: ' "$WORK/jniapp.log"; then grep '^FAIL: ' "$WORK/jniapp.log"; fi
+
+# ── 0c. a second real app, measured from its own library ─────────────
+# GameBase ships no DEX at all: a manifest, assets, and one 94 MB
+# lib/arm64-v8a/libgame_base.so (a Rust game on the jni crate). Its Java
+# surface is read out of that library and driven through the JNIEnv tables —
+# the Activity's window, decor view, assets and Application, the
+# KeyCharacterMap and InputDevice an android-activity launch asks for,
+# Build$VERSION.SDK_INT, and the audio devices an audio backend enumerates
+# before it opens a stream. The compatibility report must stay clean.
+GAMEAPK="${ANDROIDRT_GAME_APK:-}"
+if [ -z "$GAMEAPK" ] && [ -f "$HERE/../../../../tmp/apkstore-trial/gamebase.apk" ]; then
+    GAMEAPK="$HERE/../../../../tmp/apkstore-trial/gamebase.apk"
+fi
+if [ -n "$GAMEAPK" ] && [ -f "$GAMEAPK" ]; then
+    echo "== GameBase: a second app's Java surface, measured from its library =="
+    JNIGAME_BIN="$WORK/jnigame"
+    [ "$PLATFORM" = windows ] && JNIGAME_BIN="$JNIGAME_BIN.exe"
+    $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jnigame_test.c" \
+        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+        "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
+        -o "$JNIGAME_BIN" $JNILIBS -pthread -lm
+    rm -rf "$WORK/jnigame-root"
+    run_to "$WORK/jnigame.log" env JNIGAME_ROOT="$WORK/jnigame-root" "$JNIGAME_BIN" "$GAMEAPK"
+    expect_rc "the second app's measured calls answer" 0
+    expect "its surface is answered" "$WORK/jnigame.log" \
+        "SUCCESS: the second app's measured Java surface is answered"
+    expect "its compatibility report is clean" "$WORK/jnigame.log" \
+        "report: 0 unknown classes, 0 APK classes without implementation, 0 unimplemented members (0 called)"
+    expect "its audio devices enumerate" "$WORK/jnigame.log" \
+        "PASS: AudioManager.getDevices() lists the speaker and the microphone"
+    if grep -q '^FAIL: ' "$WORK/jnigame.log"; then grep '^FAIL: ' "$WORK/jnigame.log"; fi
+else
+    echo "== GameBase: skipped (no gamebase.apk on this host) =="
+fi
+
+# ── 0d. a shipped title's music: Ogg Vorbis out of the APK, decoded ────
+# Penguin Dash's effects are WAV; its ten music tracks are Ogg Vorbis, and it
+# plays them through android.media.MediaPlayer (SFML's sf::Music hands the file
+# to MediaPlayer on Android). The test reads two real tracks out of the APK —
+# one 44.1 kHz, one already 48 kHz — decodes them through the mixer's PCM entry
+# point, checks the decoded length against the stream's own granule position,
+# mixes a second of it and requires audible RMS, then drives MediaPlayer's
+# setDataSource/prepare/start/getDuration/getCurrentPosition/seekTo/pause/
+# release through the JNIEnv tables and mixes the player's own audio.
+MUSICAPK="${ANDROIDRT_MUSIC_APK:-}"
+if [ -z "$MUSICAPK" ] && [ -f "$HERE/../../../../tmp/apkstore-trial/penguin.apk" ]; then
+    MUSICAPK="$HERE/../../../../tmp/apkstore-trial/penguin.apk"
+fi
+if [ -n "$MUSICAPK" ] && [ -f "$MUSICAPK" ]; then
+    echo "== Ogg Vorbis music: a real title's tracks, decoded and played =="
+    OGGBIN="$WORK/oggmusic"
+    [ "$PLATFORM" = windows ] && OGGBIN="$OGGBIN.exe"
+    $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/oggmusic_test.c" \
+        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+        "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
+        -o "$OGGBIN" $JNILIBS -pthread -lm
+    rm -rf "$WORK/oggmusic-root"
+    run_to "$WORK/oggmusic.log" env OGGMUSIC_ROOT="$WORK/oggmusic-root" "$OGGBIN" "$MUSICAPK"
+    expect_rc "a real title's music decodes and plays" 0
+    expect "the decoded track is audible" "$WORK/oggmusic.log" \
+        "PASS: assets/music/race1-jt.ogg's decoded PCM is audible (nonzero RMS)"
+    expect "its duration is the file's own" "$WORK/oggmusic.log" \
+        "getDuration() is the decoded track's real length"
+    expect "its music reaches the sink through MediaPlayer" "$WORK/oggmusic.log" \
+        "the player's music reaches the sink as audible PCM"
+    if grep -q '^FAIL: ' "$WORK/oggmusic.log"; then grep '^FAIL: ' "$WORK/oggmusic.log"; fi
+else
+    echo "== Ogg Vorbis music: skipped (no penguin.apk on this host) =="
+fi
+
+# ── 0e. a second title's own audio: GameBase's bounce.wav ────────────
+# GameBase is Bevy → cpal → oboe → OpenSL ES: it decodes its own sound and
+# pushes float32 through an Android simple buffer queue. The test reads
+# assets/bounce.wav out of the APK, decodes it through the mixer's PCM entry
+# point (length checked against the RIFF header, not the decoder), answers the
+# AudioTrack.getMinBufferSize probe cpal makes before it picks a stream config
+# (96 kHz refused, 48 kHz stereo float32 accepted, so the app lands on the
+# mixer's own rate), then creates a player exactly as oboe does — PCM_EX
+# float32, ANDROIDSIMPLEBUFFERQUEUE, ANDROIDCONFIGURATION — and requires the
+# title's own samples to reach the mixer with the play interface reporting the
+# track's position, state and buffer callbacks. MediaPlayer on the same asset
+# closes the loop on duration and isPlaying.
+if [ -n "$GAMEAPK" ] && [ -f "$GAMEAPK" ]; then
+    echo "== GameBase audio: its bounce.wav, from the APK to the sink =="
+    GBAUDIO_BIN="$WORK/gbaudio"
+    [ "$PLATFORM" = windows ] && GBAUDIO_BIN="$GBAUDIO_BIN.exe"
+    $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/gbaudio_test.c" \
+        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+        "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" "$SRC/openslessim.c" \
+        -o "$GBAUDIO_BIN" $JNILIBS -pthread -lm
+    mkdir -p "$WORK/gbaudio-root"
+    # The mixer's writer thread is off so the probe drives the mix itself and
+    # nothing here depends on wall-clock pacing; the archive is the title's.
+    run_to "$WORK/gbaudio.log" env WAVMIX_NO_THREAD=1 ANDROIDPAK_APK="$GAMEAPK" \
+        GBAUDIO_ROOT="$WORK/gbaudio-root" "$GBAUDIO_BIN" "$GAMEAPK"
+    expect_rc "GameBase's own audio decodes and reaches the sink" 0
+    expect "its asset decodes through the mixer's PCM entry point" "$WORK/gbaudio.log" \
+        "PASS: the mixer decodes bounce.wav through its PCM entry point"
+    expect "the decoded length is the header's own 180 ms" "$WORK/gbaudio.log" \
+        "PASS: the decoded length is the header's own 180 ms"
+    expect "the decoded PCM is audible" "$WORK/gbaudio.log" \
+        "PASS: the decoded PCM is audible (nonzero RMS)"
+    expect "the app's PCM_EX float32 player is created" "$WORK/gbaudio.log" \
+        "PASS: CreateAudioPlayer takes Android's buffer queue + PCM_EX float32"
+    expect "the app's float32 PCM is audible through the mixer" "$WORK/gbaudio.log" \
+        "PASS: the app's own audio reaches the mixer and is audible"
+    expect "every enqueued buffer called back" "$WORK/gbaudio.log" \
+        "PASS: every enqueued buffer completed and called back"
+    expect "the player reports the track's own position" "$WORK/gbaudio.log" \
+        "PASS: GetPosition reaches the track's own 180 ms"
+    expect "96 kHz is refused so the app lands on 48 kHz" "$WORK/gbaudio.log" \
+        "PASS: 96 kHz is refused (the board's codec cannot play it)"
+    expect "MediaPlayer reports the asset's duration" "$WORK/gbaudio.log" \
+        "PASS: getDuration() is the file's own length"
+    if grep -q '^FAIL: ' "$WORK/gbaudio.log"; then grep '^FAIL: ' "$WORK/gbaudio.log"; fi
+else
+    echo "== GameBase audio: skipped (no gamebase.apk on this host) =="
+fi
+
+# ── 0f. AAudio: the library modern titles probe before OpenSL ES ───────
+# SDL2 (2.0.22+), oboe, cpal and miniaudio all reach for libaaudio.so first,
+# and a title that links it instead of probing does not load at all without
+# one. The shim (src/aaudiosim.c) opens an output stream, calls the app's data
+# callback for every burst and pushes what the app produced into the mixer's
+# pushed-PCM feed; this drives the whole path with the mixer pulled by hand,
+# so "audible" and the stream clock are numbers. close() from inside the data
+# callback is part of the contract it checks.
+echo "== AAudio: an app's own PCM, through libaaudio.so =="
+AAUDIOBIN="$WORK/aaudio"
+[ "$PLATFORM" = windows ] && AAUDIOBIN="$AAUDIOBIN.exe"
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/aaudio_test.c" \
+    "$SRC/aaudiosim.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/dlport.c" \
+    -o "$AAUDIOBIN" $JNILIBS -pthread -lm
+run_to "$WORK/aaudio.log" env WAVMIX_NO_THREAD=1 "$AAUDIOBIN"
+expect_rc "the AAudio shim plays an app's own PCM" 0
+expect "an oboe-shaped stream opens with the app's config" "$WORK/aaudio.log" \
+    "PASS: the stream reports the app's rate, channels, format and direction"
+expect "the app's data callback drives the sink" "$WORK/aaudio.log" \
+    "PASS: the app's own PCM is audible through the mixer"
+expect "the stream clock answers" "$WORK/aaudio.log" \
+    "PASS: the timestamp advances monotonically"
+expect "the write() path reaches the mixer" "$WORK/aaudio.log" \
+    "PASS: the app's float32 PCM is audible through the mixer"
+expect "rates the board cannot play are refused" "$WORK/aaudio.log" \
+    "PASS: 96 kHz is refused (the board's codec cannot play it)"
+expect "a capture read is the documented refusal" "$WORK/aaudio.log" \
+    "PASS: a capture read is the documented refusal, not silence"
+expect "read refuses a handle that is not a stream" "$WORK/aaudio.log" \
+    "PASS: read refuses a handle that is not a stream"
+expect "close() from the data callback is safe" "$WORK/aaudio.log" \
+    "PASS: close() from the data callback ends the stream cleanly"
+expect "every AAudio check passed" "$WORK/aaudio.log" "SUCCESS: every AAudio check passed"
+if grep -q '^FAIL: ' "$WORK/aaudio.log"; then grep '^FAIL: ' "$WORK/aaudio.log"; fi
+
+# ── 0e. what kind of entry the manifest activity has ──────────────────
+# The rule behind the Java-only refusal, tested from a synthetic class table
+# shaped like the answers the DEX index gives (a class the APK carries and its
+# superclass; framework classes end the chain). This is the automated half of
+# the Shattered Pixel Dungeon refusal, which used to idle instead of exiting.
+echo "== launch kind: NativeActivity / GameActivity / Java-only =="
+LKIN="$WORK/launchkind"
+[ "$PLATFORM" = windows ] && LKIN="$LKIN.exe"
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/launchkind_test.c" "$SRC/launchkind.c" -o "$LKIN"
+run_to "$WORK/launchkind.log" "$LKIN"
+expect_rc "launch-kind classifier" 0
+expect "a libGDX launcher is classified Java-only" "$WORK/launchkind.log" \
+    "PASS: a libGDX launcher (bytecode, no native entry) is classified Java-only"
+expect "NativeActivity and GameActivity are still driven" "$WORK/launchkind.log" \
+    "PASS: a subclass of GameActivity is driven"
+expect "a Java shell over SDL in its own library runs as SDL2" "$WORK/launchkind.log" \
+    "PASS: a Java shell whose library exports SDL's natives runs as SDL2"
+expect "without those symbols the Java activity is still refused" "$WORK/launchkind.log" \
+    "PASS: the same Java activity without SDL in its library is still refused"
+expect "every launch-kind check passed" "$WORK/launchkind.log" "SUCCESS: every launch-kind check passed"
+if grep -q '^FAIL: ' "$WORK/launchkind.log"; then grep '^FAIL: ' "$WORK/launchkind.log"; fi
+
 if [ "$PLATFORM" = windows ]; then
     echo "== Windows host: legacy subset (no ELF loader here) =="
     LOADER="$WORK/loader.exe"
     $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" -shared "$HERE/fake_game.c" -o "$LIBDIR/fake_game.dll"
     $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" \
         "$SRC/runner.c" "$SRC/activity.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" \
-        "$SRC/jnistub.c" "$SRC/logshim.c" "$SRC/openslessim.c" "$SRC/surface.c" "$SRC/dlport.c" \
-        "$SRC/apkzip.c" "$SRC/device.c" -o "$LOADER" -pthread
+        "$SRC/jnistub.c" "$SRC/logshim.c" "$SRC/openslessim.c" "$SRC/aaudiosim.c" "$SRC/surface.c" "$SRC/dlport.c" \
+        "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/device.c" "$SRC/launchkind.c" -o "$LOADER" -pthread -lm
     run_to "$WORK/legacy.log" env ANDROIDPAK_MAINLIB=lib/arm64-v8a/fake_game.dll ANDROIDRT_SMOKE_FRAMES=5 "$LOADER"
     expect_rc "legacy lifecycle (LoadLibrary)" 0
+    expect "the framework hands the game a real native window" "$WORK/legacy.log" \
+        "PASS: the framework handed the game a real native window"
     $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" -DSURFACE_PROBE_MAIN "$SRC/surface.c" "$SRC/dlport.c" -o "$WORK/probe.exe"
     run_to "$WORK/probe.log" "$WORK/probe.exe"
     expect_rc "surface probe completes" 0
-    $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/fake_audio.c" "$SRC/openslessim.c" "$SRC/dlport.c" \
-        -o "$WORK/audio_probe.exe" -pthread
+    $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" -DVULKAN_PROBE_MAIN "$SRC/vulkan_probe.c" "$SRC/dlport.c" "$SRC/device.c" -o "$WORK/vulkan_probe.exe"
+    run_to "$WORK/vulkan_probe.log" "$WORK/vulkan_probe.exe"
+    expect_rc "vulkan probe" 0
+    $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/fake_audio.c" "$SRC/openslessim.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/dlport.c" \
+        -o "$WORK/audio_probe.exe" -pthread -lm
     run_to "$WORK/audio.log" "$WORK/audio_probe.exe"
     expect_rc "audio probe" 0
-    echo "SKIP: bionic loader, looper/input and present-layer suites need Linux"
-    echo "== smoke: $PASSED passed, $FAILED failed =="
-    [ "$FAILED" -eq 0 ]
-    exit $?
+    skip "bionic loader, looper/input and present-layer suites need Linux"
+    echo "== smoke: $PASSED passed, $FAILED failed, $SKIPPED skipped =="
+    # A Windows host without a Linux host runs only this legacy subset. That is
+    # not a green suite: say what did not run and exit non-zero, so a future
+    # lack of Linux can never be mistaken for a pass again.
+    echo "INCOMPLETE: the Linux half (bionic loader, looper/input, present layer) did not run here:"
+    echo "  no Linux host with cc/readelf/file (WSL: ANDROIDRT_SMOKE_WSL=<distro>, or install one)."
+    echo "  $PASSED passed, $FAILED failed, $SKIPPED skipped — a Windows-only subset is not a pass; exiting 2."
+    [ "$FAILED" -eq 0 ] || exit 1
+    exit 2
 fi
 
 # ── 1. the runner ─────────────────────────────────────────────────────
 # The runtime's sources (build-tsp.sh compiles the same list for the device).
 RUNTIME_SRCS="$SRC/runner.c $SRC/activity.c $SRC/androidshim.c $SRC/inputshim.c $SRC/looper.c \
-$SRC/jnienv.c $SRC/jnibase.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/apkzip.c $SRC/apkmeta.c \
-$SRC/device.c $SRC/logshim.c $SRC/openslessim.c $SRC/surface.c $SRC/eglpresent.c $SRC/dlport.c \
-$SRC/elfdyn.c $SRC/bionicld.c $SRC/bioniccompat.c $SRC/bionicpthread.c $SRC/bionicjmp.S $SRC/sysprops.c"
+$SRC/jnienv.c $SRC/jnibase.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/sdlrun.c $SRC/apkzip.c \
+$SRC/inflate.c $SRC/apkmeta.c $SRC/launchkind.c \
+$SRC/wavmix.c $SRC/oggvorbis.c \
+$SRC/device.c $SRC/logshim.c $SRC/openslessim.c $SRC/aaudiosim.c $SRC/surface.c $SRC/eglpresent.c $SRC/dlport.c \
+$SRC/elfdyn.c $SRC/bionicld.c $SRC/bioniccompat.c $SRC/bionicpthread.c $SRC/bionicjmp.S $SRC/sysprops.c $SRC/vulkan.c"
 LOADER="$WORK/loader"
 echo "== building the runner =="
 $CC -O1 -g -std=gnu11 $WARN -fvisibility=hidden -I"$SRC" \
@@ -162,13 +525,18 @@ if command -v readelf >/dev/null 2>&1; then
         else
             fail "dynsym/versions of $lib differ from readelf"
         fi
-        want=$(readelf -r -W "$lib" | awk '/contains [0-9]+ entr/ { s += $(NF - 1) } END { print s + 0 }')
+        # Count the relocations readelf actually lists, not the "contains N
+        # entries" headers: a DT_RELR bitmap is one section of 8-byte words
+        # that expands to many relocations (glibc's libc.so.6 is 32 RELR words
+        # plus 147 RELA entries = 1,214 relocations), and the runtime decodes
+        # the bitmap, so the rows are the like-for-like comparison.
+        want=$(readelf -r -W "$lib" | grep -cE '^[0-9a-f]{8,}')
         got=$("$WORK/elf_list" -s "$lib" | awk '/^RELOCS/ { print $2 }')
-        if [ "$want" = "$got" ]; then pass "relocation count of $(basename "$lib") ($got)"; else fail "relocations of $lib: $got vs readelf $want"; fi
+        if [ "$want" = "$got" ]; then pass "relocation count of $(basename "$lib") ($got, readelf's expanded rows)"; else fail "relocations of $lib: $got vs readelf $want"; fi
         if "$WORK/elf_list" -s "$lib" | grep -q 'fail=0'; then pass "hash lookup finds every export of $(basename "$lib")"; else fail "hash lookup on $lib"; fi
     done
 else
-    echo "SKIP: readelf not installed"
+    skip "readelf not installed"
 fi
 
 # ── 3. APS2 decoder ───────────────────────────────────────────────────
@@ -184,6 +552,10 @@ expect_rc "lifecycle exits 0" 0
 expect "onCreate served" "$WORK/lifecycle.log" "onCreate served"
 expect "Java main looper exists before NativeActivity onCreate" "$WORK/lifecycle.log" "Java main looper present during onCreate"
 expect "Android callback order" "$WORK/lifecycle.log" "lifecycle: onPause"
+expect "the framework hands the game a real native window" "$WORK/lifecycle.log" \
+    "PASS: the framework handed the game a real native window"
+expect "the window's own size is readable through the platform API" "$WORK/lifecycle.log" \
+    "(1280x720, activity->window agrees)"
 if [ -d "$WORK/data/files" ] && [ -d "$WORK/data/obb" ]; then pass "persistent data dirs created"; else fail "persistent data dirs created"; fi
 
 # ── 4b. the Java side: a JNI-heavy game with the Minecraft class pack ─
@@ -253,6 +625,33 @@ expect "and its release onKeyUpNative" "$WORK/gameact.log" "[gameact] onKeyUpNat
 expect "teardown ends in terminateNativeCode" "$WORK/gameact.log" "[gameact] terminateNativeCode handle=ok"
 expect_not "every native got the handle initializeNativeCode returned" "$WORK/gameact.log" "handle=WRONG"
 
+# ── 4d. an SDL2 game (its SDL_main starts in Java's SDLActivity) ─────
+# SDL2's Java class is the only caller of the game's SDL_main. The runtime
+# plays that side itself (src/sdlrun.c): define org.libsdl.app.SDLActivity,
+# nativeSetupJNI, the surface size and callbacks, then nativeRunMain on a
+# thread. The fake glue records each call in SDLActivity's order; the driver
+# must also answer the Java getNativeSurface SDL's window code asks for.
+echo "== SDL2 game driver (SDLActivity's Java side, in C) =="
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" -shared -fPIC -fvisibility=hidden "$HERE/fake_sdl2app.c" \
+    -o "$LIBDIR/libfake_sdl2app.so"
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/sdlapp_test.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/sdlrun.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" \
+    "$SRC/inflate.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
+    "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
+    -o "$WORK/sdlapp" $JNILIBS -pthread -lm -ldl
+run_to "$WORK/sdlapp.log" env ANDROIDPAK_SDL_TEST_ROOT="$WORK/sdlapp-data" ANDROIDRT_SMOKE_FRAMES=60 \
+    "$WORK/sdlapp" "$LIBDIR/libfake_sdl2app.so"
+expect_rc "the SDL2 driver runs a fake SDL2 game" 0
+expect "every SDL2 driver check passed" "$WORK/sdlapp.log" "SUCCESS: every SDL2 driver check passed"
+expect "nativeSetupJNI is called first" "$WORK/sdlapp.log" "[fakesdl2] nativeSetupJNI"
+expect "the panel size reaches SDL's screen-resolution call" "$WORK/sdlapp.log" "[fakesdl2] nativeSetScreenResolution 1280x720"
+expect "the surface exists before the game runs" "$WORK/sdlapp.log" "[fakesdl2] onNativeSurfaceCreated"
+expect "SDL_main runs through nativeRunMain" "$WORK/sdlapp.log" "[fakesdl2] nativeRunMain library=$LIBDIR/libfake_sdl2app.so function=SDL_main"
+expect "SDL's Java getNativeSurface answers the window" "$WORK/sdlapp.log" \
+    "[androidrt][sdl] getNativeSurface answered a Surface with window 1280x720"
+expect_not "SDL never gets a windowless Surface" "$WORK/sdlapp.log" "getNativeSurface answered nothing"
+expect_not "the app's own main is not called by another route" "$WORK/sdlapp.log" "exports no ANativeActivity_onCreate"
+
 # ── 5. NDK-shaped games ───────────────────────────────────────────────
 echo "== NDK-shaped games (versioned stub libc.so etc.) =="
 GFL="-O1 -g -fPIC -fno-builtin -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 $WARN"
@@ -276,7 +675,7 @@ $CC $NDKLINK "$WORK/fake_glue.o" -lc -llog -landroid -Wl,-soname,libfake_glue.so
 $CC $NDKLINK "$WORK/fake_egl.o" -lEGL -lc -llog -landroid -Wl,-soname,libfake_egl.so -o "$LIBDIR/libfake_egl.so"
 $CC $NDKLINK "$WORK/fake_egl_gles.o" -lEGL -lGLESv2 -lc -llog -landroid -Wl,-soname,libfake_eglgles.so \
     -o "$LIBDIR/libfake_eglgles.so"
-[ -n "$RELR" ] && pass "dependency linked with DT_RELR" || echo "SKIP: linker without -z pack-relative-relocs"
+[ -n "$RELR" ] && pass "dependency linked with DT_RELR" || skip "linker without -z pack-relative-relocs"
 if readelf -d "$LIBDIR/libfake_bionic.so" | grep -q 'Shared library: \[libc.so\]' &&
     readelf --dyn-syms -W "$LIBDIR/libfake_bionic.so" | grep -q 'pthread_mutex_lock@LIBC'; then
     pass "fake game is NDK-shaped (DT_NEEDED libc.so, imports versioned @LIBC)"
@@ -342,14 +741,15 @@ expect "gbm leaves no SDL_* variables to the game or its children" "$WORK/presen
 run_to "$WORK/present-native.log" env "$MOCK" ANDROIDPAK_PRESENT=native ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfake_egl.so \
     ANDROIDRT_SMOKE_FRAMES=300 $TO "$LOADER"
 expect_rc "EGL game on the native backend exits cleanly" 0
-expect "native backend hands EGL a null native window" "$WORK/present-native.log" "native=null"
+expect "native backend hands EGL the title's own window" "$WORK/present-native.log" "native=ANativeWindow(1280x720)"
+expect_not "and never a null native window" "$WORK/present-native.log" "native=null"
 expect_not "native backend never modesets" "$WORK/present-native.log" "drmModeSetCrtc"
 expect "an explicit native backend sets no SDL_* variables" "$WORK/present-native.log" "[egl-test] SDL environment unset"
 # The stock TrimUI firmware: no DRM card, the firmware's libEGL, SDL's mali
 # fbdev window contract — chosen by auto without any ANDROIDPAK_PRESENT. With
 # no SDL2 to start (this case), auto uses the native backend.
 run_to "$WORK/present-trimui.log" env "$MOCK" ANDROIDPAK_DEVICE=trimui-smart-pro ANDROIDPAK_GBM_LIB=/nonexistent/libgbm.so \
-    ANDROIDPAK_DRM_LIB=/nonexistent/libdrm.so ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfake_egl.so \
+    ANDROIDPAK_DRM_LIB=/nonexistent/libdrm.so MOCKGPU_FBDEV_SIZE=1280x720 ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfake_egl.so \
     ANDROIDRT_SMOKE_FRAMES=5 $TO "$LOADER"
 expect_rc "EGL game on the stock-firmware default exits cleanly" 0
 expect "stock firmware without SDL2 says so" "$WORK/present-trimui.log" \
@@ -371,7 +771,7 @@ expect "a failed ANDROIDPAK_EGL_LIB is named on the stock firmware" "$WORK/prese
     "stock firmware (Smart Pro): ANDROIDPAK_EGL_LIB /nonexistent/libEGL.so not loadable:"
 expect_not "and nothing else stands in for it" "$WORK/present-badegl.log" "searching the library path"
 run_to "$WORK/present-brick.log" env "$MOCK" ANDROIDPAK_DEVICE=trimui-brick ANDROIDPAK_GBM_LIB=/nonexistent/libgbm.so \
-    ANDROIDPAK_DRM_LIB=/nonexistent/libdrm.so ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfake_egl.so \
+    ANDROIDPAK_DRM_LIB=/nonexistent/libdrm.so MOCKGPU_FBDEV_SIZE=1024x768 ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfake_egl.so \
     ANDROIDRT_SMOKE_FRAMES=5 $TO "$LOADER"
 expect "the Brick's window is its 1024x768 panel" "$WORK/present-brick.log" "native=OTHER(1024x768)"
 # The SDL-hosted backend: the firmware's SDL2 (fake_sdl.c drives the same
@@ -414,7 +814,7 @@ expect "the Smart Pro S (Mali) keeps the native backend under auto" "$WORK/prese
     "backend native (EGL $WORK/libmockgpu.so, window: fbdev {width, height} struct)"
 expect_not "the Smart Pro S starts no SDL when native works" "$WORK/present-tg5050.log" "[fakesdl] SDL_InitSubSystem"
 run_to "$WORK/present-sdl.log" env "$MOCK" "$FAKESDL" ANDROIDPAK_PRESENT=sdl $STOCK_NO_KMS \
-    ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfake_egl.so ANDROIDRT_SMOKE_FRAMES=5 $TO "$LOADER"
+    MOCKGPU_FBDEV_SIZE=1280x720 ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfake_egl.so ANDROIDRT_SMOKE_FRAMES=5 $TO "$LOADER"
 expect_rc "EGL game on the sdl backend exits cleanly" 0
 expect "ANDROIDPAK_PRESENT=sdl selects the SDL-hosted backend" "$WORK/present-sdl.log" \
     "[androidrt][present] backend sdl (EGL $WORK/libmockgpu.so, SDL $WORK/libfakesdl.so, video driver mali)"
@@ -713,17 +1113,35 @@ expect_not "the runner's probe starts no SDL video of its own" "$WORK/probe-runn
 # ── 9. ALooper + AInputQueue probe ────────────────────────────────────
 echo "== looper/input probe =="
 $CC -O1 -g -std=gnu11 $WARN -I"$SRC" "$HERE/fake_input.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
-    "$SRC/looper.c" "$SRC/surface.c" "$SRC/dlport.c" "$SRC/apkzip.c" "$SRC/device.c" -o "$WORK/input_probe" \
+    "$SRC/looper.c" "$SRC/surface.c" "$SRC/dlport.c" "$SRC/apkzip.c" "$SRC/inflate.c" \
+    "$SRC/device.c" -o "$WORK/input_probe" \
     -pthread -ldl
 run_to "$WORK/input.log" $TO "$WORK/input_probe"
 expect_rc "looper + input queue contract" 0
+# The probe prints its own verdict: the line proves it reached the end of its
+# assertions instead of dying early and exiting non-zero for the wrong reason.
+expect "the looper/input probe ran every assertion" "$WORK/input.log" "[input-probe] all assertions held"
 
 # ── 10. OpenSL ES audio probe ─────────────────────────────────────────
 echo "== audio probe =="
-$CC -O1 -g -std=gnu11 $WARN -I"$SRC" "$HERE/fake_audio.c" "$SRC/openslessim.c" "$SRC/dlport.c" \
-    -o "$WORK/audio_probe" -pthread -ldl
+$CC -O1 -g -std=gnu11 $WARN -I"$SRC" "$HERE/fake_audio.c" "$SRC/openslessim.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/dlport.c" \
+    -o "$WORK/audio_probe" -pthread -ldl -lm
 run_to "$WORK/audio.log" $TO "$WORK/audio_probe"
 expect_rc "OpenSL ES path (silent pacing without ALSA)" 0
 
-echo "== smoke: $PASSED passed, $FAILED failed (logs in $WORK) =="
-[ "$FAILED" -eq 0 ]
+echo "== smoke: $PASSED passed, $FAILED failed, $SKIPPED skipped (logs in $WORK) =="
+# A Windows host without a Linux host runs only the legacy subset; that is not
+# a green suite and must never be reported as one.
+if [ "$PLATFORM" != linux ]; then
+    echo "INCOMPLETE: the Linux half (bionic loader, looper/input, present layer) did not run here:"
+    echo "  no Linux host with cc/readelf/file (WSL: ANDROIDRT_SMOKE_WSL=<distro>, or install one)."
+    echo "  $PASSED passed, $FAILED failed — a Windows-only subset is not a pass; exiting 2."
+    exit 2
+fi
+[ "$FAILED" -eq 0 ] || exit 1
+# A skipped case is not a pass either: exit 2 says "incomplete", not "broken".
+if [ "$SKIPPED" -ne 0 ]; then
+    echo "INCOMPLETE: $SKIPPED case(s) could not run here — the suite is not green."
+    exit 2
+fi
+exit 0

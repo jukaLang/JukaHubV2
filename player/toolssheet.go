@@ -112,7 +112,7 @@ func toolsHubTextWidth(font *ttf.Font, text string) int32 {
 	if font == nil || text == "" {
 		return 0
 	}
-	w, _, err := font.SizeUTF8(text)
+	w, _, err := measureUIText(font, text)
 	if err != nil {
 		return 0
 	}

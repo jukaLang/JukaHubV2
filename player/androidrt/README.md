@@ -14,9 +14,62 @@ testing. AndroidRT includes
 the directory contract the Go launcher resolves, its own bionic ELF loader
 with a compatibility layer, a JNI environment for a game's Java calls (with
 class packs per game family, Minecraft first —
-[docs/ANDROID-MINECRAFT.md](../../docs/ANDROID-MINECRAFT.md)), NativeActivity
-and androidx GameActivity entry points, an EGL present layer, and failure
-messages that name the missing bionic symbol or Java member.
+[docs/ANDROID-MINECRAFT.md](../../docs/ANDROID-MINECRAFT.md)), NativeActivity,
+androidx GameActivity and SDL2 entry points, an EGL present layer, and failure
+messages that name the missing bionic symbol or Java member, and a signal report
+that names the game library and offset a run died in (`[androidrt] crash: signal
+11 at pc 0x… (libluanti.so+0x100e694) …`; `src/runner.c` + `apak_ldDescribeAddr`). SDL2 games are the
+ones whose launcher extends `org.libsdl.app.SDLActivity`: that Java activity is
+the only caller of the game's `SDL_main`, so `src/sdlrun.c` plays its side in C
+(the `SDLActivity` methods SDL asks back for, `nativeSetupJNI`, the surface
+size and callbacks, then `nativeRunMain` on a thread). Aerofoil 1.1.2 is the
+measured case: 1,140 frames in 40 s against the host's null GLES. An APK does
+not have to subclass SDLActivity to be SDL2: when its manifest activity is its
+own Java class but its main library exports `SDL_main` or SDL's
+`nativeRunMain` (`src/launchkind.c`'s `apak_launchKindResolve`), the runner
+classifies it as SDL2 instead of refusing — Luanti's `MainActivity` +
+`libluanti.so` is that shape, and its engine now runs: 1,920 `eglSwapBuffers` in
+40 s against the host's null GLES, behind a non-null `ANativeWindow(1280x720)`.
+The activity methods such a shell provides (`getUserDataPath`, `getCachePath`,
+`getDisplayWidth/Height`, `getDensity`) are answered by name with the runtime's
+real directories and panel, because null and zero abort the engine. Two more
+pieces of the Java side became runtime code for that class: `src/sdlrun.c`
+defines `org.libsdl.app.HIDDeviceManager` and calls the library's own
+`HIDDeviceRegisterCallback` before `SDL_main` (SDL's bundled hidapi takes the
+JavaVM its worker thread attaches with from that one call — without it
+`PLATFORM_hid_init` called `AttachCurrentThread` on null), and `src/runner.c`
+installs an APK's first-run data: an `assets/assets.zip` is unpacked once into
+the app's data directory with a marker (Luanti's and Freeminer's `builtin/`,
+shaders and fonts live there), and an APK that ships its data as a plain
+`assets/` tree gets that tree mirrored into the app's external files directory,
+which is what SDL's Java glue and titles built on it do before opening those
+files by path (Cataclysm: DDA lists 7,964 such files). Both are by shape, not
+per package, and the manager's native half is called in every loaded library that
+exports it, because an APK that ships its own `libSDL2.so` can carry SDL's Java glue
+twice. Freeminer 5.17.0 is the twenty-first title measured with them: 3,120
+`eglSwapBuffers` in 120 s behind a non-null `ANativeWindow(1280x720)`; Sonic Robo
+Blast 2 2.2.13 (`srb-i.log`, #1,500 in 90 s) and Cataclysm: DDA 0.I-1 (`cdda-i.log`,
+#1,140 in 90 s) are the twenty-second and twenty-third. Both were first named by a
+new rule: when a title installs its own SIGSEGV/SIGBUS handler the runtime records
+that action, prints the faulting pc, function and registers, and only then restores
+the title's handler and lets the fault re-fire into it. The AAudio shim also learned
+API 26/27's two-pointer `AAudioStream_getTimestamp` shape, which SDL2 calls and which
+had been writing a 16-byte struct over the caller's stack canary. SuperTux 0.6.3.23 is
+the twenty-fourth (`st-t.log`, #2,940 in 150 s): its FLTK locale setup faulted because
+bionic declares `extern const char* _ctype_` — a pointer to the table, not the table —
+while the runtime exported the array under that name, so the runtime now exports
+`_ctype_`, `_tolower_tab_` and `_toupper_tab_` as pointer variables, the shape Android's
+headers compile against. SuperTuxKart 1.4 is the twenty-fifth (`stk-x2.log`, #25,080 in
+240 s): an SDL2 APK that ships its own `libSDL2.so` and installs its own 5,118-file
+`assets/` tree the way its Java does, and the title that caught the null GLES
+advertising more than it answered — `GL_VERSION` said `OpenGL ES 3.2` while
+`GL_MAJOR_VERSION`/`GL_MINOR_VERSION` answered 0, so Irrlicht read `OpenGL version:
+0.0` and quit with `OpenGL: OpenGL version is too old!`, and `glMapBufferRange`
+returned NULL, so its mesh uploader wrote through the pointer and faulted at 0x8. The
+double now answers 3 and 2 and hands back writable storage of the mapped length, as
+GL ES 3.0 §2.10 requires.
+The JNI layer also answers a boolean permission probe (`checkPermission`), and
+bionic's `wcslcpy`/`wcslcat` and `setlocale` are in the libc shim.
 
 **CI builds it; every TrimUI archive carries it at `Apps/JukaHub/androidrt`.**
 The release's helper job (`.github/workflows/remote-play-helpers.yml`) runs
@@ -83,6 +136,25 @@ stop dropping queued content, and `Destroy` from inside the buffer-queue
 callback). No ALSA on the host is fine: the shim's silent wall-clock
 pacer keeps the callback order and timing truthful.
 
+The **SoundPool path** has its own check, `tests/smoke/wavmix_test.c`: it
+builds the WAV variants a title ships (16-bit mono at 48 kHz, 8-bit stereo at
+22.05 kHz, a 24-bit file, a non-WAV), decodes them, and mixes frames itself
+with `WAVMIX_NO_THREAD=1` so it owns the clock — level, centring, per-channel
+volume, `getRate`, looping, `unload` and `stop` are all checked as numbers,
+not by listening. `jniapp_test.c` then loads one of Penguin Dash's own effects
+out of its APK and plays it through `SoundPool`'s methods.
+
+Reading assets out of an APK has its own check, `tests/smoke/apkzip_test.c`:
+it writes a real zip file whose entries cover every shape RFC 1951 defines —
+stored, a fixed-Huffman block, a dynamic-Huffman block, several blocks in one
+stream, and an entry far from the start of the archive — then reads them back
+through `apkzip` and requires the exact bytes (the test carries a small
+deflate encoder so it needs no compressor binary or network). Bad input is
+part of the contract: a truncated stream, a corrupt one, an unknown
+compression method, a missing entry and a truncated archive must each be a
+clean error. Pointed at a real APK it decodes every entry that archive
+declares and checks each against its declared size.
+
 The `dlport.c` shim (dlopen on Linux, LoadLibrary on Windows) is what lets
 the device sources run two smoke paths on this repo host.
 
@@ -120,13 +192,14 @@ bash tests/smoke/run-smoke.sh   # host lifecycle check, exit 0 on success
 |---|---|
 | Runtime directory contract, launch.sh env, ANDROIDPAK handoff | **Done** (`player/androidpak.go`); its Go tests were retired in the November 2026 suite cut — the smoke suite drives the env contract end to end. |
 | A prebuilt runtime in every release (AND-14) | **Wired, first CI run pending.** The helper job builds and checks it on arm64 (glibc 2.31), the TrimUI archives carry `androidrt/`, the release attaches `JukaHub-AndroidRT-linux-arm64.zip`; *unproven until that job has run green once*. |
-| Lifecycle bridge (`ANativeActivity` struct layout, callback order) | **Done** — covered by the host smoke test (`tests/smoke/run-smoke.sh`, exit 0) and exercised through Penguin Dash's NativeActivity on the Smart Pro. Returning from its native game thread now ends the run; B backed out to JukaHub with exit status 0 on the device. |
+| Lifecycle bridge (`ANativeActivity` struct layout, callback order) | **Done** — a lifecycle callback that never returns no longer strands the process: a helper thread wakes after 2 s, creates and delivers the surface if it does not exist yet, and takes over the ~60 Hz redraw tick and the Java callback pump until the main loop starts or the app exits (below 2 s it does nothing, so ordinary titles keep the plain order). **Done** — the runner classifies the manifest's activity through the APK's own DEX before it starts anything: `GameActivity`, `NativeActivity` and SDL2's `SDLActivity` are driven (the last through `src/sdlrun.c`), a framework `Activity` with nothing native in its superclass chain is refused by name (exit status 3, one line saying why) instead of idling, because this runtime executes no bytecode. **Done** — covered by the host smoke test (`tests/smoke/run-smoke.sh`, exit 0) and exercised through Penguin Dash's NativeActivity on the Smart Pro. Returning from its native game thread now ends the run; B backed out to JukaHub with exit status 0 on the device. The runner also delivers `onNativeWindowRedrawNeeded` at the display rate while the window is up and focused (what the framework's VSYNC does), which is where a NativeActivity app that draws on that callback — Slint's window adapter, so Cedinia — takes its frames. |
 | `liblog.so` | **Done.** Full `__android_log_*` surface to stderr. |
-| `libandroid.so` | **Subset.** Window, looper, assets and `AConfiguration` support; Penguin Dash's native window rendered visible frames on the Smart Pro. Other games may need more Android APIs. |
-| `libOpenSLES.so` | **Audio path done.** `slCreateEngine` → `CreateAudioPlayer` (S16 1/2-ch BufferQueue → OutputMix) → `Enqueue`/`SetPlayState` streams PCM through ALSA `default` (`snd_pcm_*` via `dlopen("libasound.so.2")`); missing libasound degrades to silence at real-time pacing instead of failing. Per-buffer callbacks fire from the worker, `Destroy` from inside a callback is safe, and unknown interfaces answer `SL_RESULT_FEATURE_UNSUPPORTED` with the real UUID table. Proven by the host audio probe; *unproven with real device sound on the A133P*. |
+| `libandroid.so` | **Subset.** Window, looper, `AConfiguration` and the asset API. `AAssetManager_open`/`AAsset_read` serve any entry the APK holds — `assets/` and `res/` alike, stored or DEFLATE-compressed — decoded by `src/inflate.c` (the runtime's own RFC 1951 decoder, so no zlib on the device and nothing extracted to disk first); a stored entry is read in place, a deflated one has its compressed bytes read once and decoded through a 32 KiB window, so the uncompressed entry never sits in memory whole. `AAsset_openFileDescriptor` hands out the APK's descriptor and the entry's offset for stored assets, exactly like Android; a corrupt or unsupported entry is a clean error, not a short buffer. Penguin Dash's native window rendered visible frames on the Smart Pro, and its own effect is now opened and played out of its APK by the host tests. Other games may need more Android APIs. |
+| `libOpenSLES.so` | **Audio path done.** `slCreateEngine` → `CreateAudioPlayer` (S16 1/2-ch BufferQueue → OutputMix) → `Enqueue`/`SetPlayState` streams PCM through ALSA `default` (`snd_pcm_*` via `dlopen("libasound.so.2")`); missing libasound degrades to silence at real-time pacing instead of failing. Per-buffer callbacks fire from the worker, `Destroy` from inside a callback is safe, and unknown interfaces answer `SL_RESULT_FEATURE_UNSUPPORTED` with the real UUID table. Android's own extensions are handled too: `SL_DATALOCATOR_ANDROIDSIMPLEBUFFERQUEUE` with `SL_ANDROID_DATAFORMAT_PCM_EX` (16-bit or float32 — what oboe, cpal and SDL create) and `SL_IID_ANDROIDCONFIGURATION` (values stored and read back, the Java-proxy pair refused). A player's PCM goes into the mixer's pushed-PCM feed rather than a second device, so audio an app decoded itself and a sample the runtime decoded share one 48 kHz stereo sink; the feed's 64 ms ring is the back-pressure that keeps the player's callback and `GetPosition` in step with playback. Proven by the host audio probe and by `tests/smoke/gbaudio_test.c` on a real title's asset; *unproven with real device sound on the A133P*. |
+| `libaaudio.so` | **Audio path done.** AAudio (API 26+), which SDL2 2.0.22+, oboe, cpal and miniaudio probe before OpenSL ES: `AAudio_createStreamBuilder` → setters → `openStream`, a data callback per burst or the app's own `AAudioStream_write`, `AAudioStream_read` (a real capture request answers `AAUDIO_ERROR_UNIMPLEMENTED`; the entry point has to exist because SDL2's `aaudio` driver resolves every symbol at open time and otherwise fails an output-only stream, `Couldn't load AAUDIO function AAudioStream_read`), `requestStart`/`requestPause`/`requestStop`/`requestFlush`, `waitForStateChange`, `getFramesWritten`/`getFramesRead`/`getTimestamp`, and `close` (safe from inside the data callback). S16 and float32 land in the mixer's pushed-PCM feed — the same 48 kHz stereo sink the OpenSL ES player and decoded samples use, so there is no second device — and rates outside 8–48 kHz answer `AAUDIO_ERROR_INVALID_RATE` while capture answers `AAUDIO_ERROR_UNIMPLEMENTED` instead of pretending. The loader maps `libaaudio.so` to the runner, so a title that links it loads and a title that probes with `dlopen` finds it. Smoke: `tests/smoke/aaudio_test.c`. |
 | Loading bionic-linked game `.so` files | **Own loader** (`src/bionicld.c`, `src/elfdyn.c`): versioned `@LIBC` imports bound through the compat resolver; missing functions become named traps (`ANDROIDPAK_MISSING=trap|zero|strict`), `loader --scan lib.so` lists them. |
-| Java side (JNI) | **Shipped** (`src/jni.h`, `src/jnienv.c`, `src/jnibase.c`): JNI 1.6 tables over a C object model, manifest + DEX class index (`src/apkmeta.c`), `JNI_OnLoad` in dependency order, `RegisterNatives`, once-per-name log of everything unimplemented and an exit report in the order the game asked (JukaHub's failure toast names its first entry). Class packs: Minecraft (`src/jnipack_minecraft.c`). GameActivity bridge: `src/gameactivity.c`. Smoke: `tests/smoke/fake_jnigame.c` (JNI + Minecraft pack), `tests/smoke/fake_gameact.c` (GameActivity glue). |
-| PowerVR EGL present | **Shipped, tested with Penguin Dash on Smart Pro** (`src/eglpresent.c`): gbm/KMS when a DRM card exists; on the stock TrimUI firmware the firmware's `/usr/lib/libEGL.so` with SDL's mali-fbdev `{width, height}` window. **SDL-hosted backend** (`ANDROIDPAK_PRESENT=sdl`, `src/sdlhost.h`): the firmware's `libSDL2-2.0.so.0` (dlopen'ed, `ANDROIDPAK_SDL_LIB` overrides) creates the window, EGL surface and GLES context and the game gets exactly those — `eglMakeCurrent` → `SDL_GL_MakeCurrent`, `eglSwapBuffers` → `SDL_GL_SwapWindow`; `auto` falls back to it when the game's `eglInitialize` of the default display fails (retried once after SDL's video driver ran) or the native window surface is refused — a context the game made before that window stays raw EGL, and the log names `ANDROIDPAK_PRESENT=sdl`. Smoke: `tests/smoke/fake_sdl.c` (a fake firmware SDL2 that drives the mock EGL like SDL's mali driver). Penguin Dash reached its main loop and presented frames at 1280×720 with this backend. |
+| Java side (JNI) | **Shipped** (`src/jni.h`, `src/jnienv.c`, `src/jnibase.c`): JNI 1.6 tables over a C object model, manifest + DEX class index (`src/apkmeta.c`), `JNI_OnLoad` in dependency order, `RegisterNatives`, once-per-name log of everything unimplemented and an exit report in the order the game asked (JukaHub's failure toast names its first entry). Class packs: Minecraft (`src/jnipack_minecraft.c`). The services an app asks for at startup: `getSystemService` answers connectivity (+NetworkInfo), power (+wake lock), vibrator, battery and display, with `Context`'s `*_SERVICE` constants holding the names it answers, and `android.os.Environment` gives the folders an app saves into. `AudioManager.getDevices` lists the handheld's speaker and microphone as `android.media.AudioDeviceInfo` objects (type, sample rates, channel counts, encoding), which an audio backend enumerates before it opens a stream; `InputDevice.getDevice` answers `null` for an id the handheld does not have, as Android does. A title can also carry its own Java inside its native library as a DEX and load it at run time: `dalvik.system.InMemoryDexClassLoader` and the `DexClassLoader` fallback exist on `dalvik/system/BaseDexClassLoader`, `Class.forName(name, false, loader)` consults the app's loader (a default-package `.Name` is `Name`), and the classes they resolve are phantoms whose members answer defaults — except the three a caller dereferences, `get_safe_area`/`get_view_rect` (a `Rect`: no insets, the panel the runtime presents) and `get_clipboard` (an empty `String`). Sound through Java: `android.media.SoundPool` plays a title's own WAV effects — `src/wavmix.c` decodes 8/16-bit PCM (mono or stereo, resampled to 48 kHz) from a path, the game's data folder or the APK's `assets/`, mixes every voice (per-channel volume, rate, looping) into ALSA `default`, and paces silently without libasound; `unload`/`release` free what a pool loaded, and Ogg Vorbis decodes through that same entry point (`src/oggvorbis.c` over the vendored public-domain `src/stb_vorbis.c`), so effects and music land in one PCM format. `android.media.MediaPlayer` is real with it: `setDataSource(String)` takes the path the app passes — including the absolute `<dataDir>/assets/…` form an engine builds, resolved into the APK's own entry — `prepare()` decodes the track, `start()` plays it as a looping voice into the same ALSA device, and `getDuration`/`getCurrentPosition`/`seekTo`/`pause`/`release` answer from the decoded track. MP3 is still not decoded (logged once). GameActivity bridge: `src/gameactivity.c`. Smoke: `tests/smoke/fake_jnigame.c` (JNI + Minecraft pack), `tests/smoke/fake_gameact.c` (GameActivity glue), `tests/smoke/jniservices_test.c` (the service classes, driven through the JNIEnv table), `tests/smoke/wavmix_test.c` (the WAV decoder and mixer, checked frame by frame), `tests/smoke/apkzip_test.c` (zip entries of every deflate shape, read out of a real archive file), `tests/smoke/jniapp_test.c` (a real title, Penguin Dash: its library is read out of its APK, scanned for the framework names it asks for, those calls are driven through the tables, one of its own `assets/sounds/*.wav` effects is opened through `AAssetManager` and played by `SoundPool` straight from the archive, and its compatibility report must be clean), `tests/smoke/jnigame_test.c` (a second real title, GameBase: a 94 MB pure-native Rust library with no DEX, whose measured Java surface — Activity's window/decor view/assets/Application, KeyCharacterMap, InputDevice, `Build$VERSION.SDK_INT`, `AudioManager.getDevices` — is driven through the same tables, with the same clean report required), `tests/smoke/oggmusic_test.c` (a real title's music: two of Penguin Dash's own Ogg Vorbis tracks read out of its APK, decoded through the mixer's PCM entry point with the decoded length checked against the file's own Ogg granule position and audible RMS required, then played through `MediaPlayer`'s own calls and mixed through the sink), `tests/smoke/mockgl_test.c` (the null GLES a real title draws against: the GL ES 2.0 state raylib reads and the GL ES 3.0 objects wgpu names, so deleting one fails at the link instead of in a title's run as an unresolved import), `tests/smoke/jnidexloader_test.c` (a title's own Java: both DEX class loaders, `Class.forName` with the loader, `loadClass`, the helper's `Rect`/`String` answers and the `Throwable`/`Thread` members, driven through the `JNIEnv` tables), `tests/smoke/gbaudio_test.c` (a second title's own audio: GameBase's `assets/bounce.wav` out of its APK, decoded through the mixer with the length checked against the RIFF header, the `AudioTrack.getMinBufferSize` probe cpal makes before it picks a stream config, then an oboe-shaped OpenSL ES player — Android simple buffer queue, PCM_EX float32, `ANDROIDCONFIGURATION` — fed the same samples, requiring audible RMS, every buffer callback, `GetPosition` at the file's own 180 ms, and `MediaPlayer`'s duration/position/isPlaying on the same asset). |
+| PowerVR EGL present | **Shipped, tested with Penguin Dash on Smart Pro** (`src/eglpresent.c`). The native backend never swaps the title's window for a null: with no framebuffer to describe (GPU-less host, or fbdev the runtime cannot open) the `ANativeWindow` the lifecycle handed the title is what goes to `eglCreateWindowSurface`, and the log says which pointer went — `no framebuffer to describe — the title's own ANativeWindow 0x… goes to EGL`. **Shipped**: gbm/KMS when a DRM card exists; on the stock TrimUI firmware the firmware's `/usr/lib/libEGL.so` with SDL's mali-fbdev `{width, height}` window. **SDL-hosted backend** (`ANDROIDPAK_PRESENT=sdl`, `src/sdlhost.h`): the firmware's `libSDL2-2.0.so.0` (dlopen'ed, `ANDROIDPAK_SDL_LIB` overrides) creates the window, EGL surface and GLES context and the game gets exactly those — `eglMakeCurrent` → `SDL_GL_MakeCurrent`, `eglSwapBuffers` → `SDL_GL_SwapWindow`; `auto` falls back to it when the game's `eglInitialize` of the default display fails (retried once after SDL's video driver ran) or the native window surface is refused — a context the game made before that window stays raw EGL, and the log names `ANDROIDPAK_PRESENT=sdl`. Smoke: `tests/smoke/fake_sdl.c` (a fake firmware SDL2 that drives the mock EGL like SDL's mali driver). Penguin Dash reached its main loop and presented frames at 1280×720 with this backend. |
 | Input (`AInputQueue` from the TSP's controller) | **Shim shipped, Penguin Dash gameplay tested on Smart Pro.** `src/inputshim.c` implements the NDK queue semantics (getEvent/hasEvents/preDispatch/finish, axis coalescing, held-slot immutability, `LOOPER_ID_INPUT` wakeups through `ALooper_pollAll`), and `src/evdev.c` reads `/dev/input/event*` on the device (`-DJUKAHUB_EVDEV`, off via `ANDROIDPAK_INPUT=off`). Its `TRIMUI Player1` node reports printed A as BTN_EAST and B as BTN_SOUTH; the reader corrects them while leaving external pads standard. Calibrated analog sticks, trigger values and D-pad hats feed native gamepad events, or keyboard events for games that need them. Physical A, B, left stick and X were tested in Penguin Dash's menus and race. |
 
 ## Milestone order

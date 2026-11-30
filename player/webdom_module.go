@@ -9,27 +9,30 @@ package main
 // rewritten source to source into a classic function expression that the JS
 // loader (webdom/85_scripts.js) calls with a small linker object, __jh:
 //
-//	(function (__jh) { return (async function () { "use strict"; PROLOGUE BODY
-//	})(); })
+//	(function (__jh) { var __jh_scope = __jh.scope([...]);
+//	  with (__jh_scope) { return (async function () { "use strict"; PROLOGUE BODY
+//	  })(); } })
 //
 // The prologue registers the module's exports as live getters (__jh.exp) and
-// its re-exports (__jh.reexp, __jh.star), then binds its imports from the
-// namespaces of modules the loader already ran (__jh.imp). It sits on the
-// first line, and every removed statement is replaced by a ";" and spaces
-// that keep its line breaks, so the line numbers in error messages still
-// point at the original source. The body runs inside an async function, which
-// gives a module its strict mode, its own scope and top-level await for free.
+// its re-exports (__jh.reexp, __jh.star), then puts its imports in
+// __jh.scope. The body runs inside an async function and a `with` around that
+// function: an unqualified imported name is resolved by the ECMAScript scope
+// record, so local declarations and property names shadow it exactly as they
+// should; the getter reads the exporting module's namespace every time, so an
+// exported `let` stays live and a cycle sees the binding when it is ready. The
+// inner async function keeps module strict mode and top-level await; the
+// `with` itself is outside it. It sits on the first line, and every removed
+// statement is replaced by a ";" and spaces that keep its line breaks, so the
+// line numbers in error messages still point at the original source.
 //
 // The rewrite needs a real lexer, not regular expressions: "import" inside a
 // string, comment, template or regex literal must stay untouched, and a regex
 // such as /}/ must not unbalance the brackets that decide what is top level.
 // The lexer here is small, but complete enough for minified bundles.
 //
-// Known limits (the price of not having a real module system): imported
-// bindings are copies taken when the importing module starts, not live, so a
-// counter another module increments later is not seen, and in an import cycle
-// a binding read before its module ran is undefined; an anonymous default
-// function is not hoisted and is named "__jh_default" instead of "default".
+// Known limits (the price of not having a real module system): a binding read
+// before its module ran is undefined, as before; an anonymous default function
+// is not hoisted and is named "__jh_default" instead of "default".
 
 import (
 	"fmt"
@@ -45,6 +48,13 @@ import (
 type webJSImport struct {
 	Spec string // specifier as written (the string's value; the loader resolves it)
 	Type string // "" or the import attribute type ("json", "css") from `with {type: "json"}` / `assert {…}`
+}
+
+// webJSModBinding is one local import binding: the name the module body uses
+// and the export name it reads from the dependency's namespace.
+type webJSModBinding struct {
+	local    string
+	imported string
 }
 
 // Limits on what the transform accepts, so that no input, however hostile,
@@ -889,13 +899,14 @@ type webJSModParser struct {
 	exports []string            // `"name": () => local` getters for __jh.exp, in source order
 	reexps  []string            // __jh.reexp statements, in source order
 	stars   []string            // __jh.star statements, in source order
-	binds   []string            // import binding statements, in source order
+	scope   []string            // __jh.scope entries: [local, dependency index, export name]
 	steps   int                 // what skipExpr and classBody may still do (see step)
 	abort   error               // a limit was hit: the transform fails, even where a parse error would be passed over
 }
 
 // webJSTransformModule rewrites an ES module into
-// "(function (__jh) { return (async function () { "use strict"; … })(); })"
+// "(function (__jh) { var __jh_scope = __jh.scope([…]); with (__jh_scope) {
+// return (async function () { "use strict"; … })(); } })"
 // for the loader in webdom/85_scripts.js (contract: outputs/webdom/DESIGN.md,
 // section M). imports lists the module's dependencies, one entry per distinct
 // specifier and attribute type in order of first appearance.
@@ -915,14 +926,21 @@ func webJSTransformModule(src string) (code string, imports []webJSImport, err e
 		return "", nil, err
 	}
 	size := 128 + webJSModEditedSize(src, p.edits)
-	for _, list := range [][]string{p.exports, p.reexps, p.stars, p.binds} {
+	for _, list := range [][]string{p.exports, p.reexps, p.stars, p.scope} {
 		for _, s := range list {
 			size += len(s) + 2
 		}
 	}
 	var b strings.Builder
 	b.Grow(size)
-	b.WriteString(`(function (__jh) { return (async function () { "use strict";`)
+	b.WriteString(`(function (__jh) { var __jh_scope = __jh.scope([`)
+	for k, entry := range p.scope {
+		if k > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(entry)
+	}
+	b.WriteString(`]); with (__jh_scope) { return (async function () { "use strict";`)
 	if len(p.exports) > 0 {
 		b.WriteString(" __jh.exp({ ")
 		for k, s := range p.exports {
@@ -933,7 +951,7 @@ func webJSTransformModule(src string) (code string, imports []webJSImport, err e
 		}
 		b.WriteString(" });")
 	}
-	for _, list := range [][]string{p.reexps, p.stars, p.binds} {
+	for _, list := range [][]string{p.reexps, p.stars} {
 		for _, s := range list {
 			b.WriteByte(' ')
 			b.WriteString(s)
@@ -942,7 +960,7 @@ func webJSTransformModule(src string) (code string, imports []webJSImport, err e
 	b.WriteByte(' ')
 	webJSModApplyTo(&b, src, p.edits)
 	// On its own line: the module may end in a line comment.
-	b.WriteString("\n})(); })")
+	b.WriteString("\n})(); } })")
 	return b.String(), p.imports, nil
 }
 
@@ -1042,11 +1060,11 @@ func (p *webJSModParser) dynamic(i int) (kind, last int) {
 func (p *webJSModParser) importDecl(i int) (int, error) {
 	j := i + 1
 	var def, ns string
-	var named []string
+	var named []webJSModBinding
 	if p.kind(j) != webJSModString { // not a bare `import "m"`
 		more := true
 		if p.kind(j) == webJSModIdent {
-			def = p.text(j)
+			def = webJSModIdentValue(p.text(j))
 			j++
 			more = p.isPunct(j, ",")
 			if more {
@@ -1059,7 +1077,7 @@ func (p *webJSModParser) importDecl(i int) (int, error) {
 				if !p.isWord(j+1, "as") || p.kind(j+2) != webJSModIdent {
 					return 0, p.errorf(j, "expected * as name in import")
 				}
-				ns = p.text(j + 2)
+				ns = webJSModIdentValue(p.text(j + 2))
 				j += 3
 			case p.isPunct(j, "{"):
 				var err error
@@ -1091,42 +1109,39 @@ func (p *webJSModParser) importDecl(i int) (int, error) {
 		return 0, err
 	}
 	if def != "" {
-		p.binds = append(p.binds, fmt.Sprintf("const %s = __jh.imp(%d).default;", def, idx))
+		p.scope = append(p.scope, fmt.Sprintf("[%s, %d, %s]", webJSModQuote(def), idx, webJSModQuote("default")))
 	}
 	if ns != "" {
-		p.binds = append(p.binds, fmt.Sprintf("const %s = __jh.imp(%d);", ns, idx))
+		p.scope = append(p.scope, fmt.Sprintf("[%s, %d, %s]", webJSModQuote(ns), idx, webJSModQuote("*")))
 	}
-	if len(named) > 0 {
-		p.binds = append(p.binds, fmt.Sprintf("const { %s } = __jh.imp(%d);", strings.Join(named, ", "), idx))
+	for _, binding := range named {
+		p.scope = append(p.scope, fmt.Sprintf("[%s, %d, %s]", webJSModQuote(binding.local), idx, webJSModQuote(binding.imported)))
 	}
 	p.removeStatement(i, next)
 	return next, nil
 }
 
 // importNames parses the { a, b as c, "x-y" as z, default as d } clause
-// opening at token open into destructuring entries "a: a", "b: c", …
-func (p *webJSModParser) importNames(open int) ([]string, error) {
+// opening at token open into the local and imported names.
+func (p *webJSModParser) importNames(open int) ([]webJSModBinding, error) {
 	end := p.match(open)
-	var out []string
+	var out []webJSModBinding
 	for k := open + 1; k < end; {
 		if p.isPunct(k, ",") {
 			k++
 			continue
 		}
-		value, raw, isStr, ok := p.name(k)
+		value, _, isStr, ok := p.name(k)
 		if !ok {
 			return nil, p.errorf(k, "bad import specifier")
 		}
-		key, local := raw, raw
-		if isStr {
-			key = webJSModQuote(value)
-		}
+		local := value
 		k++
 		if p.isWord(k, "as") && k+1 < end {
 			if p.kind(k+1) != webJSModIdent {
 				return nil, p.errorf(k+1, "bad import binding")
 			}
-			local = p.text(k + 1)
+			local = webJSModIdentValue(p.text(k + 1))
 			k += 2
 		} else if isStr {
 			return nil, p.errorf(k, "a string import name needs as")
@@ -1134,7 +1149,7 @@ func (p *webJSModParser) importNames(open int) ([]string, error) {
 		if k < end && !p.isPunct(k, ",") {
 			return nil, p.errorf(k, "expected , in import")
 		}
-		out = append(out, key+": "+local)
+		out = append(out, webJSModBinding{local: local, imported: value})
 	}
 	return out, nil
 }

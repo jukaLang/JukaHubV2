@@ -1,0 +1,41 @@
+{
+ "baseURL": "https://www.yahoo.com/",
+ "sheets": [
+  {
+   "start": 1774,
+   "file": "sheets/sheet-00.css"
+  },
+  {
+   "start": 1888,
+   "file": "sheets/sheet-01.css"
+  },
+  {
+   "start": 2002,
+   "file": "sheets/sheet-02.css"
+  },
+  {
+   "start": 2116,
+   "file": "sheets/sheet-03.css"
+  },
+  {
+   "start": 2230,
+   "file": "sheets/sheet-04.css"
+  },
+  {
+   "start": 2344,
+   "file": "sheets/sheet-05.css"
+  },
+  {
+   "start": 2458,
+   "file": "sheets/sheet-06.css"
+  },
+  {
+   "start": 2572,
+   "file": "sheets/sheet-07.css"
+  },
+  {
+   "start": 2686,
+   "file": "sheets/sheet-08.css"
+  }
+ ]
+}

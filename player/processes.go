@@ -226,7 +226,7 @@ func processPanelActivate() {
 		processPanel.confirmPID = row.PID
 		processPanel.confirmAt = time.Now()
 		PlayNavSound()
-		ShowToast(fmt.Sprintf("Press A again to kill %s (PID %d)", row.Name, row.PID), ToastKindWarning)
+		ShowToast(fmt.Sprintf(hintSentence("Press %s again to kill %s (PID %d)", "A", "Kill"), row.Name, row.PID), ToastKindWarning)
 		return
 	}
 	processPanel.confirmPID = 0
@@ -434,7 +434,7 @@ func renderProcessPanel(renderer *sdl.Renderer, config *Config) {
 	if processPanel.confirmPID != 0 {
 		footer = hintLine(FooterHint{"A", "Confirm Again"}, FooterHint{"B", "Cancel"})
 	}
-	fw, _, _ := font.SizeUTF8(footer)
+	fw, _, _ := measureUIText(font, footer)
 	footerColor := ColorTextTertiary()
 	if processPanel.confirmPID != 0 {
 		footerColor = ColorToastWarn

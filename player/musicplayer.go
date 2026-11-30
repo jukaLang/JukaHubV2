@@ -47,6 +47,11 @@ type musicTrack struct {
 	Path     string
 	Name     string
 	Duration float64 // seconds, 0 until ffprobe answers
+	// Podcast marks an episode queued from the Podcasts screen, so its
+	// external chapters can be shown in the player and its saved copy can be
+	// cleaned up after it plays to the end.
+	Podcast    bool
+	PodcastURL string
 }
 
 type musicState struct {
@@ -68,7 +73,14 @@ type musicState struct {
 	order      []int // shuffle permutation, rebuilt whenever the list changes
 	orderPos   int
 	queue      []string // absolute paths waiting to play next
-	queueLen   int      // queue length cached for the status line
+	// MED-7 crossfade: the pre-decoded head of the next track, and the
+	// offset a decode that mixed its tail tells the next one to start at.
+	crossfade        *musicCrossfadeState
+	crossfadeNext    int
+	crossfadeOffset  float64
+	crossfadeGen     int
+	crossfadeLoading int // generation whose next head is being decoded
+	queueLen         int // queue length cached for the status line
 
 	// Long-form extras (audiobooks, podcasts).
 	speed          float64   // listening speed, 0.75..2 (see audioSpeedSteps)
@@ -470,6 +482,16 @@ func musicPlayTrackNext(index int) {
 	musicPlayTrackAt(index, true)
 }
 
+// musicPlayTrackNextAt is the same step for a crossfaded join: the head of the
+// next track was already heard, so its decoder starts at offset.
+func musicPlayTrackNextAt(index int, offset float64) {
+	if musicPlayTrackHook != nil {
+		musicPlayTrackHook(index)
+		return
+	}
+	musicPlayTrackAtOffset(index, true, offset)
+}
+
 func musicPlayTrackNow(index int) { musicPlayTrackAt(index, false) }
 
 // musicPlayTrackAt starts track index. gapless is the step after a track
@@ -478,6 +500,13 @@ func musicPlayTrackNow(index int) { musicPlayTrackAt(index, false) }
 // within the second the queue holds, so the two meet without a gap), and no
 // UI click sounds between them.
 func musicPlayTrackAt(index int, gapless bool) {
+	musicPlayTrackAtOffset(index, gapless, 0)
+}
+
+// musicPlayTrackAtOffset is musicPlayTrackAt for an overlap: the first offset
+// media seconds were already heard in the crossfade, so the next decoder starts
+// there instead of at the saved place or the top.
+func musicPlayTrackAtOffset(index int, gapless bool, offset float64) {
 	music.mu.Lock()
 	if index < 0 || index >= len(music.tracks) {
 		music.mu.Unlock()
@@ -522,6 +551,13 @@ func musicPlayTrackAt(index int, gapless bool) {
 			resume = saved
 		}
 	}
+	if offset > musicCrossfadeSilent {
+		// The crossfade already played this much of the track. Do not let a
+		// remembered place pull it backwards over the join.
+		resume = offset
+	}
+	music.crossfade = nil
+	music.crossfadeNext, music.crossfadeOffset, music.crossfadeGen = 0, 0, 0
 	music.position = resume
 	music.lyrics = loadLyricsFor(track.Path)
 	music.lastSave = time.Now()
@@ -539,6 +575,8 @@ func musicPlayTrackAt(index int, gapless bool) {
 
 	if gapless && resume <= 0.05 {
 		musicStartDecodeGapless(track.Path)
+	} else if gapless {
+		musicStartDecodeKeep(track.Path, resume, true)
 	} else {
 		musicStartDecode(track.Path, resume)
 		PlayActivateSound()
@@ -597,11 +635,18 @@ func musicProbeDuration(path string) float64 {
 		return 0
 	}
 	music.mu.Lock()
-	defer music.mu.Unlock()
 	if music.current >= 0 && music.current < len(music.tracks) &&
 		sameAudioPath(music.tracks[music.current].Path, path) {
 		music.tracks[music.current].Duration = dur
 		music.duration = dur
+		gen, rate, speed := music.gen, music.rate, music.speed
+		music.mu.Unlock()
+		// A track can start before its length is known. Now that ffprobe has
+		// one, the crossfade preloader can decide whether the next head fits.
+		// Without the decoder's rate the head would not match its samples.
+		if rate > 0 {
+			musicCrossfadeStartPreload(path, gen, rate, speed)
+		}
 		return dur
 	}
 	for i := range music.tracks {
@@ -609,6 +654,7 @@ func musicProbeDuration(path string) float64 {
 			music.tracks[i].Duration = dur
 		}
 	}
+	music.mu.Unlock()
 	return dur
 }
 
@@ -678,6 +724,11 @@ func musicStartDecodeKeep(path string, startSec float64, keep bool) {
 	music.pcmLead = lead
 	music.pcmStart = startSec
 	music.position = startSec
+	// A new decoder generation invalidates any head preloaded for the old
+	// one; the new decode starts its own preload when it knows its rate.
+	music.crossfade = nil
+	music.crossfadeNext, music.crossfadeOffset, music.crossfadeGen = 0, 0, 0
+	music.crossfadeLoading = 0
 	prev := music.proc
 	music.proc = nil
 	music.mu.Unlock()
@@ -737,6 +788,12 @@ func musicDecode(path string, startSec float64, gen int) {
 	// Tape Mode's speed reads the track faster or slower too (musicfx.go): the
 	// position counts media seconds, so it is part of the rate.
 	mediaRate := speed * musicFXTapeFactor()
+	// MED-7: ReplayGain is a normal-path feature. The bit-perfect branch has
+	// already returned, so its samples stay untouched by definition.
+	replayGain := 1.0
+	if musicReplayGainAvailable(cfg) && !isHTTPMediaURL(path) && !chiptuneHandles(path) {
+		replayGain = musicReplayGainFor(path)
+	}
 	// An https stream (radio, podcast) reaches the firmware's TLS-less ffmpeg
 	// through the loopback relay (ffmpegtls.go).
 	args := musicFFmpegArgs(ffmpegReadableInput(ffmpegPath, path), startSec, speed, rate)
@@ -797,7 +854,14 @@ func musicDecode(path string, startSec float64, gen int) {
 	// immediately; allocating 32KB per read was pure GC pressure while music
 	// plays for hours.
 	pcm := make([]byte, len(buf))
+	mixpcm := make([]byte, 0, len(buf))
 	var savePos, saveDur float64
+	// Crossfade state is local to this decode. musicCrossfadeFor returns the
+	// pre-decoded head once the next track's first N seconds are ready; the
+	// tests exercise the mixer itself with synthetic buffers.
+	var xfade *musicCrossfadeState
+	xfadePos, xfadeMixed, xfadePre := 0, 0, 0
+	musicCrossfadeStartPreload(path, gen, rate, speed)
 	stream.start()
 loop:
 	for {
@@ -821,7 +885,56 @@ loop:
 				time.Sleep(20 * time.Millisecond)
 			}
 			copy(pcm[:n], buf[:n])
-			QueueVideoAudio(fx.processS16(pcm[:n]), vol)
+			emit := func(data []byte) {
+				if len(data) == 0 {
+					return
+				}
+				if replayGain != 1 {
+					musicReplayGainApply(data, replayGain)
+				}
+				QueueVideoAudio(fx.processS16(data), vol)
+			}
+			curFrames := n / 4
+			if xfade == nil {
+				music.mu.Lock()
+				if gen == music.gen && music.crossfade != nil && music.duration > 0 {
+					xf := music.crossfade
+					left := int64(math.Round((music.duration - music.position) * float64(rate) / mediaRate))
+					// Start within the chunk that reaches the last N seconds, so
+					// the current track still has the whole head left to mix.
+					if left >= int64(xf.frames) && left <= int64(xf.frames+curFrames) {
+						xfade = xf
+						xfadePre = int(left) - xf.frames
+					}
+				}
+				music.mu.Unlock()
+			}
+			if xfade != nil {
+				pre := xfadePre
+				xfadePre = 0
+				if pre > curFrames {
+					pre = curFrames
+				}
+				emit(pcm[:pre*4])
+				next := xfade.head[xfadePos:]
+				cur := pcm[pre*4 : n]
+				take := len(cur)
+				if take > len(next) {
+					take = len(next)
+				}
+				if take > 0 {
+					mixpcm = musicCrossfadeMixTo(mixpcm[:0], cur[:take], next[:take], xfadePos/4, xfade.frames)
+					emit(mixpcm)
+					xfadePos += take
+					xfadeMixed += take
+				}
+				// Once the head is used up the current track is at the end of
+				// the overlap. Any bytes after it are the decoder's tail beyond
+				// the mixed window; they are dropped rather than played as a
+				// second, un-faded tail. The next decoder starts at xfadeMixed.
+			} else {
+				emit(pcm[:n])
+			}
 
 			music.mu.Lock()
 			if gen == music.gen {
@@ -855,6 +968,15 @@ loop:
 	}
 	stream.stop()
 	waitErr := cmd.Wait()
+	if xfadeMixed > 0 && xfade != nil {
+		music.mu.Lock()
+		if gen == music.gen && music.playing {
+			music.crossfadeNext = xfade.next
+			music.crossfadeOffset = musicMediaElapsed(0, int64(xfadeMixed), rate, mediaRate)
+			music.crossfadeGen = gen
+		}
+		music.mu.Unlock()
+	}
 	musicDecodeEnded(waitErr, path, gen, stream.stalled(gen))
 }
 
@@ -875,8 +997,16 @@ func musicDecodeEnded(waitErr error, path string, gen int, stalled bool) {
 	radio := saverRadioListed(path)
 	music.mu.Lock()
 	finished := gen == music.gen && music.playing
+	// A decode that mixed its tail left the next track and the offset its
+	// pre-decoded head reached. Consume it only for this generation.
+	xfNext, xfOffset, xfGen := -1, 0.0, -1
+	if gen == music.gen {
+		xfNext, xfOffset, xfGen = music.crossfadeNext, music.crossfadeOffset, music.crossfadeGen
+		music.crossfadeNext, music.crossfadeOffset, music.crossfadeGen = 0, 0, 0
+	}
 	reachedEnd, cutShort, silent := false, false, false
 	stoppedAt, stoppedDur := music.position, music.duration
+	podcastURL := ""
 	if gen == music.gen {
 		music.proc = nil
 		music.playing = false
@@ -909,6 +1039,12 @@ func musicDecodeEnded(waitErr error, path string, gen int, stalled bool) {
 			// A local chapter with no probed duration still has a real end
 			// when ffmpeg reaches EOF cleanly.
 			reachedEnd = true
+		}
+		if music.current >= 0 && music.current < len(music.tracks) {
+			track := music.tracks[music.current]
+			if track.Podcast && track.Path == path {
+				podcastURL = track.PodcastURL
+			}
 		}
 	}
 	// Where playback goes next: repeat-one restarts the same track, a queued
@@ -958,9 +1094,18 @@ func musicDecodeEnded(waitErr error, path string, gen int, stalled bool) {
 		if bookKey != "" && lastBookTrack && !advance {
 			audioBookRemember(bookKey, path, true)
 		}
+		// An episode that was downloaded for this listen leaves no stale
+		// file or finished Downloads row behind.
+		if podcastURL != "" {
+			podcastEpisodeCleanup(podcastURL, path)
+		}
 	}
 	if advance {
-		if (waitErr == nil && !silent) || radio {
+		if xfOffset > musicCrossfadeSilent && xfGen == gen && xfNext == nextIdx {
+			// The overlap already played the head of this track; continue from
+			// exactly where the mixed samples stopped.
+			musicPlayTrackNextAt(nextIdx, xfOffset)
+		} else if (waitErr == nil && !silent) || radio {
 			// The track played to its end: the next one joins it without a gap.
 			// The next radio station does too, without the click: a dead link
 			// is skipped quietly, often at night.
@@ -1003,6 +1148,9 @@ func musicStop() {
 	music.playing = false
 	music.paused = false
 	music.pcmBytes = 0
+	music.crossfade = nil
+	music.crossfadeNext, music.crossfadeOffset, music.crossfadeGen = 0, 0, 0
+	music.crossfadeLoading = 0
 	path, pos, dur := "", 0.0, 0.0
 	if music.current >= 0 && music.current < len(music.tracks) {
 		path, pos, dur = music.tracks[music.current].Path, music.position, music.duration
@@ -1536,14 +1684,14 @@ func renderMusicFullVisualizer(renderer *sdl.Renderer, config *Config) {
 		meta = fmt.Sprintf("Track %d of %d", cur+1, len(tracks))
 	}
 	fontH := int32(font.Height())
-	titleLine := ellipsize(big, title, nowPlayingLineMax(screenWidth))
-	tw, th, _ := big.SizeUTF8(titleLine)
+	titleLine := ellipsizeRaw(big, title, nowPlayingLineMax(screenWidth))
+	tw, th, _ := big.SizeUTF8(titleLine) // i18n-raw-content
 	titleX := nowPlayingLineX(screenWidth, int32(tw))
-	renderText(renderer, config, big, titleLine, ColorTextPrimary(), titleX, 54)
-	metaLine := ellipsize(font, meta, nowPlayingLineMax(screenWidth))
-	mw, mh, _ := font.SizeUTF8(metaLine)
+	renderTextRaw(renderer, config, big, titleLine, ColorTextPrimary(), titleX, 54)
+	metaLine := ellipsizeRaw(font, meta, nowPlayingLineMax(screenWidth))
+	mw, mh, _ := font.SizeUTF8(metaLine) // i18n-raw-content
 	metaY := 54 + int32(big.Height()) + 10
-	renderText(renderer, config, font, metaLine, ColorTextTertiary(), nowPlayingLineX(screenWidth, int32(mw)), metaY)
+	renderTextRaw(renderer, config, font, metaLine, ColorTextTertiary(), nowPlayingLineX(screenWidth, int32(mw)), metaY)
 	musicVisualizerLayout.title = sdl.Rect{X: titleX, Y: 54, W: int32(tw), H: int32(th)}
 	musicVisualizerLayout.meta = sdl.Rect{X: nowPlayingLineX(screenWidth, int32(mw)), Y: metaY, W: int32(mw), H: int32(mh)}
 
@@ -1595,7 +1743,7 @@ func renderMusicFullVisualizer(renderer *sdl.Renderer, config *Config) {
 		totalText = formatTime(dispDur)
 	}
 	timeText := formatTime(dispPos) + "  /  " + totalText
-	tw, _, _ = font.SizeUTF8(timeText)
+	tw, _, _ = measureUIText(font, timeText)
 	renderText(renderer, config, font, timeText, ColorTextSecondary(), (screenWidth-int32(tw))/2, timeY)
 	musicVisualizerLayout.time = sdl.Rect{X: (screenWidth - int32(tw)) / 2, Y: timeY, W: int32(tw), H: fontH}
 	musicVisualizerLayout.timeLabel = timeText
@@ -1607,7 +1755,7 @@ func renderMusicFullVisualizer(renderer *sdl.Renderer, config *Config) {
 		state = "Paused"
 	}
 	state = fmt.Sprintf("%s   ·   Vol %d%%   ·   %s", state, int(math.Round(volume*100)), musicVizNames[style])
-	sw, _, _ := font.SizeUTF8(state)
+	sw, _, _ := measureUIText(font, state)
 	renderText(renderer, config, font, state, ColorTextTertiary(), (screenWidth-int32(sw))/2, stateY)
 	musicVisualizerLayout.state = sdl.Rect{X: (screenWidth - int32(sw)) / 2, Y: stateY, W: int32(sw), H: fontH}
 
@@ -1615,7 +1763,7 @@ func renderMusicFullVisualizer(renderer *sdl.Renderer, config *Config) {
 	hint := hintLine(FooterHint{"Left/Right", "Visualizer"}, FooterHint{"Y", "Dither"},
 		FooterHint{"Start / V", "Close"}, FooterHint{"X / Space", "Pause"}, FooterHint{"B", "Back"})
 	hint = ellipsize(font, hint, screenWidth-32)
-	hw, _, _ := font.SizeUTF8(hint)
+	hw, _, _ := measureUIText(font, hint)
 	renderText(renderer, config, font, hint, ColorTextMuted(), (screenWidth-int32(hw))/2, hintY)
 	musicVisualizerLayout.hint = sdl.Rect{X: (screenWidth - int32(hw)) / 2, Y: hintY, W: int32(hw), H: fontH}
 }
@@ -1774,7 +1922,7 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 	if showLyrics && len(lyrics) > 0 {
 		stateLabel = "Lyrics"
 	}
-	sw, _, _ := font.SizeUTF8(stateLabel)
+	sw, _, _ := measureUIText(font, stateLabel)
 	renderText(renderer, config, font, stateLabel, ColorTextTertiary(),
 		artX+(artSize-int32(sw))/2, artY+18)
 
@@ -1883,7 +2031,7 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 	musicAuralisLayout.emptyHint = cur < 0 || cur >= len(tracks)
 	timeY := seekY + 16
 	renderText(renderer, config, font, elapsedText, ColorTextSecondary(), seekX, timeY)
-	tw, _, _ := font.SizeUTF8(totalText)
+	tw, _, _ := measureUIText(font, totalText)
 	renderText(renderer, config, font, totalText, ColorTextSecondary(), seekX+seekW-int32(tw), timeY)
 
 	// Transport row, below the times. It is sized to the space the card
@@ -1913,7 +2061,7 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 	repeatLabel := "Repeat " + repeatMode.short()
 	repeatW := int32(0)
 	for _, mode := range []musicRepeatMode{musicRepeatOff, musicRepeatAll, musicRepeatOne} {
-		if w, _, err := font.SizeUTF8("Repeat " + mode.short()); err == nil && int32(w) > repeatW {
+		if w, _, err := measureUIText(font, "Repeat "+mode.short()); err == nil && int32(w) > repeatW {
 			repeatW = int32(w)
 		}
 	}
@@ -1922,7 +2070,7 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 		repeatW = 124
 	}
 	shuffleW := int32(104)
-	if w, _, err := font.SizeUTF8("Shuffle"); err == nil && int32(w)+2*SpaceSM > shuffleW {
+	if w, _, err := measureUIText(font, "Shuffle"); err == nil && int32(w)+2*SpaceSM > shuffleW {
 		shuffleW = int32(w) + 2*SpaceSM
 	}
 	const favW, modeGap = int32(64), int32(8)
@@ -1931,7 +2079,7 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 	volUpX := cardX + cardW - 24 - 44
 	volDownX := volUpX - 52
 	volLabel := fmt.Sprintf("Vol %d%%", int(math.Round(volume*100)))
-	volLabelW, _, _ := font.SizeUTF8(volLabel)
+	volLabelW, _, _ := measureUIText(font, volLabel)
 	volLabelX := volDownX - int32(volLabelW) - 14
 
 	rowStart := textX + 286
@@ -2034,10 +2182,11 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 			header += "s"
 		}
 	}
-	// A one-file book lists its own chapters instead (audiobook_chapters.go).
+	// A one-file book lists its own chapters instead (audiobook_chapters.go),
+	// and so does a podcast episode in a show queue.
 	var chapters []audioChapter
-	if len(tracks) == 1 && cur == 0 {
-		if chapters = audioChaptersFor(tracks[0].Path); len(chapters) > 0 {
+	if cur >= 0 && cur < len(tracks) && (len(tracks) == 1 || tracks[cur].Podcast) {
+		if chapters = audioChaptersFor(tracks[cur].Path); len(chapters) > 0 {
 			header = fmt.Sprintf("Chapters   ·   %d", len(chapters))
 		}
 	}
@@ -2049,13 +2198,13 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 	exitW := int32(70)
 	if line := musicExitStatusLine(); line != "" {
 		exitLabel = line
-		if tw, _, _ := font.SizeUTF8(exitLabel); int32(tw)+24 > exitW {
+		if tw, _, _ := measureUIText(font, exitLabel); int32(tw)+24 > exitW {
 			exitW = int32(tw) + 24
 		}
 	}
 	exitX := cardX + cardW - 24 - exitW
 	searchW := int32(96)
-	if tw, _, _ := font.SizeUTF8("Search"); int32(tw)+24 > searchW {
+	if tw, _, _ := measureUIText(font, "Search"); int32(tw)+24 > searchW {
 		searchW = int32(tw) + 24
 	}
 	searchX := exitX - 12 - searchW
@@ -2081,7 +2230,7 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 		renderMusicChapterRows(renderer, config, font, chapters, position, cursor, cardX, cardW, rowsTop, visible)
 	} else if len(tracks) == 0 {
 		empty := "No audio files here. Open Files, enter a folder and pick a song."
-		ew, _, _ := font.SizeUTF8(empty)
+		ew, _, _ := measureUIText(font, empty)
 		renderText(renderer, config, font, ellipsize(font, empty, cardW-48), ColorTextTertiary(),
 			cardX+(cardW-int32(ew))/2, rowsTop+28)
 	} else {
@@ -2119,7 +2268,7 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 			renderText(renderer, config, font, ellipsize(font, name, nameW), col, nameX, row.Y+(row.H-int32(font.Height()))/2)
 			if d := tracks[i].Duration; d > 0 {
 				dur := formatTime(d)
-				dw, _, _ := font.SizeUTF8(dur)
+				dw, _, _ := measureUIText(font, dur)
 				renderText(renderer, config, font, dur, ColorTextTertiary(), row.X+row.W-int32(dw)-18, row.Y+(row.H-int32(font.Height()))/2)
 			}
 			musicRects.rows = append(musicRects.rows, row)
@@ -2142,7 +2291,7 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 		// the layout (and its tests), so strip them at this draw boundary
 		// before measuring or storing the line.
 		line = uiUnmarkTranslated(line)
-		hw, _, _ := hintFont.SizeUTF8(line)
+		hw, _, _ := measureUIText(hintFont, line)
 		y := hintTop + int32(i)*(footerFontH+hintGap)
 		renderText(renderer, config, hintFont, line, musicAuralisLayout.hintInk,
 			(screenWidth-int32(hw))/2, y)
@@ -2206,7 +2355,7 @@ func musicLabelWidth(font *ttf.Font, label string, min int32) int32 {
 	if font == nil {
 		return min
 	}
-	tw, _, _ := font.SizeUTF8(label)
+	tw, _, _ := measureUIText(font, label)
 	if w := int32(tw) + 16; w > min {
 		return w
 	}
@@ -2584,6 +2733,14 @@ func renderLyricsTile(renderer *sdl.Renderer, config *Config, font *ttf.Font, li
 	lineH := int32(font.Height()) + 10
 	midY := y + size/2 - lineH/2
 	inner := size - 28
+	// Lyric effect (config: musicLyricEffect): none/fade/slide. Kept cheap:
+	// only alpha/offset, no per-frame allocations.
+	effect := "fade"
+	if config != nil && config.Variables.Custom != nil {
+		if v, ok := config.Variables.Custom["musicLyricEffect"].(string); ok && v != "" {
+			effect = v
+		}
+	}
 
 	for off := -2; off <= 2; off++ {
 		i := idx + off
@@ -2596,18 +2753,125 @@ func renderLyricsTile(renderer *sdl.Renderer, config *Config, font *ttf.Font, li
 		} else if off == -1 || off == 1 {
 			col = ColorTextSecondary()
 		}
-		text := ellipsize(font, strings.TrimSpace(lines[i].Text), inner)
+		text := ellipsizeRaw(font, strings.TrimSpace(lines[i].Text), inner)
 		if text == "" {
 			continue
 		}
-		tw, _, _ := font.SizeUTF8(text)
-		renderText(renderer, config, font, text, col,
-			x+(size-int32(tw))/2, midY+int32(off)*lineH)
+		tw, _, _ := font.SizeUTF8(text) // i18n-raw-content
+		ox, oy := int32(0), int32(0)
+		switch effect {
+		case "slide":
+			if off != 0 {
+				oy = int32(off) * 4
+			}
+		case "wave":
+			// sinusoidal vertical offset by line
+			oy = int32(math.Sin(float64(idx+off)*0.9) * 6)
+		case "orbit":
+			// lines orbit around the tile centre
+			ang := float64(off) * 0.6
+			ox = int32(math.Sin(ang) * 8)
+			oy = int32(math.Cos(ang) * 4)
+		case "karaoke":
+			if off == 0 {
+				col = sdl.Color{R: accentColor.R, G: accentColor.G, B: accentColor.B, A: 255}
+			} else {
+				col.A = 120
+			}
+		case "bounce":
+			if off == 0 {
+				oy = int32(math.Abs(math.Sin(float64(idx)*2)) * 6)
+			}
+		case "zoom":
+			if off == 0 {
+				// enlarge current line by drawing twice offset
+				ox = -1
+			}
+		case "glow":
+			if off == 0 {
+				col.A = 255
+			} else {
+				col.A = 100
+			}
+		case "typewriter":
+			if off != 0 {
+				col.A = 0
+			}
+		case "pulse":
+			oy = int32(math.Sin(float64(idx+off)) * 3)
+		case "shake":
+			if off == 0 {
+				ox = int32(math.Sin(float64(idx)*7) * 2)
+			}
+		case "flip":
+			if off < 0 {
+				oy = -oy
+			}
+		case "spiral":
+			ang := float64(off) * 0.8
+			ox = int32(math.Sin(ang) * 10)
+			oy = int32(math.Cos(ang) * 6)
+		case "zigzag":
+			if off%2 == 0 {
+				ox = 6
+			} else {
+				ox = -6
+			}
+		case "drop":
+			if off > 0 {
+				oy = int32(off) * 6
+			}
+		case "rise":
+			if off < 0 {
+				oy = int32(off) * 6
+			}
+		case "scatter":
+			ox = int32((off*7)%9) - 4
+			oy = int32((off*5)%7) - 3
+		case "center":
+			if off != 0 {
+				ox = 0
+				oy = int32(off) * lineH
+			}
+		case "mirror":
+			if off > 0 {
+				oy = -int32(off) * lineH
+			}
+		case "stagger":
+			oy = int32(off)*lineH + int32(math.Sin(float64(off))*2)
+		case "fadeup":
+			if off != 0 {
+				v := 200 - absInt(off)*40
+				if v < 0 {
+					v = 0
+				}
+				col.A = uint8(v)
+			}
+		case "fadecenter":
+			if off != 0 {
+				v := 180 - absInt(off)*50
+				if v < 0 {
+					v = 0
+				}
+				col.A = uint8(v)
+			}
+		case "highlight":
+			if off == 0 {
+				col = sdl.Color{R: 255, G: 220, B: 100, A: 255}
+			}
+		case "none":
+		default: // fade: dim non-current lines further
+			if off != 0 {
+				col.A = 160
+			}
+		}
+		renderTextRaw(renderer, config, font, text, col,
+			x+(size-int32(tw))/2+ox, midY+int32(off)*lineH+oy)
 	}
 
 	if idx < 0 {
 		text := "…"
-		tw, _, _ := font.SizeUTF8(text)
+		tw, _, _ := measureUIText(font, text)
 		renderText(renderer, config, font, text, ColorTextTertiary(),
 			x+(size-int32(tw))/2, y+size-40)
 	}

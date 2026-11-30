@@ -260,6 +260,7 @@ func feListDirectory(config *Config) {
 		// why it is empty, rather than a raw error toast over an empty panel.
 		logWarn("features", "File Explorer: cannot read %q: %v", path, err)
 	}
+	list = feFilterEntries(list)
 	feSortEntries(list, feSortModeOf(config))
 	config.Variables.Custom["fe_entries"] = list
 	config.Variables.Custom["fe_path"] = path
@@ -331,6 +332,9 @@ func feBack(config *Config) {
 		return
 	}
 	if bgmPickBack(config) {
+		return
+	}
+	if themeImagePickBack(config) {
 		return
 	}
 	if chatPickBack(config) {
@@ -406,6 +410,11 @@ func feEnterFocused(config *Config) {
 	}
 	// Picking background music: A chooses an audio file; folders still open.
 	if el, ok := sceneDynamicListElement(config.Scenes[currentSceneIndex]); ok && el.Variable == "fe_entries" && bgmPickFromFiles(config, entry) {
+		return
+	}
+	// Picking a picture for a theme: A chooses it and the new palette is
+	// applied at once; folders still open (themeimage.go).
+	if el, ok := sceneDynamicListElement(config.Scenes[currentSceneIndex]); ok && el.Variable == "fe_entries" && themeImagePickFromFiles(config, entry) {
 		return
 	}
 	// Picking files for the chat: A attaches the file (or the rows X marked)
@@ -884,7 +893,7 @@ func renderDynamicList(renderer *sdl.Renderer, config *Config, element Element) 
 			}
 			if group != "" {
 				g := ellipsize(font, group, rowW/4)
-				gw, _, _ := font.SizeUTF8(g)
+				gw, _, _ := measureUIText(font, g)
 				if int32(gw)+80 < rowW {
 					renderText(renderer, config, font, g, ColorTextTertiary(),
 						rowX+rowW-int32(gw)-14, rowY+9)
@@ -919,12 +928,12 @@ func renderTVEmptyState(renderer *sdl.Renderer, config *Config, font *ttf.Font, 
 		msg = hintSentence("No favorites yet. Highlight a channel and press %s to star it.", "Y", "Favorite")
 	}
 	wrapped := wrapMeasured([]rune(msg), elemW-56, func(s string) int32 {
-		w, _, _ := font.SizeUTF8(s)
+		w, _, _ := measureUIText(font, s)
 		return int32(w)
 	})
 	y := top + 8
 	for _, line := range wrapped {
-		w, _, _ := font.SizeUTF8(line)
+		w, _, _ := measureUIText(font, line)
 		renderText(renderer, config, font, line, ColorTextTertiary(),
 			element.X+(elemW-int32(w))/2, y)
 		y += int32(font.Height()) + 4

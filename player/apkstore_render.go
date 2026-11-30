@@ -335,6 +335,10 @@ func apkStoreDrawStore(renderer *sdl.Renderer, config *Config, fonts tbxFonts, f
 				pill, tone = "Download", tbxToneAccent
 			case e.Kind == "title" && e.Status == apkStatusExperimental:
 				pill, tone = "Listed", tbxToneNeutral
+			case e.downloadable() && !e.installable() && len(apkStoreUI.apks) == 0:
+				pill, tone = "Reference", tbxToneNeutral
+			case e.downloadable() && e.installable() && len(apkStoreUI.apks) == 0:
+				pill, tone = "Built-in", tbxToneAccent
 			}
 			if busy := apkStoreUI.busy[e.ID]; busy != "" {
 				pill, tone = busy, tbxToneAccent

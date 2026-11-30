@@ -96,6 +96,17 @@ func TestBugrepScrubRemovesPersonalData(t *testing.T) {
 		// A scheme in capitals and a link with no scheme lose their paths too.
 		{"see HTTPS://Media.example/Private/list?token=abc", []string{"Private", "token=abc"}, []string{"Media.example"}},
 		{"visit www.example.com/secret/page?token=abc now", []string{"secret", "token"}, []string{"www.example.com", "now"}},
+		// The Wi-Fi network's name stays on the device, and so does the address
+		// it handed out (JH-N9PNBM kept both).
+		{`14:38:06 INFO  wifi: keeper: online on "ILOVETOFU43" with 192.168.1.50`,
+			[]string{"ILOVETOFU43", "192.168.1.50"}, []string{"14:38:06", "wifi: keeper: online on", "[wifi]", "[ip]"}},
+		{"wifi: join of Smith Home 5G failed: last state SCANNING", []string{"Smith Home 5G"}, []string{"join of", "failed"}},
+		{`hotspot: starting "Stepan's iPhone"`, []string{"Stepan's iPhone"}, []string{"hotspot: starting"}},
+		{"ssid: ILOVETOFU43", []string{"ILOVETOFU43"}, []string{"ssid: [wifi]"}},
+		// IPv6 goes the way of IPv4; a clock is not one.
+		{"wlan0 fe80::1a2b:3c4d:5e6f:7081/64 up", []string{"fe80::"}, []string{"wlan0", "up"}},
+		{"peer 2601:601:1234:5678:9abc:def0:1234:5678 answered", []string{"2601:601"}, []string{"peer", "answered"}},
+		{"loopback ::1 and 127.0.0.1 stay", nil, []string{"::1", "127.0.0.1"}},
 	}
 	for _, c := range cases {
 		got := bugrepScrub(c.in)
@@ -109,6 +120,24 @@ func TestBugrepScrubRemovesPersonalData(t *testing.T) {
 				t.Errorf("scrub(%q) = %q lost %q", c.in, got, k)
 			}
 		}
+	}
+}
+
+// The library's stand-in launcher names are not files on the card, so a report
+// names neither them nor their absence: reading one as a path said a healthy
+// port script was MISSING (JH-BX7RA2, a launch JukaHub refused before it ran
+// anything, while the script sat there executable).
+func TestLaunchReportSkipsStandInLaunchers(t *testing.T) {
+	for _, name := range []string{portsLibraryLauncher, androidLibraryLauncher, html5LibraryLauncher} {
+		if got := launchReportLauncherFile(&launchRecord{Launcher: name}); got != "" {
+			t.Errorf("%q was read as a file: %q", name, got)
+		}
+	}
+	if got := launchReportLauncherFile(&launchRecord{Launcher: "/mnt/SDCARD/RetroArch/ra64.trimui"}); got == "" {
+		t.Error("a real launcher path was dropped")
+	}
+	if got := launchReportLauncherFile(nil); got != "" {
+		t.Errorf("a nil record gave %q", got)
 	}
 }
 
@@ -127,6 +156,11 @@ func TestLaunchReportKeepsPathsNotSecrets(t *testing.T) {
 		{"config at /home/carol/.config/retroarch", []string{"carol"}, []string{".config/retroarch"}},
 		{"open http://bob:hunter2@media.example/private/list.m3u8?key=abc", []string{"hunter2", "private", "abc"}, []string{"media.example"}},
 		{"peer 10.1.2.3 joined, mail alice@example.com", []string{"10.1.2.3", "alice@example.com"}, []string{"joined"}},
+		{`14:47:09 INFO  wifi: keeper: online on "ILOVETOFU43" with 192.168.1.50`,
+			[]string{"ILOVETOFU43", "192.168.1.50"}, []string{"wifi: keeper: online on", "[wifi]"}},
+		// The hotspot's tool paths are diagnostics, not a network name.
+		{`hotspot: tools: softap_up="/usr/bin/softap_up" softap_down="/usr/bin/softap_down"`, nil,
+			[]string{`softap_up="`, `softap_down="`}},
 	}
 	for _, c := range cases {
 		got := bugrepScrubKeepPaths(c.in)

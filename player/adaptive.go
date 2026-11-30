@@ -257,6 +257,20 @@ func (p frameProfile) backdropDelay(delay, want uint32, lowPower, burst bool) ui
 	return min(delay, want)
 }
 
+// uiBoostPressing reports whether the UI boost's real deadline is still in
+// force. now is wall-clock milliseconds, matching uiBoostUntil (Unix nanos).
+// Pure apart from the atomics, so the window can be tested without a frame.
+func uiBoostPressing(nowMS uint64) bool {
+	if !uiBoostOn.Load() || !uiBoostLive.Load() {
+		return false
+	}
+	until := uiBoostUntil.Load()
+	if until <= 0 {
+		return false
+	}
+	return nowMS < uint64(until/int64(time.Millisecond))
+}
+
 // Delay returns the recommended ms to sleep this frame and updates the
 // internal mode based on elapsed idle time.
 func (fc *FrameRateController) Delay() uint32 {
@@ -274,10 +288,12 @@ func (fc *FrameRateController) Delay() uint32 {
 
 	fc.mu.Unlock()
 
-	// Faster menus (uiboost.go): for a moment after a press Low Power's cap is
-	// off — the setting promises a slower frame rate when nothing moves — and
-	// with the CPU boost up and frames cheap the active cadence is Burst.
-	pressing := uiBoostOn.Load() && elapsed < uint64(uiBoostPressHold/time.Millisecond)
+	// Faster menus (uiboost.go): while the CPU boost is actually up Low
+	// Power's cap is off and the active cadence may use Burst. The old
+	// 1.5 s window missed the 4 s return and 6 s start holds, so menus fell
+	// back to 24 fps while the chip was still boosted for the screen they
+	// had just opened.
+	pressing := uiBoostPressing(uint64(time.Now().UnixMilli()))
 	capped := lowPower && !pressing
 
 	var mode FrameRateMode
@@ -789,6 +805,10 @@ type renderPipeline struct {
 	Renderer     string
 	Acceleration string // "gpu" or "software"
 	MaxTexture   string // "WxH", or "unknown" when the query fails
+	// TargetTextures tells us whether effects that render through a texture
+	// can work. On the A523's Mali/DRM stack a silent "no" would be visible as
+	// missing glass and animations, not as an error, so log it at startup.
+	TargetTextures bool
 }
 
 // renderPipelineInfo reads the facts out of SDL. Extracted so the device
@@ -806,6 +826,7 @@ func renderPipelineInfo(renderer *sdl.Renderer) renderPipeline {
 	if info, err := renderer.GetInfo(); err == nil {
 		p.Renderer = info.Name
 		p.MaxTexture = fmt.Sprintf("%dx%d", info.MaxTextureWidth, info.MaxTextureHeight)
+		p.TargetTextures = info.Flags&sdl.RENDERER_TARGETTEXTURE != 0
 		if info.Flags&sdl.RENDERER_SOFTWARE != 0 {
 			p.Acceleration = "software"
 		} else if info.Flags&sdl.RENDERER_ACCELERATED != 0 {
@@ -824,5 +845,6 @@ func logRenderPipeline(renderer *sdl.Renderer) {
 		"renderer", p.Renderer,
 		"acceleration", p.Acceleration,
 		"max_texture", p.MaxTexture,
+		"target_textures", p.TargetTextures,
 	)
 }

@@ -27,6 +27,29 @@ extern void ANativeActivity_finish(ANativeActivity *activity);
 static ANativeActivity *g_activity;
 static int g_framesCalled;
 
+/* The window the framework hands a NativeActivity has to be a real one, not a
+ * NULL that a driver would refuse at eglCreateWindowSurface. On Linux the size
+ * is read back through the platform API (the same call a title makes) and the
+ * activity's own field must agree with the callback's; on the Windows host the
+ * handle is all that can be read, and that is the part that matters. */
+static void onNativeWindowCreated(ANativeActivity *activity, ANativeWindow *window) {
+    char msg[160];
+    if (!window) {
+        GAME_LOG("FAIL: the framework handed the game no native window");
+        return;
+    }
+#ifdef _WIN32
+    (void)activity;
+    GAME_LOG("PASS: the framework handed the game a real native window");
+#else
+    snprintf(msg, sizeof msg,
+             "PASS: the framework handed the game a real native window (%dx%d, activity->window %s)",
+             (int)ANativeWindow_getWidth(window), (int)ANativeWindow_getHeight(window),
+             activity->window == window ? "agrees" : "DIFFERS");
+    GAME_LOG(msg);
+#endif
+}
+
 ANDROIDRT_EXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
                                                void *savedState,
                                                size_t savedStateSize) {
@@ -42,6 +65,7 @@ ANDROIDRT_EXPORT void ANativeActivity_onCreate(ANativeActivity *activity,
     GAME_LOG(g_activity->internalDataPath ? "paths handed over correctly"
                                           : "FAIL: internalDataPath is NULL");
     GAME_LOG(activity->assetManager ? "asset manager present" : "no asset manager");
+    if (activity->callbacks) activity->callbacks->onNativeWindowCreated = onNativeWindowCreated;
 }
 
 /* Called once per runner iteration via the callback the runner invokes for

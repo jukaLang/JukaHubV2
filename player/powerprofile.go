@@ -309,7 +309,14 @@ func cpufreqDirs(root string) []string {
 func cpufreqPolicyDirs(root string) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, dir := range cpufreqDirs(root) {
+	dirs := cpufreqDirs(root)
+	if len(dirs) == 0 {
+		// Every core of an A523 cluster can be parked, leaving no cpuN/cpufreq
+		// link even though the policy itself is still there. The kernel's
+		// policy directories are the authoritative list.
+		dirs, _ = filepath.Glob(filepath.Join(root, "cpufreq", "policy*"))
+	}
+	for _, dir := range dirs {
 		key := dir
 		if real, err := filepath.EvalSymlinks(dir); err == nil {
 			key = real
@@ -318,6 +325,27 @@ func cpufreqPolicyDirs(root string) []string {
 			seen[key] = true
 			out = append(out, dir)
 		}
+	}
+	return out
+}
+
+// dedupPolicyPaths keeps one governor file per cpufreq policy. All the cores
+// of a cluster share that file: writing it eight times on the A523's eight
+// CPUs is eight sysfs writes to two files, and the launch/restore pair does it
+// twice. The first path stands in for the policy, so behaviour is unchanged.
+func dedupPolicyPaths(paths []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(paths))
+	for _, path := range paths {
+		key := path
+		if real, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+			key = filepath.Join(real, filepath.Base(path))
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, path)
 	}
 	return out
 }
@@ -522,7 +550,7 @@ func restoreGovernors(saves []cpuGovernorSave) error {
 func applyFrequencyCeiling(cfg powerProfileConfig) ([]cpuFrequencySave, int64, error) {
 	var saved []cpuFrequencySave
 	var ceiling int64
-	for _, dir := range cpufreqDirs(cpufreqRoot) {
+	for _, dir := range cpufreqPolicyDirs(cpufreqRoot) {
 		target := powerProfileCeilingKHz(dir, cfg)
 		if target <= 0 {
 			continue
@@ -633,7 +661,7 @@ func launchHubCPURestore(saved []cpuFrequencySave) int {
 // applyPowerProfile switches every CPU. It returns the governor names it set,
 // and an error naming the first CPU that refused.
 func applyPowerProfile(profile powerProfile, cfg powerProfileConfig) ([]string, error) {
-	paths := cpuGovernorPaths(cpufreqRoot)
+	paths := dedupPolicyPaths(cpuGovernorPaths(cpufreqRoot))
 	if len(paths) == 0 {
 		return nil, fmt.Errorf("no cpufreq governors on this device")
 	}
@@ -935,8 +963,8 @@ func captureBootCPUSettings() {
 	if len(paths) == 0 {
 		return // a desktop or a CI runner: nothing to restore, nothing to log
 	}
-	bootCPUSettings.governors = readGovernorSaves(paths)
-	for _, dir := range cpufreqDirs(cpufreqRoot) {
+	bootCPUSettings.governors = readGovernorSaves(dedupPolicyPaths(paths))
+	for _, dir := range cpufreqPolicyDirs(cpufreqRoot) {
 		path := filepath.Join(dir, "scaling_max_freq")
 		raw, err := os.ReadFile(path)
 		if err != nil {

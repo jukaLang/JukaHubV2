@@ -471,7 +471,7 @@ func (a *sectrustAdv) advance(font *ttf.Font, r rune) int32 {
 		}
 	}
 	if !measured {
-		if w, _, err := font.SizeUTF8(string(r)); err == nil {
+		if w, _, err := font.SizeUTF8(string(r)); err == nil { // i18n-raw-content
 			v = int32(w)
 		}
 	}

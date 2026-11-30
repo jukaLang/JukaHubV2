@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -360,6 +361,8 @@ func recordPlayed(config *Config, key string) {
 	}
 
 	saveUserConfigDebounced(userConfigFromVariables(config))
+	eventWebhookNotify(config, "game_launched", key)
+	discordPresenceNotify(config, key, "Playing on JukaHub")
 }
 
 // --- Weather (best-effort IP-geolocated 7-day forecast; non-fatal) ---
@@ -1978,17 +1981,23 @@ func saveUserConfigToDir(dir string, user *UserConfig) {
 	saveUserConfigFile(dir, user, false)
 }
 
-// saveUserConfigFile writes user into dir's jukauser.json. sections marks a
-// section save: the cached user config — or the debounced writer's copy of it
-// — handed in for its favourites, chat or JukaLand. The cache's Variables are
-// the boot copy, so the newest full save's (userConfigLatest) are written in
-// their place; before the run's first full save the cache's are the newest
-// there are. A full save's Variables become the newest once they are on disk.
-func saveUserConfigFile(dir string, user *UserConfig, sections bool) {
-	if user == nil || !userConfigWritesEnabled {
-		return
+// saveUserConfigFile writes user into dir's jukauser.json and returns an error
+// when the settings did not reach the disk. sections is the caller's word, never inferred
+// from user's address: a section save (the cached user config, or the debounced
+// writer's copy of it) is handed in for its favourites, chat or JukaLand, and
+// the cache's Variables — the boot copy — give way to the newest full save's
+// (userConfigLatest); before the run's first full save the cache's are the
+// newest there are. A full save writes user's Variables as given and makes them
+// the newest once they are on disk. The config-history restore installs its
+// snapshot as the cache and still means the snapshot's Variables, so the
+// address must not decide the mode.
+func saveUserConfigFile(dir string, user *UserConfig, sections bool) error {
+	if user == nil {
+		return errors.New("no settings to save")
 	}
-	sections = sections || user == userConfigCache
+	if !userConfigWritesEnabled {
+		return errors.New("settings writes are disabled")
+	}
 	path := "jukauser.json"
 	if dir != "" {
 		path = filepath.Join(dir, "jukauser.json")
@@ -2037,7 +2046,7 @@ func saveUserConfigFile(dir string, user *UserConfig, sections bool) {
 	data, err := json.MarshalIndent(userCopy, "", "  ")
 	if err != nil {
 		logWarn("extras", "saveUserConfig: marshal error: %v", err)
-		return
+		return err
 	}
 	// The same bytes this run last wrote, still on disk untouched: nothing to
 	// do. The periodic saves (playtime, header state) mostly carry no change,
@@ -2046,7 +2055,7 @@ func saveUserConfigFile(dir string, user *UserConfig, sections bool) {
 		if !sections {
 			userConfigNoteLatest(data)
 		}
-		return
+		return nil
 	}
 	// Keep a short rollback history next to the config. The helper skips an
 	// identical newest snapshot, so debounced saves do not grow the folder.
@@ -2057,13 +2066,14 @@ func saveUserConfigFile(dir string, user *UserConfig, sections bool) {
 	}
 	if err := AtomicWrite(path, data, 0644); err != nil {
 		logWarn("extras", "saveUserConfig: write error: %v", err)
-		return
+		return err
 	}
 	userConfigNoteWritten(path, data)
 	if !sections {
 		userConfigNoteLatest(data)
 	}
 	LogScene("config").Info("user config saved", "path", path)
+	return nil
 }
 
 // userConfigWritten remembers the last jukauser.json this run wrote: where,

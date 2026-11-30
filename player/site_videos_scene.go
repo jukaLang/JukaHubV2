@@ -224,13 +224,13 @@ func renderSiteVideosScene(renderer *sdl.Renderer, config *Config) {
 	}
 	cx := body.X
 	for _, text := range chipTexts {
-		cw, ch, _ := fonts.small.SizeUTF8(text)
+		cw, ch, _ := fonts.small.SizeUTF8(text) // i18n-raw-content
 		chipW, chipH := int32(cw)+24, int32(ch)+14
 		if cx+chipW > body.X+body.W {
 			break
 		}
 		fillRoundedRect(renderer, cx, chipsY, chipW, chipH, chipH/2, WithAlpha(ColorSurfaceRow, 170))
-		renderText(renderer, config, fonts.small, text, ColorTextSecondary(), cx+12, chipsY+7)
+		renderTextRaw(renderer, config, fonts.small, text, ColorTextSecondary(), cx+12, chipsY+7)
 		cx += chipW + 10
 	}
 
@@ -309,7 +309,7 @@ func renderSiteVideosScene(renderer *sdl.Renderer, config *Config) {
 	footer := hintLine(
 		FooterHint{"Arrows", "Pick"}, FooterHint{"A", "Play"},
 		FooterHint{"Y", "Search"}, FooterHint{"X", "Paste link"}, FooterHint{"B", "Back"})
-	fw, _, _ := fonts.small.SizeUTF8(footer)
+	fw, _, _ := measureUIText(fonts.small, footer)
 	renderText(renderer, config, fonts.small, footer, ColorTextTertiary(),
 		body.X+(body.W-int32(fw))/2, body.Y+body.H-24)
 	tbxEndFrame(renderer, config)

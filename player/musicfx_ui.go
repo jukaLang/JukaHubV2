@@ -351,7 +351,7 @@ func renderMusicFXPanel(renderer *sdl.Renderer, config *Config) {
 		case row.value != nil:
 			text, frac = row.value(p)
 		}
-		tw, _, _ := font.SizeUTF8(text)
+		tw, _, _ := measureUIText(font, text)
 		valX := r.X + r.W - int32(tw) - 14
 		renderText(renderer, config, font, text, ColorTextSecondary(), valX, r.Y+(r.H-smallH)/2)
 		if frac >= 0 {
@@ -379,7 +379,7 @@ func renderMusicFXPanel(renderer *sdl.Renderer, config *Config) {
 		if musicEQ.bitPerfect {
 			detail = "Bit-perfect output is on: effects, tempo and the equaliser are bypassed until it is turned off."
 		}
-		measure := func(s string) int32 { w, _, _ := font.SizeUTF8(s); return int32(w) }
+		measure := func(s string) int32 { w, _, _ := measureUIText(font, s); return int32(w) }
 		for n, line := range wrapMeasured([]rune(detail), card.W-2*OverlayPadX, measure) {
 			if n >= 2 {
 				break
@@ -391,6 +391,6 @@ func renderMusicFXPanel(renderer *sdl.Renderer, config *Config) {
 	hint := hintLine(FooterHint{"Up/Down", "Row"}, FooterHint{"Left/Right", "Change"},
 		FooterHint{"A", "Reset"}, FooterHint{"Y", fmt.Sprintf("Preset (%s)", musicFXPresets[musicFXPanel.preset].name)}, FooterHint{"B", "Close"})
 	hint = ellipsize(font, hint, card.W-24)
-	hw, _, _ := font.SizeUTF8(hint)
+	hw, _, _ := measureUIText(font, hint)
 	renderText(renderer, config, font, hint, ColorTextTertiary(), card.X+(card.W-int32(hw))/2, card.Y+card.H-smallH-12)
 }

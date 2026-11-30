@@ -577,7 +577,7 @@ func fitTextToWidth(font *ttf.Font, text string, maxW int32) (out string) {
 	}
 	display := sanitizeForFont(font, text)
 	widthOf := func(s string) int32 {
-		w, _, err := font.SizeUTF8(s)
+		w, _, err := font.SizeUTF8(s) // i18n-raw-content
 		if err != nil {
 			return 0
 		}

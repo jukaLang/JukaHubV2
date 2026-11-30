@@ -669,6 +669,14 @@ func (s *liveBuilderServer) guard(next http.HandlerFunc) http.HandlerFunc {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if startupLocked() {
+			// The lock guards the settings the builder can read and replace;
+			// the preflight above still answers so the builder can read this.
+			writeLiveBuilderJSON(w, http.StatusLocked, liveBuilderResponse{
+				Error: "JukaHub is locked on the device: unlock it first",
+			})
+			return
+		}
 		next(w, r)
 	}
 }

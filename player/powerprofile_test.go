@@ -54,6 +54,51 @@ func fakeCPUWithFreq(t *testing.T, root string, index int, currentMax, topMax st
 	return gov
 }
 
+func TestCpufreqPolicyDirsFallback(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"policy0", "policy4"} {
+		dir := filepath.Join(root, "cpufreq", name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "scaling_governor"), []byte("schedutil\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := cpufreqPolicyDirs(root)
+	if len(got) != 2 {
+		t.Fatalf("parked-cluster policies = %v, want policy0 and policy4", got)
+	}
+}
+
+func TestAutoPerfWritablePolicyDirs(t *testing.T) {
+	root := t.TempDir()
+	fast := filepath.Dir(fakeCPUWithFreq(t, root, 0, "2000000", "2000000", true))
+	little := filepath.Dir(fakeCPUWithFreq(t, root, 4, "1200000", "1200000", true))
+	ceiling := filepath.Join(little, "scaling_max_freq")
+	if err := os.Chmod(ceiling, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(ceiling, 0o644) })
+	got := autoPerfWritablePolicyDirs([]string{fast, little})
+	if len(got) != 1 || got[0] != fast {
+		t.Fatalf("writable policies = %v, want only the fast cluster", got)
+	}
+}
+
+func TestDedupPolicyPaths(t *testing.T) {
+	root := t.TempDir()
+	a := fakeCPU(t, root, 0, "schedutil", "schedutil performance", true)
+	b := fakeCPU(t, root, 4, "schedutil", "schedutil performance", true)
+	got := dedupPolicyPaths([]string{a, a, b, a, b})
+	if len(got) != 2 || got[0] != a || got[1] != b {
+		t.Fatalf("dedup = %v, want the first of each path in order", got)
+	}
+	if len(dedupPolicyPaths(nil)) != 0 {
+		t.Fatal("nil paths produced entries")
+	}
+}
+
 func testItoa(n int) string {
 	if n == 0 {
 		return "0"

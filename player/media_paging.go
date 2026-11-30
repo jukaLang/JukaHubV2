@@ -429,7 +429,7 @@ func renderMediaNextPageButton(renderer *sdl.Renderer, config *Config, element E
 		renderer.DrawLine(chevronX, chevronY-4, chevronX+4, chevronY)
 		renderer.DrawLine(chevronX+4, chevronY, chevronX, chevronY+4)
 	}
-	tw, _, _ := font.SizeUTF8(label)
+	tw, _, _ := measureUIText(font, label)
 	renderText(renderer, config, font, label, textCol,
 		rect.X+(rect.W-int32(tw))/2+6, rect.Y+(rect.H-int32(font.Height()))/2)
 }

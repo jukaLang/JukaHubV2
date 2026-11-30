@@ -110,13 +110,15 @@ an open picture stays visible until its viewer closes.
 
 On a handheld with 1.5 GB of RAM or less, **Settings → Games & emulators →
 Extra memory (swap)** (on by default) adds a safety net a couple of minutes
-after start: compressed memory in RAM (zram) when the kernel has it,
-otherwise a 256 MB swap file, `jukahub.swap`, in JukaHub's data folder. The
-file is made only with its size plus 1 GB free on the card and is kept a
-last resort (swappiness 10), so the card is written only under real memory
-pressure. Some FAT32 or exFAT cards cannot hold a swap file on the stock
-kernel: the log says so once and JukaHub does not try again until the switch
-is turned off and on. Swap that is already on is left alone. The memory
+after start: compressed memory in RAM (zram) when the kernel has it, then a
+`jukahub.swap` file on the card below it: 256 MB, or 3.8 GB when a 1 GB
+handheld can spare it or the card has more than 16 GB free. The file is made
+only with its size plus 1 GB free on the card and is kept a last resort
+(swappiness 10), so the card is written only under real memory pressure. An
+older, smaller file is replaced when the card can hold the larger one. Some
+FAT32 or exFAT cards cannot hold a swap file on the stock kernel: the log
+says so once and JukaHub does not try again until the switch is turned off
+and on. Any other swap that is already on is left alone. The memory
 check counts part of the free swap: no more than idle programs could move
 out, a third of that for zram and half for a file, and never more than half
 of what the model needs. The memory figures on Home and in the Hardware

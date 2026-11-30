@@ -35,8 +35,9 @@ package main
 //	         per strip, no mipmaps or anisotropic filtering and more frames
 //	         skippable; the PlayStation's GPU on a thread of its own that the
 //	         CPU does not wait for; one DS frame in two skipped; the PS2's
-//	         emulated CPU at 75% with mild cycle skipping (ARMSX2); and N64's
-//	         light picture (n64light.go).
+//	         emulated CPU at 75% with mild cycle skipping, minimum blending and
+//	         unsynchronized GS readbacks (ARMSX2, which can break effects); and
+//	         N64's light picture (n64light.go).
 //	Emulators' own  nothing.
 //
 // Automatic (the default) goes by console and chip: the 8/16-bit consoles and
@@ -223,6 +224,10 @@ var emuSpeedCoreTables = map[string][]emuSpeedOpt{
 	ps2CoreName: {
 		{Key: "armsx2_ee_cycle_rate", Value: "75%", Numeric: "-1", Defaults: []string{"100%", "100% (default)", "0"}, Fastest: true},
 		{Key: "armsx2_ee_cycle_skip", Value: "mild", Defaults: []string{"disabled"}, Fastest: true},
+		// The cheapest blending and GS-to-EE readbacks, the two trades
+		// ARMSX2's own documentation warns can break effects.
+		{Key: "armsx2_blending_accuracy", Value: "Minimum", Defaults: []string{"Basic"}, Fastest: true},
+		{Key: "armsx2_hw_download_mode", Value: "Unsynchronized", Defaults: []string{"Accurate"}, Fastest: true},
 	},
 }
 
@@ -561,6 +566,10 @@ func emuSpeedPrepare(launcher string, game libraryGame) {
 			logInfo("emulation", "emulator speed: %s has no options file yet (RetroArch writes one when it exits); its own options this launch", core)
 		case emuSpeedGameFile(opt, core):
 			logInfo("emulation", "emulator speed: %s has options of its own (%s); they stay", game.Title, filepath.Base(opt))
+		case normalizeCoreName(core) == ps2CoreName && ps2AccurateChosen(game.Path):
+			// The last start crashed with the EE hacks on: this one runs with
+			// ARMSX2's own timing (ps2_video.go).
+			logInfo("emulation", "emulator speed: ARMSX2's own timing this start (the last one crashed with JukaHub's speed hacks)")
 		default:
 			raw, err := os.ReadFile(opt)
 			if err != nil {
@@ -750,6 +759,40 @@ func emuSpeedSettingsRow() setRow {
 				label = "Default"
 			}
 			raTuneScopedToast("Speed", label+" · from the next game")
+		},
+	}
+}
+
+const ps2AllCoresKey = "ps2AllCores"
+
+// ps2AllCores reports whether a PS2 launch may use every core. It is on by
+// default: the A523 has eight, and an emulator that can use them should not
+// be held to the four fast ones by the heavy-game boost. A player who finds a
+// game faster when the scheduler keeps the main thread on the fast cluster
+// can turn it off.
+func ps2AllCores(c *Config) bool {
+	if c == nil {
+		return true
+	}
+	return customBool(c.Variables.Custom, ps2AllCoresKey, true)
+}
+
+// ps2AllCoresSettingsRow is the Smart Pro S's "PS2 all cores" switch, next to
+// the PS2 speed row.
+func ps2AllCoresSettingsRow() setRow {
+	return setRow{
+		ID: "ps2AllCores", Label: "PS2 uses all cores", Kind: setKindToggle,
+		Visible: func(c *Config) bool { return DetectDevice() == DeviceTrimuiSmartProS && ps2Enabled(c) },
+		Detail: func(*Config) string {
+			if ps2AllCores(appConfig) {
+				return "On · ARMSX2 may run on all eight A523 cores"
+			}
+			return "Off · the heavy-game boost holds ARMSX2 to the four fast cores"
+		},
+		Get: ps2AllCores,
+		Set: func(c *Config, on bool) {
+			setStoreBool(c, ps2AllCoresKey, on)
+			setToast("PS2 uses all cores: " + setOnOff(on) + " · from the next game")
 		},
 	}
 }

@@ -415,14 +415,26 @@ func screensaverBackdropNotice(now time.Time) bool {
 	return !ss.backdropClearedAt.IsZero() && now.Sub(ss.backdropClearedAt) <= ssBackdropNoticeTTL
 }
 
-// screensaverBackdropHint is the line the idle screen draws above its "press any
-// key" hint: what the clear button does right now, or the receipt for having
-// done it. Empty when there is no photo to forget, so a default saver is exactly
-// the screen it was before.
+// saverWakeWord names what wakes the idle screen in the words of the input the
+// device is using now (inputhints.go). A TrimUI handheld has no keyboard, so
+// its screen says "button": "Press any key to wake" told a Brick owner to
+// press a key that is not on the device, and the way out of the idle screen is
+// exactly what that line is for.
+func saverWakeWord() string {
+	if hintsUseKeyboard() {
+		return "key"
+	}
+	return "button"
+}
+
+// screensaverBackdropHint is the line the idle screen draws above its wake
+// hint: what the clear button does right now, or the receipt for having done
+// it. Empty when there is no photo to forget, so a default saver is exactly the
+// screen it was before.
 func screensaverBackdropHint(config *Config, now time.Time) string {
 	switch {
 	case screensaverBackdropNotice(now):
-		return "Backdrop cleared · any key wakes"
+		return "Backdrop cleared · any " + saverWakeWord() + " wakes"
 	case !screensaverBackdropClearable(config):
 		return ""
 	case screensaverBackdropArmed(now):
@@ -631,7 +643,7 @@ func saverDrawWakeHints(renderer *sdl.Renderer, config *Config, tick uint64, now
 	if hintFont == nil {
 		return
 	}
-	hint := "Press any key to wake"
+	hint := "Press any " + saverWakeWord() + " to wake"
 	hw, hh := measureText(hintFont, hint)
 	hy := screenHeight - 50
 	pulse := 0.55 + 0.35*math.Sin(float64(tick)*0.003)
@@ -846,9 +858,16 @@ func idleScreenHoldOffFrom(uiBlocked, musicPlaying, musicPaused, videoBusy, down
 // two in-scene wait states that have no modal: a video being resolved by
 // yt-dlp before the decoder starts, and a site video search in flight.
 // videoHoldsScreenAwake only sees the decoder's phase, which is still "idle"
-// during the first — and often longest — part of a cold video load.
+// during the first — and often longest — part of a cold video load. A browser
+// page still on the wire counts too (browserPageLoading): the reader publishes
+// its markup early, so the card that was holding the screen off is gone while
+// the page keeps fetching, and cnn.com on the handheld's Wi-Fi spends a long
+// time there with the page looking finished.
 func loadingScreenVisible(config *Config) bool {
 	if videoPrepareActive() || transitionPhase != "none" {
+		return true
+	}
+	if browserPageLoading() {
 		return true
 	}
 	if config != nil && config.Variables.LoadingSpinner && !mediaHubIsCurrent(config) {

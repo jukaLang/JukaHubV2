@@ -302,13 +302,26 @@ func TestConfigHistoryRestoreSurvivesExitSaves(t *testing.T) {
 	if err := os.WriteFile("jukaconfig.json", design, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	keepUserConfigLatest(t)
+	// An earlier full save has already filled userConfigLatest. A section
+	// save substitutes its Variables, and the restore is handed over as the
+	// cache: with the old code the file kept these pre-restore settings.
+	userConfigLatest.mu.Lock()
+	prevLatest := userConfigLatest.vars
+	userConfigLatest.vars = &UserVariables{Custom: map[string]interface{}{
+		"theme_preset":    "EarlierSave",
+		bootLockSecretKey: "earlier-hash",
+		bootLockWhenKey:   bootLockWhenWake,
+	}}
+	userConfigLatest.mu.Unlock()
 	prevCache, prevPlaytime, prevConfig := userConfigCache, playtime, appConfig
 	prevWrites := userConfigWritesEnabled
 	userConfigWritesEnabled = true
 	t.Cleanup(func() {
 		userConfigCache, playtime, appConfig = prevCache, prevPlaytime, prevConfig
 		userConfigWritesEnabled = prevWrites
+		userConfigLatest.mu.Lock()
+		userConfigLatest.vars = prevLatest
+		userConfigLatest.mu.Unlock()
 	})
 	userConfigCache = &UserConfig{Variables: UserVariables{Custom: map[string]interface{}{"theme_preset": "Boot"}}}
 	live, _, err := LoadXMLConfigWithFallback("jukaconfig.json")
@@ -316,6 +329,9 @@ func TestConfigHistoryRestoreSurvivesExitSaves(t *testing.T) {
 		t.Fatal(err)
 	}
 	live.Variables.Custom["theme_preset"] = "Live"
+	// The live session's lock; the snapshot below has none.
+	live.Variables.Custom[bootLockSecretKey] = "live-hash"
+	live.Variables.Custom[bootLockWhenKey] = bootLockWhenWake
 	playtime = playtimeState{loaded: true, data: newPlaytimeData(), lastTick: time.Now()}
 	playtime.data.Total = 99
 	snapshot := UserConfig{Variables: UserVariables{ReducedMotion: true, Custom: map[string]interface{}{
@@ -333,6 +349,25 @@ func TestConfigHistoryRestoreSurvivesExitSaves(t *testing.T) {
 	}
 	if !live.Variables.ReducedMotion || live.Variables.Custom["theme_preset"] != "Snapshot" {
 		t.Fatalf("running settings did not receive the snapshot: %+v", live.Variables)
+	}
+	if live.Variables.Custom[bootLockSecretKey] != "live-hash" {
+		t.Fatalf("the rollback dropped the live lock: %v", live.Variables.Custom[bootLockSecretKey])
+	}
+	// The file the restore itself wrote is the restored, carried config — not
+	// the pre-restore Variables a section save would substitute.
+	restoredFile, err := os.ReadFile("jukauser.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var onDisk UserConfig
+	if err := json.Unmarshal(restoredFile, &onDisk); err != nil {
+		t.Fatal(err)
+	}
+	if !onDisk.Variables.ReducedMotion || onDisk.Variables.Custom["theme_preset"] != "Snapshot" {
+		t.Fatalf("the restore wrote the pre-restore settings: %+v", onDisk.Variables)
+	}
+	if onDisk.Variables.Custom[bootLockSecretKey] != "live-hash" {
+		t.Fatalf("the restored file has no lock: %v", onDisk.Variables.Custom[bootLockSecretKey])
 	}
 	if playtime.data.Total != 99 {
 		// Playtime is its own file (LIB-13), so a settings snapshot neither
@@ -354,10 +389,77 @@ func TestConfigHistoryRestoreSurvivesExitSaves(t *testing.T) {
 	if !got.Variables.ReducedMotion || got.Variables.Custom["theme_preset"] != "Snapshot" {
 		t.Fatalf("exit save overwrote the restored settings: %+v", got.Variables)
 	}
+	if got.Variables.Custom[bootLockSecretKey] != "live-hash" {
+		t.Fatalf("the exit save dropped the lock: %v", got.Variables.Custom[bootLockSecretKey])
+	}
 	if _, ok := got.Variables.Custom[playtimeCustomKey]; ok {
 		// The snapshot is playtime.json now; the exit save must not put it back
 		// into the user config (LIB-13).
 		t.Fatalf("the exit save wrote playtime into the user config: %v", got.Variables.Custom[playtimeCustomKey])
+	}
+}
+
+// TestSnapshotMustBeSettingsAndAWriteFailureStopsTheRestore: a restore writes
+// a whole settings file, so a JSON document with no settings is refused before
+// anything is touched, and a write that fails is reported as a failure — the
+// cache the restore installed is put back, so a later section save cannot
+// persist what the user was told was not restored (powertools_backend.go).
+func TestSnapshotMustBeSettingsAndAWriteFailureStopsTheRestore(t *testing.T) {
+	design, err := os.ReadFile("jukaconfig.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("jukaconfig.json", design, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prevCache, prevConfig := userConfigCache, appConfig
+	prevWrites := userConfigWritesEnabled
+	userConfigWritesEnabled = true
+	t.Cleanup(func() {
+		userConfigCache, appConfig = prevCache, prevConfig
+		userConfigWritesEnabled = prevWrites
+	})
+	cancelPendingUserConfigSave(t)
+
+	for _, body := range []string{`{}`, `{"variables":{}}`, `{"favorites":{}}`, `[]`, `not json`} {
+		if err := os.WriteFile("snapshot.json", []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := decodeUserSnapshot("snapshot.json"); err == nil {
+			t.Errorf("%s was accepted as a settings snapshot", body)
+		}
+	}
+	// A document shape the player writes (a populated Variables) passes.
+	if err := os.WriteFile("snapshot.json", []byte(`{"variables":{"reducedMotion":true}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := decodeUserSnapshot("snapshot.json")
+	if err != nil || !snap.Variables.ReducedMotion {
+		t.Fatalf("a real snapshot was refused: %v, %+v", err, snap)
+	}
+
+	// A writer that cannot save must fail the restore before it reloads the
+	// layout, and must leave the cache it found in place.
+	userConfigWritesEnabled = false
+	live, _, err := LoadXMLConfigWithFallback("jukaconfig.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	live.Variables.Custom["theme_preset"] = "Live"
+	before := &UserConfig{Variables: UserVariables{Custom: map[string]interface{}{"theme_preset": "Boot"}}}
+	userConfigCache = before
+	if err := powerRestoreUserSnapshot(live, "snapshot.json"); err == nil {
+		t.Fatal("a restore whose settings could not be written reported success")
+	}
+	if userConfigCache != before {
+		t.Fatal("a failed restore replaced the settings cache")
+	}
+	if live.Variables.Custom["theme_preset"] != "Live" {
+		t.Fatalf("a failed restore reloaded the layout: theme %v", live.Variables.Custom["theme_preset"])
+	}
+	if _, err := os.Stat("jukauser.json"); !os.IsNotExist(err) {
+		t.Fatalf("a failed restore left a settings file: %v", err)
 	}
 }
 

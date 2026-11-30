@@ -112,11 +112,11 @@ func tasksCalAgenda(renderer *sdl.Renderer, config *Config, smallFont, tinyFont 
 		if t.timed {
 			when = clockDigitsHM(config, t.min/60, t.min%60)
 		}
-		_, sh, _ := tinyFont.SizeUTF8(when)
+		_, sh, _ := measureUIText(tinyFont, when)
 		renderText(renderer, config, tinyFont, ellipsize(tinyFont, when, calEvTimeW-box-10), ColorTextSecondary(),
 			r.X+box+6, r.Y+(r.H-int32(sh))/2)
-		_, th, _ := smallFont.SizeUTF8(t.text)
-		renderText(renderer, config, smallFont, ellipsize(smallFont, t.text, w-calEvTimeW-4), ink,
+		_, th, _ := smallFont.SizeUTF8(t.text) // i18n-raw-content
+		renderTextRaw(renderer, config, smallFont, ellipsizeRaw(smallFont, t.text, w-calEvTimeW-4), ink,
 			r.X+calEvTimeW, r.Y+(r.H-int32(th))/2)
 	}
 	if more > 0 {
@@ -125,7 +125,7 @@ func tasksCalAgenda(renderer *sdl.Renderer, config *Config, smallFont, tinyFont 
 			msg = tasksPlural(more, "task", "tasks") + " in Tasks"
 		}
 		r := sdl.Rect{X: x, Y: y + int32(show)*calEvRowH, W: w, H: calEvRowH}
-		_, mh, _ := tinyFont.SizeUTF8(msg)
+		_, mh, _ := measureUIText(tinyFont, msg)
 		renderText(renderer, config, tinyFont, ellipsize(tinyFont, msg, w), ColorTextTertiary(), r.X, r.Y+(r.H-int32(mh))/2)
 		return show + 1
 	}

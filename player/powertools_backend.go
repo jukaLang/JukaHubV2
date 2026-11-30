@@ -757,22 +757,31 @@ func powerListSnapshots(configPath string) ([]powerSnapshot, error) {
 	return out, nil
 }
 
-func powerRestoreSnapshot(configPath, snapshotPath string) ([]byte, error) {
+// decodeUserSnapshot reads and validates a config-history snapshot before
+// anything is written: a corrupt file must not replace the good one. Only a
+// settings document is accepted. jukauser.json always writes a populated
+// "variables" object, so an empty object — or another JSON file that happened
+// to sit in the folder — is refused rather than installed as defaults over
+// the settings the user meant to keep.
+func decodeUserSnapshot(snapshotPath string) (*UserConfig, error) {
 	data, err := os.ReadFile(snapshotPath)
 	if err != nil {
 		return nil, err
 	}
-	if strings.EqualFold(filepath.Ext(configPath), ".json") {
-		var raw map[string]json.RawMessage
-		var user UserConfig
-		if json.Unmarshal(data, &raw) != nil || raw == nil || json.Unmarshal(data, &user) != nil {
-			return nil, errors.New("snapshot is not a valid settings file")
-		}
+	var doc struct {
+		Variables map[string]json.RawMessage `json:"variables"`
 	}
-	if err := AtomicWrite(configPath, data, 0644); err != nil {
-		return nil, err
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, errors.New("snapshot is not a valid settings file")
 	}
-	return data, nil
+	if len(doc.Variables) == 0 {
+		return nil, errors.New("snapshot is not a settings file: it has no settings")
+	}
+	var user UserConfig
+	if err := json.Unmarshal(data, &user); err != nil {
+		return nil, errors.New("snapshot is not a valid settings file")
+	}
+	return &user, nil
 }
 
 // powerRestoreUserSnapshot installs a config-history snapshot in memory as
@@ -790,24 +799,35 @@ func powerRestoreUserSnapshot(config *Config, snapshotPath string) error {
 		return fmt.Errorf("validate layout before settings restore: %w", err)
 	}
 	flushPendingUserConfig()
-	data, err := powerRestoreSnapshot("jukauser.json", snapshotPath)
+	restored, err := decodeUserSnapshot(snapshotPath)
 	if err != nil {
 		return err
-	}
-	var restored UserConfig
-	if err := json.Unmarshal(data, &restored); err != nil {
-		return fmt.Errorf("parse settings snapshot: %w", err)
 	}
 	if restored.Variables.Custom == nil {
 		restored.Variables.Custom = map[string]interface{}{}
 	}
-	userConfigCache = &restored
-	// The snapshot's bytes are on disk as they were. Playtime is its own file
-	// now (playtime_store.go), so a legacy copy inside the snapshot is not part
-	// of the user config a restore leaves behind: it is dropped, and the
-	// sanitized config written back once.
-	stripPlaytimeFromUserConfig(userConfigCache)
-	userConfigNoteLatest(data)
+	// A rollback is not a way around the startup lock: its keys come from the
+	// session that is running, not from the snapshot (bootlock.go).
+	bootLockKeepOnInstall(config.Variables.Custom, restored.Variables.Custom)
+	// Playtime is its own file now (playtime_store.go), so a legacy copy inside
+	// the snapshot is not part of the user config a restore leaves behind.
+	stripPlaytimeFromUserConfig(restored)
+	// Write the carried settings as a full save (sections = false): the writer
+	// keeps the snapshot's Variables instead of substituting the cache's boot
+	// copy (extras.go), and records these bytes as the newest full save, so the
+	// next section save (favourites at exit) writes the restored, lock-carrying
+	// settings rather than the pre-restore ones.
+	//
+	// The snapshot becomes the cache first, as it must: the writer completes a
+	// full save's missing sections from the cache. A failed write puts the
+	// previous cache back: the caller reports the failure, and a later save
+	// must not persist settings the user was told were not restored.
+	previous := userConfigCache
+	userConfigCache = restored
+	if err := saveUserConfigFile("", restored, false); err != nil {
+		userConfigCache = previous
+		return fmt.Errorf("write restored settings: %w", err)
+	}
 	if fresh := applyConfigReload(config, next); fresh != nil && fresh != config {
 		*config = *fresh
 		appConfig = config
@@ -817,7 +837,6 @@ func powerRestoreUserSnapshot(config *Config, snapshotPath string) error {
 	// reload reads playtime.json back).
 	playtimeFlush(config)
 	bkupReloadStores(config)
-	saveUserConfig(userConfigCache)
 	return nil
 }
 

@@ -28,3 +28,6 @@ func wineInputActive() bool { return false }
 // wineInputLive lets a session's mouse and keys through once its program
 // started: there is no such session here.
 func wineInputLive() {}
+
+// wineInputQueueCompanion has no Windows-app bridge to reach on a PC.
+func wineInputQueueCompanion(companionEvent) bool { return false }

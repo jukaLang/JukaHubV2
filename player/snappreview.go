@@ -680,7 +680,7 @@ func drawSnapFrame(renderer *sdl.Renderer, config *Config, rect sdl.Rect, tex *s
 		return
 	}
 	const label = "SNAP"
-	lw, lh, _ := font.SizeUTF8(label)
+	lw, lh, _ := measureUIText(font, label)
 	chipW, chipH := int32(lw)+20, int32(lh)+8
 	chipX, chipY := dst.X+8, dst.Y+8
 	fillRoundedRect(renderer, chipX, chipY, chipW, chipH, chipH/2, WithAlpha(ColorOverlay, 200))

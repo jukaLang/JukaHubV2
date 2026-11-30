@@ -106,7 +106,7 @@ func handleSecretCommand(args []string) (handled bool, exitCode int) {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return true, 1
 	}
-	fmt.Printf("stored %s in %s (encrypted, key %s)\n", name, *configPath, currentKeyInfo.ID)
+	fmt.Printf("stored %s in %s (encrypted, key %s)\n", name, *configPath, cryptoKeyInfo().ID)
 	return true, 0
 }
 

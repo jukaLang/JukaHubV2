@@ -31,18 +31,30 @@ import (
 	"github.com/veandco/go-sdl2/sdl"
 )
 
-// The page's buttons, in the order the row shows them.
+// The page's buttons, in the order the row shows them: the three things a
+// game page is for first — play it, resume it where you left off, change how it
+// runs — and then the library's own actions. Manual and guide sit behind More
+// (gamepage_more.go).
 const (
 	gmetaBtnPlay = iota
+	gmetaBtnResume
+	gmetaBtnOptions
+	gmetaBtnMore // the More sheet: manual, controls, saves, Game Lab… (gamepage_more.go)
 	gmetaBtnFavorite
 	gmetaBtnTags
 	gmetaBtnRate
 	gmetaBtnAbout
 	gmetaBtnNotes
 	gmetaBtnHistory
-	gmetaBtnMore // the More sheet: manual, controls, saves, Game Lab… (gamepage_more.go)
 	gmetaBtnCount
 )
+
+// gmetaPlayGraphDays is how many days the page's playtime graph covers: two
+// weeks, which fits under the description without crowding the details.
+const gmetaPlayGraphDays = 14
+
+// gmetaPlayGraphBarH is the tallest the graph's bars get, in pixels.
+const gmetaPlayGraphBarH = int32(22)
 
 // gmetaLookupKey is the custom setting that lets the library look games up in
 // the libretro database (on by default).
@@ -674,6 +686,17 @@ func gmetaActivateButton(i int) {
 	switch i {
 	case gmetaBtnPlay:
 		gmetaPlay(nil)
+	case gmetaBtnResume:
+		// The newest state is the first card of the strip (gmeta_states.go).
+		// With none, Resume is Play: it never sits dead in the row.
+		if len(gmetaUI.states) > 0 {
+			st := gmetaUI.states[0]
+			gmetaPlay(&st)
+			return
+		}
+		gmetaPlay(nil)
+	case gmetaBtnOptions:
+		openGameOptions()
 	case gmetaBtnFavorite:
 		gmetaToggleTag(gmetaTagFavorite)
 	case gmetaBtnTags:
@@ -1190,6 +1213,10 @@ func gmetaButtonLabel(i int) string {
 	switch i {
 	case gmetaBtnPlay:
 		return "Play"
+	case gmetaBtnResume:
+		return "Resume"
+	case gmetaBtnOptions:
+		return "Options"
 	case gmetaBtnFavorite:
 		if gmetaHasTag(gmetaUI.rec, gmetaTagFavorite) {
 			return "Favorited"
@@ -1370,11 +1397,17 @@ func gmetaDrawInfo(renderer *sdl.Renderer, config *Config, fonts tbxFonts, r sdl
 	// Ready, Manual, Controls…: the chips of the features behind More.
 	y += gamePageDrawChips(renderer, config, fonts, gmetaUI.game, r.X, y, r.W)
 
-	// The bottom block: playtime, achievements, milestones.
+	// The bottom block: the playtime graph, playtime, achievements, milestones.
 	lineH := fonts.smallH + 6
 	bottomH := lineH + fonts.tinyH + 10
 	if gmetaUI.ra != "" {
 		bottomH += lineH
+	}
+	days := gmetaPlayDays(playtime.sessions, gmetaUI.game.System, gmetaUI.game.Title, gmetaPlayGraphDays, time.Now())
+	graphH := int32(0)
+	if gmetaPlayDaysTotal(days) > 0 {
+		graphH = fonts.tinyH + gmetaPlayGraphBarH + 12
+		bottomH += graphH
 	}
 	bottomY := r.Y + r.H - bottomH
 
@@ -1403,6 +1436,10 @@ func gmetaDrawInfo(renderer *sdl.Renderer, config *Config, fonts tbxFonts, r sdl
 	}
 
 	y = bottomY
+	if graphH > 0 {
+		gmetaDrawPlayDays(renderer, config, fonts, r, days, y)
+		y += graphH
+	}
 	secs := playtimeGameSecondsFor(gmetaUI.game.System, gmetaUI.game.Title)
 	played := "Not played on this device yet"
 	if secs > 0 {
@@ -1439,6 +1476,43 @@ func gmetaDrawInfo(renderer *sdl.Renderer, config *Config, fonts tbxFonts, r sdl
 			renderText(renderer, config, fonts.tiny, label, ColorTextTertiary(), x+14, cy-th/2)
 		}
 		x += 14 + tw + 16
+	}
+}
+
+// gmetaDrawPlayDays draws the page's playtime graph: one bar for each of the
+// last days, the caption above them. The bars carry no numbers — the line
+// under them already says the total — so the picture answers "have I been
+// playing this?" at a glance, next to the figure that says how long.
+func gmetaDrawPlayDays(renderer *sdl.Renderer, config *Config, fonts tbxFonts, r sdl.Rect, days []int64, y int32) {
+	if renderer == nil || fonts.tiny == nil || len(days) == 0 {
+		return
+	}
+	max := int64(0)
+	for _, d := range days {
+		if d > max {
+			max = d
+		}
+	}
+	if max <= 0 {
+		return
+	}
+	renderText(renderer, config, fonts.tiny, "PLAYED · LAST "+strconv.Itoa(len(days))+" DAYS", ColorTextTertiary(), r.X, y)
+	barTop := y + fonts.tinyH + 4
+	const gap = int32(3)
+	barW := int32(6)
+	if span := int32(len(days))*(barW+gap) - gap; span > r.W {
+		barW = max32(2, (r.W-int32(len(days)-1)*gap)/int32(len(days)))
+	}
+	for i, d := range days {
+		h := int32(2)
+		if d > 0 {
+			h = max32(3, int32(float64(gmetaPlayGraphBarH)*float64(d)/float64(max)))
+		}
+		ink := glassA(60)
+		if d > 0 {
+			ink = glassAccent()
+		}
+		fillRoundedRect(renderer, r.X+int32(i)*(barW+gap), barTop+gmetaPlayGraphBarH-h, barW, h, 2, ink)
 	}
 }
 

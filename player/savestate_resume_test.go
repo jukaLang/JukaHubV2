@@ -128,7 +128,7 @@ func TestPrepareSavestateResumeWritesTheDiscoveredConfig(t *testing.T) {
 	savestateResumeCandidates = func() []string { return []string{cfgPath} }
 	t.Cleanup(func() { savestateResumeCandidates = prevCandidates })
 
-	if !prepareSavestateResume(launcher) {
+	if !prepareSavestateResume(launcher, "") {
 		t.Fatal("prepareSavestateResume did not find the RetroArch config")
 	}
 	raw, err := os.ReadFile(cfgPath)
@@ -186,12 +186,50 @@ func TestPrepareSavestateResumeRespectsOptOut(t *testing.T) {
 	}}}
 	t.Cleanup(func() { appConfig = prevConfig })
 
-	if prepareSavestateResume(launcher) {
+	if prepareSavestateResume(launcher, "") {
 		t.Error("resume was configured even though the user switched it off")
 	}
 	raw, _ := os.ReadFile(cfgPath)
 	if strings.Contains(string(raw), savestateAutoSaveKey) {
 		t.Errorf("config was edited despite the opt-out:\n%s", raw)
+	}
+}
+
+// ARMSX2's save states are PCSX2 snapshots tied to the core build, renderer
+// and settings: JukaHub leaves RetroArch's auto save-state off for a PS2
+// start, while memory-card saves (RetroArch's SRAM autosave) stay.
+func TestPrepareSavestateResumeKeepsPS2StatesOff(t *testing.T) {
+	raScopeTestSetup(t)
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "retroarch.cfg")
+	if err := os.WriteFile(cfgPath, []byte("video_fullscreen = \"true\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(dir, "ps2.sh")
+	body := "#!/bin/sh\nexec ./ra64.trimui -L cores/armsx2_libretro.so \"$1\"\n"
+	if err := os.WriteFile(launcher, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	prevCandidates := savestateResumeCandidates
+	savestateResumeCandidates = func() []string { return []string{cfgPath} }
+	t.Cleanup(func() { savestateResumeCandidates = prevCandidates })
+
+	if !prepareSavestateResume(launcher, ps2SystemName) {
+		t.Fatal("prepareSavestateResume did not find the RetroArch config")
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{savestateAutoSaveKey, savestateAutoLoadKey} {
+		if v, ok := retroArchConfigValue(string(raw), key); !ok || !strings.EqualFold(v, "false") {
+			t.Errorf("%s = %q (found %t), want false\n%s", key, v, ok, raw)
+		}
+	}
+	raScopeRestoreNow(t)
+	if raw, _ = os.ReadFile(cfgPath); string(raw) != "video_fullscreen = \"true\"\n" {
+		t.Errorf("after the game the config is %q, want the user's back", raw)
 	}
 }
 
@@ -211,7 +249,7 @@ func TestPrepareSavestateResumeLeavesStandaloneEmulatorsAlone(t *testing.T) {
 	savestateResumeCandidates = func() []string { return []string{cfgPath} }
 	t.Cleanup(func() { savestateResumeCandidates = prevCandidates })
 
-	if prepareSavestateResume(launcher) {
+	if prepareSavestateResume(launcher, "") {
 		t.Error("a standalone emulator reported RetroArch resume as configured")
 	}
 	raw, _ := os.ReadFile(cfgPath)

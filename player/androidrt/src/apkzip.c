@@ -2,11 +2,14 @@
  *
  * The central directory is read once and reduced to an entry table plus a
  * name pool and an open-addressing hash, so AAssetManager_open on a 40k
- * entry APK is one hash probe. Nothing is ever written to the archive.
- * POSIX only (pread on a shared descriptor keeps concurrent asset reads from
- * several game threads independent); the Windows smoke build gets a stub
- * that reports "not supported" and the staged assets/ tree stays the only
- * source there.
+ * entry APK is one hash probe. Nothing is ever written to the archive, and
+ * an entry is never copied out: stored data is read in place, deflated data
+ * is decoded by inflate.c on the way to the caller.
+ *
+ * The same code runs on the device and on the host smoke builds. POSIX uses
+ * pread on a shared descriptor, which keeps concurrent asset reads from
+ * several game threads independent without a lock; Windows has no pread, so
+ * it seeks a FILE under a mutex instead.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -17,12 +20,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#include <io.h>
+#else
 #include <unistd.h>
 #endif
 
 #include "apkzip.h"
-#include "dlport.h"
+#include "inflate.h"
 
 #ifndef O_CLOEXEC
 #define O_CLOEXEC 0
@@ -32,82 +37,23 @@
 #define ZIP_MAX_CD_BYTES  (256u << 20)
 #define ZIP_CHUNK         (64u << 10)
 
-/* ── zlib, resolved at run time ─────────────────────────────────────── */
+/* ── inflating ──────────────────────────────────────────────── */
 
-/* z_stream (zlib.h) on LP64: uInt is 32-bit, uLong 64-bit — 112 bytes.
- * inflateInit2_ refuses a stream whose size differs, so a layout slip is a
- * clean error, never memory corruption. */
-typedef struct {
-    const uint8_t *next_in;
-    unsigned avail_in;
-    unsigned long total_in;
-    uint8_t *next_out;
-    unsigned avail_out;
-    unsigned long total_out;
-    const char *msg;
-    void *state;
-    void *zalloc;
-    void *zfree;
-    void *opaque;
-    int data_type;
-    unsigned long adler;
-    unsigned long reserved;
-} ApakZStream;
+/* Deflate is decoded here (inflate.c), not by the firmware's zlib: nearly
+ * every entry in an APK is DEFLATE, and a runtime that waits on a library the
+ * device may not have shows an app only the entries its packer happened to
+ * store. This is the same decoder the host smoke tests run, so a bug in it
+ * cannot hide behind a different zlib on the device. */
+const char *apak_zipInflateLib(void) { return "built-in"; }
 
-#define APAK_Z_OK         0
-#define APAK_Z_STREAM_END 1
-#define APAK_Z_BUF_ERROR  (-5)
-#define APAK_Z_NO_FLUSH   0
-
-static struct {
-    pthread_once_t once;
-    int ok;
-    char name[128];
-    int (*inflateInit2_)(ApakZStream *, int, const char *, int);
-    int (*inflate)(ApakZStream *, int);
-    int (*inflateEnd)(ApakZStream *);
-    int (*inflateReset)(ApakZStream *);
-} Z = { PTHREAD_ONCE_INIT, 0, "", NULL, NULL, NULL, NULL };
-
-static void zLoad(void) {
-    static const char *const names[] = { "libz.so.1", "libz.so", "/usr/lib/libz.so.1", "/lib/libz.so.1",
-                                         "zlib1.dll", NULL };
-    const char *override = getenv("ANDROIDPAK_ZLIB");
-    void *h = NULL;
-    int i;
-    if (override && *override) {
-        h = rt_dlopen(override, 0);
-        if (h) snprintf(Z.name, sizeof Z.name, "%s", override);
-    }
-    for (i = 0; !h && names[i]; i++) {
-        h = rt_dlopen(names[i], 0);
-        if (h) snprintf(Z.name, sizeof Z.name, "%s", names[i]);
-    }
-    if (!h) return;
-    *(void **)&Z.inflateInit2_ = rt_dlsym(h, "inflateInit2_");
-    *(void **)&Z.inflate = rt_dlsym(h, "inflate");
-    *(void **)&Z.inflateEnd = rt_dlsym(h, "inflateEnd");
-    *(void **)&Z.inflateReset = rt_dlsym(h, "inflateReset");
-    Z.ok = Z.inflateInit2_ && Z.inflate && Z.inflateEnd && Z.inflateReset;
-}
-
-static int zReady(void) {
-    pthread_once(&Z.once, zLoad);
-    return Z.ok;
-}
-
-const char *apak_zipInflateLib(void) { return zReady() ? Z.name : ""; }
-
-#if !defined(_WIN32)
-
-static int zInit(ApakZStream *s) {
-    memset(s, 0, sizeof *s);
-    /* raw deflate (no zlib header), the zip format's method 8 */
-    return Z.inflateInit2_(s, -15, "1.2.11", (int)sizeof *s);
-}
 
 struct ApakZip {
+#if defined(_WIN32)
+    FILE *fp;
+    pthread_mutex_t lock;
+#else
     int fd;
+#endif
     uint64_t fileSize;
     ApakZipEntry *entries;
     size_t count;
@@ -134,6 +80,19 @@ static uint32_t nameHash(const char *s, size_t n) {
 }
 
 long apak_zipPread(ApakZip *z, void *buf, size_t n, uint64_t offset) {
+#if defined(_WIN32)
+    size_t done;
+    if (!z || !z->fp) return -1;
+    pthread_mutex_lock(&z->lock);
+    if (_fseeki64(z->fp, (long long)offset, SEEK_SET) != 0) {
+        pthread_mutex_unlock(&z->lock);
+        return -1;
+    }
+    done = fread(buf, 1, n, z->fp);
+    pthread_mutex_unlock(&z->lock);
+    if (done == n) return (long)done;
+    return done ? (long)done : -1;
+#else
     size_t done = 0;
     if (!z) return -1;
     while (done < n) {
@@ -146,11 +105,17 @@ long apak_zipPread(ApakZip *z, void *buf, size_t n, uint64_t offset) {
         done += (size_t)r;
     }
     return (long)done;
+#endif
 }
 
 int apak_zipDupFd(ApakZip *z) {
+#if defined(_WIN32)
+    (void)z;
+    return -1; /* AAsset_openFileDescriptor has no Windows counterpart */
+#else
     if (!z) return -1;
     return fcntl(z->fd, F_DUPFD_CLOEXEC, 0);
+#endif
 }
 
 const char *apak_zipPath(const ApakZip *z) { return z ? z->path : ""; }
@@ -303,7 +268,9 @@ static int indexDirectory(ApakZip *z, const uint8_t *cd, uint64_t cdSize, uint64
 
 ApakZip *apak_zipOpen(const char *path, char *err, size_t cap) {
     ApakZip *z;
+#if !defined(_WIN32)
     struct stat st;
+#endif
     uint64_t cdOffset = 0, cdSize = 0, entries = 0;
     uint8_t *cd;
     char localErr[160];
@@ -322,6 +289,27 @@ ApakZip *apak_zipOpen(const char *path, char *err, size_t cap) {
         return NULL;
     }
     snprintf(z->path, sizeof z->path, "%s", path);
+#if defined(_WIN32)
+    z->fp = fopen(path, "rb");
+    if (!z->fp) {
+        snprintf(err, cap, "%s", strerror(errno));
+        free(z);
+        return NULL;
+    }
+    pthread_mutex_init(&z->lock, NULL);
+    if (_fseeki64(z->fp, 0, SEEK_END) != 0) {
+        snprintf(err, cap, "cannot seek in the archive");
+        apak_zipClose(z);
+        return NULL;
+    }
+    z->fileSize = (uint64_t)_ftelli64(z->fp);
+    if (z->fileSize == 0) {
+        snprintf(err, cap, "not a readable file");
+        apak_zipClose(z);
+        return NULL;
+    }
+#else
+    (void)st;
     z->fd = open(path, O_RDONLY | O_CLOEXEC);
     if (z->fd < 0) {
         snprintf(err, cap, "%s", strerror(errno));
@@ -334,6 +322,7 @@ ApakZip *apak_zipOpen(const char *path, char *err, size_t cap) {
         return NULL;
     }
     z->fileSize = (uint64_t)st.st_size;
+#endif
     if (findDirectory(z, &cdOffset, &cdSize, &entries, err, cap) != 0) {
         apak_zipClose(z);
         return NULL;
@@ -361,7 +350,12 @@ ApakZip *apak_zipOpen(const char *path, char *err, size_t cap) {
 
 void apak_zipClose(ApakZip *z) {
     if (!z) return;
+#if defined(_WIN32)
+    if (z->fp) fclose(z->fp);
+    z->fp = NULL;
+#else
     if (z->fd >= 0) close(z->fd);
+#endif
     free(z->entries);
     free(z->names);
     free(z->table);
@@ -416,43 +410,30 @@ void *apak_zipReadAll(ApakZip *z, const ApakZipEntry *e, size_t maxBytes, size_t
             return NULL;
         }
     } else if (e->method == 8) {
-        ApakZStream s;
-        uint8_t *in;
-        uint64_t left = e->compSize, at = data;
-        int rc = APAK_Z_OK;
-        if (!zReady()) {
+        uint8_t *packed;
+        size_t got = 0;
+        if (e->compSize == 0 || e->compSize > (512ull << 20)) {
             free(out);
-            snprintf(err, cap, "%s is deflated and no zlib could be loaded (ANDROIDPAK_ZLIB)", e->name);
+            snprintf(err, cap, "%s: %llu compressed bytes is not a readable entry", e->name,
+                     (unsigned long long)e->compSize);
             return NULL;
         }
-        in = (uint8_t *)malloc(ZIP_CHUNK);
-        if (!in || zInit(&s) != APAK_Z_OK) {
-            free(in);
+        packed = (uint8_t *)malloc((size_t)e->compSize);
+        if (packed && apak_zipPread(z, packed, (size_t)e->compSize, data) != (long)e->compSize) {
+            free(packed);
+            packed = NULL;
+        }
+        if (!packed) {
             free(out);
-            snprintf(err, cap, "inflate init failed");
+            snprintf(err, cap, "%s: cannot read the compressed data", e->name);
             return NULL;
         }
-        s.next_out = out;
-        s.avail_out = (unsigned)e->size;
-        while (rc == APAK_Z_OK) {
-            if (s.avail_in == 0 && left) {
-                size_t chunk = left > ZIP_CHUNK ? ZIP_CHUNK : (size_t)left;
-                if (apak_zipPread(z, in, chunk, at) != (long)chunk) break;
-                at += chunk;
-                left -= chunk;
-                s.next_in = in;
-                s.avail_in = (unsigned)chunk;
-            }
-            rc = Z.inflate(&s, APAK_Z_NO_FLUSH);
-            if (rc == APAK_Z_BUF_ERROR && s.avail_out == 0) break;
-        }
-        Z.inflateEnd(&s);
-        free(in);
-        if (s.total_out != e->size) {
+        if (apak_inflateAll(packed, (size_t)e->compSize, out, (size_t)e->size, &got, err, cap) != 0) {
+            free(packed);
             free(out);
-            snprintf(err, cap, "%s: inflated %lu of %llu bytes", e->name, s.total_out, (unsigned long long)e->size);
             return NULL;
         }
+        free(packed);
     } else {
         free(out);
         snprintf(err, cap, "%s uses compression method %u", e->name, (unsigned)e->method);
@@ -470,12 +451,8 @@ struct ApakZipStream {
     const ApakZipEntry *e;
     uint64_t data;     /* file offset of the entry data */
     uint64_t pos;      /* uncompressed position */
-    /* deflate state */
-    int inflating;
-    ApakZStream s;
-    uint8_t *in;
-    uint64_t compRead; /* compressed bytes consumed from the file */
-    int ended;
+    ApakInflate *inf;  /* deflated entries: the decoder, created on first read */
+    uint8_t *packed;   /* the entry's compressed bytes, owned here */
 };
 
 ApakZipStream *apak_zipStreamOpen(ApakZip *z, const ApakZipEntry *e) {
@@ -483,8 +460,8 @@ ApakZipStream *apak_zipStreamOpen(ApakZip *z, const ApakZipEntry *e) {
     uint64_t data;
     if (!z || !e || (e->flags & 1u) || (e->method != 0 && e->method != 8)) return NULL;
     if (e->method == 0 && e->compSize != e->size) return NULL;
+    if (e->method == 8 && (e->compSize == 0 || e->compSize > (512ull << 20))) return NULL;
     if (apak_zipDataOffset(z, e, &data) != 0) return NULL;
-    if (e->method == 8 && !zReady()) return NULL;
     st = (ApakZipStream *)calloc(1, sizeof *st);
     if (!st) return NULL;
     st->z = z;
@@ -493,55 +470,36 @@ ApakZipStream *apak_zipStreamOpen(ApakZip *z, const ApakZipEntry *e) {
     return st;
 }
 
-static int streamRestart(ApakZipStream *st) {
-    if (st->inflating) Z.inflateEnd(&st->s);
-    st->inflating = 0;
-    st->pos = 0;
-    st->compRead = 0;
-    st->ended = 0;
-    if (!st->in) st->in = (uint8_t *)malloc(ZIP_CHUNK);
-    if (!st->in || zInit(&st->s) != APAK_Z_OK) return -1;
-    st->inflating = 1;
+/* The compressed bytes are read once (an asset read is sequential anyway) and
+ * handed to inflate.c, which keeps a 32 KiB window rather than a second copy
+ * of the entry. */
+static int streamStart(ApakZipStream *st) {
+    char err[160];
+    if (st->inf) return 0;
+    if (!st->packed) {
+        st->packed = (uint8_t *)malloc((size_t)st->e->compSize);
+        if (!st->packed) return -1;
+        if (apak_zipPread(st->z, st->packed, (size_t)st->e->compSize, st->data) != (long)st->e->compSize) return -1;
+    }
+    st->inf = apak_inflateOpen(st->packed, (size_t)st->e->compSize, st->e->size, err, sizeof err);
+    if (!st->inf) return -1;
     return 0;
 }
 
-static long inflateSome(ApakZipStream *st, uint8_t *buf, size_t n) {
-    size_t produced = 0;
-    if (!st->inflating && streamRestart(st) != 0) return -1;
-    while (produced < n && !st->ended) {
-        int rc;
-        unsigned before;
-        if (st->s.avail_in == 0 && st->compRead < st->e->compSize) {
-            uint64_t left = st->e->compSize - st->compRead;
-            size_t chunk = left > ZIP_CHUNK ? ZIP_CHUNK : (size_t)left;
-            if (apak_zipPread(st->z, st->in, chunk, st->data + st->compRead) != (long)chunk) return -1;
-            st->compRead += chunk;
-            st->s.next_in = st->in;
-            st->s.avail_in = (unsigned)chunk;
-        }
-        st->s.next_out = buf + produced;
-        st->s.avail_out = (unsigned)((n - produced) > 0x40000000u ? 0x40000000u : (n - produced));
-        before = st->s.avail_out;
-        rc = Z.inflate(&st->s, APAK_Z_NO_FLUSH);
-        produced += before - st->s.avail_out;
-        if (rc == APAK_Z_STREAM_END) st->ended = 1;
-        else if (rc != APAK_Z_OK && rc != APAK_Z_BUF_ERROR) return -1;
-        else if (before == st->s.avail_out && st->s.avail_in == 0 && st->compRead >= st->e->compSize) st->ended = 1;
-    }
-    st->pos += produced;
-    return (long)produced;
-}
-
 long apak_zipStreamRead(ApakZipStream *st, void *buf, size_t n) {
+    long got;
     if (!st || !buf) return -1;
     if (st->pos >= st->e->size) return 0;
     if (n > st->e->size - st->pos) n = (size_t)(st->e->size - st->pos);
     if (st->e->method == 0) {
-        long got = apak_zipPread(st->z, buf, n, st->data + st->pos);
+        got = apak_zipPread(st->z, buf, n, st->data + st->pos);
         if (got > 0) st->pos += (uint64_t)got;
         return got;
     }
-    return inflateSome(st, (uint8_t *)buf, n);
+    if (streamStart(st) != 0) return -1;
+    got = apak_inflateRead(st->inf, buf, n);
+    if (got > 0) st->pos += (uint64_t)got;
+    return got;
 }
 
 int64_t apak_zipStreamSeek(ApakZipStream *st, int64_t offset, int whence) {
@@ -553,11 +511,15 @@ int64_t apak_zipStreamSeek(ApakZipStream *st, int64_t offset, int whence) {
         st->pos = (uint64_t)target;
         return target;
     }
-    if ((uint64_t)target < st->pos && streamRestart(st) != 0) return -1;
+    if ((uint64_t)target < st->pos) {
+        apak_inflateClose(st->inf);
+        st->inf = NULL;
+        st->pos = 0;
+    }
     while (st->pos < (uint64_t)target) {
         uint8_t skip[4096];
         uint64_t want = (uint64_t)target - st->pos;
-        long got = inflateSome(st, skip, want > sizeof skip ? sizeof skip : (size_t)want);
+        long got = apak_zipStreamRead(st, skip, want > sizeof skip ? sizeof skip : (size_t)want);
         if (got <= 0) return -1;
     }
     return (int64_t)st->pos;
@@ -567,45 +529,8 @@ int64_t apak_zipStreamTell(const ApakZipStream *st) { return st ? (int64_t)st->p
 
 void apak_zipStreamClose(ApakZipStream *st) {
     if (!st) return;
-    if (st->inflating) Z.inflateEnd(&st->s);
-    free(st->in);
+    apak_inflateClose(st->inf);
+    free(st->packed);
     free(st);
 }
 
-#else /* _WIN32: the legacy smoke subset reads staged files only */
-
-ApakZip *apak_zipOpen(const char *path, char *err, size_t cap) {
-    (void)path;
-    if (err && cap) snprintf(err, cap, "reading the APK directly is not supported on this build");
-    return NULL;
-}
-void apak_zipClose(ApakZip *z) { (void)z; }
-const char *apak_zipPath(const ApakZip *z) { (void)z; return ""; }
-size_t apak_zipCount(const ApakZip *z) { (void)z; return 0; }
-const ApakZipEntry *apak_zipAt(const ApakZip *z, size_t index) { (void)z; (void)index; return NULL; }
-const ApakZipEntry *apak_zipFind(const ApakZip *z, const char *name) { (void)z; (void)name; return NULL; }
-int apak_zipDataOffset(ApakZip *z, const ApakZipEntry *e, uint64_t *offset) {
-    (void)z; (void)e; (void)offset;
-    return -1;
-}
-long apak_zipPread(ApakZip *z, void *buf, size_t n, uint64_t offset) {
-    (void)z; (void)buf; (void)n; (void)offset;
-    return -1;
-}
-int apak_zipDupFd(ApakZip *z) { (void)z; return -1; }
-void *apak_zipReadAll(ApakZip *z, const ApakZipEntry *e, size_t maxBytes, size_t *outLen, char *err, size_t cap) {
-    (void)z; (void)e; (void)maxBytes;
-    if (outLen) *outLen = 0;
-    if (err && cap) snprintf(err, cap, "not supported on this build");
-    return NULL;
-}
-ApakZipStream *apak_zipStreamOpen(ApakZip *z, const ApakZipEntry *e) { (void)z; (void)e; return NULL; }
-long apak_zipStreamRead(ApakZipStream *s, void *buf, size_t n) { (void)s; (void)buf; (void)n; return -1; }
-int64_t apak_zipStreamSeek(ApakZipStream *s, int64_t offset, int whence) {
-    (void)s; (void)offset; (void)whence;
-    return -1;
-}
-int64_t apak_zipStreamTell(const ApakZipStream *s) { (void)s; return -1; }
-void apak_zipStreamClose(ApakZipStream *s) { (void)s; }
-
-#endif /* !_WIN32 */

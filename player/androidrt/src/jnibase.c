@@ -8,7 +8,13 @@
  *               ApplicationInfo, AssetManager, Resources, Configuration,
  *               DisplayMetrics, WindowManager/Display/Window/View, Intent,
  *               Uri, Process, SystemClock, util.Log, KeyEvent, MotionEvent,
- *               InputDevice, Surface, Point/Rect
+ *               InputDevice, Surface, Point/Rect;
+ *               the services an app asks for at startup: ConnectivityManager
+ *               (+NetworkInfo), PowerManager (+WakeLock), BatteryManager,
+ *               Vibrator, hardware/display/DisplayManager; and
+ *               android.os.Environment (the folders an app saves into);
+ *               the sound classes an app loads samples and music with:
+ *               android.media.SoundPool and android.media.MediaPlayer
  *
  * Values describe the handheld truthfully (panel size, DPI, memory, locale,
  * the persistent data folder JukaHub passes as ANDROIDPAK_DATA). Services
@@ -37,8 +43,10 @@
 #endif
 
 #include "actbridge.h"
+#include "apkzip.h"
 #include "device.h"
 #include "jni.h"
+#include "wavmix.h"
 
 #define IMPL(name) static void name(ApakJCall *c)
 #define ARG(i) ((ApakJObject *)c->args[i].l)
@@ -238,7 +246,20 @@ static void loadClassImpl(ApakJCall *c, const char *name) {
     }
     RETO((ApakJObject *)k);
 }
-IMPL(class_forName) { loadClassImpl(c, ARGS(0)); }
+IMPL(class_forName) {
+    const char *name = ARGS(0);
+    ApakJClass *k = name ? apak_jniLoadClass(name) : NULL;
+    /* Class.forName(name, false, loader) — with one of the app's own DEX
+     * loaders, the class is the app's Java: resolve it the way that loader
+     * does (a phantom, whose members answer defaults). */
+    if (!k && c->nargs > 2 && ARG(2) && apak_jniIsInstance(ARG(2), "dalvik/system/BaseDexClassLoader"))
+        k = apak_jniLoadDexClass(name);
+    if (!k) {
+        apak_jniThrow(c->env, "java/lang/ClassNotFoundException", name ? name : "(null)");
+        return;
+    }
+    RETO((ApakJObject *)k);
+}
 IMPL(class_isInstance) { RETZ(apak_jniIsInstance(ARG(0), apak_jniClassName(apak_jniAsClass(c->self)))); }
 IMPL(class_isArray) { RETZ(apak_jniClassName(apak_jniAsClass(c->self))[0] == '['); }
 IMPL(class_false) { RETZ(0); }
@@ -248,6 +269,30 @@ IMPL(class_getSuperclass) {
 }
 IMPL(loader_loadClass) { loadClassImpl(c, ARGS(0)); }
 IMPL(loader_system) { RETO(keep(&g_loader, "java/lang/ClassLoader")); }
+
+/* dalvik.system.InMemoryDexClassLoader / DexClassLoader: the app keeps its
+ * own Java helper inside its native library as a DEX and loads it at runtime
+ * (Slint and winit both do). The bytes are the app's; there is no bytecode
+ * interpreter here, so the constructor stores nothing and loadClass answers a
+ * phantom class — present, named, inheriting, with default members — instead
+ * of letting the app abort on a null class. The log says so once per class. */
+IMPL(dexloader_ctor) {
+    if (getenv("ANDROIDPAK_DEBUG"))
+        fprintf(stderr, "[androidrt][jni] dexloader: constructed %s\n",
+                apak_jniClassName(apak_jniClassOf(c->self)));
+}
+IMPL(dexloader_loadClass) {
+    const char *name = ARGS(0);
+    ApakJClass *k = apak_jniLoadDexClass(name);
+    if (getenv("ANDROIDPAK_DEBUG"))
+        fprintf(stderr, "[androidrt][jni] dexloader: loadClass(\"%s\") -> %s\n", name ? name : "(null)",
+                k ? "class" : "null");
+    if (!k) {
+        apak_jniThrow(c->env, "java/lang/ClassNotFoundException", name ? name : "(null)");
+        return;
+    }
+    RETO((ApakJObject *)k);
+}
 IMPL(ret_null) { (void)c; }
 
 /* ── java.lang.String ─────────────────────────────────────────────── */
@@ -507,6 +552,10 @@ IMPL(thr_print) {
             apak_jniClassName(apak_jniClassOf(c->self)), m ? ": " : "", m ? m : "");
 }
 IMPL(thr_stack) { RETO(apak_jniNewArray('L', 0, "java/lang/StackTraceElement")); }
+/* Suppressed exceptions: the runtime never records them, so the list stays
+ * empty and addSuppressed is accepted (the JNI error path calls it). */
+IMPL(thr_getSuppressed) { RETO(apak_jniNewArray('L', 0, "java/lang/Throwable")); }
+IMPL(obj_noop_v) { (void)c; }
 
 /* ── boxed values ─────────────────────────────────────────────────── */
 
@@ -876,7 +925,8 @@ IMPL(buf_capacity) {
 /* ── android.content ──────────────────────────────────────────────── */
 
 static ApakJObject *g_assets, *g_resources, *g_application, *g_window, *g_view, *g_wm, *g_display, *g_intent,
-    *g_activityManager, *g_audioManager;
+    *g_activityManager, *g_audioManager, *g_connectivity, *g_networkInfo, *g_power, *g_wakeLock, *g_vibrator,
+    *g_battery, *g_displayManager;
 
 static ApakJObject *assetsObject(void) {
     ApakJObject *o = keep(&g_assets, "android/content/res/AssetManager");
@@ -949,6 +999,16 @@ IMPL(ctx_systemService) {
         RETO(keep(&g_activityManager, "android/app/ActivityManager"));
     } else if (strcmp(n, "audio") == 0) {
         RETO(keep(&g_audioManager, "android/media/AudioManager"));
+    } else if (strcmp(n, "connectivity") == 0) {
+        RETO(keep(&g_connectivity, "android/net/ConnectivityManager"));
+    } else if (strcmp(n, "power") == 0) {
+        RETO(keep(&g_power, "android/os/PowerManager"));
+    } else if (strcmp(n, "vibrator") == 0) {
+        RETO(keep(&g_vibrator, "android/os/Vibrator"));
+    } else if (strcmp(n, "batteryservice") == 0) {
+        RETO(keep(&g_battery, "android/os/BatteryManager"));
+    } else if (strcmp(n, "display") == 0) {
+        RETO(keep(&g_displayManager, "android/hardware/display/DisplayManager"));
     } else {
         snprintf(key, sizeof key, "service %s", n);
         apak_jniLogOnce(key, "getSystemService(\"%s\") -> null: the handheld has no such Android service", n);
@@ -964,6 +1024,549 @@ IMPL(ctx_checkPermission) {
 IMPL(ctx_startActivity) {
     (void)c;
     apak_jniLogOnce("startActivity", "startActivity — there are no other Android apps on the handheld; ignored");
+}
+
+/* ── the services an app asks for at startup ──────────────────────────
+ *
+ * getSystemService answered "window", "activity" and "audio" only, so an app
+ * that asked for connectivity, power or the battery was handed null and
+ * stopped on the first call it made on it (a null NetworkInfo, a null
+ * WakeLock). Each service here answers with the truth the handheld can tell:
+ * one network interface (up or not), a screen that stays on for the whole
+ * run, no vibration motor, the firmware's own battery files when they exist.
+ * Everything the device really has no answer for still answers null.
+ */
+
+IMPL(net_zeroI) { RETI(0); }
+IMPL(net_empty) { RETS(""); }
+
+/* ConnectivityManager / NetworkInfo */
+IMPL(net_activeInfo) { RETO(keep(&g_networkInfo, "android/net/NetworkInfo")); }
+IMPL(net_connected) { RETZ(apak_jniNetworkUp()); }
+IMPL(net_type) { RETI(apak_jniNetworkUp() ? 1 : -1); } /* TYPE_WIFI : TYPE_NONE */
+IMPL(net_typeName) { RETS(apak_jniNetworkUp() ? "WIFI" : "none"); }
+
+/* PowerManager / WakeLock: the run keeps the screen on, so a wake lock has
+ * nothing to hold — but it must be an object the app can acquire. */
+IMPL(power_wakeLock) { RETO(keep(&g_wakeLock, "android/os/PowerManager$WakeLock")); }
+IMPL(power_goToSleep) {
+    (void)c;
+    apak_jniLogOnce("PowerManager.goToSleep",
+                    "PowerManager.goToSleep() — the runtime keeps the screen on while a game runs; ignored");
+}
+IMPL(power_reboot) {
+    (void)c;
+    apak_jniLogOnce("PowerManager.reboot", "PowerManager.reboot() — a runtime cannot restart the handheld; ignored");
+}
+IMPL(wakelock_acquire) {
+    (void)c;
+    apak_jniLogOnce("PowerManager.WakeLock",
+                    "PowerManager.WakeLock — the screen stays on for the whole run, so there is nothing to hold");
+}
+
+/* Vibrator: the handheld has no vibration motor. */
+IMPL(vib_has) {
+    (void)c;
+    apak_jniLogOnce("Vibrator", "Vibrator.hasVibrator() -> false: the handheld has no vibration motor");
+    RETZ(0);
+}
+IMPL(vib_vibrate) {
+    (void)c;
+    apak_jniLogOnce("Vibrator.vibrate", "Vibrator.vibrate() — the handheld has no vibration motor; ignored");
+}
+
+/* BatteryManager: the firmware's own files under /sys/class/power_supply,
+ * which is what the handheld's kernel exports. A property the firmware does
+ * not have answers Integer.MIN_VALUE, exactly as Android does. */
+static const char *batteryPath(const char *leaf, char *buf, size_t cap) {
+#if !defined(_WIN32)
+    /* The A133P's fuel gauge registers as axp20x-battery; generic kernels
+     * use battery/BAT0/BAT1. */
+    static const char *const names[] = { "battery", "axp20x-battery", "axp22x-battery", "BAT0", "BAT1" };
+    size_t i;
+    for (i = 0; i < sizeof names / sizeof names[0]; i++) {
+        FILE *probe;
+        snprintf(buf, cap, "/sys/class/power_supply/%s/%s", names[i], leaf);
+        probe = fopen(buf, "r");
+        if (!probe) continue;
+        fclose(probe);
+        return buf;
+    }
+#else
+    (void)leaf;
+    (void)buf;
+    (void)cap;
+#endif
+    return NULL;
+}
+static int32_t batteryInt(const char *leaf) {
+    char path[256];
+    FILE *f;
+    int v = 0;
+    const char *p = batteryPath(leaf, path, sizeof path);
+    if (!p || !(f = fopen(p, "r"))) return INT32_MIN;
+    if (fscanf(f, "%d", &v) != 1) v = INT32_MIN;
+    fclose(f);
+    return v;
+}
+static void batteryText(const char *leaf, char *out, size_t cap) {
+    char path[256];
+    FILE *f;
+    const char *p;
+    size_t n;
+    out[0] = '\0';
+    p = batteryPath(leaf, path, sizeof path);
+    if (!p || !(f = fopen(p, "r"))) return;
+    if (fgets(out, (int)cap, f)) {
+        n = strlen(out);
+        while (n && (out[n - 1] == '\n' || out[n - 1] == '\r')) out[--n] = '\0';
+    }
+    fclose(f);
+}
+IMPL(battery_intProperty) {
+    const char *leaf = NULL;
+    switch (c->args[0].i) {
+    case 1: leaf = "charge_counter"; break; /* BATTERY_PROPERTY_CHARGE_COUNTER */
+    case 2: leaf = "current_now"; break;    /* BATTERY_PROPERTY_CURRENT_NOW */
+    case 3: leaf = "current_avg"; break;    /* BATTERY_PROPERTY_CURRENT_AVERAGE */
+    case 4: leaf = "capacity"; break;       /* BATTERY_PROPERTY_CAPACITY */
+    case 5: leaf = "energy_now"; break;     /* BATTERY_PROPERTY_ENERGY_COUNTER */
+    }
+    RETI(leaf ? batteryInt(leaf) : INT32_MIN);
+}
+IMPL(battery_isCharging) {
+    char status[32];
+    batteryText("status", status, sizeof status);
+    /* "Full" means plugged in and finished: power is coming in either way. */
+    RETZ(strcmp(status, "Charging") == 0 || strcmp(status, "Full") == 0);
+}
+
+/* DisplayManager: the one panel the runtime presents on. */
+IMPL(displaymgr_display) { RETO(keep(&g_display, "android/view/Display")); }
+IMPL(displaymgr_displays) {
+    ApakJObject *a = apak_jniNewArray('L', 1, "android/view/Display");
+    apak_jniArraySet(a, 0, keep(&g_display, "android/view/Display"));
+    RETO(a);
+}
+
+/* android.os.Environment: external storage is the folder the runtime was given
+ * (ANDROIDPAK_DATA/external), the one place an app may write to besides its
+ * own files. The public folders are made on first ask, like Context's are. */
+IMPL(env_externalDir) { RETO(dirFile(cfg()->externalDir, NULL)); }
+IMPL(env_mounted) { RETS("mounted"); }
+IMPL(env_publicDir) { RETO(dirFile(cfg()->externalDir, ARGS(0) ? ARGS(0) : "")); }
+IMPL(env_dataDir) { RETO(dirFile(cfg()->dataRoot, NULL)); }
+IMPL(env_cacheDir) { RETO(dirFile(cfg()->cacheDir, NULL)); }
+IMPL(env_rootDir) { RETO(dirFile("/", NULL)); }
+
+/* ── the sound classes an app loads samples and music with ────────────
+ *
+ * NDK games usually reach sound through OpenSL ES, but the Java route is
+ * common too: SoundPool for short effects, MediaPlayer for music.
+ *
+ * SoundPool is real: wavmix.c decodes the WAV (8- or 16-bit, mono or stereo)
+ * effects a game ships — from the card, the game's data folder, or the APK's
+ * own assets — into 48 kHz stereo and mixes every playing voice into ALSA,
+ * the same device the OpenSL ES engine writes to. A pool owns what it loaded,
+ * so release() takes it away again.
+ *
+ * MediaPlayer is real too, and it is where a shipped title's music is: SFML's
+ * sf::Music on Android hands its .ogg to MediaPlayer, and so do most NDK
+ * games that did not embed a decoder. setDataSource() takes the path the app
+ * passes (card, data folder, or the APK's assets), prepare() decodes it —
+ * Ogg Vorbis through oggvorbis.c, WAV through the same decoder SoundPool
+ * uses — into one mixer sample, and start() plays that sample as a looping
+ * voice into the same ALSA device as the effects. That is why getDuration(),
+ * getCurrentPosition() and seekTo() can answer exactly: the whole track is
+ * decoded, so position is a frame offset, not an estimate. MP3 is still not
+ * decoded, and says so once.
+ */
+IMPL(ret_zeroI) { RETI(0); }
+
+/* A pool owns the sample ids it loaded, so release() can unload exactly
+ * those and nothing another pool is using. */
+typedef struct {
+    int samples[APAK_WAVMIX_MAX_SAMPLES];
+    int count;
+} soundPool;
+
+static soundPool *poolState(ApakJObject *self) {
+    soundPool *st = apak_jniPayload(self);
+    if (!st) {
+        st = calloc(1, sizeof *st);
+        if (st) apak_jniSetPayload(self, st, free);
+    }
+    return st;
+}
+
+static unsigned char *readWhole(const char *path, size_t *len) {
+    FILE *f = fopen(path, "rb");
+    long n;
+    unsigned char *buf;
+    if (!f) return NULL;
+    if (fseek(f, 0, SEEK_END) != 0 || (n = ftell(f)) <= 0 || n > (long)(32u << 20)) {
+        fclose(f);
+        return NULL;
+    }
+    rewind(f);
+    buf = malloc((size_t)n);
+    if (!buf) {
+        fclose(f);
+        return NULL;
+    }
+    if (fread(buf, 1, (size_t)n, f) != (size_t)n) {
+        free(buf);
+        fclose(f);
+        return NULL;
+    }
+    fclose(f);
+    *len = (size_t)n;
+    return buf;
+}
+
+/* An app that builds its own paths passes the absolute form — SFML's
+ * sf::Music opens "<dataDir>/assets/music/x.ogg", and a title that staged its
+ * own copy passes the data folder's path. Neither is an APK entry name, so
+ * this recovers the asset the path points into: everything from "assets/"
+ * onwards, or the part under the game's data folder. */
+static int apkEntryFromPath(const char *path, char *out, size_t cap) {
+    const char *assets = strstr(path, "assets/");
+    const char *root = cfg()->dataRoot;
+    size_t rootLen;
+    if (assets) {
+        if (snprintf(out, cap, "%s", assets) >= (int)cap) return 0;
+        return 1;
+    }
+    if (!root || !*root) return 0;
+    rootLen = strlen(root);
+    if (strncmp(path, root, rootLen) != 0) return 0;
+    if (path[rootLen] == '/') rootLen++;
+    if (!path[rootLen]) return 0;
+    if (snprintf(out, cap, "assets/%s", path + rootLen) >= (int)cap) return 0;
+    return 1;
+}
+
+/* soundBytes finds the effect or track an app names: as given, under the
+ * game's data folder, or inside the APK (assets/ is where NDK titles keep
+ * their WAVs and their Ogg Vorbis music; AssetManager-style names without the
+ * prefix work too, and so does the absolute path form an app builds). */
+static unsigned char *soundBytes(const char *path, size_t *len, char *why, size_t cap) {
+    unsigned char *bytes;
+    char alt[2048], entry[2048];
+    ApakZip *apk;
+    const ApakZipEntry *e = NULL;
+    size_t n = 0;
+    why[0] = '\0';
+    if ((bytes = readWhole(path, len)) != NULL) return bytes;
+    if (path[0] != '/') {
+        snprintf(alt, sizeof alt, "%s/%s", cfg()->dataRoot, path);
+        if ((bytes = readWhole(alt, len)) != NULL) return bytes;
+    }
+    apk = android_apkArchive();
+    if (apk) {
+        snprintf(alt, sizeof alt, "assets/%s", path);
+        e = apak_zipFind(apk, path);
+        if (!e && path[0] != '/') e = apak_zipFind(apk, alt);
+        if (!e && apkEntryFromPath(path, entry, sizeof entry)) e = apak_zipFind(apk, entry);
+        if (e) {
+            char err[256] = "";
+            bytes = apak_zipReadAll(apk, e, 32u << 20, &n, err, sizeof err);
+            if (bytes) {
+                *len = n;
+                return bytes;
+            }
+            snprintf(why, cap, "in the APK but unreadable: %s", err);
+            return NULL;
+        }
+    }
+    snprintf(why, cap, "not found on the card, in the game's data folder or in the APK");
+    return NULL;
+}
+
+IMPL(snd_init) { poolState(c->self); }
+
+IMPL(snd_load) {
+    soundPool *st = poolState(c->self);
+    const char *path = ARGS(0);
+    unsigned char *bytes;
+    size_t len = 0;
+    char why[256], key[160];
+    int id;
+    if (!path || !*path) {
+        apak_jniLogOnce("SoundPool.load.path",
+                        "SoundPool.load() without a path: resource ids need Android's resource system, which the "
+                        "runtime has not; returning 0");
+        RETI(0);
+        return;
+    }
+    bytes = soundBytes(path, &len, why, sizeof why);
+    if (!bytes) {
+        snprintf(key, sizeof key, "SoundPool.load %s", path);
+        apak_jniLogOnce(key, "SoundPool.load(\"%.120s\") -> 0: %s", path, why[0] ? why : "unreadable");
+        RETI(0);
+        return;
+    }
+    id = apak_wavmixLoadMemory(bytes, len);
+    free(bytes);
+    if (id <= 0) {
+        snprintf(key, sizeof key, "SoundPool.wav %s", path);
+        apak_jniLogOnce(key,
+                        "SoundPool.load(\"%.120s\") -> 0: not a PCM WAV (8- or 16-bit, mono or stereo) or an Ogg "
+                        "Vorbis stream this decoder reads",
+                        path);
+        RETI(0);
+        return;
+    }
+    if (st && st->count < APAK_WAVMIX_MAX_SAMPLES) st->samples[st->count++] = id;
+    RETI(id);
+}
+
+IMPL(snd_loadResource) {
+    (void)c;
+    apak_jniLogOnce("SoundPool.load.resource",
+                    "SoundPool.load(Context, resourceId, priority): the runtime has no Android resource table, so a "
+                    "resource id cannot be resolved; load(String, int) with the effect's path does work");
+    RETI(0);
+}
+
+IMPL(snd_play) {
+    RETI(apak_wavmixPlay(c->args[0].i, c->args[1].f, c->args[2].f, c->args[4].i, c->args[5].f));
+}
+IMPL(snd_stop) { apak_wavmixStop(c->args[0].i); }
+IMPL(snd_pause) { apak_wavmixPause(c->args[0].i, 1); }
+IMPL(snd_resume) { apak_wavmixPause(c->args[0].i, 0); }
+IMPL(snd_setVolume) { apak_wavmixSetVolume(c->args[0].i, c->args[1].f, c->args[2].f); }
+IMPL(snd_setRate) { apak_wavmixSetRate(c->args[0].i, c->args[1].f); }
+IMPL(snd_setLoop) { apak_wavmixSetLoop(c->args[0].i, c->args[1].i); }
+IMPL(snd_unload) {
+    soundPool *st = poolState(c->self);
+    int id = c->args[0].i, i;
+    RETZ(apak_wavmixUnload(id));
+    if (st) {
+        for (i = 0; i < st->count; i++) {
+            if (st->samples[i] != id) continue;
+            st->samples[i] = st->samples[--st->count];
+            break;
+        }
+    }
+}
+IMPL(snd_release) {
+    soundPool *st = poolState(c->self);
+    int i;
+    apak_wavmixReleaseAll();
+    if (!st) return;
+    for (i = 0; i < st->count; i++) apak_wavmixUnload(st->samples[i]);
+    st->count = 0;
+}
+IMPL(snd_listener) {
+    (void)c;
+    apak_jniLogOnce("SoundPool.listener",
+                    "SoundPool.setOnLoadCompleteListener: load() is synchronous here and returns the sample id, so "
+                    "the callback is never fired");
+}
+
+/* ── MediaPlayer: a music track is one decoded sample, one voice ────────
+ *
+ * Every MediaPlayer owns the sample it prepared and the voice it started, so
+ * two players can hold two different tracks. The path is resolved the same
+ * way SoundPool resolves an effect path, which is what makes an .ogg inside
+ * the APK reachable at all: the app names the file, the runtime finds it.
+ */
+typedef struct {
+    char path[1024];
+    int sample;   /* mixer sample, 0 when nothing is prepared */
+    int stream;   /* playing voice, 0 when nothing is playing */
+    int prepared;
+    int playing;  /* start() was called and nothing has stopped it */
+    int looping;
+    int durationMs;
+    float left, right;
+} mediaPlayer;
+
+static void mpFree(void *ptr) {
+    mediaPlayer *st = (mediaPlayer *)ptr;
+    if (st->sample) apak_wavmixUnload(st->sample);
+    free(st);
+}
+
+static mediaPlayer *mpState(ApakJObject *self) {
+    mediaPlayer *st = apak_jniPayload(self);
+    if (!st) {
+        st = calloc(1, sizeof *st);
+        if (st) {
+            st->left = st->right = 1.0f;
+            apak_jniSetPayload(self, st, mpFree);
+        }
+    }
+    return st;
+}
+
+static void mpDrop(mediaPlayer *st) {
+    if (!st) return;
+    apak_wavmixStop(st->stream);
+    st->stream = 0;
+    if (st->sample) apak_wavmixUnload(st->sample);
+    st->sample = 0;
+    st->prepared = 0;
+    st->playing = 0;
+    st->durationMs = 0;
+}
+
+IMPL(mp_ctor) { mpState(c->self); }
+
+IMPL(mp_setDataSource) {
+    mediaPlayer *st = mpState(c->self);
+    const char *path = ARGS(0);
+    if (!st) return;
+    mpDrop(st);
+    if (!path || !*path) {
+        apak_jniLogOnce("MediaPlayer.setDataSource.empty",
+                        "MediaPlayer.setDataSource() without a path: nothing to decode, nothing plays");
+        st->path[0] = '\0';
+        return;
+    }
+    snprintf(st->path, sizeof st->path, "%s", path);
+}
+
+IMPL(mp_setDataSourceUri) {
+    mediaPlayer *st = mpState(c->self);
+    ApakJObject *uri = ARG(1);
+    ApakJValue text;
+    if (!st) return;
+    mpDrop(st);
+    st->path[0] = '\0';
+    memset(&text, 0, sizeof text);
+    if (uri && apak_jniCallMethod(apak_jniMainEnv(), uri, "toString", "()Ljava/lang/String;", NULL, &text) == 0 &&
+        text.l) {
+        const char *s = apak_jniStringUtf((ApakJObject *)text.l);
+        if (s) snprintf(st->path, sizeof st->path, "%s", s);
+    }
+    if (!st->path[0])
+        apak_jniLogOnce("MediaPlayer.setDataSource.uri",
+                        "MediaPlayer.setDataSource(Context, Uri): the URI did not answer a path, so nothing "
+                        "plays; setDataSource(String) with the file's path does work");
+}
+
+IMPL(mp_setDataSourceFd) {
+    mediaPlayer *st = mpState(c->self);
+    if (st) mpDrop(st);
+    apak_jniLogOnce("MediaPlayer.setDataSource.fd",
+                    "MediaPlayer.setDataSource(FileDescriptor): a raw descriptor carries no name to resolve, so "
+                    "nothing plays; setDataSource(String) with the file's path does work");
+}
+
+/* prepare() is where the file is actually read and decoded: the same
+ * soundBytes() lookup SoundPool uses (card, data folder, APK assets) and the
+ * same mixer sample table, so music and effects share one sink. */
+IMPL(mp_prepare) {
+    mediaPlayer *st = mpState(c->self);
+    unsigned char *bytes;
+    size_t len = 0;
+    char why[256], key[220];
+    if (!st) return;
+    mpDrop(st);
+    why[0] = '\0';
+    if (!st->path[0]) return; /* no data source: prepare keeps Android's "nothing to prepare" */
+    bytes = soundBytes(st->path, &len, why, sizeof why);
+    if (!bytes) {
+        snprintf(key, sizeof key, "MediaPlayer.prepare %s", st->path);
+        apak_jniLogOnce(key, "MediaPlayer.prepare(\"%.150s\") -> nothing to play: %s", st->path,
+                        why[0] ? why : "unreadable");
+        return;
+    }
+    st->sample = apak_wavmixLoadMemory(bytes, len);
+    free(bytes);
+    if (!st->sample) {
+        snprintf(key, sizeof key, "MediaPlayer.decode %s", st->path);
+        apak_jniLogOnce(key,
+                        "MediaPlayer.prepare(\"%.150s\") -> nothing to play: not a WAV or an Ogg Vorbis stream "
+                        "this decoder reads (MP3 is not decoded)",
+                        st->path);
+        return;
+    }
+    st->durationMs = (int)((long long)apak_wavmixSampleFrames(st->sample) * 1000 / APAK_WAVMIX_RATE);
+    st->prepared = 1;
+    fprintf(stderr, "[androidrt][jni] MediaPlayer: decoded %.150s — %.1f s of 48 kHz stereo, sink: %s\n", st->path,
+            (double)st->durationMs / 1000.0, apak_wavmixSink());
+}
+
+IMPL(mp_start) {
+    mediaPlayer *st = mpState(c->self);
+    if (!st || !st->sample) return; /* nothing prepared: start plays nothing */
+    if (apak_wavmixStreamPlaying(st->stream)) {
+        st->playing = 1;
+        return;
+    }
+    st->stream = apak_wavmixPlay(st->sample, st->left, st->right, st->looping ? -1 : 0, 1.0f);
+    st->playing = st->stream != 0;
+}
+
+IMPL(mp_pause) {
+    mediaPlayer *st = mpState(c->self);
+    if (st && st->stream) apak_wavmixPause(st->stream, 1);
+    if (st) st->playing = 0;
+}
+
+IMPL(mp_stop) {
+    mediaPlayer *st = mpState(c->self);
+    if (!st) return;
+    apak_wavmixStop(st->stream);
+    st->stream = 0;
+    st->playing = 0;
+}
+
+IMPL(mp_reset) {
+    mediaPlayer *st = mpState(c->self);
+    if (!st) return;
+    mpDrop(st);
+    st->path[0] = '\0';
+}
+
+IMPL(mp_release) {
+    mediaPlayer *st = mpState(c->self);
+    if (!st) return;
+    mpDrop(st); /* the payload itself is freed with the object */
+}
+
+IMPL(mp_seekTo) { /* (I)V, milliseconds */
+    mediaPlayer *st = mpState(c->self);
+    long long frames;
+    if (!st || !st->stream) return;
+    frames = (long long)c->args[0].i * APAK_WAVMIX_RATE / 1000;
+    apak_wavmixSetPosition(st->stream, (double)frames);
+}
+
+IMPL(mp_isPlaying) {
+    mediaPlayer *st = apak_jniPayload(c->self);
+    RETZ(st && st->playing && apak_wavmixStreamPlaying(st->stream));
+}
+
+IMPL(mp_duration) {
+    mediaPlayer *st = apak_jniPayload(c->self);
+    RETI(st && st->prepared ? st->durationMs : -1); /* -1 is Android's "unknown" */
+}
+
+IMPL(mp_position) {
+    mediaPlayer *st = apak_jniPayload(c->self);
+    double pos;
+    if (!st) RETI(0);
+    pos = apak_wavmixStreamPosition(st->stream);
+    RETI((int)(pos * 1000.0 / (double)APAK_WAVMIX_RATE));
+}
+
+IMPL(mp_setLooping) {
+    mediaPlayer *st = mpState(c->self);
+    if (!st) return;
+    st->looping = c->args[0].i != 0;
+    if (st->stream) apak_wavmixSetLoop(st->stream, st->looping ? -1 : 0);
+}
+
+IMPL(mp_setVolume) {
+    mediaPlayer *st = mpState(c->self);
+    if (!st) return;
+    st->left = c->args[0].f;
+    st->right = c->args[1].f;
+    if (st->stream) apak_wavmixSetVolume(st->stream, st->left, st->right);
 }
 
 /* Activity */
@@ -1262,17 +1865,86 @@ static ApakJObject *newDevice(int32_t id) {
     if (o) setInt(o, "mId", id);
     return o;
 }
-IMPL(dev_get) { RETO(c->args[0].i >= 0 ? newDevice(c->args[0].i) : NULL); }
+IMPL(dev_get) {
+    /* Android answers null for an id that is not a device; the runtime's
+     * devices are exactly the evdev nodes it reads, so anything else is not
+     * one. Fabricating a device for id 0 would tell a game it has hardware
+     * that this handheld does not. */
+    int32_t ids[32];
+    int n = android_inputDeviceIds(ids, 32), i;
+    for (i = 0; i < n; i++) {
+        if (ids[i] != c->args[0].i) continue;
+        RETO(newDevice(ids[i]));
+        return;
+    }
+    RETO(NULL);
+}
 IMPL(dev_keyMap) { RETO(apak_jniNewInstance("android/view/KeyCharacterMap")); }
 /* Oboe asks Java for the minimum output buffer even when it streams through
- * OpenSL ES. An output buffer of about 100 ms is safe for this handheld. */
+ * OpenSL ES, and an engine built on cpal turns those answers into a stream
+ * config: it prefers the highest answering rate, stereo, float32. The board's
+ * codec plays 8–48 kHz, so answering 96 or 192 kHz would have the app decode
+ * and mix at a rate nothing here can hear. Rates the hardware cannot play get
+ * AudioTrack.ERROR_BAD_VALUE, exactly as on a device, which leaves such an
+ * app at 48 kHz stereo — the mixer's own rate. */
 IMPL(audio_minOutputBuffer) {
     int rate = c->args[0].i;
     int channels = c->args[1].i == 4 ? 1 : 2; /* CHANNEL_OUT_MONO vs stereo */
-    int bytes = rate > 0 && rate <= 192000 ? rate * channels * 2 / 10 : 0;
+    int bytes;
+    if (rate < 8000 || rate > 48000) {
+        RETI(-2); /* AudioTrack.ERROR_BAD_VALUE: not a rate this board plays */
+        return;
+    }
+    bytes = rate * channels * 2 / 10; /* ~100 ms of buffer */
     RETI(bytes >= 4096 ? bytes : 4096);
 }
 IMPL(audio_noInputBuffer) { RETI(-1); /* no Android microphone service */ }
+
+/* AudioManager.getDevices(): the handheld's own two devices. An audio backend
+ * built on cpal or Oboe asks for these before it opens a stream and picks the
+ * device type from what comes back, so they have to be real objects with
+ * distinct ids rather than a null array. The speaker behind the panel is the
+ * one the OpenSL ES shim writes to; the board's microphone is reported as a
+ * source the runtime does not open, which is what the hardware is. */
+#define ADEV_TYPE_SPEAKER 2  /* AudioDeviceInfo.TYPE_BUILTIN_SPEAKER */
+#define ADEV_TYPE_MIC 15     /* AudioDeviceInfo.TYPE_BUILTIN_MIC     */
+
+static ApakJObject *newAudioDevice(int32_t id, int32_t type) {
+    ApakJObject *o = apak_jniNewInstance("android/media/AudioDeviceInfo");
+    if (!o) return NULL;
+    setInt(o, "mId", id);
+    setInt(o, "mType", type);
+    return o;
+}
+static ApakJObject *intArray1(int32_t v) {
+    ApakJObject *a = apak_jniNewArray('I', 1, NULL);
+    int32_t *d = a ? (int32_t *)apak_jniArrayData(a, NULL, NULL) : NULL;
+    if (d) d[0] = v;
+    return a;
+}
+IMPL(adev_id) { RETI(getInt(c->self, "mId")); }
+IMPL(adev_type) { RETI(getInt(c->self, "mType")); }
+IMPL(adev_sink) { RETZ(getInt(c->self, "mType") != ADEV_TYPE_MIC); }
+IMPL(adev_source) { RETZ(getInt(c->self, "mType") == ADEV_TYPE_MIC); }
+IMPL(adev_product) {
+    RETS(getInt(c->self, "mType") == ADEV_TYPE_MIC ? "Smart Pro microphone" : "Smart Pro speaker");
+}
+IMPL(adev_address) { RETS(""); /* the handheld's devices are built in */ }
+IMPL(adev_rates) { RETO(intArray1(48000)); /* what the OpenSL ES shim opens */ }
+IMPL(adev_channels) { RETO(intArray1(getInt(c->self, "mType") == ADEV_TYPE_MIC ? 1 : 2)); }
+IMPL(adev_masks) { RETO(intArray1(getInt(c->self, "mType") == ADEV_TYPE_MIC ? 1 : 3)); /* CHANNEL_IN_MONO / OUT_STEREO */ }
+IMPL(adev_indexMasks) { RETO(intArray1(0)); }
+IMPL(adev_encodings) { RETO(intArray1(2)); /* ENCODING_PCM_16BIT */ }
+IMPL(audio_devices) {
+    ApakJObject *a = apak_jniNewArray('L', 2, "android/media/AudioDeviceInfo");
+    if (!a) {
+        RETO(NULL);
+        return;
+    }
+    apak_jniArraySet(a, 0, newAudioDevice(1, ADEV_TYPE_SPEAKER));
+    apak_jniArraySet(a, 1, newAudioDevice(2, ADEV_TYPE_MIC));
+    RETO(a);
+}
 IMPL(dev_ids) {
     int32_t ids[32];
     int n = android_inputDeviceIds(ids, 32), i;
@@ -1346,6 +2018,20 @@ static const ApakJMethodDef kLoader[] = {
     S("getSystemClassLoader", "()Ljava/lang/ClassLoader;", loader_system),
     M("getParent", "()Ljava/lang/ClassLoader;", ret_null), END,
 };
+static const ApakJMethodDef kInMemoryDexLoader[] = {
+    M("<init>", "(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V", dexloader_ctor),
+    M("<init>", "(Ljava/nio/ByteBuffer;)V", dexloader_ctor),
+    M("loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", dexloader_loadClass),
+    M("loadClass", "(Ljava/lang/String;Z)Ljava/lang/Class;", dexloader_loadClass),
+    M("findClass", "(Ljava/lang/String;)Ljava/lang/Class;", dexloader_loadClass), END,
+};
+static const ApakJMethodDef kDexFileClassLoader[] = {
+    M("<init>", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)V", dexloader_ctor),
+    M("<init>", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;Z)V", dexloader_ctor),
+    M("loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", dexloader_loadClass),
+    M("loadClass", "(Ljava/lang/String;Z)Ljava/lang/Class;", dexloader_loadClass),
+    M("findClass", "(Ljava/lang/String;)Ljava/lang/Class;", dexloader_loadClass), END,
+};
 static const ApakJMethodDef kString[] = {
     M("<init>", "()V", str_initEmpty), M("<init>", "(Ljava/lang/String;)V", str_initStr),
     M("<init>", "([B)V", str_initBytes), M("<init>", "([BLjava/lang/String;)V", str_initBytesCs),
@@ -1373,6 +2059,8 @@ static const ApakJMethodDef kThrowable[] = {
     M("getLocalizedMessage", "()Ljava/lang/String;", thr_getMessage),
     M("toString", "()Ljava/lang/String;", thr_toString), M("printStackTrace", "()V", thr_print),
     M("getCause", "()Ljava/lang/Throwable;", ret_null),
+    M("addSuppressed", "(Ljava/lang/Throwable;)V", obj_noop_v),
+    M("getSuppressed", "()[Ljava/lang/Throwable;", thr_getSuppressed),
     M("getStackTrace", "()[Ljava/lang/StackTraceElement;", thr_stack), END,
 };
 static const ApakJFieldDef kValueI[] = { F("value", "I"), FEND };
@@ -1408,6 +2096,7 @@ static const ApakJMethodDef kThread[] = {
     S("currentThread", "()Ljava/lang/Thread;", thread_current), M("getName", "()Ljava/lang/String;", thread_getName),
     M("getId", "()J", thread_getId), M("setName", "(Ljava/lang/String;)V", thread_setName),
     M("getContextClassLoader", "()Ljava/lang/ClassLoader;", ctx_classLoader),
+    M("setContextClassLoader", "(Ljava/lang/ClassLoader;)V", obj_noop_v),
     M("setPriority", "(I)V", obj_noop), M("setDaemon", "(Z)V", obj_noop), M("interrupt", "()V", obj_noop),
     M("isInterrupted", "()Z", class_false), S("sleep", "(J)V", thread_sleep), S("yield", "()V", thread_yield), END,
 };
@@ -1470,8 +2159,25 @@ static const ApakJMethodDef kContext[] = {
     M("checkCallingOrSelfPermission", "(Ljava/lang/String;)I", ctx_checkPermission),
     M("startActivity", "(Landroid/content/Intent;)V", ctx_startActivity), END,
 };
+/* The service names a Context carries. An app that asks for
+ * Context.CONNECTIVITY_SERVICE reads THIS field and passes it on, so the
+ * field must hold the name getSystemService knows (defined by defineServices). */
 static const ApakJFieldDef kContextFields[] = {
-    { "INPUT_METHOD_SERVICE", "Ljava/lang/String;", 1 }, FEND,
+    { "INPUT_METHOD_SERVICE", "Ljava/lang/String;", 1 }, { "WINDOW_SERVICE", "Ljava/lang/String;", 1 },
+    { "LAYOUT_INFLATER_SERVICE", "Ljava/lang/String;", 1 }, { "ACTIVITY_SERVICE", "Ljava/lang/String;", 1 },
+    { "POWER_SERVICE", "Ljava/lang/String;", 1 }, { "ALARM_SERVICE", "Ljava/lang/String;", 1 },
+    { "NOTIFICATION_SERVICE", "Ljava/lang/String;", 1 }, { "KEYGUARD_SERVICE", "Ljava/lang/String;", 1 },
+    { "LOCATION_SERVICE", "Ljava/lang/String;", 1 }, { "SEARCH_SERVICE", "Ljava/lang/String;", 1 },
+    { "VIBRATOR_SERVICE", "Ljava/lang/String;", 1 }, { "CONNECTIVITY_SERVICE", "Ljava/lang/String;", 1 },
+    { "WIFI_SERVICE", "Ljava/lang/String;", 1 }, { "TELEPHONY_SERVICE", "Ljava/lang/String;", 1 },
+    { "AUDIO_SERVICE", "Ljava/lang/String;", 1 }, { "CLIPBOARD_SERVICE", "Ljava/lang/String;", 1 },
+    { "BATTERY_SERVICE", "Ljava/lang/String;", 1 }, { "SENSOR_SERVICE", "Ljava/lang/String;", 1 },
+    { "BLUETOOTH_SERVICE", "Ljava/lang/String;", 1 }, { "CAMERA_SERVICE", "Ljava/lang/String;", 1 },
+    { "DOWNLOAD_SERVICE", "Ljava/lang/String;", 1 }, { "JOB_SCHEDULER_SERVICE", "Ljava/lang/String;", 1 },
+    { "USB_SERVICE", "Ljava/lang/String;", 1 }, { "WALLPAPER_SERVICE", "Ljava/lang/String;", 1 },
+    { "ACCOUNT_SERVICE", "Ljava/lang/String;", 1 }, { "APPWIDGET_SERVICE", "Ljava/lang/String;", 1 },
+    { "DISPLAY_SERVICE", "Ljava/lang/String;", 1 }, { "NETWORK_STATS_SERVICE", "Ljava/lang/String;", 1 },
+    { "MEDIA_ROUTER_SERVICE", "Ljava/lang/String;", 1 }, { "NFC_SERVICE", "Ljava/lang/String;", 1 }, FEND,
 };
 static const ApakJMethodDef kInputMethodManager[] = {
     M("showSoftInput", "(Landroid/view/View;I)Z", act_false),
@@ -1510,8 +2216,19 @@ static const ApakJFieldDef kMemoryInfoFields[] = {
 };
 static const ApakJMethodDef kAudioManager[] = {
     M("getProperty", "(Ljava/lang/String;)Ljava/lang/String;", audio_property),
-    M("getStreamVolume", "(I)I", audio_volume), M("getStreamMaxVolume", "(I)I", audio_maxVolume), END,
+    M("getStreamVolume", "(I)I", audio_volume), M("getStreamMaxVolume", "(I)I", audio_maxVolume),
+    M("getDevices", "(I)[Landroid/media/AudioDeviceInfo;", audio_devices), END,
 };
+static const ApakJMethodDef kAudioDeviceInfo[] = {
+    M("getId", "()I", adev_id), M("getType", "()I", adev_type), M("isSink", "()Z", adev_sink),
+    M("isSource", "()Z", adev_source), M("isRemovable", "()Z", act_false),
+    M("getProductName", "()Ljava/lang/CharSequence;", adev_product),
+    M("getAddress", "()Ljava/lang/String;", adev_address),
+    M("getSampleRates", "()[I", adev_rates), M("getChannelCounts", "()[I", adev_channels),
+    M("getChannelMasks", "()[I", adev_masks), M("getChannelIndexMasks", "()[I", adev_indexMasks),
+    M("getEncodings", "()[I", adev_encodings), END,
+};
+
 static const ApakJMethodDef kAssets[] = {
     M("list", "(Ljava/lang/String;)[Ljava/lang/String;", assets_list), M("close", "()V", obj_noop), END,
 };
@@ -1659,11 +2376,121 @@ static const ApakJFieldDef kBuildVersionFields[] = {
     SF("SDK_INT", "I"), SF("RELEASE", "Ljava/lang/String;"), SF("SDK", "Ljava/lang/String;"),
     SF("CODENAME", "Ljava/lang/String;"), SF("INCREMENTAL", "Ljava/lang/String;"), FEND,
 };
+/* AudioDeviceInfo's type constants: an app that compares getType() against
+ * one of these has to read the same numbers the objects report. */
+static const ApakJFieldDef kAudioDeviceInfoFields[] = {
+    SF("TYPE_UNKNOWN", "I"), SF("TYPE_BUILTIN_EARPIECE", "I"), SF("TYPE_BUILTIN_SPEAKER", "I"),
+    SF("TYPE_BUILTIN_MIC", "I"),
+    F("mId", "I"), F("mType", "I"), /* what each device object carries */
+    FEND,
+};
+
+/* The services (jnibase.c's service section): what an app gets back from
+ * getSystemService, and Environment's folders and media state. */
+static const ApakJMethodDef kConnectivityManager[] = {
+    M("getActiveNetworkInfo", "()Landroid/net/NetworkInfo;", net_activeInfo),
+    M("getNetworkInfo", "(I)Landroid/net/NetworkInfo;", net_activeInfo),
+    M("getBackgroundDataSetting", "()Z", act_true), M("isActiveNetworkMetered", "()Z", act_false), END,
+};
+static const ApakJMethodDef kNetworkInfo[] = {
+    M("isConnected", "()Z", net_connected), M("isAvailable", "()Z", net_connected),
+    M("isConnectedOrConnecting", "()Z", net_connected),
+    M("isFailover", "()Z", act_false), M("isRoaming", "()Z", act_false),
+    M("getType", "()I", net_type), M("getTypeName", "()Ljava/lang/String;", net_typeName),
+    M("getSubtype", "()I", net_zeroI), M("getSubtypeName", "()Ljava/lang/String;", net_empty), END,
+};
+static const ApakJMethodDef kPowerManager[] = {
+    M("isScreenOn", "()Z", act_true), M("isInteractive", "()Z", act_true),
+    M("isDeviceIdleMode", "()Z", act_false), M("isPowerSaveMode", "()Z", act_false),
+    M("isIgnoringBatteryOptimizations", "(Ljava/lang/String;)Z", act_true),
+    M("newWakeLock", "(ILjava/lang/String;)Landroid/os/PowerManager$WakeLock;", power_wakeLock),
+    M("goToSleep", "(J)V", power_goToSleep), M("reboot", "(Ljava/lang/String;)V", power_reboot), END,
+};
+static const ApakJMethodDef kWakeLock[] = {
+    M("acquire", "()V", wakelock_acquire), M("acquire", "(J)V", wakelock_acquire),
+    M("release", "()V", obj_noop), M("setReferenceCounted", "(Z)V", obj_noop),
+    M("isHeld", "()Z", act_false), M("setWorkSource", "(Landroid/os/WorkSource;)V", obj_noop), END,
+};
+static const ApakJMethodDef kVibrator[] = {
+    M("hasVibrator", "()Z", vib_has), M("hasAmplitudeControl", "()Z", act_false),
+    M("vibrate", "()V", vib_vibrate), M("vibrate", "(J)V", vib_vibrate), M("vibrate", "([JI)V", vib_vibrate),
+    M("vibrate", "(Landroid/os/VibrationEffect;)V", vib_vibrate), M("cancel", "()V", obj_noop), END,
+};
+static const ApakJMethodDef kBatteryManager[] = {
+    M("getIntProperty", "(I)I", battery_intProperty), M("isCharging", "()Z", battery_isCharging), END,
+};
+static const ApakJFieldDef kBatteryFields[] = {
+    SF("BATTERY_PROPERTY_CHARGE_COUNTER", "I"), SF("BATTERY_PROPERTY_CURRENT_NOW", "I"),
+    SF("BATTERY_PROPERTY_CURRENT_AVERAGE", "I"), SF("BATTERY_PROPERTY_CAPACITY", "I"),
+    SF("BATTERY_PROPERTY_ENERGY_COUNTER", "I"), SF("BATTERY_STATUS_UNKNOWN", "I"),
+    SF("BATTERY_STATUS_CHARGING", "I"), SF("BATTERY_STATUS_DISCHARGING", "I"),
+    SF("BATTERY_STATUS_NOT_CHARGING", "I"), SF("BATTERY_STATUS_FULL", "I"), FEND,
+};
+static const ApakJMethodDef kDisplayManager[] = {
+    M("getDisplay", "(I)Landroid/view/Display;", displaymgr_display),
+    M("getDisplays", "()[Landroid/view/Display;", displaymgr_displays), END,
+};
+static const ApakJMethodDef kSoundPool[] = {
+    M("<init>", "()V", snd_init), M("<init>", "(III)V", snd_init),
+    M("load", "(Ljava/lang/String;I)I", snd_load),
+    M("load", "(Landroid/content/Context;II)I", snd_loadResource),
+    M("load", "(Landroid/content/Context;Landroid/net/Uri;I)I", snd_loadResource),
+    M("play", "(IFFIIF)I", snd_play),
+    M("stop", "(I)V", snd_stop), M("pause", "(I)V", snd_pause), M("resume", "(I)V", snd_resume),
+    M("autoPause", "()V", obj_noop), M("autoResume", "()V", obj_noop),
+    M("setVolume", "(IFF)V", snd_setVolume), M("setLoop", "(II)V", snd_setLoop),
+    M("setPriority", "(II)V", obj_noop), M("setRate", "(IF)V", snd_setRate),
+    M("unload", "(I)Z", snd_unload), M("release", "()V", snd_release),
+    M("setOnLoadCompleteListener", "(Landroid/media/SoundPool$OnLoadCompleteListener;)V", snd_listener), END,
+};
+static const ApakJMethodDef kMediaPlayer[] = {
+    M("<init>", "()V", mp_ctor), M("<init>", "(Landroid/content/Context;)V", mp_ctor),
+    M("setDataSource", "(Ljava/lang/String;)V", mp_setDataSource),
+    M("setDataSource", "(Landroid/content/Context;Landroid/net/Uri;)V", mp_setDataSourceUri),
+    M("setDataSource", "(Ljava/io/FileDescriptor;)V", mp_setDataSourceFd),
+    M("prepare", "()V", mp_prepare), M("prepareAsync", "()V", mp_prepare),
+    M("start", "()V", mp_start), M("pause", "()V", mp_pause), M("stop", "()V", mp_stop),
+    M("reset", "()V", mp_reset), M("release", "()V", mp_release), M("seekTo", "(I)V", mp_seekTo),
+    M("isPlaying", "()Z", mp_isPlaying), M("getDuration", "()I", mp_duration),
+    M("getCurrentPosition", "()I", mp_position),
+    M("setLooping", "(Z)V", mp_setLooping), M("setVolume", "(FF)V", mp_setVolume),
+    M("setAudioStreamType", "(I)V", obj_noop),
+    M("setAudioAttributes", "(Landroid/media/AudioAttributes;)V", obj_noop),
+    M("getAudioSessionId", "()I", ret_zeroI),
+    M("setOnPreparedListener", "(Landroid/media/MediaPlayer$OnPreparedListener;)V", obj_noop),
+    M("setOnCompletionListener", "(Landroid/media/MediaPlayer$OnCompletionListener;)V", obj_noop),
+    M("setOnErrorListener", "(Landroid/media/MediaPlayer$OnErrorListener;)V", obj_noop),
+    M("setOnInfoListener", "(Landroid/media/MediaPlayer$OnInfoListener;)V", obj_noop),
+    M("setOnBufferingUpdateListener", "(Landroid/media/MediaPlayer$OnBufferingUpdateListener;)V", obj_noop), END,
+};
+static const ApakJMethodDef kEnvironment[] = {
+    S("getExternalStorageDirectory", "()Ljava/io/File;", env_externalDir),
+    S("getExternalStorageState", "()Ljava/lang/String;", env_mounted),
+    S("getExternalStorageState", "(Ljava/io/File;)Ljava/lang/String;", env_mounted),
+    S("getExternalStoragePublicDirectory", "(Ljava/lang/String;)Ljava/io/File;", env_publicDir),
+    S("getDataDirectory", "()Ljava/io/File;", env_dataDir),
+    S("getDownloadCacheDirectory", "()Ljava/io/File;", env_cacheDir),
+    S("getRootDirectory", "()Ljava/io/File;", env_rootDir),
+    S("isExternalStorageEmulated", "()Z", act_true), S("isExternalStorageRemovable", "()Z", act_false), END,
+};
+static const ApakJFieldDef kEnvironmentFields[] = {
+    SF("MEDIA_MOUNTED", "Ljava/lang/String;"), SF("MEDIA_MOUNTED_READ_ONLY", "Ljava/lang/String;"),
+    SF("MEDIA_UNMOUNTED", "Ljava/lang/String;"), SF("MEDIA_REMOVED", "Ljava/lang/String;"),
+    SF("DIRECTORY_MUSIC", "Ljava/lang/String;"), SF("DIRECTORY_PODCASTS", "Ljava/lang/String;"),
+    SF("DIRECTORY_RINGTONES", "Ljava/lang/String;"), SF("DIRECTORY_ALARMS", "Ljava/lang/String;"),
+    SF("DIRECTORY_NOTIFICATIONS", "Ljava/lang/String;"), SF("DIRECTORY_PICTURES", "Ljava/lang/String;"),
+    SF("DIRECTORY_MOVIES", "Ljava/lang/String;"), SF("DIRECTORY_DOWNLOADS", "Ljava/lang/String;"),
+    SF("DIRECTORY_DCIM", "Ljava/lang/String;"), SF("DIRECTORY_DOCUMENTS", "Ljava/lang/String;"),
+    SF("DIRECTORY_SCREENSHOTS", "Ljava/lang/String;"), SF("DIRECTORY_AUDIOBOOKS", "Ljava/lang/String;"), FEND,
+};
 
 static const ApakJClassDef kBase[] = {
     { "java/lang/Object", NULL, kObject, NULL },
     { "java/lang/Class", "java/lang/Object", kClass, NULL },
     { "java/lang/ClassLoader", "java/lang/Object", kLoader, NULL },
+    { "dalvik/system/BaseDexClassLoader", "java/lang/ClassLoader", NULL, NULL },
+    { "dalvik/system/InMemoryDexClassLoader", "dalvik/system/BaseDexClassLoader", kInMemoryDexLoader, NULL },
+    { "dalvik/system/DexClassLoader", "dalvik/system/BaseDexClassLoader", kDexFileClassLoader, NULL },
     { "java/lang/String", "java/lang/Object", kString, NULL },
     { "java/lang/Throwable", "java/lang/Object", kThrowable, NULL },
     { "java/lang/Exception", "java/lang/Throwable", NULL, NULL },
@@ -1721,6 +2548,7 @@ static const ApakJClassDef kBase[] = {
     { "android/app/ActivityManager", "java/lang/Object", kActivityManager, NULL },
     { "android/app/ActivityManager$MemoryInfo", "java/lang/Object", NULL, kMemoryInfoFields },
     { "android/media/AudioManager", "java/lang/Object", kAudioManager, NULL },
+    { "android/media/AudioDeviceInfo", "java/lang/Object", kAudioDeviceInfo, kAudioDeviceInfoFields },
     { "android/media/AudioTrack", "java/lang/Object", kAudioTrack, NULL },
     { "android/media/AudioRecord", "java/lang/Object", kAudioRecord, NULL },
     { "android/content/res/AssetManager", "java/lang/Object", kAssets, NULL },
@@ -1747,6 +2575,16 @@ static const ApakJClassDef kBase[] = {
     { "android/view/KeyCharacterMap", "java/lang/Object", kKeyCharacterMap, NULL },
     { "android/view/InputDevice$MotionRange", "java/lang/Object", kMotionRange, kMotionRangeFields },
     { "android/view/Surface", "java/lang/Object", kSurface, NULL },
+    { "android/media/SoundPool", "java/lang/Object", kSoundPool, NULL },
+    { "android/media/MediaPlayer", "java/lang/Object", kMediaPlayer, NULL },
+    { "android/net/ConnectivityManager", "java/lang/Object", kConnectivityManager, NULL },
+    { "android/net/NetworkInfo", "java/lang/Object", kNetworkInfo, NULL },
+    { "android/os/PowerManager", "java/lang/Object", kPowerManager, NULL },
+    { "android/os/PowerManager$WakeLock", "java/lang/Object", kWakeLock, NULL },
+    { "android/os/BatteryManager", "java/lang/Object", kBatteryManager, kBatteryFields },
+    { "android/os/Vibrator", "java/lang/Object", kVibrator, NULL },
+    { "android/os/Environment", "java/lang/Object", kEnvironment, kEnvironmentFields },
+    { "android/hardware/display/DisplayManager", "java/lang/Object", kDisplayManager, NULL },
     { "android/os/Build", "java/lang/Object", NULL, kBuildFields },
     { "android/os/Build$VERSION", "java/lang/Object", NULL, kBuildVersionFields },
     { NULL, NULL, NULL, NULL },
@@ -1809,8 +2647,68 @@ static void defineBuild(void) {
     buildString("android/os/Build$VERSION", "INCREMENTAL", "1");
 }
 
+/* Static int/string constants: the class packs' fields an app reads before it
+ * calls anything (BatteryManager's properties, Context's service names). */
+static void staticInt(const char *cls, const char *name, int32_t v) {
+    ApakJValue x;
+    x.j = 0;
+    x.i = v;
+    apak_jniStaticSet(cls, name, x);
+}
+
+/* Context's service names and Environment's folders and media states: the
+ * constants an app reads instead of writing the string itself. */
+static void defineServices(void) {
+    staticInt("android/media/AudioDeviceInfo", "TYPE_UNKNOWN", 0);
+    staticInt("android/media/AudioDeviceInfo", "TYPE_BUILTIN_EARPIECE", 1);
+    staticInt("android/media/AudioDeviceInfo", "TYPE_BUILTIN_SPEAKER", ADEV_TYPE_SPEAKER);
+    staticInt("android/media/AudioDeviceInfo", "TYPE_BUILTIN_MIC", ADEV_TYPE_MIC);
+    static const char *const services[][2] = {
+        { "INPUT_METHOD_SERVICE", "input_method" }, { "WINDOW_SERVICE", "window" },
+        { "LAYOUT_INFLATER_SERVICE", "layout_inflater" }, { "ACTIVITY_SERVICE", "activity" },
+        { "POWER_SERVICE", "power" }, { "ALARM_SERVICE", "alarm" },
+        { "NOTIFICATION_SERVICE", "notification" }, { "KEYGUARD_SERVICE", "keyguard" },
+        { "LOCATION_SERVICE", "location" }, { "SEARCH_SERVICE", "search" },
+        { "VIBRATOR_SERVICE", "vibrator" }, { "CONNECTIVITY_SERVICE", "connectivity" },
+        { "WIFI_SERVICE", "wifi" }, { "TELEPHONY_SERVICE", "phone" },
+        { "AUDIO_SERVICE", "audio" }, { "CLIPBOARD_SERVICE", "clipboard" },
+        { "BATTERY_SERVICE", "batteryservice" }, { "SENSOR_SERVICE", "sensor" },
+        { "BLUETOOTH_SERVICE", "bluetooth" }, { "CAMERA_SERVICE", "camera" },
+        { "DOWNLOAD_SERVICE", "download" }, { "JOB_SCHEDULER_SERVICE", "jobscheduler" },
+        { "USB_SERVICE", "usb" }, { "WALLPAPER_SERVICE", "wallpaper" },
+        { "ACCOUNT_SERVICE", "account" }, { "APPWIDGET_SERVICE", "appwidget" },
+        { "DISPLAY_SERVICE", "display" }, { "NETWORK_STATS_SERVICE", "netstats" },
+        { "MEDIA_ROUTER_SERVICE", "media_router" }, { "NFC_SERVICE", "nfc" },
+    };
+    static const char *const environment[][2] = {
+        { "MEDIA_MOUNTED", "mounted" }, { "MEDIA_MOUNTED_READ_ONLY", "mounted_ro" },
+        { "MEDIA_UNMOUNTED", "unmounted" }, { "MEDIA_REMOVED", "removed" },
+        { "DIRECTORY_MUSIC", "Music" }, { "DIRECTORY_PODCASTS", "Podcasts" },
+        { "DIRECTORY_RINGTONES", "Ringtones" }, { "DIRECTORY_ALARMS", "Alarms" },
+        { "DIRECTORY_NOTIFICATIONS", "Notifications" }, { "DIRECTORY_PICTURES", "Pictures" },
+        { "DIRECTORY_MOVIES", "Movies" }, { "DIRECTORY_DOWNLOADS", "Download" },
+        { "DIRECTORY_DCIM", "DCIM" }, { "DIRECTORY_DOCUMENTS", "Documents" },
+        { "DIRECTORY_SCREENSHOTS", "Screenshots" }, { "DIRECTORY_AUDIOBOOKS", "Audiobooks" },
+    };
+    size_t i;
+    for (i = 0; i < sizeof services / sizeof services[0]; i++)
+        buildString("android/content/Context", services[i][0], services[i][1]);
+    for (i = 0; i < sizeof environment / sizeof environment[0]; i++)
+        buildString("android/os/Environment", environment[i][0], environment[i][1]);
+    staticInt("android/os/BatteryManager", "BATTERY_PROPERTY_CHARGE_COUNTER", 1);
+    staticInt("android/os/BatteryManager", "BATTERY_PROPERTY_CURRENT_NOW", 2);
+    staticInt("android/os/BatteryManager", "BATTERY_PROPERTY_CURRENT_AVERAGE", 3);
+    staticInt("android/os/BatteryManager", "BATTERY_PROPERTY_CAPACITY", 4);
+    staticInt("android/os/BatteryManager", "BATTERY_PROPERTY_ENERGY_COUNTER", 5);
+    staticInt("android/os/BatteryManager", "BATTERY_STATUS_UNKNOWN", 1);
+    staticInt("android/os/BatteryManager", "BATTERY_STATUS_CHARGING", 2);
+    staticInt("android/os/BatteryManager", "BATTERY_STATUS_DISCHARGING", 3);
+    staticInt("android/os/BatteryManager", "BATTERY_STATUS_NOT_CHARGING", 4);
+    staticInt("android/os/BatteryManager", "BATTERY_STATUS_FULL", 5);
+}
+
 void apak_jniDefineBase(void) {
     apak_jniDefineAll(kBase);
     defineBuild();
-    buildString("android/content/Context", "INPUT_METHOD_SERVICE", "input_method");
+    defineServices();
 }

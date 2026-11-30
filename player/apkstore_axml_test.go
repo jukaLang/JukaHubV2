@@ -365,7 +365,8 @@ func TestApkStoreCatalogueValidation(t *testing.T) {
 }
 
 // The built-in catalogue carries only pinned, structurally checked native
-// downloads. An experimental entry does not claim a handheld test.
+// downloads, plus informational listings for downloadable-but-not-installable
+// titles (which surface on the Store tab when no card is scanned yet).
 func TestApkStoreBuiltinCatalogue(t *testing.T) {
 	data, err := parseApkStoreCatalog(apkStoreCatalogJSON)
 	if err != nil {
@@ -375,13 +376,20 @@ func TestApkStoreBuiltinCatalogue(t *testing.T) {
 		t.Fatalf("only %d entries", len(data.Entries))
 	}
 	ids := map[string]bool{}
-	downloads := map[string]bool{"penguin-dash": true, "glory-of-rome": true}
+	// A download can be a press-and-play game (a package identity lets
+	// JukaHub add it) or a download-only title whose own installer supplies
+	// the package. Both must be pinned and marked experimental; the list of
+	// titles grows, so the test checks the shape rather than a fixed set.
+	downloads := 0
 	for _, e := range data.Entries {
 		if e.downloadable() {
-			if !downloads[e.ID] || !e.installable() || !apkStoreCatalogDownloadValid(e) || e.Status != apkStatusExperimental {
-				t.Errorf("%s ships an unexpected or invalid APK download", e.ID)
+			downloads++
+			if !apkStoreCatalogDownloadValid(e) || e.Status != apkStatusExperimental {
+				t.Errorf("%s ships an invalid APK download", e.ID)
 			}
-			delete(downloads, e.ID)
+			if e.installable() && e.Package == "" {
+				t.Errorf("%s is installable but names no package", e.ID)
+			}
 		}
 		if e.Status == apkStatusWontRun && e.Route == "" {
 			t.Errorf("%s says it won't run but names no route that works", e.ID)
@@ -400,5 +408,29 @@ func TestApkStoreBuiltinCatalogue(t *testing.T) {
 		if !ids[want] {
 			t.Errorf("missing entry %s", want)
 		}
+	}
+	// vcmi is a pinned downloadable installable native entry surfaced on
+	// the Store tab when no card is scanned yet (the store treats it as
+	// an installable native candidate, not just a reference listing).
+	if vcmi, ok := ids["vcmi"]; !ok || !vcmi {
+		t.Errorf("vcmi missing from the built-in catalogue")
+	}
+	vcmi := apkStoreCatalogEntry{}
+	for _, e := range data.Entries {
+		if e.ID == "vcmi" {
+			vcmi = e
+		}
+	}
+	if vcmi.ID == "" {
+		t.Fatal("vcmi not found in the built-in catalogue")
+	}
+	if !vcmi.downloadable() {
+		t.Error("vcmi is not downloadable in the built-in catalogue")
+	}
+	if vcmi.Package == "" {
+		t.Error("vcmi has no package in the built-in catalogue")
+	}
+	if vcmi.Status != apkStatusExperimental {
+		t.Errorf("vcmi status = %q, want experimental", vcmi.Status)
 	}
 }

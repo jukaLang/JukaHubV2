@@ -142,6 +142,10 @@ func LoadPlugins(config *Config) {
 	plugxInstall(config, extensions, catalog)
 	plugins = loaded
 	plugSetCatalog(catalog)
+	// The catalog exists now: an unlock that came before this scan (JukaHub OS
+	// holds the startup queue a few seconds) may run the startup actions
+	// (plughooks.go).
+	plugScanned.Store(true)
 	// The first scan of a launch runs the startup actions of the plugins that
 	// are on (Save guard's backup).
 	plugRunStartupHooks(config)

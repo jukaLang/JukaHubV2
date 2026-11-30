@@ -89,6 +89,18 @@ typedef struct {
 } SsPair;
 bool ss_write_pairs(const char *path, const SsPair *pairs, size_t count);
 
+/* The firmware's settings file, where keymon keeps the volume step (0..20) the
+ * hardware volume keys move. */
+#define SS_FIRMWARE_SETTINGS "/mnt/UDISK/system.json"
+
+/* The volume step in the firmware's settings JSON as a percentage (step 0..20
+ * -> 0..100, the 5% grid JukaHub's own card shows). False when the key is not
+ * there or carries no number. */
+bool ss_volume_level_from(const char *json, int *pct);
+/* ss_volume_level_from for the file, which is where keymon writes the level
+ * when a volume key is pressed. False when it cannot be read. */
+bool ss_read_volume_level(const char *path, int *pct);
+
 typedef struct {
     bool valid;
     int percent;

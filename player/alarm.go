@@ -475,7 +475,7 @@ func renderAlarmClock(renderer *sdl.Renderer, config *Config) {
 	timeBottom := barH + 10
 	if bigFont != nil {
 		timeStr := clockDigitsSeconds(config, alarmUI.now)
-		tw, th, _ := bigFont.SizeUTF8(timeStr)
+		tw, th, _ := measureUIText(bigFont, timeStr)
 		tx := cx - int32(tw)/2
 		ty := barH + 10
 		timeBottom = ty + int32(th)
@@ -489,7 +489,7 @@ func renderAlarmClock(renderer *sdl.Renderer, config *Config) {
 
 		if smallFont != nil {
 			dateStr := alarmClockDate.get(config, alarmUI.now, formatDateLong)
-			dw, _, _ := smallFont.SizeUTF8(dateStr)
+			dw, _, _ := measureUIText(smallFont, dateStr)
 			renderText(renderer, config, smallFont, dateStr,
 				WithAlpha(ColorTextTertiary(), 200),
 				cx-int32(dw)/2, ty+int32(th)+8)
@@ -507,7 +507,7 @@ func renderAlarmClock(renderer *sdl.Renderer, config *Config) {
 		m := int(remaining.Minutes()) % 60
 		s := int(remaining.Seconds()) % 60
 		countdown := fmt.Sprintf("Next alarm in %dh %dm %ds", h, m, s)
-		cw, _, _ := smallFont.SizeUTF8(countdown)
+		cw, _, _ := measureUIText(smallFont, countdown)
 		renderText(renderer, config, smallFont, countdown,
 			sdl.Color{R: 140, G: 200, B: 140, A: 180},
 			cx-int32(cw)/2, timeBottom+34)
@@ -542,7 +542,7 @@ func renderAlarmList(renderer *sdl.Renderer, config *Config, x, y, w int32) {
 	if len(alarmStore.Alarms) == 0 {
 		if smallFont != nil {
 			empty := hintSentence("No alarms set. Tap + Add Alarm or press %s.", "Y", "Add")
-			ew, _, _ := smallFont.SizeUTF8(empty)
+			ew, _, _ := measureUIText(smallFont, empty)
 			renderText(renderer, config, smallFont, empty,
 				WithAlpha(ColorTextTertiary(), 150),
 				(screenWidth-int32(ew))/2, y+80)
@@ -622,7 +622,7 @@ func renderAlarmAddRow(renderer *sdl.Renderer, config *Config, font *ttf.Font, x
 		return
 	}
 	addText := "+ Add Alarm"
-	aw, ah, _ := font.SizeUTF8(addText)
+	aw, ah, _ := measureUIText(font, addText)
 	addCol := sdl.Color{R: 120, G: 160, B: 255, A: 180}
 	alarmAddRect = sdl.Rect{X: x + (w-int32(aw))/2 - 16, Y: y, W: int32(aw) + 32, H: int32(ah) + 16}
 	fillRoundedRect(renderer, alarmAddRect.X, alarmAddRect.Y, alarmAddRect.W, alarmAddRect.H, 10, WithAlpha(ColorInfo, 40))
@@ -730,7 +730,7 @@ func renderMiniCalendarAt(renderer *sdl.Renderer, config *Config, cx, cy int32) 
 
 	// Month/year header, formatted once a minute.
 	monthStr := alarmMiniCalTitle.get(config, now, func(_ *Config, t time.Time) string { return formatMonthYear(t) })
-	mw, _, _ := font.SizeUTF8(monthStr)
+	mw, _, _ := measureUIText(font, monthStr)
 	renderText(renderer, config, font, monthStr,
 		WithAlpha(ColorTextPrimary(), 220),
 		cx+(cardW-int32(mw))/2, cy+calPadY)
@@ -738,7 +738,7 @@ func renderMiniCalendarAt(renderer *sdl.Renderer, config *Config, cx, cy int32) 
 	// Day-of-week header, Sunday first: S M T W T F S in the language.
 	for i := 0; i < 7; i++ {
 		d := formatWeekdayInitial(time.Weekday(i))
-		dw, _, _ := font.SizeUTF8(d)
+		dw, _, _ := measureUIText(font, d)
 		dx := cx + calPadX + int32(i)*calCellW + (calCellW-int32(dw))/2
 		dy := cy + headerH
 		col := WithAlpha(ColorTextTertiary(), 170)
@@ -773,7 +773,7 @@ func renderMiniCalendarAt(renderer *sdl.Renderer, config *Config, cx, cy int32) 
 
 			// Day number.
 			numStr := fmt.Sprintf("%d", dayNum)
-			nw, _, _ := font.SizeUTF8(numStr)
+			nw, _, _ := measureUIText(font, numStr)
 			nx := cellX + (calCellW-int32(nw))/2
 			ny := cellY + (calCellH-14)/2
 			dayCol := WithAlpha(ColorTextSecondary(), 200)

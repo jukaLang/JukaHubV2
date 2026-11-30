@@ -152,27 +152,67 @@ func raLoadSettings() raSettings {
 		}
 		return raSettings{}
 	}
-	var s raSettings
-	if err := json.Unmarshal(data, &s); err != nil {
+	var stored raSettings
+	if err := json.Unmarshal(data, &stored); err != nil {
 		// Never include the file content in the log: it holds the API key.
 		logRA("settings file is not valid JSON")
 		return raSettings{}
 	}
-	s.Username = strings.TrimSpace(s.Username)
-	s.APIKey = strings.TrimSpace(s.APIKey)
+	s := raSettings{Username: strings.TrimSpace(stored.Username)}
+	storedKey := strings.TrimSpace(stored.APIKey)
+	needsSeal := false
+	switch {
+	case storedKey == "":
+	case isEncryptedSecret(storedKey):
+		plain, err := DecryptAPIToken(storedKey, "retroachievements.apiKey")
+		if err != nil {
+			// A key from another device is not a corrupted file. Clear it and
+			// let the RA settings screen ask for the key again.
+			secretStoreNotice("retroachievements API key")
+			needsSeal = true
+		} else {
+			s.APIKey = plain
+		}
+	default:
+		// Older builds wrote the key in plaintext. Keep it usable now and
+		// seal it on disk immediately below.
+		s.APIKey = storedKey
+		needsSeal = true
+	}
 	raSettingsState.data = s
+	if needsSeal {
+		if err := raWriteSettingsFile(s); err != nil {
+			logRA("cannot seal settings: %v", err)
+		}
+	}
 	return s
 }
 
-func raSaveSettings(next raSettings) error {
+// raWriteSettingsFile writes the on-disk form: the API key is always an ENC:
+// value when one is present. The in-memory raSettings stays plaintext so the
+// request builder and the settings panel do not decrypt on every use.
+func raWriteSettingsFile(next raSettings) error {
 	next.Username = strings.TrimSpace(next.Username)
 	next.APIKey = strings.TrimSpace(next.APIKey)
+	if next.APIKey != "" && !isEncryptedSecret(next.APIKey) {
+		sealed, err := EncryptAPIToken(next.APIKey, "retroachievements.apiKey")
+		if err != nil {
+			return err
+		}
+		next.APIKey = sealed
+	}
 	data, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
 		return err
 	}
 	data = append(data, '\n')
-	if err := raWriteFileAtomic(raSettingsPath(), data, 0o600); err != nil {
+	return raWriteFileAtomic(raSettingsPath(), data, 0o600)
+}
+
+func raSaveSettings(next raSettings) error {
+	next.Username = strings.TrimSpace(next.Username)
+	next.APIKey = strings.TrimSpace(next.APIKey)
+	if err := raWriteSettingsFile(next); err != nil {
 		return err
 	}
 	raSettingsState.mu.Lock()
@@ -1357,7 +1397,7 @@ func renderRetroAchievementsPanel(renderer *sdl.Renderer, config *Config) {
 	renderText(renderer, config, font, hint, ColorTextSecondary(), panelX+OverlayPadX, footerY)
 	if loading {
 		label := "Syncing…"
-		lw, _, _ := font.SizeUTF8(label)
+		lw, _, _ := measureUIText(font, label)
 		renderText(renderer, config, font, label, ColorTextTertiary(), panelX+panelW-28-int32(lw), footerY)
 	}
 }
@@ -1397,7 +1437,7 @@ func raRenderOverview(renderer *sdl.Renderer, config *Config, font, med *ttf.Fon
 	}
 	if loading || (cache.UpdatedAt == 0 && creds.complete()) {
 		label := "Syncing…"
-		lw, _, _ := font.SizeUTF8(label)
+		lw, _, _ := measureUIText(font, label)
 		renderText(renderer, config, font, label, ColorTextTertiary(), panelX+panelW-52-int32(lw), contentY+14)
 	}
 
@@ -1466,7 +1506,7 @@ func raRenderOverview(renderer *sdl.Renderer, config *Config, font, med *ttf.Fon
 			}
 			fillRoundedRect(renderer, r.X+10, r.Y+10, 36, 36, 10, WithAlpha(tileCol, 45))
 			pts := "+" + strconv.Itoa(a.Points)
-			pw, ph, _ := font.SizeUTF8(pts)
+			pw, ph, _ := measureUIText(font, pts)
 			renderText(renderer, config, font, pts, tileCol, r.X+10+(36-int32(pw))/2, r.Y+10+(36-int32(ph))/2)
 
 			titleW := r.W - 220
@@ -1482,12 +1522,12 @@ func raRenderOverview(renderer *sdl.Renderer, config *Config, font, med *ttf.Fon
 				when = "HC · " + when
 				timeCol = accentColor
 			}
-			ww, _, _ := font.SizeUTF8(when)
+			ww, _, _ := measureUIText(font, when)
 			renderText(renderer, config, font, when, timeCol, r.X+r.W-12-int32(ww), r.Y+8)
 		}
 		if count > int(rows) {
 			info := fmt.Sprintf("%d–%d of %d", raPanel.scroll+1, minInt(raPanel.scroll+int(rows), count), count)
-			iw, _, _ := font.SizeUTF8(info)
+			iw, _, _ := measureUIText(font, info)
 			renderText(renderer, config, font, info, ColorTextTertiary(), leftX+leftW-20-int32(iw), columnsY+14)
 		}
 	}
@@ -1521,7 +1561,7 @@ func raRenderOverview(renderer *sdl.Renderer, config *Config, font, med *ttf.Fon
 		if g.MaxPossible > 0 && g.NumAwarded >= g.MaxPossible {
 			label = fmt.Sprintf("Mastered · %d/%d", g.NumAwarded, g.MaxPossible)
 		}
-		lw, _, _ := font.SizeUTF8(label)
+		lw, _, _ := measureUIText(font, label)
 		renderText(renderer, config, font, label, ColorTextSecondary(), rX+rW-10-int32(lw), y+5)
 		barY := y + 36
 		barW := rW - 20
@@ -1576,7 +1616,7 @@ func raRenderSettings(renderer *sdl.Renderer, config *Config, font, med *ttf.Fon
 			verb = "Show code"
 		}
 		a := hintLine(FooterHint{"A", verb})
-		aw, _, _ := font.SizeUTF8(a)
+		aw, _, _ := measureUIText(font, a)
 		renderText(renderer, config, font, a, ColorTextTertiary(), r.X+r.W-16-int32(aw), r.Y+30)
 	}
 

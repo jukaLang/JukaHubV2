@@ -531,6 +531,11 @@ func (w *vfoWatch) finish() {
 		w.note(vfCheckReturn, vfFail, f.forced)
 	case f.lingered:
 		w.note(vfCheckReturn, vfFail, "left programs running after it ended")
+	case f.playerQuit:
+		// The player quit from the in-game menu: a signal the emulator's own
+		// shutdown ended in is its business (ARMSX2's core dies of SIGSEGV on
+		// the way out), not a failed return (JH-N9PNBM).
+		w.note(vfCheckReturn, vfPass, "quit from the in-game menu after "+span)
 	case crash && f.stopAsked:
 		w.note(vfCheckReturn, vfFail, "crashed while quitting ("+how+")")
 	case crash && ran > gameDiagQuickExit:
@@ -540,8 +545,6 @@ func (w *vfoWatch) finish() {
 	case f.stopAsked && !f.playerQuit:
 		// JukaHub stopped it for its own reasons: sleep's power-off, low
 		// battery, quitting JukaHub.
-	case f.playerQuit:
-		w.note(vfCheckReturn, vfPass, "quit from the in-game menu after "+span)
 	case f.exitKnown && ((f.code == 0 && f.sig == 0) || w.kind == vfKindPort):
 		w.note(vfCheckReturn, vfPass, "came back to JukaHub after "+span)
 	}

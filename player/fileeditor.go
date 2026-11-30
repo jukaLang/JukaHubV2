@@ -806,7 +806,7 @@ func fileEditorRequestClose() {
 	if fileEditorDirty() && !fileEditor.confirm {
 		fileEditor.confirm = true
 		PlayNavSound()
-		showToast("Unsaved changes — press B again to discard", ToastWarn())
+		showToast(hintSentence("Unsaved changes — press %s again to discard", "B", "Discard"), ToastWarn())
 		return
 	}
 	fileEditorForget()
@@ -1404,14 +1404,14 @@ func filesWrapLine(font *ttf.Font, text string, width int32, maxRows int) []stri
 	var rows []string
 	start := 0
 	for start < len(runes) && len(rows) < maxRows {
-		if w, _, err := font.SizeUTF8(string(runes[start:])); err == nil && int32(w) <= width {
+		if w, _, err := font.SizeUTF8(string(runes[start:])); err == nil && int32(w) <= width { // i18n-raw-content
 			rows = append(rows, string(runes[start:]))
 			return rows
 		}
 		lo, hi := start+1, len(runes)
 		for lo < hi {
 			mid := (lo + hi + 1) / 2
-			if w, _, err := font.SizeUTF8(string(runes[start:mid])); err == nil && int32(w) <= width {
+			if w, _, err := font.SizeUTF8(string(runes[start:mid])); err == nil && int32(w) <= width { // i18n-raw-content
 				lo = mid
 			} else {
 				hi = mid - 1
@@ -1793,15 +1793,15 @@ func fileEditorSubtitle(font *ttf.Font, maxW int32) string {
 	if font == nil || maxW <= 0 {
 		return left + rest
 	}
-	if w, _, _ := font.SizeUTF8(left + rest); int32(w) <= maxW {
+	if w, _, _ := font.SizeUTF8(left + rest); int32(w) <= maxW { // i18n-raw-content
 		return left + rest
 	}
-	restW, _, _ := font.SizeUTF8(rest)
+	restW, _, _ := font.SizeUTF8(rest) // i18n-raw-content
 	if int32(restW) >= maxW {
-		return ellipsize(font, rest, maxW)
+		return ellipsizeRaw(font, rest, maxW)
 	}
-	sepW, _, _ := font.SizeUTF8(" · ")
-	return ellipsize(font, folder, maxW-int32(restW)-int32(sepW)-4) + " · " + rest
+	sepW, _, _ := font.SizeUTF8(" · ") // i18n-raw-content
+	return ellipsizeRaw(font, folder, maxW-int32(restW)-int32(sepW)-4) + " · " + rest
 }
 
 // fileEditorPosition says where the cursor is in the file.

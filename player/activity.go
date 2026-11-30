@@ -177,14 +177,14 @@ func activityFitLabel(font *ttf.Font, text string, maxWidth int32) string {
 	if text == "" || font == nil {
 		return text
 	}
-	w, _, _ := font.SizeUTF8(text)
+	w, _, _ := measureUIText(font, text)
 	if int32(w) <= maxWidth {
 		return text
 	}
 	runes := []rune(text)
 	for i := len(runes) - 1; i > 0; i-- {
 		candidate := string(runes[:i]) + ellipsis
-		if cw, _, _ := font.SizeUTF8(candidate); int32(cw) <= maxWidth {
+		if cw, _, _ := measureUIText(font, candidate); int32(cw) <= maxWidth {
 			return candidate
 		}
 	}
@@ -267,7 +267,7 @@ func renderActivityStrip(renderer *sdl.Renderer, config *Config) {
 		if row.spin {
 			// Busy work turns instead of naming a phase (activity_busy.go).
 			renderSpinner(renderer, x+tile/2, cy+chipH/2, tile/4, contrastText(row.tint))
-		} else if gw, gh, _ := font.SizeUTF8(row.glyph); gw > 0 && gh > 0 {
+		} else if gw, gh, _ := measureUIText(font, row.glyph); gw > 0 && gh > 0 {
 			renderText(renderer, config, font, row.glyph, contrastText(row.tint),
 				x+(tile-int32(gw))/2, cy+(chipH-glyphH)/2+3)
 		}
@@ -284,7 +284,7 @@ func renderActivityStrip(renderer *sdl.Renderer, config *Config) {
 		label := activityFitLabel(font, row.label, labelW)
 		renderText(renderer, config, font, label, ColorTextPrimary(), labelX, cy+3)
 		if xRect.W > 0 {
-			gw, gh, _ := font.SizeUTF8("✕")
+			gw, gh, _ := measureUIText(font, "✕")
 			renderText(renderer, config, font, "✕", ColorIconSurface,
 				xRect.X+(xRect.W-int32(gw))/2, xRect.Y+(chipH-4-int32(gh))/2)
 		}

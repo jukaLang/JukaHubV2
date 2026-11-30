@@ -182,6 +182,29 @@ func apkStoreEntries(catalog []apkStoreCatalogEntry, apks []apkStoreInfo) []apkS
 			Get:     get,
 		})
 	}
+	// Built-in sample entries: when this build ships a catalog that lists
+	// downloadable native APKs the store can install, surface them even before
+	// any card is scanned, so the Store tab is not empty-of-action. Catalog
+	// entries that are not installable locally stay as their authored info
+	// (downloadable-but-not-installable, or Listed for reference).
+	for _, e := range catalog {
+		if known[e.ID] {
+			continue
+		}
+		if !e.downloadable() {
+			continue
+		}
+		if e.installable() {
+			entries = append(entries, e)
+		} else {
+			// Keep non-installable downloadable entries as informational
+			// listings only when no card is scanned yet; once a card exists,
+			// the local-APK path is the actionable one.
+			if len(apks) == 0 {
+				entries = append(entries, e)
+			}
+		}
+	}
 	return entries
 }
 

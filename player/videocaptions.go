@@ -340,7 +340,7 @@ func capMeasure(face *ttf.Font, text string) int32 {
 	if face == nil || text == "" {
 		return 0
 	}
-	w, _, err := face.SizeUTF8(text)
+	w, _, err := face.SizeUTF8(text) // i18n-raw-content
 	if err != nil {
 		return 0
 	}

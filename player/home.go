@@ -519,6 +519,17 @@ func homeActivate(config *Config) {
 		toolsHubOpen(config)
 		return
 	}
+	// The two theme tiles on Main: the gallery browses the shipped and
+	// community palettes, "From image" borrows Files to make one from a
+	// picture and applies it at once (themeimage.go).
+	if id == HomeFocusThemeGallery {
+		openThemeCommunityPanel(config)
+		return
+	}
+	if id == HomeFocusThemeFromImage {
+		themeImagePickBegin(config)
+		return
+	}
 	target := homeSceneTarget(config, id)
 	if target == "" {
 		return

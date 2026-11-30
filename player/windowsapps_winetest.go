@@ -266,7 +266,7 @@ func windowsAppsDrawStarterLines(renderer *sdl.Renderer, config *Config, font *t
 		color = ToastErrorInk()
 	}
 	text = ellipsize(font, text, w)
-	tw, _, _ := font.SizeUTF8(text)
+	tw, _, _ := measureUIText(font, text)
 	windowsSampleLineRect = sdl.Rect{X: x, Y: y - 2, W: int32(tw), H: lineH + 4}
 	renderText(renderer, config, font, text, color, x, y)
 	y += lineH + 4

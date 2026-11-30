@@ -33,7 +33,7 @@ endif()
 # headers and acted on only when the running SDL reports 2.0.14 or later.
 set(JUKAHUB_SYSTEM_LIBS m ${CMAKE_DL_LIBS} Threads::Threads)
 
-add_executable(chiaki-stream chiaki-stream.c stream_input.c stream_osd.c stream_sys.c)
+add_executable(chiaki-stream chiaki-stream.c stream_input.c stream_osd.c stream_sys.c volume_keys.c)
 target_compile_features(chiaki-stream PRIVATE c_std_11)
 target_compile_options(chiaki-stream PRIVATE -Wall -Wextra -Wpedantic)
 target_include_directories(chiaki-stream PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${JUKAHUB_FFMPEG_INCLUDE})

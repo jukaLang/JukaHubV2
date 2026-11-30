@@ -46,6 +46,7 @@
 #include "stream_input.h"
 #include "stream_osd.h"
 #include "stream_sys.h"
+#include "volume_keys.h"
 
 #define APP_NAME "JukaHub Remote Play"
 #define SCREEN_WIDTH 1280
@@ -86,6 +87,10 @@ extern __typeof__(SDL_GameControllerGetSensorDataRate) SDL_GameControllerGetSens
 #define ERROR_CARD_MS 8000u
 #define ERROR_CARD_GRACE_MS 400u
 #define BATTERY_POLL_MS 30000u
+/* The volume card the hardware volume keys bring up: how long it stays, and how
+ * long keymon gets to write the level before it is read back. */
+#define VOLUME_CARD_MS 1600u
+#define VOLUME_READ_DELAY_MS 250u /* what JukaHub's own HUD waits for keymon */
 /* Sleep and reconnect (the section of that name). */
 #define SLEEP_GAP_MS 3000u           /* the loop missed this much time: the handheld slept or this helper was stopped */
 #define WAKE_SETTLE_MS 1500u         /* pictures this soon after a wake may be old ones still queued */
@@ -187,6 +192,10 @@ typedef struct {
 
     /* input */
     SiState input;
+    VolumeKeys volkeys;        /* the hardware volume keys, for the card below */
+    uint32_t volume_card_until; /* the volume card stays up until this */
+    uint32_t volume_read_at;    /* read the level back once keymon has it */
+    int volume_pct;             /* 0..100, -1 until the firmware's file says */
     SiOutput last_output;
     bool output_valid;
     bool touch_active[SI_MAX_TOUCHES];
@@ -1339,6 +1348,36 @@ static void handle_event(StreamApp *app, const SDL_Event *event, uint32_t now, b
     }
 }
 
+/* The volume keys keep their job: keymon moves the level, exactly as it does
+ * outside a stream. The helper only reads the same devices (volume_keys.c,
+ * never grabbing them) to put JukaHub's volume card on the stream, and reads
+ * the level back once keymon has written it. */
+static void volume_keys_tick(StreamApp *app, uint32_t now)
+{
+    VkEdge edges[VK_EVENT_QUEUE];
+    size_t count = vk_poll(&app->volkeys, edges, VK_EVENT_QUEUE);
+    bool stepped = false;
+    for(size_t i = 0; i < count; i++)
+        if(edges[i].press) stepped = true; /* a repeat is another step */
+    if(!stepped) return;
+    app->volume_card_until = now + VOLUME_CARD_MS;
+    app->volume_read_at = now + VOLUME_READ_DELAY_MS;
+    app->osd_dirty = true;
+}
+
+/* The level keymon wrote to the firmware's settings file, read once per press
+ * (and once at the start), so the card follows a held key. */
+static void volume_level_tick(StreamApp *app, uint32_t now)
+{
+    if(!app->volume_read_at || (int32_t)(now - app->volume_read_at) < 0) return;
+    app->volume_read_at = 0;
+    int pct = -1;
+    if(ss_read_volume_level(SS_FIRMWARE_SETTINGS, &pct) && pct != app->volume_pct) {
+        app->volume_pct = pct;
+        app->osd_dirty = true;
+    }
+}
+
 static void handle_input_events(StreamApp *app, uint32_t now)
 {
     SiEvent event;
@@ -1676,6 +1715,11 @@ static void draw_overlays(StreamApp *app, uint32_t now)
         if(alpha > 0.0f) osd_draw_toast(osd, app->toast, app->toast_kind, alpha);
         else app->toast_until = 0;
     }
+    if(app->volume_card_until) {
+        float alpha = fade_alpha(now, app->volume_card_until, 400);
+        if(alpha > 0.0f) osd_draw_volume(osd, app->volume_pct, alpha);
+        else app->volume_card_until = 0;
+    }
     float quit = si_quit_progress(&app->input, now);
     if(quit > 0.0f) osd_draw_quit(osd, quit);
     if(app->menu_open) draw_menu(app, now);
@@ -1711,7 +1755,8 @@ static bool animating(const StreamApp *app, uint32_t now)
 {
     uint16_t x, y;
     return !app->first_frame_at || app->reconnecting || app->toast_until || app->hint_until ||
-           si_quit_progress(&app->input, now) > 0.0f || si_synthetic_touch(&app->input, now, &x, &y);
+           app->volume_card_until || si_quit_progress(&app->input, now) > 0.0f ||
+           si_synthetic_touch(&app->input, now, &x, &y);
 }
 
 /* A failure the user should read before JukaHub comes back. The session has
@@ -2136,6 +2181,7 @@ static bool init_sdl(StreamApp *app)
 
 static void cleanup(StreamApp *app)
 {
+    vk_close(&app->volkeys);
     stop_session(app);
     if(app->session_initialized) chiaki_session_fini(&app->session);
     app->session_initialized = false;
@@ -2292,6 +2338,12 @@ int main(int argc, char **argv)
     }
     app->start_ticks = SDL_GetTicks();
     app->last_stats_ticks = app->start_ticks;
+    app->volume_pct = -1;
+    ss_read_volume_level(SS_FIRMWARE_SETTINGS, &app->volume_pct);
+    if(vk_open(&app->volkeys, VK_INPUT_DIR) > 0)
+        fprintf(stdout, "[native] volume keys: the volume card follows them\n");
+    else
+        fprintf(stdout, "[native] volume keys: not readable here, so the stream shows no volume card\n");
     present(app, app->start_ticks);
     if(app->motor.available) fprintf(stdout, "[native] rumble motor: %s\n", app->motor.gpio);
     fprintf(stdout, "[native] mapping: select=%s dpad_stick=%d rumble=%d\n",
@@ -2381,6 +2433,8 @@ int main(int argc, char **argv)
         uint32_t now = SDL_GetTicks();
         note_pause(app, now);
         while(SDL_PollEvent(&event)) handle_event(app, &event, now, sdl_touchpad);
+        volume_keys_tick(app, now);
+        volume_level_tick(app, now);
         si_tick(&app->input, now);
         handle_input_events(app, now);
         handle_session(app, now);

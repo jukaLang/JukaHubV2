@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/veandco/go-sdl2/sdl"
 )
 
 // The startup lock stores a salted slow hash, never the code; the right code
@@ -85,6 +87,106 @@ func TestBootLockHashAndBackoffPersistence(t *testing.T) {
 	back[bootLockFailsKey] = "-3"
 	if bootLockFailsFrom(back) != 0 {
 		t.Fatal("a negative hand-edited count must read as 0")
+	}
+}
+
+// A settings install — Reset settings, a restore from Backup & restore, a
+// config-history rollback — carries the lock's keys from the live session, so
+// no file can turn the lock off or on without the code (bootLockKeepOnInstall).
+func TestBootLockSurvivesSettingsInstall(t *testing.T) {
+	stored, err := bootLockHash(bootLockKindPassword, "hunter22")
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := map[string]interface{}{
+		bootLockSecretKey:    stored,
+		bootLockWhenKey:      bootLockWhenWake,
+		bootLockFailsKey:     float64(3),
+		bootLockPendingKey:   true,
+		bootLockVoiceKey:     "voice-hash",
+		bootLockVoiceModeKey: bootLockVoiceEither,
+		bootLockVoiceMissKey: float64(2),
+	}
+	// The shipped/reset settings: no lock, a different theme.
+	install := map[string]interface{}{bootLockSecretKey: "", "theme": "dark"}
+	bootLockKeepOnInstall(live, install)
+	for k, want := range live {
+		if got, ok := install[k]; !ok || got != want {
+			t.Fatalf("install[%s] = %v (%v), want %v", k, got, ok, want)
+		}
+	}
+	if install["theme"] != "dark" {
+		t.Fatal("an install must keep everything that is not the lock's")
+	}
+	// The other direction: a file carrying a lock cannot add one while the
+	// session has none (and a lock removed with the forgot hint stays off).
+	for _, liveWhenOff := range []map[string]interface{}{{"theme": "dark"}, nil} {
+		installWhenOff := map[string]interface{}{bootLockSecretKey: stored, bootLockVoiceKey: "x", "theme": "light"}
+		bootLockKeepOnInstall(liveWhenOff, installWhenOff)
+		for _, k := range bootLockKeys {
+			if _, ok := installWhenOff[k]; ok {
+				t.Fatalf("%s was installed from the file", k)
+			}
+		}
+		if installWhenOff["theme"] != "light" {
+			t.Fatal("the rest of the install was dropped")
+		}
+	}
+	bootLockKeepOnInstall(live, nil) // a design-only install has no Custom map
+}
+
+// The PBKDF2 count a new hash uses fits the budget and never drops below the
+// floor; a stored hash keeps the count it wrote, so a slower calibration later
+// cannot lock an owner out.
+func TestBootLockIterationCalibration(t *testing.T) {
+	cases := []struct {
+		per, budget time.Duration
+		want        int
+	}{
+		{0, 700 * time.Millisecond, bootLockIter},                        // no reading: the default
+		{10 * time.Millisecond, 700 * time.Millisecond, bootLockIterMin}, // far too slow
+		{time.Microsecond, 700 * time.Millisecond, bootLockIter},         // fast: no more than the default
+		{20 * time.Microsecond, 700 * time.Millisecond, 35000},           // fits the budget
+		{time.Millisecond, 0, bootLockIter},                              // no budget: the default
+	}
+	for _, c := range cases {
+		if got := bootLockIterForCost(c.per, c.budget); got != c.want {
+			t.Fatalf("%v/%v: got %d, want %d", c.per, c.budget, got, c.want)
+		}
+	}
+	stored, err := bootLockHash(bootLockKindCode, "UDLRAB")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ok := bootLockParse(stored)
+	if !ok || st.iter < bootLockIterMin || st.iter > bootLockIter {
+		t.Fatalf("stored iterations = %d (%v), want %d..%d", st.iter, ok, bootLockIterMin, bootLockIter)
+	}
+	if !bootLockVerify(stored, "UDLRAB") {
+		t.Fatal("a hash written with the calibrated count does not verify")
+	}
+}
+
+// A PC mouse presses the lock's power choices by hit-testing the last frame's
+// rows (bootLockPowerHit); a point outside every row is no press.
+func TestBootLockPowerHit(t *testing.T) {
+	prev := append([]sdl.Rect(nil), bootLock.powerRects...)
+	defer func() { bootLock.powerRects = prev }()
+	bootLock.powerRects = []sdl.Rect{
+		{X: 100, Y: 200, W: 380, H: 52},
+		{X: 100, Y: 260, W: 380, H: 52},
+	}
+	if i, ok := bootLockPowerHit(120, 210); !ok || i != 0 {
+		t.Fatalf("first row = %d, %v", i, ok)
+	}
+	if i, ok := bootLockPowerHit(479, 311); !ok || i != 1 {
+		t.Fatalf("second row = %d, %v", i, ok)
+	}
+	// pointInRect counts its edges as inside, so the misses are a pixel out.
+	for _, p := range [][2]int32{{99, 210}, {481, 210}, {120, 199}, {120, 313}} {
+		if i, ok := bootLockPowerHit(p[0], p[1]); ok {
+			t.Fatalf("point %v hit row %d", p, i)
+		}
 	}
 }
 

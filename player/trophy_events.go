@@ -29,6 +29,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // trophyKey names one counter, best or set of the trophy data.
@@ -389,6 +390,44 @@ var trophyPending struct {
 	sets  []trophyPendingSet
 }
 
+// ── The switch ────────────────────────────────────────────────────────────
+
+// trophiesEnabledKey is the user store's switch for JukaHub's trophies
+// (Settings → General → Trophies). Off, nothing new is awarded or counted, no
+// celebration card is queued and the cup hangs no count; what was earned stays
+// in the trophy room, and the celebration style and the cup's place in the top
+// bar keep their own settings (trophy_celebrate.go, header_trophy.go).
+const trophiesEnabledKey = "trophiesEnabled"
+
+// trophiesOff caches the switch for the goroutines that report events: a
+// feature's trophyEvent call runs wherever the thing happened, and reading the
+// config's map there would race a setting being saved.
+var trophiesOff atomic.Bool
+
+// trophiesEnabledFor reports whether trophies run. Missing means on, so an
+// existing setup keeps what it had.
+func trophiesEnabledFor(config *Config) bool {
+	if config == nil {
+		return true
+	}
+	return customBool(config.Variables.Custom, trophiesEnabledKey, true)
+}
+
+// trophiesBind caches the switch for trophyEvent and the other reporters. The
+// launch, a profile switch and the settings row call it.
+func trophiesBind(config *Config) {
+	off := !trophiesEnabledFor(config)
+	trophiesOff.Store(off)
+	if off {
+		// Whatever a feature reported a moment before the switch went off is
+		// not counted either.
+		trophyEventsDiscard()
+	}
+}
+
+// trophiesOn is the cached switch. Any goroutine.
+func trophiesOn() bool { return !trophiesOff.Load() }
+
 // trophyEvent records one occurrence of key. Any goroutine.
 func trophyEvent(key trophyKey) {
 	trophyEventN(key, 1)
@@ -397,7 +436,7 @@ func trophyEvent(key trophyKey) {
 // trophyEventN records n occurrences of key; n below one is ignored. Any
 // goroutine.
 func trophyEventN(key trophyKey, n int64) {
-	if key == "" || n <= 0 {
+	if key == "" || n <= 0 || !trophiesOn() {
 		return
 	}
 	trophyPending.mu.Lock()
@@ -411,7 +450,7 @@ func trophyEventN(key trophyKey, n int64) {
 // trophyEventPeak records v as key's best when it beats the best so far; a
 // value below one is ignored. Any goroutine.
 func trophyEventPeak(key trophyKey, v int64) {
-	if key == "" || v <= 0 {
+	if key == "" || v <= 0 || !trophiesOn() {
 		return
 	}
 	trophyPending.mu.Lock()
@@ -428,7 +467,7 @@ func trophyEventPeak(key trophyKey, v int64) {
 // surrounding space do not make a value new; an empty value is ignored. Any
 // goroutine.
 func trophyEventDistinct(key trophyKey, value string) {
-	if key == "" {
+	if key == "" || !trophiesOn() {
 		return
 	}
 	h, ok := trophyHash(value)

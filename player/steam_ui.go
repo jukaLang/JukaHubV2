@@ -1755,7 +1755,7 @@ func renderSteamPanel(renderer *sdl.Renderer, config *Config) {
 				case "Sign in again":
 					color = WarningInk()
 				}
-				sw, _, _ := font.SizeUTF8(row.status)
+				sw, _, _ := measureUIText(font, row.status)
 				statusW = int32(sw) + 12
 				renderText(renderer, config, font, row.status, color, r.X+r.W-16-int32(sw), r.Y+8+(medH-smallH)/2)
 			}
@@ -1805,7 +1805,7 @@ func renderSteamPanel(renderer *sdl.Renderer, config *Config) {
 				statusColor = accentColor
 			}
 			status = ellipsize(font, status, r.W/3)
-			sw, _, _ := font.SizeUTF8(status)
+			sw, _, _ := measureUIText(font, status)
 			renderText(renderer, config, font, status, statusColor, r.X+r.W-16-int32(sw), r.Y+8+(medH-smallH)/2)
 			nameW := r.X + r.W - 16 - int32(sw) - 12 - textX
 			renderText(renderer, config, medium, ellipsize(medium, g.Name, nameW), ColorTextPrimary(), textX, r.Y+8)
@@ -1886,10 +1886,10 @@ func steamDrawTabs(renderer *sdl.Renderer, config *Config, font *ttf.Font, x, y,
 			continue
 		}
 		label := t.label() + " " + strconv.Itoa(counts[t])
-		tw, _, _ := font.SizeUTF8(label)
+		tw, _, _ := measureUIText(font, label)
 		if avail := x + w - cx; avail < int32(tw)+24 && avail >= 64 {
 			label = ellipsize(font, label, avail-24)
-			tw, _, _ = font.SizeUTF8(label)
+			tw, _, _ = measureUIText(font, label)
 		} else if avail < 64 {
 			break
 		}
@@ -2149,7 +2149,7 @@ func steamDrawQRPage(renderer *sdl.Renderer, config *Config, font, medium *ttf.F
 		if steamQR.err != "" {
 			msg = "No code"
 		}
-		mw, mh, _ := font.SizeUTF8(msg)
+		mw, mh, _ := measureUIText(font, msg)
 		renderText(renderer, config, font, msg, ColorTextTertiary(), tile.X+(side-int32(mw))/2, tile.Y+(side-int32(mh))/2)
 	}
 
@@ -2206,7 +2206,7 @@ func steamDrawPill(renderer *sdl.Renderer, config *Config, panelX, panelY, panel
 		}
 		label = "Library"
 	}
-	w, _, _ := font.SizeUTF8(label)
+	w, _, _ := measureUIText(font, label)
 	pad := int32(12)
 	r := sdl.Rect{X: panelX + panelW - 24 - int32(w) - pad*2, Y: panelY + 14, W: int32(w) + pad*2, H: int32(font.Height()) + 10}
 	steamPillRect = r
@@ -2238,6 +2238,6 @@ func steamDrawCover(renderer *sdl.Renderer, config *Config, box sdl.Rect, g stea
 		return
 	}
 	glyph := appGridGlyph(g.Name)
-	gw, gh, _ := medium.SizeUTF8(glyph)
+	gw, gh, _ := measureUIText(medium, glyph)
 	renderText(renderer, config, medium, glyph, ColorTextPrimary(), box.X+(box.W-int32(gw))/2, box.Y+(box.H-int32(gh))/2)
 }

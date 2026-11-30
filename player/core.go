@@ -895,7 +895,7 @@ func buttonLabelFont(config *Config, fontName, label string, width int32) *ttf.F
 		return cached
 	}
 	fitted := font
-	if tw, _, err := font.SizeUTF8(label); err != nil || int32(tw) > inner {
+	if tw, _, err := measureUIText(font, label); err != nil || int32(tw) > inner {
 		authored := fontRoleSize(config, fontName)
 		floor := authored
 		if floor < 9 {
@@ -906,7 +906,7 @@ func buttonLabelFont(config *Config, fontName, label string, width int32) *ttf.F
 			if candidate == nil {
 				break
 			}
-			if tw, _, err := candidate.SizeUTF8(label); err == nil && int32(tw) <= inner {
+			if tw, _, err := measureUIText(candidate, label); err == nil && int32(tw) <= inner {
 				fitted = candidate
 				break
 			}
@@ -1393,7 +1393,7 @@ func diskPiePercentFont(config *Config, text string, innerR int32) *ttf.Font {
 	font, size := getCachedFont(config, "big")
 	// Keep the whole number inside the circular hole, including its corners.
 	for font != nil {
-		w, h, _ := font.SizeUTF8(text)
+		w, h, _ := measureUIText(font, text)
 		if innerR > 4 && math.Hypot(float64(w)/2, float64(h)/2) <= float64(innerR-4) {
 			return font
 		}
@@ -1429,7 +1429,7 @@ func renderDiskPieChart(renderer *sdl.Renderer, config *Config, element Element)
 	if titleFont != nil {
 		titleH = int32(titleFont.Height())
 		title := ellipsize(titleFont, "Disk Usage", max32(0, elemW-32))
-		lw, _, _ := titleFont.SizeUTF8(title)
+		lw, _, _ := measureUIText(titleFont, title)
 		renderText(renderer, config, titleFont, title, ColorTextSecondary(), element.X+(elemW-int32(lw))/2, element.Y+12)
 	}
 	if total == 0 {
@@ -1467,7 +1467,7 @@ func renderDiskPieChart(renderer *sdl.Renderer, config *Config, element Element)
 
 	pctStr := fmt.Sprintf("%d%%", pct)
 	if centerFont := diskPiePercentFont(config, pctStr, innerR); centerFont != nil {
-		pw, ph, _ := centerFont.SizeUTF8(pctStr)
+		pw, ph, _ := measureUIText(centerFont, pctStr)
 		renderText(renderer, config, centerFont, pctStr, ColorTextPrimary(), layout.cx-int32(pw)/2, layout.cy-int32(ph)/2)
 	}
 
@@ -1855,7 +1855,7 @@ func scrollbarThumbRect(y, h int32, thumbFrac, scrollFrac float64) sdl.Rect {
 func buttonHitSize(elem Element, font *ttf.Font) (int32, int32) {
 	textWidth, textHeight := int32(0), int32(0)
 	if font != nil {
-		w, h, _ := font.SizeUTF8(elem.Text)
+		w, h, _ := measureUIText(font, elem.Text)
 		textWidth, textHeight = int32(w), int32(h)
 	}
 	return resolveButtonDimensions(elem, textWidth, textHeight)
@@ -2936,6 +2936,11 @@ func executeYouTubeSearchContext(parent context.Context, config *Config, command
 				showToast(toolUnavailableMessage("yt-dlp", err), ToastError())
 				return
 			}
+			// yt-dlp's full format list needs a JavaScript runtime; the pinned
+			// QuickJS-NG goes beside the helper, best effort (MED-19).
+			if err := ytdlpJSRuntimeEnsureManaged(config); err != nil {
+				logWarn("tools", "QuickJS-NG for yt-dlp was not installed: %v", err)
+			}
 			showToast("yt-dlp installed — restart JukaHub to use it", ToastSuccess())
 			noteAwayToolInstalled("yt-dlp")
 			refreshToolHealth()
@@ -3135,7 +3140,7 @@ func renderSearchResults(renderer *sdl.Renderer, config *Config, element Element
 			lineH := int32(font.Height()) + 4
 			y := element.Y + (elemHeight-int32(len(lines))*lineH)/2 - 8
 			for i, line := range lines {
-				w, _, _ := font.SizeUTF8(line)
+				w, _, _ := measureUIText(font, line)
 				// DangerInk, not a hardcoded red: the palette is retinted per
 				// theme, and the fixed #FF6B7A this used to draw fell under
 				// AA on the light presets, on the one screen that reports
@@ -3144,7 +3149,7 @@ func renderSearchResults(renderer *sdl.Renderer, config *Config, element Element
 					element.X+(elemWidth-int32(w))/2, y+int32(i)*lineH)
 			}
 			hint := "See Logs for details."
-			w, _, _ := font.SizeUTF8(hint)
+			w, _, _ := measureUIText(font, hint)
 			renderText(renderer, config, font, hint, ColorTextTertiary(),
 				element.X+(elemWidth-int32(w))/2, y+int32(len(lines))*lineH+8)
 		}
@@ -3165,7 +3170,7 @@ func renderSearchResults(renderer *sdl.Renderer, config *Config, element Element
 				// Theme inks: the fixed cyan and slate grey were the default
 				// palette's, so every other preset had an off-brand spinner.
 				renderSpinner(renderer, element.X+elemWidth/2-15, element.Y+elemHeight/2-40, 24, glassAccent())
-				w, _, _ := font.SizeUTF8(config.Variables.SpinnerText)
+				w, _, _ := measureUIText(font, config.Variables.SpinnerText)
 				renderText(renderer, config, font, config.Variables.SpinnerText, ColorTextSecondary(),
 					element.X+(elemWidth-int32(w))/2, element.Y+elemHeight/2+4)
 			} else {
@@ -3718,7 +3723,7 @@ func drawDurationBadge(renderer *sdl.Renderer, config *Config, font *ttf.Font, s
 	}
 	dur := formatDuration(seconds)
 	fillRoundedRect(renderer, x, y, w, h, h/2, sdl.Color{R: 0, G: 0, B: 0, A: 150})
-	dw, _, _ := font.SizeUTF8(dur)
+	dw, _, _ := measureUIText(font, dur)
 	renderText(renderer, config, font, dur, sdl.Color{R: 250, G: 250, B: 250, A: 255},
 		x+(w-int32(dw))/2, y+(h-int32(font.Height()))/2)
 }
@@ -4894,7 +4899,7 @@ func themeGalleryTabWidth(i int) int32 {
 	if font == nil {
 		return int32(24 + 9*len(label))
 	}
-	w, _, _ := font.SizeUTF8(label)
+	w, _, _ := measureUIText(font, label)
 	return int32(w) + 32
 }
 
@@ -5442,7 +5447,7 @@ func renderToggleElement(renderer *sdl.Renderer, config *Config, element Element
 		if on {
 			pillText = "ON"
 		}
-		pw, _, _ := small.SizeUTF8(pillText)
+		pw, _, _ := measureUIText(small, pillText)
 		drawText(renderer, small, pillText, pillX+(pillW-int32(pw))/2, pillY+(pillH-int32(small.Height()))/2, textCol, textAlignLeft)
 	}
 }
@@ -5582,6 +5587,23 @@ func showToastPrimitive(message string, kind ToastKind) {
 // showToastPrimitiveMode is showToastPrimitive with the Quiet Mode answer
 // supplied by the caller, so alarm messages can deliberately bypass it.
 func showToastPrimitiveMode(message string, kind ToastKind, quiet bool) {
+	showToastFeedbackMode(message, kind, quiet, true)
+}
+
+// showToastNoFeedback shows the message without the error beep and motor
+// pulse. Background retries use it: on a handheld a failed auto-install that
+// keeps coming back would otherwise buzz and rattle the shell for minutes.
+func showToastNoFeedback(message string, kind ToastKind) {
+	showToastFeedbackMode(message, kind, false, false)
+}
+
+// showToastNoFeedbackColor is the legacy-colour form for callers that still
+// pass ToastWarn()/ToastError() colours.
+func showToastNoFeedbackColor(message string, color sdl.Color) {
+	showToastNoFeedback(message, toastKindForColor(color))
+}
+
+func showToastFeedbackMode(message string, kind ToastKind, quiet, feedback bool) {
 	msg := strings.TrimSpace(message)
 	if quiet && msg != "" {
 		return
@@ -5614,6 +5636,9 @@ func showToastPrimitiveMode(message string, kind ToastKind, quiet bool) {
 		return
 	}
 	narrateToast(msg, kind) // read aloud after the focus (narrate.go)
+	if !feedback {
+		return
+	}
 	switch kind {
 	case ToastKindError, ToastKindWarning:
 		PlayErrorSound()
@@ -5731,8 +5756,8 @@ func wrapTextLinesRaw(font *ttf.Font, text string, maxW int32, maxLines int) []s
 		return nil
 	}
 	measure := func(s string) int32 {
-		w, _, _ := font.SizeUTF8(s)
-		return int32(w)
+		w, _ := measureTextRaw(font, s)
+		return w
 	}
 	var out []string
 	for _, para := range strings.Split(text, "\n") {
@@ -5761,7 +5786,7 @@ func wrapTextLinesRaw(font *ttf.Font, text string, maxW int32, maxLines int) []s
 		out = out[:maxLines]
 	}
 	for i := range out {
-		out[i] = ellipsize(font, out[i], maxW)
+		out[i] = ellipsizeRaw(font, out[i], maxW)
 	}
 	if truncated && len(out) > 0 {
 		out[len(out)-1] = fitTextToWidth(font, out[len(out)-1]+"…", maxW)
@@ -5778,8 +5803,8 @@ func wrapToastLines(font *ttf.Font, message string, maxW int32) ([]string, bool)
 		return []string{message}, false
 	}
 	return wrapWordsMeasured(message, maxW, toastMaxLines, func(s string) int32 {
-		w, _, _ := font.SizeUTF8(s)
-		return int32(w)
+		w, _ := measureTextRaw(font, s)
+		return w
 	})
 }
 
@@ -6424,6 +6449,10 @@ func handleTrigger(renderer *sdl.Renderer, config *Config, element Element) {
 			msg += " · " + strconv.Itoa(pruned) + " removed"
 		}
 		showToast(msg, ToastInfo())
+	case "theme_from_image":
+		// Make a theme from a picture. The picker borrows the Files scene and
+		// applies the result when a picture is chosen (themeimage.go).
+		themeImagePickBegin(config)
 	case "community_themes":
 		// Browse the community theme repository from a config button.
 		openThemeCommunityPanel(config)

@@ -9,6 +9,8 @@
   "%d MHz in the menus": "%d МГц в меню",
   "%d driver(s) loaded": "загружено драйверов: %d",
   "%d file(s) replaced": "заменено файлов: %d",
+  "%d headphones": {"one": "%d наушник", "few": "%d наушника", "many": "%d наушников"},
+  "%d match": {"one": "%d совпадение", "few": "%d совпадения", "many": "%d совпадений"},
   "%d layer(s)": "слоёв: %d",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s": "слоёв: %d · заменено файлов: %d · загружено драйверов: %d · ядро %s",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s · %d part(s) skipped": "слоёв: %d · заменено файлов: %d · загружено драйверов: %d · ядро %s · пропущено частей: %d",

@@ -58,6 +58,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -257,9 +258,9 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 	// the signal) is its renderer's as likely as anything, and a core that
 	// never drew keeps RetroArch on a black screen until the player leaves
 	// (ps2Quiet).
-	ps2Crash, ps2Quiet := 0, false
+	ps2Crash, ps2Taken, ps2Quiet := 0, 0, false
 	if d.port == "" {
-		ps2Crash, ps2Quiet = ps2StartTrouble(d.game, d.launcher, d.logPath, waitErr, ran, d.stopped)
+		ps2Crash, ps2Taken, ps2Quiet = ps2StartTrouble(d.game, d.launcher, d.logPath, waitErr, ran, d.stopped)
 	}
 	if ran > quick+screenSettleDelay && ps2Crash == 0 && !ps2Quiet {
 		// A game that got going proves the core build it ran: a build on
@@ -296,6 +297,14 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 		report, failed = diagnoseLibraryGame(d.game, d.launcher, d.logPath)
 		// What the launch script itself said: "ra64.trimui: not found".
 		d.addLauncherOutput(&report)
+	}
+	// A fatal signal JukaHub did not send: the emulator's own program ended,
+	// and that is a finding of its own — a launch like that used to reach the
+	// card with nothing to say (gamediag_crash.go: JH-N8NGPX, JH-RW63TU).
+	// The Dolphin hook below (dolphin_crash.go) hands its crash-prone trades
+	// back for the game that crashed.
+	if killed {
+		d.gameDiagCrashAdd(&report, sig)
 	}
 	// Only a finding that stops a game counts on its own: a "may be needed"
 	// (Flycast's built-in BIOS, an unusual file type) is true of games that
@@ -336,7 +345,7 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 	// nothing about the core build: the driver is switched below instead of
 	// the build being put back (dolphin_video.go). The same for ARMSX2's
 	// renderer (ps2_video.go).
-	if ownGame && !dolphinVideoFailedStart(d.game, d.launcher, d.logPath) && !ps2VideoFailedStart(d.game, d.launcher, d.logPath, ps2Crash) {
+	if ownGame && !dolphinVideoFailedStart(d.game, d.launcher, d.logPath) && !ps2VideoFailedStart(d.game, d.launcher, d.logPath, ps2Crash, ps2Taken) {
 		if outcome, why := gameDiagCoreOutcome(report, failed, code, sig); outcome != coreRunUnclear {
 			core, path := d.coreUsed()
 			if note := coreProbationJudge(core, path, outcome, why); note != "" {
@@ -365,20 +374,33 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 				strong = true
 			}
 		}
+		// A GameCube or Wii game that crashed in Dolphin gets the trades
+		// JukaHub made for it handed back, for that game only
+		// (dolphin_crash.go). A signal JukaHub sent, or a crash while it
+		// held the screen, is not the game's doing and is the hook's own
+		// test.
+		if killed {
+			if fix, ok := dolphinCrashAfterGame(d.game, d.launcher, d.logPath, sig, d.stopped, ran); ok {
+				report.Issues = append([]launchIssue{fix}, report.Issues...)
+				strong = true
+			}
+		}
 	}
 	// ARMSX2's renderer that could not draw: the next one next time
 	// (ps2_video.go). Also after a start that crashed while ARMSX2 started,
 	// and after one the player left — by RetroArch's menu or JukaHub's —
 	// whose core never drew (its Null GS keeps RetroArch on a black screen)
 	// or looked for its resources folder on disk.
-	if d.port == "" && !probation && ((ownGame && (code != 0 || failed || killed || brief)) || ps2Quiet || ps2Crash != 0) {
-		if fix, ok := ps2AfterGame(d.game, d.launcher, d.logPath, ps2Crash); ok {
+	if d.port == "" && !probation && ((ownGame && (code != 0 || failed || killed || brief)) || ps2Quiet || ps2Crash != 0 || ps2Taken != 0) {
+		if fix, ok := ps2AfterGame(d.game, d.launcher, d.logPath, ps2Crash, ps2Taken); ok {
 			report.Issues = append([]launchIssue{fix}, report.Issues...)
 			strong = true
 		}
 	}
-	if !strong && code == 0 && !failed && !killed && !brief && !portGone {
-		// A clean exit with a quiet log: the player quit.
+	if !strong && (code == 0 || (d.port == "" && d.stopped)) && !failed && !killed && !brief && !portGone {
+		// A clean exit with a quiet log: the player quit. So did a start
+		// JukaHub stopped, whatever signal the emulator's own shutdown ended
+		// in — ARMSX2's core dies of SIGSEGV on the way out (JH-N9PNBM).
 		return
 	}
 	secs := int(ran.Round(time.Second) / time.Second)
@@ -472,6 +494,9 @@ func gameDiagShowPending() {
 	// A launch that failed offers its bug report (launchreport.go), and a port
 	// that ran under BusyBox offers "Try it directly" (launch_errors.go).
 	showLaunchDiagnosisReport(*report)
+	// A library game that did not get going: closing this card asks which
+	// emulator to start it in instead, never the one that failed (emupicker.go).
+	emuPickScheduleRetry(report.Launch)
 }
 
 // gameDiagRunManual is the options sheet's "Check why it won't start": the
@@ -689,10 +714,11 @@ func gameDiagCoreOutcome(report gameDiagReport, failed bool, code, sig int) (cor
 }
 
 // gameDiagCoreIssueTitle reports a finding about the core build itself (not
-// its absence, not the game file).
+// its absence, not the game file). The core's own crash is one (gamediag_crash.go):
+// a build on probation that ends on a signal must still be put back.
 func gameDiagCoreIssueTitle(title string) bool {
 	lower := strings.ToLower(title)
-	for _, mark := range []string{"cannot load on this device", "could not open the core", "needs desktop opengl"} {
+	for _, mark := range []string{"cannot load on this device", "could not open the core", "needs desktop opengl", " crashed (signal "} {
 		if strings.Contains(lower, mark) {
 			return true
 		}
@@ -779,8 +805,18 @@ func (d *gameDiagLaunch) longRunOutcome(core string) (coreRunOutcome, string) {
 // it opens and asks for a desktop OpenGL context RetroArch cannot make. Dolphin
 // tries several APIs in order; a later accepted OpenGL ES or Vulkan context
 // makes the earlier rejected candidates irrelevant.
+//
+// A refused context is only RetroArch's desktop-OpenGL answer when desktop
+// OpenGL is what the core asked for: RetroArch refuses a Vulkan or a newer
+// OpenGL ES one in the same words ("Cannot use HW context"), and ARMSX2, a
+// Vulkan core, reads the refusal as its Null GS (JH-KAZ2G3).
 func gameDiagGPULogIssue(lines []string) (launchIssue, bool) {
 	const fix = " The firmware's own build of this core draws with OpenGL ES: roll the core back on the Emulators page (R1) or in Core builds."
+	desktopIssue := launchIssue{
+		Level:  int(gameDiagSure),
+		Title:  "This core build needs desktop OpenGL",
+		Detail: "RetroArch on this device draws with OpenGL ES only, and the core asked it for a desktop OpenGL context, so the game could not start." + fix,
+	}
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := lines[i]
 		if dolphinVideoSelectedContextLine(line) {
@@ -788,13 +824,19 @@ func gameDiagGPULogIssue(lines []string) (launchIssue, bool) {
 		}
 		lower := strings.ToLower(line)
 		switch {
-		case strings.Contains(lower, "compiled against opengles") || strings.Contains(lower, "cannot use hw context") ||
+		case strings.Contains(lower, "compiled against opengles"):
+			return desktopIssue, true
+		case strings.Contains(lower, "cannot use hw context") ||
 			strings.Contains(lower, "verification of hw context failed") || strings.Contains(lower, "verify hw context failed"):
-			return launchIssue{
-				Level:  int(gameDiagSure),
-				Title:  "This core build needs desktop OpenGL",
-				Detail: "RetroArch on this device draws with OpenGL ES only, and the core asked it for a desktop OpenGL context, so the game could not start." + fix,
-			}, true
+			// The refusal names the context asked for, on its own line or the
+			// one before it. Anything else — Vulkan, a newer OpenGL ES — is not
+			// a core built for desktop OpenGL, and a core like ARMSX2 that falls
+			// back to its Null GS has its own finding (ps2_video.go).
+			if gameDiagHWContextRequested(lines, i) == "desktop" {
+				return desktopIssue, true
+			}
+			// Not this refusal: another attempt earlier in the log may still
+			// be the desktop OpenGL one (Dolphin tries several APIs in order).
 		case strings.Contains(lower, "libgl.so") && (strings.Contains(lower, "cannot open shared object") || strings.Contains(lower, "no such file")):
 			return launchIssue{
 				Level:  int(gameDiagSure),
@@ -806,7 +848,72 @@ func gameDiagGPULogIssue(lines []string) (launchIssue, bool) {
 	return launchIssue{}, false
 }
 
+// gameDiagHWContextRequested is the context a core asked RetroArch for at or
+// just before its refusal at lines[i] ("desktop" or "other"); "" when the log
+// does not say.
+func gameDiagHWContextRequested(lines []string, i int) string {
+	for j := i; j >= 0 && j > i-4; j-- {
+		if isRequest, desktop := gameDiagHWContextRequest(strings.ToLower(lines[j])); isRequest {
+			if desktop {
+				return "desktop"
+			}
+			return "other"
+		}
+	}
+	return ""
+}
+
+// gameDiagHWContextRequest reads a line that says which HW context a core asked
+// RetroArch for ("Requesting OpenGL context, but RetroArch is compiled against
+// OpenGLES", "Requesting Vulkan context", "Requesting OpenGLES3.2 context, but
+// …"): isRequest, and desktop for a desktop OpenGL one (not OpenGL ES).
+func gameDiagHWContextRequest(lower string) (isRequest, desktop bool) {
+	i := strings.Index(lower, "requesting ")
+	if i < 0 || !strings.Contains(lower[i:], "context") {
+		return false, false
+	}
+	rest := strings.TrimLeft(lower[i+len("requesting "):], " ")
+	for _, kind := range []string{"opengl es", "opengles", "opengl"} {
+		if strings.HasPrefix(rest, kind) {
+			return true, kind == "opengl"
+		}
+	}
+	return false, false
+}
+
 func gameDiagCoreLoadIssue(core, path, problem string) launchIssue {
+	// A core file that is not the whole program is certain, and it is not a
+	// build made for another device: it is a copy that stopped halfway
+	// (JH-YV9AEC, swanstation). The title keeps its "cannot load on this
+	// device" wording, which is what corefix.go's after-game repair looks
+	// for: JukaHub fetches a build for this device as soon as the game is
+	// started again.
+	if strings.Contains(problem, "its file is damaged") {
+		return launchIssue{
+			Level: int(gameDiagSure),
+			Title: "The " + coreConfigDisplayName(core) + " core cannot load on this device",
+			Where: path,
+			Detail: problem + ". The file on the card is not the whole program, so RetroArch stops as soon as it opens it — " +
+				"every game this core plays, not only this one. Starting the game again lets JukaHub put a build for this device in " +
+				"its place; the Emulators page installs one too (L1 to update, or Get more cores).",
+		}
+	}
+	// A file that is not a program this device can run at all — the Windows
+	// build of a core saved under a .so name (JH-H5Q37R: pcsx2_libretro.so),
+	// an empty copy — is as certain as a damaged one: nothing here can open it,
+	// so every game the core plays stops the moment it loads, not only this
+	// one. The title keeps the wording corefix.go's after-game repair looks
+	// for: starting the game again fetches a build for this device.
+	if strings.Contains(problem, "not a program this device can run") {
+		return launchIssue{
+			Level: int(gameDiagSure),
+			Title: "The " + coreConfigDisplayName(core) + " core cannot load on this device",
+			Where: path,
+			Detail: problem + ". RetroArch stops as soon as it opens the core — " +
+				"every game this core plays, not only this one. Starting the game again lets JukaHub put a build for this device in " +
+				"its place; the Emulators page installs one too (L1 to update, or Get more cores).",
+		}
+	}
 	return launchIssue{
 		Level:  int(gameDiagLikely),
 		Title:  "The " + coreConfigDisplayName(core) + " core cannot load on this device",
@@ -1256,9 +1363,14 @@ func gameDiagListFiles(names []string, max int) []string {
 	return append(append([]string(nil), names[:max]...), "and "+strconv.Itoa(len(names)-max)+" more")
 }
 
+// gameDiagArchiveMemberRe finds the archive and the member RetroArch names when
+// a core wants the game uncompressed and it could not be extracted: the log
+// writes them as one quoted path, "…/[日]… .zip#J ħ… .sfc".
+var gameDiagArchiveMemberRe = regexp.MustCompile(`"([^"]+\.(?:zip|7z|rar|zipx))#([^"]*)"`)
+
 // gameDiagLogFindings reads RetroArch's log: an arcade core's missing ROM
-// files and parent/BIOS sets, firmware a core reports missing, and a core
-// RetroArch could not open.
+// files and parent/BIOS sets, firmware a core reports missing, a core
+// RetroArch could not open, and a game it could not unpack from its archive.
 func gameDiagLogFindings(lines []string, romPath, sysDir string) (issues []launchIssue, excerpt []string, failed bool) {
 	excerpt, failed = gameDiagExcerpt(lines)
 	romDir := filepath.Dir(romPath)
@@ -1275,6 +1387,7 @@ func gameDiagLogFindings(lines []string, romPath, sysDir string) (issues []launc
 		*list = append(*list, name)
 	}
 	coreProblem := ""
+	var unpack, unpackArchive, unpackMember string
 	for _, line := range lines {
 		if m := gameDiagFBNeoSearch.FindStringSubmatch(line); m != nil {
 			searched[strings.ToLower(m[2])] = m[3]
@@ -1318,6 +1431,16 @@ func gameDiagLogFindings(lines []string, romPath, sysDir string) (issues []launc
 			// optional library logs one in a game that runs.
 			if coreProblem == "" {
 				coreProblem = strings.TrimSpace(line)
+			}
+		case strings.Contains(lower, "[error]") && gameDiagArchiveMemberRe.MatchString(line):
+			// A core that wants the game uncompressed and a zip RetroArch
+			// could not unpack: nothing the core's build can be blamed for
+			// (JH-2NGU95: bsnes, rolled back over this).
+			if unpack == "" {
+				unpack = line
+				if m := gameDiagArchiveMemberRe.FindStringSubmatch(line); m != nil {
+					unpackArchive, unpackMember = m[1], m[2]
+				}
 			}
 		case (strings.Contains(lower, "bios") || strings.Contains(lower, "firmware")) &&
 			gameDiagHasAny(lower, []string{"missing", "not found", "required", "fail", "could not", "cannot", "unable", "error"}):
@@ -1369,6 +1492,29 @@ func gameDiagLogFindings(lines []string, romPath, sysDir string) (issues []launc
 			Files:  gameDiagListFiles(firmware, 8),
 			Where:  sysDir,
 			Detail: "Named by the core in RetroArch's log. Copy the files into RetroArch's BIOS folder with exactly these names.",
+		})
+	}
+	if unpack != "" {
+		// A non-core finding, so a core build on probation is not put back
+		// for it (gameDiagCoreOutcome reads it as another cause).
+		files, where := []string{}, ""
+		if unpackArchive != "" {
+			files = append(files, filepath.Base(unpackArchive))
+			where = filepath.Dir(unpackArchive)
+		}
+		detail := "The core needs the game uncompressed, and RetroArch could not extract it from this archive, so the core was given no game at all. "
+		if !utf8.ValidString(unpackMember) {
+			detail += "The game's name inside the archive is not UTF-8 (the zip was written by a Windows set to a Chinese or Japanese code page, and the card's tools cannot carry that name): "
+		} else {
+			detail += "The usual cause is a name inside the archive the extraction cannot write (a code page other than UTF-8): "
+		}
+		detail += "unzip it on a PC and copy the game file beside the archive, then start that file. The core build is not at fault."
+		issues = append(issues, launchIssue{
+			Level:  int(gameDiagSure),
+			Title:  "The game cannot be unpacked from its zip",
+			Files:  files,
+			Where:  where,
+			Detail: detail,
 		})
 	}
 	if coreProblem != "" {

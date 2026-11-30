@@ -131,14 +131,19 @@ func (cv *ConfigValidator) SecurityCheck(config *Config) []string {
 
 	// Check for discord_token_type that might expose user tokens
 	if tokenType, ok := config.Variables.Custom["discord_token_type"]; ok {
-		if str, isStr := tokenType.(string); isStr && strings.EqualFold(str, "user") {
-			warnings = append(warnings, "Security: Using user token type may expose personal Discord account. Consider using bot tokens instead.")
+		if str, isStr := tokenType.(string); isStr && strings.EqualFold(strings.TrimSpace(str), "user") {
+			warnings = append(warnings, "Security: Discord user (self-bot) tokens are not supported; use a bot or OAuth bearer token.")
 		}
 	}
 
-	// Check for weak/default encryption key usage
-	if currentKeyInfo.IsDefault {
-		warnings = append(warnings, "Security: Using default encryption key. Set JUKAHUB_CRYPTO_KEY environment variable for production use.")
+	// Check for weak/default encryption key usage. The key is device-bound by
+	// default now; the built-in fallback is only used when the device key store
+	// cannot be created (a read-only card or a locked-down profile).
+	if cryptoKeyInfo().IsDefault {
+		warnings = append(warnings, "Security: Using the built-in encryption key because this device's key store is unavailable. Saved secrets are not device-bound.")
+	}
+	if names := secretReentryNamesSnapshot(); len(names) > 0 {
+		warnings = append(warnings, fmt.Sprintf("Security: %d saved secret(s) could not be opened on this device and need entering again.", len(names)))
 	}
 
 	return warnings

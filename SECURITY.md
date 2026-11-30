@@ -19,11 +19,12 @@ prefer to stay anonymous.
 
 JukaHub implements several security measures to protect sensitive credentials stored in configuration files and to harden runtime behavior:
 
-- **AES-256-GCM encryption** for API keys and tokens stored in `jukaconfig.json`
+- **AES-256-GCM encryption** for API keys and tokens stored in `jukaconfig.json` and the other JSON stores
+- **A device-bound key by default**: Windows DPAPI on a PC, and a random `0600` key file under `.userdata/jukahub` on the Smart Pro (mixed with the machine id), created on first run
 - **Per-value salts and unique ciphertexts** for the enhanced encryption format (same plaintext encrypts differently each time)
-- **Configurable encryption keys and salt** via `JUKAHUB_CRYPTO_KEY` and `JUKAHUB_CRYPTO_SALT` environment variables
+- **Optional custom encryption keys and salt** via `JUKAHUB_CRYPTO_KEY` and `JUKAHUB_CRYPTO_SALT` for scripted installs
 - **Key derivation** for custom environment-variable keys using an HKDF-like HMAC-SHA256 expansion, instead of naive padding/truncation
-- **Key versioning** for future rotation support (`ENC:<keyID>/<hex ciphertext>`)
+- **Key versioning** for rotation and copy detection (`ENC:<keyID>/<hex ciphertext>`)
 - **Encrypted data verification** without exposing plaintext (`VerifyEncryptedData`)
 - **Automatic detection** of plaintext secrets with startup warnings (`ConfigValidator.SecurityCheck`)
 - **Input validation and sanitization** for custom config strings (`ValidateCustomString` / `SanitizeCustomString`)
@@ -40,11 +41,19 @@ The following configuration fields should be encrypted:
 
 | Field | Description | Encrypted By Default |
 |-------|-------------|---------------------|
-| `discord_token` | Discord bot/user token | Yes |
-| `groq_api_key` | Groq AI API key | Recommended |
-| `google_api_key` | Google YouTube API key | Recommended |
-| `openai_api_key` | OpenAI API key (future) | Recommended |
-| `anthropic_api_key` | Anthropic API key (future) | Recommended |
+| `discord_token` | Discord bot or OAuth token | Yes |
+| `groq_api_key` | Groq AI API key | Yes |
+| `google_api_key` | Google YouTube API key | Yes |
+| `openai_api_key` | OpenAI API key | Yes |
+| `anthropic_api_key` | Anthropic API key | Yes |
+| `retroachievements.apiKey` | RetroAchievements Web API key | Yes |
+| Mail/calendar passwords and tokens | `mailcal.json` | Yes |
+| Steam, Plex, Navidrome, NAS, WebDAV, Home Assistant and itch.io credentials | their JSON stores | Yes |
+
+The startup migration seals plaintext values whose names are credentials and
+re-encrypts anything left under the old built-in key. A value from another
+device is not opened: the affected field is cleared and a notice says which
+secret to enter again.
 
 ### Encryption Format
 
@@ -52,12 +61,12 @@ Encrypted values use the format: `ENC:<keyID>/<hex-encoded ciphertext>`
 
 Example (illustrative only — replace with your own value):
 ```
-"groq_api_key": "ENC:default-v3-enhanced/00112233445566778899aabbccddeeff..."
+"groq_api_key": "ENC:device-1a2b3c4d/00112233445566778899aabbccddeeff..."
 ```
 
 The `keyID` prefix enables future key rotation support. Legacy format `ENC:<hex>` is also supported for backward compatibility.
 
-The enhanced format uses per-value random nonces plus an HMAC-derived key from a configured secret, so identical plaintext values produce different ciphertexts even when the same environment key is used.
+The enhanced format uses per-value random nonces, so identical plaintext values produce different ciphertexts even under the same device key.
 
 ### Authentication wrapper
 
@@ -89,11 +98,33 @@ than `jukaconfig.json` in the current directory. If `JUKAHUB_CRYPTO_KEY` or
 `JUKAHUB_CRYPTO_SALT` are set, they must be set the same way when the player
 runs, or the value will not decrypt.
 
+The device key is created on first use. A config prepared with `-set-secret` on
+one device therefore does **not** open on another unless both devices run with
+the same `JUKAHUB_CRYPTO_KEY`; the other device clears the unreadable secret and
+asks for it. Run `-set-secret` on the device that will use the value, or copy
+the key store with the config when that is deliberate (and keep it private).
+
 ## Encryption Key Management
+
+### The Device Key (Default)
+
+No environment variable is needed. On first use JukaHub creates a random
+32-byte key and stores it where the platform protects it:
+
+- **Windows**: `%APPDATA%\JukaHub\secret.key`, sealed with DPAPI (the same user
+  on the same machine can unseal it; a copied file on another PC cannot).
+- **Linux/TrimUI**: `.userdata/jukahub/secret.key` on the card, mode `0600`.
+  The application's normal `Apps/JukaHub` folder is not used: `.userdata` is
+  hidden from the Files screen and the file servers. The raw key is mixed with
+  `/etc/machine-id`, so copying the card to another unit changes the AES key.
+
+On a desktop Linux the file lives in `$XDG_CONFIG_HOME/JukaHub/secret.key`
+(or `~/.config/JukaHub/secret.key`). `JUKAHUB_SECRET_KEY_FILE` names an explicit
+key file for scripted installs and tests; it is not needed for normal use.
 
 ### Setting a Custom Encryption Key
 
-For production deployments, set the `JUKAHUB_CRYPTO_KEY` environment variable:
+For reproducible deployments, set the `JUKAHUB_CRYPTO_KEY` environment variable:
 
 ```bash
 # Generate a strong random 32-byte key (64 hex characters)
@@ -101,7 +132,7 @@ export JUKAHUB_CRYPTO_KEY="$(openssl rand -hex 32)"
 
 # Or on Windows (PowerShell)
 $env:JUKAHUB_CRYPTO_KEY = [System.Convert]::ToHex([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-```If you pass a 64-character hex value, the player uses it directly as the AES-256 key. If you pass a shorter or non-hex value, the player derives a 32-byte key from it with an HKDF-like HMAC-SHA256 expansion and the configured salt.
+```If you pass a 64-character hex value, the player uses it directly as the AES-256 key. If you pass a shorter or non-hex value, the player derives a 32-byte key from it with an HKDF-like HMAC-SHA256 expansion and the configured salt. An environment key takes precedence over the device store and is never written to it.
 
 ### Key Salt
 
@@ -109,23 +140,24 @@ You can also set `JUKAHUB_CRYPTO_SALT`. If unset, the player uses a built-in sal
 
 ### Key ID recorded in the config
 
-When a custom environment key is used, the config stores a key ID like `env-<8 hex of sha256(key)>` (a fingerprint, never key bytes; values written before 2026-11-17 carry the key's first 8 hex characters until they are saved again) or `env-derived`. When the built-in key is used, the ID is `default-v3-enhanced`. That ID is embedded in every encrypted value so the player can route decryption to the right key family in the future.
+With the device key, the ID is `device-<8 hex of sha256(key)>` (a fingerprint, never key bytes). When a custom environment key is used, it is `env-<8 hex of sha256(key)>` or `env-derived` (values written before 2026-11-17 carry the key's first 8 hex characters until they are saved again). The built-in fallback uses `default-v3-enhanced`. The ID is embedded in every encrypted value so a copied config can name the device that wrote it and be asked for its secrets again.
 
 ### Key Requirements
 
 - **Length**: Exactly 32 bytes (256 bits for AES-256)
 - **Format**: Hex-encoded (64 characters) preferred for direct use; otherwise the value is treated as a passphrase and derived
-- **Storage**: Store securely (environment variable, secrets manager, CI secret store, etc.)
+- **Storage**: The device key is stored in the platform keystore/key file described above; a custom key is stored securely (environment variable, secrets manager, CI secret store, etc.)
 
-### Default Key (Not Recommended for Production)
+### Built-in Fallback (Not Recommended for Production)
 
-If `JUKAHUB_CRYPTO_KEY` is not set, JukaHub uses a built-in derived key. This is **NOT secure** for production because:
+The old built-in derived key remains only as a migration path and as an
+availability fallback when the device key store cannot be created (a read-only
+card, or a Windows profile that refuses DPAPI). It is **NOT secure** because its
+derivation secret is compiled into the binary and is the same on every install.
 
-- The derivation secret is compiled into the binary
-- Anyone with the binary can derive the same key and decrypt your secrets
-- The key is the same across all installations
-
-A warning is logged at startup when the default key is used, and `ConfigValidator.SecurityCheck` reports it.
+When the fallback is active, a warning is logged at startup and
+`ConfigValidator.SecurityCheck` reports it. Values written with it are re-sealed
+with the device key on the next successful start.
 
 ## Encryption Functions
 
@@ -136,7 +168,7 @@ import "player" // or your package path
 
 // Encrypt a plaintext value (random nonce per call)
 encrypted, err := EncryptString("my-secret-api-key")
-// Result: "ENC:default-v3-enhanced/a1b2c3d4..."
+// Result: "ENC:device-1a2b3c4d/a1b2c3d4..."
 
 // Encrypt with audit logging (recommended for config fields)
 encrypted, err := EncryptAPIToken("my-key", "groq_api_key")
@@ -210,9 +242,12 @@ For high-security scenarios, consider:
    - Add `jukaconfig.json` to `.gitignore` if it contains real secrets
    - Use placeholder values in committed configs
 
-2. **Use the development key for testing**
-   - The built-in default key is fine for local development
-   - Don't deploy with the default key to production
+2. **Use a throwaway device key for testing**
+   - A development checkout can create its own device key on first run
+   - Delete `%APPDATA%\JukaHub\secret.key` (or the card's
+     `.userdata/jukahub/secret.key`) to start fresh; the old values then need
+     entering again
+   - Don't deploy with the built-in fallback active
 
 3. **Rotate keys periodically**
    - Generate a new key with `openssl rand -hex 32`
@@ -505,7 +540,7 @@ accepted.
 
 | Asset | Trusted? | Mechanism |
 |---|---|---|
-| Secrets in `jukaconfig.json` | Stored encrypted, key is not | AES-256-GCM, per-value nonces, key from `JUKAHUB_CRYPTO_KEY` or the built-in default (flagged in the posture view) |
+| Secrets in `jukaconfig.json` and the JSON stores | Stored encrypted, key is device-bound | AES-256-GCM, per-value nonces, DPAPI on Windows or a `0600` key file mixed with the machine id on Linux; the built-in fallback is flagged in the posture view |
 | App and asset updates | Yes, via signature | Ed25519-signed repository index; SHA-256 per file; rollback copy kept |
 | Packages | Yes, via signature | Same signed index, transactional install, digest + signature check before anything is replaced |
 | Helper and toolbox tools | Yes, via allowlist + TLS | Curated repos in code, stable-name asset choice, size-capped staging, no shell on run; the network scanners additionally need a one-time acknowledgement before the first run |
@@ -548,7 +583,7 @@ user does not need a PC to answer "is this device configured sensibly?":
 | Row | What it reads | Warns when |
 |---|---|---|
 | Config secrets | `ConfigValidator.SecurityCheck` | a sensitive key is stored in plaintext |
-| Encryption key | `JUKAHUB_CRYPTO_KEY` presence | the built-in default key is in use |
+| Encryption key | the active key's `device-…`, `env-…` or fallback id | the built-in fallback is in use, or a secret needs re-entry |
 | Tool downloads | `allowedToolRepos` size | never |
 | Packages & patches | `packages.json` count | never |
 | File servers | FTP/SFTP listeners | either server is running |
@@ -571,15 +606,13 @@ If decryption fails:
 - Ensure the config file wasn't corrupted or reformatted by another tool
 - If you recently rotated keys, make sure old values were re-encrypted with the new key
 
-### "Using built-in default encryption key" Warning
+### "Using built-in encryption key" Warning
 
-This warning means you're using the insecure default key. To fix:
-
-1. Generate a new key: `openssl rand -hex 32`
-2. (Optional but recommended) Generate a new salt: `openssl rand -hex 32`
-3. Set `JUKAHUB_CRYPTO_KEY` (and `JUKAHUB_CRYPTO_SALT`) environment variable(s)
-4. Restart the application
-5. Re-encrypt all secrets with the new key
+This warning means the device key store could not be created and the insecure
+built-in key is in use. Check that `%APPDATA%\JukaHub` (or the card's
+`.userdata/jukahub`) is writable. For a scripted deployment, set
+`JUKAHUB_CRYPTO_KEY` (and `JUKAHUB_CRYPTO_SALT`) the same way for every run;
+then re-enter or re-encrypt the secrets.
 
 ### Key Rotation
 
@@ -789,9 +822,9 @@ path instead of weakening the guard.
 
 ## Security Limitations
 
-1. **Config file encryption is obfuscation, not strong security**
-   - The encryption key (or passphrase) must be available to the application at runtime
-   - Anyone with access to both the config and the key can decrypt
+1. **Config file encryption protects the file, not a compromised account**
+   - The device key must be available to the application at runtime
+   - Anyone who can run code as the same user can ask the platform key store for it, and a copied config is intentionally unreadable elsewhere rather than being a substitute for OS account security
 
 2. **Memory dumps may expose secrets**
    - Decrypted values exist in memory during runtime

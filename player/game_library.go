@@ -701,6 +701,12 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	if strings.TrimSpace(game.Path) == "" {
 		return fmt.Errorf("no ROM selected")
 	}
+	// Any game gets the swap set up before its working set needs it, not only
+	// the boosted consoles: a 1 GB handheld benefits from swap for every
+	// emulator.
+	if memSwapEnabled(appConfig) {
+		memSwapApply(true)
+	}
 	if !regularFile(game.Path) {
 		// A game on a network drive says where it is (nas_download.go).
 		if err := nasLaunchMissingError(game); err != nil {
@@ -813,7 +819,7 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	// writes captures to, so the Recordings screen can list them. Standalone
 	// emulators are left alone.
 	shaderSpeedCancel()
-	prepareSavestateResume(launcher)
+	prepareSavestateResume(launcher, game.System)
 	// The previous auto save, and the in-game menu's save slots (savestate_resume.go).
 	prepareGameMenuStates(launcher, game.Path)
 	prepareRetroTransport(launcher, game.Path, game.System)
@@ -873,9 +879,21 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	// A firmware script gets the game the way MainUI passes it,
 	// Emus/<system>/../../Roms/...: CrossMix's RetroArch launchers read their
 	// folders from it (gamelaunch_firmware.go).
-	romArg := game.Path
+	// RetroArch cannot extract archives whose entry names are not ASCII. The
+	// helper extracts only those ZIPs, records the cleanup on the launch
+	// record, and always returns a path we can hand to the emulator.
+	romArg, romCleanup := romArgForLaunch(game.Path, rec)
+	abortROM := func() {
+		romCleanup()
+		if rec != nil {
+			rec.ROMCleanup = nil
+		}
+	}
 	if !IsWindows() {
-		romArg = firmwareROMArg(launcher, game.Path)
+		// Keep the ASCII-extracted path (when the archive's entry names were
+		// non-ASCII) instead of reverting to the original non-ASCII path, which
+		// RetroArch cannot open.
+		romArg = firmwareROMArg(launcher, romArg)
 		// A PS2 CD game's .cue goes to the ARMSX2 core as its data track,
 		// which the core reads as the disc (ps2.go).
 		romArg = ps2ContentArg(launcher, game, romArg)
@@ -891,6 +909,7 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 		if rec != nil {
 			rec.Program, rec.Args = name, append([]string{name}, args...)
 		}
+		abortROM()
 		return err
 	}
 	ppssppPrepareManagedLaunch(launcher, cmd)
@@ -919,6 +938,7 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	// RetroArch's PATH (j2me.go).
 	if err := j2mePrepareLaunch(launcher, cmd); err != nil {
 		rec.noteCommand(cmd)
+		abortROM()
 		return err
 	}
 	// In-game indicators: the hook library and its file, with the child's
@@ -930,6 +950,7 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 		if rec != nil {
 			rec.noteCommand(cmd)
 		}
+		abortROM()
 		return err
 	}
 	// A staged Vulkan loader and IMG ICD apply only to direct PS2 core starts.
@@ -954,7 +975,7 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	}
 	// An Xbox game gets the whole handheld: cores, GPU, JukaHub's memory and
 	// the CPU first (xboxboost.go). Before the power profile, which it sets.
-	boost := xboxBoostBegin(xboxBoostKindForGame(game), game.Path, game.Title)
+	boost := xboxBoostBegin(xboxBoostKindForGame(game), game.Path, game.Title, game.System)
 	restoreProfile := beginLaunchPowerProfile(appConfig, game.Path)
 	// Per-game environment variables are merged last, so they override anything a
 	// prepare step set for the same name.
@@ -968,6 +989,7 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 		output.started(false)
 		restoreProfile()
 		boost.end()
+		abortROM()
 		return err
 	}
 	noteGameChildStarted(cmd)
@@ -1022,6 +1044,7 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 		// A crash after the quick-diagnosis window still leaves a durable
 		// report, with the launcher's last lines and how the process ended.
 		emulatorCrashSave(diag, waitErr)
+		abortROM()
 		// The game's own CPU limit, said where it can be read: the main loop
 		// presents nothing from the moment the child starts (gamesuspend.go),
 		// so a toast raised at launch expired unseen under the game. This one

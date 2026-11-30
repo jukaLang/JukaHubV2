@@ -34,6 +34,12 @@ func TestHintPadFamilyBadgeRenamesTheFamilyButtons(t *testing.T) {
 		{"nintendo right trigger", "R2", hintPadFamilyNintendo, "ZR"},
 		{"nintendo hold", "Hold A", hintPadFamilyNintendo, "Hold B"},
 		{"nintendo chord", "Select + R1", hintPadFamilyNintendo, "Select + R"},
+		{"steam keeps the face letters", "A", hintPadFamilySteam, "A"},
+		{"steam menu", "Start", hintPadFamilySteam, "Menu"},
+		{"steam view", "Select", hintPadFamilySteam, "View"},
+		{"steam shoulders", "L1 / R1", hintPadFamilySteam, "LB / RB"},
+		{"steam triggers", "Hold L2", hintPadFamilySteam, "Hold LT"},
+		{"steam sticks", "L3 + R3", hintPadFamilySteam, "LS + RS"},
 		{"keyboard pair untouched", "A/D", hintPadFamilyNintendo, "A/D"},
 		{"empty stays empty", "", hintPadFamilyPlayStation, ""},
 	}
@@ -99,10 +105,10 @@ func TestHintPadStyleReading(t *testing.T) {
 	}
 
 	opts := hintPadStyleOptions(c)
-	if len(opts) != 4 {
-		t.Fatalf("options = %d, want Auto, Xbox, PlayStation, Nintendo", len(opts))
+	if len(opts) != 5 {
+		t.Fatalf("options = %d, want Auto, Xbox, PlayStation, Nintendo, Steam Input", len(opts))
 	}
-	want := []string{"Auto", "Xbox", "PlayStation", "Nintendo"}
+	want := []string{"Auto", "Xbox", "PlayStation", "Nintendo", "Steam Input"}
 	for i, label := range want {
 		if opts[i].Label != label {
 			t.Errorf("option %d = %q, want %q", i, opts[i].Label, label)

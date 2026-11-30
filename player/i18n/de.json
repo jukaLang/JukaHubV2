@@ -8,6 +8,7 @@
   "%d MHz in the menus": "%d MHz in den Menüs",
   "%d driver(s) loaded": "%d Treiber geladen",
   "%d file(s) replaced": "%d Datei(en) ersetzt",
+  "%d match": {"one": "%d Treffer", "other": "%d Treffer"},
   "%d layer(s)": "%d Schicht(en)",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s": "%d Schicht(en) · %d Datei(en) ersetzt · %d Treiber geladen · Kernel %s",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s · %d part(s) skipped": "%d Schicht(en) · %d Datei(en) ersetzt · %d Treiber geladen · Kernel %s · %d Teil(e) übersprungen",

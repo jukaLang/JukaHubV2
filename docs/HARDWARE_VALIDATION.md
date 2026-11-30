@@ -1,5 +1,136 @@
 # Hardware validation log
 
+## 2026-11-30 — Translated-width measurement sweep (pending)
+
+The measurement sweep has converted 321 of the 398 direct `font.SizeUTF8`
+calls (289 through `font`, 109 through other receivers such as `medFont` and
+`small`) to `measureUIText` (the translated, cached `measureText` path). Of the 77 raw calls that remain, 71
+are content that must draw as written — web pages, the PDF viewer, the editor,
+chat, file names, lyrics, terminal and text-browser content, the measurement
+helper itself — 48 marked `i18n-raw-content` and 23 in the web renderer's
+`webpage*.go` files. The other six are UI in the shared `community.go` (row
+hint, footer, QR label, message, "Saved locally" line and footer): they are
+drawn translated but still measured at English width, and I18N-1 is restated
+for exactly those six rather than claiming the sweep complete. `TestTranslatedLabelMeasuresAndWrapsAtTranslatedWidth`
+opens the bundled serif, sets German, and checks that `Settings` measures as
+`Einstellungen` and that a box fitting the English word ellipsizes the German
+one, while the raw content wrapper leaves it alone;
+`TestNoUnmarkedRawTextMeasurement` scans the package's non-test sources and
+fails on any `.SizeUTF8` call that is neither translated nor marked.
+What no test here can show is the screen: the widest German, Spanish, French,
+Russian and Ukrainian labels in centred, right-aligned and wrapped positions
+on the Smart Pro's 1280×720 canvas and the Brick's smaller one, whether any
+converted button, pill, tab or footer hint is now too wide for its card, and
+whether a translated label that was previously clipped now reads in full. No
+handheld was available, so none of this was seen.
+
+## 2026-11-30 — Plural forms in the AutoEq match and headphone counts (pending)
+
+The catalogue's plural values (the completed half of the old I18N-1) are
+covered by the suite (`TestCataloguePluralForms`,
+`TestCataloguePluralFormFallbackAndDrop`, `TestCataloguePluralGroupedCounts`,
+`TestShippedCataloguePluralForms`, `TestPluralCatalogueValues`): French picks
+one/many/other and Russian one/few/many, a missing category falls back to
+`other`, a form with different placeholders is dropped, grouped counts still
+choose a form, and the shipped AutoEq match and headphone entries resolve
+through the same translation function `renderText` calls. What no test here can
+show is the panel: 1, 2 and 5 search matches and headphones in each language,
+whether a longer translated form still reads and fits (the status and the
+row's subtitle are measured after translation now, but the panel's footer hint
+is measured through the same translated path now — the I18N-1 sweep below),
+and whether the Ukrainian, Russian, French,
+Spanish, German, Italian and Brazilian Portuguese wording sounds natural. No
+handheld was available, so none of this was seen.
+
+## 2026-11-30 — Startup lock over sleep, Live Builder and the settings restore (pending)
+
+SEC-30's data side is covered by the suite
+(`TestLiveBuilderRefusesWhileTheStartupLockIsUp`,
+`TestSleepGameWaitsForStartupUnlock`, `TestSleepGameWaitsForArmedWakeLock`,
+`TestFrameDrainResumesParkedGame`, `TestBootLockPowerHit`,
+`TestConfigHistoryRestoreSurvivesExitSaves`,
+`TestSnapshotMustBeSettingsAndAWriteFailureStopsTheRestore`): the builder's 423
+with the CORS preflight still answered, the wake parking a stopped game behind
+the lock and the first free frame resuming it once, the power row's hit boxes,
+the lock keys carried through a config-history restore, and a snapshot that is
+not a settings document — or cannot be written — refused without changing
+anything. What no test here can show is the device: a real sleep with
+"Lock when" = after sleep and = wake over a paused game (it must not draw or
+run behind the code screen, and must resume on the first real unlock), the
+Live Builder's refusal seen from a browser on another machine, a plugin's
+`onStartup` held until the unlock (and still run when the unlock comes before
+the plugin scan), and the one-time PBKDF2 calibration on the A523 (the log
+should record the measured time and iteration count). No handheld was
+available, so none of this was seen.
+
+## 2026-11-29 — Storage by kind, clean-up and the card's dirty flag (pending)
+
+SYS-8's data side is covered by the suite (`TestStorageKindTotalsCountsEachRootOnce`,
+`TestStorageDirUsageStopsAtTheLimit`,
+`TestStorageCleanRunEmptiesOnlyItsOwnFolders`, `TestStorageCleanPathSafe`,
+`TestStorageFullWarningAtNinetyPercent`, `TestFATDirtyFlag`): the eight rows and
+their order, a repeated root counted once, the per-kind file bound, what a clean
+removes and what it refuses (a `Roms` folder stays), the keep-one version rule,
+the 90 % warning, the FAT[1] status bits and the longest-mount lookup. What
+needs a card is the rest: the **By kind** view's layout at 1280×720 and on the
+Brick's smaller canvas (eight rows and the footer), whether the real folders
+add up to what the drive reports, a clean on the actual caches/trash/versions
+with the toast, and the boot dirty check on a FAT32 card (the app must be able
+to read `/dev/mmcblk0p1`; without permission the screen correctly says nothing).
+The Windows build never reads a FAT device, so the check is Linux-only there by
+design. No card or handheld was available for any of this.
+
+## 2026-11-29 — RetroAchievements list on a game's page (pending)
+
+LIB-12's data side is covered by the suite (`TestRAParseGameInfo*`,
+`TestRAGameCache*`): both answer shapes the API has used, display order,
+per-achievement earned and hardcore dates, the progress line, the cache bound
+and the validation of a hand-edited cache. The key half of the task was
+already tested (`TestRetroAchievementsKeyIsSealedAtRest`: the Web API key is
+written sealed as `ENC:device-`). What no test here can show is the live list:
+this machine has no RetroAchievements account, so the API call itself, the
+card's layout at 1280×720 and on the Brick's smaller canvas, scrolling a full
+50-achievement set with the d-pad and a click, and the More row's second line
+were not seen. A signed-in device should show **Achievements** in the page's
+More sheet, open the card, and refresh it after 24 hours; with Wi-Fi off the
+last cached list should still open with the warning line in its footer.
+
+## 2026-11-29 — YouTube client table from a release (pending)
+
+MED-24's data side is covered by the suite (`TestParseYTClientTable*`,
+`TestYTClientTableFetchChecksTheSignedHash`, `TestYTClientTableInstalledTableIsUsedAheadOfBuiltIn`):
+the file's order, every field the player call sends, the signed hash, and the
+installed table winning over the built-in one. What no test can show is the
+live path, because no release publishes `youtube-clients.json` yet: the owner
+has to attach the file to a release and list it with `-asset` when signing
+`release.json`. Then a device's log should show one `YouTube client table from
+release …` line on the first play of the day, a table changed in the release
+should be tried before the built-in one on the next start, and a tampered or
+unsigned file should leave only a `YouTube client table ignored:` debug line
+with playback unchanged. None of that was seen.
+
+## 2026-11-29 — Quick Settings' Controllers row (pending)
+
+INP-11's data side is covered by the suite (`TestPad*`: the seat order, the
+kernel's reading winning over SDL's band, an unnamed pad getting no figure, and
+the line the row shows), and the panel compiles in both builds. What needs a
+real pad is the rest: whether the row appears and fits the panel at 1280×720
+and on the Brick's smaller canvas, whether a DualSense's BlueZ percentage is the
+figure the row shows, whether SDL reports a power level for an Xbox pad on a PC
+(the path Windows uses), and whether a pad with a light takes its player's
+colour (most have none; a DualSense has). No pad was connected for this.
+
+## 2026-11-29 — Game page: playtime graph and the Play / Resume / Options row (pending)
+
+LIB-15's data side is covered by the suite (`gmetaPlayDays`: the fourteen-day
+window, the console-and-title match, a day with no session and the total), and
+the page compiles in both release builds. What still needs eyes on a real
+canvas is the drawing: the fourteen-bar graph under the description at
+1280×720 and on the Brick's smaller canvas, the ten-button row (whether the
+last entries still fit before the row drops them, and the smaller font's
+fallback), and Resume with and without save states. No display check has been
+done.
+
 ## 2026-11-27 — Windows desktop, DPI and window state (pending)
 
 DESK-2 and DESK-3 are implemented and `build.bat` builds JukaHub.exe with the

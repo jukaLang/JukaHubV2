@@ -99,8 +99,9 @@ func diskUsage(path string) (total, free int64, err error) {
 
 // mountEntry is one line of /proc/mounts.
 type mountEntry struct {
-	Point string
-	Type  string
+	Device string
+	Point  string
+	Type   string
 }
 
 // parseMounts extracts mount point and filesystem type from /proc/mounts
@@ -112,7 +113,7 @@ func parseMounts(data string) []mountEntry {
 		if len(fields) < 3 {
 			continue
 		}
-		out = append(out, mountEntry{Point: unescapeMountPath(fields[1]), Type: fields[2]})
+		out = append(out, mountEntry{Device: unescapeMountPath(fields[0]), Point: unescapeMountPath(fields[1]), Type: fields[2]})
 	}
 	return out
 }

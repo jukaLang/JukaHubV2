@@ -45,6 +45,7 @@ var shortcutCategories = []struct {
 			{"F2", "Search"},
 			{"F4", "Voice: talk (hold to talk; Voice command page: speak / stop)"},
 			{"Ctrl+Q", "Quick Settings"},
+			{"Ctrl+Tab", "Recent screens (pad: Start → Tools → Recent screens)"},
 			{"Ctrl+K", "Media search"},
 			{"Ctrl+Shift+S", "Shorts feed"},
 			{"Ctrl+Shift+V", "Clipboard history"},
@@ -191,6 +192,8 @@ func handleGlobalKeys(renderer *sdl.Renderer, e *sdl.KeyboardEvent, config *Conf
 		return true
 	case e.Keysym.Sym == sdl.K_q && e.Keysym.Mod&sdl.KMOD_CTRL != 0:
 		qsToggleOpen()
+		return true
+	case recentChordKey(e, config): // Ctrl+Tab (or Alt+Tab when delivered): recent screens
 		return true
 	case narrateKeyChord(e, config): // Ctrl+Alt+Z: narration on / off (narrate.go)
 		return true

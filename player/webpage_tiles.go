@@ -381,7 +381,12 @@ func drawWebTopLayersPart(r *sdl.Renderer, config *Config, doc *webDocument, lay
 				return
 			}
 			if haveS && (!haveF || stickies[j].Key.less(floats[i].Key)) {
-				drawWebStickyLayer(r, config, doc, layout, rect, &stickies[j], offset)
+				// A sticky bar keyed under the text (a negative z-index ad slot)
+				// stays behind the flow: its normal rows already painted there, and
+				// pinning a copy in this pass would put it over the article.
+				if stickies[j].Phase == webLayerAbove {
+					drawWebStickyLayer(r, config, doc, layout, rect, &stickies[j], offset)
+				}
 				j++
 				continue
 			}

@@ -585,6 +585,8 @@ const (
 	ps2RendererVulkan   = "Vulkan"
 	ps2RendererGL       = "OpenGL"
 	ps2RendererSoftware = "Software"
+	// ps2ShowFPSKey is the core's own FPS counter (Core Options → Show FPS).
+	ps2ShowFPSKey = "armsx2_show_fps"
 )
 
 // ps2BoostOptions adds the handheld's ARMSX2 settings to options

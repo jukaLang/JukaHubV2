@@ -313,7 +313,7 @@ func emuStatusChipHeight(font *ttf.Font) int32 {
 func emuStatusChipRect(cell sdl.Rect, font *ttf.Font, label string) sdl.Rect {
 	w := int32(0)
 	if font != nil {
-		if tw, _, err := font.SizeUTF8(uiT(label)); err == nil {
+		if tw, _, err := measureUIText(font, uiT(label)); err == nil {
 			w = int32(tw)
 		}
 	}

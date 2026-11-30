@@ -145,7 +145,7 @@ func companionStart() {
 		}
 	}
 	companion.pin = pin
-	srv := newCompanionServer(pin, ftpRootDir(), enqueueCompanion)
+	srv := newCompanionServer(pin, ftpRootDir(), companionSink)
 	srv.reportEndpoint = bugrepEndpointURL()
 	if appConfig != nil {
 		srv.reportVersion = versionString(appConfig)
@@ -453,7 +453,7 @@ func companionWrapAddress(font *ttf.Font, text string, width int32) []string {
 	for len(runes) > 0 {
 		end := 0
 		for end < len(runes) {
-			w, _, err := font.SizeUTF8(string(runes[:end+1]))
+			w, _, err := font.SizeUTF8(string(runes[:end+1])) // i18n-raw-content
 			if err != nil || int32(w) > width {
 				break
 			}
@@ -588,11 +588,11 @@ func drawCompanionParagraph(renderer *sdl.Renderer, font *ttf.Font, text string,
 		if line != "" {
 			candidate = line + " " + word
 		}
-		if width, _, _ := font.SizeUTF8(candidate); int32(width) > maxW && line != "" {
+		if width, _, _ := font.SizeUTF8(candidate); int32(width) > maxW && line != "" { // i18n-raw-content
 			if y+lineH > maxY {
 				return y
 			}
-			drawText(renderer, font, ellipsize(font, line, maxW), x, y, col, textAlignLeft)
+			drawTextRaw(renderer, font, ellipsizeRaw(font, line, maxW), x, y, col, textAlignLeft)
 			y += lineH
 			line = word
 			continue

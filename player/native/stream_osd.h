@@ -68,6 +68,9 @@ typedef enum {
     OSD_TOAST_WARN
 } OsdToastKind;
 void osd_draw_toast(Osd *osd, const char *text, OsdToastKind kind, float alpha);
+/* JukaHub's volume card, for the volume keys in a stream: the level and a bar.
+ * pct < 0: the firmware's file did not say, so only the title is drawn. */
+void osd_draw_volume(Osd *osd, int pct, float alpha);
 void osd_draw_quit(Osd *osd, float progress);
 
 typedef struct {

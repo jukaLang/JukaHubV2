@@ -256,7 +256,7 @@ func UIButton(renderer *sdl.Renderer, config *Config, rect sdl.Rect, label strin
 		if maxW := rect.W - 2*SpaceXS; maxW > 0 && rect.W >= 60 {
 			text = ellipsize(style.Font, text, maxW)
 		}
-		if tw, th, err := style.Font.SizeUTF8(text); err == nil {
+		if tw, th, err := measureUIText(style.Font, text); err == nil {
 			drawGlassText(renderer, config, style.Font, text, labelColor,
 				rect.X+(rect.W-int32(tw))/2, rect.Y+(rect.H-int32(th))/2)
 		}
@@ -326,7 +326,7 @@ func uiIconButtonBadgeRect(font *ttf.Font, chip sdl.Rect, label string, offX, of
 	if font == nil || label == "" {
 		return sdl.Rect{}
 	}
-	tw, th, err := font.SizeUTF8(label)
+	tw, th, err := measureUIText(font, label)
 	if err != nil {
 		return sdl.Rect{}
 	}
@@ -419,7 +419,7 @@ func UIIconButtonDraw(renderer *sdl.Renderer, b UIIconButton) sdl.Rect {
 			if fg.A == 0 {
 				fg = sdl.Color{R: 255, G: 255, B: 255, A: 255}
 			}
-			tw, th, _ := b.BadgeFont.SizeUTF8(b.Badge)
+			tw, th, _ := measureUIText(b.BadgeFont, b.Badge)
 			fillRoundedRect(renderer, badge.X, badge.Y, badge.W, badge.H, badge.H/2, bg)
 			drawText(renderer, b.BadgeFont, b.Badge, badge.X+(badge.W-int32(tw))/2, badge.Y+(badge.H-int32(th))/2, fg, textAlignLeft)
 		}
@@ -599,19 +599,19 @@ func uiStateBlock(renderer *sdl.Renderer, config *Config, rect sdl.Rect, glyph, 
 		if strings.HasPrefix(glyph, "@") {
 			uiStateGlyph(renderer, glyph[1:], cx, y+glyphH/2, 36, tone)
 		} else {
-			gw, _, _ := glyphFont.SizeUTF8(glyph)
+			gw, _, _ := measureUIText(glyphFont, glyph)
 			renderText(renderer, config, glyphFont, glyph, tone, cx-int32(gw)/2, y)
 		}
 		y += glyphH
 	}
 	title = ellipsize(titleFont, title, textW)
-	tw, _, _ := titleFont.SizeUTF8(title)
+	tw, _, _ := measureUIText(titleFont, title)
 	renderText(renderer, config, titleFont, title, titleTone, cx-int32(tw)/2, y)
 	y += titleH + gap
 	if bodyFont != nil && bodyH > 0 {
 		lineH := int32(bodyFont.Height())
 		for _, line := range lines {
-			bw, _, _ := bodyFont.SizeUTF8(line)
+			bw, _, _ := measureUIText(bodyFont, line)
 			renderText(renderer, config, bodyFont, line, ColorTextSecondary(), cx-int32(bw)/2, y)
 			y += lineH
 		}
@@ -968,7 +968,7 @@ func uiCenteredHeaderLine(font *ttf.Font, text string, x, w int32) (string, int3
 		return "", x
 	}
 	text = ellipsize(font, text, w)
-	tw, _, _ := font.SizeUTF8(text)
+	tw, _, _ := measureUIText(font, text)
 	return text, x + (w-int32(tw))/2
 }
 
@@ -1029,7 +1029,7 @@ func UIPageHeaderDraw(renderer *sdl.Renderer, config *Config, h UIPageHeader) in
 		if color.A == 0 {
 			color = ColorTextTertiary()
 		}
-		if sw, _, err := status.SizeUTF8(h.Status); err == nil {
+		if sw, _, err := measureUIText(status, h.Status); err == nil {
 			renderText(renderer, config, status, h.Status, color, h.X+h.W-int32(sw), h.Y+m.StatusY)
 		}
 	}
@@ -1190,7 +1190,7 @@ func UISectionLabel(renderer *sdl.Renderer, config *Config, title string, x, y, 
 		return
 	}
 	label := strings.ToUpper(strings.TrimSpace(uiT(title))) // translate before upper-casing (i18n.go)
-	_, th, _ := font.SizeUTF8(label)
+	_, th, _ := measureUIText(font, label)
 	textY := y + 6
 	textX := x
 	if th > 0 && glyph != nil {
@@ -1203,7 +1203,7 @@ func UISectionLabel(renderer *sdl.Renderer, config *Config, title string, x, y, 
 		textX += chip + 10
 	}
 	label = ellipsize(font, label, x+w-textX)
-	tw, _, _ := font.SizeUTF8(label)
+	tw, _, _ := measureUIText(font, label)
 	renderText(renderer, config, font, label, ColorTextTertiary(), textX, textY)
 	if lx := textX + int32(tw) + 12; lx < x+w {
 		setDrawColor(renderer, glassHairline())

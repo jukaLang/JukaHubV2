@@ -8,6 +8,8 @@
   "%d MHz in the menus": "%d MHz en los menús",
   "%d driver(s) loaded": "%d controlador(es) cargado(s)",
   "%d file(s) replaced": "%d archivo(s) reemplazado(s)",
+  "%d headphones": {"one": "%d auricular", "many": "%d auriculares", "other": "%d auriculares"},
+  "%d match": {"one": "%d coincidencia", "many": "%d coincidencias", "other": "%d coincidencias"},
   "%d layer(s)": "%d capa(s)",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s": "%d capa(s) · %d archivo(s) reemplazado(s) · %d controlador(es) cargado(s) · kernel %s",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s · %d part(s) skipped": "%d capa(s) · %d archivo(s) reemplazado(s) · %d controlador(es) cargado(s) · kernel %s · %d parte(s) omitida(s)",

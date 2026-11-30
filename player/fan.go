@@ -619,7 +619,7 @@ func fanSettingsRow() setRow {
 		Options: func(*Config) []setOption {
 			return []setOption{
 				{Value: fanModeAuto, Label: "Auto", Note: "The firmware's fan control, or JukaHub's curve when there is none"},
-				{Value: fanModeQuiet, Label: "Quiet", Note: "Slower until the chip is hot; full speed above 80 °C"},
+				{Value: fanModeQuiet, Label: "Quiet", Note: "Slower until the chip is hot; high speed from 82 °C, emergency full speed at 85 °C"},
 				{Value: fanModeMax, Label: "Max", Note: "Full speed all the time"},
 			}
 		},

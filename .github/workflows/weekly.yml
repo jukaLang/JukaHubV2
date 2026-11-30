@@ -49,11 +49,16 @@ jobs:
         # the loopback servers (peer TLS, SSH/SFTP, FTP, Companion, live
         # builder, save sync, patch downloads, core auto-update, telemetry, the
         # media relay). Add a prefix here when a new test exercises concurrent
-        # code.
+        # code. Every alternative must name a test that exists: `go test -run`
+        # reports nothing for one that does not, so a renamed test silently
+        # stops being raced instead of failing this job. RunBounded and
+        # BrwWpeDownload were dropped for that reason (the bounded install run
+        # and the WPE browser are gone; BrowserFetchToDir covers browser
+        # downloads now).
         env:
           SDL_VIDEODRIVER: dummy
           SDL_AUDIODRIVER: dummy
-          RACE_TESTS: "^Test(ConditionalCache|FetchBounded|Semaphore|RunBounded|DecodeImageRGBAHonoursCancellation|DoWithRetry|InstallBar|DebouncedUserConfigSave|ConfigLoadSchedulesNoUserSave|Peer|SSH|ToggleSSHServer|PublishSSHState|SFTP|FTP|Companion|Synthetic|Hint|HeldKeyRepeat|LiveBuilder|Ssync|PatchDownload|Download|BrowserFetchToDir|BrwWpeDownload|RunInstalledCoreUpdates|Telemetry|MediaRelay|FFmpegReadableInput)"
+          RACE_TESTS: "^Test(ConditionalCache|FetchBounded|Semaphore|DecodeImageRGBAHonoursCancellation|DoWithRetry|InstallBar|DebouncedUserConfigSave|ConfigLoadSchedulesNoUserSave|Peer|SSH|ToggleSSHServer|PublishSSHState|SFTP|FTP|Companion|Synthetic|Hint|HeldKeyRepeat|LiveBuilder|Ssync|PatchDownload|Download|BrowserFetchToDir|RunInstalledCoreUpdates|Telemetry|MediaRelay|FFmpegReadableInput)"
         run: |
           set +e
           go test -race . -run "$RACE_TESTS" -count=1 -timeout 20m 2>&1 | tee "$RUNNER_TEMP/race.log"
@@ -182,12 +187,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev
       - name: go test -fuzz
-        # One target per run: -fuzz accepts a single name. A failure leaves the
+        # Build the CGO test binary once, then run each target from it: a
+        # separate `go test -fuzz` invocation relinks the whole SDL package,
+        # and nine of those would not fit the job. A failure leaves the
         # crashing input under testdata/fuzz/, uploaded below as a seed.
         env:
           SDL_VIDEODRIVER: dummy
           SDL_AUDIODRIVER: dummy
         run: |
+          go test -c -o "$RUNNER_TEMP/player.test" .
+          mkdir -p "$RUNNER_TEMP/fuzzcache"
           status=0
           for name in \
             FuzzM3UStreams \
@@ -200,7 +209,7 @@ jobs:
             FuzzInputDevices \
             FuzzXMLConfig; do
             echo "::group::$name"
-            if ! go test . -run '^$' -fuzz "^${name}\$" -fuzztime 30s; then
+            if ! "$RUNNER_TEMP/player.test" -test.run '^$' -test.fuzz "^${name}\$" -test.fuzztime 30s -test.fuzzcachedir "$RUNNER_TEMP/fuzzcache"; then
               echo "::error title=Fuzzing found a failure::$name in package main"
               status=1
             fi

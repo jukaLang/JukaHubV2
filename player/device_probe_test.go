@@ -146,6 +146,14 @@ func TestClassifyDeviceFromEverySource(t *testing.T) {
 			want: DeviceTrimuiSmartProS, wantSource: "trimui firmware + A523 chip",
 		},
 		{
+			name: "the stock board id wins over a shared launcher name when the chip read fails",
+			id: deviceIdentity{
+				ModelFile: "TG5050", Names: []string{"Trimui Smart Pro"},
+				TrimUI: true, PanelW: 1280, PanelH: 720,
+			},
+			want: DeviceTrimuiSmartProS, wantSource: "/etc/model",
+		},
+		{
 			name: "the brick pro's store code",
 			id:   deviceIdentity{Hostname: "TG4070"},
 			want: DeviceTrimuiBrickPro, wantSource: "hostname",

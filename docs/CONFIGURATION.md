@@ -85,6 +85,8 @@ settings such as `search_query` or `stream_url`.
 | `liquidBgResume` | `"slight"`/`"medium"`/`"lively"` | Last active liquid level, saved when **Liquid background** is switched off. Start → Device → **Liquid background** restores it when switched back on; if absent, the switch uses `medium` |
 | `liquidTilt` | bool | **Tilt to slosh** (default on): with the liquid background on, tilting a device that has an accelerometer (Linux IIO under `/sys/bus/iio`, or an SDL sensor on a Windows tablet) sloshes the water. The row appears only where a sensor answered; none is known on the Smart Pro or the Brick |
 | `screensaverTimeout` | int | seconds of idleness before the screensaver (or the [ambient screen](AMBIENT.md), which replaces it by default); 25 by default |
+| `idleMusic` | bool | Settings → Power & battery → **Music on the idle screen** (default on): the dock's **A** starts your music folder and, with none, internet radio ([AMBIENT](AMBIENT.md#music-on-the-idle-screen)). Off, **A** only pauses or resumes what is already loaded, no station list is fetched, and an idle screen never starts audio by itself |
+| `trophiesEnabled` | bool | Settings → General → **Trophies** (default on): JukaHub's own trophies. Off, nothing new is awarded, reported or counted, no celebration card is queued and the top bar's cup hangs no count; what was earned stays in Trophies, and the celebration style (`trophyCelebration`) and the cup's place in the bar (`headerLayout`, `-trophies`) keep their own settings. RetroAchievements' own account and the stick lights' **Celebrate achievements** are separate |
 | `autoSleep` | minutes as text, `"0"`/`"3"`/`"5"`/`"10"`/`"15"`/`"30"` | Settings → Power → **Auto sleep** (handheld only; default `"0"`, Off): suspend the handheld after that many minutes without input — never while a game owns the screen, while charging, while music or a video plays (or is paused), while a download, install, extraction or Screen Share viewer is running, while a panel is open, or while any alarm is enabled (a sleeping device cannot ring). The wake counts as input. |
 | `travelLock` | bool | Settings → Power & battery → **Travel lock** (TrimUI Smart Pro only; default off): the FN switch locks the power button. Turning it on stores the switch's current position as unlocked (`travelLockAt`, bookkeeping: the reading `"0"`/`"1"` that means locked). Locked, a press does not wake the device (each wake but an alarm's goes back to sleep) and a power-on is turned straight back off by the boot hook `<SD>/System/starts/00-jukahub-travel-lock.sh`, which the setting writes and removes (it logs to `travel-lock.log` in the JukaHub folder). Slide the switch back, or delete the hook, to undo. |
 | `sleepPowerOff` | text: whole hours (`"1"`…`"48"`) or minutes with an `m` (`"15m"`, `"30m"`); `"0"` is Off | Settings → Power & battery → **Power off after sleeping**, and Quick Settings → **Auto power off** (handheld only; stops Off, 15 min, 30 min, 1, 2, 4, 6, 8, 12, 24 and 48 h; missing = `"6"`, or `"1"` on a kernel that only light-sleeps; a hand-edited delay over a week is held at a week): after that long asleep the handheld wakes itself on the RTC alarm with the screen off, saves the RetroArch game the sleep was holding (save state + quit through RetroArch's network commands; only RetroArch's exit counts as proof) and powers off. On a charger, or with a game it cannot save that way (a standalone emulator, a port, network commands off, the in-game menu open), it goes back to sleep instead. Time asleep is the longer of BOOTTIME's and the RTC's count (a kernel that leaves the suspend out of BOOTTIME no longer hides the sleep). A NextUI pak game sleeping in minarch gets the same deadline: when minarch saves the game for its sleep (NextUI's `auto_resume.txt` naming the running game, written with its slot-9 state) the RTC alarm is set for the delay, and a wake on that alarm (no power press, no JukaHub alarm due) powers the device off, on a charger too; the marker the wake removed is put back so the next power-on resumes the game. A core without save states, or a marker JukaHub did not see before the suspend, gets no deadline. In Quick Settings, A turns it Off or back on at the last delay (kept in the bookkeeping key `sleepPowerOffLast`) and Left/Right step it. Needs an RTC wake alarm; the row says when there is none |
@@ -481,6 +483,14 @@ then the phrase) or `off`, and `startupLockVoiceMisses` counts misses in a row
 (5 rest the phrase until the right code). Removing `startupLockSecret` turns
 voice unlock off with it. Bookkeeping too: a change needs the code.
 
+A new hash uses 120,000 PBKDF2 iterations, or fewer when a one-time
+measurement on the hashing goroutine says this CPU would need longer than
+0.7 s for one (never below 20,000); a stored hash keeps the count it was
+written with. Reset settings, a restore from Backup & restore and a
+config-history rollback carry all seven keys from the running session instead
+of taking the file's, so no settings file can turn the lock off — or on —
+without the code.
+
 JukaHub OS keeps its state outside `jukauser.json`, in `Apps/JukaHub/os/`:
 `os.json` (`enabled` — launch.sh starts `JukaHub --os-session` when it reads
 `"enabled": true` —, `layers` mapping a layer id to on/off, `dropCaches`,
@@ -708,10 +718,12 @@ Warmer, always under the kernel's own critical trip; see
 `memorySwap` (bool, default `true` on TrimUI handhelds with 1.5 GB of RAM or
 less, `false` with more) is Settings → Games & emulators → **Extra memory
 (swap)**: two minutes after start, with no game on screen, JukaHub turns on
-compressed swap in RAM (zram, half the RAM up to 512 MB) when the kernel has
-it, otherwise a 256 MB `jukahub.swap` in its data folder (512 MB with more than
-16 GB free; only with its size plus 1 GB free) at swappiness 10. Nothing is
-added while any swap is already on. A card whose file system refuses a swap
+compressed swap in RAM (zram, three quarters of the RAM up to 768 MB) when the
+kernel has it, then a `jukahub.swap` file on the card below it as overflow: 256
+MB, or 3.8 GB when a 1 GB handheld can spare it or the card has more than 16 GB
+free (only with its size plus 1 GB free) at swappiness 10. An older, smaller
+file is replaced when the card can hold the larger one; any other swap that is
+already on is left alone. A card whose file system refuses a swap
 file is remembered in `memswap.json` (with the kernel and file system) and not
 written again until the switch goes off and on. Off switches JukaHub's own
 swap off, deletes the file and puts the swappiness back (with less memory
@@ -809,11 +821,13 @@ is Settings → Games & emulators → **PS2 renderer**: the `armsx2_renderer` co
 option every PS2 start writes into the options file RetroArch reads for ARMSX2.
 `auto` (**Automatic**) picks Vulkan where the firmware has a Vulkan driver and
 the RetroArch binary was built with Vulkan and its `khr_display` context, else
-OpenGL; a start that stops with the renderer failing, crashes in its first
-half minute, or after which the core never drew (its "Null GS"), moves to the
-next one for that core build —
-Software after Vulkan, then OpenGL — and a value you set in RetroArch's own
-menu stays. Any other value is written at every start. Each PS2 start also
+OpenGL. ARMSX2 is a Vulkan core, so a RetroArch with Vulkan gets Vulkan and
+nothing else from Automatic (Software and OpenGL stay a manual choice). A
+start that stops with the renderer failing, or after which the core never
+drew (its "Null GS"), names that renderer in the card; a crash in its first
+half minute is first retried with ARMSX2's own timing when **PS2 speed** was
+Fastest. A value you set in RetroArch's own menu stays. Any other value is
+written at every start. Each PS2 start also
 gets `driver_switch_enable = "true"` and `video_threaded = "false"` for that
 start only.
 

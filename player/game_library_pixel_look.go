@@ -166,7 +166,7 @@ func drawGameLibraryPixelNameButton(renderer *sdl.Renderer, config *Config, syst
 	bottom := rect.H - pad
 	if font := FontForRole(config, TypeCaption); font != nil {
 		meta := ellipsize(font, gameLibraryTileMeta(system), rect.W-2*pad)
-		w, _, _ := font.SizeUTF8(meta)
+		w, _, _ := measureUIText(font, meta)
 		bottom -= int32(font.Height())
 		drawGlassText(renderer, config, font, meta, ColorTextMuted(), rect.X+(rect.W-int32(w))/2, rect.Y+bottom)
 		bottom -= 4
@@ -198,7 +198,7 @@ func drawGameLibraryPixelCard(renderer *sdl.Renderer, config *Config, system lib
 	drawHomeGlyphTinted(renderer, librarySystemGlyph(system.Name), glyphBox, glyphInk)
 	if font := FontForRole(config, TypeLabel); font != nil {
 		meta := ellipsize(font, gameLibraryTileMeta(system), rect.W-3*pad-badge)
-		w, _, _ := font.SizeUTF8(meta)
+		w, _, _ := measureUIText(font, meta)
 		drawGlassText(renderer, config, font, meta, ColorTextMuted(),
 			rect.X+rect.W-pad-int32(w), rect.Y+pad+(badge-int32(font.Height()))/2)
 	}

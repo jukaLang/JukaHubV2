@@ -57,17 +57,30 @@ const (
 	evdevBtnMode   = 0x13c
 
 	// Keyboard keys the Windows-app layout sends.
-	evdevKeyEsc     = 1
-	evdevKeyTab     = 15
-	evdevKeyEnter   = 28
-	evdevKeyLeftAlt = 56
-	evdevKeySpace   = 57
-	evdevKeyF4      = 62
-	evdevKeyF12     = 88
-	evdevKeyUp      = 103
-	evdevKeyLeft    = 105
-	evdevKeyRight   = 106
-	evdevKeyDown    = 108
+	evdevKeyEsc        = 1
+	evdevKeyMinus      = 12
+	evdevKeyEqual      = 13
+	evdevKeyBackspace  = 14
+	evdevKeyTab        = 15
+	evdevKeyEnter      = 28
+	evdevKeyLeftBrace  = 26
+	evdevKeyRightBrace = 27
+	evdevKeyLeftAlt    = 56
+	evdevKeySpace      = 57
+	evdevKeySemicolon  = 39
+	evdevKeyApostrophe = 40
+	evdevKeyGrave      = 41
+	evdevKeyLeftShift  = 42
+	evdevKeyBackslash  = 43
+	evdevKeyF4         = 62
+	evdevKeyF12        = 88
+	evdevKeyComma      = 51
+	evdevKeyDot        = 52
+	evdevKeySlash      = 53
+	evdevKeyUp         = 103
+	evdevKeyLeft       = 105
+	evdevKeyRight      = 106
+	evdevKeyDown       = 108
 	// evdevKeyLast is the last keyboard key a full keyboard declares (the
 	// codes from 1 up to here; mouse and pad buttons start at 0x100).
 	evdevKeyLast = 255
@@ -646,6 +659,181 @@ func (g *mbridgeEngine) layoutKey(code uint16, down, selectHeld bool, now time.T
 		}
 	}
 	return out
+}
+
+// mbridgeTextKey maps one character of the phone companion's text to the US
+// keyboard key that types it: the layout a Wine session starts with. shift is
+// true for the shifted half of a key (uppercase letters and punctuation).
+// Characters outside that layout have no key and are left out by
+// mbridgeTextEvents rather than typed as some unrelated key.
+func mbridgeTextKey(r rune) (code uint16, shift, ok bool) {
+	if r >= 'A' && r <= 'Z' {
+		code, ok := mbridgeLetterKey(r + ('a' - 'A'))
+		return code, true, ok
+	}
+	if code, ok := mbridgeLetterKey(r); ok {
+		return code, false, true
+	}
+	switch {
+	case r >= '1' && r <= '9':
+		return uint16(2 + r - '1'), false, true
+	case r == '0':
+		return 11, false, true
+	}
+	switch r {
+	case '\n':
+		return evdevKeyEnter, false, true
+	case '\t':
+		return evdevKeyTab, false, true
+	case '\b':
+		return evdevKeyBackspace, false, true
+	case ' ':
+		return evdevKeySpace, false, true
+	case '-':
+		return evdevKeyMinus, false, true
+	case '_':
+		return evdevKeyMinus, true, true
+	case '=':
+		return evdevKeyEqual, false, true
+	case '+':
+		return evdevKeyEqual, true, true
+	case '[':
+		return evdevKeyLeftBrace, false, true
+	case '{':
+		return evdevKeyLeftBrace, true, true
+	case ']':
+		return evdevKeyRightBrace, false, true
+	case '}':
+		return evdevKeyRightBrace, true, true
+	case '\\':
+		return evdevKeyBackslash, false, true
+	case '|':
+		return evdevKeyBackslash, true, true
+	case ';':
+		return evdevKeySemicolon, false, true
+	case ':':
+		return evdevKeySemicolon, true, true
+	case '\'':
+		return evdevKeyApostrophe, false, true
+	case '"':
+		return evdevKeyApostrophe, true, true
+	case '`':
+		return evdevKeyGrave, false, true
+	case '~':
+		return evdevKeyGrave, true, true
+	case ',':
+		return evdevKeyComma, false, true
+	case '<':
+		return evdevKeyComma, true, true
+	case '.':
+		return evdevKeyDot, false, true
+	case '>':
+		return evdevKeyDot, true, true
+	case '/':
+		return evdevKeySlash, false, true
+	case '?':
+		return evdevKeySlash, true, true
+	case '!':
+		return 2, true, true
+	case '@':
+		return 3, true, true
+	case '#':
+		return 4, true, true
+	case '$':
+		return 5, true, true
+	case '%':
+		return 6, true, true
+	case '^':
+		return 7, true, true
+	case '&':
+		return 8, true, true
+	case '*':
+		return 9, true, true
+	case '(':
+		return 10, true, true
+	case ')':
+		return 11, true, true
+	}
+	return 0, false, false
+}
+
+// mbridgeLetterKey maps a lowercase letter to its key by the rows of a US
+// keyboard, not by alphabet position: A is 30 but Z is 44, in the row below.
+func mbridgeLetterKey(r rune) (uint16, bool) {
+	for i, row := range [...]string{"qwertyuiop", "asdfghjkl", "zxcvbnm"} {
+		if k := strings.IndexRune(row, r); k >= 0 {
+			return uint16([...]int{16, 30, 44}[i] + k), true
+		}
+	}
+	return 0, false
+}
+
+// mbridgeTapEvents types one key: Shift around a shifted key, and a frame for
+// the press and one for the release. A frame of its own is what keeps a fast
+// tap from being folded into one event by the program's keyboard handler.
+func mbridgeTapEvents(code uint16, shift bool) []evdevEvent {
+	out := make([]evdevEvent, 0, 6)
+	if shift {
+		out = append(out, evdevEvent{Type: evdevEvKey, Code: evdevKeyLeftShift, Value: 1})
+	}
+	out = append(out,
+		evdevEvent{Type: evdevEvKey, Code: code, Value: 1},
+		evdevEvent{Type: evdevEvSyn, Code: evdevSynReport},
+		evdevEvent{Type: evdevEvKey, Code: code, Value: 0},
+	)
+	if shift {
+		out = append(out, evdevEvent{Type: evdevEvKey, Code: evdevKeyLeftShift, Value: 0})
+	}
+	return append(out, evdevEvent{Type: evdevEvSyn, Code: evdevSynReport})
+}
+
+// mbridgeTextEvents turns text from the phone companion into key presses for
+// the JukaHub Mouse device. It is the text counterpart of layoutKey: the
+// bridge writes these events to the uinput device, and the program receives
+// the same presses as from a keyboard. Only characters the US layout can type
+// are emitted; the caller's text may contain any UTF-8.
+func mbridgeTextEvents(text string) []evdevEvent {
+	var out []evdevEvent
+	for _, r := range text {
+		if r == '\r' {
+			continue
+		}
+		if code, shift, ok := mbridgeTextKey(r); ok {
+			out = append(out, mbridgeTapEvents(code, shift)...)
+		}
+	}
+	return out
+}
+
+// mbridgeNamedKeyEvents turns a phone companion button name into one tapped
+// key. It covers the keys a Windows program needs while the pad is the mouse;
+// gamepad names stay with the main loop, which is not running during a Wine
+// session.
+func mbridgeNamedKeyEvents(name string) ([]evdevEvent, bool) {
+	var code uint16
+	switch name {
+	case "enter":
+		code = evdevKeyEnter
+	case "escape":
+		code = evdevKeyEsc
+	case "space":
+		code = evdevKeySpace
+	case "tab":
+		code = evdevKeyTab
+	case "backspace":
+		code = evdevKeyBackspace
+	case "up":
+		code = evdevKeyUp
+	case "down":
+		code = evdevKeyDown
+	case "left":
+		code = evdevKeyLeft
+	case "right":
+		code = evdevKeyRight
+	default:
+		return nil, false
+	}
+	return mbridgeTapEvents(code, false), true
 }
 
 // mouseButton is the mouse button a pad button is while the pad is the mouse:

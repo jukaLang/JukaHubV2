@@ -318,7 +318,7 @@ func renderBrowserBookmarkPanel(renderer *sdl.Renderer, config *Config) {
 		}
 		budget := rect.W - 24
 		if meta != "" {
-			if w, _, err := font.SizeUTF8(meta); err == nil {
+			if w, _, err := font.SizeUTF8(meta); err == nil { // i18n-raw-content
 				if avail := rect.W - int32(w) - 34; avail < budget {
 					budget = avail
 				}
@@ -327,16 +327,16 @@ func renderBrowserBookmarkPanel(renderer *sdl.Renderer, config *Config) {
 		if budget < 120 {
 			budget = 120
 		}
-		renderText(renderer, config, font, ellipsize(font, mark.Title, budget), ColorTextPrimary(), rect.X+12, rect.Y+4)
+		renderTextRaw(renderer, config, font, ellipsizeRaw(font, mark.Title, budget), ColorTextPrimary(), rect.X+12, rect.Y+4)
 		if meta != "" {
-			if w, _, err := font.SizeUTF8(meta); err == nil {
-				renderText(renderer, config, font, meta, ColorTextSecondary(),
+			if w, _, err := font.SizeUTF8(meta); err == nil { // i18n-raw-content
+				renderTextRaw(renderer, config, font, meta, ColorTextSecondary(),
 					rect.X+rect.W-12-int32(w), rect.Y+4)
 			}
 		}
 		// The host under the title: the page's own name tells two saved
 		// pages apart, the host tells two sites apart.
-		renderText(renderer, config, font, ellipsize(font, browserLinkHost(mark.URL), rect.W-24),
+		renderTextRaw(renderer, config, font, ellipsizeRaw(font, browserLinkHost(mark.URL), rect.W-24),
 			ColorTextTertiary(), rect.X+12, rect.Y+4+smallH)
 
 		browserBookmarkRowHits = append(browserBookmarkRowHits, struct {

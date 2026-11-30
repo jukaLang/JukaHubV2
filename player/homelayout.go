@@ -23,6 +23,8 @@ const (
 	HomeActionBrowser        HomeAction = "browser"
 	HomeActionChat           HomeAction = "chat"
 	HomeActionTools          HomeAction = "tools"
+	HomeActionThemeGallery   HomeAction = "theme_gallery"
+	HomeActionThemeFromImage HomeAction = "theme_from_image"
 	HomeActionEmulator       HomeAction = "emulator"
 	HomeActionSettings       HomeAction = "settings"
 	HomeActionExit           HomeAction = "exit"
@@ -451,20 +453,25 @@ func (h *HomeLayout) rebuildItems() {
 		sdl.Rect{X: 774, Y: 328, W: 229, H: 152})
 	card(HomeFocusApps, "Apps", "Portable and desktop", "apps", HomeActionApps,
 		sdl.Rect{X: 1019, Y: 328, W: 229, H: 152})
-	// The bottom row: six equal tiles, the Settings card included here instead of
-	// floating in the top-right corner.
+	// The bottom row: eight equal tiles. The two theme tiles join Settings in
+	// the row rather than hiding in a submenu: recolouring the handheld is a
+	// Main-screen job, and a picture is the fastest way to do it.
 	card(HomeFocusFavorites, "Favorites", "Pinned for later", "favorites", HomeActionFavorites,
-		sdl.Rect{X: 32, Y: 496, W: 190, H: 152})
+		sdl.Rect{X: 32, Y: 496, W: 138, H: 152})
 	card(HomeFocusBrowser, "Browser", "The open web", "browser", HomeActionBrowser,
-		sdl.Rect{X: 238, Y: 496, W: 190, H: 152})
+		sdl.Rect{X: 186, Y: 496, W: 138, H: 152})
 	card(HomeFocusChat, "Chat", "Messages and servers", "chat", HomeActionChat,
-		sdl.Rect{X: 444, Y: 496, W: 189, H: 152})
+		sdl.Rect{X: 340, Y: 496, W: 138, H: 152})
 	card(HomeFocusTools, "Tools", "Network and system", "tools", HomeActionTools,
-		sdl.Rect{X: 649, Y: 496, W: 189, H: 152})
+		sdl.Rect{X: 494, Y: 496, W: 138, H: 152})
 	card(HomeFocusFiles, "Files", "Browse storage", "files", HomeActionFiles,
-		sdl.Rect{X: 854, Y: 496, W: 189, H: 152})
+		sdl.Rect{X: 648, Y: 496, W: 138, H: 152})
 	card(HomeFocusSettings, "Settings", "Device and design", "settings", HomeActionSettings,
-		sdl.Rect{X: 1059, Y: 496, W: 189, H: 152})
+		sdl.Rect{X: 802, Y: 496, W: 138, H: 152})
+	card(HomeFocusThemeGallery, "Themes", "Gallery and community", "palette", HomeActionThemeGallery,
+		sdl.Rect{X: 956, Y: 496, W: 138, H: 152})
+	card(HomeFocusThemeFromImage, "From image", "Make a theme from a picture", "image", HomeActionThemeFromImage,
+		sdl.Rect{X: 1110, Y: 496, W: 138, H: 152})
 	// The search pill under the greeting. It is a control, not a menu card, so
 	// a config tile cannot move it (homeConfigOverlayables).
 	card(HomeFocusSearch, "Search", "Apps, settings, files and the web", "search", HomeActionSearch,
@@ -2603,6 +2610,17 @@ func ellipsize(font *ttf.Font, text string, maxW int32) string {
 	// Cached: the measurement is several FreeType calls through cgo, and the
 	// UI re-clips the same unchanged labels on every frame. See textcache.go.
 	return fitTextCached(font, text, maxW)
+}
+
+// ellipsizeRaw is ellipsize for content drawn as written (subtitles, messages):
+// it clips at the same measured width but never looks the text up in the
+// interface catalogue, so a content word that happens to be a key stays as
+// written.
+func ellipsizeRaw(font *ttf.Font, text string, maxW int32) string {
+	if font == nil || maxW <= 0 {
+		return text
+	}
+	return fitTextCachedRaw(font, text, maxW)
 }
 
 func insetRect(rect sdl.Rect, inset int32) sdl.Rect {

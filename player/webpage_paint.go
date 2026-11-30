@@ -300,6 +300,29 @@ func webTranslateValue(value string, fontPx float64) (x, y, pctX, pctY float64, 
 	return x, y, pctX, pctY, ok
 }
 
+// webTranslatePropertyValue reads the individual `translate` property: one
+// length or percentage for the x axis, an optional second for the y axis
+// (`translate: -50% -50%`, the centring idiom Tailwind 4 emits), and a third z
+// value the reader has no use for. `none` is no translation.
+func webTranslatePropertyValue(value string, fontPx float64) (x, y, pctX, pctY float64, ok bool) {
+	fields := webCSSSpaceFields(strings.ToLower(strings.TrimSpace(value)))
+	if len(fields) == 0 || len(fields) > 3 {
+		return 0, 0, 0, 0, false
+	}
+	if len(fields) == 1 && (fields[0] == "none" || strings.Contains(fields[0], "(")) {
+		return 0, 0, 0, 0, false
+	}
+	if x, pctX, ok = webTranslateLength(fields[0], fontPx); !ok {
+		return 0, 0, 0, 0, false
+	}
+	if len(fields) > 1 {
+		if y, pctY, ok = webTranslateLength(fields[1], fontPx); !ok {
+			return 0, 0, 0, 0, false
+		}
+	}
+	return x, y, pctX, pctY, true
+}
+
 // webTranslateLength reads one translate() argument: a length in CSS px or a
 // signed percentage of the element's own box.
 func webTranslateLength(value string, fontPx float64) (px, pct float64, ok bool) {

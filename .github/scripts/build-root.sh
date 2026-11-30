@@ -53,18 +53,32 @@ HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 REPO="$(CDPATH= cd -- "$HERE/../.." && pwd)"
 WORKSPACE="${GITHUB_WORKSPACE:-$REPO}"
 ROOTFS="${ROOTFS:-/srv/jukahub-focal}"
-# TEST-15: one dated Ubuntu archive snapshot for debootstrap and every apt
-# pocket. The snapshot service serves arm64 under /ubuntu/<id>, the same tree
-# ports.ubuntu.com serves live. Focal's public pockets froze in 2025-05, so
-# this snapshot is also the last state a fresh focal build could ever see.
-# Set SNAPSHOT to move the root deliberately; a malformed id stops the build
-# instead of silently falling back to a moving mirror.
-SNAPSHOT="${SNAPSHOT:-20250530T000000Z}"
+# TEST-15: the dated snapshot id stays in the build keys and the log, but it
+# no longer names the mirror. snapshot.ubuntu.com snapshots the main archive
+# only, not ubuntu-ports: an arm64 debootstrap against /ubuntu/<id> reads
+# Release and then cannot find main/binary-arm64/Packages. The ports mirror
+# is the only tree carrying those indexes, and Focal's public pockets froze
+# in 2025-05, so it is effectively dated. MIRROR is an explicit override.
+SNAPSHOT="${SNAPSHOT:-20240530T000000Z}"
 case "$SNAPSHOT" in
     [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;;
     *) echo "build-root: SNAPSHOT must be YYYYMMDDTHHMMSSZ" >&2; exit 2 ;;
 esac
-MIRROR="http://snapshot.ubuntu.com/ubuntu/$SNAPSHOT"
+# arm64 packages are in ubuntu-ports; the main archive's snapshot has no
+# binary-arm64/Packages at any date. Use HTTPS so a 301 cannot turn one index
+# fetch into minutes of wget retries.
+MIRROR="${MIRROR:-https://ports.ubuntu.com/ubuntu-ports}"
+# One attempt must not stall a job forever on a dead connection. The cap is
+# generous because a cold ports mirror answers slowly rather
+# than refusing it: eight arm64 .deb files fetched one after another took 0.8 s
+# to 51 s each (six of them around 20 s), which is ~10 minutes for minbase's
+# ~30 packages. A cap low enough for a stalled try would abort a healthy one.
+DEBOOTSTRAP_TIMEOUT="${DEBOOTSTRAP_TIMEOUT:-900}"
+DEBOOTSTRAP_TRIES="${DEBOOTSTRAP_TRIES:-2}"
+case "$DEBOOTSTRAP_TRIES" in
+    [1-9]) ;;
+    *) echo "build-root: DEBOOTSTRAP_TRIES must be 1-9" >&2; exit 2 ;;
+esac
 # The logs of create's steps, on the runner (the builds keep theirs inside
 # the root, under /tmp).
 LOG_DIR="${RUNNER_TEMP:-/tmp}/jukahub-build-root-logs"
@@ -92,6 +106,17 @@ in_root() {
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "$@"
 }
 
+# in_root_as runs a build or check command as the unprivileged build user, so
+# the build never owns the root's system files or the runner's checkout. Only
+# the folders it needs (DEPS_PREFIX, the native build output, the logs) are
+# handed to it by create().
+in_root_as() {
+    sudo chroot "$ROOTFS" /usr/bin/env -i HOME=/home/jukabuild LANG=C.UTF-8 \
+        DEBIAN_FRONTEND=noninteractive \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        runuser -u jukabuild -- /usr/bin/env "$@"
+}
+
 # quietly NAME CMD...: CMD's output goes to LOG_DIR/NAME.log and the job log
 # shows one line for it; a failure shows the end of that log and stops.
 quietly() {
@@ -109,7 +134,61 @@ quietly() {
     exit 1
 }
 
+# try_quietly NAME CMD...: quietly's output handling without its exit, for a
+# step that may be retried against the same mirror.
+try_quietly() {
+    q_name="$1"
+    shift
+    q_log="$LOG_DIR/$q_name.log"
+    q_start="$(date +%s)"
+    if "$@" > "$q_log" 2>&1; then
+        echo "    $q_name: done in $(( $(date +%s) - q_start )) s"
+        return 0
+    fi
+    echo "---- the end of $q_log ----" >&2
+    tail -n 20 "$q_log" >&2
+    return 1
+}
+
 # ── create ───────────────────────────────────────────────────────────────
+
+# debootstrap fetches each package separately. A single failed fetch (in
+# CI: "Couldn't download packages: libc-bin") leaves a partial root that
+# cannot be resumed, so each try starts from an empty directory.
+# DEBOOTSTRAP_TRIES tries against the ports mirror, each with a wall-clock
+# cap, so one slow index cannot hold the job forever. The .debs go to a cache
+# on the runner, outside the root each try deletes, so a retry repacks what
+# the failed try already had.
+debootstrap_root() {
+    cr_cache="$LOG_DIR/debootstrap-cache"
+    mkdir -p "$cr_cache"
+    cr_wrap=""
+    if command -v timeout > /dev/null 2>&1; then
+        cr_wrap="timeout $DEBOOTSTRAP_TIMEOUT"
+    fi
+    cr_try=1
+    while [ "$cr_try" -le "$DEBOOTSTRAP_TRIES" ]; do
+        sudo rm -rf "$ROOTFS" 2> /dev/null || true
+        # Each try is quiet until it ends, so name it before the silence: a
+        # a slow mirror and a stalled one look the same in the job log.
+        echo "    debootstrap-$cr_try: $MIRROR (capped at ${DEBOOTSTRAP_TIMEOUT} s)"
+        # shellcheck disable=SC2086
+        if try_quietly "debootstrap-$cr_try" sudo $cr_wrap debootstrap --variant=minbase --arch=arm64 \
+            --include=ca-certificates --cache-dir="$cr_cache" \
+            --keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg \
+            focal "$ROOTFS" "$MIRROR"; then
+            return 0
+        fi
+        if [ "$cr_try" -lt "$DEBOOTSTRAP_TRIES" ]; then
+            echo "build-root: debootstrap try $cr_try failed ($MIRROR); retrying" >&2
+        else
+            echo "build-root: debootstrap try $cr_try failed ($MIRROR)" >&2
+        fi
+        cr_try=$((cr_try + 1))
+    done
+    echo "build-root: debootstrap could not fetch the arm64 focal archive from $MIRROR" >&2
+    exit 1
+}
 
 create() {
     mkdir -p "$LOG_DIR"
@@ -123,10 +202,7 @@ create() {
     fi
     # Naming the keyring makes an unsigned or wrongly signed archive fatal;
     # without it debootstrap only warns and carries on.
-    quietly debootstrap sudo debootstrap --variant=minbase --arch=arm64 \
-        --include=ca-certificates \
-        --keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg \
-        focal "$ROOTFS" "$MIRROR"
+    debootstrap_root
     # The root lives for one job. dpkg need not sync every file it unpacks to
     # disk (Ubuntu's own container images skip that too), apt needs no
     # translated package descriptions, and no build reads the manuals, the
@@ -137,13 +213,17 @@ create() {
         'path-exclude=/usr/share/man/*' 'path-exclude=/usr/share/info/*' \
         'path-exclude=/usr/share/locale/*' \
         | sudo tee "$ROOTFS/etc/dpkg/dpkg.cfg.d/jukahub-build-root" > /dev/null
+    # Snapshot fetches are slow but rarely dead; apt's own 120 s read timeout,
+    # left alone, is minutes of stillness per stalled file inside a step that
+    # then installs a few hundred packages.
     printf '%s\n' 'Acquire::Languages "none";' \
         'Acquire::Check-Valid-Until "false";' \
+        'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' \
         | sudo tee "$ROOTFS/etc/apt/apt.conf.d/99jukahub-build-root" > /dev/null
-    # The security and bug-fix updates too: OpenSSL is linked statically, so
-    # whatever libssl-dev holds is what ships. Focal's public update pockets
-    # froze when its standard support ended (2025-05-31), so a fresh build
-    # links the same OpenSSL as a reused one (TEST-16).
+    # The security and bug-fix updates too. The helpers build their own
+    # checksum-pinned OpenSSL in native mode (TEST-16); libssl-dev is kept for
+    # the tools and for any cross-build need. Focal's public update pockets
+    # froze when its standard support ended (2025-05-31).
     printf '%s\n' \
         "deb $MIRROR focal main universe" \
         "deb $MIRROR focal-updates main universe" \
@@ -155,6 +235,16 @@ create() {
     sudo mount -t proc proc "$ROOTFS/proc"
     sudo mount --bind /dev "$ROOTFS/dev"
     quietly apt-update in_root apt-get -o Acquire::Retries=3 update -q
+    # An unprivileged build user owns only the folders it needs; create stays
+    # root because it installs the system and mounts the checkout.
+    quietly build-user in_root useradd -m -s /bin/sh jukabuild
+    # Only the folders the build actually needs are handed to that user; the
+    # system, the toolchain and the mounted checkout stay root-owned.
+    quietly build-dirs in_root mkdir -p /opt/jukahub-deps /src/player/native/bin \
+        /tmp/jukahub-runtime-logs /tmp/jukahub-ppsspp-logs /tmp/jukahub-cores-logs
+    quietly build-ownership in_root chown -R jukabuild:jukabuild \
+        /opt/jukahub-deps /src/player/native/bin \
+        /tmp/jukahub-runtime-logs /tmp/jukahub-ppsspp-logs /tmp/jukahub-cores-logs
     # zip and unzip: build-runtimes.sh packages and checks the runtimes.
     quietly build-packages in_root apt-get -o Acquire::Retries=3 install -y -q \
         --no-install-recommends \
@@ -202,7 +292,7 @@ source_commit() {
 build() {
     case "$1" in
         helpers)
-            in_root JOBS="$JOBS" JUKAHUB_HELPERS_NATIVE=1 DEPS_PREFIX=/opt/jukahub-deps \
+            in_root_as JOBS="$JOBS" JUKAHUB_HELPERS_NATIVE=1 DEPS_PREFIX=/opt/jukahub-deps \
                 BUILD_ROOT_SNAPSHOT="$SNAPSHOT" \
                 /bin/sh /src/player/native/build-helpers.sh
             ;;
@@ -212,7 +302,7 @@ build() {
             # rebuilds to the same zip byte for byte. git runs here, on the
             # runner: inside the root it may refuse the mounted checkout.
             bd_src="$(part_commit androidrt 2> /dev/null || true)"
-            in_root SOURCE_COMMIT="$(source_commit)" SOURCE_KEY="$(part_key androidrt 2> /dev/null || true)" \
+            in_root_as SOURCE_COMMIT="$(source_commit)" SOURCE_KEY="$(part_key androidrt 2> /dev/null || true)" \
                 BUILD_ROOT_SNAPSHOT="$SNAPSHOT" \
                 ANDROIDRT_COMMIT="${bd_src%% *}" SOURCE_DATE_EPOCH="${bd_src#* }" \
                 OUT_DIR=/src/player/native/bin LOG_DIR=/tmp/jukahub-runtime-logs/androidrt \
@@ -237,7 +327,7 @@ build() {
                     echo "reusable=false" >> "$GITHUB_OUTPUT"
                 fi
             fi
-            in_root JOBS="$JOBS" BOX64_CC="$bd_cc" SOURCE_COMMIT="$(source_commit)" \
+            in_root_as JOBS="$JOBS" BOX64_CC="$bd_cc" SOURCE_COMMIT="$(source_commit)" \
                 BUILD_ROOT_SNAPSHOT="$SNAPSHOT" \
                 SOURCE_KEY="$(part_key box64 2> /dev/null || true)" \
                 OUT_DIR=/src/player/native/bin LOG_DIR=/tmp/jukahub-runtime-logs/wine \
@@ -250,20 +340,20 @@ build() {
             if [ -n "${GL_DIR:-}" ] && [ -d "$GL_DIR" ]; then
                 bd_gl="/src/${GL_DIR#"$WORKSPACE"/}"
             fi
-            in_root JOBS="$JOBS" PPSSPP_TAG="${PPSSPP_TAG:?set PPSSPP_TAG}" GL_DIR="$bd_gl" \
+            in_root_as JOBS="$JOBS" PPSSPP_TAG="${PPSSPP_TAG:?set PPSSPP_TAG}" GL_DIR="$bd_gl" \
                 SOURCE_COMMIT="$(source_commit)" OUT_DIR=/src/player/native/bin \
                 LOG_DIR=/tmp/jukahub-ppsspp-logs /bin/sh /src/player/native/build-ppsspp.sh
             ;;
         cores)
-            in_root JOBS="$JOBS" CORES="${CORES:-}" SOURCE_COMMIT="$(source_commit)" \
+            in_root_as JOBS="$JOBS" CORES="${CORES:-}" SOURCE_COMMIT="$(source_commit)" \
                 OUT_DIR=/src/player/native/bin/cores LOG_DIR=/tmp/jukahub-cores-logs \
                 /bin/sh /src/player/native/build-cores.sh
             ;;
         stt)
-            in_root JOBS="$JOBS" /bin/sh /src/player/native/build-stt.sh
+            in_root_as JOBS="$JOBS" /bin/sh /src/player/native/build-stt.sh
             ;;
         llm)
-            in_root JOBS="$JOBS" /bin/sh /src/player/native/build-llm.sh
+            in_root_as JOBS="$JOBS" /bin/sh /src/player/native/build-llm.sh
             ;;
         *) usage ;;
     esac
@@ -272,11 +362,11 @@ build() {
 check() {
     case "$1" in
         androidrt)
-            in_root LOG_DIR=/tmp/jukahub-runtime-logs/androidrt \
+            in_root_as LOG_DIR=/tmp/jukahub-runtime-logs/androidrt \
                 /bin/sh /src/player/native/build-runtimes.sh smoke
             ;;
         box64)
-            in_root LOG_DIR=/tmp/jukahub-runtime-logs/wine \
+            in_root_as LOG_DIR=/tmp/jukahub-runtime-logs/wine \
                 /bin/sh /src/player/native/build-runtimes.sh wine-check
             ;;
         *) usage ;;

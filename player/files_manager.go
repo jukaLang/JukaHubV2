@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/veandco/go-sdl2/sdl"
@@ -465,7 +466,9 @@ func feDeleteEntry(config *Config, path string) error {
 	if cur := feCurrentPath(config); cur != "" && isPathWithin(cur, resolved) {
 		return errors.New("that folder holds the one you are in")
 	}
-	if err := os.RemoveAll(resolved); err != nil {
+	// Delete forgives: the entry moves to the volume's bounded trash instead
+	// of being removed outright. The trash is pruned by size and age.
+	if err := feMoveToTrash(config, resolved); err != nil {
 		return err
 	}
 	return nil
@@ -756,10 +759,10 @@ func feCrumbFit(font *ttf.Font, crumbs []feCrumb, avail int32) []feCrumb {
 		var total int32
 		for i, crumb := range list {
 			if i > 0 {
-				w, _, _ := font.SizeUTF8(feCrumbSep)
+				w, _, _ := measureUIText(font, feCrumbSep)
 				total += int32(w) + feCrumbSepGap
 			}
-			w, _, _ := font.SizeUTF8(crumb.Label)
+			w, _, _ := measureUIText(font, crumb.Label)
 			total += int32(w) + 2*feCrumbPad
 		}
 		return total
@@ -917,7 +920,7 @@ func renderFilesBreadcrumbBar(renderer *sdl.Renderer, config *Config, element El
 	} else if bgmPickActive() && !filesNav.atLocations {
 		sortText = "Use this folder"
 	}
-	sortW, _, _ := font.SizeUTF8(sortText)
+	sortW, _, _ := measureUIText(font, sortText)
 	sortTextW := int32(sortW)
 	chip := sdl.Rect{X: bar.X + bar.W - sortTextW - 28, Y: bar.Y + 9, W: sortTextW + 22, H: bar.H - 18}
 	feSortChipRect = chip
@@ -938,7 +941,7 @@ func renderFilesBreadcrumbBar(renderer *sdl.Renderer, config *Config, element El
 	// Totals between the crumbs and the chip: how much is in this folder, and
 	// how much room is left on the card under it.
 	totals := feFolderTotalsLabel(config)
-	totalsW, _, _ := font.SizeUTF8(totals)
+	totalsW, _, _ := measureUIText(font, totals)
 	totalsW32 := int32(totalsW)
 	totalsInk := ColorTextTertiary()
 	if feSelectionCount() > 0 || chatPickActive() || bgmPickActive() || webPickActive() || feExtractActive() {
@@ -1315,6 +1318,7 @@ const (
 	feActExtractCancel
 	// Use as a game's manual (gamemanual_add.go).
 	feActGameManual
+	feActEmptyTrash
 )
 
 // feAction is one row of the sheet. Detail is the line's right-hand summary
@@ -1425,6 +1429,7 @@ func feActions(config *Config) []feAction {
 		{Kind: feActCut, Label: "Cut", Detail: targetDetail, Enabled: len(targets) > 0},
 		{Kind: feActPaste, Label: "Paste", Detail: pasteDetail, Enabled: !feClipboardEmpty()},
 		{Kind: feActDelete, Label: "Delete", Detail: targetDetail, Enabled: len(targets) > 0, Dangerous: true},
+		{Kind: feActEmptyTrash, Label: "Empty trash", Detail: "per volume", Enabled: true, Dangerous: true},
 		{Kind: feActSelectAll, Label: "Select all", Detail: feItemCountLabel(len(feSelectablePaths(config))), Enabled: true},
 		{Kind: feActSort, Label: "Sort", Detail: feSortLabel(feSortModeOf(config)), Enabled: true},
 		{Kind: feActHidden, Label: "Show hidden files", Detail: hiddenDetail, Enabled: true},
@@ -1617,16 +1622,22 @@ func feSheetActivate(config *Config) {
 		if !filesSystemConfirm(action.Label) {
 			return
 		}
-		done, err := fePaste(config)
-		switch {
-		case err != nil && done == 0:
-			showToast("Cannot paste: "+err.Error(), ToastError())
-		case err != nil:
-			feListDirectory(config)
-			showToast(fmt.Sprintf("Pasted %d, one failed: %v", done, err), ToastWarn())
-		default:
-			feListDirectory(config)
-			showToast("Pasted "+feItemCountLabel(done), ToastSuccess())
+		fePasteAsync(config)
+	case feActEmptyTrash:
+		if !feSheetArmed("empty-trash") {
+			feSheet.armed = "empty-trash"
+			feSheet.armedAt = time.Now()
+			PlayNavSound()
+			showToast("Press again to empty the trash", ToastWarn())
+			return
+		}
+		feSheet.armed = ""
+		n, err := feEmptyTrash(config)
+		feListDirectory(config)
+		if err != nil {
+			showToast("Empty trash failed: "+err.Error(), ToastError())
+		} else {
+			showToast(fmt.Sprintf("Emptied %d from trash", n), ToastSuccess())
 		}
 	case feActDelete:
 		if !feSheetArmed("delete") {
@@ -1825,12 +1836,32 @@ func feFilesKey(key sdl.Keycode, config *Config) bool {
 		if bgmPickActive() {
 			return bgmPickFocused(config)
 		}
+		if themeImagePickActive() {
+			return themeImagePickFocused(config)
+		}
 		return feToggleSelectionOnFocused(config)
 	case sdl.K_h, sdl.K_PERIOD:
 		// Ctrl+H / "." are how desktop file managers show dotfiles; plain H
 		// does it here, the handheld has the sheet's row.
 		filesToggleHidden(config)
 		return true
+	case sdl.K_BACKSPACE:
+		// Filter-as-you-type: Backspace trims the search.
+		if len(feFilter) > 0 {
+			// trim last rune
+			r := []rune(feFilter)
+			if len(r) > 0 {
+				feFilter = string(r[:len(r)-1])
+			}
+			feListDirectory(config)
+			return true
+		}
+	case sdl.K_ESCAPE:
+		if feFilter != "" {
+			feClearFilter()
+			feListDirectory(config)
+			return true
+		}
 	case sdl.K_HOME:
 		return filesPageList(config, -1<<20)
 	case sdl.K_END:
@@ -1861,6 +1892,9 @@ func handleFilesController(e *sdl.ControllerButtonEvent, config *Config) bool {
 		}
 		if bgmPickActive() {
 			return bgmPickFocused(config)
+		}
+		if themeImagePickActive() {
+			return themeImagePickFocused(config)
 		}
 		return feToggleSelectionOnFocused(config)
 	case sdl.CONTROLLER_BUTTON_LEFTSHOULDER:
@@ -2058,4 +2092,222 @@ func renderFeSheet(renderer *sdl.Renderer, config *Config) {
 	hint := hintLine(FooterHint{"D-Pad / Mouse", "Choose"}, FooterHint{"A / Enter", "Run"},
 		FooterHint{"B / Esc", closeLabel})
 	renderText(renderer, config, font, hint, ColorTextSecondary(), panelX+22, panelY+panelH-footerH+8)
+}
+
+// --- Trash -----------------------------------------------------------------
+
+const (
+	feTrashMaxAge  = 30 * 24 * time.Hour
+	feTrashMaxSize = 1 << 30 // 1 GiB per volume
+)
+
+func feTrashDir(config *Config) string {
+	root := "."
+	if config != nil {
+		root = feRoot(config)
+	}
+	if root == "" {
+		root = "."
+	}
+	return filepath.Join(root, ".trash")
+}
+
+func feTrashVolumeRoot(config *Config) string {
+	if config != nil {
+		return feRoot(config)
+	}
+	return "."
+}
+
+func feMoveToTrash(config *Config, resolved string) error {
+	dir := feTrashDir(config)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	fePruneTrash(dir, feTrashMaxAge, feTrashMaxSize)
+	info, err := os.Lstat(resolved)
+	if err != nil {
+		return err
+	}
+	size := int64(0)
+	if !info.IsDir() {
+		size = info.Size()
+	} else {
+		// Best-effort size for the bound; ignore errors.
+		_ = filepath.Walk(resolved, func(_ string, fi os.FileInfo, err error) error {
+			if err == nil && fi != nil && !fi.IsDir() {
+				size += fi.Size()
+			}
+			return nil
+		})
+	}
+	// Make room if needed.
+	fePruneTrashToSize(dir, feTrashMaxSize-size)
+	name := fmt.Sprintf("%d-%s", time.Now().UnixNano(), filepath.Base(resolved))
+	target := filepath.Join(dir, name)
+	if err := os.Rename(resolved, target); err != nil {
+		// Fall back to a copy+remove when rename cannot cross (it should
+		// not, trash is on the same volume).
+		if err := feCopyTree(resolved, target, map[string]bool{resolved: true}, 0); err != nil {
+			return err
+		}
+		return os.RemoveAll(resolved)
+	}
+	return nil
+}
+
+func fePruneTrash(dir string, maxAge time.Duration, maxSize int64) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	now := time.Now()
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		if now.Sub(info.ModTime()) > maxAge {
+			os.RemoveAll(filepath.Join(dir, e.Name()))
+		}
+	}
+	fePruneTrashToSize(dir, maxSize)
+}
+
+func fePruneTrashToSize(dir string, limit int64) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type item struct {
+		name string
+		size int64
+		mod  time.Time
+	}
+	var items []item
+	var total int64
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		sz := info.Size()
+		if info.IsDir() {
+			_ = filepath.Walk(filepath.Join(dir, e.Name()), func(_ string, fi os.FileInfo, err error) error {
+				if err == nil && fi != nil && !fi.IsDir() {
+					sz += fi.Size()
+				}
+				return nil
+			})
+		}
+		items = append(items, item{name: e.Name(), size: sz, mod: info.ModTime()})
+		total += sz
+	}
+	// Oldest first.
+	// simple sort
+	for i := 0; i < len(items); i++ {
+		for j := i + 1; j < len(items); j++ {
+			if items[j].mod.Before(items[i].mod) {
+				items[i], items[j] = items[j], items[i]
+			}
+		}
+	}
+	for _, it := range items {
+		if total <= limit {
+			break
+		}
+		os.RemoveAll(filepath.Join(dir, it.name))
+		total -= it.size
+	}
+}
+
+func feEmptyTrash(config *Config) (int, error) {
+	dir := feTrashDir(config)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	n := len(entries)
+	for _, e := range entries {
+		os.RemoveAll(filepath.Join(dir, e.Name()))
+	}
+	return n, nil
+}
+
+// --- Filter ---------------------------------------------------------------
+
+var feFilter string
+
+func feSetFilter(v string) {
+	feFilter = v
+}
+
+func feClearFilter() {
+	feFilter = ""
+}
+
+func feFilterEntries(entries []FileEntry) []FileEntry {
+	if strings.TrimSpace(feFilter) == "" {
+		return entries
+	}
+	q := strings.ToLower(strings.TrimSpace(feFilter))
+	out := []FileEntry{}
+	for _, e := range entries {
+		if e.Name == ".." || strings.Contains(strings.ToLower(e.Name), q) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// --- Async paste ----------------------------------------------------------
+
+var fePasteBusy struct {
+	mu      sync.Mutex
+	running bool
+	done    int
+	total   int
+	err     error
+}
+
+func fePasteAsync(config *Config) {
+	if feClipboardEmpty() {
+		showToast("Nothing is copied yet", ToastError())
+		return
+	}
+	fePasteBusy.mu.Lock()
+	if fePasteBusy.running {
+		fePasteBusy.mu.Unlock()
+		showToast("Paste already running", ToastInfo())
+		return
+	}
+	fePasteBusy.running = true
+	fePasteBusy.done = 0
+	fePasteBusy.total = len(feClipboard.Paths)
+	fePasteBusy.err = nil
+	fePasteBusy.mu.Unlock()
+
+	showToast("Pasting…", ToastInfo())
+	go func() {
+		done, err := fePaste(config)
+		fePasteBusy.mu.Lock()
+		fePasteBusy.running = false
+		fePasteBusy.done = done
+		fePasteBusy.err = err
+		fePasteBusy.mu.Unlock()
+		tbxPost(func() {
+			feListDirectory(config)
+			switch {
+			case err != nil && done == 0:
+				showToast("Cannot paste: "+err.Error(), ToastError())
+			case err != nil:
+				showToast(fmt.Sprintf("Pasted %d, one failed: %v", done, err), ToastWarn())
+			default:
+				showToast("Pasted "+feItemCountLabel(done), ToastSuccess())
+			}
+		})
+	}()
 }

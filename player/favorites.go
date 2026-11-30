@@ -909,7 +909,7 @@ func drawFavoritesTab(renderer *sdl.Renderer, config *Config, font *ttf.Font, re
 	if active {
 		color = ColorTextPrimary()
 	}
-	tw, th, err := font.SizeUTF8(label)
+	tw, th, err := measureUIText(font, label)
 	if err != nil {
 		return
 	}
@@ -918,7 +918,7 @@ func drawFavoritesTab(renderer *sdl.Renderer, config *Config, font *ttf.Font, re
 }
 
 func drawFavoritesGroupHeader(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect sdl.Rect, label string) {
-	lw, lh, err := font.SizeUTF8(label)
+	lw, lh, err := measureUIText(font, label)
 	if err != nil {
 		return
 	}
@@ -1107,7 +1107,7 @@ func renderFavorites(renderer *sdl.Renderer, config *Config, element Element) {
 	tabW := int32(96)
 	for i := 0; i < favTabCount; i++ {
 		labels[i] = favoritesTabLabel(i, counts[i])
-		if w, _, err := font.SizeUTF8(labels[i]); err == nil && int32(w)+28 > tabW {
+		if w, _, err := measureUIText(font, labels[i]); err == nil && int32(w)+28 > tabW {
 			tabW = int32(w) + 28
 		}
 	}

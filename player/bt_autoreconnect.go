@@ -35,7 +35,7 @@ import (
 const (
 	// btAutoFirstDelay lets the first frames and the radio's bring-up go
 	// first after a start.
-	btAutoFirstDelay = 15 * time.Second
+	btAutoFirstDelay = 3 * time.Second
 	// btAutoTick is how often the loop looks at the radio and its schedule.
 	btAutoTick = 10 * time.Second
 	// btAutoMaxDevices bounds the devices called in one round.

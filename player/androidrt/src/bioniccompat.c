@@ -21,7 +21,9 @@
 #include <math.h>
 #include <netdb.h>
 #include <poll.h>
+#include <dlfcn.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -40,6 +42,13 @@
 #include "bioniccompat.h"
 
 #define CT_TAG "[androidrt] "
+
+/* Signal-handler guard: defined below the symbol table's users, declared here
+ * because the libc symbol table names them first. */
+struct sigaction;
+typedef void (*apak_sighandler_t)(int);
+static int bw_sigaction(int sig, const struct sigaction *act, struct sigaction *old);
+static apak_sighandler_t bw_signal(int sig, apak_sighandler_t handler);
 
 extern int __xpg_strerror_r(int errnum, char *buf, size_t len);
 extern int __register_atfork(void (*prepare)(void), void (*parent)(void), void (*child)(void), void *dso);
@@ -299,13 +308,22 @@ static FILE *bw_funopen(const void *cookie, int (*rd)(void *, char *, int), int 
 }
 
 /* ── ctype: bionic's (OpenBSD) table-driven macros ──────────────────── */
-static char g_ctype[257];
-static short g_tolower[257], g_toupper[257];
+static char g_ctypeTab[257];
+static short g_tolowerTab[257], g_toupperTab[257];
+/* bionic's ctype.h declares these as pointers to the tables
+ * (`extern const char* _ctype_;`), not as the arrays: code compiled for
+ * Android loads the pointer from the GOT and then indexes the table, so an
+ * array exported under that name makes the title read the table's own first
+ * bytes as an address (SuperTux's FL_FindLocale faulted exactly there, with
+ * 0x2020202020202000 in hand — the flags of NUL and the control characters). */
+static const char *const g_ctype = g_ctypeTab;
+static const short *const g_tolower = g_tolowerTab;
+static const short *const g_toupper = g_toupperTab;
 
 static void ctypeInit(void) {
     int c;
-    g_ctype[0] = 0;
-    g_tolower[0] = g_toupper[0] = -1; /* EOF */
+    g_ctypeTab[0] = 0;
+    g_tolowerTab[0] = g_toupperTab[0] = -1; /* EOF */
     for (c = 0; c < 256; c++) {
         int f = 0;
         if (c < 128) {
@@ -318,9 +336,9 @@ static void ctypeInit(void) {
             if ((c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f')) f |= 0x40; /* _X */
             if (c == ' ') f |= 0x80;                                      /* _B */
         }
-        g_ctype[c + 1] = (char)f;
-        g_tolower[c + 1] = (short)((c >= 'A' && c <= 'Z') ? c + 32 : c);
-        g_toupper[c + 1] = (short)((c >= 'a' && c <= 'z') ? c - 32 : c);
+        g_ctypeTab[c + 1] = (char)f;
+        g_tolowerTab[c + 1] = (short)((c >= 'A' && c <= 'Z') ? c + 32 : c);
+        g_toupperTab[c + 1] = (short)((c >= 'a' && c <= 'z') ? c - 32 : c);
     }
 }
 
@@ -431,6 +449,35 @@ static size_t bw_strlcat(char *dst, const char *src, size_t size) {
     if (dlen == size) return size + strlen(src);
     return dlen + bw_strlcpy(dst + dlen, src, size - dlen);
 }
+/* bionic's libc also carries the wide strlcpy/strlcat pair (BSD's, as in
+ * Windows-compat shims and Minetest's own wchar paths); a library that needs
+ * them gets the same truncation contract as strlcpy/strlcat, not a trap. */
+static size_t bw_wcslcpy(wchar_t *dst, const wchar_t *src, size_t size) {
+    size_t len = wcslen(src);
+    if (size) {
+        size_t n = len < size - 1 ? len : size - 1;
+        wmemcpy(dst, src, n);
+        dst[n] = L'\0';
+    }
+    return len;
+}
+static size_t bw_wcslcat(wchar_t *dst, const wchar_t *src, size_t size) {
+    size_t dlen = wcsnlen(dst, size);
+    if (dlen == size) return size + wcslen(src);
+    return dlen + bw_wcslcpy(dst + dlen, src, size - dlen);
+}
+/* bionic's setlocale never answers NULL: an unavailable locale falls back to
+ * "C", and "" (the environment's) on a device resolves to the system locale.
+ * A host libc can answer NULL for a locale it does not ship, and code that
+ * follows the C standard's "must not be NULL for a supported category" — FLTK,
+ * which SuperTux links for its level editor — then dereferences it. Answer
+ * "C.UTF-8" for every category, which is what this runtime's strings are. */
+static char *bw_setlocale(int category, const char *locale) {
+    (void)category;
+    (void)locale;
+    return (char *)"C.UTF-8";
+}
+
 static size_t bw___strlcpy_chk(char *dst, const char *src, size_t supplied, size_t dstLen) {
     if (supplied > dstLen) apak_compatFatal("strlcpy: prevented %zu-byte write into %zu-byte buffer", supplied, dstLen);
     return bw_strlcpy(dst, src, supplied);
@@ -728,7 +775,17 @@ static int bw_pthread_atfork(void (*prepare)(void), void (*parent)(void), void (
 /* The canary for GCC-era NDK libraries, which read a global instead of the
  * TLS slot (see apak_tls). Any value works as long as it never changes. */
 static uintptr_t g_stackChkGuard = APAK_STACK_GUARD;
-static void bw___stack_chk_fail(void) { apak_compatFatal("stack corruption detected (-fstack-protector)"); }
+int apak_ldDescribeAddr(const void *addr, char *out, size_t cap) __attribute__((weak));
+
+static void bw___stack_chk_fail(void) {
+    /* The caller is the function whose canary did not match; naming it is the
+     * difference between "stack corruption" and which frame overflowed. */
+    char where[320] = "(unknown)";
+    void *ret = __builtin_return_address(0);
+    if (apak_ldDescribeAddr) apak_ldDescribeAddr(ret, where, sizeof where);
+    apak_compatFatal("stack corruption detected (-fstack-protector) in %s (return 0x%lx)", where,
+                     (unsigned long)(uintptr_t)ret);
+}
 
 static int g_isthreaded = 1;
 static unsigned g_pageSizeVar = 4096;
@@ -1003,7 +1060,7 @@ const ApakSym apak_libcOverrides[] = {
     SYM("vfwprintf", bw_vfwprintf), SYM("__fgets_chk", bw___fgets_chk), SYM("__fread_chk", bw___fread_chk),
     SYM("__fwrite_chk", bw___fwrite_chk), SYM("funopen", bw_funopen), SYM("funopen64", bw_funopen),
     /* ctype tables */
-    SYM("_ctype_", g_ctype), SYM("_tolower_tab_", g_tolower), SYM("_toupper_tab_", g_toupper),
+    SYM("_ctype_", &g_ctype), SYM("_tolower_tab_", &g_tolower), SYM("_toupper_tab_", &g_toupper),
     /* constants that differ */
     SYM("sysconf", bw_sysconf), SYM("getpagesize", bw_getpagesize),
     SYM("strerror_r", bw_strerror_r), SYM("__gnu_strerror_r", bw___gnu_strerror_r),
@@ -1044,6 +1101,10 @@ const ApakSym apak_libcOverrides[] = {
 
 const ApakSym apak_libcFallbacks[] = {
     SYM("strlcpy", bw_strlcpy), SYM("strlcat", bw_strlcat),
+    SYM("wcslcpy", bw_wcslcpy), SYM("wcslcat", bw_wcslcat),
+    SYM("setlocale", bw_setlocale),
+    SYM("sigaction", bw_sigaction),
+    SYM("signal", bw_signal),
     SYM("arc4random", bw_arc4random), SYM("arc4random_buf", bw_arc4random_buf),
     SYM("arc4random_uniform", bw_arc4random_uniform), SYM("getrandom", bw_getrandom),
     SYM("getentropy", bw_getentropy), SYM("gettid", bw_gettid), SYM("tgkill", bw_tgkill),
@@ -1128,6 +1189,71 @@ static void buildTablesLocked(void) {
     free(g_fall);
     g_over = mergeTables(over, n, &g_nover);
     g_fall = mergeTables(fall, 3, &g_nfall);
+}
+
+/* ── a title's own crash handler ───────────────────────────────────────
+ * Engines install their own SIGSEGV/SIGBUS handlers (SDL's NDK crash logger,
+ * Cataclysm's debug handler, SRB2's). Installing one used to replace the
+ * runner's reporter, so a run that died said "uncaught target signal 11" and
+ * no pc — the fault went unnamed exactly when it mattered. When a title sets
+ * a handler for one of those signals, the runtime records that action and
+ * keeps its own reporter installed; the reporter prints the named fault and
+ * then restores the title's handler and returns, so the faulting instruction
+ * re-fires into the title's handler and the run continues the way it would
+ * have. Shape-based: any sigaction/signal call for those signals.
+ * The real libc entry points come from the libc object itself, not from this
+ * executable's export table (which would find these wrappers again). */
+static struct sigaction g_gameSa[NSIG];
+static volatile sig_atomic_t g_gameSaSet[NSIG];
+static int g_sigGuard;
+static int (*real_sigaction_fn)(int, const struct sigaction *, struct sigaction *);
+
+static int crashSignalTracked(int sig) {
+    return sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE || sig == SIGABRT;
+}
+
+static int realSigaction(int sig, const struct sigaction *act, struct sigaction *old) {
+    if (!real_sigaction_fn) {
+        void *libc = dlopen("libc.so.6", RTLD_LAZY | RTLD_NOLOAD);
+        real_sigaction_fn = libc ? (int (*)(int, const struct sigaction *, struct sigaction *))dlsym(
+                                       libc, "sigaction")
+                                 : NULL;
+        if (!real_sigaction_fn) real_sigaction_fn = (int (*)(int, const struct sigaction *, struct sigaction *))dlsym(
+            RTLD_DEFAULT, "__sigaction");
+        if (!real_sigaction_fn) return -1;
+    }
+    return real_sigaction_fn(sig, act, old);
+}
+
+void apak_compatSigGuardEnable(void) { g_sigGuard = 1; }
+
+int apak_compatGameSigaction(int sig, struct sigaction *out) {
+    if (sig <= 0 || sig >= NSIG || !g_gameSaSet[sig]) return 0;
+    if (out) *out = g_gameSa[sig];
+    return 1;
+}
+
+void apak_compatRestoreGameSigaction(int sig) {
+    if (sig <= 0 || sig >= NSIG || !g_gameSaSet[sig]) return;
+    realSigaction(sig, &g_gameSa[sig], NULL);
+}
+
+static int bw_sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
+    if (g_sigGuard && act && crashSignalTracked(sig)) {
+        g_gameSa[sig] = *act;
+        g_gameSaSet[sig] = 1;
+        return realSigaction(sig, NULL, old);
+    }
+    return realSigaction(sig, act, old);
+}
+
+static apak_sighandler_t bw_signal(int sig, apak_sighandler_t handler) {
+    struct sigaction sa, old;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = handler;
+    sigemptyset(&sa.sa_mask);
+    if (bw_sigaction(sig, &sa, &old) != 0) return (apak_sighandler_t)SIG_ERR;
+    return (old.sa_flags & SA_SIGINFO) ? (apak_sighandler_t)old.sa_sigaction : old.sa_handler;
 }
 
 void apak_compatInit(void) {

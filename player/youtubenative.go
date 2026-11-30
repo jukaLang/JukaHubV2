@@ -374,10 +374,10 @@ func ytMuxedURL(formats []ytPlayerFormat, maxHeight int) string {
 }
 
 // youtubeNativeStream resolves a video id to a direct stream URL, asking each
-// client in ytNativeClients that is not cooling down. The second return value
+// client in the active table that is not cooling down. The second return value
 // is false whenever the helper should be asked instead.
 func youtubeNativeStream(ctx context.Context, videoID string, maxHeight int) (string, bool) {
-	for _, client := range ytNativeClients {
+	for _, client := range ytActiveClients() {
 		if ctx.Err() != nil {
 			return "", false
 		}
@@ -524,7 +524,7 @@ func ytNativeStreamAccepted(ctx context.Context, clientName, direct string) bool
 // ytNativeClientUserAgent returns the user agent a native client announces, or
 // "" for a name the table does not know.
 func ytNativeClientUserAgent(clientName string) string {
-	for _, c := range ytNativeClients {
+	for _, c := range ytActiveClients() {
 		if c.name == clientName {
 			return c.userAgent
 		}
@@ -556,7 +556,7 @@ func ytFirstBytes(ctx context.Context, direct, userAgent string) (int, bool, err
 // ytNativeCooldownKey includes the client version so a new version does not
 // inherit a refusal earned by the retired one.
 func ytNativeCooldownKey(clientName string) string {
-	for _, client := range ytNativeClients {
+	for _, client := range ytActiveClients() {
 		if client.name == clientName {
 			return "ytnative:" + client.name + "@" + client.version
 		}
@@ -709,6 +709,7 @@ func ytNativeAllowed() bool {
 	if ytNativeOff {
 		return false
 	}
+	ytClientTableEnsure()
 	now := time.Now()
 	ytSessionMu.Lock()
 	bootstrapBlocked := now.Before(ytBootstrapBlockedUntil)
@@ -716,7 +717,7 @@ func ytNativeAllowed() bool {
 	if bootstrapBlocked {
 		return false
 	}
-	for _, client := range ytNativeClients {
+	for _, client := range ytActiveClients() {
 		if ytNativeClientAllowed(client.name, now) {
 			return true
 		}

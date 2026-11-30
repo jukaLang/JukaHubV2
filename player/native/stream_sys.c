@@ -382,6 +382,35 @@ static bool read_long(const char *path, long *value)
     return true;
 }
 
+bool ss_volume_level_from(const char *json, int *pct)
+{
+    if(!json || !pct) return false;
+    /* The exact key: "hpvol" (headphones) is another level, and no other key
+     * in the file is the speaker's. */
+    for(const char *at = json; (at = strstr(at, "\"vol\"")) != NULL; at += 5) {
+        const char *p = at + 5;
+        while(*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+        if(*p != ':') continue;
+        p++;
+        while(*p == ' ' || *p == '\t') p++;
+        if(*p < '0' || *p > '9') continue;
+        long step = 0;
+        while(*p >= '0' && *p <= '9' && step <= 1000) step = step * 10 + (*p++ - '0');
+        if(step > 20) step = 20; /* the firmware's own scale, 0..20 */
+        *pct = (int)(step * 5);
+        return true;
+    }
+    return false;
+}
+
+bool ss_read_volume_level(const char *path, int *pct)
+{
+    if(!path || !path[0]) return false;
+    char text[8192];
+    if(!read_text(path, text, sizeof(text))) return false;
+    return ss_volume_level_from(text, pct);
+}
+
 static bool is_dir(const char *path)
 {
     struct stat st;

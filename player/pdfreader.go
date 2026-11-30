@@ -636,7 +636,7 @@ func pdfWordWrap(font *ttf.Font, text string, maxWidth int32) []string {
 	var currentWidth int32
 
 	for _, word := range words {
-		ww, _, _ := font.SizeUTF8(word + " ")
+		ww, _, _ := font.SizeUTF8(word + " ") // i18n-raw-content
 		if currentWidth+int32(ww) > maxWidth && currentLine.Len() > 0 {
 			lines = append(lines, currentLine.String())
 			currentLine.Reset()

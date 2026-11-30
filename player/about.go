@@ -122,7 +122,7 @@ func renderAbout(renderer *sdl.Renderer, config *Config) {
 	// its value ("Compiledunknown" was the old bug).
 	labelW := int32(0)
 	for _, line := range info {
-		if lw, _, _ := font.SizeUTF8(line.label); int32(lw) > labelW {
+		if lw, _, _ := measureUIText(font, line.label); int32(lw) > labelW {
 			labelW = int32(lw)
 		}
 	}
@@ -146,7 +146,7 @@ func renderAbout(renderer *sdl.Renderer, config *Config) {
 	}
 	for _, c := range credits {
 		renderText(renderer, config, font, c.name, WithAlpha(ColorAccent, 230), creditsRect.X+24, y)
-		nameW, _, _ := font.SizeUTF8(c.name)
+		nameW, _, _ := measureUIText(font, c.name)
 		// The role shares the line with the name; a long device name must not
 		// push it through the card border.
 		roleW := creditsRect.W - 48 - int32(nameW)
@@ -161,7 +161,7 @@ func renderAbout(renderer *sdl.Renderer, config *Config) {
 	deviceRows := aboutDeviceRows(deviceIdentityReport())
 	devLabelW := int32(0)
 	for _, row := range deviceRows {
-		if lw, _, _ := font.SizeUTF8(row.label); int32(lw) > devLabelW {
+		if lw, _, _ := measureUIText(font, row.label); int32(lw) > devLabelW {
 			devLabelW = int32(lw)
 		}
 	}
@@ -257,7 +257,7 @@ func aboutBrandTextWidth(config *Config, h UIPageHeader) int32 {
 		if font == nil {
 			continue
 		}
-		if w, _, err := font.SizeUTF8(line.text); err == nil && int32(w) > widest {
+		if w, _, err := measureUIText(font, line.text); err == nil && int32(w) > widest {
 			widest = int32(w)
 		}
 	}

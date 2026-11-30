@@ -301,7 +301,7 @@ func renderUnitConverter(renderer *sdl.Renderer, config *Config, element Element
 		unitCategoryRects = append(unitCategoryRects, sdl.Rect{X: cx, Y: catY, W: catW, H: catH})
 		if font != nil {
 			label := ellipsize(font, catLabels[cat], catW-12)
-			lw, _, _ := font.SizeUTF8(label)
+			lw, _, _ := measureUIText(font, label)
 			var tc sdl.Color
 			if cat == unitCategory {
 				tc = ColorTextPrimary()
@@ -353,9 +353,9 @@ func renderUnitConverter(renderer *sdl.Renderer, config *Config, element Element
 	renderer.FillRect(&sdl.Rect{X: inputX + 8, Y: rowY + rowH - 2, W: inputW - 16, H: 2})
 
 	if font != nil {
-		fw, _, _ := font.SizeUTF8(unitFrom)
+		fw, _, _ := measureUIText(font, unitFrom)
 		renderText(renderer, config, font, unitFrom, ColorTextPrimary(), fromX+(rowW-int32(fw))/2, rowY+12)
-		tw, _, _ := font.SizeUTF8(unitTo)
+		tw, _, _ := measureUIText(font, unitTo)
 		renderText(renderer, config, font, unitTo, ColorTextPrimary(), toX+(rowW-int32(tw))/2, rowY+12)
 		display := unitInputValue
 		if display == "" {
@@ -392,7 +392,7 @@ func renderUnitConverter(renderer *sdl.Renderer, config *Config, element Element
 		if resultText == "" {
 			resultText = "Result will appear here"
 		}
-		rw, _, _ := font.SizeUTF8(resultText)
+		rw, _, _ := measureUIText(font, resultText)
 		renderText(renderer, config, font, resultText, ColorTextPrimary(), inputX+(inputW-int32(rw))/2, resultY+18)
 	}
 

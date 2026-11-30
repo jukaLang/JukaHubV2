@@ -261,7 +261,7 @@ func bootLockDrawEntry(renderer *sdl.Renderer, f bootLockFontSet, cx, y, h int32
 		return
 	}
 	if bootLock.kind == bootLockKindPassword {
-		label := "Press A to type"
+		label := hintSentence("Press %s to type", "A", "Type")
 		if bootLockWaitLeft() > 0 && (bootLock.mode == bootLockModeLocked || bootLock.step == bootLockStepCurrent) {
 			label = "Wait for the timer"
 		}
@@ -380,6 +380,18 @@ func bootLockDrawFooter(renderer *sdl.Renderer, config *Config) {
 	pad := scaleX(16, screenWidth)
 	plan := cachedFooterPlan(config, bootLockHints(config), band.W-2*pad)
 	vkDrawHintPlan(renderer, config, plan, band)
+}
+
+// bootLockPowerHit is the power row under a point, for a PC mouse
+// (bootLockEvent). The rects are the last frame's; bootLockOpenPower empties
+// them, so a click before the first draw hits nothing.
+func bootLockPowerHit(x, y int32) (int, bool) {
+	for i, r := range bootLock.powerRects {
+		if pointInRect(x, y, r) {
+			return i, true
+		}
+	}
+	return 0, false
 }
 
 // bootLockDrawPower is the power choices over the lock.

@@ -23,10 +23,15 @@ package main
 // A key without a placeholder is an exact match. A key with %d (digits) or %s
 // (any text) is a pattern: "Deleted %d files" matches "Deleted 3 files" and
 // becomes "Se eliminaron 3 archivos". A value may reorder the captures with
-// %[2]s. A %s capture that is itself a catalogue key is translated too, so
-// "Weather: %s" turns "Weather: On" into "Tiempo: Activado". Two more cheap
-// rules cover the way the UI joins words: "Label: value" (a toast or read-out
-// whose label is a key) and "part · part" (a detail line made of known parts).
+// %[2]s. A key with exactly one %d may instead have an object as its value
+// with CLDR categories ("one", "few", "many", "other"); the count the pattern
+// captured picks the form (pluralForm, i18n_plural.go), so the AutoEq panel's
+// "%d headphones" draws "1 навушник", "2 навушника" or "5 наушників" with no
+// call-site change. A %s capture that is itself a catalogue key is translated
+// too, so "Weather: %s" turns "Weather: On" into "Tiempo: Activado". Two more
+// cheap rules cover the way the UI joins words: "Label: value" (a toast or
+// read-out whose label is a key) and "part · part" (a detail line made of
+// known parts).
 //
 // What is NOT translated: content. Web pages draw through drawTextRun (raw),
 // the PDF viewer and the boot film rasterise on their own, chat bubbles, file
@@ -36,12 +41,24 @@ package main
 // price of not touching every call site. A web form's button that is clipped
 // through ellipsize is translated the same way when its label is a key.
 //
-// Not covered yet: text measured with font.SizeUTF8 directly instead of
-// measureText (~340 sites, mostly inside screens) is laid out at the English
-// width while the translation is drawn; left-aligned text is unaffected, a
-// centred one sits slightly off. Those sites move to measureText as screens
-// are touched. The boot film (bootliquid.go) and the PDF viewer rasterise
-// their own text and stay English/raw.
+// The measurement sweep converted 321 of the 398 direct font.SizeUTF8 calls
+// (289 through the font parameter, 109 through other receivers such as
+// medFont and small), 321 now measure through measureUIText (the translated,
+// cached measureText path), so a centred, right-aligned, wrapped or
+// ellipsized translated label is laid out at the width it is drawn at. Of the
+// 77 raw calls that remain, 71 are content that must draw as written — web
+// page text, the PDF viewer, the editor, chat, file names, lyrics, terminal
+// and text-browser content, and measureTextRaw's own TTF call. 48 are marked
+// i18n-raw-content and 23 are the web renderer's webpage*.go files, content by
+// file. The other 6 are UI in the shared community.go (row hint, panel footer,
+// QR label, message, "Saved locally" line and footer), measured at English
+// width while drawn translated; they are the restated I18N-1 backlog task,
+// not content.
+// TestNoUnmarkedRawTextMeasurement fails on a new unmarked call, and
+// TestTranslatedLabelMeasuresAndWrapsAtTranslatedWidth pins that a translated
+// label is measured and clipped at its translated width. The boot film
+// (bootliquid.go) and the PDF viewer rasterise their own text and stay
+// English/raw.
 //
 // Cost. The render path runs every frame on the Smart Pro's A133P. English is
 // the default and the fast path: one atomic load and a nil check, no lookup,
@@ -61,9 +78,13 @@ import (
 	"embed"
 	"encoding/json"
 	"io/fs"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode"
+
+	"jukahub/JukaHub/internal/uikey"
 
 	"github.com/veandco/go-sdl2/sdl"
 	"github.com/veandco/go-sdl2/ttf"
@@ -104,11 +125,13 @@ var uiLanguages = []uiLanguage{
 	{"zh-CN", "简体中文", "Chinese (Simplified)"},
 }
 
-// uiCatalogFile is the decoded shape of one i18n/<code>.json.
+// uiCatalogFile is the decoded shape of one i18n/<code>.json. A strings value
+// is either a translated string or, for a counted key, an object of CLDR
+// plural forms (one/few/many/other).
 type uiCatalogFile struct {
-	Language string            `json:"language"`
-	Name     string            `json:"name"`
-	Strings  map[string]string `json:"strings"`
+	Language string                     `json:"language"`
+	Name     string                     `json:"name"`
+	Strings  map[string]json.RawMessage `json:"strings"`
 }
 
 // uiPattern is one catalogue key with placeholders, split for matching: lits
@@ -118,6 +141,9 @@ type uiPattern struct {
 	lits  []string
 	kinds []byte
 	value string
+	// plurals holds a counted key's forms by CLDR category, chosen from the
+	// first %d the pattern captures. A plain pattern leaves it nil.
+	plurals map[string]string
 }
 
 // uiCatalog is one loaded language.
@@ -260,7 +286,7 @@ func (c *uiCatalog) translateSlow(s string) string {
 // It returns s itself when nothing applies.
 func (c *uiCatalog) applyRules(s string) string {
 	for i := range c.patterns {
-		if out, ok := c.patterns[i].apply(s, c.exact); ok {
+		if out, ok := c.patterns[i].apply(s, c.exact, c.code); ok {
 			return out
 		}
 	}
@@ -288,7 +314,7 @@ func (c *uiCatalog) piece(p string) string {
 		return t
 	}
 	for i := range c.patterns {
-		if out, ok := c.patterns[i].apply(p, c.exact); ok {
+		if out, ok := c.patterns[i].apply(p, c.exact, c.code); ok {
 			return out
 		}
 	}
@@ -316,7 +342,7 @@ func (c *uiCatalog) labelValue(s string) string {
 
 // apply matches s against the pattern and fills in the translation. The
 // literal runs are matched left to right, each at its first occurrence.
-func (p *uiPattern) apply(s string, exact map[string]string) (string, bool) {
+func (p *uiPattern) apply(s string, exact map[string]string, lang string) (string, bool) {
 	n := len(p.kinds)
 	first, last := p.lits[0], p.lits[n]
 	if len(s) < len(first)+len(last)+n || !strings.HasPrefix(s, first) || !strings.HasSuffix(s, last) {
@@ -347,7 +373,108 @@ func (p *uiPattern) apply(s string, exact map[string]string) (string, bool) {
 		}
 		caps = append(caps, cp)
 	}
-	return uiFill(p.value, caps), true
+	tmpl := p.value
+	if len(p.plurals) > 0 {
+		n, ok := uiPluralCount(p.kinds, caps)
+		if !ok {
+			return "", false
+		}
+		tmpl = uiPluralForm(p.plurals, pluralForm(lang, n))
+		if tmpl == "" {
+			return "", false
+		}
+	}
+	return uiFill(tmpl, caps), true
+}
+
+// uiPluralCategory reports whether cat is a CLDR cardinal category pluralForm
+// can return for a shipped language.
+func uiPluralCategory(cat string) bool {
+	return uikey.PluralCategory(cat)
+}
+
+// uiPluralKeyKinds reports whether a key's placeholders name exactly one %d,
+// the count that chooses a plural form.
+func uiPluralKeyKinds(kinds []byte) bool {
+	d := 0
+	for _, k := range kinds {
+		if k == 'd' {
+			d++
+		}
+	}
+	return d == 1
+}
+
+// uiPluralFallbacks are tried when the requested category has no form.
+var uiPluralFallbacks = [...]string{"other", "many", "few", "one"}
+
+// uiPluralForm picks the form for category, falling back to "other" and then
+// to any form the catalogue has: a translator need not fill every category,
+// and English is the last fallback (an empty return leaves the string as it
+// is).
+func uiPluralForm(forms map[string]string, category string) string {
+	if v := forms[category]; v != "" {
+		return v
+	}
+	for _, cat := range uiPluralFallbacks {
+		if v := forms[cat]; v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// uiPluralCount reads the first %d capture as a count. Grouped digits (the
+// separators formatNumber uses, with or without a no-break space) are
+// accepted; a decimal or unreadable capture is not a count, so the plural
+// pattern does not apply and the string stays English.
+func uiPluralCount(kinds []byte, caps []string) (int, bool) {
+	for i, kind := range kinds {
+		if kind != 'd' {
+			continue
+		}
+		return uiUngroup(caps[i])
+	}
+	return 0, false
+}
+
+// uiUngroup turns a grouped whole number ("12,345", "1.234.567", "12 345")
+// into its digits: one separator, used in three-digit groups after a leading
+// group of one to three digits. A decimal ("1,5") is not a count.
+func uiUngroup(s string) (int, bool) {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, s)
+	sep := byte(0)
+	var digits strings.Builder
+	group := 0
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		switch {
+		case b >= '0' && b <= '9':
+			digits.WriteByte(b)
+			group++
+		case b == ',' || b == '.':
+			if (sep != 0 && b != sep) || group == 0 || (sep == 0 && group > 3) || (sep != 0 && group != 3) {
+				return 0, false
+			}
+			sep = b
+			group = 0
+		default:
+			return 0, false
+		}
+	}
+	if group == 0 || (sep != 0 && group != 3) {
+		return 0, false
+	}
+	n, err := strconv.Atoi(digits.String())
+	if err != nil {
+		return 0, false
+	}
+	return n, true
 }
 
 // uiIsNumber accepts the numbers the UI prints: digits with an optional sign
@@ -413,74 +540,16 @@ func uiFill(tmpl string, caps []string) string {
 	return b.String()
 }
 
-// uiParsePattern splits a key with placeholders. ok is false for a key with
-// no placeholder (an exact key) or with two placeholders side by side, which
-// cannot be matched unambiguously.
+// uiParsePattern splits a key with placeholders; uikey.Parse holds the rules
+// and tools/i18n-gaps uses the same function.
 func uiParsePattern(key string) (lits []string, kinds []byte, ok bool) {
-	start := 0
-	for i := 0; i+1 < len(key); i++ {
-		if key[i] != '%' {
-			continue
-		}
-		switch key[i+1] {
-		case 'd', 's':
-			lits = append(lits, key[start:i])
-			kinds = append(kinds, key[i+1])
-			start = i + 2
-			i++
-		case '%':
-			i++
-		}
-	}
-	if len(kinds) == 0 {
-		return nil, nil, false
-	}
-	lits = append(lits, key[start:])
-	for i := 1; i < len(lits)-1; i++ {
-		if lits[i] == "" {
-			return nil, nil, false
-		}
-	}
-	// A key that is (almost) all placeholder ("%s", "%d %s") would match
-	// every label on screen.
-	if len(strings.TrimSpace(strings.Join(lits, ""))) < 3 {
-		return nil, nil, false
-	}
-	// "Word %s" with nothing after the capture would also rewrite a game
-	// title or file name that merely starts with that word ("Hidden Dragon"
-	// → "Dragon oculto", "Still Life" → "Aún Life"). Only progress verbs
-	// ("Launching %s", "Fetching %s"), which titles do not start with, keep
-	// that shape; other one-word prefixes stay English.
-	if len(kinds) == 1 && kinds[0] == 's' && lits[1] == "" {
-		if w := lits[0]; strings.Count(w, " ") == 1 && strings.HasSuffix(w, " ") && !strings.HasSuffix(w, "ing ") {
-			return nil, nil, false
-		}
-	}
-	return lits, kinds, true
+	return uikey.Parse(key)
 }
 
 // uiPlaceholders lists a string's placeholder letters in order (%[n]x counts
 // as x); the catalogue test compares a key's with its value's.
 func uiPlaceholders(s string) []byte {
-	var out []byte
-	for i := 0; i+1 < len(s); i++ {
-		if s[i] != '%' {
-			continue
-		}
-		switch c := s[i+1]; c {
-		case 'd', 's':
-			out = append(out, c)
-			i++
-		case '%':
-			i++
-		case '[':
-			if i+4 < len(s) && s[i+3] == ']' && (s[i+4] == 'd' || s[i+4] == 's') {
-				out = append(out, s[i+4])
-				i += 4
-			}
-		}
-	}
-	return out
+	return uikey.Placeholders(s)
 }
 
 // uiParseCatalog decodes one catalogue file. Empty values are dropped (they
@@ -495,15 +564,51 @@ func uiParseCatalog(code string, data []byte) (*uiCatalog, error) {
 		exact: make(map[string]string, len(f.Strings)),
 		slow:  make(map[string]string, 256),
 	}
-	for k, v := range f.Strings {
-		if k == "" || strings.TrimSpace(v) == "" {
+	for k, raw := range f.Strings {
+		if k == "" {
+			continue
+		}
+		var v string
+		if err := json.Unmarshal(raw, &v); err != nil {
+			// A plural value: an object of CLDR forms for a key with exactly
+			// one %d count. A form whose placeholders do not match the key is
+			// dropped, as a plain value's would be.
+			var forms map[string]string
+			if json.Unmarshal(raw, &forms) != nil {
+				continue
+			}
+			lits, kinds, ok := uiParsePattern(k)
+			if !ok || !uiPluralKeyKinds(kinds) {
+				continue
+			}
+			valid := make(map[string]string, len(forms))
+			for cat, form := range forms {
+				if !uiPluralCategory(cat) || strings.TrimSpace(form) == "" {
+					continue
+				}
+				if !uikey.SamePlaceholders(kinds, form) {
+					continue
+				}
+				valid[cat] = form
+			}
+			if len(valid) > 0 {
+				c.patterns = append(c.patterns, uiPattern{lits: lits, kinds: kinds, plurals: valid})
+			}
+			continue
+		}
+		if strings.TrimSpace(v) == "" {
 			continue
 		}
 		if lits, kinds, ok := uiParsePattern(k); ok {
-			if string(uiSortedBytes(uiPlaceholders(v))) != string(uiSortedBytes(kinds)) {
+			if !uikey.SamePlaceholders(kinds, v) {
 				continue
 			}
 			c.patterns = append(c.patterns, uiPattern{lits: lits, kinds: kinds, value: v})
+			continue
+		}
+		// An exact key's translation has nothing to fill its placeholders
+		// from: drawn as stored, "%s and %s" would appear verbatim on screen.
+		if len(uiPlaceholders(v)) != 0 {
 			continue
 		}
 		c.exact[k] = v
@@ -512,17 +617,6 @@ func uiParseCatalog(code string, data []byte) (*uiCatalog, error) {
 	// before "Deleted %s".
 	sortPatternsBySpecificity(c.patterns)
 	return c, nil
-}
-
-// uiSortedBytes is a sorted copy, for comparing placeholder multisets.
-func uiSortedBytes(b []byte) []byte {
-	out := append([]byte(nil), b...)
-	for i := 1; i < len(out); i++ {
-		for j := i; j > 0 && out[j] < out[j-1]; j-- {
-			out[j], out[j-1] = out[j-1], out[j]
-		}
-	}
-	return out
 }
 
 // sortPatternsBySpecificity orders patterns by the length of their literal

@@ -1131,6 +1131,8 @@ func discordCreds() (string, string) {
 			discordStatus = "Discord: token is not encrypted"
 		} else if err.Error() == "discord_token: empty encrypted value" {
 			discordStatus = "Discord: token is empty"
+		} else if strings.Contains(err.Error(), "another device") {
+			discordStatus = "Discord: token was encrypted on another device; enter it again"
 		} else if strings.HasPrefix(err.Error(), "discord_token: decryption failed") {
 			discordStatus = "Discord: token decryption failed"
 		} else {
@@ -1170,37 +1172,39 @@ func discordChannel() string {
 // gateway. It is a variable so tests can point it at a stub server.
 var discordAPIBase = "https://discord.com/api/v10"
 
-// discordTokenType returns the configured token type. Bot is the default: a
-// user (self-bot) token violates Discord's terms, so it must be opt-in.
+// discordTokenType returns the configured token type. Bot is the default; the
+// only other accepted credential is an OAuth bearer token. A user (self-bot)
+// token violates Discord's terms and is deliberately unsupported, so an old
+// "user" setting normalizes to bot rather than trying a bare token.
 func discordTokenType() string {
 	if appConfig == nil {
 		return "bot"
 	}
 	if t, ok := appConfig.Variables.Custom["discord_token_type"].(string); ok {
-		if t = strings.TrimSpace(t); t != "" {
-			return t
-		}
+		return normalizeDiscordTokenType(t)
 	}
 	return "bot"
 }
 
-// discordAuthCandidates lists the Authorization header values to try, best
-// first. Discord expects "Bot <token>" for bot tokens and a bare token for user
-// tokens. A bot token stored with type "user" is a common misconfiguration and
-// would otherwise fail with a bare 401, so the other form is always tried too.
+// discordAuthCandidates lists the Authorization header value to use. Discord
+// expects "Bot <token>" for bot tokens and "Bearer <token>" for OAuth tokens;
+// a bare token is a user token and is never sent.
 func discordAuthCandidates(token, tokenType string) []string {
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return nil
 	}
-	if strings.HasPrefix(token, "Bot ") || strings.HasPrefix(token, "Bearer ") {
+	bearer := strings.EqualFold(normalizeDiscordTokenType(tokenType), "bearer")
+	if bearer {
+		if strings.HasPrefix(token, "Bearer ") {
+			return []string{token}
+		}
+		return []string{"Bearer " + strings.TrimSpace(strings.TrimPrefix(token, "Bot "))}
+	}
+	if strings.HasPrefix(token, "Bot ") {
 		return []string{token}
 	}
-	bot := "Bot " + token
-	if strings.EqualFold(tokenType, "user") {
-		return []string{token, bot}
-	}
-	return []string{bot, token}
+	return []string{"Bot " + strings.TrimSpace(strings.TrimPrefix(token, "Bearer "))}
 }
 
 // discordTokenWorks performs a read-only GET /users/@me with one header value.
@@ -1245,13 +1249,10 @@ func discordValidateToken(token, tokenType string) (string, error) {
 			return "", err
 		}
 		if ok {
-			if strings.HasPrefix(auth, "Bot ") && strings.EqualFold(tokenType, "user") {
-				logDebug("discord", "Token is configured as a user token but Discord accepted it as a bot token")
-			}
 			return auth, nil
 		}
 	}
-	return "", fmt.Errorf("token rejected by Discord (revoked, or not a valid bot token)")
+	return "", fmt.Errorf("token rejected by Discord (revoked, or not a valid bot or OAuth token)")
 }
 
 // discordMessageParts returns the sender and text for a Discord message,
@@ -2193,7 +2194,7 @@ func renderChat(renderer *sdl.Renderer, config *Config, element Element) {
 // ellipsizeLine trims a line until it fits with a trailing ellipsis.
 func ellipsizeLine(font *ttf.Font, line string, maxW int32) string {
 	measure := func(v string) int32 {
-		w, _, _ := font.SizeUTF8(v)
+		w, _, _ := font.SizeUTF8(v) // i18n-raw-content
 		return int32(w)
 	}
 	runes := []rune(line)

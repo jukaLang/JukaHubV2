@@ -229,6 +229,11 @@ func trophyCupCounts(config *Config) *trophyCupState {
 // trophyUnseenCount is the cup's count: trophies earned since the room was last
 // on screen (since JukaHub started, while it never was).
 func trophyUnseenCount(config *Config) int {
+	// Trophies off (trophy_events.go): the cup stays where the top bar puts
+	// it, but it hangs no count.
+	if !trophiesEnabledFor(config) {
+		return 0
+	}
 	return trophyCupCounts(config).n
 }
 

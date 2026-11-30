@@ -133,6 +133,10 @@ const (
 	launchFailureProfileExecutableMissing
 	launchFailureUnsupportedLauncherType
 	launchFailureRuntimeMissing
+	// launchFailureMemory: the launch did not fit in memory (AndroidPak's
+	// pre-flight, androidpak.go). The generic launcher suggestion would send
+	// the player looking for a missing runtime they already have.
+	launchFailureMemory
 )
 
 // launchFailureCause adds a stable category while preserving the underlying
@@ -175,6 +179,8 @@ func launchFailureSuggestion(err error) string {
 			return "Use a supported launcher file (.exe, .bat, .cmd, .lnk, .url or .sh), then rescan."
 		case launchFailureRuntimeMissing:
 			return "The launcher or a required runtime is missing. Reinstall the emulator, then check its BIOS/runtime setup."
+		case launchFailureMemory:
+			return "Free memory and try again: close other apps and games, or turn on Settings → Games & emulators → Extra memory (swap)."
 		}
 	}
 	// An unclassified exec.ErrNotFound comes from the command or runtime. A
@@ -287,6 +293,9 @@ func showLaunchDiagnosisReport(report gameDiagReport) {
 func closeLaunchFailureDialog() {
 	launchFailure = launchFailureState{}
 	PlayBackSound()
+	// A game whose emulator did not start it is asked again, in a different
+	// one (emupicker.go, emuPickRetryRun).
+	emuPickRetryRun()
 }
 
 // launchFailureCancel is Cancel on a report card: the card closes and nothing
@@ -734,7 +743,7 @@ func launchFailureLoadFonts(config *Config) (launchFailureFonts, bool) {
 func launchFailureWrap(st *launchFailureState, f launchFailureFonts, textW int32) {
 	measure := func(font *ttf.Font) func(string) int32 {
 		return func(s string) int32 {
-			w, _, _ := font.SizeUTF8(s)
+			w, _, _ := measureUIText(font, s)
 			return int32(w)
 		}
 	}

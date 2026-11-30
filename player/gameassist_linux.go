@@ -953,6 +953,7 @@ func (s *gaPadSession) take(now time.Time, mode gaMode, byVoice bool) {
 	gaLink.mode.Store(int32(mode))
 	gaLink.held.Store(true)
 	gaLink.request.Store(true)
+	gaNoteScreenTaken()
 	playHaptic(hapticSuccessPulse)
 	switch {
 	case mode == gaModeMenu:

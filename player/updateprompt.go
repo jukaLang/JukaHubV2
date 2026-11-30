@@ -272,7 +272,7 @@ func updatePillSize(font *ttf.Font) (int32, int32) {
 	if updatePillIconOnly() {
 		return updatePillIconWidth, updatePillHeight()
 	}
-	tw, _, _ := font.SizeUTF8(updatePillLabel)
+	tw, _, _ := measureUIText(font, updatePillLabel)
 	return updatePillTextGap + int32(tw) + updatePillRightPad, updatePillHeight()
 }
 

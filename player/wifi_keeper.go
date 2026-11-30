@@ -70,8 +70,8 @@ const (
 	wifiKeeperIdleGrace   = 15 * time.Second
 	wifiKeeperJoinWait    = 30 * time.Second
 	wifiKeeperDHCPGrace   = 4 * time.Second
-	wifiKeeperStartGrace  = 20 * time.Second
-	wifiKeeperBootQuiet   = 25 * time.Second
+	wifiKeeperStartGrace  = 5 * time.Second
+	wifiKeeperBootQuiet   = 10 * time.Second
 	wifiKeeperHandsOff    = time.Minute
 	wifiKeeperBackoffBase = 15 * time.Second
 	wifiKeeperBackoffMax  = 5 * time.Minute

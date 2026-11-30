@@ -363,6 +363,13 @@ func autoPerfHubContext(config *Config) (string, string, autoPerfClass) {
 		return "hub:synth", "Synth", autoPerfClassHeavy
 	case padsSceneActive(config):
 		return "hub:pads", "Pads", autoPerfClassHeavy
+	case realtimeAppActive(config):
+		// JukaLand, the card table, CHIP8: a picture that moves by itself and
+		// frames the player follows. Read as a menu they got a menu's 1.2 GHz
+		// start and 816 MHz floor, and their frames waited on the CPU
+		// (realtimeapps.go).
+		name := realtimeAppName(config)
+		return "hub:app:" + strings.ToLower(name), name, autoPerfClassHeavy
 	case musicSceneActive():
 		return "hub:music", "Music", autoPerfClassMedia
 	case ss.active || ambientIsActive():
@@ -530,14 +537,27 @@ func autoPerfProbe() string {
 	if len(dirs) == 0 {
 		return "this device has no CPU speed control"
 	}
+	if len(autoPerfWritablePolicyDirs(dirs)) == 0 {
+		return "this firmware does not let apps change the CPU speed"
+	}
+	return ""
+}
+
+// autoPerfWritablePolicyDirs keeps only policies whose ceiling can be opened
+// for writing. A firmware may lock one A523 cluster and leave the other
+// adjustable; that is still worth driving, instead of giving up on the whole
+// chip because one of the two policies refused.
+func autoPerfWritablePolicyDirs(dirs []string) []string {
+	var out []string
 	for _, dir := range dirs {
 		f, err := os.OpenFile(filepath.Join(dir, "scaling_max_freq"), os.O_WRONLY, 0)
 		if err != nil {
-			return "this firmware does not let apps change the CPU speed"
+			continue
 		}
-		f.Close()
+		_ = f.Close()
+		out = append(out, dir)
 	}
-	return ""
+	return out
 }
 
 // autoPerfPolicyDirs lists each cpufreq policy once (cpuN/cpufreq is a link
@@ -545,7 +565,13 @@ func autoPerfProbe() string {
 // the level table, and every other policy (the A523's second cluster) follows
 // it at the same share of its own range (autoPerfWriteLocked).
 func autoPerfPolicyDirs() []string {
-	return cpufreqFastestFirst(cpufreqPolicyDirs(cpufreqRoot))
+	dirs := cpufreqFastestFirst(cpufreqPolicyDirs(cpufreqRoot))
+	if writable := autoPerfWritablePolicyDirs(dirs); len(writable) > 0 {
+		return writable
+	}
+	// Nothing is writable (a desktop, or a probe before the policies exist):
+	// return what was found so callers can report the real state.
+	return dirs
 }
 
 // autoPerfTickOnce is one sample. It reports false once Auto has stopped.

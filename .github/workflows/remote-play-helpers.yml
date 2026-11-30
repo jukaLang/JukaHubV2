@@ -43,9 +43,9 @@ name: Remote Play helpers and AndroidRT
 # that what decides a build's output is in scripts and never in a workflow.
 #
 # What the helpers link is decided in player/native/build-helpers.sh (native
-# mode): FFmpeg, opus, json-c and libevent from pinned, checksum-verified
-# sources, all static, and OpenSSL static from Ubuntu. Those dependencies and
-# SDL2 build side by side while chiaki-ng and miniupnpc download. Each step's
+# mode): OpenSSL, FFmpeg, opus, json-c, libevent and miniupnpc from pinned,
+# checksum-verified sources, all static. Those dependencies and SDL2 build side
+# by side while chiaki-ng and the miniupnpc tarball download. Each step's
 # output goes to a log in the build root and the job log shows one line per
 # step (a failed step prints the end of its log). Only SDL2 and the C library
 # are left to the handheld, and the script fails the build if anything else is

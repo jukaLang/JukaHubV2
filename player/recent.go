@@ -156,14 +156,14 @@ func renderRecent(renderer *sdl.Renderer, config *Config, element Element) {
 		if f == nil {
 			f = font
 		}
-		mw1, _, _ := f.SizeUTF8(msg1)
-		mw2, _, _ := f.SizeUTF8(msg2)
+		mw1, _, _ := measureUIText(f, msg1)
+		mw2, _, _ := measureUIText(f, msg2)
 		renderText(renderer, config, f, msg1, ColorTextPrimary(), iconCX-int32(mw1)/2, iconCY+EmptyMsgOffset1)
 		renderText(renderer, config, f, msg2, ColorTextSecondary(), iconCX-int32(mw2)/2, iconCY+EmptyMsgOffset2)
 
 		// Action button.
 		btnLabel := "Open Media"
-		bwRaw, bhRaw, _ := f.SizeUTF8(btnLabel)
+		bwRaw, bhRaw, _ := measureUIText(f, btnLabel)
 		bw := int32(bwRaw) + SpaceLG*2
 		bh := int32(32)
 		if bw < 120 {
@@ -236,12 +236,12 @@ func renderRecent(renderer *sdl.Renderer, config *Config, element Element) {
 		if f == nil {
 			f = font
 		}
-		w, _, _ := f.SizeUTF8(label)
+		w, _, _ := f.SizeUTF8(label) // i18n-raw-content
 		if int32(w) > lw {
 			cur := ""
 			for _, r := range label {
 				test := cur + string(r) + "…"
-				tw, _, _ := f.SizeUTF8(test)
+				tw, _, _ := f.SizeUTF8(test) // i18n-raw-content
 				if int32(tw) > lw {
 					break
 				}
@@ -249,8 +249,8 @@ func renderRecent(renderer *sdl.Renderer, config *Config, element Element) {
 			}
 			label = cur + "…"
 		}
-		tw, th, _ := f.SizeUTF8(label)
-		renderText(renderer, config, f, label, ColorTextPrimary(), sx+SpaceSM+(lw-int32(tw))/2, sy+sh-int32(th)-LabelBottomPad)
+		tw, th, _ := f.SizeUTF8(label) // i18n-raw-content
+		renderTextRaw(renderer, config, f, label, ColorTextPrimary(), sx+SpaceSM+(lw-int32(tw))/2, sy+sh-int32(th)-LabelBottomPad)
 
 		// Type tag under label: for games this names the console, which is the
 		// piece of context the title alone does not carry.
@@ -266,7 +266,7 @@ func renderRecent(renderer *sdl.Renderer, config *Config, element Element) {
 		if g, ok := items[i].Data.(recentGame); ok && g.System != "" {
 			typeName = g.System
 		}
-		tw2, _, _ := f.SizeUTF8(typeName)
+		tw2, _, _ := measureUIText(f, typeName)
 		renderText(renderer, config, f, typeName, ColorTextSecondary(), sx+SpaceSM+(lw-int32(tw2))/2, sy+sh-LabelBottomPad)
 	}
 

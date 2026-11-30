@@ -94,7 +94,7 @@ offers:
 | Previous version | Installs the version kept in Version history that was released just before this one, and restarts (the current one is kept there too, so it can be undone). On an install from before Version history, the build an older update kept in its backup set is put back after a confirmation and takes over at the next start (**Restart now** is offered). |
 | Last good settings | Puts back the settings the last healthy start read (kept in `patch/lastgood/` once a start has run 90 seconds outside safe mode), else the settings saved before the last change (the `.bak` of `jukauser.json` / `jukaconfig.json`) or the newest weekly backup — the last good start first, then newest first. |
 | Safe mode | Keeps going in safe mode until JukaHub restarts. |
-| Reset settings (keep games and saves) | Settings and the home layout go back to how JukaHub ships; games, saves, favourites, play history, themes and plugins stay. |
+| Reset settings (keep games and saves) | Settings and the home layout go back to how JukaHub ships; games, saves, favourites, play history, themes and plugins stay. The startup lock is kept: Reset settings, a restore and a config-history rollback carry its keys from the running session, so none of them can turn it off without the code. |
 
 The two settings choices ask first and always write a safety backup of the
 current settings (`JukaHub-safety-*.jkbackup`, listed in Tools → Your setup →

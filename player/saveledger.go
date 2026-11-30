@@ -226,6 +226,9 @@ type saveLedgerSession struct {
 	startedAt    time.Time
 	actedAtStart int  // the low-battery guard's runs before it (lowBatteryGuardActs)
 	resume       bool // started by the power-on resume
+	cmd          *exec.Cmd
+	// stopped: JukaHub asked it to stop (saveLedgerNoteStop).
+	stopped atomic.Bool
 
 	retroArch atomic.Bool
 	finishing atomic.Bool
@@ -794,7 +797,7 @@ func saveLedgerRZIPCheck(r io.ReadSeeker, head []byte, size int64) string {
 
 // saveLedgerStarted is the library launch's started hook (main thread): a
 // session for a game that keeps emulator saves. No disk work here.
-func saveLedgerStarted(game libraryGame, launcher string, _ *exec.Cmd) {
+func saveLedgerStarted(game libraryGame, launcher string, cmd *exec.Cmd) {
 	if !shoApplies(game) {
 		return
 	}
@@ -802,6 +805,7 @@ func saveLedgerStarted(game libraryGame, launcher string, _ *exec.Cmd) {
 		game:         game,
 		g:            shoGameOf(game),
 		launcher:     launcher,
+		cmd:          cmd,
 		startedAt:    time.Now(),
 		actedAtStart: lowBatteryGuardActs(),
 		resume:       saveLedgerTakeResume(game.Path),
@@ -838,10 +842,33 @@ func saveLedgerExited(game libraryGame, _ string, ranFor time.Duration, waitErr 
 	go s.finish(how, trigger, ranFor)
 }
 
+// saveLedgerNoteStop records that JukaHub asked a running game to stop
+// (gameLaunchNoteStop). An emulator that dies of a signal while it shuts down
+// did not crash by itself: ARMSX2's core dies of SIGSEGV on the way out, and
+// the ledger used to tell the next launch that the game had crashed
+// (JH-N9PNBM).
+func saveLedgerNoteStop(cmd *exec.Cmd) {
+	if cmd == nil {
+		return
+	}
+	if s := saveLedgerCurrent(); s != nil && s.cmd == cmd {
+		s.stopped.Store(true)
+	}
+}
+
+// saveLedgerNoteStopAll is saveLedgerNoteStop for a stop that does not signal
+// the process (gameLaunchNoteStopAll: RetroArch's own QUIT command).
+func saveLedgerNoteStopAll() {
+	if s := saveLedgerCurrent(); s != nil {
+		s.stopped.Store(true)
+	}
+}
+
 // saveLedgerHowEnded tells how a session ended: a game that exits while a
 // sleep holds it was saved and closed by the sleep's power off; Power off
 // saves first too; the low-battery guard's run, whether it began in this
-// session; then a crash signal; else the player quit.
+// session; then a crash signal, unless JukaHub asked it to stop; else the
+// player quit.
 func saveLedgerHowEnded(s *saveLedgerSession, waitErr error) (how, trigger string) {
 	_, _, running := lowBatteryGuardFlags()
 	switch {
@@ -850,7 +877,7 @@ func saveLedgerHowEnded(s *saveLedgerSession, waitErr error) (how, trigger strin
 	case running || lowBatteryGuardActs() > s.actedAtStart:
 		return saveLedgerTrigBattery, saveLedgerTrigBattery
 	}
-	if _, sig := gameLaunchExitStatus(waitErr); saveLedgerCrashSignal(sig) {
+	if _, sig := gameLaunchExitStatus(waitErr); saveLedgerCrashSignal(sig) && !s.stopped.Load() {
 		return saveLedgerEndCrash, saveLedgerTrigPlay
 	}
 	return saveLedgerTrigQuit, saveLedgerTrigQuit

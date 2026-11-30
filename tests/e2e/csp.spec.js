@@ -24,6 +24,9 @@ test("the builder runs under the site's Content-Security-Policy without violatio
     document.querySelectorAll("[data-click]").forEach((el) => {
       if (!/export|copy|reload|load/i.test(el.getAttribute("data-click") || "")) el.click();
     });
+    // One of those is Clear All, which now waits in the app's own confirm dialog
+    // (a native confirm was auto-dismissed). Close it so the page stays clickable.
+    closeAskDialog();
   });
   await page.locator("#darkModeToggle").click();
   await page.keyboard.press("Control+Shift+K");

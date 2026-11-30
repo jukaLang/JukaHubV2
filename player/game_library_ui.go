@@ -1372,7 +1372,7 @@ func drawLibraryArt(renderer *sdl.Renderer, config *Config, rect sdl.Rect, game 
 		return
 	}
 	initials := libraryArtInitials(game.Title)
-	tw, th, _ := font.SizeUTF8(initials)
+	tw, th, _ := measureUIText(font, initials)
 	renderText(renderer, config, font, initials,
 		WithAlpha(installHighlight(), 230),
 		rect.X+(rect.W-int32(tw))/2, rect.Y+(rect.H-int32(th))/2)
@@ -1452,19 +1452,19 @@ func drawCoverCompletenessRing(renderer *sdl.Renderer, config *Config, cx, cy, r
 		return
 	}
 	label := itoa(percent) + "%"
-	tw, th, _ := font.SizeUTF8(label)
+	tw, th, _ := measureUIText(font, label)
 	if int32(tw) > 2*radius-8 {
 		// "100%" does not fit inside the ring on the compact canvas; the number
 		// alone still reads as the completion figure.
 		label = itoa(percent)
-		tw, th, _ = font.SizeUTF8(label)
+		tw, th, _ = measureUIText(font, label)
 	}
 	if int32(tw) > 2*radius-8 {
 		// Still wider than the ring (a 24px "100" in the 22px ring the panel
 		// header leaves room for): a caption size keeps it inside the stroke.
 		if caption := FontForRole(config, TypeCaption); caption != nil {
 			font = caption
-			tw, th, _ = font.SizeUTF8(label)
+			tw, th, _ = measureUIText(font, label)
 		}
 	}
 	renderText(renderer, config, font, label, ColorTextSecondary(),
@@ -1996,7 +1996,7 @@ func renderGameLibraryPanel(renderer *sdl.Renderer, config *Config) {
 	const ringReserve = int32(96)
 	if query := gameLib.query; query != "" {
 		label := ellipsize(font, "Search: "+query, innerW/2-ringReserve)
-		w, _, _ := font.SizeUTF8(label)
+		w, _, _ := measureUIText(font, label)
 		renderText(renderer, config, font, label, accentColor,
 			margin+innerW-ringReserve-int32(w), header.Y+(band.WellBox-smallH)/2)
 	}

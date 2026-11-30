@@ -130,8 +130,10 @@ func portCatalogHostGlibc() string {
 
 // portCatalogMayRun removes only ports whose own metadata contradicts this
 // device. A missing requirement or architecture is unknown, not a guarantee.
+// The arch check is portArchFitsThisHost, not mcCatalogArchOK: an armhf-only
+// port runs on a firmware that starts 32-bit ARM programs.
 func portCatalogMayRun(e mcCatalogEntry, device DeviceModel, hostGlibc string) bool {
-	if !mcCatalogArchOK(e.Arch) {
+	if !portArchFitsThisHost(e.Arch) {
 		return false
 	}
 	if e.MinGlibc != "" && hostGlibc != "" &&
@@ -243,7 +245,7 @@ func portCatalogSummary() string {
 		return "Reading PortMaster's live catalogue"
 	}
 	if portsPanel.catalogErr != "" {
-		return "Connect to Wi-Fi and press A to retry"
+		return hintSentence("Connect to Wi-Fi and press %s to retry", "A", "Retry")
 	}
 	filter := "All ports"
 	if portsPanel.mayRun {

@@ -56,3 +56,8 @@ player/jukauser.json*
 # Screenshots a run saves beside the app (screenshot.go)
 player/screenshots/
 player/Screenshots/
+/player/.gocache
+/player/.gotmp
+player/synth.json
+player/notes.json
+player/jukaalarm.json

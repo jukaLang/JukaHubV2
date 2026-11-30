@@ -351,7 +351,7 @@ func (v *html5GameView) drawText(r *sdl.Renderer, config *Config, t html5Xform, 
 	text := sanitizeCached(font, cmd.Text)
 	x, y := html5Clamp32(t.ox+cmd.X*t.sx), html5Clamp32(t.oy+cmd.Y*t.sy)
 	if cmd.Align == "center" || cmd.Align == "right" || cmd.Align == "end" {
-		width, _, _ := font.SizeUTF8(text)
+		width, _, _ := font.SizeUTF8(text) // i18n-raw-content
 		if cmd.Align == "center" {
 			x -= int32(width) / 2
 		} else {
@@ -466,8 +466,8 @@ func renderHTML5GameInApp(r *sdl.Renderer, config *Config) {
 		v.hud, _ = gojaHUD(v)
 	}
 	if v.hud != "" && font != nil {
-		width, _, _ := font.SizeUTF8(v.hud)
-		renderText(r, config, font, v.hud, sdl.Color{R: 130, G: 231, B: 210, A: 255}, screenWidth-int32(width)-24, 21)
+		width, _, _ := font.SizeUTF8(v.hud) // i18n-raw-content
+		renderTextRaw(r, config, font, v.hud, sdl.Color{R: 130, G: 231, B: 210, A: 255}, screenWidth-int32(width)-24, 21)
 	}
 	if v.board.W > 0 && v.board.H > 0 {
 		r.SetDrawColor(14, 33, 51, 255)

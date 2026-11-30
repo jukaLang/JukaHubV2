@@ -195,6 +195,7 @@ and why.
 | D-pad | Arrow keys |
 | X, Y | The X and Y keys |
 | Start (the Start menu) | F10, which also closes it |
+| Hold Start, then let go (recent screens) | Ctrl+Tab, showing the last five screens you left |
 | L1 / R1 where they page a list | PgUp / PgDn |
 | L2 / R2 where they jump to the first / last row | Home / End |
 | L1 / R1 where they switch tabs | Tab (Shift+Tab goes back) |
@@ -882,7 +883,7 @@ footer names the scene the menu was opened over.
 
 | Group | Holds |
 |-------|-------|
-| Screens | Home, then Trophies (with how many you have earned, e.g. "12/386"), then every other screen in `jukaconfig.json` — the quickest way to switch screen |
+| Screens | **All apps**, then Home, then Trophies (with how many you have earned, e.g. "12/386"), then every other screen in `jukaconfig.json` — the quickest way to switch screen |
 | Games | Emulators, Games Library, Game Profiles, PS Remote Play, Xbox Remote Play, Steam, RetroAchievements, Save Manager, Windows Apps, PortMaster Ports, APK Store, Smart Pro Compatibility |
 | Tools | Downloads, Curation Hub, Audio settings, Smart Home, Screen Share, Voice command, Accessibility, Stick Calibration (when the install has one) |
 | Device | Quick Settings, Liquid background, Wi-Fi Networks, Screenshot, Sleep Screen, Ambient, Wallpapers, Edit Home, Phone Companion, About, Quit JukaHub |
@@ -897,6 +898,26 @@ Settings sub-screens and the maintenance scenes (Patch, Exit) are not listed:
 **Settings** leads to them. Rows whose backend is missing on this device are
 left out rather than shown greyed.
 
+**All apps**, the first row under Screens, opens every row of the menu in one
+grid: the screens, games, tools, plugins and device actions, in the group order
+above. An entry is found without opening a group and scrolling it. The grid is
+built from the menu's own groups, so a row the menu leaves out (a screen Kiosk
+mode keeps shut, a tool this device lacks, and All apps itself) is not there,
+and the focused app opens exactly as its row would. **B** returns to the screen
+All apps was opened from.
+
+On All apps:
+
+| Button | Action |
+|--------|--------|
+| D-pad | Move through the grid |
+| A / Enter | Open the focused app |
+| L1 / R1, PgUp / PgDn | Page through the grid |
+| B / Esc | Back to the screen All apps was opened from |
+| Mouse | Click a tile to open it; the wheel scrolls |
+
+In the menu:
+
 | Button | Action |
 |--------|--------|
 | Up / Down | Move through the open group; the rail switches groups when it has the focus |
@@ -906,9 +927,10 @@ left out rather than shown greyed.
 | L1 / R1 | One window of entries; L2 / R2 jump to the first / last row of the group |
 | Mouse | Click a group, a row to open it, the pairing code to enlarge it, or outside the card to close |
 
-**Start** itself opens this menu on every ordinary screen. The arcade (**Games**)
-and **Ambient** bind Start to their own pause and exit, so the menu stays out of
-their way, and no panel is covered by a menu drawn beneath it.
+**Start** itself opens this menu on every ordinary screen, All apps included.
+The arcade (**Games**) and **Ambient** bind Start to their own pause and exit, so
+the menu stays out of their way, and no panel is covered by a menu drawn beneath
+it.
 
 ## Home
 
@@ -2053,7 +2075,10 @@ from home and the files.
 
 In a stream the controls are the PlayStation's: a Menu tap is the PS button,
 Select the touchpad click (or Create), Menu + D-pad swipes the touchpad,
-holding Menu opens the stream menu (its **Hold PS (Home)** row gives the long
+L1 + L2 is L3 and R1 + R2 is R3 (the handheld's own pad: its sticks do not
+press in), the volume keys still move the level and put JukaHub's volume card
+on the stream, holding Menu opens the stream menu
+(its **Hold PS (Home)** row gives the long
 PS press) and holding Start + Select on one pad quits. When the console asks
 for the login passcode, Up / Down change a digit, Left / Right move, A sends it
 and B gives up. The full table is in
@@ -2972,7 +2997,9 @@ shared — local files stay on the device.
 Open from **Start → Ambient**; it also appears by itself after 45 seconds of
 quiet while charging, or at the idle timeout on battery. The clock, weather,
 now-playing card and photo slideshow are read-only — the chips along the bottom
-control playback and the timers.
+control playback and the timers. Each chip carries the button that presses it
+(**B** on Exit), on the Brick's 4:3 panel too: when the row runs out of room the
+labels go first and the badges stay.
 
 | Button | Action |
 |--------|--------|
@@ -3003,7 +3030,8 @@ leaves the picture on the card. The first press only asks: every other input on
 this screen means "wake up", and an ordinary wake must not throw the photo
 away. While the first press is armed the line reads **Y again to clear** in
 amber, and after the second it reads **Backdrop cleared · any key wakes** for a
-few seconds. With no photo set there is no line at all, and **Y** wakes the
+few seconds — **any button wakes** on a handheld, whose wake hint reads **Press
+any button to wake** rather than naming a key the device does not have. With no photo set there is no line at all, and **Y** wakes the
 screen like any other key.
 
 ## Pomodoro
@@ -3228,6 +3256,7 @@ Opened from **Emulators → Smart Pro Compatibility**.
 | Ctrl+K | Jump to the YouTube search screen |
 | Ctrl+L | Open the log viewer (the terminal keeps Ctrl+L to clear its output) |
 | Ctrl+Q | Quick settings |
+| Ctrl+Tab | Recent screens (the last five you left, newest first); on a pad: Start → Tools → Recent screens |
 | Ctrl+Shift+V | Clipboard manager |
 | Ctrl+C | Copy the text being edited: the open Notes field, the Terminal command line, the Chat draft, or the buffer of an open on-screen keyboard (also filed in the clipboard history) |
 | Ctrl+V | Paste into whatever is being edited — the same Notes/Terminal/Chat and on-screen-keyboard fields — the way a keystroke would land (with nothing being edited, the key keeps its ordinary meaning) |

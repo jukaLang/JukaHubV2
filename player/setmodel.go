@@ -657,6 +657,25 @@ func setBuildSections() []setSection {
 				// (profiles_ui.go).
 				profilesSettingsRow(),
 				{
+					// The whole trophy system's switch (trophy_events.go): no
+					// celebration card, no cup count and no new awards. What was
+					// earned stays in the room, and the celebration style and the
+					// cup's place in the top bar keep their own settings.
+					ID: "trophies", Label: "Trophies", Kind: setKindToggle,
+					Detail: func(c *Config) string {
+						if trophiesEnabledFor(c) {
+							return "Celebration cards, the cup's count and new awards"
+						}
+						return "Off: no new trophies or cards · the ones you earned stay in Trophies"
+					},
+					Get: trophiesEnabledFor,
+					Set: func(c *Config, on bool) {
+						setStoreBool(c, trophiesEnabledKey, on)
+						trophiesBind(c)
+						setToast("Trophies: " + setOnOff(on))
+					},
+				},
+				{
 					// The interface language (i18n.go); each stop is named in
 					// its own language so it can be found from any of them.
 					ID: "uiLanguage", Label: "Language", Kind: setKindChoice,
@@ -1034,6 +1053,7 @@ func setBuildSections() []setSection {
 				// Light & dark by time of day: the switch, the two themes and the
 				// two times they start (themeschedule.go).
 				themeScheduleToggleRow(),
+				seasonalThemeRow(),
 				themeScheduleThemeRow(true),
 				themeScheduleThemeRow(false),
 				themeScheduleTimeRow(true),
@@ -1804,6 +1824,28 @@ func setBuildSections() []setSection {
 				ps2EmulatorRow(),
 				// "PS2 speed": the PlayStation 2's Speed level (emuspeed.go).
 				ps2SpeedSettingsRow(),
+				// "PS2 uses all cores": the Smart Pro S's A523 has eight;
+				// on by default so the heavy-game boost does not pin ARMSX2
+				// to the four fast ones (emuspeed.go).
+				ps2AllCoresSettingsRow(),
+				// "Auto-download emulators": when a game starts with a core
+				// missing, fetch a compatible one and hold that launch
+				// (autoemugate.go). On by default; hand installs always work.
+				{
+					ID: autoEmuSetting, Label: "Download emulators for games", Kind: setKindToggle,
+					Visible: func(*Config) bool { return IsTrimuiDevice() && emuCoreInstallSupported() },
+					Detail: func(*Config) string {
+						if autoEmuEnabled(appConfig) {
+							return "On · a missing core is downloaded before the game starts"
+						}
+						return "Off · install cores from the Emulators page"
+					},
+					Get: autoEmuEnabled,
+					Set: func(c *Config, on bool) {
+						setStoreBool(c, autoEmuSetting, on)
+						setToast("Download emulators for games: " + setOnOff(on))
+					},
+				},
 				// "PS2 renderer": Automatic, or Vulkan, OpenGL ES or Software
 				// by hand (ps2_video.go).
 				ps2RendererSettingsRow(),
@@ -1962,6 +2004,23 @@ func setBuildSections() []setSection {
 					Options: idleScreenOptions,
 					Current: idleScreenIndex,
 					Choose:  idleScreenChoose,
+				},
+				{
+					// The dock's Play (ambient.go): A starts the music folder and,
+					// with none, internet radio. Off, it only pauses or resumes what
+					// is already loaded, so an idle screen never starts audio.
+					ID: "idleMusic", Label: "Music on the idle screen", Kind: setKindToggle,
+					Detail: func(c *Config) string {
+						if ambientMusicAllowed(c) {
+							return "A on the clock dock plays your music, or internet radio when there is none"
+						}
+						return "A only pauses or resumes what is already playing"
+					},
+					Get: ambientMusicAllowed,
+					Set: func(c *Config, on bool) {
+						setStoreBool(c, ambientMusicKey, on)
+						setToast("Music on the idle screen: " + setOnOff(on))
+					},
 				},
 				// Off until chosen; handheld only (devpower.go).
 				autoSleepSettingsRow(),

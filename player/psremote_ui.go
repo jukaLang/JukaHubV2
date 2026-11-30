@@ -1542,7 +1542,7 @@ func renderChiakiPanel(renderer *sdl.Renderer, config *Config) {
 			case "Error":
 				statusColor = DangerInk()
 			}
-			w, _, _ := font.SizeUTF8(row.status)
+			w, _, _ := measureUIText(font, row.status)
 			renderText(renderer, config, font, row.status, statusColor, r.X+r.W-int32(w)-16, r.Y+8+medH-smallH)
 		}
 	}

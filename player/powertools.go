@@ -749,7 +749,7 @@ func powerActivate(config *Config) {
 			powerRemoteMu.Lock()
 			powerTools.remote = list
 			powerRemoteMu.Unlock()
-			return powerAsyncResult{text: fmt.Sprintf("Fetched %d entries from the online board.\n\nPress B to return to the board.", len(list))}
+			return powerAsyncResult{text: fmt.Sprintf("Fetched %d entries from the online board.\n\n%s", len(list), hintSentence("Press %s to return to the board.", "B", "Back"))}
 		})
 	case powerActionExportBenchmark:
 		list := append(append([]powerBenchEntry(nil), powerTools.bench...), powerRemoteEntries()...)
@@ -1187,7 +1187,7 @@ func powerWrapOutput(font *ttf.Font, text string, maxW int32) []string {
 	}
 	powerTools.wrapText = text
 	limit := func(s string) int32 {
-		w, _, _ := font.SizeUTF8(s)
+		w, _, _ := measureUIText(font, s)
 		return int32(w)
 	}
 	out := powerWrapByMeasure(text, maxW, limit)
@@ -1305,7 +1305,7 @@ func renderPowerToolsPanel(renderer *sdl.Renderer, config *Config) {
 		// as much width as it needs, so a long name is never squeezed by it.
 		valueW := int32(0)
 		if row.value != "" {
-			vw, _, _ := font.SizeUTF8(row.value)
+			vw, _, _ := measureUIText(font, row.value)
 			valueW = int32(vw)
 			if maxV := rowW * 2 / 5; valueW > maxV {
 				valueW = maxV
@@ -1321,7 +1321,7 @@ func renderPowerToolsPanel(renderer *sdl.Renderer, config *Config) {
 		renderText(renderer, config, medium, ellipsize(medium, row.label, labelW), labelColor, r.X+16, r.Y+rowPad)
 		if valueW > 0 {
 			value := ellipsize(font, row.value, valueW)
-			vw, _, _ := font.SizeUTF8(value)
+			vw, _, _ := measureUIText(font, value)
 			renderText(renderer, config, font, value, valueColor,
 				r.X+r.W-16-int32(vw), r.Y+rowPad+(medH-smallH)/2)
 		}
@@ -1353,7 +1353,7 @@ func renderPowerToolsPanel(renderer *sdl.Renderer, config *Config) {
 
 	// The footer names what the focused row does, so no row needs a pill.
 	footer := powerFooterFor(powerTools.page, rows, powerTools.cursor)
-	fw, _, _ := font.SizeUTF8(footer)
+	fw, _, _ := measureUIText(font, footer)
 	renderText(renderer, config, font, footer, ColorTextTertiary(),
 		panelX+(panelW-int32(fw))/2, panelY+panelH-30)
 }
@@ -1410,13 +1410,13 @@ func powerRenderOutput(renderer *sdl.Renderer, config *Config, font *ttf.Font, p
 	}
 	if maxScroll > 0 {
 		label := fmt.Sprintf("%d/%d", powerTools.scroll+1, maxScroll+1)
-		lw, _, _ := font.SizeUTF8(label)
+		lw, _, _ := measureUIText(font, label)
 		// Bottom right, beside the footer: the top band is the shared header now,
 		// and a count over the subtitle would sit on it.
 		renderText(renderer, config, font, label, ColorTextTertiary(), panelX+panelW-padX-int32(lw), panelY+panelH-30)
 	}
 	footer := powerFooter(powerTools.page)
-	fw, _, _ := font.SizeUTF8(footer)
+	fw, _, _ := measureUIText(font, footer)
 	renderText(renderer, config, font, footer, ColorTextTertiary(),
 		panelX+(panelW-int32(fw))/2, panelY+panelH-30)
 }

@@ -393,9 +393,9 @@ func renderVideoMini(renderer *sdl.Renderer, config *Config) {
 		if !ok || title == "" {
 			title = "Video"
 		}
-		title = ellipsize(font, title, r.W-videoMiniCloseSz-16)
-		_, th, _ := font.SizeUTF8(title)
-		renderText(renderer, config, font, title, ColorTextPrimary(),
+		title = ellipsizeRaw(font, title, r.W-videoMiniCloseSz-16)
+		_, th, _ := font.SizeUTF8(title) // i18n-raw-content
+		renderTextRaw(renderer, config, font, title, ColorTextPrimary(),
 			r.X+10, r.Y+(videoMiniHeaderH-int32(th))/2)
 	}
 
@@ -405,7 +405,7 @@ func renderVideoMini(renderer *sdl.Renderer, config *Config) {
 	if hintFont := FontForRole(config, TypeLabel); hintFont != nil {
 		for i, hint := range videoMiniHints() {
 			hint = ellipsize(hintFont, hint, r.W-16)
-			tw, _, _ := hintFont.SizeUTF8(hint)
+			tw, _, _ := measureUIText(hintFont, hint)
 			renderText(renderer, config, hintFont, hint, ColorTextPrimary(),
 				r.X+(r.W-int32(tw))/2, barY+videoMiniProgressH+int32(i)*17)
 		}

@@ -1,0 +1,430 @@
+/* inflate.c — see inflate.h.
+ *
+ * A direct implementation of RFC 1951 in the shape puff.c (zlib's reference
+ * decoder) uses: canonical Huffman codes decoded bit by bit from a count/
+ * symbol table, blocks and stored runs handled as a small state machine, and
+ * a 32 KiB ring for the history a match refers back to. The only addition is
+ * that output is pulled in whatever sizes the caller wants, so a 100 MB entry
+ * costs a window and a pending-symbol buffer rather than a second copy.
+ *
+ * Bits arrive least-significant first inside each byte; Huffman codes are
+ * packed most-significant bit first, which is why decode() starts at the low
+ * end of the accumulated word and shifts left each round.
+ */
+#include "inflate.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAXBITS 15
+#define MAXLCODES 286
+#define MAXDCODES 30
+#define MAXCODES (MAXLCODES + MAXDCODES)
+#define FIXLCODES 288
+#define WINDOW 32768
+#define MAXMATCH 258
+
+typedef struct {
+    short count[MAXBITS + 1];  /* how many codes of each length */
+    short symbol[FIXLCODES];   /* symbols ordered by code length, then value */
+} Huff;
+
+struct ApakInflate {
+    const uint8_t *in;
+    size_t inLen;
+    size_t inPos;
+    uint32_t bitBuf;
+    int bitCnt;
+
+    uint64_t declared;
+    uint64_t produced;
+
+    uint8_t win[WINDOW];
+    unsigned winPos;
+
+    int started;      /* a block header has been read */
+    int blockFinal;   /* BFINAL of the current block */
+    int blockType;    /* 0 stored, 1 fixed, 2 dynamic */
+    uint32_t storedLeft;
+    int haveTables;
+
+    Huff lit;
+    Huff dist;
+
+    /* one decoded symbol's output (1..258 bytes) waiting for the caller */
+    uint8_t pend[MAXMATCH];
+    int pendLen;
+    int pendPos;
+
+    int done;
+    int failed;
+    char err[200];
+};
+
+static const short lengthBase[29] = { 3,  4,  5,  6,  7,  8,  9,  10, 11,  13,  15,  17,  19,  23, 27,
+                                      31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258 };
+static const short lengthExtra[29] = { 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0 };
+static const short distBase[30] = { 1,   2,   3,   4,   5,   7,    9,    13,   17,   25,   33,   49,   65,    97,    129,
+                                    193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577 };
+static const short distExtra[30] = { 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13 };
+static const short codeOrder[19] = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 };
+
+static int fail(ApakInflate *inf, const char *why) {
+    if (!inf->failed) snprintf(inf->err, sizeof inf->err, "%s", why);
+    inf->failed = 1;
+    return -1;
+}
+
+/* ── bits ───────────────────────────────────────────────────────────── */
+
+static int needBits(ApakInflate *inf, int n) {
+    while (inf->bitCnt < n) {
+        if (inf->inPos >= inf->inLen) return 0;
+        inf->bitBuf |= (uint32_t)inf->in[inf->inPos++] << inf->bitCnt;
+        inf->bitCnt += 8;
+    }
+    return 1;
+}
+
+static int getBits(ApakInflate *inf, int n) {
+    int v;
+    if (n == 0) return 0;
+    if (!needBits(inf, n)) return -1;
+    v = (int)(inf->bitBuf & ((1u << n) - 1));
+    inf->bitBuf >>= n;
+    inf->bitCnt -= n;
+    return v;
+}
+
+static void alignByte(ApakInflate *inf) {
+    int drop = inf->bitCnt & 7;
+    inf->bitBuf >>= drop;
+    inf->bitCnt -= drop;
+}
+
+/* ── Huffman codes ──────────────────────────────────────────────────── */
+
+/* Build the count/symbol table for the given code lengths. Returns 0 when the
+ * code is usable, -1 when it is over-subscribed (which no real encoder
+ * produces and a corrupt one easily does). A code with one symbol of length 1
+ * — the shape RFC 1951 allows for an unused distance tree — is accepted. */
+static int huffBuild(Huff *h, const uint8_t *lengths, int n) {
+    short offs[MAXBITS + 1];
+    int len, sym, left, used = 0;
+    for (len = 0; len <= MAXBITS; len++) h->count[len] = 0;
+    for (sym = 0; sym < n; sym++) {
+        h->count[lengths[sym]]++;
+        if (lengths[sym]) used++;
+    }
+    if (used == 0) return 0; /* no codes at all: a distance tree that is never used */
+    left = 1;
+    for (len = 1; len <= MAXBITS; len++) {
+        left <<= 1;
+        left -= h->count[len];
+        if (left < 0) return -1;
+    }
+    offs[1] = 0;
+    for (len = 1; len < MAXBITS; len++) offs[len + 1] = (short)(offs[len] + h->count[len]);
+    for (sym = 0; sym < n; sym++)
+        if (lengths[sym]) h->symbol[offs[lengths[sym]]++] = (short)sym;
+    return 0;
+}
+
+/* Decode one symbol; -1 on truncation, -2 on a code no length matches. */
+static int huffDecode(ApakInflate *inf, const Huff *h) {
+    int code = 0, first = 0, index = 0, len;
+    for (len = 1; len <= MAXBITS; len++) {
+        int bit = getBits(inf, 1);
+        if (bit < 0) return -1;
+        code |= bit;
+        {
+            int count = h->count[len];
+            if (code - count < first) return h->symbol[index + (code - first)];
+            index += count;
+            first = (first + count) << 1;
+            code <<= 1;
+        }
+    }
+    return -2;
+}
+
+static int fixedTables(ApakInflate *inf) {
+    uint8_t lengths[FIXLCODES];
+    int sym;
+    for (sym = 0; sym < 144; sym++) lengths[sym] = 8;
+    for (; sym < 256; sym++) lengths[sym] = 9;
+    for (; sym < 280; sym++) lengths[sym] = 7;
+    for (; sym < FIXLCODES; sym++) lengths[sym] = 8;
+    if (huffBuild(&inf->lit, lengths, FIXLCODES) != 0) return fail(inf, "invalid fixed literal table");
+    for (sym = 0; sym < MAXDCODES; sym++) lengths[sym] = 5;
+    if (huffBuild(&inf->dist, lengths, MAXDCODES) != 0) return fail(inf, "invalid fixed distance table");
+    inf->haveTables = 1;
+    return 0;
+}
+
+static int dynamicTables(ApakInflate *inf) {
+    uint8_t lengths[MAXCODES];
+    uint8_t codeLens[19];
+    Huff codes;
+    int hlit, hdist, hclen, i, n;
+
+    hlit = getBits(inf, 5);
+    hdist = getBits(inf, 5);
+    hclen = getBits(inf, 4);
+    if (hlit < 0 || hdist < 0 || hclen < 0) return fail(inf, "truncated dynamic block header");
+    hlit += 257;
+    hdist += 1;
+    hclen += 4;
+    if (hlit > MAXLCODES || hdist > MAXDCODES) return fail(inf, "dynamic block declares too many symbols");
+
+    memset(codeLens, 0, sizeof codeLens);
+    for (i = 0; i < hclen; i++) {
+        int v = getBits(inf, 3);
+        if (v < 0) return fail(inf, "truncated code-length table");
+        codeLens[codeOrder[i]] = (uint8_t)v;
+    }
+    if (huffBuild(&codes, codeLens, 19) != 0) return fail(inf, "over-subscribed code-length table");
+
+    memset(lengths, 0, sizeof lengths);
+    n = 0;
+    while (n < hlit + hdist) {
+        int sym = huffDecode(inf, &codes), repeat = 0, value = 0;
+        if (sym < 0) return fail(inf, sym == -1 ? "truncated code lengths" : "invalid code-length symbol");
+        if (sym < 16) {
+            lengths[n++] = (uint8_t)sym;
+            continue;
+        }
+        if (sym == 16) {
+            int extra = getBits(inf, 2);
+            if (extra < 0) return fail(inf, "truncated repeat code");
+            if (n == 0) return fail(inf, "repeat code with no previous length");
+            value = lengths[n - 1];
+            repeat = 3 + extra;
+        } else if (sym == 17) {
+            int extra = getBits(inf, 3);
+            if (extra < 0) return fail(inf, "truncated repeat code");
+            repeat = 3 + extra;
+        } else if (sym == 18) {
+            int extra = getBits(inf, 7);
+            if (extra < 0) return fail(inf, "truncated repeat code");
+            repeat = 11 + extra;
+        } else {
+            return fail(inf, "invalid code-length symbol");
+        }
+        if (n + repeat > hlit + hdist) return fail(inf, "code lengths run past the block header");
+        while (repeat--) lengths[n++] = (uint8_t)value;
+    }
+    if (lengths[256] == 0) return fail(inf, "no end-of-block code");
+    if (huffBuild(&inf->lit, lengths, hlit) != 0) return fail(inf, "over-subscribed literal table");
+    if (huffBuild(&inf->dist, lengths + hlit, hdist) != 0) return fail(inf, "over-subscribed distance table");
+    inf->haveTables = 1;
+    return 0;
+}
+
+/* ── decoding ───────────────────────────────────────────────────────── */
+
+static void emitByte(ApakInflate *inf, uint8_t b) {
+    inf->win[inf->winPos] = b;
+    inf->winPos = (inf->winPos + 1) & (WINDOW - 1);
+    inf->produced++;
+}
+
+/* Fill pend with at least one byte of output, or report the end of the
+ * stream. 1 for data, 0 for done, -1 for an error. */
+static int fillPend(ApakInflate *inf) {
+    if (inf->pendPos < inf->pendLen) return 1;
+    inf->pendPos = inf->pendLen = 0;
+    for (;;) {
+        if (inf->failed) return -1;
+        if (inf->done) return 0;
+
+        if (!inf->started) {
+            if (!needBits(inf, 3)) return fail(inf, "stream ends before the first block");
+            inf->blockFinal = getBits(inf, 1);
+            inf->blockType = getBits(inf, 2);
+            if (inf->blockType == 0) {
+                uint32_t len, nlen;
+                alignByte(inf);
+                len = (uint32_t)getBits(inf, 16);
+                nlen = (uint32_t)getBits(inf, 16);
+                if (len == 0xffffffffu || nlen == 0xffffffffu) return fail(inf, "truncated stored block header");
+                if ((len ^ 0xffffu) != nlen) return fail(inf, "stored block length does not match its complement");
+                inf->storedLeft = len;
+            } else if (inf->blockType == 1) {
+                if (fixedTables(inf) != 0) return -1;
+            } else if (inf->blockType == 2) {
+                if (dynamicTables(inf) != 0) return -1;
+            } else {
+                return fail(inf, "invalid block type 3");
+            }
+            inf->started = 1;
+            if (inf->blockType == 0 && inf->storedLeft == 0) {
+                /* an empty stored block: next header */
+                inf->started = 0;
+                if (inf->blockFinal) inf->done = 1;
+                continue;
+            }
+        }
+
+        if (inf->blockType == 0) {
+            /* Stored bytes come through the bit reader too: whole bytes may
+             * still sit in its buffer, and reading the input directly would
+             * step over them. */
+            uint32_t want = inf->storedLeft < (uint32_t)MAXMATCH ? inf->storedLeft : (uint32_t)MAXMATCH;
+            uint32_t take = 0, i;
+            alignByte(inf);
+            for (i = 0; i < want; i++) {
+                int b = getBits(inf, 8);
+                if (b < 0) break;
+                inf->pend[i] = (uint8_t)b;
+                emitByte(inf, (uint8_t)b);
+                take++;
+            }
+            if (take == 0) return fail(inf, "stream ends inside a stored block");
+            inf->storedLeft -= take;
+            inf->pendLen = (int)take;
+            inf->pendPos = 0;
+            if (inf->storedLeft == 0) {
+                inf->started = 0;
+                if (inf->blockFinal) inf->done = 1;
+            }
+            if (inf->produced > inf->declared) return fail(inf, "stream holds more data than the directory says");
+            return 1;
+        }
+
+        /* Huffman-coded block: one literal, one match, or the end of block. */
+        {
+            int sym = huffDecode(inf, &inf->lit);
+            if (sym == -1) return fail(inf, "stream ends inside a literal");
+            if (sym == -2) return fail(inf, "invalid literal/length code");
+            if (sym < 256) {
+                inf->pend[0] = (uint8_t)sym;
+                emitByte(inf, (uint8_t)sym);
+                inf->pendLen = 1;
+                inf->pendPos = 0;
+                if (inf->produced > inf->declared) return fail(inf, "stream holds more data than the directory says");
+                return 1;
+            }
+            if (sym == 256) {
+                inf->started = 0;
+                inf->haveTables = 0;
+                if (inf->blockFinal) inf->done = 1;
+                continue;
+            }
+            sym -= 257;
+            if (sym >= 29) return fail(inf, "invalid length code");
+            {
+                int extra = getBits(inf, lengthExtra[sym]);
+                int dsym, dextra;
+                unsigned dist, len, i;
+                if (extra < 0) return fail(inf, "stream ends inside a length");
+                len = (unsigned)lengthBase[sym] + (unsigned)extra;
+                dsym = huffDecode(inf, &inf->dist);
+                if (dsym == -1) return fail(inf, "stream ends inside a distance");
+                if (dsym < 0 || dsym >= 30) return fail(inf, "invalid distance code");
+                dextra = getBits(inf, distExtra[dsym]);
+                if (dextra < 0) return fail(inf, "stream ends inside a distance");
+                dist = (unsigned)distBase[dsym] + (unsigned)dextra;
+                if (dist > inf->produced || dist > WINDOW) return fail(inf, "distance reaches before the start of the data");
+                for (i = 0; i < len; i++) {
+                    uint8_t b = inf->win[(inf->winPos - dist) & (WINDOW - 1)];
+                    inf->pend[i] = b;
+                    emitByte(inf, b);
+                }
+                inf->pendLen = (int)len;
+                inf->pendPos = 0;
+                if (inf->produced > inf->declared) return fail(inf, "stream holds more data than the directory says");
+                return 1;
+            }
+        }
+    }
+}
+
+ApakInflate *apak_inflateOpen(const uint8_t *src, size_t srcLen, uint64_t outLen, char *err, size_t cap) {
+    ApakInflate *inf = (ApakInflate *)calloc(1, sizeof *inf);
+    if (!inf) {
+        if (err && cap) snprintf(err, cap, "out of memory for the inflater");
+        return NULL;
+    }
+    inf->in = src;
+    inf->inLen = srcLen;
+    inf->declared = outLen;
+    if (!src && srcLen) {
+        apak_inflateClose(inf);
+        if (err && cap) snprintf(err, cap, "no compressed data");
+        return NULL;
+    }
+    return inf;
+}
+
+long apak_inflateRead(ApakInflate *inf, void *buf, size_t n) {
+    uint8_t *out = (uint8_t *)buf;
+    size_t got = 0;
+    if (!inf) return -1;
+    while (got < n) {
+        int r = fillPend(inf);
+        size_t take;
+        if (r < 0) return got ? (long)got : -1;
+        if (r == 0) break;
+        take = (size_t)(inf->pendLen - inf->pendPos);
+        if (take > n - got) take = n - got;
+        memcpy(out + got, inf->pend + inf->pendPos, take);
+        inf->pendPos += (int)take;
+        got += take;
+    }
+    return (long)got;
+}
+
+uint64_t apak_inflateProduced(const ApakInflate *inf) { return inf ? inf->produced : 0; }
+int apak_inflateDone(const ApakInflate *inf) { return inf ? inf->done : 0; }
+const char *apak_inflateError(const ApakInflate *inf) { return inf ? inf->err : "no inflater"; }
+
+void apak_inflateClose(ApakInflate *inf) { free(inf); }
+
+int apak_inflateAll(const uint8_t *src, size_t srcLen, void *out, size_t outLen, size_t *outUsed, char *err,
+                    size_t cap) {
+    ApakInflate *inf = apak_inflateOpen(src, srcLen, outLen, err, cap);
+    size_t got = 0;
+    if (outUsed) *outUsed = 0;
+    if (!inf) return -1;
+    while (got < outLen) {
+        long r = apak_inflateRead(inf, (uint8_t *)out + got, outLen - got);
+        if (r <= 0) break;
+        got += (size_t)r;
+    }
+    if (got != outLen) {
+        if (err && cap) {
+            const char *why = apak_inflateError(inf);
+            if (why && *why)
+                snprintf(err, cap, "%s", why);
+            else
+                snprintf(err, cap, "inflated %llu of %llu bytes", (unsigned long long)got,
+                         (unsigned long long)outLen);
+        }
+        apak_inflateClose(inf);
+        return -1;
+    }
+    if (!apak_inflateDone(inf)) {
+        /* the caller's size was filled but the stream has not ended: it must
+         * end here, or the declared size was wrong */
+        uint8_t probe;
+        long r = apak_inflateRead(inf, &probe, 1);
+        if (r != 0) {
+            const char *why = apak_inflateError(inf);
+            if (err && cap)
+                snprintf(err, cap, "%s", (r < 0 && why && *why) ? why : "stream continues past the declared size");
+            apak_inflateClose(inf);
+            return -1;
+        }
+    }
+    if (apak_inflateProduced(inf) != outLen) {
+        if (err && cap) snprintf(err, cap, "inflated %llu of %llu bytes", (unsigned long long)apak_inflateProduced(inf),
+                                 (unsigned long long)outLen);
+        apak_inflateClose(inf);
+        return -1;
+    }
+    if (outUsed) *outUsed = outLen;
+    apak_inflateClose(inf);
+    return 0;
+}

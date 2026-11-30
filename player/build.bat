@@ -130,6 +130,7 @@ if not defined GO_EXE (
     echo No Go 1.%GO_MIN_MINOR%+ found - installing a private copy to %TOOLS%
     call :install_go || exit /b 1
 )
+if "%USER_GOTOOLCHAIN%"=="" set "USER_GOTOOLCHAIN=auto"
 set "GOTOOLCHAIN=%USER_GOTOOLCHAIN%"
 for %%I in ("%GO_EXE%") do set "PATH=%%~dpI;%PATH%"
 echo [ok] Go  !GO_VERSION!  ^(%GO_EXE%^)
@@ -365,6 +366,7 @@ set "TMPDIR=%TOOLS%\gotmp"
 REM A running JukaHub.exe locks the file and makes the link step fail.
 taskkill /im "%OUT%" /f >nul 2>&1
 if exist "go.mod" (
+    if not defined GOSUMDB set "GOSUMDB=sum.golang.org"
     echo Downloading Go modules ...
     "%GO_EXE%" mod download || (set "ERR=go mod download failed - check network / GOPROXY." & exit /b 1)
 )

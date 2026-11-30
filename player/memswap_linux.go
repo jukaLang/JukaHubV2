@@ -48,6 +48,14 @@ func memSwapRun(on bool) {
 		return
 	}
 	if len(swaps) > 0 {
+		if len(ours) == len(swaps) && memSwapOnlyZram(swaps) {
+			// JukaHub's zram is small beside what ARMSX2 can address: the card
+			// file goes on below it as overflow, where there is room.
+			logInfo("mem", "swap: %s; adding the card file below it", memSwapOnText(swaps, true))
+			memSwapFileOn(st)
+			memSwapSetStatus(memSwapOnText(memSwapList(), true))
+			return
+		}
 		text := memSwapOnText(swaps, len(ours) == len(swaps))
 		memSwapSetStatus(text)
 		logInfo("mem", "swap: %s (%d area(s) in /proc/swaps)", text, len(swaps))
@@ -60,6 +68,8 @@ func memSwapRun(on bool) {
 		memSwapSaveState(st)
 		memSwapSetStatus(fmt.Sprintf("On: %s compressed in RAM (zram)", memShort(size)))
 		logInfo("mem", "swap: %s of compressed memory on %s (zram)", memShort(size), dev)
+		memSwapFileOn(st)
+		memSwapSetStatus(memSwapOnText(memSwapList(), true))
 		return
 	}
 	logInfo("mem", "swap: no zram (%v); trying a swap file on the card", err)
@@ -195,9 +205,9 @@ func memSwapRemoveFiles() {
 	}
 }
 
-// memSwapZram sets up a free zram device as swap: half of the RAM, at most
-// memSwapZramMaxMB, lz4 when offered. It returns the device and its size in
-// bytes.
+// memSwapZram sets up a free zram device as swap: three quarters of the RAM,
+// at most memSwapZramMaxMB, lz4 when offered. It returns the device and its
+// size in bytes.
 func memSwapZram(totalKB uint64) (string, uint64, error) {
 	n, err := memZramFree()
 	if err != nil {
@@ -215,7 +225,7 @@ func memSwapZram(totalKB uint64) (string, uint64, error) {
 		_ = os.WriteFile(sys+"/comp_algorithm", []byte("lz4\n"), 0o644)
 	}
 	page := uint64(os.Getpagesize())
-	size := min(totalKB*1024/2, memSwapZramMaxMB<<20) / page * page
+	size := min(totalKB*1024*3/4, memSwapZramMaxMB<<20) / page * page
 	if size < 16<<20 {
 		undo()
 		return "", 0, errors.New("too little RAM for zram")
@@ -315,20 +325,32 @@ func memSwapFileOn(st memSwapState) {
 	}
 	p := filepath.Join(dir, memSwapFileName)
 	page := int64(os.Getpagesize())
-	size := int64(0)
+	existingSize := int64(0)
 	if info, err := os.Stat(p); err == nil && memSwapFileReady(p, info.Size(), page) {
-		size = info.Size() // written on an earlier start: switched on as it is
-	} else {
-		_ = os.Remove(p) // an unfinished or older file is replaced, never kept beside the new one
-		// A write a power cut left behind gives its room back before the
-		// card's free space is measured.
+		existingSize = info.Size()
+	}
+	freeMB := uint64(fs.Bavail) * uint64(fs.Bsize) >> 20
+	mb := memSwapFileTargetMB(freeMB, uint64(existingSize>>20), deviceRAMMB())
+	size := int64(0)
+	switch {
+	case existingSize > 0 && mb <= uint64(existingSize>>20):
+		size = existingSize // written on an earlier start, and large enough
+	case mb == 0:
+		_ = os.Remove(p)
+		memSwapSetStatus(fmt.Sprintf("Needs %s free on the card", memShort((memSwapFileMB+memSwapReserveMB)<<20)))
+		logInfo("mem", "swap: no swap file: %d MB free on the card, %d MB wanted", freeMB, memSwapFileMB+memSwapReserveMB)
+		return
+	default:
+		// A larger file replaces the old one; an unfinished or older file is
+		// removed, never kept beside the new one. A write a power cut left
+		// behind gives its room back before the card's free space is measured.
+		_ = os.Remove(p)
 		if os.Remove(p+".part") == nil {
 			_ = syscall.Statfs(dir, &fs)
+			freeMB = uint64(fs.Bavail) * uint64(fs.Bsize) >> 20
+			mb = memSwapFileSizeMB(freeMB)
 		}
-		freeMB := uint64(fs.Bavail) * uint64(fs.Bsize) >> 20
-		mb := memSwapFileSizeMB(freeMB)
 		if mb == 0 {
-			_ = os.Remove(p)
 			memSwapSetStatus(fmt.Sprintf("Needs %s free on the card", memShort((memSwapFileMB+memSwapReserveMB)<<20)))
 			logInfo("mem", "swap: no swap file: %d MB free on the card, %d MB wanted", freeMB, memSwapFileMB+memSwapReserveMB)
 			return

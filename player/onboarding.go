@@ -96,7 +96,7 @@ var onboardingSteps = []onboardingStep{
 	{
 		title: "Get set up",
 		body:  "These links unlock the rest of JukaHub: achievements, video, Remote Play and your phone. Everything here is optional, and the tour comes back when you close a panel.",
-		hint:  "Choose a row and press A to open it.",
+		hint:  hintSentence("Choose a row and press %s to open it.", "A", "Open"),
 		kind:  "setup",
 	},
 	{
@@ -1109,7 +1109,7 @@ func renderOnboarding(renderer *sdl.Renderer, config *Config) {
 	fillCircle(renderer, coinX, coinY, onbCoinR, WithAlpha(accent, 28))
 	strokeRoundedRect(renderer, coinX-onbCoinR, coinY-onbCoinR, onbCoinR*2, onbCoinR*2, onbCoinR, 2, WithAlpha(accent, 200))
 	num := itoa(onboarding.step + 1)
-	nw, nh, _ := titleFont.SizeUTF8(num)
+	nw, nh, _ := measureUIText(titleFont, num)
 	renderText(renderer, config, titleFont, num, accent,
 		coinX-int32(nw)/2, coinY-int32(nh)/2)
 
@@ -1220,7 +1220,7 @@ func renderOnboarding(renderer *sdl.Renderer, config *Config) {
 		footer = hintLine(FooterHint{"Up/Down", "Choose"}, FooterHint{"A / Enter", "Use this layout"},
 			FooterHint{"B", "Skip"})
 	}
-	fw, fh, _ := smallFont.SizeUTF8(footer)
+	fw, fh, _ := measureUIText(smallFont, footer)
 	footerY := cy + cardH + 10
 	if limit := screenHeight - 6 - int32(fh); footerY > limit {
 		footerY = limit
@@ -1241,7 +1241,7 @@ func onboardingRenderSetup(renderer *sdl.Renderer, config *Config, cy, cx, cardW
 		return
 	}
 	if summary := setupSummary(rows); summary != "" && onboardingSteps[onboarding.step].kind == "setup" {
-		w, _, _ := smallFont.SizeUTF8(summary)
+		w, _, _ := measureUIText(smallFont, summary)
 		renderText(renderer, config, smallFont, summary, ColorTextSecondary(),
 			cx+cardW-52-int32(w), cy+28)
 	}

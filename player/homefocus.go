@@ -15,11 +15,15 @@ const (
 	HomeFocusBrowser   HomeFocusID = "browser"
 	HomeFocusChat      HomeFocusID = "chat"
 	HomeFocusTools     HomeFocusID = "tools"
-	HomeFocusEmulator  HomeFocusID = "emulator"
-	HomeFocusSettings  HomeFocusID = "settings"
-	HomeFocusWeather   HomeFocusID = "weather"
-	HomeFocusClock     HomeFocusID = "clock"
-	HomeFocusExit      HomeFocusID = "exit"
+	// HomeFocusThemeGallery opens the community theme library from Main.
+	HomeFocusThemeGallery HomeFocusID = "theme_gallery"
+	// HomeFocusThemeFromImage opens Files to make a theme from a picture.
+	HomeFocusThemeFromImage HomeFocusID = "theme_from_image"
+	HomeFocusEmulator       HomeFocusID = "emulator"
+	HomeFocusSettings       HomeFocusID = "settings"
+	HomeFocusWeather        HomeFocusID = "weather"
+	HomeFocusClock          HomeFocusID = "clock"
+	HomeFocusExit           HomeFocusID = "exit"
 	// HomeFocusTip is the tip of the day drawn between the last row of cards
 	// and the footer (helpdoc.go). A opens its CONTROLS.md section and X hides
 	// it for the day. The controller enables it only while it is drawn.
@@ -171,14 +175,14 @@ var homeFocusGraph = map[HomeFocusID]homeNeighbors{
 		// Left is the Games card beside it, never a jump over it to the hero.
 		// Up is the Media card drawn over the whole row; Down is Files, the
 		// bottom-row tile under its centre.
-		Up: HomeFocusMedia, Down: HomeFocusFiles,
+		Up: HomeFocusMedia, Down: HomeFocusSettings,
 		Left: HomeFocusEmulator, Right: HomeFocusApps,
 	},
 	HomeFocusApps: {
-		// Apps sits under the right end of the Media card and above the
-		// Settings column; it used to point Up at Files and Down at Emulator,
+		// Apps sits under the right end of the Media card and above the two
+		// theme tiles; it used to point Up at Files and Down at Emulator,
 		// neither of which is beside it.
-		Up: HomeFocusMedia, Down: HomeFocusSettings,
+		Up: HomeFocusMedia, Down: HomeFocusThemeFromImage,
 		Left: HomeFocusPackages, Right: HomeFocusApps,
 	},
 	// The bottom row's left end drops to the power button under it, at the
@@ -205,17 +209,23 @@ var homeFocusGraph = map[HomeFocusID]homeNeighbors{
 		Left: HomeFocusChat, Right: HomeFocusFiles,
 	},
 	HomeFocusFiles: {
-		// Files is the fifth tile of the bottom row, under Packages.
-		Up: HomeFocusPackages, Down: HomeFocusFiles,
+		Up: HomeFocusEmulator, Down: HomeFocusFiles,
 		Left: HomeFocusTools, Right: HomeFocusSettings,
 	},
-	// Settings is the last tile of the bottom row, under Apps. Its edges still
-	// pointed at the top-right corner it was drawn in before the six-tile row
-	// (Up the clock, Down Apps, Left Files), so the row's right end could not
-	// be walked to and Up from Settings jumped over Apps.
 	HomeFocusSettings: {
-		Up: HomeFocusApps, Down: HomeFocusSettings,
-		Left: HomeFocusFiles, Right: HomeFocusSettings,
+		Up: HomeFocusPackages, Down: HomeFocusSettings,
+		Left: HomeFocusFiles, Right: HomeFocusThemeGallery,
+	},
+	// The two theme tiles finish the eight-tile row: Up follows the tile drawn
+	// above them, Right stays at the row's right end and Left walks back to
+	// Settings.
+	HomeFocusThemeGallery: {
+		Up: HomeFocusApps, Down: HomeFocusThemeGallery,
+		Left: HomeFocusSettings, Right: HomeFocusThemeFromImage,
+	},
+	HomeFocusThemeFromImage: {
+		Up: HomeFocusApps, Down: HomeFocusThemeFromImage,
+		Left: HomeFocusThemeGallery, Right: HomeFocusThemeFromImage,
 	},
 	// The header chips sit in the status row above the Remote Play launchers,
 	// so Down from any of them lands on the launcher under that end of the bar

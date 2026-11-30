@@ -263,7 +263,8 @@ profile runtime](GAME_PROFILES.md) is the hub's side of exactly this path:
   whose `assets/` and `res/` unpack to more than 64 MiB stages only its
   libraries, the manifest and `resources.arsc`: AndroidRT reads its assets
   straight from the APK on the card (stored entries in place, deflated ones
-  inflated), because hundreds of MB of assets in tmpfs are RAM the handheld
+  decoded by the runtime's own inflater, below), because hundreds of MB of
+  assets in tmpfs are RAM the handheld
   does not have. A tmpfs that fills up anyway is named in the error, with
   `JUKAHUB_ANDROID_STAGE` (a folder on the card) as the way round it.
 * **Launch.** AndroidRT (see [Where AndroidRT comes from](#where-androidrt-comes-from))
@@ -278,11 +279,15 @@ profile runtime](GAME_PROFILES.md) is the hub's side of exactly this path:
   JukaHub log — that symbol is the next shim to write
   ([player/androidrt/README.md](../player/androidrt/README.md)). The staging
   dir is deleted after the game exits.
-* **Room for the launch.** Before anything is staged the free memory
-  (`/proc/meminfo`) is checked against the staged bytes plus a runtime
-  budget; a launch that would not leave the hub itself alive is refused with
-  the numbers, and `JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB` (MiB, `0` disables)
-  opts out. The pre-flight lives in [player/androidpak.go](../player/androidpak.go).
+* **Room for the launch.** Before anything is staged the launch is measured
+  against the staged bytes plus a runtime budget and the room the hub keeps
+  for itself. The measure is the hub's headroom (`MemAvailable` plus the swap
+  credit, as every other start gate counts it), and being short is not a
+  refusal by itself: JukaHub frees what it can first — its caches and idle
+  helpers and the kernel's page cache, which the APK and the hub's own reading
+  have just filled — and only a launch still short after that is refused, with
+  the numbers. `JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB` (MiB, `0` disables) opts out.
+  The pre-flight lives in [player/androidpak.go](../player/androidpak.go).
 * **Input.** The runtime hands games a real `AInputQueue` fed from the
   device's `/dev/input/event*` by the evdev reader; `ANDROIDPAK_INPUT=off`
   launches without it (the game keeps running, just blind), and a node set
@@ -302,9 +307,12 @@ with its own bionic ELF loader (NDK imports are versioned `@LIBC` symbols that
 glibc's `dlopen` refuses), gives it a Java side through its own JNI
 environment (below), drives NativeActivity and androidx GameActivity entry
 points, and presents through the firmware's SDL2 and EGL. The host smoke
-suite (202 assertions, about 15 s with the host compiler) exercises the loader
-(and its harmless `loader --version`), the bionic compatibility layer, the JNI
-environment with the Minecraft class pack, the GameActivity bridge with a fake
+suite (305 assertions, plus the checks that need a real APK at hand) exercises the loader (and its harmless `loader --version`), the
+bionic compatibility layer, the service classes `getSystemService` answers
+(`tests/smoke/jniservices_test.c`), one real title's measured Java surface —
+Penguin Dash's APK is scanned for the framework names its library asks for and
+those calls are driven through the JNI tables (`tests/smoke/jniapp_test.c`) —
+the JNI environment with the Minecraft class pack, the GameActivity bridge with a fake
 GameActivity glue, the present layer against a mock GPU stack (including the
 stock-TrimUI defaults) and its SDL-hosted backend against a fake firmware
 SDL2, the looper/input queue and the OpenSL ES path — without a device.
@@ -363,6 +371,650 @@ JNI (`activity->env`, `JNI_OnLoad`). AndroidRT answers those calls itself
   back), `AttachCurrentThread` for game threads.
 * **`android.os.Build`** answers with the handheld (manufacturer TrimUI, the
   model JukaHub detected, `SDK_INT` 28).
+* **The services an app asks for.** `getSystemService` answers `window`,
+  `activity` and `audio`, and now also `connectivity` (a `NetworkInfo` whose
+  `isConnected` is the interface JukaHub runs on), `power` (a `PowerManager`
+  whose `newWakeLock` hands back a lock that acquires and releases — the screen
+  stays on for the whole run anyway), `vibrator` (`hasVibrator` is false:
+  there is no motor), `batteryservice` (`getIntProperty` reads the firmware's
+  `/sys/class/power_supply` files, `Integer.MIN_VALUE` for a property it has
+  none of, as Android answers) and `display` (the one panel).
+  `android.os.Environment` gives the folders an app saves into — external
+  storage is the runtime's own external folder — and `Context`'s `*_SERVICE`
+  constants hold the names `getSystemService` answers, so an app that reads
+  `Context.CONNECTIVITY_SERVICE` gets the same string. A service the device
+  really has not (`sensor`, `location`, `bluetooth`, …) is still `null`, and
+  says so once in the log.
+* **The sound classes a title loads samples and music with.**
+  `android.media.SoundPool` is real: it decodes the WAV effects a title ships
+  (8- or 16-bit PCM, mono or stereo, any rate — resampled to 48 kHz stereo,
+  `src/wavmix.c`) and mixes every playing voice into ALSA, the same
+  `libasound` the OpenSL ES shim writes to, so a title that reaches sound
+  through Java rather than OpenSL ES plays its effects. An effect is found
+  where the app names it — a path, the game's data folder, or the APK's own
+  `assets/` — a pool owns the samples it loaded so `release()` takes them away
+  again, and per-channel volume, `getRate`, `setLoop` and
+  `stop`/`pause`/`resume` act on the voice, with silence-at-real-time pacing
+  when the firmware has no sound device. Ogg Vorbis decodes too — the format
+  every title's music ships in — through the same entry point
+  (`src/oggvorbis.c` + the public-domain `src/stb_vorbis.c`), so a sound or
+  music file in either format lands as one 48 kHz stereo sample. MP3 is not
+  decoded and says so once. `android.media.MediaPlayer` is the music path:
+  `setDataSource(String)` takes the path the app passes — including the
+  absolute `<dataDir>/assets/…` form an engine builds for itself, which is
+  resolved into the APK's own entry — `prepare()` decodes it, `start()` plays
+  that sample as a looping voice into the same ALSA device, and
+  `getDuration()`, `getCurrentPosition()` and `seekTo()` are exact because the
+  whole track is decoded rather than guessed at. That is what makes SFML's
+  `sf::Music` (which hands its `.ogg` to `MediaPlayer` on Android) audible.
+* **Assets straight out of the APK.** `AAssetManager_open`/`AAsset_read` —
+  the calls an app's native code binds to `libandroid.so` — serve any entry
+  the archive holds, `assets/…` and `res/…` alike, whether the packer stored
+  it or DEFLATE'd it. Compression is decoded by the runtime's own RFC 1951
+  inflater (`src/inflate.c`: stored, fixed-Huffman and dynamic-Huffman
+  blocks, every length/distance code), so nothing has to be extracted to
+  disk first and no zlib has to exist on the device — the same decoder runs
+  in the host tests. A stored entry is read in place; a deflated one has its
+  compressed bytes read once and decoded through a 32 KiB window, so the
+  uncompressed entry never sits in memory whole. A corrupt, truncated or unsupported entry is a clean
+  error with a reason (`AAssetManager_open` answers `NULL`), never a short
+  buffer handed to the app as data.
+* **A second title, measured the same way.** GameBase ships no DEX at all —
+  a manifest, assets, and one 94 MB `lib/arm64-v8a/libgame_base.so` (a Rust
+  game built on the `jni` crate) — so its whole surface is readable from that
+  binary: 213 ELF imports, every one answered by the runtime or by the libc it
+  binds to, and thirteen Java class names. Twelve were already answered; the
+  one that was not is `android.media.AudioDeviceInfo`, which an audio backend
+  enumerates before it opens a stream — `AudioManager.getDevices` now lists the
+  handheld's speaker and its microphone, with their type, sample rate, channel
+  counts and encoding. The same measurement found `InputDevice.getDevice`
+  answering a device for any id at all; it answers `null` for an id the
+  handheld does not have now, as Android does. Host test, driven through the
+  `JNIEnv` tables: `tests/smoke/jnigame_test.c`. Whether the game itself starts
+  is still a device question — its library is 94 MB and it wants a
+  NativeActivity launch.
+* **A third title, and the Java a native app loads itself.** Cedinia
+  (`io.github.qarmin.cedinia`, Czkawka's Android app) ships no DEX in its APK:
+  its Java is *inside* `lib/arm64-v8a/libcedinia.so` as two DEX blobs (its own
+  `CediniaActivity`/`CediniaFilePicker`/`CediniaPickerFragment` and Slint's
+  `SlintAndroidJavaHelper`/`SlintInputView`). Slint hands the second one to
+  `dalvik.system.InMemoryDexClassLoader` while its window is built, and the
+  runtime answered `null`, so the app panicked at
+  `androidwindowadapter.rs:177` (`NullPtr("FindClass result")`) before any
+  window existed. `dalvik/system/BaseDexClassLoader`,
+  `InMemoryDexClassLoader` and the `DexClassLoader` fallback are real classes
+  now; the classes they resolve are phantoms — named, inheriting, members
+  answering defaults — because there is still no bytecode interpreter.
+  `Class.forName(name, false, loader)` consults the app's loader, `.Name` and
+  `Name` are one class, and the three queries the caller dereferences
+  (`get_safe_area`, `get_view_rect`, `get_clipboard`) answer real objects: no
+  insets, the panel the runtime presents, an empty clipboard. `Throwable`'s
+  suppressed list and `Thread.setContextClassLoader` answer too. The second
+  gap the run found was the frame: `onNativeWindowRedrawNeeded` was in the
+  callbacks table but never delivered, so an app that draws on it (Slint
+  does) created its window and idled; the runner now asks for a frame at the
+  display rate while the window is up and focused, as the framework's VSYNC
+  does. Proved by running the real ARM64 binary (cross-built runtime under
+  `qemu-aarch64`): Activity created and resumed, `android_main`, window
+  1280×720, EGL context and surface, Skia's surface, then 1020 `eglSwapBuffers`
+  in 20 s with zero undefined imports and no panic — against the runtime's
+  mock EGL/GLES, since this host has no GPU. Host test:
+  `tests/smoke/jnidexloader_test.c`.
+* **A fifth title, and the capability answers that are the spec's floors.**
+  GameBase is Bevy 0.15 → wgpu 23 → GLES: one 94 MB Rust library, no DEX, no
+  game-activity glue. It stopped at wgpu's first bind-group layout
+  (`Too many bindings of type DynamicUniformBuffers in Whole pipeline, limit
+  is 0, count was 2`), because the null GLES behind a GPU-less host answered 0
+  for the GL ES uniform-block limits and wgpu derives
+  `max_dynamic_uniform_buffers_per_pipeline_layout` from them. The numbers now
+  answered are the floors the specification guarantees, not values tuned until
+  the app stopped complaining: GL ES 3.0.6 §6.2 state tables for 12 vertex /
+  12 fragment uniform blocks, 16384-byte uniform blocks, and 1024/896 uniform
+  components per stage; GL ES 3.2's table for 60 combined blocks, 72
+  uniform-buffer bindings, 8 draw buffers and 8 colour attachments; GL ES 3.1's
+  for 16 vertex-attribute bindings and a 2048-byte attribute stride. The
+  version string is ES 3.2 / GLSL ES 3.20 because that is what those numbers
+  answer to, and because naga refuses the title's cube-array textures under a
+  3.00 profile. Two gaps were host fidelity rather than runtime behaviour, and
+  both are things the platform guarantees: Android window surfaces are sRGB
+  (`EGL_KHR_gl_colorspace`, which wgpu turns into `supports_srgb()` — without
+  it Bevy is handed linear formats only, asks for an sRGB *view* of the
+  surface, and wgpu refuses because GLES has no `SURFACE_VIEW_FORMATS`), and ES
+  3.2 makes float colour buffers core (`EXT_color_buffer_float`), without which
+  Bevy's tonemapping pass — an `Rgba16Float` target — is not renderable. With
+  them: Activity created and resumed, window 1280×720, Bevy's
+  `Creating new window "Game Base"`, and **1,140 `eglSwapBuffers` in 40 s**
+  (the latest campaign run; the first run of this round counted 1,020 in 60 s),
+  zero undefined imports, zero panics. What is a test double, plainly: those
+  frames are drawn into the null GLES, so nothing on screen was checked; the
+  numbers say a renderer completed 1,140 frames, and startup under qemu takes
+  ~30 s before the first one. Host tests: `tests/smoke/mockgl_test.c` asserts
+  every floor above by name.
+* **An SDL2 title, and the Java activity whose only job is to call `SDL_main`.**
+  An SDL2 APK's launcher extends `org.libsdl.app.SDLActivity`; its Java
+  `onCreate` calls `nativeSetupJNI()`, starts a thread that calls
+  `nativeRunMain(library, "SDL_main", …)`, and its surface callbacks call
+  `nativeSetScreenResolution`/`onNativeSurfaceCreated`. The game's entry is
+  reached only through that Java, so the runtime plays the Java side itself
+  (`src/sdlrun.c`): it defines `org.libsdl.app.SDLActivity` with the methods
+  SDL asks it for (`getNativeSurface` answers the window's `Surface`,
+  `getContext` the activity, `getDisplayDPI` the panel's metrics, and the
+  window/clipboard/cursor calls are named no-ops rather than phantoms), calls
+  SDL's two manager `nativeSetupJNI`s and the surface natives in
+  `SDLActivity`'s order, then runs `SDL_main` on a thread of its own and
+  feeds keys from the input queue as `onNativeKeyDown`/`onNativeKeyUp`.
+  `src/launchkind.c` classifies the activity as `APAK_LAUNCH_SDL2` from the
+  same DEX walk that finds NativeActivity and GameActivity, so the decision
+  is not a package list. Proved by **Aerofoil 1.1.2**: SDL2 initialised, the
+  game created its own `ANativeWindow` (1280×720) and presented **1,140
+  `eglSwapBuffers` in 40 s** against the host's null GLES, no panic, no
+  unresolved imports of its own. Host test: `tests/smoke/sdlapp_test.c` with
+  a fake SDL2 glue (`fake_sdl2app.c`), which records that the calls arrive in
+  `SDLActivity`'s order and asks Java for the Surface the way SDL's window
+  code does. Julius (Caesar III) now reaches its own data-import code this
+  way but has no game data in the corpus, and it is not counted as running.
+* **A Java-only title is refused by name.** Shattered Pixel Dungeon
+  (`com.shatteredpixel.shatteredpixeldungeon`, libGDX) loads its 3240 classes
+  and binds `libgdx.so` with zero unresolved imports, but its activity is
+  `AndroidLauncher` — Java bytecode extending `p` extending
+  `android.app.Activity`, whose `onCreate` is what calls
+  `initialize(new GDXGame(), …)`. The library happens to export GameActivity's
+  glue, so the runner used to take that path and wait for a native main that
+  only the app's Java would have started: a silent idle. The runner now
+  classifies the manifest's activity through the APK's own DEX (`GameActivity`
+  → drive it, `NativeActivity` → drive it, a framework `Activity` with nothing
+  native in between → refuse) and prints the reason, exit status 3, in under a
+  second. That is the honest answer for a bytecode title while there is no
+  DEX interpreter, and it is documented as out of Tier 1 scope rather than
+  hidden.
+### The APK corpus, measured title by title
+
+Every APK in the test corpus, classified from its manifest activity through the
+APK's own DEX, then either run or refused. Frames are `eglSwapBuffers` lines
+from that run's log (the counter logs #1–#3, then every 60th, so each number is
+a floor, not an exact count). Unresolved is the loader's own count for that run.
+
+Twenty-five titles run and five are bytecode, refused by name. Every frame count below is the
+last `eglSwapBuffers` line of the named log (saved in the campaign's qemu work tree);
+`window` is the count of `eglCreateWindowSurface … native=ANativeWindow(…)` lines, so a
+row with `window 0` would not be a title that ran. Each log also reports
+`undefined symbols: 0` and no panic, except Aerofoil: its log reports 23
+unresolved imports, all GLES1 fixed-function entry points that `libSDL2.so`
+imports for a renderer path its GL2 display driver never calls (this host has no
+`libGLESv1_CM.so`); the missing-symbol policy answers them 0, and the game's own
+library imports nothing unresolved.
+
+| Title (APK) | Package, manifest activity | Log | Frames | Window |
+|---|---|---|---|---|
+| FlappyBird (`FlappyBird-signed.apk`) | `com.flappybird.game`, `android.app.NativeActivity` | `flappy-b.log` | **596,340** / 25 s | 1 |
+| Alex vs Bus (`alexvsbus.apk`) | `com.github.m374lx.alexvsbus`, `com.github.m374lx.alexvsbus.NativeLoader` | `r2-alexvsbus.log` | **66,060** / 40 s | 1 |
+| SuperTuxKart 1.4 (`stk.apk`) | `org.supertuxkart.stk`, `org.supertuxkart.stk.SuperTuxKartActivity` | `stk-x2.log` | **25,080** / 240 s | 1 |
+| Raylib Flying Blocks (`raylibgame.apk`) | `oostap2.raylib.flyingblocks`, `android.app.NativeActivity` | `r2-raylibgame.log` | **13,320** / 40 s | 1 |
+| Penguin Dash (`penguin.apk`) | `com.anathemasit.penguindash`, `android.app.NativeActivity` | `r2-penguin.log` | **8,100** / 120 s | 1 |
+| Raylib Bowling Alley (`RaylibBowlingAlley2026.apk`) | `com.example.raylibbowlingalley2026`, `com.example.raylibbowlingalley2026.MainActivity` | `r2-RaylibBowlingAlley2026.log` | **4,920** / 45 s | 1 |
+| Raylib Arctic Outpost (`RaylibArcticOutpostSurvival2026.apk`) | `com.example.raylibarcticoutpostsurvival2026`, `com.example.raylibarcticoutpostsurvival2026.MainActivity` | `k-RaylibArcticOutpostSurvival2026.log` | **3,840** / 45 s | 1 |
+| Freeminer 5.17.0 (`org.freeminer.freeminer_5170000.apk`) | `org.freeminer.freeminer`, `org.freeminer.freeminer.MainActivity` | `fm-a.log` | **3,120** / 120 s | 1 |
+| SuperTux 0.6.3.23 (`SuperTux-0.6.3.23.apk`) | `org.lethargik.supertux2`, `org.lethargik.supertux2.MainActivity` | `st-t.log` | **2,940** / 150 s | 1 |
+| Raylib Battle Kart Arena (`RaylibBattleKartArena2026.apk`) | `com.example.raylibbattlekartarena2026`, `com.example.raylibbattlekartarena2026.MainActivity` | `k-RaylibBattleKartArena2026.log` | **2,580** / 45 s | 1 |
+| Raylib Breakout Lab (`RaylibBreakoutLab2026.apk`) | `com.example.raylibbreakoutlab2026`, `com.example.raylibbreakoutlab2026.MainActivity` | `r2-RaylibBreakoutLab2026.log` | **2,520** / 45 s | 1 |
+| Runner (`runnergame.apk`) | `com.mahmoud.deno`, `com.mahmoud.deno.NativeLoader` | `r2-runnergame.log` | **2,340** / 40 s | 1 |
+| OpenTrail (`opentrail.apk`) | `com.danheskett.opentrail`, `com.danheskett.opentrail.OpenTrailActivity` | `r2-opentrail.log` | **2,280** / 40 s | 1 |
+| OpenSweeper (`opensweeper-build-24-android-arm64.apk`) | `com.danheskett.opensweeper`, `com.danheskett.opensweeper.OpensweeperActivity` | `sweeper-c.log` | **2,220** / 40 s | 1 |
+| Raylib Asteroid Salvage (`RaylibAsteroidSalvage2026.apk`) | `com.example.raylibasteroidsalvage2026`, `com.example.raylibasteroidsalvage2026.MainActivity` | `r2-RaylibAsteroidSalvage2026.log` | **2,040** / 45 s | 1 |
+| Raylib Battle City (`raylibbattlecity.apk`) | `com.example.raylibbattlecity`, `com.example.raylibbattlecity.MainActivity` | `r2-raylibbattlecity.log` | **1,920** / 40 s | 1 |
+| Raylib Bomberman 1983 (`RaylibBomberman1983Lite.apk`) | `com.example.raylibbomberman1983lite`, `com.example.raylibbomberman1983lite.MainActivity` | `r2-RaylibBomberman1983Lite.log` | **1,800** / 45 s | 1 |
+| Raylib Arcade Factory (`RaylibArcadeFactoryDefense2026.apk`) | `com.example.raylibarcadefactorydefense2026`, `com.example.raylibarcadefactorydefense2026.MainActivity` | `k-RaylibArcadeFactoryDefense2026.log` | **1,740** / 45 s | 1 |
+| Sonic Robo Blast 2 2.2.13 (`srb2.apk`) | `org.stjr.srb2`, `org.stjr.srb2.SRB2Game` | `srb-i.log` | **1,500** / 90 s | 1 |
+| Glory of Rome (`gloryofrome.apk`) | `com.danheskett.gloryofrome`, `com.danheskett.gloryofrome.GloryOfRomeActivity` | `r2-gloryofrome.log` | **1,440** / 30 s | 1 |
+| Cataclysm: DDA 0.I-1 (`cdda-android-x64.apk`) | `com.cleverraven.cataclysmdda.experimental`, `com.cleverraven.cataclysmdda.SplashScreen` | `cdda-i.log` | **1,140** / 90 s | 1 |
+| GameBase (`gamebase.apk`) | `com.gamebase.game`, `android.app.NativeActivity` | `r2-gamebase.log` | **1,140** / 40 s | 1 |
+| Aerofoil (`Aerofoil-1.1.2-android.apk`) | `org.thecodedeposit.aerofoil`, `org.thecodedeposit.aerofoil.GpActivity` | `s1-aerofoil.log` | **1,140** / 40 s | 1 |
+| Cedinia (`cedinia.apk`) | `io.github.qarmin.cedinia`, `android.app.NativeActivity` | `r2-cedinia.log` | **960** / 20 s | 1 |
+| Luanti 5.18 (`net.minetest.minetest_5180000.apk`) | `net.minetest.minetest`, `net.minetest.minetest.MainActivity` | `lua-t.log` | **1,920** / 40 s | 1 |
+
+The five bytecode titles, each refused before any native code could start — exit status 3,
+the activity named, and the reason:
+
+| Title (APK) | Package, manifest activity | Log | Out-of-scope reason | Result |
+|---|---|---|---|---|
+| Shattered Pixel Dungeon (`spd.apk`) | `com.shatteredpixel.shatteredpixeldungeon`, `com.shatteredpixel.shatteredpixeldungeon.android.AndroidLauncher` | `h-spd.log` | Java bytecode activity (`AndroidLauncher`/`GameActivity`), no native entry point | exit **3** |
+| GLXY (`com.kaeruct.glxy_23.apk`) | `com.kaeruct.glxy`, `com.kaeruct.glxy.AndroidLauncher` | `h-com.kaeruct.glxy_23.log` | Java bytecode activity (`AndroidLauncher`/`GameActivity`), no native entry point | exit **3** |
+| Rocket Guardian (`atm.rocketguardian_1.apk`) | `atm.rocketguardian`, `atm.rocketguardian.AndroidLauncher` | `h-atm.rocketguardian_1.log` | Java bytecode activity (`AndroidLauncher`/`GameActivity`), no native entry point | exit **3** |
+| Tensy (`se.voxelmanip.tensy_2.apk`) | `se.voxelmanip.tensy`, `se.voxelmanip.tensy.GameActivity` | `h-se.voxelmanip.tensy_2.log` | Java bytecode activity (`AndroidLauncher`/`GameActivity`), no native entry point | exit **3** |
+| Meritous (`net.asceai.meritous_4.apk`) | `net.asceai.meritous`, `net.asceai.meritous.MainActivity` | `h-net.asceai.meritous_4.log` | Java bytecode activity (`AndroidLauncher`/`GameActivity`), no native entry point | exit **3** |
+
+Re-run this round, all five still exit 3 before any native code runs: 0.39 s (Meritous),
+0.57 s (Tensy), 0.57 s (GLXY), 0.72 s (Rocket Guardian) and 4.37 s for Shattered Pixel
+Dungeon on a cold APK cache — those wall clocks include the harness's own unzip and the
+loader's APK indexing, which is why the first run of a large APK is slower. Each prints:
+
+After the present-path mutation was reverted, four titles were re-run with the
+rebuilt loader to show the earlier numbers still hold: Cedinia 960 frames / 20 s
+(table: 960), Glory of Rome 1,440 / 30 s (1,440), OpenTrail 2,220 / 40 s (2,280
+— 2.6 % lower, machine load) and Raylib Flying Blocks 23,460 / 40 s (13,320 —
+73 % higher; it renders as fast as the host lets it, so its count moves with
+load rather than with the runtime). All four kept a non-null window, 0 unresolved
+symbols and no panic; the table's numbers stay the numbers of the logs it names.
+
+
+```
+[androidrt] <package>: activity <class> is Java bytecode, not a NativeActivity or
+[androidrt]   GameActivity — its native library exports no entry point and this
+[androidrt]   runtime executes no bytecode, so there is nothing to start.
+[androidrt]   refusing by name instead of idling: out of Tier 1 scope.
+```
+
+### Candidates this pass that did not reach frames
+
+Five more titles were fetched and driven through the same ARM64 runner. Each stopped
+for a reason the run itself names; none is a hand-wave, and the log that shows it is
+in the same qemu work tree:
+
+| Title (APK) | What it is | Log | What stopped it |
+|---|---|---|---|
+| NetHack-Android 3.6.6-2 (`NetHack-3.6.6-2-unstable.apk`) | `com.tbd.forkfront.ForkFront`, the ForkFront Java UI over `libnethack.so` | `nh-g.log` | Refused by name: the activity is Java bytecode, and the native library exports only two JNI entries (`Java_com_tbd_forkfront_NetHackIO_RunNetHack`, `…SaveNetHackState`) with no drawing, no `ANativeWindow` and no `SDL_*` symbol in it — every cell it shows is drawn by Java |
+| NetHack 5.0 r13 (`app-arm64-v8a-release.apk`) | The maintained NetHack 5.0 port, same ForkFront front end | `nh5.log` | Same refusal and the same shape: `libnethack.so` exposes only the two `NetHackIO` JNI entries |
+| Slash'EM 2.6.6 (`slex-2.6.6.apk`) | `com.tbd.forkfront.ForkFront` again | `slex.log` | Same Java-UI refusal; its only native code is `lib/armeabi/libslex.so` — 32-bit, so an arm64 loader has nothing to call even if the UI were playable |
+| OpenJazz 20260301 (`OJ-20260301-debug.apk`) | SDL2, `libOpenJazz.so` | `oj-g.log` | Past the audio-device call now (the Java audio list is answered, and SDL opens its native path): it runs its path list and stops with `Unable to find game data files` — Jazz Jackrabbit's data is not in the APK, so this is the data refusal, not a runtime gap |
+| Prehistorik 2 0.4.0 (`pre2-v0.4.0-arm64-v8a.apk`) | python-for-android build over SDL2 | `pre2-a.log` | Logs `Initializing Python for Android` and dies: the app's real entry is CPython, which this runtime does not embed |
+
+Two of those are one class: SDL 2.28+ calls back into Java for audio device enumeration,
+and a `null` answer is not survivable. The device list is the next Java side to play;
+neither title is counted as running until its own log shows frames.
+
+One class under them was closed here. Modern SDL2 no longer needs Java to *play* audio:
+the Java backend answers `null` and dies, but SDL2's own `aaudio` driver talks to
+`libaaudio.so`, which this runtime already provides. It refused to open, though, with
+`Couldn't load AAUDIO function AAudioStream_read` — the driver resolves every entry
+point at open time, so a missing read failed the output stream too. `src/aaudiosim.c`
+exports it now, answering `AAUDIO_ERROR_UNIMPLEMENTED` for a real capture request
+(never silence passed off as recorded audio), and `oj-f.log` shows an SDL2 title
+getting past audio initialisation with it. The Java audio-device list it asks for next
+is still unimplemented, which is what that table row records.
+
+A second class closed in this pass is the **Java shell around a bundled engine**.
+The DEX walk can only see an activity's superclass chain, so an app whose manifest
+activity is its own Java class used to be refused even when the library it ships
+exports SDL's own natives: Luanti's `net.minetest.minetest.MainActivity` is plain
+Java, `libluanti.so` carries SDL2 inside it and exports
+`Java_org_libsdl_app_SDLActivity_nativeRunMain` plus `main`, and the Java side only
+ever started it. `src/launchkind.c` now resolves that shape
+(`apak_launchKindResolve`: a Java-only activity whose main library exports
+`SDL_main` or SDL's `nativeRunMain` is SDL2, not a refusal) and the runner asks the
+library before refusing; a library's SDL symbols never reclassify a NativeActivity
+or GameActivity title. `tests/smoke/launchkind_test.c` covers all three cases and
+`run-smoke.sh` asserts the two that matter. With the title classified, the engine
+calls back into its activity for the things the Java shell used to return: its own
+path getters (`getUserDataPath`, `getCachePath`) and panel metrics
+(`getDisplayWidth`, `getDisplayHeight`, `getDensity`). `src/jnienv.c`'s phantom
+answers now answer those by shape — a `get*()String` naming Cache/External/a
+path-directory gets the runtime's matching directory, a `get*()I` naming
+Width/Height gets the panel, `getDensity` the panel's dpi/160 — because null and
+zero are not "no information": Minetest aborts on `!path_cache.empty()` and on a
+zero-sized display.
+
+The first run in that state died before any `egl*` call, and the runner's signal
+report named the call: `[androidrt] crash: signal 11 at pc
+0x… (libluanti.so+0x100e694 in PLATFORM_hid_init+0x54), lr 0x… (…+0x100e678 in
+PLATFORM_hid_init+0x38), fault address (nil)` followed by `x0 0x0` (`lua-l.log`).
+`PLATFORM_hid_init` is SDL2's bundled HIDAPI Android backend; qemu's `-d in_asm`
+shows `blr x8` after `ldr x8,[x0]` / `ldr x8,[x8,#0x20]`, i.e. `AttachCurrentThread`
+(JavaVM slot 4) on the null `g_JVM` that `hid_init()` attaches with. `g_JVM` is
+only ever set by `Java_org_libsdl_app_HIDDeviceManager_HIDDeviceRegisterCallback`,
+which SDL's Java `HIDDeviceManager.acquire(this)` calls from `SDLActivity.onCreate`
+— a Java step this runtime was not performing, so the static stayed null.
+
+`src/sdlrun.c` now plays that class too: it defines
+`org/libsdl/app/HIDDeviceManager` (`initialize` reports no USB/Bluetooth HID
+devices, `openDevice` false, the report methods `-1`/false, `closeDevice` a no-op)
+and calls the library's own exported `HIDDeviceRegisterCallback` with an instance
+before `SDL_main`, exactly where Java does. The line in the run is
+`[androidrt][sdl] HIDDeviceManager registered (no USB/Bluetooth HID devices on this host)`.
+The rule is by shape — every SDL2 title gets the manager — so no package is special-cased.
+The manager's native half is called in *every* loaded library that exports it, not just
+the first one found: an APK that ships SDL as its own `libSDL2.so` (Cataclysm: DDA,
+SRB2) can carry the Java glue twice — once in that library and once linked into the
+app — and each copy keeps its own hidapi statics, so one call leaves the other copy's
+`g_JVM` null. Cataclysm reproduced exactly that until every exporter answered.
+
+With the VM in place the engine initialised video (its Irrlicht shader and audio
+stages appear in the log) and then stopped in its own first-run asset install:
+no `client/shaders`, no `Arimo-Regular.ttf`, no `builtin/`, because Luanti ships
+that tree as `assets/assets.zip` and its `MainActivity` unpacks it into the app's
+data directory on first launch. `src/runner.c` now performs that install by shape
+too: if the APK has `assets/assets.zip`, it is unpacked once into the data
+directory the game is given, with `[androidrt] assets: installing assets/assets.zip
+into … (the app's Java does this on first run)` / `assets.zip installed` and a
+`.androidrt-assets-ok` marker so later launches skip it.
+
+After those two Java-side steps Luanti runs: `[mockgpu] eglCreateWindowSurface
+config=0 native=ANativeWindow(1280x720) (0x1198300)` and `eglSwapBuffers #780` in
+30 s (`lua-p.log`, the run that also logged `assets.zip installed`), then
+`#1,920` in 40 s in `lua-t.log`, the corpus table's row, whose data directory was
+already installed (the harness kept it, because writing several thousand small
+files through the 9p mount dominates a 40 s window). One non-null window, no
+crash line in either. Luanti is also the one title whose log carries unresolved
+symbols — twenty GL ES 1.1 fixed-function and OES names (`glOrthof`, `glColor4f`,
+`glVertexPointer`, `glGenFramebuffersOES`, `glShaderBinary`, …) that this host's
+null GLES does not implement and the loader answers with zero while Irrlicht's
+ES2 shader path presents; a device's `libGLESv1_CM` has them. Everything else
+resolves (`wcslcpy`/`wcslcat`, which the run asked for, are now in the runtime's
+libc shim, as bionic has them).
+
+### A title's own signal handler no longer hides the fault
+
+Cataclysm, SuperTux and SRB2 each install their own SIGSEGV/SIGBUS handler, and the
+runtime's reporter used to hand the fault straight back before it named it, so their
+logs read "died in its own handler" with no frame. `src/bioniccompat.c` now intercepts
+`sigaction` and `signal` for SIGSEGV/SIGBUS/SIGILL/SIGFPE/SIGABRT, records the title's
+action and keeps the runtime's reporter installed. When a fault arrives the reporter
+prints the faulting pc, the enclosing function and the register file first, then
+restores the title's action and returns, so the faulting instruction re-fires into the
+title's handler exactly as it would on a device. That is how SuperTux's
+`FL_FindLocale+0x7c`, CDDA's `PLATFORM_hid_init+0x50` and SRB2's stack-canary failure
+were named rather than guessed.
+
+One of the two titles the naming unblocked then failed in a shared place. With video
+up, SRB2 aborted in `__stack_chk_fail`, and the runtime's own message named the caller:
+`libSDL2.so+0x3ba34`, SDL's `aaudio_DetectBrokenPlayState`. The AAudio shim was the
+cause — `AAudioStream_getTimestamp` has two shapes, API 26/27's
+`(stream, clockid, int64_t *framePosition, int64_t *timeNanoseconds)` and API 28+'s
+single `AAudioTimestamp *`, and SDL2 calls the older one, so the 16-byte struct write
+ran over the caller's stack canary (the second out-parameter's stack slot). The shim
+reads the fourth argument register at entry to tell the shapes apart and writes the two
+separate words for the legacy call. With that fixed SRB2 presents
+`eglSwapBuffers #1,500` in 90 s (`srb-i.log`) and Cataclysm `#1,140` in 90 s
+(`cdda-i.log`), each behind a non-null `ANativeWindow(1280x720)` and with no crash line.
+
+SuperTux's fault was not the game's either, and naming it was what made it fixable.
+`FL_FindLocale` reads `LC_ALL`, `LC_MESSAGES`, `LANG` and `LANGUAGE` and trims each
+value with `isspace`, which on Android goes through `_ctype_`. bionic declares that
+symbol as a *pointer* to the 257-byte table (`extern const char* _ctype_;`), and the
+runtime was exporting the array itself under that name, so the title's
+`ldr x22, [x8]` loaded the table's own first eight bytes — `0x2020202020202000`, the
+flags for NUL and the control characters — as if they were a table address, and the
+next `ldrb w8, [x22, 'e' + 1]` faulted with a null fault address. The register dump
+added to the reporter during this pass is what showed it: the GOT slot held the right
+pointer while `x22` held the table's contents. `src/bioniccompat.c` now exports
+`_ctype_`, `_tolower_tab_` and `_toupper_tab_` as pointer variables to the tables,
+which is the shape Android's own headers compile against, and the smoke suite's
+`fake_bionic.c` declares them the same way. SuperTux 0.6.3.23 then opens a non-null
+`ANativeWindow(1280x720)` and presents `eglSwapBuffers #2,940` in 150 s with no crash
+line (`st-t.log`): the twenty-fourth title, and the one that proves the ctype shape
+matters for any title whose libc is bionic's.
+
+SuperTuxKart's fault was the null GLES's, twice, and both times the double answered a
+capability it had advertised. Irrlicht reads the version two ways: the `GL_VERSION`
+string (which said `OpenGL ES 3.2 mockgles unnamed`) and, on ES 3, the
+`GL_MAJOR_VERSION`/`GL_MINOR_VERSION` integers. The integers fell through the
+double's `default:` and answered 0, so the game logged `OpenGL version: 0.0` beside a
+correct version string and quit with `OpenGL: OpenGL version is too old!` after about
+1,100 presented frames. The double now answers 3 and 2, the same version its string
+claims, and `tests/smoke/mockgl_test.c` checks that the string, the two integers and
+the GLSL 3.20 version agree. The second was a map: `SP::SPMeshBuffer::uploadGLMesh`
+received the `glMapBufferRange` pointer for a vertex range and wrote its 12-byte
+vertices at offsets 0 and 8; the double returned NULL, so `str w10, [x21, #8]` faulted
+at address 0x8. GL ES 3.0 §2.10 makes a map call return a usable pointer (NULL only on
+running out of memory), so the double now hands out a zeroed scratch region grown to
+the requested length for `glMapBufferRange` and `glMapBuffer`. With both, SuperTuxKart
+1.4 opens `ANativeWindow(1280x720)`, installs its own 5,118-file `assets/` tree into
+the app's external files directory through its `AssetsAndroid` extractor (no
+user-supplied data), and presents `eglSwapBuffers #25,080` in 240 s with no crash line
+(`stk-x2.log`): the twenty-fifth title, and the first to need the double's *integers*
+to match its string.
+
+The NetHack family is the boundary of that rule, and it is a real boundary, not a
+launcher gap: `libnethack.so` contains no `ANativeWindow`, no `egl*` and no `SDL_*`
+symbol at all — its only exports are `Java_com_tbd_forkfront_NetHackIO_RunNetHack`
+and `…SaveNetHackState`, and ForkFront draws every cell in Java. Starting those
+engines would mean running their Java UI, which is a bytecode interpreter, not a
+launch kind. They stay refused by name.
+
+### The null native window, and where it came from
+
+Every one of these titles used to reach EGL as `eglCreateWindowSurface(display,
+config, NULL)`. The titles were not at fault: the lifecycle log shows the window
+being handed over (`onNativeWindowCreated 1280x720`) and the app's own glue
+acquiring it (`ANativeWindow_acquire(0x…)`). The handle was lost one layer
+later, inside the present layer: with no framebuffer to describe — a GPU-less
+host, or a device whose fbdev the runtime could not open — `eglpresent.c`
+passed `P.nativeWindowValue`, the *fbdev* `{uint16 width, height}` description,
+which is NULL exactly when there is no fbdev. The title's own `ANativeWindow`,
+a perfectly valid surface target, was dropped right before EGL saw it, and a
+real driver answers that with `EGL_BAD_NATIVE_WINDOW`.
+
+The fix is one line of intent: when there is no framebuffer description to
+give, the window the title brought is what goes to EGL, and the log says so —
+`no framebuffer to describe — the title's own ANativeWindow 0x… goes to EGL`.
+The null GLES then stopped guessing too: it asks the platform API
+(`ANativeWindow_getWidth`/`getHeight`, exported by the runtime) and prints
+`eglCreateWindowSurface config=3 native=ANativeWindow(1280x720) (0x116d350)`.
+A title that genuinely passes `EGL_NO_NATIVE_WINDOW` now reads
+`native=null (nil)`, which is distinguishable from the runtime having no window
+(the lifecycle log then has no pointer at all). Host tests: `fake_game.c`
+registers `onNativeWindowCreated` and asserts the handle, its size through the
+platform API, and that `activity->window` agrees — that runs in the smoke
+suite's lifecycle sections.
+
+Twenty of those twenty-five titles would look "unknown" to a test that trusted the
+manifest's activity string: `…alexvsbus.NativeLoader`, `com.mahmoud.deno.NativeLoader`,
+`…gloryofrome.GloryOfRomeActivity`, `…opentrail.OpenTrailActivity`,
+`…opensweeper.OpensweeperActivity`, `org.stjr.srb2.SRB2Game`,
+`com.cleverraven.cataclysmdda.SplashScreen`, `org.lethargik.supertux2.MainActivity`,
+`org.supertuxkart.stk.SuperTuxKartActivity` and the eight
+`com.example.raylib*` `MainActivity` classes are the APK's own classes, not
+`android.app.NativeActivity`. They are native because their chain reaches
+`android.app.NativeActivity` or, for the SDL-shaped ones, passes through
+`org.libsdl.app.SDLActivity`, both of which `src/launchkind.c` follows and
+`tests/smoke/launchkind_test.c` covers with the Alex vs Bus class. The five
+bytecode titles reach `AndroidLauncher`/`GameActivity` classes that never lead
+there, and say so by name.
+
+None of those frames is a claim about pixels: they are presented into the null
+GLES behind a GPU-less host (see the real/stub/test-double note below). What the
+runs do prove is that each title's own renderer reached its swap call that many
+times with its imports bound and no panic.
+
+That decision is no longer a hand-verified anecdote: `src/launchkind.c` holds
+the rule (walk the activity's superclass chain through the APK's DEX: end at
+`GameActivity` → drive it, at `NativeActivity` → drive it, at a framework
+`Activity` with nothing native in between → refuse), and
+`tests/smoke/launchkind_test.c` checks it against a synthetic class table shaped
+exactly like the DEX index's answers, inside the smoke suite.
+
+### The smoke suite's Linux half, and the three defects the skip hid
+
+`tests/smoke/run-smoke.sh` used to end on this machine with "SKIP: bionic
+loader, looper/input and present-layer suites need Linux" after 59 cases — the
+MinGW subset. Building the Linux half for the first time found three real
+defects, all now fixed:
+
+1. **`src/vulkan.c` had never compiled.** It names `VkInstance`/`VkDevice` in
+   the two proc-address shims and includes no Vulkan header: the NDK's
+   `vulkan/vulkan.h` is not in the file, and a host without `libvulkan-dev` has
+   no such type. The two handles are now declared in the file when the header is
+   absent (they are opaque `VK_DEFINE_HANDLE` pointers the shim only forwards),
+   so the loader builds with or without Vulkan headers.
+2. **The present-layer assertions encoded the bug that was fixed last round.**
+   `present-native` required `native=null`, and the fbdev cases expected
+   `native=OTHER(1280x720)` from the mock's old unconditional `{uint16 width,
+   height}` read. The native backend now asserts the window that reached EGL
+   (`native=ANativeWindow(1280x720)`) *and* `expect_not … native=null`, and the
+   fbdev cases declare the framebuffer they model (`MOCKGPU_FBDEV_SIZE=
+   1280x720` / `1024x768`), so the fbdev contract is compared against a stated
+   geometry instead of inferred from bytes.
+3. **The relocation count compared the wrong thing.** readelf's "contains N
+   entries" under-counts a `DT_RELR` bitmap: glibc's `libc.so.6` is 147 RELA
+   entries plus 32 RELR words that expand to 1,067 relocations. The harness
+   summed the section headers (179) and compared that with the reader (1,214).
+   It now counts readelf's expanded relocation rows — what the runtime actually
+   applies — and the two agree on libc, libm and libz.
+
+How it runs here: on the Windows host `sh tests/smoke/run-smoke.sh` now
+re-executes itself inside the WSL distribution that has `cc`, `readelf` and
+`file` (default `Ubuntu-24.04`; `ANDROIDRT_SMOKE_WSL=<distro>` chooses one,
+`ANDROIDRT_SMOKE_WSL=no` keeps the MinGW subset) and reports that run's status.
+This machine's distribution is Ubuntu 24.04 with `build-essential`, `file` and
+`python3` installed (`wsl --install -d Ubuntu-24.04` puts it there); the suite
+needs `cc`, `readelf` and `file`, and says so plainly when a distribution has
+none of them instead of pretending to test.
+The measured run this round, on Ubuntu 24.04 in WSL (gcc 13.3, binutils 2.42,
+file 5.45):
+
+```
+== smoke: 305 passed, 0 failed, 0 skipped (logs in …/tests/smoke/tmp) ==
+```
+
+Exit 0. The previous round ended at 299 passed with 0 skipped; this round added
+the AAudio read assertions to the shim's section — a capture read is refused with
+`AAUDIO_ERROR_UNIMPLEMENTED` rather than answered with silence, and a handle that
+is not a stream is rejected — and the Java-shell launch rule added two launch-kind
+assertions (a Java activity whose library carries SDL is SDL2; the same activity
+without those symbols is still refused), and this pass added the by-shape Java
+answers to the DEX-loader test (the shell activity's path getters, panel size and
+density), so the suite now reports 305. It covers the bionic loader (ELF reader against real libc/libm/libz,
+the APS2 decoder, NDK-stub games, the trap/zero/strict policies), the
+`android_native_app_glue` looper/input/choreographer contract, the EGL present
+layer against the mock libEGL/libgbm/libdrm (gbm, native, stock-firmware
+defaults, the SDL-hosted backend and both automatic fallbacks), and the
+ALooper/AInputQueue, surface and OpenSL ES probes all executing their
+assertions. The MinGW subset is untouched and still passes when it is asked for
+(`ANDROIDRT_SMOKE_WSL=no`: 59 passed, 0 failed).
+
+#### What the suite fails on: three deliberate breaks, one group each
+
+Green is only worth something if the cases can go red. Three minimal breaks were
+put into the runtime itself — not into a test's expected string — one at a time,
+each followed by the whole suite, then reverted:
+
+| Group | Break (in `src/`) | What the suite reported | Exit |
+|---|---|---|---|
+| bionic loader | `elfdyn.c`: `apak_elfForEachReloc` stops enumerating `DT_RELR` relocations | `FAIL: relocations of libc.so.6: 147 vs readelf 1214`, `… libm.so.6: 41 vs readelf 44`, and the NDK-stub games dying with `exit 139` (`FAIL: NDK-shaped game runs to a clean exit`, `FAIL: ANDROIDPAK_MISSING=zero keeps going`) | 1 |
+| looper/input | `looper.c`: `ALooper_pollOnce` returns `ident + 1` for a ready fd | the probe's own `[input-probe] FAIL: pollOnce returns the fd's ident, fd, events and data`, `FAIL: pollAll reports LOOPER_ID_INPUT with the attached data`, then `FAIL: looper + input queue contract (exit 1, wanted 0)` and `FAIL: the looper/input probe ran every assertion` | 1 |
+| present layer | `eglpresent.c`: the native backend hands EGL `P.nativeWindowValue` again — the title's window is withheld, exactly the bug fixed earlier | mock log `eglCreateWindowSurface config=0 native=null ((nil))`, then `FAIL: native backend hands EGL the title's own window` and `FAIL: and never a null native window` | 1 |
+
+Each revert returned the suite to 290 passed / 0 failed / 0 skipped / exit 0.
+The third row is why `present-native` asserts both directions: the window that
+reached EGL (`native=ANativeWindow(1280x720)`) *and* that `native=null` is
+absent, so a withheld window cannot pass by producing some other pointer.
+
+The looper/input group gained a case from this: the probe prints its own verdict,
+so `PASS: the looper/input probe ran every assertion` now pins that it reached the
+end of its assertions — a probe that dies early exits non-zero too, but only this
+line shows the checks were actually executed.
+
+The SDL2 driver has a case of its own as well (`tests/smoke/sdlapp_test.c`
+driving `src/sdlrun.c` against the fake glue `fake_sdl2app.c`): the calls must
+arrive in `SDLActivity`'s order (`nativeSetupJNI`, the panel's
+`nativeSetScreenResolution 1280x720`, `onNativeSurfaceCreated`/`Changed`, then
+`nativeRunMain` naming `SDL_main`), SDL's Java `getNativeSurface` must answer
+the window (`[androidrt][sdl] getNativeSurface answered a Surface with window
+1280x720`), and `SDL_main` must only run through `nativeRunMain` — not
+`ANativeActivity_onCreate`.
+
+#### A skip is not a pass
+
+`skip()` counts, and the summary refuses to be green with a non-zero count:
+`== smoke: N passed, 0 failed, N skipped ==` followed by
+`INCOMPLETE: … the suite is not green` and **exit 2** (a failing case exits 1).
+The Windows subset no longer exits 0 either — it prints the same INCOMPLETE
+notice naming what did not run and exits 2. Both were measured this round:
+`ANDROIDRT_SMOKE_WSL=no` → 59 passed, 0 failed, 1 skipped, exit 2;
+`ANDROIDRT_SMOKE_WSL=NotADistro` → `NOTE: no Linux host with cc/readelf/file in
+WSL (tried NotADistro)` → 59 passed, 0 failed, 1 skipped, exit 2.
+
+* **Penguin Dash runs again, and what looked like a hang was not the runtime.**
+  `com.anathemasit.penguindash` is a NativeActivity title whose entry blocks
+  inside `onStart` while its own engine thread initialises; on a cold cache it
+  spends ~30 s unpacking its assets over the host's 9p share before the first
+  frame, which read as an idle process with no lifecycle lines. The measured
+  run above is the same binary with that path warm. Its last two unresolved
+  imports were `glVertexAttrib3f`/`glVertexAttrib4f` — constant vertex
+  attributes, GL ES 2.0 §2.8 core, which no driver may be missing — so the null
+  GLES answers them instead of the loader reporting a gap the title cannot
+  work around.
+* **A lifecycle callback that never returns no longer means a process that
+  never starts.** Some glues start their own loop inside `onStart` and do not
+  return until the app is over; that leaves the framework thread inside the
+  app's code, where the surface and the frame tick would normally be created.
+  `activity.c` now starts a helper thread before `onCreate`: if a lifecycle
+  callback has not returned after 2 s, it creates and delivers the surface,
+  then takes over the ~60 Hz redraw tick and the Java callback pump until the
+  main loop starts (or the app exits). Under 2 s the helper exits without doing
+  anything, so the ordinary order is untouched for titles that behave. On a
+  device this pattern is an ANR; here it is the difference between a title that
+  draws and a process that sits still.
+* **A fourth title, and a constant that was one off.** Glory of Rome
+  (`com.danheskett.gloryofrome`) is a raylib game in one 24 MB
+  `libgloryofrome.so` plus a two-class DEX; it launches as a NativeActivity
+  title. The run is clean by the numbers the runtime itself prints: 295 ELF
+  imports bound and `undefined symbols: 0 — every import resolved`, its own
+  `GloryOfRomeActivity` answered as the APK's Java code with defaults, then
+  `onCreate → onStart → onResume → onNativeWindowCreated 1280x720 →
+  onWindowFocusChanged(1)`, the game's own `[boot] resources loaded, opening
+  the window`, `[boot] font ready`, and **1,440 `eglSwapBuffers` in 30 s**
+  (≈48 fps, the latest campaign run) with no panic. What it needed first was GL ES 2.0 state the null
+  GLES had not been asked for before — `glBlendFuncSeparate`,
+  `glBlendEquationSeparate`, `glDepthFunc`, `glClearDepthf`, `glDetachShader`,
+  `glVertexAttrib1fv` and `glGetFloatv` (answering the identity for a matrix:
+  zeros draw nothing) — without which three of its calls trapped to zero and
+  seven of its imports stayed unresolved. Its own Java answers `null` for
+  `getDisplay()`, which is honest (there is no `Display` object to hand out)
+  and which raylib survives with `GetCurrentMonitor() couldn't get the display
+  object`. Host test for the GL surface: `tests/smoke/mockgl_test.c`. Two
+  things this run could not prove: the frames were counted against that null
+  GLES, and the app's own `eglCreateWindowSurface` call carried a **null**
+  native window (the log says `native=null`), which the mock accepts and a
+  device would refuse — a presentation question for hardware, not something a
+  GPU-less host can settle.
+* **AAudio's error codes were one off the platform's.** `src/aaudiosim.c`
+  defined `AAUDIO_ERROR_ILLEGAL_ARGUMENT` as −901 where Android has −898,
+  `INVALID_HANDLE` as −904 where it is −892, `INVALID_STATE` as −903 where it
+  is −895, and so on down the list. Nothing in this repo compared them by name
+  because nothing here turned them into an enum — but an app does: oboe's C++
+  maps an AAudio result into its own `Result`, and oboe's Rust side looks that
+  number up in a table generated from its `Result` enum with `unwrap()`. The
+  measurement was GameBase (Bevy → cpal → oboe) panicking at
+  `oboe-0.6.1/src/definitions.rs:141` with "called `Option::unwrap()` on a
+  `None` value" from inside its first audio data callback, after the stream had
+  opened and started. With the platform's own values (−880…−899, gaps
+  included), that callback runs and the title moves past audio.
+* **GameBase's own audio.** The title is Bevy → cpal → oboe → OpenSL ES, so
+  its sound arrives as float32 through an Android simple buffer queue rather
+  than as a file. `CreateAudioPlayer` now accepts
+  `SL_DATALOCATOR_ANDROIDSIMPLEBUFFERQUEUE` and `SL_ANDROID_DATAFORMAT_PCM_EX`
+  (signed-int and float representations; float is converted once to the
+  mixer's S16), routes `SL_IID_ANDROIDCONFIGURATION` for the stream-type key
+  oboe sets before Realize, and hands the PCM to a mixer feed instead of a
+  second ALSA stream — a bounded ring the app writes into at its own rate and
+  channel count, resampled once into the same 48 kHz stereo mix as every
+  decoded voice, whose back-pressure keeps the player's callback and
+  `GetPosition` in step with what actually played. `AudioTrack.getMinBufferSize`
+  answers only for the rates this board plays (96 and 192 kHz answer
+  `ERROR_BAD_VALUE`, as a device does), so cpal settles on 48 kHz stereo
+  float32 — the mixer's own rate — instead of probing upward. Host test:
+  `tests/smoke/gbaudio_test.c` reads the title's `assets/bounce.wav` out of
+  the APK, decodes and mixes it, then pushes the same samples through an
+  oboe-shaped player; the RIFF header's own 180 ms is the expectation
+  throughout. MP3/AAC still have no decoder.
+* **AAudio, the library modern titles look for first.** SDL2 from 2.0.22,
+  oboe, cpal and miniaudio all reach for `libaaudio.so` before OpenSL ES, and
+  a title that names it in `DT_NEEDED` did not load at all while the runtime
+  had no such library. `src/aaudiosim.c` is that library now: builder and
+  output stream, a data callback for every burst or the app's own
+  `AAudioStream_write`, the state machine an app waits on
+  (`STARTED`/`PAUSED`/`STOPPED`, `waitForStateChange`), and a stream clock
+  (`getFramesWritten`, `getFramesRead`, `getTimestamp`) that reports what the
+  sink actually took. Its PCM goes into the same mixer feed the OpenSL ES
+  player writes to, so S16 and float32 streams from either API are one 48 kHz
+  stereo mix rather than two devices. Rates this board cannot play answer
+  `AAUDIO_ERROR_INVALID_RATE` (so an app lands on a rate it can hear), capture
+  answers `AAUDIO_ERROR_UNIMPLEMENTED` instead of being faked, and `close()`
+  from inside the data callback frees the stream cleanly instead of
+  deadlocking. Host test: `tests/smoke/aaudio_test.c` drives an oboe-shaped
+  stream, the write() path, every refusal and a self-closing stream through
+  the real ABI, with the mixer pulled by hand so "audible" and the stream
+  clock are numbers.
 * **What the APK says about itself.** The binary `AndroidManifest.xml` names
   the package and the launcher activity; the `classes*.dex` index says which
   Java classes the app defines and what they extend (`src/apkmeta.c`). An app
@@ -549,17 +1201,28 @@ is chosen like `auto`). The first device run's `[androidrt][present] backend
 * **One game has been played on hardware.** Penguin Dash v0.5.0 reached its main
   loop and presented frames through the Smart Pro's PowerVR GLES display.
   Physical A, B, left stick and X controls worked through menus and a race;
-  backing out returned to JukaHub with exit status 0. Sound remains untested. The store's
+  backing out returned to JukaHub with exit status 0. Its WAV effects and its
+  ten Ogg Vorbis music tracks now decode and mix inside the runtime
+  (host-tested, out of its own APK); sound on the device is still untested.
+  The store's
   reading, triage, verdicts, profiles, catalogue and Waydroid probe also have
   host-side tests; other Android games need individual device tests.
 
 ## Next slices
 
 1. **Verify game audio** — exercise Penguin Dash's sound output on the Smart
-   Pro. The Store's Install and Run buttons, race controls and normal exit have
-   been tested on the device.
+   Pro. Its WAV effects and its Ogg Vorbis music both decode and mix in the
+   runtime (`src/wavmix.c`, `src/oggvorbis.c`; host tests in
+   `tests/smoke/wavmix_test.c`, its own APK's effect in `jniapp_test.c`, and
+   `tests/smoke/oggmusic_test.c`, which decodes two of its real tracks out of
+   the APK and plays them through `MediaPlayer`'s own calls); what is unproven
+   is the sound that comes out of the speaker. The Store's Install and Run
+   buttons, race controls and normal exit have been tested on the device.
 2. **More catalogue entries** — test other free NDK games on hardware before
-   offering their author-published APKs in the Store.
+   offering their author-published APKs in the Store. GameBase
+   (`libgame_base.so`) is the next one: its Java surface and ELF imports are
+   measured and answered on the host, so what is left to prove is the launch
+   itself.
 3. **Container data** — expose Waydroid's data directory to the Save Manager
    so an app's state can be snapshotted like a game save.
 

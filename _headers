@@ -3,10 +3,11 @@
 # this origin; camera and geolocation are never needed.
 #
 # The Content-Security-Policy works because the builder has no inline scripts
-# (handlers are bound from script.js) and no eval. connect-src stays open to
-# http/https because the live builder talks to a handheld on the LAN and the AI
-# assistant to whichever provider the user picks. tests/e2e/serve.mjs reads this
-# file, so the Playwright suite runs under the same policy and fails on a
+# (handlers are bound from web/builder/actions.js) and no eval. connect-src
+# stays open to http/https because the live builder talks to a handheld on the
+# LAN and the AI assistant to whichever provider the user picks.
+# tests/e2e/serve.mjs reads this file, so the Playwright suite runs under the
+# same policy and fails on a
 # violation. Inline style attributes are still used, hence 'unsafe-inline' in
 # style-src only.
 /*

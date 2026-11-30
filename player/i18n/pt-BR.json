@@ -8,6 +8,8 @@
   "%d MHz in the menus": "%d MHz nos menus",
   "%d driver(s) loaded": "%d driver(s) carregado(s)",
   "%d file(s) replaced": "%d arquivo(s) substituído(s)",
+  "%d headphones": {"one": "%d fone", "many": "%d fones", "other": "%d fones"},
+  "%d match": {"one": "%d resultado", "many": "%d resultados", "other": "%d resultados"},
   "%d layer(s)": "%d camada(s)",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s": "%d camada(s) · %d arquivo(s) substituído(s) · %d driver(s) carregado(s) · kernel %s",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s · %d part(s) skipped": "%d camada(s) · %d arquivo(s) substituído(s) · %d driver(s) carregado(s) · kernel %s · %d parte(s) ignorada(s)",

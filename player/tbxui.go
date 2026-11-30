@@ -47,7 +47,7 @@ const (
 )
 
 // tbxSceneNames is the list tbxEnsureScenes walks, in Tools-hub order.
-var tbxSceneNames = [...]string{partySceneName, pmodeSceneName, tbxSceneName, auditSceneName, sectrustSceneName, bugrepSceneName, rommCloudSceneName, chatVoiceSceneName, usbOtgSceneName, usbPadSceneName, batteryCalSceneName, hotspotSceneName, mailcalSceneName, mailSceneName, linuxPkgSceneName, javaSceneName, sdMoveSceneName, nasSceneName, acSceneName, verifiedSceneName, devCheckSceneName, tailscaledSceneName, cardCheckSceneName, davShareSceneName, timeMachineSceneName, powerCheckSceneName, addGamesSceneName, libFoldersSceneName}
+var tbxSceneNames = [...]string{allAppsSceneName, partySceneName, pmodeSceneName, tbxSceneName, auditSceneName, sectrustSceneName, bugrepSceneName, rommCloudSceneName, chatVoiceSceneName, usbOtgSceneName, usbPadSceneName, batteryCalSceneName, hotspotSceneName, mailcalSceneName, mailSceneName, linuxPkgSceneName, javaSceneName, sdMoveSceneName, nasSceneName, acSceneName, verifiedSceneName, devCheckSceneName, tailscaledSceneName, cardCheckSceneName, davShareSceneName, timeMachineSceneName, powerCheckSceneName, addGamesSceneName, libFoldersSceneName}
 
 // tbxEnsureScenes gives each tool screen a scene. The edit is in memory and
 // idempotent; the user's config file is never rewritten for it. The scenes have
@@ -129,6 +129,8 @@ func tbxDisplayName(name string) string {
 		return "Voice Channel"
 	case tbxSceneName:
 		return "Toolbox"
+	case allAppsSceneName:
+		return allAppsEntryName
 	case auditSceneName:
 		return "Audit toolkit"
 	case sectrustSceneName:
@@ -1074,7 +1076,7 @@ func (c *tbxWrapCache) get(font *ttf.Font, text string, width int32) []string {
 		return c.lines
 	}
 	measure := func(s string) int32 {
-		w, _, err := font.SizeUTF8(s)
+		w, _, err := font.SizeUTF8(s) // i18n-raw-content
 		if err != nil {
 			return 0
 		}
@@ -1474,6 +1476,8 @@ func tbxSceneMouse(mx, my int32, config *Config) bool {
 		return chatVoiceSceneClick(mx, my, config)
 	case tbxSceneName:
 		return tbxToolboxClick(mx, my, config)
+	case allAppsSceneName:
+		return allAppsSceneClick(mx, my, config)
 	case auditSceneName:
 		return auditSceneClick(mx, my, config)
 	case sectrustSceneName:
@@ -1558,6 +1562,8 @@ func tbxSceneNav(name string) *tbxNav {
 		return &chatVoiceScreen.nav
 	case tbxSceneName:
 		return &tbxScreen.nav
+	case allAppsSceneName:
+		return &allAppsScreen.nav
 	case auditSceneName:
 		return &auditScreen.nav
 	case sectrustSceneName:
@@ -1628,6 +1634,8 @@ func tbxFooterHints(config *Config, name string) ([]FooterHint, bool) {
 		return chatVoiceSceneHints(), true
 	case tbxSceneName:
 		return tbxToolboxHints(), true
+	case allAppsSceneName:
+		return allAppsSceneHints(), true
 	case auditSceneName:
 		return auditSceneHints(), true
 	case sectrustSceneName:

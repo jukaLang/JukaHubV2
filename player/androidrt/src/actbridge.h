@@ -89,6 +89,9 @@ typedef struct ANativeActivityCallbacks {
 /* window WxH helpers, resolved by activity.c from the android shim */
 int32_t ANativeWindow_getWidth(ANativeWindow *window);
 int32_t ANativeWindow_getHeight(ANativeWindow *window);
+/* android/native_window_jni.h: the window behind a Java Surface (the shim
+ * answers the runtime's own window; sdlrun.c asks the same way SDL does). */
+ANativeWindow *ANativeWindow_fromSurface(void *env, void *surface);
 
 /* Entry point every NativeActivity game exports from lib/<abi>.so. */
 typedef void (*ANativeActivity_onCreate_t)(ANativeActivity *activity,
@@ -147,6 +150,13 @@ void apak_bionicStopWatchingPrimaryThread(void);
  * game's own GameActivity C++ glue builds its structs from our answers.
  * Returns the exit status. */
 int runGameActivity(ActivityRunner *runner);
+/* sdlrun.c: drive an SDL2 game. Its APK starts in org.libsdl.app.SDLActivity,
+ * a Java class whose onCreate is the only caller of the game's SDL_main; this
+ * runtime plays that Java side (nativeSetupJNI, nativeSetScreenResolution,
+ * nativeRunMain on a thread) and hands the game the window's Surface.
+ * libPath is the staged main library, funcName "SDL_main" (or "main" when the
+ * library exports only that). Returns the exit status. */
+int runSdl2Activity(ActivityRunner *runner, const char *libPath, const char *funcName);
 
 /* ── android shim exports (libandroid.so) used by the runner ─────────── */
 void android_activityInit(ANativeActivity *activity, ActivityRunner *runner);

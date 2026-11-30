@@ -93,9 +93,18 @@ func patchActions() []patchAction {
 	if path, managed := ytdlpManagedPath(appConfig); managed && path != "" {
 		sub := "Check GitHub for a newer release"
 		if v := helperToolVersion("yt-dlp"); v != "" {
-			sub = "Installed " + v + " · check now"
+			sub = "Installed " + v
+			if qjs := ytDlpJSRuntimePath(path); qjs != "" {
+				if qv := ytdlpJSRuntimeInstalledVersion(qjs); qv != "" {
+					sub += " · QuickJS-NG " + qv
+				}
+			}
+			sub += " · check now"
 		}
 		actions = append(actions, patchAction{ID: "ytdlp", Label: "Update yt-dlp now", Sub: sub})
+		if label, runtimeSub, ok := ytdlpJSRuntimeOffer(path); ok {
+			actions = append(actions, patchAction{ID: "ytdlpjs", Label: label, Sub: runtimeSub})
+		}
 	}
 	return actions
 }
@@ -378,7 +387,7 @@ func renderPatchScene(renderer *sdl.Renderer, config *Config) {
 			}
 			chipW := int32(0)
 			if row.risk != "" {
-				ch, _, _ := font.SizeUTF8(row.risk)
+				ch, _, _ := measureUIText(font, row.risk)
 				chipW = int32(ch) + 16
 				fillRoundedRect(r, chipX, chipY, chipW, 22, 11, ColorIconSurface)
 				renderText(r, config, font, row.risk, riskColor, chipX+8, chipY+1)
@@ -419,7 +428,7 @@ func renderPatchScene(renderer *sdl.Renderer, config *Config) {
 		case StatusUnavailable:
 			statusColor = ColorTextTertiary()
 		}
-		sw, _, _ := font.SizeUTF8(row.right)
+		sw, _, _ := measureUIText(font, row.right)
 		renderText(renderer, config, font, row.right, statusColor, screenWidth-24-int32(sw), y+22)
 	}
 
@@ -543,7 +552,7 @@ func renderPatchModal(renderer *sdl.Renderer, config *Config, font, medium *ttf.
 				itemColor = DangerInk()
 			}
 			item = ellipsize(font, item, w-48)
-			iw, _, _ := font.SizeUTF8(item)
+			iw, _, _ := measureUIText(font, item)
 			renderText(renderer, config, font, item, itemColor, x+24+(w-48-int32(iw))/2, itemY+9)
 		}
 		return
@@ -574,9 +583,9 @@ func renderPatchModal(renderer *sdl.Renderer, config *Config, font, medium *ttf.
 		if patchHoldActive && progress >= 1 {
 			confirmLabel = "Release A to confirm"
 		} else if patchHoldActive {
-			confirmLabel = "Hold A…"
+			confirmLabel = hintSentence("Hold %s…", "A", "Confirm")
 		} else {
-			confirmLabel = "Hold A to confirm"
+			confirmLabel = hintSentence("Hold %s to confirm", "A", "Confirm")
 		}
 		UIButton(renderer, config, patchConfirmRect, confirmLabel, UIButtonStyle{
 			Variant:      UIButtonCustom,
@@ -1020,6 +1029,8 @@ func patchActivate(config *Config) {
 			RunPatchOp("Exporting diagnostics", func(ctx context.Context) error { return OpExportDiagnostics(ctx, config) })
 		case "ytdlp":
 			patchYtDlpUpdate(config)
+		case "ytdlpjs":
+			patchYtDlpJSRuntime(config)
 		case "apply":
 			patchModal = &patchModalState{
 				ID:       "confirm-swap",

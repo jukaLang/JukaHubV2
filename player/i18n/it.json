@@ -8,6 +8,8 @@
   "%d MHz in the menus": "%d MHz nei menu",
   "%d driver(s) loaded": "%d driver caricati",
   "%d file(s) replaced": "%d file sostituiti",
+  "%d headphones": {"one": "%d cuffia", "many": "%d cuffie", "other": "%d cuffie"},
+  "%d match": {"one": "%d risultato", "many": "%d risultati", "other": "%d risultati"},
   "%d layer(s)": "%d livelli",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s": "%d livelli · %d file sostituiti · %d driver caricati · kernel %s",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s · %d part(s) skipped": "%d livelli · %d file sostituiti · %d driver caricati · kernel %s · %d parti saltate",

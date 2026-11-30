@@ -525,7 +525,7 @@ func renderCalendarCard(renderer *sdl.Renderer, config *Config, cx, cy int32) {
 		titleCol = ColorAccent
 	}
 	title := calendarMonthTitle()
-	tw, th, _ := medium.SizeUTF8(title)
+	tw, th, _ := measureUIText(medium, title)
 	renderText(renderer, config, medium, title, titleCol,
 		calendarTitleRect.X+(calendarTitleRect.W-int32(tw))/2,
 		calendarTitleRect.Y+(calendarTitleRect.H-int32(th))/2)
@@ -540,7 +540,7 @@ func renderCalendarCard(renderer *sdl.Renderer, config *Config, cx, cy int32) {
 	}
 	for i := 0; i < 7; i++ {
 		d := formatWeekdayInitial(time.Weekday(i)) // Sunday first, in the language
-		dw, _, _ := small.SizeUTF8(d)
+		dw, _, _ := measureUIText(small, d)
 		renderText(renderer, config, small, d, weekdayCol,
 			cx+calPopPadX+int32(i)*calPopCellW+(calPopCellW-int32(dw))/2,
 			cy+calPopHeaderH)
@@ -573,7 +573,7 @@ func renderCalendarCard(renderer *sdl.Renderer, config *Config, cx, cy int32) {
 				strokeRoundedRect(renderer, cellX+3, cellY+1, calPopCellW-6, calPopCellH-2, 9, 2, WithAlpha(ColorAccent, 230))
 			}
 			numStr := fmt.Sprintf("%d", dayNum)
-			nw, nh, _ := medium.SizeUTF8(numStr)
+			nw, nh, _ := medium.SizeUTF8(numStr) // i18n-raw-content
 			dayCol := ColorTextSecondary()
 			switch {
 			case dayNum == today:
@@ -668,18 +668,18 @@ func calEvRenderAgenda(renderer *sdl.Renderer, config *Config, smallFont, tinyFo
 	if calSyncBusy() {
 		right = "Syncing…"
 	}
-	rw, rh, _ := tinyFont.SizeUTF8(right)
+	rw, rh, _ := measureUIText(tinyFont, right)
 	ry := y + (calEvHeadH-int32(rh))/2
 	renderText(renderer, config, tinyFont, right, ColorTextAccent(), x+w-int32(rw), ry)
 	calEvSyncRect = sdl.Rect{X: x + w - int32(rw) - 6, Y: y, W: int32(rw) + 12, H: calEvHeadH}
 	rightEdge := x + w - int32(rw) - 12
 	if n := len(evs); n > calEvRows {
 		count := fmt.Sprintf("%d/%d", min(max(calEvSel.idx, 0), n-1)+1, n)
-		cw, _, _ := tinyFont.SizeUTF8(count)
+		cw, _, _ := measureUIText(tinyFont, count)
 		renderText(renderer, config, tinyFont, count, ColorTextTertiary(), rightEdge-int32(cw), ry)
 		rightEdge -= int32(cw) + 10
 	}
-	_, lh, _ := smallFont.SizeUTF8(label)
+	_, lh, _ := measureUIText(smallFont, label)
 	renderText(renderer, config, smallFont, ellipsize(smallFont, label, rightEdge-x), ColorTextPrimary(),
 		x, y+(calEvHeadH-int32(lh))/2)
 
@@ -693,8 +693,8 @@ func calEvRenderAgenda(renderer *sdl.Renderer, config *Config, smallFont, tinyFo
 		if !calSyncHasSources() {
 			msg = "No calendars yet — Settings → Email & calendar"
 		}
-		_, mh, _ := tinyFont.SizeUTF8(msg)
-		renderText(renderer, config, tinyFont, ellipsize(tinyFont, msg, w), ColorTextTertiary(),
+		_, mh, _ := tinyFont.SizeUTF8(msg) // i18n-raw-content
+		renderTextRaw(renderer, config, tinyFont, ellipsizeRaw(tinyFont, msg, w), ColorTextTertiary(),
 			x, rowY+(calEvRowH-int32(mh))/2)
 		return
 	}
@@ -709,8 +709,8 @@ func calEvRenderAgenda(renderer *sdl.Renderer, config *Config, smallFont, tinyFo
 		}
 		fillRoundedRect(renderer, r.X, r.Y+5, 3, r.H-10, 1, calEvColor(ev))
 		timeStr := calEvTimeLabel(config, ev, day)
-		_, sh, _ := tinyFont.SizeUTF8(timeStr)
-		renderText(renderer, config, tinyFont, ellipsize(tinyFont, timeStr, calEvTimeW-10), ColorTextSecondary(),
+		_, sh, _ := tinyFont.SizeUTF8(timeStr) // i18n-raw-content
+		renderTextRaw(renderer, config, tinyFont, ellipsizeRaw(tinyFont, timeStr, calEvTimeW-10), ColorTextSecondary(),
 			r.X+8, r.Y+(r.H-int32(sh))/2)
 		text := calSafeText(ev.Title, 80)
 		if text == "" {
@@ -719,8 +719,8 @@ func calEvRenderAgenda(renderer *sdl.Renderer, config *Config, smallFont, tinyFo
 		if loc := calSafeText(ev.Location, 40); loc != "" {
 			text += " · " + loc
 		}
-		_, th, _ := smallFont.SizeUTF8(text)
-		renderText(renderer, config, smallFont, ellipsize(smallFont, text, w-calEvTimeW-4), ColorTextPrimary(),
+		_, th, _ := smallFont.SizeUTF8(text) // i18n-raw-content
+		renderTextRaw(renderer, config, smallFont, ellipsizeRaw(smallFont, text, w-calEvTimeW-4), ColorTextPrimary(),
 			r.X+calEvTimeW, r.Y+(r.H-int32(th))/2)
 	}
 	// The day's tasks fill the rows its events left free (tasks_cal.go).

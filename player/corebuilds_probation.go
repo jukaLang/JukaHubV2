@@ -548,6 +548,9 @@ func coreOriginOf(core, crc string) string {
 		case e.From == "":
 			return "the build the card had before JukaHub's first update"
 		case e.Build != "":
+			if normalizeCoreName(core) == ps2CoreName {
+				return "JukaHub's update to ARMSX2's " + e.Build + " release"
+			}
 			return "JukaHub's update to the " + e.Build + " buildbot build"
 		default:
 			return "a kept build JukaHub restored"
@@ -564,6 +567,13 @@ func coreOriginOf(core, crc string) string {
 // reason for the card on its own.
 func coreReplacedIssue(core, path string) (launchIssue, bool) {
 	if !coreNeedsGPU(core) || path == "" {
+		return launchIssue{}, false
+	}
+	if normalizeCoreName(core) == ps2CoreName {
+		// ARMSX2 is installed from the ARMSX2 project's own releases, not
+		// from the buildbot, and it draws with the Vulkan context RetroArch
+		// hands it instead of linking a GPU library: neither half of the
+		// note below is true for it.
 		return launchIssue{}, false
 	}
 	sum, err := emuCachedCRC32(path)
