@@ -718,10 +718,12 @@ Warmer, always under the kernel's own critical trip; see
 `memorySwap` (bool, default `true` on TrimUI handhelds with 1.5 GB of RAM or
 less, `false` with more) is Settings → Games & emulators → **Extra memory
 (swap)**: two minutes after start, with no game on screen, JukaHub turns on
-compressed swap in RAM (zram, half the RAM up to 512 MB) when the kernel has
-it, otherwise a 256 MB `jukahub.swap` in its data folder (512 MB with more than
-16 GB free; only with its size plus 1 GB free) at swappiness 10. Nothing is
-added while any swap is already on. A card whose file system refuses a swap
+compressed swap in RAM (zram, three quarters of the RAM up to 768 MB) when the
+kernel has it, then a `jukahub.swap` file on the card below it as overflow: 256
+MB, or 3.8 GB when a 1 GB handheld can spare it or the card has more than 16 GB
+free (only with its size plus 1 GB free) at swappiness 10. An older, smaller
+file is replaced when the card can hold the larger one; any other swap that is
+already on is left alone. A card whose file system refuses a swap
 file is remembered in `memswap.json` (with the kernel and file system) and not
 written again until the switch goes off and on. Off switches JukaHub's own
 swap off, deletes the file and puts the swappiness back (with less memory

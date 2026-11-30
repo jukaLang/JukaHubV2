@@ -58,3 +58,6 @@ player/screenshots/
 player/Screenshots/
 /player/.gocache
 /player/.gotmp
+player/synth.json
+player/notes.json
+player/jukaalarm.json

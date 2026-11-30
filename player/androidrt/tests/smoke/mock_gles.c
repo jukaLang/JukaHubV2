@@ -17,6 +17,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define EXPORT __attribute__((visibility("default")))
 #define VLOG(...)                                       \
@@ -88,17 +89,37 @@ EXPORT const unsigned char *glGetStringi(unsigned name, unsigned index) {
     if ((int)index < EXTENSION_COUNT) return (const unsigned char *)kExtensions[index];
     return (const unsigned char *)"";
 }
+/* GL ES 3.0 §2.10: a map call returns a pointer the caller may write through
+ * (and read back when it asked for GL_MAP_READ_BIT); it only yields NULL on
+ * running out of memory. SuperTuxKart's SP mesh uploader maps a vertex range and
+ * writes its stride-12 vertices at offsets 0 and 8, so returning NULL there
+ * faulted the uploader instead of the app being wrong. One scratch region is
+ * enough: the double never hands out two live mappings at once, because a
+ * renderer that maps, writes and unmaps to reach the screen does not need
+ * overlapping maps to be modelled. */
+static unsigned char *g_mapped;
+static size_t g_mapped_size;
+static void *mapping_of(size_t need) {
+    if (need < 1) need = 1;
+    if (need > g_mapped_size) {
+        unsigned char *grown = realloc(g_mapped, need);
+        if (!grown) return 0;
+        memset(grown + g_mapped_size, 0, need - g_mapped_size);
+        g_mapped = grown;
+        g_mapped_size = need;
+    }
+    return g_mapped;
+}
 EXPORT void *glMapBufferRange(unsigned target, long offset, long length, unsigned access) {
     (void)target;
     (void)offset;
-    (void)length;
     (void)access;
-    return 0;
+    return mapping_of((size_t)(length > 0 ? length : 0));
 }
 EXPORT void *glMapBuffer(unsigned target, unsigned access) {
     (void)target;
     (void)access;
-    return 0;
+    return mapping_of(1);
 }
 EXPORT int glGetAttribLocation(unsigned program, const char *name) {
     (void)program;

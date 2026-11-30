@@ -35,8 +35,9 @@ package main
 //	         per strip, no mipmaps or anisotropic filtering and more frames
 //	         skippable; the PlayStation's GPU on a thread of its own that the
 //	         CPU does not wait for; one DS frame in two skipped; the PS2's
-//	         emulated CPU at 75% with mild cycle skipping (ARMSX2); and N64's
-//	         light picture (n64light.go).
+//	         emulated CPU at 75% with mild cycle skipping, minimum blending and
+//	         unsynchronized GS readbacks (ARMSX2, which can break effects); and
+//	         N64's light picture (n64light.go).
 //	Emulators' own  nothing.
 //
 // Automatic (the default) goes by console and chip: the 8/16-bit consoles and
@@ -223,6 +224,10 @@ var emuSpeedCoreTables = map[string][]emuSpeedOpt{
 	ps2CoreName: {
 		{Key: "armsx2_ee_cycle_rate", Value: "75%", Numeric: "-1", Defaults: []string{"100%", "100% (default)", "0"}, Fastest: true},
 		{Key: "armsx2_ee_cycle_skip", Value: "mild", Defaults: []string{"disabled"}, Fastest: true},
+		// The cheapest blending and GS-to-EE readbacks, the two trades
+		// ARMSX2's own documentation warns can break effects.
+		{Key: "armsx2_blending_accuracy", Value: "Minimum", Defaults: []string{"Basic"}, Fastest: true},
+		{Key: "armsx2_hw_download_mode", Value: "Unsynchronized", Defaults: []string{"Accurate"}, Fastest: true},
 	},
 }
 

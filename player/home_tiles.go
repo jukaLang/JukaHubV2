@@ -63,7 +63,7 @@ const (
 // the Media strip beside it, a wide Games tile under the strip, the clock
 // widget at the end. It packs into exactly the three rows Home shows
 // (homePackTiles).
-const homeDefaultTilesText = "continue@3x2;media@4x1;emulator@2x1;packages;apps;favorites;browser;chat;tools;files;settings;w:clock"
+const homeDefaultTilesText = "continue@3x2;media@4x1;emulator@2x1;packages;apps;favorites;browser;chat;tools;files;settings;app:scene:All apps;w:clock"
 
 // homeTileKind is what a ref names.
 type homeTileKind uint8
@@ -759,7 +759,7 @@ func homeAppTileOffered(entry startMenuEntry) bool {
 		return false
 	}
 	switch entry.name {
-	case "Quit JukaHub", "Edit Home", gamesLibraryEntryName:
+	case "Quit JukaHub", "Edit Home", gamesLibraryEntryName, allAppsEntryName:
 		return false
 	}
 	switch entry.scene {

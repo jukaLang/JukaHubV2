@@ -173,9 +173,9 @@ func startMenuDrawQR(renderer *sdl.Renderer, config *Config, caption *ttf.Font, 
 // Trophies comes right after Home. The trophy room is injected at startup
 // (ensurePlaytimeScene), so it used to fall through to the unordered tail and
 // sat last in a long Screens list, where testers never found it. It is the
-// screen people open for fun, so it is now one press below Home in the group
-// the menu opens on (after any screens an experience pack pins), with the
-// earned count beside it.
+// screen people open for fun, so it now sits just below Home in the group the
+// menu opens on (after All apps and any screens an experience pack pins),
+// with the earned count beside it.
 func startMenuSceneEntries(config *Config) []startMenuEntry {
 	if config == nil {
 		return nil
@@ -404,6 +404,13 @@ func startMenuGroups(config *Config) []startMenuGroup {
 		}
 		kept = append(kept, entry)
 	}
+	// All apps is this menu flattened: every row below in one grid, for finding
+	// a tool without opening its group and scrolling the list. First in Screens
+	// so it is the row the menu opens on.
+	kept = append([]startMenuEntry{{
+		name: allAppsEntryName, icon: "A", glyph: "apps",
+		action: func(c *Config) { allAppsOpen(c) },
+	}}, kept...)
 
 	// "Screens", not "Scenes": a scene is the config's word for a screen, and
 	// the menu is read by people, not by the config. Plugins lists the
@@ -1012,9 +1019,19 @@ func startMenuActivate(config *Config) {
 		return
 	}
 	app := group.items[tb.cursor]
-	recentRef := homeConsoleMenuRef(app)
 	tb.startOpen = false
 	startMenuCloseOverlays()
+	if startMenuActivateEntry(config, app) {
+		PlayActivateSound()
+	}
+}
+
+// startMenuActivateEntry opens one Start menu row. The menu and the All apps
+// grid share it, so an action row, the Tools hub and an offline refusal behave
+// the same wherever the row is pressed. It reports whether anything opened, so
+// a refusal keeps the error sound alone.
+func startMenuActivateEntry(config *Config, app startMenuEntry) bool {
+	recentRef := homeConsoleMenuRef(app)
 	if app.action != nil {
 		if recentRef != "" {
 			homeConsoleRecordApp(recentRef)
@@ -1035,7 +1052,7 @@ func startMenuActivate(config *Config) {
 			// instead of opening a screen that would fail on its first fetch.
 			if reason, blocked := offlineSceneBlock(app.scene); blocked {
 				showToast(reason, ToastWarn())
-				return
+				return false
 			}
 			if recentRef != "" {
 				homeConsoleRecordApp(recentRef)
@@ -1043,7 +1060,7 @@ func startMenuActivate(config *Config) {
 			changeSceneTo(config, idx)
 		}
 	}
-	PlayActivateSound()
+	return true
 }
 
 // sceneClaimsStart lists the scenes whose own controller handler already uses

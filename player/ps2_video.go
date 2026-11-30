@@ -406,6 +406,7 @@ func ps2LaunchPrepare(launcher string, game libraryGame) {
 	ps2HacksForLaunch.Store(emuSpeedLevelFor(appConfig, ps2SystemName) == emuSpeedFastest)
 	want, why := ps2RendererWanted(ps2RendererFrom(appConfig), ps2RetroArchFor(launcher), core)
 	ps2RendererWrite(launcher, game.Path, want, why)
+	ps2ShowFPSWrite(launcher, game.Path)
 	// A game whose last start crashed with those hacks on runs this once with
 	// the core's own timing.
 	ps2AccuratePrepare(launcher, game.Path)
@@ -544,6 +545,45 @@ func ps2RendererWrite(launcher, romPath, want, why string) {
 	}
 	ps2RecordUpdate(func(r *ps2Record) { r.Renderer, r.RendererPath = want, filepath.Clean(optPath) })
 	logInfo("emulators", "PS2: ARMSX2 draws with %s this launch (%s); %s now says so", want, why, optPath)
+}
+
+// ps2ShowFPSWrite turns ARMSX2's own frame counter on for a start (Core
+// Options → Show FPS). A file with no line for it, or the core's default
+// (disabled), gets enabled; any other value is the player's and stays. Main
+// thread.
+func ps2ShowFPSWrite(launcher, romPath string) {
+	optPath := ps2OptionsPath(launcher, romPath)
+	if optPath == "" {
+		logInfo("emulators", "PS2: no RetroArch options file for ARMSX2's Show FPS")
+		return
+	}
+	text := ""
+	if data, err := os.ReadFile(optPath); err == nil {
+		text = string(data)
+	} else if !os.IsNotExist(err) {
+		// There but unreadable (a card error): never written over blind.
+		logWarn("emulators", "PS2: cannot read %s: %v", optPath, err)
+		return
+	}
+	if cur, set := raConfigGet(text, ps2ShowFPSKey); set {
+		if raValueEqual(cur, "enabled") {
+			return
+		}
+		if !emuSpeedIsDefault(cur, []string{"disabled"}) {
+			logInfo("emulators", "PS2: ARMSX2's Show FPS stays %s, as set in RetroArch", cur)
+			return
+		}
+	}
+	updated, _ := raConfigSet(text, ps2ShowFPSKey, "enabled")
+	if err := os.MkdirAll(filepath.Dir(optPath), 0o755); err != nil {
+		logWarn("emulators", "PS2: could not set ARMSX2's Show FPS in %s: %v", optPath, err)
+		return
+	}
+	if err := AtomicWrite(optPath, []byte(updated), 0o644); err != nil {
+		logWarn("emulators", "PS2: could not set ARMSX2's Show FPS in %s: %v", optPath, err)
+		return
+	}
+	logInfo("emulators", "PS2: ARMSX2's Show FPS is on this launch; %s now says so", optPath)
 }
 
 // ps2OptionsPath is the options file RetroArch reads for the ARMSX2 core when
@@ -817,14 +857,20 @@ func ps2ResourcesAfterGame(core, line string) (launchIssue, bool) {
 // ps2QuietFailure reports whether a start in the ARMSX2 core ended — at any
 // time, by the player's hand too — after the core never drew (its Null GS:
 // RetroArch stays on a black screen until the player leaves) or looked for
-// its resources folder on disk. The card opens for such a start as for one
-// that stopped at once, and ps2AfterGame changes what failed (gamediag.go).
-// Reaper goroutine.
+// its resources folder on disk and never got the game going. The card opens
+// for such a start as for one that stopped at once, and ps2AfterGame changes
+// what failed (gamediag.go). Reaper goroutine.
 func ps2QuietFailure(game libraryGame, launcher, logPath string) bool {
 	if ps2SoC() == "" || strings.TrimSpace(logPath) == "" || !ps2LauncherPlays(launcher, game.System) {
 		return false
 	}
-	return ps2LogLastLine(logPath, ps2NullGSLine) != "" || ps2LogLastLine(logPath, ps2ResourcesFailureLine) != ""
+	if ps2LogLastLine(logPath, ps2NullGSLine) != "" {
+		return true
+	}
+	// A file the core looked for and went on without is not a start that
+	// failed: JH-N9PNBM read a patches.zip probe before the game booted as
+	// "the core never drew", and a quit after 2m55s got the card.
+	return ps2LogLastLineUnplayed(logPath, ps2ResourcesFailureLine) != ""
 }
 
 // ps2VideoFailedStart reports whether a start in the ARMSX2 core stopped with
@@ -850,32 +896,67 @@ func ps2VideoFailureIn(path string) string {
 // ps2LogLastLine is the last line of the end of RetroArch's log at path that
 // match accepts, trimmed for the card; "" when there is none.
 func ps2LogLastLine(path string, match func(string) bool) string {
+	lines := ps2LogTailLines(path)
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if match(line) {
+			return ps2LogClip(line)
+		}
+	}
+	return ""
+}
+
+// ps2LogLastLineUnplayed is ps2LogLastLine for a line that is only a failure
+// while nothing after it shows the core had the game: no line the core printed
+// once it was running (ps2CorePlayedLine) may follow it. "" when one does.
+func ps2LogLastLineUnplayed(path string, match func(string) bool) string {
+	lines := ps2LogTailLines(path)
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if ps2CorePlayedLine(line) {
+			return ""
+		}
+		if match(line) {
+			return ps2LogClip(line)
+		}
+	}
+	return ""
+}
+
+// ps2LogTailLines is the end of RetroArch's log at path, line by line; nil
+// when it cannot be read.
+func ps2LogTailLines(path string) []string {
 	f, err := os.Open(path)
 	if err != nil {
-		return ""
+		return nil
 	}
 	defer f.Close()
 	if info, err := f.Stat(); err == nil && info.Size() > dolphinLogTail {
 		if _, err := f.Seek(-dolphinLogTail, io.SeekEnd); err != nil {
-			return ""
+			return nil
 		}
 	}
 	data, err := io.ReadAll(io.LimitReader(f, dolphinLogTail))
 	if err != nil {
-		return ""
+		return nil
 	}
-	lines := strings.Split(string(data), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := strings.TrimSpace(lines[i])
-		if !match(line) {
-			continue
-		}
-		if r := []rune(line); len(r) > 160 {
-			line = string(r[:160]) + "…"
-		}
-		return line
+	return strings.Split(string(data), "\n")
+}
+
+// ps2LogClip shortens a log line for the card.
+func ps2LogClip(line string) string {
+	if r := []rune(line); len(r) > 160 {
+		return string(r[:160]) + "…"
 	}
-	return ""
+	return line
+}
+
+// ps2CorePlayedLine reports whether a log line shows the core with the game
+// running: PCSX2's own frame counter, or the line naming the game it booted.
+// A failure line above one of these is a probe the core went on without.
+func ps2CorePlayedLine(line string) bool {
+	l := strings.ToLower(line)
+	return strings.Contains(l, "perflog:") || strings.Contains(l, "game changed:")
 }
 
 // ps2VideoFailureLine reports whether a RetroArch log line says the renderer,

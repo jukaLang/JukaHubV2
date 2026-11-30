@@ -11,19 +11,22 @@ package main
 //
 // zram comes first: it never writes to the card, and on a 4.9 kernel it is
 // often built in or a module away (/sys/block/zram0, /sys/class/zram-control,
-// modprobe zram). Half the RAM, at most 512 MB, of capacity, lz4 when the
-// kernel offers it, priority 100. An empty zram costs nothing; a full one
-// holds its pages in about a third of the room.
+// modprobe zram). Three quarters of the RAM, at most 768 MB, of capacity, lz4
+// when the kernel offers it, priority 100. An empty zram costs nothing; a full
+// one holds its pages in about a third of the room.
 //
-// Otherwise jukahub.swap in JukaHub's data folder: 256 MB (512 MB with more
-// than 16 GB free), only with its size plus 1 GB free on the card. It is
-// written whole in 1 MB pieces (a swap file must have no holes), the header by
-// JukaHub itself (memSwapHeader: no mkswap needed), synced and dropped from
+// A card file sits below zram as overflow: jukahub.swap in JukaHub's data
+// folder, 256 MB, or 3.8 GB when a 1 GB handheld can spare it or the card has
+// more than 16 GB free. Either needs its size plus 1 GB free on the card. It
+// is written whole in 1 MB pieces (a swap file must have no holes), the header
+// by JukaHub itself (memSwapHeader: no mkswap needed), synced and dropped from
 // the page cache every 16 MB so the write never crowds memory, paused for a
-// game or a change of mind, then switched on with swapon(2). FAT32 and exFAT
-// may refuse a swap file on this kernel: the swapon error is logged, the file
-// removed and the refusal kept in memswap.json for this kernel and file
-// system, so the card is not written again on every start.
+// game or a change of mind, then switched on with swapon(2). An older, smaller
+// file is replaced when the card can hold the larger one; a file already as
+// large as wanted is switched on as it is. FAT32 and exFAT may refuse a swap
+// file on this kernel: the swapon error is logged, the file removed and the
+// refusal kept in memswap.json for this kernel and file system, so the card is
+// not written again on every start.
 //
 // SD wear: with a file, vm.swappiness goes to 10 (put back when the setting
 // is turned off; the kernel resets it at boot), so the kernel drops page
@@ -68,8 +71,8 @@ const (
 	// memSwapQuietAfter: the setup waits this long after start.
 	memSwapQuietAfter = 2 * time.Minute
 	memSwapFileMB     = 256
-	memSwapFileBigMB  = 3800
-	memSwapBigFreeGB  = 16 // free space that earns the bigger file
+	memSwapFileBigMB  = 3891 // 3.8 GiB, under FAT32's 4 GiB file limit
+	memSwapBigFreeGB  = 16   // free space that earns the bigger file
 	memSwapReserveMB  = 1024
 	memSwapZramMaxMB  = 768
 	// memSwapFileSwappiness: the file is a safety net, not a habit.
@@ -306,11 +309,11 @@ func memSwapFileSizeMB(freeMB uint64) uint64 {
 }
 
 // memSwapFileSizeMBFor picks the file size from free card space and RAM. A
-// 1 GB handheld gets the larger 512 MB file whenever the card can spare the
-// reserve: ARMSX2 and the other heavy cores can address far more than the
-// device's memory, and the old 256 MB file ran out during long PS2 sessions.
-// Bigger cards keep the same rule for every model. The reserve is never
-// spent, so the card still has room for the game and its saves.
+// 1 GB handheld gets the 3.8 GB file whenever the card can spare the reserve:
+// ARMSX2 and the other heavy cores can address far more than the device's
+// memory, and the old 256 MB file ran out during long PS2 sessions. Bigger
+// cards keep the same rule for every model. The reserve is never spent, so the
+// card still has room for the game and its saves.
 func memSwapFileSizeMBFor(freeMB, ramMB uint64) uint64 {
 	switch {
 	case freeMB >= memSwapBigFreeGB<<10:
@@ -321,6 +324,19 @@ func memSwapFileSizeMBFor(freeMB, ramMB uint64) uint64 {
 		return memSwapFileMB
 	}
 	return 0
+}
+
+// memSwapFileTargetMB is the size a swap file should have when freeMB is free
+// on the card, existingMB is already in a usable file, and the device has
+// ramMB of RAM. The existing file's room counts as free because replacing it
+// gives that room back; a file at least as large as the wanted size is kept
+// rather than rewritten. Pure.
+func memSwapFileTargetMB(freeMB, existingMB, ramMB uint64) uint64 {
+	want := memSwapFileSizeMBFor(freeMB+existingMB, ramMB)
+	if existingMB > 0 && want <= existingMB {
+		return existingMB
+	}
+	return want
 }
 
 // ── State ────────────────────────────────────────────────────────────────
@@ -386,18 +402,37 @@ func memSwapSizeText(kb uint64) string {
 // memSwapOnText is the row's line for active swap areas JukaHub set up
 // (ours) or found. Pure.
 func memSwapOnText(list []memSwapEntry, ours bool) string {
-	var total uint64
-	zram := false
+	var total, zramKB, cardKB uint64
 	for _, e := range list {
 		total += e.sizeKB
-		zram = zram || e.zram()
+		if e.zram() {
+			zramKB += e.sizeKB
+		} else {
+			cardKB += e.sizeKB
+		}
 	}
 	size := memSwapSizeText(total)
 	switch {
 	case !ours:
 		return fmt.Sprintf("Swap already on: %s", size)
-	case zram:
+	case zramKB > 0 && cardKB > 0:
+		return fmt.Sprintf("On: %s compressed in RAM + %s swap file on the card", memSwapSizeText(zramKB), memSwapSizeText(cardKB))
+	case zramKB > 0:
 		return fmt.Sprintf("On: %s compressed in RAM (zram)", size)
 	}
 	return fmt.Sprintf("On: %s swap file on the card", size)
+}
+
+// memSwapOnlyZram reports a swap list made only of compressed RAM devices.
+// Pure.
+func memSwapOnlyZram(list []memSwapEntry) bool {
+	if len(list) == 0 {
+		return false
+	}
+	for _, e := range list {
+		if !e.zram() {
+			return false
+		}
+	}
+	return true
 }

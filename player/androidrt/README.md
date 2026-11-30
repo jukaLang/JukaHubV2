@@ -59,7 +59,15 @@ the twenty-fourth (`st-t.log`, #2,940 in 150 s): its FLTK locale setup faulted b
 bionic declares `extern const char* _ctype_` — a pointer to the table, not the table —
 while the runtime exported the array under that name, so the runtime now exports
 `_ctype_`, `_tolower_tab_` and `_toupper_tab_` as pointer variables, the shape Android's
-headers compile against.
+headers compile against. SuperTuxKart 1.4 is the twenty-fifth (`stk-x2.log`, #25,080 in
+240 s): an SDL2 APK that ships its own `libSDL2.so` and installs its own 5,118-file
+`assets/` tree the way its Java does, and the title that caught the null GLES
+advertising more than it answered — `GL_VERSION` said `OpenGL ES 3.2` while
+`GL_MAJOR_VERSION`/`GL_MINOR_VERSION` answered 0, so Irrlicht read `OpenGL version:
+0.0` and quit with `OpenGL: OpenGL version is too old!`, and `glMapBufferRange`
+returned NULL, so its mesh uploader wrote through the pointer and faulted at 0x8. The
+double now answers 3 and 2 and hands back writable storage of the mapped length, as
+GL ES 3.0 §2.10 requires.
 The JNI layer also answers a boolean permission probe (`checkPermission`), and
 bionic's `wcslcpy`/`wcslcat` and `setlocale` are in the libc shim.
 

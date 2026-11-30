@@ -121,14 +121,18 @@
       "notes": "It also needs prepared game resources and Android setup features. The Smart Pro has 1 GB of RAM.",
       "route": "Use its Android build on a device with enough memory and its required game resources."
     },
-    {
+        {
       "id": "supertuxkart-android",
       "title": "SuperTuxKart (Android)",
       "kind": "title",
-      "status": "wontrun",
-      "summary": "Native C++ kart game, but its current Android APK launches through SDL's Java activity that AndroidRT cannot start.",
-      "get": "See the official Android project at https://github.com/supertuxkart/stk-code. JukaHub does not install its Android APK.",
-      "route": "Use the official Android build on Android, or a native Linux port suited to the handheld."
+      "status": "experimental",
+      "summary": "The 3D kart racer: an SDL2 native engine (libmain.so plus its own libSDL2.so) with its whole game data tree inside the APK, packaged by libsdl-android.",
+      "get": "Download the verified ARM64 APK from this entry (165,323,629 bytes, checked against its SHA-256), then Play it.",
+      "notes": "F-Droid build 1.4 (versionCode 312), package org.supertuxkart.stk, activity org.supertuxkart.stk.SuperTuxKartActivity — the APK's own class over SDL's Java glue, which the runtime classifies as the SDL2 shape and drives. It ships libSDL2.so and libmain.so plus the whole data tree in assets/, and its own AssetsAndroid extractor installs those 5,118 files into the app's external files directory on first launch, so nothing is user-supplied. Measured under AndroidRT (cross-built runtime, qemu-aarch64): eglCreateWindowSurface reported native=ANativeWindow(1280x720) and the engine presented eglSwapBuffers #25080 in 240 s with no crash line. Its first frames exposed two null-GLES shapes: GL_MAJOR_VERSION/GL_MINOR_VERSION answered 0 while GL_VERSION said ES 3.2, so Irrlicht read \"OpenGL version: 0.0\" and quit with \"OpenGL: OpenGL version is too old!\", and glMapBufferRange returned NULL while its mesh uploader wrote through the pointer; the double now answers 3 and 2 and backs a mapped range with writable storage. Pixels went to the host's null GLES; touch input, sound and a handheld run still need testing.",
+      "license": "GPL-3.0-or-later",
+      "url": "https://f-droid.org/repo/org.supertuxkart.stk_312.apk",
+      "sha256": "b6469d2888970b0c87df0c9eb472ea7d12f331f57f7623c6769986209e830a2f",
+      "size": 165323629
     },
     {
       "id": "downhill-revived-android",

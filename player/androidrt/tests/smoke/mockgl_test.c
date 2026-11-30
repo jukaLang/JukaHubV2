@@ -33,6 +33,8 @@ unsigned glCreateShader(unsigned type);
 unsigned glCreateProgram(void);
 void glGenBuffers(int n, unsigned *ids);
 void glGetIntegerv(unsigned pname, int *params);
+void *glMapBufferRange(unsigned target, long offset, long length, unsigned access);
+void *glMapBuffer(unsigned target, unsigned access);
 
 /* GL ES 3.0 — what wgpu's GL backend builds its pipelines from. Attribute-less
  * prototypes are enough to prove the symbol is there: the test never calls the
@@ -193,6 +195,23 @@ int main(void) {
     check(major == 3 && minor == 2, "GL_MAJOR/MINOR_VERSION agree with the ES 3.2 string");
     check(strstr((const char *)glGetString(0x8B8C /* GL_SHADING_LANGUAGE_VERSION */), "3.20") != NULL,
           "the GLSL version is 3.20 (naga refuses cube arrays below it)");
+
+    /* A map call must hand back writable storage of the requested length: the
+     * caller writes through it before unmapping (GL ES 3.0 §2.10). */
+    {
+        const long len = 12 * 1000;
+        unsigned char *p = (unsigned char *)glMapBufferRange(0x8892 /* GL_ARRAY_BUFFER */, 0, len,
+                                                             0x0002 /* GL_MAP_WRITE_BIT */);
+        check(p != NULL, "glMapBufferRange returns a pointer for a write range");
+        if (p) {
+            p[0] = 0xA5;
+            p[len - 1] = 0x5A;
+            check(p[0] == 0xA5 && p[len - 1] == 0x5A,
+                  "the mapped range is writable to its last byte");
+        }
+        check(glMapBuffer(0x8892 /* GL_ARRAY_BUFFER */, 0x0002 /* GL_MAP_WRITE_BIT */) != NULL,
+              "glMapBuffer (the ES 1/2 entry point) returns a pointer too");
+    }
 
     if (failed) {
         printf("FAILED: %d check(s)\n", failed);

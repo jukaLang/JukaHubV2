@@ -534,7 +534,7 @@ APK's own DEX, then either run or refused. Frames are `eglSwapBuffers` lines
 from that run's log (the counter logs #1–#3, then every 60th, so each number is
 a floor, not an exact count). Unresolved is the loader's own count for that run.
 
-Twenty-four titles run and five are bytecode, refused by name. Every frame count below is the
+Twenty-five titles run and five are bytecode, refused by name. Every frame count below is the
 last `eglSwapBuffers` line of the named log (saved in the campaign's qemu work tree);
 `window` is the count of `eglCreateWindowSurface … native=ANativeWindow(…)` lines, so a
 row with `window 0` would not be a title that ran. Each log also reports
@@ -548,6 +548,7 @@ library imports nothing unresolved.
 |---|---|---|---|---|
 | FlappyBird (`FlappyBird-signed.apk`) | `com.flappybird.game`, `android.app.NativeActivity` | `flappy-b.log` | **596,340** / 25 s | 1 |
 | Alex vs Bus (`alexvsbus.apk`) | `com.github.m374lx.alexvsbus`, `com.github.m374lx.alexvsbus.NativeLoader` | `r2-alexvsbus.log` | **66,060** / 40 s | 1 |
+| SuperTuxKart 1.4 (`stk.apk`) | `org.supertuxkart.stk`, `org.supertuxkart.stk.SuperTuxKartActivity` | `stk-x2.log` | **25,080** / 240 s | 1 |
 | Raylib Flying Blocks (`raylibgame.apk`) | `oostap2.raylib.flyingblocks`, `android.app.NativeActivity` | `r2-raylibgame.log` | **13,320** / 40 s | 1 |
 | Penguin Dash (`penguin.apk`) | `com.anathemasit.penguindash`, `android.app.NativeActivity` | `r2-penguin.log` | **8,100** / 120 s | 1 |
 | Raylib Bowling Alley (`RaylibBowlingAlley2026.apk`) | `com.example.raylibbowlingalley2026`, `com.example.raylibbowlingalley2026.MainActivity` | `r2-RaylibBowlingAlley2026.log` | **4,920** / 45 s | 1 |
@@ -742,6 +743,26 @@ which is the shape Android's own headers compile against, and the smoke suite's
 line (`st-t.log`): the twenty-fourth title, and the one that proves the ctype shape
 matters for any title whose libc is bionic's.
 
+SuperTuxKart's fault was the null GLES's, twice, and both times the double answered a
+capability it had advertised. Irrlicht reads the version two ways: the `GL_VERSION`
+string (which said `OpenGL ES 3.2 mockgles unnamed`) and, on ES 3, the
+`GL_MAJOR_VERSION`/`GL_MINOR_VERSION` integers. The integers fell through the
+double's `default:` and answered 0, so the game logged `OpenGL version: 0.0` beside a
+correct version string and quit with `OpenGL: OpenGL version is too old!` after about
+1,100 presented frames. The double now answers 3 and 2, the same version its string
+claims, and `tests/smoke/mockgl_test.c` checks that the string, the two integers and
+the GLSL 3.20 version agree. The second was a map: `SP::SPMeshBuffer::uploadGLMesh`
+received the `glMapBufferRange` pointer for a vertex range and wrote its 12-byte
+vertices at offsets 0 and 8; the double returned NULL, so `str w10, [x21, #8]` faulted
+at address 0x8. GL ES 3.0 §2.10 makes a map call return a usable pointer (NULL only on
+running out of memory), so the double now hands out a zeroed scratch region grown to
+the requested length for `glMapBufferRange` and `glMapBuffer`. With both, SuperTuxKart
+1.4 opens `ANativeWindow(1280x720)`, installs its own 5,118-file `assets/` tree into
+the app's external files directory through its `AssetsAndroid` extractor (no
+user-supplied data), and presents `eglSwapBuffers #25,080` in 240 s with no crash line
+(`stk-x2.log`): the twenty-fifth title, and the first to need the double's *integers*
+to match its string.
+
 The NetHack family is the boundary of that rule, and it is a real boundary, not a
 launcher gap: `libnethack.so` contains no `ANativeWindow`, no `egl*` and no `SDL_*`
 symbol at all — its only exports are `Java_com_tbd_forkfront_NetHackIO_RunNetHack`
@@ -775,14 +796,16 @@ registers `onNativeWindowCreated` and asserts the handle, its size through the
 platform API, and that `activity->window` agrees — that runs in the smoke
 suite's lifecycle sections.
 
-Nineteen of those twenty-four titles would look "unknown" to a test that trusted the
+Twenty of those twenty-five titles would look "unknown" to a test that trusted the
 manifest's activity string: `…alexvsbus.NativeLoader`, `com.mahmoud.deno.NativeLoader`,
 `…gloryofrome.GloryOfRomeActivity`, `…opentrail.OpenTrailActivity`,
 `…opensweeper.OpensweeperActivity`, `org.stjr.srb2.SRB2Game`,
-`com.cleverraven.cataclysmdda.SplashScreen`, `org.lethargik.supertux2.MainActivity` and the eight
+`com.cleverraven.cataclysmdda.SplashScreen`, `org.lethargik.supertux2.MainActivity`,
+`org.supertuxkart.stk.SuperTuxKartActivity` and the eight
 `com.example.raylib*` `MainActivity` classes are the APK's own classes, not
 `android.app.NativeActivity`. They are native because their chain reaches
-`android.app.NativeActivity`, which `src/launchkind.c` follows and
+`android.app.NativeActivity` or, for the SDL-shaped ones, passes through
+`org.libsdl.app.SDLActivity`, both of which `src/launchkind.c` follows and
 `tests/smoke/launchkind_test.c` covers with the Alex vs Bus class. The five
 bytecode titles reach `AndroidLauncher`/`GameActivity` classes that never lead
 there, and say so by name.

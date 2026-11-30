@@ -281,9 +281,10 @@ func homeTabsContinueItem(st HomeContinueState, open func(*Config)) homeTabItem 
 
 // ── Main ─────────────────────────────────────────────────────────────────
 
-// homeTabsMainItems is Main: the apps the hub is for. Settings, both kinds
-// of achievements (JukaHub's Trophies; RetroAchievements where a card can
-// hold its login), Chat, Mail, the Browser, the Store (a folder), Tools, Files,
+// homeTabsMainItems is Main: the apps the hub is for. Settings and All apps
+// (the Start menu flattened into one grid, allapps.go), both kinds of
+// achievements (JukaHub's Trophies; RetroAchievements where a card can hold
+// its login), Chat, Mail, the Browser, the Store (a folder), Tools, Files,
 // and the radios — Bluetooth where it can pair, Wi-Fi where the picker can
 // do something — plus the phone's pairing code while the companion has one:
 // on this Home the top bar has no room for the code the other layouts show.
@@ -298,6 +299,12 @@ func homeTabsMainItems(c *Config) []homeTabItem {
 	// The games pinned to Home lead (gamepin.go).
 	out = append(out, gamePinTabItems(c)...)
 	add(homeTabsCard(c, HomeFocusSettings, "", ""))
+	// All apps beside Settings: every Start menu row in one grid, so an app is
+	// one press from the tab people open first.
+	out = append(out, homeTabItem{
+		Key: "x:allapps", Title: allAppsEntryName, Sub: "Every app in one grid", Glyph: "apps",
+		Activate: func(c *Config) { allAppsOpen(c) },
+	})
 	add(m.app(homeTileScenePrefix+playtimeSceneName, "Trophies", "JukaHub achievements", "trophy"))
 	add(m.app(homeTileActionPrefix+"RetroAchievements", "", "RetroArch achievements", "trophy"))
 	add(homeTabsCard(c, HomeFocusChat, "", ""))

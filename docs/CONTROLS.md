@@ -883,7 +883,7 @@ footer names the scene the menu was opened over.
 
 | Group | Holds |
 |-------|-------|
-| Screens | Home, then Trophies (with how many you have earned, e.g. "12/386"), then every other screen in `jukaconfig.json` — the quickest way to switch screen |
+| Screens | **All apps**, then Home, then Trophies (with how many you have earned, e.g. "12/386"), then every other screen in `jukaconfig.json` — the quickest way to switch screen |
 | Games | Emulators, Games Library, Game Profiles, PS Remote Play, Xbox Remote Play, Steam, RetroAchievements, Save Manager, Windows Apps, PortMaster Ports, APK Store, Smart Pro Compatibility |
 | Tools | Downloads, Curation Hub, Audio settings, Smart Home, Screen Share, Voice command, Accessibility, Stick Calibration (when the install has one) |
 | Device | Quick Settings, Liquid background, Wi-Fi Networks, Screenshot, Sleep Screen, Ambient, Wallpapers, Edit Home, Phone Companion, About, Quit JukaHub |
@@ -898,6 +898,26 @@ Settings sub-screens and the maintenance scenes (Patch, Exit) are not listed:
 **Settings** leads to them. Rows whose backend is missing on this device are
 left out rather than shown greyed.
 
+**All apps**, the first row under Screens, opens every row of the menu in one
+grid: the screens, games, tools, plugins and device actions, in the group order
+above. An entry is found without opening a group and scrolling it. The grid is
+built from the menu's own groups, so a row the menu leaves out (a screen Kiosk
+mode keeps shut, a tool this device lacks, and All apps itself) is not there,
+and the focused app opens exactly as its row would. **B** returns to the screen
+All apps was opened from.
+
+On All apps:
+
+| Button | Action |
+|--------|--------|
+| D-pad | Move through the grid |
+| A / Enter | Open the focused app |
+| L1 / R1, PgUp / PgDn | Page through the grid |
+| B / Esc | Back to the screen All apps was opened from |
+| Mouse | Click a tile to open it; the wheel scrolls |
+
+In the menu:
+
 | Button | Action |
 |--------|--------|
 | Up / Down | Move through the open group; the rail switches groups when it has the focus |
@@ -907,9 +927,10 @@ left out rather than shown greyed.
 | L1 / R1 | One window of entries; L2 / R2 jump to the first / last row of the group |
 | Mouse | Click a group, a row to open it, the pairing code to enlarge it, or outside the card to close |
 
-**Start** itself opens this menu on every ordinary screen. The arcade (**Games**)
-and **Ambient** bind Start to their own pause and exit, so the menu stays out of
-their way, and no panel is covered by a menu drawn beneath it.
+**Start** itself opens this menu on every ordinary screen, All apps included.
+The arcade (**Games**) and **Ambient** bind Start to their own pause and exit, so
+the menu stays out of their way, and no panel is covered by a menu drawn beneath
+it.
 
 ## Home
 

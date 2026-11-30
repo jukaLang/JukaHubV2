@@ -397,8 +397,10 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 			strong = true
 		}
 	}
-	if !strong && code == 0 && !failed && !killed && !brief && !portGone {
-		// A clean exit with a quiet log: the player quit.
+	if !strong && (code == 0 || (d.port == "" && d.stopped)) && !failed && !killed && !brief && !portGone {
+		// A clean exit with a quiet log: the player quit. So did a start
+		// JukaHub stopped, whatever signal the emulator's own shutdown ended
+		// in — ARMSX2's core dies of SIGSEGV on the way out (JH-N9PNBM).
 		return
 	}
 	secs := int(ran.Round(time.Second) / time.Second)
@@ -803,8 +805,18 @@ func (d *gameDiagLaunch) longRunOutcome(core string) (coreRunOutcome, string) {
 // it opens and asks for a desktop OpenGL context RetroArch cannot make. Dolphin
 // tries several APIs in order; a later accepted OpenGL ES or Vulkan context
 // makes the earlier rejected candidates irrelevant.
+//
+// A refused context is only RetroArch's desktop-OpenGL answer when desktop
+// OpenGL is what the core asked for: RetroArch refuses a Vulkan or a newer
+// OpenGL ES one in the same words ("Cannot use HW context"), and ARMSX2, a
+// Vulkan core, reads the refusal as its Null GS (JH-KAZ2G3).
 func gameDiagGPULogIssue(lines []string) (launchIssue, bool) {
 	const fix = " The firmware's own build of this core draws with OpenGL ES: roll the core back on the Emulators page (R1) or in Core builds."
+	desktopIssue := launchIssue{
+		Level:  int(gameDiagSure),
+		Title:  "This core build needs desktop OpenGL",
+		Detail: "RetroArch on this device draws with OpenGL ES only, and the core asked it for a desktop OpenGL context, so the game could not start." + fix,
+	}
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := lines[i]
 		if dolphinVideoSelectedContextLine(line) {
@@ -812,13 +824,19 @@ func gameDiagGPULogIssue(lines []string) (launchIssue, bool) {
 		}
 		lower := strings.ToLower(line)
 		switch {
-		case strings.Contains(lower, "compiled against opengles") || strings.Contains(lower, "cannot use hw context") ||
+		case strings.Contains(lower, "compiled against opengles"):
+			return desktopIssue, true
+		case strings.Contains(lower, "cannot use hw context") ||
 			strings.Contains(lower, "verification of hw context failed") || strings.Contains(lower, "verify hw context failed"):
-			return launchIssue{
-				Level:  int(gameDiagSure),
-				Title:  "This core build needs desktop OpenGL",
-				Detail: "RetroArch on this device draws with OpenGL ES only, and the core asked it for a desktop OpenGL context, so the game could not start." + fix,
-			}, true
+			// The refusal names the context asked for, on its own line or the
+			// one before it. Anything else — Vulkan, a newer OpenGL ES — is not
+			// a core built for desktop OpenGL, and a core like ARMSX2 that falls
+			// back to its Null GS has its own finding (ps2_video.go).
+			if gameDiagHWContextRequested(lines, i) == "desktop" {
+				return desktopIssue, true
+			}
+			// Not this refusal: another attempt earlier in the log may still
+			// be the desktop OpenGL one (Dolphin tries several APIs in order).
 		case strings.Contains(lower, "libgl.so") && (strings.Contains(lower, "cannot open shared object") || strings.Contains(lower, "no such file")):
 			return launchIssue{
 				Level:  int(gameDiagSure),
@@ -828,6 +846,39 @@ func gameDiagGPULogIssue(lines []string) (launchIssue, bool) {
 		}
 	}
 	return launchIssue{}, false
+}
+
+// gameDiagHWContextRequested is the context a core asked RetroArch for at or
+// just before its refusal at lines[i] ("desktop" or "other"); "" when the log
+// does not say.
+func gameDiagHWContextRequested(lines []string, i int) string {
+	for j := i; j >= 0 && j > i-4; j-- {
+		if isRequest, desktop := gameDiagHWContextRequest(strings.ToLower(lines[j])); isRequest {
+			if desktop {
+				return "desktop"
+			}
+			return "other"
+		}
+	}
+	return ""
+}
+
+// gameDiagHWContextRequest reads a line that says which HW context a core asked
+// RetroArch for ("Requesting OpenGL context, but RetroArch is compiled against
+// OpenGLES", "Requesting Vulkan context", "Requesting OpenGLES3.2 context, but
+// …"): isRequest, and desktop for a desktop OpenGL one (not OpenGL ES).
+func gameDiagHWContextRequest(lower string) (isRequest, desktop bool) {
+	i := strings.Index(lower, "requesting ")
+	if i < 0 || !strings.Contains(lower[i:], "context") {
+		return false, false
+	}
+	rest := strings.TrimLeft(lower[i+len("requesting "):], " ")
+	for _, kind := range []string{"opengl es", "opengles", "opengl"} {
+		if strings.HasPrefix(rest, kind) {
+			return true, kind == "opengl"
+		}
+	}
+	return false, false
 }
 
 func gameDiagCoreLoadIssue(core, path, problem string) launchIssue {

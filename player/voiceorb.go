@@ -1868,11 +1868,20 @@ func voiceOrbSetPhase(p orbPhase) {
 	if voiceOrb.phase == orbHidden || voiceOrb.fadeAt != 0 {
 		voiceOrb.shownAt = now
 	}
+	prev := voiceOrb.phase
 	voiceOrb.phase = p
 	voiceOrb.phaseAt = now
 	voiceOrb.fadeAt, voiceOrb.hideAt = 0, 0
 	voiceOrb.groqNudge = false // each thinking phase sets its own
 	voiceOrb.typeFocus = false
+	// A short sound marks the assistant starting to think.
+	if p == orbThinking && prev != orbThinking {
+		PlayNavSound()
+	}
+	// A short beep marks the assistant being activated.
+	if p == orbListening && prev != orbListening {
+		PlayActivateSound()
+	}
 }
 
 // voiceOrbCancel is B: stop listening or waiting, drop the command or the
