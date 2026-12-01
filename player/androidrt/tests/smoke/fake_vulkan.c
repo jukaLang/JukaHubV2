@@ -7,14 +7,14 @@
  * device to exercise: no host in CI has libvulkan, so there was no way to see
  * whether a game's Vulkan imports really resolve through the bound handle.
  *
- * This library answers the small core surface the test game imports, with
- * recognizable handle values the game checks, and logs every call so the
- * smoke test can see which library the import reached. It is NOT a Vulkan
- * implementation: no instance state, no ICD, no surface or swapchain. Its only
- * job is to make the binding and the missing-symbol policy observable.
+ * This library answers the small core surface the test game imports and logs
+ * every call, so the smoke test can see which library the import reached. It
+ * is NOT a Vulkan implementation: no instance state, no ICD, no surface or
+ * swapchain. Its only job is to make the binding and the missing-symbol
+ * policy observable.
  *
- * Handle sentinels are the same numbers fake_vulkangame.c checks:
- *   instance 0x1a2b3c4d, physical device 0x5e6f7a8b.
+ * The instance/device handles are recognizable numbers (0x1a2b3c4d,
+ * 0x5e6f7a8b) so a log reader can tell it was this fake, not a real loader.
  */
 #include <stdint.h>
 #include <stdio.h>

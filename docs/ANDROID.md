@@ -326,7 +326,7 @@ framework features stay out of scope by design.
 
 * **Bundled.** Every TrimUI JukaHub package carries the runtime beside the app,
   in `Apps/JukaHub/androidrt/` (`loader`, `launch.sh`, `surface-probe`,
-  `props.txt.example`, `BUILDINFO.txt`, `SHA256SUMS`). It is replaced with
+  `vulkan-probe`, `props.txt.example`, `BUILDINFO.txt`, `SHA256SUMS`). It is replaced with
   JukaHub itself, so nothing else updates it.
 * **Installed from JukaHub's releases.** Each release also carries
   `JukaHub-AndroidRT-linux-arm64.zip`. The Runtime tab's **Install** (or the

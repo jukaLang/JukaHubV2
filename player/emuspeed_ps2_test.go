@@ -7,8 +7,10 @@ func TestPS2FastestOptions(t *testing.T) {
 		"armsx2_mipmapping":          "disabled",
 		"armsx2_texture_filtering":   "Nearest",
 		"armsx2_trilinear_filtering": "Off",
+		"armsx2_dithering":           "Off",
 		"armsx2_blending_accuracy":   "Minimum",
-		"armsx2_hw_download_mode":    "Unsynchronized",
+		"armsx2_hw_download_mode":    "Disabled",
+		"armsx2_deinterlacing":       "Off",
 	}
 	table := emuSpeedTableFor(ps2CoreName, emuSpeedFastest)
 	got := map[string]string{}
@@ -30,7 +32,8 @@ func TestPS2FastestOptions(t *testing.T) {
 	}
 	for _, o := range emuSpeedTableFor(ps2CoreName, emuSpeedFast) {
 		if o.Key == "armsx2_blending_accuracy" || o.Key == "armsx2_hw_download_mode" ||
-			o.Key == "armsx2_mipmapping" || o.Key == "armsx2_texture_filtering" || o.Key == "armsx2_trilinear_filtering" {
+			o.Key == "armsx2_mipmapping" || o.Key == "armsx2_texture_filtering" || o.Key == "armsx2_trilinear_filtering" ||
+			o.Key == "armsx2_dithering" || o.Key == "armsx2_deinterlacing" {
 			t.Errorf("Fast must not carry the picture trade %s", o.Key)
 		}
 	}

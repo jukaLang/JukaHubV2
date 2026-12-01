@@ -620,6 +620,22 @@ resolves the emulator in this order:
    [Heavy-game boost](DEVICE_TUNING.md#heavy-game-boost) for its CPU, GPU and
    memory.
 
+**Xbox speed.** Settings → Games & emulators → **Xbox speed** (`xboxSpeed`)
+is hakuX's speed level, the way GameCube and PS2 have one. **Fastest** (what
+Automatic means) turns on hakuX's own display-only **frame skip** (Skip 1) for
+this launch, in the settings file hakuX's menu writes
+(`Data/ports/hakux/menu-settings`), and puts the file back when the game ends.
+Every frame is still rendered and the emulated timing is untouched — the panel
+simply updates every other frame, so motion can look choppier while the game
+keeps more of its GPU time. A game whose player set a skip in hakuX's own menu
+has a per-game profile, and hakuX reads that before the installation default, so
+their choice wins without JukaHub knowing the game's key; a `menu-settings` the
+menu would not accept (more than five numbers, a value out of range) is never
+written over; and **hakuX's own** writes nothing. The format is the port's own
+source — five integers, the fifth exactly `1` for skip on (`menu.c`) — and the
+render scale is left alone: its per-game override needs the disc's
+`TITLEID.VERSION`, which JukaHub does not derive today.
+
 **PSP games and the picture (A133P models: Smart Pro, Brick, Hammer, Brick
 Pro).** Their panel shows one ARGB framebuffer that can blend by each pixel's
 alpha, and PPSSPP copies the PSP's own alpha (its stencil, mostly 0) into
@@ -645,6 +661,107 @@ script, the firmware's with `--fullscreen` in place of a game (its
 PPSSPP quits on that with `File not found:` and status 1). While PSP games get
 the screen to themselves, so does that menu, and JukaHub comes back to the
 Emulators page after it.
+
+**PSP speed.** JukaHub's PPSSPP gets the PSP's level in its `ppsspp.ini` for
+one launch (`FrameSkip 1` with `AutoFrameSkip`, never while
+`SkipBufferEffects` is on, a pair PPSSPP does not run together; **Fastest**
+adds `TextureBackoffCache`, `SplineBezierQuality 0`, `TextureFiltering 2` and
+no anisotropic filtering), journalled in `emu-speed-ppsspp.json` and put back
+after the game; a value you set in PPSSPP's own menu is not overwritten.
+`TextureFiltering 2` is nearest-neighbour: PPSSPP ships 1 (Auto, bilinear
+wherever a game asks for filtering), so every filtered texel loses its blend
+on the GE8300 — a sharper, more aliased picture and no lost effect. A
+RetroArch ppsspp core gets the same level as core options
+(`ppsspp_frameskip`, `ppsspp_auto_frameskip`, and Fastest's
+`ppsspp_texture_filtering = nearest`); its old
+`ppsspp_lazy_texture_caching` and `ppsspp_spline_quality` keys are not
+registered by current cores and are written only for the builds that read
+them. No level skips the PSP's GPU read-backs.
+
+**Other consoles' Fastest trades.** Each value is the one the core's own option
+file documents, and a value you chose yourself stays. **PlayStation 1**
+(PCSX-ReARMed): the GPU's commands on a second core, `pcsx_rearmed_gpu_thread_rendering` at
+`enabled` — the core knows `auto`, `disabled` and `enabled`, and anything else
+falls back to Auto. **Dreamcast, NAOMI, Atomiswave** (Flycast): no anisotropic
+filtering (`flycast_anisotropic_filtering` `disabled`; the core's values are
+`disabled`, `2`, `4`, `8`, `16`), no mipmaps, per-strip alpha sorting, the DSP
+off, more skippable frames. **Nintendo 64** (Mupen64Plus-Next):
+`mupen64plus-EnableCopyDepthToRDRAM` at `Off`, so the depth buffer is not
+copied into emulated RDRAM every frame a game reads it (the core's own words:
+"Off will trade compatibility for Performance"; `FromMem` is the middle step
+and stays if you chose it), beside its threaded renderer and frame duping, and
+the light picture `N64 graphics` sets. **Super Nintendo** (Snes9x): the
+transparency blend off (`snes9x_gfx_transp` disabled — the colour-math pass of
+every frame is skipped, so a waterfall, a shadow or a faded sprite loses its
+transparency). Snes9x 2002 does the same through its own option,
+`snes9x2002_transparency` disabled, whose description is "Disable to improve
+frame rate at the expense of rendering accuracy". Mainline Snes9x registers no
+frameskip option at all, so it has no frames to skip; Snes9x 2005 and Snes9x
+2010 name theirs `snes9x_2005_frameskip` and `snes9x_2010_frameskip`, and that
+is the key the levels write. **3DO** (Opera): the CEL engine's sprite lists
+drawn in one go, `opera_cel_speed` at `unlimited` — the core's own description
+is "Above 1x is not accurate but can raise frame rates in drawing-bound games.
+'Unlimited' draws each CEL list instantly, as cores before October 2026 did",
+so a game that paces its sprites against the emulated clock loses that pacing
+— beside its DSP thread. **NES** (Nestopia): Blargg's NTSC filter off
+(`nestopia_blargg_ntsc_filter` disabled). Nestopia ships it on — its default is
+`composite` — and that filter modulates every frame into a CRT composite
+signal; off, the picture is the raw 256x240 output, without the colour bleed,
+dot crawl and softness a composite cable gives. FCEUmm needs nothing: its
+"Sound Quality" already defaults to `Low` and its own NTSC filter to
+`disabled`. **Game Boy** (Gambatte): the Cosine audio resampler
+(`gambatte_audio_resampler` `cc`; the core's own text is "'Sinc' produces the
+highest quality. 'Cosine' improves performance on low-end hardware") and the
+Fast colour-correction method (`gambatte_gbc_color_correction_mode` `fast`:
+"merely darkens colors and reduces saturation, and may be used on low-end
+hardware if the 'Accurate' method is too slow"). **Game Boy** (SameBoy): the
+hardware colour emulation and the audio high-pass filter off
+(`sameboy_color_correction_mode` and `sameboy_high_pass_filter_mode` at `off`,
+the core's own cheapest of its five and three values), so GBC colours lose the
+LCD's tint and the audio keeps its DC offset. **Game Boy Advance** (VBA Next):
+every other frame not drawn, `vbanext_frameskip` `1` of `0`, `1/3`, `1/2`, `1` …
+`4` (a build compiled without `USE_FRAME_SKIP` has no such key and is left
+alone). **Saturn** (Beetle Saturn): `beetle_saturn_sh2_interleave` `8`, the
+core's own "Fast (8 cycles, recommended)": "measured gain about 15% on Daytona
+USA and Virtua Fighter 2", with its warning that a game which hangs, desyncs or
+renders incorrectly wants `Exact` back. **Saturn** (Kronos): `kronos_skipframe`
+`1`, so every other frame is not drawn; its resolution mode stays `original`,
+because 2X, 4X and 8X are more work, not less.
+
+**The rest of the cores, audited.** Every other core the Speed levels touch was
+checked against the option table it publishes, and had nothing left to win:
+`genesis_plus_gx_frameskip`, `picodrive_frameskip`, `pce_fast_frameskip`,
+`gpsp_frameskip`, `mgba_frameskip` and `handy_frameskip` are all
+`disabled|auto|…` and already at `auto`, the value that skips only when the
+frontend says the sound is about to crackle. FBNeo's `fbneo-frameskip-type` is
+already `Auto` of `disabled|Fixed|Auto|Manual`, and MAME 2003's and MAME
+2003-Plus's `frameskip` take `auto` too (2003-Plus also offers
+`auto_aggressive` and `auto_max`, which skip on a lower threshold — a
+smoothness trade with no extra work removed). DeSmuME and DeSmuME 2015 already
+run the JIT with `desmume_frameskip` 1 and draw at their own 1x, melonDS's
+`melonds_threaded_renderer` is already `enabled` and the core has no frameskip,
+Yabause's `yabause_frameskip` is `disabled|enabled` in its own
+`libretro_core_options.h`. YabaSanshiro registers `{ "yabasanshiro_frameskip",
+"Auto-frameskip; enabled|disabled" }` in the `yabasanshiro` branch of
+`libretro/yabause` (`yabause/src/libretro/libretro.c`), and the first value is
+the frontend's default — auto frameskip is **on out of the box**, so the level
+writes nothing and your own `disabled` stays yours (and is logged as yours).
+Virtual Jaguar's `virtualjaguar_usefastblitter` became the `Accurate|Fast`
+choice in v2.3.2 with the stored values left alone, so `enabled` is still the
+fast blitter and the level already writes it. Opera does register
+`opera_dsp_threaded` (`libretro_core_options.c`: Threaded DSP, `disabled|enabled`,
+under `THREADED_DSP` and `HAVE_THREADS`) and `opera_lr_opts.c` reads it, so the
+DSP thread the level asks for is real; its High Resolution already defaults to
+off (`opera_lr_opts.c`: `getval_is_enabled("high_resolution", false)`), and its
+per-frame lever — the CEL Engine Speed, which at `unlimited`
+"draws each CEL list instantly" — is what **Fastest** takes. The four lightest
+cores with nothing to trade are cheap already, checked the same way: Stella and
+Stella 2014 at `stella2014_color_depth` `16bit`, `stella2014_low_pass_filter`
+`disabled` and `stella2014_mix_frames` `disabled`; ProSystem at
+`prosystem_color_depth` `16bit` with its low-pass filter `disabled`; vecx at
+`vecx_use_hw` `Software` (the software renderer), `vecx_res_multi` `1` and
+`vecx_bloom_brightness` `0`; Beetle Lynx at `lynx_pix_format` `16` with
+`lynx_force_60hz` `disabled`.
 
 Starts that already know their emulator never ask: a save state on the game
 page uses the emulator the states were listed for (the game's remembered one,
@@ -966,13 +1083,19 @@ than its ISO.
   in [CONFIGURATION.md](CONFIGURATION.md)), for that launch only. **Fast**
   changes no game's picture: dual core, shaders in the background, native
   resolution, no duplicate frames, EFB copies written back only when read, no
-  run-ahead, preemptive frames or rewind. **Fastest** also skips the CPU's
-  reads of the picture (screen-reading effects such as Sunshine's goop or a
-  lens flare go), turns VI Skip on (a game that falls behind skips frames
+  upscale of every EFB copy (at x1 native there is nothing to scale to), the
+  fastest texture cache, frame timing slept on the timer instead of spun on a
+  core, no run-ahead, preemptive frames or rewind. **Fastest** also skips the
+  CPU's reads of the picture (screen-reading effects such as Sunshine's goop or
+  a lens flare go), turns VI Skip on (a game that falls behind skips frames
   instead of dragging its audio, which Dolphin warns can freeze it), decodes
-  textures on the GPU, presents the picture the moment it is drawn, keeps EFB
-  copies off VRAM, reads the disc as fast as the game asks (a load stops
-  waiting on the card) and turns vsync off (the picture may tear).
+  textures on the GPU, samples them nearest (a blurrier look), presents the
+  picture the moment it is drawn, keeps EFB copies off VRAM, defers the EFB
+  invalidations a read-back asks for, pushes audio asynchronously, reads the
+  disc as fast as the game asks (a load stops waiting on the card), stops
+  emulating the frame buffer's format changes (an effect that switches format
+  mid-frame draws with the last one) and turns fog off (distant scenery loses
+  its haze); vsync is off (the picture may tear).
   **Automatic** is Fastest on every model; **Dolphin's own** changes nothing.
   Options you saved for a game in RetroArch stay, and so does a value you set
   in Core Options, except dual core, background shaders, duplicate frames and
@@ -1061,8 +1184,9 @@ ISO. A stray `.bin` is not listed as a game.
   or ends at any time after the core never drew (its "Null GS": RetroArch
   stays on a black screen until you leave), the card says so. A crash in the
   first half minute is first retried once per game with ARMSX2's own picture
-  when **PS2 speed** was Fastest — accurate blending and readbacks, mipmaps
-  and trilinear back, the BIOS intro — because a loading screen that reads its
+  when **PS2 speed** was Fastest — accurate blending and readbacks, mipmaps,
+  trilinear and dithering back, the BIOS intro — because a loading screen that
+  reads its
   own frame buffer is the other thing that can die on those trades; a crash
   after that says the game or the ARMSX2 build is what failed rather than
   switching to a renderer that cannot draw here.
@@ -1075,9 +1199,11 @@ ISO. A stray `.bin` is not listed as a game.
   **Fastest** on the A133P models by default: the GS on its cheapest path for
   that launch only — hardware mipmaps off (`armsx2_mipmapping`), textures
   sampled nearest (`armsx2_texture_filtering`), no trilinear blends
-  (`armsx2_trilinear_filtering`), minimum blending
-  (`armsx2_blending_accuracy`) and unsynchronized GS readbacks
-  (`armsx2_hw_download_mode`). The emulated CPU keeps PCSX2's own timing: the
+  (`armsx2_trilinear_filtering`), no dithering (`armsx2_dithering`), minimum
+  blending (`armsx2_blending_accuracy`), GS readbacks ignored
+  (`armsx2_hw_download_mode` = Disabled: no frame-buffer copy for the EE at
+  all) and deinterlacing off (`armsx2_deinterlacing`, no blend pass on a 480i
+  frame; a progressive game is unaffected). The emulated CPU keeps PCSX2's own timing: the
   EE cycle rate and cycle skip hacks are the two PCSX2 prints "Cycle rate/skip
   is not at default, this may crash or make games run too slow" about, so
   JukaHub leaves both off and a game that wants them gets them from RetroArch's

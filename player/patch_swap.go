@@ -218,7 +218,12 @@ func OpApplyStagedSwap(ctx context.Context, config *Config) error {
 	staging := filepath.Join(dir, "staging", "app-"+sanitizeFileName(tag))
 	newBin := findStagedBinary(staging)
 	if newBin == "" {
-		return errors.New("staged files are missing — check for updates again")
+		// The state named a staged release whose tree is not on the card any
+		// more. Left there, it kept the Updates page on "Apply staged update",
+		// which could only fail, while the install that would download the
+		// release again stayed hidden behind it (reconcileStagedUpdate).
+		dropStaleStagedUpdate(tag)
+		return errors.New("the staged copy of " + tag + " is no longer on this device — check for updates again to download it")
 	}
 	installRoot := filepath.Dir(newBin)
 
@@ -340,6 +345,58 @@ func ensureInstallDirs(files []stagedInstallFile, exeDir string) error {
 		}
 	}
 	return nil
+}
+
+// stagedUpdateOnDisk reports whether the release the state calls staged is
+// still on the card. It asks for the staged JukaHub itself, which is exactly
+// what OpApplyStagedSwap needs — not the ready marker, whose write
+// finishStagedRelease only logs: a full card that refused that line left a
+// complete tree behind, and dropping it would cost the user the download.
+func stagedUpdateOnDisk(tag string) bool {
+	if strings.TrimSpace(tag) == "" {
+		return false
+	}
+	staging, err := stagingDirFor(tag)
+	if err != nil {
+		return false
+	}
+	return findStagedBinary(staging) != ""
+}
+
+// dropStaleStagedUpdate clears the staged marker of a release whose staged
+// tree is gone. tag must be the tag the state names; a newer staging is left
+// alone.
+func dropStaleStagedUpdate(tag string) {
+	patchStateMu.Lock()
+	if !strings.EqualFold(patchState.LastUpdateVer, tag) {
+		patchStateMu.Unlock()
+		return
+	}
+	patchState.LastUpdateVer = ""
+	patchState.LastUpdateAt = ""
+	patchState.LastUpdatePublishedAt = ""
+	patchState.LastUpdateAsset = ""
+	patchStateMu.Unlock()
+	_ = savePatchState()
+	patchRowStatus(ComponentApp, StatusCurrent)
+	logPatch("update: the staged copy of %s is no longer on this device; the release can be downloaded again", tag)
+}
+
+// reconcileStagedUpdate drops a staged marker the staging area lost. It runs
+// at startup: a tree can go while its marker stays — a card cleaned by hand, a
+// release staged into a data folder that moved, a full card's cleanup, and on
+// this device a staged release whose tree was gone for six weeks
+// (patch/state.json still named it, so the new release could never be
+// downloaded). Nothing else re-checks the two, and every path that offers the
+// update reads the marker alone.
+func reconcileStagedUpdate() {
+	patchStateMu.Lock()
+	tag := patchState.LastUpdateVer
+	patchStateMu.Unlock()
+	if tag == "" || stagedUpdateOnDisk(tag) {
+		return
+	}
+	dropStaleStagedUpdate(tag)
 }
 
 // OpCancelStagedSwap removes the staged update and its marker.

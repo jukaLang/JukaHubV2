@@ -42,8 +42,9 @@ package main
 //
 // A crash in the first half minute is first retried with ARMSX2's own timing
 // when JukaHub's Fastest PS2 speed level was on: that level trades the GS's
-// picture (minimum blending, unsynchronized GS readbacks, no mipmaps, nearest
-// textures, no trilinear), the trades ARMSX2's documentation warns can break
+// picture (minimum blending, GS readbacks ignored, deinterlacing off, no
+// mipmaps, nearest textures, no trilinear), the trades ARMSX2's documentation
+// warns can break
 // effects, and a game that dies on a loading screen is as likely to be them
 // as the renderer's. One retry per game and core build (AccurateGame), then
 // the renderer is the suspect.
@@ -414,8 +415,9 @@ func ps2LaunchPrepare(launcher string, game libraryGame) {
 }
 
 // ps2HacksForLaunch is what the last PS2 launch's speed level asked ARMSX2
-// for: true when it was Fastest, whose picture trades (minimum blending,
-// unsynchronized readbacks, no mipmaps, nearest textures, no trilinear) are
+// for: true when it was Fastest, whose picture trades (minimum blending, GS
+// readbacks ignored, deinterlacing off, no mipmaps, nearest textures, no
+// trilinear or dithering) are
 // JukaHub's own — the emulated CPU keeps PCSX2's timing, so the core never
 // shows its cycle-hack warning. ps2LaunchPrepare sets it on the main thread
 // and ps2AfterGame reads it on the reaper's.
@@ -462,7 +464,9 @@ func ps2AccuratePending(launcher, romPath string) bool {
 
 // ps2AccuratePrepare writes ARMSX2's own picture for a game whose last start
 // crashed with JukaHub's speed trades on — accurate blending and readbacks,
-// mipmaps and trilinear filtering back, the BIOS intro on — and records that
+// mipmaps, trilinear filtering, dithering and automatic deinterlacing back,
+// the BIOS intro on — and
+// records that
 // the retry was given. One launch, put back afterwards (raScopeApply). Main
 // thread.
 func ps2AccuratePrepare(launcher, romPath string) {
@@ -480,6 +484,8 @@ func ps2AccuratePrepare(launcher, romPath string) {
 		{Key: "armsx2_mipmapping", Value: "enabled"},
 		{Key: "armsx2_texture_filtering", Value: "Bilinear (PS2)"},
 		{Key: "armsx2_trilinear_filtering", Value: "Automatic"},
+		{Key: "armsx2_dithering", Value: "Unscaled"},
+		{Key: "armsx2_deinterlacing", Value: "Automatic"},
 		{Key: "armsx2_fast_boot", Value: "disabled"},
 	}
 	if _, err := raScopeApply(optPath, values); err != nil {
@@ -493,7 +499,7 @@ func ps2AccuratePrepare(launcher, romPath string) {
 		// launch hook that runs after this one still leaves the hacks off.
 		r.AccurateTried = ps2AccurateKey(romPath, core)
 	})
-	logInfo("emulators", "PS2: %s runs with ARMSX2's own picture this start (accurate blending and readbacks, mipmaps and trilinear, the BIOS intro); the last start crashed with JukaHub's speed trades on", filepath.Base(romPath))
+	logInfo("emulators", "PS2: %s runs with ARMSX2's own picture this start (accurate blending and readbacks, mipmaps, trilinear and dithering, the BIOS intro); the last start crashed with JukaHub's speed trades on", filepath.Base(romPath))
 }
 
 // ps2OverridePath is ARMSX2's RetroArch override (config/ARMSX2/ARMSX2.cfg)
@@ -746,7 +752,7 @@ func ps2AfterGame(game libraryGame, launcher, logPath string, crashSig, takenSig
 			return launchIssue{
 				Level: int(gameDiagSure),
 				Title: "ARMSX2 crashed while it started",
-				Detail: "The core ended on signal " + strconv.Itoa(crashSig) + " (" + gameDiagSignalName(crashSig) + ") in its first half minute, with JukaHub's Fastest PS2 speed setting on: minimum blending and the unsynchronized GS readbacks, which can break a game that reads its own frame buffer. " +
+				Detail: "The core ended on signal " + strconv.Itoa(crashSig) + " (" + gameDiagSignalName(crashSig) + ") in its first half minute, with JukaHub's Fastest PS2 speed setting on: minimum blending, GS readbacks ignored and deinterlacing off, which can break a game that reads its own frame buffer or an interlaced one whose fields it blends. " +
 					"The next start runs with ARMSX2's own picture and the BIOS intro, which is what PCSX2 is built for. If that start crashes too, the game or this ARMSX2 build is what fails, not the speed setting.",
 			}, true
 		}

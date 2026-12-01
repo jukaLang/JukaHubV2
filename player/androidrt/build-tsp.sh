@@ -8,6 +8,7 @@
 #                             all in one executable (src/*.c)
 #     launch.sh               the launcher form
 #     surface-probe           the milestone-3 GPU stack measurement
+#     vulkan-probe            the Vulkan readiness measurement
 #     props.txt.example       ro.* property overrides (copy to props.txt)
 #
 # Set CROSS to an aarch64-linux-gnu- prefixed toolchain (SDK or distro
@@ -89,9 +90,11 @@ $CC $CFLAGS -DJUKAHUB_EVDEV $VERSION_DEF -I"$SRC" \
 echo "  loader"
 
 $CC $CFLAGS -DSURFACE_PROBE_MAIN -I"$SRC" "$SRC/surface.c" "$SRC/dlport.c" -o "$OUT/surface-probe" -ldl
-# Vulkan readiness probe: checks libvulkan.so.1 presence + EGL KHR image extensions.
+# Vulkan readiness probe: creates an instance, counts physical devices and
+# checks for EGL KHR image extensions — the measurement B1 needs on a device.
 $CC $CFLAGS -DVULKAN_PROBE_MAIN -I"$SRC" "$SRC/vulkan_probe.c" "$SRC/dlport.c" "$SRC/device.c" -o "$OUT/vulkan-probe" -ldl
 echo "  surface-probe"
+echo "  vulkan-probe"
 
 cp "$HERE/launch.sh" "$OUT/launch.sh"
 cat > "$OUT/props.txt.example" <<'EOF'
@@ -102,7 +105,7 @@ cat > "$OUT/props.txt.example" <<'EOF'
 #ro.build.version.sdk=28
 #persist.sys.locale=en-US
 EOF
-chmod +x "$OUT/loader" "$OUT/launch.sh" "$OUT/surface-probe"
+chmod +x "$OUT/loader" "$OUT/launch.sh" "$OUT/surface-probe" "$OUT/vulkan-probe"
 
 # NDK clang reads the stack-protector canary at tpidr_el0 + 0x28; the runner
 # pins that slot with apak_tls, which must be the first (only) object of its

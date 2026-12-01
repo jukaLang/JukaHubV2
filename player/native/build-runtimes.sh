@@ -5,6 +5,7 @@
 #   JukaHub-AndroidRT-linux-arm64.zip   androidrt/     the Android-app runtime
 #                                                      (../androidrt: loader,
 #                                                      launch.sh, surface-probe,
+#                                                      vulkan-probe,
 #                                                      props.txt.example)
 #   JukaHub-Wine-linux-arm64.zip        wine-runtime/  Box64 for the Windows-app
 #                                                      runtime (box64/box64, the
@@ -423,7 +424,7 @@ extract_zip() {
 # The executables of each package: they must keep their mode in the zip.
 package_executables() {
     case "$1" in
-        androidrt) echo "loader launch.sh surface-probe" ;;
+        androidrt) echo "loader launch.sh surface-probe vulkan-probe" ;;
         wine-runtime) echo "box64/box64" ;;
     esac
 }
@@ -469,7 +470,7 @@ verify_tree() {
         return 1
     fi
     case "$vt_kind" in
-        androidrt) vt_need="loader launch.sh surface-probe props.txt.example BUILDINFO.txt" ;;
+        androidrt) vt_need="loader launch.sh surface-probe vulkan-probe props.txt.example BUILDINFO.txt" ;;
         wine-runtime) vt_need="box64/box64 wine.json BUILDINFO.txt" ;;
         *) echo "unknown package folder $vt_kind"; return 1 ;;
     esac
@@ -653,7 +654,7 @@ build_androidrt() {
     cc_used="$(sed -n 's/^== AndroidRT .*(CC=\(.*\)) ==$/\1/p' "$LOG_DIR/androidrt-build.log" | sed -n 1p)"
 
     say "Checking AndroidRT"
-    for f in loader launch.sh surface-probe props.txt.example; do
+    for f in loader launch.sh surface-probe vulkan-probe props.txt.example; do
         [ -f "$tree/$f" ] || die "build-tsp.sh did not produce $f"
     done
     # NDK code reads its stack canary at tpidr_el0 + 0x28, which the runner
@@ -668,6 +669,7 @@ build_androidrt() {
     esac
     loader_block="$(check_elf loader "$tree/loader")"
     probe_block="$(check_elf surface-probe "$tree/surface-probe")"
+    vk_probe_block="$(check_elf vulkan-probe "$tree/vulkan-probe")"
     sh -n "$tree/launch.sh" || die "launch.sh is not a valid shell script"
     if can_run_aarch64; then
         start_loader="$(start_once loader "$WORK_DIR/androidrt-start.txt" "$tree/loader" --version)"
@@ -681,12 +683,15 @@ build_androidrt() {
             die "loader --version answered \"$start_loader\", not \"$want_loader\""
         fi
         start_probe="$(start_once surface-probe "$WORK_DIR/androidrt-probe.txt" "$tree/surface-probe")"
+        start_vk_probe="$(start_once vulkan-probe "$WORK_DIR/androidrt-vulkan-probe.txt" "$tree/vulkan-probe")"
     else
         start_loader="not started: cross-built on $(uname -m)"
         start_probe="$start_loader"
+        start_vk_probe="$start_loader"
     fi
     echo "    loader --version: $start_loader"
     echo "    surface-probe:    $start_probe"
+    echo "    vulkan-probe:     $start_vk_probe"
 
     {
         echo "JukaHub AndroidRT (the Android-app runtime, player/androidrt)"
@@ -704,10 +709,12 @@ build_androidrt() {
         echo "TLS:        $tls"
         echo "started:    loader --version -> $start_loader"
         echo "            surface-probe -> $start_probe"
+        echo "            vulkan-probe -> $start_vk_probe"
         echo "$loader_block"
         echo "$probe_block"
+        echo "$vk_probe_block"
     } > "$tree/BUILDINFO.txt"
-    chmod 755 "$tree/loader" "$tree/launch.sh" "$tree/surface-probe"
+    chmod 755 "$tree/loader" "$tree/launch.sh" "$tree/surface-probe" "$tree/vulkan-probe"
     chmod 644 "$tree/props.txt.example" "$tree/BUILDINFO.txt"
 
     say "Packaging $ANDROIDRT_ZIP"

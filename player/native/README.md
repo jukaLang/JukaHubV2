@@ -73,7 +73,7 @@ sh build-runtimes.sh unpack ZIP DEST  # verify, then put the folder at DEST
 ```
 
 `androidrt` runs `../androidrt/build-tsp.sh` and packages `loader`, `launch.sh`,
-`surface-probe` and `props.txt.example`; every TrimUI archive carries that
+`surface-probe`, `vulkan-probe` and `props.txt.example`; every TrimUI archive carries that
 folder as `Apps/JukaHub/androidrt/`. `wine` builds Box64 from its pinned commit
 (v0.4.4, generic ARM64) with the x86_64 libraries its install puts beside it
 (`box64/x64lib/`), and writes `wine.json`: the pinned Wine 10.0 WoW64 build,

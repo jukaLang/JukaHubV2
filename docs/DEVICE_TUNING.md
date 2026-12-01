@@ -295,13 +295,21 @@ For those seconds:
   best-effort I/O level. Its work right after a start (the recents, the game's
   record, the log) then waits for the game's reads. The idle I/O class is not
   used, because a game streaming its disc could starve it. SDL's sound threads
-  keep their place, so music JukaHub plays under a game does not stutter.
+  keep their place, so music JukaHub plays under a game does not stutter. Only
+  threads ahead of the game move: one that had already put itself behind (the
+  library index's CRC pass sits at nice 19, idle I/O) keeps its own values
+  through the window, and the debug log says so (`JukaHub's thread N left at
+  priority 10: it was there before the game`).
 - The game's emulator, core and ROM are read ahead while RetroArch is still
   setting up its screen and sound. Files the highlight's warm-up already read
   are skipped, and this runs only with **Warm up games before launch** on.
 
 The window closes after 10 s, or as soon as the game ends. The read-ahead goes
-back to the value found, and JukaHub's threads to their own priorities.
+back to the value found, and JukaHub's threads to their own priorities — only
+the threads it moved, only where they still hold the window's values (a
+priority set during the game is kept), and threads started during the window
+back to normal. The heavy-game boost uses the same teardown for its own step
+(`player/hubthreads.go`), so the two cannot drift apart.
 
 The heavy-game boost already raises the read-ahead for its games and steps
 JukaHub back for their whole run, so the window leaves those two parts to it.
@@ -481,9 +489,14 @@ does this for that launch only:
   off, and only the [heat guard](#cpu-boost-in-games-and-the-heat-guard) slows
   it);
 - every parked core online (`cpuN/online` reading `0`);
-- the GPU's devfreq node (a name containing `gpu` under `/sys/class/devfreq`)
-  on its `performance` governor, or with `min_freq` raised to `max_freq` where
-  it has none;
+- the GPU's devfreq node under `/sys/class/devfreq`, by the name the driver
+  registered — `gpu`, an address like `1c40000.gpu`, or a Mali, Vivante,
+  Panfrost, Lima, galcore or Adreno name (`mali0`, `kgsl-3d0`) — on its
+  `performance` governor, or with `min_freq` raised to `max_freq` where it has
+  none. A node that is not there at all, a node that offers nothing to raise
+  and a card already read ahead are named in the log (`boost on for …`)
+  instead of being passed over silently: a tuning step that quietly finds
+  nothing is a tuning step that never happened;
 - the memory controller's devfreq node, where the kernel has one (a name with
   `dram`, `ddr` or `dmc`), the same way: an emulator of a 3D console waits on
   memory as much as on the CPU;
@@ -505,6 +518,34 @@ does this for that launch only:
 - "Hey Juka" closed for the game;
 - streams only: Wi-Fi power saving off (`iw`, else `iwconfig`), as the
   Moonlight hand-off does.
+
+A launch where one of those wrote nothing says why, in the same `xbox` line:
+a GPU or memory node left at its own governor because its driver offers no
+`performance` and no floor to raise, the CPU's online switches in a folder
+that is not there, a card already read ahead, a chip with one clock or a fast
+cluster under four cores (so nothing to hold the game to), a priority the
+kernel refused, and the swap setup left to Extra memory's own quiet moment
+(Extra memory off, or this run's setup already under way). A category that
+finds nothing in silence looks exactly like one that worked.
+
+The same holds for the half that runs beside the game: `JukaHub's caches
+emptied`, `video link prefetch stopped (2 link(s))` or `no video link prefetch
+to stop`, `media library scan stopped` or `media library not scanning`,
+`speech recognizer stopped` or `speech recognizer not running (nothing to
+stop)`, `page cache dropped` or `page cache not dropped (JukaHub is not root
+here, or the firmware keeps it)`, `JukaHub's N threads behind the game` or the
+reason none were moved (every thread already at the boost's priority or
+behind it, or the thread list it read), and on a stream the radios: `Wi-Fi
+power saving off (iw:wlan0)`, `Wi-Fi power saving already off on wlan0`, `no
+wireless interface to unpause (looked in /sys/class/net)` or `no iw or
+iwconfig`. JukaHub's threads are put back when the game ends (their own nice
+and I/O class, only where the thread still holds the boost's — a worker that
+set its own priority during the game keeps it); the radios are in the crash
+marker too, because they outlive JukaHub. The prefetch, scan, recognizer and
+page-cache steps are one-way by design: nothing was taken from a person, only
+JukaHub's own work stopped, so nothing there is put back. The firmware's
+music service is not the boost's: the hakuX launcher stops it for the game and
+brings it back (`hakux_handoff.go`).
 
 Everything is put back when the game's process group is gone, and only where
 the value is still the one written, so a launch script's own change wins. A
@@ -536,9 +577,95 @@ console's level for that launch only, put back when RetroArch exits:
 
 | Level | What it writes |
 |-------|----------------|
-| **Fast** | Frames skipped only when the handheld falls behind (the cores' audio-buffer frameskip: `auto` in PCSX-ReARMed, FBNeo, MAME 2003 / 2003-Plus, PicoDrive, Genesis Plus GX, Snes9x, gpSP, mGBA, Handy, Beetle PCE Fast; PPSSPP's automatic frameskip; Flycast's automatic skip at "some"; YabaSanshiro's / Yabause's frameskip), Mupen64Plus-Next's threaded renderer and frame duping, melonDS's threaded renderer, DeSmuME's JIT, Virtual Jaguar's fast blitter, Opera's DSP thread; on every console above the 8/16-bit ones, RetroArch's run-ahead, preemptive frames and rewind off, an audio buffer of at least 64 ms for the frameskip to watch (unless that console's Latency is Low or Lowest) and, on the A133P with Threaded video on Auto, threaded video (software-drawn cores hand the GPU driver's work to another core) |
-| **Fastest** | Fast, plus: PSP lazy texture caching, low curve detail; Dreamcast DSP off, per-strip alpha sorting, no mipmaps or anisotropic filtering, more skippable frames; PCSX-ReARMed's GPU thread asynchronous; DeSmuME skipping one frame in two; ARMSX2's GS at its cheapest (no mipmaps, nearest textures, no trilinear, minimum blending, unsynchronized readbacks) while its emulated CPU keeps PCSX2's own timing; N64 Light graphics |
+| **Fast** | Frames skipped only when the handheld falls behind (the cores' audio-buffer frameskip: `auto` in PCSX-ReARMed, FBNeo, MAME 2003 / 2003-Plus, PicoDrive, Genesis Plus GX, Snes9x 2002, Snes9x 2005 and Snes9x 2010 — the two newer forks spell the key `snes9x_2005_frameskip` and `snes9x_2010_frameskip`, and mainline Snes9x registers no frameskip option at all — gpSP, mGBA, Handy, Beetle PCE Fast; PPSSPP's automatic frameskip; Flycast's automatic skip at "some"; YabaSanshiro's / Yabause's frameskip), Mupen64Plus-Next's threaded renderer and frame duping, melonDS's threaded renderer, DeSmuME's JIT, Virtual Jaguar's fast blitter, Opera's DSP thread; on every console above the 8/16-bit ones, RetroArch's run-ahead, preemptive frames and rewind off, an audio buffer of at least 64 ms for the frameskip to watch (unless that console's Latency is Low or Lowest) and, on the A133P with Threaded video on Auto, threaded video (software-drawn cores hand the GPU driver's work to another core) |
+| **Fastest** | Fast, plus: PSP lazy texture caching, low curve detail, nearest texture filtering (`ppsspp_texture_filtering` nearest, or `TextureFiltering 2` in JukaHub's own PPSSPP); Dreamcast DSP off, per-strip alpha sorting, no mipmaps or anisotropic filtering, more skippable frames; PCSX-ReARMed's GPU thread on (`pcsx_rearmed_gpu_thread_rendering` enabled — its own table offers auto/disabled/enabled, and anything else fell to Auto); DeSmuME skipping one frame in two; Snes9x's transparency blend off (`snes9x_gfx_transp` disabled: the colour-math pass of every frame is skipped, so a waterfall, a shadow or a faded sprite loses its transparency) and Snes9x 2002's transparency effects off (`snes9x2002_transparency` disabled — the core's own words are "Disable to improve frame rate at the expense of rendering accuracy"); 3DO's CEL engine drawing each sprite list in one go (`opera_cel_speed` unlimited — "Above 1x is not accurate but can raise frame rates in drawing-bound games. 'Unlimited' draws each CEL list instantly") beside its DSP thread; the NES's Blargg NTSC filter off
+(`nestopia_blargg_ntsc_filter` disabled — the core's own default is `composite`,
+which modulates every frame into a CRT composite signal with its bleed, dot
+crawl and softness); Game Boy's Cosine audio resampler and Fast colour
+correction (`gambatte_audio_resampler` `cc` — "'Sinc' produces the highest
+quality. 'Cosine' improves performance on low-end hardware" — and
+`gambatte_gbc_color_correction_mode` `fast`, "may be used on low-end hardware
+if the 'Accurate' method is too slow"); SameBoy's hardware colour emulation and
+audio high-pass filter off (`sameboy_color_correction_mode` and
+`sameboy_high_pass_filter_mode`, both `off`); Game Boy Advance through VBA Next
+drawing every other frame (`vbanext_frameskip` `1`); Beetle Saturn at
+its own recommended SH-2 sync window (`beetle_saturn_sh2_interleave` `8`, the
+core's own "measured gain about 15% on Daytona USA and Virtua Fighter 2"), and
+Kronos skipping every other frame (`kronos_skipframe` `1`); ARMSX2's GS at its cheapest (no mipmaps, nearest textures, no trilinear or dithering, minimum blending, GS readbacks ignored, deinterlacing off) while its emulated CPU keeps PCSX2's own timing; N64 Light graphics |
 | **Emulators' own** | nothing |
+
+Every value here goes back when the game ends: `emuSpeedPrepare` hands them to
+`raScopeApply`, which records each key with the value the file had (or that it
+had none) in `retroarch-launch-scope.json` before writing a byte
+(`racfgscope.go`, `raScopePlanFormat`/`raScopeApplyFormat`), and
+`raScopeRestoreLocked` — on RetroArch's exit, on the failsafe, and at the next
+start — puts each record back, for any key and whether or not the table still
+has it. A crash is the same path: the journal was written before the edit, so
+the next start restores it. `player/emuspeed_restore_test.go` runs the same
+apply-and-restore on a real file and requires the bytes back for
+`yabasanshiro_frameskip`, `opera_dsp_threaded` and `opera_cel_speed`.
+
+**Audited core by core, with nothing left to win** (each checked against its own
+option table rather than from memory, 2026-12-01): **Genesis Plus GX**
+`genesis_plus_gx_frameskip` is `disabled|auto|manual` and already `auto`;
+**PicoDrive** `picodrive_frameskip` is `disabled|auto|manual` and already `auto`;
+**Beetle PCE Fast** `pce_fast_frameskip` is `disabled|auto|manual` and already
+`auto`; **FBNeo** `fbneo-frameskip-type` is `disabled|Fixed|Auto|Manual` and
+already `Auto`; **MAME 2003-Plus** `mame2003-plus_frameskip` is
+`disabled`, `1`–`11`, `auto`, `auto_aggressive`, `auto_max` (`core_options.c`),
+so the level's `auto` is a value the core reads and skips with when the
+frontend says it is behind — the two more aggressive values only skip on a
+lower threshold, a smoothness trade with nothing more removed from a frame;
+**MAME 2003** `mame2003_frameskip` takes the same `auto`. **DeSmuME** and
+**DeSmuME 2015** `desmume_frameskip` is `0`–`9` and `desmume_cpu_mode`
+`jit|interpreter`, both already at the level's values with the picture at the
+core's own 1x; **melonDS** `melonds_threaded_renderer` (`enabled|disabled`) is
+already `enabled` and the core has no frameskip; **Yabause**
+(`yabause/src/libretro/libretro_core_options.h`) `yabause_frameskip` is
+`disabled|enabled`, default `disabled`; **YabaSanshiro** registers its own in the
+`yabasanshiro` branch of `libretro/yabause`,
+`yabause/src/libretro/libretro.c`: `{ "yabasanshiro_frameskip", "Auto-frameskip;
+enabled|disabled" }`. The first value of a variable is the frontend's default,
+so auto frameskip is already on and `enabled` — not `disabled` — is the core's
+default: the level's write is a no-op, and a player's own `disabled` is kept and
+logged as theirs (it used to be written back to `enabled`); **gpSP** and **mGBA**
+`gpsp_frameskip` / `mgba_frameskip` are `disabled|auto|auto_threshold|fixed_interval`
+and already `auto`; **Handy** `handy_frameskip` is `OFF|Auto|Manual` and
+already `Auto`; **Virtual Jaguar** `virtualjaguar_usefastblitter` was relabelled
+`Accurate|Fast` in v2.3.2 with "the stored values deliberately left alone", so
+`enabled` is still the fast blitter and the level already writes it; **Opera**
+(`libretro/opera-libretro`, `libretro_core_options.c`) does register
+`opera_dsp_threaded` — under `#if defined(THREADED_DSP) && defined(HAVE_THREADS)`,
+values `disabled|enabled`, default `disabled`, "Run the DSP (audio processor) on
+a separate CPU thread" — and `opera_lr_opts.c` polls it on every load
+(`getval("dsp_threaded")` prefixes `opera_`) into `opera_lr_dsp_init()`, so the
+key the levels write is the one current builds read. Its High Resolution already
+defaults to off (`opera_lr_opts.c`:
+`opera_lr_opts_get_high_resolution` reads `getval_is_enabled("high_resolution",
+false)`), and its one per-frame trade, the CEL Engine Speed, is taken in the
+Fastest row above. **FCEUmm**
+(`libretro-fceumm`, `src/drivers/libretro/libretro_core_options.h`) has nothing
+left: `fceumm_sndquality` is already `Low`, the value its own text calls the one
+that does not "increase performance requirements", and `fceumm_ntsc_filter`
+is already `disabled`. **Nestopia** is the exception among the light cores: its
+`nestopia_blargg_ntsc_filter` defaults to `composite`, and that per-frame
+filter is the trade Fastest takes (above). **Mainline Snes9x** has no frameskip
+option to write, which is why its only trade is the transparency blend above.
+**Stella** and **Stella 2014** (`stella-libretro`, `libretro_core_options.h`)
+are already at `stella2014_color_depth` `16bit` (the cheap one of
+`16bit|24bit`), `stella2014_low_pass_filter` `disabled` and
+`stella2014_mix_frames` `disabled`; **ProSystem** (`prosystem-libretro`,
+`core/libretro_core_options.h`) at `prosystem_color_depth` `16bit` and
+`prosystem_low_pass_filter` `disabled`; **vecx** (`libretro/libretro-vecx`)
+with `vecx_use_hw` `Software` — the software renderer, the cheap side of
+`Software|Hardware` — `vecx_res_multi` `1` (no upscale) and
+`vecx_bloom_brightness` `0`; **Beetle Lynx** (`beetle-lynx-libretro`,
+`libretro_core_options.h`) at `lynx_pix_format` `16` (RGB565, the cheap side of
+`16|32`) and `lynx_force_60hz` `disabled`. None of the four has a filter,
+resampler or upscale on by default, so they get no table and every level leaves
+them alone. **Kronos**'s other defaults are cheap too (`kronos_resolution_mode`
+`original`, `kronos_video_filter_type` `0`, mesh and banding `disabled`), so its
+only trade is the frameskip above.
 
 **Auto** (the default) is by console and chip: the 8/16-bit consoles and the
 handhelds keep their emulators' own settings; PlayStation, N64, DS, arcade and
@@ -555,7 +682,10 @@ RetroArch writes one when it exits, so its second start gets the level.
 JukaHub's own PPSSPP gets the PSP's level in its `ppsspp.ini` the same way
 (`FrameSkip 1` + `AutoFrameSkip`, not while `SkipBufferEffects` is on, a pair
 PPSSPP never runs together; Fastest adds `TextureBackoffCache`,
-`SplineBezierQuality 0` and no anisotropic filtering), journalled in
+`SplineBezierQuality 0`, `TextureFiltering 2` (nearest: PPSSPP's
+`[Graphics] TextureFiltering` is 1, Auto, unless someone set it, and 2 drops
+the bilinear blend from every filtered texel) and no anisotropic filtering),
+journalled in
 `emu-speed-ppsspp.json` and put back after the game. No level skips the PSP's
 GPU read-backs (since 2026-11-23): a game that shows a picture it reads back
 from the GPU goes black without them. Heavy
@@ -722,9 +852,11 @@ Three additions to Settings → Stick lights:
 ## GPU boost in games
 
 Settings → Power & battery → **GPU boost in games** (`gpuBoost`) does for
-other games what Heavy-game boost does for the GPU: the GPU's devfreq node (a name
-containing `gpu` under `/sys/class/devfreq`) runs its `performance` governor,
-or has `min_freq` raised to `max_freq`, for the length of one launch.
+other games what Heavy-game boost does for the GPU: the GPU's devfreq node —
+by the name its driver registered, `gpu`, an address, or a Mali, Vivante,
+Panfrost, Lima, galcore or Adreno name under `/sys/class/devfreq` — runs its
+`performance` governor, or has `min_freq` raised to `max_freq`, for the length of
+one launch.
 
 | Value | Boosted launches |
 |-------|------------------|

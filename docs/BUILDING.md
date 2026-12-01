@@ -274,7 +274,7 @@ listed and matches.
 
 | Package | Folder | What it holds | Where it goes |
 |---------|--------|---------------|---------------|
-| `JukaHub-AndroidRT-linux-arm64.zip` | `androidrt/` | AndroidRT, the Android-app runtime ([`player/androidrt`](../player/androidrt/README.md)): `loader`, `launch.sh`, `surface-probe`, `props.txt.example` | every TrimUI archive's `Apps/JukaHub/androidrt/`, and the release on its own |
+| `JukaHub-AndroidRT-linux-arm64.zip` | `androidrt/` | AndroidRT, the Android-app runtime ([`player/androidrt`](../player/androidrt/README.md)): `loader`, `launch.sh`, `surface-probe`, `vulkan-probe`, `props.txt.example` | every TrimUI archive's `Apps/JukaHub/androidrt/`, and the release on its own |
 | `JukaHub-Wine-linux-arm64.zip` | `wine-runtime/` | Box64 for the Windows-app runtime: `box64/box64`, the x86_64 libraries its install puts beside it (`box64/x64lib/`), its default settings (`box64/box64.box64rc`) and licence, and `wine.json`, the Wine build to download | the release only; JukaHub installs it when Windows apps are set up |
 
 ```bash

@@ -21,9 +21,14 @@ package main
 //	         replaced before it starts, dolphin_setup.go), shaders compiled in
 //	         the background with the object skipped for the frame or two that
 //	         takes, native resolution (640x528), duplicate frames not presented
-//	         again, EFB copies written back to RAM only when they are read; in
-//	         RetroArch no run-ahead, preemptive frames or rewind, each of which
-//	         would run Dolphin twice or save its whole state every frame.
+//	         again, EFB copies written back to RAM only when they are read, no
+//	         fullscreen upscale of every EFB copy (at x1 native the copy is
+//	         already the size asked for, so the scale changes no pixel), the
+//	         texture cache at its fastest level (Dolphin's own default) and its
+//	         frame timing on the timer instead of a busy-wait on one of four
+//	         slow cores; in RetroArch no run-ahead, preemptive frames or
+//	         rewind, each of which would run Dolphin twice or save its whole
+//	         state every frame.
 //	Fastest  Fast, and every trade Dolphin's hacks offer that still lets a
 //	         game boot: the CPU's reads of the GPU's frame buffer skipped
 //	         ("Skip EFB Access from CPU": a read-back on a mobile GPU waits
@@ -38,9 +43,14 @@ package main
 //	         reads fast-forwarded ("Speed Up Disc Transfer": a load or a
 //	         streamed texture no longer waits on the drive's real speed), the
 //	         finished frame handed over the moment it is drawn ("Rush Frame
-//	         Presentation": no wait for the presentation thread's slot), and
-//	         RetroArch's vsync off (no wait for the panel between frames; the
-//	         picture may tear). The half-clock trade was dropped: it breaks
+//	         Presentation": no wait for the presentation thread's slot), EFB
+//	         format changes no longer emulated (one format check per draw
+//	         fewer; an effect that switches format mid-frame draws with the
+//	         last one), fog
+//	         off (every fogged fragment loses its blend and its distance term
+//	         on a GPU with no room for either; distant scenery loses its haze),
+//	         and RetroArch's vsync off (no wait for the panel between frames;
+//	         the picture may tear). The half-clock trade was dropped: it breaks
 //	         timing-sensitive games (Luigi's Mansion stalls at the Nintendo
 //	         logo, boot sequences that count emulated CPU cycles never
 //	         advance). A game with cycles to spare can still set it, and VI
@@ -168,6 +178,20 @@ var dolphinSpeedFastOpts = []dolphinSpeedOpt{
 	{Key: "dolphin_efb_scale", Value: "1", Old: "x1 (640 x 528)", Defaults: []string{"0"}},
 	{Key: "dolphin_skip_dupe_frames", Value: "enabled", Always: true},
 	{Key: "dolphin_defer_efb_copies", Value: "enabled", Always: true},
+	// EFB Scaled Copy off: Dolphin upscales every frame-buffer copy to the
+	// internal resolution before a game can use it. At x1 native the copy is
+	// already that size, so the scale is a fullscreen blit per copy that
+	// changes no pixel — the one picture setting Fast can take for free.
+	{Key: "dolphin_efb_scaled_copy", Value: "disabled", Defaults: []string{"enabled"}},
+	// Texture cache at Dolphin's fastest level (128, "Fast" in builds before
+	// the 2025 rebase), which is its default too. Written so a file left at
+	// Middle comes back to the level that costs least; a player who chose Safe
+	// over a glitching texture keeps it.
+	{Key: "dolphin_texture_cache_accuracy", Value: "128", Old: "Fast", Defaults: []string{"512", "Middle"}},
+	// Frame timing on the timer instead of a busy-wait on the core: Dolphin's
+	// own default everywhere but Android, and a spin on one of four slow cores
+	// is what a handheld has least to spare.
+	{Key: "dolphin_precision_frame_timing", Value: "disabled", Defaults: []string{"enabled"}},
 }
 
 // dolphinSpeedFastestOpts are what Fastest adds.
@@ -220,6 +244,17 @@ var dolphinSpeedFastestOpts = []dolphinSpeedOpt{
 	// GameCube game on this chip spends its hiccups on. A crackle is possible
 	// where the old mode simply ran slow.
 	{Key: "dolphin_call_back_audio_method", Value: "2", Defaults: []string{"1"}},
+	// Fog off: every fogged fragment loses its blend and its per-pixel
+	// distance term, which a PowerVR GE8300 has no room for. Distant scenery
+	// loses its haze; nothing else changes.
+	{Key: "dolphin_disable_fog", Value: "enabled", Defaults: []string{"disabled"}},
+	// EFB format changes not emulated: Dolphin watches the frame buffer's
+	// format and re-checks its copies when a game switches it, which costs a
+	// comparison on every draw and a copy whenever the guess was wrong. Off,
+	// an effect that changes format mid-frame keeps drawing with the last one
+	// it had (the documented cost of the hack); a game that boots wrong gets
+	// it back in its own options file, which a level never touches.
+	{Key: "dolphin_efb_emulate_format_changes", Value: "disabled", Defaults: []string{"enabled"}},
 	// Half-clock (0.50) was removed from Fastest: it breaks timing-sensitive
 	// games (Luigi's Mansion stalls at the Nintendo logo, boot sequences that
 	// count emulated CPU cycles never advance). A game with cycles to spare can
@@ -565,8 +600,8 @@ func dolphinSpeedSettingsRow() setRow {
 			auto := "Automatic · " + dolphinSpeedLabel(dolphinSpeedAutoLevel())
 			notes := map[string]string{
 				dolphinSpeedAuto:    "Fastest here: the most frames this handheld can give a game",
-				dolphinSpeedFastest: "Fast, plus: Dolphin skips the CPU's reads of the picture (some effects vanish), VI Skip is on (frames may be skipped to keep audio moving), textures are decoded on the GPU, disc reads run at full speed, pictures are presented the moment they are drawn and EFB copies stay off VRAM, and vsync is off (the picture may tear)",
-				dolphinSpeedFast:    "Dual core, shaders in the background, native resolution, no duplicate frames, no run-ahead or rewind: every game still looks as it should",
+				dolphinSpeedFastest: "Fast, plus: Dolphin skips the CPU's reads of the picture (some effects vanish), VI Skip is on (frames may be skipped to keep audio moving), textures are decoded on the GPU and sampled nearest, disc reads run at full speed, pictures are presented the moment they are drawn and EFB copies stay off VRAM, EFB format changes are not emulated (an effect that switches format mid-frame shows the last one), fog is off (distant scenery loses its haze), and vsync is off (the picture may tear)",
+				dolphinSpeedFast:    "Dual core, shaders in the background, native resolution, no duplicate frames, no EFB copy upscale at native resolution, no run-ahead or rewind: every game still looks as it should",
 				dolphinSpeedOwn:     "Only what you set in RetroArch's Core Options",
 			}
 			out := make([]setOption, 0, len(dolphinSpeedModes))

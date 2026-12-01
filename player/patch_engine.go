@@ -423,6 +423,9 @@ func InitPatchModule() {
 	uhistAdoptCommittedSwaps()
 	checkInterruptedJournal()
 	confirmAppliedUpdate()
+	// A staged marker whose tree is gone sends the Updates page to an apply
+	// that cannot work: drop it before the page reads the state.
+	reconcileStagedUpdate()
 	pruneStaleUpdateAdvertisement()
 	clearStaleRestartMarkers()
 	ensureDefaultRepo()

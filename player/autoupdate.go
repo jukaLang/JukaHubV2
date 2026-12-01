@@ -1359,6 +1359,12 @@ func writeSwapScriptFor(goos, scriptPath, exePath string, files []stagedInstallF
 		b.WriteString("ping -n 2 127.0.0.1 >nul\r\n")
 		b.WriteString("goto retry\r\n")
 		b.WriteString(":fail\r\n")
+		// Put JukaHub back. The copies that failed are the new build's, so the
+		// running one is still in place, and a desktop install has no launcher
+		// to start it: the update used to end with the app closed and nothing
+		// on screen, its journal waiting for a next start the user had to find
+		// by hand.
+		b.WriteString("if exist \"%EXE%\" start \"\" \"%EXE%\"\r\n")
 		b.WriteString("exit /b 9\r\n")
 	} else {
 		b.WriteString("#!/bin/sh\n")

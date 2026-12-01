@@ -335,7 +335,7 @@ when RetroArch exits, like `videoFilter`:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `raTuningSpeed` | `auto` | **Speed** (handhelds): what the emulators trade for frames, per launch — `fast` (frames skipped only when the handheld falls behind: the cores' `auto` frameskip, PPSSPP's automatic frameskip, Flycast's automatic skip; Mupen64Plus-Next and melonDS threaded renderers, N64 frame duping, DeSmuME JIT, Virtual Jaguar fast blitter, Opera DSP thread; run-ahead, preemptive frames and rewind off above the 8/16-bit consoles), `fastest` (plus PSP lazy textures / low curves, Dreamcast DSP off / per-strip sorting / no mipmaps or anisotropic filtering, PCSX-ReARMed async GPU thread, DeSmuME frameskip 1, ARMSX2's GS at its cheapest (no mipmaps, nearest textures, no trilinear, minimum blending, unsynchronized readbacks; the emulated CPU keeps PCSX2's timing), N64 Light graphics), `own` (nothing), `auto` (8/16-bit and handheld consoles `own`; PlayStation, N64, DS, arcade, CD consoles `fast`; PSP, Dreamcast, Saturn, Jaguar, PS2 `fastest` on the A133P models, `fast` on the Smart Pro S). Only options still at the core's default are written, never into a game's or folder's own options file; JukaHub's PPSSPP gets the PSP's level in `ppsspp.ini` (journal `emu-speed-ppsspp.json`; no frameskip while `SkipBufferEffects` is on, and no level skips the PSP's GPU read-backs, which blacked out games that show a read-back picture); GameCube and Wii follow `gamecubeSpeed`; `raTuning.<console>.speed` is one console's own (`""` follows) |
+| `raTuningSpeed` | `auto` | **Speed** (handhelds): what the emulators trade for frames, per launch — `fast` (frames skipped only when the handheld falls behind: the cores' `auto` frameskip, PPSSPP's automatic frameskip, Flycast's automatic skip; Mupen64Plus-Next and melonDS threaded renderers, N64 frame duping, DeSmuME JIT, Virtual Jaguar fast blitter, Opera DSP thread; the SNES frameskip under the keys the forks register, `snes9x2002_frameskip`, `snes9x_2005_frameskip` and `snes9x_2010_frameskip` (mainline Snes9x has no frameskip option); run-ahead, preemptive frames and rewind off above the 8/16-bit consoles), `fastest` (plus PSP lazy textures / low curves / nearest texture filtering, Dreamcast DSP off / per-strip sorting / no mipmaps or anisotropic filtering, PCSX-ReARMed's GPU thread on (`enabled`), DeSmuME frameskip 1, no transparency blend on Snes9x (`snes9x_gfx_transp` disabled) or Snes9x 2002 (`snes9x2002_transparency` disabled, "improve frame rate at the expense of rendering accuracy"), the 3DO's CEL lists drawn instantly (`opera_cel_speed` unlimited, the core's "draws each CEL list instantly"; its `opera_dsp_threaded` stays a real key, registered under `THREADED_DSP`/`HAVE_THREADS` by `libretro_core_options.c` and polled by `opera_lr_opts.c`), and every key a level writes goes back through `raScopeApply`'s journal when RetroArch exits, including after a crash, the NES's Blargg NTSC filter off (`nestopia_blargg_ntsc_filter` disabled; Nestopia defaults it to `composite`), the Game Boy's Cosine resampler and Fast colour correction (`gambatte_audio_resampler` cc, `gambatte_gbc_color_correction_mode` fast — both values the core's own text calls the low-end ones), SameBoy's colour emulation and high-pass filter off, VBA Next's frameskip 1 (`vbanext_frameskip`, a key only `USE_FRAME_SKIP` builds have), Beetle Saturn's recommended SH-2 sync window (`beetle_saturn_sh2_interleave` 8, its own "measured gain about 15%"), Kronos's frameskip 1 (`kronos_skipframe`), ARMSX2's GS at its cheapest (no mipmaps, nearest textures, no trilinear or dithering, minimum blending, GS readbacks ignored, deinterlacing off; the emulated CPU keeps PCSX2's timing), N64 Light graphics), `own` (nothing), `auto` (8/16-bit and handheld consoles `own`; PlayStation, N64, DS, arcade, CD consoles `fast`; PSP, Dreamcast, Saturn, Jaguar, PS2 `fastest` on the A133P models, `fast` on the Smart Pro S). Stella, ProSystem, vecx and Beetle Lynx need nothing at any level — their own option tables already default to the cheap path (`stella2014_color_depth`/`prosystem_color_depth` `16bit` with the low-pass filters and `stella2014_mix_frames` `disabled`, `vecx_use_hw` `Software` with `vecx_res_multi` `1`, `lynx_pix_format` `16`) — so no level writes for them. Only options still at the core's default are written, never into a game's or folder's own options file; JukaHub's PPSSPP gets the PSP's level in `ppsspp.ini` (journal `emu-speed-ppsspp.json`; no frameskip while `SkipBufferEffects` is on, and no level skips the PSP's GPU read-backs, which blacked out games that show a read-back picture); GameCube and Wii follow `gamecubeSpeed`; `raTuning.<console>.speed` is one console's own (`""` follows) |
 | `raTuningAudio` | `auto` | resampling: `auto` (per console), `best` (sinc, high), `balanced` (sinc, lower), `fast` (cc), `own` |
 | `raTuningLatency` | `auto` | `auto`, `standard` (RetroArch's own), `low` (2 swap images, automatic frame delay, audio ≤ 64 ms), `lowest` (audio ≤ 48 ms, plus 1 frame of run-ahead on light consoles) |
 | `raTuningOverlay` | `own` | `own`, `none`, or the path of an overlay `.cfg` |
@@ -786,14 +786,40 @@ the setting on again). See
 Settings → Games & emulators → **GameCube speed**: the Dolphin settings each
 launch gets, written for that launch and put back when RetroArch exits.
 `fast` sets dual core, background shaders, native resolution, no duplicate
-frames, deferred EFB copies and no run-ahead, preemptive frames or rewind;
-`fastest` adds skipped EFB reads (`dolphin_efb_access_enable` off), VI Skip
-(`dolphin_vi_skip`), GPU texture decoding, Immediate XFB, Disable EFB to VRAM,
-fast disc transfer (`dolphin_fast_disc_speed`), rush frame presentation
+frames, deferred EFB copies, no upscale of every EFB copy at native
+resolution (`dolphin_efb_scaled_copy` off), the fastest texture cache
+(`dolphin_texture_cache_accuracy`), frame timing slept on the timer instead of
+spun on the core (`dolphin_precision_frame_timing` off), and no run-ahead,
+preemptive frames or rewind; `fastest` adds skipped EFB reads
+(`dolphin_efb_access_enable` off), VI Skip (`dolphin_vi_skip`), fog off
+(`dolphin_disable_fog`), EFB format changes not emulated
+(`dolphin_efb_emulate_format_changes` off), GPU texture decoding, Immediate XFB,
+Disable EFB to VRAM,
+nearest texture filtering (`dolphin_force_texture_filtering_mode`), deferred
+EFB invalidations (`dolphin_efb_access_defer_invalidation`), async audio
+(`dolphin_call_back_audio_method`), fast disc transfer
+(`dolphin_fast_disc_speed`), rush frame presentation
 (`dolphin_rush_presentation`) and vsync off; `own` writes nothing; `auto` is
 `fastest` on every model. The emulated CPU's clock is left at 100%: at 50%
 timing-sensitive games stall at their logo. See
 [GAME_LIBRARY.md](GAME_LIBRARY.md#gamecube-and-wii-on-the-handheld).
+
+`xboxSpeed` (`"auto"`/`"fastest"`/`"own"`, default `"auto"`) is
+Settings → Games & emulators → **Xbox speed**: hakuX's own display-only frame
+skip, written into the installation's `menu-settings`
+(`Data/ports/hakux/menu-settings`) for that launch and put back when the game
+ends. `fastest` writes the five integers the port's `menu.c` reads — aspect,
+upscale filter, FXAA, colour preset and frame skip — with the first four kept
+as the file had them (or hakuX's defaults `0 0 0 0` when it had none) and the
+fifth `1`, the value its `hakux_menu_init` takes for Skip 1; `own` writes
+nothing; `auto` is `fastest`. A `menu-settings` the menu would not accept is
+left alone, and a per-game profile hakuX wrote for a game (`profiles/<TITLEID.VERSION>/menu-settings`)
+wins over the installation default, so the player's own skip choice survives.
+The previous text is journalled in `xbox-speed-scope.json` before the file
+changes and restored after the game, only where the file still holds what
+JukaHub wrote. The render scale is not written: its override is keyed by the
+disc's certificate. See
+[GAME_LIBRARY.md](GAME_LIBRARY.md#xbox-on-the-handheld).
 
 `ps2` (bool, default `true`) is Settings → Games & emulators → **PlayStation
 2** on TrimUI handhelds (every model: Smart Pro, Smart Pro S, Brick, Hammer,

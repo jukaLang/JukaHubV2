@@ -36,7 +36,7 @@ package main
 //	         skippable; the PlayStation's GPU on a thread of its own that the
 //	         CPU does not wait for; one DS frame in two skipped; the PS2's
 //	         GS on its cheapest path — no mipmaps, nearest textures, no
-//	         trilinear blends, minimum blending and unsynchronized GS readbacks
+//	         trilinear blends, minimum blending, GS readbacks ignored and deinterlacing off
 //	         (ARMSX2, which can break effects) — while the emulated CPU keeps
 //	         PCSX2's own timing, so the core's "Cycle rate/skip is not at
 //	         default, this may crash" notice never appears; and
@@ -121,14 +121,39 @@ var emuSpeedCoreTables = map[string][]emuSpeedOpt{
 	// PlayStation.
 	"pcsx_rearmed": {
 		{Key: "pcsx_rearmed_frameskip_type", Value: "auto", Defaults: []string{"disabled"}},
-		{Key: "pcsx_rearmed_gpu_thread_rendering", Value: "async", Defaults: []string{"disabled"}, Fastest: true},
+		// "enabled", not "async": this core's own option table
+		// (frontend/libretro_core_options.h) offers exactly
+		// { "auto", "disabled", "enabled" } and its frontend/libretro.c
+		// compares against "enabled" and "disabled" only — anything else,
+		// including the "async" written here until 2026-12-01, fell to
+		// pl_rearmed_cbs.thread_rendering = -1 (Auto), so the GPU thread the
+		// level meant to turn on never was. "enabled" runs the GPU's commands
+		// on a second core (the option's own words) and is the value the
+		// table documents.
+		{Key: "pcsx_rearmed_gpu_thread_rendering", Value: "enabled", Defaults: []string{"auto"}, Fastest: true},
 	},
 	// PSP. Automatic frameskip acts only with a frameskip of one or more. GPU
 	// read-backs are not skipped (2026-11-23): a game that shows a picture it
 	// reads back from the GPU goes black without them (emuspeed_ppsspp.go).
+	//
+	// Texture filtering nearest is taken from this core's own option table
+	// (libretro/ppsspp 'libretro.cpp': ppsspp_texture_filtering, "Texture
+	// Filtering", auto|nearest|linear|linear(FMV), auto first and so the
+	// default). auto samples bilinear wherever a game asks for filtering, and
+	// nearest drops that per-texel blend on the GE8300; the picture gets its
+	// sharp, aliased PS1-era look and no effect is lost.
+	//
+	// lazy texture caching and spline quality are NOT in that table any more:
+	// current PPSSPP libretro cores register neither 'ppsspp_lazy_texture_caching'
+	// nor 'ppsspp_spline_quality', so RetroArch writes both into the options
+	// file and no core ever reads them. They stay here because the older core
+	// builds that do register them (and only those) get the trade, and the
+	// handheld's own PPSSPP gets it through ppsspp.ini instead
+	// (emuspeed_ppsspp.go, TextureBackoffCache and SplineBezierQuality).
 	"ppsspp": {
 		{Key: "ppsspp_frameskip", Value: "1", Defaults: []string{"disabled", "0", "Off"}},
 		{Key: "ppsspp_auto_frameskip", Value: "enabled", Defaults: []string{"disabled"}},
+		{Key: "ppsspp_texture_filtering", Value: "nearest", Defaults: []string{"auto"}, Fastest: true},
 		{Key: "ppsspp_lazy_texture_caching", Value: "enabled", Defaults: []string{"disabled"}, Fastest: true},
 		{Key: "ppsspp_spline_quality", Value: "Low", Defaults: []string{"High"}, Fastest: true},
 	},
@@ -140,20 +165,77 @@ var emuSpeedCoreTables = map[string][]emuSpeedOpt{
 		{Key: "flycast_enable_dsp", Value: "disabled", Defaults: []string{"enabled"}, Fastest: true},
 		{Key: "flycast_alpha_sorting", Value: "per-strip (fast, least accurate)", Defaults: []string{"per-triangle (normal)"}, Fastest: true},
 		{Key: "flycast_mipmapping", Value: "disabled", Defaults: []string{"enabled"}, Fastest: true},
-		{Key: "flycast_anisotropic_filtering", Value: "off", Defaults: []string{"4"}, Fastest: true},
+		// "disabled", not "off": Flycast's table
+		// (core/libretro/libretro_core_options.h) lists
+		// { "disabled", "2", "4", "8", "16" }, default "4", so "off" was a
+		// value the core does not know and the filtering stayed at 4x.
+		{Key: "flycast_anisotropic_filtering", Value: "disabled", Defaults: []string{"4"}, Fastest: true},
 	},
 	// Nintendo 64: GLideN64 on a thread of its own, and the last frame shown
 	// again instead of a late one. Fastest's lighter picture is n64light.go's.
 	"mupen64plus_next": {
 		{Key: "mupen64plus-ThreadedRenderer", Value: "True", Defaults: []string{"False"}},
 		{Key: "mupen64plus-FrameDuping", Value: "True", Defaults: []string{"False"}},
+		// Depth buffer to RDRAM off: GLideN64's own words (libretro_core_options.h)
+		// are "Depth buffer copy to RDRAM (Off will trade compatibility for
+		// Performance)", and "Software" — the default — copies the depth buffer
+		// to emulated RDRAM on every frame a game reads it. Off draws the same
+		// scene without the copy; a game that reads depth back (a shadow, a
+		// paper effect) loses that effect. "FromMem" is a middle step a player
+		// can pick in RetroArch and it stays.
+		{Key: "mupen64plus-EnableCopyDepthToRDRAM", Value: "Off", Defaults: []string{"Software"}, Fastest: true},
 	},
 	// Saturn.
+	//
+	// YabaSanshiro's own registration (libretro/yabause, branch yabasanshiro,
+	// yabause/src/libretro/libretro.c) is
+	//	{ "yabasanshiro_frameskip", "Auto-frameskip; enabled|disabled" },
+	// and the first value of a variable is the frontend's default, so
+	// Auto-frameskip is already ON out of the box and check_variables() maps
+	// "enabled" to g_frame_skip = 1. Its default is therefore "enabled", not
+	// "disabled": the old Defaults list made a player who turned auto-frameskip
+	// off look like someone at the core's default, and the level wrote
+	// "enabled" straight over that choice. With "enabled" as the only default,
+	// a player's "disabled" is kept and logged as theirs, and the level's own
+	// write is the no-op the core has already done.
 	"yabasanshiro": {
-		{Key: "yabasanshiro_frameskip", Value: "enabled", Defaults: []string{"disabled"}},
+		{Key: "yabasanshiro_frameskip", Value: "enabled", Defaults: []string{"enabled"}},
 	},
 	"yabause": {
 		{Key: "yabause_frameskip", Value: "enabled", Defaults: []string{"disabled"}},
+	},
+	// Beetle Saturn (libretro/beetle-saturn-libretro, libretro_core_options.h)
+	// documents its own per-frame saving:
+	//	"beetle_saturn_sh2_interleave", "SH-2 CPU Sync Mode (Restart)",
+	//	  "How closely the two SH-2 CPUs are kept in step. 'Exact' alternates
+	//	   them every instruction ... The 'Fast' modes let the master run a few
+	//	   cycles ahead of the slave before the slave catches up, which avoids
+	//	   alternating the two CPUs' working sets every instruction, and
+	//	   schedule idle DMA controllers by event instead of polling. Each CPU
+	//	   still executes its full instruction count (within 1-2%), so games run
+	//	   at true speed; measured gain about 15% on Daytona USA and Virtua
+	//	   Fighter 2. ... Use Exact if a game hangs, desyncs, has audio problems
+	//	   or renders incorrectly in a Fast mode.",
+	//	  { "exact", "Exact (Accurate)" }, { "4", ... }, { "8", "Fast (8
+	//	   cycles, recommended)" }, { "16", ... }, default "exact"
+	// "8" is the core's own recommended Fast mode and the 15% one it measured;
+	// a game that hangs, desyncs or glitches in a Fast mode wants "exact" back,
+	// and a player's own choice of 4 or 16 stays.
+	"mednafen_saturn": {
+		{Key: "beetle_saturn_sh2_interleave", Value: "8", Defaults: []string{"exact"}, Fastest: true},
+	},
+	// Kronos (libretro/yabause, branch kronos,
+	// yabause/src/libretro/libretro_core_options.h). Its defaults are already
+	// the cheapest of everything but frameskip: resolution "original"
+	// (1x, no upscale), video filter "0", mesh and banding "disabled", HLE
+	// BIOS off. The one default that costs a frame is
+	//	{ "kronos_skipframe", "Frame Skip", ..., { "0" ... "5" }, "0" }
+	// — 0 draws every frame. "1" is the core's own next value: every other
+	// frame is not drawn, which is the frameskip trade the other toaster cores
+	// take too. (The 2X/4X/8X resolution modes are *more* work, not less, so no
+	// level writes them.)
+	"kronos": {
+		{Key: "kronos_skipframe", Value: "1", Defaults: []string{"0"}, Fastest: true},
 	},
 	// Nintendo DS.
 	"melonds": {
@@ -189,17 +271,91 @@ var emuSpeedCoreTables = map[string][]emuSpeedOpt{
 		{Key: "pce_fast_frameskip", Value: "auto", Defaults: []string{"disabled"}},
 	},
 	// SNES (Super FX and SA-1 games are the ones that fall behind).
+	//
+	// Mainline Snes9x registers no frameskip option at all: its option list
+	// (docs.libretro.com/library/snes9x, the one built from
+	// snes9xgit/snes9x's libretro/libretro_core_options.h) is region, aspect,
+	// overscan, gfx_hires, hires_blend, audio_interpolation, blargg, the five
+	// layers, gfx_clip, gfx_transp, sndchan_1..8, the lightgun crosshairs,
+	// block_invalid_vram_access and echo_buffer_hack — there is no
+	// snes9x_frameskip among them, so the level used to write a line this core
+	// never reads and the frameskip it promised never came on. What it does
+	// read is Enable transparency effects [snes9x_gfx_transp], enabled by
+	// default: off, the colour-math blend of every frame is skipped and the
+	// picture loses its transparency (a waterfall, a shadow, a faded sprite).
 	"snes9x": {
-		{Key: "snes9x_frameskip", Value: "auto", Defaults: []string{"disabled"}},
+		{Key: "snes9x_gfx_transp", Value: "disabled", Defaults: []string{"enabled"}, Fastest: true},
 	},
+	// The forks spell the key with underscores — snes9x_2010_frameskip and
+	// snes9x_2005_frameskip in libretro's own libretro_core_options.h — so
+	// snes9x2010_frameskip and snes9x2005_frameskip were keys those two cores
+	// do not have, and their frameskip never came on either. Snes9x 2002 keeps
+	// the bare spelling (snes9x2002_frameskip).
 	"snes9x2010": {
-		{Key: "snes9x2010_frameskip", Value: "auto", Defaults: []string{"disabled"}},
+		{Key: "snes9x_2010_frameskip", Value: "auto", Defaults: []string{"disabled"}},
 	},
 	"snes9x2005": {
-		{Key: "snes9x2005_frameskip", Value: "auto", Defaults: []string{"disabled"}},
+		{Key: "snes9x_2005_frameskip", Value: "auto", Defaults: []string{"disabled"}},
 	},
 	"snes9x2002": {
 		{Key: "snes9x2002_frameskip", Value: "auto", Defaults: []string{"disabled"}},
+		// The core's own words for Transparency Effects: "Disable to improve
+		// frame rate at the expense of rendering accuracy."
+		{Key: "snes9x2002_transparency", Value: "disabled", Defaults: []string{"enabled"}, Fastest: true},
+	},
+	// NES. Nestopia's own table (libretro/nestopia,
+	// libretro/libretro_core_options.h) ships Blargg's NTSC filter ON —
+	//	{ "nestopia_blargg_ntsc_filter", "Blargg NTSC Filter", ...,
+	//	  { "disabled", ... }, { "composite", "Composite Video" }, ... },
+	//	  "composite"
+	// — and that filter runs a full composite-signal modulation and upscale over
+	// every frame. "disabled" is the core's own other value and the cheapest
+	// path; the picture becomes the raw 256x240 output instead of a CRT
+	// composite's bleed, dot crawl and softness. FCEUmm (libretro-fceumm,
+	// src/drivers/libretro/libretro_core_options.h) needs nothing here: its
+	// "Sound Quality" (`fceumm_sndquality`, Low | High | Very High) already
+	// defaults to "Low" — the cheap one — and its NTSC filter defaults to
+	// "disabled".
+	"nestopia": {
+		{Key: "nestopia_blargg_ntsc_filter", Value: "disabled", Defaults: []string{"composite"}, Fastest: true},
+	},
+	// Game Boy and Game Boy Color.
+	//
+	// Gambatte (libretro/gambatte-libretro,
+	// libgambatte/libretro/libretro_core_options.h) registers two defaults
+	// that cost work on every sample or every pixel, and names the cheap
+	// value for both in its own words:
+	//	"gambatte_audio_resampler", "Audio Resampler",
+	//	  "'Sinc' produces the highest quality. 'Cosine' improves performance
+	//	   on low-end hardware.", { "sinc", "Sinc" }, { "cc", "Cosine" },
+	//	  default "sinc" ("cc" only on PS2/PSP/Vita/3DS/DINGUX builds)
+	//	"gambatte_gbc_color_correction_mode", "Color Correction Mode",
+	//	  "'Accurate' produces output almost indistinguishable from a real Game
+	//	   Boy Color LCD panel. 'Fast' merely darkens colors and reduces
+	//	   saturation, and may be used on low-end hardware if the 'Accurate'
+	//	   method is too slow.", { "accurate", "Accurate" }, { "fast", "Fast" },
+	//	  default "accurate"
+	// Sinc resampling runs a windowed-sinc convolution per output sample, and
+	// Accurate colour correction converts every one of the 144x160 pixels
+	// through the LCD's response curves. Cosine and Fast are the core's own
+	// cheaper enumerations; GBC colours come out darker and less saturated.
+	"gambatte": {
+		{Key: "gambatte_audio_resampler", Value: "cc", Defaults: []string{"sinc", "cc"}, Fastest: true},
+		{Key: "gambatte_gbc_color_correction_mode", Value: "fast", Defaults: []string{"accurate"}, Fastest: true},
+	},
+	// SameBoy (libretro/SameBoy, libretro/libretro.c, vars_single[]) is a
+	// plain SET_VARIABLES table where the first value is the default:
+	//	{ "sameboy_color_correction_mode", "Color correction; emulate
+	//	  hardware|preserve brightness|reduce contrast|off|correct curves" },
+	//	{ "sameboy_high_pass_filter_mode", "High-pass filter; accurate|remove
+	//	  dc offset|off" },
+	// "emulate hardware" is the full GBC-LCD response applied to every pixel,
+	// and "accurate" keeps a high-pass filter on the audio chain; "off" is the
+	// core's own cheapest value for each. Colours lose the hardware's tint and
+	// the audio loses its DC-offset removal.
+	"sameboy": {
+		{Key: "sameboy_color_correction_mode", Value: "off", Defaults: []string{"emulate hardware"}, Fastest: true},
+		{Key: "sameboy_high_pass_filter_mode", Value: "off", Defaults: []string{"accurate"}, Fastest: true},
 	},
 	// Game Boy Advance.
 	"gpsp": {
@@ -212,20 +368,65 @@ var emuSpeedCoreTables = map[string][]emuSpeedOpt{
 	"handy": {
 		{Key: "handy_frameskip", Value: "auto", Defaults: []string{"disabled"}},
 	},
+	// Game Boy Advance, the libretro VBA Next port (libretro/vba-next,
+	// libretro/libretro_core_options.h). It registers a frameskip only in a
+	// USE_FRAME_SKIP build —
+	//	{ "vbanext_frameskip", "Frameskip", "", { "0", "1/3", "1/2", "1",
+	//	  "2", "3", "4" }, "0" }
+	// — and 0 is off, so no frame is skipped by default. "1" is the core's own
+	// next value: every other frame is not drawn. A build without
+	// USE_FRAME_SKIP has no such key, and a key the file does not hold is
+	// never written (emuSpeedValues skips it), so those builds are unaffected.
+	"vba_next": {
+		{Key: "vbanext_frameskip", Value: "1", Defaults: []string{"0"}, Fastest: true},
+	},
 	// Atari Jaguar.
 	"virtualjaguar": {
 		{Key: "virtualjaguar_usefastblitter", Value: "enabled", Defaults: []string{"disabled"}},
 	},
 	// 3DO.
+	//
+	// The DSP on a thread of its own: libretro/opera-libretro registers it in
+	// libretro_core_options.c under #if defined(THREADED_DSP) &&
+	// defined(HAVE_THREADS) as
+	//	{ "opera_dsp_threaded", "Threaded DSP",
+	//	  "Run the DSP (audio processor) on a separate CPU thread."
+	//	  " Improves performance on multi-core systems."
+	//	  " !EXPERIMENTAL!" }
+	// with values disabled|enabled, default disabled, and opera_lr_opts.c polls
+	// it on every load (getval("dsp_threaded") prefixes "opera_") into
+	// opera_lr_dsp_init(). So the key is real for the builds that compile the
+	// thread in, and the ones that do not ignore it.
+	//
+	// The CEL Engine Speed in the same file is the per-frame trade, in the
+	// core's own words (line break upstream's):
+	//	{ "opera_cel_speed", "CEL Engine Speed",
+	//	  "Speed up the CEL (sprite) engine beyond the system clock. Above 1x is
+	//	   not accurate but can raise frame rates in drawing-bound games."
+	//	  "\n'Unlimited' draws each CEL list instantly, as cores before October
+	//	   2026 did." },
+	// values 1x|1.5x|2x|3x|4x|unlimited (labels "1x (stock)" … "Unlimited"),
+	// default "1x". Unlimited is the documented cheapest: a game's sprite list
+	// is drawn in one go instead of being paced against the emulated clock every
+	// frame, and a game that uses CEL pacing for timing loses that pacing.
 	"opera": {
 		{Key: "opera_dsp_threaded", Value: "enabled", Defaults: []string{"disabled"}},
+		{Key: "opera_cel_speed", Value: "unlimited", Defaults: []string{"1x"}, Fastest: true},
 	},
 	// PlayStation 2 (ARMSX2): the GS on its cheapest path. The PowerVR GE8300
 	// draws every GS frame here, so the picture's own work is what costs the
 	// frames: hardware mipmaps off, textures sampled nearest, trilinear blends
-	// off, then the cheapest blending and the GS-to-EE readbacks that do not
-	// wait for the GPU (the two trades ARMSX2's documentation warns can break
-	// effects). The emulated CPU keeps PCSX2's own timing: the cycle rate and
+	// off, dithering off, deinterlacing off (the frontend shows the field as
+	// it came, one blend pass per frame fewer on every 480i game), then the
+	// cheapest blending and the GS-to-EE readbacks ignored outright (the
+	// trades ARMSX2's documentation warns can break effects).
+	//
+	// A value the file already holds that is not the core's default is
+	// someone's choice and stays: Unsynchronized readbacks — ARMSX2's own
+	// middle step, the one that still copies the frame buffer but does not
+	// make the EE wait — are what a player picks when Disabled breaks a game's
+	// effects, and Automatic deinterlacing is what a player picks when a
+	// field-wide picture looks wrong. The emulated CPU keeps PCSX2's own timing: the cycle rate and
 	// cycle skip hacks are the ones PCSX2 prints a warning about ("Cycle
 	// rate/skip is not at default, this may crash or make games run too
 	// slow"), and a game that wants them still gets them from RetroArch's
@@ -235,8 +436,28 @@ var emuSpeedCoreTables = map[string][]emuSpeedOpt{
 		{Key: "armsx2_mipmapping", Value: "disabled", Defaults: []string{"enabled"}, Fastest: true},
 		{Key: "armsx2_texture_filtering", Value: "Nearest", Defaults: []string{"Bilinear (PS2)"}, Fastest: true},
 		{Key: "armsx2_trilinear_filtering", Value: "Off", Defaults: []string{"Automatic"}, Fastest: true},
+		// Dithering off: the Unscaled default mixes the PS2's dither pattern
+		// into every fragment on the GS, which on a TV hid the banding of a
+		// 16-bit colour output and on this panel is per-pixel work the GE8300
+		// has no room for. Off is ARMSX2's own fastest value; a sky or a
+		// gradient can show its bands.
+		{Key: "armsx2_dithering", Value: "Off", Defaults: []string{"Unscaled"}, Fastest: true},
 		{Key: "armsx2_blending_accuracy", Value: "Minimum", Defaults: []string{"Basic"}, Fastest: true},
-		{Key: "armsx2_hw_download_mode", Value: "Unsynchronized", Defaults: []string{"Accurate"}, Fastest: true},
+		// Hardware download mode Disabled: ARMSX2's own description — "ignores
+		// the transfer entirely". Every other mode still copies the GPU's
+		// frame buffer into memory the EE can read (Unsynchronized does the
+		// copy without making the EE wait), and on a mobile GPU that copy is a
+		// full readback plus a pipeline flush a frame. Disabled drops it, so a
+		// game that reads the frame buffer back for an effect, a menu blur or
+		// a screen-space trick draws without it. "Unsynchronized" in the file
+		// is a player's own middle step and stays.
+		{Key: "armsx2_hw_download_mode", Value: "Disabled", Defaults: []string{"Accurate"}, Fastest: true},
+		// Deinterlacing off: ARMSX2 blends the two fields of a 480i frame into
+		// one picture every frame (Automatic picks per game, and every mode
+		// but Off costs at least a pass over the frame on the GE8300). Off
+		// shows the field the game last drew, so an interlaced game loses half
+		// its lines and can flicker; a progressive game is unaffected.
+		{Key: "armsx2_deinterlacing", Value: "Off", Defaults: []string{"Automatic"}, Fastest: true},
 	},
 }
 
@@ -266,6 +487,11 @@ var emuSpeedCoreConfigFolders = map[string]string{
 	"handy":             "Handy",
 	"virtualjaguar":     "Virtual Jaguar",
 	"opera":             "Opera",
+	"gambatte":          "Gambatte",
+	"sameboy":           "SameBoy",
+	"vba_next":          "VBA Next",
+	"mednafen_saturn":   "Beetle Saturn",
+	"kronos":            "Kronos",
 }
 
 func init() {

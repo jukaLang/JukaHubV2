@@ -344,32 +344,55 @@ func fetchCoreIndex(ctx context.Context, client *http.Client) ([]coreIndexEntry,
 // to one stream.
 const emulatorDownloadConnections = 8
 
+// errRangeIgnored is a server that answered a Range request with the whole
+// file (200): its bytes cannot be placed at the segment's offset.
+var errRangeIgnored = errors.New("the server ignored the Range request")
+
+// errShortDownload is a transfer that ended before the length its server
+// stated: a dropped connection that looked like a clean end, or a proxy that
+// cut the body short. Those bytes are never read as the archive.
+var errShortDownload = errors.New("the download ended before the length the server stated")
+
+// probeDownloadSize asks for the archive's size and whether it takes Range
+// requests. A server without HEAD, without Accept-Ranges or without a length
+// reports false, and the archive is fetched in one stream instead.
+func probeDownloadSize(ctx context.Context, client *http.Client, raw string) (int64, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, raw, nil)
+	if err != nil {
+		return 0, false
+	}
+	req.Header.Set("User-Agent", "JukaHub-EmulatorUpdates/"+versionString(nil))
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, false
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		// A buildbot or a proxy that refuses HEAD is not a download that
+		// failed: the archive is still one GET away.
+		return 0, false
+	}
+	total := resp.ContentLength
+	if total <= 0 || !strings.EqualFold(strings.TrimSpace(resp.Header.Get("Accept-Ranges")), "bytes") {
+		return 0, false
+	}
+	return total, true
+}
+
 // segmentedDownload fetches raw into dst using up to emulatorDownloadConnections
-// parallel Range requests, and returns the number of bytes written. It probes
-// with HEAD first: a server without Accept-Ranges, or one that does not state a
-// length, gets a single stream instead. dst must be empty and at offset 0.
+// parallel Range requests, and returns the size of what it wrote. It probes with
+// HEAD first: a server without Accept-Ranges, or one that does not state a
+// length, gets a single stream instead, and so does a file small enough that
+// splitting it is not worth the connections. dst must be empty and at offset 0.
 func segmentedDownload(ctx context.Context, client *http.Client, raw string, maxBytes int64, dst *os.File) (int64, error) {
-	probeReq, err := http.NewRequestWithContext(ctx, http.MethodHead, raw, nil)
-	if err != nil {
-		return 0, err
-	}
-	probeReq.Header.Set("User-Agent", "JukaHub-EmulatorUpdates/"+versionString(nil))
-	probeResp, err := client.Do(probeReq)
-	if err != nil {
-		return 0, err
-	}
-	probeResp.Body.Close()
-	if probeResp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("HTTP %d from %s", probeResp.StatusCode, raw)
-	}
-	total := probeResp.ContentLength
-	if total <= 0 || !strings.EqualFold(strings.TrimSpace(probeResp.Header.Get("Accept-Ranges")), "bytes") {
-		return singleDownload(ctx, client, raw, maxBytes, dst)
-	}
+	total, ranged := probeDownloadSize(ctx, client, raw)
 	if total > maxBytes {
 		return 0, &updateTooLargeError{limit: maxBytes}
 	}
 	conns := emulatorDownloadConnections
+	if !ranged {
+		conns = 1
+	}
 	for conns > 1 && total/int64(conns) < 1<<20 {
 		conns--
 	}
@@ -377,7 +400,7 @@ func segmentedDownload(ctx context.Context, client *http.Client, raw string, max
 		conns = 1
 	}
 	if conns == 1 {
-		return singleDownload(ctx, client, raw, maxBytes, dst)
+		return singleDownload(ctx, client, raw, maxBytes, total, dst)
 	}
 	// Split [0,total) into conns contiguous ranges.
 	type seg struct{ start, end int64 }
@@ -422,8 +445,26 @@ func segmentedDownload(ctx context.Context, client *http.Client, raw string, max
 				return
 			}
 			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
-				err := fmt.Errorf("HTTP %d from %s", resp.StatusCode, raw)
+			if resp.StatusCode != http.StatusPartialContent {
+				// 200 is a server that ignored the Range and sent the whole file:
+				// its bytes cannot go at this segment's offset. Accepting that
+				// wrote the archive once per connection, each at its own offset,
+				// and the file then failed its checksum — the "updates do not
+				// work" a CDN or a proxy in front of the buildbot caused.
+				err := errRangeIgnored
+				if resp.StatusCode != http.StatusOK {
+					err = fmt.Errorf("HTTP %d from %s", resp.StatusCode, raw)
+				}
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				mu.Unlock()
+				return
+			}
+			want := s.end - s.start + 1
+			if resp.ContentLength >= 0 && resp.ContentLength != want {
+				err := fmt.Errorf("%w: %s answered a %d byte range with %d bytes", errShortDownload, filepath.Base(raw), want, resp.ContentLength)
 				mu.Lock()
 				if firstErr == nil {
 					firstErr = err
@@ -457,6 +498,17 @@ func segmentedDownload(ctx context.Context, client *http.Client, raw string, max
 							firstErr = er
 						}
 						mu.Unlock()
+						return
+					}
+					if pos != s.end+1 {
+						// A clean EOF before the end of the range: a proxy or a
+						// CDN that cut the body short left no error of its own.
+						short := fmt.Errorf("%w: %s ended at byte %d of %d", errShortDownload, filepath.Base(raw), pos, s.end+1)
+						mu.Lock()
+						if firstErr == nil {
+							firstErr = short
+						}
+						mu.Unlock()
 					}
 					return
 				}
@@ -465,14 +517,33 @@ func segmentedDownload(ctx context.Context, client *http.Client, raw string, max
 	}
 	wg.Wait()
 	if firstErr != nil {
-		return 0, firstErr
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		// One connection in eight dropping used to fail the whole update, and
+		// the next press met the same server again. The bytes on the card are
+		// at the wrong offsets now, so the archive is fetched again in one
+		// stream — what the download did before it was split.
+		logWarn("emulators", "parallel download of %s failed (%v); fetching it in one stream", filepath.Base(raw), firstErr)
+		return singleDownload(ctx, client, raw, maxBytes, total, dst)
 	}
 	return total, nil
 }
 
-// singleDownload is the one-stream fallback used when the server does not
-// support Range requests (or the file is too small to split).
-func singleDownload(ctx context.Context, client *http.Client, raw string, maxBytes int64, dst *os.File) (int64, error) {
+// singleDownload is the one-stream transfer: the fallback for a server that
+// does not support Range requests (or a file too small to split), and the
+// retry for a parallel transfer that failed. want is the size the server
+// stated, or 0 when it stated none: a stream that ends anywhere else is an
+// error, not a short archive the unzip would fail on later.
+func singleDownload(ctx context.Context, client *http.Client, raw string, maxBytes, want int64, dst *os.File) (int64, error) {
+	// A failed parallel attempt left bytes at other offsets; the one stream
+	// starts the file over.
+	if err := dst.Truncate(0); err != nil {
+		return 0, err
+	}
+	if _, err := dst.Seek(0, io.SeekStart); err != nil {
+		return 0, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {
 		return 0, err
@@ -486,12 +557,22 @@ func singleDownload(ctx context.Context, client *http.Client, raw string, maxByt
 	if resp.StatusCode != http.StatusOK {
 		return 0, fmt.Errorf("HTTP %d from %s", resp.StatusCode, raw)
 	}
+	if resp.ContentLength > maxBytes {
+		return 0, &updateTooLargeError{limit: maxBytes}
+	}
 	n, err := io.Copy(dst, io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		return 0, err
 	}
 	if n > maxBytes {
 		return 0, &updateTooLargeError{limit: maxBytes}
+	}
+	if want > 0 && n != want {
+		return 0, fmt.Errorf("%w: %s sent %d of %d bytes", errShortDownload, filepath.Base(raw), n, want)
+	}
+	// No tail of an earlier attempt can follow the bytes just written.
+	if err := dst.Truncate(n); err != nil {
+		return 0, err
 	}
 	return n, nil
 }

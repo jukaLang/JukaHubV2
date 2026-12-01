@@ -1218,6 +1218,31 @@ var themePresets = map[string]ThemePreset{
 		Info:          "#5aa5ff",
 		Overlay:       "#030407cc",
 	},
+	// ps3: the XMB's deep blue-black page, glossy blue bars, white type and
+	// the PlayStation blue as the accent (a darker, cooler cousin of PS4).
+	"ps3": {
+		Name:          "PS3 Night",
+		Bloom:         "#1a3a8f",
+		Bloom2:        "#0a1f5c",
+		Background:    "#020614",
+		ButtonColor:   "#0f1a3a",
+		LabelColor:    "#ffffff",
+		InputColor:    "#080f26",
+		Surface:       "#0a1228",
+		SurfaceAlt:    "#0f1833",
+		SurfaceRaised: "#162040",
+		TextPrimary:   "#ffffff",
+		TextSecondary: "#b8c2e0",
+		TextTertiary:  "#7a86a8",
+		BorderSubtle:  "#ffffff10",
+		BorderDefault: "#ffffff22",
+		BorderFocus:   "#ffffff",
+		Success:       "#2ecc71",
+		Warning:       "#f1c40f",
+		Danger:        "#e74c3c",
+		Info:          "#0070cc",
+		Overlay:       "#01040fcc",
+	},
 	// switch: the light system grey, white cards, dark grey type and the
 	// bright cyan-blue of the selection.
 	"switch": {
@@ -1747,7 +1772,7 @@ var themePresetOrder = []string{
 	"forest", "amber", "oceanglass", "arcade", "eink", "ember", "moss",
 	"arctic", "ruby", "cobalt", "tangerine", "orchid", "terminal",
 	// The console palettes (their Style conversions lead that tab).
-	"ps5", "ps4", "switch", "switch-dark", "xbox", "xboxone", "minimal",
+	"ps3", "ps5", "ps4", "switch", "switch-dark", "xbox", "xboxone", "minimal",
 	// The media library's palette (the Library style, themelibrary.go).
 	"library",
 	// Legacy palette-plus-layout combinations are filtered from the gallery;

@@ -339,11 +339,12 @@ func xboxBoostBegin(kind xboxBoostKind, target, label string, system ...string) 
 	xboxBoostOps.Unlock()
 	if xboxBoostSwapEarly() {
 		s.detail("swap set up before its quiet moment")
+	} else {
+		s.detail(xboxBoostSwapNote(memSwapSupported(), memSwap.asked.Load(), memSwapEnabled(appConfig)))
 	}
 	// Nothing draws until the game is gone: every texture and byte cache goes
 	// now and is made again on the way back.
-	evictAllCachesForPressure()
-	s.detail("JukaHub's caches emptied")
+	s.freeCaches()
 	go s.background(before)
 	return s
 }
@@ -395,27 +396,62 @@ func (s *xboxBoostSession) applyLocked(plan []saverSysfsWrite) {
 			s.gpu = true
 		}
 	}
+	// What the plan wanted and did not write: a node that is not there, or one
+	// that offers nothing to raise, is a fact for the log rather than a line
+	// missing from the details.
+	for _, note := range xboxBoostPlanNotes(s.target, s.writes) {
+		s.details = append(s.details, note)
+	}
 	marker := s.markerLocked()
 	s.mu.Unlock()
 	xboxBoostSaveMarker(marker)
 }
 
+// The background half's outside world, behind variables so the whole half can
+// be driven — and its silences checked — without a live /proc, a live cache or
+// a live recognizer (xboxboost_background_test.go). Each one is a category's
+// action; each category's "nothing to do" is a detail line below.
+var (
+	xboxBoostFreeOSMemory  = debug.FreeOSMemory
+	xboxBoostPrefetchState = func() int {
+		prefetchMu.Lock()
+		defer prefetchMu.Unlock()
+		return len(prefetchWindows)
+	}
+	xboxBoostPrefetchStop = cancelPrefetchWork
+	xboxBoostScanning     = func() bool { return mlibScanning.Load() }
+	xboxBoostScanStop     = mlibCancelScan
+	xboxBoostSpeechStop   = func() bool { return sttServeStopIdle("a boosted game needs the memory", true) }
+	xboxBoostDropCaches   = memFreeKernel
+	xboxBoostEvictCaches  = evictAllCachesForPressure
+)
+
+// freeCaches empties JukaHub's own textures and byte caches for the game (the
+// foreground half: nothing draws until the game is gone) and records it.
+func (s *xboxBoostSession) freeCaches() {
+	xboxBoostEvictCaches()
+	s.detail("JukaHub's caches emptied")
+}
+
 // background is the start's slow half, beside the launch: the memory JukaHub
 // can give back and, for a stream, the Wi-Fi switch. before is MemAvailable
-// (MB) before the boost began.
+// (MB) before the boost began. Every category here either acts or says why it
+// did not — a background step that quietly finds nothing used to look exactly
+// like one that worked.
 func (s *xboxBoostSession) background(before uint64) {
 	defer close(s.applied)
-	debug.FreeOSMemory()
-	prefetchMu.Lock()
-	windows := len(prefetchWindows)
-	prefetchMu.Unlock()
-	if windows > 0 {
-		cancelPrefetchWork()
-		s.detail("video link prefetch stopped")
+	xboxBoostFreeOSMemory()
+	if n := xboxBoostPrefetchState(); n > 0 {
+		xboxBoostPrefetchStop()
+		s.detail(fmt.Sprintf("video link prefetch stopped (%d link(s))", n))
+	} else {
+		s.detail("no video link prefetch to stop")
 	}
-	if mlibScanning.Load() {
-		mlibCancelScan()
+	if xboxBoostScanning() {
+		xboxBoostScanStop()
 		s.detail("media library scan stopped")
+	} else {
+		s.detail("media library not scanning")
 	}
 	if s.kind == xboxBoostStream {
 		s.wifiOff()
@@ -425,8 +461,10 @@ func (s *xboxBoostSession) background(before uint64) {
 	if wait := xboxBoostSpeechAfter - time.Since(s.begun); wait > 0 {
 		time.Sleep(wait)
 	}
-	if sttServeStopIdle("a boosted game needs the memory", true) {
+	if xboxBoostSpeechStop() {
 		s.detail("speech recognizer stopped")
+	} else {
+		s.detail("speech recognizer not running (nothing to stop)")
 	}
 	// Not for a game that already ended: the sync and the dropped pages
 	// would only slow JukaHub's own screen (after a GreenOvercast start that
@@ -435,22 +473,29 @@ func (s *xboxBoostSession) background(before uint64) {
 	s.mu.Lock()
 	gone := s.ended
 	s.mu.Unlock()
-	if !gone && memFreeKernel() {
-		s.detail("page cache dropped")
+	if !gone {
+		if xboxBoostDropCaches() {
+			s.detail("page cache dropped")
+		} else {
+			s.detail("page cache not dropped (JukaHub is not root here, or the firmware keeps it)")
+		}
 	}
 	// JukaHub's own threads behind the game, unless it already ended
-	// (xboxboost_hub_linux.go; put back in restoreLocked, which runs under
-	// the same lock, so the two never cross).
+	// (xboxboost_hub.go; put back in restoreLocked, which runs under the same
+	// lock, so the two never cross).
 	xboxBoostOps.Lock()
 	s.mu.Lock()
 	over := s.restored
 	s.mu.Unlock()
 	if !over {
-		if n := xboxBoostStepBack(); n > 0 {
+		n, why := xboxBoostStepBack()
+		if n > 0 {
 			s.mu.Lock()
 			s.stepped = true
 			s.details = append(s.details, fmt.Sprintf("JukaHub's %d threads behind the game", n))
 			s.mu.Unlock()
+		} else if why != "" {
+			s.detail(why)
 		}
 	}
 	xboxBoostOps.Unlock()
@@ -474,7 +519,10 @@ func (s *xboxBoostSession) wifiOff() {
 	if over {
 		return
 	}
-	radios := xboxBoostWiFiOff()
+	radios, note := xboxBoostWiFiOff()
+	if note != "" {
+		s.detail(note)
+	}
 	if len(radios) == 0 {
 		return
 	}
@@ -511,7 +559,14 @@ func (s *xboxBoostSession) started(pid int) {
 			s.pinned = cpus
 			s.details = append(s.details, "game held to the fast cluster (CPUs "+cpus+")")
 			s.mu.Unlock()
+		} else if note := xboxBoostFastClusterNote(cpufreqRoot); note != "" {
+			// No fast cluster to choose (one clock, or too few cores): said,
+			// not left as an absent line. A pin the kernel refused has
+			// already logged itself.
+			s.detail(note)
 		}
+	} else {
+		s.detail("all cores left to the game (PS2 with every core)")
 	}
 	if err := xboxBoostRenice(pid); err != nil {
 		s.detail(fmt.Sprintf("priority unchanged (%v)", err))
@@ -671,7 +726,10 @@ func (s *xboxBoostSession) restoreLocked() {
 
 // ── Crash marker ────────────────────────────────────────────────────────────
 
-func xboxBoostMarkerPath() string {
+// xboxBoostMarkerPath is the crash marker's file: the temp directory is RAM
+// on the handheld, so a marker dies with a reboot (which resets the clocks it
+// describes). A variable so the tests can point it at their own folder.
+var xboxBoostMarkerPath = func() string {
 	return filepath.Join(os.TempDir(), "jukahub-xbox-boost.json")
 }
 
@@ -751,9 +809,11 @@ func xboxBoostWritable(p string) bool {
 		return filepath.Dir(dir) == filepath.Clean(filepath.FromSlash(cpufreqRoot)) && len(name) > 3 &&
 			strings.HasPrefix(name, "cpu") && strings.Trim(name[3:], "0123456789") == ""
 	case "governor", "min_freq":
+		// A GPU driver's node is named for itself (gpu0, mali0, kgsl-3d0,
+		// 1c40000.gpu), not always with "gpu" in it.
 		name := filepath.Base(dir)
 		return filepath.Dir(dir) == filepath.Clean(filepath.FromSlash(xboxBoostDevfreqRoot)) &&
-			(strings.Contains(strings.ToLower(name), "gpu") || xboxBoostMemName(name))
+			(xboxBoostGPUName(name) || xboxBoostMemName(name))
 	case "read_ahead_kb":
 		disk := filepath.Dir(dir)
 		return filepath.Base(dir) == "queue" && filepath.Dir(disk) == filepath.Clean(filepath.FromSlash(xboxBoostBlockRoot)) &&

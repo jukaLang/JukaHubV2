@@ -1824,6 +1824,9 @@ func setBuildSections() []setSection {
 				ps2EmulatorRow(),
 				// "PS2 speed": the PlayStation 2's Speed level (emuspeed.go).
 				ps2SpeedSettingsRow(),
+				// "Xbox speed": hakuX's display-only frame skip, in its own
+				// settings file for one launch (hakux_speed.go).
+				hakuxSpeedSettingsRow(),
 				// "PS2 uses all cores": the Smart Pro S's A523 has eight;
 				// on by default so the heavy-game boost does not pin ARMSX2
 				// to the four fast ones (emuspeed.go).

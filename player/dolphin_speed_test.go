@@ -114,7 +114,7 @@ func TestDolphinSpeedKeepsDualCoreOnAFixedBuild(t *testing.T) {
 // Fastest trades accuracy for frames: VI Skip (Dolphin's own frame-skipping
 // hack), GPU texture decoding, Immediate XFB and no EFB-to-VRAM copies are
 // what it adds on top of Fast, and a value someone set in the options file
-// still wins.
+// (one that is not one of Dolphin's own) still wins.
 func TestDolphinSpeedFastestTakesEveryTrade(t *testing.T) {
 	fastest := dolphinSpeedTable(dolphinSpeedFastest)
 	values := mustDolphinSpeedValues(t, "", fastest)
@@ -124,22 +124,24 @@ func TestDolphinSpeedFastestTakesEveryTrade(t *testing.T) {
 	if got := dolphinSpeedOptValue(values, "dolphin_gpu_texture_decoding"); got != "enabled" {
 		t.Errorf("Fastest wrote GPU texture decoding = %q, want enabled", got)
 	}
-	// A value the player chose is kept: VI Skip off for a game that froze.
-	// Both new waits are Dolphin defaults off, so a file holding "disabled"
-	// is nobody's choice either and the level turns them on.
-	for _, key := range []string{"dolphin_fast_disc_speed", "dolphin_rush_presentation"} {
+	// RetroArch writes Dolphin's own defaults into the core's options file
+	// the first time the core runs, so a key sitting at its default is
+	// nobody's choice: the level turns it on anyway. That is what makes VI
+	// Skip (and the rest) the default on a card that has already played a
+	// game.
+	for _, key := range []string{"dolphin_vi_skip", "dolphin_fast_disc_speed", "dolphin_rush_presentation"} {
 		if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, key+" = \"disabled\"\n", fastest), key); got != "enabled" {
-			t.Errorf("a file at Dolphin's default lost %s: %q", key, got)
+			t.Errorf("a file at Dolphin's own default lost %s: %q", key, got)
 		}
 	}
-	kept, names := dolphinSpeedValues("dolphin_vi_skip = \"disabled\"\n", fastest)
-	if got := dolphinSpeedOptValue(kept, "dolphin_vi_skip"); got != "" {
-		t.Errorf("Fastest overrode the file's VI Skip with %q (kept %v)", got, names)
+	// A value that is neither Dolphin's nor the level's is the player's and
+	// is left alone, for this launch and for the file.
+	kept, names := dolphinSpeedValues("dolphin_efb_scale = \"2\"\n", fastest)
+	if got := dolphinSpeedOptValue(kept, "dolphin_efb_scale"); got != "" {
+		t.Errorf("Fastest overrode the player's resolution with %q (kept %v)", got, names)
 	}
-	// Disabled is Dolphin's default, so a file that holds it is nobody's
-	// choice and the level turns it on.
-	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_vi_skip = \"enabled\"\n", fastest), "dolphin_vi_skip"); got != "enabled" {
-		t.Errorf("a file already at Dolphin's default lost VI Skip: %q", got)
+	if len(names) != 1 {
+		t.Errorf("the player's resolution was not reported as kept: %v", names)
 	}
 	// The two copies a frame no longer makes (XFB presented at once, EFB
 	// kept out of VRAM), and the two waits it no longer takes: on the drive
@@ -155,12 +157,67 @@ func TestDolphinSpeedFastestTakesEveryTrade(t *testing.T) {
 			t.Errorf("Fastest wrote %s = %q, want %q", key, got, want)
 		}
 	}
+	// Fog is the picture Fast does not take, and so are the frame buffer's
+	// format changes.
+	if got := dolphinSpeedOptValue(values, "dolphin_disable_fog"); got != "enabled" {
+		t.Errorf("Fastest wrote fog = %q, want enabled", got)
+	}
+	if got := dolphinSpeedOptValue(values, "dolphin_efb_emulate_format_changes"); got != "disabled" {
+		t.Errorf("Fastest wrote EFB format changes = %q, want disabled", got)
+	}
+	// Dolphin's default is on, so a file already saying so is nobody's choice.
+	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_efb_emulate_format_changes = \"enabled\"\n", fastest), "dolphin_efb_emulate_format_changes"); got != "disabled" {
+		t.Errorf("a file at Dolphin's own format-change default survived: %q", got)
+	}
 	// Fast promises to change no game's picture, so it sets none of them.
 	fast := mustDolphinSpeedValues(t, "", dolphinSpeedTable(dolphinSpeedFast))
-	for _, key := range []string{"dolphin_vi_skip", "dolphin_gpu_texture_decoding", "dolphin_immediate_xfb", "dolphin_efb_to_vram", "dolphin_fast_disc_speed", "dolphin_rush_presentation"} {
+	for _, key := range []string{"dolphin_vi_skip", "dolphin_gpu_texture_decoding", "dolphin_immediate_xfb", "dolphin_efb_to_vram", "dolphin_fast_disc_speed", "dolphin_rush_presentation", "dolphin_disable_fog", "dolphin_efb_emulate_format_changes"} {
 		if got := dolphinSpeedOptValue(fast, key); got != "" {
 			t.Errorf("Fast wrote %s = %q, want nothing", key, got)
 		}
+	}
+}
+
+// Fast takes the waits no game's picture depends on: the fullscreen upscale of
+// every EFB copy at native resolution, a texture cache below Dolphin's fastest
+// level, and frame timing spun on the core instead of slept on the timer.
+func TestDolphinSpeedFastTakesTheFreeWaits(t *testing.T) {
+	fast := dolphinSpeedTable(dolphinSpeedFast)
+	values := mustDolphinSpeedValues(t, "", fast)
+	for key, want := range map[string]string{
+		"dolphin_efb_scaled_copy":        "disabled",
+		"dolphin_texture_cache_accuracy": "128",
+		"dolphin_precision_frame_timing": "disabled",
+	} {
+		if got := dolphinSpeedOptValue(values, key); got != want {
+			t.Errorf("Fast wrote %s = %q, want %q", key, got, want)
+		}
+	}
+	// RetroArch writes Dolphin's own defaults into the file the first time the
+	// core runs, so those are written over: a scaled copy (its default is on)
+	// and a busy-wait frame timing (on for Android, and a spin here).
+	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_efb_scaled_copy = \"enabled\"\n", fast), "dolphin_efb_scaled_copy"); got != "disabled" {
+		t.Errorf("a file at Dolphin's default lost the copy trade: %q", got)
+	}
+	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_precision_frame_timing = \"enabled\"\n", fast), "dolphin_precision_frame_timing"); got != "disabled" {
+		t.Errorf("a spinning frame timing survived Fast: %q", got)
+	}
+	// A texture cache left at Middle comes back to Fast, in the spelling the
+	// file already uses ("Fast" before the 2025 rebase); one the player set to
+	// Safe over a glitching texture stays.
+	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_texture_cache_accuracy = \"Middle\"\n", fast), "dolphin_texture_cache_accuracy"); got != "Fast" {
+		t.Errorf("a Middle texture cache became %q, want Fast", got)
+	}
+	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_texture_cache_accuracy = \"128\"\n", fast), "dolphin_texture_cache_accuracy"); got != "128" {
+		t.Errorf("a cache already at Fast was written as %q, want 128", got)
+	}
+	// A file written by a build before the 2025 rebase keeps its own spelling.
+	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_texture_cache_accuracy = \"Fast\"\n", fast), "dolphin_texture_cache_accuracy"); got != "Fast" {
+		t.Errorf("an older build's Fast cache became %q", got)
+	}
+	kept, names := dolphinSpeedValues("dolphin_texture_cache_accuracy = \"Safe\"\n", fast)
+	if got := dolphinSpeedOptValue(kept, "dolphin_texture_cache_accuracy"); got != "" {
+		t.Errorf("Fast overrode a Safe texture cache with %q (kept %v)", got, names)
 	}
 }
 

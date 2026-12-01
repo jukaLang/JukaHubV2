@@ -58,7 +58,9 @@ void apak_ldForEachInitOrder(void *root, void (*fn)(const char *name, void *hand
 
 /* Bind a system library name a game imports ("libEGL.so", "libGLESv2.so")
  * to an already opened host library — the present layer's GPU stack —
- * instead of the default soname lookup. Call before apak_ldOpen. */
+ * instead of the default soname lookup. A NULL handle records the name as
+ * explicitly unavailable (an ANDROIDPAK_*_LIB override that did not load),
+ * so the default soname is not tried in its place. Call before apak_ldOpen. */
 void apak_ldSetHostLib(const char *virtualName, void *handle, const char *label);
 
 const char *apak_ldLastError(void);

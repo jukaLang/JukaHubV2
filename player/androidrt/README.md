@@ -95,12 +95,14 @@ androidrt/            (Apps/JukaHub/androidrt, Apps/AndroidRT, or JUKAHUB_ANDROI
                       starts on a device without running anything
   launch.sh           the launcher form (used when `loader` is missing)
   surface-probe       the milestone-3 GPU stack measurement
+  vulkan-probe        the Vulkan readiness measurement: creates an instance,
+                      counts physical devices, checks EGL KHR image extensions
   props.txt.example   ro.* property overrides (copy to props.txt)
   BUILDINFO.txt       CI packages only: sources, compiler, glibc ceiling, SHA-256s
   SHA256SUMS          CI packages only: every other file, checked before an install
 ```
 
-`build-tsp.sh` produces the first four. The shims are not separate libraries:
+`build-tsp.sh` produces the loader, `launch.sh` and both probes. The shims are not separate libraries:
 the runner is linked with `-fvisibility=hidden` and `--export-dynamic`, so it
 exports exactly the game-facing Android ABI (the `ANDROIDRT_EXPORT` functions),
 and its own bionic loader binds a game's `liblog.so`/`libandroid.so`/
@@ -135,6 +137,20 @@ per-buffer callback delivery, `GetPosition` advancing through underrun,
 stop dropping queued content, and `Destroy` from inside the buffer-queue
 callback). No ALSA on the host is fine: the shim's silent wall-clock
 pacer keeps the callback order and timing truthful.
+
+The **Vulkan path** has its own host check, `tests/smoke/fake_vulkan.c` and
+`fake_vulkangame.c`: the fake is a host `libvulkan.so.1` with recognizable
+handles, and the game is an NDK-shaped library that imports `libvulkan.so`
+through the runtime's own bionic loader. The run proves the runner's
+`ANDROIDPAK_VULKAN_LIB`/host binding reaches `vkCreateInstance` and
+`vkGetInstanceProcAddr`, that an unknown extension function answers NULL
+instead of trapping, and that an absent import is named and answered 0 under
+the Vulkan policy — which the runner applies only when `ANDROIDPAK_MISSING`
+is unset, so an explicit `trap`/`strict` stays the player's. The same section
+scans the game's `.so` through the virtual `libvulkan.so` and has
+`vulkan-probe` create an instance and count physical devices, so a stubbed
+Vulkan import cannot pass silently. This is the host half of
+`PLAN_2026-12-30.md` Part A; a real device and a present bridge are Part B.
 
 The **SoundPool path** has its own check, `tests/smoke/wavmix_test.c`: it
 builds the WAV variants a title ships (16-bit mono at 48 kHz, 8-bit stereo at

@@ -1,41 +1,46 @@
-/* vulkan.c — Vulkan loader shim for AndroidRT.
+/* vulkan.c — Vulkan host binding + dispatch-report scaffolding for AndroidRT.
  *
- * Vulkan games call vkGetInstanceProcAddr / vkGetDeviceProcAddr to obtain
- * the real Vulkan functions at run time. AndroidRT's runner ships its own
- * libvulkan.so host binding (apak_vulkanPrepare, in runner.c): when the
- * device has a working libvulkan.so.1 it is opened and bound to the virtual
- * name "libvulkan.so" through apak_ldSetHostLib, so a game that imports
- * libvulkan.so (or bundles its own) resolves against the host copy. The
- * runner's bionic loader (bionicld.c) then binds the game's Vulkan symbol
- * imports through that host handle — vkEnumerateInstance, vkCreateInstance,
- * vkCreateDevice and so on resolve to the real host functions.
+ * The runner calls apak_vulkanPrepare() before the game's libraries load:
  *
- * What this shim adds on top of that: a vkGetInstanceProcAddr / vkGetDeviceProcAddr
- * implementation the game calls to obtain *extension* and *device-level*
- * functions at run time. For functions that exist in the host library we return
- * the real address; for ones we cannot support (because the device lacks the
- * Vulkan extension, or the swapchain present path is not wired yet) we return
- * NULL so the game's Vulkan loader treats them as unavailable — not a trap.
+ *   1. opens the device's Vulkan loader — ANDROIDPAK_VULKAN_LIB when set, else
+ *      the host soname libvulkan.so.1 (a game that ships its own libvulkan.so
+ *      still wins over this binding: bionicld.c's coreVirtual() leaves
+ *      libvulkan.so out of the always-virtual set);
+ *   2. binds it under the virtual name "libvulkan.so" with apak_ldSetHostLib,
+ *      so the bionic loader resolves the game's Vulkan imports through it;
+ *   3. when no ANDROIDPAK_MISSING policy is set, defaults it to zero: Vulkan
+ *      games routinely query extension functions that a device does not have,
+ *      and a NULL answer is what a game's dispatch expects. An explicit trap,
+ *      zero or strict is the player's and is never overridden;
+ *   4. hands the same handle to the report shim below (apak_vulkanSetHost).
  *
- * Right now this shim covers the stable core Vulkan 1.0/1.1 entrypoints plus
- * the most commonly-queried instance/device extensions on mobile Vulkan games.
- * The swapchain present path (EGLImage KHR through the EGL present layer) is
- * NOT wired yet — vkCreateSwapchainKHR / vkCreateAndroidSurface still go to
- * the host and the game will fail at swapchain creation if the device's Vulkan
- * loader cannot present. That is a later milestone (see PLAN_2026-12-30.md).
+ * An ANDROIDPAK_VULKAN_LIB that does not load is FINAL, like
+ * ANDROIDPAK_EGL_LIB: the default libvulkan.so.1 does not stand in for it, so
+ * the game's Vulkan imports stay unresolved and are named by the loader's
+ * undefined-symbol report instead of silently binding a different loader than
+ * the one asked for.
  *
- * The "report" line is analogous to the JNI report: it lists, once per run,
- * which Vulkan functions the game asked for via vkGetInstanceProcAddr and
- * whether each resolved — useful when a Vulkan game fails and we need to know
- * which extension it wanted.
+ * The ProcAddr shim (apak_vkGetInstanceProcAddr / apak_vkGetDeviceProcAddr) is
+ * scaffolding, NOT wired: the game's vkGetInstanceProcAddr and
+ * vkGetDeviceProcAddr still come from the host libvulkan.so it loads. When
+ * wired (add both names to the compat override table, apak_compatAddOverrides,
+ * the way the EGL present layer intercepts eglGetDisplay/...), its functional
+ * behavior is the same as the host's — real host addresses for functions the
+ * loader exports, NULL otherwise — plus a report of every name the game asked
+ * for and whether it resolved. That report is what tells a device run which
+ * extension a failing Vulkan game wanted; the interception stays deferred
+ * until a Vulkan-capable device or host can exercise it (PLAN Part B).
  */
 #define _GNU_SOURCE
-#include <errno.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "bioniccompat.h"
+#include "bionicld.h"
+#include "dlport.h"
+#include "vulkan.h"
 
 /* The Vulkan handle types below are opaque pointer-sized handles
  * (VK_DEFINE_HANDLE) that this shim never dereferences: it only forwards names
@@ -53,30 +58,73 @@ typedef struct VkDevice_T *VkDevice;
 
 /* ── host library handle ──────────────────────────────────────────────── */
 
-static void *g_vulkanHost = NULL;    /* libvulkan.so.1 opened by apak_vulkanPrepare */
+static void *g_vulkanHost = NULL;    /* the loader apak_vulkanPrepare bound */
 static char  g_vulkanName[256] = ""; /* what we opened (for the log) */
 
 void *apak_vulkanHost(void)  { return g_vulkanHost; }
 const char *apak_vulkanName(void) { return g_vulkanName[0] ? g_vulkanName : "(none)"; }
 
-int apak_vulkanSetHost(void *h, const char *name) {
-    if (!h) {
-        g_vulkanHost = NULL;
-        g_vulkanName[0] = '\0';
+void apak_vulkanSetHost(void *h, const char *name) {
+    g_vulkanHost = h;
+    g_vulkanName[0] = '\0';
+    if (h && name) apak_strcpy(g_vulkanName, sizeof g_vulkanName, name);
+}
+
+/* ── binding: the one place the runner's Vulkan plumbing lives ─────────
+ *
+ * Returns 1 when a loader was bound, 0 when none was found. A failed
+ * ANDROIDPAK_VULKAN_LIB returns 0 too, but it also parks "libvulkan.so" as
+ * explicitly unavailable: bionicld.c must not fall back to the default
+ * soname, or a negative test ("does this game cope without Vulkan?") would
+ * silently run against the host's loader. */
+int apak_vulkanPrepare(void) {
+    const char *override = getenv("ANDROIDPAK_VULKAN_LIB");
+    char name[256];
+    const char *why;
+    void *host = NULL;
+
+    if (override && *override) {
+        host = rt_dlopen(override, 0);
+        if (!host) {
+            why = rt_dlerror();
+            snprintf(name, sizeof name, "ANDROIDPAK_VULKAN_LIB=%s: %s", override,
+                     why ? why : "not loadable");
+            apak_ldSetHostLib("libvulkan.so", NULL, name);
+            fprintf(stderr, VK_TAG "ANDROIDPAK_VULKAN_LIB %s not loadable (%s) — "
+                            "libvulkan.so stays unavailable for the game\n",
+                    override, why ? why : "?");
+            return 0;
+        }
+        snprintf(name, sizeof name, "%s (ANDROIDPAK_VULKAN_LIB)", override);
+    } else {
+        host = rt_dlopen("libvulkan.so.1", 0);
+        if (host) snprintf(name, sizeof name, "libvulkan.so.1 (host)");
+    }
+    if (!host) {
+        fprintf(stderr, VK_TAG "no host libvulkan.so found (libvulkan.so.1 is not present on this "
+                        "device) — Vulkan games will report missing Vulkan imports\n");
         return 0;
     }
-    g_vulkanHost = h;
-    if (name) apak_strcpy(g_vulkanName, sizeof g_vulkanName, name);
+    apak_ldSetHostLib("libvulkan.so", host, name);
+    apak_vulkanSetHost(host, name);
+    fprintf(stderr, VK_TAG "host libvulkan.so bound — %s\n", name);
+    /* Only when the player asked for no policy: an explicit ANDROIDPAK_MISSING
+     * (trap, zero or strict) is theirs and stays, so a developer debugging a
+     * Vulkan game can still ask for traps. */
+    if (!getenv("ANDROIDPAK_MISSING")) {
+        setenv("ANDROIDPAK_MISSING", "zero", 1);
+        fprintf(stderr, VK_TAG "ANDROIDPAK_MISSING=zero (Vulkan: unknown symbols return 0/NULL)\n");
+    }
     return 1;
 }
 
 /* ── report: which Vulkan functions a game's dispatch asked for ────────
  *
  * When a Vulkan game is pointed at the runner's vkGetInstanceProcAddr /
- * vkGetDeviceProcAddr (wired later via apak_compatAddOverrides or
- * apak_ldSetHostLib), this records every name it asked for and whether each
- * resolved — a Vulkan analogue of the JNI report, printed by the runner before
- * exit as [androidrt][vulkan] vulkan: ...
+ * vkGetDeviceProcAddr (wired later via apak_compatAddOverrides), this records
+ * every name it asked for and whether each resolved — a Vulkan analogue of the
+ * JNI report, printed by the runner before exit as
+ * [androidrt][vulkan] vulkan: ...
  *
  * Right now the game's Vulkan dispatch still comes from the host libvulkan.so
  * it loads (apak_vulkanPrepare binds the host copy as the virtual libvulkan.so

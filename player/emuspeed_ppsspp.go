@@ -11,8 +11,22 @@ package main
 //	         buffer effects on: PPSSPP never runs the two together (its own
 //	         menu turns that one off), and the pair drew black screens.
 //	Fastest  Fast, and lazy texture caching (TextureBackoffCache), curves
-//	         and surfaces at low detail (SplineBezierQuality 0) and no
-//	         anisotropic filtering.
+//	         and surfaces at low detail (SplineBezierQuality 0), nearest
+//	         texture filtering (TextureFiltering 2) and no anisotropic
+//	         filtering.
+//
+// TextureFiltering is nearer in PPSSPP's own config than the rest and newer
+// than this file: Core/Config.cpp registers it as
+//
+//	ConfigSetting("TextureFiltering", SETTING(g_Config, iTexFiltering), 1, ...)
+//	    .Label(I18NCat::GRAPHICS, "Texture Filter").Choices(texFilteringNames, 1)
+//
+// with texFilteringNames = { "Auto", "Nearest", "Linear", "Auto Max Quality" }
+// and the libretro core mapping auto→1, nearest→2, linear→3 — so 1 is the
+// value PPSSPP ships with (bilinear wherever a game asks for it) and 2 is the
+// nearest-neighbour one, which drops that per-texel blend on the GE8300. The
+// picture gets the sharp, aliased PS1-era look; no effect is lost, which is
+// why it is the one picture trade Fastest takes here.
 //
 // GPU read-backs are no longer skipped (2026-11-23): a game that draws its
 // picture on the GPU and reads it back to show it (or to build the next
@@ -60,6 +74,7 @@ var emuSpeedPPSSPPOpts = []emuSpeedINIOpt{
 	{Section: "Graphics", Key: "TextureBackoffCache", Value: "True", Defaults: []string{"False"}, Fastest: true},
 	{Section: "Graphics", Key: "SplineBezierQuality", Value: "0", Defaults: []string{"2"}, Fastest: true},
 	{Section: "Graphics", Key: "AnisotropyLevel", Value: "0", Defaults: []string{"4"}, Fastest: true},
+	{Section: "Graphics", Key: "TextureFiltering", Value: "2", Defaults: []string{"1"}, Fastest: true},
 }
 
 // emuSpeedPPSSPPRetired are values a level no longer writes. A journal an

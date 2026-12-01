@@ -6,9 +6,9 @@
  * has, then vkEnumeratePhysicalDevices. Linked NDK-style against the smoke
  * stub libvulkan.so (mkstubs.sh) so the runner's own loader has to bind the
  * imports to the host libvulkan.so.1 named by ANDROIDPAK_VULKAN_LIB — the
- * fake in fake_vulkan.c. The handle the fake writes is the number this game
- * checks, so an empty stub binding (the old failure) leaves the instance NULL
- * and fails the run instead of passing silently.
+ * fake in fake_vulkan.c, or a real loader with a software ICD. A stub binding
+ * (the old failure) leaves the instance NULL, so the run fails instead of
+ * passing silently.
  *
  * FAKE_VK_CALL_MISSING=1 also calls vkAbsentVulkanFunction, which the fake
  * host does not export: the runner's Vulkan policy (ANDROIDPAK_MISSING=zero,
@@ -48,8 +48,6 @@ typedef struct {
     const char *const *ppEnabledExtensionNames;
 } SmokeVkInstanceCreateInfo;
 
-#define SMOKE_FAKE_INSTANCE ((uintptr_t)0x1a2b3c4d) /* fake_vulkan.c's handle */
-
 extern int32_t vkCreateInstance(const SmokeVkInstanceCreateInfo *, const void *, VkInstance *);
 extern void vkDestroyInstance(VkInstance, const void *);
 extern int32_t vkEnumeratePhysicalDevices(VkInstance, uint32_t *, VkPhysicalDevice *);
@@ -83,8 +81,8 @@ static void onNativeWindowCreated(ANativeActivity *activity, ANativeWindow *wind
     (void)window;
 
     rc = vkCreateInstance(&info, NULL, &instance);
-    check(rc == 0 && (uintptr_t)instance == SMOKE_FAKE_INSTANCE,
-          "vkCreateInstance reached the host libvulkan and returned its instance");
+    check(rc == 0 && instance != NULL,
+          "vkCreateInstance reached the host libvulkan and returned an instance");
     if (rc != 0 || !instance) {
         __android_log_print(FAKE_LOG_ERROR, "VulkanSmoke",
                             "[vulkan-game] vkCreateInstance rc=%d instance=%p", (int)rc, instance);
@@ -98,7 +96,8 @@ static void onNativeWindowCreated(ANativeActivity *activity, ANativeWindow *wind
     check(missingExtension == NULL, "an unknown extension function is NULL, not a trap");
 
     rc = vkEnumeratePhysicalDevices(instance, &count, NULL);
-    check(rc == 0 && count == 1, "vkEnumeratePhysicalDevices counted the host's one device");
+    __android_log_print(FAKE_LOG_INFO, "VulkanSmoke", "[vulkan-game] physical devices: %u", count);
+    check(rc == 0 && count >= 1, "vkEnumeratePhysicalDevices counted at least one device");
 
     if (getenv("FAKE_VK_CALL_MISSING")) {
         vkAbsentVulkanFunction();
@@ -109,8 +108,7 @@ static void onNativeWindowCreated(ANativeActivity *activity, ANativeWindow *wind
         count = 1;
         device = NULL;
         rc = vkEnumeratePhysicalDevices(instance, &count, &device);
-        check(rc == 0 && (uintptr_t)device == (uintptr_t)0x5e6f7a8b,
-              "the physical-device handle is the host's");
+        check(rc == 0 && device != NULL, "the physical-device handle is real");
     }
 
     vkDestroyInstance(instance, NULL);

@@ -405,9 +405,13 @@ static struct {
 } g_hostLibs[8];
 static int g_nhostLibs;
 
+/* A NULL handle records the name as explicitly unavailable: a caller that
+ * resolved an ANDROIDPAK_*_LIB override and found it unloadable parks the
+ * virtual name here, so the default soname never silently stands in for the
+ * file the player named. */
 void apak_ldSetHostLib(const char *virtualName, void *handle, const char *label) {
     int i;
-    if (!virtualName || !handle) return;
+    if (!virtualName) return;
     pthread_mutex_lock(&g_ldLock);
     for (i = 0; i < g_nhostLibs; i++)
         if (strcmp(g_hostLibs[i].name, virtualName) == 0) break;
@@ -420,14 +424,17 @@ void apak_ldSetHostLib(const char *virtualName, void *handle, const char *label)
     pthread_mutex_unlock(&g_ldLock);
 }
 
-static void *registeredHostLib(const char *virtualName, char *label, size_t cap) {
+/* 1 = registered with a handle, -1 = registered as unavailable, 0 = not
+ * registered at all. */
+static int registeredHostLib(const char *virtualName, void **handle, char *label, size_t cap) {
     int i;
     for (i = 0; i < g_nhostLibs; i++)
         if (strcmp(g_hostLibs[i].name, virtualName) == 0) {
             apak_strcpy(label, cap, g_hostLibs[i].label);
-            return g_hostLibs[i].handle;
+            if (handle) *handle = g_hostLibs[i].handle;
+            return g_hostLibs[i].handle ? 1 : -1;
         }
-    return NULL;
+    return 0;
 }
 
 static ApakObj *newVirtual(const char *name, const VirtualLib *v) {
@@ -439,24 +446,35 @@ static ApakObj *newVirtual(const char *name, const VirtualLib *v) {
     snprintf(o->name, sizeof o->name, "%s", baseName(name));
     if (v) {
         o->vkind = v->vkind;
-        if (v->vkind == VK_HOST && (o->host = registeredHostLib(v->name, o->hostName, sizeof o->hostName)) != NULL) {
-            /* bound to the present layer's stack */
-        } else if (v->vkind == VK_HOST) {
-            const char *host = v->hostEnv ? getenv(v->hostEnv) : NULL;
-            if (!host || !*host) host = v->host;
-            snprintf(o->hostName, sizeof o->hostName, "%s", host);
-            o->host = dlopen(host, RTLD_NOW | RTLD_LOCAL);
-            if (!o->host && strchr(host, '.') && !getenv(v->hostEnv ? v->hostEnv : "")) {
-                /* stock firmwares ship unversioned names (/usr/lib/libGLESv2.so) */
-                char plain[PATH_MAX];
-                snprintf(plain, sizeof plain, "%s", v->name);
-                o->host = dlopen(plain, RTLD_NOW | RTLD_LOCAL);
-                if (o->host) snprintf(o->hostName, sizeof o->hostName, "%s", plain);
-            }
-            if (!o->host) {
-                const char *why = dlerror();
+        if (v->vkind == VK_HOST) {
+            void *bound = NULL;
+            int registered = registeredHostLib(v->name, &bound, o->hostName, sizeof o->hostName);
+            if (registered > 0) {
+                /* bound to the present layer's stack, or apak_vulkanPrepare's loader */
+                o->host = bound;
+            } else if (registered < 0) {
+                /* An override that failed to load is final: the default soname
+                 * does not stand in for the file the caller named. */
                 o->vkind = VK_MISSING;
-                snprintf(o->path, sizeof o->path, "host %s not loadable: %s", host, why ? why : "?");
+                snprintf(o->path, sizeof o->path, "host %s unavailable",
+                         o->hostName[0] ? o->hostName : v->name);
+            } else {
+                const char *host = v->hostEnv ? getenv(v->hostEnv) : NULL;
+                if (!host || !*host) host = v->host;
+                snprintf(o->hostName, sizeof o->hostName, "%s", host);
+                o->host = dlopen(host, RTLD_NOW | RTLD_LOCAL);
+                if (!o->host && strchr(host, '.') && !getenv(v->hostEnv ? v->hostEnv : "")) {
+                    /* stock firmwares ship unversioned names (/usr/lib/libGLESv2.so) */
+                    char plain[PATH_MAX];
+                    snprintf(plain, sizeof plain, "%s", v->name);
+                    o->host = dlopen(plain, RTLD_NOW | RTLD_LOCAL);
+                    if (o->host) snprintf(o->hostName, sizeof o->hostName, "%s", plain);
+                }
+                if (!o->host) {
+                    const char *why = dlerror();
+                    o->vkind = VK_MISSING;
+                    snprintf(o->path, sizeof o->path, "host %s not loadable: %s", host, why ? why : "?");
+                }
             }
         }
     } else {

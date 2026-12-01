@@ -697,7 +697,11 @@ expect "bionic compat suite" "$WORK/bionic.log" "[bionic-test] all checks passed
 expect "the JNI layer logs what the game asked Java for" "$WORK/bionic.log" "[androidrt][jni] FindClass (\"android/os/SmokeNoSuchClass\") -> null"
 if grep -q '\[bionic-test\] FAIL' "$WORK/bionic.log"; then grep '\[bionic-test\] FAIL' "$WORK/bionic.log"; fi
 
-run_to "$WORK/trap.log" env ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfake_bionic.so FAKE_CALL_MISSING=1 $TO "$LOADER"
+# An explicit policy is the user's (the Vulkan block only defaults an unset
+# one to zero), so ask for trap by name: a host that has libvulkan would
+# otherwise switch this run to zero, which is the point of A2.
+run_to "$WORK/trap.log" env ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfake_bionic.so FAKE_CALL_MISSING=1 \
+    ANDROIDPAK_MISSING=trap $TO "$LOADER"
 if [ "$RC" -ne 0 ]; then pass "a called missing function stops the game"; else fail "a called missing function stops the game"; fi
 expect "the trap names the function" "$WORK/trap.log" "trap: libfake_bionic.so called unimplemented apak_test_missing_function"
 
@@ -735,7 +739,9 @@ expect "the game's vkGetInstanceProcAddr(vkCreateDevice) reached the host" "$WOR
 expect "an unknown extension function is unavailable, not a trap" "$WORK/vulkan.log" \
     "[fakevulkan] vkGetInstanceProcAddr vkFakeExtensionFunction -> unavailable"
 expect "the game checked the host's handles" "$WORK/vulkan.log" "[vulkan-game] all checks passed"
-expect_not "no Vulkan import stays undefined" "$WORK/vulkan.log" "undefined symbol: vk"
+expect "the absent import is still named by the loader" "$WORK/vulkan.log" \
+    "undefined symbol: vkAbsentVulkanFunction"
+expect_not "no core Vulkan import stays undefined" "$WORK/vulkan.log" "undefined symbol: vkCreateInstance"
 run_to "$WORK/vulkan-missing.log" env "$FAKEVK" FAKE_VK_CALL_MISSING=1 \
     ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfakevulkangame.so ANDROIDRT_SMOKE_FRAMES=5 $TO "$LOADER"
 expect_rc "a Vulkan game survives an absent Vulkan import" 0
@@ -743,6 +749,18 @@ expect "the absent import answers 0 under the zero policy" "$WORK/vulkan-missing
     "returning 0 (ANDROIDPAK_MISSING=zero)"
 expect "the game continued past the absent import" "$WORK/vulkan-missing.log" \
     "an absent Vulkan import was called and returned (zero policy)"
+# The scan path (used before a run) resolves the virtual libvulkan.so the same
+# way: point libvulkan.so.1 at the fake loader so the result does not depend on
+# whether the test host happens to have Vulkan installed.
+mkdir -p "$WORK/vkscan"
+ln -sf "$WORK/libfakevulkan.so" "$WORK/vkscan/libvulkan.so.1"
+run_to "$WORK/vulkan-scan.log" env LD_LIBRARY_PATH="$WORK/vkscan" "$LOADER" --scan "$STAGED/lib/arm64-v8a/libfakevulkangame.so"
+expect_rc "the scan of a Vulkan game's library finishes" 2
+expect "the scan binds every core Vulkan import through the host loader" "$WORK/vulkan-scan.log" \
+    "bound 10 imports: 1 compat, 0 bundled, 0 fallback, 8 host, 0 weak-null"
+expect "the scan names only the deliberately absent import" "$WORK/vulkan-scan.log" \
+    "undefined symbol: vkAbsentVulkanFunction"
+expect_not "the scan leaves no core Vulkan import undefined" "$WORK/vulkan-scan.log" "undefined symbol: vkCreateInstance"
 # The probe is the device measurement tool: it must ask the same loader the
 # real question — create an instance, count physical devices — not just check
 # that the file exists.
@@ -755,6 +773,8 @@ expect "the probe names the ANDROIDPAK_VULKAN_LIB override" "$WORK/vulkan_probe_
 expect "the probe reads the loader's API version" "$WORK/vulkan_probe_fake.log" "loader API version: 1.3.280"
 expect "the probe creates an instance" "$WORK/vulkan_probe_fake.log" "vkCreateInstance: VK_SUCCESS"
 expect "the probe counts physical devices" "$WORK/vulkan_probe_fake.log" "physical devices: 1"
+expect "the probe's verdict says an instance came up" "$WORK/vulkan_probe_fake.log" \
+    "Vulkan instance created; physical devices: 1."
 
 # ── 6. android_native_app_glue contract ───────────────────────────────
 echo "== android_native_app_glue contract =="

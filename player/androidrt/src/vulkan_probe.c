@@ -17,9 +17,9 @@
  *   vulkan_probe --vulkan-only      only question 1 (no EGL probe)
  *
  * BUILD: a separate probe binary is built by build-tsp.sh with
- * -DVULKAN_PROBE_MAIN and linked with dlport.c + device.c + bioniccompat.c.
- * The host build has no EGL/GBM/DRM/vulkan, so it reports "not present"
- * honestly — the correct answer for the host.
+ * -DVULKAN_PROBE_MAIN and linked with dlport.c + device.c.
+ * The Windows host has no EGL/GBM/DRM/vulkan, so it reports "not present"
+ * honestly — the correct answer for that host.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -41,6 +41,11 @@
  * userspace driver installed outside the library path). */
 static void *g_vk;
 static char g_vkName[512] = "none";
+/* What the one real query measured, for the verdict at the end: a loader file
+ * that exists but cannot create an instance has no ICD behind it. */
+static int g_vkQueried, g_vkHasCreate;
+static int g_vkCreateRc;
+static unsigned g_vkDevices;
 
 static int vulkanOpen(void) {
     const char *override = getenv("ANDROIDPAK_VULKAN_LIB");
@@ -133,14 +138,18 @@ static void vulkanQuery(void) {
     else
         printf("[androidrt][vulkan]   loader API version: 1.0 (vkEnumerateInstanceVersion not exported)\n");
 
+    g_vkQueried = 1;
     if (!createInstance) {
         printf("[androidrt][vulkan]   vkCreateInstance: the loader does not export it\n");
         return;
     }
+    g_vkHasCreate = 1;
     rc = createInstance(&info, NULL, &instance);
+    g_vkCreateRc = rc;
     printf("[androidrt][vulkan]   vkCreateInstance: %s (%d)\n", vkResultName(rc), (int)rc);
     if (rc == 0 && instance && enumerateDevices) {
         int32_t erc = enumerateDevices(instance, &devices, NULL);
+        if (erc == 0) g_vkDevices = devices;
         printf("[androidrt][vulkan]   physical devices: %u (%s)\n", devices, vkResultName(erc));
     } else if (rc == 0 && instance) {
         printf("[androidrt][vulkan]   physical devices: the loader does not export vkEnumeratePhysicalDevices\n");
@@ -223,8 +232,12 @@ int main(int argc, char **argv) {
 
     printf("[androidrt][vulkan] Vulkan readiness probe\n");
     printf("[androidrt][vulkan]   device: %s\n", apak_device() ? apak_device()->model : "(unknown)");
+    /* Open before naming: vulkanName() reports what was opened (the override
+     * or the soname found on the library path), so it must not run first and
+     * print "none" beside a probe that then succeeds. */
+    (void)vulkanOpen();
     printf("[androidrt][vulkan]   libvulkan: %s\n", vulkanName());
-    if (vulkanPresent()) vulkanQuery();
+    if (g_vk) vulkanQuery();
 
     if (!vulkanOnly) {
         char exts[4096];
@@ -247,6 +260,13 @@ int main(int argc, char **argv) {
     printf("[androidrt][vulkan] verdict:\n");
     if (vulkanPresent()) {
         printf("    Vulkan loader present on device (%s).\n", vulkanName());
+        if (g_vkQueried && !g_vkHasCreate)
+            printf("    The loader does not export vkCreateInstance: it is a stub, not a Vulkan loader.\n");
+        else if (g_vkQueried && g_vkCreateRc != 0)
+            printf("    vkCreateInstance failed: %s (%d) — the loader has no ICD/driver behind it.\n",
+                   vkResultName(g_vkCreateRc), g_vkCreateRc);
+        else if (g_vkQueried)
+            printf("    Vulkan instance created; physical devices: %u.\n", g_vkDevices);
         if (!vulkanOnly) {
             char exts[4096];
             eglClientExtensions(exts, sizeof exts);
