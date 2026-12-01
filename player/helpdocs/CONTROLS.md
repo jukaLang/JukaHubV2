@@ -811,11 +811,12 @@ screen or a mouse to leave the app.
 
 The TrimUI Smart Pro's rumble motor echoes the beeps: a short tick when the
 selection moves, a firmer bump on open, a longer jolt on an error. The handheld
-motor is a vendor GPIO (`/sys/class/gpio/gpio227/value` with
-`/sys/class/motor/voltage` on the TG5040 family, gpio236 and
-`/sys/class/motor/level` on the Smart Pro S), not the pad's force-feedback node,
-so JukaHub writes it directly; a USB or Bluetooth pad with rumble answers SDL
-instead.
+motor is driven through vendor sysfs nodes (`/sys/class/gpio/gpio227/value`
+switching it with `/sys/class/motor/voltage` as its strength on the TG5040
+family; on the Smart Pro S `/sys/class/motor/level` is the motor itself —
+non-zero spins it, 0 stops it — and no GPIO is touched), not the pad's
+force-feedback node, so JukaHub writes it directly; a USB or Bluetooth pad with
+rumble answers SDL instead.
 
 Feedback is on by default and can be switched off in **Settings → General →
 Vibration**. That row only appears when a motor was actually found — a switch

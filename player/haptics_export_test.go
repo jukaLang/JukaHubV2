@@ -1,102 +1,210 @@
 package main
 
-// haptics_export_test.go — the vibration motor's GPIO rule (2026-12).
+// haptics_export_test.go — the vibration motor's nodes (2026-12).
 //
-// A pulse toggles whichever pin the detected layout names, so exporting a pin
-// on a board that is not what JukaHub thinks it is drives whatever else the pin
-// is wired to. GPIO 236 is the Smart Pro S's motor pin and is exported only on
-// a board identified as one; this test pins that, and that the TG5040 pin's
-// behaviour is untouched.
+// The Smart Pro S's /sys/class/motor/level is the motor itself: any non-zero
+// value spins it and 0 stops it. JukaHub used to write a strength there and
+// toggle GPIO 236 as the "switch", never putting level back to 0, so the first
+// UI beep left a TG5050 vibrating flat out. These tests pin that the TG5050
+// layout exports no GPIO, writes 0 at detection, after a pulse and at exit,
+// and that the TG5040's GPIO 227 path is unchanged.
 
 import (
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
-func TestMotorGPIOExportNeedsAnIdentifiedBoard(t *testing.T) {
-	cases := []struct {
-		model DeviceModel
-		pin   string
-		want  bool
-	}{
-		{DeviceTrimuiSmartProS, trimuiMotorPin5050, true},
-		{DeviceTrimuiSmartPro, trimuiMotorPin5050, false},
-		{DeviceTrimuiBrick, trimuiMotorPin5050, false},
-		{DeviceUnknown, trimuiMotorPin5050, false},
-		// GPIO 227 is the TG5040 family's pin and the fallback layout: unchanged.
-		{DeviceTrimuiSmartPro, trimuiMotorPin5040, true},
-		{DeviceUnknown, trimuiMotorPin5040, true},
+// A Smart Pro S: the level a previous run left high is zeroed at detection, no
+// GPIO is exported, and a pulse ends with level back at 0.
+func TestSmartProSLevelNodeIsTheMotor(t *testing.T) {
+	root := motorTestRoot(t, trimuiMotorLevel)
+	level := filepath.Join(root, trimuiMotorLevel)
+	if err := os.WriteFile(level, []byte("26214\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	for _, c := range cases {
-		if got := motorGPIOExportAllowed(c.model, c.pin); got != c.want {
-			t.Errorf("motorGPIOExportAllowed(%s, %s) = %v, want %v", c.model, c.pin, got, c.want)
-		}
+	export := motorTestExport(t, root)
+	withMotorDevice(t, DeviceTrimuiSmartProS)
+
+	m := detectSysfsMotor(root)
+	if m == nil {
+		t.Fatal("no motor opened on a Smart Pro S with its level node")
+	}
+	if !m.levelDrives || m.gpio != level {
+		t.Fatalf("motor = %+v, want the level node as its own switch", m)
+	}
+	if got := motorTestRead(t, level); got != "0" {
+		t.Errorf("level after detection = %q, want 0 (a motor left spinning must stop)", got)
+	}
+	if got := motorTestRead(t, export); got != "" {
+		t.Errorf("a GPIO was exported on the TG5050: %q", got)
+	}
+	if p := motorSeenNow(); p.Pin != "" || p.GPIO != level || p.Refused != "" {
+		t.Errorf("probe = %+v, want the level node, no pin, no refusal", p)
+	}
+
+	if err := m.play(1, 20); err != nil {
+		t.Fatal(err)
+	}
+	if got := motorTestRead(t, level); got != "65535" {
+		t.Errorf("level during a full pulse = %q, want 65535", got)
+	}
+	motorTestWaitFor(t, level, "0")
+
+	if err := m.play(0.5, 10_000); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.stop(); err != nil {
+		t.Fatal(err)
+	}
+	if got := motorTestRead(t, level); got != "0" {
+		t.Errorf("level after stop = %q, want 0", got)
 	}
 }
 
-// The layout a Smart Pro S uses needs /sys/class/motor/level; when the driver's
-// own enable switch is missing the old code exported GPIO 236 on any board with
-// that node, which is the guess this test forbids.
-func TestUnidentifiedBoardDoesNotExportGPIO236(t *testing.T) {
+// A board nobody identified gets the level motor too — it exports nothing, so
+// there is no pin to guess — but never GPIO 236.
+func TestUnidentifiedBoardLevelMotorExportsNothing(t *testing.T) {
 	root := motorTestRoot(t, trimuiMotorLevel)
 	export := motorTestExport(t, root)
+	withMotorDevice(t, DeviceUnknown)
 
-	old := motorDeviceFor
-	motorDeviceFor = func() DeviceModel { return DeviceUnknown }
-	defer func() { motorDeviceFor = old }()
-
-	if m := detectSysfsMotor(root); m != nil {
-		t.Fatalf("an unidentified board opened a motor through %q", m.gpio)
+	m := detectSysfsMotor(root)
+	if m == nil || !m.levelDrives {
+		t.Fatalf("motor = %+v, want the level node", m)
 	}
-	if data, _ := os.ReadFile(export); strings.TrimSpace(string(data)) != "" {
-		t.Errorf("GPIO was exported on an unidentified board: %q", data)
-	}
-	if p := motorSeenNow(); p.Refused == "" {
-		t.Error("the refusal was not recorded, so a report would not say why vibration is off")
+	if got := motorTestRead(t, export); got != "" {
+		t.Errorf("export = %q, want nothing exported", got)
 	}
 }
 
-// The same nodes on a board identified as a Smart Pro S are driven, as before.
-func TestIdentifiedSmartProSExportsGPIO236(t *testing.T) {
-	root := motorTestRoot(t, trimuiMotorLevel)
-	export := motorTestExport(t, root)
+// The driver's own enable switch is used beside the level: a pulse switches
+// both on, and off writes 0 to both, whichever one the firmware listens to.
+func TestMotorDriverSwitchAndLevelBothOff(t *testing.T) {
+	root := motorTestRoot(t, trimuiMotorLevel, "sys/class/motor/enable")
+	level := filepath.Join(root, trimuiMotorLevel)
+	enable := filepath.Join(root, "sys/class/motor/enable")
+	withMotorDevice(t, DeviceTrimuiSmartProS)
 
-	old := motorDeviceFor
-	motorDeviceFor = func() DeviceModel { return DeviceTrimuiSmartProS }
-	defer func() { motorDeviceFor = old }()
+	m := detectSysfsMotor(root)
+	if m == nil {
+		t.Fatal("a motor with its driver's own switch was not opened")
+	}
+	if m.gpio != enable || !m.levelDrives {
+		t.Fatalf("motor = %+v, want the enable switch and a driving level", m)
+	}
+	if p := motorSeenNow(); p.Switch != enable || p.Pin != "" {
+		t.Errorf("probe = %+v, want the switch and no exported pin", p)
+	}
+	if err := m.play(1, 10_000); err != nil {
+		t.Fatal(err)
+	}
+	if motorTestRead(t, enable) != "1" || motorTestRead(t, level) == "0" {
+		t.Errorf("during a pulse: enable %q, level %q", motorTestRead(t, enable), motorTestRead(t, level))
+	}
+	if err := m.stop(); err != nil {
+		t.Fatal(err)
+	}
+	if motorTestRead(t, enable) != "0" || motorTestRead(t, level) != "0" {
+		t.Errorf("after stop: enable %q, level %q, want both 0", motorTestRead(t, enable), motorTestRead(t, level))
+	}
+}
+
+// The TG5040 family is unchanged: its voltage node is looked for first and only
+// then is GPIO 227 exported.
+func TestSmartProStillExportsGPIO227(t *testing.T) {
+	root := motorTestRoot(t, trimuiMotorVoltage)
+	export := motorTestExport(t, root)
+	withMotorDevice(t, DeviceTrimuiSmartPro)
 
 	// The value node never appears here, so no motor is returned; what matters
 	// is that the pin was exported on a board that really has it.
-	_ = detectSysfsMotor(root)
-	if data, _ := os.ReadFile(export); strings.TrimSpace(string(data)) != trimuiMotorPin5050 {
-		t.Errorf("export = %q, want %q", data, trimuiMotorPin5050)
+	if m := detectSysfsMotor(root); m != nil {
+		t.Fatalf("motor = %+v without a value node", m)
+	}
+	if got := motorTestRead(t, export); got != trimuiMotorPin5040 {
+		t.Errorf("export = %q, want %q", got, trimuiMotorPin5040)
 	}
 	if p := motorSeenNow(); p.Refused == "" {
 		t.Error("a pin with no value node was not reported")
 	}
 }
 
-// The driver's own enable switch is used when it exists: no GPIO at all.
-func TestMotorDriverSwitchIsPreferred(t *testing.T) {
-	root := motorTestRoot(t, trimuiMotorLevel, "sys/class/motor/enable")
+// A navigation tick at Soft still reaches the level that starts a coin motor.
+func TestMotorLevelFloor(t *testing.T) {
+	drive := &sysfsMotor{levelMax: 65535, levelDrives: true}
+	// 30% of 65535 is 19660.5: either rounding is the floor.
+	if got := motorLevelFor(drive, 0.1); got < 19660 || got > 19661 {
+		t.Errorf("drive level at 0.1 = %d, want the 30%% floor", got)
+	}
+	if got := motorLevelFor(drive, 1); got != 65535 {
+		t.Errorf("drive level at 1 = %d, want 65535", got)
+	}
+	// A TG5040 strength node keeps its plain scale.
+	volts := &sysfsMotor{levelMin: trimuiMotorMinVoltage, levelMax: trimuiMotorMaxVoltage}
+	if got := motorLevelFor(volts, 0); got != trimuiMotorMinVoltage {
+		t.Errorf("voltage at 0 = %d, want %d", got, trimuiMotorMinVoltage)
+	}
+}
 
-	old := motorDeviceFor
-	motorDeviceFor = func() DeviceModel { return DeviceUnknown }
-	defer func() { motorDeviceFor = old }()
-
+// The exit hook zeroes a driving level even with no pulse running.
+func TestHapticsReleaseZeroesLevel(t *testing.T) {
+	root := motorTestRoot(t, trimuiMotorLevel)
+	level := filepath.Join(root, trimuiMotorLevel)
+	withMotorDevice(t, DeviceTrimuiSmartProS)
 	m := detectSysfsMotor(root)
 	if m == nil {
-		t.Fatal("a motor with its driver's own switch was not opened")
+		t.Fatal("no motor")
 	}
-	if !strings.HasSuffix(filepath.ToSlash(m.gpio), "/sys/class/motor/enable") {
-		t.Errorf("gpio = %q, want the driver's enable switch", m.gpio)
+	if err := os.WriteFile(level, []byte("40000"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	p := motorSeenNow()
-	if p.Switch == "" || p.Pin != "" {
-		t.Errorf("probe = %+v, want the switch and no exported pin", p)
+	hapticsMu.Lock()
+	oldDev, oldTried := hapticDev, hapticTried
+	hapticDev, hapticTried = m, true
+	hapticsMu.Unlock()
+	defer func() {
+		hapticsMu.Lock()
+		hapticDev, hapticTried = oldDev, oldTried
+		hapticsMu.Unlock()
+	}()
+	hapticsRelease()
+	if got := motorTestRead(t, level); got != "0" {
+		t.Errorf("level after the exit hook = %q, want 0", got)
 	}
+}
+
+// withMotorDevice makes the detector see model for one test.
+func withMotorDevice(t *testing.T, model DeviceModel) {
+	t.Helper()
+	old := motorDeviceFor
+	motorDeviceFor = func() DeviceModel { return model }
+	t.Cleanup(func() { motorDeviceFor = old })
+}
+
+// motorTestRead is a node's trimmed content.
+func motorTestRead(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(data))
+}
+
+// motorTestWaitFor waits for a pulse's timer to write want, up to a second.
+func motorTestWaitFor(t *testing.T, path, want string) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if motorTestRead(t, path) == want {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Errorf("%s = %q after the pulse, want %q", path, motorTestRead(t, path), want)
 }
 
 // motorTestExport makes the GPIO export node a pulse would be told about, and

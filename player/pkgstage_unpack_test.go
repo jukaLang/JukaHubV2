@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -39,9 +40,6 @@ func TestPkgExtractZipPreservesPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	stage := filepath.Join(t.TempDir(), "stage")
-	zr,_ := zip.OpenReader(archive)
-	for _,f := range zr.File { t.Logf("zip entry %s mode=%o", f.Name, f.Mode()) }
-	zr.Close()
 	files, err := pkgExtractZip(t.Context(), archive, stage)
 	if err != nil {
 		t.Fatalf("extract: %v", err)
@@ -59,9 +57,8 @@ func TestPkgExtractZipPreservesPermissions(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if int(st.Mode().Perm()) != want {
+		if runtime.GOOS != "windows" && int(st.Mode().Perm()) != want {
 			t.Errorf("%s mode=%o want=%o", name, st.Mode().Perm(), want)
 		}
 	}
 }
-

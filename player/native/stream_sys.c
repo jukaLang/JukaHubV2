@@ -799,6 +799,21 @@ static void sleep_ms(long ms)
     nanosleep(&ts, NULL);
 }
 
+static bool ends_with(const char *text, const char *suffix)
+{
+    size_t length = strlen(text), suffix_length = strlen(suffix);
+    return length >= suffix_length && !strcmp(text + length - suffix_length, suffix);
+}
+
+/* "0" to the switch, and "0" to a level node that drives the motor: both, so
+ * it stops whichever of the two the TG5050 firmware really listens to. */
+static void motor_switch_off(SsMotor *motor)
+{
+    if(motor->gpio[0] && strcmp(motor->gpio, motor->level) != 0) write_text(motor->gpio, "0");
+    if(motor->level_drives) write_text(motor->level, "0");
+    motor->last_level = -1;
+}
+
 void ss_motor_open(SsMotor *motor, const char *root, const char *gpio, const char *level,
                    long level_min, long level_max, bool range_set)
 {
@@ -807,55 +822,77 @@ void ss_motor_open(SsMotor *motor, const char *root, const char *gpio, const cha
     if(gpio && gpio[0]) {
         snprintf(motor->gpio, sizeof(motor->gpio), "%s", gpio);
         if(level && level[0]) snprintf(motor->level, sizeof(motor->level), "%s", level);
+        else if(ends_with(gpio, "/motor/level")) snprintf(motor->level, sizeof(motor->level), "%s", gpio);
+        motor->level_drives = motor->level[0] && ends_with(motor->level, "/motor/level");
         motor->level_min = range_set ? level_min : 0;
-        motor->level_max = range_set ? level_max : 0;
-        if(!range_set) motor->level[0] = '\0'; /* no range: never guess a voltage */
-        motor->available = exists(motor->gpio);
-        if(motor->available) write_text(motor->gpio, "0"); /* a run that died mid-rumble */
+        motor->level_max = range_set ? level_max : (motor->level_drives ? 65535L : 0);
+        /* No range: never guess a voltage. A level that runs the motor has a
+         * known 16-bit scale and cannot be left out: it is the motor. */
+        if(!range_set && !motor->level_drives) motor->level[0] = '\0';
+        motor->available = exists(motor->gpio) && (!motor->level_drives || exists(motor->level));
+        if(motor->available) motor_switch_off(motor); /* a run that died mid-rumble */
         return;
     }
-    static const struct {
-        const char *gpio, *level, *pin;
-        long min, max;
-    } layouts[] = {
-        {"sys/class/gpio/gpio227/value", "sys/class/motor/voltage", "227", 500000L, 3300000L},
-        {"sys/class/gpio/gpio236/value", "sys/class/motor/level", "236", 0L, 65535L},
-    };
-    for(size_t i = 0; i < sizeof(layouts) / sizeof(layouts[0]); i++) {
-        char gpio_path[512], level_path[512], export_path[512];
-        join_path(level_path, sizeof(level_path), root, layouts[i].level);
-        if(!exists(level_path)) continue;
-        join_path(gpio_path, sizeof(gpio_path), root, layouts[i].gpio);
-        if(!exists(gpio_path)) {
+    char gpio_path[512], level_path[512], export_path[512], enable_path[512];
+    /* TG5040 family: GPIO 227 switches, motor/voltage is the strength. */
+    join_path(level_path, sizeof(level_path), root, "sys/class/motor/voltage");
+    if(exists(level_path)) {
+        join_path(gpio_path, sizeof(gpio_path), root, "sys/class/gpio/gpio227/value");
+        bool ready = exists(gpio_path);
+        if(!ready) {
             join_path(export_path, sizeof(export_path), root, "sys/class/gpio/export");
-            if(!write_text(export_path, layouts[i].pin)) continue;
-            for(int wait = 0; wait < 15 && !exists(gpio_path); wait++) sleep_ms(10);
-            if(!exists(gpio_path)) continue;
+            if(write_text(export_path, "227")) {
+                for(int wait = 0; wait < 15 && !exists(gpio_path); wait++) sleep_ms(10);
+                ready = exists(gpio_path);
+            }
         }
-        snprintf(motor->gpio, sizeof(motor->gpio), "%s", gpio_path);
-        snprintf(motor->level, sizeof(motor->level), "%s", level_path);
-        motor->level_min = range_set ? level_min : layouts[i].min;
-        motor->level_max = range_set ? level_max : layouts[i].max;
-        motor->available = true;
-        write_text(motor->gpio, "0"); /* a run that died mid-rumble */
-        return;
+        if(ready) {
+            snprintf(motor->gpio, sizeof(motor->gpio), "%s", gpio_path);
+            snprintf(motor->level, sizeof(motor->level), "%s", level_path);
+            motor->level_min = range_set ? level_min : 500000L;
+            motor->level_max = range_set ? level_max : 3300000L;
+            motor->available = true;
+            motor_switch_off(motor); /* a run that died mid-rumble */
+            return;
+        }
     }
+    /* TG5050: the motor class driver's level node is the motor (0 = off); its
+     * enable switch is used beside it when there is one. No GPIO is exported:
+     * driving GPIO 236 as the switch never stopped the motor (2026-12-01). */
+    join_path(level_path, sizeof(level_path), root, "sys/class/motor/level");
+    if(!exists(level_path)) return;
+    join_path(enable_path, sizeof(enable_path), root, "sys/class/motor/enable");
+    snprintf(motor->gpio, sizeof(motor->gpio), "%s", exists(enable_path) ? enable_path : level_path);
+    snprintf(motor->level, sizeof(motor->level), "%s", level_path);
+    motor->level_drives = true;
+    motor->level_min = range_set ? level_min : 0L;
+    motor->level_max = range_set ? level_max : 65535L;
+    motor->available = true;
+    motor_switch_off(motor); /* a run that died mid-rumble */
 }
 
 /* The crash guard's copy of the GPIO path: a signal handler may only touch
  * memory nothing else is writing, so it gets its own. */
 static char crash_gpio[512];
+static char crash_level[512]; /* "" unless the level node drives the motor */
 static volatile sig_atomic_t crash_armed;
+
+static void crash_write_zero(const char *path)
+{
+    if(!path[0]) return;
+    int descriptor = open(path, O_WRONLY | O_TRUNC | O_CLOEXEC);
+    if(descriptor >= 0) {
+        ssize_t ignored = write(descriptor, "0", 1);
+        (void)ignored;
+        close(descriptor);
+    }
+}
 
 static void crash_motor_off(int signal_number)
 {
     if(crash_armed) {
-        int descriptor = open(crash_gpio, O_WRONLY | O_TRUNC | O_CLOEXEC);
-        if(descriptor >= 0) {
-            ssize_t ignored = write(descriptor, "0", 1);
-            (void)ignored;
-            close(descriptor);
-        }
+        crash_write_zero(crash_gpio);
+        crash_write_zero(crash_level);
     }
     /* SA_RESETHAND has put the default action back: the signal is delivered
      * again as this handler returns and ends the process the way it would have. */
@@ -867,6 +904,7 @@ void ss_motor_crash_guard(const SsMotor *motor)
     crash_armed = 0;
     if(!motor || !motor->available) return;
     snprintf(crash_gpio, sizeof(crash_gpio), "%s", motor->gpio);
+    snprintf(crash_level, sizeof(crash_level), "%s", motor->level_drives ? motor->level : "");
     crash_armed = 1;
     static const int signals[] = {SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL};
     for(size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++) {
@@ -882,7 +920,7 @@ void ss_motor_crash_guard(const SsMotor *motor)
 void ss_motor_off(SsMotor *motor)
 {
     if(!motor->available || !motor->on) return;
-    write_text(motor->gpio, "0");
+    motor_switch_off(motor);
     motor->on = false;
 }
 
@@ -905,11 +943,17 @@ void ss_motor_set(SsMotor *motor, float strength, uint32_t now)
             char text[32];
             snprintf(text, sizeof(text), "%ld", level);
             if(write_text(motor->level, text)) motor->last_level = level;
-            else motor->level_blocked = true; /* the GPIO still works at its default level */
+            else if(motor->level_drives) {
+                /* That node is the motor: no write, no rumble (and no "on"
+                 * that the safety tick would have to undo). */
+                write_text(motor->level, "0");
+                return;
+            } else motor->level_blocked = true; /* the GPIO still works at its default level */
         }
     }
     if(!motor->on) {
-        if(write_text(motor->gpio, "1")) motor->on = true;
+        if(!strcmp(motor->gpio, motor->level)) motor->on = true; /* the level write was the switch */
+        else if(write_text(motor->gpio, "1")) motor->on = true;
     }
 }
 

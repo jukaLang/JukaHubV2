@@ -97,6 +97,38 @@ func TestFanOffDoesNotHandBackEither(t *testing.T) {
 	}
 }
 
+// Auto's curve with nobody else driving the fan stays under the firmware's
+// user_max_state (TrimUI's own fan setting); only the emergency lifts it, and
+// once it has, the cap the fan had when JukaHub took it still bounds the curve.
+func TestFanCurveStaysUnderTheFirmwareCap(t *testing.T) {
+	dev, cur, cap := fanTestDevice(t)
+	defer fanCtlReset(false, -1, 0, 0)()
+
+	if !fanStep(dev, fanModeAuto, "", 72, true, false) {
+		t.Fatal("fanStep stopped the fan goroutine")
+	}
+	if got, _ := fanReadInt(cur); got != 9 {
+		t.Errorf("cur_state = %d, want the firmware cap 9", got)
+	}
+	if got, _ := fanReadInt(cap); got != 9 {
+		t.Errorf("user_max_state = %d, want 9 (the curve raised the cap)", got)
+	}
+
+	if !fanStep(dev, fanModeAuto, "", 90, true, true) {
+		t.Fatal("fanStep stopped the fan goroutine")
+	}
+	if got, _ := fanReadInt(cur); got != 31 {
+		t.Errorf("emergency cur_state = %d, want 31", got)
+	}
+
+	if !fanStep(dev, fanModeAuto, "", 72, true, false) {
+		t.Fatal("fanStep stopped the fan goroutine")
+	}
+	if got, _ := fanReadInt(cur); got != 9 {
+		t.Errorf("after the emergency cur_state = %d, want the saved cap 9", got)
+	}
+}
+
 func TestFanOffIsAStoredMode(t *testing.T) {
 	for _, in := range []string{"off", "OFF", " Off ", "firmware", "leave", "leave alone", "none"} {
 		if got := fanNormaliseMode(in); got != fanModeOff {

@@ -176,7 +176,9 @@ conversion and the battery saver's OLED all pause it while they are on.
 `hapticsEnabled` (Settings → General → **Vibration**, on by default) turns the
 short vibration feedback on or off. Detection checks the handheld's own motor
 nodes first — `/sys/class/motor/voltage` plus `/sys/class/gpio/gpio227/value` on
-the TG5040 family, `/sys/class/motor/level` plus gpio236 on the TG5050 — and
+the TG5040 family, `/sys/class/motor/level` on the TG5050 (that node is the
+motor: JukaHub writes 0 to it after every pulse, at start and at exit, and
+exports no GPIO there) — and
 falls back to SDL controller rumble for a USB or Bluetooth pad. The row is
 injected only when one of those answered, so hardware without a motor never
 shows a switch that cannot do anything; the startup log says which path was

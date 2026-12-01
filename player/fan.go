@@ -8,8 +8,9 @@ package main
 //
 //   - Firmware 1.0.2's driver added user_max_state and rejects (EINVAL, or
 //     silently drops) any cur_state above it, and TrimUI's hardwareservice can
-//     lower that cap. So user_max_state is raised to max_state BEFORE cur_state
-//     is written, never after.
+//     lower that cap. Only Max and the emergency need more than the cap, so
+//     only they raise user_max_state to max_state, BEFORE cur_state is written,
+//     never after; the curves (Auto, Quiet) stay under it (fanCapLevel).
 //   - Something else may already drive the fan: TrimUI's hardwareservice, a
 //     CFW script (spruce's adaptive_fan.py / thermal-watchdog) or a kernel
 //     thermal zone bound to the cooling device.
@@ -382,6 +383,18 @@ func fanStep(dev fanDevice, mode, owner string, temp float64, tempOK, emerg bool
 			want = steps[step-1]
 		}
 	}
+	// The curves (Auto with no owner, Quiet) stay under the firmware's own fan
+	// cap: user_max_state is where TrimUI's fan setting lives, and raising it
+	// for a curve step ran a Smart Pro S louder than its firmware ever does
+	// (2026-12-01). Only Max and the 85 °C emergency lift the cap.
+	// A cap JukaHub itself lifted for Max or the emergency still reads high, so
+	// the cap the fan had when JukaHub took it bounds the curve too.
+	if want > 0 && !emerg && mode != fanModeMax {
+		want = fanCapLevel(dev, want)
+		if fanCtl.taken && fanCtl.savedCap >= 0 && want > fanCtl.savedCap {
+			want = fanCtl.savedCap
+		}
+	}
 	cur, curOK := fanReadInt(filepath.Join(dev.dir, "cur_state"))
 	if want < 0 {
 		if fanCtl.taken {
@@ -440,6 +453,18 @@ func fanStep(dev fanDevice, mode, owner string, temp float64, tempOK, emerg bool
 	}
 	fanPublish(temp, tempOK, cur, curOK, owner, true, emerg)
 	return true
+}
+
+// fanCapLevel is level held under the firmware's user_max_state, when the
+// node exists and reads; level itself otherwise.
+func fanCapLevel(dev fanDevice, level int) int {
+	if !dev.userMax {
+		return level
+	}
+	if c, ok := fanReadInt(filepath.Join(dev.dir, "user_max_state")); ok && c >= 0 && c < level {
+		return c
+	}
+	return level
 }
 
 // fanWriteLevel sets cur_state, raising the 1.0.2 cap first when it would

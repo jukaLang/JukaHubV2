@@ -374,6 +374,21 @@ func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 			"[ -f " + oldBitsShellQuote(log) + " ] && tail -n 40 " + oldBitsShellQuote(log) + "\n" +
 			"exit $rc\n"
 	}
+	prep := ""
+	if hub := oldBitsHubProgramDir(oldBitsPortScript()); hub != "" {
+		// The Hub's own launcher sets these three before --sx-run, and it
+		// gives the step a fresh launch ticket. Its output is not discarded:
+		// a prep that fails is printed and stops the launch, because starting
+		// the game without the ticket is the silent exit this fixes.
+		prep = "export LBHUB_ROOT=" + oldBitsShellQuote(filepath.Dir(game.Dir)) + "\n" +
+			"export LBHUB_MENU=" + oldBitsShellQuote(filepath.Dir(hub)) + "\n" +
+			"export LB_HUBD=" + oldBitsShellQuote(filepath.Join(hub, "data")) + "\n" +
+			"if ! timeout 5 " + oldBitsShellQuote(filepath.Join(hub, "lbhub")) + " --sx-run " +
+			oldBitsShellQuote(filepath.Base(game.Dir)) + "; then\n" +
+			"  echo \"JukaHub: OldBits launch prep failed; open OldBits Hub once and try again\" >&2\n" +
+			"  exit 1\n" +
+			"fi\n"
+	}
 	return header +
 		"cd " + oldBitsShellQuote(game.Dir) + " || exit 1\n" +
 		"if [ -f oldbits.env ]; then set -a; . ./oldbits.env; set +a; fi\n" +
@@ -386,6 +401,7 @@ func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 		"    export \"$line\"\n" +
 		"  done < oldbits.env.default\n" +
 		"fi\n" +
+		prep +
 		"export LB_GPU=gles\n" +
 		"export LB_RENDER_THREAD=1\n" +
 		"exec " + oldBitsShellQuote(game.Exe) + " ./disc \"$@\"\n"

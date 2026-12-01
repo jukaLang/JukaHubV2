@@ -374,18 +374,73 @@ static void test_motor(void)
     ss_motor_off(&m);
     CHECK(!m.on);
 
-    /* TG5050: level node 0..65535. */
+    /* TG5050: the level node 0..65535 IS the motor (0 = off). A level a run
+     * left non-zero is zeroed at open, GPIO 236 is never exported or touched,
+     * and every "off" writes 0 to the level (2026-12-01: the motor used to keep
+     * spinning because only the GPIO was switched off). */
+    char lpath[500], g236[500], xpath[500];
     snprintf(root, sizeof(root), "%s/motor5050", tmpdir);
     snprintf(path, sizeof(path), "%s/sys/class/motor", root); mkdirs(path);
     snprintf(path, sizeof(path), "%s/sys/class/gpio/gpio236", root); mkdirs(path);
-    snprintf(path, sizeof(path), "%s/sys/class/motor/level", root); write_file(path, "0\n");
-    snprintf(path, sizeof(path), "%s/sys/class/gpio/gpio236/value", root); write_file(path, "0\n");
+    snprintf(lpath, sizeof(lpath), "%s/sys/class/motor/level", root); write_file(lpath, "26214\n");
+    snprintf(g236, sizeof(g236), "%s/sys/class/gpio/gpio236/value", root); write_file(g236, "untouched");
+    snprintf(xpath, sizeof(xpath), "%s/sys/class/gpio/export", root); write_file(xpath, "");
     ss_motor_open(&m, root, NULL, NULL, 0, 0, false);
-    CHECK(m.available && m.level_max == 65535);
+    CHECK(m.available && m.level_drives && m.level_max == 65535);
+    read_file(lpath, text, sizeof(text));
+    CHECK(!strcmp(text, "0")); /* left spinning by an earlier run: stopped at open */
     ss_motor_set(&m, 1.0f, 1);
-    snprintf(path, sizeof(path), "%s/sys/class/motor/level", root);
-    read_file(path, text, sizeof(text));
-    CHECK(!strcmp(text, "65535"));
+    read_file(lpath, text, sizeof(text));
+    CHECK(!strcmp(text, "65535") && m.on);
+    ss_motor_set(&m, 0.0f, 2);
+    read_file(lpath, text, sizeof(text));
+    CHECK(!strcmp(text, "0") && !m.on);
+    ss_motor_set(&m, 0.5f, 3); /* after an off the level is written again */
+    read_file(lpath, text, sizeof(text));
+    CHECK(strcmp(text, "0") != 0 && m.on);
+    ss_motor_tick(&m, 3 + SS_MOTOR_SAFETY_MS);
+    read_file(lpath, text, sizeof(text));
+    CHECK(!strcmp(text, "0") && !m.on);
+    read_file(g236, text, sizeof(text));
+    CHECK(!strcmp(text, "untouched"));
+    read_file(xpath, text, sizeof(text));
+    CHECK(text[0] == '\0');
+
+    /* The driver's own enable switch beside the level: both are switched. */
+    char epath[500];
+    snprintf(epath, sizeof(epath), "%s/sys/class/motor/enable", root); write_file(epath, "1");
+    ss_motor_open(&m, root, NULL, NULL, 0, 0, false);
+    CHECK(m.available && m.level_drives && !strcmp(m.gpio, epath));
+    read_file(epath, text, sizeof(text));
+    CHECK(!strcmp(text, "0"));
+    ss_motor_set(&m, 1.0f, 1);
+    read_file(epath, text, sizeof(text));
+    CHECK(!strcmp(text, "1"));
+    ss_motor_off(&m);
+    read_file(epath, text, sizeof(text));
+    CHECK(!strcmp(text, "0"));
+    read_file(lpath, text, sizeof(text));
+    CHECK(!strcmp(text, "0"));
+    unlink(epath);
+
+    /* JukaHub hands the level-only motor over as motor_gpio = motor_level. */
+    write_file(lpath, "65535");
+    ss_motor_open(&m, "", lpath, lpath, 0, 65535, true);
+    CHECK(m.available && m.level_drives);
+    read_file(lpath, text, sizeof(text));
+    CHECK(!strcmp(text, "0"));
+    ss_motor_set(&m, 0.0001f, 1); /* under 5%: off, nothing started */
+    read_file(lpath, text, sizeof(text));
+    CHECK(!strcmp(text, "0") && !m.on);
+    ss_motor_set(&m, 0.2f, 2);
+    read_file(lpath, text, sizeof(text));
+    CHECK(atol(text) > 0 && m.on);
+    ss_motor_off(&m);
+    read_file(lpath, text, sizeof(text));
+    CHECK(!strcmp(text, "0") && !m.on);
+    /* ...and a level path given without a range still runs on 0..65535. */
+    ss_motor_open(&m, "", lpath, NULL, 0, 0, false);
+    CHECK(m.available && m.level_drives && m.level_max == 65535);
 
     /* No vendor strength node: never touches gpio export. */
     snprintf(root, sizeof(root), "%s/nomotor", tmpdir);
@@ -454,6 +509,26 @@ static void test_motor_crash_guard(void)
     CHECK(!strcmp(text, "0"));
     read_file(level, text, sizeof(text));
     CHECK(!strcmp(text, "65535")); /* the motor really was running when it died */
+
+    /* A TG5050 level node that is the motor: the guard zeroes it. */
+    char mdir[500], lnode[600];
+    snprintf(mdir, sizeof(mdir), "%s/sys/class/motor", root);
+    mkdirs(mdir);
+    snprintf(lnode, sizeof(lnode), "%s/level", mdir);
+    write_file(lnode, "0");
+    fflush(NULL);
+    child = fork();
+    if(child == 0) {
+        SsMotor m;
+        ss_motor_open(&m, "", lnode, lnode, 0, 65535, true);
+        ss_motor_set(&m, 1.0f, 1);
+        ss_motor_crash_guard(&m);
+        abort();
+    }
+    CHECK(child > 0 && waitpid(child, &status, 0) == child);
+    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+    read_file(lnode, text, sizeof(text));
+    CHECK(!strcmp(text, "0"));
 
     /* No motor: the guard installs nothing and the crash is untouched. */
     fflush(NULL);

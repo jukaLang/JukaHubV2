@@ -190,6 +190,10 @@ typedef struct {
     long level_min;
     long level_max;
     bool level_blocked;
+    /* level is the TG5050 motor class node (motor/level): any non-zero value
+     * runs the motor, so "off" writes 0 there too, and gpio may be that very
+     * node (no separate switch). */
+    bool level_drives;
     bool on;
     long last_level;
     uint32_t last_event;
@@ -198,13 +202,18 @@ typedef struct {
 #define SS_MOTOR_SAFETY_MS 10000u
 
 /* Uses the given nodes, else probes the TG5040 (gpio227 + motor/voltage) and
- * TG5050 (gpio236 + motor/level) layouts under root, exporting the GPIO only
- * when the vendor strength node exists. A motor that is found is switched off
- * first: an earlier run that died mid-rumble may have left it running. */
+ * TG5050 (motor/level, plus motor/enable when the driver has one) layouts
+ * under root. Only the TG5040's GPIO is ever exported, and only when its
+ * vendor strength node exists; the TG5050's level node is the motor itself
+ * (0 = off). A level node path ending in "/motor/level" is treated that way
+ * when JukaHub passes it too, and gpio may then be the same path. A motor that
+ * is found is switched off first: an earlier run that died mid-rumble may have
+ * left it running. */
 void ss_motor_open(SsMotor *motor, const char *root, const char *gpio, const char *level,
                    long level_min, long level_max, bool range_set);
 /* The last resort for a crash (SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL): the
- * handler only writes "0" to the motor's GPIO (open/write/close, all
+ * handler only writes "0" to the motor's GPIO, and to a level node that
+ * drives the motor (open/write/close, all
  * async-signal-safe) and lets the signal kill the process as before. */
 void ss_motor_crash_guard(const SsMotor *motor);
 /* strength 0..1; under 5% switches the motor off. */

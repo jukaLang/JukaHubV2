@@ -342,6 +342,17 @@ game while playing is checked by VERIFY-HW-1 and SAVELOG-HW-1. See
 
 ### Regression checks without separate task IDs
 
+- **Smart Pro S motor + fan at JukaHub start** (CHANGELOG Changed, 2026-12-01).
+  On a TG5050 (stock and JukaMixOS): open JukaHub and move around the Home
+  screen — each step gives one short tick and the shell is still between
+  steps; `cat /sys/class/motor/level` reads 0 when idle and after quitting;
+  `ls /sys/class/gpio` shows no `gpio236` JukaHub exported; Settings → About →
+  Device check prints "Vibration motor: /sys/class/motor/level, which is the
+  motor's own switch (0 = off)" (or the enable switch). With Fan on Auto and
+  nothing else driving it, `cur_state` never exceeds `user_max_state` below
+  85 °C. If the motor does not tick at all, the level node is not the motor on
+  that firmware: send the Device check.
+
 - **WOFF2 fonts, conic and repeating gradients, LAN page scripts** (CHANGELOG
   Added, 2026-11-26). On a handheld, a site that serves its fonts as WOFF2
   only (most self-hosted fonts; a Read the Docs page with Lato and Roboto

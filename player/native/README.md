@@ -216,7 +216,7 @@ helper behaves as it always did:
 | `select_button` | `touchpad`, `create` | what Select sends (`touchpad`) |
 | `dpad_stick` | `0`, `1` | start with the D-pad driving the left stick (`0`) |
 | `rumble` | `0`, `1` | game rumble (`1`) |
-| `motor_gpio`, `motor_level` | absolute path | the motor JukaHub found (else the helper probes TG5040 `gpio227` + `motor/voltage` and TG5050 `gpio236` + `motor/level`) |
+| `motor_gpio`, `motor_level` | absolute path | the motor JukaHub found (else the helper probes TG5040 `gpio227` + `motor/voltage` and TG5050 `motor/level`, with `motor/enable` when present). A `motor_level` ending in `/motor/level` is the motor itself (0 = off, written on every stop and by the crash guard); `motor_gpio` may then be that same path |
 | `motor_level_min`, `motor_level_max` | integer | strength range of `motor_level` (Brick Pro: max 2500000) |
 | `status_file` | absolute path | where the result is written (none) |
 | `hints` | `0`, `1` | show the controls when the video starts (`1`) |

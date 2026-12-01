@@ -171,6 +171,42 @@ func TestOldBitsLauncherUsesTheHubsOwnScript(t *testing.T) {
 	}
 }
 
+// A game without the Hub's per-game launcher still needs the Hub's launch
+// prep: the fallback asks the installed lbhub to prepare it before starting
+// the binary with ./disc.
+func TestOldBitsFallbackPreparesTheLaunch(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	ports := filepath.Join(portMasterSDRoot, "Ports")
+	hub := filepath.Join(ports, "oldbits-hub")
+	if err := os.MkdirAll(hub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hub, "lbhub"), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ports, oldBitsHubScriptName), []byte("#!/bin/bash\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(portMasterSDRoot, "oldbits", "futurama")
+	writeOldBitsELF(t, filepath.Join(dir, "futurama"))
+	script := oldBitsLauncherScript(oldBitsInstalledGame{Title: "Futurama", Dir: dir, Exe: filepath.Join(dir, "futurama")})
+	for _, want := range []string{
+		"export LBHUB_ROOT='" + filepath.Dir(dir) + "'",
+		"export LBHUB_MENU='" + ports + "'",
+		"export LB_HUBD='" + filepath.Join(hub, "data") + "'",
+		"if ! timeout 5 '" + filepath.Join(hub, "lbhub") + "' --sx-run 'futurama'; then",
+		"OldBits launch prep failed",
+		"exit 1",
+		"exec '" + filepath.Join(dir, "futurama") + "' ./disc \"$@\"",
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("fallback launcher is missing %q:\n%s", want, script)
+		}
+	}
+}
+
 func TestOldBitsGameMissingDataNamesAnUnfinishedDownload(t *testing.T) {
 	write := func(t *testing.T, manifest string) string {
 		t.Helper()
