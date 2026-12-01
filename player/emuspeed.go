@@ -259,6 +259,20 @@ var emuSpeedCoreTables = map[string][]emuSpeedOpt{
 	"mame2003": {
 		{Key: "mame2003_frameskip", Value: "auto", Defaults: []string{"disabled", "0"}},
 	},
+	// MAME 2000 (libretro/mame2000-libretro, src/libretro/libretro_core_options.h)
+	// registers the frameskip the 2003-family cores take, in its own words:
+	//	"mame2000-frameskip", "Frameskip",
+	//	  "Skip rendering frames to keep the audio output in sync when the host
+	//	   cannot run the game at full speed. 'auto' uses the frontend's
+	//	   audio-buffer hint; 'threshold' skips when the audio buffer drops below
+	//	   the percentage configured below.",
+	//	  { "disabled" }, { "auto" }, { "threshold" }, default "disabled"
+	// "auto" is the value that skips only when the frontend reports it is
+	// falling behind — the same trade MAME 2003 and 2003-Plus take — and it is
+	// Fast's (no game's picture changes while the handheld keeps up).
+	"mame2000": {
+		{Key: "mame2000-frameskip", Value: "auto", Defaults: []string{"disabled"}},
+	},
 	// MAME 2010 (libretro/mame2010-libretro, src/osd/retro/retromain.c,
 	// retro_set_environment's vars[]):
 	//	{ "mame_current_frame_skip", "Set frameskip;
@@ -509,6 +523,9 @@ var emuSpeedCoreFamilies = map[string]string{
 	// supafaust_libretro on most frontends and as beetle_supafaust_libretro by
 	// some (emuCoreSystems names both); its library_name is "Beetle Supafaust".
 	"beetle_supafaust": "supafaust",
+	// The names the same cores were installed under before their 2021 renames.
+	"reicast":       "flycast",
+	"beetle_saturn": "mednafen_saturn",
 }
 
 // emuSpeedCoreConfigFolders are the option folders (library names) of the
@@ -534,6 +551,7 @@ var emuSpeedCoreConfigFolders = map[string]string{
 	"vba_next":          "VBA Next",
 	"mednafen_saturn":   "Beetle Saturn",
 	"kronos":            "Kronos",
+	"mame2000":          "MAME 2000",
 	"mame2010":          "MAME 2010",
 	"puae":              "PUAE",
 	"supafaust":         "Beetle Supafaust",

@@ -43,12 +43,26 @@ const (
 )
 
 // pkgPakPlatforms are the platform folder names a pak archive may carry
-// (NextUI, MinUI and the other MinUI family OSes).
+// (NextUI, MinUI and the other MinUI family OSes). A .pakz holds the tree of
+// every device it supports, so Tools/h700 next to Tools/tg5040 is common; a
+// name missing here is still caught by the Tools/ rule in pkgAdaptPaks, which
+// leaves every folder under Tools/ that is not this device's alone.
 var pkgPakPlatforms = map[string]bool{
 	"tg5040": true, "tg5050": true, "tg3040": true, "tg4040": true,
 	"rg35xxplus": true, "rg35xx": true, "rg40xxh": true, "rg40xxv": true,
-	"rgcubexx": true, "miyoomini": true, "my282": true, "my355": true,
-	"m17": true, "gkdpixel": true, "zero28": true, "magicmini": true,
+	"rgcubexx": true, "miyoomini": true, "my282": true, "my285": true,
+	"my355": true, "m17": true, "gkdpixel": true, "zero28": true,
+	"magicmini": true, "h700": true, "rgb30": true, "trimuismart": true,
+}
+
+// pkgPakPlatformDir reports whether the platform folder name dir is this
+// device's own. The Brick's old name tg3040 is the same device as tg5040, so
+// a pak still filed under it counts here.
+func pkgPakPlatformDir(dir, platform string) bool {
+	if dir == platform {
+		return true
+	}
+	return dir == "tg3040" && platform == "tg5040"
 }
 
 // pkgPakEnv is the NextUI platform folder ("tg5040", "tg5050") and DEVICE
@@ -148,12 +162,19 @@ func pkgAdaptPaks(pkgDir string) []string {
 	platform, device := pkgPakEnv()
 	var adapted []string
 	// Many paks (josegonzalez's, for one) are zipped with the pak's own files
-	// at the top, to be unpacked into <Name>.pak: the package folder is the pak.
-	if _, err := os.Stat(filepath.Join(pkgDir, "pak.json")); err == nil {
+	// at the top, to be unpacked into <Name>.pak: the package folder is the
+	// pak. Some of those (Boombrick, SideB) ship no pak.json at all, so the
+	// launcher script, not the manifest, is what says the folder is a pak.
+	if _, err := os.Stat(filepath.Join(pkgDir, "launch.sh")); err == nil {
 		if pkgAdaptPak(pkgDir, platform, device) {
 			adapted = append(adapted, ".")
+			return adapted
 		}
-		return adapted
+		if _, err := os.Stat(filepath.Join(pkgDir, "pak.json")); err == nil {
+			// A root pak.json that says other platforms: its trees are not
+			// for this device, so nothing below it is adapted.
+			return adapted
+		}
 	}
 	entries := 0
 	_ = filepath.WalkDir(pkgDir, func(p string, d fs.DirEntry, err error) error {
@@ -179,7 +200,14 @@ func pkgAdaptPaks(pkgDir string) []string {
 		if pkgLaunchSkipDirs[name] || strings.HasPrefix(name, ".") {
 			return filepath.SkipDir
 		}
-		if pkgPakPlatforms[name] && name != platform {
+		if pkgPakPlatforms[name] && !pkgPakPlatformDir(name, platform) {
+			return filepath.SkipDir
+		}
+		// Tools/<platform>/ is the one place a pak lives in a .pakz, so a
+		// folder there that is not this device's (h700, trimuismart, a
+		// platform newer than this list) is another device's pak.
+		if len(parts) == 2 && strings.EqualFold(parts[0], "Tools") &&
+			!strings.EqualFold(filepath.Ext(name), ".pak") && !pkgPakPlatformDir(name, platform) {
 			return filepath.SkipDir
 		}
 		if !strings.EqualFold(filepath.Ext(d.Name()), ".pak") {

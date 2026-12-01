@@ -18,7 +18,6 @@ package main
 import (
 	"context"
 	"image"
-	"strings"
 	"sync"
 
 	"github.com/veandco/go-sdl2/sdl"
@@ -76,7 +75,7 @@ func iconPackFrameSync() {
 // glyph. color's alpha fades the picture like the glyph's ink would.
 func iconPackDraw(renderer *sdl.Renderer, key string, dst sdl.Rect, color sdl.Color) bool {
 	iconPackFrameSync()
-	if !strings.HasPrefix(key, "emu-") {
+	if !iconPackTakesGlyph(key) {
 		return false
 	}
 	iconPackRendererCheck(renderer)

@@ -1,11 +1,13 @@
-/* eglpath.c — the firmware's libEGL search, shared by the present layer's
- * loader (surface.c) and vulkan-probe.
+/* eglpath.c — the libEGL search, shared by the present layer's loader
+ * (surface.c) and vulkan-probe.
  *
  * Both must measure the same library: the probe's answer decides whether an
  * EGLImage present bridge can work for the EGL stack a game run actually uses,
- * and a private path list in the probe would answer for a different file. The
- * paths are the stock TrimUI firmware's; APAK_FIRMWARE_ROOT prefixes them so
- * the smoke suite can stage a firmware tree (empty on the device).
+ * and a private path list in the probe would answer for a different file.
+ * apak_gpuFirmwareEgl is the stock TrimUI firmware's own (APAK_FIRMWARE_ROOT
+ * prefixes it so the smoke suite can stage a firmware tree, empty on the
+ * device); apak_gpuLibraryEgl is the library-path fallback the present layer
+ * uses after it. A caller that gives a different list gets a neutral message.
  *
  * ANDROIDPAK_EGL_LIB overrides and is final: a failed override never falls back
  * to another path, because a measurement that silently loaded a different
@@ -54,6 +56,6 @@ void *apak_gpuOpenEgl(const char *const *paths, char *name, size_t nameCap, char
             return h;
         }
     }
-    if (why) snprintf(why, whyCap, "no libEGL at the firmware's paths");
+    if (why) snprintf(why, whyCap, "no libEGL at the searched paths");
     return NULL;
 }

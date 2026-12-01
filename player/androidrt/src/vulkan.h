@@ -14,9 +14,4 @@
 
 int apak_vulkanPrepare(int applyPolicy);
 
-/* Plumbing for the deferred ProcAddr interception (vulkan.c): the host handle
- * and its label, and the report of names a game's dispatch asked for. */
-void apak_vulkanSetHost(void *handle, const char *name);
-void apak_vulkanReport(void);
-
 #endif /* ANDROIDRT_VULKAN_H */

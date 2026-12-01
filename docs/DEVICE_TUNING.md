@@ -370,10 +370,13 @@ covers a crash. While it holds, the Automatic CPU speed row reads
 boost row shows the last session: `Last boosted: Tekken 3 · 2.0 GHz · peak 74 °C`.
 
 **The heat guard** has no off switch, and neither has the fan's emergency speed
-in Auto, Quiet or Max. Every two
-seconds (in Automatic CPU speed's tick, whether that is on or not) it reads the
-hottest CPU/GPU thermal zone and the battery's own `temp`, and moves one dial:
-the highest clock the heat allows.
+in Auto, Quiet or Max. The one exception is Fan → **Off (firmware)**, where
+JukaHub does not write the fan at all — curve, emergency and hand-back included
+— and leaves it to the firmware's own control (use it only where something else
+drives the fan; the row says who that is). Every two seconds (in Automatic CPU
+speed's tick, whether that is on or not) the guard reads the hottest CPU/GPU
+thermal zone and the battery's own `temp`, and moves one dial: the highest clock
+the heat allows.
 
 | Reading | What the dial does |
 |---|---|
@@ -578,7 +581,7 @@ console's level for that launch only, put back when RetroArch exits:
 
 | Level | What it writes |
 |-------|----------------|
-| **Fast** | Frames skipped only when the handheld falls behind (the cores' audio-buffer frameskip: `auto` in PCSX-ReARMed, FBNeo, MAME 2003 / 2003-Plus, PicoDrive, Genesis Plus GX, Snes9x 2002, Snes9x 2005 and Snes9x 2010 — the two newer forks spell the key `snes9x_2005_frameskip` and `snes9x_2010_frameskip`, and mainline Snes9x registers no frameskip option at all — gpSP, mGBA, Handy, Beetle PCE Fast; PPSSPP's automatic frameskip; Flycast's automatic skip at "some"; YabaSanshiro's / Yabause's frameskip), Mupen64Plus-Next's threaded renderer and frame duping, melonDS's threaded renderer, DeSmuME's JIT, Virtual Jaguar's fast blitter, Opera's DSP thread; on every console above the 8/16-bit ones, RetroArch's run-ahead, preemptive frames and rewind off, an audio buffer of at least 64 ms for the frameskip to watch (unless that console's Latency is Low or Lowest) and, on the A133P with Threaded video on Auto, threaded video (software-drawn cores hand the GPU driver's work to another core) |
+| **Fast** | Frames skipped only when the handheld falls behind (the cores' audio-buffer frameskip: `auto` in PCSX-ReARMed, FBNeo, MAME 2000 / 2003 / 2003-Plus (`mame2000-frameskip`: the core's own words are "Skip rendering frames to keep the audio output in sync when the host cannot run the game at full speed. 'auto' uses the frontend's audio-buffer hint"), PicoDrive, Genesis Plus GX, Snes9x 2002, Snes9x 2005 and Snes9x 2010 — the two newer forks spell the key `snes9x_2005_frameskip` and `snes9x_2010_frameskip`, and mainline Snes9x registers no frameskip option at all — gpSP, mGBA, Handy, Beetle PCE Fast; PPSSPP's automatic frameskip; Flycast's automatic skip at "some"; YabaSanshiro's / Yabause's frameskip), Mupen64Plus-Next's threaded renderer and frame duping, melonDS's threaded renderer, DeSmuME's JIT, Virtual Jaguar's fast blitter, Opera's DSP thread; on every console above the 8/16-bit ones, RetroArch's run-ahead, preemptive frames and rewind off, an audio buffer of at least 64 ms for the frameskip to watch (unless that console's Latency is Low or Lowest) and, on the A133P with Threaded video on Auto, threaded video (software-drawn cores hand the GPU driver's work to another core) |
 | **Fastest** | Fast, plus: PSP lazy texture caching, low curve detail, nearest texture filtering (`ppsspp_texture_filtering` nearest, or `TextureFiltering 2` in JukaHub's own PPSSPP); Dreamcast DSP off, per-strip alpha sorting, no mipmaps or anisotropic filtering, more skippable frames; PCSX-ReARMed's GPU thread on (`pcsx_rearmed_gpu_thread_rendering` enabled — its own table offers auto/disabled/enabled, and anything else fell to Auto); DeSmuME skipping one frame in two; Snes9x's transparency blend off (`snes9x_gfx_transp` disabled: the colour-math pass of every frame is skipped, so a waterfall, a shadow or a faded sprite loses its transparency) and Snes9x 2002's transparency effects off (`snes9x2002_transparency` disabled — the core's own words are "Disable to improve frame rate at the expense of rendering accuracy"); 3DO's CEL engine drawing each sprite list in one go (`opera_cel_speed` unlimited — "Above 1x is not accurate but can raise frame rates in drawing-bound games. 'Unlimited' draws each CEL list instantly") beside its DSP thread; the NES's Blargg NTSC filter off
 (`nestopia_blargg_ntsc_filter` disabled — the core's own default is `composite`,
 which modulates every frame into a CRT composite signal with its bleed, dot
@@ -691,6 +694,37 @@ already the cheap ones: `pce_hires_blend` `disabled`, `pce_palette` `RGB`,
 frameskip key, `bluemsx_vdp_synctype` already `Auto` and
 `bluemsx_nospritelimits` `OFF`. None of the six has a per-frame pass left to
 turn off, so no level writes for them.
+
+**Every supported core is accounted for, not only the ones with a trade.** The
+list is the app's own core catalogue — `emuCoreSystems` in
+`player/emusystems.go`, the table the Emulators and Core builds pages read to
+say which console a core runs — **78 rows, which expand to 97 concrete core
+stems** once the family prefixes are expanded (`emuSpeedCoreAliases`, e.g.
+`mame` → MAME 2000/2003/2003-Plus/2003 Midway/2010/2015/2016/current,
+`beetle_saturn` → Beetle Saturn and Mednafen Saturn). Each stem is in exactly
+one of two states: a speed table in `player/emuspeed.go` (**39** of the 97, and
+MAME 2000's `mame2000-frameskip` `auto` was the last one added), or a written
+reason in `player/emuspeed_coverage.go` (**58**) saying what was checked and why
+no level changes it. The reasons group as:
+
+* the 8/16-bit and handheld cores Automatic already leaves at the emulator's
+own settings, and whose own option tables register no filter, resampler or
+upscale to turn off (FCEUmm, Stella/Stella 2014, ProSystem, vecx, the Lynx,
+Neo Geo Pocket and WonderSwan cores, Virtual Boy, Pokémon Mini, Gearboy, TGB
+Dual, VBA-M, Meteor, SMS Plus, Gearsystem, Blastem, bsnes, QuickNES, Mesen,
+Mesen-S, Beetle PCE and Mednafen PCE);
+* the emulators that are not RetroArch launches at all — DuckStation, PCSX2,
+Play!, lrps2, Citra, and Dolphin (whose speed is `dolphin_speed.go`'s);
+* the cores whose only lever is a correctness one — current MAME's and MAME
+2015/2016's throttle (off runs games too fast), DOSBox-pure's CPU cycles, NeoCD's
+CD speed — and the two cores with no frameskip at all (ParaLLEl N64, whose
+cheap trade is the graphics plugin `n64light.go` takes, and FB Alpha 2012, whose
+only variables are the loaded game's DIP switches).
+
+`player/emuspeed_coverage_test.go` enforces the mapping: a core added to
+`emuCoreSystems` without a table or a reason fails it, as does a placeholder
+reason or a reason for a core the catalogue no longer names. It prints the tally
+(97 / 39 / 58) on every run.
 
 **Auto** (the default) is by console and chip: the 8/16-bit consoles and the
 handhelds keep their emulators' own settings; PlayStation, N64, DS, arcade and

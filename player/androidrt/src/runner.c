@@ -63,6 +63,7 @@ void apak_logInit(void);
 #include "jni.h"
 #include "launchkind.h"
 #include "vulkan.h"
+#include "vulkanbridge.h"
 /* eglpresent.c */
 void apak_presentInit(void);
 void apak_presentShutdown(void);
@@ -526,9 +527,10 @@ int main(int argc, char **argv) {
      * libvulkan.so out of the always-virtual set). apak_vulkanPrepare also
      * defaults ANDROIDPAK_MISSING to zero when it binds a loader and the player
      * set no policy, so unknown Vulkan symbols answer 0/NULL instead of
-     * trapping. Vulkan's vkGetInstanceProcAddr / vkGetDeviceProcAddr still come
-     * from the host library the game loads — src/vulkan.c's ProcAddr shim is
-     * deferred scaffolding for the later swapchain-present path (PLAN Part B). */
+     * trapping. The dispatch bridge (src/vulkanbridge.c) installs the
+     * ProcAddr/CreateInstance/surface overrides after the binding: an Android
+     * surface is a real headless one only in the host harness, and otherwise
+     * refused by name — the EGLImage screen path is still PLAN Part B3. */
     apak_vulkanPrepare(1); /* 1: this is a game run, so default the policy */
 
     /* Configure the bionic loader only now: the Vulkan block above may have
@@ -669,6 +671,7 @@ int main(int argc, char **argv) {
         status = runSdl2Activity(&runner, libPath, func);
         fprintf(stderr, "[androidrt] lifecycle: done, exit status %d\n", status);
         apak_jniReport();
+        apak_vkBridgeReport();
         apak_presentShutdown();
         fflush(stdout);
         fflush(stderr);
@@ -762,6 +765,7 @@ int main(int argc, char **argv) {
         status = runGameActivity(&runner);
         fprintf(stderr, "[androidrt] lifecycle: done, exit status %d\n", status);
         apak_jniReport();
+        apak_vkBridgeReport();
         apak_presentShutdown();
         fflush(stdout);
         fflush(stderr);
@@ -793,6 +797,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "[androidrt] lifecycle: done, exit status %d\n", runner.exitCode);
 #if ANDROIDRT_BIONIC_LOADER
     apak_jniReport();
+    apak_vkBridgeReport();
     apak_presentShutdown();
     fflush(stdout);
     fflush(stderr);

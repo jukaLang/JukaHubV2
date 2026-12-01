@@ -728,7 +728,7 @@ renders incorrectly wants `Exact` back. **Saturn** (Kronos): `kronos_skipframe`
 `1`, so every other frame is not drawn; its resolution mode stays `original`,
 because 2X, 4X and 8X are more work, not less.
 
-**Arcade** (MAME 2010): `mame_current_frame_skip` `1`. The core's own
+**Arcade** (MAME 2000): `mame2000-frameskip` `auto` — the core's own frameskip, whose own text is "Skip rendering frames to keep the audio output in sync when the host cannot run the game at full speed. 'auto' uses the frontend's audio-buffer hint"; the table's default is `disabled`, so it drew every frame. **Arcade** (MAME 2010): `mame_current_frame_skip` `1`. The core's own
 `vars[]` (`libretro/mame2010-libretro`, `src/osd/retro/retromain.c`) lists
 `"Set frameskip; 0|1|2|…|10"`, and the first value is the default, so it drew
 every frame before. **Amiga** (PUAE): `puae_gfx_framerate` `1`, the core's own
@@ -738,6 +738,18 @@ compatible with 'Cycle-exact'"). **SNES** (SupaFaust): `supafaust_h_filter`
 `phr256blend_auto512`, which blends each 256-wide frame up to 512 through
 Mednafen's `snes_faust.h_filter`; `512` is the core's own unfiltered output, so
 the picture is sharper and more aliased.
+
+**Every supported core is accounted for.** The catalogue is the app's own
+`emuCoreSystems` (`player/emusystems.go`): 78 rows, which expand to 97 concrete
+core stems through `emuSpeedCoreAliases` (`mame` → the eight MAME builds,
+`beetle_saturn` → Beetle Saturn and Mednafen Saturn, and so on). 39 of the 97
+have a speed table; the other 58 have a written reason in
+`player/emuspeed_coverage.go` — either the 8/16-bit and handheld cores
+Automatic leaves at their own settings, the emulators that are not RetroArch
+launches (DuckStation, PCSX2, Play!, lrps2, Citra, Dolphin), or the cores whose
+only lever is a correctness one (throttle, CPU cycles, CD speed).
+`player/emuspeed_coverage_test.go` fails if a core is added to the catalogue
+without a table or a reason.
 
 **The rest of the cores, audited.** Every other core the Speed levels touch was
 checked against the option table it publishes, and had nothing left to win:

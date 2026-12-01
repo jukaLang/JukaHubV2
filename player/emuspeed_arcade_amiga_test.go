@@ -81,6 +81,33 @@ func TestMAME2010FastestDrawsEveryOtherFrame(t *testing.T) {
 	}
 }
 
+// TestMAME2000FastTakesItsOwnAutoFrameskip: the arcade core's own "auto"
+// value, which skips only when the frontend's audio-buffer hint says it is
+// falling behind — the same trade MAME 2003 and 2003-Plus take.
+func TestMAME2000FastTakesItsOwnAutoFrameskip(t *testing.T) {
+	const file = "mame2000-frameskip = \"disabled\"\n"
+	if got := speedEmit(t, "mame2000", file, emuSpeedFast); got["mame2000-frameskip"] != "auto" {
+		t.Fatalf("Fast writes mame2000-frameskip = %q, want \"auto\"", got["mame2000-frameskip"])
+	}
+	// It is Fast's trade, not Fastest's picture trade: Fastest still has it.
+	if got := speedEmit(t, "mame2000", file, emuSpeedFastest); got["mame2000-frameskip"] != "auto" {
+		t.Errorf("Fastest lost the frameskip: %v", got)
+	}
+	// A player's own choice survives and is reported as theirs.
+	values, kept := emuSpeedValues("mame2000-frameskip = \"threshold\"\n", emuSpeedTableFor("mame2000", emuSpeedFast))
+	if len(values) != 0 || !snesKeptHas(kept, "mame2000-frameskip = threshold") {
+		t.Errorf("a player's own threshold mode was not kept: values = %v, kept = %v", values, kept)
+	}
+	// Already at auto: nothing to write.
+	if values, kept := emuSpeedValues("mame2000-frameskip = \"auto\"\n", emuSpeedTableFor("mame2000", emuSpeedFast)); len(values) != 0 || len(kept) != 0 {
+		t.Errorf("a file already at auto got %v / kept %v", values, kept)
+	}
+	// A build without the key is left alone.
+	if got := speedEmit(t, "mame2000", "mame2000-samplerate = \"44100\"\n", emuSpeedFast); len(got) != 0 {
+		t.Errorf("a build without the frameskip key got %v", got)
+	}
+}
+
 // TestPUAEFastestSkipsAFrame: "1" is the core's own step past "disabled".
 func TestPUAEFastestSkipsAFrame(t *testing.T) {
 	if got := speedEmit(t, "puae", arcadeFile, emuSpeedFastest); got["puae_gfx_framerate"] != "1" {
@@ -135,6 +162,7 @@ func TestArcadeAndComputerCoresAtTheirOwnCheapDefaultsGetNoTable(t *testing.T) {
 // cores' options into, as their library_name spells them.
 func TestNewArcadeCoresHaveTheirOptionsFolders(t *testing.T) {
 	for core, want := range map[string]string{
+		"mame2000":  "MAME 2000",
 		"mame2010":  "MAME 2010",
 		"puae":      "PUAE",
 		"supafaust": "Beetle Supafaust",

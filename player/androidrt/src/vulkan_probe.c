@@ -74,9 +74,27 @@ static unsigned g_vkDevices;
  * skipped the read or EGL could not be initialized. */
 static int g_eglRc = -1;
 static char g_eglName[512] = "none";
+
+/* What the physical device says it can export. The EGL half alone cannot
+ * answer the bridge question: an EGL that imports a dma-buf is useless if the
+ * Vulkan device cannot export one. */
+enum {
+    VK_EXT_MEM_KHR = 1,       /* VK_KHR_external_memory */
+    VK_EXT_MEM_FD = 2,        /* VK_KHR_external_memory_fd */
+    VK_EXT_MEM_DMABUF = 4,    /* VK_EXT_external_memory_dma_buf */
+    VK_EXT_MEM_AHB = 8        /* VK_ANDROID_external_memory_android_hardware_buffer */
+};
+static int g_vkExtKnown;      /* the device extension query ran */
+static int g_vkExtCount;
+static int g_vkExtFlags;
+static char g_vkExtList[512];
 static char g_eglClient[4096];
 static char g_eglDisplay[4096];
-static int g_eglHasCreateImage;
+/* 0 absent, 1 a direct export, 2 resolved through eglGetProcAddress. A loader
+ * is not required to export an extension entry point: Mesa's libEGL answers
+ * eglCreateImageKHR only through eglGetProcAddress, so dlsym alone would call a
+ * supported path unsupported. */
+static int g_eglImageVia;
 
 static int vulkanOpen(void) {
     const char *override = getenv("ANDROIDPAK_VULKAN_LIB");
@@ -125,10 +143,17 @@ typedef struct {
     const char *const *ppEnabledExtensionNames;
 } ProbeVkInstanceCreateInfo;
 
+typedef struct {
+    char extensionName[256];
+    uint32_t specVersion;
+} ProbeVkExtensionProperties;
+
 typedef int32_t (*PFN_vkEnumerateInstanceVersion)(uint32_t *);
 typedef int32_t (*PFN_vkCreateInstance)(const ProbeVkInstanceCreateInfo *, const void *, void **);
 typedef void (*PFN_vkDestroyInstance)(void *, const void *);
 typedef int32_t (*PFN_vkEnumeratePhysicalDevices)(void *, uint32_t *, void **);
+typedef int32_t (*PFN_vkEnumerateDeviceExtensionProperties)(void *, const char *, uint32_t *,
+                                                           ProbeVkExtensionProperties *);
 
 static const char *vkResultName(int32_t r) {
     switch (r) {
@@ -152,6 +177,78 @@ static const char *vkResultName(int32_t r) {
         case -12: return "VK_ERROR_FRAGMENTED_POOL";
         default: return "VkResult";
     }
+}
+
+/* The first physical device's extension list, reduced to the ones a Vulkan ->
+ * EGL dma-buf bridge needs. Called only once an instance and a device exist;
+ * failure leaves g_vkExtKnown 0 so the verdict cannot claim a path it did not
+ * verify. */
+#define PROBE_MAX_DEVICE_EXTS 1024
+static void vulkanDeviceExtensions(void *instance, PFN_vkEnumeratePhysicalDevices enumerateDevices) {
+    PFN_vkEnumerateDeviceExtensionProperties query =
+        (PFN_vkEnumerateDeviceExtensionProperties)rt_dlsym(g_vk, "vkEnumerateDeviceExtensionProperties");
+    static ProbeVkExtensionProperties props[PROBE_MAX_DEVICE_EXTS];
+    void *phys = NULL;
+    uint32_t n = 1, got, filled;
+    int32_t qrc;
+    int i, first = 1;
+
+    if (!query) {
+        printf(VK_TAG "  device external memory: could not query (no vkEnumerateDeviceExtensionProperties)\n");
+        return;
+    }
+    if (!enumerateDevices || enumerateDevices(instance, &n, &phys) != 0 || !phys) {
+        printf(VK_TAG "  device external memory: could not query (no physical device handle)\n");
+        return;
+    }
+    got = 0;
+    if (query(phys, NULL, &got, NULL) != 0) {
+        printf(VK_TAG "  device external memory: could not query (vkEnumerateDeviceExtensionProperties failed)\n");
+        return;
+    }
+    if (got == 0) {
+        g_vkExtKnown = 1;
+        g_vkExtCount = 0;
+        printf(VK_TAG "  device external memory: none of the export extensions (0 device extensions)\n");
+        return;
+    }
+    if (got > (uint32_t)(sizeof props / sizeof props[0])) {
+        printf(VK_TAG "  device external memory: could not read the list (%u device extensions, more than %u)\n",
+               got, (unsigned)(sizeof props / sizeof props[0]));
+        return;
+    }
+    filled = got;
+    qrc = query(phys, NULL, &filled, props);
+    /* A driver may add an extension between the two calls; the partial answer
+     * still contains the names asked about below. Anything else is a failure
+     * and must leave the verdict unable to confirm an export path. */
+    if (qrc != 0 && qrc != 5) {
+        printf(VK_TAG "  device external memory: could not read the list (%s)\n", vkResultName(qrc));
+        return;
+    }
+    got = filled;
+    g_vkExtKnown = 1;
+    g_vkExtCount = (int)got;
+    for (i = 0; i < (int)got; i++) {
+        const char *name = props[i].extensionName;
+        const char *flag = NULL;
+        if (strcmp(name, "VK_KHR_external_memory") == 0) {
+            g_vkExtFlags |= VK_EXT_MEM_KHR; flag = "VK_KHR_external_memory";
+        } else if (strcmp(name, "VK_KHR_external_memory_fd") == 0) {
+            g_vkExtFlags |= VK_EXT_MEM_FD; flag = "VK_KHR_external_memory_fd";
+        } else if (strcmp(name, "VK_EXT_external_memory_dma_buf") == 0) {
+            g_vkExtFlags |= VK_EXT_MEM_DMABUF; flag = "VK_EXT_external_memory_dma_buf";
+        } else if (strcmp(name, "VK_ANDROID_external_memory_android_hardware_buffer") == 0) {
+            g_vkExtFlags |= VK_EXT_MEM_AHB; flag = "VK_ANDROID_external_memory_android_hardware_buffer";
+        }
+        if (flag) {
+            size_t used = strlen(g_vkExtList);
+            snprintf(g_vkExtList + used, sizeof g_vkExtList - used, "%s%s", first ? "" : ", ", flag);
+            first = 0;
+        }
+    }
+    printf(VK_TAG "  device external memory: %s%s\n", g_vkExtFlags ? g_vkExtList : "none of the export extensions",
+           g_vkExtFlags ? "" : " (bridge cannot export an image)");
 }
 
 static void vulkanQuery(void) {
@@ -208,6 +305,7 @@ static void vulkanQuery(void) {
             printf(VK_TAG "  physical devices: %u (%s)\n", devices, vkResultName(erc));
             g_vkDevices = devices;
             g_vkState = devices ? PROBE_READY : PROBE_NO_DEVICES;
+            if (devices) vulkanDeviceExtensions(instance, enumerateDevices);
         }
     }
     if (destroyInstance) destroyInstance(instance, NULL);
@@ -253,6 +351,7 @@ static void eglProbe(void) {
     PFN_eglInitialize initialize;
     PFN_eglQueryString queryString;
     PFN_eglGetError getError;
+    PFN_eglGetProcAddress getProcAddress;
     ProbeEglCreateImage createImage;
     EGLDisplay dpy;
     const char *s;
@@ -272,7 +371,14 @@ static void eglProbe(void) {
     initialize = (PFN_eglInitialize)rt_dlsym(egl, "eglInitialize");
     queryString = (PFN_eglQueryString)rt_dlsym(egl, "eglQueryString");
     getError = (PFN_eglGetError)rt_dlsym(egl, "eglGetError");
+    getProcAddress = (PFN_eglGetProcAddress)rt_dlsym(egl, "eglGetProcAddress");
     createImage = (ProbeEglCreateImage)rt_dlsym(egl, "eglCreateImageKHR");
+    if (createImage) {
+        g_eglImageVia = 1;
+    } else if (getProcAddress &&
+               (createImage = (ProbeEglCreateImage)getProcAddress("eglCreateImageKHR")) != NULL) {
+        g_eglImageVia = 2;
+    }
     if (!getDisplay || !initialize || !queryString) {
         fprintf(stderr, VK_TAG "EGL: %s lacks core entry points (bionic build? wrong glibc?)\n", g_eglName);
         rt_dlclose(egl);
@@ -297,7 +403,6 @@ static void eglProbe(void) {
     }
     s = queryString(dpy, EGL_EXTENSIONS);
     if (s) apak_strcpy(g_eglDisplay, sizeof g_eglDisplay, s);
-    g_eglHasCreateImage = createImage != NULL;
     g_eglRc = 0;
     rt_dlclose(egl);
 
@@ -307,7 +412,8 @@ static void eglProbe(void) {
     else printf("    (not queryable — EGL 1.4 without EGL_EXT_client_extensions)\n");
     printf(VK_TAG "EGL display extensions (initialized display):\n");
     printf("    %s\n", g_eglDisplay[0] ? g_eglDisplay : "(none reported)");
-    printf(VK_TAG "eglCreateImageKHR: %s\n", g_eglHasCreateImage ? "exported" : "not exported");
+    printf(VK_TAG "eglCreateImageKHR: %s\n",
+           g_eglImageVia == 1 ? "exported" : g_eglImageVia == 2 ? "via eglGetProcAddress" : "not found");
     printf(VK_TAG "EGL image support:\n");
     printExtAnswer("EGL_KHR_image (client)", g_eglClient, "EGL_KHR_image");
     printExtAnswer("EGL_KHR_image_base (display)", g_eglDisplay, "EGL_KHR_image_base");
@@ -316,12 +422,32 @@ static void eglProbe(void) {
                    "EGL_EXT_image_dma_buf_import");
 }
 
-/* -1 unknown, 0 not feasible, 1 KHR EGLImage, 2 dma-buf import only. */
+/* The bridge question has two sides. For Vulkan to present through EGL it must
+ * export an image (dma-buf), and EGL must import one; an EGL that can import a
+ * dma-buf is not enough when the Vulkan device has no dma-buf export. The KHR
+ * pixmap target alone gives Vulkan no export path either (it is a GL/EGL image
+ * source), so it is reported, not sold as feasible. */
+enum {
+    BRIDGE_UNKNOWN = -1,   /* EGL or the device extensions could not be read */
+    BRIDGE_NONE = 0,       /* neither EGL side has the pieces */
+    BRIDGE_DMABUF = 1,     /* both sides support the dma-buf import path */
+    BRIDGE_EGL_ONLY = 2,   /* EGL could import, the Vulkan device cannot export */
+    BRIDGE_PIXMAP_ONLY = 3 /* only the pixmap image target, no dma-buf import */
+};
 static int eglBridge(void) {
-    if (g_eglRc != 0) return -1;
-    if (g_eglHasCreateImage && hasExt(g_eglDisplay, "EGL_KHR_image_base")) return 1;
-    if (g_eglHasCreateImage && hasExt(g_eglDisplay, "EGL_EXT_image_dma_buf_import")) return 2;
-    return 0;
+    int eglDma, eglPixmap, vkExport;
+    if (g_eglRc != 0 || !g_vkExtKnown) return BRIDGE_UNKNOWN;
+    eglDma = g_eglImageVia && hasExt(g_eglDisplay, "EGL_KHR_image_base") &&
+             hasExt(g_eglDisplay, "EGL_EXT_image_dma_buf_import");
+    eglPixmap = g_eglImageVia && hasExt(g_eglDisplay, "EGL_KHR_image_base") &&
+                hasExt(g_eglDisplay, "EGL_KHR_image_pixmap");
+    /* VK_EXT_external_memory_dma_buf is the addendum to VK_KHR_external_memory_fd
+     * that names the dma-buf handle; both are needed to export one. */
+    vkExport = (g_vkExtFlags & VK_EXT_MEM_DMABUF) && (g_vkExtFlags & VK_EXT_MEM_FD);
+    if (eglDma && vkExport) return BRIDGE_DMABUF;
+    if (eglDma) return BRIDGE_EGL_ONLY;
+    if (eglPixmap) return BRIDGE_PIXMAP_ONLY;
+    return BRIDGE_NONE;
 }
 
 int main(int argc, char **argv) {
@@ -343,9 +469,11 @@ int main(int argc, char **argv) {
     printf(VK_TAG "verdict:\n");
     if (!g_vk) {
         printf("    No libvulkan.so found on this device — Vulkan games cannot run through\n");
-        printf("    AndroidRT unless a Vulkan userspace driver is installed (the stock PowerVR\n");
-        printf("    firmware's GPU userspace is EGL/GLES; it does not ship a Vulkan loader).\n");
-        printf("    Vulkan support is not feasible on this device without a Vulkan driver.\n");
+        printf("    AndroidRT unless a Vulkan userspace driver is installed. Some TrimUI\n");
+        printf("    firmware ships an old Vulkan 1.0 loader (no vkEnumerateInstanceVersion);\n");
+        printf("    if this device has one, name it with ANDROIDPAK_VULKAN_LIB, or name a\n");
+        printf("    staged loader (the PS2 path stages a modern loader + IMG ICD under\n");
+        printf("    data/ps2-vulkan-probe). Without a working loader, Vulkan is not feasible.\n");
         printf("    The runner still binds libvulkan.so as a VK_HOST virtual lib (bionicld.c\n");
         printf("    kVirtual[]), so a game that ships its own libvulkan.so and does not need\n");
         printf("    to render (compute-only, or falls back to GLES) would still load — but a\n");
@@ -385,18 +513,28 @@ int main(int argc, char **argv) {
             int bridge = eglBridge();
             printf("    Vulkan instance created; physical devices: %u.\n", g_vkDevices);
             if (!vulkanOnly) {
-                if (bridge == 1)
-                    printf("    EGLImage bridge feasible: KHR image path (eglCreateImageKHR and the\n"
-                           "    display's EGL_KHR_image_base).\n");
-                else if (bridge == 2)
-                    printf("    EGLImage bridge possible only through dma-buf import (eglCreateImageKHR\n"
-                           "    and display EGL_EXT_image_dma_buf_import); the Vulkan side then needs\n"
-                           "    VK_EXT_external_memory_dma_buf.\n");
-                else if (bridge == 0)
+                if (bridge == BRIDGE_DMABUF)
+                    printf("    EGLImage bridge feasible: dma-buf import path (eglCreateImageKHR,\n"
+                           "    EGL_EXT_image_dma_buf_import, and Vulkan's VK_EXT_external_memory_dma_buf +\n"
+                           "    VK_KHR_external_memory_fd).\n");
+                else if (bridge == BRIDGE_EGL_ONLY)
+                    printf("    EGLImage bridge NOT feasible: EGL can import a dma-buf, but the Vulkan\n"
+                           "    device does not expose VK_EXT_external_memory_dma_buf +\n"
+                           "    VK_KHR_external_memory_fd, so it cannot export its images.\n");
+                else if (bridge == BRIDGE_PIXMAP_ONLY)
+                    printf("    EGLImage bridge NOT feasible: only the EGL_KHR_image_pixmap target is\n"
+                           "    present, which gives Vulkan no export path; dma-buf import is missing.\n");
+                else if (bridge == BRIDGE_NONE)
                     printf("    EGLImage bridge NOT feasible: no create function with the display's\n"
                            "    KHR image base, and no EGL_EXT_image_dma_buf_import.\n");
-                else
+                else if (g_eglRc != 0)
                     printf("    EGLImage bridge unknown: could not read the firmware's EGL extensions.\n");
+                else
+                    printf("    EGLImage bridge unknown: the device's extensions could not be queried,\n"
+                           "    so a Vulkan export path cannot be confirmed.\n");
+                if (g_vkExtFlags & VK_EXT_MEM_AHB)
+                    printf("    The device exposes VK_ANDROID_external_memory_android_hardware_buffer;\n"
+                           "    AndroidRT implements no AHardwareBuffer JNI, so that path is not usable.\n");
             }
             printf("    Next step: try a Vulkan game APK with ANDROIDPAK_MISSING=zero.\n");
             printf("    If it fails at vkCreateSwapchainKHR / vkCreateAndroidSurface, the swapchain\n");

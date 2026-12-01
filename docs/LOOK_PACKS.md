@@ -76,12 +76,28 @@ names) and **Pocket Tags** (OLED black, lime accent, short names). The built-in
 
 A picture is named after its console in any of the usual ways, in any case:
 the TrimUI `Emus` folder name (`FC`, `SFC`, `MD`, `GBA`, `PS`), JukaHub's name
-(`Mega Drive.png`, `Game Boy Advance.png`), a short name (`gba.png`) or an
-emulator (`mupen64plus.png`). PNG or JPEG, up to 4 MB and 4096×4096 each.
+(`Mega Drive.png`, `Game Boy Advance.png`), a short name (`gba.png`), an
+emulator (`mupen64plus.png`) or the stock theme's prefix (`ic-gba.png`). PNG or
+JPEG, up to 4 MB and 4096×4096 each. A set's background sheets (`bg-gba.png`
+beside `ic-gba.png`) are not icons and are skipped.
 Consoles that share one glyph in JukaHub (Mega Drive, Sega CD and 32X; NES and
 Famicom Disk System) show the main console's picture (`MD`, `FC`). A console
 the pack has no picture for keeps its vector glyph. Pictures are scaled once
 to the size they are drawn at, away from the screen's thread.
+
+### The stock theme folder
+
+The firmware's own `<SD>/Emus/_theme` is listed as a pack of its own (**TrimUI
+theme (Emus/_theme)**), so a set made for the stock launcher — nco-design's
+[`TSPS-emu-set-flat`](https://github.com/nco-design/TSPS-emu-set-flat), which is
+`ic-<emu>.png` beside `bg-<emu>.png` — works where its own README puts it: paste
+it into `Emus/_theme` and pick that pack. Nothing has to be copied into `Icons`
+first. A folder named `_theme` inside `Icons` is read instead, if one exists.
+
+Two hardware names a stock set may carry have no tile of their own in JukaHub —
+Game & Watch (`ic-gw.png`) and WonderSwan (`ic-wsc.png`), which draw the generic
+glyph — so their pictures are not used: a pack picture stands in for a console's
+own glyph, it does not create one.
 
 ## Console names
 

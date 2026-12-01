@@ -56,11 +56,11 @@ var iconEmuRules = [...]iconEmuRule{
 	{"emu-saturn", []string{"yabause", "yabasanshiro", "kronos", "saturn", "segasaturn", "ss"}},
 	{"emu-pce", []string{"pcengine", "turbografx", "turbografx16", "tg16", "supergrafx", "sgx", "pcfx", "pce"}},
 	{"emu-neogeo", []string{"neogeo", "neocd", "ngp", "ngpc", "race"}},
-	{"emu-arcade", []string{"mame2000", "mame2003", "mame2010", "mame2015", "mame2016", "mame", "fbneo", "fbalpha", "finalburn", "fba", "arcade", "cps1", "cps2", "cps3", "naomi", "atomiswave"}},
+	{"emu-arcade", []string{"mame2000", "mame2003", "mame2010", "mame2015", "mame2016", "mame", "fbneo", "fbalpha", "finalburn", "fba", "arcade", "cps1", "cps2", "cps3", "naomi", "atomiswave", "pgm", "polygame"}},
 	{"emu-atari", []string{"stella", "atari", "a2600", "a5200", "a7800", "prosystem", "handy", "lynx", "virtualjaguar", "jaguar"}},
 	// Homebrew engines with no hardware to draw, and the Tandy CoCo (a
 	// cartridge computer with no glyph of its own): the cartridge glyph.
-	{"rom", []string{"tic80", "easyrpg", "openbor", "xroar", "coco"}},
+	{"rom", []string{"tic80", "pico8", "easyrpg", "openbor", "xroar", "coco"}},
 	{"emu-retroarch", []string{"retroarch", "libretro"}},
 }
 

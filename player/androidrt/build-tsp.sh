@@ -85,7 +85,7 @@ $CC $CFLAGS -DJUKAHUB_EVDEV $VERSION_DEF -I"$SRC" \
     "$SRC/apkmeta.c" "$SRC/launchkind.c" "$SRC/device.c" "$SRC/evdev.c" "$SRC/gamepadmap.c" "$SRC/logshim.c" "$SRC/openslessim.c" "$SRC/aaudiosim.c" "$SRC/surface.c" "$SRC/eglpath.c" \
     "$SRC/eglpresent.c" \
     "$SRC/dlport.c" "$SRC/elfdyn.c" "$SRC/bionicld.c" "$SRC/bioniccompat.c" "$SRC/bionicpthread.c" \
-    "$SRC/bionicjmp.S" "$SRC/sysprops.c" "$SRC/vulkan.c" \
+    "$SRC/bionicjmp.S" "$SRC/sysprops.c" "$SRC/vulkan.c" "$SRC/vulkanbridge.c" \
     -o "$OUT/loader" -pthread -ldl -lm -Wl,--export-dynamic
 echo "  loader"
 

@@ -7,10 +7,16 @@ package main
 // (Icons/Burst!/Emus/MD.png) and that is read first; a flat folder of PNGs
 // works too. A picture may be named the way anything else names the console —
 // the canonical name ("Mega Drive.png"), a TrimUI Emus folder (FC, SFC, MD,
-// GBA, PS), a short name (gba.png) or an emulator ("mupen64plus.png") — in any
-// case, because iconEmuMatch (iconemu.go) reads the file name the way it reads
-// every emulator tile's. An optional pack.json gives a display name and an
-// author.
+// GBA, PS), a short name (gba.png), an emulator ("mupen64plus.png") or the
+// stock theme's own prefix (ic-gba.png) — in any case, because iconEmuMatch
+// (iconemu.go) reads the file name the way it reads every emulator tile's. A
+// set's background sheets (bg-gba.png beside ic-gba.png) are not icons and are
+// skipped. An optional pack.json gives a display name and an author.
+//
+// The firmware's own theme folder, <SD>/Emus/_theme, is read as a pack of its
+// own: that is where a stock TrimUI icon set is installed (nco-design's
+// TSPS-emu-set-flat and the like), so following such a set's README is enough
+// — no file has to be copied into Icons/ first.
 //
 // Settings → Theme & look → Console icons picks JukaHub's vector glyphs or an
 // installed pack. With a pack on, every place that draws a console's emu-*
@@ -43,6 +49,11 @@ const (
 	iconPackMaxFiles = 1024
 	// iconPackMaxFileBytes bounds one picture.
 	iconPackMaxFileBytes = 4 << 20
+	// iconPackThemeFolder is the firmware's own theme folder under Emus/, read
+	// as a pack without being copied into Icons/ first.
+	iconPackThemeFolder = "_theme"
+	// iconPackThemeName is how that pack is listed.
+	iconPackThemeName = "TrimUI theme (Emus/_theme)"
 	// iconPackRescanEvery is how stale the list of packs may get while the
 	// Settings row is on screen.
 	iconPackRescanEvery = 10 * time.Second
@@ -84,6 +95,9 @@ var iconPackLoad struct {
 // iconPackRootOverride redirects the Icons folder for tests.
 var iconPackRootOverride string
 
+// iconPackThemeRootOverride redirects the firmware's _theme folder for tests.
+var iconPackThemeRootOverride string
+
 // iconPacksRoot is <SD>/Icons.
 func iconPacksRoot() string {
 	if iconPackRootOverride != "" {
@@ -119,6 +133,7 @@ func iconPackCleanName(v string) string {
 // when a pack has pictures for several of its consoles (MD over SEGACD, FC
 // over FDS, ARCADE over MAME).
 var iconPackPreferred = map[string][]string{
+	"rom":         {"pico8", "tic80", "easyrpg", "openbor"},
 	"emu-genesis": {"md", "megadrive", "genesis"},
 	"emu-nes":     {"fc", "nes", "famicom"},
 	"emu-snes":    {"sfc", "snes", "supernintendo", "superfamicom"},
@@ -162,6 +177,62 @@ func iconPackCompact(stem string) string {
 		}
 	}
 	return b.String()
+}
+
+// iconPackStem is a file stem without a stock theme's marker: such a set names
+// the console after the dash (ic-gba.png, bg-gba.png), so the rest of the name
+// is what matches a console and what ranks it.
+func iconPackStem(stem string) string {
+	lower := strings.ToLower(strings.TrimSpace(stem))
+	for _, prefix := range []string{"ic-", "ic_", "bg-", "bg_"} {
+		if strings.HasPrefix(lower, prefix) {
+			if rest := strings.TrimSpace(stem[len(prefix):]); rest != "" {
+				return rest
+			}
+		}
+	}
+	return stem
+}
+
+// iconPackTakesGlyph reports whether a pack's picture may stand in for glyph:
+// the system glyphs, plus the cartridge glyph the homebrew engines draw.
+func iconPackTakesGlyph(glyph string) bool {
+	if glyph == "" || glyph == "emu-generic" || glyph == "emu-retroarch" {
+		return false
+	}
+	return strings.HasPrefix(glyph, "emu-") || glyph == "rom"
+}
+
+// iconPackBackdrop reports whether a file is one of a set's background sheets
+// (bg-md.png beside ic-md.png). A stock theme folder carries both, and a
+// background is not a console picture.
+func iconPackBackdrop(stem string) bool {
+	compact := iconPackCompact(stem)
+	return len(compact) > 2 && strings.HasPrefix(compact, "bg")
+}
+
+// iconPackThemeDir is the firmware's own theme folder, on the card first and
+// then in the firmware tree, or "" when it is not there.
+func iconPackThemeDir() string {
+	if iconPackThemeRootOverride != "" {
+		return iconPackThemeRootOverride
+	}
+	for _, root := range deviceEmuRoots {
+		dir := filepath.Join(root, iconPackThemeFolder)
+		if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+			return dir
+		}
+	}
+	return ""
+}
+
+// iconPackFolderDir is where a pack's folder lives: the firmware's _theme is
+// the one pack outside Icons/.
+func iconPackFolderDir(folder string) string {
+	if folder == iconPackThemeFolder {
+		return iconPackThemeDir()
+	}
+	return filepath.Join(iconPacksRoot(), folder)
 }
 
 // iconPackIconDir is where a pack keeps its pictures: an Emus folder inside
@@ -217,14 +288,15 @@ func iconPackRead(dir, folder string) (iconPackInfo, map[string]string) {
 			continue
 		}
 		stem := strings.TrimSuffix(name, filepath.Ext(name))
-		if strings.EqualFold(stem, "preview") {
+		if strings.EqualFold(stem, "preview") || iconPackBackdrop(stem) {
 			continue
 		}
-		glyph := iconEmuMatch(stem)
-		if !strings.HasPrefix(glyph, "emu-") || glyph == "emu-generic" || glyph == "emu-retroarch" {
+		stemName := iconPackStem(stem)
+		glyph := iconEmuMatch(stemName)
+		if !iconPackTakesGlyph(glyph) {
 			continue
 		}
-		rank := iconPackRank(glyph, iconPackCompact(stem))
+		rank := iconPackRank(glyph, iconPackCompact(stemName))
 		if old, ok := ranks[glyph]; ok && old <= rank {
 			continue
 		}
@@ -248,11 +320,9 @@ func iconPackReadManifest(path string) ([]byte, bool) {
 // iconPackScan lists the packs in root: folders with at least one console
 // picture, by name.
 func iconPackScan(root string) []iconPackInfo {
-	items, err := os.ReadDir(root)
-	if err != nil {
-		return nil
-	}
+	items, _ := os.ReadDir(root)
 	var out []iconPackInfo
+	themeListed := false
 	for _, it := range items {
 		if len(out) >= iconPackMaxPacks {
 			break
@@ -265,7 +335,19 @@ func iconPackScan(root string) []iconPackInfo {
 		if info.Count == 0 {
 			continue
 		}
+		if info.Folder == iconPackThemeFolder {
+			themeListed = true
+		}
 		out = append(out, info)
+	}
+	// The firmware's theme folder is a pack the card already has: a stock icon
+	// set installed the way its README says (Emus/_theme) shows up here without
+	// being copied anywhere.
+	if dir := iconPackThemeDir(); dir != "" && !themeListed {
+		if info, _ := iconPackRead(dir, iconPackThemeFolder); info.Count > 0 {
+			info.Name = iconPackThemeName
+			out = append(out, info)
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
 	return out
@@ -307,7 +389,16 @@ func iconPackSync(c *Config) {
 		return
 	}
 	go func() {
-		_, files := iconPackRead(filepath.Join(iconPacksRoot(), want), want)
+		dir := iconPackFolderDir(want)
+		if dir == "" {
+			iconPackLoad.mu.Lock()
+			if gen == iconPackLoad.gen {
+				iconPackCurrent.Store(nil)
+			}
+			iconPackLoad.mu.Unlock()
+			return
+		}
+		_, files := iconPackRead(dir, want)
 		iconPackLoad.mu.Lock()
 		defer iconPackLoad.mu.Unlock()
 		if gen != iconPackLoad.gen {
@@ -341,7 +432,7 @@ func iconPackOptions(c *Config) []setOption {
 	if !listed {
 		// The chosen pack's folder is gone or not scanned yet: still a stop,
 		// so the row does not jump to another pack on the next press.
-		opts = append(opts, setOption{Value: cur, Label: cur, Note: "Not found in Icons on the card"})
+		opts = append(opts, setOption{Value: cur, Label: cur, Note: "Not found on the card"})
 	}
 	return opts
 }
@@ -364,7 +455,7 @@ func iconPackLabel(c *Config) string {
 func iconPackRow() setRow {
 	return setRow{
 		ID: iconPackKey, Label: "Console icons", Kind: setKindChoice,
-		Detail:     setStatic("The pictures consoles wear on Games, Home and Emulators: JukaHub's vector glyphs, or an icon pack from the card's Icons folder (Icons/<pack>/Emus/MD.png, the CrossMix layout, or a flat folder of PNGs named after each console). A console the pack has no picture for keeps its glyph."),
+		Detail:     setStatic("The pictures consoles wear on Games, Home and Emulators: JukaHub's vector glyphs, or an icon pack from the card's Icons folder (Icons/<pack>/Emus/MD.png, the CrossMix layout, or a flat folder of PNGs named after each console). A stock theme folder (Emus/_theme) is listed as a pack too, so a TrimUI icon set works where its own README installs it. A console the pack has no picture for keeps its glyph."),
 		Options:    iconPackOptions,
 		Sheet:      iconPackOptions,
 		SheetValue: iconPackValue,

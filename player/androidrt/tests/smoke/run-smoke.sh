@@ -486,7 +486,7 @@ $SRC/jnienv.c $SRC/jnibase.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/s
 $SRC/inflate.c $SRC/apkmeta.c $SRC/launchkind.c \
 $SRC/wavmix.c $SRC/oggvorbis.c \
 $SRC/device.c $SRC/logshim.c $SRC/openslessim.c $SRC/aaudiosim.c $SRC/surface.c $SRC/eglpath.c $SRC/eglpresent.c $SRC/dlport.c \
-$SRC/elfdyn.c $SRC/bionicld.c $SRC/bioniccompat.c $SRC/bionicpthread.c $SRC/bionicjmp.S $SRC/sysprops.c $SRC/vulkan.c"
+$SRC/elfdyn.c $SRC/bionicld.c $SRC/bioniccompat.c $SRC/bionicpthread.c $SRC/bionicjmp.S $SRC/sysprops.c $SRC/vulkan.c $SRC/vulkanbridge.c"
 LOADER="$WORK/loader"
 echo "== building the runner =="
 $CC -O1 -g -std=gnu11 $WARN -fvisibility=hidden -I"$SRC" \
@@ -762,7 +762,7 @@ ln -sf "$WORK/libfakevulkan.so" "$WORK/vkscan/libvulkan.so.1"
 run_to "$WORK/vulkan-scan.log" env LD_LIBRARY_PATH="$WORK/vkscan" "$LOADER" --scan "$STAGED/lib/arm64-v8a/libfakevulkangame.so"
 expect_rc "the scan of a Vulkan game's library finishes" 2
 expect "the scan binds every core Vulkan import through the host loader" "$WORK/vulkan-scan.log" \
-    "bound 10 imports: 1 compat, 0 bundled, 0 fallback, 8 host, 0 weak-null"
+    "bound 13 imports: 1 compat, 0 bundled, 0 fallback, 11 host, 0 weak-null"
 expect "the scan names only the deliberately absent import" "$WORK/vulkan-scan.log" \
     "undefined symbol: vkAbsentVulkanFunction"
 expect_not "the scan leaves no core Vulkan import undefined" "$WORK/vulkan-scan.log" "undefined symbol: vkCreateInstance"
@@ -773,7 +773,7 @@ run_to "$WORK/vulkan-scan-override.log" env ANDROIDPAK_VULKAN_LIB="$WORK/libfake
     "$LOADER" --scan "$STAGED/lib/arm64-v8a/libfakevulkangame.so"
 expect_rc "the scan with an ANDROIDPAK_VULKAN_LIB override finishes" 2
 expect "the scan binds through the named loader" "$WORK/vulkan-scan-override.log" \
-    "bound 10 imports: 1 compat, 0 bundled, 0 fallback, 8 host, 0 weak-null"
+    "bound 13 imports: 1 compat, 0 bundled, 0 fallback, 11 host, 0 weak-null"
 expect_not "the override scan misses no Vulkan library" "$WORK/vulkan-scan-override.log" \
     "missing library: libvulkan.so"
 run_to "$WORK/vulkan-scan-badoverride.log" env ANDROIDPAK_VULKAN_LIB=/nonexistent/libvulkan.so.1 \
@@ -800,11 +800,15 @@ expect "the probe's verdict says an instance came up" "$WORK/vulkan_probe_fake.l
 # EGL is two questions: the client extension string (whether eglCreateImageKHR
 # exists) and the initialized display's string (which image targets it has).
 # Match whole tokens: EGL_KHR_image_base is not EGL_KHR_image, and
-# EGL_EXT_image_dma_buf_import_extra is not EGL_EXT_image_dma_buf_import.
+# EGL_EXT_image_dma_buf_import_extra is not EGL_EXT_image_dma_buf_import. The
+# verdict is two-sided: EGL importing a dma-buf only helps if the Vulkan device
+# can export one (VK_EXT_external_memory_dma_buf + VK_KHR_external_memory_fd).
 $CC -O1 -g -std=gnu11 $WARN -I"$SRC" -fPIC -shared "$HERE/mock_gpu.c" -o "$WORK/libmockgpu.so"
-run_to "$WORK/vulkan_probe_egl.log" env "$FAKEVK" ANDROIDPAK_EGL_LIB="$WORK/libmockgpu.so" \
+run_to "$WORK/vulkan_probe_egl.log" env "$FAKEVK" FAKE_VK_EXTERNAL_MEMORY=1 \
+    ANDROIDPAK_EGL_LIB="$WORK/libmockgpu.so" \
     MOCKGPU_EGL_CLIENT_EXTS="EGL_EXT_platform_base EGL_KHR_image" \
-    MOCKGPU_EGL_DISPLAY_EXTS="EGL_KHR_image_base EGL_KHR_gl_colorspace" "$WORK/vulkan_probe"
+    MOCKGPU_EGL_DISPLAY_EXTS="EGL_KHR_image_base EGL_EXT_image_dma_buf_import EGL_KHR_gl_colorspace" \
+    "$WORK/vulkan_probe"
 expect_rc "the probe measures the mock EGL" 0
 expect "the probe names the EGL it measured" "$WORK/vulkan_probe_egl.log" "EGL: $WORK/libmockgpu.so"
 expect "the probe prints the client extensions" "$WORK/vulkan_probe_egl.log" \
@@ -814,14 +818,54 @@ expect "the client list is the library's" "$WORK/vulkan_probe_egl.log" \
 expect "the probe prints the display extensions separately" "$WORK/vulkan_probe_egl.log" \
     "EGL display extensions (initialized display):"
 expect "the display list is the display's" "$WORK/vulkan_probe_egl.log" \
-    "EGL_KHR_image_base EGL_KHR_gl_colorspace"
+    "EGL_KHR_image_base EGL_EXT_image_dma_buf_import EGL_KHR_gl_colorspace"
 expect "client EGL_KHR_image is present" "$WORK/vulkan_probe_egl.log" "EGL_KHR_image (client): yes"
-expect "the KHR image path is feasible" "$WORK/vulkan_probe_egl.log" \
-    "EGLImage bridge feasible: KHR image path"
+expect "the device advertises the dma-buf export extensions" "$WORK/vulkan_probe_egl.log" \
+    "device external memory: VK_KHR_external_memory, VK_KHR_external_memory_fd, VK_EXT_external_memory_dma_buf"
+expect "the dma-buf bridge is feasible on both sides" "$WORK/vulkan_probe_egl.log" \
+    "EGLImage bridge feasible: dma-buf import path"
 expect_count "the client list is read once" "$WORK/vulkan_probe_egl.log" 1 \
     "EGL client extensions (EGL_NO_DISPLAY):"
 expect_count "the display list is read once" "$WORK/vulkan_probe_egl.log" 1 \
     "EGL display extensions (initialized display):"
+# The same EGL without a Vulkan export path is not a bridge: an EGL-only answer
+# must not be sold as feasible.
+run_to "$WORK/vulkan_probe_egl_eglonly.log" env "$FAKEVK" ANDROIDPAK_EGL_LIB="$WORK/libmockgpu.so" \
+    MOCKGPU_EGL_CLIENT_EXTS="EGL_EXT_platform_base EGL_KHR_image" \
+    MOCKGPU_EGL_DISPLAY_EXTS="EGL_KHR_image_base EGL_EXT_image_dma_buf_import" \
+    "$WORK/vulkan_probe"
+expect_rc "the probe measures an EGL with no Vulkan export path" 0
+expect "the device reports no export extensions" "$WORK/vulkan_probe_egl_eglonly.log" \
+    "device external memory: none of the export extensions"
+expect "the EGL-only path is refused" "$WORK/vulkan_probe_egl_eglonly.log" \
+    "EGL can import a dma-buf, but the Vulkan"
+expect_not "the EGL-only path is not called feasible" "$WORK/vulkan_probe_egl_eglonly.log" \
+    "EGLImage bridge feasible"
+# An EGL 1.4 that cannot answer the client-extension query is still usable when
+# the create function resolves and the display has the target: the client token
+# is informative, not the test.
+run_to "$WORK/vulkan_probe_egl_noquery.log" env "$FAKEVK" FAKE_VK_EXTERNAL_MEMORY=1 \
+    ANDROIDPAK_EGL_LIB="$WORK/libmockgpu.so" MOCKGPU_EGL_CLIENT_EXTS="" \
+    MOCKGPU_EGL_DISPLAY_EXTS="EGL_KHR_image_base EGL_EXT_image_dma_buf_import" \
+    "$WORK/vulkan_probe"
+expect_rc "the probe measures an EGL without a client query" 0
+expect "an unqueryable client list is said to be unknown" "$WORK/vulkan_probe_egl_noquery.log" \
+    "(not queryable — EGL 1.4 without EGL_EXT_client_extensions)"
+expect "the client token is unknown, not a false no" "$WORK/vulkan_probe_egl_noquery.log" \
+    "EGL_KHR_image (client): unknown"
+expect "the function and display still make the dma-buf path feasible" "$WORK/vulkan_probe_egl_noquery.log" \
+    "EGLImage bridge feasible: dma-buf import path"
+# A client string without EGL_KHR_image is not a barrier when eglCreateImageKHR
+# resolves (Mesa's client string has no such token and still supports images).
+run_to "$WORK/vulkan_probe_egl_notoken.log" env "$FAKEVK" FAKE_VK_EXTERNAL_MEMORY=1 \
+    ANDROIDPAK_EGL_LIB="$WORK/libmockgpu.so" MOCKGPU_EGL_CLIENT_EXTS="EGL_EXT_platform_base" \
+    MOCKGPU_EGL_DISPLAY_EXTS="EGL_KHR_image_base EGL_EXT_image_dma_buf_import" \
+    "$WORK/vulkan_probe"
+expect_rc "the probe measures a client string without the token" 0
+expect "the client token is reported absent" "$WORK/vulkan_probe_egl_notoken.log" \
+    "EGL_KHR_image (client): no"
+expect "the dma-buf path is feasible without the client token" "$WORK/vulkan_probe_egl_notoken.log" \
+    "EGLImage bridge feasible: dma-buf import path"
 run_to "$WORK/vulkan_probe_egl_prefix.log" env "$FAKEVK" ANDROIDPAK_EGL_LIB="$WORK/libmockgpu.so" \
     MOCKGPU_EGL_CLIENT_EXTS="EGL_KHR_image_base EGL_EXT_platform_base" \
     MOCKGPU_EGL_DISPLAY_EXTS="EGL_EXT_image_dma_buf_import_extra EGL_KHR_gl_colorspace" \
@@ -833,13 +877,19 @@ expect "a longer token is not the dma-buf extension" "$WORK/vulkan_probe_egl_pre
     "EGL_EXT_image_dma_buf_import (display): no"
 expect "with neither path the bridge is not feasible" "$WORK/vulkan_probe_egl_prefix.log" \
     "EGLImage bridge NOT feasible"
-run_to "$WORK/vulkan_probe_egl_dmabuf.log" env "$FAKEVK" ANDROIDPAK_EGL_LIB="$WORK/libmockgpu.so" \
-    MOCKGPU_EGL_CLIENT_EXTS="EGL_EXT_platform_base" \
-    MOCKGPU_EGL_DISPLAY_EXTS="EGL_EXT_image_dma_buf_import EGL_KHR_gl_colorspace" \
-    "$WORK/vulkan_probe"
-expect_rc "the probe measures a dma-buf-only mock EGL" 0
-expect "the dma-buf import path is named as the only one" "$WORK/vulkan_probe_egl_dmabuf.log" \
-    "possible only through dma-buf import"
+# Mesa's libEGL answers eglCreateImageKHR only through eglGetProcAddress; a
+# dlsym-only probe called a supported path unsupported. Hide the export and the
+# same extension set must still be feasible.
+$CC -O1 -g -std=gnu11 $WARN -I"$SRC" -fPIC -shared -DMOCKGPU_HIDE_CREATE_IMAGE \
+    "$HERE/mock_gpu.c" -o "$WORK/libmockgpu-proc.so"
+run_to "$WORK/vulkan_probe_egl_proc.log" env "$FAKEVK" FAKE_VK_EXTERNAL_MEMORY=1 \
+    ANDROIDPAK_EGL_LIB="$WORK/libmockgpu-proc.so" MOCKGPU_EGL_CLIENT_EXTS="EGL_EXT_platform_base" \
+    MOCKGPU_EGL_DISPLAY_EXTS="EGL_KHR_image_base EGL_EXT_image_dma_buf_import" "$WORK/vulkan_probe"
+expect_rc "the probe measures an EGL without the image export" 0
+expect "a function behind eglGetProcAddress is found" "$WORK/vulkan_probe_egl_proc.log" \
+    "eglCreateImageKHR: via eglGetProcAddress"
+expect "the dma-buf path is feasible through the proc address" "$WORK/vulkan_probe_egl_proc.log" \
+    "EGLImage bridge feasible: dma-buf import path"
 # Failure states: the verdict must match what the loader actually answered and
 # must not send the reader on to a game that cannot start.
 $CC -O1 -g -std=gnu11 $WARN -fPIC -shared -fvisibility=hidden -DFAKE_VK_NO_CREATE \
@@ -859,6 +909,19 @@ expect_not "no invented VkResult stands in for the missing export" "$WORK/vulkan
     "VK_NOT_READY"
 expect_not "no device enumeration gets no game advice" "$WORK/vulkan_probe_noenum.log" \
     "try a Vulkan game"
+# The Smart Pro's firmware loader is Vulkan 1.0 (no vkEnumerateInstanceVersion);
+# the probe must say 1.0 and ask the next question anyway.
+$CC -O1 -g -std=gnu11 $WARN -fPIC -shared -fvisibility=hidden -DFAKE_VK_NO_VERSION \
+    "$HERE/fake_vulkan.c" -o "$WORK/libfakevulkan-noversion.so" -Wl,-soname,libvulkan.so.1
+run_to "$WORK/vulkan_probe_noversion.log" env ANDROIDPAK_VULKAN_LIB="$WORK/libfakevulkan-noversion.so" \
+    "$WORK/vulkan_probe" --vulkan-only
+expect_rc "the probe finishes on a Vulkan 1.0 loader" 0
+expect "a 1.0 loader is named as such" "$WORK/vulkan_probe_noversion.log" \
+    "loader API version: 1.0 (vkEnumerateInstanceVersion not exported)"
+expect "a 1.0 loader still creates an instance" "$WORK/vulkan_probe_noversion.log" \
+    "vkCreateInstance: VK_SUCCESS"
+expect "a 1.0 loader still counts devices" "$WORK/vulkan_probe_noversion.log" \
+    "Vulkan instance created; physical devices: 1."
 run_to "$WORK/vulkan_probe_nocreate.log" env ANDROIDPAK_VULKAN_LIB="$WORK/libfakevulkan-nocreate.so" \
     "$WORK/vulkan_probe" --vulkan-only
 expect_rc "the probe finishes on a stub loader" 0
@@ -929,6 +992,60 @@ expect "the game's unresolved Vulkan import traps by name" "$WORK/vulkan-badover
 expect_not "a failed override binds no loader" "$WORK/vulkan-badoverride.log" "host libvulkan.so bound"
 expect_not "a failed override leaves the missing-symbol policy alone" "$WORK/vulkan-badoverride.log" \
     "ANDROIDPAK_MISSING=zero (Vulkan"
+
+# B2: the dispatch bridge. Without a present path an Android surface must be
+# refused, not advertised, and the report must say so.
+run_to "$WORK/vulkan-wsi-refuse.log" env "$FAKEVK" FAKE_VK_WSI=refuse FAKE_VK_EXT_SCAN=1 \
+    ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfakevulkangame.so ANDROIDRT_SMOKE_FRAMES=5 $TO "$LOADER"
+expect_rc "the Vulkan bridge refuses an Android surface without a present path" 0
+expect "the refusal names the missing present path" "$WORK/vulkan-wsi-refuse.log" \
+    "vkCreateAndroidSurfaceKHR refused (VK_ERROR_EXTENSION_NOT_PRESENT)"
+expect "the refusal names the EGLImage screen bridge" "$WORK/vulkan-wsi-refuse.log" \
+    "the EGLImage screen bridge is PLAN Part B3"
+expect "the game saw the refusal" "$WORK/vulkan-wsi-refuse.log" \
+    "an Android surface without a present path is refused"
+expect "android_surface is not advertised without a present path" "$WORK/vulkan-wsi-refuse.log" \
+    "instance extensions: 0, android=0"
+expect "the report counts the refusal" "$WORK/vulkan-wsi-refuse.log" \
+    "0 surface(s), 0 swapchain(s), 0 present(s), 1 refusal(s)"
+expect "the report names the bridge function the game asked for" "$WORK/vulkan-wsi-refuse.log" \
+    "vkCreateAndroidSurfaceKHR"
+
+# Asking for headless when the loader has no VK_EXT_headless_surface must be a
+# refusal with the reason, not a surface that cannot present.
+run_to "$WORK/vulkan-wsi-noheadless.log" env "$FAKEVK" FAKE_VK_WSI=refuse \
+    ANDROIDPAK_VULKAN_HEADLESS=1 ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfakevulkangame.so \
+    ANDROIDRT_SMOKE_FRAMES=5 $TO "$LOADER"
+expect_rc "a headless request without host support finishes" 0
+expect "a headless request without host support is refused" "$WORK/vulkan-wsi-noheadless.log" \
+    "ANDROIDPAK_VULKAN_HEADLESS is set but the loader has no VK_EXT_headless_surface"
+expect "the headless refusal creates no surface" "$WORK/vulkan-wsi-noheadless.log" \
+    "0 surface(s)"
+
+# The real host WSI: Mesa lavapipe's headless surface + swapchain. This is the
+# positive half on the host; the EGLImage screen path is Part B3 (device).
+VKREAL=/lib/x86_64-linux-gnu/libvulkan.so.1
+VKICD=/usr/share/vulkan/icd.d/lvp_icd.json
+if [ -e "$VKREAL" ] && [ -e "$VKICD" ]; then
+    run_to "$WORK/vulkan-wsi-headless.log" env ANDROIDPAK_VULKAN_LIB="$VKREAL" \
+        VK_ICD_FILENAMES="$VKICD" ANDROIDPAK_VULKAN_HEADLESS=1 FAKE_VK_WSI=1 FAKE_VK_EXT_SCAN=1 \
+        ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfakevulkangame.so ANDROIDRT_SMOKE_FRAMES=5 $TO "$LOADER"
+    expect_rc "the headless WSI run finishes cleanly" 0
+    expect "the bridge advertises VK_KHR_android_surface when headless can serve it" \
+        "$WORK/vulkan-wsi-headless.log" "android=1"
+    expect "the bridge creates a real headless surface" "$WORK/vulkan-wsi-headless.log" \
+        "headless surface created for the game's Android surface"
+    expect "the game created a swapchain through the host WSI" "$WORK/vulkan-wsi-headless.log" \
+        "the swapchain was created on the host WSI"
+    expect "the game presented a frame" "$WORK/vulkan-wsi-headless.log" \
+        "a frame was presented through the host WSI"
+    expect "the report counts the surface, swapchain and present" "$WORK/vulkan-wsi-headless.log" \
+        "1 surface(s), 1 swapchain(s), 1 present(s), 0 refusal(s)"
+    expect "the report names the dispatch names the game asked for" "$WORK/vulkan-wsi-headless.log" \
+        "vkCreateSwapchainKHR"
+else
+    fail "the host has a Vulkan loader + lavapipe ICD for the headless WSI test"
+fi
 
 # ── 6. android_native_app_glue contract ───────────────────────────────
 echo "== android_native_app_glue contract =="

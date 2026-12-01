@@ -96,7 +96,9 @@ androidrt/            (Apps/JukaHub/androidrt, Apps/AndroidRT, or JUKAHUB_ANDROI
   launch.sh           the launcher form (used when `loader` is missing)
   surface-probe       the milestone-3 GPU stack measurement
   vulkan-probe        the Vulkan readiness measurement: creates an instance,
-                      counts physical devices, checks EGL KHR image extensions
+                      counts physical devices, reads the device's export
+                      extensions, checks EGL's image support, and says whether
+                      the two-sided dma-buf bridge is feasible
   props.txt.example   ro.* property overrides (copy to props.txt)
   BUILDINFO.txt       CI packages only: sources, compiler, glibc ceiling, SHA-256s
   SHA256SUMS          CI packages only: every other file, checked before an install
@@ -157,11 +159,35 @@ enumeration, failed enumeration, zero devices) each get a distinct verdict and
 no “try a game” advice, so a stubbed or driverless Vulkan import cannot pass
 silently. The probe's EGL half asks the client and display extension strings
 separately — `EGL_KHR_image` is a client extension, `EGL_KHR_image_base` and
-`EGL_EXT_image_dma_buf_import` are display extensions — matches whole tokens,
+`EGL_EXT_image_dma_buf_import` are display extensions — resolves
+`eglCreateImageKHR` by export or through `eglGetProcAddress` (Mesa answers only
+the latter), matches whole tokens,
 and loads the EGL through the present layer's own search (`src/eglpath.c`).
-`loader --scan` binds the same loader a run does, so `ANDROIDPAK_VULKAN_LIB`
-and a failed override mean the same thing to both. This is the host half of
-`PLAN_2026-12-30.md` Part A; a real device and a present bridge are Part B.
+It also reads the physical device's export extensions and only calls the
+bridge feasible when both sides match: EGL can import a dma-buf **and** the
+Vulkan device exposes `VK_EXT_external_memory_dma_buf` +
+`VK_KHR_external_memory_fd`. An EGL-only match, a pixmap-only EGL, an
+unreadable device list and a failed EGL read each get their own line; an
+AHardwareBuffer extension is noted as unusable (no AHB JNI exists). The smoke
+fakes cover a Vulkan 1.0 loader with no `vkEnumerateInstanceVersion`, a
+loader without `vkEnumeratePhysicalDevices`, and a device whose extensions
+are present or absent; Ubuntu's real Mesa loader + lavapipe reports the full
+two-sided path. `loader --scan` binds the same loader a run does, so
+`ANDROIDPAK_VULKAN_LIB` and a failed override mean the same thing to both.
+This is the host half of `PLAN_2026-12-30.md` Part A. Part B2 is the dispatch
+bridge (`src/vulkanbridge.c`): it installs the ProcAddr/CreateInstance and
+Android-surface/swapchain entry points through the compat overrides, advertises
+`VK_KHR_android_surface` only when it can serve it, and prints a per-run
+`dispatch:` report of the names the game asked for and whether each resolved.
+With `ANDROIDPAK_VULKAN_HEADLESS=1` and a loader that exports
+`VK_EXT_headless_surface` (Ubuntu's lavapipe in the suite), an Android surface
+becomes a real headless `VkSurfaceKHR` and the game's swapchain, acquire and
+present run on the host's real WSI — a host harness that presents to nothing.
+Without that path the surface is refused with
+`VK_ERROR_EXTENSION_NOT_PRESENT` and the log names the missing EGLImage screen
+bridge, so no present capability is claimed. That screen bridge (dma-buf export
+from Vulkan, `eglCreateImageKHR`, present through the EGL layer) is Part B3 and
+still needs the Smart Pro: this host's software EGL refused a dma-buf import.
 
 The **SoundPool path** has its own check, `tests/smoke/wavmix_test.c`: it
 builds the WAV variants a title ships (16-bit mono at 48 kHz, 8-bit stereo at

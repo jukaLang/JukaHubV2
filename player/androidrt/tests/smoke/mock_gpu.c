@@ -436,9 +436,18 @@ static void *glesObject(void) {
     if (!h) h = dlopen("libGLESv2.so", RTLD_NOW | RTLD_GLOBAL);
     return h;
 }
+/* -DMOCKGPU_HIDE_CREATE_IMAGE keeps eglCreateImageKHR out of the library's
+ * exports (like Mesa's libEGL) while eglGetProcAddress still answers it, so
+ * the Vulkan probe's proc-address fallback is testable. */
+#ifdef MOCKGPU_HIDE_CREATE_IMAGE
+static void *mockCreateImageKHR(EGLDisplay, EGLContext, EGLenum, void *, const EGLint *);
+#endif
 EXPORT void *eglGetProcAddress(const char *name) {
     void *p, *h;
     if (!name) return NULL;
+#ifdef MOCKGPU_HIDE_CREATE_IMAGE
+    if (strcmp(name, "eglCreateImageKHR") == 0) return (void *)mockCreateImageKHR;
+#endif
     p = dlsym(RTLD_DEFAULT, name);
     if (p) return p;
     h = selfObject();
@@ -561,9 +570,16 @@ EXPORT void *eglCreateImage(EGLDisplay dpy, EGLContext ctx, EGLenum target, void
     (void)attribs;
     return NULL;
 }
-EXPORT void *eglCreateImageKHR(EGLDisplay dpy, EGLContext ctx, EGLenum target, void *buffer, const EGLint *attribs) {
+static void *mockCreateImageKHR(EGLDisplay dpy, EGLContext ctx, EGLenum target, void *buffer,
+                                const EGLint *attribs) {
     return eglCreateImage(dpy, ctx, target, buffer, attribs);
 }
+#ifndef MOCKGPU_HIDE_CREATE_IMAGE
+EXPORT void *eglCreateImageKHR(EGLDisplay dpy, EGLContext ctx, EGLenum target, void *buffer,
+                               const EGLint *attribs) {
+    return mockCreateImageKHR(dpy, ctx, target, buffer, attribs);
+}
+#endif
 EXPORT EGLBoolean eglDestroyImage(EGLDisplay dpy, void *image) {
     (void)dpy;
     (void)image;

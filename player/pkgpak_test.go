@@ -131,6 +131,91 @@ func TestPkgAdaptPaksRootLevelPak(t *testing.T) {
 	}
 }
 
+// A pak zipped with its own files at the top often has no pak.json at all
+// (Boombrick and SideB in the Pak Store ship none): the launcher script is
+// then the only sign the package folder is a pak, and without this it
+// installed to a folder that published nothing.
+func TestPkgAdaptPaksRootLevelPakWithoutManifest(t *testing.T) {
+	withPakEnv(t, "tg5040", "brick")
+	pkg := filepath.Join(t.TempDir(), "Boombrick")
+	writePak(t, pkg, "#!/bin/sh\necho hi\n")
+	os.WriteFile(filepath.Join(pkg, "LICENSE"), []byte("MIT\n"), 0o644)
+
+	got := pkgAdaptPaks(pkg)
+	if len(got) != 1 || got[0] != "." {
+		t.Fatalf("adapted %v", got)
+	}
+	cfg, _ := os.ReadFile(filepath.Join(pkg, "config.json"))
+	if !strings.Contains(string(cfg), `"label":"Boombrick"`) {
+		t.Errorf("config.json = %s", cfg)
+	}
+	if orig, _ := os.ReadFile(filepath.Join(pkg, pkgPakSource)); string(orig) != "#!/bin/sh\necho hi\n" {
+		t.Errorf("original script changed: %q", orig)
+	}
+
+	apps := t.TempDir()
+	done, err := pkgPublishApps(pkg, apps, "Boombrick")
+	if err != nil || len(done) != 1 || done[0] != "Boombrick" {
+		t.Fatalf("published %v, %v", done, err)
+	}
+	for _, f := range []string{"launch.sh", "launch.pak.sh", "config.json", "bin/tg5040/tool", pkgAppMarker} {
+		if _, err := os.Stat(filepath.Join(apps, "Boombrick", filepath.FromSlash(f))); err != nil {
+			t.Errorf("missing %s: %v", f, err)
+		}
+	}
+}
+
+// A .pakz release is a zip of the whole card tree — Tools/h700/Name.pak next to
+// Tools/tg5040/Name.pak — and unpacked as one package it must publish exactly
+// one app, the one built for this device (CheatDownloaderOffline.pakz in the
+// Pak Store carries four platform trees).
+func TestPkgExtractPakzPublishesThisPlatformOnly(t *testing.T) {
+	withPakEnv(t, "tg5040", "smartpro")
+	pak := func(platform string) [][2]string {
+		dir := "Tools/" + platform + "/Clock.pak/"
+		return [][2]string{
+			{dir + "pak.json", `{"name":"Clock","platforms":["tg5040","tg5050","h700"]}`},
+			{dir + "launch.sh", "#!/bin/sh\necho " + platform + "\n"},
+			{dir + "bin/" + platform + "/clock", "elf " + platform},
+		}
+	}
+	entries := append(append(append(pak("h700"), pak("tg5050")...), pak("tg5040")...),
+		[2]string{"Tools/tg5040/.media/Clock.png", "png"})
+	archive := pkgTestZip(t, entries...)
+
+	root := t.TempDir()
+	dl := filepath.Join(root, "download")
+	if err := os.WriteFile(dl, archive, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stage := filepath.Join(root, "stage")
+	if _, err := pkgExtractZip(t.Context(), dl, stage); err != nil {
+		t.Fatalf("extract: %v", err)
+	}
+	apps := t.TempDir()
+	done, err := pkgPublishApps(stage, apps, "Clock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(done) != 1 || done[0] != "Clock.pak" {
+		t.Fatalf("published %v", done)
+	}
+	for _, f := range []string{"launch.sh", "launch.pak.sh", "config.json", "bin/tg5040/clock"} {
+		if _, err := os.Stat(filepath.Join(apps, "Clock.pak", filepath.FromSlash(f))); err != nil {
+			t.Errorf("missing %s: %v", f, err)
+		}
+	}
+	if got, _ := os.ReadFile(filepath.Join(apps, "Clock.pak", pkgPakSource)); string(got) != "#!/bin/sh\necho tg5040\n" {
+		t.Errorf("the app is not the tg5040 pak: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(stage, "Tools", "h700", "Clock.pak", "config.json")); err == nil {
+		t.Error("the h700 pak was adapted too")
+	}
+	if _, err := os.Stat(filepath.Join(stage, "Tools", "tg5050", "Clock.pak", "config.json")); err == nil {
+		t.Error("the tg5050 pak was adapted too")
+	}
+}
+
 func TestPkgAdaptPaksSkipsOtherPlatform(t *testing.T) {
 	withPakEnv(t, "tg5040", "")
 	pkg := t.TempDir()

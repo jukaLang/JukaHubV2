@@ -123,11 +123,20 @@ func pkgPublishApps(pkgDir, appsDir, key string) ([]string, error) {
 	pkgAdaptPaks(pkgDir)
 	var done []string
 	var firstErr error
+	// A .pakz for several devices carries the same pak under more than one
+	// Tools/<platform>/ folder; pkgAdaptPaks leaves the other platforms alone,
+	// but two paks of one package that are both ours must not overwrite each
+	// other in Apps either.
+	seen := make(map[string]bool)
 	for _, rel := range pkgFindStockApps(pkgDir) {
 		name := pkgAppDestName(rel, key)
 		if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") || strings.ContainsAny(name, `/\`) {
 			continue
 		}
+		if seen[strings.ToLower(name)] {
+			continue
+		}
+		seen[strings.ToLower(name)] = true
 		dest := filepath.Join(appsDir, name)
 		if _, err := os.Lstat(dest); err == nil {
 			owner, _ := os.ReadFile(filepath.Join(dest, pkgAppMarker))

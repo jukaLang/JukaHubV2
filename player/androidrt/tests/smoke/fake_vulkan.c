@@ -18,7 +18,10 @@
  * 0x5e6f7a8b) so a log reader can tell it was this fake, not a real loader.
  * Build with -DFAKE_VK_NO_CREATE for a stub loader without vkCreateInstance, or
  * -DFAKE_VK_NO_ENUM for one that creates an instance but exports no device
- * enumeration (the probe must name the missing export, not invent a VkResult).
+ * enumeration (the probe must name the missing export, not invent a VkResult),
+ * or -DFAKE_VK_NO_VERSION for a Vulkan 1.0 loader without
+ * vkEnumerateInstanceVersion. FAKE_VK_EXTERNAL_MEMORY=1 makes the physical
+ * device advertise the dma-buf export extensions.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -46,12 +49,16 @@ EXPORT void *vkGetDeviceProcAddr(void *, const char *);
 #define FAKE_INSTANCE ((void *)(uintptr_t)0x1a2b3c4d)
 #define FAKE_PHYSICAL_DEVICE ((void *)(uintptr_t)0x5e6f7a8b)
 
-/* Opaque create-info pointers: this fake never reads them. */
+/* Opaque create-info pointers: this fake never reads them. Build with
+ * -DFAKE_VK_NO_VERSION for a Vulkan 1.0 loader (the Smart Pro's firmware shape:
+ * no vkEnumerateInstanceVersion); the probe must report 1.0 and continue. */
+#ifndef FAKE_VK_NO_VERSION
 EXPORT int32_t vkEnumerateInstanceVersion(uint32_t *apiVersion) {
     fprintf(stderr, "[fakevulkan] vkEnumerateInstanceVersion -> 1.3.280\n");
     if (apiVersion) *apiVersion = (1u << 22) | (3u << 12) | 280u;
     return 0; /* VK_SUCCESS */
 }
+#endif
 
 /* Failure switches, so the probe's verdict can be exercised for every answer a
  * real device can give: a loader with no ICD (FAKE_VK_FAIL_CREATE), a broken
@@ -106,6 +113,44 @@ EXPORT int32_t vkEnumeratePhysicalDevices(VkInstance instance, uint32_t *count, 
 }
 #endif /* FAKE_VK_NO_ENUM */
 
+/* The physical device's extensions. Only the export extensions a Vulkan -> EGL
+ * dma-buf bridge needs are advertised, and only under
+ * FAKE_VK_EXTERNAL_MEMORY; the default is a device with no export path, so the
+ * probe's two-sided verdict can be tested both ways. */
+typedef struct {
+    char extensionName[256];
+    uint32_t specVersion;
+} FakeVkExtensionProperties;
+
+EXPORT int32_t vkEnumerateDeviceExtensionProperties(void *physical, const char *layer, uint32_t *count,
+                                                    void *props) {
+    static const char *const exts[] = {
+        "VK_KHR_external_memory", "VK_KHR_external_memory_fd", "VK_EXT_external_memory_dma_buf"
+    };
+    FakeVkExtensionProperties *out = (FakeVkExtensionProperties *)props;
+    uint32_t i, n = (uint32_t)(sizeof exts / sizeof exts[0]);
+    (void)physical;
+    fprintf(stderr, "[fakevulkan] vkEnumerateDeviceExtensionProperties layer=%s props=%s\n",
+            layer ? layer : "(none)", props ? "array" : "count-only");
+    if (!count) return -1;
+    if (layer || !getenv("FAKE_VK_EXTERNAL_MEMORY")) {
+        *count = 0;
+        return 0;
+    }
+    if (!props) {
+        *count = n;
+        return 0;
+    }
+    if (*count < n) {
+        *count = 0;
+        return 5; /* VK_INCOMPLETE */
+    }
+    memset(out, 0, n * sizeof *out);
+    for (i = 0; i < n; i++) strcpy(out[i].extensionName, exts[i]);
+    *count = n;
+    return 0;
+}
+
 EXPORT int32_t vkCreateDevice(VkPhysicalDevice physical, const void *createInfo, const void *allocator,
                               void **device) {
     (void)createInfo;
@@ -138,6 +183,8 @@ static void *procAddr(const char *name) {
 #ifndef FAKE_VK_NO_ENUM
     if (strcmp(name, "vkEnumeratePhysicalDevices") == 0) return (void *)(uintptr_t)&vkEnumeratePhysicalDevices;
 #endif
+    if (strcmp(name, "vkEnumerateDeviceExtensionProperties") == 0)
+        return (void *)(uintptr_t)&vkEnumerateDeviceExtensionProperties;
     if (strcmp(name, "vkCreateDevice") == 0) return (void *)(uintptr_t)&vkCreateDevice;
     if (strcmp(name, "vkDestroyDevice") == 0) return (void *)(uintptr_t)&vkDestroyDevice;
     if (strcmp(name, "vkGetInstanceProcAddr") == 0) return (void *)(uintptr_t)&vkGetInstanceProcAddr;
