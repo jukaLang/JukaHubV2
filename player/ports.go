@@ -911,6 +911,9 @@ func startPortScript(name, path string) error {
 		return fmt.Errorf("could not launch %s", name)
 	}
 	noteGameChildStarted(cmd)
+	// The OldBits Hub installs and removes games while it runs: the games it
+	// had are remembered now, so its exit can name the change (oldbits_games.go).
+	oldBitsNoteHubLaunch(path)
 	boost.started(cmd.Process.Pid)
 	// GPU boost in games: ports count as heavy (gpuboost.go).
 	gpuBoosted := gpuBoostBeginPort(path, name, master)

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // writeOldBitsELF writes a file that starts with the ELF magic, so it counts
@@ -122,6 +123,65 @@ func TestOldBitsSyncLaunchersWritesAndRemoves(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(ports, oldBitsLauncherFolder, "OldBits - Black.sh")); !os.IsNotExist(err) {
 		t.Fatalf("the removed game's launcher is still there: %v", err)
+	}
+}
+
+// The Hub installs and removes games while it runs; its exit names what it
+// changed, with one or two games by name.
+func TestOldBitsGameDiffNote(t *testing.T) {
+	cases := []struct {
+		before, after []string
+		want          string
+	}{
+		{nil, []string{"Black"}, "Black added to Games → OldBits"},
+		{[]string{"Black"}, []string{"Black", "Ty"}, "Ty added to Games → OldBits"},
+		{[]string{"Black", "Ty"}, []string{"Black"}, "Ty removed from Games → OldBits"},
+		{nil, []string{"Black", "Ty"}, "Black and Ty added to Games → OldBits"},
+		{nil, []string{"Black", "Ty", "Gh"}, "Black and 2 more added to Games → OldBits"},
+		{[]string{"Black"}, []string{"Ty"}, "1 game added and 1 game removed in Games → OldBits"},
+		{[]string{"Black"}, []string{"Black"}, ""},
+		{nil, nil, ""},
+	}
+	for _, c := range cases {
+		if got := oldBitsGameDiffNote(c.before, c.after); got != c.want {
+			t.Errorf("oldBitsGameDiffNote(%v, %v) = %q, want %q", c.before, c.after, got, c.want)
+		}
+	}
+}
+
+// A launch of the Hub ends with the games it installed already listed: the
+// launchers are written again and the new game is named.
+func TestOldBitsHubExitListsTheGamesJustInstalled(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	defer func() {
+		oldBitsHubSession.mu.Lock()
+		oldBitsHubSession.titles, oldBitsHubSession.at = nil, time.Time{}
+		oldBitsHubSession.mu.Unlock()
+	}()
+
+	ports := filepath.Join(portMasterSDRoot, "Ports")
+	if err := os.MkdirAll(ports, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	games := filepath.Join(portMasterSDRoot, "oldbits")
+	writeOldBitsELF(t, filepath.Join(games, "black", "black"))
+	hub := filepath.Join(ports, oldBitsHubScriptName)
+
+	oldBitsNoteHubLaunch(hub)
+	writeOldBitsELF(t, filepath.Join(games, "ty", "ty"))
+	if got := oldBitsHubExit(hub); got != "Ty added to Games → OldBits" {
+		t.Fatalf("hub exit note = %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(ports, oldBitsLauncherFolder, "OldBits - Ty.sh")); err != nil {
+		t.Fatalf("the new game got no launcher: %v", err)
+	}
+	if got := oldBitsHubExit(hub); got != "" {
+		t.Fatalf("a second exit still reported %q", got)
+	}
+	if got := oldBitsHubExit(filepath.Join(ports, "Some Port.sh")); got != "" {
+		t.Fatalf("a port's exit was read as the Hub's: %q", got)
 	}
 }
 

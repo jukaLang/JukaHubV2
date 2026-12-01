@@ -1,0 +1,22 @@
+// Overlay stub: lets the tree type-check while a voice feature's gopus import
+// is unresolved. Not part of the repository.
+package main
+
+const (
+	chatOpusRate      = micRate
+	chatOpusSamples   = chatVoiceFrameBytes / 2
+	chatOpusMaxOut    = 5760
+	chatOpusMaxPacket = 1500
+)
+
+type chatOpusDecoder struct{}
+
+func newChatOpusDecoder() (*chatOpusDecoder, error) { return &chatOpusDecoder{}, nil }
+
+func (d *chatOpusDecoder) decode(opus, pending []byte) ([]byte, error) { return nil, nil }
+
+type chatOpusEncoder struct{}
+
+func newChatOpusEncoder() (*chatOpusEncoder, error) { return &chatOpusEncoder{}, nil }
+
+func (e *chatOpusEncoder) encode(f []byte) ([]byte, error) { return nil, nil }

@@ -125,6 +125,13 @@ func TestDolphinSpeedFastestTakesEveryTrade(t *testing.T) {
 		t.Errorf("Fastest wrote GPU texture decoding = %q, want enabled", got)
 	}
 	// A value the player chose is kept: VI Skip off for a game that froze.
+	// Both new waits are Dolphin defaults off, so a file holding "disabled"
+	// is nobody's choice either and the level turns them on.
+	for _, key := range []string{"dolphin_fast_disc_speed", "dolphin_rush_presentation"} {
+		if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, key+" = \"disabled\"\n", fastest), key); got != "enabled" {
+			t.Errorf("a file at Dolphin's default lost %s: %q", key, got)
+		}
+	}
 	kept, names := dolphinSpeedValues("dolphin_vi_skip = \"disabled\"\n", fastest)
 	if got := dolphinSpeedOptValue(kept, "dolphin_vi_skip"); got != "" {
 		t.Errorf("Fastest overrode the file's VI Skip with %q (kept %v)", got, names)
@@ -134,12 +141,15 @@ func TestDolphinSpeedFastestTakesEveryTrade(t *testing.T) {
 	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_vi_skip = \"enabled\"\n", fastest), "dolphin_vi_skip"); got != "enabled" {
 		t.Errorf("a file already at Dolphin's default lost VI Skip: %q", got)
 	}
-	// The two copies a frame no longer makes: XFB presented at once, EFB
-	// kept out of VRAM.
+	// The two copies a frame no longer makes (XFB presented at once, EFB
+	// kept out of VRAM), and the two waits it no longer takes: on the drive
+	// for a disc read, and on the presentation thread's slot for a frame.
 	for key, want := range map[string]string{
 		"dolphin_immediate_xfb":        "enabled",
 		"dolphin_efb_to_vram":          "enabled",
 		"dolphin_gpu_texture_decoding": "enabled",
+		"dolphin_fast_disc_speed":      "enabled",
+		"dolphin_rush_presentation":    "enabled",
 	} {
 		if got := dolphinSpeedOptValue(values, key); got != want {
 			t.Errorf("Fastest wrote %s = %q, want %q", key, got, want)
@@ -147,7 +157,7 @@ func TestDolphinSpeedFastestTakesEveryTrade(t *testing.T) {
 	}
 	// Fast promises to change no game's picture, so it sets none of them.
 	fast := mustDolphinSpeedValues(t, "", dolphinSpeedTable(dolphinSpeedFast))
-	for _, key := range []string{"dolphin_vi_skip", "dolphin_gpu_texture_decoding", "dolphin_immediate_xfb", "dolphin_efb_to_vram"} {
+	for _, key := range []string{"dolphin_vi_skip", "dolphin_gpu_texture_decoding", "dolphin_immediate_xfb", "dolphin_efb_to_vram", "dolphin_fast_disc_speed", "dolphin_rush_presentation"} {
 		if got := dolphinSpeedOptValue(fast, key); got != "" {
 			t.Errorf("Fast wrote %s = %q, want nothing", key, got)
 		}

@@ -35,20 +35,117 @@
 #include "bioniccompat.h" /* apak_strcpy */
 #include "device.h"   /* apak_device() */
 
-static int vulkanPresent(void) {
-    void *h = rt_dlopen("libvulkan.so.1", 0);
-    if (h) { rt_dlclose(h); return 1; }
-    h = rt_dlopen("libvulkan.so", 0);
-    if (h) { rt_dlclose(h); return 1; }
+/* The loader is opened once: the verdict and the query below ask the same
+ * copy, and ANDROIDPAK_VULKAN_LIB names it exactly as the runner does (the
+ * smoke test points both at a fake loader; a device can point it at a
+ * userspace driver installed outside the library path). */
+static void *g_vk;
+static char g_vkName[512] = "none";
+
+static int vulkanOpen(void) {
+    const char *override = getenv("ANDROIDPAK_VULKAN_LIB");
+    if (g_vk) return 1;
+    if (override && *override) {
+        g_vk = rt_dlopen(override, 0);
+        if (g_vk) {
+            snprintf(g_vkName, sizeof g_vkName, "%s (ANDROIDPAK_VULKAN_LIB)", override);
+            return 1;
+        }
+        fprintf(stderr, "[androidrt][vulkan] ANDROIDPAK_VULKAN_LIB=%s: %s\n", override, rt_dlerror());
+        return 0;
+    }
+    g_vk = rt_dlopen("libvulkan.so.1", 0);
+    if (g_vk) { snprintf(g_vkName, sizeof g_vkName, "libvulkan.so.1"); return 1; }
+    g_vk = rt_dlopen("libvulkan.so", 0);
+    if (g_vk) { snprintf(g_vkName, sizeof g_vkName, "libvulkan.so"); return 1; }
     return 0;
 }
 
-static const char *vulkanName(void) {
-    void *h = rt_dlopen("libvulkan.so.1", 0);
-    if (h) { rt_dlclose(h); return "libvulkan.so.1"; }
-    h = rt_dlopen("libvulkan.so", 0);
-    if (h) { rt_dlclose(h); return "libvulkan.so"; }
-    return "none";
+static int vulkanPresent(void) { return vulkanOpen(); }
+static const char *vulkanName(void) { return g_vkName; }
+
+/* ── the one real Vulkan question: does an instance come up? ─────────────
+ * Presence of libvulkan.so.1 says nothing about an ICD behind it: a loader
+ * with no driver answers VK_ERROR_INCOMPATIBLE_DRIVER. Creating an instance
+ * and counting physical devices is what tells a device measurement whether a
+ * Vulkan game has anything to run on. The structs are the Vulkan 1.0 layouts
+ * (vulkan.h is not a build dependency of the host probe); the loader reads
+ * them, so they must match LP64 exactly. */
+typedef struct {
+    int32_t sType; /* VK_STRUCTURE_TYPE_APPLICATION_INFO = 0 */
+    const void *pNext;
+    const char *pApplicationName;
+    uint32_t applicationVersion;
+    const char *pEngineName;
+    uint32_t engineVersion;
+    uint32_t apiVersion;
+} ProbeVkApplicationInfo;
+
+typedef struct {
+    int32_t sType; /* VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO = 1 */
+    const void *pNext;
+    uint32_t flags;
+    const ProbeVkApplicationInfo *pApplicationInfo;
+    uint32_t enabledLayerCount;
+    const char *const *ppEnabledLayerNames;
+    uint32_t enabledExtensionCount;
+    const char *const *ppEnabledExtensionNames;
+} ProbeVkInstanceCreateInfo;
+
+typedef int32_t (*PFN_vkEnumerateInstanceVersion)(uint32_t *);
+typedef int32_t (*PFN_vkCreateInstance)(const ProbeVkInstanceCreateInfo *, const void *, void **);
+typedef void (*PFN_vkDestroyInstance)(void *, const void *);
+typedef int32_t (*PFN_vkEnumeratePhysicalDevices)(void *, uint32_t *, void **);
+
+static const char *vkResultName(int32_t r) {
+    switch (r) {
+        case 0: return "VK_SUCCESS";
+        case 1: return "VK_NOT_READY";
+        case 2: return "VK_TIMEOUT";
+        case 5: return "VK_INCOMPLETE";
+        case -1: return "VK_ERROR_OUT_OF_HOST_MEMORY";
+        case -2: return "VK_ERROR_OUT_OF_DEVICE_MEMORY";
+        case -3: return "VK_ERROR_INITIALIZATION_FAILED";
+        case -4: return "VK_ERROR_DEVICE_LOST";
+        case -7: return "VK_ERROR_EXTENSION_NOT_PRESENT";
+        case -8: return "VK_ERROR_FEATURE_NOT_PRESENT";
+        case -9: return "VK_ERROR_INCOMPATIBLE_DRIVER";
+        default: return "VkResult";
+    }
+}
+
+static void vulkanQuery(void) {
+    PFN_vkEnumerateInstanceVersion enumerateVersion =
+        (PFN_vkEnumerateInstanceVersion)rt_dlsym(g_vk, "vkEnumerateInstanceVersion");
+    PFN_vkCreateInstance createInstance = (PFN_vkCreateInstance)rt_dlsym(g_vk, "vkCreateInstance");
+    PFN_vkDestroyInstance destroyInstance = (PFN_vkDestroyInstance)rt_dlsym(g_vk, "vkDestroyInstance");
+    PFN_vkEnumeratePhysicalDevices enumerateDevices =
+        (PFN_vkEnumeratePhysicalDevices)rt_dlsym(g_vk, "vkEnumeratePhysicalDevices");
+    ProbeVkApplicationInfo app = {0, NULL, "AndroidRT probe", 1, "AndroidRT", 1, 1u << 22};
+    ProbeVkInstanceCreateInfo info = {1, NULL, 0, &app, 0, NULL, 0, NULL};
+    uint32_t api = 0, devices = 0;
+    void *instance = NULL;
+    int32_t rc;
+
+    if (enumerateVersion && enumerateVersion(&api) == 0)
+        printf("[androidrt][vulkan]   loader API version: %u.%u.%u\n", (api >> 22) & 0x3ff,
+               (api >> 12) & 0x3ff, api & 0xfff);
+    else
+        printf("[androidrt][vulkan]   loader API version: 1.0 (vkEnumerateInstanceVersion not exported)\n");
+
+    if (!createInstance) {
+        printf("[androidrt][vulkan]   vkCreateInstance: the loader does not export it\n");
+        return;
+    }
+    rc = createInstance(&info, NULL, &instance);
+    printf("[androidrt][vulkan]   vkCreateInstance: %s (%d)\n", vkResultName(rc), (int)rc);
+    if (rc == 0 && instance && enumerateDevices) {
+        int32_t erc = enumerateDevices(instance, &devices, NULL);
+        printf("[androidrt][vulkan]   physical devices: %u (%s)\n", devices, vkResultName(erc));
+    } else if (rc == 0 && instance) {
+        printf("[androidrt][vulkan]   physical devices: the loader does not export vkEnumeratePhysicalDevices\n");
+    }
+    if (rc == 0 && instance && destroyInstance) destroyInstance(instance, NULL);
 }
 
 static int eglClientExtensions(char buf[], size_t cap) {
@@ -127,6 +224,7 @@ int main(int argc, char **argv) {
     printf("[androidrt][vulkan] Vulkan readiness probe\n");
     printf("[androidrt][vulkan]   device: %s\n", apak_device() ? apak_device()->model : "(unknown)");
     printf("[androidrt][vulkan]   libvulkan: %s\n", vulkanName());
+    if (vulkanPresent()) vulkanQuery();
 
     if (!vulkanOnly) {
         char exts[4096];

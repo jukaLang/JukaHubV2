@@ -492,7 +492,9 @@ func windowsSystemEntries(romsRoots, coresDirs []string, standalone []emuEntry) 
 			continue
 		}
 		for _, r := range systems {
-			if !r.IsDir() {
+			// A Roms folder the firmware keeps for itself ("_theme", a sample
+			// set) is not a console: it never becomes a tile.
+			if !r.IsDir() || strings.HasPrefix(r.Name(), "_") {
 				continue
 			}
 			key := strings.ToLower(r.Name())
@@ -886,11 +888,7 @@ func deviceEmulatorEntries(emuRoots []string, romsRoot, coresDir string) []emuEn
 			continue
 		}
 		for _, de := range dirEntries {
-			// Hidden and Mac/Windows metadata folders are never emulators.
-			// Folders whose name starts with "_" (e.g. "_theme", "_sample") are
-			// templates and sample scripts shipped with the firmware, not emulators,
-			// so they never become tiles.
-			if !de.IsDir() || skipScanEntryName(de.Name()) || strings.HasPrefix(de.Name(), "_") {
+			if !de.IsDir() || !emuFolderIsEmulator(de.Name()) {
 				continue
 			}
 			folder := filepath.Join(root, de.Name())
@@ -959,7 +957,9 @@ func deviceEmulatorEntries(emuRoots []string, romsRoot, coresDir string) []emuEn
 	if romsRoot != "" {
 		if roms, err := os.ReadDir(romsRoot); err == nil {
 			for _, r := range roms {
-				if !r.IsDir() {
+				// "_theme", "_sample" and the like are the firmware's own folders,
+				// not consoles with games.
+				if !r.IsDir() || strings.HasPrefix(r.Name(), "_") {
 					continue
 				}
 				if _, ok := byName[strings.ToLower(r.Name())]; ok {
@@ -1034,6 +1034,15 @@ func deviceEmulatorEntries(emuRoots []string, romsRoot, coresDir string) []emuEn
 	}
 	sortEmulatorEntries(entries)
 	return entries
+}
+
+// emuFolderIsEmulator reports whether a folder under an Emus/ root is an
+// emulator. Hidden and Mac/Windows metadata folders never are, and neither do
+// the names the firmware keeps for itself: a folder starting with "_" is a
+// template or a sample script (TrimUI's "_theme", "_sample"), not an emulator,
+// so it is not a tile on the Emulators page.
+func emuFolderIsEmulator(name string) bool {
+	return !skipScanEntryName(name) && !strings.HasPrefix(name, "_")
 }
 
 // coreCoversSystem reports whether an installed libretro core is the default

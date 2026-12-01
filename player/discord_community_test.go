@@ -48,6 +48,36 @@ func TestShippedCommunityTokenUsesTheBuiltInKey(t *testing.T) {
 	}
 }
 
+// The shipped community token stays in the built-in-key form. Saving the
+// config used to re-seal it with the saving machine's device key, which is how
+// a release came to ship ENC:device-… and leave every handheld without a token.
+func TestMigrationKeepsTheShippedCommunityToken(t *testing.T) {
+	_, data := cfgdocShippedBytes()
+	var probe struct {
+		ChannelProfile ChannelProfileConfig `json:"channel_profile"`
+	}
+	if err := json.Unmarshal(data, &probe); err != nil {
+		t.Fatal(err)
+	}
+	tok := strings.TrimSpace(probe.ChannelProfile.Token)
+	if !strings.HasPrefix(tok, "ENC:"+builtInSecretKeyID+"/") {
+		t.Fatalf("the shipped community token is not in the built-in-key form: %.20q", tok)
+	}
+
+	cfg := &Config{}
+	cfg.ChannelProfile = ChannelProfileConfig{ChannelID: defaultDiscordChannel, Token: tok}
+	cfg.Variables.Custom = map[string]interface{}{"discord_token": tok}
+	if migrateConfigSecrets(cfg) {
+		t.Fatal("migration rewrote the shipped community token")
+	}
+	if cfg.ChannelProfile.Token != tok {
+		t.Fatalf("channel_profile.token was re-sealed: %.20q", cfg.ChannelProfile.Token)
+	}
+	if got, _ := cfg.Variables.Custom["discord_token"].(string); got != tok {
+		t.Fatalf("discord_token was re-sealed: %.20q", got)
+	}
+}
+
 // A card that already holds a community token from the build that shipped one
 // encrypted on another device still opens the community channel: the shipped
 // token is used instead of "community chat isn't set up". A channel the owner

@@ -655,13 +655,13 @@ expect_not "the app's own main is not called by another route" "$WORK/sdlapp.log
 # ── 5. NDK-shaped games ───────────────────────────────────────────────
 echo "== NDK-shaped games (versioned stub libc.so etc.) =="
 GFL="-O1 -g -fPIC -fno-builtin -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 $WARN"
-for f in fake_bionic_dep fake_bionic fake_glue fake_egl; do
-    $CC $GFL -c "$HERE/$f.c" -o "$WORK/$f.o"
+for f in fake_bionic_dep fake_bionic fake_glue fake_egl fake_vulkangame; do
+    $CC $GFL -I"$SRC" -c "$HERE/$f.c" -o "$WORK/$f.o"
 done
 # the same EGL game with a GLES import (glGetString), for the GLES binding
 $CC $GFL -DEGLTEST_GLES -c "$HERE/fake_egl.c" -o "$WORK/fake_egl_gles.o"
 sh "$HERE/mkstubs.sh" "$WORK/stubs" "$WORK/fake_bionic_dep.o" "$WORK/fake_bionic.o" "$WORK/fake_glue.o" "$WORK/fake_egl.o" \
-    "$WORK/fake_egl_gles.o"
+    "$WORK/fake_egl_gles.o" "$WORK/fake_vulkangame.o"
 NDKLINK="-shared -nostdlib -L$WORK/stubs -L$LIBDIR -Wl,--no-as-needed -Wl,--no-undefined"
 RELR=""
 if $CC $NDKLINK -Wl,-z,pack-relative-relocs "$WORK/fake_bionic_dep.o" -lc -o "$WORK/relr-probe.so" 2>/dev/null &&
@@ -675,6 +675,8 @@ $CC $NDKLINK "$WORK/fake_glue.o" -lc -llog -landroid -Wl,-soname,libfake_glue.so
 $CC $NDKLINK "$WORK/fake_egl.o" -lEGL -lc -llog -landroid -Wl,-soname,libfake_egl.so -o "$LIBDIR/libfake_egl.so"
 $CC $NDKLINK "$WORK/fake_egl_gles.o" -lEGL -lGLESv2 -lc -llog -landroid -Wl,-soname,libfake_eglgles.so \
     -o "$LIBDIR/libfake_eglgles.so"
+$CC $NDKLINK "$WORK/fake_vulkangame.o" -lvulkan -lc -llog -landroid -Wl,-soname,libfakevulkangame.so \
+    -o "$LIBDIR/libfakevulkangame.so"
 [ -n "$RELR" ] && pass "dependency linked with DT_RELR" || skip "linker without -z pack-relative-relocs"
 if readelf -d "$LIBDIR/libfake_bionic.so" | grep -q 'Shared library: \[libc.so\]' &&
     readelf --dyn-syms -W "$LIBDIR/libfake_bionic.so" | grep -q 'pthread_mutex_lock@LIBC'; then
@@ -707,6 +709,52 @@ expect "zero policy logs once" "$WORK/zero.log" "returning 0 (ANDROIDPAK_MISSING
 run_to "$WORK/strict.log" env ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfake_bionic.so ANDROIDPAK_MISSING=strict $TO "$LOADER"
 expect_rc "ANDROIDPAK_MISSING=strict refuses to start" 2
 expect "strict names the reason" "$WORK/strict.log" "refusing to start"
+
+# ── 5b. Vulkan: host loader binding and the missing-symbol policy ─────
+# The host half of PLAN_2026-12-30.md's Part A. fake_vulkan.c is a host
+# libvulkan.so.1 with recognizable handles; fake_vulkangame.c is an
+# NDK-shaped game that imports it through stub libvulkan.so, so the runner's
+# own loader has to bind the imports to the handle apak_vulkanPrepare opened.
+# The absent-import case is the one that caught a real ordering bug: the
+# runner set ANDROIDPAK_MISSING=zero after apak_ldConfigure had already copied
+# the policy, so the log said zero while every missing Vulkan import trapped.
+echo "== Vulkan: host libvulkan binding and missing-symbol policy =="
+$CC -O1 -g -std=gnu11 $WARN -fPIC -shared -fvisibility=hidden "$HERE/fake_vulkan.c" \
+    -o "$WORK/libfakevulkan.so" -Wl,-soname,libvulkan.so.1
+FAKEVK="ANDROIDPAK_VULKAN_LIB=$WORK/libfakevulkan.so"
+run_to "$WORK/vulkan.log" env "$FAKEVK" ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfakevulkangame.so \
+    ANDROIDRT_SMOKE_FRAMES=5 $TO "$LOADER"
+expect_rc "a Vulkan-importing game runs" 0
+expect "the runner binds the host libvulkan" "$WORK/vulkan.log" \
+    "[androidrt][vulkan] host libvulkan.so bound — $WORK/libfakevulkan.so (ANDROIDPAK_VULKAN_LIB)"
+expect "Vulkan switches the missing-symbol policy to zero" "$WORK/vulkan.log" \
+    "ANDROIDPAK_MISSING=zero (Vulkan: unknown symbols return 0/NULL)"
+expect "the game's vkCreateInstance import reached the host" "$WORK/vulkan.log" "[fakevulkan] vkCreateInstance"
+expect "the game's vkGetInstanceProcAddr(vkCreateDevice) reached the host" "$WORK/vulkan.log" \
+    "[fakevulkan] vkGetInstanceProcAddr vkCreateDevice -> resolved"
+expect "an unknown extension function is unavailable, not a trap" "$WORK/vulkan.log" \
+    "[fakevulkan] vkGetInstanceProcAddr vkFakeExtensionFunction -> unavailable"
+expect "the game checked the host's handles" "$WORK/vulkan.log" "[vulkan-game] all checks passed"
+expect_not "no Vulkan import stays undefined" "$WORK/vulkan.log" "undefined symbol: vk"
+run_to "$WORK/vulkan-missing.log" env "$FAKEVK" FAKE_VK_CALL_MISSING=1 \
+    ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfakevulkangame.so ANDROIDRT_SMOKE_FRAMES=5 $TO "$LOADER"
+expect_rc "a Vulkan game survives an absent Vulkan import" 0
+expect "the absent import answers 0 under the zero policy" "$WORK/vulkan-missing.log" \
+    "returning 0 (ANDROIDPAK_MISSING=zero)"
+expect "the game continued past the absent import" "$WORK/vulkan-missing.log" \
+    "an absent Vulkan import was called and returned (zero policy)"
+# The probe is the device measurement tool: it must ask the same loader the
+# real question — create an instance, count physical devices — not just check
+# that the file exists.
+$CC -O1 -g -std=gnu11 $WARN -I"$SRC" "$SRC/vulkan_probe.c" "$SRC/dlport.c" "$SRC/device.c" \
+    -o "$WORK/vulkan_probe" -ldl
+run_to "$WORK/vulkan_probe_fake.log" env "$FAKEVK" "$WORK/vulkan_probe"
+expect_rc "vulkan probe asks the fake loader" 0
+expect "the probe names the ANDROIDPAK_VULKAN_LIB override" "$WORK/vulkan_probe_fake.log" \
+    "libvulkan: $WORK/libfakevulkan.so (ANDROIDPAK_VULKAN_LIB)"
+expect "the probe reads the loader's API version" "$WORK/vulkan_probe_fake.log" "loader API version: 1.3.280"
+expect "the probe creates an instance" "$WORK/vulkan_probe_fake.log" "vkCreateInstance: VK_SUCCESS"
+expect "the probe counts physical devices" "$WORK/vulkan_probe_fake.log" "physical devices: 1"
 
 # ── 6. android_native_app_glue contract ───────────────────────────────
 echo "== android_native_app_glue contract =="

@@ -511,7 +511,6 @@ int main(int argc, char **argv) {
 
     dirName(libPath, libDir, sizeof libDir);
     apak_compatInit();
-    apak_ldConfigure(libDir, missingPolicy());
     apak_ldSetArgs(argc, argv);
     /* Before the game loads: its EGL imports must bind to the present layer. */
     apak_presentInit();
@@ -560,6 +559,13 @@ int main(int argc, char **argv) {
                     vkLib && *vkLib ? rt_dlerror() : "libvulkan.so.1 not present on this device");
         }
     }
+
+    /* Configure the bionic loader only now: the Vulkan block above may have
+     * changed the missing-symbol policy (it sets ANDROIDPAK_MISSING=zero when a
+     * host libvulkan is bound), and apak_ldConfigure copies the policy. Doing
+     * this before the block left every missing Vulkan import trapping while the
+     * log said "zero" — the env var changed, the loader's copy did not. */
+    apak_ldConfigure(libDir, missingPolicy());
 
     /* What the APK says about itself: package, launcher activity and its
      * superclass chain (classes*.dex), read straight from the APK. */

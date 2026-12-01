@@ -631,13 +631,24 @@ func portAfterExit(script string, master bool, ran time.Duration, splash int) {
 			logWarn("portmaster", "PortMaster ended after %s: %s", ran.Round(100*time.Millisecond), quick)
 		}
 	}
+	// A launch of OldBits Hub ends with the launchers of the games it installed
+	// or removed written again, and those games named (oldbits_games.go).
+	oldBitsChange := oldBitsHubExit(script)
 	tbxPost(func() {
 		if quick != "" {
 			ShowToast(quick, ToastKindWarning)
 		}
+		if oldBitsChange != "" {
+			ShowToast(oldBitsChange, ToastKindSuccess)
+		}
 		portMetaForget()
 		invalidatePortsCache()
 		if !master {
+			// The Hub changes the console while it runs, so an open library
+			// shows the games it has now, not the ones it had.
+			if oldBitsChange != "" && gameLib.open {
+				portsLibraryRefresh()
+			}
 			return
 		}
 		invalidateEmulatorCache()

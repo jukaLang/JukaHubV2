@@ -359,6 +359,29 @@ func secretNameIsSecret(name, value string) bool {
 	return false
 }
 
+// builtInSecretKeyID is the ID of the key every copy of JukaHub carries (the
+// built-in fallback, crypto.go). A value written with it opens anywhere.
+const builtInSecretKeyID = "default-v3-enhanced"
+
+// secretSlotIsCommunityToken reports whether a config name holds the
+// community channel's Discord token — the setting the shipped configs carry.
+func secretSlotIsCommunityToken(name string) bool {
+	return name == "channel_profile.token" || name == "discord_token"
+}
+
+// secretIsShippedCommunityToken reports whether value is the community token
+// exactly as this build ships it (chat.go's discordShippedCommunityTokenEncrypted).
+// Only that value is kept in the built-in-key form; a token the owner saved is
+// re-sealed with the device key like every other legacy secret.
+func secretIsShippedCommunityToken(value string) bool {
+	value = strings.TrimSpace(value)
+	if !strings.EqualFold(encryptedKeyID(value), builtInSecretKeyID) {
+		return false
+	}
+	shipped := discordShippedCommunityTokenEncrypted()
+	return shipped != "" && strings.EqualFold(value, shipped)
+}
+
 // migrateConfigSecrets seals plaintext credentials and rewrites every ENC:
 // value that came from the old built-in key or another device. Unreadable
 // values are cleared so the UI asks for them instead of showing an ENC: blob;
@@ -373,6 +396,15 @@ func migrateConfigSecrets(config *Config) bool {
 			return
 		}
 		if isEncryptedSecret(value) {
+			// The community channel's token ships with the build, encrypted
+			// with the built-in key so every copy can open it. Re-sealing it
+			// with the running machine's device key would make the release's
+			// own copy unreadable everywhere else (discord_community_test.go),
+			// so the shipped value in that slot is left exactly as it is. A
+			// token the owner saved is resealed like any other legacy secret.
+			if secretSlotIsCommunityToken(name) && secretIsShippedCommunityToken(value) {
+				return
+			}
 			next, didChange, ok := reencryptSecret(value, name)
 			if !ok {
 				// Leave the ciphertext on a device that cannot open it? No:

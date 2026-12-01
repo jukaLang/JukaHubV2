@@ -968,20 +968,23 @@ than its ISO.
   resolution, no duplicate frames, EFB copies written back only when read, no
   run-ahead, preemptive frames or rewind. **Fastest** also skips the CPU's
   reads of the picture (screen-reading effects such as Sunshine's goop or a
-  lens flare go), runs the GameCube's CPU at half its clock (busy scenes slow
-  down inside the game) and turns vsync off (the picture may tear).
-  **Automatic** is Fastest on the A133P models and Fast on the Smart Pro S;
-  **Dolphin's own** changes nothing. Options you saved for a game in RetroArch
-  stay, and so does a value you set in Core Options, except dual core,
-  background shaders, duplicate frames and deferred EFB copies. On the A133P
-  even Fastest leaves the heavy 3D games far from full speed; the lighter games
-  gain the most. Disc images load fastest as ISO, or as RVZ compressed with
+  lens flare go), turns VI Skip on (a game that falls behind skips frames
+  instead of dragging its audio, which Dolphin warns can freeze it), decodes
+  textures on the GPU, presents the picture the moment it is drawn, keeps EFB
+  copies off VRAM, reads the disc as fast as the game asks (a load stops
+  waiting on the card) and turns vsync off (the picture may tear).
+  **Automatic** is Fastest on every model; **Dolphin's own** changes nothing.
+  Options you saved for a game in RetroArch stay, and so does a value you set
+  in Core Options, except dual core, background shaders, duplicate frames and
+  deferred EFB copies — and a value equal to one of Dolphin's own defaults,
+  which is written over. On the A133P even Fastest leaves the heavy 3D games
+  far from full speed; the lighter games gain the most. Disc images load fastest as ISO, or as RVZ compressed with
   Zstandard: LZMA and bzip2 take these chips long to unpack.
 - **A crash hands the trades back.** Dolphin's own documentation warns that
   skipping the CPU's reads of the picture, deferring the frame-buffer copies
-  and holding the console's CPU at half its clock can each make a game that
-  reads the screen or times itself crash or hang — which on this device looks
-  like the game crashing and the handheld needing a restart. When a start ends
+  and VI Skip can each make a game that reads the screen or falls behind crash
+  or freeze — which on this device looks like the game crashing and the
+  handheld needing a restart. When a start ends
   on SIGABRT, SIGBUS or SIGSEGV, that game gets its own Dolphin options
   (`config/dolphin-emu/<game>.opt`) with those three back at Dolphin's values
   and the rest of the level kept, so it stays as fast as it can be without the
@@ -1057,24 +1060,30 @@ ISO. A stray `.bin` is not listed as a game.
   not thread video. When a start stops because the renderer could not draw,
   or ends at any time after the core never drew (its "Null GS": RetroArch
   stays on a black screen until you leave), the card says so. A crash in the
-  first half minute is first retried once per game with ARMSX2's own timing
-  when **PS2 speed** was Fastest — the EE at 100%, no cycle skipping, the
-  BIOS intro — because those speedhacks are the other thing a loading screen
-  can die on; a crash after that says the game or the ARMSX2 build is what
-  failed rather than switching to a renderer that cannot draw here.
+  first half minute is first retried once per game with ARMSX2's own picture
+  when **PS2 speed** was Fastest — accurate blending and readbacks, mipmaps
+  and trilinear back, the BIOS intro — because a loading screen that reads its
+  own frame buffer is the other thing that can die on those trades; a crash
+  after that says the game or the ARMSX2 build is what failed rather than
+  switching to a renderer that cannot draw here.
   **Settings → Games & emulators → PS2 renderer** picks one by hand
   (`ps2Renderer`); while it is Automatic, a renderer you set in RetroArch
   (Quick Menu → Core Options → GS Renderer) stays.
-- **Speed.** Native resolution and multi-threaded VU1 are the core's defaults
-  and stay. Settings → Games & emulators → **PS2 speed** (the PS2's own
-  [Emulator speed](DEVICE_TUNING.md#emulator-speed) level) is **Fastest** on
-  the A133P models by default: the emulated EE at 75% (`armsx2_ee_cycle_rate`)
-  with mild cycle skipping (`armsx2_ee_cycle_skip`), for that launch only — a
-  game with cycles to spare plays as before, a busy scene slows inside the game
-  instead of the whole game crawling, and a game that breaks plays at **Fast**
-  (the PS2's own timing) or **Emulators' own**. A value you set in RetroArch's
-  Core Options stays. A PS2 game gets what **Heavy-game boost** gives an Xbox
-  game.
+- **Speed.** Native resolution, multi-threaded VU1 and Instant VU1 are the
+  core's defaults and stay. Settings → Games & emulators → **PS2 speed** (the
+  PS2's own [Emulator speed](DEVICE_TUNING.md#emulator-speed) level) is
+  **Fastest** on the A133P models by default: the GS on its cheapest path for
+  that launch only — hardware mipmaps off (`armsx2_mipmapping`), textures
+  sampled nearest (`armsx2_texture_filtering`), no trilinear blends
+  (`armsx2_trilinear_filtering`), minimum blending
+  (`armsx2_blending_accuracy`) and unsynchronized GS readbacks
+  (`armsx2_hw_download_mode`). The emulated CPU keeps PCSX2's own timing: the
+  EE cycle rate and cycle skip hacks are the two PCSX2 prints "Cycle rate/skip
+  is not at default, this may crash or make games run too slow" about, so
+  JukaHub leaves both off and a game that wants them gets them from RetroArch's
+  Core Options for itself. A game whose effects matter plays at **Fast** or
+  **Emulators' own**, and a value you set in Core Options stays. A PS2 game
+  gets what **Heavy-game boost** gives an Xbox game.
 - **Save states.** A PS2 start leaves RetroArch's automatic save-state off:
   ARMSX2's states are PCSX2 snapshots tied to the core build, the GS renderer
   and the settings they were made with, so auto-loading one after an update or

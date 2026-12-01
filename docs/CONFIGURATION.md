@@ -335,7 +335,7 @@ when RetroArch exits, like `videoFilter`:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `raTuningSpeed` | `auto` | **Speed** (handhelds): what the emulators trade for frames, per launch — `fast` (frames skipped only when the handheld falls behind: the cores' `auto` frameskip, PPSSPP's automatic frameskip, Flycast's automatic skip; Mupen64Plus-Next and melonDS threaded renderers, N64 frame duping, DeSmuME JIT, Virtual Jaguar fast blitter, Opera DSP thread; run-ahead, preemptive frames and rewind off above the 8/16-bit consoles), `fastest` (plus PSP lazy textures / low curves, Dreamcast DSP off / per-strip sorting / no mipmaps or anisotropic filtering, PCSX-ReARMed async GPU thread, DeSmuME frameskip 1, ARMSX2 EE at 75% + mild cycle skip, N64 Light graphics), `own` (nothing), `auto` (8/16-bit and handheld consoles `own`; PlayStation, N64, DS, arcade, CD consoles `fast`; PSP, Dreamcast, Saturn, Jaguar, PS2 `fastest` on the A133P models, `fast` on the Smart Pro S). Only options still at the core's default are written, never into a game's or folder's own options file; JukaHub's PPSSPP gets the PSP's level in `ppsspp.ini` (journal `emu-speed-ppsspp.json`; no frameskip while `SkipBufferEffects` is on, and no level skips the PSP's GPU read-backs, which blacked out games that show a read-back picture); GameCube and Wii follow `gamecubeSpeed`; `raTuning.<console>.speed` is one console's own (`""` follows) |
+| `raTuningSpeed` | `auto` | **Speed** (handhelds): what the emulators trade for frames, per launch — `fast` (frames skipped only when the handheld falls behind: the cores' `auto` frameskip, PPSSPP's automatic frameskip, Flycast's automatic skip; Mupen64Plus-Next and melonDS threaded renderers, N64 frame duping, DeSmuME JIT, Virtual Jaguar fast blitter, Opera DSP thread; run-ahead, preemptive frames and rewind off above the 8/16-bit consoles), `fastest` (plus PSP lazy textures / low curves, Dreamcast DSP off / per-strip sorting / no mipmaps or anisotropic filtering, PCSX-ReARMed async GPU thread, DeSmuME frameskip 1, ARMSX2's GS at its cheapest (no mipmaps, nearest textures, no trilinear, minimum blending, unsynchronized readbacks; the emulated CPU keeps PCSX2's timing), N64 Light graphics), `own` (nothing), `auto` (8/16-bit and handheld consoles `own`; PlayStation, N64, DS, arcade, CD consoles `fast`; PSP, Dreamcast, Saturn, Jaguar, PS2 `fastest` on the A133P models, `fast` on the Smart Pro S). Only options still at the core's default are written, never into a game's or folder's own options file; JukaHub's PPSSPP gets the PSP's level in `ppsspp.ini` (journal `emu-speed-ppsspp.json`; no frameskip while `SkipBufferEffects` is on, and no level skips the PSP's GPU read-backs, which blacked out games that show a read-back picture); GameCube and Wii follow `gamecubeSpeed`; `raTuning.<console>.speed` is one console's own (`""` follows) |
 | `raTuningAudio` | `auto` | resampling: `auto` (per console), `best` (sinc, high), `balanced` (sinc, lower), `fast` (cc), `own` |
 | `raTuningLatency` | `auto` | `auto`, `standard` (RetroArch's own), `low` (2 swap images, automatic frame delay, audio ≤ 64 ms), `lowest` (audio ≤ 48 ms, plus 1 frame of run-ahead on light consoles) |
 | `raTuningOverlay` | `own` | `own`, `none`, or the path of an overlay `.cfg` |
@@ -787,10 +787,12 @@ Settings → Games & emulators → **GameCube speed**: the Dolphin settings each
 launch gets, written for that launch and put back when RetroArch exits.
 `fast` sets dual core, background shaders, native resolution, no duplicate
 frames, deferred EFB copies and no run-ahead, preemptive frames or rewind;
-`fastest` adds skipped EFB reads (`dolphin_efb_access_enable` off), a
-half-speed GameCube CPU (`dolphin_cpu_clock_rate` 0.50) and vsync off; `own`
-writes nothing; `auto` is `fastest` on the A133P models and `fast` on the
-Smart Pro S. See
+`fastest` adds skipped EFB reads (`dolphin_efb_access_enable` off), VI Skip
+(`dolphin_vi_skip`), GPU texture decoding, Immediate XFB, Disable EFB to VRAM,
+fast disc transfer (`dolphin_fast_disc_speed`), rush frame presentation
+(`dolphin_rush_presentation`) and vsync off; `own` writes nothing; `auto` is
+`fastest` on every model. The emulated CPU's clock is left at 100%: at 50%
+timing-sensitive games stall at their logo. See
 [GAME_LIBRARY.md](GAME_LIBRARY.md#gamecube-and-wii-on-the-handheld).
 
 `ps2` (bool, default `true`) is Settings → Games & emulators → **PlayStation
@@ -825,7 +827,7 @@ OpenGL. ARMSX2 is a Vulkan core, so a RetroArch with Vulkan gets Vulkan and
 nothing else from Automatic (Software and OpenGL stay a manual choice). A
 start that stops with the renderer failing, or after which the core never
 drew (its "Null GS"), names that renderer in the card; a crash in its first
-half minute is first retried with ARMSX2's own timing when **PS2 speed** was
+half minute is first retried with ARMSX2's own picture when **PS2 speed** was
 Fastest. A value you set in RetroArch's own menu stays. Any other value is
 written at every start. Each PS2 start also
 gets `driver_switch_enable = "true"` and `video_threaded = "false"` for that

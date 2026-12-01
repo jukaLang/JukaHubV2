@@ -215,6 +215,12 @@ func oldBitsEnsureInstalled(config *Config) (string, error) {
 	portMetaForget()
 	if p := oldBitsPortScript(); p != "" {
 		ShowToast("OldBits Hub installed", ToastKindSuccess)
+		// The console's "(install)" row is the Hub from now on: an open
+		// library rescans behind the launch instead of keeping the old row
+		// until the next visit.
+		if gameLib.open {
+			refreshGameLibrary()
+		}
 		return p, nil
 	}
 	return "", fmt.Errorf("the archive did not contain %s", oldBitsHubScriptName)

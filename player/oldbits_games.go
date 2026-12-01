@@ -21,6 +21,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 )
 
 const (
@@ -214,7 +216,7 @@ func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 		oldBitsLauncherDirMark + game.Dir + "\n" +
 		"# Written by JukaHub: Games → OldBits starts this game from its folder.\n" +
 		"cd " + oldBitsShellQuote(game.Dir) + " || exit 1\n" +
-		"exec " + oldBitsShellQuote(game.Exe) + " " + oldBitsShellQuote(game.Dir) + " \"$@\"\n"
+		"exec " + oldBitsShellQuote(game.Exe) + " \"$@\"\n"
 }
 
 // oldBitsShellQuote quotes a path for the launcher's shell.
@@ -320,6 +322,105 @@ func oldBitsLauncherGameDir(path string) string {
 		}
 	}
 	return ""
+}
+
+// ── What the Hub changed while it ran ────────────────────────────────────
+
+// oldBitsHubSession remembers the games installed when the Hub was started, so
+// the ones it installs or removes while it runs can be named when it closes.
+var oldBitsHubSession struct {
+	mu     sync.Mutex
+	titles []string
+	at     time.Time
+}
+
+// oldBitsIsHubScript reports whether a launcher is OldBits Hub's own.
+func oldBitsIsHubScript(script string) bool {
+	return strings.EqualFold(filepath.Base(script), oldBitsHubScriptName)
+}
+
+// oldBitsNoteHubLaunch records the games installed when the Hub starts. Any
+// other script is ignored, so a port launch costs nothing. Main thread.
+func oldBitsNoteHubLaunch(script string) {
+	if !oldBitsIsHubScript(script) {
+		return
+	}
+	titles := make([]string, 0, 8)
+	for _, game := range oldBitsScanInstalled() {
+		titles = append(titles, game.Title)
+	}
+	oldBitsHubSession.mu.Lock()
+	oldBitsHubSession.titles = titles
+	oldBitsHubSession.at = time.Now()
+	oldBitsHubSession.mu.Unlock()
+}
+
+// oldBitsHubExit is what a launch of the Hub added or removed, said for a
+// toast, and "" when nothing changed or the launch was not the Hub's. It
+// writes the launchers again first, so the console holds the games the Hub
+// just installed the moment it closes (oldbits_games.go's sync). Reaper
+// goroutine: it touches files and its own state only.
+func oldBitsHubExit(script string) string {
+	if !oldBitsIsHubScript(script) {
+		return ""
+	}
+	oldBitsHubSession.mu.Lock()
+	before, at := oldBitsHubSession.titles, oldBitsHubSession.at
+	oldBitsHubSession.titles, oldBitsHubSession.at = nil, time.Time{}
+	oldBitsHubSession.mu.Unlock()
+	if at.IsZero() {
+		return ""
+	}
+	oldBitsSyncLaunchers()
+	after := make([]string, 0, len(before)+2)
+	for _, game := range oldBitsScanInstalled() {
+		after = append(after, game.Title)
+	}
+	return oldBitsGameDiffNote(before, after)
+}
+
+// oldBitsGameDiffNote words what the Hub changed: "Black added to Games →
+// OldBits", "Ty removed from Games → OldBits", or a count when both happened.
+func oldBitsGameDiffNote(before, after []string) string {
+	had := make(map[string]bool, len(before))
+	for _, title := range before {
+		had[strings.ToLower(title)] = true
+	}
+	now := make(map[string]bool, len(after))
+	var added, removed []string
+	for _, title := range after {
+		key := strings.ToLower(title)
+		now[key] = true
+		if !had[key] {
+			added = append(added, title)
+		}
+	}
+	for _, title := range before {
+		if !now[strings.ToLower(title)] {
+			removed = append(removed, title)
+		}
+	}
+	switch {
+	case len(added) > 0 && len(removed) > 0:
+		return pluralizeCount(len(added), "game", "games") + " added and " +
+			pluralizeCount(len(removed), "game", "games") + " removed in Games → OldBits"
+	case len(added) > 0:
+		return oldBitsGameNames(added) + " added to Games → OldBits"
+	case len(removed) > 0:
+		return oldBitsGameNames(removed) + " removed from Games → OldBits"
+	}
+	return ""
+}
+
+// oldBitsGameNames names one or two games, and counts the rest.
+func oldBitsGameNames(titles []string) string {
+	switch len(titles) {
+	case 1:
+		return titles[0]
+	case 2:
+		return titles[0] + " and " + titles[1]
+	}
+	return titles[0] + " and " + pluralizeCount(len(titles)-1, "more", "more")
 }
 
 // oldBitsCoverInDir looks for a cover image inside an OldBits game folder.

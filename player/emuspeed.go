@@ -35,8 +35,11 @@ package main
 //	         per strip, no mipmaps or anisotropic filtering and more frames
 //	         skippable; the PlayStation's GPU on a thread of its own that the
 //	         CPU does not wait for; one DS frame in two skipped; the PS2's
-//	         emulated CPU at 75% with mild cycle skipping, minimum blending and
-//	         unsynchronized GS readbacks (ARMSX2, which can break effects); and
+//	         GS on its cheapest path — no mipmaps, nearest textures, no
+//	         trilinear blends, minimum blending and unsynchronized GS readbacks
+//	         (ARMSX2, which can break effects) — while the emulated CPU keeps
+//	         PCSX2's own timing, so the core's "Cycle rate/skip is not at
+//	         default, this may crash" notice never appears; and
 //	         N64's light picture (n64light.go).
 //	Emulators' own  nothing.
 //
@@ -217,15 +220,21 @@ var emuSpeedCoreTables = map[string][]emuSpeedOpt{
 	"opera": {
 		{Key: "opera_dsp_threaded", Value: "enabled", Defaults: []string{"disabled"}},
 	},
-	// PlayStation 2 (ARMSX2): the emulated EE at 75% (a game with cycles to
-	// spare plays as before; a busy scene slows inside the game instead of
-	// the whole game crawling) and mild cycle skipping. Multi-threaded VU1
-	// and native resolution are the core's defaults already.
+	// PlayStation 2 (ARMSX2): the GS on its cheapest path. The PowerVR GE8300
+	// draws every GS frame here, so the picture's own work is what costs the
+	// frames: hardware mipmaps off, textures sampled nearest, trilinear blends
+	// off, then the cheapest blending and the GS-to-EE readbacks that do not
+	// wait for the GPU (the two trades ARMSX2's documentation warns can break
+	// effects). The emulated CPU keeps PCSX2's own timing: the cycle rate and
+	// cycle skip hacks are the ones PCSX2 prints a warning about ("Cycle
+	// rate/skip is not at default, this may crash or make games run too
+	// slow"), and a game that wants them still gets them from RetroArch's
+	// Core Options for itself. Multi-threaded VU1, Instant VU1 and native
+	// resolution are the core's defaults already.
 	ps2CoreName: {
-		{Key: "armsx2_ee_cycle_rate", Value: "75%", Numeric: "-1", Defaults: []string{"100%", "100% (default)", "0"}, Fastest: true},
-		{Key: "armsx2_ee_cycle_skip", Value: "mild", Defaults: []string{"disabled"}, Fastest: true},
-		// The cheapest blending and GS-to-EE readbacks, the two trades
-		// ARMSX2's own documentation warns can break effects.
+		{Key: "armsx2_mipmapping", Value: "disabled", Defaults: []string{"enabled"}, Fastest: true},
+		{Key: "armsx2_texture_filtering", Value: "Nearest", Defaults: []string{"Bilinear (PS2)"}, Fastest: true},
+		{Key: "armsx2_trilinear_filtering", Value: "Off", Defaults: []string{"Automatic"}, Fastest: true},
 		{Key: "armsx2_blending_accuracy", Value: "Minimum", Defaults: []string{"Basic"}, Fastest: true},
 		{Key: "armsx2_hw_download_mode", Value: "Unsynchronized", Defaults: []string{"Accurate"}, Fastest: true},
 	},
@@ -809,7 +818,7 @@ func ps2SpeedSettingsRow() setRow {
 		Detail: func(c *Config) string {
 			switch emuSpeedLevelFor(c, ps2SystemName) {
 			case emuSpeedFastest:
-				return "Fastest · the emulated CPU at 75% with mild cycle skipping: busy scenes slow down inside the game"
+				return "Fastest · the GS at its cheapest: no mipmaps, nearest textures, minimum blending; the CPU keeps its own timing"
 			case emuSpeedFast:
 				return "Fast · no run-ahead or rewind; the PS2's own timing"
 			}

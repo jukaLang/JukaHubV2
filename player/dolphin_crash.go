@@ -4,19 +4,21 @@ package main
 // trades JukaHub made for it handed back, for that game only.
 //
 // The GameCube speed levels exist because the A133P cannot play GameCube games
-// at full speed (dolphin_speed.go). Two of their trades can cost more than
+// at full speed (dolphin_speed.go). Three of their trades can cost more than
 // frames, and Dolphin's own documentation warns about each: Fastest skips the
 // emulated CPU's reads of the GPU's picture (dolphin_efb_access_enable — a game
 // that reads the screen, a scan visor or a targeting reticle, can glitch or
-// crash without it), and every level defers the GPU's copies back to
+// crash without it), every level defers the GPU's copies back to
 // RAM (dolphin_defer_efb_copies — a game that copies a frame and reads it later
-// can read the wrong one). The half-clock trade (dolphin_cpu_clock_rate) was
-// dropped from Fastest: it breaks timing-sensitive games. A crash is reported
+// can read the wrong one), and Fastest's VI Skip (dolphin_vi_skip), which
+// Dolphin says "can cause freezes and compatibility issues". The half-clock
+// trade (dolphin_cpu_clock_rate) was dropped from Fastest: it breaks
+// timing-sensitive games. A crash is reported
 // as the game "crashing and restarting" the handheld, and nothing on screen says
 // a JukaHub setting had anything to do with it: the trades live in RetroArch's
 // Core Options, not in JukaHub's own settings.
 //
-// So a start in Dolphin that a fatal signal ended gets those three back at
+// So a start in Dolphin that a fatal signal ended gets those four back at
 // Dolphin's own values, for that game, in the game's own options file
 // (config/dolphin-emu/<game>.opt). Every GameCube speed level leaves a game's
 // own options alone from then on (dolphinSpeedGameFile), and the rest of the
@@ -63,12 +65,14 @@ const (
 // every game: there is no per-game file for JukaHub to give this one.
 var errDolphinGlobalOptions = errors.New("RetroArch keeps one core options file for every game (global_core_options)")
 
-// dolphinCrashAccuracyOpts are the three trades a crash hands back, at the
+// dolphinCrashAccuracyOpts are the four trades a crash hands back, at the
 // values Dolphin itself uses. Old is the spelling of a build from before the
 // 2025 rebase (dolphin_speed.go follows the file's spelling the same way).
 var dolphinCrashAccuracyOpts = []dolphinSpeedOpt{
 	// The console's CPU reads the GPU's picture again.
 	{Key: "dolphin_efb_access_enable", Value: "enabled"},
+	// VI Skip off: Dolphin's own warning is that it can freeze a game.
+	{Key: "dolphin_vi_skip", Value: "disabled"},
 	// The GPU's copies are exact and in time again.
 	{Key: "dolphin_defer_efb_copies", Value: "disabled"},
 	// ...and the copy a game reads back is made again.
@@ -200,8 +204,8 @@ func dolphinCrashAfterGame(game libraryGame, launcher, logPath string, sig int, 
 		return launchIssue{
 			Level: int(gameDiagLikely),
 			Title: "GameCube: this game crashed in Dolphin",
-			Detail: "It ended on signal " + strconv.Itoa(sig) + " (" + gameDiagSignalName(sig) + "). JukaHub's GameCube speed settings skip the console's reads of the GPU's picture, defer its frame-buffer copies and keep those copies out of VRAM in Fastest (VI Skip, GPU texture decoding and Immediate XFB are on too, but do not crash a game), and a game that reads the screen or its own frame buffer can crash on any of the three. " +
-				"This RetroArch keeps one set of core options for every game, so this one cannot be given its own: open RetroArch's Quick Menu → Core Options in this game and set EFB Access from CPU to enabled, Defer EFB Copies to disabled, Disable EFB to VRAM to disabled and CPU Clock Rate to 100%, then start it again.",
+			Detail: "It ended on signal " + strconv.Itoa(sig) + " (" + gameDiagSignalName(sig) + "). JukaHub's GameCube speed settings skip the console's reads of the GPU's picture, defer its frame-buffer copies and keep those copies out of VRAM in Fastest, and Fastest also turns VI Skip on, which Dolphin's own documentation says can freeze a game; a game that reads the screen or its own frame buffer can crash on the first three. " +
+				"This RetroArch keeps one set of core options for every game, so this one cannot be given its own: open RetroArch's Quick Menu → Core Options in this game and set EFB Access from CPU to enabled, Defer EFB Copies to disabled, Disable EFB to VRAM to disabled, VI Skip to disabled and CPU Clock Rate to 100%, then start it again.",
 		}, true
 	}
 	if err != nil || path == "" {
@@ -218,7 +222,7 @@ func dolphinCrashAfterGame(game libraryGame, launcher, logPath string, sig int, 
 		return launchIssue{
 			Level: int(gameDiagLikely),
 			Title: "This game crashed again with Dolphin's speed settings off",
-			Detail: "Dolphin reads this game's own options file (" + path + ") with the trades that can crash a game put back to Dolphin's values — the console's CPU reading the GPU's picture, its frame-buffer copies in time, its clock at 100% — and the game still ended on signal " +
+			Detail: "Dolphin reads this game's own options file (" + path + ") with the trades that can crash a game put back to Dolphin's values — the console's CPU reading the GPU's picture, its frame-buffer copies in time, VI Skip off, its clock at 100% — and the game still ended on signal " +
 				strconv.Itoa(sig) + " (" + gameDiagSignalName(sig) + "). So those settings are not what stops it: the game file, this Dolphin build or the GPU driver is. Try another Dolphin build (Emulators → Dolphin → A looks for a newer one), and if a second build ends the same way, another emulator for this game (Game options → Emulator).",
 		}, true
 	}
@@ -227,6 +231,6 @@ func dolphinCrashAfterGame(game libraryGame, launcher, logPath string, sig int, 
 		Level: int(gameDiagLikely),
 		Title: "Dolphin's crash-prone speed settings are off for this game",
 		Detail: "The game ended on signal " + strconv.Itoa(sig) + " (" + gameDiagSignalName(sig) + ") while JukaHub's GameCube speed settings were in place: Fastest skips the console's reads of the GPU's picture. A game that reads the screen — a scan visor, a targeting reticle, a picture it takes — can hang or crash without it. " +
-			"This game now has its own Dolphin options (" + path + ") with those two and the deferred frame-buffer copies back at Dolphin's values, and the settings that cost no game its picture kept, so it starts the same way again with the trades off. Start it again; delete that file (or change the values in RetroArch's Core Options) to put everything back.",
+			"This game now has its own Dolphin options (" + path + ") with those, VI Skip and the deferred frame-buffer copies back at Dolphin's values, and the settings that cost no game its picture kept, so it starts the same way again with the trades off. Start it again; delete that file (or change the values in RetroArch's Core Options) to put everything back.",
 	}, true
 }
