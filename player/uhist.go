@@ -56,10 +56,13 @@ const (
 	uhistMinFree = int64(256 << 20)
 )
 
-// Why a swap ran, recorded with what it replaced.
+// Why a swap ran, recorded with what it replaced. A forced install of a chosen
+// version (forceversion.go) is an update in every way but one: when it goes
+// back, the build it replaced is not offered again.
 const (
 	uhistReasonUpdate   = "update"
 	uhistReasonRollback = "rollback"
+	uhistReasonForce    = "force"
 )
 
 // uhistKeep mirrors the setting for the swap goroutine; the Custom map belongs
@@ -690,9 +693,12 @@ func uhistAdoptCommittedSwaps() {
 // uhistSwapCommitted settles the state a committed swap leaves behind. After
 // a rollback the patch state still names the release that was replaced; it is
 // pointed at the restored build, the restored copy (now the running build) is
-// dropped, and the release rolled back from is not offered again.
+// dropped, and the release rolled back from is not offered again. A forced
+// install follows the same rule when it went back: the build it left behind is
+// not offered again, so the updater does not undo the choice.
 func uhistSwapCommitted(dir string, p uhistPending) {
-	if p.Reason == uhistReasonRollback {
+	switch p.Reason {
+	case uhistReasonRollback:
 		patchStateMu.Lock()
 		patchState.InstalledReleaseTag = p.ToTag
 		patchState.InstalledReleaseAt = p.ToDate
@@ -708,11 +714,43 @@ func uhistSwapCommitted(dir string, p uhistPending) {
 		label := uhistLabel(p.ToTag, p.ToDate, "")
 		logPatch("version history: rolled back to %s", label)
 		notifPush("Rolled back to JukaHub "+label+" — the version you left is in Version history", notifInfo)
-	} else {
+	case uhistReasonForce:
+		skip := uhistForceSkipTag(p)
+		uhistWriteState(dir, uhistStateFile{SkipTag: skip})
+		if skip != "" {
+			if strings.EqualFold(availableUpdateTag(), skip) {
+				clearAvailableUpdate()
+			}
+			logPatch("version history: forced install of %s; %s is not offered again",
+				uhistLabel(p.ToTag, p.ToDate, ""), uhistLabel(skip, "", ""))
+		} else {
+			logPatch("version history: forced install of %s", uhistLabel(p.ToTag, p.ToDate, ""))
+		}
+	default:
 		// Installing any release ends the "not again" for the one rolled back from.
 		uhistWriteState(dir, uhistStateFile{})
 	}
 	uhistWriteInstalledNotes(dir, p.ToTag, p.ToNotes)
+}
+
+// uhistForceSkipTag is the build a forced install leaves behind when that one
+// is newer than what it installed: the release the update check must not offer
+// again, or "" when the forced install went forward. Without the dates the
+// direction is unknown, and nothing is suppressed: offering an update is a
+// smaller mistake than hiding one.
+func uhistForceSkipTag(p uhistPending) string {
+	if strings.TrimSpace(p.FromTag) == "" {
+		return ""
+	}
+	from, ok := releasePublishedTime(&githubRelease{TagName: p.FromTag, PublishedAt: p.FromDate})
+	if !ok {
+		return ""
+	}
+	to, ok := releasePublishedTime(&githubRelease{TagName: p.ToTag, PublishedAt: p.ToDate})
+	if !ok || !from.After(to) {
+		return ""
+	}
+	return p.FromTag
 }
 
 // uhistAdopt moves a committed swap's backups into versions/ and describes

@@ -203,14 +203,14 @@ void apak_vulkanReport(void) {
  *
  * NOT wired yet: the game's vkGetInstanceProcAddr / vkGetDeviceProcAddr still
  * come from the host libvulkan.so it loads. To wire, add these two to the
- * compat override table (apak_compatAddOverrides in vulkan_prepare, called from
- * runner.c alongside apak_vulkanPrepare) — that intercepts every resolution for
- * these two names at the compat layer, before any host lib is consulted, so the
- * game's dispatch goes through the runner regardless of whether it loaded its own
- * libvulkan.so or the host's. That is the same mechanism the EGL present layer
- * uses to intercept eglGetDisplay / eglInitialize / ... (kEglOverrides via
- * apak_compatAddOverrides). Then intercept vkCreateSwapchainKHR /
- * vkCreateAndroidSurface here to bridge to EGLImage.
+ * compat override table (apak_compatAddOverrides, at startup) — that intercepts
+ * every resolution for these two names at the compat layer, before any host lib
+ * is consulted, so the game's dispatch goes through the runner regardless of
+ * whether it loaded its own libvulkan.so or the host's. That is the same
+ * mechanism the EGL present layer uses to intercept eglGetDisplay /
+ * eglInitialize / ... (kEglOverrides via apak_compatAddOverrides). Then
+ * intercept vkCreateSwapchainKHR / vkCreateAndroidSurface here to bridge to
+ * EGLImage.
  */
 void *apak_vkGetInstanceProcAddr(VkInstance instance, const char *name) {
     void *p;

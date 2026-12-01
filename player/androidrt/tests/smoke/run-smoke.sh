@@ -722,6 +722,11 @@ expect "strict names the reason" "$WORK/strict.log" "refusing to start"
 # The absent-import case is the one that caught a real ordering bug: the
 # runner set ANDROIDPAK_MISSING=zero after apak_ldConfigure had already copied
 # the policy, so the log said zero while every missing Vulkan import trapped.
+# A failed ANDROIDPAK_VULKAN_LIB is final (it parks libvulkan.so as
+# unavailable), so the game run below cannot silently pick up the test host's
+# own loader, and the probe's failure states are exercised with the fake's
+# FAKE_VK_* switches: a no-ICD loader, a NULL instance, failed enumeration, zero
+# devices and a stub without vkCreateInstance each get an honest verdict.
 echo "== Vulkan: host libvulkan binding and missing-symbol policy =="
 $CC -O1 -g -std=gnu11 $WARN -fPIC -shared -fvisibility=hidden "$HERE/fake_vulkan.c" \
     -o "$WORK/libfakevulkan.so" -Wl,-soname,libvulkan.so.1
@@ -775,6 +780,82 @@ expect "the probe creates an instance" "$WORK/vulkan_probe_fake.log" "vkCreateIn
 expect "the probe counts physical devices" "$WORK/vulkan_probe_fake.log" "physical devices: 1"
 expect "the probe's verdict says an instance came up" "$WORK/vulkan_probe_fake.log" \
     "Vulkan instance created; physical devices: 1."
+expect_count "the probe reads EGL_EXTENSIONS once" "$WORK/vulkan_probe_fake.log" 1 \
+    "EGL_EXTENSIONS (from firmware's libEGL"
+# Failure states: the verdict must match what the loader actually answered and
+# must not send the reader on to a game that cannot start.
+$CC -O1 -g -std=gnu11 $WARN -fPIC -shared -fvisibility=hidden -DFAKE_VK_NO_CREATE \
+    "$HERE/fake_vulkan.c" -o "$WORK/libfakevulkan-nocreate.so" -Wl,-soname,libvulkan.so.1
+run_to "$WORK/vulkan_probe_nocreate.log" env ANDROIDPAK_VULKAN_LIB="$WORK/libfakevulkan-nocreate.so" \
+    "$WORK/vulkan_probe" --vulkan-only
+expect_rc "the probe finishes on a stub loader" 0
+expect "the probe notes a loader without vkCreateInstance" "$WORK/vulkan_probe_nocreate.log" \
+    "vkCreateInstance: the loader does not export it"
+expect "the stub's verdict refuses it" "$WORK/vulkan_probe_nocreate.log" "it is a stub, not a Vulkan"
+expect_not "a stub loader gets no game advice" "$WORK/vulkan_probe_nocreate.log" "try a Vulkan game"
+
+run_to "$WORK/vulkan_probe_nodicd.log" env "$FAKEVK" FAKE_VK_FAIL_CREATE=1 \
+    "$WORK/vulkan_probe" --vulkan-only
+expect_rc "the probe reports a loader with no ICD" 0
+expect "the probe relays the driver error" "$WORK/vulkan_probe_nodicd.log" \
+    "vkCreateInstance: VK_ERROR_INCOMPATIBLE_DRIVER (-9)"
+expect "the no-ICD verdict blames the missing driver" "$WORK/vulkan_probe_nodicd.log" \
+    "vkCreateInstance failed: VK_ERROR_INCOMPATIBLE_DRIVER (-9)"
+expect_not "a loader with no ICD is not called an instance" "$WORK/vulkan_probe_nodicd.log" \
+    "Vulkan instance created"
+expect_not "a loader with no ICD gets no game advice" "$WORK/vulkan_probe_nodicd.log" "try a Vulkan game"
+
+run_to "$WORK/vulkan_probe_nullinst.log" env "$FAKEVK" FAKE_VK_NULL_INSTANCE=1 \
+    "$WORK/vulkan_probe" --vulkan-only
+expect_rc "the probe reports a success without an instance" 0
+expect "VK_SUCCESS with a NULL handle is not an instance" "$WORK/vulkan_probe_nullinst.log" \
+    "wrote no VkInstance handle"
+expect_not "a NULL instance is not called created" "$WORK/vulkan_probe_nullinst.log" \
+    "Vulkan instance created"
+expect_not "a NULL instance gets no game advice" "$WORK/vulkan_probe_nullinst.log" "try a Vulkan game"
+
+run_to "$WORK/vulkan_probe_enumfail.log" env "$FAKEVK" FAKE_VK_FAIL_ENUM=1 \
+    "$WORK/vulkan_probe" --vulkan-only
+expect_rc "the probe reports failed enumeration" 0
+expect "the probe relays the enumeration error" "$WORK/vulkan_probe_enumfail.log" \
+    "physical devices: 0 (VK_ERROR_INITIALIZATION_FAILED)"
+expect "the enumeration verdict names the failure" "$WORK/vulkan_probe_enumfail.log" \
+    "vkEnumeratePhysicalDevices failed: VK_ERROR_INITIALIZATION_FAILED"
+expect_not "failed enumeration gets no game advice" "$WORK/vulkan_probe_enumfail.log" \
+    "try a Vulkan game"
+
+run_to "$WORK/vulkan_probe_nodev.log" env "$FAKEVK" FAKE_VK_ZERO_DEVICES=1 \
+    "$WORK/vulkan_probe" --vulkan-only
+expect_rc "the probe reports a loader with no devices" 0
+expect "the probe counts zero devices" "$WORK/vulkan_probe_nodev.log" "physical devices: 0 (VK_SUCCESS)"
+expect "the zero-device verdict is explicit" "$WORK/vulkan_probe_nodev.log" \
+    "reports 0 physical devices"
+expect_not "zero devices gets no game advice" "$WORK/vulkan_probe_nodev.log" "try a Vulkan game"
+
+# A failed override is final: neither the probe nor the runner falls back to
+# the host's default libvulkan.so.1. On this suite host the default loader is
+# installed, so without the parked virtual the game would bind it and pass.
+run_to "$WORK/vulkan_probe_badlib.log" env ANDROIDPAK_VULKAN_LIB=/nonexistent/libvulkan.so.1 \
+    "$WORK/vulkan_probe" --vulkan-only
+expect_rc "the probe finishes without a loader" 0
+expect "the probe names the failed override on stderr" "$WORK/vulkan_probe_badlib.log" \
+    "ANDROIDPAK_VULKAN_LIB=/nonexistent/libvulkan.so.1:"
+expect "the probe has no loader to name" "$WORK/vulkan_probe_badlib.log" "libvulkan: none"
+expect "the no-loader verdict says so" "$WORK/vulkan_probe_badlib.log" "No libvulkan.so found on this device"
+run_to "$WORK/vulkan-badoverride.log" env ANDROIDPAK_VULKAN_LIB=/nonexistent/libvulkan.so.1 \
+    ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfakevulkangame.so ANDROIDRT_SMOKE_FRAMES=5 $TO "$LOADER"
+if [ "$RC" -ne 0 ]; then
+    pass "a failed ANDROIDPAK_VULKAN_LIB does not fall back to the host loader"
+else
+    fail "a failed ANDROIDPAK_VULKAN_LIB does not fall back to the host loader"
+fi
+expect "the runner names the failed override" "$WORK/vulkan-badoverride.log" \
+    "ANDROIDPAK_VULKAN_LIB /nonexistent/libvulkan.so.1 not loadable"
+expect "the game's unresolved Vulkan import traps by name" "$WORK/vulkan-badoverride.log" \
+    "trap: libfakevulkangame.so called unimplemented vkCreateInstance"
+expect_not "a failed override binds no loader" "$WORK/vulkan-badoverride.log" "host libvulkan.so bound"
+expect_not "a failed override leaves the missing-symbol policy alone" "$WORK/vulkan-badoverride.log" \
+    "ANDROIDPAK_MISSING=zero (Vulkan"
 
 # ── 6. android_native_app_glue contract ───────────────────────────────
 echo "== android_native_app_glue contract =="

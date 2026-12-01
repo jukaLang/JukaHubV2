@@ -199,6 +199,14 @@ func swapHelperCommand(script string) (*exec.Cmd, error) {
 // using the detached swap helper. The journal guarantees automatic rollback on
 // interruption.
 func OpApplyStagedSwap(ctx context.Context, config *Config) error {
+	return opApplyStagedSwap(ctx, config, uhistReasonUpdate)
+}
+
+// opApplyStagedSwap applies the staged release and records why the swap ran.
+// An update and a forced install of a chosen version (forceversion.go) replace
+// the same files the same way; only the record differs, because the next start
+// treats the build a forced install left behind as one not to offer again.
+func opApplyStagedSwap(ctx context.Context, config *Config, reason string) error {
 	// Every install path ends here (the update prompt, the Updates row, the
 	// cache and a sideloaded zip), so the low-battery gate does too.
 	// Downloading and staging may go on; only the swap waits for a charger.
@@ -244,7 +252,7 @@ func OpApplyStagedSwap(ctx context.Context, config *Config) error {
 	if len(files) == 0 {
 		return errors.New("staged update contains no files")
 	}
-	return swapInstallFiles(tag, files, staging, exePath, uhistReasonUpdate)
+	return swapInstallFiles(tag, files, staging, exePath, reason)
 }
 
 // swapInstallFiles journals every destination, notes what the swap replaces

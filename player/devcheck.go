@@ -173,6 +173,11 @@ type devCheckFacts struct {
 	firmware  string
 	release   string
 	update    devCheckUpdateInfo
+	// fan and motor are the two parts a Smart Pro S report kept missing: the
+	// cooling device and who is driving it, and the vibration motor's node.
+	// Both are read once, off the main thread, and printed with the report.
+	fan   []string
+	motor []string
 }
 
 // devCheckUpdateInfo is what is known about this release's first start after
@@ -398,6 +403,11 @@ func devCheckReadFacts() devCheckFacts {
 		firmware:  devCheckClip(gameLabFirmware(), 64),
 		release:   devCheckClip(vfVersionNow(), 64),
 	}
+	// The two parts that made a fan or a buzz a bug report could not settle.
+	// Both only read: the fan's nodes and the goroutine's snapshot, and the motor
+	// the interface already opened (never a new SDL detection here).
+	f.fan = fanReportLines(fanReportRead())
+	f.motor = motorReportLines(motorReportRead())
 	f.update = devCheckReadStartFact(f.release)
 	if fn := devCheckUpdateCheck; fn != nil {
 		func() {
@@ -764,7 +774,17 @@ func devCheckUpperFirst(s string) string {
 
 // devCheckReport is run as a section of docs/HARDWARE_VALIDATION.md: the
 // heading, two sentences, the table and the notes. Pure.
-func devCheckReport(run devCheckRun) string {
+// devCheckHardwareLines are the fan's and the motor's lines as the report
+// prints them: what the nodes are and what was driving them when the page
+// opened. Empty on a build or a board without either part.
+func devCheckHardwareLines(f devCheckFacts) []string {
+	out := make([]string, 0, len(f.fan)+len(f.motor))
+	out = append(out, f.fan...)
+	out = append(out, f.motor...)
+	return out
+}
+
+func devCheckReport(run devCheckRun, facts devCheckFacts) string {
 	var b strings.Builder
 	date := setOr(run.Date, "Undated")
 	fmt.Fprintf(&b, "## %s — %s guided device check\n\n", date, devCheckUpperFirst(vfModelShort(run.Model)))
@@ -794,6 +814,12 @@ func devCheckReport(run devCheckRun) string {
 	for _, s := range devCheckSteps {
 		res := run.Steps[s.id]
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", s.title, devCheckStateWord(res), devCheckMDCell(strings.Join(res.Evidence, "; ")))
+	}
+	if hw := devCheckHardwareLines(facts); len(hw) > 0 {
+		b.WriteString("\nFan and vibration: what JukaHub found on this device and what was driving them.\n\n")
+		for _, line := range hw {
+			b.WriteString("- " + devCheckClip(line, devCheckLineMax) + "\n")
+		}
 	}
 	var notes []string
 	for _, s := range devCheckSteps {
@@ -873,7 +899,7 @@ func devCheckSaveReport() {
 	}
 	devCheck.reporting = true
 	snap := *run
-	text := devCheckReport(snap)
+	text := devCheckReport(snap, devCheck.facts)
 	dir := osAppsUserDir(devCheckReportDir)
 	name := devCheckReportName(snap)
 	earlier := snap.Report

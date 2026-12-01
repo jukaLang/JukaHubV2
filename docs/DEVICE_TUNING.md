@@ -591,7 +591,7 @@ audio high-pass filter off (`sameboy_color_correction_mode` and
 drawing every other frame (`vbanext_frameskip` `1`); Beetle Saturn at
 its own recommended SH-2 sync window (`beetle_saturn_sh2_interleave` `8`, the
 core's own "measured gain about 15% on Daytona USA and Virtua Fighter 2"), and
-Kronos skipping every other frame (`kronos_skipframe` `1`); ARMSX2's GS at its cheapest (no mipmaps, nearest textures, no trilinear or dithering, minimum blending, GS readbacks ignored, deinterlacing off) while its emulated CPU keeps PCSX2's own timing; N64 Light graphics |
+Kronos skipping every other frame (`kronos_skipframe` `1`); MAME 2010 skipping every other frame (`mame_current_frame_skip` `1` — its `vars[]` default is `0`, draw every frame), the Amiga skipping every other frame (`puae_gfx_framerate` `1`, the core noting it is "Not compatible with 'Cycle-exact'"), and the Faust SNES core's horizontal blend off (`supafaust_h_filter` `512`: its default `phr256blend_auto512` blends each 256-wide frame up to 512); ARMSX2's GS at its cheapest (no mipmaps, nearest textures, no trilinear or dithering, minimum blending, GS readbacks ignored, deinterlacing off) while its emulated CPU keeps PCSX2's own timing; N64 Light graphics |
 | **Emulators' own** | nothing |
 
 Every value here goes back when the game ends: `emuSpeedPrepare` hands them to
@@ -666,6 +666,30 @@ resampler or upscale on by default, so they get no table and every level leaves
 them alone. **Kronos**'s other defaults are cheap too (`kronos_resolution_mode`
 `original`, `kronos_video_filter_type` `0`, mesh and banding `disabled`), so its
 only trade is the frameskip above.
+
+**The arcade and computer cores, audited the same way.** **MAME 2015**
+(`libretro/mame2015-libretro`, `src/osd/retro/libretro.c`) and **MAME 2016**
+(`src/osd/retro/libretro.cpp`) register no frameskip in their `vars[]` at all —
+read configuration, auto save/load, throttle, cheats, the nag/gameinfo/warning
+screens, the alternate render method, boot to OSD/CLI, and on 2016 the "Main
+CPU Overclock" whose default is `default` — so no level writes for them; their
+throttle is the emulator's own timing and turning it off would run a game too
+fast, not skip a frame. **FB Alpha 2012**
+(`libretro/fbalpha2012`, `svn-current/trunk/src/burner/libretro/libretro.cpp`)
+sets only the loaded game's DIP switches as variables, so there is no frameskip
+key to take. **SwanStation** (`libretro/swanstation`,
+`src/libretro/libretro_core_options.h`) already ships the cheap side of every
+trade: `swanstation_GPU_ResolutionScale` `1`, `swanstation_GPU_TextureFilter`
+`Nearest`, the three PGXP switches off with `WidescreenHack` off, and
+`swanstation_GPU_UseThread` (its software renderer) already `true`; it has no
+frameskip option. **Beetle PCE** (`libretro/beetle-pce-libretro`,
+`libretro_core_options.h`) has no frameskip key either, and its defaults are
+already the cheap ones: `pce_hires_blend` `disabled`, `pce_palette` `RGB`,
+`pce_resamp_quality` `0` (the lowest of `0`–`6`) and `pce_ocmultiplier` `1`.
+**blueMSX** (`libretro/blueMSX-libretro`, `libretro_core_options.h`) has no
+frameskip key, `bluemsx_vdp_synctype` already `Auto` and
+`bluemsx_nospritelimits` `OFF`. None of the six has a per-frame pass left to
+turn off, so no level writes for them.
 
 **Auto** (the default) is by console and chip: the 8/16-bit consoles and the
 handhelds keep their emulators' own settings; PlayStation, N64, DS, arcade and

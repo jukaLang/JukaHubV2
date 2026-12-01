@@ -728,6 +728,17 @@ renders incorrectly wants `Exact` back. **Saturn** (Kronos): `kronos_skipframe`
 `1`, so every other frame is not drawn; its resolution mode stays `original`,
 because 2X, 4X and 8X are more work, not less.
 
+**Arcade** (MAME 2010): `mame_current_frame_skip` `1`. The core's own
+`vars[]` (`libretro/mame2010-libretro`, `src/osd/retro/retromain.c`) lists
+`"Set frameskip; 0|1|2|…|10"`, and the first value is the default, so it drew
+every frame before. **Amiga** (PUAE): `puae_gfx_framerate` `1`, the core's own
+step past `disabled` in its `libretro/libretro-core.c` option table ("Not
+compatible with 'Cycle-exact'"). **SNES** (SupaFaust): `supafaust_h_filter`
+`512`. `libretro/supafaust`'s `libretro.cpp` defaults the option to
+`phr256blend_auto512`, which blends each 256-wide frame up to 512 through
+Mednafen's `snes_faust.h_filter`; `512` is the core's own unfiltered output, so
+the picture is sharper and more aliased.
+
 **The rest of the cores, audited.** Every other core the Speed levels touch was
 checked against the option table it publishes, and had nothing left to win:
 `genesis_plus_gx_frameskip`, `picodrive_frameskip`, `pce_fast_frameskip`,
@@ -746,7 +757,17 @@ Yabause's `yabause_frameskip` is `disabled|enabled` in its own
 `libretro/yabause` (`yabause/src/libretro/libretro.c`), and the first value is
 the frontend's default — auto frameskip is **on out of the box**, so the level
 writes nothing and your own `disabled` stays yours (and is logged as yours).
-Virtual Jaguar's `virtualjaguar_usefastblitter` became the `Accurate|Fast`
+MAME 2015 and MAME 2016 register no frameskip at all (read configuration,
+auto save/load, throttle, cheats, the nag and warning screens, the alternate
+render method), and FB Alpha 2012 registers only the loaded game's DIP
+switches; their throttle is the emulator's own timing, and turning it off would
+run a game too fast rather than skip a frame. SwanStation already runs
+`ResolutionScale` `1`, `TextureFilter` `Nearest`, PGXP and the widescreen hack
+off and its software renderer's thread on, with no frameskip option; Beetle PCE
+has no frameskip key and already defaults the hires blend `disabled`, the
+palette `RGB`, resampler quality `0` and the CPU multiplier `1`; blueMSX has no
+frameskip key and already VDP sync `Auto` and no sprite limit `OFF`. Virtual
+Jaguar's `virtualjaguar_usefastblitter` became the `Accurate|Fast`
 choice in v2.3.2 with the stored values left alone, so `enabled` is still the
 fast blitter and the level already writes it. Opera does register
 `opera_dsp_threaded` (`libretro_core_options.c`: Threaded DSP, `disabled|enabled`,

@@ -14,7 +14,7 @@ first and falls back when it is missing, so a wrong guess costs an order, not a 
 | Panel | 1280×720, 4.96" | 1024×768, 3.2" | 1280×720, 4.96" | 1024×768, 3.95" |
 | Backlight tried first | `/dev/disp` ioctl | `/dev/disp` | sysfs backlight | `/dev/disp` |
 | Wi-Fi / Bluetooth | XR829 (BT on ttyS1) | XR829 | AIC8800D80 | XR829 (BT 4.2) |
-| Fan | — | — | pwm fan | — |
+| Fan | — | — | pwm fan (Settings → Fan: Auto, Quiet, Max or Off) | — |
 | Analog sticks | yes | — | yes | yes (Hall) |
 | RGB lights | led_anim | led_anim | led_anim | led_anim |
 | Rumble ceiling | 3.3 V | 3.3 V | 3.3 V | 2.5 V |

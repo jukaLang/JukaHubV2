@@ -9,6 +9,14 @@ package main
 //     /sys/class/gpio/gpio227/value plus /sys/class/motor/voltage, and the
 //     TG5050 through gpio236 plus /sys/class/motor/level. A pulse there is "switch
 //     the GPIO on, wait, switch it off", run on a timer so the UI never waits.
+//
+// A GPIO is exported and driven only where the board is known to have that
+// motor on that pin (motorGPIOExportAllowed): on the TG5050 that means a board
+// identified as a Smart Pro S, or the driver's own /sys/class/motor/enable
+// switch when it has one. Exporting a pin is a write to whatever the pin really
+// drives, and on a Smart Pro S on a CFW JukaHub did not recognise that guess is
+// what a 2026-12 report blamed for the shell buzzing (and the fan sounding
+// wrong) the moment JukaHub started.
 //   * Any other pad with rumble (a USB or Bluetooth controller on a desktop)
 //     answers SDL's controller-rumble API instead.
 //
@@ -118,6 +126,10 @@ const (
 	trimuiMotorGPIO5050 = "sys/class/gpio/gpio236/value"
 	trimuiMotorLevel    = "sys/class/motor/level"
 
+	// The pins those nodes belong to, for the export rule below.
+	trimuiMotorPin5050 = "236"
+	trimuiMotorPin5040 = "227"
+
 	// Voltages are microvolts. The Brick Pro is capped at 2.5 V because its
 	// motor rattles the shell at 3.3 V; everything else runs at full scale.
 	trimuiMotorMinVoltage = 500000
@@ -211,6 +223,57 @@ func writeSysfsInt(path string, value int) error {
 	return os.WriteFile(path, []byte(strconv.Itoa(value)), 0o644)
 }
 
+// motorDeviceFor is DetectDevice, a seam so the export rule and the report can
+// be exercised in a test without a board attached.
+var motorDeviceFor = DetectDevice
+
+// motorProbe is what the last motor detection found: the node that would drive
+// the motor, or why none was opened. The Device check prints it, so a Smart Pro
+// S report says whether JukaHub is driving the motor and through what.
+type motorProbe struct {
+	Model   DeviceModel
+	Level   string // the vendor level/voltage node the layout needs
+	Switch  string // the driver's own enable switch, when there is one
+	GPIO    string // the node a pulse writes (the switch or an exported GPIO)
+	Pin     string // the GPIO JukaHub exported, "" when it exported none
+	Refused string // why no motor was opened
+}
+
+var motorSeen struct {
+	mu   sync.Mutex
+	last motorProbe
+}
+
+func motorSeenUpdate(fn func(*motorProbe)) {
+	motorSeen.mu.Lock()
+	fn(&motorSeen.last)
+	motorSeen.mu.Unlock()
+}
+
+func motorSeenNow() motorProbe {
+	motorSeen.mu.Lock()
+	defer motorSeen.mu.Unlock()
+	return motorSeen.last
+}
+
+// motorGPIOExportAllowed reports whether JukaHub may export pin to drive the
+// motor on model.
+//
+// Exporting a pin writes the number into /sys/class/gpio/export and then toggles
+// the pin high and low for every pulse, so on a board that is not what JukaHub
+// thinks it is, that sequence drives whatever else the pin is wired to. GPIO 236
+// is the Smart Pro S's motor pin and is exported only on a board identified as
+// one; a board with the level node but no driver switch and no identification
+// gets no motor rather than a guess. GPIO 227 stays allowed everywhere, as it
+// was: it is the TG5040 family's pin and the fallback layout on a board nobody
+// named.
+func motorGPIOExportAllowed(model DeviceModel, pin string) bool {
+	if pin == trimuiMotorPin5050 {
+		return model == DeviceTrimuiSmartProS
+	}
+	return true
+}
+
 // detectSysfsMotor looks for a TrimUI motor under root ("/" on the device, a
 // temp directory in tests). The vendor motor node is checked first,
 // so the GPIO export below can only ever happen on hardware that really has
@@ -225,14 +288,16 @@ func detectSysfsMotor(root string) *sysfsMotor {
 		exportPin string
 	}
 	l5040 := layout{gpio: trimuiMotorGPIO5040, level: trimuiMotorVoltage, levelMin: trimuiMotorMinVoltage,
-		levelMax: trimuiMotorMaxVoltage, exportPin: "227"}
+		levelMax: trimuiMotorMaxVoltage, exportPin: trimuiMotorPin5040}
 	l5050 := layout{gpio: trimuiMotorGPIO5050, level: trimuiMotorLevel, levelMin: 0,
-		levelMax: 65535, exportPin: "236"}
+		levelMax: 65535, exportPin: trimuiMotorPin5050}
 	// The model picks the layout: GPIO 227 on the A523 (or 236 on the A133P)
 	// is some other pin, and exporting and driving it would be a write to the
-	// wrong hardware. An unidentified board tries both, as before.
+	// wrong hardware. An unidentified board tries both, as before — the export
+	// rule below then decides whether either pin may be driven.
+	model := motorDeviceFor()
 	var layouts []layout
-	switch DetectDevice() {
+	switch model {
 	case DeviceTrimuiSmartProS:
 		layouts = []layout{l5050}
 	case DeviceTrimuiSmartPro, DeviceTrimuiBrick, DeviceTrimuiBrickPro, DeviceTrimuiHammer:
@@ -240,23 +305,37 @@ func detectSysfsMotor(root string) *sysfsMotor {
 	default:
 		layouts = []layout{l5040, l5050}
 	}
+	motorSeenUpdate(func(p *motorProbe) { p.Model = model })
 	for _, l := range layouts {
 		gpioPath := filepath.Join(root, l.gpio)
 		levelPath := filepath.Join(root, l.level)
 		if _, err := os.Stat(levelPath); err != nil {
 			continue
 		}
-		if l.exportPin == "236" {
+		motorSeenUpdate(func(p *motorProbe) { p.Model, p.Level = model, levelPath })
+		if l.exportPin == trimuiMotorPin5050 {
 			if m := detectMotorEnableNode(root, levelPath); m != nil {
+				motorSeenUpdate(func(p *motorProbe) {
+					p.Switch, p.GPIO, p.Pin = m.gpio, m.gpio, ""
+				})
 				return m
 			}
+			if !motorGPIOExportAllowed(model, l.exportPin) {
+				why := "GPIO " + l.exportPin + " was not exported: this board was not identified as a Smart Pro S, and that pin is the motor only there"
+				logWarn("haptic", "%s (the level node %s is there; vibration stays off)", why, levelPath)
+				motorSeenUpdate(func(p *motorProbe) { p.Refused = why })
+				continue
+			}
 		}
+		exported := false
 		if _, err := os.Stat(gpioPath); err != nil {
 			export := filepath.Join(root, "sys/class/gpio/export")
 			if err := os.WriteFile(export, []byte(l.exportPin), 0o644); err != nil {
 				logWarn("haptic", "motor found but GPIO %s is not exported: %v", l.exportPin, err)
+				motorSeenUpdate(func(p *motorProbe) { p.Refused = "GPIO " + l.exportPin + " could not be exported" })
 				continue
 			}
+			exported = true
 			// The kernel creates the value node synchronously, but a slow
 			// firmware may need a moment.
 			deadline := time.Now().Add(150 * time.Millisecond)
@@ -267,12 +346,20 @@ func detectSysfsMotor(root string) *sysfsMotor {
 				time.Sleep(10 * time.Millisecond)
 			}
 			if _, err := os.Stat(gpioPath); err != nil {
+				motorSeenUpdate(func(p *motorProbe) { p.Refused = "GPIO " + l.exportPin + " was exported but no value node appeared" })
 				continue
 			}
 		}
 		// A previous run may have been killed mid-pulse, leaving the GPIO high.
 		// Start from a known state instead of a buzzing handheld.
 		_ = writeSysfsInt(gpioPath, 0)
+		pin := ""
+		if exported {
+			pin = l.exportPin
+		}
+		motorSeenUpdate(func(p *motorProbe) {
+			p.GPIO, p.Pin, p.Refused = gpioPath, pin, ""
+		})
 		return &sysfsMotor{gpio: gpioPath, levelPath: levelPath, levelMin: l.levelMin, levelMax: l.levelMax}
 	}
 	return nil
@@ -675,4 +762,81 @@ func ensureHapticsSetting(config *Config) {
 		Height:       "48",
 		TriggerValue: "true",
 	})
+}
+
+// ── Report ────────────────────────────────────────────────────────────────
+
+// motorReport is the vibration motor as it stands, for Settings → About →
+// Device check and a bug report: the node a pulse writes, and whether JukaHub
+// is the one driving it.
+type motorReport struct {
+	Probe   motorProbe
+	Tried   bool // the motor was looked for
+	Found   bool // a motor answered
+	On      bool
+	Level   string // Soft, Normal or Strong
+	Steps   int    // the level node's top value; 0 when it is volts
+	Volts   bool
+	Blocked bool // the strength node refused a write
+}
+
+// motorReportRead fills a motorReport from the detected backend and the probe's
+// record. It never opens a motor (that may touch SDL, which is the main
+// thread's), so a page opened before the first beep says so.
+func motorReportRead() motorReport {
+	hapticsMu.Lock()
+	dev, tried := hapticDev, hapticTried
+	hapticsMu.Unlock()
+	r := motorReport{Probe: motorSeenNow(), Tried: tried, On: hapticOn.Load(), Level: hapticsLevelNow().label}
+	if m, ok := dev.(*sysfsMotor); ok {
+		r.Found = true
+		r.Steps = m.levelMax - m.levelMin
+		r.Volts = m.levelMax > 65535
+		r.Blocked = m.levelBlocked
+		r.Probe.Level = m.levelPath
+		r.Probe.GPIO = m.gpio
+	}
+	return r
+}
+
+// motorReportLines is a motorReport as the Device check and a bug report print
+// it. Pure.
+func motorReportLines(r motorReport) []string {
+	p := r.Probe
+	if r.Found {
+		line := "Vibration motor: " + p.Level
+		switch {
+		case p.Switch != "":
+			line += " with the driver's own switch " + p.Switch
+		case p.Pin != "":
+			line += ", GPIO " + p.Pin + " exported by JukaHub"
+		case p.GPIO != "" && p.GPIO != p.Level:
+			line += " driven through " + p.GPIO
+		}
+		lines := []string{line}
+		if r.On {
+			lines = append(lines, "Motor driver: JukaHub (vibration "+r.Level+")")
+		} else {
+			lines = append(lines, "Motor driver: nobody, vibration is off in Settings")
+		}
+		switch {
+		case r.Volts:
+			lines = append(lines, "Motor strength: a voltage node, 0.5–3.3 V")
+		case r.Steps > 0:
+			lines = append(lines, fmt.Sprintf("Motor strength: a 0–%d level node", r.Steps))
+		}
+		if r.Blocked {
+			lines = append(lines, "Motor strength: the node refuses writes; the motor's default level")
+		}
+		return lines
+	}
+	switch {
+	case p.Refused != "":
+		return []string{"Vibration motor: not opened — " + p.Refused}
+	case p.Level != "":
+		return []string{"Vibration motor: no motor behind " + p.Level}
+	case r.Tried:
+		return []string{"Vibration motor: none on " + deviceDisplayName(p.Model)}
+	}
+	return []string{"Vibration motor: not checked yet"}
 }

@@ -1,11 +1,12 @@
 /* fake_vulkan.c — a stand-in host libvulkan.so.1 for the smoke suite.
  *
  * The runner binds the device's Vulkan loader as the virtual "libvulkan.so"
- * every APK imports (src/runner.c: apak_vulkanPrepare), and switches the
- * missing-symbol policy to zero so a Vulkan game's absent extension functions
- * answer NULL instead of trapping. Both halves used to need a real Vulkan
- * device to exercise: no host in CI has libvulkan, so there was no way to see
- * whether a game's Vulkan imports really resolve through the bound handle.
+ * every APK imports (src/vulkan.c: apak_vulkanPrepare), and switches the
+ * missing-symbol policy to zero — when the player set none — so a Vulkan game's
+ * absent extension functions answer NULL instead of trapping. Both halves used
+ * to need a real Vulkan device to exercise: no host in CI has libvulkan, so
+ * there was no way to see whether a game's Vulkan imports really resolve
+ * through the bound handle.
  *
  * This library answers the small core surface the test game imports and logs
  * every call, so the smoke test can see which library the import reached. It
@@ -15,9 +16,11 @@
  *
  * The instance/device handles are recognizable numbers (0x1a2b3c4d,
  * 0x5e6f7a8b) so a log reader can tell it was this fake, not a real loader.
+ * Build with -DFAKE_VK_NO_CREATE for a stub loader without vkCreateInstance.
  */
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define EXPORT __attribute__((visibility("default")))
@@ -26,7 +29,9 @@ typedef void *VkInstance;
 typedef void *VkPhysicalDevice;
 
 /* Declared before the ProcAddr table that hands their addresses out. */
+#ifndef FAKE_VK_NO_CREATE
 EXPORT int32_t vkCreateInstance(const void *, const void *, VkInstance *);
+#endif
 EXPORT void vkDestroyInstance(VkInstance, const void *);
 EXPORT int32_t vkEnumeratePhysicalDevices(VkInstance, uint32_t *, VkPhysicalDevice *);
 EXPORT int32_t vkCreateDevice(VkPhysicalDevice, const void *, const void *, void **);
@@ -44,13 +49,29 @@ EXPORT int32_t vkEnumerateInstanceVersion(uint32_t *apiVersion) {
     return 0; /* VK_SUCCESS */
 }
 
+/* Failure switches, so the probe's verdict can be exercised for every answer a
+ * real device can give: a loader with no ICD (FAKE_VK_FAIL_CREATE), a broken
+ * loader that answers success without an instance (FAKE_VK_NULL_INSTANCE), and
+ * enumeration failures (FAKE_VK_FAIL_ENUM, FAKE_VK_ZERO_DEVICES). A build with
+ * -DFAKE_VK_NO_CREATE is the stub loader that exports no vkCreateInstance. */
+#ifndef FAKE_VK_NO_CREATE
 EXPORT int32_t vkCreateInstance(const void *createInfo, const void *allocator, VkInstance *instance) {
     (void)createInfo;
     (void)allocator;
+    if (getenv("FAKE_VK_FAIL_CREATE")) {
+        fprintf(stderr, "[fakevulkan] vkCreateInstance -> VK_ERROR_INCOMPATIBLE_DRIVER (no ICD)\n");
+        return -9;
+    }
+    if (getenv("FAKE_VK_NULL_INSTANCE")) {
+        fprintf(stderr, "[fakevulkan] vkCreateInstance -> VK_SUCCESS with a NULL instance handle\n");
+        if (instance) *instance = NULL;
+        return 0;
+    }
     fprintf(stderr, "[fakevulkan] vkCreateInstance -> VK_SUCCESS instance=0x1a2b3c4d\n");
     if (instance) *instance = FAKE_INSTANCE;
     return 0;
 }
+#endif
 
 EXPORT void vkDestroyInstance(VkInstance instance, const void *allocator) {
     (void)allocator;
@@ -60,6 +81,11 @@ EXPORT void vkDestroyInstance(VkInstance instance, const void *allocator) {
 EXPORT int32_t vkEnumeratePhysicalDevices(VkInstance instance, uint32_t *count, VkPhysicalDevice *devices) {
     fprintf(stderr, "[fakevulkan] vkEnumeratePhysicalDevices instance=%p devices=%s\n", instance,
             devices ? "array" : "count-only");
+    if (getenv("FAKE_VK_FAIL_ENUM")) return -3; /* VK_ERROR_INITIALIZATION_FAILED */
+    if (getenv("FAKE_VK_ZERO_DEVICES")) {
+        if (count) *count = 0;
+        return 0;
+    }
     if (!count) return -1; /* VK_ERROR_OUT_OF_HOST_MEMORY, as a real loader would */
     if (!devices) {
         *count = 1;
@@ -99,7 +125,9 @@ EXPORT int32_t vkEnumerateInstanceExtensionProperties(const char *layerName, uin
  * vkCreateDevice (resolved) and a name no implementation has (unavailable). */
 static void *procAddr(const char *name) {
     if (!name) return NULL;
+#ifndef FAKE_VK_NO_CREATE
     if (strcmp(name, "vkCreateInstance") == 0) return (void *)(uintptr_t)&vkCreateInstance;
+#endif
     if (strcmp(name, "vkDestroyInstance") == 0) return (void *)(uintptr_t)&vkDestroyInstance;
     if (strcmp(name, "vkEnumeratePhysicalDevices") == 0) return (void *)(uintptr_t)&vkEnumeratePhysicalDevices;
     if (strcmp(name, "vkCreateDevice") == 0) return (void *)(uintptr_t)&vkCreateDevice;

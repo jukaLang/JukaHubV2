@@ -146,11 +146,17 @@ through the runtime's own bionic loader. The run proves the runner's
 `vkGetInstanceProcAddr`, that an unknown extension function answers NULL
 instead of trapping, and that an absent import is named and answered 0 under
 the Vulkan policy — which the runner applies only when `ANDROIDPAK_MISSING`
-is unset, so an explicit `trap`/`strict` stays the player's. The same section
-scans the game's `.so` through the virtual `libvulkan.so` and has
-`vulkan-probe` create an instance and count physical devices, so a stubbed
-Vulkan import cannot pass silently. This is the host half of
-`PLAN_2026-12-30.md` Part A; a real device and a present bridge are Part B.
+is unset, so an explicit `trap`/`strict` stays the player's. A failed
+`ANDROIDPAK_VULKAN_LIB` is final: the runner parks the virtual `libvulkan.so`
+as unavailable instead of falling back to the host's default loader, so the
+negative case is measurable on a host that has Vulkan. The same section scans
+the game's `.so` through the virtual `libvulkan.so` and has `vulkan-probe`
+create an instance and count physical devices; the probe's failure states (no
+`vkCreateInstance`, a `VK_SUCCESS` with a NULL instance, failed enumeration,
+zero devices) each get a distinct verdict and no “try a game” advice, so a
+stubbed or driverless Vulkan import cannot pass silently. This is the host
+half of `PLAN_2026-12-30.md` Part A; a real device and a present bridge are
+Part B.
 
 The **SoundPool path** has its own check, `tests/smoke/wavmix_test.c`: it
 builds the WAV variants a title ships (16-bit mono at 48 kHz, 8-bit stereo at

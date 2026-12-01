@@ -26,6 +26,7 @@ const (
 	upchSheetNone = iota
 	upchSheetHistory
 	upchSheetFiles
+	upchSheetReleases
 )
 
 // upchUI is the sheets' state. It belongs to the render thread; background
@@ -57,6 +58,10 @@ var upchUI struct {
 	files    []upchFileCandidate
 	checking string
 	verdict  *upchFileVerdict
+	// Install a specific version: the releases GitHub lists for this device,
+	// and why the list is empty (the lookup still running, or its error).
+	releases     []githubRelease
+	releasesNote string
 	// The wrapped sideload instructions, kept per width.
 	helpLines []string
 	helpWidth int32
@@ -71,6 +76,8 @@ var (
 	upchHintsHistoryEmpty = []FooterHint{{Button: "B", Label: "Close"}}
 	upchHintsFiles        = []FooterHint{{Button: "A", Label: "Check & install"}, {Button: "Y", Label: "Look again"}, {Button: "B", Label: "Close"}}
 	upchHintsFilesEmpty   = []FooterHint{{Button: "Y", Label: "Look again"}, {Button: "B", Label: "Close"}}
+	upchHintsReleases     = []FooterHint{{Button: "A", Label: "Install"}, {Button: "Y", Label: "Look again"}, {Button: "B", Label: "Close"}}
+	upchHintsReleasesNone = []FooterHint{{Button: "Y", Label: "Look again"}, {Button: "B", Label: "Close"}}
 )
 
 // upchUIPost hands a result to the render thread.
@@ -114,7 +121,7 @@ func upchSceneFrame() {
 // upchPatchActions are the channel's rows, which lead the Patch list.
 func upchPatchActions() []patchAction {
 	v := upchStatusView()
-	out := make([]patchAction, 0, 5)
+	out := make([]patchAction, 0, 6)
 	out = append(out, patchAction{ID: "channel", Label: "Update channel", Sub: v.Line})
 	if v.Ready {
 		out = append(out, patchAction{
@@ -126,6 +133,9 @@ func upchPatchActions() []patchAction {
 	}
 	out = append(out, patchAction{ID: "versions", Label: "Version history", Sub: uhistSummaryLine()})
 	out = append(out, patchAction{ID: "fromfile", Label: "Install from file…", Sub: "From the SD card, a USB stick or Downloads — no internet needed"})
+	// An update only goes forward and Version history only restores what this
+	// device kept; this reaches any published release (forceversion.go).
+	out = append(out, patchAction{ID: "anyversion", Label: "Install a specific version…", Sub: "Any published release, older or newer than the one you have"})
 	return out
 }
 
@@ -175,6 +185,12 @@ func upchActivateAction(config *Config, action string) {
 		upchOpenHistory(config)
 	case "fromfile":
 		upchOpenFiles()
+	case "anyversion":
+		if !IsOnline() {
+			ShowToast(offlinePlainNotice, ToastKindWarning)
+			return
+		}
+		upchOpenReleases()
 	}
 }
 
@@ -421,6 +437,8 @@ func upchSheetRowCount() int {
 		return len(upchUI.entries)
 	case upchSheetFiles:
 		return len(upchUI.files)
+	case upchSheetReleases:
+		return len(upchUI.releases)
 	}
 	return 0
 }
@@ -469,6 +487,12 @@ func upchSheetActivate() {
 		}
 		PlayActivateSound()
 		upchCheckFile(upchUI.files[upchUI.focus])
+	case upchSheetReleases:
+		if upchUI.scanning || upchUI.focus < 0 || upchUI.focus >= len(upchUI.releases) {
+			return
+		}
+		PlayActivateSound()
+		upchConfirmForceInstall(upchUI.releases[upchUI.focus])
 	}
 }
 
@@ -510,6 +534,9 @@ func upchSheetTertiary() {
 	case upchSheetFiles:
 		PlayActivateSound()
 		upchStartScan()
+	case upchSheetReleases:
+		PlayActivateSound()
+		upchStartReleaseList()
 	}
 }
 
@@ -588,6 +615,17 @@ func upchModalConfirmed(id string) bool {
 		RunPatchOp("Deleting the saved version", func(ctx context.Context) error {
 			return uhistDelete(entryID)
 		})
+	case strings.HasPrefix(id, "upch-force-install:"):
+		tag := strings.TrimPrefix(id, "upch-force-install:")
+		rel, ok := upchReleaseByTag(tag)
+		if !ok {
+			ShowToast("That release is no longer in the list — press Y to look again", ToastKindInfo)
+			return true
+		}
+		upchCloseSheet()
+		RunPatchOp("Installing JukaHub "+upchTagLabel(rel.TagName, rel.PublishedAt), func(ctx context.Context) error {
+			return forceInstallJukaHubTag(ctx, appConfig, tag, &rel)
+		})
 	case id == "upch-file-install":
 		if upchUI.verdict == nil {
 			return true
@@ -622,6 +660,11 @@ func upchSheetFooterHints() ([]FooterHint, bool) {
 			return upchHintsFilesEmpty, true
 		}
 		return upchHintsFiles, true
+	case upchSheetReleases:
+		if len(upchUI.releases) == 0 {
+			return upchHintsReleasesNone, true
+		}
+		return upchHintsReleases, true
 	}
 	return nil, false
 }
@@ -757,6 +800,9 @@ func upchRenderSheet(renderer *sdl.Renderer, config *Config) {
 	if upchUI.sheet == upchSheetFiles {
 		title, subtitle, glyph = "Install from file", "Update from the SD card, a USB stick or Downloads — no internet needed", "folder"
 	}
+	if upchUI.sheet == upchSheetReleases {
+		title, subtitle, glyph = "Install a specific version", "Any published release · older, newer or the one you have", "download"
+	}
 	y := UIPageHeaderDraw(renderer, config, overlayPageHeader(card, title, subtitle, glyph)) + 10
 	x := card.X + OverlayPadX
 	w := card.W - 2*OverlayPadX
@@ -766,13 +812,19 @@ func upchRenderSheet(renderer *sdl.Renderer, config *Config) {
 		drawText(renderer, subFont, ellipsize(subFont, upchUI.headLine, w), x, y, ColorTextTertiary(), textAlignLeft)
 		y += int32(subFont.Height()) + 10
 	}
-	if upchUI.sheet == upchSheetFiles {
+	if upchUI.sheet == upchSheetFiles || upchUI.sheet == upchSheetReleases {
 		// "Look again" sits under the list, for a mouse or a finger.
 		btn := sdl.Rect{X: x + w - 160, Y: bottom - 40, W: 160, H: 40}
 		upchUI.rescanBtn = UIButton(renderer, nil, btn, "Look again", UIButtonStyle{Variant: UIButtonSecondary, Font: btnFont, Pill: true},
 			UIButtonState{Hovered: pointInRect(mouseX, mouseY, btn), Disabled: upchUI.scanning})
 		status := ""
 		switch {
+		case upchUI.sheet == upchSheetReleases && upchUI.scanning:
+			status = "Asking GitHub which releases exist…"
+		case upchUI.sheet == upchSheetReleases && upchUI.releasesNote != "":
+			status = upchUI.releasesNote
+		case upchUI.sheet == upchSheetReleases && len(upchUI.releases) > 0:
+			status = "A chosen version installs the same verified way as an update."
 		case upchUI.checking != "":
 			status = "Checking " + upchUI.checking + " — signature, checksum and contents…"
 		case upchUI.scanning:
@@ -806,6 +858,15 @@ func upchDrawSheetEmpty(renderer *sdl.Renderer, config *Config, font *ttf.Font, 
 	case upchUI.sheet == upchSheetHistory:
 		UIEmptyState(renderer, config, area, "@backup", "No earlier versions yet",
 			"The next update keeps the version it replaces")
+	case upchUI.sheet == upchSheetReleases && upchUI.scanning:
+		UIEmptyState(renderer, config, area, "@search", "Looking up released versions…",
+			"GitHub keeps every published JukaHub build this device can install")
+	case upchUI.sheet == upchSheetReleases:
+		note := strings.TrimSpace(upchUI.releasesNote)
+		if note == "" {
+			note = "GitHub listed no release this device can install."
+		}
+		UIEmptyState(renderer, config, area, "@download", "No releases to show", note)
 	case upchUI.scanning:
 		UIEmptyState(renderer, config, area, "@search", "Looking for update files…",
 			"SD card, USB sticks, Downloads and JukaHub's updates folder")
@@ -903,5 +964,122 @@ func upchDrawSheetRows(renderer *sdl.Renderer, titleFont, subFont, btnFont *ttf.
 		}
 		upchUI.rows = append(upchUI.rows, r)
 		y += upchRowH + upchRowGap
+	}
+}
+
+// ── Install a specific version ────────────────────────────────────────────────
+
+// upchOpenReleases opens the release picker and asks GitHub for the list. An
+// update only goes forward and Version history only restores what the card
+// kept, so this is the one way to a release the updater will not offer
+// (forceversion.go).
+func upchOpenReleases() {
+	upchUI.sheet = upchSheetReleases
+	upchUI.focus, upchUI.top = 0, 0
+	upchStartReleaseList()
+}
+
+// upchStartReleaseList reads the published app releases off the render thread.
+func upchStartReleaseList() {
+	upchUI.gen++
+	gen := upchUI.gen
+	upchUI.scanning = true
+	upchUI.releasesNote = ""
+	upchSetReleases(nil)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		rels, err := forceInstallReleases(ctx)
+		upchUIPost(func() {
+			if upchUI.gen != gen || upchUI.sheet != upchSheetReleases {
+				return
+			}
+			upchUI.scanning = false
+			upchUI.focus, upchUI.top = 0, 0
+			if err != nil {
+				// The reason stays on screen: an empty list that says nothing
+				// looks like there are no releases, not like a failed lookup.
+				upchUI.releasesNote = "Could not read the release list: " + firstLine(err.Error())
+				return
+			}
+			upchSetReleases(rels)
+		})
+	}()
+}
+
+// upchSetReleases fills the picker's rows. Each says where the release stands
+// against the running build, so a step back is visible before it is chosen.
+func upchSetReleases(rels []githubRelease) {
+	upchUI.releases = rels
+	upchUI.icons = upchUI.icons[:0]
+	upchUI.titles = upchUI.titles[:0]
+	upchUI.subs = upchUI.subs[:0]
+	upchUI.badges = upchUI.badges[:0]
+	for i := range rels {
+		rel := &rels[i]
+		sub := rel.TagName
+		if size := forceInstallAssetSize(rel); size > 0 {
+			sub += " · " + formatInstallBytes(size)
+		}
+		badge := "Older"
+		switch {
+		case installedReleaseTagIs(rel.TagName):
+			badge = "Installed"
+		case !forceInstallOlderThanInstalled(rel):
+			badge = "Newer"
+		}
+		if rel.Prerelease {
+			badge += " · Beta"
+		}
+		upchUI.icons = append(upchUI.icons, "download")
+		upchUI.titles = append(upchUI.titles, "JukaHub "+upchTagLabel(rel.TagName, rel.PublishedAt))
+		upchUI.subs = append(upchUI.subs, sub)
+		upchUI.badges = append(upchUI.badges, badge)
+	}
+	if upchUI.focus >= len(rels) {
+		upchUI.focus = len(rels) - 1
+	}
+	if upchUI.focus < 0 {
+		upchUI.focus = 0
+	}
+}
+
+// upchReleaseByTag finds the release the picker listed.
+func upchReleaseByTag(tag string) (githubRelease, bool) {
+	for i := range upchUI.releases {
+		if strings.EqualFold(upchUI.releases[i].TagName, tag) {
+			return upchUI.releases[i], true
+		}
+	}
+	return githubRelease{}, false
+}
+
+// upchConfirmForceInstall asks before the chosen release replaces this one. The
+// body says which way it goes: a hold-to-confirm prompt is the last chance to
+// notice that "older" was the pressed row.
+func upchConfirmForceInstall(rel githubRelease) {
+	label := upchTagLabel(rel.TagName, rel.PublishedAt)
+	back := forceInstallOlderThanInstalled(&rel)
+	var b strings.Builder
+	switch {
+	case installedReleaseTagIs(rel.TagName):
+		b.WriteString("The version you are on: its release installs again over itself.")
+	case back:
+		b.WriteString("It is older than the version you have, and installing it goes back.")
+	default:
+		b.WriteString("It is newer than the version you have.")
+	}
+	b.WriteString(" The download is checked like any update — signed manifest, checksum, contents — then JukaHub restarts.")
+	b.WriteString("\n\nThe version you are on now is kept in Version history")
+	if back {
+		b.WriteString(", and it is not offered again as an update — only a release published after it is")
+	}
+	b.WriteString(".")
+	patchModal = &patchModalState{
+		ID:       "upch-force-install:" + rel.TagName,
+		Title:    "Install JukaHub " + label + "?",
+		Body:     b.String(),
+		Confirm:  "Install & Restart",
+		HighRisk: true,
 	}
 }

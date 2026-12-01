@@ -19,7 +19,18 @@ package main
 // user's explicit choice, so JukaHub writes the fan then, and puts it back when
 // the user returns to Auto or JukaHub exits. Whatever the mode or owner, a chip
 // at fanEmergencyC gets full speed until it cools to fanEmergencyClearC: no
-// setting can cook the SoC. There is deliberately no "Off" mode.
+// setting can cook the SoC.
+//
+// Off is the one mode that never writes the fan: not the curve, not the
+// emergency, and not a hand-back, because a hand-back is a write too. It exists
+// because a fan JukaHub drives and a fan the firmware drives are not the same
+// device in the hand — JukaHub's quietest spinning step is a fifth of the PWM
+// range and the firmware's own curve may never go near it — so a tester (a
+// Smart Pro S on a CFW whose thermal service JukaHub did not recognise, 2026-12)
+// needs a way to say "yours, not mine". The firmware keeps the fan, and the
+// kernel's own cooling device ramps it at its trip points; the Settings note
+// says to use Off only where something else does drive it, and the row's detail
+// names that owner ("nothing else was found driving it" when there is none).
 //
 // Everything runs on the fan goroutine (2 s tick, never parked: a game in front
 // is when the fan matters most). The Settings row only reads a snapshot.
@@ -43,6 +54,9 @@ const (
 	fanModeAuto  = "auto"
 	fanModeQuiet = "quiet"
 	fanModeMax   = "max"
+	// fanModeOff leaves the fan entirely to the firmware: JukaHub reads it and
+	// never writes cur_state or user_max_state (see the ownership note above).
+	fanModeOff = "off"
 
 	// fanTick is how often the curve is evaluated.
 	fanTick = 2 * time.Second
@@ -213,6 +227,8 @@ func fanNormaliseMode(v string) string {
 		return fanModeQuiet
 	case fanModeMax, "full":
 		return fanModeMax
+	case fanModeOff, "firmware", "leave", "leave alone", "none":
+		return fanModeOff
 	}
 	return fanModeAuto
 }
@@ -310,7 +326,11 @@ func fanLoop(dev fanDevice) {
 		temp, tempOK := cpuTempValueC()
 		if tempOK && temp >= fanEmergencyC && !emerg {
 			emerg = true
-			logWarn("fan", "chip at %.0f °C: fan to full speed until %.0f °C", temp, fanEmergencyClearC)
+			if mode == fanModeOff {
+				logWarn("fan", "chip at %.0f °C with the fan left to the firmware (Off): JukaHub is not writing it", temp)
+			} else {
+				logWarn("fan", "chip at %.0f °C: fan to full speed until %.0f °C", temp, fanEmergencyClearC)
+			}
 		} else if emerg && (!tempOK || temp < fanEmergencyClearC) {
 			emerg = false
 			logInfo("fan", "chip back under %.0f °C: emergency speed off", fanEmergencyClearC)
@@ -332,6 +352,14 @@ func fanStep(dev fanDevice, mode, owner string, temp float64, tempOK, emerg bool
 	}
 	want := -1 // leave the fan alone
 	switch {
+	case mode == fanModeOff:
+		// Off never writes the fan: not the curve, not the emergency, and not
+		// a hand-back (a write too). A fan JukaHub had taken is simply left
+		// where it is; whatever drove it before has it again.
+		if fanCtl.taken {
+			logInfo("fan", "fan left to the firmware (Off): JukaHub stops writing it")
+			fanCtl.taken, fanCtl.wrote, fanCtl.fights = false, -1, 0
+		}
 	case emerg || mode == fanModeMax:
 		want = dev.maxState
 		fanCtl.step = len(steps)
@@ -359,7 +387,7 @@ func fanStep(dev fanDevice, mode, owner string, temp float64, tempOK, emerg bool
 		if fanCtl.taken {
 			fanRestoreLocked(dev, temp, tempOK)
 		}
-		fanPublish(temp, tempOK, cur, curOK, owner, false, emerg)
+		fanPublish(temp, tempOK, cur, curOK, owner, false, emerg && mode != fanModeOff)
 		return true
 	}
 	if !fanCtl.taken {
@@ -519,6 +547,14 @@ var fanDaemonNames = []string{
 	"fancontrol", "fan_control", "fan-control", "fanctl", "thermald",
 }
 
+// fanThermalDaemonParts are name fragments of a fan or thermal service JukaHub
+// has never been told about: a CFW's own script ("fan.sh", "thermal.sh",
+// "cooler.py", "hwmond") is still something that drives the fan, and taking the
+// fan away from it is what made a Smart Pro S on an unfamiliar CFW run its fan
+// at JukaHub's curve instead of the firmware's (2026-12). A name is checked
+// after the list above, so a known daemon keeps its own name in the log.
+var fanThermalDaemonParts = []string{"fan", "thermal", "therm", "cooling", "cooler", "hwmon"}
+
 // fanFirmwareOwner names what already drives the fan, or "" when nothing
 // does: a running fan daemon, or a kernel thermal zone with the fan bound to
 // it and its governor active.
@@ -554,16 +590,41 @@ func fanFirmwareOwner(dev fanDevice) string {
 }
 
 // fanDaemonRunning scans /proc for a fan daemon, every fanOwnerEvery, on the
-// fan goroutine.
-func fanDaemonRunning() string { return procNameRunning(fanDaemonNames) }
+// fan goroutine: one JukaHub knows by name first, then any name that reads as a
+// fan or thermal service.
+func fanDaemonRunning() string {
+	if name := procNameRunning(fanDaemonNames); name != "" {
+		return name
+	}
+	return procNameMatching(fanThermalDaemonParts)
+}
 
 // procNameRunning returns the first of names found in a running process's
 // argv[0] or argv[1] (a script runs as "python3 adaptive_fan.py"), or "". A
 // few hundred small reads; call it off the render thread.
 func procNameRunning(names []string) string {
+	name, _ := procFirstMatching(names, false)
+	return name
+}
+
+// procNameMatching is procNameRunning for name fragments: the base name is
+// reported as it is on disk ("thermal.sh"), because the log is what a bug
+// report carries.
+func procNameMatching(parts []string) string {
+	name, _ := procFirstMatching(parts, true)
+	return name
+}
+
+// procFirstMatching walks /proc once. With fragment false a base name is
+// compared with each listed name as before and the listed name is returned;
+// with fragment true a listed string is a fragment of the base name and the
+// base name is returned. The second return is the argument that matched, which
+// the fan report shows. A few hundred small reads: call it off the render
+// thread.
+func procFirstMatching(names []string, fragment bool) (string, string) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	self := strconv.Itoa(os.Getpid())
 	for _, e := range entries {
@@ -578,14 +639,21 @@ func procNameRunning(names []string) string {
 		args := strings.SplitN(string(data), "\x00", 3)
 		for i := 0; i < len(args) && i < 2; i++ {
 			base := strings.ToLower(filepath.Base(args[i]))
+			if base == "" || base == "." || base == "/" {
+				continue
+			}
 			for _, d := range names {
-				if strings.Contains(base, d) {
-					return d
+				if !strings.Contains(base, d) {
+					continue
 				}
+				if fragment {
+					return base, args[i]
+				}
+				return d, args[i]
 			}
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func fanReadString(path string) string {
@@ -604,11 +672,13 @@ func fanModeLabel(m string) string {
 		return "Quiet"
 	case fanModeMax:
 		return "Max"
+	case fanModeOff:
+		return "Off (firmware)"
 	}
 	return "Auto"
 }
 
-var fanModes = []string{fanModeAuto, fanModeQuiet, fanModeMax}
+var fanModes = []string{fanModeAuto, fanModeQuiet, fanModeMax, fanModeOff}
 
 // fanSettingsRow is Settings' Fan row, shown only on a handheld with a fan.
 func fanSettingsRow() setRow {
@@ -621,6 +691,7 @@ func fanSettingsRow() setRow {
 				{Value: fanModeAuto, Label: "Auto", Note: "The firmware's fan control, or JukaHub's curve when there is none"},
 				{Value: fanModeQuiet, Label: "Quiet", Note: "Slower until the chip is hot; high speed from 82 °C, emergency full speed at 85 °C"},
 				{Value: fanModeMax, Label: "Max", Note: "Full speed all the time"},
+				{Value: fanModeOff, Label: "Off (firmware)", Note: "JukaHub never writes the fan, not even at 85 °C: use it only where something else drives the fan (Drivers & hardware names it)"},
 			}
 		},
 		Current: func(c *Config) int {
@@ -659,8 +730,13 @@ func fanSettingDetail(c *Config) string {
 		}
 		now += fmt.Sprintf("fan %d%%", fanLevelPercent(fanShown.level))
 	}
+	mode := fanModeFromConfig(c)
 	var why string
 	switch {
+	case mode == fanModeOff && fanShown.owner != "":
+		why = "Off: the firmware drives the fan (" + fanShown.owner + ")"
+	case mode == fanModeOff:
+		why = "Off: JukaHub does not write the fan; nothing else was found driving it"
 	case fanShown.err != "":
 		why = "Not working: " + fanShown.err
 	case fanShown.emerg:
@@ -707,12 +783,18 @@ func fanDriverStatus() driverStatus {
 		level = -1
 	}
 	fanShown.mu.Unlock()
+	mode := fanModeLoad()
 	st := driverStatus{State: driverOK, Driver: dev.kind, Node: dev.dir}
 	who := "JukaHub"
-	if !writing && owner != "" {
+	switch {
+	case mode == fanModeOff && owner != "":
+		who = owner
+	case mode == fanModeOff:
+		who = "nothing JukaHub can see"
+	case !writing && owner != "":
 		who = owner
 	}
-	st.Detail = fmt.Sprintf("%s · driven by %s", fanModeLabel(fanModeLoad()), who)
+	st.Detail = fmt.Sprintf("%s · driven by %s", fanModeLabel(mode), who)
 	if level >= 0 {
 		st.Detail += fmt.Sprintf(" · %d/%d", level, dev.maxState)
 	}
@@ -720,4 +802,95 @@ func fanDriverStatus() driverStatus {
 		st.State, st.Detail = driverProblem, failed
 	}
 	return st
+}
+
+// ── Report ────────────────────────────────────────────────────────────────
+
+// fanReport is the fan as it stands, for Settings → About → Device check and a
+// bug report: which cooling device it is, what level it is on and who is driving
+// it. Read from the nodes and the goroutine's snapshot; nothing here writes.
+type fanReport struct {
+	Model    DeviceModel
+	HasFan   bool // the model table says this board has one
+	Present  bool // the cooling device was found
+	Kind     string
+	Dir      string
+	MaxState int
+	UserMax  int // the 1.0.2 cap; -1 when the node is absent
+	Cur      int // -1 when unreadable
+	Mode     string
+	Owner    string
+	Writing  bool
+	TempC    float64
+	TempOK   bool
+	Emerg    bool
+	Err      string
+}
+
+// fanReportRead fills a fanReport: the probed device, its nodes, and what the
+// fan goroutine last published. Never writes, so the Device check can call it.
+func fanReportRead() fanReport {
+	r := fanReport{Model: DetectDevice(), HasFan: deviceHardwareCurrent().HasFan, Mode: fanModeLoad(), UserMax: -1, Cur: -1}
+	dev, ok := fanProbe()
+	if !ok {
+		return r
+	}
+	r.Present, r.Kind, r.Dir, r.MaxState = true, dev.kind, dev.dir, dev.maxState
+	if dev.userMax {
+		if v, ok := fanReadInt(filepath.Join(dev.dir, "user_max_state")); ok {
+			r.UserMax = v
+		}
+	}
+	if v, ok := fanReadInt(filepath.Join(dev.dir, "cur_state")); ok {
+		r.Cur = v
+	}
+	fanShown.mu.Lock()
+	r.Owner, r.Writing = fanShown.owner, fanShown.writing
+	r.TempC, r.TempOK, r.Emerg, r.Err = fanShown.tempC, fanShown.tempOK, fanShown.emerg, fanShown.err
+	fanShown.mu.Unlock()
+	return r
+}
+
+// fanReportLines is a fanReport as the Device check and a bug report print it:
+// the node, the level and who is driving it. Pure.
+func fanReportLines(r fanReport) []string {
+	if !r.Present {
+		if r.Model != DeviceUnknown && !r.HasFan {
+			return []string{"Fan: none on " + deviceDisplayName(r.Model)}
+		}
+		return []string{"Fan: no pwm-fan cooling device found"}
+	}
+	line := fmt.Sprintf("Fan: %s at %s, max_state %d", r.Kind, r.Dir, r.MaxState)
+	if r.Cur >= 0 {
+		line += fmt.Sprintf(", cur_state %d (%d%%)", r.Cur, fanLevelPercent(r.Cur))
+	} else {
+		line += ", cur_state unreadable"
+	}
+	if r.UserMax >= 0 {
+		line += fmt.Sprintf(", user_max_state %d", r.UserMax)
+	}
+	lines := []string{line}
+	who := "nothing JukaHub can see"
+	switch {
+	case r.Mode == fanModeOff && r.Owner != "":
+		who = r.Owner + " (the firmware); JukaHub never writes it (Off)"
+	case r.Mode == fanModeOff:
+		who = "the firmware; JukaHub never writes it (Off)"
+	case r.Writing:
+		who = "JukaHub (" + fanModeLabel(r.Mode) + ")"
+	case r.Owner != "":
+		who = r.Owner + " (the firmware)"
+	}
+	lines = append(lines, "Fan driver: "+who)
+	if r.TempOK {
+	t := fmt.Sprintf("Chip: %.0f °C", r.TempC)
+		if r.Emerg {
+			t += ", emergency speed requested"
+		}
+		lines = append(lines, t)
+	}
+	if r.Err != "" {
+		lines = append(lines, "Fan: "+r.Err)
+	}
+	return lines
 }

@@ -259,6 +259,23 @@ var emuSpeedCoreTables = map[string][]emuSpeedOpt{
 	"mame2003": {
 		{Key: "mame2003_frameskip", Value: "auto", Defaults: []string{"disabled", "0"}},
 	},
+	// MAME 2010 (libretro/mame2010-libretro, src/osd/retro/retromain.c,
+	// retro_set_environment's vars[]):
+	//	{ "mame_current_frame_skip", "Set frameskip;
+	//	  0|1|2|3|4|5|6|7|8|9|10" }
+	// A variable's first value is the frontend's default, so this core draws
+	// every frame; check_variables() atoi()s the value into set_frame_skip and
+	// calls video_set_frameskip(). "1" is the core's own next value: one frame
+	// in two is not drawn. (Its neighbouring "Enable multithreading (Restart)"
+	// is not written: the core claims nothing about it being faster, unlike
+	// PCSX-ReARMed's GPU thread.) MAME 2015 (libretro/mame2015-libretro,
+	// src/osd/retro/libretro.c) and MAME 2016 (src/osd/retro/libretro.cpp) have
+	// no frameskip in their vars[] at all — read_config, auto_save, throttle,
+	// cheats, nag, renderer, osd, cli, and 2016's "Main CPU Overclock" whose
+	// default is "default" — so no level writes for them.
+	"mame2010": {
+		{Key: "mame_current_frame_skip", Value: "1", Defaults: []string{"0"}, Fastest: true},
+	},
 	// Mega Drive, Sega CD and 32X.
 	"picodrive": {
 		{Key: "picodrive_frameskip", Value: "auto", Defaults: []string{"disabled"}},
@@ -302,6 +319,17 @@ var emuSpeedCoreTables = map[string][]emuSpeedOpt{
 		// The core's own words for Transparency Effects: "Disable to improve
 		// frame rate at the expense of rendering accuracy."
 		{Key: "snes9x2002_transparency", Value: "disabled", Defaults: []string{"enabled"}, Fastest: true},
+	},
+	// The Faust PPU's SNES core (libretro/supafaust, libretro.cpp, options[]):
+	//	{ "supafaust_h_filter", "Horizontal blend/double filter;
+	//	  phr256blend_auto512|phr256blend_512|512_blend|512|phr256blend" }
+	// The first value is the default, and pipe_option() passes the string
+	// straight to Mednafen's snes_faust.h_filter: the default blends a 256-wide
+	// picture up to 512 every frame ("auto512" also switches to 512 for hires).
+	// "512" is the core's own unfiltered output — no blend over any frame, a
+	// sharper and more aliased picture.
+	"supafaust": {
+		{Key: "supafaust_h_filter", Value: "512", Defaults: []string{"phr256blend_auto512"}, Fastest: true},
 	},
 	// NES. Nestopia's own table (libretro/nestopia,
 	// libretro/libretro_core_options.h) ships Blargg's NTSC filter ON —
@@ -379,6 +407,16 @@ var emuSpeedCoreTables = map[string][]emuSpeedOpt{
 	// never written (emuSpeedValues skips it), so those builds are unaffected.
 	"vba_next": {
 		{Key: "vbanext_frameskip", Value: "1", Defaults: []string{"0"}, Fastest: true},
+	},
+	// Amiga (libretro/libretro-uae, libretro/libretro-core.c, option_defs_us):
+	//	"puae_gfx_framerate", "Video > Frameskip",
+	//	  "Not compatible with 'Cycle-exact'.",
+	//	  { "disabled" }, { "1" }, { "2" }, default "disabled"
+	// Disabled draws every frame; "1" is the core's own next value, one frame
+	// in two not drawn. The core warns it does not work with cycle-exact
+	// emulation, so it is Fastest's trade only.
+	"puae": {
+		{Key: "puae_gfx_framerate", Value: "1", Defaults: []string{"disabled"}, Fastest: true},
 	},
 	// Atari Jaguar.
 	"virtualjaguar": {
@@ -492,6 +530,9 @@ var emuSpeedCoreConfigFolders = map[string]string{
 	"vba_next":          "VBA Next",
 	"mednafen_saturn":   "Beetle Saturn",
 	"kronos":            "Kronos",
+	"mame2010":          "MAME 2010",
+	"puae":              "PUAE",
+	"supafaust":         "Beetle Supafaust",
 }
 
 func init() {
