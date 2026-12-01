@@ -99,6 +99,25 @@ IMPL(sdl_displayDPI) {
     c->ret.l = o;
 }
 
+/* SDL 1.2's Java glue asks these of the activity before it starts SDL_main;
+ * leaving them to the Context phantom answered null/zero, which sends SDL's
+ * file setup down its fallback path. They are the same values Context answers. */
+static ApakJObject *sdlNewFile(const char *path) {
+    ApakJObject *o = apak_jniNewInstance("java/io/File");
+    if (o) apak_jniSetPayload(o, strdup(path ? path : ""), free);
+    return o;
+}
+IMPL(sdl_filesDir) { c->ret.l = sdlNewFile(apak_jniConfig()->filesDir); }
+IMPL(sdl_externalFilesDir) { c->ret.l = sdlNewFile(apak_jniConfig()->externalDir); }
+IMPL(sdl_locale) {
+    char loc[32];
+    ApakJObject *o;
+    apak_jniLocale(loc, sizeof loc);
+    o = apak_jniNewInstance("java/util/Locale");
+    if (o) apak_jniSetPayload(o, strdup(loc), free);
+    c->ret.l = o;
+}
+
 /* The static methods SDL's nativeSetupJNI caches on SDLActivity. A method
  * this table leaves out still resolves (the JNI layer answers a phantom with
  * a zero), but naming them here is the difference between "SDL asked for
@@ -106,6 +125,11 @@ IMPL(sdl_displayDPI) {
 static const ApakJMethodDef kSdlActivity[] = {
     { "getNativeSurface", "()Landroid/view/Surface;", 1, sdl_nativeSurface },
     { "getContext", "()Landroid/content/Context;", 1, sdl_context },
+    { "getFilesDir", "()Ljava/io/File;", 1, sdl_filesDir },
+    { "getExternalFilesDir", "(Ljava/lang/String;)Ljava/io/File;", 1, sdl_externalFilesDir },
+    { "getLocale", "()Ljava/util/Locale;", 1, sdl_locale },
+    { "getCurrentOrientation", "()I", 1, sdl_zero },
+    { "vibrate", "(I)V", 1, sdl_noop },
     { "getDisplayDPI", "()Landroid/util/DisplayMetrics;", 1, sdl_displayDPI },
     { "getManifestEnvironmentVariables", "()Z", 1, sdl_false_ },
     { "initTouch", "()V", 1, sdl_noop },
@@ -213,6 +237,7 @@ void apak_ldCallSymbolEverywhere(const char *symbol, void (*fn)(void *, void *, 
 struct SdlMain {
     const char *lib;
     const char *func;
+    int sdl1;
     int status;
 };
 
@@ -231,23 +256,54 @@ static void *sdlMainThread(void *arg) {
 
     memset(a, 0, sizeof a);
     memset(&r, 0, sizeof r);
-    lib = apak_jniRetain(apak_jniNewString(m->lib));
-    func = apak_jniRetain(apak_jniNewString(m->func));
-    args = apak_jniRetain(apak_jniNewStringArray(NULL, 0));
-    a[0].l = lib;
-    a[1].l = func;
-    a[2].l = args;
-    fprintf(stderr, SDL_TAG "running %s from %s\n", m->func, m->lib);
-    if (lib && func && args)
-        status = sdlCallOn(env, "nativeRunMain", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;)I", a, &r) == 0
-                     ? r.i
-                     : -1;
-    else
-        fprintf(stderr, SDL_TAG "could not build nativeRunMain's arguments\n");
-    apak_jniRelease(lib);
-    apak_jniRelease(func);
-    apak_jniRelease(args);
+    if (m->sdl1) {
+        /* SDL 1.2's Java SDLActivity.nativeInit(String) is the only caller of
+         * the game's SDL_main, exactly as SDL2's nativeRunMain is. The
+         * library's own libsdl_main.so exports it; the game library stays
+         * loaded and its SDL_main is resolved against it. */
+        lib = apak_jniRetain(apak_jniNewString(m->lib));
+        a[0].l = lib;
+        fprintf(stderr, SDL_TAG "running nativeInit(%s)\n", m->lib);
+        if (lib)
+            status = sdlCallOn(env, "nativeInit", "(Ljava/lang/String;)V", a, &r) == 0 ? 0 : -1;
+        else
+            fprintf(stderr, SDL_TAG "could not build nativeInit's argument\n");
+        apak_jniRelease(lib);
+    } else {
+        lib = apak_jniRetain(apak_jniNewString(m->lib));
+        func = apak_jniRetain(apak_jniNewString(m->func));
+        args = apak_jniRetain(apak_jniNewStringArray(NULL, 0));
+        a[0].l = lib;
+        a[1].l = func;
+        a[2].l = args;
+        fprintf(stderr, SDL_TAG "running %s from %s\n", m->func, m->lib);
+        if (lib && func && args)
+            status = sdlCallOn(env, "nativeRunMain", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;)I", a, &r) == 0
+                         ? r.i
+                         : -1;
+        else
+            fprintf(stderr, SDL_TAG "could not build nativeRunMain's arguments\n");
+        apak_jniRelease(lib);
+        apak_jniRelease(func);
+        apak_jniRelease(args);
+    }
     m->status = status;
+    if (m->sdl1) {
+        /* SDL 1.2's nativeInit starts SDL_main with SDL_CreateThread and
+         * returns; Android's Java side keeps the activity (and the process)
+         * alive while that thread runs. Marking the run done here would exit
+         * the process before SDL_main got a frame. Only a failed call ends it. */
+        if (status != 0) {
+            fprintf(stderr, SDL_TAG "nativeInit returned %d — SDL 1.2 did not start\n", status);
+            pthread_mutex_lock(&g_main.lock);
+            g_main.done = 1;
+            g_main.status = 3;
+            pthread_mutex_unlock(&g_main.lock);
+        } else {
+            fprintf(stderr, SDL_TAG "nativeInit returned; SDL_main runs on SDL's own thread\n");
+        }
+        return NULL;
+    }
     if (status != 0) {
         /* The game's own main usually reports the reason through SDL's log;
          * this is the error string it left behind, so a failed start names a
@@ -299,7 +355,7 @@ static void deliverInput(void) {
 
 /* ── the driver ──────────────────────────────────────────────────────── */
 
-int runSdl2Activity(ActivityRunner *runner, const char *libPath, const char *funcName) {
+static int runSdlActivity(ActivityRunner *runner, const char *libPath, const char *funcName, int sdl1) {
     ANativeActivity shell;
     struct SdlMain m;
     pthread_t thread;
@@ -309,11 +365,21 @@ int runSdl2Activity(ActivityRunner *runner, const char *libPath, const char *fun
     ApakJValue a[8], r;
 
     if (!apak_jniEnabled()) {
-        fprintf(stderr, SDL_TAG "%s is an SDL2 game, which needs the Java environment — "
+        fprintf(stderr, SDL_TAG "%s is an SDL game, which needs the Java environment — "
                         "ANDROIDPAK_JNI=off cannot run it\n",
                 libPath);
         return 3;
     }
+#if defined(__linux__)
+    if (sdl1 && apak_ldFindExporter) {
+        char other[4096];
+        if (!apak_ldFindExporter("Java_org_libsdl_app_SDLActivity_nativeInit", other, sizeof other)) {
+            fprintf(stderr, SDL_TAG "%s exports no nativeInit — not an SDL 1.2 library this "
+                            "runtime can drive\n", libPath);
+            return 3;
+        }
+    }
+#endif
 
     sdlDefine();
     g_sdlClass = (void *)apak_jniFindClass(SDL_ACTIVITY);
@@ -337,65 +403,69 @@ int runSdl2Activity(ActivityRunner *runner, const char *libPath, const char *fun
     g_surface = apak_jniRetain(apak_jniNewInstance("android/view/Surface"));
 
     apak_jniEvent(APAK_JNI_EV_BEFORE_ONCREATE);
-    trace("SDLActivity.onCreate (nativeSetupJNI)");
-    memset(&r, 0, sizeof r);
-    if (sdlCall("nativeSetupJNI", "()I", NULL, &r) != 0) {
-        fprintf(stderr, SDL_TAG "%s does not export nativeSetupJNI — not an SDL2 library this "
-                        "runtime can drive\n", libPath);
-        return 3;
-    }
-
-    /* The surface and its size exist before SDL_main, as they do on a device
-     * after onResume: SDL's video init reads Android_SurfaceWidth/Height and
-     * asks Java for the Surface. */
-    sdlCallClass("org/libsdl/app/SDLAudioManager", "nativeSetupJNI", "()V");
-    sdlCallClass("org/libsdl/app/SDLControllerManager", "nativeSetupJNI", "()V");
-    /* HIDDeviceManager.acquire(activity) — see kSdlHidManager above. SDL calls
-     * this from Java before SDL_main, and its native half is what gives SDL's
-     * bundled hidapi a JavaVM to attach with. */
-    {
-        ApakJObject *mgr = apak_jniNewInstance(SDL_HID_MANAGER);
-        int ok = 0;
-        if (mgr) {
-            /* The native that fills hidapi's JavaVM lives in whichever library
-             * carries SDL's Java glue. An APK that ships libSDL2.so (Cataclysm,
-             * SRB2) can carry it twice — libSDL2.so and a copy linked into the
-             * app — and each copy has its own hidapi statics, so every exporter
-             * is called, not just the first one found. */
-#if defined(__linux__)
-            if (apak_ldCallSymbolEverywhere) {
-                apak_ldCallSymbolEverywhere(
-                    "Java_org_libsdl_app_HIDDeviceManager_HIDDeviceRegisterCallback", callHidRegister,
-                    apak_jniMainEnv(), mgr);
-                ok = 1;
-            }
-#endif
-            if (!ok && apak_jniCallNative(apak_jniMainEnv(), mgr, SDL_HID_MANAGER, "HIDDeviceRegisterCallback",
-                                          "()V", NULL, NULL) == 0) {
-                ok = 1;
-            }
+    trace(sdl1 ? "SDLActivity.onCreate (nativeInit)" : "SDLActivity.onCreate (nativeSetupJNI)");
+    if (!sdl1) {
+        memset(&r, 0, sizeof r);
+        if (sdlCall("nativeSetupJNI", "()I", NULL, &r) != 0) {
+            fprintf(stderr, SDL_TAG "%s does not export nativeSetupJNI — not an SDL2 library this "
+                            "runtime can drive\n", libPath);
+            return 3;
         }
-        if (ok)
-            fprintf(stderr, SDL_TAG "HIDDeviceManager registered (no USB/Bluetooth HID devices on this host)\n");
-        else
-            fprintf(stderr, SDL_TAG "no HIDDeviceRegisterCallback in this SDL build — hidapi would start without a JavaVM\n");
-        apak_jniRelease(mgr);
-    }
 
-    memset(a, 0, sizeof a);
-    a[0].i = w;
-    a[1].i = h;
-    a[2].i = w;
-    a[3].i = h;
-    a[4].f = 60.0f;
-    sdlCall("nativeSetScreenResolution", "(IIIIF)V", a, &r);
-    sdlCall("onNativeSurfaceCreated", "()V", NULL, &r);
-    sdlCall("onNativeSurfaceChanged", "()V", NULL, &r);
+        /* The surface and its size exist before SDL_main, as they do on a device
+         * after onResume: SDL's video init reads Android_SurfaceWidth/Height and
+         * asks Java for the Surface. SDL 1.2 does not have these calls; its
+         * nativeInit gets the Surface from the same Java class. */
+        sdlCallClass("org/libsdl/app/SDLAudioManager", "nativeSetupJNI", "()V");
+        sdlCallClass("org/libsdl/app/SDLControllerManager", "nativeSetupJNI", "()V");
+        /* HIDDeviceManager.acquire(activity) — see kSdlHidManager above. SDL calls
+         * this from Java before SDL_main, and its native half is what gives SDL's
+         * bundled hidapi a JavaVM to attach with. */
+        {
+            ApakJObject *mgr = apak_jniNewInstance(SDL_HID_MANAGER);
+            int ok = 0;
+            if (mgr) {
+                /* The native that fills hidapi's JavaVM lives in whichever library
+                 * carries SDL's Java glue. An APK that ships libSDL2.so (Cataclysm,
+                 * SRB2) can carry it twice — libSDL2.so and a copy linked into the
+                 * app — and each copy has its own hidapi statics, so every exporter
+                 * is called, not just the first one found. */
+#if defined(__linux__)
+                if (apak_ldCallSymbolEverywhere) {
+                    apak_ldCallSymbolEverywhere(
+                        "Java_org_libsdl_app_HIDDeviceManager_HIDDeviceRegisterCallback", callHidRegister,
+                        apak_jniMainEnv(), mgr);
+                    ok = 1;
+                }
+#endif
+                if (!ok && apak_jniCallNative(apak_jniMainEnv(), mgr, SDL_HID_MANAGER, "HIDDeviceRegisterCallback",
+                                              "()V", NULL, NULL) == 0) {
+                    ok = 1;
+                }
+            }
+            if (ok)
+                fprintf(stderr, SDL_TAG "HIDDeviceManager registered (no USB/Bluetooth HID devices on this host)\n");
+            else
+                fprintf(stderr, SDL_TAG "no HIDDeviceRegisterCallback in this SDL build — hidapi would start without a JavaVM\n");
+            apak_jniRelease(mgr);
+        }
+
+        memset(a, 0, sizeof a);
+        a[0].i = w;
+        a[1].i = h;
+        a[2].i = w;
+        a[3].i = h;
+        a[4].f = 60.0f;
+        sdlCall("nativeSetScreenResolution", "(IIIIF)V", a, &r);
+        sdlCall("onNativeSurfaceCreated", "()V", NULL, &r);
+        sdlCall("onNativeSurfaceChanged", "()V", NULL, &r);
+    }
     apak_jniEvent(APAK_JNI_EV_AFTER_ONCREATE);
 
     memset(&m, 0, sizeof m);
     m.lib = libPath;
-    m.func = funcName;
+    m.func = funcName ? funcName : "SDL_main";
+    m.sdl1 = sdl1;
     if (pthread_create(&thread, NULL, sdlMainThread, &m) == 0) haveThread = 1;
     else {
         fprintf(stderr, SDL_TAG "could not start the SDL main thread\n");
@@ -436,11 +506,19 @@ int runSdl2Activity(ActivityRunner *runner, const char *libPath, const char *fun
         }
     }
     trace("onPause");
-    sdlCall("onNativeSurfaceDestroyed", "()V", NULL, &r);
+    if (!sdl1) sdlCall("onNativeSurfaceDestroyed", "()V", NULL, &r);
     android_inputQueueDestroy(android_inputQueueCurrent());
     trace("onDestroy");
     apak_jniEvent(APAK_JNI_EV_DESTROY);
     apak_jniRelease(g_surface);
     g_surface = NULL;
     return runner->exitCode;
+}
+
+int runSdl2Activity(ActivityRunner *runner, const char *libPath, const char *funcName) {
+    return runSdlActivity(runner, libPath, funcName, 0);
+}
+
+int runSdl1Activity(ActivityRunner *runner, const char *libPath) {
+    return runSdlActivity(runner, libPath, NULL, 1);
 }

@@ -652,6 +652,98 @@ expect "SDL's Java getNativeSurface answers the window" "$WORK/sdlapp.log" \
 expect_not "SDL never gets a windowless Surface" "$WORK/sdlapp.log" "getNativeSurface answered nothing"
 expect_not "the app's own main is not called by another route" "$WORK/sdlapp.log" "exports no ANativeActivity_onCreate"
 
+# ── 4e. an SDL 1.2 game (nativeInit, not SDL2's nativeSetupJNI) ───────
+# Meritous is the measured shape: a Java activity whose main library exports
+# SDL_main, and a bundled libsdl_main.so that exports SDL 1.2's nativeInit and
+# calls it. The runtime used to classify it as SDL2 and fail before SDL_main.
+echo "== SDL 1.2 game driver (nativeInit, not SDL2) =="
+# The real split: libapplication.so does not link libsdl_main.so; Java loads
+# libsdl_main.so separately, and that library depends on the game library.
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" -shared -fPIC -fvisibility=hidden \
+    "$HERE/fake_sdl1app.c" -Wl,-soname,libapplication.so -o "$LIBDIR/libfake_sdl1app.so"
+ln -sf libfake_sdl1app.so "$LIBDIR/libapplication.so"
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" -shared -fPIC -fvisibility=hidden \
+    "$HERE/fake_sdl1_native.c" -L"$LIBDIR" -Wl,--no-as-needed -l:libapplication.so \
+    -o "$LIBDIR/libsdl_main.so" -Wl,-soname,libsdl_main.so -pthread
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" -shared -fPIC -fvisibility=hidden \
+    "$HERE/fake_sdl1broken.c" -o "$LIBDIR/libfake_sdl1broken.so"
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/sdl1app_test.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/sdlrun.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" \
+    "$SRC/inflate.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
+    "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
+    -o "$WORK/sdl1app" $JNILIBS -pthread -lm -ldl
+run_to "$WORK/sdl1app.log" env LD_LIBRARY_PATH="$LIBDIR" ANDROIDPAK_SDL_TEST_ROOT="$WORK/sdl1-data" \
+    ANDROIDRT_SMOKE_FRAMES=20 "$WORK/sdl1app" "$LIBDIR/libfake_sdl1app.so"
+expect_rc "the SDL 1.2 driver runs a fake SDL 1.2 game" 0
+expect "every SDL 1.2 driver check passed" "$WORK/sdl1app.log" "SUCCESS: every SDL 1.2 driver check passed"
+expect "nativeInit reaches the game library" "$WORK/sdl1app.log" "[fakesdl1] nativeInit reached the game library"
+expect "nativeInit returns before SDL_main, as the real library does" "$WORK/sdl1app.log" \
+    "[fakesdl1] nativeInit returns before SDL_main"
+expect "SDL_main runs from nativeInit" "$WORK/sdl1app.log" "[fakesdl1] SDL_main"
+expect "the driver keeps the Java side alive after nativeInit returns" "$WORK/sdl1app.log" \
+    "nativeInit returned; SDL_main runs on SDL's own thread"
+expect_not "the SDL2 entry is not used for an SDL 1.2 game" "$WORK/sdl1app.log" "[fakesdl2]"
+if grep -q '^FAIL: ' "$WORK/sdl1app.log"; then grep '^FAIL: ' "$WORK/sdl1app.log"; fi
+
+# The same shape through the real runner: the real Meritous manifest/DEX (a
+# Java activity) and fake x86_64 libraries that export SDL_main and
+# nativeInit. This exercises the classifier, the hasSdlMain probe and the
+# SDL 1.2 branch together, without the game's arm64 GLES.
+MERITOUS="${ANDROIDRT_SDL1_APK:-}"
+if [ -z "$MERITOUS" ] && [ -n "${ANDROIDRT_APK:-}" ]; then
+    MERITOUS="$(dirname "$ANDROIDRT_APK")/net.asceai.meritous_4.apk"
+fi
+[ -n "$MERITOUS" ] || MERITOUS="$HERE/../../../../tmp/apkstore-trial/net.asceai.meritous_4.apk"
+if [ -f "$MERITOUS" ]; then
+    SDL1STAGE="$WORK/sdl1-run"
+    SDL1DATA="$WORK/sdl1-run-data"
+    mkdir -p "$SDL1STAGE/lib/x86_64" "$SDL1DATA"
+    cp "$MERITOUS" "$SDL1STAGE/game.apk"
+    cp "$LIBDIR/libfake_sdl1app.so" "$SDL1STAGE/lib/x86_64/libapplication.so"
+    cp "$LIBDIR/libsdl_main.so" "$SDL1STAGE/lib/x86_64/libsdl_main.so"
+    run_to "$WORK/sdl1-run.log" env ANDROIDPAK_APK="$SDL1STAGE/game.apk" ANDROIDPAK_STAGED="$SDL1STAGE" \
+        ANDROIDPAK_DATA="$SDL1DATA" ANDROIDPAK_MAINLIB=lib/x86_64/libapplication.so \
+        ANDROIDPAK_ABIS=x86_64 ANDROIDRT_SMOKE_FRAMES=30 ANDROIDPAK_SDL_TEST_ROOT="$SDL1DATA" \
+        $TO "$LOADER"
+    expect_rc "the runner starts a Java shell over SDL 1.2" 0
+    expect "the runner names the SDL 1.2 entry" "$WORK/sdl1-run.log" "is SDL 1.2"
+    expect "the runner loads the separate libsdl_main.so" "$WORK/sdl1-run.log" "libsdl_main.so"
+    expect "the runner's SDL 1.2 path calls nativeInit" "$WORK/sdl1-run.log" "[fakesdl1] nativeInit"
+    expect "the runner's nativeInit reaches SDL_main" "$WORK/sdl1-run.log" "[fakesdl1] SDL_main"
+    expect_not "the runner does not call SDL2's nativeSetupJNI" "$WORK/sdl1-run.log" \
+        "lifecycle: SDLActivity.onCreate (nativeSetupJNI)"
+
+    # A broken SDL_main library with neither entry must be refused by name,
+    # not classified as SDL2 and left to a missing native.
+    SDL1BROKEN="$WORK/sdl1-broken"
+    mkdir -p "$SDL1BROKEN/lib/x86_64"
+    cp "$MERITOUS" "$SDL1BROKEN/game.apk"
+    cp "$LIBDIR/libfake_sdl1broken.so" "$SDL1BROKEN/lib/x86_64/libapplication_broken.so"
+    run_to "$WORK/sdl1-broken.log" env ANDROIDPAK_APK="$SDL1BROKEN/game.apk" ANDROIDPAK_STAGED="$SDL1BROKEN" \
+        ANDROIDPAK_DATA="$SDL1DATA" ANDROIDPAK_MAINLIB=lib/x86_64/libapplication_broken.so \
+        ANDROIDPAK_ABIS=x86_64 ANDROIDRT_SMOKE_FRAMES=10 $TO "$LOADER"
+    expect_rc "a library with SDL_main but no SDL entry is refused" 3
+    expect "the refusal names the missing SDL2 entry" "$WORK/sdl1-broken.log" \
+        "does not export nativeSetupJNI"
+    expect_not "the broken library's SDL_main is not reached" "$WORK/sdl1-broken.log" \
+        "SDL_main should not be reached"
+
+    # The SDL2 path must still win when nativeSetupJNI is present.
+    SDL2STAGE="$WORK/sdl2-run"
+    mkdir -p "$SDL2STAGE/lib/x86_64"
+    cp "$MERITOUS" "$SDL2STAGE/game.apk"
+    cp "$LIBDIR/libfake_sdl2app.so" "$SDL2STAGE/lib/x86_64/libapplication.so"
+    run_to "$WORK/sdl2-run.log" env ANDROIDPAK_APK="$SDL2STAGE/game.apk" ANDROIDPAK_STAGED="$SDL2STAGE" \
+        ANDROIDPAK_DATA="$SDL1DATA" ANDROIDPAK_MAINLIB=lib/x86_64/libapplication.so \
+        ANDROIDPAK_ABIS=x86_64 ANDROIDRT_SMOKE_FRAMES=10 ANDROIDPAK_SDL_TEST_ROOT="$SDL1DATA" \
+        $TO "$LOADER"
+    expect_rc "the runner still starts an SDL2 library" 0
+    expect "the SDL2 entry is still nativeSetupJNI" "$WORK/sdl2-run.log" "[fakesdl2] nativeSetupJNI"
+    expect "the SDL2 entry is still nativeRunMain" "$WORK/sdl2-run.log" "[fakesdl2] nativeRunMain"
+else
+    skip "the Meritous APK is not in tmp/apkstore-trial for the SDL 1.2 runner test"
+fi
+
 # ── 5. NDK-shaped games ───────────────────────────────────────────────
 echo "== NDK-shaped games (versioned stub libc.so etc.) =="
 GFL="-O1 -g -fPIC -fno-builtin -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 $WARN"
@@ -1021,6 +1113,19 @@ expect "a headless request without host support is refused" "$WORK/vulkan-wsi-no
     "ANDROIDPAK_VULKAN_HEADLESS is set but the loader has no VK_EXT_headless_surface"
 expect "the headless refusal creates no surface" "$WORK/vulkan-wsi-noheadless.log" \
     "0 surface(s)"
+
+# A real Android loader can list VK_KHR_android_surface itself. The bridge must
+# not pass that through when it cannot serve a surface.
+run_to "$WORK/vulkan-wsi-strip.log" env "$FAKEVK" FAKE_VK_WSI=refuse FAKE_VK_EXT_SCAN=1 \
+    FAKE_VK_LIST_ANDROID=1 ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfakevulkangame.so \
+    ANDROIDRT_SMOKE_FRAMES=5 $TO "$LOADER"
+expect_rc "the host-android refusal run finishes" 0
+expect "the fake host really listed android_surface" "$WORK/vulkan-wsi-strip.log" \
+    "props=array android=1"
+expect "a host extension the bridge cannot serve is not advertised" "$WORK/vulkan-wsi-strip.log" \
+    "instance extensions: 0, android=0"
+expect "the host's android_surface is still refused" "$WORK/vulkan-wsi-strip.log" \
+    "vkCreateAndroidSurfaceKHR refused (VK_ERROR_EXTENSION_NOT_PRESENT)"
 
 # The real host WSI: Mesa lavapipe's headless surface + swapchain. This is the
 # positive half on the host; the EGLImage screen path is Part B3 (device).

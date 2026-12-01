@@ -166,10 +166,28 @@ EXPORT void vkDestroyDevice(void *device, const void *allocator) {
 }
 
 EXPORT int32_t vkEnumerateInstanceExtensionProperties(const char *layerName, uint32_t *count, void *props) {
-    fprintf(stderr, "[fakevulkan] vkEnumerateInstanceExtensionProperties layer=%s props=%s\n",
-            layerName ? layerName : "(none)", props ? "array" : "count-only");
-    if (count) *count = 0;
-    return 0;
+    int listAndroid = getenv("FAKE_VK_LIST_ANDROID") != NULL;
+    fprintf(stderr, "[fakevulkan] vkEnumerateInstanceExtensionProperties layer=%s props=%s android=%d\n",
+            layerName ? layerName : "(none)", props ? "array" : "count-only", listAndroid);
+    if (!count) return 0;
+    if (layerName) {
+        *count = 0;
+        return 0;
+    }
+    if (!props) {
+        *count = listAndroid ? 1u : 0u;
+        return 0;
+    }
+    if (listAndroid && *count >= 1) {
+        FakeVkExtensionProperties *p = (FakeVkExtensionProperties *)props;
+        memset(p, 0, sizeof *p);
+        snprintf(p->extensionName, sizeof p->extensionName, "%s", "VK_KHR_android_surface");
+        p->specVersion = 6;
+        *count = 1;
+        return 0;
+    }
+    *count = 0;
+    return listAndroid ? 5 /* VK_INCOMPLETE */ : 0;
 }
 
 /* Function addresses a loader's ProcAddr may hand out. The smoke game asks for

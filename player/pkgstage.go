@@ -1224,9 +1224,17 @@ func pkgExtractZip(ctx context.Context, archive, dest string) ([]string, error) 
 				return nil, err
 			}
 		}
-		perm := fs.FileMode(0o644)
-		if mode&0o111 != 0 {
-			perm = 0o755
+		// Preserve the entry's own permission bits instead of collapsing every
+		// file to 0644/0755: a pak that ships a private (0600) or
+		// owner-only-executable (0700) file must keep those bits. A zip written
+		// on a system that records no mode (msdos, or mode 0) gets the same
+		// readable default as before, so nothing becomes unreadable.
+		perm := fs.FileMode(mode & 0o777)
+		if perm == 0 {
+			perm = 0o644
+		}
+		if perm&0o400 == 0 {
+			perm |= 0o400
 		}
 		if err := pkgExtractEntry(ctx, root, f, rel, perm); err != nil {
 			return nil, err
@@ -1268,6 +1276,10 @@ func pkgExtractEntry(ctx context.Context, root *os.Root, f *zip.File, rel string
 	if closeErr != nil {
 		return closeErr
 	}
+	// Set the mode exactly (bypassing the process umask), so the bits the
+	// archive recorded — including exec bits on a system that honours them —
+	// survive the unpack. A failure here is non-fatal, matching pkgCopyFile.
+	_ = root.Chmod(rel, perm)
 	if n != want {
 		return fmt.Errorf("%q is damaged (%d of %d bytes)", f.Name, n, want)
 	}

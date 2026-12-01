@@ -1,3 +1,4 @@
+//go:build ignore
 // +build ignore
 
 // ssh-run reads the SSH password from TRIMUI_SSH_PASSWORD (or -password) and
@@ -22,9 +23,9 @@ import (
 )
 
 const (
-	defaultUser   = "root"
-	defaultPort   = 22
-	dialTimeout   = 15 * time.Second
+	defaultUser = "root"
+	defaultPort = 22
+	dialTimeout = 15 * time.Second
 )
 
 func main() {

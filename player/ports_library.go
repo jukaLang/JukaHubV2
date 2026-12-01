@@ -396,6 +396,12 @@ func portEnsureCover(script string) {
 			// OldBits games have no port.json; try their own game folder.
 			if dir := oldBitsLauncherGameDir(script); dir != "" {
 				src = oldBitsCoverInDir(dir)
+				if src == "" {
+					// No picture in the folder or the installed Hub: fetch the
+					// catalogue poster in the background.
+					oldBitsEnsureCoverAsync(script)
+					return
+				}
 			}
 		}
 	}
@@ -527,6 +533,9 @@ func launchPortLibraryGame(game libraryGame) error {
 	}
 	if !portsLibraryEnabled() {
 		return fmt.Errorf("PortMaster ports run on the handheld")
+	}
+	if problem := oldBitsGameLaunchProblem(game.Path); problem != "" {
+		return errors.New(problem)
 	}
 	if !regularFile(game.Path) {
 		invalidatePortsCache()

@@ -10,7 +10,7 @@ package main
 // tile shows the game's cover with its name, and A starts it the way the
 // library does (homeTabsPlayGame: a built-in game opens its screen, any
 // other goes through the emulator picker and the library's launch). On the
-// Tabs Home the pinned games lead the Main tab (gamePinTabItems).
+// Tabs Home they follow the Main tab's fixed first five (gamePinTabItems).
 //
 // Pin to Home / Unpin from Home is a row of the library's game options sheet
 // (Start on a game, game_options_ui.go) and of the game page's More sheet.
@@ -63,7 +63,7 @@ func gamePinned(c *Config, path string) bool {
 func gamePinWhere(c *Config) string {
 	switch arr := homeArrangement(c); {
 	case arr == homeArrangementTabs:
-		return "first on the Main tab"
+		return "on the Main tab, below the fixed row"
 	case homeArrangementIsDynamic(arr):
 		return "a tile on Home"
 	}
@@ -238,7 +238,7 @@ func gamePinPlay(c *Config, path string) {
 	}
 }
 
-// gamePinTabItems are the pinned games as the Tabs Home's Main tab leads
+// gamePinTabItems are the pinned games as the Tabs Home's Main tab shows
 // with them, in the tile list's order.
 func gamePinTabItems(c *Config) []homeTabItem {
 	if c == nil {

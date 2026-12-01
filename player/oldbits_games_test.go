@@ -4,6 +4,13 @@ package main
 // folder and listed (and started) with their own names.
 
 import (
+	"bytes"
+	"context"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,6 +36,8 @@ func TestOldBitsGameTitleReadsTheFolderName(t *testing.T) {
 		"Guitar-Hero":        "Guitar Hero",
 		"silenthill2":        "Silenthill2",
 		"GTA3":               "GTA3",
+		"NinjaGaidenBlack":   "Ninja Gaiden Black",
+		"HTTPRequest":        "HTTP Request",
 	}
 	for in, want := range cases {
 		if got := oldBitsGameTitle(in); got != want {
@@ -62,6 +71,23 @@ func TestOldBitsGameExePrefersTheFolderNamedProgram(t *testing.T) {
 	writeOldBitsELF(t, filepath.Join(dir, "gh"))
 	if got := oldBitsGameExe(dir); got != filepath.Join(dir, "gh") {
 		t.Fatalf("oldBitsGameExe = %q, want the folder's own binary", got)
+	}
+}
+
+// The Hub's manifest names the program, and it is not always the folder's
+// name: the dubbed RE4 folder runs the shared re4 binary.
+func TestOldBitsGameExeUsesTheManifestBinary(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "re4ptbr")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "oldbits.json"), []byte(`{"binary":"re4","id":"re4ptbr"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeOldBitsELF(t, filepath.Join(dir, "helper"))
+	writeOldBitsELF(t, filepath.Join(dir, "re4"))
+	if got := oldBitsGameExe(dir); got != filepath.Join(dir, "re4") {
+		t.Fatalf("oldBitsGameExe = %q, want the manifest's binary", got)
 	}
 }
 
@@ -109,7 +135,9 @@ func TestOldBitsSyncLaunchersWritesAndRemoves(t *testing.T) {
 	}
 	script := string(raw)
 	if !strings.Contains(script, "cd '"+filepath.Join(games, "black")+"'") ||
-		!strings.Contains(script, "exec '"+filepath.Join(games, "black", "black")+"' \"$@\"") {
+		!strings.Contains(script, "export LB_GPU=gles") ||
+		!strings.Contains(script, "export LB_RENDER_THREAD=1") ||
+		!strings.Contains(script, "exec '"+filepath.Join(games, "black", "black")+"' ./disc \"$@\"") {
 		t.Fatalf("launcher does not cd into the game and run its binary:\n%s", script)
 	}
 
@@ -123,6 +151,159 @@ func TestOldBitsSyncLaunchersWritesAndRemoves(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(ports, oldBitsLauncherFolder, "OldBits - Black.sh")); !os.IsNotExist(err) {
 		t.Fatalf("the removed game's launcher is still there: %v", err)
+	}
+}
+
+// When the Hub wrote its own launcher, JukaHub runs that one: it is what sets
+// the game's options, ticket and intro up.
+func TestOldBitsLauncherUsesTheHubsOwnScript(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "black")
+	writeOldBitsELF(t, filepath.Join(dir, "black"))
+	hub := filepath.Join(root, "Black.sh")
+	if err := os.WriteFile(hub, []byte("#!/bin/bash\ncd \""+dir+"\" || exit 1\nLB_RENDER_THREAD=1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := oldBitsLauncherScript(oldBitsInstalledGame{Title: "Black", Dir: dir, Exe: filepath.Join(dir, "black")})
+	if !strings.Contains(script, "bash '"+hub+"' \"$@\"") ||
+		!strings.Contains(script, "tail -n 40 '"+filepath.Join(dir, "log.txt")+"'") {
+		t.Fatalf("launcher does not hand off to the Hub's launcher:\n%s", script)
+	}
+}
+
+func TestOldBitsGameMissingDataNamesAnUnfinishedDownload(t *testing.T) {
+	write := func(t *testing.T, manifest string) string {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), "futurama")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "oldbits.json"), []byte(manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	withDisc := `{"id":"futurama","with_disc":true,"disc_file":"disc.obd","disc_size":20}`
+	dir := write(t, withDisc)
+	if got := oldBitsGameMissingData(dir); !strings.Contains(got, "disc.obd is missing") {
+		t.Fatalf("missing disc = %q", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "disc.obd"), []byte("short"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := oldBitsGameMissingData(dir); !strings.Contains(got, "disc.obd is incomplete") {
+		t.Fatalf("partial disc = %q", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "disc.obd"), []byte("01234567890123456789"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := oldBitsGameMissingData(dir); got != "" {
+		t.Fatalf("complete disc = %q", got)
+	}
+	if got := oldBitsGameMissingData(write(t, `{"id":"black"}`)); got != "" {
+		t.Fatalf("a game without a disc = %q", got)
+	}
+}
+
+func TestOldBitsGameLaunchProblemNamesTheMissingDisc(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "oldbits", "futurama")
+	writeOldBitsELF(t, filepath.Join(dir, "futurama"))
+	if err := os.WriteFile(filepath.Join(dir, "oldbits.json"), []byte(`{"id":"futurama","with_disc":true,"disc_file":"disc.obd","disc_size":20}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(root, "Ports", "OldBits", "OldBits - Futurama.sh")
+	if err := os.MkdirAll(filepath.Dir(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(script, []byte("#!/bin/bash\n"+oldBitsLauncherDirMark+dir+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	problem := oldBitsGameLaunchProblem(script)
+	if !strings.Contains(problem, "Futurama cannot start") || !strings.Contains(problem, "disc.obd is missing") {
+		t.Fatalf("launch problem = %q", problem)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "disc.obd"), []byte("01234567890123456789"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := oldBitsGameLaunchProblem(script); got != "" {
+		t.Fatalf("complete game still refused: %q", got)
+	}
+}
+
+// The game packs carry no picture; the installed Hub has the cover under the
+// game's catalogue id.
+func TestOldBitsCoverComesFromTheInstalledHub(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	ports := filepath.Join(portMasterSDRoot, "Ports")
+	hub := filepath.Join(ports, "oldbits-hub")
+	if err := os.MkdirAll(filepath.Join(hub, "assets", "covers"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hub, "lbhub"), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ports, oldBitsHubScriptName), []byte("#!/bin/bash\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cover := filepath.Join(hub, "assets", "covers", "futurama.png")
+	if err := os.WriteFile(cover, []byte("\x89PNG\r\n\x1a\n0123456789"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(portMasterSDRoot, "oldbits", "futurama")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "oldbits.json"), []byte(`{"id":"futurama"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := oldBitsCoverInDir(dir); got != cover {
+		t.Fatalf("oldBitsCoverInDir = %q, want %q", got, cover)
+	}
+}
+
+func TestOldBitsCoverURLUsesTheCatalogID(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ngb")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "oldbits.json"), []byte(`{"id":"ninjagaidenblack"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := "https://oldbits.net/media/covers/ninjagaidenblack_lb.jpg"
+	if got := oldBitsCoverURL(dir); got != want {
+		t.Fatalf("oldBitsCoverURL = %q, want %q", got, want)
+	}
+}
+
+func TestOldBitsFetchCoverWritesTheLibraryPicture(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 12, 16))
+	img.Set(1, 1, color.RGBA{R: 200, G: 40, B: 10, A: 255})
+	var poster bytes.Buffer
+	if err := jpeg.Encode(&poster, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/futurama_lb.jpg" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Write(poster.Bytes())
+	}))
+	defer srv.Close()
+	dst := filepath.Join(t.TempDir(), "art", "OldBits", "futurama.png")
+	if err := oldBitsFetchCover(context.Background(), srv.URL+"/futurama_lb.jpg", dst); err != nil {
+		t.Fatalf("oldBitsFetchCover: %v", err)
+	}
+	raw, err := os.ReadFile(dst)
+	if err != nil || !bytes.HasPrefix(raw, []byte("\x89PNG")) {
+		t.Fatalf("cover was not saved as a PNG: %v", err)
+	}
+	if err := oldBitsFetchCover(context.Background(), srv.URL+"/missing_lb.jpg", dst); err == nil {
+		t.Fatal("a 404 poster was accepted")
 	}
 }
 

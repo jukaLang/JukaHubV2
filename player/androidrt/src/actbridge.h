@@ -157,6 +157,12 @@ int runGameActivity(ActivityRunner *runner);
  * libPath is the staged main library, funcName "SDL_main" (or "main" when the
  * library exports only that). Returns the exit status. */
 int runSdl2Activity(ActivityRunner *runner, const char *libPath, const char *funcName);
+/* sdlrun.c: drive an SDL 1.2 game. Its Java side calls
+ * SDLActivity.nativeInit(String), implemented by the APK's libsdl_main.so;
+ * that native is the only caller of the game's SDL_main. This runtime plays
+ * the same Java side (the SDLActivity class, the Surface, the window and the
+ * loop) but calls nativeInit instead of SDL2's nativeSetupJNI/nativeRunMain. */
+int runSdl1Activity(ActivityRunner *runner, const char *libPath);
 
 /* ── android shim exports (libandroid.so) used by the runner ─────────── */
 void android_activityInit(ANativeActivity *activity, ActivityRunner *runner);

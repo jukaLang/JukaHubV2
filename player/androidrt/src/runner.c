@@ -452,7 +452,7 @@ int main(int argc, char **argv) {
     static char libDir[4096], dataRoot[3072], cacheDir[4096];
     static ApakManifest manifest;
     const char *data;
-    int gameActivity = 0, sdl2 = 0;
+    int gameActivity = 0, sdl2 = 0, sdl1 = 0;
 #endif
 
 #if ANDROIDRT_BIONIC_LOADER && defined(__linux__)
@@ -591,7 +591,7 @@ int main(int argc, char **argv) {
                 if (hasSdlMain)
                     fprintf(stderr,
                             "[androidrt] %s: activity %s is Java bytecode, but %s exports SDL's own\n"
-                            "[androidrt]   natives (nativeRunMain/SDL_main) — the APK carries SDL2 itself and\n"
+                            "[androidrt]   natives (nativeRunMain/SDL_main) — the APK carries SDL itself and\n"
                             "[androidrt]   its Java side only started it, so\n"
                             "[androidrt]   this runtime starts SDL_main through its own SDLActivity side\n"
                             "[androidrt]   instead of refusing the APK.\n",
@@ -601,7 +601,7 @@ int main(int argc, char **argv) {
             sdl2 = launchKind == 3;
             if (sdl2)
                 fprintf(stderr,
-                        "[androidrt] %s: activity %s is an SDL2 game (a subclass of\n"
+                        "[androidrt] %s: activity %s is an SDL game (a subclass of\n"
                         "[androidrt]   org.libsdl.app.SDLActivity) — its SDL_main starts through this\n"
                         "[androidrt]   runtime's own SDLActivity side, not Java.\n",
                         manifest.package, manifest.activity);
@@ -654,13 +654,49 @@ int main(int argc, char **argv) {
         return 2;
     }
     if (sdl2) {
+        /* SDL 1.2's Java SDLActivity calls nativeInit(String), implemented by
+         * the APK's libsdl_main.so; SDL2's calls nativeSetupJNI/nativeRunMain.
+         * The libraries say which one this APK carries, and a Java shell's
+         * native entry (SDL_main) is the same in both. */
+        char sdlOther[4096];
+        int hasSetup = apak_ldFindExporter("Java_org_libsdl_app_SDLActivity_nativeSetupJNI",
+                                           sdlOther, sizeof sdlOther);
+        int hasInit = apak_ldFindExporter("Java_org_libsdl_app_SDLActivity_nativeInit",
+                                          sdlOther, sizeof sdlOther);
+        if (hasInit && !hasSetup) {
+            /* In a real SDL 1.2 APK the game library does not link
+             * libsdl_main.so; Java's System.loadLibrary loads that second
+             * library, and it depends on the game library (Meritous:
+             * libsdl_main.so NEEDs libapplication.so). Load it here and run its
+             * JNI_OnLoad, or nativeInit would not be reachable and SDL would
+             * start without its JavaVM. The path is what apak_ldFindExporter
+             * just found. */
+            void *glue = apak_ldOpen(sdlOther);
+            if (!glue) {
+                fprintf(stderr, "[androidrt] %s: %s exports nativeInit but could not be loaded: %s\n",
+                        manifest.package, sdlOther, apak_ldLastError());
+                return 3;
+            }
+            sdl1 = 1;
+            if (apak_jniEnabled()) apak_ldForEachInitOrder(glue, callOnLoad, NULL);
+            fprintf(stderr, "[androidrt] %s: activity %s is SDL 1.2 — its library exports\n"
+                            "[androidrt]   nativeInit, not SDL2's nativeSetupJNI; loading %s and\n"
+                            "[androidrt]   starting through libsdl_main's Java entry instead of refusing it.\n",
+                    manifest.package, manifest.activity, sdlOther);
+        }
+    }
+    if (sdl1 || sdl2) {
         const char *func = apak_ldSymSelf(game, "SDL_main") ? "SDL_main" : "main";
         int status;
         /* System.loadLibrary's half, which SDLActivity's Java does before
          * nativeSetupJNI: SDL's JNI_OnLoad is what remembers the JavaVM its
          * Java-facing calls attach to. */
         if (apak_jniEnabled()) apak_ldForEachInitOrder(game, callOnLoad, NULL);
-        fprintf(stderr, "[androidrt] lifecycle: SDL2 game, starting %s from %s\n", func, runner.mainLib);
+        if (sdl1)
+            fprintf(stderr, "[androidrt] lifecycle: SDL 1.2 game, starting nativeInit from %s\n",
+                    runner.mainLib);
+        else
+            fprintf(stderr, "[androidrt] lifecycle: SDL2 game, starting %s from %s\n", func, runner.mainLib);
 #ifdef JUKAHUB_EVDEV
         {
             const char *inputOpt = getenv("ANDROIDPAK_INPUT");
@@ -668,7 +704,7 @@ int main(int argc, char **argv) {
         }
 #endif
         runner.running = 1;
-        status = runSdl2Activity(&runner, libPath, func);
+        status = sdl1 ? runSdl1Activity(&runner, libPath) : runSdl2Activity(&runner, libPath, func);
         fprintf(stderr, "[androidrt] lifecycle: done, exit status %d\n", status);
         apak_jniReport();
         apak_vkBridgeReport();

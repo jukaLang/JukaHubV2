@@ -146,15 +146,25 @@ static int envOn(const char *name) {
 }
 
 static int hostListsHeadless(void) {
-    VkExtensionProperties props[256];
+    VkExtensionProperties *props;
     uint32_t n = 0, i;
+    int found = 0;
     if (!g_enumInst) return 0;
-    if (g_enumInst(NULL, &n, NULL) != VK_SUCCESS) return 0;
-    if (n > (uint32_t)(sizeof props / sizeof props[0])) n = (uint32_t)(sizeof props / sizeof props[0]);
-    if (n && g_enumInst(NULL, &n, props) != VK_SUCCESS) return 0;
-    for (i = 0; i < n; i++)
-        if (strcmp(props[i].extensionName, "VK_EXT_headless_surface") == 0) return 1;
-    return 0;
+    if (g_enumInst(NULL, &n, NULL) != VK_SUCCESS || n == 0) return 0;
+    if (n > 4096) return 0; /* a real loader is far below this; no huge alloc */
+    props = malloc((size_t)n * sizeof *props);
+    if (!props) return 0;
+    {
+        VkResult rc = g_enumInst(NULL, &n, props);
+        if (rc == VK_SUCCESS || rc == VK_INCOMPLETE)
+            for (i = 0; i < n; i++)
+                if (strcmp(props[i].extensionName, "VK_EXT_headless_surface") == 0) {
+                    found = 1;
+                    break;
+                }
+    }
+    free(props);
+    return found;
 }
 
 static void record(const char *name, int resolved) {
@@ -195,31 +205,46 @@ static VkResult pr_vkQueuePresentKHR(VkQueue, const void *);
 static VkResult pr_vkEnumerateInstanceExtensionProperties(const char *layerName, uint32_t *count,
                                                           VkExtensionProperties *props) {
     VkExtensionProperties host[256];
-    uint32_t n = 0, i, need, filled = 0;
-    int add;
+    uint32_t n = 0, i, kept = 0, need, filled = 0;
+    int add, stripAndroid;
     if (!g_enumInst) return VK_ERROR_INITIALIZATION_FAILED;
     if (!count) return VK_ERROR_INITIALIZATION_FAILED;
     if (layerName) return g_enumInst(layerName, count, props); /* layers pass through */
     if (g_enumInst(NULL, &n, NULL) != VK_SUCCESS) return VK_ERROR_INITIALIZATION_FAILED;
     if (n > (uint32_t)(sizeof host / sizeof host[0])) return g_enumInst(NULL, count, props);
-    add = g_headless && g_hostHeadless;
-    need = n + (add ? 1u : 0u);
-    if (!props) {
-        *count = need;
-        return VK_SUCCESS;
-    }
     if (n) {
         uint32_t got = n;
         if (g_enumInst(NULL, &got, host) != VK_SUCCESS) return VK_ERROR_INITIALIZATION_FAILED;
         n = got;
-        for (i = 0; i < n; i++)
-            if (strcmp(host[i].extensionName, "VK_KHR_android_surface") == 0) add = 0;
-        need = n + (add ? 1u : 0u);
     }
-    for (i = 0; i < n && filled < *count; i++) props[filled++] = host[i];
+    /* Decide once, for both the count query and the fill. A host loader may
+     * itself list VK_KHR_android_surface (a real Android loader does). When the
+     * bridge cannot serve a surface, strip it: the bridge's own
+     * vkCreateAndroidSurfaceKHR would refuse it anyway, so advertising it would
+     * be a capability the runtime does not have. When it can serve, keep the
+     * host's copy instead of adding a second one. */
+    stripAndroid = !(g_headless && g_hostHeadless);
+    add = g_headless && g_hostHeadless;
+    for (i = 0; i < n; i++) {
+        if (strcmp(host[i].extensionName, "VK_KHR_android_surface") != 0) {
+            kept++;
+        } else if (stripAndroid) {
+            /* dropped */
+        } else {
+            add = 0; /* the host's copy is kept */
+        }
+    }
+    need = kept + (add ? 1u : 0u);
+    if (!props) {
+        *count = need;
+        return VK_SUCCESS;
+    }
+    for (i = 0; i < n && filled < *count; i++)
+        if (!stripAndroid || strcmp(host[i].extensionName, "VK_KHR_android_surface") != 0)
+            props[filled++] = host[i];
     if (add && filled < *count) {
         snprintf(props[filled].extensionName, sizeof props[filled].extensionName, "%s", "VK_KHR_android_surface");
-        props[filled].specVersion = 25;
+        props[filled].specVersion = 6;
         filled++;
     }
     *count = filled;
@@ -232,15 +257,27 @@ static VkResult pr_vkCreateInstance(const VkInstanceCreateInfo *createInfo, cons
     uint32_t i, n = 0;
     int android = 0, addedHeadless = 0, haveSurface = 0, haveHeadless = 0;
     VkInstanceCreateInfo copy;
+    const VkInstanceCreateInfo *use = createInfo;
     VkResult rc;
     if (!g_createInstance || !createInfo) return VK_ERROR_INITIALIZATION_FAILED;
     copy = *createInfo;
+    if (createInfo->enabledExtensionCount > 64 ||
+        (createInfo->enabledExtensionCount && !createInfo->ppEnabledExtensionNames)) {
+        /* Never silently drop an extension. An oversized list goes to the host
+         * unchanged; the host can then name the extension it cannot enable. */
+        fprintf(stderr, VB_TAG "vkCreateInstance: %u extensions — passing the list through unfiltered\n",
+                createInfo->enabledExtensionCount);
+        rc = g_createInstance(createInfo, allocator, instance);
+        if (rc == VK_SUCCESS) g_instance = instance ? *instance : NULL;
+        else fprintf(stderr, VB_TAG "vkCreateInstance failed: %d\n", (int)rc);
+        return rc;
+    }
     for (i = 0; i < createInfo->enabledExtensionCount && n < 64; i++) {
         const char *e = createInfo->ppEnabledExtensionNames[i];
         if (!e) continue;
         if (strcmp(e, "VK_KHR_android_surface") == 0) {
             android = 1;
-            continue; /* the host loader is not an Android loader */
+            continue; /* the bridge owns this name; the host's Android WSI is not used */
         }
         if (strcmp(e, "VK_KHR_surface") == 0) haveSurface = 1;
         if (strcmp(e, "VK_EXT_headless_surface") == 0) haveHeadless = 1;
@@ -254,8 +291,9 @@ static VkResult pr_vkCreateInstance(const VkInstanceCreateInfo *createInfo, cons
         }
     }
     copy.enabledExtensionCount = n;
-    copy.ppEnabledExtensionNames = exts;
-    rc = g_createInstance(&copy, allocator, instance);
+    copy.ppEnabledExtensionNames = n ? exts : NULL;
+    use = &copy; /* even an empty filtered list must replace the original */
+    rc = g_createInstance(use, allocator, instance);
     if (rc == VK_SUCCESS) g_instance = instance ? *instance : NULL;
     if (android || addedHeadless)
         fprintf(stderr, VB_TAG "vkCreateInstance: %s%s%s\n",
@@ -427,6 +465,12 @@ void apak_vkBridgeInstall(void *loader) {
     g_enumInst = (PFN_vkEnumerateInstanceExtensionProperties)rt_dlsym(
         loader, "vkEnumerateInstanceExtensionProperties");
     g_createInstance = (PFN_vkCreateInstance)rt_dlsym(loader, "vkCreateInstance");
+    /* A loader that exports only the ProcAddr entry points is legal; ask it for
+     * the two instance functions instead of calling a NULL pointer later. */
+    if (!g_enumInst && g_gipa)
+        g_enumInst = (PFN_vkEnumerateInstanceExtensionProperties)g_gipa(NULL, "vkEnumerateInstanceExtensionProperties");
+    if (!g_createInstance && g_gipa)
+        g_createInstance = (PFN_vkCreateInstance)g_gipa(NULL, "vkCreateInstance");
     g_headless = envOn("ANDROIDPAK_VULKAN_HEADLESS");
     g_hostHeadless = hostListsHeadless();
     apak_compatAddOverrides(kVkOverrides);

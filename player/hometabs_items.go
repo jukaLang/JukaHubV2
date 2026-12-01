@@ -281,13 +281,13 @@ func homeTabsContinueItem(st HomeContinueState, open func(*Config)) homeTabItem 
 
 // ── Main ─────────────────────────────────────────────────────────────────
 
-// homeTabsMainItems is Main: the apps the hub is for. Settings and All apps
-// (the Start menu flattened into one grid, allapps.go), then Discord, the
-// community server, both kinds of achievements (JukaHub's Trophies; RetroAchievements
-// where a card can hold its login), Chat, Mail, the Browser, the Store (a folder), Tools,
-// Files, and the radios — Bluetooth where it can pair, Wi-Fi where the picker can
-// do something — plus the phone's pairing code while the companion has one:
-// on this Home the top bar has no room for the code the other layouts show.
+// homeTabsMainItems is Main: the apps the hub is for. Settings, All apps
+// (the Start menu flattened into one grid, allapps.go), the Companion App's
+// pairing tile while the companion has a code, Chat, both kinds of achievements
+// (JukaHub's Trophies; RetroAchievements where a card can hold its login), Mail,
+// the Browser, the Store (a folder), Tools, Files, and the radios — Bluetooth
+// where it can pair, Wi-Fi where the picker can do something. The old separate
+// Discord tile is gone: it opened the same chat scene as Chat.
 func homeTabsMainItems(c *Config) []homeTabItem {
 	m := homeTabsMenuFor(c)
 	out := make([]homeTabItem, 0, 14)
@@ -296,24 +296,27 @@ func homeTabsMainItems(c *Config) []homeTabItem {
 			out = append(out, it)
 		}
 	}
-	// The games pinned to Home lead (gamepin.go).
-	out = append(out, gamePinTabItems(c)...)
+	// The first five slots are fixed, in this order: Settings, All Apps, the
+	// Companion App while its pairing code is up, Chat, Trophies. Pinned games
+	// follow them rather than leading, so adding a pin cannot move Settings off
+	// the first slot or put anything between Chat and Trophies.
 	add(homeTabsCard(c, HomeFocusSettings, "", ""))
-	// All apps beside Settings: every Start menu row in one grid, so an app is
-	// one press from the tab people open first.
 	out = append(out, homeTabItem{
-		Key: "x:allapps", Title: allAppsEntryName, Sub: "Every app in one grid", Glyph: "apps",
+		Key: "x:allapps", Title: "All Apps", Sub: "Every app in one grid", Glyph: "apps",
 		Activate: func(c *Config) { allAppsOpen(c) },
 	})
-	// Discord, the third app: the community server people come back to most, so
-	// it sits right after Settings and All apps, ahead of Chat and the rest.
-	if d, ok := m.app(homeTileScenePrefix+chatSceneName, "Discord", "Community chat", "chat"); ok {
-		out = append(out, d)
+	if len(companion.qr) > 0 {
+		out = append(out, homeTabItem{
+			Key: "x:phone", Title: "Companion App", Sub: "Pair the phone companion", Glyph: "qr",
+			Activate: func(*Config) { homeShowPairingQR() },
+		})
 	}
-	// Chat, the community tab and Juka AI: the conversation the Discord token
-	// opens, right after the server it serves.
+	// Chat, the community tab and Juka AI. This is the only Main item that
+	// opens the chat scene; the old Discord tile opened it too and is gone.
 	add(homeTabsCard(c, HomeFocusChat, "", ""))
 	add(m.app(homeTileScenePrefix+playtimeSceneName, "Trophies", "JukaHub achievements", "trophy"))
+	// Pinned games stay on Main, just below the fixed five.
+	out = append(out, gamePinTabItems(c)...)
 	add(m.app(homeTileActionPrefix+"RetroAchievements", "", "RetroArch achievements", "trophy"))
 	add(m.app(homeTileActionPrefix+mailcalAppEntryName, "", "Your inbox", "mail"))
 	add(homeTabsCard(c, HomeFocusBrowser, "", ""))
@@ -325,12 +328,6 @@ func homeTabsMainItems(c *Config) []homeTabItem {
 	add(homeTabsCard(c, HomeFocusFiles, "", ""))
 	add(m.app(homeTileActionPrefix+"Bluetooth", "", "Headphones and controllers", "bluetooth"))
 	add(m.app(homeTileActionPrefix+"Wi-Fi Networks", "Wi-Fi", "Networks and hotspots", "wifi"))
-	if len(companion.qr) > 0 {
-		out = append(out, homeTabItem{
-			Key: "x:phone", Title: "Phone", Sub: "Pair the phone companion", Glyph: "qr",
-			Activate: func(*Config) { homeShowPairingQR() },
-		})
-	}
 	return out
 }
 

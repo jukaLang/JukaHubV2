@@ -17,6 +17,11 @@ package main
 // else.
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -35,6 +40,9 @@ const (
 	// oldBitsLauncherDirMark records the game folder in a launcher script, so
 	// a game that is removed takes its launcher with it.
 	oldBitsLauncherDirMark = "# OldBits game folder: "
+	// oldBitsCoverBaseURL is where the catalogue's posters live. The .jpg
+	// beside each .webp is the same picture in a codec the card can draw.
+	oldBitsCoverBaseURL = "https://oldbits.net/media/covers"
 )
 
 // oldBitsInstalledGame is one game the Hub installed.
@@ -42,6 +50,31 @@ type oldBitsInstalledGame struct {
 	Title string // what Games shows: "Ninja Gaiden Black"
 	Dir   string // <oldbits>/<dir>
 	Exe   string // <dir>/<binary>
+}
+
+// oldBitsManifest is the oldbits.json the Hub writes into every game folder.
+// It names the real program (a dubbed RE4 uses the shared "re4" binary) and
+// the disc file the game reads when it starts.
+type oldBitsManifest struct {
+	ID       string `json:"id"`
+	Binary   string `json:"binary"`
+	WithDisc bool   `json:"with_disc"`
+	DiscFile string `json:"disc_file"`
+	DiscSize int64  `json:"disc_size"`
+}
+
+// oldBitsGameManifest reads a game's oldbits.json, or reports that it is not
+// there (a folder still copying, or one not installed by the Hub).
+func oldBitsGameManifest(dir string) (oldBitsManifest, bool) {
+	raw, err := os.ReadFile(filepath.Join(dir, "oldbits.json"))
+	if err != nil {
+		return oldBitsManifest{}, false
+	}
+	var m oldBitsManifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return oldBitsManifest{}, false
+	}
+	return m, true
 }
 
 // oldBitsGamesRoots is where the Hub keeps its games: an "oldbits" folder next
@@ -104,6 +137,16 @@ func oldBitsGameExe(dir string) string {
 	if err != nil {
 		return ""
 	}
+	// The Hub runs the "binary" its manifest names, which is not always the
+	// folder's name: the dubbed RE4 folder runs the shared re4 program.
+	if m, ok := oldBitsGameManifest(dir); ok {
+		if name := filepath.Base(strings.TrimSpace(m.Binary)); name != "" && name != "." && name != ".." {
+			p := filepath.Join(dir, name)
+			if regularFile(p) {
+				return p
+			}
+		}
+	}
 	base := filepath.Base(dir)
 	var elf, scripts []string
 	for _, e := range entries {
@@ -162,8 +205,36 @@ func oldBitsIsELF(path string) bool {
 	return n == 4 && head[0] == 0x7f && head[1] == 'E' && head[2] == 'L' && head[3] == 'F'
 }
 
+// oldBitsSplitCamel inserts a space at a camelCase boundary: a capital that
+// follows a lower-case letter or a digit, and the last capital of a run that
+// is followed by a lower-case letter ("HTTPRequest" → "HTTP Request"). An
+// all-caps run with no following lower-case letter stays together.
+func oldBitsSplitCamel(s string) string {
+	runes := []rune(s)
+	var b strings.Builder
+	for i, r := range runes {
+		if i > 0 && r >= 'A' && r <= 'Z' {
+			prev := runes[i-1]
+			lowerPrev := prev >= 'a' && prev <= 'z'
+			digitPrev := prev >= '0' && prev <= '9'
+			if lowerPrev || digitPrev {
+				b.WriteRune(' ')
+			} else if i+1 < len(runes) {
+				next := runes[i+1]
+				if prev >= 'A' && prev <= 'Z' && next >= 'a' && next <= 'z' {
+					b.WriteRune(' ')
+				}
+			}
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 // oldBitsGameTitle turns a game's folder name into the name Games shows:
-// "ninja_gaiden_black" → "Ninja Gaiden Black".
+// "ninja_gaiden_black" → "Ninja Gaiden Black", and a camelCase folder such
+// as "NinjaGaidenBlack" is split the same way, so a game's tile reads as a
+// name rather than one run-together word.
 func oldBitsGameTitle(dir string) string {
 	name := strings.TrimSpace(dir)
 	replacer := strings.NewReplacer("_", " ", "-", " ", ".", " ")
@@ -171,6 +242,14 @@ func oldBitsGameTitle(dir string) string {
 	if name == "" {
 		return dir
 	}
+	// Split camelCase boundaries ("NinjaGaiden" → "Ninja Gaiden") so a
+	// folder named without separators still becomes a readable title. An
+	// all-caps run such as "GTA3" stays one word.
+	var split []string
+	for _, w := range strings.Fields(name) {
+		split = append(split, strings.Fields(oldBitsSplitCamel(w))...)
+	}
+	name = strings.Join(split, " ")
 	words := strings.Split(name, " ")
 	for i, w := range words {
 		if w == strings.ToUpper(w) && len(w) > 1 {
@@ -209,14 +288,107 @@ func oldBitsLauncherDir(folder string) string {
 	return filepath.Join(folder, oldBitsLauncherFolder)
 }
 
-// oldBitsLauncherScript is the little script that starts a game: the same
-// "cd" the Hub does before it runs the game's binary.
+// oldBitsGameMissingData names the disc file a launch needs but the download
+// has not finished writing, or "" when the game's files are complete. The
+// games read ./disc at startup and leave with status 2 when it is absent, with
+// nothing on stdout, so this has to be said before the launch.
+func oldBitsGameMissingData(dir string) string {
+	m, ok := oldBitsGameManifest(dir)
+	if !ok || !m.WithDisc {
+		return ""
+	}
+	name := filepath.Base(strings.TrimSpace(m.DiscFile))
+	if name == "" || name == "." || name == ".." {
+		return ""
+	}
+	p := filepath.Join(dir, name)
+	info, err := os.Stat(p)
+	if err != nil || !info.Mode().IsRegular() {
+		return name + " is missing from the game folder"
+	}
+	if m.DiscSize > 0 && info.Size() != m.DiscSize {
+		return name + " is incomplete; its download did not finish"
+	}
+	return ""
+}
+
+// oldBitsGameLaunchProblem is the sentence a launch shows when a game's
+// download did not finish, or "" when the launcher can start it.
+func oldBitsGameLaunchProblem(script string) string {
+	title, ok := oldBitsLauncherGame(script)
+	if !ok {
+		return ""
+	}
+	dir := oldBitsLauncherGameDir(script)
+	if dir == "" {
+		return ""
+	}
+	missing := oldBitsGameMissingData(dir)
+	if missing == "" {
+		return ""
+	}
+	return title + " cannot start: " + missing + ". Open OldBits Hub and finish downloading it"
+}
+
+// oldBitsHubGameLauncher finds the launcher the Hub wrote beside the games
+// folder for this game. Running it is what the Hub itself does: it sets the
+// game's options, checks its launch ticket, plays the intro and runs ./disc.
+func oldBitsHubGameLauncher(dir string) string {
+	entries, err := os.ReadDir(filepath.Dir(dir))
+	if err != nil {
+		return ""
+	}
+	needle := "cd \"" + dir + "\""
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".sh") {
+			continue
+		}
+		p := filepath.Join(filepath.Dir(dir), e.Name())
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		body := string(raw)
+		if strings.Contains(body, needle) && strings.Contains(body, "LB_RENDER_THREAD=1") {
+			return p
+		}
+	}
+	return ""
+}
+
+// oldBitsLauncherScript is the little script that starts a game: the Hub's own
+// launcher when it is there, else the same "cd" and run the Hub does, with the
+// options file and the arguments the games require.
 func oldBitsLauncherScript(game oldBitsInstalledGame) string {
-	return "#!/bin/bash\n" +
+	header := "#!/bin/bash\n" +
 		oldBitsLauncherDirMark + game.Dir + "\n" +
-		"# Written by JukaHub: Games → OldBits starts this game from its folder.\n" +
+		"# Written by JukaHub: Games → OldBits starts this game from its folder.\n"
+	if hub := oldBitsHubGameLauncher(game.Dir); hub != "" {
+		// The Hub's launcher sends the game's own output to its log.txt, so
+		// JukaHub's launch log gets the tail as well: a failure after this
+		// point must not be reported as "nothing to check".
+		log := filepath.Join(game.Dir, "log.txt")
+		return header +
+			"bash " + oldBitsShellQuote(hub) + " \"$@\"\n" +
+			"rc=$?\n" +
+			"[ -f " + oldBitsShellQuote(log) + " ] && tail -n 40 " + oldBitsShellQuote(log) + "\n" +
+			"exit $rc\n"
+	}
+	return header +
 		"cd " + oldBitsShellQuote(game.Dir) + " || exit 1\n" +
-		"exec " + oldBitsShellQuote(game.Exe) + " \"$@\"\n"
+		"if [ -f oldbits.env ]; then set -a; . ./oldbits.env; set +a; fi\n" +
+		"if [ -f oldbits.env.default ]; then\n" +
+		"  while IFS= read -r line; do\n" +
+		"    case \"$line\" in ''|'#'*) continue;; esac\n" +
+		"    k=${line%%=*}\n" +
+		"    case \"$k\" in *[!A-Za-z0-9_]*|'') continue;; esac\n" +
+		"    grep -qE \"^[#[:space:]]*$k=\" oldbits.env 2>/dev/null && continue\n" +
+		"    export \"$line\"\n" +
+		"  done < oldbits.env.default\n" +
+		"fi\n" +
+		"export LB_GPU=gles\n" +
+		"export LB_RENDER_THREAD=1\n" +
+		"exec " + oldBitsShellQuote(game.Exe) + " ./disc \"$@\"\n"
 }
 
 // oldBitsShellQuote quotes a path for the launcher's shell.
@@ -423,7 +595,9 @@ func oldBitsGameNames(titles []string) string {
 	return titles[0] + " and " + pluralizeCount(len(titles)-1, "more", "more")
 }
 
-// oldBitsCoverInDir looks for a cover image inside an OldBits game folder.
+// oldBitsCoverInDir finds a game's artwork: a picture copied into its folder,
+// else the cover the installed Hub keeps for it (assets/covers/<id>.png). The
+// game packs themselves carry no cover, which is why tiles were blank.
 func oldBitsCoverInDir(dir string) string {
 	for _, name := range []string{"cover.png", "cover.jpg", "cover.jpeg", "screenshot.png", "screenshot.jpg", "screenshot.jpeg"} {
 		p := filepath.Join(dir, name)
@@ -431,5 +605,132 @@ func oldBitsCoverInDir(dir string) string {
 			return p
 		}
 	}
+	m, ok := oldBitsGameManifest(dir)
+	if !ok {
+		return ""
+	}
+	id := filepath.Base(strings.TrimSpace(m.ID))
+	if id == "" || id == "." || id == ".." {
+		return ""
+	}
+	hub := oldBitsHubProgramDir(oldBitsPortScript())
+	if hub == "" {
+		return ""
+	}
+	for _, ext := range []string{".png", ".jpg", ".jpeg"} {
+		p := filepath.Join(hub, "assets", "covers", id+ext)
+		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() && info.Size() > 8 && info.Size() <= portCoverMaxBytes {
+			return p
+		}
+	}
 	return ""
+}
+
+// oldBitsCoverURL is the catalogue poster for the game in dir, or "".
+func oldBitsCoverURL(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	m, ok := oldBitsGameManifest(dir)
+	if !ok {
+		return ""
+	}
+	id := filepath.Base(strings.TrimSpace(m.ID))
+	if id == "" || id == "." || id == ".." {
+		return ""
+	}
+	return strings.TrimRight(oldBitsCoverBaseURL, "/") + "/" + id + "_lb.jpg"
+}
+
+// oldBitsFetchCover downloads one poster and imports it as a library cover.
+// Off the render thread.
+func oldBitsFetchCover(ctx context.Context, url, dst string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("the cover answered %s", resp.Status)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(portCoverMaxBytes)+1))
+	if err != nil {
+		return err
+	}
+	if len(raw) > portCoverMaxBytes {
+		return fmt.Errorf("the cover is too large")
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".oldbits-cover-*.jpg")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(raw); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return portImportCover(tmp.Name(), dst)
+}
+
+// oldBitsCoverFetches keeps one download per game in flight, and remembers a
+// miss so every library scan does not ask again.
+var oldBitsCoverFetches = struct {
+	sync.Mutex
+	active map[string]bool
+	tried  map[string]time.Time
+}{active: map[string]bool{}, tried: map[string]time.Time{}}
+
+// oldBitsEnsureCoverAsync downloads the catalogue poster for an installed game
+// that has no picture anywhere. Scan goroutine.
+func oldBitsEnsureCoverAsync(script string) {
+	if script == "" || !IsOnline() {
+		return
+	}
+	dir := oldBitsLauncherGameDir(script)
+	url := oldBitsCoverURL(dir)
+	if url == "" {
+		return
+	}
+	root := libraryArtworkRoot()
+	if root == "" {
+		return
+	}
+	rom := scannedROM{Path: script, System: portsLibrarySystem}
+	dst := romArtworkPath(rom, root)
+	if dst == "" || artworkCoverPresent(dst) || artworkNoCover(rom, root) {
+		return
+	}
+	now := time.Now()
+	oldBitsCoverFetches.Lock()
+	if oldBitsCoverFetches.active[script] || now.Sub(oldBitsCoverFetches.tried[script]) < 10*time.Minute {
+		oldBitsCoverFetches.Unlock()
+		return
+	}
+	oldBitsCoverFetches.active[script] = true
+	oldBitsCoverFetches.tried[script] = now
+	oldBitsCoverFetches.Unlock()
+	go func() {
+		defer func() {
+			oldBitsCoverFetches.Lock()
+			delete(oldBitsCoverFetches.active, script)
+			oldBitsCoverFetches.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := oldBitsFetchCover(ctx, url, dst); err != nil {
+			logDebug("oldbits", "cover for %s: %v", filepath.Base(script), err)
+			return
+		}
+		tbxPost(func() { libraryCoverChanged(rom) })
+	}()
 }
