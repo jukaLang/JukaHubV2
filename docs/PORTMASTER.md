@@ -196,7 +196,11 @@ JukaHub aims for parity with the firmware's own Ports tab:
    script's own output until it redirects to the port's `log.txt`. Attach it to
    a bug report together with that `log.txt`. A port that ends by itself within
    8 seconds (20 when its logs name a cause) opens the "didn't start" card,
-   which reads both files and names the cause it recognises.
+   which reads both files and names the cause it recognises. When no cause
+   matches but the port printed something of its own, the card says it started
+   and then closed itself — its own Exit control (Start + Select in many ports,
+   or a Guide/Menu button in some) or a stop signal from outside JukaHub —
+   rather than only that JukaHub found nothing missing.
 
 PortMaster itself runs its own `launch.sh` directly, as MainUI runs apps.
 Before it starts JukaHub creates `Data/home` and `Data/ports` if they are

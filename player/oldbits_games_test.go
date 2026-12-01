@@ -137,7 +137,7 @@ func TestOldBitsSyncLaunchersWritesAndRemoves(t *testing.T) {
 	if !strings.Contains(script, "cd '"+filepath.Join(games, "black")+"'") ||
 		!strings.Contains(script, "export LB_GPU=gles") ||
 		!strings.Contains(script, "export LB_RENDER_THREAD=1") ||
-		!strings.Contains(script, "exec '"+filepath.Join(games, "black", "black")+"' ./disc \"$@\"") {
+		!strings.Contains(script, "'"+filepath.Join(games, "black", "black")+"' ./disc \"$@\"") {
 		t.Fatalf("launcher does not cd into the game and run its binary:\n%s", script)
 	}
 
@@ -165,7 +165,7 @@ func TestOldBitsLauncherUsesTheHubsOwnScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := oldBitsLauncherScript(oldBitsInstalledGame{Title: "Black", Dir: dir, Exe: filepath.Join(dir, "black")})
-	if !strings.Contains(script, "bash '"+hub+"' \"$@\"") ||
+	if !strings.Contains(script, "LBHUB_WRAP=1 bash '"+hub+"' \"$@\"") ||
 		!strings.Contains(script, "tail -n 40 '"+filepath.Join(dir, "log.txt")+"'") {
 		t.Fatalf("launcher does not hand off to the Hub's launcher:\n%s", script)
 	}
@@ -192,6 +192,7 @@ func TestOldBitsFallbackPreparesTheLaunch(t *testing.T) {
 	dir := filepath.Join(portMasterSDRoot, "oldbits", "futurama")
 	writeOldBitsELF(t, filepath.Join(dir, "futurama"))
 	script := oldBitsLauncherScript(oldBitsInstalledGame{Title: "Futurama", Dir: dir, Exe: filepath.Join(dir, "futurama")})
+	log := filepath.Join(dir, "log.txt")
 	for _, want := range []string{
 		"export LBHUB_ROOT='" + filepath.Dir(dir) + "'",
 		"export LBHUB_MENU='" + ports + "'",
@@ -199,11 +200,60 @@ func TestOldBitsFallbackPreparesTheLaunch(t *testing.T) {
 		"if ! timeout 5 '" + filepath.Join(hub, "lbhub") + "' --sx-run 'futurama'; then",
 		"OldBits launch prep failed",
 		"exit 1",
-		"exec '" + filepath.Join(dir, "futurama") + "' ./disc \"$@\"",
+		"export LB_STALL_DUMP=1",
+		"'" + filepath.Join(dir, "futurama") + "' ./disc \"$@\" >> '" + log + "' 2>&1",
+		"tail -n 40 '" + log + "'",
 	} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("fallback launcher is missing %q:\n%s", want, script)
 		}
+	}
+}
+
+// The Hub ships the generator for the per-game launcher its menu writes, and a
+// game JukaHub installed never went through that menu. JukaHub asks the Hub's
+// generator for the same file instead of keeping its own copy of the long
+// launcher, so the ticket, intro, governors and log.txt are the Hub's.
+func TestOldBitsFallbackAsksTheHubForItsLauncher(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	ports := filepath.Join(portMasterSDRoot, "Ports")
+	hub := filepath.Join(ports, "oldbits-hub")
+	gen := filepath.Join(hub, "assets", "r36_launcher.bash")
+	if err := os.MkdirAll(filepath.Dir(gen), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gen, []byte("#!/bin/bash\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hub, "lbhub"), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ports, oldBitsHubScriptName), []byte("#!/bin/bash\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(portMasterSDRoot, "oldbits")
+	dir := filepath.Join(root, "futurama")
+	writeOldBitsELF(t, filepath.Join(dir, "futurama"))
+	script := oldBitsLauncherScript(oldBitsInstalledGame{Title: "Futurama", Dir: dir, Exe: filepath.Join(dir, "futurama")})
+	generated := filepath.Join(root, "Futurama.sh")
+	for _, want := range []string{
+		"LB_ROOT='" + root + "' bash '" + gen + "' 'futurama' 'Futurama'",
+		"if [ -f '" + generated + "' ]; then",
+		// The Hub's own launcher is run the way the Hub runs it: the three
+		// folders it exports, and LBHUB_WRAP so it records no menu session.
+		"LBHUB_ROOT='" + root + "' LBHUB_MENU='" + ports + "' LB_HUBD='" + filepath.Join(hub, "data") +
+			"' LBHUB_WRAP=1 bash '" + generated + "' \"$@\"",
+		// A generator that wrote nothing falls through to the plain launch.
+		"'" + filepath.Join(dir, "futurama") + "' ./disc \"$@\"",
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("launcher does not use the Hub's generator (%q):\n%s", want, script)
+		}
+	}
+	if strings.Index(script, "r36_launcher.bash") > strings.Index(script, "'"+filepath.Join(dir, "futurama")+"' ./disc") {
+		t.Fatalf("the generator is not tried before the plain launch:\n%s", script)
 	}
 }
 

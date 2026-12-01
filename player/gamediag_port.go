@@ -51,6 +51,11 @@ package main
 //     that is missing or did not mount, a file it may not run;
 //   - commands the script ran that are not on this firmware (a "maybe": some
 //     are harmless).
+//
+// A port that ran and then ended by itself with no cause in its output at all
+// is not left as "JukaHub found nothing": the launch card says it started and
+// closed itself, and names its own Exit control or a stop signal from outside
+// JukaHub (gameDiagPortSelfEndIssue, added when the launch ends; JH-SW7ZNV).
 
 import (
 	"os"
@@ -835,6 +840,58 @@ func gameDiagPortDropHarmless(lines []string) []string {
 		}
 	}
 	return out
+}
+
+// gameDiagPortSelfEndTitle is the card's finding for a port that ran and then
+// ended by itself with nothing in its output to point at: no missing file and
+// no error JukaHub knows. JH-SW7ZNV (Celeste Classic) got as far as "picked
+// controller" and was gone 4 s in with exit status 0, and the card said only
+// that JukaHub found nothing missing.
+const gameDiagPortSelfEndTitle = "It started, then closed itself"
+
+// gameDiagPortOwnLine is the last line in a port's log that is the port's own
+// account rather than the shell's bookkeeping: not empty, not a command this
+// firmware lacks (gameDiagPortHarmless), and not a "Killed" notice for the key
+// mapper a port stops as it ends. "" when the log holds nothing else.
+func gameDiagPortOwnLine(lines []string) string {
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" || gameDiagPortHarmless(line) || gameDiagPortKilledRe.MatchString(line) {
+			continue
+		}
+		return line
+	}
+	return ""
+}
+
+// gameDiagPortSelfEndIssue is what the card says about a port that JukaHub did
+// not stop, that ended within gameDiagQuickExit, and whose own output names no
+// cause: the card opens for such a port anyway (gamediag.go), and it used to
+// answer "JukaHub found nothing missing that it can check", which is about
+// files rather than about why the game stopped. A port that printed its own
+// line got as far as running, so the game (or the script) ended by itself —
+// its own Exit control, or a stop signal from outside JukaHub — and that is
+// what the card can honestly say. nil when there is nothing to say: JukaHub
+// stopped it, its output names a cause, it ran past the quick-exit window, or
+// it printed only the shell's own noise (a silent port is not evidence that
+// its game ran).
+func gameDiagPortSelfEndIssue(ran time.Duration, stopped, failed bool, issues []launchIssue, lines []string) *launchIssue {
+	if stopped || failed || ran > gameDiagQuickExit+screenSettleDelay {
+		return nil
+	}
+	if len(issues) > 0 || gameDiagPortOwnLine(lines) == "" {
+		return nil
+	}
+	is := launchIssue{
+		Level: int(gameDiagMaybe),
+		Title: gameDiagPortSelfEndTitle,
+		Detail: "A game that closes at once with no error of its own was told to stop, not stopped for a missing file. " +
+			"Its own Exit control is the usual way (Start + Select in many ports; in some games the pad's Guide or Menu " +
+			"button quits too), and a stop signal from something outside JukaHub looks the same from here. Nothing " +
+			"JukaHub can check is missing. If you did not press Exit, send the log below with a bug report — " +
+			"PortMaster's Discord (#port-help) can read it.",
+	}
+	return &is
 }
 
 // gameDiagPortErrorLine is the first line of a port's output that reads as a

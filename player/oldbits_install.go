@@ -417,6 +417,9 @@ func oldBitsLaunchScriptPath(config *Config) (string, error) {
 // archive puts it in "oldbits-hub" next to "OldBits Hub.sh", and the launcher
 // also accepts a copy one folder deeper (a zip extracted into its own folder).
 func oldBitsHubProgramDir(script string) string {
+	if script == "" {
+		return ""
+	}
 	dir := filepath.Dir(script)
 	candidates := []string{filepath.Join(dir, "oldbits-hub")}
 	if deeper, err := filepath.Glob(filepath.Join(dir, "*", "oldbits-hub")); err == nil {

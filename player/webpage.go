@@ -1099,6 +1099,10 @@ type webBlock struct {
 	ImageSrc string
 	ImageW   float64
 	ImageH   float64
+	// ImageLazy marks an <img loading="lazy">: it is not fetched during the
+	// page's initial image pass and is fetched on demand when it scrolls into
+	// view, so a long page does not download pictures the reader never sees.
+	ImageLazy bool
 	// Placeholder marks a replaced element the reader cannot rasterize (svg,
 	// canvas, object, embed, a media element with no playable source). It keeps
 	// the element's box, background and border in the flow instead of dropping
@@ -1316,6 +1320,12 @@ type webDocument struct {
 	// wait for, which the pass fetches first (nextWantedImage).
 	imagePasses int
 	imageWant   []string
+
+	// lazyFetchMu guards lazyFetching: keys of lazy images (<img loading="lazy">)
+	// that a background fetch has already been started for, so a picture that
+	// scrolls into view does not start the same download twice.
+	lazyFetchMu  sync.Mutex
+	lazyFetching map[string]bool
 
 	// WebFonts are the page's @font-face rules the reader can load and
 	// WebFamilies their family names (webStyle.WebFont is 1 + an index into
@@ -12416,6 +12426,9 @@ func (p *webParser) startTag(name, attrs string, selfClose bool) {
 		// (webpage_inline.go).
 		attrW, attrH := webImageAttrSize(&style, attrs)
 		p.addImageElement(style, resolved, htmlAttrValue(alt), attrW, attrH)
+		if n := len(p.blocks); n > 0 && p.blocks[n-1].Image {
+			p.blocks[n-1].ImageLazy = strings.EqualFold(strings.TrimSpace(htmlAttrValue(htmlTagAttribute(attrs, "loading"))), "lazy")
+		}
 		return
 	case "input":
 		// A form field is content, not a void tag to skip: the reader used to

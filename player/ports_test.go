@@ -550,6 +550,60 @@ func TestPortErrorFallback(t *testing.T) {
 	}
 }
 
+// A port that ran and then closed itself with nothing in its output gets a
+// finding that says so, instead of "JukaHub found nothing missing that it can
+// check" (JH-SW7ZNV: Celeste Classic, exit status 0 after 4 s, its log ending
+// after "picked controller").
+func TestPortSelfEndFinding(t *testing.T) {
+	// The log JH-SW7ZNV left: the game's own lines, then the port's cleanup.
+	lines := []string{
+		"now loading...",
+		"ready",
+		"sdl reports 1 controllers",
+		"picked controller: 'Xbox 360 Controller'",
+		`line 51: 4872 Killed $GPTOKEYB "ccleste" -c ccleste.gptk`,
+		"line 47: systemctl: command not found",
+	}
+	is := gameDiagPortSelfEndIssue(4*time.Second, false, false, nil, lines)
+	if is == nil {
+		t.Fatal("no finding for a port that ran and closed itself")
+	}
+	if is.Title != gameDiagPortSelfEndTitle || is.Level != int(gameDiagMaybe) {
+		t.Fatalf("finding = %+v, want %q at maybe", is, gameDiagPortSelfEndTitle)
+	}
+	for _, want := range []string{"Start + Select", "Guide or Menu", "#port-help"} {
+		if !strings.Contains(is.Detail, want) {
+			t.Errorf("detail does not say %q: %q", want, is.Detail)
+		}
+	}
+	// The last line the port itself printed is what makes it evidence: the
+	// key mapper's notice and a command the firmware lacks are not.
+	if got := gameDiagPortOwnLine(lines); got != "picked controller: 'Xbox 360 Controller'" {
+		t.Fatalf("own line = %q", got)
+	}
+	// Nothing to say when JukaHub stopped it, when it ran past the quick-exit
+	// window, when its output names a cause, when a finding is already there,
+	// or when the log holds only the shell's own noise.
+	for _, c := range []struct {
+		name            string
+		ran             time.Duration
+		stopped, failed bool
+		issues          []launchIssue
+		lines           []string
+	}{
+		{name: "JukaHub stopped it", ran: 4 * time.Second, stopped: true, lines: lines},
+		{name: "ran longer", ran: 30 * time.Second, lines: lines},
+		{name: "a cause in its output", ran: 4 * time.Second, failed: true, lines: lines},
+		{name: "a finding already", ran: 4 * time.Second, issues: []launchIssue{{Level: int(gameDiagMaybe), Title: "Commands this firmware does not have"}}, lines: lines},
+		{name: "only shell noise", ran: 4 * time.Second, lines: []string{`line 51: 4872 Killed $GPTOKEYB "ccleste"`, "line 47: systemctl: command not found"}},
+		{name: "no log", ran: 4 * time.Second},
+	} {
+		if got := gameDiagPortSelfEndIssue(c.ran, c.stopped, c.failed, c.issues, c.lines); got != nil {
+			t.Errorf("%s: got %+v, want no finding", c.name, got)
+		}
+	}
+}
+
 // portTestPlatform points P().DataDir at a temporary folder, so a test never
 // writes into the developer's real data folder.
 type portTestPlatform struct {

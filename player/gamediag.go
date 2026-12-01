@@ -336,6 +336,16 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 		if !early {
 			report.Title = d.portName + " stopped"
 		}
+		// A port that ran and then ended by itself, with nothing in its
+		// output to point at, says so instead of "JukaHub found nothing"
+		// (JH-SW7ZNV: Celeste Classic, exit status 0 after 4 s).
+		if portGone {
+			if is := gameDiagPortSelfEndIssue(ran, d.stopped, failed, report.Issues, report.LogLines); is != nil {
+				report.Issues = append(report.Issues, *is)
+				// Its title said "didn't start", yet the port ran: it stopped.
+				report.Title = d.portName + " stopped"
+			}
+		}
 	}
 	// The first game of a core build JukaHub just activated: a build that
 	// could not start it is put back (corebuilds_probation.go), and the card

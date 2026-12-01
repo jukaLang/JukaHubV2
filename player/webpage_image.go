@@ -569,6 +569,62 @@ const (
 	webImageKeyMemoMaxLen = 4096
 )
 
+// fetchLazyImage fetches one lazy image (<img loading="lazy">) on demand, the
+// first time it scrolls into view. It is a no-op if the image was already
+// fetched or a fetch for it is already running. The bytes land in the
+// document under imageMu and a repaint is requested, so the picture appears
+// without re-laying-out the page.
+func (d *webDocument) fetchLazyImage(key string) {
+	if d == nil || key == "" {
+		return
+	}
+	d.lazyFetchMu.Lock()
+	if d.lazyFetching == nil {
+		d.lazyFetching = make(map[string]bool)
+	}
+	if d.lazyFetching[key] {
+		d.lazyFetchMu.Unlock()
+		return
+	}
+	d.lazyFetching[key] = true
+	d.lazyFetchMu.Unlock()
+	go func() {
+		defer func() {
+			d.lazyFetchMu.Lock()
+			delete(d.lazyFetching, key)
+			d.lazyFetchMu.Unlock()
+		}()
+		body := fetchWebImageBytes(context.Background(), d.URL, key, webMaxImageBytes)
+		var m webImageMeta
+		if len(body) > 0 && webSVGLooksLike(body) {
+			if raster, sm, ok := webRasterizeSVG(body, webSVGOptions{}); ok {
+				body, m = raster, sm
+			} else {
+				body = nil
+			}
+		} else if len(body) > 0 {
+			m = decodeWebImageMeta(body)
+		}
+		d.imageMu.Lock()
+		if d.Images == nil {
+			d.Images = make(map[string][]byte)
+		}
+		if d.ImageMeta == nil {
+			d.ImageMeta = make(map[string]webImageMeta)
+		}
+		if len(body) > 0 {
+			d.Images[key] = body
+		}
+		// Record an entry either way so we do not retry a failed image forever.
+		d.ImageMeta[key] = m
+		d.imageMu.Unlock()
+		webPaintGen.Add(1)
+		if m.HasSize {
+			d.noteSizesArrived()
+		}
+	}()
+}
+
 // imageBytes returns one image's fetched bytes under the image mutex.
 func (d *webDocument) imageBytes(key string) []byte {
 	if d == nil {
@@ -993,9 +1049,21 @@ func fetchWebImagesPass(parent context.Context, doc *webDocument, preview bool) 
 		doc.imageMu.Unlock()
 		webPaintGen.Add(1)
 	}()
+	// Lazy images (<img loading="lazy">) are not fetched in this pass: they
+	// are fetched on demand when they scroll into view (webDocument.fetchLazyImage),
+	// so a long page does not download pictures the reader never sees.
+	lazySrc := make(map[string]bool)
+	for _, b := range doc.Blocks {
+		if b.Image && b.ImageSrc != "" && b.ImageLazy {
+			lazySrc[b.ImageSrc] = true
+		}
+	}
 	seen := make(map[string]bool)
 	srcs := make([]string, 0, webMaxImagesPerPage)
 	for _, b := range doc.Blocks {
+		if b.Image && b.ImageSrc != "" && lazySrc[b.ImageSrc] {
+			continue
+		}
 		if !b.Image || b.ImageSrc == "" || seen[b.ImageSrc] {
 			continue
 		}
@@ -1456,6 +1524,11 @@ func drawWebImage(r *sdl.Renderer, config *Config, doc *webDocument, im webImage
 	}
 	data := doc.imageBytes(im.Key)
 	if len(data) == 0 {
+		// A lazy image that has scrolled into view starts its download now,
+		// the first time it is painted; the placeholder shows until it lands.
+		if _, metaOk := doc.imageMeta(im.Key); !metaOk {
+			doc.fetchLazyImage(im.Key)
+		}
 		if doc.awaitImage(im.Key) {
 			webPaintPartial = true
 		}
