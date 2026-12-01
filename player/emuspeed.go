@@ -505,6 +505,10 @@ var emuSpeedCoreFamilies = map[string]string{
 	"mupen64plus_next_gles2": "mupen64plus_next",
 	"mupen64plus_next_gles3": "mupen64plus_next",
 	"flycast_gles2":          "flycast",
+	// libretro's build of the Faust SNES core is installed as
+	// supafaust_libretro on most frontends and as beetle_supafaust_libretro by
+	// some (emuCoreSystems names both); its library_name is "Beetle Supafaust".
+	"beetle_supafaust": "supafaust",
 }
 
 // emuSpeedCoreConfigFolders are the option folders (library names) of the

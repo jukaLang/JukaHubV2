@@ -996,15 +996,23 @@ func upchStartReleaseList() {
 			}
 			upchUI.scanning = false
 			upchUI.focus, upchUI.top = 0, 0
-			if err != nil {
-				// The reason stays on screen: an empty list that says nothing
-				// looks like there are no releases, not like a failed lookup.
-				upchUI.releasesNote = "Could not read the release list: " + firstLine(err.Error())
-				return
-			}
-			upchSetReleases(rels)
+			upchApplyReleaseList(rels, err)
 		})
 	}()
+}
+
+// upchApplyReleaseList is what the picker does with a lookup's result: the
+// rows, or the reason there are none. The reason stays on screen, because an
+// empty list that says nothing looks like "no releases exist" rather than like
+// a failed or rate-limited lookup.
+func upchApplyReleaseList(rels []githubRelease, err error) {
+	if err != nil {
+		upchUI.releasesNote = "Could not read the release list: " + firstLine(err.Error())
+		upchSetReleases(nil)
+		return
+	}
+	upchUI.releasesNote = ""
+	upchSetReleases(rels)
 }
 
 // upchSetReleases fills the picker's rows. Each says where the release stands

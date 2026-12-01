@@ -16,7 +16,9 @@
  *
  * The instance/device handles are recognizable numbers (0x1a2b3c4d,
  * 0x5e6f7a8b) so a log reader can tell it was this fake, not a real loader.
- * Build with -DFAKE_VK_NO_CREATE for a stub loader without vkCreateInstance.
+ * Build with -DFAKE_VK_NO_CREATE for a stub loader without vkCreateInstance, or
+ * -DFAKE_VK_NO_ENUM for one that creates an instance but exports no device
+ * enumeration (the probe must name the missing export, not invent a VkResult).
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -33,7 +35,9 @@ typedef void *VkPhysicalDevice;
 EXPORT int32_t vkCreateInstance(const void *, const void *, VkInstance *);
 #endif
 EXPORT void vkDestroyInstance(VkInstance, const void *);
+#ifndef FAKE_VK_NO_ENUM
 EXPORT int32_t vkEnumeratePhysicalDevices(VkInstance, uint32_t *, VkPhysicalDevice *);
+#endif
 EXPORT int32_t vkCreateDevice(VkPhysicalDevice, const void *, const void *, void **);
 EXPORT void vkDestroyDevice(void *, const void *);
 EXPORT void *vkGetInstanceProcAddr(VkInstance, const char *);
@@ -78,6 +82,7 @@ EXPORT void vkDestroyInstance(VkInstance instance, const void *allocator) {
     fprintf(stderr, "[fakevulkan] vkDestroyInstance instance=%p\n", instance);
 }
 
+#ifndef FAKE_VK_NO_ENUM
 EXPORT int32_t vkEnumeratePhysicalDevices(VkInstance instance, uint32_t *count, VkPhysicalDevice *devices) {
     fprintf(stderr, "[fakevulkan] vkEnumeratePhysicalDevices instance=%p devices=%s\n", instance,
             devices ? "array" : "count-only");
@@ -99,6 +104,7 @@ EXPORT int32_t vkEnumeratePhysicalDevices(VkInstance instance, uint32_t *count, 
     *count = 0;
     return 5; /* VK_INCOMPLETE */
 }
+#endif /* FAKE_VK_NO_ENUM */
 
 EXPORT int32_t vkCreateDevice(VkPhysicalDevice physical, const void *createInfo, const void *allocator,
                               void **device) {
@@ -129,7 +135,9 @@ static void *procAddr(const char *name) {
     if (strcmp(name, "vkCreateInstance") == 0) return (void *)(uintptr_t)&vkCreateInstance;
 #endif
     if (strcmp(name, "vkDestroyInstance") == 0) return (void *)(uintptr_t)&vkDestroyInstance;
+#ifndef FAKE_VK_NO_ENUM
     if (strcmp(name, "vkEnumeratePhysicalDevices") == 0) return (void *)(uintptr_t)&vkEnumeratePhysicalDevices;
+#endif
     if (strcmp(name, "vkCreateDevice") == 0) return (void *)(uintptr_t)&vkCreateDevice;
     if (strcmp(name, "vkDestroyDevice") == 0) return (void *)(uintptr_t)&vkDestroyDevice;
     if (strcmp(name, "vkGetInstanceProcAddr") == 0) return (void *)(uintptr_t)&vkGetInstanceProcAddr;

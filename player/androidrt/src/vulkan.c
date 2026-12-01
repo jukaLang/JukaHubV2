@@ -8,10 +8,12 @@
  *      libvulkan.so out of the always-virtual set);
  *   2. binds it under the virtual name "libvulkan.so" with apak_ldSetHostLib,
  *      so the bionic loader resolves the game's Vulkan imports through it;
- *   3. when no ANDROIDPAK_MISSING policy is set, defaults it to zero: Vulkan
- *      games routinely query extension functions that a device does not have,
- *      and a NULL answer is what a game's dispatch expects. An explicit trap,
- *      zero or strict is the player's and is never overridden;
+ *   3. when applyPolicy is set and no ANDROIDPAK_MISSING policy is set,
+ *      defaults it to zero: Vulkan games routinely query extension functions
+ *      that a device does not have, and a NULL answer is what a game's
+ *      dispatch expects. An explicit trap, zero or strict is the player's and
+ *      is never overridden. `loader --scan` passes 0: it binds the same loader
+ *      but changes no policy, because it runs no game;
  *   4. hands the same handle to the report shim below (apak_vulkanSetHost).
  *
  * An ANDROIDPAK_VULKAN_LIB that does not load is FINAL, like
@@ -61,9 +63,6 @@ typedef struct VkDevice_T *VkDevice;
 static void *g_vulkanHost = NULL;    /* the loader apak_vulkanPrepare bound */
 static char  g_vulkanName[256] = ""; /* what we opened (for the log) */
 
-void *apak_vulkanHost(void)  { return g_vulkanHost; }
-const char *apak_vulkanName(void) { return g_vulkanName[0] ? g_vulkanName : "(none)"; }
-
 void apak_vulkanSetHost(void *h, const char *name) {
     g_vulkanHost = h;
     g_vulkanName[0] = '\0';
@@ -77,7 +76,7 @@ void apak_vulkanSetHost(void *h, const char *name) {
  * explicitly unavailable: bionicld.c must not fall back to the default
  * soname, or a negative test ("does this game cope without Vulkan?") would
  * silently run against the host's loader. */
-int apak_vulkanPrepare(void) {
+int apak_vulkanPrepare(int applyPolicy) {
     const char *override = getenv("ANDROIDPAK_VULKAN_LIB");
     char name[256];
     const char *why;
@@ -87,8 +86,7 @@ int apak_vulkanPrepare(void) {
         host = rt_dlopen(override, 0);
         if (!host) {
             why = rt_dlerror();
-            snprintf(name, sizeof name, "ANDROIDPAK_VULKAN_LIB=%s: %s", override,
-                     why ? why : "not loadable");
+            snprintf(name, sizeof name, "ANDROIDPAK_VULKAN_LIB=%s", override);
             apak_ldSetHostLib("libvulkan.so", NULL, name);
             fprintf(stderr, VK_TAG "ANDROIDPAK_VULKAN_LIB %s not loadable (%s) — "
                             "libvulkan.so stays unavailable for the game\n",
@@ -111,7 +109,7 @@ int apak_vulkanPrepare(void) {
     /* Only when the player asked for no policy: an explicit ANDROIDPAK_MISSING
      * (trap, zero or strict) is theirs and stays, so a developer debugging a
      * Vulkan game can still ask for traps. */
-    if (!getenv("ANDROIDPAK_MISSING")) {
+    if (applyPolicy && !getenv("ANDROIDPAK_MISSING")) {
         setenv("ANDROIDPAK_MISSING", "zero", 1);
         fprintf(stderr, VK_TAG "ANDROIDPAK_MISSING=zero (Vulkan: unknown symbols return 0/NULL)\n");
     }
@@ -148,15 +146,6 @@ typedef struct {
 
 static ApakVulkanReported g_vkReported[VK_MAX_REPORTED];
 static size_t               g_vkReportedN;
-
-void apak_vulkanReportClear(void) {
-    size_t i;
-    for (i = 0; i < VK_MAX_REPORTED; i++) {
-        g_vkReported[i].name[0] = '\0';
-        g_vkReported[i].resolved = 0;
-    }
-    g_vkReportedN = 0;
-}
 
 static void apak_vulkanReportOne(const char *name, int resolved) {
     size_t i;

@@ -25,6 +25,10 @@
  *                           initialises; another native display (the fake
  *                           SDL's FAKESDL_DISPLAY=device) is a second
  *                           display that does.
+ *   MOCKGPU_EGL_CLIENT_EXTS / MOCKGPU_EGL_DISPLAY_EXTS
+ *                           replace the two eglQueryString(EGL_EXTENSIONS)
+ *                           answers, so the Vulkan probe's client-vs-display
+ *                           split can be tested with different strings.
  * A config asked for without EGL_WINDOW_BIT in EGL_SURFACE_TYPE is config 3,
  * pbuffer-only, with no alpha/depth/stencil (an engine's probe config).
  */
@@ -172,8 +176,18 @@ EXPORT EGLBoolean eglTerminate(EGLDisplay dpy) {
     return EGL_TRUE;
 }
 EXPORT const char *eglQueryString(EGLDisplay dpy, EGLint name) {
-    if (!dpy && name == EGL_EXTENSIONS) return "EGL_EXT_platform_base EGL_KHR_platform_gbm EGL_MESA_platform_gbm";
+    /* The client and display strings are different questions, and the Vulkan
+     * probe must keep them apart (EGL_KHR_image is client-side; EGL_KHR_image_base
+     * and EGL_EXT_image_dma_buf_import are display-side). The overrides let the
+     * smoke test give each string its own contents. */
+    if (!dpy && name == EGL_EXTENSIONS) {
+        const char *client = getenv("MOCKGPU_EGL_CLIENT_EXTS");
+        if (client) return client;
+        return "EGL_EXT_platform_base EGL_KHR_platform_gbm EGL_MESA_platform_gbm";
+    }
     if (name == EGL_EXTENSIONS) {
+        const char *display = getenv("MOCKGPU_EGL_DISPLAY_EXTS");
+        if (display) return display;
         /* A display's extensions. EGL_KHR_gl_colorspace is what makes a window
          * surface's framebuffer sRGB-capable: a renderer builds its surface
          * capability list from it, and wgpu's GLES backend turns it into

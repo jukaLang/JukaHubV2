@@ -195,6 +195,21 @@ func swapHelperCommand(script string) (*exec.Cmd, error) {
 	return P().CommandContext(context.Background(), script), nil
 }
 
+// swapHelperLaunch starts the helper and lets go of it. A variable so a test
+// can run the same script itself, inside the test process, instead of a helper
+// that would outlive it and restart the program under test.
+var swapHelperLaunch = func(script string) error {
+	cmd, err := swapHelperCommand(script)
+	if err != nil {
+		return err
+	}
+	configureChiakiDetached(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
+}
+
 // OpApplyStagedSwap replaces the installation files with the staged release
 // using the detached swap helper. The journal guarantees automatic rollback on
 // interruption.
@@ -309,12 +324,7 @@ func swapInstallFiles(tag string, files []stagedInstallFile, scriptDir, exePath,
 	// background context and its own session (configureChiakiDetached: Setsid
 	// on the device, a new process group on Windows) keep it alive through
 	// JukaHub's exit; it is released, never waited for.
-	cmd, err := swapHelperCommand(script)
-	if err == nil {
-		configureChiakiDetached(cmd)
-		err = cmd.Start()
-	}
-	if err != nil {
+	if err := swapHelperLaunch(script); err != nil {
 		if restartMarker != "" {
 			_ = os.Remove(restartMarker)
 		}
@@ -322,7 +332,8 @@ func swapInstallFiles(tag string, files []stagedInstallFile, scriptDir, exePath,
 		_ = journal.rollback()
 		return fmt.Errorf("starting swap helper: %w", err)
 	}
-	_ = cmd.Process.Release()
+	// The helper released its own process in swapHelperLaunch; nothing to wait
+	// for here.
 	patchRowStatus(ComponentApp, StatusRestartReq)
 	// Let the render loop quit so the helper can replace the executable.
 	appRestartRequested.Store(true)

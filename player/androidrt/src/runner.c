@@ -331,6 +331,10 @@ static int scanMain(int argc, char **argv) {
     if (argc >= 4) snprintf(dir, sizeof dir, "%s", argv[3]);
     else dirName(lib, dir, sizeof dir);
     apak_compatInit();
+    /* The same binding a run uses: ANDROIDPAK_VULKAN_LIB must name the loader
+     * --scan resolves through, and a failed override must stay unavailable.
+     * 0 = no policy change: a scan runs no game code. */
+    apak_vulkanPrepare(0);
     apak_ldConfigure(dir, APAK_MISSING_TRAP);
     missing = apak_ldScan(lib);
     if (missing < 0) {
@@ -525,7 +529,7 @@ int main(int argc, char **argv) {
      * trapping. Vulkan's vkGetInstanceProcAddr / vkGetDeviceProcAddr still come
      * from the host library the game loads — src/vulkan.c's ProcAddr shim is
      * deferred scaffolding for the later swapchain-present path (PLAN Part B). */
-    apak_vulkanPrepare();
+    apak_vulkanPrepare(1); /* 1: this is a game run, so default the policy */
 
     /* Configure the bionic loader only now: the Vulkan block above may have
      * changed the missing-symbol policy (it sets ANDROIDPAK_MISSING=zero when a

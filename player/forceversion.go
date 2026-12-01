@@ -43,6 +43,13 @@ const (
 	forceInstallTagsAPI = "https://api.github.com/repos/jukaLang/JukaHubV2/releases/tags/"
 )
 
+// forceInstallFetch reads one GitHub API address. A variable so a test can
+// serve a refusal or a canned list without the network (and without spending
+// the hourly lookups a handheld shares with everything else on its network).
+var forceInstallFetch = func(ctx context.Context, url string) ([]byte, error) {
+	return fetchBounded(ctx, newPatchClient(), url, patchMaxMetadata)
+}
+
 // errForceInstallOffline is what a forced install without a connection says.
 // The release may already be on the card; "Install from file…" is the offline
 // route for that.
@@ -51,7 +58,7 @@ var errForceInstallOffline = errors.New("connect to Wi-Fi to download another ve
 // forceInstallReleases lists the published JukaHub app releases this device can
 // install, newest first.
 func forceInstallReleases(ctx context.Context) ([]githubRelease, error) {
-	data, err := fetchBounded(ctx, newPatchClient(), jukaHubReleasesListAPI, patchMaxMetadata)
+	data, err := forceInstallFetch(ctx, jukaHubReleasesListAPI)
 	if err != nil {
 		return nil, err
 	}
@@ -150,8 +157,7 @@ func forceInstallReleaseByTag(ctx context.Context, tag string) (*githubRelease, 
 	if !validReleaseNotesTag(tag) || !jukaHubReleaseTag(tag) {
 		return nil, fmt.Errorf("%q is not a JukaHub release", tag)
 	}
-	client := newPatchClient()
-	data, err := fetchBounded(ctx, client, forceInstallTagsAPI+url.PathEscape(tag), patchMaxMetadata)
+	data, err := forceInstallFetch(ctx, forceInstallTagsAPI+url.PathEscape(tag))
 	if err == nil {
 		var rel githubRelease
 		jerr := json.Unmarshal(data, &rel)

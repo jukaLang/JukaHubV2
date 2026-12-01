@@ -274,12 +274,25 @@ int apak_gpuLoad(ApakGpu *g, char *why, size_t cap);
  * one of the paths. APAK_GPU_EGL or 0. */
 int apak_gpuLoadEglFrom(ApakGpu *g, const char *const *paths, char *why, size_t cap);
 
+/* The raw search behind apak_gpuLoadEglFrom (eglpath.c): opens the override or
+ * the first loadable path, writes the path it opened to `name`, and returns the
+ * handle. A failed ANDROIDPAK_EGL_LIB names itself in `why` and is not replaced
+ * by a path. Used by vulkan-probe so its EGL question is asked of the same
+ * library the present layer loads. */
+void *apak_gpuOpenEgl(const char *const *paths, char *name, size_t nameCap, char *why, size_t whyCap);
+
 /* The stock TrimUI firmware's own libEGL paths (NULL-terminated), tried with
  * apak_gpuLoadEglFrom before apak_gpuLoad by both the present layer and the
  * surface probe, so the probe measures the EGL a game run uses. The build
  * flag APAK_FIRMWARE_ROOT (empty on the device) prefixes each path so
  * tests/smoke can stage a firmware tree. */
 extern const char *const apak_gpuFirmwareEgl[];
+
+/* The library-path libEGL candidates after the firmware's own (the list
+ * apak_gpuLoad searches): a glibc-hosted libEGL such as Mesa's, or the GE8300
+ * userspace under the card. Declared here so vulkan-probe falls back exactly as
+ * the present layer does instead of keeping a second list. */
+extern const char *const apak_gpuLibraryEgl[];
 
 /* The DRM card the GPU userspace should modeset: ANDROIDPAK_DRM_NODE, else
  * the first /dev/dri/card* whose driver is "pvr", else the first card.

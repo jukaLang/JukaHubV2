@@ -451,16 +451,16 @@ if [ "$PLATFORM" = windows ]; then
     $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" -shared "$HERE/fake_game.c" -o "$LIBDIR/fake_game.dll"
     $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" \
         "$SRC/runner.c" "$SRC/activity.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" \
-        "$SRC/jnistub.c" "$SRC/logshim.c" "$SRC/openslessim.c" "$SRC/aaudiosim.c" "$SRC/surface.c" "$SRC/dlport.c" \
+        "$SRC/jnistub.c" "$SRC/logshim.c" "$SRC/openslessim.c" "$SRC/aaudiosim.c" "$SRC/surface.c" "$SRC/eglpath.c" "$SRC/dlport.c" \
         "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/device.c" "$SRC/launchkind.c" -o "$LOADER" -pthread -lm
     run_to "$WORK/legacy.log" env ANDROIDPAK_MAINLIB=lib/arm64-v8a/fake_game.dll ANDROIDRT_SMOKE_FRAMES=5 "$LOADER"
     expect_rc "legacy lifecycle (LoadLibrary)" 0
     expect "the framework hands the game a real native window" "$WORK/legacy.log" \
         "PASS: the framework handed the game a real native window"
-    $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" -DSURFACE_PROBE_MAIN "$SRC/surface.c" "$SRC/dlport.c" -o "$WORK/probe.exe"
+    $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" -DSURFACE_PROBE_MAIN "$SRC/surface.c" "$SRC/eglpath.c" "$SRC/dlport.c" -o "$WORK/probe.exe"
     run_to "$WORK/probe.log" "$WORK/probe.exe"
     expect_rc "surface probe completes" 0
-    $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" -DVULKAN_PROBE_MAIN "$SRC/vulkan_probe.c" "$SRC/dlport.c" "$SRC/device.c" -o "$WORK/vulkan_probe.exe"
+    $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$SRC/vulkan_probe.c" "$SRC/eglpath.c" "$SRC/dlport.c" "$SRC/device.c" -o "$WORK/vulkan_probe.exe"
     run_to "$WORK/vulkan_probe.log" "$WORK/vulkan_probe.exe"
     expect_rc "vulkan probe" 0
     $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/fake_audio.c" "$SRC/openslessim.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/dlport.c" \
@@ -485,7 +485,7 @@ RUNTIME_SRCS="$SRC/runner.c $SRC/activity.c $SRC/androidshim.c $SRC/inputshim.c 
 $SRC/jnienv.c $SRC/jnibase.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/sdlrun.c $SRC/apkzip.c \
 $SRC/inflate.c $SRC/apkmeta.c $SRC/launchkind.c \
 $SRC/wavmix.c $SRC/oggvorbis.c \
-$SRC/device.c $SRC/logshim.c $SRC/openslessim.c $SRC/aaudiosim.c $SRC/surface.c $SRC/eglpresent.c $SRC/dlport.c \
+$SRC/device.c $SRC/logshim.c $SRC/openslessim.c $SRC/aaudiosim.c $SRC/surface.c $SRC/eglpath.c $SRC/eglpresent.c $SRC/dlport.c \
 $SRC/elfdyn.c $SRC/bionicld.c $SRC/bioniccompat.c $SRC/bionicpthread.c $SRC/bionicjmp.S $SRC/sysprops.c $SRC/vulkan.c"
 LOADER="$WORK/loader"
 echo "== building the runner =="
@@ -766,10 +766,27 @@ expect "the scan binds every core Vulkan import through the host loader" "$WORK/
 expect "the scan names only the deliberately absent import" "$WORK/vulkan-scan.log" \
     "undefined symbol: vkAbsentVulkanFunction"
 expect_not "the scan leaves no core Vulkan import undefined" "$WORK/vulkan-scan.log" "undefined symbol: vkCreateInstance"
+# A scan must ask the same loader a run would: ANDROIDPAK_VULKAN_LIB names the
+# staged loader on device, and a failed override must not quietly resolve
+# through the host's default libvulkan.so.1 (which this suite host has).
+run_to "$WORK/vulkan-scan-override.log" env ANDROIDPAK_VULKAN_LIB="$WORK/libfakevulkan.so" \
+    "$LOADER" --scan "$STAGED/lib/arm64-v8a/libfakevulkangame.so"
+expect_rc "the scan with an ANDROIDPAK_VULKAN_LIB override finishes" 2
+expect "the scan binds through the named loader" "$WORK/vulkan-scan-override.log" \
+    "bound 10 imports: 1 compat, 0 bundled, 0 fallback, 8 host, 0 weak-null"
+expect_not "the override scan misses no Vulkan library" "$WORK/vulkan-scan-override.log" \
+    "missing library: libvulkan.so"
+run_to "$WORK/vulkan-scan-badoverride.log" env ANDROIDPAK_VULKAN_LIB=/nonexistent/libvulkan.so.1 \
+    "$LOADER" --scan "$STAGED/lib/arm64-v8a/libfakevulkangame.so"
+expect_rc "the scan with a failed override finishes" 2
+expect "the scan parks the failed override's virtual loader" "$WORK/vulkan-scan-badoverride.log" \
+    "missing library: libvulkan.so"
+expect "the failed-override scan names the unresolved imports" "$WORK/vulkan-scan-badoverride.log" \
+    "undefined symbol: vkCreateInstance"
 # The probe is the device measurement tool: it must ask the same loader the
 # real question — create an instance, count physical devices — not just check
 # that the file exists.
-$CC -O1 -g -std=gnu11 $WARN -I"$SRC" "$SRC/vulkan_probe.c" "$SRC/dlport.c" "$SRC/device.c" \
+$CC -O1 -g -std=gnu11 $WARN -I"$SRC" "$SRC/vulkan_probe.c" "$SRC/eglpath.c" "$SRC/dlport.c" "$SRC/device.c" \
     -o "$WORK/vulkan_probe" -ldl
 run_to "$WORK/vulkan_probe_fake.log" env "$FAKEVK" "$WORK/vulkan_probe"
 expect_rc "vulkan probe asks the fake loader" 0
@@ -780,12 +797,68 @@ expect "the probe creates an instance" "$WORK/vulkan_probe_fake.log" "vkCreateIn
 expect "the probe counts physical devices" "$WORK/vulkan_probe_fake.log" "physical devices: 1"
 expect "the probe's verdict says an instance came up" "$WORK/vulkan_probe_fake.log" \
     "Vulkan instance created; physical devices: 1."
-expect_count "the probe reads EGL_EXTENSIONS once" "$WORK/vulkan_probe_fake.log" 1 \
-    "EGL_EXTENSIONS (from firmware's libEGL"
+# EGL is two questions: the client extension string (whether eglCreateImageKHR
+# exists) and the initialized display's string (which image targets it has).
+# Match whole tokens: EGL_KHR_image_base is not EGL_KHR_image, and
+# EGL_EXT_image_dma_buf_import_extra is not EGL_EXT_image_dma_buf_import.
+$CC -O1 -g -std=gnu11 $WARN -I"$SRC" -fPIC -shared "$HERE/mock_gpu.c" -o "$WORK/libmockgpu.so"
+run_to "$WORK/vulkan_probe_egl.log" env "$FAKEVK" ANDROIDPAK_EGL_LIB="$WORK/libmockgpu.so" \
+    MOCKGPU_EGL_CLIENT_EXTS="EGL_EXT_platform_base EGL_KHR_image" \
+    MOCKGPU_EGL_DISPLAY_EXTS="EGL_KHR_image_base EGL_KHR_gl_colorspace" "$WORK/vulkan_probe"
+expect_rc "the probe measures the mock EGL" 0
+expect "the probe names the EGL it measured" "$WORK/vulkan_probe_egl.log" "EGL: $WORK/libmockgpu.so"
+expect "the probe prints the client extensions" "$WORK/vulkan_probe_egl.log" \
+    "EGL client extensions (EGL_NO_DISPLAY):"
+expect "the client list is the library's" "$WORK/vulkan_probe_egl.log" \
+    "EGL_EXT_platform_base EGL_KHR_image"
+expect "the probe prints the display extensions separately" "$WORK/vulkan_probe_egl.log" \
+    "EGL display extensions (initialized display):"
+expect "the display list is the display's" "$WORK/vulkan_probe_egl.log" \
+    "EGL_KHR_image_base EGL_KHR_gl_colorspace"
+expect "client EGL_KHR_image is present" "$WORK/vulkan_probe_egl.log" "EGL_KHR_image (client): yes"
+expect "the KHR image path is feasible" "$WORK/vulkan_probe_egl.log" \
+    "EGLImage bridge feasible: KHR image path"
+expect_count "the client list is read once" "$WORK/vulkan_probe_egl.log" 1 \
+    "EGL client extensions (EGL_NO_DISPLAY):"
+expect_count "the display list is read once" "$WORK/vulkan_probe_egl.log" 1 \
+    "EGL display extensions (initialized display):"
+run_to "$WORK/vulkan_probe_egl_prefix.log" env "$FAKEVK" ANDROIDPAK_EGL_LIB="$WORK/libmockgpu.so" \
+    MOCKGPU_EGL_CLIENT_EXTS="EGL_KHR_image_base EGL_EXT_platform_base" \
+    MOCKGPU_EGL_DISPLAY_EXTS="EGL_EXT_image_dma_buf_import_extra EGL_KHR_gl_colorspace" \
+    "$WORK/vulkan_probe"
+expect_rc "the probe measures a prefix-only mock EGL" 0
+expect "a display token is not the client extension" "$WORK/vulkan_probe_egl_prefix.log" \
+    "EGL_KHR_image (client): no"
+expect "a longer token is not the dma-buf extension" "$WORK/vulkan_probe_egl_prefix.log" \
+    "EGL_EXT_image_dma_buf_import (display): no"
+expect "with neither path the bridge is not feasible" "$WORK/vulkan_probe_egl_prefix.log" \
+    "EGLImage bridge NOT feasible"
+run_to "$WORK/vulkan_probe_egl_dmabuf.log" env "$FAKEVK" ANDROIDPAK_EGL_LIB="$WORK/libmockgpu.so" \
+    MOCKGPU_EGL_CLIENT_EXTS="EGL_EXT_platform_base" \
+    MOCKGPU_EGL_DISPLAY_EXTS="EGL_EXT_image_dma_buf_import EGL_KHR_gl_colorspace" \
+    "$WORK/vulkan_probe"
+expect_rc "the probe measures a dma-buf-only mock EGL" 0
+expect "the dma-buf import path is named as the only one" "$WORK/vulkan_probe_egl_dmabuf.log" \
+    "possible only through dma-buf import"
 # Failure states: the verdict must match what the loader actually answered and
 # must not send the reader on to a game that cannot start.
 $CC -O1 -g -std=gnu11 $WARN -fPIC -shared -fvisibility=hidden -DFAKE_VK_NO_CREATE \
     "$HERE/fake_vulkan.c" -o "$WORK/libfakevulkan-nocreate.so" -Wl,-soname,libvulkan.so.1
+$CC -O1 -g -std=gnu11 $WARN -fPIC -shared -fvisibility=hidden -DFAKE_VK_NO_ENUM \
+    "$HERE/fake_vulkan.c" -o "$WORK/libfakevulkan-noenum.so" -Wl,-soname,libvulkan.so.1
+# A loader that creates an instance but exports no device enumeration has no
+# VkResult to report; the verdict must name the missing export, not a sentinel.
+run_to "$WORK/vulkan_probe_noenum.log" env ANDROIDPAK_VULKAN_LIB="$WORK/libfakevulkan-noenum.so" \
+    "$WORK/vulkan_probe" --vulkan-only
+expect_rc "the probe finishes on a loader without device enumeration" 0
+expect "the probe notes a loader without device enumeration" "$WORK/vulkan_probe_noenum.log" \
+    "physical devices: the loader does not export vkEnumeratePhysicalDevices"
+expect "the no-enum verdict names the export" "$WORK/vulkan_probe_noenum.log" \
+    "does not export vkEnumeratePhysicalDevices: no Vulkan device"
+expect_not "no invented VkResult stands in for the missing export" "$WORK/vulkan_probe_noenum.log" \
+    "VK_NOT_READY"
+expect_not "no device enumeration gets no game advice" "$WORK/vulkan_probe_noenum.log" \
+    "try a Vulkan game"
 run_to "$WORK/vulkan_probe_nocreate.log" env ANDROIDPAK_VULKAN_LIB="$WORK/libfakevulkan-nocreate.so" \
     "$WORK/vulkan_probe" --vulkan-only
 expect_rc "the probe finishes on a stub loader" 0
@@ -1194,7 +1267,7 @@ echo "== surface probe =="
 # APAK_FIRMWARE_ROOT (empty on the device) puts the stock firmware's libEGL
 # paths under $WORK/fw, where the stock-firmware case below stages one.
 $CC -O1 -g -std=gnu11 $WARN -I"$SRC" -DSURFACE_PROBE_MAIN "-DAPAK_FIRMWARE_ROOT=\"$WORK/fw\"" "$SRC/surface.c" \
-    "$SRC/dlport.c" -o "$WORK/probe" -ldl
+    "$SRC/eglpath.c" "$SRC/dlport.c" -o "$WORK/probe" -ldl
 run_to "$WORK/probe-host.log" "$WORK/probe"
 expect_rc "probe completes on a GPU-less host" 0
 expect "probe gives an SDL verdict on a GPU-less host" "$WORK/probe-host.log" "[androidrt][surface] SDL: NO — "
@@ -1262,7 +1335,7 @@ expect_not "the runner's probe starts no SDL video of its own" "$WORK/probe-runn
 # ── 9. ALooper + AInputQueue probe ────────────────────────────────────
 echo "== looper/input probe =="
 $CC -O1 -g -std=gnu11 $WARN -I"$SRC" "$HERE/fake_input.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
-    "$SRC/looper.c" "$SRC/surface.c" "$SRC/dlport.c" "$SRC/apkzip.c" "$SRC/inflate.c" \
+    "$SRC/looper.c" "$SRC/surface.c" "$SRC/eglpath.c" "$SRC/dlport.c" "$SRC/apkzip.c" "$SRC/inflate.c" \
     "$SRC/device.c" -o "$WORK/input_probe" \
     -pthread -ldl
 run_to "$WORK/input.log" $TO "$WORK/input_probe"

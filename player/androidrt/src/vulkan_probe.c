@@ -3,36 +3,35 @@
  * Run on a TrimUI device to decide whether Vulkan games can realistically
  * run through AndroidRT. Two questions:
  *
- *   1. Is there a usable libvulkan.so.1 on the device? (the Vulkan loader
- *      the game's libvulkan.so resolves against, or a game's bundled one loads)
+ *   1. Is there a usable libvulkan.so.1 on the device? (the Vulkan loader the
+ *      game's libvulkan.so resolves against, or a game's bundled one loads)
  *      A file that exists is not enough: the probe creates an instance and
  *      counts physical devices, so a loader with no ICD behind it reports the
  *      VkResult it actually returned instead of a false "present".
  *
- *   2. Does the firmware's EGL export the client extensions an EGLImage-based
- *      Vulkan<->EGL surface bridge would need? (EGL_KHR_image,
- *      EGL_KHR_image_surface, EGL_EXT_image, ...) — the surface probe's
- *      "EGL client extensions:" line answers this for real, because it loads
- *      the same libEGL the game run uses.
+ *   2. Does the firmware's EGL export what an EGLImage-based Vulkan<->EGL
+ *      surface bridge would need? The client and display extension strings are
+ *      different questions and are read separately: EGL_KHR_image is the
+ *      client extension (whether eglCreateImageKHR exists); EGL_KHR_image_base
+ *      is the display extension. The library is opened through the same search
+ *      the present layer uses (eglpath.c), so the answer is about the EGL a
+ *      game run actually loads.
  *
  * Usage:
  *   vulkan_probe                    print the readiness verdict
  *   vulkan_probe --vulkan-only      only question 1 (no EGL probe)
  *
  * The verdict has one state, and only READY gives the "try a Vulkan game" /
- * "EGLImage bridge feasible" advice: a loader that cannot create an instance,
- * writes no instance handle, fails device enumeration or reports zero devices
- * is a different measurement with a different next step. The EGL extensions
- * are queried exactly once, so a failed read is reported once, not once in
- * the listing and again in the verdict.
+ * EGLImage advice: a loader that cannot create an instance, writes no instance
+ * handle, does not export device enumeration, fails enumeration or reports zero
+ * devices is a different measurement with a different next step. The EGL
+ * extensions are queried exactly once, so a failed read is reported once.
  *
- * BUILD: a separate probe binary is built by build-tsp.sh with
- * -DVULKAN_PROBE_MAIN and linked with dlport.c + device.c.
- * The Windows host has no EGL/GBM/DRM/vulkan, so it reports "not present"
- * honestly — the correct answer for that host.
+ * BUILD: a separate probe binary is built by build-tsp.sh and linked with
+ * dlport.c + device.c + eglpath.c. The Windows host has no EGL/GBM/DRM/vulkan,
+ * so it reports "not present" honestly — the correct answer for that host.
  */
 #define _GNU_SOURCE
-#include <errno.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,22 +39,22 @@
 #include <stdint.h>
 
 #include "dlport.h"    /* rt_dlopen / rt_dlsym / rt_dlclose / rt_dlerror */
-#include "eglhost.h"   /* EGL types/constants: EGLDisplay, EGLBoolean, EGL_TRUE,
-                         EGL_NO_DISPLAY, EGL_EXTENSIONS, eglGetError, PFN_* typedefs */
+#include "eglhost.h"   /* EGL types/constants/PFNs, apak_gpuFirmwareEgl, apak_gpuOpenEgl */
 #include "bioniccompat.h" /* apak_strcpy */
 #include "device.h"   /* apak_device() */
 
 #define VK_TAG "[androidrt][vulkan] "
 
 /* What the loader measurement established. PROBE_NO_LOADER until a loader is
- * opened; every other state is one VkResult-shaped answer from the one query
- * below, and the verdict switches on it. */
+ * opened; every other state is one answer from the query below, and the verdict
+ * switches on it. */
 enum {
     PROBE_NO_LOADER = 0,
     PROBE_NO_CREATE,     /* the loader does not export vkCreateInstance */
     PROBE_CREATE_FAILED, /* vkCreateInstance returned an error */
     PROBE_CREATE_NULL,   /* VK_SUCCESS but no VkInstance handle written */
-    PROBE_ENUM_FAILED,   /* vkEnumeratePhysicalDevices missing or failed */
+    PROBE_NO_ENUM,       /* the loader does not export vkEnumeratePhysicalDevices */
+    PROBE_ENUM_FAILED,   /* vkEnumeratePhysicalDevices returned an error */
     PROBE_NO_DEVICES,    /* VK_SUCCESS, zero physical devices */
     PROBE_READY          /* instance + at least one physical device */
 };
@@ -71,10 +70,13 @@ static int32_t g_vkCreateRc;
 static int32_t g_vkEnumRc;
 static unsigned g_vkDevices;
 
-/* The firmware's EGL extensions, read once (question 2). g_eglRc stays -1
- * when --vulkan-only skipped the read. */
+/* Question 2, read once by eglProbe(). g_eglRc stays -1 when --vulkan-only
+ * skipped the read or EGL could not be initialized. */
 static int g_eglRc = -1;
-static char g_eglExts[4096];
+static char g_eglName[512] = "none";
+static char g_eglClient[4096];
+static char g_eglDisplay[4096];
+static int g_eglHasCreateImage;
 
 static int vulkanOpen(void) {
     const char *override = getenv("ANDROIDPAK_VULKAN_LIB");
@@ -192,9 +194,10 @@ static void vulkanQuery(void) {
         return;
     }
     if (!enumerateDevices) {
+        /* No VkResult exists for "the function is not there"; a sentinel number
+         * here would be an invented loader answer. */
         printf(VK_TAG "  physical devices: the loader does not export vkEnumeratePhysicalDevices\n");
-        g_vkState = PROBE_ENUM_FAILED;
-        g_vkEnumRc = 1;
+        g_vkState = PROBE_NO_ENUM;
     } else {
         int32_t erc = enumerateDevices(instance, &devices, NULL);
         g_vkEnumRc = erc;
@@ -210,93 +213,115 @@ static void vulkanQuery(void) {
     if (destroyInstance) destroyInstance(instance, NULL);
 }
 
-static int eglClientExtensions(char buf[], size_t cap) {
-    static const char *const firmwareEgl[] = {
-        "/usr/lib/libEGL.so",
-        "/usr/lib/libEGL.so.1",
-        "/usr/trimui/lib/libEGL.so",
-        "/mnt/SDCARD/Apps/ge8300-drivers/usr/lib/libEGL.so",
-        NULL
-    };
-    const char *const *p;
-    void *egl = NULL;
-    char why[256];
-    EGLDisplay dpy;
-    const char *exts;
+/* ── question 2: EGL, client and display separately ────────────────────
+ * Client extensions answer whether eglCreateImageKHR exists (and, when the EGL
+ * is new enough to be asked at all, whether the EGL_KHR_image client extension
+ * is advertised); display extensions answer which image targets the display
+ * supports (EGL_KHR_image_base for the KHR pixmap path,
+ * EGL_EXT_image_dma_buf_import for dma-buf). Whole tokens only: a prefix match
+ * would call EGL_EXT_image_dma_buf_import "EGL_EXT_image" and
+ * EGL_KHR_image_base "EGL_KHR_image". */
+typedef void *(*ProbeEglCreateImage)(EGLDisplay, EGLContext, EGLenum, void *, const EGLint *);
 
-    const char *override = getenv("ANDROIDPAK_EGL_LIB");
-    if (override && *override) {
-        egl = rt_dlopen(override, 0);
-        if (!egl) {
-            snprintf(why, sizeof why, "ANDROIDPAK_EGL_LIB=%s: %s", override, rt_dlerror());
-            fprintf(stderr, VK_TAG "EGL: %s\n", why);
-            return -1;
-        }
-    } else {
-        for (p = firmwareEgl; p && *p; p++) {
-            egl = rt_dlopen(*p, 0);
-            if (egl) break;
-        }
-        if (!egl) {
-            egl = rt_dlopen("libEGL.so.1", 0);
-            if (!egl) egl = rt_dlopen("libEGL.so", 0);
-            if (!egl) {
-                snprintf(why, sizeof why, "no libEGL on device (firmware paths, ANDROIDPAK_EGL_LIB, library path)");
-                fprintf(stderr, VK_TAG "EGL: %s\n", why);
-                return -1;
-            }
-        }
-    }
-
-    {
-        PFN_eglGetDisplay  eglGetDisplay  = (PFN_eglGetDisplay)rt_dlsym(egl, "eglGetDisplay");
-        PFN_eglInitialize  eglInitialize  = (PFN_eglInitialize)rt_dlsym(egl, "eglInitialize");
-        PFN_eglQueryString eglQueryString = (PFN_eglQueryString)rt_dlsym(egl, "eglQueryString");
-        PFN_eglGetError    eglGetError    = (PFN_eglGetError)rt_dlsym(egl, "eglGetError");
-        if (!eglGetDisplay || !eglInitialize || !eglQueryString) {
-            fprintf(stderr, VK_TAG "EGL: libEGL lacks core entry points (bionic build? wrong glibc?)\n");
-            rt_dlclose(egl);
-            return -1;
-        }
-        dpy = eglGetDisplay(EGL_NO_DISPLAY);
-        if (dpy == EGL_NO_DISPLAY) {
-            fprintf(stderr, VK_TAG "EGL: eglGetDisplay(EGL_NO_DISPLAY) returned EGL_NO_DISPLAY\n");
-            rt_dlclose(egl);
-            return -1;
-        }
-        if (eglInitialize(dpy, NULL, NULL) != EGL_TRUE) {
-            fprintf(stderr, VK_TAG "EGL: eglInitialize failed (0x%x)\n",
-                    eglGetError ? (unsigned)eglGetError() : 0);
-            rt_dlclose(egl);
-            return -1;
-        }
-        exts = eglQueryString(dpy, EGL_EXTENSIONS);
-        if (exts) apak_strcpy(buf, cap, exts);
-        rt_dlclose(egl);
+static int hasExt(const char *list, const char *ext) {
+    const char *p = list;
+    size_t n = strlen(ext);
+    if (!list || !n) return 0;
+    while (*p) {
+        const char *end;
+        size_t len;
+        while (*p == ' ') p++;
+        if (!*p) break;
+        end = strchr(p, ' ');
+        len = end ? (size_t)(end - p) : strlen(p);
+        if (len == n && strncmp(p, ext, n) == 0) return 1;
+        if (!end) break;
+        p = end + 1;
     }
     return 0;
 }
 
-static void printEglExtensions(void) {
-    printf(VK_TAG "EGL_EXTENSIONS (from firmware's libEGL, EGL_NO_DISPLAY):\n");
-    if (g_eglRc == 0 && g_eglExts[0]) {
-        printf("    %s\n", g_eglExts);
-        printf(VK_TAG "EGL KHR image extensions present:\n");
-        printf("    EGL_KHR_image:         %s\n", strstr(g_eglExts, "EGL_KHR_image") ? "yes" : "no");
-        printf("    EGL_KHR_image_surface: %s\n", strstr(g_eglExts, "EGL_KHR_image_surface") ? "yes" : "no");
-        printf("    EGL_EXT_image:         %s\n", strstr(g_eglExts, "EGL_EXT_image") ? "yes" : "no");
-        printf("    EGL_EXT_image_pixmap:  %s\n", strstr(g_eglExts, "EGL_EXT_image_pixmap") ? "yes" : "no");
-        printf("    EGL_KHR_image_pixmap:  %s\n", strstr(g_eglExts, "EGL_KHR_image_pixmap") ? "yes" : "no");
-    } else if (g_eglRc == 0) {
-        printf("    (none — EGL 1.4 without client extensions, or EGL could not be read)\n");
-    }
+static void printExtAnswer(const char *what, const char *list, const char *ext) {
+    if (!list || !list[0]) printf("    %s: unknown\n", what);
+    else printf("    %s: %s\n", what, hasExt(list, ext) ? "yes" : "no");
 }
 
-static int eglBridgeFeasible(void) {
-    return strstr(g_eglExts, "EGL_KHR_image") != NULL || strstr(g_eglExts, "EGL_EXT_image") != NULL ||
-           strstr(g_eglExts, "EGL_KHR_image_surface") != NULL ||
-           strstr(g_eglExts, "EGL_KHR_image_pixmap") != NULL ||
-           strstr(g_eglExts, "EGL_EXT_image_pixmap") != NULL;
+static void eglProbe(void) {
+    char why[256];
+    void *egl;
+    PFN_eglGetDisplay getDisplay;
+    PFN_eglInitialize initialize;
+    PFN_eglQueryString queryString;
+    PFN_eglGetError getError;
+    ProbeEglCreateImage createImage;
+    EGLDisplay dpy;
+    const char *s;
+
+    g_eglRc = -1;
+    /* The present layer's order: the firmware's own libEGL first, then the
+     * library-path candidates. An ANDROIDPAK_EGL_LIB override is final, so a
+     * failed override is not answered by searching the library path. */
+    egl = apak_gpuOpenEgl(apak_gpuFirmwareEgl, g_eglName, sizeof g_eglName, why, sizeof why);
+    if (!egl && !(getenv("ANDROIDPAK_EGL_LIB") && *getenv("ANDROIDPAK_EGL_LIB")))
+        egl = apak_gpuOpenEgl(apak_gpuLibraryEgl, g_eglName, sizeof g_eglName, why, sizeof why);
+    if (!egl) {
+        fprintf(stderr, VK_TAG "EGL: %s\n", why);
+        return;
+    }
+    getDisplay = (PFN_eglGetDisplay)rt_dlsym(egl, "eglGetDisplay");
+    initialize = (PFN_eglInitialize)rt_dlsym(egl, "eglInitialize");
+    queryString = (PFN_eglQueryString)rt_dlsym(egl, "eglQueryString");
+    getError = (PFN_eglGetError)rt_dlsym(egl, "eglGetError");
+    createImage = (ProbeEglCreateImage)rt_dlsym(egl, "eglCreateImageKHR");
+    if (!getDisplay || !initialize || !queryString) {
+        fprintf(stderr, VK_TAG "EGL: %s lacks core entry points (bionic build? wrong glibc?)\n", g_eglName);
+        rt_dlclose(egl);
+        return;
+    }
+    /* Client extensions, before any display exists. EGL 1.4 implementations
+     * that lack EGL_EXT_client_extensions return NULL here; the exported
+     * eglCreateImageKHR below is then the client-side answer. */
+    s = queryString(EGL_NO_DISPLAY, EGL_EXTENSIONS);
+    if (s) apak_strcpy(g_eglClient, sizeof g_eglClient, s);
+    dpy = getDisplay(EGL_NO_DISPLAY);
+    if (dpy == EGL_NO_DISPLAY) {
+        fprintf(stderr, VK_TAG "EGL: eglGetDisplay(EGL_NO_DISPLAY) returned EGL_NO_DISPLAY\n");
+        rt_dlclose(egl);
+        return;
+    }
+    if (initialize(dpy, NULL, NULL) != EGL_TRUE) {
+        fprintf(stderr, VK_TAG "EGL: eglInitialize failed (0x%x)\n",
+                getError ? (unsigned)getError() : 0);
+        rt_dlclose(egl);
+        return;
+    }
+    s = queryString(dpy, EGL_EXTENSIONS);
+    if (s) apak_strcpy(g_eglDisplay, sizeof g_eglDisplay, s);
+    g_eglHasCreateImage = createImage != NULL;
+    g_eglRc = 0;
+    rt_dlclose(egl);
+
+    printf(VK_TAG "EGL: %s\n", g_eglName);
+    printf(VK_TAG "EGL client extensions (EGL_NO_DISPLAY):\n");
+    if (g_eglClient[0]) printf("    %s\n", g_eglClient);
+    else printf("    (not queryable — EGL 1.4 without EGL_EXT_client_extensions)\n");
+    printf(VK_TAG "EGL display extensions (initialized display):\n");
+    printf("    %s\n", g_eglDisplay[0] ? g_eglDisplay : "(none reported)");
+    printf(VK_TAG "eglCreateImageKHR: %s\n", g_eglHasCreateImage ? "exported" : "not exported");
+    printf(VK_TAG "EGL image support:\n");
+    printExtAnswer("EGL_KHR_image (client)", g_eglClient, "EGL_KHR_image");
+    printExtAnswer("EGL_KHR_image_base (display)", g_eglDisplay, "EGL_KHR_image_base");
+    printExtAnswer("EGL_KHR_image_pixmap (display)", g_eglDisplay, "EGL_KHR_image_pixmap");
+    printExtAnswer("EGL_EXT_image_dma_buf_import (display)", g_eglDisplay,
+                   "EGL_EXT_image_dma_buf_import");
+}
+
+/* -1 unknown, 0 not feasible, 1 KHR EGLImage, 2 dma-buf import only. */
+static int eglBridge(void) {
+    if (g_eglRc != 0) return -1;
+    if (g_eglHasCreateImage && hasExt(g_eglDisplay, "EGL_KHR_image_base")) return 1;
+    if (g_eglHasCreateImage && hasExt(g_eglDisplay, "EGL_EXT_image_dma_buf_import")) return 2;
+    return 0;
 }
 
 int main(int argc, char **argv) {
@@ -313,11 +338,7 @@ int main(int argc, char **argv) {
     (void)vulkanOpen();
     printf(VK_TAG "  libvulkan: %s\n", g_vkName);
     if (g_vk) vulkanQuery();
-
-    if (!vulkanOnly) {
-        g_eglRc = eglClientExtensions(g_eglExts, sizeof g_eglExts);
-        printEglExtensions();
-    }
+    if (!vulkanOnly) eglProbe();
 
     printf(VK_TAG "verdict:\n");
     if (!g_vk) {
@@ -347,6 +368,10 @@ int main(int argc, char **argv) {
             printf("    The loader returned VK_SUCCESS but wrote no VkInstance handle: it is not\n");
             printf("    a usable Vulkan loader, so no Vulkan game can start through it.\n");
             break;
+        case PROBE_NO_ENUM:
+            printf("    The loader does not export vkEnumeratePhysicalDevices: no Vulkan device\n");
+            printf("    can be enumerated, so no Vulkan game can start through it.\n");
+            break;
         case PROBE_ENUM_FAILED:
             printf("    vkEnumeratePhysicalDevices failed: %s (%d) — the loader created an\n",
                    vkResultName(g_vkEnumRc), (int)g_vkEnumRc);
@@ -356,24 +381,29 @@ int main(int argc, char **argv) {
             printf("    The loader works but reports 0 physical devices: there is no Vulkan\n");
             printf("    device on this firmware for a game to render with.\n");
             break;
-        case PROBE_READY:
+        case PROBE_READY: {
+            int bridge = eglBridge();
             printf("    Vulkan instance created; physical devices: %u.\n", g_vkDevices);
             if (!vulkanOnly) {
-                if (g_eglRc == 0 && g_eglExts[0]) {
-                    if (eglBridgeFeasible())
-                        printf("    EGLImage bridge feasible: EGL exports KHR image / EXT image extensions.\n");
-                    else
-                        printf("    EGLImage bridge NOT feasible: EGL has no KHR image / EXT image extension.\n");
-                } else {
-                    printf("    EGLImage bridge unknown: could not read EGL_EXTENSIONS (no libEGL, or "
-                           "EGL init failed).\n");
-                }
+                if (bridge == 1)
+                    printf("    EGLImage bridge feasible: KHR image path (eglCreateImageKHR and the\n"
+                           "    display's EGL_KHR_image_base).\n");
+                else if (bridge == 2)
+                    printf("    EGLImage bridge possible only through dma-buf import (eglCreateImageKHR\n"
+                           "    and display EGL_EXT_image_dma_buf_import); the Vulkan side then needs\n"
+                           "    VK_EXT_external_memory_dma_buf.\n");
+                else if (bridge == 0)
+                    printf("    EGLImage bridge NOT feasible: no create function with the display's\n"
+                           "    KHR image base, and no EGL_EXT_image_dma_buf_import.\n");
+                else
+                    printf("    EGLImage bridge unknown: could not read the firmware's EGL extensions.\n");
             }
             printf("    Next step: try a Vulkan game APK with ANDROIDPAK_MISSING=zero.\n");
             printf("    If it fails at vkCreateSwapchainKHR / vkCreateAndroidSurface, the swapchain\n");
             printf("    present path (EGLImage through the EGL present layer) is the next thing to build.\n");
             printf("    See PLAN_2026-12-30.md Part B.\n");
             break;
+        }
         default:
             break;
     }

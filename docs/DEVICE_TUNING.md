@@ -369,7 +369,8 @@ covers a crash. While it holds, the Automatic CPU speed row reads
 `<game> · CPU boost · 2.0 GHz` (`heavy-game boost` for those games), and the
 boost row shows the last session: `Last boosted: Tekken 3 · 2.0 GHz · peak 74 °C`.
 
-**The heat guard** has no off switch, like the fan's emergency speed. Every two
+**The heat guard** has no off switch, and neither has the fan's emergency speed
+in Auto, Quiet or Max. Every two
 seconds (in Automatic CPU speed's tick, whether that is on or not) it reads the
 hottest CPU/GPU thermal zone and the battery's own `temp`, and moves one dial:
 the highest clock the heat allows.
@@ -591,7 +592,7 @@ audio high-pass filter off (`sameboy_color_correction_mode` and
 drawing every other frame (`vbanext_frameskip` `1`); Beetle Saturn at
 its own recommended SH-2 sync window (`beetle_saturn_sh2_interleave` `8`, the
 core's own "measured gain about 15% on Daytona USA and Virtua Fighter 2"), and
-Kronos skipping every other frame (`kronos_skipframe` `1`); MAME 2010 skipping every other frame (`mame_current_frame_skip` `1` — its `vars[]` default is `0`, draw every frame), the Amiga skipping every other frame (`puae_gfx_framerate` `1`, the core noting it is "Not compatible with 'Cycle-exact'"), and the Faust SNES core's horizontal blend off (`supafaust_h_filter` `512`: its default `phr256blend_auto512` blends each 256-wide frame up to 512); ARMSX2's GS at its cheapest (no mipmaps, nearest textures, no trilinear or dithering, minimum blending, GS readbacks ignored, deinterlacing off) while its emulated CPU keeps PCSX2's own timing; N64 Light graphics |
+Kronos skipping every other frame (`kronos_skipframe` `1`); MAME 2010 skipping every other frame (`mame_current_frame_skip` `1` — its `vars[]` default is `0`, draw every frame), the Amiga (PUAE) skipping every other frame (`puae_gfx_framerate` `1`, the core noting it is "Not compatible with 'Cycle-exact'"), and the Faust SNES core (SupaFaust) horizontal blend off (`supafaust_h_filter` `512`: its default `phr256blend_auto512` blends each 256-wide frame up to 512); ARMSX2's GS at its cheapest (no mipmaps, nearest textures, no trilinear or dithering, minimum blending, GS readbacks ignored, deinterlacing off) while its emulated CPU keeps PCSX2's own timing; N64 Light graphics |
 | **Emulators' own** | nothing |
 
 Every value here goes back when the game ends: `emuSpeedPrepare` hands them to

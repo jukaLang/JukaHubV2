@@ -152,11 +152,16 @@ as unavailable instead of falling back to the host's default loader, so the
 negative case is measurable on a host that has Vulkan. The same section scans
 the game's `.so` through the virtual `libvulkan.so` and has `vulkan-probe`
 create an instance and count physical devices; the probe's failure states (no
-`vkCreateInstance`, a `VK_SUCCESS` with a NULL instance, failed enumeration,
-zero devices) each get a distinct verdict and no “try a game” advice, so a
-stubbed or driverless Vulkan import cannot pass silently. This is the host
-half of `PLAN_2026-12-30.md` Part A; a real device and a present bridge are
-Part B.
+`vkCreateInstance`, a `VK_SUCCESS` with a NULL instance, no device
+enumeration, failed enumeration, zero devices) each get a distinct verdict and
+no “try a game” advice, so a stubbed or driverless Vulkan import cannot pass
+silently. The probe's EGL half asks the client and display extension strings
+separately — `EGL_KHR_image` is a client extension, `EGL_KHR_image_base` and
+`EGL_EXT_image_dma_buf_import` are display extensions — matches whole tokens,
+and loads the EGL through the present layer's own search (`src/eglpath.c`).
+`loader --scan` binds the same loader a run does, so `ANDROIDPAK_VULKAN_LIB`
+and a failed override mean the same thing to both. This is the host half of
+`PLAN_2026-12-30.md` Part A; a real device and a present bridge are Part B.
 
 The **SoundPool path** has its own check, `tests/smoke/wavmix_test.c`: it
 builds the WAV variants a title ships (16-bit mono at 48 kHz, 8-bit stereo at

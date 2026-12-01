@@ -82,17 +82,17 @@ $CC $CFLAGS -DJUKAHUB_EVDEV $VERSION_DEF -I"$SRC" \
     "$SRC/runner.c" "$SRC/activity.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" \
     "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jnipack_minecraft.c" "$SRC/gameactivity.c" "$SRC/sdlrun.c" "$SRC/apkzip.c" \
     "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/inflate.c" \
-    "$SRC/apkmeta.c" "$SRC/launchkind.c" "$SRC/device.c" "$SRC/evdev.c" "$SRC/gamepadmap.c" "$SRC/logshim.c" "$SRC/openslessim.c" "$SRC/aaudiosim.c" "$SRC/surface.c" \
+    "$SRC/apkmeta.c" "$SRC/launchkind.c" "$SRC/device.c" "$SRC/evdev.c" "$SRC/gamepadmap.c" "$SRC/logshim.c" "$SRC/openslessim.c" "$SRC/aaudiosim.c" "$SRC/surface.c" "$SRC/eglpath.c" \
     "$SRC/eglpresent.c" \
     "$SRC/dlport.c" "$SRC/elfdyn.c" "$SRC/bionicld.c" "$SRC/bioniccompat.c" "$SRC/bionicpthread.c" \
     "$SRC/bionicjmp.S" "$SRC/sysprops.c" "$SRC/vulkan.c" \
     -o "$OUT/loader" -pthread -ldl -lm -Wl,--export-dynamic
 echo "  loader"
 
-$CC $CFLAGS -DSURFACE_PROBE_MAIN -I"$SRC" "$SRC/surface.c" "$SRC/dlport.c" -o "$OUT/surface-probe" -ldl
+$CC $CFLAGS -DSURFACE_PROBE_MAIN -I"$SRC" "$SRC/surface.c" "$SRC/eglpath.c" "$SRC/dlport.c" -o "$OUT/surface-probe" -ldl
 # Vulkan readiness probe: creates an instance, counts physical devices and
 # checks for EGL KHR image extensions — the measurement B1 needs on a device.
-$CC $CFLAGS -DVULKAN_PROBE_MAIN -I"$SRC" "$SRC/vulkan_probe.c" "$SRC/dlport.c" "$SRC/device.c" -o "$OUT/vulkan-probe" -ldl
+$CC $CFLAGS -I"$SRC" "$SRC/vulkan_probe.c" "$SRC/eglpath.c" "$SRC/dlport.c" "$SRC/device.c" -o "$OUT/vulkan-probe" -ldl
 echo "  surface-probe"
 echo "  vulkan-probe"
 

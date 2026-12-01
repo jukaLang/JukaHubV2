@@ -550,6 +550,17 @@ func uhistNoteSwap(j *journal, exeDir, tag, reason string) {
 		return
 	}
 	info := readInstalledReleaseInfo()
+	// A build with no stamp beside it — a card image copied over the program, an
+	// installation that never wrote release-info.json — still has its release
+	// in the patch state. Without it the history could not say what a swap
+	// replaced, and a forced step back could not keep the newer build off the
+	// offer list at the next start.
+	if strings.TrimSpace(info.Tag) == "" {
+		patchStateMu.Lock()
+		info.Tag = patchState.InstalledReleaseTag
+		info.Date = patchState.InstalledReleaseAt
+		patchStateMu.Unlock()
+	}
 	p := uhistPending{
 		JournalID:   j.ID,
 		Reason:      reason,

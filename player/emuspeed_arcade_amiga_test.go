@@ -105,6 +105,10 @@ func TestSupaFaustFastestDropsTheHorizontalBlend(t *testing.T) {
 	if table := emuSpeedTableFor("supafaust", emuSpeedFast); len(table) != 0 {
 		t.Errorf("Fast carries the filter change: %v", table)
 	}
+	// A build installed as beetle_supafaust_libretro gets the same table.
+	if got := speedEmit(t, "beetle_supafaust", arcadeFile, emuSpeedFastest); got["supafaust_h_filter"] != "512" {
+		t.Errorf("beetle_supafaust: Fastest writes %v, want supafaust_h_filter 512", got)
+	}
 	for _, chosen := range []string{"phr256blend_512", "512_blend", "phr256blend"} {
 		file := strings.Replace(arcadeFile, `supafaust_h_filter = "phr256blend_auto512"`,
 			`supafaust_h_filter = "`+chosen+`"`, 1)

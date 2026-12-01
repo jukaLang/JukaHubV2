@@ -883,7 +883,7 @@ func fanReportLines(r fanReport) []string {
 	}
 	lines = append(lines, "Fan driver: "+who)
 	if r.TempOK {
-	t := fmt.Sprintf("Chip: %.0f °C", r.TempC)
+		t := fmt.Sprintf("Chip: %.0f °C", r.TempC)
 		if r.Emerg {
 			t += ", emergency speed requested"
 		}

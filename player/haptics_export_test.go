@@ -41,10 +41,7 @@ func TestMotorGPIOExportNeedsAnIdentifiedBoard(t *testing.T) {
 // that node, which is the guess this test forbids.
 func TestUnidentifiedBoardDoesNotExportGPIO236(t *testing.T) {
 	root := motorTestRoot(t, trimuiMotorLevel)
-	export := filepath.Join(root, "sys/class/gpio/export")
-	if err := os.WriteFile(export, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	export := motorTestExport(t, root)
 
 	old := motorDeviceFor
 	motorDeviceFor = func() DeviceModel { return DeviceUnknown }
@@ -64,10 +61,7 @@ func TestUnidentifiedBoardDoesNotExportGPIO236(t *testing.T) {
 // The same nodes on a board identified as a Smart Pro S are driven, as before.
 func TestIdentifiedSmartProSExportsGPIO236(t *testing.T) {
 	root := motorTestRoot(t, trimuiMotorLevel)
-	export := filepath.Join(root, "sys/class/gpio/export")
-	if err := os.WriteFile(export, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	export := motorTestExport(t, root)
 
 	old := motorDeviceFor
 	motorDeviceFor = func() DeviceModel { return DeviceTrimuiSmartProS }
@@ -103,6 +97,20 @@ func TestMotorDriverSwitchIsPreferred(t *testing.T) {
 	if p.Switch == "" || p.Pin != "" {
 		t.Errorf("probe = %+v, want the switch and no exported pin", p)
 	}
+}
+
+// motorTestExport makes the GPIO export node a pulse would be told about, and
+// returns its path.
+func motorTestExport(t *testing.T, root string) string {
+	t.Helper()
+	export := filepath.Join(root, "sys/class/gpio/export")
+	if err := os.MkdirAll(filepath.Dir(export), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(export, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return export
 }
 
 // motorTestRoot makes root with the given files (each holding "0") and the

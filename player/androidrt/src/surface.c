@@ -110,47 +110,17 @@ static int resolveEgl(ApakGpu *g, char *why, size_t cap) {
     return 0;
 }
 
-#ifndef APAK_FIRMWARE_ROOT
-#define APAK_FIRMWARE_ROOT "" /* tests/smoke stages a firmware tree under $WORK */
-#endif
-const char *const apak_gpuFirmwareEgl[] = {
-    APAK_FIRMWARE_ROOT "/usr/lib/libEGL.so",
-    APAK_FIRMWARE_ROOT "/usr/lib/libEGL.so.1",
-    APAK_FIRMWARE_ROOT "/usr/trimui/lib/libEGL.so",
-    NULL,
-};
-
 int apak_gpuLoadEglFrom(ApakGpu *g, const char *const *paths, char *why, size_t cap) {
-    const char *override = getenv("ANDROIDPAK_EGL_LIB");
-    size_t i;
     if (why && cap) why[0] = '\0';
     if (g->egl) return resolveEgl(g, why, cap);
-    if (override && *override) {
-        /* final, as in openFirst: the firmware's library is not the one asked for */
-        snprintf(g->eglName, sizeof g->eglName, "%s", override);
-        g->egl = rt_dlopen(override, 0);
-        if (!g->egl) {
-            if (why && cap) notLoadable(why, cap, override);
-            return 0;
-        }
-        return resolveEgl(g, why, cap);
-    }
-    for (i = 0; !g->egl && paths[i]; i++) {
-        g->egl = rt_dlopen(paths[i], 0);
-        if (g->egl) snprintf(g->eglName, sizeof g->eglName, "%s", paths[i]);
-    }
-    if (!g->egl) {
-        if (why && cap) snprintf(why, cap, "no libEGL at the firmware's paths");
-        return 0;
-    }
+    /* The search (and the finality of ANDROIDPAK_EGL_LIB) lives in eglpath.c so
+     * vulkan-probe measures the same firmware library this layer loads. */
+    g->egl = apak_gpuOpenEgl(paths, g->eglName, sizeof g->eglName, why, cap);
+    if (!g->egl) return 0; /* the shared search filled `why` */
     return resolveEgl(g, why, cap);
 }
 
 int apak_gpuLoad(ApakGpu *g, char *why, size_t cap) {
-    static const char *const eglNames[] = {
-        "libEGL.so.1", "libEGL.so", "/usr/lib/libEGL.so.1", "/usr/lib/aarch64-linux-gnu/libEGL.so.1",
-        "/mnt/SDCARD/Apps/ge8300-drivers/glibc/lib/libEGL.so.1", NULL,
-    };
     static const char *const gbmNames[] = {
         "libgbm.so.1", "libgbm.so", "/usr/lib/libgbm.so.1", "/usr/lib/aarch64-linux-gnu/libgbm.so.1",
         "/mnt/SDCARD/Apps/ge8300-drivers/glibc/lib/libgbm.so.1", NULL,
@@ -161,7 +131,7 @@ int apak_gpuLoad(ApakGpu *g, char *why, size_t cap) {
     int layers = 0;
     if (why && cap) why[0] = '\0';
 
-    if (!g->egl) g->egl = openFirst("ANDROIDPAK_EGL_LIB", eglNames, g->eglName, sizeof g->eglName);
+    if (!g->egl) g->egl = openFirst("ANDROIDPAK_EGL_LIB", apak_gpuLibraryEgl, g->eglName, sizeof g->eglName);
     if (g->egl) {
         layers |= resolveEgl(g, why, cap);
     } else if (why && !why[0]) {
