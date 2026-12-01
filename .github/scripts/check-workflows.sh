@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # The pinning rules CI enforces on its own workflow files.
 #
 #   * every action is a full commit SHA, not a tag;
@@ -9,15 +9,17 @@
 # exactly what CI runs: a workflow edit that breaks a rule now fails before the
 # push instead of after it. It checks the workflows of the repository it lives
 # in, wherever it is invoked from.
-set -euo pipefail
+set -eu
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 
-shopt -s nullglob
-files=(.github/workflows/*.yml .github/workflows/*.yaml)
-shopt -u nullglob
-if [ "${#files[@]}" -eq 0 ]; then
+set --
+for f in .github/workflows/*.yml .github/workflows/*.yaml; do
+  [ -f "$f" ] || continue
+  set -- "$@" "$f"
+done
+if [ "$#" -eq 0 ]; then
   echo "check-workflows: no workflow files under $root/.github/workflows" >&2
   exit 2
 fi
@@ -25,7 +27,7 @@ fi
 # A tag is mutable: `uses: owner/action@v7` lets the code CI runs change without
 # a commit in this repository. Local actions (./...) are this repo's own code,
 # and docker:// references are covered by the image digest check below.
-unpinned=$(grep -nHE '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+[^[:space:]#]+' "${files[@]}" \
+unpinned=$(grep -nHE '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+[^[:space:]#]+' "$@" \
   | tr -d '\r' \
   | grep -vE 'uses:[[:space:]]+(\./|docker://)' \
   | grep -vE '@[0-9a-f]{40}([[:space:]]+#.*)?$' || true)
@@ -42,7 +44,7 @@ fi
 # workflow names in an env key ending in _IMAGE (docker-image.yml's
 # TOOLCHAIN_IMAGE, which .github/scripts/trimui-build.sh also refuses unless it
 # carries a digest). The value may be quoted.
-unpinned_images=$(grep -nHE '^[[:space:]]*((-[[:space:]]+)?image|container|[A-Z0-9_]*_IMAGE):[[:space:]]+[^[:space:]#]+|^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+["'"'"']?docker://' "${files[@]}" \
+unpinned_images=$(grep -nHE '^[[:space:]]*((-[[:space:]]+)?image|container|[A-Z0-9_]*_IMAGE):[[:space:]]+[^[:space:]#]+|^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+["'"'"']?docker://' "$@" \
   | tr -d '\r' \
   | grep -vE '@sha256:[0-9a-f]{64}["'"'"']?([[:space:]]+#.*)?$' || true)
 if [ -n "$unpinned_images" ]; then
@@ -89,7 +91,7 @@ unverified=$(awk '
     }
     exit bad
   }
-' "${files[@]}" || true)
+' "$@" || true)
 if [ -n "$unverified" ]; then
   echo "These workflow downloads are not checksum-verified:"
   echo "$unverified"
@@ -196,34 +198,41 @@ granted() {
 }
 
 short_grants=""
-for file in "${files[@]}"; do
+for file in "$@"; do
   caller=$(permission_lines "$file")
-  while read -r _ job path; do
-    called="$root/${path#./}"
-    if [ ! -f "$called" ]; then
-      short_grants="$short_grants
-  $file: job $job calls $path, which does not exist"
-      continue
-    fi
-    lines=$(permission_lines "$called")
-    # What the called workflow's jobs ask for: each job's own block, or the
-    # called file's top level for a job without one.
-    asks=$(for cjob in $(printf '%s\n' "$lines" | awk '$1 == "JOB" { print $2 }'); do
-      for perm in actions attestations checks contents deployments discussions id-token issues \
-        models packages pages pull-requests repository-projects security-events statuses; do
-        level=$(granted "$lines" "$cjob" "$perm")
-        if [ "$(level_rank "$level")" -gt 0 ]; then echo "$perm $level $cjob"; fi
-      done
-    done)
-    while read -r perm level cjob; do
-      [ -n "${perm:-}" ] || continue
-      have=$(granted "$caller" "$job" "$perm")
-      if [ "$(level_rank "$have")" -lt "$(level_rank "$level")" ]; then
+  uses_lines=$(printf '%s\n' "$caller" | grep '^USES ' || true)
+  if [ -n "$uses_lines" ]; then
+    while read -r _ job path; do
+      called="$root/${path#./}"
+      if [ ! -f "$called" ]; then
         short_grants="$short_grants
-  $file: job $job grants $perm: ${have:-none}, but $path job $cjob asks for $level"
+  $file: job $job calls $path, which does not exist"
+        continue
       fi
-    done <<< "$asks"
-  done < <(printf '%s\n' "$caller" | grep '^USES ' || true)
+      lines=$(permission_lines "$called")
+      # What the called workflow's jobs ask for: each job's own block, or the
+      # called file's top level for a job without one.
+      asks=$(for cjob in $(printf '%s\n' "$lines" | awk '$1 == "JOB" { print $2 }'); do
+        for perm in actions attestations checks contents deployments discussions id-token issues \
+          models packages pages pull-requests repository-projects security-events statuses; do
+          level=$(granted "$lines" "$cjob" "$perm")
+          if [ "$(level_rank "$level")" -gt 0 ]; then echo "$perm $level $cjob"; fi
+        done
+      done)
+      while read -r perm level cjob; do
+        [ -n "${perm:-}" ] || continue
+        have=$(granted "$caller" "$job" "$perm")
+        if [ "$(level_rank "$have")" -lt "$(level_rank "$level")" ]; then
+          short_grants="$short_grants
+  $file: job $job grants $perm: ${have:-none}, but $path job $cjob asks for $level"
+        fi
+      done <<ASKS_EOF
+$asks
+ASKS_EOF
+    done <<USES_EOF
+$uses_lines
+USES_EOF
+  fi
 done
 if [ -n "$short_grants" ]; then
   echo "These calls to a workflow of this repository grant less than it asks for,"

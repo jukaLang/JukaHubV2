@@ -770,6 +770,13 @@ func emuCoreEntries(coresDir string) ([]emuEntry, map[string]bool) {
 		if name == "" || installed[name] {
 			continue
 		}
+		// Dolphin is the GameCube/Wii emulator: when the console tiles are
+		// shown (dolphin_folders.go) it is already represented by them, so
+		// listing the raw core again only duplicates it and confuses the
+		// Emulators page.
+		if name == dolphinCoreName && dolphinConsoleTilesShown() {
+			continue
+		}
 		installed[name] = true
 		detail := "RetroArch core — " + filepath.Join(coresDir, file)
 		if system, _ := emuCoreInfo(name); system != "" {
@@ -802,6 +809,11 @@ func emuPublishedCoreRows(index []coreIndexEntry, installed map[string]bool, exi
 	}()
 	for _, entry := range index {
 		if entry.Core == "" || installed[entry.Core] {
+			continue
+		}
+		// Dolphin is already the GameCube/Wii tile (dolphin_folders.go); do
+		// not also offer it as a published core row.
+		if entry.Core == dolphinCoreName && dolphinConsoleTilesShown() {
 			continue
 		}
 		if _, present := existing[strings.ToLower(entry.Core)]; present {
@@ -875,7 +887,10 @@ func deviceEmulatorEntries(emuRoots []string, romsRoot, coresDir string) []emuEn
 		}
 		for _, de := range dirEntries {
 			// Hidden and Mac/Windows metadata folders are never emulators.
-			if !de.IsDir() || skipScanEntryName(de.Name()) {
+			// Folders whose name starts with "_" (e.g. "_theme", "_sample") are
+			// templates and sample scripts shipped with the firmware, not emulators,
+			// so they never become tiles.
+			if !de.IsDir() || skipScanEntryName(de.Name()) || strings.HasPrefix(de.Name(), "_") {
 				continue
 			}
 			folder := filepath.Join(root, de.Name())
@@ -1525,6 +1540,13 @@ func launchEmulatorEntry(e emuEntry) {
 	// Own process group, same rule as the game launcher: a wrapper script that
 	// backgrounds the emulator would otherwise return the screen early.
 	screenChildGroupConfigure(cmd)
+	// Any emulator gets the swap set up before its working set needs it (the
+	// library launch does it for the games it starts; this path — the Emulators
+	// page tile or a discovered emulator — did not), so a 1 GB handheld that
+	// launches straight from a tile or the panel gets the same safety net.
+	if memSwapEnabled(appConfig) {
+		memSwapApply(true)
+	}
 	// Raise the CPU profile for the emulator and drop it back when the child
 	// exits. beginGamePowerProfile never fails a launch: an unsupported
 	// firmware only logs.

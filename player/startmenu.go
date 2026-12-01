@@ -437,7 +437,7 @@ var (
 		"Tickers": "chart", "Apps": "apps", "Terminal": "terminal", "Cron": "schedule",
 		"NetSpeed": "speed", "Benchmark": "benchmark", "DiskSpace": "disk", "Weather": "weather",
 		"Hardware": "hardware", "LogExporter": "logs", "Favorites": "favorites",
-		"UnitConverter": "calculator", "Packages": "packages", "Chat": "chat", "Shorts": "video",
+		"UnitConverter": "calculator", "Packages": "packages", 		"Chat": "chat", "Shorts": "video",
 		"CanvasSandbox": "palette", "JukaLand": "jukaland", "TextBrowser": "browser",
 		"Settings": "settings", "About": "info", "Tools": "tools", "Calculator": "calculator",
 		"Pomodoro": "timer", "Alarm": "alarm", "Dashboard": "grid", "PDFReader": "pdf",

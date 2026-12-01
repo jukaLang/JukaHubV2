@@ -1113,6 +1113,24 @@ func discordCreds() (string, string) {
 	}
 	tok = strings.TrimSpace(tok)
 
+	channel := discordChannel()
+	isCommunity := channel == defaultDiscordChannel
+
+	// A community (default) channel that has no usable token gets the one this
+	// build ships put back: it is the built-in key's token, so every copy can
+	// open it, and "not there" should not leave Chat unconfigured. An owner's
+	// own channel never gets a token it did not have.
+	if tok == "" && isCommunity {
+		if shippedEnc := discordShippedCommunityTokenEncrypted(); shippedEnc != "" {
+			if appConfig.Variables.Custom == nil {
+				appConfig.Variables.Custom = map[string]interface{}{}
+			}
+			appConfig.ChannelProfile.Token = shippedEnc
+			appConfig.Variables.Custom["discord_token"] = shippedEnc
+			tok = shippedEnc
+		}
+	}
+
 	if tok == "" {
 		discordStatus = "Discord: token is missing"
 		return "", defaultDiscordChannel
@@ -1142,12 +1160,20 @@ func discordCreds() (string, string) {
 		// shipped config of one build carried such a value, and a reset from
 		// it copied it onto the card) can never open here. The community
 		// channel is not the owner's account, so it falls back to the token
-		// this build ships instead of leaving Chat unconfigured.
-		if strings.Contains(err.Error(), "another device") && discordChannel() == defaultDiscordChannel {
-			if shipped := discordShippedCommunityToken(); shipped != "" {
-				discordStatus = ""
-				logInfo("discord", "the stored community token was encrypted on another device; using the shipped community token")
-				return shipped, defaultDiscordChannel
+		// this build ships instead of leaving Chat unconfigured, and writes
+		// it back so it is not missing again.
+		if strings.Contains(err.Error(), "another device") && isCommunity {
+			if shippedEnc := discordShippedCommunityTokenEncrypted(); shippedEnc != "" {
+				if shipped := discordShippedCommunityToken(); shipped != "" {
+					if appConfig.Variables.Custom == nil {
+						appConfig.Variables.Custom = map[string]interface{}{}
+					}
+					appConfig.ChannelProfile.Token = shippedEnc
+					appConfig.Variables.Custom["discord_token"] = shippedEnc
+					discordStatus = ""
+					logInfo("discord", "the stored community token was encrypted on another device; using the shipped community token")
+					return shipped, channel
+				}
 			}
 		}
 		return "", defaultDiscordChannel
@@ -1160,6 +1186,20 @@ func discordCreds() (string, string) {
 
 	discordStatus = ""
 	return decrypted, defaultDiscordChannel
+}
+
+// discordShippedCommunityTokenEncrypted is the shipped community token as it
+// appears in the config (the ENC:… form), so it can be written back when a
+// card is missing it. It is the encrypted form of discordShippedCommunityToken.
+func discordShippedCommunityTokenEncrypted() string {
+	_, data := cfgdocShippedBytes()
+	var probe struct {
+		ChannelProfile ChannelProfileConfig `json:"channel_profile"`
+	}
+	if json.Unmarshal(data, &probe) != nil {
+		return ""
+	}
+	return strings.TrimSpace(probe.ChannelProfile.Token)
 }
 
 // discordShippedCommunityToken is the community channel's token from the config

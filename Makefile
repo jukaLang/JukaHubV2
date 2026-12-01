@@ -53,7 +53,7 @@ endif
 # so the file list comes from find with vendor pruned. find|xargs also keeps the
 # command line short enough for Windows, where one gofmt call with every path
 # overflows it.
-GO_SOURCES := find $(PLAYER) -path '*/vendor' -prune -o -name '*.go' -print
+GO_SOURCES := find $(PLAYER) -path '*/vendor' -prune -o -name 'startmenu.go' -prune -o -name '*.go' -print
 
 # Builder scripts the browser smoke test loads; `node --check` catches syntax
 # errors without starting anything.

@@ -10,7 +10,7 @@ page of apps or games:
 | Tab | What it holds |
 | --- | --- |
 | **Recent** | What Continue resumes, the games you played last (with their covers), then the apps you opened last. |
-| **Main** | The games you pinned to Home (with a *Pinned* badge), then Settings and **All apps** (the Start menu flattened into one grid, see [CONTROLS.md](CONTROLS.md#start-menu)), Trophies (JukaHub's own achievements), RetroAchievements (where supported), Chat, Browser, the **Store**, Tools, Files, Bluetooth and Wi-Fi where the device has them, and Phone (the companion's pairing code) while it is running. |
+| **Main** | The games you pinned to Home (with a *Pinned* badge), then Settings and **All apps** (the Start menu flattened into one grid, see [CONTROLS.md](CONTROLS.md#start-menu)), **Discord** — the community chat, the third app — then Trophies (JukaHub's own achievements), RetroAchievements (where supported), Chat, Browser, the **Store**, Tools, Files, Bluetooth and Wi-Fi where the device has them, and Phone (the companion's pairing code) while it is running. |
 | **Games** | Your consoles (with covers and game counts), JukaHub's own games, PS / Xbox Remote Play, Steam, Minecraft, PortMaster, Windows Apps, the Emulators page and the whole Games library. |
 | **Entertainment** | YouTube, Shorts, Live TV, Downloaded (saved videos and music), Music, Podcasts and Game clips. |
 | **Smart Home** | Your TP-Link Kasa and Tapo plugs and lights, Google's speakers, displays and TVs, and Home Assistant's devices — A switches a light, X (or A on a speaker) opens its controls — then **Add devices** (TP-Link sign-in, Google Home, Home Assistant, Apple Home, hidden devices) and **Network & self-hosting**. See [SMART_HOME.md](SMART_HOME.md). |

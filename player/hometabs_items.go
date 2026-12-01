@@ -282,10 +282,10 @@ func homeTabsContinueItem(st HomeContinueState, open func(*Config)) homeTabItem 
 // ── Main ─────────────────────────────────────────────────────────────────
 
 // homeTabsMainItems is Main: the apps the hub is for. Settings and All apps
-// (the Start menu flattened into one grid, allapps.go), both kinds of
-// achievements (JukaHub's Trophies; RetroAchievements where a card can hold
-// its login), Chat, Mail, the Browser, the Store (a folder), Tools, Files,
-// and the radios — Bluetooth where it can pair, Wi-Fi where the picker can
+// (the Start menu flattened into one grid, allapps.go), then Discord, the
+// community server, both kinds of achievements (JukaHub's Trophies; RetroAchievements
+// where a card can hold its login), Chat, Mail, the Browser, the Store (a folder), Tools,
+// Files, and the radios — Bluetooth where it can pair, Wi-Fi where the picker can
 // do something — plus the phone's pairing code while the companion has one:
 // on this Home the top bar has no room for the code the other layouts show.
 func homeTabsMainItems(c *Config) []homeTabItem {
@@ -305,8 +305,13 @@ func homeTabsMainItems(c *Config) []homeTabItem {
 		Key: "x:allapps", Title: allAppsEntryName, Sub: "Every app in one grid", Glyph: "apps",
 		Activate: func(c *Config) { allAppsOpen(c) },
 	})
-	// Chat, the third app: the community tab and Juka AI are the two things
-	// people come back to most, so it sits right after Settings and All apps.
+	// Discord, the third app: the community server people come back to most, so
+	// it sits right after Settings and All apps, ahead of Chat and the rest.
+	if d, ok := m.app(homeTileScenePrefix+chatSceneName, "Discord", "Community chat", "chat"); ok {
+		out = append(out, d)
+	}
+	// Chat, the community tab and Juka AI: the conversation the Discord token
+	// opens, right after the server it serves.
 	add(homeTabsCard(c, HomeFocusChat, "", ""))
 	add(m.app(homeTileScenePrefix+playtimeSceneName, "Trophies", "JukaHub achievements", "trophy"))
 	add(m.app(homeTileActionPrefix+"RetroAchievements", "", "RetroArch achievements", "trophy"))

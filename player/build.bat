@@ -18,8 +18,8 @@ REM ============================================================================
 REM ---------------- configuration ----------------
 set "OUT=JukaHub.exe"
 set "ARCH=x86_64-w64-mingw32"
-set "GO_MIN_MINOR=26"
-set "GO_FALLBACK=go1.26.0"
+set "GO_MIN_MINOR=27"
+set "GO_FALLBACK=go1.27.4"
 set "W64DK_VER=2.0.0"
 REM  Versions and digests are the same pins as .github/scripts/install-sdl-mingw.sh
 set "SDL2_VER=2.30.11"
@@ -42,6 +42,13 @@ set "DLTMP=%TEMP%\jukahub-dl"
 set "USER_GOTOOLCHAIN=%GOTOOLCHAIN%"
 set "ERR=Unknown error."
 set "MODE=%~1"
+
+REM  A polluted module cache / GOROOT from an earlier run (or the shell's
+REM  environment) makes Go unable to find its own standard library. Reset them
+REM  to clean, JukaHub-owned locations so the toolchain bootstraps itself.
+set "GOROOT="
+set "GOPATH=%LOCALAPPDATA%\JukaHub\gopath"
+set "GOMODCACHE=%LOCALAPPDATA%\JukaHub\gomod"
 
 if /i "%MODE%"=="diag"  goto diag
 if /i "%MODE%"=="clean" goto clean

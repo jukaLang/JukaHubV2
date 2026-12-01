@@ -392,6 +392,14 @@ func portEnsureCover(script string) {
 	}
 	src := portCoverSource(portMetaFor(script))
 	if src == "" {
+		if name, _ := oldBitsLauncherGame(script); name != "" {
+			// OldBits games have no port.json; try their own game folder.
+			if dir := oldBitsLauncherGameDir(script); dir != "" {
+				src = oldBitsCoverInDir(dir)
+			}
+		}
+	}
+	if src == "" {
 		return
 	}
 	dst := romArtworkPath(rom, root)

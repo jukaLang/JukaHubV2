@@ -214,7 +214,7 @@ func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 		oldBitsLauncherDirMark + game.Dir + "\n" +
 		"# Written by JukaHub: Games → OldBits starts this game from its folder.\n" +
 		"cd " + oldBitsShellQuote(game.Dir) + " || exit 1\n" +
-		"exec " + oldBitsShellQuote(game.Exe) + " \"$@\"\n"
+		"exec " + oldBitsShellQuote(game.Exe) + " " + oldBitsShellQuote(game.Dir) + " \"$@\"\n"
 }
 
 // oldBitsShellQuote quotes a path for the launcher's shell.
@@ -303,4 +303,32 @@ func oldBitsLauncherGame(path string) (string, bool) {
 		return "", false
 	}
 	return title, true
+}
+
+// oldBitsLauncherGameDir reads the game folder recorded in a launcher script.
+func oldBitsLauncherGameDir(path string) string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, oldBitsLauncherDirMark) {
+			dir := strings.TrimSpace(strings.TrimPrefix(line, oldBitsLauncherDirMark))
+			if dir != "" {
+				return dir
+			}
+		}
+	}
+	return ""
+}
+
+// oldBitsCoverInDir looks for a cover image inside an OldBits game folder.
+func oldBitsCoverInDir(dir string) string {
+	for _, name := range []string{"cover.png", "cover.jpg", "cover.jpeg", "screenshot.png", "screenshot.jpg", "screenshot.jpeg"} {
+		p := filepath.Join(dir, name)
+		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() && info.Size() > 8 && info.Size() <= portCoverMaxBytes {
+			return p
+		}
+	}
+	return ""
 }
