@@ -291,7 +291,14 @@ func portLibraryTitle(script string) string {
 	if t := strings.Join(strings.Fields(portMetaFor(script).Title), " "); t != "" {
 		return t
 	}
-	return gameDisplayTitle(script)
+	title := gameDisplayTitle(script)
+	// A game OldBits Hub installed is listed under the OldBits console; its
+	// launcher's "OldBits - " is JukaHub's bookkeeping, not its name
+	// (oldbits_games.go).
+	if game, ok := oldBitsLauncherGame(script); ok {
+		return game
+	}
+	return title
 }
 
 // portLibraryGame is the library entry for a port's script.
@@ -418,6 +425,11 @@ func libraryAddPortGames(lib *gameLibraryReport, seconds map[string]int64) {
 	}
 	games := make([]libraryGame, 0, len(found))
 	for _, p := range found {
+		// The OldBits hub and the games it installs live in the OldBits
+		// console, not in Ports (oldbits_games.go).
+		if _, ok := oldBitsLauncherGame(p.Launch); ok || strings.EqualFold(filepath.Base(p.Launch), oldBitsHubScriptName) {
+			continue
+		}
 		portEnsureCover(p.Launch)
 		g := portLibraryGame(p.Launch)
 		if info, err := os.Stat(p.Launch); err == nil {
@@ -450,9 +462,15 @@ func libraryAddOldBitsGames(lib *gameLibraryReport, seconds map[string]int64) {
 	found := scanPortLaunchers(portRoots(portMasterSDRoot))
 	var oldBits []portEntry
 	for _, p := range found {
-		if strings.EqualFold(filepath.Base(p.Launch), "OldBits Hub.sh") {
+		if strings.EqualFold(filepath.Base(p.Launch), oldBitsHubScriptName) {
 			oldBits = append(oldBits, p)
 		}
+	}
+	// The games the Hub installed, each one started by its own launcher
+	// (oldbits_games.go). The hub's folder is read here, so a game installed
+	// while JukaHub was not running is there on the next scan.
+	for _, path := range oldBitsSyncLaunchers() {
+		oldBits = append(oldBits, portEntry{Name: filepath.Base(path), Launch: path, Status: emuAvailable})
 	}
 	if len(oldBits) == 0 {
 		// Still show the console so the first launch can download and install
@@ -483,16 +501,20 @@ func libraryAddOldBitsGames(lib *gameLibraryReport, seconds map[string]int64) {
 // (launchLibraryGame). Main thread.
 func launchPortLibraryGame(game libraryGame) error {
 	if game.System == oldBitsLibrarySystem {
-		ShowToast("OldBits Hub — by OldBits (oldbits.net)", ToastKindInfo)
-		// Install the hub on first launch when it is missing. PortMaster's
-		// own files, if absent, are installed by startPortScript below.
-		path, err := oldBitsEnsureInstalled(appConfig)
-		if err != nil {
-			return err
-		}
-		game.Path = path
-		if err := oldBitsPreflight(path); err != nil {
-			return err
+		// A game's own launcher (oldbits_games.go) starts like a port: the
+		// hub only has to be there for the hub's row itself.
+		if _, isGame := oldBitsLauncherGame(game.Path); !isGame {
+			ShowToast("OldBits Hub — by OldBits (oldbits.net)", ToastKindInfo)
+			// Install the hub on first launch when it is missing. PortMaster's
+			// own files, if absent, are installed by startPortScript below.
+			path, err := oldBitsEnsureInstalled(appConfig)
+			if err != nil {
+				return err
+			}
+			game.Path = path
+			if err := oldBitsPreflight(path); err != nil {
+				return err
+			}
 		}
 	}
 	if !portsLibraryEnabled() {

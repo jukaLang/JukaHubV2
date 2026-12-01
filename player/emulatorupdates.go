@@ -337,6 +337,165 @@ func fetchCoreIndex(ctx context.Context, client *http.Client) ([]coreIndexEntry,
 	return entries, nil
 }
 
+// emulatorDownloadConnections is how many parallel Range requests a single
+// core (or emulator) archive is fetched with. Buildbot and GitHub both serve
+// Range requests, so a 50 MB zip that took one slow stream now takes eight.
+// Small files use fewer, and a server that does not support Range falls back
+// to one stream.
+const emulatorDownloadConnections = 8
+
+// segmentedDownload fetches raw into dst using up to emulatorDownloadConnections
+// parallel Range requests, and returns the number of bytes written. It probes
+// with HEAD first: a server without Accept-Ranges, or one that does not state a
+// length, gets a single stream instead. dst must be empty and at offset 0.
+func segmentedDownload(ctx context.Context, client *http.Client, raw string, maxBytes int64, dst *os.File) (int64, error) {
+	probeReq, err := http.NewRequestWithContext(ctx, http.MethodHead, raw, nil)
+	if err != nil {
+		return 0, err
+	}
+	probeReq.Header.Set("User-Agent", "JukaHub-EmulatorUpdates/"+versionString(nil))
+	probeResp, err := client.Do(probeReq)
+	if err != nil {
+		return 0, err
+	}
+	probeResp.Body.Close()
+	if probeResp.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("HTTP %d from %s", probeResp.StatusCode, raw)
+	}
+	total := probeResp.ContentLength
+	if total <= 0 || !strings.EqualFold(strings.TrimSpace(probeResp.Header.Get("Accept-Ranges")), "bytes") {
+		return singleDownload(ctx, client, raw, maxBytes, dst)
+	}
+	if total > maxBytes {
+		return 0, &updateTooLargeError{limit: maxBytes}
+	}
+	conns := emulatorDownloadConnections
+	for conns > 1 && total/int64(conns) < 1<<20 {
+		conns--
+	}
+	if conns < 1 {
+		conns = 1
+	}
+	if conns == 1 {
+		return singleDownload(ctx, client, raw, maxBytes, dst)
+	}
+	// Split [0,total) into conns contiguous ranges.
+	type seg struct{ start, end int64 }
+	segs := make([]seg, 0, conns)
+	segSize := total / int64(conns)
+	var off int64
+	for i := 0; i < conns; i++ {
+		end := off + segSize - 1
+		if i == conns-1 {
+			end = total - 1
+		}
+		segs = append(segs, seg{off, end})
+		off = end + 1
+	}
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		firstErr error
+	)
+	for _, s := range segs {
+		wg.Add(1)
+		go func(s seg) {
+			defer wg.Done()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+			if err != nil {
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				mu.Unlock()
+				return
+			}
+			req.Header.Set("User-Agent", "JukaHub-EmulatorUpdates/"+versionString(nil))
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", s.start, s.end))
+			resp, err := client.Do(req)
+			if err != nil {
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				mu.Unlock()
+				return
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
+				err := fmt.Errorf("HTTP %d from %s", resp.StatusCode, raw)
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				mu.Unlock()
+				return
+			}
+			buf := make([]byte, 64<<10)
+			pos := s.start
+			for {
+				nr, er := resp.Body.Read(buf)
+				if nr > 0 {
+					nw, ew := dst.WriteAt(buf[:nr], pos)
+					if ew != nil || nw != nr {
+						if ew == nil {
+							ew = io.ErrShortWrite
+						}
+						mu.Lock()
+						if firstErr == nil {
+							firstErr = ew
+						}
+						mu.Unlock()
+						return
+					}
+					pos += int64(nw)
+				}
+				if er != nil {
+					if er != io.EOF {
+						mu.Lock()
+						if firstErr == nil {
+							firstErr = er
+						}
+						mu.Unlock()
+					}
+					return
+				}
+			}
+		}(s)
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return 0, firstErr
+	}
+	return total, nil
+}
+
+// singleDownload is the one-stream fallback used when the server does not
+// support Range requests (or the file is too small to split).
+func singleDownload(ctx context.Context, client *http.Client, raw string, maxBytes int64, dst *os.File) (int64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("User-Agent", "JukaHub-EmulatorUpdates/"+versionString(nil))
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("HTTP %d from %s", resp.StatusCode, raw)
+	}
+	n, err := io.Copy(dst, io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return 0, err
+	}
+	if n > maxBytes {
+		return 0, &updateTooLargeError{limit: maxBytes}
+	}
+	return n, nil
+}
+
 // fetchCoreUpdate downloads one core zip to the card, checks the CRC32 the
 // index promised, and writes the binary into the pool. Neither the archive nor
 // its extracted binary needs to fit in RAM. A pool build is inert until
@@ -373,22 +532,6 @@ func fetchCoreUpdate(ctx context.Context, client *http.Client, upd coreUpdate, p
 		return coreBuild{}, err
 	}
 	defer root.Close()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, upd.URL, nil)
-	if err != nil {
-		return coreBuild{}, err
-	}
-	req.Header.Set("User-Agent", "JukaHub-EmulatorUpdates/"+versionString(nil))
-	resp, err := client.Do(req)
-	if err != nil {
-		return coreBuild{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return coreBuild{}, fmt.Errorf("HTTP %d from %s", resp.StatusCode, upd.URL)
-	}
-	if resp.ContentLength > coreUpdateMaxDownload {
-		return coreBuild{}, coreRefuse(upd, coreTooLargeReason(coreUpdateMaxDownload))
-	}
 	archive, err := os.CreateTemp(poolRoot, ".core-*.zip.part")
 	if err != nil {
 		return coreBuild{}, err
@@ -397,12 +540,16 @@ func fetchCoreUpdate(ctx context.Context, client *http.Client, upd coreUpdate, p
 		archive.Close()
 		_ = os.Remove(archive.Name())
 	}()
-	archiveSize, err := io.Copy(archive, io.LimitReader(resp.Body, coreUpdateMaxDownload+1))
+	// Segmented download: several connections in parallel, falling back to
+	// one stream when the server does not support Range requests. A build over
+	// the limit is refused the same way the old single stream refused it.
+	archiveSize, err := segmentedDownload(ctx, client, upd.URL, coreUpdateMaxDownload, archive)
 	if err != nil {
+		var tooLarge *updateTooLargeError
+		if errors.As(err, &tooLarge) {
+			return coreBuild{}, coreRefuse(upd, coreTooLargeReason(coreUpdateMaxDownload))
+		}
 		return coreBuild{}, err
-	}
-	if archiveSize > coreUpdateMaxDownload {
-		return coreBuild{}, coreRefuse(upd, coreTooLargeReason(coreUpdateMaxDownload))
 	}
 	zr, err := zip.NewReader(archive, archiveSize)
 	if err != nil {
@@ -1067,24 +1214,79 @@ func runEmulatorUpdates(ctx context.Context, client *http.Client) emulatorUpdate
 	updates := planCoreUpdates(entries, inv.Active)
 	emuCRCCacheFlush()
 	pool := compatCorePoolDir()
+	// Download several cores at once: the buildbot serves one archive per
+	// core, and on a slow link fetching them one after another is what made
+	// an update take so long. Each archive is itself fetched over several
+	// connections (segmentedDownload).
+	installBarPhase(installPhaseDownload)
+	if len(updates) > 0 {
+		installBarDetail(fmt.Sprintf("%d cores, %d at a time", len(updates), 4))
+	}
+	type coreResult struct {
+		build       coreBuild
+		refused     bool
+		refusedName string
+		err         string
+	}
+	results := make([]coreResult, len(updates))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
 	for i, upd := range updates {
-		if err := ctx.Err(); err != nil {
-			report.CoreErrors = append(report.CoreErrors, err.Error())
-			break
-		}
-		installBarPhase(installPhaseDownload)
-		installBarDetail(fmt.Sprintf("%s (%d/%d)", upd.Core, i+1, len(updates)))
-		build, err := fetchCoreUpdate(ctx, client, upd, pool)
-		if err != nil {
-			var refused *coreRefusedError
-			if errors.As(err, &refused) {
-				report.Refused = append(report.Refused, coreConfigDisplayName(upd.Core))
-				continue
-			}
-			report.CoreErrors = append(report.CoreErrors, upd.Core+": "+err.Error())
+		if ctx.Err() != nil {
+			results[i].err = ctx.Err().Error()
 			continue
 		}
-		report.Cores = append(report.Cores, build)
+		wg.Add(1)
+		go func(i int, upd coreUpdate) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if ctx.Err() != nil {
+				results[i].err = ctx.Err().Error()
+				return
+			}
+			build, err := fetchCoreUpdate(ctx, client, upd, pool)
+			if err != nil {
+				var refused *coreRefusedError
+				if errors.As(err, &refused) {
+					results[i].refused = true
+					results[i].refusedName = coreConfigDisplayName(upd.Core)
+					return
+				}
+				results[i].err = upd.Core + ": " + err.Error()
+				return
+			}
+			results[i].build = build
+		}(i, upd)
+	}
+	wg.Wait()
+	for i := range updates {
+		if ctx.Err() != nil && results[i].err == "" && results[i].build.Core == "" && !results[i].refused {
+			results[i].err = ctx.Err().Error()
+		}
+		if results[i].refused {
+			report.Refused = append(report.Refused, results[i].refusedName)
+			continue
+		}
+		if results[i].err != "" {
+			report.CoreErrors = append(report.CoreErrors, results[i].err)
+			continue
+		}
+		if results[i].build.Core != "" {
+			report.Cores = append(report.Cores, results[i].build)
+		}
+	}
+	if ctx.Err() != nil && len(results) > 0 {
+		// Surface a cancellation that stopped the batch.
+		already := false
+		for _, e := range report.CoreErrors {
+			if e == ctx.Err().Error() {
+				already = true
+			}
+		}
+		if !already && len(report.Cores)+len(report.Refused) < len(updates) {
+			report.CoreErrors = append(report.CoreErrors, ctx.Err().Error())
+		}
 	}
 	return report
 }

@@ -1628,7 +1628,7 @@ func setBuildSections() []setSection {
 						if a11y.swapAB {
 							return "Accessibility's button layout swaps A and B too; both on cancel out"
 						}
-						return "For pads that put confirm on the other button"
+						return "For pads that put confirm on the other button; ports and OldBits games that use SDL get it too"
 					},
 					Get: abButtonsSwapped,
 					Set: func(c *Config, on bool) {

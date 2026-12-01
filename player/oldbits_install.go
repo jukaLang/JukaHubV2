@@ -236,7 +236,10 @@ func oldBitsDownload(src oldBitsSource, dir string) (string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("server answered %s", resp.Status)
+		// OldBits moved the hub's download before; the card can point at
+		// another copy without a new build.
+		return "", fmt.Errorf("server answered %s for %s — set %s in data/%s (or the %s setting) to another OldBits Hub archive",
+			resp.Status, src.URL, oldBitsEnvKey, portEnvFileName, oldBitsCustomKey)
 	}
 	path := filepath.Join(dir, oldBitsArchiveName(src.URL))
 	f, err := os.Create(path)

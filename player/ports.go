@@ -177,6 +177,15 @@ func buildPortEntries(launcher string, roots []string) []portEntry {
 		Master: true,
 	})
 	ports := scanPortLaunchers(roots)
+	// The OldBits hub is a Games → OldBits row, not a Ports one.
+	kept := ports[:0]
+	for _, p := range ports {
+		if strings.EqualFold(filepath.Base(p.Launch), oldBitsHubScriptName) {
+			continue
+		}
+		kept = append(kept, p)
+	}
+	ports = kept
 	if len(ports) == 0 {
 		entries = append(entries, portEntry{
 			Name:   "No ports installed",
@@ -998,11 +1007,16 @@ func portCompatIgnored(config *Config) bool {
 //	portAudioWorkaround  bool, default on
 //	portAudioDriver      default "alsa"
 //	portAudioDevice      optional, passed as SDL_AUDIODEV
+//
+// The pads' SDL mapping goes with it: a port that uses SDL2 gets A/B and X/Y
+// the way JukaHub's own screens have them (portpadswap.go), instead of the
+// firmware's mirrored report of the face buttons.
 func portLaunchEnv(config *Config) []string {
 	if config == nil {
 		return portAudioEnvFor(runtime.GOOS, nil)
 	}
-	return portAudioEnvFor(runtime.GOOS, config.Variables.Custom)
+	env := portAudioEnvFor(runtime.GOOS, config.Variables.Custom)
+	return append(env, portPadSwapEnv(config)...)
 }
 
 // portAudioEnvFor is the pure form, so the policy is testable on any host.

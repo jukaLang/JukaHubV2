@@ -24,15 +24,23 @@ package main
 //	         again, EFB copies written back to RAM only when they are read; in
 //	         RetroArch no run-ahead, preemptive frames or rewind, each of which
 //	         would run Dolphin twice or save its whole state every frame.
-//	Fastest  Fast, and two trades: the CPU's reads of the GPU's frame
-//	         buffer skipped ("Skip EFB Access from CPU": a read-back on a
-//	         mobile GPU waits for every draw before it; some effects that read
-//	         the screen go — Sunshine's goop, a lens flare, a targeting
-//	         reticle), and RetroArch's vsync off (no wait for the panel
-//	         between frames; the picture may tear). The half-clock trade was
-//	         dropped: it breaks timing-sensitive games (Luigi's Mansion stalls
-//	         at the Nintendo logo). A game with cycles to spare can still set
-//	         it by hand in Dolphin's own menu.
+//	Fastest  Fast, and every trade Dolphin's hacks offer that still lets a
+//	         game boot: the CPU's reads of the GPU's frame buffer skipped
+//	         ("Skip EFB Access from CPU": a read-back on a mobile GPU waits
+//	         for every draw before it; some effects that read the screen go —
+//	         Sunshine's goop, a lens flare, a targeting reticle), VI Skip on
+//	         (Dolphin skips vertical-blank interrupts when it falls behind,
+//	         so a slow game skips frames instead of slowing its audio;
+//	         Dolphin warns it can freeze or glitch some games), textures
+//	         decoded on the GPU, XFB copies presented immediately and EFB
+//	         copies kept out of VRAM (two copies per frame fewer; a game that
+//	         reads its own output later shows it late or not at all), and
+//	         RetroArch's vsync off (no wait for the panel between frames; the
+//	         picture may tear). The half-clock trade was dropped: it breaks
+//	         timing-sensitive games (Luigi's Mansion stalls at the Nintendo
+//	         logo, boot sequences that count emulated CPU cycles never
+//	         advance). A game with cycles to spare can still set it, and VI
+//	         Skip, by hand in Dolphin's own menu.
 //
 // "Dolphin's own" writes nothing but the first start's shader settings
 // (dolphin_video.go). Automatic is Fastest on the A133P models (Smart Pro,
@@ -163,13 +171,23 @@ var dolphinSpeedFastestOpts = []dolphinSpeedOpt{
 	// VI Skip (VBI Skip): Dolphin skips vertical-blank interrupts when it
 	// falls behind, so a slow game can skip frames instead of slowing its
 	// audio. Dolphin's own warning: "can cause freezes and compatibility
-	// issues." Kept as a trade in Fastest; a game that freezes gets it back
-	// via the crash fallback's manual note (dolphin_crash.go). The user asked
-	// for it on by default for maximum speed.
+	// issues." A player's own value still wins; a game that freezes gets
+	// VI Skip off in RetroArch's Core Options for that game.
 	{Key: "dolphin_vi_skip", Value: "enabled", Defaults: []string{"disabled"}},
 	// Decode textures on the GPU instead of the CPU: a clear win on these
 	// PowerVR GPUs, and it does not change a game's picture.
 	{Key: "dolphin_gpu_texture_decoding", Value: "enabled", Defaults: []string{"disabled"}},
+	// Immediate XFB: present the console's picture as soon as it is finished
+	// instead of copying it to RAM and presenting it a frame later. One copy
+	// per frame fewer; a game that reads back its own output shows it a frame
+	// later than it expects, which is a glitch and not a crash.
+	{Key: "dolphin_immediate_xfb", Value: "enabled", Defaults: []string{"disabled"}},
+	// Disable EFB to VRAM: keep the GPU's frame buffer copies in memory it
+	// already has instead of copying them into emulated VRAM. One copy per
+	// frame fewer and no texture-upload traffic on the PowerVR; the copy a
+	// game makes to read itself back is gone — the same effects EFB Access
+	// from CPU already took away above.
+	{Key: "dolphin_efb_to_vram", Value: "enabled", Defaults: []string{"disabled"}},
 	// Half-clock (0.50) was removed from Fastest: it breaks timing-sensitive
 	// games (Luigi's Mansion stalls at the Nintendo logo, boot sequences that
 	// count emulated CPU cycles never advance). A game with cycles to spare can
@@ -282,27 +300,18 @@ func dolphinSpeedValues(opt string, table []dolphinSpeedOpt) (values []raScopeVa
 		if had && o.Old != "" && strings.TrimSpace(cur) != "" && !dolphinSpeedNumeric(cur) {
 			value = o.Old
 		}
-		if had && !o.Always && !raValueEqual(cur, value) && !dolphinSpeedIsDefault(cur, o) {
+		if had && !o.Always && !raValueEqual(cur, value) {
+			// The file holds a value of its own for this launch: a player's
+			// choice (VI Skip off for a game that froze, a resolution they
+			// picked) stays and the level writes nothing for it. The level
+			// writes when the file holds nothing for the key or the value it
+			// writes itself.
 			kept = append(kept, o.Key+" = "+strings.TrimSpace(cur))
 			continue
 		}
 		values = append(values, raScopeValue{Key: o.Key, Value: value})
 	}
 	return values, kept
-}
-
-// dolphinSpeedIsDefault reports a value that is one of o's defaults, or empty.
-func dolphinSpeedIsDefault(v string, o dolphinSpeedOpt) bool {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return true
-	}
-	for _, d := range o.Defaults {
-		if strings.EqualFold(v, d) {
-			return true
-		}
-	}
-	return false
 }
 
 // dolphinSpeedGameFile reports an options file of one game or one folder's
@@ -507,7 +516,7 @@ func dolphinSpeedSettingsRow() setRow {
 			auto := "Automatic · " + dolphinSpeedLabel(dolphinSpeedAutoLevel())
 			notes := map[string]string{
 				dolphinSpeedAuto:    "Fastest on the Smart Pro, Brick and Brick Pro; Fast on the Smart Pro S",
-				dolphinSpeedFastest: "Fast, plus: Dolphin skips the CPU's reads of the picture (some effects vanish) and vsync is off (the picture may tear)",
+				dolphinSpeedFastest: "Fast, plus: Dolphin skips the CPU's reads of the picture (some effects vanish), VI Skip is on (frames may be skipped to keep audio moving), textures are decoded on the GPU, pictures are presented the moment they are drawn and EFB copies stay off VRAM, and vsync is off (the picture may tear)",
 				dolphinSpeedFast:    "Dual core, shaders in the background, native resolution, no duplicate frames, no run-ahead or rewind: every game still looks as it should",
 				dolphinSpeedOwn:     "Only what you set in RetroArch's Core Options",
 			}

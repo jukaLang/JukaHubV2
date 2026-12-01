@@ -82,9 +82,13 @@
         "Total": 0,
         "Used": 0
       },
+      "focusMotion": "scale",
+      "idleMotion": "ambient",
       "inputColor": "#1c2839",
       "labelColor": "#f8fafc",
-      "swapABButtons": false
+      "listScroll": "snap",
+      "swapABButtons": false,
+      "transition": "fade"
     }
   },
   "channel_profile": {

@@ -71,6 +71,8 @@ var dolphinCrashAccuracyOpts = []dolphinSpeedOpt{
 	{Key: "dolphin_efb_access_enable", Value: "enabled"},
 	// The GPU's copies are exact and in time again.
 	{Key: "dolphin_defer_efb_copies", Value: "disabled"},
+	// ...and the copy a game reads back is made again.
+	{Key: "dolphin_efb_to_vram", Value: "disabled"},
 	// The emulated CPU at the console's own clock.
 	{Key: "dolphin_cpu_clock_rate", Value: "1.00", Old: "100%"},
 }
@@ -198,8 +200,8 @@ func dolphinCrashAfterGame(game libraryGame, launcher, logPath string, sig int, 
 		return launchIssue{
 			Level: int(gameDiagLikely),
 			Title: "GameCube: this game crashed in Dolphin",
-			Detail: "It ended on signal " + strconv.Itoa(sig) + " (" + gameDiagSignalName(sig) + "). JukaHub's GameCube speed settings skip the console's reads of the GPU's picture, defer its frame-buffer copies and halve its CPU clock in Fastest, and a game that reads the screen or times itself can crash on any of them. " +
-				"This RetroArch keeps one set of core options for every game, so this one cannot be given its own: open RetroArch's Quick Menu → Core Options in this game and set EFB Access from CPU to enabled, Defer EFB Copies to RAM to disabled and CPU Clock Rate to 100%, then start it again.",
+			Detail: "It ended on signal " + strconv.Itoa(sig) + " (" + gameDiagSignalName(sig) + "). JukaHub's GameCube speed settings skip the console's reads of the GPU's picture, defer its frame-buffer copies and keep those copies out of VRAM in Fastest (VI Skip, GPU texture decoding and Immediate XFB are on too, but do not crash a game), and a game that reads the screen or its own frame buffer can crash on any of the three. " +
+				"This RetroArch keeps one set of core options for every game, so this one cannot be given its own: open RetroArch's Quick Menu → Core Options in this game and set EFB Access from CPU to enabled, Defer EFB Copies to disabled, Disable EFB to VRAM to disabled and CPU Clock Rate to 100%, then start it again.",
 		}, true
 	}
 	if err != nil || path == "" {

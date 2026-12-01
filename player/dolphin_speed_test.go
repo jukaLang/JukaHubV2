@@ -111,6 +111,49 @@ func TestDolphinSpeedKeepsDualCoreOnAFixedBuild(t *testing.T) {
 	}
 }
 
+// Fastest trades accuracy for frames: VI Skip (Dolphin's own frame-skipping
+// hack), GPU texture decoding, Immediate XFB and no EFB-to-VRAM copies are
+// what it adds on top of Fast, and a value someone set in the options file
+// still wins.
+func TestDolphinSpeedFastestTakesEveryTrade(t *testing.T) {
+	fastest := dolphinSpeedTable(dolphinSpeedFastest)
+	values := mustDolphinSpeedValues(t, "", fastest)
+	if got := dolphinSpeedOptValue(values, "dolphin_vi_skip"); got != "enabled" {
+		t.Errorf("Fastest wrote VI Skip = %q, want enabled", got)
+	}
+	if got := dolphinSpeedOptValue(values, "dolphin_gpu_texture_decoding"); got != "enabled" {
+		t.Errorf("Fastest wrote GPU texture decoding = %q, want enabled", got)
+	}
+	// A value the player chose is kept: VI Skip off for a game that froze.
+	kept, names := dolphinSpeedValues("dolphin_vi_skip = \"disabled\"\n", fastest)
+	if got := dolphinSpeedOptValue(kept, "dolphin_vi_skip"); got != "" {
+		t.Errorf("Fastest overrode the file's VI Skip with %q (kept %v)", got, names)
+	}
+	// Disabled is Dolphin's default, so a file that holds it is nobody's
+	// choice and the level turns it on.
+	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_vi_skip = \"enabled\"\n", fastest), "dolphin_vi_skip"); got != "enabled" {
+		t.Errorf("a file already at Dolphin's default lost VI Skip: %q", got)
+	}
+	// The two copies a frame no longer makes: XFB presented at once, EFB
+	// kept out of VRAM.
+	for key, want := range map[string]string{
+		"dolphin_immediate_xfb":        "enabled",
+		"dolphin_efb_to_vram":          "enabled",
+		"dolphin_gpu_texture_decoding": "enabled",
+	} {
+		if got := dolphinSpeedOptValue(values, key); got != want {
+			t.Errorf("Fastest wrote %s = %q, want %q", key, got, want)
+		}
+	}
+	// Fast promises to change no game's picture, so it sets none of them.
+	fast := mustDolphinSpeedValues(t, "", dolphinSpeedTable(dolphinSpeedFast))
+	for _, key := range []string{"dolphin_vi_skip", "dolphin_gpu_texture_decoding", "dolphin_immediate_xfb", "dolphin_efb_to_vram"} {
+		if got := dolphinSpeedOptValue(fast, key); got != "" {
+			t.Errorf("Fast wrote %s = %q, want nothing", key, got)
+		}
+	}
+}
+
 func mustDolphinSpeedValues(t *testing.T, opt string, table []dolphinSpeedOpt) []raScopeValue {
 	t.Helper()
 	values, _ := dolphinSpeedValues(opt, table)
