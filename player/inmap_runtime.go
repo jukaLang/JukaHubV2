@@ -272,7 +272,7 @@ func inmapOverlayOpen() bool {
 	return tb.startOpen || qs.open || nc.open || controlsLegend.open || shortcutsOpen ||
 		clipSearchOpen || globalSearchOpen || wpOpen || homeCalendarOpen ||
 		weatherPopoverOpen || podPanel.open || ledPanel.open || companion.open || qrZoom.open ||
-		browserCookiePanel.open || browserBookmarkPanel.open || brwInfo.open ||
+		browserCookiePanel.open || browserBookmarkPanel.open || browserHistoryPanel.open || brwInfo.open ||
 		themeCommunityPanel.open || modalPanelBlocksShoulders()
 }
 

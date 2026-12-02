@@ -1076,7 +1076,7 @@ func voiceOrbBlocked(config *Config) string {
 	case ambientIsActive():
 		return "the dock"
 	case qrZoomActive(), wpOpen, clipSearchOpen, patchModal != nil, chatOverlayOpen(), chatFileSheet.open,
-		homePowerConfirm.open, podPanel.open, ledPanel.open, browserCookiePanel.open, browserBookmarkPanel.open,
+		homePowerConfirm.open, podPanel.open, ledPanel.open, browserCookiePanel.open, browserBookmarkPanel.open || browserHistoryPanel.open,
 		brwInfo.open, themeCommunityPanel.open, feRemotePanelOnScreen(config), tbxSheetVisible(config):
 		return "an overlay owns the pad"
 	}

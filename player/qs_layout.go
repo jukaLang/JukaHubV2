@@ -861,7 +861,7 @@ func qsOwnsPad() bool {
 	switch {
 	case modalPanelBlocksShoulders(), ambientIsActive(), launchFailure.open, videoPrepareActive(), voiceOrbModal(),
 		recoveryCard.open, emuPickOpen(), qrZoom.open, ledPanel.open, podPanel.open, themeCommunityPanel.open,
-		browserCookiePanel.open, browserBookmarkPanel.open, brwInfo.open, homeCalendarOpen, nc.open,
+		browserCookiePanel.open, browserBookmarkPanel.open || browserHistoryPanel.open, brwInfo.open, homeCalendarOpen, nc.open,
 		controlsLegend.open, shortcutsOpen, clipSearchOpen, globalSearchOpen:
 		return false
 	}

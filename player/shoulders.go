@@ -258,7 +258,7 @@ func triggerOwnedByOverlay() bool {
 		gameReadyUI.open, shelfCard.open:
 		return true
 	case qrZoom.open, qs.open, podPanel.open, ledPanel.open, controlsLegend.open,
-		browserCookiePanel.open, browserBookmarkPanel.open, brwInfo.open, brwMenu.open, homeCalendarOpen,
+		browserCookiePanel.open, browserBookmarkPanel.open || browserHistoryPanel.open, brwInfo.open, brwMenu.open, homeCalendarOpen,
 		homePowerConfirm.open, volumePopoverOpen, brightnessPopoverOpen:
 		return true
 	}

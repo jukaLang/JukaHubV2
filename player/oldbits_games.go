@@ -101,6 +101,7 @@ func oldBitsGamesRoots() []string {
 func oldBitsScanInstalled() []oldBitsInstalledGame {
 	var games []oldBitsInstalledGame
 	seen := map[string]bool{}
+	catalogTitles := oldBitsCatalogTitles()
 	for _, root := range oldBitsGamesRoots() {
 		items, err := os.ReadDir(root)
 		if err != nil {
@@ -115,7 +116,16 @@ func oldBitsScanInstalled() []oldBitsInstalledGame {
 			if exe == "" {
 				continue // not a finished install (or files still copying)
 			}
+			if oldBitsIsIntroHelper(dir, exe) {
+				continue // the Hub's intro player, not a game
+			}
+			// The Hub's catalogue names the game (its folder is a short id: "gh"
+			// is "Guitar Hero"), so Games reads the catalogue's name rather
+			// than one made from the folder or a launcher's .sh file.
 			title := oldBitsGameTitle(item.Name())
+			if name, ok := catalogTitles[strings.ToLower(item.Name())]; ok {
+				title = name
+			}
 			if seen[strings.ToLower(title)] {
 				continue
 			}
@@ -264,6 +274,99 @@ func oldBitsGameTitle(dir string) string {
 	return strings.Join(words, " ")
 }
 
+// oldBitsIsIntroHelper reports whether an entry in the games folder is the Hub's
+// intro player rather than a game. The Hub copies its intro videos and the
+// "lbintro" player into "<games>/intro" beside the games; the player has the
+// ELF shape a game's program has, so the scan listed it as a game ("Intro"),
+// and starting it only played one of the videos.
+func oldBitsIsIntroHelper(dir, exe string) bool {
+	name := strings.ToLower(strings.TrimSpace(filepath.Base(dir)))
+	if strings.TrimSuffix(name, ".sh") == "intro" {
+		return true
+	}
+	return strings.EqualFold(filepath.Base(exe), "lbintro")
+}
+
+// oldBitsCatalogEntry is one game of the Hub's catalogue snapshot
+// (assets/catalog_snapshot.json): the folder it is installed in, and the name
+// its own menu shows ("install": {"dir", "binary", "launcher_name"}).
+type oldBitsCatalogEntry struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Install struct {
+		Dir          string `json:"dir"`
+		LauncherName string `json:"launcher_name"`
+	} `json:"install"`
+}
+
+// oldBitsCatalogSnapshot is the catalogue the installed Hub keeps in its assets
+// folder.
+type oldBitsCatalogSnapshot struct {
+	Games []oldBitsCatalogEntry `json:"games"`
+}
+
+// oldBitsCatalogCache keeps the names read from the catalogue snapshot with
+// the file's identity, so every scan of the games folder does not parse it.
+var oldBitsCatalogCache struct {
+	mu    sync.Mutex
+	path  string
+	mod   time.Time
+	size  int64
+	names map[string]string
+}
+
+// oldBitsCatalogTitles names the games from the installed Hub's catalogue, by
+// the folder each one is installed in (lower-cased): its "launcher_name", else
+// its title. A game's folder is a short id ("gh"), so this is the name Games
+// shows the way the Hub's own menu does. It is nil when the Hub is not
+// installed or has no catalogue, and a game the catalogue does not name falls
+// back to oldBitsGameTitle.
+func oldBitsCatalogTitles() map[string]string {
+	hub := oldBitsHubProgramDir(oldBitsPortScript())
+	if hub == "" {
+		return nil
+	}
+	path := filepath.Join(hub, "assets", "catalog_snapshot.json")
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	oldBitsCatalogCache.mu.Lock()
+	defer oldBitsCatalogCache.mu.Unlock()
+	if oldBitsCatalogCache.names != nil && oldBitsCatalogCache.path == path &&
+		oldBitsCatalogCache.mod.Equal(info.ModTime()) && oldBitsCatalogCache.size == info.Size() {
+		return oldBitsCatalogCache.names
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var snapshot oldBitsCatalogSnapshot
+	if err := json.Unmarshal(raw, &snapshot); err != nil {
+		return nil
+	}
+	names := make(map[string]string, len(snapshot.Games))
+	for _, game := range snapshot.Games {
+		dir := strings.ToLower(strings.TrimSpace(game.Install.Dir))
+		if dir == "" {
+			dir = strings.ToLower(strings.TrimSpace(game.ID))
+		}
+		name := strings.Join(strings.Fields(game.Install.LauncherName), " ")
+		if name == "" {
+			name = strings.Join(strings.Fields(game.Title), " ")
+		}
+		if dir == "" || name == "" {
+			continue
+		}
+		if _, ok := names[dir]; !ok {
+			names[dir] = name
+		}
+	}
+	oldBitsCatalogCache.path, oldBitsCatalogCache.mod, oldBitsCatalogCache.size = path, info.ModTime(), info.Size()
+	oldBitsCatalogCache.names = names
+	return names
+}
+
 // oldBitsLauncherStem is a game's title as a launcher file name: the title
 // with the characters a file name cannot hold removed. The Hub names its own
 // per-game launcher the same way.
@@ -356,7 +459,8 @@ func oldBitsGameLaunchProblem(script string) string {
 
 // oldBitsHubGameLauncher finds the launcher the Hub wrote beside the games
 // folder for this game. Running it is what the Hub itself does: it sets the
-// game's options, checks its launch ticket, plays the intro and runs ./disc.
+// game's options, checks its launch ticket, plays the intro (JukaHub skips it
+// through LB_NO_INTRO=1) and runs ./disc.
 func oldBitsHubGameLauncher(dir string) string {
 	entries, err := os.ReadDir(filepath.Dir(dir))
 	if err != nil {
@@ -383,7 +487,8 @@ func oldBitsHubGameLauncher(dir string) string {
 // oldBitsLauncherScript is the little script that starts a game: the Hub's own
 // launcher when it is there, else the launcher the Hub would have written,
 // else the same "cd" and run the Hub does, with the options file and the
-// arguments the games require.
+// arguments the games require. The intro video is always skipped
+// (LB_NO_INTRO=1), so Games → OldBits starts a game directly.
 func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 	header := "#!/bin/bash\n" +
 		oldBitsLauncherDirMark + game.Dir + "\n" +
@@ -400,23 +505,27 @@ func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 	if hub != "" {
 		hubData = filepath.Join(hub, "data")
 	}
-	// hubEnv prefixes a command: the same three values, as the Hub passes them.
+	// hubEnv prefixes a command: the same values, as the Hub passes them.
+	// LB_NO_INTRO=1 is the Hub's own switch for skipping the intro video,
+	// which its launchers play through lbintro before the game starts
+	// (a player's LB_NO_INTRO=1 line in oldbits.env still wins: the
+	// launcher sources that file after these are set).
 	hubEnv := func() string {
 		if hub == "" {
-			return ""
+			return "LB_NO_INTRO=1 "
 		}
 		return "LBHUB_ROOT=" + oldBitsShellQuote(hubRoot) +
 			" LBHUB_MENU=" + oldBitsShellQuote(hubMenu) +
-			" LB_HUBD=" + oldBitsShellQuote(hubData) + " "
+			" LB_HUBD=" + oldBitsShellQuote(hubData) + " LB_NO_INTRO=1 "
 	}
 	log := filepath.Join(game.Dir, "log.txt")
 	qLog := oldBitsShellQuote(log)
 	tail := "[ -f " + qLog + " ] && tail -n 40 " + qLog + "\n"
-	// runLauncher runs a launcher the Hub owns: it plays the intro, sets the
-	// governors, asks the Hub for the launch ticket and keeps the game's own
-	// output in log.txt. The Hub marks such a run with LBHUB_WRAP so the
-	// launcher does not record a second from=menu session; a launch from
-	// JukaHub's list is not from the menu either.
+	// runLauncher runs a launcher the Hub owns: it sets the governors, asks
+	// the Hub for the launch ticket, skips the intro video (LB_NO_INTRO=1)
+	// and keeps the game's own output in log.txt. The Hub marks such a run
+	// with LBHUB_WRAP so the launcher does not record a second from=menu
+	// session; a launch from JukaHub's list is not from the menu either.
 	runLauncher := func(launcher string) string {
 		return hubEnv() + "LBHUB_WRAP=1 bash " + oldBitsShellQuote(launcher) + " \"$@\"\n" +
 			"rc=$?\n" + tail + "exit $rc\n"
@@ -476,6 +585,9 @@ func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 		"export LB_GPU=gles\n" +
 		"export LB_RENDER_THREAD=1\n" +
 		"export LB_STALL_DUMP=1\n" +
+		// The Hub's launchers play the intro video through lbintro; its own
+		// switch skips it, so Games → OldBits starts the game directly.
+		"export LB_NO_INTRO=1\n" +
 		prep +
 		// The next report shows which disc the game is about to open; the
 		// game takes the prefix ./disc and looks for disc.obd/disc.obo beside

@@ -48,6 +48,7 @@ const (
 	brwMenuSave
 	brwMenuDownload
 	brwMenuSaved
+	brwMenuHistory
 	brwMenuElsewhere
 	brwMenuInfo
 	brwMenuFilter
@@ -175,6 +176,11 @@ func brwMenuItems(config *Config) []brwMenuItem {
 	if marks > 0 {
 		items[brwMenuSaved].Value = strconv.Itoa(marks)
 	}
+	hist := len(browserHistoryList())
+	items[brwMenuHistory] = brwMenuItem{Label: "History", Icon: "list", Disabled: hist == 0}
+	if hist > 0 {
+		items[brwMenuHistory].Value = strconv.Itoa(hist)
+	}
 	// The page somewhere else: the desktop's own browser on a PC, a QR code
 	// for a phone on the handheld (brw_elsewhere.go). Nothing opens WPE.
 	away := brwMenuItem{Disabled: page == ""}
@@ -248,6 +254,8 @@ func brwMenuDisabledNote(id brwMenuID) string {
 		return "No links on this page"
 	case brwMenuSaved:
 		return "No saved pages yet"
+	case brwMenuHistory:
+		return "No pages visited yet"
 	case brwMenuSignIns, brwMenuDropSignIns:
 		return "No sign-ins are saved"
 	case brwMenuLayout:
@@ -276,7 +284,7 @@ func brwMenuCanOpen(config *Config) bool {
 	if videoPrepareActive() || (snapshotVideoState().phase != "idle" && !videoMiniVisible()) {
 		return false
 	}
-	if browserLinkPanel.open || browserCookiePanel.open || browserBookmarkPanel.open || brwInfo.open {
+	if browserLinkPanel.open || browserCookiePanel.open || browserBookmarkPanel.open || browserHistoryPanel.open || brwInfo.open {
 		return false
 	}
 	return !brwMenuCovered() && !modalPanelBlocksShoulders() && !triggerOwnedByOverlay()
@@ -511,6 +519,8 @@ func brwMenuActivate(renderer *sdl.Renderer, config *Config, i int) {
 		browserDownloadCurrentPage(config)
 	case brwMenuSaved:
 		openBrowserBookmarkPanel(config)
+	case brwMenuHistory:
+		openBrowserHistoryPanel(config)
 	case brwMenuElsewhere:
 		brwElsewhereActivate(config)
 	case brwMenuInfo:

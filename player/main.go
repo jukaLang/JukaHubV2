@@ -4525,6 +4525,10 @@ func main() {
 				renderBrowserBookmarkPanel(renderer, config)
 			}
 
+			if browserHistoryPanel.open {
+				renderBrowserHistoryPanel(renderer, config)
+			}
+
 			// Site info for the page on screen (connection, certificate, headers).
 			if brwInfo.open {
 				brwInfoRender(renderer, config)

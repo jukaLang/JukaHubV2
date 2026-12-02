@@ -165,9 +165,74 @@ func TestOldBitsLauncherUsesTheHubsOwnScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := oldBitsLauncherScript(oldBitsInstalledGame{Title: "Black", Dir: dir, Exe: filepath.Join(dir, "black")})
-	if !strings.Contains(script, "LBHUB_WRAP=1 bash '"+hub+"' \"$@\"") ||
+	// LB_NO_INTRO=1 is the Hub's own switch: its launcher plays the intro
+	// video before the game unless it is set.
+	if !strings.Contains(script, "LB_NO_INTRO=1 LBHUB_WRAP=1 bash '"+hub+"' \"$@\"") ||
 		!strings.Contains(script, "tail -n 40 '"+filepath.Join(dir, "log.txt")+"'") {
-		t.Fatalf("launcher does not hand off to the Hub's launcher:\n%s", script)
+		t.Fatalf("launcher does not hand off to the Hub's launcher, skipping the intro:\n%s", script)
+	}
+}
+
+// The Hub copies its intro videos and the lbintro player into "<games>/intro"
+// beside the games. The player has a game program's ELF shape, so the scan
+// listed it as a game called "Intro", and starting it only played a video.
+func TestOldBitsIntroHelperIsNotAGame(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	ports := filepath.Join(portMasterSDRoot, "Ports")
+	if err := os.MkdirAll(ports, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	games := filepath.Join(portMasterSDRoot, "oldbits")
+	writeOldBitsELF(t, filepath.Join(games, "intro", "lbintro"))
+	if err := os.WriteFile(filepath.Join(games, "intro", "xbox_intro.mpg"), []byte("mpg"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeOldBitsELF(t, filepath.Join(games, "futurama", "futurama"))
+	found := oldBitsScanInstalled()
+	if len(found) != 1 || found[0].Title != "Futurama" {
+		t.Fatalf("scanned games = %+v, want only Futurama", found)
+	}
+	for _, p := range oldBitsSyncLaunchers() {
+		if strings.EqualFold(filepath.Base(p), oldBitsLauncherPrefix+"Intro.sh") {
+			t.Fatalf("the intro player got a launcher: %q", p)
+		}
+	}
+}
+
+// A game's folder is the catalogue's short id ("gh"), so Games names it
+// from the installed Hub's catalogue ("Guitar Hero"), not from the folder or
+// one of the launcher's .sh files.
+func TestOldBitsCatalogNamesGames(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	defer func() {
+		oldBitsCatalogCache.mu.Lock()
+		oldBitsCatalogCache.path, oldBitsCatalogCache.names = "", nil
+		oldBitsCatalogCache.mu.Unlock()
+	}()
+	ports := filepath.Join(portMasterSDRoot, "Ports")
+	hub := filepath.Join(ports, "oldbits-hub")
+	if err := os.MkdirAll(filepath.Join(hub, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hub, "lbhub"), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ports, oldBitsHubScriptName), []byte("#!/bin/bash\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	catalog := `{"games":[{"id":"gh1","title":"Guitar Hero","install":{"dir":"gh","binary":"gh","launcher_name":"Guitar Hero"}},` +
+		`{"id":"futurama","title":"Futurama","install":{"dir":"futurama","binary":"futurama","launcher_name":"Futurama"}}]}`
+	if err := os.WriteFile(filepath.Join(hub, "assets", "catalog_snapshot.json"), []byte(catalog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeOldBitsELF(t, filepath.Join(portMasterSDRoot, "oldbits", "gh", "gh"))
+	found := oldBitsScanInstalled()
+	if len(found) != 1 || found[0].Title != "Guitar Hero" {
+		t.Fatalf("scanned games = %+v, want Guitar Hero from the catalogue", found)
 	}
 }
 
@@ -201,6 +266,7 @@ func TestOldBitsFallbackPreparesTheLaunch(t *testing.T) {
 		"OldBits launch prep failed",
 		"exit 1",
 		"export LB_STALL_DUMP=1",
+		"export LB_NO_INTRO=1",
 		"'" + filepath.Join(dir, "futurama") + "' ./disc \"$@\" >> '" + log + "' 2>&1",
 		"tail -n 40 '" + log + "'",
 	} {
@@ -242,9 +308,10 @@ func TestOldBitsFallbackAsksTheHubForItsLauncher(t *testing.T) {
 		"LB_ROOT='" + root + "' bash '" + gen + "' 'futurama' 'Futurama'",
 		"if [ -f '" + generated + "' ]; then",
 		// The Hub's own launcher is run the way the Hub runs it: the three
-		// folders it exports, and LBHUB_WRAP so it records no menu session.
+		// folders it exports, LB_NO_INTRO so it skips the intro video, and
+		// LBHUB_WRAP so it records no menu session.
 		"LBHUB_ROOT='" + root + "' LBHUB_MENU='" + ports + "' LB_HUBD='" + filepath.Join(hub, "data") +
-			"' LBHUB_WRAP=1 bash '" + generated + "' \"$@\"",
+			"' LB_NO_INTRO=1 LBHUB_WRAP=1 bash '" + generated + "' \"$@\"",
 		// A generator that wrote nothing falls through to the plain launch.
 		"'" + filepath.Join(dir, "futurama") + "' ./disc \"$@\"",
 	} {

@@ -107,6 +107,9 @@ func handleControllerEvent(e *sdl.ControllerButtonEvent, config *Config) bool {
 	if browserBookmarkPanel.open {
 		return ctrlBrowserBookmarks(e, config)
 	}
+	if browserHistoryPanel.open {
+		return ctrlBrowserHistory(e, config)
+	}
 	// And the browser's site-info sheet (connection, certificate, headers).
 	if brwInfo.open {
 		return brwInfoController(e, config)
