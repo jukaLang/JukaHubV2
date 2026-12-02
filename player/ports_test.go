@@ -640,6 +640,15 @@ func TestPortOldBitsGameEndIsACause(t *testing.T) {
 			t.Errorf("detail does not say %q: %q", want, is.Detail)
 		}
 	}
+	// An OldBits game whose reinstall changes nothing is not told to reinstall
+	// first: JH-49UVPR ran from the Hub's menu and not from JukaHub's list, so
+	// the Hub gives it something this launch does not.
+	if strings.Contains(is.Detail, "Reinstall the game in OldBits Hub") {
+		t.Errorf("the card still says to reinstall an OldBits game first: %q", is.Detail)
+	}
+	if !strings.Contains(is.Detail, "OldBits Hub's own menu") {
+		t.Errorf("the card does not say to try the Hub's own menu: %q", is.Detail)
+	}
 	// The game never got going: no "told to stop" guess.
 	if got := gameDiagPortSelfEndIssue(6*time.Second, false, failed, report.Issues, report.LogLines); got != nil {
 		t.Fatalf("a failed start still got %q", got.Title)

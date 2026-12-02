@@ -352,8 +352,9 @@ func main() {
 	// key, and a config copied from another device has its unreadable secrets
 	// cleared so the UI asks for them instead of showing ENC: blobs. This runs
 	// before user settings merge, so every store sees one key for the session.
-	migrateStoredSecretsAtStartup(config, configPath)
 	startupMarkNow("config")
+	migrateStoredSecretsAtStartup(config, configPath)
+	startupMarkNow("secrets")
 
 	// Validate and apply defaults.
 	if err := NewConfigValidator().Validate(config); err != nil {

@@ -751,6 +751,9 @@ func setFieldElement(c *Config, variable string) (int, int) {
 
 // setHubRender draws the page.
 func setHubRender(renderer *sdl.Renderer, c *Config) {
+	// The music list opens before its background scan has found the tracks;
+	// this fills it in as they arrive (soundmusic.go).
+	soundMusicSheetTick()
 	drawAppBackdrop(renderer, c, screenWidth, screenHeight)
 	setHubEnsureVisit(c)
 	f, ok := setHubLoadFonts(c)

@@ -167,6 +167,11 @@ func trophyPlayChime(tier trophyTier) {
 	// A trophy sound of its own: the notification/trophy sound setting, when it
 	// names one the app knows, replaces the tier chime with that sound's.
 	if name := trophySoundIn(appConfig); name != "" {
+		// A track from the user's music (soundmusic.go).
+		if soundMusicIsTrack(name) {
+			musicSoundPlay(name)
+			return
+		}
 		if score, ok := trophySoundScore(appConfig); ok {
 			bootSfxPlayScore(score)
 			return

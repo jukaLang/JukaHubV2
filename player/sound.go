@@ -129,6 +129,11 @@ func bootSfxBind(config *Config) {
 		}
 	}
 	bootSfxApply(on, pct)
+	notifVolumeBind(config)
+	// A notification or trophy sound that is a track from the user's music is
+	// decoded ahead of the first notification that needs it (soundmusic.go).
+	musicSoundWarm(notifSoundIn(config))
+	musicSoundWarm(trophySoundIn(config))
 	// Spatial audio's settings ride the same bind (spatial.go), and so do
 	// the music-in-games ones (musicgame.go).
 	spatialBind(config)
@@ -165,6 +170,63 @@ func bootSfxSetPrefs(config *Config, on bool, pct int) {
 
 // bootSfxEnabled reports whether UI sounds play at all.
 func bootSfxEnabled() bool { return !bootSfxMuted.Load() && bootSfxVolume() > 0 }
+
+// notifVolumeKey is how loud a notification is: its own percent, so a message
+// can be heard over a game's music while the interface clicks stay quiet.
+// Missing means the interface sound level, the answer before this setting.
+const notifVolumeKey = "notifVolume"
+
+var (
+	// notifLevel is the notification volume in percent, notifLevelSet telling
+	// "not set yet" from a stored 0 (notifications off).
+	notifLevel    atomic.Int32
+	notifLevelSet atomic.Bool
+)
+
+// notifVolumePercent is the notification volume in percent of full scale.
+// With nothing stored it follows the interface sound level, so a device that
+// never touched the setting sounds exactly as it did before.
+func notifVolumePercent() int {
+	if !notifLevelSet.Load() {
+		return bootSfxVolume()
+	}
+	return int(notifLevel.Load())
+}
+
+// notifVolumeBind reads the notification volume from config; bootSfxBind runs
+// it once a second, so a change applies without a restart.
+func notifVolumeBind(c *Config) {
+	pct := bootSfxVolume()
+	set := false
+	if c != nil {
+		if v, ok := customValue(c.Variables.Custom, notifVolumeKey); ok {
+			if n, ok := bootSfxParsePercent(v); ok {
+				pct, set = n, true
+			}
+		}
+	}
+	notifLevel.Store(int32(pct))
+	notifLevelSet.Store(set)
+}
+
+// notifVolumeSetPrefs writes the notification volume and applies it at once.
+func notifVolumeSetPrefs(config *Config, pct int) {
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	notifLevel.Store(int32(pct))
+	notifLevelSet.Store(true)
+	if config == nil {
+		return
+	}
+	if config.Variables.Custom == nil {
+		config.Variables.Custom = map[string]interface{}{}
+	}
+	config.Variables.Custom[notifVolumeKey] = strconv.Itoa(pct)
+}
 
 // bootSfxVolume is the UI sound volume in percent.
 func bootSfxVolume() int {
@@ -485,23 +547,21 @@ const bootSfxMaxQueued = 150 * time.Millisecond
 
 // bootSfxPlay queues one UI sound at the user's volume.
 func bootSfxPlay(kind bootSfxKind) {
-	if kind < 0 || kind >= bootSfxKindCount || !bootSfxEnabled() || quietModeOn() {
-		return
-	}
-	// A ringing alarm owns the speaker: its own snooze/dismiss sounds play once
-	// the ring has stopped.
-	if alarmFiringActive() {
+	bootSfxPlayKindAt(kind, bootSfxVolume())
+}
+
+// bootSfxPlayKindAt plays one of the family at percent of full scale: a
+// notification has a volume of its own (notifVolumeKey), so its by-event tock
+// does not have to follow the interface clicks' level.
+func bootSfxPlayKindAt(kind bootSfxKind, percent int) {
+	if kind < 0 || kind >= bootSfxKindCount {
 		return
 	}
 	bootSfxPrepare()
 	if !audioAvailable {
 		return
 	}
-	pcm := bootSfxBank.pcm[kind]
-	if len(pcm) == 0 {
-		return
-	}
-	bootSfxPlayPcm(pcm)
+	bootSfxPlaySound(bootSfxBank.pcm[kind], percent)
 }
 
 // bootSfxScale applies the UI sound level to a rendered sound, same curve as
@@ -531,10 +591,29 @@ func bootSfxScale(pcm []byte, level int) []byte {
 // sync as the synthesized tocks — so a sound chosen from the family plays
 // exactly like an error or success tock does.
 func bootSfxPlayPcm(pcm []byte) {
-	if len(pcm) == 0 {
+	bootSfxPlayPcmAt(pcm, bootSfxVolume())
+}
+
+// bootSfxPlayPcmAt is bootSfxPlayPcm at a level of its own: the shared queue,
+// level, TTS mix and LED sync, scaled to percent of full scale.
+func bootSfxPlayPcmAt(pcm []byte, percent int) {
+	bootSfxPrepare()
+	if !audioAvailable {
 		return
 	}
-	if !bootSfxEnabled() || quietModeOn() {
+	bootSfxPlaySound(pcm, percent)
+}
+
+// bootSfxPlaySound queues one rendered UI sound at percent of full scale. It
+// answers to the interface-sounds switch and Quiet Mode, never to the level:
+// a sound at 0 percent is simply not played (bootSfxScale), which is what
+// keeps the interface clicks silent at level 0 without also silencing a
+// notification that has a volume of its own.
+func bootSfxPlaySound(pcm []byte, percent int) {
+	if len(pcm) == 0 || percent <= 0 {
+		return
+	}
+	if bootSfxMuted.Load() || quietModeOn() {
 		return
 	}
 	// A ringing alarm owns the speaker: its own snooze/dismiss sounds play once
@@ -546,7 +625,10 @@ func bootSfxPlayPcm(pcm []byte) {
 	if !audioAvailable {
 		return
 	}
-	data := bootSfxScale(pcm, bootSfxVolume())
+	data := bootSfxScale(pcm, percent)
+	if len(data) == 0 {
+		return
+	}
 	if ttsMixUISound(data) {
 		return
 	}
@@ -564,6 +646,12 @@ func bootSfxPlayPcm(pcm []byte) {
 // the UI sound device at the user's volume — the path a notification's chosen
 // sound takes (notifPlayFeedback).
 func bootSfxPlayScore(score soundScore) {
+	bootSfxPlayScoreAt(score, bootSfxVolume())
+}
+
+// bootSfxPlayScoreAt is bootSfxPlayScore at a level of its own (the
+// notification volume).
+func bootSfxPlayScoreAt(score soundScore, percent int) {
 	bootSfxPrepare()
 	if !audioAvailable {
 		return
@@ -576,7 +664,7 @@ func bootSfxPlayScore(score soundScore) {
 	if len(wav) < 44 || string(wav[0:4]) != "RIFF" {
 		return
 	}
-	bootSfxPlayPcm(wav[44:])
+	bootSfxPlayPcmAt(wav[44:], percent)
 }
 
 // Each Play* helper also fires the matching vibration pulse from haptics.go.
@@ -625,7 +713,25 @@ func PlayErrorSound() {
 // tock — unless the user chose another sound with the notification-sound
 // setting (notifSound), which is then rendered from its score and played like
 // any other UI sound; the haptic follows the same error/success switch.
+//
+// All of it plays at the notification volume (notifVolumeKey), which is its
+// own setting: a message can be loud while the interface clicks stay quiet.
 func notifPlayFeedback(c *Config, kind ToastKind) {
+	level := notifVolumePercent()
+	// A track from the user's music, when the setting names one: it is
+	// decoded in the background (soundmusic.go), so it plays from the next
+	// notification after the setting is made and not on the render thread's
+	// time.
+	if track := notifSoundIn(c); soundMusicIsTrack(track) {
+		musicSoundPlayAt(track, level)
+		switch kind {
+		case ToastKindError, ToastKindWarning:
+			playHaptic(hapticErrorPulse)
+		case ToastKindSuccess, ToastKindSwitch:
+			playHaptic(hapticSuccessPulse)
+		}
+		return
+	}
 	var score soundScore
 	var haveScore bool
 	if sc, found := notifSoundScore(c); found {
@@ -634,18 +740,56 @@ func notifPlayFeedback(c *Config, kind ToastKind) {
 	switch kind {
 	case ToastKindError, ToastKindWarning:
 		if haveScore {
-			bootSfxPlayScore(score)
+			bootSfxPlayScoreAt(score, level)
 			playHaptic(hapticErrorPulse)
 			return
 		}
-		PlayErrorSound()
+		bootSfxPlayKindAt(bootSfxError, level)
+		playHaptic(hapticErrorPulse)
 	case ToastKindSuccess, ToastKindSwitch:
 		if haveScore {
-			bootSfxPlayScore(score)
+			bootSfxPlayScoreAt(score, level)
 			playHaptic(hapticSuccessPulse)
 			return
 		}
-		PlaySuccessSound()
+		bootSfxPlayKindAt(bootSfxSuccess, level)
+		playHaptic(hapticSuccessPulse)
+	}
+}
+
+// notifChatScore is the sound a chat message makes while the panel is idle
+// when the setting names no sound of its own: a soft chime, because a message
+// is neither an error nor a success. ok is false when a track is chosen
+// instead (the caller plays the file).
+func notifChatScore(c *Config) (soundScore, bool) {
+	if soundMusicIsTrack(notifSoundIn(c)) {
+		return soundScore{}, false
+	}
+	if score, found := notifSoundScore(c); found {
+		return score, true
+	}
+	score, err := soundPackScore("chime")
+	if err != nil {
+		return soundScore{}, false
+	}
+	return score, true
+}
+
+// notifPlayChatNote is the sound an incoming chat message makes while the
+// panel is idle (screensaver.go's note feed): the notification sound at the
+// notification volume, or the soft chime above when the setting is by event.
+// It is called from the chat goroutines, so nothing here waits on a decoder or
+// on the render thread.
+func notifPlayChatNote(c *Config) {
+	level := notifVolumePercent()
+	if !bootSfxMuted.Load() && !quietModeOn() && level > 0 {
+		if track := notifSoundIn(c); soundMusicIsTrack(track) {
+			musicSoundPlayAt(track, level)
+			return
+		}
+		if score, ok := notifChatScore(c); ok {
+			bootSfxPlayScoreAt(score, level)
+		}
 	}
 }
 

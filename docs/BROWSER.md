@@ -510,7 +510,7 @@ web** row in Home search (its second line names the engine too), and the
 | Startpage | `www.startpage.com/sp/search?query=` | May show a verification challenge, including on its home page |
 | Google | `www.google.com/search?q=` | No results — see [Google needs a full web browser](#google-needs-a-full-web-browser) |
 | Bing | `www.bing.com/search?q=` | Results; its links are unwrapped (see [Result links](#result-links)) |
-| Brave Search | `search.brave.com/search?q=` | Results |
+| Brave Search | `search.brave.com/search?q=` | One result and empty space: its scripts draw the list |
 | Yahoo | `search.yahoo.com/search?p=` | Results |
 | Mojeek | `www.mojeek.com/search?q=` | Results |
 | Wikipedia | `en.m.wikipedia.org/w/index.php?search=` | Opens the article when a title matches |
@@ -522,8 +522,12 @@ mobile layout; closed navigation drawers stay out of the page's reading flow.
 Its main-page cards use the single-column breakpoint at handheld text sizes.
 
 Search engines change what they send a small browser without notice. JukaHub
-recognizes Startpage's current verification page and offers Brave Search or a
-full browser instead of displaying a page stuck at “Verifying your request”.
+recognizes Startpage's current verification page and offers DuckDuckGo Lite or
+a full browser instead of displaying a page stuck at “Verifying your request”.
+That alternate engine is DuckDuckGo Lite because its results page renders
+completely here, while a search sent to Brave Search comes back as one result
+above an empty column: its list is drawn by scripts this reader only partly
+runs.
 DuckDuckGo and Mojeek can also show puzzles after many searches from one
 address; the column is what each sent when this was written, not a promise.
 
@@ -563,10 +567,10 @@ Startpage currently returns an Anubis verification challenge to JukaHub's
 reader for its home page and results pages. The challenge needs a full browser
 and its own verification process; JukaHub cannot render search results from
 that response. The reader detects it before running page scripts and shows a
-card instead. **Open Brave Search** opens Brave's start page from a challenged
-Startpage home page; **Search on Brave Search** carries over the words from a
-challenged Startpage search. **Always use Brave Search** changes the search
-engine. A PC can open Startpage in its web browser. Reload asks Startpage
+card instead. **Open DuckDuckGo** opens DuckDuckGo Lite's home page from a
+challenged Startpage home page; **Search on DuckDuckGo** carries over the words
+from a challenged Startpage search. **Always use DuckDuckGo** changes the
+search engine. A PC can open Startpage in its web browser. Reload asks Startpage
 again in case its response changes.
 
 ### Google needs a full web browser
@@ -589,11 +593,11 @@ check exists to catch, so the reader does not try. It recognises Google's
 answer before running any of its scripts — they would only spend the page's
 script budget to end on the same wall — and shows a card instead:
 
-* On the handheld, **Search on Brave Search** runs the same words there;
-  **Always use Brave Search** also makes it the search engine; **Change engine**
-  opens Settings → Browser.
+* On the handheld, **Search on DuckDuckGo** runs the same words on DuckDuckGo
+  Lite, whose page is made for a simple browser; **Always use DuckDuckGo** also
+  makes it the search engine; **Change engine** opens Settings → Browser.
 * On a PC, **Open in web browser** hands the search to the desktop's own
-  browser, which runs Google's scripts; **Search on Brave Search** and **Change
+  browser, which runs Google's scripts; **Search on DuckDuckGo** and **Change
   engine** follow it.
 
 Google stays on the list because its home page loads (so it works as a home

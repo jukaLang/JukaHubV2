@@ -775,6 +775,7 @@ func SetLEDSync(on bool) error {
 	ledSyncDone = done
 	ledSyncDevices = devs
 	go runLEDLoop(stop, done, prev, devs)
+	startLEDWakeWatch()
 	return nil
 }
 

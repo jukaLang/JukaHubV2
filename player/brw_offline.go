@@ -712,7 +712,7 @@ func brwDrawCard(r *sdl.Renderer, config *Config, page sdl.Rect, f brwFailure) {
 	textH := titleH + 6 + int32(len(lines))*lineH + 6 + smallH
 	headH := max(badgeSize, textH)
 	// The wall card stacks too: its first button carries a longer label
-	// ("Search on Brave Search") than a third of the row holds.
+	// ("Search on DuckDuckGo") than a third of the row holds.
 	stacked := (offline || f.Kind == brwFailWall) && !compact && len(buttons) == 3
 	buttonsH := rowH
 	if stacked {

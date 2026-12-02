@@ -266,6 +266,13 @@ one toast, **Wi-Fi is still reconnecting…**; open the Wi-Fi page to see why
 `wifi: back online 6.2 s after wake (reconnect sent)`. None of this has been
 timed on a Smart Pro yet.
 
+Only a device sleep gets this treatment. If a heavy game starves JukaHub until
+the system stops it for a while (the log says `wake: JukaHub was stopped for 17s
+(the system kept running)`), the radio was never turned off: JukaHub asks the
+connectivity probe for a fresh answer, but opens no reconnect window, sends no
+supplicant nudge and cancels no request, and the keeper keeps watching the
+radio instead of standing aside for a minute.
+
 ## Windows
 
 Windows has no `wpa_supplicant`, no `/sys/class/net` and no `/proc/net/wireless`,

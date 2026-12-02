@@ -23,7 +23,7 @@ func TestStartpageVerificationOffersUsableSearch(t *testing.T) {
 		t.Fatalf("search words lost from challenge: %+v", f)
 	}
 	alt := brwWallAltEngine()
-	if alt.ID != "brave" || brwEngineAddress(alt, brwSearchQueryOf(f.URL)) != "https://search.brave.com/search?q=cnn" {
+	if alt.ID != "duckduckgo" || brwEngineAddress(alt, brwSearchQueryOf(f.URL)) != "https://lite.duckduckgo.com/lite/?q=cnn" {
 		t.Fatalf("verification alternate = %+v", alt)
 	}
 	if strings.Contains(f.Detail, "Google's results") {
@@ -38,7 +38,7 @@ func TestStartpageHomeChallengeAndOrdinaryPage(t *testing.T) {
 	if !ok || brwSearchQueryOf(f.URL) != "" {
 		t.Fatalf("home challenge = %+v, recognized %v", f, ok)
 	}
-	if got := brwEngineAddress(brwWallAltEngine(), brwSearchQueryOf(f.URL)); got != "https://search.brave.com/" {
+	if got := brwEngineAddress(brwWallAltEngine(), brwSearchQueryOf(f.URL)); got != "https://lite.duckduckgo.com/lite/" {
 		t.Fatalf("alternate home = %q", got)
 	}
 	if _, ok := brwSearchWall(home, landed, []byte(`<html><body>Startpage home</body></html>`)); ok {
@@ -54,7 +54,7 @@ func TestStartpageHomeChallengeAndOrdinaryPage(t *testing.T) {
 // actually sends instead of results: a 200 at /search whose only usable part is
 // a meta refresh to the enable-JavaScript page, that page itself when the
 // refresh is followed, and the /sorry CAPTCHA redirect. Each must become the
-// reader's card — with the search words kept for the Brave fallback — rather
+// reader's card — with the search words kept for the DuckDuckGo fallback — rather
 // than a page that reads as empty results.
 func TestGoogleRobotCheckIsRecognizedInEveryShape(t *testing.T) {
 	requested := "https://www.google.com/search?q=cnn&hl=en"
@@ -128,10 +128,10 @@ func TestVerificationCardNamesHomeAndSearchActions(t *testing.T) {
 		}
 		return ""
 	}
-	if got := label(brwWallButtons(false)); got != "Open Brave Search" {
+	if got := label(brwWallButtons(false)); got != "Open DuckDuckGo" {
 		t.Fatalf("home action = %q", got)
 	}
-	if got := label(brwWallButtons(true)); got != "Search on Brave Search" {
+	if got := label(brwWallButtons(true)); got != "Search on DuckDuckGo" {
 		t.Fatalf("search action = %q", got)
 	}
 }

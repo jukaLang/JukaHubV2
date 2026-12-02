@@ -644,13 +644,21 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 		default:
 			detail = "The game printed its own failed-start code " + gameCode + " and ended before it drew a frame."
 		}
-		reinstall := "Reinstall the game"
+		// Reinstalling is the advice for a game whose files may be bad. An
+		// OldBits game that starts from the Hub's own menu is not that case:
+		// the same install runs there and not from JukaHub's list, so JukaHub's
+		// launch is missing something the Hub gives it, and a reinstall cannot
+		// change that (JH-49UVPR: Desa started from OldBits Hub and ended at
+		// once with its own code from JukaHub's list).
+		detail += " That is the game's own program refusing to start, not JukaHub stopping it."
 		if isOldBits {
-			reinstall = "Reinstall the game in OldBits Hub"
+			detail += " If it starts from OldBits Hub's own menu, the Hub gives the game something" +
+				" JukaHub's launch does not: send the log below with a bug report, and PortMaster's" +
+				" Discord (#port-help) can read it. Otherwise reinstall the game and try it again."
+		} else {
+			detail += " Reinstall the game and try it again; if it still stops, send the log below" +
+				" with a bug report — PortMaster's Discord (#port-help) can read it."
 		}
-		detail += " That is the game's own program refusing to start, not JukaHub stopping it." +
-			" " + reinstall + " and try it again; if it still stops, send the log below" +
-			" with a bug report — PortMaster's Discord (#port-help) can read it."
 		line := hubEnd
 		if line == "" {
 			line = gameCode

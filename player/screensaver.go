@@ -42,8 +42,11 @@ const (
 	ssChatShown     = 3
 )
 
-// noteScreensaverChat records an incoming message for the idle screen. It is
-// deliberately cheap and callable from the Discord goroutine.
+// noteScreensaverChat records an incoming message for the idle screen and, when
+// the panel is idle, says so out loud: a message that only writes a line on a
+// screen nobody is looking at is a message that goes unheard. It is
+// deliberately cheap and callable from the Discord goroutine; the sound is the
+// notification sound at the notification volume (sound.go's notifPlayChatNote).
 func noteScreensaverChat(sender, text string) {
 	sender = strings.TrimSpace(sender)
 	text = strings.TrimSpace(text)
@@ -51,10 +54,15 @@ func noteScreensaverChat(sender, text string) {
 		return
 	}
 	ssChatFeed.mu.Lock()
-	defer ssChatFeed.mu.Unlock()
 	ssChatFeed.notes = append(ssChatFeed.notes, ssChatNote{sender: sender, text: text, at: time.Now()})
 	if len(ssChatFeed.notes) > ssChatFeedLimit {
 		ssChatFeed.notes = ssChatFeed.notes[len(ssChatFeed.notes)-ssChatFeedLimit:]
+	}
+	ssChatFeed.mu.Unlock()
+	// Only while the screen is idle: awake, the message is a folder's unread
+	// badge and its own toast already sounded.
+	if screensaverAsleep() {
+		notifPlayChatNote(appConfig)
 	}
 }
 

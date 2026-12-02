@@ -64,6 +64,10 @@ package main
 // Dreamcast (with NAOMI and Atomiswave), Saturn, Jaguar, N64 and DS. The
 // Smart Pro S plays those without it.
 //
+// Ports joined on 2026-12-02 (JH-K7NKHB): a heavy port plays on the stock
+// system and not beside JukaHub, whose own 110–140 MB of a 1 GB handheld's RAM
+// are what the port is short of (xboxBoostPortKind, xboxBoostPortsNeedMemory).
+//
 // Settings → Games & emulators → "Heavy-game boost" (xboxBoost, on by default;
 // the key keeps its first name) turns it off. On a PC, and on the handheld for
 // every other game, nothing here runs.
@@ -251,18 +255,64 @@ func xboxBoostSystemIn(system string, consoles, folders map[string]bool) bool {
 
 // xboxBoostKindForPort is a port launch's kind: GreenOvercast, by its script's
 // name or its port.json folder — the X1 pill, Cloud Gaming and the library's
-// Ports row all start it through startPortScript.
+// Ports row all start it through startPortScript — and a game port, by
+// xboxBoostPortKind, where the RAM makes the difference (xboxBoostPortsNeedMemory).
 func xboxBoostKindForPort(script string) xboxBoostKind {
 	if !xboxBoostSupported() {
 		return xboxBoostNone
 	}
+	kind := xboxBoostPortKind(script)
+	if kind == xboxBoostGame && !xboxBoostPortsNeedMemory() {
+		return xboxBoostNone
+	}
+	return kind
+}
+
+// xboxBoostPortsNeedMemory reports whether JukaHub's own share of the RAM is
+// worth a port's: 1 GB handhelds (Smart Pro, Brick), where a heavy port beside
+// JukaHub runs out of memory and into the card's swap file. JH-K7NKHB:
+// Streets of Rage 4 started with 572 MB available, was at 29 MB two minutes in,
+// and the UI thread stalled for 1m44s while every frame faulted pages back from
+// a 3.8 GB swap file at 27 MB/s — the same port plays on the stock system,
+// which has no JukaHub resident and no swap file. A 2 GB handheld has the room
+// to leave its ports alone (they still keep the launcher's own settings).
+// Any goroutine: /proc/meminfo.
+func xboxBoostPortsNeedMemory() bool {
+	total := xboxBoostRAMTotalMB()
+	return total > 0 && total < xboxBoostPortRAMLimitMB
+}
+
+// xboxBoostRAMTotalMB is the device's RAM in MB (a seam for the test).
+var xboxBoostRAMTotalMB = func() uint64 { return readProcMeminfo().MemTotal / 1024 }
+
+// xboxBoostPortRAMLimitMB is where a handheld stops counting as 1 GB: the
+// Smart Pro and the Brick report 974–990 MB.
+const xboxBoostPortRAMLimitMB = 1500
+
+// xboxBoostPortKind is the kind a port's script asks for, before the handheld
+// and the switch are checked, so the rule can be tested on any machine.
+func xboxBoostPortKind(script string) xboxBoostKind {
 	if x1PortName(filepath.Base(script)) {
 		return xboxBoostStream
 	}
 	if dir := portMetaFor(script).Dir; dir != "" && x1PortName(filepath.Base(dir)) {
 		return xboxBoostStream
 	}
-	return xboxBoostNone
+	// OldBits' own menu is a launcher for the games, not one of them.
+	if filepath.Base(script) == oldBitsHubScriptName {
+		return xboxBoostNone
+	}
+	// Every other port is a native game — a console game recompiled to run
+	// here (OldBits' Xbox, PS2 and GameCube builds), a PortMaster port (Unity
+	// and Unreal games among them, Streets of Rage 4 above), or a game the
+	// card runs directly. The stock system starts one with nothing else
+	// loaded; under JukaHub it competes with JukaHub's own 110–140 MB, its
+	// textures and its wake word for the same 1 GB — the Hub's own menu even
+	// runs its game at nice -19 (OldBits Hub.sh), which is not what JukaHub's
+	// list gave it (JH-49UVPR). The boost gives back what JukaHub holds and
+	// steps JukaHub's threads behind the game, so a port gets the handheld the
+	// stock system gives it.
+	return xboxBoostGame
 }
 
 // xboxBoostHolds reports whether target's launch is the boost's: its power

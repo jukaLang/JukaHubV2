@@ -32,7 +32,12 @@ package main
 //
 // Auto (the default) assigns nothing: games take what is free, as before
 // (Heavy-game boost still empties JukaHub's caches for the heaviest), and
-// Wine guesses the card's memory from the GPU it finds.
+// Wine guesses the card's memory from the GPU it finds. On a memory-tight
+// handheld Auto still takes the hand-over: a game, emulator or port that
+// starts with less than the memory watcher's floor plus its margin free
+// (260 MB on the 1 GB models) gets the same emptying, because a hub parked
+// behind it in 30 MB of MemAvailable has the kernel swapping the game's own
+// pages to the card (JH-K7NKHB).
 //
 // The stops run from 64 MB to half the RAM (512 MB on the 1 GB handhelds). A
 // bigger number set by hand still reaches Wine; the room kept is capped at

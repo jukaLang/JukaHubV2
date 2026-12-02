@@ -104,8 +104,9 @@ func mediaPublishModelForTest(t *testing.T, m *mlibModel) {
 }
 
 // mediaHubTestLibraryModel is a library of every card kind the Library draws:
-// films (one part-watched), shows with episodes (one part-watched), an album
-// with songs (one of them unprobed) and an untagged film.
+// films (one part-watched, one finished), shows with episodes (one part-watched,
+// one finished), an album with songs (one of them unprobed) and an untagged
+// film.
 func mediaHubTestLibraryModel() *mlibModel {
 	items := []mlibItem{
 		{Path: "C:/Movies/Heat.mkv", Title: "Heat", Video: true, Year: 1995, Duration: 170 * 60, Added: 12},
@@ -120,6 +121,10 @@ func mediaHubTestLibraryModel() *mlibModel {
 	}
 	items[0].Position = 40 * 60
 	items[4].Position = 20 * 60
+	// A finished film says "Watched" instead of its length, and a finished
+	// episode inside its show adds the word to its place.
+	items[1].Position, items[1].Played = items[1].Duration, 11
+	items[3].Position, items[3].Played = items[3].Duration, 10
 	return mlibBuildModel(items, nil)
 }
 
@@ -194,6 +199,30 @@ func TestMediaHubSectionLinesFitCards(t *testing.T) {
 		}
 		for i := range grid {
 			mediaCardTestFit(t, canvas.name+" trending grid", &grid[i], gridW)
+		}
+
+		// An open show or album is the same grid, so its cards have the same
+		// room: check the "Watched" line of an episode and the track line of a
+		// song there too.
+		m := mlibCurrentModel()
+		if m == nil || len(m.shows) == 0 || len(m.albums) == 0 {
+			t.Fatalf("%s: the library model was not published", canvas.name)
+		}
+		drills := []struct {
+			name  string
+			cards []mediaCard
+		}{
+			{"show list", mlibDrillCards(mlibDrill{kind: mlibCardShow, key: m.shows[0].key})},
+			{"album list", mlibDrillCards(mlibDrill{kind: mlibCardAlbum, key: m.albums[0].key})},
+			{"all films", mlibDrillCards(mlibDrill{kind: mlibCardAllMovies})},
+		}
+		for _, d := range drills {
+			if len(d.cards) == 0 {
+				t.Fatalf("%s: the %s is empty", canvas.name, d.name)
+			}
+			for i := range d.cards {
+				mediaCardTestFit(t, canvas.name+" "+d.name, &d.cards[i], gridW)
+			}
 		}
 	}
 }

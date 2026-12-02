@@ -5,6 +5,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -201,8 +203,8 @@ func TestJSONStoreMigrationReencryptsLegacyValues(t *testing.T) {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if n := migrateSecretJSONTrees([]string{root}, ""); n != 1 {
-		t.Fatalf("migrated %d files, want 1", n)
+	if n, complete, reason := migrateSecretJSONTrees([]string{root}, ""); n != 1 || !complete || reason != "" {
+		t.Fatalf("migrated %d files (complete %v, reason %q), want 1, true, \"\"", n, complete, reason)
 	}
 	var got map[string]interface{}
 	raw, err := os.ReadFile(path)
@@ -219,6 +221,305 @@ func TestJSONStoreMigrationReencryptsLegacyValues(t *testing.T) {
 	}
 	if plain, err := DecryptString(value); err != nil || plain != "mail-password" {
 		t.Fatalf("resealed value = %q, %v", plain, err)
+	}
+}
+
+func TestSecretStoreMigrationMarkerIsPerKey(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), secretStoreMigrationMarker)
+	if secretStoreMigrationDoneAt(marker, "device-one") {
+		t.Fatal("a missing marker reported the sweep as finished")
+	}
+	if err := markSecretStoreMigrationDoneAt(marker, "device-one"); err != nil {
+		t.Fatal(err)
+	}
+	if !secretStoreMigrationDoneAt(marker, "device-one") {
+		t.Fatal("the finished mark was not read back")
+	}
+	if complete, reason, ok := secretStoreMigrationStateAt(marker, "device-one"); !ok || !complete || reason != "" {
+		t.Fatalf("complete mark = %v, %q, %v", complete, reason, ok)
+	}
+	if secretStoreMigrationDoneAt(marker, "device-two") {
+		t.Fatal("a mark for another key skipped the sweep")
+	}
+	if err := markSecretStoreMigrationAt(marker, "device-two", false, "file limit (400)"); err != nil {
+		t.Fatal(err)
+	}
+	if !secretStoreMigrationDoneAt(marker, "device-two") {
+		t.Fatal("a partial mark did not stop the repeating sweep")
+	}
+	if complete, reason, ok := secretStoreMigrationStateAt(marker, "device-two"); !ok || complete || reason != "file limit (400)" {
+		t.Fatalf("partial mark = %v, %q, %v", complete, reason, ok)
+	}
+}
+
+func TestSecretStoreMigrationDirectOnly(t *testing.T) {
+	useTestSecretKey(t)
+	legacy, err := EncryptStringWithKey("top-token", legacySecretKeyForTest(), "default-v3-enhanced")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	nested := filepath.Join(root, "packages", "nested.json")
+	if err := os.MkdirAll(filepath.Dir(nested), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	top := map[string]interface{}{"token": legacy}
+	raw, _ := json.Marshal(top)
+	if err := os.WriteFile(filepath.Join(root, "jukauser.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nested, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	changed, complete, reason := migrateSecretJSONDirect(root, "")
+	if changed != 1 || !complete || reason != "" {
+		t.Fatalf("direct pass migrated %d files (complete %v, reason %q), want 1, true, \"\"", changed, complete, reason)
+	}
+	for _, c := range []struct {
+		path string
+		want string
+	}{
+		{filepath.Join(root, "jukauser.json"), "ENC:device-"},
+		{nested, legacy},
+	} {
+		data, err := os.ReadFile(c.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), c.want) {
+			t.Fatalf("%s = %s, want %s", c.path, data, c.want)
+		}
+	}
+}
+
+func TestSecretStoreMigrationOversizedStoreIsIncomplete(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "huge.json"), make([]byte, (4<<20)+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if changed, complete, reason := migrateSecretJSONTrees([]string{dir}, ""); changed != 0 || complete || !strings.Contains(reason, "over the") {
+		t.Fatalf("oversized store: changed %d, complete %v, reason %q; want 0, false, over-limit", changed, complete, reason)
+	}
+}
+
+// secretStoreTestPlatform points P().DataDir at a temporary folder, so the
+// startup path never reads or writes the developer's real data folder.
+type secretStoreTestPlatform struct {
+	trimuiLinuxPlatform
+	dir string
+}
+
+func (p secretStoreTestPlatform) DataDir() (string, error) { return p.dir, nil }
+
+// takeDeferredStartupTask removes the named task from the real post-first-frame
+// queue and returns it. Tests run only their own task, not unrelated warm-up
+// work queued by package init.
+func takeDeferredStartupTask(name string) func() {
+	deferredStartup.mu.Lock()
+	defer deferredStartup.mu.Unlock()
+	for i, task := range deferredStartup.tasks {
+		if task.name != name {
+			continue
+		}
+		fn := task.fn
+		deferredStartup.tasks = append(deferredStartup.tasks[:i], deferredStartup.tasks[i+1:]...)
+		return fn
+	}
+	return nil
+}
+
+func TestStartupSecretMigrationIsOneTimeAndStillChecksConfig(t *testing.T) {
+	useTestSecretKey(t)
+	root := t.TempDir()
+	data := filepath.Join(root, "data")
+	if err := os.MkdirAll(data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prev := platform
+	platform = secretStoreTestPlatform{dir: data}
+	t.Cleanup(func() { platform = prev })
+	t.Chdir(root)
+
+	legacy, err := EncryptStringWithKey("mail-password", legacySecretKeyForTest(), "default-v3-enhanced")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string, doc map[string]interface{}) {
+		t.Helper()
+		raw, _ := json.Marshal(doc)
+		if err := os.WriteFile(filepath.Join(root, name), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("jukauser.json", map[string]interface{}{"password": legacy})
+	write(filepath.Join("data", "mail.json"), map[string]interface{}{"password": legacy})
+
+	configPath := filepath.Join(root, "jukaconfig.json")
+	for takeDeferredStartupTask("secret-store-migration") != nil {
+	}
+	migrateStoredSecretsAtStartup(nil, configPath)
+	for _, path := range []string{filepath.Join(root, "jukauser.json"), filepath.Join(data, "mail.json")} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), legacy) {
+			t.Fatalf("%s was swept before the first frame: %s", path, raw)
+		}
+	}
+	task := takeDeferredStartupTask("secret-store-migration")
+	if task == nil {
+		t.Fatal("the first start did not queue the secret-store sweep")
+	}
+	task()
+	for _, path := range []string{filepath.Join(root, "jukauser.json"), filepath.Join(data, "mail.json")} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), "ENC:device-") {
+			t.Fatalf("%s was not resealed on the first startup: %s", path, raw)
+		}
+	}
+	if !secretStoreMigrationDoneAt(filepath.Join(data, secretStoreMigrationMarker), deviceKeyID(cryptoKey)) {
+		t.Fatal("a complete first sweep was not marked finished")
+	}
+
+	// A file that appears after the one-time pass is left for its own save path;
+	// the marker is what keeps every later start fast.
+	write(filepath.Join("data", "late.json"), map[string]interface{}{"password": legacy})
+	cfg := &Config{ChannelProfile: ChannelProfileConfig{Token: legacy}}
+	migrateStoredSecretsAtStartup(cfg, configPath)
+	if task := takeDeferredStartupTask("secret-store-migration"); task != nil {
+		t.Fatal("a later start queued the one-time sweep again")
+	}
+	if !strings.HasPrefix(cfg.ChannelProfile.Token, "ENC:device-") {
+		t.Fatal("the config was not checked when the tree sweep was skipped")
+	}
+	raw, err := os.ReadFile(filepath.Join(data, "late.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), legacy) {
+		t.Fatal("the second startup swept a store after the marker was written")
+	}
+}
+
+func TestSecretStoreMigrationIncompleteStateIsTerminal(t *testing.T) {
+	cases := []struct {
+		name    string
+		prepare func(t *testing.T, root string)
+		want    string
+	}{
+		{
+			name: "file limit",
+			prepare: func(t *testing.T, root string) {
+				t.Helper()
+				for i := 0; i <= secretStoreMigrationLimit; i++ {
+					path := filepath.Join(root, fmt.Sprintf("store-%03d.json", i))
+					if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			},
+			want: "file limit",
+		},
+		{
+			name: "oversized store",
+			prepare: func(t *testing.T, root string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(root, "huge.json"), make([]byte, (4<<20)+1), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "over the",
+		},
+		{
+			name: "unreadable file",
+			prepare: func(t *testing.T, root string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(root, "mail.json"), []byte(`{"token":"x"}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				prev := secretStoreReadFile
+				secretStoreReadFile = func(string) ([]byte, error) { return nil, errors.New("permission denied") }
+				t.Cleanup(func() { secretStoreReadFile = prev })
+			},
+			want: "permission denied",
+		},
+		{
+			name: "damaged JSON",
+			prepare: func(t *testing.T, root string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(root, "mail.json"), []byte("{"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "damaged JSON",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			useTestSecretKey(t)
+			root := t.TempDir()
+			data := t.TempDir()
+			prevPlatform := platform
+			platform = secretStoreTestPlatform{dir: data}
+			t.Cleanup(func() { platform = prevPlatform })
+			tc.prepare(t, root)
+			keyID := deviceKeyID(cryptoKey)
+			for takeDeferredStartupTask("secret-store-migration") != nil {
+			}
+
+			runSecretStoreMigration("", keyID, []string{root}, nil)
+			marker := filepath.Join(data, secretStoreMigrationMarker)
+			complete, reason, ok := secretStoreMigrationStateAt(marker, keyID)
+			if !ok || complete || !strings.Contains(reason, tc.want) {
+				t.Fatalf("marker = complete %v, reason %q, ok %v; want partial reason containing %q", complete, reason, ok, tc.want)
+			}
+			rawMarker, err := os.ReadFile(marker)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(rawMarker), "legacy-secret") {
+				t.Fatalf("marker contains secret material: %s", rawMarker)
+			}
+
+			late := filepath.Join(root, "late.json")
+			lateBody := []byte(`{"token":"legacy-secret"}`)
+			if err := os.WriteFile(late, lateBody, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			runSecretStoreMigration("", keyID, []string{root}, nil)
+			raw, err := os.ReadFile(late)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(raw) != string(lateBody) {
+				t.Fatal("a partial marker did not stop the sweep from repeating")
+			}
+		})
+	}
+}
+
+func TestStartupPartialMarkerDoesNotQueueSweep(t *testing.T) {
+	useTestSecretKey(t)
+	root := t.TempDir()
+	data := t.TempDir()
+	prevPlatform := platform
+	platform = secretStoreTestPlatform{dir: data}
+	t.Cleanup(func() { platform = prevPlatform })
+	t.Chdir(root)
+	keyID := deviceKeyID(cryptoKey)
+	marker := filepath.Join(data, secretStoreMigrationMarker)
+	if err := markSecretStoreMigrationAt(marker, keyID, false, "file limit (400)"); err != nil {
+		t.Fatal(err)
+	}
+	for takeDeferredStartupTask("secret-store-migration") != nil {
+	}
+	migrateStoredSecretsAtStartup(nil, filepath.Join(root, "jukaconfig.json"))
+	if task := takeDeferredStartupTask("secret-store-migration"); task != nil {
+		t.Fatal("a partial marker queued the sweep again")
 	}
 }
 

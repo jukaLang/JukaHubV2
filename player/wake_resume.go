@@ -36,6 +36,12 @@ package main
 // is slow (wifi_resume.go). When the internet answers, Juka's back-off is
 // forgotten and the community chat's gateway is reopened at once.
 //
+// A process that was merely stopped — a firmware that freezes the foreground
+// app, or a game that starved it — is not a sleep: the system kept running and
+// the radio was never turned off. Only the probe is asked for a fresh answer
+// then; no reconnect window, radio watcher or Juka cancel follows, because the
+// network (and the request in flight) is still there.
+//
 // Anything else that cares about a wake can subscribeWake (a channel, like
 // subscribeForegroundWake) or compare wakeCount with the count it last saw.
 
@@ -63,7 +69,7 @@ type wakeEvent struct {
 	Slept time.Duration
 	// Suspend is true for a system sleep. It is false only where the clocks
 	// can tell (Linux) that the system kept running while this process was
-	// stopped.
+	// stopped, which leaves the radio alone (see the top of this file).
 	Suspend bool
 }
 
@@ -185,11 +191,16 @@ func wakeNotice(ev wakeEvent) {
 	} else {
 		logInfo("wake", "JukaHub was stopped for %s (the system kept running)", ev.Slept.Round(time.Second))
 	}
-	netWakeNoted()
-	// A Juka request that went out before the sleep is asked again once the
-	// network answers, instead of holding the queue until its timeout.
-	chatAICancelForWake()
-	wifiResumeAfterWake()
+	netWakeNoted(ev.Suspend)
+	// A stopped process was not a sleep: the radio kept running, so there is
+	// no supplicant to nudge and no request that died with it. Only a real
+	// suspend closes the pooled connections and gets the radio watched.
+	if ev.Suspend {
+		// A Juka request that went out before the sleep is asked again once the
+		// network answers, instead of holding the queue until its timeout.
+		chatAICancelForWake()
+		wifiResumeAfterWake()
+	}
 	for _, ch := range subs {
 		select {
 		case ch <- struct{}{}:

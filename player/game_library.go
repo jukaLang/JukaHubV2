@@ -960,6 +960,14 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	if raGlibcApply(cmd, ragPlan) && rec != nil {
 		rec.Glibc = "JukaHub's glibc " + privateGlibcVersion + ", in a mount namespace of its own (" + ragPlan.why + ")"
 	}
+	// The child's PWD names the folder it starts in, not JukaHub's: a firmware
+	// launch script that builds a path from "$PWD" otherwise looks in
+	// JukaHub's own folder (childenv.go, JH-XXJVHM). Last, after every step
+	// that rewrites the environment.
+	if cmd.Env == nil {
+		cmd.Env = screenChildEnv(os.Environ())
+	}
+	cmd.Env = childEnvWithPWD(cmd.Env, cmd.Dir)
 	// Keep a launcher's own output for a crash that happens after the short
 	// diagnosis window too: the saved crash report reads it at exit.
 	diag.captureAny = true

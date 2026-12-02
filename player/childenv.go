@@ -193,6 +193,27 @@ func screenChildEnvFor(environ []string, appDir string) []string {
 	return childEnvStripApp(environ, appDir)
 }
 
+// childEnvWithPWD returns env with PWD set to dir, the folder the child really
+// starts in. A shell does not recompute PWD at start: `ash` and `bash` pass the
+// inherited value through, and only `cd` changes it. A firmware launch script
+// that builds a path from "$PWD" (CrossMix's default.sh and launch.sh do) then
+// looks in JukaHub's folder instead of its own system's, finds nothing and
+// exits — a game that never starts, with no missing file to report
+// (JH-XXJVHM: Sega CD on CrossMix ended in under two seconds).
+func childEnvWithPWD(env []string, dir string) []string {
+	if dir == "" {
+		return env
+	}
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if key, _, ok := strings.Cut(kv, "="); ok && key == "PWD" {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "PWD="+dir)
+}
+
 // childEnvLookup returns the value a child would see for name: the last
 // occurrence wins, the rule os/exec applies to a duplicated key.
 func childEnvLookup(environ []string, name string) (string, bool) {

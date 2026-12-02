@@ -326,6 +326,10 @@ func notifSoundOptionLabel(name, fallback string) string {
 	if strings.TrimSpace(name) == "" {
 		return fallback
 	}
+	// A track from the user's music is shown by its own name.
+	if track := soundMusicLabel(name); track != "" {
+		return track
+	}
 	for _, o := range notifSoundOptions() {
 		if strings.EqualFold(o.Value, strings.ToLower(strings.TrimSpace(name))) {
 			return o.Label
@@ -1176,15 +1180,49 @@ func setBuildSections() []setSection {
 						if !setUISoundsOn(c) {
 							return "Turn Interface sounds on to use it"
 						}
-						return "Which sound a notification plays; by event keeps the error and success tocks"
+						return "Which sound a notification plays: a preset, a track of your own, or by event for the error and success tocks"
 					},
 					Disabled: func(c *Config) bool { return !setUISoundsOn(c) },
 					Options:  func(*Config) []setOption { return notifSoundOptions() },
 					Current:  func(c *Config) int { return notifSoundOptionIndex(notifSoundIn(c)) },
 					Value:    func(c *Config) string { return notifSoundOptionLabel(notifSoundIn(c), "By event") },
+					// A opens the whole list, music included; Left/Right keeps
+					// stepping the presets.
+					Sheet:      func(*Config) []setOption { return soundChoiceSheetOptions("By event") },
+					SheetValue: func(c *Config) string { return soundChoiceSheetValue(notifSoundIn(c)) },
 					Choose: func(c *Config, value string) {
+						if value == soundMusicPickID {
+							soundMusicPickOpen(c, notifSoundKey)
+							return
+						}
 						notifSoundSet(c, value)
 						saveUserConfigDebounced(userConfigFromVariables(c))
+					},
+				},
+				{
+					// Its own level, so a message is heard over a game's music
+					// without the interface clicks getting louder as well
+					// (sound.go's notifVolumeKey).
+					ID: "notifVolume", Label: "Notification volume", Kind: setKindChoice, Quiet: true,
+					Detail: func(c *Config) string {
+						if !setUISoundsOn(c) {
+							return "Turn Interface sounds on to use it"
+						}
+						return "How loud a notification is; the interface clicks keep their own level"
+					},
+					Disabled: func(c *Config) bool { return !setUISoundsOn(c) },
+					Options:  func(*Config) []setOption { return setLevelOptions(0) },
+					Current:  func(c *Config) int { return setNearestStop(setLevelOptions(0), notifVolumePercent()) },
+					Choose: func(c *Config, value string) {
+						pct, err := strconv.Atoi(value)
+						if err != nil {
+							return
+						}
+						notifVolumeSetPrefs(c, pct)
+						saveUserConfigDebounced(userConfigFromVariables(c))
+						// Heard at the new level, with the sound a notification
+						// would use.
+						notifPlayChatNote(c)
 					},
 				},
 				{
@@ -1193,13 +1231,19 @@ func setBuildSections() []setSection {
 						if !setUISoundsOn(c) {
 							return "Turn Interface sounds on to use it"
 						}
-						return "Which sound the trophy chime plays; empty keeps the tier chime"
+						return "Which sound the trophy chime plays: a preset, a track of your own, or empty for the tier chime"
 					},
-					Disabled: func(c *Config) bool { return !setUISoundsOn(c) },
-					Options:  func(*Config) []setOption { return notifSoundOptions() },
-					Current:  func(c *Config) int { return notifSoundOptionIndex(trophySoundIn(c)) },
-					Value:    func(c *Config) string { return notifSoundOptionLabel(trophySoundIn(c), "Tier chime") },
+					Disabled:   func(c *Config) bool { return !setUISoundsOn(c) },
+					Options:    func(*Config) []setOption { return notifSoundOptions() },
+					Current:    func(c *Config) int { return notifSoundOptionIndex(trophySoundIn(c)) },
+					Value:      func(c *Config) string { return notifSoundOptionLabel(trophySoundIn(c), "Tier chime") },
+					Sheet:      func(*Config) []setOption { return soundChoiceSheetOptions("Tier chime") },
+					SheetValue: func(c *Config) string { return soundChoiceSheetValue(trophySoundIn(c)) },
 					Choose: func(c *Config, value string) {
+						if value == soundMusicPickID {
+							soundMusicPickOpen(c, trophySoundKey)
+							return
+						}
 						trophySoundSet(c, value)
 						saveUserConfigDebounced(userConfigFromVariables(c))
 					},

@@ -990,6 +990,55 @@ assertions. The MinGW subset is untouched and still passes when it is asked for
 (`ANDROIDRT_SMOKE_WSL=no`: 48 passed, 0 failed, 1 skipped — the Linux half
 it cannot run — exit 2).
 
+#### Store launch tests: default fixtures, and the Go skips that remain
+
+`player/apkstore_launch_test.go` now runs both store paths without any
+`JUKAHUB_*` environment. `TestApkStoreJavaProfileLaunchesRealChild` builds the
+host runner and `libhelper.so` from `androidrt/src` through WSL on Windows (or
+the local `cc` on Linux), adds `androidrt/tests/store-fixtures/java-fixture.apk`
+through `apkStoreAddProfile`, reads the profile back from the Games catalog,
+launches it through `launchGameProfile`, and checks the child's observed
+`mainlib=`, `java helper=lib/arm64-v8a/libhelper.so`,
+`libdir=<stage>/lib/arm64-v8a`, `bound 8 classes (15 with bytecode)` and exit 0.
+The Java fixture's helper is deliberately entry-less, so the store keeps the
+profile on the Java tier while still giving the interpreter a real ABI
+directory. `TestApkStoreNativeProfileLaunchesRealChild` takes
+`native-base.apk` (its manifest names `android.app.NativeActivity`) plus
+`libfixture.so` through the same store -> profile -> Play path; the child prints
+`NATIVE_FIXTURE mainlib=lib/arm64-v8a/libfixture.so` and the staged root it
+received, and those lines are the assertions. The focused
+`androidPakMainLib`/`buildAndroidPakCommand` check (a profile base name must
+never be exported) remains in the Java test. The committed APKs are
+reproducible with `player/androidrt/tests/store-fixtures/make-fixtures.sh`
+(which calls `python3 player/androidrt/tests/smoke/mkdex.py <out> [activity]`);
+the runner and native/helper `.so` files are built by
+`player/androidrt/tests/store-fixtures/build.sh`. A host with no WSL compiler
+and no local Linux `cc` fails these tests with that reason rather than
+silently skipping them. The opt-in `TestApkStoreRealShatteredPixelDungeonLaunch`
+skips when `JUKAHUB_REAL_APK` or `JUKAHUB_ANDROIDRT_TEST_LOADER` is unset and
+still checks the exact `Pattern.compile` stop, 24/236 counts and exit 1.
+
+A clean `go clean -testcache && go test -count=1 ./...` on this Windows host
+with no `JUKAHUB_*` set reached only the expected platform/external skips. The
+skip list is named here because a skip is not a pass:
+
+`TestFDroidRefreshLive` (network opt-in), `TestPrivateGlibcExtractOfficialPackage`
+(pinned glibc package absent), `TestTTSExtractPinnedPiperArchive` (pinned Piper
+archive absent), `TestTrimuiHookParses`, `TestCoreLoadProblemFileNotProgram`,
+`TestNativeLoadProblemRechecksWhenALibraryChanges`,
+`TestRunInstalledCoreUpdatesRefusesABuildThatCannotLoad`, `TestSSHRootDefaultsToTheCard`,
+`TestFTPRootDirUsesDesktopShare`, `TestFTPShareRootRefusesEscapingSymlink`,
+`TestFTPRefusesWritesThroughSymlinks`, `TestDetectDeviceBeforeInitLogging`,
+`TestPPSSPPLauncherScript`, `TestPPSSPPLauncherFallsBack`,
+`TestPPSSPPMountChecksResolveLinks`, `TestRALocateReadsLaunchScripts`,
+`TestUhistUpdateProbationPlan`, `TestTrimuiSystemVolumeWriteThroughSymlink`,
+`TestSupplicantSocketTransport`, `TestSupplicantSocketScriptJoinsReplies`, and
+`TestWestonLaunchScriptKeepsAppWordsAndStatus` (platform facilities: Windows
+has no POSIX symlinks/unixgram sockets/POSIX `sh` and the Linux ELF checks need
+a Linux host; these are not Java-tier regressions). The two opt-in real-APK
+tests are also skipped when their fixture variables are unset; that is stated
+in their `t.Skip` reason and above.
+
 #### What the suite fails on: three deliberate breaks, one group each
 
 Green is only worth something if the cases can go red. Three minimal breaks were

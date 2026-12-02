@@ -31,7 +31,8 @@ package main
 // to catch, so the reader does not try. Google stays on the list — it is the
 // engine people ask for by name, its home page loads, and on a PC the desktop
 // browser is one press away — but a search that lands on that wall draws a card
-// (brwSearchWall) instead of Google's apology: the same words on Brave Search,
+// (brwSearchWall) instead of Google's apology: the same words on DuckDuckGo
+// Lite,
 // or a switch to it for good. Startpage now also sends this reader a verification
 // challenge, including on its home page; that response gets the same card.
 //
@@ -65,8 +66,11 @@ const (
 	brwEngineDefault = "duckduckgo"
 	// brwEngineCustomID is the engine the custom address describes.
 	brwEngineCustomID = "custom"
-	// brwEngineWallAlt serves results when Google or Startpage presents a check.
-	brwEngineWallAlt = "brave"
+	// brwEngineWallAlt serves results when Google or Startpage presents a check:
+	// DuckDuckGo Lite, whose page is built for a browser like this one. Brave
+	// Search is no use here — it draws its results with its own scripts, so its
+	// page arrives as one result and a wall of empty space.
+	brwEngineWallAlt = "duckduckgo"
 	// brwSettingsSection is the Settings section with the browser's rows.
 	brwSettingsSection = "browser"
 )
@@ -104,7 +108,7 @@ var brwEngines = []brwEngine{
 	{ID: "startpage", Name: "Startpage", Home: "https://www.startpage.com/",
 		Search: "https://www.startpage.com/sp/search?query=%s", Note: "May require verification · use a full browser"},
 	{ID: "google", Name: "Google", Home: "https://www.google.com/",
-		Search: "https://www.google.com/search?q=%s", Note: "Results need a full browser · each search offers Brave Search", Wall: true},
+		Search: "https://www.google.com/search?q=%s", Note: "Results need a full browser · each search offers DuckDuckGo", Wall: true},
 	{ID: "bing", Name: "Bing", Home: "https://www.bing.com/",
 		Search: "https://www.bing.com/search?q=%s", Note: "Microsoft's results"},
 	{ID: "brave", Name: "Brave Search", Home: "https://search.brave.com/",
@@ -135,7 +139,8 @@ func brwDefaultEngine() brwEngine {
 	return e
 }
 
-// brwWallAltEngine is Brave Search: where a challenged search can go instead.
+// brwWallAltEngine is DuckDuckGo Lite: where a challenged search can go
+// instead, because its page is made for a browser without a full script engine.
 func brwWallAltEngine() brwEngine {
 	e, _ := brwEngineByID(brwEngineWallAlt)
 	return e
@@ -543,8 +548,9 @@ func brwWallWayOut() string {
 // brwWallButtonSets caches the buttons per device and whether there is a query.
 var brwWallButtonSets [2][2][]brwCardButton
 
-// brwWallButtons offer Brave Search, a browser with full page support, and
-// Settings. A challenged home page opens Brave's home rather than a blank search.
+// brwWallButtons offer the alternate engine, a browser with full page support,
+// and Settings. A challenged home page opens the alternate engine's home rather
+// than a blank search.
 func brwWallButtons(hasQuery bool) []brwCardButton {
 	kind := 0
 	if brwHasDesktopBrowser() {

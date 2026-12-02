@@ -143,17 +143,21 @@ func mlibItemMeta(it mlibItem, inList bool) string {
 	default:
 		line = "Movie"
 	}
-	// A film's own length, or what is left of one that was started, is the one
-	// thing its card can add to the title that helps someone choose. A started
-	// film shows the time left instead of the length, not both. Inside a show,
-	// the episode's badge already carries its length and its bar the progress,
-	// and the line has only room for the episode's place.
-	if it.Video && !(inList && it.Show != "") {
-		length := mlibLeftText(it.Position, it.Duration)
-		if length == "" {
-			length = mlibSpanText(it.Duration)
+	// A video's own length, what is left of one that was started, or "Watched"
+	// for one the index says was played to its end, is the one thing its card
+	// can add to the title that helps someone choose; each takes the place of
+	// the other. Inside a show the episode's badge already carries its length
+	// and its bar the progress, so the line keeps only the episode's place —
+	// but a finished episode still says so, since nothing else there does.
+	if it.Video {
+		switch {
+		case inList && it.Show != "":
+			if mlibFinished(it) {
+				line = mlibJoin(line, "Watched")
+			}
+		default:
+			line = mlibJoin(line, mlibWatchText(it))
 		}
-		line = mlibJoin(line, length)
 	}
 	return line
 }
@@ -206,6 +210,28 @@ func mlibLeftText(pos, dur float64) string {
 		return ""
 	}
 	return left + " left"
+}
+
+// mlibFinished reports a video the index says was played to its end: the
+// player stopped inside its last minutes, the same line mlibResumeAt reads as
+// "no resume point". A video merely stopped at the end without the index
+// recording a play (a seek to the last minute) is not called watched.
+func mlibFinished(it mlibItem) bool {
+	return it.Video && it.Played > 0 && it.Duration > 0 && it.Position >= it.Duration*0.95
+}
+
+// mlibWatchText is what a card says about a video's place in it: what is left
+// of one that was started, "Watched" for one that was finished, and its length
+// otherwise. The badge already carries the length, so "Watched" takes the
+// length's place rather than being added after it.
+func mlibWatchText(it mlibItem) string {
+	if mlibFinished(it) {
+		return "Watched"
+	}
+	if left := mlibLeftText(it.Position, it.Duration); left != "" {
+		return left
+	}
+	return mlibSpanText(it.Duration)
 }
 
 // mlibItemDetail is the details sheet's line about the file itself.

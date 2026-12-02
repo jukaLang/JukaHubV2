@@ -87,12 +87,18 @@ JukaHubV2/
 
 The boot budget is two seconds from process start to a usable first frame,
 managed in `startup.go`. `startupMarkNow` records a cheap timestamp per phase
-(pre-SDL, SDL, config, modules, window, splash, first frame) and
+(pre-SDL, SDL, config, the one-time secret-store sweep, modules, window, splash,
+first frame) and
 `startupLog` prints one line with the deltas and the total:
 
 ```
-startup: pre-sdl=0ms sdl=+18ms config=+5ms modules=+71ms window=+152ms splash=+761ms first-frame=+112ms total=1122ms target=2000ms
+startup: pre-sdl=0ms sdl=+18ms config=+5ms secrets=+0ms modules=+71ms window=+152ms splash=+761ms first-frame=+112ms total=1122ms target=2000ms
 ```
+
+`secrets` is the SEC-8 JSON-store sweep. It runs once for a device key and
+writes `.secretstore-migrated` in the data folder; later starts spend 0 ms
+there. The first start after the upgrade can still show the one-time sweep's
+cost, which used to be counted as part of `config`.
 
 The splash is not a fixed animation: it receives what is left of the budget
 after the phases above, minus a reserve for the first frame (300 ms, or half the

@@ -134,8 +134,8 @@ func buildStoreFixturesWSL(distro, script, rt, out string) error {
 	if err != nil {
 		return fmt.Errorf("wslpath output: %w", err)
 	}
-	if _, err := wsl("-e", "sh", scriptW, rtW, outW); err != nil {
-		return fmt.Errorf("WSL build in %s: %w", distro, err)
+	if output, err := wsl("-e", "sh", scriptW, rtW, outW); err != nil {
+		return fmt.Errorf("WSL build in %s: %w\n%s", distro, err, output)
 	}
 	return nil
 }
@@ -257,6 +257,7 @@ func TestApkStoreJavaProfileLaunchesRealChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("JUKAHUB_ANDROIDRT", rt)
+	t.Setenv("JUKAHUB_ANDROID_STAGE", t.TempDir())
 	// The Games launch runs the same pre-flight as the Play button; this is a
 	// host test, not a low-memory handheld.
 	t.Setenv("JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB", "0")
@@ -372,6 +373,7 @@ func TestApkStoreNativeProfileLaunchesRealChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("JUKAHUB_ANDROIDRT", rt)
+	t.Setenv("JUKAHUB_ANDROID_STAGE", t.TempDir())
 	t.Setenv("JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB", "0")
 	t.Setenv("ANDROIDPAK_DEBUG", "1")
 

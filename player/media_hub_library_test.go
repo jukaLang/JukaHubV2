@@ -121,6 +121,50 @@ func TestMlibItemMetaCarriesRuntimeAndProgress(t *testing.T) {
 	}
 }
 
+// TestMlibFinishedVideoSaysWatched checks a card says a video was watched when
+// the index recorded it played to its end, and that it does not invent one: a
+// film only stopped near its end keeps its length, and a half-watched one keeps
+// the time left.
+func TestMlibFinishedVideoSaysWatched(t *testing.T) {
+	film := mlibItem{Video: true, Title: "Heat", Year: 1995, Duration: 170 * 60}
+	finished := film
+	finished.Position, finished.Played = 170*60, 1
+	if got, want := mlibItemMeta(finished, false), "Movie · 1995 · Watched"; got != want {
+		t.Fatalf("finished film meta = %q, want %q", got, want)
+	}
+
+	// Stopped inside the last minutes without a recorded play: not watched.
+	stopped := film
+	stopped.Position = 169 * 60
+	if got, want := mlibItemMeta(stopped, false), "Movie · 1995 · 2h 50m"; got != want {
+		t.Fatalf("film stopped at the end meta = %q, want %q", got, want)
+	}
+
+	// A half-watched film keeps what is left: that is more use than "Watched".
+	half := film
+	half.Position, half.Played = 20*60, 1
+	if got, want := mlibItemMeta(half, false), "Movie · 1995 · 2h 30m left"; got != want {
+		t.Fatalf("half-watched film meta = %q, want %q", got, want)
+	}
+
+	// Inside a show the badge carries the length and the bar the progress, so a
+	// finished episode adds the word; outside one it takes the length's place.
+	episode := mlibItem{Video: true, Show: "The Wire", Season: 2, Episode: 5, Duration: 55 * 60}
+	episode.Position, episode.Played = 55*60, 1
+	if got, want := mlibItemMeta(episode, true), "Season 2 · Episode 5 · Watched"; got != want {
+		t.Fatalf("finished episode in a show = %q, want %q", got, want)
+	}
+	if got, want := mlibItemMeta(episode, false), "The Wire · S2 E5 · Watched"; got != want {
+		t.Fatalf("finished episode outside a show = %q, want %q", got, want)
+	}
+
+	// A song is not "watched": only videos carry the play state.
+	song := mlibItem{Artist: "Alice", Album: "Blue", Track: 3, Duration: 200, Played: 1}
+	if got, want := mlibItemMeta(song, true), "Track 3"; got != want {
+		t.Fatalf("played song in an album = %q, want %q", got, want)
+	}
+}
+
 // mlibContentModel builds a small library: a two-episode show, a three-song
 // album and a film.
 func mlibContentModel() *mlibModel {

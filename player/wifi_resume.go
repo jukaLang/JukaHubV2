@@ -74,7 +74,10 @@ func wifiResumeKicks() bool {
 	return !winWifiActive() && IsTrimuiDevice() && startupElapsed() >= wifiResumeBootQuiet
 }
 
-// wifiResumeAfterWake starts the watcher for a wake (wake_resume.go).
+// wifiResumeAfterWake starts the watcher for a sleep (wake_resume.go). A
+// process that was only stopped keeps its radio, so it never calls this; if it
+// did, a supplicant that is merely slow to answer while the app is starved
+// would be reported as "the firmware has not started it again".
 func wifiResumeAfterWake() {
 	// The supplicant may be a new process with a new socket, and the cached
 	// answers are from before the sleep, or from a read while it was gone.

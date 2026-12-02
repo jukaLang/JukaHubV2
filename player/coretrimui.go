@@ -11,7 +11,9 @@ package main
 // leave a core out when coreTrimuiMisfit gives a reason:
 //
 //   - it plays a console no TrimUI chip can run (emuDesktopSystems: the 3DS,
-//     Wii U, PS3, Vita, Switch, Xbox 360);
+//     Wii U, PS3, Vita, Switch, Xbox 360). The 3DS is the one whose games do
+//     play on the handheld, as Pocket Native builds rather than through a
+//     core (pocketnative.go): its own cores are still refused here;
 //   - it is a PlayStation 2 core other than ARMSX2, the PS2 core JukaHub sets
 //     up here (ps2.go): Play! needs far more CPU, PCSX2 an x86-64 one;
 //   - it needs what these handhelds do not have (coreTrimuiNever): desktop
@@ -75,9 +77,9 @@ import (
 // emuCoreInfo knows.
 var coreTrimuiNever = map[string]string{
 	"cemu":                   "Wii U emulation needs a desktop-class CPU and GPU",
-	"azahar":                 "3DS emulation needs far more than the TrimUI chips",
-	"lime3ds":                "3DS emulation needs far more than the TrimUI chips",
-	"panda3ds":               "3DS emulation needs far more than the TrimUI chips",
+	"azahar":                 "3DS emulation needs far more than the TrimUI chips (3DS games play here as Pocket Native builds: pocketnative.go)",
+	"lime3ds":                "3DS emulation needs far more than the TrimUI chips (3DS games play here as Pocket Native builds: pocketnative.go)",
+	"panda3ds":               "3DS emulation needs far more than the TrimUI chips (3DS games play here as Pocket Native builds: pocketnative.go)",
 	"kronos":                 "Kronos draws with desktop OpenGL 4.3, which these GPUs do not have",
 	"mednafen_saturn":        "Beetle Saturn needs a desktop-class CPU (Yaba Sanshiro plays Saturn here)",
 	"beetle_saturn":          "Beetle Saturn needs a desktop-class CPU (Yaba Sanshiro plays Saturn here)",

@@ -675,8 +675,13 @@ func cgActivateService(config *Config, svc string) {
 		PlayActivateSound()
 		cgOpenSwitchSheet(config, goBuildCloud)
 	case st.Installed && cgScreen.glibcOld:
+		// The build decides whether the client offers GeForce NOW at all: in a
+		// bug report it is the first thing that explains a service that is not
+		// there.
+		logDebug("cloudgaming", "%s through %s (build %s)", service, goClientName, st.Build.short())
 		goLaunch(st.Name, st.Launch, service, "")
 	case st.Installed:
+		logDebug("cloudgaming", "%s through %s (build %s)", service, goClientName, st.Build.short())
 		goLaunch(st.Name, st.Launch, service, "")
 	case st.Queued != "" && st.PMLauncher != "" && !cgServiceOK(svc, st.QueuedBuild):
 		// The zip waiting for PortMaster is the xHome build: GeForce NOW needs

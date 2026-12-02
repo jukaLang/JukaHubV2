@@ -578,10 +578,21 @@ func netPortalWatch() {
 	}()
 }
 
-// netWakeNoted opens the reconnect window for a wake (wake_resume.go) and asks
+// netWakeNoted opens the reconnect window for a sleep (wake_resume.go) and asks
 // for a probe now. A device that was offline before it slept has nothing to
 // reconnect to: it is probed at once all the same, but nothing waits for it.
-func netWakeNoted() {
+//
+// suspend false means JukaHub itself was stopped while the system kept running
+// (see wake_resume.go): the radio and its connections are untouched, so no
+// window is opened and nothing is thrown away. The probe's answer before the
+// stop still stands; asking for a fresh one still catches an outage that began
+// while nobody was looking, without calling the device "reconnecting" for a
+// minute over a game that starved the UI thread.
+func netWakeNoted(suspend bool) {
+	if !suspend {
+		netNudge()
+		return
+	}
 	netMon.mu.Lock()
 	wasOnline := !netMon.checked || netMon.online
 	netMon.wake = netWakeWindow{at: time.Now(), open: wasOnline}

@@ -49,6 +49,24 @@ const (
 	// handful of small stores, but a card can contain anything, and startup
 	// must not walk an arbitrary tree.
 	secretStoreMigrationLimit = 400
+	// secretStoreMigrationMarker records that the JSON sweep finished with the
+	// active device key. The sweep exists to reseal values from the old built-in
+	// key once; without this it walked every store on every start.
+	secretStoreMigrationMarker = ".secretstore-migrated"
+)
+
+// secretStoreMigrationMark is the persisted state. Key is a fingerprint, not
+// key material; State is complete or partial so an interrupted sweep is
+// terminal instead of repeating forever.
+type secretStoreMigrationMark struct {
+	Key    string `json:"key"`
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+}
+
+const (
+	secretStoreMigrationComplete = "complete"
+	secretStoreMigrationPartial  = "partial"
 )
 
 var (
@@ -515,20 +533,30 @@ func migrateJSONSecretStrings(v interface{}, label string) (interface{}, bool, b
 	}
 }
 
+// secretStoreReadFile is a test seam for a store that cannot be read. Tests on
+// Windows cannot rely on file permissions to produce a read error.
+var secretStoreReadFile = os.ReadFile
+
 // migrateSecretJSONFile reseals the ENC: values in one JSON store. Writes go
 // through AtomicWrite, so a power cut cannot leave a half-written store.
 func migrateSecretJSONFile(path string) (bool, error) {
 	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 4<<20 {
+	if err != nil {
 		return false, err
 	}
-	data, err := os.ReadFile(path)
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("not a regular file")
+	}
+	if info.Size() > 4<<20 {
+		return false, fmt.Errorf("store is %d bytes, over the %d-byte migration limit", info.Size(), 4<<20)
+	}
+	data, err := secretStoreReadFile(path)
 	if err != nil {
 		return false, err
 	}
 	var doc interface{}
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return false, nil // not one of ours, or damaged: leave it alone
+		return false, fmt.Errorf("damaged JSON: %w", err)
 	}
 	next, changed, unreadable := migrateJSONSecretStrings(doc, filepath.Base(path))
 	if unreadable {
@@ -550,12 +578,20 @@ func migrateSecretJSONFile(path string) (bool, error) {
 
 // migrateSecretJSONTrees reseals known JSON stores under roots. The config
 // itself is handled separately because it is a typed document; skipPath avoids
-// touching it twice.
-func migrateSecretJSONTrees(roots []string, skipPath string) int {
+// touching it twice. complete is false when the walk hit the file limit, an
+// unreadable/damaged store or a read/write error; reason names the first such
+// stop so the caller can record a terminal partial state.
+func migrateSecretJSONTrees(roots []string, skipPath string) (changed int, complete bool, reason string) {
 	seenRoots := map[string]bool{}
 	seenFiles := map[string]bool{}
-	changed := 0
 	files := 0
+	complete = true
+	stop := func(why string) {
+		complete = false
+		if reason == "" {
+			reason = why
+		}
+	}
 	absSkip, _ := filepath.Abs(skipPath)
 	for _, root := range roots {
 		if strings.TrimSpace(root) == "" {
@@ -566,8 +602,9 @@ func migrateSecretJSONTrees(roots []string, skipPath string) int {
 			continue
 		}
 		seenRoots[abs] = true
-		_ = filepath.WalkDir(abs, func(path string, d os.DirEntry, walkErr error) error {
+		if err := filepath.WalkDir(abs, func(path string, d os.DirEntry, walkErr error) error {
 			if walkErr != nil {
+				stop(filepath.Base(path) + ": " + walkErr.Error())
 				return nil
 			}
 			if d.IsDir() {
@@ -578,6 +615,7 @@ func migrateSecretJSONTrees(roots []string, skipPath string) int {
 				return nil
 			}
 			if files >= secretStoreMigrationLimit {
+				stop(fmt.Sprintf("file limit (%d)", secretStoreMigrationLimit))
 				return filepath.SkipAll
 			}
 			if d.Type()&os.ModeSymlink != 0 {
@@ -594,39 +632,232 @@ func migrateSecretJSONTrees(roots []string, skipPath string) int {
 			files++
 			didChange, err := migrateSecretJSONFile(path)
 			if err != nil {
+				stop(filepath.Base(path) + ": " + err.Error())
 				logWarn("crypto", "Could not migrate secrets in %s: %v", filepath.Base(path), err)
 			}
 			if didChange {
 				changed++
 			}
 			return nil
-		})
+		}); err != nil {
+			stop(err.Error())
+		}
 	}
-	return changed
+	return changed, complete, reason
+}
+
+// migrateSecretJSONDirect checks only the JSON files directly in root, not
+// subdirectories. It covers jukauser.json and the other top-level user stores
+// without walking an app's package, theme and browser trees.
+func migrateSecretJSONDirect(root, skipPath string) (changed int, complete bool, reason string) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return 0, false, root + ": " + err.Error()
+	}
+	complete = true
+	stop := func(why string) {
+		complete = false
+		if reason == "" {
+			reason = why
+		}
+	}
+	absSkip, _ := filepath.Abs(skipPath)
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		if !strings.EqualFold(filepath.Ext(entry.Name()), ".json") {
+			continue
+		}
+		path := filepath.Join(root, entry.Name())
+		abs, _ := filepath.Abs(path)
+		if abs == absSkip {
+			continue
+		}
+		didChange, err := migrateSecretJSONFile(path)
+		if err != nil {
+			stop(entry.Name() + ": " + err.Error())
+			logWarn("crypto", "Could not migrate secrets in %s: %v", entry.Name(), err)
+		}
+		if didChange {
+			changed++
+		}
+	}
+	return changed, complete, reason
+}
+
+// secretStoreMigrationMarkerPath is where the finished-sweep mark lives. It is
+// in the data folder (never in a theme or the working folder's asset tree), and
+// "" when there is nowhere safe to put it.
+func secretStoreMigrationMarkerPath() string {
+	if dir, err := P().DataDir(); err == nil && strings.TrimSpace(dir) != "" {
+		return filepath.Join(dir, secretStoreMigrationMarker)
+	}
+	if cwd, err := os.Getwd(); err == nil && strings.TrimSpace(cwd) != "" {
+		return filepath.Join(cwd, secretStoreMigrationMarker)
+	}
+	return ""
+}
+
+// secretStoreMigrationStateAt reports whether path carries a terminal mark for
+// keyID. A mark from another key is ignored: that key change is exactly when
+// the stores have to be swept again. complete is false for a partial sweep, but
+// ok is still true because the sweep must not repeat forever.
+func secretStoreMigrationStateAt(path, keyID string) (complete bool, reason string, ok bool) {
+	if path == "" || keyID == "" {
+		return false, "", false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, "", false
+	}
+	var mark secretStoreMigrationMark
+	if err := json.Unmarshal(data, &mark); err != nil {
+		return false, "", false
+	}
+	if mark.Key != keyID {
+		return false, "", false
+	}
+	switch mark.State {
+	case secretStoreMigrationComplete:
+		return true, "", true
+	case secretStoreMigrationPartial:
+		return false, mark.Reason, true
+	default:
+		return false, "", false
+	}
+}
+
+func secretStoreMigrationDoneAt(path, keyID string) bool {
+	_, _, ok := secretStoreMigrationStateAt(path, keyID)
+	return ok
+}
+
+// markSecretStoreMigrationAt persists only the key fingerprint and a short
+// reason. It never contains a secret, ciphertext or the key itself.
+func markSecretStoreMigrationAt(path, keyID string, complete bool, reason string) error {
+	if path == "" || keyID == "" {
+		return nil
+	}
+	mark := secretStoreMigrationMark{Key: keyID, State: secretStoreMigrationPartial, Reason: reason}
+	if complete {
+		mark.State = secretStoreMigrationComplete
+		mark.Reason = ""
+	}
+	data, err := json.Marshal(mark)
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	return AtomicWrite(path, data, 0o600)
+}
+
+func markSecretStoreMigrationDoneAt(path, keyID string) error {
+	return markSecretStoreMigrationAt(path, keyID, true, "")
 }
 
 // migrateStoredSecretsAtStartup is the one-time startup pass. It writes the
-// config only when a value changed, then sweeps the data folder's JSON stores
-// (mail, calendar, media servers, Steam and the rest) so old built-in-key
-// ciphertexts do not survive on disk after the upgrade.
+// config only when a value changed. The data-folder sweep is queued for after
+// the first frame: it is potentially unbounded, and on the first boot after an
+// upgrade it must not delay showing Home. Later starts skip it after a
+// complete or partial mark for the active key; the config is still checked on
+// every start because it is a single typed file and can be copied or edited.
 func migrateStoredSecretsAtStartup(config *Config, configPath string) {
 	// Create/open the device key even on a fresh install with no secrets yet.
 	// Waiting until the first secret would make a copy of the empty config
 	// look harmless and postpone the first-run failure to a later save.
 	_ = getCryptoKey()
-	var roots []string
+	keyID := deviceKeyID(cryptoKey)
+	migrateConfigSecretsAt(config, configPath)
+	marker := secretStoreMigrationMarkerPath()
+	if complete, reason, ok := secretStoreMigrationStateAt(marker, keyID); ok {
+		if !complete {
+			logWarn("crypto", "Secret-store sweep previously stopped: %s; not retrying every start", reason)
+		}
+		return
+	}
+	var treeRoots, directRoots []string
+	hasDataDir := false
 	if dir, err := P().DataDir(); err == nil && dir != "" {
-		roots = append(roots, dir)
+		treeRoots = append(treeRoots, dir)
+		hasDataDir = true
 	}
 	if cwd, err := os.Getwd(); err == nil {
-		roots = append(roots, cwd)
+		if hasDataDir {
+			directRoots = append(directRoots, cwd)
+		} else {
+			treeRoots = append(treeRoots, cwd)
+		}
 	}
-	migrateStoredSecretsAt(config, configPath, roots)
+	if len(treeRoots) == 0 && len(directRoots) == 0 {
+		return
+	}
+	deferStartupTask("secret-store-migration", func() {
+		runSecretStoreMigration(configPath, keyID, treeRoots, directRoots)
+	})
+}
+
+// runSecretStoreMigration is the queued half. It records both a complete and a
+// partial terminal state, so a cap hit or a damaged store is examined once,
+// logged with its reason, and never turns every later boot into a slow sweep.
+func runSecretStoreMigration(configPath, keyID string, treeRoots, directRoots []string) {
+	marker := secretStoreMigrationMarkerPath()
+	if secretStoreMigrationDoneAt(marker, keyID) {
+		return
+	}
+	changed, complete, reason := migrateSecretStores(nil, configPath, treeRoots, directRoots)
+	if changed > 0 {
+		logInfo("crypto", "Re-encrypted secrets in %d stored JSON file(s)", changed)
+	}
+	if !complete {
+		if reason == "" {
+			reason = "unspecified"
+		}
+		logWarn("crypto", "Secret-store sweep stopped: %s; recorded so it is not retried every start", reason)
+	}
+	if err := markSecretStoreMigrationAt(marker, keyID, complete, reason); err != nil {
+		logWarn("crypto", "Could not record the secret-store migration: %v", err)
+	}
 }
 
 // migrateStoredSecretsAt is the testable half: the caller supplies the roots
 // to sweep, so a test never walks the developer's real app data.
 func migrateStoredSecretsAt(config *Config, configPath string, roots []string) {
+	changed, _, _ := migrateSecretStores(config, configPath, roots, nil)
+	if changed > 0 {
+		logInfo("crypto", "Re-encrypted secrets in %d stored JSON file(s)", changed)
+	}
+}
+
+// migrateSecretStores runs the config migration, then the bounded tree sweep
+// and the direct user-store pass. complete is false if any part could not be
+// examined; reason names the first stop.
+func migrateSecretStores(config *Config, configPath string, treeRoots, directRoots []string) (changed int, complete bool, reason string) {
+	migrateConfigSecretsAt(config, configPath)
+	complete = true
+	for _, root := range directRoots {
+		n, ok, why := migrateSecretJSONDirect(root, configPath)
+		changed += n
+		complete = complete && ok
+		if !ok && reason == "" {
+			reason = why
+		}
+	}
+	for _, root := range treeRoots {
+		n, ok, why := migrateSecretJSONTrees([]string{root}, configPath)
+		changed += n
+		complete = complete && ok
+		if !ok && reason == "" {
+			reason = why
+		}
+	}
+	return changed, complete, reason
+}
+
+// migrateConfigSecretsAt reseals the design config when one of its values
+// changed. Config is not covered by the one-time marker: a copied config can
+// contain old values at any time.
+func migrateConfigSecretsAt(config *Config, configPath string) {
 	if config != nil {
 		changed := migrateConfigSecrets(config)
 		if changed && !IsXMLConfig(configPath) {
@@ -643,9 +874,6 @@ func migrateStoredSecretsAt(config *Config, configPath string, roots []string) {
 				}
 			}
 		}
-	}
-	if n := migrateSecretJSONTrees(roots, configPath); n > 0 {
-		logInfo("crypto", "Re-encrypted secrets in %d stored JSON file(s)", n)
 	}
 }
 

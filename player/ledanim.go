@@ -952,6 +952,47 @@ func ledAnimProbeDue(dir string, now time.Time) {
 	}
 }
 
+// ledAnimWakeRetake takes the rings again after the device has resumed from a
+// sleep. A suspend hands them back to the firmware: on resume its own service
+// writes its stock animation again — the blinking colour a wake is greeted
+// with — and the frames JukaHub paints afterwards are counted against the
+// repaints it had already spent before the sleep, so it soon stops repainting
+// and leaves the stock animation running. Forgetting the take makes the next
+// frame take the rings from scratch (fresh zones, fresh allowance) and paint
+// JukaHub's colour again.
+func ledAnimWakeRetake() {
+	st := &ledAnimState
+	st.Lock()
+	defer st.Unlock()
+	if !st.taken {
+		// The lights were not JukaHub's before the sleep; nothing to take back.
+		return
+	}
+	st.taken = false
+	st.hueSet = false
+	st.baseline = nil
+	st.checkedAt = time.Now()
+	st.scaleBack = 0
+	st.repaints, st.yielded = 0, false
+	st.land, st.why = false, ""
+	LogScene("led").Info("stick rings: awake again; taking them back from the firmware")
+}
+
+var ledWakeOnce sync.Once
+
+// startLEDWakeWatch listens for wakes (wake_resume.go) so the rings are taken
+// back each time the device resumes. Started with the LED loop; the wake
+// channel is subscribed once for the process, however often the loop restarts.
+func startLEDWakeWatch() {
+	ledWakeOnce.Do(func() {
+		go func() {
+			for range subscribeWake() {
+				ledAnimWakeRetake()
+			}
+		}()
+	})
+}
+
 // ledAnimWatched is what the steady check reads, in a fixed order. Under
 // lock.
 func ledAnimWatched(dir string) []string {

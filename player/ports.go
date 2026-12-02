@@ -167,7 +167,10 @@ func buildPortEntries(launcher string, roots []string) []portEntry {
 			Status:  emuMissing,
 			Install: true,
 		})
-		return entries
+		// A Pocket Native install carries its own games and needs nothing of
+		// PortMaster's: its 3DS games are rows on a card without it too
+		// (pocketnative.go).
+		return append(entries, pocketNativeLaunchers(roots)...)
 	}
 	entries = append(entries, portEntry{
 		Name:   portMasterAppName,
@@ -186,6 +189,21 @@ func buildPortEntries(launcher string, roots []string) []portEntry {
 		kept = append(kept, p)
 	}
 	ports = kept
+	// Pocket Native's 3DS games sit one folder down, where scanPortLaunchers
+	// does not look: they are rows here too (pocketnative.go).
+	have := make(map[string]bool, len(ports))
+	for _, p := range ports {
+		have[strings.ToLower(strings.TrimSpace(p.Name))] = true
+	}
+	for _, p := range pocketNativeLaunchers(roots) {
+		if have[strings.ToLower(strings.TrimSpace(p.Name))] {
+			continue
+		}
+		ports = append(ports, p)
+	}
+	sort.Slice(ports, func(i, j int) bool {
+		return strings.ToLower(ports[i].Name) < strings.ToLower(ports[j].Name)
+	})
 	if len(ports) == 0 {
 		entries = append(entries, portEntry{
 			Name:   "No ports installed",
@@ -746,6 +764,19 @@ func portMasterLaunchNeedOf(control string, appExists bool, launcher string) (in
 // on by itself when the download ends (errPortPreparing), and the report that
 // said "open PortMaster once" for a card JukaHub could have prepared is gone.
 // Main thread.
+// portLaunchNeedsPortMaster reports whether a port's start goes through
+// PortMaster's files and runtimes first: every port but a Pocket Native build,
+// which carries its own program (pocketnative.go). startPortScript asks once and
+// holds every gate to it — the control.txt install, the firmware runtime, the
+// port's declared runtime and the gl4es driver. Main thread or any: a Pocket
+// Native launcher is read from the card.
+func portLaunchNeedsPortMaster(name, path string) bool {
+	if name == portMasterAppName {
+		return true // PortMaster's own app
+	}
+	return !pocketNativeLauncher(path)
+}
+
 func portMasterGate(name, path string) error {
 	install, repair := portMasterLaunchNeed()
 	if !install && !repair {
@@ -831,7 +862,20 @@ func startPortScript(name, path string) error {
 	if problem := oldBitsGameLaunchProblem(path); problem != "" {
 		return errors.New(problem)
 	}
+	// A Pocket Native game (Nintendo 3DS) whose program folder did not arrive
+	// cannot start either: its rows say so, and a start is refused by name
+	// before anything on the card or in the library is touched
+	// (pocketnative.go).
+	if problem := pocketNativeLaunchProblem(path); problem != "" {
+		return errors.New(problem)
+	}
 	master := name == portMasterAppName
+	// PortMaster's files and runtimes come first for every port that borrows
+	// them; a Pocket Native build (Nintendo 3DS) carries its own program and
+	// sources nothing of PortMaster's (pocketnative.go), so its start skips all
+	// of it — otherwise starting a 3DS game would install PortMaster on a card
+	// that has none.
+	needsPM := portLaunchNeedsPortMaster(name, path)
 	var game libraryGame
 	if !master {
 		game = portLibraryGame(path)
@@ -841,17 +885,21 @@ func startPortScript(name, path string) error {
 		// A port's script sources PortMaster's control.txt before it does
 		// anything else: install PortMaster when the card has none, repair
 		// the TrimUI app when its control.txt is gone, then carry on.
-		if err := portMasterGate(name, path); err != nil {
-			return err
+		if needsPM {
+			if err := portMasterGate(name, path); err != nil {
+				return err
+			}
 		}
 	}
 	// On a TrimUI, the firmware's bash and python3 are checked once a session
 	// and what PortMaster lacks is downloaded first (portmaster_runtime.go);
 	// the launch then starts again by itself.
-	if err := pmRuntimeGate(master, func() { launchPortScript(name, path) }); err != nil {
-		return err
+	if needsPM {
+		if err := pmRuntimeGate(master, func() { launchPortScript(name, path) }); err != nil {
+			return err
+		}
 	}
-	if !master {
+	if !master && needsPM {
 		// A runtime the port declares and libs/ lacks is downloaded first: its
 		// script would ask harbourmaster, which needs Python
 		// (ports_native_install.go).
@@ -879,7 +927,7 @@ func startPortScript(name, path string) error {
 		setOr(plan.Control, "unknown"), map[string]string{"": "", "link": ", linked", "xdg": ", via XDG_DATA_HOME"}[plan.Fix])
 	cmd := hiddenCommand(plan.Name, plan.Args...)
 	cmd.Dir = plan.Dir
-	if !master {
+	if !master && needsPM {
 		// A gl4es port gets its OpenGL ES driver in the launch environment: its
 		// own libgl step exports SDL_VIDEO_GL_DRIVER from LIBGL_FB, and a launch
 		// that could not source PortMaster's libgl file must not start the game
@@ -903,8 +951,11 @@ func startPortScript(name, path string) error {
 	if logFile != nil {
 		cmd.Stdout, cmd.Stderr = logFile, logFile
 	}
-	// GreenOvercast (Xbox Cloud Gaming, the console at home) decodes the
-	// picture on the CPU: Xbox boost gives it the handheld (xboxboost.go).
+	// A port is a native game the stock system starts with nothing else
+	// loaded: the boost gives it the handheld (xboxboost.go), which on a 1 GB
+	// device is what its memory needs (JH-K7NKHB). GreenOvercast (Xbox Cloud
+	// Gaming, the console at home) decodes the picture on the CPU and takes
+	// the streaming kind.
 	var boost *xboxBoostSession
 	if !master {
 		boost = xboxBoostBegin(xboxBoostKindForPort(path), path, name)

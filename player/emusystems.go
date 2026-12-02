@@ -228,7 +228,7 @@ var emuDesktopSystems = []emuDesktopSystem{
 		System:   "Nintendo 3DS",
 		Folders:  []string{"3ds", "n3ds", "nintendo 3ds", "nintendo - nintendo 3ds"},
 		Emulator: "Azahar",
-		Reason:   "3DS games play in Azahar on a PC: the TrimUI chips (A133P, A523) are far too slow to emulate a 3DS.",
+		Reason:   "3DS files open in Azahar on a PC: no TrimUI chip emulates a 3DS. On the handheld the console's games play as Pocket Native builds (pocketnative.go): its kit on a PC rebuilds your own game dump into a program for this chip, and the games start from Ports.",
 	},
 }
 
@@ -290,6 +290,9 @@ func emuLibraryLauncherHint(system string) string {
 	}
 	if hint := ps2LauncherHint(system); hint != "" {
 		return hint // ARMSX2's setup on the first start (ps2.go)
+	}
+	if hint := pocketNativeLauncherHint(system); hint != "" {
+		return hint // a 3DS game on the card: Pocket Native builds (pocketnative.go)
 	}
 	sys, ok := emuDesktopSystemFor(system)
 	if !ok {
