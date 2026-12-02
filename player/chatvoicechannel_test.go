@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"crypto/aes"
 	"encoding/binary"
+	"encoding/hex"
 	"strings"
 	"testing"
 )
@@ -38,8 +41,7 @@ func TestChatVoiceInvitesRequireSecureRelayAndRoom(t *testing.T) {
 }
 
 func TestChatVoiceMixerWaitsForJitterAndClips(t *testing.T) {
-	var queues [chatVoiceMaxMembers + 1][][]byte
-	var warm [chatVoiceMaxMembers + 1]bool
+	var mx chatVoiceMixer
 	positive := make([]byte, chatVoiceFrameBytes)
 	negative := make([]byte, chatVoiceFrameBytes)
 	negativeSample := int16(-10000)
@@ -47,26 +49,107 @@ func TestChatVoiceMixerWaitsForJitterAndClips(t *testing.T) {
 		binary.LittleEndian.PutUint16(positive[i:], uint16(int16(25000)))
 		binary.LittleEndian.PutUint16(negative[i:], uint16(negativeSample))
 	}
-	queues[1] = append(queues[1], positive)
-	if got := chatVoiceMixFrame(&queues, &warm); got != nil {
+	play := func() int16 {
+		frame := mx.frame()
+		if len(frame) != chatVoiceFrameBytes {
+			t.Fatalf("played %d bytes", len(frame))
+		}
+		return int16(binary.LittleEndian.Uint16(frame))
+	}
+	// Nobody plays yet: a spurt waits for its reserve and the device's lead.
+	start := chatVoiceJitterStart + chatVoiceOutLead/chatVoiceFrameBytes
+	for i := 0; i < start-1; i++ {
+		mx.add(chatVoicePacket{slot: 1, pcm: positive})
+	}
+	if got := mx.frame(); got != nil {
 		t.Fatal("played before jitter lead")
 	}
-	queues[1] = append(queues[1], positive)
-	queues[2] = append(queues[2], negative, negative)
-	frame := chatVoiceMixFrame(&queues, &warm)
-	if len(frame) != chatVoiceFrameBytes || int16(binary.LittleEndian.Uint16(frame)) != 15000 {
-		t.Fatalf("mixed sample = %d", int16(binary.LittleEndian.Uint16(frame)))
+	mx.add(chatVoicePacket{slot: 1, pcm: positive})
+	if got := play(); got != 25000 {
+		t.Fatalf("single speaker sample = %d", got)
 	}
-	queues[2] = nil
-	queues[1] = append(queues[1], positive)
-	frame = chatVoiceMixFrame(&queues, &warm)
-	if int16(binary.LittleEndian.Uint16(frame)) != 25000 {
-		t.Fatalf("single speaker sample = %d", int16(binary.LittleEndian.Uint16(frame)))
+	// A second speaker joining a call in progress needs only its reserve.
+	for i := 0; i < chatVoiceJitterStart; i++ {
+		mx.add(chatVoicePacket{slot: 2, pcm: negative})
 	}
-	queues[2] = append(queues[2], positive, positive)
-	frame = chatVoiceMixFrame(&queues, &warm)
-	if int16(binary.LittleEndian.Uint16(frame)) != 32767 {
-		t.Fatalf("clipped sample = %d", int16(binary.LittleEndian.Uint16(frame)))
+	if got := play(); got != 15000 {
+		t.Fatalf("mixed sample = %d", got)
+	}
+	mx.add(chatVoicePacket{slot: 2, pcm: positive})
+	play() // the second speaker's last quiet frame
+	if got := play(); got != 32767 {
+		t.Fatalf("clipped sample = %d", got)
+	}
+}
+
+// Mumble's UDP voice encryption: OCB2-AES128 against the vectors of
+// draft-krovetz-ocb-00 (Mumble's own TestCrypt uses them), then the packet
+// layer — late packets taken, lost ones counted, replays and tampering
+// refused.
+func TestChatVoiceMumbleCrypt(t *testing.T) {
+	key := make([]byte, aes.BlockSize)
+	for i := range key {
+		key[i] = byte(i)
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nonce [aes.BlockSize]byte
+	copy(nonce[:], key)
+	for _, v := range []struct {
+		n      int
+		c, tag string
+	}{
+		{0, "", "bf3108130773ad5ec70ec69e7875a7b0"},
+		{16, "52e48f5d19fe2d9869f0c4a4b3d2be57", "f7ee49ae7aa5b5e6645db6b3966136f9"},
+		{40, "f75d6bc8b4dc8d66b836a2b08b32a6369f1cd3c5228d79fd6c267f5f6aa7b231c7dfb9d59951ae9c",
+			"9db0cdf880f73e3e10d4eb3217766688"},
+	} {
+		plain := make([]byte, v.n)
+		for i := range plain {
+			plain[i] = byte(i)
+		}
+		sealed := make([]byte, v.n)
+		tag := mumbleOCBEncrypt(block, sealed, plain, &nonce)
+		if hex.EncodeToString(sealed) != v.c || hex.EncodeToString(tag[:]) != v.tag {
+			t.Errorf("%d bytes: %x, tag %x", v.n, sealed, tag)
+		}
+		opened := make([]byte, v.n)
+		if back, ok := mumbleOCBDecrypt(block, opened, sealed, &nonce); !ok || back != tag || !bytes.Equal(opened, plain) {
+			t.Errorf("%d bytes: did not open again", v.n)
+		}
+	}
+	// One side's client nonce is the other side's server nonce.
+	cn, sn := bytes.Repeat([]byte{7}, aes.BlockSize), bytes.Repeat([]byte{9}, aes.BlockSize)
+	var tx, rx mumbleCrypt
+	if !tx.setKey(key, cn, sn) || !rx.setKey(key, sn, cn) {
+		t.Fatal("setKey refused 16-byte values")
+	}
+	var packets [][]byte
+	for i := 0; i < 40; i++ {
+		packets = append(packets, tx.encrypt(nil, []byte{byte(i), 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}))
+	}
+	buf := make([]byte, 64)
+	open := func(p []byte) bool {
+		n, ok := rx.decrypt(buf, p)
+		return ok && n == len(p)-4 && buf[1] == 1 && buf[n-1] == byte(n-1)
+	}
+	for _, i := range []int{0, 1, 3, 2, 4, 9, 5} { // 2 and 5 late, 6–8 lost
+		if !open(packets[i]) {
+			t.Errorf("packet %d refused", i)
+		}
+	}
+	if open(packets[5]) {
+		t.Error("a replayed packet was accepted")
+	}
+	if !open(packets[39]) || rx.lost != 3+29 { // 6–8 and 10–38
+		t.Errorf("after a gap: lost %d", rx.lost)
+	}
+	tampered := tx.encrypt(nil, []byte("voice"))
+	tampered[len(tampered)-1] ^= 1
+	if open(tampered) {
+		t.Error("a tampered packet was accepted")
 	}
 }
 

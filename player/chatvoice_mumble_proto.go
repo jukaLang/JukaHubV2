@@ -30,6 +30,7 @@ const (
 	mumbleMsgUserRemove       = 8
 	mumbleMsgUserState        = 9
 	mumbleMsgPermissionDenied = 12
+	mumbleMsgCryptSetup       = 15
 	mumbleMsgPermissionQuery  = 20
 	mumbleMsgCodecVersion     = 21
 	mumbleMsgServerConfig     = 24
@@ -41,6 +42,8 @@ const (
 	mumbleMaxMessage = 4 << 20
 	// mumbleVoiceOpus is the codec number in a voice packet's first byte.
 	mumbleVoiceOpus = 4
+	// mumbleVoicePing marks a UDP ping in that byte (chatvoice_mumble_udp.go).
+	mumbleVoicePing = 1
 	// An Opus frame's size field carries the length in its low 13 bits and
 	// marks the last packet of a talk spurt with 0x2000.
 	mumbleOpusTerminator = 0x2000
@@ -218,6 +221,14 @@ func mumblePermissionQueryBody(channel uint32) []byte {
 	return w.b
 }
 
+// mumbleCryptSetupBody answers a server that asks for this client's voice
+// nonce again (an empty CryptSetup: it stopped understanding our UDP).
+func mumbleCryptSetupBody(clientNonce []byte) []byte {
+	var w pbWriter
+	w.str(2, string(clientNonce)) // client_nonce
+	return w.b
+}
+
 // ── Messages JukaHub reads ───────────────────────────────────────────────
 
 type mumbleChannelMsg struct {
@@ -289,6 +300,26 @@ func mumbleParseUint(b []byte, field int) (uint64, bool) {
 		return 0, false
 	}
 	return v, found
+}
+
+// mumbleParseCryptSetup reads CryptSetup: the UDP voice key and the two
+// nonces when the server starts the encryption, only server_nonce when it
+// answers a resync, nothing when it asks for ours. The bytes are copies.
+func mumbleParseCryptSetup(b []byte) (key, clientNonce, serverNonce []byte, err error) {
+	err = pbEach(b, func(f pbField) {
+		if f.wire != 2 {
+			return
+		}
+		switch f.num {
+		case 1:
+			key = append([]byte(nil), f.b...)
+		case 2:
+			clientNonce = append([]byte(nil), f.b...)
+		case 3:
+			serverNonce = append([]byte(nil), f.b...)
+		}
+	})
+	return key, clientNonce, serverNonce, err
 }
 
 // mumbleParseString reads one string field (Reject.reason,
@@ -387,6 +418,7 @@ func mumbleReadVarintDepth(b []byte, depth int) (v uint64, n int) {
 // mumbleVoice is one Opus frame a server forwarded from someone in the room.
 type mumbleVoice struct {
 	session uint32
+	seq     uint64 // the sender's count of 10 ms frames at this packet
 	opus    []byte // aliases the packet
 	last    bool   // the end of a talk spurt
 }
@@ -405,7 +437,8 @@ func mumbleParseVoice(p []byte) (mumbleVoice, bool) {
 		return mumbleVoice{}, false
 	}
 	p = p[n:]
-	if _, n = mumbleReadVarint(p); n == 0 { // sequence
+	seq, n := mumbleReadVarint(p)
+	if n == 0 {
 		return mumbleVoice{}, false
 	}
 	p = p[n:]
@@ -418,7 +451,15 @@ func mumbleParseVoice(p []byte) (mumbleVoice, bool) {
 	if length > len(p) {
 		return mumbleVoice{}, false
 	}
-	return mumbleVoice{session: uint32(session), opus: p[:length], last: size&mumbleOpusTerminator != 0}, true
+	return mumbleVoice{session: uint32(session), seq: seq, opus: p[:length], last: size&mumbleOpusTerminator != 0}, true
+}
+
+// mumbleUDPPing builds a UDP ping: its type byte and a timestamp, which the
+// server sends back unchanged (the same packet goes through the TLS
+// connection as a UDPTunnel message when UDP does not get through).
+func mumbleUDPPing(dst []byte, stamp uint64) []byte {
+	dst = append(dst[:0], mumbleVoicePing<<5)
+	return mumbleAppendVarint(dst, stamp)
 }
 
 // mumbleVoicePacket builds a client-to-server voice packet for normal

@@ -17,9 +17,10 @@ package main
 // Android, Mumble on iOS and desktops). The server and the room are settings,
 // so a self-hosted Mumble server works the same way.
 //
-// One TLS connection carries everything: control messages and the voice
-// itself (Opus inside UDPTunnel messages), so no UDP port has to get through
-// the router. Capture, playback, mixing, mute and reconnecting stay in
+// The TLS connection carries the control messages, and the voice too until
+// UDP proves to get through (chatvoice_mumble_udp.go): then the voice goes
+// by UDP, as in Mumble's own apps, and a lost packet no longer holds up the
+// ones behind it. Capture, playback, mixing, mute and reconnecting stay in
 // chatvoicechannel.go; this file only turns 20 ms PCM frames into Mumble
 // packets and back. A simple voice gate sends sound only while someone
 // speaks, the way Mumble's own apps do, so the room hears no hiss and the
@@ -63,10 +64,30 @@ const (
 	// chatVoiceGateHold is how long the gate stays open after the last loud
 	// frame (25 × 20 ms), so pauses between words are not cut.
 	chatVoiceGateHold = 25
-	// chatVoiceSendQueueMumble holds 320 ms of microphone frames: the UI
-	// thread fills it once a frame, which an idle handheld slows to ~15 fps.
-	chatVoiceSendQueueMumble = 16
+	// chatVoiceSendQueueMumble holds 160 ms of microphone frames: the pump
+	// hands them over as they fill and the writer sends each at once, so it
+	// only fills while the network holds the writer up (the oldest go first).
+	chatVoiceSendQueueMumble = 8
+	// chatMumbleConcealMax is the longest gap, in Mumble's 10 ms frames, that
+	// the codec's guess fills in (chatMumble.voiceIn); chatMumbleLateWindow
+	// how far behind a packet may be and still count as late rather than as
+	// a sender that started counting again.
+	chatMumbleConcealMax = 6
+	chatMumbleLateWindow = 50
 )
+
+// chatMumbleBitrate is the Opus bitrate for a server whose limit per person
+// is maxBW bits a second (0: unknown). Speech at 16 kHz sounds clear at
+// 24 kbit/s; past the limit the server drops packets, and it counts the
+// headers too: 49 bytes a packet, 50 packets a second through TLS, as
+// Mumble's own apps reckon. Pure.
+func chatMumbleBitrate(maxBW int) int {
+	const want, floor, headers = 24000, 8000, 49 * 8 * 50
+	if maxBW <= 0 {
+		return want
+	}
+	return max(floor, min(want, maxBW-headers))
+}
 
 // chatVoiceErr is a disconnect with a sentence for the Voice page. stop ends
 // the call's reconnect loop: retrying cannot help (the server refuses).
@@ -401,6 +422,10 @@ type chatMumbleSpeaker struct {
 	pending []byte
 	heard   time.Time
 	warned  bool
+	// next is the sequence number (10 ms frames) the talker's next packet
+	// should carry, once known for the current talk spurt.
+	next  uint64
+	known bool
 }
 
 type chatMumble struct {
@@ -421,11 +446,25 @@ type chatMumble struct {
 	hasRoom     bool
 	createSent  bool
 	moveSent    bool
-	speakers    map[uint32]*chatMumbleSpeaker
-	slots       [chatVoiceMaxMembers + 1]uint32
+
+	// The voice arrives on the TLS reader and on the UDP reader (voiceIn):
+	// vmu guards the talkers' decoders and mixer slots, display, and the
+	// decoding times kept for the log.
+	vmu      sync.Mutex
+	speakers map[uint32]*chatMumbleSpeaker
+	slots    [chatVoiceMaxMembers + 1]uint32
 	// display is each person's place in the people list (1–255), kept for as
 	// long as they stay, so a talking dot never jumps to someone else.
-	display map[uint32]uint8
+	display   map[uint32]uint8
+	decFrames int
+	decTime   time.Duration
+
+	// udp is the UDP side (nil without one), set before the goroutines
+	// start; maxBandwidth the server's limit per person in bits a second
+	// (0: not said); tcpRTT the TLS pings' round trip in microseconds.
+	udp          *mumbleUDP
+	maxBandwidth atomic.Int64
+	tcpRTT       atomic.Int64
 
 	// Opening the room (joinRoom, denied, createRefused). Many servers let
 	// only the people inside a channel open rooms in it (Mumble's "in" group:
@@ -531,6 +570,18 @@ func (c *chatVoiceCall) connectMumble(server, room, name string) error {
 		return err
 	}
 	chatVoiceDiscardSend(c.send)
+	// The UDP side, aimed where the TLS connection went; it sends nothing
+	// before the server hands out the voice key (CryptSetup).
+	m.udp = chatMumbleDialUDP(raw.RemoteAddr())
+	udpDone := make(chan struct{})
+	if m.udp != nil {
+		go func() {
+			defer close(udpDone)
+			m.udpReader(m.udp)
+		}()
+	} else {
+		close(udpDone)
+	}
 	stop := make(chan struct{})
 	writerDone := make(chan struct{})
 	go func() {
@@ -541,6 +592,11 @@ func (c *chatVoiceCall) connectMumble(server, room, name string) error {
 	close(stop)
 	conn.Close()
 	<-writerDone
+	if m.udp != nil {
+		m.udp.conn.Close()
+	}
+	<-udpDone
+	c.setPing(0)
 	return err
 }
 
@@ -585,6 +641,9 @@ func (m *chatMumble) reader() error {
 			}
 			m.session.Store(uint32(session))
 			m.rootPerms, _ = mumbleParseUint(body, 4)
+			if bw, ok := mumbleParseUint(body, 2); ok && bw > 0 {
+				m.maxBandwidth.Store(int64(bw))
+			}
 			m.synced = true
 			m.joinStart = time.Now()
 			m.call.setStatus("Joining the voice room…")
@@ -596,6 +655,16 @@ func (m *chatMumble) reader() error {
 			if opus, ok := mumbleParseUint(body, 4); ok && opus == 0 && !m.codecWarned {
 				m.codecWarned = true
 				logWarn("chat", "voice server is not using Opus (an old client is connected); some people may not be heard")
+			}
+		case mumbleMsgServerConfig:
+			// The limit per person again (ServerSync has it too): the codec's
+			// bitrate stays under it (chatMumbleBitrate).
+			if bw, ok := mumbleParseUint(body, 1); ok && bw > 0 {
+				m.maxBandwidth.Store(int64(bw))
+			}
+		case mumbleMsgCryptSetup:
+			if err := m.cryptSetup(body); err != nil {
+				return err
 			}
 		case mumbleMsgChannelState:
 			msg, err := mumbleParseChannel(body)
@@ -662,12 +731,19 @@ func (m *chatMumble) reader() error {
 				m.perms[uint32(channel)] = uint32(perms)
 			}
 		case mumbleMsgPing:
+			stamp, ok := mumbleParseUint(body, 1)
 			// The marker sent right behind a registration request: the server
 			// handles one connection's messages in order, so a registration
 			// that had worked would have been announced before this.
-			if stamp, ok := mumbleParseUint(body, 1); ok && stamp == chatMumbleRegisterMarker && m.regSent && !m.joined.Load() {
+			if ok && stamp == chatMumbleRegisterMarker && m.regSent && !m.joined.Load() {
 				logWarn("chat", "voice server did not register this device (is the name taken by someone registered?)")
 				return chatVoiceErrNoRoom
+			}
+			// The writer's pings carry the time they left, in microseconds.
+			if ok && stamp > chatMumbleRegisterMarker {
+				if rtt := time.Now().UnixMicro() - int64(stamp); rtt >= 0 && rtt < 30_000_000 {
+					m.tcpRTT.Store(rtt)
+				}
 			}
 		}
 	}
@@ -1003,6 +1079,8 @@ func (m *chatMumble) publish() {
 	for _, s := range members {
 		present[s] = true
 	}
+	m.vmu.Lock()
+	defer m.vmu.Unlock()
 	var used [256]bool
 	for s, slot := range m.display {
 		if !present[s] {
@@ -1039,7 +1117,7 @@ func (m *chatMumble) publish() {
 
 // speaker returns the talker's decoder and mixer slot, opening them on the
 // first packet. When all slots are busy the quietest one is reused; nil
-// means everyone is talking at once and this voice waits.
+// means everyone is talking at once and this voice waits. Under vmu.
 func (m *chatMumble) speaker(session uint32) *chatMumbleSpeaker {
 	if sp := m.speakers[session]; sp != nil {
 		return sp
@@ -1061,7 +1139,7 @@ func (m *chatMumble) speaker(session uint32) *chatMumbleSpeaker {
 		if slot == 0 {
 			return nil
 		}
-		m.dropSpeaker(m.slots[slot])
+		m.dropSpeakerLocked(m.slots[slot])
 	}
 	dec, err := newChatOpusDecoder()
 	if err != nil {
@@ -1074,7 +1152,14 @@ func (m *chatMumble) speaker(session uint32) *chatMumbleSpeaker {
 	return sp
 }
 
+// dropSpeaker forgets a talker who left or moved away (reader goroutine).
 func (m *chatMumble) dropSpeaker(session uint32) {
+	m.vmu.Lock()
+	m.dropSpeakerLocked(session)
+	m.vmu.Unlock()
+}
+
+func (m *chatMumble) dropSpeakerLocked(session uint32) {
 	sp := m.speakers[session]
 	if sp == nil {
 		return
@@ -1085,64 +1170,113 @@ func (m *chatMumble) dropSpeaker(session uint32) {
 	}
 }
 
-// voiceIn decodes one forwarded packet into 20 ms frames for the mixer.
+// voiceIn decodes one forwarded packet into 20 ms frames for the mixer. It
+// runs on the TLS reader and on the UDP reader.
+//
+// Packets that came by UDP may be missing or out of order: Mumble numbers
+// them in 10 ms frames, so one that arrives after its place was decoded is
+// dropped, and a short gap is filled with the codec's guess, which keeps the
+// talker's timing and spares the listener a click.
 func (m *chatMumble) voiceIn(p []byte) {
 	v, ok := mumbleParseVoice(p)
 	if !ok || !m.joined.Load() || v.session == m.session.Load() {
 		return
 	}
+	m.vmu.Lock()
+	defer m.vmu.Unlock()
 	sp := m.speaker(v.session)
 	if sp == nil {
 		return
 	}
 	now := time.Now()
+	if now.Sub(sp.heard) > time.Second {
+		sp.known = false // a new talk spurt whose start went by unseen
+	}
+	if sp.known {
+		switch d := int64(v.seq - sp.next); {
+		case d < 0 && d >= -chatMumbleLateWindow:
+			return // late or twice: its place has been played
+		case d > 0 && d <= chatMumbleConcealMax:
+			sp.pending = sp.dec.conceal(int(d)*chatOpusRate/100, sp.pending)
+		}
+	}
 	sp.heard = now
 	m.remoteLast.Store(now.UnixNano())
 	if slot, ok := m.display[v.session]; ok {
 		m.call.markHeard(slot)
 	}
 	if len(v.opus) > 0 {
+		before := len(sp.pending)
 		pcm, err := sp.dec.decode(v.opus, sp.pending)
+		m.decTime += time.Since(now)
 		if err != nil {
 			if !sp.warned {
 				sp.warned = true
 				logWarn("chat", "voice decode (session %d): %v", v.session, err)
 			}
+			sp.known = false
 			return
 		}
 		sp.pending = pcm
+		samples := (len(pcm) - before) / 2
+		sp.next, sp.known = v.seq+uint64(samples/(chatOpusRate/100)), true
+		m.decFrames++
+		if m.decFrames == 500 {
+			logInfo("chat", "voice: decoding takes %.1f ms a packet on average", float64(m.decTime)/float64(time.Millisecond)/500)
+		}
 	}
-	if v.last && len(sp.pending) > 0 && len(sp.pending) < chatVoiceFrameBytes {
-		// The end of a spurt: pad the tail to a whole frame rather than lose it.
-		sp.pending = append(sp.pending, make([]byte, chatVoiceFrameBytes-len(sp.pending))...)
+	if v.last {
+		sp.known = false
+		if len(sp.pending) > 0 && len(sp.pending) < chatVoiceFrameBytes {
+			// The end of a spurt: pad the tail to a whole frame rather than lose it.
+			sp.pending = append(sp.pending, make([]byte, chatVoiceFrameBytes-len(sp.pending))...)
+		}
 	}
 	off := 0
 	for len(sp.pending)-off >= chatVoiceFrameBytes {
 		frame := append([]byte(nil), sp.pending[off:off+chatVoiceFrameBytes]...)
 		off += chatVoiceFrameBytes
+		end := v.last && len(sp.pending)-off < chatVoiceFrameBytes
 		select {
-		case m.call.receive <- chatVoicePacket{slot: sp.slot, pcm: frame}:
+		case m.call.receive <- chatVoicePacket{slot: sp.slot, pcm: frame, end: end}:
+		default:
+		}
+	}
+	if v.last && off == 0 {
+		// An end with no sound of its own: the mixer still learns the spurt
+		// is over, so the quiet after it is not taken for a network hiccup.
+		select {
+		case m.call.receive <- chatVoicePacket{slot: sp.slot, end: true}:
 		default:
 		}
 	}
 	sp.pending = append(sp.pending[:0], sp.pending[off:]...)
 }
 
-// writer sends the microphone's frames through the voice gate and keeps the
-// connection alive with pings. Frames are sent as soon as they arrive (up
-// to a queue's worth per tick): the server forwards them and every listener
-// buffers, so a frame held back here would only add delay.
+// writer sends the microphone's frames through the voice gate the moment
+// they arrive — by UDP while it gets through, else through the TLS
+// connection — and keeps the connection alive with pings. The server
+// forwards each frame and every listener buffers, so a frame held back here
+// would only add delay.
 func (m *chatMumble) writer(stop <-chan struct{}) {
 	ping := time.NewTicker(10 * time.Second)
-	pace := time.NewTicker(20 * time.Millisecond)
+	house := time.NewTicker(100 * time.Millisecond)
 	defer ping.Stop()
-	defer pace.Stop()
+	defer house.Stop()
 	var enc *chatOpusEncoder
 	var gate chatVoiceGate
 	var seq uint64
 	var pkt []byte
+	var path chatMumbleUDPTick
+	var st chatMumbleSendStats
+	defer st.log()
 	sentMute := false
 	lastFrame := time.Now()
+	u := m.udp
+	// A first ping at once, so the Voice page has the round trip from the start.
+	if m.send(mumbleMsgPing, mumblePingBody(uint64(time.Now().UnixMicro()))) != nil {
+		return
+	}
 	for {
 		select {
 		case <-stop:
@@ -1151,7 +1285,11 @@ func (m *chatMumble) writer(stop <-chan struct{}) {
 			if m.send(mumbleMsgPing, mumblePingBody(uint64(time.Now().UnixMicro()))) != nil {
 				return
 			}
-		case <-pace.C:
+		case now := <-house.C:
+			if u != nil && !m.udpTick(u, now, &path) {
+				return
+			}
+			m.call.setPing(m.pingMS())
 			if !m.joined.Load() {
 				chatVoiceDiscardSend(m.call.send)
 				gate.reset()
@@ -1164,50 +1302,102 @@ func (m *chatMumble) writer(stop <-chan struct{}) {
 					return
 				}
 			}
-			if muted || time.Since(lastFrame) > 300*time.Millisecond {
-				// No sound is coming (muted, or the microphone paused for another
-				// voice feature): the spurt is over, start the next one fresh.
+			if muted {
 				gate.reset()
 			}
-			for i := 0; i < chatVoiceSendQueueMumble; i++ {
-				var frame []byte
-				select {
-				case frame = <-m.call.send:
-				default:
-				}
-				if frame == nil {
-					break
-				}
-				lastFrame = time.Now()
-				seq += 2 // Mumble counts 10 ms frames
-				echo := time.Since(time.Unix(0, m.remoteLast.Load())) < 600*time.Millisecond
-				frames, start, last := gate.step(frame, echo)
-				if len(frames) == 0 {
+		case frame := <-m.call.send:
+			if !m.joined.Load() {
+				gate.reset()
+				continue
+			}
+			now := time.Now()
+			if gap := now.Sub(lastFrame); gap > 300*time.Millisecond {
+				// No sound came for a while (muted, or another voice feature
+				// had the microphone): that spurt is over, and the count of
+				// 10 ms frames moves on by the time that passed, as a running
+				// microphone's would.
+				gate.reset()
+				seq += uint64(gap / (10 * time.Millisecond))
+			}
+			lastFrame = now
+			seq += 2 // Mumble counts 10 ms frames
+			echo := now.Sub(time.Unix(0, m.remoteLast.Load())) < 600*time.Millisecond
+			frames, start, last := gate.step(frame, echo)
+			if len(frames) == 0 {
+				continue
+			}
+			if start || enc == nil {
+				// Mumble's apps start every talk spurt with a fresh encoder.
+				next, err := newChatOpusEncoder(chatMumbleBitrate(int(m.maxBandwidth.Load())))
+				if err != nil {
+					logWarn("chat", "voice encoder: %v", err)
 					continue
 				}
-				if start || enc == nil {
-					// Mumble's apps start every talk spurt with a fresh encoder.
-					next, err := newChatOpusEncoder()
-					if err != nil {
-						logWarn("chat", "voice encoder: %v", err)
-						continue
-					}
-					enc = next
-				}
-				first := seq - uint64(2*(len(frames)-1))
-				for j, f := range frames {
-					opus, err := enc.encode(f)
-					if err != nil || opus == nil {
-						continue
-					}
-					pkt = mumbleVoicePacket(pkt, first+uint64(2*j), opus, last && j == len(frames)-1)
-					if m.send(mumbleMsgUDPTunnel, pkt) != nil {
-						return
-					}
-				}
-				m.call.markHeard(uint8(m.ownSlot.Load()))
+				enc = next
 			}
+			first := seq - uint64(2*(len(frames)-1))
+			for j, f := range frames {
+				began := time.Now()
+				opus, err := enc.encode(f)
+				st.encoded(time.Since(began))
+				if err != nil || opus == nil {
+					continue
+				}
+				pkt = mumbleVoicePacket(pkt, first+uint64(2*j), opus, last && j == len(frames)-1)
+				if u != nil && u.on.Load() && u.send(pkt) == nil {
+					st.udp++
+					continue
+				}
+				if m.send(mumbleMsgUDPTunnel, pkt) != nil {
+					return
+				}
+				st.tcp++
+			}
+			m.call.markHeard(uint8(m.ownSlot.Load()))
 		}
+	}
+}
+
+// pingMS is the round trip the Voice page shows: UDP's while the voice goes
+// that way, else the TLS pings'.
+func (m *chatMumble) pingMS() int {
+	if u := m.udp; u != nil && u.on.Load() {
+		return int(u.rtt.Load() / 1000)
+	}
+	return int(m.tcpRTT.Load() / 1000)
+}
+
+// chatMumbleSendStats is what one connection's writer sent, for the log: how
+// a device keeps up with encoding is the first thing to know about a call
+// that lags.
+type chatMumbleSendStats struct {
+	udp, tcp   int
+	frames     int
+	encodeTime time.Duration
+	worst      time.Duration
+}
+
+func (st *chatMumbleSendStats) encoded(d time.Duration) {
+	st.frames++
+	st.encodeTime += d
+	st.worst = max(st.worst, d)
+	if st.frames == 500 {
+		logInfo("chat", "voice: encoding takes %.1f ms a 20 ms frame on average, %.1f ms at most",
+			st.average(), float64(st.worst)/float64(time.Millisecond))
+	}
+}
+
+func (st *chatMumbleSendStats) average() float64 {
+	if st.frames == 0 {
+		return 0
+	}
+	return float64(st.encodeTime) / float64(time.Millisecond) / float64(st.frames)
+}
+
+func (st *chatMumbleSendStats) log() {
+	if st.udp+st.tcp > 0 {
+		logInfo("chat", "voice: sent %d packets by UDP and %d through TLS; encoding took %.1f ms a frame",
+			st.udp, st.tcp, st.average())
 	}
 }
 

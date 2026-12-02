@@ -342,6 +342,21 @@ game while playing is checked by VERIFY-HW-1 and SAVELOG-HW-1. See
 
 ### Regression checks without separate task IDs
 
+- **Voice room delay, UDP path and microphone card** (CHANGELOG Changed,
+  2026-12-01). On a Smart Pro and on Windows, join Chat → Voice with a phone in
+  the same room (Mumla) and talk both ways: the delay should feel like a phone
+  call (well under half a second) and speech should not stutter. The header
+  reads `Connected · NN ms`; within a few seconds of joining the log has
+  `voice: UDP gets through (NN ms)` (or `no answer over UDP` on a network that
+  blocks it — the voice must still work), and after about ten seconds of
+  talking `voice: encoding takes X ms a 20 ms frame` (well under 20 ms on the
+  handheld; if not, lower the complexity in `chatvoice_opus.go`) and
+  `voice: decoding takes …`. The card under Mute names the microphone and its
+  meter moves with your voice; with the microphone muted in the system it warns
+  "gives no sound" after about 3 s. Turn Wi-Fi off for 3 s mid-sentence: the
+  call should come back at its normal delay within about a second, not stay
+  behind.
+
 - **Smart Pro S motor + fan at JukaHub start** (CHANGELOG Changed, 2026-12-01).
   On a TG5050 (stock and JukaMixOS): open JukaHub and move around the Home
   screen — each step gives one short tick and the shell is still between

@@ -114,6 +114,9 @@ func chatVoiceRenderScene(renderer *sdl.Renderer, config *Config) {
 	}
 	if snap.Connected {
 		color = ColorToastSuccess
+		if status == "Connected" && snap.PingMS > 0 {
+			status += " · " + strconv.Itoa(snap.PingMS) + " ms"
+		}
 	}
 	fonts, ok := tbxLoadFonts(config)
 	if !ok {
@@ -156,6 +159,10 @@ func chatVoiceRenderScene(renderer *sdl.Renderer, config *Config) {
 			drawRow("retry", tbxRowSpec{icon: "mic", title: "Try again", subtitle: snap.Status, pill: "Retry", tone: tbxToneAccent})
 		} else {
 			drawRow("mute", tbxRowSpec{icon: "mic", title: label, subtitle: detail, pill: "Toggle", tone: tbxToneAccent})
+			if snap.Connected {
+				chatVoiceDrawMic(renderer, config, fonts, snap, sdl.Rect{X: x, Y: body.Y + y - nav.scroll, W: w, H: chatVoiceMicCardH})
+				y += chatVoiceMicCardH + 10
+			}
 		}
 		if community {
 			drawRow("phone", tbxRowSpec{icon: "copy", title: "Join from a phone or PC",
@@ -222,6 +229,44 @@ func chatVoiceRenderScene(renderer *sdl.Renderer, config *Config) {
 	tbxUnclip(renderer)
 	tbxDrawScrollbar(renderer, frame.x+frame.w+10, body.Y, body.H, nav.contentH, nav.scroll)
 	tbxEndFrame(renderer, config)
+}
+
+// chatVoiceMicCardH is the height of the microphone card under Mute.
+const chatVoiceMicCardH = int32(46)
+
+// chatVoiceDrawMic draws the microphone card: which device records and a
+// meter that moves with your voice, or why the room cannot hear you. It is
+// how you know the microphone works before anyone has to tell you.
+func chatVoiceDrawMic(renderer *sdl.Renderer, config *Config, fonts tbxFonts, snap chatVoiceSnapshot, r sdl.Rect) {
+	UICard(renderer, r, DefaultUICardStyle())
+	label, ink := "Microphone · "+chatVoiceMicName(snap.MicVia), ColorTextSecondary()
+	meter := true
+	switch {
+	case snap.Muted:
+		label, ink, meter = "Microphone off — the room cannot hear you", ColorTextMuted(), false
+	case !snap.MicOpen:
+		label, ink, meter = "Starting the microphone…", ColorTextMuted(), false
+	case snap.MicSilent:
+		label, ink = "The microphone gives no sound — is it switched off or blocked?", ToastWarnInk()
+	}
+	meterW := r.W / 3
+	textW := r.W - 32
+	if meter {
+		textW -= meterW + 16
+		vmDrawMeter(renderer, sdl.Rect{X: r.X + r.W - meterW - 16, Y: r.Y + r.H/2 - 4, W: meterW, H: 8}, snap.MicLevel)
+	}
+	renderText(renderer, config, fonts.small, ellipsize(fonts.small, label, textW), ink, r.X+16, r.Y+(r.H-fonts.smallH)/2)
+}
+
+// chatVoiceMicName turns the microphone's log label into a name for people.
+func chatVoiceMicName(via string) string {
+	switch {
+	case via == "", via == "SDL default device":
+		return "default device"
+	case strings.HasPrefix(via, "SDL device "):
+		return strings.Trim(strings.TrimPrefix(via, "SDL device "), "\"")
+	}
+	return via
 }
 
 func chatVoiceSceneAction(config *Config, act tbxAction) bool {

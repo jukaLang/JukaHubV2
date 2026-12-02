@@ -15,8 +15,12 @@ func newChatOpusDecoder() (*chatOpusDecoder, error) { return &chatOpusDecoder{},
 
 func (d *chatOpusDecoder) decode(opus, pending []byte) ([]byte, error) { return nil, nil }
 
+func (d *chatOpusDecoder) conceal(samples int, dst []byte) []byte { return dst }
+
+func chatOpusAppendPCM(dst []byte, samples []float32) []byte { return dst }
+
 type chatOpusEncoder struct{}
 
-func newChatOpusEncoder() (*chatOpusEncoder, error) { return &chatOpusEncoder{}, nil }
+func newChatOpusEncoder(bitrate int) (*chatOpusEncoder, error) { return &chatOpusEncoder{}, nil }
 
 func (e *chatOpusEncoder) encode(f []byte) ([]byte, error) { return nil, nil }

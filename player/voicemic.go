@@ -45,8 +45,15 @@ package main
 // other near silent, and the average of the two would halve it), or the
 // average when both carry it.
 //
+// A live call opens with micOpenLive: the device hands its sound over every
+// 16 ms instead of every 64 ms (arecord keeps a short buffer too), so speech
+// reaches the room sooner.
+//
 // Main thread only, apart from the arecord reader goroutine, which touches its
-// own buffer under its own lock, and micPresence, which only reads.
+// own buffer under its own lock, micPresence, which only reads, and a live
+// call's stream, which its pump goroutine reads under the call's own lock
+// (chatvoicechannel.go); what the run learned about the devices (micLastGood,
+// micNoData) is locked for that.
 
 import (
 	"encoding/binary"
@@ -99,6 +106,11 @@ const (
 	// to finish closing; micExitWait how long the exit path waits for it.
 	micSwapWaitMs = 1500
 	micExitWait   = 11 * time.Second
+	// micSamples is the device buffer SDL fills before handing sound over:
+	// 64 ms, cheap for clips and commands; micLiveSamples is a live call's,
+	// 16 ms (a power of two, as SDL prefers).
+	micSamples     = 1024
+	micLiveSamples = 256
 )
 
 var (
@@ -160,19 +172,27 @@ type micStream struct {
 	// voice is set on a voice feature's stream (micOpen); Close takes it off
 	// micVoiceUsers.
 	voice bool
+	// live: a call's stream (micOpenLive), opened with short buffers.
+	live bool
 }
 
 // micOpen opens the first capture device that works and starts it. errMicNone
 // and errMicOpen say which way it failed (the log has the details). Main
 // thread.
-func micOpen() (*micStream, error) {
+func micOpen() (*micStream, error) { return micOpenVoice(false) }
+
+// micOpenLive is micOpen for a live call: every device is opened with short
+// buffers (see the file comment). Main thread.
+func micOpenLive() (*micStream, error) { return micOpenVoice(true) }
+
+func micOpenVoice(live bool) (*micStream, error) {
 	chatVoicePauseCapture()
 	// The stick lights may be listening (ledmic.go): a voice feature gets the
 	// codec to itself, and the lights wait until every voice stream closes.
 	// So does the "Hey Juka" listener (wakeword.go).
 	ledMicYield()
 	hjYield()
-	m, err := micOpenShared()
+	m, err := micOpenStream(live)
 	if err != nil {
 		return nil, err
 	}
@@ -200,10 +220,12 @@ func (m *micStream) adoptVoice() {
 
 // micOpenShared is micOpen without taking the microphone from the lights or
 // counting as a voice feature. Main thread.
-func micOpenShared() (*micStream, error) {
+func micOpenShared() (*micStream, error) { return micOpenStream(false) }
+
+func micOpenStream(live bool) (*micStream, error) {
 	micPrepareMixer()
 	cands := micCandidates()
-	m := &micStream{}
+	m := &micStream{live: live}
 	if err := m.openFrom(cands); err != nil {
 		if errors.Is(err, errMicNone) || micNothingToOpen(cands) {
 			return nil, errMicNone
@@ -250,7 +272,7 @@ func (m *micStream) openFrom(cands []micCandidate) error {
 // openOne opens one candidate and starts it.
 func (m *micStream) openOne(c micCandidate) error {
 	if c.kind == micKindArecord {
-		p, err := micStartArecord(c.name)
+		p, err := micStartArecord(c.name, m.live)
 		if err != nil {
 			return err
 		}
@@ -264,7 +286,7 @@ func (m *micStream) openOne(c micCandidate) error {
 	case micKindSDLNamed:
 		name = c.name
 	}
-	dev, err := micOpenSDL(name, alsa)
+	dev, err := micOpenSDL(name, alsa, m.live)
 	if err != nil {
 		return err
 	}
@@ -275,9 +297,14 @@ func (m *micStream) openOne(c micCandidate) error {
 
 // micOpenSDL opens an SDL capture device: name "" is the default device, and
 // alsa, when set, is the ALSA PCM that SDL's ALSA driver opens in place of
-// "default" (it reads AUDIODEV while it opens, and only then).
-func micOpenSDL(name, alsa string) (sdl.AudioDeviceID, error) {
-	desired := sdl.AudioSpec{Freq: micRate, Format: sdl.AUDIO_S16LSB, Channels: micChannels, Samples: 1024}
+// "default" (it reads AUDIODEV while it opens, and only then). live asks for
+// a call's short buffer.
+func micOpenSDL(name, alsa string, live bool) (sdl.AudioDeviceID, error) {
+	samples := uint16(micSamples)
+	if live {
+		samples = micLiveSamples
+	}
+	desired := sdl.AudioSpec{Freq: micRate, Format: sdl.AUDIO_S16LSB, Channels: micChannels, Samples: samples}
 	var obtained sdl.AudioSpec
 	// Outputs set AUDIODEV for a Bluetooth headset too (audioroute.go).
 	audioDevEnvMu.Lock()
@@ -330,6 +357,8 @@ func micCandidates() []micCandidate {
 		}
 	}
 	micLogInventory(driver, n, pcms)
+	micMemoMu.Lock()
+	defer micMemoMu.Unlock()
 	out = micDemoteCandidates(out, micNoData)
 	if micLastGood.set {
 		out = micPreferCandidate(out, micLastGood.c)
@@ -357,11 +386,15 @@ func micDemoteCandidates(cands []micCandidate, bad map[micCandidate]bool) []micC
 
 // micLastGood is the candidate that last gave sound. The next open tries it
 // first, so a handheld whose default device stays silent does not lose the
-// first second of every clip to the silence check. Main thread.
+// first second of every clip to the silence check. Under micMemoMu.
 var micLastGood struct {
 	set bool
 	c   micCandidate
 }
+
+// micMemoMu guards micLastGood and micNoData: a live call's pump reads its
+// stream off the main thread (see the file comment).
+var micMemoMu sync.Mutex
 
 // micPreferCandidate moves want to the front of cands, keeping the others in
 // order; a list without it is returned as it was. Pure.
@@ -491,10 +524,13 @@ func (m *micStream) Read(dst []byte) int {
 		m.gotBytes = true
 		if !m.heard && micHasSound(src[:got]) {
 			m.heard = true
-			if !micLastGood.set || micLastGood.c != m.cur {
+			micMemoMu.Lock()
+			news := !micLastGood.set || micLastGood.c != m.cur
+			micLastGood.set, micLastGood.c = true, m.cur
+			micMemoMu.Unlock()
+			if news {
 				logInfo("mic", "%s gives sound", m.cur.label())
 			}
-			micLastGood.set, micLastGood.c = true, m.cur
 		}
 	}
 	// A device that stopped, or gave no data at all, is replaced anywhere. One
@@ -506,9 +542,11 @@ func (m *micStream) Read(dst []byte) int {
 	// forth all evening on 1.2 s of quiet (JH-RT2AJY), and each swap closes a
 	// device on this thread. It gets a longer wait instead.
 	noSound := uint64(micNoSoundMs)
+	micMemoMu.Lock()
 	if micLastGood.set && micLastGood.c == m.cur {
 		noSound = micNoSoundKnownMs
 	}
+	micMemoMu.Unlock()
 	quiet := !m.heard && sdl.GetTicks64()-m.openedAt >= noSound && (!m.gotBytes || runtime.GOOS == "linux")
 	if (dead || quiet) && len(m.cands) > 0 {
 		why := "only silence"
@@ -521,7 +559,9 @@ func (m *micStream) Read(dst []byte) int {
 		logInfo("mic", "%s gave %s; trying the next device", m.cur.label(), why)
 		if dead || !m.gotBytes {
 			// Not worth trying first again this run.
+			micMemoMu.Lock()
 			micNoData[m.cur] = true
+			micMemoMu.Unlock()
 		}
 		m.closeDevice()
 		m.swapAt = sdl.GetTicks64()
@@ -578,7 +618,7 @@ var micClosing struct {
 }
 
 // micNoData marks the candidates that opened and gave no data at all (or
-// stopped) this run: micCandidates tries them last. Main thread.
+// stopped) this run: micCandidates tries them last. Under micMemoMu.
 var micNoData = map[micCandidate]bool{}
 
 // micCloseAsync closes an SDL capture device on a goroutine.
@@ -817,13 +857,19 @@ type micPipe struct {
 }
 
 // micStartArecord starts arecord on dev, raw 16 kHz 16-bit stereo to stdout.
-func micStartArecord(dev string) (*micPipe, error) {
+// live asks for 20 ms periods in a 100 ms buffer: arecord's own default
+// writes in quarters of half a second.
+func micStartArecord(dev string, live bool) (*micPipe, error) {
 	path := micArecordPath()
 	if path == "" {
 		return nil, errors.New("arecord is not installed")
 	}
-	cmd := hiddenCommand(path, "-q", "-D", dev, "-t", "raw", "-f", "S16_LE",
-		"-r", strconv.Itoa(micRate), "-c", strconv.Itoa(micChannels))
+	args := []string{"-q", "-D", dev, "-t", "raw", "-f", "S16_LE",
+		"-r", strconv.Itoa(micRate), "-c", strconv.Itoa(micChannels)}
+	if live {
+		args = append(args, "--buffer-time=100000", "--period-time=20000")
+	}
+	cmd := hiddenCommand(path, args...)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err

@@ -39,6 +39,18 @@ background noise), as Mumble's own apps do. While others are talking it needs
 a clearly louder voice to open, so their voices coming out of the speaker are
 not sent back to them; headphones still give the best result.
 
+Under **Mute**, a microphone card shows which device records and a level meter
+that moves with your voice, so you can see the microphone works before anyone
+has to tell you. If the microphone opens but gives no sound for a few seconds,
+the card says so (it is switched off, muted in the system, or blocked by the
+system's privacy settings). JukaHub evens your level out on its own: a quiet
+handheld microphone is lifted, a loud headset calmed, and the gain holds still
+while others' voices play so it never learns from them. If no microphone opens
+at all, JukaHub tries twice more over a few seconds, then keeps you in the room
+listening only; **Unmute** tries again.
+
+The header shows the round trip to the voice server (`Connected · 48 ms`).
+
 ## Where the voice goes
 
 The voice room and private Voice Channels run on **Mumble**, the free,
@@ -51,10 +63,25 @@ join steps into Private User-Channels and opens it (as GameMania's instructions
 tell people to), and the server removes it when the last one leaves. A private
 Voice Channel is a channel with a random name (`JukaHub-…`) next to it.
 
-Everything (the control messages and the sound, compressed with Opus at about
-20 kbit/s) travels over one TLS connection to the server's port, so no UDP port
-has to get through the router, and a Wi-Fi handheld uses far less data than the
-self-hosted relay's raw audio.
+The sound is compressed with Opus at 24 kbit/s (less when the server sets a
+lower limit per person, which it enforces by dropping packets), so a Wi-Fi
+handheld uses far less data than the self-hosted relay's raw audio. Like
+Mumble's own apps, JukaHub sends it as encrypted UDP datagrams to the server's
+port (the key comes over the TLS connection, OCB2-AES128 as in Mumble): over
+TCP one lost packet holds back everything behind it until it is sent again,
+which made the voice lag and then stutter. JukaHub pings the server over UDP
+every second and uses UDP while the answers come back; on a network that blocks
+UDP the voice goes through the TLS connection instead, nothing to set up either
+way. The log says which (`voice: UDP gets through …` or `voice: no answer over
+UDP …`), and how long encoding and decoding take on the device.
+
+Delay is kept short at every step: the microphone hands over its sound every
+16 ms and is read on its own thread (not once per screen frame), each frame is
+sent the moment it is full, and every speaker you hear gets a small jitter
+buffer that starts with 40 ms in reserve, grows only when the network actually
+runs it dry, and drops a backlog that a stalled connection delivered at once,
+so a hiccup never leaves the call behind for good. A lost UDP packet is filled
+in by the codec's own guess instead of a click.
 
 Things to know about a public server:
 

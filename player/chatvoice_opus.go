@@ -14,6 +14,7 @@ package main
 import (
 	"encoding/binary"
 	"math"
+	"runtime"
 
 	"github.com/thesyncim/gopus"
 )
@@ -33,10 +34,23 @@ type chatOpusEncoder struct {
 	out []byte
 }
 
-func newChatOpusEncoder() (*chatOpusEncoder, error) {
+// newChatOpusEncoder makes an encoder for speech at bitrate bits a second.
+// gopus starts at 64 kbit/s: far more than speech at 16 kHz needs, and with
+// the packet headers over many servers' limit per person, past which the
+// server drops packets (chatMumbleBitrate picks a rate under the limit).
+func newChatOpusEncoder(bitrate int) (*chatOpusEncoder, error) {
 	enc, err := gopus.NewEncoder(gopus.EncoderConfig{SampleRate: chatOpusRate, Channels: 1, Application: gopus.ApplicationVoIP})
 	if err != nil {
 		return nil, err
+	}
+	enc.SetBitrate(bitrate)
+	// The codec is plain Go and a handheld's cores are slow: a lighter search
+	// keeps each frame's encoding far inside its 20 ms, at little cost to
+	// speech.
+	if runtime.GOARCH == "arm64" || runtime.GOARCH == "arm" {
+		enc.SetComplexity(5)
+	} else {
+		enc.SetComplexity(8)
 	}
 	return &chatOpusEncoder{enc: enc, in: make([]float32, chatOpusSamples), out: make([]byte, chatOpusMaxPacket)}, nil
 }
@@ -77,10 +91,28 @@ func (d *chatOpusDecoder) decode(packet, dst []byte) ([]byte, error) {
 	if err != nil {
 		return dst, err
 	}
-	if n > len(d.out) {
-		n = len(d.out)
+	return chatOpusAppendPCM(dst, d.out[:max(0, min(n, len(d.out)))]), nil
+}
+
+// conceal appends the codec's guess for samples of audio lost on the way
+// (Opus packet loss concealment: the voice carries on instead of clicking
+// off), or silence where the codec has nothing to go on. Either keeps the
+// talker's timing.
+func (d *chatOpusDecoder) conceal(samples int, dst []byte) []byte {
+	samples = min(samples, len(d.out))
+	if samples <= 0 {
+		return dst
 	}
-	for _, v := range d.out[:n] {
+	n, err := d.dec.Decode(nil, d.out[:samples])
+	if err != nil || n <= 0 {
+		return append(dst, make([]byte, samples*2)...)
+	}
+	return chatOpusAppendPCM(dst, d.out[:min(n, samples)])
+}
+
+// chatOpusAppendPCM appends float samples to dst as 16-bit little-endian PCM.
+func chatOpusAppendPCM(dst []byte, samples []float32) []byte {
+	for _, v := range samples {
 		switch {
 		case math.IsNaN(float64(v)):
 			v = 0
@@ -91,5 +123,5 @@ func (d *chatOpusDecoder) decode(packet, dst []byte) ([]byte, error) {
 		}
 		dst = binary.LittleEndian.AppendUint16(dst, uint16(int16(v*32767)))
 	}
-	return dst, nil
+	return dst
 }
