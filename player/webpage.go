@@ -9134,6 +9134,7 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 	for _, key := range [...]string{
 		"isolation", "filter", "backdrop-filter", "-webkit-backdrop-filter", "mix-blend-mode", "will-change",
 		"contain", "perspective", "clip-path", "-webkit-clip-path", "mask", "mask-image", "-webkit-mask-image",
+		"content-visibility", "backface-visibility", "transform-style",
 	} {
 		if v, ok := decls[key]; ok && webStackingProperty(key, v) {
 			st.Isolate = true

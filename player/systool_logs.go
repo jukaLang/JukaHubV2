@@ -291,6 +291,29 @@ func sysToolLogsFooterHints() []FooterHint {
 	}
 }
 
+// sysToolLogPlainSummary turns a raw log line into a short plain-language
+// explanation of what went wrong, or "" when no simple reading applies.
+func sysToolLogPlainSummary(line string) string {
+	l := strings.ToLower(line)
+	switch {
+	case strings.Contains(l, "battery"):
+		return "the battery was too low"
+	case strings.Contains(l, "disk") || strings.Contains(l, "space") || strings.Contains(l, "full"):
+		return "the storage card was full"
+	case strings.Contains(l, "network") || strings.Contains(l, "offline") || strings.Contains(l, "connection"):
+		return "there was no network connection"
+	case strings.Contains(l, "permission"):
+		return "a file could not be accessed"
+	case strings.Contains(l, "not found") || strings.Contains(l, "missing"):
+		return "a needed file was missing"
+	case strings.Contains(l, "memory"):
+		return "the device ran out of memory"
+	case strings.Contains(l, "png") || strings.Contains(l, "image"):
+		return "an image could not be loaded"
+	}
+	return ""
+}
+
 func renderSysToolLogs(renderer *sdl.Renderer, config *Config) {
 	sysToolLogsRefresh()
 	s := &sysToolLogs
@@ -350,7 +373,12 @@ func renderSysToolLogs(renderer *sdl.Renderer, config *Config) {
 	sysToolLogExport.mu.Unlock()
 	noteInk := ColorTextTertiary()
 	if note == "" && s.lastErr != "" {
-		note, noteInk = "Latest error: "+s.lastErr, DangerInk()
+		if plain := sysToolLogPlainSummary(s.lastErr); plain != "" {
+			note = "What failed: " + plain + "  -  Details: " + s.lastErr
+		} else {
+			note = "Latest error: " + s.lastErr
+		}
+		noteInk = DangerInk()
 	}
 	if note == "" {
 		note = "No errors so far"

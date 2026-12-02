@@ -85,6 +85,10 @@ type notifCenter struct {
 	// "×" from the last frame, for a click or a tap.
 	actionRect  sdl.Rect
 	dismissRect sdl.Rect
+	// filter is the active tab: 0 All, 1 Errors, 2 Updates, 3 Downloads.
+	filter int
+	// filterRects are the tab hit areas from the last frame.
+	filterRects [4]sdl.Rect
 }
 
 var nc notifCenter
@@ -836,6 +840,33 @@ func renderNotifDropdown(renderer *sdl.Renderer, config *Config) {
 	// whatever survives the wrap.
 	by := nc.bellRect.Y + nc.bellRect.H + 8
 	history, added := notifHistoryState()
+	// Filter tabs: keep only the rows the active tab asks for.
+	switch nc.filter {
+	case 1: // Errors
+		filtered := history[:0]
+		for _, n := range history {
+			if n.Priority == notifError {
+				filtered = append(filtered, n)
+			}
+		}
+		history = filtered
+	case 2: // Updates
+		filtered := history[:0]
+		for _, n := range history {
+			if n.Source == notifSrcUpdates {
+				filtered = append(filtered, n)
+			}
+		}
+		history = filtered
+	case 3: // Downloads
+		filtered := history[:0]
+		for _, n := range history {
+			if n.Source == notifSrcDownloads {
+				filtered = append(filtered, n)
+			}
+		}
+		history = filtered
+	}
 	notifFollowArrivals(added, len(history))
 	nc.cursor = clampIndex(nc.cursor, len(history))
 	notifSyncCursorID()
@@ -910,6 +941,31 @@ func renderNotifDropdown(renderer *sdl.Renderer, config *Config) {
 		// tall as its wrapped message needs, the highlighted one showing the
 		// whole message, so its timestamp stays inside the row instead of
 		// overlapping clipped text.
+		// Filter tabs: All / Errors / Updates / Downloads.
+		tabH := int32(26)
+		headerH += tabH
+		tabNames := [4]string{"All", "Errors", "Updates", "Downloads"}
+		tx := bx + 16
+		ty := by + notifHeaderH + 4
+		for i, name := range tabNames {
+			tw, th, _ := measureUIText(font, name)
+			r := sdl.Rect{X: tx, Y: ty, W: int32(tw) + 20, H: tabH}
+			nc.filterRects[i] = r
+			active := nc.filter == i
+			if active {
+				fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, r.H/2, WithAlpha(glassAccent(), 40))
+				strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, r.H/2, 2, glassAccent())
+			} else {
+				fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, r.H/2, glassFill())
+				strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, r.H/2, 1, glassEdge())
+			}
+			ink := ColorTextSecondary()
+			if active {
+				ink = ColorTextPrimary()
+			}
+			renderText(renderer, config, font, name, ink, r.X+10, r.Y+(r.H-int32(th))/2)
+			tx += r.W + 6
+		}
 		listY := by + headerH
 		ry := listY
 		// With rows above or below the window a scrollbar takes the card's
@@ -1193,6 +1249,17 @@ func notifDismiss() {
 	nc.open = false
 }
 
+// notifSetFilter switches the active notification tab.
+func notifSetFilter(i int) {
+	if i < 0 || i > 3 || i == nc.filter {
+		return
+	}
+	nc.filter = i
+	nc.cursor = 0
+	nc.scroll = 0
+	PlayNavSound()
+}
+
 // notifIsPointInDrop tests if a point is inside the notification dropdown.
 func notifIsPointInDrop(x, y int32) bool {
 	if !nc.open {
@@ -1222,6 +1289,13 @@ func notifIsPointInBell(x, y int32) bool {
 func notifHandleClick(x, y int32) bool {
 	if !nc.open || !notifIsPointInDrop(x, y) {
 		return false
+	}
+	for i := 0; i < 4; i++ {
+		r := nc.filterRects[i]
+		if r.W > 0 && x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H {
+			notifSetFilter(i)
+			return true
+		}
 	}
 	if nc.clearRect.W > 0 && x >= nc.clearRect.X && x <= nc.clearRect.X+nc.clearRect.W &&
 		y >= nc.clearRect.Y && y <= nc.clearRect.Y+nc.clearRect.H {

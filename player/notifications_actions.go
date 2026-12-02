@@ -230,6 +230,10 @@ func notifPressA(c *Config) {
 // notifPadButton handles a pad button while the centre is open (controller.go).
 func notifPadButton(c *Config, button uint8) {
 	switch button {
+	case sdl.CONTROLLER_BUTTON_DPAD_LEFT:
+		notifSetFilter((nc.filter + 3) % 4)
+	case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
+		notifSetFilter((nc.filter + 1) % 4)
 	case sdl.CONTROLLER_BUTTON_DPAD_UP:
 		notifNavigate(-1)
 		PlayNavSound()
@@ -257,6 +261,10 @@ func notifPadButton(c *Config, button uint8) {
 // notifKey handles a key while the centre is open (core.go).
 func notifKey(c *Config, e *sdl.KeyboardEvent) {
 	switch e.Keysym.Sym {
+	case sdl.K_LEFT:
+		notifSetFilter((nc.filter + 3) % 4)
+	case sdl.K_RIGHT:
+		notifSetFilter((nc.filter + 1) % 4)
 	case sdl.K_UP:
 		notifNavigate(-1)
 	case sdl.K_DOWN:

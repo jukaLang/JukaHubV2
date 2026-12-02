@@ -691,6 +691,72 @@ func TestPortEnvDropsShellOptions(t *testing.T) {
 	}
 }
 
+// TestPortGl4esEnvForSetsTheOpenGlesDriver is the fix for a 3D port that
+// closed before its first frame: the launch carried no OpenGL ES driver, so
+// the graphics did not start and the port ended on its own (JH-3FW283: Just
+// Kiss Him Already closed after ~15 s).
+func TestPortGl4esEnvForSetsTheOpenGlesDriver(t *testing.T) {
+	env := portGl4esEnvFor("/mnt/SDCARD/Data/ports/justkisshimalready")
+	if env == nil {
+		t.Fatal("nil env for a gl4es port")
+	}
+	if got, want := env["LIBGL_FB"], "gl4es"; got != want {
+		t.Fatalf("LIBGL_FB = %q, want %q", got, want)
+	}
+	if got, want := env["SDL_VIDEO_GL_DRIVER"], filepath.Join("/mnt/SDCARD/Data/ports/justkisshimalready", "gl4es", "libGL.so.1"); got != want {
+		t.Fatalf("SDL_VIDEO_GL_DRIVER = %q, want %q", got, want)
+	}
+	if got, want := env["SDL_VIDEO_EGL_DRIVER"], filepath.Join("/mnt/SDCARD/Data/ports/justkisshimalready", "gl4es", "libEGL.so.1"); got != want {
+		t.Fatalf("SDL_VIDEO_EGL_DRIVER = %q, want %q", got, want)
+	}
+}
+
+func TestPortScriptUsesGl4es(t *testing.T) {
+	if !portScriptUsesGl4es("#!/bin/bash\nLIBGL_FB=gl4es\nexport SDL_VIDEO_GL_DRIVER=\"$GAMEDIR/gl4es/libGL.so.1\"\n") {
+		t.Fatal("a script with LIBGL_FB was not read as a gl4es port")
+	}
+	if !portScriptUsesGl4es("source ${controlfolder}/libgl_${CFW_NAME}.txt\n") {
+		t.Fatal("a script with the libgl source step was not read as a gl4es port")
+	}
+	if portScriptUsesGl4es("#!/bin/bash\necho hi\n") {
+		t.Fatal("a plain script was read as a gl4es port")
+	}
+}
+
+func TestPortGl4esLaunchWithoutGpuRequest(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "Plain.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/bash\necho hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env, note := portGl4esLaunch(script)
+	if env != nil || note != "" {
+		t.Fatalf("plain port: env = %v, note = %q, want none", env, note)
+	}
+}
+
+func TestPortGl4esOverlayAppliesPortOverrides(t *testing.T) {
+	env := portGl4esEnvFor("/mnt/SDCARD/Data/ports/justkisshimalready")
+	if env == nil {
+		t.Fatal("nil env for a gl4es port")
+	}
+	overrides := map[string]string{"SDL_VIDEO_GL_DRIVER": "/custom/gl4es/libGL.so.1"}
+	got := portGl4esOverlay(env, overrides)
+	if got["SDL_VIDEO_GL_DRIVER"] != overrides["SDL_VIDEO_GL_DRIVER"] {
+		t.Fatalf("port override not applied: %q", got["SDL_VIDEO_GL_DRIVER"])
+	}
+	if got["LIBGL_FB"] != "gl4es" {
+		t.Fatalf("unoverridden key changed: %q", got["LIBGL_FB"])
+	}
+	if got["SDL_VIDEO_EGL_DRIVER"] == "" {
+		t.Fatal("the EGL driver was lost by the overlay")
+	}
+	// An override key that is not one of the driver's own keys is not ours to set.
+	if got := portGl4esOverlay(env, map[string]string{"SOME_OTHER_VAR": "x"}); got["SOME_OTHER_VAR"] != "" {
+		t.Fatalf("unknown override applied: %q", got["SOME_OTHER_VAR"])
+	}
+}
+
 // Half-Life's own check for its game data (JH-AGE2UH): the script prints
 // "Missing game files" on the screen, which no log JukaHub reads holds, and
 // exits, so the file it names is read from the script itself.

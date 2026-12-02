@@ -621,6 +621,18 @@ func webStackingProperty(name, value string) bool {
 			}
 		}
 		return false
+	case "content-visibility":
+		// content-visibility: auto/hidden implies contain: paint, which
+		// establishes a stacking context (CSS Containment §4).
+		return v == "auto" || v == "hidden"
+	case "backface-visibility":
+		// backface-visibility: hidden establishes a stacking context
+		// (CSS Transforms §3).
+		return v == "hidden"
+	case "transform-style":
+		// transform-style: preserve-3d establishes a stacking context
+		// (CSS Transforms §3).
+		return v == "preserve-3d"
 	}
 	return true
 }

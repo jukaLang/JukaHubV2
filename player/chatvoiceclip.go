@@ -84,15 +84,19 @@ func chatVoiceDrain() {
 		return
 	}
 	maxBytes := micRate * 2 * int(chatVoiceClipMax/time.Second)
-	room := maxBytes - len(chatVoiceClip.pcm)
-	if room <= 0 {
-		return
-	}
-	chunk := chatVoiceClip.scratch[:]
-	if room < len(chunk) {
-		chunk = chunk[:room]
-	}
-	if n := chatVoiceClip.mic.Read(chunk); n > 0 {
+	for {
+		room := maxBytes - len(chatVoiceClip.pcm)
+		if room <= 0 {
+			return
+		}
+		chunk := chatVoiceClip.scratch[:]
+		if room < len(chunk) {
+			chunk = chunk[:room]
+		}
+		n := chatVoiceClip.mic.Read(chunk)
+		if n <= 0 {
+			return
+		}
 		chatVoiceClip.pcm = append(chatVoiceClip.pcm, chunk[:n]...)
 	}
 }

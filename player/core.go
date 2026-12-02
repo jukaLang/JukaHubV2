@@ -5639,12 +5639,7 @@ func showToastFeedbackMode(message string, kind ToastKind, quiet, feedback bool)
 	if !feedback {
 		return
 	}
-	switch kind {
-	case ToastKindError, ToastKindWarning:
-		PlayErrorSound()
-	case ToastKindSuccess, ToastKindSwitch:
-		PlaySuccessSound()
-	}
+	notifPlayFeedback(appConfig, kind)
 }
 
 // currentToastMu guards currentToast. Toasts are raised from goroutines (a

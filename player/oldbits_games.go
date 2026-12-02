@@ -492,7 +492,9 @@ func oldBitsHubGameLauncher(dir string) string {
 func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 	header := "#!/bin/bash\n" +
 		oldBitsLauncherDirMark + game.Dir + "\n" +
-		"# Written by JukaHub: Games → OldBits starts this game from its folder.\n"
+		"# Written by JukaHub: Games → OldBits starts this game from its folder.\n" +
+		// Some ports refuse to start while system SSH is on; close it first.
+		"trap \"sshd 2>/dev/null; dropbear 2>/dev/null\" EXIT\n"
 	hub := oldBitsHubProgramDir(oldBitsPortScript())
 	// The Hub exports these around its per-game launchers: where the games
 	// are, which ports folder the menu is in, and (through the launcher's own

@@ -343,7 +343,7 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 		}
 	}
 	// The first line of each cause, and what the lines name.
-	var sh, control, pmBroken, store, glibc, lib, execLine, ownBash, gfx, crash, mem, rt, perm, cmd string
+	var sh, control, pmBroken, store, glibc, lib, execLine, ownBash, gfx, crash, mem, rt, perm, cmd, ssh string
 	var unset, unsetVar string
 	var ra, raPath string
 	var shFile, glibcBy string
@@ -446,6 +446,10 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 		case strings.Contains(lower, "permission denied") && !gameDiagHasAny(lower, []string{"/sys/", "/proc/", "/dev/"}):
 			if perm == "" {
 				perm = line
+			}
+		case strings.Contains(lower, "refused") && strings.Contains(lower, "ssh"):
+			if ssh == "" {
+				ssh = line
 			}
 		default:
 			for _, m := range gameDiagPortCmdRe.FindAllStringSubmatch(line, -1) {
@@ -582,6 +586,10 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 	if gfx != "" {
 		add(gameDiagLikely, "Its graphics did not start",
 			"The game could not open the screen or start OpenGL ES. Some 3D ports need a GPU driver or display mode this firmware does not have; the line below is the game's own error.", gfx, nil)
+	}
+	if ssh != "" {
+		add(gameDiagSure, "System SSH is on",
+			"Turn off SSH in the firmware settings (or stop the SSH service) to play this port; the port refuses to start while it is on.", ssh, nil)
 	}
 	if crash != "" {
 		add(gameDiagLikely, "The game crashed",

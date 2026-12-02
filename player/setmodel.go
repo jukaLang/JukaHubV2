@@ -292,6 +292,48 @@ func setNearestStop(options []setOption, want int) int {
 	return best
 }
 
+// notifSoundOptions are the stops of the notification-sound and trophy-sound
+// choices: every built-in sound of the family the app renders, quiet variants
+// included (soundpack.go).
+func notifSoundOptions() []setOption {
+	out := make([]setOption, 0, len(soundPackNames()))
+	for _, name := range soundPackNames() {
+		score, err := soundPackScore(name)
+		if err != nil {
+			continue
+		}
+		out = append(out, setOption{Value: name, Label: score.Name})
+	}
+	return out
+}
+
+// notifSoundOptionIndex is the current stop of a stored sound name, or -1
+// when it is not a stop (the by-event answer or an unknown name).
+func notifSoundOptionIndex(name string) int {
+	want := strings.ToLower(strings.TrimSpace(name))
+	for i, o := range notifSoundOptions() {
+		if o.Value == want {
+			return i
+		}
+	}
+	return -1
+}
+
+// notifSoundOptionLabel is the row's answer for a stored sound name: its stop
+// label, or the fallback when nothing is stored (the by-event notification
+// tocks, the tier chime).
+func notifSoundOptionLabel(name, fallback string) string {
+	if strings.TrimSpace(name) == "" {
+		return fallback
+	}
+	for _, o := range notifSoundOptions() {
+		if strings.EqualFold(o.Value, strings.ToLower(strings.TrimSpace(name))) {
+			return o.Label
+		}
+	}
+	return fallback
+}
+
 // setSliderRow builds a level row over one Quick Settings slider (0 volume,
 // 1 brightness), so the device is set through the panel's own writer.
 func setSliderRow(id, label, detail string, idx int) setRow {
@@ -1124,6 +1166,42 @@ func setBuildSections() []setSection {
 						saveUserConfigDebounced(userConfigFromVariables(c))
 						// A click at the new level, so the step can be heard.
 						PlayNavSound()
+					},
+				},
+				{
+					// The sound a notification plays: the sound family's choice, or
+					// the by-event error/success tocks when nothing is stored.
+					ID: "notifSound", Label: "Notification sound", Kind: setKindChoice, Quiet: true,
+					Detail: func(c *Config) string {
+						if !setUISoundsOn(c) {
+							return "Turn Interface sounds on to use it"
+						}
+						return "Which sound a notification plays; by event keeps the error and success tocks"
+					},
+					Disabled: func(c *Config) bool { return !setUISoundsOn(c) },
+					Options:  func(*Config) []setOption { return notifSoundOptions() },
+					Current:  func(c *Config) int { return notifSoundOptionIndex(notifSoundIn(c)) },
+					Value:    func(c *Config) string { return notifSoundOptionLabel(notifSoundIn(c), "By event") },
+					Choose: func(c *Config, value string) {
+						notifSoundSet(c, value)
+						saveUserConfigDebounced(userConfigFromVariables(c))
+					},
+				},
+				{
+					ID: "trophySound", Label: "Trophy sound", Kind: setKindChoice, Quiet: true,
+					Detail: func(c *Config) string {
+						if !setUISoundsOn(c) {
+							return "Turn Interface sounds on to use it"
+						}
+						return "Which sound the trophy chime plays; empty keeps the tier chime"
+					},
+					Disabled: func(c *Config) bool { return !setUISoundsOn(c) },
+					Options:  func(*Config) []setOption { return notifSoundOptions() },
+					Current:  func(c *Config) int { return notifSoundOptionIndex(trophySoundIn(c)) },
+					Value:    func(c *Config) string { return notifSoundOptionLabel(trophySoundIn(c), "Tier chime") },
+					Choose: func(c *Config, value string) {
+						trophySoundSet(c, value)
+						saveUserConfigDebounced(userConfigFromVariables(c))
 					},
 				},
 				{

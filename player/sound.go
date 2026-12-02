@@ -87,6 +87,16 @@ const (
 	// (trophy_sound.go). The alarm is not a UI sound and never reads them.
 	bootSfxEnabledKey = "uiSounds"
 	bootSfxVolumeKey  = "uiSoundVolume"
+	// notifSoundKey names the sound a notification plays: a sound-pack name
+	// (soundpack.go — "chime", "confirm", "cancel", "trophy", "alarm" and
+	// their quiet "-soft" variants), or "" for the by-event answer (the error
+	// tock for error/warning notifications, the success tock for success and
+	// scene-switch ones). Missing means by event.
+	notifSoundKey = "notifSound"
+	// trophySoundKey names the trophy chime's sound: a sound-pack name, or ""
+	// for the tier chime (bronze..platinum) the game handed over. Missing means
+	// the tier chime.
+	trophySoundKey = "trophySound"
 )
 
 var (
@@ -224,6 +234,77 @@ func bootSfxParsePercent(v interface{}) (int, bool) {
 		f = 100
 	}
 	return int(math.Round(f)), true
+}
+
+// notifSoundIn returns the notification sound's name from the config, or ""
+// for the by-event answer.
+func notifSoundIn(c *Config) string {
+	if c == nil {
+		return ""
+	}
+	s, _ := customString(c.Variables.Custom, notifSoundKey)
+	return s
+}
+
+// notifSoundSet writes the notification sound's name into the config.
+func notifSoundSet(c *Config, name string) {
+	if c == nil {
+		return
+	}
+	if c.Variables.Custom == nil {
+		c.Variables.Custom = map[string]interface{}{}
+	}
+	c.Variables.Custom[notifSoundKey] = name
+}
+
+// trophySoundIn returns the trophy chime's sound name from the config, or ""
+// for the tier chime.
+func trophySoundIn(c *Config) string {
+	if c == nil {
+		return ""
+	}
+	s, _ := customString(c.Variables.Custom, trophySoundKey)
+	return s
+}
+
+// trophySoundSet writes the trophy chime's sound name into the config.
+func trophySoundSet(c *Config, name string) {
+	if c == nil {
+		return
+	}
+	if c.Variables.Custom == nil {
+		c.Variables.Custom = map[string]interface{}{}
+	}
+	c.Variables.Custom[trophySoundKey] = name
+}
+
+// notifSoundScore resolves the notification sound the config asks for into a
+// rendered score; ok is false for the by-event answer ("", or an unknown name),
+// which keeps the error/success tocks.
+func notifSoundScore(c *Config) (soundScore, bool) {
+	name := notifSoundIn(c)
+	if name == "" {
+		return soundScore{}, false
+	}
+	score, err := soundPackScore(name)
+	if err != nil {
+		return soundScore{}, false
+	}
+	return score, true
+}
+
+// trophySoundScore resolves the trophy chime's sound the config asks for into
+// a rendered score; ok is false for "" (the tier chime).
+func trophySoundScore(c *Config) (soundScore, bool) {
+	name := trophySoundIn(c)
+	if name == "" {
+		return soundScore{}, false
+	}
+	score, err := soundPackScore(name)
+	if err != nil {
+		return soundScore{}, false
+	}
+	return score, true
 }
 
 // ── Synthesis ────────────────────────────────────────────────────────────
@@ -420,34 +501,82 @@ func bootSfxPlay(kind bootSfxKind) {
 	if len(pcm) == 0 {
 		return
 	}
+	bootSfxPlayPcm(pcm)
+}
+
+// bootSfxScale applies the UI sound level to a rendered sound, same curve as
+// the synthesized tocks (the slider's lower half stays useful instead of all of
+// it sounding the same).
+func bootSfxScale(pcm []byte, level int) []byte {
+	if level >= 100 || len(pcm) == 0 {
+		return pcm
+	}
+	if level <= 0 {
+		return nil
+	}
+	gain := float64(level) / 100
+	gain *= gain
+	out := make([]byte, len(pcm))
+	for i := 0; i+1 < len(pcm); i += 2 {
+		s := int16(uint16(pcm[i]) | uint16(pcm[i+1])<<8)
+		v := int16(math.Round(float64(s) * gain))
+		out[i] = byte(v)
+		out[i+1] = byte(uint16(v) >> 8)
+	}
+	return out
+}
+
+// bootSfxPlayPcm queues one UI sound already rendered (mono S16 at the device's
+// rate) at the user's volume, through the same queue, level, TTS mix and LED
+// sync as the synthesized tocks — so a sound chosen from the family plays
+// exactly like an error or success tock does.
+func bootSfxPlayPcm(pcm []byte) {
+	if len(pcm) == 0 {
+		return
+	}
+	if !bootSfxEnabled() || quietModeOn() {
+		return
+	}
+	// A ringing alarm owns the speaker: its own snooze/dismiss sounds play once
+	// the ring has stopped.
+	if alarmFiringActive() {
+		return
+	}
+	bootSfxPrepare()
+	if !audioAvailable {
+		return
+	}
+	data := bootSfxScale(pcm, bootSfxVolume())
+	if ttsMixUISound(data) {
+		return
+	}
 	rate := bootSfxBank.rate
 	audioMutex.Lock()
 	defer audioMutex.Unlock()
 	if limit := uint32(float64(rate) * 2 * bootSfxMaxQueued.Seconds()); outQueued(audioDev) > limit {
 		return
 	}
-	data := pcm
-	if level := bootSfxVolume(); level < 100 {
-		data = bootSfxBank.scratch[:len(pcm)]
-		gain := float64(level) / 100
-		// Perceived loudness is roughly logarithmic: squaring the slider keeps
-		// its lower half useful instead of all of it sounding the same.
-		gain *= gain
-		for i := 0; i+1 < len(pcm); i += 2 {
-			s := int16(uint16(pcm[i]) | uint16(pcm[i+1])<<8)
-			v := int16(math.Round(float64(s) * gain))
-			data[i] = byte(v)
-			data[i+1] = byte(uint16(v) >> 8)
-		}
-	}
-	// While Juka speaks, the sound is mixed into the voice instead of waiting
-	// behind it in the queue (tts_play.go).
-	if ttsMixUISound(data) {
-		return
-	}
-	// Feed the LED sync with the same samples the speaker is about to play.
 	publishAudioLevel(data, int(rate), 1)
 	_ = outQueue(audioDev, data)
+}
+
+// bootSfxPlayScore renders one of the sound family's scores and plays it on
+// the UI sound device at the user's volume — the path a notification's chosen
+// sound takes (notifPlayFeedback).
+func bootSfxPlayScore(score soundScore) {
+	bootSfxPrepare()
+	if !audioAvailable {
+		return
+	}
+	wav, err := renderSoundScore(score, int(bootSfxBank.rate))
+	if err != nil {
+		return
+	}
+	// renderSoundScore returns a whole WAV; the speaker queue wants the samples.
+	if len(wav) < 44 || string(wav[0:4]) != "RIFF" {
+		return
+	}
+	bootSfxPlayPcm(wav[44:])
 }
 
 // Each Play* helper also fires the matching vibration pulse from haptics.go.
@@ -489,6 +618,35 @@ func PlaySuccessSound() {
 func PlayErrorSound() {
 	bootSfxPlay(bootSfxError)
 	playHaptic(hapticErrorPulse)
+}
+
+// notifPlayFeedback plays the sound a notification raises. Error and warning
+// notifications get the error tock, success and scene-switch ones the success
+// tock — unless the user chose another sound with the notification-sound
+// setting (notifSound), which is then rendered from its score and played like
+// any other UI sound; the haptic follows the same error/success switch.
+func notifPlayFeedback(c *Config, kind ToastKind) {
+	var score soundScore
+	var haveScore bool
+	if sc, found := notifSoundScore(c); found {
+		score, haveScore = sc, true
+	}
+	switch kind {
+	case ToastKindError, ToastKindWarning:
+		if haveScore {
+			bootSfxPlayScore(score)
+			playHaptic(hapticErrorPulse)
+			return
+		}
+		PlayErrorSound()
+	case ToastKindSuccess, ToastKindSwitch:
+		if haveScore {
+			bootSfxPlayScore(score)
+			playHaptic(hapticSuccessPulse)
+			return
+		}
+		PlaySuccessSound()
+	}
 }
 
 // --- Video playback audio ---

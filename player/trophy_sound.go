@@ -164,6 +164,14 @@ func trophyPlayChime(tier trophyTier) {
 	if quietModeOn() {
 		return
 	}
+	// A trophy sound of its own: the notification/trophy sound setting, when it
+	// names one the app knows, replaces the tier chime with that sound's.
+	if name := trophySoundIn(appConfig); name != "" {
+		if score, ok := trophySoundScore(appConfig); ok {
+			bootSfxPlayScore(score)
+			return
+		}
+	}
 	audioInitOnce.Do(initAudioDevice)
 	if !audioAvailable {
 		return

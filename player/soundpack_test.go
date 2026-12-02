@@ -66,6 +66,62 @@ func TestRenderSoundScore(t *testing.T) {
 	}
 }
 
+func TestNotifSoundScoreResolvesTheStoredChoice(t *testing.T) {
+	if _, ok := notifSoundScore(&Config{}); ok {
+		t.Fatal("nothing stored must mean the by-event answer")
+	}
+	cfg := &Config{Variables: Variables{Custom: map[string]interface{}{notifSoundKey: "chime"}}}
+	score, ok := notifSoundScore(cfg)
+	if !ok || score.Name != "Chime" {
+		t.Fatalf("chime = %+v, %v", score, ok)
+	}
+	cfg.Variables.Custom[notifSoundKey] = "chime-soft"
+	score, ok = notifSoundScore(cfg)
+	if !ok || score.Name != "Chime (soft)" {
+		t.Fatalf("chime-soft = %+v, %v", score, ok)
+	}
+	cfg.Variables.Custom[notifSoundKey] = "no-such-sound"
+	if _, ok := notifSoundScore(cfg); ok {
+		t.Fatal("an unknown sound was accepted")
+	}
+}
+
+func TestTrophySoundScoreKeepsTheTierChimeByDefault(t *testing.T) {
+	if _, ok := trophySoundScore(&Config{}); ok {
+		t.Fatal("nothing stored must mean the tier chime")
+	}
+	cfg := &Config{Variables: Variables{Custom: map[string]interface{}{trophySoundKey: "trophy"}}}
+	if score, ok := trophySoundScore(cfg); !ok || score.Name != "Trophy" {
+		t.Fatalf("trophy = %+v, %v", score, ok)
+	}
+}
+
+func TestNotifSoundOptionsAreTheSoundFamily(t *testing.T) {
+	options := notifSoundOptions()
+	names := soundPackNames()
+	if len(options) != len(names) {
+		t.Fatalf("options = %v, names = %v", options, names)
+	}
+	for i, o := range options {
+		score, err := soundPackScore(o.Value)
+		if err != nil || o.Value != names[i] || o.Label != score.Name {
+			t.Fatalf("option %d = %+v (score %+v, err %v), names %v", i, o, score, err, names)
+		}
+	}
+	if got := notifSoundOptionIndex("chime"); got < 0 || options[got].Value != "chime" {
+		t.Fatalf("index of chime = %d", got)
+	}
+	if got := notifSoundOptionIndex("nope"); got != -1 {
+		t.Fatalf("index of an unknown sound = %d", got)
+	}
+	if label := notifSoundOptionLabel("chime", "By event"); label != "Chime" {
+		t.Fatalf("label of chime = %q", label)
+	}
+	if label := notifSoundOptionLabel("", "By event"); label != "By event" {
+		t.Fatalf("label of the empty answer = %q", label)
+	}
+}
+
 func TestSoundPackCommand(t *testing.T) {
 	dir := t.TempDir()
 	out := filepath.Join(dir, "chime.wav")

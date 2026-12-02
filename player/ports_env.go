@@ -381,6 +381,69 @@ func portEnvDropShellVars(env []string) []string {
 	return out
 }
 
+// portScriptUsesGl4es reports whether a port script asks for its picture
+// through OpenGL ES: PortMaster's libgl step (LIBGL_FB, SDL_VIDEO_GL_DRIVER,
+// the gl4es libraries it names).
+func portScriptUsesGl4es(src string) bool {
+	lower := strings.ToLower(src)
+	return strings.Contains(lower, "gl4es") || strings.Contains(lower, "libgl_") || strings.Contains(lower, "sdl_video_gl_driver")
+}
+
+// portGl4esEnvFor is the launch environment a gl4es port needs: the OpenGL ES
+// driver its libgl step selects, exported before the game starts — SDL_VIDEO_
+// GL_DRIVER and SDL_VIDEO_EGL_DRIVER under the port's gl4es folder, plus the
+// LIBGL_FB choice the port's libgl step would have sourced from PortMaster's
+// libgl file. Returns nil when there is no GPU to ask for.
+func portGl4esEnvFor(gameDir string) map[string]string {
+	if strings.TrimSpace(gameDir) == "" {
+		return nil
+	}
+	return map[string]string{
+		// The port script reads LIBGL_FB to pick the driver and then exports
+		// SDL_VIDEO_GL_DRIVER / SDL_VIDEO_EGL_DRIVER from it; setting all three
+		// here keeps a launch that could not source PortMaster's libgl file
+		// from starting the game without a GPU at all.
+		"LIBGL_FB":             "gl4es",
+		"SDL_VIDEO_GL_DRIVER":  filepath.Join(gameDir, "gl4es", "libGL.so.1"),
+		"SDL_VIDEO_EGL_DRIVER": filepath.Join(gameDir, "gl4es", "libEGL.so.1"),
+	}
+}
+
+// portGl4esOverlay applies a port's own launch-environment overrides on top of
+// the gl4es environment the port would get by default. The keys a port can
+// override are the ones its libgl step reads; anything else the port asked for
+// is left to the port script itself.
+func portGl4esOverlay(env map[string]string, overrides map[string]string) map[string]string {
+	if env == nil {
+		return nil
+	}
+	for _, key := range []string{"LIBGL_FB", "SDL_VIDEO_GL_DRIVER", "SDL_VIDEO_EGL_DRIVER"} {
+		if v, ok := overrides[key]; ok && v != "" {
+			env[key] = v
+		}
+	}
+	return env
+}
+
+// portGl4esLaunch returns the gl4es launch environment of a port's script and
+// the launch note when the script asks for a GPU. A 3D port (a Ren'Py or LÖVE
+// port through gl4es) that starts without a driver dies at its first image:
+// the graphics did not start, and the port closed on its own.
+func portGl4esLaunch(script string) (map[string]string, string) {
+	raw, err := os.ReadFile(script)
+	if err != nil {
+		return nil, ""
+	}
+	if !portScriptUsesGl4es(string(raw)) {
+		return nil, ""
+	}
+	env := portGl4esEnvFor(portMetaFor(script).Dir)
+	if env == nil {
+		return nil, "gl4es port found, but its game folder is unknown; set LIBGL_FB in data/ports.env"
+	}
+	return portGl4esOverlay(env, portEnvOverrides()), "gl4es: OpenGL ES driver exported for the port"
+}
+
 // portEnvOverrides reads data/ports.env; nil when there is none.
 func portEnvOverrides() map[string]string {
 	dir, err := P().DataDir()
