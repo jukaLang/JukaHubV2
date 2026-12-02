@@ -55,6 +55,8 @@ func TestBrowserHeadlessContainmentAnchorsPositionedBoxes(t *testing.T) {
 		{"contain-paint", "contain:paint"},
 		{"contain-layout", "contain:layout"},
 		{"will-change-transform", "will-change:transform"},
+		{"rotate-property", "rotate:45deg"},
+		{"scale-property", "scale:1.5"},
 		{"content-visibility", "content-visibility:auto"},
 	}
 	for _, c := range cases {
@@ -162,4 +164,58 @@ func headlessContains(outer, inner sdl.Rect, tolerance int32) bool {
 	return inner.X >= outer.X-tolerance && inner.Y >= outer.Y-tolerance &&
 		inner.X+inner.W <= outer.X+outer.W+tolerance &&
 		inner.Y+inner.H <= outer.Y+outer.H+tolerance
+}
+
+// TestBrowserHeadlessStackingContextTriggers covers the CSS properties that
+// establish a stacking context even though the reader draws none of their
+// effect: a positioned, z-indexed child inside such a container must nest
+// its stacking key in the container's context instead of competing at page
+// level (no z-index leakage).
+func TestBrowserHeadlessStackingContextTriggers(t *testing.T) {
+	cases := []struct {
+		name, decl string
+	}{
+		{"opacity", "opacity:0.5"},
+		{"transform", "transform:translateZ(0)"},
+		{"rotate", "rotate:45deg"},
+		{"scale", "scale:1.5"},
+		{"translate", "translate:0 0"},
+		{"filter", "filter:blur(2px)"},
+		{"backdrop-filter", "backdrop-filter:blur(2px)"},
+		{"clip-path", "clip-path:inset(0)"},
+		{"mask", "mask:linear-gradient(#000,#fff)"},
+		{"perspective", "perspective:800px"},
+		{"isolation", "isolation:isolate"},
+		{"mix-blend-mode", "mix-blend-mode:multiply"},
+		{"will-change", "will-change:transform"},
+		{"contain-paint", "contain:paint"},
+		{"content-visibility", "content-visibility:auto"},
+		{"backface-visibility", "backface-visibility:hidden"},
+		{"transform-style", "transform-style:preserve-3d"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHeadlessBrowser(t)
+			html := `<style>
+				body{margin:0;font-family:sans-serif}
+				.wrap{` + c.decl + `;position:relative;width:400px;height:200px;background:#eef;margin:20px}
+				.layer{position:absolute;top:8px;left:8px;width:80px;height:40px;background:#123;color:#fff;z-index:5}
+				.sibling{position:relative;z-index:2;background:#fed;padding:10px;margin:-120px 20px 0}
+			</style>
+			<div class="wrap"><div class="layer">Layer</div></div>
+			<div class="sibling">Sibling</div>`
+			_, layout := h.load("sc-"+c.name, html)
+			// Find the layer float.
+			var found bool
+			for _, f := range layout.Floats {
+				if f.Key.n >= 2 {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("%s: positioned layer did not nest in its container's stacking context (no float with >=2 key levels)", c.name)
+			}
+		})
+	}
 }

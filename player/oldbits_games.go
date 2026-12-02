@@ -493,8 +493,12 @@ func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 	header := "#!/bin/bash\n" +
 		oldBitsLauncherDirMark + game.Dir + "\n" +
 		"# Written by JukaHub: Games → OldBits starts this game from its folder.\n" +
-		// Some ports refuse to start while system SSH is on; close it first.
-		"trap \"sshd 2>/dev/null; dropbear 2>/dev/null\" EXIT\n"
+		// Some ports refuse to start while system SSH is on; close it before
+		// the game runs and bring it back on exit (normal, crash or error).
+		// The trap is set first so SSH is restarted even if the stop or a
+		// later step fails and the script exits early.
+		"trap \"sshd 2>/dev/null; dropbear 2>/dev/null\" EXIT\n" +
+		"if command -v pkill >/dev/null 2>&1; then pkill -x sshd 2>/dev/null; pkill -x dropbear 2>/dev/null; sleep 0.3; pkill -9 -x sshd 2>/dev/null; pkill -9 -x dropbear 2>/dev/null; elif command -v killall >/dev/null 2>&1; then killall sshd dropbear 2>/dev/null; sleep 0.3; killall -9 sshd dropbear 2>/dev/null; fi\n"
 	hub := oldBitsHubProgramDir(oldBitsPortScript())
 	// The Hub exports these around its per-game launchers: where the games
 	// are, which ports folder the menu is in, and (through the launcher's own

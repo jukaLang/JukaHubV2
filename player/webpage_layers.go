@@ -608,15 +608,19 @@ func webStackingProperty(name, value string) bool {
 		for _, part := range strings.Split(v, ",") {
 			switch strings.TrimSpace(part) {
 			case "transform", "opacity", "filter", "backdrop-filter", "perspective", "isolation",
-				"mix-blend-mode", "clip-path", "mask", "contain", "translate", "rotate", "scale":
+				"mix-blend-mode", "clip-path", "mask", "mask-image", "contain", "translate", "rotate", "scale",
+				"backface-visibility", "transform-style", "content-visibility":
 				return true
 			}
 		}
 		return false
 	case "contain":
+		// Only contain: paint (and strict/content, which include paint)
+		// establish a stacking context; contain: layout alone does not
+		// (CSS Containment §4).
 		for _, part := range webCSSSpaceFields(v) {
 			switch part {
-			case "layout", "paint", "strict", "content":
+			case "paint", "strict", "content":
 				return true
 			}
 		}
