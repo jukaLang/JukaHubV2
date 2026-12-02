@@ -14,7 +14,9 @@
  *               Vibrator, hardware/display/DisplayManager; and
  *               android.os.Environment (the folders an app saves into);
  *               the sound classes an app loads samples and music with:
- *               android.media.SoundPool and android.media.MediaPlayer
+ *               android.media.SoundPool and android.media.MediaPlayer;
+ *               Context.getSharedPreferences and its SharedPreferences/Editor
+ *               (settings that persist across runs, in Android's own XML file)
  *
  * Values describe the handheld truthfully (panel size, DPI, memory, locale,
  * the persistent data folder JukaHub passes as ANDROIDPAK_DATA). Services
@@ -159,7 +161,14 @@ int apak_jniNetworkUp(void) {
 #endif
 }
 
-void apak_jniFinish(void) { ANativeActivity_finish(NULL); }
+static volatile int g_finishRequested;
+void apak_jniFinish(void) {
+    g_finishRequested = 1;
+    ANativeActivity_finish(NULL);
+}
+/* A Java-only activity has no native loop that stops when finish() arrives;
+ * its runner reads this instead. */
+int apak_jniFinished(void) { return g_finishRequested != 0; }
 
 static int64_t monoMs(void) {
     struct timespec ts;
@@ -272,10 +281,12 @@ IMPL(loader_system) { RETO(keep(&g_loader, "java/lang/ClassLoader")); }
 
 /* dalvik.system.InMemoryDexClassLoader / DexClassLoader: the app keeps its
  * own Java helper inside its native library as a DEX and loads it at runtime
- * (Slint and winit both do). The bytes are the app's; there is no bytecode
- * interpreter here, so the constructor stores nothing and loadClass answers a
- * phantom class — present, named, inheriting, with default members — instead
- * of letting the app abort on a null class. The log says so once per class. */
+ * (Slint and winit both do). The bytes are the app's; the interpreter runs the
+ * APK's own classes*.dex at launch, not a DEX compiled into a native library
+ * or loaded at run time, so the constructor stores nothing and loadClass
+ * answers a phantom class — present, named, inheriting, with default members —
+ * instead of letting the app abort on a null class. The log says so once per
+ * class. */
 IMPL(dexloader_ctor) {
     if (getenv("ANDROIDPAK_DEBUG"))
         fprintf(stderr, "[androidrt][jni] dexloader: constructed %s\n",
@@ -735,9 +746,14 @@ IMPL(sys_getPropertyDefault) {
 }
 IMPL(sys_loadLibrary) {
     const char *n = ARGS(0);
+    const ApakJniConfig *k = cfg();
     char key[160];
     snprintf(key, sizeof key, "loadLibrary %s", n ? n : "");
-    apak_jniLogOnce(key, "System.loadLibrary(\"%s\") — the runtime loads the game's libraries itself", n ? n : "");
+    if (n && *n && k->loadLibrary && k->loadLibrary(n) == 0) {
+        apak_jniLogOnce(key, "System.loadLibrary(\"%s\") — loaded by the runtime loader", n);
+        return;
+    }
+    apak_jniThrow(c->env, "java/lang/UnsatisfiedLinkError", n ? n : "(null)");
 }
 IMPL(sys_exit) {
     fprintf(stderr, "[androidrt][jni] System.exit(%d) requested by the game\n", c->args[0].i);
@@ -926,7 +942,7 @@ IMPL(buf_capacity) {
 
 static ApakJObject *g_assets, *g_resources, *g_application, *g_window, *g_view, *g_wm, *g_display, *g_intent,
     *g_activityManager, *g_audioManager, *g_connectivity, *g_networkInfo, *g_power, *g_wakeLock, *g_vibrator,
-    *g_battery, *g_displayManager;
+    *g_battery, *g_displayManager, *g_packageManager;
 
 static ApakJObject *assetsObject(void) {
     ApakJObject *o = keep(&g_assets, "android/content/res/AssetManager");
@@ -977,9 +993,19 @@ IMPL(ctx_application) { RETO(keep(&g_application, "android/app/Application")); }
 IMPL(ctx_assets) { RETO(assetsObject()); }
 IMPL(ctx_resources) { RETO(keep(&g_resources, "android/content/res/Resources")); }
 IMPL(ctx_classLoader) { RETO(keep(&g_loader, "java/lang/ClassLoader")); }
-IMPL(ctx_appInfo) {
-    ApakJObject *o = apak_jniNewInstance("android/content/pm/ApplicationInfo");
+IMPL(ctx_packageManager) { RETO(keep(&g_packageManager, "android/content/pm/PackageManager")); }
+IMPL(pm_getPackageInfo) {
+    ApakJObject *o = apak_jniNewInstance("android/content/pm/PackageInfo");
+    const char *pkg = ARGS(0);
     if (!o) return;
+    setStr(o, "packageName", pkg && *pkg ? pkg : cfg()->packageName);
+    setStr(o, "versionName", cfg()->versionName ? cfg()->versionName : "");
+    setInt(o, "versionCode", 1);
+    RETO(o);
+}
+static ApakJObject *appInfoObject(void) {
+    ApakJObject *o = apak_jniNewInstance("android/content/pm/ApplicationInfo");
+    if (!o) return NULL;
     setStr(o, "sourceDir", cfg()->apkPath);
     setStr(o, "publicSourceDir", cfg()->apkPath);
     setStr(o, "nativeLibraryDir", cfg()->libDir);
@@ -987,8 +1013,12 @@ IMPL(ctx_appInfo) {
     setStr(o, "packageName", cfg()->packageName);
     setInt(o, "targetSdkVersion", cfg()->sdkVersion);
     setInt(o, "minSdkVersion", 17);
-    RETO(o);
+    return o;
 }
+IMPL(pm_getApplicationInfo) { RETO(appInfoObject()); }
+IMPL(pm_false) { RETZ(0); }
+IMPL(pm_nullString) { RETO(NULL); }
+IMPL(ctx_appInfo) { RETO(appInfoObject()); }
 IMPL(ctx_systemService) {
     const char *n = ARGS(0);
     char key[128];
@@ -1986,11 +2016,1296 @@ IMPL(range_range) {
 IMPL(range_source) { RETI(0x01000010); }
 IMPL(surface_valid) { RETZ(1); }
 
-/* ── the class table ──────────────────────────────────────────────── */
+/* ── SharedPreferences: an app's own settings, kept on the card ───────
+ *
+ * Context.getSharedPreferences(name, mode) is where an Android app keeps the
+ * few values that outlive a run: sound on or off, the chosen profile, a high
+ * score. The runtime had no such class, so a title that reads one setting
+ * before its first frame got a null class. This is a real store, not a
+ * phantom: Android's own file (`<data>/shared_prefs/<name>.xml`, the same
+ * element shapes the platform writes), one instance per name for the whole
+ * run as Android hands back, and values written atomically (temp file, fsync,
+ * rename) so a power cut leaves the old file intact. commit() writes before
+ * it returns; apply() merges into memory at once and hands the file to one
+ * background writer, so a game thread never waits for the card, and the
+ * queued writes are flushed at exit. Only if that thread cannot be started
+ * (or the run is shutting down) does apply() write on its own thread.
+ *
+ * What is not claimed: change listeners are Java bytecode and never run
+ * (registering one is named once in the log), getStringSet stores nothing
+ * and answers the caller's default, and getAll has no java.util.Map class to
+ * return. A key stored as one type and read as another answers the caller's
+ * default rather than throwing: the platform would throw ClassCastException,
+ * and a title is better served by its own fallback than by a dead run.
+ */
+#define PREF_MAX_FILE    (1024 * 1024)
+#define PREF_MAX_KEY     512
+#define PREF_MAX_STRING  (64 * 1024)
+#define PREF_MAX_KEYS    512
+#define PREF_MAX_NAMES   256
+
+enum { PREF_STRING = 1, PREF_INT, PREF_LONG, PREF_FLOAT, PREF_BOOL };
+
+typedef struct {
+    char *key;
+    int type; /* 0 in an editor means remove */
+    char *s;
+    int64_t i;
+    float f;
+    int32_t b;
+} prefEntry;
+
+typedef struct prefsStore {
+    char name[80];
+    char path[2048];
+    prefEntry *items;
+    int count, cap;
+    int loaded;
+    int unreadable; /* a file we refused to read is never overwritten */
+    int dirty;      /* apply() merged a value the writer has not written yet */
+    unsigned long gen; /* bumped by every merge; keeps an older snapshot off the file */
+    pthread_mutex_t save; /* one file writer at a time: commit() or the writer */
+    ApakJObject *obj;
+    struct prefsStore *next;
+} prefsStore;
+
+typedef struct {
+    prefsStore *owner;
+    prefEntry *ops;
+    int count, cap;
+    int clear;
+    pthread_mutex_t lock; /* one editor may be used from two threads */
+} prefsEditor;
+
+/* Lock order, everywhere: an editor's lock, then a store's save lock, then
+ * g_prefLock. The map lock is never held while waiting for the other two, so
+ * a getter on the game thread only waits for the few instructions a merge or
+ * a check takes, never for a card write. */
+static pthread_mutex_t g_prefLock = PTHREAD_MUTEX_INITIALIZER;
+static prefsStore *g_prefs;
+static pthread_cond_t g_prefWake = PTHREAD_COND_INITIALIZER;
+static pthread_t g_prefWriter;
+static int g_prefWriterUp;
+static int g_prefWriterQuit;
+static int g_prefAtexitHooked;
+void apak_prefsFlush(void); /* atexit() and the runner's exit path */
+
+static void prefEntryFree(prefEntry *e) {
+    free(e->key);
+    free(e->s);
+    memset(e, 0, sizeof *e);
+}
+
+static int prefNameOk(const char *name) {
+    size_t i, n;
+    if (!name || !*name) return 0;
+    n = strlen(name);
+    if (n > 64) return 0;
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return 0;
+    for (i = 0; i < n; i++) {
+        unsigned char ch = (unsigned char)name[i];
+        /* Android allows spaces and other text in a preference name; what a
+         * path join must never see is a separator or a control character. */
+        if (ch < 0x20 || ch == 0x7f || ch == '/' || ch == '\\') return 0;
+    }
+    return 1;
+}
+
+static prefEntry *prefFind(prefsStore *st, const char *key) {
+    int i;
+    for (i = 0; i < st->count; i++)
+        if (strcmp(st->items[i].key, key) == 0) return &st->items[i];
+    return NULL;
+}
+
+/* prefPut copies the value it is given; key and value are the caller's. */
+static int prefPut(prefsStore *st, const char *key, int type, const char *s, int64_t i, float f, int32_t b) {
+    prefEntry *e;
+    int n;
+    if (!key || !*key || strlen(key) > PREF_MAX_KEY) return 0;
+    if (type == PREF_STRING && s && strlen(s) > PREF_MAX_STRING) return 0;
+    e = prefFind(st, key);
+    if (!e) {
+        if (st->count >= PREF_MAX_KEYS) return 0;
+        if (st->count >= st->cap) {
+            n = st->cap ? st->cap * 2 : 8;
+            if (n > PREF_MAX_KEYS) n = PREF_MAX_KEYS;
+            e = (prefEntry *)realloc(st->items, (size_t)n * sizeof *e);
+            if (!e) return 0;
+            st->items = e;
+            st->cap = n;
+        }
+        e = &st->items[st->count++];
+        memset(e, 0, sizeof *e);
+        e->key = strdup(key);
+        if (!e->key) {
+            st->count--;
+            return 0;
+        }
+    }
+    free(e->s);
+    e->s = NULL;
+    e->type = type;
+    e->i = 0;
+    e->f = 0;
+    e->b = 0;
+    if (type == PREF_STRING) {
+        e->s = strdup(s ? s : "");
+        if (!e->s) {
+            e->type = 0;
+            return 0;
+        }
+    } else if (type == PREF_INT) {
+        e->i = i;
+    } else if (type == PREF_LONG) {
+        e->i = i;
+    } else if (type == PREF_FLOAT) {
+        e->f = f;
+    } else if (type == PREF_BOOL) {
+        e->b = b ? 1 : 0;
+    }
+    return 1;
+}
+
+static void prefRemove(prefsStore *st, const char *key) {
+    int i;
+    for (i = 0; i < st->count; i++) {
+        if (strcmp(st->items[i].key, key) == 0) {
+            prefEntryFree(&st->items[i]);
+            if (i + 1 < st->count)
+                memmove(&st->items[i], &st->items[i + 1], (size_t)(st->count - i - 1) * sizeof *st->items);
+            st->count--;
+            return;
+        }
+    }
+}
+
+static void prefClear(prefsStore *st) {
+    int i;
+    for (i = 0; i < st->count; i++) prefEntryFree(&st->items[i]);
+    st->count = 0;
+}
+
+static int utf8Encode(unsigned long cp, char *out) {
+    if (cp < 0x80) {
+        out[0] = (char)cp;
+        return 1;
+    }
+    if (cp < 0x800) {
+        out[0] = (char)(0xC0 | (cp >> 6));
+        out[1] = (char)(0x80 | (cp & 0x3F));
+        return 2;
+    }
+    if (cp < 0x10000) {
+        out[0] = (char)(0xE0 | (cp >> 12));
+        out[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[2] = (char)(0x80 | (cp & 0x3F));
+        return 3;
+    }
+    out[0] = (char)(0xF0 | (cp >> 18));
+    out[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+    out[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+    out[3] = (char)(0x80 | (cp & 0x3F));
+    return 4;
+}
+
+/* xmlUnescapeInPlace compacts the buffer; output is never longer than input. */
+static void xmlUnescapeInPlace(char *s) {
+    char *o = s;
+    while (*s) {
+        if (*s == '&') {
+            if (strncmp(s, "&amp;", 5) == 0) {
+                *o++ = '&';
+                s += 5;
+                continue;
+            }
+            if (strncmp(s, "&lt;", 4) == 0) {
+                *o++ = '<';
+                s += 4;
+                continue;
+            }
+            if (strncmp(s, "&gt;", 4) == 0) {
+                *o++ = '>';
+                s += 4;
+                continue;
+            }
+            if (strncmp(s, "&quot;", 6) == 0) {
+                *o++ = '"';
+                s += 6;
+                continue;
+            }
+            if (strncmp(s, "&apos;", 6) == 0) {
+                *o++ = '\'';
+                s += 6;
+                continue;
+            }
+            if (strncmp(s, "&#", 2) == 0) {
+                char *semi = strchr(s, ';');
+                if (semi && semi - s < 12) {
+                    unsigned long cp = (s[2] == 'x' || s[2] == 'X') ? strtoul(s + 3, NULL, 16) : strtoul(s + 2, NULL, 10);
+                    if (cp && cp <= 0x10FFFF) {
+                        o += utf8Encode(cp, o);
+                        s = semi + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        *o++ = *s++;
+    }
+    *o = '\0';
+}
+
+/* xmlEscapeDup escapes for element text and attribute values. */
+static char *xmlEscapeDup(const char *in) {
+    size_t cap = strlen(in) * 6 + 1, o = 0;
+    char *out = (char *)malloc(cap);
+    if (!out) return NULL;
+    for (; *in; in++) {
+        unsigned char ch = (unsigned char)*in;
+        switch (ch) {
+        case '&': memcpy(out + o, "&amp;", 5); o += 5; break;
+        case '<': memcpy(out + o, "&lt;", 4); o += 4; break;
+        case '>': memcpy(out + o, "&gt;", 4); o += 4; break;
+        case '"': memcpy(out + o, "&quot;", 6); o += 6; break;
+        case '\'': memcpy(out + o, "&apos;", 6); o += 6; break;
+        default:
+            if (ch < 0x20 && ch != '\n' && ch != '\t') o += (size_t)snprintf(out + o, cap - o, "&#%u;", ch);
+            else out[o++] = (char)ch;
+            break;
+        }
+    }
+    out[o] = '\0';
+    return out;
+}
+
+/* prefAttr copies an attribute's raw (still escaped) text out of a tag. */
+static int prefAttr(const char *tag, const char *name, char *out, size_t cap) {
+    char pat[64];
+    const char *p, *end;
+    size_t n;
+    snprintf(pat, sizeof pat, "%s=\"", name);
+    p = strstr(tag, pat);
+    if (!p) return 0;
+    p += strlen(pat);
+    end = strchr(p, '"');
+    if (!end) return 0;
+    n = (size_t)(end - p);
+    if (n >= cap) return 0;
+    memcpy(out, p, n);
+    out[n] = '\0';
+    xmlUnescapeInPlace(out);
+    return 1;
+}
+
+static void prefParse(prefsStore *st, char *text) {
+    char *p = text;
+    char key[PREF_MAX_KEY + 1];
+    char val[64];
+    while ((p = strchr(p, '<')) != NULL) {
+        if (strncmp(p, "<!--", 4) == 0) {
+            char *end = strstr(p, "-->");
+            if (!end) break;
+            p = end + 3;
+            continue;
+        }
+        if (strncmp(p, "<string", 7) == 0) {
+            char *gt = strchr(p, '>');
+            char *close = gt ? strstr(gt, "</string>") : NULL;
+            if (!gt || !close) break;
+            if (prefAttr(p, "name", key, sizeof key)) {
+                size_t n = (size_t)(close - gt - 1);
+                char *v = (char *)malloc(n + 1);
+                if (v) {
+                    memcpy(v, gt + 1, n);
+                    v[n] = '\0';
+                    xmlUnescapeInPlace(v);
+                    prefPut(st, key, PREF_STRING, v, 0, 0, 0);
+                    free(v);
+                }
+            }
+            p = close + 9;
+            continue;
+        }
+        if (strncmp(p, "<int", 4) == 0 || strncmp(p, "<long", 5) == 0 || strncmp(p, "<float", 6) == 0 ||
+            strncmp(p, "<boolean", 8) == 0 || strncmp(p, "<null", 5) == 0) {
+            char *end = strstr(p, "/>");
+            int type = p[1] == 'i' ? PREF_INT : p[1] == 'l' ? PREF_LONG : p[1] == 'f' ? PREF_FLOAT : p[1] == 'b' ? PREF_BOOL : 0;
+            if (!end) break;
+            if (prefAttr(p, "name", key, sizeof key)) {
+                if (type && prefAttr(p, "value", val, sizeof val)) {
+                    if (type == PREF_INT) prefPut(st, key, type, NULL, strtoll(val, NULL, 10), 0, 0);
+                    else if (type == PREF_LONG) prefPut(st, key, type, NULL, strtoll(val, NULL, 10), 0, 0);
+                    else if (type == PREF_FLOAT) prefPut(st, key, type, NULL, 0, strtof(val, NULL), 0);
+                    else prefPut(st, key, type, NULL, 0, 0, strcmp(val, "true") == 0);
+                } else if (!type) {
+                    prefRemove(st, key); /* <null>: Android's "no value" */
+                }
+            }
+            p = end + 2;
+            continue;
+        }
+        if (strncmp(p, "<set", 4) == 0) {
+            char *end = strstr(p, "</set>");
+            if (!end) break;
+            p = end + 6;
+            continue;
+        }
+        p++;
+    }
+}
+
+/* prefLoadLocked reads the file once; a file we will not read (too big,
+ * unreadable) is marked so a later commit cannot overwrite it with less. */
+static void prefLoadLocked(prefsStore *st) {
+    FILE *f;
+    long size;
+    char *buf;
+    st->loaded = 1;
+    f = fopen(st->path, "rb");
+    if (!f) return;
+    if (fseek(f, 0, SEEK_END) != 0 || (size = ftell(f)) < 0) {
+        fclose(f);
+        st->unreadable = 1;
+        return;
+    }
+    if (size > PREF_MAX_FILE) {
+        fclose(f);
+        st->unreadable = 1;
+        apak_jniLogOnce("prefs.toobig", "SharedPreferences: a preferences file is larger than %d KiB; it is left alone "
+                                        "and commit() answers false",
+                        PREF_MAX_FILE / 1024);
+        return;
+    }
+    rewind(f);
+    buf = (char *)malloc((size_t)size + 1);
+    if (!buf) {
+        fclose(f);
+        return;
+    }
+    if (fread(buf, 1, (size_t)size, f) != (size_t)size) {
+        free(buf);
+        fclose(f);
+        st->unreadable = 1;
+        return;
+    }
+    fclose(f);
+    buf[size] = '\0';
+    prefParse(st, buf);
+    free(buf);
+}
+
+/* prefWriteMap writes one whole map the way Android lays it out: a temp
+ * file in the same folder, flushed and synced, then renamed over the old one.
+ * A cut halfway leaves the previous settings, never half a file. */
+static int prefWriteMap(const char *path, int unreadable, const prefEntry *items, int count) {
+    char tmp[2100];
+    FILE *f;
+    int i, ok = 1;
+    if (!path[0] || unreadable) return 0;
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    f = fopen(tmp, "wb");
+    if (!f) return 0;
+    fputs("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n", f);
+    for (i = 0; i < count && ok; i++) {
+        const prefEntry *e = &items[i];
+        char *k = xmlEscapeDup(e->key);
+        char *v = e->s ? xmlEscapeDup(e->s) : NULL;
+        if (!k || (e->s && !v)) {
+            free(k);
+            free(v);
+            ok = 0;
+            break;
+        }
+        switch (e->type) {
+        case PREF_STRING:
+            if (fprintf(f, "    <string name=\"%s\">%s</string>\n", k, v) < 0) ok = 0;
+            break;
+        case PREF_INT:
+            if (fprintf(f, "    <int name=\"%s\" value=\"%lld\" />\n", k, (long long)e->i) < 0) ok = 0;
+            break;
+        case PREF_LONG:
+            if (fprintf(f, "    <long name=\"%s\" value=\"%lld\" />\n", k, (long long)e->i) < 0) ok = 0;
+            break;
+        case PREF_FLOAT:
+            if (fprintf(f, "    <float name=\"%s\" value=\"%.9g\" />\n", k, (double)e->f) < 0) ok = 0;
+            break;
+        case PREF_BOOL:
+            if (fprintf(f, "    <boolean name=\"%s\" value=\"%s\" />\n", k, e->b ? "true" : "false") < 0) ok = 0;
+            break;
+        default:
+            break;
+        }
+        free(k);
+        free(v);
+    }
+    fputs("</map>\n", f);
+    if (fflush(f) != 0) ok = 0;
+#if !defined(_WIN32)
+    if (ok && fsync(fileno(f)) != 0) ok = 0;
+#endif
+    if (fclose(f) != 0) ok = 0;
+    if (!ok) {
+        remove(tmp);
+        return 0;
+    }
+#if defined(_WIN32)
+    remove(path); /* rename() does not replace on Windows */
+#endif
+    if (rename(tmp, path) != 0) {
+        remove(tmp);
+        return 0;
+    }
+    return 1;
+}
+
+/* A snapshot is a map copied under g_prefLock so the file can be written
+ * outside it: a getter on the game thread never waits for an fsync. Its gen
+ * is the store's at copy time; the writer refuses to put an older map over a
+ * newer one that a commit() or a later apply() has already written. */
+typedef struct {
+    char path[2048];
+    int unreadable;
+    unsigned long gen;
+    prefEntry *items;
+    int count;
+} prefSnap;
+
+static void prefSnapFree(prefSnap *s) {
+    int i;
+    for (i = 0; i < s->count; i++) prefEntryFree(&s->items[i]);
+    free(s->items);
+    memset(s, 0, sizeof *s);
+}
+
+/* prefSnapTake copies st; called with g_prefLock held. */
+static int prefSnapTake(prefsStore *st, prefSnap *s) {
+    int i;
+    memset(s, 0, sizeof *s);
+    memcpy(s->path, st->path, sizeof s->path);
+    s->unreadable = st->unreadable;
+    s->gen = st->gen;
+    if (st->count <= 0) return 1;
+    s->items = (prefEntry *)calloc((size_t)st->count, sizeof *s->items);
+    if (!s->items) return 0;
+    s->count = st->count;
+    for (i = 0; i < st->count; i++) {
+        prefEntry *d = &s->items[i];
+        const prefEntry *src = &st->items[i];
+        d->type = src->type;
+        d->i = src->i;
+        d->f = src->f;
+        d->b = src->b;
+        if (!(d->key = strdup(src->key))) {
+            prefSnapFree(s);
+            return 0;
+        }
+        if (src->s && !(d->s = strdup(src->s))) {
+            prefSnapFree(s);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int prefSnapWrite(prefSnap *s) {
+    return prefWriteMap(s->path, s->unreadable, s->items, s->count);
+}
+
+/* prefWriteSnapshot puts a snapshot taken earlier on the card under the
+ * store's file lock, unless a newer map has already been written. Answers 1
+ * when this snapshot (or a newer map that includes it) owns the file, 0 when
+ * it was stale or the write failed. */
+static int prefWriteSnapshot(prefsStore *st, prefSnap *snap) {
+    int ok;
+    pthread_mutex_lock(&st->save);
+    pthread_mutex_lock(&g_prefLock);
+    ok = st->gen == snap->gen;
+    pthread_mutex_unlock(&g_prefLock);
+    if (ok) ok = prefSnapWrite(snap);
+    pthread_mutex_unlock(&st->save);
+    return ok;
+}
+
+/* prefWaitLocked sleeps on the writer's condition, g_prefLock held. */
+static void prefWaitLocked(int ms) {
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_nsec += (long)ms * 1000000L;
+    while (until.tv_nsec >= 1000000000L) {
+        until.tv_sec++;
+        until.tv_nsec -= 1000000000L;
+    }
+    pthread_cond_timedwait(&g_prefWake, &g_prefLock, &until);
+}
+
+/* prefWriterMain is apply()'s other half: it takes one dirty store at a time,
+ * copies it under g_prefLock and writes the copy without it, so the game
+ * thread's apply() and getString() never wait for the card. Order is kept by
+ * the store's gen: a snapshot older than the map another thread has already
+ * written is dropped instead of landing on top of it. */
+static void *prefWriterMain(void *arg) {
+    (void)arg;
+    for (;;) {
+        prefsStore *st = NULL;
+        prefSnap snap;
+        int have, wrote = 0, retry = 0;
+        pthread_mutex_lock(&g_prefLock);
+        for (;;) {
+            if (g_prefWriterQuit) {
+                pthread_mutex_unlock(&g_prefLock);
+                return NULL;
+            }
+            for (st = g_prefs; st; st = st->next)
+                if (st->dirty) {
+                    st->dirty = 0;
+                    break;
+                }
+            if (st) break;
+            pthread_cond_wait(&g_prefWake, &g_prefLock);
+        }
+        have = prefSnapTake(st, &snap);
+        if (!have) {
+            st->dirty = 1; /* out of memory: keep the value queued and retry */
+            prefWaitLocked(250);
+        }
+        pthread_mutex_unlock(&g_prefLock);
+        if (!have) continue;
+        pthread_mutex_lock(&st->save);
+        pthread_mutex_lock(&g_prefLock);
+        if (st->gen != snap.gen) have = 0; /* a newer write owns the file now */
+        pthread_mutex_unlock(&g_prefLock);
+        if (have) wrote = prefSnapWrite(&snap);
+        if (have && !wrote && !snap.unreadable) retry = 1;
+        pthread_mutex_unlock(&st->save);
+        prefSnapFree(&snap);
+        if (retry) {
+            /* A transient error (a full card, a card pulled) keeps the value
+             * queued so the exit flush tries again, without spinning on it. */
+            pthread_mutex_lock(&g_prefLock);
+            st->dirty = 1;
+            prefWaitLocked(250);
+            pthread_mutex_unlock(&g_prefLock);
+        }
+    }
+}
+
+/* prefWriterStartLocked starts the writer once; called with g_prefLock held.
+ * Answers 0 when there is none (creation failed, or the run is exiting), and
+ * the caller then writes on its own thread rather than losing the value. */
+static int prefWriterStartLocked(void) {
+    if (g_prefWriterUp) return 1;
+    if (g_prefWriterQuit) return 0;
+    if (pthread_create(&g_prefWriter, NULL, prefWriterMain, NULL) != 0) {
+        apak_jniLogOnce("prefs.nothread", "SharedPreferences: no background writer could be started; "
+                                             "apply() writes on the calling thread instead");
+        return 0;
+    }
+    g_prefWriterUp = 1;
+    if (!g_prefAtexitHooked) {
+        g_prefAtexitHooked = 1;
+        if (atexit(apak_prefsFlush) != 0)
+            apak_jniLogOnce("prefs.noatexit", "SharedPreferences: atexit() failed; queued apply() writes are "
+                                               "flushed only by the runtime's own exit path");
+    }
+    return 1;
+}
+
+/* apak_prefsFlush writes every apply() still queued and stops the writer. The
+ * runner calls it before _exit() (which skips atexit); hosts that return from
+ * main are covered by the atexit registration above. Calling it twice is
+ * harmless: after the first call nothing is left dirty. */
+void apak_prefsFlush(void) {
+    prefsStore *st;
+    int up;
+    pthread_mutex_lock(&g_prefLock);
+    g_prefWriterQuit = 1;
+    up = g_prefWriterUp;
+    pthread_cond_broadcast(&g_prefWake);
+    pthread_mutex_unlock(&g_prefLock);
+    if (up) {
+        pthread_join(g_prefWriter, NULL);
+        pthread_mutex_lock(&g_prefLock);
+        g_prefWriterUp = 0;
+        pthread_mutex_unlock(&g_prefLock);
+    }
+    for (;;) {
+        prefSnap snap;
+        int ok;
+        pthread_mutex_lock(&g_prefLock);
+        for (st = g_prefs; st; st = st->next)
+            if (st->dirty) {
+                st->dirty = 0;
+                break;
+            }
+        if (!st) {
+            pthread_mutex_unlock(&g_prefLock);
+            return;
+        }
+        ok = prefSnapTake(st, &snap);
+        if (!ok) st->dirty = 1; /* nothing written: a second flush may retry */
+        pthread_mutex_unlock(&g_prefLock);
+        if (!ok) return; /* out of memory: nothing more can be done at exit */
+        prefWriteSnapshot(st, &snap);
+        prefSnapFree(&snap);
+    }
+}
+
+static void prefStoreFree(void *ptr) {
+    prefsStore *st = (prefsStore *)ptr;
+    prefClear(st);
+    free(st->items);
+    free(st);
+}
+
+/* prefStoreNamed is Android's per-name singleton: the second call for the
+ * same name hands back the very object the first one did, so two parts of a
+ * game cannot hold two views of one file. */
+static prefsStore *prefStoreNamed(const char *name) {
+    prefsStore *st;
+    if (!prefNameOk(name)) {
+        apak_jniLogOnce("prefs.name", "SharedPreferences: a preference name that is empty, longer than 64 "
+                                       "bytes, a path separator, a control character or \".\"/\"..\" was refused");
+        return NULL;
+    }
+    pthread_mutex_lock(&g_prefLock);
+    for (st = g_prefs; st; st = st->next)
+        if (strcmp(st->name, name) == 0) {
+            pthread_mutex_unlock(&g_prefLock);
+            return st;
+        }
+    {
+        /* A cap on distinct names, not an eviction: a store that a game may
+         * still hold is never freed out from under it. */
+        int n = 0;
+        prefsStore *s;
+        for (s = g_prefs; s; s = s->next) n++;
+        if (n >= PREF_MAX_NAMES) {
+            apak_jniLogOnce("prefs.toomany", "SharedPreferences: more than %d preference files in one run; the "
+                                              "new name is not opened",
+                            PREF_MAX_NAMES);
+            pthread_mutex_unlock(&g_prefLock);
+            return NULL;
+        }
+    }
+    st = (prefsStore *)calloc(1, sizeof *st);
+    if (!st) {
+        pthread_mutex_unlock(&g_prefLock);
+        return NULL;
+    }
+    pthread_mutex_init(&st->save, NULL);
+    if (!cfg()->dataRoot || !*cfg()->dataRoot) {
+        apak_jniLogOnce("prefs.nodata", "SharedPreferences: the runtime was given no data folder, so there is "
+                                         "nowhere to keep settings");
+        free(st);
+        pthread_mutex_unlock(&g_prefLock);
+        return NULL;
+    }
+    snprintf(st->name, sizeof st->name, "%s", name);
+    {
+        /* Build the path by hand so an oversized one is refused, not cut. */
+        const char *root = cfg()->dataRoot;
+        const size_t rl = strlen(root), nl = strlen(name), suffix = 14 /* /shared_prefs/ */ + 4 /* .xml */ + 1;
+        char dir[2048];
+        if (rl + nl + suffix > sizeof st->path || rl + 14 + 1 > sizeof dir) {
+            apak_jniLogOnce("prefs.pathlen", "SharedPreferences: the data folder path is too long to hold a "
+                                               "preference file");
+            free(st);
+            pthread_mutex_unlock(&g_prefLock);
+            return NULL;
+        }
+        memcpy(st->path, root, rl);
+        memcpy(st->path + rl, "/shared_prefs/", 14);
+        memcpy(st->path + rl + 14, name, nl);
+        memcpy(st->path + rl + 14 + nl, ".xml", 5);
+        memcpy(dir, st->path, rl + 14);
+        dir[rl + 14] = '\0';
+        mkdirs(dir);
+    }
+    st->obj = apak_jniNewInstance("android/content/SharedPreferences");
+    if (!st->obj) {
+        free(st);
+        pthread_mutex_unlock(&g_prefLock);
+        return NULL;
+    }
+    apak_jniSetPayload(st->obj, st, prefStoreFree);
+    apak_jniRetain(st->obj); /* the registry owns it for the run */
+    prefLoadLocked(st);
+    st->next = g_prefs;
+    g_prefs = st;
+    pthread_mutex_unlock(&g_prefLock);
+    return st;
+}
+
+/* The defaults a getter answers when the key is absent or holds another type.
+ * Returned objects are retained by the JNI layer (localRef), so the borrowed
+ * argument goes back as it is — the convention str_self uses. */
+static void prefReturnDefault(ApakJCall *c, int i) { c->ret.l = ARG(i); }
+
+IMPL(prefs_getString) {
+    prefsStore *st = apak_jniPayload(c->self);
+    const char *key = ARGS(0);
+    char *copy = NULL;
+    if (st && key) {
+        pthread_mutex_lock(&g_prefLock);
+        if (!st->loaded) prefLoadLocked(st);
+        {
+            prefEntry *e = prefFind(st, key);
+            if (e && e->type == PREF_STRING && e->s) copy = strdup(e->s);
+        }
+        pthread_mutex_unlock(&g_prefLock);
+    }
+    if (copy) {
+        RETS(copy);
+        free(copy);
+    } else {
+        prefReturnDefault(c, 1);
+    }
+}
+
+IMPL(prefs_getStringSet) {
+    (void)c->self;
+    /* No set is ever stored (Android's Set<String> has no counterpart here),
+     * so the caller's default is the truthful answer. */
+    prefReturnDefault(c, 1);
+}
+
+IMPL(prefs_getInt) {
+    prefsStore *st = apak_jniPayload(c->self);
+    const char *key = ARGS(0);
+    int32_t v = c->args[1].i;
+    if (st && key) {
+        pthread_mutex_lock(&g_prefLock);
+        if (!st->loaded) prefLoadLocked(st);
+        {
+            prefEntry *e = prefFind(st, key);
+            if (e && e->type == PREF_INT) v = (int32_t)e->i;
+        }
+        pthread_mutex_unlock(&g_prefLock);
+    }
+    RETI(v);
+}
+
+IMPL(prefs_getLong) {
+    prefsStore *st = apak_jniPayload(c->self);
+    const char *key = ARGS(0);
+    int64_t v = c->args[1].j;
+    if (st && key) {
+        pthread_mutex_lock(&g_prefLock);
+        if (!st->loaded) prefLoadLocked(st);
+        {
+            prefEntry *e = prefFind(st, key);
+            if (e && e->type == PREF_LONG) v = e->i;
+        }
+        pthread_mutex_unlock(&g_prefLock);
+    }
+    RETJ(v);
+}
+
+IMPL(prefs_getFloat) {
+    prefsStore *st = apak_jniPayload(c->self);
+    const char *key = ARGS(0);
+    float v = c->args[1].f;
+    if (st && key) {
+        pthread_mutex_lock(&g_prefLock);
+        if (!st->loaded) prefLoadLocked(st);
+        {
+            prefEntry *e = prefFind(st, key);
+            if (e && e->type == PREF_FLOAT) v = e->f;
+        }
+        pthread_mutex_unlock(&g_prefLock);
+    }
+    RETF(v);
+}
+
+IMPL(prefs_getBoolean) {
+    prefsStore *st = apak_jniPayload(c->self);
+    const char *key = ARGS(0);
+    int32_t v = c->args[1].z;
+    if (st && key) {
+        pthread_mutex_lock(&g_prefLock);
+        if (!st->loaded) prefLoadLocked(st);
+        {
+            prefEntry *e = prefFind(st, key);
+            if (e && e->type == PREF_BOOL) v = e->b;
+        }
+        pthread_mutex_unlock(&g_prefLock);
+    }
+    RETZ(v);
+}
+
+IMPL(prefs_contains) {
+    prefsStore *st = apak_jniPayload(c->self);
+    const char *key = ARGS(0);
+    int found = 0;
+    if (st && key) {
+        pthread_mutex_lock(&g_prefLock);
+        if (!st->loaded) prefLoadLocked(st);
+        found = prefFind(st, key) != NULL;
+        pthread_mutex_unlock(&g_prefLock);
+    }
+    RETZ(found);
+}
+
+/* Editor */
+static void edFree(void *ptr) {
+    prefsEditor *ed = (prefsEditor *)ptr;
+    int i;
+    for (i = 0; i < ed->count; i++) prefEntryFree(&ed->ops[i]);
+    free(ed->ops);
+    pthread_mutex_destroy(&ed->lock);
+    free(ed);
+}
+
+static prefsEditor *edState(ApakJObject *self) {
+    prefsEditor *ed = (prefsEditor *)apak_jniPayload(self);
+    if (!ed) {
+        ed = (prefsEditor *)calloc(1, sizeof *ed);
+        if (ed) {
+            pthread_mutex_init(&ed->lock, NULL);
+            apak_jniSetPayload(self, ed, edFree);
+        }
+    }
+    return ed;
+}
+
+static prefsEditor *edChild(ApakJObject *self) {
+    prefsEditor *ed = edState(self);
+    return ed ? ed : NULL;
+}
+
+static void edPut(prefsEditor *ed, const char *key, int type, const char *s, int64_t i, float f, int32_t b) {
+    prefEntry *e;
+    int n;
+    if (!ed || !key || !*key || strlen(key) > PREF_MAX_KEY) return;
+    if (type == PREF_STRING && s && strlen(s) > PREF_MAX_STRING) {
+        apak_jniLogOnce("prefs.toolong", "SharedPreferences: a string longer than %d bytes was not stored",
+                        PREF_MAX_STRING);
+        return;
+    }
+    pthread_mutex_lock(&ed->lock);
+    if (ed->count >= PREF_MAX_KEYS) {
+        pthread_mutex_unlock(&ed->lock);
+        return;
+    }
+    if (ed->count >= ed->cap) {
+        n = ed->cap ? ed->cap * 2 : 8;
+        if (n > PREF_MAX_KEYS) n = PREF_MAX_KEYS;
+        e = (prefEntry *)realloc(ed->ops, (size_t)n * sizeof *e);
+        if (!e) {
+            pthread_mutex_unlock(&ed->lock);
+            return;
+        }
+        ed->ops = e;
+        ed->cap = n;
+    }
+    e = &ed->ops[ed->count];
+    memset(e, 0, sizeof *e);
+    e->key = strdup(key);
+    if (!e->key) {
+        pthread_mutex_unlock(&ed->lock);
+        return;
+    }
+    e->type = type;
+    e->i = i;
+    e->f = f;
+    e->b = b ? 1 : 0;
+    if (type == PREF_STRING) {
+        e->s = strdup(s ? s : "");
+        if (!e->s) {
+            free(e->key);
+            memset(e, 0, sizeof *e);
+            pthread_mutex_unlock(&ed->lock);
+            return;
+        }
+    }
+    ed->count++;
+    pthread_mutex_unlock(&ed->lock);
+}
+
+/* edMergeLocked folds the editor's staged calls into the store. Called with
+ * the editor's lock and g_prefLock held; answers how many changes it made
+ * (0 for an editor with nothing staged). */
+static int edMergeLocked(prefsEditor *ed, prefsStore *st) {
+    int i, n = 0;
+    if (!st->loaded) prefLoadLocked(st);
+    if (ed->clear) {
+        prefClear(st);
+        n++;
+    }
+    for (i = 0; i < ed->count; i++) {
+        prefEntry *e = &ed->ops[i];
+        if (e->type == 0) prefRemove(st, e->key);
+        else prefPut(st, e->key, e->type, e->s, e->i, e->f, e->b);
+        n++;
+    }
+    for (i = 0; i < ed->count; i++) prefEntryFree(&ed->ops[i]);
+    ed->count = 0;
+    ed->clear = 0;
+    if (n) st->gen++;
+    return n;
+}
+
+/* Editor.commit(): the values are merged at once and the file is written
+ * before this returns, so true means a second process already reads them.
+ * The store's save lock keeps the writer thread from putting an older
+ * snapshot over this file while the commit is being written. */
+static int edCommit(prefsEditor *ed) {
+    prefsStore *st;
+    prefSnap snap;
+    int ok;
+    if (!ed || !(st = ed->owner)) return 0;
+    pthread_mutex_lock(&ed->lock);
+    pthread_mutex_lock(&st->save);
+    pthread_mutex_lock(&g_prefLock);
+    /* Nothing staged: Android's commit also succeeds without touching the
+     * card, and a game that saves defensively must not pay a write each time. */
+    if (edMergeLocked(ed, st) == 0) {
+        pthread_mutex_unlock(&g_prefLock);
+        pthread_mutex_unlock(&st->save);
+        pthread_mutex_unlock(&ed->lock);
+        return 1;
+    }
+    ok = prefSnapTake(st, &snap);
+    if (ok) st->dirty = 0; /* this write includes every value apply() merged so far */
+    else st->dirty = 1;    /* nothing was written: keep it queued for the exit flush */
+    pthread_mutex_unlock(&g_prefLock);
+    /* This holds st->save across merge, snapshot and write, so no writer can
+     * have put a newer map on the card: the snapshot cannot be stale here. */
+    if (ok) ok = prefSnapWrite(&snap);
+    prefSnapFree(&snap);
+    pthread_mutex_unlock(&st->save);
+    pthread_mutex_unlock(&ed->lock);
+    return ok;
+}
+
+/* Editor.apply(): the values are merged at once, so the very next getter
+ * reads them, and the file is handed to the writer thread. No disk write and
+ * no fsync happens on this thread unless no writer can be started (or the run
+ * is already exiting), when it writes here rather than losing the value. A
+ * process killed outright loses a write still in the queue, as Android's
+ * apply() does; commit() is the form that waits for the card. */
+static void edApplyAsync(prefsEditor *ed) {
+    prefsStore *st;
+    prefSnap snap;
+    int queued = 0, ok = 0;
+    if (!ed || !(st = ed->owner)) return;
+    pthread_mutex_lock(&ed->lock);
+    pthread_mutex_lock(&g_prefLock);
+    if (edMergeLocked(ed, st)) {
+        st->dirty = 1;
+        if (prefWriterStartLocked()) {
+            pthread_cond_signal(&g_prefWake);
+        } else {
+            /* No writer to hand the file to (creation failed, or the run is
+             * exiting): write it here. Take the copy under the map lock, then
+             * release it before the store's file lock, which commit() and the
+             * writer hold while they write: the order is always file lock then
+             * map lock, never the reverse. */
+            ok = prefSnapTake(st, &snap);
+            queued = 1;
+        }
+    }
+    pthread_mutex_unlock(&g_prefLock);
+    if (queued && ok) {
+        ok = prefWriteSnapshot(st, &snap);
+        prefSnapFree(&snap);
+    }
+    if (queued) {
+        pthread_mutex_lock(&g_prefLock);
+        if (ok) st->dirty = 0; /* otherwise it stays queued for the exit flush */
+        pthread_mutex_unlock(&g_prefLock);
+    }
+    pthread_mutex_unlock(&ed->lock);
+}
+
+IMPL(prefs_edit) {
+    prefsStore *st = apak_jniPayload(c->self);
+    ApakJObject *o;
+    prefsEditor *ed;
+    if (!st) return;
+    o = apak_jniNewInstance("android/content/SharedPreferences$Editor");
+    if (!o) return;
+    ed = edState(o);
+    if (ed) ed->owner = st; /* the registry keeps the store for the run */
+    RETO(o); /* the JNI layer retains a returned object for the caller */
+}
+
+IMPL(prefs_listen) {
+    (void)c;
+            apak_jniLogOnce("prefs.listeners", "SharedPreferences change listeners are registered but never run: their "
+                                         "onSharedPreferenceChanged callback objects are not scheduled by this runtime");
+}
+
+IMPL(ed_putString) {
+    prefsEditor *ed = edChild(c->self);
+    const char *key = ARGS(0);
+    const char *v = ARGS(1);
+    /* Android's commitToMemory removes a key whose value is null, so a null
+     * put is a remove here too. */
+    if (v) edPut(ed, key, PREF_STRING, v, 0, 0, 0);
+    else if (key) edPut(ed, key, 0, NULL, 0, 0, 0);
+    RETO(c->self);
+}
+
+IMPL(ed_putStringSet) {
+    (void)c;
+    apak_jniLogOnce("prefs.stringset", "SharedPreferences.Editor.putStringSet() is not stored: this runtime has no "
+                                        "java.util.Set; getStringSet() answers the caller's default");
+    RETO(c->self);
+}
+
+IMPL(ed_putInt) {
+    edPut(edChild(c->self), ARGS(0), PREF_INT, NULL, c->args[1].i, 0, 0);
+    RETO(c->self);
+}
+
+IMPL(ed_putLong) {
+    edPut(edChild(c->self), ARGS(0), PREF_LONG, NULL, c->args[1].j, 0, 0);
+    RETO(c->self);
+}
+
+IMPL(ed_putFloat) {
+    edPut(edChild(c->self), ARGS(0), PREF_FLOAT, NULL, 0, c->args[1].f, 0);
+    RETO(c->self);
+}
+
+IMPL(ed_putBoolean) {
+    edPut(edChild(c->self), ARGS(0), PREF_BOOL, NULL, 0, 0, c->args[1].z);
+    RETO(c->self);
+}
+
+IMPL(ed_remove) {
+    prefsEditor *ed = edChild(c->self);
+    const char *key = ARGS(0);
+    if (ed && key) edPut(ed, key, 0, NULL, 0, 0, 0);
+    RETO(c->self);
+}
+
+IMPL(ed_clear) {
+    prefsEditor *ed = edChild(c->self);
+    if (ed) {
+        int i;
+        /* Android's EditorImpl.clear() drops the puts staged before it, so a
+         * later commit stores nothing from them. */
+        pthread_mutex_lock(&ed->lock);
+        for (i = 0; i < ed->count; i++) prefEntryFree(&ed->ops[i]);
+        ed->count = 0;
+        ed->clear = 1;
+        pthread_mutex_unlock(&ed->lock);
+    }
+    RETO(c->self);
+}
+
+IMPL(ed_commit) {
+    RETZ(edCommit((prefsEditor *)apak_jniPayload(c->self)));
+}
+
+IMPL(ed_apply) {
+    edApplyAsync((prefsEditor *)apak_jniPayload(c->self));
+}
+
+IMPL(ctx_sharedPrefs) {
+    const char *name = ARGS(0);
+    prefsStore *st = prefStoreNamed(name);
+    if (st) RETO(st->obj); /* the registry holds it; the caller gets its own ref */
+}
+
+/* ── java.util.HashSet, the first collection a Java startup reaches ── */
+/* The interpreter gives Java code the framework classes it asks for. A
+ * HashSet is small enough to be real instead of a phantom: ordered insertion
+ * (iteration order is not part of HashSet's contract), duplicate detection by
+ * string content or object identity, and the methods the usual Java loops use. */
+typedef struct {
+    ApakJObject **items;
+    size_t count, cap;
+} jset;
+
+typedef struct {
+    ApakJObject *set;
+    size_t at;
+} jsetIter;
+
+static void jsetFree(void *p) {
+    jset *s = p;
+    size_t i;
+    if (!s) return;
+    for (i = 0; i < s->count; i++) apak_jniRelease(s->items[i]);
+    free(s->items);
+    free(s);
+}
+
+static jset *jsetOf(ApakJObject *o) {
+    jset *s = apak_jniPayload(o);
+    if (!s) {
+        s = calloc(1, sizeof *s);
+        if (s) apak_jniSetPayload(o, s, jsetFree);
+    }
+    return s;
+}
+
+static int jsetSame(ApakJObject *a, ApakJObject *b) {
+    const char *ca, *cb;
+    if (a == b) return 1;
+    if (!a || !b) return 0;
+    ca = apak_jniClassName(apak_jniClassOf(a));
+    cb = apak_jniClassName(apak_jniClassOf(b));
+    if (strcmp(ca, "java/lang/String") == 0 && strcmp(cb, "java/lang/String") == 0) {
+        const char *sa = apak_jniStringUtf(a), *sb = apak_jniStringUtf(b);
+        return sa && sb && strcmp(sa, sb) == 0;
+    }
+    /* Boxed values are objects with a `value` field; Java's HashSet compares
+     * them by value, not identity. This is the common Integer case and the
+     * other four boxed primitives the runtime already provides. */
+    if (strcmp(ca, cb) == 0) {
+        ApakJValue va = unbox(a), vb = unbox(b);
+        if (strcmp(ca, "java/lang/Integer") == 0) return va.i == vb.i;
+        if (strcmp(ca, "java/lang/Long") == 0) return va.j == vb.j;
+        if (strcmp(ca, "java/lang/Boolean") == 0) return va.z == vb.z;
+        if (strcmp(ca, "java/lang/Float") == 0) return va.f == vb.f;
+        if (strcmp(ca, "java/lang/Double") == 0) return va.d == vb.d;
+    }
+    return 0;
+}
+
+static int jsetIndex(jset *s, ApakJObject *v) {
+    size_t i;
+    for (i = 0; i < s->count; i++)
+        if (jsetSame(s->items[i], v)) return (int)i;
+    return -1;
+}
+
+static int jsetReserve(jset *s, size_t want) {
+    ApakJObject **grown;
+    size_t cap;
+    if (want <= s->cap) return 1;
+    cap = s->cap ? s->cap * 2 : 8;
+    while (cap < want) cap *= 2;
+    grown = realloc(s->items, cap * sizeof *grown);
+    if (!grown) return 0;
+    s->items = grown;
+    s->cap = cap;
+    return 1;
+}
+
+IMPL(hashset_init) {
+    (void)c;
+    jsetOf(c->self);
+}
+
+IMPL(hashset_add) {
+    jset *s = jsetOf(c->self);
+    ApakJObject *v = ARG(0);
+    int at = s ? jsetIndex(s, v) : -1;
+    if (!s || at >= 0) {
+        RETZ(0);
+        return;
+    }
+    if (!jsetReserve(s, s->count + 1)) {
+        RETZ(0);
+        return;
+    }
+    s->items[s->count++] = apak_jniRetain(v);
+    RETZ(1);
+}
+
+IMPL(hashset_contains) {
+    jset *s = jsetOf(c->self);
+    RETZ(s && jsetIndex(s, ARG(0)) >= 0);
+}
+
+IMPL(hashset_remove) {
+    jset *s = jsetOf(c->self);
+    int at = s ? jsetIndex(s, ARG(0)) : -1;
+    if (at < 0) {
+        RETZ(0);
+        return;
+    }
+    apak_jniRelease(s->items[at]);
+    memmove(&s->items[at], &s->items[at + 1], (s->count - (size_t)at - 1) * sizeof *s->items);
+    s->count--;
+    RETZ(1);
+}
+
+IMPL(hashset_clear) {
+    jset *s = jsetOf(c->self);
+    size_t i;
+    if (!s) return;
+    for (i = 0; i < s->count; i++) apak_jniRelease(s->items[i]);
+    s->count = 0;
+}
+
+IMPL(hashset_size) {
+    jset *s = jsetOf(c->self);
+    RETI(s ? (int)s->count : 0);
+}
+
+IMPL(hashset_empty) {
+    jset *s = jsetOf(c->self);
+    RETZ(!s || s->count == 0);
+}
+
+static void jsetIterFree(void *p) {
+    jsetIter *it = p;
+    if (!it) return;
+    if (it->set) apak_jniRelease(it->set);
+    free(it);
+}
+
+IMPL(hashset_iterator) {
+    ApakJObject *o = apak_jniNewInstance("java/util/HashSet$Iterator");
+    jsetIter *it;
+    if (!o) {
+        RETO(NULL);
+        return;
+    }
+    it = calloc(1, sizeof *it);
+    if (!it) {
+        apak_jniRelease(o);
+        RETO(NULL);
+        return;
+    }
+    it->set = apak_jniRetain(c->self);
+    apak_jniSetPayload(o, it, jsetIterFree);
+    RETO(o);
+}
+
+IMPL(hashset_next) {
+    jsetIter *it = apak_jniPayload(c->self);
+    jset *s = it && it->set ? jsetOf(it->set) : NULL;
+    if (!s || it->at >= s->count) {
+        apak_jniThrow(c->env, "java/util/NoSuchElementException", "HashSet iterator exhausted");
+        RETO(NULL);
+        return;
+    }
+    RETO(s->items[it->at++]);
+}
+
+IMPL(hashset_has_next) {
+    jsetIter *it = apak_jniPayload(c->self);
+    jset *s = it && it->set ? jsetOf(it->set) : NULL;
+    RETZ(s && it->at < s->count);
+}
 
 #define M(n, s, f) { n, s, 0, f }
-#define S(n, s, f) { n, s, 1, f }
 #define END { NULL, NULL, 0, NULL }
+
+static const ApakJMethodDef kHashSet[] = {
+    M("<init>", "()V", hashset_init), M("<init>", "(I)V", hashset_init),
+    M("<init>", "(IF)V", hashset_init),
+    M("add", "(Ljava/lang/Object;)Z", hashset_add),
+    M("contains", "(Ljava/lang/Object;)Z", hashset_contains),
+    M("remove", "(Ljava/lang/Object;)Z", hashset_remove),
+    M("clear", "()V", hashset_clear), M("size", "()I", hashset_size),
+    M("isEmpty", "()Z", hashset_empty), M("iterator", "()Ljava/util/Iterator;", hashset_iterator), END,
+};
+static const ApakJMethodDef kHashSetIterator[] = {
+    M("hasNext", "()Z", hashset_has_next), M("next", "()Ljava/lang/Object;", hashset_next), END,
+};
+
+/* ── the class table ──────────────────────────────────────────────── */
+
+#define S(n, s, f) { n, s, 1, f }
 #define F(n, s) { n, s, 0 }
 #define FEND { NULL, NULL, 0 }
 
@@ -2136,8 +3451,34 @@ static const ApakJMethodDef kFile[] = {
 };
 static const ApakJMethodDef kBuffer[] = { M("capacity", "()I", buf_capacity), M("isDirect", "()Z", act_true), END };
 
+static const ApakJMethodDef kSharedPreferences[] = {
+    M("getString", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", prefs_getString),
+    M("getStringSet", "(Ljava/lang/String;Ljava/util/Set;)Ljava/util/Set;", prefs_getStringSet),
+    M("getInt", "(Ljava/lang/String;I)I", prefs_getInt), M("getLong", "(Ljava/lang/String;J)J", prefs_getLong),
+    M("getFloat", "(Ljava/lang/String;F)F", prefs_getFloat),
+    M("getBoolean", "(Ljava/lang/String;Z)Z", prefs_getBoolean),
+    M("contains", "(Ljava/lang/String;)Z", prefs_contains),
+    M("edit", "()Landroid/content/SharedPreferences$Editor;", prefs_edit),
+    M("registerOnSharedPreferenceChangeListener",
+      "(Landroid/content/SharedPreferences$OnSharedPreferenceChangeListener;)V", prefs_listen),
+    M("unregisterOnSharedPreferenceChangeListener",
+      "(Landroid/content/SharedPreferences$OnSharedPreferenceChangeListener;)V", prefs_listen), END,
+};
+static const ApakJMethodDef kPrefsEditor[] = {
+    M("putString", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;", ed_putString),
+    M("putStringSet", "(Ljava/lang/String;Ljava/util/Set;)Landroid/content/SharedPreferences$Editor;",
+      ed_putStringSet),
+    M("putInt", "(Ljava/lang/String;I)Landroid/content/SharedPreferences$Editor;", ed_putInt),
+    M("putLong", "(Ljava/lang/String;J)Landroid/content/SharedPreferences$Editor;", ed_putLong),
+    M("putFloat", "(Ljava/lang/String;F)Landroid/content/SharedPreferences$Editor;", ed_putFloat),
+    M("putBoolean", "(Ljava/lang/String;Z)Landroid/content/SharedPreferences$Editor;", ed_putBoolean),
+    M("remove", "(Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;", ed_remove),
+    M("clear", "()Landroid/content/SharedPreferences$Editor;", ed_clear),
+    M("commit", "()Z", ed_commit), M("apply", "()V", ed_apply), END,
+};
 static const ApakJMethodDef kContext[] = {
     M("getFilesDir", "()Ljava/io/File;", ctx_filesDir), M("getCacheDir", "()Ljava/io/File;", ctx_cacheDir),
+    M("getSharedPreferences", "(Ljava/lang/String;I)Landroid/content/SharedPreferences;", ctx_sharedPrefs),
     M("getCodeCacheDir", "()Ljava/io/File;", ctx_cacheDir), M("getNoBackupFilesDir", "()Ljava/io/File;", ctx_filesDir),
     M("getDataDir", "()Ljava/io/File;", ctx_dataDir), M("getObbDir", "()Ljava/io/File;", ctx_obbDir),
     M("getObbDirs", "()[Ljava/io/File;", ctx_obbDirs),
@@ -2147,6 +3488,7 @@ static const ApakJMethodDef kContext[] = {
     M("getDir", "(Ljava/lang/String;I)Ljava/io/File;", ctx_getDir),
     M("getDatabasePath", "(Ljava/lang/String;)Ljava/io/File;", ctx_databasePath),
     M("getPackageName", "()Ljava/lang/String;", ctx_packageName),
+    M("getPackageManager", "()Landroid/content/pm/PackageManager;", ctx_packageManager),
     M("getPackageCodePath", "()Ljava/lang/String;", ctx_packageCodePath),
     M("getPackageResourcePath", "()Ljava/lang/String;", ctx_packageCodePath),
     M("getApplicationContext", "()Landroid/content/Context;", ctx_appContext),
@@ -2177,7 +3519,13 @@ static const ApakJFieldDef kContextFields[] = {
     { "USB_SERVICE", "Ljava/lang/String;", 1 }, { "WALLPAPER_SERVICE", "Ljava/lang/String;", 1 },
     { "ACCOUNT_SERVICE", "Ljava/lang/String;", 1 }, { "APPWIDGET_SERVICE", "Ljava/lang/String;", 1 },
     { "DISPLAY_SERVICE", "Ljava/lang/String;", 1 }, { "NETWORK_STATS_SERVICE", "Ljava/lang/String;", 1 },
-    { "MEDIA_ROUTER_SERVICE", "Ljava/lang/String;", 1 }, { "NFC_SERVICE", "Ljava/lang/String;", 1 }, FEND,
+    { "MEDIA_ROUTER_SERVICE", "Ljava/lang/String;", 1 }, { "NFC_SERVICE", "Ljava/lang/String;", 1 },
+    /* The mode Context.getSharedPreferences takes: MODE_PRIVATE is what
+     * every app passes; the deprecated/advanced ones are declared so a
+     * lookup reads the platform's numbers instead of a phantom. */
+    { "MODE_PRIVATE", "I", 1 }, { "MODE_WORLD_READABLE", "I", 1 }, { "MODE_WORLD_WRITEABLE", "I", 1 },
+    { "MODE_MULTI_PROCESS", "I", 1 }, { "MODE_APPEND", "I", 1 },
+    { "MODE_ENABLE_WRITE_AHEAD_LOGGING", "I", 1 }, { "MODE_NO_LOCALIZED_COLLATORS", "I", 1 }, FEND,
 };
 static const ApakJMethodDef kInputMethodManager[] = {
     M("showSoftInput", "(Landroid/view/View;I)Z", act_false),
@@ -2190,6 +3538,7 @@ static const ApakJMethodDef kAudioRecord[] = {
     S("getMinBufferSize", "(III)I", audio_noInputBuffer), END,
 };
 static const ApakJMethodDef kActivity[] = {
+    M("onCreate", "(Landroid/os/Bundle;)V", obj_noop),
     M("getWindow", "()Landroid/view/Window;", act_window),
     M("getWindowManager", "()Landroid/view/WindowManager;", act_windowManager), M("finish", "()V", act_finish),
     M("finishAffinity", "()V", act_finish), M("finishAndRemoveTask", "()V", act_finish),
@@ -2198,7 +3547,18 @@ static const ApakJMethodDef kActivity[] = {
     M("setRequestedOrientation", "(I)V", obj_noop), M("getRequestedOrientation", "()I", act_orientation),
     M("runOnUiThread", "(Ljava/lang/Runnable;)V", act_runOnUiThread),
     M("getApplication", "()Landroid/app/Application;", ctx_application),
+    M("getPackageManager", "()Landroid/content/pm/PackageManager;", ctx_packageManager),
     M("moveTaskToBack", "(Z)Z", act_true), END,
+};
+static const ApakJMethodDef kPackageManager[] = {
+    M("getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;", pm_getPackageInfo),
+    M("getApplicationInfo", "(Ljava/lang/String;I)Landroid/content/pm/ApplicationInfo;", pm_getApplicationInfo),
+    M("getInstallerPackageName", "(Ljava/lang/String;)Ljava/lang/String;", pm_nullString),
+    M("hasSystemFeature", "(Ljava/lang/String;)Z", pm_false), END,
+};
+static const ApakJFieldDef kPackageInfoFields[] = {
+    F("packageName", "Ljava/lang/String;"), F("versionName", "Ljava/lang/String;"), F("versionCode", "I"),
+    F("applicationInfo", "Landroid/content/pm/ApplicationInfo;"), FEND,
 };
 static const ApakJFieldDef kAppInfoFields[] = {
     F("sourceDir", "Ljava/lang/String;"), F("publicSourceDir", "Ljava/lang/String;"),
@@ -2499,6 +3859,7 @@ static const ApakJClassDef kBase[] = {
     { "java/lang/IllegalArgumentException", "java/lang/RuntimeException", NULL, NULL },
     { "java/lang/NumberFormatException", "java/lang/IllegalArgumentException", NULL, NULL },
     { "java/lang/IllegalStateException", "java/lang/RuntimeException", NULL, NULL },
+    { "java/util/NoSuchElementException", "java/lang/RuntimeException", NULL, NULL },
     { "java/lang/NullPointerException", "java/lang/RuntimeException", NULL, NULL },
     { "java/lang/UnsupportedOperationException", "java/lang/RuntimeException", NULL, NULL },
     { "java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException", NULL, NULL },
@@ -2512,13 +3873,16 @@ static const ApakJClassDef kBase[] = {
     { "java/lang/ClassNotFoundException", "java/lang/ReflectiveOperationException", NULL, NULL },
     { "java/lang/InterruptedException", "java/lang/Exception", NULL, NULL },
     { "java/lang/LinkageError", "java/lang/Error", NULL, NULL },
+    { "java/lang/VerifyError", "java/lang/LinkageError", NULL, NULL },
     { "java/lang/NoClassDefFoundError", "java/lang/LinkageError", NULL, NULL },
     { "java/lang/UnsatisfiedLinkError", "java/lang/LinkageError", NULL, NULL },
     { "java/lang/IncompatibleClassChangeError", "java/lang/LinkageError", NULL, NULL },
     { "java/lang/NoSuchMethodError", "java/lang/IncompatibleClassChangeError", NULL, NULL },
     { "java/lang/NoSuchFieldError", "java/lang/IncompatibleClassChangeError", NULL, NULL },
+    { "java/lang/AbstractMethodError", "java/lang/IncompatibleClassChangeError", NULL, NULL },
     { "java/lang/VirtualMachineError", "java/lang/Error", NULL, NULL },
     { "java/lang/OutOfMemoryError", "java/lang/VirtualMachineError", NULL, NULL },
+    { "java/lang/StackOverflowError", "java/lang/VirtualMachineError", NULL, NULL },
     { "java/io/IOException", "java/lang/Exception", NULL, NULL },
     { "java/io/FileNotFoundException", "java/io/IOException", NULL, NULL },
     { "java/lang/StackTraceElement", "java/lang/Object", NULL, NULL },
@@ -2534,6 +3898,17 @@ static const ApakJClassDef kBase[] = {
     { "java/lang/reflect/Method", "java/lang/Object", NULL, NULL },
     { "java/lang/reflect/Field", "java/lang/Object", NULL, NULL },
     { "java/util/Locale", "java/lang/Object", kLocale, NULL },
+    /* The collection classes a Java startup commonly constructs. HashSet's
+     * chain is kept as classes (not an interface table) so virtual dispatch
+     * and instanceof work for the common Set/Collection checks. */
+    { "java/util/Collection", "java/lang/Object", NULL, NULL },
+    { "java/util/AbstractCollection", "java/util/Collection", NULL, NULL },
+    { "java/util/AbstractSet", "java/util/AbstractCollection", NULL, NULL },
+    { "java/util/Set", "java/util/AbstractSet", NULL, NULL },
+    { "java/util/HashSet", "java/util/Set", kHashSet, NULL },
+    { "java/util/LinkedHashSet", "java/util/HashSet", NULL, NULL },
+    { "java/util/Iterator", "java/lang/Object", NULL, NULL },
+    { "java/util/HashSet$Iterator", "java/util/Iterator", kHashSetIterator, NULL },
     { "java/io/File", "java/lang/Object", kFile, NULL },
     { "java/nio/Buffer", "java/lang/Object", NULL, NULL },
     { "java/nio/ByteBuffer", "java/nio/Buffer", kBuffer, NULL },
@@ -2545,6 +3920,8 @@ static const ApakJClassDef kBase[] = {
     { "android/app/NativeActivity", "android/app/Activity", NULL, NULL },
     { "android/app/Application", "android/content/ContextWrapper", NULL, NULL },
     { "android/content/pm/ApplicationInfo", "java/lang/Object", NULL, kAppInfoFields },
+    { "android/content/pm/PackageManager", "java/lang/Object", kPackageManager, NULL },
+    { "android/content/pm/PackageInfo", "java/lang/Object", NULL, kPackageInfoFields },
     { "android/app/ActivityManager", "java/lang/Object", kActivityManager, NULL },
     { "android/app/ActivityManager$MemoryInfo", "java/lang/Object", NULL, kMemoryInfoFields },
     { "android/media/AudioManager", "java/lang/Object", kAudioManager, NULL },
@@ -2577,6 +3954,9 @@ static const ApakJClassDef kBase[] = {
     { "android/view/Surface", "java/lang/Object", kSurface, NULL },
     { "android/media/SoundPool", "java/lang/Object", kSoundPool, NULL },
     { "android/media/MediaPlayer", "java/lang/Object", kMediaPlayer, NULL },
+    { "android/content/SharedPreferences", "java/lang/Object", kSharedPreferences, NULL },
+    { "android/content/SharedPreferences$Editor", "java/lang/Object", kPrefsEditor, NULL },
+    { "android/content/SharedPreferences$OnSharedPreferenceChangeListener", "java/lang/Object", NULL, NULL },
     { "android/net/ConnectivityManager", "java/lang/Object", kConnectivityManager, NULL },
     { "android/net/NetworkInfo", "java/lang/Object", kNetworkInfo, NULL },
     { "android/os/PowerManager", "java/lang/Object", kPowerManager, NULL },
@@ -2705,6 +4085,14 @@ static void defineServices(void) {
     staticInt("android/os/BatteryManager", "BATTERY_STATUS_DISCHARGING", 3);
     staticInt("android/os/BatteryManager", "BATTERY_STATUS_NOT_CHARGING", 4);
     staticInt("android/os/BatteryManager", "BATTERY_STATUS_FULL", 5);
+    /* Context's getSharedPreferences modes, as the framework declares them. */
+    staticInt("android/content/Context", "MODE_PRIVATE", 0);
+    staticInt("android/content/Context", "MODE_WORLD_READABLE", 1);
+    staticInt("android/content/Context", "MODE_WORLD_WRITEABLE", 2);
+    staticInt("android/content/Context", "MODE_MULTI_PROCESS", 4);
+    staticInt("android/content/Context", "MODE_ENABLE_WRITE_AHEAD_LOGGING", 8);
+    staticInt("android/content/Context", "MODE_NO_LOCALIZED_COLLATORS", 16);
+    staticInt("android/content/Context", "MODE_APPEND", 32768);
 }
 
 void apak_jniDefineBase(void) {

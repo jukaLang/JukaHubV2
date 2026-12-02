@@ -567,7 +567,7 @@ func renderMusicRacer(renderer *sdl.Renderer, config *Config) {
 		renderer.FillRect(&area)
 	}
 	// The heads-up line.
-	hud := fmt.Sprintf("%d   ·   combo %d   ·   %s", racer.score, racer.combo, formatTime(pos))
+	hud := fmt.Sprintf("%d   ·   combo %d   ·   %s", racer.score, racer.combo, musicTimeText(pos))
 	renderText(renderer, config, med, hud, pal[3], 16, 12)
 	title := ellipsize(small, racer.item.Title+dlPrefix(" — ", racer.item.Artist), screenWidth/2)
 	tw, _ := measureText(small, title)

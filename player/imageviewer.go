@@ -168,12 +168,34 @@ var webpSupport struct {
 	ok   bool
 }
 
+// webpGoSupport is the in-process decoder's answer (webp_go.go).
+var webpGoSupport struct {
+	once sync.Once
+	ok   bool
+}
+
+// webpGoDecodable reports whether Go's own WebP decoder reads a WebP here. It
+// needs no DLL and no ffmpeg, so it is the answer on every platform, and the
+// probe is decoded (not merely configured) so a registration mistake shows.
+func webpGoDecodable() bool {
+	webpGoSupport.once.Do(func() {
+		webpGoSupport.ok = webBuiltinDecodes(webpProbe)
+	})
+	return webpGoSupport.ok
+}
+
 // webpDecodable reports whether this installation can really decode WebP. It is
-// answered once and cached, because the answer depends on the runtime files
-// next to the executable, not on anything that changes while the app runs.
+// answered once and cached: Go's decoder never changes while the app runs, and
+// SDL_image's answer depends on the runtime files next to the executable.
 func webpDecodable() bool {
-	// Before SDL is up there is no meaningful answer and caching "no" would
-	// stick for the whole process; callers only ask once the UI is running.
+	// Go decodes WebP itself, with nothing to load beside the executable, so
+	// it does not wait for SDL and cannot be turned off by a missing DLL.
+	if webpGoDecodable() {
+		return true
+	}
+	// Before SDL is up there is no meaningful answer for SDL_image and caching
+	// "no" would stick for the whole process; callers only ask once the UI is
+	// running.
 	if sdl.WasInit(sdl.INIT_VIDEO) == 0 {
 		return false
 	}

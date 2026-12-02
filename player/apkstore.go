@@ -2,26 +2,31 @@ package main
 
 // apkstore.go — the APK Store (Start → Games → APK Store).
 //
-// AndroidPak can start one kind of Android game — native (NDK) code, through
-// the AndroidRT runtime — but using it meant writing a game profile by hand.
+// AndroidPak can start native (NDK) games through the AndroidRT runtime, and
+// a Java-only app's startup through its DEX interpreter; using it meant
+// writing a game profile by hand.
 // The store is the front door: it finds the APKs on the card (and the ones a
 // phone sends), says plainly what each one is and whether it can run here, adds
 // the ones worth trying to the game profiles in one press, and plays them
 // through the same launch path. Its four tabs:
 //
 //   - Your APKs: every APK found, with a verdict (apkstore_verdict.go) — "Native
-//     game — try it", "Minecraft class pack", "May not run", "Needs Android's
-//     Java runtime", "Wrong CPU" — and A for what can be done with it.
+//     game — try it", "Minecraft class pack", "May not run", "Startup only",
+//     "Wrong CPU" — and A for what can be done with it. "Startup only" is a
+//     Java-only APK the DEX interpreter starts with no screen layer yet; it is
+//     addable and launchable on purpose, not presented as full app support.
 //   - Store: a short, honest catalogue (apkstore_catalog.go) of titles and
 //     kinds of APK, where to get them legally and the route that works when
 //     AndroidRT cannot.
 //   - F-Droid: its signed repository index, searchable here; downloads are
-//     checked and only compatible native APKs are added to Games.
+//     checked, and compatible native or Java-startup APKs can be added to
+//     Games (the Java tier is labelled startup-only).
 //   - Runtime: whether AndroidRT is installed, whether this machine can run it,
 //     and whether a real Android (Waydroid) is there to install APKs into.
 //
-// AndroidRT has run one native game on a Smart Pro. Other APKs remain
-// experimental, and a Java app is never offered as something it can start.
+// AndroidRT has run one native game on a Smart Pro. Other native APKs remain
+// experimental, and a Java-only APK is offered only as startup: its own code
+// runs, but there is no View/Canvas layer to show a screen.
 //
 // The screen uses the tool screens' frame (tbxui.go): Home's glass, the shared
 // header, a focus list that scrolls, the shared sheet. Reading the card is scene
@@ -994,7 +999,9 @@ func apkStoreDownloadAndInspectEntry(config *Config, e apkStoreCatalogEntry) {
 			buttons := []tbxSheetButton{}
 			if info.Tier == apkTierBroken {
 				body.WriteString("\n\nThe APK could not be read as an Android package. It may be corrupted.")
-			} else if info.Tier.canAdd() {
+			} else if info.Tier == apkTierJava {
+				body.WriteString("\n\n" + info.Verdict + ". Add it from Your APKs to keep it as a startup-only game; the catalogue install path stays native-only.")
+			} else if apkStoreCanAddDownloaded(info) {
 				if canPlay {
 					buttons = append(buttons, tbxSheetButton{label: "Add to Games", primary: true, run: func() { apkStoreAddOrOffer(config, info) }})
 				} else if apkStoreRuntimeMissing() {
@@ -1042,7 +1049,7 @@ func apkStoreCatalogInstalled(e apkStoreCatalogEntry) (apkStoreInfo, bool) {
 	for _, info := range apkStoreUI.apks {
 		name := filepath.Base(info.Path)
 		if apkStorePathKey(filepath.Dir(info.Path)) != dir || name != base && name != other ||
-			info.Manifest.Package != e.Package || !info.Tier.canAdd() {
+			info.Manifest.Package != e.Package || !apkStoreCanAddDownloaded(info) {
 			continue
 		}
 		if st, ok := apkStoreUI.games[info.Path]; ok && st.Ours {
@@ -1131,7 +1138,9 @@ func apkStoreInstallEntry(config *Config, e apkStoreCatalogEntry) {
 				body.WriteString("\n\nAndroidRT cannot start games on this machine: " + why)
 			}
 			buttons := []tbxSheetButton{}
-			if info.Tier.canAdd() {
+			if info.Tier == apkTierJava {
+				body.WriteString("\n\n" + info.Verdict + ". Add it from Your APKs to keep it as a startup-only game; the catalogue install path stays native-only.")
+			} else if apkStoreCanAddDownloaded(info) {
 				if _, already := apkStoreUI.games[info.Path]; already {
 					body.WriteString("\n\nThis APK is already in Games.")
 				} else {
@@ -1588,7 +1597,8 @@ func apkStoreRuntimeText(rt apkStoreRuntime) string {
 		"first; JUKAHUB_ANDROIDRT can point anywhere.\n\n" +
 		"## What it is\n" +
 		"AndroidRT loads an Android game's native library with its own bionic loader, answers the game's Java calls " +
-		"itself (it has no Java runtime), and draws through the firmware's own SDL2 and EGL. It is experimental: " +
+		"itself and can run an APK's own startup bytecode (there is no View/Canvas layer yet), and draws through " +
+		"the firmware's own SDL2 and EGL. It is experimental: " +
 		"Penguin Dash has run on a Smart Pro; other games still need testing. docs/ANDROID.md has the details.")
 	return b.String()
 }

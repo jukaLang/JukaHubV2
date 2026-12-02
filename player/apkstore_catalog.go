@@ -115,7 +115,11 @@ func apkStoreCatalogMatchOnCard(e apkStoreCatalogEntry, apks []apkStoreInfo, gam
 		}
 		_, inGames := games[info.Path]
 		score := 0
-		if info.Tier.canAdd() {
+		// The native start comes first when the card holds several copies of
+		// a package: canAdd alone no longer says so, because a Java-only copy
+		// can be added too — it just starts with no screen to draw on, so it
+		// only wins when it is the only copy there is.
+		if info.Tier.canAdd() && info.Tier != apkTierJava {
 			score += 2
 		}
 		if inGames {
@@ -134,6 +138,11 @@ func apkStoreCatalogMatchOnCard(e apkStoreCatalogEntry, apks []apkStoreInfo, gam
 // Java games with native helper libraries are not native-start candidates.
 func apkStoreNativeCandidate(info apkStoreInfo) bool {
 	if info.Manifest.Package == "" || info.ManifestErr != "" || info.Tier == apkTierBroken {
+		return false
+	}
+	// A Java-only app is addable from its file, but it is not a native start:
+	// the Store's local candidates are the ones whose native code can run.
+	if info.Tier == apkTierJava {
 		return false
 	}
 	if info.Tier.canAdd() || info.Entry == apkEntryFound {

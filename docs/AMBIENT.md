@@ -39,8 +39,8 @@ The slideshow reads the first folder that exists from:
 3. `/mnt/SDCARD/Pictures`;
 4. `~/Pictures`, then `~/Pictures/JukaHub`.
 
-PNG, JPEG, BMP and — when the runtime's SDL_image can decode it — WebP are
-listed. Subfolders and hidden files are skipped. The folder is rescanned every
+PNG, JPEG, BMP and WebP are listed (WebP decodes through the built-in Go
+decoder when the runtime's SDL_image has none). Subfolders and hidden files are skipped. The folder is rescanned every
 five minutes, and every 30 seconds while it is empty, so copying a photo onto
 the card shows up without a restart. A file that fails to decode is skipped
 rather than retried on every frame.

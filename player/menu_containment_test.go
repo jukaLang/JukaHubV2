@@ -354,7 +354,8 @@ func TestMusicVisualizerBottomStackStaysApart(t *testing.T) {
 				t.Fatalf("bottom stack overlaps: spectrum=%+v rail=%+v time=%+v state=%+v hint=%+v",
 					l.spectrum, l.rail, l.time, l.state, l.hint)
 			}
-			if l.timeLabel != "01:02  /  62:03" {
+			// 3723 s is 1:02:03; the old video-player clock printed 62:03.
+			if l.timeLabel != "1:02  /  1:02:03" {
 				t.Fatalf("time label = %q", l.timeLabel)
 			}
 		})
@@ -388,8 +389,8 @@ func TestMusicVisualizerEmptyStateHasNoStaleClock(t *testing.T) {
 
 			renderer := menuContainmentRenderer(t, c.width, c.height)
 			renderMusicPlayer(renderer, cfg)
-			if got := musicVisualizerLayout.timeLabel; got != "00:00  /  --:--" {
-				t.Fatalf("empty visualizer time label = %q, want 00:00 / --:--", got)
+			if got := musicVisualizerLayout.timeLabel; got != "0:00  /  --:--" {
+				t.Fatalf("empty visualizer time label = %q, want 0:00 / --:--", got)
 			}
 		})
 	}
@@ -423,8 +424,8 @@ func TestMusicAuralisEmptyQueueHasNoStaleClock(t *testing.T) {
 			renderer := menuContainmentRenderer(t, c.width, c.height)
 			renderMusicPlayer(renderer, cfg)
 			l := musicAuralisLayout
-			if !l.emptyHint || l.elapsed != "00:00" || l.total != "--:--" || l.barFrac != 0 {
-				t.Fatalf("empty artwork transport = empty:%v elapsed:%q total:%q frac:%v; want true/00:00/--:--/0",
+			if !l.emptyHint || l.elapsed != "0:00" || l.total != "--:--" || l.barFrac != 0 {
+				t.Fatalf("empty artwork transport = empty:%v elapsed:%q total:%q frac:%v; want true/0:00/--:--/0",
 					l.emptyHint, l.elapsed, l.total, l.barFrac)
 			}
 			if r := musicRects.seek; r.X < 0 || r.Y < 0 || r.X+r.W > c.width || r.Y+r.H > c.height {

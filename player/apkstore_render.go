@@ -174,7 +174,7 @@ func apkStoreDrawMine(renderer *sdl.Renderer, config *Config, fonts tbxFonts, fr
 		return
 	}
 	y = apkStoreDrawNote(renderer, config, fonts, frame, body, top, y,
-		"Experimental: AndroidRT runs native (NDK) apps and games. Penguin Dash has raced on a Smart Pro.")
+		"Experimental: AndroidRT runs native (NDK) apps and games; Java-only apps can start, but have no screen yet.")
 	rowH := tbxRowHeight(fonts)
 	for i, info := range apkStoreUI.apks {
 		id := apkStoreRowID("apk", i)
@@ -230,6 +230,8 @@ func apkStoreRowPill(info apkStoreInfo) (string, tbxTone) {
 			return "In Games · won't run", tbxToneBad
 		case st.Issue != "":
 			return "In Games · can't start", tbxToneWarn
+		case info.Tier == apkTierJava:
+			return "In Games · startup only", tbxToneWarn
 		}
 		return "In Games", tbxToneGood
 	}
@@ -419,7 +421,7 @@ func apkStoreRuntimeRows() []apkStoreRow {
 		{"rt-profiles", tbxRowSpec{icon: "controller", title: "Game Profiles",
 			subtitle: "Added games are here and on the Games Library's Android row"}},
 		{"rt-about", tbxRowSpec{icon: "info", title: "What AndroidRT can run",
-			subtitle: "Native games, experimentally; Java apps and most engines' games, no — and why"}},
+			subtitle: "Native games experimentally; Java-only startup, no screen yet; most engine games, no — and why"}},
 	}
 }
 

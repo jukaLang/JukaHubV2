@@ -1262,9 +1262,10 @@ func decodeLibraryArt(path string, ctx context.Context) (*image.NRGBA, error) {
 			return nil, err
 		}
 	} else {
-		// Go has no WebP decoder, and a local cover can be a .webp. On the
-		// stock firmware ffmpeg decodes it; otherwise SDL_image reads it (and
-		// caps the pixel count itself). The size check below still applies.
+		// Go cannot read every cover format (a .webp is read by the built-in
+		// decoder; an AVIF one is not). On the stock firmware ffmpeg decodes
+		// it; otherwise SDL_image reads it (and caps the pixel count itself).
+		// The size check below still applies.
 		if webpFFmpegFallback(path) {
 			if picture, err = webpDecodeImage(path, libraryArtDecodeMaxEdge, imageDecodeMaxPixels()); err != nil {
 				return nil, cfgErr

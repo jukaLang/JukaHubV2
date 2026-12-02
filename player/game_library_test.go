@@ -481,6 +481,56 @@ func TestFirmwareROMArgAndLauncherOutput(t *testing.T) {
 		t.Errorf("RetroArch with no game: %+v", issues)
 	}
 
+	// A program the launch script starts that the firmware will not run: an
+	// emulator folder copied through a PC loses its executable marks, and the
+	// card used to say only that the game closed. Both usual causes are told
+	// apart by the mark the file has now, and a card the emulator could not
+	// read is not called a program.
+	launchDir := t.TempDir()
+	launcherPath := filepath.Join(launchDir, "launch.sh")
+	program := filepath.Join(launchDir, "mgba")
+	if err := os.WriteFile(program, []byte("\x7fELF"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	perm := []string{filepath.ToSlash(launcherPath) + ": line 9: ./mgba: Permission denied"}
+	issues, _ = launcherOutputFindings(perm, launcherPath)
+	if len(issues) != 1 || issues[0].Title != "A program the emulator starts cannot be run" ||
+		len(issues[0].Files) != 1 || issues[0].Files[0] != "mgba" || !strings.Contains(issues[0].Detail, "lost its executable mark") {
+		t.Fatalf("a program without its executable mark: %+v", issues)
+	}
+	if err := os.Chmod(program, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if IsWindows() {
+		// Windows keeps no executable mark (os.Chmod only toggles read-only),
+		// so the other wording cannot be provoked here.
+		if issues, _ = launcherOutputFindings([]string{"sh: ./mgba: Permission denied"}, launcherPath); len(issues) != 1 {
+			t.Fatalf("a refused program on Windows: %+v", issues)
+		}
+	} else if issues, _ = launcherOutputFindings([]string{"sh: ./mgba: Permission denied"}, launcherPath); len(issues) != 1 ||
+		!strings.Contains(issues[0].Detail, "marked executable") {
+		t.Fatalf("a card refusing programs: %+v", issues)
+	}
+	// A build for another processor, or one whose loader the firmware lacks.
+	exec := []string{"./mgba: cannot execute binary file: Exec format error"}
+	if issues, _ = launcherOutputFindings(exec, launcherPath); len(issues) != 1 ||
+		issues[0].Title != "The emulator's program cannot run on this device" || issues[0].Files[0] != "mgba" {
+		t.Fatalf("a program this device cannot load: %+v", issues)
+	}
+	// A game file is not a program, and RetroArch's own error is not the
+	// shell's: neither may be read as the emulator losing its executable mark.
+	romDir := t.TempDir()
+	rom := filepath.Join(romDir, "a.iso")
+	if err := os.WriteFile(rom, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if issues, _ = launcherOutputFindings([]string{filepath.ToSlash(rom) + ": Permission denied"}, launcherPath); len(issues) != 0 {
+		t.Errorf("a game file called a program: %+v", issues)
+	}
+	if issues, _ = launcherOutputFindings([]string{"[ERROR] [Config] cannot write to /mnt/SDCARD/RetroArch/retroarch.cfg: Permission denied"}, launcherPath); len(issues) != 0 {
+		t.Errorf("RetroArch's own error called a program: %+v", issues)
+	}
+
 	// A launcher's "#!" line, read the way the kernel reads it (MainUI runs
 	// the script itself): one interpreter, the rest of the line one argument.
 	for _, c := range []struct{ head, interp, arg string }{

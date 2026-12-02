@@ -80,7 +80,8 @@ echo "== AndroidRT → $OUT (CC=$CC) =="
 
 $CC $CFLAGS -DJUKAHUB_EVDEV $VERSION_DEF -I"$SRC" \
     "$SRC/runner.c" "$SRC/activity.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jnipack_minecraft.c" "$SRC/gameactivity.c" "$SRC/sdlrun.c" "$SRC/apkzip.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jnipack_minecraft.c" "$SRC/gameactivity.c" "$SRC/sdlrun.c" \
+    "$SRC/dexvm.c" "$SRC/apkzip.c" \
     "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/inflate.c" \
     "$SRC/apkmeta.c" "$SRC/launchkind.c" "$SRC/device.c" "$SRC/evdev.c" "$SRC/gamepadmap.c" "$SRC/logshim.c" "$SRC/openslessim.c" "$SRC/aaudiosim.c" "$SRC/surface.c" "$SRC/eglpath.c" \
     "$SRC/eglpresent.c" \

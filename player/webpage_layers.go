@@ -47,6 +47,9 @@ package main
 //   - A relatively positioned element of the flow that comes after a layer
 //     in that order and overlaps it is painted over it (webLiftPositioned):
 //     a hero's `relative z-10` heading over its `absolute inset-0` picture.
+//     The element's floats and play cards are lifted with it, as CSS paints
+//     them inside its stacking context, and lifted elements that tie paint in
+//     document order, so a page paints the same way every load.
 //   - Surfaces in the flow paint in tree order (webSortPaintOrder): a
 //     section's background goes under the code block inside it, not over it.
 //   - CSS floats paint under positioned content, and sticky bars and
@@ -1994,11 +1997,108 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 			im.Lifted = true
 		}
 	}
+	// Every lifted element gets its layer before the floats are collected: a
+	// lifted element whose only paint is a float still needs the layer that
+	// float belongs to, and one made later would never be added below.
+	for i := 0; i < n; i++ {
+		floatOf(i)
+	}
+	// A float inside a lifted element (a hero's floated badge, figure or
+	// search box) is that element's own: CSS paints an element's floats inside
+	// its stacking context, so they belong over the layer the element cleared,
+	// not under it with the page's other floats. Its rows keep their page
+	// coordinates, so it is painted, and tapped, exactly where the flow drew
+	// it — only its place in the stack changes. It is collected before the
+	// layers are added so the layer's extent can grow to cover it, and put
+	// back after them so that, on an equal key, it paints after the element it
+	// belongs to: a layer is one unit, so the element's own surface paints
+	// with it, and a float ordered ahead of it would be hidden under it. Its
+	// text wraps around the float, so nothing of the element's own gets
+	// covered.
+	origLen := len(layout.Floats)
+	promoted := make([]bool, origLen)
+	var promotedInner []webFloat
+	for i := 0; i < origLen; i++ {
+		inner := &layout.Floats[i]
+		if inner.Phase != webLayerFloat || inner.Lift || inner.Pin != webPinNone || inner.Root == 0 {
+			continue
+		}
+		f := floatOf(ownerOfBox(inner.Root))
+		if f == nil {
+			continue
+		}
+		inner.Phase, inner.Key = f.Phase, f.Key
+		// The lifted element's extent was measured from its own flow: a
+		// float reaching past it must reach past the layer too, or the layer
+		// is dropped as off-screen while the float is still on it.
+		bottom := inner.Y
+		switch {
+		case inner.H > 0:
+			bottom += inner.H
+		default:
+			bottom += int32(len(inner.Rows)) * layout.RowH
+		}
+		for _, r := range inner.Rects {
+			bottom = max(bottom, inner.Y+r.Rect.Y+r.Rect.H)
+		}
+		for _, bg := range inner.Backgrounds {
+			bottom = max(bottom, inner.Y+bg.Rect.Y+bg.Rect.H)
+		}
+		for _, im := range inner.Images {
+			bottom = max(bottom, inner.Y+im.Rect.Y+im.Rect.H)
+		}
+		f.H = max(f.H, bottom-f.Y)
+		f.W = max(f.W, inner.X+inner.W)
+		promoted[i] = true
+		promotedInner = append(promotedInner, *inner)
+	}
+	// A video is the element's inline content as much as its pictures are: a
+	// clip inside a lifted hero belongs over the layer the element cleared,
+	// not under it with the page's other play cards. It is copied into the
+	// element's layer — before the layer is added below, since the copy is a
+	// field of it — at the same page place, and the page entry, which keeps
+	// the card's rectangle for its hit and its thumbnail decode, is marked so
+	// the flow's video pass does not paint it a second time underneath. The
+	// layer's extent grows to cover it, or a card still on screen is culled
+	// with the layer.
+	for i := range layout.Videos {
+		v := &layout.Videos[i]
+		if v.Lifted || v.Invisible {
+			continue
+		}
+		f := floatOf(ownerOfChain(v.Boxes))
+		if f == nil {
+			continue
+		}
+		cp := *v
+		cp.Rect.Y -= f.Y
+		if cp.HasClip {
+			cp.Clip.Y -= f.Y
+		}
+		cp.Lifted = true
+		f.Videos = append(f.Videos, cp)
+		v.Lifted = true
+		f.H = max(f.H, v.Rect.Y+v.Rect.H-f.Y)
+		f.W = max(f.W, v.Rect.X+v.Rect.W)
+	}
+	// The lifted layers go in with every other float, in document order, so
+	// two of them that tie on stacking order paint the same way every time.
 	for i := 0; i < n; i++ {
 		if f, ok := floats[i]; ok {
 			layout.Floats = append(layout.Floats, *f)
 		}
 	}
+	// The floats of the page come first, then the lifted layers in document
+	// order, then the floats promoted out of them: on an equal key the stable
+	// sort keeps a float after the layer it was lifted for.
+	kept := layout.Floats[:0]
+	for i := 0; i < origLen; i++ {
+		if !promoted[i] {
+			kept = append(kept, layout.Floats[i])
+		}
+	}
+	liftedLayers := append([]webFloat(nil), layout.Floats[origLen:]...)
+	layout.Floats = append(append(kept, liftedLayers...), promotedInner...)
 	sort.SliceStable(layout.Floats, func(i, j int) bool {
 		a, b := &layout.Floats[i], &layout.Floats[j]
 		if a.Phase != b.Phase {

@@ -242,6 +242,53 @@ func netplayJoinInvite(raw string) (netplayPlan, error) {
 	return netplayPlanForRoom(room, netplayLibraryIndex(), netplayInstalledCores(netplayCoreDirs()), netplayRetroArchPath(), "")
 }
 
+// netplayInviteChatLine starts the line an invite travels on in chat, the way
+// chatVoiceInviteLine does for a voice channel: the bubble shows a sentence a
+// person can read, and the line carries the link a JukaHub presses Join game
+// on. Discord keeps the text as typed, so the link arrives whole.
+const netplayInviteChatLine = "Join game in JukaHub: "
+
+// netplayChatMessageText is what the host posts to community Chat: the game,
+// then the invite link (netplayInviteLink).
+func netplayChatMessageText(plan netplayPlan) string {
+	title := gameDisplayTitle(filepath.Base(plan.Session.Game.Path))
+	if strings.TrimSpace(title) == "" {
+		title = "a game"
+	}
+	return "Netplay: " + title + "\n" + netplayInviteChatLine + netplayInviteLink(plan)
+}
+
+// chatNetplayInviteFromMessage finds the room a chat message carries: the
+// link on the netplayInviteChatLine line, or on its own, since people paste
+// it by itself too. The link has no spaces (url.Values encodes them), so a
+// word at a time is enough, and punctuation a sentence puts after it is
+// dropped.
+func chatNetplayInviteFromMessage(text string) (string, bool) {
+	for _, field := range strings.Fields(text) {
+		field = strings.TrimRight(field, ".,;:!?)]}\"'")
+		if netplayInviteIsLink(field) {
+			return field, true
+		}
+	}
+	return "", false
+}
+
+// netplayJoinFromChat joins a room shared in chat. Chat has no status line, so
+// a room that cannot be joined says why in a toast: the guest may not have the
+// game, or its core. Main thread, as the panel's own Join is.
+func netplayJoinFromChat(raw string, config *Config) {
+	plan, err := netplayJoinInvite(raw)
+	if err != nil {
+		ShowToast("Cannot join: "+netplayInviteErrorText(err), ToastKindWarning)
+		return
+	}
+	if err := netplayLaunch(plan, config); err != nil {
+		ShowToast("Cannot join "+plan.Session.Game.Label()+": "+err.Error(), ToastKindError)
+		return
+	}
+	ShowToast("Joining "+plan.Session.Game.Label(), ToastKindInfo)
+}
+
 // netplayInviteIsLink reports whether raw is a JukaHub netplay invite, for the
 // companion's Open field and the panel's address row.
 func netplayInviteIsLink(raw string) bool {

@@ -126,3 +126,86 @@ func TestNetplayPasswordConfigIsSealed(t *testing.T) {
 		t.Fatalf("written config = %q", raw)
 	}
 }
+
+// The host posts a room to community Chat and the guest's message bar offers
+// Join game on it (chatactions.go): the link survives the message text, and a
+// message that holds no invite offers nothing.
+func TestNetplayInviteTravelsThroughChat(t *testing.T) {
+	plan := netplayPlan{
+		Session: netplaySession{
+			Role: netplayHost,
+			Game: libraryGame{
+				Path:  filepath.Join("roms", "GBA", "Pokemon Emerald.gba"),
+				Title: "Pokemon Emerald",
+			},
+			Host: "192.168.1.5",
+			Port: 55435,
+		},
+		Core: "/cores/mgba_libretro.so",
+		Nick: "Ann",
+	}
+	text := netplayChatMessageText(plan)
+	if !strings.Contains(text, "Netplay: Pokemon Emerald") || !strings.Contains(text, netplayInviteChatLine+netplayInviteLink(plan)) {
+		t.Fatalf("chat message = %q", text)
+	}
+	link, ok := chatNetplayInviteFromMessage(text)
+	if !ok || link != netplayInviteLink(plan) {
+		t.Fatalf("link = %q, %v", link, ok)
+	}
+	room, err := parseNetplayInvite(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if room.Host != "192.168.1.5" || room.Port != 55435 || room.File != "Pokemon Emerald.gba" ||
+		room.Core != "mgba_libretro" || room.Nick != "Ann" {
+		t.Fatalf("room = %+v", room)
+	}
+	// The link pasted on its own, with a full stop after it, is still read.
+	if got, ok := chatNetplayInviteFromMessage("come play\n" + netplayInviteLink(plan) + "."); !ok || got != netplayInviteLink(plan) {
+		t.Fatalf("pasted link = %q, %v", got, ok)
+	}
+	// A voice invitation and a bare address are not netplay invites.
+	if _, ok := chatNetplayInviteFromMessage("Voice Channel is open\nJoin in JukaHub: https://relay.test/voice/abc"); ok {
+		t.Fatal("a voice invite was read as a netplay invite")
+	}
+	if _, ok := chatNetplayInviteFromMessage("join me at 192.168.1.5"); ok {
+		t.Fatal("a bare address was read as a netplay invite")
+	}
+}
+
+// The action bar's Join game appears on a message with an invite and on no
+// other message (juka_pictures_test.go's harness for the chat state).
+func TestChatOffersJoinGameForNetplayInvite(t *testing.T) {
+	invite := "Netplay: Pokemon Emerald\n" + netplayInviteChatLine +
+		"jukahub://netplay?host=192.168.1.5&port=55435&game=Pokemon+Emerald.gba&core=mgba_libretro"
+	chatMutex.Lock()
+	oldMsgs, oldTab, oldViews := chatMessages, chatActiveTab.Load(), chatViews
+	chatMessages = []ChatMessage{
+		{ID: "np-1", Sender: "Ann", Text: invite},
+		{ID: "np-2", Sender: "Bob", Text: "good game last night"},
+	}
+	chatActiveTab.Store(int32(chatTabCommunity))
+	chatViews[chatTabCommunity].files = nil
+	chatMutex.Unlock()
+	t.Cleanup(func() {
+		chatMutex.Lock()
+		chatMessages, chatViews = oldMsgs, oldViews
+		chatActiveTab.Store(oldTab)
+		chatMutex.Unlock()
+	})
+
+	hasJoin := func(index int) bool {
+		for _, action := range chatSelectionActions(index) {
+			if action.kind == "join_netplay" && action.label == "Join game" {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasJoin(0) {
+		t.Fatalf("actions for the invite = %+v, want Join game", chatSelectionActions(0))
+	}
+	if hasJoin(1) {
+		t.Fatalf("actions for a plain message = %+v, want no Join game", chatSelectionActions(1))
+	}
+}

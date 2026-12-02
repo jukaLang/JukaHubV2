@@ -11,6 +11,13 @@ func TestControllerDBIsPinnedAndParses(t *testing.T) {
 	if got := controllerDBHash(controllerDBText); got != controllerDBSum {
 		t.Fatalf("embedded controller database hash = %s, want %s", got, controllerDBSum)
 	}
+	// The pin covers the file's exact bytes, and the runtime refuses to load a
+	// table that does not match it — so a checkout that converts the file to
+	// CRLF both fails the pin above and silently leaves every pad unmapped.
+	// .gitattributes keeps this file at LF for that reason.
+	if strings.Contains(controllerDBText, "\r") {
+		t.Fatal("embedded controller database has CRLF line endings; .gitattributes should keep it LF")
+	}
 	lines := controllerDBLines(controllerDBText)
 	if len(lines) < 1000 {
 		t.Fatalf("controller database has %d mapping lines, want the community table", len(lines))

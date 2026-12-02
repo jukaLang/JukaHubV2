@@ -4,10 +4,12 @@ package main
 //
 // AndroidRT (docs/ANDROID.md) runs one kind of Android game: native (NDK) code
 // started by NativeActivity or androidx GameActivity, with a thin Java side it
-// answers itself. Almost everything else on Android is Java or Kotlin bytecode
-// that needs Android's own runtime, and an engine's name usually says which
-// side of that line a game is on: Unity, Godot, GameMaker, LÖVE and SDL games
-// all start in Java even though most of their code is native.
+// answers itself. AndroidRT's DEX interpreter can also run a Java activity's
+// startup (Tier 2), so a Java/Kotlin app can be added experimentally: it starts
+// and initialises, but with no View/Canvas layer it has no screen to draw. The
+// store says exactly that instead of refusing it; an engine's name usually
+// says which side of that line a game is on: Unity, Godot, GameMaker, LÖVE and
+// SDL games all start in Java even though most of their code is native.
 //
 // So the verdict combines three readings: AndroidPak's triage (ABIs, the native
 // entry, the titles it knows — androidpak.go, androidpak_titles.go), the
@@ -30,7 +32,7 @@ const (
 	apkTierNative                        // native game: try it (experimental)
 	apkTierMinecraft                     // Minecraft and its class pack (experimental)
 	apkTierMaybe                         // a native entry point, but a Java start: may not get far
-	apkTierJava                          // needs Android's Java runtime
+	apkTierJava                          // Java startup only: no screen layer yet
 	apkTierWrongCPU                      // no 64-bit ARM code (AndroidRT loads arm64-v8a only)
 	apkTierSplit                         // one piece of a split app: runs only with its pieces
 )
@@ -48,7 +50,7 @@ const (
 
 // canAdd reports whether "Add to Games" is offered for the tier.
 func (t apkStoreTier) canAdd() bool {
-	return t == apkTierNative || t == apkTierMinecraft || t == apkTierMaybe
+	return t == apkTierNative || t == apkTierMinecraft || t == apkTierMaybe || t == apkTierJava
 }
 
 // pill is the row's short status word.
@@ -61,7 +63,7 @@ func (t apkStoreTier) pill() string {
 	case apkTierMaybe:
 		return "May not run"
 	case apkTierJava:
-		return "Can't run"
+		return "Startup only"
 	case apkTierWrongCPU:
 		return "Wrong CPU"
 	case apkTierSplit:
@@ -75,9 +77,9 @@ func (t apkStoreTier) tone() tbxTone {
 	switch t {
 	case apkTierNative:
 		return tbxToneGood
-	case apkTierMinecraft, apkTierMaybe, apkTierSplit:
+	case apkTierMinecraft, apkTierMaybe, apkTierSplit, apkTierJava:
 		return tbxToneWarn
-	case apkTierJava, apkTierWrongCPU:
+	case apkTierWrongCPU:
 		return tbxToneBad
 	}
 	return tbxToneNeutral
@@ -92,9 +94,9 @@ func (t apkStoreTier) rank() int {
 		return 1
 	case apkTierMaybe:
 		return 2
-	case apkTierSplit:
-		return 3
 	case apkTierJava:
+		return 3
+	case apkTierSplit:
 		return 4
 	case apkTierWrongCPU:
 		return 5
@@ -235,20 +237,22 @@ func apkStoreDetectEngine(libs, activities []string, launcher string, dexNative,
 	return ""
 }
 
-// apkStoreJavaEngine reports whether an engine starts in Java (and so cannot
-// run on AndroidRT today), with the sentence that says why and what works.
+// apkStoreJavaEngine reports whether an engine starts in Java (so AndroidRT
+// cannot show it today), with the sentence that says why and what works.
+// These engines need a View/GL bridge, not just startup bytecode.
 func apkStoreJavaEngine(engine string) (why string, javaOnly bool) {
 	switch engine {
 	case apkEngineUnity:
 		return "A Unity game: Unity's player starts in Java (UnityPlayerActivity) and calls back into it every frame. " +
-			"AndroidRT has no Java runtime, so it cannot run Unity games today. If the game has a Linux build, " +
-			"PortMaster may carry it.", true
+			"AndroidRT's DEX interpreter can run Java startup but has no View/GL surface bridge for Unity's player, " +
+			"so it cannot show Unity games today. If the game has a Linux build, PortMaster may carry it.", true
 	case apkEngineUnreal:
-		return "An Unreal Engine game: Unreal's Android build runs from its own Java activity with heavy Java glue, " +
-			"which AndroidRT does not have.", true
+		return "An Unreal Engine game: Unreal's Android build runs from its own Java activity with heavy Java glue " +
+			"and a View/GL surface bridge, which AndroidRT does not have.", true
 	case apkEngineGodot:
-		return "A Godot game: Godot's Android export starts in Java. Godot games usually have a PC build, and the " +
-			"Linux arm64 export runs on the handheld through PortMaster.", true
+		return "A Godot game: Godot's Android export starts in Java and draws through the Java View layer, which " +
+			"AndroidRT does not have. Godot games usually have a PC build, and the Linux arm64 export runs on the " +
+			"handheld through PortMaster.", true
 	case apkEngineGameMaker:
 		return "A GameMaker game: GameMaker's Android runner starts in Java. PortMaster's GMLoader runs a number of " +
 			"GameMaker games from their Android APK on Linux handhelds — check PortMaster for this one.", true
@@ -256,20 +260,22 @@ func apkStoreJavaEngine(engine string) (why string, javaOnly bool) {
 		return "A LÖVE game: LÖVE for Android is a Java app around the game's .love file. LÖVE for Linux runs .love " +
 			"games directly (PortMaster carries it).", true
 	case apkEngineCocos:
-		return "A Cocos2d-x game: it starts in Java (Cocos2dxActivity), which AndroidRT does not provide.", true
+		return "A Cocos2d-x game: it starts in Java (Cocos2dxActivity) and draws through the Java View/GL bridge, " +
+			"which AndroidRT does not provide.", true
 	case apkEngineSDL:
 		return "An SDL game: SDL's Android port starts in Java (SDLActivity). The same game's Linux build is the " +
 			"better route — many SDL games are in PortMaster.", true
 	case apkEngineFlutter:
-		return "A Flutter app: its UI runs on Android's Java framework. It is not something AndroidRT can run.", true
+		return "A Flutter app: its UI runs on Android's Java View framework, which AndroidRT does not have.", true
 	case apkEngineReactNative:
-		return "A React Native app: it runs JavaScript on Android's Java framework. AndroidRT cannot run it.", true
+		return "A React Native app: it runs JavaScript on Android's Java View framework, which AndroidRT does not have.", true
 	case apkEngineXamarin:
-		return "A Xamarin/.NET app: its code is C# run by Mono inside a Java app. AndroidRT runs native code only.", true
+		return "A Xamarin/.NET app: its code is C# run by Mono inside a Java app. AndroidRT runs native code and " +
+			"Java startup bytecode, not Mono.", true
 	case apkEngineQt:
 		return "A Qt app: Qt for Android starts in Java (QtActivity), and its window, input and sound go through " +
-			"Android's Java framework, which AndroidRT does not have. A Linux build of the same app for 64-bit ARM " +
-			"(aarch64), where one exists, is the route on this handheld.", true
+			"Android's Java View framework, which AndroidRT does not have. A Linux build of the same app for 64-bit " +
+			"ARM (aarch64), where one exists, is the route on this handheld.", true
 	}
 	return "", false
 }
@@ -298,7 +304,15 @@ type apkStoreVerdictInput struct {
 	// Media marks a video player or streaming app (apkStoreMediaApp): a
 	// verdict that it cannot run ends with the route that plays films here.
 	Media bool
+	// JavaOnly marks an APK with classes.dex and no native libraries:
+	// AndroidRT can start its Java activity, with no screen layer.
+	JavaOnly bool
 }
+
+// apkJavaVerdict is the one-line answer for every Java-startup tier. It must
+// stay in step with the pill ("Startup only") and the docs: the app starts,
+// there is no screen yet.
+const apkJavaVerdict = "Java startup only — no screen yet"
 
 // apkStoreSplitWhy explains a split piece: it cannot run, and what to get
 // instead.
@@ -375,17 +389,30 @@ func apkStoreVerdictFor(in apkStoreVerdictInput) (apkStoreTier, string, string) 
 	if in.Split != "" || in.SplitsRequired {
 		return apkTierSplit, "One piece of a split APK — can't run on its own", apkStoreSplitWhy(in)
 	}
+	// A readable manifest is the identity every later step needs: a Java-only
+	// library set must not turn a corrupt manifest into a startup-only app.
+	if in.ManifestErr != "" {
+		return apkTierBroken, "Cannot be prepared", "Its AndroidManifest.xml could not be read: " + in.ManifestErr +
+			". The APK may be damaged; re-download it from its source."
+	}
+	if in.JavaOnly {
+		return apkTierJava, apkJavaVerdict, "It has no native code: the whole app is Java/Kotlin bytecode. " +
+			"AndroidRT's DEX interpreter runs the activity's startup, but there is no View/Canvas layer yet, so it cannot " +
+			"show a screen. The launch log names where execution stopped."
+	}
 	if in.TriageErr != "" {
 		lower := strings.ToLower(in.TriageErr)
 		switch {
 		case strings.Contains(lower, "open apk"), strings.Contains(lower, "not an apk"):
 			return apkTierBroken, "Not a readable APK", "The file could not be read as an Android package: " + in.TriageErr + "."
+		case strings.Contains(lower, "no classes.dex"), strings.Contains(lower, "not an android app"):
+			return apkTierBroken, "Not an Android app", "The package has no native libraries and no `classes.dex`, so there is nothing AndroidRT could start: " + in.TriageErr + "."
 		case strings.Contains(lower, "xamarin"), strings.Contains(lower, "mono"):
-			return apkTierJava, "Needs Android's Java runtime — can't run on AndroidRT", in.TriageErr + "."
+			return apkTierJava, apkJavaVerdict, in.TriageErr + "."
 		case strings.Contains(lower, "no native libraries"):
-			return apkTierJava, "Needs Android's Java runtime — can't run on AndroidRT",
-				"It has no native code: the whole app is Java/Kotlin bytecode, which only Android's own runtime (ART) " +
-					"can run. AndroidRT runs native (NDK) apps and games only; a full Android firmware is the way to run apps like this."
+			return apkTierJava, apkJavaVerdict,
+				"It has no native code: the whole app is Java/Kotlin bytecode. AndroidRT's DEX interpreter runs its " +
+					"startup, but there is no View/Canvas layer yet, so it cannot show a screen."
 		case strings.Contains(lower, "minecraft"):
 			return apkTierWrongCPU, "Wrong build for the handheld", in.TriageErr + "."
 		case strings.Contains(lower, "no abi"):
@@ -418,7 +445,7 @@ func apkStoreVerdictFor(in apkStoreVerdictInput) (apkStoreTier, string, string) 
 	// classification make the APK unloadable.
 	nativeStart := in.Launcher == "android.app.NativeActivity" || in.Launcher == "com.google.androidgamesdk.GameActivity"
 	if why, javaOnly := apkStoreJavaEngine(in.Engine); javaOnly && !nativeStart && in.Entry != apkEntryFound {
-		return apkTierJava, "Needs Android's Java runtime — can't run on AndroidRT", why
+		return apkTierJava, apkJavaVerdict, why
 	}
 	// Triage falls back to 32-bit libraries when there are no 64-bit ones, but
 	// AndroidRT's loader refuses 32-bit ELF outright (androidrt/src/elfdyn.c).
@@ -457,11 +484,12 @@ func apkStoreVerdictFor(in apkStoreVerdictInput) (apkStoreTier, string, string) 
 	}
 	switch in.Entry {
 	case apkEntryNone:
-		// AndroidRT never runs the Java start: it calls a native entry point,
-		// and a library without one is a helper for Java code (runner.c).
-		return apkTierJava, "Needs Android's Java runtime — can't run on AndroidRT", "It starts in " + launcher +
+		// The native tier never runs the Java start: it calls a native entry
+		// point, and a library without one is a helper for Java code (runner.c).
+		return apkTierJava, apkJavaVerdict, "It starts in " + launcher +
 			", and its native libraries are helpers for that Java code: none of them has the NativeActivity or " +
-			"GameActivity entry point AndroidRT starts a game from. Only Android's own runtime (ART) can run it."
+			"GameActivity entry point AndroidRT starts a game from. The DEX interpreter can run the Java startup, " +
+			"but with no View/Canvas layer it has no screen to show; a full Android firmware runs it."
 	case apkEntryFound:
 		return apkTierNative, "Native entry found — try it (experimental)", "One of its libraries has a NativeActivity or " +
 			"GameActivity entry point, so AndroidRT can start it even though the app's launcher is " + launcher +

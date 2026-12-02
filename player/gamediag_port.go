@@ -42,6 +42,14 @@ package main
 //     was told only that the firmware lacks lscpu);
 //   - the program saying it could not read the sign-in it saved
 //     (GreenOvercast, which then closes: greenovercast_store.go);
+//   - an OldBits game failing to start: the Hub's own launcher reports the
+//     game it started ended at once with a non-zero status ("[launcher] game
+//     ended rc=1 after 0s"), and the game prints its own "#<code>"
+//     failed-start code (JH-W242BR);
+//   - the game's own engine failing to load one of its pictures (Ren'Py's
+//     pygame_sdl2 "Couldn't allocate memory for PNG file or incompatible PNG
+//     dll"): the picture's name may hold "window", which used to make it
+//     read as the screen failing to open (JH-3FW283);
 //   - a program built for a newer glibc or libstdc++, a library the handheld
 //     lacks, or a program built for another processor (or missing);
 //   - JukaHub's own bash (Ubuntu's, on the private C runtime) not starting;
@@ -126,6 +134,22 @@ var (
 	// something: "control.txt: line 9: /x/ex_config: No such file or
 	// directory" (the file, then the thing its line wanted).
 	gameDiagPortMissingObjRe = regexp.MustCompile(`(?i)^([^\s:]+):\s*(?:line\s+)?\d+:\s*(.+?):\s*(?:no such file|cannot open|can't open)`)
+	// gameDiagPortHubEndRe is OldBits Hub's own per-game launcher reporting
+	// what became of the game it started: "[launcher] game ended rc=1 after
+	// 0s". A non-zero status there is the game leaving by itself, not JukaHub
+	// stopping it, and the card used to say the opposite (JH-W242BR).
+	gameDiagPortHubEndRe = regexp.MustCompile(`^\[launcher\]\s+game ended rc=(-?\d+) after (\d+)s`)
+	// gameDiagPortOldBitsCodeRe is an OldBits game's own failed-start code:
+	// Futurama's ARM64 binary writes "#5532" to stderr when it cannot start,
+	// the same "#<number>" convention the Hub's launcher documents as "#7915"
+	// for LD_PRELOAD (JH-EPWS95, JH-W242BR).
+	gameDiagPortOldBitsCodeRe = regexp.MustCompile(`^#[0-9]{2,6}$`)
+	// gameDiagPortImageFailRe is a game engine's own image loader failing:
+	// pygame_sdl2/Ren'Py's "Couldn't allocate memory for PNG file or
+	// incompatible PNG dll" and "Could not load image 'gui/window_icon.png'"
+	// (JH-3FW283). The picture's name holds "window", and the card used to
+	// report this as the screen or OpenGL ES failing to open.
+	gameDiagPortImageFailRe = regexp.MustCompile(`(?i)(?:pygame_sdl2|pygame2|sdl2?_image).*(?:image|png|jpe?g|webp)|could not load image|couldn't (?:allocate memory for|load) (?:a )?png|incompatible png`)
 )
 
 // gameDiagPortBashOwnErrors are bash's own syntax errors that also say
@@ -348,6 +372,15 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 	var ra, raPath string
 	var shFile, glibcBy string
 	var glibcNeeds, libs, progs, cmds []string
+	// An OldBits game's launcher and the game's own codes are the game's
+	// account of a failed start (JH-W242BR): a non-zero "game ended rc=" and
+	// "#<code>" are causes, not a game that was told to stop.
+	isOldBits := false
+	if _, ok := oldBitsLauncherGame(script); ok {
+		isOldBits = true
+	}
+	var hubEnd, hubEndCode, hubEndAfter, gameCode string
+	var image string
 	addOnce := func(list []string, s string) []string {
 		for _, have := range list {
 			if strings.EqualFold(have, s) {
@@ -389,6 +422,14 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 			if pmBroken == "" {
 				pmBroken = line
 			}
+		case gameDiagPortHubEndRe.MatchString(line):
+			if m := gameDiagPortHubEndRe.FindStringSubmatch(line); m != nil && m[1] != "0" && hubEnd == "" {
+				hubEnd, hubEndCode, hubEndAfter = line, m[1], m[2]
+			}
+		case isOldBits && gameDiagPortOldBitsCodeRe.MatchString(line):
+			if gameCode == "" {
+				gameCode = line
+			}
 		case gameDiagPortUnsetRe.MatchString(line):
 			if unset == "" {
 				unset, unsetVar = line, gameDiagPortUnsetRe.FindStringSubmatch(line)[1]
@@ -396,6 +437,10 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 		case strings.Contains(lower, "credential store") && gameDiagHasAny(lower, gameDiagPortStoreWords):
 			if store == "" {
 				store = line
+			}
+		case gameDiagPortImageFailRe.MatchString(line):
+			if image == "" {
+				image = line
 			}
 		case gameDiagPortGlibcRe.MatchString(line):
 			m := gameDiagPortGlibcRe.FindStringSubmatch(line)
@@ -439,7 +484,7 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 				rt = line
 			}
 		case gameDiagHasAny(lower, gameDiagPortGfxWords) && gameDiagHasAny(lower, gameDiagPortFailWords) &&
-			!gameDiagHasAny(lower, gameDiagPortAudioWords):
+			!gameDiagHasAny(lower, gameDiagPortAudioWords) && !gameDiagPortImageFailRe.MatchString(line):
 			if gfx == "" {
 				gfx = line
 			}
@@ -579,9 +624,49 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 		detail := "The program is missing from the port's folder, or it is built for another processor or C library (a 32-bit ARM build, for one), which this firmware cannot run. Reinstall the port; if it stays, this build does not suit this handheld."
 		add(gameDiagSure, "Its game program could not be run", detail, execLine, gameDiagListFiles(progs, 4))
 	}
+	if hubEnd != "" || gameCode != "" {
+		// The game left at once with its own non-zero status (the Hub's
+		// launcher saw it) and/or printed its own "#<code>" failed-start
+		// code. That is the game's program refusing to start, not a stop
+		// signal from JukaHub, so the card must not guess at Exit controls.
+		who := "The game's own launcher"
+		if isOldBits {
+			who = "OldBits Hub's launcher"
+		}
+		var detail string
+		switch {
+		case hubEnd != "" && gameCode != "":
+			detail = who + " started the game and it ended at once, exiting with status " + hubEndCode +
+				" after " + hubEndAfter + " s (" + hubEnd + "), and the game printed its own failed-start code " + gameCode + "."
+		case hubEnd != "":
+			detail = who + " started the game and it ended at once, exiting with status " + hubEndCode +
+				" after " + hubEndAfter + " s (" + hubEnd + ")."
+		default:
+			detail = "The game printed its own failed-start code " + gameCode + " and ended before it drew a frame."
+		}
+		reinstall := "Reinstall the game"
+		if isOldBits {
+			reinstall = "Reinstall the game in OldBits Hub"
+		}
+		detail += " That is the game's own program refusing to start, not JukaHub stopping it." +
+			" " + reinstall + " and try it again; if it still stops, send the log below" +
+			" with a bug report — PortMaster's Discord (#port-help) can read it."
+		line := hubEnd
+		if line == "" {
+			line = gameCode
+		}
+		add(gameDiagSure, "The game ended at once with its own error", detail, line, nil)
+	}
 	if ownBash != "" {
 		add(gameDiagLikely, "JukaHub's full bash did not start",
 			"The bash JukaHub adds for PortMaster (Ubuntu's, on its private C runtime) could not run. Delete the private-glibc folder in JukaHub's data folder and start the port again with Wi-Fi on to download it afresh.", ownBash, nil)
+	}
+	if image != "" {
+		// The engine loaded its window and then failed on one of its own
+		// pictures (JH-3FW283): the screen did open, so this must not be
+		// reported as the graphics failing to start.
+		add(gameDiagLikely, "Its game engine could not load a picture",
+			"The game's own engine failed while loading one of its pictures (its image library says it could not decode it or the build does not match), so this is not the screen or OpenGL ES failing to open. That usually means an image library or game runtime that does not match this device: press Update on the port (or reinstall its runtime in PortMaster), then try again. If it stays, send the log below with a bug report — PortMaster's Discord (#port-help) can read it.", image, nil)
 	}
 	if gfx != "" {
 		add(gameDiagLikely, "Its graphics did not start",

@@ -146,7 +146,7 @@ func apkStoreFDroidLocal(app fdroidApp) apkStoreCatalogLocalMatch {
 
 func apkStoreDrawFDroid(renderer *sdl.Renderer, config *Config, fonts tbxFonts, frame tbxFrame, body sdl.Rect, top, y int32) {
 	nav := &apkStoreUI.nav
-	note := "Official F-Droid apps · APKs are checked before saving · AndroidRT can add native ARM64 apps only"
+	note := "Official F-Droid apps · APKs are checked before saving · native ARM64, plus Java startup-only from Your APKs"
 	if apkStoreUI.fdroidLoading {
 		note = "Reading F-Droid's signed app list… first download may take a while"
 	}
@@ -274,9 +274,9 @@ func apkStoreOpenFDroidEntry(config *Config, app fdroidApp) {
 	if len(app.Categories) > 0 {
 		b.WriteString("\nCategories: " + strings.Join(app.Categories, ", "))
 	}
-	b.WriteString("\n\nJukaHub checks the downloaded APK against F-Droid's signed list, then inspects its actual launcher. An eligible native ARM64 app is added to Games automatically. Java apps stay in Your APKs, but need Android to run.")
+	b.WriteString("\n\nJukaHub checks the downloaded APK against F-Droid's signed list, then inspects its actual launcher. An eligible native ARM64 app is added to Games automatically. A Java-only app can be added from Your APKs as Java startup only — its code runs, but there is no screen yet; other incompatible Java apps need Android.")
 	if app.Package == "org.fdroid.fdroid" {
-		b.WriteString("\n\nThis is F-Droid's Android client APK. It needs Android's Java runtime and package manager; this JukaHub tab is the F-Droid browser that works on stock TrimUI.")
+		b.WriteString("\n\nThis is F-Droid's Android client APK. Its Java startup can be interpreted, but it needs Android's package manager and system services to do anything; this JukaHub tab is the F-Droid browser that works on stock TrimUI.")
 	}
 	buttons := []tbxSheetButton{}
 	if local.Found {

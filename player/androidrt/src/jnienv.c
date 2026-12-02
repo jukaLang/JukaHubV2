@@ -133,6 +133,7 @@ struct ApakJMethod {
     int nargs;
     char args[APAK_JNI_MAXARGS];
     ApakJImpl impl;
+    void *vmData;      /* the bytecode VM's descriptor for an impl, else NULL */
     int calls;
 };
 
@@ -836,6 +837,9 @@ static void releaseLocked(ApakJObject *o) {
 static ApakJObject *obj(const void *p) {
     ApakJObject *o = (ApakJObject *)p;
     if (!o) return NULL;
+    /* A truncated 32-bit handle is not an object; fail closed rather than
+     * following an address the DEX passed by mistake. */
+    if ((uintptr_t)p < 4096) return NULL;
     if (o->magic == OBJ_MAGIC) return o;
     if (o->magic == DEAD_MAGIC) {
         apak_jniLogOnce("dead-ref", "the game used a JNI reference after deleting it — treated as null");
@@ -1477,7 +1481,8 @@ static void *jni_DefineClass(void *env, const char *name, void *loader, const in
     (void)env;
     (void)loader;
     (void)buf;
-    apak_jniLogOnce("DefineClass", "DefineClass(\"%s\", %d bytes) -> null: there is no bytecode interpreter",
+    apak_jniLogOnce("DefineClass", "DefineClass(\"%s\", %d bytes) -> null: the runtime has no class compiler; "
+                                   "classes come from the APK's own classes.dex at launch",
                     name ? name : "(null)", (int)len);
     return NULL;
 }
@@ -1556,6 +1561,18 @@ static int isSubclassLocked(ApakJClass *sub, ApakJClass *sup) {
     int depth = 0;
     if (!sub || !sup) return 0;
     if (sup == g_objectClass) return 1;
+    /* Java's array hierarchy is not in the class table: every reference
+     * array is an Object[], Cloneable and Serializable, while a primitive
+     * array is only Cloneable/Serializable. A check-cast to Object[] in a
+     * real app's constructor was rejected without this. */
+    if (sub->arrayElem) {
+        if (sub == sup) return 1;
+        if (sub->arrayElem == 'L' || sub->arrayElem == '[') {
+            if (strcmp(sup->name, "[Ljava/lang/Object;") == 0) return 1;
+        }
+        if (strcmp(sup->name, "java/lang/Cloneable") == 0 || strcmp(sup->name, "java/io/Serializable") == 0)
+            return 1;
+    }
     while (sub && depth++ < 64) {
         if (sub == sup) return 1;
         sub = superOfLocked(sub);
@@ -2707,6 +2724,9 @@ static void initOnce(const ApakJniConfig *cfg) {
     bootstrapLocked();
     unlock();
     apak_jniDefineBase();
+    /* The APK's own classes and bytecode, declared before anything can ask for
+     * the activity: the object made below is then the app's real class. */
+    if (g_cfg.bindApkClasses) g_cfg.bindApkClasses();
     g_nactive = 0;
     for (i = 0; i < g_npacks; i++) {
         int k;
@@ -3020,6 +3040,20 @@ int apak_jniStaticSet(const char *className, const char *name, ApakJValue v) {
     return 0;
 }
 
+int apak_jniStaticGet(const char *className, const char *name, ApakJValue *v) {
+    ApakJClass *c;
+    ApakJField *f;
+    if (!v) return -1;
+    lock();
+    c = findClassLocked(className, 0);
+    unlock();
+    if (!c) return -1;
+    f = fieldByName(NULL, name, 1, c);
+    if (!f) return -1;
+    *v = staticGet(g_mainEnv, f);
+    return 0;
+}
+
 void apak_jniSetPayload(ApakJObject *o, void *payload, void (*freeFn)(void *)) {
     if (!o || o->magic != OBJ_MAGIC) return;
     lock();
@@ -3087,10 +3121,10 @@ ApakJClass *apak_jniLoadClass(const char *dottedOrSlashed);
 ApakJClass *apak_jniLoadClass(const char *name) { return apak_jniFindClass(name); }
 
 /* A DEX the app carried inside its own library (Slint's Java helper is a
- * ByteBuffer of bytecode handed to InMemoryDexClassLoader at startup). There
- * is no bytecode interpreter, so the class is a phantom: it exists, it has a
- * name and a superclass, and its members answer defaults — which is exactly
- * what the runtime does for the classes an APK's classes.dex defines. */
+ * ByteBuffer of bytecode handed to InMemoryDexClassLoader at startup). The
+ * APK's own classes*.dex are bound to the interpreter (dexvm.c); a DEX loaded
+ * at run time is not, so the class is a phantom: it exists, it has a name and
+ * a superclass, and its members answer defaults. */
 ApakJClass *apak_jniLoadDexClass(const char *rawName) {
     ApakJClass *c;
     char name[512], key[600];
@@ -3177,5 +3211,101 @@ int apak_jniCallNative(void *env, ApakJObject *self, const char *className, cons
         apak_jniLogOnce(name, "native %s%s has more register arguments than AndroidRT passes — not called", name, sig);
         return -1;
     }
+    return 0;
+}
+
+/* ── the bytecode VM's declarations (dexvm.c) ───────────────────────── */
+
+void *apak_jniVmDeclareClass(const char *name, const char *superName) {
+    ApakJClass *c;
+    if (!name || !*name) return NULL;
+    lock();
+    c = findClassLocked(name, 0);
+    if (!c) {
+        c = newClassLocked(name, superName && *superName ? superName : "java/lang/Object");
+    } else {
+        c->phantom = 0;
+        c->fromApk = 1;
+        if (superName && *superName && (!c->superName || strcmp(c->superName, superName) != 0)) {
+            free(c->superName);
+            c->superName = strdup(superName);
+            c->superResolved = 0;
+            c->super = NULL;
+            c->linked = 0;
+        }
+    }
+    unlock();
+    return c;
+}
+
+int apak_jniVmDeclareMethod(void *clsObj, const char *name, const char *sig, int isStatic, int accessFlags,
+                            ApakJImpl impl, void *vmData) {
+    ApakJClass *k = cls(clsObj);
+    ApakJMethod *m = NULL;
+    size_t i;
+    (void)accessFlags;
+    if (!k || !name || !sig) return -1;
+    lock();
+    for (i = 0; i < k->nmethods; i++) {
+        ApakJMethod *x = k->methods[i];
+        if (x->isStatic == (isStatic ? 1 : 0) && strcmp(x->name, name) == 0 && strcmp(x->sig, sig) == 0) {
+            m = x;
+            break;
+        }
+    }
+    if (!m) m = newMethodLocked(k, name, sig, isStatic ? 1 : 0, impl, 0);
+    if (!m) {
+        unlock();
+        return -1;
+    }
+    m->phantom = 0;
+    m->impl = impl;
+    m->vmData = vmData;
+    unlock();
+    return 0;
+}
+
+int apak_jniVmDeclareField(void *clsObj, const char *name, const char *sig, int isStatic, int accessFlags) {
+    ApakJClass *k = cls(clsObj);
+    ApakJField *f = NULL;
+    size_t i;
+    (void)accessFlags;
+    if (!k || !name || !sig) return -1;
+    lock();
+    for (i = 0; i < k->nfields; i++) {
+        ApakJField *x = k->fields[i];
+        if (x->isStatic == (isStatic ? 1 : 0) && strcmp(x->name, name) == 0 && strcmp(x->sig, sig) == 0) {
+            f = x;
+            break;
+        }
+    }
+    if (!f) f = newFieldLocked(k, name, sig, isStatic ? 1 : 0, 0);
+    if (!f) {
+        unlock();
+        return -1;
+    }
+    f->phantom = 0;
+    /* Declared before anything is instantiated, so a recomputed layout has no
+     * object to invalidate. */
+    k->linked = 0;
+    unlock();
+    return 0;
+}
+
+void *apak_jniVmData(const ApakJMethod *method) {
+    return method && method->magic == METH_MAGIC ? method->vmData : NULL;
+}
+
+int apak_jniVmCallStatic(void *env, void *clsObj, const char *name, const char *sig, const ApakJValue *args,
+                         ApakJValue *ret) {
+    ApakJValue local;
+    ApakJClass *k = cls(clsObj);
+    ApakJMethod *m;
+    if (!ret) ret = &local;
+    memset(ret, 0, sizeof *ret);
+    if (!k || !name || !sig) return -1;
+    m = lookupMethod(k, name, sig, 1);
+    if (!m) return -1;
+    invoke(E(env ? env : g_mainEnv), CALL_STATIC, NULL, k, m, args, ret);
     return 0;
 }

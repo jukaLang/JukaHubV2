@@ -604,6 +604,128 @@ func TestPortSelfEndFinding(t *testing.T) {
 	}
 }
 
+// The OldBits Hub's own launcher reports that the game it started ended at
+// once with a non-zero status, and the game prints its own "#<code>"
+// failed-start code. That is the game's program failing, not a stop, so the
+// card says so instead of "It started, then closed itself" (JH-W242BR).
+func TestPortOldBitsGameEndIsACause(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "OldBits - Futurama.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/bash\n"+oldBitsLauncherDirMark+filepath.Join(dir, "futurama")+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The lines JH-W242BR's port log ended with. "#5532" is Futurama's own
+	// failed-start code, not shell output.
+	lines := []string{
+		"governors: performance",
+		"lbhub 2026.11.30-1807: SDL from libSDL2-2.0.so.0",
+		"env: options=",
+		"#5532",
+		"[launcher] game ended rc=1 after 0s",
+	}
+	report := gameDiagReport{}
+	failed := gameDiagPortAddOutput(&report, nil, lines, script, dir)
+	if !failed {
+		t.Fatal("the game's own end line was not read as a cause")
+	}
+	if len(report.Issues) != 1 {
+		t.Fatalf("issues = %+v, want one", report.Issues)
+	}
+	is := report.Issues[0]
+	if is.Title != "The game ended at once with its own error" || is.Level != int(gameDiagSure) {
+		t.Fatalf("issue = %+v", is)
+	}
+	for _, want := range []string{"status 1", "#5532", "OldBits Hub's launcher"} {
+		if !strings.Contains(is.Detail, want) {
+			t.Errorf("detail does not say %q: %q", want, is.Detail)
+		}
+	}
+	// The game never got going: no "told to stop" guess.
+	if got := gameDiagPortSelfEndIssue(6*time.Second, false, failed, report.Issues, report.LogLines); got != nil {
+		t.Fatalf("a failed start still got %q", got.Title)
+	}
+
+	// A clean exit is no cause: the game closed by itself, and the card's own
+	// self-end finding is what applies.
+	report = gameDiagReport{}
+	gameDiagPortAddOutput(&report, nil, []string{"[launcher] game ended rc=0 after 1s"}, script, dir)
+	for _, got := range report.Issues {
+		if got.Title == "The game ended at once with its own error" {
+			t.Fatalf("a status-0 end was read as a failure: %+v", got)
+		}
+	}
+}
+
+// A "#<code>" line alone is the game's failed-start code only in an OldBits
+// launcher's log; another port may print a "#" line that means something else.
+func TestPortOldBitsGameCodeNeedsAnOldBitsLauncher(t *testing.T) {
+	dir := t.TempDir()
+	oldScript := filepath.Join(dir, "OldBits - Futurama.sh")
+	if err := os.WriteFile(oldScript, []byte("#!/bin/bash\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	report := gameDiagReport{}
+	gameDiagPortAddOutput(&report, nil, []string{"#5532"}, oldScript, dir)
+	if len(report.Issues) != 1 || report.Issues[0].Title != "The game ended at once with its own error" {
+		t.Fatalf("OldBits game code = %+v, want the failed-start finding", report.Issues)
+	}
+	report = gameDiagReport{}
+	gameDiagPortAddOutput(&report, nil, []string{"#5532"}, filepath.Join(dir, "Some Port.sh"), dir)
+	if len(report.Issues) != 0 {
+		t.Fatalf("another port's # line was read as an OldBits failed start: %+v", report.Issues)
+	}
+}
+
+// JH-3FW283: Ren'Py's pygame_sdl2 failed to load gui/window_icon.png, and the
+// card said "Its graphics did not start" only because the picture's name holds
+// "window". The picture is the engine's own, not the screen: the card must say
+// so and name the image line.
+func TestPortImageLoadFailureIsNotGraphics(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "Just Kiss Him Already.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/bash\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{
+		"Traceback (most recent call last):",
+		`pygame_sdl2.error.error: Couldn't allocate memory for PNG file or incompatible PNG dll`,
+		`Exception: Could not load image 'gui/window_icon.png': error("Couldn't allocate memory for PNG file or incompatible PNG dll")`,
+		"current_mode 1280x720",
+		`/mnt/SDCARD/Apps/PortMaster/PortMaster/funcs.txt: line 140:  9250 Killed                  $GPTOKEYB "startRENPY" -c "kisshim.gptk"`,
+	}
+	report := gameDiagReport{}
+	failed := gameDiagPortAddOutput(&report, nil, lines, script, dir)
+	if !failed {
+		t.Fatal("the image failure was not read as a cause")
+	}
+	var image *launchIssue
+	for i := range report.Issues {
+		is := &report.Issues[i]
+		if is.Title == "Its graphics did not start" {
+			t.Fatalf("the picture's \"window\" was read as the screen failing: %+v", is)
+		}
+		if is.Title == "Its game engine could not load a picture" {
+			image = is
+		}
+	}
+	if image == nil {
+		t.Fatalf("issues = %+v, want the image finding", report.Issues)
+	}
+	if image.Level != int(gameDiagLikely) {
+		t.Fatalf("image finding level = %d, want likely", image.Level)
+	}
+	for _, want := range []string{"not the screen or OpenGL ES", "Update", "#port-help"} {
+		if !strings.Contains(image.Detail, want) {
+			t.Errorf("detail does not say %q: %q", want, image.Detail)
+		}
+	}
+	// The engine's error line is what the card shows, not the traceback.
+	joined := strings.Join(report.LogLines, "\n")
+	if !strings.Contains(joined, "incompatible PNG dll") {
+		t.Fatalf("log lines = %q, want the image error", joined)
+	}
+}
+
 // portTestPlatform points P().DataDir at a temporary folder, so a test never
 // writes into the developer's real data folder.
 type portTestPlatform struct {

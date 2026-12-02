@@ -1,0 +1,82 @@
+/* dexvm.h — the Dalvik bytecode VM behind AndroidRT's Tier 2.
+ *
+ * Tier 1 runs an APK's native library and plays its Java side in C. This is
+ * the other half: an interpreter for the APK's own classes*.dex, so a Java
+ * `Activity.onCreate` can run and an app whose startup is Java can reach its
+ * own code. It is the same object model either way — an interpreted method is
+ * an ordinary method of the JNI layer's class (jni.h), so Java calling a
+ * framework method lands in jnibase.c's C implementation, and Java calling a
+ * `native` method lands in the loaded library through RegisterNatives or its
+ * exported Java_* symbol.
+ *
+ * What it executes: the Dalvik instruction set an app's startup code uses —
+ * moves, integer/long/float/double arithmetic, branches, switches, arrays,
+ * instance/static fields, virtual/direct/super/static/interface calls,
+ * objects, strings, classes, exceptions with try/catch handlers and static
+ * initialisers. What it does not: `invoke-custom` (Java 8 lambdas desugared
+ * to LambdaMetafactory), `invoke-polymorphic` (MethodHandle), and a DEX an
+ * app loads at run time (InMemoryDexClassLoader) — those opcodes throw
+ * UnsupportedOperationException and are reported once per method, instead of
+ * being silently mis-executed.
+ *
+ * The framework behind it is the part still being filled in: a Java activity
+ * runs its lifecycle and its own logic, but there is no View/Canvas/Resources
+ * UI tier yet, so a title that expects Android to draw its window presents
+ * nothing. This header is the load/bind/run contract, not a claim that every
+ * Java app works.
+ */
+#ifndef APAK_DEXVM_H
+#define APAK_DEXVM_H
+
+#include <stddef.h>
+
+#include "jni.h"
+
+enum {
+    APAK_DEX_LIFECYCLE_CREATE = 1,
+    APAK_DEX_LIFECYCLE_START,
+    APAK_DEX_LIFECYCLE_RESUME,
+    APAK_DEX_LIFECYCLE_PAUSE,
+    APAK_DEX_LIFECYCLE_STOP,
+    APAK_DEX_LIFECYCLE_DESTROY
+};
+
+/* Read every classes*.dex out of the APK and build the method/field model.
+ * Call before apak_jniInit; returns 1 when at least one class was read. */
+int apak_dexvmLoad(const char *apkPath);
+
+/* Declare the loaded classes, fields and methods in the JNI environment.
+ * jnienv calls this through ApakJniConfig.bindApkClasses during init, before
+ * it creates the activity object, so that object is the app's real class. */
+void apak_dexvmBind(void);
+
+/* 1 when a DEX is loaded and the named activity (dotted or slashed) has a
+ * constructor or onCreate bytecode in it, directly or through an APK
+ * superclass. 0 means the honest Tier 1 refusal is still the right answer. */
+int apak_dexvmCanRun(const char *activity);
+
+/* 1 when the class defines name+sig with bytecode. */
+int apak_dexvmHasMethod(const char *className, const char *name, const char *sig);
+
+/* Run the activity's <init>()V if it has one and deliver onCreate(Bundle).
+ * Returns 0 when onCreate was invoked (or found in a superclass), -1 when the
+ * activity class is not there. A Java exception left pending is reported and
+ * cleared here, because this is an entry point: the runner has no caller to
+ * hand it to. */
+int apak_dexvmStartActivity(void);
+
+/* Deliver one further lifecycle callback (APAK_DEX_LIFECYCLE_*). Absent
+ * methods are not a failure: an app that does not override onPause simply has
+ * nothing to do. */
+void apak_dexvmActivityEvent(int event);
+
+/* The run's counters, one line to stderr (called at exit). */
+void apak_dexvmReport(void);
+
+/* Classes read and methods with bytecode, for the runner's summary line. */
+size_t apak_dexvmClassCount(void);
+size_t apak_dexvmCodeCount(void);
+
+void apak_dexvmFree(void);
+
+#endif /* APAK_DEXVM_H */

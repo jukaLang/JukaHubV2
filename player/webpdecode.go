@@ -40,9 +40,10 @@ import (
 type webpDecoder int
 
 const (
-	webpDecoderNone   webpDecoder = iota // neither: a .webp stays hidden
+	webpDecoderNone   webpDecoder = iota // none: a .webp stays hidden
 	webpDecoderSDL                       // SDL_image, in-process
 	webpDecoderFFmpeg                    // one ffmpeg frame (this file)
+	webpDecoderGo                        // Go's decoder (webp_go.go), in-process
 )
 
 const (
@@ -82,6 +83,9 @@ func webpDecoderChoice(sdlOK, ffmpegOK bool) webpDecoder {
 
 // webpCurrentDecoder is webpDecoderChoice for this installation.
 func webpCurrentDecoder() webpDecoder {
+	if webpGoDecodable() {
+		return webpDecoderGo
+	}
 	if webpDecodable() {
 		return webpDecoderSDL
 	}
@@ -261,7 +265,9 @@ func artworkWebPCover(path string) string {
 		return ""
 	}
 	switch webpCurrentDecoder() {
-	case webpDecoderSDL:
+	case webpDecoderSDL, webpDecoderGo:
+		// The library art path decodes through image.Decode first, so the
+		// built-in decoder's cover is the .webp itself, no conversion.
 		return path
 	case webpDecoderFFmpeg:
 		return webpCoverPath(path)

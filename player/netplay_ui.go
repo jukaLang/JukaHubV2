@@ -361,11 +361,23 @@ func netplayOpenInviteSheet(config *Config, row netplayRow) {
 		subtitle: row.plan.Session.Game.Label(),
 		icon:     "chat",
 		body: "Start the host first, then let your friend open this link from their JukaHub's phone companion " +
-			"(or scan the code). The room is on your network; the link carries no password.",
+			"(or scan the code), or send it to community Chat so they can press Join game on it there. " +
+			"The room is on your network; the link carries no password.",
 		qr:      tbxQRModules(link),
 		qrLabel: link,
-		buttons: []tbxSheetButton{{label: "Done", primary: true}},
+		buttons: []tbxSheetButton{
+			{label: "Send to chat", primary: true, run: func() { netplayShareInviteToChat(row.plan) }},
+			{label: "Done"},
+		},
 	})
+}
+
+// netplayShareInviteToChat posts a hosted room to community Chat, where the
+// other device's message bar offers Join game (chatactions.go). The message is
+// the game and its link, the shape chatNetplayInviteFromMessage reads back.
+func netplayShareInviteToChat(plan netplayPlan) {
+	postChatMessageFiles(chatDisplayName(), netplayChatMessageText(plan), nil, true)
+	ShowToast("Invite sent to Chat — a friend presses Join game on it", ToastKindSuccess)
 }
 
 // netplayAskRoomPassword opens the masked keyboard for a locked room.

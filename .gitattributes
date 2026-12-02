@@ -26,3 +26,7 @@ os/smartpro/init text eol=lf
 # The Moonlight helper's self-test clip (player/native/moonlight-selftest.h264),
 # embedded into moonlight-stream with .incbin.
 *.h264 binary
+# The controller database is embedded with go:embed and pinned by SHA-256
+# (player/controllerdb.go). A Windows checkout's CRLF conversion changes the
+# hash, and JukaHub then refuses to load any of the pads' mappings at runtime.
+player/gamecontrollerdb.txt text eol=lf

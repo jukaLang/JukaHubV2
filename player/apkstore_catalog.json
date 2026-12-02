@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updated": "2026-11-30",
+  "updated": "2026-12-02",
   "entries": [
     {
       "id": "penguin-dash",
@@ -37,7 +37,7 @@
       "status": "experimental",
       "summary": "Apps and games started from a native arm64 library by NativeActivity or GameActivity are what AndroidRT can try. Penguin Dash has been played on a Smart Pro; other titles need individual testing.",
       "get": "Copy APKs you own into the APKs folder on the card, or send them from your phone with the Phone Companion. Your APKs tab checks each one and marks the ones worth trying.",
-      "notes": "Use the 64-bit (arm64-v8a) build when an app offers one. If it stops, its launch log names what AndroidRT is missing; Java and Kotlin apps still need a full Android runtime."
+      "notes": "Use the 64-bit (arm64-v8a) build when an app offers one. If it stops, its launch log names what AndroidRT is missing; Java and Kotlin apps can be added as a startup-only experiment, with no screen yet."
     },
     {
       "id": "gameactivity-games",
@@ -121,7 +121,7 @@
       "notes": "It also needs prepared game resources and Android setup features. The Smart Pro has 1 GB of RAM.",
       "route": "Use its Android build on a device with enough memory and its required game resources."
     },
-        {
+    {
       "id": "supertuxkart-android",
       "title": "SuperTuxKart (Android)",
       "kind": "title",
@@ -148,7 +148,7 @@
       "title": "Terraria (mobile edition)",
       "kind": "title",
       "status": "wontrun",
-      "summary": "The mobile edition is C#/.NET code running on Mono inside a Java app. AndroidRT runs native (NDK) code only.",
+      "summary": "The mobile edition is C#/.NET code running on Mono inside a Java app. AndroidRT can interpret the Java startup, but it does not provide the Mono/.NET runtime the game needs.",
       "route": "Terraria's PC version runs on Linux handhelds through FNA with your own game files — the PortMaster route (Start → Games → PortMaster Ports)."
     },
     {
@@ -156,7 +156,7 @@
       "title": "GameMaker games",
       "kind": "category",
       "status": "wontrun",
-      "summary": "GameMaker's Android runner starts in Java, so AndroidRT cannot run these.",
+      "summary": "GameMaker's Android runner starts in Java and draws through the Java View layer, which AndroidRT does not have.",
       "route": "PortMaster's GMLoader runs a number of GameMaker games from their Android APK on Linux handhelds — look the game up in PortMaster."
     },
     {
@@ -164,7 +164,7 @@
       "title": "Unity games",
       "kind": "category",
       "status": "wontrun",
-      "summary": "Unity's Android player starts in Java (UnityPlayerActivity) and calls back into it every frame. AndroidRT has no Java runtime, so it cannot run them today.",
+      "summary": "Unity's Android player starts in Java (UnityPlayerActivity) and calls back into it every frame. AndroidRT's DEX interpreter can run Java startup but has no View/GL surface bridge for Unity's player, so it cannot run them today.",
       "route": "Some Unity games ship a Linux build; PortMaster carries the ones that run on handhelds."
     },
     {
@@ -172,7 +172,7 @@
       "title": "Godot, LÖVE and SDL games",
       "kind": "category",
       "status": "wontrun",
-      "summary": "Their Android builds start in Java (GodotApp, LÖVE's activity, SDLActivity), which AndroidRT does not provide.",
+      "summary": "Their Android builds start in Java (GodotApp, LÖVE's activity, SDLActivity) and draw through the Java View layer, which AndroidRT does not have.",
       "route": "These engines all build for Linux: the game's PC version, or its .love file with LÖVE for Linux, usually runs on the handheld through PortMaster."
     },
     {
@@ -367,16 +367,16 @@
       "title": "Movie and TV streaming apps",
       "kind": "category",
       "status": "wontrun",
-      "summary": "Streaming and video apps (Colosseum, Stremio, VLC and the like) are Java or Qt apps built on Android's media framework. AndroidRT runs native game code only, so none of them start on the handheld.",
+      "summary": "Streaming and video apps (Colosseum, Stremio, VLC and the like) are Java or Qt apps built on Android's media framework. AndroidRT can start their Java startup, but with no View/Canvas layer there is no player UI, so none of them play video on the handheld.",
       "route": "Media › Movies & TV plays films and shows here: your Jellyfin server, the media servers on your home network (a NAS, Plex's DLNA server, Windows media sharing) and free public-domain classics from the Internet Archive. Live TV, podcasts and the videos on the SD card are in Media too."
     },
     {
       "id": "java-apps",
       "title": "Java and Kotlin apps",
       "kind": "category",
-      "status": "wontrun",
-      "summary": "Almost every Android app, and most games, is Java/Kotlin bytecode that needs Android's runtime (ART) and framework. AndroidRT is not Android: it loads native game code only.",
-      "route": "A full Android firmware for the device, or Waydroid on a Linux machine with a binder kernel, runs them. Where Waydroid is set up, the APK Store can install an APK into it."
+      "status": "experimental",
+      "summary": "Java/Kotlin apps can be added as a startup-only experiment: AndroidRT interprets the activity's startup bytecode, but there is no View/Canvas layer, so the app cannot draw a screen. A full Android runtime is still needed to use them.",
+      "route": "A full Android firmware for the device, or Waydroid on a Linux machine with a binder kernel, runs them; where Waydroid is set up, the APK Store can install an APK into it."
     }
   ]
 }

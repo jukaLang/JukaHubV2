@@ -1652,6 +1652,7 @@ func renderMusicFullVisualizer(renderer *sdl.Renderer, config *Config) {
 	position := music.position
 	duration := music.duration
 	volume := music.volume
+	live := musicLiveLocked()
 	music.mu.Unlock()
 
 	// Deep vertical gradient backdrop.
@@ -1723,7 +1724,7 @@ func renderMusicFullVisualizer(renderer *sdl.Renderer, config *Config) {
 	stage := sdl.Rect{X: 60, Y: spectrumTop, W: screenWidth - 120, H: vizH}
 	musicVisualizerLayout.spectrum = stage
 	style := musicVizStyle(config)
-	musicVizDraw(renderer, stage, style, musicVizPalette(config), musicVizDitherOn(config))
+	musicVizDraw(config, renderer, stage, style, musicVizPalette(config), musicVizDitherOn(config))
 	if !playing || paused {
 		// A paused picture is dimmed, so it does not look frozen by a fault.
 		renderer.SetDrawColor(0, 0, 0, 110)
@@ -1738,11 +1739,13 @@ func renderMusicFullVisualizer(renderer *sdl.Renderer, config *Config) {
 	if cur < 0 || cur >= len(tracks) {
 		dispPos, dispDur = 0, 0
 	}
-	totalText := "--:--"
-	if dispDur > 0 {
-		totalText = formatTime(dispDur)
+	// A station has no timeline: the rail's clock says LIVE and stops there
+	// (musictime.go).
+	elapsedText, totalText := musicClockTexts(dispPos, dispDur, live)
+	timeText := elapsedText
+	if totalText != "" {
+		timeText += "  /  " + totalText
 	}
-	timeText := formatTime(dispPos) + "  /  " + totalText
 	tw, _, _ = measureUIText(font, timeText)
 	renderText(renderer, config, font, timeText, ColorTextSecondary(), (screenWidth-int32(tw))/2, timeY)
 	musicVisualizerLayout.time = sdl.Rect{X: (screenWidth - int32(tw)) / 2, Y: timeY, W: int32(tw), H: fontH}
@@ -1877,6 +1880,7 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 	volume := music.volume
 	dir := music.dir
 	speed := music.speed
+	live := musicLiveLocked()
 	lyrics := music.lyrics
 	showLyrics := music.showLyrics
 	repeatMode := music.repeatMode
@@ -2017,22 +2021,26 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 	if frac > 0 {
 		fillRoundedRect(renderer, seekX, seekY, int32(float64(seekW)*frac), 8, 4, accentColor)
 	}
-	thumbX := seekX + int32(float64(seekW)*frac)
-	fillRoundedRect(renderer, thumbX-7, seekY-3, 14, 14, 7, ColorTextPrimary())
+	// No thumb without a timeline — a station, or a length the decoder has not
+	// reported yet. A knob parked at the left end read as a broken player.
+	if dispDur > 0 {
+		thumbX := seekX + int32(float64(seekW)*frac)
+		fillRoundedRect(renderer, thumbX-7, seekY-3, 14, 14, 7, ColorTextPrimary())
+	}
 	musicRects.seek = sdl.Rect{X: seekX, Y: seekY - 10, W: seekW, H: 28}
 
-	elapsedText := formatTime(dispPos)
-	totalText := "--:--"
-	if dispDur > 0 {
-		totalText = formatTime(dispDur)
-	}
+	// Elapsed on the left, total on the right, or LIVE on a station with no
+	// total at all (musictime.go).
+	elapsedText, totalText := musicClockTexts(dispPos, dispDur, live)
 	musicAuralisLayout.elapsed, musicAuralisLayout.total = elapsedText, totalText
 	musicAuralisLayout.barFrac = frac
 	musicAuralisLayout.emptyHint = cur < 0 || cur >= len(tracks)
 	timeY := seekY + 16
 	renderText(renderer, config, font, elapsedText, ColorTextSecondary(), seekX, timeY)
-	tw, _, _ := measureUIText(font, totalText)
-	renderText(renderer, config, font, totalText, ColorTextSecondary(), seekX+seekW-int32(tw), timeY)
+	if totalText != "" {
+		tw, _, _ := measureUIText(font, totalText)
+		renderText(renderer, config, font, totalText, ColorTextSecondary(), seekX+seekW-int32(tw), timeY)
+	}
 
 	// Transport row, below the times. It is sized to the space the card
 	// actually has left so a large device theme font can push it down without
@@ -2267,7 +2275,7 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 			}
 			renderText(renderer, config, font, ellipsize(font, name, nameW), col, nameX, row.Y+(row.H-int32(font.Height()))/2)
 			if d := tracks[i].Duration; d > 0 {
-				dur := formatTime(d)
+				dur := musicTimeText(d)
 				dw, _, _ := measureUIText(font, dur)
 				renderText(renderer, config, font, dur, ColorTextTertiary(), row.X+row.W-int32(dw)-18, row.Y+(row.H-int32(font.Height()))/2)
 			}

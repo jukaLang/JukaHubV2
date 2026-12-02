@@ -257,6 +257,7 @@ func renderMusicStockOS(renderer *sdl.Renderer, config *Config) {
 	speed := music.speed
 	lyrics := music.lyrics
 	showLyrics := music.showLyrics
+	live := musicLiveLocked()
 	music.mu.Unlock()
 	if speed <= 0 {
 		speed = 1
@@ -305,7 +306,7 @@ func renderMusicStockOS(renderer *sdl.Renderer, config *Config) {
 		title = musicTrackTitle(tracks[cur].Name)
 		meta = fmt.Sprintf("%d of %d", cur+1, len(tracks))
 		if d := tracks[cur].Duration; d > 0 {
-			meta += "   ·   " + formatTime(d)
+			meta += "   ·   " + musicTimeText(d)
 		}
 		if musicPEQStatus() != "" {
 			meta += "   ·   " + musicPEQStatus()
@@ -343,13 +344,14 @@ func renderMusicStockOS(renderer *sdl.Renderer, config *Config) {
 		fillRoundedRect(renderer, seekX, seekY, int32(float64(seekW)*frac), 4, 2, accentColor)
 	}
 	musicRects.seek = sdl.Rect{X: seekX, Y: seekY - 10, W: seekW, H: 24}
-	totalText := "--:--"
-	if duration > 0 {
-		totalText = formatTime(duration)
+	// Elapsed on the left, total on the right, or LIVE alone on a station
+	// (musictime.go).
+	elapsedText, totalText := musicClockTexts(position, duration, live)
+	renderText(renderer, config, font, elapsedText, ColorTextSecondary(), seekX, seekY+10)
+	if totalText != "" {
+		tw, _, _ := measureUIText(font, totalText)
+		renderText(renderer, config, font, totalText, ColorTextSecondary(), seekX+seekW-int32(tw), seekY+10)
 	}
-	renderText(renderer, config, font, formatTime(position), ColorTextSecondary(), seekX, seekY+10)
-	tw, _, _ := measureUIText(font, totalText)
-	renderText(renderer, config, font, totalText, ColorTextSecondary(), seekX+seekW-int32(tw), seekY+10)
 
 	// Transport and modes on the right of the strip.
 	btnY := stripY + 20
@@ -454,7 +456,7 @@ func renderMusicStockOS(renderer *sdl.Renderer, config *Config) {
 			durText := ""
 			var durW int32
 			if d := tracks[i].Duration; d > 0 {
-				durText = formatTime(d)
+				durText = musicTimeText(d)
 				dw, _, _ := measureUIText(font, durText)
 				durW = int32(dw)
 			}

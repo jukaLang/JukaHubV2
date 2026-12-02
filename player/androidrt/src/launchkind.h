@@ -4,10 +4,11 @@
  * The runner needs this before it starts anything: a NativeActivity, a
  * GameActivity and an SDLActivity each have a native entry point, and a plain
  * framework Activity has none — its `onCreate` is bytecode that calls
- * `initialize(...)`, and this runtime executes no bytecode. Deciding it up
- * front is the difference between "starts and runs" and a process that waits
- * for a native main nobody will ever call (Shattered Pixel Dungeon's libGDX
- * launcher used to idle exactly that way).
+ * `initialize(...)`, which the DEX interpreter (dexvm.c) can run as Tier 2.
+ * Deciding it up front is still the difference between "drive the native
+ * entry", "interpret the Java startup" and a process that waits for a native
+ * main nobody will ever call (Shattered Pixel Dungeon's libGDX launcher used
+ * to idle exactly that way).
  *
  * The superclass lookup is injected so the decision is testable without an
  * APK: the runner passes the DEX index, tests pass a table.

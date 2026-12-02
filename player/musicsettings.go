@@ -73,7 +73,7 @@ func musicSettingsRows() []musicSettingsRow {
 		{msRowPEQ, "31-band PEQ", "One-third-octave equaliser from 20 Hz to 20 kHz, with the iPod's presets. A opens it (L2 or G in the player); Left/Right switch it on or off."},
 		{msRowAutoEQ, "AutoEQ headphones", "Correct your headphones to neutral with an AutoEq profile, searched offline once the list is downloaded. Your own ParametricEQ.txt files in Music/AutoEQ are listed first."},
 		{msRowSoundFX, "Sound effects", "Tape Mode (wow and flutter, hiss, saturation, roll-off, tape speed), reverb, ping-pong delay, chorus, flanger and the playback speed. R2 or X in the player."},
-		{msRowVisualizer, "Visualizer", "The full-screen visualizer's style (Now playing's first row in the player, or V): ten styles drawn from what you hear, in four dithered shades."},
+		{msRowVisualizer, "Visualizer", "The full-screen visualizer's style (Now playing's first row in the player, or V): ten styles drawn from what you hear and six lyric stages drawn from what is sung, in four dithered shades."},
 		{msRowServers, "Music servers & scrobbling", "Navidrome, Jellyfin, Last.fm and ListenBrainz: A shows a code that opens the setup page on your phone."},
 		{msRowSpatialMode, "Spatial audio", spatialModeHint},
 		{msRowSpatialStrength, "Spatial strength", spatialStrengthHint},

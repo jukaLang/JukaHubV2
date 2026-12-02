@@ -79,7 +79,7 @@ func saverMediaDecide(videoPhase, videoTitle string, music saverMusicNow) screen
 			state.subtitle = "Paused"
 		}
 		if music.duration > 0 {
-			state.subtitle += " · " + formatTime(music.position) + " / " + formatTime(music.duration)
+			state.subtitle += " · " + musicTimeText(music.position) + " / " + musicTimeText(music.duration)
 		}
 		if music.trackPath != "" {
 			state.coverPath = musicCoverArtPath(music.trackPath)

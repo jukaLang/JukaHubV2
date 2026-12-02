@@ -13,7 +13,7 @@ will meet, and what to send back from the first device run.
 
 Minecraft's Android build is a native library (`libminecraftpe.so`, plus
 `libfmod.so` and `libc++_shared.so`) whose `MainActivity` Java class it calls
-constantly through JNI. AndroidRT has no Java VM; its JNI environment
+constantly through JNI. AndroidRT has no full Android Java VM; its JNI environment
 ([ANDROID.md](ANDROID.md#the-java-side-androidrts-jni-environment)) answers
 those calls, and the Minecraft class pack
 ([`player/androidrt/src/jnipack_minecraft.c`](../player/androidrt/src/jnipack_minecraft.c))

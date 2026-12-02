@@ -1,8 +1,9 @@
 /* jni.h — AndroidRT's Java Native Interface (internal API).
  *
- * There is no Java VM in the runtime. jnienv.c implements the JavaVM and
- * JNIEnv function tables (JNI 1.6, the 233-slot table Android exposes) on a
- * small object model: classes registered BY NAME whose methods and fields
+ * There is no full Android Java VM in the runtime. jnienv.c implements the
+ * JavaVM and JNIEnv function tables (JNI 1.6, the 233-slot table Android
+ * exposes) on a small object model, and dexvm.c interprets an APK's own DEX
+ * against it for the Java-startup tier: classes registered BY NAME whose methods and fields
  * are implemented in C, objects behind reference-counted handles (strings,
  * primitive/object arrays, instances, class objects, direct buffers), local
  * reference frames per thread, global and weak references, pending
@@ -106,8 +107,15 @@ typedef struct ApakJniConfig {
     void *assetManager;        /* AAssetManager* behind AssetManager objects */
     /* exported symbol of the game's loaded libraries (Java_* natives) */
     void *(*resolveSymbol)(const char *name);
+    /* System.loadLibrary: load lib<name>.so from the stage, 0 = loaded. */
+    int (*loadLibrary)(const char *name);
     /* 1 when the APK's DEX defines the class; *super = its superclass */
     int (*classInApk)(const char *name, const char **superName);
+    /* Called once, after the framework classes exist and before the activity
+     * object is made: the bytecode VM (dexvm.c) declares the APK's own classes
+     * and methods here, so the activity it creates is an instance of the real
+     * class with its real members, not a phantom. */
+    void (*bindApkClasses)(void);
 } ApakJniConfig;
 
 /* Lifecycle points the runtime reports to class packs. */
@@ -137,6 +145,7 @@ int apak_jniCallOnLoad(void *onLoad, const char *libName);
 void apak_jniEvent(int event);
 void apak_jniPump(void);                              /* main loop tick */
 void apak_jniReport(void);                            /* at exit        */
+void apak_prefsFlush(void);                           /* queued apply() writes; at exit */
 
 /* ── definitions (class packs) ───────────────────────────────────────── */
 void apak_jniDefine(const ApakJClassDef *def);
@@ -167,9 +176,9 @@ void apak_jniStringSetUtf8(ApakJObject *str, const char *utf8, size_t len);
 /* Class.forName / ClassLoader.loadClass ("com.foo.Bar" or "com/foo/Bar"). */
 ApakJClass *apak_jniLoadClass(const char *name);
 /* A class the app declared in a DEX it loaded itself (dalvik/system/
- * InMemoryDexClassLoader, DexClassLoader): its Java code is not executed
- * here, so it becomes a phantom that answers defaults — the same model the
- * runtime already uses for the classes an APK's own DEX defines. */
+ * InMemoryDexClassLoader, DexClassLoader): classes from the APK's own
+ * classes*.dex are bound to the interpreter (dexvm.c); a class from a DEX an
+ * app loaded at run time is still a phantom that answers defaults. */
 ApakJClass *apak_jniLoadDexClass(const char *name);
 /* The invocation API's JNI_GetCreatedJavaVMs, for libraries that ask it. */
 int32_t apak_jniGetCreatedJavaVMs(void **vms, int32_t cap, int32_t *count);
@@ -179,6 +188,8 @@ void apak_jniRelease(ApakJObject *o);
 int apak_jniFieldSet(ApakJObject *obj, const char *name, ApakJValue v);
 int apak_jniFieldGet(ApakJObject *obj, const char *name, ApakJValue *v);
 int apak_jniStaticSet(const char *className, const char *name, ApakJValue v);
+/* Read a static field by name (the VM's own statics included). 0 on success. */
+int apak_jniStaticGet(const char *className, const char *name, ApakJValue *v);
 void apak_jniSetPayload(ApakJObject *obj, void *payload, void (*freeFn)(void *));
 void *apak_jniPayload(ApakJObject *obj);
 
@@ -234,6 +245,27 @@ const char *apak_jniNativeSig(const char *className, const char *name);
 
 /* Run fn(arg) on the main loop (Android's Handler.post). */
 void apak_jniPost(void (*fn)(void *arg), void *arg);
+
+/* ── the bytecode VM's side (dexvm.c) ────────────────────────────────── */
+/* Declare a class the APK's DEX defines as a real class: existing phantom
+ * entries are upgraded in place, so objects made before a late bind still
+ * see the members. Returns the class object (a jclass) or NULL. */
+void *apak_jniVmDeclareClass(const char *name, const char *superName);
+/* Add (or upgrade) one method. impl is the interpreter trampoline for a
+ * method with bytecode; NULL for a native or abstract method, whose call is
+ * resolved against RegisterNatives/exports and logged when absent. */
+int apak_jniVmDeclareMethod(void *clsObj, const char *name, const char *sig, int isStatic, int accessFlags,
+                            ApakJImpl impl, void *vmData);
+int apak_jniVmDeclareField(void *clsObj, const char *name, const char *sig, int isStatic, int accessFlags);
+/* The cookie apak_jniVmDeclareMethod stored for a method (the interpreter's
+ * own descriptor), read back inside the trampoline. */
+void *apak_jniVmData(const ApakJMethod *method);
+/* Call a static method by name; args are already in JNI order. */
+int apak_jniVmCallStatic(void *env, void *clsObj, const char *name, const char *sig, const ApakJValue *args,
+                         ApakJValue *ret);
+/* Activity.finish() was called: a Java-only activity has no native loop to
+ * stop, so its runner checks this the way a native one checks exitCode. */
+int apak_jniFinished(void);
 
 /* One [androidrt][jni] line per key for the whole run. */
 void apak_jniLogOnce(const char *key, const char *fmt, ...) __attribute__((format(printf, 2, 3)));

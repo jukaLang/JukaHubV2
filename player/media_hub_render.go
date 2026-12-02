@@ -436,10 +436,7 @@ func mediaDrawCard(renderer *sdl.Renderer, card *mediaCard, rect sdl.Rect, focus
 		y += int32(titleFont.Height()) + 2
 	}
 	if metaFont != nil {
-		line := card.meta
-		if card.detail != "" && card.mlibKind == mlibCardNone && (card.path != "" || card.meta == "") {
-			line = card.detail
-		}
+		line := mediaCardLine(card, metaFont, textW)
 		drawText(renderer, metaFont, ellipsize(metaFont, line, textW), textX, y, ColorTextTertiary(), textAlignLeft)
 	}
 	mediaAddHit(mediaHit{kind: mediaHitCard, a: row, b: index, rect: rect})
@@ -464,6 +461,39 @@ func mediaDrawCard(renderer *sdl.Renderer, card *mediaCard, rect sdl.Rect, focus
 			mediaAddHit(mediaHit{kind: mediaHitRemove, a: row, b: index, rect: bin})
 		}
 	}
+}
+
+// mediaCardLine is the muted line a card draws at the width it has: its
+// metadata, or the detail a card with none shows instead. When that line would
+// be cut mid-fact ("1h 5…", "1.2M…") the card's shorter wording is drawn
+// instead, so a card never shows half a number.
+func mediaCardLine(card *mediaCard, font *ttf.Font, textW int32) string {
+	line := mediaCardFullLine(card)
+	if card.metaShort != "" && textW > 0 && font != nil && !textFitsWidth(font, line, textW) &&
+		textFitsWidth(font, card.metaShort, textW) {
+		return card.metaShort
+	}
+	return line
+}
+
+// mediaCardFullLine is the line the card draws when it has room for it.
+func mediaCardFullLine(card *mediaCard) string {
+	if card.detail != "" && card.mlibKind == mlibCardNone && (card.path != "" || card.meta == "") {
+		return card.detail
+	}
+	return card.meta
+}
+
+// textFitsWidth reports whether the whole string fits, rather than whether
+// ellipsize would keep some of it.
+func textFitsWidth(font *ttf.Font, text string, maxW int32) bool {
+	if text == "" {
+		return true
+	}
+	if font == nil || maxW <= 0 {
+		return true
+	}
+	return uiUnmarkTranslated(ellipsize(font, text, maxW)) == text
 }
 
 // ── The screen ───────────────────────────────────────────────────────────────

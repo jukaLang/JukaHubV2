@@ -9,8 +9,10 @@ other games need individual testing. The **APK Store**
 (Packages → More stores, or Start → Games → APK Store) is the front door to
 it: it finds the APKs on the card, says what each one is and whether it can
 run, and adds the ones worth trying to Games in one press — the Games
-Library's Android row and Game Profiles. Java apps (almost every Android app)
-cannot run on AndroidRT and the store says so; where a real Android container
+Library's Android row and Game Profiles. A Java app (almost every Android app)
+can be added as a **Java startup only — no screen yet** experiment: the DEX
+interpreter runs its startup, but there is no View/Canvas layer, so it cannot
+draw and the store never presents it as full app support. Where a real Android container
 (Waydroid) exists, on Linux machines with a binder kernel, the store can
 install APKs into it. The **F-Droid** tab browses F-Droid's signed repository
 inside JukaHub and downloads APKs for inspection; a native ARM64 APK is added
@@ -86,14 +88,17 @@ The screen has four tabs ([player/apkstore.go](../player/apkstore.go)):
 
   The verdict is one of: **Native APK — try it (experimental)**, **Minecraft
   class pack (experimental)**, **Native entry, Java start — may not run**,
-  **Needs Android's Java runtime — can't run on AndroidRT** (with the reason and
-  the route that works instead, such as a PortMaster build or PortMaster's
-  GMLoader for GameMaker games — Java apps that carry helper libraries
-  included), **One piece of a split APK** (a `base.apk` or `split_config…` piece
+  **Java startup only — no screen yet** (the DEX interpreter runs the startup,
+  but there is no View/Canvas layer; the APK can be added from **Your APKs** as
+  a startup-only experiment and Play starts it, with the reason and the route
+  that works instead, such as a PortMaster build or PortMaster's GMLoader for
+  GameMaker games — Java apps that carry helper libraries included), **One piece of a split APK** (a `base.apk` or `split_config…` piece
   of an App Bundle install: it needs a single, universal APK), **Wrong CPU**
   (x86-only builds, and 32-bit-only `armeabi-v7a` builds: AndroidRT's loader
   takes 64-bit `arm64-v8a` libraries only) or **Not a readable APK**. A Java
-  app is never offered as something to try. A native launcher takes precedence
+  app is offered from **Your APKs**, not from a catalogue download: the store
+  writes its profile with no `mainLib` and `javaOnly: true`, and the runner takes the DEX path. A
+  native launcher takes precedence
   over a bundled SDL or other engine library, so such an APK can be tried even
   when its libraries also identify an engine that normally starts in Java.
 
@@ -101,7 +106,8 @@ The screen has four tabs ([player/apkstore.go](../player/apkstore.go)):
   `<data>/game-profiles/local/apkstore-<id>.json` (runtime `androidpak`; the
   manifest's NativeActivity library — `android.app.lib_name` X is `libX.so`,
   as Android maps it — or the discovered native entry as `mainLib`) and saves the
-  launcher icon as the game's cover. The game then appears on the **Games
+  launcher icon as the game's cover. A Java-only APK uses the same path with
+  an empty `mainLib`, `javaOnly: true` and the startup-only wording. The game then appears on the **Games
   Library's Android row** ([GAME_LIBRARY.md](GAME_LIBRARY.md#android-games))
   and in **Start → Games → Game Profiles**. Two APKs of one package (two
   versions of a game) get two profiles: the second id carries a short hash of
@@ -157,9 +163,11 @@ The screen has four tabs ([player/apkstore.go](../player/apkstore.go)):
   listed apps. **Download & check** verifies the selected APK against the
   signed index's SHA-256 and saves it in the APKs folder. The store then
   checks the actual package and native entry: an eligible ARM64 native APK is
-  added to Games; a Java app remains in **Your APKs** with its cannot-run
-  verdict. The downloaded app is not claimed to run until tested on the
-  handheld. The F-Droid Android client itself still needs Android.
+  added to Games, and a Java-only APK can be added from **Your APKs** as
+  **Java startup only — no screen yet**. Other incompatible APKs remain there
+  with their cannot-run verdict. The downloaded app is not claimed to run until
+  tested on the handheld. The F-Droid Android client itself still needs
+  Android.
 * **Runtime.** Whether AndroidRT is ready and which copy is in use (bundled
   with JukaHub, installed from its releases, or your own), with **Install**
   when there is none and **Update to …** when a newer release than the
@@ -190,7 +198,8 @@ for Linux machines and community firmware
 An `.apk` is a zip holding DEX bytecode, optional native libraries, and
 resources. Running it needs:
 
-* **ART** to execute the DEX — there is no interpreter for it in this app;
+* **ART** to execute the DEX — AndroidRT has a partial interpreter for an
+  activity's startup, but not ART's runtime, JIT or View/Canvas layer;
 * **bionic** for the native `.so` files — they are linked against Android's
   libc, not glibc, so a Linux loader cannot start them;
 * **the Android framework** — every app's lifecycle, resources, intents and
@@ -254,7 +263,9 @@ profile runtime](GAME_PROFILES.md) is the hub's side of exactly this path:
   (`arm64-v8a` wins, matching the A133P), which `.so` is the native entry
   (the manifest's `android.app.lib_name`, an exported activity entry found by
   the APK Store, or the largest library as a fallback), and a hard refusal
-  with a reason for packages that are pure Java/Dalvik or ship only x86 ABIs.
+  with a reason for packages that ship only x86 ABIs. A pure Java/Dalvik APK
+  has no native entry; the store can keep it as a startup-only profile (the
+  DEX interpreter runs its activity, with no screen yet).
 * **Staging.** The native subset (`lib/<chosen abi>`, `assets/`, `res/`,
   manifest, `resources.arsc`) is extracted into a bounded tmpfs staging dir
   (`$TMPDIR/jukahub-android/pak-<id>`, 512 MiB cap), so a small game's
@@ -269,8 +280,9 @@ profile runtime](GAME_PROFILES.md) is the hub's side of exactly this path:
   `JUKAHUB_ANDROID_STAGE` (a folder on the card) as the way round it.
 * **Launch.** AndroidRT (see [Where AndroidRT comes from](#where-androidrt-comes-from))
   is started as `loader <apk>` or via its own `launch.sh`, with `ANDROIDPAK_APK`, `ANDROIDPAK_STAGED`,
-  `ANDROIDPAK_MAINLIB`, `ANDROIDPAK_ABIS` and `ANDROIDPAK_RT` in the child
-  environment. The direct-loader form additionally gets `ANDROIDPAK_SHIMS`
+  `ANDROIDPAK_MAINLIB`, `ANDROIDPAK_ABIS`, `ANDROIDPAK_JAVA_HELPER` (a Java
+  profile's library, probed before the interpreter) and `ANDROIDPAK_RT` in the
+  child environment. The direct-loader form additionally gets `ANDROIDPAK_SHIMS`
   (the runtime's `shims/` directory, which the runner preloads with
   `RTLD_GLOBAL`) and a staged-first `LD_LIBRARY_PATH`, the same paths
   `launch.sh` arranges for itself. The first run's failure is captured:
@@ -307,7 +319,8 @@ with its own bionic ELF loader (NDK imports are versioned `@LIBC` symbols that
 glibc's `dlopen` refuses), gives it a Java side through its own JNI
 environment (below), drives NativeActivity and androidx GameActivity entry
 points, and presents through the firmware's SDL2 and EGL. The host smoke
-suite (305 assertions, plus the checks that need a real APK at hand) exercises the loader (and its harmless `loader --version`), the
+suite (452 passed cases with the APK corpus here; 440 and one skip without the
+Meritous APK) exercises the loader (and its harmless `loader --version`), the
 bionic compatibility layer, the service classes `getSystemService` answers
 (`tests/smoke/jniservices_test.c`), one real title's measured Java surface —
 Penguin Dash's APK is scanned for the framework names its library asks for and
@@ -360,9 +373,10 @@ card.
 
 ### The Java side: AndroidRT's JNI environment
 
-There is no Java VM on the device, but most NDK games still call Java through
-JNI (`activity->env`, `JNI_OnLoad`). AndroidRT answers those calls itself
-(`src/jni.h`, `src/jnienv.c`, `src/jnibase.c`):
+There is no full Android Java VM on the device, but most NDK games still call
+Java through JNI (`activity->env`, `JNI_OnLoad`), and a Java activity's startup
+can be interpreted. AndroidRT answers those calls itself (`src/jni.h`,
+`src/jnienv.c`, `src/jnibase.c`, and `src/dexvm.c` for the APK's own DEX):
 
 * **The JNI 1.6 function tables** (`JavaVM`, `JNIEnv`) over a small object
   model: classes registered by name whose methods and fields are written in
@@ -385,6 +399,33 @@ JNI (`activity->env`, `JNI_OnLoad`). AndroidRT answers those calls itself
   `Context.CONNECTIVITY_SERVICE` gets the same string. A service the device
   really has not (`sensor`, `location`, `bluetooth`, …) is still `null`, and
   says so once in the log.
+* **Settings that outlive a run.** `Context.getSharedPreferences(name, mode)`
+  is the store an app keeps its few lasting values in — sound on or off, the
+  chosen profile, a high score — and the runtime implements it for real
+  (`src/jnibase.c`): one instance per name for the whole run, as Android hands
+  back; the five typed getters and `contains`; and `edit()` with
+  `putString`/`putInt`/`putLong`/`putFloat`/`putBoolean`/`remove`/`clear`,
+  `commit()` writing the file before it returns and answering whether it
+  landed; `apply()` merges at once, so the next getter sees the value, and
+  hands the file to one background writer, whose queue is flushed when the
+  runtime exits (a process killed outright loses a write still in it, as
+  Android's `apply()` does). If that writer cannot be started, or the run is
+  already exiting, `apply()` writes on the calling thread rather than losing
+  the value. Values go to `<data>/shared_prefs/<name>.xml` in Android's own
+  element shapes (`<string>`, `<int value=…/>`, …), written to a temp file,
+  fsynced and renamed over the old one, so a cut halfway leaves the previous
+  settings and a second run reads back exactly what the first committed. A
+  `clear()` drops the puts staged before it, a null `putString` is a remove
+  (Android's `commitToMemory` removes a null value), and a commit with
+  nothing staged answers true without rewriting the card, so a title that
+  saves defensively pays nothing. A name that is a path (a separator or a
+  control character) is refused instead of joined into a path — spaces are
+  allowed, as Android allows them; a file over 1 MiB or one that cannot be
+  read is left alone and `commit()` answers false rather than overwriting it
+  with less. What the runtime cannot honour
+  says so in the log instead of pretending: change listeners are Java bytecode
+  and never run, `getStringSet` stores nothing and answers the caller's
+  default, and `getAll` has no `java.util.Map` class to return.
 * **The sound classes a title loads samples and music with.**
   `android.media.SoundPool` is real: it decodes the WAV effects a title ships
   (8- or 16-bit PCM, mono or stereo, any rate — resampled to 48 kHz stereo,
@@ -444,7 +485,9 @@ JNI (`activity->env`, `JNI_OnLoad`). AndroidRT answers those calls itself
   window existed. `dalvik/system/BaseDexClassLoader`,
   `InMemoryDexClassLoader` and the `DexClassLoader` fallback are real classes
   now; the classes they resolve are phantoms — named, inheriting, members
-  answering defaults — because there is still no bytecode interpreter.
+  answering defaults — because a class defined at run time cannot be handed
+  to the interpreter yet. The APK's own startup bytecode does run: see Tier 2
+  below.
   `Class.forName(name, false, loader)` consults the app's loader, `.Name` and
   `Name` are one class, and the three queries the caller dereferences
   (`get_safe_area`, `get_view_rect`, `get_clipboard`) answer real objects: no
@@ -513,7 +556,7 @@ JNI (`activity->env`, `JNI_OnLoad`). AndroidRT answers those calls itself
   `SDLActivity`'s order and asks Java for the Surface the way SDL's window
   code does. Julius (Caesar III) now reaches its own data-import code this
   way but has no game data in the corpus, and it is not counted as running.
-* **A Java-only title is refused by name.** Shattered Pixel Dungeon
+* **A Java-only title used to be refused by name; Tier 2 now runs its startup.** Shattered Pixel Dungeon
   (`com.shatteredpixel.shatteredpixeldungeon`, libGDX) loads its 3240 classes
   and binds `libgdx.so` with zero unresolved imports, but its activity is
   `AndroidLauncher` — Java bytecode extending `p` extending
@@ -523,10 +566,56 @@ JNI (`activity->env`, `JNI_OnLoad`). AndroidRT answers those calls itself
   only the app's Java would have started: a silent idle. The runner now
   classifies the manifest's activity through the APK's own DEX (`GameActivity`
   → drive it, `NativeActivity` → drive it, a framework `Activity` with nothing
-  native in between → refuse) and prints the reason, exit status 3, in under a
-  second. That is the honest answer for a bytecode title while there is no
-  DEX interpreter, and it is documented as out of Tier 1 scope rather than
-  hidden.
+  native in between → the DEX interpreter). The store now writes that profile
+  as **Java startup only — no screen yet** and accepts it from **Your APKs**;
+  it is no longer refused by name. Measured on the real 4.0.3 APK through the
+  runner: the activity's constructor completes, `onCreate` runs 24 interpreted
+  calls and 236 bytecode ops, and stops at
+  `java/util/regex/Pattern.compile(Ljava/lang/String;I)` — a missing framework
+  class, reported as `NoSuchMethodError` and exit status 1. An earlier run also
+  stopped on `java/util/HashSet`; it is now a real class (`add`, `contains`,
+  `remove`, `size`, `isEmpty`, `clear`, and an iterator, with string-content
+  and boxed-value equality; duplicate add, remove and isEmpty are covered by
+  the fixture, as are iterator/hasNext/next, clear, isEmpty after clear, and a
+  caught NoSuchElementException from an exhausted iterator), so the same
+  startup executes past it. This is the tested core, not the whole JDK class:
+  `HashSet(Collection)`, `addAll`, `removeAll` and `toArray` are not implemented.
+  `Pattern.compile` is the next measured item, not a built regex engine: the
+  APK's method table references `Pattern.compile(String)`,
+  `Pattern.compile(String,int)`, `Pattern.matcher`, `Pattern.split`, `Matcher.find`,
+  `Matcher.group`, `Matcher.matches` and `Matcher.reset`, and the run stops at
+  the first compile before any match. A minimal supporting surface is those
+  methods over the simple version-check patterns the APK carries (for example
+  `v[0-9]+`), not a full `java.util.regex` engine. `java/util/Random` is also
+  reported unknown, but its null result does not stop this startup. There is
+  still no View/Canvas/Resources layer, so no screen follows even if the
+  startup gets further.
+* **Tier 2: the DEX interpreter runs a Java title's startup (`src/dexvm.c`).**
+  The APK's `classes*.dex` is parsed and bound into the JNI object model, and
+  a launcher activity with no native entry is run as the app's own bytecode:
+  instance and static fields, virtual/direct/static dispatch (native methods
+  resolve through the JNI layer), arrays, exceptions and catch handlers,
+  static initialisers, `System.loadLibrary` from the staged `lib/<abi>`
+  folder, and the `onCreate` → `onResume` → `onPause` → `onStop` →
+  `onDestroy` lifecycle. `ANDROIDPAK_JAVA=off` disables the tier, and a title
+  that never calls `finish()` is stopped after `ANDROIDPAK_JAVA_SECONDS`
+  (default 10) because there is no window to keep up. What it is not: a UI.
+  There is no View/Canvas/Resources layer yet, so a Java app starts and
+  initialises but cannot draw; `invoke-custom` (Java 8 lambdas) and
+  `invoke-polymorphic` (MethodHandles) are unsupported, classes defined at
+  run time are still phantoms, and Java threads are not scheduled. Host proof: `tests/smoke/dexvm_test.c` runs a
+  real DEX through the interpreter (56 checks: loops, arrays, a six-word
+  `filled-new-array/range`, a wide `filled-new-array`, allocation, override
+  dispatch, a wide argument, sign
+  extension, caught `throw` and caught `1/0`, a typed handler before a
+  catch-all, encoded static values, a malformed 35c count, a NULL allocation,
+  an unsupported opcode, a failed `<clinit>`, array covariance, a framework
+  `invoke-static` with no receiver, a package-manager lookup, and a
+  packed-switch payload), and
+  `run-smoke.sh` launches a Java-only APK through the real runner. The other
+  four corpus titles below were not re-run for this pass; Shattered Pixel
+  Dungeon 4.0.3 is the one real APK that was, and its Tier 2 stop point is
+  recorded above (the table keeps its Tier 1 baseline).
 ### The APK corpus, measured title by title
 
 Every APK in the test corpus, classified from its manifest activity through the
@@ -534,7 +623,7 @@ APK's own DEX, then either run or refused. Frames are `eglSwapBuffers` lines
 from that run's log (the counter logs #1–#3, then every 60th, so each number is
 a floor, not an exact count). Unresolved is the loader's own count for that run.
 
-Twenty-five titles run and five are bytecode, refused by name. Every frame count below is the
+In the Tier 1 round twenty-five titles ran and five were bytecode, refused by name (Tier 2 now starts those five; see the Tier 2 note above). Every frame count below is the
 last `eglSwapBuffers` line of the named log (saved in the campaign's qemu work tree);
 `window` is the count of `eglCreateWindowSurface … native=ANativeWindow(…)` lines, so a
 row with `window 0` would not be a title that ran. Each log also reports
@@ -572,8 +661,11 @@ library imports nothing unresolved.
 | Cedinia (`cedinia.apk`) | `io.github.qarmin.cedinia`, `android.app.NativeActivity` | `r2-cedinia.log` | **960** / 20 s | 1 |
 | Luanti 5.18 (`net.minetest.minetest_5180000.apk`) | `net.minetest.minetest`, `net.minetest.minetest.MainActivity` | `lua-t.log` | **1,920** / 40 s | 1 |
 
-The five bytecode titles, each refused before any native code could start — exit status 3,
-the activity named, and the reason:
+The five bytecode titles in the Tier 1 round, each refused before any native code could
+start — exit status 3, the activity named, and the reason. Tier 2 now starts an
+activity whose class is in the APK's DEX; these measurements are kept as the
+Tier 1 baseline and were not re-run, except Shattered Pixel Dungeon, whose
+Tier 2 run is recorded above.
 
 | Title (APK) | Package, manifest activity | Log | Out-of-scope reason | Result |
 |---|---|---|---|---|
@@ -583,7 +675,7 @@ the activity named, and the reason:
 | Tensy (`se.voxelmanip.tensy_2.apk`) | `se.voxelmanip.tensy`, `se.voxelmanip.tensy.GameActivity` | `h-se.voxelmanip.tensy_2.log` | Java bytecode activity (`AndroidLauncher`/`GameActivity`), no native entry point | exit **3** |
 | Meritous (`net.asceai.meritous_4.apk`) | `net.asceai.meritous`, `net.asceai.meritous.MainActivity` | `h-net.asceai.meritous_4.log` | Java bytecode activity (`AndroidLauncher`/`GameActivity`), no native entry point | exit **3** |
 
-Re-run this round, all five still exit 3 before any native code runs: 0.39 s (Meritous),
+In that round all five exited 3 before any native code ran: 0.39 s (Meritous),
 0.57 s (Tensy), 0.57 s (GLXY), 0.72 s (Rocket Guardian) and 4.37 s for Shattered Pixel
 Dungeon on a cold APK cache — those wall clocks include the harness's own unzip and the
 loader's APK indexing, which is why the first run of a large APK is slower. Each prints:
@@ -596,6 +688,9 @@ rebuilt loader to show the earlier numbers still hold: Cedinia 960 frames / 20 s
 load rather than with the runtime). All four kept a non-null window, 0 unresolved
 symbols and no panic; the table's numbers stay the numbers of the logs it names.
 
+
+The Tier 1 refusal looked like this (Tier 2 replaces it with the interpreter's
+line when the class is in the DEX):
 
 ```
 [androidrt] <package>: activity <class> is Java bytecode, not a NativeActivity or
@@ -768,7 +863,9 @@ launcher gap: `libnethack.so` contains no `ANativeWindow`, no `egl*` and no `SDL
 symbol at all — its only exports are `Java_com_tbd_forkfront_NetHackIO_RunNetHack`
 and `…SaveNetHackState`, and ForkFront draws every cell in Java. Starting those
 engines would mean running their Java UI, which is a bytecode interpreter, not a
-launch kind. They stay refused by name.
+launch kind. Tier 2 can start their Java now, and the store can add them as
+**Java startup only — no screen yet**; with no View/Canvas layer ForkFront
+still cannot draw, so the profile never claims they run.
 
 ### The null native window, and where it came from
 
@@ -825,7 +922,7 @@ exactly like the DEX index's answers, inside the smoke suite.
 ### The smoke suite's Linux half, and the three defects the skip hid
 
 `tests/smoke/run-smoke.sh` used to end on this machine with "SKIP: bionic
-loader, looper/input and present-layer suites need Linux" after 59 cases — the
+loader, looper/input and present-layer suites need Linux" after 48 cases — the
 MinGW subset. Building the Linux half for the first time found three real
 defects, all now fixed:
 
@@ -862,24 +959,36 @@ The measured run this round, on Ubuntu 24.04 in WSL (gcc 13.3, binutils 2.42,
 file 5.45):
 
 ```
-== smoke: 305 passed, 0 failed, 0 skipped (logs in …/tests/smoke/tmp) ==
+== smoke: 452 passed, 0 failed, 0 skipped (logs in …/tests/smoke/tmp) ==
 ```
 
-Exit 0. The previous round ended at 299 passed with 0 skipped; this round added
-the AAudio read assertions to the shim's section — a capture read is refused with
-`AAUDIO_ERROR_UNIMPLEMENTED` rather than answered with silence, and a handle that
-is not a stream is rejected — and the Java-shell launch rule added two launch-kind
-assertions (a Java activity whose library carries SDL is SDL2; the same activity
-without those symbols is still refused), and this pass added the by-shape Java
-answers to the DEX-loader test (the shell activity's path getters, panel size and
-density), so the suite now reports 305. It covers the bionic loader (ELF reader against real libc/libm/libz,
-the APS2 decoder, NDK-stub games, the trap/zero/strict policies), the
+Exit 0. The Meritous APK is in `tmp/apkstore-trial` for this run. Without it
+the suite reports 440 passed / 0 failed / 1 skipped and exits 2, because a
+skip is never counted as a pass; the Java fixture's 56 checks still run either
+way. This round added
+the SharedPreferences section — the platform store driven through the `JNIEnv`
+tables, then the same binary run a second time with `--prefs-reload`, so a
+setting committed by one process and read by the next is measured rather than
+claimed — and the services test now opens two preference files, checks
+Android's own XML element shapes, refuses a path-looking name, and drives
+`apply()`: the value is readable the moment it returns, a commit that follows
+writes the newer map rather than dropping the applied key, and a write still
+queued on a second file at process exit is flushed for the next run; a third
+run drives `apak_prefsFlush()` itself — the function the runner calls before
+`_exit` — and checks the inline fallback an apply() takes with the writer
+stopped. That run reports 90 checks in its first phase (89 on the Windows
+subset, where a `stat`-based check is compiled out), 59 after the restart,
+and 51 in the flush-mode run; 3 of those 51 are the new flush checks. The
+suite reports 452. It covers the bionic loader (ELF reader against real
+libc/libm/libz, the APS2 decoder, NDK-stub games, the trap/zero/strict
+policies), the
 `android_native_app_glue` looper/input/choreographer contract, the EGL present
 layer against the mock libEGL/libgbm/libdrm (gbm, native, stock-firmware
 defaults, the SDL-hosted backend and both automatic fallbacks), and the
 ALooper/AInputQueue, surface and OpenSL ES probes all executing their
 assertions. The MinGW subset is untouched and still passes when it is asked for
-(`ANDROIDRT_SMOKE_WSL=no`: 59 passed, 0 failed).
+(`ANDROIDRT_SMOKE_WSL=no`: 48 passed, 0 failed, 1 skipped — the Linux half
+it cannot run — exit 2).
 
 #### What the suite fails on: three deliberate breaks, one group each
 
@@ -893,10 +1002,28 @@ each followed by the whole suite, then reverted:
 | looper/input | `looper.c`: `ALooper_pollOnce` returns `ident + 1` for a ready fd | the probe's own `[input-probe] FAIL: pollOnce returns the fd's ident, fd, events and data`, `FAIL: pollAll reports LOOPER_ID_INPUT with the attached data`, then `FAIL: looper + input queue contract (exit 1, wanted 0)` and `FAIL: the looper/input probe ran every assertion` | 1 |
 | present layer | `eglpresent.c`: the native backend hands EGL `P.nativeWindowValue` again — the title's window is withheld, exactly the bug fixed earlier | mock log `eglCreateWindowSurface config=0 native=null ((nil))`, then `FAIL: native backend hands EGL the title's own window` and `FAIL: and never a null native window` | 1 |
 
-Each revert returned the suite to 290 passed / 0 failed / 0 skipped / exit 0.
+With those breaks reverted the suite is green; on this tree it reports 452
+passed / 0 failed / 0 skipped / exit 0 (the Meritous APK is present in the
+corpus). Without that APK the same tree reports 440 / 0 / 1 and exits 2.
+
 The third row is why `present-native` asserts both directions: the window that
 reached EGL (`native=ANativeWindow(1280x720)`) *and* that `native=null` is
 absent, so a withheld window cannot pass by producing some other pointer.
+
+The SharedPreferences work was proved the same way this round: taking
+`commit()`'s snapshot before it merged (an older map written over a newer one)
+failed `commit() wrote the newer map: neither the applied nor the committed key
+is lost` in the first phase, and making the writer drop its queue with the exit
+flush disabled failed `an apply() still queued at process exit was flushed to
+the card — missing` in the reload phase. Both were reverted before the run
+above.
+
+This pass added a direct proof of the standing flush check: with
+`apak_prefsFlush()` temporarily a no-op, three `--prefs-flush` runs failed
+`apak_prefsFlush() wrote the queued apply() to the card` (and its fallback
+check), while the first phase's `apply() is readable the moment it returns` and
+`contains()` assertions still passed. The no-op was reverted before the runs
+above.
 
 The looper/input group gained a case from this: the probe prints its own verdict,
 so `PASS: the looper/input probe ran every assertion` now pins that it reached the
@@ -919,9 +1046,9 @@ the window (`[androidrt][sdl] getNativeSurface answered a Surface with window
 `INCOMPLETE: … the suite is not green` and **exit 2** (a failing case exits 1).
 The Windows subset no longer exits 0 either — it prints the same INCOMPLETE
 notice naming what did not run and exits 2. Both were measured this round:
-`ANDROIDRT_SMOKE_WSL=no` → 59 passed, 0 failed, 1 skipped, exit 2;
+`ANDROIDRT_SMOKE_WSL=no` → 48 passed, 0 failed, 1 skipped, exit 2;
 `ANDROIDRT_SMOKE_WSL=NotADistro` → `NOTE: no Linux host with cc/readelf/file in
-WSL (tried NotADistro)` → 59 passed, 0 failed, 1 skipped, exit 2.
+WSL (tried NotADistro)` → 48 passed, 0 failed, 1 skipped, exit 2.
 
 * **Penguin Dash runs again, and what looked like a hang was not the runtime.**
   `com.anathemasit.penguindash` is a NativeActivity title whose entry blocks
@@ -1145,7 +1272,7 @@ is chosen like `auto`). The first device run's `[androidrt][present] backend
 |----------|---------|
 | **Container integration (Waydroid)** — Android runs in a container on the device kernel. | **Install only in JukaHub today.** The APK Store detects Waydroid (binary + binder device) and installs APKs into it; the earlier engine that listed and launched container apps through a display bridge (`android.go`) is no longer in the tree. A stock TrimUI kernel has no binder device. |
 | **QEMU / full emulation** | Not viable. There is no KVM on the handheld, so it is software emulation on a 1.8 GHz A53: single-digit FPS, plus the system image's RAM. |
-| **A custom ART/Dalvik interpreter** | Out of scope. DEX execution is the smaller half; the framework, bionic and SurfaceFlinger are the rest. |
+| **A custom ART/Dalvik interpreter** | **A narrow DEX interpreter ships for startup only** (`src/dexvm.c`): it runs the launcher activity's own bytecode against the JNI object model, then stops at the missing framework (no View/Canvas/Resources, partial reflection and collections). A full ART replacement is still out of scope — the framework, bionic and SurfaceFlinger are the rest. |
 | **AndroidPak — NDK games via AndroidRT** | **Shipped; experimental.** The hub triages APKs, stages the native subset to tmpfs and launches AndroidRT — bundled with JukaHub's TrimUI packages, or installed from its releases by the APK Store — with its own bionic loader, JNI environment and SDL2/EGL present layer. Penguin Dash v0.5.0 raced on a Smart Pro with physical A, B, stick and X controls; B exited cleanly. Sound and other titles remain unverified ([GAME_PROFILES.md](GAME_PROFILES.md), [AndroidRT](../player/androidrt/README.md)). |
 | **Sideloading APKs into the container** | **Shipped in the APK Store.** The package is read and triaged first; `waydroid app install <file>` gets a validated path. |
 | **Full Android firmware** | **Available for the original Smart Pro.** [GammaOS Core Beta 3](https://github.com/TheGammaSqueeze/GammaOSCore/releases/tag/beta3_a133p) boots Android 13 from microSD. It can run ordinary APKs through Android itself, subject to app and device compatibility. JukaHub's stock-Linux build does not run in that Android session. |
@@ -1185,17 +1312,20 @@ is chosen like `auto`). The first device run's `[androidrt][present] backend
 
 ## Limits
 
-* AndroidRT runs native (NDK) apps and games only; Java apps and the engines that start
-  in Java (Unity, Unreal, Godot, GameMaker, LÖVE, SDL, Cocos2d-x) cannot run
-  on it, and the store says so instead of offering them — with the route that
-  works instead where there is one (a PortMaster build, PortMaster's GMLoader
-  for GameMaker games). JukaHub's own Java (Tools → Java, [JAVA.md](JAVA.md))
-  runs desktop `.jar` programs and J2ME phone games, but it cannot run an
-  APK's DEX code, and AndroidRT does not try to fake an Android Java VM. Real
-  Android apps need a full Android system: the separate GammaOS Core
-  boot on the original Smart Pro, or Waydroid on Linux with a binder kernel.
-  Installing OpenJDK on stock TrimUI would not execute APK DEX code or provide
-  Android's app framework, package manager, graphics and system services.
+* AndroidRT runs native (NDK) apps and games, and it can start a Java
+  activity's own startup through the DEX interpreter. That startup tier has no
+  View/Canvas/Resources layer, so a Java app has no screen and is offered only
+  as **Java startup only — no screen yet**; the engines that draw through the
+  Java View layer (Unity, Unreal, Godot, GameMaker, LÖVE, SDL, Cocos2d-x) still
+  cannot run, and the store says so — with the route that works instead where
+  there is one (a PortMaster build, PortMaster's GMLoader for GameMaker games).
+  JukaHub's own Java (Tools → Java, [JAVA.md](JAVA.md)) runs desktop `.jar`
+  programs and J2ME phone games, but it is not what runs an APK's DEX code;
+  `src/dexvm.c` is. A real Android screen and full app support still need a
+  full Android system: the separate GammaOS Core boot on the original Smart
+  Pro, or Waydroid on Linux with a binder kernel. Installing OpenJDK on stock
+  TrimUI would neither execute APK DEX code nor provide Android's app
+  framework, package manager, graphics and system services.
 * Memory is shared with everything else on a 1 GB device: a launch that would
   not leave the hub alive is refused with the numbers.
 * **One game has been played on hardware.** Penguin Dash v0.5.0 reached its main

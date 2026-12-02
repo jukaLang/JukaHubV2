@@ -100,6 +100,13 @@ they were, and Select still opens the menu. The choice is the
   button rows side by side, real bold and monospace code, soft shadows and
   round avatars, with every line set on one baseline.
   [CSS_SUPPORT.md](../player/CSS_SUPPORT.md) lists exactly what is drawn.
+* Decode a page's pictures in process — PNG, JPEG, GIF, BMP, SVG and WebP —
+  so a WebP hero picture or card photo draws even where SDL_image has no
+  libwebp: a Windows `SDL2_image.dll` without `libwebpdemux-2.dll`, or stock
+  Smart Pro firmware (`player/webpbuiltin.go`). AVIF is the one format still
+  not decodable (Go ships no AVIF decoder and that SDL_image has no libavif),
+  so the reader does not choose it from a `<picture>` and falls through to the
+  page's WebP or JPEG source.
 * Draw older and simpler pages the way a desktop browser does: table
   colours, widths, borders, padding, spacing and background pictures written
   as HTML attributes (`bgcolor`, `width`, `border`, `cellpadding`,
@@ -140,9 +147,10 @@ they were, and Select still opens the menu. The choice is the
   find-in-page).
 * Layer the page like a browser in the cases a modern page leans on: a hero's
   heading and buttons (`relative z-10`) stay over its `absolute inset-0`
-  picture, which fills the hero instead of keeping its own height; a "Sale"
-  or duration badge written as an absolutely positioned `<span>` sits on the
-  card's corner instead of reading as a word before it; a `-z-10` picture in
+  picture, which fills the hero instead of keeping its own height, and the
+  badge, figure or video it floats or holds rises over that picture with it; a
+  "Sale" or duration badge written as an absolutely positioned `<span>` sits
+  on the card's corner instead of reading as a word before it; a `-z-10` picture in
   an `isolate` section shows over the section's colour; a pinned sticky
   header keeps its absolutely positioned logo, badges and floated parts; and
   a carousel's frame clips the captions of the slides inside its track.
@@ -569,11 +577,17 @@ it, built to admit full desktop and phone browsers and turn away everything
 else. A browser without JavaScript is sent to "turn on JavaScript"; one that
 does run scripts but is not a full browser — scrapers, headless tools, and this
 reader's small engine (see [JavaScript](#javascript)) — fails the check the same
-way, or is sent to the "unusual traffic" puzzle. Passing it would mean
-disguising the reader as Chrome, which is exactly what the check exists to
-catch, so the reader does not try. It recognises Google's answer before running
-any of its scripts — they would only spend the page's script budget to end on
-the same wall — and shows a card instead:
+way, or is sent to the "unusual traffic" puzzle. The reader already sends a
+current Chrome user-agent and Chrome's client hints, so this is not something
+one more identity header buys: the check runs inside the page's own script
+environment and against the connection it arrives on. From a flagged address
+Google answers a plain request with a 200 at `/search` whose only usable part
+is a meta refresh to its "enable JavaScript to use search" page, and a desktop
+Chrome on that same connection can be sent to Google's `/sorry` CAPTCHA too.
+Passing either means disguising the reader as Chrome, which is exactly what the
+check exists to catch, so the reader does not try. It recognises Google's
+answer before running any of its scripts — they would only spend the page's
+script budget to end on the same wall — and shows a card instead:
 
 * On the handheld, **Search on Brave Search** runs the same words there;
   **Always use Brave Search** also makes it the search engine; **Change engine**

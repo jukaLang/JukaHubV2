@@ -607,7 +607,9 @@ and quits: `../scenes/1280x720/<scene>.png` and
 `../scenes/960x720/<scene>.png`. It is a walk of the real pages, not the
 README tour, so it is the quick way to see what a layout change did to all of
 them. The Browser is included because `main.go` injects its scene before the
-window opens; the Exit scene is skipped because opening it quits. Sheets, the
+window opens and its page is waited out — scripts, pictures and web fonts still
+on the wire delay the capture (up to 20 s), so its PNG is the page, not the
+loading card. The Exit scene is skipped because opening it quits. Sheets, the
 Start menu and Quick Settings are drawn over a scene rather than being scenes,
 so they are not in the dump. On a machine without a display, run it with
 `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy`; the parent starts one child per

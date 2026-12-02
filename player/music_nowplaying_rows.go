@@ -33,7 +33,7 @@ func musicNowPlayingRows() []musicSettingsRow {
 		return nil
 	}
 	return []musicSettingsRow{
-		{msRowNowVisualizer, "Full-screen visualizer", "A shows it; Left/Right here pick one of the ten styles."},
+		{msRowNowVisualizer, "Full-screen visualizer", "A shows it; Left/Right here pick one of the sixteen styles (the last six are lyric stages)."},
 		{msRowNowLyrics, "Lyrics", "The song's lyrics over the artwork: a .lrc file beside it, or the lyrics stored inside."},
 		{msRowNowSleep, "Sleep timer", "Stop playing after 15, 30 or 60 minutes."},
 		{msRowNowShuffle, "Shuffle", "Play the list in a random order, starting from the song playing now."},

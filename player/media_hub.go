@@ -203,13 +203,17 @@ const (
 // mediaCard is one thumbnail card, with every string it draws measured out of
 // the frame loop: the strings are built when the list changes, never per frame.
 type mediaCard struct {
-	video    VideoInfo
-	title    string
-	meta     string
-	detail   string
-	duration string
-	art      [2]string
-	progress float64
+	video VideoInfo
+	title string
+	meta  string
+	// metaShort says the same thing in fewer glyphs, for a card too narrow
+	// for meta (mediaCardLine). It drops nothing unless meta cannot be said
+	// whole; "2 seasons · 2 eps · 1h 57m" for a narrow show card.
+	metaShort string
+	detail    string
+	duration  string
+	art       [2]string
+	progress  float64
 
 	downloaded bool
 	favorite   bool
@@ -1405,6 +1409,9 @@ func mediaCardFromVideo(v VideoInfo, ctx mediaCardContext) mediaCard {
 		title: strings.TrimSpace(v.Title),
 		meta:  resultMetaLine(v),
 	}
+	// The channel alone is what a narrow card keeps: it is the fact that says
+	// who made the video, where a view count is the first thing to go.
+	c.metaShort = dlFirstNonEmpty(v.Uploader, v.Channel)
 	if c.title == "" {
 		c.title = mediaTitleFromURL(url)
 	}

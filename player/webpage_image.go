@@ -1559,6 +1559,12 @@ func drawWebImage(r *sdl.Renderer, config *Config, doc *webDocument, im webImage
 	tex, err := img.LoadTextureRW(r, rwops, false)
 	rwops.Close()
 	if err != nil || tex == nil {
+		// SDL_image cannot read everything (WebP without libwebp on Windows
+		// or on stock handheld firmware): the same bytes go through Go's
+		// decoders before the box becomes a placeholder.
+		tex = webGoTexture(r, data, webPicturePixelLimit())
+	}
+	if tex == nil {
 		drawWebImagePlaceholder(r, config, rect)
 		return
 	}

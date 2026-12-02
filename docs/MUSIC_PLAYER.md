@@ -23,7 +23,7 @@ remaining gaps are worth closing.
 | Long form | 1/16×–2× speed (pitch kept; the position and the saved resume point count in the track's own time), sleep timer (15/30/60 min, exits playback at zero), resume for files of 8 minutes or more. On a pad **Start** in the player opens them, with lyrics, shuffle, repeat and the full-screen visualizer: the Audio panel's *Now playing* rows |
 | Lyrics | A `.lrc` file next to the track; the active line and its neighbours are drawn in the artwork square. Without a timed `.lrc`, the lyrics stored inside the file (ID3 USLT, a FLAC/Vorbis `LYRICS` or `UNSYNCEDLYRICS` comment, MP4 `©lyr`) are used: timed when they carry LRC timestamps, otherwise spread evenly over the song. An `.lrc` without timestamps scrolls the same way |
 | Radio | The **Radio** shelf: the free Radio Browser directory (top stations, by country, by genre, search) and your saved stations (see [Radio](#radio)) |
-| Visuals | The real spectrum of what is heard in the artwork tile, and ten full-screen visualizers drawn from a 1024-point FFT in four Bayer-dithered shades (see [Visualizers](#visualizers)) |
+| Visuals | The real spectrum of what is heard in the artwork tile, and sixteen full-screen visualizers — ten of the sound, six lyric stages — drawn from a 1024-point FFT in four Bayer-dithered shades (see [Visualizers](#visualizers)) |
 | Layouts | Auralis Pro (artwork card), StockOS (list first) and **iPod**: click-wheel menus over every source, 38 four-shade themes, six screen transitions, dithered album art and the wheel's tick (see [iPod layout](#ipod-layout)) |
 | Sound | 31-band PEQ with JukaHub's and the iPod's presets, AutoEQ headphone profiles (see [AutoEQ](#autoeq)), Tape Mode and stereo effects (see [Sound effects](#sound-effects)) |
 | Servers | Navidrome (Subsonic) and Jellyfin: browse, stream through a cache, Download Offline, Jellyfin films and series; Last.fm and ListenBrainz scrobbling with an offline queue ([MUSIC_SERVERS.md](MUSIC_SERVERS.md)) |
@@ -117,15 +117,27 @@ Reducer and Vocal Booster.
 
 **Start** (or **V**) in Auralis Pro and StockOS, Y on the iPod's Now Playing,
 or Extras › Visualizers. Left/Right change the visualizer, **Y** (or **D**)
-the dithering. All ten read the sound the speaker is playing (not the decoder
-a second ahead), through a 1024-point FFT folded into 48 bands, the VU level
-and peak of each channel, the waveform and a beat detector:
+the dithering. All sixteen read the sound the speaker is playing (not the
+decoder a second ahead), through a 1024-point FFT folded into 48 bands, the VU
+level and peak of each channel, the waveform and a beat detector:
 
 Cassette Deck (turning reels and a 28-segment LED meter), Stereo VU Meter,
 Sonic Vortex, Phosphor Scope (an X-Y trace), Spectrum Matrix, Cyber Horizon,
 Liquid Metal, Chladni Plate, Star Warp and LCD Plasma. They are drawn at 320
 pixels wide and scaled up square; with dithering on they use the theme's four
 shades in a Bayer pattern, like an old LCD.
+
+The last six are **lyric stages**: they set the synced line over the same
+picture, one letter at a time, and read the track's `.lrc` as well as its
+sound. Aurora Script (curtains of light behind a wave of letters), Neon
+Karaoke (a synthwave floor whose line fills word by word), Particle Choir (a
+column of voices per band, with letters lifted by the melody), Holo Grid (a
+sonar ring and a scanline tear on every beat), Vapor Bloom (a spectrum fan
+under a chromatic split) and Prism Type (spectrum arcs, letters popping to
+their own band). The words are set in the big face over a soft dip in the
+picture, the next line waits quieter below, a line too long for one row is
+wrapped and scaled as a block, and a track with no lyrics says so in place of
+an empty stage. Nothing is allocated per frame; see `player/lyricsviz.go`.
 
 ## Music games
 
@@ -328,7 +340,7 @@ Brick (NextUI) and Android handhelds. What it has and where JukaHub has it:
 | Last.fm QR sign-in, offline scrobble cache | Last.fm (QR), ListenBrainz, the servers' own counts; `scrobbles.json` waits for a connection |
 | 10-band EQ, offline AutoEQ database | 31-band PEQ with the iPod presets; AutoEQ with the kept index |
 | Speed 1/16×–1.5×, Walkman Tape Mode, reverb, ping-pong delay, chorus, flanger | Sound effects (above), speed 1/16×–2× |
-| 10 Bayer-dithered visualizers on a 1024-point FFT | The same ten (above) |
+| 10 Bayer-dithered visualizers on a 1024-point FFT | The same ten, plus JukaHub's six lyric stages |
 | File manager: delete, rename, copy, move, info | Browse Files (the Files screen) and the context menu's Rename, Delete and Info |
 | Video subtitles and audio track switching | The video player's subtitle and audio track pickers |
 | USB file transfer while running | Settings → Network → USB file transfer (MTP) |

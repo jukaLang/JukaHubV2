@@ -137,6 +137,20 @@ func apkStoreBuildProfile(info apkStoreInfo, roots []string) (GameProfile, error
 	title := apkStoreClipBytes(strings.TrimSpace(info.Label), apkStoreTitleMaxBytes)
 	notes := "Added by the APK Store from " + filepath.Base(info.Path) + ". AndroidRT runs native Android games experimentally; " +
 		"if this one stops, its launch log names what is missing (docs/ANDROID.md)."
+	if info.Tier == apkTierJava {
+		notes = "Added by the APK Store from " + filepath.Base(info.Path) + ". AndroidRT starts this app's Java startup " +
+			"code but has no View/Canvas layer yet, so there is no screen. A launch stops after a few seconds and its " +
+			"log names the first exception, unsupported opcode or missing API (docs/ANDROID.md)."
+	}
+	mainLib := info.MainLib
+	javaOnly := info.Tier == apkTierJava
+	if javaOnly {
+		// A Java-tier APK may still carry helper .so files; they are not the
+		// entry. The profile keeps the entry empty and carries the helper
+		// separately; the runner probes it for SDL before choosing the
+		// interpreter, so a genuine native shell keeps its native start.
+		mainLib = ""
+	}
 	p := GameProfile{
 		SchemaVersion: gameProfileSchemaVersion,
 		ID:            apkStoreProfileIDFor(info),
@@ -144,7 +158,8 @@ func apkStoreBuildProfile(info apkStoreInfo, roots []string) (GameProfile, error
 		Runtime:       gameRuntimeAndroidPak,
 		Dir:           dir,
 		Executable:    filepath.Base(info.Path),
-		MainLib:       info.MainLib,
+		MainLib:       mainLib,
+		JavaOnly:      javaOnly,
 		Notes:         notes,
 	}
 	if err := validateGameProfile(&p); err != nil {

@@ -51,6 +51,15 @@ type webVideoPos struct {
 	Clip           sdl.Rect
 	HasClip        bool
 	Opacity        float64
+	// Boxes is the box chain the play card was laid out in: the relatively
+	// positioned element a card belongs to is found from it, so a lifted
+	// element can paint the card with itself (webLiftPositioned).
+	Boxes []int
+	// Lifted marks a card painted inside its relatively positioned element's
+	// lifted layer instead of in the page's own video pass (webpage.go); the
+	// page entry stays, with its page rectangle, for the card's hit and its
+	// thumbnail decode.
+	Lifted bool
 }
 
 // webSourceRe pulls the src of the first <source> child of a raw element.
@@ -424,6 +433,7 @@ func (l *webLayouter) layoutVideo(b webBlock, padX, contentW int32) {
 		ObjectPosition: b.Style.ObjectPosition,
 		Invisible:      b.Style.Invisible,
 		Opacity:        webPaintOpacity(b.Style),
+		Boxes:          append([]int(nil), b.Boxes...),
 	})
 	for i := int32(0); i < slots && len(layout.Rows) < webMaxRows; i++ {
 		layout.Rows = append(layout.Rows, webRow{Y: (idx + i) * rowH})

@@ -18416,7 +18416,9 @@ func drawWebPageContent(r *sdl.Renderer, config *Config, doc *webDocument, layou
 	// own their reserved rows and draw before the text rows.
 	for i := range layout.Videos {
 		v := layout.Videos[i]
-		if v.Invisible {
+		if v.Invisible || v.Lifted {
+			// A lifted one is painted with its positioned element, in the top
+			// layers' pass (webLiftPositioned).
 			continue
 		}
 		y := rect.Y + v.Rect.Y - offset

@@ -20,13 +20,14 @@ func TestApkStoreNativeLauncherBeatsBundledEngine(t *testing.T) {
 	}
 }
 
-func TestApkStoreJavaEngineStillNeedsAndroid(t *testing.T) {
+func TestApkStoreJavaEngineIsAddableStartupOnly(t *testing.T) {
 	for _, engine := range []string{apkEngineSDL, apkEngineGodot, apkEngineUnity} {
 		in := apkStoreVerdictInput{
 			ChosenABI: "arm64-v8a", Engine: engine, HasCode: true, Launcher: "org.libsdl.app.SDLActivity",
 		}
-		if tier, _, _ := apkStoreVerdict(in); tier != apkTierJava || tier.canAdd() {
-			t.Errorf("Java-started %s = %v, want a non-addable Java APK", engine, tier)
+		tier, verdict, _ := apkStoreVerdict(in)
+		if tier != apkTierJava || !tier.canAdd() || verdict != apkJavaVerdict {
+			t.Errorf("Java-started %s = %v (%q), want an addable startup-only Java APK", engine, tier, verdict)
 		}
 	}
 }
@@ -40,8 +41,8 @@ func TestApkStoreNativeEntryBehindJavaLauncherIsExperimental(t *testing.T) {
 		t.Errorf("Java subclass with native entry = %v (%q), want addable native (entry found is tryable)", tier, verdict)
 	}
 	in.Entry = apkEntryNone
-	if tier, _, _ := apkStoreVerdict(in); tier != apkTierJava || tier.canAdd() {
-		t.Errorf("Java subclass without native entry = %v, want Java-only", tier)
+	if tier, verdict, _ := apkStoreVerdict(in); tier != apkTierJava || !tier.canAdd() || verdict != apkJavaVerdict {
+		t.Errorf("Java subclass without native entry = %v (%q), want addable startup-only", tier, verdict)
 	}
 }
 

@@ -1625,6 +1625,10 @@ type mlibGroup struct {
 	items   []int
 	newest  int64
 	seasons int
+	// runtime is the group's known playing time in seconds: the sum of its
+	// episodes' or songs' durations, from the files the index has probed. A
+	// card says "48 min" for an album and "18 h" for a show.
+	runtime float64
 }
 
 // mlibRef is one card of the Recently added row: a video (item), or an album
@@ -1779,8 +1783,11 @@ func mlibBuildModel(items []mlibItem, resume map[string]mlibResume) *mlibModel {
 		}
 		g.seasons = len(seasons)
 		for _, i := range g.items {
+			if d := m.items[i].Duration; d > 0 {
+				g.runtime += d
+			}
 			if g.art != "" {
-				break
+				continue
 			}
 			g.art = m.items[i].Art
 		}
@@ -1805,8 +1812,11 @@ func mlibBuildModel(items []mlibItem, resume map[string]mlibResume) *mlibModel {
 			return m.items[x].Path < m.items[y].Path
 		})
 		for _, i := range g.items {
+			if d := m.items[i].Duration; d > 0 {
+				g.runtime += d
+			}
 			if g.art != "" {
-				break
+				continue
 			}
 			g.art = m.items[i].Art
 		}

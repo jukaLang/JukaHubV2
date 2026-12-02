@@ -305,7 +305,8 @@ func TestOldBitsFallbackAsksTheHubForItsLauncher(t *testing.T) {
 	script := oldBitsLauncherScript(oldBitsInstalledGame{Title: "Futurama", Dir: dir, Exe: filepath.Join(dir, "futurama")})
 	generated := filepath.Join(root, "Futurama.sh")
 	for _, want := range []string{
-		"LB_ROOT='" + root + "' bash '" + gen + "' 'futurama' 'Futurama'",
+		// The generator is the Hub's own script: it gets the intro switch too.
+		"LB_ROOT='" + root + "' LB_NO_INTRO=1 bash '" + gen + "' 'futurama' 'Futurama'",
 		"if [ -f '" + generated + "' ]; then",
 		// The Hub's own launcher is run the way the Hub runs it: the three
 		// folders it exports, LB_NO_INTRO so it skips the intro video, and
@@ -516,6 +517,74 @@ func TestOldBitsHubExitListsTheGamesJustInstalled(t *testing.T) {
 	}
 	if got := oldBitsHubExit(filepath.Join(ports, "Some Port.sh")); got != "" {
 		t.Fatalf("a port's exit was read as the Hub's: %q", got)
+	}
+}
+
+// AtomicWrite used to leave a .bak of every launcher it rewrote in the Ports
+// folder, and a game that was removed took only its .sh with it, so the
+// folder listed backups of games that no longer exist (JH-W242BR). The
+// launchers are generated text, so no backup belongs beside them.
+func TestOldBitsSyncLaunchersKeepsNoBackups(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+
+	ports := filepath.Join(portMasterSDRoot, "Ports")
+	dir := filepath.Join(ports, oldBitsLauncherFolder)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	games := filepath.Join(portMasterSDRoot, "oldbits")
+	writeOldBitsELF(t, filepath.Join(games, "futurama", "futurama"))
+
+	// A backup an earlier build left for a game that is gone, and a .bak that
+	// is not JukaHub's launcher.
+	stale := filepath.Join(dir, "OldBits - Desa.sh.bak")
+	if err := os.WriteFile(stale, []byte("#!/bin/bash\n"+oldBitsLauncherDirMark+filepath.Join(games, "desa")+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "notes.sh.bak")
+	if err := os.WriteFile(other, []byte("a user file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	oldBitsSyncLaunchers()
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("the stale launcher backup is still there: %v", err)
+	}
+	if baks, _ := filepath.Glob(filepath.Join(dir, oldBitsLauncherPrefix+"*.bak")); len(baks) != 0 {
+		t.Fatalf("launcher backups were left behind: %v", baks)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatalf("a file JukaHub did not write was removed: %v", err)
+	}
+}
+
+// The Hub's own intro video is not wanted on a launch JukaHub made: a game
+// takes its launcher, which sets LB_NO_INTRO=1, and the Hub itself (opened to
+// install or remove games) gets it in the launch environment (JH-W242BR).
+func TestOldBitsHubLaunchSkipsTheIntro(t *testing.T) {
+	env := oldBitsHubLaunchEnv("/mnt/SDCARD/Ports/OldBits Hub.sh")
+	if env["LB_NO_INTRO"] != "1" {
+		t.Fatalf("hub launch env = %v, want LB_NO_INTRO=1", env)
+	}
+	if env := oldBitsHubLaunchEnv("/mnt/SDCARD/Ports/OldBits/OldBits - Futurama.sh"); env != nil {
+		t.Fatalf("a game launcher got the Hub's launch env: %v", env)
+	}
+	// mergeGameProfileEnv is how the plan carries it, and it must replace an
+	// inherited value rather than add a second one.
+	merged := mergeGameProfileEnv([]string{"HOME=/", "LB_NO_INTRO=0"}, env)
+	found := 0
+	for _, kv := range merged {
+		if kv == "LB_NO_INTRO=1" {
+			found++
+		}
+		if kv == "LB_NO_INTRO=0" {
+			t.Fatalf("the inherited value survived: %v", merged)
+		}
+	}
+	if found != 1 {
+		t.Fatalf("merged env = %v, want one LB_NO_INTRO=1", merged)
 	}
 }
 

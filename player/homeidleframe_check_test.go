@@ -64,7 +64,10 @@ func TestHomeIdleFrameAllocations(t *testing.T) {
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	// The probe waits up to 90 s for Home to settle before measuring, so the
+	// outer deadline has to sit above that: a busy machine (another build
+	// running beside the suite) must slow this check down, not fail it.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "--screenshot-mode", "--home-frame-alloc-check")
 	cmd.Dir = runDir
@@ -80,6 +83,13 @@ func TestHomeIdleFrameAllocations(t *testing.T) {
 	t.Logf("running allocation check in %s", runDir)
 	out, err := cmd.CombinedOutput()
 	t.Logf("allocation check exited err=%v out=%d bytes", err, len(out))
+	// The probe's own lines carry the evidence: what each batch allocated and
+	// how long it took, so a failure here can be read rather than guessed at.
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.Contains(line, "home-frame-alloc-check") {
+			t.Log(strings.TrimSpace(line))
+		}
+	}
 	if ctx.Err() == context.DeadlineExceeded {
 		t.Fatalf("headless idle-frame check timed out\n%s", out)
 	}

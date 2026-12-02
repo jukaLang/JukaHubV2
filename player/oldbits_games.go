@@ -550,7 +550,10 @@ func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 		stem := oldBitsLauncherStem(game.Title)
 		generated := filepath.Join(hubRoot, stem+".sh")
 		qGenerated := oldBitsShellQuote(generated)
-		script += "LB_ROOT=" + oldBitsShellQuote(hubRoot) + " bash " + oldBitsShellQuote(gen) + " " +
+		// LB_NO_INTRO=1 here too: the generator is the Hub's own script, and
+		// the Hub must never see a request to play its intro video on a launch
+		// JukaHub made.
+		script += "LB_ROOT=" + oldBitsShellQuote(hubRoot) + " LB_NO_INTRO=1 bash " + oldBitsShellQuote(gen) + " " +
 			oldBitsShellQuote(filepath.Base(game.Dir)) + " " + oldBitsShellQuote(stem) + " >/dev/null 2>&1\n" +
 			"if [ -f " + qGenerated + " ]; then\n" +
 			"  " + hubEnv() + "LBHUB_WRAP=1 bash " + qGenerated + " \"$@\"\n" +
@@ -608,6 +611,18 @@ func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 		"exit $rc\n"
 }
 
+// oldBitsHubLaunchEnv is what JukaHub adds to a launch of OldBits Hub itself,
+// or nil for any other port. The Hub plays its intro video before its menu
+// unless its own LB_NO_INTRO switch is set; JukaHub opens the Hub to install
+// and remove games, not to watch the intro, so the menu is there at once. The
+// per-game launchers get the same switch in their script (oldBitsLauncherScript).
+func oldBitsHubLaunchEnv(script string) map[string]string {
+	if !oldBitsIsHubScript(script) {
+		return nil
+	}
+	return map[string]string{"LB_NO_INTRO": "1"}
+}
+
 // oldBitsShellQuote quotes a path for the launcher's shell.
 func oldBitsShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
@@ -633,6 +648,7 @@ func oldBitsSyncLaunchers() []string {
 	dir := oldBitsLauncherDir(root)
 	if len(games) == 0 {
 		oldBitsRemoveStaleLaunchers(dir, nil)
+		oldBitsRemoveLauncherBackups(dir)
 		return nil
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -655,7 +671,37 @@ func oldBitsSyncLaunchers() []string {
 		paths = append(paths, p)
 	}
 	oldBitsRemoveStaleLaunchers(dir, keep)
+	// AtomicWrite keeps the previous launcher as .bak; these scripts are
+	// generated text JukaHub rewrites itself, so a backup beside each one only
+	// doubles what the folder lists — and a removed game kept its .bak after
+	// its .sh was gone (JH-W242BR).
+	oldBitsRemoveLauncherBackups(dir)
 	return paths
+}
+
+// oldBitsRemoveLauncherBackups removes the .bak copies an earlier version left
+// beside its launchers. Only a file that still carries the mark this file
+// writes is removed, so a backup of anything else in the folders stays.
+func oldBitsRemoveLauncherBackups(dir string) {
+	items, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, item := range items {
+		name := item.Name()
+		if item.IsDir() || !strings.HasPrefix(name, oldBitsLauncherPrefix) ||
+			!strings.HasSuffix(strings.ToLower(name), ".bak") {
+			continue
+		}
+		p := filepath.Join(dir, name)
+		raw, err := os.ReadFile(p)
+		if err != nil || !strings.Contains(string(raw), oldBitsLauncherDirMark) {
+			continue
+		}
+		if err := os.Remove(p); err != nil {
+			logDebug("oldbits", "cannot remove %s: %v", p, err)
+		}
+	}
 }
 
 // oldBitsRemoveStaleLaunchers deletes launchers whose game is no longer there.

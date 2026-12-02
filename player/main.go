@@ -290,7 +290,13 @@ func main() {
 	// SDL_image without WebP, so the image reader checks actual decoder support
 	// before offering WebP art or requesting it from image hosts.
 	if err := img.Init(img.INIT_WEBP); err != nil {
-		logWarn("main", "WEBP init unavailable: %v", err)
+		// Missing libwebp beside SDL_image is not the end of WebP any more:
+		// the built-in decoder reads it in process (webp_go.go).
+		if webpGoDecodable() {
+			logWarn("main", "SDL_image has no WebP decoder; pictures use the built-in one: %v", err)
+		} else {
+			logWarn("main", "WEBP init unavailable: %v", err)
+		}
 	}
 
 	// Safe mode, the recovery chord and the boot guard run before the config is

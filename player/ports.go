@@ -824,6 +824,13 @@ func startPortScript(name, path string) error {
 		invalidatePortsCache()
 		return fmt.Errorf("%s is no longer installed", name)
 	}
+	// An OldBits game whose download did not finish is refused by name here,
+	// whichever way it is started (Games → OldBits or the Ports panel): its
+	// own launcher would leave at once with a bare "#<code>" line instead
+	// (oldbits_games.go).
+	if problem := oldBitsGameLaunchProblem(path); problem != "" {
+		return errors.New(problem)
+	}
 	master := name == portMasterAppName
 	var game libraryGame
 	if !master {

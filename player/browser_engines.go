@@ -506,7 +506,10 @@ func brwSearchWall(requested string, landed *url.URL, body []byte) (brwFailure, 
 	if !brwIsGoogleHost(host) {
 		return brwFailure{}, false
 	}
-	path := landed.Path
+	// Google writes these paths with and without a trailing slash, and the
+	// wall keeps arriving at /search as a 200 whose only usable part is the
+	// meta refresh to the enable-JavaScript page.
+	path := strings.TrimSuffix(landed.Path, "/")
 	captcha := strings.HasPrefix(path, "/sorry/")
 	wall := strings.HasPrefix(path, "/httpservice/retry/enablejs") ||
 		(path == "/search" && bytes.Contains(body, []byte("/httpservice/retry/enablejs")))

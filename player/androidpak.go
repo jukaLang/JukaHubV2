@@ -15,7 +15,8 @@ package main
 //   1. TRIAGE — inspect an APK read-only and report which ABIs it ships
 //      (arm64-v8a first, matching the A133P), which .so is the native entry,
 //      and refuse up front the things that will never work this way (no
-//      native libs at all → a real Java app, out of scope).
+//      native libs at all → a Java-only APK; the store can still keep it as a
+//      startup-only profile, while native staging is not used).
 //   2. STAGE — extract the parts a native process reads from disk
 //      (lib/<abi>, assets/, res/, manifest, resources.arsc — never
 //      classes.dex or META-INF) into a bounded tmpfs staging dir, so a play
@@ -68,6 +69,7 @@ type androidPakLibs struct {
 	Abis    []string        // every lib/<abi>/ directory present, sorted
 	Chosen  string          // the ABI the game will actually run (arm64 preferred)
 	MainLib string          // "lib/<abi>/<name>.so" — the native entry
+	Java    bool            // no native libraries: the DEX interpreter runs its startup
 	Title   androidPakTitle // a title AndroidRT knows by name (androidpak_titles.go)
 	// Splits are the split_config APKs beside a base APK whose manifest names
 	// the same package and version (an App Bundle install). Their native
@@ -123,13 +125,14 @@ func androidPakAssetsStaged(files []*zip.File) (bool, int64) {
 
 // androidPakStageWanted reports whether staging extracts the entry: the
 // manifest and resource table, the chosen ABI's libraries, and assets/ and
-// res/ when assets says they are staged too.
+// res/ when assets says they are staged too. A Java-only APK (no native
+// libraries) stages no lib/ entries: its bytecode is read from the APK.
 func androidPakStageWanted(slash, chosenPrefix string, assets bool) bool {
 	if !isAndroidPakStageEntry(slash) {
 		return false
 	}
 	if strings.HasPrefix(slash, "lib/") {
-		return strings.HasPrefix(slash, chosenPrefix)
+		return chosenPrefix != "" && strings.HasPrefix(slash, chosenPrefix)
 	}
 	if strings.HasPrefix(slash, "assets/") || strings.HasPrefix(slash, "res/") {
 		return assets
@@ -184,7 +187,10 @@ const (
 // res when they are small enough to stage), without touching the disk.
 // Rejected ABIs and DEX are skipped, matching the real staging work.
 func androidPakStageFootprint(apk string, libs androidPakLibs) (int64, error) {
-	chosenPrefix := filepath.ToSlash(filepath.Join("lib", libs.Chosen)) + "/"
+	chosenPrefix := ""
+	if libs.Chosen != "" {
+		chosenPrefix = filepath.ToSlash(filepath.Join("lib", libs.Chosen)) + "/"
+	}
 	paths := append([]string{apk}, libs.Splits...)
 	var total int64
 	for i, p := range paths {
@@ -445,7 +451,22 @@ func inspectAndroidPak(apk string, requestedMain string) (androidPakLibs, error)
 		}
 	}
 	if len(sizes) == 0 {
-		return androidPakLibs{}, errors.New("no native libraries — this is a Java/Dalvik app, not a Tier-1 NDK game")
+		hasDex := false
+		for _, name := range scan.names {
+			if name == "classes.dex" || (strings.HasPrefix(name, "classes") && strings.HasSuffix(name, ".dex")) {
+				hasDex = true
+				break
+			}
+		}
+		if !hasDex {
+			return androidPakLibs{}, errors.New("no native libraries and no classes.dex — not an Android app")
+		}
+		// A Java-only APK has nothing for the bionic loader, but the DEX
+		// interpreter can run its activity's startup. Keep the profile
+		// launchable with no main library; the runner takes the Java path
+		// from the manifest before it looks for one.
+		sort.Strings(abils)
+		return androidPakLibs{Abis: abils, Java: true}, nil
 	}
 
 	abiPrefix := func(abi string) string { return "lib/" + abi + "/" }
@@ -790,7 +811,10 @@ func stageAndroidPakInto(stageDir, apk string, libs androidPakLibs) (libDir stri
 	if entries > androidPakStageMaxEntries {
 		return "", fmt.Errorf("APKs have %d entries (limit %d)", entries, androidPakStageMaxEntries)
 	}
-	chosenPrefix := filepath.ToSlash(filepath.Join("lib", libs.Chosen)) + "/"
+	chosenPrefix := ""
+	if libs.Chosen != "" {
+		chosenPrefix = filepath.ToSlash(filepath.Join("lib", libs.Chosen)) + "/"
+	}
 	assets, assetBytes := androidPakAssetsStaged(readers[0].File)
 	if !assets {
 		logInfo("androidpak", "%s: %d MiB of assets stay in the APK on the card (staging only the native libraries)",
@@ -917,6 +941,29 @@ func androidPakDirExists(path string) bool {
 	return err == nil && info.IsDir()
 }
 
+// androidPakMainLib is the native entry the runtime is told to load, in the
+// staged-relative form triage produced (`lib/<abi>/name.so`). A profile's
+// MainLib is only the base-name request used to pick that file; exporting it
+// directly would put the library outside the ABI directory. A Java profile
+// owns an empty value explicitly: its helper travels separately.
+func androidPakMainLib(p GameProfile, libs androidPakLibs) string {
+	if p.JavaOnly {
+		return ""
+	}
+	return strings.TrimSpace(libs.MainLib)
+}
+
+// androidPakJavaHelper is the library the runner may probe before it commits to
+// the interpreter. A Java app can still be a shell over SDL the APK carries
+// (SDL_main/nativeRunMain); a Java profile has no native entry, but it keeps the
+// helper path so that start is not lost.
+func androidPakJavaHelper(p GameProfile, libs androidPakLibs) string {
+	if !p.JavaOnly {
+		return ""
+	}
+	return strings.TrimSpace(libs.MainLib)
+}
+
 // buildAndroidPakCommand builds the launcher argv for an AndroidPak profile.
 // The staged tree is handed over through ANDROIDPAK_* environment variables,
 // so the runtime decides what to do with it — env survives both the loader
@@ -933,7 +980,10 @@ func buildAndroidPakCommand(p GameProfile, apkPath, stageDir string, libs androi
 	if env != nil {
 		env["ANDROIDPAK_APK"] = apkPath
 		env["ANDROIDPAK_STAGED"] = stageDir
-		env["ANDROIDPAK_MAINLIB"] = libs.MainLib
+		env["ANDROIDPAK_MAINLIB"] = androidPakMainLib(p, libs)
+		if helper := androidPakJavaHelper(p, libs); helper != "" {
+			env["ANDROIDPAK_JAVA_HELPER"] = helper
+		}
 		env["ANDROIDPAK_ABIS"] = strings.Join(libs.Abis, ",")
 		env["ANDROIDPAK_RT"] = rt
 		// Saves must outlive the tmpfs stage, which is deleted after every

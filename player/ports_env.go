@@ -522,6 +522,15 @@ func portBuildLaunchPlan(config *Config, script string, master bool) portLaunchP
 		plan.Args = []string{"--", script}
 		plan.Dir = filepath.Dir(script)
 	}
+	// OldBits Hub plays its intro video before its menu unless its own
+	// LB_NO_INTRO switch is set: JukaHub opens the Hub to install and remove
+	// games, so the menu comes at once. data/ports.env can still set its own
+	// value below, and a game started from Games → OldBits takes its own
+	// launcher, which sets the switch itself.
+	if env := oldBitsHubLaunchEnv(script); len(env) > 0 {
+		plan.Env = mergeGameProfileEnv(plan.Env, env)
+		plan.Notes = append(plan.Notes, "OldBits Hub's intro video skipped (LB_NO_INTRO=1)")
+	}
 	if over := portEnvOverrides(); len(over) > 0 {
 		plan.Env = mergeGameProfileEnv(plan.Env, over)
 		plan.Notes = append(plan.Notes, fmt.Sprintf("%d variable(s) from %s", len(over), portEnvFileName))

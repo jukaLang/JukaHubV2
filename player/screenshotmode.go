@@ -595,9 +595,13 @@ func shotTourAdvance(renderer *sdl.Renderer, c *Config, now time.Time) {
 		}
 		// A scene dump captures the page at rest; a feed that is still loading
 		// must not stall the walk (the loading card is part of that page's
-		// state), while the README tour waits it out.
-		if shotMode.dumpDir == "" && shotBusy(c) && settled < step.settle+shotBusyLimit {
-			return
+		// state), while the README tour waits it out. A Browser page is the
+		// exception in both: a page whose scripts or pictures are still on the
+		// way would be saved as its loading card, not as the page.
+		if shotBusy(c) || shotBrowserBusy(c) {
+			if settled < step.settle+shotBusyLimit {
+				return
+			}
 		}
 		path := filepath.Join(shotTourOutDir(), step.file)
 		if err := shotWriteFrame(renderer, path); err != nil {
@@ -608,6 +612,13 @@ func shotTourAdvance(renderer *sdl.Renderer, c *Config, now time.Time) {
 		}
 		shotTourNext(c)
 	}
+}
+
+// shotBrowserBusy reports whether a Browser page on the current screen is
+// still on the wire (scripts, pictures or web fonts), which a capture waits
+// out so a screenshot shows the page rather than its loading card.
+func shotBrowserBusy(*Config) bool {
+	return browserPageLoading()
 }
 
 // shotBusy reports whether the loading card is up (a feed or a video still

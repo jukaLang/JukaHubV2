@@ -11,6 +11,14 @@ import (
 	"strings"
 )
 
+// apkStoreCanAddDownloaded reports whether a downloaded catalogue APK may use
+// the Install and play / Add to Games path. Java startup-only APKs are added
+// from Your APKs instead, so neither button offers an action the install gate
+// would refuse.
+func apkStoreCanAddDownloaded(info apkStoreInfo) bool {
+	return info.Tier.canAdd() && info.Tier != apkTierJava
+}
+
 // apkStoreCheckInstall is kept separate from network and profile writes so the
 // same compatibility gate is testable without a device or an APK repository.
 func apkStoreCheckInstall(e apkStoreCatalogEntry, info apkStoreInfo) error {
@@ -26,10 +34,13 @@ func apkStoreCheckInstall(e apkStoreCatalogEntry, info apkStoreInfo) error {
 	if info.Manifest.Split != "" || info.Manifest.SplitsRequired || info.Tier == apkTierSplit {
 		return errors.New("the download is one piece of a split app; AndroidRT needs a complete APK")
 	}
+	if info.Tier == apkTierJava {
+		return errors.New("this is a Java-only APK; add it from Your APKs as a startup-only app")
+	}
 	if info.Manifest.Launcher != "android.app.NativeActivity" &&
 		info.Manifest.Launcher != "com.google.androidgamesdk.GameActivity" &&
 		info.Entry != apkEntryFound {
-		return errors.New("the APK does not expose a native activity entry; AndroidRT cannot start its Java activity")
+		return errors.New("the APK does not expose a native activity entry; add a Java-only APK from Your APKs as a startup-only app")
 	}
 	if info.ChosenABI != "arm64-v8a" || !info.Tier.canAdd() {
 		return fmt.Errorf("this APK cannot run on AndroidRT: %s", info.Verdict)

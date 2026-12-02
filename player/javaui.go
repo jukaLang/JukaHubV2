@@ -328,7 +328,7 @@ reaches them. Programs with windows (Swing, JavaFX, LWJGL games) open in
 their own window on a PC; the handheld has no desktop for windows.
 
 Tools -> Java installs, updates and removes Java (Eclipse Temurin).
-Android apps (.apk) are not this kind of Java program and do not run here.
+Android apps (.apk) are not this kind of Java program; the APK Store has a separate experimental startup tier for them.
 `
 
 // javaEnsureUserDir makes the Java folder and writes the sample and the
@@ -821,6 +821,6 @@ func javaOpenAboutSheet(config *Config) {
 			"• J2ME phone games (.jar with a MIDlet): they go in Roms/J2ME and play from Games.\n\n" +
 			"## Text programs\nThey run in the Terminal. What you type while one runs goes to it (Enter, or Start on a pad); Ctrl+D ends its input and X (Ctrl+C) stops it.\n\n" +
 			"## Windows\n" + windows + "\n\n" +
-			"## Not Android apps\nAndroid apps are written in Java too, but they are built for Android: their code is DEX for Android's runtime (ART), and they need Android's own libraries. This Java cannot run an .apk; JukaHub's Android support runs native Android games only.",
+			"## Not Android apps\nAndroid apps are written in Java too, but they are built for Android: their code is DEX for Android's runtime (ART), and they need Android's own libraries. This Java cannot run an .apk; JukaHub's Android support runs native Android games, plus a Java-only app's startup through its experimental DEX interpreter (there is no screen layer yet).",
 	})
 }

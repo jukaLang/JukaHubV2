@@ -1,7 +1,7 @@
 package main
 
 // musicviz.go — the real visualizers: what the speaker plays, analysed and
-// drawn in ten styles on a small four-shade canvas with Bayer ordered
+// drawn in sixteen styles on a small four-shade canvas with Bayer ordered
 // dithering, the look of an old monochrome LCD.
 //
 // The tap. QueueVideoAudio hands every buffer it queues to musicScopeWrite,
@@ -609,11 +609,13 @@ func (c *vizCanvas) upload(renderer *sdl.Renderer, pal [4]sdl.Color, dither bool
 // The styles
 // ──────────────────────────────────────────────────────────────────────
 
-// musicVizNames are the ten styles in the order Left/Right steps through.
-var musicVizNames = []string{
+// musicVizNames are the styles in the order Left/Right steps through: the ten
+// drawn from what the speaker plays, then the six lyric stages (lyricsviz.go)
+// from lyricStageFirst, which draw what the singer says.
+var musicVizNames = append([]string{
 	"Cassette Deck", "Stereo VU Meter", "Sonic Vortex", "Phosphor Scope", "Spectrum Matrix",
 	"Cyber Horizon", "Liquid Metal", "Chladni Plate", "Star Warp", "LCD Plasma",
-}
+}, lyricStageNames...)
 
 const (
 	musicVizStyleKey  = "musicVisualizer"
@@ -703,7 +705,9 @@ func musicVizKey(key sdl.Keycode, config *Config) bool {
 }
 
 // musicVizDraw analyses, draws style into the canvas and copies it to dst.
-func musicVizDraw(renderer *sdl.Renderer, dst sdl.Rect, style int, pal [4]sdl.Color, dither bool) {
+// The lyric stages paint their backdrop into the same canvas and then draw
+// their type over the copied picture, so the letters stay sharp at any size.
+func musicVizDraw(config *Config, renderer *sdl.Renderer, dst sdl.Rect, style int, pal [4]sdl.Color, dither bool) {
 	if renderer == nil || dst.W < 16 || dst.H < 16 {
 		return
 	}
@@ -716,6 +720,18 @@ func musicVizDraw(renderer *sdl.Renderer, dst sdl.Rect, style int, pal [4]sdl.Co
 			c.fb[i] = 0
 		}
 		c.style = style
+	}
+	if style >= lyricStageFirst {
+		// A tile too small for a lyric line still shows the stage's picture.
+		withType := dst.W >= 200
+		lyricBackdrop(c, style-lyricStageFirst, withType)
+		if tex := c.upload(renderer, pal, dither); tex != nil {
+			_ = renderer.Copy(tex, nil, &dst)
+		}
+		if withType {
+			lyricDrawStage(renderer, config, dst, style-lyricStageFirst, pal)
+		}
+		return
 	}
 	switch style {
 	case 1:

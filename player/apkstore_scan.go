@@ -585,10 +585,11 @@ func apkStoreAnalyze(p string, withIcon bool) (info apkStoreInfo) {
 	dexNative, dexGameActivity := false, false
 	engine := apkStoreDetectEngine(libNames, m.Activities, m.Launcher, false, false)
 	if terr == nil && engine == "" && m.HasCode && libs.Chosen == "arm64-v8a" && m.Split == "" && !splitsRequired {
-		// Native code behind a Java start. AndroidRT never runs the Java
-		// side: it starts the game from a native entry point, so first ask
-		// the libraries for one. A Java app with helper libraries has none,
-		// and that answer needs no DEX search.
+		// Native code behind a Java start. For the native tier AndroidRT
+		// skips the Java side and starts from a native entry point, so first
+		// ask the libraries for one. A Java app with helper libraries has
+		// none, and that answer needs no DEX search (the Java tier uses the
+		// interpreter instead).
 		var entry string
 		entry, info.Entry = apkStoreFindEntryLibrary(p, chosenLibs, apkStoreEntryNeedles)
 		if info.Entry == apkEntryFound {
@@ -616,6 +617,7 @@ func apkStoreAnalyze(p string, withIcon bool) (info apkStoreInfo) {
 		SplitsRequired: splitsRequired,
 		Entry:          info.Entry,
 		Media:          apkStoreMediaApp(libNames),
+		JavaOnly:       libs.Java,
 	})
 
 	if withIcon {

@@ -159,6 +159,24 @@ run_to "$WORK/jniservices.log" env JNISERVICES_ROOT="$WORK/jnisvc" "$WORK/jniser
 expect_rc "the services an app asks for answer" 0
 expect "every service check passed" "$WORK/jniservices.log" "SUCCESS: every service check passed"
 if grep -q '^FAIL: ' "$WORK/jniservices.log"; then grep '^FAIL: ' "$WORK/jniservices.log"; fi
+# The same binary in a second process: SharedPreferences is only worth having
+# if what one run committed is what the next run reads back from the card.
+run_to "$WORK/jniservices-reload.log" env JNISERVICES_ROOT="$WORK/jnisvc" "$WORK/jniservices" --prefs-reload
+expect_rc "the persisted settings load in a new process" 0
+expect "and every check passed after the restart" "$WORK/jniservices-reload.log" "SUCCESS: every service check passed"
+if grep -q '^FAIL: ' "$WORK/jniservices-reload.log"; then grep '^FAIL: ' "$WORK/jniservices-reload.log"; fi
+
+# The runner calls apak_prefsFlush() before _exit() (which skips atexit), so
+# drive that function directly: it must write a queued apply(), and the
+# fallback it leaves behind must still write with the writer stopped.
+run_to "$WORK/jniservices-flush.log" env JNISERVICES_ROOT="$WORK/jnisvc" "$WORK/jniservices" --prefs-flush
+expect_rc "apak_prefsFlush() and the fallback that follows" 0
+expect "the flush checks passed" "$WORK/jniservices-flush.log" "SUCCESS: every service check passed"
+expect "apak_prefsFlush() wrote a queued apply()" "$WORK/jniservices-flush.log" \
+    "PASS: apak_prefsFlush() wrote the queued apply() to the card"
+expect "apply() still writes when the writer is stopped" "$WORK/jniservices-flush.log" \
+    "PASS: with the writer stopped, apply() still writes on its own thread"
+if grep -q '^FAIL: ' "$WORK/jniservices-flush.log"; then grep '^FAIL: ' "$WORK/jniservices-flush.log"; fi
 
 # ── 0b. the DEX class loader a title loads its own Java through ───────
 # A title can carry Java inside its native library as a DEX and load it at
@@ -181,6 +199,50 @@ expect "a shell activity's path getters answer the runtime's directories" "$WORK
 expect "the shell's panel metrics answer the runtime's panel" "$WORK/jnidexloader.log" \
     "PASS: getDisplayWidth() is the panel's width"
 if grep -q '^FAIL: ' "$WORK/jnidexloader.log"; then grep '^FAIL: ' "$WORK/jnidexloader.log"; fi
+
+# ── 0b2. the DEX interpreter: a Java activity's own bytecode ──────────
+# Java apps are not native entry points, so this runtime needs a bytecode
+# interpreter to start them. mkdex.py writes a real classes.dex whose
+# test.HelloActivity extends android.app.Activity: a loop, an int[] sum, an
+# object and an overridden method, a throw caught by a catch-all handler, and
+# finish(). The C test loads and binds it exactly as the runner does and reads
+# the resulting fields back through the Java environment.
+echo "== DEX interpreter: a Java activity's bytecode runs =="
+if command -v python3 >/dev/null 2>&1; then
+    python3 "$HERE/mkdex.py" "$WORK/dexvm-test.apk"
+    python3 "$HERE/mkdex.py" "$WORK/dexvm-ctor.apk" test.CtorThrowActivity
+    python3 "$HERE/mkdex.py" "$WORK/dexvm-onthrow.apk" test.OnCreateThrowActivity
+    $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/dexvm_test.c" \
+        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" \
+        "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
+        -o "$WORK/dexvmtest" $JNILIBS -pthread -lm
+    run_to "$WORK/dexvm.log" env JNISERVICES_ROOT="$WORK/dexvm-roots" "$WORK/dexvmtest" "$WORK/dexvm-test.apk"
+    expect_rc "a Java activity's bytecode runs" 0
+    expect "every DEX interpreter check passed" "$WORK/dexvm.log" "SUCCESS: every DEX interpreter check passed"
+    expect "the counted loop and static write agree with Dalvik" "$WORK/dexvm.log" "PASS: counter"
+    expect "a malformed 35c count is a catchable VerifyError" "$WORK/dexvm.log" "PASS: badCount"
+    expect "a NULL allocation with no exception throws a catchable error" "$WORK/dexvm.log" "PASS: badArray"
+    expect "an unsupported opcode is catchable by the method" "$WORK/dexvm.log" "PASS: badOpcode"
+    expect "a failed <clinit> surfaces on first use" "$WORK/dexvm.log" "PASS: clinitFirst"
+    expect "a failed <clinit> is NoClassDefFoundError afterwards" "$WORK/dexvm.log" "PASS: clinitSecond"
+    expect "the int[] sum agrees with Dalvik" "$WORK/dexvm.log" "PASS: sum"
+    expect "the overridden virtual call dispatches to Helper2" "$WORK/dexvm.log" "PASS: helper2"
+    expect "the catch-all handler caught the throw" "$WORK/dexvm.log" "PASS: caught"
+    expect "Activity.finish() ended the Java lifecycle" "$WORK/dexvm.log" "PASS: finish() reached the runner"
+    if grep -q '^FAIL: ' "$WORK/dexvm.log"; then grep '^FAIL: ' "$WORK/dexvm.log"; fi
+    # A throwing constructor must not run onCreate; a throwing onCreate must
+    # fail too. Both finish as soon as the exception is reported.
+    run_to "$WORK/dexvm-ctor.log" env DEXVM_TEST_ACTIVITY=test.CtorThrowActivity DEXVM_EXPECT_ONCREATE=0 \
+        "$WORK/dexvmtest" "$WORK/dexvm-ctor.apk"
+    expect_rc "a throwing constructor fails the launch" 0
+    expect "the constructor failure skipped onCreate" "$WORK/dexvm-ctor.log" "PASS: onCreate ran only when the constructor did"
+    run_to "$WORK/dexvm-onthrow.log" env DEXVM_TEST_ACTIVITY=test.OnCreateThrowActivity DEXVM_EXPECT_ONCREATE=1 \
+        "$WORK/dexvmtest" "$WORK/dexvm-onthrow.apk"
+    expect_rc "a throwing onCreate fails the launch" 0
+    expect "onCreate ran before it threw" "$WORK/dexvm-onthrow.log" "PASS: onCreate ran only when the constructor did"
+else
+    skip "DEX interpreter fixture needs python3"
+fi
 
 # ── 0c. the null GLES a real title draws against ────────────
 # A title's gl* imports are bound to whatever libGLESv2 beside the chosen EGL
@@ -482,7 +544,8 @@ fi
 # ── 1. the runner ─────────────────────────────────────────────────────
 # The runtime's sources (build-tsp.sh compiles the same list for the device).
 RUNTIME_SRCS="$SRC/runner.c $SRC/activity.c $SRC/androidshim.c $SRC/inputshim.c $SRC/looper.c \
-$SRC/jnienv.c $SRC/jnibase.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/sdlrun.c $SRC/apkzip.c \
+$SRC/jnienv.c $SRC/jnibase.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/sdlrun.c \
+$SRC/dexvm.c $SRC/apkzip.c \
 $SRC/inflate.c $SRC/apkmeta.c $SRC/launchkind.c \
 $SRC/wavmix.c $SRC/oggvorbis.c \
 $SRC/device.c $SRC/logshim.c $SRC/openslessim.c $SRC/aaudiosim.c $SRC/surface.c $SRC/eglpath.c $SRC/eglpresent.c $SRC/dlport.c \
@@ -507,6 +570,49 @@ run_to "$WORK/version.log" env -u ANDROIDPAK_APK -u ANDROIDPAK_STAGED -u ANDROID
 expect_rc "--version exits 0 without a profile environment" 0
 expect "--version prints the loader line" "$WORK/version.log" "AndroidRT loader "
 expect_not "--version starts no present layer" "$WORK/version.log" "[androidrt]"
+
+# ── 1b. a Java-only activity through the real runner ──────────────────
+# The fixture's manifest names test.HelloActivity, which no native entry can
+# start. Before the interpreter this was a refusal; now the runner loads the
+# DEX, binds it before the activity object exists, and runs onCreate itself.
+if [ -f "$WORK/dexvm-test.apk" ]; then
+    echo "== runner: a Java-only activity, started by the DEX interpreter =="
+    rm -rf "$WORK/java-stage" "$WORK/java-data"
+    mkdir -p "$WORK/java-stage/natives" "$WORK/java-data"
+    run_to "$WORK/java-app.log" env -u ANDROIDPAK_SCAN \
+        ANDROIDPAK_APK="$WORK/dexvm-test.apk" ANDROIDPAK_STAGED="$WORK/java-stage" \
+        ANDROIDPAK_MAINLIB= ANDROIDPAK_DATA="$WORK/java-data" \
+        ANDROIDPAK_JAVA_SECONDS=2 "$LOADER"
+    expect_rc "the runner exits 0 after the Java activity finishes" 0
+    expect "the runner recognises the activity as bytecode" "$WORK/java-app.log" \
+        "is Java bytecode — the DEX interpreter runs it"
+    expect "the APK's classes and code are bound" "$WORK/java-app.log" "bound 8 classes (15 with bytecode)"
+    expect "onCreate ran in the interpreter" "$WORK/java-app.log" "lifecycle: Java activity"
+    expect "the interpreter's call count is reported" "$WORK/java-app.log" "interpreted call"
+    expect "the runner finishes after Activity.finish()" "$WORK/java-app.log" "lifecycle: done, exit status 0"
+    expect_not "the Java activity is no longer refused by name" "$WORK/java-app.log" "refusing by name"
+    if grep -q '^FAIL: ' "$WORK/java-app.log"; then grep '^FAIL: ' "$WORK/java-app.log"; fi
+    # The launch must end as soon as onCreate throws, even with a 30-second
+    # timeout: before the fix it pumped and slept the whole timeout first.
+    rm -rf "$WORK/java-throw-stage" "$WORK/java-throw-data"
+    mkdir -p "$WORK/java-throw-stage" "$WORK/java-throw-data"
+    run_to "$WORK/java-onthrow.log" timeout 8 env -u ANDROIDPAK_SCAN \
+        ANDROIDPAK_APK="$WORK/dexvm-onthrow.apk" ANDROIDPAK_STAGED="$WORK/java-throw-stage" \
+        ANDROIDPAK_MAINLIB= ANDROIDPAK_DATA="$WORK/java-throw-data" \
+        ANDROIDPAK_JAVA_SECONDS=30 "$LOADER"
+    expect_rc "a throwing Java onCreate exits 1 at once" 1
+    expect "the runner names the throwing onCreate" "$WORK/java-onthrow.log" "threw during onCreate"
+    expect_not "a throwing onCreate never reaches the timeout notice" "$WORK/java-onthrow.log" "did not call finish()"
+
+    run_to "$WORK/java-ctor.log" timeout 8 env -u ANDROIDPAK_SCAN \
+        ANDROIDPAK_APK="$WORK/dexvm-ctor.apk" ANDROIDPAK_STAGED="$WORK/java-throw-stage" \
+        ANDROIDPAK_MAINLIB= ANDROIDPAK_DATA="$WORK/java-throw-data" \
+        ANDROIDPAK_JAVA_SECONDS=30 "$LOADER"
+    expect_rc "a throwing Java constructor exits 1 at once" 1
+    expect "the constructor failure does not claim onCreate ran" "$WORK/java-ctor.log" "threw during onCreate"
+else
+    skip "the Java-only runner check needs the DEX fixture (python3)"
+fi
 
 # ── 2. the ELF reader against binutils ────────────────────────────────
 echo "== ELF reader vs readelf =="

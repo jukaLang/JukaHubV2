@@ -116,13 +116,36 @@ func homeStillFrameTicks(config *Config) {
 //
 // `JukaHub --home-frame-alloc-check` waits for a quiet Home frame, then runs
 // the fast path many times and measures Go's heap counter around it. It is the
-// CLI the suite drives with the dummy video driver; it prints one line and
-// exits non-zero if the fast path allocates.
+// CLI the suite drives with the dummy video driver: it prints what every batch
+// saw, so a failure can be read rather than guessed at, and exits non-zero if
+// the fast path allocates per frame.
 
 const (
 	homeFrameCheckRuns    = 200
-	homeFrameCheckBatches = 5
-	homeFrameCheckTimeout = 20 * time.Second
+	homeFrameCheckBatches = 8
+	// homeFrameCheckTimeout is how long the check waits for the app to reach a
+	// Home it leaves alone. Start-up reads the card and the media index, so a
+	// loaded machine (another build running beside the suite) took longer than
+	// the 20 s this used to allow and failed the check without anything being
+	// wrong with the cache. Waiting longer costs nothing when the app settles in
+	// the usual few seconds.
+	homeFrameCheckTimeout = 90 * time.Second
+	// homeFrameCheckSlack is the low-water mark a batch of cached frames may
+	// hold and still count as clean.
+	//
+	// The heap counter is the whole process's. A batch of 200 copies takes a
+	// couple of milliseconds, so no timer of the fast path's own can fire inside
+	// one (the smallest of them is 100 ms); what does land in it is any other
+	// goroutine allocating meanwhile — the library index, an artwork lookup, a
+	// network poll — and that arrives in bursts of tens or hundreds, which is
+	// exactly what made this check pass on one run and fail on the next.
+	//
+	// A per-frame allocation is not a burst: it is in every batch, so the
+	// cheapest batch still carries one per frame. Taking the low-water mark over
+	// several batches therefore separates the two for good: background work can
+	// only add to a batch, never subtract from it. 200 frames of a per-frame
+	// allocation is seven times the slack.
+	homeFrameCheckSlack = 28
 )
 
 var homeFrameCheck struct {
@@ -153,33 +176,90 @@ func homeStillCheckHit(renderer *sdl.Renderer, config *Config) {
 	}
 	if homeFrameCheck.runs == 0 {
 		logInfo("probe", "home-frame-alloc-check: first quiet cache hit after %dms", time.Since(homeFrameCheck.started).Milliseconds())
-		clean := 0
-		var worst uint64
-		for batch := 0; batch < homeFrameCheckBatches; batch++ {
-			var before, after runtime.MemStats
-			runtime.GC()
-			runtime.ReadMemStats(&before)
-			for i := 0; i < homeFrameCheckRuns; i++ {
-				_ = homeStillFrameCopyQuiet(renderer, config)
-				homeStillFrameTicks(config)
-			}
-			runtime.ReadMemStats(&after)
-			delta := after.Mallocs - before.Mallocs
-			if delta == 0 {
-				clean++
-			} else if delta > worst {
-				worst = delta
-			}
-		}
+		minCopy, minFast, batches, copied, attempts := homeFrameCheckMeasure(renderer, config)
 		homeFrameCheck.done = true
-		if clean == 0 {
-			logWarn("probe", "home-frame-alloc-check: FAIL, up to %d allocations over %d cached frames", worst, homeFrameCheckRuns)
+		switch {
+		case batches == 0:
+			logWarn("probe", "home-frame-alloc-check: FAIL, the cached frame was never used: %d frames copied in %d attempts", copied, attempts)
+			os.Exit(1)
+		case minCopy > homeFrameCheckSlack:
+			// No timer is involved in the copy, so this one is the real thing.
+			logWarn("probe", "home-frame-alloc-check: FAIL, copying the cached frame allocated at best %d times in a batch of %d (slack %d): that is one allocation per frame",
+				minCopy, homeFrameCheckRuns, homeFrameCheckSlack)
+			os.Exit(1)
+		case minFast > homeFrameCheckSlack:
+			logWarn("probe", "home-frame-alloc-check: FAIL, the fast path allocated at best %d times in a batch of %d frames (slack %d): that is one allocation per frame",
+				minFast, homeFrameCheckRuns, homeFrameCheckSlack)
 			os.Exit(1)
 		}
-		logInfo("probe", "home-frame-alloc-check: PASS clean=%d/%d runs=%d", clean, homeFrameCheckBatches, homeFrameCheckRuns)
+		logInfo("probe", "home-frame-alloc-check: PASS, best batch of %d frames allocated %d copying and %d on the fast path (slack %d), %d batches, %d frames copied",
+			homeFrameCheckRuns, minCopy, minFast, homeFrameCheckSlack, batches, copied)
 		os.Exit(0)
 	}
 	homeFrameCheck.runs++
+}
+
+// homeFrameCheckMeasure runs the batches and prints what each one saw, so a
+// failure can be read rather than guessed at. It returns the cheapest batch's
+// allocations for the copy alone and for the whole fast path, how many batches
+// counted, how many frames were really copied and how many attempts it took.
+//
+// The copy is measured on its own first: it is one texture copy with no timer
+// in it, so allocations there are per frame and nothing else. The fast path is
+// measured whole, after it, because that is what the loop runs. A batch whose
+// cache stopped being used part-way (Home changed under the check) copied
+// nothing and is no evidence either way, so it is retried instead of counted.
+func homeFrameCheckMeasure(renderer *sdl.Renderer, config *Config) (minCopy, minFast uint64, batches, copied, attempts int) {
+	minCopy, minFast = ^uint64(0), ^uint64(0)
+	for batches < homeFrameCheckBatches && attempts < homeFrameCheckBatches*3 {
+		attempts++
+		var before, after runtime.MemStats
+
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		copyOK := 0
+		for i := 0; i < homeFrameCheckRuns; i++ {
+			if homeStillFrameCopyQuiet(renderer, config) {
+				copyOK++
+			}
+		}
+		runtime.ReadMemStats(&after)
+		copyDelta := after.Mallocs - before.Mallocs
+
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		start := time.Now()
+		fastOK := 0
+		for i := 0; i < homeFrameCheckRuns; i++ {
+			if homeStillFrameCopyQuiet(renderer, config) {
+				fastOK++
+			}
+			homeStillFrameTicks(config)
+		}
+		elapsed := time.Since(start)
+		runtime.ReadMemStats(&after)
+		delta := after.Mallocs - before.Mallocs
+
+		if fastOK < homeFrameCheckRuns/2 {
+			logInfo("probe", "home-frame-alloc-check: attempt %d: the cache was used for %d of %d frames (Home changed); retried",
+				attempts, fastOK, homeFrameCheckRuns)
+			continue
+		}
+		batches++
+		copied += copyOK
+		if copyDelta < minCopy {
+			minCopy = copyDelta
+		}
+		if delta < minFast {
+			minFast = delta
+		}
+		logInfo("probe", "home-frame-alloc-check: batch %d: copy %d allocations over %d frames, fast path %d over %d frames in %dms",
+			batches, copyDelta, copyOK, delta, fastOK, elapsed.Milliseconds())
+	}
+	if batches == 0 {
+		return 0, 0, 0, copied, attempts
+	}
+	return minCopy, minFast, batches, copied, attempts
 }
 
 // homeStillFrameCopyQuiet is the copy without the check recursion.

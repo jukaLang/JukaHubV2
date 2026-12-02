@@ -339,13 +339,15 @@ func podDrawNowPlaying(renderer *sdl.Renderer, config *Config, area sdl.Rect, co
 	if volumeShown {
 		podCentered(renderer, config, f.small, fmt.Sprintf("Volume %d%%", int(math.Round(volume*100))), col.ink, area, timesY)
 	} else {
-		renderText(renderer, config, f.small, formatTime(pos), col.ink, bar.X, timesY)
-		rest := "--:--"
-		if dur > 0 {
-			rest = "-" + formatTime(math.Max(0, dur-pos))
+		// A station has no timeline to count: "LIVE" on the left and nothing on
+		// the right, instead of a clock ticking towards "--:--" (musictime.go).
+		elapsed, total := musicClockTexts(pos, dur, live)
+		renderText(renderer, config, f.small, elapsed, col.ink, bar.X, timesY)
+		if total != "" {
+			rest := musicTimeLeft(pos, dur)
+			rw, _ := measureText(f.small, rest)
+			renderText(renderer, config, f.small, rest, col.ink, bar.X+bar.W-rw, timesY)
 		}
-		rw, _ := measureText(f.small, rest)
-		renderText(renderer, config, f.small, rest, col.ink, bar.X+bar.W-rw, timesY)
 	}
 	if live {
 		musicPod.npSeek = sdl.Rect{X: bar.X, Y: bar.Y - 12, W: bar.W, H: bar.H + 24}
@@ -367,7 +369,7 @@ func podDrawNowPlaying(renderer *sdl.Renderer, config *Config, area sdl.Rect, co
 	pal := musicPodPalette(config)
 	switch {
 	case musicPod.npMode == 1:
-		musicVizDraw(renderer, art, musicVizStyle(config), pal, musicVizDitherOn(config))
+		musicVizDraw(config, renderer, art, musicVizStyle(config), pal, musicVizDitherOn(config))
 	case musicPod.npMode == 2 && len(lyrics) > 0:
 		podDrawLyrics(renderer, config, f.small, lyrics, pos, art, col)
 	default:
@@ -500,7 +502,7 @@ func podDrawLyrics(renderer *sdl.Renderer, config *Config, font *ttf.Font, lines
 func podDrawVisualizerPage(renderer *sdl.Renderer, config *Config, p *podPage, area sdl.Rect, col musicPodInk, f podFonts) {
 	capH := int32(f.small.Height()) + 12
 	stage := sdl.Rect{X: area.X, Y: area.Y, W: area.W, H: area.H - capH}
-	musicVizDraw(renderer, stage, musicVizStyle(config), musicPodPalette(config), musicVizDitherOn(config))
+	musicVizDraw(config, renderer, stage, musicVizStyle(config), musicPodPalette(config), musicVizDitherOn(config))
 	p.title = musicVizNames[musicVizStyle(config)]
 	hint := hintLine(FooterHint{"Left/Right", "Visualizer"}, FooterHint{"A", "Pause"}, FooterHint{"B", "Back"})
 	podCentered(renderer, config, f.small, hint, col.dim, area, area.Y+area.H-capH+6)

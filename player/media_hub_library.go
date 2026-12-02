@@ -11,6 +11,7 @@ package main
 // works with the network off.
 
 import (
+	"math"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -118,24 +119,93 @@ func mlibItemTitle(it mlibItem) string {
 // mlibItemMeta is a file card's muted line. inList is true inside a show or an
 // album, where the card need not repeat the show or the album.
 func mlibItemMeta(it mlibItem, inList bool) string {
+	line := ""
 	switch {
 	case it.Show != "":
 		if inList {
-			return "Season " + strconv.Itoa(it.Season) + " · Episode " + strconv.Itoa(it.Episode)
+			line = "Season " + strconv.Itoa(it.Season) + " · Episode " + strconv.Itoa(it.Episode)
+		} else {
+			line = it.Show + " · S" + strconv.Itoa(it.Season) + " E" + strconv.Itoa(it.Episode)
 		}
-		return it.Show + " · S" + strconv.Itoa(it.Season) + " E" + strconv.Itoa(it.Episode)
 	case !it.Video:
-		if inList && it.Track > 0 {
-			return "Track " + strconv.Itoa(it.Track)
+		// Inside an album the header already names the artist, as a show's
+		// header names the show for its episodes.
+		switch {
+		case inList && it.Track > 0:
+			line = "Track " + strconv.Itoa(it.Track)
+		case inList:
+			line = dlFirstNonEmpty(it.Artist, "Unknown artist")
+		default:
+			line = dlFirstNonEmpty(it.Artist, "Unknown artist") + " · " + dlFirstNonEmpty(it.Album, "Unknown album")
 		}
-		if inList {
-			return dlFirstNonEmpty(it.Artist, "Unknown artist")
-		}
-		return dlFirstNonEmpty(it.Artist, "Unknown artist") + " · " + dlFirstNonEmpty(it.Album, "Unknown album")
 	case it.Year > 0:
-		return "Movie · " + strconv.Itoa(it.Year)
+		line = "Movie · " + strconv.Itoa(it.Year)
+	default:
+		line = "Movie"
 	}
-	return "Movie"
+	// A film's own length, or what is left of one that was started, is the one
+	// thing its card can add to the title that helps someone choose. A started
+	// film shows the time left instead of the length, not both. Inside a show,
+	// the episode's badge already carries its length and its bar the progress,
+	// and the line has only room for the episode's place.
+	if it.Video && !(inList && it.Show != "") {
+		length := mlibLeftText(it.Position, it.Duration)
+		if length == "" {
+			length = mlibSpanText(it.Duration)
+		}
+		line = mlibJoin(line, length)
+	}
+	return line
+}
+
+// mlibJoin joins a card line's parts, skipping the ones the index could not
+// fill in: no stray separators for a film of unknown length.
+func mlibJoin(parts ...string) string {
+	var b strings.Builder
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteString(" · ")
+		}
+		b.WriteString(p)
+	}
+	return b.String()
+}
+
+// mlibSpanText is a length of media as a card writes it — "48 min", "1h 52m" —
+// and nothing at all when the index has not probed the file.
+func mlibSpanText(seconds float64) string {
+	if seconds <= 0 {
+		return ""
+	}
+	mins := int(math.Round(seconds / 60))
+	if mins < 1 {
+		mins = 1
+	}
+	if mins < 60 {
+		return strconv.Itoa(mins) + " min"
+	}
+	h, m := mins/60, mins%60
+	if m == 0 {
+		return strconv.Itoa(h) + "h"
+	}
+	return strconv.Itoa(h) + "h " + strconv.Itoa(m) + "m"
+}
+
+// mlibLeftText is how much of a part-watched video is left. A video that was
+// never started, has no known length, or is all but finished says nothing.
+func mlibLeftText(pos, dur float64) string {
+	if pos <= 0 || dur <= 0 || pos >= dur*0.95 {
+		return ""
+	}
+	left := mlibSpanText(dur - pos)
+	if left == "" {
+		return ""
+	}
+	return left + " left"
 }
 
 // mlibItemDetail is the details sheet's line about the file itself.
@@ -186,13 +256,22 @@ func mlibGroupCard(g mlibGroup, kind mlibCardKind) mediaCard {
 	if kind == mlibCardAlbum {
 		c.glyph = "music"
 		c.artContain = true
-		c.meta = g.sub + " · " + pluralizeCount(len(g.items), "song", "songs")
+		// Artist · total playing time · song count.
+		c.meta = mlibJoin(g.sub, mlibSpanText(g.runtime), pluralizeCount(len(g.items), "song", "songs"))
 		return c
 	}
-	c.meta = pluralizeCount(len(g.items), "episode", "episodes")
+	meta := pluralizeCount(len(g.items), "episode", "episodes")
+	// The same line in fewer glyphs, for the narrowest card: a show with two
+	// seasons, two episodes and a length has no room for "episodes" there.
+	short := pluralizeCount(len(g.items), "ep", "eps")
 	if g.seasons > 1 {
-		c.meta = pluralizeCount(g.seasons, "season", "seasons") + " · " + c.meta
+		seasons := pluralizeCount(g.seasons, "season", "seasons")
+		meta = seasons + " · " + meta
+		short = seasons + " · " + short
 	}
+	// A show also says how long watching it all takes, when the index knows.
+	c.meta = mlibJoin(meta, mlibSpanText(g.runtime))
+	c.metaShort = mlibJoin(short, mlibSpanText(g.runtime))
 	return c
 }
 

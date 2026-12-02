@@ -297,7 +297,7 @@ func podEntriesFor(p *podPage, items []musicItem) []podEntry {
 				e.label = it.Title + " — " + it.Artist
 			}
 			if it.Duration > 0 {
-				e.right = formatTime(it.Duration)
+				e.right = musicTimeText(it.Duration)
 			}
 			if musicPodHasLocalCopy(it) {
 				e.right = "↓ " + e.right
@@ -328,7 +328,7 @@ func podEntriesFor(p *podPage, items []musicItem) []podEntry {
 			}
 		case "movie", "episode":
 			if it.Duration > 0 {
-				e.right = formatTime(it.Duration)
+				e.right = musicTimeText(it.Duration)
 				if it.Position > 30 && it.Duration > 0 {
 					e.right = fmt.Sprintf("%d%%", int(it.Position/it.Duration*100))
 				}
@@ -517,7 +517,7 @@ func podPodcastsPage() *podPage {
 					i := i
 					row := podEntry{label: dlFirstNonEmpty(episode.Title, podcastEpisodeTitleFromURL(episode.URL))}
 					if episode.Duration > 0 {
-						row.right = formatTime(episode.Duration)
+						row.right = musicTimeText(episode.Duration)
 					}
 					row.act = func() {
 						if playPodcastEpisode(appConfig, show, i) {
@@ -1380,7 +1380,7 @@ func musicItemInfo(it musicItem) []string {
 		add("Track", strconv.Itoa(it.Track))
 	}
 	if it.Duration > 0 {
-		add("Length", formatTime(it.Duration))
+		add("Length", musicTimeText(it.Duration))
 	}
 	add("Source", it.Src.label())
 	add("Format", strings.ToUpper(it.Suffix))

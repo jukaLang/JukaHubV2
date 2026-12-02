@@ -377,6 +377,12 @@ func webDecodeRun(job webDecodeJob, tune webTune) webDecodeResult {
 	src, err := img.LoadRW(rw, true)
 	runtime.KeepAlive(job.data)
 	if err != nil || src == nil {
+		// Formats SDL_image cannot read (WebP without libwebp) decode in
+		// process, into the same ABGR8888 surface the rest of this path
+		// scales and uploads.
+		src = webGoSurface(job.data, tune.MaxPixels)
+	}
+	if src == nil {
 		return res
 	}
 	if tune.MaxPixels > 0 && int64(src.W)*int64(src.H) > tune.MaxPixels {

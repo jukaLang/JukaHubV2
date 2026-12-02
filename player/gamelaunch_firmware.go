@@ -187,6 +187,64 @@ var launcherMissingRe = regexp.MustCompile(`(?i)(?:can't (?:open|cd to) '?([^'\s
 // launcherLoaderRe finds the library the dynamic loader could not open.
 var launcherLoaderRe = regexp.MustCompile(`(?i)error while loading shared libraries: ([^\s:]+)`)
 
+// launcherPermRe is a shell's report that the program its script ran could not
+// be executed: bash's "./mgba: Permission denied", busybox's
+// "sh: ./mgba: Permission denied" and a script's own "launch.sh: line 9:
+// ./mgba: Permission denied". The name is read by launcherRefusedProgram,
+// which keeps only a program of the emulator's own (see there).
+var launcherPermRe = regexp.MustCompile(`(?i)^(.*): permission denied$`)
+
+// launcherExecRe is a program the kernel refused to load: a build for another
+// processor, a script whose "#!" line names something that is not there, or
+// an ELF whose loader this firmware lacks ("cannot execute: required file not
+// found").
+var launcherExecRe = regexp.MustCompile(`(?i)^(.+?): (?:cannot execute binary file: exec format error|cannot execute binary file|exec format error|cannot execute: required file not found)$`)
+
+// launcherLinePrefixRe strips what a shell puts in front of the name it
+// reports ("sh: ", "launch.sh: line 9: ", "line 9: ") so the rest is the path.
+var launcherLinePrefixRe = regexp.MustCompile(`^(?:(?:sh|ash|bash|dash|busybox): |.+?: line \d+: |line \d+: )*`)
+
+// launcherRefusedProgram is the program a shell's refusal names, when it is a
+// file that is there. progOnly is set for a "Permission denied", which a shell
+// also prints for a file it merely could not read: then only one of the
+// emulator's own programs counts — in the launcher's folder, or with a
+// program's name — so a game the emulator could not read is not called a
+// program. A kernel's "exec format error" is only ever said of something it
+// tried to execute, wherever it is (a RetroArch outside the system's folder),
+// so that finding takes any file that exists.
+func launcherRefusedProgram(named, launcher string, progOnly bool) string {
+	named = strings.TrimSpace(launcherLinePrefixRe.ReplaceAllString(strings.TrimSpace(named), ""))
+	named = strings.Trim(named, `'"`)
+	if named == "" {
+		return ""
+	}
+	if !filepath.IsAbs(filepath.FromSlash(named)) && !strings.HasPrefix(named, "./") && !strings.HasPrefix(named, "../") {
+		return ""
+	}
+	p := filepath.FromSlash(named)
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(filepath.Dir(strings.TrimSpace(launcher)), p)
+	}
+	p = filepath.Clean(p)
+	if !regularFile(p) || p == filepath.Clean(strings.TrimSpace(launcher)) {
+		return ""
+	}
+	if !progOnly {
+		return p
+	}
+	dir := filepath.Dir(strings.TrimSpace(launcher))
+	inside := strings.HasPrefix(strings.ToLower(p), strings.ToLower(strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator)))
+	switch strings.ToLower(filepath.Ext(p)) {
+	case "", ".sh", ".bash", ".elf", ".run", ".appimage":
+		// A program's own name.
+	default:
+		if !inside {
+			return ""
+		}
+	}
+	return p
+}
+
 // launcherBootFileRe is an emulator's refusal of the game it was given:
 // PPSSPP's NativeInit prints "File not found: <name>" and exits with status 1
 // for an argument that does not start with "-" (it takes that for the game to
@@ -216,6 +274,8 @@ func launcherOutputFindings(lines []string, launcher string) (issues []launchIss
 	missing, missingLine := "", ""
 	bootFile, bootLine := "", ""
 	noGameLine := ""
+	permPath, permLine := "", ""
+	execPath, execLine := "", ""
 	for _, raw := range lines {
 		line := strings.TrimSpace(raw)
 		if line == "" {
@@ -239,6 +299,25 @@ func launcherOutputFindings(lines []string, launcher string) (issues []launchIss
 		}
 		if strings.HasPrefix(line, "[") || (missing != "" && launcherRetroArchName(missing)) {
 			continue
+		}
+		// A program the shell could not run, or the kernel would not load: the
+		// emulator is there and will not start, and the card used to say only
+		// that the game closed (the port reader has both findings already).
+		if permLine == "" {
+			if m := launcherPermRe.FindStringSubmatch(line); m != nil {
+				if p := launcherRefusedProgram(m[1], launcher, true); p != "" {
+					permPath, permLine = p, line
+					continue
+				}
+			}
+		}
+		if execLine == "" {
+			if m := launcherExecRe.FindStringSubmatch(line); m != nil {
+				if p := launcherRefusedProgram(m[1], launcher, false); p != "" {
+					execPath, execLine = p, line
+					continue
+				}
+			}
 		}
 		if lib := launcherLoaderRe.FindStringSubmatch(line); lib != nil {
 			// The dynamic loader's "error while loading shared libraries:
@@ -273,6 +352,12 @@ func launcherOutputFindings(lines []string, launcher string) (issues []launchIss
 	}
 	if bootLine != "" {
 		issues = append(issues, launcherBootFileIssue(bootFile, bootLine, launcher))
+	}
+	if permLine != "" {
+		issues = append(issues, launcherNotExecutableIssue(permPath, permLine, launcher))
+	}
+	if execLine != "" {
+		issues = append(issues, launcherCantLoadIssue(execPath, execLine, launcher))
 	}
 	if missing == "" {
 		return issues, excerpt
@@ -333,6 +418,48 @@ func launcherBootFileIssue(name, line, launcher string) launchIssue {
 			Detail: script + ` passed an empty argument where the game goes, and the emulator quit on it ("` + line +
 				`" names no file). A script written for games passes the game on as "$*" or "$1", which is one empty argument when nothing is given, and PPSSPP takes any argument that does not start with "-" for the game to boot.`,
 		}
+	}
+	logWarn("gamediag", "%s: %s", is.Title, line)
+	return is
+}
+
+// launcherNotExecutableIssue is the issue for a program the launch script ran
+// that the firmware refused (launcherPermRe, "Permission denied"): a file that
+// is there and will not run. It says which of the two usual causes it is — a
+// lost executable mark, which copying the emulator's folder through a PC or
+// unpacking it on Windows leaves, or a card that refuses to run programs at
+// all — by the mark the file has now.
+func launcherNotExecutableIssue(p, line, launcher string) launchIssue {
+	script := filepath.Base(strings.TrimSpace(launcher))
+	detail := script + " stopped with: " + line + " — " + p + " is there, so the program is installed."
+	if firmwareExecutable(p) {
+		detail += " It is marked executable, so this card is refusing to run programs from it (a card mounted without program permissions): move the emulator to the card's own folder, or reinstall it there, and start the game again."
+	} else {
+		detail += " It has lost its executable mark, which copying an emulator's folder through a PC or unpacking it on Windows does. Reinstall the emulator, or make it executable again (chmod +x \"" + p + "\") and start the game."
+	}
+	is := launchIssue{
+		Level:  int(gameDiagSure),
+		Title:  "A program the emulator starts cannot be run",
+		Files:  []string{filepath.Base(p)},
+		Where:  filepath.Dir(p),
+		Detail: detail,
+	}
+	logWarn("gamediag", "%s: %s", is.Title, line)
+	return is
+}
+
+// launcherCantLoadIssue is the issue for a program the kernel would not load
+// (launcherExecRe): built for another processor, or needing a loader this
+// firmware does not have (a desktop or 32-bit build, a broken "#!" line).
+func launcherCantLoadIssue(p, line, launcher string) launchIssue {
+	script := filepath.Base(strings.TrimSpace(launcher))
+	detail := script + " stopped with: " + line + " — " + p + " is a build this handheld cannot load: it is made for another processor (a desktop or 32-bit build), or it needs a loader this firmware does not have. Install the build made for this device, or pick another emulator for the game."
+	is := launchIssue{
+		Level:  int(gameDiagLikely),
+		Title:  "The emulator's program cannot run on this device",
+		Files:  []string{filepath.Base(p)},
+		Where:  filepath.Dir(p),
+		Detail: detail,
 	}
 	logWarn("gamediag", "%s: %s", is.Title, line)
 	return is

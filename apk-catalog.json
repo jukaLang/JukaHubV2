@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updated": "2026-11-24",
+  "updated": "2026-12-02",
   "entries": [
     {
       "id": "penguin-dash",
@@ -37,7 +37,7 @@
       "status": "experimental",
       "summary": "Apps and games started from a native arm64 library by NativeActivity or GameActivity are what AndroidRT can try. Penguin Dash has been played on a Smart Pro; other titles need individual testing.",
       "get": "Copy APKs you own into the APKs folder on the card, or send them from your phone with the Phone Companion. Your APKs tab checks each one and marks the ones worth trying.",
-      "notes": "Use the 64-bit (arm64-v8a) build when an app offers one. If it stops, its launch log names what AndroidRT is missing; Java and Kotlin apps still need a full Android runtime."
+      "notes": "Use the 64-bit (arm64-v8a) build when an app offers one. If it stops, its launch log names what AndroidRT is missing; Java and Kotlin apps can be added as a startup-only experiment, with no screen yet."
     },
     {
       "id": "gameactivity-games",
@@ -54,7 +54,7 @@
       "kind": "category",
       "status": "experimental",
       "summary": "Some apps start in a Java activity but export a NativeActivity entry. AndroidRT can try the native code directly, although skipped Java setup may stop it.",
-      "get": "Copy your ARM64 APK into the APKs folder. Your APKs looks for the exported native entry and shows a May not run verdict when it finds one.",
+      "get": "Copy your ARM64 APK into the APKs folder. Your APKs looks for the exported native entry and offers to try it when one is found.",
       "notes": "The Store installs a publisher download in this class only after checking its package, ARM64 ABI and exported native entry."
     },
     {
@@ -125,10 +125,14 @@
       "id": "supertuxkart-android",
       "title": "SuperTuxKart (Android)",
       "kind": "title",
-      "status": "wontrun",
-      "summary": "Native C++ kart game, but its current Android APK launches through SDL's Java activity that AndroidRT cannot start.",
-      "get": "See the official Android project at https://github.com/supertuxkart/stk-code. JukaHub does not install its Android APK.",
-      "route": "Use the official Android build on Android, or a native Linux port suited to the handheld."
+      "status": "experimental",
+      "summary": "The 3D kart racer: an SDL2 native engine (libmain.so plus its own libSDL2.so) with its whole game data tree inside the APK, packaged by libsdl-android.",
+      "get": "Download the verified ARM64 APK from this entry (165,323,629 bytes, checked against its SHA-256), then Play it.",
+      "notes": "F-Droid build 1.4 (versionCode 312), package org.supertuxkart.stk, activity org.supertuxkart.stk.SuperTuxKartActivity — the APK's own class over SDL's Java glue, which the runtime classifies as the SDL2 shape and drives. It ships libSDL2.so and libmain.so plus the whole data tree in assets/, and its own AssetsAndroid extractor installs those 5,118 files into the app's external files directory on first launch, so nothing is user-supplied. Measured under AndroidRT (cross-built runtime, qemu-aarch64): eglCreateWindowSurface reported native=ANativeWindow(1280x720) and the engine presented eglSwapBuffers #25080 in 240 s with no crash line. Its first frames exposed two null-GLES shapes: GL_MAJOR_VERSION/GL_MINOR_VERSION answered 0 while GL_VERSION said ES 3.2, so Irrlicht read \"OpenGL version: 0.0\" and quit with \"OpenGL: OpenGL version is too old!\", and glMapBufferRange returned NULL while its mesh uploader wrote through the pointer; the double now answers 3 and 2 and backs a mapped range with writable storage. Pixels went to the host's null GLES; touch input, sound and a handheld run still need testing.",
+      "license": "GPL-3.0-or-later",
+      "url": "https://f-droid.org/repo/org.supertuxkart.stk_312.apk",
+      "sha256": "b6469d2888970b0c87df0c9eb472ea7d12f331f57f7623c6769986209e830a2f",
+      "size": 165323629
     },
     {
       "id": "downhill-revived-android",
@@ -144,7 +148,7 @@
       "title": "Terraria (mobile edition)",
       "kind": "title",
       "status": "wontrun",
-      "summary": "The mobile edition is C#/.NET code running on Mono inside a Java app. AndroidRT runs native (NDK) code only.",
+      "summary": "The mobile edition is C#/.NET code running on Mono inside a Java app. AndroidRT can interpret the Java startup, but it does not provide the Mono/.NET runtime the game needs.",
       "route": "Terraria's PC version runs on Linux handhelds through FNA with your own game files — the PortMaster route (Start → Games → PortMaster Ports)."
     },
     {
@@ -152,7 +156,7 @@
       "title": "GameMaker games",
       "kind": "category",
       "status": "wontrun",
-      "summary": "GameMaker's Android runner starts in Java, so AndroidRT cannot run these.",
+      "summary": "GameMaker's Android runner starts in Java and draws through the Java View layer, which AndroidRT does not have.",
       "route": "PortMaster's GMLoader runs a number of GameMaker games from their Android APK on Linux handhelds — look the game up in PortMaster."
     },
     {
@@ -160,7 +164,7 @@
       "title": "Unity games",
       "kind": "category",
       "status": "wontrun",
-      "summary": "Unity's Android player starts in Java (UnityPlayerActivity) and calls back into it every frame. AndroidRT has no Java runtime, so it cannot run them today.",
+      "summary": "Unity's Android player starts in Java (UnityPlayerActivity) and calls back into it every frame. AndroidRT's DEX interpreter can run Java startup but has no View/GL surface bridge for Unity's player, so it cannot run them today.",
       "route": "Some Unity games ship a Linux build; PortMaster carries the ones that run on handhelds."
     },
     {
@@ -168,35 +172,211 @@
       "title": "Godot, LÖVE and SDL games",
       "kind": "category",
       "status": "wontrun",
-      "summary": "Their Android builds start in Java (GodotApp, LÖVE's activity, SDLActivity), which AndroidRT does not provide.",
+      "summary": "Their Android builds start in Java (GodotApp, LÖVE's activity, SDLActivity) and draw through the Java View layer, which AndroidRT does not have.",
       "route": "These engines all build for Linux: the game's PC version, or its .love file with LÖVE for Linux, usually runs on the handheld through PortMaster."
     },
     {
-      "id": "f-droid-android",
-      "title": "F-Droid (Android app store)",
-      "package": "org.fdroid.fdroid",
+      "id": "vcmi",
+      "title": "Heroes of Might and Magic III (VCMI)",
+      "package": "is.xyz.vcmi",
       "kind": "title",
-      "status": "wontrun",
-      "summary": "A real Android app store. Its APK runs Java/Kotlin code and needs Android's package manager; AndroidRT cannot start it on stock TrimUI.",
-      "get": "F-Droid publishes its official APK at https://f-droid.org/F-Droid.apk. You can copy it to the APKs folder to inspect its compatibility here.",
-      "notes": "The official APK checked for this entry includes a native graphics helper, but its store and installer still need Android itself.",
-      "route": "On the original TrimUI Smart Pro, boot GammaOS Core from a separate microSD card, then install F-Droid in Android. Waydroid needs Linux binder support, which stock TrimUI lacks."
+      "status": "experimental",
+      "summary": "Free open-source engine for Heroes of Might and Magic III. Its ARM64-v8a APK is checked against its SHA-256 before it is kept. It needs your own HoMM III game data (the RoE expansion helps); the engine alone is not the game.",
+      "get": "Download the verified ARM64 APK from this entry, then copy your own HoMM III (and Restore Nations / Armageddon's Blade) game files into the app.",
+      "notes": "The APK's launcher and native entry are inspected by the store when you download it; the verdict says whether AndroidRT can try it. HoMM III is a turn-based game with mouse-like UI — test its controls on a Smart Pro.",
+      "license": "GPL-2.0-or-later",
+      "url": "https://github.com/vcmi/vcmi/releases/download/1.7.5/VCMI-Android-arm64-v8a.apk",
+      "sha256": "81738076e58c18b050d9b5f46b3dc1455e40afc112292ee439681572f633cbec",
+      "size": 37320788
     },
     {
-      "id": "streaming-apps",
+      "id": "aerofoil",
+      "title": "Aerofoil (Glider PRO)",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Free open-source paper-airplane flight game (a Glider PRO port). It ships its own Android APK (SDL-based) and needs no external game data.",
+      "get": "Download the verified ARM64 APK from this entry (about 30.7 MB, checked against its SHA-256), then Play it.",
+      "notes": "1.1.2 is the last APK-bearing release; later ones carry Windows builds only. This is an SDL2 game: its launcher extends org.libsdl.app.SDLActivity, whose Java onCreate is the only caller of the game's SDL_main, and AndroidRT now plays that Java side itself. Measured under AndroidRT (cross-built runtime, qemu-aarch64): SDL2 initialised, the game opened an ANativeWindow at 1280x720 and presented 1,140 eglSwapBuffers in 40 s into the host's null GLES, with no panic. That host has no GPU, so nothing on screen was checked; controls, sound and a real handheld run still need testing.",
+      "license": "MIT",
+      "url": "https://github.com/elasota/Aerofoil/releases/download/1.1.2/Aerofoil-1.1.2-android.apk",
+      "sha256": "69ef74fb7d957df8726b6235f0c1bba5e83bbbfd12f2679d07a3edbb35b9cc24",
+      "size": 30725813
+    },
+    {
+      "id": "flappybird",
+      "title": "FlappyBird (native C)",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "A Flappy Bird clone written in C with rawdraw: 94 KB, android.app.NativeActivity, no game data files and no Java at all.",
+      "get": "Download the verified ARM64 APK from this entry (94,087 bytes, checked against its SHA-256), then Play it.",
+      "notes": "v1.9.2. A pure-NativeActivity C game with no engine library: the APK carries libflappybird.so plus its own PNG/MP3 assets, so nothing external is needed. Measured under AndroidRT (cross-built runtime, qemu-aarch64): the activity started, egCreateWindowSurface reported native=ANativeWindow(1280x720), and the game presented eglSwapBuffers #596340 in 25 s into the host's null GLES, with undefined symbols: 0 and no panic. Nothing on screen was checked (GPU-less host); controls, sound and a handheld run still need testing. Upstream declares no license.",
+      "license": "No license declared upstream",
+      "url": "https://github.com/VadimBoev/FlappyBird/releases/download/v1.9.2/FlappyBird-signed.apk",
+      "sha256": "c7ba740abb6e1d9f969bd440293ddd78ea4d82a43b56ece9b7c91491937e7ef9",
+      "size": 94087
+    },
+    {
+      "id": "srb2",
+      "title": "Sonic Robo Blast 2",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "A 3D Sonic fan game on the Doom engine, with SDL2 in its own libSDL2.so and its data shipped inside the APK.",
+      "get": "Download the verified ARM64 APK from this entry (169,209,727 bytes, checked against its SHA-256), then Play it.",
+      "notes": "SRB2-Android build v2213 patch 1 (2.2.13), package org.stjr.srb2, activity org.stjr.srb2.SRB2Game. An SDL2 title, so the runtime runs SDL's Java side (SDLActivity plus HIDDeviceManager, whose native is called in every library that exports it) and installs the APK's own game data. Measured under AndroidRT (cross-built runtime, qemu-aarch64): eglCreateWindowSurface reported native=ANativeWindow(1280x720) and it presented eglSwapBuffers #1500 in 90 s with no crash line. Its log carries the same twenty unresolved GL ES 1.1/OES entry points as Luanti's (the host's null GLES lacks them; the loader answers zero). Pixels went to the host's null GLES; touch, sound and a handheld run still need testing.",
+      "license": "GPL-2.0-or-later",
+      "url": "https://github.com/SRB2-Mobile/SRB2-Android/releases/download/android-port-build-v2213-patch1/srb2-android-v2213-gameFull-release-patch1.apk",
+      "sha256": "e2523670af2404ce47545230b43e4accc616f48206a8138933606eab8d89d027",
+      "size": 169209727
+    },
+    {
+      "id": "cdda",
+      "title": "Cataclysm: Dark Days Ahead",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "A post-apocalyptic survival roguelike: a native libmain.so beside its own libSDL2.so, with the game's data shipped as an assets/ tree.",
+      "get": "Download the verified ARM64 APK from this entry (168,521,503 bytes, checked against its SHA-256), then Play it.",
+      "notes": "Experimental build 0.I-1 (2026-09-19), package com.cleverraven.cataclysmdda.experimental, activity com.cleverraven.cataclysmdda.SplashScreen — a Java bytecode shell over libmain.so, which the runtime classifies as the SDL2 shape and drives. The APK's assets/ tree is mirrored into the app's external files directory (7,964 files, as its Java does) and SDL's HIDDeviceManager native is called in every loaded library that exports it. Measured under AndroidRT (cross-built runtime, qemu-aarch64): eglCreateWindowSurface reported native=ANativeWindow(1280x720) and it presented eglSwapBuffers #1140 in 90 s with no crash line. Twenty unresolved GL ES 1.1/OES entry points are answered zero by the host's null GLES. Pixels went to the host's null GLES; touch, sound and a handheld run still need testing.",
+      "license": "CC-BY-SA-3.0",
+      "url": "https://github.com/CleverRaven/Cataclysm-DDA/releases/download/0.I-1/cdda-android-x64-2026-09-19-2324.apk",
+      "sha256": "945a054530ccb910f4dfd50806e13eb825ea86f0a13e9246187d77451e6c5d91",
+      "size": 168521503
+    },
+    {
+      "id": "freeminer",
+      "title": "Freeminer",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "A Minetest fork with its own game content, one libfreeminer.so carrying SDL2 inside it and its data shipped as assets.zip.",
+      "get": "Download the verified ARM64 APK from this entry (138,920,538 bytes, checked against its SHA-256), then Play it.",
+      "notes": "F-Droid build 5.17.0 (versionCode 5170000). Same shape as Luanti: a Java activity over an engine that links SDL2, so the runtime plays the SDL Java side (SDLActivity plus HIDDeviceManager), answers the activity's path and panel getters, and installs assets/assets.zip into the app's data directory on first launch. Measured under AndroidRT (cross-built runtime, qemu-aarch64): eglCreateWindowSurface reported native=ANativeWindow(1280x720) and the engine presented eglSwapBuffers #3120 in 120 s, with no crash line. Its log carries the same 20 unresolved GL ES 1.1/OES entry points as Luanti's (the host's null GLES lacks them; the loader answers zero). Pixels went to the host's null GLES; touch, sound and a handheld run still need testing.",
+      "license": "GPL-2.0-or-later",
+      "url": "https://f-droid.org/repo/org.freeminer.freeminer_5170000.apk",
+      "sha256": "b4ec77255b26cb483d3093eb75e344c89638a40ab98a16ce67bad70a2a767a0f",
+      "size": 138920538
+    },
+    {
+      "id": "supertux",
+      "title": "SuperTux",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "The classic 2D jump'n'run: an SDL2 engine in its own libapplication.so, packaged by libsdl-android, with its game data shipped as an assets/ tree.",
+      "get": "Install the verified ARM64 APK (202,550,684 bytes, checked against its SHA-256), then Play it.",
+      "notes": "Build 0.6.3.23, package org.lethargik.supertux2, activity org.lethargik.supertux2.MainActivity — the APK's own class over SDL's Java glue, which the runtime classifies as the SDL2 shape and drives. Its assets/ tree (images, levels, music, locale) is installed into the app's data directory and SUPERTUX2_DATA_DIR points there, as its Java does. Measured under AndroidRT (cross-built runtime, qemu-aarch64): eglCreateWindowSurface reported native=ANativeWindow(1280x720) and the engine presented eglSwapBuffers #2940 in 150 s with no crash line. Its startup needs bionic's ctype shape — _ctype_ is a pointer to the table, not the array — which the runtime now exports that way.",
+      "license": "GPL-3.0-or-later",
+      "sha256": "d654e5388b4937b9130ceebfbf473a8aaf2572c348c90fda769b92f4c43b8e4b",
+      "size": 202550684
+    },
+    {
+      "id": "luanti",
+      "title": "Luanti (Minetest)",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Minetest's engine under its current name: an open voxel world with Lua mods, in one libluanti.so that carries SDL2, Irrlicht and OpenAL inside it.",
+      "get": "Download the verified ARM64 APK from this entry (43,630,259 bytes, checked against its SHA-256), then Play it.",
+      "notes": "F-Droid build 5.18.0. A Java activity (net.minetest.minetest.MainActivity) over its own native engine, so the runtime runs it as an SDL2 Java shell: SDL's nativeRunMain starts the engine's main, the activity's path and panel getters are answered, the runtime plays SDL's HIDDeviceManager Java side (without it SDL's HIDAPI attaches through a null JavaVM), and assets/assets.zip is unpacked into the app's data directory on first launch, as its Java does. Measured under AndroidRT (cross-built runtime, qemu-aarch64): eglCreateWindowSurface reported native=ANativeWindow(1280x720) and the engine presented eglSwapBuffers #1920 in 40 s, with no crash. Its log is also the corpus's one with unresolved symbols: twenty GL ES 1.1 fixed-function/OES entry points the host's null GLES does not implement, answered with zero while Irrlicht's ES2 path draws. Pixels went to the host's null GLES; touch input, sound and a handheld run still need testing.",
+      "license": "LGPL-2.1-or-later",
+      "url": "https://f-droid.org/repo/net.minetest.minetest_5180000.apk",
+      "sha256": "56789725333bed954dae3cc5e8d0ac281a821d962856ce2ade2fe5a12b9f8090",
+      "size": 43630259
+    },
+    {
+      "id": "opensweeper",
+      "title": "OpenSweeper",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Minesweeper in C on raylib 6, with a layout that refits itself to the phone or tablet, and a NativeActivity Android build that needs no external data.",
+      "get": "Download the verified ARM64 APK from this entry (710,038 bytes, checked against its SHA-256), then Play it.",
+      "notes": "Build 24 (release-24), the newest release at the time of measurement. A NativeActivity subclass over raylib, with its assets inside the APK. Measured under AndroidRT (cross-built runtime, qemu-aarch64): the game opened an ANativeWindow at 1280x720 and presented eglSwapBuffers #2220 in 40 s (it draws on onNativeWindowRedrawNeeded like Cedinia, so its rate follows the runtime's redraw tick rather than a frame loop of its own), with undefined symbols: 0 and no panic. Pixels went to the host's null GLES; touch input, sound and a handheld run still need testing.",
+      "license": "MIT",
+      "url": "https://github.com/dannyheskett/opensweeper/releases/download/release-24/opensweeper-build-24-android-arm64.apk",
+      "sha256": "fc10852be0bffb8ded97f972b611ffb148515122d35459a9d1964cbcc9aa267b",
+      "size": 710038
+    },
+    {
+      "id": "openlara",
+      "title": "Tomb Raider I-III (OpenLara)",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Open-source Tomb Raider engine with an Android app project in its tree. It runs Tomb Raider Classic (TR1, TR2, TR3) from your own game data.",
+      "get": "Follow the Android build notes at https://github.com/XProger/OpenLara and supply your own Tomb Raider Classic game files.",
+      "notes": "No verified Store download is available yet. The Android project's launcher and native entry are unknown until an APK is inspected; build the APK yourself and the store will check it.",
+      "license": "MIT"
+    },
+    {
+      "id": "nethack-android",
+      "title": "NetHack-Android",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Free open-source Android port of NetHack, the classic roguelike. A native port with no external game data needed.",
+      "get": "See the port at https://github.com/gurrhack/NetHack-Android and build or obtain the Android APK; copy it into the APKs folder to inspect its launcher and libraries.",
+      "notes": "Listed for reference; no verified Store download yet. The store inspects the APK's launcher and native entry when you copy it in.",
+      "license": "custom"
+    },
+    {
+      "id": "caesar3-julius",
+      "title": "Caesar III (julius)",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Free open-source re-implementation of Caesar III with Android APKs in its releases. It runs the city-building game from your own Caesar III data.",
+      "get": "Get the Android APK from https://github.com/bvschaik/julius and supply your own Caesar III game data.",
+      "notes": "No verified Store download yet. The APK's launcher and native entry are inspected by the store when you copy it in.",
+      "license": "GPL-3.0"
+    },
+    {
+      "id": "openblack",
+      "title": "Black & White (openblack)",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Free open-source reimplementation of Black & White (2001) in modern C++ with an Android APK built by CI. It runs from your own Black & White game data.",
+      "get": "Build or obtain the Android APK from https://github.com/openblack/openblack and supply your own Black & White game data.",
+      "notes": "No verified Store download yet. The APK's launcher and native entry are unknown until an APK is inspected; the store checks it when you copy it in.",
+      "license": "BSD-2-Clause"
+    },
+    {
+      "id": "openjazz",
+      "title": "Jazz Jackrabbit (openjazz)",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Free open-source engine for the classic Jazz Jackrabbit games with continuous Android builds. It runs from your own Jazz Jackrabbit game data.",
+      "get": "Get the Android build from https://github.com/AlisterT/openjazz and supply your own Jazz Jackrabbit game data.",
+      "notes": "Continuous builds mean the APK changes often; no pinned Store download yet. The store inspects the APK's launcher and native entry when you copy it in.",
+      "license": "GPL-2.0"
+    },
+    {
+      "id": "system-shock-android",
+      "title": "System Shock (system-shock-android)",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Native Android arm64 port of System Shock based on Shockolate, validated on the Retroid Pocket 5. It runs from your own System Shock game data.",
+      "get": "See the port at https://github.com/raposomiguel50/system-shock-android and build or obtain the Android APK; copy it into the APKs folder to inspect its launcher and libraries.",
+      "notes": "No verified Store download yet. The store inspects the APK's launcher and native entry when you copy it in.",
+      "license": "custom"
+    },
+    {
+      "id": "prehistorik2",
+      "title": "Prehistorik 2",
+      "kind": "title",
+      "status": "experimental",
+      "summary": "Free open-source port of Prehistorik 2, reconstructed from the original EXE, with an ARM64 Android APK in its releases. It runs from the original game data.",
+      "get": "Get the Android APK from https://github.com/missingno7/pre2_port and supply your own Prehistorik 2 game data.",
+      "notes": "No verified Store download yet. The store inspects the APK's launcher and native entry when you copy it in.",
+      "license": "GPL-2.0"
+    },
+    {
+      "id": "f-droid-android",
       "title": "Movie and TV streaming apps",
       "kind": "category",
       "status": "wontrun",
-      "summary": "Streaming and video apps (Colosseum, Stremio, VLC and the like) are Java or Qt apps built on Android's media framework. AndroidRT runs native game code only, so none of them start on the handheld.",
+      "summary": "Streaming and video apps (Colosseum, Stremio, VLC and the like) are Java or Qt apps built on Android's media framework. AndroidRT can start their Java startup, but with no View/Canvas layer there is no player UI, so none of them play video on the handheld.",
       "route": "Media › Movies & TV plays films and shows here: your Jellyfin server, the media servers on your home network (a NAS, Plex's DLNA server, Windows media sharing) and free public-domain classics from the Internet Archive. Live TV, podcasts and the videos on the SD card are in Media too."
     },
     {
       "id": "java-apps",
       "title": "Java and Kotlin apps",
       "kind": "category",
-      "status": "wontrun",
-      "summary": "Almost every Android app, and most games, is Java/Kotlin bytecode that needs Android's runtime (ART) and framework. AndroidRT is not Android: it loads native game code only.",
-      "route": "A full Android firmware for the device, or Waydroid on a Linux machine with a binder kernel, runs them. Where Waydroid is set up, the APK Store can install an APK into it."
+      "status": "experimental",
+      "summary": "Java/Kotlin apps can be added as a startup-only experiment: AndroidRT interprets the activity's startup bytecode, but there is no View/Canvas layer, so the app cannot draw a screen. A full Android runtime is still needed to use them.",
+      "route": "A full Android firmware for the device, or Waydroid on a Linux machine with a binder kernel, runs them; where Waydroid is set up, the APK Store can install an APK into it."
     }
   ]
 }

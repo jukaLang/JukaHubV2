@@ -18,7 +18,9 @@ shift || true
 HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 
 : "${ANDROIDPAK_STAGED:?ANDROIDPAK_STAGED is not set — launch only from an AndroidPak profile}"
-: "${ANDROIDPAK_MAINLIB:?ANDROIDPAK_MAINLIB is not set}"
+# May be empty: a Java-only APK has no native entry and is started by the
+# DEX interpreter instead.
+: "${ANDROIDPAK_MAINLIB:=}"
 : "${ANDROIDPAK_APK:=$APK}"
 : "${ANDROIDPAK_RT:=$HERE}"
 export ANDROIDPAK_APK ANDROIDPAK_RT

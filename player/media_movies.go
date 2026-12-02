@@ -1120,6 +1120,14 @@ func mtvRetryCard(key, title, why string) mediaCard {
 	return mediaCard{title: title, meta: why, mtvKind: mtvCardRetry, mtvKey: key, glyph: "refresh"}
 }
 
+// mtvRetryCardDetail is mtvRetryCard with a line short enough for a card and
+// the fuller explanation kept for the details sheet.
+func mtvRetryCardDetail(key, title, meta, detail string) mediaCard {
+	c := mtvRetryCard(key, title, meta)
+	c.detail = detail
+	return c
+}
+
 // mtvSeeAllCard ends a row that holds more than it shows.
 func mtvSeeAllCard(kind mtvCardKind, key string, n int, one, many string) mediaCard {
 	meta := "Open the whole list"
@@ -1214,8 +1222,10 @@ func mtvBuildRows(prev []mediaRow) []mediaRow {
 			netRow.empty = "Looking for media servers on your network…"
 		}
 	case len(netRow.cards) == 0:
-		netRow.cards = append(netRow.cards, mtvRetryCard("net", "Search again",
-			"No media server answered — a NAS, Plex or Windows media sharing shows up here"))
+		// The card says the one thing that happened; where servers come from
+		// is the sheet's detail, which has the room for it.
+		netRow.cards = append(netRow.cards, mtvRetryCardDetail("net", "Search again",
+			"No media server answered", "A NAS, Plex or Windows media sharing shows up here"))
 	default:
 		netRow.cards = append(netRow.cards, mtvRetryCard("net", "Search again", "Look for servers once more"))
 	}

@@ -60,6 +60,7 @@ void apak_logInit(void);
 #include "bioniccompat.h"
 #include "bionicld.h"
 #include "device.h"
+#include "dexvm.h"
 #include "jni.h"
 #include "launchkind.h"
 #include "vulkan.h"
@@ -126,7 +127,7 @@ static int missingPolicy(void) {
 
 /* A title may ship its whole data tree as assets/assets.zip and unpack it into
  * its own data directory on first launch (Luanti's MainActivity does exactly
- * that before starting SDL). A runtime that executes no Java still has to
+ * that before starting SDL). A runtime that skips the Java start still has to
  * perform that install step, or the engine starts with no fonts, shaders or
  * builtin Lua. The rule is by shape — any assets.zip under assets/ — never by
  * package. The archive is unpacked once; a marker in the destination keeps the
@@ -134,8 +135,8 @@ static int missingPolicy(void) {
 /* SDL's Android Java glue (libsdl-android's SDLActivity, and the Java of titles
  * that use it: SRB2's SRB2Game, Cataclysm's MainActivity) copies the APK's
  * whole assets/ tree into the app's external files directory on first launch,
- * because their native code opens those files by path. A runtime that runs no
- * Java still has to perform that copy, or the engine starts and reports its
+ * because their native code opens those files by path. A runtime that skips
+ * the Java start still has to perform that copy, or the engine starts and reports its
  * data directory missing. Shape-based: any APK with files under assets/ gets
  * that tree mirrored once, next to where Android would put it. */
 static int mkdirs(const char *path);
@@ -306,8 +307,8 @@ static int classInApk(const char *name, const char **superName) {
 }
 
 /* What kind of entry the manifest's activity has (launchkind.h carries the
- * rule and its test): 1 GameActivity, 2 Java-only — bytecode we cannot run, 0
- * NativeActivity or an unreadable chain. The lookup goes through the APK's own
+ * rule and its test): 1 GameActivity, 2 Java-only — bytecode the DEX
+ * interpreter runs as Tier 2, 0 NativeActivity or an unreadable chain. The lookup goes through the APK's own
  * DEX, so a title is classified from what it ships.
  * Shattered Pixel Dungeon is the measured case for 2: AndroidLauncher extends
  * `p` extends android.app.Activity, and the library it loads (libgdx.so) is a
@@ -442,6 +443,83 @@ static void crashReportInstall(void) {
 }
 #endif
 
+#if ANDROIDRT_BIONIC_LOADER
+/* A Java-only activity has no native entry the runner could call: its startup
+ * is bytecode. The DEX interpreter runs the lifecycle on this thread and the
+ * app's own code decides when to finish(). Tier 2 still has no View/Canvas
+ * layer, so an app that does not finish is stopped after ANDROIDPAK_JAVA_SECONDS
+ * (default 10, 0 = wait for finish) with a line saying why — a window that was
+ * never going to be drawn must not look like a hang. */
+static char g_javaLibDir[4096];
+
+/* System.loadLibrary(name): the APK's own libraries are staged beside the main
+ * one, so a Java app's native methods can come from lib<name>.so. Loading it
+ * now is what lets exportedNative() find its Java_* exports afterwards; a
+ * library that registers its natives in JNI_OnLoad gets that call too, once. */
+static int javaLoadLibrary(const char *name) {
+    static char loaded[64][128];
+    static int nloaded;
+    char path[4352];
+    void *lib;
+    void *onLoad;
+    int i;
+    if (!name || !*name) return -1;
+    for (i = 0; i < nloaded; i++) {
+        if (strcmp(loaded[i], name) == 0) return 0;
+    }
+    if (name[0] == '/') {
+        lib = apak_ldOpen(name);
+    } else {
+        snprintf(path, sizeof path, "%s/lib%s.so", g_javaLibDir, name);
+        lib = apak_ldOpen(path);
+    }
+    if (!lib) {
+        fprintf(stderr, "[androidrt] System.loadLibrary(\"%s\"): %s\n", name, apak_ldLastError());
+        return -1;
+    }
+    onLoad = apak_ldSymSelf(lib, "JNI_OnLoad");
+    if (onLoad) apak_jniCallOnLoad(onLoad, name);
+    if (nloaded < (int)(sizeof loaded / sizeof loaded[0]))
+        snprintf(loaded[nloaded++], sizeof loaded[0], "%s", name);
+    return 0;
+}
+
+static int runJavaActivity(ActivityRunner *runner) {
+    const char *v = getenv("ANDROIDPAK_JAVA_SECONDS");
+    int seconds = 10;
+    long ticks = 0, limit;
+    if (v && *v) {
+        int n = atoi(v);
+        if (n >= 0 && n <= 3600) seconds = n;
+    }
+    limit = seconds == 0 ? -1 : (long)seconds * 100;
+    int failed;
+    runner->running = 1;
+    fprintf(stderr, "[androidrt] lifecycle: Java activity, running onCreate through the DEX interpreter\n");
+    failed = apak_dexvmStartActivity() != 0;
+    if (failed)
+        fprintf(stderr, "[androidrt] lifecycle: the Java activity threw during onCreate\n");
+    if (!failed && !apak_jniFinished()) {
+        apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_START);
+        apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_RESUME);
+    }
+    while (!failed && !apak_jniFinished() && (limit < 0 || ticks < limit)) {
+        apak_jniPump();
+        usleep(10000);
+        ticks++;
+    }
+    if (!failed && !apak_jniFinished())
+        fprintf(stderr,
+                "[androidrt] lifecycle: the Java activity did not call finish(); Tier 2 has no View/Canvas "
+                "layer yet, so there is no window to keep open — stopping after %d s\n",
+                seconds);
+    apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_PAUSE);
+    apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_STOP);
+    apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_DESTROY);
+    return failed ? 1 : 0;
+}
+#endif
+
 int main(int argc, char **argv) {
     ActivityRunner runner;
     char libPath[4096];
@@ -452,7 +530,9 @@ int main(int argc, char **argv) {
     static char libDir[4096], dataRoot[3072], cacheDir[4096];
     static ApakManifest manifest;
     const char *data;
+    const char *javaHelper = NULL;
     int gameActivity = 0, sdl2 = 0, sdl1 = 0;
+    int javaTier = 0;
 #endif
 
 #if ANDROIDRT_BIONIC_LOADER && defined(__linux__)
@@ -478,7 +558,17 @@ int main(int argc, char **argv) {
     memset(&runner, 0, sizeof(runner));
     runner.apkPath = require_env("ANDROIDPAK_APK");
     runner.stagedRoot = require_env("ANDROIDPAK_STAGED");
-    runner.mainLib = require_env("ANDROIDPAK_MAINLIB");
+    /* A Java-only APK has no native entry; the manifest says so and the DEX
+     * interpreter runs its activity. Native titles still need it, checked
+     * before the library is opened. */
+    runner.mainLib = getenv("ANDROIDPAK_MAINLIB");
+    if (!runner.mainLib) runner.mainLib = "";
+    /* A Java profile has no native entry, but it may still carry libraries the
+     * Java code loads and a Java SDL shell whose library exports SDL_main. The
+     * helper stays separate from mainLib: it is only adopted when its symbols
+     * say the native SDL start is the right one. */
+    javaHelper = getenv("ANDROIDPAK_JAVA_HELPER");
+    if (!javaHelper) javaHelper = "";
 
     if (getenv("ANDROIDPAK_DEBUG"))
         fprintf(stderr, "[androidrt] apk=%s staged=%s mainlib=%s\n", runner.apkPath, runner.stagedRoot,
@@ -515,7 +605,24 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[androidrt] WARNING: the stack-guard TLS slot is not at tpidr_el0+0x28 — NDK code built "
                         "with -fstack-protector will abort; another __thread variable was linked before apak_tls\n");
 
-    dirName(libPath, libDir, sizeof libDir);
+    if (runner.mainLib[0]) {
+        dirName(libPath, libDir, sizeof libDir);
+    } else if (javaHelper[0]) {
+        /* Java code's System.loadLibrary and the SDL probe both need the ABI
+         * directory, not stage/lib. */
+        snprintf(libPath, sizeof libPath, "%s/%s", runner.stagedRoot, javaHelper);
+        dirName(libPath, libDir, sizeof libDir);
+    } else {
+        const char *abis = getenv("ANDROIDPAK_ABIS");
+        if (abis && *abis) {
+            size_t abiLen = strcspn(abis, ",");
+            snprintf(libDir, sizeof libDir, "%s/lib/%.*s", runner.stagedRoot, (int)abiLen, abis);
+        } else {
+            snprintf(libDir, sizeof libDir, "%s/lib", runner.stagedRoot);
+        }
+    }
+    if (getenv("ANDROIDPAK_DEBUG"))
+        fprintf(stderr, "[androidrt] java helper=%s libdir=%s\n", javaHelper, libDir);
     apak_compatInit();
     apak_ldSetArgs(argc, argv);
     /* Before the game loads: its EGL imports must bind to the present layer. */
@@ -562,33 +669,61 @@ int main(int argc, char **argv) {
             fprintf(stderr, "[androidrt] dex: %s\n", err);
         {
             int launchKind = manifestLaunchKind(&manifest);
+            /* A Java-only profile can still be a shell over SDL the APK carries:
+             * probe its helper before committing to the interpreter. If the
+             * helper has no SDL entry, an SDLActivity subclass falls back to the
+             * DEX interpreter instead of exiting for a main library it does not
+             * have. */
+            if (launchKind == 3 && !runner.mainLib[0] && javaHelper[0])
+                launchKind = 2;
             if (launchKind == 2) {
                 /* The DEX walk only sees the activity's superclass chain. A
                  * Java activity that is not an SDLActivity subclass can still
-                 * be a shell around SDL2 the APK carries itself — Minetest's
+                 * be a shell around SDL the APK carries itself — Minetest's
                  * net.minetest.minetest.MainActivity with libluanti.so
-                 * exporting SDL_main is that shape. Ask the library's own
-                 * symbols before refusing, the same way the SDL2 driver asks
-                 * it for SDL_main once the APK is classified. */
-                void *probe = apak_ldOpen(libPath);
-                /* Two shapes of the same thing: SDL compiled as its own
-                 * library exports SDL_main; SDL linked into the game's library
-                 * (Minetest) exports SDL's Java bridge instead, and the app's
-                 * own Java calls nativeRunMain. Either way the Java side is a
-                 * shell this runtime can play. */
-                int hasSdlMain = probe && (apak_ldSymSelf(probe, "SDL_main") != NULL ||
+                 * exporting SDL_main is that shape, and Meritous is the SDL 1.2
+                 * version. Ask the library's own symbols BEFORE choosing the
+                 * Java tier: a native shell must keep its native start, even
+                 * when its Java class is runnable. */
+                int hasSdlMain = 0;
+                if (runner.mainLib[0] || javaHelper[0]) {
+                    void *probe = apak_ldOpen(libPath);
+                    /* Two shapes of the same thing: SDL compiled as its own
+                     * library exports SDL_main; SDL linked into the game's library
+                     * (Minetest) exports SDL's Java bridge instead, and the app's
+                     * own Java calls nativeRunMain. Either way the Java side is a
+                     * shell this runtime can play. */
+                    hasSdlMain = probe && (apak_ldSymSelf(probe, "SDL_main") != NULL ||
                                            apak_ldSymSelf(probe, "Java_org_libsdl_app_SDLActivity_nativeRunMain") != NULL);
-                launchKind = apak_launchKindResolve(launchKind, hasSdlMain);
-                if (launchKind == 2) {
-                fprintf(stderr,
-                        "[androidrt] %s: activity %s is Java bytecode, not a NativeActivity or\n"
-                        "[androidrt]   GameActivity — its native library exports no entry point and this\n"
-                        "[androidrt]   runtime executes no bytecode, so there is nothing to start.\n"
-                        "[androidrt]   refusing by name instead of idling: out of Tier 1 scope.\n",
-                        manifest.package, manifest.activity);
-                return 3;
+                    if (hasSdlMain) {
+                        if (!runner.mainLib[0]) runner.mainLib = javaHelper;
+                        launchKind = APAK_LAUNCH_SDL2;
+                    } else {
+                        launchKind = 2;
+                    }
                 }
-                if (hasSdlMain)
+                if (launchKind == 2) {
+                    /* The interpreter is loaded only for a bytecode activity:
+                     * a native title never pays for parsing method bodies. */
+                    const char *javaOpt = getenv("ANDROIDPAK_JAVA");
+                    int javaWanted = !(javaOpt && (strcmp(javaOpt, "off") == 0 || strcmp(javaOpt, "0") == 0));
+                    apak_dexvmLoad(runner.apkPath);
+                    if (javaWanted && apak_dexvmCanRun(manifest.activity)) {
+                        javaTier = 1;
+                        fprintf(stderr,
+                                "[androidrt] %s: activity %s is Java bytecode — the DEX interpreter runs it "
+                                "(Tier 2, experimental: no View/Canvas layer yet).\n",
+                                manifest.package, manifest.activity);
+                    } else {
+                        fprintf(stderr,
+                                "[androidrt] %s: activity %s is Java bytecode and the DEX interpreter cannot\n"
+                                "[androidrt]   start it (the class is not in the APK's dex files, or\n"
+                                "[androidrt]   ANDROIDPAK_JAVA=off). No native entry point was found either,\n"
+                                "[androidrt]   so there is nothing to run.\n",
+                                manifest.package, manifest.activity);
+                        return 3;
+                    }
+                } else if (hasSdlMain) {
                     fprintf(stderr,
                             "[androidrt] %s: activity %s is Java bytecode, but %s exports SDL's own\n"
                             "[androidrt]   natives (nativeRunMain/SDL_main) — the APK carries SDL itself and\n"
@@ -596,6 +731,7 @@ int main(int argc, char **argv) {
                             "[androidrt]   this runtime starts SDL_main through its own SDLActivity side\n"
                             "[androidrt]   instead of refusing the APK.\n",
                             manifest.package, manifest.activity, runner.mainLib);
+                }
             }
             gameActivity = launchKind == 1;
             sdl2 = launchKind == 3;
@@ -636,10 +772,38 @@ int main(int argc, char **argv) {
         jcfg.gameActivity = gameActivity;
         jcfg.assetManager = android_openAssetManager(runner.stagedRoot);
         jcfg.resolveSymbol = apak_ldSymBundled;
+        jcfg.loadLibrary = javaLoadLibrary;
+        snprintf(g_javaLibDir, sizeof g_javaLibDir, "%s", libDir);
         jcfg.classInApk = classInApk;
+        jcfg.bindApkClasses = apak_dexvmBind;
         apak_jniAddPack(&apak_packMinecraft);
         apak_jniInit(&jcfg);
         if (gameActivity) apak_gameActivityDefine();
+    }
+
+    if (javaTier) {
+        int status;
+        if (!apak_jniEnabled()) {
+            fprintf(stderr, "[androidrt] %s is a Java activity, which needs the Java environment — "
+                            "ANDROIDPAK_JNI=off cannot run it\n", manifest.package);
+            return 3;
+        }
+#ifdef JUKAHUB_EVDEV
+        {
+            const char *inputOpt = getenv("ANDROIDPAK_INPUT");
+            if (!inputOpt || strcmp(inputOpt, "off") != 0) android_inputStartEvdev(manifest.package);
+        }
+#endif
+        status = runJavaActivity(&runner);
+        fprintf(stderr, "[androidrt] lifecycle: done, exit status %d\n", status);
+        apak_dexvmReport();
+        apak_jniReport();
+        apak_prefsFlush();
+        apak_vkBridgeReport();
+        apak_presentShutdown();
+        fflush(stdout);
+        fflush(stderr);
+        _exit(status);
     }
 
     if (getenv("ANDROIDPAK_SCAN") && strcmp(getenv("ANDROIDPAK_SCAN"), "0") != 0) {
@@ -648,6 +812,11 @@ int main(int argc, char **argv) {
         return missing < 0 ? 2 : missing ? 2 : 0;
     }
 
+    if (!runner.mainLib[0]) {
+        fprintf(stderr, "[androidrt] %s has no native main library and its activity is not Java bytecode — "
+                        "there is nothing to start\n", manifest.package[0] ? manifest.package : "this APK");
+        return 3;
+    }
     game = apak_ldOpen(libPath);
     if (!game) {
         fprintf(stderr, "[androidrt] could not load %s: %s\n", libPath, apak_ldLastError());
@@ -707,6 +876,7 @@ int main(int argc, char **argv) {
         status = sdl1 ? runSdl1Activity(&runner, libPath) : runSdl2Activity(&runner, libPath, func);
         fprintf(stderr, "[androidrt] lifecycle: done, exit status %d\n", status);
         apak_jniReport();
+        apak_prefsFlush();
         apak_vkBridgeReport();
         apak_presentShutdown();
         fflush(stdout);
@@ -801,6 +971,7 @@ int main(int argc, char **argv) {
         status = runGameActivity(&runner);
         fprintf(stderr, "[androidrt] lifecycle: done, exit status %d\n", status);
         apak_jniReport();
+        apak_prefsFlush();
         apak_vkBridgeReport();
         apak_presentShutdown();
         fflush(stdout);
@@ -833,6 +1004,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "[androidrt] lifecycle: done, exit status %d\n", runner.exitCode);
 #if ANDROIDRT_BIONIC_LOADER
     apak_jniReport();
+    apak_prefsFlush();
     apak_vkBridgeReport();
     apak_presentShutdown();
     fflush(stdout);
