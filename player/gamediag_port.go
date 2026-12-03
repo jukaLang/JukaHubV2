@@ -652,9 +652,18 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 		// once with its own code from JukaHub's list).
 		detail += " That is the game's own program refusing to start, not JukaHub stopping it."
 		if isOldBits {
+			// OldBits ships fix builds of its games (its changelogs carry "Fixed a
+			// crash", "Stability and compatibility improvements"), so an update is
+			// the first thing to try — and an old build is the likelier cause than
+			// a bad install, which is why this does not lead with a reinstall.
+			// The game's own log travels in this report already; its own support
+			// is where the code can be read (JH-BVDGYW: Futurama's "#5532").
 			detail += " If it starts from OldBits Hub's own menu, the Hub gives the game something" +
-				" JukaHub's launch does not: send the log below with a bug report, and PortMaster's" +
-				" Discord (#port-help) can read it. Otherwise reinstall the game and try it again."
+				" JukaHub's launch does not — send this report, whose log is the game's own." +
+				" If the Hub's own menu refuses it the same way, update it in OldBits Hub first" +
+				" (its Library marks a newer build of a game that was fixed), and if it still" +
+				" stops, OldBits' own Report a problem screen sends the code and the game's last" +
+				" logs where they can read it."
 		} else {
 			detail += " Reinstall the game and try it again; if it still stops, send the log below" +
 				" with a bug report — PortMaster's Discord (#port-help) can read it."

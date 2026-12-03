@@ -521,11 +521,17 @@ func gameLauncherOverridesPath() string {
 
 // loadGameLauncherOverrides reads {"SNES": "/mnt/SDCARD/Emus/SNES/launch.sh"}.
 // Missing or broken files are not an error: the catalog fallback still works.
+// It is the read itself, and it counts it: the memoized reader below
+// (gameLauncherOverrides) asks it once per cache generation, and the count is
+// what the hot-path test watches (emuhotpath_test.go).
 func loadGameLauncherOverrides(path string) map[string]string {
 	out := map[string]string{}
 	if strings.TrimSpace(path) == "" {
 		return out
 	}
+	gameLauncherCache.mu.Lock()
+	gameLauncherCache.overrideReads++
+	gameLauncherCache.mu.Unlock()
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return out
@@ -558,10 +564,95 @@ func configuredGameLauncher(system string, overrides map[string]string) string {
 	return path
 }
 
+// ── The launcher memo ────────────────────────────────────────────────────
+//
+// The library asks which emulator every console starts in (homeTabsLaunchers,
+// every homeTabsLaunchEvery) and every start resolves one, and each ask used to
+// read game-launchers.json — once per console per refresh, ~100 card reads a
+// round — and a cold catalog used to be built by whichever start came first.
+// Both answers change only when an install or a launcher choice does, which are
+// exactly the paths that already call invalidateEmulatorCache (emulators.go).
+// So they are memoized here, dropped by invalidateGameLauncherCache, and read
+// at most once between two invalidations.
+var gameLauncherCache struct {
+	mu            sync.Mutex
+	overrides     map[string]string
+	overridesPath string
+	overridesOK   bool
+	resolved      map[string]string
+	overrideReads int // the file reads, counted at loadGameLauncherOverrides
+}
+
+// gameLauncherOverrides is the overrides file, read once per cache generation.
+// Any goroutine: it is the library's and the options sheet's reader.
+func gameLauncherOverrides() map[string]string {
+	path := gameLauncherOverridesPath()
+	c := &gameLauncherCache
+	c.mu.Lock()
+	if c.overridesOK && c.overridesPath == path {
+		out := c.overrides
+		c.mu.Unlock()
+		if out != nil {
+			return out
+		}
+		return map[string]string{}
+	}
+	c.mu.Unlock()
+	// The read happens outside the lock (it is a card read); a concurrent
+	// caller may do the same once, not once per frame.
+	out := loadGameLauncherOverrides(path)
+	c.mu.Lock()
+	c.overrides, c.overridesPath, c.overridesOK = out, path, true
+	c.mu.Unlock()
+	return out
+}
+
+// gameLauncherRemembered is a launcher resolved since the last invalidation.
+func gameLauncherRemembered(system string) (string, bool) {
+	c := &gameLauncherCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	launcher, ok := c.resolved[system]
+	return launcher, ok
+}
+
+// gameLauncherRemember keeps one answer until the next invalidation.
+func gameLauncherRemember(system, launcher string) {
+	c := &gameLauncherCache
+	c.mu.Lock()
+	if c.resolved == nil {
+		c.resolved = map[string]string{}
+	}
+	c.resolved[system] = launcher
+	c.mu.Unlock()
+}
+
+// invalidateGameLauncherCache drops both memos: the overrides file was written
+// (emuchoices.go) or the catalog changed (an install), and the next ask must
+// see it.
+func invalidateGameLauncherCache() {
+	c := &gameLauncherCache
+	c.mu.Lock()
+	c.overridesOK = false
+	c.resolved = nil
+	c.mu.Unlock()
+}
+
+// gameLauncherOverrideReads is how many times the overrides file was read, for
+// the hot-path test. Any goroutine.
+func gameLauncherOverrideReads() int {
+	c := &gameLauncherCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.overrideReads
+}
+
 // resolveGameLauncher picks the launcher for a system exactly the way the
 // library screen does: an explicit override from the launcher file wins, then a
 // detected emulator. Shared so Continue and the library cannot disagree about
-// which emulator a system should use.
+// which emulator a system should use. Memoized (gameLauncherCache), so the
+// library's round and a start do not read the card or rebuild the catalog
+// again.
 func resolveGameLauncher(system string) string {
 	// An Android game starts through its game profile, not an emulator
 	// (game_library_androidgames.go); the stand-in keeps "no emulator" from showing.
@@ -574,10 +665,15 @@ func resolveGameLauncher(system string) string {
 	if system == portsLibrarySystem || system == oldBitsLibrarySystem {
 		return portsLibraryLauncher // a port is its own launcher (ports_library.go)
 	}
-	if launcher := configuredGameLauncher(system, loadGameLauncherOverrides(gameLauncherOverridesPath())); launcher != "" {
+	if launcher, ok := gameLauncherRemembered(system); ok {
 		return launcher
 	}
-	return findGameLauncher(system, emulatorEntries())
+	launcher := configuredGameLauncher(system, gameLauncherOverrides())
+	if launcher == "" {
+		launcher = findGameLauncher(system, emulatorEntries())
+	}
+	gameLauncherRemember(system, launcher)
+	return launcher
 }
 
 // ── Launching ────────────────────────────────────────────────────────────
@@ -701,11 +797,12 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	if strings.TrimSpace(game.Path) == "" {
 		return fmt.Errorf("no ROM selected")
 	}
-	// Any game gets the swap set up before its working set needs it, not only
-	// the boosted consoles: a 1 GB handheld benefits from swap for every
-	// emulator.
+	// Any game gets the swap switched on before its working set needs it, not
+	// only the boosted consoles: a 1 GB handheld benefits from swap for every
+	// emulator. Only what is ready goes on here (memSwapLaunch): a swap file
+	// still to be written would compete with the game for the card.
 	if memSwapEnabled(appConfig) {
-		memSwapApply(true)
+		go memSwapLaunch()
 	}
 	if !regularFile(game.Path) {
 		// A game on a network drive says where it is (nas_download.go).

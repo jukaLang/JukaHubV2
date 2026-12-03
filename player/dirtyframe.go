@@ -161,6 +161,16 @@ func dirtyFrameAnimated(base, starting bool) bool {
 	return false
 }
 
+// framePresentInteractive says why the last presented frame was drawn: an
+// input, an animation or a start (true) or the 1 Hz safety redraw (false). The
+// frame-time report counts the two apart (framestats.go), so a still-frame
+// redraw is never averaged into the interactive figures the user feels.
+var framePresentInteractive bool
+
+// framePresentWasInteractive is the frame-time report's tag for the frame just
+// presented.
+func framePresentWasInteractive() bool { return framePresentInteractive }
+
 // dirtyFrameDue applies the decision to the loop's state: it consumes the
 // dirty flag, notices a toast coming or going, compares the clock's minute and
 // records what it decided.
@@ -177,6 +187,8 @@ func dirtyFrameDue(now time.Time, baseAnimating, starting bool) bool {
 	}
 	minute := now.Hour()*60 + now.Minute()
 	if frameShouldPresent(framesPresented.lastPresent, now, dirty, animated, minute, framesPresented.clockMinute) {
+		// Tagged before the draw: the report reads it after Present.
+		framePresentInteractive = dirty || animated || starting
 		framesPresented.lastPresent = now
 		framesPresented.clockMinute = minute
 		framesPresented.drawn++

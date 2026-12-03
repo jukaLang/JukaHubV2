@@ -363,6 +363,17 @@
       "license": "GPL-2.0"
     },
     {
+      "id": "smarttube",
+      "title": "SmartTube (Android TV)",
+      "kind": "title",
+      "status": "wontrun",
+      "summary": "SmartTube is an Android TV YouTube client: a Kotlin/Java TV interface (Leanback and the View framework) over ExoPlayer and Android's MediaCodec decoder, so every part it needs is the Android Java framework AndroidRT does not have. It cannot start on the handheld.",
+      "get": "Get it only from its own project: https://github.com/yuliskov/SmartTube/releases (or F-Droid's app.smarttube.fdroid build). Do not install a copy from an app site or blog.",
+      "notes": "The store recognises SmartTube's package when you copy the APK in and says this instead of a generic Java answer. Its arm64-v8a APK has no NativeActivity or GameActivity entry AndroidRT could start, and AndroidRT has no View layer to draw the TV interface or hardware video decoder to play with.",
+      "route": "YouTube plays here on JukaHub's own YouTube screen (Start → Media): its For you, Trending and Shorts tabs and its search box search, play and download with yt-dlp, and a youtube.com link opens the same player from the Browser. Running SmartTube itself needs a full Android firmware for the device (gammaOS Core on a Smart Pro, gammaOS Nano on a Brick) or Waydroid on a Linux machine with a binder kernel.",
+      "license": "see its repository"
+    },
+    {
       "id": "f-droid-android",
       "title": "Movie and TV streaming apps",
       "kind": "category",

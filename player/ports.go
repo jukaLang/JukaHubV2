@@ -908,6 +908,12 @@ func startPortScript(name, path string) error {
 		}
 	}
 	plan := portBuildLaunchPlan(appConfig, path, master)
+	// An OldBits game on a handheld short of memory gets the handheld to
+	// itself: JukaHub closes while it plays, runs this plan from the screen
+	// hand-off script and comes back after (oldbits_handoff.go).
+	if !master && oldBitsHandoffStart(name, path, plan) {
+		return nil
+	}
 	shadow, err := privateGlibcPreparePortPlan(&plan, path)
 	if err != nil {
 		return err
@@ -941,11 +947,19 @@ func startPortScript(name, path string) error {
 	// The environment is the port's alone, so JukaHub's own audio, libraries
 	// and the next launch are untouched even if the port crashes.
 	cmd.Env = plan.Env
+	// Its PWD is the firmware's too, so it named the folder JukaHub itself
+	// started in while the port runs somewhere else — a script or a program
+	// that reads $PWD instead of asking the system for its folder got
+	// JukaHub's (JH-BVDGYW's report: PWD=/mnt/SDCARD/Apps/JukaHub-Trimui for a
+	// port running in /mnt/SDCARD/Ports/OldBits). A library launch has been
+	// given its own folder the same way since the Sonic CD report
+	// (childenv.go).
+	cmd.Env = childEnvWithPWD(cmd.Env, cmd.Dir)
 	// The launch's own mount namespace gives a script's #!/bin/bash line a
 	// real bash, and a port that starts this firmware's RetroArch the card's
-	// (portmaster_binbash.go, portmaster_retroarch.go). Applied just before
-	// the start.
-	nsPlan, nsNotes := pmNsPrepare(appConfig, !master)
+	// (portmaster_binbash.go, portmaster_retroarch.go). A port that checks for
+	// that cover gets none (ports_nowrap.go). Applied just before the start.
+	nsPlan, nsNotes := portLaunchNamespace(appConfig, plan, master)
 	plan.Notes = append(plan.Notes, nsNotes...)
 	logFile, logPath := portLogOpen(name, path, plan)
 	if logFile != nil {
@@ -961,6 +975,23 @@ func startPortScript(name, path string) error {
 		boost = xboxBoostBegin(xboxBoostKindForPort(path), path, name)
 	}
 	restoreProfile := beginLaunchPowerProfile(appConfig, path) // per-game profile, PWR-6
+	// The port gets the machine: a port or emulator a crashed JukaHub or
+	// another launcher left running, and the firmware's SSH and FTP servers,
+	// end before the port starts loading (portreclaim.go) — on a 1 GB handheld
+	// that is what its 110–140 MB of a start's memory were waiting for.
+	// PortMaster's own menu keeps them: it is not a game, and it installs over
+	// the network.
+	reclaim := portReclaimResult{}
+	if !master {
+		reclaim = portReclaimStart()
+		logInfo("portmaster", "%s", reclaim.summary())
+	}
+	// Give the port the RAM before it is exec'd: the render caches, the Go
+	// heap's free pages and the kernel's page cache, then a small Go memory
+	// limit for as long as it runs (prelaunch.go). The two INFO lines say what
+	// that gained; on a 1 GB handheld it is the difference between the kernel
+	// freezing the hub and not.
+	prepareForPortLaunch()
 	// Same hand-off rule as the emulator launchers: the child leads its own
 	// process group, so a wrapper script that backgrounds the game keeps the
 	// screen parked until the game itself exits.
@@ -1031,6 +1062,10 @@ func startPortScript(name, path string) error {
 		portLogNoteEnd(logPath, waitErr, time.Since(launchedAt), endNote)
 		stopped := gameLaunchWatchEnd(cmd)
 		diag.noteEnd(time.Now(), stopped)
+		// The hub may grow again, and a port that left it frozen for a while
+		// says so once (prelaunch.go): that message is what stops a freeze
+		// being read as the hub having been slow.
+		portLaunchEnded(name)
 		if !master {
 			gameLaunchLogEnd(game, waitErr, time.Since(launchedAt), stopped)
 		}
@@ -1040,6 +1075,8 @@ func startPortScript(name, path string) error {
 		recorder.Stop()
 		portAfterExit(path, master, time.Since(launchedAt), splashKind)
 		diag.exited(waitErr)
+		// The servers this start ended come back for the screen the port left.
+		reclaim.restart()
 	}()
 	if master {
 		// PortMaster opened: a card that shipped with it never installs it, so

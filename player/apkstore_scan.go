@@ -618,6 +618,7 @@ func apkStoreAnalyze(p string, withIcon bool) (info apkStoreInfo) {
 		Entry:          info.Entry,
 		Media:          apkStoreMediaApp(libNames),
 		JavaOnly:       libs.Java,
+		Package:        m.Package,
 	})
 
 	if withIcon {

@@ -9,6 +9,30 @@ import (
 	"testing"
 )
 
+// TestSmartTubeVerdictNamesTheAppAndTheYouTubeRoute pins the answer an Android
+// TV app people ask for by name gets: the Java tier it really has, the reason
+// (no View layer, no hardware decoder) and the route that plays YouTube here —
+// and that no other package is given SmartTube's words.
+func TestSmartTubeVerdictNamesTheAppAndTheYouTubeRoute(t *testing.T) {
+	for _, pkg := range []string{"app.smarttube.fdroid", "org.smarttube.beta", "com.teamsmart.videomanager.tv"} {
+		tier, verdict, why := apkStoreVerdict(apkStoreVerdictInput{JavaOnly: true, Package: pkg})
+		if tier != apkTierJava || !tier.canAdd() {
+			t.Fatalf("%s: tier=%v addable=%v, want the Java startup tier", pkg, tier, tier.canAdd())
+		}
+		if verdict != apkJavaVerdict {
+			t.Fatalf("%s: verdict %q, want %q", pkg, verdict, apkJavaVerdict)
+		}
+		for _, want := range []string{"SmartTube", "no View layer", "YouTube screen (Start → Media)"} {
+			if !strings.Contains(why, want) {
+				t.Fatalf("%s: explanation does not mention %q: %q", pkg, want, why)
+			}
+		}
+	}
+	if _, _, why := apkStoreVerdict(apkStoreVerdictInput{JavaOnly: true, Package: "com.example.video"}); strings.Contains(why, "SmartTube") {
+		t.Fatalf("an unrelated Java app is given SmartTube's answer: %q", why)
+	}
+}
+
 // TestJavaProfileLaunchCommandKeepsMainLibEmpty builds the real launch command:
 // a Java profile must export an empty ANDROIDPAK_MAINLIB even when triage found
 // helper libraries, while a native profile still exports its entry.

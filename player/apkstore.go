@@ -35,6 +35,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -815,6 +816,147 @@ func apkStoreRemove(info apkStoreInfo) {
 // claimed here, on the render thread, so a Play in the Games Library meanwhile
 // cannot start the game a second time (launchGameProfile).
 func apkStorePlay(config *Config, info apkStoreInfo) {
+	if _, ok := apkStoreUI.games[info.Path]; !ok {
+		return
+	}
+	if _, busy := apkStoreUI.busy[info.Path]; busy {
+		return
+	}
+	// An APK AndroidRT can only start, not show, says so here, before anything
+	// is staged or claimed: what the app needs and where its content plays
+	// instead. Starting it anyway is still offered.
+	if title, body, notice := apkStoreLaunchNotice(info); notice {
+		apkStoreShowLaunchNotice(config, title, body, func() { apkStorePlayAnyway(config, info) })
+		return
+	}
+	apkStorePlayAnyway(config, info)
+}
+
+// apkStoreShowLaunchNotice is the one pre-launch sheet every APK entry point
+// shows: the store's Play, the Games Library, the Game Profiles panel. Its
+// buttons are always the same, and nothing starts until Start it anyway runs
+// start.
+func apkStoreShowLaunchNotice(config *Config, title, body string, start func()) {
+	apkStoreShowLaunchNoticeButtons(config, title, body, []tbxSheetButton{
+		{label: "Close"},
+		{label: "Start it anyway", primary: true, run: start},
+	}, 1)
+}
+
+// apkStoreShowLaunchNoticeButtons is the sheet itself, so a caller that has a
+// second way to start the APK (Android Translation Layer) keeps the same
+// title, body and Close button.
+func apkStoreShowLaunchNoticeButtons(config *Config, title, body string, buttons []tbxSheetButton, focus int) {
+	tbxOpenSheet(config, tbxSheetSpec{
+		title:   title,
+		icon:    "warning",
+		body:    body,
+		buttons: buttons,
+		focus:   focus,
+	})
+}
+
+// apkStoreProfileInfo reads the APK a game profile launches through the same
+// cache the store's scan fills, so a launch from the Games Library gets the
+// same words as one from the Store. The profile's title and Java marker fill
+// in whatever a re-read cannot (the APK moved, the manifest no longer parses).
+func apkStoreProfileInfo(p GameProfile) (apkStoreInfo, bool) {
+	if p.Runtime != gameRuntimeAndroidPak {
+		return apkStoreInfo{}, false
+	}
+	exe := filepath.Join(filepath.FromSlash(p.Dir), filepath.FromSlash(p.Executable))
+	st, err := os.Stat(exe)
+	if err != nil {
+		return apkStoreInfo{}, false
+	}
+	info, ok := apkStoreCached(exe, st.Size(), st.ModTime())
+	if !ok {
+		info = apkStoreAnalyze(exe, false)
+		apkStoreRemember(info)
+	}
+	if strings.TrimSpace(info.Label) == "" {
+		info.Label = p.Title
+	}
+	if p.JavaOnly && info.Tier != apkTierJava {
+		info.Tier = apkTierJava
+		if strings.TrimSpace(info.Verdict) == "" {
+			info.Verdict = apkJavaVerdict
+		}
+	}
+	return info, true
+}
+
+// apkStoreProfileNotice is apkStoreLaunchNotice for a game profile, with the
+// profile's own Java marker deciding when the APK cannot be re-read.
+func apkStoreProfileNotice(p GameProfile) (title, body string, ok bool) {
+	info, found := apkStoreProfileInfo(p)
+	if !found {
+		if !p.JavaOnly {
+			return "", "", false
+		}
+		info = apkStoreInfo{Label: p.Title, Tier: apkTierJava, Verdict: apkJavaVerdict}
+	}
+	if info.Tier != apkTierJava {
+		return "", "", false
+	}
+	if strings.TrimSpace(info.Why) == "" {
+		info.Why = "It has no native code AndroidRT can start: the app is Java/Kotlin bytecode and AndroidRT has " +
+			"no View layer or hardware video decoder for it."
+	}
+	return apkStoreLaunchNotice(info)
+}
+
+// apkStoreLaunchAsk is the notice for a profile about to start from any entry
+// point but the Store's Play (the Games Library, the Game Profiles panel). It
+// reports true when the sheet is up, and the caller must not start the profile
+// then: start runs only from Start it anyway.
+func apkStoreLaunchAsk(config *Config, p GameProfile, start func()) bool {
+	title, body, ok := apkStoreProfileNotice(p)
+	if !ok {
+		return false
+	}
+	// Where Android Translation Layer is installed, it is a real start — an
+	// Android window — not the startup-only experiment, so it is offered
+	// first and says so. Nothing runs until a button is pressed.
+	if info, found := apkStoreProfileInfo(p); found {
+		if atl := atlRuntimeFind(); atl != "" && strings.TrimSpace(info.Path) != "" {
+			if !atlDisplayStack() {
+				// The binary is there but the device cannot show a window: say
+				// why instead of offering a button that could only fail.
+				apkStoreShowLaunchNotice(config, title, body+atlNoDisplayNotice, start)
+				return true
+			}
+			label, launcher, apk := p.Title, info.Manifest.Launcher, info.Path
+			apkStoreShowLaunchNoticeButtons(config, title, body+atlLaunchNotice, []tbxSheetButton{
+				{label: "Close"},
+				{label: "Run with ATL", primary: true, run: func() { atlLaunch(config, atl, apk, launcher, label) }},
+				{label: "Start it anyway", run: start},
+			}, 1)
+			return true
+		}
+	}
+	apkStoreShowLaunchNotice(config, title, body, start)
+	return true
+}
+
+// apkStoreLaunchNotice words the pre-launch answer for an APK the runner can
+// start but cannot show: the store's own explanation (which names what is
+// missing and the route that works) plus what pressing on does. Pure.
+func apkStoreLaunchNotice(info apkStoreInfo) (title, body string, ok bool) {
+	if info.Tier != apkTierJava {
+		return "", "", false
+	}
+	label := strings.TrimSpace(info.Label)
+	if label == "" {
+		label = "This APK"
+	}
+	return "No screen for " + label + " yet",
+		info.Why + "\n\nStart it anyway to run its startup and see where it stops in the launch log.", true
+}
+
+// apkStorePlayAnyway is the launch itself, after apkStorePlay has said what it
+// will and will not do.
+func apkStorePlayAnyway(config *Config, info apkStoreInfo) {
 	st, ok := apkStoreUI.games[info.Path]
 	if !ok {
 		return
@@ -1199,6 +1341,16 @@ func apkStoreOpenAPK(config *Config, info apkStoreInfo) {
 	buttons := []tbxSheetButton{{label: "Details", run: func() { apkStoreOpenDetails(config, info) }}}
 	if busy := apkStoreUI.busy[info.Path]; busy != "" {
 		body.WriteString("\n\n" + busy)
+	}
+	if atl := atlRuntimeFind(); atl != "" && info.Tier != apkTierBroken {
+		if atlDisplayStack() {
+			body.WriteString("\n\n" + atlLaunchNotice)
+			buttons = append(buttons, tbxSheetButton{label: "Run with ATL", run: func() {
+				atlLaunch(config, atl, info.Path, info.Manifest.Launcher, info.Label)
+			}})
+		} else {
+			body.WriteString("\n\n" + atlNoDisplayNotice)
+		}
 	}
 	wd := apkStoreUI.waydroid
 	if wd.usable() && info.Tier != apkTierBroken && info.Tier != apkTierWrongCPU && info.Tier != apkTierSplit {

@@ -342,6 +342,34 @@ game while playing is checked by VERIFY-HW-1 and SAVELOG-HW-1. See
 
 ### Regression checks without separate task IDs
 
+- **OldBits games with the handheld to themselves, `LBHUB_WRAP=1` and nice −19** (CHANGELOG Added, 2026-12-02).
+  On a Smart Pro with OldBits Hub, a game installed and Heavy-game boost on, start the game from Games → OldBits:
+  the toast says JukaHub closes while it plays, and the log's last lines have `oldbits: <game> gets the handheld
+  to itself: hand-off script pid … runs /bin/sh -- …/OldBits - <game>.sh once JukaHub has closed (stopped SSH
+  server (pid …) until it ends)`. While it plays `ps` lists no JukaHub and no `sshd`/`dropbear`, the game's
+  nice (`cut -d' ' -f19 /proc/<pid>/stat`) is -19, `/proc/sys/kernel/printk` starts with 1, and `free -m` shows
+  about 110 MB more free than the same game with Heavy-game boost off. Quit with OldBits' own quit: JukaHub comes
+  back on Games → OldBits with the game selected, SSH answers again with its own settings, and the log has
+  `oldbits: back from <game> after …` with the steps (`page cache dropped and memory compacted`, `console log
+  level 8 -> 1`, `SSH server started again`). A game that ends at once gets the launch card with the port log's
+  lines (the game's `#<code>`). With SSH off in the firmware, SSH stays off after the game (the old script's
+  exit trap started it). With Heavy-game boost off the game starts beside JukaHub, and `ps -o pid,nice,comm`
+  shows the game at -19, not -5 (`priority left to OldBits' launcher line` in the `xbox` line).
+- **Free memory for apps & games, and swap at launch** (CHANGELOG Added,
+  2026-12-02). On a Smart Pro with CrossMix (SSH, SMB and SFTPGo switched on in
+  System Tools) start an app from Apps (Moonlight, say): the log has `mem: free
+  memory for …: … stopped SSH server (pid …), Samba (pid …), SFTPGo (pid …)
+  until it ends … swap: …`, and none of them runs while the app does (an SSH
+  session opened before the start keeps SSH up: `SSH server kept: a connection
+  to it is open`). Quit the app: three seconds later `free memory for … over
+  after …: … SSH server started again …`, and SSH, `\\TSP` and SFTPGo answer
+  again with their own settings. Then `kill -9` JukaHub while an app runs:
+  `errors.txt` has `putting back what JukaHub stopped for an app` and the
+  servers are back. Within two minutes of power-on, with `jukahub.swap`
+  already on the card, a game's start logs `swap: On: … swap file on the card`
+  (`cat /proc/swaps`); start a game while the file is still being written and
+  the log says `… MB kept for the next quiet moment`, later `carrying on with
+  the … swap file at … MB`. With the row off, nothing stops.
 - **Voice room delay, UDP path and microphone card** (CHANGELOG Changed,
   2026-12-01). On a Smart Pro and on Windows, join Chat → Voice with a phone in
   the same room (Mumla) and talk both ways: the delay should feel like a phone

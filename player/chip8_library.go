@@ -136,7 +136,7 @@ func chip8LauncherChosen(game libraryGame, launcher string) bool {
 	if l == gameLauncherPinned(gameOptionsFor(game.Path)) {
 		return true
 	}
-	return l == configuredGameLauncher(game.System, loadGameLauncherOverrides(gameLauncherOverridesPath()))
+	return l == configuredGameLauncher(game.System, gameLauncherOverrides())
 }
 
 // chip8Loading is set while a cartridge is being read for the player, so a

@@ -1433,6 +1433,18 @@ func syncthingStep(w *syncthingWorkerState) {
 			}
 		})
 		return
+	case running && launchRoomHolding.Load() && gameScreenSuspended():
+		// Free memory for apps & games (launchroom.go): syncing waits for the
+		// game anyway, so the instance itself goes and its memory is the
+		// game's. It starts again as soon as JukaHub is back on screen (the
+		// branch below that waits for that).
+		syncthingStop(3 * time.Second)
+		w.configured = false
+		w.pausedFor = ""
+		// The rows read "Paused for game", which is what it amounts to.
+		syncthingUpdate(func(s *syncthingSnapshot) { s.Paused = "game" })
+		logInfo("syncthing", "stopped while an app or game runs (Free memory for apps & games)")
+		return
 	case !want || wifiGone:
 		if running {
 			syncthingStop(3 * time.Second)

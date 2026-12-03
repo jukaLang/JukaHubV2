@@ -48,6 +48,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 const (
@@ -328,11 +329,51 @@ func extraSystemLauncherHint(system string) string {
 
 // extraOpenBORPortDir is PortMaster's OpenBOR on the card: its folder in one
 // of the Ports folders, "" when there is none. A FAT card ignores case.
+// openBORPortDirCache memoizes the answer. The OpenBOR hint is drawn every
+// frame its console is on screen, and each ask used to stat every Ports root;
+// the answer changes when a port is installed, which is a card change the
+// panel's refresh above drops (invalidateOpenBORPortDir).
+var openBORPortDirCache struct {
+	mu    sync.Mutex
+	dir   string
+	ok    bool
+	stats int // the stats the lookup made, for the hot-path test
+}
+
+// extraOpenBORPortDir is the installed OpenBOR port folder, or "". The first
+// ask reads the card, the rest answer from the memo until an invalidation.
+// Any goroutine: it is the hint's and the panel's.
 func extraOpenBORPortDir() string {
+	c := &openBORPortDirCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ok {
+		return c.dir
+	}
+	c.dir = ""
 	for _, root := range portRoots(portMasterSDRoot) {
+		// Counted at the stat, not at the memo lookup.
+		c.stats++
 		if dir := filepath.Join(root, "openbor"); dirExists(dir) {
-			return dir
+			c.dir = dir
+			break
 		}
 	}
-	return ""
+	c.ok = true
+	return c.dir
+}
+
+// invalidateOpenBORPortDir drops the memo: a port was installed or removed.
+func invalidateOpenBORPortDir() {
+	openBORPortDirCache.mu.Lock()
+	openBORPortDirCache.ok = false
+	openBORPortDirCache.mu.Unlock()
+}
+
+// openBORPortDirStats is how many stats the lookup made, for the hot-path
+// test. Any goroutine.
+func openBORPortDirStats() int {
+	openBORPortDirCache.mu.Lock()
+	defer openBORPortDirCache.mu.Unlock()
+	return openBORPortDirCache.stats
 }

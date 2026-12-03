@@ -685,7 +685,7 @@ func openGameOptions() bool {
 			}
 		}
 		gameOptsUI.emulators = nextuiWithPakFirst(game.Path, launchers)
-		gameOptsUI.systemLauncher = configuredGameLauncher(game.System, loadGameLauncherOverrides(gameLauncherOverridesPath()))
+		gameOptsUI.systemLauncher = configuredGameLauncher(game.System, gameLauncherOverrides())
 	}
 	gameOptsUI.systemClearable = emuConsoleLauncherClearable(gameOptsUI.systemLauncher)
 	gameOptsUI.moreCores = emuMoreCoresAvailableFor(game.System, len(gameOptsUI.emulators) > 0)
@@ -814,7 +814,7 @@ func adjustGameOptions(delta int) {
 				ShowToast(err.Error(), ToastKindWarning)
 				return
 			}
-			gameOptsUI.systemLauncher = configuredGameLauncher(system, loadGameLauncherOverrides(gameLauncherOverridesPath()))
+			gameOptsUI.systemLauncher = configuredGameLauncher(system, gameLauncherOverrides())
 			gameOptsUI.systemClearable = emuConsoleLauncherClearable(gameOptsUI.systemLauncher)
 			if emuPickAskModeNow() == emuAskNever {
 				// Ask which emulator is Never: nothing asks (emupicker.go).

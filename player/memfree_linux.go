@@ -49,6 +49,7 @@ func memFreeKernel() bool {
 	_ = os.WriteFile("/proc/sys/vm/drop_caches", []byte("3\n"), 0o644)
 	// Only kernels built with compaction have it; nothing to do otherwise.
 	_ = os.WriteFile("/proc/sys/vm/compact_memory", []byte("1\n"), 0o644)
+	memFreeKernelAt.Store(time.Now().UnixNano())
 	return true
 }
 

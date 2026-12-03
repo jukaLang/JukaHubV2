@@ -655,7 +655,14 @@ func emuConsoleLauncherSet(system, launcher string) error {
 	if !changed || (!existed && len(m) == 0) {
 		return nil
 	}
-	return ppssppWriteOverrides(file, m)
+	if err := ppssppWriteOverrides(file, m); err != nil {
+		return err
+	}
+	// The file changed: the library's and the picker's memoized copy is stale,
+	// and the next ask must read the choice the player just made
+	// (gameLauncherCache, game_library.go).
+	invalidateGameLauncherCache()
+	return nil
 }
 
 // emuConsolePinOffered reports whether the sheet offers X for system: not for

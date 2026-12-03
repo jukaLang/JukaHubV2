@@ -514,7 +514,8 @@ does this for that launch only:
   and compacted (every game start already stops the offline AI and the Piper
   voice); a start in the first minutes after power-on sets up the swap
   (Extra memory) at once instead of waiting for its quiet moment;
-- the game's process group at nice −5, ahead of background work, and JukaHub's
+- the game's process group at nice −5 (an OldBits game keeps the nice −19 its
+  launcher line gives it), ahead of background work, and JukaHub's
   own threads at nice 10 in the idle I/O class until the game ends (only
   threads that were higher are moved, and each gets its own value back);
 - on a chip with a faster CPU cluster (the Smart Pro S: four cores at 2.0 GHz,
@@ -536,7 +537,8 @@ The same holds for the half that runs beside the game: `JukaHub's caches
 emptied`, `video link prefetch stopped (2 link(s))` or `no video link prefetch
 to stop`, `media library scan stopped` or `media library not scanning`,
 `speech recognizer stopped` or `speech recognizer not running (nothing to
-stop)`, `page cache dropped` or `page cache not dropped (JukaHub is not root
+stop)`, `page cache dropped`, `page cache already dropped for this start` (a port's own
+clean-up did it just before) or `page cache not dropped (JukaHub is not root
 here, or the firmware keeps it)`, `JukaHub's N threads behind the game` or the
 reason none were moved (every thread already at the boost's priority or
 behind it, or the thread list it read), and on a stream the radios: `Wi-Fi
@@ -561,6 +563,13 @@ before it quits and put back by that marker when it starts again after the
 game, and the hand-off script gives the CPU the `performance` governor for
 the game's length (JukaHub's memory, priority and wake word no longer
 matter: it is not running).
+An OldBits game on a 1 GB handheld takes the same hand-off (`oldbits_handoff.go`) when OldBits Hub's own
+launcher, whose quit watcher ends it, runs it (JukaHub's fallback stays beside JukaHub): it runs as OldBits
+Hub's own menu runs it (`LBHUB_WRAP=1`, nice −19, the firmware's sh and PATH), SSH and — with Free memory for
+apps & games on — the other idle servers stop before JukaHub quits and start again when the game ends. Every
+boosted hand-off's script also drops the page cache JukaHub left and compacts memory once JukaHub has gone, and
+keeps the console log level at 1 and RCU grace periods expedited for the game's length, as JukaHub has them
+while it runs (`JUKAHUB_KERNEL_TUNE=0` leaves both alone).
 The log's `xbox` lines name each change (`boost on for Halo: …`, `boost off
 after 42m0s of Halo: 3 of 3 values put back`), and the Settings row shows what
 the last session got.
@@ -961,7 +970,7 @@ anyway and makes it true where it can be:
 
 | Value | What happens |
 |-------|--------------|
-| Auto (default) | Nothing is assigned: games take what is free (Heavy-game boost still empties JukaHub's caches for its games) and Wine guesses from the GPU |
+| Auto (default) | Nothing is assigned: games take what is free — on a 1 GB handheld a game that starts with under 260 MB free still gets JukaHub's caches emptied, as every app and heavy game does with Free memory for apps & games on — and Wine guesses from the GPU |
 | 64 MB to 512 MB | That much kept free at each start; Windows games see that much VRAM |
 
 The list stops at half the RAM (512 MB on the 1 GB handhelds): past that the
@@ -973,6 +982,61 @@ log's `mem` lines say what each start found and freed (`video memory: 512 MB
 assigned, 301 MB free as a game took the screen`, then `freed … for video
 memory`). For more memory overall there is **Extra memory (swap)**
 (`memorySwap` in [CONFIGURATION.md](CONFIGURATION.md)).
+
+## Free memory for apps & games
+
+A 1 GB handheld has room for JukaHub or for a big app, not always for both.
+Settings → Games & emulators → **Free memory for apps & games**
+(`launchFreeMemory`, on by default on the TrimUI handhelds) hands whatever
+JukaHub starts — an app from Apps or the App Center, a port, a Windows program,
+an Android game, an emulator, a game from the library — the handheld's memory,
+and hands it back afterwards:
+
+- **What stops.** Before the program starts, apps and games still running from
+  an earlier run end for good (the rules of *Close all apps & games*). The
+  firmware's idle background servers stop until the program ends: SSH
+  (`dropbear`, `sshd`), FTP (`ftpd`, `vsftpd`, BusyBox `tcpsvd` running
+  `ftpd`, …), Telnet, Samba (`smbd`, `nmbd`), SFTPGo, File Browser and a
+  Syncthing that is not JukaHub's. A server with a connection open to it — an
+  SSH session, a copy over Samba — is in use and stays. JukaHub's own
+  Syncthing stops too (syncing waits for games anyway), and so do its idle
+  helpers: a Piper voice, the speech recognizer (unless "Hey Juka" keeps it),
+  the offline AI's server, the video link prefetch and the media library scan.
+  The firmware's input, audio, Wi-Fi, Bluetooth and VPN daemons, its menu and
+  anything not named here are never touched.
+- **Memory.** JukaHub's textures and caches are emptied, its Go heap is handed
+  back and kept small while the program runs (GOGC 25), and the kernel's page
+  cache is dropped and memory compacted. A library game on a console the
+  handheld plays with room to spare only gets the caches trimmed, so the menu
+  is back at once afterwards. The kernel starts reclaiming sooner
+  (`vm.watermark_scale_factor` 10 → 100: kswapd keeps about 10 MB free ahead of
+  the program's allocations instead of making it wait for them), and with zram
+  idle pages go into it first (swappiness 100).
+- **Swap.** The swap goes on as the program starts instead of at the quiet
+  moment two minutes after JukaHub starts: zram where the kernel has it (the
+  stock TrimUI kernels do not), and the swap file when it is already written. A
+  launch never starts writing the file — that would compete with the program
+  for the card — and a write a game paused carries on where it stopped at the
+  next quiet moment (`memorySwap` in [CONFIGURATION.md](CONFIGURATION.md)).
+- **Everything comes back** three seconds after the last program ends, whether
+  it quit or crashed: each server starts again from its own program,
+  arguments, folder and environment (unless it is running again already), each
+  kernel value goes back where it still holds what was written, and JukaHub's
+  collector and Syncthing return. What to put back is written to
+  `/tmp/jukahub-launch-restore.sh` before anything stops, so if JukaHub quits
+  during the app its exit hook runs it, if JukaHub is killed `launch.sh` runs it
+  once JukaHub is gone, and one still there runs at JukaHub's next start.
+
+The log says what each start did and what each end put back:
+
+```
+mem: free memory for Moonlight: kernel reclaims sooner (watermark_scale_factor 10 → 100); stopped SSH server (pid 812), Samba (pid 820), JukaHub's Syncthing until it ends; JukaHub's heap kept small (GOGC 60 → 25); swap: On: 3.8 GB swap file on the card, 12 MB in use; 611 MB available (402 MB before)
+mem: free memory for Moonlight over after 24m3s (it ended): put back watermark_scale_factor 10; SSH server started again; Samba started again
+```
+
+While an app runs, SSH answers only if a session was already open when it
+started. Turn the row off to start programs beside everything that runs;
+`JUKAHUB_LAUNCH_ROOM=0` in the environment turns it off for one run.
 
 ## Threaded video in RetroArch
 

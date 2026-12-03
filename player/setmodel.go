@@ -1932,6 +1932,9 @@ func setBuildSections() []setSection {
 				vramSettingsRow(),
 				// "Extra memory (swap)": zram or a swap file (memswap.go).
 				memSwapSettingsRow(),
+				// "Free memory for apps & games": idle servers and JukaHub's
+				// helpers stop while an app or game runs (launchroom.go).
+				launchRoomSettingsRow(),
 				// "Heavy-game boost": the whole handheld for Xbox, GameCube, Wii and
 				// PS2 games, Xbox streams, and the A133P's heavy consoles (xboxboost.go).
 				xboxBoostSettingsRow(),

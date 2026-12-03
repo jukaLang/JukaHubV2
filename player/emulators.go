@@ -1022,6 +1022,12 @@ func deviceEmulatorEntries(emuRoots []string, romsRoot, coresDir string) []emuEn
 	if godotHere {
 		add(godotEmuEntry(godotPortFolder(emuRoots), hakuxDevice()))
 	}
+	// Pocket Native is the one way a 3DS game plays on this chip: the kit that
+	// rebuilds it is a PC program, and the tile gets it onto the card and names
+	// the files to build (pocketnative_kit.go).
+	if !IsWindows() {
+		add(pocketNativeEntry())
+	}
 	if IsTrimuiDevice() {
 		for _, row := range emuPublishedCoreRows(emuPublishedCores(), installed, byName) {
 			add(row)
@@ -1089,6 +1095,9 @@ var emuCache struct {
 	mu      sync.Mutex
 	entries []emuEntry
 	built   bool
+	// builds counts the catalog builds, so a test can prove a start or a
+	// hint does not rebuild it (emuhotpath_test.go).
+	builds int
 }
 
 // emulatorEntries returns the platform's emulator catalog.
@@ -1163,11 +1172,37 @@ func emulatorEntries() []emuEntry {
 	sortEmulatorEntries(entries)
 	emuCache.entries = entries
 	emuCache.built = true
+	// Counted here, where the card is read — not at the memoized lookup. A
+	// launch path must not raise this once the catalog is built (the
+	// hot-path test in emuhotpath_test.go watches it).
+	emuCache.builds++
 	return entries
+}
+
+// emuCatalogBuilds is how many times the catalog was built from the card and
+// this device, for the hot-path test. Any goroutine (the counter is read under
+// the catalog's own lock).
+func emuCatalogBuilds() int {
+	emuCache.mu.Lock()
+	defer emuCache.mu.Unlock()
+	return emuCache.builds
 }
 
 func invalidateEmulatorCache() {
 	invalidateEmuCorePresence()
+	// The 3DS tile's games count is memoized for a few seconds, because its
+	// hint is drawn every frame (pocketnative.go); a page opened is exactly
+	// when a build copied onto the card should show up.
+	pocketNativeGameCountInvalidate()
+	// The resolved launchers and the overrides file are memoized the same way,
+	// and for the same reason: the library asks for every console's launcher
+	// on a schedule and a start resolves one, and neither may read the card
+	// (game_library.go). An install or a launcher choice is what changes them,
+	// and both land here.
+	invalidateGameLauncherCache()
+	// The OpenBOR engine folder the OpenBOR hint names is looked up once a
+	// launch at most, not once a frame (extra_systems.go).
+	invalidateOpenBORPortDir()
 	raLocateForget()
 	winExtraDirsCache.mu.Lock()
 	if !winExtraDirsCache.at.IsZero() {
@@ -1549,12 +1584,14 @@ func launchEmulatorEntry(e emuEntry) {
 	// Own process group, same rule as the game launcher: a wrapper script that
 	// backgrounds the emulator would otherwise return the screen early.
 	screenChildGroupConfigure(cmd)
-	// Any emulator gets the swap set up before its working set needs it (the
-	// library launch does it for the games it starts; this path — the Emulators
-	// page tile or a discovered emulator — did not), so a 1 GB handheld that
-	// launches straight from a tile or the panel gets the same safety net.
+	// Any emulator gets the swap switched on before its working set needs it
+	// (the library launch does it for the games it starts; this path — the
+	// Emulators page tile or a discovered emulator — did not), so a 1 GB
+	// handheld that launches straight from a tile or the panel gets the same
+	// safety net. Only what is ready goes on (memSwapLaunch): never a card
+	// write under the emulator's start.
 	if memSwapEnabled(appConfig) {
-		memSwapApply(true)
+		go memSwapLaunch()
 	}
 	// Raise the CPU profile for the emulator and drop it back when the child
 	// exits. beginGamePowerProfile never fails a launch: an unsupported
@@ -1676,6 +1713,11 @@ func emuPanelActivate(config *Config) {
 		// The Godot tile: its games once the port is here, the install before
 		// that (godot.go).
 		godotActivate(e)
+		return
+	}
+	if pocketNativeTile(e) {
+		// The 3DS tile: the kit's card and the files to build (pocketnative_kit.go).
+		pocketNativeActivate(e)
 		return
 	}
 	if dolphinConsoleTile(e) {

@@ -103,6 +103,11 @@ SCREEN_GROUPS="$APP_DIR/.screen-groups"
 # The firmware launcher processes paused for this session, one per line:
 # "<pid> <start time> <name>" (see the header). /tmp is empty at every boot.
 PAUSED=/tmp/jukahub-paused
+# What JukaHub stopped and changed for an app or game it started — idle SSH,
+# FTP and Samba servers, a few kernel memory values — as an sh script that
+# starts and puts them back (launchroom.go). JukaHub runs and removes it when
+# the app ends; one still here after JukaHub has gone runs below.
+LAUNCH_RESTORE=/tmp/jukahub-launch-restore.sh
 # The update check (see the header): the plan, the count of its starts, the
 # new build's "<stage> <pid>" line, the note for the restored build, and the
 # watchdog's word on why it stopped a start (this run of the script only).
@@ -1360,6 +1365,18 @@ while :; do
         rm -f "$SCREEN_GROUPS"
     else
         stop_screen_groups
+    fi
+    # JukaHub stopped (or was killed) while an app had servers stopped for it:
+    # they start again, and the kernel values go back, now rather than at
+    # JukaHub's next start. Once: the script goes after it ran. In a subshell
+    # that ignores the stop signals, so the power key cannot cut it short.
+    if [ -f "$LAUNCH_RESTORE" ] && [ ! -L "$LAUNCH_RESTORE" ]; then
+        say "putting back what JukaHub stopped for an app (servers, memory settings)"
+        (
+            trap '' TERM INT HUP
+            sh "$LAUNCH_RESTORE" </dev/null 2>&1 | while read -r LR_LINE; do say "  $LR_LINE"; done
+        )
+        rm -f "$LAUNCH_RESTORE"
     fi
     # A clean quit already synced in JukaHub's teardown. Syncing every dirty
     # card buffer a second time here delayed the Brick's hand-back most when

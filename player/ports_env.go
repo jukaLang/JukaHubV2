@@ -42,6 +42,9 @@ package main
 //     mdev unmount the SD card; ports get a udevadm on PATH
 //     that skips that one call and runs the real tool for everything else.
 //   - SDL's audio driver stays pinned to ALSA (portLaunchEnv, ports.go).
+//   - A port that checks for a wrapped launch gets the firmware's own route
+//     instead: no mount namespace, the firmware's /bin/sh and PATH, nothing of
+//     JukaHub's over the shell (ports_nowrap.go, OldBits).
 //   - data/ports.env (NAME=VALUE lines, like weston.env) wins over all of
 //     this, so a device test can change a variable without a new build.
 //   - Every launch writes data/gamediag/ports/<port>.log: what JukaHub chose
@@ -110,7 +113,12 @@ type portLaunchPlan struct {
 	Env     []string
 	Control string // the PortMaster folder the script will find ("" unknown)
 	Fix     string // "", "link" or "xdg": what JukaHub did so it finds it
-	Notes   []string
+	// NoWrap is set for a launch that must be the firmware's own: the
+	// firmware's /bin/sh and PATH, no mount namespace, no JukaHub bash over
+	// /bin/bash (portNoWrapLaunch).
+	NoWrap    bool
+	NoWrapWhy string
+	Notes     []string
 }
 
 // portLaunchVia reads the portLaunchVia setting.
@@ -464,10 +472,17 @@ func portEnvOverrides() map[string]string {
 // portBuildLaunchPlan decides how script starts. master is PortMaster's own
 // app, which MainUI runs directly as an app, so it is always direct.
 func portBuildLaunchPlan(config *Config, script string, master bool) portLaunchPlan {
-	plan := portLaunchPlan{Env: portBaseEnv(config)}
+	noWrap, noWrapWhy := portNoWrapLaunch(script)
+	plan := portLaunchPlan{Env: portBaseEnv(config), NoWrap: noWrap, NoWrapWhy: noWrapWhy}
+	if noWrap {
+		// Nothing of JukaHub's in the environment: a launch that checks for one
+		// (OldBits' lhbub) must see what the firmware's own Ports tab gives it.
+		plan.Env = portNativeEnv(config)
+		plan.Notes = append(plan.Notes, noWrapWhy)
+	}
 	via := portLaunchVia(config)
 	fw := ""
-	if !master && via != "direct" {
+	if !master && !noWrap && via != "direct" {
 		if portDirectChosen(script) {
 			// The card's "Try it directly" for this port (JH-AN6U7W: OldBits
 			// Hub died under the launcher's BusyBox sh). Its own line in
@@ -519,6 +534,10 @@ func portBuildLaunchPlan(config *Config, script string, master bool) portLaunchP
 			plan.Notes = append(plan.Notes, notes...)
 		}
 		plan.Name = portShell(plan.Env)
+		if noWrap {
+			// The firmware's own sh, not the bash JukaHub put first on PATH.
+			plan.Name = portNativeShell()
+		}
 		plan.Args = []string{"--", script}
 		plan.Dir = filepath.Dir(script)
 	}
@@ -535,6 +554,9 @@ func portBuildLaunchPlan(config *Config, script string, master bool) portLaunchP
 		plan.Env = mergeGameProfileEnv(plan.Env, over)
 		plan.Notes = append(plan.Notes, fmt.Sprintf("%d variable(s) from %s", len(over), portEnvFileName))
 	}
+	// LBHUB_WRAP is not taken out of an OldBits launch any more: OldBits Hub's
+	// own menu sets LBHUB_WRAP=1 on a game's launcher line (OldBits Hub.sh:142),
+	// and so do the scripts JukaHub writes for its games (oldbits_games.go).
 	// Last, so neither JukaHub's own environment nor data/ports.env can hand a
 	// port a shell's option set (portEnvDropShellVars).
 	plan.Env = portEnvDropShellVars(plan.Env)
@@ -652,19 +674,22 @@ func portUdevShimEnv(env []string) []string {
 	if runtime.GOOS != "linux" || !IsTrimuiDevice() {
 		return env
 	}
-	real := portUdevadmPath()
-	if real == "" {
-		return env
-	}
 	dir := filepath.Join(os.TempDir(), portShimDirName)
-	path := filepath.Join(dir, "udevadm")
-	text := portUdevShimScript(real)
-	if old, err := os.ReadFile(path); err != nil || string(old) != text {
-		if os.MkdirAll(dir, 0o755) != nil || os.WriteFile(path, []byte(text), 0o755) != nil {
-			return env
+	shimmed := false
+	if real := portUdevadmPath(); real != "" {
+		shimmed = portWriteShim(filepath.Join(dir, "udevadm"), portUdevShimScript(real)) || shimmed
+	}
+	// PortMaster's control.txt calls sdl2imgshow for its splash and its
+	// confirm step. A card without it failed that line as "command not found"
+	// and the step was silently skipped; the stand-in keeps the launch going
+	// and says in the port's log what is degraded (ports_env.go).
+	if portSDLImageShowPath() == "" {
+		if portWriteShim(filepath.Join(dir, "sdl2imgshow"), portSDLImageShowShimScript()) {
+			shimmed = true
+			logInfo("portmaster", "sdl2imgshow is not on this card: PortMaster's splash step is skipped (a note goes to the port log)")
 		}
 	}
-	if !executableFile(path) && os.Chmod(path, 0o755) != nil {
+	if !shimmed {
 		return env
 	}
 	cur, _ := childEnvLookup(env, "PATH")
@@ -673,6 +698,47 @@ func portUdevShimEnv(env []string) []string {
 		next += ":" + cur
 	}
 	return mergeGameProfileEnv(env, map[string]string{"PATH": next})
+}
+
+// portWriteShim writes one stand-in into the shim folder (rewriting it when its
+// text changed) and makes it executable. false: it could not be written, and
+// the folder must not go on PATH for it.
+func portWriteShim(path, text string) bool {
+	if old, err := os.ReadFile(path); err != nil || string(old) != text {
+		if os.MkdirAll(filepath.Dir(path), 0o755) != nil || os.WriteFile(path, []byte(text), 0o755) != nil {
+			return false
+		}
+	}
+	if !executableFile(path) && os.Chmod(path, 0o755) != nil {
+		return false
+	}
+	return true
+}
+
+// portSDLImageShowPath is the card's own sdl2imgshow, if it has one: a real
+// tool is never shadowed by the stand-in.
+func portSDLImageShowPath() string {
+	for _, p := range []string{
+		"/usr/bin/sdl2imgshow", "/usr/local/bin/sdl2imgshow", "/bin/sdl2imgshow",
+		"/roms/ports/PortMaster/sdl2imgshow",
+	} {
+		if executableFile(p) {
+			return p
+		}
+	}
+	return ""
+}
+
+// portSDLImageShowShimScript is the stand-in sdl2imgshow: PortMaster's splash
+// step is skipped, with a line in the port's log saying so, instead of the call
+// dying as "command not found". Exit 0, because the step is decoration and the
+// launch after it is the thing the user asked for.
+func portSDLImageShowShimScript() string {
+	return "#!/bin/sh\n" +
+		"# Written by JukaHub for PortMaster ports: this card has no sdl2imgshow,\n" +
+		"# so PortMaster's splash step is skipped and the port log says so.\n" +
+		"echo \"jukahub: sdl2imgshow is not installed — PortMaster's splash/controls overlay is skipped\" >&2\n" +
+		"exit 0\n"
 }
 
 // ── Per-port log ─────────────────────────────────────────────────────────

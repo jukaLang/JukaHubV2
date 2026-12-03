@@ -20,6 +20,29 @@ func TestMemSwapFileTargetMB(t *testing.T) {
 	}
 }
 
+// A swap file a game paused carries on from its last 16 MB sync, for the size
+// its own header names; anything that is not one of ours starts over.
+func TestMemSwapPartResume(t *testing.T) {
+	const page = 4096
+	planned := int64(memSwapFileBigMB) << 20
+	head := memSwapHeader(page, uint64(planned/page), make([]byte, 16))
+	if have, size := memSwapPartResume(head, 100<<20+12345, page); have != 96<<20 || size != planned {
+		t.Errorf("a 100 MB part resumes at %d MB of %d MB, want 96 of %d", have>>20, size>>20, memSwapFileBigMB)
+	}
+	if have, size := memSwapPartResume(head, 5<<20, page); have != 0 || size != planned {
+		t.Errorf("a part short of its first sync = %d of %d, want 0 of the planned size", have, size)
+	}
+	if _, size := memSwapPartResume(head, planned+page, page); size != 0 {
+		t.Error("a part longer than its header plans was resumed")
+	}
+	if _, size := memSwapPartResume(make([]byte, page), 64<<20, page); size != 0 {
+		t.Error("a part with no swap header was resumed")
+	}
+	if _, size := memSwapPartResume(head[:100], 64<<20, page); size != 0 {
+		t.Error("a part shorter than a page was resumed")
+	}
+}
+
 func TestMemSwapFileSizeFor(t *testing.T) {
 	gb := uint64(1024)
 	for _, tc := range []struct {

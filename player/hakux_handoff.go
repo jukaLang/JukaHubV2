@@ -69,6 +69,14 @@ package main
 // from the PSP tile, takes it too while they do (hakuxHandoffMenuLaunch): the
 // note's Menu names the tile, the return opens the Emulators page on it, and
 // nothing of a game's is kept.
+//
+// OldBits games take it on a 1 GB handheld (oldbits_handoff.go, 2026-12-02),
+// for the memory: their launcher runs exactly as a start beside JukaHub runs
+// it, its output goes to the port's own launch log, the servers stopped for
+// the game come back from the script's Restore, and a start that did not get
+// going gets the port's card. Every boosted game also gets the page cache
+// JukaHub left dropped (FreeCaches) and the kernel's console log level and RCU
+// pace JukaHub keeps while it runs (KernelTune), which its exit puts back.
 
 import (
 	"bufio"
@@ -99,26 +107,34 @@ const (
 	hakuxHandoffWaitFrames = 600
 )
 
-// The kinds of game a hand-off is for: an Xbox game in hakuX, or a PSP game
-// whose picture needs the panel to itself (ppsspp_picture.go). A note without
-// a kind is an Xbox game's (the only kind before 2026-11-23).
+// The kinds of game a hand-off is for: an Xbox game in hakuX, a PSP game whose
+// picture needs the panel to itself (ppsspp_picture.go), or an OldBits game on
+// a handheld short of memory (oldbits_handoff.go). A note without a kind is an
+// Xbox game's (the only kind before 2026-11-23).
 const (
-	handoffKindXbox = "xbox"
-	handoffKindPSP  = "psp"
+	handoffKindXbox    = "xbox"
+	handoffKindPSP     = "psp"
+	handoffKindOldBits = "oldbits"
 )
 
 // handoffKindTag is the log tag of a kind.
 func handoffKindTag(kind string) string {
-	if kind == handoffKindPSP {
+	switch kind {
+	case handoffKindPSP:
 		return "ppsspp"
+	case handoffKindOldBits:
+		return "oldbits"
 	}
 	return "xbox"
 }
 
 // handoffKindEmulator names the emulator of a kind for the launch card.
 func handoffKindEmulator(kind string) string {
-	if kind == handoffKindPSP {
+	switch kind {
+	case handoffKindPSP:
 		return "PPSSPP"
+	case handoffKindOldBits:
+		return "OldBits Hub's launcher"
 	}
 	return "hakuX"
 }
@@ -383,6 +399,10 @@ func hakuxHandoffStart(game libraryGame, launcher string, menu *hakuxHandoffMenu
 		Title:   title,
 		Boost:   boost,
 		SaveTo:  saveTo,
+		// A boosted game gets the memory JukaHub's page cache held and the
+		// kernel as it was beside JukaHub (handoffKernelTune).
+		FreeCaches: boost,
+		KernelTune: boost && handoffKernelTune(),
 	}
 	// The battery watch stands in for the low-battery guard, which closes
 	// with JukaHub (instantresume.go): at the guard's save level, read from
@@ -483,6 +503,14 @@ func hakuxHandoffStart(game libraryGame, launcher string, menu *hakuxHandoffMenu
 	return true
 }
 
+// handoffKernelTune reports whether a game JukaHub closes for keeps the
+// kernel's console log level and RCU pace as JukaHub sets them while it runs
+// (startup_kerneltune_linux.go puts them back as JukaHub exits): on a TrimUI,
+// unless JUKAHUB_KERNEL_TUNE=0 leaves both alone (a serial console, say).
+func handoffKernelTune() bool {
+	return IsTrimuiDevice() && os.Getenv("JUKAHUB_KERNEL_TUNE") != "0"
+}
+
 // hakuxHandoffBoost is Heavy-game boost's hardware half for a game JukaHub
 // quits for, made before it quits: parked cores online, the GPU's and the
 // memory controller's clocks up, the card's read-ahead raised
@@ -534,6 +562,20 @@ type hakuxHandoffSpec struct {
 	Supplies string
 	SavePct  int
 	SaveTo   string
+	// LogKeep: Log already holds JukaHub's notes on the launch (a port's
+	// launch log, ports_env.go), so it is added to instead of emptied.
+	LogKeep bool
+	// FreeCaches: once JukaHub has gone, the page cache it left is dropped and
+	// memory compacted before the game starts (memFreeKernel's steps).
+	FreeCaches bool
+	// KernelTune: for the game's length, the console log level and RCU grace
+	// periods as JukaHub keeps them while it runs (startup_kerneltune_linux.go),
+	// which JukaHub's exit has just put back.
+	KernelTune bool
+	// Restore is the script that starts again the servers JukaHub stopped for
+	// the game (launchroom.go), run once the game ends, a stop signal ends the
+	// hand-off or JukaHub does not close ("" for none).
+	Restore string
 }
 
 // hakuxHandoffScript writes the hand-off script: the values, quoted for sh,
@@ -576,6 +618,17 @@ func hakuxHandoffScript(spec hakuxHandoffSpec) string {
 	fmt.Fprintf(&b, "SAVE_TO=%s\n", psShellQuote(spec.SaveTo))
 	fmt.Fprintf(&b, "RESUME_FLAG=%s\n", psShellQuote(ppssppResumeFlagName))
 	fmt.Fprintf(&b, "RESUME_CAP=%s\n", psShellQuote(ppssppResumeCapability))
+	flag := func(name string, on bool) {
+		v := "0"
+		if on {
+			v = "1"
+		}
+		b.WriteString(name + "=" + v + "\n")
+	}
+	flag("LOG_KEEP", spec.LogKeep)
+	flag("FREE_CACHES", spec.FreeCaches)
+	flag("KERNEL_TUNE", spec.KernelTune)
+	fmt.Fprintf(&b, "RESTORE=%s\n", psShellQuote(spec.Restore))
 	b.WriteString("set --")
 	for _, a := range spec.Command {
 		b.WriteString(" " + psShellQuote(a))
@@ -645,6 +698,65 @@ tune_restore() {
 $TUNE_CPU
 EOF
     TUNE_CPU=""
+    return 0
+}
+# Heavy-game boost's memory half, once JukaHub has gone: the page cache it
+# left is dropped and memory compacted, so the game's first allocations find
+# free pages rather than waiting for the kernel to reclaim them.
+free_caches() {
+    sync
+    if ! { echo 3 > /proc/sys/vm/drop_caches; } 2>/dev/null; then
+        step "page cache not dropped (the kernel refused it)"
+        return 0
+    fi
+    FC_WHAT="page cache dropped"
+    # Only kernels built with compaction have the file.
+    { echo 1 > /proc/sys/vm/compact_memory; } 2>/dev/null && FC_WHAT="$FC_WHAT and memory compacted"
+    step "$FC_WHAT"
+    return 0
+}
+# The kernel as JukaHub keeps it while it runs (startup_kerneltune_linux.go),
+# for the game's length: the console log level at 1 — at the stock 8 every
+# driver message goes out of the serial port at 115200 baud while the driver
+# waits, the GPU, sound and input drivers a game opens among them — and RCU
+# grace periods expedited. What was there goes back after the game.
+KT_PRINTK=""
+KT_RCU=""
+kernel_tune() {
+    KT_L=""
+    { read -r KT_L KT_REST < /proc/sys/kernel/printk; } 2>/dev/null
+    case "$KT_L" in "" | *[!0-9]*) KT_L=1 ;; esac
+    if [ "$KT_L" -gt 1 ] && { echo 1 > /proc/sys/kernel/printk; } 2>/dev/null; then
+        KT_PRINTK="$KT_L"
+        step "console log level $KT_L -> 1"
+    fi
+    KT_R=""
+    { read -r KT_R < /sys/kernel/rcu_expedited; } 2>/dev/null
+    if [ "$KT_R" = 0 ] && { echo 1 > /sys/kernel/rcu_expedited; } 2>/dev/null; then
+        KT_RCU=0
+        step "RCU grace periods expedited"
+    fi
+    return 0
+}
+kernel_untune() {
+    if [ -n "$KT_PRINTK" ]; then
+        { echo "$KT_PRINTK" > /proc/sys/kernel/printk; } 2>/dev/null
+        step "console log level back to $KT_PRINTK"
+    fi
+    if [ -n "$KT_RCU" ]; then
+        { echo "$KT_RCU" > /sys/kernel/rcu_expedited; } 2>/dev/null
+        step "RCU grace periods back to normal"
+    fi
+    KT_PRINTK=""
+    KT_RCU=""
+    return 0
+}
+# The servers JukaHub stopped for the game (launchroom.go): the script it left
+# starts each one again, once, as it ran before.
+run_restore() {
+    [ -n "$RESTORE" ] && [ -f "$RESTORE" ] && [ ! -L "$RESTORE" ] || return 0
+    sh "$RESTORE" </dev/null 2>/dev/null | while read -r RR_L; do step "$RR_L"; done
+    rm -f "$RESTORE" 2>/dev/null
     return 0
 }
 # The firmware's quick menu, by its own binary (the list launch.sh checks).
@@ -856,15 +968,20 @@ finish() {
     WATCH_PID=""
     battery_watch_end
     tune_restore
+    kernel_untune
+    run_restore
 }
 trap '' HUP
 trap 'echo "ended=$(uptime_now)" >> "$STATUS" 2>/dev/null; echo "rc=143" >> "$STATUS" 2>/dev/null; finish; step "stopped by a signal"; rm -f "$0" 2>/dev/null; exit 143' TERM INT
 
 echo "version=1" > "$STATUS" 2>/dev/null
-# A log that can be written, emptied for this game; else none. The probe runs
-# in a subshell: a failed redirect on ":" ends a POSIX shell outright.
+# A log that can be written, emptied for this game (added to when it holds
+# JukaHub's notes on the launch: LOG_KEEP); else none. The probe runs in a
+# subshell: a failed redirect on ":" ends a POSIX shell outright.
 mkdir -p "$(dirname "$LOG")" 2>/dev/null
-if ! (: > "$LOG") 2>/dev/null; then
+if [ "$LOG_KEEP" = 1 ]; then
+    (: >> "$LOG") 2>/dev/null || LOG=/dev/null
+elif ! (: > "$LOG") 2>/dev/null; then
     LOG=/dev/null
 fi
 step "waiting for JukaHub (pid $JUKAHUB_PID) to close"
@@ -879,6 +996,7 @@ while kill -0 "$JUKAHUB_PID" 2>/dev/null; do
 done
 if kill -0 "$JUKAHUB_PID" 2>/dev/null; then
     step "JukaHub did not close within a minute; the game was not started over it"
+    run_restore
     rm -f "$0" 2>/dev/null
     exit 0
 fi
@@ -888,6 +1006,8 @@ CLOSED="$(uptime_secs)"
 sleep 1
 stop_mainui
 OSD_BEFORE="$(osd_pids)"
+[ "$FREE_CACHES" = 1 ] && free_caches
+[ "$KERNEL_TUNE" = 1 ] && kernel_tune
 [ "$BOOST" = 1 ] && tune_apply
 step "starting $TITLE"
 echo "started=$(uptime_now)" >> "$STATUS" 2>/dev/null
@@ -979,6 +1099,9 @@ func hakuxHandoffReturn() {
 		logInfo(tag, "the game JukaHub closed for is still running (hand-off script pid %d); its note waits", note.Script)
 		return
 	}
+	// The servers stopped for the game come back now if the hand-off script
+	// was ended before it could start them again itself (launchroom.go).
+	go launchRoomHandoffRecover()
 	status, _ := os.ReadFile(hakuxHandoffPath(hakuxHandoffStatusName))
 	run := hakuxHandoffParseStatus(status)
 	hakuxHandoffClear()
@@ -999,9 +1122,10 @@ func hakuxHandoffReturn() {
 		// puts them back after a game beside JukaHub (emuspeed_ppsspp.go).
 		go emuSpeedPPSSPPRestore()
 	}
-	if run.HasStart && note.Menu == "" {
+	if run.HasStart && note.Menu == "" && note.Kind != handoffKindOldBits {
 		// Its saves go up to Google Drive / RomM, as after any game
-		// (savesync_auto.go).
+		// (savesync_auto.go). An OldBits game keeps them in its own folder,
+		// like any port.
 		saveSyncAfterExit(game.Path, game.System)
 	}
 	if ran > 0 {
@@ -1065,12 +1189,19 @@ func hakuxHandoffDiagnose(note hakuxHandoffNote, run hakuxHandoffRun) {
 	// An emulator's own menu had no game to check (hakuxHandoffMenuLaunch).
 	report := gameDiagReport{Title: game.Label() + " didn't start"}
 	what := "Hand-off game (" + emu + ")"
-	if note.Menu == "" {
+	switch {
+	case note.Kind == handoffKindOldBits:
+		// A port's card (gamediag_port.go), from the port's own launch log the
+		// script wrote into — JukaHub's notes, the launcher's lines, the game's
+		// own #<code> — and the game's log.txt.
+		report, _ = diagnosePort(game.Label(), note.Path, note.PlayedAt)
+		what = "OldBits game, with the screen to itself"
+	case note.Menu == "":
 		report, _ = diagnoseLibraryGame(game, note.Launcher, "")
-	} else {
+	default:
 		what = emuTileLaunchKind + ", with the screen to itself"
 	}
-	if strings.TrimSpace(note.Log) != "" {
+	if strings.TrimSpace(note.Log) != "" && note.Kind != handoffKindOldBits {
 		d := &gameDiagLaunch{game: game, launcher: note.Launcher, outPath: note.Log}
 		d.addLauncherOutput(&report)
 	}

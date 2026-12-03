@@ -48,6 +48,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 )
 
 const (
@@ -178,9 +180,55 @@ func pocketNativeLauncher(path string) bool {
 	return strings.Contains(string(data), pocketNativeProgramFolder)
 }
 
+// pocketNativeCountTTL is how long the games count stands before the card is
+// read again. The hints are asked for every frame the tile or a 3DS game is on
+// screen, and each answer used to walk every Ports root: on the handheld that
+// is a card read per frame for a number that changes when a build is copied in.
+const pocketNativeCountTTL = 5 * time.Second
+
+// pocketNativeCountCache memoizes the count. The panel's own refresh
+// (invalidateEmulatorCache) drops it too, so a game copied in shows up as soon
+// as the page is opened again.
+var pocketNativeCountCache struct {
+	mu    sync.Mutex
+	n     int
+	at    time.Time
+	ok    bool
+	scans int // how many times the card was read, for the test
+}
+
 // pocketNativeGameCount is how many Pocket Native games the card holds, for
-// the 3DS card's hint. Any goroutine: it reads the card.
-func pocketNativeGameCount() int { return len(pocketNativeLaunchers(portRoots(portMasterSDRoot))) }
+// the 3DS card's hint and the tile's. Any goroutine: the first ask reads the
+// card, the next ones answer from the count for a few seconds.
+func pocketNativeGameCount() int {
+	cache := &pocketNativeCountCache
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if cache.ok && time.Since(cache.at) < pocketNativeCountTTL {
+		return cache.n
+	}
+	cache.scans++
+	cache.n = len(pocketNativeLaunchers(portRoots(portMasterSDRoot)))
+	cache.at = time.Now()
+	cache.ok = true
+	return cache.n
+}
+
+// pocketNativeGameCountInvalidate drops the memo, so the next ask reads the
+// card: a page opened, a build copied in, a port that ended.
+func pocketNativeGameCountInvalidate() {
+	pocketNativeCountCache.mu.Lock()
+	pocketNativeCountCache.ok = false
+	pocketNativeCountCache.mu.Unlock()
+}
+
+// pocketNativeCardReads is how many times the count read the card, for the
+// test that a hint drawn every frame does not. Any goroutine.
+func pocketNativeCardReads() int {
+	pocketNativeCountCache.mu.Lock()
+	defer pocketNativeCountCache.mu.Unlock()
+	return pocketNativeCountCache.scans
+}
 
 // pocketNativeLauncherHint is what the library says when a Nintendo 3DS game
 // is started on the handheld with nothing to play it: the 3DS files open in

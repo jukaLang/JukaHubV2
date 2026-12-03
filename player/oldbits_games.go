@@ -487,18 +487,36 @@ func oldBitsHubGameLauncher(dir string) string {
 // oldBitsLauncherScript is the little script that starts a game: the Hub's own
 // launcher when it is there, else the launcher the Hub would have written,
 // else the same "cd" and run the Hub does, with the options file and the
-// arguments the games require. The intro video is always skipped
-// (LB_NO_INTRO=1), so Games → OldBits starts a game directly.
+// arguments the games require. A launcher the Hub owns runs the way OldBits
+// Hub's own menu runs it — OldBits Hub.sh:142 is
+//
+//	LBHUB_WRAP=1 LB_NO_INTRO=$GAME_NOINTRO nice -n -19 bash "$GAME_SH"
+//
+// (the script as JH-AN6U7W's report quotes it) — with the intro video always
+// skipped (LB_NO_INTRO=1), so Games → OldBits starts a game directly.
+//
+// The script stops no server itself. A game's launcher refuses to start while
+// system SSH is on (JH-QH8R5Q), and JukaHub ends SSH before every start and
+// starts exactly what it ended again afterwards: portreclaim.go beside JukaHub,
+// launchroom.go's hand-off stop when JukaHub closes for the game
+// (oldbits_handoff.go). The script's own pkill, its 0.3 s wait and its exit
+// trap went on 2026-12-02: the trap started sshd and dropbear by bare name
+// after every game, an SSH server the player had off included.
 func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 	header := "#!/bin/bash\n" +
 		oldBitsLauncherDirMark + game.Dir + "\n" +
 		"# Written by JukaHub: Games → OldBits starts this game from its folder.\n" +
-		// Some ports refuse to start while system SSH is on; close it before
-		// the game runs and bring it back on exit (normal, crash or error).
-		// The trap is set first so SSH is restarted even if the stop or a
-		// later step fails and the script exits early.
-		"trap \"sshd 2>/dev/null; dropbear 2>/dev/null\" EXIT\n" +
-		"if command -v pkill >/dev/null 2>&1; then pkill -x sshd 2>/dev/null; pkill -x dropbear 2>/dev/null; sleep 0.3; pkill -9 -x sshd 2>/dev/null; pkill -9 -x dropbear 2>/dev/null; elif command -v killall >/dev/null 2>&1; then killall sshd dropbear 2>/dev/null; sleep 0.3; killall -9 sshd dropbear 2>/dev/null; fi\n"
+		// OldBits' launcher (lhbub) refuses a launch JukaHub wrapped in its own
+		// bash and private PATH, so this script is started the firmware's own
+		// way (ports_nowrap.go). The marker says so in the script itself, which
+		// keeps that true even if the rest of this file changes.
+		"# " + portNoWrapMark + " — start it with the firmware's own sh and PATH, not JukaHub's bash\n" +
+		// The game runs at the priority OldBits Hub's menu gives it (nice -n
+		// -19), where the system lets this shell raise one: BusyBox's nice
+		// stops without running anything when it may not, so it is tried once
+		// on true, not on the game.
+		"NICE=\n" +
+		"nice -n -19 true 2>/dev/null && NICE=\"nice -n -19\"\n"
 	hub := oldBitsHubProgramDir(oldBitsPortScript())
 	// The Hub exports these around its per-game launchers: where the games
 	// are, which ports folder the menu is in, and (through the launcher's own
@@ -527,14 +545,19 @@ func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 	log := filepath.Join(game.Dir, "log.txt")
 	qLog := oldBitsShellQuote(log)
 	tail := "[ -f " + qLog + " ] && tail -n 40 " + qLog + "\n"
+	// hubRun is the Hub menu's own line for a launcher it owns (OldBits
+	// Hub.sh:142): LBHUB_WRAP=1, the Hub's mark that its wrapper started the
+	// launcher, so the launcher records no second from=menu session; and the
+	// game's priority (NICE, set above). Juka, 2026-12-02: "LBHUB_WRAP continue
+	// to use".
+	hubRun := func(launcher string) string {
+		return hubEnv() + "LBHUB_WRAP=1 $NICE bash " + launcher + " \"$@\"\n"
+	}
 	// runLauncher runs a launcher the Hub owns: it sets the governors, asks
 	// the Hub for the launch ticket, skips the intro video (LB_NO_INTRO=1)
-	// and keeps the game's own output in log.txt. The Hub marks such a run
-	// with LBHUB_WRAP so the launcher does not record a second from=menu
-	// session; a launch from JukaHub's list is not from the menu either.
+	// and keeps the game's own output in log.txt, whose last lines follow.
 	runLauncher := func(launcher string) string {
-		return hubEnv() + "LBHUB_WRAP=1 bash " + oldBitsShellQuote(launcher) + " \"$@\"\n" +
-			"rc=$?\n" + tail + "exit $rc\n"
+		return hubRun(oldBitsShellQuote(launcher)) + "rc=$?\n" + tail + "exit $rc\n"
 	}
 	if launcher := oldBitsHubGameLauncher(game.Dir); launcher != "" {
 		return header + runLauncher(launcher)
@@ -545,7 +568,9 @@ func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 	// Hub ships the generator that writes it, so ask for the same file instead
 	// of reimplementing that launcher here. Everything the Hub does on a
 	// launch (ticket, intro, governors, log.txt) then happens exactly once,
-	// and the next launch finds the file beside the games folder.
+	// and the next launch finds the file beside the games folder — so the
+	// generator runs only while the file is not there yet, not on every start
+	// until the library's next scan rewrites this script.
 	if gen := oldBitsHubLauncherGenerator(hub); gen != "" {
 		stem := oldBitsLauncherStem(game.Title)
 		generated := filepath.Join(hubRoot, stem+".sh")
@@ -553,10 +578,12 @@ func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 		// LB_NO_INTRO=1 here too: the generator is the Hub's own script, and
 		// the Hub must never see a request to play its intro video on a launch
 		// JukaHub made.
-		script += "LB_ROOT=" + oldBitsShellQuote(hubRoot) + " LB_NO_INTRO=1 bash " + oldBitsShellQuote(gen) + " " +
+		script += "if [ ! -f " + qGenerated + " ]; then\n" +
+			"  LB_ROOT=" + oldBitsShellQuote(hubRoot) + " LB_NO_INTRO=1 bash " + oldBitsShellQuote(gen) + " " +
 			oldBitsShellQuote(filepath.Base(game.Dir)) + " " + oldBitsShellQuote(stem) + " >/dev/null 2>&1\n" +
+			"fi\n" +
 			"if [ -f " + qGenerated + " ]; then\n" +
-			"  " + hubEnv() + "LBHUB_WRAP=1 bash " + qGenerated + " \"$@\"\n" +
+			"  " + hubRun(qGenerated) +
 			"  rc=$?\n" +
 			"  " + tail +
 			"  exit $rc\n" +
@@ -605,7 +632,8 @@ func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 		"  echo \"JukaHub: fallback launcher (the Hub has no launcher for this game)\"\n" +
 		"  ls -l disc.obo disc.obd 2>&1 | sed 's/^/JukaHub: /'\n" +
 		"} > " + qLog + "\n" +
-		oldBitsShellQuote(game.Exe) + " ./disc \"$@\" >> " + qLog + " 2>&1\n" +
+		// At the Hub menu's priority too (NICE: nothing when it may not).
+		"$NICE " + oldBitsShellQuote(game.Exe) + " ./disc \"$@\" >> " + qLog + " 2>&1\n" +
 		"rc=$?\n" +
 		tail +
 		"exit $rc\n"

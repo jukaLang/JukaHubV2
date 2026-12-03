@@ -37,7 +37,9 @@ package main
 // starts with less than the memory watcher's floor plus its margin free
 // (260 MB on the 1 GB models) gets the same emptying, because a hub parked
 // behind it in 30 MB of MemAvailable has the kernel swapping the game's own
-// pages to the card (JH-K7NKHB).
+// pages to the card (JH-K7NKHB) — vramAutoRoomMB. With Free memory for apps &
+// games on (launchroom.go, the default there), every app, port and heavy game
+// gets them emptied at the hand-over anyway.
 //
 // The stops run from 64 MB to half the RAM (512 MB on the 1 GB handhelds). A
 // bigger number set by hand still reaches Wine; the room kept is capped at
@@ -287,25 +289,50 @@ func vramSettingDetail(c *Config) string {
 func vramGameTookScreen(c *Config) {
 	mb := vramAssignedMB(c)
 	vramPublish(mb)
-	if mb <= 0 || !vramSupported() {
+	if !vramSupported() {
 		return
 	}
 	room := vramRoomMB(mb, vramTotalKB())
+	if mb <= 0 {
+		// Auto: nothing assigned, but a memory-tight handheld still keeps the
+		// watcher's floor and margin free for the game (JH-K7NKHB).
+		room = vramAutoRoomMB(vramTotalKB())
+		if room == 0 {
+			return
+		}
+	}
 	have := memHeadroomMB(room)
 	if have == ^uint64(0) {
 		return // no /proc/meminfo: nothing to measure
 	}
 	if have >= room {
-		vramSetStatus(fmt.Sprintf("The last game started with %s free", memShort(have<<20)))
-		logDebug("mem", "video memory: %d MB free for the game, %d MB assigned", have, room)
+		if mb > 0 {
+			vramSetStatus(fmt.Sprintf("The last game started with %s free", memShort(have<<20)))
+		}
+		logDebug("mem", "video memory: %d MB free for the game, %d MB kept", have, room)
 		return
 	}
 	// The animated wallpaper is already down to one frame for the game
 	// (gifWallPauseForGame, just before): the eviction leaves it animating
 	// once JukaHub is back.
 	evictAllCachesForPressure()
-	logInfo("mem", "video memory: %d MB assigned, %d MB free as a game took the screen: JukaHub's textures and caches emptied", room, have)
+	if mb > 0 {
+		logInfo("mem", "video memory: %d MB assigned, %d MB free as a game took the screen: JukaHub's textures and caches emptied", room, have)
+	} else {
+		logInfo("mem", "video memory: %d MB free as a game took the screen, under the %d MB a 1 GB handheld keeps: JukaHub's textures and caches emptied", have, room)
+	}
 	go vramMakeRoom(room)
+}
+
+// vramAutoRoomMB is the room Auto keeps for a game on a handheld with totalKB
+// of RAM: the memory watcher's floor and margin (260 MB) where it watches —
+// 1.5 GB or less — and nothing elsewhere. Pure.
+func vramAutoRoomMB(totalKB uint64) uint64 {
+	floor := memWatchFloorFor(totalKB/1024, true)
+	if floor == 0 {
+		return 0
+	}
+	return floor + memWatchMarginMB
 }
 
 // vramMakeRoom gives back the rest of what JukaHub can for a game that took

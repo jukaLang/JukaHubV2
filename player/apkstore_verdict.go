@@ -186,6 +186,64 @@ const apkStoreMediaRoute = " For films and shows, JukaHub's own Media › Movies
 	"server, the media servers on your home network (a NAS, Plex's DLNA server, Windows media sharing) and free " +
 	"public-domain classics; Live TV, podcasts and the videos on the SD card are in Media too."
 
+// apkStoreMediaScreenName is the Media card on Home (homelayout.go) and the
+// title of the screen it opens (the config scene stays "Tube").
+const apkStoreMediaScreenName = "Media"
+
+// apkStoreYouTubeRoute is the route for a YouTube client that cannot run: the
+// YouTube JukaHub plays itself, and the firmware that would run the app. The
+// path is built from the tab labels the Media screen actually draws
+// (mediaTabLabel), so the words cannot name a menu entry that is not there —
+// there is no "YouTube" chip on that screen.
+var apkStoreYouTubeRoute = " YouTube itself does play here: JukaHub's YouTube screen (Start → " + apkStoreMediaScreenName +
+	"), on its " + mediaTabLabel(mediaTabForYou) + ", " + mediaTabLabel(mediaTabTrending) + " and " +
+	mediaTabLabel(mediaTabShorts) + " tabs and in its search box, plays and downloads with yt-dlp; a youtube.com " +
+	"link opens the same player straight from the Browser. Running this app itself needs a full Android firmware " +
+	"for the device (gammaOS Core on a Smart Pro, gammaOS Nano on a Brick) or Waydroid on a Linux machine with a " +
+	"binder kernel. The Android Translation Layer is the lightest of those and the one JukaHub can drive: install " +
+	"it (JUKAHUB_ATL, or Apps/AndroidTL on the card) and the APK sheet and launch notice offer Run with ATL."
+
+// apkStoreKnownTVApps are Android TV apps people ask for by name. Each is a
+// Java/Kotlin TV interface (Leanback, the View framework) in front of Android's
+// own media stack (ExoPlayer, MediaCodec), so AndroidRT has neither the UI nor
+// the hardware decoder it would need. A package here only rewords the verdict
+// a Java-tier APK already gets; it never offers a launch it cannot make.
+var apkStoreKnownTVApps = []struct {
+	Name     string
+	Packages []string
+	Why      string
+}{
+	{
+		Name: "SmartTube",
+		// The F-Droid build first, then the GitHub stable/beta ids and the
+		// older SmartTubeNext one, so a copy from any of them is recognised.
+		Packages: []string{"app.smarttube.fdroid", "org.smarttube.stable", "org.smarttube.beta",
+			"com.loxi.smarttube", "com.loxi.smarttube.beta", "com.teamsmart.videomanager.tv"},
+		Why: "an Android TV app: a Kotlin/Java TV interface (Android's Leanback and View framework) " +
+			"over ExoPlayer and Android's MediaCodec decoder, so its screen, its input and its video all come from " +
+			"the Java framework AndroidRT does not implement — there is no View layer and no hardware video " +
+			"decoder to hand it. Its native libraries, if any, are helpers; none has a NativeActivity or " +
+			"GameActivity entry AndroidRT could start. The launch log names where the startup stopped.",
+	},
+}
+
+// apkStoreKnownTVApp returns the named app for a manifest package ("" when the
+// package is not one of them). Pure.
+func apkStoreKnownTVApp(pkg string) (string, string, bool) {
+	pkg = strings.TrimSpace(pkg)
+	if pkg == "" {
+		return "", "", false
+	}
+	for _, app := range apkStoreKnownTVApps {
+		for _, known := range app.Packages {
+			if pkg == known {
+				return app.Name, app.Why, true
+			}
+		}
+	}
+	return "", "", false
+}
+
 // apkStoreDetectEngine names the engine from the library base names (every
 // ABI), the declared activities and the launcher class. dexNative reports
 // that the DEX code mentions NativeActivity or GameActivity as a class, the
@@ -307,6 +365,9 @@ type apkStoreVerdictInput struct {
 	// JavaOnly marks an APK with classes.dex and no native libraries:
 	// AndroidRT can start its Java activity, with no screen layer.
 	JavaOnly bool
+	// Package is the manifest's package name, for an app the store knows by
+	// name (apkStoreKnownTVApps).
+	Package string
 }
 
 // apkJavaVerdict is the one-line answer for every Java-startup tier. It must
@@ -376,7 +437,15 @@ func strongNativeSignals(in apkStoreVerdictInput) bool {
 // A video or streaming app that cannot run is told where films play instead.
 func apkStoreVerdict(in apkStoreVerdictInput) (apkStoreTier, string, string) {
 	tier, verdict, why := apkStoreVerdictFor(in)
-	if in.Media && tier == apkTierJava {
+	if tier != apkTierJava {
+		return tier, verdict, why
+	}
+	// A named Android TV app is more than "some Java app": the store says
+	// what the app is, why AndroidRT cannot show it, and where YouTube plays.
+	if name, text, ok := apkStoreKnownTVApp(in.Package); ok {
+		return tier, verdict, name + ": " + text + apkStoreYouTubeRoute
+	}
+	if in.Media {
 		why += apkStoreMediaRoute
 	}
 	return tier, verdict, why

@@ -21,7 +21,10 @@ package main
 // is written whole in 1 MB pieces (a swap file must have no holes), the header
 // by JukaHub itself (memSwapHeader: no mkswap needed), synced and dropped from
 // the page cache every 16 MB so the write never crowds memory, paused for a
-// game or a change of mind, then switched on with swapon(2). An older, smaller
+// game or a change of mind, then switched on with swapon(2). A write a game
+// paused keeps what it wrote (jukahub.swap.part, its header naming the size
+// it is for) and carries on from its last 16 MB at the next quiet moment, so
+// a player who starts games often still gets the file. An older, smaller
 // file is replaced when the card can hold the larger one; a file already as
 // large as wanted is switched on as it is. FAT32 and exFAT may refuse a swap
 // file on this kernel: the swapon error is logged, the file removed and the
@@ -37,7 +40,12 @@ package main
 //
 // When: at a quiet moment, never at boot on the render path — the first
 // memory poll memSwapQuietAfter after start with no game on screen
-// (memWatchTick), on a goroutine. Turning the setting off switches JukaHub's
+// (memWatchTick), on a goroutine. And whenever a game, port or app takes the
+// screen (memSwapLaunch, from the launch hand-over in launchroom.go and the
+// library's and Emulators page's launches): zram and a file already written
+// go on right then instead of minutes later; a file is never written at a
+// launch, where it would compete with the game for the card — the quiet
+// moment writes it. Turning the setting off switches JukaHub's
 // own swap off (swapoff moves its pages back into RAM: with less free than
 // the area holds it is not tried — the kernel makes swapoff's caller the OOM
 // killer's first choice — and the swap stays until the next start) and
@@ -77,6 +85,13 @@ const (
 	memSwapZramMaxMB  = 768
 	// memSwapFileSwappiness: the file is a safety net, not a habit.
 	memSwapFileSwappiness = 10
+	// memSwapCutTries is how many quiet moments a run gives a swap file that
+	// games keep pausing: each carries on where the last one stopped.
+	memSwapCutTries = 20
+	// memSwapLaunchWait bounds a launch's wait for a setup under way.
+	memSwapLaunchWait = 5 * time.Second
+	// memSwapResumeStep is the unit a paused write keeps: what it had synced.
+	memSwapResumeStep = 16 << 20
 )
 
 // memSwap is the setup's state. status is the Settings row's line; want the
@@ -92,6 +107,39 @@ var memSwap struct {
 
 // memSwapDefaultCache holds memSwapDefaultOn's answer: 0 unknown, 1 off, 2 on.
 var memSwapDefaultCache atomic.Int32
+
+// memSwapSwitch is the switch for goroutines (a launch can start on one): 0
+// not read yet (the default counts), 1 off, 2 on. The main thread publishes
+// it after the first frame, at the quiet moment and on every change.
+var memSwapSwitch atomic.Int32
+
+// memZramGone is set once zram could not be set up this run: a launch does
+// not ask the kernel again (modprobe on every start); the quiet moment does.
+var memZramGone atomic.Bool
+
+func init() {
+	deferStartupTask("swap-switch", func() { memSwapPublish(memSwapEnabled(appConfig)) })
+}
+
+// memSwapPublish hands the switch to the goroutines.
+func memSwapPublish(on bool) {
+	v := int32(1)
+	if on {
+		v = 2
+	}
+	memSwapSwitch.Store(v)
+}
+
+// memSwapSwitchOn reports the switch from any goroutine.
+func memSwapSwitchOn() bool {
+	switch memSwapSwitch.Load() {
+	case 1:
+		return false
+	case 2:
+		return true
+	}
+	return memSwapDefaultOn()
+}
 
 // memSwapSupported: TrimUI handhelds, where JukaHub runs as root and owns the
 // memory. A PC's swap is its owner's business.
@@ -140,6 +188,7 @@ func memSwapSettingsRow() setRow {
 		Get:     memSwapEnabled,
 		Set: func(c *Config, on bool) {
 			setStoreBool(c, memSwapSetting, on)
+			memSwapPublish(on)
 			memSwapApply(on)
 			setToast("Extra memory (swap): " + setOnOff(on))
 		},
@@ -176,7 +225,34 @@ func memSwapTick(up time.Duration) {
 		return
 	}
 	memSwap.asked.Store(true)
-	tbxPost(func() { memSwapApply(memSwapEnabled(appConfig)) })
+	tbxPost(func() {
+		on := memSwapEnabled(appConfig)
+		memSwapPublish(on)
+		memSwapApply(on)
+	})
+}
+
+// memSwapLaunch makes sure the swap is on for a game, port or app taking the
+// screen and says what is on, for the launch's log ("" when the switch is off
+// or this is not a handheld JukaHub swaps on). zram and a swap file already
+// written on the card go on now rather than at the quiet moment; a file still
+// to be written is not started here — it would compete with the launch for
+// the card — but at the next quiet moment, carrying on where an earlier one
+// stopped. Off the main thread: a big file takes the kernel a moment to switch
+// on, and a setup under way is waited for (memSwapLaunchWait at most; a file
+// being written stops as the game takes the screen).
+func memSwapLaunch() string {
+	if !memSwapSupported() || !memSwapSwitchOn() {
+		return ""
+	}
+	for deadline := time.Now().Add(memSwapLaunchWait); !memSwap.runMu.TryLock(); {
+		if time.Now().After(deadline) {
+			return "the setup is still busy"
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	defer memSwap.runMu.Unlock()
+	return memSwapRunQuick()
 }
 
 // memSwapApply switches JukaHub's swap on or off on a goroutine. Any
@@ -300,6 +376,26 @@ func memSwapHeaderOK(page []byte, pages uint64) bool {
 	return n >= 4096 && pages >= 10 && string(page[n-10:]) == "SWAPSPACE2" &&
 		binary.LittleEndian.Uint32(page[1024:]) == 1 &&
 		uint64(binary.LittleEndian.Uint32(page[1028:])) == pages-1
+}
+
+// memSwapPartResume reads a paused write's leftover (jukahub.swap.part) from
+// its first page and its length: the size its header says the file is for,
+// and how much of it to keep — up to its last memSwapResumeStep, the last
+// sync; anything after it is written again. 0, 0 when it is no paused write
+// of ours: no swap header, or more written than its header planned. Pure.
+func memSwapPartResume(head []byte, length, page int64) (have, planned int64) {
+	if page < 4096 || int64(len(head)) < page {
+		return 0, 0
+	}
+	pages := uint64(binary.LittleEndian.Uint32(head[1028:])) + 1
+	if !memSwapHeaderOK(head[:page], pages) {
+		return 0, 0
+	}
+	planned = int64(pages) * page
+	if length > planned {
+		return 0, 0
+	}
+	return length / memSwapResumeStep * memSwapResumeStep, planned
 }
 
 // memSwapFileSizeMB is the swap file's size for a card with freeMB free: 0

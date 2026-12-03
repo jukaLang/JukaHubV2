@@ -6,3 +6,5 @@ package main
 // (memSwapSupported is false there, so this never runs).
 
 func memSwapRun(on bool) {}
+
+func memSwapRunQuick() string { return "" }

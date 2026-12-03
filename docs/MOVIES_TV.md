@@ -137,6 +137,18 @@ The APK Store says so for such an APK and points here. Add-ons that stream
 films from torrents or from sites without the rights to them are not part of
 JukaHub.
 
+**SmartTube**, the Android TV YouTube client, is the same case, and the store
+recognises it by package (its F-Droid build, the GitHub stable and beta builds
+and the older SmartTubeNext id) instead of giving a generic Java answer: its TV
+interface is built on Android's Leanback and View framework and its player is
+ExoPlayer over Android's MediaCodec decoder, so AndroidRT has neither a View
+layer to draw it nor a hardware decoder to play with. YouTube itself plays on
+the handheld on the **Media** screen (Start → Media: its For you, Trending and
+Shorts tabs and its search box are JukaHub's own yt-dlp player, which also
+opens a youtube.com link from the Browser); running SmartTube itself needs a
+full Android firmware — gammaOS Core on a Smart Pro, gammaOS Nano on a Brick —
+or Waydroid on a Linux machine with a binder kernel.
+
 ## Streaming from the Browser
 
 The Browser plays what a web page offers, as a phone's browser would (see

@@ -193,6 +193,39 @@ Waydroid's own window. A stock TrimUI kernel has no binder device, so this is
 for Linux machines and community firmware
 ([apkstore_waydroid.go](../player/apkstore_waydroid.go)).
 
+## Android Translation Layer: launching an app, not just its startup
+
+JukaHub's AndroidRT runs native code and a Java activity's startup; it has no
+View layer or hardware video decoder. The other project that runs APKs on
+GNU/Linux is the **[Android Translation Layer](https://gitlab.com/android_translation_layer/android_translation_layer)**
+(ATL, GPL-3.0-or-later): a Wine-style translation layer that provides Android
+framework APIs over GTK4 and takes the app's Java from a standalone ART, with
+`bionic_translation` for its native libraries. It needs no binder device and no
+container, so it is the lightest route to a real Android window on a handheld
+that boots Linux — and it is early software whose application support is app by
+app.
+
+JukaHub ships none of ATL. It uses a copy the owner installed, in this order:
+`JUKAHUB_ATL` (the binary, or its folder), `Apps/AndroidTL`,
+`Apps/android-translation-layer`, `Apps/ATL` or `Apps/JukaHub/data/androidtl` on
+the card, then `android-translation-layer` on `PATH`. Where a copy is found:
+
+* the APK sheet gets **Run with ATL**, and so does the pre-launch notice a
+  Java-tier APK shows from the Store, the Games Library or the Game Profiles
+  panel — the same sheet that explains the missing View layer and offers
+  **Start it anyway**;
+* JukaHub starts it the way ATL's README does,
+  `android-translation-layer <apk> -l <activity>` (the manifest activity with
+  dots as slashes, and no `-l` when the launcher is unknown so ATL picks its
+  own entry), in its own process, writing the output to `androidatl.log` in
+  JukaHub's data folder (`player/androidatl.go`).
+
+That is how a SmartTube-class app would run on the handheld: its Java needs a
+framework, and ATL is a framework. What is proven here is the detection, the
+button, the exact argv and the log — not an app on screen: ATL must be built
+for the device (the aarch64/Mobian port is the closest), needs GTK4, Wayland or
+X11, a GPU stack and Java, and nothing in this repository tests it on a TrimUI.
+
 ## Why an APK cannot simply be run
 
 An `.apk` is a zip holding DEX bytecode, optional native libraries, and
@@ -248,6 +281,23 @@ Media3's FFmpeg decoder, Kodi libraries) and ends their verdict with the route
 that works on the handheld: **Media → Movies & TV** ([MOVIES_TV.md](MOVIES_TV.md))
 — your Jellyfin server, the media servers on your home network and free
 public-domain films.
+
+**SmartTube** is the same case and is recognised by name: its packages
+(`app.smarttube.fdroid`, the GitHub stable and beta builds, and the older
+SmartTubeNext id) make the store say what it is instead of a generic Java
+answer. It is an Android TV app — a Kotlin/Java TV interface on Android's
+Leanback and View framework over ExoPlayer and the platform's MediaCodec
+decoder — so AndroidRT has neither a View layer to draw it nor a hardware
+decoder to play with, and its libraries carry no NativeActivity or
+GameActivity entry to start ([apkstore_verdict.go](../player/apkstore_verdict.go),
+`apkStoreKnownTVApps`). The verdict ends with the route that works:
+**Media** (Start → Media: its For you, Trending and Shorts tabs, and its search
+box) plays YouTube here through yt-dlp, and the Browser hands a youtube.com
+link to the same player, and running SmartTube itself needs a
+full Android firmware (gammaOS Core, gammaOS Nano) or Waydroid. Pressing Play on
+such an APK says the same thing before anything starts — "No screen for … yet",
+with the explanation and **Start it anyway** — instead of opening and showing
+nothing (`apkStoreLaunchNotice`).
 
 ## AndroidPak: NDK-only games without Android (Tier 1)
 

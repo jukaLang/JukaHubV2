@@ -467,7 +467,10 @@ func TestSecretStoreMigrationIncompleteStateIsTerminal(t *testing.T) {
 			platform = secretStoreTestPlatform{dir: data}
 			t.Cleanup(func() { platform = prevPlatform })
 			tc.prepare(t, root)
-			keyID := deviceKeyID(cryptoKey)
+			// The key the startup pass will see: getCryptoKey loads it from the
+			// test's key file, as migrateStoredSecretsAtStartup does
+			// (cryptoKey is empty until then, and its empty hash is no key ID).
+			keyID := deviceKeyID(getCryptoKey())
 			for takeDeferredStartupTask("secret-store-migration") != nil {
 			}
 
@@ -510,7 +513,10 @@ func TestStartupPartialMarkerDoesNotQueueSweep(t *testing.T) {
 	platform = secretStoreTestPlatform{dir: data}
 	t.Cleanup(func() { platform = prevPlatform })
 	t.Chdir(root)
-	keyID := deviceKeyID(cryptoKey)
+	// The key the startup pass will see (migrateStoredSecretsAtStartup calls
+	// getCryptoKey first): cryptoKey is empty until this call, and a marker
+	// written for the empty hash's ID is a marker for another key.
+	keyID := deviceKeyID(getCryptoKey())
 	marker := filepath.Join(data, secretStoreMigrationMarker)
 	if err := markSecretStoreMigrationAt(marker, keyID, false, "file limit (400)"); err != nil {
 		t.Fatal(err)

@@ -2930,6 +2930,12 @@ func DiagnosticsText(config *Config) string {
 	for _, line := range frameStats.snapshot().diagnosticsLines() {
 		sb.WriteString(line + "\n")
 	}
+	// What the last port launch cost the hub: the room prelaunch.go gave the
+	// port, how often the kernel stopped the hub while it ran, and how big the
+	// hub got. A "the hub froze" report is answerable from these three.
+	for _, line := range portLaunchDiagnosticsLines() {
+		sb.WriteString(line + "\n")
+	}
 	if safeModeActive() {
 		sb.WriteString("Safe mode    : on\n")
 	}

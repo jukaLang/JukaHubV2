@@ -183,6 +183,18 @@ func gameProfilePanelStarting(entry gameProfileEntry) bool {
 // stays up until the answer: a game that started closes it, one that did not
 // opens the launch-failure dialog.
 func gameProfilePanelStart(entry gameProfileEntry) {
+	// The same pre-launch notice the APK Store's Play shows: an APK AndroidRT
+	// can start but cannot show says what it needs, and where the content
+	// plays instead, before the start is claimed.
+	if apkStoreLaunchAsk(appConfig, entry.Profile, func() { gameProfilePanelStartAnyway(entry) }) {
+		return
+	}
+	gameProfilePanelStartAnyway(entry)
+}
+
+// gameProfilePanelStartAnyway starts a profile in the background, once the
+// pre-launch notice (if any) has been acknowledged.
+func gameProfilePanelStartAnyway(entry gameProfileEntry) {
 	id, title := entry.Profile.ID, entry.Profile.Title
 	if !gameProfileClaimStart(id) {
 		PlayNavSound()

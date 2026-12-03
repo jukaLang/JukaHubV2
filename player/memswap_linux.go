@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -74,6 +75,60 @@ func memSwapRun(on bool) {
 	}
 	logInfo("mem", "swap: no zram (%v); trying a swap file on the card", err)
 	memSwapFileOn(st)
+}
+
+// memSwapRunQuick is memSwapRun(true) without a write, for a launch
+// (memSwapLaunch): zram where the kernel has it — asked once a run — and the
+// card's swap file when one large enough is already written. It returns what
+// is on afterwards, for the launch's log. memSwap.runMu held, off the main
+// thread.
+func memSwapRunQuick() string {
+	st := memSwapLoadState()
+	swaps := memSwapList()
+	ours := 0
+	for _, e := range swaps {
+		if memSwapIsOurs(e, st) {
+			ours++
+		}
+	}
+	switch {
+	case len(swaps) == 0:
+		if !memZramGone.Load() {
+			dev, size, err := memSwapZram(readProcMeminfo().MemTotal)
+			if err != nil {
+				memZramGone.Store(true)
+				logDebug("mem", "swap: no zram for a launch (%v)", err)
+			} else {
+				st.Zram, st.Boot = dev, memSwapReadLine("/proc/sys/kernel/random/boot_id")
+				memSwapSaveState(st)
+				logInfo("mem", "swap: %s of compressed memory on %s (zram) for a launch", memShort(size), dev)
+			}
+		}
+		memSwapFileOnFor(memSwapLoadState(), false)
+	case ours == len(swaps) && memSwapOnlyZram(swaps):
+		memSwapFileOnFor(st, false)
+	}
+	list := memSwapList()
+	if len(list) == 0 {
+		if memSwap.asked.Load() {
+			return "none on"
+		}
+		return "none on yet (its file is written at the first quiet moment)"
+	}
+	st = memSwapLoadState() // what a zram set up just now added
+	ours = 0
+	var usedKB uint64
+	for _, e := range list {
+		if memSwapIsOurs(e, st) {
+			ours++
+		}
+		usedKB += e.usedKB
+	}
+	text := memSwapOnText(list, ours == len(list))
+	if ours == len(list) {
+		memSwapSetStatus(text)
+	}
+	return fmt.Sprintf("%s, %s in use", text, memSwapSizeText(usedKB))
 }
 
 // memSwapIsOurs reports whether an active swap area is one JukaHub switched
@@ -305,22 +360,33 @@ func memZramNode(dev, sys string) error {
 
 // memSwapFileOn switches on the swap file, writing it first when there is
 // none: memswap.go says when and how.
-func memSwapFileOn(st memSwapState) {
+func memSwapFileOn(st memSwapState) { memSwapFileOnFor(st, true) }
+
+// memSwapFileOnFor is memSwapFileOn; with write false (a launch) only a file
+// already written and as large as wanted goes on, and nothing is written,
+// removed or said in the row.
+func memSwapFileOnFor(st memSwapState, write bool) {
 	dir := memSwapDir()
 	if dir == "" {
-		memSwapSetStatus("Could not turn on: no data folder")
+		if write {
+			memSwapSetStatus("Could not turn on: no data folder")
+		}
 		return
 	}
 	var fs syscall.Statfs_t
 	if err := syscall.Statfs(dir, &fs); err != nil {
-		memSwapSetStatus("Could not turn on: " + err.Error())
+		if write {
+			memSwapSetStatus("Could not turn on: " + err.Error())
+		}
 		return
 	}
 	fsType := strconv.FormatInt(int64(fs.Type), 16)
 	kernel := memSwapReadLine("/proc/sys/kernel/osrelease")
 	if st.Refused != "" && st.Kernel == kernel && st.FS == fsType {
-		memSwapSetStatus("The card's file system does not take a swap file")
-		logInfo("mem", "swap: this card refused a swap file before (%s, fs %s); not writing it again", st.Refused, fsType)
+		if write {
+			memSwapSetStatus("The card's file system does not take a swap file")
+			logInfo("mem", "swap: this card refused a swap file before (%s, fs %s); not writing it again", st.Refused, fsType)
+		}
 		return
 	}
 	p := filepath.Join(dir, memSwapFileName)
@@ -335,17 +401,28 @@ func memSwapFileOn(st memSwapState) {
 	switch {
 	case existingSize > 0 && mb <= uint64(existingSize>>20):
 		size = existingSize // written on an earlier start, and large enough
+	case !write:
+		// A launch: none written yet, or a larger one wanted. The quiet
+		// moment writes it; nothing competes with the game for the card.
+		return
 	case mb == 0:
 		_ = os.Remove(p)
 		memSwapSetStatus(fmt.Sprintf("Needs %s free on the card", memShort((memSwapFileMB+memSwapReserveMB)<<20)))
 		logInfo("mem", "swap: no swap file: %d MB free on the card, %d MB wanted", freeMB, memSwapFileMB+memSwapReserveMB)
 		return
 	default:
-		// A larger file replaces the old one; an unfinished or older file is
-		// removed, never kept beside the new one. A write a power cut left
-		// behind gives its room back before the card's free space is measured.
+		// A larger file replaces the old one; an older file is removed, never
+		// kept beside the new one. A write a game paused carries on where it
+		// stopped when the card still wants that size (its own room counts as
+		// free); any other leftover — a power cut's, a size no longer wanted —
+		// gives its room back before the card's free space is measured.
 		_ = os.Remove(p)
-		if os.Remove(p+".part") == nil {
+		part := p + ".part"
+		resume := int64(0)
+		if have, planned := memSwapPartProgress(part, page); planned > 0 &&
+			uint64(planned>>20) == memSwapFileSizeMB(freeMB+uint64(have>>20)) {
+			mb, resume = uint64(planned>>20), have
+		} else if os.Remove(part) == nil {
 			_ = syscall.Statfs(dir, &fs)
 			freeMB = uint64(fs.Bavail) * uint64(fs.Bsize) >> 20
 			mb = memSwapFileSizeMB(freeMB)
@@ -358,17 +435,21 @@ func memSwapFileOn(st memSwapState) {
 		size = int64(mb) << 20
 		started := time.Now()
 		memSwapSetStatus("Preparing a swap file on the card…")
-		logInfo("mem", "swap: writing a %d MB swap file to %s (fs %s)", mb, p, fsType)
-		if err := memSwapWriteFile(p, size, page); err != nil {
+		if resume > 0 {
+			logInfo("mem", "swap: carrying on with the %d MB swap file at %d MB (%s, fs %s)", mb, resume>>20, p, fsType)
+		} else {
+			logInfo("mem", "swap: writing a %d MB swap file to %s (fs %s)", mb, p, fsType)
+		}
+		if err := memSwapWriteFile(p, size, page, resume); err != nil {
 			if errors.Is(err, errMemSwapStopped) {
-				// A game came, or the switch went off: try again at the next
-				// quiet moment — three times a run at most, so a busy player
-				// does not get the card written over and over.
-				if memSwap.cut.Add(1) < 3 {
+				// A game came, or the switch went off: the part written so far
+				// stays, and the next quiet moment carries on from it —
+				// memSwapCutTries times a run at most.
+				if memSwap.cut.Add(1) < memSwapCutTries {
 					memSwap.asked.Store(false)
 				}
 				memSwapSetStatus("")
-				logInfo("mem", "swap: swap file not finished (%v)", err)
+				logInfo("mem", "swap: swap file not finished (%v); %s", err, memSwapPartNote(part))
 				return
 			}
 			memSwapSetStatus("Could not turn on: " + err.Error())
@@ -427,26 +508,47 @@ func memSwapFileReady(p string, size, page int64) bool {
 // memSwapWriteFile writes a whole swap file of size bytes at p: zeros in
 // 1 MB pieces after the header, through p+".part" so a cut write never looks
 // finished. Every 16 MB it syncs and drops what it wrote from the page cache,
-// pauses a moment for the interface, and stops when memSwapShouldStop says.
-func memSwapWriteFile(p string, size, page int64) error {
+// pauses a moment for the interface, and stops when memSwapShouldStop says —
+// keeping the part, which a later call carries on from at from (what
+// memSwapPartProgress found synced: the header is in it). Any other failure
+// removes the part.
+func memSwapWriteFile(p string, size, page, from int64) error {
 	part := p + ".part"
-	f, err := os.OpenFile(part, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	flags := os.O_CREATE | os.O_WRONLY
+	if from <= 0 || from >= size {
+		from = 0
+		flags |= os.O_TRUNC
+	}
+	f, err := os.OpenFile(part, flags, 0o600)
 	if err != nil {
 		return err
 	}
-	closed := false
+	closed, keep := false, false
 	defer func() {
 		if !closed {
 			f.Close()
-			_ = os.Remove(part)
+			if !keep {
+				_ = os.Remove(part)
+			}
 		}
 	}()
-	var uuid [16]byte
-	_, _ = rand.Read(uuid[:])
 	chunk := make([]byte, 1<<20)
-	copy(chunk, memSwapHeader(int(page), uint64(size/page), uuid[:]))
-	for off := int64(0); off < size; {
+	if from == 0 {
+		var uuid [16]byte
+		_, _ = rand.Read(uuid[:])
+		copy(chunk, memSwapHeader(int(page), uint64(size/page), uuid[:]))
+	} else {
+		// What came after the last sync may be half there: written again.
+		if err := f.Truncate(from); err != nil {
+			return err
+		}
+		if _, err := f.Seek(from, io.SeekStart); err != nil {
+			return err
+		}
+	}
+	for off := from; off < size; {
 		if memSwapShouldStop() {
+			keep = true
 			return errMemSwapStopped
 		}
 		n := min(int64(len(chunk)), size-off)
@@ -475,6 +577,35 @@ func memSwapWriteFile(p string, size, page int64) error {
 		return err
 	}
 	return nil
+}
+
+// memSwapPartProgress reads a paused write's leftover at part: how much of it
+// to keep and the size it is for (memSwapPartResume); 0, 0 when there is none
+// of ours.
+func memSwapPartProgress(part string, page int64) (have, planned int64) {
+	f, err := os.Open(part)
+	if err != nil {
+		return 0, 0
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return 0, 0
+	}
+	head := make([]byte, page)
+	if _, err := f.ReadAt(head, 0); err != nil {
+		return 0, 0
+	}
+	return memSwapPartResume(head, info.Size(), page)
+}
+
+// memSwapPartNote says, for the log, how far a paused write got.
+func memSwapPartNote(part string) string {
+	have, planned := memSwapPartProgress(part, int64(os.Getpagesize()))
+	if planned == 0 {
+		return "it starts over at the next quiet moment"
+	}
+	return fmt.Sprintf("%d of %d MB kept for the next quiet moment", have>>20, planned>>20)
 }
 
 // memSwapWriteHeader writes a swap header to the start of a block device.

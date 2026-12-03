@@ -649,6 +649,12 @@ func TestPortOldBitsGameEndIsACause(t *testing.T) {
 	if !strings.Contains(is.Detail, "OldBits Hub's own menu") {
 		t.Errorf("the card does not say to try the Hub's own menu: %q", is.Detail)
 	}
+	// And the first thing it asks for is the Hub's own update: OldBits ships
+	// fix builds of its games, which is the likelier cause than a bad install
+	// (JH-BVDGYW: Futurama's own "#5532" from a release build).
+	if !strings.Contains(is.Detail, "update it in OldBits Hub") {
+		t.Errorf("the card does not say to update the game in OldBits Hub: %q", is.Detail)
+	}
 	// The game never got going: no "told to stop" guess.
 	if got := gameDiagPortSelfEndIssue(6*time.Second, false, failed, report.Issues, report.LogLines); got != nil {
 		t.Fatalf("a failed start still got %q", got.Title)

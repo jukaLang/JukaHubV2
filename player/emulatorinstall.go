@@ -419,6 +419,11 @@ func startEmulatorInstall(e emuEntry) {
 		godotStartInstall()
 		return
 	}
+	if pocketNativeTile(e) {
+		// The 3DS tile fetches the PC kit to the card (pocketnative_kit.go).
+		pocketNativeStartKitInstall()
+		return
+	}
 	if ps2Tile(e) {
 		// Roms/PS2 and the ARMSX2 core install or update ARMSX2's own build,
 		// with its resources folder (ps2.go).
@@ -1014,6 +1019,9 @@ func emuInstallHintLabel(e emuEntry) string {
 	if godotTile(e) {
 		return godotHintA(e)
 	}
+	if pocketNativeTile(e) {
+		return pocketNativeHintA(e)
+	}
 	switch {
 	case e.Pinned:
 		return "Open"
@@ -1058,6 +1066,9 @@ func emuUpdateHintLabel(e emuEntry) string {
 	}
 	if godotTile(e) {
 		return godotHintX(e)
+	}
+	if pocketNativeTile(e) {
+		return pocketNativeHintX(e)
 	}
 	// The handheld's PSP tile: X opens the PPSSPP card (ppsspp_managed_ui.go).
 	if label := ppssppTileXLabel(e); label != "" {
@@ -1423,6 +1434,10 @@ func startEmulatorRollback() {
 	}
 	if godotTile(e) {
 		ShowToast("No previous Godot port is kept — X fetches the port again", ToastKindInfo)
+		return
+	}
+	if pocketNativeTile(e) {
+		pocketNativeStartKitInstall()
 		return
 	}
 	if e.Managed {

@@ -9,6 +9,15 @@ package main
 // device, so the main loop keeps a histogram of how long each iteration takes —
 // input, scene logic, drawing and Present — and logs it.
 //
+// Two kinds of frame are counted apart. "Still frames" (stillframes.go) parks
+// Home on a saved picture and redraws once a second by design; averaging those
+// 1 fps redraws together with the frames the user actually drove produced a
+// headline like "9.1 fps" for a UI that answers in 10 ms. So every presented
+// frame is tagged interactive (an input, an animation, a scene change, the first
+// frames of a start) or idle (the 1 Hz safety redraw), and the log line and the
+// diagnostics report state the interactive figures — the ones the user feels —
+// with the idle redraws named as redraws, not as frames-per-second.
+//
 // The buckets follow the budgets that matter on the hardware rather than even
 // steps: 8 ms is half a 60 Hz frame, 17 ms is a whole one, 33 ms is 30 fps, 50 ms
 // is a hitch you feel, and 100 ms is a stall. A percentile is therefore reported
@@ -44,11 +53,34 @@ const (
 	// frameMissBudgetMS is the bound the "over" share is stated against: one
 	// 60 Hz frame. Isolated misses are survivable; a steady percentage is not.
 	frameMissBudgetMS = 17
+	// frameStatsRateMin is how many interactive frames a figure needs before it
+	// is quoted as a rate: a handful of frames is not a frame rate.
+	frameStatsRateMin = 100
 )
 
-// frameTimeSnapshot is one histogram reading. It is used for both the window
-// (what the log line describes) and the lifetime figures (what the diagnostics
-// report carries); only the duration fields differ in meaning.
+// frameHistogram is one set of buckets: all frames, or the interactive subset.
+type frameHistogram struct {
+	Buckets [frameBucketOverflow + 1]uint64
+	Frames  uint64
+	SumMS   float64
+	MaxMS   float64
+}
+
+func (h *frameHistogram) add(ms float64) {
+	if h == nil {
+		return
+	}
+	h.Buckets[bucketForMS(ms)]++
+	h.Frames++
+	h.SumMS += ms
+	if ms > h.MaxMS {
+		h.MaxMS = ms
+	}
+}
+
+// frameTimeSnapshot is one histogram reading. It is used for the total frames
+// of a sample, with the interactive subset beside it and the idle redraws as a
+// count (their duration is the 1 Hz cadence, not a frame cost worth a figure).
 type frameTimeSnapshot struct {
 	Frames  uint64
 	Buckets [frameBucketOverflow + 1]uint64
@@ -57,6 +89,25 @@ type frameTimeSnapshot struct {
 	// Elapsed is how long the sample covers: the window for a log line, the
 	// session for the report. It is what turns frame counts into a rate.
 	Elapsed time.Duration
+	// Interactive is the frames drawn for an input, an animation or a start;
+	// nil when the sample recorded none.
+	Interactive *frameTimeSnapshot
+	// Idle is how many presented frames were the 1 Hz still-frame redraw.
+	Idle uint64
+}
+
+// snapshotOf turns a histogram into a reading over the given span.
+func (h frameHistogram) snapshotOf(elapsed time.Duration) frameTimeSnapshot {
+	snap := frameTimeSnapshot{
+		Frames:  h.Frames,
+		Buckets: h.Buckets,
+		MaxMS:   h.MaxMS,
+		Elapsed: elapsed,
+	}
+	if h.Frames > 0 {
+		snap.AvgMS = h.SumMS / float64(h.Frames)
+	}
+	return snap
 }
 
 // frameStatsState is the live histogram. One global instance is fed by the main
@@ -65,18 +116,16 @@ type frameStatsState struct {
 	mu sync.Mutex
 
 	// lifetime
-	buckets [frameBucketOverflow + 1]uint64
-	frames  uint64
-	sumMS   float64
-	maxMS   float64
-	started time.Time
+	all         frameHistogram
+	interactive frameHistogram
+	idle        uint64
+	started     time.Time
 
 	// current window
-	windowBuckets [frameBucketOverflow + 1]uint64
-	windowFrames  uint64
-	windowSumMS   float64
-	windowMaxMS   float64
-	windowStart   time.Time
+	windowAll         frameHistogram
+	windowInteractive frameHistogram
+	windowIdle        uint64
+	windowStart       time.Time
 
 	// logInterval is the reporting cadence.
 	logInterval time.Duration
@@ -96,9 +145,10 @@ func newFrameStats() *frameStatsState {
 
 // frameStatsRecord adds one frame's duration and logs a line when the window has
 // run out. It is called from the main loop after Present, so what it counts is
-// the work a frame costs — not the idle delay that follows it.
-func frameStatsRecord(d time.Duration) {
-	if line, ok := frameStats.add(d, frameStats.now()); ok {
+// the work a frame costs — not the idle delay that follows it. interactive is
+// the loop's own answer to "did something ask for this frame".
+func frameStatsRecord(d time.Duration, interactive bool) {
+	if line, ok := frameStats.add(d, interactive, frameStats.now()); ok {
 		logInfo("frames", "%s", line)
 	}
 }
@@ -106,31 +156,30 @@ func frameStatsRecord(d time.Duration) {
 // add records one frame and reports whether the window ended, with the line to
 // log. The clock is a parameter so the gating is testable without waiting a
 // minute of wall time.
-func (s *frameStatsState) add(d time.Duration, now time.Time) (string, bool) {
+func (s *frameStatsState) add(d time.Duration, interactive bool, now time.Time) (string, bool) {
 	if d < 0 {
 		d = 0
 	}
 	ms := float64(d) / float64(time.Millisecond)
-	idx := bucketForMS(ms)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.buckets[idx]++
-	s.frames++
-	s.sumMS += ms
-	if ms > s.maxMS {
-		s.maxMS = ms
+	s.all.add(ms)
+	if interactive {
+		s.interactive.add(ms)
+	} else {
+		s.idle++
 	}
 	if s.started.IsZero() {
 		s.started = now
 	}
 
-	s.windowBuckets[idx]++
-	s.windowFrames++
-	s.windowSumMS += ms
-	if ms > s.windowMaxMS {
-		s.windowMaxMS = ms
+	s.windowAll.add(ms)
+	if interactive {
+		s.windowInteractive.add(ms)
+	} else {
+		s.windowIdle++
 	}
 	if s.windowStart.IsZero() {
 		s.windowStart = now
@@ -140,10 +189,9 @@ func (s *frameStatsState) add(d time.Duration, now time.Time) (string, bool) {
 	}
 
 	line := s.windowLocked(now).LogLine()
-	s.windowBuckets = [frameBucketOverflow + 1]uint64{}
-	s.windowFrames = 0
-	s.windowSumMS = 0
-	s.windowMaxMS = 0
+	s.windowAll = frameHistogram{}
+	s.windowInteractive = frameHistogram{}
+	s.windowIdle = 0
 	s.windowStart = now
 	return line, true
 }
@@ -152,32 +200,29 @@ func (s *frameStatsState) add(d time.Duration, now time.Time) (string, bool) {
 func (s *frameStatsState) snapshot() frameTimeSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	snap := frameTimeSnapshot{
-		Frames:  s.frames,
-		Buckets: s.buckets,
-		MaxMS:   s.maxMS,
-	}
-	if s.frames > 0 {
-		snap.AvgMS = s.sumMS / float64(s.frames)
-	}
+	var elapsed time.Duration
 	if !s.started.IsZero() {
-		snap.Elapsed = s.now().Sub(s.started)
+		elapsed = s.now().Sub(s.started)
 	}
-	return snap
+	return s.readingLocked(s.all, s.interactive, s.idle, elapsed)
 }
 
 // windowLocked is the reading for the window that just ended. Caller holds mu.
 func (s *frameStatsState) windowLocked(now time.Time) frameTimeSnapshot {
-	snap := frameTimeSnapshot{
-		Frames:  s.windowFrames,
-		Buckets: s.windowBuckets,
-		MaxMS:   s.windowMaxMS,
-	}
-	if s.windowFrames > 0 {
-		snap.AvgMS = s.windowSumMS / float64(s.windowFrames)
-	}
+	var elapsed time.Duration
 	if !s.windowStart.IsZero() {
-		snap.Elapsed = now.Sub(s.windowStart)
+		elapsed = now.Sub(s.windowStart)
+	}
+	return s.readingLocked(s.windowAll, s.windowInteractive, s.windowIdle, elapsed)
+}
+
+// readingLocked assembles one reading from its two histograms.
+func (s *frameStatsState) readingLocked(all, interactive frameHistogram, idle uint64, elapsed time.Duration) frameTimeSnapshot {
+	snap := all.snapshotOf(elapsed)
+	snap.Idle = idle
+	if interactive.Frames > 0 {
+		inner := interactive.snapshotOf(elapsed)
+		snap.Interactive = &inner
 	}
 	return snap
 }
@@ -237,36 +282,78 @@ func (s frameTimeSnapshot) fps() float64 {
 	return float64(s.Frames) / s.Elapsed.Seconds()
 }
 
-// LogLine describes one window: how many frames, at what rate, and where the
-// slow ones went. One line, because a log that needs reading twice is a log
-// nobody reads.
+// interactiveSnapshot is the interactive subset, or an empty reading when the
+// sample has none.
+func (s frameTimeSnapshot) interactiveSnapshot() frameTimeSnapshot {
+	if s.Interactive != nil {
+		return *s.Interactive
+	}
+	return frameTimeSnapshot{}
+}
+
+// interactiveRated reports whether the interactive frames are enough to quote as
+// a rate at all.
+func (s frameTimeSnapshot) interactiveRated() bool {
+	return s.interactiveSnapshot().Frames >= frameStatsRateMin
+}
+
+// LogLine describes one window. The interactive figures come first because they
+// are what the user feels; the idle redraws are named as redraws so a 1 fps
+// still-frame cadence can never be mistaken for a 1 fps UI.
 func (s frameTimeSnapshot) LogLine() string {
 	if s.Frames == 0 {
 		return fmt.Sprintf("[frame] last %s: no frames presented", shortDuration(s.Elapsed))
 	}
-	return fmt.Sprintf("[frame] last %s: %d frames (%.1f fps), avg %.1fms, p50 ≤%.0fms, p99 ≤%.0fms, max %.0fms, over %dms %.1f%%",
-		shortDuration(s.Elapsed), s.Frames, s.fps(), s.AvgMS,
-		s.percentMS(0.50), s.percentMS(0.99), s.MaxMS,
-		frameMissBudgetMS, (1-s.cumulativeShare(frameMissBudgetMS))*100)
+	in := s.interactiveSnapshot()
+	if in.Frames == 0 {
+		return fmt.Sprintf("[frame] last %s: 0 interactive, %d idle redraws (1 fps by design), max %.0fms",
+			shortDuration(s.Elapsed), s.Idle, s.MaxMS)
+	}
+	return fmt.Sprintf("[frame] last %s: %d interactive (avg %.1fms, p99 ≤%.0fms, over %dms %.1f%%), %d idle redraws",
+		shortDuration(s.Elapsed), in.Frames, in.AvgMS, in.percentMS(0.99),
+		frameMissBudgetMS, (1-in.cumulativeShare(frameMissBudgetMS))*100, s.Idle)
 }
 
-// diagnosticsLines are the two report lines: the session's histogram, then the
-// share table a maintainer reads to see where the frames went.
+// diagnosticsLines are the report lines: the session's interactive figures, the
+// idle redraws beside them, then the share table a maintainer reads to see where
+// the frames went.
 func (s frameTimeSnapshot) diagnosticsLines() []string {
 	if s.Frames == 0 {
 		return []string{"Frame time   : no frames measured yet"}
 	}
-	rate := ""
-	if fps := s.fps(); fps > 0 {
-		rate = fmt.Sprintf(" in %s (%.1f fps)", shortDuration(s.Elapsed), fps)
+	span := ""
+	if s.Elapsed > 0 {
+		span = " in " + shortDuration(s.Elapsed)
+	}
+	in := s.interactiveSnapshot()
+	interactive := fmt.Sprintf("%d frames (none interactive)", s.Frames)
+	switch {
+	case in.Frames == 0:
+		interactive = fmt.Sprintf("none interactive, %d idle redraws (1 fps by design)", s.Idle)
+	case !s.interactiveRated():
+		// A few frames are not a frame rate: the average is stated, the rate
+		// is not claimed.
+		interactive = fmt.Sprintf("%d frames, too few to rate (avg %.1fms); %d idle redraws (1 fps by design)",
+			in.Frames, in.AvgMS, s.Idle)
+	default:
+		interactive = fmt.Sprintf("%d frames, avg %.1fms (~%.0f fps equivalent), p99 ≤%.0fms; %d idle redraws (1 fps by design)",
+			in.Frames, in.AvgMS, fpsFromAvgMS(in.AvgMS), in.percentMS(0.99), s.Idle)
 	}
 	return []string{
-		fmt.Sprintf("Frame time   : %d frames%s, avg %.1fms, p50 ≤%.0fms, p99 ≤%.0fms, max %.0fms",
-			s.Frames, rate, s.AvgMS, s.percentMS(0.50), s.percentMS(0.99), s.MaxMS),
-		fmt.Sprintf("Frame share  : ≤8ms %.1f%%, ≤17ms %.1f%%, ≤33ms %.1f%%, >33ms %.1f%%",
+		fmt.Sprintf("Frame time   : %d frames%s — interactive: %s", s.Frames, span, interactive),
+		fmt.Sprintf("Frame share  : ≤8ms %.1f%%, ≤17ms %.1f%%, ≤33ms %.1f%%, >33ms %.1f%% (all frames, idle included)",
 			s.cumulativeShare(8)*100, s.cumulativeShare(17)*100, s.cumulativeShare(33)*100,
 			(1-s.cumulativeShare(33))*100),
 	}
+}
+
+// fpsFromAvgMS is the frame rate an average frame time implies — the "~60 fps
+// equivalent" the report quotes for interactive frames.
+func fpsFromAvgMS(avgMS float64) float64 {
+	if avgMS <= 0 {
+		return 0
+	}
+	return 1000 / avgMS
 }
 
 // shortDuration renders a sample length compactly: "58s", "5m", "1m30s".

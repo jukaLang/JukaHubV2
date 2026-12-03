@@ -387,12 +387,18 @@ func TestHakuxHandoffScriptAndStatus(t *testing.T) {
 		Status:  "/tmp/s",
 		Title:   "Halo\nrc=9",
 		Boost:   true,
+		// An OldBits game's hand-off (oldbits_handoff.go): the servers' restore
+		// script is run by path, so it is one quoted word too.
+		FreeCaches: true,
+		Restore:    "/tmp/x 'y' $(z).sh",
 	})
 	for _, want := range []string{
 		"JUKAHUB_PID=42\n",
 		"LOG='/dev/null'\n",
 		"BOOST=1\n",
 		"TITLE='Halo rc=9'\n",
+		"LOG_KEEP=0\nFREE_CACHES=1\nKERNEL_TUNE=0\n",
+		`RESTORE='/tmp/x '\''y'\'' $(z).sh'` + "\n",
 		`set -- 'sh' '/mnt/SDCARD/Emus/XBOX/launch.sh' '/mnt/SDCARD/Emus/XBOX/../../Roms/XBOX/Halo '\''CE'\'' $(x).iso'` + "\n",
 	} {
 		if !strings.Contains(script, want) {

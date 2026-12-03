@@ -209,7 +209,7 @@ func resolveGameLauncherFor(game libraryGame) string {
 	if p := gameLauncherPinned(opts); p != "" {
 		return p
 	}
-	if configured := configuredGameLauncher(game.System, loadGameLauncherOverrides(gameLauncherOverridesPath())); configured != "" {
+	if configured := configuredGameLauncher(game.System, gameLauncherOverrides()); configured != "" {
 		return configured
 	}
 	// On NextUI the game's pak, as chooseGameLauncher starts it (nextui.go).
@@ -362,7 +362,7 @@ func chooseGameLauncher(game libraryGame, launch func(launcher string)) {
 		launch(p)
 		return
 	}
-	if configured := configuredGameLauncher(game.System, loadGameLauncherOverrides(gameLauncherOverridesPath())); configured != "" {
+	if configured := configuredGameLauncher(game.System, gameLauncherOverrides()); configured != "" {
 		launch(configured)
 		return
 	}

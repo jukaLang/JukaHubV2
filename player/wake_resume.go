@@ -189,7 +189,13 @@ func wakeNotice(ev wakeEvent) {
 	if ev.Suspend {
 		logInfo("wake", "slept %s", ev.Slept.Round(time.Second))
 	} else {
-		logInfo("wake", "JukaHub was stopped for %s (the system kept running)", ev.Slept.Round(time.Second))
+		// Not a suspend: the system kept running and something stopped this
+		// process — on the handheld that is the kernel's low-memory killer
+		// freezing the hub while a port holds the RAM. WARN, and counted, so
+		// a bug report carries it and the port's exit can explain the stall
+		// (prelaunch.go wakeFreezeNote).
+		logWarn("wake", "JukaHub was stopped for %s (the system kept running)", ev.Slept.Round(time.Second))
+		wakeFreezeNote(ev.Slept)
 	}
 	netWakeNoted(ev.Suspend)
 	// A stopped process was not a sleep: the radio kept running, so there is

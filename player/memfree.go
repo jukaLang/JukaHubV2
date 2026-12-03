@@ -119,6 +119,11 @@ var (
 	memFreeEvictDone atomic.Uint64
 )
 
+// memFreeKernelAt is when memFreeKernel last dropped the page cache
+// (UnixNano, 0 never), whoever asked: a launch that finds it this recent
+// does not sync and drop it again (launchroom.go).
+var memFreeKernelAt atomic.Int64
+
 // memFree serialises free-ups and spaces the costly steps. Under mu.
 var memFree struct {
 	mu         sync.Mutex

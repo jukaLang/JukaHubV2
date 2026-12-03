@@ -1026,6 +1026,9 @@ func main() {
 	xboxBoostRecover()
 	// And a game under GPU boost in games (gpuboost.go): the GPU goes back.
 	gpuBoostRecover()
+	// And an app or game JukaHub died under with servers stopped for it
+	// (launchroom.go), when launch.sh did not start them again already.
+	launchRoomRecover()
 	// Remember the governor and ceiling the machine booted with, so the teardown
 	// can put the firmware back exactly as it was found even if a child died
 	// holding a performance profile.
@@ -1186,6 +1189,9 @@ func main() {
 			// Video memory (VRAM): JukaHub's textures go when less than the
 			// size assigned in Settings is free for the game (vram.go).
 			vramGameTookScreen(config)
+			// Free memory for apps & games: JukaHub's caches and the page
+			// cache go for the program (launchroom.go).
+			launchRoomTookScreen()
 			wallpaperParkedForGame = true
 		}
 		if gameScreenSuspended() && !alarmFiringActive() && !gameAssistOverlayActive() {
@@ -4716,8 +4722,10 @@ func main() {
 		}
 		renderer.Present()
 		// Measured after Present, so the idle delay at the end of the loop is
-		// not counted as frame cost.
-		frameStatsRecord(time.Since(frameStart))
+		// not counted as frame cost — and tagged with why it was drawn, so the
+		// 1 Hz still-frame redraws are reported apart from interactive frames
+		// (framestats.go).
+		frameStatsRecord(time.Since(frameStart), framePresentWasInteractive())
 		stillNotePresented() // when Home was last drawn (stillframes.go)
 		if !startupReported {
 			startupReported = true

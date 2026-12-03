@@ -246,6 +246,21 @@ func launchAndroidLibraryGame(game libraryGame) error {
 	if !ok {
 		return errors.New("it is no longer in Games — add it again in the APK Store")
 	}
+	// An APK AndroidRT can start but cannot show says so before anything is
+	// claimed or spawned — the same sheet the APK Store's Play opens.
+	if apkStoreLaunchAsk(appConfig, p, func() { _ = launchAndroidLibraryGameAnyway(game) }) {
+		return nil
+	}
+	return launchAndroidLibraryGameAnyway(game)
+}
+
+// launchAndroidLibraryGameAnyway is the launch itself, once the pre-launch
+// notice (if any) has been acknowledged.
+func launchAndroidLibraryGameAnyway(game libraryGame) error {
+	p, ok := androidLibraryProfileFor(game.Path)
+	if !ok {
+		return errors.New("it is no longer in Games — add it again in the APK Store")
+	}
 	if pid := gameProfileRunningPID(p.ID); pid > 0 {
 		return fmt.Errorf("%s is already running", p.Title)
 	}

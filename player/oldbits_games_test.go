@@ -165,11 +165,29 @@ func TestOldBitsLauncherUsesTheHubsOwnScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := oldBitsLauncherScript(oldBitsInstalledGame{Title: "Black", Dir: dir, Exe: filepath.Join(dir, "black")})
-	// LB_NO_INTRO=1 is the Hub's own switch: its launcher plays the intro
-	// video before the game unless it is set.
-	if !strings.Contains(script, "LB_NO_INTRO=1 LBHUB_WRAP=1 bash '"+hub+"' \"$@\"") ||
+	// The line OldBits Hub's own menu runs a launcher with (OldBits Hub.sh:142):
+	// LB_NO_INTRO=1, the Hub's switch that skips the intro video; LBHUB_WRAP=1,
+	// its wrapper's mark; and the game's priority, nice -n -19 where the shell
+	// may raise it.
+	if !strings.Contains(script, "LB_NO_INTRO=1 LBHUB_WRAP=1 $NICE bash '"+hub+"' \"$@\"") ||
+		!strings.Contains(script, "nice -n -19 true 2>/dev/null && NICE=\"nice -n -19\"") ||
 		!strings.Contains(script, "tail -n 40 '"+filepath.Join(dir, "log.txt")+"'") {
-		t.Fatalf("launcher does not hand off to the Hub's launcher, skipping the intro:\n%s", script)
+		t.Fatalf("launcher does not hand off to the Hub's launcher the way the Hub's menu does:\n%s", script)
+	}
+	// The script ends no server and starts none: JukaHub does both around the
+	// launch, and the old exit trap started SSH by bare name after every game.
+	if strings.Contains(script, "pkill") || strings.Contains(script, "trap ") || strings.Contains(script, "dropbear") {
+		t.Fatalf("the launcher still stops or starts SSH itself:\n%s", script)
+	}
+	// It is recognised as one to start the firmware's own way by the file's
+	// own markers, which is what keeps JukaHub's bash out of the launch, in a
+	// folder that is not OldBits' ports folder.
+	written := filepath.Join(t.TempDir(), "OldBits - Black.sh")
+	if err := os.WriteFile(written, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if ok, why := portNoWrapLaunch(written); !ok || why == "" {
+		t.Fatalf("the launcher JukaHub writes is no longer started the firmware's own way: %v %q", ok, why)
 	}
 }
 
@@ -305,14 +323,15 @@ func TestOldBitsFallbackAsksTheHubForItsLauncher(t *testing.T) {
 	script := oldBitsLauncherScript(oldBitsInstalledGame{Title: "Futurama", Dir: dir, Exe: filepath.Join(dir, "futurama")})
 	generated := filepath.Join(root, "Futurama.sh")
 	for _, want := range []string{
-		// The generator is the Hub's own script: it gets the intro switch too.
-		"LB_ROOT='" + root + "' LB_NO_INTRO=1 bash '" + gen + "' 'futurama' 'Futurama'",
+		// The generator is the Hub's own script: it gets the intro switch too,
+		// and runs only while its launcher is not there yet.
+		"if [ ! -f '" + generated + "' ]; then\n  LB_ROOT='" + root + "' LB_NO_INTRO=1 bash '" + gen + "' 'futurama' 'Futurama'",
 		"if [ -f '" + generated + "' ]; then",
-		// The Hub's own launcher is run the way the Hub runs it: the three
-		// folders it exports, LB_NO_INTRO so it skips the intro video, and
-		// LBHUB_WRAP so it records no menu session.
+		// The Hub's own launcher is run the way the Hub's menu runs it: the
+		// three folders it exports, LB_NO_INTRO so it skips the intro video,
+		// LBHUB_WRAP=1 and the game's priority (OldBits Hub.sh:142).
 		"LBHUB_ROOT='" + root + "' LBHUB_MENU='" + ports + "' LB_HUBD='" + filepath.Join(hub, "data") +
-			"' LB_NO_INTRO=1 LBHUB_WRAP=1 bash '" + generated + "' \"$@\"",
+			"' LB_NO_INTRO=1 LBHUB_WRAP=1 $NICE bash '" + generated + "' \"$@\"",
 		// A generator that wrote nothing falls through to the plain launch.
 		"'" + filepath.Join(dir, "futurama") + "' ./disc \"$@\"",
 	} {

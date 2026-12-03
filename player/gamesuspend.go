@@ -57,6 +57,12 @@ func screenChildStart(cmd *exec.Cmd) error {
 	// A library launch's RetroArch settings, written as its hooks went, reach
 	// the card in one go before the game reads them (racfgscope.go).
 	raScopeBatchFlush()
+	// Free memory for apps & games: leftovers end and idle servers and
+	// JukaHub's helpers stop for the program, the swap goes on, and all of it
+	// comes back when the screen is JukaHub's again (launchroom.go). Before
+	// the sound and the display are handed over: a leftover may take a moment
+	// to end.
+	launchRoomBegin(cmd)
 	if screenChildAudioNeeded() {
 		screenChildAudio.mu.Lock()
 		screenChildAudio.count++
@@ -72,6 +78,8 @@ func screenChildStart(cmd *exec.Cmd) error {
 		screenChildAudioDone()
 		if runningGameChildren.Load() == 0 {
 			drmHandoffReacquire()
+			// Nothing took the screen: what stopped for it comes back.
+			launchRoomScreenFree()
 		}
 		return err
 	}
@@ -202,6 +210,10 @@ func noteGameChildExited(cmd *exec.Cmd) {
 		// DRM master comes back; the render thread re-sets the mode before
 		// its next frame (drmhandoff.go).
 		drmHandoffReacquire()
+		// The servers and helpers stopped for the program, the kernel's
+		// values and the collector come back once no other one follows it
+		// within a few seconds (launchroom.go) — whether it quit or crashed.
+		launchRoomScreenFree()
 	}
 	if !gameScreenSuspended() {
 		wakeForegroundWork()

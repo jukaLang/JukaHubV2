@@ -730,7 +730,12 @@ file is remembered in `memswap.json` (with the kernel and file system) and not
 written again until the switch goes off and on. Off switches JukaHub's own
 swap off, deletes the file and puts the swappiness back (with less memory
 free than the swap holds it stays on until the next start). See
-[LOCAL_AI.md](LOCAL_AI.md) for how the AI's memory check counts it.
+[LOCAL_AI.md](LOCAL_AI.md) for how the AI's memory check counts it. A game,
+port or app that takes the screen switches zram and a swap file already
+written on at once instead of waiting for that moment, and never starts
+writing the file itself; a write a game pauses keeps its part
+(`jukahub.swap.part`) and carries on from its last 16 MB at the next quiet
+moment.
 
 `videoMemory` (`"auto"` or a size in MB, default `"auto"`) is Settings → Games
 & emulators → **Video memory (VRAM)** on TrimUI handhelds: memory assigned to a
@@ -747,8 +752,24 @@ wins over the prefix's registry (a profile's own `WINE_D3D_CONFIG` that names
 `VideoMemorySize` keeps it). The list offers 64 MB up to half the RAM (512 MB
 on the handhelds); a bigger number set by hand still reaches Wine, while the
 room kept stays at half the RAM. `auto` assigns nothing: games take what is
-free and Wine guesses from the GPU. See
+free and Wine guesses from the GPU — except that on a 1 GB handheld a game
+that starts with under 260 MB free still gets JukaHub's caches emptied and
+its idle helpers stopped. See
 [DEVICE_TUNING.md](DEVICE_TUNING.md#video-memory-vram).
+
+`launchFreeMemory` (bool, default `true` on TrimUI handhelds with 1.5 GB of RAM
+or less) is Settings → Games & emulators → **Free memory for apps & games**:
+while an app, port or game JukaHub started runs, apps and games left running
+from an earlier run end, the firmware's idle SSH, FTP, Telnet, Samba, SFTPGo,
+File Browser and Syncthing servers stop (one with a connection open stays),
+JukaHub's Syncthing and idle helpers stop, its caches are emptied and its heap
+kept small, the page cache is dropped, the swap goes on and
+`vm.watermark_scale_factor` rises to 100; three seconds after the last program
+ends — quit or crash — the servers start again from their own command lines
+and environments and the values go back (through
+`/tmp/jukahub-launch-restore.sh`, which `launch.sh` also runs when JukaHub was
+killed). `JUKAHUB_LAUNCH_ROOM=0` in the environment turns it off for one run.
+See [DEVICE_TUNING.md](DEVICE_TUNING.md#free-memory-for-apps--games).
 
 `xboxBoost` (bool, default `true`) is Settings → Games & emulators →
 **Heavy-game boost** (called Xbox boost until 2026-11-21; the key kept the

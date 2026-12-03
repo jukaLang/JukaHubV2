@@ -668,6 +668,14 @@ var cacheEvictor = &cachePressureEvictor{}
 // level: it runs first, here on the main thread, which owns the textures.
 func EvictCachesForPressure(mm *MemoryMonitor) bool {
 	if want := memFreeTakeEvict(); want != 0 {
+		if gameScreenSuspended() {
+			// A port owns the device while it runs: the hub's caches are not
+			// worth a teardown and a GC that would take RAM the port is about
+			// to use anyway. The request is answered so nothing waits on an
+			// eviction that only runs once the port has exited.
+			memFreeEvictDone.Add(1)
+			return false
+		}
 		if want >= memEvictFull {
 			logInfo("mem", "Making room: clearing every texture and byte cache")
 			evictAllCachesForPressure()
@@ -678,6 +686,16 @@ func EvictCachesForPressure(mm *MemoryMonitor) bool {
 		return true
 	}
 	if mm == nil {
+		return false
+	}
+	// A port owns the device while it runs. Pressure under a running port is
+	// the port's and the kernel's business: no GC, no cache teardown, no
+	// redraw — JukaHub is the accessory (ports.go's prelaunch cleanup already
+	// gave back everything it could before the port was exec'd, prelaunch.go).
+	if gameScreenSuspended() {
+		if cacheEvictor.shouldAct(MemCritical, sdl.GetTicks64()) {
+			logInfo("mem", "Pressure: Critical while a game runs — leaving the hub alone")
+		}
 		return false
 	}
 	level := mm.Level()

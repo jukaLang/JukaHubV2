@@ -399,19 +399,18 @@ func xboxBoostBegin(kind xboxBoostKind, target, label string, system ...string) 
 	return s
 }
 
-// xboxBoostSwapEarly starts the swap setup (memswap.go) when a boosted game
+// xboxBoostSwapEarly switches the swap on (memswap.go) when a boosted game
 // starts before that setup's quiet moment — in the first minutes after
 // power-on, or a game resumed at power-on — so a 1 GB handheld has its
 // compressed swap, or the swap file an earlier start wrote, before the game's
-// working set needs it. A swap file still to be written stops as the game
-// takes the screen and is tried again at the next quiet moment, as memswap.go
-// does for any game. Main thread (the switch is read from the config).
+// working set needs it. A swap file still to be written is not started under
+// the game (memSwapLaunch): the quiet moment writes it, carrying on where an
+// earlier one stopped. Main thread (the switch is read from the config).
 func xboxBoostSwapEarly() bool {
 	if !memSwapSupported() || memSwap.asked.Load() || !memSwapEnabled(appConfig) {
 		return false
 	}
-	memSwap.asked.Store(true)
-	memSwapApply(true)
+	go memSwapLaunch()
 	return true
 }
 
@@ -523,12 +522,17 @@ func (s *xboxBoostSession) background(before uint64) {
 	s.mu.Lock()
 	gone := s.ended
 	s.mu.Unlock()
-	if !gone {
-		if xboxBoostDropCaches() {
-			s.detail("page cache dropped")
-		} else {
-			s.detail("page cache not dropped (JukaHub is not root here, or the firmware keeps it)")
-		}
+	switch {
+	case gone:
+	case time.Since(time.Unix(0, memFreeKernelAt.Load())) < launchRoomKernelRecent:
+		// A port's own clean-up dropped it just before the start (prelaunch.go):
+		// a second sync, drop and compaction a second into the game's loading
+		// would only throw away what it has just read and stall it meanwhile.
+		s.detail("page cache already dropped for this start")
+	case xboxBoostDropCaches():
+		s.detail("page cache dropped")
+	default:
+		s.detail("page cache not dropped (JukaHub is not root here, or the firmware keeps it)")
 	}
 	// JukaHub's own threads behind the game, unless it already ended
 	// (xboxboost_hub.go; put back in restoreLocked, which runs under the same
@@ -617,6 +621,14 @@ func (s *xboxBoostSession) started(pid int) {
 		}
 	} else {
 		s.detail("all cores left to the game (PS2 with every core)")
+	}
+	// An OldBits game's launcher line gives the game the priority OldBits
+	// Hub's own menu gives it (nice -n -19, oldbits_games.go): a renice of the
+	// group here could land after that line and pull the game back to
+	// xboxBoostNice.
+	if _, ok := oldBitsLauncherGame(s.target); ok {
+		s.detail("priority left to OldBits' launcher line (nice -19, as OldBits Hub's menu runs its games)")
+		return
 	}
 	if err := xboxBoostRenice(pid); err != nil {
 		s.detail(fmt.Sprintf("priority unchanged (%v)", err))
