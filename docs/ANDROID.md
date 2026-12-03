@@ -654,7 +654,7 @@ can be interpreted. AndroidRT answers those calls itself (`src/jni.h`,
   `invoke-polymorphic` (MethodHandles) stay a catchable
   `UnsupportedOperationException`, classes defined at
   run time are still phantoms, and Java threads are not scheduled. Host proof: `tests/smoke/dexvm_test.c` runs a
-  real DEX through the interpreter (254 checks: loops, arrays, the startup
+  real DEX through the interpreter (263 checks: loops, arrays, the startup
   code's own `System.out`/`System.err` printing, `Integer`/`Long`/`Double`/
   `Float`/`Boolean`/`Character` parse and format, `String`'s trim/split/
   replace/case/compare/repeat/indexOf, `java.util.Arrays`' toString/fill/

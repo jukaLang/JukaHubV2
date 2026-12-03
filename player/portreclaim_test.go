@@ -9,10 +9,12 @@ import (
 	"testing"
 )
 
-// The firmware's own SSH and FTP servers are what a port start ends; the
-// firmware's menu, the input/audio daemons and JukaHub's own helpers are not.
+// The firmware's own network servers (SSH, FTP, Telnet, Samba, SFTPGo, File
+// Browser, Syncthing) are what a port start ends; the firmware's menu, the
+// input/audio daemons and JukaHub's own helpers are not.
 func TestPortReclaimDaemonTable(t *testing.T) {
-	for _, name := range []string{"sshd", "dropbear", "dropbearmulti", "ftpd", "vsftpd", "bftpd", "tcpsvd"} {
+	for _, name := range []string{"sshd", "dropbear", "dropbearmulti", "ftpd", "vsftpd", "bftpd", "tcpsvd",
+		"telnetd", "smbd", "nmbd", "sftpgo", "filebrowser", "syncthing"} {
 		if label, ok := portReclaimDaemonLabel(name); !ok || label == "" {
 			t.Errorf("%s is not closed for a port", name)
 		}

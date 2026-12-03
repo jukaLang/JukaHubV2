@@ -1307,15 +1307,17 @@ B leaves to wherever the presets were opened from.
 | L1 / R1, or **Tab** / **Shift+Tab** | Switch tab (the grid resets to its first card) |
 | Click a tab | Switch to it |
 
-Playlists (`.m3u` / `.m3u8`) live in the `tv` folder next to the app, or use
-**Load Playlist** to fetch the public iptv-org list (cached for six hours).
+Playlists (`.m3u` / `.m3u8`) live in the `tv` folder next to the app, or use the
+**Custom playlist URL** input with **Load Playlist** to load a playlist from
+a URL, or use **Load Playlist** to fetch the public iptv-org list (cached for
+six hours).
 Channels are grouped by playlist category, so a long file does not have to be
 scrolled channel by channel.
 
 | Button | Action |
 |--------|--------|
 | Left / Right | Previous / next category (**All**, **Favorites**, then the groups) |
-| Up / Down | Move through the channel list |
+| Up / Down | Move through the channel list; at the ends they step to the input above and the **Load Playlist** button below, so every control stays D-pad-reachable |
 | A | Play the highlighted channel |
 | X | Search channels (filters while you type) |
 | Y | Add / remove the channel from favourites |

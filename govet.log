@@ -1,0 +1,7 @@
+# github.com/veandco/go-sdl2/sdl
+In file included from vendor\github.com\veandco\go-sdl2\sdl\audio.go:4:
+./sdl_wrapper.h:2:18: fatal error: SDL2/SDL.h: No such file or directory
+    2 |         #include <SDL2/SDL.h>
+      |                  ^~~~~~~~~~~~
+compilation terminated.
+EXIT=1

@@ -74,6 +74,35 @@ STARTUP = "Ltest/Startup;"
 PRINTSTREAM = "Ljava/io/PrintStream;"
 ARRAYS = "Ljava/util/Arrays;"
 CHARACTER = "Ljava/lang/Character;"
+OBJECTS = "Ljava/util/Objects;"
+VECTOR = "Ljava/util/Vector;"
+STACK = "Ljava/util/Stack;"
+PROPS = "Ljava/util/Properties;"
+STRTOK = "Ljava/util/StringTokenizer;"
+PATTERN = "Ljava/util/regex/Pattern;"
+MATCHER = "Ljava/util/regex/Matcher;"
+BAOS = "Ljava/io/ByteArrayOutputStream;"
+BAIS = "Ljava/io/ByteArrayInputStream;"
+SR = "Ljava/io/StringReader;"
+SW = "Ljava/io/StringWriter;"
+BR = "Ljava/io/BufferedReader;"
+BW = "Ljava/io/BufferedWriter;"
+FIS = "Ljava/io/FileInputStream;"
+FOS = "Ljava/io/FileOutputStream;"
+ISR = "Ljava/io/InputStreamReader;"
+OSW = "Ljava/io/OutputStreamWriter;"
+PW = "Ljava/io/PrintWriter;"
+TZ = "Ljava/util/TimeZone;"
+CAL = "Ljava/util/Calendar;"
+SDF = "Ljava/text/SimpleDateFormat;"
+DIS = "Ljava/io/DataInputStream;"
+DOS = "Ljava/io/DataOutputStream;"
+RAF = "Ljava/io/RandomAccessFile;"
+BI = "Ljava/math/BigInteger;"
+DF = "Ljava/text/DateFormat;"
+COLLECTIONS = "Ljava/util/Collections;"
+COMPARATOR = "Ljava/util/Comparator;"
+LINKEDLIST = "Ljava/util/LinkedList;"
 
 # The call sites Java 8 code compiled by D8 uses for string concat: the
 # recipe form (\u0001 is an argument, \u0002 a constant) and makeConcat (every
@@ -2398,6 +2427,378 @@ def build():
     st.invoke("virtual", (PRINTSTREAM, "flush", "()V"), [0])
     st.const4(3, 1)
     st.sput(3, (HELLO, "jSysErr", "I"))
+
+    # java.util.Objects.equals
+    st.const_string(0, "a")
+    st.const_string(1, "a")
+    st.invoke("static", (OBJECTS, "equals", "(Ljava/lang/Object;Ljava/lang/Object;)Z"), [0, 1])
+    st.move_result(2)
+    st.sput(2, (HELLO, "jObjEq", "I"))
+
+    # java.util.Objects.requireNonNull
+    st.const_string(0, "x")
+    st.invoke("static", (OBJECTS, "requireNonNull", "(Ljava/lang/Object;)Ljava/lang/Object;"), [0])
+    st.move_result_object(0)
+    st.invoke("virtual", (STR, "length", "()I"), [0])
+    st.move_result(1)
+    st.sput(1, (HELLO, "jObjReq", "I"))
+
+    # java.util.Objects.deepEquals on Object[]
+    st.const4(1, 2)
+    st.newarray("[Ljava/lang/Object;", 2, 1)
+    st.const_string(3, "hi")
+    st.const4(4, 0)
+    st.aput(3, 2, 4)
+    st.const_string(3, "hi")
+    st.const4(4, 1)
+    st.aput(3, 2, 4)
+    st.const4(1, 2)
+    st.newarray("[Ljava/lang/Object;", 3, 1)
+    st.const_string(4, "hi")
+    st.const4(5, 0)
+    st.aput(4, 3, 5)
+    st.const_string(4, "hi")
+    st.const4(5, 1)
+    st.aput(4, 3, 5)
+    st.invoke("static", (OBJECTS, "deepEquals", "(Ljava/lang/Object;Ljava/lang/Object;)Z"), [2, 3])
+    st.move_result(4)
+    st.sput(4, (HELLO, "jObjDeep", "I"))
+
+    # java.util.Arrays binarySearch
+    st.const4(1, 3)
+    st.newarray("[I", 2, 1)
+    st.const4(3, 0)
+    st.const16(4, 10)
+    st.aput(4, 2, 3)
+    st.const4(3, 1)
+    st.const16(4, 20)
+    st.aput(4, 2, 3)
+    st.const4(3, 2)
+    st.const16(4, 30)
+    st.aput(4, 2, 3)
+    st.const16(3, 20)
+    st.invoke("static", (ARRAYS, "binarySearch", "([II)I"), [2, 3])
+    st.move_result(4)
+    st.sput(4, (HELLO, "jArrBs", "I"))
+
+    # java.util.Arrays deepEquals
+    st.const4(1, 1)
+    st.newarray("[Ljava/lang/Object;", 2, 1)
+    st.const_string(3, "x")
+    st.const4(4, 0)
+    st.aput(3, 2, 4)
+    st.const4(1, 1)
+    st.newarray("[Ljava/lang/Object;", 3, 1)
+    st.const_string(4, "x")
+    st.const4(5, 0)
+    st.aput(4, 3, 5)
+    st.invoke("static", (ARRAYS, "deepEquals", "([Ljava/lang/Object;[Ljava/lang/Object;)Z"), [2, 3])
+    st.move_result(4)
+    st.sput(4, (HELLO, "jDeepEq", "I"))
+
+    # java.util.Arrays asList
+    st.const4(1, 1)
+    st.newarray("[Ljava/lang/Object;", 2, 1)
+    st.const_string(3, "z")
+    st.const4(4, 0)
+    st.aput(3, 2, 4)
+    st.invoke("static", (ARRAYS, "asList", "([Ljava/lang/Object;)Ljava/util/List;"), [2])
+    st.move_result_object(2)
+    st.invoke("virtual", (LIST, "size", "()I"), [2])
+    st.move_result(3)
+    st.sput(3, (HELLO, "jCollSize", "I"))
+
+    # java.util.LinkedList
+    st.newinst(LINKEDLIST, 0)
+    st.const_string(1, "first")
+    st.invoke("virtual", (LINKEDLIST, "add", "(Ljava/lang/Object;)Z"), [0, 1])
+    st.invoke("virtual", (LINKEDLIST, "getFirst", "()Ljava/lang/Object;"), [0])
+    st.move_result_object(1)
+    st.sput_object(1, (HELLO, "jListFirst", STR))
+
+    # java.util.Collections.min
+    st.const4(1, 3)
+    st.newarray("[Ljava/lang/Object;", 2, 1)
+    # build list via asList then min
+    st.const_string(3, "b")
+    st.const4(4, 0)
+    st.aput(3, 2, 4)
+    st.const_string(3, "a")
+    st.const4(4, 1)
+    st.aput(3, 2, 4)
+    st.const_string(3, "c")
+    st.const4(4, 2)
+    st.aput(3, 2, 4)
+    st.invoke("static", (ARRAYS, "asList", "([Ljava/lang/Object;)Ljava/util/List;"), [2])
+    st.move_result_object(2)
+    st.invoke("static", (COLLECTIONS, "min", "(Ljava/util/List;)Ljava/lang/Object;"), [2])
+    st.move_result_object(2)
+    st.invoke("virtual", (STR, "length", "()I"), [2])  # min is "a" length 1
+    st.move_result(3)
+    st.sput(3, (HELLO, "jCollMin", "I"))
+
+    # java.util.Comparator.naturalOrder + compare
+    st.invoke("static", (COMPARATOR, "naturalOrder", "()Ljava/util/Comparator;"), [])
+    st.move_result_object(0)
+    st.const_string(1, "a")
+    st.const_string(2, "b")
+    st.invoke("virtual", (COMPARATOR, "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I"), [0, 1, 2])
+    st.move_result(3)
+    st.sput(3, (HELLO, "jComp", "I"))
+
+    # Vector
+    st.newinst(VECTOR, 0)
+    st.const_string(1, "v")
+    st.invoke("virtual", (VECTOR, "add", "(Ljava/lang/Object;)Z"), [0, 1])
+    st.invoke("virtual", (VECTOR, "size", "()I"), [0])
+    st.move_result(1)
+    st.sput(1, (HELLO, "jVecSize", "I"))
+
+    # Stack
+    st.newinst(STACK, 0)
+    st.const_string(1, "top")
+    st.invoke("virtual", (STACK, "push", "(Ljava/lang/Object;)Ljava/lang/Object;"), [0, 1])
+    st.invoke("virtual", (STACK, "size", "()I"), [0])
+    st.move_result(1)
+    st.sput(1, (HELLO, "jStackSize", "I"))
+    st.invoke("virtual", (STACK, "peek", "()Ljava/lang/Object;"), [0])
+    st.move_result_object(1)
+    st.sput_object(1, (HELLO, "jStackTop", STR))
+
+    # Properties
+    st.newinst(PROPS, 0)
+    st.const_string(1, "k")
+    st.const_string(2, "val")
+    st.invoke("virtual", (PROPS, "setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;"), [0, 1, 2])
+    st.const_string(1, "k")
+    st.invoke("virtual", (PROPS, "getProperty", "(Ljava/lang/String;)Ljava/lang/String;"), [0, 1])
+    st.move_result_object(1)
+    st.sput_object(1, (HELLO, "jPropVal", STR))
+
+    # StringTokenizer
+    st.const_string(0, "a b c")
+    st.newinst(STRTOK, 1)
+    st.invoke("direct", (STRTOK, "<init>", "(Ljava/lang/String;)V"), [1, 0])
+    st.invoke("virtual", (STRTOK, "countTokens", "()I"), [1])
+    st.move_result(2)
+    st.sput(2, (HELLO, "jTokCount", "I"))
+    st.invoke("virtual", (STRTOK, "nextToken", "()Ljava/lang/String;"), [1])
+    st.move_result_object(2)
+    st.sput_object(2, (HELLO, "jTokNext", STR))
+
+    # regex
+    st.const_string(0, "a(b)c")
+    st.invoke("static", (PATTERN, "compile", "(Ljava/lang/String;)Ljava/util/regex/Pattern;"), [0])
+    st.move_result_object(0)
+    st.const_string(1, "abc")
+    st.invoke("virtual", (PATTERN, "matcher", "(Ljava/lang/CharSequence;)Ljava/util/regex/Matcher;"), [0, 1])
+    st.move_result_object(1)
+    st.invoke("virtual", (MATCHER, "matches", "()Z"), [1])
+    st.move_result(2)
+    st.sput(2, (HELLO, "jRegexMatches", "I"))
+    st.const4(2, 1)
+    st.invoke("virtual", (MATCHER, "group", "(I)Ljava/lang/String;"), [1, 2])
+    st.move_result_object(2)
+    st.sput_object(2, (HELLO, "jRegexGroup", STR))
+    # replaceAll
+    st.const_string(0, "a(b)c")
+    st.invoke("static", (PATTERN, "compile", "(Ljava/lang/String;)Ljava/util/regex/Pattern;"), [0])
+    st.move_result_object(0)
+    st.const_string(1, "abc xyz")
+    st.invoke("virtual", (PATTERN, "matcher", "(Ljava/lang/CharSequence;)Ljava/util/regex/Matcher;"), [0, 1])
+    st.move_result_object(1)
+    st.const_string(2, "X")
+    st.invoke("virtual", (MATCHER, "replaceAll", "(Ljava/lang/String;)Ljava/lang/String;"), [1, 2])
+    st.move_result_object(2)
+    st.sput_object(2, (HELLO, "jRegexReplace", STR))
+
+    # java.io in-memory streams
+    # ByteArrayOutputStream
+    st.newinst(BAOS, 0)
+    st.invoke("direct", (BAOS, "<init>", "()V"), [0])
+    st.const16(1, 104)
+    st.invoke("virtual", (BAOS, "write", "(I)V"), [0, 1])
+    st.const16(1, 105)
+    st.invoke("virtual", (BAOS, "write", "(I)V"), [0, 1])
+    st.invoke("virtual", (BAOS, "size", "()I"), [0])
+    st.move_result(1)
+    st.sput(1, (HELLO, "jBaosSize", "I"))
+    st.invoke("virtual", (BAOS, "toString", "()Ljava/lang/String;"), [0])
+    st.move_result_object(1)
+    st.sput_object(1, (HELLO, "jBaosStr", STR))
+
+    # ByteArrayInputStream
+    st.const4(0, 2)
+    st.newarray("[B", 1, 0)
+    st.const16(2, 104)
+    st.const4(3, 0)
+    st.aput(2, 1, 3)
+    st.const16(2, 105)
+    st.const4(3, 1)
+    st.aput(2, 1, 3)
+    st.newinst(BAIS, 0)
+    st.invoke("direct", (BAIS, "<init>", "([B)V"), [0, 1])
+    st.invoke("virtual", (BAIS, "read", "()I"), [0])
+    st.move_result(1)
+    st.sput(1, (HELLO, "jBaisRead", "I"))
+
+    # StringReader + ready
+    st.const_string(0, "hi")
+    st.newinst(SR, 1)
+    st.invoke("direct", (SR, "<init>", "(Ljava/lang/String;)V"), [1, 0])
+    st.invoke("virtual", (SR, "ready", "()Z"), [1])
+    st.move_result(2)
+    st.sput(2, (HELLO, "jSrReady", "Z"))
+
+    # BufferedReader.readLine
+    st.const_string(0, "a\nb")
+    st.newinst(SR, 1)
+    st.invoke("direct", (SR, "<init>", "(Ljava/lang/String;)V"), [1, 0])
+    st.newinst(BR, 2)
+    st.invoke("direct", (BR, "<init>", "(Ljava/io/Reader;)V"), [2, 1])
+    st.invoke("virtual", (BR, "readLine", "()Ljava/lang/String;"), [2])
+    st.move_result_object(3)
+    st.sput_object(3, (HELLO, "jBrLine", STR))
+
+    # BufferedWriter -> StringWriter
+    st.const_string(0, "")
+    st.newinst(SW, 3)
+    st.invoke("direct", (SW, "<init>", "()V"), [3])
+    st.newinst(BW, 0)
+    st.invoke("direct", (BW, "<init>", "(Ljava/io/Writer;)V"), [0, 3])
+    st.const_string(1, "hi")
+    st.invoke("virtual", (BW, "write", "(Ljava/lang/String;)V"), [0, 1])
+    st.invoke("virtual", (BW, "flush", "()V"), [0])
+    st.invoke("virtual", (SW, "toString", "()Ljava/lang/String;"), [3])
+    st.move_result_object(1)
+    st.sput_object(1, (HELLO, "jBwStr", STR))
+
+    # file-backed streams roundtrip
+    st.const_string(0, "/tmp/rt_pw_test.txt")
+    st.newinst(PW, 1)
+    st.invoke("direct", (PW, "<init>", "(Ljava/lang/String;)V"), [1, 0])
+    st.const_string(2, "pw:")
+    st.invoke("virtual", (PW, "print", "(Ljava/lang/String;)V"), [1, 2])
+    st.const16(2, 42)
+    st.invoke("virtual", (PW, "println", "(I)V"), [1, 2])
+    st.invoke("virtual", (PW, "close", "()V"), [1])
+
+    # read file back via FileInputStream + InputStreamReader + BufferedReader
+    st.const_string(0, "/tmp/rt_pw_test.txt")
+    st.newinst(FIS, 1)
+    st.invoke("direct", (FIS, "<init>", "(Ljava/lang/String;)V"), [1, 0])
+    st.newinst(ISR, 2)
+    st.invoke("direct", (ISR, "<init>", "(Ljava/io/InputStream;)V"), [2, 1])
+    st.newinst(BR, 3)
+    st.invoke("direct", (BR, "<init>", "(Ljava/io/Reader;)V"), [3, 2])
+    st.invoke("virtual", (BR, "readLine", "()Ljava/lang/String;"), [3])
+    st.move_result_object(4)
+    st.sput_object(4, (HELLO, "jFileRoundtrip", STR))
+
+    # PrintWriter toString via StringWriter
+    st.newinst(SW, 5)
+    st.invoke("direct", (SW, "<init>", "()V"), [5])
+    st.newinst(PW, 1)
+    st.invoke("direct", (PW, "<init>", "(Ljava/io/Writer;)V"), [1, 5])
+    st.const_string(2, "X")
+    st.invoke("virtual", (PW, "print", "(Ljava/lang/String;)V"), [1, 2])
+    st.const16(2, 7)
+    st.invoke("virtual", (PW, "println", "(I)V"), [1, 2])
+    st.invoke("virtual", (SW, "toString", "()Ljava/lang/String;"), [5])
+    st.move_result_object(4)
+    st.sput_object(4, (HELLO, "jPwText", STR))
+
+    # Calendar/TimeZone proof
+    st.invoke("static", (TZ, "getDefault", "()Ljava/util/TimeZone;"), [])
+    st.move_result_object(6)
+    st.invoke("virtual", (TZ, "getID", "()Ljava/lang/String;"), [6])
+    st.move_result_object(4)
+    st.sput_object(4, (HELLO, "jTzId", STR))
+
+    st.invoke("static", (CAL, "getInstance", "()Ljava/util/Calendar;"), [])
+    st.move_result_object(6)
+    st.const16(2, 2026)
+    st.const16(3, 11)
+    st.const16(4, 3)
+    st.invoke("virtual", (CAL, "set", "(III)V"), [6, 2, 3, 4])
+    st.const16(2, 1)
+    st.invoke("virtual", (CAL, "get", "(I)I"), [6, 2])
+    st.move_result(7)
+    st.sput(7, (HELLO, "jCalYear", "I"))
+
+    # SimpleDateFormat proof
+    st.newinst(SDF, 1)
+    st.const_string(2, "yyyy-MM-dd HH:mm:ss")
+    st.invoke("direct", (SDF, "<init>", "(Ljava/lang/String;)V"), [1, 2])
+    st.invoke("static", (CAL, "getInstance", "()Ljava/util/Calendar;"), [])
+    st.move_result_object(6)
+    st.const16(2, 2026)
+    st.const16(3, 11)
+    st.const16(4, 3)
+    st.invoke("virtual", (CAL, "set", "(III)V"), [6, 2, 3, 4])
+    st.invoke("virtual", (CAL, "getTime", "()Ljava/util/Date;"), [6])
+    st.move_result_object(3)
+    st.invoke("virtual", (SDF, "format", "(Ljava/util/Date;)Ljava/lang/String;"), [1, 3])
+    st.move_result_object(4)
+    st.sput_object(4, (HELLO, "jSdfText", STR))
+
+    # DataStreams proof
+    st.newinst(BAOS, 5)
+    st.invoke("direct", (BAOS, "<init>", "()V"), [5])
+    st.newinst(DOS, 1)
+    st.invoke("direct", (DOS, "<init>", "(Ljava/io/OutputStream;)V"), [1, 5])
+    st.const32(2, 0x12345678)
+    st.invoke("virtual", (DOS, "writeInt", "(I)V"), [1, 2])
+    st.const_string(2, "hi")
+    st.invoke("virtual", (DOS, "writeUTF", "(Ljava/lang/String;)V"), [1, 2])
+    st.invoke("virtual", (DOS, "flush", "()V"), [1])
+    st.invoke("virtual", (DOS, "close", "()V"), [1])
+    st.invoke("virtual", (BAOS, "toByteArray", "()[B"), [5])
+    st.move_result_object(6)
+
+    st.newinst(BAIS, 7)
+    st.invoke("direct", (BAIS, "<init>", "([B)V"), [7, 6])
+    st.newinst(DIS, 1)
+    st.invoke("direct", (DIS, "<init>", "(Ljava/io/InputStream;)V"), [1, 7])
+    st.invoke("virtual", (DIS, "readInt", "()I"), [1])
+    st.move_result(2)
+    st.sput(2, (HELLO, "jDisInt", "I"))
+    st.invoke("virtual", (DIS, "readUTF", "()Ljava/lang/String;"), [1])
+    st.move_result_object(4)
+    st.sput_object(4, (HELLO, "jDisUtf", STR))
+    st.invoke("virtual", (DIS, "close", "()V"), [1])
+
+    # RandomAccessFile proof
+    st.const_string(1, "raf-roundtrip.bin")
+    st.const_string(2, "rw")
+    st.newinst(RAF, 3)
+    st.invoke("direct", (RAF, "<init>", "(Ljava/lang/String;Ljava/lang/String;)V"), [3, 1, 2])
+    st.const32(4, 0xCAFEBABE)
+    st.invoke("virtual", (RAF, "writeInt", "(I)V"), [3, 4])
+    st.const_string(4, "raf")
+    st.invoke("virtual", (RAF, "writeUTF", "(Ljava/lang/String;)V"), [3, 4])
+    st.invoke("virtual", (RAF, "close", "()V"), [3])
+
+    st.const_string(1, "raf-roundtrip.bin")
+    st.const_string(2, "r")
+    st.newinst(RAF, 3)
+    st.invoke("direct", (RAF, "<init>", "(Ljava/lang/String;Ljava/lang/String;)V"), [3, 1, 2])
+    st.invoke("virtual", (RAF, "readInt", "()I"), [3])
+    st.move_result(4)
+    st.sput(4, (HELLO, "jRafInt", "I"))
+    st.invoke("virtual", (RAF, "readUTF", "()Ljava/lang/String;"), [3])
+    st.move_result_object(4)
+    st.sput_object(4, (HELLO, "jRafUtf", STR))
+    st.invoke("virtual", (RAF, "close", "()V"), [3])
+
+    # BigInteger proof
+    st.const_string(1, "12345678901234567890")
+    st.newinst(BI, 2)
+    st.invoke("direct", (BI, "<init>", "(Ljava/lang/String;)V"), [2, 1])
+    st.invoke("virtual", (BI, "toString", "()Ljava/lang/String;"), [2])
+    st.move_result_object(3)
+    st.sput_object(3, (HELLO, "jBiText", STR))
+
     st.return_void()
 
     d.add_class(STARTUP, OBJ, 1, [], [], [
@@ -2692,6 +3093,41 @@ def build():
         ("jPropOs", STR, None),
         ("jSysOut", "I", None),
         ("jSysErr", "I", None),
+        ("jObjEq", "I", None),
+        ("jObjDeep", "I", None),
+        ("jObjReq", "I", None),
+        ("jCollSize", "I", None),
+        ("jCollMin", "I", None),
+        ("jArrBs", "I", None),
+        ("jArrDeep", STR, None),
+        ("jDeepEq", "I", None),
+        ("jListFirst", STR, None),
+        ("jComp", "I", None),
+        ("jVecSize", "I", None),
+        ("jStackSize", "I", None),
+        ("jStackTop", STR, None),
+        ("jPropVal", STR, None),
+        ("jTokCount", "I", None),
+        ("jTokNext", STR, None),
+        ("jRegexMatches", "I", None),
+        ("jRegexGroup", STR, None),
+        ("jRegexReplace", STR, None),
+        ("jBaosSize", "I", None),
+        ("jBaosStr", STR, None),
+        ("jBaisRead", "I", None),
+        ("jSrReady", "Z", None),
+        ("jBrLine", STR, None),
+        ("jBwStr", STR, None),
+        ("jFileRoundtrip", STR, None),
+        ("jPwText", STR, None),
+        ("jCalYear", "I", None),
+        ("jTzId", STR, None),
+        ("jSdfText", STR, None),
+        ("jDisInt", "I", None),
+        ("jDisUtf", STR, None),
+        ("jRafInt", "I", None),
+        ("jRafUtf", STR, None),
+        ("jBiText", STR, None),
     ], [], [
         ("<init>", "()V", 0x10001, hello_init),
         ("onCreate", "(Landroid/os/Bundle;)V", 0x1, a),

@@ -7,4 +7,6 @@ package main
 
 func portReclaimStart() portReclaimResult { return portReclaimResult{} }
 
+func portReclaimDaemonSweep(r *portReclaimResult) []string { return nil }
+
 func portReclaimRestart(r portReclaimResult) {}

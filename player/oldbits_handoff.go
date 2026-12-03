@@ -90,21 +90,19 @@ func oldBitsHandoffQuits(script string) bool {
 }
 
 // oldBitsHandoffTicketSpec is what the hand-off script's launch-ticket step
-// needs for the launcher on the card: OldBits Hub's launcher, the game's folder
-// name, and the Hub's folders as its menu passes them ("", "", nil when the
-// launcher already asks for its own ticket — the launchers this build writes do,
-// oldBitsLauncherScript's hubPrep — or there is no Hub). A launcher an older
-// JukaHub wrote has no step for it: JH-UHTUGD started Disney's Extreme Skate
-// Adventure from a 602-byte script and JH-59P4SK started Futurama from a
-// 618-byte one, and both games ended at once on their own #5532. Main thread:
-// it reads the card's script.
+// needs for the launch: OldBits Hub's launcher, the game's folder name, and the
+// Hub's folders as its menu passes them ("", "", nil when there is no Hub).
+// The card's launcher may be one an older JukaHub wrote, with no ticket step at
+// all — JH-UHTUGD started Disney's Extreme Skate Adventure from a 602-byte
+// script, JH-59P4SK and JH-8Q7Y8S started Futurama from a 618-byte one, and
+// each game ended at once on its own #5532 — or one whose own hubPrep failed.
+// So the hand-off asks for a fresh ticket on every OldBits start, as the Hub's
+// own menu does before every launcher; a launcher that asks for its own simply
+// asks twice, which the Hub allows. Main thread: it reads the card's script.
 func oldBitsHandoffTicketSpec(script string) (ticket, game string, folders []string) {
 	dir := oldBitsLauncherGameDir(script)
 	if dir == "" {
 		return "", "", nil
-	}
-	if raw, err := os.ReadFile(script); err == nil && strings.Contains(string(raw), "--sx-run") {
-		return "", "", nil // the launcher asks for the ticket itself
 	}
 	hub := oldBitsHubProgramDir(oldBitsPortScript())
 	if hub == "" {
@@ -203,6 +201,12 @@ func oldBitsHandoffStart(name, script string, plan portLaunchPlan) bool {
 		Ticket:     ticket,
 		TicketGame: ticketGame,
 		Folders:    ticketFolders,
+		// The game's launcher refuses to start while system SSH is on, and a
+		// firmware that supervises its servers starts SSH again right after
+		// JukaHub stopped it (JH-A2YAWX): the script keeps it off through the
+		// launcher's own check. The restore script starts it again with the
+		// game's end.
+		SSHOff: true,
 	}
 	// The battery watch stands in for the low-battery guard, which closes with
 	// JukaHub (instantresume.go), as for an Xbox game.

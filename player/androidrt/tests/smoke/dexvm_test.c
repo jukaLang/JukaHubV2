@@ -642,8 +642,42 @@ int main(int argc, char **argv) {
     expect_str("jPropOs", "Linux");
     expect_int_of("test/HelloActivity", "jSysOut", 1);
     expect_int_of("test/HelloActivity", "jSysErr", 1);
+    expect_int_of("test/HelloActivity", "jObjEq", 1);
+    expect_int_of("test/HelloActivity", "jObjReq", 1);
+    expect_int_of("test/HelloActivity", "jObjDeep", 1);
+    expect_int_of("test/HelloActivity", "jArrBs", 1);
+    expect_int_of("test/HelloActivity", "jDeepEq", 1);
+    expect_int_of("test/HelloActivity", "jCollSize", 1);
+    expect_str("jListFirst", "first");
+    expect_int_of("test/HelloActivity", "jCollMin", 1);
+    expect_int_of("test/HelloActivity", "jComp", -1);
+    expect_int_of("test/HelloActivity", "jVecSize", 1);
+    expect_int_of("test/HelloActivity", "jStackSize", 1);
+    expect_str("jStackTop", "top");
+    expect_str("jPropVal", "val");
+    expect_int_of("test/HelloActivity", "jTokCount", 3);
+    expect_str("jTokNext", "a");
+    expect_int_of("test/HelloActivity", "jRegexMatches", 1);
+    expect_str("jRegexGroup", "b");
+    expect_str("jRegexReplace", "X xyz");
+    expect_int_of("test/HelloActivity", "jBaosSize", 2);
+    expect_str("jBaosStr", "hi");
+    expect_int_of("test/HelloActivity", "jBaisRead", 104);
+    expect_int_of("test/HelloActivity", "jSrReady", 1);
+    expect_str("jBrLine", "a");
+    expect_str("jBwStr", "hi");
+    expect_str("jFileRoundtrip", "pw:42");
+        expect_str("jPwText", "X7\n");
+    expect_int("jCalYear", 2026);
+    expect_str("jTzId", "GMT");
+    expect_str("jSdfText", "2026-12-03 00:00:00");
+    expect_int("jDisInt", 0x12345678);
+    expect_str("jDisUtf", "hi");
+    expect_int("jRafInt", 0xCAFEBABE);
+    expect_str("jRafUtf", "raf");
+    expect_str("jBiText", "12345678901234567890");
 
-    /* The refusals are catchable with the right class, never a crash. */
+/* The refusals are catchable with the right class, never a crash. */
     expect_int_of("test/Trap", "nfeCaught", 1);
     expect_int_of("test/Trap", "nfeOk", 0);
     expect_int_of("test/Trap", "aioCaught", 1);

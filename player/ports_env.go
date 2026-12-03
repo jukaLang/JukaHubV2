@@ -368,6 +368,83 @@ func portFirmwareEnv(config *Config) []string {
 	return portUdevShimEnv(mergeGameProfileEnv(out, pin))
 }
 
+// portArchLibDirName is PortMaster's folder name for the handheld's
+// architecture: a port that ships libraries for its device keeps them in
+// libs.aarch64 (Smart Pro) or libs.armhf, and its script adds that folder to
+// LD_LIBRARY_PATH with ${DEVICE_ARCH} in the name.
+func portArchLibDirName(goarch string) string {
+	switch goarch {
+	case "arm64":
+		return "libs.aarch64"
+	case "arm":
+		return "libs.armhf"
+	case "amd64":
+		return "libs.x86_64"
+	}
+	return ""
+}
+
+// portLibDirs are the folders the port itself ships libraries in, existing
+// ones only, in the order PortMaster's scripts put them on LD_LIBRARY_PATH:
+// libs.<arch>, then libs, then lib. Only the architecture this JukaHub runs as
+// is named: a libs.armhf beside a 64-bit port would put 32-bit copies of the
+// same SONAMEs in front of the ones it needs, and the loader then fails with
+// "wrong ELF class".
+func portLibDirs(script string) []string {
+	dir := portMetaFor(script).Dir
+	if strings.TrimSpace(dir) == "" {
+		return nil
+	}
+	var out []string
+	for _, name := range []string{portArchLibDirName(runtime.GOARCH), "libs", "lib"} {
+		if name == "" {
+			continue
+		}
+		p := filepath.Join(dir, name)
+		if dirExists(p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// portLibEnv puts the port's own library folders first on env's
+// LD_LIBRARY_PATH, where its script puts them before the game starts: a port
+// that ships libSDL2, a codec or its engine's library must load its own copy,
+// not the firmware's, and a script that never sets the path itself (some do
+// not) would otherwise load the firmware's. Folders already on the path keep
+// their place — the script's own export runs later and still wins — and only
+// missing ones are added, ahead of the firmware's. It returns the environment
+// and the folders it added, which the launch log names.
+func portLibEnv(env []string, script string) ([]string, []string) {
+	dirs := portLibDirs(script)
+	if len(dirs) == 0 {
+		return env, nil
+	}
+	current, _ := childEnvLookup(env, "LD_LIBRARY_PATH")
+	var parts []string
+	have := map[string]bool{}
+	for _, part := range strings.Split(current, childEnvListSep) {
+		if part = strings.TrimSpace(part); part != "" {
+			parts = append(parts, part)
+			have[filepath.Clean(part)] = true
+		}
+	}
+	var added []string
+	for _, dir := range dirs {
+		if have[filepath.Clean(dir)] {
+			continue
+		}
+		have[filepath.Clean(dir)] = true
+		added = append(added, dir)
+	}
+	if len(added) == 0 {
+		return env, nil
+	}
+	value := strings.Join(append(append(make([]string, 0, len(added)+len(parts)), added...), parts...), childEnvListSep)
+	return mergeGameProfileEnv(env, map[string]string{"LD_LIBRARY_PATH": value}), added
+}
+
 // portEnvDropShellVars is env without the variables that change how a shell
 // behaves from outside the script: bash's own option list (SHELLOPTS), which
 // every bash started from another bash inherits — a port script without a
@@ -479,6 +556,17 @@ func portBuildLaunchPlan(config *Config, script string, master bool) portLaunchP
 		// (OldBits' lhbub) must see what the firmware's own Ports tab gives it.
 		plan.Env = portNativeEnv(config)
 		plan.Notes = append(plan.Notes, noWrapWhy)
+	} else if !master {
+		// The port's own library folders first, as its script puts them before
+		// the game starts: a port that ships libSDL2 or a codec must load its
+		// own copy, not the firmware's — the usual reason a port starts and
+		// then cannot find a symbol or a codec (portLibEnv). PortMaster's own
+		// app is left to its launch.sh, which sets its path up itself.
+		var libs []string
+		plan.Env, libs = portLibEnv(plan.Env, script)
+		if len(libs) > 0 {
+			plan.Notes = append(plan.Notes, "the port's own libraries first on LD_LIBRARY_PATH: "+strings.Join(libs, ", "))
+		}
 	}
 	via := portLaunchVia(config)
 	fw := ""

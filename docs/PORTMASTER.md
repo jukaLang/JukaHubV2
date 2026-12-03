@@ -166,7 +166,16 @@ JukaHub aims for parity with the firmware's own Ports tab:
    launcher, which would hand it to BusyBox.
 2. **Environment.** The firmware's `HOME`, `PATH` and `LD_LIBRARY_PATH` as they
    were before JukaHub's `launch.sh` changed them (JukaHub's bundled libraries
-   are not on the port's library path), without JukaHub's own variables.
+   are not on the port's library path), without JukaHub's own variables. The
+   port's **own** library folders go first on `LD_LIBRARY_PATH`, as its script
+   puts them before the game starts: `libs.aarch64` (the folder for this
+   handheld's architecture), then `libs`, then `lib`, whichever exist. A port
+   that ships libSDL2, a codec or its engine's library loads its own copy
+   rather than the firmware's, and a script that never sets the path itself
+   still finds them; folders already on the inherited path keep their place
+   (the script's own export runs later and still wins), and a port that ships
+   none is launched with the path unchanged. PortMaster's own app keeps its
+   `launch.sh` setup, and an OldBits game's firmware route is left as it is.
    `SDL_AUDIODRIVER=alsa` stays pinned (`portAudioWorkaround`, `portAudioDriver`,
    `portAudioDevice`).
 3. **Not set by JukaHub:** `CFW_NAME`, `DEVICE_NAME`, `DEVICE_ARCH`, `ESUDO`,
@@ -192,7 +201,8 @@ JukaHub aims for parity with the firmware's own Ports tab:
    the above — for testing a variable without a new build.
 7. **Log.** Each launch writes `data/gamediag/ports/<script>.log`: the command,
    the PortMaster folder the script will find, `HOME`, `XDG_DATA_HOME`, `PATH`,
-   `LD_LIBRARY_PATH`, the audio variables, what JukaHub changed, then the
+   `LD_LIBRARY_PATH` (and which of the port's own library folders were put
+   first on it), the audio variables, what JukaHub changed, then the
    script's own output until it redirects to the port's `log.txt`. Attach it to
    a bug report together with that `log.txt`. A port that ends by itself within
    8 seconds (20 when its logs name a cause) opens the "didn't start" card,

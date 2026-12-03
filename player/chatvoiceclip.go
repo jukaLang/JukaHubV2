@@ -3,6 +3,11 @@ package main
 // chatvoiceclip.go — record a short voice message with the same microphone
 // used by voice typing, then put the WAV in Chat's attachment tray. The user
 // can add a caption and send it through the tab's usual delivery path.
+//
+// A clip is recorded at 48 kHz mono (chatVoiceClipRate, micOpenClip): what the
+// player sends is the whole voice the microphone heard, not the 16 kHz band a
+// call's Opus frames and the speech recognizers need. Two minutes is about
+// 11 MB of WAV, inside the 20 MiB every chat server takes by default.
 
 import (
 	"fmt"
@@ -14,6 +19,9 @@ import (
 const (
 	chatVoiceClipMax = 120 * time.Second
 	chatVoiceClipMin = 300 * time.Millisecond
+	// chatVoiceClipRate is what a clip is recorded and written at: the
+	// microphone's own 48 kHz (micClipRate), not the 16 kHz of a call.
+	chatVoiceClipRate = micClipRate
 )
 
 var chatVoiceClip struct {
@@ -21,7 +29,8 @@ var chatVoiceClip struct {
 	pcm     []byte
 	started time.Time
 	tab     chatTab
-	scratch [micRate]byte
+	// scratch is one tick's read buffer, at the clip's own rate.
+	scratch []byte
 }
 
 func chatVoiceRecording() bool { return chatVoiceClip.mic != nil }
@@ -49,13 +58,18 @@ func chatVoiceToggle() {
 	}
 	chatStopInlineTyping()
 	jukaSpeakStop()
-	mic, err := micOpen()
+	mic, err := micOpenClip()
 	if err != nil {
 		showToast("The microphone could not be opened", ToastWarn())
 		return
 	}
 	chatVoiceClip.mic = mic
-	chatVoiceClip.pcm = make([]byte, 0, micRate*2*8)
+	chatVoiceClip.pcm = make([]byte, 0, chatVoiceClipRate*2*8)
+	if cap(chatVoiceClip.scratch) < chatVoiceClipRate {
+		chatVoiceClip.scratch = make([]byte, chatVoiceClipRate)
+	} else {
+		chatVoiceClip.scratch = chatVoiceClip.scratch[:chatVoiceClipRate]
+	}
 	chatVoiceClip.started = time.Now()
 	chatVoiceClip.tab = tab
 	PlayActivateSound()
@@ -74,7 +88,7 @@ func chatVoiceTick(config *Config) {
 	}
 	chatVoiceDrain()
 	if time.Since(chatVoiceClip.started) >= chatVoiceClipMax ||
-		len(chatVoiceClip.pcm) >= micRate*2*int(chatVoiceClipMax/time.Second) {
+		len(chatVoiceClip.pcm) >= chatVoiceClipRate*2*int(chatVoiceClipMax/time.Second) {
 		chatVoiceFinish()
 	}
 }
@@ -83,13 +97,13 @@ func chatVoiceDrain() {
 	if !chatVoiceRecording() {
 		return
 	}
-	maxBytes := micRate * 2 * int(chatVoiceClipMax/time.Second)
+	maxBytes := chatVoiceClipRate * 2 * int(chatVoiceClipMax/time.Second)
 	for {
 		room := maxBytes - len(chatVoiceClip.pcm)
 		if room <= 0 {
 			return
 		}
-		chunk := chatVoiceClip.scratch[:]
+		chunk := chatVoiceClip.scratch
 		if room < len(chunk) {
 			chunk = chunk[:room]
 		}
@@ -110,7 +124,7 @@ func chatVoiceFinish() {
 	pcm, tab := chatVoiceClip.pcm, chatVoiceClip.tab
 	chatVoiceClip.mic = nil
 	chatVoiceClip.pcm = nil
-	if len(pcm) < micRate*2*int(chatVoiceClipMin/time.Millisecond)/1000 {
+	if len(pcm) < chatVoiceClipRate*2*int(chatVoiceClipMin/time.Millisecond)/1000 {
 		showToast("Clip was too short — hold the recording a little longer", ToastInfo())
 		return
 	}
@@ -126,7 +140,7 @@ func chatVoiceFinish() {
 		return
 	}
 	path := f.Name()
-	_, writeErr := f.Write(vkEncodeWAV(pcm, micRate))
+	_, writeErr := f.Write(vkEncodeWAV(pcm, chatVoiceClipRate))
 	closeErr := f.Close()
 	if writeErr != nil || closeErr != nil {
 		_ = os.Remove(path)

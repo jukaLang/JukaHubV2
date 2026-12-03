@@ -1998,11 +1998,21 @@ func main() {
 							}
 							switch e.Keysym.Sym {
 							case sdl.K_UP:
-								if focusedFileIndex > 0 {
+								if curElem.Variable == tvEntriesVar && focusedFileIndex <= 0 {
+									// At the top of the channel list: step to the
+									// element above (the custom playlist input)
+									// instead of doing nothing.
+									moveSelection(config, ActionNavigateUp)
+								} else if focusedFileIndex > 0 {
 									focusedFileIndex--
 								}
 							case sdl.K_DOWN:
-								if focusedFileIndex < n-1 {
+								if curElem.Variable == tvEntriesVar && focusedFileIndex >= n-1 {
+									// At the last row: step to the element
+									// below (Load Playlist) so the buttons
+									// stay reachable with the D-pad alone.
+									moveSelection(config, ActionNavigateDown)
+								} else if focusedFileIndex < n-1 {
 									focusedFileIndex++
 								}
 							case sdl.K_RETURN, sdl.K_SPACE:
@@ -3756,11 +3766,22 @@ func main() {
 							}
 							switch e.Button {
 							case sdl.CONTROLLER_BUTTON_DPAD_UP:
-								if focusedFileIndex > 0 {
+								if curElem.Variable == tvEntriesVar && focusedFileIndex <= 0 {
+									// At the top of the channel list: step to
+									// the element above (the custom playlist
+									// input) instead of doing nothing.
+									moveSelection(config, ActionNavigateUp)
+								} else if focusedFileIndex > 0 {
 									focusedFileIndex--
 								}
 							case sdl.CONTROLLER_BUTTON_DPAD_DOWN:
-								if focusedFileIndex < n-1 {
+								if curElem.Variable == tvEntriesVar && focusedFileIndex >= n-1 {
+									// At the last row: step to the
+									// element below (Load Playlist) so
+									// the buttons stay reachable with
+									// the D-pad alone.
+									moveSelection(config, ActionNavigateDown)
+								} else if focusedFileIndex < n-1 {
 									focusedFileIndex++
 								}
 							case sdl.CONTROLLER_BUTTON_A:

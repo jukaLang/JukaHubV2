@@ -381,6 +381,29 @@ func loadIPTV(config *Config) {
 	})
 }
 
+// loadIPTVURL loads a playlist from a URL the user entered into the Live TV
+// scene's custom playlist URL input. Like loadIPTV it replaces the channel
+// library with the parsed playlist (the local files or the public list stay
+// the fallback when no URL is set).
+func loadIPTVURL(config *Config, url string) {
+	url = strings.TrimSpace(url)
+	if url == "" {
+		return
+	}
+	runSceneTask(func(ctx context.Context) {
+		data := httpGetText(url, 20*time.Second)
+		if ctx.Err() != nil {
+			return
+		}
+		if data == "" {
+			ShowToast("Could not load playlist: "+url, ToastKindError)
+			return
+		}
+		tvSetChannels(parseM3URemembered(data))
+		tvPublishEntries()
+	})
+}
+
 // ---------------------------------------------------------------------------
 // Library state: categories, search, favorites
 // ---------------------------------------------------------------------------

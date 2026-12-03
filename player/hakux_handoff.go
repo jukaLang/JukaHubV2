@@ -603,6 +603,12 @@ type hakuxHandoffSpec struct {
 	Ticket     string
 	TicketGame string
 	Folders    []string
+	// SSHOff: the system's SSH server is stopped once more just before the
+	// launcher runs and kept off for the first seconds after it, because the
+	// launcher refuses to start while SSH is up and a firmware that supervises
+	// its services starts one again right after JukaHub stopped it (JH-A2YAWX).
+	// The restore script (Restore) starts it again with the game's end.
+	SSHOff bool
 }
 
 // hakuxHandoffScript writes the hand-off script: the values, quoted for sh,
@@ -656,6 +662,7 @@ func hakuxHandoffScript(spec hakuxHandoffSpec) string {
 	flag("FREE_CACHES", spec.FreeCaches)
 	flag("KERNEL_TUNE", spec.KernelTune)
 	fmt.Fprintf(&b, "RESTORE=%s\n", psShellQuote(spec.Restore))
+	flag("SSH_OFF", spec.SSHOff)
 	fmt.Fprintf(&b, "TICKET=%s\n", psShellQuote(spec.Ticket))
 	fmt.Fprintf(&b, "TICKET_GAME=%s\n", psShellQuote(spec.TicketGame))
 	if spec.Ticket != "" {
@@ -792,6 +799,36 @@ run_restore() {
     [ -n "$RESTORE" ] && [ -f "$RESTORE" ] && [ ! -L "$RESTORE" ] || return 0
     sh "$RESTORE" </dev/null 2>/dev/null | while read -r RR_L; do step "$RR_L"; done
     rm -f "$RESTORE" 2>/dev/null
+    return 0
+}
+# The system's SSH server, for a launcher that refuses to start while it runs
+# (OldBits' own, JH-QH8R5Q). JukaHub stopped it before it quit; a firmware that
+# supervises its services has one running again a moment later, so it is
+# stopped once more here, right before the launcher, and killed again for the
+# first seconds after the start — the launcher's check happens there. Only when
+# the restore script JukaHub left holds an SSH server: what this kills is
+# started again with the game's end (run_restore).
+ssh_stop() {
+    [ -n "$RESTORE" ] && [ -f "$RESTORE" ] && [ ! -L "$RESTORE" ] || return 0
+    grep -q "SSH server" "$RESTORE" 2>/dev/null || return 0
+    SS_ANY=""
+    for SS_N in sshd dropbear dropbearmulti; do
+        for SS_P in $(pidof "$SS_N" 2>/dev/null); do
+            case "$SS_P" in "" | *[!0-9]*) continue ;; esac
+            kill -9 "$SS_P" 2>/dev/null && SS_ANY=1
+        done
+    done
+    [ -n "$SS_ANY" ] && step "SSH server stopped again before the launcher's own check"
+    return 0
+}
+ssh_guard() {
+    SG_N=0
+    while [ "$SG_N" -lt 100 ]; do
+        ssh_stop
+        sleep 0.2 2>/dev/null || sleep 1
+        SG_N=$((SG_N + 1))
+        kill -0 "$$" 2>/dev/null || return 0
+    done
     return 0
 }
 # The firmware's quick menu, by its own binary (the list launch.sh checks).
@@ -998,9 +1035,12 @@ battery_watch_end() {
     return 0
 }
 WATCH_PID=""
+SSH_PID=""
 finish() {
     [ -n "$WATCH_PID" ] && kill "$WATCH_PID" 2>/dev/null
     WATCH_PID=""
+    [ -n "$SSH_PID" ] && kill "$SSH_PID" 2>/dev/null
+    SSH_PID=""
     battery_watch_end
     tune_restore
     kernel_untune
@@ -1052,9 +1092,17 @@ OSD_BEFORE="$(osd_pids)"
 if [ -n "$TICKET" ] && [ -n "$TICKET_GAME" ]; then
     if timeout "$TICKET_WAIT" "$TICKET" --sx-run "$TICKET_GAME" >/dev/null 2>&1; then
         step "launch ticket: $TICKET_GAME"
+        echo "JukaHub: OldBits launch ticket: $TICKET_GAME" >> "$LOG" 2>/dev/null
     else
         step "launch ticket failed: $TICKET_GAME (open OldBits Hub once and try again)"
+        echo "JukaHub: OldBits launch ticket failed ($TICKET_GAME); open OldBits Hub once and try again" >> "$LOG" 2>/dev/null
     fi
+fi
+# The launcher's own check comes first in its start: SSH is gone before it.
+if [ "$SSH_OFF" = 1 ]; then
+    ssh_stop
+    ssh_guard </dev/null >/dev/null 2>&1 &
+    SSH_PID=$!
 fi
 step "starting $TITLE"
 echo "started=$(uptime_now)" >> "$STATUS" 2>/dev/null

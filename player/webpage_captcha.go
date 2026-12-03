@@ -69,15 +69,29 @@ var webCaptchaProviders = []webCaptchaProvider{
 	{Name: "Arkose", Match: []string{"arkoselabs", "funcaptcha"}, Width: 300, Height: 80},
 	{Name: "GeeTest", Match: []string{"geetest"}, Width: 300, Height: 44},
 	{Name: "SmartCaptcha", Match: []string{"smartcaptcha.yandexcloud.net", "yandex-smartcaptcha"}, Width: 300, Height: 100},
-	{Name: "CAPTCHA", Match: []string{"captcha"}, Width: 300, Height: 80},
 }
 
+// webCaptchaFallback is the generic widget whose page never named its service:
+// a plain "captcha" in the address or in the element's own naming. It has no
+// Match of its own, because the word alone in a query or a callback is not the
+// embed (webCaptchaGeneric).
+var webCaptchaFallback = webCaptchaProvider{Name: "CAPTCHA", Width: 300, Height: 80}
+
 // webCaptchaWidget is one place the page gives a CAPTCHA: the service, the box
-// to reserve, and the address of the frame when there is one.
+// to reserve, and the address of the frame when there is one. FullWidth is a
+// widget that spans its container (Turnstile's flexible variant) instead of
+// keeping a width of its own.
 type webCaptchaWidget struct {
-	Provider string
-	Src      string
-	W, H     float64
+	Provider  string
+	Src       string
+	W, H      float64
+	FullWidth bool
+	// Invisible is a widget the page mounted with `data-size="invisible"` or
+	// Turnstile's execute/interaction-only appearance: Chrome draws no box
+	// until the service is asked to run, so the reader reserves none either.
+	// The mount still gets the sentence that the check cannot be completed here
+	// (and a way forward), so a form never reads as if it had no check.
+	Invisible bool
 }
 
 // webCaptchaHint collects the attributes a page names an embed by: its class,
@@ -116,9 +130,7 @@ func webCaptchaMatch(src, hint string) (webCaptchaProvider, bool) {
 		return webCaptchaProvider{}, false
 	}
 	needle := strings.ToLower(src) + " " + hint
-	// The last entry is the generic fallback: it is matched only through
-	// webCaptchaGeneric below, never by its own name.
-	for _, provider := range webCaptchaProviders[:len(webCaptchaProviders)-1] {
+	for _, provider := range webCaptchaProviders {
 		for _, m := range provider.Match {
 			if strings.Contains(needle, m) {
 				return provider, true
@@ -126,7 +138,7 @@ func webCaptchaMatch(src, hint string) (webCaptchaProvider, bool) {
 		}
 	}
 	if webCaptchaGeneric(strings.ToLower(src)) || strings.Contains(hint, "captcha") {
-		return webCaptchaProviders[len(webCaptchaProviders)-1], true
+		return webCaptchaFallback, true
 	}
 	return webCaptchaProvider{}, false
 }
@@ -146,10 +158,65 @@ func webCaptchaGeneric(src string) bool {
 	return false
 }
 
-// webCaptchaWidgetSize is the box to reserve: the service's standard frame,
-// unless the page sized it itself.
+// webCaptchaSizeKeyword is the widget variant the page asked for. Chrome draws
+// a checkbox frame, a compact one, a full-width one, or nothing at all (an
+// invisible widget), and each puts the page below at a different place.
+func webCaptchaSizeKeyword(attrs string) string {
+	return strings.ToLower(strings.TrimSpace(htmlAttrValue(htmlTagAttribute(attrs, "data-size"))))
+}
+
+// webCaptchaInvisible reports a widget with no footprint on the page: the
+// services' "invisible" variant and Turnstile's execute/interaction-only
+// appearance. Chrome draws nothing for these until the page asks the service
+// to run, so reserving a box would move the page below where the page itself
+// put it.
+func webCaptchaInvisible(attrs string, provider webCaptchaProvider) bool {
+	if webCaptchaSizeKeyword(attrs) == "invisible" {
+		return true
+	}
+	if provider.Name != "Turnstile" {
+		return false
+	}
+	for _, name := range []string{"data-appearance", "data-execution"} {
+		switch strings.ToLower(strings.TrimSpace(htmlAttrValue(htmlTagAttribute(attrs, name)))) {
+		case "interaction-only", "execute":
+			return true
+		}
+	}
+	return false
+}
+
+// webCaptchaTheme is the surface a dark-themed widget asks for (data-theme on
+// every service's mount): its panel and its hairline. The reader paints the
+// panel the page asked for, so a dark form's widget does not sit in a white
+// hole. ok is false when the page asked for no theme or the light one.
+func webCaptchaTheme(attrs string) (panel, edge sdl.Color, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(htmlAttrValue(htmlTagAttribute(attrs, "data-theme")))) {
+	case "dark":
+		return sdl.Color{R: 0x1b, G: 0x1b, B: 0x1b, A: 0xff}, sdl.Color{R: 0x44, G: 0x44, B: 0x44, A: 0xff}, true
+	}
+	return sdl.Color{}, sdl.Color{}, false
+}
+
+// webCaptchaWidgetSize is the box to reserve: the variant's documented frame,
+// unless the page sized it itself. The services' compact checkbox (150x140 for
+// Turnstile, 164x144 for reCAPTCHA and hCaptcha) is a smaller frame, not a
+// scaled one; Turnstile's flexible widget takes its container's width (a zero
+// width here, which addCaptchaBlock reads as 100%) and 65 px of height.
 func webCaptchaWidgetSize(attrs string, provider webCaptchaProvider) (float64, float64) {
 	w, h := provider.Width, provider.Height
+	switch webCaptchaSizeKeyword(attrs) {
+	case "compact":
+		if provider.Name == "Turnstile" {
+			w, h = 150, 140
+		} else {
+			w, h = 164, 144
+		}
+	case "flexible":
+		if provider.Name == "Turnstile" {
+			w, h = 0, 65
+		}
+	}
 	if v := htmlTagAttributeFloat(attrs, "width"); v > 2 {
 		w = v
 	}
@@ -159,6 +226,80 @@ func webCaptchaWidgetSize(attrs string, provider webCaptchaProvider) (float64, f
 	return w, h
 }
 
+// webCaptchaCannotSentence is what every mounted widget says, on an ordinary
+// form as much as on a challenge page: the reader can show the widget's frame
+// but not complete the check, which is graded by the service inside a full
+// browser's scripting environment. The caption (or the invisible widget's
+// note) says so where the widget is, so a panel is never a silent dead box.
+const webCaptchaCannotSentence = "This check cannot be completed inside this browser: it needs a full browser's scripting environment."
+
+// webCaptchaPlainWayOut is the way forward where the page was not a search:
+// searching for the page would not complete its form, so the caption says the
+// plain action — finish the check where the service's script can run.
+const webCaptchaPlainWayOut = "Finish it in a full browser."
+
+// webCaptchaWayOut is the one-press way forward a widget's caption offers
+// where a search was involved: the words of a challenged search, on DuckDuckGo
+// Lite, which still reach what the search was for. Empty for an ordinary page,
+// whose caption offers the plain action instead.
+func (p *webParser) webCaptchaWayOut() (address, label string) {
+	u, err := url.Parse(p.doc.URL)
+	if err != nil {
+		return "", ""
+	}
+	words := webCaptchaSearchWords(u)
+	if words == "" {
+		return "", ""
+	}
+	address = brwEngineAddress(brwWallAltEngine(), words)
+	if address == "" {
+		return "", ""
+	}
+	return address, "Search these words on DuckDuckGo."
+}
+
+// webCaptchaCaptionStyle is the style of the words inside (or beside) a widget:
+// the box's without its surface, small enough to fit the vendor's frame, with
+// the surface the words really sit on as their backdrop. The reader's own
+// contrast rule then picks ink that reads on that surface, so a dark-themed
+// widget over a page-painted light container does not turn near-white on light.
+func webCaptchaCaptionStyle(style webStyle, surface sdl.Color) webStyle {
+	st := webPlainStyle(style)
+	if st.FontPx <= 0 || st.FontPx > 11 {
+		st.FontPx = 11
+	}
+	st.Color, st.HasColor = sdl.Color{}, false
+	st.Backdrop, st.HasBackdrop = surface, true
+	st.Bold = false
+	return st
+}
+
+// addCaptchaCaption draws the provider's name, the sentence that the check
+// cannot be completed here, and the way forward, as runs of one block.
+func (p *webParser) addCaptchaCaption(st webStyle, widget webCaptchaWidget) {
+	label := widget.Provider + " check."
+	if widget.Invisible {
+		label = widget.Provider + " invisible check."
+	}
+	p.addTextStyled(htmlstd.EscapeString(label+" "+webCaptchaCannotSentence+" "), st)
+	if address, label := p.webCaptchaWayOut(); address != "" {
+		link := st
+		link.Href, link.Link, link.Underline = address, true, true
+		p.addTextStyled(htmlstd.EscapeString(label), link)
+	} else {
+		p.addTextStyled(htmlstd.EscapeString(webCaptchaPlainWayOut), st)
+	}
+}
+
+// addCaptchaNotice is the invisible widget's place in the page: no box, since
+// Chrome shows none, but the sentence that the check cannot be completed here
+// and the way forward, so a form whose only check is invisible is explained.
+func (p *webParser) addCaptchaNotice(style webStyle, widget webCaptchaWidget) {
+	p.beginBoxBlock(webPlainStyle(style), false)
+	p.addCaptchaCaption(webCaptchaCaptionStyle(style, p.doc.Paper), widget)
+	p.flush()
+}
+
 // webCaptchaFromIFrame reports an <iframe> that is a CAPTCHA widget. A frame
 // with no address and no naming is not one: the reader would have no challenge
 // to name, and the page's own script pass may still create it.
@@ -166,11 +307,22 @@ func webCaptchaFromIFrame(attrs, inner string) (webCaptchaWidget, bool) {
 	src := strings.TrimSpace(webVideoSrcFromElement(attrs, inner))
 	hint := webCaptchaHint(attrs)
 	provider, ok := webCaptchaMatch(src, hint)
-	if !ok {
+	if !ok || webCaptchaInvisible(attrs, provider) {
 		return webCaptchaWidget{}, false
 	}
 	w, h := webCaptchaWidgetSize(attrs, provider)
-	return webCaptchaWidget{Provider: provider.Name, Src: src, W: w, H: h}, true
+	return webCaptchaWidget{Provider: provider.Name, Src: src, W: w, H: h, FullWidth: w == 0}, true
+}
+
+// webCaptchaContainerElement reports the tags that can carry a widget mount. A
+// div is the usual one; hCaptcha's docs allow the container to be any element,
+// and a span or a section is what some pages write.
+func webCaptchaContainerElement(name string) bool {
+	switch name {
+	case "div", "span", "section", "label":
+		return true
+	}
+	return false
 }
 
 // webCaptchaContainerNamed is the cheap first half of the container test: does
@@ -200,8 +352,13 @@ func webCaptchaContainer(attrs, inner string) (webCaptchaWidget, bool) {
 	if !ok {
 		return webCaptchaWidget{}, false
 	}
+	if webCaptchaInvisible(attrs, provider) {
+		// No box (Chrome shows none), but the mount is still a check: the caller
+		// draws the note in its place rather than walking an empty element.
+		return webCaptchaWidget{Provider: provider.Name, Invisible: true}, true
+	}
 	w, h := webCaptchaWidgetSize(attrs, provider)
-	return webCaptchaWidget{Provider: provider.Name, W: w, H: h}, true
+	return webCaptchaWidget{Provider: provider.Name, W: w, H: h, FullWidth: w == 0}, true
 }
 
 // webCaptchaMountEmpty reports a mount point with nothing of the page's own
@@ -250,14 +407,20 @@ func webCaptchaMountEmpty(inner string) bool {
 // beginBoxBlock opens a block whose style paints a box: the background, border
 // and radius become block fields and the block takes the style's alignment and
 // indent. addPlaceholderBlock and addCaptchaBlock share it, so a field added
-// to webBlock is copied once.
-func (p *webParser) beginBoxBlock(style webStyle) *webBlock {
+// to webBlock is copied once. ownMargins says the element's own top and bottom
+// margins replace the surrounding style's: a widget mount's
+// `.g-recaptcha{margin:16px 0}` moves the page as Chrome does, while a media
+// placeholder keeps the paragraph spacing it sat in.
+func (p *webParser) beginBoxBlock(style webStyle, ownMargins bool) *webBlock {
 	p.flush()
 	p.beginFlexLeaf(style)
 	block := p.ensureBlock()
 	block.Style = style
 	block.Align = style.Align
 	block.Indent = style.Indent
+	if ownMargins {
+		block.MarginTop, block.MarginBot = style.MarginTop, style.MarginBot
+	}
 	block.HasBg, block.Background = style.HasBg, style.Background
 	block.BoxBorder = style.BoxBorder
 	block.BorderLeft, block.BorderRight = style.BorderLeft, style.BorderRight
@@ -286,32 +449,75 @@ func (p *webParser) addCaptchaBlock(name string, widget webCaptchaWidget, attrs 
 	if style.Hidden || style.Invisible {
 		return
 	}
-	if style.Width <= 0 && style.WidthPct <= 0 && style.MaxWidth <= 0 {
-		style.Width = widget.W
+	if widget.Invisible {
+		// Chrome shows nothing for an invisible widget until the page asks the
+		// service to run, so no box is reserved; the note that the check cannot
+		// be completed here still stands where the mount was.
+		p.addCaptchaNotice(style, widget)
+		return
 	}
-	if style.Height <= 0 && style.MinHeight <= 0 && style.MaxHeight <= 0 {
+	// The widget's own frame, when the element declares no width of its own. A
+	// max-width is a cap the layouter still applies (`.g-recaptcha{max-width:
+	// 100%}` is common), so it must not be read as the page having sized the
+	// widget; the same for a min-height, which is a floor.
+	if style.Width <= 0 && style.WidthPct <= 0 {
+		if widget.FullWidth {
+			style.WidthPct = 100
+		} else {
+			style.Width = widget.W
+		}
+	}
+	if style.Height <= 0 {
 		style.Height = widget.H
 	}
 	// The page's own background and border win when it gave the element any; a
 	// widget with neither gets the service's panel, so the reserved box is
-	// visible and reads as a widget rather than an empty gap.
+	// visible and reads as a widget rather than an empty gap. A dark-themed
+	// widget gets the dark panel, as the service would have drawn it.
+	panel, edge := sdl.Color{R: 0xfa, G: 0xfa, B: 0xfa, A: 0xff}, sdl.Color{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	if darkPanel, darkEdge, ok := webCaptchaTheme(attrs); ok {
+		panel, edge = darkPanel, darkEdge
+	}
 	if !style.HasBg && !style.HasGradient && style.BackgroundImage == "" {
-		style.HasBg, style.Background = true, sdl.Color{R: 0xfa, G: 0xfa, B: 0xfa, A: 0xff}
+		style.HasBg, style.Background = true, panel
 	}
 	if !style.BoxBorder && !style.BorderLeft && !style.BorderRight && !style.BorderTop && !style.BorderBottom {
 		style.BoxBorder = true
 		style.BorderWidth = 1
 		style.BorderStyle = webBorderSolid
 		if !style.HasBorderColor {
-			style.BorderColor, style.HasBorderColor = sdl.Color{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}, true
+			style.BorderColor, style.HasBorderColor = edge, true
 		}
 	}
 	if style.Radius <= 0 {
 		style.Radius = 4
 	}
-	p.beginBoxBlock(style)
-	// The caption's own style is the box's, without the panel: a run with a
-	// background would draw a chip around the words.
+	block := p.beginBoxBlock(style, true)
+	// The panel is the widget mount's own content, so its surface must paint
+	// inside the boxes around it and never be taken for their surface. A mount
+	// whose CSS gives it no box of its own (the usual `.g-recaptcha` div, an
+	// empty <span>) has no box to be content of: the container pass would read
+	// the panel as the body's own paint, replace it with the page's background
+	// union and draw the page's colour over the widget. Give the mount a box of
+	// its own for the paint order: content of that box, a descendant of every
+	// box around it, so a page that paints its own background still shows the
+	// panel (a fresh id, so no page box geometry is invented for it).
+	p.boxSeq++
+	block.BoxOwner, block.OwnsBox = p.boxSeq, false
+	block.Boxes = append(block.Boxes, block.BoxOwner)
+	surface := style.Background
+	if !style.HasBg {
+		surface = p.doc.Paper
+	}
+	p.addCaptchaCaption(webCaptchaCaptionStyle(style, surface), widget)
+	p.flush()
+}
+
+// webPlainStyle is a box's style without its surface: a run inside the box must
+// not paint a second panel, border or radius around the words. The box's own
+// padding is kept — the run is in the box, and the box's padding is what starts
+// its content.
+func webPlainStyle(style webStyle) webStyle {
 	st := style
 	st.HasBg, st.HasGradient, st.BackgroundImage = false, false, ""
 	st.BoxBorder, st.Outline = false, false
@@ -322,11 +528,9 @@ func (p *webParser) addCaptchaBlock(name string, widget webCaptchaWidget, attrs 
 	st.Radius = 0
 	st.Width, st.WidthPct, st.Height = 0, 0, 0
 	st.MaxWidth, st.MaxWidthPct, st.MaxHeight = 0, 0, 0
-	st.PadLeft, st.PadRight, st.PadTop, st.PadBot = 0, 0, 0, 0
 	st.Href, st.Link, st.Underline = "", false, false
 	st.Bold = false
-	p.addTextStyled(htmlstd.EscapeString(widget.Provider+" check"), st)
-	p.flush()
+	return st
 }
 
 // webCaptchaPage reports the bot check a downloaded page is, in words that
@@ -364,9 +568,11 @@ func webCaptchaPage(landed *url.URL, body []byte) string {
 	// element. Its platform script is injected into ordinary pages and its
 	// Turnstile widgets carry cf-chl- ids there too, so neither is a marker by
 	// itself — only a page that is the check has these titles.
+	// The two sentences are matched inside a <title>, not anywhere in the
+	// body: a support article quoting them in a code block is not the check.
 	if bytes.Contains(lower, []byte("<title>just a moment")) ||
-		bytes.Contains(lower, []byte("attention required! | cloudflare")) ||
-		bytes.Contains(lower, []byte("checking your browser before accessing")) ||
+		bytes.Contains(lower, []byte("<title>attention required")) ||
+		bytes.Contains(lower, []byte("<title>checking your browser")) ||
 		bytes.Contains(lower, []byte("cf-browser-verification")) {
 		return "Cloudflare's browser check"
 	}

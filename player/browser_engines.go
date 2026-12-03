@@ -513,10 +513,10 @@ func brwSearchWall(requested string, landed *url.URL, body []byte) (brwFailure, 
 		if len(bytes.TrimSpace(body)) > 0 {
 			return brwFailure{}, false
 		}
-		f := brwNewFailure(brwFailWall, requested, "")
+		// The loader's own card, so the wall and the loader say the same thing
+		// about the same check.
+		f := brwChallengeCard(requested, check)
 		f.Host = landed.Hostname()
-		f.Title = check + " needs a full browser"
-		f.Detail = "The check runs only in a full desktop browser, and the page it sent had nothing to read. " + brwWallWayOut()
 		return f, true
 	}
 	// The two search engines that send checks also get the card for an answer

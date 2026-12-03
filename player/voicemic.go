@@ -40,10 +40,13 @@ package main
 // its range is lifted to two thirds; everything changed here is put back when
 // JukaHub quits.
 //
-// The capture is 16 kHz, 16-bit, two channels, and Read returns one channel:
-// the one that carries the voice (a mono microphone on one ADC input leaves the
-// other near silent, and the average of the two would halve it), or the
-// average when both carry it.
+// The capture is 16-bit, two channels, and Read returns one channel: the one
+// that carries the voice (a mono microphone on one ADC input leaves the other
+// near silent, and the average of the two would halve it), or the average when
+// both carry it. A call and voice typing open at 16 kHz (micRate), the rate
+// the call's Opus frames and the speech recognizers take; a voice clip records
+// at the device's own 48 kHz (micOpenClip, micClipRate) so what the player
+// keeps and sends has the whole voice, not the telephone band.
 //
 // A live call opens with micOpenLive: the device hands its sound over every
 // 16 ms instead of every 64 ms (arecord keeps a short buffer too), so speech
@@ -74,11 +77,18 @@ import (
 )
 
 const (
-	// micRate and micChannels are what every device is opened (or converted)
-	// to; Read hands back micRate mono.
+	// micRate and micChannels are what a call and voice typing open (or are
+	// converted) to; Read hands back mono at the stream's own rate (micStream
+	// .rate).
 	micRate       = vkVoiceRate
 	micChannels   = 2
 	micFrameBytes = 2 * micChannels
+	// micClipRate is the rate a voice clip is recorded at: 48 kHz, what audio
+	// hardware records natively, so a clip keeps everything the microphone
+	// hears (a recorded voice at 16 kHz stops at 8 kHz, which is the band a
+	// telephone keeps). Two minutes mono 16-bit is about 11 MB, inside the
+	// upload limit of every chat server (20 MiB is Discord's default).
+	micClipRate = 48000
 	// micNoSoundMs is how long an open device may stay silent before the next
 	// one is tried.
 	micNoSoundMs = 1200
@@ -89,8 +99,8 @@ const (
 	// as sound: a dead input reads exact zeros or a bit of dither, a live
 	// microphone's own noise is far above it.
 	micHeardPeak = 8
-	// micPipeMaxBytes bounds what the arecord reader keeps while nobody reads:
-	// two seconds.
+	// micPipeMaxBytes bounds what an arecord reader keeps while nobody reads:
+	// two seconds at the 16 kHz streams (micPipeMaxBytesFor for another rate).
 	micPipeMaxBytes = micRate * micFrameBytes * 2
 	// micDecideLevel is the RMS (0..1) a chunk must reach to count as voice
 	// for the channel choice, and micDecideFrames of such frames decide it.
@@ -152,13 +162,25 @@ func (c micCandidate) label() string {
 	return c.name
 }
 
+// rateOrMicRate is the stream's rate, or the usual 16 kHz for a stream made
+// without one.
+func (m *micStream) rateOrMicRate() int {
+	if m.rate > 0 {
+		return m.rate
+	}
+	return micRate
+}
+
 // micStream is an open microphone.
 type micStream struct {
 	// cands are the candidates not tried yet, in order; cur is the open one.
 	cands []micCandidate
 	cur   micCandidate
-	dev   sdl.AudioDeviceID
-	pipe  *micPipe
+	// rate is the capture rate the device was opened at; Read hands back mono
+	// PCM at it (micRate, or micClipRate for a voice clip).
+	rate int
+	dev  sdl.AudioDeviceID
+	pipe *micPipe
 	// openedAt is when cur opened; heard and gotBytes are what it has given.
 	openedAt uint64
 	heard    bool
@@ -179,20 +201,28 @@ type micStream struct {
 // micOpen opens the first capture device that works and starts it. errMicNone
 // and errMicOpen say which way it failed (the log has the details). Main
 // thread.
-func micOpen() (*micStream, error) { return micOpenVoice(false) }
+func micOpen() (*micStream, error) { return micOpenVoice(micRate, false) }
+
+// micOpenClip is micOpen for a recording to keep — a chat voice clip — at
+// micClipRate: the same device choice and silence check, at the rate audio
+// hardware records natively, so the clip is not narrowed to the telephone
+// band a call needs. Main thread.
+func micOpenClip() (*micStream, error) { return micOpenVoice(micClipRate, false) }
 
 // micOpenLive is micOpen for a live call: every device is opened with short
 // buffers (see the file comment). Main thread.
-func micOpenLive() (*micStream, error) { return micOpenVoice(true) }
+func micOpenLive() (*micStream, error) { return micOpenVoice(micRate, true) }
 
-func micOpenVoice(live bool) (*micStream, error) {
+// micOpenVoice opens a voice feature's microphone at rate, live for a call's
+// short buffers.
+func micOpenVoice(rate int, live bool) (*micStream, error) {
 	chatVoicePauseCapture()
 	// The stick lights may be listening (ledmic.go): a voice feature gets the
 	// codec to itself, and the lights wait until every voice stream closes.
 	// So does the "Hey Juka" listener (wakeword.go).
 	ledMicYield()
 	hjYield()
-	m, err := micOpenStream(live)
+	m, err := micOpenStream(rate, live)
 	if err != nil {
 		return nil, err
 	}
@@ -220,12 +250,17 @@ func (m *micStream) adoptVoice() {
 
 // micOpenShared is micOpen without taking the microphone from the lights or
 // counting as a voice feature. Main thread.
-func micOpenShared() (*micStream, error) { return micOpenStream(false) }
+func micOpenShared() (*micStream, error) { return micOpenStream(micRate, false) }
 
-func micOpenStream(live bool) (*micStream, error) {
+// micOpenStream opens a capture device at rate (the usual 16 kHz for a stream
+// opened without one); live asks for a call's short buffers.
+func micOpenStream(rate int, live bool) (*micStream, error) {
 	micPrepareMixer()
 	cands := micCandidates()
-	m := &micStream{live: live}
+	if rate <= 0 {
+		rate = micRate
+	}
+	m := &micStream{live: live, rate: rate}
 	if err := m.openFrom(cands); err != nil {
 		if errors.Is(err, errMicNone) || micNothingToOpen(cands) {
 			return nil, errMicNone
@@ -261,7 +296,7 @@ func (m *micStream) openFrom(cands []micCandidate) error {
 		m.cands = cands[i+1:]
 		m.openedAt = sdl.GetTicks64()
 		m.heard, m.gotBytes = false, false
-		m.picker = micPicker{}
+		m.picker = micPicker{need: m.rateOrMicRate() / 2}
 		logInfo("mic", "recording from %s (SDL audio driver %q)", c.label(), sdl.GetCurrentAudioDriver())
 		return nil
 	}
@@ -272,7 +307,7 @@ func (m *micStream) openFrom(cands []micCandidate) error {
 // openOne opens one candidate and starts it.
 func (m *micStream) openOne(c micCandidate) error {
 	if c.kind == micKindArecord {
-		p, err := micStartArecord(c.name, m.live)
+		p, err := micStartArecord(c.name, m.live, m.rateOrMicRate())
 		if err != nil {
 			return err
 		}
@@ -286,7 +321,7 @@ func (m *micStream) openOne(c micCandidate) error {
 	case micKindSDLNamed:
 		name = c.name
 	}
-	dev, err := micOpenSDL(name, alsa, m.live)
+	dev, err := micOpenSDL(name, alsa, m.live, m.rateOrMicRate())
 	if err != nil {
 		return err
 	}
@@ -298,13 +333,16 @@ func (m *micStream) openOne(c micCandidate) error {
 // micOpenSDL opens an SDL capture device: name "" is the default device, and
 // alsa, when set, is the ALSA PCM that SDL's ALSA driver opens in place of
 // "default" (it reads AUDIODEV while it opens, and only then). live asks for
-// a call's short buffer.
-func micOpenSDL(name, alsa string, live bool) (sdl.AudioDeviceID, error) {
+// a call's short buffer, rate for the capture rate SDL converts to.
+func micOpenSDL(name, alsa string, live bool, rate int) (sdl.AudioDeviceID, error) {
 	samples := uint16(micSamples)
 	if live {
 		samples = micLiveSamples
 	}
-	desired := sdl.AudioSpec{Freq: micRate, Format: sdl.AUDIO_S16LSB, Channels: micChannels, Samples: samples}
+	if rate <= 0 {
+		rate = micRate
+	}
+	desired := sdl.AudioSpec{Freq: int32(rate), Format: sdl.AUDIO_S16LSB, Channels: micChannels, Samples: samples}
 	var obtained sdl.AudioSpec
 	// Outputs set AUDIODEV for a Bluetooth headset too (audioroute.go).
 	audioDevEnvMu.Lock()
@@ -320,7 +358,7 @@ func micOpenSDL(name, alsa string, live bool) (sdl.AudioDeviceID, error) {
 			}
 		}()
 	}
-	// No allowed changes: SDL converts whatever the device records into 16 kHz,
+	// No allowed changes: SDL converts whatever the device records into rate,
 	// 16-bit, two channels.
 	dev, err := sdl.OpenAudioDevice(name, true, &desired, &obtained, 0)
 	if err != nil || dev == 0 {
@@ -488,10 +526,11 @@ func (m *micStream) Read(dst []byte) int {
 		return 0
 	}
 	frames := len(dst) / 2
-	if frames > micReadMaxFrames {
+	if limit := m.rateOrMicRate() * 2; frames > limit {
 		// Voice typing hands in room for its whole clip; two seconds a call
-		// keeps the stereo scratch small.
-		frames = micReadMaxFrames
+		// keeps the stereo scratch small (and a 48 kHz clip of two minutes
+		// is drained at its own rate, so the same two seconds fit).
+		frames = limit
 	}
 	if frames <= 0 {
 		return 0
@@ -684,6 +723,9 @@ type micPicker struct {
 	mode       int // 0 undecided, micPickLeft, micPickRight, micPickMix
 	sumL, sumR float64
 	loudFrames int
+	// need is half a second of frames at the stream's own rate (micDecideFrames
+	// at 16 kHz); 0 uses that.
+	need int
 }
 
 const (
@@ -728,7 +770,11 @@ func (p *micPicker) downmix(dst, src []byte) int {
 			p.sumL += eL
 			p.sumR += eR
 			p.loudFrames += frames
-			if p.loudFrames >= micDecideFrames {
+			need := p.need
+			if need <= 0 {
+				need = micDecideFrames
+			}
+			if p.loudFrames >= need {
 				p.mode = micDecide(p.sumL, p.sumR)
 				mode = p.mode
 			}
@@ -854,18 +900,33 @@ type micPipe struct {
 	buf    []byte
 	done   bool
 	killed bool // stopped here, so its end is not news for the log
+	// maxBytes is what buf keeps while nobody reads: two seconds at the
+	// stream's rate (micPipeMaxBytesFor).
+	maxBytes int
 }
 
-// micStartArecord starts arecord on dev, raw 16 kHz 16-bit stereo to stdout.
+// micPipeMaxBytesFor is two seconds of interleaved stereo at rate: micPipeMaxBytes
+// for the usual 16 kHz, three times as much for a 48 kHz clip.
+func micPipeMaxBytesFor(rate int) int {
+	if rate <= 0 {
+		return micPipeMaxBytes
+	}
+	return rate * micFrameBytes * 2
+}
+
+// micStartArecord starts arecord on dev, raw 16-bit stereo at rate to stdout.
 // live asks for 20 ms periods in a 100 ms buffer: arecord's own default
 // writes in quarters of half a second.
-func micStartArecord(dev string, live bool) (*micPipe, error) {
+func micStartArecord(dev string, live bool, rate int) (*micPipe, error) {
 	path := micArecordPath()
 	if path == "" {
 		return nil, errors.New("arecord is not installed")
 	}
+	if rate <= 0 {
+		rate = micRate
+	}
 	args := []string{"-q", "-D", dev, "-t", "raw", "-f", "S16_LE",
-		"-r", strconv.Itoa(micRate), "-c", strconv.Itoa(micChannels)}
+		"-r", strconv.Itoa(rate), "-c", strconv.Itoa(micChannels)}
 	if live {
 		args = append(args, "--buffer-time=100000", "--period-time=20000")
 	}
@@ -879,7 +940,7 @@ func micStartArecord(dev string, live bool) (*micPipe, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	p := &micPipe{cmd: cmd, stderr: tail}
+	p := &micPipe{cmd: cmd, stderr: tail, maxBytes: micPipeMaxBytesFor(rate)}
 	go p.pump(out)
 	return p, nil
 }
@@ -893,7 +954,11 @@ func (p *micPipe) pump(r io.Reader) {
 		if n > 0 {
 			p.mu.Lock()
 			p.buf = append(p.buf, chunk[:n]...)
-			if over := len(p.buf) - micPipeMaxBytes; over > 0 {
+			max := p.maxBytes
+			if max <= 0 {
+				max = micPipeMaxBytes
+			}
+			if over := len(p.buf) - max; over > 0 {
 				// Nobody read for two seconds: drop the oldest whole frames.
 				over = (over + micFrameBytes - 1) / micFrameBytes * micFrameBytes
 				if over > len(p.buf) {

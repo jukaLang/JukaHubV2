@@ -117,6 +117,193 @@ func TestCaptchaContainersAreMounts(t *testing.T) {
 	}
 }
 
+// TestCaptchaWidgetVariantsReserveTheirOwnBox covers the variants the services
+// document: a compact widget is a smaller frame, a flexible one spans the form,
+// an invisible one takes no room, and a dark one gets a dark panel. Chrome
+// places the page below each differently, so the reserved box must follow.
+func TestCaptchaWidgetVariantsReserveTheirOwnBox(t *testing.T) {
+	cases := []struct {
+		attrs                string
+		w, h                 float64
+		fullWidth, invisible bool
+	}{
+		{` class="cf-turnstile" data-sitekey="k" data-size="compact"`, 150, 140, false, false},
+		{` class="g-recaptcha" data-sitekey="k" data-size="compact"`, 164, 144, false, false},
+		{` class="h-captcha" data-sitekey="k" data-size="normal"`, 303, 78, false, false},
+		{` class="cf-turnstile" data-sitekey="k" data-size="flexible"`, 0, 65, true, false},
+		{` class="g-recaptcha" data-sitekey="k" data-size="invisible"`, 0, 0, false, true},
+		{` class="h-captcha" data-sitekey="k" data-size="invisible"`, 0, 0, false, true},
+		{` class="cf-turnstile" data-sitekey="k" data-appearance="interaction-only"`, 0, 0, false, true},
+		{` class="cf-turnstile" data-sitekey="k" data-execution="execute"`, 0, 0, false, true},
+	}
+	for _, c := range cases {
+		widget, ok := webCaptchaContainer(c.attrs, "")
+		if !ok {
+			t.Errorf("%s: not recognised", c.attrs)
+			continue
+		}
+		if widget.Invisible != c.invisible {
+			t.Errorf("%s: invisible=%v, want %v", c.attrs, widget.Invisible, c.invisible)
+		}
+		if !c.invisible && (widget.W != c.w || widget.H != c.h || widget.FullWidth != c.fullWidth) {
+			t.Errorf("%s = %.0fx%.0f flex=%v, want %.0fx%.0f flex=%v", c.attrs,
+				widget.W, widget.H, widget.FullWidth, c.w, c.h, c.fullWidth)
+		}
+	}
+	// A flexible widget takes the container's width and its own height, and a
+	// dark widget paints the dark panel its service would have drawn.
+	doc := parseWebPage(`<form><div class="cf-turnstile" data-sitekey="k" data-size="flexible"></div></form>`+
+		`<div class="g-recaptcha" data-sitekey="k" data-theme="dark" style="margin:16px 0"></div>`,
+		"", "https://example.com/form")
+	if doc == nil {
+		t.Fatal("parseWebPage returned nil")
+	}
+	flexible, dark, margin := false, false, float64(0)
+	for _, b := range doc.Blocks {
+		if b.Style.WidthPct == 100 && b.Style.Height == 65 {
+			flexible = true
+		}
+		if b.Style.Width == 304 && b.HasBg && b.Style.Background.R == 0x1b {
+			dark = true
+		}
+		if b.Style.Width == 304 && b.MarginTop == 16 {
+			margin = b.MarginTop
+		}
+	}
+	if !flexible {
+		t.Error("the flexible widget did not take the container's width")
+	}
+	if !dark {
+		t.Error("the dark widget did not paint a dark panel")
+	}
+	if margin != 16 {
+		t.Errorf("the widget's own margin was dropped (top=%v)", margin)
+	}
+}
+
+// TestCaptchaBoxSurvivesPageMaxWidth is the common responsive reset: a page
+// that caps its widgets with `.g-recaptcha{max-width:100%}` still gets the
+// service's 304×78 frame. A max-width is a cap the layouter applies after the
+// width, not the page having sized the widget.
+func TestCaptchaBoxSurvivesPageMaxWidth(t *testing.T) {
+	doc := parseWebPage(`<div class="g-recaptcha" data-sitekey="k" style="max-width:100%;margin:16px 0"></div>`,
+		"", "https://example.com/form")
+	if doc == nil {
+		t.Fatal("parseWebPage returned nil")
+	}
+	found := false
+	for _, b := range doc.Blocks {
+		if b.Style.Width == 304 && b.Style.Height == 78 {
+			found = true
+			if b.Style.MaxWidthPct != 100 {
+				t.Fatalf("the page's max-width is gone: %+v", b.Style)
+			}
+			if b.MarginTop != 16 {
+				t.Fatalf("the widget's own margin is %v, want 16", b.MarginTop)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("max-width:100%% collapsed the widget's box (blocks=%d)", len(doc.Blocks))
+	}
+}
+
+// TestPlaceholderKeepsItsParagraphSpacing is the other half of the margin rule:
+// a media placeholder keeps the paragraph spacing it sat in, because its own
+// margin was never authored. Each replaced element is checked, not just the
+// canvas the first report named.
+func TestPlaceholderKeepsItsParagraphSpacing(t *testing.T) {
+	cases := []struct{ name, element string }{
+		{"canvas", `<canvas width="120" height="60"></canvas>`},
+		{"svg", `<svg width="120" height="60" style="background:#ddd"></svg>`},
+		{"video", `<video width="120" height="60"></video>`},
+		{"object", `<object width="120" height="60" data="/movie.swf"></object>`},
+	}
+	for _, c := range cases {
+		doc := parseWebPage(`<p style="margin:12px 0">`+c.element+`</p>`, "", "https://example.com/")
+		if doc == nil {
+			t.Fatalf("%s: parseWebPage returned nil", c.name)
+		}
+		found := false
+		for _, b := range doc.Blocks {
+			if b.Placeholder && b.Style.Width >= 120 {
+				found = true
+				if b.MarginTop != 12 {
+					t.Fatalf("%s: the placeholder lost its paragraph spacing: top=%v", c.name, b.MarginTop)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("%s: no 120-wide placeholder block (blocks=%d)", c.name, len(doc.Blocks))
+		}
+	}
+}
+
+// TestInvisibleWidgetGetsANoteAndNoBox is the invisible mount's half of the
+// honesty rule: Chrome shows nothing until the page asks the service to run, so
+// no box is reserved, but the form is still explained — the sentence and a way
+// forward stand where the mount was.
+func TestInvisibleWidgetGetsANoteAndNoBox(t *testing.T) {
+	doc := parseWebPage(`<form><div class="cf-turnstile" data-sitekey="k" data-appearance="interaction-only"></div><button>Send</button></form>`,
+		"", "https://example.com/form")
+	if doc == nil {
+		t.Fatal("parseWebPage returned nil")
+	}
+	note, link := false, false
+	for _, b := range doc.Blocks {
+		if b.Style.Height >= 60 && b.Style.Width >= 290 {
+			t.Fatalf("an invisible widget reserved a %.0fx%.0f box", b.Style.Width, b.Style.Height)
+		}
+		for _, run := range b.Runs {
+			if strings.Contains(run.Text, "cannot be completed inside this browser") {
+				note = true
+			}
+			if run.Style.Href != "" && strings.Contains(run.Style.Href, "duckduckgo") {
+				link = true
+			}
+		}
+	}
+	if !note || !link {
+		t.Fatalf("the invisible widget's note is note=%v link=%v (blocks=%d)", note, link, len(doc.Blocks))
+	}
+}
+
+// TestCaptchaCaptionReadsOnThePagesSurface checks the ink the painter picks for
+// a widget's words: a page that authors data-theme="dark" on a light container
+// keeps dark, readable words, and a dark container gets light ones.
+func TestCaptchaCaptionReadsOnThePagesSurface(t *testing.T) {
+	cases := []struct {
+		name    string
+		css     string
+		widget  string
+		darkInk bool
+	}{
+		{"dark-theme-on-light-container", `.g-recaptcha{background:#fff;color:#222}`,
+			`<div class="g-recaptcha" data-sitekey="k" data-theme="dark"></div>`, true},
+		{"light-theme-on-dark-container", `.g-recaptcha{background:#111;color:#ddd}`,
+			`<div class="g-recaptcha" data-sitekey="k"></div>`, false},
+	}
+	for _, c := range cases {
+		h := newHeadlessBrowser(t)
+		_, layout := h.load("captcha-ink-"+c.name,
+			`<style>body{margin:0;font-size:16px}`+c.css+`</style>`+c.widget)
+		ink, found := sdl.Color{}, false
+		for _, row := range layout.Rows {
+			for _, run := range row.Runs {
+				if run.Font != nil && strings.Contains(run.Text, "cannot") {
+					ink, found = run.Color, true
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("%s: no caption run in the layout", c.name)
+		}
+		if got := webLuminance(ink) < 0.5; got != c.darkInk {
+			t.Fatalf("%s: caption ink %+v (luminance %.2f), want dark=%v", c.name, ink, webLuminance(ink), c.darkInk)
+		}
+	}
+}
+
 // TestCaptchaContainerReservesOneBox proves the parser path: a mount div keeps
 // its widget's box, and a frame already inside it is not laid out as a second
 // widget or as an embed link.

@@ -116,6 +116,8 @@ const (
 	apkEngineGameMaker      = "GameMaker"
 	apkEngineLove           = "LÖVE"
 	apkEngineSDL            = "SDL"
+	apkEngineLibGDX         = "libGDX"
+	apkEngineRenPy          = "Ren'Py"
 	apkEngineFlutter        = "Flutter"
 	apkEngineReactNative    = "React Native"
 	apkEngineXamarin        = "Xamarin / .NET"
@@ -138,6 +140,10 @@ var apkEngineLibs = map[string]string{
 	"libyoyo.so":            apkEngineGameMaker,
 	"liblove.so":            apkEngineLove,
 	"libSDL2.so":            apkEngineSDL,
+	"libgdx.so":             apkEngineLibGDX,
+	"libandroidgl20.so":     apkEngineLibGDX,
+	"librenpy.so":           apkEngineRenPy,
+	"librenpython.so":       apkEngineRenPy,
 	"libSDL3.so":            apkEngineSDL,
 	"libflutter.so":         apkEngineFlutter,
 	"libreactnativejni.so":  apkEngineReactNative,
@@ -153,7 +159,7 @@ var apkEngineLibs = map[string]string{
 // a Unity game bundling SDL for its controller support is a Unity game.
 var apkEngineOrder = []string{
 	apkEngineMinecraft, apkEngineXamarin, apkEngineUnity, apkEngineUnreal, apkEngineGodot,
-	apkEngineGameMaker, apkEngineLove, apkEngineCocos, apkEngineFlutter, apkEngineReactNative, apkEngineQt, apkEngineSDL,
+	apkEngineGameMaker, apkEngineLove, apkEngineCocos, apkEngineFlutter, apkEngineReactNative, apkEngineQt, apkEngineRenPy, apkEngineLibGDX, apkEngineSDL,
 }
 
 // apkMediaLibs are libraries that give a video player or streaming app away
@@ -263,6 +269,10 @@ func apkStoreDetectEngine(libs, activities []string, launcher string, dexNative,
 		switch {
 		case strings.HasPrefix(a, "org.libsdl.app."):
 			found[apkEngineSDL] = true
+		case strings.HasPrefix(a, "com.badlogic."):
+			found[apkEngineLibGDX] = true
+		case strings.HasPrefix(a, "org.renpy."):
+			found[apkEngineRenPy] = true
 		case strings.HasPrefix(a, "com.unity3d.player."):
 			found[apkEngineUnity] = true
 		case strings.HasPrefix(a, "org.godotengine."):
@@ -320,6 +330,14 @@ func apkStoreJavaEngine(engine string) (why string, javaOnly bool) {
 	case apkEngineCocos:
 		return "A Cocos2d-x game: it starts in Java (Cocos2dxActivity) and draws through the Java View/GL bridge, " +
 			"which AndroidRT does not provide.", true
+	case apkEngineRenPy:
+		return "A Ren'Py visual novel: Ren'Py runs on SDL2 and an embedded CPython interpreter and starts in Java " +
+			"(org.renpy.android.PythonSDLActivity). AndroidRT has no Python/SDL Java bridge, so it cannot run " +
+			"Ren'Py titles today. Ren'Py games usually ship a Linux build, which PortMaster runs on this handheld.", true
+	case apkEngineLibGDX:
+		return "A libGDX game: libGDX starts in Java (AndroidApplication) and drives OpenGL ES through the Java " +
+			"GL bindings. AndroidRT can run its Java startup and DEX bytecode, but it has no Android View/GL surface " +
+			"bridge yet, so it cannot show the game today. libGDX games usually have a desktop (Linux) build.", true
 	case apkEngineSDL:
 		return "An SDL game: SDL's Android port starts in Java (SDLActivity). The same game's Linux build is the " +
 			"better route — many SDL games are in PortMaster.", true

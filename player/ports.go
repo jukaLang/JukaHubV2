@@ -992,6 +992,15 @@ func startPortScript(name, path string) error {
 	// that gained; on a 1 GB handheld it is the difference between the kernel
 	// freezing the hub and not.
 	prepareForPortLaunch()
+	// A server the reclaim ended can be back before the port is exec'd: a
+	// firmware that supervises its services starts SSH again at once, and an
+	// OldBits launcher refuses to start while it runs. It is ended again here,
+	// with the reclaim's own record so the port's exit starts it.
+	if !master {
+		if back := portReclaimDaemonSweep(&reclaim); len(back) > 0 {
+			logInfo("portmaster", "%s came back before the start and was stopped again", strings.Join(back, ", "))
+		}
+	}
 	// Same hand-off rule as the emulator launchers: the child leads its own
 	// process group, so a wrapper script that backgrounds the game keeps the
 	// screen parked until the game itself exits.

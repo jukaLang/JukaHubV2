@@ -98,6 +98,27 @@ func portReclaimDaemonsScan() []portReclaimProc {
 	})
 }
 
+// portReclaimDaemonSweep ends the firmware's servers that came back between the
+// start's reclaim and the program's exec — a firmware that supervises its
+// services starts an SSH server again a moment after it was stopped, and an
+// OldBits launcher refuses to start while SSH runs (JH-A2YAWX) — and adds each
+// one to r, so the port's exit starts it again too. It names what it ended.
+// Main thread, just before the program is exec'd.
+func portReclaimDaemonSweep(r *portReclaimResult) []string {
+	if r == nil || !closeAllScanAllowed() {
+		return nil
+	}
+	var back []string
+	for _, p := range portReclaimDaemonsScan() {
+		if portReclaimEndDaemon(p) {
+			r.daemons = append(r.daemons, p)
+			r.closed = append(r.closed, p.label+" (pid "+strconv.Itoa(p.pid)+", back before the start)")
+			back = append(back, p.label+" (pid "+strconv.Itoa(p.pid)+")")
+		}
+	}
+	return back
+}
+
 // portReclaimEndDaemon asks one server to quit, then kills it; it reports
 // whether the server was running (and is gone now).
 func portReclaimEndDaemon(p portReclaimProc) bool {

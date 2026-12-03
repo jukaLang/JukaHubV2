@@ -40,6 +40,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #if !defined(_WIN32)
+#include <regex.h>
 #include <dirent.h>
 #include <ifaddrs.h>
 #include <net/if.h>
@@ -689,7 +690,6 @@ IMPL(bool_equals) {
     RETZ(boxedIs(ARG(0), "java/lang/Boolean") &&
          (unbox(ARG(0)).z != 0) == (unbox(c->self).z != 0));
 }
-IMPL(bool_hash) { RETI(unbox(c->self).z ? 1231 : 1237); }
 IMPL(float_equals) {
     RETZ(boxedIs(ARG(0), "java/lang/Float") &&
          floatBitsOf(unbox(ARG(0)).f) == floatBitsOf(unbox(c->self).f));
@@ -708,7 +708,6 @@ IMPL(long_toStringSelf) {
     snprintf(b, sizeof b, "%lld", (long long)unbox(c->self).j);
     RETS(b);
 }
-IMPL(bool_toStringSelf) { RETS(unbox(c->self).z ? "true" : "false"); }
 IMPL(float_toStringSelf) {
     char b[48];
     javaNumText((double)unbox(c->self).f, 1, b, sizeof b);
@@ -722,6 +721,31 @@ IMPL(double_toStringSelf) {
 IMPL(int_longValue) { RETJ(unbox(c->self).i); }
 IMPL(int_floatValue) { RETF(unbox(c->self).i); }
 IMPL(int_doubleValue) { RETD(unbox(c->self).i); }
+IMPL(int_byteValue) { RETI((signed char)unbox(c->self).i); }
+IMPL(int_shortValue) { RETI((short)unbox(c->self).i); }
+IMPL(long_floatValue) { RETF((float)unbox(c->self).j); }
+IMPL(long_doubleValue) { RETD((double)unbox(c->self).j); }
+IMPL(long_byteValue) { RETI((signed char)unbox(c->self).j); }
+IMPL(long_shortValue) { RETI((short)unbox(c->self).j); }
+IMPL(float_intValue) { RETI((int32_t)unbox(c->self).f); }
+IMPL(float_longValue) { RETJ((int64_t)unbox(c->self).f); }
+IMPL(float_doubleValue) { RETD((double)unbox(c->self).f); }
+IMPL(float_byteValue) { RETI((signed char)unbox(c->self).f); }
+IMPL(float_shortValue) { RETI((short)unbox(c->self).f); }
+IMPL(double_intValue) { RETI((int32_t)unbox(c->self).d); }
+IMPL(double_longValue) { RETJ((int64_t)unbox(c->self).d); }
+IMPL(double_floatValue) { RETF((float)unbox(c->self).d); }
+IMPL(double_byteValue) { RETI((signed char)unbox(c->self).d); }
+IMPL(double_shortValue) { RETI((short)unbox(c->self).d); }
+IMPL(bool_hash) { RETI(unbox(c->self).z ? 1231 : 1237); }
+IMPL(bool_toStringSelf) { RETS(unbox(c->self).z ? "true" : "false"); }
+IMPL(bool_valueOf) { RETO(box("java/lang/Boolean", c->args[0])); }
+IMPL(bool_value) { RETZ(unbox(c->self).z); }
+IMPL(bool_parse) {
+    const char *s = ARGS(0);
+    RETZ(s && strcasecmp(s, "true") == 0);
+}
+
 /* Java's own integer parse: one optional sign, then digits of the radix and
  * nothing else. No surrounding whitespace (Integer.parseInt(" 12 ") is a
  * NumberFormatException, whatever C's strtoll would accept), no 0x prefix,
@@ -830,12 +854,6 @@ IMPL(long_valueOf) { RETO(box("java/lang/Long", c->args[0])); }
 IMPL(long_longValue) { RETJ(unbox(c->self).j); }
 IMPL(long_intValue) { RETI((int32_t)unbox(c->self).j); }
 IMPL(long_parse) { parseIntImpl(c, 10, 1); }
-IMPL(bool_valueOf) { RETO(box("java/lang/Boolean", c->args[0])); }
-IMPL(bool_value) { RETZ(unbox(c->self).z); }
-IMPL(bool_parse) {
-    const char *s = ARGS(0);
-    RETZ(s && strcasecmp(s, "true") == 0);
-}
 IMPL(float_valueOf) { RETO(box("java/lang/Float", c->args[0])); }
 IMPL(float_value) { RETF(unbox(c->self).f); }
 IMPL(float_parse) {
@@ -1184,6 +1202,623 @@ IMPL(file_usable) { spaceImpl(c, 2); }
 IMPL(buf_capacity) {
     (void)c; /* GetDirectBufferCapacity is the JNI path; Java-side capacity is rare */
 }
+
+IMPL(io_close) { (void)c; }
+IMPL(io_flush) { (void)c; }
+IMPL(is_noop_read) { RETI(-1); }
+IMPL(os_noop_write) { (void)c; }
+IMPL(reader_noop_read) { RETI(-1); }
+IMPL(writer_noop_write) { (void)c; }
+
+typedef struct { FILE *f; } Fis;
+IMPL(fis_init_str) { Fis *s = calloc(1, sizeof *s); const char *p = ARGS(0); if (p) s->f = fopen(p, "rb"); apak_jniSetPayload(c->self, s, free); }
+IMPL(fis_init_file) { Fis *s = calloc(1, sizeof *s); const char *p = filePath(ARG(0)); if (p) s->f = fopen(p, "rb"); apak_jniSetPayload(c->self, s, free); }
+IMPL(fis_read) { Fis *s = apak_jniPayload(c->self); if (!s || !s->f) { RETI(-1); return; } int c2 = fgetc(s->f); RETI(c2); }
+IMPL(fis_read_bytes) {
+    Fis *s = apak_jniPayload(c->self);
+    if (!s || !s->f) { RETI(-1); return; }
+    int32_t off = c->args[1].i, len = c->args[2].i, total; char type;
+    unsigned char *dst = (unsigned char *)apak_jniArrayData(ARG(0), &total, &type);
+    if (!dst || off < 0 || len < 0 || off + len > total) { apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "read"); RETI(-1); return; }
+    size_t n = fread(dst + off, 1, (size_t)len, s->f);
+    RETI((int32_t)n);
+}
+IMPL(fis_available) {
+    Fis *s = apak_jniPayload(c->self); if (!s || !s->f) { RETI(0); return; }
+    long cur = ftell(s->f); fseek(s->f, 0, SEEK_END); long end = ftell(s->f); fseek(s->f, cur, SEEK_SET);
+    RETI((int32_t)(end - cur));
+}
+IMPL(fis_skip) { Fis *s = apak_jniPayload(c->self); if (!s || !s->f) { RETJ(0); return; } long n = (long)c->args[0].j; fseek(s->f, n, SEEK_CUR); RETJ(n); }
+IMPL(fis_close) { Fis *s = apak_jniPayload(c->self); if (s && s->f) { fclose(s->f); s->f = NULL; } }
+
+typedef struct { FILE *f; } Fos;
+IMPL(fos_init_str) { Fos *s = calloc(1, sizeof *s); const char *p = ARGS(0); if (p) s->f = fopen(p, "wb"); apak_jniSetPayload(c->self, s, free); }
+IMPL(fos_init_str_bool) { Fos *s = calloc(1, sizeof *s); const char *p = ARGS(0); const char *mode = c->args[1].z ? "ab" : "wb"; if (p) s->f = fopen(p, mode); apak_jniSetPayload(c->self, s, free); }
+IMPL(fos_init_file) { Fos *s = calloc(1, sizeof *s); const char *p = filePath(ARG(0)); if (p) s->f = fopen(p, "wb"); apak_jniSetPayload(c->self, s, free); }
+IMPL(fos_init_file_bool) { Fos *s = calloc(1, sizeof *s); const char *p = filePath(ARG(0)); const char *mode = c->args[1].z ? "ab" : "wb"; if (p) s->f = fopen(p, mode); apak_jniSetPayload(c->self, s, free); }
+IMPL(fos_write_int) { Fos *s = apak_jniPayload(c->self); if (s && s->f) fputc(c->args[0].i, s->f); }
+IMPL(fos_write_bytes) {
+    Fos *s = apak_jniPayload(c->self); if (!s || !s->f) return;
+    int32_t off = c->args[1].i, len = c->args[2].i, total; char type;
+    const unsigned char *data = (const unsigned char *)apak_jniArrayData(ARG(0), &total, &type);
+    if (!data || off < 0 || len < 0 || off + len > total) { apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "write"); return; }
+    fwrite(data + off, 1, (size_t)len, s->f);
+}
+IMPL(fos_write_bytes_all) {
+    Fos *s = apak_jniPayload(c->self); if (!s || !s->f) return;
+    int32_t total; char type;
+    const unsigned char *data = (const unsigned char *)apak_jniArrayData(ARG(0), &total, &type);
+    if (!data) return;
+    fwrite(data, 1, (size_t)total, s->f);
+}
+IMPL(fos_flush) { Fos *s = apak_jniPayload(c->self); if (s && s->f) fflush(s->f); }
+IMPL(fos_close) { Fos *s = apak_jniPayload(c->self); if (s && s->f) { fclose(s->f); s->f = NULL; } }
+
+typedef struct { ApakJObject *in; } Isr;
+IMPL(isr_init_stream) { Isr *s = calloc(1, sizeof *s); s->in = apak_jniRetain(ARG(0)); apak_jniSetPayload(c->self, s, free); }
+IMPL(isr_init_stream_charset) { Isr *s = calloc(1, sizeof *s); s->in = apak_jniRetain(ARG(0)); apak_jniSetPayload(c->self, s, free); }
+IMPL(isr_read) {
+    Isr *s = apak_jniPayload(c->self); if (!s || !s->in) { RETI(-1); return; }
+    ApakJValue ret;
+    if (apak_jniCallMethod(c->env, s->in, "read", "()I", NULL, &ret) == 0) RETI(ret.i);
+    else RETI(-1);
+}
+IMPL(isr_read_chars) {
+    Isr *s = apak_jniPayload(c->self); if (!s || !s->in) { RETI(-1); return; }
+    int32_t off = c->args[1].i, len = c->args[2].i, total; char type;
+    uint16_t *dst = (uint16_t *)apak_jniArrayData(ARG(0), &total, &type);
+    if (!dst || off < 0 || len < 0 || off + len > total) { apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "read"); RETI(-1); return; }
+    int n = 0;
+    while (n < len) {
+        ApakJValue ret;
+        if (apak_jniCallMethod(c->env, s->in, "read", "()I", NULL, &ret) != 0) break;
+        if (ret.i == -1) break;
+        dst[off + n++] = (uint16_t)ret.i;
+    }
+    if (n == 0) { RETI(-1); return; }
+    RETI(n);
+}
+IMPL(isr_ready) {
+    Isr *s = apak_jniPayload(c->self); if (!s || !s->in) { RETZ(0); return; }
+    ApakJValue ret;
+    if (apak_jniCallMethod(c->env, s->in, "available", "()I", NULL, &ret) == 0) RETZ(ret.i > 0);
+    else RETZ(0);
+}
+IMPL(isr_close) { Isr *s = apak_jniPayload(c->self); if (s && s->in) { ApakJValue ret; apak_jniCallMethod(c->env, s->in, "close", "()V", NULL, &ret); apak_jniRelease(s->in); s->in = NULL; } }
+
+typedef struct { ApakJObject *out; } Osw;
+IMPL(osw_init_stream) { Osw *s = calloc(1, sizeof *s); s->out = apak_jniRetain(ARG(0)); apak_jniSetPayload(c->self, s, free); }
+IMPL(osw_init_stream_charset) { Osw *s = calloc(1, sizeof *s); s->out = apak_jniRetain(ARG(0)); apak_jniSetPayload(c->self, s, free); }
+IMPL(osw_write_int) {
+    Osw *s = apak_jniPayload(c->self); if (!s || !s->out) return;
+    ApakJValue a; a.i = c->args[0].i;
+    apak_jniCallMethod(c->env, s->out, "write", "(I)V", &a, NULL);
+}
+IMPL(osw_write_str) {
+    Osw *s = apak_jniPayload(c->self); if (!s || !s->out) return;
+    const char *t = ARGS(0); if (!t) return;
+    size_t l = strlen(t);
+    unsigned char *b = malloc(l ? l : 1);
+    memcpy(b, t, l);
+    ApakJObject *arr = apak_jniNewArray('B', (int32_t)l, NULL);
+    if (arr && l) {
+        int32_t tot; char ty;
+        unsigned char *d = apak_jniArrayData(arr, &tot, &ty);
+        if (d) memcpy(d, b, l);
+    }
+    ApakJValue a; a.l = arr;
+    apak_jniCallMethod(c->env, s->out, "write", "([B)V", &a, NULL);
+    free(b);
+}
+IMPL(osw_write_chars) {
+    Osw *s = apak_jniPayload(c->self); if (!s || !s->out) return;
+    int32_t total; char type;
+    const uint16_t *d = (const uint16_t *)apak_jniArrayData(ARG(0), &total, &type);
+    if (!d) return;
+    unsigned char *b = malloc(total ? total : 1);
+    for (int i = 0; i < total; i++) b[i] = (unsigned char)d[i];
+    ApakJObject *arr = apak_jniNewArray('B', total, NULL);
+    if (arr && total) {
+        int32_t tot; char ty;
+        unsigned char *dd = apak_jniArrayData(arr, &tot, &ty);
+        if (dd) memcpy(dd, b, total);
+    }
+    ApakJValue a; a.l = arr;
+    apak_jniCallMethod(c->env, s->out, "write", "([B)V", &a, NULL);
+    free(b);
+}
+IMPL(osw_flush) { Osw *s = apak_jniPayload(c->self); if (s && s->out) { ApakJValue r; apak_jniCallMethod(c->env, s->out, "flush", "()V", NULL, &r); } }
+IMPL(osw_close) { Osw *s = apak_jniPayload(c->self); if (s && s->out) { ApakJValue r; apak_jniCallMethod(c->env, s->out, "close", "()V", NULL, &r); apak_jniRelease(s->out); s->out = NULL; } }
+IMPL(osw_write_chars_off) {
+    Osw *s = apak_jniPayload(c->self); if (!s || !s->out) return;
+    int32_t off = c->args[1].i, len = c->args[2].i, total; char type;
+    const uint16_t *d = (const uint16_t *)apak_jniArrayData(ARG(0), &total, &type);
+    if (!d || off < 0 || len < 0 || off + len > total) return;
+    unsigned char *b = malloc(len ? len : 1);
+    for (int i = 0; i < len; i++) b[i] = (unsigned char)d[off + i];
+    ApakJObject *arr = apak_jniNewArray('B', len, NULL);
+    if (arr && len) {
+        int32_t tot; char ty;
+        unsigned char *dd = apak_jniArrayData(arr, &tot, &ty);
+        if (dd) memcpy(dd, b, len);
+    }
+    ApakJValue a; a.l = arr;
+    apak_jniCallMethod(c->env, s->out, "write", "([B)V", &a, NULL);
+    free(b);
+}
+
+
+typedef struct { ApakJObject *out; int autoFlush; } Pw;
+IMPL(pw_init_writer) { Pw *p = calloc(1, sizeof *p); p->out = apak_jniRetain(ARG(0)); p->autoFlush = 0; apak_jniSetPayload(c->self, p, free); }
+IMPL(pw_init_writer_bool) { Pw *p = calloc(1, sizeof *p); p->out = apak_jniRetain(ARG(0)); p->autoFlush = c->args[1].z; apak_jniSetPayload(c->self, p, free); }
+IMPL(pw_init_stream) {
+    Pw *p = calloc(1, sizeof *p);
+    ApakJObject *osw = apak_jniNewInstance("java/io/OutputStreamWriter");
+    if (osw) { Osw *s = calloc(1, sizeof *s); s->out = apak_jniRetain(ARG(0)); apak_jniSetPayload(osw, s, free); }
+    p->out = apak_jniRetain(osw ? osw : ARG(0));
+    p->autoFlush = 0;
+    apak_jniSetPayload(c->self, p, free);
+}
+IMPL(pw_init_stream_bool) {
+    Pw *p = calloc(1, sizeof *p);
+    ApakJObject *osw = apak_jniNewInstance("java/io/OutputStreamWriter");
+    if (osw) { Osw *s = calloc(1, sizeof *s); s->out = apak_jniRetain(ARG(0)); apak_jniSetPayload(osw, s, free); }
+    p->out = apak_jniRetain(osw ? osw : ARG(0));
+    p->autoFlush = c->args[1].z;
+    apak_jniSetPayload(c->self, p, free);
+}
+IMPL(pw_init_str) {
+    Pw *p = calloc(1, sizeof *p);
+    ApakJObject *fos = apak_jniNewInstance("java/io/FileOutputStream");
+    if (fos) { Fos *f = calloc(1, sizeof *f); const char *pp = ARGS(0); if (pp) f->f = fopen(pp, "wb"); apak_jniSetPayload(fos, f, free); }
+    ApakJObject *osw = apak_jniNewInstance("java/io/OutputStreamWriter");
+    if (osw && fos) { Osw *s = calloc(1, sizeof *s); s->out = apak_jniRetain(fos); apak_jniSetPayload(osw, s, free); }
+    p->out = apak_jniRetain(osw ? osw : fos);
+    p->autoFlush = 0;
+    apak_jniSetPayload(c->self, p, free);
+}
+IMPL(pw_init_str_bool) {
+    Pw *p = calloc(1, sizeof *p);
+    ApakJObject *fos = apak_jniNewInstance("java/io/FileOutputStream");
+    if (fos) { Fos *f = calloc(1, sizeof *f); const char *pp = ARGS(0); const char *mode = c->args[1].z ? "ab" : "wb"; if (pp) f->f = fopen(pp, mode); apak_jniSetPayload(fos, f, free); }
+    ApakJObject *osw = apak_jniNewInstance("java/io/OutputStreamWriter");
+    if (osw && fos) { Osw *s = calloc(1, sizeof *s); s->out = apak_jniRetain(fos); apak_jniSetPayload(osw, s, free); }
+    p->out = apak_jniRetain(osw ? osw : fos);
+    p->autoFlush = c->args[1].z;
+    apak_jniSetPayload(c->self, p, free);
+}
+IMPL(pw_init_file) {
+    Pw *p = calloc(1, sizeof *p);
+    const char *pp = filePath(ARG(0));
+    ApakJObject *fos = apak_jniNewInstance("java/io/FileOutputStream");
+    if (fos) { Fos *f = calloc(1, sizeof *f); if (pp) f->f = fopen(pp, "wb"); apak_jniSetPayload(fos, f, free); }
+    ApakJObject *osw = apak_jniNewInstance("java/io/OutputStreamWriter");
+    if (osw && fos) { Osw *s = calloc(1, sizeof *s); s->out = apak_jniRetain(fos); apak_jniSetPayload(osw, s, free); }
+    p->out = apak_jniRetain(osw ? osw : fos);
+    p->autoFlush = 0;
+    apak_jniSetPayload(c->self, p, free);
+}
+static void pwWriteStr(Pw *p, ApakJCall *c, const char *t) {
+    if (!p || !p->out || !t) return;
+    ApakJValue a; a.l = apak_jniNewString(t);
+    apak_jniCallMethod(c->env, p->out, "write", "(Ljava/lang/String;)V", &a, NULL);
+}
+IMPL(pw_print_str) { Pw *p = apak_jniPayload(c->self); pwWriteStr(p, c, ARGS(0)); }
+IMPL(pw_print_int) { Pw *p = apak_jniPayload(c->self); char buf[64]; snprintf(buf, sizeof buf, "%d", c->args[0].i); pwWriteStr(p, c, buf); }
+IMPL(pw_print_long) { Pw *p = apak_jniPayload(c->self); char buf[64]; snprintf(buf, sizeof buf, "%lld", (long long)c->args[0].j); pwWriteStr(p, c, buf); }
+IMPL(pw_print_bool) { Pw *p = apak_jniPayload(c->self); pwWriteStr(p, c, c->args[0].z ? "true" : "false"); }
+IMPL(pw_print_char) { Pw *p = apak_jniPayload(c->self); char buf[2] = { (char)c->args[0].c, 0 }; pwWriteStr(p, c, buf); }
+IMPL(pw_print_float) { Pw *p = apak_jniPayload(c->self); char buf[64]; snprintf(buf, sizeof buf, "%g", c->args[0].f); pwWriteStr(p, c, buf); }
+IMPL(pw_print_double) { Pw *p = apak_jniPayload(c->self); char buf[64]; snprintf(buf, sizeof buf, "%g", c->args[0].d); pwWriteStr(p, c, buf); }
+IMPL(pw_print_chars) {
+    Pw *p = apak_jniPayload(c->self); if (!p) return;
+    int32_t total; char type;
+    const uint16_t *d = (const uint16_t *)apak_jniArrayData(ARG(0), &total, &type);
+    if (!d) return;
+    char *buf = malloc(total + 1);
+    for (int i = 0; i < total; i++) buf[i] = (char)d[i];
+    buf[total] = 0;
+    pwWriteStr(p, c, buf);
+    free(buf);
+}
+IMPL(pw_println) { Pw *p = apak_jniPayload(c->self); pwWriteStr(p, c, "\n"); if (p && p->autoFlush) { ApakJValue r; apak_jniCallMethod(c->env, p->out, "flush", "()V", NULL, &r); } }
+IMPL(pw_println_str) { Pw *p = apak_jniPayload(c->self); pwWriteStr(p, c, ARGS(0)); pwWriteStr(p, c, "\n"); if (p && p->autoFlush) { ApakJValue r; apak_jniCallMethod(c->env, p->out, "flush", "()V", NULL, &r); } }
+IMPL(pw_println_int) { pw_print_int(c); pw_println(c); }
+IMPL(pw_println_long) { pw_print_long(c); pw_println(c); }
+IMPL(pw_println_bool) { pw_print_bool(c); pw_println(c); }
+IMPL(pw_println_char) { pw_print_char(c); pw_println(c); }
+IMPL(pw_println_float) { pw_print_float(c); pw_println(c); }
+IMPL(pw_println_double) { pw_print_double(c); pw_println(c); }
+IMPL(pw_println_chars) { pw_print_chars(c); pw_println(c); }
+IMPL(pw_write_int) { Pw *p = apak_jniPayload(c->self); char buf[2] = { (char)c->args[0].i, 0 }; pwWriteStr(p, c, buf); }
+IMPL(pw_write_str) { Pw *p = apak_jniPayload(c->self); pwWriteStr(p, c, ARGS(0)); }
+IMPL(pw_write_chars) { pw_print_chars(c); }
+IMPL(pw_write_chars_off_len) {
+    Pw *p = apak_jniPayload(c->self); if (!p) return;
+    int32_t off = c->args[1].i, len = c->args[2].i, total; char type;
+    const uint16_t *d = (const uint16_t *)apak_jniArrayData(ARG(0), &total, &type);
+    if (!d || off < 0 || len < 0 || off + len > total) return;
+    char *buf = malloc(len + 1);
+    for (int i = 0; i < len; i++) buf[i] = (char)d[off + i];
+    buf[len] = 0;
+    pwWriteStr(p, c, buf);
+    free(buf);
+}
+IMPL(pw_flush) { Pw *p = apak_jniPayload(c->self); if (p && p->out) { ApakJValue r; apak_jniCallMethod(c->env, p->out, "flush", "()V", NULL, &r); } }
+IMPL(pw_close) { Pw *p = apak_jniPayload(c->self); if (p && p->out) { ApakJValue r; apak_jniCallMethod(c->env, p->out, "close", "()V", NULL, &r); apak_jniRelease(p->out); p->out = NULL; } }
+IMPL(pw_checkError) { RETZ(0); }
+
+
+/* ── java.io in-memory streams ────────────────────────────────────── */
+
+typedef struct { unsigned char *buf; size_t len, cap; } Baos;
+static void baosGrow(Baos *s, size_t need) {
+    if (s->cap >= need) return;
+    size_t n = s->cap ? s->cap * 2 : 64;
+    while (n < need) n *= 2;
+    s->buf = realloc(s->buf, n);
+    s->cap = n;
+}
+IMPL(baos_init) { Baos *s = calloc(1, sizeof *s); apak_jniSetPayload(c->self, s, free); }
+IMPL(baos_init_int) { Baos *s = calloc(1, sizeof *s); if (c->args[0].i > 0) baosGrow(s, (size_t)c->args[0].i); apak_jniSetPayload(c->self, s, free); }
+IMPL(baos_write_int) {
+    Baos *s = apak_jniPayload(c->self); if (!s) return;
+    baosGrow(s, s->len + 1); s->buf[s->len++] = (unsigned char)c->args[0].i;
+}
+IMPL(baos_write_bytes) {
+    Baos *s = apak_jniPayload(c->self); if (!s) return;
+    int32_t off = c->args[1].i, len = c->args[2].i, total;
+    char type;
+    const unsigned char *data = (const unsigned char *)apak_jniArrayData(ARG(0), &total, &type);
+    if (!data) { apak_jniThrow(c->env, "java/lang/NullPointerException", "write"); return; }
+    if (off < 0 || len < 0 || off > total - len) { apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "write"); return; }
+    baosGrow(s, s->len + (size_t)len);
+    memcpy(s->buf + s->len, data + off, (size_t)len); s->len += (size_t)len;
+}
+IMPL(baos_write_bytes_all) {
+    Baos *s = apak_jniPayload(c->self); if (!s) return;
+    int32_t total; char type;
+    const unsigned char *data = (const unsigned char *)apak_jniArrayData(ARG(0), &total, &type);
+    if (!data) { apak_jniThrow(c->env, "java/lang/NullPointerException", "write"); return; }
+    baosGrow(s, s->len + (size_t)total);
+    memcpy(s->buf + s->len, data, (size_t)total); s->len += (size_t)total;
+}
+IMPL(baos_toByteArray) {
+    Baos *s = apak_jniPayload(c->self);
+    size_t n = s ? s->len : 0;
+    ApakJObject *a = apak_jniNewArray('B', (int32_t)n, NULL);
+    if (a && n) {
+        int32_t l; char t;
+        unsigned char *d = apak_jniArrayData(a, &l, &t);
+        if (d && s->buf) memcpy(d, s->buf, n);
+    }
+    RETO(a);
+}
+IMPL(baos_toString) {
+    Baos *s = apak_jniPayload(c->self);
+    size_t n = s ? s->len : 0;
+    char *buf = malloc(n + 1);
+    if (s && s->buf) memcpy(buf, s->buf, n);
+    buf[n] = 0;
+    RETS(buf);
+    free(buf);
+}
+IMPL(baos_toStringCharset) {
+    Baos *s = apak_jniPayload(c->self);
+    size_t n = s ? s->len : 0;
+    char *buf = malloc(n + 1);
+    if (s && s->buf) memcpy(buf, s->buf, n);
+    buf[n] = 0;
+    RETS(buf);
+    free(buf);
+}
+IMPL(baos_size) { Baos *s = apak_jniPayload(c->self); RETI(s ? (int32_t)s->len : 0); }
+IMPL(baos_reset) { Baos *s = apak_jniPayload(c->self); if (s) s->len = 0; }
+IMPL(baos_close) { (void)c; }
+IMPL(baos_flush) { (void)c; }
+
+typedef struct { unsigned char *buf; size_t len, pos, mark; int marklimit; } Bais;
+IMPL(bais_init_bytes) {
+    int32_t total; char type;
+    const unsigned char *data = (const unsigned char *)apak_jniArrayData(ARG(0), &total, &type);
+    Bais *s = calloc(1, sizeof *s);
+    if (data && total > 0) { s->buf = malloc((size_t)total); memcpy(s->buf, data, (size_t)total); s->len = (size_t)total; }
+    apak_jniSetPayload(c->self, s, free);
+}
+IMPL(bais_init_bytes_off_len) {
+    int32_t total; char type;
+    const unsigned char *data = (const unsigned char *)apak_jniArrayData(ARG(0), &total, &type);
+    int32_t off = c->args[1].i, len = c->args[2].i;
+    Bais *s = calloc(1, sizeof *s);
+    if (data && off >= 0 && len >= 0 && off + len <= total) {
+        s->buf = malloc((size_t)len); memcpy(s->buf, data + off, (size_t)len); s->len = (size_t)len;
+    }
+    apak_jniSetPayload(c->self, s, free);
+}
+IMPL(bais_read) {
+    Bais *s = apak_jniPayload(c->self);
+    if (!s || s->pos >= s->len) { RETI(-1); return; }
+    RETI(s->buf[s->pos++]);
+}
+IMPL(bais_read_bytes) {
+    Bais *s = apak_jniPayload(c->self);
+    if (!s) { RETI(-1); return; }
+    int32_t off = c->args[1].i, len = c->args[2].i, total;
+    char type;
+    unsigned char *dst = (unsigned char *)apak_jniArrayData(ARG(0), &total, &type);
+    if (!dst) { apak_jniThrow(c->env, "java/lang/NullPointerException", "read"); RETI(-1); return; }
+    if (off < 0 || len < 0 || off > total - len) { apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "read"); RETI(-1); return; }
+    if (s->pos >= s->len) { RETI(-1); return; }
+    size_t avail = s->len - s->pos;
+    size_t n = (size_t)len < avail ? (size_t)len : avail;
+    memcpy(dst + off, s->buf + s->pos, n); s->pos += n;
+    RETI((int32_t)n);
+}
+IMPL(bais_available) { Bais *s = apak_jniPayload(c->self); RETI(s ? (int32_t)(s->len - s->pos) : 0); }
+IMPL(bais_skip) {
+    Bais *s = apak_jniPayload(c->self);
+    if (!s) { RETJ(0); return; }
+    long n = (long)c->args[0].j;
+    if (n <= 0) { RETJ(0); return; }
+    size_t avail = s->len - s->pos;
+    size_t sk = (size_t)n < avail ? (size_t)n : avail;
+    s->pos += sk; RETJ((int64_t)sk);
+}
+IMPL(bais_reset) { Bais *s = apak_jniPayload(c->self); if (s) s->pos = s->mark; }
+IMPL(bais_mark) { Bais *s = apak_jniPayload(c->self); if (s) { s->mark = s->pos; s->marklimit = c->args[0].i; } }
+IMPL(bais_markSupported) { RETZ(1); }
+IMPL(bais_close) { (void)c; }
+
+/* StringReader / StringWriter */
+typedef struct { char *str; size_t len, pos, mark; } Sr;
+IMPL(sr_init) {
+    Sr *s = calloc(1, sizeof *s);
+    const char *t = ARGS(0);
+    if (t) { s->str = strdup(t); s->len = strlen(t); }
+    apak_jniSetPayload(c->self, s, free);
+}
+IMPL(sr_read) {
+    Sr *s = apak_jniPayload(c->self);
+    if (!s || s->pos >= s->len) { RETI(-1); return; }
+    RETI((unsigned char)s->str[s->pos++]);
+}
+IMPL(sr_read_chars) {
+    Sr *s = apak_jniPayload(c->self);
+    if (!s) { RETI(-1); return; }
+    int32_t off = c->args[1].i, len = c->args[2].i, total;
+    char type;
+    uint16_t *dst = (uint16_t *)apak_jniArrayData(ARG(0), &total, &type);
+    if (!dst) { apak_jniThrow(c->env, "java/lang/NullPointerException", "read"); RETI(-1); return; }
+    if (off < 0 || len < 0 || off > total - len) { apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "read"); RETI(-1); return; }
+    size_t avail = s->len - s->pos;
+    size_t n = (size_t)len < avail ? (size_t)len : avail;
+    for (size_t i = 0; i < n; i++) dst[off + i] = (unsigned char)s->str[s->pos + i];
+    s->pos += n;
+    if (n == 0 && s->pos >= s->len) { RETI(-1); return; }
+    RETI((int32_t)n);
+}
+IMPL(sr_ready) { Sr *s = apak_jniPayload(c->self); RETZ(s && s->pos < s->len); }
+IMPL(sr_skip) {
+    Sr *s = apak_jniPayload(c->self);
+    if (!s) { RETJ(0); return; }
+    long n = (long)c->args[0].j;
+    if (n <= 0) { RETJ(0); return; }
+    size_t avail = s->len - s->pos;
+    size_t sk = (size_t)n < avail ? (size_t)n : avail;
+    s->pos += sk; RETJ((int64_t)sk);
+}
+IMPL(sr_reset) { Sr *s = apak_jniPayload(c->self); if (s) s->pos = s->mark; }
+IMPL(sr_mark) { Sr *s = apak_jniPayload(c->self); if (s) { s->mark = s->pos; } }
+IMPL(sr_markSupported) { RETZ(1); }
+IMPL(sr_close) { (void)c; }
+
+typedef struct { char *buf; size_t len, cap; } Sw;
+static void swGrow(Sw *s, size_t need) {
+    if (s->cap >= need) return;
+    size_t n = s->cap ? s->cap * 2 : 64;
+    while (n < need) n *= 2;
+    s->buf = realloc(s->buf, n); s->cap = n;
+}
+IMPL(sw_init) { Sw *s = calloc(1, sizeof *s); swGrow(s, 64); apak_jniSetPayload(c->self, s, free); }
+IMPL(sw_init_int) { Sw *s = calloc(1, sizeof *s); swGrow(s, (size_t)(c->args[0].i > 0 ? c->args[0].i : 1)); apak_jniSetPayload(c->self, s, free); }
+IMPL(sw_write_int) {
+    Sw *s = apak_jniPayload(c->self); if (!s) return;
+    swGrow(s, s->len + 2); s->buf[s->len++] = (char)c->args[0].i;
+}
+IMPL(sw_write_str) {
+    Sw *s = apak_jniPayload(c->self); if (!s) return;
+    const char *t = ARGS(0); if (!t) return;
+    size_t l = strlen(t); swGrow(s, s->len + l + 1);
+    memcpy(s->buf + s->len, t, l); s->len += l;
+}
+IMPL(sw_write_str_off_len) {
+    Sw *s = apak_jniPayload(c->self); if (!s) return;
+    const char *t = ARGS(0); if (!t) return;
+    int32_t off = c->args[1].i, len = c->args[2].i;
+    size_t tl = strlen(t);
+    if (off < 0 || len < 0 || (size_t)(off + len) > tl) return;
+    swGrow(s, s->len + (size_t)len + 1);
+    memcpy(s->buf + s->len, t + off, (size_t)len); s->len += (size_t)len;
+}
+IMPL(sw_write_chars) {
+    Sw *s = apak_jniPayload(c->self); if (!s) return;
+    int32_t total; char type;
+    const uint16_t *d = (const uint16_t *)apak_jniArrayData(ARG(0), &total, &type);
+    if (!d) return;
+    swGrow(s, s->len + (size_t)total + 1);
+    for (int i = 0; i < total; i++) s->buf[s->len++] = (char)d[i];
+}
+IMPL(sw_write_chars_off_len) {
+    Sw *s = apak_jniPayload(c->self); if (!s) return;
+    int32_t off = c->args[1].i, len = c->args[2].i, total; char type;
+    const uint16_t *d = (const uint16_t *)apak_jniArrayData(ARG(0), &total, &type);
+    if (!d || off < 0 || len < 0 || off + len > total) return;
+    swGrow(s, s->len + (size_t)len + 1);
+    for (int i = 0; i < len; i++) s->buf[s->len++] = (char)d[off + i];
+}
+IMPL(sw_append_csq) {
+    Sw *s = apak_jniPayload(c->self); if (!s) return;
+    const char *t = ARGS(0);
+    if (!t) return;
+    size_t l = strlen(t); swGrow(s, s->len + l + 1);
+    memcpy(s->buf + s->len, t, l); s->len += l;
+}
+IMPL(sw_append_char) {
+    Sw *s = apak_jniPayload(c->self); if (!s) return;
+    swGrow(s, s->len + 2); s->buf[s->len++] = (char)c->args[0].c;
+}
+IMPL(sw_toString) {
+    Sw *s = apak_jniPayload(c->self);
+    if (s && s->buf) { s->buf[s->len] = 0; RETS(s->buf); }
+    else RETS("");
+}
+IMPL(sw_flush) { (void)c; }
+IMPL(sw_close) { (void)c; }
+
+/* BufferedReader */
+static int readOneChar(ApakJCall *c, ApakJObject *r) {
+    if (!r) return -1;
+    ApakJClass *cls = apak_jniClassOf(r);
+    const char *cn = cls ? apak_jniClassName(cls) : "";
+    if (strstr(cn, "StringReader")) {
+        Sr *s = apak_jniPayload(r); if (!s || s->pos >= s->len) return -1;
+        return (unsigned char)s->str[s->pos++];
+    }
+    ApakJValue ret;
+    if (apak_jniCallMethod(c->env, r, "read", "()I", NULL, &ret) == 0) return ret.i;
+    return -1;
+}
+
+typedef struct { ApakJObject *in; char *buf; size_t bufPos, bufLen, bufCap; size_t mark; int marked, marklimit; } Br;
+IMPL(br_init) {
+    Br *b = calloc(1, sizeof *b); b->in = apak_jniRetain(ARG(0)); b->bufCap = 8192;
+    b->buf = malloc(b->bufCap);
+    apak_jniSetPayload(c->self, b, free);
+}
+IMPL(br_init_int) {
+    Br *b = calloc(1, sizeof *b); b->in = apak_jniRetain(ARG(0));
+    int sz = c->args[1].i > 1 ? c->args[1].i : 8192;
+    b->bufCap = (size_t)sz; b->buf = malloc(b->bufCap);
+    apak_jniSetPayload(c->self, b, free);
+}
+static int brFill(Br *b, ApakJCall *c) {
+    if (b->bufPos < b->bufLen) return 1;
+    int ch = readOneChar(c, b->in);
+    if (ch == -1) { b->bufLen = 0; b->bufPos = 0; return 0; }
+    b->buf[0] = (char)ch; b->bufLen = 1; b->bufPos = 0;
+    return 1;
+}
+IMPL(br_read) {
+    Br *b = apak_jniPayload(c->self);
+    if (!b) { RETI(-1); return; }
+    if (b->bufPos >= b->bufLen) {
+        if (!brFill(b, c)) { RETI(-1); return; }
+    }
+    RETI((unsigned char)b->buf[b->bufPos++]);
+}
+IMPL(br_read_chars) {
+    Br *b = apak_jniPayload(c->self);
+    if (!b) { RETI(-1); return; }
+    int32_t off = c->args[1].i, len = c->args[2].i, total;
+    char type;
+    uint16_t *dst = (uint16_t *)apak_jniArrayData(ARG(0), &total, &type);
+    if (!dst || off < 0 || len < 0 || off + len > total) { apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "read"); RETI(-1); return; }
+    int n = 0;
+    while (n < len) {
+        if (b->bufPos >= b->bufLen) {
+            if (!brFill(b, c)) break;
+        }
+        dst[off + n++] = (unsigned char)b->buf[b->bufPos++];
+    }
+    if (n == 0) { RETI(-1); return; }
+    RETI(n);
+}
+IMPL(br_readLine) {
+    Br *b = apak_jniPayload(c->self);
+    if (!b) { RETO(NULL); return; }
+    char *line = NULL; size_t lcap = 0, llen = 0;
+    int eof = 0;
+    for (;;) {
+        if (b->bufPos >= b->bufLen) {
+            if (!brFill(b, c)) { eof = 1; break; }
+        }
+        char ch = b->buf[b->bufPos++];
+        if (ch == '\n') break;
+        if (ch == '\r') {
+            if (b->bufPos >= b->bufLen) brFill(b, c);
+            if (b->bufPos < b->bufLen && b->buf[b->bufPos] == '\n') b->bufPos++;
+            break;
+        }
+        if (llen + 1 >= lcap) { lcap = lcap ? lcap * 2 : 64; line = realloc(line, lcap); }
+        line[llen++] = ch;
+    }
+    if (llen == 0 && eof) { free(line); RETO(NULL); return; }
+    if (!line) { line = malloc(1); }
+    line[llen] = 0;
+    RETS(line);
+    free(line);
+}
+IMPL(br_ready) {
+    Br *b = apak_jniPayload(c->self);
+    RETZ(b && (b->bufPos < b->bufLen));
+}
+IMPL(br_skip) {
+    Br *b = apak_jniPayload(c->self);
+    if (!b) { RETJ(0); return; }
+    long n = (long)c->args[0].j; long sk = 0;
+    while (sk < n) {
+        if (b->bufPos >= b->bufLen) { if (!brFill(b, c)) break; }
+        b->bufPos++; sk++;
+    }
+    RETJ(sk);
+}
+IMPL(br_reset) { Br *b = apak_jniPayload(c->self); if (b) b->bufPos = 0; }
+IMPL(br_mark) { Br *b = apak_jniPayload(c->self); if (b) { b->mark = b->bufPos; b->marked = 1; } }
+IMPL(br_markSupported) { RETZ(1); }
+IMPL(br_close) { Br *b = apak_jniPayload(c->self); if (b) { apak_jniRelease(b->in); b->in = NULL; } }
+
+/* BufferedWriter */
+typedef struct { ApakJObject *out; char *buf; size_t pos, cap; } Bw;
+IMPL(bw_init) { Bw *w = calloc(1, sizeof *w); w->out = apak_jniRetain(ARG(0)); w->cap = 8192; w->buf = malloc(w->cap); apak_jniSetPayload(c->self, w, free); }
+IMPL(bw_init_int) { Bw *w = calloc(1, sizeof *w); w->out = apak_jniRetain(ARG(0)); int sz = c->args[1].i > 1 ? c->args[1].i : 8192; w->cap = (size_t)sz; w->buf = malloc(w->cap); apak_jniSetPayload(c->self, w, free); }
+static void bwFlush(Bw *w, ApakJCall *c) {
+    if (!w || w->pos == 0) return;
+    w->buf[w->pos] = 0;
+    ApakJValue a; a.l = apak_jniNewString(w->buf);
+    apak_jniCallMethod(c->env, w->out, "write", "(Ljava/lang/String;)V", &a, NULL);
+    w->pos = 0;
+}
+IMPL(bw_write_int) {
+    Bw *w = apak_jniPayload(c->self); if (!w) return;
+    if (w->pos + 1 >= w->cap) bwFlush(w, c);
+    w->buf[w->pos++] = (char)c->args[0].i;
+}
+IMPL(bw_write_str) {
+    Bw *w = apak_jniPayload(c->self); if (!w) return;
+    const char *t = ARGS(0); if (!t) return;
+    size_t l = strlen(t);
+    if (w->pos + l >= w->cap) bwFlush(w, c);
+    memcpy(w->buf + w->pos, t, l); w->pos += l;
+}
+IMPL(bw_write_chars) {
+    Bw *w = apak_jniPayload(c->self); if (!w) return;
+    int32_t total; char type;
+    const uint16_t *d = (const uint16_t *)apak_jniArrayData(ARG(0), &total, &type);
+    if (!d) return;
+    if (w->pos + (size_t)total >= w->cap) bwFlush(w, c);
+    for (int i = 0; i < total; i++) w->buf[w->pos++] = (char)d[i];
+}
+IMPL(bw_newLine) {
+    Bw *w = apak_jniPayload(c->self); if (!w) return;
+    if (w->pos + 1 >= w->cap) bwFlush(w, c);
+    w->buf[w->pos++] = '\n';
+}
+IMPL(bw_flush) { Bw *w = apak_jniPayload(c->self); if (w) bwFlush(w, c); }
+IMPL(bw_close) { Bw *w = apak_jniPayload(c->self); if (w) { bwFlush(w, c); apak_jniRelease(w->out); w->out = NULL; } }
+
+/* ── method tables ─────────────────────────────────────────────────── */
+
+
 
 /* ── android.content ──────────────────────────────────────────────── */
 
@@ -3534,6 +4169,150 @@ IMPL(hashset_has_next) {
 #define M(n, s, f) { n, s, 0, f }
 #define END { NULL, NULL, 0, NULL }
 
+static const ApakJMethodDef kByteArrayOutputStream[] = {
+    M("<init>", "()V", baos_init), M("<init>", "(I)V", baos_init_int),
+    M("write", "(I)V", baos_write_int), M("write", "([B)V", baos_write_bytes_all),
+    M("write", "([BII)V", baos_write_bytes),
+    M("toByteArray", "()[B", baos_toByteArray),
+    M("toString", "()Ljava/lang/String;", baos_toString),
+    M("toString", "(Ljava/lang/String;)Ljava/lang/String;", baos_toStringCharset),
+    M("size", "()I", baos_size), M("reset", "()V", baos_reset),
+    M("close", "()V", baos_close), M("flush", "()V", baos_flush), END,
+};
+static const ApakJMethodDef kByteArrayInputStream[] = {
+    M("<init>", "([B)V", bais_init_bytes), M("<init>", "([BII)V", bais_init_bytes_off_len),
+    M("read", "()I", bais_read), M("read", "([B)V", bais_read_bytes),
+    M("read", "([BII)V", bais_read_bytes),
+    M("available", "()I", bais_available), M("skip", "(J)J", bais_skip),
+    M("reset", "()V", bais_reset), M("mark", "(I)V", bais_mark),
+    M("markSupported", "()Z", bais_markSupported), M("close", "()V", bais_close), END,
+};
+static const ApakJMethodDef kStringReader[] = {
+    M("<init>", "(Ljava/lang/String;)V", sr_init),
+    M("read", "()I", sr_read), M("read", "([C)V", sr_read_chars),
+    M("read", "([CII)V", sr_read_chars),
+    M("ready", "()Z", sr_ready), M("skip", "(J)J", sr_skip),
+    M("reset", "()V", sr_reset), M("mark", "(I)V", sr_mark),
+    M("markSupported", "()Z", sr_markSupported), M("close", "()V", sr_close), END,
+};
+static const ApakJMethodDef kStringWriter[] = {
+    M("<init>", "()V", sw_init), M("<init>", "(I)V", sw_init_int),
+    M("write", "(I)V", sw_write_int), M("write", "(Ljava/lang/String;)V", sw_write_str),
+    M("write", "(Ljava/lang/String;II)V", sw_write_str_off_len),
+    M("write", "([C)V", sw_write_chars), M("write", "([CII)V", sw_write_chars_off_len),
+    M("append", "(Ljava/lang/CharSequence;)Ljava/io/Writer;", sw_append_csq),
+    M("append", "(Ljava/lang/CharSequence;II)Ljava/io/Writer;", sw_append_csq),
+    M("append", "(C)Ljava/io/Writer;", sw_append_char),
+    M("toString", "()Ljava/lang/String;", sw_toString),
+    M("flush", "()V", sw_flush), M("close", "()V", sw_close), END,
+};
+static const ApakJMethodDef kBufferedReader[] = {
+    M("<init>", "(Ljava/io/Reader;)V", br_init),
+    M("<init>", "(Ljava/io/Reader;I)V", br_init_int),
+    M("read", "()I", br_read), M("read", "([C)V", br_read_chars),
+    M("read", "([CII)V", br_read_chars),
+    M("readLine", "()Ljava/lang/String;", br_readLine),
+    M("ready", "()Z", br_ready), M("skip", "(J)J", br_skip),
+    M("reset", "()V", br_reset), M("mark", "(I)V", br_mark),
+    M("markSupported", "()Z", br_markSupported), M("close", "()V", br_close), END,
+};
+static const ApakJMethodDef kBufferedWriter[] = {
+    M("<init>", "(Ljava/io/Writer;)V", bw_init),
+    M("<init>", "(Ljava/io/Writer;I)V", bw_init_int),
+    M("write", "(I)V", bw_write_int), M("write", "(Ljava/lang/String;)V", bw_write_str),
+    M("write", "([C)V", bw_write_chars), M("write", "([CII)V", bw_write_chars),
+    M("newLine", "()V", bw_newLine), M("flush", "()V", bw_flush),
+    M("close", "()V", bw_close), END,
+};
+/* base no-op tables */
+static const ApakJMethodDef kInputStream[] = { M("read", "()I", is_noop_read), M("close", "()V", io_close), END };
+static const ApakJMethodDef kOutputStream[] = { M("write", "(I)V", os_noop_write), M("flush", "()V", io_flush), M("close", "()V", io_close), END };
+static const ApakJMethodDef kReader[] = { M("read", "()I", reader_noop_read), M("close", "()V", io_close), END };
+static const ApakJMethodDef kWriter[] = { M("write", "(Ljava/lang/String;)V", writer_noop_write), M("flush", "()V", io_flush), M("close", "()V", io_close), END };
+static const ApakJMethodDef kCloseable[] = { M("close", "()V", io_close), END };
+static const ApakJMethodDef kFlushable[] = { M("flush", "()V", io_flush), END };
+static const ApakJMethodDef kAutoCloseable[] = { M("close", "()V", io_close), END };
+
+static const ApakJMethodDef kFileInputStream[] = {
+    M("<init>", "(Ljava/lang/String;)V", fis_init_str),
+    M("<init>", "(Ljava/io/File;)V", fis_init_file),
+    M("read", "()I", fis_read),
+    M("read", "([B)I", fis_read_bytes),
+    M("read", "([BII)I", fis_read_bytes),
+    M("available", "()I", fis_available),
+    M("skip", "(J)J", fis_skip),
+    M("close", "()V", fis_close),
+    END
+};
+static const ApakJMethodDef kFileOutputStream[] = {
+    M("<init>", "(Ljava/lang/String;)V", fos_init_str),
+    M("<init>", "(Ljava/lang/String;Z)V", fos_init_str_bool),
+    M("<init>", "(Ljava/io/File;)V", fos_init_file),
+    M("<init>", "(Ljava/io/File;Z)V", fos_init_file_bool),
+    M("write", "(I)V", fos_write_int),
+    M("write", "([B)V", fos_write_bytes_all),
+    M("write", "([BII)V", fos_write_bytes),
+    M("flush", "()V", fos_flush),
+    M("close", "()V", fos_close),
+    END
+};
+static const ApakJMethodDef kInputStreamReader[] = {
+    M("<init>", "(Ljava/io/InputStream;)V", isr_init_stream),
+    M("<init>", "(Ljava/io/InputStream;Ljava/lang/String;)V", isr_init_stream_charset),
+    M("read", "()I", isr_read),
+    M("read", "([C)I", isr_read_chars),
+    M("read", "([CII)I", isr_read_chars),
+    M("ready", "()Z", isr_ready),
+    M("close", "()V", isr_close),
+    END
+};
+static const ApakJMethodDef kOutputStreamWriter[] = {
+    M("<init>", "(Ljava/io/OutputStream;)V", osw_init_stream),
+    M("<init>", "(Ljava/io/OutputStream;Ljava/lang/String;)V", osw_init_stream_charset),
+    M("write", "(I)V", osw_write_int),
+    M("write", "(Ljava/lang/String;)V", osw_write_str),
+    M("write", "([C)V", osw_write_chars),
+    M("write", "([CII)V", osw_write_chars_off),
+    M("flush", "()V", osw_flush),
+    M("close", "()V", osw_close),
+    END
+};
+static const ApakJMethodDef kPrintWriter[] = {
+    M("<init>", "(Ljava/io/Writer;)V", pw_init_writer),
+    M("<init>", "(Ljava/io/Writer;Z)V", pw_init_writer_bool),
+    M("<init>", "(Ljava/io/OutputStream;)V", pw_init_stream),
+    M("<init>", "(Ljava/io/OutputStream;Z)V", pw_init_stream_bool),
+    M("<init>", "(Ljava/lang/String;)V", pw_init_str),
+    M("<init>", "(Ljava/lang/String;Z)V", pw_init_str_bool),
+    M("<init>", "(Ljava/io/File;)V", pw_init_file),
+    M("print", "(Ljava/lang/String;)V", pw_print_str),
+    M("print", "(I)V", pw_print_int),
+    M("print", "(J)V", pw_print_long),
+    M("print", "(Z)V", pw_print_bool),
+    M("print", "(C)V", pw_print_char),
+    M("print", "(F)V", pw_print_float),
+    M("print", "(D)V", pw_print_double),
+    M("print", "([C)V", pw_print_chars),
+    M("println", "()V", pw_println),
+    M("println", "(Ljava/lang/String;)V", pw_println_str),
+    M("println", "(I)V", pw_println_int),
+    M("println", "(J)V", pw_println_long),
+    M("println", "(Z)V", pw_println_bool),
+    M("println", "(C)V", pw_println_char),
+    M("println", "(F)V", pw_println_float),
+    M("println", "(D)V", pw_println_double),
+    M("println", "([C)V", pw_println_chars),
+    M("write", "(I)V", pw_write_int),
+    M("write", "(Ljava/lang/String;)V", pw_write_str),
+    M("write", "([C)V", pw_write_chars),
+    M("write", "([CII)V", pw_write_chars_off_len),
+    M("flush", "()V", pw_flush),
+    M("close", "()V", pw_close),
+    M("checkError", "()Z", pw_checkError),
+    END
+};
+
+
 static const ApakJMethodDef kHashSet[] = {
     M("<init>", "()V", hashset_init), M("<init>", "(I)V", hashset_init),
     M("<init>", "(IF)V", hashset_init),
@@ -5241,6 +6020,7 @@ IMPL(long_toString) {
     snprintf(b, sizeof b, "%lld", (long long)c->args[0].j);
     RETS(b);
 }
+
 IMPL(bool_toString) {
     RETS(c->args[0].z ? "true" : "false");
 }
@@ -6854,6 +7634,11 @@ IMPL(arr_sortObj) {
     }
 }
 
+/* forward decls for new helpers defined later */
+static void arr_bsInt(ApakJCall *c); static void arr_bsLong(ApakJCall *c); static void arr_bsChar(ApakJCall *c);
+static void arr_bsFloat(ApakJCall *c); static void arr_bsDouble(ApakJCall *c); static void arr_bsByte(ApakJCall *c);
+static void arr_bsShort(ApakJCall *c); static void arr_bsBool(ApakJCall *c); static void arr_bsObj(ApakJCall *c);
+static void arr_deepToString(ApakJCall *c); static void arr_deepEquals(ApakJCall *c); static void arr_asList(ApakJCall *c);
 static const ApakJMethodDef kArrays[] = {
     S("toString", "([I)Ljava/lang/String;", arr_tsInt),
     S("toString", "([J)Ljava/lang/String;", arr_tsLong),
@@ -6886,7 +7671,16 @@ static const ApakJMethodDef kArrays[] = {
     S("sort", "([I)V", arr_sortInt), S("sort", "([J)V", arr_sortLong),
     S("sort", "([C)V", arr_sortChar), S("sort", "([F)V", arr_sortFloat),
     S("sort", "([D)V", arr_sortDouble), S("sort", "([B)V", arr_sortByte),
-    S("sort", "([S)V", arr_sortShort), S("sort", "([Ljava/lang/Object;)V", arr_sortObj),
+    S("sort", "([S)V", arr_sortShort),     S("sort", "([Ljava/lang/Object;)V", arr_sortObj),
+    S("binarySearch", "([II)I", arr_bsInt), S("binarySearch", "([JJ)I", arr_bsLong),
+    S("binarySearch", "([CC)I", arr_bsChar), S("binarySearch", "([FF)I", arr_bsFloat),
+    S("binarySearch", "([DD)I", arr_bsDouble), S("binarySearch", "([BB)I", arr_bsByte),
+    S("binarySearch", "([SS)I", arr_bsShort), S("binarySearch", "([ZZ)I", arr_bsBool),
+    S("binarySearch", "([Ljava/lang/Object;Ljava/lang/Object;)I", arr_bsObj),
+    S("binarySearch", "([Ljava/lang/Object;Ljava/lang/Object;Ljava/util/Comparator;)I", arr_bsObj),
+    S("deepToString", "([Ljava/lang/Object;)Ljava/lang/String;", arr_deepToString),
+    S("deepEquals", "([Ljava/lang/Object;[Ljava/lang/Object;)Z", arr_deepEquals),
+    S("asList", "([Ljava/lang/Object;)Ljava/util/List;", arr_asList),
     END,
 };
 static const ApakJMethodDef kString[] = {
@@ -6956,6 +7750,7 @@ static const ApakJMethodDef kInteger[] = {
     S("valueOf", "(I)Ljava/lang/Integer;", int_valueOf), M("<init>", "(I)V", int_init),
     M("intValue", "()I", int_intValue), M("longValue", "()J", int_longValue),
     M("floatValue", "()F", int_floatValue), M("doubleValue", "()D", int_doubleValue),
+    M("byteValue", "()B", int_byteValue), M("shortValue", "()S", int_shortValue),
     M("equals", "(Ljava/lang/Object;)Z", int_equals), M("hashCode", "()I", int_hash),
     S("parseInt", "(Ljava/lang/String;)I", int_parse), S("parseInt", "(Ljava/lang/String;I)I", int_parseRadix),
     S("valueOf", "(Ljava/lang/String;)Ljava/lang/Integer;", int_fromText),
@@ -6968,6 +7763,8 @@ static const ApakJMethodDef kInteger[] = {
 static const ApakJMethodDef kLong[] = {
     S("valueOf", "(J)Ljava/lang/Long;", long_valueOf), M("<init>", "(J)V", int_init),
     M("longValue", "()J", long_longValue), M("intValue", "()I", long_intValue),
+    M("floatValue", "()F", long_floatValue), M("doubleValue", "()D", long_doubleValue),
+    M("byteValue", "()B", long_byteValue), M("shortValue", "()S", long_shortValue),
     M("equals", "(Ljava/lang/Object;)Z", long_equals), M("hashCode", "()I", long_hash),
     M("toString", "()Ljava/lang/String;", long_toStringSelf),
     S("parseLong", "(Ljava/lang/String;)J", long_parse),
@@ -6990,6 +7787,9 @@ static const ApakJMethodDef kBoolean[] = {
 static const ApakJMethodDef kFloat[] = {
     S("valueOf", "(F)Ljava/lang/Float;", float_valueOf), M("<init>", "(F)V", int_init),
     M("floatValue", "()F", float_value),
+    M("intValue", "()I", float_intValue), M("longValue", "()J", float_longValue),
+    M("doubleValue", "()D", float_doubleValue), M("byteValue", "()B", float_byteValue),
+    M("shortValue", "()S", float_shortValue),
     M("equals", "(Ljava/lang/Object;)Z", float_equals), M("hashCode", "()I", float_hash),
     M("toString", "()Ljava/lang/String;", float_toStringSelf),
     S("parseFloat", "(Ljava/lang/String;)F", float_parse),
@@ -6999,6 +7799,9 @@ static const ApakJMethodDef kFloat[] = {
 static const ApakJMethodDef kDouble[] = {
     S("valueOf", "(D)Ljava/lang/Double;", double_valueOf), M("<init>", "(D)V", int_init),
     M("doubleValue", "()D", double_value),
+    M("intValue", "()I", double_intValue), M("longValue", "()J", double_longValue),
+    M("floatValue", "()F", double_floatValue), M("byteValue", "()B", double_byteValue),
+    M("shortValue", "()S", double_shortValue),
     M("equals", "(Ljava/lang/Object;)Z", double_equals), M("hashCode", "()I", double_hash),
     M("toString", "()Ljava/lang/String;", double_toStringSelf),
     S("parseDouble", "(Ljava/lang/String;)D", double_parse),
@@ -7620,6 +8423,2165 @@ static const ApakJFieldDef kEnvironmentFields[] = {
     SF("DIRECTORY_SCREENSHOTS", "Ljava/lang/String;"), SF("DIRECTORY_AUDIOBOOKS", "Ljava/lang/String;"), FEND,
 };
 
+/* ── java.util.Objects ──────────────────────────────────────────────── */
+IMPL(objs_equals) {
+    ApakJObject *a = ARG(0), *b = ARG(1);
+    int r;
+    if (a == b) { RETZ(1); return; }
+    if (!a || !b) { RETZ(0); return; }
+    {
+        ApakJValue rv; memset(&rv, 0, sizeof rv);
+        ApakJValue av; av.l = b;
+        if (apak_jniCallMethod(c->env, a, "equals", "(Ljava/lang/Object;)Z", &av, &rv) == 0)
+            r = rv.z;
+        else r = 0;
+    }
+    RETZ(r);
+}
+IMPL(objs_deepEquals) {
+    ApakJObject *a = ARG(0), *b = ARG(1);
+    int la, lb, i;
+    char ta, tb;
+    void *da, *db;
+    if (a == b) { RETZ(1); return; }
+    if (!a || !b) { RETZ(0); return; }
+    da = apak_jniArrayData(a, &la, &ta);
+    db = apak_jniArrayData(b, &lb, &tb);
+    if (da && db) {
+        if (la != lb || ta != tb) { RETZ(0); return; }
+        if (ta == 'L') {
+            ApakJObject **pa = da, **pb = db;
+            for (i = 0; i < la; i++) {
+                ApakJCall sub; memset(&sub, 0, sizeof sub);
+                sub.env = c->env; sub.self = NULL;
+                /* recurse via objs_deepEquals */
+                ApakJValue va, vb, vr; memset(&va,0,sizeof va); memset(&vb,0,sizeof vb); memset(&vr,0,sizeof vr);
+                va.l = pa[i]; vb.l = pb[i];
+                /* call recursively by invoking the impl directly */
+                {
+                    ApakJCall cc; ApakJValue va[2]; memset(&cc, 0, sizeof cc); memset(va, 0, sizeof va);
+                    va[0].l = pa[i]; va[1].l = pb[i];
+                    cc.env = c->env; cc.args = va; cc.nargs = 2;
+                    objs_deepEquals(&cc);
+                    if (!cc.ret.z) { RETZ(0); return; }
+                }
+            }
+            RETZ(1); return;
+        }
+        /* primitive arrays: memcmp */
+        if (memcmp(da, db, (size_t)la * (ta=='J'||ta=='D'?8:ta=='F'||ta=='I'?4:ta=='S'||ta=='C'?2:1)) == 0) RETZ(1);
+        else RETZ(0);
+        return;
+    }
+    /* non-arrays: fall back to equals */
+    {
+        ApakJValue rv; memset(&rv, 0, sizeof rv);
+        ApakJValue av; av.l = b;
+        if (apak_jniCallMethod(c->env, a, "equals", "(Ljava/lang/Object;)Z", &av, &rv) == 0)
+            RETZ(rv.z);
+        else RETZ(0);
+    }
+}
+IMPL(objs_hashCode) {
+    ApakJObject *o = ARG(0);
+    if (!o) { RETI(0); return; }
+    {
+        ApakJValue rv; memset(&rv, 0, sizeof rv);
+        if (apak_jniCallMethod(c->env, o, "hashCode", "()I", NULL, &rv) == 0) RETI(rv.i);
+        else RETI(0);
+    }
+}
+IMPL(objs_hash) {
+    /* varargs: Object[] */
+    ApakJObject *arr = ARG(0);
+    int len = 0, i;
+    int h = 1;
+    void *d; char t;
+    d = arr ? apak_jniArrayData(arr, &len, &t) : NULL;
+    if (d && t == 'L') {
+        ApakJObject **p = d;
+        for (i = 0; i < len; i++) {
+            int hc = 0;
+            if (p[i]) {
+                ApakJValue rv; memset(&rv,0,sizeof rv);
+                if (apak_jniCallMethod(c->env, p[i], "hashCode", "()I", NULL, &rv)==0) hc = rv.i;
+            }
+            h = h * 31 + hc;
+        }
+    }
+    RETI(h);
+}
+IMPL(objs_toString) {
+    ApakJObject *o = ARG(0);
+    if (!o) { RETS("null"); return; }
+    {
+        ApakJValue rv; memset(&rv, 0, sizeof rv);
+        if (apak_jniCallMethod(c->env, o, "toString", "()Ljava/lang/String;", NULL, &rv) == 0 && rv.l) {
+            c->ret.l = rv.l; return;
+        }
+    }
+    RETS("null");
+}
+IMPL(objs_toStringDefault) {
+    ApakJObject *o = ARG(0); const char *def = ARGS(1);
+    if (!o) { RETS(def ? def : "null"); return; }
+    {
+        ApakJValue rv; memset(&rv, 0, sizeof rv);
+        if (apak_jniCallMethod(c->env, o, "toString", "()Ljava/lang/String;", NULL, &rv) == 0 && rv.l) {
+            c->ret.l = rv.l; return;
+        }
+    }
+    RETS(def ? def : "null");
+}
+IMPL(objs_requireNonNull) {
+    ApakJObject *o = ARG(0);
+    if (!o) { apak_jniThrow(c->env, "java/lang/NullPointerException", "Objects.requireNonNull"); RETO(NULL); return; }
+    RETO(o);
+}
+IMPL(objs_requireNonNullMsg) {
+    ApakJObject *o = ARG(0); const char *m = ARGS(1);
+    if (!o) { apak_jniThrow(c->env, "java/lang/NullPointerException", m ? m : "Objects.requireNonNull"); RETO(NULL); return; }
+    RETO(o);
+}
+IMPL(objs_requireNonNullSupplier) {
+    ApakJObject *o = ARG(0), *sup = ARG(1);
+    if (!o) {
+        const char *m = NULL;
+        if (sup) {
+            ApakJValue rv; memset(&rv, 0, sizeof rv);
+            if (apak_jniCallMethod(c->env, sup, "get", "()Ljava/lang/Object;", NULL, &rv) == 0 && rv.l) {
+                /* toString the returned object */
+                ApakJValue rv2; memset(&rv2, 0, sizeof rv2);
+                if (apak_jniCallMethod(c->env, (ApakJObject*)rv.l, "toString", "()Ljava/lang/String;", NULL, &rv2)==0 && rv2.l)
+                    m = apak_jniStringUtf((ApakJObject*)rv2.l);
+            }
+        }
+        apak_jniThrow(c->env, "java/lang/NullPointerException", m ? m : "Objects.requireNonNull");
+        RETO(NULL); return;
+    }
+    RETO(o);
+}
+IMPL(objs_compare) {
+    ApakJObject *a = ARG(0), *b = ARG(1), *cmp = ARG(2);
+    if (!cmp) { apak_jniThrow(c->env, "java/lang/NullPointerException", "comparator"); RETI(0); return; }
+    {
+        ApakJValue args[2], rv; memset(args,0,sizeof args); memset(&rv,0,sizeof rv);
+        args[0].l = a; args[1].l = b;
+        if (apak_jniCallMethod(c->env, cmp, "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I", args, &rv)==0)
+            RETI(rv.i);
+        else RETI(0);
+    }
+}
+IMPL(objs_isNull) { RETZ(ARG(0) == NULL); }
+IMPL(objs_nonNull) { RETZ(ARG(0) != NULL); }
+IMPL(objs_checkIndex) {
+    int32_t idx = c->args[0].i, len = c->args[1].i;
+    if (idx < 0 || idx >= len) { apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "checkIndex"); RETI(0); return; }
+    RETI(idx);
+}
+IMPL(objs_checkFromToIndex) {
+    int32_t f = c->args[0].i, t = c->args[1].i, len = c->args[2].i;
+    if (f < 0 || t < f || t > len) { apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "checkFromToIndex"); RETI(0); return; }
+    RETI(f);
+}
+IMPL(objs_checkFromIndexSize) {
+    int32_t f = c->args[0].i, sz = c->args[1].i, len = c->args[2].i;
+    if (f < 0 || sz < 0 || (long)f + sz > len) { apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "checkFromIndexSize"); RETI(0); return; }
+    RETI(f);
+}
+
+static const ApakJMethodDef kObjects[] = {
+    S("equals", "(Ljava/lang/Object;Ljava/lang/Object;)Z", objs_equals),
+    S("deepEquals", "(Ljava/lang/Object;Ljava/lang/Object;)Z", objs_deepEquals),
+    S("hashCode", "(Ljava/lang/Object;)I", objs_hashCode),
+    S("hash", "([Ljava/lang/Object;)I", objs_hash),
+    S("toString", "(Ljava/lang/Object;)Ljava/lang/String;", objs_toString),
+    S("toString", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/String;", objs_toStringDefault),
+    S("requireNonNull", "(Ljava/lang/Object;)Ljava/lang/Object;", objs_requireNonNull),
+    S("requireNonNull", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;", objs_requireNonNullMsg),
+    S("requireNonNull", "(Ljava/lang/Object;Ljava/util/function/Supplier;)Ljava/lang/Object;", objs_requireNonNullSupplier),
+    S("compare", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/Comparator;)I", objs_compare),
+    S("isNull", "(Ljava/lang/Object;)Z", objs_isNull),
+    S("nonNull", "(Ljava/lang/Object;)Z", objs_nonNull),
+    S("checkIndex", "(II)I", objs_checkIndex),
+    S("checkFromToIndex", "(III)I", objs_checkFromToIndex),
+    S("checkFromIndexSize", "(III)I", objs_checkFromIndexSize), END,
+};
+
+/* ── java.util.Arrays enhancements ─────────────────────────────────── */
+/* binary search for int arrays */
+IMPL(arr_bsInt) {
+    ApakJObject *a = ARG(0); int key = c->args[1].i;
+    int lo = 0, hi, mid; int32_t len; char t; void *d;
+    d = a ? apak_jniArrayData(a, &len, &t) : NULL;
+    if (!d || t != 'I') { RETI(-1); return; }
+    hi = len - 1;
+    while (lo <= hi) {
+        mid = (lo + hi) / 2;
+        if (((int*)d)[mid] == key) { RETI(mid); return; }
+        if (((int*)d)[mid] < key) lo = mid + 1; else hi = mid - 1;
+    }
+    RETI(-(lo + 1));
+}
+IMPL(arr_bsLong) {
+    ApakJObject *a = ARG(0); int64_t key = c->args[1].j; /* careful: arg layout */
+    /* args: a, key(long takes 2 regs) — but here c->args[1].j */
+    int lo=0, hi, mid; int32_t len; char t; void *d; int64_t *p;
+    d = a ? apak_jniArrayData(a, &len, &t) : NULL;
+    if (!d || t != 'J') { RETI(-1); return; }
+    p = d; hi = len-1;
+    while (lo <= hi) {
+        mid = (lo+hi)/2;
+        if (p[mid]==key){RETI(mid);return;}
+        if (p[mid]<key) lo=mid+1; else hi=mid-1;
+    }
+    RETI(-(lo+1));
+}
+IMPL(arr_bsChar) {
+    ApakJObject *a = ARG(0); uint16_t key = (uint16_t)c->args[1].i;
+    int lo=0,hi,mid; int32_t len; char t; void *d; uint16_t *p;
+    d = a ? apak_jniArrayData(a,&len,&t):NULL;
+    if(!d||t!='C'){RETI(-1);return;}
+    p=d; hi=len-1;
+    while(lo<=hi){mid=(lo+hi)/2; if(p[mid]==key){RETI(mid);return;} if(p[mid]<key)lo=mid+1;else hi=mid-1;}
+    RETI(-(lo+1));
+}
+IMPL(arr_bsByte) {
+    ApakJObject *a = ARG(0); signed char key = (signed char)c->args[1].i;
+    int lo=0,hi,mid; int32_t len; char t; void *d; signed char *p;
+    d = a ? apak_jniArrayData(a,&len,&t):NULL;
+    if(!d||t!='B'){RETI(-1);return;}
+    p=d; hi=len-1;
+    while(lo<=hi){mid=(lo+hi)/2; if(p[mid]==key){RETI(mid);return;} if(p[mid]<key)lo=mid+1;else hi=mid-1;}
+    RETI(-(lo+1));
+}
+IMPL(arr_bsShort) {
+    ApakJObject *a = ARG(0); short key = (short)c->args[1].i;
+    int lo=0,hi,mid; int32_t len; char t; void *d; short *p;
+    d = a ? apak_jniArrayData(a,&len,&t):NULL;
+    if(!d||t!='S'){RETI(-1);return;}
+    p=d; hi=len-1;
+    while(lo<=hi){mid=(lo+hi)/2; if(p[mid]==key){RETI(mid);return;} if(p[mid]<key)lo=mid+1;else hi=mid-1;}
+    RETI(-(lo+1));
+}
+IMPL(arr_bsFloat) {
+    ApakJObject *a = ARG(0); float key = c->args[1].f;
+    int lo=0,hi,mid; int32_t len; char t; void *d; float *p;
+    d = a ? apak_jniArrayData(a,&len,&t):NULL;
+    if(!d||t!='F'){RETI(-1);return;}
+    p=d; hi=len-1;
+    while(lo<=hi){mid=(lo+hi)/2; if(p[mid]==key){RETI(mid);return;} if(p[mid]<key)lo=mid+1;else hi=mid-1;}
+    RETI(-(lo+1));
+}
+IMPL(arr_bsDouble) {
+    ApakJObject *a = ARG(0); double key = c->args[1].d;
+    int lo=0,hi,mid; int32_t len; char t; void *d; double *p;
+    d = a ? apak_jniArrayData(a,&len,&t):NULL;
+    if(!d||t!='D'){RETI(-1);return;}
+    p=d; hi=len-1;
+    while(lo<=hi){mid=(lo+hi)/2; if(p[mid]==key){RETI(mid);return;} if(p[mid]<key)lo=mid+1;else hi=mid-1;}
+    RETI(-(lo+1));
+}
+IMPL(arr_bsBool) {
+    ApakJObject *a = ARG(0); int key = c->args[1].i ? 1 : 0;
+    int lo=0,hi,mid; int32_t len; char t; void *d; signed char *p;
+    d = a ? apak_jniArrayData(a,&len,&t):NULL;
+    if(!d||t!='Z'){RETI(-1);return;}
+    p=d; hi=len-1;
+    while(lo<=hi){mid=(lo+hi)/2; if((p[mid]?1:0)==key){RETI(mid);return;} if((p[mid]?1:0)<key)lo=mid+1;else hi=mid-1;}
+    RETI(-(lo+1));
+}
+IMPL(arr_bsObj) {
+    /* binarySearch(Object[], Object) and (Object[], Object, Comparator) */
+    ApakJObject *a = ARG(0), *key = ARG(1);
+    ApakJObject *cmp = (c->nargs >= 3) ? ARG(2) : NULL;
+    int lo=0, hi, mid; int32_t len; char t; void *d;
+    d = a ? apak_jniArrayData(a,&len,&t):NULL;
+    if(!d||t!='L'){RETI(-1);return;}
+    hi=len-1;
+    while(lo<=hi){
+        int r; ApakJObject *m = ((ApakJObject**)d)[mid=(lo+hi)/2];
+        if (cmp) {
+            ApakJValue args[2], rv; memset(args,0,sizeof args); memset(&rv,0,sizeof rv);
+            args[0].l = m; args[1].l = key;
+            if (apak_jniCallMethod(c->env, cmp, "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I", args, &rv)!=0) { RETI(-1); return; }
+            r = rv.i;
+        } else {
+            /* natural: toString compare */
+            /* use equals first */
+            if (m == key) { r = 0; }
+            else if (!m || !key) { r = (m?1:-1); }
+            else {
+                ApakJValue rv1, rv2; memset(&rv1,0,sizeof rv1); memset(&rv2,0,sizeof rv2);
+                if (apak_jniCallMethod(c->env, m, "toString", "()Ljava/lang/String;", NULL, &rv1)==0 && rv1.l &&
+                    apak_jniCallMethod(c->env, key, "toString", "()Ljava/lang/String;", NULL, &rv2)==0 && rv2.l) {
+                    const char *s1 = apak_jniStringUtf((ApakJObject*)rv1.l);
+                    const char *s2 = apak_jniStringUtf((ApakJObject*)rv2.l);
+                    r = strcmp(s1?s1:"", s2?s2:"");
+                } else r = 0;
+            }
+        }
+        if (r==0){RETI(mid);return;}
+        if (r<0) lo=mid+1; else hi=mid-1;
+    }
+    RETI(-(lo+1));
+}
+IMPL(arr_deepToString) {
+    /* recursive */
+    /* use a helper closure via function pointer? We'll inline recursion with a stack-based approach: implement iterative not feasible. Use recursion via a static helper. */
+    /* delegate to a recursive helper declared below */
+    /* placeholder: call arr_tsObj for top level, but recurse for nested arrays */
+    jsb s; memset(&s,0,sizeof s);
+    /* We'll implement recursive via a local recursive function using a pointer */
+    /* For simplicity, handle one level of nesting */
+    {
+        ApakJObject *a = ARG(0);
+        int len=0; char t; void *d;
+        d = a ? apak_jniArrayData(a,&len,&t):NULL;
+        fprintf(stderr, "DEEPSTR len=%d t=%c d=%p\n", len, t, (void*)d); fflush(stderr);
+        jsbPutUtf8(&s,"[");
+        if (d && t=='L') {
+            ApakJObject **p = d; int i;
+            for (i=0;i<len;i++) {
+                if (i) jsbPutUtf8(&s,", ");
+                if (!p[i]) jsbPutUtf8(&s,"null");
+                else if (apak_jniStringUtf(p[i]) != NULL) {
+                    const char *x = apak_jniStringUtf(p[i]);
+                    jsbPutUtf8(&s, x?x:"null");
+                } else {
+                    ApakJValue rv; memset(&rv,0,sizeof rv);
+                    if (apak_jniCallMethod(c->env, p[i], "toString", "()Ljava/lang/String;", NULL, &rv)==0 && rv.l) {
+                        const char *x = apak_jniStringUtf((ApakJObject*)rv.l);
+                        jsbPutUtf8(&s, x?x:"null");
+                    } else jsbPutUtf8(&s,"null");
+                }
+            }
+        } else if (d) {
+            /* primitive array: build via existing toString by delegating */
+            /* Just use arr_ts* via call? We'll format manually for int */
+            /* Delegate to a temporary: reuse arr_tsInt etc. by calling them is complex; instead format ints */
+            if (t=='I') { int *p=d; int i; for(i=0;i<len;i++){char b[32]; if(i)jsbPutUtf8(&s,", "); snprintf(b,sizeof b,"%d",p[i]); jsbPutUtf8(&s,b);} }
+            else if (t=='J') { long long *p=d; int i; for(i=0;i<len;i++){char b[32]; if(i)jsbPutUtf8(&s,", "); snprintf(b,sizeof b,"%lld",p[i]); jsbPutUtf8(&s,b);} }
+            else if (t=='D') { double *p=d; int i; for(i=0;i<len;i++){char b[32]; if(i)jsbPutUtf8(&s,", "); snprintf(b,sizeof b,"%g",p[i]); jsbPutUtf8(&s,b);} }
+            else if (t=='F') { float *p=d; int i; for(i=0;i<len;i++){char b[32]; if(i)jsbPutUtf8(&s,", "); snprintf(b,sizeof b,"%g",(double)p[i]); jsbPutUtf8(&s,b);} }
+            else if (t=='C') { uint16_t *p=d; int i; for(i=0;i<len;i++){char b[8]; if(i)jsbPutUtf8(&s,", "); snprintf(b,sizeof b,"%c",(int)p[i]); jsbPutUtf8(&s,b);} }
+            else if (t=='Z') { signed char *p=d; int i; for(i=0;i<len;i++){if(i)jsbPutUtf8(&s,", "); jsbPutUtf8(&s, p[i] ? "true" : "false");} }
+            else if (t=='B') { signed char *p=d; int i; for(i=0;i<len;i++){char b[8]; if(i)jsbPutUtf8(&s,", "); snprintf(b,sizeof b,"%d",p[i]); jsbPutUtf8(&s,b);} }
+            else if (t=='S') { short *p=d; int i; for(i=0;i<len;i++){char b[8]; if(i)jsbPutUtf8(&s,", "); snprintf(b,sizeof b,"%d",p[i]); jsbPutUtf8(&s,b);} }
+        }
+        jsbPutUtf8(&s,"]");
+        RETS(s.buf ? s.buf : "[]");
+        free(s.buf);
+    }
+}
+IMPL(arr_deepEquals) {
+    ApakJObject *a = ARG(0), *b = ARG(1);
+    int la, lb; char ta, tb; void *da, *db;
+    if (a == b) { RETZ(1); return; }
+    if (!a || !b) { RETZ(0); return; }
+    da = apak_jniArrayData(a,&la,&ta); db = apak_jniArrayData(b,&lb,&tb);
+    if (!da || !db) { /* non-arrays: equals */
+        ApakJValue rv; memset(&rv,0,sizeof rv); ApakJValue av; av.l=b;
+        if (apak_jniCallMethod(c->env,a,"equals","(Ljava/lang/Object;)Z",&av,&rv)==0) RETZ(rv.z); else RETZ(0);
+        return;
+    }
+    if (la != lb || ta != tb) { RETZ(0); return; }
+    if (ta == 'L') {
+        ApakJObject **pa = da, **pb = db; int i;
+        for (i=0;i<la;i++) {
+            ApakJCall cc; ApakJValue va[2]; memset(&cc,0,sizeof cc); memset(va,0,sizeof va);
+            va[0].l = pa[i]; va[1].l = pb[i];
+            cc.env = c->env; cc.args = va; cc.nargs = 2;
+            arr_deepEquals(&cc);
+            if (!cc.ret.z) { RETZ(0); return; }
+        }
+        RETZ(1); return;
+    }
+    /* primitive: memcmp */
+    {
+        size_t sz = (ta=='J'||ta=='D')?8:(ta=='F'||ta=='I')?4:(ta=='S'||ta=='C')?2:1;
+        RETZ(memcmp(da,db,(size_t)la*sz)==0);
+    }
+}
+IMPL(arr_asList) {
+    ApakJObject *arr = ARG(0);
+    ApakJObject *list = apak_jniNewInstance("java/util/ArrayList");
+    int len=0; char t; void *d;
+    d = arr ? apak_jniArrayData(arr,&len,&t) : NULL;
+    if (list && d && t=='L') {
+        ApakJObject **p = d; int i;
+        jlist *l = jlistOf(list);
+        for (i=0;i<len;i++) {
+            if (l && jlistReserve(l, l->count+1)) { l->items[l->count++] = apak_jniRetain(p[i]); }
+        }
+    }
+    RETO(list);
+}
+
+/* ── java.util.Collections ─────────────────────────────────────────── */
+
+/* comparison helper for Objects: returns <0/0/>0 */
+static int cmpObjects(ApakJObject *a, ApakJObject *b, ApakJObject *cmp) {
+    if (a == b) return 0;
+    if (!a) return -1;
+    if (!b) return 1;
+    if (cmp) {
+        ApakJValue args[2], rv; memset(args,0,sizeof args); memset(&rv,0,sizeof rv);
+        args[0].l = a; args[1].l = b;
+        if (apak_jniCallMethod(NULL, cmp, "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I", args, &rv)==0)
+            return rv.i;
+        return 0;
+    }
+    /* natural: toString compare */
+    {
+        ApakJValue r1, r2; memset(&r1,0,sizeof r1); memset(&r2,0,sizeof r2);
+        if (apak_jniCallMethod(NULL, a, "toString", "()Ljava/lang/String;", NULL, &r1)==0 && r1.l &&
+            apak_jniCallMethod(NULL, b, "toString", "()Ljava/lang/String;", NULL, &r2)==0 && r2.l) {
+            const char *s1 = apak_jniStringUtf((ApakJObject*)r1.l);
+            const char *s2 = apak_jniStringUtf((ApakJObject*)r2.l);
+            return strcmp(s1?s1:"", s2?s2:"");
+        }
+    }
+    return 0;
+}
+
+IMPL(coll_sortList) {
+    ApakJObject *list = ARG(0); ApakJObject *cmp = (c->nargs>=2)?ARG(1):NULL;
+    jlist *l = jlistOf(list);
+    /* insertion sort */
+    size_t i, j;
+    if (!l) return;
+    for (i=1;i<l->count;i++) {
+        ApakJObject *key = l->items[i]; apak_jniRetain(key);
+        j = i;
+        while (j>0 && cmpObjects(l->items[j-1], key, cmp) > 0) {
+            l->items[j] = l->items[j-1]; j--;
+        }
+        l->items[j] = key;
+    }
+}
+IMPL(coll_reverse) {
+    ApakJObject *list = ARG(0); jlist *l = jlistOf(list);
+    size_t i; 
+    if (!l) return;
+    for (i=0;i<l->count/2;i++) {
+        ApakJObject *t = l->items[i]; l->items[i]=l->items[l->count-1-i]; l->items[l->count-1-i]=t;
+    }
+}
+IMPL(coll_shuffle) {
+    ApakJObject *list = ARG(0); jlist *l = jlistOf(list);
+    size_t i; unsigned seed = 12345;
+    if (!l) return;
+    for (i = l->count; i > 1; i--) {
+        seed = seed * 1103515245u + 12345u;
+        size_t j = seed % i;
+        ApakJObject *t = l->items[i-1]; l->items[i-1]=l->items[j]; l->items[j]=t;
+    }
+}
+IMPL(coll_min) {
+    ApakJObject *list = ARG(0); ApakJObject *cmp = (c->nargs>=2)?ARG(1):NULL;
+    jlist *l = jlistOf(list); size_t i; ApakJObject *best = NULL;
+    if (!l || l->count==0) { RETO(NULL); return; }
+    best = l->items[0];
+    for (i=1;i<l->count;i++) if (cmpObjects(l->items[i], best, cmp) < 0) best = l->items[i];
+    RETO(best);
+}
+IMPL(coll_max) {
+    ApakJObject *list = ARG(0); ApakJObject *cmp = (c->nargs>=2)?ARG(1):NULL;
+    jlist *l = jlistOf(list); size_t i; ApakJObject *best = NULL;
+    if (!l || l->count==0) { RETO(NULL); return; }
+    best = l->items[0];
+    for (i=1;i<l->count;i++) if (cmpObjects(l->items[i], best, cmp) > 0) best = l->items[i];
+    RETO(best);
+}
+IMPL(coll_fill) {
+    ApakJObject *list = ARG(0); ApakJObject *val = ARG(1);
+    jlist *l = jlistOf(list); size_t i;
+    if (!l) return;
+    for (i=0;i<l->count;i++) { apak_jniRelease(l->items[i]); l->items[i]=apak_jniRetain(val); }
+}
+IMPL(coll_copy) {
+    ApakJObject *dst = ARG(0), *src = ARG(1);
+    jlist *d = jlistOf(dst), *s = jlistOf(src); size_t i;
+    if (!d || !s) return;
+    for (i=0;i<s->count && i<d->count;i++) { apak_jniRelease(d->items[i]); d->items[i]=apak_jniRetain(s->items[i]); }
+}
+IMPL(coll_binarySearch) {
+    ApakJObject *list = ARG(0); ApakJObject *key = ARG(1); ApakJObject *cmp = (c->nargs>=3)?ARG(2):NULL;
+    jlist *l = jlistOf(list); int lo=0, hi, mid;
+    if (!l) { RETI(-1); return; }
+    hi = (int)l->count - 1;
+    while (lo <= hi) {
+        int r; mid = (lo+hi)/2;
+        r = cmpObjects(l->items[mid], key, cmp);
+        if (r==0){RETI(mid);return;}
+        if (r<0) lo=mid+1; else hi=mid-1;
+    }
+    RETI(-(lo+1));
+}
+IMPL(coll_addAll) {
+    ApakJObject *target = ARG(0); ApakJObject *srcArr = ARG(1);
+    jlist *t = jlistOf(target);
+    int len=0; char tt; void *d;
+    d = srcArr ? apak_jniArrayData(srcArr,&len,&tt) : NULL;
+    if (t && d && tt=='L') {
+        ApakJObject **p = d; int i;
+        for (i=0;i<len;i++) if (jlistReserve(t,t->count+1)) t->items[t->count++]=apak_jniRetain(p[i]);
+    }
+    RETZ(1);
+}
+IMPL(coll_frequency) {
+    ApakJObject *c1 = ARG(0); ApakJObject *o = ARG(1);
+    jlist *l = jlistOf(c1); size_t i; int n=0;
+    if (!l) { RETI(0); return; }
+    for (i=0;i<l->count;i++) if (jsetSame(l->items[i], o)) n++;
+    RETI(n);
+}
+IMPL(coll_disjoint) {
+    ApakJObject *c1 = ARG(0), *c2 = ARG(1);
+    jlist *a = jlistOf(c1), *b = jlistOf(c2); size_t i,j;
+    if (!a || !b) { RETZ(1); return; }
+    for (i=0;i<a->count;i++) for (j=0;j<b->count;j++) if (jsetSame(a->items[i], b->items[j])) { RETZ(0); return; }
+    RETZ(1);
+}
+IMPL(coll_replaceAll) {
+    ApakJObject *list = ARG(0); ApakJObject *oldv = ARG(1); ApakJObject *newv = ARG(2);
+    jlist *l = jlistOf(list); size_t i;
+    if (!l) return;
+    for (i=0;i<l->count;i++) if (jsetSame(l->items[i], oldv)) { apak_jniRelease(l->items[i]); l->items[i]=apak_jniRetain(newv); }
+}
+IMPL(coll_rotate) {
+    ApakJObject *list = ARG(0); int d = c->args[1].i;
+    jlist *l = jlistOf(list);
+    /* simple rotation */
+    size_t n, i, shift;
+    if (!l || l->count==0) return;
+    n = l->count;
+    shift = ((size_t)d % n + n) % n;
+    if (shift == 0) return;
+    /* rotate right by shift */
+    for (i=0;i<shift;i++) {
+        ApakJObject *t = l->items[n-1];
+        memmove(&l->items[1], &l->items[0], (n-1)*sizeof* l->items);
+        l->items[0] = t;
+    }
+}
+IMPL(coll_swap) {
+    ApakJObject *list = ARG(0); int i = c->args[1].i, j = c->args[2].i;
+    jlist *l = jlistOf(list);
+    if (!l || i<0 || j<0 || (size_t)i>=l->count || (size_t)j>=l->count) return;
+    { ApakJObject *t = l->items[i]; l->items[i]=l->items[j]; l->items[j]=t; }
+}
+IMPL(coll_singletonList) {
+    ApakJObject *o = ARG(0); ApakJObject *list = apak_jniNewInstance("java/util/ArrayList");
+    jlist *l = jlistOf(list);
+    if (l && jlistReserve(l,1)) { l->items[0]=apak_jniRetain(o); l->count=1; }
+    RETO(list);
+}
+IMPL(coll_emptyList) { RETO(apak_jniNewInstance("java/util/ArrayList")); }
+IMPL(coll_nCopies) {
+    int n = c->args[0].i; ApakJObject *o = ARG(1);
+    ApakJObject *list = apak_jniNewInstance("java/util/ArrayList");
+    jlist *l = jlistOf(list); int i;
+    if (l) for (i=0;i<n;i++) if (jlistReserve(l,l->count+1)) l->items[l->count++]=apak_jniRetain(o);
+    RETO(list);
+}
+IMPL(coll_unmodifiableList) { RETO(ARG(0)); }
+IMPL(coll_synchronizedList) { RETO(ARG(0)); }
+IMPL(coll_checkedList) { RETO(ARG(0)); }
+IMPL(coll_emptySet) { RETO(apak_jniNewInstance("java/util/HashSet")); }
+IMPL(coll_emptyMap) { RETO(apak_jniNewInstance("java/util/HashMap")); }
+IMPL(coll_singletonSet) {
+    ApakJObject *o = ARG(0); ApakJObject *s = apak_jniNewInstance("java/util/HashSet");
+    /* add via method */
+    ApakJValue v; v.l = o;
+    apak_jniCallMethod(c->env, s, "add", "(Ljava/lang/Object;)Z", &v, NULL);
+    RETO(s);
+}
+IMPL(coll_singletonMap) {
+    ApakJObject *k = ARG(0), *v = ARG(1); ApakJObject *m = apak_jniNewInstance("java/util/HashMap");
+    ApakJValue args[2]; memset(args,0,sizeof args); args[0].l=k; args[1].l=v;
+    apak_jniCallMethod(c->env, m, "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", args, NULL);
+    RETO(m);
+}
+IMPL(coll_unmodifiableSet) { RETO(ARG(0)); }
+IMPL(coll_unmodifiableMap) { RETO(ARG(0)); }
+IMPL(coll_synchronizedSet) { RETO(ARG(0)); }
+IMPL(coll_synchronizedMap) { RETO(ARG(0)); }
+
+/* ── java.util.Comparator factories ────────────────────────────────── */
+/* We implement Comparator as a class with a mode payload. */
+/* For simplicity, naturalOrder/reverseOrder return a sentinel Comparator object
+ * whose compare() is handled by a registered method cmp_natural / cmp_reverse. */
+IMPL(cmp_natural) {
+    ApakJObject *self = c->self;
+    int mode = (int)(intptr_t)apak_jniPayload(self);
+    ApakJObject *a = ARG(0), *b = ARG(1);
+    /* toString compare */
+    ApakJValue r1, r2; memset(&r1,0,sizeof r1); memset(&r2,0,sizeof r2);
+    if (apak_jniCallMethod(c->env, a, "toString", "()Ljava/lang/String;", NULL, &r1)==0 && r1.l &&
+        apak_jniCallMethod(c->env, b, "toString", "()Ljava/lang/String;", NULL, &r2)==0 && r2.l) {
+        const char *s1 = apak_jniStringUtf((ApakJObject*)r1.l);
+        const char *s2 = apak_jniStringUtf((ApakJObject*)r2.l);
+        int r = strcmp(s1?s1:"", s2?s2:"");
+        if (mode) r = -r;
+        RETI(r);
+    } else RETI(0);
+}
+IMPL(comp_naturalOrder) { ApakJObject *o = apak_jniNewInstance("java/util/Comparator"); if (o) apak_jniSetPayload(o, (void*)0, NULL); RETO(o); }
+IMPL(comp_reverseOrder) { ApakJObject *o = apak_jniNewInstance("java/util/Comparator"); if (o) apak_jniSetPayload(o, (void*)1, NULL); RETO(o); }
+IMPL(comp_reversed) { RETO(ARG(0)); /* placeholder */ }
+IMPL(comp_nullsFirst) { RETO(ARG(1)); }
+IMPL(comp_nullsLast) { RETO(ARG(1)); }
+
+static const ApakJMethodDef kComparator[] = {
+    M("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I", cmp_natural),
+    S("naturalOrder", "()Ljava/util/Comparator;", comp_naturalOrder),
+    S("reverseOrder", "()Ljava/util/Comparator;", comp_reverseOrder),
+    M("reversed", "()Ljava/util/Comparator;", comp_reversed),
+    S("nullsFirst", "(Ljava/util/Comparator;)Ljava/util/Comparator;", comp_nullsFirst),
+    S("nullsLast", "(Ljava/util/Comparator;)Ljava/util/Comparator;", comp_nullsLast), END,
+};
+
+
+static const ApakJMethodDef kCollections[] = {
+    S("sort", "(Ljava/util/List;)V", coll_sortList),
+    S("sort", "(Ljava/util/List;Ljava/util/Comparator;)V", coll_sortList),
+    S("reverse", "(Ljava/util/List;)V", coll_reverse),
+    S("shuffle", "(Ljava/util/List;)V", coll_shuffle),
+    S("min", "(Ljava/util/List;)Ljava/lang/Object;", coll_min),
+    S("min", "(Ljava/util/List;Ljava/util/Comparator;)Ljava/lang/Object;", coll_min),
+    S("max", "(Ljava/util/List;)Ljava/lang/Object;", coll_max),
+    S("max", "(Ljava/util/List;Ljava/util/Comparator;)Ljava/lang/Object;", coll_max),
+    S("fill", "(Ljava/util/List;Ljava/lang/Object;)V", coll_fill),
+    S("copy", "(Ljava/util/List;Ljava/util/List;)V", coll_copy),
+    S("binarySearch", "(Ljava/util/List;Ljava/lang/Object;)I", coll_binarySearch),
+    S("binarySearch", "(Ljava/util/List;Ljava/lang/Object;Ljava/util/Comparator;)I", coll_binarySearch),
+    S("addAll", "(Ljava/util/Collection;[Ljava/lang/Object;)Z", coll_addAll),
+    S("frequency", "(Ljava/util/Collection;Ljava/lang/Object;)I", coll_frequency),
+    S("disjoint", "(Ljava/util/Collection;Ljava/util/Collection;)Z", coll_disjoint),
+    S("replaceAll", "(Ljava/util/List;Ljava/lang/Object;Ljava/lang/Object;)Z", coll_replaceAll),
+    S("rotate", "(Ljava/util/List;I)V", coll_rotate),
+    S("swap", "(Ljava/util/List;II)V", coll_swap),
+    S("singletonList", "(Ljava/lang/Object;)Ljava/util/List;", coll_singletonList),
+    S("emptyList", "()Ljava/util/List;", coll_emptyList),
+    S("nCopies", "(ILjava/lang/Object;)Ljava/util/List;", coll_nCopies),
+    S("unmodifiableList", "(Ljava/util/List;)Ljava/util/List;", coll_unmodifiableList),
+    S("synchronizedList", "(Ljava/util/List;)Ljava/util/List;", coll_synchronizedList),
+    S("checkedList", "(Ljava/util/List;Ljava/lang/Class;)Ljava/util/List;", coll_checkedList),
+    S("emptySet", "()Ljava/util/Set;", coll_emptySet),
+    S("emptyMap", "()Ljava/util/Map;", coll_emptyMap),
+    S("singletonSet", "(Ljava/lang/Object;)Ljava/util/Set;", coll_singletonSet),
+    S("singletonMap", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/Map;", coll_singletonMap),
+    S("unmodifiableSet", "(Ljava/util/Set;)Ljava/util/Set;", coll_unmodifiableSet),
+    S("unmodifiableMap", "(Ljava/util/Map;)Ljava/util/Map;", coll_unmodifiableMap),
+    S("synchronizedSet", "(Ljava/util/Set;)Ljava/util/Set;", coll_synchronizedSet),
+    S("synchronizedMap", "(Ljava/util/Map;)Ljava/util/Map;", coll_synchronizedMap), END,
+};
+
+static void list_getFirst(ApakJCall *c); static void list_getLast(ApakJCall *c);
+static void list_removeFirst(ApakJCall *c); static void list_removeLast(ApakJCall *c);
+static void list_peek(ApakJCall *c); static void list_poll(ApakJCall *c);
+static const ApakJMethodDef kLinkedList[] = {
+    M("<init>", "()V", list_init), M("<init>", "(I)V", list_initCap),
+    M("add", "(Ljava/lang/Object;)Z", list_add),
+    M("add", "(ILjava/lang/Object;)V", list_addAt),
+    M("get", "(I)Ljava/lang/Object;", list_get),
+    M("set", "(ILjava/lang/Object;)Ljava/lang/Object;", list_set),
+    M("size", "()I", list_size), M("isEmpty", "()Z", list_empty),
+    M("contains", "(Ljava/lang/Object;)Z", list_contains),
+    M("indexOf", "(Ljava/lang/Object;)I", list_indexOf),
+    M("clear", "()V", list_clear),
+    M("remove", "(Ljava/lang/Object;)Z", list_removeObject),
+    M("remove", "(I)Ljava/lang/Object;", list_removeAt),
+    M("iterator", "()Ljava/util/Iterator;", list_iterator),
+    M("toString", "()Ljava/lang/String;", list_toString),
+    M("addFirst", "(Ljava/lang/Object;)V", list_add),
+    M("addLast", "(Ljava/lang/Object;)V", list_add),
+    M("getFirst", "()Ljava/lang/Object;", list_getFirst),
+    M("getLast", "()Ljava/lang/Object;", list_getLast),
+    M("removeFirst", "()Ljava/lang/Object;", list_removeFirst),
+    M("removeLast", "()Ljava/lang/Object;", list_removeLast),
+    M("peek", "()Ljava/lang/Object;", list_peek),
+    M("poll", "()Ljava/lang/Object;", list_poll),
+    M("offer", "(Ljava/lang/Object;)Z", list_add), END,
+};
+
+/* need list_getFirst etc. — add impls */
+IMPL(list_getFirst) { jlist *l=jlistOf(c->self); if(!l||l->count==0){apak_jniThrow(c->env,"java/util/NoSuchElementException","LinkedList");RETO(NULL);return;} RETO(l->items[0]); }
+IMPL(list_getLast) { jlist *l=jlistOf(c->self); if(!l||l->count==0){apak_jniThrow(c->env,"java/util/NoSuchElementException","LinkedList");RETO(NULL);return;} RETO(l->items[l->count-1]); }
+IMPL(list_removeFirst) { jlist *l=jlistOf(c->self); ApakJObject *v; if(!l||l->count==0){apak_jniThrow(c->env,"java/util/NoSuchElementException","LinkedList");RETO(NULL);return;} v=jlistDetach(l,0); RETO(v); }
+IMPL(list_removeLast) { jlist *l=jlistOf(c->self); ApakJObject *v; if(!l||l->count==0){apak_jniThrow(c->env,"java/util/NoSuchElementException","LinkedList");RETO(NULL);return;} v=jlistDetach(l,l->count-1); RETO(v); }
+IMPL(list_peek) { jlist *l=jlistOf(c->self); if(!l||l->count==0){RETO(NULL);return;} RETO(l->items[0]); }
+IMPL(list_poll) { jlist *l=jlistOf(c->self); ApakJObject *v; if(!l||l->count==0){RETO(NULL);return;} v=jlistDetach(l,0); RETO(v); }
+
+/* Stack (extends Vector): push returns the item */
+IMPL(stk_push) { jlist *l=jlistOf(c->self); ApakJObject *v=ARG(0); if(!l||!jlistReserve(l,l->count+1)){RETO(NULL);return;} l->items[l->count++]=apak_jniRetain(v); RETO(v); }
+IMPL(stk_pop) { jlist *l=jlistOf(c->self); ApakJObject *v; if(!l||l->count==0){apak_jniThrow(c->env,"java/util/EmptyStackException","Stack");RETO(NULL);return;} v=jlistDetach(l,l->count-1); RETO(v); }
+IMPL(stk_peek) { jlist *l=jlistOf(c->self); if(!l||l->count==0){apak_jniThrow(c->env,"java/util/EmptyStackException","Stack");RETO(NULL);return;} RETO(l->items[l->count-1]); }
+IMPL(stk_empty) { jlist *l=jlistOf(c->self); RETZ(!l||l->count==0); }
+IMPL(stk_search) { jlist *l=jlistOf(c->self); ApakJObject *o=ARG(0); int i; if(!l) { RETI(-1); return; } for(i=(int)l->count-1;i>=0;i--) { if(l->items[i]==o) { RETI(l->count-i); return; } } RETI(-1); }
+
+/* Properties (extends HashMap): getProperty/setProperty */
+IMPL(prop_getProperty) { ApakJObject *def=(c->nargs>1)?ARG(1):NULL; ApakJValue rv; memset(&rv,0,sizeof rv); /* delegate to map get */ hmap_get(c); if(!c->ret.l && def){ RETO(def); } }
+
+/* StringTokenizer */
+typedef struct { char *s; int pos; int len; char *delim; } TokState;
+static void freeTok(void *p){ TokState *t=p; if(t){free(t->s);free(t->delim);free(t);} }
+static const char *defaultDelim=" \t\n\r\f";
+
+
+static TokState *tokState(ApakJObject *o){ return (TokState*)apak_jniPayload(o); }
+static void tokSkip(TokState *t){ if(!t) return; while(t->pos<t->len && strchr(t->delim,t->s[t->pos])) t->pos++; }
+IMPL(tok_init) {
+    TokState *t=malloc(sizeof(TokState)); memset(t,0,sizeof(TokState));
+    const char *u=apak_jniStringUtf(ARG(0)); t->s=u?strdup(u):strdup("");
+    t->len=t->s? (int)strlen(t->s):0; t->pos=0;
+    t->delim=strdup(defaultDelim);
+    apak_jniSetPayload(c->self,t,freeTok);
+    ;
+}
+IMPL(tok_init2) {
+    TokState *t=malloc(sizeof(TokState)); memset(t,0,sizeof(TokState));
+    const char *u=apak_jniStringUtf(ARG(0)); t->s=u?strdup(u):strdup("");
+    t->len=t->s? (int)strlen(t->s):0; t->pos=0;
+    const char *d=apak_jniStringUtf(ARG(1)); t->delim=d?strdup(d):strdup(defaultDelim);
+    apak_jniSetPayload(c->self,t,freeTok);
+    ;
+}
+IMPL(tok_hasMore) {
+    TokState *t=tokState(c->self); if(!t){RETZ(0);return;} tokSkip(t); RETZ(t->pos<t->len);
+}
+IMPL(tok_next) {
+    TokState *t=tokState(c->self); int start; char *buf; if(!t){RETO(NULL);return;}
+    tokSkip(t); if(t->pos>=t->len){apak_jniThrow(c->env,"java/util/NoSuchElementException","StringTokenizer");RETO(NULL);return;}
+    start=t->pos; while(t->pos<t->len && !strchr(t->delim,t->s[t->pos])) t->pos++;
+    buf=malloc(t->pos-start+1); memcpy(buf,t->s+start,t->pos-start); buf[t->pos-start]=0;
+    RETS(buf); free(buf);
+}
+IMPL(tok_count) {
+    TokState *t=tokState(c->self); int cnt=0, save; if(!t){RETI(0);return;}
+    save=t->pos; tokSkip(t);
+    while(t->pos<t->len){ cnt++; while(t->pos<t->len && !strchr(t->delim,t->s[t->pos])) t->pos++; tokSkip(t); }
+    t->pos=save; RETI(cnt);
+}
+
+
+#if !defined(_WIN32)
+typedef struct { regex_t re; int valid; char *pattern; int flags; } PatState;
+typedef struct { regex_t *re; char *input; regmatch_t *pm; size_t nmatch; int pos; int found; int last_so; int last_eo; } MatState;
+static void freePat(void *p){ PatState *s=p; if(s){ if(s->valid) regfree(&s->re); free(s->pattern); free(s);} }
+static void freeMat(void *p){ MatState *m=p; if(m){ free(m->input); free(m->pm); free(m);} }
+static PatState *patState(ApakJObject *o){ return (PatState*)apak_jniPayload(o); }
+static MatState *matState(ApakJObject *o){ return (MatState*)apak_jniPayload(o); }
+IMPL(pat_compile) {
+    const char *rx = ARGS(0);
+    int flags = (c->nargs > 1) ? c->args[1].i : 0;
+    int cflags = REG_EXTENDED;
+    if (flags & 2) cflags |= REG_ICASE;
+    if (flags & 8) cflags |= REG_NEWLINE;
+    PatState *p = calloc(1, sizeof *p);
+    p->pattern = strdup(rx ? rx : "");
+    p->flags = flags;
+    if (regcomp(&p->re, p->pattern, cflags) != 0) {
+        free(p->pattern); free(p);
+        apak_jniThrow(c->env, "java/lang/IllegalArgumentException", "regex");
+        RETO(NULL); return;
+    }
+    p->valid = 1;
+    ApakJObject *o = apak_jniRetain(apak_jniNewInstance("java/util/regex/Pattern"));
+    apak_jniSetPayload(o, p, freePat);
+    RETO(o);
+}
+IMPL(pat_matcher) {
+    PatState *p = patState(c->self);
+    const char *inp = ARGS(0);
+    if (!p || !p->valid) { RETO(NULL); return; }
+    MatState *m = calloc(1, sizeof *m);
+    m->re = &p->re;
+    m->input = strdup(inp ? inp : "");
+    m->nmatch = p->re.re_nsub + 1;
+    m->pm = calloc(m->nmatch, sizeof *m->pm);
+    m->pos = 0; m->found = 0; m->last_so = -1; m->last_eo = -1;
+    ApakJObject *o = apak_jniRetain(apak_jniNewInstance("java/util/regex/Matcher"));
+    apak_jniSetPayload(o, m, freeMat);
+    RETO(o);
+}
+IMPL(pat_pattern) { PatState *p = patState(c->self); RETS(p && p->pattern ? p->pattern : ""); }
+IMPL(pat_flags) { PatState *p = patState(c->self); RETI(p ? p->flags : 0); }
+IMPL(pat_split) {
+    PatState *p = patState(c->self);
+    const char *inp = ARGS(0);
+    if (!p || !p->valid || !inp) { RETO(apak_jniNewStringArray(NULL,0)); return; }
+    char **pieces = NULL; int npieces = 0, cap = 0;
+    size_t inlen = strlen(inp);
+    size_t i = 0;
+    size_t cur = 0;
+    while (cur < inlen) {
+        regmatch_t pm;
+        int rc = regexec(&p->re, inp + cur, 1, &pm, 0);
+        if (rc != 0 || pm.rm_so < 0) break;
+        size_t ms = cur + pm.rm_so;
+        size_t me = cur + pm.rm_eo;
+        if (me == cur && pm.rm_so == 0) { cur++; continue; }
+        if (npieces == cap) { cap = cap ? cap*2 : 8; pieces = realloc(pieces, cap*sizeof*pieces); }
+        size_t plen = ms - i;
+        char *buf = malloc(plen+1); memcpy(buf, inp+i, plen); buf[plen]=0;
+        pieces[npieces++] = buf;
+        i = me;
+        cur = me;
+        if (cur == ms) cur++;
+    }
+    if (npieces == cap) { cap = cap ? cap*2 : 8; pieces = realloc(pieces, cap*sizeof*pieces); }
+    size_t plen = inlen - i;
+    char *buf = malloc(plen+1); memcpy(buf, inp+i, plen); buf[plen]=0;
+    pieces[npieces++] = buf;
+    ApakJObject *arr = apak_jniNewStringArray((const char *const *)pieces, npieces);
+    for (int k=0;k<npieces;k++) free(pieces[k]);
+    free(pieces);
+    RETO(arr);
+}
+IMPL(mat_find) {
+    MatState *m = matState(c->self);
+    if (!m || !m->re || !m->input) { RETZ(0); return; }
+    if (c->nargs > 0) m->pos = c->args[0].i;
+    if (m->pos < 0) m->pos = 0;
+    size_t inlen = strlen(m->input);
+    if ((size_t)m->pos > inlen) { RETZ(0); return; }
+    int rc = regexec(m->re, m->input + m->pos, m->nmatch, m->pm, 0);
+    if (rc == 0 && m->pm[0].rm_so >= 0) {
+        for (size_t i=0;i<m->nmatch;i++) if (m->pm[i].rm_so >= 0) { m->pm[i].rm_so += m->pos; m->pm[i].rm_eo += m->pos; }
+        m->last_so = m->pm[0].rm_so;
+        m->last_eo = m->pm[0].rm_eo;
+        m->found = 1;
+        m->pos = m->last_eo;
+        if (m->last_so == m->last_eo) m->pos++;
+        RETZ(1);
+    } else { m->found = 0; RETZ(0); }
+}
+IMPL(mat_matches) {
+    MatState *m = matState(c->self);
+    if (!m || !m->re || !m->input) { RETZ(0); return; }
+    int rc = regexec(m->re, m->input, m->nmatch, m->pm, 0);
+    if (rc == 0 && m->pm[0].rm_so == 0 && (size_t)m->pm[0].rm_eo == strlen(m->input)) {
+        m->found = 1; m->last_so = 0; m->last_eo = m->pm[0].rm_eo; m->pos = m->last_eo;
+        RETZ(1);
+    } else { m->found = 0; RETZ(0); }
+}
+IMPL(mat_lookingAt) {
+    MatState *m = matState(c->self);
+    if (!m || !m->re || !m->input) { RETZ(0); return; }
+    int rc = regexec(m->re, m->input, m->nmatch, m->pm, 0);
+    if (rc == 0 && m->pm[0].rm_so == 0) {
+        m->found = 1; m->last_so = 0; m->last_eo = m->pm[0].rm_eo; m->pos = m->last_eo;
+        RETZ(1);
+    } else { m->found = 0; RETZ(0); }
+}
+static void mat_group_str(MatState *m, int g, ApakJCall *c) {
+    if (!m || !m->found || g < 0 || (size_t)g >= m->nmatch || m->pm[g].rm_so < 0) { RETO(NULL); return; }
+    int a = m->pm[g].rm_so, b = m->pm[g].rm_eo;
+    char *buf = malloc(b-a+1); memcpy(buf, m->input+a, b-a); buf[b-a]=0;
+    RETS(buf); free(buf);
+}
+IMPL(mat_group) {
+    MatState *m = matState(c->self);
+    int g = (c->nargs > 0) ? c->args[0].i : 0;
+    mat_group_str(m, g, c);
+}
+IMPL(mat_groupCount) { MatState *m = matState(c->self); RETI(m ? (int)m->nmatch - 1 : 0); }
+IMPL(mat_start) { MatState *m = matState(c->self); int g=(c->nargs>0)?c->args[0].i:0; if(!m||g<0||(size_t)g>=m->nmatch||m->pm[g].rm_so<0){RETI(-1);return;} RETI(m->pm[g].rm_so); }
+IMPL(mat_end) { MatState *m = matState(c->self); int g=(c->nargs>0)?c->args[0].i:0; if(!m||g<0||(size_t)g>=m->nmatch||m->pm[g].rm_so<0){RETI(-1);return;} RETI(m->pm[g].rm_eo); }
+IMPL(mat_reset) {
+    MatState *m = matState(c->self);
+    if (!m) { RETO(c->self); return; }
+    if (c->nargs > 0 && ARG(0)) {
+        free(m->input);
+        const char *u = apak_jniStringUtf(ARG(0));
+        m->input = strdup(u ? u : "");
+    }
+    m->pos = 0; m->found = 0; m->last_so = -1; m->last_eo = -1;
+    RETO(c->self);
+}
+IMPL(mat_replaceAll) {
+    MatState *m = matState(c->self);
+    const char *repl = ARGS(0);
+    if (!m || !m->re || !m->input) { RETS(""); return; }
+    size_t inlen = strlen(m->input);
+    size_t cap = inlen*2+64; if (cap < 64) cap = 64;
+    char *out = malloc(cap); size_t olen = 0;
+    size_t i = 0;
+    regmatch_t *p = malloc(m->nmatch * sizeof *p);
+    while (i < inlen) {
+        int rc = regexec(m->re, m->input + i, m->nmatch, p, 0);
+        if (rc != 0 || p[0].rm_so != 0) {
+            if (olen + 2 >= cap) { cap *= 2; out = realloc(out, cap); }
+            out[olen++] = m->input[i++];
+            out[olen] = 0;
+            continue;
+        }
+        size_t ms = i + p[0].rm_so;
+        size_t me = i + p[0].rm_eo;
+        while (i < ms) { if (olen+2>=cap){cap*=2;out=realloc(out,cap);} out[olen++]=m->input[i++]; }
+        for (const char *r = repl ? repl : ""; *r; r++) { if (olen+2>=cap){cap*=2;out=realloc(out,cap);} out[olen++]=*r; }
+        i = me;
+        if (i == ms) i++;
+    }
+    out[olen] = 0;
+    RETS(out);
+    free(out); free(p);
+}
+IMPL(mat_replaceFirst) {
+    MatState *m = matState(c->self);
+    const char *repl = ARGS(0);
+    if (!m || !m->re || !m->input) { RETS(m && m->input ? m->input : ""); return; }
+    size_t inlen = strlen(m->input);
+    size_t cap = inlen*2+64; if (cap < 64) cap = 64;
+    char *out = malloc(cap); size_t olen = 0;
+    size_t i = 0;
+    regmatch_t *p = malloc(m->nmatch * sizeof *p);
+    int done = 0;
+    while (i < inlen) {
+        if (!done) {
+            int rc = regexec(m->re, m->input + i, m->nmatch, p, 0);
+            if (rc == 0 && p[0].rm_so == 0) {
+                size_t ms = i + p[0].rm_so;
+                size_t me = i + p[0].rm_eo;
+                while (i < ms) { if (olen+2>=cap){cap*=2;out=realloc(out,cap);} out[olen++]=m->input[i++]; }
+                for (const char *r = repl ? repl : ""; *r; r++) { if (olen+2>=cap){cap*=2;out=realloc(out,cap);} out[olen++]=*r; }
+                i = me;
+                if (i == ms) i++;
+                done = 1;
+                continue;
+            }
+        }
+        if (olen + 2 >= cap) { cap *= 2; out = realloc(out, cap); }
+        out[olen++] = m->input[i++];
+        out[olen] = 0;
+    }
+    out[olen] = 0;
+    RETS(out);
+    free(out); free(p);
+}
+#endif
+
+/* function interfaces: class decls with SAM method */
+static void obj_identity(ApakJCall *c); static void obj_first(ApakJCall *c);
+static void class_true(ApakJCall *c); static void obj_null(ApakJCall *c);
+static const ApakJMethodDef kFunction[] = { M("apply", "(Ljava/lang/Object;)Ljava/lang/Object;", obj_identity), END };
+static const ApakJMethodDef kBiFunction[] = { M("apply", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", obj_first), END };
+static const ApakJMethodDef kPredicate[] = { M("test", "(Ljava/lang/Object;)Z", class_true), END };
+static const ApakJMethodDef kConsumer[] = { M("accept", "(Ljava/lang/Object;)V", obj_noop), END };
+static const ApakJMethodDef kSupplier[] = { M("get", "()Ljava/lang/Object;", obj_null), END };
+IMPL(obj_identity) { RETO(ARG(0)); }
+IMPL(obj_first) { RETO(ARG(0)); }
+IMPL(class_true) { RETZ(1); }
+IMPL(obj_null) { RETO(NULL); }
+
+static const ApakJMethodDef kVector[] = {
+    M("<init>", "()V", list_init), M("<init>", "(I)V", list_initCap),
+    M("add", "(Ljava/lang/Object;)Z", list_add),
+    M("add", "(ILjava/lang/Object;)V", list_addAt),
+    M("get", "(I)Ljava/lang/Object;", list_get),
+    M("set", "(ILjava/lang/Object;)Ljava/lang/Object;", list_set),
+    M("size", "()I", list_size), M("isEmpty", "()Z", list_empty),
+    M("contains", "(Ljava/lang/Object;)Z", list_contains),
+    M("indexOf", "(Ljava/lang/Object;)I", list_indexOf),
+    M("clear", "()V", list_clear),
+    M("remove", "(Ljava/lang/Object;)Z", list_removeObject),
+    M("remove", "(I)Ljava/lang/Object;", list_removeAt),
+    M("iterator", "()Ljava/util/Iterator;", list_iterator),
+    M("toString", "()Ljava/lang/String;", list_toString), END,
+};
+static const ApakJMethodDef kStack[] = {
+    M("<init>", "()V", list_init),
+    M("push", "(Ljava/lang/Object;)Ljava/lang/Object;", stk_push),
+    M("pop", "()Ljava/lang/Object;", stk_pop),
+    M("peek", "()Ljava/lang/Object;", stk_peek),
+    M("empty", "()Z", stk_empty),
+    M("search", "(Ljava/lang/Object;)I", stk_search),
+    M("size", "()I", list_size), M("isEmpty", "()Z", list_empty),
+    M("toString", "()Ljava/lang/String;", list_toString), END,
+};
+static const ApakJMethodDef kProperties[] = {
+    M("<init>", "()V", hmap_init),
+    M("getProperty", "(Ljava/lang/String;)Ljava/lang/String;", prop_getProperty),
+    M("getProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", prop_getProperty),
+    M("setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", hmap_put),
+    M("get", "(Ljava/lang/Object;)Ljava/lang/Object;", hmap_get),
+    M("put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", hmap_put),
+    M("remove", "(Ljava/lang/Object;)Ljava/lang/Object;", hmap_remove),
+    M("containsKey", "(Ljava/lang/Object;)Z", hmap_hasKey),
+    M("size", "()I", hmap_size), M("isEmpty", "()Z", hmap_empty),
+    M("clear", "()V", hmap_clear),
+    M("toString", "()Ljava/lang/String;", hmap_toString), END,
+};
+static const ApakJMethodDef kStringTokenizer[] = {
+    M("<init>", "(Ljava/lang/String;)V", tok_init),
+    M("<init>", "(Ljava/lang/String;Ljava/lang/String;)V", tok_init2),
+    M("hasMoreTokens", "()Z", tok_hasMore),
+    M("nextToken", "()Ljava/lang/String;", tok_next),
+    M("countTokens", "()I", tok_count),
+    END,
+};
+
+#if !defined(_WIN32)
+static const ApakJMethodDef kPattern[] = {
+    S("compile", "(Ljava/lang/String;)Ljava/util/regex/Pattern;", pat_compile),
+    S("compile", "(Ljava/lang/String;I)Ljava/util/regex/Pattern;", pat_compile),
+    M("matcher", "(Ljava/lang/CharSequence;)Ljava/util/regex/Matcher;", pat_matcher),
+    M("pattern", "()Ljava/lang/String;", pat_pattern),
+    M("flags", "()I", pat_flags),
+    M("split", "(Ljava/lang/String;)[Ljava/lang/String;", pat_split),
+    M("split", "(Ljava/lang/CharSequence;)[Ljava/lang/String;", pat_split),
+    END,
+};
+static const ApakJMethodDef kMatcher[] = {
+    M("find", "()Z", mat_find),
+    M("find", "(I)Z", mat_find),
+    M("matches", "()Z", mat_matches),
+    M("lookingAt", "()Z", mat_lookingAt),
+    M("group", "()Ljava/lang/String;", mat_group),
+    M("group", "(I)Ljava/lang/String;", mat_group),
+    M("groupCount", "()I", mat_groupCount),
+    M("start", "()I", mat_start),
+    M("start", "(I)I", mat_start),
+    M("end", "()I", mat_end),
+    M("end", "(I)I", mat_end),
+    M("reset", "()Ljava/util/regex/Matcher;", mat_reset),
+    M("reset", "(Ljava/lang/CharSequence;)Ljava/util/regex/Matcher;", mat_reset),
+    M("replaceAll", "(Ljava/lang/String;)Ljava/lang/String;", mat_replaceAll),
+    M("replaceFirst", "(Ljava/lang/String;)Ljava/lang/String;", mat_replaceFirst),
+    END,
+};
+#endif
+
+/* ── java.util.TimeZone ──────────────────────────────────────────── */
+typedef struct { char *id; int32_t rawOffset; } Tz;
+static void tzFree(void *p) { if (p) { free(((Tz*)p)->id); free(p); } }
+static Tz *tzOf(ApakJObject *o) {
+    Tz *t = apak_jniPayload(o);
+    if (!t) { t = calloc(1, sizeof *t); if (t) { t->id = strdup("GMT"); t->rawOffset = 0; apak_jniSetPayload(o, t, tzFree); } }
+    return t;
+}
+static ApakJObject *defaultTz = NULL;
+IMPL(tz_getDefault) {
+    if (!defaultTz) {
+        defaultTz = apak_jniNewInstance("java/util/TimeZone");
+        if (defaultTz) tzOf(defaultTz);
+    }
+    RETO(defaultTz);
+}
+IMPL(tz_setDefault) { defaultTz = ARG(0); }
+IMPL(tz_getTimeZone) {
+    const char *id = ARGS(0);
+    ApakJObject *o = apak_jniNewInstance("java/util/TimeZone");
+    if (o) {
+        Tz *t = tzOf(o);
+        if (t) { free(t->id); t->id = strdup(id ? id : "GMT"); }
+    }
+    RETO(o);
+}
+IMPL(tz_getID) { Tz *t = tzOf(c->self); RETS(t ? t->id : "GMT"); }
+IMPL(tz_setID) { Tz *t = tzOf(c->self); if (t) { free(t->id); t->id = strdup(ARGS(0) ? ARGS(0) : "GMT"); } }
+IMPL(tz_getDisplayName) { Tz *t = tzOf(c->self); RETS(t ? t->id : "GMT"); }
+IMPL(tz_getRawOffset) { Tz *t = tzOf(c->self); RETI(t ? t->rawOffset : 0); }
+IMPL(tz_setRawOffset) { Tz *t = tzOf(c->self); if (t) t->rawOffset = c->args[0].i; }
+IMPL(tz_getDSTSavings) { RETI(0); }
+IMPL(tz_inDaylightTime) { RETZ(0); }
+IMPL(tz_useDaylightTime) { RETZ(0); }
+IMPL(tz_clone) { RETO(c->self); }
+IMPL(tz_hasSameRules) { RETZ(1); }
+
+/* ── java.util.Calendar ──────────────────────────────────────────── */
+#define CAL_FIELDS 17
+typedef struct {
+    int64_t millis;
+    ApakJObject *tz;
+    int lenient;
+    int firstDayOfWeek;
+    int minimalDays;
+    unsigned char isSet[CAL_FIELDS];
+} Cal;
+static void calFree(void *p) { free(p); }
+static Cal *calOf(ApakJObject *o) {
+    Cal *c2 = apak_jniPayload(o);
+    if (!c2) { c2 = calloc(1, sizeof *c2); if (c2) { c2->millis = 0; c2->lenient = 1; c2->firstDayOfWeek = 1; c2->minimalDays = 1; apak_jniSetPayload(o, c2, calFree); } }
+    return c2;
+}
+/* payload read directly */
+static int tzOffset2(ApakJObject *tz) {
+    if (!tz) return 0;
+    Tz *t = tzOf(tz);
+    return t ? t->rawOffset : 0;
+}
+static void millisToTm(Cal *c2, struct tm *tm) {
+    int off = tzOffset2(c2->tz);
+    time_t sec = (time_t)((c2->millis + off) / 1000);
+    memset(tm, 0, sizeof *tm);
+#if defined(_WIN32)
+    gmtime_s(tm, &sec);
+#else
+    gmtime_r(&sec, tm);
+#endif
+}
+static int calGet(Cal *c2, int field) {
+    struct tm tm; millisToTm(c2, &tm);
+    switch (field) {
+        case 1: return tm.tm_year + 1900; /* YEAR */
+        case 2: return tm.tm_mon; /* MONTH */
+        case 3: { /* WEEK_OF_YEAR - approximate */ return 1; }
+        case 4: { return 1; }
+        case 5: return tm.tm_mday; /* DAY_OF_MONTH */
+        case 6: return tm.tm_yday + 1; /* DAY_OF_YEAR */
+        case 7: return tm.tm_wday == 0 ? 1 : tm.tm_wday + 1; /* DAY_OF_WEEK: Sun=1 */
+        case 9: return tm.tm_hour < 12 ? 0 : 1; /* AM_PM */
+        case 10: return tm.tm_hour % 12; /* HOUR */
+        case 11: return tm.tm_hour; /* HOUR_OF_DAY */
+        case 12: return tm.tm_min;
+        case 13: return tm.tm_sec;
+        case 14: return (int)(c2->millis % 1000);
+        case 15: return tzOffset2(c2->tz);
+        case 16: return 0;
+        default: return 0;
+    }
+}
+static time_t cal_mktime(struct tm *tm);
+IMPL(cal_init) { calOf(c->self); }
+IMPL(cal_init_tz) { Cal *c2 = calOf(c->self); if (c2) c2->tz = apak_jniRetain(ARG(0)); }
+IMPL(cal_getInstance) {
+    ApakJObject *o = apak_jniNewInstance("java/util/GregorianCalendar");
+    if (o) {
+        Cal *c2 = calOf(o);
+        if (c2) {
+            if (!defaultTz) { defaultTz = apak_jniNewInstance("java/util/TimeZone"); if (defaultTz) tzOf(defaultTz); }
+            c2->tz = defaultTz; if (c2->tz) apak_jniRetain(c2->tz);
+        }
+    }
+    RETO(o);
+}
+IMPL(cal_getInstance_tz) {
+    ApakJObject *o = apak_jniNewInstance("java/util/GregorianCalendar");
+    if (o) {
+        Cal *c2 = calOf(o);
+        if (c2) { c2->tz = apak_jniRetain(ARG(0)); }
+    }
+    RETO(o);
+}
+IMPL(cal_get) { Cal *c2 = calOf(c->self); RETI(c2 ? calGet(c2, c->args[0].i) : 0); }
+IMPL(cal_set2) {
+    Cal *c2 = calOf(c->self);
+    if (!c2) return;
+    int field = c->args[0].i, val = c->args[1].i;
+    /* rebuild millis from current then override field is complex; instead adjust by delta approx. Simpler: set via struct tm. */
+    struct tm tm; millisToTm(c2, &tm);
+    switch (field) {
+        case 1: tm.tm_year = val - 1900; break;
+        case 2: tm.tm_mon = val; break;
+        case 5: tm.tm_mday = val; break;
+        case 11: tm.tm_hour = val; break;
+        case 12: tm.tm_min = val; break;
+        case 13: tm.tm_sec = val; break;
+        case 14: { /* ms */ } break;
+        default: break;
+    }
+    time_t sec = cal_mktime(&tm);
+    int off = tzOffset2(c2->tz);
+    c2->millis = (int64_t)sec * 1000 - off;
+    if (field == 14) c2->millis = c2->millis - (c2->millis % 1000) + val;
+}
+IMPL(cal_set3) {
+    Cal *c2 = calOf(c->self);
+    if (!c2) return;
+    struct tm tm; memset(&tm,0,sizeof tm);
+    tm.tm_year = c->args[0].i - 1900;
+    tm.tm_mon = c->args[1].i;
+    tm.tm_mday = c->args[2].i;
+    tm.tm_hour = 0; tm.tm_min = 0; tm.tm_sec = 0;
+    time_t sec = cal_mktime(&tm);
+    int off = tzOffset2(c2->tz);
+    c2->millis = (int64_t)sec * 1000 - off;
+}
+IMPL(cal_set5) {
+    Cal *c2 = calOf(c->self);
+    if (!c2) return;
+    struct tm tm; memset(&tm,0,sizeof tm);
+    tm.tm_year = c->args[0].i - 1900;
+    tm.tm_mon = c->args[1].i;
+    tm.tm_mday = c->args[2].i;
+    tm.tm_hour = c->args[3].i;
+    tm.tm_min = c->args[4].i;
+    tm.tm_sec = 0;
+    time_t sec = cal_mktime(&tm);
+    int off = tzOffset2(c2->tz);
+    c2->millis = (int64_t)sec * 1000 - off;
+}
+IMPL(cal_set6) {
+    Cal *c2 = calOf(c->self);
+    if (!c2) return;
+    struct tm tm; memset(&tm,0,sizeof tm);
+    tm.tm_year = c->args[0].i - 1900;
+    tm.tm_mon = c->args[1].i;
+    tm.tm_mday = c->args[2].i;
+    tm.tm_hour = c->args[3].i;
+    tm.tm_min = c->args[4].i;
+    tm.tm_sec = c->args[5].i;
+    time_t sec = cal_mktime(&tm);
+    int off = tzOffset2(c2->tz);
+    c2->millis = (int64_t)sec * 1000 - off;
+}
+IMPL(cal_getTimeInMillis) { Cal *c2 = calOf(c->self); RETJ(c2 ? c2->millis : 0); }
+IMPL(cal_setTimeInMillis) { Cal *c2 = calOf(c->self); if (c2) c2->millis = c->args[0].j; }
+IMPL(cal_getTime) {
+    Cal *c2 = calOf(c->self);
+    ApakJObject *d = apak_jniNewInstance("java/util/Date");
+    if (d && c2) {
+        ApakJValue a; a.j = c2->millis;
+        apak_jniCallMethod(c->env, d, "setTime", "(J)V", &a, NULL);
+    }
+    RETO(d);
+}
+IMPL(cal_setTime) {
+    Cal *c2 = calOf(c->self);
+    if (c2) {
+        /* read millis from Date via getTime() */
+        ApakJValue r;
+        if (apak_jniCallMethod(c->env, ARG(0), "getTime", "()J", NULL, &r) == 0) c2->millis = r.j;
+    }
+}
+IMPL(cal_add) {
+    Cal *c2 = calOf(c->self);
+    if (!c2) return;
+    int field = c->args[0].i, amt = c->args[1].i;
+    if (field == 1) c2->millis += (int64_t)amt * 31556952000LL; /* ~year */
+    else if (field == 2) c2->millis += (int64_t)amt * 2629746000LL; /* ~month */
+    else if (field == 5 || field == 6) c2->millis += (int64_t)amt * 86400000LL;
+    else if (field == 11 || field == 10) c2->millis += (int64_t)amt * 3600000LL;
+    else if (field == 12) c2->millis += (int64_t)amt * 60000LL;
+    else if (field == 13) c2->millis += (int64_t)amt * 1000LL;
+    else if (field == 14) c2->millis += amt;
+}
+IMPL(cal_roll) { cal_add(c); }
+IMPL(cal_clear) { Cal *c2 = calOf(c->self); if (c2) c2->millis = 0; }
+IMPL(cal_clearField) { /* no-op-ish: set field to 0 via set */ }
+IMPL(cal_clone) { RETO(c->self); }
+IMPL(cal_getActualMaximum) { RETI(31); }
+IMPL(cal_before) { Cal *a = calOf(c->self); Cal *b = calOf(ARG(0)); RETZ(a && b && a->millis < b->millis); }
+IMPL(cal_after) { Cal *a = calOf(c->self); Cal *b = calOf(ARG(0)); RETZ(a && b && a->millis > b->millis); }
+IMPL(cal_equals) { Cal *a = calOf(c->self); Cal *b = ARG(0) ? calOf(ARG(0)) : NULL; RETZ(a && b && a->millis == b->millis); }
+IMPL(cal_isSet) { RETZ(1); }
+IMPL(cal_getFirstDayOfWeek) { Cal *c2 = calOf(c->self); RETI(c2 ? c2->firstDayOfWeek : 1); }
+IMPL(cal_setFirstDayOfWeek) { Cal *c2 = calOf(c->self); if (c2) c2->firstDayOfWeek = c->args[0].i; }
+IMPL(cal_getMinimalDays) { Cal *c2 = calOf(c->self); RETI(c2 ? c2->minimalDays : 1); }
+IMPL(cal_setMinimalDays) { Cal *c2 = calOf(c->self); if (c2) c2->minimalDays = c->args[0].i; }
+IMPL(cal_getTimeZone) { Cal *c2 = calOf(c->self); RETO(c2 ? c2->tz : defaultTz); }
+IMPL(cal_setTimeZone) { Cal *c2 = calOf(c->self); if (c2) { if (c2->tz) apak_jniRelease(c2->tz); c2->tz = apak_jniRetain(ARG(0)); } }
+IMPL(cal_isLenient) { Cal *c2 = calOf(c->self); RETZ(c2 ? c2->lenient : 1); }
+IMPL(cal_setLenient) { Cal *c2 = calOf(c->self); if (c2) c2->lenient = c->args[0].z; }
+
+static const ApakJMethodDef kTimeZone[] = {
+    M("<init>", "()V", tz_getID),
+    S("getDefault", "()Ljava/util/TimeZone;", tz_getDefault),
+    S("setDefault", "(Ljava/util/TimeZone;)V", tz_setDefault),
+    S("getTimeZone", "(Ljava/lang/String;)Ljava/util/TimeZone;", tz_getTimeZone),
+    M("getID", "()Ljava/lang/String;", tz_getID),
+    M("setID", "(Ljava/lang/String;)V", tz_setID),
+    M("getDisplayName", "()Ljava/lang/String;", tz_getDisplayName),
+    M("getRawOffset", "()I", tz_getRawOffset),
+    M("setRawOffset", "(I)V", tz_setRawOffset),
+    M("getDSTSavings", "()I", tz_getDSTSavings),
+    M("inDaylightTime", "(Ljava/util/Date;)Z", tz_inDaylightTime),
+    M("useDaylightTime", "()Z", tz_useDaylightTime),
+    M("clone", "()Ljava/lang/Object;", tz_clone),
+    M("hasSameRules", "(Ljava/util/TimeZone;)Z", tz_hasSameRules),
+    END,
+};
+
+static const ApakJMethodDef kCalendar[] = {
+    M("<init>", "()V", cal_init),
+    M("<init>", "(Ljava/util/TimeZone;)V", cal_init_tz),
+    S("getInstance", "()Ljava/util/Calendar;", cal_getInstance),
+    S("getInstance", "(Ljava/util/TimeZone;)Ljava/util/Calendar;", cal_getInstance_tz),
+    M("get", "(I)I", cal_get),
+    M("set", "(II)V", cal_set2),
+    M("set", "(III)V", cal_set3),
+    M("set", "(IIIII)V", cal_set5),
+    M("set", "(IIIIII)V", cal_set6),
+    M("getTimeInMillis", "()J", cal_getTimeInMillis),
+    M("setTimeInMillis", "(J)V", cal_setTimeInMillis),
+    M("getTime", "()Ljava/util/Date;", cal_getTime),
+    M("setTime", "(Ljava/util/Date;)V", cal_setTime),
+    M("add", "(II)V", cal_add),
+    M("roll", "(II)V", cal_roll),
+    M("clear", "()V", cal_clear),
+    M("clear", "(I)V", cal_clearField),
+    M("clone", "()Ljava/lang/Object;", cal_clone),
+    M("getActualMaximum", "(I)I", cal_getActualMaximum),
+    M("before", "(Ljava/lang/Object;)Z", cal_before),
+    M("after", "(Ljava/lang/Object;)Z", cal_after),
+    M("equals", "(Ljava/lang/Object;)Z", cal_equals),
+    M("isSet", "(I)Z", cal_isSet),
+    M("getFirstDayOfWeek", "()I", cal_getFirstDayOfWeek),
+    M("setFirstDayOfWeek", "(I)V", cal_setFirstDayOfWeek),
+    M("getMinimalDaysInFirstWeek", "()I", cal_getMinimalDays),
+    M("setMinimalDaysInFirstWeek", "(I)V", cal_setMinimalDays),
+    M("getTimeZone", "()Ljava/util/TimeZone;", cal_getTimeZone),
+    M("setTimeZone", "(Ljava/util/TimeZone;)V", cal_setTimeZone),
+    M("isLenient", "()Z", cal_isLenient),
+    M("setLenient", "(Z)V", cal_setLenient),
+    END,
+};
+
+/* ── java.text.SimpleDateFormat ──────────────────────────────────── */
+typedef struct {
+    char *pattern;
+    ApakJObject *tz;
+    ApakJObject *locale;
+    int lenient;
+} Sdf;
+static void sdfFree(void *p) { if (p) { free(((Sdf*)p)->pattern); free(p); } }
+static Sdf *sdfOf(ApakJObject *o) {
+    Sdf *s = apak_jniPayload(o);
+    if (!s) { s = calloc(1, sizeof *s); if (s) { s->pattern = strdup("yyyy-MM-dd HH:mm:ss"); s->lenient = 1; apak_jniSetPayload(o, s, sdfFree); } }
+    return s;
+}
+static int tzOffsetMs(ApakJObject *tz) {
+    if (!tz) return 0;
+    ApakJValue r;
+    if (apak_jniCallMethod(NULL, tz, "getRawOffset", "()I", NULL, &r) == 0) return r.i;
+    return 0;
+}
+IMPL(sdf_init1) {
+    Sdf *s = sdfOf(c->self);
+    if (s) { free(s->pattern); s->pattern = strdup(ARGS(0) ? ARGS(0) : ""); }
+}
+IMPL(sdf_init2) {
+    Sdf *s = sdfOf(c->self);
+    if (s) { free(s->pattern); s->pattern = strdup(ARGS(0) ? ARGS(0) : ""); s->locale = apak_jniRetain(ARG(1)); }
+}
+IMPL(sdf_init3) { sdf_init1(c); }
+IMPL(sdf_applyPattern) {
+    Sdf *s = sdfOf(c->self);
+    if (s) { free(s->pattern); s->pattern = strdup(ARGS(0) ? ARGS(0) : ""); }
+}
+IMPL(sdf_toPattern) {
+    Sdf *s = sdfOf(c->self);
+    RETS(s && s->pattern ? s->pattern : "");
+}
+IMPL(sdf_setLenient) { Sdf *s = sdfOf(c->self); if (s) s->lenient = c->args[0].z; }
+IMPL(sdf_isLenient) { Sdf *s = sdfOf(c->self); RETZ(s ? s->lenient : 1); }
+IMPL(sdf_setTimeZone) { Sdf *s = sdfOf(c->self); if (s) { if (s->tz) apak_jniRelease(s->tz); s->tz = apak_jniRetain(ARG(0)); } }
+IMPL(sdf_getTimeZone) { Sdf *s = sdfOf(c->self); RETO(s && s->tz ? s->tz : NULL); }
+
+static void sdfFormat(Sdf *s, int64_t millis, char *out, size_t cap) {
+    int off = tzOffsetMs(s ? s->tz : NULL);
+    time_t sec = (time_t)((millis + off) / 1000);
+    struct tm tm;
+    memset(&tm, 0, sizeof tm);
+    gmtime_r(&sec, &tm);
+    int ms = (int)(millis % 1000); if (ms < 0) ms += 1000;
+    const char *pat = (s && s->pattern) ? s->pattern : "yyyy-MM-dd HH:mm:ss";
+    size_t oi = 0;
+    const char *p = pat;
+    while (*p && oi + 1 < cap) {
+        if (*p == '\'') {
+            p++;
+            if (*p == '\'') { out[oi++] = '\''; p++; continue; }
+            while (*p && *p != '\'') { if (oi + 1 < cap) out[oi++] = *p; p++; }
+            if (*p == '\'') p++;
+            continue;
+        }
+        char c = *p;
+        int n = 0;
+        const char *q = p;
+        while (*q == c) { n++; q++; }
+        if (c == 'y') {
+            int yr = tm.tm_year + 1900;
+            if (n <= 2) snprintf(out + oi, cap - oi, "%02d", yr % 100);
+            else snprintf(out + oi, cap - oi, "%04d", yr);
+            oi = strlen(out);
+        } else if (c == 'M') {
+            if (n >= 3) {
+                static const char *mon[] = {"January","February","March","April","May","June","July","August","September","October","November","December"};
+                snprintf(out + oi, cap - oi, "%s", mon[tm.tm_mon]);
+            } else if (n == 2) snprintf(out + oi, cap - oi, "%02d", tm.tm_mon + 1);
+            else snprintf(out + oi, cap - oi, "%d", tm.tm_mon + 1);
+            oi = strlen(out);
+        } else if (c == 'd') {
+            if (n >= 2) snprintf(out + oi, cap - oi, "%02d", tm.tm_mday);
+            else snprintf(out + oi, cap - oi, "%d", tm.tm_mday);
+            oi = strlen(out);
+        } else if (c == 'H') {
+            if (n >= 2) snprintf(out + oi, cap - oi, "%02d", tm.tm_hour);
+            else snprintf(out + oi, cap - oi, "%d", tm.tm_hour);
+            oi = strlen(out);
+        } else if (c == 'h') {
+            int h = tm.tm_hour % 12; if (h == 0) h = 12;
+            if (n >= 2) snprintf(out + oi, cap - oi, "%02d", h);
+            else snprintf(out + oi, cap - oi, "%d", h);
+            oi = strlen(out);
+        } else if (c == 'm') {
+            if (n >= 2) snprintf(out + oi, cap - oi, "%02d", tm.tm_min);
+            else snprintf(out + oi, cap - oi, "%d", tm.tm_min);
+            oi = strlen(out);
+        } else if (c == 's') {
+            if (n >= 2) snprintf(out + oi, cap - oi, "%02d", tm.tm_sec);
+            else snprintf(out + oi, cap - oi, "%d", tm.tm_sec);
+            oi = strlen(out);
+        } else if (c == 'S') {
+            snprintf(out + oi, cap - oi, "%03d", ms);
+            oi = strlen(out);
+        } else if (c == 'a') {
+            snprintf(out + oi, cap - oi, "%s", tm.tm_hour < 12 ? "AM" : "PM");
+            oi = strlen(out);
+        } else if (c == 'E') {
+            static const char *day[] = {"Sun","Mon","Tue","Wed","Thu","Fri","Sat"};
+            static const char *dayl[] = {"Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"};
+            if (n >= 4) snprintf(out + oi, cap - oi, "%s", dayl[tm.tm_wday]);
+            else snprintf(out + oi, cap - oi, "%s", day[tm.tm_wday]);
+            oi = strlen(out);
+        } else if (c == 'z' || c == 'Z') {
+            int offh = off / 3600000;
+            int offm = (off % 3600000) / 60000;
+            if (offm < 0) offm = -offm;
+            if (c == 'Z') snprintf(out + oi, cap - oi, "%+03d%02d", offh, offm);
+            else snprintf(out + oi, cap - oi, "GMT%+d:%02d", offh, offm);
+            oi = strlen(out);
+        } else if (c == 'G') {
+            snprintf(out + oi, cap - oi, "AD");
+            oi = strlen(out);
+        } else {
+            out[oi++] = c;
+        }
+        p = q;
+    }
+    out[oi] = '\0';
+}
+
+IMPL(sdf_format) {
+    Sdf *s = sdfOf(c->self);
+    int64_t millis = 0;
+    ApakJObject *d = ARG(0);
+    if (d) {
+        ApakJValue r;
+        if (apak_jniCallMethod(c->env, d, "getTime", "()J", NULL, &r) == 0) millis = r.j;
+    }
+    char buf[512];
+    sdfFormat(s, millis, buf, sizeof buf);
+    RETS(buf);
+}
+IMPL(sdf_format_obj) { sdf_format(c); }
+
+IMPL(sdf_parse) {
+    Sdf *s = sdfOf(c->self);
+    const char *txt = ARGS(0);
+    char fmt[256]; size_t fi = 0;
+    const char *p = s && s->pattern ? s->pattern : "";
+    while (*p && fi + 4 < sizeof fmt) {
+        if (*p == '\'') { p++; if (*p=='\''){ if (fi+1<sizeof fmt){fmt[fi++]='\'';} p++;} ; while (*p && *p!='\'') { if (fi+1<sizeof fmt) fmt[fi++]=*p; p++; } if (*p=='\'') p++; continue; }
+        char c=*p; int n=0; const char *q=p; while (*q==c){n++;q++;}
+        if (c=='y') { if (n<=2) { fmt[fi++]='%'; fmt[fi++]='y'; } else { fmt[fi++]='%'; fmt[fi++]='Y'; } }
+        else if (c=='M') { fmt[fi++]='%'; fmt[fi++]='m'; }
+        else if (c=='d') { fmt[fi++]='%'; fmt[fi++]='d'; }
+        else if (c=='H') { fmt[fi++]='%'; fmt[fi++]='H'; }
+        else if (c=='h') { fmt[fi++]='%'; fmt[fi++]='I'; }
+        else if (c=='m') { fmt[fi++]='%'; fmt[fi++]='M'; }
+        else if (c=='s') { fmt[fi++]='%'; fmt[fi++]='S'; }
+        else if (c=='a') { fmt[fi++]='%'; fmt[fi++]='p'; }
+        else if (c=='E') { fmt[fi++]='%'; fmt[fi++]='a'; }
+        else if (c=='z'||c=='Z') { fmt[fi++]='%'; fmt[fi++]='Z'; }
+        else { fmt[fi++]=c; }
+        p=q;
+    }
+    fmt[fi]='\0';
+    struct tm tm; memset(&tm,0,sizeof tm);
+    strptime(txt ? txt : "", fmt, &tm);
+    time_t sec = cal_mktime(&tm);
+    int off = tzOffsetMs(s ? s->tz : NULL);
+    int64_t millis = (int64_t)sec * 1000 - off;
+    ApakJObject *d = apak_jniNewInstance("java/util/Date");
+    if (d) {
+        ApakJValue a; a.j = millis;
+        apak_jniCallMethod(c->env, d, "setTime", "(J)V", &a, NULL);
+    }
+    RETO(d);
+}
+
+static ApakJObject *makeSdf(const char *pat) {
+    ApakJObject *o = apak_jniNewInstance("java/text/SimpleDateFormat");
+    if (o) {
+        Sdf *s = sdfOf(o);
+        if (s) { free(s->pattern); s->pattern = strdup(pat); }
+    }
+    return o;
+}
+IMPL(df_getDateInstance) { RETO(makeSdf("MMM d, yyyy")); }
+IMPL(df_getDateInstanceStyle) { RETO(makeSdf("MMM d, yyyy")); }
+IMPL(df_getTimeInstance) { RETO(makeSdf("h:mm:ss a")); }
+IMPL(df_getTimeInstanceStyle) { RETO(makeSdf("h:mm:ss a")); }
+IMPL(df_getDateTimeInstance) { RETO(makeSdf("MMM d, yyyy h:mm:ss a")); }
+
+static void sdf_setDateFormatSymbols(ApakJCall *c);
+static void sdf_getDateFormatSymbols(ApakJCall *c);
+
+static const ApakJMethodDef kDateFormat[] = {
+    M("<init>", "()V", sdf_init1),
+    S("getDateInstance", "()Ljava/text/DateFormat;", df_getDateInstance),
+    S("getDateInstance", "(I)Ljava/text/DateFormat;", df_getDateInstanceStyle),
+    S("getTimeInstance", "()Ljava/text/DateFormat;", df_getTimeInstance),
+    S("getTimeInstance", "(I)Ljava/text/DateFormat;", df_getTimeInstanceStyle),
+    S("getDateTimeInstance", "()Ljava/text/DateFormat;", df_getDateTimeInstance),
+    M("format", "(Ljava/util/Date;)Ljava/lang/String;", sdf_format),
+    M("format", "(Ljava/lang/Object;)Ljava/lang/String;", sdf_format_obj),
+    M("parse", "(Ljava/lang/String;)Ljava/util/Date;", sdf_parse),
+    M("setTimeZone", "(Ljava/util/TimeZone;)V", sdf_setTimeZone),
+    M("getTimeZone", "()Ljava/util/TimeZone;", sdf_getTimeZone),
+    M("setLenient", "(Z)V", sdf_setLenient),
+    M("isLenient", "()Z", sdf_isLenient),
+    END,
+};
+
+static const ApakJMethodDef kSimpleDateFormat[] = {
+    M("<init>", "()V", sdf_init1),
+    M("<init>", "(Ljava/lang/String;)V", sdf_init1),
+    M("<init>", "(Ljava/lang/String;Ljava/util/Locale;)V", sdf_init2),
+    M("<init>", "(Ljava/lang/String;Ljava/text/DateFormatSymbols;)V", sdf_init3),
+    M("applyPattern", "(Ljava/lang/String;)V", sdf_applyPattern),
+    M("toPattern", "()Ljava/lang/String;", sdf_toPattern),
+    M("format", "(Ljava/util/Date;)Ljava/lang/String;", sdf_format),
+    M("format", "(Ljava/lang/Object;)Ljava/lang/String;", sdf_format_obj),
+    M("parse", "(Ljava/lang/String;)Ljava/util/Date;", sdf_parse),
+    M("setTimeZone", "(Ljava/util/TimeZone;)V", sdf_setTimeZone),
+    M("getTimeZone", "()Ljava/util/TimeZone;", sdf_getTimeZone),
+    M("setLenient", "(Z)V", sdf_setLenient),
+    M("isLenient", "()Z", sdf_isLenient),
+    M("setDateFormatSymbols", "(Ljava/text/DateFormatSymbols;)V", sdf_setDateFormatSymbols),
+    M("getDateFormatSymbols", "()Ljava/text/DateFormatSymbols;", sdf_getDateFormatSymbols),
+    END,
+};
+
+/* ── java.io.DataInputStream / DataOutputStream ─────────────────── */
+typedef struct { ApakJObject *in; } Dis;
+typedef struct { ApakJObject *out; } Dos;
+static void disFree(void *p){ free(p); }
+static void dosFree(void *p){ free(p); }
+static Dis *disOf(ApakJObject *o){ Dis *d=apak_jniPayload(o); if(!d){d=calloc(1,sizeof*d); if(d) apak_jniSetPayload(o,d,disFree);} return d; }
+static Dos *dosOf(ApakJObject *o){ Dos *d=apak_jniPayload(o); if(!d){d=calloc(1,sizeof*d); if(d) apak_jniSetPayload(o,d,dosFree);} return d; }
+
+/* helpers to call underlying stream */
+static int readByte(ApakJCall *c, ApakJObject *in) {
+    ApakJValue r; if (apak_jniCallMethod(c->env, in, "read", "()I", NULL, &r)==0) return r.i; return -1;
+}
+static void writeByte(ApakJCall *c, ApakJObject *out, int v) {
+    ApakJValue a; a.i=v; apak_jniCallMethod(c->env, out, "write", "(I)V", &a, NULL);
+}
+
+IMPL(dis_init) { Dis *d=disOf(c->self); if(d) d->in=apak_jniRetain(ARG(0)); }
+IMPL(dis_read) { Dis *d=disOf(c->self); if(!d||!d->in){RETI(-1);return;} RETI(readByte(c,d->in)); }
+IMPL(dis_readFully) {
+    Dis *d=disOf(c->self); ApakJObject *b=ARG(0); int off=0, len=0;
+    if (c->nargs==1) {
+        char et; int32_t alen=0; apak_jniArrayData(b,&alen,&et); off=0; len=alen;
+    } else if (c->nargs==3) {
+        off=c->args[1].i; len=c->args[2].i;
+    }
+    if (d && d->in && b && len>0) {
+        signed char *data = (signed char*)apak_jniArrayData(b,NULL,NULL);
+        if (data) {
+            for (int i=0;i<len;i++){ int v=readByte(c,d->in); if (v<0) v=0; data[off+i]=(signed char)v; }
+        }
+    }
+}
+IMPL(dis_skipBytes) {
+    Dis *d=disOf(c->self); int n=c->args[0].i; int skipped=0;
+    if (d && d->in) { for (int i=0;i<n;i++){ int v=readByte(c,d->in); if (v<0) break; skipped++; } }
+    RETI(skipped);
+}
+IMPL(dis_readBoolean) { Dis *d=disOf(c->self); int v=d&&d->in?readByte(c,d->in):-1; RETZ(v!=0 && v!=-1); }
+IMPL(dis_readByte) { Dis *d=disOf(c->self); RETI(d&&d->in? (signed char)readByte(c,d->in) : 0); }
+IMPL(dis_readUnsignedByte) { Dis *d=disOf(c->self); RETI(d&&d->in? readByte(c,d->in)&0xFF : 0); }
+IMPL(dis_readShort) {
+    Dis *d=disOf(c->self); int hi=d&&d->in?readByte(c,d->in):0; int lo=d&&d->in?readByte(c,d->in):0;
+    RETI((short)((hi<<8)| (lo&0xFF)));
+}
+IMPL(dis_readUnsignedShort) {
+    Dis *d=disOf(c->self); int hi=d&&d->in?readByte(c,d->in):0; int lo=d&&d->in?readByte(c,d->in):0;
+    RETI((hi<<8)|(lo&0xFF));
+}
+IMPL(dis_readChar) {
+    Dis *d=disOf(c->self); int hi=d&&d->in?readByte(c,d->in):0; int lo=d&&d->in?readByte(c,d->in):0;
+    RETI((char)((hi<<8)|(lo&0xFF)));
+}
+IMPL(dis_readInt) {
+    Dis *d=disOf(c->self); int b0=0,b1=0,b2=0,b3=0;
+    if (d&&d->in){ b0=readByte(c,d->in); b1=readByte(c,d->in); b2=readByte(c,d->in); b3=readByte(c,d->in); }
+    RETI((b0<<24)|(b1<<16)|(b2<<8)|(b3&0xFF));
+}
+IMPL(dis_readLong) {
+    Dis *d=disOf(c->self); int64_t v=0;
+    if (d&&d->in){ for(int i=0;i<8;i++){ v=(v<<8)|(readByte(c,d->in)&0xFF); } }
+    RETJ(v);
+}
+IMPL(dis_readFloat) {
+    Dis *d=disOf(c->self); int bits=0; int b0=0,b1=0,b2=0,b3=0;
+    if (d&&d->in){ b0=readByte(c,d->in); b1=readByte(c,d->in); b2=readByte(c,d->in); b3=readByte(c,d->in); }
+    bits=(b0<<24)|(b1<<16)|(b2<<8)|(b3&0xFF);
+    float f; memcpy(&f,&bits,4); RETF(f);
+}
+IMPL(dis_readDouble) {
+    Dis *d=disOf(c->self); uint64_t bits=0;
+    if (d&&d->in){ for(int i=0;i<8;i++){ bits=(bits<<8)|(readByte(c,d->in)&0xFF); } }
+    double dv; memcpy(&dv,&bits,8); RETD(dv);
+}
+IMPL(dis_readUTF) {
+    Dis *d=disOf(c->self); int len=0;
+    if (d&&d->in){ int hi=readByte(c,d->in); int lo=readByte(c,d->in); len=(hi<<8)|(lo&0xFF); }
+    char *buf=malloc(len+1); int bi=0;
+    if (d&&d->in){ for(int i=0;i<len;i++){ buf[bi++]= (char)readByte(c,d->in); } }
+    buf[bi]='\0';
+    RETS(buf);
+    free(buf);
+}
+IMPL(dis_readLine) { dis_readUTF(c); } /* approximate */
+IMPL(dis_available) { RETI(0); }
+IMPL(dis_close) { Dis *d=disOf(c->self); if(d&&d->in){ ApakJValue r; apak_jniCallMethod(c->env,d->in,"close","()V",NULL,&r);} }
+IMPL(dis_mark) { (void)c; }
+IMPL(dis_reset) { (void)c; }
+IMPL(dis_markSupported) { RETZ(0); }
+
+/* DataOutputStream */
+IMPL(dos_init) { Dos *d=dosOf(c->self); if(d) d->out=apak_jniRetain(ARG(0)); }
+IMPL(dos_write) {
+    Dos *d=dosOf(c->self);
+    if (c->nargs==1) {
+        /* could be write(int) or write(byte[]) */
+        /* distinguish: if arg is object (array), treat as byte[] */
+        if (c->args[0].l) {
+            int32_t alen=0; char et=0;
+            signed char *data=(signed char*)apak_jniArrayData((ApakJObject*)c->args[0].l,&alen,&et);
+            if (data && d && d->out) { for (int i=0;i<alen;i++) writeByte(c,d->out,data[i]); }
+        } else {
+            if (d && d->out) { ApakJValue a; a.i=c->args[0].i; apak_jniCallMethod(c->env,d->out,"write","(I)V",&a,NULL); }
+        }
+    } else if (c->nargs==3) {
+        ApakJObject *b=(ApakJObject*)c->args[0].l; int off=c->args[1].i; int len=c->args[2].i;
+        int32_t alen=0; char et=0;
+        signed char *data=(signed char*)apak_jniArrayData(b,&alen,&et);
+        if (data && d && d->out) { for (int i=0;i<len;i++) writeByte(c,d->out,data[off+i]); }
+    }
+}
+IMPL(dos_writeBoolean) { Dos *d=dosOf(c->self); if(d&&d->out) writeByte(c,d->out, c->args[0].z?1:0); }
+IMPL(dos_writeByte) { Dos *d=dosOf(c->self); if(d&&d->out) writeByte(c,d->out, c->args[0].i); }
+IMPL(dos_writeShort) { Dos *d=dosOf(c->self); if(d&&d->out){ writeByte(c,d->out,(c->args[0].i>>8)&0xFF); writeByte(c,d->out,c->args[0].i&0xFF);} }
+IMPL(dos_writeChar) { dos_writeShort(c); }
+IMPL(dos_writeInt) { Dos *d=dosOf(c->self); if(d&&d->out){ int v=c->args[0].i; for(int i=3;i>=0;i--) writeByte(c,d->out,(v>>(i*8))&0xFF); } }
+IMPL(dos_writeLong) { Dos *d=dosOf(c->self); if(d&&d->out){ int64_t v=c->args[0].j; for(int i=7;i>=0;i--) writeByte(c,d->out,(int)((v>>(i*8))&0xFF)); } }
+IMPL(dos_writeFloat) { Dos *d=dosOf(c->self); if(d&&d->out){ float f=c->args[0].f; int bits; memcpy(&bits,&f,4); for(int i=3;i>=0;i--) writeByte(c,d->out,(bits>>(i*8))&0xFF); } }
+IMPL(dos_writeDouble) { Dos *d=dosOf(c->self); if(d&&d->out){ double dv=c->args[0].d; uint64_t bits; memcpy(&bits,&dv,8); for(int i=7;i>=0;i--) writeByte(c,d->out,(int)((bits>>(i*8))&0xFF)); } }
+IMPL(dos_writeUTF) {
+    Dos *d=dosOf(c->self); const char *s=c->args[0].l? (const char*)apak_jniStringUtf((ApakJObject*)c->args[0].l) : "";
+    /* compute byte length */
+    int len = s? (int)strlen(s) : 0;
+    if (d&&d->out){ writeByte(c,d->out,(len>>8)&0xFF); writeByte(c,d->out,len&0xFF); for(int i=0;i<len;i++) writeByte(c,d->out,s[i]); }
+}
+IMPL(dos_writeBytes) { /* string as bytes */ dos_writeUTF(c); }
+IMPL(dos_writeChars) { dos_writeUTF(c); }
+IMPL(dos_flush) { Dos *d=dosOf(c->self); if(d&&d->out){ ApakJValue r; apak_jniCallMethod(c->env,d->out,"flush","()V",NULL,&r);} }
+IMPL(dos_close) { Dos *d=dosOf(c->self); if(d&&d->out){ ApakJValue r; apak_jniCallMethod(c->env,d->out,"close","()V",NULL,&r);} }
+IMPL(dos_size) { RETI(0); }
+
+static const ApakJMethodDef kDataInputStream[] = {
+    M("<init>", "(Ljava/io/InputStream;)V", dis_init),
+    M("read", "()I", dis_read),
+    M("read", "([B)I", dis_read),
+    M("read", "([BII)I", dis_read),
+    M("readFully", "([B)V", dis_readFully),
+    M("readFully", "([BII)V", dis_readFully),
+    M("skipBytes", "(I)I", dis_skipBytes),
+    M("readBoolean", "()Z", dis_readBoolean),
+    M("readByte", "()B", dis_readByte),
+    M("readUnsignedByte", "()I", dis_readUnsignedByte),
+    M("readShort", "()S", dis_readShort),
+    M("readUnsignedShort", "()I", dis_readUnsignedShort),
+    M("readChar", "()C", dis_readChar),
+    M("readInt", "()I", dis_readInt),
+    M("readLong", "()J", dis_readLong),
+    M("readFloat", "()F", dis_readFloat),
+    M("readDouble", "()D", dis_readDouble),
+    M("readUTF", "()Ljava/lang/String;", dis_readUTF),
+    M("readLine", "()Ljava/lang/String;", dis_readLine),
+    M("available", "()I", dis_available),
+    M("close", "()V", dis_close),
+    M("mark", "(I)V", dis_mark),
+    M("reset", "()V", dis_reset),
+    M("markSupported", "()Z", dis_markSupported),
+    END,
+};
+
+static const ApakJMethodDef kDataOutputStream[] = {
+    M("<init>", "(Ljava/io/OutputStream;)V", dos_init),
+    M("write", "(I)V", dos_write),
+    M("write", "([B)V", dos_write),
+    M("write", "([BII)V", dos_write),
+    M("writeBoolean", "(Z)V", dos_writeBoolean),
+    M("writeByte", "(I)V", dos_writeByte),
+    M("writeShort", "(I)V", dos_writeShort),
+    M("writeChar", "(I)V", dos_writeChar),
+    M("writeInt", "(I)V", dos_writeInt),
+    M("writeLong", "(J)V", dos_writeLong),
+    M("writeFloat", "(F)V", dos_writeFloat),
+    M("writeDouble", "(D)V", dos_writeDouble),
+    M("writeUTF", "(Ljava/lang/String;)V", dos_writeUTF),
+    M("writeBytes", "(Ljava/lang/String;)V", dos_writeBytes),
+    M("writeChars", "(Ljava/lang/String;)V", dos_writeChars),
+    M("flush", "()V", dos_flush),
+    M("close", "()V", dos_close),
+    M("size", "()I", dos_size),
+    END,
+};
+
+/* ── java.io.RandomAccessFile ────────────────────────────────────── */
+typedef struct { FILE *f; char *path; char mode[8]; int64_t len; } Raf;
+static void rafFree(void *p){ if(p){ Raf*r=p; if(r->f) fclose(r->f); free(r->path); free(r);} }
+static Raf *rafOf(ApakJObject *o){ Raf*r=apak_jniPayload(o); if(!r){r=calloc(1,sizeof*r); if(r) apak_jniSetPayload(o,r,rafFree);} return r; }
+
+static int rafReadByte(Raf*r){ if(!r||!r->f) return -1; int c=fgetc(r->f); return c; }
+static void rafWriteByte(Raf*r,int v){ if(r&&r->f) fputc(v&0xFF,r->f); }
+
+IMPL(raf_init) {
+    Raf *r=rafOf(c->self);
+    const char *path = NULL;
+    if (ARGS(0)) {
+        path = apak_jniStringUtf((ApakJObject*)c->args[0].l);
+        if (!path) {
+            ApakJValue r;
+            if (apak_jniCallMethod(c->env, (ApakJObject*)c->args[0].l, "getPath", "()Ljava/lang/String;", NULL, &r)==0 && r.l) {
+                path = apak_jniStringUtf((ApakJObject*)r.l);
+            } else if (apak_jniCallMethod(c->env, (ApakJObject*)c->args[0].l, "toString", "()Ljava/lang/String;", NULL, &r)==0 && r.l) {
+                path = apak_jniStringUtf((ApakJObject*)r.l);
+            }
+        }
+    }
+    const char *mode = ARGS(1)? apak_jniStringUtf((ApakJObject*)c->args[1].l) : "r";
+    if (!r) return;
+    free(r->path); r->path=path?strdup(path):NULL;
+    snprintf(r->mode,sizeof r->mode,"%s", mode?mode:"r");
+    const char *fm = "rb";
+    if (mode && (mode[0]=='r') && mode[1]=='w') fm="r+b";
+    else if (mode && mode[0]=='r' && mode[1]=='\0') fm="rb";
+    else if (mode && mode[0]=='r' && mode[1]=='w') fm="r+b";
+    else if (mode && mode[0]=='r') fm="rb";
+    if (mode && strchr(mode,'w')) fm="r+b";
+    /* create file if rw and missing */
+    if (strchr(mode,'w')) {
+        FILE *t=fopen(path,"ab"); if(t) fclose(t);
+    }
+    if (r->f) fclose(r->f);
+    r->f=fopen(path, fm);
+    if (!r->f && strchr(mode,'w')) { r->f=fopen(path,"w+b"); }
+}
+IMPL(raf_read) { Raf*r=rafOf(c->self); RETI(rafReadByte(r)); }
+IMPL(raf_readFully) {
+    Raf*r=rafOf(c->self); ApakJObject*b=ARG(0); int off=0,len=0;
+    if (c->nargs==1){ char et; int32_t al; apak_jniArrayData(b,&al,&et); off=0; len=al; }
+    else if (c->nargs==3){ off=c->args[1].i; len=c->args[2].i; }
+    if (r&&r->f&&b&&len>0){
+        signed char*data=(signed char*)apak_jniArrayData(b,NULL,NULL);
+        if (data) { size_t got=fread(data+off,1,len,r->f); (void)got; }
+    }
+}
+IMPL(raf_skipBytes) {
+    Raf*r=rafOf(c->self); int n=c->args[0].i; long pos=0, end=0;
+    if (r&&r->f){ pos=ftell(r->f); fseek(r->f,0,SEEK_END); end=ftell(r->f); fseek(r->f,pos,SEEK_SET);
+        int toskip=n; if (pos+toskip>end) toskip=(int)(end-pos);
+        if (toskip>0) fseek(r->f,toskip,SEEK_CUR);
+        RETI(toskip>0?toskip:0);
+    } else RETI(0);
+}
+IMPL(raf_readBoolean) { Raf*r=rafOf(c->self); int v=rafReadByte(r); RETZ(v!=0 && v!=-1); }
+IMPL(raf_readByte) { Raf*r=rafOf(c->self); RETI((signed char)rafReadByte(r)); }
+IMPL(raf_readUnsignedByte) { Raf*r=rafOf(c->self); RETI(rafReadByte(r)&0xFF); }
+IMPL(raf_readShort) { Raf*r=rafOf(c->self); int hi=rafReadByte(r); int lo=rafReadByte(r); RETI((short)((hi<<8)|(lo&0xFF))); }
+IMPL(raf_readUnsignedShort) { Raf*r=rafOf(c->self); int hi=rafReadByte(r); int lo=rafReadByte(r); RETI((hi<<8)|(lo&0xFF)); }
+IMPL(raf_readChar) { Raf*r=rafOf(c->self); int hi=rafReadByte(r); int lo=rafReadByte(r); RETI((hi<<8)|(lo&0xFF)); }
+IMPL(raf_readInt) { Raf*r=rafOf(c->self); int b0=rafReadByte(r),b1=rafReadByte(r),b2=rafReadByte(r),b3=rafReadByte(r); RETI((b0<<24)|(b1<<16)|(b2<<8)|(b3&0xFF)); }
+IMPL(raf_readLong) { Raf*r=rafOf(c->self); int64_t v=0; for(int i=0;i<8;i++) v=(v<<8)|(rafReadByte(r)&0xFF); RETJ(v); }
+IMPL(raf_readFloat) { Raf*r=rafOf(c->self); int bits=0; for(int i=3;i>=0;i--){ bits|=(rafReadByte(r)&0xFF)<<(i*8); } float f; memcpy(&f,&bits,4); RETF(f); }
+IMPL(raf_readDouble) { Raf*r=rafOf(c->self); uint64_t bits=0; for(int i=7;i>=0;i--){ bits|=(uint64_t)(rafReadByte(r)&0xFF)<<(i*8); } double dv; memcpy(&dv,&bits,8); RETD(dv); }
+IMPL(raf_readUTF) {
+    Raf*r=rafOf(c->self); int hi=rafReadByte(r); int lo=rafReadByte(r); int len=(hi<<8)|(lo&0xFF);
+    char*buf=malloc(len+1); int bi=0;
+    for(int i=0;i<len;i++) buf[bi++]=(char)rafReadByte(r);
+    buf[bi]='\0';
+    RETS(buf); free(buf);
+}
+IMPL(raf_readLine) { Raf*r=rafOf(c->self); char buf[4096]; int bi=0; int ch; while ((ch=rafReadByte(r))!=-1 && ch!=10 && bi<4095) buf[bi++]=ch; buf[bi]=0; RETS(buf); }
+IMPL(raf_write) {
+    Raf*r=rafOf(c->self);
+    if (c->nargs==1) {
+        if (c->args[0].l) {
+            int32_t alen=0; char et=0; signed char*data=(signed char*)apak_jniArrayData((ApakJObject*)c->args[0].l,&alen,&et);
+            if (data&&r&&r->f) for(int i=0;i<alen;i++) rafWriteByte(r,data[i]);
+        } else {
+            if (r&&r->f) rafWriteByte(r,c->args[0].i);
+        }
+    } else if (c->nargs==3) {
+        ApakJObject*b=(ApakJObject*)c->args[0].l; int off=c->args[1].i; int len=c->args[2].i;
+        int32_t alen=0; char et=0; signed char*data=(signed char*)apak_jniArrayData(b,&alen,&et);
+        if (data&&r&&r->f) for(int i=0;i<len;i++) rafWriteByte(r,data[off+i]);
+    }
+}
+IMPL(raf_writeBoolean) { Raf*r=rafOf(c->self); if(r&&r->f) rafWriteByte(r,c->args[0].z?1:0); }
+IMPL(raf_writeByte) { Raf*r=rafOf(c->self); if(r&&r->f) rafWriteByte(r,c->args[0].i); }
+IMPL(raf_writeShort) { Raf*r=rafOf(c->self); if(r&&r->f){ rafWriteByte(r,(c->args[0].i>>8)&0xFF); rafWriteByte(r,c->args[0].i&0xFF);} }
+IMPL(raf_writeChar) { raf_writeShort(c); }
+IMPL(raf_writeInt) { Raf*r=rafOf(c->self); if(r&&r->f){ int v=c->args[0].i; for(int i=3;i>=0;i--) rafWriteByte(r,(v>>(i*8))&0xFF);} }
+IMPL(raf_writeLong) { Raf*r=rafOf(c->self); if(r&&r->f){ int64_t v=c->args[0].j; for(int i=7;i>=0;i--) rafWriteByte(r,(int)((v>>(i*8))&0xFF));} }
+IMPL(raf_writeFloat) { Raf*r=rafOf(c->self); if(r&&r->f){ float f=c->args[0].f; int bits; memcpy(&bits,&f,4); for(int i=3;i>=0;i--) rafWriteByte(r,(bits>>(i*8))&0xFF);} }
+IMPL(raf_writeDouble) { Raf*r=rafOf(c->self); if(r&&r->f){ double dv=c->args[0].d; uint64_t bits; memcpy(&bits,&dv,8); for(int i=7;i>=0;i--) rafWriteByte(r,(int)((bits>>(i*8))&0xFF));} }
+IMPL(raf_writeUTF) {
+    Raf*r=rafOf(c->self); const char*s = c->args[0].l? (const char*)apak_jniStringUtf((ApakJObject*)c->args[0].l) : "";
+    int len=s?(int)strlen(s):0;
+    if (r&&r->f){ rafWriteByte(r,(len>>8)&0xFF); rafWriteByte(r,len&0xFF); for(int i=0;i<len;i++) rafWriteByte(r,s[i]); }
+}
+IMPL(raf_writeBytes) { raf_writeUTF(c); } /* approximate */
+IMPL(raf_writeChars) { raf_writeUTF(c); }
+IMPL(raf_seek) { Raf*r=rafOf(c->self); if(r&&r->f) fseek(r->f, (long)c->args[0].j, SEEK_SET); }
+IMPL(raf_getFilePointer) { Raf*r=rafOf(c->self); RETJ(r&&r->f? ftell(r->f) : 0); }
+IMPL(raf_length) {
+    Raf*r=rafOf(c->self); if(!r||!r->f){RETJ(0);return;}
+    long cur=ftell(r->f); fseek(r->f,0,SEEK_END); long end=ftell(r->f); fseek(r->f,cur,SEEK_SET); RETJ(end);
+}
+IMPL(raf_setLength) {
+    Raf*r=rafOf(c->self); if(!r||!r->f) return;
+    /* truncate via freopen? best-effort: seek and write zeros not needed; use chsize/_chsize not portable. Skip. */
+}
+IMPL(raf_close) { Raf*r=rafOf(c->self); if(r&&r->f){ fclose(r->f); r->f=NULL;} }
+IMPL(raf_available) { Raf*r=rafOf(c->self); if(!r||!r->f){RETI(0);return;} long cur=ftell(r->f); fseek(r->f,0,SEEK_END); long end=ftell(r->f); fseek(r->f,cur,SEEK_SET); RETI((int)(end-cur)); }
+IMPL(raf_flush) { /* no-op for file */ }
+
+static const ApakJMethodDef kRandomAccessFile[] = {
+    M("<init>", "(Ljava/lang/String;Ljava/lang/String;)V", raf_init),
+    M("<init>", "(Ljava/io/File;Ljava/lang/String;)V", raf_init),
+    M("read", "()I", raf_read),
+    M("read", "([B)I", raf_read),
+    M("read", "([BII)I", raf_read),
+    M("readFully", "([B)V", raf_readFully),
+    M("readFully", "([BII)V", raf_readFully),
+    M("skipBytes", "(I)I", raf_skipBytes),
+    M("readBoolean", "()Z", raf_readBoolean),
+    M("readByte", "()B", raf_readByte),
+    M("readUnsignedByte", "()I", raf_readUnsignedByte),
+    M("readShort", "()S", raf_readShort),
+    M("readUnsignedShort", "()I", raf_readUnsignedShort),
+    M("readChar", "()C", raf_readChar),
+    M("readInt", "()I", raf_readInt),
+    M("readLong", "()J", raf_readLong),
+    M("readFloat", "()F", raf_readFloat),
+    M("readDouble", "()D", raf_readDouble),
+    M("readUTF", "()Ljava/lang/String;", raf_readUTF),
+    M("readLine", "()Ljava/lang/String;", raf_readLine),
+    M("write", "(I)V", raf_write),
+    M("write", "([B)V", raf_write),
+    M("write", "([BII)V", raf_write),
+    M("writeBoolean", "(Z)V", raf_writeBoolean),
+    M("writeByte", "(I)V", raf_writeByte),
+    M("writeShort", "(I)V", raf_writeShort),
+    M("writeChar", "(I)V", raf_writeChar),
+    M("writeInt", "(I)V", raf_writeInt),
+    M("writeLong", "(J)V", raf_writeLong),
+    M("writeFloat", "(F)V", raf_writeFloat),
+    M("writeDouble", "(D)V", raf_writeDouble),
+    M("writeUTF", "(Ljava/lang/String;)V", raf_writeUTF),
+    M("writeBytes", "(Ljava/lang/String;)V", raf_writeBytes),
+    M("writeChars", "(Ljava/lang/String;)V", raf_writeChars),
+    M("seek", "(J)V", raf_seek),
+    M("getFilePointer", "()J", raf_getFilePointer),
+    M("length", "()J", raf_length),
+    M("setLength", "(J)V", raf_setLength),
+    M("close", "()V", raf_close),
+    M("available", "()I", raf_available),
+    M("flush", "()V", raf_flush),
+    END,
+};
+
+/* ── java.math.BigInteger ────────────────────────────────────────── */
+typedef struct { int sign; uint32_t *mag; size_t len; } BigInt;
+static void biFree(void *p) __attribute__((unused));
+static void biFree(void *p){ if(p){ BigInt*b=p; free(b->mag); free(b); } }
+static BigInt *biNew(void){ BigInt*b=calloc(1,sizeof*b); if(b){ b->mag=calloc(1,sizeof(uint32_t)); b->len=1; b->mag[0]=0; b->sign=0;} return b; }
+static void biNorm(BigInt *a){ if(!a) return; while(a->len>1 && a->mag[a->len-1]==0) a->len--; if(a->len==1 && a->mag[0]==0) a->sign=0; }
+static BigInt *biFromU64(uint64_t v){ BigInt*b=biNew(); if(v==0){b->sign=0;return b;} b->sign=1; b->mag[0]=(uint32_t)(v&0xFFFFFFFF); if(v>>32){ b->mag=realloc(b->mag,2*sizeof(uint32_t)); b->mag[1]=(uint32_t)(v>>32); b->len=2;} biNorm(b); return b; }
+static BigInt *biFromI64(int64_t v){ if(v>=0) return biFromU64((uint64_t)v); BigInt*b=biFromU64((uint64_t)(-(v+1))+1); b->sign=-1; biNorm(b); return b; }
+static BigInt *biCopy(const BigInt *a){ BigInt*b=biNew(); if(!a) return b; b->sign=a->sign; b->len=a->len; free(b->mag); b->mag=malloc(a->len*sizeof(uint32_t)); memcpy(b->mag,a->mag,a->len*sizeof(uint32_t)); return b; }
+static int biUcmp(const BigInt*a,const BigInt*b){ size_t la=a?a->len:0, lb=b?b->len:0; if(la!=lb) return la<lb?-1:1; for(size_t i=la;i-- >0;){ if(a->mag[i]!=b->mag[i]) return a->mag[i]<b->mag[i]?-1:1;} return 0; }
+static int biCmp(const BigInt*a,const BigInt*b){ if(!a||!b) return 0; if(a->sign!=b->sign) return a->sign<b->sign?-1:1; int c=biUcmp(a,b); return a->sign<0? -c : c; }
+static BigInt *biAddMag(const BigInt*a,const BigInt*b){ size_t n=a->len>b->len?a->len:b->len; BigInt*r=biNew(); free(r->mag); r->mag=calloc(n+1,sizeof(uint32_t)); r->len=n+1; uint64_t carry=0; for(size_t i=0;i<n+1;i++){ uint64_t av=i<a->len?a->mag[i]:0; uint64_t bv=i<b->len?b->mag[i]:0; uint64_t s=av+bv+carry; r->mag[i]=(uint32_t)s; carry=s>>32;} biNorm(r); return r; }
+static BigInt *biSubMag(const BigInt*a,const BigInt*b){ BigInt*r=biNew(); free(r->mag); r->mag=calloc(a->len,sizeof(uint32_t)); r->len=a->len; int64_t borrow=0; for(size_t i=0;i<a->len;i++){ int64_t av=a->mag[i]; int64_t bv=i<b->len?b->mag[i]:0; int64_t d=av-bv-borrow; if(d<0){ d+=(1LL<<32); borrow=1;} else borrow=0; r->mag[i]=(uint32_t)d;} biNorm(r); return r; }
+static BigInt *biAdd(const BigInt*a,const BigInt*b){ if(a->sign==0) return biCopy(b); if(b->sign==0) return biCopy(a); if(a->sign==b->sign){ BigInt*r=biAddMag(a,b); r->sign=a->sign; return r;} if(biUcmp(a,b)>=0){ BigInt*r=biSubMag(a,b); r->sign=a->sign; biNorm(r); return r;} else { BigInt*r=biSubMag(b,a); r->sign=b->sign; biNorm(r); return r;} }
+static BigInt *biSub(const BigInt*a,const BigInt*b){ BigInt *nb=biCopy(b); nb->sign=-nb->sign; BigInt*r=biAdd(a,nb); free(nb->mag); free(nb); return r; }
+static BigInt *biMul(const BigInt*a,const BigInt*b){ if(a->sign==0||b->sign==0){ BigInt*z=biNew(); return z;} size_t la=a->len, lb=b->len; BigInt*r=biNew(); free(r->mag); r->mag=calloc(la+lb,sizeof(uint32_t)); r->len=la+lb; for(size_t i=0;i<la;i++){ uint64_t carry=0; for(size_t j=0;j<lb;j++){ uint64_t cur=r->mag[i+j]+(uint64_t)a->mag[i]*b->mag[j]+carry; r->mag[i+j]=(uint32_t)cur; carry=cur>>32;} r->mag[i+lb]+=carry;} r->sign=a->sign*b->sign; biNorm(r); return r; }
+static void biDivMod(const BigInt*a,const BigInt*b, BigInt**q, BigInt**rem){
+    BigInt *quot=biNew(); free(quot->mag); quot->mag=calloc(a->len?a->len:1,sizeof(uint32_t)); quot->len=a->len?a->len:1;
+    BigInt *remv=biNew();
+    size_t bits = a->len*32;
+    for(size_t i=bits;i-- >0;){
+        if (remv->mag[remv->len-1] & 0x80000000) { remv->mag=realloc(remv->mag,(remv->len+1)*sizeof(uint32_t)); remv->mag[remv->len]=0; remv->len++; }
+        uint32_t carry=0;
+        for(size_t k=0;k<remv->len;k++){ uint32_t nv=(remv->mag[k]<<1)|carry; carry=remv->mag[k]>>31; remv->mag[k]=nv; }
+        biNorm(remv);
+        if ((a->mag[i/32]>>(i%32))&1) {
+            size_t kk=0; uint64_t c=1;
+            while(kk<remv->len && c){ uint64_t s=remv->mag[kk]+c; remv->mag[kk]=(uint32_t)s; c=s>>32; kk++;}
+            if(c){ remv->mag=realloc(remv->mag,(remv->len+1)*sizeof(uint32_t)); remv->mag[remv->len]=1; remv->len++;}
+        }
+        biNorm(remv);
+        if (biUcmp(remv,b)>=0){
+            BigInt *t=biSubMag(remv,b); free(remv->mag); remv->mag=t->mag; remv->len=t->len; remv->sign=t->sign; free(t);
+            if (quot->len <= i/32) { quot->mag=realloc(quot->mag,(i/32+1)*sizeof(uint32_t)); for(size_t z=quot->len;z<=i/32;z++) quot->mag[z]=0; quot->len=i/32+1; }
+            quot->mag[i/32] |= (1u<<(i%32));
+        }
+    }
+    biNorm(quot); biNorm(remv);
+    if (a->sign==0) quot->sign=0; else quot->sign = (a->sign==b->sign)?1:-1;
+    if (a->sign<0 && !(remv->len==1 && remv->mag[0]==0)) remv->sign=-1; else remv->sign = (remv->len==1 && remv->mag[0]==0)?0:1;
+    *q=quot; *rem=remv;
+}
+static BigInt *biDiv(const BigInt*a,const BigInt*b){ BigInt*q,*r; BigInt *absa=biCopy(a); if(absa->sign<0) absa->sign=1; if(absa->len==1&&absa->mag[0]==0) absa->sign=0; BigInt *absb=biCopy(b); if(absb->sign<0) absb->sign=1; if(absb->len==1&&absb->mag[0]==0) absb->sign=0; biDivMod(absa,absb,&q,&r); if ((a->sign<0) != (b->sign<0)) q->sign = (q->len==1&&q->mag[0]==0)?0:-1; else q->sign = (q->len==1&&q->mag[0]==0)?0:1; if (a->sign<0 && !(r->len==1 && r->mag[0]==0)) r->sign=-1; free(r->mag); free(r); free(absa->mag); free(absa); free(absb->mag); free(absb); return q; }
+static BigInt *biRem(const BigInt*a,const BigInt*b){ BigInt*q,*r; BigInt *absa=biCopy(a); if(absa->sign<0) absa->sign=1; if(absa->len==1&&absa->mag[0]==0) absa->sign=0; BigInt *absb=biCopy(b); if(absb->sign<0) absb->sign=1; if(absb->len==1&&absb->mag[0]==0) absb->sign=0; biDivMod(absa,absb,&q,&r); if (a->sign<0 && !(r->len==1 && r->mag[0]==0)) r->sign=-1; free(q->mag); free(q); free(absa->mag); free(absa); free(absb->mag); free(absb); return r; }
+static BigInt *biMod(const BigInt*a,const BigInt*m){ BigInt*r=biRem(a,m); if(r->sign<0){ BigInt *t=biAdd(r,m); free(r->mag); r->mag=t->mag; r->len=t->len; r->sign=t->sign; free(t);} return r; }
+static BigInt *biPow(const BigInt*a, int e){ BigInt *res=biFromU64(1); BigInt *base=biCopy(a); int exp=e; while(exp>0){ if(exp&1){ BigInt*t=biMul(res,base); free(res->mag); res->mag=t->mag; res->len=t->len; res->sign=t->sign; free(t);} exp>>=1; if(exp){ BigInt*t=biMul(base,base); free(base->mag); base->mag=t->mag; base->len=t->len; base->sign=t->sign; free(t);} } free(base->mag); free(base); return res; }
+static BigInt *biGcd(const BigInt*a,const BigInt*b){ BigInt *x=biCopy(a); if(x->sign<0) x->sign=1; BigInt *y=biCopy(b); if(y->sign<0) y->sign=1; while(!(y->len==1 && y->mag[0]==0)){ BigInt *t=biRem(x,y); free(x->mag); free(x); x=y; y=t; } free(y->mag); free(y); return x; }
+static BigInt *biAbs(const BigInt*a){ BigInt*r=biCopy(a); if(r->sign<0) r->sign=1; return r; }
+static BigInt *biNeg(const BigInt*a){ BigInt*r=biCopy(a); r->sign=-r->sign; return r; }
+static int biSignum(const BigInt*a){ if(a->len==1 && a->mag[0]==0) return 0; return a->sign>=0?1:-1; }
+static int biBitLength(const BigInt*a){ if(a->sign==0) return 0; size_t i=a->len; while(i>0 && a->mag[i-1]==0) i--; if(i==0) return 0; uint32_t top=a->mag[i-1]; int bits=0; uint32_t t=top; while(t){ bits++; t>>=1;} return (int)((i-1)*32 + bits); }
+static int biBitCount(const BigInt*a){ if(a->sign<0) return 0; int c=0; for(size_t i=0;i<a->len;i++){ uint32_t x=a->mag[i]; while(x){ c+=x&1; x>>=1;} } return c; }
+static int biTestBit(const BigInt*a,int n){ if(n<0) return 0; size_t limb=n/32; int bit=n%32; if(limb>=a->len) return a->sign<0?1:0; return (a->mag[limb]>>bit)&1; }
+static BigInt *biSetBit(const BigInt*a,int n){ BigInt*r=biCopy(a); size_t limb=n/32; int bit=n%32; if(limb>=r->len){ r->mag=realloc(r->mag,(limb+1)*sizeof(uint32_t)); for(size_t z=r->len;z<=limb;z++) r->mag[z]=0; r->len=limb+1;} r->mag[limb]|=(1u<<bit); if(r->sign==0) r->sign=1; biNorm(r); return r; }
+static BigInt *biClearBit(const BigInt*a,int n){ BigInt*r=biCopy(a); size_t limb=n/32; int bit=n%32; if(limb<r->len){ r->mag[limb]&=~(1u<<bit); biNorm(r);} return r; }
+static BigInt *biFlipBit(const BigInt*a,int n){ if(biTestBit(a,n)) return biClearBit(a,n); return biSetBit(a,n); }
+static BigInt *biShiftRight(const BigInt*a,int n);
+static BigInt *biShiftLeft(const BigInt*a,int n){ if(n<0) return biShiftRight(a,-n); if(n==0) return biCopy(a); int limbShift=n/32; int bitShift=n%32; BigInt*r=biNew(); free(r->mag); r->mag=calloc(a->len+limbShift+1,sizeof(uint32_t)); r->len=a->len+limbShift+1; r->sign=a->sign; for(size_t i=0;i<a->len;i++){ uint64_t v=(uint64_t)a->mag[i]<<bitShift; r->mag[i+limbShift]+= (uint32_t)v; if(i+limbShift+1<r->len) r->mag[i+limbShift+1]+= (uint32_t)(v>>32);} biNorm(r); if(a->sign==0) r->sign=0; return r; }
+static BigInt *biShiftRight(const BigInt*a,int n){ if(n<0) return biShiftLeft(a,-n); if(n==0) return biCopy(a); int limbShift=n/32; int bitShift=n%32; if((size_t)limbShift>=a->len){ BigInt*z=biNew(); if(a->sign<0) { z->mag[0]=1; z->sign=-1; } return z;} BigInt*r=biNew(); free(r->mag); r->mag=calloc(a->len-limbShift,sizeof(uint32_t)); r->len=a->len-limbShift; r->sign=a->sign; for(size_t i=0;i<r->len;i++){ uint32_t hi = (i+limbShift+1<a->len)? a->mag[i+limbShift+1] : 0; r->mag[i] = (a->mag[i+limbShift]>>bitShift) | (hi<<(32-bitShift)); } biNorm(r); if(a->sign<0 && r->len>0 && !(r->len==1&&r->mag[0]==0)) r->sign=-1; return r; }
+static BigInt *biAnd(const BigInt*a,const BigInt*b){ size_t n=a->len>b->len?a->len:b->len; BigInt*r=biNew(); free(r->mag); r->mag=calloc(n,sizeof(uint32_t)); r->len=n; r->sign=1; for(size_t i=0;i<n;i++){ uint32_t av=i<a->len?a->mag[i]: (a->sign<0?0xFFFFFFFF:0); uint32_t bv=i<b->len?b->mag[i]:(b->sign<0?0xFFFFFFFF:0); r->mag[i]=av&bv;} biNorm(r); return r; }
+static BigInt *biOr(const BigInt*a,const BigInt*b){ size_t n=a->len>b->len?a->len:b->len; BigInt*r=biNew(); free(r->mag); r->mag=calloc(n,sizeof(uint32_t)); r->len=n; r->sign=1; for(size_t i=0;i<n;i++){ uint32_t av=i<a->len?a->mag[i]:(a->sign<0?0xFFFFFFFF:0); uint32_t bv=i<b->len?b->mag[i]:(b->sign<0?0xFFFFFFFF:0); r->mag[i]=av|bv;} r->sign= (a->sign<0||b->sign<0)?-1:1; biNorm(r); return r; }
+static BigInt *biXor(const BigInt*a,const BigInt*b){ size_t n=a->len>b->len?a->len:b->len; BigInt*r=biNew(); free(r->mag); r->mag=calloc(n,sizeof(uint32_t)); r->len=n; for(size_t i=0;i<n;i++){ uint32_t av=i<a->len?a->mag[i]:(a->sign<0?0xFFFFFFFF:0); uint32_t bv=i<b->len?b->mag[i]:(b->sign<0?0xFFFFFFFF:0); r->mag[i]=av^bv;} r->sign= ( (a->sign<0) != (b->sign<0) ) ? -1 : 1; biNorm(r); return r; }
+static BigInt *biNot(const BigInt*a){ BigInt*r=biCopy(a); for(size_t i=0;i<r->len;i++) r->mag[i]=~r->mag[i]; return r; }
+static BigInt *biMin(const BigInt*a,const BigInt*b){ return biCmp(a,b)<=0?biCopy(a):biCopy(b); }
+static BigInt *biMax(const BigInt*a,const BigInt*b){ return biCmp(a,b)>=0?biCopy(a):biCopy(b); }
+static BigInt *biFromString(const char*s,int radix){
+    BigInt *r=biNew(); int neg=0; const char*p=s; while(*p==' ') p++; if(*p=='-'||*p=='+'){ if(*p=='-') neg=1; p++;}
+    if(radix==0){ radix=10; if(p[0]=='0'){ if(p[1]=='x'||p[1]=='X'){ radix=16; p+=2;} } }
+    if(radix==10){
+        for(;*p;p++){ if(*p<'0'||*p>'9') break; int d=*p-'0';
+            BigInt *t=biMul(r, biFromU64(10)); free(r->mag); r->mag=t->mag; r->len=t->len; r->sign=t->sign; free(t);
+            BigInt *dd=biFromU64(d); BigInt *t2=biAdd(r,dd); free(r->mag); r->mag=t2->mag; r->len=t2->len; r->sign=t2->sign; free(t2); free(dd->mag); free(dd); }
+    } else if(radix==16){
+        for(;*p;p++){ int d; if(*p>='0'&&*p<='9') d=*p-'0'; else if(*p>='a'&&*p<='f') d=*p-'a'+10; else if(*p>='A'&&*p<='F') d=*p-'A'+10; else break;
+            BigInt *t=biMul(r, biFromU64(16)); free(r->mag); r->mag=t->mag; r->len=t->len; r->sign=t->sign; free(t);
+            BigInt *dd=biFromU64(d); BigInt *t2=biAdd(r,dd); free(r->mag); r->mag=t2->mag; r->len=t2->len; r->sign=t2->sign; free(t2); free(dd->mag); free(dd); }
+    } else {
+        for(;*p;p++){ int d; if(*p>='0'&&*p<='9') d=*p-'0'; else if(*p>='a'&&*p<='z') d=*p-'a'+10; else if(*p>='A'&&*p<='Z') d=*p-'A'+10; else break; if(d>=radix) break;
+            BigInt *t=biMul(r, biFromU64(radix)); free(r->mag); r->mag=t->mag; r->len=t->len; r->sign=t->sign; free(t);
+            BigInt *dd=biFromU64(d); BigInt *t2=biAdd(r,dd); free(r->mag); r->mag=t2->mag; r->len=t2->len; r->sign=t2->sign; free(t2); free(dd->mag); free(dd); }
+    }
+    if(neg && !(r->len==1 && r->mag[0]==0)) r->sign=-1;
+    biNorm(r);
+    return r;
+}
+static char *biToString(const BigInt*a,int radix){ if(radix==0) radix=10; if(!a || (a->len==1 && a->mag[0]==0)) { char*b=malloc(2); strcpy(b,"0"); return b;}
+    if(radix==10){
+        BigInt *x=biAbs(a);
+        char *rev=malloc(1024*1024); size_t ri=0;
+        BigInt *cur=biCopy(x);
+        while(!(cur->len==1 && cur->mag[0]==0)){
+            BigInt *q,*rr; biDivMod(cur, biFromU64(10), &q,&rr);
+            int digit = rr->mag[0];
+            rev[ri++]= (char)('0'+digit);
+            free(cur->mag); free(cur); cur=q;
+            free(rr->mag); free(rr);
+        }
+        free(cur->mag); free(cur); free(x->mag); free(x);
+        if(a->sign<0) rev[ri++]='-';
+        char *out=malloc(ri+1);
+        for(size_t i=0;i<ri;i++) out[i]=rev[ri-1-i];
+        out[ri]='\0';
+        free(rev);
+        return out;
+    }
+    /* hex fallback */
+    size_t pos=0; int neg=a->sign<0;
+    char *buf=malloc(a->len*8+2);
+    if(neg) buf[pos++]='-';
+    int first=1;
+    for(size_t i=a->len;i-- >0;){
+        if(first){ char tmp[16]; snprintf(tmp,sizeof tmp,"%X",a->mag[i]); strcpy(buf+pos,tmp); pos+=strlen(tmp); first=0; }
+        else { snprintf(buf+pos,12,"%08X",a->mag[i]); pos+=8; }
+    }
+    buf[pos]='\0';
+    return buf;
+}
+static ApakJObject *biToByteArray(const BigInt*a){
+    int magBytes=biBitLength(a)/8; if (biBitLength(a)%8) magBytes++; if (magBytes==0) magBytes=1;
+    int total=magBytes;
+    if (a->sign>=0){
+        if (magBytes>0 && ((a->mag[(magBytes-1)/4] >> ((((magBytes-1)%4)*8)+7)) & 1)) total=magBytes+1;
+    }
+    unsigned char *buf=calloc(total,1);
+    BigInt *x=biAbs(a);
+    BigInt *cur=biCopy(x);
+    for(int i=total-1;i>=0;i--){
+        BigInt *q,*rr; biDivMod(cur, biFromU64(256), &q,&rr);
+        buf[i]= (unsigned char)(rr->mag[0]&0xFF);
+        free(cur->mag); free(cur); cur=q;
+        free(rr->mag); free(rr);
+    }
+    free(cur->mag); free(cur);
+    if(a->sign<0){
+        for(int i=0;i<total;i++) buf[i]=~buf[i];
+        int carry=1; for(int i=total-1;i>=0 && carry;i--){ int s=buf[i]+carry; buf[i]=s&0xFF; carry=s>>8; }
+    }
+    ApakJObject *arr=apak_jniNewByteArray(buf,total);
+    free(buf);
+    free(x->mag); free(x);
+    return arr;
+}
+typedef struct { BigInt *v; } Bi;
+static void biPayFree(void*p){ if(p){ Bi*b=p; if(b->v){ free(b->v->mag); free(b->v);} free(b);} }
+static Bi *biPay(ApakJObject*o){ Bi*b=apak_jniPayload(o); if(!b){b=calloc(1,sizeof*b); if(b) apak_jniSetPayload(o,b,biPayFree);} return b; }
+static BigInt *biVal(ApakJObject*o){ Bi*b=biPay(o); return b?b->v:NULL; }
+static void biSetVal(ApakJObject*o,BigInt*v){ Bi*b=biPay(o); if(b){ if(b->v){free(b->v->mag);free(b->v);} b->v=v;} }
+static BigInt *objToBi(ApakJObject*o){ if(!o) return biNew(); BigInt*v=biVal(o); if(!v) return biNew(); return biCopy(v); }
+IMPL(bi_init_str) {
+    const char *s = c->args[0].l? apak_jniStringUtf((ApakJObject*)c->args[0].l) : "";
+    int radix=10;
+    if (c->nargs>=2) radix=c->args[1].i;
+    BigInt *v=biFromString(s? s:"", radix);
+    biSetVal(c->self,v);
+}
+IMPL(bi_init_bytes) {
+    ApakJObject *arr=(ApakJObject*)c->args[0].l; int32_t len=0; char et=0; signed char *data=(signed char*)apak_jniArrayData(arr,&len,&et);
+    BigInt *v=biNew();
+    if (len>0){
+        int neg = (data[0]<0);
+        BigInt *mag=biNew();
+        for(int i=0;i<len;i++){
+            unsigned char b = (unsigned char)data[i];
+            if(neg) b = ~b;
+            BigInt *t=biMul(mag, biFromU64(256)); free(mag->mag); mag->mag=t->mag; mag->len=t->len; mag->sign=t->sign; free(t);
+            BigInt *dd=biFromU64(b); BigInt *t2=biAdd(mag,dd); free(mag->mag); mag->mag=t2->mag; mag->len=t2->len; mag->sign=t2->sign; free(t2); free(dd->mag); free(dd);
+        }
+        if(neg){
+            BigInt *one=biFromU64(1); BigInt *t=biAdd(mag,one); free(mag->mag); mag->mag=t->mag; mag->len=t->len; mag->sign=t->sign; free(t); free(one->mag); free(one);
+            mag->sign=-1; if (mag->len==1 && mag->mag[0]==0) mag->sign=0;
+        } else {
+            mag->sign = (mag->len==1 && mag->mag[0]==0)?0:1;
+        }
+        free(v->mag); v->mag=mag->mag; v->len=mag->len; v->sign=mag->sign; free(mag);
+    }
+    biSetVal(c->self,v);
+}
+IMPL(bi_init_signmag) {
+    int signum=c->args[0].i;
+    ApakJObject *arr=(ApakJObject*)c->args[1].l; int32_t len=0; char et=0; unsigned char *data=(unsigned char*)apak_jniArrayData(arr,&len,&et);
+    BigInt *mag=biNew();
+    for(int i=0;i<len;i++){
+        BigInt *t=biMul(mag, biFromU64(256)); free(mag->mag); mag->mag=t->mag; mag->len=t->len; mag->sign=t->sign; free(t);
+        BigInt *dd=biFromU64(data[i]); BigInt *t2=biAdd(mag,dd); free(mag->mag); mag->mag=t2->mag; mag->len=t2->len; mag->sign=t2->sign; free(t2); free(dd->mag); free(dd);
+    }
+    if (len==0 || (len==1 && data && data[0]==0)) { mag->sign=0; } else { mag->sign = signum>=0?1:-1; if(signum==0) mag->sign=0; }
+    biSetVal(c->self,mag);
+}
+IMPL(bi_toString) { BigInt *v=biVal(c->self); int radix=10; if(c->nargs>=1) radix=c->args[0].i; char *s=biToString(v,radix); RETS(s); free(s); }
+IMPL(bi_valueOf) { int64_t val = (c->nargs>=1)? c->args[0].j : 0; /* valueOf(long) */ BigInt *v=biFromI64(val); ApakJObject *o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,v); RETO(o); }
+IMPL(bi_add) { BigInt *a=biVal(c->self); BigInt *b=objToBi((ApakJObject*)c->args[0].l); BigInt *r=biAdd(a,b); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); free(b->mag);free(b); RETO(o); }
+IMPL(bi_sub) { BigInt *a=biVal(c->self); BigInt *b=objToBi((ApakJObject*)c->args[0].l); BigInt *r=biSub(a,b); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); free(b->mag);free(b); RETO(o); }
+IMPL(bi_mul) { BigInt *a=biVal(c->self); BigInt *b=objToBi((ApakJObject*)c->args[0].l); BigInt *r=biMul(a,b); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); free(b->mag);free(b); RETO(o); }
+IMPL(bi_div) { BigInt *a=biVal(c->self); BigInt *b=objToBi((ApakJObject*)c->args[0].l); BigInt *r=biDiv(a,b); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); free(b->mag);free(b); RETO(o); }
+IMPL(bi_rem) { BigInt *a=biVal(c->self); BigInt *b=objToBi((ApakJObject*)c->args[0].l); BigInt *r=biRem(a,b); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); free(b->mag);free(b); RETO(o); }
+IMPL(bi_mod) { BigInt *a=biVal(c->self); BigInt *b=objToBi((ApakJObject*)c->args[0].l); BigInt *r=biMod(a,b); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r);
+ free(b->mag);free(b); RETO(o); }
+IMPL(bi_pow) { BigInt *a=biVal(c->self); int e=c->args[0].i; BigInt *r=biPow(a,e); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); RETO(o); }
+IMPL(bi_gcd) { BigInt *a=biVal(c->self); BigInt *b=objToBi((ApakJObject*)c->args[0].l); BigInt *r=biGcd(a,b); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); free(b->mag);free(b); RETO(o); }
+IMPL(bi_abs) { BigInt *a=biVal(c->self); BigInt *r=biAbs(a); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); RETO(o); }
+IMPL(bi_neg) { BigInt *a=biVal(c->self); BigInt *r=biNeg(a); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); RETO(o); }
+IMPL(bi_signum) { BigInt *a=biVal(c->self); RETI(biSignum(a)); }
+IMPL(bi_compareTo) { BigInt *a=biVal(c->self); BigInt *b=objToBi((ApakJObject*)c->args[0].l); int r=biCmp(a,b); free(b->mag);free(b); RETI(r<0?-1:(r>0?1:0)); }
+IMPL(bi_equals) { BigInt *a=biVal(c->self); BigInt *b=objToBi((ApakJObject*)c->args[0].l); int r=biCmp(a,b)==0; free(b->mag);free(b); RETZ(r); }
+IMPL(bi_hashCode) { BigInt *a=biVal(c->self); int h=0; for(size_t i=0;i<a->len;i++) h=h*31+(int)a->mag[i]; RETI(h); }
+IMPL(bi_bitLength) { BigInt *a=biVal(c->self); RETI(biBitLength(a)); }
+IMPL(bi_bitCount) { BigInt *a=biVal(c->self); RETI(biBitCount(a)); }
+IMPL(bi_testBit) { BigInt *a=biVal(c->self); RETZ(biTestBit(a,c->args[0].i)); }
+IMPL(bi_setBit) { BigInt *a=biVal(c->self); BigInt *r=biSetBit(a,c->args[0].i); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); RETO(o); }
+IMPL(bi_clearBit) { BigInt *a=biVal(c->self); BigInt *r=biClearBit(a,c->args[0].i); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); RETO(o); }
+IMPL(bi_flipBit) { BigInt *a=biVal(c->self); BigInt *r=biFlipBit(a,c->args[0].i); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); RETO(o); }
+IMPL(bi_shiftLeft) { BigInt *a=biVal(c->self); BigInt *r=biShiftLeft(a,c->args[0].i); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); RETO(o); }
+IMPL(bi_shiftRight) { BigInt *a=biVal(c->self); BigInt *r=biShiftRight(a,c->args[0].i); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); RETO(o); }
+IMPL(bi_and) { BigInt *a=biVal(c->self); BigInt *b=objToBi((ApakJObject*)c->args[0].l); BigInt *r=biAnd(a,b); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); free(b->mag);free(b); RETO(o); }
+IMPL(bi_or) { BigInt *a=biVal(c->self); BigInt *b=objToBi((ApakJObject*)c->args[0].l); BigInt *r=biOr(a,b); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); free(b->mag);free(b); RETO(o); }
+IMPL(bi_xor) { BigInt *a=biVal(c->self); BigInt *b=objToBi((ApakJObject*)c->args[0].l); BigInt *r=biXor(a,b); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); free(b->mag);free(b); RETO(o); }
+IMPL(bi_not) { BigInt *a=biVal(c->self); BigInt *r=biNot(a); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); RETO(o); }
+IMPL(bi_min) { BigInt *a=biVal(c->self); BigInt *b=objToBi((ApakJObject*)c->args[0].l); BigInt *r=biMin(a,b); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); free(b->mag);free(b); RETO(o); }
+IMPL(bi_max) { BigInt *a=biVal(c->self); BigInt *b=objToBi((ApakJObject*)c->args[0].l); BigInt *r=biMax(a,b); ApakJObject*o=apak_jniNewInstance("java/math/BigInteger"); biSetVal(o,r); free(b->mag);free(b); RETO(o); }
+IMPL(bi_toByteArray) { BigInt *a=biVal(c->self); ApakJObject *arr=biToByteArray(a); RETO(arr); }
+IMPL(bi_byteValue) { BigInt *a=biVal(c->self); RETI(a && a->len?a->mag[0]&0xFF:0); }
+IMPL(bi_shortValue) { BigInt *a=biVal(c->self); RETI(a && a->len?(short)(a->mag[0]&0xFFFF):0); }
+IMPL(bi_intValue) { BigInt *a=biVal(c->self); RETI(a && a->len?(int)a->mag[0]:0); }
+IMPL(bi_longValue) { BigInt *a=biVal(c->self); int64_t v=0; if(a){ if(a->len>=2) v=((int64_t)a->mag[1]<<32)|a->mag[0]; else if(a->len==1) v=a->mag[0]; if(a->sign<0) v=-v;} RETJ(v); }
+IMPL(bi_floatValue) { BigInt *a=biVal(c->self); int64_t v=0; if(a){ if(a->len>=2) v=((int64_t)a->mag[1]<<32)|a->mag[0]; else if(a->len==1) v=a->mag[0]; if(a->sign<0) v=-v;} RETF((float)v); }
+IMPL(bi_doubleValue) { BigInt *a=biVal(c->self); int64_t v=0; if(a){ if(a->len>=2) v=((int64_t)a->mag[1]<<32)|a->mag[0]; else if(a->len==1) v=a->mag[0]; if(a->sign<0) v=-v;} RETD((double)v); }
+static const ApakJFieldDef kBigIntegerFields[] = {
+    { "ONE", "Ljava/math/BigInteger;", 1 },
+    { "ZERO", "Ljava/math/BigInteger;", 1 },
+    { NULL, NULL, 0 },
+};
+
+static const ApakJMethodDef kBigInteger[] = {
+    M("<init>", "(Ljava/lang/String;)V", bi_init_str),
+    M("<init>", "(Ljava/lang/String;I)V", bi_init_str),
+    M("<init>", "([B)V", bi_init_bytes),
+    M("<init>", "(I[B)V", bi_init_signmag),
+    M("toString", "()Ljava/lang/String;", bi_toString),
+    M("toString", "(I)Ljava/lang/String;", bi_toString),
+    M("valueOf", "(J)Ljava/math/BigInteger;", bi_valueOf),
+    M("add", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", bi_add),
+    M("subtract", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", bi_sub),
+    M("multiply", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", bi_mul),
+    M("divide", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", bi_div),
+    M("remainder", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", bi_rem),
+    M("mod", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", bi_mod),
+    M("pow", "(I)Ljava/math/BigInteger;", bi_pow),
+    M("gcd", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", bi_gcd),
+    M("abs", "()Ljava/math/BigInteger;", bi_abs),
+    M("negate", "()Ljava/math/BigInteger;", bi_neg),
+    M("signum", "()I", bi_signum),
+    M("compareTo", "(Ljava/math/BigInteger;)I", bi_compareTo),
+    M("equals", "(Ljava/lang/Object;)Z", bi_equals),
+    M("hashCode", "()I", bi_hashCode),
+    M("bitLength", "()I", bi_bitLength),
+    M("bitCount", "()I", bi_bitCount),
+    M("testBit", "(I)Z", bi_testBit),
+    M("setBit", "(I)Ljava/math/BigInteger;", bi_setBit),
+    M("clearBit", "(I)Ljava/math/BigInteger;", bi_clearBit),
+    M("flipBit", "(I)Ljava/math/BigInteger;", bi_flipBit),
+    M("shiftLeft", "(I)Ljava/math/BigInteger;", bi_shiftLeft),
+    M("shiftRight", "(I)Ljava/math/BigInteger;", bi_shiftRight),
+    M("and", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", bi_and),
+    M("or", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", bi_or),
+    M("xor", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", bi_xor),
+    M("not", "()Ljava/math/BigInteger;", bi_not),
+    M("min", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", bi_min),
+    M("max", "(Ljava/math/BigInteger;)Ljava/math/BigInteger;", bi_max),
+    M("toByteArray", "()[B", bi_toByteArray),
+    M("byteValue", "()B", bi_byteValue),
+    M("shortValue", "()S", bi_shortValue),
+    M("intValue", "()I", bi_intValue),
+    M("longValue", "()J", bi_longValue),
+    M("floatValue", "()F", bi_floatValue),
+    M("doubleValue", "()D", bi_doubleValue),
+    END,
+};
+
 static const ApakJClassDef kBase[] = {
     { "java/lang/Object", NULL, kObject, NULL },
     { "java/lang/Class", "java/lang/Object", kClass, NULL },
@@ -7673,6 +10635,11 @@ static const ApakJClassDef kBase[] = {
     { "java/lang/Math", "java/lang/Object", kMath, kMathFields },
     { "java/util/Random", "java/lang/Object", kRandom, NULL },
     { "java/util/Date", "java/lang/Object", kDate, NULL },
+    { "java/util/TimeZone", "java/lang/Object", kTimeZone, NULL },
+    { "java/util/Calendar", "java/lang/Object", kCalendar, NULL },
+    { "java/util/GregorianCalendar", "java/util/Calendar", kCalendar, NULL },
+    { "java/text/DateFormat", "java/lang/Object", kDateFormat, NULL },
+    { "java/text/SimpleDateFormat", "java/text/DateFormat", kSimpleDateFormat, NULL },
     { "android/os/Bundle", "java/lang/Object", kBundle, NULL },
     { "java/lang/Double", "java/lang/Number", kDouble, kValueD },
     { "java/lang/Thread", "java/lang/Object", kThread, NULL },
@@ -7683,8 +10650,49 @@ static const ApakJClassDef kBase[] = {
      * both are plain classes with static methods over this runtime's own
      * arrays, so no new mechanism is involved. */
     { "java/io/PrintStream", "java/lang/Object", kPrintStream, NULL },
+    { "java/io/InputStream", "java/lang/Object", kInputStream, NULL },
+    { "java/io/OutputStream", "java/lang/Object", kOutputStream, NULL },
+    { "java/io/Reader", "java/lang/Object", kReader, NULL },
+    { "java/io/Writer", "java/lang/Object", kWriter, NULL },
+    { "java/io/Closeable", "java/lang/Object", kCloseable, NULL },
+    { "java/io/Flushable", "java/lang/Object", kFlushable, NULL },
+    { "java/lang/AutoCloseable", "java/lang/Object", kAutoCloseable, NULL },
+    { "java/io/Serializable", "java/lang/Object", NULL, NULL },
+    { "java/io/ByteArrayInputStream", "java/io/InputStream", kByteArrayInputStream, NULL },
+    { "java/io/ByteArrayOutputStream", "java/io/OutputStream", kByteArrayOutputStream, NULL },
+    { "java/io/StringReader", "java/io/Reader", kStringReader, NULL },
+    { "java/io/StringWriter", "java/io/Writer", kStringWriter, NULL },
+    { "java/io/BufferedReader", "java/io/Reader", kBufferedReader, NULL },
+    { "java/io/BufferedWriter", "java/io/Writer", kBufferedWriter, NULL },
+    { "java/io/FileInputStream", "java/io/InputStream", kFileInputStream, NULL },
+    { "java/io/FileOutputStream", "java/io/OutputStream", kFileOutputStream, NULL },
+    { "java/io/DataInputStream", "java/io/InputStream", kDataInputStream, NULL },
+    { "java/io/DataOutputStream", "java/io/OutputStream", kDataOutputStream, NULL },
+    { "java/io/RandomAccessFile", "java/lang/Object", kRandomAccessFile, NULL },
+    { "java/math/BigInteger", "java/lang/Number", kBigInteger, kBigIntegerFields },
+    { "java/io/InputStreamReader", "java/io/Reader", kInputStreamReader, NULL },
+    { "java/io/OutputStreamWriter", "java/io/Writer", kOutputStreamWriter, NULL },
+    { "java/io/PrintWriter", "java/io/Writer", kPrintWriter, NULL },
     { "java/lang/Character", "java/lang/Object", kCharacter, NULL },
     { "java/util/Arrays", "java/lang/Object", kArrays, NULL },
+    { "java/util/Objects", "java/lang/Object", kObjects, NULL },
+    { "java/util/Collections", "java/lang/Object", kCollections, NULL },
+    { "java/util/Comparator", "java/lang/Object", kComparator, NULL },
+    { "java/util/LinkedList", "java/util/AbstractList", kLinkedList, NULL },
+    { "java/util/Vector", "java/util/AbstractList", kVector, NULL },
+    { "java/util/Stack", "java/util/Vector", kStack, NULL },
+    { "java/util/Properties", "java/util/HashMap", kProperties, NULL },
+    { "java/util/StringTokenizer", "java/lang/Object", kStringTokenizer, NULL },
+#if !defined(_WIN32)
+    { "java/util/regex/Pattern", "java/lang/Object", kPattern, NULL },
+    { "java/util/regex/Matcher", "java/lang/Object", kMatcher, NULL },
+#endif
+    { "java/util/EmptyStackException", "java/lang/RuntimeException", NULL, NULL },
+    { "java/util/function/Function", "java/lang/Object", kFunction, NULL },
+    { "java/util/function/BiFunction", "java/lang/Object", kBiFunction, NULL },
+    { "java/util/function/Predicate", "java/lang/Object", kPredicate, NULL },
+    { "java/util/function/Consumer", "java/lang/Object", kConsumer, NULL },
+    { "java/util/function/Supplier", "java/lang/Object", kSupplier, NULL },
     { "java/lang/Runtime", "java/lang/Object", kRuntime, NULL },
     { "java/lang/reflect/Method", "java/lang/Object", NULL, NULL },
     { "java/lang/reflect/Field", "java/lang/Object", NULL, NULL },
@@ -7925,10 +10933,86 @@ static void defineServices(void) {
     staticInt("android/content/Context", "MODE_APPEND", 32768);
 }
 
+
+static void defineCalendar(void) {
+    staticInt("java/util/Calendar", "ERA", 0);
+    staticInt("java/util/Calendar", "YEAR", 1);
+    staticInt("java/util/Calendar", "MONTH", 2);
+    staticInt("java/util/Calendar", "WEEK_OF_YEAR", 3);
+    staticInt("java/util/Calendar", "WEEK_OF_MONTH", 4);
+    staticInt("java/util/Calendar", "DATE", 5);
+    staticInt("java/util/Calendar", "DAY_OF_MONTH", 5);
+    staticInt("java/util/Calendar", "DAY_OF_YEAR", 6);
+    staticInt("java/util/Calendar", "DAY_OF_WEEK", 7);
+    staticInt("java/util/Calendar", "DAY_OF_WEEK_IN_MONTH", 8);
+    staticInt("java/util/Calendar", "AM", 0);
+    staticInt("java/util/Calendar", "PM", 1);
+    staticInt("java/util/Calendar", "AM_PM", 9);
+    staticInt("java/util/Calendar", "HOUR", 10);
+    staticInt("java/util/Calendar", "HOUR_OF_DAY", 11);
+    staticInt("java/util/Calendar", "MINUTE", 12);
+    staticInt("java/util/Calendar", "SECOND", 13);
+    staticInt("java/util/Calendar", "MILLISECOND", 14);
+    staticInt("java/util/Calendar", "ZONE_OFFSET", 15);
+    staticInt("java/util/Calendar", "DST_OFFSET", 16);
+    staticInt("java/util/Calendar", "SUNDAY", 1);
+    staticInt("java/util/Calendar", "MONDAY", 2);
+    staticInt("java/util/Calendar", "TUESDAY", 3);
+    staticInt("java/util/Calendar", "WEDNESDAY", 4);
+    staticInt("java/util/Calendar", "THURSDAY", 5);
+    staticInt("java/util/Calendar", "FRIDAY", 6);
+    staticInt("java/util/Calendar", "SATURDAY", 7);
+    staticInt("java/util/Calendar", "JANUARY", 0);
+    staticInt("java/util/Calendar", "FEBRUARY", 1);
+    staticInt("java/util/Calendar", "MARCH", 2);
+    staticInt("java/util/Calendar", "APRIL", 3);
+    staticInt("java/util/Calendar", "MAY", 4);
+    staticInt("java/util/Calendar", "JUNE", 5);
+    staticInt("java/util/Calendar", "JULY", 6);
+    staticInt("java/util/Calendar", "AUGUST", 7);
+    staticInt("java/util/Calendar", "SEPTEMBER", 8);
+    staticInt("java/util/Calendar", "OCTOBER", 9);
+    staticInt("java/util/Calendar", "NOVEMBER", 10);
+    staticInt("java/util/Calendar", "DECEMBER", 11);
+    staticInt("java/util/Calendar", "UNDECIMBER", 12);
+    staticInt("java/util/GregorianCalendar", "BC", 0);
+    staticInt("java/util/GregorianCalendar", "AD", 1);
+}
+
+
+static void defineText(void) {
+    staticInt("java/text/DateFormat", "FULL", 0);
+    staticInt("java/text/DateFormat", "LONG", 1);
+    staticInt("java/text/DateFormat", "MEDIUM", 2);
+    staticInt("java/text/DateFormat", "SHORT", 3);
+    staticInt("java/text/DateFormat", "DEFAULT", 2);
+}
+static void defineBigInt(void) {
+    ApakJValue v;
+    ApakJObject *one = apak_jniNewInstance("java/math/BigInteger");
+    biSetVal(one, biFromU64(1));
+    v.l = one; apak_jniStaticSet("java/math/BigInteger", "ONE", v);
+    ApakJObject *zero = apak_jniNewInstance("java/math/BigInteger");
+    biSetVal(zero, biFromU64(0));
+    v.l = zero; apak_jniStaticSet("java/math/BigInteger", "ZERO", v);
+}
 void apak_jniDefineBase(void) {
     apak_jniDefineAll(kBase);
     defineBuild();
     defineServices();
     defineMath();
     defineSystemStreams();
+    defineCalendar();
+    defineText();
+    defineBigInt();
 }
+
+static time_t cal_mktime(struct tm *tm) {
+#if defined(_WIN32)
+    return _mkgmtime(tm);
+#else
+    return timegm(tm);
+#endif
+}
+static void sdf_setDateFormatSymbols(ApakJCall *c) { (void)c; }
+static void sdf_getDateFormatSymbols(ApakJCall *c) { RETO(NULL); (void)c; }

@@ -50,14 +50,16 @@ func TestOldBitsHandoffTicketForAStaleLauncher(t *testing.T) {
 	}) {
 		t.Fatalf("the Hub's folders are %q", folders)
 	}
-	// The launcher this build writes asks for its ticket itself.
+	// The launcher this build writes asks for its ticket itself, and the
+	// hand-off asks again: a prep that failed silently must not leave the game
+	// on a stale ticket (JH-8Q7Y8S's #5532).
 	current := filepath.Join(launchers, "OldBits - Futurama.sh")
 	if err := os.WriteFile(current, []byte("#!/bin/bash\n"+oldBitsLauncherDirMark+dir+"\n"+
 		"timeout 5 '"+filepath.Join(hub, "lbhub")+"' --sx-run 'desa'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if ticket, game, folders := oldBitsHandoffTicketSpec(current); ticket != "" || game != "" || folders != nil {
-		t.Fatalf("a launcher that asks its own ticket got a second: %q for %q %q", ticket, game, folders)
+	if ticket, game, _ := oldBitsHandoffTicketSpec(current); ticket != filepath.Join(hub, "lbhub") || game != "desa" {
+		t.Fatalf("a launcher that asks its own ticket got no ticket from the hand-off: %q for %q", ticket, game)
 	}
 	// Without the Hub there is nothing to ask.
 	if err := os.RemoveAll(hub); err != nil {

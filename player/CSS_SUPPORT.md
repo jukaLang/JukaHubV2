@@ -527,9 +527,15 @@ gap, not a silent promise.
 - Replaced/media: `img`, `picture`/`source`, `svg`, `hr`, `video`, `audio`,
   `iframe` embeds, and a CAPTCHA widget in one (reCAPTCHA, hCaptcha,
   Turnstile, Arkose, GeeTest, Yandex SmartCaptcha, a page's own captcha) or in
-  the container the service's script fills (`div` with `class="g-recaptcha"`,
-  `"h-captcha"` or `"cf-turnstile"`), which keeps the widget's Chrome-sized
-  box with the service named inside it instead of the embed link. `canvas`, `object`, `embed`, an `<svg>` with
+  the container the service's script fills (a `div`, `span`, `section` or
+  `label` with `class="g-recaptcha"`, `"h-captcha"` or `"cf-turnstile"` and
+  its site key),
+  which keeps the box Chrome gives the variant the page asked for — the
+  standard frame, the compact checkbox, Turnstile's flexible width, or nothing
+  for an invisible widget — with the service named inside it instead of the
+  embed link, plus the sentence that the check cannot be completed in this
+  browser and a DuckDuckGo way forward (an invisible widget gets that note
+  without a box). `canvas`, `object`, `embed`, an `<svg>` with
   nothing to draw but a background or border, and media without a playable
   source keep a real placeholder box with their resolved width, height,
   background and border. Their fallback content is not interpreted.

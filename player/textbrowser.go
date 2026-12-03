@@ -1686,6 +1686,9 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 			return browserPage{Text: f.text(), Fail: &f}
 		}
 		source = withBrowserChallengeNote(source, challenge, pageURL)
+		// The text view is built from the same page: the sentence the drawn
+		// page starts with must not be missing from it.
+		_, pageText = extractTextBrowserHTML(source)
 	}
 	if title == "" {
 		title = pageURL.Hostname()
@@ -2231,6 +2234,14 @@ func withBrowserNoteAtTop(source, note string) string {
 			}
 		}
 		from = after
+	}
+	// No body tag (a fragment, or markup kept as it was): after the document's
+	// opening tag when there is one, so the note is not ahead of the doctype.
+	if at := strings.Index(lower, "<html"); at >= 0 {
+		if end := strings.IndexByte(source[at:], '>'); end >= 0 {
+			cut := at + end + 1
+			return source[:cut] + html + source[cut:]
+		}
 	}
 	return html + source
 }

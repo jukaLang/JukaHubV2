@@ -6167,7 +6167,13 @@ func handleTrigger(renderer *sdl.Renderer, config *Config, element Element) {
 			logDebug("core", "custom_link: no URL in custom_link_url")
 		}
 	case "iptv_load":
-		reloadIPTV(config)
+		// A custom playlist URL (the Live TV scene's input) wins over the
+		// stock list; without one, refresh the local/stock playlists.
+		if url, ok := config.Variables.Custom["iptv_url"].(string); ok && strings.TrimSpace(url) != "" {
+			loadIPTVURL(config, url)
+		} else {
+			reloadIPTV(config)
+		}
 	case triggerRecordingsScan:
 		count := loadRecordings(config)
 		kind := ToastSuccess()

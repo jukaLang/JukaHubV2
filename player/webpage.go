@@ -11888,7 +11888,7 @@ func (p *webParser) addPlaceholderBlock(name, attrs string) {
 			style.Height = 40
 		}
 	}
-	p.beginBoxBlock(style).Placeholder = true
+	p.beginBoxBlock(style, false).Placeholder = true
 	p.flush()
 }
 
@@ -12200,7 +12200,9 @@ func (p *webParser) walk(source string) {
 		// so it reserves the widget's box and its contents are skipped
 		// (webpage_captcha.go). The naming is checked before the contents are
 		// read, because reading them means scanning to the closing tag.
-		if name == "div" && webCaptchaContainerNamed(attrs) {
+		// The container can be any element (hCaptcha's own docs say so), so the
+		// structural shapes are checked, not just a div.
+		if webCaptchaContainerElement(name) && webCaptchaContainerNamed(attrs) {
 			if !selfClose {
 				inner, next, _ := webRawElement(source, i, name)
 				if widget, ok := webCaptchaContainer(attrs, inner); ok {

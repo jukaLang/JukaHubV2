@@ -54,9 +54,12 @@ type portReclaimResult struct {
 	freedMB int
 }
 
-// portReclaimDaemonRules are the firmware's own servers a port does not need.
-// Only these names are ever matched: anything else that a port might have
-// started itself is the port's business.
+// portReclaimDaemonRules are the firmware's own servers a port does not need:
+// the ones that move files or open a shell over the network, the same set the
+// launch room stops for a program (launchroom.go). A port on a 1 GB handheld
+// wants their memory and their CPU time, and an OldBits launcher refuses to
+// start while SSH runs at all. Only these names are ever matched: anything
+// else that a port might have started itself is the port's business.
 //
 // MainUI is deliberately absent: it is the firmware's own menu, the process
 // JukaHub was started from, and what the handheld goes back to when a game
@@ -67,6 +70,12 @@ var portReclaimDaemonRules = [...]closeAllRule{
 	{"ftpd", '=', "FTP server"},     // BusyBox's ftpd
 	{"ftpd", '$', "FTP server"},     // vsftpd, bftpd, pure-ftpd
 	{"tcpsvd", '=', "FTP server"},   // BusyBox's FTP wrapper around ftpd
+	{"telnetd", '=', "Telnet server"},
+	{"smbd", '=', "Samba"},
+	{"nmbd", '=', "Samba"},
+	{"sftpgo", '=', "SFTPGo"},
+	{"filebrowser", '=', "File Browser"},
+	{"syncthing", '=', "Syncthing"},
 }
 
 // portReclaimDaemonLabel names a server this start may end, or "". Pure.

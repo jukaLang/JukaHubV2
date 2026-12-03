@@ -148,6 +148,7 @@ func TestHakuxHandoffScriptIsShellSyntax(t *testing.T) {
 		SavePct: 20, SaveTo: "/mnt/SDCARD/Roms/oldbits/futurama/state",
 		Boost: true, LogKeep: true, FreeCaches: true, KernelTune: true,
 		Restore: "/mnt/SDCARD/System/start.sh",
+		SSHOff:  true,
 	}
 	path := filepath.Join(t.TempDir(), "handoff.sh")
 	if err := os.WriteFile(path, []byte(hakuxHandoffScript(spec)), 0o755); err != nil {
@@ -155,5 +156,37 @@ func TestHakuxHandoffScriptIsShellSyntax(t *testing.T) {
 	}
 	if out, err := exec.Command(shell, "-n", path).CombinedOutput(); err != nil {
 		t.Fatalf("the hand-off script does not parse: %v\n%s\n%s", err, out, hakuxHandoffScript(spec))
+	}
+}
+
+// An OldBits launcher refuses to start while the system's SSH is up, and a
+// firmware that supervises its services has one running again a moment after
+// JukaHub stopped it (JH-A2YAWX): the hand-off stops it once more right before
+// the launcher and keeps it off for the first seconds, only when the restore
+// script JukaHub left will start it again with the game's end.
+func TestHakuxHandoffScriptKeepsSSHOffForTheLauncher(t *testing.T) {
+	spec := hakuxHandoffSpec{
+		PID: 1, Dir: "/mnt/SDCARD/Ports/OldBits", Status: "/s", Title: "Futurama",
+		Restore: "/tmp/jukahub-handoff-restore.sh", SSHOff: true,
+		Command: []string{"/bin/sh", "/mnt/SDCARD/Ports/OldBits/OldBits - Futurama.sh"},
+	}
+	script := hakuxHandoffScript(spec)
+	if !strings.Contains(script, "SSH_OFF=1\n") {
+		t.Fatalf("the hand-off script does not hold SSH_OFF=1:\n%s", script)
+	}
+	if !strings.Contains(script, `grep -q "SSH server" "$RESTORE"`) {
+		t.Fatalf("the SSH stop is not limited to a server the restore script starts again:\n%s", script)
+	}
+	guard := strings.Index(script, "ssh_guard </dev/null")
+	start := strings.Index(script, `step "starting $TITLE"`)
+	if guard < 0 || start < 0 || guard > start {
+		t.Fatalf("SSH is not stopped and watched before the game starts:\n%s", script)
+	}
+	if !strings.Contains(script, "kill -0 \"$$\"") {
+		t.Fatalf("the SSH watch does not end with the hand-off:\n%s", script)
+	}
+	spec.SSHOff = false
+	if !strings.Contains(hakuxHandoffScript(spec), "SSH_OFF=0\n") {
+		t.Fatalf("a hand-off without an SSH check got the SSH watch:\n%s", hakuxHandoffScript(spec))
 	}
 }

@@ -1002,17 +1002,29 @@ form) is a link, **Embedded: …**, to the page it shows; tracking pixels,
 hidden frames and frames from blocked servers stay out.
 
 A CAPTCHA widget is the exception, in both shapes it arrives in: a frame, or
-the container div the service's script fills (`class="g-recaptcha"`,
-`class="h-captcha"`, `class="cf-turnstile"`, with their `data-sitekey`).
-reCAPTCHA, hCaptcha, Cloudflare Turnstile, Arkose, GeeTest, Yandex SmartCaptcha
-and a page's own captcha keep the widget's real Chrome box — reCAPTCHA 304×78,
-hCaptcha 303×78, Turnstile 300×65, and so on, with the page's own
-`width`/`height` winning — as a light panel with its border and radius, and the
-service is named inside that box. That is what keeps a form's button and the
-words after it exactly where the page put them: the box is the widget's height
-and nothing is added below it. The reader does not solve the widget's
-challenge. A container that holds the page's own picture or sentence (a
-hand-made "type the code" box) is left to the page rather than replaced.
+the container the service's script fills (`class="g-recaptcha"`,
+`class="h-captcha"`, `class="cf-turnstile"`, with their `data-sitekey`; the
+container can be a div, span, section or label, not just a div). reCAPTCHA, hCaptcha, Cloudflare
+Turnstile, Arkose, GeeTest, Yandex SmartCaptcha and a page's own captcha keep
+the box Chrome gives the variant the page asked for — reCAPTCHA 304×78,
+hCaptcha 303×78, Turnstile 300×65, the compact checkbox (164×144, Turnstile
+150×140), Turnstile's flexible 100%×65, and the page's own `width`/`height`
+winning — as a panel with its border and radius, dark when the widget asks for
+`data-theme="dark"`, and the service is named inside that box. An invisible
+widget (`data-size="invisible"`, Turnstile's execute and interaction-only
+appearances) takes no room, exactly as Chrome leaves none. The element's own
+margins are kept, so a form's `.g-recaptcha{margin:16px 0}` moves the page as
+it does in a browser. That is what keeps a form's button and the words after it
+exactly where the page put them: the box is the widget's height and nothing is
+added below it. The reader does not solve the widget's challenge, and every
+panel says so where the widget is: its caption carries the sentence that the
+check cannot be completed inside this browser, because it needs a full
+browser's scripting environment, and a link that finds the page (or, on a
+challenged search, the same words) on DuckDuckGo Lite. An invisible widget
+reserves no space but gets the same note in its place, so a form is never left
+looking unchecked without an explanation. A container that holds the page's
+own picture or sentence (a hand-made "type the code" box) is left to the page
+rather than replaced.
 
 A link straight to a video, a song or a live playlist — an address ending in
 `.mp4`, `.m4v`, `.webm`, `.mkv`, `.mov`, `.avi`, `.flv`, `.wmv`, `.mpg`,
