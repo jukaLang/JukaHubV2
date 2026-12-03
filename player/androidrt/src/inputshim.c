@@ -52,6 +52,9 @@ struct AndroidInputEvent {
     int32_t keyCode;
     int32_t repeatCount;
     int32_t motionAction;
+    /* AMOTION_EVENT_TOOL_TYPE_*: 1 for the virtual mouse's finger, 0 for a
+     * gamepad stick. Games check it before treating an event as a touch. */
+    int32_t toolType;
     int64_t eventTime;   /* CLOCK_MONOTONIC ns, like Android's uptime */
     float axes[INPUT_AXIS_SLOT_COUNT];
 };
@@ -169,6 +172,10 @@ ANDROIDRT_EXPORT int32_t AMotionEvent_getPointerId(const AInputEvent *event, siz
     (void)event;
     return pointerIndex == 0 ? 0 : -1;
 }
+ANDROIDRT_EXPORT int32_t AMotionEvent_getToolType(const AInputEvent *event, size_t pointerIndex) {
+    if (!IS_MOTION(event) || pointerIndex != 0) return AMOTION_EVENT_TOOL_TYPE_UNKNOWN;
+    return EV(event)->toolType;
+}
 ANDROIDRT_EXPORT float AMotionEvent_getAxisValue(const AInputEvent *event, int32_t axis, size_t pointerIndex) {
     if (!IS_MOTION(event) || pointerIndex != 0) return 0.0f;
     if (axis < 0 || axis >= INPUT_AXIS_SLOT_COUNT) return 0.0f;
@@ -240,11 +247,6 @@ ANDROIDRT_EXPORT float AMotionEvent_getXPrecision(const AInputEvent *event) {
 ANDROIDRT_EXPORT float AMotionEvent_getYPrecision(const AInputEvent *event) {
     (void)event;
     return 1.0f;
-}
-ANDROIDRT_EXPORT int32_t AMotionEvent_getToolType(const AInputEvent *event, size_t pointerIndex) {
-    (void)event;
-    (void)pointerIndex;
-    return 0; /* AMOTION_EVENT_TOOL_TYPE_UNKNOWN: a stick, not a finger */
 }
 ANDROIDRT_EXPORT float AMotionEvent_getTouchMajor(const AInputEvent *event, size_t pointerIndex) {
     (void)event;
@@ -525,6 +527,33 @@ void android_inputInjectAxis(int32_t deviceId, int32_t source, int32_t axis, flo
             else slot->axes[axis] = value;
             slot->eventTime = nowNs();
         }
+    }
+    signalLocked(&g_queue);
+    pthread_mutex_unlock(&g_queue.lock);
+}
+
+/* The virtual mouse's finger. MOVE events are merged only into an unread
+ * MOVE, so a DOWN or UP is never lost before the app reads it; the pointer
+ * never becomes an InputDevice, because it is a touchscreen, not a pad. */
+void android_inputInjectTouch(int32_t deviceId, int32_t action, float x, float y, int32_t toolType) {
+    struct AndroidInputEvent *slot;
+    if (!g_queue.alive) return;
+    pthread_mutex_lock(&g_queue.lock);
+    slot = action == AMOTION_EVENT_ACTION_MOVE
+               ? findSlotLocked(&g_queue, 1, AINPUT_EVENT_TYPE_MOTION, deviceId)
+               : NULL;
+    if (!slot || slot->motionAction != AMOTION_EVENT_ACTION_MOVE) slot = takeFreeSlot(&g_queue);
+    if (slot) {
+        memset(slot, 0, sizeof(*slot));
+        slot->type = AINPUT_EVENT_TYPE_MOTION;
+        slot->deviceId = deviceId;
+        slot->source = AINPUT_SOURCE_TOUCHSCREEN;
+        slot->state = 1;
+        slot->motionAction = action;
+        slot->toolType = toolType;
+        slot->axes[0] = x;
+        slot->axes[1] = y;
+        slot->eventTime = nowNs();
     }
     signalLocked(&g_queue);
     pthread_mutex_unlock(&g_queue.lock);

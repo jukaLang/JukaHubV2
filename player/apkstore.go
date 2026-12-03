@@ -22,7 +22,7 @@ package main
 //     checked, and compatible native or Java-startup APKs can be added to
 //     Games (the Java tier is labelled startup-only).
 //   - Runtime: whether AndroidRT is installed, whether this machine can run it,
-//     and whether a real Android (Waydroid) is there to install APKs into.
+//     and what AndroidRT (and the Android Translation Layer) can launch here.
 //
 // AndroidRT has run one native game on a Smart Pro. Other native APKs remain
 // experimental, and a Java-only APK is offered only as startup: its own code
@@ -83,9 +83,8 @@ type apkStoreUIState struct {
 	truncated bool
 	took      time.Duration
 
-	runtime  apkStoreRuntime
-	waydroid apkStoreWaydroid
-	probed   bool
+	runtime apkStoreRuntime
+	probed  bool
 
 	catalog                    apkStoreCatalogData
 	catalogSrc                 string
@@ -258,8 +257,8 @@ func apkStoreEnter() {
 	})
 }
 
-// apkStoreStartScan reads the card, the runtime and Waydroid in the background.
-// A scan the user walked away from is dropped, not shown half done.
+// apkStoreStartScan reads the card and the runtime in the background. A scan
+// the user walked away from is dropped, not shown half done.
 func apkStoreStartScan() {
 	apkStoreUI.gen++
 	gen := apkStoreUI.gen
@@ -278,7 +277,6 @@ func apkStoreStartScan() {
 			}
 		})
 		rt := apkStoreProbeRuntime()
-		wd := apkStoreProbeWaydroid(apkStoreCurrentWaydroidHost())
 		res := apkStoreScan(ctx, roots, apkStoreLiveSet)
 		if ctx.Err() != nil {
 			tbxPost(func() {
@@ -306,7 +304,7 @@ func apkStoreStartScan() {
 			apkStoreUI.searched = res.searched
 			apkStoreUI.truncated = res.truncated
 			apkStoreUI.took = res.took
-			apkStoreUI.runtime, apkStoreUI.waydroid, apkStoreUI.probed = rt, wd, true
+			apkStoreUI.runtime, apkStoreUI.probed = rt, true
 			if apkStoreUI.tab == apkTabRuntime {
 				apkStoreMaybeCheckUpdate()
 			}
@@ -571,8 +569,6 @@ func apkStoreActivate(config *Config, id string) {
 	case id == "rt-device":
 		apkStoreOpenDeviceSheet(config)
 		return
-	case id == "rt-waydroid":
-		apkStoreOpenWaydroidSheet(config)
 		return
 	case id == "rt-profiles":
 		PlayActivateSound()
@@ -1031,38 +1027,6 @@ func apkStorePlayAnyway(config *Config, info apkStoreInfo) {
 	}()
 }
 
-// apkStoreInstallWaydroid hands the APK to Waydroid in the background. Only an
-// install Waydroid's own app list confirms is called installed.
-func apkStoreInstallWaydroid(info apkStoreInfo) {
-	wd := apkStoreUI.waydroid
-	if !wd.canInstall() {
-		return
-	}
-	if _, busy := apkStoreUI.busy[info.Path]; busy {
-		return
-	}
-	apkStoreSetBusy(info.Path, "Installing…")
-	label := info.Label
-	path := info.Path
-	pkg := info.Manifest.Package
-	go func() {
-		res, err := apkStoreWaydroidInstall(context.Background(), apkStoreCurrentWaydroidHost(), wd.binary, path, pkg)
-		tbxPost(func() {
-			apkStoreSetBusy(path, "")
-			switch {
-			case err != nil:
-				PlayErrorSound()
-				ShowToast(err.Error(), ToastKindError)
-			case res == apkWaydroidInstalled:
-				PlaySuccessSound()
-				ShowToast("Installed "+label+" into Android — open it from Waydroid", ToastKindSuccess)
-			default:
-				ShowToast("Sent "+label+" to Waydroid — check its app list; it did not show up there yet", ToastKindInfo)
-			}
-		})
-	}()
-}
-
 // apkStoreDownloadEntry fetches a catalogue entry's verified APK.
 func apkStoreDownloadEntry(e apkStoreCatalogEntry) {
 	if _, busy := apkStoreUI.busy[e.ID]; busy {
@@ -1350,18 +1314,6 @@ func apkStoreOpenAPK(config *Config, info apkStoreInfo) {
 			}})
 		} else {
 			body.WriteString("\n\n" + atlNoDisplayNotice)
-		}
-	}
-	wd := apkStoreUI.waydroid
-	if wd.usable() && info.Tier != apkTierBroken && info.Tier != apkTierWrongCPU && info.Tier != apkTierSplit {
-		if wd.canInstall() {
-			body.WriteString("\n\nThis machine has Waydroid, a full Android in a container: it can install this APK, Java " +
-				"apps included. The app then opens from Waydroid, not from JukaHub.")
-			buttons = append(buttons, tbxSheetButton{label: "Install into Android", run: func() { apkStoreInstallWaydroid(info) }})
-		} else {
-			body.WriteString("\n\nThis machine has Waydroid, a full Android in a container, but its session is stopped. " +
-				"Start it with `waydroid session start`, then press Y here to read again: the store can then install " +
-				"this APK into it.")
 		}
 	}
 	canPlay, why := apkStoreCanPlay()
@@ -1799,26 +1751,6 @@ func apkStoreOpenDeviceSheet(config *Config) {
 			"reads APKs here, which is handy for checking a file before copying it over.")
 	}
 	tbxOpenSheet(config, tbxSheetSpec{title: "This device", icon: "hardware", body: b.String()})
-	PlayActivateSound()
-}
-
-func apkStoreOpenWaydroidSheet(config *Config) {
-	wd := apkStoreUI.waydroid
-	var b strings.Builder
-	if wd.usable() {
-		state := "stopped — start it with `waydroid session start` before installing"
-		if wd.running {
-			state = "running"
-		}
-		b.WriteString("Waydroid is installed (" + wd.binary + ") and the kernel has a binder device. Its session is " +
-			state + ".\n\nOn an APK, A offers \"Install into Android\": the APK goes into Waydroid's Android, Java apps " +
-			"included, and opens from Waydroid's own window.")
-	} else {
-		b.WriteString(wd.reason + "\n\nWaydroid runs a whole Android in a container, which needs the binder kernel " +
-			"module. A stock TrimUI kernel has none, so on the handheld AndroidRT (native apps and games) is the route; " +
-			"on a Linux machine with Waydroid set up, the store can install APKs into it.")
-	}
-	tbxOpenSheet(config, tbxSheetSpec{title: "Android container (Waydroid)", icon: "devices", body: b.String()})
 	PlayActivateSound()
 }
 

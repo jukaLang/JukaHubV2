@@ -129,6 +129,35 @@ $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/fake_gamepadmap.c" "$SRC/gamepadmap
 run_to "$WORK/gamepadmap.log" "$MAPBIN"
 expect_rc "controller mapping and axis calibration" 0
 
+# ── 0. virtual mouse: Menu's touch controls ─────────────────────────
+# Android apps answer a touchscreen, not JukaHub's relative mouse, so the
+# runtime turns the right stick and A into one on Menu. The probe records
+# the injected MotionEvents and checks the toggle, the tap/drag, the dead
+# zone and clamp, TrimUI's swapAB, and the Select + L2 JukaHub menu chord.
+echo "== virtual mouse: Menu's touch controls =="
+VPBIN="$WORK/virtualmouse"
+[ "$PLATFORM" = windows ] && VPBIN="$VPBIN.exe"
+$CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/virtualmouse_test.c" "$SRC/virtualmouse.c" \
+    -o "$VPBIN" -lm
+run_to "$WORK/virtualmouse.log" "$VPBIN"
+expect_rc "the virtual touch controls" 0
+expect "every pointer check held" "$WORK/virtualmouse.log" \
+    "[vpointer] all assertions held"
+if grep -q '\[vpointer\] FAIL' "$WORK/virtualmouse.log"; then grep '\[vpointer\] FAIL' "$WORK/virtualmouse.log"; fi
+
+# The overlay is drawn at the swap, into the game's own frame, with scissor
+# clears. The probe gives it a fake GLES table and checks it is invisible
+# while touch mode is off, follows the stick and A, and restores GL state.
+echo "== virtual mouse: the visible overlay =="
+OVBIN="$WORK/touchoverlay"
+[ "$PLATFORM" = windows ] && OVBIN="$OVBIN.exe"
+$CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/touchoverlay_test.c" "$SRC/touchoverlay.c" "$SRC/virtualmouse.c" \
+    -o "$OVBIN" -lm
+run_to "$WORK/touchoverlay.log" "$OVBIN"
+expect_rc "the visible touch overlay" 0
+expect "every overlay check held" "$WORK/touchoverlay.log" "[toverlay] all assertions held"
+if grep -q '\[toverlay\] FAIL' "$WORK/touchoverlay.log"; then grep '\[toverlay\] FAIL' "$WORK/touchoverlay.log"; fi
+
 # ── 0a. the WAV decoder and mixer behind SoundPool ──────────────
 # android.media.SoundPool plays a game's own WAV effects (src/wavmix.c). The
 # test builds the WAV variants a title ships, decodes them, and mixes frames
@@ -544,11 +573,11 @@ fi
 # ── 1. the runner ─────────────────────────────────────────────────────
 # The runtime's sources (build-tsp.sh compiles the same list for the device).
 RUNTIME_SRCS="$SRC/runner.c $SRC/activity.c $SRC/androidshim.c $SRC/inputshim.c $SRC/looper.c \
-$SRC/jnienv.c $SRC/jnibase.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/sdlrun.c \
+$SRC/jnienv.c $SRC/jnibase.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/sdlrun.c $SRC/gamerunner.c \
 $SRC/dexvm.c $SRC/apkzip.c \
 $SRC/inflate.c $SRC/apkmeta.c $SRC/launchkind.c \
 $SRC/wavmix.c $SRC/oggvorbis.c \
-$SRC/device.c $SRC/logshim.c $SRC/openslessim.c $SRC/aaudiosim.c $SRC/surface.c $SRC/eglpath.c $SRC/eglpresent.c $SRC/dlport.c \
+$SRC/device.c $SRC/logshim.c $SRC/openslessim.c $SRC/aaudiosim.c $SRC/surface.c $SRC/eglpath.c $SRC/eglpresent.c $SRC/dlport.c $SRC/virtualmouse.c $SRC/touchoverlay.c \
 $SRC/elfdyn.c $SRC/bionicld.c $SRC/bioniccompat.c $SRC/bionicpthread.c $SRC/bionicjmp.S $SRC/sysprops.c $SRC/vulkan.c $SRC/vulkanbridge.c"
 LOADER="$WORK/loader"
 echo "== building the runner =="

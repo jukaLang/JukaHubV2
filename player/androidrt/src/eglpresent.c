@@ -71,6 +71,8 @@
 #include "dlport.h"
 #include "eglhost.h"
 #include "sdlhost.h"
+#include "touchoverlay.h"
+#include "virtualmouse.h"
 
 #define PR_TAG "[androidrt][present] "
 
@@ -781,8 +783,36 @@ static void afterSwap(EGLSurface surf) {
     pthread_mutex_unlock(&P.lock);
 }
 
+/* Touch controls (Menu) are composited into the game's own frame here,
+ * before the swap and with its current GLES context: no second surface,
+ * renderer or window. The active check is the whole cost when they are
+ * off; no GL call is made. */
+static void drawTouchOverlay(void) {
+    int w = 0, h = 0;
+    ANativeWindow *win;
+    if (!apak_vmouseActive() || !P.gpu.eglGetProcAddress) return;
+    if (P.gpu.eglGetCurrentContext && P.gpu.eglGetCurrentContext() == EGL_NO_CONTEXT) return;
+    win = android_currentWindow();
+    if (win) {
+        w = ANativeWindow_getWidth(win);
+        h = ANativeWindow_getHeight(win);
+    }
+    if (w <= 0 || h <= 0) {
+        if (P.haveMode) {
+            w = (int)P.mode.hdisplay;
+            h = (int)P.mode.vdisplay;
+        } else {
+            w = 1280;
+            h = 720;
+        }
+    }
+    apak_touchOverlayInit((ApakOverlayGetProc)P.gpu.eglGetProcAddress);
+    apak_touchOverlayDraw(w, h);
+}
+
 static EGLBoolean pr_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
     EGLBoolean ok;
+    drawTouchOverlay();
     if (sdlSwap(surf)) return EGL_TRUE;
     ok = P.gpu.eglSwapBuffers(dpy, surf);
     if (ok == EGL_TRUE) afterSwap(surf);
@@ -791,6 +821,7 @@ static EGLBoolean pr_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
 
 static EGLBoolean pr_eglSwapBuffersWithDamageKHR(EGLDisplay dpy, EGLSurface surf, const EGLint *rects, EGLint n) {
     EGLBoolean ok;
+    drawTouchOverlay();
     if (sdlSwap(surf)) return EGL_TRUE; /* SDL presents the whole frame */
     ok = P.gpu.eglSwapBuffersWithDamageKHR ? P.gpu.eglSwapBuffersWithDamageKHR(dpy, surf, rects, n)
                                            : P.gpu.eglSwapBuffers(dpy, surf);
@@ -800,6 +831,7 @@ static EGLBoolean pr_eglSwapBuffersWithDamageKHR(EGLDisplay dpy, EGLSurface surf
 
 static EGLBoolean pr_eglSwapBuffersWithDamageEXT(EGLDisplay dpy, EGLSurface surf, const EGLint *rects, EGLint n) {
     EGLBoolean ok;
+    drawTouchOverlay();
     if (sdlSwap(surf)) return EGL_TRUE;
     ok = P.gpu.eglSwapBuffersWithDamageEXT ? P.gpu.eglSwapBuffersWithDamageEXT(dpy, surf, rects, n)
                                            : P.gpu.eglSwapBuffers(dpy, surf);

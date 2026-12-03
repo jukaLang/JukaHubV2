@@ -2040,7 +2040,7 @@ Open it from **Packages → More stores**, **Start → Games → APK Store** or 
 (APKs found on the card or PC, in the Phone Companion's `PhoneDrop` folder and
 in the download folders, each with a verdict), **Store** (known titles and
 kinds of APK, and how to get them legally), **F-Droid** (browse and download
-verified APKs), and **Runtime** (AndroidRT, this device and Waydroid). A PC can
+verified APKs), and **Runtime** (AndroidRT and this device). A PC can
 inspect and download APKs; AndroidRT runs them on the handheld. See
 [ANDROID.md](ANDROID.md#apk-store).
 

@@ -223,6 +223,9 @@ typedef struct ApakMotionEventData {
     int32_t deviceId, source, action, buttonState, metaState, flags;
     int64_t eventTimeNs, downTimeNs;
     float axes[APAK_MOTION_AXES];
+    /* AMOTION_EVENT_TOOL_TYPE_*: 1 (finger) for the virtual mouse's touch,
+     * 0 (unknown) for a stick, which is not a finger. */
+    int32_t toolType;
 } ApakMotionEventData;
 
 ApakJObject *apak_jniNewKeyEvent(const ApakKeyEventData *d);

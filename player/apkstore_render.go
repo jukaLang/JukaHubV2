@@ -365,7 +365,7 @@ func apkStoreDrawStore(renderer *sdl.Renderer, config *Config, fonts tbxFonts, f
 
 // apkStoreRuntimeRows are the Runtime tab's rows for the current probe.
 func apkStoreRuntimeRows() []apkStoreRow {
-	rt, wd := apkStoreUI.runtime, apkStoreUI.waydroid
+	rt := apkStoreUI.runtime
 	checking := !apkStoreUI.probed
 	rtSpec := tbxRowSpec{icon: "chip", title: "AndroidRT"}
 	installLine, installing := androidRTInstallLine()
@@ -401,23 +401,9 @@ func apkStoreRuntimeRows() []apkStoreRow {
 		devSpec.pill, devSpec.tone = "Checks only", tbxToneNeutral
 	}
 	devSpec.subtitle = devSub
-	wdSpec := tbxRowSpec{icon: "devices", title: "Android container (Waydroid)"}
-	switch {
-	case checking:
-		wdSpec.subtitle, wdSpec.pill = "Checking…", "…"
-	case wd.usable():
-		state := "session stopped"
-		if wd.running {
-			state = "session running"
-		}
-		wdSpec.subtitle, wdSpec.pill, wdSpec.tone = "Installed · "+state+" · can install any APK", "Available", tbxToneGood
-	default:
-		wdSpec.subtitle, wdSpec.pill, wdSpec.tone = wd.reason, "Not here", tbxToneNeutral
-	}
 	return []apkStoreRow{
 		{"rt-androidrt", rtSpec},
 		{"rt-device", devSpec},
-		{"rt-waydroid", wdSpec},
 		{"rt-profiles", tbxRowSpec{icon: "controller", title: "Game Profiles",
 			subtitle: "Added games are here and on the Games Library's Android row"}},
 		{"rt-about", tbxRowSpec{icon: "info", title: "What AndroidRT can run",

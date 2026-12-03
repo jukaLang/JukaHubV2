@@ -31,7 +31,9 @@
 #include <unistd.h>
 
 #include "actbridge.h"
+#include "device.h"
 #include "gamepadmap.h"
+#include "virtualmouse.h"
 
 /* This file is the device build's producer: Linux-only paths, POSIX open
  * flags, aarch64 struct layout. Guarded so it compiles (as a no-op file)
@@ -142,7 +144,10 @@ static void emitAxis(void *ctx, int axis, float value) {
     int deviceId = *(int *)ctx;
     if (g_traceInput)
         fprintf(stderr, "[androidrt] input: device %d axis %d %.3f\n", deviceId, axis, value);
-    android_inputInjectAxis(deviceId, 0, axis, value);
+    /* SOURCE_JOYSTICK: how Android reports a gamepad's axes. Passing 0 here
+     * let android_inputInjectAxis use its own default, but naming it keeps
+     * the source independent of that fallback (and of the old wrong value). */
+    android_inputInjectAxis(deviceId, AINPUT_SOURCE_JOYSTICK, axis, value);
 }
 
 static void feed(int slot, unsigned short type, unsigned short code, int value) {
@@ -151,6 +156,13 @@ static void feed(int slot, unsigned short type, unsigned short code, int value) 
     if (type == EV_SYN || type == EV_MSC) return;
 
     if (type == EV_KEY) {
+        /* Menu is the touch controls' switch, and Select + L2 leaves the app
+         * for JukaHub's menu; neither belongs to the app's gamepad. */
+        if (apak_vmouseMenuKey(code, value)) return;
+        if (apak_vmouseJukaKey(code, value)) return;
+        /* While the touch controls are shown, A is the finger. The other face
+         * button (B) still reaches the gamepad. */
+        if (apak_vmouseButton(code, value, map->swapAB)) return;
         apak_gamepadFeedKey(map, code, value, emitKey, ctx);
         return;
     }
@@ -160,6 +172,9 @@ static void feed(int slot, unsigned short type, unsigned short code, int value) 
             if (g_axisCodes[a] == code) {
                 float normalized = apak_gamepadNormalize(code, value, g_ranges[slot][a].min,
                                                          g_ranges[slot][a].max);
+                /* The right stick is the pointer while the touch controls
+                 * are shown, so it never reaches the gamepad then. */
+                if (apak_vmouseAxis(code, normalized)) return;
                 apak_gamepadFeedAxis(map, code, normalized, emitKey, emitAxis, ctx);
                 return;
             }
@@ -167,10 +182,19 @@ static void feed(int slot, unsigned short type, unsigned short code, int value) 
     }
 }
 
+static long long monoMs(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 static void *evdevThread(void *arg) {
     struct input_event64 buf[32];
+    int panelW = 1280, panelH = 720;
     (void)arg;
     openEvdevDevices();
+    apak_devicePanel(&panelW, &panelH);
+    apak_vmouseInit(panelW, panelH);
     for (;;) {
         int any = 0;
         int i;
@@ -188,6 +212,9 @@ static void *evdevThread(void *arg) {
              * a device that went away mid-read (unplug): leak nothing, but
              * don't chase reopens either — relaunching the game gets it. */
         }
+        /* The pointer moves from the stick, not from an event: tick even when
+         * the pad is quiet, so holding the stick moves it every 4 ms. */
+        apak_vmouseTick(monoMs());
         if (!any) {
             struct timespec ts = { 0, 4000 * 1000 }; /* 4 ms poll; games get input within a frame */
             nanosleep(&ts, NULL);

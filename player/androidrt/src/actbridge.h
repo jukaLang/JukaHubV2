@@ -163,6 +163,10 @@ int runSdl2Activity(ActivityRunner *runner, const char *libPath, const char *fun
  * the same Java side (the SDLActivity class, the Surface, the window and the
  * loop) but calls nativeInit instead of SDL2's nativeSetupJNI/nativeRunMain. */
 int runSdl1Activity(ActivityRunner *runner, const char *libPath);
+/* gamerunner.c: drive GameMaker's libyoyo.so, whose Java RunnerActivity is a
+ * shell around the RunnerJNILib natives. The runtime creates an SDL GLES2
+ * window and calls Startup/Process itself. Returns the exit status. */
+int runGameMakerActivity(ActivityRunner *runner, const char *libPath);
 
 /* ── android shim exports (libandroid.so) used by the runner ─────────── */
 void android_activityInit(ANativeActivity *activity, ActivityRunner *runner);
@@ -188,6 +192,12 @@ AInputQueue *android_inputQueueCurrent(void);
 void android_inputInjectKey(int32_t deviceId, int32_t source, int32_t action,
                             int32_t keyCode, int32_t repeat);
 void android_inputInjectAxis(int32_t deviceId, int32_t source, int32_t axis, float value);
+/* A touchscreen event for the virtual mouse (virtualmouse.c): x/y are panel
+ * pixels, action is AMOTION_EVENT_ACTION_*, toolType AMOTION_EVENT_TOOL_TYPE_*.
+ * It never registers an InputDevice: the pointer is not a gamepad. */
+void android_inputInjectTouch(int32_t deviceId, int32_t action, float x, float y, int32_t toolType);
+/* Select + L2 in a game: leave the app and open JukaHub's in-game menu. */
+void android_inputJukaMenu(void);
 
 /* ── the game-facing input ABI (androidshim.c + inputshim.c exports;
  * values are the NDK's) ───────────────────────────────────────────── */
@@ -196,7 +206,20 @@ enum {
     AINPUT_EVENT_TYPE_MOTION = 2,
     AINPUT_SOURCE_KEYBOARD = 0x00000101,
     AINPUT_SOURCE_GAMEPAD  = 0x00000401,
-    AINPUT_SOURCE_JOYSTICK = 0x01000101,
+    /* SOURCE_CLASS_JOYSTICK (0x10) | 0x01000000, Android's value. It used
+     * to be 0x01000101 (keyboard + 0x01000000), which gamepad-aware apps
+     * do not recognise as a joystick. */
+    AINPUT_SOURCE_JOYSTICK = 0x01000010,
+    AINPUT_SOURCE_TOUCHSCREEN = 0x00001001,
+    AINPUT_SOURCE_MOUSE = 0x00002002,
+    AMOTION_EVENT_ACTION_DOWN = 0,
+    AMOTION_EVENT_ACTION_UP = 1,
+    AMOTION_EVENT_ACTION_MOVE = 2,
+    AMOTION_EVENT_ACTION_CANCEL = 3,
+    AMOTION_EVENT_ACTION_OUTSIDE = 4,
+    AMOTION_EVENT_TOOL_TYPE_UNKNOWN = 0,
+    AMOTION_EVENT_TOOL_TYPE_FINGER = 1,
+    AMOTION_EVENT_TOOL_TYPE_MOUSE = 3,
     AKEY_EVENT_ACTION_DOWN = 0,
     AKEY_EVENT_ACTION_UP   = 1,
     AKEYCODE_DPAD_UP       = 19,
@@ -229,6 +252,7 @@ int32_t AMotionEvent_getAction(const AInputEvent *event);
 size_t AMotionEvent_getPointerCount(const AInputEvent *event);
 int32_t AMotionEvent_getPointerId(const AInputEvent *event, size_t pointerIndex);
 float AMotionEvent_getAxisValue(const AInputEvent *event, int32_t axis, size_t pointerIndex);
+int32_t AMotionEvent_getToolType(const AInputEvent *event, size_t pointerIndex);
 float AMotionEvent_getX(const AInputEvent *event, size_t pointerIndex);
 float AMotionEvent_getY(const AInputEvent *event, size_t pointerIndex);
 float AMotionEvent_getPressure(const AInputEvent *event, size_t pointerIndex);

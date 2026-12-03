@@ -129,7 +129,7 @@ static void testInput(void) {
     rc = AInputQueue_getEvent(q, &ev);
     check(rc == 0 && AInputEvent_getType(ev) == 2 && AMotionEvent_getAxisValue(ev, 0, 0) == 0.9f &&
               AMotionEvent_getPointerCount(ev) == 1 && AMotionEvent_getX(ev, 0) == 0.9f &&
-              AInputEvent_getSource(ev) == 0x01000101,
+              AInputEvent_getSource(ev) == 0x01000010,
           "axis updates coalesce into one joystick MOVE");
     AInputQueue_finishEvent(q, ev, 1);
 
@@ -150,6 +150,38 @@ static void testInput(void) {
           "detachLooper stops LOOPER_ID_INPUT wakeups");
     AInputQueue_getEvent(q, &ev);
     AInputQueue_finishEvent(q, ev, 1);
+
+    /* the virtual mouse's finger: the same queue, a touchscreen source */
+    android_inputInjectTouch(1000, AMOTION_EVENT_ACTION_DOWN, 640.0f, 360.0f,
+                             AMOTION_EVENT_TOOL_TYPE_FINGER);
+    rc = AInputQueue_getEvent(q, &ev);
+    check(rc == 0 && AInputEvent_getType(ev) == 2 &&
+              AMotionEvent_getAction(ev) == AMOTION_EVENT_ACTION_DOWN &&
+              AInputEvent_getSource(ev) == AINPUT_SOURCE_TOUCHSCREEN &&
+              AMotionEvent_getX(ev, 0) == 640.0f && AMotionEvent_getY(ev, 0) == 360.0f &&
+              AMotionEvent_getToolType(ev, 0) == AMOTION_EVENT_TOOL_TYPE_FINGER,
+          "a virtual touch is a finger DOWN at its panel position");
+    AInputQueue_finishEvent(q, ev, 1);
+    android_inputInjectTouch(1000, AMOTION_EVENT_ACTION_MOVE, 650.0f, 360.0f,
+                             AMOTION_EVENT_TOOL_TYPE_FINGER);
+    android_inputInjectTouch(1000, AMOTION_EVENT_ACTION_MOVE, 660.0f, 360.0f,
+                             AMOTION_EVENT_TOOL_TYPE_FINGER);
+    rc = AInputQueue_getEvent(q, &ev);
+    check(rc == 0 && AMotionEvent_getAction(ev) == AMOTION_EVENT_ACTION_MOVE &&
+              AMotionEvent_getX(ev, 0) == 660.0f,
+          "unread touch moves coalesce, the last position wins");
+    AInputQueue_finishEvent(q, ev, 1);
+    android_inputInjectTouch(1000, AMOTION_EVENT_ACTION_UP, 660.0f, 360.0f,
+                             AMOTION_EVENT_TOOL_TYPE_FINGER);
+    rc = AInputQueue_getEvent(q, &ev);
+    check(rc == 0 && AMotionEvent_getAction(ev) == AMOTION_EVENT_ACTION_UP && AInputQueue_hasEvents(q) == 0,
+          "the finger lifts after the move");
+    AInputQueue_finishEvent(q, ev, 1);
+    {
+        int ids[32], n = android_inputDeviceIds(ids, 32), k, seen = 0;
+        for (k = 0; k < n; k++) if (ids[k] == 1000) seen = 1;
+        check(!seen, "the pointer is a touchscreen, not an InputDevice");
+    }
 
     /* edge calls the glue makes */
     AInputQueue_preDispatchEvent(q, NULL);

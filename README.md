@@ -572,7 +572,7 @@ sheet are drawn diagrams, not captures of a device.
 | [Get Homebrew](docs/HOMEBREW.md) | games from itch.io for ten consoles, installs and updates |
 | [Game profiles](docs/GAME_PROFILES.md) | Windows games and scripts through Box64/Wine |
 | [Windows Apps](docs/WINDOWS_APPS.md) | Wine, Box64, WestonPack and the no-X11 display bridge |
-| [Android and the APK Store](docs/ANDROID.md) | APK verdicts, AndroidRT for native apps and games, Waydroid, what cannot run |
+| [Android and the APK Store](docs/ANDROID.md) | APK verdicts, AndroidRT for native apps and games, the Android Translation Layer, what cannot run |
 | [Minecraft on AndroidRT](docs/ANDROID-MINECRAFT.md) | the one Android game tested end to end on a Smart Pro |
 | [J2ME](docs/J2ME.md) · [Java](docs/JAVA.md) · [Godot](docs/GODOT.md) | other app runtimes and what they need |
 | [Netplay and LAN play](docs/REMOTE_PLAY.md) | Remote Play, the watch party and rooms on your Wi-Fi |

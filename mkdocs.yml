@@ -86,6 +86,8 @@ nav:
       - Smart home: SMART_HOME.md
       - Windows apps: WINDOWS_APPS.md
       - Android games and the APK Store: ANDROID.md
+      - SmartTube dependency report (AndroidTV phase 0): dependency_report.md
+      - AndroidTV architecture (SmartTube-class apps): ANDROIDTV_ARCHITECTURE.md
       - Minecraft on AndroidRT: ANDROID-MINECRAFT.md
       - Game curation screens: CURATION.md
   - Configure and extend:

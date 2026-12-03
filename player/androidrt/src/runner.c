@@ -531,7 +531,7 @@ int main(int argc, char **argv) {
     static ApakManifest manifest;
     const char *data;
     const char *javaHelper = NULL;
-    int gameActivity = 0, sdl2 = 0, sdl1 = 0;
+    int gameActivity = 0, sdl2 = 0, sdl1 = 0, gameMaker = 0;
     int javaTier = 0;
 #endif
 
@@ -735,6 +735,11 @@ int main(int argc, char **argv) {
             }
             gameActivity = launchKind == 1;
             sdl2 = launchKind == 3;
+            gameMaker = launchKind == APAK_LAUNCH_GAMEMAKER;
+            /* GameMaker's Java class is not always visible through the APK's
+             * superclass chain, but its native runner always carries these
+             * natives. The library is the stronger fact. */
+            if (!gameMaker && strstr(runner.mainLib, "libyoyo.so")) gameMaker = 1;
             if (sdl2)
                 fprintf(stderr,
                         "[androidrt] %s: activity %s is an SDL game (a subclass of\n"
@@ -781,7 +786,7 @@ int main(int argc, char **argv) {
         if (gameActivity) apak_gameActivityDefine();
     }
 
-    if (javaTier) {
+    if (javaTier && !gameMaker) {
         int status;
         if (!apak_jniEnabled()) {
             fprintf(stderr, "[androidrt] %s is a Java activity, which needs the Java environment — "
@@ -821,6 +826,28 @@ int main(int argc, char **argv) {
     if (!game) {
         fprintf(stderr, "[androidrt] could not load %s: %s\n", libPath, apak_ldLastError());
         return 2;
+    }
+    if (gameMaker) {
+        int status;
+        fprintf(stderr, "[androidrt] %s: activity %s is GameMaker — driving libyoyo.so's "
+                        "RunnerJNILib natives through this runtime's Java and SDL layers.\n",
+                manifest.package, manifest.activity);
+#ifdef JUKAHUB_EVDEV
+        {
+            const char *inputOpt = getenv("ANDROIDPAK_INPUT");
+            if (!inputOpt || strcmp(inputOpt, "off") != 0) android_inputStartEvdev(manifest.package);
+        }
+#endif
+        runner.running = 1;
+        status = runGameMakerActivity(&runner, libPath);
+        fprintf(stderr, "[androidrt] lifecycle: done, exit status %d\n", status);
+        apak_jniReport();
+        apak_prefsFlush();
+        apak_vkBridgeReport();
+        apak_presentShutdown();
+        fflush(stdout);
+        fflush(stderr);
+        _exit(status);
     }
     if (sdl2) {
         /* SDL 1.2's Java SDLActivity calls nativeInit(String), implemented by

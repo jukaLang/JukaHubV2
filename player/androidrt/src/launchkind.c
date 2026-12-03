@@ -5,6 +5,7 @@
 
 #define GAME_ACTIVITY_CLASS "com/google/androidgamesdk/GameActivity"
 #define SDL_ACTIVITY_CLASS "org/libsdl/app/SDLActivity"
+#define GAMEMAKER_ACTIVITY_CLASS "com/yoyogames/runner/RunnerActivity"
 
 /* The framework Activity classes an app can extend without any native class in
  * between. A chain that reaches one of these ends in bytecode. */
@@ -39,6 +40,7 @@ int apak_launchKind(const char *activity, ApakSuperOf superOf) {
     for (depth = 0; depth < 16 && cur; depth++) {
         if (strcmp(cur, GAME_ACTIVITY_CLASS) == 0) return APAK_LAUNCH_GAMEACTIVITY;
         if (strcmp(cur, SDL_ACTIVITY_CLASS) == 0) return APAK_LAUNCH_SDL2;
+        if (strcmp(cur, GAMEMAKER_ACTIVITY_CLASS) == 0) return APAK_LAUNCH_GAMEMAKER;
         if (strcmp(cur, "android/app/NativeActivity") == 0) return APAK_LAUNCH_NATIVE;
         for (k = 0; kJavaActivities[k]; k++)
             if (strcmp(cur, kJavaActivities[k]) == 0) return APAK_LAUNCH_JAVA_ONLY;

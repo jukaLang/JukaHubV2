@@ -27,7 +27,11 @@ enum {
     /* (a subclass of) org.libsdl.app.SDLActivity: SDL2's Java activity is the
      * only caller of the game's SDL_main, and this runtime plays that part
      * itself (sdlrun.c) instead of refusing the APK. */
-    APAK_LAUNCH_SDL2 = 3
+    APAK_LAUNCH_SDL2 = 3,
+    /* com.yoyogames.runner.RunnerActivity: a Java shell whose native
+     * libyoyo.so exports RunnerJNILib's natives. The runtime calls those
+     * directly (gamerunner.c), not the shell's bytecode. */
+    APAK_LAUNCH_GAMEMAKER = 4
 };
 
 /* `activity` is the manifest's activity in either spelling ("a.b.C" or

@@ -199,9 +199,9 @@ var apkStoreYouTubeRoute = " YouTube itself does play here: JukaHub's YouTube sc
 	"), on its " + mediaTabLabel(mediaTabForYou) + ", " + mediaTabLabel(mediaTabTrending) + " and " +
 	mediaTabLabel(mediaTabShorts) + " tabs and in its search box, plays and downloads with yt-dlp; a youtube.com " +
 	"link opens the same player straight from the Browser. Running this app itself needs a full Android firmware " +
-	"for the device (gammaOS Core on a Smart Pro, gammaOS Nano on a Brick) or Waydroid on a Linux machine with a " +
-	"binder kernel. The Android Translation Layer is the lightest of those and the one JukaHub can drive: install " +
-	"it (JUKAHUB_ATL, or Apps/AndroidTL on the card) and the APK sheet and launch notice offer Run with ATL."
+	"for the device (gammaOS Core on a Smart Pro, gammaOS Nano on a Brick) or the Android Translation Layer, " +
+	"the lightest of those and the one JukaHub can drive: install it (JUKAHUB_ATL, or Apps/AndroidTL on the " +
+	"card) and the APK sheet and launch notice offer Run with ATL."
 
 // apkStoreKnownTVApps are Android TV apps people ask for by name. Each is a
 // Java/Kotlin TV interface (Leanback, the View framework) in front of Android's

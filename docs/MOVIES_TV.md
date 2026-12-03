@@ -147,7 +147,7 @@ the handheld on the **Media** screen (Start → Media: its For you, Trending and
 Shorts tabs and its search box are JukaHub's own yt-dlp player, which also
 opens a youtube.com link from the Browser); running SmartTube itself needs a
 full Android firmware — gammaOS Core on a Smart Pro, gammaOS Nano on a Brick —
-or Waydroid on a Linux machine with a binder kernel.
+or the Android Translation Layer on a Linux machine with Wayland or X11.
 
 ## Streaming from the Browser
 

@@ -782,6 +782,9 @@ Full details: [SECURITY.md](../SECURITY.md).
 | `player/package-sdcard.sh` | TrimUI SD-card package |
 | `player/release.sh` | release artifacts and `manifest.json` |
 | `player/tools/i18n-gaps` | reports interface strings a language catalogue is missing, validates plain and plural translations with the player's own key parser, and writes translator starter files |
+| `tools/smarttube-deps.py` | reads an APK's binary manifest, DEX reference tables and ELF imports (standard library only) for the AndroidTV dependency report |
+| `docs/dependency_report.md` | the measured SmartTube 32.80 dependency graph: the AndroidTV work's technical specification |
+| `docs/ANDROIDTV_ARCHITECTURE.md` | the AndroidTV design: Surface buffer queue, MediaCodec/Cedar, WebView IPC, View/Canvas/Leanback, memory budgets and stop gates |
 
 ## Roadmap
 

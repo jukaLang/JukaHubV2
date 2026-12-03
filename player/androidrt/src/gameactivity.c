@@ -161,6 +161,7 @@ static void deliverInput(AInputQueue *queue) {
             m.deviceId = AInputEvent_getDeviceId(ev);
             m.source = AInputEvent_getSource(ev);
             m.action = AMotionEvent_getAction(ev);
+            m.toolType = AMotionEvent_getToolType(ev, 0);
             m.eventTimeNs = m.downTimeNs = nowNs();
             for (axis = 0; axis < 19 && axis < APAK_MOTION_AXES; axis++) m.axes[axis] = AMotionEvent_getAxisValue(ev, axis, 0);
             obj = apak_jniRetain(apak_jniNewMotionEvent(&m));

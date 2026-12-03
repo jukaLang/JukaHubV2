@@ -12,9 +12,10 @@ run, and adds the ones worth trying to Games in one press — the Games
 Library's Android row and Game Profiles. A Java app (almost every Android app)
 can be added as a **Java startup only — no screen yet** experiment: the DEX
 interpreter runs its startup, but there is no View/Canvas layer, so it cannot
-draw and the store never presents it as full app support. Where a real Android container
-(Waydroid) exists, on Linux machines with a binder kernel, the store can
-install APKs into it. The **F-Droid** tab browses F-Droid's signed repository
+draw and the store never presents it as full app support. Where the Android
+Translation Layer is available, on Linux machines with a Wayland or X11 display,
+it can launch a Java APK; the store does not install into an Android container.
+The **F-Droid** tab browses F-Droid's signed repository
 inside JukaHub and downloads APKs for inspection; a native ARM64 APK is added
 to Games only after the same compatibility check.
 
@@ -173,25 +174,11 @@ The screen has four tabs ([player/apkstore.go](../player/apkstore.go)):
   when there is none and **Update to …** when a newer release than the
   installed copy is out (asked at most every half hour, only for the copy the
   store installed); whether this machine can run it (aarch64 Linux only — on a
-  PC the store reads APKs but apps and games run on the handheld), the RAM, whether
-  Waydroid is usable here, and what AndroidRT can and cannot run. An install
-  shows its progress on the row and on the install bar (Stop on the AndroidRT
-  sheet ends it), and a failure says why in one line (offline, GitHub
-  refusing, the card full, the download not verifying, the runtime not
-  starting on this device).
-
-**Waydroid.** Where the `waydroid` command exists, the kernel exposes a
-binder device and Waydroid's session is running, A on an APK also offers
-**Install into Android**: `waydroid app install <apk>` with the path validated
-first (absolute, a regular `.apk`, no name that reads as an option). Waydroid's
-exit status proves nothing — with the session stopped it logs the failure and
-exits 0, and the container finishes an install on its own — so the session is
-checked again just before, failure words in the output count as a failure,
-and the store calls the APK installed only when `waydroid app list` shows its
-package; otherwise the toast says it was handed over. The app then opens from
-Waydroid's own window. A stock TrimUI kernel has no binder device, so this is
-for Linux machines and community firmware
-([apkstore_waydroid.go](../player/apkstore_waydroid.go)).
+  PC the store reads APKs but apps and games run on the handheld), the RAM,
+  and what AndroidRT can and cannot run. An install shows its progress on the
+  row and on the install bar (Stop on the AndroidRT sheet ends it), and a
+  failure says why in one line (offline, GitHub refusing, the card full, the
+  download not verifying, the runtime not starting on this device).
 
 ## Android Translation Layer: launching an app, not just its startup
 
@@ -294,10 +281,15 @@ GameActivity entry to start ([apkstore_verdict.go](../player/apkstore_verdict.go
 **Media** (Start → Media: its For you, Trending and Shorts tabs, and its search
 box) plays YouTube here through yt-dlp, and the Browser hands a youtube.com
 link to the same player, and running SmartTube itself needs a
-full Android firmware (gammaOS Core, gammaOS Nano) or Waydroid. Pressing Play on
+full Android firmware (gammaOS Core, gammaOS Nano), or the Android Translation
+Layer. Pressing Play on
 such an APK says the same thing before anything starts — "No screen for … yet",
 with the explanation and **Start it anyway** — instead of opening and showing
-nothing (`apkStoreLaunchNotice`).
+nothing (`apkStoreLaunchNotice`). The measured dependency graph (1,082
+framework classes, 20 `MediaCodec` methods, no decoder library in the
+APK) and the design it implies are in
+[dependency_report.md](dependency_report.md) and
+[ANDROIDTV_ARCHITECTURE.md](ANDROIDTV_ARCHITECTURE.md).
 
 ## AndroidPak: NDK-only games without Android (Tier 1)
 
@@ -1369,11 +1361,9 @@ is chosen like `auto`). The first device run's `[androidrt][present] backend
 
 | Approach | Verdict |
 |----------|---------|
-| **Container integration (Waydroid)** — Android runs in a container on the device kernel. | **Install only in JukaHub today.** The APK Store detects Waydroid (binary + binder device) and installs APKs into it; the earlier engine that listed and launched container apps through a display bridge (`android.go`) is no longer in the tree. A stock TrimUI kernel has no binder device. |
 | **QEMU / full emulation** | Not viable. There is no KVM on the handheld, so it is software emulation on a 1.8 GHz A53: single-digit FPS, plus the system image's RAM. |
 | **A custom ART/Dalvik interpreter** | **A narrow DEX interpreter ships for startup only** (`src/dexvm.c`): it runs the launcher activity's own bytecode against the JNI object model, then stops at the missing framework (no View/Canvas/Resources, partial reflection and collections). A full ART replacement is still out of scope — the framework, bionic and SurfaceFlinger are the rest. |
 | **AndroidPak — NDK games via AndroidRT** | **Shipped; experimental.** The hub triages APKs, stages the native subset to tmpfs and launches AndroidRT — bundled with JukaHub's TrimUI packages, or installed from its releases by the APK Store — with its own bionic loader, JNI environment and SDL2/EGL present layer. Penguin Dash v0.5.0 raced on a Smart Pro with physical A, B, stick and X controls; B exited cleanly. Sound and other titles remain unverified ([GAME_PROFILES.md](GAME_PROFILES.md), [AndroidRT](../player/androidrt/README.md)). |
-| **Sideloading APKs into the container** | **Shipped in the APK Store.** The package is read and triaged first; `waydroid app install <file>` gets a validated path. |
 | **Full Android firmware** | **Available for the original Smart Pro.** [GammaOS Core Beta 3](https://github.com/TheGammaSqueeze/GammaOSCore/releases/tag/beta3_a133p) boots Android 13 from microSD. It can run ordinary APKs through Android itself, subject to app and device compatibility. JukaHub's stock-Linux build does not run in that Android session. |
 | **ADB bridge to a real phone** | A different product: install and drive apps on a paired phone. Not part of this engine. |
 
@@ -1382,7 +1372,7 @@ is chosen like `auto`). The first device run's `[androidrt][present] backend
 * **The APK Store** (above): scan, manifest and resource-table reading,
   triage, engine and verdict, one-press Add to Games (game profile, Games
   Library row and cover), Play/Remove, the catalogue and its verified
-  downloads, the runtime (Install / Update) and Waydroid status.
+  downloads and the runtime (Install / Update).
 * **AndroidPak** profile support: triage, the memory pre-flight, tmpfs
   staging, the runtime contract and the first-run report
   ([player/androidpak.go](../player/androidpak.go)).
@@ -1393,11 +1383,6 @@ is chosen like `auto`). The first device run's `[androidrt][present] backend
   [player/androidrt](../player/androidrt/README.md).
 * **The Games Library's Android row**
   ([GAME_LIBRARY.md](GAME_LIBRARY.md#android-games)).
-* **Waydroid**: detection (the `waydroid` command, a binder device at
-  `/dev/binder`, `/dev/binderfs/binder`, `/dev/binderfs/anbox-binder` or
-  `/dev/anbox-binder`, `waydroid status`) and APK install. Listing and
-  launching container apps from JukaHub, and the WestonPack display bridge the
-  removed `android.go` had, are not part of this tree.
 
 ## Requirements
 
@@ -1405,9 +1390,6 @@ is chosen like `auto`). The first device run's `[androidrt][present] backend
   and Brick), AndroidRT (bundled with JukaHub's TrimUI package, or installed
   from the Runtime tab), and the APK on the card. A PC reads APKs in the store
   but does not run them.
-* **Waydroid install:** a kernel with the binder module (`binder_linux`) —
-  the hard gate — and Waydroid installed, initialised and with its session
-  running (a one-time root step that belongs to Waydroid).
 
 ## Limits
 
@@ -1422,7 +1404,7 @@ is chosen like `auto`). The first device run's `[androidrt][present] backend
   programs and J2ME phone games, but it is not what runs an APK's DEX code;
   `src/dexvm.c` is. A real Android screen and full app support still need a
   full Android system: the separate GammaOS Core boot on the original Smart
-  Pro, or Waydroid on Linux with a binder kernel. Installing OpenJDK on stock
+  Pro. Installing OpenJDK on stock
   TrimUI would neither execute APK DEX code nor provide Android's app
   framework, package manager, graphics and system services.
 * Memory is shared with everything else on a 1 GB device: a launch that would
@@ -1433,8 +1415,7 @@ is chosen like `auto`). The first device run's `[androidrt][present] backend
   backing out returned to JukaHub with exit status 0. Its WAV effects and its
   ten Ogg Vorbis music tracks now decode and mix inside the runtime
   (host-tested, out of its own APK); sound on the device is still untested.
-  The store's
-  reading, triage, verdicts, profiles, catalogue and Waydroid probe also have
+  The store's reading, triage, verdicts, profiles and catalogue also have
   host-side tests; other Android games need individual device tests.
 
 ## Next slices
@@ -1452,9 +1433,6 @@ is chosen like `auto`). The first device run's `[androidrt][present] backend
    (`libgame_base.so`) is the next one: its Java surface and ELF imports are
    measured and answered on the host, so what is left to prove is the launch
    itself.
-3. **Container data** — expose Waydroid's data directory to the Save Manager
-   so an app's state can be snapshotted like a game save.
-
 ## Related
 
 * [Windows apps](WINDOWS_APPS.md) — the same integration pattern for Wine.

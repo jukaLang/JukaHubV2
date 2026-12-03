@@ -302,6 +302,13 @@ ANDROIDRT_EXPORT void ANativeActivity_finish(ANativeActivity *activity) {
     runner_requestExit(g_activity.runner, 0);
 }
 
+/* Select + L2 (evdev.c): the app ends cleanly, so JukaHub is back in front
+ * of the game and shows its menu over the game profile the launch came from. */
+void android_inputJukaMenu(void) {
+    fprintf(stderr, "[androidrt] lifecycle: Select + L2 — opening the JukaHub menu\n");
+    ANativeActivity_finish(NULL);
+}
+
 ANDROIDRT_EXPORT void ANativeActivity_setWindowFormat(ANativeActivity *activity, int32_t format) {
     (void)activity;
     (void)format;

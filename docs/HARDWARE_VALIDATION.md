@@ -342,6 +342,16 @@ game while playing is checked by VERIFY-HW-1 and SAVELOG-HW-1. See
 
 ### Regression checks without separate task IDs
 
+- **Voice calls without feedback: the call microphone's echo, noise and howl cleaning** (CHANGELOG Fixed, 2026-12-02).
+  Two handhelds (or a handheld and a PC with Mumble) in the same voice room, in different rooms, both microphones on,
+  speakers at a normal volume: one talks for 10 s while the other stays quiet. After the first second or two the talker
+  hears nothing of their own voice come back, and when both stop there is silence, not a ringing or a howl. The log has
+  `voice: the microphone hears the speaker N ms later; that echo is taken out` (N usually 40–200) within a few seconds
+  of the other side talking, and when the call ends `voice: cleaning over … s: the speaker came back N ms late …`.
+  With headphones it says `no echo of the speaker found (headphones?)` and talking over each other works both ways. A fan
+  near the microphone is much quieter to the other side than with `JUKAHUB_VOICE_CLEAN=0`. Two handhelds in one room: a
+  whistle that starts is gone within a second (`voice: a feedback tone at … Hz is cut out`). `voice: encoding takes …`
+  should stay well under 20 ms a frame.
 - **OldBits games with the handheld to themselves, `LBHUB_WRAP=1` and nice −19** (CHANGELOG Added, 2026-12-02).
   On a Smart Pro with OldBits Hub, a game installed and Heavy-game boost on, start the game from Games → OldBits:
   the toast says JukaHub closes while it plays, and the log's last lines have `oldbits: <game> gets the handheld

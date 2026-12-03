@@ -10,8 +10,10 @@ package main
 //
 // Delay is what makes a call feel slow, so every stage keeps it short. The
 // call's own pump goroutine reads the microphone every 10 ms from a 16 ms
-// device buffer (the UI thread only opens and closes it), evens its level out
-// (chatVoiceMicFilter) and hands each frame on the moment it is full. Each
+// device buffer (the UI thread only opens and closes it), cleans it — the
+// voice band only, without the speaker's echo, the background or a feedback
+// howl (chatvoice_clean.go, 10 ms) — evens its level out (chatVoiceMicFilter)
+// and hands each frame on the moment it is full. Each
 // speaker heard gets a small jitter buffer (chatVoiceSlot): a talk spurt
 // starts with 40 ms in reserve, the reserve grows only when the network
 // actually ran it dry mid-sentence, and a backlog that a stalled connection
@@ -163,6 +165,9 @@ type chatVoiceCall struct {
 	// (unix ns): the microphone hears them too, and the gain must not
 	// learn from them (pump).
 	playedAt atomic.Int64
+	// echo is what the speaker played, on the timeline the pump's cleaner
+	// takes the speaker's echo out by (chatvoice_clean.go).
+	echo *chatVoiceEchoRef
 }
 
 // The pointer itself is only changed on the UI thread. Background workers
@@ -440,7 +445,8 @@ func chatVoiceJoinInternal(invite string, names []string, announce bool) bool {
 	c := &chatVoiceCall{invite: valid, status: "Connecting…", startedAt: time.Now(),
 		ctx: ctx, cancel: cancel, send: make(chan []byte, sendQueue),
 		receive: make(chan chatVoicePacket, chatVoiceAudioQueue), announced: !announce,
-		announce: append([]string(nil), names...), community: valid == chatVoiceCommunityInvite(appConfig)}
+		announce: append([]string(nil), names...), community: valid == chatVoiceCommunityInvite(appConfig),
+		echo: newChatVoiceEchoRef()}
 	chatVoiceCurrent = c
 	go c.run(chatDisplayName())
 	go c.playback()
@@ -588,10 +594,11 @@ func chatVoiceChannelTick() {
 }
 
 // pump reads the microphone every 10 ms on its own goroutine and hands the
-// connection each 20 ms frame the moment it is full, evened out by
-// chatVoiceMicFilter. Read once a UI frame, as before, the sound left in
-// bursts as slow as the screen — 66 ms apart at the handheld's idle 15 fps —
-// and every listener had to wait out the gaps.
+// connection each 20 ms frame the moment it is full, cleaned
+// (chatVoiceCleaner) and evened out (chatVoiceMicFilter). Read once a UI
+// frame, as before, the sound left in bursts as slow as the screen — 66 ms
+// apart at the handheld's idle 15 fps — and every listener had to wait out
+// the gaps.
 func (c *chatVoiceCall) pump() {
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
@@ -599,6 +606,14 @@ func (c *chatVoiceCall) pump() {
 	var filter chatVoiceMicFilter
 	filter.gain = math.Float64frombits(chatVoiceMicGain.Load())
 	defer func() { chatVoiceMicGain.Store(math.Float64bits(filter.gain)) }()
+	var clean *chatVoiceCleaner
+	if os.Getenv("JUKAHUB_VOICE_CLEAN") != "0" {
+		clean = newChatVoiceCleaner(c.echo)
+		defer clean.logSummary()
+	}
+	// lastMic tells a reopened microphone: the UI thread emptied pending
+	// for it, and its samples count from zero again.
+	var lastMic *micStream
 	var frames [][]byte
 	for {
 		select {
@@ -612,12 +627,21 @@ func (c *chatVoiceCall) pump() {
 			c.micMu.Unlock()
 			continue
 		}
+		if mic != lastMic {
+			lastMic = mic
+			if clean != nil {
+				clean.restart()
+			}
+		}
 		for i := 0; i < 4; i++ {
 			n := mic.Read(buf)
 			if n <= 0 {
 				break
 			}
 			c.pending = append(c.pending, buf[:n]...)
+			if clean != nil {
+				clean.arrived(n/2, time.Now())
+			}
 		}
 		frames = frames[:0]
 		off := 0
@@ -630,6 +654,9 @@ func (c *chatVoiceCall) pump() {
 		c.micMu.Unlock()
 		echo := time.Since(time.Unix(0, c.playedAt.Load())) < 400*time.Millisecond
 		for _, f := range frames {
+			if clean != nil {
+				clean.frame(f)
+			}
 			filter.process(f, echo)
 			c.queueFrame(f)
 		}
@@ -923,12 +950,20 @@ func (c *chatVoiceCall) playback() {
 		// The device sets the pace: a frame is mixed whenever its queue runs
 		// below the lead, so playback follows the sound card's clock, not
 		// this goroutine's timer, and never builds a backlog of its own.
-		for outQueued(device) < chatVoiceOutLead {
+		// Each frame also goes on the echo timeline, where the device will
+		// play it: behind what was queued already.
+		for {
+			queued := outQueued(device)
+			if queued >= chatVoiceOutLead {
+				break
+			}
 			mixed := mixer.frame()
 			if mixed == nil || outQueue(device, mixed) != nil {
 				break
 			}
-			c.playedAt.Store(time.Now().UnixNano())
+			now := time.Now()
+			c.playedAt.Store(now.UnixNano())
+			c.echo.played(mixed, now, int(queued))
 		}
 	}
 }

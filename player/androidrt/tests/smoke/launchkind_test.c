@@ -48,6 +48,7 @@ static const FixtureClass kClasses[] = {
     {"b", "c"},
     {"c", "android/app/Activity"},
     {"com/example/gamesdk/MyGameActivity", "com/google/androidgamesdk/GameActivity"},
+    {"com/yoyogames/runner/RunnerActivity", "android/app/Activity"},
     /* Julius 1.8.0 (com.github.bvschaik.julius): its launcher extends SDL2's
      * Java activity, whose onCreate is the only caller of the game's SDL_main. */
     {"com/github/bvschaik/julius/JuliusMainActivity", "org/libsdl/app/SDLActivity"},
@@ -119,6 +120,8 @@ int main(void) {
           apak_launchKindResolve(APAK_LAUNCH_NATIVE, 1) == APAK_LAUNCH_NATIVE);
     CHECK("a library's SDL symbols do not make a GameActivity title SDL2",
           apak_launchKindResolve(APAK_LAUNCH_GAMEACTIVITY, 1) == APAK_LAUNCH_GAMEACTIVITY);
+    CHECK("GameMaker's RunnerActivity is driven through RunnerJNILib, not bytecode",
+          apak_launchKind("com.yoyogames.runner.RunnerActivity", superOfFixture) == APAK_LAUNCH_GAMEMAKER);
 
     /* Depth and degeneracy: the walk is bounded, and "cannot tell" is not
      * "cannot run" — an unreadable chain keeps the title on the native path,

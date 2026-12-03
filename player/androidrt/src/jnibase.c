@@ -1875,7 +1875,7 @@ IMPL(mot_zeroI) { RETI(0); }
 IMPL(mot_zeroF) { RETF(0.0f); }
 IMPL(mot_oneF) { RETF(1.0f); }
 IMPL(mot_pointerId) { RETI(0); }
-IMPL(mot_toolType) { RETI(0); /* TOOL_TYPE_UNKNOWN: a stick, not a finger */ }
+IMPL(mot_toolType) { RETI(motionData(c)->toolType); }
 IMPL(mot_x) { RETF(axisOf(c, 0)); }
 IMPL(mot_y) { RETF(axisOf(c, 1)); }
 IMPL(mot_axis1) { RETF(axisOf(c, c->args[0].i)); }

@@ -35,9 +35,21 @@ Keyboard: **4** opens the Voice tab; Tab, Shift+Tab and 1–3 go back to the
 conversations.
 
 JukaHub only sends sound while you speak (a voice gate that follows the room's
-background noise), as Mumble's own apps do. While others are talking it needs
-a clearly louder voice to open, so their voices coming out of the speaker are
-not sent back to them; headphones still give the best result.
+background noise), as Mumble's own apps do, and what it sends is your voice:
+every microphone frame is cleaned first. A voice band filter keeps 100 Hz to
+7 kHz (no rumble, hum or hiss); echo suppression takes out what your own
+speaker played, so the others never hear themselves come back and two people
+with their microphones on cannot set off feedback; a steady background, such
+as a fan, is turned down; and a feedback howl, should one start anyway (two
+devices in one room hear each other's speakers), is notched out within a
+quarter of a second. The echo suppression finds out by itself how long your
+speaker takes to reach your microphone and how loud it comes back, so it needs
+a second or two of the others talking to settle, and until then it may cut
+you off while they speak. With headphones nothing comes back, and it learns
+that too. The cleaning adds 10 ms of delay; `JUKAHUB_VOICE_CLEAN=0` in the
+environment turns it off. While others are talking the gate still needs a
+clearly louder voice to open, and headphones still give the best result when
+you both talk at once.
 
 Under **Mute**, a microphone card shows which device records and a level meter
 that moves with your voice, so you can see the microphone works before anyone
