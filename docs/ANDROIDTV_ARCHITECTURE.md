@@ -467,7 +467,7 @@ once.
 | API level 34 on a 28 runtime | measured API-30 calls | per-program compatibility level; answer the calls |
 | View layer size | 325 `View` methods, 829 Leanback classes | implement the measured Leanback subset first; no-op only what is never called |
 | Composition cost | no composer/overlay; video is copied into the window | measure A2 at 720p; if the copy is the bottleneck, revisit dma-buf/plane composition |
-| Interpreter gaps | `invoke-custom`/`invoke-polymorphic` unsupported; 23,404 classes | measure the first Java failure; implement the opcode/class the app actually needs |
+| Interpreter gaps | `invoke-polymorphic` and `altMetafactory`'s marker form unsupported (D8's `StringConcatFactory` concat and `LambdaMetafactory` lambdas/method references run); 23,404 classes | measure the first Java failure; implement the opcode/class the app actually needs |
 | J2V8 JNI depth | 103 `Java_*` natives, V8 threads, callbacks | host JNI test with the real library before B0 |
 | Firebase/GMS absence | 545 + 296 classes; Dynamite modules | make absence a caught exception, not a startup crash |
 | `libstdc++` / `_ctype_` / ALooper | measured ELF imports | provide them in the bionic shim before A4 |

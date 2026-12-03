@@ -1,4 +1,0 @@
-COMMAND: go test -mod=mod -tags=ignore_sdl -v -run TestApkStore ./player
-EXIT_CODE: 1
-STDERR: go: golang.org/toolchain@v0.0.1-go1.27.4.windows-amd64: verifying module: checksum database disabled by GOSUMDB=off
-NOTE: blocked by toolchain verification before any compile/test output; no SDL/CGO error reached yet.

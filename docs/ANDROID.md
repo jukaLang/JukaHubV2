@@ -643,17 +643,69 @@ can be interpreted. AndroidRT answers those calls itself (`src/jni.h`,
   that never calls `finish()` is stopped after `ANDROIDPAK_JAVA_SECONDS`
   (default 10) because there is no window to keep up. What it is not: a UI.
   There is no View/Canvas/Resources layer yet, so a Java app starts and
-  initialises but cannot draw; `invoke-custom` (Java 8 lambdas) and
-  `invoke-polymorphic` (MethodHandles) are unsupported, classes defined at
+  initialises but cannot draw. An `invoke-custom` call site is executed when
+  its bootstrap is `StringConcatFactory` — D8 compiles every `a + b` into one,
+  so a startup that builds a message runs (the recipe form and `makeConcat`
+  are both handled) — or `LambdaMetafactory.metafactory`, so a lambda or
+  method reference becomes a real function object that carries its captured
+  values and forwards to the implementation (a static target, a captured or
+  SAM-supplied receiver, with primitive widening and boxing);
+  `altMetafactory`'s marker form, a constructor implementation handle and
+  `invoke-polymorphic` (MethodHandles) stay a catchable
+  `UnsupportedOperationException`, classes defined at
   run time are still phantoms, and Java threads are not scheduled. Host proof: `tests/smoke/dexvm_test.c` runs a
-  real DEX through the interpreter (56 checks: loops, arrays, a six-word
+  real DEX through the interpreter (254 checks: loops, arrays, the startup
+  code's own `System.out`/`System.err` printing, `Integer`/`Long`/`Double`/
+  `Float`/`Boolean`/`Character` parse and format, `String`'s trim/split/
+  replace/case/compare/repeat/indexOf, `java.util.Arrays`' toString/fill/
+  copyOf/copyOfRange/equals/sort, and a caught `NumberFormatException`,
+  `ArrayIndexOutOfBoundsException` and `NullPointerException`, a six-word
   `filled-new-array/range`, a wide `filled-new-array`, allocation, override
   dispatch, a wide argument, sign
   extension, caught `throw` and caught `1/0`, a typed handler before a
   catch-all, encoded static values, a malformed 35c count, a NULL allocation,
   an unsupported opcode, a failed `<clinit>`, array covariance, a framework
-  `invoke-static` with no receiver, a package-manager lookup, and a
-  packed-switch payload), and
+  `invoke-static` with no receiver, a package-manager lookup, a
+  packed-switch payload, two D8 `invoke-custom` concat call sites (the
+  recipe form and `makeConcat`), and `LambdaMetafactory` call sites that
+  build and invoke real function objects (a static lambda, a captured-argument
+  lambda stored and invoked twice, that object passed to another method, a
+  captured receiver's instance method, and `String::length` boxed as a
+  `Function`) with a refused `altMetafactory` call site the fixture's handler
+  catches, and real `java.lang.StringBuilder`/`java.util.ArrayList` use — the
+  text of appends, `length`, `reverse`, and a list's `add`/`get`/`size`/
+  `contains`/`remove`/`iterator`, plus a real `java.util.HashMap` —
+  `put`/`get`/`remove`/`containsKey`/`containsValue`/`keySet`/`values`/
+  `entrySet` with `Map.Entry` iteration, plus the text helpers every startup
+  parses with — `split` on a literal separator (a regular expression is a
+  catchable refusal, logged once), `replace` in both forms, `concat`,
+  `compareTo`, `lastIndexOf`, `indexOf` from an index, `toCharArray`,
+  `String.valueOf(char)`, `Integer.valueOf(String)`, `Integer.toHexString`,
+  `Long.valueOf(String)`, `Long.toString(long)` and `Boolean.toString`, with
+  Java's trailing-empty-piece rule and `NumberFormatException`/`NPE`), real
+  `java.lang.Math` on Java's own edge cases (the `Integer.MIN_VALUE`/`Long`
+  `abs` overflow, negative zero in `max`/`min`, `floor`/`ceil`, `round`'s ties
+  and saturation, `sqrt`/`pow`, the trigonometry, `floorDiv`/`floorMod`, the
+  `PI`/`E` constants), a `java.util.Random` whose seeded stream is Java's own
+  48-bit LCG sequence (a reseed replays it, `setSeed` restarts it, and
+  `nextInt(bound)`/`nextLong`/`nextDouble`/`nextFloat`/`nextBoolean` follow), a
+  `java.util.Date` whose `getTime`/`setTime`/clock/`toString` behave like
+  Java's, and `android.os.Bundle`/`android.content.Intent` extras for String,
+  int, long, boolean, float, double and `String[]` — `put*`/`get*`,
+  `getString(name, default)`, `containsKey`, `hasExtra`, `getExtras` — with a
+  `Serializable` that is not a String, and a Parcelable, staying a catchable,
+  logged-once refusal instead of a wrong value, `java.lang.System`'s
+  `currentTimeMillis`/`nanoTime`, `arraycopy` in an `int[]` and in a
+  `String[]` (a type mismatch caught as an `ArrayStoreException`) and
+  `getenv` by name and as a `Map`, a `StringBuilder` chain plus
+  `insert`/`deleteCharAt`/`substring`/`indexOf` and a reversed
+  `StringBuffer`, `String.format`'s `%s %d %b %c`/width/pad/hex/
+  precision/grouping forms and the `Locale` overload with an unsupported
+  conversion caught as a `UnknownFormatConversionException`, an
+  `ArrayList`'s `add(int, E)` and iterator `remove`, a `HashMap`'s
+  `{k1=1}`/`[k1]`/`[1]`/`[k1=1]` shapes and its iterator's removal, and
+  the boxed `equals`/`hashCode`/`toString` (an `Integer` never equal to a
+  `Long`), and
   `run-smoke.sh` launches a Java-only APK through the real runner. The other
   four corpus titles below were not re-run for this pass; Shattered Pixel
   Dungeon 4.0.3 is the one real APK that was, and its Tier 2 stop point is
@@ -1006,8 +1058,16 @@ file 5.45):
 
 Exit 0. The Meritous APK is in `tmp/apkstore-trial` for this run. Without it
 the suite reports 440 passed / 0 failed / 1 skipped and exits 2, because a
-skip is never counted as a pass; the Java fixture's 56 checks still run either
-way. This round added
+skip is never counted as a pass; the Java fixture's checks still run either
+way (47 at that round, 254 now that the startup code's own log prints,
+number parse/format, `String` search/case/repeat, `java.util.Arrays`'
+`toString`/`fill`/`copy`/`equals`/`sort`, `Character`'s ASCII classes and the caught
+`NumberFormatException`/`ArrayIndexOutOfBoundsException`/`NPE` are included
+too, with lambdas, `StringBuilder`/`StringBuffer`,
+`ArrayList`, `HashMap`, the text helpers, `Math`, `Random`, `Date`, the
+Bundle/Intent extras, `System` and `String.format`). The current
+suite is **650 passed, 0 failed, 0
+skipped**. This round added
 the SharedPreferences section — the platform store driven through the `JNIEnv`
 tables, then the same binary run a second time with `--prefs-reload`, so a
 setting committed by one process and read by the next is measured rather than
@@ -1041,7 +1101,7 @@ the local `cc` on Linux), adds `androidrt/tests/store-fixtures/java-fixture.apk`
 through `apkStoreAddProfile`, reads the profile back from the Games catalog,
 launches it through `launchGameProfile`, and checks the child's observed
 `mainlib=`, `java helper=lib/arm64-v8a/libhelper.so`,
-`libdir=<stage>/lib/arm64-v8a`, `bound 8 classes (15 with bytecode)` and exit 0.
+`libdir=<stage>/lib/arm64-v8a`, `bound 9 classes (16 with bytecode)` and exit 0.
 The Java fixture's helper is deliberately entry-less, so the store keeps the
 profile on the Java tier while still giving the interpreter a real ABI
 directory. `TestApkStoreNativeProfileLaunchesRealChild` takes

@@ -177,6 +177,48 @@ func musicShelfTracksAll(m *mlibModel, search string) []musicShelfRow {
 	return rows
 }
 
+// musicShelfRowUnit is the word a shelf's count pill uses. A drill-down
+// (one artist's albums, or an album's/folder's tracks) overrides the tab.
+func musicShelfRowUnit(tab int, artist, album, folder string) string {
+	switch {
+	case folder != "" || album != "":
+		return "track"
+	case artist != "":
+		return "album"
+	}
+	switch tab {
+	case 0:
+		return "album"
+	case 1:
+		return "artist"
+	case 2:
+		return "audiobook"
+	case musicShelfTabHistory:
+		return "entry"
+	case musicShelfTabRadio:
+		return "station"
+	case musicShelfTabFolders:
+		return "folder"
+	}
+	return "track"
+}
+
+// musicShelfCountLabel is the quiet pill beside the shelf's title: the rows
+// that can be opened, without the History section headings.
+func musicShelfCountLabel() string {
+	n := 0
+	for _, row := range musicShelf.rows {
+		if row.kind != "heading" {
+			n++
+		}
+	}
+	unit := musicShelfRowUnit(musicShelf.tab, musicShelf.artist, musicShelf.album, musicShelf.folder)
+	if n != 1 {
+		unit += "s"
+	}
+	return strconv.Itoa(n) + " " + unit
+}
+
 // musicShelfFolderName is a folder's label: its own name, or the drive path
 // when the folder is a root.
 func musicShelfFolderName(dir string) string {
@@ -676,6 +718,12 @@ func musicShelfWheel(delta int32) bool {
 
 func renderMusicShelf(renderer *sdl.Renderer, config *Config) {
 	musicShelfRefresh()
+	musicShelfDraw(renderer, config)
+}
+
+// musicShelfDraw paints the shelf's current rows. It is separate from the
+// refresh so a render harness can draw fixture rows without a library scan.
+func musicShelfDraw(renderer *sdl.Renderer, config *Config) {
 	drawAppBackdrop(renderer, config, screenWidth, screenHeight)
 	font, _ := getCachedFont(config, "small")
 	big, _ := getCachedFont(config, "medium")
@@ -700,19 +748,24 @@ func renderMusicShelf(renderer *sdl.Renderer, config *Config) {
 	if musicShelf.search != "" {
 		title += " · " + musicShelf.search
 	}
-	renderText(renderer, config, big, ellipsize(big, title, w-48), ColorTextPrimary(), x+22, y+18)
+	// The shelf's title is a marked section heading with its count, like the
+	// Media hub's rows; the tabs below are quiet labels except the one in use.
+	title = ellipsize(big, title, w-150)
+	mediaDrawRowHeading(renderer, big, font, sdl.Rect{X: x + 10, Y: y + 18, W: w - 20},
+		title, musicShelfCountLabel(), true, y+18)
 	labels := [musicShelfTabs]string{"Albums", "Artists", "Audiobooks", "History", "Radio", "Tracks", "Folders"}
 	chipY := y + 66
 	chipW := (w - 44 - 10*(musicShelfTabs-1)) / musicShelfTabs
 	for i, label := range labels {
 		rect := sdl.Rect{X: x + 22 + int32(i)*(chipW+10), Y: chipY, W: chipW, H: 42}
 		musicShelf.tabs[i] = rect
-		col := WithAlpha(ColorPanelRaised, 205)
+		ink := ColorTextSecondary()
 		if i == musicShelf.tab {
-			col = WithAlpha(ColorCardFocus, 245)
+			fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 10, WithAlpha(accentColor, 46))
+			strokeRoundedRectAt(renderer, rect, rect, 10, 1, WithAlpha(accentColor, 200))
+			ink = ColorTextPrimary()
 		}
-		fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 10, col)
-		renderText(renderer, config, font, label, ColorTextPrimary(), rect.X+12, rect.Y+11)
+		renderText(renderer, config, font, label, ink, rect.X+12, rect.Y+11)
 	}
 	listY := chipY + 55
 	rowH := int32(70)

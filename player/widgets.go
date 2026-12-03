@@ -653,6 +653,12 @@ func widgetsTick(config *Config) {
 	// A first-start default applied before the loop ran is announced here,
 	// on a frame the user can see (autostart_firstrun.go).
 	autoStartShowPendingNotice()
+	// Missing folders created at startup are announced the same way.
+	appFoldersShowPendingNotice()
+	// Thermal/battery-aware scheduling.
+	thermalSchedTick(config)
+	// SD-card health guardrail.
+	sdGuardrailTick()
 	// A start from the TrimUI boot hook counts as working once the loop has
 	// run a little while (autostart.go).
 	autoStartBootSettleTick()

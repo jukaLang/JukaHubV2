@@ -172,28 +172,6 @@ func headlessBackgroundAround(layout *webLayout, text string) (webBackgroundPain
 	return best, bestArea != int32(1<<30-1)
 }
 
-func headlessImageBackgroundAround(layout *webLayout, text string) (webBackgroundPaint, bool) {
-	r, ok := headlessTextRect(layout, text)
-	if !ok {
-		return webBackgroundPaint{}, false
-	}
-	best := webBackgroundPaint{}
-	bestArea := int32(1<<30 - 1)
-	for _, bg := range layout.Backgrounds {
-		if bg.Image == "" || bg.Rect.W <= 0 || bg.Rect.H <= 0 {
-			continue
-		}
-		if r.X < bg.Rect.X || r.Y < bg.Rect.Y ||
-			r.X+r.W > bg.Rect.X+bg.Rect.W || r.Y+r.H > bg.Rect.Y+bg.Rect.H {
-			continue
-		}
-		if area := bg.Rect.W * bg.Rect.H; area < bestArea {
-			best, bestArea = bg, area
-		}
-	}
-	return best, bestArea != int32(1<<30-1)
-}
-
 func headlessRunPrefixRect(layout *webLayout, prefix string) (sdl.Rect, bool) {
 	if layout == nil {
 		return sdl.Rect{}, false

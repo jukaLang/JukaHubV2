@@ -133,6 +133,14 @@ void android_assetListFree(char **names, size_t n);
 void android_inputRegisterDevice(int32_t deviceId, const char *name);
 int android_inputDeviceIds(int32_t *ids, int cap);
 const char *android_inputDeviceName(int32_t deviceId);
+/* The current X/Y/RX/RY axes of a registered input device, copied into
+ * values (up to cap). Returns the number written; 0 for an unknown device. */
+int android_inputDeviceAxes(int32_t deviceId, float *values, int cap);
+/* The runtime's motion state. No producer exists on the Smart Pro (it has
+ * no accelerometer), so these stay zero there; a producer such as evdev or a
+ * host test can supply real values. */
+void android_inputInjectAccel(float x, float y, float z);
+int android_inputAccelerometer(float *x, float *y, float *z);
 
 /* ── activity.c exports (used by the android shim and the runner) ────── */
 /* onFrame is the smoke game's optional per-iteration hook (NULL for real

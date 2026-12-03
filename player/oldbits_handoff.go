@@ -89,6 +89,48 @@ func oldBitsHandoffQuits(script string) bool {
 	return oldBitsHubLauncherGenerator(oldBitsHubProgramDir(oldBitsPortScript())) != ""
 }
 
+// oldBitsHandoffTicketSpec is what the hand-off script's launch-ticket step
+// needs for the launcher on the card: OldBits Hub's launcher, the game's folder
+// name, and the Hub's folders as its menu passes them ("", "", nil when the
+// launcher already asks for its own ticket — the launchers this build writes do,
+// oldBitsLauncherScript's hubPrep — or there is no Hub). A launcher an older
+// JukaHub wrote has no step for it: JH-UHTUGD started Disney's Extreme Skate
+// Adventure from a 602-byte script and JH-59P4SK started Futurama from a
+// 618-byte one, and both games ended at once on their own #5532. Main thread:
+// it reads the card's script.
+func oldBitsHandoffTicketSpec(script string) (ticket, game string, folders []string) {
+	dir := oldBitsLauncherGameDir(script)
+	if dir == "" {
+		return "", "", nil
+	}
+	if raw, err := os.ReadFile(script); err == nil && strings.Contains(string(raw), "--sx-run") {
+		return "", "", nil // the launcher asks for the ticket itself
+	}
+	hub := oldBitsHubProgramDir(oldBitsPortScript())
+	if hub == "" {
+		return "", "", nil
+	}
+	return filepath.Join(hub, "lbhub"), filepath.Base(dir), oldBitsHubFolders(dir)
+}
+
+// oldBitsHubFolders is the Hub's three folders, as its menu passes them to its
+// launchers and to the launch-ticket step: LBHUB_ROOT (where the games are),
+// LBHUB_MENU (which ports folder the menu is in) and LB_HUBD (the Hub's data
+// folder, "" for a card without the Hub). One place, so the launcher script
+// (oldBitsLauncherScript) and the hand-off script (hakuxHandoffSpec.Folders)
+// give the same three.
+func oldBitsHubFolders(gameDir string) []string {
+	hubData := ""
+	if hub := oldBitsHubProgramDir(oldBitsPortScript()); hub != "" {
+		hubData = filepath.Join(hub, "data")
+	}
+	return []string{
+		"LBHUB_ROOT=" + oldBitsShellQuote(filepath.Dir(gameDir)),
+		"LBHUB_MENU=" + oldBitsShellQuote(filepath.Dir(oldBitsPortScript())),
+		"LB_HUBD=" + oldBitsShellQuote(hubData),
+	}
+}
+
 // oldBitsHandoffStart hands the screen to an OldBits game and asks JukaHub to
 // quit; startPortScript calls it with the plan a start beside JukaHub would
 // use, once every check before a start has passed. It reports whether it took
@@ -140,6 +182,9 @@ func oldBitsHandoffStart(name, script string, plan portLaunchPlan) bool {
 	scriptPath := hakuxHandoffPath(hakuxHandoffScriptName)
 	statusPath := hakuxHandoffPath(hakuxHandoffStatusName)
 	notePath := hakuxHandoffPath(hakuxHandoffNoteName)
+	// A launcher an older JukaHub wrote has no launch-ticket step, and a game
+	// can refuse on a stale one: the hand-off script asks for it then.
+	ticket, ticketGame, ticketFolders := oldBitsHandoffTicketSpec(script)
 	spec := hakuxHandoffSpec{
 		PID:     os.Getpid(),
 		Dir:     plan.Dir,
@@ -155,6 +200,9 @@ func oldBitsHandoffStart(name, script string, plan portLaunchPlan) bool {
 		FreeCaches: true,
 		KernelTune: handoffKernelTune(),
 		Restore:    launchRoomHandoffPath,
+		Ticket:     ticket,
+		TicketGame: ticketGame,
+		Folders:    ticketFolders,
 	}
 	// The battery watch stands in for the low-battery guard, which closes with
 	// JukaHub (instantresume.go), as for an Xbox game.

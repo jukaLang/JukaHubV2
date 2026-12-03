@@ -838,6 +838,9 @@ int main(int argc, char **argv) {
             if (!inputOpt || strcmp(inputOpt, "off") != 0) android_inputStartEvdev(manifest.package);
         }
 #endif
+        /* libyoyo registers its RunnerJNILib natives in JNI_OnLoad. Call it
+         * before Startup, as System.loadLibrary would have. */
+        if (apak_jniEnabled()) apak_ldForEachInitOrder(game, callOnLoad, NULL);
         runner.running = 1;
         status = runGameMakerActivity(&runner, libPath);
         fprintf(stderr, "[androidrt] lifecycle: done, exit status %d\n", status);

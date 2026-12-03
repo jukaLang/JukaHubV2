@@ -1537,6 +1537,10 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 		return browserPage{Text: f.text(), Fail: &f}
 	}
 	body, truncated, pageURL, pageLimit := fetched.Body, fetched.Truncated, fetched.URL, fetched.Limit
+	// A page that is a bot check is still a page: it is read like any other,
+	// with one sentence at its top saying what it is (webpage_captcha.go). The
+	// card below is only for the check that arrived with no page at all.
+	challenge := webCaptchaPage(pageURL, body)
 	// Where the page came from places its scripts (webJSNetPageGuardFor).
 	webJSNotePageServer(gen, pageURL, fetched.Server)
 	// A redirect that ended on a YouTube watch page goes to the player
@@ -1576,7 +1580,15 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 	// pictures need, so a heavy page (cnn.com) still arrives in time; a page
 	// with too little left keeps the markup its server sent. When they take
 	// longer than a moment, that markup is drawn meanwhile (browserPreview).
-	scripted := browserRunScripts(ctx, html, pageURL, gen, truncated, pageLimit, publishProgress)
+	// A bot check's page is read as the service sent it: its scripts cannot pass
+	// the check from this engine and would only spend the page's script budget
+	// trying (see challengeScriptsResult).
+	var scripted webJSPageResult
+	if challenge != "" {
+		scripted = challengeScriptsResult(html)
+	} else {
+		scripted = browserRunScripts(ctx, html, pageURL, gen, truncated, pageLimit, publishProgress)
+	}
 	// A script that sends the page elsewhere — a stub whose only job is
 	// location.replace(…), a consent or locale bounce — is followed like a meta
 	// refresh: a few hops on the same client and time budget, never back to an
@@ -1625,11 +1637,16 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 			return browserPage{Text: f.text(), Fail: &f}
 		}
 		body, truncated, pageURL, pageLimit = next.Body, next.Truncated, next.URL, next.Limit
+		challenge = webCaptchaPage(pageURL, body)
 		webJSNotePageServer(gen, pageURL, next.Server)
 		seen[landed] = true
 		html = stripBlockedWebScripts(string(body), pageURL)
 		browserPrefetchSheets(ctx, html, pageURL)
-		scripted = webJSRunPageFor(html, pageURL, gen, deadline)
+		if challenge != "" {
+			scripted = challengeScriptsResult(html)
+		} else {
+			scripted = webJSRunPageFor(html, pageURL, gen, deadline)
+		}
 	}
 	// Only a load the reader left ends here. One that ran out of time goes on
 	// with what it has: what the network did not deliver in time is skipped
@@ -1658,6 +1675,18 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 		}
 	}
 	title, pageText := extractTextBrowserHTML(source)
+	if challenge != "" {
+		// A check whose response has nothing to read (scripts only, or a body
+		// that transpires to no text) gets the card, with its ways out: the
+		// page has nothing the reader could show, so loading it would be a
+		// blank screen with no explanation. A check that did send words keeps
+		// them, with one sentence naming the check above them.
+		if strings.TrimSpace(pageText) == "" {
+			f := brwChallengeCard(address, challenge)
+			return browserPage{Text: f.text(), Fail: &f}
+		}
+		source = withBrowserChallengeNote(source, challenge, pageURL)
+	}
 	if title == "" {
 		title = pageURL.Hostname()
 	}
@@ -2173,7 +2202,20 @@ func textBrowserTruncationNote(limit int) string {
 // inside the body. A truncated page is far past the parser's text budget, so a
 // note at the end would be dropped along with the rest of the unread tail.
 func withTextBrowserTruncationNote(source string, limit int) string {
-	note := "<p>" + textBrowserTruncationNote(limit) + "</p>"
+	return withBrowserNoteAtTop(source, textBrowserTruncationNote(limit))
+}
+
+// withBrowserNoteAtTop puts one plain-text note at the top of a page, inside
+// the body. A truncated page is far past the parser's text budget, so a note
+// at the end would be dropped along with the rest of the unread tail; a bot
+// check's page has the same budget and the same need to be read first. Both
+// notes share this insertion so they land in the same place and neither can
+// be cut off.
+func withBrowserNoteAtTop(source, note string) string {
+	if note == "" {
+		return source
+	}
+	html := "<p>" + note + "</p>"
 	lower := asciiLower(source)
 	for from := 0; from < len(lower); {
 		at := strings.Index(lower[from:], "<body")
@@ -2185,12 +2227,12 @@ func withTextBrowserTruncationNote(source string, limit int) string {
 		if after < len(source) && (source[after] == '>' || source[after] == ' ' || source[after] == '\t' || source[after] == '\n' || source[after] == '\r') {
 			if end := strings.IndexByte(source[after:], '>'); end >= 0 {
 				cut := after + end + 1
-				return source[:cut] + note + source[cut:]
+				return source[:cut] + html + source[cut:]
 			}
 		}
 		from = after
 	}
-	return note + source
+	return html + source
 }
 
 // capTextBrowserText bounds how much readable text a page may contribute. The

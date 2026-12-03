@@ -1760,10 +1760,11 @@ func apkStoreOpenAboutSheet(config *Config) {
 		"handheld. AndroidRT runs a native app or game directly and answers some Android and Java calls itself.\n\n" +
 		"## Can try (experimental)\n" +
 		"• Apps and games with a native entry started by NativeActivity or GameActivity, built for 64-bit ARM (arm64-v8a)\n" +
-		"• Minecraft: Bedrock Edition (64-bit), through its class pack\n\n" +
+		"• Minecraft: Bedrock Edition (64-bit), through its class pack\n" +
+		"• GameMaker games through libyoyo's Startup/Process and its registered KeyEvent/TouchEvent input natives (experimental: the real gamerunner loop, live axes and virtual-mouse touches are host-proven, but no GameMaker title has been confirmed in-game on the Smart Pro)\n\n" +
 		"## Cannot run\n" +
 		"• Java and Kotlin apps — almost every app on Android, including the ones that carry helper libraries\n" +
-		"• Unity, Unreal, Godot, GameMaker, LÖVE, SDL and Cocos2d-x games: they start in Java\n" +
+		"• Unity, Unreal, Godot, LÖVE and Cocos2d-x games: they start in Java\n" +
 		"• Xamarin/.NET apps such as Terraria's mobile edition\n" +
 		"• 32-bit-only builds (armeabi-v7a): AndroidRT loads 64-bit libraries only\n" +
 		"• x86-only APKs (PC-emulator builds)\n" +

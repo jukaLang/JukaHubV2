@@ -31,6 +31,85 @@ BOOMERR = "Ltest/BoomError;"
 RTE = "Ljava/lang/RuntimeException;"
 CTORTHROW = "Ltest/CtorThrowActivity;"
 ONTHROW = "Ltest/OnCreateThrowActivity;"
+CONCAT = "Ltest/Concat;"
+SCF = "Ljava/lang/invoke/StringConcatFactory;"
+LMF = "Ljava/lang/invoke/LambdaMetafactory;"
+LOOKUP = "Ljava/lang/invoke/MethodHandles$Lookup;"
+MTYPE = "Ljava/lang/invoke/MethodType;"
+MHANDLE = "Ljava/lang/invoke/MethodHandle;"
+CALLSITE = "Ljava/lang/invoke/CallSite;"
+LMF_SIG = ("(" + LOOKUP + "Ljava/lang/String;" + MTYPE + MTYPE + MHANDLE + MTYPE + ")" + CALLSITE)
+ALT_SIG = ("(" + LOOKUP + "Ljava/lang/String;" + MTYPE + MTYPE + MHANDLE + MTYPE +
+           "[Ljava/lang/Object;)" + CALLSITE)
+OP = "Ltest/Op;"
+TEXTS = "Ltest/Texts;"
+COUNTER = "Ltest/Counter;"
+LAMBDAS = "Ltest/Lambdas;"
+RUNNABLE = "Ljava/lang/Runnable;"
+FUNCTION = "Ljava/util/function/Function;"
+INTEGER = "Ljava/lang/Integer;"
+MATH = "Ljava/lang/Math;"
+RANDOM = "Ljava/util/Random;"
+DATE = "Ljava/util/Date;"
+INTENT = "Landroid/content/Intent;"
+HMAP = "Ljava/util/HashMap;"
+SYSTEM = "Ljava/lang/System;"
+SB = "Ljava/lang/StringBuilder;"
+SBUF = "Ljava/lang/StringBuffer;"
+LIST = "Ljava/util/ArrayList;"
+SET = "Ljava/util/Set;"
+COLL = "Ljava/util/Collection;"
+ITER = "Ljava/util/Iterator;"
+MAP = "Ljava/util/Map;"
+INTBOX = "Ljava/lang/Integer;"
+LONGBOX = "Ljava/lang/Long;"
+DBLBOX = "Ljava/lang/Double;"
+FLTBOX = "Ljava/lang/Float;"
+BOOLBOX = "Ljava/lang/Boolean;"
+LOCALE = "Ljava/util/Locale;"
+TRAP = "Ltest/Trap;"
+MAPS = "Ltest/Maps;"
+MAPENTRY = "Ljava/util/Map$Entry;"
+STARTUP = "Ltest/Startup;"
+PRINTSTREAM = "Ljava/io/PrintStream;"
+ARRAYS = "Ljava/util/Arrays;"
+CHARACTER = "Ljava/lang/Character;"
+
+# The call sites Java 8 code compiled by D8 uses for string concat: the
+# recipe form (\u0001 is an argument, \u0002 a constant) and makeConcat (every
+# argument in order).
+SITE_RECIPE = ((SCF, "makeConcatWithConstants",
+                "(" + LOOKUP + "Ljava/lang/String;" + MTYPE +
+                "Ljava/lang/String;[Ljava/lang/Object;)" + CALLSITE),
+               "makeConcatWithConstants", "(Ljava/lang/String;)Ljava/lang/String;",
+               ("str", "s=\u0001 n=\u0002"), ("int", 7))
+SITE_CONCAT = ((SCF, "makeConcat",
+                "(" + LOOKUP + "Ljava/lang/String;" + MTYPE + ")" + CALLSITE),
+               "makeConcat", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;")
+
+# LambdaMetafactory call sites, the shapes D8 emits for lambdas and method
+# references: a no-capture Runnable (a static method), a captured argument
+# (x -> add(base, x), int base), a captured instance (counter::bump, the
+# receiver captured), and an unbound instance method reference
+# (String::length as Function<String, Integer>, a boxing adaptation).
+SITE_TICK = ((LMF, "metafactory", LMF_SIG), "run", "()Ljava/lang/Runnable;",
+             ("mtype", "()V"), ("mhandle", 4, (LAMBDAS, "tick", "()V")),
+             ("mtype", "()V"))
+SITE_ADD = ((LMF, "metafactory", LMF_SIG), "apply", "(I)Ltest/Op;",
+            ("mtype", "(I)I"), ("mhandle", 4, (LAMBDAS, "add", "(II)I")),
+            ("mtype", "(I)I"))
+SITE_BUMP = ((LMF, "metafactory", LMF_SIG), "run", "(Ltest/Counter;)Ljava/lang/Runnable;",
+             ("mtype", "()V"), ("mhandle", 5, (COUNTER, "bump", "()V")),
+             ("mtype", "()V"))
+SITE_LENGTH = ((LMF, "metafactory", LMF_SIG), "apply", "()Ljava/util/function/Function;",
+               ("mtype", "(Ljava/lang/Object;)Ljava/lang/Object;"),
+               ("mhandle", 5, ("Ljava/lang/String;", "length", "()I")),
+               ("mtype", "(Ljava/lang/String;)Ljava/lang/Integer;"))
+# altMetafactory's serializable-marker form cannot be honoured; the call
+# site must stay a catchable UnsupportedOperationException.
+SITE_LAMBDA = ((LMF, "altMetafactory", ALT_SIG), "run", "()Ljava/lang/Runnable;",
+               ("mtype", "()V"), ("mhandle", 4, (LAMBDAS, "tick", "()V")),
+               ("mtype", "()V"), ("int", 1))
 
 
 def u16(n):
@@ -74,8 +153,11 @@ def enc_int(v):
 
 
 def enc_string(idx):
+    # value_arg is the index's byte length minus one, so the index is written
+    # as plain little-endian bytes, not a uleb128: a 137 whose continuation
+    # byte the reader would take for the next item's type breaks the array.
     if idx <= 0xFF:
-        return bytes([0x17]) + uleb(idx)
+        return bytes([0x17, idx])
     if idx <= 0xFFFF:
         return bytes([0x37]) + u16(idx)
     return bytes([0x57]) + bytes([idx & 0xFF, (idx >> 8) & 0xFF, (idx >> 16) & 0xFF, (idx >> 24) & 0xFF])
@@ -134,6 +216,10 @@ class Asm:
         self.ops.append(("label", name))
 
     def const4(self, r, lit):
+        """const/4: the literal really is four bits, so a wider one cannot
+        be spelled this way and is a fixture bug, not a silent truncation."""
+        if not -8 <= lit <= 7:
+            raise AssertionError("const/4 literal out of range: %r" % (lit,))
         self.ops.append(("const4", r, lit))
 
     def const16(self, r, lit):
@@ -142,11 +228,45 @@ class Asm:
     def sget(self, r, field):
         self.ops.append(("sget", r, field))
 
+    def sget_wide(self, r, field):
+        """sget-wide: a static double (Math.PI), not the 32-bit sget."""
+        self.ops.append(("sget_wide", r, field))
+
+    def const32(self, r, lit):
+        """const: a 32-bit literal; a float's bits load this way."""
+        self.ops.append(("const32", r, lit))
+
+    def int_to_double(self, dest, src):
+        self.ops.append(("int_to_double", dest, src))
+
+    def mul_double(self, a, b):
+        self.ops.append(("mul_double", a, b))
+
+    def div_double(self, a, b):
+        self.ops.append(("div_double", a, b))
+
+    def neg_double(self, r):
+        self.ops.append(("neg_double", r))
+
+    def mul_float(self, a, b):
+        self.ops.append(("mul_float", a, b))
+
     def sget_object(self, r, field):
         self.ops.append(("sget_object", r, field))
 
     def sput(self, r, field):
         self.ops.append(("sput", r, field))
+
+    def sput_object(self, r, field):
+        self.ops.append(("sput_object", r, field))
+
+    def const_string(self, r, text):
+        self.ops.append(("const_string", r, text))
+
+    def invoke_custom(self, site, regs):
+        """invoke-custom 35c: site is a call site key, regs the argument words."""
+        assert 0 <= len(regs) <= 5
+        self.ops.append(("invoke_custom", site, tuple(regs)))
 
     def iget(self, dest, obj, field):
         self.ops.append(("iget", dest, obj, field))
@@ -183,8 +303,16 @@ class Asm:
     def aget(self, dest, arr, idx):
         self.ops.append(("aget", dest, arr, idx))
 
+    def aget_object(self, dest, arr, idx):
+        """aget-object: an object reference, not the 32-bit aget."""
+        self.ops.append(("aget_object", dest, arr, idx))
+
     def aput(self, val, arr, idx):
         self.ops.append(("aput", val, arr, idx))
+
+    def aput_int(self, val, arr, idx):
+        """aput: an int[] element, not the aput-object form."""
+        self.ops.append(("aput_int", val, arr, idx))
 
     def add2(self, a, b):
         self.ops.append(("add2", a, b))
@@ -223,7 +351,7 @@ class Asm:
         self.ops.append(("return_wide", r))
 
     def invoke(self, kind, method, regs):
-        assert 1 <= len(regs) <= 5
+        assert 0 <= len(regs) <= 5
         self.ops.append(("invoke", kind, method, tuple(regs)))
 
     def invoke_bad_count(self, kind, method, regs, count):
@@ -257,12 +385,17 @@ class Asm:
             "label": 0, "const4": 1, "const16": 2, "sget": 2, "sget_object": 2, "sput": 2,
             "iget": 2, "iput": 2, "newinst": 2, "newarray": 2,
             "arraylength": 1, "aget": 2, "aput": 2, "add2": 1, "mul2": 1,
+            "aget_object": 2,
             "addint": 2, "add8": 2, "invoke": 3, "move_result": 1, "throw": 1,
-            "return_void": 1, "return": 1, "if": 2, "goto": 1,
+            "return_void": 1, "return": 1, "if": 2, "goto": 2,
             "const_wide16": 2, "int_to_byte": 1, "div_int": 2, "div2": 1, "add_long2": 1,
             "move_result_wide": 1, "return_wide": 1, "filled_range": 3, "aget_wide": 2,
             "sput_wide": 2, "move_result_object": 1, "unsupported": 1,
             "check_cast": 2, "packed_switch": 3,
+            "const_string": 2, "sput_object": 2, "invoke_custom": 3,
+            "sget_wide": 2, "const32": 3, "int_to_double": 1,
+            "mul_double": 1, "div_double": 1, "neg_double": 1, "mul_float": 1,
+            "aput_int": 2,
         }
         for op in self.ops:
             if op[0] == "label":
@@ -298,6 +431,31 @@ class Asm:
                 units += [0x60 | (op[1] << 8), dex.fidx[op[2]]]
             elif name == "sget_object":
                 units += [0x62 | (op[1] << 8), dex.fidx[op[2]]]
+            elif name == "sget_wide":
+                units += [0x61 | (op[1] << 8), dex.fidx[op[2]]]
+            elif name == "const32":
+                units += [0x14 | (op[1] << 8), op[2] & 0xFFFF, (op[2] >> 16) & 0xFFFF]
+            elif name == "int_to_double":
+                units.append(0x83 | (op[1] << 8) | (op[2] << 12))
+            elif name == "mul_double":
+                units.append(0xCD | (op[1] << 8) | (op[2] << 12))
+            elif name == "div_double":
+                units.append(0xCE | (op[1] << 8) | (op[2] << 12))
+            elif name == "neg_double":
+                units.append(0x80 | (op[1] << 8) | (op[1] << 12))
+            elif name == "mul_float":
+                units.append(0xC8 | (op[1] << 8) | (op[2] << 12))
+            elif name == "sput_object":
+                units += [0x69 | (op[1] << 8), dex.fidx[op[2]]]
+            elif name == "const_string":
+                units += [0x1A | (op[1] << 8), dex.sidx[op[2]]]
+            elif name == "invoke_custom":
+                site, regs = op[1], op[2]
+                count = len(regs)
+                g = regs[4] if len(regs) == 5 else 0
+                padded = tuple(regs) + (0,) * (4 - len(regs))
+                units += [0xFC | (g << 8) | (count << 12), dex.csidx[site],
+                          padded[0] | (padded[1] << 4) | (padded[2] << 8) | (padded[3] << 12)]
             elif name == "sput":
                 units += [0x67 | (op[1] << 8), dex.fidx[op[2]]]
             elif name == "iget":
@@ -321,13 +479,17 @@ class Asm:
             elif name == "aget_wide":
                 units += [0x45 | (op[1] << 8), op[2] | (op[3] << 8)]
             elif name == "sput_wide":
-                units += [0x69 | (op[1] << 8), dex.fidx[op[2]]]
+                units += [0x68 | (op[1] << 8), dex.fidx[op[2]]]
             elif name == "move_result_object":
                 units.append(0x0C | (op[1] << 8))
             elif name == "aget":
                 units += [0x44 | (op[1] << 8), op[2] | (op[3] << 8)]
+            elif name == "aget_object":
+                units += [0x46 | (op[1] << 8), op[2] | (op[3] << 8)]
             elif name == "aput":
                 units += [0x4D | (op[1] << 8), op[2] | (op[3] << 8)]
+            elif name == "aput_int":
+                units += [0x4B | (op[1] << 8), op[2] | (op[3] << 8)]
             elif name == "add2":
                 units.append(0xB0 | (op[1] << 8) | (op[2] << 12))
             elif name == "mul2":
@@ -377,9 +539,11 @@ class Asm:
                 assert -0x8000 <= target <= 0x7FFF, "if offset out of range"
                 units += [ifops[op[1]] | (op[2] << 8) | (op[3] << 12), target & 0xFFFF]
             elif name == "goto":
+                # goto/16 always: onCreate is long enough that the 8-bit form
+                # would run out of range between the checks and finish().
                 target = self.labels[op[1]] - addr
-                assert -128 <= target <= 127, "goto offset out of range"
-                units.append(0x28 | ((target & 0xFF) << 8))
+                assert -0x8000 <= target <= 0x7FFF, "goto offset out of range"
+                units += [0x29, target & 0xFFFF]
             else:
                 raise AssertionError(name)
         for i, (kind, cases) in enumerate(self.payloads):
@@ -409,6 +573,8 @@ class Dex:
         self.protos = set()
         self.fields = set()
         self.methods = set()
+        self.call_sites = set()
+        self.handles = set()
         self.classes = []
 
     def s(self, text):
@@ -437,6 +603,32 @@ class Dex:
         self.t(owner), self.s(name), self.proto(sig)
         self.methods.add(key)
 
+    def callsite(self, key):
+        """A call_site_item: (bootstrap method key, name, method type, *constants).
+
+        A constant is ("str", text) for a String, ("int", value),
+        ("mtype", sig) for a method type, or ("mhandle", handle type,
+        method key) for a method handle; the bootstrap is a method key that
+        becomes an invoke-static method handle.
+        """
+        bootstrap, name, sig = key[0], key[1], key[2]
+        self.method(bootstrap)
+        self.s(name)
+        self.proto(sig)
+        for c in key[3:]:
+            if c[0] == "str":
+                self.s(c[1])
+            elif c[0] == "mtype":
+                self.proto(c[1])
+            elif c[0] == "mhandle":
+                self.method(c[2])
+                self.handles.add((c[1], c[2]))
+            else:
+                assert c[0] == "int", c
+        self.handles.add((4, bootstrap))
+        self.call_sites.add(key)
+        return key
+
     def add_class(self, name, super_name, access, static_fields, instance_fields, methods):
         self.t(name)
         if super_name:
@@ -458,13 +650,19 @@ class Dex:
             for op in asm.ops if asm else []:
                 if op[0] == "invoke":
                     self.method(op[2])
-                elif op[0] in ("sget", "sput"):
+                elif op[0] in ("sget", "sget_wide", "sget_object", "sput"):
                     self.field(op[2])
                 elif op[0] in ("iget", "iput"):
                     self.field(op[3])
                 elif op[0] in ("newinst", "newarray", "filled_range"):
                     self.t(op[1])
                 elif op[0] == "sput_wide":
+                    self.field(op[2])
+                elif op[0] == "invoke_custom":
+                    self.callsite(op[1])
+                elif op[0] == "const_string":
+                    self.s(op[2])
+                elif op[0] == "sput_object":
                     self.field(op[2])
             for desc, _ in (asm.typed if asm else []):
                 self.t(desc)
@@ -497,6 +695,14 @@ class Dex:
 
         self.method_list = sorted(self.methods, key=mkey)
         self.midx = {m: i for i, m in enumerate(self.method_list)}
+        # method_handles sorted by handle type, then by method id.
+        self.handle_list = sorted(self.handles, key=lambda h: (h[0], self.midx[h[1]]))
+        self.hidx = {h: i for i, h in enumerate(self.handle_list)}
+        # call_site_ids sorted by bootstrap handle, name and method type.
+        self.call_site_list = sorted(
+            self.call_sites,
+            key=lambda cs: (self.hidx[(4, cs[0])], self.sidx[cs[1]], self.pidx[self.proto(cs[2])]))
+        self.csidx = {cs: i for i, cs in enumerate(self.call_site_list)}
         # class_defs sorted by class type id (the DEX requirement).
         self.classes.sort(key=lambda c: self.tidx[c["name"]])
 
@@ -523,7 +729,9 @@ class Dex:
         self.field_off = self.proto_off + 12 * np
         self.method_off = self.field_off + 8 * nf
         self.class_off = self.method_off + 8 * nm
-        data_off = self.class_off + 32 * nc
+        self.call_site_off = self.class_off + 32 * nc
+        self.handle_off = self.call_site_off + 4 * len(self.call_site_list)
+        data_off = self.handle_off + 8 * len(self.handle_list)
         assert data_off % 4 == 0
 
         buf = bytearray()
@@ -636,6 +844,28 @@ class Dex:
                     raise AssertionError((name, ty))
             buf += uleb(len(vals)) + b"".join(vals)
 
+        # call_site_items' encoded_array: the bootstrap method handle, the
+        # call site's name, its method type, then the static arguments (for
+        # a concat call site the recipe and its constants, for a lambda call
+        # site the SAM's type, the implementation handle, the instantiated
+        # type).
+        self.call_site_data = []
+        for cs in self.call_site_list:
+            self.call_site_data.append(here())
+            vals = [bytes([(4 << 5) | 0x16]) + uleb(self.hidx[(4, cs[0])]),
+                    enc_string(self.sidx[cs[1]]),
+                    bytes([0x15]) + uleb(self.pidx[self.proto(cs[2])])]
+            for c in cs[3:]:
+                if c[0] == "str":
+                    vals.append(enc_string(self.sidx[c[1]]))
+                elif c[0] == "mtype":
+                    vals.append(bytes([0x15]) + uleb(self.pidx[self.proto(c[1])]))
+                elif c[0] == "mhandle":
+                    vals.append(bytes([(c[1] << 5) | 0x16]) + uleb(self.hidx[(c[1], c[2])]))
+                else:
+                    vals.append(enc_int(c[1]))
+            buf += uleb(len(vals)) + b"".join(vals)
+
         pad4()
         map_off = here()
         entries = [
@@ -648,6 +878,10 @@ class Dex:
             (0x0006, nc, self.class_off),
             (0x2002, ns, self.str_off[self.string_list[0]]),
         ]
+        if self.call_site_list:
+            entries.append((0x0007, len(self.call_site_list), self.call_site_off))
+        if self.handle_list:
+            entries.append((0x0008, len(self.handle_list), self.handle_off))
         param_lists = [o for o in proto_offsets if o]
         if param_lists:
             entries.append((0x1001, len(param_lists), param_lists[0]))
@@ -703,6 +937,10 @@ class Dex:
             out += u32(0)  # annotations_off
             out += u32(self.class_data_off[c["name"]])
             out += u32(self.static_values_off.get(c["name"], 0))
+        for off in self.call_site_data:
+            out += u32(off)
+        for ty, method in self.handle_list:
+            out += u16(ty) + u16(0) + u16(self.midx[method]) + u16(0)
 
         assert len(out) == data_off, (len(out), data_off)
         out += self.data
@@ -984,11 +1222,11 @@ def build():
     a.sput(1, (HELLO, "switchHit", "I"))
     a.goto("swdone")
     a.label("sw0")
-    a.const4(1, 10)
+    a.const16(1, 10)
     a.sput(1, (HELLO, "switchHit", "I"))
     a.goto("swdone")
     a.label("sw1")
-    a.const4(1, 11)
+    a.const16(1, 11)
     a.sput(1, (HELLO, "switchHit", "I"))
     a.goto("swdone")
     a.label("sw2")
@@ -1001,6 +1239,744 @@ def build():
     # branches are already at their range limit.
     a.const4(0, 0)
     a.invoke("static", (SETCHECK, "run", "(I)V"), [0])
+
+    # invoke-custom: test.Concat runs the concat call sites for real and the
+    # altMetafactory one is refused as a catchable Java exception;
+    # test.Lambdas then builds real function objects from metafactory call
+    # sites and invokes them.
+    a.invoke("static", (CONCAT, "run", "()V"), [])
+    a.invoke("static", (LAMBDAS, "run", "()V"), [])
+    a.invoke("static", (TEXTS, "run", "()V"), [])
+    a.invoke("static", (MAPS, "run", "()V"), [])
+
+    # java.lang.Math, java.util.Random, java.util.Date and Bundle/Intent
+    # extras are real framework classes now: an app's own arithmetic, a
+    # seeded random stream, the clock and typed extras all answer instead of
+    # failing the next call.
+    a.const16(0, -5)
+    a.invoke("static", (MATH, "abs", "(I)I"), [0])
+    a.move_result(1)
+    a.sput(1, (HELLO, "mathAbs", "I"))
+    a.sget(0, (INTEGER, "MIN_VALUE", "I"))
+    a.invoke("static", (MATH, "abs", "(I)I"), [0])
+    a.move_result(1)
+    a.sput(1, (HELLO, "mathAbsMin", "I"))
+    a.const4(0, 3)
+    a.const4(1, 7)
+    a.invoke("static", (MATH, "max", "(II)I"), [0, 1])
+    a.move_result(1)
+    a.sput(1, (HELLO, "mathMax", "I"))
+    a.const4(0, 3)
+    a.const4(1, 7)
+    a.invoke("static", (MATH, "min", "(II)I"), [0, 1])
+    a.move_result(1)
+    a.sput(1, (HELLO, "mathMin", "I"))
+    a.const16(0, -7)
+    a.const4(1, 2)
+    a.invoke("static", (MATH, "floorDiv", "(II)I"), [0, 1])
+    a.move_result(1)
+    a.sput(1, (HELLO, "mathFloorDiv", "I"))
+    a.const16(0, -7)
+    a.const4(1, 2)
+    a.invoke("static", (MATH, "floorMod", "(II)I"), [0, 1])
+    a.move_result(1)
+    a.sput(1, (HELLO, "mathFloorMod", "I"))
+    a.const_wide16(0, -5)
+    a.invoke("static", (MATH, "abs", "(J)J"), [0, 1])
+    a.move_result_wide(2)
+    a.sput_wide(2, (HELLO, "mathAbsLong", "J"))
+    a.const_wide16(0, 3)
+    a.const_wide16(2, 7)
+    a.invoke("static", (MATH, "max", "(JJ)J"), [0, 1, 2, 3])
+    a.move_result_wide(0)
+    a.sput_wide(0, (HELLO, "mathMaxLong", "J"))
+    a.const16(0, 25)
+    a.int_to_double(2, 0)
+    a.const16(0, 10)
+    a.int_to_double(4, 0)
+    a.div_double(2, 4)
+    a.invoke("static", (MATH, "abs", "(D)D"), [2, 3])
+    a.move_result_wide(0)
+    a.sput_wide(0, (HELLO, "mathAbsD", "D"))
+    a.const16(0, 1)
+    a.int_to_double(2, 0)
+    a.const4(0, 2)
+    a.int_to_double(4, 0)
+    a.div_double(2, 4)
+    a.neg_double(2)
+    a.invoke("static", (MATH, "ceil", "(D)D"), [2, 3])
+    a.move_result_wide(6)
+    a.sput_wide(6, (HELLO, "mathCeil", "D"))
+    a.invoke("static", (MATH, "floor", "(D)D"), [2, 3])
+    a.move_result_wide(6)
+    a.sput_wide(6, (HELLO, "mathFloor", "D"))
+    # max/min of -0.0 and +0.0 is the sign Java pins down: max is +0.0,
+    # min is -0.0, because they compare equal and the sign decides.
+    a.const16(0, 0)
+    a.int_to_double(2, 0)
+    a.neg_double(2)
+    a.const16(0, 0)
+    a.int_to_double(4, 0)
+    a.invoke("static", (MATH, "max", "(DD)D"), [2, 3, 4, 5])
+    a.move_result_wide(0)
+    a.sput_wide(0, (HELLO, "mathMaxZero", "D"))
+    a.const16(0, 0)
+    a.int_to_double(2, 0)
+    a.neg_double(2)
+    a.const16(0, 0)
+    a.int_to_double(4, 0)
+    a.invoke("static", (MATH, "min", "(DD)D"), [2, 3, 4, 5])
+    a.move_result_wide(0)
+    a.sput_wide(0, (HELLO, "mathMinZero", "D"))
+    a.const16(0, 9)
+    a.int_to_double(2, 0)
+    a.invoke("static", (MATH, "sqrt", "(D)D"), [2, 3])
+    a.move_result_wide(0)
+    a.sput_wide(0, (HELLO, "mathSqrt", "D"))
+    a.const16(0, 2)
+    a.int_to_double(2, 0)
+    a.const_wide16(4, 10)
+    a.int_to_double(6, 4)
+    a.invoke("static", (MATH, "pow", "(DD)D"), [2, 3, 6, 7])
+    a.move_result_wide(0)
+    a.sput_wide(0, (HELLO, "mathPow", "D"))
+    a.const_wide16(0, 0)
+    a.invoke("static", (MATH, "sin", "(D)D"), [0, 1])
+    a.move_result_wide(2)
+    a.sput_wide(2, (HELLO, "mathSin0", "D"))
+    a.const_wide16(0, 0)
+    a.invoke("static", (MATH, "cos", "(D)D"), [0, 1])
+    a.move_result_wide(2)
+    a.sput_wide(2, (HELLO, "mathCos0", "D"))
+    a.const16(0, 1)
+    a.int_to_double(2, 0)
+    a.const16(0, 1)
+    a.int_to_double(4, 0)
+    a.invoke("static", (MATH, "atan2", "(DD)D"), [2, 3, 4, 5])
+    a.move_result_wide(0)
+    a.invoke("static", (MATH, "toDegrees", "(D)D"), [0, 1])
+    a.move_result_wide(2)
+    a.sput_wide(2, (HELLO, "mathToDeg", "D"))
+    a.const16(0, 180)
+    a.int_to_double(2, 0)
+    a.invoke("static", (MATH, "toRadians", "(D)D"), [2, 3])
+    a.move_result_wide(0)
+    a.sput_wide(0, (HELLO, "mathToRad", "D"))
+    a.const32(0, 0x40266666)  # 2.6f
+    a.invoke("static", (MATH, "round", "(F)I"), [0])
+    a.move_result(1)
+    a.sput(1, (HELLO, "mathRoundF", "I"))
+    a.const16(0, 5)
+    a.int_to_double(2, 0)
+    a.const4(0, 2)
+    a.int_to_double(4, 0)
+    a.div_double(2, 4)
+    a.invoke("static", (MATH, "round", "(D)J"), [2, 3])
+    a.move_result_wide(0)
+    a.sput_wide(0, (HELLO, "mathRoundTie", "J"))
+    a.const16(0, 5)
+    a.int_to_double(2, 0)
+    a.const4(0, 2)
+    a.int_to_double(4, 0)
+    a.div_double(2, 4)
+    a.neg_double(2)
+    a.invoke("static", (MATH, "round", "(D)J"), [2, 3])
+    a.move_result_wide(0)
+    a.sput_wide(0, (HELLO, "mathRoundNeg", "J"))
+    a.sget_wide(0, (MATH, "PI", "D"))
+    a.const16(2, 1000)
+    a.int_to_double(4, 2)
+    a.mul_double(0, 4)
+    a.invoke("static", (MATH, "round", "(D)J"), [0, 1])
+    a.move_result_wide(2)
+    a.sput_wide(2, (HELLO, "mathPiRound", "J"))
+    a.sget_wide(0, (MATH, "E", "D"))
+    a.const16(2, 1000)
+    a.int_to_double(4, 2)
+    a.mul_double(0, 4)
+    a.invoke("static", (MATH, "round", "(D)J"), [0, 1])
+    a.move_result_wide(2)
+    a.sput_wide(2, (HELLO, "mathERound", "J"))
+
+    # java.util.Random is Java's own 48-bit LCG: a seeded stream is the
+    # device's exact sequence, so a reseed agrees again and setSeed takes.
+    a.newinst(RANDOM, 0)
+    a.const_wide16(2, 42)
+    a.invoke("direct", (RANDOM, "<init>", "(J)V"), [0, 2, 3])
+    a.invoke("virtual", (RANDOM, "nextInt", "()I"), [0])
+    a.move_result(2)
+    a.sput(2, (HELLO, "randInt", "I"))
+    a.const16(1, 100)
+    a.invoke("virtual", (RANDOM, "nextInt", "(I)I"), [0, 1])
+    a.move_result(3)
+    a.sput(3, (HELLO, "randBound", "I"))
+    a.invoke("virtual", (RANDOM, "nextLong", "()J"), [0])
+    a.move_result_wide(2)
+    a.sput_wide(2, (HELLO, "randLong", "J"))
+    a.invoke("virtual", (RANDOM, "nextDouble", "()D"), [0])
+    a.move_result_wide(2)
+    a.sput_wide(2, (HELLO, "randDouble", "D"))
+    a.invoke("virtual", (RANDOM, "nextFloat", "()F"), [0])
+    a.move_result(2)
+    a.const32(4, 0x447A0000)  # 1000f
+    a.mul_float(2, 4)
+    a.invoke("static", (MATH, "round", "(F)I"), [2])
+    a.move_result(3)
+    a.sput(3, (HELLO, "randFloat", "I"))
+    a.invoke("virtual", (RANDOM, "nextBoolean", "()Z"), [0])
+    a.move_result(2)
+    a.sput(2, (HELLO, "randBool", "I"))
+    a.newinst(RANDOM, 2)
+    a.const_wide16(4, 42)
+    a.invoke("direct", (RANDOM, "<init>", "(J)V"), [2, 4, 5])
+    a.invoke("virtual", (RANDOM, "nextInt", "()I"), [2])
+    a.move_result(4)
+    a.sput(4, (HELLO, "randAgain", "I"))
+    a.newinst(RANDOM, 2)
+    a.invoke("direct", (RANDOM, "<init>", "()V"), [2])
+    a.const_wide16(4, 7)
+    a.invoke("virtual", (RANDOM, "setSeed", "(J)V"), [2, 4, 5])
+    a.invoke("virtual", (RANDOM, "nextInt", "()I"), [2])
+    a.move_result(4)
+    a.sput(4, (HELLO, "randSeed", "I"))
+
+    # java.util.Date: a millisecond instant, setTime and Java's toString.
+    a.newinst(DATE, 0)
+    a.invoke("direct", (DATE, "<init>", "()V"), [0])
+    a.invoke("virtual", (DATE, "getTime", "()J"), [0])
+    a.move_result_wide(2)
+    a.sput_wide(2, (HELLO, "dateNow", "J"))
+    a.invoke("virtual", (DATE, "toString", "()Ljava/lang/String;"), [0])
+    a.move_result_object(2)
+    a.sput_object(2, (HELLO, "dateText", STR))
+    a.newinst(DATE, 0)
+    a.const_wide16(2, 0)
+    a.invoke("direct", (DATE, "<init>", "(J)V"), [0, 2, 3])
+    a.invoke("virtual", (DATE, "getTime", "()J"), [0])
+    a.move_result_wide(2)
+    a.sput_wide(2, (HELLO, "dateZero", "J"))
+    a.const_wide16(2, 5000)
+    a.invoke("virtual", (DATE, "setTime", "(J)V"), [0, 2, 3])
+    a.invoke("virtual", (DATE, "getTime", "()J"), [0])
+    a.move_result_wide(2)
+    a.sput_wide(2, (HELLO, "dateSet", "J"))
+
+    # android.os.Bundle: typed values in and back out, Java's defaults,
+    # getString(name, default), and a Serializable that is not a String is a
+    # catchable, logged-once refusal rather than a wrong value.
+    a.newinst(BUNDLE, 0)
+    a.invoke("direct", (BUNDLE, "<init>", "()V"), [0])
+    a.const_string(1, "name")
+    a.const_string(2, "Juka")
+    a.invoke("virtual", (BUNDLE, "putString", "(Ljava/lang/String;Ljava/lang/String;)V"), [0, 1, 2])
+    a.const_string(1, "count")
+    a.const4(2, 7)
+    a.invoke("virtual", (BUNDLE, "putInt", "(Ljava/lang/String;I)V"), [0, 1, 2])
+    a.const_string(1, "big")
+    a.const_wide16(2, 9)
+    a.invoke("virtual", (BUNDLE, "putLong", "(Ljava/lang/String;J)V"), [0, 1, 2, 3])
+    a.const_string(1, "on")
+    a.const4(2, 1)
+    a.invoke("virtual", (BUNDLE, "putBoolean", "(Ljava/lang/String;Z)V"), [0, 1, 2])
+    a.const_string(1, "ratio")
+    a.const32(2, 0x3FC00000)  # 1.5f
+    a.invoke("virtual", (BUNDLE, "putFloat", "(Ljava/lang/String;F)V"), [0, 1, 2])
+    a.const_string(1, "d")
+    a.const16(4, 9)
+    a.int_to_double(2, 4)
+    a.invoke("static", (MATH, "sqrt", "(D)D"), [2, 3])
+    a.move_result_wide(2)
+    a.invoke("virtual", (BUNDLE, "putDouble", "(Ljava/lang/String;D)V"), [0, 1, 2, 3])
+    a.const_string(1, "arr")
+    a.const4(4, 2)
+    a.newarray("[Ljava/lang/String;", 2, 4)
+    a.const4(5, 0)
+    a.const_string(3, "p")
+    a.aput(3, 2, 5)
+    a.const4(5, 1)
+    a.const_string(3, "q")
+    a.aput(3, 2, 5)
+    a.const_string(1, "arr")
+    a.invoke("virtual", (BUNDLE, "putStringArray", "(Ljava/lang/String;[Ljava/lang/String;)V"), [0, 1, 2])
+    a.const_string(1, "count")
+    a.invoke("virtual", (BUNDLE, "getInt", "(Ljava/lang/String;)I"), [0, 1])
+    a.move_result(2)
+    a.sput(2, (HELLO, "bundleCount", "I"))
+    a.const_string(1, "big")
+    a.const_wide16(2, 0)
+    a.invoke("virtual", (BUNDLE, "getLong", "(Ljava/lang/String;J)J"), [0, 1, 2, 3])
+    a.move_result_wide(2)
+    a.sput_wide(2, (HELLO, "bundleBig", "J"))
+    a.const_string(1, "name")
+    a.invoke("virtual", (BUNDLE, "getString", "(Ljava/lang/String;)Ljava/lang/String;"), [0, 1])
+    a.move_result_object(2)
+    a.sput_object(2, (HELLO, "bundleName", STR))
+    a.const_string(1, "count")
+    a.invoke("virtual", (BUNDLE, "containsKey", "(Ljava/lang/String;)Z"), [0, 1])
+    a.move_result(2)
+    a.sput(2, (HELLO, "bundleKey", "I"))
+    a.const_string(1, "nope")
+    a.invoke("virtual", (BUNDLE, "containsKey", "(Ljava/lang/String;)Z"), [0, 1])
+    a.move_result(2)
+    a.sput(2, (HELLO, "bundleNoKey", "I"))
+    a.const_string(1, "missing")
+    a.const16(2, 42)
+    a.invoke("virtual", (BUNDLE, "getInt", "(Ljava/lang/String;I)I"), [0, 1, 2])
+    a.move_result(3)
+    a.sput(3, (HELLO, "bundleDefault", "I"))
+    a.const_string(1, "nope")
+    a.const_string(2, "dflt")
+    a.invoke("virtual", (BUNDLE, "getString",
+                         "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"), [0, 1, 2])
+    a.move_result_object(3)
+    a.sput_object(3, (HELLO, "bundleStrDefault", STR))
+    a.const_string(1, "big")
+    a.const_wide16(2, 0)
+    a.invoke("virtual", (BUNDLE, "getLong", "(Ljava/lang/String;J)J"), [0, 1, 2, 3])
+    a.move_result_wide(2)
+    a.sput_wide(2, (HELLO, "bundleLongDefault", "J"))
+    a.const_string(1, "on")
+    a.const4(2, 0)
+    a.invoke("virtual", (BUNDLE, "getBoolean", "(Ljava/lang/String;Z)Z"), [0, 1, 2])
+    a.move_result(3)
+    a.sput(3, (HELLO, "bundleBool", "I"))
+    a.const_string(1, "ratio")
+    a.const32(2, 0)
+    a.invoke("virtual", (BUNDLE, "getFloat", "(Ljava/lang/String;F)F"), [0, 1, 2])
+    a.move_result(3)
+    a.sput(3, (HELLO, "bundleFloat", "F"))
+    a.const_string(1, "d")
+    a.const_wide16(2, 0)
+    a.invoke("virtual", (BUNDLE, "getDouble", "(Ljava/lang/String;D)D"), [0, 1, 2, 3])
+    a.move_result_wide(2)
+    a.sput_wide(2, (HELLO, "bundleDouble", "D"))
+    a.const_string(1, "arr")
+    a.invoke("virtual", (BUNDLE, "getStringArray", "(Ljava/lang/String;)[Ljava/lang/String;"), [0, 1])
+    a.move_result_object(2)
+    a.arraylength(3, 2)
+    a.sput(3, (HELLO, "bundleArrLen", "I"))
+    a.const4(5, 1)
+    a.aget_object(3, 2, 5)
+    a.sput_object(3, (HELLO, "bundleArr", STR))
+    a.invoke("virtual", (BUNDLE, "size", "()I"), [0])
+    a.move_result(2)
+    a.sput(2, (HELLO, "bundleSize", "I"))
+    a.const_string(1, "ser")
+    a.const_string(2, "ok")
+    a.invoke("virtual", (BUNDLE, "putSerializable",
+                         "(Ljava/lang/String;Ljava/io/Serializable;)V"), [0, 1, 2])
+    a.const_string(1, "ser")
+    a.invoke("virtual", (BUNDLE, "getSerializable",
+                         "(Ljava/lang/String;)Ljava/io/Serializable;"), [0, 1])
+    a.move_result_object(2)
+    a.sput_object(2, (HELLO, "bundleSerializable", STR))
+    a.label("ser_start")
+    a.newinst("java/util/ArrayList", 3)
+    a.invoke("direct", ("Ljava/util/ArrayList;", "<init>", "()V"), [3])
+    a.const_string(1, "list")
+    a.invoke("virtual", (BUNDLE, "putSerializable",
+                         "(Ljava/lang/String;Ljava/io/Serializable;)V"), [0, 1, 3])
+    a.const4(2, 1)
+    a.sput(2, (HELLO, "serializeOk", "I"))
+    a.label("ser_end")
+    a.goto("ser_done")
+    a.label("ser_handler")
+    a.const4(2, 1)
+    a.sput(2, (HELLO, "serializeBlocked", "I"))
+    a.label("ser_done")
+
+    # android.content.Intent: the same typed extras; getExtras() hands out a
+    # Bundle, and hasExtra/getIntExtra(name, default) answer.
+    a.newinst(INTENT, 0)
+    a.invoke("direct", (INTENT, "<init>", "()V"), [0])
+    a.const_string(1, "count")
+    a.const4(2, 7)
+    a.invoke("virtual", (INTENT, "putExtra",
+                         "(Ljava/lang/String;I)Landroid/content/Intent;"), [0, 1, 2])
+    a.move_result_object(3)
+    a.const_string(1, "name")
+    a.const_string(2, "Juka")
+    a.invoke("virtual", (INTENT, "putExtra",
+                         "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"), [0, 1, 2])
+    a.move_result_object(3)
+    a.const_string(1, "count")
+    a.const4(2, 0)
+    a.invoke("virtual", (INTENT, "getIntExtra", "(Ljava/lang/String;I)I"), [0, 1, 2])
+    a.move_result(2)
+    a.sput(2, (HELLO, "intentCount", "I"))
+    a.const_string(1, "name")
+    a.invoke("virtual", (INTENT, "getStringExtra", "(Ljava/lang/String;)Ljava/lang/String;"), [0, 1])
+    a.move_result_object(2)
+    a.sput_object(2, (HELLO, "intentName", STR))
+    a.const_string(1, "count")
+    a.invoke("virtual", (INTENT, "hasExtra", "(Ljava/lang/String;)Z"), [0, 1])
+    a.move_result(2)
+    a.sput(2, (HELLO, "intentHas", "I"))
+    a.const_string(1, "nope")
+    a.invoke("virtual", (INTENT, "hasExtra", "(Ljava/lang/String;)Z"), [0, 1])
+    a.move_result(2)
+    a.sput(2, (HELLO, "intentNoHas", "I"))
+    a.const_string(1, "missing")
+    a.const16(2, 42)
+    a.invoke("virtual", (INTENT, "getIntExtra", "(Ljava/lang/String;I)I"), [0, 1, 2])
+    a.move_result(3)
+    a.sput(3, (HELLO, "intentDefault", "I"))
+    a.invoke("virtual", (INTENT, "getExtras", "()Landroid/os/Bundle;"), [0])
+    a.move_result_object(3)
+    a.const_string(1, "count")
+    a.invoke("virtual", (BUNDLE, "getInt", "(Ljava/lang/String;)I"), [3, 1])
+    a.move_result(2)
+    a.sput(2, (HELLO, "extrasCount", "I"))
+    a.const_string(1, "name")
+    a.invoke("virtual", (BUNDLE, "getString", "(Ljava/lang/String;)Ljava/lang/String;"), [3, 1])
+    a.move_result_object(2)
+    a.sput_object(2, (HELLO, "extrasName", STR))
+
+    # ── java.lang.System: the clock, arraycopy in both array kinds, getenv ──
+    a.invoke("static", (SYSTEM, "currentTimeMillis", "()J"), [])
+    a.move_result_wide(0)
+    a.sput_wide(0, (HELLO, "sysMillis", "J"))
+    a.invoke("static", (SYSTEM, "nanoTime", "()J"), [])
+    a.move_result_wide(0)
+    a.sput_wide(0, (HELLO, "sysNanos", "J"))
+
+    # int[]: {11,22,33} copied into dst[1..3]; dst[0] must stay 0.
+    a.const4(0, 3)
+    a.newarray("[I", 1, 0)
+    a.const16(2, 11)
+    a.const4(3, 0)
+    a.aput_int(2, 1, 3)
+    a.const16(2, 22)
+    a.const4(3, 1)
+    a.aput_int(2, 1, 3)
+    a.const16(2, 33)
+    a.const4(3, 2)
+    a.aput_int(2, 1, 3)
+    a.const4(0, 5)
+    a.newarray("[I", 2, 0)
+    a.const4(3, 0)  # srcPos
+    a.const4(4, 1)  # destPos
+    a.const4(5, 3)  # length
+    a.invoke("static", (SYSTEM, "arraycopy",
+                        "(Ljava/lang/Object;ILjava/lang/Object;II)V"), [1, 3, 2, 4, 5])
+    a.const4(0, 0)
+    a.aget(3, 2, 0)
+    a.add_int(0, 0, 3)
+    a.const4(3, 1)
+    a.aget(4, 2, 3)
+    a.add_int(0, 0, 4)
+    a.const4(3, 2)
+    a.aget(4, 2, 3)
+    a.add_int(0, 0, 4)
+    a.const4(3, 3)
+    a.aget(4, 2, 3)
+    a.add_int(0, 0, 4)
+    a.sput(0, (HELLO, "sysCopy", "I"))  # 0+11+22+33
+
+    # String[]: {"x","y"} copied into dst[0..1].
+    a.const4(0, 2)
+    a.newarray("[Ljava/lang/String;", 1, 0)
+    a.const_string(2, "x")
+    a.const4(3, 0)
+    a.aput(2, 1, 3)
+    a.const_string(2, "y")
+    a.const4(3, 1)
+    a.aput(2, 1, 3)
+    a.const4(0, 2)
+    a.newarray("[Ljava/lang/String;", 2, 0)
+    a.const4(3, 0)
+    a.const4(4, 0)
+    a.const4(5, 2)
+    a.invoke("static", (SYSTEM, "arraycopy",
+                        "(Ljava/lang/Object;ILjava/lang/Object;II)V"), [1, 3, 2, 4, 5])
+    a.const4(3, 1)
+    a.aget_object(4, 2, 3)
+    a.sput_object(4, (HELLO, "sysCopyText", STR))
+
+    # getenv: the name the smoke runner exports, and the Map form.
+    a.const_string(0, "ANDROIDRT_SMOKE_ENV")
+    a.invoke("static", (SYSTEM, "getenv", "(Ljava/lang/String;)Ljava/lang/String;"), [0])
+    a.move_result_object(1)
+    a.sput_object(1, (HELLO, "sysEnv", STR))
+    a.invoke("static", (SYSTEM, "getenv", "()Ljava/util/Map;"), [])
+    a.move_result_object(2)
+    a.const_string(3, "ANDROIDRT_SMOKE_ENV")
+    a.invoke("virtual", (MAP, "containsKey", "(Ljava/lang/Object;)Z"), [2, 3])
+    a.move_result(3)
+    a.sput(3, (HELLO, "sysEnvAll", "I"))
+
+    # The next tier of everyday startup code runs in its own frame, and so do
+    # the refusals: each method has its own catch handler list (test/Trap.run
+    # and run2 carry real DEX tries).
+    a.invoke("static", (STARTUP, "run", "()V"), [])
+    a.invoke("static", (TRAP, "run2", "()V"), [])
+    a.invoke("static", (TRAP, "run", "()V"), [])
+    a.sget(0, (TRAP, "copyBad", "I"))
+    a.sput(0, (HELLO, "sysBad", "I"))
+    a.sget(0, (TRAP, "copyOk", "I"))
+    a.sput(0, (HELLO, "sysBadOk", "I"))
+    a.sget(0, (TRAP, "fmtBlocked", "I"))
+    a.sput(0, (HELLO, "fmtBlocked", "I"))
+    a.sget(0, (TRAP, "fmtOk", "I"))
+    a.sput(0, (HELLO, "fmtOk", "I"))
+
+    # ── StringBuilder: a chained append, then insert/deleteCharAt/substring ──
+    a.newinst(SB, 0)
+    a.invoke("direct", (SB, "<init>", "()V"), [0])
+    a.const_string(1, "v=")
+    a.invoke("virtual", (SB, "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;"), [0, 1])
+    a.move_result_object(0)
+    a.const16(1, 42)
+    a.invoke("virtual", (SB, "append", "(I)Ljava/lang/StringBuilder;"), [0, 1])
+    a.move_result_object(0)
+    a.const4(1, 1)
+    a.invoke("virtual", (SB, "append", "(Z)Ljava/lang/StringBuilder;"), [0, 1])
+    a.move_result_object(0)
+    a.const16(1, 2)
+    a.int_to_double(2, 1)
+    a.invoke("virtual", (SB, "append", "(D)Ljava/lang/StringBuilder;"), [0, 2, 3])
+    a.move_result_object(0)
+    a.invoke("virtual", (SB, "toString", "()Ljava/lang/String;"), [0])
+    a.move_result_object(1)
+    a.sput_object(1, (HELLO, "sbFmt", STR))
+
+    a.newinst(SB, 0)
+    a.invoke("direct", (SB, "<init>", "()V"), [0])
+    a.const_string(1, "Hello")
+    a.invoke("virtual", (SB, "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;"), [0, 1])
+    a.move_result_object(0)
+    a.const4(1, 5)
+    a.const_string(2, "!")
+    a.invoke("virtual", (SB, "insert", "(ILjava/lang/String;)Ljava/lang/StringBuilder;"), [0, 1, 2])
+    a.move_result_object(0)
+    a.const4(1, 5)
+    a.invoke("virtual", (SB, "deleteCharAt", "(I)Ljava/lang/StringBuilder;"), [0, 1])
+    a.move_result_object(0)
+    a.const4(1, 4)
+    a.const_string(2, "!")
+    a.invoke("virtual", (SB, "insert", "(ILjava/lang/String;)Ljava/lang/StringBuilder;"), [0, 1, 2])
+    a.move_result_object(0)
+    a.const_string(1, "!")
+    a.invoke("virtual", (SB, "indexOf", "(Ljava/lang/String;)I"), [0, 1])
+    a.move_result(2)
+    a.sput(2, (HELLO, "sbInsIdx", "I"))
+    a.const4(1, 2)
+    a.const4(2, 5)
+    a.invoke("virtual", (SB, "substring", "(II)Ljava/lang/String;"), [0, 1, 2])
+    a.move_result_object(3)
+    a.sput_object(3, (HELLO, "sbSub", STR))
+    a.invoke("virtual", (SB, "toString", "()Ljava/lang/String;"), [0])
+    a.move_result_object(3)
+    a.sput_object(3, (HELLO, "sbIns", STR))
+
+    # StringBuffer is the same implementation behind its own return types.
+    a.newinst(SBUF, 0)
+    a.invoke("direct", (SBUF, "<init>", "()V"), [0])
+    a.const_string(1, "buf")
+    a.invoke("virtual", (SBUF, "append", "(Ljava/lang/String;)Ljava/lang/StringBuffer;"), [0, 1])
+    a.move_result_object(0)
+    a.const16(1, 7)
+    a.invoke("virtual", (SBUF, "append", "(I)Ljava/lang/StringBuffer;"), [0, 1])
+    a.move_result_object(0)
+    a.invoke("virtual", (SBUF, "reverse", "()Ljava/lang/StringBuffer;"), [0])
+    a.move_result_object(0)
+    a.invoke("virtual", (SBUF, "toString", "()Ljava/lang/String;"), [0])
+    a.move_result_object(1)
+    a.sput_object(1, (HELLO, "sbBuf", STR))
+
+    # ── String.format: %s %d %b %c, then width/pad/hex/precision/grouping ──
+    a.const4(0, 4)
+    a.newarray("[Ljava/lang/Object;", 1, 0)
+    a.const4(2, 0)
+    a.const_string(3, "s")
+    a.aput(3, 1, 2)
+    a.const4(2, 1)
+    a.const16(3, 42)
+    a.invoke("static", (INTBOX, "valueOf", "(I)Ljava/lang/Integer;"), [3])
+    a.move_result_object(3)
+    a.aput(3, 1, 2)
+    a.const4(2, 2)
+    a.const4(3, 1)
+    a.invoke("static", (BOOLBOX, "valueOf", "(Z)Ljava/lang/Boolean;"), [3])
+    a.move_result_object(3)
+    a.aput(3, 1, 2)
+    a.const4(2, 3)
+    a.const16(3, 65)
+    a.invoke("static", (INTBOX, "valueOf", "(I)Ljava/lang/Integer;"), [3])
+    a.move_result_object(3)
+    a.aput(3, 1, 2)
+    a.const_string(2, "%s-%d-%b-%c")
+    a.invoke("static", (STR, "format",
+                        "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;"), [2, 1])
+    a.move_result_object(3)
+    a.sput_object(3, (HELLO, "fmt1", STR))
+
+    a.const4(0, 5)
+    a.newarray("[Ljava/lang/Object;", 1, 0)
+    a.const4(2, 0)
+    a.const16(3, 42)
+    a.invoke("static", (INTBOX, "valueOf", "(I)Ljava/lang/Integer;"), [3])
+    a.move_result_object(3)
+    a.aput(3, 1, 2)
+    a.const4(2, 1)
+    a.const_string(3, "ab")
+    a.aput(3, 1, 2)
+    a.const4(2, 2)
+    a.const16(3, 255)
+    a.invoke("static", (INTBOX, "valueOf", "(I)Ljava/lang/Integer;"), [3])
+    a.move_result_object(3)
+    a.aput(3, 1, 2)
+    a.const4(2, 3)
+    a.const16(3, 5)
+    a.int_to_double(4, 3)
+    a.const4(3, 2)
+    a.int_to_double(6, 3)
+    a.div_double(4, 6)
+    a.invoke("static", (DBLBOX, "valueOf", "(D)Ljava/lang/Double;"), [4, 5])
+    a.move_result_object(3)
+    a.aput(3, 1, 2)
+    a.const4(2, 4)
+    a.const32(3, 1234567)
+    a.invoke("static", (INTBOX, "valueOf", "(I)Ljava/lang/Integer;"), [3])
+    a.move_result_object(3)
+    a.aput(3, 1, 2)
+    a.const_string(2, "%05d|%-4s|%x|%.2f|%,d|%%")
+    a.invoke("static", (STR, "format",
+                        "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;"), [2, 1])
+    a.move_result_object(3)
+    a.sput_object(3, (HELLO, "fmt2", STR))
+
+    # The Locale-taking form formats the same way for the default locale.
+    a.const4(0, 1)
+    a.newarray("[Ljava/lang/Object;", 1, 0)
+    a.const4(2, 0)
+    a.const16(3, 7)
+    a.invoke("static", (INTBOX, "valueOf", "(I)Ljava/lang/Integer;"), [3])
+    a.move_result_object(3)
+    a.aput(3, 1, 2)
+    a.invoke("static", (LOCALE, "getDefault", "()Ljava/util/Locale;"), [])
+    a.move_result_object(2)
+    a.const_string(3, "%d!")
+    a.invoke("static", (STR, "format",
+                        "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;"),
+             [2, 3, 1])
+    a.move_result_object(4)
+    a.sput_object(4, (HELLO, "fmt3", STR))
+
+
+    # ── ArrayList: add(index, e), toString, indexOf, iterator remove ──
+    a.newinst(LIST, 0)
+    a.invoke("direct", (LIST, "<init>", "()V"), [0])
+    a.const_string(1, "a")
+    a.invoke("virtual", (LIST, "add", "(Ljava/lang/Object;)Z"), [0, 1])
+    a.const_string(1, "c")
+    a.invoke("virtual", (LIST, "add", "(Ljava/lang/Object;)Z"), [0, 1])
+    a.const4(1, 1)
+    a.const_string(2, "b")
+    a.invoke("virtual", (LIST, "add", "(ILjava/lang/Object;)V"), [0, 1, 2])
+    a.invoke("virtual", (LIST, "toString", "()Ljava/lang/String;"), [0])
+    a.move_result_object(1)
+    a.sput_object(1, (HELLO, "listStr", STR))
+    a.const_string(1, "b")
+    a.invoke("virtual", (LIST, "indexOf", "(Ljava/lang/Object;)I"), [0, 1])
+    a.move_result(2)
+    a.sput(2, (HELLO, "listIdx", "I"))
+    a.invoke("virtual", (LIST, "iterator", "()Ljava/util/Iterator;"), [0])
+    a.move_result_object(1)
+    a.invoke("interface", (ITER, "next", "()Ljava/lang/Object;"), [1])
+    a.move_result_object(2)
+    a.invoke("interface", (ITER, "next", "()Ljava/lang/Object;"), [1])
+    a.move_result_object(2)
+    a.invoke("interface", (ITER, "remove", "()V"), [1])
+    a.invoke("virtual", (LIST, "size", "()I"), [0])
+    a.move_result(2)
+    a.sput(2, (HELLO, "listIterSize", "I"))
+    a.const_string(2, "b")
+    a.invoke("virtual", (LIST, "contains", "(Ljava/lang/Object;)Z"), [0, 2])
+    a.move_result(2)
+    a.sput(2, (HELLO, "listIterGone", "I"))
+    a.invoke("virtual", (LIST, "toString", "()Ljava/lang/String;"), [0])
+    a.move_result_object(2)
+    a.sput_object(2, (HELLO, "listAfter", STR))
+
+    # ── HashMap: toString and the views' Java shapes, iterator remove ──
+    a.newinst(HMAP, 0)
+    a.invoke("direct", (HMAP, "<init>", "()V"), [0])
+    a.const_string(1, "k1")
+    a.const16(2, 1)
+    a.invoke("static", (INTBOX, "valueOf", "(I)Ljava/lang/Integer;"), [2])
+    a.move_result_object(3)
+    a.invoke("virtual", (HMAP, "put",
+                        "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"), [0, 1, 3])
+    a.move_result_object(3)
+    a.invoke("virtual", (HMAP, "toString", "()Ljava/lang/String;"), [0])
+    a.move_result_object(1)
+    a.sput_object(1, (HELLO, "mapStr", STR))
+    a.invoke("virtual", (HMAP, "keySet", "()Ljava/util/Set;"), [0])
+    a.move_result_object(1)
+    a.invoke("virtual", (SET, "toString", "()Ljava/lang/String;"), [1])
+    a.move_result_object(2)
+    a.sput_object(2, (HELLO, "mapKeyList", STR))
+    a.invoke("virtual", (HMAP, "values", "()Ljava/util/Collection;"), [0])
+    a.move_result_object(1)
+    a.invoke("virtual", (COLL, "toString", "()Ljava/lang/String;"), [1])
+    a.move_result_object(2)
+    a.sput_object(2, (HELLO, "mapValues", STR))
+    a.invoke("virtual", (HMAP, "entrySet", "()Ljava/util/Set;"), [0])
+    a.move_result_object(1)
+    a.invoke("virtual", (SET, "toString", "()Ljava/lang/String;"), [1])
+    a.move_result_object(2)
+    a.sput_object(2, (HELLO, "mapEntryList", STR))
+    a.invoke("virtual", (HMAP, "keySet", "()Ljava/util/Set;"), [0])
+    a.move_result_object(1)
+    a.invoke("virtual", (SET, "iterator", "()Ljava/util/Iterator;"), [1])
+    a.move_result_object(2)
+    a.invoke("interface", (ITER, "next", "()Ljava/lang/Object;"), [2])
+    a.move_result_object(3)
+    a.invoke("interface", (ITER, "remove", "()V"), [2])
+    a.invoke("virtual", (HMAP, "size", "()I"), [0])
+    a.move_result(3)
+    a.sput(3, (HELLO, "mapIterSize", "I"))
+    a.const_string(3, "k1")
+    a.invoke("virtual", (HMAP, "containsKey", "(Ljava/lang/Object;)Z"), [0, 3])
+    a.move_result(3)
+    a.sput(3, (HELLO, "mapIterGone", "I"))
+
+    # ── boxed equality, hashing and Java's own text ──
+    a.const16(0, 1000)
+    a.invoke("static", (INTBOX, "valueOf", "(I)Ljava/lang/Integer;"), [0])
+    a.move_result_object(1)
+    a.const16(0, 1000)
+    a.invoke("static", (INTBOX, "valueOf", "(I)Ljava/lang/Integer;"), [0])
+    a.move_result_object(2)
+    a.invoke("virtual", (INTBOX, "equals", "(Ljava/lang/Object;)Z"), [1, 2])
+    a.move_result(3)
+    a.sput(3, (HELLO, "boxEq", "I"))
+    a.invoke("virtual", (INTBOX, "hashCode", "()I"), [2])
+    a.move_result(3)
+    a.sput(3, (HELLO, "boxHash", "I"))
+    a.const4(0, 7)
+    a.invoke("static", (INTBOX, "valueOf", "(I)Ljava/lang/Integer;"), [0])
+    a.move_result_object(1)
+    a.const_wide16(2, 7)
+    a.invoke("static", (LONGBOX, "valueOf", "(J)Ljava/lang/Long;"), [2, 3])
+    a.move_result_object(4)
+    a.invoke("virtual", (INTBOX, "equals", "(Ljava/lang/Object;)Z"), [1, 4])
+    a.move_result(5)
+    a.sput(5, (HELLO, "boxEqCross", "I"))
+    a.const16(0, 3)
+    a.int_to_double(2, 0)
+    a.invoke("static", (DBLBOX, "valueOf", "(D)Ljava/lang/Double;"), [2, 3])
+    a.move_result_object(4)
+    a.invoke("virtual", (DBLBOX, "toString", "()Ljava/lang/String;"), [4])
+    a.move_result_object(4)
+    a.sput_object(4, (HELLO, "dblText", STR))
+    a.const32(0, 0x3FC00000)  # 1.5f
+    a.invoke("static", (FLTBOX, "valueOf", "(F)Ljava/lang/Float;"), [0])
+    a.move_result_object(1)
+    a.invoke("virtual", (FLTBOX, "toString", "()Ljava/lang/String;"), [1])
+    a.move_result_object(1)
+    a.sput_object(1, (HELLO, "fltText", STR))
 
     a.label("finish")
     a.invoke("virtual", (ACT, "finish", "()V"), [8])
@@ -1018,6 +1994,431 @@ def build():
     a.typed.append(("Ljava/lang/UnsupportedOperationException;", "opcode_handler"))
     a.typed.append(("Ljava/lang/NoClassDefFoundError;", "clinit2_handler"))
     a.typed.append(("Ltest/BoomError;", "clinit_handler"))
+    a.tries.append(("ser_start", "ser_end", "ser_handler"))
+    a.typed.append(("Ljava/lang/ClassCastException;", "ser_handler"))
+
+    # test/Trap.run(): the two refusals that must be catchable Java
+    # exceptions live in their own DEX method, so each of their tries has this
+    # frame's own encoded catch handler list.
+    trap = Asm(5, 0, 4)
+    trap.label("sysbad_start")
+    trap.const4(0, 1)
+    trap.newarray("[I", 1, 0)
+    trap.const4(0, 1)
+    trap.newarray("[Ljava/lang/String;", 2, 0)
+    trap.const4(3, 0)
+    trap.const4(4, 1)
+    trap.invoke("static", (SYSTEM, "arraycopy",
+                           "(Ljava/lang/Object;ILjava/lang/Object;II)V"), [1, 3, 2, 3, 4])
+    trap.const4(0, 1)
+    trap.sput(0, (TRAP, "copyOk", "I"))
+    trap.label("sysbad_end")
+    trap.goto("sysbad_done")
+    trap.label("sysbad_handler")
+    trap.const4(0, 1)
+    trap.sput(0, (TRAP, "copyBad", "I"))
+    trap.label("sysbad_done")
+
+    trap.label("fmtbad_start")
+    trap.const4(0, 1)
+    trap.newarray("[Ljava/lang/Object;", 1, 0)
+    trap.const4(2, 0)
+    trap.const16(3, 7)
+    trap.invoke("static", (INTBOX, "valueOf", "(I)Ljava/lang/Integer;"), [3])
+    trap.move_result_object(3)
+    trap.aput(3, 1, 2)
+    trap.const_string(2, "%e")
+    trap.invoke("static", (STR, "format",
+                           "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;"), [2, 1])
+    trap.move_result_object(3)
+    trap.const4(0, 1)
+    trap.sput(0, (TRAP, "fmtOk", "I"))
+    trap.label("fmtbad_end")
+    trap.goto("fmtbad_done")
+    trap.label("fmtbad_handler")
+    trap.const4(0, 1)
+    trap.sput(0, (TRAP, "fmtBlocked", "I"))
+    trap.label("fmtbad_done")
+    trap.return_void()
+    trap.tries.append(("sysbad_start", "sysbad_end", "sysbad_handler"))
+    trap.typed.append(("Ljava/lang/ArrayStoreException;", "sysbad_handler"))
+    trap.tries.append(("fmtbad_start", "fmtbad_end", "fmtbad_handler"))
+    trap.typed.append(("Ljava/util/UnknownFormatConversionException;", "fmtbad_handler"))
+
+    # Startup code's own exceptions: a NumberFormatException from
+    # Integer.parseInt("nope"), an ArrayIndexOutOfBoundsException from a bad
+    # element read, and a NullPointerException from a null receiver. Each has
+    # its own try and its typed handler in this frame's own handler list.
+    trap2 = Asm(4, 0, 2)
+    trap2.label("nfe_start")
+    trap2.const_string(0, "nope")
+    trap2.invoke("static", (INTEGER, "parseInt", "(Ljava/lang/String;)I"), [0])
+    trap2.move_result(0)
+    trap2.const4(1, 1)
+    trap2.sput(1, (TRAP, "nfeOk", "I"))
+    trap2.label("nfe_end")
+    trap2.goto("nfe_done")
+    trap2.label("nfe_handler")
+    trap2.const4(1, 1)
+    trap2.sput(1, (TRAP, "nfeCaught", "I"))
+    trap2.label("nfe_done")
+
+    trap2.label("aio_start")
+    trap2.const4(0, 1)
+    trap2.newarray("[I", 1, 0)
+    trap2.const4(2, 2)
+    trap2.aget(3, 1, 2)
+    trap2.const4(1, 1)
+    trap2.sput(1, (TRAP, "aioOk", "I"))
+    trap2.label("aio_end")
+    trap2.goto("aio_done")
+    trap2.label("aio_handler")
+    trap2.const4(1, 1)
+    trap2.sput(1, (TRAP, "aioCaught", "I"))
+    trap2.label("aio_done")
+
+    trap2.label("nul_start")
+    trap2.const4(0, 0)
+    trap2.invoke("virtual", (STR, "length", "()I"), [0])
+    trap2.move_result(1)
+    trap2.const4(1, 1)
+    trap2.sput(1, (TRAP, "nulOk", "I"))
+    trap2.label("nul_end")
+    trap2.goto("nul_done")
+    trap2.label("nul_handler")
+    trap2.const4(1, 1)
+    trap2.sput(1, (TRAP, "nulCaught", "I"))
+    trap2.label("nul_done")
+    trap2.return_void()
+    trap2.tries.append(("nfe_start", "nfe_end", "nfe_handler"))
+    trap2.typed.append(("Ljava/lang/NumberFormatException;", "nfe_handler"))
+    trap2.tries.append(("aio_start", "aio_end", "aio_handler"))
+    trap2.typed.append(("Ljava/lang/ArrayIndexOutOfBoundsException;", "aio_handler"))
+    trap2.tries.append(("nul_start", "nul_end", "nul_handler"))
+    trap2.typed.append(("Ljava/lang/NullPointerException;", "nul_handler"))
+
+    # ── test/Startup.run(): the everyday Java startup calls ────────────────
+    # Boxed parse/format, String's utilities, java.util.Arrays over real
+    # arrays, Character's ASCII answers, System's properties and the two
+    # PrintStreams. The results land in test/HelloActivity's static fields,
+    # where the C test reads them back through the Java environment.
+    st = Asm(10, 0, 3)
+
+    # Integer.parseInt / Radix / toHexString / toBinaryString / toOctalString
+    st.const_string(0, "42")
+    st.invoke("static", (INTEGER, "parseInt", "(Ljava/lang/String;)I"), [0])
+    st.move_result(0)
+    st.sput(0, (HELLO, "jParse", "I"))
+    st.const_string(0, "1f")
+    st.const16(1, 16)
+    st.invoke("static", (INTEGER, "parseInt", "(Ljava/lang/String;I)I"), [0, 1])
+    st.move_result(0)
+    st.sput(0, (HELLO, "jRadix", "I"))
+    st.const16(0, 255)
+    st.invoke("static", (INTEGER, "toHexString", "(I)Ljava/lang/String;"), [0])
+    st.move_result_object(0)
+    st.sput_object(0, (HELLO, "jHex", STR))
+    st.const16(0, 10)
+    st.invoke("static", (INTEGER, "toBinaryString", "(I)Ljava/lang/String;"), [0])
+    st.move_result_object(0)
+    st.sput_object(0, (HELLO, "jBin", STR))
+    st.const16(0, 8)
+    st.invoke("static", (INTEGER, "toOctalString", "(I)Ljava/lang/String;"), [0])
+    st.move_result_object(0)
+    st.sput_object(0, (HELLO, "jOct", STR))
+
+    # Long.parseLong and Long.toHexString
+    st.const_string(0, "9000000000")
+    st.invoke("static", (LONGBOX, "parseLong", "(Ljava/lang/String;)J"), [0])
+    st.move_result_wide(0)
+    st.sput_wide(0, (HELLO, "jLong", "J"))
+    st.const_wide16(0, 255)
+    st.invoke("static", (LONGBOX, "toHexString", "(J)Ljava/lang/String;"), [0, 1])
+    st.move_result_object(2)
+    st.sput_object(2, (HELLO, "jLongHex", STR))
+
+    # Double.parseDouble trims; Double.toString writes the value back
+    st.const_string(0, " 2.5 ")
+    st.invoke("static", (DBLBOX, "parseDouble", "(Ljava/lang/String;)D"), [0])
+    st.move_result_wide(0)
+    st.invoke("static", (DBLBOX, "toString", "(D)Ljava/lang/String;"), [0, 1])
+    st.move_result_object(2)
+    st.sput_object(2, (HELLO, "jDblText", STR))
+
+    # Float.toString of a float constant (1.5f = 0x3fc00000)
+    st.const32(0, 0x3FC00000)
+    st.invoke("static", (FLTBOX, "toString", "(F)Ljava/lang/String;"), [0])
+    st.move_result_object(2)
+    st.sput_object(2, (HELLO, "jFltText", STR))
+
+    # Boolean.parseBoolean
+    st.const_string(0, "TRUE")
+    st.invoke("static", (BOOLBOX, "parseBoolean", "(Ljava/lang/String;)Z"), [0])
+    st.move_result(1)
+    st.sput(1, (HELLO, "jBoolParse", "I"))
+
+    # String.trim / case / compareToIgnoreCase / equalsIgnoreCase / repeat
+    st.const_string(0, "  hi  ")
+    st.invoke("virtual", (STR, "trim", "()Ljava/lang/String;"), [0])
+    st.move_result_object(0)
+    st.sput_object(0, (HELLO, "jTrim", STR))
+    st.const_string(0, "abc")
+    st.invoke("virtual", (STR, "toUpperCase", "()Ljava/lang/String;"), [0])
+    st.move_result_object(0)
+    st.sput_object(0, (HELLO, "jUpper", STR))
+    st.const_string(0, "ABC")
+    st.const_string(1, "abc")
+    st.invoke("virtual", (STR, "compareToIgnoreCase", "(Ljava/lang/String;)I"), [0, 1])
+    st.move_result(2)
+    st.sput(2, (HELLO, "jCmpIC", "I"))
+    st.const_string(0, "AbC")
+    st.const_string(1, "aBc")
+    st.invoke("virtual", (STR, "equalsIgnoreCase", "(Ljava/lang/String;)Z"), [0, 1])
+    st.move_result(2)
+    st.sput(2, (HELLO, "jEqIC", "I"))
+    st.const_string(0, "ab")
+    st.const4(1, 3)
+    st.invoke("virtual", (STR, "repeat", "(I)Ljava/lang/String;"), [0, 1])
+    st.move_result_object(0)
+    st.sput_object(0, (HELLO, "jRepeat", STR))
+
+    # indexOf(int), indexOf(int,int), lastIndexOf(int), startsWith(String,int)
+    st.const_string(0, "banana")
+    st.const16(1, 110)
+    st.invoke("virtual", (STR, "indexOf", "(I)I"), [0, 1])
+    st.move_result(1)
+    st.sput(1, (HELLO, "jIdx", "I"))
+    st.const_string(0, "banana")
+    st.const16(1, 110)
+    st.const4(2, 3)
+    st.invoke("virtual", (STR, "indexOf", "(II)I"), [0, 1, 2])
+    st.move_result(1)
+    st.sput(1, (HELLO, "jIdxFrom", "I"))
+    st.const_string(0, "banana")
+    st.const16(1, 97)
+    st.invoke("virtual", (STR, "lastIndexOf", "(I)I"), [0, 1])
+    st.move_result(1)
+    st.sput(1, (HELLO, "jLastIdx", "I"))
+    st.const_string(0, "hello")
+    st.const_string(1, "llo")
+    st.const4(2, 2)
+    st.invoke("virtual", (STR, "startsWith", "(Ljava/lang/String;I)Z"), [0, 1, 2])
+    st.move_result(3)
+    st.sput(3, (HELLO, "jStartsAt", "I"))
+
+    # split: "a,b,c".split(",") and the two-argument limit form
+    st.const_string(0, "a,b,c")
+    st.const_string(1, ",")
+    st.invoke("virtual", (STR, "split", "(Ljava/lang/String;)[Ljava/lang/String;"), [0, 1])
+    st.move_result_object(0)
+    st.arraylength(1, 0)
+    st.sput(1, (HELLO, "jSplitCount", "I"))
+    st.const4(1, 0)
+    st.aget_object(2, 0, 1)
+    st.sput_object(2, (HELLO, "jSplitFirst", STR))
+    st.const_string(0, "a,b,c")
+    st.const_string(1, ",")
+    st.const4(2, 2)
+    st.invoke("virtual", (STR, "split", "(Ljava/lang/String;I)[Ljava/lang/String;"), [0, 1, 2])
+    st.move_result_object(0)
+    st.arraylength(1, 0)
+    st.sput(1, (HELLO, "jSplitLimit", "I"))
+
+    # int[] a = {3,1,2}; Arrays.sort(a)
+    st.const4(0, 3)
+    st.newarray("[I", 1, 0)
+    st.const4(2, 0)
+    st.const4(3, 3)
+    st.aput_int(3, 1, 2)
+    st.const4(2, 1)
+    st.const4(3, 1)
+    st.aput_int(3, 1, 2)
+    st.const4(2, 2)
+    st.const4(3, 2)
+    st.aput_int(3, 1, 2)
+    st.invoke("static", (ARRAYS, "sort", "([I)V"), [1])
+    st.const4(2, 0)
+    st.aget(3, 1, 2)
+    st.sput(3, (HELLO, "jSortFirst", "I"))
+    st.const4(2, 2)
+    st.aget(3, 1, 2)
+    st.sput(3, (HELLO, "jSortLast", "I"))
+
+    # int[] b = new int[3]; Arrays.fill(b, 7)
+    st.const4(0, 3)
+    st.newarray("[I", 4, 0)
+    st.const4(5, 7)
+    st.invoke("static", (ARRAYS, "fill", "([II)V"), [4, 5])
+    st.const4(2, 1)
+    st.aget(3, 4, 2)
+    st.sput(3, (HELLO, "jFill", "I"))
+
+    # Arrays.toString(a).trim().toUpperCase().replace(',', ';')
+    st.invoke("static", (ARRAYS, "toString", "([I)Ljava/lang/String;"), [1])
+    st.move_result_object(0)
+    st.invoke("virtual", (STR, "trim", "()Ljava/lang/String;"), [0])
+    st.move_result_object(0)
+    st.invoke("virtual", (STR, "toUpperCase", "()Ljava/lang/String;"), [0])
+    st.move_result_object(0)
+    st.const16(2, 44)
+    st.const16(3, 59)
+    st.invoke("virtual", (STR, "replace", "(CC)Ljava/lang/String;"), [0, 2, 3])
+    st.move_result_object(0)
+    st.sput_object(0, (HELLO, "jJoin", STR))
+
+    # Arrays.copyOf / copyOfRange / equals
+    st.const4(2, 5)
+    st.invoke("static", (ARRAYS, "copyOf", "([II)[I"), [1, 2])
+    st.move_result_object(4)
+    st.arraylength(3, 4)
+    st.sput(3, (HELLO, "jCopyLen", "I"))
+    st.const4(2, 2)
+    st.invoke("static", (ARRAYS, "copyOf", "([II)[I"), [1, 2])
+    st.move_result_object(4)
+    st.const4(3, 1)
+    st.aget(5, 4, 3)
+    st.sput(5, (HELLO, "jCopyVal", "I"))
+    st.const4(2, 1)
+    st.const4(3, 3)
+    st.invoke("static", (ARRAYS, "copyOfRange", "([III)[I"), [1, 2, 3])
+    st.move_result_object(4)
+    st.invoke("static", (ARRAYS, "toString", "([I)Ljava/lang/String;"), [4])
+    st.move_result_object(0)
+    st.sput_object(0, (HELLO, "jRangeText", STR))
+    st.const4(0, 3)
+    st.newarray("[I", 4, 0)
+    st.const4(2, 0)
+    st.const4(3, 1)
+    st.aput_int(3, 4, 2)
+    st.const4(2, 1)
+    st.const4(3, 2)
+    st.aput_int(3, 4, 2)
+    st.const4(2, 2)
+    st.const4(3, 3)
+    st.aput_int(3, 4, 2)
+    st.invoke("static", (ARRAYS, "equals", "([I[I)Z"), [1, 4])
+    st.move_result(3)
+    st.sput(3, (HELLO, "jEqArrays", "I"))
+
+    # Arrays.toString of other kinds: char[], boolean[], Object[]
+    st.const4(0, 2)
+    st.newarray("[C", 1, 0)
+    st.const16(2, 120)
+    st.const4(3, 0)
+    st.aput_int(2, 1, 3)
+    st.const16(2, 121)
+    st.const4(3, 1)
+    st.aput_int(2, 1, 3)
+    st.invoke("static", (ARRAYS, "toString", "([C)Ljava/lang/String;"), [1])
+    st.move_result_object(0)
+    st.sput_object(0, (HELLO, "jCharArr", STR))
+    st.const4(0, 2)
+    st.newarray("[Z", 1, 0)
+    st.const4(2, 0)
+    st.const4(3, 1)
+    st.aput_int(3, 1, 2)
+    st.const4(2, 1)
+    st.const4(3, 0)
+    st.aput_int(3, 1, 2)
+    st.invoke("static", (ARRAYS, "toString", "([Z)Ljava/lang/String;"), [1])
+    st.move_result_object(0)
+    st.sput_object(0, (HELLO, "jBoolArr", STR))
+
+    # String[] sorted by Arrays.sort(Object[]) and printed by toString
+    st.const4(0, 3)
+    st.newarray("[Ljava/lang/String;", 1, 0)
+    st.const_string(2, "b")
+    st.const4(3, 0)
+    st.aput(2, 1, 3)
+    st.const_string(2, "a")
+    st.const4(3, 1)
+    st.aput(2, 1, 3)
+    st.const_string(2, "c")
+    st.const4(3, 2)
+    st.aput(2, 1, 3)
+    st.invoke("static", (ARRAYS, "sort", "([Ljava/lang/Object;)V"), [1])
+    st.invoke("static", (ARRAYS, "toString", "([Ljava/lang/Object;)Ljava/lang/String;"), [1])
+    st.move_result_object(0)
+    st.sput_object(0, (HELLO, "jStrSort", STR))
+
+    # Character: the ASCII classes and the case mapping
+    st.const16(0, 55)
+    st.invoke("static", (CHARACTER, "isDigit", "(C)Z"), [0])
+    st.move_result(1)
+    st.sput(1, (HELLO, "jCharDigit", "I"))
+    st.const16(0, 120)
+    st.invoke("static", (CHARACTER, "isLetter", "(C)Z"), [0])
+    st.move_result(1)
+    st.sput(1, (HELLO, "jCharLetter", "I"))
+    st.const16(0, 9)
+    st.invoke("static", (CHARACTER, "isWhitespace", "(C)Z"), [0])
+    st.move_result(1)
+    st.sput(1, (HELLO, "jCharSpace", "I"))
+    st.const16(0, 113)
+    st.invoke("static", (CHARACTER, "toUpperCase", "(C)C"), [0])
+    st.move_result(0)
+    st.invoke("static", (CHARACTER, "toString", "(C)Ljava/lang/String;"), [0])
+    st.move_result_object(1)
+    st.sput_object(1, (HELLO, "jCharUpper", STR))
+    st.const16(0, 65)
+    st.const16(1, 16)
+    st.invoke("static", (CHARACTER, "digit", "(CI)I"), [0, 1])
+    st.move_result(2)
+    st.sput(2, (HELLO, "jCharDigitVal", "I"))
+
+    # System.getProperty for the keys startup code reads
+    st.const_string(0, "line.separator")
+    st.invoke("static", (SYSTEM, "getProperty", "(Ljava/lang/String;)Ljava/lang/String;"), [0])
+    st.move_result_object(1)
+    st.const_string(2, "\n")
+    st.invoke("virtual", (STR, "equals", "(Ljava/lang/Object;)Z"), [1, 2])
+    st.move_result(3)
+    st.sput(3, (HELLO, "jProp", "I"))
+    st.const_string(0, "file.separator")
+    st.invoke("static", (SYSTEM, "getProperty", "(Ljava/lang/String;)Ljava/lang/String;"), [0])
+    st.move_result_object(1)
+    st.sput_object(1, (HELLO, "jPropFile", STR))
+    st.const_string(0, "os.name")
+    st.invoke("static", (SYSTEM, "getProperty", "(Ljava/lang/String;)Ljava/lang/String;"), [0])
+    st.move_result_object(1)
+    st.sput_object(1, (HELLO, "jPropOs", STR))
+
+    # System.out / System.err: sget-object of the static field, then the
+    # virtual print calls the framework's log path answers.
+    st.sget_object(0, (SYSTEM, "out", PRINTSTREAM))
+    st.const_string(1, "startup: out")
+    st.invoke("virtual", (PRINTSTREAM, "println", "(Ljava/lang/String;)V"), [0, 1])
+    st.const16(1, 42)
+    st.invoke("virtual", (PRINTSTREAM, "println", "(I)V"), [0, 1])
+    st.const4(3, 1)
+    st.sput(3, (HELLO, "jSysOut", "I"))
+    st.sget_object(0, (SYSTEM, "err", PRINTSTREAM))
+    st.const_string(1, "startup: err")
+    st.invoke("virtual", (PRINTSTREAM, "println", "(Ljava/lang/String;)V"), [0, 1])
+    st.invoke("virtual", (PRINTSTREAM, "flush", "()V"), [0])
+    st.const4(3, 1)
+    st.sput(3, (HELLO, "jSysErr", "I"))
+    st.return_void()
+
+    d.add_class(STARTUP, OBJ, 1, [], [], [
+        ("run", "()V", 0x9, st),
+    ])
+
+    d.add_class(TRAP, OBJ, 1, [
+        ("copyOk", "I", None),
+        ("copyBad", "I", None),
+        ("fmtOk", "I", None),
+        ("fmtBlocked", "I", None),
+        ("nfeOk", "I", None),
+        ("nfeCaught", "I", None),
+        ("aioOk", "I", None),
+        ("aioCaught", "I", None),
+        ("nulOk", "I", None),
+        ("nulCaught", "I", None),
+    ], [], [
+        ("run", "()V", 0x9, trap),
+        ("run2", "()V", 0x9, trap2),
+    ])
 
     helper_init = Asm(2, 1, 1)
     helper_init.invoke("direct", (OBJ, "<init>", "()V"), [1])
@@ -1084,6 +2485,40 @@ def build():
         ("setRemove", "I", None),
         ("setEmpty", "I", None),
         ("setBoxed", "I", None),
+        ("sysMillis", "J", None),
+        ("sysNanos", "J", None),
+        ("sysCopy", "I", None),
+        ("sysCopyText", STR, None),
+        ("sysEnv", STR, None),
+        ("sysEnvAll", "I", None),
+        ("sysBad", "I", None),
+        ("sysBadOk", "I", None),
+        ("sbFmt", STR, None),
+        ("sbIns", STR, None),
+        ("sbInsIdx", "I", None),
+        ("sbSub", STR, None),
+        ("sbBuf", STR, None),
+        ("fmt1", STR, None),
+        ("fmt2", STR, None),
+        ("fmt3", STR, None),
+        ("fmtBlocked", "I", None),
+        ("fmtOk", "I", None),
+        ("listStr", STR, None),
+        ("listIdx", "I", None),
+        ("listIterSize", "I", None),
+        ("listIterGone", "I", None),
+        ("listAfter", STR, None),
+        ("mapStr", STR, None),
+        ("mapKeyList", STR, None),
+        ("mapValues", STR, None),
+        ("mapEntryList", STR, None),
+        ("mapIterSize", "I", None),
+        ("mapIterGone", "I", None),
+        ("boxEq", "I", None),
+        ("boxHash", "I", None),
+        ("boxEqCross", "I", None),
+        ("dblText", STR, None),
+        ("fltText", STR, None),
         ("setIterHas", "I", None),
         ("setIterDone", "I", None),
         ("setCleared", "I", None),
@@ -1091,8 +2526,172 @@ def build():
         ("setExhaust", "I", None),
         ("rangeCount", "I", None),
         ("switchHit", "I", None),
+        ("lambdaTicked", "I", None),
+        ("lambdaApplied", "I", None),
+        ("lambdaAgain", "I", None),
+        ("lambdaUsed", "I", None),
+        ("lambdaHits", "I", None),
+        ("lambdaLen", "I", None),
+        ("lambdaOk", "I", None),
+        ("lambdaBlocked", "I", None),
+        ("sbText", STR, None),
+        ("sbLen", "I", None),
+        ("sbReversed", STR, None),
+        ("listSize", "I", None),
+        ("listGet", STR, None),
+        ("listHas", "I", None),
+        ("listRemoved", "I", None),
+        ("listAfterRemove", "I", None),
+        ("listIterHas", "I", None),
+        ("listIterNext", STR, None),
+        ("listIterDone", "I", None),
+        ("mapFirst", STR, None),
+        ("mapOld", STR, None),
+        ("mapOver", STR, None),
+        ("mapOverSize", "I", None),
+        ("mapNullGet", STR, None),
+        ("mapHasValue", "I", None),
+        ("mapRemoved", STR, None),
+        ("mapGone", STR, None),
+        ("mapGoneHas", "I", None),
+        ("mapBoxed", STR, None),
+        ("mapBoxHas", "I", None),
+        ("mapLong", STR, None),
+        ("mapLongHas", "I", None),
+        ("mapSameString", STR, None),
+        ("mapSameHas", "I", None),
+        ("mapResized", STR, None),
+        ("mapSize", "I", None),
+        ("mapKeys", "I", None),
+        ("mapEntries", "I", None),
+        ("mapEntryLen", "I", None),
+        ("mapCleared", "I", None),
+        ("mapClearEmpty", "I", None),
+        ("splitCount", "I", None),
+        ("splitFirst", STR, None),
+        ("splitLead", "I", None),
+        ("splitLimit", "I", None),
+        ("splitBlocked", "I", None),
+        ("splitOk", "I", None),
+        ("replacedChar", STR, None),
+        ("replacedSeq", STR, None),
+        ("concatText", STR, None),
+        ("cmpText", "I", None),
+        ("lastText", "I", None),
+        ("indexText", "I", None),
+        ("charsLen", "I", None),
+        ("charsMid", "I", None),
+        ("charText", STR, None),
+        ("intFromText", "I", None),
+        ("longFromText", "I", None),
+        ("hexText", STR, None),
+        ("longText", STR, None),
+        ("boolText", STR, None),
         ("seed", "I", 42),
         ("msg", STR, "hi"),
+        ("mathAbs", "I", None),
+        ("mathAbsMin", "I", None),
+        ("mathMax", "I", None),
+        ("mathMin", "I", None),
+        ("mathFloorDiv", "I", None),
+        ("mathFloorMod", "I", None),
+        ("mathAbsLong", "J", None),
+        ("mathMaxLong", "J", None),
+        ("mathAbsD", "D", None),
+        ("mathCeil", "D", None),
+        ("mathFloor", "D", None),
+        ("mathMaxZero", "D", None),
+        ("mathMinZero", "D", None),
+        ("mathSqrt", "D", None),
+        ("mathPow", "D", None),
+        ("mathSin0", "D", None),
+        ("mathCos0", "D", None),
+        ("mathToDeg", "D", None),
+        ("mathToRad", "D", None),
+        ("mathRoundF", "I", None),
+        ("mathRoundTie", "J", None),
+        ("mathRoundNeg", "J", None),
+        ("mathPiRound", "J", None),
+        ("mathERound", "J", None),
+        ("randInt", "I", None),
+        ("randBound", "I", None),
+        ("randLong", "J", None),
+        ("randDouble", "D", None),
+        ("randFloat", "I", None),
+        ("randBool", "I", None),
+        ("randAgain", "I", None),
+        ("randSeed", "I", None),
+        ("dateNow", "J", None),
+        ("dateText", STR, None),
+        ("dateZero", "J", None),
+        ("dateSet", "J", None),
+        ("bundleCount", "I", None),
+        ("bundleBig", "J", None),
+        ("bundleName", STR, None),
+        ("bundleKey", "I", None),
+        ("bundleNoKey", "I", None),
+        ("bundleDefault", "I", None),
+        ("bundleStrDefault", STR, None),
+        ("bundleLongDefault", "J", None),
+        ("bundleBool", "I", None),
+        ("bundleFloat", "F", None),
+        ("bundleDouble", "D", None),
+        ("bundleArrLen", "I", None),
+        ("bundleArr", STR, None),
+        ("bundleSize", "I", None),
+        ("bundleSerializable", STR, None),
+        ("serializeOk", "I", None),
+        ("serializeBlocked", "I", None),
+        ("intentCount", "I", None),
+        ("intentName", STR, None),
+        ("intentHas", "I", None),
+        ("intentNoHas", "I", None),
+        ("intentDefault", "I", None),
+        ("extrasCount", "I", None),
+        ("extrasName", STR, None),
+        ("jParse", "I", None),
+        ("jRadix", "I", None),
+        ("jHex", STR, None),
+        ("jBin", STR, None),
+        ("jOct", STR, None),
+        ("jLong", "J", None),
+        ("jLongHex", STR, None),
+        ("jDblText", STR, None),
+        ("jFltText", STR, None),
+        ("jBoolParse", "I", None),
+        ("jTrim", STR, None),
+        ("jUpper", STR, None),
+        ("jCmpIC", "I", None),
+        ("jEqIC", "I", None),
+        ("jRepeat", STR, None),
+        ("jIdx", "I", None),
+        ("jIdxFrom", "I", None),
+        ("jLastIdx", "I", None),
+        ("jStartsAt", "I", None),
+        ("jSplitCount", "I", None),
+        ("jSplitFirst", STR, None),
+        ("jSplitLimit", "I", None),
+        ("jSortFirst", "I", None),
+        ("jSortLast", "I", None),
+        ("jFill", "I", None),
+        ("jJoin", STR, None),
+        ("jCopyLen", "I", None),
+        ("jCopyVal", "I", None),
+        ("jRangeText", STR, None),
+        ("jEqArrays", "I", None),
+        ("jCharArr", STR, None),
+        ("jBoolArr", STR, None),
+        ("jStrSort", STR, None),
+        ("jCharDigit", "I", None),
+        ("jCharLetter", "I", None),
+        ("jCharSpace", "I", None),
+        ("jCharUpper", STR, None),
+        ("jCharDigitVal", "I", None),
+        ("jProp", "I", None),
+        ("jPropFile", STR, None),
+        ("jPropOs", STR, None),
+        ("jSysOut", "I", None),
+        ("jSysErr", "I", None),
     ], [], [
         ("<init>", "()V", 0x10001, hello_init),
         ("onCreate", "(Landroid/os/Bundle;)V", 0x1, a),
@@ -1106,6 +2705,493 @@ def build():
         ("<init>", "()V", 0x10001, helper2_init),
         ("value", "(I)I", 0x1, helper2_value),
     ])
+    # test.Concat proves invoke-custom end to end: the recipe form and
+    # makeConcat produce the strings StringConcatFactory produces, and the
+    # lambda call site this runtime refuses is caught by the app's own handler
+    # instead of aborting it.
+    concat = Asm(6, 0, 3)
+    concat.const_string(0, "hi")
+    concat.invoke_custom(SITE_RECIPE, [0])
+    concat.move_result_object(2)
+    concat.sput_object(2, (CONCAT, "recipe", STR))
+    concat.const_string(0, "x")
+    concat.const_string(1, "y")
+    concat.invoke_custom(SITE_CONCAT, [0, 1])
+    concat.move_result_object(2)
+    concat.sput_object(2, (CONCAT, "plain", STR))
+    concat.label("try_start")
+    concat.invoke_custom(SITE_LAMBDA, [])
+    concat.move_result_object(2)
+    concat.const4(2, 1)
+    concat.sput(2, (CONCAT, "lambdaOk", "I"))
+    concat.label("try_end")
+    concat.goto("after")
+    concat.label("caught")
+    concat.const4(2, 1)
+    concat.sput(2, (CONCAT, "lambdaBlocked", "I"))
+    concat.label("after")
+    concat.return_void()
+    concat.tries.append(("try_start", "try_end", "caught"))
+    concat.typed.append(("Ljava/lang/UnsupportedOperationException;", "caught"))
+    d.add_class(CONCAT, OBJ, 1, [
+        ("recipe", STR, None),
+        ("plain", STR, None),
+        ("lambdaOk", "I", None),
+        ("lambdaBlocked", "I", None),
+    ], [], [
+        ("run", "()V", 0x9, concat),
+    ])
+
+    # test.Lambdas.run() builds one function object per metafactory shape
+    # (no-capture static, captured argument, captured instance method and a
+    # boxing instance method reference) and invokes each for real; the
+    # altMetafactory call site it also decodes must be refused as a
+    # catchable exception instead of aborting.
+    lambdas = Asm(8, 0, 4)
+    lambdas.invoke_custom(SITE_TICK, [])
+    lambdas.move_result_object(7)
+    lambdas.invoke("interface", (RUNNABLE, "run", "()V"), [7])
+    lambdas.const4(0, 3)
+    lambdas.invoke_custom(SITE_ADD, [0])
+    lambdas.move_result_object(7)
+    lambdas.sput_object(7, (LAMBDAS, "op", OP))
+    lambdas.sget_object(7, (LAMBDAS, "op", OP))
+    lambdas.const4(1, 5)
+    lambdas.invoke("interface", (OP, "apply", "(I)I"), [7, 1])
+    lambdas.move_result(2)
+    lambdas.sput(2, (HELLO, "lambdaApplied", "I"))
+    lambdas.sget_object(7, (LAMBDAS, "op", OP))
+    lambdas.const4(1, 7)
+    lambdas.invoke("interface", (OP, "apply", "(I)I"), [7, 1])
+    lambdas.move_result(2)
+    lambdas.sput(2, (HELLO, "lambdaAgain", "I"))
+    lambdas.sget_object(7, (LAMBDAS, "op", OP))
+    lambdas.const4(1, 1)
+    lambdas.invoke("static", (LAMBDAS, "use", "(Ltest/Op;I)I"), [7, 1])
+    lambdas.move_result(2)
+    lambdas.sput(2, (HELLO, "lambdaUsed", "I"))
+    lambdas.newinst(COUNTER, 0)
+    lambdas.invoke("direct", (COUNTER, "<init>", "()V"), [0])
+    lambdas.invoke_custom(SITE_BUMP, [0])
+    lambdas.move_result_object(7)
+    lambdas.invoke("interface", (RUNNABLE, "run", "()V"), [7])
+    lambdas.invoke_custom(SITE_LENGTH, [])
+    lambdas.move_result_object(7)
+    lambdas.const_string(1, "hello")
+    lambdas.invoke("interface", (FUNCTION, "apply", "(Ljava/lang/Object;)Ljava/lang/Object;"), [7, 1])
+    lambdas.move_result_object(3)
+    lambdas.invoke("virtual", (INTEGER, "intValue", "()I"), [3])
+    lambdas.move_result(2)
+    lambdas.sput(2, (HELLO, "lambdaLen", "I"))
+    lambdas.label("try_start")
+    lambdas.invoke_custom(SITE_LAMBDA, [])
+    lambdas.move_result_object(7)
+    lambdas.const4(2, 1)
+    lambdas.sput(2, (HELLO, "lambdaOk", "I"))
+    lambdas.label("try_end")
+    lambdas.goto("after")
+    lambdas.label("caught")
+    lambdas.const4(2, 1)
+    lambdas.sput(2, (HELLO, "lambdaBlocked", "I"))
+    lambdas.label("after")
+    lambdas.return_void()
+    lambdas.tries.append(("try_start", "try_end", "caught"))
+    lambdas.typed.append(("Ljava/lang/UnsupportedOperationException;", "caught"))
+
+    lambdas_tick = Asm(2, 0, 0)
+    lambdas_tick.const4(0, 1)
+    lambdas_tick.sput(0, (HELLO, "lambdaTicked", "I"))
+    lambdas_tick.return_void()
+
+    lambdas_add = Asm(3, 2, 0)
+    lambdas_add.add_int(0, 1, 2)
+    lambdas_add.return_(0)
+
+    lambdas_use = Asm(3, 2, 2)
+    lambdas_use.invoke("interface", (OP, "apply", "(I)I"), [1, 2])
+    lambdas_use.move_result(0)
+    lambdas_use.return_(0)
+
+    counter_init = Asm(1, 1, 1)
+    counter_init.invoke("direct", (OBJ, "<init>", "()V"), [0])
+    counter_init.return_void()
+
+    counter_bump = Asm(3, 1, 0)
+    counter_bump.sget(0, (HELLO, "lambdaHits", "I"))
+    counter_bump.const4(1, 1)
+    counter_bump.add2(0, 1)
+    counter_bump.sput(0, (HELLO, "lambdaHits", "I"))
+    counter_bump.return_void()
+
+    d.add_class(LAMBDAS, OBJ, 1, [
+        ("op", OP, None),
+    ], [], [
+        ("run", "()V", 0x9, lambdas),
+        ("tick", "()V", 0x9, lambdas_tick),
+        ("add", "(II)I", 0x9, lambdas_add),
+        ("use", "(Ltest/Op;I)I", 0x9, lambdas_use),
+    ])
+    d.add_class(COUNTER, OBJ, 1, [], [], [
+        ("<init>", "()V", 0x10001, counter_init),
+        ("bump", "()V", 0x1, counter_bump),
+    ])
+    d.add_class(OP, OBJ, 0x601, [], [], [
+        ("apply", "(I)I", 0x401, None),
+    ])
+
+    # StringBuilder and ArrayList are real framework classes now, so Kotlin's
+    # "a $b" templates, `new StringBuilder()` + append/toString and a list's
+    # add/get/size/contains/remove/iterator run instead of answering null.
+    texts = Asm(8, 0, 3)
+    texts.newinst("java/lang/StringBuilder", 0)
+    texts.invoke("direct", ("java/lang/StringBuilder", "<init>", "()V"), [0])
+    texts.const_string(1, "ab")
+    texts.invoke("virtual", ("java/lang/StringBuilder", "append",
+                            "(Ljava/lang/String;)Ljava/lang/StringBuilder;"), [0, 1])
+    texts.move_result_object(0)
+    texts.const16(1, 65)
+    texts.invoke("virtual", ("java/lang/StringBuilder", "append",
+                            "(C)Ljava/lang/StringBuilder;"), [0, 1])
+    texts.move_result_object(0)
+    texts.const4(1, 7)
+    texts.invoke("virtual", ("java/lang/StringBuilder", "append",
+                            "(I)Ljava/lang/StringBuilder;"), [0, 1])
+    texts.move_result_object(0)
+    texts.invoke("virtual", ("java/lang/StringBuilder", "toString", "()Ljava/lang/String;"), [0])
+    texts.move_result_object(2)
+    texts.sput_object(2, (HELLO, "sbText", STR))
+    texts.invoke("virtual", ("java/lang/StringBuilder", "length", "()I"), [0])
+    texts.move_result(2)
+    texts.sput(2, (HELLO, "sbLen", "I"))
+    texts.invoke("virtual", ("java/lang/StringBuilder", "reverse",
+                            "()Ljava/lang/StringBuilder;"), [0])
+    texts.move_result_object(0)
+    texts.invoke("virtual", ("java/lang/StringBuilder", "toString", "()Ljava/lang/String;"), [0])
+    texts.move_result_object(2)
+    texts.sput_object(2, (HELLO, "sbReversed", STR))
+
+    texts.newinst("java/util/ArrayList", 0)
+    texts.invoke("direct", ("java/util/ArrayList", "<init>", "()V"), [0])
+    texts.const_string(1, "hi")
+    texts.invoke("virtual", ("java/util/ArrayList", "add", "(Ljava/lang/Object;)Z"), [0, 1])
+    texts.const_string(1, "yo")
+    texts.invoke("virtual", ("java/util/ArrayList", "add", "(Ljava/lang/Object;)Z"), [0, 1])
+    texts.invoke("virtual", ("java/util/ArrayList", "size", "()I"), [0])
+    texts.move_result(2)
+    texts.sput(2, (HELLO, "listSize", "I"))
+    texts.const4(1, 1)
+    texts.invoke("virtual", ("java/util/ArrayList", "get", "(I)Ljava/lang/Object;"), [0, 1])
+    texts.move_result_object(2)
+    texts.sput_object(2, (HELLO, "listGet", STR))
+    texts.const_string(1, "hi")
+    texts.invoke("virtual", ("java/util/ArrayList", "contains", "(Ljava/lang/Object;)Z"), [0, 1])
+    texts.move_result(2)
+    texts.sput(2, (HELLO, "listHas", "I"))
+    texts.const_string(1, "hi")
+    texts.invoke("virtual", ("java/util/ArrayList", "remove", "(Ljava/lang/Object;)Z"), [0, 1])
+    texts.move_result(2)
+    texts.sput(2, (HELLO, "listRemoved", "I"))
+    texts.invoke("virtual", ("java/util/ArrayList", "size", "()I"), [0])
+    texts.move_result(2)
+    texts.sput(2, (HELLO, "listAfterRemove", "I"))
+    texts.invoke("virtual", ("java/util/ArrayList", "iterator", "()Ljava/util/Iterator;"), [0])
+    texts.move_result_object(3)
+    texts.invoke("virtual", ("java/util/Iterator", "hasNext", "()Z"), [3])
+    texts.move_result(2)
+    texts.sput(2, (HELLO, "listIterHas", "I"))
+    texts.invoke("virtual", ("java/util/Iterator", "next", "()Ljava/lang/Object;"), [3])
+    texts.move_result_object(2)
+    texts.sput_object(2, (HELLO, "listIterNext", STR))
+    texts.invoke("virtual", ("java/util/Iterator", "hasNext", "()Z"), [3])
+    texts.move_result(2)
+    texts.sput(2, (HELLO, "listIterDone", "I"))
+
+    # String's text helpers and the boxed parse/format helpers a startup
+    # uses: split on a literal separator (a regular expression is a
+    # catchable refusal), replace both forms, concat, compareTo,
+    # lastIndexOf, indexOf from an index, toCharArray, and the
+    # Integer/Long/Boolean conversions.
+    texts.const_string(1, "a,b,,")
+    texts.const_string(2, ",")
+    texts.invoke("virtual", ("java/lang/String", "split", "(Ljava/lang/String;)[Ljava/lang/String;"), [1, 2])
+    texts.move_result_object(4)
+    texts.arraylength(5, 4)
+    texts.sput(5, (HELLO, "splitCount", "I"))
+    texts.const4(5, 0)
+    texts.aget_object(3, 4, 5)
+    texts.sput_object(3, (HELLO, "splitFirst", STR))
+    texts.const_string(1, ",a,b")
+    texts.const_string(2, ",")
+    texts.invoke("virtual", ("java/lang/String", "split", "(Ljava/lang/String;)[Ljava/lang/String;"), [1, 2])
+    texts.move_result_object(4)
+    texts.arraylength(5, 4)
+    texts.sput(5, (HELLO, "splitLead", "I"))
+    texts.const_string(1, "a,b,,")
+    texts.const_string(2, ",")
+    texts.const4(3, -1)
+    texts.invoke("virtual", ("java/lang/String", "split", "(Ljava/lang/String;I)[Ljava/lang/String;"),
+                 [1, 2, 3])
+    texts.move_result_object(4)
+    texts.arraylength(5, 4)
+    texts.sput(5, (HELLO, "splitLimit", "I"))
+    texts.const_string(1, "a1b")
+    texts.const_string(2, "\\d")
+    texts.label("split_try")
+    texts.invoke("virtual", ("java/lang/String", "split", "(Ljava/lang/String;)[Ljava/lang/String;"), [1, 2])
+    texts.move_result_object(3)
+    texts.const4(3, 0)
+    texts.sput(3, (HELLO, "splitOk", "I"))
+    texts.label("split_end")
+    texts.goto("split_after")
+    texts.label("split_handler")
+    texts.const4(3, 1)
+    texts.sput(3, (HELLO, "splitBlocked", "I"))
+    texts.label("split_after")
+    texts.const_string(1, "Hello")
+    texts.const16(2, 108)
+    texts.const16(3, 76)
+    texts.invoke("virtual", ("java/lang/String", "replace", "(CC)Ljava/lang/String;"), [1, 2, 3])
+    texts.move_result_object(3)
+    texts.sput_object(3, (HELLO, "replacedChar", STR))
+    texts.const_string(1, "Hello")
+    texts.const_string(2, "ll")
+    texts.const_string(3, "LL")
+    texts.invoke("virtual", ("java/lang/String", "replace",
+                             "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;"),
+                 [1, 2, 3])
+    texts.move_result_object(3)
+    texts.sput_object(3, (HELLO, "replacedSeq", STR))
+    texts.const_string(1, "ab")
+    texts.const_string(2, "cd")
+    texts.invoke("virtual", ("java/lang/String", "concat", "(Ljava/lang/String;)Ljava/lang/String;"),
+                 [1, 2])
+    texts.move_result_object(3)
+    texts.sput_object(3, (HELLO, "concatText", STR))
+    texts.const_string(1, "apple")
+    texts.const_string(2, "banana")
+    texts.invoke("virtual", ("java/lang/String", "compareTo", "(Ljava/lang/String;)I"), [1, 2])
+    texts.move_result(3)
+    texts.sput(3, (HELLO, "cmpText", "I"))
+    texts.const_string(1, "Hello")
+    texts.const_string(2, "l")
+    texts.invoke("virtual", ("java/lang/String", "lastIndexOf", "(Ljava/lang/String;)I"), [1, 2])
+    texts.move_result(3)
+    texts.sput(3, (HELLO, "lastText", "I"))
+    texts.const_string(1, "Hello")
+    texts.const_string(2, "l")
+    texts.const4(3, 3)
+    texts.invoke("virtual", ("java/lang/String", "indexOf", "(Ljava/lang/String;I)I"), [1, 2, 3])
+    texts.move_result(3)
+    texts.sput(3, (HELLO, "indexText", "I"))
+    texts.const_string(1, "abc")
+    texts.invoke("virtual", ("java/lang/String", "toCharArray", "()[C"), [1])
+    texts.move_result_object(4)
+    texts.arraylength(5, 4)
+    texts.sput(5, (HELLO, "charsLen", "I"))
+    texts.const4(5, 1)
+    texts.aget(3, 4, 5)
+    texts.sput(3, (HELLO, "charsMid", "I"))
+    texts.const16(1, 90)
+    texts.invoke("static", ("java/lang/String", "valueOf", "(C)Ljava/lang/String;"), [1])
+    texts.move_result_object(3)
+    texts.sput_object(3, (HELLO, "charText", STR))
+    texts.const_string(1, "42")
+    texts.invoke("static", (INTEGER, "valueOf", "(Ljava/lang/String;)Ljava/lang/Integer;"), [1])
+    texts.move_result_object(3)
+    texts.invoke("virtual", (INTEGER, "intValue", "()I"), [3])
+    texts.move_result(3)
+    texts.sput(3, (HELLO, "intFromText", "I"))
+    texts.const_string(1, "-7")
+    texts.invoke("static", ("Ljava/lang/Long;", "valueOf", "(Ljava/lang/String;)Ljava/lang/Long;"), [1])
+    texts.move_result_object(3)
+    texts.invoke("virtual", ("Ljava/lang/Long;", "intValue", "()I"), [3])
+    texts.move_result(3)
+    texts.sput(3, (HELLO, "longFromText", "I"))
+    texts.const16(1, 255)
+    texts.invoke("static", (INTEGER, "toHexString", "(I)Ljava/lang/String;"), [1])
+    texts.move_result_object(3)
+    texts.sput_object(3, (HELLO, "hexText", STR))
+    texts.const_wide16(4, 9)
+    texts.invoke("static", ("Ljava/lang/Long;", "toString", "(J)Ljava/lang/String;"), [4, 5])
+    texts.move_result_object(3)
+    texts.sput_object(3, (HELLO, "longText", STR))
+    texts.const4(1, 1)
+    texts.invoke("static", ("Ljava/lang/Boolean;", "toString", "(Z)Ljava/lang/String;"), [1])
+    texts.move_result_object(3)
+    texts.sput_object(3, (HELLO, "boolText", STR))
+    texts.return_void()
+    texts.tries.append(("split_try", "split_end", "split_handler"))
+    texts.typed.append(("Ljava/lang/UnsupportedOperationException;", "split_handler"))
+    d.add_class(TEXTS, OBJ, 1, [], [], [
+        ("run", "()V", 0x9, texts),
+    ])
+
+    # java.util.HashMap is a real framework class now, so a map a startup
+    # builds in onCreate answers its previous value from put, its stored
+    # values from get, and iterates the keys and entries that are in it.
+    PUT = "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"
+    GET = "(Ljava/lang/Object;)Ljava/lang/Object;"
+    maps = Asm(10, 0, 3)
+    maps.newinst("java/util/HashMap", 0)
+    maps.invoke("direct", (HMAP, "<init>", "()V"), [0])
+    maps.const_string(1, "one")
+    maps.const_string(2, "1")
+    maps.invoke("virtual", (HMAP, "put", PUT), [0, 1, 2])
+    maps.move_result_object(3)
+    maps.sput_object(3, (HELLO, "mapFirst", STR))
+    maps.const_string(1, "one")
+    maps.const_string(2, "uno")
+    maps.invoke("virtual", (HMAP, "put", PUT), [0, 1, 2])
+    maps.move_result_object(3)
+    maps.sput_object(3, (HELLO, "mapOld", STR))
+    maps.const_string(1, "one")
+    maps.invoke("virtual", (HMAP, "get", GET), [0, 1])
+    maps.move_result_object(3)
+    maps.sput_object(3, (HELLO, "mapOver", STR))
+    maps.invoke("virtual", (HMAP, "size", "()I"), [0])
+    maps.move_result(3)
+    maps.sput(3, (HELLO, "mapOverSize", "I"))
+    # a null key is one key, as HashMap allows
+    maps.const4(1, 0)
+    maps.const_string(2, "n")
+    maps.invoke("virtual", (HMAP, "put", PUT), [0, 1, 2])
+    maps.move_result_object(3)
+    maps.const4(1, 0)
+    maps.invoke("virtual", (HMAP, "get", GET), [0, 1])
+    maps.move_result_object(3)
+    maps.sput_object(3, (HELLO, "mapNullGet", STR))
+    maps.const_string(1, "n")
+    maps.invoke("virtual", (HMAP, "containsValue", "(Ljava/lang/Object;)Z"), [0, 1])
+    maps.move_result(3)
+    maps.sput(3, (HELLO, "mapHasValue", "I"))
+    # remove answers the removed value, then the key is gone
+    maps.const_string(1, "one")
+    maps.invoke("virtual", (HMAP, "remove", GET), [0, 1])
+    maps.move_result_object(3)
+    maps.sput_object(3, (HELLO, "mapRemoved", STR))
+    maps.const_string(1, "one")
+    maps.invoke("virtual", (HMAP, "get", GET), [0, 1])
+    maps.move_result_object(3)
+    maps.sput_object(3, (HELLO, "mapGone", STR))
+    maps.const_string(1, "one")
+    maps.invoke("virtual", (HMAP, "containsKey", "(Ljava/lang/Object;)Z"), [0, 1])
+    maps.move_result(3)
+    maps.sput(3, (HELLO, "mapGoneHas", "I"))
+    # boxed keys compare by value, and an equal Long is a different key
+    maps.const4(1, 7)
+    maps.invoke("static", (INTEGER, "valueOf", "(I)Ljava/lang/Integer;"), [1])
+    maps.move_result_object(1)
+    maps.const_string(2, "seven")
+    maps.invoke("virtual", (HMAP, "put", PUT), [0, 1, 2])
+    maps.move_result_object(3)
+    maps.const4(1, 7)
+    maps.invoke("static", (INTEGER, "valueOf", "(I)Ljava/lang/Integer;"), [1])
+    maps.move_result_object(1)
+    maps.invoke("virtual", (HMAP, "containsKey", "(Ljava/lang/Object;)Z"), [0, 1])
+    maps.move_result(3)
+    maps.sput(3, (HELLO, "mapBoxHas", "I"))
+    maps.const4(1, 7)
+    maps.invoke("static", (INTEGER, "valueOf", "(I)Ljava/lang/Integer;"), [1])
+    maps.move_result_object(1)
+    maps.invoke("virtual", (HMAP, "get", GET), [0, 1])
+    maps.move_result_object(3)
+    maps.sput_object(3, (HELLO, "mapBoxed", STR))
+    maps.const_wide16(4, 7)
+    maps.invoke("static", ("Ljava/lang/Long;", "valueOf", "(J)Ljava/lang/Long;"), [4, 5])
+    maps.move_result_object(1)
+    maps.invoke("virtual", (HMAP, "containsKey", "(Ljava/lang/Object;)Z"), [0, 1])
+    maps.move_result(3)
+    maps.sput(3, (HELLO, "mapLongHas", "I"))
+    maps.const_wide16(4, 7)
+    maps.invoke("static", ("Ljava/lang/Long;", "valueOf", "(J)Ljava/lang/Long;"), [4, 5])
+    maps.move_result_object(1)
+    maps.invoke("virtual", (HMAP, "get", GET), [0, 1])
+    maps.move_result_object(3)
+    maps.sput_object(3, (HELLO, "mapLong", STR))
+    # an equal-but-distinct String instance finds the stored entry
+    maps.newinst("java/lang/String", 1)
+    maps.const_string(2, "k")
+    maps.invoke("direct", ("java/lang/String", "<init>", "(Ljava/lang/String;)V"), [1, 2])
+    maps.const_string(2, "v")
+    maps.invoke("virtual", (HMAP, "put", PUT), [0, 1, 2])
+    maps.move_result_object(3)
+    maps.const_string(1, "k")
+    maps.invoke("virtual", (HMAP, "get", GET), [0, 1])
+    maps.move_result_object(3)
+    maps.sput_object(3, (HELLO, "mapSameString", STR))
+    maps.const_string(1, "k")
+    maps.invoke("virtual", (HMAP, "containsKey", "(Ljava/lang/Object;)Z"), [0, 1])
+    maps.move_result(3)
+    maps.sput(3, (HELLO, "mapSameHas", "I"))
+    # twenty keys, past the 16-slot table, must all stay reachable
+    for i in range(20):
+        maps.const16(1, i)  # const4 holds only a four-bit literal
+        maps.invoke("static", (INTEGER, "valueOf", "(I)Ljava/lang/Integer;"), [1])
+        maps.move_result_object(1)
+        maps.const_string(2, "v%d" % i)
+        maps.invoke("virtual", (HMAP, "put", PUT), [0, 1, 2])
+        maps.move_result_object(3)
+    maps.const16(1, 13)  # const4 would sign-extend 13 to -3
+    maps.invoke("static", (INTEGER, "valueOf", "(I)Ljava/lang/Integer;"), [1])
+    maps.move_result_object(1)
+    maps.invoke("virtual", (HMAP, "get", GET), [0, 1])
+    maps.move_result_object(3)
+    maps.sput_object(3, (HELLO, "mapResized", STR))
+    maps.invoke("virtual", (HMAP, "size", "()I"), [0])
+    maps.move_result(3)
+    maps.sput(3, (HELLO, "mapSize", "I"))
+    # keySet() and entrySet() iterate every key and every entry
+    maps.invoke("virtual", (HMAP, "keySet", "()Ljava/util/Set;"), [0])
+    maps.move_result_object(5)
+    maps.invoke("virtual", ("java/util/Set", "iterator", "()Ljava/util/Iterator;"), [5])
+    maps.move_result_object(6)
+    maps.const4(4, 0)
+    maps.const4(7, 0)
+    maps.label("keyloop")
+    maps.invoke("virtual", ("java/util/Iterator", "hasNext", "()Z"), [6])
+    maps.move_result(3)
+    maps.if_("if-eq", 3, 7, "keydone")
+    maps.invoke("virtual", ("java/util/Iterator", "next", "()Ljava/lang/Object;"), [6])
+    maps.move_result_object(3)
+    maps.add8(4, 4, 1)
+    maps.goto("keyloop")
+    maps.label("keydone")
+    maps.sput(4, (HELLO, "mapKeys", "I"))
+    maps.invoke("virtual", (HMAP, "entrySet", "()Ljava/util/Set;"), [0])
+    maps.move_result_object(5)
+    maps.invoke("virtual", ("java/util/Set", "iterator", "()Ljava/util/Iterator;"), [5])
+    maps.move_result_object(6)
+    maps.const4(4, 0)
+    maps.const4(8, 0)
+    maps.const4(7, 0)
+    maps.label("entryloop")
+    maps.invoke("virtual", ("java/util/Iterator", "hasNext", "()Z"), [6])
+    maps.move_result(3)
+    maps.if_("if-eq", 3, 7, "entrydone")
+    maps.invoke("virtual", ("java/util/Iterator", "next", "()Ljava/lang/Object;"), [6])
+    maps.move_result_object(3)
+    maps.invoke("virtual", (MAPENTRY, "getValue", "()Ljava/lang/Object;"), [3])
+    maps.move_result_object(9)
+    maps.invoke("virtual", ("java/lang/String", "length", "()I"), [9])
+    maps.move_result(3)
+    maps.add2(8, 3)
+    maps.add8(4, 4, 1)
+    maps.goto("entryloop")
+    maps.label("entrydone")
+    maps.sput(4, (HELLO, "mapEntries", "I"))
+    maps.sput(8, (HELLO, "mapEntryLen", "I"))
+    maps.invoke("virtual", (HMAP, "clear", "()V"), [0])
+    maps.invoke("virtual", (HMAP, "size", "()I"), [0])
+    maps.move_result(3)
+    maps.sput(3, (HELLO, "mapCleared", "I"))
+    maps.invoke("virtual", (HMAP, "isEmpty", "()Z"), [0])
+    maps.move_result(3)
+    maps.sput(3, (HELLO, "mapClearEmpty", "I"))
+    maps.return_void()
+    d.add_class(MAPS, OBJ, 1, [], [], [
+        ("run", "()V", 0x9, maps),
+    ])
+
     d.add_class(BOOM, OBJ, 1, [("x", "I", None)], [], [
         ("<clinit>", "()V", 0x8, boom_clinit),
     ])

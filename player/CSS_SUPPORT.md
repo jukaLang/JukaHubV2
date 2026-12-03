@@ -404,9 +404,10 @@ gap, not a silent promise.
   smaller; other `font-variant` sub-properties are ignored.
 - `text-shadow`: the first visible layer's offset and colour; its blur only
   softens the alpha.
-- `box-shadow`: the first visible outer layer, with its offset, blur (a soft
-  falloff of layered translucent rects, up to 96 device px) and spread. Inset
-  layers are skipped.
+- `box-shadow`: every visible outer layer, up to four, painted in CSS order
+  (the first on top), each with its offset, blur (a soft falloff of layered
+  translucent rects, up to 96 device px) and spread. Inset layers are skipped:
+  they paint inside the box, which this reader does not model.
 - Borders in `solid`, `dashed`, `dotted`, `double`, `none` and `hidden`
   styles; border width and colour; outlines as a separate box edge with
   `outline-offset`; list styles and list-style none. The logical spellings
@@ -524,10 +525,14 @@ gap, not a silent promise.
   body, tables, rows and cells, `hspace`/`vspace` on images, `<font color
   size face>`, and `<body text link bgcolor background>`.
 - Replaced/media: `img`, `picture`/`source`, `svg`, `hr`, `video`, `audio`,
-  `iframe` embeds. `canvas`, `object`, `embed`, an `<svg>` with nothing to
-  draw but a background or border, and media without a playable source keep
-  a real placeholder box with their resolved width, height, background and
-  border. Their fallback content is not interpreted.
+  `iframe` embeds, and a CAPTCHA widget in one (reCAPTCHA, hCaptcha,
+  Turnstile, Arkose, GeeTest, Yandex SmartCaptcha, a page's own captcha) or in
+  the container the service's script fills (`div` with `class="g-recaptcha"`,
+  `"h-captcha"` or `"cf-turnstile"`), which keeps the widget's Chrome-sized
+  box with the service named inside it instead of the embed link. `canvas`, `object`, `embed`, an `<svg>` with
+  nothing to draw but a background or border, and media without a playable
+  source keep a real placeholder box with their resolved width, height,
+  background and border. Their fallback content is not interpreted.
 - Forms: `input` (text/password/checkbox/radio/submit/range/etc.), `textarea`,
   `select`/`option`, `button`, `label`, `legend`, `output`, `progress`, `meter`.
   A text field, textarea or select keeps the border and `border-radius` its
@@ -571,7 +576,7 @@ mistaken for working CSS.
 | `position: sticky` | Kept in normal flow and pinned as a copy of the element's whole subtree (a header's logo, menu and buttons, its floats and positioned children) once it scrolls past its inset, until its containing block (a table for a header cell) scrolls away; `bottom` alone sticks to the bottom edge. A bar taller than the view, or taller than two fifths of it across most of the width, scrolls; links in the pinned copy are reached at the bar's place in the page, and nested scroll containers are not modelled. |
 | `position: fixed` too big to pin, and boxes covering the screen | A fixed box taller than the view, or most of it across most of the width (a drawer, a consent panel), scrolls with the page (one on the bottom edge after its last line). A fixed box, or an absolute one with no positioned ancestor (a positioned `<html>`/`<body>` counts as none), that covers the whole screen (`inset: 0`, or most of the viewport both ways: a modal backdrop, a cookie wall) keeps its child blocks in the flow, since the reader cannot press its close button; only its own text is a layer. A positioned box inside another (a close button at a dialog's corner, a badge on a positioned card, a dropdown under a fixed header), up to four deep, is a layer of its own placed against the boxes of the layer it sits in and painted over it; a fixed box inside a layer moves with that layer. |
 | Effects of `isolation`, `filter`, `backdrop-filter`, `will-change`, `contain`, `mix-blend-mode`, `perspective`, `clip-path`, masks | They make stacking contexts (z-index nests inside them) and, for a transform or individual `translate`/`rotate`/`scale`, a filter, perspective, `contain` or `content-visibility`, the containing block of the positioned boxes inside them, but are not drawn: no blur, blend, clip shape or mask. A relatively positioned element is painted over a layer only where it overlaps one; its floats and its play cards are painted with it, inside its own stacking context. |
-| `box-shadow` inset; more than one shadow layer; `text-shadow` blur | Only the first visible outer box-shadow layer is painted; a text shadow's blur only lowers its alpha. |
+| `box-shadow` inset; `text-shadow` blur | Every visible outer box-shadow layer is painted, up to four, the first on top; inset layers are skipped (they paint inside the box, which is not modelled). A text shadow's blur only lowers its alpha. |
 | `transform` (except `translate`), the individual `rotate`/`scale`, `transition`, `animation`, `filter`, `clip-path` | Accepted or skipped; rotate, scale and skew are not drawn, so content stays upright (a transformed box is still a stacking context). A translated box in the flow is painted moved and keeps its place in the flow; the individual `translate` property is read like `translate()`. |
 | SVG `<text>`, `<image>`, filters, masks, clip paths, patterns, markers, dashes and `<foreignObject>`; external `<use href="sprite.svg#icon">` | Skipped; the rest of the drawing renders. |
 | non-rectangular `grid-template-areas` matrices | Accepted; named areas use the bounding box of their cells. |

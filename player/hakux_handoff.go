@@ -159,6 +159,12 @@ type hakuxHandoffNote struct {
 	Launcher     string `json:"launcher"`
 	// Log is the launcher's output (gamediag/launcher.log), "" when none.
 	Log string `json:"log,omitempty"`
+	// Command is the command the hand-off script started, in the shape
+	// every other launch records (noteCommand: the program, then its
+	// arguments). The report from this start names it, and its folder, instead
+	// of "JukaHub did not get as far as a command" (JH-59P4SK's report says
+	// that twice while its own port log holds the command).
+	Command []string `json:"command,omitempty"`
 	// PlayedAt is the start the recents recorded: what the time played is
 	// credited from (playtimeCreditGameGap matches it).
 	PlayedAt time.Time `json:"played_at"`
@@ -404,6 +410,11 @@ func hakuxHandoffStart(game libraryGame, launcher string, menu *hakuxHandoffMenu
 		FreeCaches: boost,
 		KernelTune: boost && handoffKernelTune(),
 	}
+	if kind == handoffKindOldBits {
+		// A launcher an older JukaHub wrote has no launch-ticket step, and a
+		// game can refuse on a stale ticket: the hand-off script asks first.
+		spec.Ticket, spec.TicketGame, spec.Folders = oldBitsHandoffTicketSpec(launcher)
+	}
 	// The battery watch stands in for the low-battery guard, which closes
 	// with JukaHub (instantresume.go): at the guard's save level, read from
 	// the battery's own capacity file.
@@ -461,6 +472,7 @@ func hakuxHandoffStart(game libraryGame, launcher string, menu *hakuxHandoffMenu
 		Title:        game.Title,
 		DisplayTitle: game.DisplayTitle,
 		Launcher:     launcher,
+		Command:      append([]string(nil), spec.Command...),
 		Log:          logPath,
 		Script:       pid,
 		Kind:         kind,
@@ -546,10 +558,17 @@ func hakuxHandoffBoost(game libraryGame) {
 
 // ── The script ──────────────────────────────────────────────────────────────
 
+// handoffTicketTimeout is how long the hand-off script waits for OldBits Hub
+// to give a launch ticket before it starts the game anyway (seconds), the wait
+// OldBits Hub's own menu gives it (hubPrep).
+const handoffTicketTimeout = 5
+
 // hakuxHandoffSpec is what one hand-off script is written for.
 type hakuxHandoffSpec struct {
-	PID     int      // JukaHub, which the script waits for
-	Dir     string   // the launcher's folder, where it runs
+	PID int // JukaHub, which the script waits for
+	// Dir is the launcher's folder, where it runs (TicketGame and Folders
+	// are the game's: the ledger below).
+	Dir     string
 	Command []string // the launcher's command line, as MainUI's queue runs it
 	Status  string   // the status file the next start reads
 	Log     string   // the launcher's output ("" for none)
@@ -576,6 +595,14 @@ type hakuxHandoffSpec struct {
 	// the game (launchroom.go), run once the game ends, a stop signal ends the
 	// hand-off or JukaHub does not close ("" for none).
 	Restore string
+	// Ticket is OldBits Hub's launcher and TicketGame the game's folder
+	// name, for the launch ticket the hand-off script asks for before the
+	// game starts ("" when the launcher on the card asks for its own);
+	// Folders are the Hub's folders, as its menu passes them
+	// (oldBitsHandoffTicketSpec). The step runs after JukaHub has gone.
+	Ticket     string
+	TicketGame string
+	Folders    []string
 }
 
 // hakuxHandoffScript writes the hand-off script: the values, quoted for sh,
@@ -629,6 +656,14 @@ func hakuxHandoffScript(spec hakuxHandoffSpec) string {
 	flag("FREE_CACHES", spec.FreeCaches)
 	flag("KERNEL_TUNE", spec.KernelTune)
 	fmt.Fprintf(&b, "RESTORE=%s\n", psShellQuote(spec.Restore))
+	fmt.Fprintf(&b, "TICKET=%s\n", psShellQuote(spec.Ticket))
+	fmt.Fprintf(&b, "TICKET_GAME=%s\n", psShellQuote(spec.TicketGame))
+	if spec.Ticket != "" {
+		fmt.Fprintf(&b, "TICKET_WAIT=%d\n", handoffTicketTimeout)
+		for _, f := range spec.Folders {
+			b.WriteString("export " + f + "\n")
+		}
+	}
 	b.WriteString("set --")
 	for _, a := range spec.Command {
 		b.WriteString(" " + psShellQuote(a))
@@ -1009,6 +1044,18 @@ OSD_BEFORE="$(osd_pids)"
 [ "$FREE_CACHES" = 1 ] && free_caches
 [ "$KERNEL_TUNE" = 1 ] && kernel_tune
 [ "$BOOST" = 1 ] && tune_apply
+# The game's launcher on the card may be one an older JukaHub wrote,
+# without OldBits Hub's launch-ticket step (JH-UHTUGD's 602-byte script,
+# JH-59P4SK's 618-byte one): the Hub is asked for a fresh ticket here,
+# with the folders its menu passes (the export lines above), after
+# JukaHub has gone and before the game starts.
+if [ -n "$TICKET" ] && [ -n "$TICKET_GAME" ]; then
+    if timeout "$TICKET_WAIT" "$TICKET" --sx-run "$TICKET_GAME" >/dev/null 2>&1; then
+        step "launch ticket: $TICKET_GAME"
+    else
+        step "launch ticket failed: $TICKET_GAME (open OldBits Hub once and try again)"
+    fi
+fi
 step "starting $TITLE"
 echo "started=$(uptime_now)" >> "$STATUS" 2>/dev/null
 # The launcher's output stays under LOG_CAP; the watch ends with this script.
@@ -1148,6 +1195,20 @@ func hakuxHandoffReturn() {
 	}
 }
 
+// hakuxHandoffRecordCommand puts the note's command on the launch record, as
+// the same launch beside JukaHub records it (noteCommand: the program first,
+// then every argument), with the folder the command ran in, so the report from
+// a hand-off names both instead of "JukaHub did not get as far as a command"
+// (JH-59P4SK).
+func hakuxHandoffRecordCommand(note hakuxHandoffNote, rec *launchRecord) {
+	if rec == nil || len(note.Command) == 0 || strings.TrimSpace(note.Command[0]) == "" {
+		return
+	}
+	rec.Program = note.Command[0]
+	rec.Args = append([]string(nil), note.Command...)
+	rec.Dir = filepath.Dir(note.Launcher)
+}
+
 // hakuxHandoffCredit counts the time played like a game played beside JukaHub
 // (playtimeCreditGameGap, gameHistoryFinishHandoff): from the start the
 // recents recorded, for as long as the script measured, when that start is
@@ -1210,6 +1271,7 @@ func hakuxHandoffDiagnose(note hakuxHandoffNote, run hakuxHandoffRun) {
 	// start's.
 	rec := launchRecordNew(what, game.Label(), note.Launcher)
 	rec.System, rec.ROM, rec.OutPath = game.System, game.Path, note.Log
+	hakuxHandoffRecordCommand(note, rec)
 	if !note.PlayedAt.IsZero() {
 		rec.Started = note.PlayedAt
 	}

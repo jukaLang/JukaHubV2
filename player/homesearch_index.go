@@ -228,6 +228,8 @@ func homeSearchCatalog() []homeSearchEntry {
 		{title: "Files", where: "Storage", icon: "files", keys: "files file manager explorer folders sd card storage documents", scene: "FileExplorer"},
 		{title: "Default apps", where: "Storage", icon: "files", keys: "open with default app apps file type types association koreader", open: owShowDefaultApps},
 		{title: "Storage", where: "Tools", icon: "disk", keys: "storage disk space sd card free space usage full", scene: "DiskSpace"},
+		{title: "Collection overview", where: "Tools", icon: "rom", keys: "collection library games count covers artwork save states missing free space overview stats", open: func(c *Config) { collectionOverviewLaunch(c) }},
+		{title: "Export game list", where: "Tools", icon: "logs", keys: "export game list library csv spreadsheet backup metadata titles", open: func(c *Config) { libraryExportLaunch(c) }},
 		{title: "Hardware", where: "Tools", icon: "hardware", keys: "hardware cpu gpu memory ram battery temperature device info specs", scene: "Hardware"},
 		{title: "Speed test", where: "Tools", icon: "speed", keys: "speed test speedtest network speed bandwidth latency", scene: "NetSpeed"},
 		{title: "Benchmark", where: "Tools", icon: "benchmark", keys: "benchmark performance score cpu test", scene: "Benchmark"},

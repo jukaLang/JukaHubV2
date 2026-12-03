@@ -193,6 +193,12 @@ func buildGameLibraryWith(report romScanReport, artRoot string, playtimeSeconds 
 	// OldBits Hub runs as a PortMaster port but is presented as its own
 	// console so it shows up in Games (ports_library.go).
 	libraryAddOldBitsGames(&lib, playtimeSeconds)
+	// Smart ROM organization: record duplicates/multi-disc detection for this scan.
+	entries := make([]ROMEntry, 0, len(report.Games))
+	for _, rom := range report.Games {
+		entries = append(entries, ROMEntry{Path: rom.Path, System: rom.System, Title: gameDisplayTitle(rom.Path)})
+	}
+	romOrganizeLast = findROMDuplicates(entries)
 	sortLibrarySystems(lib.Systems)
 	return lib
 }
@@ -893,6 +899,11 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	if err := emuStandaloneLaunchCheck(launcher); err != nil {
 		return err
 	}
+	if parentalActiveProfile != "" {
+		if parentalTimeRemaining(parentalActiveProfile) <= 0 {
+			return launchRefusal(errors.New("daily time limit reached for this profile"))
+		}
+	}
 	if err := playtimeAllowGameLaunch(game.Title); err != nil {
 		return err
 	}
@@ -938,6 +949,8 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	// Emulation settings for this launch: audio quality, latency, overlay,
 	// rumble strength, arcade rotation, PAL (ratuning.go).
 	prepareRATuning(launcher, game)
+	// Per-game performance profile: governor and vsync for this launch.
+	preparePerfProfile(launcher, game.Path)
 	// The cheats switched on for this game in its options sheet (cheats.go).
 	prepareCheats(launcher, game)
 	// Buttons and turbo for this launch, and the in-game menu's cheat list (racontrols.go).
@@ -1136,6 +1149,14 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 		stopped := gameLaunchWatchEnd(cmd)
 		diag.noteEnd(time.Now(), stopped)
 		gameLaunchLogEnd(game, waitErr, time.Since(launchedAt), stopped)
+		// A clean exit means the player is done with this game; a failed wait or
+		// a stop is exactly the crash/power-loss case resume-anywhere is for.
+		if waitErr == nil && !stopped {
+			resumeAnywhereClear()
+		}
+		if parentalActiveProfile != "" {
+			parentalRecordUsage(parentalActiveProfile, time.Since(launchedAt))
+		}
 		restoreProfile()
 		boost.end()
 		recorder.Stop()
@@ -1168,6 +1189,13 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	// Before the recents learn about it: a game that is not there yet is
 	// starting for the first time, which is a milestone (gmeta_store.go).
 	gmetaNoteLaunch(game)
+	// Resume-anywhere: remember this game for crash/power-loss recovery.
+	resumeAnywhereSave(ResumeAnywhereMarker{GamePath: game.Path, System: game.System, Title: game.Title,
+		StatePath: resumeAnywhereResumeStatePath(game.Path), CrashSafe: true})
+	// Per-game performance profile: apply/log (governor/vsync handled by launcher env where supported).
+	if p, ok := perfProfileFor(game.Path); ok {
+		logInfo("perf", "applying profile for %s: governor=%s vsync=%v", game.Title, p.Governor, p.VSync)
+	}
 	recordGameLaunch(game)
 	return nil
 }

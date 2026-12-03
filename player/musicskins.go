@@ -396,11 +396,13 @@ func renderMusicStockOS(renderer *sdl.Renderer, config *Config) {
 	if len(tracks) == 1 {
 		chapters = audioChaptersFor(tracks[0].Path)
 	}
-	header := fmt.Sprintf("All songs   ·   %d", len(tracks))
-	if len(chapters) > 0 {
-		header = fmt.Sprintf("Chapters   ·   %d", len(chapters))
+	header, count := "All songs", strconv.Itoa(len(tracks))+" tracks"
+	if len(tracks) == 1 {
+		count = "1 track"
 	}
-	renderText(renderer, config, font, header, ColorTextSecondary(), stripX+20, listY+14)
+	if len(chapters) > 0 {
+		header, count = "Chapters", strconv.Itoa(len(chapters))
+	}
 
 	exitLabel := "Exit"
 	exitW := int32(70)
@@ -416,6 +418,9 @@ func renderMusicStockOS(renderer *sdl.Renderer, config *Config) {
 		searchW = int32(tw) + 24
 	}
 	searchX := exitX - 10 - searchW
+	headingW := searchX - (stripX + 8) - 12
+	mediaDrawRowHeading(renderer, font, font, sdl.Rect{X: stripX + 8, Y: listY + 14, W: headingW},
+		header, count, true, listY+14)
 	musicRects.exitTimer = musicHeaderButton(renderer, config, font, exitX, listY+9, exitW, 30, exitLabel, musicExitRemaining() > 0)
 	musicRects.search = musicHeaderButton(renderer, config, font, searchX, listY+9, searchW, 30, "Search", musicSearchActive())
 

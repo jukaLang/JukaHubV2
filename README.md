@@ -80,6 +80,11 @@ That is the whole installation. Keep the folder whole: `launch.sh` and the
 JukaHub does not appear in **Apps**, reboot — the stock launcher only scans
 `Apps/` at boot — and check the folder name and contents again.
 
+Prefer not to drag folders by hand? The repository ships an installer that
+creates `Apps/JukaHub` for you: `scripts/install-sdcard.sh /path/to/sdcard`
+(or `scripts/install-sdcard.ps1 -SdCard D:\` on Windows). It copies a built
+package or a release zip onto the card without any manual folder creation.
+
 **On the first start** JukaHub downloads `yt-dlp` and `ffmpeg` into the folder
 (a minute or two, once ever; it needs Wi-Fi). Later starts are instant, and
 everything works offline after that except the things that need the network,
@@ -430,7 +435,7 @@ Logs are on the SD card, so you can read them on a PC without SSH.
 
 | Problem | What to do |
 |---------|-----------|
-| Not in the Apps menu | Reboot. Check the folder is `Apps/JukaHub` (or `Apps/JukaHub-Trimui`) and contains `launch.sh` and `JukaHub`. |
+| Not in the Apps menu | Reboot. Check the folder is `Apps/JukaHub` (or `Apps/JukaHub-Trimui`) and contains `launch.sh` and `JukaHub`. No manual folder creation is needed — do not create an `Emus/_JukaHub` folder; the release archive already contains `Apps/JukaHub`. |
 | Black screen, or it closes at once | Send `Apps/JukaHub/errors.txt` — the launcher's log — and the newest `crash-*.txt` next to it (on Windows, `%LOCALAPPDATA%\JukaHub\logs`). |
 | A plugin, a setting or a bad update broke startup | Hold **L + R + Start** (Ctrl + Alt + R on a keyboard) while JukaHub starts: safe mode plus a recovery card (previous version, last good settings, reset settings). Three failed starts in a row do it by themselves. [docs/RECOVERY.md](docs/RECOVERY.md) |
 | Screen blinks between the stock menu and JukaHub after an update | Both UIs are drawing: the launcher on the card is older than the app. Update once more, or copy `launch.sh` from the release archive over `Apps/JukaHub/launch.sh`, then reboot. |

@@ -55,7 +55,7 @@ func TestWakeFreezeNoticeOnlyAfterALongStall(t *testing.T) {
 	if !ok {
 		t.Fatal("eight freezes, one of 1m17s, made no notice")
 	}
-	for _, want := range []string{"9 times", "StreetsOfRage4", "1m17s", "the game was unaffected"} {
+	for _, want := range []string{"9 times", "StreetsOfRage4", "1m17s", "StreetsOfRage4 kept the screen", "gives its caches back"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("notice %q does not say %q", msg, want)
 		}

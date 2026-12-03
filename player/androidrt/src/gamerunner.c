@@ -19,11 +19,15 @@
  *   4. close the SDL context on exit. The game's own native statics are
  *      reclaimed by the OS, as Android reclaims an app process.
  *
- * This path still lacks GameMaker's Java key/accelerometer dispatch: those
- * are RunnerActivity methods, not RunnerJNILib natives. The touch controls
- * and evdev input continue through the runtime's Android input queue, and a
- * title that reads it works; a title that only listens to RunnerActivity's
- * Java callbacks will start and draw but not see those keys yet.
+ * Input from AndroidRT's own layer (evdev, the virtual mouse) is drained
+ * before every Process and delivered through the same RunnerJNILib natives
+ * RunnerActivity calls: KeyEvent(IIII)V and TouchEvent(IIFF)V. Controller
+ * axes are announced through registerGamepadConnected(III)V and polled by
+ * the runtime through RunnerJNILib.GamepadAxesValues(I)[F, which this
+ * runtime implements from the live input-device state. Process's accelerometer
+ * arguments come from the runtime's motion state too: the handheld's panel is
+ * fixed and has no accelerometer, so no producer fills them and tilt stays
+ * zero on the Smart Pro (a producer such as a host test can vary them).
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -35,6 +39,7 @@
 #include "actbridge.h"
 #include "device.h"
 #include "eglhost.h"
+#include "gminput.h"
 #include "jni.h"
 #include "sdlhost.h"
 
@@ -68,6 +73,10 @@ int runGameMakerActivity(ActivityRunner *runner, const char *libPath) {
                         "ANDROIDPAK_JNI=off cannot run it\n", libPath);
         return 3;
     }
+    apak_gmDefineClasses();
+    apak_gmInputReset();
+    if (!android_inputQueueCreate())
+        fprintf(stderr, GM_TAG "no input queue — keys and touches would not reach the game\n");
 
     memset(&gpu, 0, sizeof gpu);
     if (!apak_gpuLoad(&gpu, why, sizeof why)) {
@@ -109,10 +118,10 @@ int runGameMakerActivity(ActivityRunner *runner, const char *libPath) {
     a[1].l = saveArg;
     a[2].l = packageArg;
     a[3].i = 4; /* GameMaker's Android runtime API level (gmloader's value) */
-    a[4].i = 0;
+    a[4].c = 0; /* char useAssetManager */
     memset(&r, 0, sizeof r);
     apak_jniEvent(APAK_JNI_EV_BEFORE_ONCREATE);
-    if (gmCall(apak_jniMainEnv(), "Startup", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;II)V", a, &r) != 0) {
+    if (gmCall(apak_jniMainEnv(), "Startup", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IC)V", a, &r) != 0) {
         fprintf(stderr, GM_TAG "%s has no Java_com_yoyogames_runner_RunnerJNILib_Startup — "
                         "not a GameMaker runner library AndroidRT can drive\n", libPath);
         status = 3;
@@ -122,14 +131,21 @@ int runGameMakerActivity(ActivityRunner *runner, const char *libPath) {
 
     for (;;) {
         int canSwap = 1;
+        float accelX = 0.0f, accelY = 0.0f, accelZ = 0.0f;
 
         if (!runner->running || (smokeLimit > 0 && ++iteration > smokeLimit)) break;
+        apak_gmInputRegisterGamepads();
+        apak_gmInputDispatch();
+        apak_gmInputAccelerometer(&accelX, &accelY, &accelZ);
         memset(a, 0, sizeof a);
         a[0].i = w;
         a[1].i = h;
-        a[7].i = 60; /* requested frames per second */
+        a[2].f = accelX;
+        a[3].f = accelY;
+        a[4].f = accelZ;
+        a[7].f = 60.0f; /* requested frames per second */
         memset(&r, 0, sizeof r);
-        if (gmCall(apak_jniMainEnv(), "Process", "(IIIIIIII)I", a, &r) != 0) {
+        if (gmCall(apak_jniMainEnv(), "Process", "(IIFFFIIF)I", a, &r) != 0) {
             fprintf(stderr, GM_TAG "%s has no Java_com_yoyogames_runner_RunnerJNILib_Process\n", libPath);
             status = 3;
             break;
@@ -137,9 +153,9 @@ int runGameMakerActivity(ActivityRunner *runner, const char *libPath) {
         status = r.i;
         if (status == 0 || status == 2) break; /* gmloader's quit statuses */
 
-        if (apak_jniHasNative(GM_ACTIVITY, "canFlip", "()Z")) {
+        if (apak_jniHasNative(GM_ACTIVITY, "canFlip", "()C")) {
             memset(&r, 0, sizeof r);
-            if (gmCall(apak_jniMainEnv(), "canFlip", "()Z", NULL, &r) == 0) canSwap = r.z != 0;
+            if (gmCall(apak_jniMainEnv(), "canFlip", "()C", NULL, &r) == 0) canSwap = r.c != 0;
         }
         if (canSwap) sdl.SDL_GL_SwapWindow(window);
         apak_jniPump();

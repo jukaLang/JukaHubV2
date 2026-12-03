@@ -188,6 +188,17 @@ func (p *webParser) addVideoBlock(name, attrs, inner string) {
 	if p.inHead {
 		return
 	}
+	// A CAPTCHA's frame is not a video and not a plain embed: it is the one
+	// cross-origin box whose size the page's layout depends on and whose
+	// challenge the reader cannot run. It keeps its box and names its service
+	// (webpage_captcha.go), instead of becoming an "Embedded: host" line with
+	// the page's next block riding up into the space the widget had.
+	if name == "iframe" {
+		if widget, ok := webCaptchaFromIFrame(attrs, inner); ok {
+			p.addCaptchaBlock(name, widget, attrs)
+			return
+		}
+	}
 	videoStyle := p.computeStyle(webNewElement(name, attrs), attrs)
 	if videoStyle.Hidden {
 		return

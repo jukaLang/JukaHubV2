@@ -563,15 +563,25 @@ The values live in `jukauser.json` as `browserSearchEngine`,
 
 ### Startpage verification
 
-Startpage currently returns an Anubis verification challenge to JukaHub's
-reader for its home page and results pages. The challenge needs a full browser
-and its own verification process; JukaHub cannot render search results from
-that response. The reader detects it before running page scripts and shows a
-card instead. **Open DuckDuckGo** opens DuckDuckGo Lite's home page from a
-challenged Startpage home page; **Search on DuckDuckGo** carries over the words
-from a challenged Startpage search. **Always use DuckDuckGo** changes the
-search engine. A PC can open Startpage in its web browser. Reload asks Startpage
-again in case its response changes.
+Startpage returns an Anubis verification challenge to JukaHub's reader for its
+home page and results pages. That answer is a real page — a heading, the
+sentence asking the browser to prove it is not a robot, the page's own footer —
+so the reader loads it and reads it like any other page, with one sentence above
+it naming the check and saying it cannot be completed here. Its scripts are not
+run: what the check asks for is a proof of work in the browser's own scripting
+environment, which this reader does not have, so the attempt would only spend
+the page's whole script budget on a handheld and still not pass. The words,
+pictures and links the service sent are what is shown, and no results appear
+behind the check.
+
+When Startpage answers with no page at all — a 429, or an empty body — the
+reader shows a card instead: **Open DuckDuckGo** opens DuckDuckGo Lite's home
+page from a challenged Startpage home page; **Search on DuckDuckGo** carries
+over the words from a challenged Startpage search. A challenged search that
+did send its page keeps that one-press way out too: the sentence above the page
+ends with a **Search on DuckDuckGo** link for the same words. **Always use DuckDuckGo**
+changes the search engine. A PC can open Startpage in its web browser. Reload
+asks Startpage again in case its response changes.
 
 ### Google needs a full web browser
 
@@ -589,9 +599,20 @@ Google answers a plain request with a 200 at `/search` whose only usable part
 is a meta refresh to its "enable JavaScript to use search" page, and a desktop
 Chrome on that same connection can be sent to Google's `/sorry` CAPTCHA too.
 Passing either means disguising the reader as Chrome, which is exactly what the
-check exists to catch, so the reader does not try. It recognises Google's
-answer before running any of its scripts — they would only spend the page's
-script budget to end on the same wall — and shows a card instead:
+check exists to catch, so the reader does not try.
+
+The `/sorry` answer is a page in its own right — a heading, the "unusual
+traffic" sentence, a picture and the widget's container — so the reader loads
+it and puts one sentence above it naming the check, with the widget's own
+304×78 box kept where the page mounts it and the service's name inside that
+box, so the words under it sit where Chrome puts them. Solving it still needs
+a full browser; the reader can read the page, not pass the test. Only an answer
+with no page in it (the 429 that ends the redirect, or an empty body) falls back
+to the card.
+
+For the enable-JavaScript results wall the reader recognises Google's answer
+before running any of its scripts — they would only spend the page's script
+budget to end on the same wall — and shows a card instead:
 
 * On the handheld, **Search on DuckDuckGo** runs the same words on DuckDuckGo
   Lite, whose page is made for a simple browser; **Always use DuckDuckGo** also
@@ -980,6 +1001,19 @@ draws nothing at all, and an `<iframe>` that is not a video (a map, a post, a
 form) is a link, **Embedded: …**, to the page it shows; tracking pixels,
 hidden frames and frames from blocked servers stay out.
 
+A CAPTCHA widget is the exception, in both shapes it arrives in: a frame, or
+the container div the service's script fills (`class="g-recaptcha"`,
+`class="h-captcha"`, `class="cf-turnstile"`, with their `data-sitekey`).
+reCAPTCHA, hCaptcha, Cloudflare Turnstile, Arkose, GeeTest, Yandex SmartCaptcha
+and a page's own captcha keep the widget's real Chrome box — reCAPTCHA 304×78,
+hCaptcha 303×78, Turnstile 300×65, and so on, with the page's own
+`width`/`height` winning — as a light panel with its border and radius, and the
+service is named inside that box. That is what keeps a form's button and the
+words after it exactly where the page put them: the box is the widget's height
+and nothing is added below it. The reader does not solve the widget's
+challenge. A container that holds the page's own picture or sentence (a
+hand-made "type the code" box) is left to the page rather than replaced.
+
 A link straight to a video, a song or a live playlist — an address ending in
 `.mp4`, `.m4v`, `.webm`, `.mkv`, `.mov`, `.avi`, `.flv`, `.wmv`, `.mpg`,
 `.mpeg`, `.m3u8`, `.mp3`, `.m4a`, `.aac`, `.ogg`, `.oga`, `.opus`, `.flac` or
@@ -1180,7 +1214,11 @@ against a small document model of its own (see [JavaScript](#javascript)),
 which brings most script-built content onto the page, but there is no layout
 for scripts to measure, no canvas, no workers or sockets, and the scripts get
 ten seconds; a heavy web app can still come out empty, and sites that test for
-a full browser stop at their test. It can fill and POST ordinary text forms, but
+a full browser stop at their test. A CAPTCHA is read, not solved: the page a
+check arrives as is on screen with its words and its widget's frame in place,
+but the widget's challenge needs a full browser's scripting and network
+behaviour, so a form behind one cannot be submitted from here. It can fill and
+POST ordinary text forms, but
 cannot upload a file or complete sign-ins that depend on browser features
 outside its page model (see
 [Forms](#forms)). Cookies survive a relaunch (see [Cookies](#cookies)); a session

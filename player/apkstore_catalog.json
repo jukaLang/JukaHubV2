@@ -155,9 +155,9 @@
       "id": "gamemaker-games",
       "title": "GameMaker games",
       "kind": "category",
-      "status": "wontrun",
-      "summary": "GameMaker's Android runner starts in Java and draws through the Java View layer, which AndroidRT does not have.",
-      "route": "PortMaster's GMLoader runs a number of GameMaker games from their Android APK on Linux handhelds — look the game up in PortMaster."
+      "status": "experimental",
+      "summary": "GameMaker's Java shell starts the native libyoyo.so, whose RunnerJNILib exports Startup and Process. AndroidRT creates an SDL GLES window and calls those natives directly, then drains its input layer in FIFO order into the runtime's registered KeyEvent/TouchEvent natives; controller axes are announced through registerGamepadConnected and polled through GamepadAxesValues. The host test starts the real gamerunner loop with fake SDL/EGL libraries, registers libyoyo's natives through JNI_OnLoad, and proves the live loop delivers the Xbox pad, all three touch actions and live axes before Process, including non-zero motion state. Actual in-game response still needs a Smart Pro test; the accelerometer stays zero there because that handheld has no sensor.",
+      "route": "PortMaster's GMLoader remains the fallback for GameMaker games AndroidRT cannot drive."
     },
     {
       "id": "unity-games",

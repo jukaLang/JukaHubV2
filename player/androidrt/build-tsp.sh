@@ -83,7 +83,7 @@ $CC $CFLAGS -DJUKAHUB_EVDEV $VERSION_DEF -I"$SRC" \
     "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jnipack_minecraft.c" "$SRC/gameactivity.c" "$SRC/sdlrun.c" "$SRC/gamerunner.c" \
     "$SRC/dexvm.c" "$SRC/apkzip.c" \
     "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/inflate.c" \
-    "$SRC/apkmeta.c" "$SRC/launchkind.c" "$SRC/device.c" "$SRC/evdev.c" "$SRC/gamepadmap.c" "$SRC/virtualmouse.c" "$SRC/touchoverlay.c" "$SRC/logshim.c" "$SRC/openslessim.c" "$SRC/aaudiosim.c" "$SRC/surface.c" "$SRC/eglpath.c" \
+    "$SRC/apkmeta.c" "$SRC/launchkind.c" "$SRC/device.c" "$SRC/evdev.c" "$SRC/gamepadmap.c" "$SRC/virtualmouse.c" "$SRC/touchoverlay.c" "$SRC/logshim.c" "$SRC/gminput.c" "$SRC/openslessim.c" "$SRC/aaudiosim.c" "$SRC/surface.c" "$SRC/eglpath.c" \
     "$SRC/eglpresent.c" \
     "$SRC/dlport.c" "$SRC/elfdyn.c" "$SRC/bionicld.c" "$SRC/bioniccompat.c" "$SRC/bionicpthread.c" \
     "$SRC/bionicjmp.S" "$SRC/sysprops.c" "$SRC/vulkan.c" "$SRC/vulkanbridge.c" \

@@ -28,6 +28,16 @@ type mediaLayout struct {
 	content  sdl.Rect
 }
 
+// The tab chip's metrics: a quiet label needs less chrome than the outlined
+// chips the strip used to draw, and the tighter packing keeps all ten tabs on
+// the wide canvas instead of leaving Podcasts alone on a second row.
+const (
+	mediaTabGlyph    = int32(18)
+	mediaTabPadLeft  = int32(12)
+	mediaTabPadRight = int32(10)
+	mediaTabIconGap  = int32(6)
+)
+
 // mediaTabsLayout wraps the tab chips inside area. The shortcut group's
 // separator is kept on the row where the group starts; a wrapped group starts
 // at the left gutter without a stray divider.
@@ -37,7 +47,7 @@ func mediaTabsLayout(font *ttf.Font, area sdl.Rect) ([mediaTabCount]sdl.Rect, in
 	if font == nil || len(tabs) == 0 {
 		return rects, 0
 	}
-	const gap, sep = int32(10), int32(12)
+	const gap, sep = int32(8), int32(12)
 	x, y := area.X, area.Y
 	rows := int32(1)
 	for i, t := range tabs {
@@ -45,7 +55,7 @@ func mediaTabsLayout(font *ttf.Font, area sdl.Rect) ([mediaTabCount]sdl.Rect, in
 		if mediaTabShortcut(t) && i > 0 && !mediaTabShortcut(tabs[i-1]) && x > area.X {
 			divider = sep
 		}
-		w := mediaTabChipWidth(font, t, 18)
+		w := mediaTabChipWidth(font, t, mediaTabGlyph)
 		if x > area.X && x+divider+w > area.X+area.W {
 			x = area.X
 			y += area.H + gap
@@ -367,13 +377,22 @@ func mediaDrawProgress(renderer *sdl.Renderer, art sdl.Rect, fraction float64) {
 	if fraction > 1 {
 		fraction = 1
 	}
-	h := int32(4)
-	y := art.Y + art.H - h
-	renderer.SetDrawColor(0, 0, 0, 150)
-	renderer.FillRect(&sdl.Rect{X: art.X, Y: y, W: art.W, H: h})
-	accent := glassAccent()
-	renderer.SetDrawColor(accent.R, accent.G, accent.B, 255)
-	renderer.FillRect(&sdl.Rect{X: art.X, Y: y, W: int32(float64(art.W) * fraction), H: h})
+	// An inset, rounded track reads as part of the card rather than a strip
+	// of the picture. It stays clear of the artwork's corners.
+	const h, inset = int32(5), int32(7)
+	track := sdl.Rect{X: art.X + inset, Y: art.Y + art.H - h - 5, W: art.W - 2*inset, H: h}
+	if track.W <= 0 {
+		return
+	}
+	fillRoundedRect(renderer, track.X, track.Y, track.W, track.H, h/2, sdl.Color{R: 0, G: 0, B: 0, A: 170})
+	fillW := int32(float64(track.W) * fraction)
+	if fillW < h {
+		fillW = h
+	}
+	if fillW > track.W {
+		fillW = track.W
+	}
+	fillRoundedRect(renderer, track.X, track.Y, fillW, track.H, h/2, glassAccent())
 }
 
 // mediaDrawDownloadedBadge marks a card that plays offline: a round accent
@@ -394,6 +413,78 @@ func mediaDrawDownloadedBadge(renderer *sdl.Renderer, art sdl.Rect, warn bool) {
 }
 
 // ── Cards ────────────────────────────────────────────────────────────────────
+
+// mediaRowCountLabel is the count pill's wording for a row: a Library shelf
+// counts its own kind (movies, shows, albums), while a mixed row says items.
+// Without this the shared heading called every card a video, so the Music
+// shelf said "1 video" for an album.
+func mediaRowCountLabel(kind mediaRowKind, n int) string {
+	one, many := "video", "videos"
+	switch {
+	case kind == mediaRowLibMovies:
+		one, many = "movie", "movies"
+	case kind == mediaRowLibShows:
+		one, many = "show", "shows"
+	case kind == mediaRowLibMusic:
+		one, many = "album", "albums"
+	case kind == mediaRowLibRecent:
+		one, many = "item", "items"
+	case kind == mediaRowMtvMovies:
+		one, many = "movie", "movies"
+	case kind == mediaRowMtvShows:
+		one, many = "show", "shows"
+	case kind == mediaRowMtvNetwork, kind == mediaRowMtvSetup:
+		one, many = "option", "options"
+	case kind >= mediaRowMtvFilms:
+		one, many = "film", "films"
+	}
+	return pluralizeCount(n, one, many)
+}
+
+// mediaDrawRowHeading paints a For you/Library/Movies & TV section heading:
+// an accent marker, the readable title, then a quiet count pill where it fits.
+// The marker is stronger on the row the pad is on, so the page's hierarchy is
+// visible without another surface around every heading.
+func mediaDrawRowHeading(renderer *sdl.Renderer, titleFont, countFont *ttf.Font, rect sdl.Rect, title, count string, active bool, y int32) {
+	if titleFont == nil {
+		return
+	}
+	fh := int32(titleFont.Height()) - 4
+	if fh < 14 {
+		fh = 14
+	}
+	if fh > 20 {
+		fh = 20
+	}
+	alpha := uint8(120)
+	if active {
+		alpha = 235
+	}
+	fillRoundedRect(renderer, rect.X, y+(int32(titleFont.Height())-fh)/2, 3, fh, 1, WithAlpha(glassAccent(), alpha))
+
+	titleX := rect.X + 12
+	ink := ColorTextSecondary()
+	if active {
+		ink = ColorTextPrimary()
+	}
+	drawText(renderer, titleFont, title, titleX, y, ink, textAlignLeft)
+	if count == "" || countFont == nil {
+		return
+	}
+	tw, _ := measureText(titleFont, title)
+	cw, ch := measureText(countFont, count)
+	pillW, pillH := cw+18, ch+8
+	pillX := titleX + tw + 12
+	if pillX+pillW > rect.X+rect.W {
+		return
+	}
+	pillInk := ColorTextTertiary()
+	if active {
+		pillInk = ColorTextSecondary()
+	}
+	fillRoundedRect(renderer, pillX, y+(int32(titleFont.Height())-pillH)/2, pillW, pillH, pillH/2, WithAlpha(glassAccent(), 22))
+	drawText(renderer, countFont, count, pillX+9, y+(int32(titleFont.Height())-ch)/2, pillInk, textAlignLeft)
+}
 
 // mediaDrawCard paints one thumbnail card: glass surface, artwork with its
 // badges, title and one muted line. A focused card lifts with Home's ring and
@@ -730,7 +821,7 @@ func mediaHubDrawTabs(renderer *sdl.Renderer, config *Config, l mediaLayout, onl
 // mediaTabChipWidth measures one chip: icon, label and the Downloads count.
 func mediaTabChipWidth(font *ttf.Font, t mediaTab, glyph int32) int32 {
 	tw, _ := measureText(font, mediaTabLabel(t))
-	w := 14 + glyph + 8 + tw + 16
+	w := mediaTabPadLeft + glyph + mediaTabIconGap + tw + mediaTabPadRight
 	if t == mediaTabDownloads && mediaHub.downloadsTag != "" {
 		cw, _ := measureText(font, mediaHub.downloadsTag)
 		w += cw + 14
@@ -749,14 +840,19 @@ func mediaDrawTabChip(renderer *sdl.Renderer, font *ttf.Font, chip sdl.Rect, t m
 		fillRoundedRect(renderer, chip.X, chip.Y, chip.W, chip.H, radius, WithAlpha(glassAccent(), 46))
 		strokeRoundedRect(renderer, chip.X, chip.Y, chip.W, chip.H, radius, 1, WithAlpha(glassAccent(), 200))
 	default:
-		fillRoundedRect(renderer, chip.X, chip.Y, chip.W, chip.H, radius, glassChipFill())
-		strokeRoundedRect(renderer, chip.X, chip.Y, chip.W, chip.H, radius, 1, glassEdge())
+		// Unselected tabs are quiet labels; only the focused one needs a
+		// surface. A strip of ten outlined chips competed with the cards, so
+		// the selected pill is now the one shape that carries the eye.
+		if focused {
+			fillRoundedRect(renderer, chip.X, chip.Y, chip.W, chip.H, radius, glassChipFill())
+			strokeRoundedRect(renderer, chip.X, chip.Y, chip.W, chip.H, radius, 1, glassEdgeHover())
+		}
 	}
 	if focused {
 		lifted := glassLifted(chip)
 		drawGlassFocusRing(renderer, lifted, radius+glassFocusLift)
 	}
-	DrawHomeIcon(renderer, mediaTabIcon(t), sdl.Rect{X: chip.X + 14, Y: chip.Y + (chip.H-glyph)/2, W: glyph, H: glyph}, false)
+	DrawHomeIcon(renderer, mediaTabIcon(t), sdl.Rect{X: chip.X + mediaTabPadLeft, Y: chip.Y + (chip.H-glyph)/2, W: glyph, H: glyph}, false)
 	ink := ColorTextSecondary()
 	if selected || focused {
 		ink = ColorTextPrimary()
@@ -766,7 +862,7 @@ func mediaDrawTabChip(renderer *sdl.Renderer, font *ttf.Font, chip sdl.Rect, t m
 	}
 	label := mediaTabLabel(t)
 	tw, th := measureText(font, label)
-	tx := chip.X + 14 + glyph + 8
+	tx := chip.X + mediaTabPadLeft + glyph + mediaTabIconGap
 	drawText(renderer, font, label, tx, chip.Y+(chip.H-th)/2, ink, textAlignLeft)
 	if t == mediaTabDownloads && mediaHub.downloadsTag != "" {
 		cw, ch := measureText(font, mediaHub.downloadsTag)
@@ -885,15 +981,13 @@ func mediaHubDrawRows(renderer *sdl.Renderer, config *Config, rect sdl.Rect, onl
 		}
 		if y+h >= rect.Y-10 && y <= rect.Y+rect.H+10 {
 			activeRow := mediaHub.zone == mediaZoneContent && i == mediaHub.row && !mediaHub.sheet.open && !mediaHub.confirm.open
-			ink := ColorTextSecondary()
-			if activeRow {
-				ink = ColorTextPrimary()
-			}
-			heading := row.title
+			count := ""
 			if len(row.cards) > 0 {
-				heading += " · " + pluralizeCount(len(row.cards), "video", "videos")
+				count = mediaRowCountLabel(row.kind, len(row.cards))
+			} else if len(row.chips) > 0 {
+				count = pluralizeCount(len(row.chips), "search", "searches")
 			}
-			drawText(renderer, headFont, heading, rect.X+2, y, ink, textAlignLeft)
+			mediaDrawRowHeading(renderer, headFont, metaFont, rect, row.title, count, activeRow, y)
 			if row.kind == mediaRowRecentSearch {
 				mediaHubDrawChipRow(renderer, chipFont, row, i, sdl.Rect{X: rect.X, Y: y + headH, W: rect.W, H: chipH}, activeRow)
 			} else if len(row.cards) == 0 {

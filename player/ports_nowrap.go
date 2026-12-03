@@ -16,7 +16,10 @@ package main
 // substituted /bin/bash and private-glibc PATH instead of the firmware's
 // (JH-BVDGYW: `#5532` right after `env: options=`). OldBits Hub's own menu
 // gives the same script the firmware's PATH and sh, so that is the route that
-// is known to work — and the one JukaHub must take for these ports:
+// is known to work — and the one JukaHub must take for these ports. A launcher
+// run that way can still refuse on a stale launch ticket (JH-YYCBS7): the
+// Hub's menu asks the Hub for a fresh one before every launcher it starts,
+// which JukaHub does too (hubPrep in oldbits_games.go):
 //
 //   - no mount namespace,
 //   - the firmware's own shell (/bin/sh), not data/private-glibc/bin/bash,

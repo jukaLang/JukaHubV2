@@ -522,6 +522,11 @@ func toolsHubBuildTiles(config *Config, net toolsHubNet, slow toolsHubSlowValues
 	// What fills a drive, folder by folder (spaceuse_ui.go), and one file's
 	// checksums (filecheck_ui.go).
 	system = append(system, spaceUseHubTile(), fileCheckHubTile())
+	// The collection at a glance, and the same scan as a CSV (collection.go).
+	system = append(system,
+		toolsHubTile{id: "collection", label: "Collection overview", icon: "rom", value: "Games, covers, saves and free space in one look"},
+		toolsHubTile{id: "exportlib", label: "Export game list", icon: "logs", value: "Every game as a CSV for a spreadsheet"},
+	)
 	// The guided hands-on check of this device, with its report (devcheck_ui.go),
 	// and the display's own test cards (screentest.go).
 	system = append(system, devCheckHubTile(), screenTestHubTile())
@@ -697,6 +702,17 @@ func toolsHubPress(config *Config) {
 	toolsHubActivate(config, toolsHub.page.cursor)
 }
 
+// toolsHubActivateSound is PlayActivateSound, replaced in tests that drive the
+// activation path without opening the audio device.
+var toolsHubActivateSound = PlayActivateSound
+
+// The two collection tools' launches are variables so a test can prove the
+// tile dispatch reaches them without opening a sheet.
+var (
+	collectionOverviewLaunch = collectionOverviewOpen
+	libraryExportLaunch      = libraryExportOpen
+)
+
 // toolsHubActivate opens the tool behind tile idx. A dimmed tile says what it
 // needs and stays on the hub: it never navigates anywhere unexpected.
 func toolsHubActivate(config *Config, idx int) {
@@ -713,7 +729,7 @@ func toolsHubActivate(config *Config, idx int) {
 	id := toolsHubBaseID(t.id)
 	if id != "powertools" {
 		// Power tools plays its own sound as it opens.
-		PlayActivateSound()
+		toolsHubActivateSound()
 	}
 	if spec, ok := strings.CutPrefix(id, toolsNetPrefix); ok {
 		netToolsOpenAt(config, spec)
@@ -799,6 +815,10 @@ func toolsHubActivate(config *Config, idx int) {
 		toolsHubRunDiscHelpers()
 	case "cuegen":
 		cueGenNow(nil) // cuegen.go
+	case "collection":
+		collectionOverviewLaunch(config)
+	case "exportlib":
+		libraryExportLaunch(config)
 	case "rommgr":
 		rommOpen(config)
 	case "rommcloud":

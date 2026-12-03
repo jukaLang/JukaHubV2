@@ -6,6 +6,32 @@ import (
 	"github.com/veandco/go-sdl2/ttf"
 )
 
+// TestMediaRowCountLabels covers the shared heading's count: a Library shelf
+// names what it holds instead of calling every card a video, and the free-film
+// rows count films.
+func TestMediaRowCountLabels(t *testing.T) {
+	cases := []struct {
+		kind mediaRowKind
+		n    int
+		want string
+	}{
+		{mediaRowContinue, 1, "1 video"},
+		{mediaRowLibRecent, 7, "7 items"},
+		{mediaRowLibMovies, 3, "3 movies"},
+		{mediaRowLibShows, 2, "2 shows"},
+		{mediaRowLibMusic, 1, "1 album"},
+		{mediaRowMtvNetwork, 1, "1 option"},
+		{mediaRowMtvSetup, 2, "2 options"},
+		{mediaRowMtvFilms, 5, "5 films"},
+		{mediaRowMtvFilms + 2, 4, "4 films"},
+	}
+	for _, c := range cases {
+		if got := mediaRowCountLabel(c.kind, c.n); got != c.want {
+			t.Errorf("row kind %d with %d cards = %q, want %q", c.kind, c.n, got, c.want)
+		}
+	}
+}
+
 // TestMediaTabsWrapInsideContent is the Media counterpart of the trophy chip
 // geometry test: every tab must sit inside the content gutter, the compact
 // canvas must wrap the strip, and the content viewport must start below the
@@ -69,7 +95,7 @@ func TestMediaTabsWrapInsideContent(t *testing.T) {
 					t.Fatalf("tab %q spans y %d..%d outside the band %d..%d", mediaTabLabel(tab), r.Y, r.Y+r.H, l.tabs.Y, l.tabs.Y+l.tabs.H)
 				}
 				tw, _ := measureText(font, mediaTabLabel(tab))
-				if r.X+14+18+8+tw > r.X+r.W-16 {
+				if r.X+mediaTabPadLeft+mediaTabGlyph+mediaTabIconGap+tw > r.X+r.W-mediaTabPadRight {
 					t.Fatalf("tab %q label overruns its %d px rect", mediaTabLabel(tab), r.W)
 				}
 				for j := 0; j < i; j++ {

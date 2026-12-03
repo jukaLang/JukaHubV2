@@ -260,7 +260,9 @@ func wakeFreezesSummary() string {
 
 // wakeFreezePortNotice is the one-time message after a port exits. A freeze
 // under ten seconds is not worth a card; a longer one explains the stall the
-// user saw and says the port was not the thing that was slow.
+// user saw and says the port kept the screen — not that the game was
+// unaffected: JH-K7NKHB's log shows the hub stopped eight times while the
+// card's swap file took the port's pages back at 27 MB/s.
 func wakeFreezePortNotice(name string) (string, bool) {
 	wakeFreezes.mu.Lock()
 	count, longest := wakeFreezes.count, wakeFreezes.longest
@@ -271,6 +273,6 @@ func wakeFreezePortNotice(name string) (string, bool) {
 	if name == "" {
 		name = "the game"
 	}
-	return fmt.Sprintf("memory: the hub was paused %s while %s ran (longest %s) — the game was unaffected",
-		pluralizeCount(count, "time", "times"), name, shortDuration(longest)), true
+	return fmt.Sprintf("memory: the hub was paused %s while %s ran (longest %s) — %s kept the screen, and the hub gives its caches back when the room is short",
+		pluralizeCount(count, "time", "times"), name, shortDuration(longest), name), true
 }

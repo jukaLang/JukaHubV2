@@ -135,6 +135,19 @@ expect_rc "controller mapping and axis calibration" 0
 # the injected MotionEvents and checks the toggle, the tap/drag, the dead
 # zone and clamp, TrimUI's swapAB, and the Select + L2 JukaHub menu chord.
 echo "== virtual mouse: Menu's touch controls =="
+GMINBIN="$WORK/gamemaker-input"
+[ "$PLATFORM" = windows ] && GMINBIN="$GMINBIN.exe"
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/gamemaker_input_test.c" \
+    "$SRC/gminput.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" \
+    "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" \
+    "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
+    -o "$GMINBIN" $JNILIBS -pthread -lm
+run_to "$WORK/gamemaker-input.log" "$GMINBIN"
+expect_rc "GameMaker's registered input natives" 0
+expect "the input dispatch checks passed" "$WORK/gamemaker-input.log" \
+    "PASS: every GameMaker input dispatch check passed"
+if grep -q '^FAIL: ' "$WORK/gamemaker-input.log"; then grep '^FAIL: ' "$WORK/gamemaker-input.log"; fi
+
 VPBIN="$WORK/virtualmouse"
 [ "$PLATFORM" = windows ] && VPBIN="$VPBIN.exe"
 $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/virtualmouse_test.c" "$SRC/virtualmouse.c" \
@@ -257,6 +270,240 @@ if command -v python3 >/dev/null 2>&1; then
     expect "the int[] sum agrees with Dalvik" "$WORK/dexvm.log" "PASS: sum"
     expect "the overridden virtual call dispatches to Helper2" "$WORK/dexvm.log" "PASS: helper2"
     expect "the catch-all handler caught the throw" "$WORK/dexvm.log" "PASS: caught"
+    expect "invoke-custom recipe builds the concatenated string" "$WORK/dexvm.log" \
+        "PASS: invoke-custom recipe: an argument and a constant"
+    expect "invoke-custom makeConcat builds the concatenated string" "$WORK/dexvm.log" \
+        "PASS: invoke-custom makeConcat: every argument in order"
+    expect "a lambda invoke-custom bootstrap is a catchable Java exception" "$WORK/dexvm.log" "PASS: lambdaBlocked"
+    expect "the instruction after a refused invoke-custom never ran" "$WORK/dexvm.log" "PASS: lambdaOk"
+    expect "a no-capture lambda runs its static target" "$WORK/dexvm.log" "PASS: lambdaTicked"
+    expect "a captured-argument lambda runs its target with the captured value" "$WORK/dexvm.log" "PASS: lambdaApplied"
+    expect "a stored lambda is invoked again through its interface" "$WORK/dexvm.log" "PASS: lambdaAgain"
+    expect "a lambda passed to another method dispatches there" "$WORK/dexvm.log" "PASS: lambdaUsed"
+    expect "a captured instance method reference runs its receiver" "$WORK/dexvm.log" "PASS: lambdaHits"
+    expect "an unbound method reference boxes its primitive return" "$WORK/dexvm.log" "PASS: lambdaLen"
+    expect "Integer.parseInt agrees with Java" "$WORK/dexvm.log" "PASS: jParse"
+    expect "Integer.parseInt honours the radix" "$WORK/dexvm.log" "PASS: jRadix"
+    expect "Integer.toHexString writes Java's digits" "$WORK/dexvm.log" "PASS: jHex"
+    expect "Integer.toBinaryString writes Java's digits" "$WORK/dexvm.log" "PASS: jBin"
+    expect "Integer.toOctalString writes Java's digits" "$WORK/dexvm.log" "PASS: jOct"
+    expect "Long.parseLong reads a value past an int" "$WORK/dexvm.log" "PASS: jLong"
+    expect "Double.parseDouble trims and Double.toString writes it back" "$WORK/dexvm.log" \
+        "PASS: jDblText"
+    expect "Float.toString writes Java's text for a float" "$WORK/dexvm.log" "PASS: jFltText"
+    expect "String.trim/toUpperCase/compareToIgnoreCase agree with Java" "$WORK/dexvm.log" "PASS: jTrim"
+    expect "String.repeat repeats the text" "$WORK/dexvm.log" "PASS: jRepeat"
+    expect "String.indexOf(int) finds a code point" "$WORK/dexvm.log" "PASS: jIdx"
+    expect "String.split splits on a literal separator" "$WORK/dexvm.log" "PASS: jSplitCount"
+    expect "Arrays.sort orders an int[] in place" "$WORK/dexvm.log" "PASS: jSortFirst"
+    expect "Arrays.fill stores the value in every element" "$WORK/dexvm.log" "PASS: jFill"
+    expect "Arrays.toString/trim/toUpperCase/replace chain the text" "$WORK/dexvm.log" \
+        "PASS: jJoin"
+    expect "Arrays.copyOf keeps the copied elements" "$WORK/dexvm.log" "PASS: jCopyLen"
+    expect "Arrays.copyOfRange keeps the requested range" "$WORK/dexvm.log" "PASS: jRangeText"
+    expect "Arrays.equals compares elements, not identity" "$WORK/dexvm.log" "PASS: jEqArrays"
+    expect "Arrays.toString of a char[] and a boolean[]" "$WORK/dexvm.log" "PASS: jCharArr"
+    expect "Arrays.sort of a String[] orders by compareTo" "$WORK/dexvm.log" "PASS: jStrSort"
+    expect "Character.isDigit/isLetter/isWhitespace answer for ASCII" "$WORK/dexvm.log" "PASS: jCharDigit"
+    expect "Character.toUpperCase maps a character" "$WORK/dexvm.log" "PASS: jCharUpper"
+    expect "Character.digit honours the radix" "$WORK/dexvm.log" "PASS: jCharDigitVal"
+    expect "System.getProperty answers line.separator" "$WORK/dexvm.log" "PASS: jProp"
+    expect "System.getProperty answers file.separator and os.name" "$WORK/dexvm.log" "PASS: jPropFile"
+    expect "System.out is a PrintStream the app can print to" "$WORK/dexvm.log" "PASS: jSysOut"
+    expect "System.out.println reaches the runtime's log" "$WORK/dexvm.log" \
+        "PASS: System.out.println reached the log"
+    expect "System.out.println(int) logs the value" "$WORK/dexvm.log" \
+        "PASS: System.out.println(int) logged the value"
+    expect "System.err.println reaches the runtime's log" "$WORK/dexvm.log" \
+        "PASS: System.err.println reached the log"
+    expect "Integer.parseInt(\"nope\") is a catchable NumberFormatException" "$WORK/dexvm.log" \
+        "PASS: nfeCaught"
+    expect "the instruction after the caught NumberFormatException never ran" "$WORK/dexvm.log" \
+        "PASS: nfeOk"
+    expect "a bad array index is a catchable ArrayIndexOutOfBoundsException" \
+        "$WORK/dexvm.log" "PASS: aioCaught"
+    expect "the instruction after the caught bad index never ran" "$WORK/dexvm.log" "PASS: aioOk"
+    expect "a method call on null is a catchable NullPointerException" "$WORK/dexvm.log" \
+        "PASS: nulCaught"
+    expect "StringBuilder appends a string, a char and an int" "$WORK/dexvm.log" \
+        "PASS: StringBuilder append: a string, a char and an int"
+    expect "StringBuilder.length is the appended text's length" "$WORK/dexvm.log" "PASS: sbLen"
+    expect "StringBuilder.reverse reverses the text" "$WORK/dexvm.log" "PASS: StringBuilder reverse"
+    expect "ArrayList.add and size are real" "$WORK/dexvm.log" "PASS: listSize"
+    expect "ArrayList.get returns the stored element" "$WORK/dexvm.log" \
+        "PASS: ArrayList.get returns the stored element"
+    expect "ArrayList.contains finds a String by content" "$WORK/dexvm.log" "PASS: listHas"
+    expect "ArrayList.remove(Object) removes it" "$WORK/dexvm.log" "PASS: listRemoved"
+    expect "the list shrinks after the removal" "$WORK/dexvm.log" "PASS: listAfterRemove"
+    expect "the list's iterator sees the element" "$WORK/dexvm.log" "PASS: listIterHas"
+    expect "the iterator yields the stored element" "$WORK/dexvm.log" \
+        "PASS: ArrayList iterator yields the element"
+    expect "the iterator is exhausted after it" "$WORK/dexvm.log" "PASS: listIterDone"
+    expect "HashMap.put on a new key answers null" "$WORK/dexvm.log" \
+        "PASS: HashMap.put on a new key answers null"
+    expect "HashMap.put on a stored key answers the old value" "$WORK/dexvm.log" \
+        "PASS: HashMap.put on a stored key answers the old value"
+    expect "HashMap.put replaces the stored value" "$WORK/dexvm.log" \
+        "PASS: HashMap.put replaces the stored value"
+    expect "the map size stays one after the overwrite" "$WORK/dexvm.log" "PASS: mapOverSize"
+    expect "HashMap.get(null) finds the null key" "$WORK/dexvm.log" \
+        "PASS: HashMap.get(null) finds the null key"
+    expect "containsValue finds the null key's value" "$WORK/dexvm.log" "PASS: mapHasValue"
+    expect "HashMap.remove answers the removed value" "$WORK/dexvm.log" \
+        "PASS: HashMap.remove answers the removed value"
+    expect "a removed key's get answers null" "$WORK/dexvm.log" "PASS: a removed key's get answers null"
+    expect "containsKey is false after the removal" "$WORK/dexvm.log" "PASS: mapGoneHas"
+    expect "a boxed key is found by value" "$WORK/dexvm.log" "PASS: a boxed key is found by value"
+    expect "containsKey finds an equal Integer" "$WORK/dexvm.log" "PASS: mapBoxHas"
+    expect "an equal Long is a different key than the Integer" "$WORK/dexvm.log" \
+        "PASS: an equal Long is a different key than the Integer"
+    expect "containsKey rejects the Long" "$WORK/dexvm.log" "PASS: mapLongHas"
+    expect "an equal String instance finds the entry" "$WORK/dexvm.log" \
+        "PASS: an equal String instance finds the entry"
+    expect "containsKey finds the equal String" "$WORK/dexvm.log" "PASS: mapSameHas"
+    expect "a key past the 16-entry resize is reachable" "$WORK/dexvm.log" \
+        "PASS: a key past the 16-entry resize is reachable"
+    expect "the resized map holds every key" "$WORK/dexvm.log" "PASS: mapSize"
+    expect "keySet iterates every key" "$WORK/dexvm.log" "PASS: mapKeys"
+    expect "entrySet iterates every entry" "$WORK/dexvm.log" "PASS: mapEntries"
+    expect "every entry's value is a real String" "$WORK/dexvm.log" "PASS: mapEntryLen"
+    expect "clear empties the map" "$WORK/dexvm.log" "PASS: mapCleared"
+    expect "isEmpty follows the clear" "$WORK/dexvm.log" "PASS: mapClearEmpty"
+    expect "split drops the trailing empty pieces" "$WORK/dexvm.log" "PASS: splitCount"
+    expect "split's first piece is the text before the separator" "$WORK/dexvm.log" \
+        "PASS: split's first piece is the text before the separator"
+    expect "split keeps a leading empty piece" "$WORK/dexvm.log" "PASS: splitLead"
+    expect "a negative limit keeps the trailing empties" "$WORK/dexvm.log" "PASS: splitLimit"
+    expect "a regex separator is a catchable refusal" "$WORK/dexvm.log" "PASS: splitBlocked"
+    expect "the instruction after the caught split never ran" "$WORK/dexvm.log" "PASS: splitOk"
+    expect "replace(char, char) replaces every match" "$WORK/dexvm.log" \
+        "PASS: String.replace(char, char) replaces every match"
+    expect "replace(CharSequence, CharSequence) replaces every match" "$WORK/dexvm.log" \
+        "PASS: String.replace(CharSequence, CharSequence) replaces every match"
+    expect "concat appends the other text" "$WORK/dexvm.log" "PASS: String.concat appends the other text"
+    expect "compareTo orders by UTF-16 units" "$WORK/dexvm.log" "PASS: cmpText"
+    expect "lastIndexOf finds the last match" "$WORK/dexvm.log" "PASS: lastText"
+    expect "indexOf starts at the given index" "$WORK/dexvm.log" "PASS: indexText"
+    expect "toCharArray has the text's length" "$WORK/dexvm.log" "PASS: charsLen"
+    expect "toCharArray holds the text's code units" "$WORK/dexvm.log" "PASS: charsMid"
+    expect "String.valueOf(char) makes one character" "$WORK/dexvm.log" \
+        "PASS: String.valueOf(char) makes a one-character String"
+    expect "Integer.valueOf(String) parses the number" "$WORK/dexvm.log" "PASS: intFromText"
+    expect "Long.valueOf(String) parses the number" "$WORK/dexvm.log" "PASS: longFromText"
+    expect "Integer.toHexString is lowercase hex" "$WORK/dexvm.log" \
+        "PASS: Integer.toHexString is lowercase hex"
+    expect "Long.toString(long) is decimal text" "$WORK/dexvm.log" \
+        "PASS: Long.toString(long) is decimal text"
+    expect "Boolean.toString(boolean) is Java's text" "$WORK/dexvm.log" \
+        "PASS: Boolean.toString(boolean) is Java's text"
+    # java.lang.Math on Java's edge cases: the MIN_VALUE overflow, negative
+    # zero, round's ties, and the trigonometry.
+    expect "Math.abs(int) answers the value" "$WORK/dexvm.log" "PASS: mathAbs"
+    expect "Math.abs(Integer.MIN_VALUE) stays MIN_VALUE" "$WORK/dexvm.log" "PASS: mathAbsMin"
+    expect "Math.max/min(int) pick the larger and smaller" "$WORK/dexvm.log" "PASS: mathMax"
+    expect "Math.min(int) picks the smaller" "$WORK/dexvm.log" "PASS: mathMin"
+    expect "Math.floorDiv rounds toward negative infinity" "$WORK/dexvm.log" "PASS: mathFloorDiv"
+    expect "Math.floorMod keeps the divisor's sign" "$WORK/dexvm.log" "PASS: mathFloorMod"
+    expect "Math.abs(long) answers the value" "$WORK/dexvm.log" "PASS: mathAbsLong"
+    expect "Math.max(long) picks the larger" "$WORK/dexvm.log" "PASS: mathMaxLong"
+    expect "Math.abs(double) answers the value" "$WORK/dexvm.log" "PASS: mathAbsD"
+    expect "Math.floor rounds down" "$WORK/dexvm.log" "PASS: mathFloor"
+    expect "Math.ceil of -0.5 is Java's negative zero" "$WORK/dexvm.log" "PASS: mathCeil"
+    expect "Math.max(-0.0, +0.0) is +0.0" "$WORK/dexvm.log" "PASS: mathMaxZero"
+    expect "Math.min(-0.0, +0.0) is -0.0" "$WORK/dexvm.log" "PASS: mathMinZero"
+    expect "Math.sqrt is the square root" "$WORK/dexvm.log" "PASS: mathSqrt"
+    expect "Math.pow raises to the power" "$WORK/dexvm.log" "PASS: mathPow"
+    expect "Math.sin(0) is 0" "$WORK/dexvm.log" "PASS: mathSin0"
+    expect "Math.cos(0) is 1" "$WORK/dexvm.log" "PASS: mathCos0"
+    expect "Math.toDegrees converts the angle" "$WORK/dexvm.log" "PASS: mathToDeg"
+    expect "Math.toRadians converts the angle" "$WORK/dexvm.log" "PASS: mathToRad"
+    expect "Math.round(float) rounds the float" "$WORK/dexvm.log" "PASS: mathRoundF"
+    expect "Math.round's tie goes up" "$WORK/dexvm.log" "PASS: mathRoundTie"
+    expect "Math.round(-2.5) is -2, as Java" "$WORK/dexvm.log" "PASS: mathRoundNeg"
+    expect "Math.PI round-trips through round" "$WORK/dexvm.log" "PASS: mathPiRound"
+    expect "Math.E round-trips through round" "$WORK/dexvm.log" "PASS: mathERound"
+    # java.util.Random must be Java's own 48-bit LCG, so a seeded stream is
+    # the device's exact sequence and a reseed agrees again.
+    expect "a seeded Random's nextInt is Java's sequence" "$WORK/dexvm.log" "PASS: randInt"
+    expect "nextInt(bound) stays inside the bound" "$WORK/dexvm.log" "PASS: randBound"
+    expect "nextLong is Java's sequence" "$WORK/dexvm.log" "PASS: randLong"
+    expect "nextDouble is Java's sequence" "$WORK/dexvm.log" "PASS: randDouble"
+    expect "nextFloat is Java's sequence" "$WORK/dexvm.log" "PASS: randFloat"
+    expect "nextBoolean follows the stream" "$WORK/dexvm.log" "PASS: randBool"
+    expect "the same seed replays the same stream" "$WORK/dexvm.log" "PASS: randAgain"
+    expect "setSeed restarts the sequence" "$WORK/dexvm.log" "PASS: randSeed"
+    # java.util.Date: the instant, setTime, and Java's toString shape.
+    expect "Date(0) is the epoch" "$WORK/dexvm.log" "PASS: dateZero"
+    expect "setTime changes the instant" "$WORK/dexvm.log" "PASS: dateSet"
+    expect "new Date() reads the clock" "$WORK/dexvm.log" "PASS: Date() reads the clock"
+    expect "Date.toString has Java's shape" "$WORK/dexvm.log" "PASS: Date.toString has Java's shape"
+    # android.os.Bundle and Intent extras: typed values in and back out, with
+    # Java's defaults and a catchable refusal for an uncarried Serializable.
+    expect "Bundle.getInt reads the stored int" "$WORK/dexvm.log" "PASS: bundleCount"
+    expect "Bundle.getLong reads the stored long" "$WORK/dexvm.log" "PASS: bundleBig"
+    expect "Bundle.getString reads the stored text" "$WORK/dexvm.log" \
+        "PASS: Bundle.getString returns the stored text"
+    expect "containsKey finds a stored key" "$WORK/dexvm.log" "PASS: bundleKey"
+    expect "containsKey rejects a missing key" "$WORK/dexvm.log" "PASS: bundleNoKey"
+    expect "getInt(name, default) answers the stored value" "$WORK/dexvm.log" "PASS: bundleDefault"
+    expect "getString(name, default) answers the default" "$WORK/dexvm.log" \
+        "PASS: Bundle.getString(name, default) answers the default"
+    expect "getLong(name, default) answers the value" "$WORK/dexvm.log" "PASS: bundleLongDefault"
+    expect "getBoolean reads the stored boolean" "$WORK/dexvm.log" "PASS: bundleBool"
+    expect "getFloat reads the stored float" "$WORK/dexvm.log" "PASS: bundleFloat"
+    expect "getDouble reads the stored double" "$WORK/dexvm.log" "PASS: bundleDouble"
+    expect "getStringArray comes back with its length" "$WORK/dexvm.log" "PASS: bundleArrLen"
+    expect "a String[] element comes back out" "$WORK/dexvm.log" \
+        "PASS: a String[] element comes back out of the Bundle"
+    expect "Bundle.size counts the stored keys" "$WORK/dexvm.log" "PASS: bundleSize"
+    expect "a String put as Serializable comes back" "$WORK/dexvm.log" \
+        "PASS: a String put as Serializable comes back"
+    expect "an uncarried Serializable is a catchable refusal" "$WORK/dexvm.log" "PASS: serializeBlocked"
+    expect "the instruction after the refused putSerializable never ran" "$WORK/dexvm.log" "PASS: serializeOk"
+    expect "Intent.get*Extra reads the stored extra" "$WORK/dexvm.log" \
+        "PASS: Intent.get*Extra reads the stored value"
+    expect "hasExtra finds a stored extra" "$WORK/dexvm.log" "PASS: intentHas"
+    expect "hasExtra rejects a missing extra" "$WORK/dexvm.log" "PASS: intentNoHas"
+    expect "getIntExtra(name, default) answers the default" "$WORK/dexvm.log" "PASS: intentDefault"
+    expect "getExtras counts the extras" "$WORK/dexvm.log" "PASS: extrasCount"
+    expect "getExtras hands the values to a Bundle" "$WORK/dexvm.log" \
+        "PASS: getExtras() hands the values to a Bundle"
+    # java.lang.System, StringBuilder/StringBuffer, String.format, the
+    # collections and the boxed types, all driven by the fixture's own DEX.
+    expect "System.currentTimeMillis answers a positive instant" "$WORK/dexvm.log" "PASS: sysMillis"
+    expect "System.nanoTime answers a positive instant" "$WORK/dexvm.log" "PASS: sysNanos"
+    expect "arraycopy moves an int[] into the middle of another" "$WORK/dexvm.log" "PASS: sysCopy"
+    expect "arraycopy moves a String[] element for element" "$WORK/dexvm.log" "PASS: sysCopyText"
+    expect "System.getenv(name) reads the process environment" "$WORK/dexvm.log" "PASS: sysEnv"
+    expect "System.getenv() answers a Map holding that name" "$WORK/dexvm.log" "PASS: sysEnvAll"
+    expect "an arraycopy type mismatch is a catchable exception" "$WORK/dexvm.log" "PASS: sysBad"
+    expect "the instruction after the caught arraycopy never ran" "$WORK/dexvm.log" "PASS: sysBadOk"
+    expect "a chained append returns the receiver" "$WORK/dexvm.log" "PASS: sbFmt"
+    expect "insert and deleteCharAt keep Java's text" "$WORK/dexvm.log" "PASS: sbIns"
+    expect "indexOf(String) finds the inserted piece" "$WORK/dexvm.log" "PASS: sbInsIdx"
+    expect "substring(begin, end) is half-open" "$WORK/dexvm.log" "PASS: sbSub"
+    expect "StringBuffer's chain reverses its text" "$WORK/dexvm.log" "PASS: sbBuf"
+    expect "String.format %s %d %b %c" "$WORK/dexvm.log" "PASS: fmt1"
+    expect "String.format width, pad, hex, precision, grouping" "$WORK/dexvm.log" "PASS: fmt2"
+    expect "String.format(Locale, ...) formats the same way" "$WORK/dexvm.log" "PASS: fmt3"
+    expect "an unsupported conversion is a catchable refusal" "$WORK/dexvm.log" "PASS: fmtBlocked"
+    expect "the instruction after the refused format never ran" "$WORK/dexvm.log" "PASS: fmtOk"
+    expect "ArrayList.toString has Java's shape" "$WORK/dexvm.log" "PASS: listStr"
+    expect "indexOf finds the inserted slot" "$WORK/dexvm.log" "PASS: listIdx"
+    expect "iterator.remove drops that element only" "$WORK/dexvm.log" "PASS: listIterSize"
+    expect "contains no longer finds the removed element" "$WORK/dexvm.log" "PASS: listIterGone"
+    expect "the list's text follows the removal" "$WORK/dexvm.log" "PASS: listAfter"
+    expect "HashMap.toString has Java's shape" "$WORK/dexvm.log" "PASS: mapStr"
+    expect "keySet prints as a Java set" "$WORK/dexvm.log" "PASS: mapKeyList"
+    expect "values prints as a Java collection" "$WORK/dexvm.log" "PASS: mapValues"
+    expect "entrySet prints key=value entries" "$WORK/dexvm.log" "PASS: mapEntryList"
+    expect "a map iterator's remove drops the entry" "$WORK/dexvm.log" "PASS: mapIterSize"
+    expect "containsKey follows the iterator's removal" "$WORK/dexvm.log" "PASS: mapIterGone"
+    expect "boxed Integers compare by value" "$WORK/dexvm.log" "PASS: boxEq"
+    expect "Integer.hashCode is the value" "$WORK/dexvm.log" "PASS: boxHash"
+    expect "an Integer never equals a Long" "$WORK/dexvm.log" "PASS: boxEqCross"
+    expect "Double.toString(3.0) is Java's text" "$WORK/dexvm.log" "PASS: dblText"
+    expect "Float.toString(1.5f) is Java's text" "$WORK/dexvm.log" "PASS: fltText"
     expect "Activity.finish() ended the Java lifecycle" "$WORK/dexvm.log" "PASS: finish() reached the runner"
     if grep -q '^FAIL: ' "$WORK/dexvm.log"; then grep '^FAIL: ' "$WORK/dexvm.log"; fi
     # A throwing constructor must not run onCreate; a throwing onCreate must
@@ -570,10 +817,30 @@ if [ "$PLATFORM" = windows ]; then
     exit 2
 fi
 
+# ── 0b. GameMaker input through the live gamerunner loop ────────────
+# The isolated input probe above calls the registered natives itself. This
+# one starts runGameMakerActivity with fake SDL/EGL libraries, so the queue
+# is created and drained by the real loop and libyoyo's JNI_OnLoad registers
+# the natives the loop calls. The fake Process polls GamepadAxesValues and
+# records the accelerometer arguments Process receives.
+echo "== GameMaker input: the live gamerunner loop =="
+GMLIVEBIN="$WORK/gamemaker-live"
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/gamemaker_live_test.c" \
+    "$SRC/gamerunner.c" "$SRC/gminput.c" "$SRC/virtualmouse.c" "$SRC/inputshim.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/androidshim.c" "$SRC/looper.c" \
+    "$SRC/dlport.c" "$SRC/logshim.c" "$SRC/device.c" \
+    "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" \
+    -o "$GMLIVEBIN" $JNILIBS -pthread -lm
+run_to "$WORK/gamemaker-live.log" "$GMLIVEBIN"
+expect_rc "GameMaker input through runGameMakerActivity" 0
+expect "the live gamerunner path delivered input" "$WORK/gamemaker-live.log" \
+    "PASS: the live gamerunner path delivered GameMaker input"
+if grep -q '^FAIL: ' "$WORK/gamemaker-live.log"; then grep '^FAIL: ' "$WORK/gamemaker-live.log"; fi
+
 # ── 1. the runner ─────────────────────────────────────────────────────
 # The runtime's sources (build-tsp.sh compiles the same list for the device).
 RUNTIME_SRCS="$SRC/runner.c $SRC/activity.c $SRC/androidshim.c $SRC/inputshim.c $SRC/looper.c \
-$SRC/jnienv.c $SRC/jnibase.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/sdlrun.c $SRC/gamerunner.c \
+$SRC/jnienv.c $SRC/jnibase.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/sdlrun.c $SRC/gamerunner.c $SRC/gminput.c \
 $SRC/dexvm.c $SRC/apkzip.c \
 $SRC/inflate.c $SRC/apkmeta.c $SRC/launchkind.c \
 $SRC/wavmix.c $SRC/oggvorbis.c \
@@ -615,7 +882,7 @@ if [ -f "$WORK/dexvm-test.apk" ]; then
     expect_rc "the runner exits 0 after the Java activity finishes" 0
     expect "the runner recognises the activity as bytecode" "$WORK/java-app.log" \
         "is Java bytecode — the DEX interpreter runs it"
-    expect "the APK's classes and code are bound" "$WORK/java-app.log" "bound 8 classes (15 with bytecode)"
+    expect "the APK's classes and code are bound" "$WORK/java-app.log" "bound 16 classes (27 with bytecode)"
     expect "onCreate ran in the interpreter" "$WORK/java-app.log" "lifecycle: Java activity"
     expect "the interpreter's call count is reported" "$WORK/java-app.log" "interpreted call"
     expect "the runner finishes after Activity.finish()" "$WORK/java-app.log" "lifecycle: done, exit status 0"

@@ -29,15 +29,16 @@ func growTouchTarget(r sdl.Rect) sdl.Rect {
 	if r.W <= 0 || r.H <= 0 {
 		return r
 	}
-	if r.W < minTouchTarget {
-		pad := (minTouchTarget - r.W) / 2
+	minimum := touchTargetMinimum()
+	if r.W < minimum {
+		pad := (minimum - r.W) / 2
 		r.X -= pad
-		r.W = minTouchTarget
+		r.W = minimum
 	}
-	if r.H < minTouchTarget {
-		pad := (minTouchTarget - r.H) / 2
+	if r.H < minimum {
+		pad := (minimum - r.H) / 2
 		r.Y -= pad
-		r.H = minTouchTarget
+		r.H = minimum
 	}
 	return r
 }

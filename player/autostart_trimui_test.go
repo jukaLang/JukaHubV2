@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -274,9 +273,6 @@ func TestTrimuiHookQuotesAwkwardPaths(t *testing.T) {
 // The hook must parse in the shells a firmware may have. A syntax error in a
 // sourced file would end the firmware's launcher script.
 func TestTrimuiHookParses(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no POSIX shell")
-	}
 	file := filepath.Join(t.TempDir(), trimuiAutostartFile)
 	if err := os.WriteFile(file, []byte(mustTrimuiScript(t, `/mnt/SDCARD/Apps/Juka's Hub`)), 0o755); err != nil {
 		t.Fatal(err)
@@ -287,7 +283,7 @@ func TestTrimuiHookParses(t *testing.T) {
 		if err != nil {
 			continue
 		}
-		args := append(append([]string{}, shell[1:]...), "-n", file)
+		args := append(append([]string{}, shell[1:]...), "-n", filepath.ToSlash(file))
 		if out, err := hiddenCommand(bin, args...).CombinedOutput(); err != nil {
 			t.Errorf("%s -n: %v\n%s", strings.Join(shell, " "), err, out)
 		}

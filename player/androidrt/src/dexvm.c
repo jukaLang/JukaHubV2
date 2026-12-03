@@ -27,9 +27,15 @@
  * app's Java calls android.util.Log.i and lands in jnibase.c, and it calls a
  * native and lands in the APK's library, exactly as on the device.
  *
- * Not executed, and logged by name the first time an app reaches for it:
- * invoke-custom (Java 8 lambdas desugared to LambdaMetafactory),
- * invoke-polymorphic (MethodHandle), and a DEX the app loads at run time
+ * String concatenation is executed: D8 compiles every `a + b` in Java 8 code
+ * into invoke-custom through java.lang.invoke.StringConcatFactory, so the
+ * call_site_ids and method_handles tables are read and the recipe (or
+ * makeConcat) is built here rather than refused — a startup that builds a
+ * message or a log tag no longer aborts. Not executed, and logged by name the
+ * first time an app reaches for it: a lambda's LambdaMetafactory call site (it
+ * needs a MethodHandle, so the call site throws UnsupportedOperationException
+ * from the app's own method and its try/catch decides), invoke-polymorphic
+ * (MethodHandle), and a DEX the app loads at run time
  * (InMemoryDexClassLoader) — those classes remain phantoms.
  */
 #define _GNU_SOURCE
@@ -119,6 +125,10 @@ struct DexFile {
     uint32_t nfields;
     DexMethod *methods;
     uint32_t nmethods;
+    uint32_t callSitesOff;   /* call_site_ids table (map_list): invoke-custom  */
+    uint32_t nCallSites;
+    uint32_t methodHandlesOff; /* method_handles table: const-method-handle     */
+    uint32_t nMethodHandles;
 };
 
 struct DexClass {
@@ -446,6 +456,32 @@ static void classDataParse(DexFile *f, DexClass *c, uint32_t off) {
     }
 }
 
+/* The id sections past class_defs are reachable only through the map_list:
+ * call_site_ids (invoke-custom) and method_handles (const-method-handle)
+ * have no header field, so a DEX compiled with D8 cannot be read without
+ * them. */
+static void parseMapTables(DexFile *f) {
+    const uint8_t *h = f->data;
+    uint32_t mapOff, n, i;
+    if (!h || f->len < 0x70) return;
+    mapOff = rd32(h + 0x34);
+    if (!mapOff || (uint64_t)mapOff + 4 > f->len) return;
+    n = rd32(h + mapOff);
+    if ((uint64_t)4 + 12ull * n > f->len - mapOff) return;
+    for (i = 0; i < n; i++) {
+        const uint8_t *it = h + mapOff + 4 + 12u * i;
+        uint16_t type = rd16(it);
+        uint32_t size = rd32(it + 4), off = rd32(it + 8);
+        if (type == 0x0007 && size && off && (uint64_t)off + 4ull * size <= f->len) {
+            f->callSitesOff = off;
+            f->nCallSites = size;
+        } else if (type == 0x0008 && size && off && (uint64_t)off + 8ull * size <= f->len) {
+            f->methodHandlesOff = off;
+            f->nMethodHandles = size;
+        }
+    }
+}
+
 static int parseDex(DexFile *f, uint8_t *data, size_t len) {
     const uint8_t *h = data;
     uint32_t strSize, strOff, typeSize, typeOff, protoSize, protoOff, fieldSize, fieldOff;
@@ -527,6 +563,7 @@ static int parseDex(DexFile *f, uint8_t *data, size_t len) {
         c->staticValuesOff = rd32(p + 28);
         if (rd32(p + 24)) classDataParse(f, c, rd32(p + 24));
     }
+    parseMapTables(f);
     return 0;
 }
 
@@ -1248,6 +1285,947 @@ static int invokeDex(Frame *f, void *env, int kind, uint32_t midx, const uint16_
     callJava(env, kind, obj, cls, mid, ret, a, &f->result);
     f->hasResult = ret != 'V';
     return 0;
+}
+
+/* ── invoke-custom: StringConcatFactory, and the bootstraps we refuse ──
+ *
+ * Java 8 code compiled by D8 turns every string concatenation into
+ * `invoke-custom` through java.lang.invoke.StringConcatFactory, and every
+ * lambda into LambdaMetafactory. The DEX's call_site_ids table holds, per
+ * call site, the bootstrap method handle, the call site's name and method
+ * type, and static arguments (for concat: the recipe and its constants).
+ *
+ * Concat is executed here for real: the recipe is walked and every argument
+ * is converted the way String.valueOf converts it (a String is itself, an
+ * object is its toString(), a char is one character, a number is its decimal
+ * form). A bootstrap this runtime cannot run (LambdaMetafactory, a
+ * MethodHandle) throws UnsupportedOperationException from the app's own
+ * method, so its try/catch sees it and the app keeps running: contained,
+ * never silent and never a process abort.
+ */
+
+typedef struct Encoded {
+    uint8_t type; /* encoded_value's value_type                         */
+    uint8_t arg;  /* value_arg: the payload size - 1, or a handle type   */
+    uint64_t raw; /* the payload; for an index, the index itself         */
+} Encoded;
+
+/* One encoded_value: a scalar or an index. NULL for a value this decoder
+ * does not read (arrays, annotations), which a call site never needs. */
+static const uint8_t *encodedNext(const uint8_t *p, const uint8_t *end, Encoded *v) {
+    int size, i;
+    uint64_t raw = 0;
+    if (p >= end) return NULL;
+    memset(v, 0, sizeof *v);
+    v->type = (uint8_t)(*p & 0x1f);
+    v->arg = (uint8_t)(*p >> 5);
+    p++;
+    switch (v->type) {
+        case 0x1d: /* null */
+        case 0x1e: /* boolean: the value is in value_arg */
+            return p;
+        case 0x16: { /* method handle: value_arg is the handle type, the
+                      * payload a uleb128 index into method_handles */
+            const uint8_t *q = p;
+            v->raw = uleb(&q, end);
+            return q;
+        }
+        case 0x00: case 0x02: case 0x03: case 0x04: /* byte short char int */
+        case 0x06: case 0x10: case 0x11:            /* long float double   */
+        case 0x15: case 0x17: case 0x18:            /* method type, string, type */
+        case 0x19: case 0x1a: case 0x1b:            /* field, method, enum */
+            size = (int)v->arg + 1;
+            break;
+        default:
+            return NULL;
+    }
+    if (p + size > end || size > 8) return NULL;
+    for (i = 0; i < size; i++) raw |= (uint64_t)p[i] << (8 * i);
+    v->raw = raw;
+    return p + size;
+}
+
+/* An integer encoded value is sign-extended from its payload width. */
+static int64_t encodedInt(const Encoded *v) {
+    int bytes = (int)v->arg + 1;
+    uint64_t x = v->raw;
+    if (bytes < 8) {
+        uint64_t m = (uint64_t)1 << (bytes * 8 - 1);
+        x &= (m << 1) - 1;
+        if (x & m) x |= ~((m << 1) - 1);
+    }
+    return (int64_t)x;
+}
+
+typedef struct CallSite {
+    DexMethod *bootstrap; /* the method handle's target method               */
+    int handleType;       /* method_handle_type (4 is invoke-static)        */
+    const char *name;     /* the call site's method name                   */
+    const char *type;     /* the call site's method type (a proto's sig)    */
+    Encoded args[16];     /* the static arguments, the recipe for concat   */
+    int nargs;
+} CallSite;
+
+static int callSiteDecode(const DexFile *f, uint32_t index, CallSite *cs) {
+    const uint8_t *h = f->data, *p, *end = f->data + f->len;
+    uint32_t off, size, i;
+    Encoded e;
+    if (!f || !cs || !f->callSitesOff || !f->methodHandlesOff || index >= f->nCallSites) return -1;
+    memset(cs, 0, sizeof *cs);
+    off = rd32(h + f->callSitesOff + 4u * index);
+    if (!off || (uint64_t)off >= f->len) return -1;
+    p = h + off;
+    size = uleb(&p, end);
+    if (size < 3) return -1;
+    /* The first three items are the bootstrap method handle, the call site's
+     * name and its method type; anything after them is a static argument. */
+    p = encodedNext(p, end, &e);
+    if (!p || e.type != 0x16 || e.raw >= f->nMethodHandles) return -1;
+    {
+        const uint8_t *item = h + f->methodHandlesOff + 8u * (uint32_t)e.raw;
+        uint16_t mid = rd16(item + 4);
+        if (mid >= f->nmethods) return -1;
+        cs->handleType = (int)rd16(item);
+        cs->bootstrap = &f->methods[mid];
+    }
+    p = encodedNext(p, end, &e);
+    if (!p || e.type != 0x17) return -1;
+    cs->name = dexString(f, (uint32_t)e.raw);
+    p = encodedNext(p, end, &e);
+    if (!p || e.type != 0x15 || e.raw >= f->nprotos) return -1;
+    cs->type = f->protos[(uint32_t)e.raw].sig;
+    for (i = 3; i < size; i++) {
+        if (cs->nargs >= (int)(sizeof cs->args / sizeof cs->args[0])) return -1;
+        p = encodedNext(p, end, &cs->args[cs->nargs]);
+        if (!p) return -1;
+        cs->nargs++;
+    }
+    return cs->bootstrap && cs->name && cs->type ? 0 : -1;
+}
+
+/* UTF-16 -> modified UTF-8, which is what NewStringUTF reads: a BMP char is
+ * 1-3 bytes, each surrogate half three bytes of its own (CESU-8), and NUL is
+ * C0 80 so a string never ends early. */
+static void *newStringFromUtf16(void *env, const uint16_t *chars, size_t len) {
+    size_t i, n = 0;
+    char *utf = (char *)malloc(len * 3 + 1);
+    void *s;
+    if (!utf) return NULL;
+    for (i = 0; i < len; i++) {
+        uint32_t c = chars[i];
+        if (c == 0) {
+            utf[n++] = (char)0xc0;
+            utf[n++] = (char)0x80;
+        } else if (c < 0x80) {
+            utf[n++] = (char)c;
+        } else if (c < 0x800) {
+            utf[n++] = (char)(0xc0 | (c >> 6));
+            utf[n++] = (char)(0x80 | (c & 0x3f));
+        } else {
+            utf[n++] = (char)(0xe0 | (c >> 12));
+            utf[n++] = (char)(0x80 | ((c >> 6) & 0x3f));
+            utf[n++] = (char)(0x80 | (c & 0x3f));
+        }
+    }
+    utf[n] = '\0';
+    s = jniString(env, utf);
+    free(utf);
+    return s;
+}
+
+typedef struct Utf16Buf {
+    uint16_t *chars;
+    size_t len, cap;
+} Utf16Buf;
+
+static int bufPut(Utf16Buf *b, const uint16_t *chars, size_t n) {
+    if (b->len + n + 1 > b->cap) {
+        size_t cap = b->cap ? b->cap : 64;
+        uint16_t *grown;
+        while (cap < b->len + n + 1) cap *= 2;
+        grown = (uint16_t *)realloc(b->chars, cap * sizeof *grown);
+        if (!grown) return -1;
+        b->chars = grown;
+        b->cap = cap;
+    }
+    if (n) memcpy(b->chars + b->len, chars, n * sizeof *chars);
+    b->len += n;
+    return 0;
+}
+
+static int bufPutAscii(Utf16Buf *b, const char *s) {
+    uint16_t tmp[64];
+    size_t n = 0;
+    for (; s && *s && n < sizeof tmp / sizeof tmp[0]; s++) tmp[n++] = (uint16_t)(uint8_t)*s;
+    return bufPut(b, tmp, n);
+}
+
+/* Append a Java String's characters; null is the string "null", as
+ * String.valueOf answers for a null reference. */
+static int bufPutString(Utf16Buf *b, void *s) {
+    const uint16_t *chars;
+    int32_t n;
+    if (!s) return bufPutAscii(b, "null");
+    chars = apak_jniStringChars((ApakJObject *)s);
+    n = apak_jniStringLength((ApakJObject *)s);
+    if (!chars || n < 0) return bufPutAscii(b, "null");
+    return bufPut(b, chars, (size_t)n);
+}
+
+/* String.valueOf's conversion for one argument: a String is itself, a char is
+ * one character, anything else is String.valueOf(primitive) or
+ * String.valueOf(Object), the runtime's own Java methods. */
+static int bufPutValue(Utf16Buf *b, void *env, const char *desc, const ApakJValue *v, void *obj) {
+    void *cls;
+    ApakJValue a, r;
+    const char *sig;
+    if (desc[0] == 'L' && strcmp(desc, "Ljava/lang/String;") == 0) return bufPutString(b, obj);
+    if (desc[0] == 'C') {
+        uint16_t c = (uint16_t)v->i;
+        return bufPut(b, &c, 1);
+    }
+    cls = jcFind(env, "java/lang/String");
+    if (!cls) return -1;
+    memset(&a, 0, sizeof a);
+    memset(&r, 0, sizeof r);
+    switch (desc[0]) {
+        case 'Z': sig = "(Z)Ljava/lang/String;"; a.z = (uint8_t)(v->i != 0); break;
+        case 'B': sig = "(I)Ljava/lang/String;"; a.i = (int32_t)v->i; break;
+        case 'S': sig = "(I)Ljava/lang/String;"; a.i = (int32_t)v->i; break;
+        case 'I': sig = "(I)Ljava/lang/String;"; a.i = (int32_t)v->i; break;
+        case 'J': sig = "(J)Ljava/lang/String;"; a.j = v->j; break;
+        case 'F': sig = "(F)Ljava/lang/String;"; a.f = v->f; break;
+        case 'D': sig = "(D)Ljava/lang/String;"; a.d = v->d; break;
+        default: sig = "(Ljava/lang/Object;)Ljava/lang/String;"; a.l = obj; break;
+    }
+    if (apak_jniVmCallStatic(env, cls, "valueOf", sig, &a, &r) != 0) return -1;
+    return bufPutString(b, r.l);
+}
+
+/* One argument of the call site's method type: its descriptor, then its
+ * value from the registers (a long or double takes two register words). */
+static int concatArg(Utf16Buf *b, void *env, Frame *f, const uint16_t *regs, int count, int *ri,
+                     const char *desc, size_t dlen) {
+    char buf[128];
+    ApakJValue v;
+    void *obj = NULL;
+    uint64_t w;
+    memset(&v, 0, sizeof v);
+    if (!desc || dlen == 0 || dlen >= sizeof buf) {
+        throwNew(env, "java/lang/VerifyError", "call site type");
+        return -1;
+    }
+    memcpy(buf, desc, dlen);
+    buf[dlen] = '\0';
+    if (buf[0] == 'J' || buf[0] == 'D') {
+        if (*ri + 1 >= count || regs[*ri] + 1 >= f->m->registers) {
+            throwNew(env, "java/lang/VerifyError", "invoke-custom register count");
+            return -1;
+        }
+        w = wideGet(f->r, regs[*ri]);
+        if (buf[0] == 'J') v.j = (int64_t)w;
+        else v.d = f64(w);
+        *ri += 2;
+    } else {
+        if (*ri >= count || regs[*ri] >= f->m->registers) {
+            throwNew(env, "java/lang/VerifyError", "invoke-custom register count");
+            return -1;
+        }
+        w = f->r[regs[*ri]];
+        (*ri)++;
+        switch (buf[0]) {
+            case 'Z': v.i = (int32_t)(w != 0); break;
+            case 'B': v.i = (int32_t)(int8_t)(w & 0xff); break;
+            case 'S': v.i = (int32_t)(int16_t)(w & 0xffff); break;
+            case 'C': v.i = (int32_t)(w & 0xffff); break;
+            case 'I': v.i = (int32_t)(uint32_t)w; break;
+            case 'F': v.f = f32((uint32_t)w); break;
+            default: obj = (void *)(uintptr_t)w; break;
+        }
+    }
+    return bufPutValue(b, env, buf, &v, obj);
+}
+
+static int concatConst(Utf16Buf *b, void *env, Frame *f, const Encoded *e) {
+    char tmp[64];
+    switch (e->type) {
+        case 0x17: { /* string constant */
+            const char *text = dexString(f->m->file, (uint32_t)e->raw);
+            void *obj;
+            if (!text) return -1;
+            obj = jniString(env, text);
+            return obj ? bufPutString(b, obj) : -1;
+        }
+        case 0x04: /* int */
+            snprintf(tmp, sizeof tmp, "%d", (int)(int32_t)encodedInt(e));
+            return bufPutAscii(b, tmp);
+        case 0x06: /* long */
+            snprintf(tmp, sizeof tmp, "%lld", (long long)encodedInt(e));
+            return bufPutAscii(b, tmp);
+        case 0x1d: /* null */
+            return bufPutAscii(b, "null");
+        case 0x1e: /* boolean */
+            return bufPutAscii(b, e->raw ? "true" : "false");
+        default:
+            throwNew(env, "java/lang/UnsupportedOperationException", "concat constant type");
+            return -1;
+    }
+}
+
+/* One parameter's descriptor from a method type's signature. */
+static int paramDesc(const char **pp, const char *endp, const char **out, size_t *outLen) {
+    const char *p = *pp, *start = p;
+    while (p < endp && *p == '[') p++;
+    if (p >= endp || !*p) return -1;
+    if (*p == 'L') {
+        const char *semi = memchr(p, ';', (size_t)(endp - p));
+        if (!semi) return -1;
+        p = semi + 1;
+    } else {
+        p++;
+    }
+    *out = start;
+    *outLen = (size_t)(p - start);
+    *pp = p;
+    return 0;
+}
+
+static int doStringConcat(void *env, Frame *f, const CallSite *cs, const uint16_t *regs, int count,
+                          ApakJValue *out) {
+    static const uint16_t empty[1] = { 0 };
+    Utf16Buf b;
+    const char *sig = cs->type, *endp, *p;
+    const char *params[16];
+    size_t plens[16];
+    int isRecipe = cs->name && strcmp(cs->name, "makeConcatWithConstants") == 0;
+    int nparams = 0, i, argi = 0, ri = 0, rc = -1;
+    size_t nextConst = 1;
+    uint16_t *recipe = NULL;
+    int recipeLen = 0;
+    memset(&b, 0, sizeof b);
+    if (!isRecipe && !(cs->name && strcmp(cs->name, "makeConcat") == 0)) {
+        throwNew(env, "java/lang/UnsupportedOperationException", "StringConcatFactory method");
+        return -1;
+    }
+    endp = sig && sig[0] == '(' ? strchr(sig + 1, ')') : NULL;
+    if (!endp) {
+        throwNew(env, "java/lang/VerifyError", "call site type");
+        return -1;
+    }
+    for (p = sig + 1; p < endp;) {
+        if (nparams >= (int)(sizeof params / sizeof params[0]) ||
+            paramDesc(&p, endp, &params[nparams], &plens[nparams]) != 0) {
+            throwNew(env, "java/lang/VerifyError", "call site type");
+            return -1;
+        }
+        nparams++;
+    }
+    if (isRecipe) {
+        const Encoded *e = cs->nargs > 0 ? &cs->args[0] : NULL;
+        const uint16_t *chars;
+        const char *text;
+        int32_t len = 0;
+        void *obj;
+        if (!e || e->type != 0x17 || !(text = dexString(f->m->file, (uint32_t)e->raw))) {
+            throwNew(env, "java/lang/VerifyError", "concat recipe");
+            return -1;
+        }
+        obj = jniString(env, text);
+        if (!obj) {
+            throwNew(env, "java/lang/OutOfMemoryError", "concat recipe");
+            return -1;
+        }
+        chars = apak_jniStringChars((ApakJObject *)obj);
+        len = apak_jniStringLength((ApakJObject *)obj);
+        if (!chars || len < 0) {
+            throwNew(env, "java/lang/IllegalStateException", "concat recipe");
+            return -1;
+        }
+        recipeLen = (int)len;
+        recipe = (uint16_t *)malloc(((size_t)len + 1) * sizeof *recipe);
+        if (!recipe) {
+            throwNew(env, "java/lang/OutOfMemoryError", "concat recipe");
+            return -1;
+        }
+        if (len) memcpy(recipe, chars, (size_t)len * sizeof *recipe);
+    }
+    if (isRecipe) {
+        /* \u0001 takes the next argument, \u0002 the next constant, the rest
+         * is literal text. */
+        for (i = 0; i < recipeLen; i++) {
+            uint16_t ch = recipe[i];
+            if (ch == 0x0001) {
+                if (argi >= nparams) {
+                    throwNew(env, "java/lang/VerifyError", "concat recipe arguments");
+                    goto out;
+                }
+                if (concatArg(&b, env, f, regs, count, &ri, params[argi], plens[argi]) != 0) goto out;
+                argi++;
+            } else if (ch == 0x0002) {
+                if (nextConst >= (size_t)cs->nargs) {
+                    throwNew(env, "java/lang/VerifyError", "concat constants");
+                    goto out;
+                }
+                if (concatConst(&b, env, f, &cs->args[nextConst]) != 0) goto out;
+                nextConst++;
+            } else if (bufPut(&b, &ch, 1) != 0) {
+                throwNew(env, "java/lang/OutOfMemoryError", "concat");
+                goto out;
+            }
+        }
+        if (argi != nparams) {
+            throwNew(env, "java/lang/VerifyError", "concat recipe arguments");
+            goto out;
+        }
+    } else {
+        for (argi = 0; argi < nparams; argi++)
+            if (concatArg(&b, env, f, regs, count, &ri, params[argi], plens[argi]) != 0) goto out;
+    }
+    if (ri != count) {
+        throwNew(env, "java/lang/VerifyError", "invoke-custom register count");
+        goto out;
+    }
+    out->l = newStringFromUtf16(env, b.chars ? b.chars : empty, b.len);
+    if (!out->l) {
+        throwNew(env, "java/lang/OutOfMemoryError", "concat");
+        goto out;
+    }
+    rc = 0;
+out:
+    free(recipe);
+    free(b.chars);
+    return rc;
+}
+
+/* ── LambdaMetafactory: real function objects ────────────────────────
+ *
+ * Java 8 code compiled by D8 turns every lambda and method reference into
+ * an invoke-custom call site bootstrapped by
+ * java.lang.invoke.LambdaMetafactory.metafactory, whose static arguments
+ * are the SAM's erased type, the implementation's method handle and the
+ * instantiated type (the specific one the DEX verified). This builds the
+ * object the call site describes: a synthetic class implementing the
+ * functional interface, one instance per execution, whose captured values
+ * travel in the object's payload and whose SAM method forwards to the
+ * implementation through this file's C trampoline.
+ *
+ * The forwarding is real dispatch, not a stand-in: the SAM method is
+ * declared on the synthetic class with the trampoline, so a lambda that is
+ * stored, passed or invoked many times runs the implementation's own
+ * bytecode with the right receiver and arguments. Arguments and the return
+ * are adapted the way the metafactory contract adapts them (a reference to
+ * a primitive unboxes through Integer/Long/Float/Double/Boolean, a primitive
+ * to a reference boxes through their valueOf, and primitive widening
+ * converts), so `String::length` as a Function returns a boxed Integer.
+ *
+ * Shapes this runtime cannot honour stay a catchable
+ * UnsupportedOperationException in the app's own method: a constructor
+ * handle, altMetafactory's serializable/marker form, and boxing a
+ * byte/short/char (there is no Byte/Short/Character wrapper). A silent
+ * wrong value is never returned.
+ */
+
+#define LAMBDA_MAXARGS 16
+
+typedef struct LambdaSite {
+    DexFile *file;
+    uint32_t index;     /* the call site's index in that DEX                */
+    DexMethod *impl;    /* the implementation method handle's target        */
+    int handleType;     /* 4 invoke-static, 5/7/8 an instance method        */
+    const char *name;   /* the SAM method's name                            */
+    const char *samSig; /* samMethodType: the declared SAM descriptor      */
+    const char *instSig; /* instantiatedMethodType (the DEX-verified one)  */
+    const char *factory; /* the call site's method type (the captured args) */
+    void *cls;          /* the synthetic class (a jclass)                  */
+} LambdaSite;
+
+typedef struct LambdaInst {
+    LambdaSite *site;
+    int ncaps;
+    char *kinds;       /* one per capture: 'L' for a reference          */
+    ApakJValue *caps;
+} LambdaInst;
+
+static LambdaSite **g_lambdaSites;
+static size_t g_nLambdaSites;
+static unsigned g_lambdaSeq;
+
+static int refDesc(const char *d) { return d && (d[0] == 'L' || d[0] == '['); }
+static int intDesc(char c) { return c == 'Z' || c == 'B' || c == 'C' || c == 'S' || c == 'I'; }
+
+/* Every parameter descriptor of a method type's signature. */
+static int sigParams(const char *sig, const char **out, size_t *lens, int max) {
+    const char *endp, *p;
+    int n = 0;
+    if (!sig || sig[0] != '(' || !(endp = strchr(sig + 1, ')'))) return -1;
+    for (p = sig + 1; p < endp;) {
+        if (n >= max || paramDesc(&p, endp, &out[n], &lens[n]) != 0) return -1;
+        n++;
+    }
+    return n;
+}
+
+static int64_t intValueOf(char c, const ApakJValue *v) {
+    switch (c) {
+        case 'Z': return v->z ? 1 : 0;
+        case 'B': return (int8_t)v->i;
+        case 'C': return (uint16_t)v->i;
+        case 'S': return (int16_t)v->i;
+        case 'I': return (int32_t)v->i;
+        default: return v->j;
+    }
+}
+
+/* Primitive-to-primitive adaptation: widening only, as the metafactory
+ * contract allows (a narrowing would be a verifier error the DEX never
+ * produces). */
+static int convertPrim(char from, char to, const ApakJValue *in, ApakJValue *out) {
+    memset(out, 0, sizeof *out);
+    if (from == to) {
+        *out = *in;
+        return 0;
+    }
+    if (intDesc(from)) {
+        int64_t v = intValueOf(from, in);
+        if (intDesc(to)) return -1;
+        if (to == 'J') out->j = v;
+        else if (to == 'F') out->f = (float)v;
+        else if (to == 'D') out->d = (double)v;
+        else return -1;
+        return 0;
+    }
+    if (from == 'J') {
+        if (to == 'F') out->f = (float)in->j;
+        else if (to == 'D') out->d = (double)in->j;
+        else return -1;
+        return 0;
+    }
+    if (from == 'F') {
+        if (to != 'D') return -1;
+        out->d = (double)in->f;
+        return 0;
+    }
+    return -1;
+}
+
+/* Unbox an object to a primitive through the wrapper's own method. */
+static int unboxTo(void *env, void *obj, char to, ApakJValue *out) {
+    static const struct {
+        const char *cls, *name, *sig;
+        char prim;
+    } wrappers[] = {
+        { "java/lang/Integer", "intValue", "()I", 'I' },
+        { "java/lang/Long", "longValue", "()J", 'J' },
+        { "java/lang/Boolean", "booleanValue", "()Z", 'Z' },
+        { "java/lang/Float", "floatValue", "()F", 'F' },
+        { "java/lang/Double", "doubleValue", "()D", 'D' },
+    };
+    ApakJValue r;
+    size_t i;
+    memset(out, 0, sizeof *out);
+    if (!obj) {
+        throwNew(env, "java/lang/NullPointerException", "lambda unboxing");
+        return -1;
+    }
+    for (i = 0; i < sizeof wrappers / sizeof wrappers[0]; i++) {
+        if (!apak_jniIsInstance((ApakJObject *)obj, wrappers[i].cls)) continue;
+        memset(&r, 0, sizeof r);
+        if (apak_jniCallMethod(env, (ApakJObject *)obj, wrappers[i].name, wrappers[i].sig, NULL, &r) != 0) return -1;
+        return convertPrim(wrappers[i].prim, to, &r, out);
+    }
+    throwNew(env, "java/lang/ClassCastException", "lambda unboxing");
+    return -1;
+}
+
+/* Box a primitive through its wrapper's valueOf; supported is 0 for a type
+ * this runtime has no wrapper for (byte, short, char). */
+static void *boxTo(void *env, char from, const ApakJValue *v, int *supported) {
+    const char *cls, *sig;
+    ApakJValue a, r;
+    *supported = 1;
+    switch (from) {
+        case 'Z': cls = "java/lang/Boolean"; sig = "(Z)Ljava/lang/Boolean;"; break;
+        case 'I': cls = "java/lang/Integer"; sig = "(I)Ljava/lang/Integer;"; break;
+        case 'J': cls = "java/lang/Long"; sig = "(J)Ljava/lang/Long;"; break;
+        case 'F': cls = "java/lang/Float"; sig = "(F)Ljava/lang/Float;"; break;
+        case 'D': cls = "java/lang/Double"; sig = "(D)Ljava/lang/Double;"; break;
+        default: *supported = 0; return NULL;
+    }
+    a = *v;
+    memset(&r, 0, sizeof r);
+    if (apak_jniVmCallStatic(env, jcFind(env, cls), "valueOf", sig, &a, &r) != 0) {
+        *supported = 0;
+        return NULL;
+    }
+    return r.l;
+}
+
+/* One value adapted to the implementation's parameter type: from is 'L' for
+ * a reference, else the primitive's descriptor character. */
+static int adaptArg(void *env, char from, const ApakJValue *in, void *obj, const char *toDesc,
+                    ApakJValue *out) {
+    int supported = 1;
+    memset(out, 0, sizeof *out);
+    if (refDesc(toDesc)) {
+        if (from == 'L' || from == '[') {
+            out->l = obj;
+            return 0;
+        }
+        out->l = boxTo(env, from, in, &supported);
+        if (out->l) return 0;
+        if (!supported) {
+            throwNew(env, "java/lang/UnsupportedOperationException", "lambda boxing byte/short/char");
+            return -1;
+        }
+        throwNew(env, "java/lang/OutOfMemoryError", "lambda boxing");
+        return -1;
+    }
+    if (from == 'L' || from == '[') return unboxTo(env, obj, toDesc[0], out);
+    if (convertPrim(from, toDesc[0], in, out) != 0) {
+        throwNew(env, "java/lang/UnsupportedOperationException", "lambda argument conversion");
+        return -1;
+    }
+    return 0;
+}
+
+/* A method type's return character ('L' for a reference, 'V' for void). */
+static char retChar(const char *sig) {
+    const char *p = sig ? strchr(sig, ')') : NULL;
+    if (!p || !p[1]) return 'V';
+    return refDesc(p + 1) ? 'L' : p[1];
+}
+
+/* The method a method_handle encoded value names, and its handle type. */
+static int handleDecode(const DexFile *f, const Encoded *e, int *type, DexMethod **method) {
+    const uint8_t *h = f->data;
+    uint16_t mid;
+    if (!f || !e || e->type != 0x16 || !f->methodHandlesOff || e->raw >= f->nMethodHandles) return -1;
+    {
+        const uint8_t *item = h + f->methodHandlesOff + 8u * (uint32_t)e->raw;
+        mid = rd16(item + 4);
+        if (mid >= f->nmethods) return -1;
+        *type = (int)rd16(item);
+        *method = &f->methods[mid];
+    }
+    return (*method && (*method)->cls && (*method)->name && (*method)->sig) ? 0 : -1;
+}
+
+static void lambdaFreeInst(void *p) {
+    LambdaInst *inst = (LambdaInst *)p;
+    int i;
+    if (!inst) return;
+    for (i = 0; i < inst->ncaps; i++)
+        if ((inst->kinds[i] == 'L' || inst->kinds[i] == '[') && inst->caps[i].l)
+            apak_jniRelease((ApakJObject *)inst->caps[i].l);
+    free(inst->kinds);
+    free(inst->caps);
+    free(inst);
+}
+
+/* The SAM method of the synthetic class: forward to the implementation with
+ * its receiver, the captured values and the SAM's arguments, adapted. */
+static void lambdaTrampoline(ApakJCall *c) {
+    LambdaSite *site = c->method ? (LambdaSite *)apak_jniVmData(c->method) : NULL;
+    LambdaInst *inst = (LambdaInst *)apak_jniPayload(c->self);
+    void *env = c->env;
+    const char *params[LAMBDA_MAXARGS];
+    size_t plens[LAMBDA_MAXARGS];
+    const char *sams[LAMBDA_MAXARGS];
+    size_t slens[LAMBDA_MAXARGS];
+    char effKind[LAMBDA_MAXARGS];
+    ApakJValue eff[LAMBDA_MAXARGS];
+    ApakJValue in[LAMBDA_MAXARGS];
+    ApakJValue out;
+    void *obj = NULL, *receiverObj = NULL;
+    char implRet, samRet;
+    int nparams, nsam, neff, direct, ai = 0, pi = 0, i;
+    memset(&out, 0, sizeof out);
+    memset(in, 0, sizeof in);
+    memset(eff, 0, sizeof eff);
+    if (!site || !inst) {
+        throwNew(env, "java/lang/IllegalStateException", "lambda without a call site");
+        return;
+    }
+    nparams = sigParams(site->impl->sig, params, plens, LAMBDA_MAXARGS);
+    nsam = sigParams(site->instSig, sams, slens, LAMBDA_MAXARGS);
+    if (nparams < 0 || nsam < 0 || nsam != c->nargs) {
+        throwNew(env, "java/lang/IllegalStateException", "lambda SAM arity");
+        return;
+    }
+    direct = site->handleType != 4;
+    neff = inst->ncaps + nsam;
+    if (neff > LAMBDA_MAXARGS || neff != nparams + (direct ? 1 : 0)) {
+        throwNew(env, "java/lang/IllegalStateException", "lambda arity");
+        return;
+    }
+    /* The invoked type: the captured values, then the SAM's arguments. */
+    for (i = 0; i < inst->ncaps; i++) {
+        effKind[i] = inst->kinds[i];
+        eff[i] = inst->caps[i];
+    }
+    for (i = 0; i < nsam; i++) {
+        effKind[inst->ncaps + i] = refDesc(sams[i]) ? 'L' : sams[i][0];
+        eff[inst->ncaps + i] = c->args[i];
+    }
+    /* For a direct method handle (an instance method reference) the receiver
+     * is the first argument of the invoked type: the first capture for a bound
+     * reference such as counter::bump, the first SAM argument for an unbound
+     * one such as String::length. */
+    if (direct) {
+        if (!(effKind[0] == 'L' || effKind[0] == '[')) {
+            throwNew(env, "java/lang/IllegalStateException", "lambda receiver");
+            return;
+        }
+        receiverObj = eff[0].l;
+        pi = 1;
+    }
+    for (i = pi; i < neff; i++) {
+        if (adaptArg(env, effKind[i], &eff[i], eff[i].l, params[ai], &in[ai]) != 0) return;
+        ai++;
+    }
+    if (ai != nparams) {
+        throwNew(env, "java/lang/IllegalStateException", "lambda arity");
+        return;
+    }
+    if (!direct) {
+        if (apak_jniVmCallStatic(env, jcFind(env, site->impl->cls), site->impl->name, site->impl->sig, in,
+                                 &out) != 0) {
+            if (!excCheck(env)) {
+                throwNew(env, "java/lang/NoSuchMethodError", site->impl->name);
+            }
+            return;
+        }
+    } else {
+        obj = receiverObj;
+        if (!obj) {
+            throwNew(env, "java/lang/NullPointerException", "lambda receiver");
+            return;
+        }
+        if (apak_jniCallMethod(env, (ApakJObject *)obj, site->impl->name, site->impl->sig, in, &out) != 0) {
+            if (!excCheck(env)) {
+                throwNew(env, "java/lang/NoSuchMethodError", site->impl->name);
+            }
+            return;
+        }
+    }
+    /* The return, adapted from the implementation's to the SAM's declared
+     * type (the erased one the app's call site sees). */
+    implRet = site->impl->ret;
+    samRet = retChar(site->samSig);
+    if (implRet == 'V') {
+        if (samRet == 'V') return;
+        if (samRet == 'L') {
+            c->ret.l = NULL;
+            return;
+        }
+        throwNew(env, "java/lang/IllegalStateException", "lambda return type");
+        return;
+    }
+    if (samRet == 'L') {
+        if (implRet == 'L') {
+            c->ret.l = out.l;
+            return;
+        }
+        {
+            int supported = 1;
+            void *boxed = boxTo(env, implRet, &out, &supported);
+            if (!boxed) {
+                if (!supported) {
+                    throwNew(env, "java/lang/UnsupportedOperationException",
+                             "lambda boxing byte/short/char");
+                } else {
+                    throwNew(env, "java/lang/OutOfMemoryError", "lambda boxing");
+                }
+                return;
+            }
+            c->ret.l = boxed;
+        }
+        return;
+    }
+    if (implRet == 'L') {
+        if (unboxTo(env, out.l, samRet, &c->ret) != 0) return;
+        return;
+    }
+    if (convertPrim(implRet, samRet, &out, &c->ret) != 0) {
+        throwNew(env, "java/lang/IllegalStateException", "lambda return conversion");
+    }
+}
+
+/* Build the function object one LambdaMetafactory.metafactory call site
+ * describes, with the values this execution captured. */
+static int makeLambda(void *env, Frame *f, uint32_t index, const CallSite *cs, const uint16_t *regs,
+                      int count, ApakJValue *out) {
+    LambdaSite *site = NULL;
+    LambdaInst *inst;
+    const char *fparams[LAMBDA_MAXARGS];
+    size_t flens[LAMBDA_MAXARGS];
+    const char *iface, *retDesc;
+    int handleType = 0, nf, ri = 0, i, rc = -1;
+    DexMethod *impl = NULL;
+    void *clsObj, *obj;
+    size_t k;
+    if (cs->nargs < 3 || cs->args[0].type != 0x15 || cs->args[2].type != 0x15) {
+        throwNew(env, "java/lang/VerifyError", "lambda call site");
+        return -1;
+    }
+    if (handleDecode(f->m->file, &cs->args[1], &handleType, &impl) != 0) {
+        throwNew(env, "java/lang/VerifyError", "lambda implementation handle");
+        return -1;
+    }
+    if (handleType != 4 && handleType != 5 && handleType != 7 && handleType != 8) {
+        throwNew(env, "java/lang/UnsupportedOperationException",
+                 "LambdaMetafactory handle type (a constructor handle is not supported)");
+        return -1;
+    }
+    retDesc = cs->type ? strchr(cs->type, ')') : NULL;
+    if (!retDesc || !retDesc[1] || retDesc[1] != 'L') {
+        throwNew(env, "java/lang/VerifyError", "lambda functional interface");
+        return -1;
+    }
+    iface = classNameOf(retDesc + 1);
+    for (k = 0; k < g_nLambdaSites; k++)
+        if (g_lambdaSites[k]->file == f->m->file && g_lambdaSites[k]->index == index) {
+            site = g_lambdaSites[k];
+            break;
+        }
+    if (!site) {
+        char clsName[96];
+        LambdaSite **grown;
+        site = (LambdaSite *)calloc(1, sizeof *site);
+        if (!site) {
+            throwNew(env, "java/lang/OutOfMemoryError", "lambda");
+            return -1;
+        }
+        snprintf(clsName, sizeof clsName, "androidrt/lambda/CallSite$%u", ++g_lambdaSeq);
+        site->file = f->m->file;
+        site->index = index;
+        site->impl = impl;
+        site->handleType = handleType;
+        site->name = cs->name;
+        site->samSig = f->m->file->protos[(uint32_t)cs->args[0].raw].sig;
+        site->instSig = f->m->file->protos[(uint32_t)cs->args[2].raw].sig;
+        site->factory = cs->type;
+        site->cls = apak_jniVmDeclareClass(internName(clsName, strlen(clsName)), iface);
+        if (!site->cls ||
+            apak_jniVmDeclareMethod(site->cls, site->name, site->samSig, 0, 0x1, lambdaTrampoline, site) != 0) {
+            free(site);
+            throwNew(env, "java/lang/IllegalStateException", "lambda class");
+            return -1;
+        }
+        grown = (LambdaSite **)realloc(g_lambdaSites, (g_nLambdaSites + 1) * sizeof *grown);
+        if (!grown) {
+            free(site);
+            throwNew(env, "java/lang/OutOfMemoryError", "lambda");
+            return -1;
+        }
+        g_lambdaSites = grown;
+        g_lambdaSites[g_nLambdaSites++] = site;
+    }
+    nf = sigParams(site->factory, fparams, flens, LAMBDA_MAXARGS);
+    if (nf < 0 || nf > count) {
+        throwNew(env, "java/lang/VerifyError", "lambda captured arguments");
+        return -1;
+    }
+    clsObj = site->cls;
+    obj = JFF(env, J_AllocObject, FnAlloc, env, clsObj);
+    if (!obj) {
+        throwNew(env, "java/lang/OutOfMemoryError", "lambda object");
+        return -1;
+    }
+    inst = (LambdaInst *)calloc(1, sizeof *inst);
+    if (!inst) {
+        throwNew(env, "java/lang/OutOfMemoryError", "lambda");
+        return -1;
+    }
+    inst->site = site;
+    inst->ncaps = nf;
+    inst->kinds = (char *)calloc(nf > 0 ? (size_t)nf : 1, 1);
+    inst->caps = (ApakJValue *)calloc(nf > 0 ? (size_t)nf : 1, sizeof *inst->caps);
+    if (!inst->kinds || !inst->caps) {
+        lambdaFreeInst(inst);
+        throwNew(env, "java/lang/OutOfMemoryError", "lambda");
+        return -1;
+    }
+    for (i = 0; i < nf; i++) {
+        int wide = !refDesc(fparams[i]) && (fparams[i][0] == 'J' || fparams[i][0] == 'D');
+        char from = refDesc(fparams[i]) ? 'L' : fparams[i][0];
+        if (wide) {
+            if (ri + 1 >= count || regs[ri] + 1 >= f->m->registers) goto bad;
+            if (from == 'J') inst->caps[i].j = (int64_t)wideGet(f->r, regs[ri]);
+            else inst->caps[i].d = f64(wideGet(f->r, regs[ri]));
+            ri += 2;
+        } else {
+            uint64_t v;
+            if (ri >= count || regs[ri] >= f->m->registers) goto bad;
+            v = f->r[regs[ri]];
+            ri++;
+            switch (from) {
+                case 'Z': inst->caps[i].z = (uint8_t)(v != 0); break;
+                case 'B': inst->caps[i].b = (int8_t)v; break;
+                case 'C': inst->caps[i].c = (uint16_t)v; break;
+                case 'S': inst->caps[i].s = (int16_t)v; break;
+                case 'I': inst->caps[i].i = (int32_t)(uint32_t)v; break;
+                case 'F': inst->caps[i].f = f32((uint32_t)v); break;
+                default:
+                    inst->caps[i].l = (void *)(uintptr_t)v;
+                    apak_jniRetain((ApakJObject *)inst->caps[i].l);
+                    break;
+            }
+        }
+        inst->kinds[i] = from;
+    }
+    if (ri != count) goto bad;
+    apak_jniSetPayload((ApakJObject *)obj, inst, lambdaFreeInst);
+    out->l = obj;
+    return 0;
+bad:
+    lambdaFreeInst(inst);
+    throwNew(env, "java/lang/VerifyError", "lambda captured arguments");
+    return rc;
+}
+
+static int invokeCustom(Frame *f, void *env, uint32_t index, const uint16_t *regs, int count) {
+    CallSite cs;
+    ApakJValue out;
+    if (callSiteDecode(f->m->file, index, &cs) != 0) {
+        throwNew(env, "java/lang/VerifyError", "call site index");
+        return -1;
+    }
+    if (cs.bootstrap->cls && strcmp(cs.bootstrap->cls, "java/lang/invoke/StringConcatFactory") == 0) {
+        memset(&out, 0, sizeof out);
+        if (doStringConcat(env, f, &cs, regs, count, &out) != 0) return -1;
+        f->result = out;
+        f->hasResult = 1;
+        return 0;
+    }
+    if (cs.bootstrap->cls && strcmp(cs.bootstrap->cls, "java/lang/invoke/LambdaMetafactory") == 0) {
+        if (strcmp(cs.bootstrap->name, "metafactory") == 0) {
+            memset(&out, 0, sizeof out);
+            if (makeLambda(env, f, index, &cs, regs, count, &out) != 0) return -1;
+            f->result = out;
+            f->hasResult = 1;
+            return 0;
+        }
+        {
+            char msg[256];
+            snprintf(msg, sizeof msg,
+                     "LambdaMetafactory.%s is not executed here (its marker/serializable form is not supported)",
+                     cs.bootstrap->name ? cs.bootstrap->name : "?");
+            fprintf(stderr, DEX_TAG "%s.%s%s: invoke-custom call site %u — %s\n",
+                    f->m->owner ? f->m->owner->name : "?", f->m->name, f->m->sig, index, msg);
+            throwNew(env, "java/lang/UnsupportedOperationException", msg);
+        }
+        return -1;
+    }
+    {
+        char msg[256];
+        snprintf(msg, sizeof msg, "%s.%s is not executed here (only StringConcatFactory and LambdaMetafactory are)",
+                 cs.bootstrap->cls ? cs.bootstrap->cls : "?", cs.bootstrap->name ? cs.bootstrap->name : "?");
+        fprintf(stderr, DEX_TAG "%s.%s%s: invoke-custom call site %u — %s\n",
+                f->m->owner ? f->m->owner->name : "?", f->m->name, f->m->sig, index, msg);
+        throwNew(env, "java/lang/UnsupportedOperationException", msg);
+    }
+    return -1;
 }
 
 /* kind: 0 virtual, 1 nonvirtual (direct/super), 2 static */
@@ -2017,6 +2995,46 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 NEXT(3);
                 break;
             }
+            case 0xfc: case 0xfd: { /* invoke-custom */
+                uint32_t csidx = cu[pc0 + 1];
+                uint16_t regs[256];
+                int count, first = 0, k;
+                if (op == 0xfc) { /* 35c: A argument words, G the fifth register */
+                    count = (int)((u0 >> 12) & 0xf);
+                    regs[0] = (uint16_t)(cu[pc0 + 2] & 0xf);
+                    regs[1] = (uint16_t)((cu[pc0 + 2] >> 4) & 0xf);
+                    regs[2] = (uint16_t)((cu[pc0 + 2] >> 8) & 0xf);
+                    regs[3] = (uint16_t)((cu[pc0 + 2] >> 12) & 0xf);
+                    regs[4] = (uint16_t)((u0 >> 8) & 0xf);
+                    if (count > 5) {
+                        throwNew(env, "java/lang/VerifyError", "invoke-custom count");
+                        if (handlePending(&f, env) < 0) goto done;
+                        continue;
+                    }
+                    for (k = 0; k < count; k++)
+                        if (regs[k] >= m->registers) goto bad_register;
+                } else { /* /range: AA argument words from CCCC */
+                    count = (int)(u0 >> 8);
+                    first = (int)cu[pc0 + 2];
+                    if ((uint32_t)(first + count) > m->registers || count > (int)(sizeof regs / sizeof regs[0]))
+                        goto bad_register;
+                    for (k = 0; k < count; k++) regs[k] = (uint16_t)(first + k);
+                }
+                if (invokeCustom(&f, env, csidx, regs, count) != 0) {
+                    int h = handlePending(&f, env);
+                    if (h < 0) goto done;
+                    if (h > 0) continue;
+                    throwNew(env, "java/lang/VerifyError", "invoke-custom failed without an exception");
+                    goto done;
+                }
+                {
+                    int h = handlePending(&f, env);
+                    if (h < 0) goto done;
+                    if (h > 0) continue;
+                }
+                NEXT(3);
+                break;
+            }
             case 0x7b: case 0x7c: { /* neg-int, not-int */
                 int32_t x = (int32_t)I32(B);
                 R(A) = (uint32_t)(int32_t)(op == 0x7b ? -x : ~x);
@@ -2277,8 +3295,8 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
             }
             default:
                 fprintf(stderr,
-                        DEX_TAG "%s.%s%s: opcode 0x%02x at %u is not implemented (invoke-custom, MethodHandle and "
-                                "DEX loaded at run time are not executed)\n",
+                        DEX_TAG "%s.%s%s: opcode 0x%02x at %u is not implemented (an unused opcode; "
+                                "MethodHandle and a DEX loaded at run time are not executed either)\n",
                         m->owner ? m->owner->name : "?", m->name, m->sig, op, pc0);
                 throwNew(env, "java/lang/UnsupportedOperationException", "Dalvik opcode");
                 if (handlePending(&f, env) < 0) {

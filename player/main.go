@@ -229,6 +229,19 @@ func main() {
 	// (startup_config.go). Before logging, whose files may be relative.
 	movedFrom := startupFindHome()
 	InitLogging()
+	// First-run folder check: create any missing data/required folders so the
+	// app runs without manual setup.
+	ensureAppFolders()
+	// Feature modules.
+	perfProfilesInit()
+	offlineCacheInit()
+	parentalInit()
+	saveStateBrowserInit()
+	a11yPackInit()
+	resumeAnywhereInit()
+	if resumeAnywhereMarker.GamePath != "" {
+		deferStartupTask("resume-anywhere-notice", func() { showToast("Resume available: "+resumeAnywhereMarker.Title, ToastInfo()) })
+	}
 	homeFrameCheckStart()
 	if movedFrom != "" {
 		logInfo("startup", "started in %s without a jukaconfig.json; working from the executable's folder", movedFrom)
@@ -412,6 +425,9 @@ func main() {
 	// theme) live on the Smart Widgets page, reached from Settings → General.
 	// Injected in memory like the alarm scene, so no shipped config is edited.
 	ensureSettingsWidgets(config)
+	ensureFeaturesHubScene(config)
+	ensureFeaturesHubEntry(config)
+	ensureFeatureScenes(config)
 	// Replay entry point + first-run welcome tour. The tour is a global modal,
 	// so it is started once here and rendered above every other screen.
 	ensureOnboardingEntry(config)
@@ -518,6 +534,10 @@ func main() {
 	// Accessibility settings load before the first frame so a saved text size is
 	// already in effect on the splash screen, not applied later.
 	a11yInit(config)
+	// The feature screen's accessibility pack mirrors the saved settings, so a
+	// user who configured one-handed mode or text size elsewhere sees it here
+	// and turning it on from here changes the live UI.
+	a11yPackSyncFromSettings()
 	// The chosen control profile, its switches, the D-pad modes and the
 	// user's profile files (inmap_profiles.go), before the first press.
 	inmapInit(config)
@@ -1248,6 +1268,10 @@ func main() {
 			}
 			sdl.Delay(100)
 			frameCount++
+			// Memory pressure under a game: a Critical level clears the caches
+			// the port then swaps for (adaptive.go, JH-K7NKHB), every ten
+			// parked ticks as the drawing loop checks it.
+			pressureTick(memMonitor, frameCount)
 			continue
 		}
 		if wallpaperParkedForGame && !gameScreenSuspended() {
@@ -4204,9 +4228,7 @@ func main() {
 			applyPowerMode(config)
 			saverFrameSleep(frameRateCtrl.Pace(time.Since(frameStart)))
 			frameCount++
-			if IsTrimuiDevice() && memMonitor != nil && frameCount%10 == 0 {
-				EvictCachesForPressure(memMonitor)
-			}
+			pressureTick(memMonitor, frameCount)
 			if now := time.Now(); now.Sub(lastAlarmCheck) >= time.Second {
 				lastAlarmCheck = now
 				alarmCheck(config, now)
@@ -4800,9 +4822,7 @@ func main() {
 		// Periodic memory pressure check (every ~10 frames on TSP). The
 		// evictor inside is debounced, so this is a cheap level read most of
 		// the time instead of a cache clear every poll.
-		if IsTrimuiDevice() && memMonitor != nil && frameCount%10 == 0 {
-			EvictCachesForPressure(memMonitor)
-		}
+		pressureTick(memMonitor, frameCount)
 		if textureStatsLoggingEnabled && frameCount%textureStatsInterval == 0 {
 			logTextureMemoryStats("runtime")
 		}

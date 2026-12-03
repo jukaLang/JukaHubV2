@@ -508,6 +508,14 @@ func raScopeTargets(candidates []string) []string {
 // directly (emuchoices.go) runs the RetroArch that owns its cores folder, with
 // HOME there, so its configs are the ones that folder holds (raConfigsIn).
 func raLaunchCandidates(launcher string, candidates []string) []string {
+	base := strings.ToLower(filepath.Base(launcher))
+	if base == "retroarch" || base == "retroarch.exe" {
+		dir := filepath.Dir(launcher)
+		return append([]string{
+			filepath.Join(dir, "retroarch.cfg"),
+			filepath.Join(dir, ".retroarch", "retroarch.cfg"),
+		}, candidates...)
+	}
 	if strings.EqualFold(filepath.Ext(launcher), ".dll") {
 		if exe := emuRetroArchForCore(launcher); exe != "" {
 			return append([]string{filepath.Join(filepath.Dir(exe), "retroarch.cfg")}, candidates...)

@@ -698,7 +698,7 @@ func startupWarmupHeld() bool {
 // task that takes long enough to be interesting is logged, because "boot felt
 // slow" is usually one of these, not the renderer.
 func runDeferredStartupFor(budget time.Duration) bool {
-	if startupDeferredHeld() {
+	if startupDeferredHeld() || !thermalSchedShouldRun() {
 		return true
 	}
 	start := time.Now()

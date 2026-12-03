@@ -6705,6 +6705,208 @@ func handleTrigger(renderer *sdl.Renderer, config *Config, element Element) {
 		// Body-level Back affordances resolve to the same navigation as the
 		// header pill, B and Escape.
 		goBackScene(config)
+	// --- Feature workflow triggers ---
+	case "save_state_refresh":
+		ensureSaveStateBrowserScene(config)
+		showToast("Save-state browser refreshed", ToastInfo())
+	case "save_state_delete_last":
+		if len(saveStateEntries) > 0 {
+			last := saveStateEntries[len(saveStateEntries)-1]
+			if saveStateDelete(last.ID) {
+				ensureSaveStateBrowserScene(config)
+				showToast("Forgot save state (file kept)", ToastInfo())
+			} else {
+				showToast("Could not forget save state", ToastWarn())
+			}
+		} else {
+			showToast("No save states", ToastInfo())
+		}
+	case "save_state_load_last":
+		if len(saveStateEntries) > 0 {
+			last := saveStateEntries[len(saveStateEntries)-1]
+			if e, err := saveStateStageAndLaunch(last.ID); err != nil {
+				showToast("Could not load state: "+err.Error(), ToastWarn())
+			} else {
+				showToast("Loading "+e.GameTitle+" from "+gmetaStateLabel(gmetaState{Slot: e.Slot}), ToastSuccess())
+			}
+		} else {
+			showToast("No save states", ToastInfo())
+		}
+	case "netplay_refresh":
+		netplayRefreshRooms()
+		ensureNetplayLobbyScene(config)
+		showToast("Scanning LAN and online rooms", ToastInfo())
+	case "netplay_create_room", "netplay_join_room":
+		if err := netplayOpenLastGamePanel(); err != nil {
+			showToast(err.Error(), ToastInfo())
+		} else {
+			showToast("Choose host or a room in the netplay panel", ToastInfo())
+		}
+	case "netplay_reconnect":
+		if err := netplayReconnectLast(config); err != nil {
+			showToast("Could not reconnect: "+err.Error(), ToastWarn())
+		} else {
+			showToast("Reconnecting to last netplay host", ToastSuccess())
+		}
+	case "offline_cache_refresh":
+		ensureOfflineCacheScene(config)
+	case "offline_cache_sync":
+		n := offlineArtworkCache.syncNow()
+		ensureOfflineCacheScene(config)
+		showToast(fmt.Sprintf("Synced %d items", n), ToastSuccess())
+	case "offline_cache_scan":
+		added := offlineCacheIndexLibrary()
+		ensureOfflineCacheScene(config)
+		showToast(fmt.Sprintf("Indexed %d artwork file(s)", added), ToastSuccess())
+	case "a11y_toggle_one_handed":
+		a11yPack.OneHanded = !a11yPack.OneHanded
+		a11yPackApply()
+		ensureAccessibilityPackScene(config)
+	case "a11y_toggle_high_contrast":
+		a11yPack.HighContrast = !a11yPack.HighContrast
+		a11yPackApply()
+		ensureAccessibilityPackScene(config)
+	case "a11y_toggle_large_targets":
+		a11yPack.LargeHitTargets = !a11yPack.LargeHitTargets
+		a11yPackApply()
+		ensureAccessibilityPackScene(config)
+	case "a11y_toggle_screen_reader":
+		a11yPack.ScreenReader = !a11yPack.ScreenReader
+		a11yPackApply()
+		ensureAccessibilityPackScene(config)
+	case "a11y_text_scale_up":
+		a11yPack.TextScale += 10
+		if a11yPack.TextScale > 145 {
+			a11yPack.TextScale = 85
+		}
+		a11yPackApply()
+		ensureAccessibilityPackScene(config)
+	case "a11y_pack_apply":
+		a11yPackApply()
+		ensureAccessibilityPackScene(config)
+		showToast("Accessibility settings applied", ToastSuccess())
+	case "a11y_refresh":
+		ensureAccessibilityPackScene(config)
+	case "parental_refresh":
+		ensureParentalScene(config)
+	case "parental_add_profile":
+		p := parentalAddDefaultChild()
+		ensureParentalScene(config)
+		showToast("Added "+p.Name+" (PIN 0000)", ToastSuccess())
+	case "parental_activate_first":
+		if len(parentalProfiles) > 0 && parentalSetActive(parentalProfiles[0].Name) {
+			ensureParentalScene(config)
+			showToast("Active profile: "+parentalProfiles[0].Name, ToastSuccess())
+		} else {
+			showToast("No profiles", ToastInfo())
+		}
+	case "parental_deactivate":
+		parentalSetActive("")
+		ensureParentalScene(config)
+		showToast("Parental limits off", ToastInfo())
+	case "parental_remove_first":
+		if len(parentalProfiles) > 0 {
+			if parentalRemove(parentalProfiles[0].Name) {
+				ensureParentalScene(config)
+				showToast("Removed profile", ToastSuccess())
+			}
+		} else {
+			showToast("No profiles", ToastInfo())
+		}
+	case "parental_verify_first":
+		if len(parentalProfiles) > 0 {
+			if parentalVerifyPIN(parentalProfiles[0].Name, "0000") {
+				showToast("PIN verified", ToastSuccess())
+			} else {
+				showToast("PIN invalid", ToastWarn())
+			}
+		} else {
+			showToast("No profiles", ToastInfo())
+		}
+	case "perf_profile_refresh":
+		ensurePerfProfileScene(config)
+	case "perf_profile_capture_last":
+		if p, ok := perfProfileCaptureLastGame("performance"); ok {
+			ensurePerfProfileScene(config)
+			showToast("Profiled "+filepath.Base(p.GamePath)+" for performance", ToastSuccess())
+		} else {
+			showToast("Play a game first", ToastInfo())
+		}
+	case "perf_profile_capture_battery":
+		if p, ok := perfProfileCaptureLastGame("battery"); ok {
+			ensurePerfProfileScene(config)
+			showToast("Profiled "+filepath.Base(p.GamePath)+" for battery", ToastSuccess())
+		} else {
+			showToast("Play a game first", ToastInfo())
+		}
+	case "perf_profile_cycle_resolution":
+		if p, ok := perfProfileCycleFirstResolution(); ok {
+			ensurePerfProfileScene(config)
+			showToast("Resolution: "+p.Resolution, ToastSuccess())
+		} else {
+			showToast("No profiles", ToastInfo())
+		}
+	case "perf_profile_apply_first":
+		if p, ok := perfProfileFirst(); ok {
+			perfProfileApply(p)
+			ensurePerfProfileScene(config)
+			showToast("Saved profile: "+filepath.Base(p.GamePath), ToastSuccess())
+		} else {
+			showToast("No profiles", ToastInfo())
+		}
+	case "rom_organize_refresh":
+		ensureROMOrganizerScene(config)
+	case "rom_organize_detect":
+		if len(romOrganizeLast) == 0 {
+			showToast("Scan the games library first", ToastInfo())
+			break
+		}
+		romOrganizeLast = findROMDuplicates(romOrganizeLast)
+		ensureROMOrganizerScene(config)
+		showToast("Duplicate detection complete", ToastSuccess())
+	case "rom_organize_merge":
+		if len(romOrganizeLast) == 0 {
+			showToast("Scan the games library first", ToastInfo())
+			break
+		}
+		romOrganizeLast = romMergeMultiDisc(romOrganizeLast)
+		ensureROMOrganizerScene(config)
+		showToast("Merged multi-disc entries", ToastSuccess())
+	case "sd_guardrail_refresh":
+		ensureSDGuardrailScene(config)
+	case "sd_guardrail_force":
+		sdGuardrailForce()
+		ensureSDGuardrailScene(config)
+		showToast("SD card rechecked", ToastSuccess())
+	case "thermal_sched_refresh":
+		ensureThermalScene(config)
+	case "thermal_sched_toggle":
+		thermalSchedSetPaused(!thermalSchedPaused)
+		ensureThermalScene(config)
+		showToast("Thermal scheduling toggled", ToastInfo())
+	case "thermal_sched_tick":
+		thermalSchedTick(config)
+		ensureThermalScene(config)
+	case "resume_anywhere_refresh":
+		ensureResumeAnywhereScene(config)
+	case "resume_anywhere_mark_last":
+		if m, ok := resumeAnywhereMarkLastGame(); ok {
+			ensureResumeAnywhereScene(config)
+			showToast("Marked "+m.Title, ToastSuccess())
+		} else {
+			showToast("Play a game first", ToastInfo())
+		}
+	case "resume_anywhere_restore":
+		if m, err := resumeAnywhereRestore(); err != nil {
+			showToast("Could not resume: "+err.Error(), ToastWarn())
+		} else {
+			showToast("Resuming "+m.Title, ToastSuccess())
+			ensureResumeAnywhereScene(config)
+		}
+	case "resume_anywhere_clear":
+		resumeAnywhereClear()
+		ensureResumeAnywhereScene(config)
+		showToast("Cleared resume marker", ToastInfo())
 	case "ftp_toggle":
 		toggleFTPServer()
 	case "ftp_start":

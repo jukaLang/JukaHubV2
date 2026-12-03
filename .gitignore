@@ -35,6 +35,8 @@ player/jukahub.cache
 player/jukauser.json
 .freebuff/project-id
 tmp
+__pycache__/
+*.pyc
 /player/power-config-history
 
 # web test dependencies

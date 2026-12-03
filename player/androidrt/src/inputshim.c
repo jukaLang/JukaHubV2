@@ -56,13 +56,13 @@ struct AndroidInputEvent {
      * gamepad stick. Games check it before treating an event as a touch. */
     int32_t toolType;
     int64_t eventTime;   /* CLOCK_MONOTONIC ns, like Android's uptime */
+    uint64_t seq;        /* insertion order: the queue is FIFO by this */
     float axes[INPUT_AXIS_SLOT_COUNT];
 };
 
 typedef struct AndroidInputQueue {
     pthread_mutex_t lock;
     struct AndroidInputEvent slots[128];
-    int scanStart;
     int alive;
     int fds[2];          /* readable while an event is queued (state 1)  */
     int signaled;
@@ -71,9 +71,9 @@ typedef struct AndroidInputQueue {
 
 static AndroidInputQueue g_queue = {
     .lock = PTHREAD_MUTEX_INITIALIZER,
-    .scanStart = 0,
     .fds = { -1, -1 },
 };
+static uint64_t g_eventSeq;
 
 /* The devices behind the events (android.view.InputDevice), each with the
  * current value of every axis: Android's joystick MotionEvents carry the
@@ -86,6 +86,12 @@ static struct {
     char name[64];
     float axes[INPUT_AXIS_SLOT_COUNT];
 } g_devices[INPUT_MAX_DEVICES];
+
+/* Android's motion state (SensorEvent values). The Smart Pro has no
+ * accelerometer, so no producer fills this on the device and it stays zero;
+ * a host test (or another producer) can inject real values. */
+static float g_accel[3];
+static int g_accelAvailable;
 
 static int deviceLocked(int32_t id) {
     int i, freeSlot = -1;
@@ -127,6 +133,42 @@ const char *android_inputDeviceName(int32_t deviceId) {
         if (g_devices[i].used && g_devices[i].id == deviceId) snprintf(name, sizeof name, "%s", g_devices[i].name);
     pthread_mutex_unlock(&g_queue.lock);
     return name;
+}
+
+void android_inputInjectAccel(float x, float y, float z) {
+    pthread_mutex_lock(&g_queue.lock);
+    g_accel[0] = x;
+    g_accel[1] = y;
+    g_accel[2] = z;
+    g_accelAvailable = 1;
+    pthread_mutex_unlock(&g_queue.lock);
+}
+
+int android_inputAccelerometer(float *x, float *y, float *z) {
+    int available;
+    pthread_mutex_lock(&g_queue.lock);
+    available = g_accelAvailable;
+    if (x) *x = g_accel[0];
+    if (y) *y = g_accel[1];
+    if (z) *z = g_accel[2];
+    pthread_mutex_unlock(&g_queue.lock);
+    return available;
+}
+
+int android_inputDeviceAxes(int32_t deviceId, float *values, int cap) {
+    int i, n = 0;
+    if (!values || cap <= 0) return 0;
+    pthread_mutex_lock(&g_queue.lock);
+    for (i = 0; i < INPUT_MAX_DEVICES; i++) {
+        if (g_devices[i].used && g_devices[i].id == deviceId) {
+            if (cap > INPUT_AXIS_SLOT_COUNT) cap = INPUT_AXIS_SLOT_COUNT;
+            memcpy(values, g_devices[i].axes, (size_t)cap * sizeof(values[0]));
+            n = cap;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_queue.lock);
+    return n;
 }
 
 static int64_t nowNs(void) {
@@ -305,21 +347,21 @@ static AndroidInputQueue *asQueue(AInputQueue *queue) {
     return queue ? (AndroidInputQueue *)queue : &g_queue;
 }
 
-/* Oldest slot in a given state, scanning from scanStart so the ring
- * advances. Negative type/deviceId are wildcards. Caller holds the lock. */
+/* Oldest slot in a given state, by insertion order. Negative
+ * type/deviceId are wildcards. A ring cursor cannot do this: a search for
+ * a MOVE can pass a newer DOWN, and the next dispatch then returns the
+ * DOWN after the MOVE/UP it belongs to. Caller holds the lock. */
 static struct AndroidInputEvent *findSlotLocked(AndroidInputQueue *queue, int state, int type, int deviceId) {
     int count = (int)(sizeof(queue->slots) / sizeof(queue->slots[0]));
+    struct AndroidInputEvent *oldest = NULL;
     int i;
     for (i = 0; i < count; i++) {
-        int idx = (queue->scanStart + i) % count;
-        struct AndroidInputEvent *slot = &queue->slots[idx];
-        if (slot->state == state && (type < 0 || slot->type == type) &&
-            (deviceId < 0 || slot->deviceId == deviceId)) {
-            queue->scanStart = (idx + 1) % count;
-            return slot;
-        }
+        struct AndroidInputEvent *slot = &queue->slots[i];
+        if (slot->state != state || (type >= 0 && slot->type != type) ||
+            (deviceId >= 0 && slot->deviceId != deviceId)) continue;
+        if (!oldest || slot->seq < oldest->seq) oldest = slot;
     }
-    return NULL;
+    return oldest;
 }
 
 static int pendingLocked(const AndroidInputQueue *queue) {
@@ -356,7 +398,7 @@ static struct AndroidInputEvent *takeFreeSlot(AndroidInputQueue *queue) {
     static int warned;
     int i;
     for (i = 0; i < count; i++) {
-        struct AndroidInputEvent *slot = &queue->slots[(queue->scanStart + i) % count];
+        struct AndroidInputEvent *slot = &queue->slots[i];
         if (slot->state == 0) return slot;
     }
     /* Ring full. Slots the app holds are untouchable (it is mid-read), so
@@ -492,6 +534,7 @@ void android_inputInjectKey(int32_t deviceId, int32_t source, int32_t action, in
         slot->keyCode = keyCode;
         slot->repeatCount = repeat;
         slot->eventTime = nowNs();
+        slot->seq = ++g_eventSeq;
     }
     signalLocked(&g_queue);
     pthread_mutex_unlock(&g_queue.lock);
@@ -526,6 +569,7 @@ void android_inputInjectAxis(int32_t deviceId, int32_t source, int32_t axis, flo
             if (dev >= 0) memcpy(slot->axes, g_devices[dev].axes, sizeof slot->axes);
             else slot->axes[axis] = value;
             slot->eventTime = nowNs();
+            slot->seq = ++g_eventSeq;
         }
     }
     signalLocked(&g_queue);
@@ -554,6 +598,7 @@ void android_inputInjectTouch(int32_t deviceId, int32_t action, float x, float y
         slot->axes[0] = x;
         slot->axes[1] = y;
         slot->eventTime = nowNs();
+        slot->seq = ++g_eventSeq;
     }
     signalLocked(&g_queue);
     pthread_mutex_unlock(&g_queue.lock);

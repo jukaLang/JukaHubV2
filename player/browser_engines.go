@@ -499,26 +499,53 @@ func brwSearchWall(requested string, landed *url.URL, body []byte) (brwFailure, 
 		return brwFailure{}, false
 	}
 	host := strings.ToLower(landed.Hostname())
-	if (host == "startpage.com" || strings.HasSuffix(host, ".startpage.com")) &&
-		(bytes.Contains(body, []byte("anubis_challenge")) ||
-			bytes.Contains(bytes.ToLower(body), []byte("verifying your request"))) {
+	// Google writes these paths with and without a trailing slash.
+	path := strings.TrimSuffix(landed.Path, "/")
+	// One detector for a bot-check page: webCaptchaPage also decides whether
+	// the page is read with a note, so the wall cannot disagree with it about
+	// what is a challenge (webpage_captcha.go).
+	if check := webCaptchaPage(landed, body); check != "" {
+		// A challenge page that came with a body is read, not replaced: its
+		// words, pictures and CAPTCHA widget are the page the service meant to
+		// show, and the reader can lay them out. The card is for the answer
+		// with no page in it at all — Google answers a flagged address with a
+		// 429 at the end of a redirect, and that is the empty body here.
+		if len(bytes.TrimSpace(body)) > 0 {
+			return brwFailure{}, false
+		}
 		f := brwNewFailure(brwFailWall, requested, "")
 		f.Host = landed.Hostname()
-		f.Title = "Startpage needs verification"
-		f.Detail = "Startpage is asking to verify this browser. " + brwWallWayOut()
+		f.Title = check + " needs a full browser"
+		f.Detail = "The check runs only in a full desktop browser, and the page it sent had nothing to read. " + brwWallWayOut()
+		return f, true
+	}
+	// The two search engines that send checks also get the card for an answer
+	// with no page at all, even when no marker is left to read: a search that
+	// came back empty has nothing the reader could show, and the card's
+	// DuckDuckGo buttons are the way to the same words.
+	startpageHost := host == "startpage.com" || strings.HasSuffix(host, ".startpage.com")
+	googleSorry := brwIsGoogleHost(host) && strings.HasPrefix(path, "/sorry")
+	if (startpageHost || googleSorry) && len(bytes.TrimSpace(body)) == 0 {
+		f := brwNewFailure(brwFailWall, requested, "")
+		f.Host = landed.Hostname()
+		if googleSorry {
+			f.Title = "Google wants to check for robots"
+			f.Detail = "Google paused this search for a robot check only full browsers pass. " + brwWallWayOut()
+		} else {
+			f.Title = "Startpage needs verification"
+			f.Detail = "Startpage is asking to verify this browser. " + brwWallWayOut()
+		}
 		return f, true
 	}
 	if !brwIsGoogleHost(host) {
 		return brwFailure{}, false
 	}
-	// Google writes these paths with and without a trailing slash, and the
-	// wall keeps arriving at /search as a 200 whose only usable part is the
-	// meta refresh to the enable-JavaScript page.
-	path := strings.TrimSuffix(landed.Path, "/")
-	captcha := strings.HasPrefix(path, "/sorry/")
+	// The wall keeps arriving at /search as a 200 whose only usable part is the
+	// meta refresh to the enable-JavaScript page. That page has nothing to
+	// read, so the card replaces it and offers the same search elsewhere.
 	wall := strings.HasPrefix(path, "/httpservice/retry/enablejs") ||
 		(path == "/search" && bytes.Contains(body, []byte("/httpservice/retry/enablejs")))
-	if !captcha && !wall {
+	if !wall {
 		return brwFailure{}, false
 	}
 	f := brwNewFailure(brwFailWall, requested, "")
@@ -526,13 +553,8 @@ func brwSearchWall(requested string, landed *url.URL, body []byte) (brwFailure, 
 	// The words say what is true now that the reader runs JavaScript: the
 	// obstacle is a check for full browsers, not a missing script engine. The
 	// card holds three lines of detail, so each sentence stays short.
-	if captcha {
-		f.Title = "Google wants to check for robots"
-		f.Detail = "Google paused this search for a robot check only full browsers pass. " + brwWallWayOut()
-	} else {
-		f.Title = "Google needs a full web browser"
-		f.Detail = "Its robot check turns away small script engines like this one. " + brwWallWayOut()
-	}
+	f.Title = "Google needs a full web browser"
+	f.Detail = "Its robot check turns away small script engines like this one. " + brwWallWayOut()
 	return f, true
 }
 

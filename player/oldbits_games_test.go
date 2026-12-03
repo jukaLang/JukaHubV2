@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -191,6 +192,165 @@ func TestOldBitsLauncherUsesTheHubsOwnScript(t *testing.T) {
 	}
 }
 
+// The Hub's own per-game launcher checks the launch ticket the game needs,
+// and OldBits Hub's menu asks the installed Hub for a fresh one before every
+// start (OldBits Hub.sh:142). A launcher left on the card from an earlier
+// install may check a stale one, so JukaHub asks for a fresh ticket before it
+// too — with the Hub's three folders, as its fallback does — or the game
+// refuses to start on its own #5532 (JH-BVDGYW, JH-YYCBS7).
+func TestOldBitsLauncherAsksTheHubForATicket(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	ports := filepath.Join(portMasterSDRoot, "Ports")
+	hub := filepath.Join(ports, "oldbits-hub")
+	if err := os.MkdirAll(hub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hub, "lbhub"), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ports, oldBitsHubScriptName), []byte("#!/bin/bash\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(portMasterSDRoot, "oldbits")
+	dir := filepath.Join(root, "futurama")
+	writeOldBitsELF(t, filepath.Join(dir, "futurama"))
+	// The Hub's own launcher: it cds into the game's folder, and
+	// LB_RENDER_THREAD=1 is what the Hub writes in one too.
+	launcher := filepath.Join(root, "Futurama.sh")
+	if err := os.WriteFile(launcher,
+		[]byte("#!/bin/bash\ncd \""+dir+"\" || exit 1\nLB_RENDER_THREAD=1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := oldBitsLauncherScript(oldBitsInstalledGame{Title: "Futurama", Dir: dir, Exe: filepath.Join(dir, "futurama")})
+	// The whole step, exactly: the Hub's folders, the ticket, a failure
+	// said so and the launch going on, and what appeared in its data
+	// folder either way.
+	prep := "export LBHUB_ROOT='" + root + "'\n" +
+		"export LBHUB_MENU='" + ports + "'\n" +
+		"export LB_HUBD='" + filepath.Join(hub, "data") + "'\n" +
+		"if ! timeout 5 '" + filepath.Join(hub, "lbhub") + "' --sx-run 'futurama'; then\n" +
+		"  echo \"JukaHub: OldBits launch prep failed; open OldBits Hub once and try again\" >&2\n" +
+		"else\n" +
+		"  echo \"JukaHub: OldBits launch prep done: $(ls -t '" + filepath.Join(hub, "data") +
+		"' 2>/dev/null | head -n 3 | tr '\\n' ' ')\" >&2\n" +
+		"fi"
+	before := strings.Index(script, prep)
+	launch := strings.Index(script, "LBHUB_WRAP=1 $NICE bash '"+launcher+"'")
+	if before < 0 || launch < 0 || before > launch {
+		t.Fatalf("the Hub's own launcher is not preceded by the Hub's launch ticket with its folders:\n%s", script)
+	}
+	// The script names, on stderr, the shell it ran under, its wrapper mark
+	// and the folders it hands the Hub's launcher: the port log keeps that
+	// line as the script's own output, which is what JH-59P4SK's #5532 leaves
+	// open. Run it the way the launch does.
+	path, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh to run the generated launcher with")
+	}
+	file := filepath.Join(t.TempDir(), "OldBits - Futurama.sh")
+	if err := os.WriteFile(file, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := exec.Command(path, file).CombinedOutput()
+	for _, want := range []string{
+		"JukaHub: OldBits launcher under ",
+		"LBHUB_WRAP=1, folders " + root + " ",
+		"launcher '" + filepath.Join(root, "Futurama.sh") + "'",
+	} {
+		if !strings.Contains(string(out), want) {
+			t.Fatalf("the launch did not name %q:\n%s", want, out)
+		}
+	}
+}
+
+// A card without OldBits Hub has no launch ticket to ask for: none of the
+// Hub's folders are exported, and the fallback runs the game's binary as
+// before.
+func TestOldBitsLauncherWithoutTheHubSkipsThePrep(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	root := filepath.Join(portMasterSDRoot, "oldbits")
+	dir := filepath.Join(root, "futurama")
+	writeOldBitsELF(t, filepath.Join(dir, "futurama"))
+	script := oldBitsLauncherScript(oldBitsInstalledGame{Title: "Futurama", Dir: dir, Exe: filepath.Join(dir, "futurama")})
+	for _, unwanted := range []string{"LBHUB_ROOT", "--sx-run"} {
+		if strings.Contains(script, unwanted) {
+			t.Fatalf("a card without the Hub still asks it for a launch ticket (%q):\n%s", unwanted, script)
+		}
+	}
+	if !strings.Contains(script, "'"+filepath.Join(dir, "futurama")+"' ./disc") {
+		t.Fatalf("the game's own binary is not run beside JukaHub:\n%s", script)
+	}
+}
+
+// Every script JukaHub writes is run by the firmware's own sh, so it must
+// parse as one: a quoting mistake here is a game that never starts.
+func TestOldBitsLauncherScriptIsShellSyntax(t *testing.T) {
+	shell, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh to check the launcher's syntax with")
+	}
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	ports := filepath.Join(portMasterSDRoot, "Ports")
+	hub := filepath.Join(ports, "oldbits-hub")
+	root := filepath.Join(portMasterSDRoot, "oldbits")
+	dir := filepath.Join(root, "futurama")
+	for _, d := range []string{hub, filepath.Join(hub, "assets"), dir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(hub, "lbhub"), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ports, oldBitsHubScriptName), []byte("#!/bin/bash\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeOldBitsELF(t, filepath.Join(dir, "futurama"))
+	game := oldBitsInstalledGame{Title: "Futurama", Dir: dir, Exe: filepath.Join(dir, "futurama")}
+	launcher := filepath.Join(root, "Futurama.sh")
+	gen := filepath.Join(hub, "assets", "r36_launcher.bash")
+	cases := []struct {
+		name    string
+		file    string
+		content string
+		want    string // the line that proves this branch was the one written
+	}{
+		{"the fallback", "", "", "'" + game.Exe + "' ./disc"},
+		// The Hub's launcher is only the one it owns with a cd into the
+		// game's folder and LB_RENDER_THREAD=1 (oldBitsHubGameLauncher).
+		{"the Hub's launcher", launcher,
+			"#!/bin/bash\ncd \"" + dir + "\" || exit 1\nLB_RENDER_THREAD=1\n",
+			"LBHUB_WRAP=1 $NICE bash '" + launcher + "'"},
+		{"the Hub's generator", gen, "#!/bin/bash\n", "LB_NO_INTRO=1 bash '" + gen + "'"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_ = os.Remove(launcher)
+			_ = os.Remove(gen)
+			if c.file != "" {
+				if err := os.WriteFile(c.file, []byte(c.content), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			script := oldBitsLauncherScript(game)
+			if !strings.Contains(script, c.want) {
+				t.Fatalf("the %s branch is not the one written (%q):\n%s", c.name, c.want, script)
+			}
+			cmd := exec.Command(shell, "-n")
+			cmd.Stdin = strings.NewReader(script)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("the %s launcher does not parse in sh (%v):\n%s\n%s", c.name, err, out, script)
+			}
+		})
+	}
+}
+
 // The Hub copies its intro videos and the lbintro player into "<games>/intro"
 // beside the games. The player has a game program's ELF shape, so the scan
 // listed it as a game called "Intro", and starting it only played a video.
@@ -292,6 +452,11 @@ func TestOldBitsFallbackPreparesTheLaunch(t *testing.T) {
 			t.Fatalf("fallback launcher is missing %q:\n%s", want, script)
 		}
 	}
+	// The prep comes before the game's own file, so a player's line there
+	// still wins over what JukaHub exports.
+	if strings.Index(script, "export LBHUB_ROOT=") > strings.Index(script, "if [ -f oldbits.env ]") {
+		t.Fatalf("the launch prep is asked for after the game's own env file:\n%s", script)
+	}
 }
 
 // The Hub ships the generator for the per-game launcher its menu writes, and a
@@ -327,6 +492,11 @@ func TestOldBitsFallbackAsksTheHubForItsLauncher(t *testing.T) {
 		// and runs only while its launcher is not there yet.
 		"if [ ! -f '" + generated + "' ]; then\n  LB_ROOT='" + root + "' LB_NO_INTRO=1 bash '" + gen + "' 'futurama' 'Futurama'",
 		"if [ -f '" + generated + "' ]; then",
+		// The launcher the generator writes checks the ticket too, so a fresh
+		// one is asked for before it — the same step the Hub's menu takes
+		// before every start, with the Hub's three folders.
+		"export LBHUB_ROOT='" + root + "'\nexport LBHUB_MENU='" + ports + "'\nexport LB_HUBD='" +
+			filepath.Join(hub, "data") + "'\nif ! timeout 5 '" + filepath.Join(hub, "lbhub") + "' --sx-run 'futurama'; then",
 		// The Hub's own launcher is run the way the Hub's menu runs it: the
 		// three folders it exports, LB_NO_INTRO so it skips the intro video,
 		// LBHUB_WRAP=1 and the game's priority (OldBits Hub.sh:142).
@@ -341,6 +511,11 @@ func TestOldBitsFallbackAsksTheHubForItsLauncher(t *testing.T) {
 	}
 	if strings.Index(script, "r36_launcher.bash") > strings.Index(script, "'"+filepath.Join(dir, "futurama")+"' ./disc") {
 		t.Fatalf("the generator is not tried before the plain launch:\n%s", script)
+	}
+	// The ticket is asked for before the generator writes the launcher, so
+	// that launcher finds it.
+	if strings.Index(script, "--sx-run '"+filepath.Base(dir)+"'") > strings.Index(script, "r36_launcher.bash") {
+		t.Fatalf("the launch ticket is asked for after the generator:\n%s", script)
 	}
 }
 

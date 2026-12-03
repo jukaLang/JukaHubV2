@@ -42,6 +42,14 @@
   {
     "device": "Development build",
     "kind": "sequential",
+    "write": 804.3928865677275,
+    "read": 2921.9477124911527,
+    "at": "2026-12-03T11:49:22Z",
+    "version": "0.4.0"
+  },
+  {
+    "device": "Development build",
+    "kind": "sequential",
     "write": 802.955212359943,
     "read": 4432.525659018278,
     "at": "2026-12-02T07:49:15Z",
@@ -69,6 +77,14 @@
     "write": 732.0188433195294,
     "read": 4944.0609558296555,
     "at": "2026-12-02T07:47:27Z",
+    "version": "0.4.0"
+  },
+  {
+    "device": "Development build",
+    "kind": "sequential",
+    "write": 690.0551082751913,
+    "read": 3106.100371460902,
+    "at": "2026-12-03T11:48:38Z",
     "version": "0.4.0"
   },
   {

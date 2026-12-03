@@ -2183,22 +2183,18 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 	musicAuralisLayout.list = sdl.Rect{X: cardX, Y: listY, W: cardW, H: listH}
 	musicAuralisLayout.hints = musicAuralisLayout.hints[:0]
 
-	header := "Playlist"
-	if len(tracks) > 0 {
-		header = fmt.Sprintf("Playlist   ·   %d track", len(tracks))
-		if len(tracks) != 1 {
-			header += "s"
-		}
+	header, count := "Playlist", strconv.Itoa(len(tracks))+" tracks"
+	if len(tracks) == 1 {
+		count = "1 track"
 	}
 	// A one-file book lists its own chapters instead (audiobook_chapters.go),
 	// and so does a podcast episode in a show queue.
 	var chapters []audioChapter
 	if cur >= 0 && cur < len(tracks) && (len(tracks) == 1 || tracks[cur].Podcast) {
 		if chapters = audioChaptersFor(tracks[cur].Path); len(chapters) > 0 {
-			header = fmt.Sprintf("Chapters   ·   %d", len(chapters))
+			header, count = "Chapters", strconv.Itoa(len(chapters))
 		}
 	}
-	renderText(renderer, config, font, ellipsize(font, header, cardW-240), ColorTextSecondary(), cardX+24, listY+16)
 
 	// Search and the auto-exit timer live in the list header: the transport row
 	// is already full, and this keeps both reachable by touch and mouse.
@@ -2216,6 +2212,9 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 		searchW = int32(tw) + 24
 	}
 	searchX := exitX - 12 - searchW
+	headingW := searchX - (cardX + 12) - 12
+	mediaDrawRowHeading(renderer, font, font, sdl.Rect{X: cardX + 12, Y: listY + 16, W: headingW},
+		header, count, true, listY+16)
 	musicRects.exitTimer = musicHeaderButton(renderer, config, font, exitX, listY+11, exitW, 32, exitLabel, musicExitRemaining() > 0)
 	musicRects.search = musicHeaderButton(renderer, config, font, searchX, listY+11, searchW, 32, "Search", musicSearchActive())
 	musicAuralisLayout.search = musicRects.search

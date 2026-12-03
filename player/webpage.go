@@ -488,6 +488,16 @@ type webStyle struct {
 	BoxShadowY        float64
 	BoxShadowColor    sdl.Color
 	HasBoxShadowColor bool
+	// BoxShadows is every visible outer layer of the declaration, in CSS
+	// order (the first painted on top). A browser paints them all: Tailwind's
+	// shadow-lg is two layers, and drawing only the first left every card a
+	// little shallower than the page's design. The single BoxShadow* fields
+	// above stay the first layer, which is what synthesized styles and the
+	// older fixtures read. An array rather than a slice: styles are copied by
+	// value through the parser and the layouter, and a copied array is a copy
+	// of its own with no buffer shared between two elements.
+	BoxShadows     [webMaxBoxShadowLayers]webShadow
+	BoxShadowCount int
 	// BorderWidth is the widest declared border in CSS px; 0 keeps the
 	// reader's own default (3 for a side bar, 2 for a rule or an outline).
 	// A card written as `border: 3px` used to draw 2px, which reads as a
@@ -9103,16 +9113,33 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 			st.TextShadowColor, st.HasTextShadowColor = sdl.Color{}, false
 		}
 	}
-	// The first visible outer layer of a shadow list lifts the box. An inset
-	// layer (painted inside the box, not modelled) or a transparent framework
-	// placeholder ahead of it no longer drops the whole declaration.
+	// The visible outer layers of a shadow list lift the box. An inset layer
+	// (painted inside the box, not modelled) or a transparent framework
+	// placeholder ahead of one no longer drops the declaration, and every
+	// visible outer layer is kept, because a browser paints them all.
 	if v, ok := decls["box-shadow"]; ok {
-		if s, valid := webFirstOuterShadow(v, st.FontPx); valid {
+		st.BoxShadowCount = 0
+		for _, s := range webShadowLayers(v, st.FontPx) {
+			if s.Inset || !webShadowVisible(s) || st.BoxShadowCount >= webMaxBoxShadowLayers {
+				continue
+			}
+			st.BoxShadows[st.BoxShadowCount] = s
+			st.BoxShadowCount++
+		}
+		if st.BoxShadowCount > 0 {
+			s := st.BoxShadows[0]
 			st.HasBoxShadow, st.BoxShadowX, st.BoxShadowY = true, s.X, s.Y
 			st.BoxShadowBlur, st.BoxShadowSpread = s.Blur, s.Spread
 			if s.HasColor {
 				st.BoxShadowColor, st.HasBoxShadowColor = s.Color, true
+			} else {
+				st.BoxShadowColor, st.HasBoxShadowColor = sdl.Color{}, false
 			}
+		} else {
+			// `none`, or a list of inset layers only: nothing is lifted.
+			st.HasBoxShadow, st.BoxShadowX, st.BoxShadowY = false, 0, 0
+			st.BoxShadowBlur, st.BoxShadowSpread = 0, 0
+			st.BoxShadowColor, st.HasBoxShadowColor = sdl.Color{}, false
 		}
 	}
 	if v, ok := decls["transform"]; ok {
@@ -11861,22 +11888,7 @@ func (p *webParser) addPlaceholderBlock(name, attrs string) {
 			style.Height = 40
 		}
 	}
-	p.flush()
-	p.beginFlexLeaf(style)
-	block := p.ensureBlock()
-	block.Style = style
-	block.Align = style.Align
-	block.Indent = style.Indent
-	block.Placeholder = true
-	block.HasBg, block.Background = style.HasBg, style.Background
-	block.BoxBorder = style.BoxBorder
-	block.BorderLeft, block.BorderRight = style.BorderLeft, style.BorderRight
-	block.BorderTop, block.BorderBottom = style.BorderTop, style.BorderBottom
-	block.BorderWidth, block.BorderStyle = style.BorderWidth, style.BorderStyle
-	block.BorderSideWidth = style.BorderSideWidth
-	block.BorderSideStyle, block.BorderSideStyleSet = style.BorderSideStyle, style.BorderSideStyleSet
-	block.BorderSideColor, block.BorderSideHasColor = style.BorderSideColor, style.BorderSideHasColor
-	block.BorderColor, block.HasBorderColor = style.BorderColor, style.HasBorderColor
+	p.beginBoxBlock(style).Placeholder = true
 	p.flush()
 }
 
@@ -12181,6 +12193,22 @@ func (p *webParser) walk(source string) {
 				p.addVideoBlock(name, attrs, inner)
 			}
 			continue
+		}
+		// A CAPTCHA mount is a container the service's script fills: its own
+		// frame exists only after that script runs, which the reader does not
+		// do on a check page. The container itself says where the widget goes,
+		// so it reserves the widget's box and its contents are skipped
+		// (webpage_captcha.go). The naming is checked before the contents are
+		// read, because reading them means scanning to the closing tag.
+		if name == "div" && webCaptchaContainerNamed(attrs) {
+			if !selfClose {
+				inner, next, _ := webRawElement(source, i, name)
+				if widget, ok := webCaptchaContainer(attrs, inner); ok {
+					i = next
+					p.addCaptchaBlock(name, widget, attrs)
+					continue
+				}
+			}
 		}
 		p.startTag(name, attrs, selfClose)
 	}
@@ -13425,6 +13453,7 @@ func webResetElementStyle(st *webStyle) {
 	st.HasBoxShadow, st.BoxShadowX, st.BoxShadowY = false, 0, 0
 	st.BoxShadowColor, st.HasBoxShadowColor = sdl.Color{}, false
 	st.BoxShadowBlur, st.BoxShadowSpread = 0, 0
+	st.BoxShadowCount = 0
 	st.HasTranslate, st.Isolate, st.ContainsBlock = false, false, false
 	st.TranslateX, st.TranslateY, st.TranslatePctX, st.TranslatePctY = 0, 0, 0, 0
 	st.InsetPct = [4]float64{}

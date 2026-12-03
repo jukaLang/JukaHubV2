@@ -16,7 +16,10 @@
  *               the sound classes an app loads samples and music with:
  *               android.media.SoundPool and android.media.MediaPlayer;
  *               Context.getSharedPreferences and its SharedPreferences/Editor
- *               (settings that persist across runs, in Android's own XML file)
+ *               (settings that persist across runs, in Android's own XML file);
+ *               java.lang.Math, java.util.Random, java.util.Date and a
+ *               Bundle's / Intent extras' typed values (put/get for the
+ *               basic types, getString(name, default), containsKey)
  *
  * Values describe the handheld truthfully (panel size, DPI, memory, locale,
  * the persistent data folder JukaHub passes as ANDROIDPAK_DATA). Services
@@ -26,7 +29,9 @@
  * unknown class in the compatibility report.
  */
 #define _GNU_SOURCE
+#include <ctype.h>
 #include <errno.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -509,14 +514,79 @@ IMPL(str_valueOfJ) {
     snprintf(b, sizeof b, "%lld", (long long)c->args[0].j);
     RETS(b);
 }
+/* Java's Double.toString/Float.toString shape: the shortest decimal text that
+ * reads back as the same value, written plain while the magnitude is in
+ * [1e-3, 1e7) and as computerized scientific notation ("1.0E10") outside it,
+ * always with a decimal point present. Java prints "3.0" where C's %g prints
+ * "3", and an app that logs or compares that text can see the difference. */
+static void javaNumText(double v, int single, char *out, size_t cap) {
+    char tmp[64], digits[32];
+    int prec, exp10;
+    size_t dn = 0, i, at = 0;
+    const char *p;
+
+    if (v != v) {
+        snprintf(out, cap, "NaN");
+        return;
+    }
+    if (v == 0.0) {
+        snprintf(out, cap, 1.0 / v < 0.0 ? "-0.0" : "0.0");
+        return;
+    }
+    if (v == (double)INFINITY || v == -(double)INFINITY) {
+        snprintf(out, cap, v < 0 ? "-Infinity" : "Infinity");
+        return;
+    }
+    if (v < 0) {
+        out[at++] = '-';
+        v = -v;
+    }
+    /* The shortest precision whose text reads back as the same value. */
+    for (prec = 0; prec <= (single ? 9 : 17); prec++) {
+        snprintf(tmp, sizeof tmp, "%.*e", prec, v);
+        if (single ? (strtof(tmp, NULL) == (float)v) : (strtod(tmp, NULL) == v)) break;
+    }
+    digits[dn++] = tmp[0];
+    for (p = tmp + 1; *p && *p != 'e' && *p != 'E'; p++)
+        if (*p >= '0' && *p <= '9' && dn < sizeof digits - 1) digits[dn++] = *p;
+    exp10 = *p ? atoi(p + 1) : 0;
+    while (dn > 1 && digits[dn - 1] == '0') dn--; /* Java drops trailing zeros */
+
+    if (exp10 >= -3 && exp10 < 7) {
+        if (exp10 >= 0) {
+            for (i = 0; i <= (size_t)exp10; i++) out[at++] = i < dn ? digits[i] : '0';
+            out[at++] = '.';
+            if ((size_t)exp10 + 1 < dn)
+                for (i = (size_t)exp10 + 1; i < dn; i++) out[at++] = digits[i];
+            else
+                out[at++] = '0';
+        } else {
+            out[at++] = '0';
+            out[at++] = '.';
+            for (i = 1; i < (size_t)-exp10; i++) out[at++] = '0';
+            for (i = 0; i < dn; i++) out[at++] = digits[i];
+        }
+    } else {
+        out[at++] = digits[0];
+        out[at++] = '.';
+        if (dn > 1)
+            for (i = 1; i < dn; i++) out[at++] = digits[i];
+        else
+            out[at++] = '0';
+        out[at++] = 'E';
+        at += (size_t)snprintf(out + at, cap > at ? cap - at : 0, "%d", exp10);
+    }
+    out[at < cap ? at : cap - 1] = '\0';
+}
+
 IMPL(str_valueOfF) {
     char b[48];
-    snprintf(b, sizeof b, "%g", (double)c->args[0].f);
+    javaNumText((double)c->args[0].f, 1, b, sizeof b);
     RETS(b);
 }
 IMPL(str_valueOfD) {
     char b[48];
-    snprintf(b, sizeof b, "%g", c->args[0].d);
+    javaNumText(c->args[0].d, 0, b, sizeof b);
     RETS(b);
 }
 IMPL(str_valueOfZ) { RETS(c->args[0].z ? "true" : "false"); }
@@ -585,20 +655,162 @@ static ApakJValue unbox(ApakJObject *o) {
 IMPL(int_valueOf) { RETO(box("java/lang/Integer", c->args[0])); }
 IMPL(int_init) { apak_jniFieldSet(c->self, "value", c->args[0]); }
 IMPL(int_intValue) { RETI(unbox(c->self).i); }
+
+/* Boxed equality and hashing, Java's: ArrayList.contains, HashMap.get and any
+ * `a.equals(b)` an app writes go by value, and the hash agrees so the map's
+ * bucket finds the entry. Float/Double compare their bit patterns (so NaN
+ * equals NaN and 0.0 does not equal -0.0), as the boxed Java types do. */
+static int boxedIs(ApakJObject *o, const char *cls) {
+    const char *cn;
+    if (!o) return 0;
+    cn = apak_jniClassName(apak_jniClassOf(o));
+    return cn && strcmp(cn, cls) == 0;
+}
+static uint32_t floatBitsOf(float f) {
+    uint32_t b;
+    if (f != f) return 0x7fc00000u;
+    memcpy(&b, &f, sizeof b);
+    return b;
+}
+static uint64_t doubleBitsOf(double d) {
+    uint64_t b;
+    if (d != d) return 0x7ff8000000000000ull;
+    memcpy(&b, &d, sizeof b);
+    return b;
+}
+IMPL(int_equals) { RETZ(boxedIs(ARG(0), "java/lang/Integer") && unbox(ARG(0)).i == unbox(c->self).i); }
+IMPL(int_hash) { RETI(unbox(c->self).i); }
+IMPL(long_equals) { RETZ(boxedIs(ARG(0), "java/lang/Long") && unbox(ARG(0)).j == unbox(c->self).j); }
+IMPL(long_hash) {
+    uint64_t v = (uint64_t)unbox(c->self).j;
+    RETI((int32_t)(v ^ (v >> 32)));
+}
+IMPL(bool_equals) {
+    RETZ(boxedIs(ARG(0), "java/lang/Boolean") &&
+         (unbox(ARG(0)).z != 0) == (unbox(c->self).z != 0));
+}
+IMPL(bool_hash) { RETI(unbox(c->self).z ? 1231 : 1237); }
+IMPL(float_equals) {
+    RETZ(boxedIs(ARG(0), "java/lang/Float") &&
+         floatBitsOf(unbox(ARG(0)).f) == floatBitsOf(unbox(c->self).f));
+}
+IMPL(float_hash) { RETI((int32_t)floatBitsOf(unbox(c->self).f)); }
+IMPL(double_equals) {
+    RETZ(boxedIs(ARG(0), "java/lang/Double") &&
+         doubleBitsOf(unbox(ARG(0)).d) == doubleBitsOf(unbox(c->self).d));
+}
+IMPL(double_hash) {
+    uint64_t b = doubleBitsOf(unbox(c->self).d);
+    RETI((int32_t)(b ^ (b >> 32)));
+}
+IMPL(long_toStringSelf) {
+    char b[32];
+    snprintf(b, sizeof b, "%lld", (long long)unbox(c->self).j);
+    RETS(b);
+}
+IMPL(bool_toStringSelf) { RETS(unbox(c->self).z ? "true" : "false"); }
+IMPL(float_toStringSelf) {
+    char b[48];
+    javaNumText((double)unbox(c->self).f, 1, b, sizeof b);
+    RETS(b);
+}
+IMPL(double_toStringSelf) {
+    char b[48];
+    javaNumText(unbox(c->self).d, 0, b, sizeof b);
+    RETS(b);
+}
 IMPL(int_longValue) { RETJ(unbox(c->self).i); }
 IMPL(int_floatValue) { RETF(unbox(c->self).i); }
 IMPL(int_doubleValue) { RETD(unbox(c->self).i); }
-static int parseLongStrict(const char *s, int radix, long long *out) {
-    char *end;
-    if (!s || !*s) return -1;
-    errno = 0;
-    *out = strtoll(s, &end, radix);
-    return (*end || errno) ? -1 : 0;
+/* Java's own integer parse: one optional sign, then digits of the radix and
+ * nothing else. No surrounding whitespace (Integer.parseInt(" 12 ") is a
+ * NumberFormatException, whatever C's strtoll would accept), no 0x prefix,
+ * and an overflow is a NumberFormatException too. */
+static int javaParseLong(const uint16_t *s, int32_t n, int radix, long long *out) {
+    unsigned long long acc = 0, limit;
+    int32_t i = 0;
+    int neg = 0, any = 0;
+    if (!s || radix < 2 || radix > 36) return -1;
+    if (n > 0 && (s[0] == '+' || s[0] == '-')) {
+        neg = s[0] == '-';
+        i = 1;
+    }
+    limit = neg ? (unsigned long long)INT64_MAX + 1ull : (unsigned long long)INT64_MAX;
+    for (; i < n; i++) {
+        uint16_t u = s[i];
+        int d;
+        if (u >= '0' && u <= '9') d = u - '0';
+        else if (u >= 'a' && u <= 'z') d = u - 'a' + 10;
+        else if (u >= 'A' && u <= 'Z') d = u - 'A' + 10;
+        else return -1;
+        if (d >= radix) return -1;
+        if (acc > (limit - (unsigned long long)d) / (unsigned long long)radix) return -2;
+        acc = acc * (unsigned long long)radix + (unsigned long long)d;
+        any = 1;
+    }
+    if (!any) return -1;
+    *out = neg ? (long long)(0ull - acc) : (long long)acc;
+    return 0;
 }
+
+/* Java's floating-point text: leading and trailing characters up to and
+ * including ' ' are trimmed (Double.parseDouble trims as String.trim does),
+ * a trailing f/F/d/D is allowed, NaN and Infinity are the names Java uses,
+ * and C's hexadecimal float syntax is refused because Java refuses it. */
+static int javaParseDoubleText(const uint16_t *s, int32_t n, double *out) {
+    char stack[64];
+    char *buf = stack;
+    int32_t a = 0, b = n, i;
+    size_t len;
+    char *end;
+    double v;
+    while (a < b && s[a] <= ' ') a++;
+    while (b > a && s[b - 1] <= ' ') b--;
+    len = (size_t)(b - a);
+    if (!s || len == 0) return -1;
+    if (len + 1 > sizeof stack) {
+        buf = (char *)malloc(len + 1);
+        if (!buf) return -1;
+    }
+    for (i = 0; i < (int32_t)len; i++) {
+        if (s[a + i] > 0x7f) {
+            if (buf != stack) free(buf);
+            return -1;
+        }
+        buf[i] = (char)s[a + i];
+    }
+    buf[len] = '\0';
+    if (len > 1 && (buf[len - 1] == 'f' || buf[len - 1] == 'F' || buf[len - 1] == 'd' || buf[len - 1] == 'D'))
+        buf[--len] = '\0';
+    if (strcmp(buf, "NaN") == 0) v = NAN;
+    else if (strcmp(buf, "Infinity") == 0) v = INFINITY;
+    else if (strcmp(buf, "-Infinity") == 0) v = -INFINITY;
+    else {
+        const char *p = buf + (buf[0] == '+' || buf[0] == '-');
+        if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
+            if (buf != stack) free(buf);
+            return -1;
+        }
+        errno = 0;
+        v = strtod(buf, &end);
+        if (*end || end == buf || errno == ERANGE) {
+            if (buf != stack) free(buf);
+            return -1;
+        }
+    }
+    if (buf != stack) free(buf);
+    *out = v;
+    return 0;
+}
+
 static void parseIntImpl(ApakJCall *c, int radix, int wide) {
-    long long v;
-    const char *s = ARGS(0);
-    if (parseLongStrict(s, radix, &v) != 0 || (!wide && (v < INT32_MIN || v > INT32_MAX))) {
+    long long v = 0;
+    ApakJObject *o = ARG(0);
+    int rc = 0;
+    if (!o || (apak_jniStringLength(o) >= 0 &&
+               (rc = javaParseLong(apak_jniStringChars(o), apak_jniStringLength(o), radix, &v)) != 0) ||
+        (!wide && (v < INT32_MIN || v > INT32_MAX))) {
+        const char *s = ARGS(0);
         char msg[160];
         snprintf(msg, sizeof msg, "For input string: \"%.120s\"", s ? s : "null");
         apak_jniThrow(c->env, "java/lang/NumberFormatException", msg);
@@ -627,11 +839,10 @@ IMPL(bool_parse) {
 IMPL(float_valueOf) { RETO(box("java/lang/Float", c->args[0])); }
 IMPL(float_value) { RETF(unbox(c->self).f); }
 IMPL(float_parse) {
-    const char *s = ARGS(0);
-    char *end;
-    double v = s ? strtod(s, &end) : 0;
-    if (!s || !*s || *end) {
-        apak_jniThrow(c->env, "java/lang/NumberFormatException", s ? s : "null");
+    double v;
+    ApakJObject *o = ARG(0);
+    if (!o || javaParseDoubleText(apak_jniStringChars(o), apak_jniStringLength(o), &v) != 0) {
+        apak_jniThrow(c->env, "java/lang/NumberFormatException", ARGS(0) ? ARGS(0) : "null");
         return;
     }
     RETF(v);
@@ -639,14 +850,44 @@ IMPL(float_parse) {
 IMPL(double_valueOf) { RETO(box("java/lang/Double", c->args[0])); }
 IMPL(double_value) { RETD(unbox(c->self).d); }
 IMPL(double_parse) {
-    const char *s = ARGS(0);
-    char *end;
-    double v = s ? strtod(s, &end) : 0;
-    if (!s || !*s || *end) {
-        apak_jniThrow(c->env, "java/lang/NumberFormatException", s ? s : "null");
+    double v;
+    ApakJObject *o = ARG(0);
+    if (!o || javaParseDoubleText(apak_jniStringChars(o), apak_jniStringLength(o), &v) != 0) {
+        apak_jniThrow(c->env, "java/lang/NumberFormatException", ARGS(0) ? ARGS(0) : "null");
         return;
     }
     RETD(v);
+}
+IMPL(long_parseRadix) { parseIntImpl(c, c->args[1].i, 1); }
+IMPL(float_isNaN) { RETZ(c->args[0].f != c->args[0].f); }
+IMPL(double_isNaN) { RETZ(c->args[0].d != c->args[0].d); }
+IMPL(double_isInfinite) {
+    double d = c->args[0].d;
+    RETZ(d == INFINITY || d == -INFINITY);
+}
+IMPL(float_fromText) {
+    double v;
+    ApakJValue x;
+    ApakJObject *o = ARG(0);
+    if (!o || javaParseDoubleText(apak_jniStringChars(o), apak_jniStringLength(o), &v) != 0) {
+        apak_jniThrow(c->env, "java/lang/NumberFormatException", ARGS(0) ? ARGS(0) : "null");
+        return;
+    }
+    memset(&x, 0, sizeof x);
+    x.f = (float)v;
+    RETO(box("java/lang/Float", x));
+}
+IMPL(double_fromText) {
+    double v;
+    ApakJValue x;
+    ApakJObject *o = ARG(0);
+    if (!o || javaParseDoubleText(apak_jniStringChars(o), apak_jniStringLength(o), &v) != 0) {
+        apak_jniThrow(c->env, "java/lang/NumberFormatException", ARGS(0) ? ARGS(0) : "null");
+        return;
+    }
+    memset(&x, 0, sizeof x);
+    x.d = v;
+    RETO(box("java/lang/Double", x));
 }
 
 /* ── Thread / System / Runtime ─────────────────────────────────────── */
@@ -769,7 +1010,13 @@ IMPL(sys_arraycopy) {
         apak_jniThrow(c->env, "java/lang/NullPointerException", "arraycopy");
         return;
     }
-    if (st != dt || n < 0 || sp < 0 || dp < 0 || sp > sl - n || dp > dl - n) {
+    if (st != dt) {
+        /* Java's own distinction: a kind mismatch is a store problem, a range
+         * one is an index problem, and neither is allowed to corrupt. */
+        apak_jniThrow(c->env, "java/lang/ArrayStoreException", "arraycopy: type mismatch");
+        return;
+    }
+    if (n < 0 || sp < 0 || dp < 0 || sp > sl - n || dp > dl - n) {
         apak_jniThrow(c->env, "java/lang/ArrayIndexOutOfBoundsException", "arraycopy");
         return;
     }
@@ -1746,9 +1993,6 @@ IMPL(view_post) {
     RETZ(r != NULL);
 }
 IMPL(intent_action) { RETS("android.intent.action.MAIN"); }
-IMPL(intent_intDefault) { RETI(c->args[1].i); }
-IMPL(intent_boolDefault) { RETZ(c->args[1].z); }
-IMPL(intent_longDefault) { RETJ(c->args[1].j); }
 IMPL(uri_parse) {
     ApakJObject *o = apak_jniNewInstance("android/net/Uri");
     if (o) apak_jniSetPayload(o, strdup(ARGS(0) ? ARGS(0) : ""), free);
@@ -3303,6 +3547,1292 @@ static const ApakJMethodDef kHashSetIterator[] = {
     M("hasNext", "()Z", hashset_has_next), M("next", "()Ljava/lang/Object;", hashset_next), END,
 };
 
+/* ── java.lang.StringBuilder and java.util.ArrayList ─────────────────── */
+/* Kotlin compiles every "a $b" template to `new StringBuilder()`, and
+ * almost every Java/Kotlin startup builds a List: without these classes a
+ * `new StringBuilder()` or `list.add(...)` was a phantom that answered
+ * null and made the next call fail. Both are real here — the text as
+ * UTF-16 (String's own representation) and the list as a growable array
+ * of retained references — with the methods the usual startup code calls,
+ * nulls included as Java takes them. */
+
+typedef struct {
+    uint16_t *buf;
+    size_t len, cap;
+} jsb;
+
+/* Defined with the String text helpers below; StringBuilder.indexOf searches
+ * its own buffer through the same UTF-16 scan. */
+static int strFind(const uint16_t *hay, size_t hn, const uint16_t *needle, size_t nn, size_t from,
+                   int last);
+
+static void jsbFree(void *p) {
+    jsb *s = p;
+    if (!s) return;
+    free(s->buf);
+    free(s);
+}
+
+static jsb *jsbOf(ApakJObject *o) {
+    jsb *s = apak_jniPayload(o);
+    if (!s) {
+        s = calloc(1, sizeof *s);
+        if (s) apak_jniSetPayload(o, s, jsbFree);
+    }
+    return s;
+}
+
+static int jsbReserve(jsb *s, size_t want) {
+    uint16_t *grown;
+    size_t cap;
+    if (want <= s->cap) return 1;
+    cap = s->cap ? s->cap * 2 : 16;
+    while (cap < want) cap *= 2;
+    grown = realloc(s->buf, cap * sizeof *grown);
+    if (!grown) return 0;
+    s->buf = grown;
+    s->cap = cap;
+    return 1;
+}
+
+static int jsbPut(jsb *s, const uint16_t *text, size_t n) {
+    if (!s || !jsbReserve(s, s->len + n)) return 0;
+    if (n && text) memcpy(s->buf + s->len, text, n * sizeof *text);
+    s->len += n;
+    return 1;
+}
+
+static int jsbPutUtf8(jsb *s, const char *text) {
+    if (!jsbReserve(s, s->len + strlen(text))) return 0;
+    while (*text) s->buf[s->len++] = (uint16_t)(unsigned char)*text++;
+    return 1;
+}
+
+static void jsbPutString(jsb *s, ApakJObject *v) {
+    if (!v) {
+        jsbPutUtf8(s, "null");
+        return;
+    }
+    jsbPut(s, apak_jniStringChars(v), (size_t)apak_jniStringLength(v));
+}
+
+/* A boxed primitive's own text, as String.valueOf prints it. */
+static int jsbPutBoxed(jsb *s, ApakJObject *v) {
+    char b[48];
+    const char *cn = apak_jniClassName(apak_jniClassOf(v));
+    ApakJValue x;
+    if (strcmp(cn, "java/lang/Integer") != 0 && strcmp(cn, "java/lang/Long") != 0 &&
+        strcmp(cn, "java/lang/Boolean") != 0 && strcmp(cn, "java/lang/Float") != 0 &&
+        strcmp(cn, "java/lang/Double") != 0)
+        return 0;
+    x = unbox(v);
+    if (strcmp(cn, "java/lang/Integer") == 0) snprintf(b, sizeof b, "%d", x.i);
+    else if (strcmp(cn, "java/lang/Long") == 0) snprintf(b, sizeof b, "%lld", (long long)x.j);
+    else if (strcmp(cn, "java/lang/Boolean") == 0) snprintf(b, sizeof b, "%s", x.z ? "true" : "false");
+    else if (strcmp(cn, "java/lang/Float") == 0) javaNumText((double)x.f, 1, b, sizeof b);
+    else javaNumText(x.d, 0, b, sizeof b);
+    return jsbPutUtf8(s, b);
+}
+
+/* The text Java's String.valueOf gives a value: a String is itself, a boxed
+ * primitive is its value's text, anything else is its toString(), and null is
+ * "null". This is what append(Object) and a collection's toString print. */
+static void jsbPutValue(ApakJCall *c, jsb *s, ApakJObject *v) {
+    if (!v) {
+        jsbPutUtf8(s, "null");
+        return;
+    }
+    if (strcmp(apak_jniClassName(apak_jniClassOf(v)), "java/lang/String") == 0) {
+        jsbPutString(s, v);
+        return;
+    }
+    if (jsbPutBoxed(s, v)) return;
+    {
+        ApakJValue r;
+        memset(&r, 0, sizeof r);
+        if (apak_jniCallMethod(c->env, v, "toString", "()Ljava/lang/String;", NULL, &r) == 0 && r.l)
+            jsbPutString(s, (ApakJObject *)r.l);
+        else
+            jsbPutUtf8(s, "null");
+    }
+}
+
+IMPL(sb_init) { jsbOf(c->self); }
+IMPL(sb_initCap) {
+    jsb *s = jsbOf(c->self);
+    if (s && c->args[0].i > 0) jsbReserve(s, (size_t)c->args[0].i);
+}
+IMPL(sb_initString) {
+    jsb *s = jsbOf(c->self);
+    if (s) jsbPutString(s, ARG(0));
+}
+IMPL(sb_appendString) {
+    jsb *s = jsbOf(c->self);
+    if (s) jsbPutString(s, ARG(0));
+    RETO(c->self);
+}
+IMPL(sb_appendObject) {
+    jsb *s = jsbOf(c->self);
+    if (s) jsbPutValue(c, s, ARG(0));
+    RETO(c->self);
+}
+IMPL(sb_appendChar) {
+    jsb *s = jsbOf(c->self);
+    uint16_t ch = c->args[0].c;
+    if (s) jsbPut(s, &ch, 1);
+    RETO(c->self);
+}
+IMPL(sb_appendInt) {
+    jsb *s = jsbOf(c->self);
+    char b[32];
+    snprintf(b, sizeof b, "%d", c->args[0].i);
+    if (s) jsbPutUtf8(s, b);
+    RETO(c->self);
+}
+IMPL(sb_appendLong) {
+    jsb *s = jsbOf(c->self);
+    char b[32];
+    snprintf(b, sizeof b, "%lld", (long long)c->args[0].j);
+    if (s) jsbPutUtf8(s, b);
+    RETO(c->self);
+}
+IMPL(sb_appendBool) {
+    jsb *s = jsbOf(c->self);
+    if (s) jsbPutUtf8(s, c->args[0].z ? "true" : "false");
+    RETO(c->self);
+}
+IMPL(sb_appendFloat) {
+    jsb *s = jsbOf(c->self);
+    char b[48];
+    javaNumText((double)c->args[0].f, 1, b, sizeof b);
+    if (s) jsbPutUtf8(s, b);
+    RETO(c->self);
+}
+IMPL(sb_appendDouble) {
+    jsb *s = jsbOf(c->self);
+    char b[48];
+    javaNumText(c->args[0].d, 0, b, sizeof b);
+    if (s) jsbPutUtf8(s, b);
+    RETO(c->self);
+}
+IMPL(sb_length) {
+    jsb *s = jsbOf(c->self);
+    RETI(s ? (int32_t)s->len : 0);
+}
+IMPL(sb_charAt) {
+    jsb *s = jsbOf(c->self);
+    int32_t at = c->args[0].i;
+    if (!s || at < 0 || (size_t)at >= s->len) {
+        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "StringBuilder.charAt");
+        return;
+    }
+    c->ret.c = s->buf[at];
+}
+IMPL(sb_setLength) {
+    jsb *s = jsbOf(c->self);
+    int32_t n = c->args[0].i;
+    if (!s) return;
+    if (n < 0) {
+        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "StringBuilder.setLength");
+        return;
+    }
+    if ((size_t)n > s->len) {
+        /* Java fills the new positions with '\0'. */
+        if (!jsbReserve(s, (size_t)n)) return;
+        memset(s->buf + s->len, 0, ((size_t)n - s->len) * sizeof *s->buf);
+    }
+    s->len = (size_t)n;
+}
+IMPL(sb_reverse) {
+    jsb *s = jsbOf(c->self);
+    size_t i;
+    if (s)
+        for (i = 0; i < s->len / 2; i++) {
+            uint16_t t = s->buf[i];
+            s->buf[i] = s->buf[s->len - 1 - i];
+            s->buf[s->len - 1 - i] = t;
+        }
+    RETO(c->self);
+}
+IMPL(sb_toString) {
+    jsb *s = jsbOf(c->self);
+    if (!s || !s->len) {
+        RETS("");
+        return;
+    }
+    RETO(apak_jniNewStringUtf16(s->buf, (int32_t)s->len));
+}
+
+/* Insert text at an offset, Java's rules: the offset may be the length (an
+ * append) but nothing beyond it. */
+static int jsbInsertText(jsb *s, size_t at, const uint16_t *text, size_t n) {
+    if (!s || at > s->len) return 0;
+    if (!jsbReserve(s, s->len + n)) return 0;
+    memmove(s->buf + at + n, s->buf + at, (s->len - at) * sizeof *s->buf);
+    if (n && text) memcpy(s->buf + at, text, n * sizeof *text);
+    s->len += n;
+    return 1;
+}
+
+/* Insert UTF-8 text (Java's own text is UTF-16, but every scalar append and
+ * insert prints through snprintf, so this is the one conversion point). */
+static int jsbPutUtf8At(jsb *s, size_t at, const char *text) {
+    size_t n = strlen(text), i;
+    if (!jsbInsertText(s, at, NULL, n)) return 0;
+    for (i = 0; i < n; i++) s->buf[at + i] = (uint16_t)(unsigned char)text[i];
+    return 1;
+}
+
+static const uint16_t kSbEmpty = 0;
+
+static jsb *sbInsertAt(ApakJCall *c) {
+    jsb *s = jsbOf(c->self);
+    int32_t at = c->args[0].i;
+    if (!s) return NULL;
+    if (at < 0 || (size_t)at > s->len) {
+        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "StringBuilder.insert");
+        return NULL;
+    }
+    return s;
+}
+
+IMPL(sb_insertString) {
+    jsb *s = sbInsertAt(c);
+    if (s) {
+        ApakJObject *v = ARG(1);
+        if (!v)
+            jsbInsertText(s, (size_t)c->args[0].i, (const uint16_t *)u"null", 4);
+        else
+            jsbInsertText(s, (size_t)c->args[0].i, apak_jniStringChars(v),
+                          (size_t)apak_jniStringLength(v));
+    }
+    RETO(c->self);
+}
+IMPL(sb_insertObject) {
+    jsb *s = sbInsertAt(c);
+    if (s) {
+        jsb tmp;
+        memset(&tmp, 0, sizeof tmp);
+        jsbPutValue(c, &tmp, ARG(1));
+        jsbInsertText(s, (size_t)c->args[0].i, tmp.buf, tmp.len);
+        free(tmp.buf);
+    }
+    RETO(c->self);
+}
+IMPL(sb_insertChar) {
+    jsb *s = sbInsertAt(c);
+    uint16_t ch = c->args[1].c;
+    if (s) jsbInsertText(s, (size_t)c->args[0].i, &ch, 1);
+    RETO(c->self);
+}
+IMPL(sb_insertInt) {
+    jsb *s = sbInsertAt(c);
+    char b[32];
+    if (s) {
+        snprintf(b, sizeof b, "%d", c->args[1].i);
+        jsbPutUtf8At(s, (size_t)c->args[0].i, b);
+    }
+    RETO(c->self);
+}
+IMPL(sb_insertLong) {
+    jsb *s = sbInsertAt(c);
+    char b[32];
+    if (s) {
+        snprintf(b, sizeof b, "%lld", (long long)c->args[1].j);
+        jsbPutUtf8At(s, (size_t)c->args[0].i, b);
+    }
+    RETO(c->self);
+}
+IMPL(sb_insertBool) {
+    jsb *s = sbInsertAt(c);
+    if (s) jsbPutUtf8At(s, (size_t)c->args[0].i, c->args[1].z ? "true" : "false");
+    RETO(c->self);
+}
+IMPL(sb_insertFloat) {
+    jsb *s = sbInsertAt(c);
+    char b[48];
+    if (s) {
+        javaNumText((double)c->args[1].f, 1, b, sizeof b);
+        jsbPutUtf8At(s, (size_t)c->args[0].i, b);
+    }
+    RETO(c->self);
+}
+IMPL(sb_insertDouble) {
+    jsb *s = sbInsertAt(c);
+    char b[48];
+    if (s) {
+        javaNumText(c->args[1].d, 0, b, sizeof b);
+        jsbPutUtf8At(s, (size_t)c->args[0].i, b);
+    }
+    RETO(c->self);
+}
+IMPL(sb_deleteCharAt) {
+    jsb *s = jsbOf(c->self);
+    int32_t at = c->args[0].i;
+    if (!s || at < 0 || (size_t)at >= s->len) {
+        apak_jniThrow(c->env, "java/lang/StringIndexOutOfBoundsException", "StringBuilder.deleteCharAt");
+        RETO(c->self);
+        return;
+    }
+    memmove(s->buf + at, s->buf + at + 1, (s->len - (size_t)at - 1) * sizeof *s->buf);
+    s->len--;
+    RETO(c->self);
+}
+IMPL(sb_substring1) {
+    jsb *s = jsbOf(c->self);
+    int32_t from = c->args[0].i;
+    if (!s || from < 0 || (size_t)from > s->len) {
+        apak_jniThrow(c->env, "java/lang/StringIndexOutOfBoundsException", "StringBuilder.substring");
+        RETO(NULL);
+        return;
+    }
+    RETO(apak_jniNewStringUtf16(s->buf ? s->buf + from : &kSbEmpty,
+                               (int32_t)(s->len - (size_t)from)));
+}
+IMPL(sb_substring2) {
+    jsb *s = jsbOf(c->self);
+    int32_t from = c->args[0].i, to = c->args[1].i;
+    if (!s || from < 0 || to > (int32_t)s->len || from > to) {
+        apak_jniThrow(c->env, "java/lang/StringIndexOutOfBoundsException", "StringBuilder.substring");
+        RETO(NULL);
+        return;
+    }
+    RETO(apak_jniNewStringUtf16(s->buf ? s->buf + from : &kSbEmpty, to - from));
+}
+IMPL(sb_indexOf) {
+    jsb *s = jsbOf(c->self);
+    ApakJObject *needle = ARG(0);
+    if (!s || !needle) {
+        RETI(-1);
+        return;
+    }
+    RETI(strFind(s->buf, s->len, apak_jniStringChars(needle),
+                 (size_t)apak_jniStringLength(needle), 0, 0));
+}
+IMPL(sb_indexOfFrom) {
+    jsb *s = jsbOf(c->self);
+    ApakJObject *needle = ARG(0);
+    int32_t from = c->args[1].i;
+    if (!s || !needle) {
+        RETI(-1);
+        return;
+    }
+    if (from < 0) from = 0;
+    if ((size_t)from > s->len) RETI(-1);
+    else
+        RETI(strFind(s->buf, s->len, apak_jniStringChars(needle),
+                     (size_t)apak_jniStringLength(needle), (size_t)from, 0));
+}
+
+typedef struct {
+    ApakJObject **items;
+    size_t count, cap;
+} jlist;
+
+typedef struct {
+    ApakJObject *list;
+    size_t at, lastAt;
+    int hasLast; /* remove() is legal only after next(), as Java's is */
+} jlistIter;
+
+static void jlistFree(void *p) {
+    jlist *l = p;
+    size_t i;
+    if (!l) return;
+    for (i = 0; i < l->count; i++) apak_jniRelease(l->items[i]);
+    free(l->items);
+    free(l);
+}
+
+static jlist *jlistOf(ApakJObject *o) {
+    jlist *l = apak_jniPayload(o);
+    if (!l) {
+        l = calloc(1, sizeof *l);
+        if (l) apak_jniSetPayload(o, l, jlistFree);
+    }
+    return l;
+}
+
+static int jlistReserve(jlist *l, size_t want) {
+    ApakJObject **grown;
+    size_t cap;
+    if (want <= l->cap) return 1;
+    cap = l->cap ? l->cap * 2 : 8;
+    while (cap < want) cap *= 2;
+    grown = realloc(l->items, cap * sizeof *grown);
+    if (!grown) return 0;
+    l->items = grown;
+    l->cap = cap;
+    return 1;
+}
+
+static int jlistIndex(jlist *l, ApakJObject *v) {
+    size_t i;
+    if (!l) return -1;
+    for (i = 0; i < l->count; i++)
+        if (jsetSame(l->items[i], v)) return (int)i;
+    return -1;
+}
+
+/* Remove one element, keeping the value alive for the caller's return. */
+static ApakJObject *jlistDetach(jlist *l, size_t at) {
+    ApakJObject *v = l->items[at];
+    apak_jniRetain(v);
+    memmove(&l->items[at], &l->items[at + 1], (l->count - at - 1) * sizeof *l->items);
+    l->count--;
+    apak_jniRelease(v); /* the list's own reference */
+    return v;
+}
+
+IMPL(list_init) { jlistOf(c->self); }
+IMPL(list_initCap) {
+    jlist *l = jlistOf(c->self);
+    if (l && c->args[0].i > 0) jlistReserve(l, (size_t)c->args[0].i);
+}
+IMPL(list_add) {
+    jlist *l = jlistOf(c->self);
+    ApakJObject *v = ARG(0);
+    if (!l || !jlistReserve(l, l->count + 1)) {
+        RETZ(0);
+        return;
+    }
+    l->items[l->count++] = apak_jniRetain(v);
+    RETZ(1);
+}
+IMPL(list_get) {
+    jlist *l = jlistOf(c->self);
+    int32_t at = c->args[0].i;
+    if (!l || at < 0 || (size_t)at >= l->count) {
+        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "ArrayList.get");
+        RETO(NULL);
+        return;
+    }
+    RETO(l->items[at]);
+}
+IMPL(list_set) {
+    jlist *l = jlistOf(c->self);
+    int32_t at = c->args[0].i;
+    ApakJObject *v = ARG(1), *old;
+    if (!l || at < 0 || (size_t)at >= l->count) {
+        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "ArrayList.set");
+        RETO(NULL);
+        return;
+    }
+    old = l->items[at];
+    apak_jniRetain(old);
+    l->items[at] = apak_jniRetain(v);
+    apak_jniRelease(old); /* the list's own reference */
+    RETO(old);
+}
+IMPL(list_addAt) {
+    jlist *l = jlistOf(c->self);
+    int32_t at = c->args[0].i;
+    ApakJObject *v = ARG(1);
+    if (!l || at < 0 || (size_t)at > l->count) {
+        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "ArrayList.add(index, element)");
+        return;
+    }
+    if (!jlistReserve(l, l->count + 1)) return;
+    memmove(&l->items[at + 1], &l->items[at], (l->count - (size_t)at) * sizeof *l->items);
+    l->items[at] = apak_jniRetain(v);
+    l->count++;
+}
+
+/* Java's AbstractCollection.toString shape: "[a, b, c]". */
+IMPL(list_toString) {
+    jsb s;
+    jlist *l = jlistOf(c->self);
+    ApakJObject *out;
+    size_t i;
+    memset(&s, 0, sizeof s);
+    jsbPutUtf8(&s, "[");
+    for (i = 0; l && i < l->count; i++) {
+        if (i) jsbPutUtf8(&s, ", ");
+        jsbPutValue(c, &s, l->items[i]);
+    }
+    jsbPutUtf8(&s, "]");
+    out = apak_jniNewStringUtf16(s.buf ? s.buf : &kSbEmpty, (int32_t)s.len);
+    free(s.buf);
+    RETO(out);
+}
+
+IMPL(list_size) {
+    jlist *l = jlistOf(c->self);
+    RETI(l ? (int32_t)l->count : 0);
+}
+IMPL(list_empty) {
+    jlist *l = jlistOf(c->self);
+    RETZ(!l || l->count == 0);
+}
+IMPL(list_contains) {
+    jlist *l = jlistOf(c->self);
+    RETZ(jlistIndex(l, ARG(0)) >= 0);
+}
+IMPL(list_indexOf) {
+    jlist *l = jlistOf(c->self);
+    RETI(jlistIndex(l, ARG(0)));
+}
+IMPL(list_clear) {
+    jlist *l = jlistOf(c->self);
+    size_t i;
+    if (!l) return;
+    for (i = 0; i < l->count; i++) apak_jniRelease(l->items[i]);
+    l->count = 0;
+}
+IMPL(list_removeObject) {
+    jlist *l = jlistOf(c->self);
+    int at = jlistIndex(l, ARG(0));
+    if (at < 0) {
+        RETZ(0);
+        return;
+    }
+    jlistDetach(l, (size_t)at);
+    RETZ(1);
+}
+IMPL(list_removeAt) {
+    jlist *l = jlistOf(c->self);
+    int32_t at = c->args[0].i;
+    if (!l || at < 0 || (size_t)at >= l->count) {
+        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "ArrayList.remove");
+        RETO(NULL);
+        return;
+    }
+    RETO(jlistDetach(l, (size_t)at));
+}
+
+static void jlistIterFree(void *p) {
+    jlistIter *it = p;
+    if (!it) return;
+    if (it->list) apak_jniRelease(it->list);
+    free(it);
+}
+
+IMPL(list_iterator) {
+    ApakJObject *o = apak_jniNewInstance("java/util/ArrayList$Iterator");
+    jlistIter *it;
+    if (!o) {
+        RETO(NULL);
+        return;
+    }
+    it = calloc(1, sizeof *it);
+    if (!it) {
+        apak_jniRelease(o);
+        RETO(NULL);
+        return;
+    }
+    it->list = apak_jniRetain(c->self);
+    apak_jniSetPayload(o, it, jlistIterFree);
+    RETO(o);
+}
+
+IMPL(list_iter_has_next) {
+    jlistIter *it = apak_jniPayload(c->self);
+    jlist *l = it && it->list ? jlistOf(it->list) : NULL;
+    RETZ(l && it->at < l->count);
+}
+
+IMPL(list_iter_next) {
+    jlistIter *it = apak_jniPayload(c->self);
+    jlist *l = it && it->list ? jlistOf(it->list) : NULL;
+    if (!l || it->at >= l->count) {
+        apak_jniThrow(c->env, "java/util/NoSuchElementException", "ArrayList iterator exhausted");
+        RETO(NULL);
+        return;
+    }
+    it->lastAt = it->at;
+    it->hasLast = 1;
+    RETO(l->items[it->at++]);
+}
+
+/* Java's ListItr.remove: the element next() returned, and only once per next(). */
+IMPL(list_iter_remove) {
+    jlistIter *it = apak_jniPayload(c->self);
+    jlist *l = it && it->list ? jlistOf(it->list) : NULL;
+    if (!l || !it->hasLast) {
+        apak_jniThrow(c->env, "java/lang/IllegalStateException", "ArrayList iterator remove");
+        return;
+    }
+    if (it->lastAt < l->count) {
+        apak_jniRelease(jlistDetach(l, it->lastAt));
+        if (it->lastAt < it->at) it->at--;
+    }
+    it->hasLast = 0;
+}
+
+/* One member list for both classes: StringBuffer answers its own type from
+ * append/insert/reverse, so only the return descriptors differ and the table
+ * is written once through the type name. */
+#define SB_MEMBERS(T)                                                                                  \
+    M("<init>", "()V", sb_init), M("<init>", "(I)V", sb_initCap),                                      \
+    M("<init>", "(Ljava/lang/String;)V", sb_initString),                                               \
+    M("append", "(Ljava/lang/String;)L" T ";", sb_appendString),                                      \
+    M("append", "(Ljava/lang/Object;)L" T ";", sb_appendObject),                                      \
+    M("append", "(C)L" T ";", sb_appendChar), M("append", "(I)L" T ";", sb_appendInt),              \
+    M("append", "(J)L" T ";", sb_appendLong), M("append", "(Z)L" T ";", sb_appendBool),             \
+    M("append", "(F)L" T ";", sb_appendFloat), M("append", "(D)L" T ";", sb_appendDouble),          \
+    M("insert", "(ILjava/lang/String;)L" T ";", sb_insertString),                                     \
+    M("insert", "(ILjava/lang/Object;)L" T ";", sb_insertObject),                                     \
+    M("insert", "(IC)L" T ";", sb_insertChar), M("insert", "(II)L" T ";", sb_insertInt),            \
+    M("insert", "(IJ)L" T ";", sb_insertLong), M("insert", "(IZ)L" T ";", sb_insertBool),           \
+    M("insert", "(IF)L" T ";", sb_insertFloat), M("insert", "(ID)L" T ";", sb_insertDouble),        \
+    M("length", "()I", sb_length), M("charAt", "(I)C", sb_charAt),                                   \
+    M("setLength", "(I)V", sb_setLength), M("reverse", "()L" T ";", sb_reverse),                    \
+    M("deleteCharAt", "(I)L" T ";", sb_deleteCharAt),                                                \
+    M("substring", "(I)Ljava/lang/String;", sb_substring1),                                            \
+    M("substring", "(II)Ljava/lang/String;", sb_substring2),                                           \
+    M("indexOf", "(Ljava/lang/String;)I", sb_indexOf),                                                 \
+    M("indexOf", "(Ljava/lang/String;I)I", sb_indexOfFrom),                                            \
+    M("toString", "()Ljava/lang/String;", sb_toString), END
+
+static const ApakJMethodDef kStringBuilder[] = { SB_MEMBERS("java/lang/StringBuilder") };
+static const ApakJMethodDef kStringBuffer[] = { SB_MEMBERS("java/lang/StringBuffer") };
+static const ApakJMethodDef kArrayList[] = {
+    M("<init>", "()V", list_init), M("<init>", "(I)V", list_initCap),
+    M("add", "(Ljava/lang/Object;)Z", list_add),
+    M("add", "(ILjava/lang/Object;)V", list_addAt),
+    M("get", "(I)Ljava/lang/Object;", list_get),
+    M("set", "(ILjava/lang/Object;)Ljava/lang/Object;", list_set),
+    M("size", "()I", list_size), M("isEmpty", "()Z", list_empty),
+    M("contains", "(Ljava/lang/Object;)Z", list_contains),
+    M("indexOf", "(Ljava/lang/Object;)I", list_indexOf),
+    M("clear", "()V", list_clear),
+    M("remove", "(Ljava/lang/Object;)Z", list_removeObject),
+    M("remove", "(I)Ljava/lang/Object;", list_removeAt),
+    M("iterator", "()Ljava/util/Iterator;", list_iterator),
+    M("toString", "()Ljava/lang/String;", list_toString), END,
+};
+static const ApakJMethodDef kArrayListIterator[] = {
+    M("hasNext", "()Z", list_iter_has_next), M("next", "()Ljava/lang/Object;", list_iter_next),
+    M("remove", "()V", list_iter_remove), END,
+};
+
+/* ── java.util.HashMap, and the Map.Entry / view iteration it hands out ── */
+/* Java and Kotlin build a HashMap in onCreate and read it back by key:
+ * put() has to answer the previous value (null for a new key), a missing
+ * get() answers null, remove() answers the removed value, and keySet(),
+ * values() and entrySet() iterate the stored entries. Keys are retained
+ * references compared with jsetSame, so an equal-but-distinct String finds
+ * its entry, boxed values compare by value, and an Integer and a Long with
+ * the same number stay separate keys the way HashMap keeps them. */
+
+/* used: 0 empty, 1 live, 2 a tombstone left by a removal. A tombstone keeps
+ * the probe chain intact, so no entry after it has to be re-placed and an
+ * iterator's slot index stays valid across its own remove(). */
+enum { HMAP_EMPTY = 0, HMAP_LIVE = 1, HMAP_DEAD = 2 };
+
+typedef struct {
+    ApakJObject *key, *value;
+    uint32_t hash;
+    int used;
+} hmapSlot;
+
+typedef struct {
+    hmapSlot *slots;
+    size_t cap; /* a power of two, 16 until the map outgrows it */
+    size_t count, tombs;
+} hmap;
+
+/* The view an iterator walks: whole keys, whole values, or the entries. */
+enum { HMAP_KEYS, HMAP_VALUES, HMAP_ENTRIES };
+
+typedef struct {
+    ApakJObject *map;
+    int kind;
+} hmapView;
+
+typedef struct {
+    ApakJObject *map;
+    size_t at, lastAt;
+    int kind;
+    int hasLast; /* remove() is legal only after next(), as Java's is */
+} hmapIter;
+
+/* An entry handed out by entrySet(): its key and value live in the map, so
+ * getKey()/getValue() read the slot and setValue() writes through it. */
+typedef struct {
+    ApakJObject *map;
+    size_t at;
+} hmapEntry;
+
+static uint32_t hmapMix(uint32_t h) {
+    h ^= h >> 16;
+    h *= 0x7feb352du;
+    h ^= h >> 15;
+    h *= 0x846ca68bu;
+    h ^= h >> 16;
+    return h;
+}
+
+/* The hash must agree with jsetSame, which is what decides key equality:
+ * String content, boxed value, or identity, with the class name mixed in so
+ * an equal Integer and Long stay distinct keys. */
+static uint32_t hmapHash(ApakJObject *k) {
+    uint32_t h = 2166136261u;
+    const char *cn;
+    if (!k) return 0;
+    cn = apak_jniClassName(apak_jniClassOf(k));
+    if (!cn) return hmapMix((uint32_t)(((uintptr_t)k) >> 4));
+    {
+        const char *p;
+        for (p = cn; *p; p++) h = (h ^ (uint32_t)(unsigned char)*p) * 16777619u;
+    }
+    if (strcmp(cn, "java/lang/String") == 0) {
+        const uint16_t *chars = apak_jniStringChars(k);
+        int32_t n = apak_jniStringLength(k), i;
+        for (i = 0; chars && i < n; i++) h = (h ^ (uint32_t)chars[i]) * 16777619u;
+    } else if (strcmp(cn, "java/lang/Integer") == 0) {
+        h = hmapMix(h ^ (uint32_t)unbox(k).i);
+    } else if (strcmp(cn, "java/lang/Long") == 0) {
+        uint64_t x = (uint64_t)unbox(k).j;
+        h = hmapMix(h ^ (uint32_t)x ^ (uint32_t)(x >> 32));
+    } else if (strcmp(cn, "java/lang/Boolean") == 0) {
+        h = hmapMix(h ^ (unbox(k).z ? 1u : 0u));
+    } else if (strcmp(cn, "java/lang/Float") == 0) {
+        uint32_t bits;
+        float f = unbox(k).f;
+        memcpy(&bits, &f, sizeof bits);
+        h = hmapMix(h ^ bits);
+    } else if (strcmp(cn, "java/lang/Double") == 0) {
+        uint64_t bits;
+        double d = unbox(k).d;
+        memcpy(&bits, &d, sizeof bits);
+        h = hmapMix(h ^ (uint32_t)bits ^ (uint32_t)(bits >> 32));
+    } else {
+        h = hmapMix(h ^ (uint32_t)(((uintptr_t)k) >> 4));
+    }
+    return h;
+}
+
+static void hmapFree(void *p) {
+    hmap *m = p;
+    size_t i;
+    if (!m) return;
+    for (i = 0; i < m->cap; i++) {
+        if (m->slots[i].used != HMAP_LIVE) continue;
+        apak_jniRelease(m->slots[i].key);
+        apak_jniRelease(m->slots[i].value);
+    }
+    free(m->slots);
+    free(m);
+}
+
+static hmap *hmapOf(ApakJObject *o) {
+    hmap *m = apak_jniPayload(o);
+    if (!m) {
+        m = calloc(1, sizeof *m);
+        if (m) apak_jniSetPayload(o, m, hmapFree);
+    }
+    return m;
+}
+
+/* Place one slot in the probe chain; the caller has found an empty spot. */
+static void hmapPlace(hmap *m, const hmapSlot *e) {
+    size_t i;
+    if (!m || !m->cap) return;
+    for (i = (size_t)e->hash & (m->cap - 1);; i = (i + 1) & (m->cap - 1)) {
+        if (m->slots[i].used) continue;
+        m->slots[i] = *e;
+        m->slots[i].used = 1;
+        return;
+    }
+}
+
+/* Find a key; *at is its slot, or the first empty-or-tombstone slot when it
+ * is absent (the slot an insert can use). */
+static int hmapFind(hmap *m, ApakJObject *key, uint32_t hash, size_t *at) {
+    size_t i, firstFree = 0;
+    int haveFree = 0;
+    if (!m || !m->slots || !m->cap) {
+        if (at) *at = 0;
+        return 0;
+    }
+    for (i = (size_t)hash & (m->cap - 1);; i = (i + 1) & (m->cap - 1)) {
+        if (m->slots[i].used == HMAP_EMPTY) {
+            if (at) *at = haveFree ? firstFree : i;
+            return 0;
+        }
+        if (m->slots[i].used == HMAP_DEAD) {
+            if (!haveFree) {
+                firstFree = i;
+                haveFree = 1;
+            }
+            continue;
+        }
+        if (m->slots[i].hash == hash && jsetSame(m->slots[i].key, key)) {
+            if (at) *at = i;
+            return 1;
+        }
+    }
+}
+
+/* Grow the table at 0.75 occupancy, re-placing every entry so each key stays
+ * reachable from its new home slot. */
+static int hmapReserve(hmap *m, size_t want) {
+    hmapSlot *old;
+    size_t oldcap, cap, i;
+    if (!m) return 0;
+    if (!m->slots) {
+        m->slots = calloc(16, sizeof *m->slots);
+        if (!m->slots) return 0;
+        m->cap = 16;
+    }
+    if (want + m->tombs <= m->cap - m->cap / 4) return 1;
+    cap = m->cap;
+    while (want + m->tombs > cap - cap / 4) cap *= 2;
+    old = m->slots;
+    oldcap = m->cap;
+    m->slots = calloc(cap, sizeof *m->slots);
+    if (!m->slots) {
+        m->slots = old;
+        return 0;
+    }
+    m->cap = cap;
+    m->tombs = 0; /* every live entry is re-placed above; dead slots vanish */
+    for (i = 0; i < oldcap; i++)
+        if (old[i].used == HMAP_LIVE) hmapPlace(m, &old[i]);
+    free(old);
+    return 1;
+}
+
+IMPL(hmap_init) { hmapOf(c->self); }
+IMPL(hmap_initCap) {
+    hmap *m = hmapOf(c->self);
+    if (m) hmapReserve(m, c->args[0].i > 0 ? (size_t)c->args[0].i : 1);
+}
+/* Store one pair, answering the replaced value retained (null for a new key),
+ * which is what Map.put returns; the runtime's own callers release it. */
+static ApakJObject *hmapPutPair(hmap *m, ApakJObject *k, ApakJObject *v) {
+    uint32_t h = hmapHash(k);
+    size_t at = 0;
+    if (!m || !hmapReserve(m, m->count + 1)) return NULL;
+    if (hmapFind(m, k, h, &at)) {
+        ApakJObject *old = m->slots[at].value;
+        apak_jniRetain(old); /* for the caller's return */
+        m->slots[at].value = apak_jniRetain(v);
+        apak_jniRelease(old); /* the map's previous reference */
+        return old;
+    }
+    if (m->slots[at].used == HMAP_DEAD) m->tombs--; /* the slot is reused */
+    m->slots[at].key = apak_jniRetain(k);
+    m->slots[at].value = apak_jniRetain(v);
+    m->slots[at].hash = h;
+    m->slots[at].used = HMAP_LIVE;
+    m->count++;
+    return NULL; /* a new key's previous value is null */
+}
+
+IMPL(hmap_put) { RETO(hmapPutPair(hmapOf(c->self), ARG(0), ARG(1))); }
+IMPL(hmap_get) {
+    hmap *m = hmapOf(c->self);
+    size_t at = 0;
+    if (!m || !hmapFind(m, ARG(0), hmapHash(ARG(0)), &at)) {
+        RETO(NULL);
+        return;
+    }
+    RETO(m->slots[at].value);
+}
+IMPL(hmap_remove) {
+    hmap *m = hmapOf(c->self);
+    ApakJObject *v;
+    size_t at = 0;
+    if (!m || !hmapFind(m, ARG(0), hmapHash(ARG(0)), &at)) {
+        RETO(NULL);
+        return;
+    }
+    v = m->slots[at].value;
+    apak_jniRetain(v); /* for the caller's return */
+    apak_jniRelease(m->slots[at].key);
+    apak_jniRelease(v); /* the map's own reference */
+    memset(&m->slots[at], 0, sizeof m->slots[at]);
+    m->slots[at].used = HMAP_DEAD;
+    m->count--;
+    m->tombs++;
+    RETO(v);
+}
+IMPL(hmap_hasKey) {
+    hmap *m = hmapOf(c->self);
+    size_t at = 0;
+    RETZ(m && hmapFind(m, ARG(0), hmapHash(ARG(0)), &at));
+}
+IMPL(hmap_hasValue) {
+    hmap *m = hmapOf(c->self);
+    size_t i;
+    if (!m) {
+        RETZ(0);
+        return;
+    }
+    for (i = 0; i < m->cap; i++)
+        if (m->slots[i].used == HMAP_LIVE && jsetSame(m->slots[i].value, ARG(0))) {
+            RETZ(1);
+            return;
+        }
+    RETZ(0);
+}
+IMPL(hmap_size) {
+    hmap *m = hmapOf(c->self);
+    RETI(m ? (int32_t)m->count : 0);
+}
+IMPL(hmap_empty) {
+    hmap *m = hmapOf(c->self);
+    RETZ(!m || m->count == 0);
+}
+IMPL(hmap_clear) {
+    hmap *m = hmapOf(c->self);
+    size_t i;
+    if (!m) return;
+    for (i = 0; i < m->cap; i++) {
+        if (m->slots[i].used != HMAP_LIVE) continue;
+        apak_jniRelease(m->slots[i].key);
+        apak_jniRelease(m->slots[i].value);
+        memset(&m->slots[i], 0, sizeof m->slots[i]);
+    }
+    m->count = 0;
+    m->tombs = 0;
+}
+
+static void hmapViewFree(void *p) {
+    hmapView *v = p;
+    if (!v) return;
+    if (v->map) apak_jniRelease(v->map);
+    free(v);
+}
+
+static void hmapViewReturn(ApakJCall *c, int kind) {
+    ApakJObject *o = apak_jniNewInstance("java/util/HashMap$View");
+    hmapView *v;
+    if (!o) {
+        RETO(NULL);
+        return;
+    }
+    v = calloc(1, sizeof *v);
+    if (!v) {
+        apak_jniRelease(o);
+        RETO(NULL);
+        return;
+    }
+    v->map = apak_jniRetain(c->self);
+    v->kind = kind;
+    apak_jniSetPayload(o, v, hmapViewFree);
+    RETO(o);
+}
+
+IMPL(hmap_keySet) { hmapViewReturn(c, HMAP_KEYS); }
+IMPL(hmap_values) { hmapViewReturn(c, HMAP_VALUES); }
+IMPL(hmap_entrySet) { hmapViewReturn(c, HMAP_ENTRIES); }
+
+static hmap *hmapViewMap(ApakJObject *view) {
+    hmapView *v = apak_jniPayload(view);
+    return v && v->map ? hmapOf(v->map) : NULL;
+}
+
+IMPL(view_size) {
+    hmap *m = hmapViewMap(c->self);
+    RETI(m ? (int32_t)m->count : 0);
+}
+IMPL(view_empty) {
+    hmap *m = hmapViewMap(c->self);
+    RETZ(!m || m->count == 0);
+}
+
+static void hmapIterFree(void *p) {
+    hmapIter *it = p;
+    if (!it) return;
+    if (it->map) apak_jniRelease(it->map);
+    free(it);
+}
+
+IMPL(view_iterator) {
+    hmapView *v = apak_jniPayload(c->self);
+    ApakJObject *o;
+    hmapIter *it;
+    if (!v) {
+        RETO(NULL);
+        return;
+    }
+    o = apak_jniNewInstance("java/util/HashMap$Iterator");
+    if (!o) {
+        RETO(NULL);
+        return;
+    }
+    it = calloc(1, sizeof *it);
+    if (!it) {
+        apak_jniRelease(o);
+        RETO(NULL);
+        return;
+    }
+    it->map = apak_jniRetain(v->map);
+    it->kind = v->kind;
+    apak_jniSetPayload(o, it, hmapIterFree);
+    RETO(o);
+}
+
+static void hmapEntryFree(void *p) {
+    hmapEntry *e = p;
+    if (!e) return;
+    if (e->map) apak_jniRelease(e->map);
+    free(e);
+}
+
+IMPL(hmapiter_hasNext) {
+    hmapIter *it = apak_jniPayload(c->self);
+    hmap *m = it && it->map ? hmapOf(it->map) : NULL;
+    size_t i;
+    if (!m) {
+        RETZ(0);
+        return;
+    }
+    for (i = it->at; i < m->cap; i++)
+        if (m->slots[i].used == HMAP_LIVE) {
+            RETZ(1);
+            return;
+        }
+    RETZ(0);
+}
+IMPL(hmapiter_next) {
+    hmapIter *it = apak_jniPayload(c->self);
+    hmap *m = it && it->map ? hmapOf(it->map) : NULL;
+    size_t i;
+    if (!m) {
+        apak_jniThrow(c->env, "java/util/NoSuchElementException", "HashMap iterator exhausted");
+        RETO(NULL);
+        return;
+    }
+    for (i = it->at; i < m->cap; i++) {
+        if (m->slots[i].used != HMAP_LIVE) continue;
+        it->at = i + 1;
+        it->lastAt = i;
+        it->hasLast = 1;
+        if (it->kind == HMAP_KEYS) {
+            RETO(m->slots[i].key);
+            return;
+        }
+        if (it->kind == HMAP_VALUES) {
+            RETO(m->slots[i].value);
+            return;
+        }
+        {
+            ApakJObject *e = apak_jniNewInstance("java/util/AbstractMap$SimpleEntry");
+            hmapEntry *link;
+            ApakJValue kv, vv;
+            if (!e) {
+                RETO(NULL);
+                return;
+            }
+            memset(&kv, 0, sizeof kv);
+            kv.l = m->slots[i].key;
+            memset(&vv, 0, sizeof vv);
+            vv.l = m->slots[i].value;
+            apak_jniFieldSet(e, "key", kv);
+            apak_jniFieldSet(e, "value", vv);
+            link = calloc(1, sizeof *link);
+            if (link) {
+                link->map = apak_jniRetain(it->map);
+                link->at = i;
+                apak_jniSetPayload(e, link, hmapEntryFree);
+            }
+            RETO(e);
+            return;
+        }
+    }
+    apak_jniThrow(c->env, "java/util/NoSuchElementException", "HashMap iterator exhausted");
+    RETO(NULL);
+}
+
+/* The key/value an entry reports: the map's slot when the entry came from an
+ * entrySet() iterator, its own field otherwise. */
+static ApakJObject *hmapEntryKey(ApakJObject *e) {
+    hmapEntry *link = apak_jniPayload(e);
+    hmap *m = link && link->map ? hmapOf(link->map) : NULL;
+    ApakJValue v;
+    if (m && link->at < m->cap && m->slots[link->at].used == HMAP_LIVE)
+        return m->slots[link->at].key;
+    memset(&v, 0, sizeof v);
+    if (apak_jniFieldGet(e, "key", &v) == 0) return (ApakJObject *)v.l;
+    return NULL;
+}
+static ApakJObject *hmapEntryValue(ApakJObject *e) {
+    hmapEntry *link = apak_jniPayload(e);
+    hmap *m = link && link->map ? hmapOf(link->map) : NULL;
+    ApakJValue v;
+    if (m && link->at < m->cap && m->slots[link->at].used == HMAP_LIVE)
+        return m->slots[link->at].value;
+    memset(&v, 0, sizeof v);
+    if (apak_jniFieldGet(e, "value", &v) == 0) return (ApakJObject *)v.l;
+    return NULL;
+}
+
+IMPL(entry_init) {
+    ApakJValue kv, vv;
+    memset(&kv, 0, sizeof kv);
+    kv.l = ARG(0);
+    memset(&vv, 0, sizeof vv);
+    vv.l = ARG(1);
+    apak_jniFieldSet(c->self, "key", kv);
+    apak_jniFieldSet(c->self, "value", vv);
+}
+IMPL(entry_key) { RETO(hmapEntryKey(c->self)); }
+IMPL(entry_value) { RETO(hmapEntryValue(c->self)); }
+IMPL(entry_setValue) {
+    hmapEntry *link = apak_jniPayload(c->self);
+    hmap *m = link && link->map ? hmapOf(link->map) : NULL;
+    ApakJObject *v = ARG(0), *old = NULL;
+    ApakJValue f;
+    if (m && link->at < m->cap && m->slots[link->at].used == HMAP_LIVE) {
+        old = m->slots[link->at].value;
+        apak_jniRetain(old); /* for the caller's return */
+        m->slots[link->at].value = apak_jniRetain(v);
+        apak_jniRelease(old); /* the map's previous reference */
+    } else {
+        old = hmapEntryValue(c->self);
+    }
+    memset(&f, 0, sizeof f);
+    f.l = v;
+    apak_jniFieldSet(c->self, "value", f);
+    RETO(old);
+}
+IMPL(entry_equals) {
+    ApakJObject *o = ARG(0);
+    if (!o) {
+        RETZ(0);
+        return;
+    }
+    if (o == c->self) {
+        RETZ(1);
+        return;
+    }
+    if (strcmp(apak_jniClassName(apak_jniClassOf(o)), "java/util/AbstractMap$SimpleEntry") != 0) {
+        RETZ(0);
+        return;
+    }
+    RETZ(jsetSame(hmapEntryKey(o), hmapEntryKey(c->self)) &&
+         jsetSame(hmapEntryValue(o), hmapEntryValue(c->self)));
+}
+IMPL(entry_hash) {
+    RETI((int32_t)(hmapHash(hmapEntryKey(c->self)) ^ hmapHash(hmapEntryValue(c->self))));
+}
+
+/* Java's AbstractMap.toString shape: "{a=1, b=2}". The key and value text is
+ * String.valueOf's, the same text append(Object) prints. */
+IMPL(hmap_toString) {
+    hmap *m = hmapOf(c->self);
+    jsb s;
+    ApakJObject *out;
+    size_t i, n = 0;
+    memset(&s, 0, sizeof s);
+    jsbPutUtf8(&s, "{");
+    for (i = 0; m && i < m->cap; i++) {
+        if (m->slots[i].used != HMAP_LIVE) continue;
+        if (n++) jsbPutUtf8(&s, ", ");
+        jsbPutValue(c, &s, m->slots[i].key);
+        jsbPutUtf8(&s, "=");
+        jsbPutValue(c, &s, m->slots[i].value);
+    }
+    jsbPutUtf8(&s, "}");
+    out = apak_jniNewStringUtf16(s.buf ? s.buf : &kSbEmpty, (int32_t)s.len);
+    free(s.buf);
+    RETO(out);
+}
+
+/* keySet()/values()/entrySet() print Java's shapes: a set of keys as
+ * "[a, b]", a collection of values the same, and the entry set as
+ * "[a=1, b=2]". */
+IMPL(view_toString) {
+    hmapView *v = apak_jniPayload(c->self);
+    hmap *m = v && v->map ? hmapOf(v->map) : NULL;
+    jsb s;
+    ApakJObject *out;
+    size_t i, n = 0;
+    memset(&s, 0, sizeof s);
+    jsbPutUtf8(&s, "[");
+    for (i = 0; m && i < m->cap; i++) {
+        if (m->slots[i].used != HMAP_LIVE) continue;
+        if (n++) jsbPutUtf8(&s, ", ");
+        if (v->kind == HMAP_ENTRIES) {
+            jsbPutValue(c, &s, m->slots[i].key);
+            jsbPutUtf8(&s, "=");
+            jsbPutValue(c, &s, m->slots[i].value);
+        } else if (v->kind == HMAP_KEYS) {
+            jsbPutValue(c, &s, m->slots[i].key);
+        } else {
+            jsbPutValue(c, &s, m->slots[i].value);
+        }
+    }
+    jsbPutUtf8(&s, "]");
+    out = apak_jniNewStringUtf16(s.buf ? s.buf : &kSbEmpty, (int32_t)s.len);
+    free(s.buf);
+    RETO(out);
+}
+
+IMPL(entry_toString) {
+    jsb s;
+    ApakJObject *out;
+    memset(&s, 0, sizeof s);
+    jsbPutValue(c, &s, hmapEntryKey(c->self));
+    jsbPutUtf8(&s, "=");
+    jsbPutValue(c, &s, hmapEntryValue(c->self));
+    out = apak_jniNewStringUtf16(s.buf ? s.buf : &kSbEmpty, (int32_t)s.len);
+    free(s.buf);
+    RETO(out);
+}
+
+/* Java's HashMap iterator remove: the entry next() returned, once per next().
+ * Slots are tombstoned rather than re-placed, so the walk stays valid. */
+IMPL(hmapiter_remove) {
+    hmapIter *it = apak_jniPayload(c->self);
+    hmap *m = it && it->map ? hmapOf(it->map) : NULL;
+    if (!m || !it->hasLast) {
+        apak_jniThrow(c->env, "java/lang/IllegalStateException", "HashMap iterator remove");
+        return;
+    }
+    if (it->lastAt < m->cap && m->slots[it->lastAt].used == HMAP_LIVE) {
+        apak_jniRelease(m->slots[it->lastAt].key);
+        apak_jniRelease(m->slots[it->lastAt].value);
+        memset(&m->slots[it->lastAt], 0, sizeof m->slots[it->lastAt]);
+        m->slots[it->lastAt].used = HMAP_DEAD;
+        m->count--;
+        m->tombs++;
+    }
+    it->hasLast = 0;
+}
+
+static const ApakJMethodDef kHashMap[] = {
+    M("<init>", "()V", hmap_init), M("<init>", "(I)V", hmap_initCap),
+    M("<init>", "(IF)V", hmap_initCap),
+    M("put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", hmap_put),
+    M("get", "(Ljava/lang/Object;)Ljava/lang/Object;", hmap_get),
+    M("remove", "(Ljava/lang/Object;)Ljava/lang/Object;", hmap_remove),
+    M("containsKey", "(Ljava/lang/Object;)Z", hmap_hasKey),
+    M("containsValue", "(Ljava/lang/Object;)Z", hmap_hasValue),
+    M("size", "()I", hmap_size), M("isEmpty", "()Z", hmap_empty),
+    M("clear", "()V", hmap_clear),
+    M("keySet", "()Ljava/util/Set;", hmap_keySet),
+    M("values", "()Ljava/util/Collection;", hmap_values),
+    M("entrySet", "()Ljava/util/Set;", hmap_entrySet),
+    M("toString", "()Ljava/lang/String;", hmap_toString), END,
+};
+static const ApakJMethodDef kHashMapView[] = {
+    M("iterator", "()Ljava/util/Iterator;", view_iterator),
+    M("size", "()I", view_size), M("isEmpty", "()Z", view_empty),
+    M("toString", "()Ljava/lang/String;", view_toString), END,
+};
+static const ApakJMethodDef kHashMapIterator[] = {
+    M("hasNext", "()Z", hmapiter_hasNext), M("next", "()Ljava/lang/Object;", hmapiter_next),
+    M("remove", "()V", hmapiter_remove), END,
+};
+static const ApakJMethodDef kHashMapEntry[] = {
+    M("<init>", "(Ljava/lang/Object;Ljava/lang/Object;)V", entry_init),
+    M("getKey", "()Ljava/lang/Object;", entry_key), M("getValue", "()Ljava/lang/Object;", entry_value),
+    M("setValue", "(Ljava/lang/Object;)Ljava/lang/Object;", entry_setValue),
+    M("equals", "(Ljava/lang/Object;)Z", entry_equals), M("hashCode", "()I", entry_hash),
+    M("toString", "()Ljava/lang/String;", entry_toString), END,
+};
+/* Instance fields: the two-argument SimpleEntry constructor stores both, and
+ * a linked entry keeps reading the map's slot. */
+static const ApakJFieldDef kHashMapEntryFields[] = {
+    { "key", "Ljava/lang/Object;", 0 }, { "value", "Ljava/lang/Object;", 0 },
+    { NULL, NULL, 0 },
+};
+
 /* ── the class table ──────────────────────────────────────────────── */
 
 #define S(n, s, f) { n, s, 1, f }
@@ -3347,6 +4877,2018 @@ static const ApakJMethodDef kDexFileClassLoader[] = {
     M("loadClass", "(Ljava/lang/String;Z)Ljava/lang/Class;", dexloader_loadClass),
     M("findClass", "(Ljava/lang/String;)Ljava/lang/Class;", dexloader_loadClass), END,
 };
+/* ── the text helpers a Java startup parses and formats with ───────── */
+/* Java and Kotlin code trims, splits, replaces and compares text, and
+ * parses numbers back out of it; the String class had only the simplest
+ * methods. These work on the same object's own UTF-16 text with Java's
+ * behaviour: split() takes a literal separator (a regular expression stays
+ * a catchable refusal, logged once, instead of a wrong answer), trailing
+ * empty pieces drop unless the limit is negative, replace() is literal,
+ * compareTo() is UTF-16 order, and the boxed parse/format helpers answer
+ * Java's values. */
+
+static const uint16_t kNoText = 0;
+
+static ApakJObject *strNewUnits(const uint16_t *chars, size_t n) {
+    return apak_jniNewStringUtf16(chars ? chars : &kNoText, (int32_t)n);
+}
+
+/* The index of needle in hay from `from`, or -1. Both are UTF-16 units. */
+static int strFind(const uint16_t *hay, size_t hn, const uint16_t *needle, size_t nn, size_t from,
+                   int last) {
+    size_t i, j;
+    if (nn == 0) return (int)(from > hn ? hn : from);
+    if (hn < nn || from > hn - nn) return -1;
+    if (last) {
+        for (i = hn - nn + 1; i-- > from;) {
+            for (j = 0; j < nn; j++)
+                if (hay[i + j] != needle[j]) break;
+            if (j == nn) return (int)i;
+        }
+        return -1;
+    }
+    for (i = from; i + nn <= hn; i++) {
+        for (j = 0; j < nn; j++)
+            if (hay[i + j] != needle[j]) break;
+        if (j == nn) return (int)i;
+    }
+    return -1;
+}
+
+IMPL(str_replaceChar) {
+    const uint16_t *chars = apak_jniStringChars(c->self);
+    int32_t n = apak_jniStringLength(c->self), i;
+    uint16_t from = c->args[0].c, to = c->args[1].c, *out;
+    out = malloc(((size_t)(n > 0 ? n : 0) + 1) * sizeof *out);
+    if (!out) {
+        RETO(NULL);
+        return;
+    }
+    for (i = 0; i < n; i++) out[i] = chars && chars[i] == from ? to : (chars ? chars[i] : 0);
+    RETO(strNewUnits(out, (size_t)(n > 0 ? n : 0)));
+    free(out);
+}
+IMPL(str_replaceSeq) {
+    ApakJObject *a = ARG(0), *b = ARG(1);
+    const uint16_t *src = apak_jniStringChars(c->self), *tgt, *rep;
+    int32_t n = apak_jniStringLength(c->self), tn, rn, i;
+    uint16_t *out;
+    size_t outLen, at = 0, hits = 0;
+    if (!a || !b || apak_jniStringLength(a) < 0 || apak_jniStringLength(b) < 0) {
+        apak_jniThrow(c->env, "java/lang/NullPointerException", "String.replace");
+        RETO(NULL);
+        return;
+    }
+    tgt = apak_jniStringChars(a);
+    tn = apak_jniStringLength(a);
+    rep = apak_jniStringChars(b);
+    rn = apak_jniStringLength(b);
+    if (tn == 0) {
+        /* Java inserts the replacement between every character. */
+        outLen = ((size_t)(n > 0 ? n : 0) + 1) * (size_t)rn + (size_t)(n > 0 ? n : 0);
+        out = malloc((outLen + 1) * sizeof *out);
+        if (!out) {
+            RETO(NULL);
+            return;
+        }
+        for (i = 0; i < n; i++) {
+            if (rn) memcpy(out + at, rep, (size_t)rn * sizeof *out);
+            at += (size_t)rn;
+            out[at++] = src[i];
+        }
+        if (rn) memcpy(out + at, rep, (size_t)rn * sizeof *out);
+        at += (size_t)rn;
+        RETO(strNewUnits(out, at));
+        free(out);
+        return;
+    }
+    for (i = 0; i + tn <= n;) {
+        if (strFind(src, (size_t)n, tgt, (size_t)tn, (size_t)i, 0) == i) {
+            hits++;
+            i += tn;
+        } else {
+            i++;
+        }
+    }
+    outLen = (size_t)n + hits * ((size_t)rn - (size_t)tn);
+    out = malloc((outLen + 1) * sizeof *out);
+    if (!out) {
+        RETO(NULL);
+        return;
+    }
+    for (i = 0; i < n;) {
+        if (i + tn <= n && strFind(src, (size_t)n, tgt, (size_t)tn, (size_t)i, 0) == i) {
+            if (rn) memcpy(out + at, rep, (size_t)rn * sizeof *out);
+            at += (size_t)rn;
+            i += tn;
+        } else {
+            out[at++] = src[i++];
+        }
+    }
+    RETO(strNewUnits(out, at));
+    free(out);
+}
+IMPL(str_concat) {
+    ApakJObject *a = ARG(0);
+    const uint16_t *x = apak_jniStringChars(c->self), *y;
+    int32_t xn = apak_jniStringLength(c->self), yn;
+    uint16_t *out;
+    if (!a || apak_jniStringLength(a) < 0) {
+        apak_jniThrow(c->env, "java/lang/NullPointerException", "String.concat");
+        RETO(NULL);
+        return;
+    }
+    y = apak_jniStringChars(a);
+    yn = apak_jniStringLength(a);
+    out = malloc(((size_t)(xn > 0 ? xn : 0) + (size_t)(yn > 0 ? yn : 0) + 1) * sizeof *out);
+    if (!out) {
+        RETO(NULL);
+        return;
+    }
+    if (xn > 0) memcpy(out, x, (size_t)xn * sizeof *out);
+    if (yn > 0) memcpy(out + xn, y, (size_t)yn * sizeof *out);
+    RETO(strNewUnits(out, (size_t)(xn > 0 ? xn : 0) + (size_t)(yn > 0 ? yn : 0)));
+    free(out);
+}
+IMPL(str_compareTo) {
+    ApakJObject *a = ARG(0);
+    const uint16_t *x = apak_jniStringChars(c->self), *y;
+    int32_t xn = apak_jniStringLength(c->self), yn, i;
+    if (!a || apak_jniStringLength(a) < 0) {
+        apak_jniThrow(c->env, "java/lang/NullPointerException", "String.compareTo");
+        RETI(0);
+        return;
+    }
+    y = apak_jniStringChars(a);
+    yn = apak_jniStringLength(a);
+    for (i = 0; i < xn && i < yn; i++)
+        if (x[i] != y[i]) {
+            RETI((int32_t)x[i] - (int32_t)y[i]);
+            return;
+        }
+    RETI(xn - yn);
+}
+IMPL(str_indexOfFrom) {
+    ApakJObject *a = ARG(0);
+    int32_t from = c->args[1].i;
+    int32_t n = apak_jniStringLength(c->self), nn;
+    if (!a || apak_jniStringLength(a) < 0) {
+        apak_jniThrow(c->env, "java/lang/NullPointerException", "String.indexOf");
+        RETI(-1);
+        return;
+    }
+    nn = apak_jniStringLength(a);
+    if (n < 0) {
+        RETI(-1);
+        return;
+    }
+    RETI(strFind(apak_jniStringChars(c->self), (size_t)n, apak_jniStringChars(a), (size_t)nn,
+                  from < 0 ? 0 : (size_t)from, 0));
+}
+IMPL(str_lastIndexOf) {
+    ApakJObject *a = ARG(0);
+    int32_t n = apak_jniStringLength(c->self), nn;
+    if (!a || apak_jniStringLength(a) < 0) {
+        apak_jniThrow(c->env, "java/lang/NullPointerException", "String.lastIndexOf");
+        RETI(-1);
+        return;
+    }
+    nn = apak_jniStringLength(a);
+    if (n < 0) {
+        RETI(-1);
+        return;
+    }
+    RETI(strFind(apak_jniStringChars(c->self), (size_t)n, apak_jniStringChars(a), (size_t)nn, 0, 1));
+}
+IMPL(str_toCharArray) {
+    int32_t n = apak_jniStringLength(c->self), len = 0;
+    const uint16_t *chars = apak_jniStringChars(c->self);
+    ApakJObject *arr = apak_jniNewArray('C', n > 0 ? n : 0, NULL);
+    char et = 0;
+    void *data;
+    if (!arr) {
+        RETO(NULL);
+        return;
+    }
+    data = apak_jniArrayData(arr, &len, &et);
+    if (data && et == 'C' && n > 0 && chars && len >= n)
+        memcpy(data, chars, (size_t)n * sizeof(uint16_t));
+    RETO(arr);
+}
+IMPL(str_valueOfC) {
+    uint16_t ch = c->args[0].c;
+    RETO(strNewUnits(&ch, 1));
+}
+
+/* A separator Java's Pattern would read as a regular expression: split()
+ * refuses it instead of guessing what the pattern meant. */
+static int strLiteralSep(const uint16_t *sep, size_t sn) {
+    static const char *const meta = ".^$*+?{}[]\\|()";
+    size_t i;
+    for (i = 0; i < sn; i++) {
+        uint16_t u = sep[i];
+        if (u < 0x80 && strchr(meta, (char)u)) return 0;
+    }
+    return 1;
+}
+
+static ApakJObject *strSplitBuild(ApakJCall *c, const uint16_t *sep, size_t sn, int32_t limit) {
+    const uint16_t *src = apak_jniStringChars(c->self);
+    int32_t n = apak_jniStringLength(c->self);
+    const uint16_t **starts = NULL;
+    size_t *lens = NULL, cap = 8, count = 0, i, at;
+    ApakJObject *arr;
+    if (!strLiteralSep(sep, sn)) {
+        apak_jniLogOnce("String.split.regex",
+                        "String.split() with a regular expression is not supported: this runtime "
+                        "splits on a literal separator only");
+        apak_jniThrow(c->env, "java/lang/UnsupportedOperationException",
+                      "String.split: regular expressions are not supported");
+        return NULL;
+    }
+    if (n <= 0) {
+        arr = apak_jniNewArray('L', 1, "java/lang/String");
+        if (arr) apak_jniArraySet(arr, 0, strNewUnits(NULL, 0));
+        return arr;
+    }
+    starts = malloc(cap * sizeof *starts);
+    lens = malloc(cap * sizeof *lens);
+    if (!starts || !lens) {
+        free(starts);
+        free(lens);
+        return NULL;
+    }
+    i = 0;
+    while (1) {
+        const uint16_t *piece;
+        size_t pieceLen;
+        int found;
+        if (count == cap) {
+            const uint16_t **gs = realloc(starts, cap * 2 * sizeof *gs);
+            size_t *gl = realloc(lens, cap * 2 * sizeof *gl);
+            if (!gs || !gl) {
+                free(gs ? gs : starts);
+                free(gl ? gl : lens);
+                return NULL;
+            }
+            starts = gs;
+            lens = gl;
+            cap *= 2;
+        }
+        if (limit > 0 && count == (size_t)limit - 1) {
+            /* the last piece is everything that is left */
+            starts[count] = src + i;
+            lens[count++] = (size_t)n - i;
+            break;
+        }
+        if (sn == 0) {
+            if (i >= (size_t)n) break;
+            starts[count] = src + i;
+            lens[count++] = 1;
+            i++;
+            continue;
+        }
+        found = strFind(src, (size_t)n, sep, sn, i, 0);
+        piece = src + i;
+        pieceLen = found < 0 ? (size_t)n - i : (size_t)found - i;
+        starts[count] = piece;
+        lens[count++] = pieceLen;
+        if (found < 0) break;
+        i = (size_t)found + sn;
+    }
+    if (limit == 0) /* Java drops trailing empty pieces unless the limit is negative */
+        while (count > 0 && lens[count - 1] == 0) count--;
+    arr = apak_jniNewArray('L', (int32_t)count, "java/lang/String");
+    for (at = 0; arr && at < count; at++) {
+        ApakJObject *s = strNewUnits(starts[at], lens[at]);
+        if (s) apak_jniArraySet(arr, (int32_t)at, s);
+    }
+    free(starts);
+    free(lens);
+    return arr;
+}
+IMPL(str_split) {
+    ApakJObject *a = ARG(0);
+    if (!a || apak_jniStringLength(a) < 0) {
+        apak_jniThrow(c->env, "java/lang/NullPointerException", "String.split");
+        RETO(NULL);
+        return;
+    }
+    RETO(strSplitBuild(c, apak_jniStringChars(a), (size_t)apak_jniStringLength(a), 0));
+}
+IMPL(str_splitLimit) {
+    ApakJObject *a = ARG(0);
+    if (!a || apak_jniStringLength(a) < 0) {
+        apak_jniThrow(c->env, "java/lang/NullPointerException", "String.split");
+        RETO(NULL);
+        return;
+    }
+    RETO(strSplitBuild(c, apak_jniStringChars(a), (size_t)apak_jniStringLength(a), c->args[1].i));
+}
+
+/* The boxed types' parse and format helpers: a startup parses a number out
+ * of text and formats one back into it. */
+IMPL(int_fromText) {
+    const char *s = ARGS(0);
+    long long v;
+    ApakJValue boxed;
+    if (!ARG(0)) {
+        apak_jniThrow(c->env, "java/lang/NullPointerException", "Integer.valueOf");
+        RETO(NULL);
+        return;
+    }
+    if (javaParseLong(apak_jniStringChars(ARG(0)), apak_jniStringLength(ARG(0)), 10, &v) != 0 ||
+        v < INT32_MIN || v > INT32_MAX) {
+        char msg[160];
+        snprintf(msg, sizeof msg, "For input string: \"%.120s\"", s ? s : "null");
+        apak_jniThrow(c->env, "java/lang/NumberFormatException", msg);
+        RETO(NULL);
+        return;
+    }
+    memset(&boxed, 0, sizeof boxed);
+    boxed.i = (int32_t)v;
+    RETO(box("java/lang/Integer", boxed));
+}
+IMPL(int_toHex) {
+    uint32_t v = (uint32_t)c->args[0].i;
+    char b[16];
+    snprintf(b, sizeof b, "%x", (unsigned)v);
+    RETS(b);
+}
+IMPL(long_fromText) {
+    ApakJObject *a = ARG(0);
+    const char *s = ARGS(0);
+    long long v;
+    ApakJValue boxed;
+    if (!a) {
+        apak_jniThrow(c->env, "java/lang/NullPointerException", "Long.valueOf");
+        RETO(NULL);
+        return;
+    }
+    if (javaParseLong(apak_jniStringChars(a), apak_jniStringLength(a), 10, &v) != 0) {
+        char msg[160];
+        snprintf(msg, sizeof msg, "For input string: \"%.120s\"", s ? s : "null");
+        apak_jniThrow(c->env, "java/lang/NumberFormatException", msg);
+        RETO(NULL);
+        return;
+    }
+    memset(&boxed, 0, sizeof boxed);
+    boxed.j = (int64_t)v;
+    RETO(box("java/lang/Long", boxed));
+}
+IMPL(long_toString) {
+    char b[32];
+    snprintf(b, sizeof b, "%lld", (long long)c->args[0].j);
+    RETS(b);
+}
+IMPL(bool_toString) {
+    RETS(c->args[0].z ? "true" : "false");
+}
+
+/* ── Math, Random, Date, Bundle and Intent extras ───────────────────── */
+/* An app standing in for real startup code does arithmetic through
+ * java.lang.Math, draws a repeatable stream from java.util.Random, reads the
+ * clock from java.util.Date, and passes values through an Intent's extras
+ * into a Bundle and back out. Those classes were phantoms (Bundle and
+ * Intent extras answered null, Math and Random had no methods), so this
+ * section implements the real behaviour on the objects AndroidRT already
+ * exposes. Java's exact semantics are kept where an app can notice it:
+ * Math.abs(Integer.MIN_VALUE) stays Integer.MIN_VALUE, Math.round is
+ * floor(x + 0.5) with its ties, Math.max/min keep Java's negative-zero
+ * choice, Math.floor/ceil return a signed zero, Random is Java's own 48-bit
+ * LCG so a seeded stream matches the device's, Date is a millisecond
+ * instant with Java's toString shape, and a Bundle/Intent holds typed values
+ * with Java's defaults and getString(name, default). A type that cannot be
+ * represented yet (an arbitrary Serializable) is a catchable, logged-once
+ * UnsupportedOperationException instead of a wrong value. */
+
+static const char *objClassName(ApakJObject *o) {
+    return o ? apak_jniClassName(apak_jniClassOf(o)) : NULL;
+}
+
+static int objIs(ApakJObject *o, const char *cls) {
+    const char *n = objClassName(o);
+    return n && strcmp(n, cls) == 0;
+}
+
+/* The typed store a Bundle and an Intent's extras share: the same
+ * String-keyed map HashMap uses, so values are found by equal text. */
+static int storePut(ApakJObject *holder, ApakJObject *name, ApakJObject *value) {
+    hmap *m = hmapOf(holder);
+    uint32_t h;
+    size_t at = 0;
+
+    if (!m || !name || !value) return -1;
+    h = hmapHash(name);
+    if (!hmapReserve(m, m->count + 1)) return -1;
+    if (hmapFind(m, name, h, &at)) {
+        ApakJObject *old = m->slots[at].value;
+        apak_jniRetain(old); /* for the caller's return, if it reads one */
+        m->slots[at].value = apak_jniRetain(value);
+        apak_jniRelease(old); /* the map's previous reference */
+        return 0;
+    }
+    m->slots[at].key = apak_jniRetain(name);
+    m->slots[at].value = apak_jniRetain(value);
+    m->slots[at].hash = h;
+    m->slots[at].used = 1;
+    m->count++;
+    return 0;
+}
+
+static int storePutName(ApakJObject *holder, const char *name, ApakJObject *value) {
+    ApakJObject *key;
+    int rc;
+
+    if (!holder || !name || !value) return -1;
+    key = apak_jniNewString(name);
+    if (!key) return -1;
+    rc = storePut(holder, key, value); /* the map owns the key from here */
+    return rc;
+}
+
+static ApakJObject *storeGet(ApakJObject *holder, ApakJObject *name) {
+    hmap *m = hmapOf(holder);
+    size_t at = 0;
+
+    if (!m || !name) return NULL;
+    if (!hmapFind(m, name, hmapHash(name), &at)) return NULL;
+    return m->slots[at].value;
+}
+
+static ApakJObject *storeGetName(ApakJObject *holder, const char *name) {
+    ApakJObject *key, *v;
+
+    if (!holder || !name) return NULL;
+    key = apak_jniNewString(name);
+    if (!key) return NULL;
+    v = storeGet(holder, key);
+    apak_jniRelease(key);
+    return v;
+}
+
+static int storeCopy(ApakJObject *dst, ApakJObject *src) {
+    hmap *m = hmapOf(src);
+    size_t i;
+
+    if (!m) return 0;
+    for (i = 0; i < m->cap; i++) {
+        const char *name;
+        if (!m->slots[i].used) continue;
+        name = apak_jniStringUtf(m->slots[i].key);
+        if (name) storePutName(dst, name, m->slots[i].value);
+    }
+    return 0;
+}
+
+/* A value of the wrong stored type is Java's ClassCastException, not a
+ * silently wrong value: Android's BaseBundle.getInt on a stored String
+ * throws instead of answering the default. */
+static void storeMismatch(ApakJCall *c, const char *cls) {
+    char msg[256];
+    snprintf(msg, sizeof msg, "%s: not a %s", ARGS(0) ? ARGS(0) : "?", cls);
+    apak_jniThrow(c->env, "java/lang/ClassCastException", msg);
+}
+
+static ApakJObject *storeObject(ApakJCall *c, const char *cls) {
+    ApakJObject *v = storeGetName(c->self, ARGS(0));
+    if (!v) return NULL;
+    if (!objIs(v, cls)) {
+        storeMismatch(c, cls);
+        return NULL;
+    }
+    return v;
+}
+
+static int32_t storeInt(ApakJCall *c, int32_t def) {
+    ApakJObject *v = storeGetName(c->self, ARGS(0));
+    if (!v) return def;
+    if (!objIs(v, "java/lang/Integer")) {
+        storeMismatch(c, "Integer");
+        return def;
+    }
+    return unbox(v).i;
+}
+
+static int64_t storeLong(ApakJCall *c, int64_t def) {
+    ApakJObject *v = storeGetName(c->self, ARGS(0));
+    if (!v) return def;
+    if (!objIs(v, "java/lang/Long")) {
+        storeMismatch(c, "Long");
+        return def;
+    }
+    return unbox(v).j;
+}
+
+static int storeBoolean(ApakJCall *c, int def) {
+    ApakJObject *v = storeGetName(c->self, ARGS(0));
+    if (!v) return def;
+    if (!objIs(v, "java/lang/Boolean")) {
+        storeMismatch(c, "Boolean");
+        return def;
+    }
+    return unbox(v).z ? 1 : 0;
+}
+
+static float storeFloat(ApakJCall *c, float def) {
+    ApakJObject *v = storeGetName(c->self, ARGS(0));
+    if (!v) return def;
+    if (!objIs(v, "java/lang/Float")) {
+        storeMismatch(c, "Float");
+        return def;
+    }
+    return unbox(v).f;
+}
+
+static double storeDouble(ApakJCall *c, double def) {
+    ApakJObject *v = storeGetName(c->self, ARGS(0));
+    if (!v) return def;
+    if (!objIs(v, "java/lang/Double")) {
+        storeMismatch(c, "Double");
+        return def;
+    }
+    return unbox(v).d;
+}
+
+/* ── android.os.Bundle ─────────────────────────────────────────────── */
+
+IMPL(bundle_init) { hmapOf(c->self); }
+
+IMPL(bundle_putString) {
+    ApakJObject *key;
+    if (!ARG(0) || !ARG(1)) return;
+    key = apak_jniNewString(ARGS(0));
+    if (!key) return;
+    storePut(c->self, key, ARG(1)); /* the store owns the key from here */
+}
+
+IMPL(bundle_putInt) {
+    ApakJValue v;
+    ApakJObject *o;
+    memset(&v, 0, sizeof v);
+    v.i = c->args[1].i;
+    if (!ARG(0) || !(o = box("java/lang/Integer", v))) return;
+    storePutName(c->self, ARGS(0), o);
+}
+
+IMPL(bundle_putLong) {
+    ApakJValue v;
+    ApakJObject *o;
+    memset(&v, 0, sizeof v);
+    v.j = c->args[1].j;
+    if (!ARG(0) || !(o = box("java/lang/Long", v))) return;
+    storePutName(c->self, ARGS(0), o);
+}
+
+IMPL(bundle_putBoolean) {
+    ApakJValue v;
+    ApakJObject *o;
+    memset(&v, 0, sizeof v);
+    v.z = c->args[1].z ? 1 : 0;
+    if (!ARG(0) || !(o = box("java/lang/Boolean", v))) return;
+    storePutName(c->self, ARGS(0), o);
+}
+
+IMPL(bundle_putFloat) {
+    ApakJValue v;
+    ApakJObject *o;
+    memset(&v, 0, sizeof v);
+    v.f = c->args[1].f;
+    if (!ARG(0) || !(o = box("java/lang/Float", v))) return;
+    storePutName(c->self, ARGS(0), o);
+}
+
+IMPL(bundle_putDouble) {
+    ApakJValue v;
+    ApakJObject *o;
+    memset(&v, 0, sizeof v);
+    v.d = c->args[1].d;
+    if (!ARG(0) || !(o = box("java/lang/Double", v))) return;
+    storePutName(c->self, ARGS(0), o);
+}
+
+IMPL(bundle_putStringArray) {
+    ApakJObject *key;
+    if (!ARG(0) || !ARG(1)) return;
+    key = apak_jniNewString(ARGS(0));
+    if (!key) return;
+    storePut(c->self, key, ARG(1)); /* the store owns the key from here */
+}
+
+IMPL(bundle_getString) {
+    RETO(storeObject(c, "java/lang/String"));
+}
+
+IMPL(bundle_getStringDefault) {
+    ApakJObject *v = storeObject(c, "java/lang/String");
+    RETO(v ? v : ARG(1));
+}
+
+IMPL(bundle_getInt) { RETI(storeInt(c, 0)); }
+IMPL(bundle_getIntDefault) { RETI(storeInt(c, c->args[1].i)); }
+IMPL(bundle_getLong) { RETJ(storeLong(c, 0)); }
+IMPL(bundle_getLongDefault) { RETJ(storeLong(c, c->args[1].j)); }
+IMPL(bundle_getBoolean) { RETZ(storeBoolean(c, 0)); }
+IMPL(bundle_getBooleanDefault) { RETZ(storeBoolean(c, c->args[1].z)); }
+IMPL(bundle_getFloat) { RETF(storeFloat(c, 0)); }
+IMPL(bundle_getFloatDefault) { RETF(storeFloat(c, c->args[1].f)); }
+IMPL(bundle_getDouble) { RETD(storeDouble(c, 0)); }
+IMPL(bundle_getDoubleDefault) { RETD(storeDouble(c, c->args[1].d)); }
+
+IMPL(bundle_getStringArray) {
+    RETO(storeObject(c, "[Ljava/lang/String;"));
+}
+
+IMPL(bundle_containsKey) { RETZ(storeGetName(c->self, ARGS(0)) != NULL); }
+
+IMPL(bundle_size) {
+    hmap *m = hmapOf(c->self);
+    RETI(m ? (int32_t)m->count : 0);
+}
+
+IMPL(bundle_isEmpty) {
+    hmap *m = hmapOf(c->self);
+    RETZ(!m || m->count == 0);
+}
+
+/* A String is Serializable, so it is the value that can be carried; an
+ * arbitrary object graph cannot be represented yet and must not be a wrong
+ * value, so it is a catchable, logged-once refusal. */
+IMPL(bundle_putSerializable) {
+    if (!ARG(1)) return;
+    if (objIs(ARG(1), "java/lang/String")) {
+        ApakJObject *key;
+        if (!ARG(0)) return;
+        key = apak_jniNewString(ARGS(0));
+        if (!key) return;
+        storePut(c->self, key, ARG(1)); /* the store owns the key from here */
+        return;
+    }
+    apak_jniLogOnce("Bundle.serializable",
+                    "Bundle: only String Serializable values are carried so far, so putSerializable refuses the value");
+    apak_jniThrow(c->env, "java/lang/ClassCastException",
+                   "Bundle.putSerializable: this value type is not supported yet");
+}
+
+IMPL(bundle_getSerializable) {
+    RETO(storeGetName(c->self, ARGS(0)));
+}
+
+IMPL(bundle_putParcelable) {
+    apak_jniLogOnce("Bundle.parcelable",
+                    "Bundle: Parcelable values are not carried yet, so putParcelable refuses the value");
+    apak_jniThrow(c->env, "java/lang/UnsupportedOperationException",
+                   "Bundle.putParcelable: this value type is not supported yet");
+}
+
+IMPL(bundle_getParcelable) {
+    apak_jniLogOnce("Bundle.parcelable",
+                    "Bundle: Parcelable values are not carried yet, so getParcelable refuses the read");
+    apak_jniThrow(c->env, "java/lang/UnsupportedOperationException",
+                   "Bundle.getParcelable: this value type is not supported yet");
+    RETO(NULL);
+}
+
+static const ApakJMethodDef kBundle[] = {
+    M("<init>", "()V", bundle_init),
+    M("putString", "(Ljava/lang/String;Ljava/lang/String;)V", bundle_putString),
+    M("putInt", "(Ljava/lang/String;I)V", bundle_putInt),
+    M("putLong", "(Ljava/lang/String;J)V", bundle_putLong),
+    M("putBoolean", "(Ljava/lang/String;Z)V", bundle_putBoolean),
+    M("putFloat", "(Ljava/lang/String;F)V", bundle_putFloat),
+    M("putDouble", "(Ljava/lang/String;D)V", bundle_putDouble),
+    M("putStringArray", "(Ljava/lang/String;[Ljava/lang/String;)V", bundle_putStringArray),
+    M("getString", "(Ljava/lang/String;)Ljava/lang/String;", bundle_getString),
+    M("getString", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", bundle_getStringDefault),
+    M("getInt", "(Ljava/lang/String;)I", bundle_getInt),
+    M("getInt", "(Ljava/lang/String;I)I", bundle_getIntDefault),
+    M("getLong", "(Ljava/lang/String;)J", bundle_getLong),
+    M("getLong", "(Ljava/lang/String;J)J", bundle_getLongDefault),
+    M("getBoolean", "(Ljava/lang/String;)Z", bundle_getBoolean),
+    M("getBoolean", "(Ljava/lang/String;Z)Z", bundle_getBooleanDefault),
+    M("getFloat", "(Ljava/lang/String;)F", bundle_getFloat),
+    M("getFloat", "(Ljava/lang/String;F)F", bundle_getFloatDefault),
+    M("getDouble", "(Ljava/lang/String;)D", bundle_getDouble),
+    M("getDouble", "(Ljava/lang/String;D)D", bundle_getDoubleDefault),
+    M("getStringArray", "(Ljava/lang/String;)[Ljava/lang/String;", bundle_getStringArray),
+    M("containsKey", "(Ljava/lang/String;)Z", bundle_containsKey),
+    M("size", "()I", bundle_size), M("isEmpty", "()Z", bundle_isEmpty),
+    M("putSerializable", "(Ljava/lang/String;Ljava/io/Serializable;)V", bundle_putSerializable),
+    M("getSerializable", "(Ljava/lang/String;)Ljava/io/Serializable;", bundle_getSerializable),
+    M("putParcelable", "(Ljava/lang/String;Landroid/os/Parcelable;)V", bundle_putParcelable),
+    M("getParcelable", "(Ljava/lang/String;)Landroid/os/Parcelable;", bundle_getParcelable),
+    END,
+};
+
+/* ── java.lang.Math ────────────────────────────────────────────────── */
+
+/* abs(int) is Java's: -Integer.MIN_VALUE overflows back to Integer.MIN_VALUE
+ * instead of being undefined behaviour. */
+static int32_t mathAbsI(int32_t v) { return v < 0 ? (int32_t)(0u - (uint32_t)v) : v; }
+static int64_t mathAbsJ(int64_t v) { return v < 0 ? (int64_t)(0ull - (uint64_t)v) : v; }
+static float mathAbsF(float v) { return v < 0 ? -v : v; }
+static double mathAbsD(double v) { return v < 0 ? -v : v; }
+
+static int32_t mathMaxII(int32_t a, int32_t b) { return a >= b ? a : b; }
+static int32_t mathMinII(int32_t a, int32_t b) { return a <= b ? a : b; }
+static int64_t mathMaxJJ(int64_t a, int64_t b) { return a >= b ? a : b; }
+static int64_t mathMinJJ(int64_t a, int64_t b) { return a <= b ? a : b; }
+
+/* Java's max returns b when a is -0.0 and b is +0.0, and min returns b when
+ * b is -0.0, so a negative zero stays a negative zero where Java keeps it. */
+static float mathMaxFF(float a, float b) {
+    uint32_t ba;
+    if (a != a) return a;
+    memcpy(&ba, &a, sizeof ba);
+    if (a == 0.0f && b == 0.0f && ba == 0x80000000u) return b;
+    return a >= b ? a : b;
+}
+
+static float mathMinFF(float a, float b) {
+    uint32_t bb;
+    if (a != a) return a;
+    memcpy(&bb, &b, sizeof bb);
+    if (a == 0.0f && b == 0.0f && bb == 0x80000000u) return b;
+    return a <= b ? a : b;
+}
+
+static double mathMaxDD(double a, double b) {
+    uint64_t ba;
+    if (a != a) return a;
+    memcpy(&ba, &a, sizeof ba);
+    if (a == 0.0 && b == 0.0 && ba == 0x8000000000000000ull) return b;
+    return a >= b ? a : b;
+}
+
+static double mathMinDD(double a, double b) {
+    uint64_t bb;
+    if (a != a) return a;
+    memcpy(&bb, &b, sizeof bb);
+    if (a == 0.0 && b == 0.0 && bb == 0x8000000000000000ull) return b;
+    return a <= b ? a : b;
+}
+
+/* Java's round is floor(x + 0.5) for every finite value (its ties go up),
+ * NaN answers 0 and an out-of-range value saturates. */
+static int32_t mathRoundF(float a) {
+    float v;
+    if (a != a) return 0;
+    v = floorf(a + 0.5f);
+    if (v >= 2147483647.0f) return INT32_MAX;
+    if (v <= -2147483648.0f) return INT32_MIN;
+    return (int32_t)v;
+}
+
+static int64_t mathRoundD(double a) {
+    double v;
+    if (a != a) return 0;
+    if (a >= 9.2233720368547758e18) return INT64_MAX;
+    if (a <= -9.2233720368547758e18) return INT64_MIN;
+    v = floor(a + 0.5);
+    if (v >= 9.2233720368547758e18) return INT64_MAX;
+    if (v <= -9.2233720368547758e18) return INT64_MIN;
+    return (int64_t)v;
+}
+
+/* floorDiv/floorMod follow Java's rule (the quotient rounds toward negative
+ * infinity); a zero divisor is Java's ArithmeticException, never a C crash. */
+static int32_t mathFloorDivI(ApakJCall *c, int32_t x, int32_t y) {
+    int32_t q, r;
+    if (y == 0) {
+        apak_jniThrow(c->env, "java/lang/ArithmeticException", "/ by zero");
+        return 0;
+    }
+    q = x / y;
+    r = x % y;
+    if (r != 0 && ((r ^ y) < 0)) q--;
+    return q;
+}
+
+static int32_t mathFloorModI(ApakJCall *c, int32_t x, int32_t y) {
+    return x - mathFloorDivI(c, x, y) * y;
+}
+
+static int64_t mathFloorDivJ(ApakJCall *c, int64_t x, int64_t y) {
+    int64_t q, r;
+    if (y == 0) {
+        apak_jniThrow(c->env, "java/lang/ArithmeticException", "/ by zero");
+        return 0;
+    }
+    q = x / y;
+    r = x % y;
+    if (r != 0 && ((r ^ y) < 0)) q--;
+    return q;
+}
+
+static int64_t mathFloorModJ(ApakJCall *c, int64_t x, int64_t y) {
+    return x - mathFloorDivJ(c, x, y) * y;
+}
+
+IMPL(math_absI) { RETI(mathAbsI(c->args[0].i)); }
+IMPL(math_absJ) { RETJ(mathAbsJ(c->args[0].j)); }
+IMPL(math_absF) { RETF(mathAbsF(c->args[0].f)); }
+IMPL(math_absD) { RETD(mathAbsD(c->args[0].d)); }
+IMPL(math_maxII) { RETI(mathMaxII(c->args[0].i, c->args[1].i)); }
+IMPL(math_minII) { RETI(mathMinII(c->args[0].i, c->args[1].i)); }
+IMPL(math_maxJJ) { RETJ(mathMaxJJ(c->args[0].j, c->args[1].j)); }
+IMPL(math_minJJ) { RETJ(mathMinJJ(c->args[0].j, c->args[1].j)); }
+IMPL(math_maxFF) { RETF(mathMaxFF(c->args[0].f, c->args[1].f)); }
+IMPL(math_minFF) { RETF(mathMinFF(c->args[0].f, c->args[1].f)); }
+IMPL(math_maxDD) { RETD(mathMaxDD(c->args[0].d, c->args[1].d)); }
+IMPL(math_minDD) { RETD(mathMinDD(c->args[0].d, c->args[1].d)); }
+IMPL(math_floor) { RETD(floor(c->args[0].d)); }
+IMPL(math_ceil) { RETD(ceil(c->args[0].d)); }
+IMPL(math_roundF) { RETI(mathRoundF(c->args[0].f)); }
+IMPL(math_roundD) { RETJ(mathRoundD(c->args[0].d)); }
+IMPL(math_sqrt) { RETD(sqrt(c->args[0].d)); }
+IMPL(math_pow) { RETD(pow(c->args[0].d, c->args[1].d)); }
+IMPL(math_sin) { RETD(sin(c->args[0].d)); }
+IMPL(math_cos) { RETD(cos(c->args[0].d)); }
+IMPL(math_tan) { RETD(tan(c->args[0].d)); }
+IMPL(math_asin) { RETD(asin(c->args[0].d)); }
+IMPL(math_acos) { RETD(acos(c->args[0].d)); }
+IMPL(math_atan) { RETD(atan(c->args[0].d)); }
+IMPL(math_atan2) { RETD(atan2(c->args[0].d, c->args[1].d)); }
+IMPL(math_toRadians) { RETD(c->args[0].d / 180.0 * 3.141592653589793); }
+IMPL(math_toDegrees) { RETD(c->args[0].d * 180.0 / 3.141592653589793); }
+IMPL(math_floorDivI) { RETI(mathFloorDivI(c, c->args[0].i, c->args[1].i)); }
+IMPL(math_floorModI) { RETI(mathFloorModI(c, c->args[0].i, c->args[1].i)); }
+IMPL(math_floorDivJ) { RETJ(mathFloorDivJ(c, c->args[0].j, c->args[1].j)); }
+IMPL(math_floorModJ) { RETJ(mathFloorModJ(c, c->args[0].j, c->args[1].j)); }
+
+static const ApakJMethodDef kMath[] = {
+    S("abs", "(I)I", math_absI), S("abs", "(J)J", math_absJ),
+    S("abs", "(F)F", math_absF), S("abs", "(D)D", math_absD),
+    S("max", "(II)I", math_maxII), S("min", "(II)I", math_minII),
+    S("max", "(JJ)J", math_maxJJ), S("min", "(JJ)J", math_minJJ),
+    S("max", "(FF)F", math_maxFF), S("min", "(FF)F", math_minFF),
+    S("max", "(DD)D", math_maxDD), S("min", "(DD)D", math_minDD),
+    S("floor", "(D)D", math_floor), S("ceil", "(D)D", math_ceil),
+    S("round", "(F)I", math_roundF), S("round", "(D)J", math_roundD),
+    S("sqrt", "(D)D", math_sqrt), S("pow", "(DD)D", math_pow),
+    S("sin", "(D)D", math_sin), S("cos", "(D)D", math_cos), S("tan", "(D)D", math_tan),
+    S("asin", "(D)D", math_asin), S("acos", "(D)D", math_acos),
+    S("atan", "(D)D", math_atan), S("atan2", "(DD)D", math_atan2),
+    S("toRadians", "(D)D", math_toRadians), S("toDegrees", "(D)D", math_toDegrees),
+    S("floorDiv", "(II)I", math_floorDivI), S("floorMod", "(II)I", math_floorModI),
+    S("floorDiv", "(JJ)J", math_floorDivJ), S("floorMod", "(JJ)J", math_floorModJ),
+    END,
+};
+
+static const ApakJFieldDef kMathFields[] = {
+    { "PI", "D", 1 }, { "E", "D", 1 }, { NULL, NULL, 0 },
+};
+
+/* ── java.util.Random ──────────────────────────────────────────────── */
+
+/* Java's own generator: seed = (seed * 0x5DEECE66D + 0xB) mod 2^48, so a
+ * seeded stream is the device's exact sequence, not another generator. */
+typedef struct {
+    uint64_t seed;
+} jrand;
+
+static void jrandFree(void *p) { free(p); }
+
+static uint64_t jrandScramble(uint64_t s) {
+    return (s ^ 0x5DEECE66Dull) & 0xFFFFFFFFFFFFull;
+}
+
+static jrand *jrandOf(ApakJObject *o) {
+    jrand *r = apak_jniPayload(o);
+    if (!r) {
+        r = calloc(1, sizeof *r);
+        if (r) {
+            r->seed = 0x5DEECE66Dull;
+            apak_jniSetPayload(o, r, jrandFree);
+        }
+    }
+    return r;
+}
+
+static uint32_t jrandNext(jrand *r, int bits) {
+    r->seed = (r->seed * 0x5DEECE66Dull + 0xB) & 0xFFFFFFFFFFFFull;
+    return (uint32_t)(r->seed >> (48 - bits));
+}
+
+IMPL(random_init) {
+    jrand *r = jrandOf(c->self);
+    if (r) r->seed = jrandScramble((uint64_t)time(NULL) * 1000ull ^ (uint64_t)(uintptr_t)c->self);
+}
+
+IMPL(random_initSeed) {
+    jrand *r = jrandOf(c->self);
+    if (r) r->seed = jrandScramble((uint64_t)c->args[0].j);
+}
+
+IMPL(random_setSeed) {
+    jrand *r = jrandOf(c->self);
+    if (r) r->seed = jrandScramble((uint64_t)c->args[0].j);
+}
+
+IMPL(random_nextInt) {
+    jrand *r = jrandOf(c->self);
+    RETI(r ? (int32_t)jrandNext(r, 32) : 0);
+}
+
+IMPL(random_nextIntBound) {
+    jrand *r = jrandOf(c->self);
+    int32_t bound = c->args[0].i, u, rr, m;
+    if (!r || bound <= 0) {
+        apak_jniThrow(c->env, "java/lang/IllegalArgumentException", "bound must be positive");
+        RETI(0);
+        return;
+    }
+    u = (int32_t)jrandNext(r, 31);
+    m = bound - 1;
+    if ((bound & m) == 0) {
+        RETI((int32_t)(((int64_t)bound * (int64_t)u) >> 31));
+        return;
+    }
+    for (;;) {
+        rr = u % bound;
+        if ((int32_t)((uint32_t)u - (uint32_t)rr + (uint32_t)m) >= 0) break;
+        u = (int32_t)jrandNext(r, 31);
+    }
+    RETI(rr);
+}
+
+IMPL(random_nextLong) {
+    jrand *r = jrandOf(c->self);
+    int64_t hi, lo;
+    if (!r) {
+        RETJ(0);
+        return;
+    }
+    hi = (int64_t)(int32_t)jrandNext(r, 32);
+    lo = (int64_t)(int32_t)jrandNext(r, 32);
+    RETJ((hi << 32) + lo);
+}
+
+IMPL(random_nextDouble) {
+    jrand *r = jrandOf(c->self);
+    int64_t v;
+    if (!r) {
+        RETD(0.0);
+        return;
+    }
+    v = ((int64_t)jrandNext(r, 26) << 27) + (int64_t)jrandNext(r, 27);
+    RETD((double)v * (1.0 / 9007199254740992.0));
+}
+
+IMPL(random_nextFloat) {
+    jrand *r = jrandOf(c->self);
+    RETF(r ? (float)jrandNext(r, 24) / (float)(1u << 24) : 0.0f);
+}
+
+IMPL(random_nextBoolean) {
+    jrand *r = jrandOf(c->self);
+    RETZ(r ? jrandNext(r, 1) != 0 : 0);
+}
+
+static const ApakJMethodDef kRandom[] = {
+    M("<init>", "()V", random_init), M("<init>", "(J)V", random_initSeed),
+    M("setSeed", "(J)V", random_setSeed),
+    M("nextInt", "()I", random_nextInt), M("nextInt", "(I)I", random_nextIntBound),
+    M("nextLong", "()J", random_nextLong), M("nextDouble", "()D", random_nextDouble),
+    M("nextFloat", "()F", random_nextFloat), M("nextBoolean", "()Z", random_nextBoolean),
+    END,
+};
+
+/* ── java.util.Date ───────────────────────────────────────────────── */
+
+typedef struct {
+    int64_t millis;
+} jdate;
+
+static void jdateFree(void *p) { free(p); }
+
+static int64_t nowMillis(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) == 0)
+        return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);
+    return (int64_t)time(NULL) * 1000;
+}
+
+static jdate *jdateOf(ApakJObject *o) {
+    jdate *d = apak_jniPayload(o);
+    if (!d) {
+        d = calloc(1, sizeof *d);
+        if (d) {
+            d->millis = nowMillis();
+            apak_jniSetPayload(o, d, jdateFree);
+        }
+    }
+    return d;
+}
+
+IMPL(date_init) { jdateOf(c->self); }
+
+IMPL(date_initMillis) {
+    jdate *d = jdateOf(c->self);
+    if (d) d->millis = c->args[0].j;
+}
+
+IMPL(date_getTime) {
+    jdate *d = jdateOf(c->self);
+    RETJ(d ? d->millis : 0);
+}
+
+IMPL(date_setTime) {
+    jdate *d = jdateOf(c->self);
+    if (d) d->millis = c->args[0].j;
+}
+
+/* Java's Date.toString shape, in the local zone: "Wed Dec 03 12:00:00 UTC 2026". */
+IMPL(date_toString) {
+    jdate *d = jdateOf(c->self);
+    time_t sec = (time_t)(d ? d->millis / 1000 : 0);
+    struct tm tm;
+    char buf[128];
+
+    if (!localtime_r(&sec, &tm) || strftime(buf, sizeof buf, "%a %b %d %H:%M:%S %Z %Y", &tm) == 0) {
+        RETS("");
+        return;
+    }
+    RETS(buf);
+}
+
+static const ApakJMethodDef kDate[] = {
+    M("<init>", "()V", date_init), M("<init>", "(J)V", date_initMillis),
+    M("getTime", "()J", date_getTime), M("setTime", "(J)V", date_setTime),
+    M("toString", "()Ljava/lang/String;", date_toString), END,
+};
+
+/* ── String.format ─────────────────────────────────────────────────── */
+/* The conversions app code actually writes: %s %d %f %x %c %b %%, with the
+ * width and `-`/`0`/`+`/space/`,` flags Java honours, %.Nf precision and %n.
+ * The digits come from the C formatter Java's values agree with for these
+ * conversions; a specifier this subset cannot do (%e, %t, %o, a bad argument
+ * type, a missing argument) throws a catchable IllegalArgumentException,
+ * logged once, instead of printing a wrong value. */
+
+static void fmtPad(jsb *out, const uint16_t *text, size_t n, int width, int left, uint16_t pad) {
+    size_t i;
+    if (!left)
+        for (i = width > (int)n ? (size_t)width - n : 0; i > 0; i--) jsbPut(out, &pad, 1);
+    jsbPut(out, text, n);
+    if (left)
+        for (i = width > (int)n ? (size_t)width - n : 0; i > 0; i--) jsbPut(out, &pad, 1);
+}
+
+/* One converted field: the digits, with `0` padding after the sign and the
+ * width applied, appended to out. */
+static void fmtNumber(jsb *out, const char *digits, size_t dn, int sign, int width, int left,
+                      int zero, int group) {
+    char buf[96];
+    uint16_t units[96];
+    size_t n = 0, i, nd = dn;
+    int commas = 0;
+
+    if (group && dn > 3) commas = (int)((dn - 1) / 3);
+    if (sign) buf[n++] = sign < 0 ? '-' : (char)sign;
+    for (i = 0; i < dn; i++) {
+        size_t left_digits = dn - i;
+        buf[n++] = digits[i];
+        if (group && left_digits > 1 && (left_digits - 1) % 3 == 0) buf[n++] = ',';
+    }
+    (void)commas;
+    i = 0;
+    while (i < n) units[i] = (uint16_t)(unsigned char)buf[i], i++;
+    if (zero && !left && width > (int)n) {
+        size_t pad = (size_t)width - n;
+        uint16_t z = '0';
+        if (sign) jsbPut(out, units, 1);
+        for (i = 0; i < pad; i++) jsbPut(out, &z, 1);
+        jsbPut(out, units + (sign ? 1 : 0), n - (size_t)(sign ? 1 : 0));
+        return;
+    }
+    fmtPad(out, units, n, width, left, ' ');
+    (void)nd;
+}
+
+static ApakJObject *formatUnits(ApakJCall *c, ApakJObject *fmt, ApakJObject *args) {
+    const uint16_t *f;
+    int32_t n, i, argc = 0, next = 0;
+    ApakJObject **argv = NULL;
+    jsb out;
+
+    if (!fmt) {
+        apak_jniThrow(c->env, "java/lang/NullPointerException", "String.format");
+        return NULL;
+    }
+    f = apak_jniStringChars(fmt);
+    n = apak_jniStringLength(fmt);
+    if (args) {
+        char elem = 0;
+        int32_t len = 0;
+        argv = apak_jniArrayData(args, &len, &elem);
+        if (elem == 'L') argc = len;
+    }
+    memset(&out, 0, sizeof out);
+    for (i = 0; i < n; i++) {
+        int left = 0, zero = 0, plus = 0, space = 0, group = 0, width = 0, prec = -1;
+        uint16_t ch = f[i];
+        uint16_t conv;
+        ApakJObject *a;
+        const char *cn;
+        char b[80];
+        uint16_t units[80];
+        size_t un, k;
+
+        if (ch != '%') {
+            jsbPut(&out, &ch, 1);
+            continue;
+        }
+        if (++i >= n) goto bad;
+        if (f[i] == '%') {
+            jsbPut(&out, &f[i], 1);
+            continue;
+        }
+        if (f[i] == 'n') {
+            jsbPutUtf8(&out, "\n");
+            continue;
+        }
+        for (; i < n; i++) {
+            if (f[i] == '-') left = 1;
+            else if (f[i] == '0') zero = 1;
+            else if (f[i] == '+') plus = 1;
+            else if (f[i] == ' ') space = 1;
+            else if (f[i] == ',') group = 1;
+            else break;
+        }
+        while (i < n && f[i] >= '0' && f[i] <= '9') width = width * 10 + (f[i] - '0'), i++;
+        if (i < n && f[i] == '.') {
+            prec = 0;
+            i++;
+            while (i < n && f[i] >= '0' && f[i] <= '9') prec = prec * 10 + (f[i] - '0'), i++;
+        }
+        if (i >= n) goto bad;
+        conv = f[i];
+        a = next < argc ? argv[next] : NULL;
+        cn = a ? apak_jniClassName(apak_jniClassOf(a)) : NULL;
+
+        switch (conv) {
+            case 's': case 'S': {
+                jsb tmp;
+                memset(&tmp, 0, sizeof tmp);
+                jsbPutValue(c, &tmp, a);
+                if (prec >= 0 && tmp.len > (size_t)prec) tmp.len = (size_t)prec;
+                if (conv == 'S')
+                    for (k = 0; k < tmp.len; k++)
+                        if (tmp.buf[k] >= 'a' && tmp.buf[k] <= 'z') tmp.buf[k] = (uint16_t)(tmp.buf[k] - 32);
+                fmtPad(&out, tmp.buf ? tmp.buf : &kNoText, tmp.len, width, left, ' ');
+                free(tmp.buf);
+                next++;
+                continue;
+            }
+            case 'd': {
+                int64_t v;
+                uint64_t mag;
+                int sign = 0;
+                if (!a || !cn) goto badArg;
+                if (strcmp(cn, "java/lang/Integer") == 0) v = unbox(a).i;
+                else if (strcmp(cn, "java/lang/Long") == 0) v = unbox(a).j;
+                else goto badConv;
+                mag = v < 0 ? (uint64_t)(-(v + 1)) + 1 : (uint64_t)v;
+                if (v < 0) sign = -1;
+                else if (plus) sign = '+';
+                else if (space) sign = ' ';
+                snprintf(b, sizeof b, "%llu", (unsigned long long)mag);
+                fmtNumber(&out, b, strlen(b), sign, width, left, zero, group);
+                next++;
+                continue;
+            }
+            case 'x': case 'X': {
+                uint64_t uv;
+                if (!a || !cn) goto badArg;
+                if (strcmp(cn, "java/lang/Integer") == 0) uv = (uint32_t)unbox(a).i;
+                else if (strcmp(cn, "java/lang/Long") == 0) uv = (uint64_t)unbox(a).j;
+                else goto badConv;
+                snprintf(b, sizeof b, conv == 'x' ? "%llx" : "%llX", (unsigned long long)uv);
+                fmtNumber(&out, b, strlen(b), 0, width, left, zero, 0);
+                next++;
+                continue;
+            }
+            case 'f': {
+                double d;
+                if (!a || !cn) goto badArg;
+                if (strcmp(cn, "java/lang/Float") == 0) d = (double)unbox(a).f;
+                else if (strcmp(cn, "java/lang/Double") == 0) d = unbox(a).d;
+                else goto badConv;
+                snprintf(b, sizeof b, "%.*f", prec < 0 ? 6 : prec, d);
+                fmtNumber(&out, b, strlen(b), 0, width, left, zero, group);
+                next++;
+                continue;
+            }
+            case 'c': {
+                int64_t code;
+                uint16_t one;
+                if (!a || !cn) goto badArg;
+                if (strcmp(cn, "java/lang/Integer") == 0) code = unbox(a).i;
+                else goto badConv;
+                if (code < 0 || code > 0xffff) goto badConv;
+                one = (uint16_t)code;
+                fmtPad(&out, &one, 1, width, left, ' ');
+                next++;
+                continue;
+            }
+            case 'b': case 'B': {
+                const char *t = (!a || (cn && strcmp(cn, "java/lang/Boolean") == 0 && !unbox(a).z))
+                                    ? "false"
+                                    : "true";
+                un = strlen(t);
+                for (k = 0; k < un; k++)
+                    units[k] = (uint16_t)(conv == 'B' ? toupper((unsigned char)t[k]) : (unsigned char)t[k]);
+                fmtPad(&out, units, un, width, left, ' ');
+                next++;
+                continue;
+            }
+            default:
+                goto badConv;
+        }
+    badConv:
+        apak_jniLogOnce("String.format",
+                        "String.format: an unsupported conversion or argument type is refused, not printed");
+        apak_jniThrow(c->env, "java/util/UnknownFormatConversionException",
+                       "String.format: unsupported conversion");
+        free(out.buf);
+        return NULL;
+    badArg:
+        apak_jniLogOnce("String.format.args",
+                        "String.format: a conversion's argument is missing or of the wrong type");
+        apak_jniThrow(c->env, "java/util/UnknownFormatConversionException",
+                       "String.format: bad argument");
+        free(out.buf);
+        return NULL;
+    bad:
+        apak_jniLogOnce("String.format.tail", "String.format: the format string ends inside a conversion");
+        apak_jniThrow(c->env, "java/util/UnknownFormatConversionException",
+                       "String.format: truncated format");
+        free(out.buf);
+        return NULL;
+    }
+    {
+        ApakJObject *res = apak_jniNewStringUtf16(out.buf ? out.buf : &kNoText, (int32_t)out.len);
+        free(out.buf);
+        return res;
+    }
+}
+
+IMPL(str_format) { RETO(formatUnits(c, ARG(0), ARG(1))); }
+IMPL(str_formatLocale) { RETO(formatUnits(c, ARG(1), ARG(2))); }
+IMPL(str_valueOfChars) {
+    ApakJObject *a = ARG(0);
+    int32_t len = 0;
+    char elem = 0;
+    const uint16_t *data;
+    if (!a) {
+        apak_jniThrow(c->env, "java/lang/NullPointerException", "String.valueOf");
+        RETO(NULL);
+        return;
+    }
+    data = apak_jniArrayData(a, &len, &elem);
+    if (elem != 'C') {
+        apak_jniThrow(c->env, "java/lang/IllegalArgumentException", "String.valueOf");
+        RETO(NULL);
+        return;
+    }
+    RETO(apak_jniNewStringUtf16(data ? data : &kNoText, len));
+}
+
+/* ── java.io.PrintStream: System.out and System.err ───────────────────
+ * On Android a process's stdout and stderr go to the log, and so do they
+ * here: a println writes one line through the same __android_log_write the
+ * framework's own Log uses, tagged "System.out" or "System.err", so an app's
+ * diagnostic lands in the game log instead of being a no-op. print() and
+ * println() differ only by the newline Java appends, and a log line already
+ * ends the line, so both arrive as one logged line. */
+extern int __android_log_write(int prio, const char *tag, const char *text);
+
+static void psEmit(ApakJCall *c, jsb *s) {
+    static const uint16_t empty = 0;
+    const uint16_t *text = s->buf ? s->buf : &empty;
+    int32_t len = (int32_t)s->len;
+    char stack[256];
+    char *buf = stack;
+    size_t n = toUtf8(text, len, NULL);
+    int isErr = c->self && apak_jniPayload(c->self) != NULL;
+    if (n + 1 > sizeof stack) {
+        buf = (char *)malloc(n + 1);
+        if (!buf) {
+            free(s->buf);
+            memset(s, 0, sizeof *s);
+            return;
+        }
+    }
+    toUtf8(text, len, buf);
+    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r')) n--;
+    buf[n] = '\0';
+    __android_log_write(4 /* ANDROID_LOG_INFO */, isErr ? "System.err" : "System.out", buf);
+    if (buf != stack) free(buf);
+    free(s->buf);
+    memset(s, 0, sizeof *s);
+}
+
+static void psLine(ApakJCall *c, const char *text) {
+    jsb s;
+    memset(&s, 0, sizeof s);
+    jsbPutUtf8(&s, text ? text : "null");
+    psEmit(c, &s);
+}
+
+/* print(Object)/println(Object): String.valueOf's text, which is what Java's
+ * PrintStream prints for anything that is not a char[]. */
+static void psValue(ApakJCall *c, ApakJObject *o) {
+    jsb s;
+    memset(&s, 0, sizeof s);
+    if (o && strcmp(apak_jniClassName(apak_jniClassOf(o)), "java/lang/String") == 0) jsbPutString(&s, o);
+    else jsbPutValue(c, &s, o);
+    psEmit(c, &s);
+}
+
+static void psChars(ApakJCall *c, ApakJObject *a) {
+    jsb s;
+    int32_t n = 0;
+    char t = 0;
+    const uint16_t *d = a ? (const uint16_t *)apak_jniArrayData(a, &n, &t) : NULL;
+    memset(&s, 0, sizeof s);
+    if (d && t == 'C') jsbPut(&s, d, (size_t)n);
+    psEmit(c, &s);
+}
+
+static void psChar(ApakJCall *c, uint16_t u) {
+    jsb s;
+    memset(&s, 0, sizeof s);
+    jsbPut(&s, &u, 1);
+    psEmit(c, &s);
+}
+
+static void psInt(ApakJCall *c) {
+    char b[24];
+    snprintf(b, sizeof b, "%d", c->args[0].i);
+    psLine(c, b);
+}
+static void psLong(ApakJCall *c) {
+    char b[32];
+    snprintf(b, sizeof b, "%lld", (long long)c->args[0].j);
+    psLine(c, b);
+}
+static void psFloat(ApakJCall *c) {
+    char b[48];
+    javaNumText((double)c->args[0].f, 1, b, sizeof b);
+    psLine(c, b);
+}
+static void psDouble(ApakJCall *c) {
+    char b[48];
+    javaNumText(c->args[0].d, 0, b, sizeof b);
+    psLine(c, b);
+}
+static void psBool(ApakJCall *c) { psLine(c, c->args[0].z ? "true" : "false"); }
+
+IMPL(ps_println) { psLine(c, ""); }
+IMPL(ps_printStr) { psValue(c, ARG(0)); }
+IMPL(ps_printlnStr) { psValue(c, ARG(0)); }
+IMPL(ps_printObj) { psValue(c, ARG(0)); }
+IMPL(ps_printlnObj) { psValue(c, ARG(0)); }
+IMPL(ps_printInt) { psInt(c); }
+IMPL(ps_printlnInt) { psInt(c); }
+IMPL(ps_printLong) { psLong(c); }
+IMPL(ps_printlnLong) { psLong(c); }
+IMPL(ps_printBool) { psBool(c); }
+IMPL(ps_printlnBool) { psBool(c); }
+IMPL(ps_printChar) { psChar(c, c->args[0].c); }
+IMPL(ps_printlnChar) { psChar(c, c->args[0].c); }
+IMPL(ps_printFloat) { psFloat(c); }
+IMPL(ps_printlnFloat) { psFloat(c); }
+IMPL(ps_printDouble) { psDouble(c); }
+IMPL(ps_printlnDouble) { psDouble(c); }
+IMPL(ps_printChars) { psChars(c, ARG(0)); }
+IMPL(ps_printlnChars) { psChars(c, ARG(0)); }
+IMPL(ps_noop) { (void)c; }
+
+IMPL(str_startsWithFrom) {
+    ApakJObject *p = ARG(0);
+    int32_t off = c->args[1].i, pl, sl = apak_jniStringLength(c->self);
+    if (!p) {
+        RETZ(0);
+        return;
+    }
+    pl = apak_jniStringLength(p);
+    if (off < 0 || off > sl - pl) {
+        RETZ(0);
+        return;
+    }
+    RETZ(memcmp(apak_jniStringChars(c->self) + off, apak_jniStringChars(p), (size_t)pl * 2) == 0);
+}
+IMPL(int_signum) { RETI((c->args[0].i > 0) - (c->args[0].i < 0)); }
+IMPL(int_compare) { RETI((c->args[0].i > c->args[1].i) - (c->args[0].i < c->args[1].i)); }
+
+static const ApakJMethodDef kPrintStream[] = {
+    M("print", "(Ljava/lang/String;)V", ps_printStr),
+    M("print", "(Ljava/lang/Object;)V", ps_printObj),
+    M("print", "(I)V", ps_printInt), M("print", "(J)V", ps_printLong),
+    M("print", "(Z)V", ps_printBool), M("print", "(C)V", ps_printChar),
+    M("print", "(F)V", ps_printFloat), M("print", "(D)V", ps_printDouble),
+    M("print", "([C)V", ps_printChars),
+    M("println", "()V", ps_println), M("println", "(Ljava/lang/String;)V", ps_printlnStr),
+    M("println", "(Ljava/lang/Object;)V", ps_printlnObj),
+    M("println", "(I)V", ps_printlnInt), M("println", "(J)V", ps_printlnLong),
+    M("println", "(Z)V", ps_printlnBool), M("println", "(C)V", ps_printlnChar),
+    M("println", "(F)V", ps_printlnFloat), M("println", "(D)V", ps_printlnDouble),
+    M("println", "([C)V", ps_printlnChars),
+    M("flush", "()V", ps_noop), M("checkError", "()Z", ps_noop), END,
+};
+
+/* ── java.lang.Character: the ASCII half of Java's character classes ────
+ * Startup code asks these about a character it just read. Java's answers for
+ * ASCII are exact here; a code point above it is answered by the same
+ * classification the runtime's own text uses, and a supplementary code point
+ * that one UTF-16 unit cannot hold is answered false rather than guessed. */
+static int chrDigit(uint16_t u) { return u >= '0' && u <= '9'; }
+static int chrUpper(uint16_t u) { return u >= 'A' && u <= 'Z'; }
+static int chrLower(uint16_t u) { return u >= 'a' && u <= 'z'; }
+static int chrLetter(uint16_t u) { return chrUpper(u) || chrLower(u) || (u >= 0xc0 && u != 0xd7 && u != 0xf7); }
+static int chrWhite(uint16_t u) {
+    return u == ' ' || u == '\t' || u == '\n' || u == 0x0b || u == '\f' || u == '\r' || u == 0x1c ||
+           u == 0x1d || u == 0x1e || u == 0x1f;
+}
+
+IMPL(chr_isDigit) { RETZ(chrDigit(c->args[0].c)); }
+IMPL(chr_isLetter) { RETZ(chrLetter(c->args[0].c)); }
+IMPL(chr_isLetterOrDigit) { RETZ(chrLetter(c->args[0].c) || chrDigit(c->args[0].c)); }
+IMPL(chr_isAlphabetic) { RETZ(chrLetter(c->args[0].c)); }
+IMPL(chr_isWhitespace) { RETZ(chrWhite(c->args[0].c)); }
+IMPL(chr_isSpaceChar) { RETZ(c->args[0].c == ' ' || c->args[0].c == 0xa0); }
+IMPL(chr_isUpperCase) { RETZ(chrUpper(c->args[0].c)); }
+IMPL(chr_isLowerCase) { RETZ(chrLower(c->args[0].c)); }
+IMPL(chr_toUpperCase) { c->ret.c = (uint16_t)(chrLower(c->args[0].c) ? c->args[0].c - 32 : c->args[0].c); }
+IMPL(chr_toLowerCase) { c->ret.c = (uint16_t)(chrUpper(c->args[0].c) ? c->args[0].c + 32 : c->args[0].c); }
+IMPL(chr_digit) {
+    int32_t radix = c->args[1].i, d;
+    uint16_t u = c->args[0].c;
+    if (radix < 2 || radix > 36) {
+        RETI(-1);
+        return;
+    }
+    if (chrDigit(u)) d = u - '0';
+    else if (chrUpper(u)) d = u - 'A' + 10;
+    else if (chrLower(u)) d = u - 'a' + 10;
+    else d = 99;
+    RETI(d < radix ? d : -1);
+}
+IMPL(chr_getNumericValue) { RETI(chrDigit(c->args[0].c) ? c->args[0].c - '0' : -1); }
+IMPL(chr_toStringC) {
+    uint16_t u = c->args[0].c;
+    RETO(strNewUnits(&u, 1));
+}
+
+static const ApakJMethodDef kCharacter[] = {
+    S("isDigit", "(C)Z", chr_isDigit), S("isLetter", "(C)Z", chr_isLetter),
+    S("isLetterOrDigit", "(C)Z", chr_isLetterOrDigit), S("isAlphabetic", "(C)Z", chr_isAlphabetic),
+    S("isWhitespace", "(C)Z", chr_isWhitespace), S("isSpaceChar", "(C)Z", chr_isSpaceChar),
+    S("isUpperCase", "(C)Z", chr_isUpperCase), S("isLowerCase", "(C)Z", chr_isLowerCase),
+    S("toUpperCase", "(C)C", chr_toUpperCase), S("toLowerCase", "(C)C", chr_toLowerCase),
+    S("digit", "(CI)I", chr_digit), S("getNumericValue", "(C)I", chr_getNumericValue),
+    S("toString", "(C)Ljava/lang/String;", chr_toStringC), END,
+};
+/* ── the number types' format helpers ────────────────────────────────── */
+IMPL(int_toBinary) {
+    char b[40];
+    unsigned v = (unsigned)c->args[0].i;
+    int i = (int)sizeof b - 1;
+    b[i] = '\0';
+    do {
+        b[--i] = (char)('0' + (int)(v & 1u));
+        v >>= 1;
+    } while (v);
+    RETS(b + i);
+}
+IMPL(int_toOctal) {
+    char b[24];
+    snprintf(b, sizeof b, "%o", (unsigned)c->args[0].i);
+    RETS(b);
+}
+IMPL(long_toHex) {
+    char b[24];
+    snprintf(b, sizeof b, "%llx", (unsigned long long)c->args[0].j);
+    RETS(b);
+}
+IMPL(long_toBinary) {
+    char b[72];
+    unsigned long long v = (unsigned long long)c->args[0].j;
+    int i = (int)sizeof b - 1;
+    b[i] = '\0';
+    do {
+        b[--i] = (char)('0' + (int)(v & 1ull));
+        v >>= 1;
+    } while (v);
+    RETS(b + i);
+}
+IMPL(long_toOctal) {
+    char b[32];
+    snprintf(b, sizeof b, "%llo", (unsigned long long)c->args[0].j);
+    RETS(b);
+}
+IMPL(double_toStringD) {
+    char b[48];
+    javaNumText(c->args[0].d, 0, b, sizeof b);
+    RETS(b);
+}
+IMPL(float_toStringF) {
+    char b[48];
+    javaNumText((double)c->args[0].f, 1, b, sizeof b);
+    RETS(b);
+}
+
+/* ── java.lang.String: case-insensitive comparison, repeat, char search ── */
+static int strEqIgnoreCase(ApakJObject *a, ApakJObject *b) {
+    const uint16_t *x = apak_jniStringChars(a), *y = apak_jniStringChars(b);
+    int32_t xn = apak_jniStringLength(a), yn = apak_jniStringLength(b), i;
+    if (xn != yn) return 0;
+    for (i = 0; i < xn; i++) {
+        uint16_t u = x[i], v = y[i];
+        if (chrLower(u)) u = (uint16_t)(u - 32);
+        if (chrLower(v)) v = (uint16_t)(v - 32);
+        if (u != v) return 0;
+    }
+    return 1;
+}
+
+/* Java's compareToIgnoreCase: the difference is between the upper-cased
+ * characters, and a common prefix is decided by the length difference. */
+static int strCompareIgnoreCase(ApakJObject *a, ApakJObject *b) {
+    const uint16_t *x = apak_jniStringChars(a), *y = apak_jniStringChars(b);
+    int32_t xn = apak_jniStringLength(a), yn = apak_jniStringLength(b), i;
+    for (i = 0; i < xn && i < yn; i++) {
+        uint16_t u = x[i], v = y[i];
+        if (chrLower(u)) u = (uint16_t)(u - 32);
+        if (chrLower(v)) v = (uint16_t)(v - 32);
+        if (u != v) return (int32_t)u - (int32_t)v;
+    }
+    return xn - yn;
+}
+
+IMPL(str_equalsIgnoreCase) {
+    ApakJObject *o = ARG(0);
+    if (!o) {
+        RETZ(0);
+        return;
+    }
+    RETZ(strEqIgnoreCase(c->self, o));
+}
+IMPL(str_compareToIgnoreCase) {
+    ApakJObject *o = ARG(0);
+    if (!o) {
+        apak_jniThrow(c->env, "java/lang/NullPointerException", "String.compareToIgnoreCase");
+        RETI(0);
+        return;
+    }
+    RETI(strCompareIgnoreCase(c->self, o));
+}
+IMPL(str_repeat) {
+    int32_t count = c->args[0].i, n = apak_jniStringLength(c->self), i;
+    const uint16_t *src = apak_jniStringChars(c->self);
+    uint16_t *out;
+    if (count < 0) {
+        apak_jniThrow(c->env, "java/lang/IllegalArgumentException", "count is negative");
+        return;
+    }
+    if ((int64_t)n * count > (1 << 24)) {
+        apak_jniThrow(c->env, "java/lang/OutOfMemoryError", "String.repeat");
+        return;
+    }
+    out = (uint16_t *)malloc(((size_t)n * (size_t)count + 1) * sizeof *out);
+    if (!out) return;
+    for (i = 0; i < count; i++) memcpy(out + (size_t)i * (size_t)n, src, (size_t)n * sizeof *out);
+    RETO(apak_jniNewStringUtf16(out, n * count));
+    free(out);
+}
+/* indexOf(int) is Java's index of a code point; a BMP code point is one
+ * UTF-16 unit, which is what the search looks for. A negative or
+ * supplementary code point cannot occur in the text and answers -1, as
+ * Java's own search does for a code point that is not there. */
+static int32_t indexOfChar(ApakJObject *self, int32_t from, int32_t cp) {
+    const uint16_t *s = apak_jniStringChars(self);
+    int32_t n = apak_jniStringLength(self), i;
+    if (cp < 0 || cp > 0xffff) return -1;
+    for (i = from < 0 ? 0 : from; i < n; i++)
+        if (s[i] == (uint16_t)cp) return i;
+    return -1;
+}
+IMPL(str_indexOfChar) { RETI(indexOfChar(c->self, 0, c->args[0].i)); }
+IMPL(str_indexOfCharFrom) { RETI(indexOfChar(c->self, c->args[1].i, c->args[0].i)); }
+IMPL(str_lastIndexOfChar) {
+    const uint16_t *s = apak_jniStringChars(c->self);
+    int32_t n = apak_jniStringLength(c->self), i, cp = c->args[0].i;
+    if (cp < 0 || cp > 0xffff) {
+        RETI(-1);
+        return;
+    }
+    for (i = n - 1; i >= 0; i--)
+        if (s[i] == (uint16_t)cp) {
+            RETI(i);
+            return;
+        }
+    RETI(-1);
+}
+
+/* ── java.util.Arrays ────────────────────────────────────────────────────
+ * Every array kind gets Java's text, fill, copy, equality and a real sort on
+ * the element type. An Object[] is sorted only when every element is a
+ * String (String's own order); another element type is a catchable,
+ * logged-once refusal rather than a guess. */
+static void arrTextOpen(jsb *s) { jsbPutUtf8(s, "["); }
+
+static int arrNpe(ApakJCall *c, const char *what) {
+    apak_jniThrow(c->env, "java/lang/NullPointerException", what);
+    return -1;
+}
+
+#define ARR_TOSTRING(Name, T, Fmt)                                                         \
+    IMPL(Name) {                                                                           \
+        int32_t len = 0, i;                                                                \
+        char et = 0;                                                                       \
+        const T *d = ARG(0) ? (const T *)apak_jniArrayData(ARG(0), &len, &et) : NULL;       \
+        jsb s;                                                                             \
+        memset(&s, 0, sizeof s);                                                           \
+        if (!d) {                                                                          \
+            jsbPutUtf8(&s, "null");                                                        \
+        } else {                                                                           \
+            arrTextOpen(&s);                                                               \
+            for (i = 0; i < len; i++) {                                                    \
+                char b[64];                                                                \
+                if (i) jsbPutUtf8(&s, ", ");                                               \
+                snprintf(b, sizeof b, Fmt, d[i]);                                          \
+                jsbPutUtf8(&s, b);                                                         \
+            }                                                                              \
+            jsbPutUtf8(&s, "]");                                                           \
+        }                                                                                  \
+        RETO(apak_jniNewStringUtf16(s.buf ? s.buf : &kSbEmpty, (int32_t)s.len));            \
+        free(s.buf);                                                                       \
+    }
+
+ARR_TOSTRING(arr_tsInt, int32_t, "%d")
+ARR_TOSTRING(arr_tsChar, uint16_t, "%c")
+ARR_TOSTRING(arr_tsByte, int8_t, "%d")
+ARR_TOSTRING(arr_tsFloat, float, "%.1f")
+ARR_TOSTRING(arr_tsDouble, double, "%.1f")
+ARR_TOSTRING(arr_tsShort, int16_t, "%d")
+
+IMPL(arr_tsLong) {
+    int32_t len = 0, i;
+    char et = 0;
+    const int64_t *d = ARG(0) ? (const int64_t *)apak_jniArrayData(ARG(0), &len, &et) : NULL;
+    jsb s;
+    memset(&s, 0, sizeof s);
+    if (!d) {
+        jsbPutUtf8(&s, "null");
+    } else {
+        arrTextOpen(&s);
+        for (i = 0; i < len; i++) {
+            char b[32];
+            if (i) jsbPutUtf8(&s, ", ");
+            snprintf(b, sizeof b, "%lld", (long long)d[i]);
+            jsbPutUtf8(&s, b);
+        }
+        jsbPutUtf8(&s, "]");
+    }
+    RETO(apak_jniNewStringUtf16(s.buf ? s.buf : &kSbEmpty, (int32_t)s.len));
+    free(s.buf);
+}
+
+IMPL(arr_tsBool) {
+    int32_t len = 0, i;
+    char et = 0;
+    const uint8_t *d = ARG(0) ? (const uint8_t *)apak_jniArrayData(ARG(0), &len, &et) : NULL;
+    jsb s;
+    memset(&s, 0, sizeof s);
+    if (!d) {
+        jsbPutUtf8(&s, "null");
+    } else {
+        arrTextOpen(&s);
+        for (i = 0; i < len; i++) {
+            if (i) jsbPutUtf8(&s, ", ");
+            jsbPutUtf8(&s, d[i] ? "true" : "false");
+        }
+        jsbPutUtf8(&s, "]");
+    }
+    RETO(apak_jniNewStringUtf16(s.buf ? s.buf : &kSbEmpty, (int32_t)s.len));
+    free(s.buf);
+}
+IMPL(arr_tsObj) {
+    int32_t len = 0, i;
+    char et = 0;
+    ApakJObject **d = ARG(0) ? (ApakJObject **)apak_jniArrayData(ARG(0), &len, &et) : NULL;
+    jsb s;
+    memset(&s, 0, sizeof s);
+    if (!ARG(0)) {
+        jsbPutUtf8(&s, "null");
+    } else {
+        arrTextOpen(&s);
+        for (i = 0; i < len; i++) {
+            if (i) jsbPutUtf8(&s, ", ");
+            jsbPutValue(c, &s, d ? d[i] : NULL);
+        }
+        jsbPutUtf8(&s, "]");
+    }
+    RETO(apak_jniNewStringUtf16(s.buf ? s.buf : &kSbEmpty, (int32_t)s.len));
+    free(s.buf);
+}
+
+#define ARR_FILL(Name, T, Val)                                                             \
+    IMPL(Name) {                                                                           \
+        int32_t len = 0, i;                                                                \
+        char et = 0;                                                                       \
+        T *d;                                                                              \
+        if (!ARG(0)) {                                                                     \
+            arrNpe(c, "Arrays.fill");                                                      \
+            return;                                                                        \
+        }                                                                                  \
+        d = (T *)apak_jniArrayData(ARG(0), &len, &et);                                      \
+        for (i = 0; d && i < len; i++) d[i] = (T)(Val);                                     \
+    }
+
+ARR_FILL(arr_fillInt, int32_t, c->args[1].i)
+ARR_FILL(arr_fillLong, int64_t, c->args[1].j)
+ARR_FILL(arr_fillChar, uint16_t, c->args[1].c)
+ARR_FILL(arr_fillBool, uint8_t, c->args[1].z)
+ARR_FILL(arr_fillByte, int8_t, c->args[1].b)
+ARR_FILL(arr_fillFloat, float, c->args[1].f)
+ARR_FILL(arr_fillDouble, double, c->args[1].d)
+ARR_FILL(arr_fillShort, int16_t, c->args[1].s)
+
+IMPL(arr_fillObj) {
+    int32_t len = 0, i;
+    if (!ARG(0)) {
+        arrNpe(c, "Arrays.fill");
+        return;
+    }
+    apak_jniArrayData(ARG(0), &len, NULL);
+    for (i = 0; i < len; i++) apak_jniArraySet(ARG(0), i, ARG(1));
+}
+
+#define ARR_COPYOF(Name, T)                                                                \
+    IMPL(Name) {                                                                           \
+        int32_t len = 0, n = c->args[1].i, i;                                               \
+        char et = 'I';                                                                      \
+        const T *src;                                                                       \
+        ApakJObject *out;                                                                   \
+        T *d;                                                                               \
+        if (!ARG(0)) {                                                                      \
+            arrNpe(c, "Arrays.copyOf");                                                     \
+            return;                                                                         \
+        }                                                                                   \
+        if (n < 0) {                                                                        \
+            apak_jniThrow(c->env, "java/lang/NegativeArraySizeException", "Arrays.copyOf");  \
+            return;                                                                         \
+        }                                                                                   \
+        src = (const T *)apak_jniArrayData(ARG(0), &len, &et);                              \
+        out = apak_jniNewArray(et, n, NULL);                                                \
+        if (!out) return;                                                                   \
+        d = (T *)apak_jniArrayData(out, NULL, NULL);                                        \
+        for (i = 0; d && src && i < n && i < len; i++) d[i] = src[i];                       \
+        RETO(out);                                                                          \
+    }
+
+ARR_COPYOF(arr_copyInt, int32_t)
+ARR_COPYOF(arr_copyLong, int64_t)
+ARR_COPYOF(arr_copyChar, uint16_t)
+ARR_COPYOF(arr_copyBool, uint8_t)
+ARR_COPYOF(arr_copyByte, int8_t)
+ARR_COPYOF(arr_copyFloat, float)
+ARR_COPYOF(arr_copyDouble, double)
+ARR_COPYOF(arr_copyShort, int16_t)
+
+IMPL(arr_copyObj) {
+    int32_t len = 0, n = c->args[1].i, i;
+    ApakJObject **src;
+    ApakJObject *out;
+    if (!ARG(0)) {
+        arrNpe(c, "Arrays.copyOf");
+        return;
+    }
+    if (n < 0) {
+        apak_jniThrow(c->env, "java/lang/NegativeArraySizeException", "Arrays.copyOf");
+        return;
+    }
+    src = (ApakJObject **)apak_jniArrayData(ARG(0), &len, NULL);
+    out = apak_jniNewArray('L', n, "java/lang/Object");
+    if (!out) return;
+    for (i = 0; src && i < n && i < len; i++) apak_jniArraySet(out, i, src[i]);
+    RETO(out);
+}
+
+#define ARR_COPYRANGE(Name, T)                                                             \
+    IMPL(Name) {                                                                           \
+        int32_t len = 0, from = c->args[1].i, to = c->args[2].i, i;                         \
+        char et = 'I';                                                                      \
+        const T *src;                                                                       \
+        ApakJObject *out;                                                                   \
+        T *d;                                                                               \
+        if (!ARG(0)) {                                                                      \
+            arrNpe(c, "Arrays.copyOfRange");                                                \
+            return;                                                                         \
+        }                                                                                   \
+        src = (const T *)apak_jniArrayData(ARG(0), &len, &et);                              \
+        if (from < 0 || from > len) {                                                       \
+            apak_jniThrow(c->env, "java/lang/ArrayIndexOutOfBoundsException", "copyOfRange"); \
+            return;                                                                         \
+        }                                                                                   \
+        if (from > to) {                                                                    \
+            apak_jniThrow(c->env, "java/lang/IllegalArgumentException", "copyOfRange");      \
+            return;                                                                         \
+        }                                                                                   \
+        out = apak_jniNewArray(et, to - from, NULL);                                        \
+        if (!out) return;                                                                   \
+        d = (T *)apak_jniArrayData(out, NULL, NULL);                                        \
+        for (i = 0; d && src && i < to - from && from + i < len; i++) d[i] = src[from + i];  \
+        RETO(out);                                                                          \
+    }
+
+ARR_COPYRANGE(arr_rangeInt, int32_t)
+ARR_COPYRANGE(arr_rangeLong, int64_t)
+ARR_COPYRANGE(arr_rangeChar, uint16_t)
+ARR_COPYRANGE(arr_rangeBool, uint8_t)
+ARR_COPYRANGE(arr_rangeByte, int8_t)
+ARR_COPYRANGE(arr_rangeFloat, float)
+ARR_COPYRANGE(arr_rangeDouble, double)
+ARR_COPYRANGE(arr_rangeShort, int16_t)
+
+#define ARR_EQUALS(Name, T)                                                                \
+    IMPL(Name) {                                                                           \
+        int32_t al = 0, bl = 0, i;                                                          \
+        const T *x = ARG(0) ? (const T *)apak_jniArrayData(ARG(0), &al, NULL) : NULL;        \
+        const T *y = ARG(1) ? (const T *)apak_jniArrayData(ARG(1), &bl, NULL) : NULL;        \
+        if (ARG(0) == ARG(1)) {                                                             \
+            RETZ(1);                                                                        \
+            return;                                                                         \
+        }                                                                                   \
+        if (!x || !y || al != bl) {                                                         \
+            RETZ(0);                                                                        \
+            return;                                                                         \
+        }                                                                                   \
+        for (i = 0; i < al; i++)                                                            \
+            if (!(x[i] == y[i])) {                                                          \
+                RETZ(0);                                                                    \
+                return;                                                                     \
+            }                                                                               \
+        RETZ(1);                                                                            \
+    }
+
+ARR_EQUALS(arr_eqInt, int32_t)
+ARR_EQUALS(arr_eqLong, int64_t)
+ARR_EQUALS(arr_eqChar, uint16_t)
+ARR_EQUALS(arr_eqBool, uint8_t)
+ARR_EQUALS(arr_eqByte, int8_t)
+ARR_EQUALS(arr_eqFloat, float)
+ARR_EQUALS(arr_eqDouble, double)
+ARR_EQUALS(arr_eqShort, int16_t)
+
+IMPL(arr_eqObj) {
+    int32_t al = 0, bl = 0, i;
+    ApakJObject **x, **y;
+    if (ARG(0) == ARG(1)) {
+        RETZ(1);
+        return;
+    }
+    x = ARG(0) ? (ApakJObject **)apak_jniArrayData(ARG(0), &al, NULL) : NULL;
+    y = ARG(1) ? (ApakJObject **)apak_jniArrayData(ARG(1), &bl, NULL) : NULL;
+    if (!x || !y || al != bl) {
+        RETZ(0);
+        return;
+    }
+    for (i = 0; i < al; i++) {
+        int same = x[i] == y[i];
+        if (!same && x[i]) {
+            ApakJValue a, r;
+            memset(&a, 0, sizeof a);
+            memset(&r, 0, sizeof r);
+            a.l = y[i];
+            same = apak_jniCallMethod(c->env, x[i], "equals", "(Ljava/lang/Object;)Z", &a, &r) == 0 && r.z;
+        }
+        if (!same) {
+            RETZ(0);
+            return;
+        }
+    }
+    RETZ(1);
+}
+
+static int cmpI32(const void *a, const void *b) {
+    int32_t x = *(const int32_t *)a, y = *(const int32_t *)b;
+    return (x > y) - (x < y);
+}
+static int cmpI64(const void *a, const void *b) {
+    int64_t x = *(const int64_t *)a, y = *(const int64_t *)b;
+    return (x > y) - (x < y);
+}
+static int cmpU16(const void *a, const void *b) {
+    uint16_t x = *(const uint16_t *)a, y = *(const uint16_t *)b;
+    return (x > y) - (x < y);
+}
+/* Java's Float.compare/Double.compare order: NaN is greater than everything,
+ * -0.0 sorts before 0.0, and equal values compare by their bits. */
+static int cmpF32(const void *a, const void *b) {
+    float x = *(const float *)a, y = *(const float *)b;
+    uint32_t bx, by;
+    if (x < y) return -1;
+    if (x > y) return 1;
+    bx = floatBitsOf(x);
+    by = floatBitsOf(y);
+    return bx == by ? 0 : (bx < by ? -1 : 1);
+}
+static int cmpF64(const void *a, const void *b) {
+    double x = *(const double *)a, y = *(const double *)b;
+    uint64_t bx, by;
+    if (x < y) return -1;
+    if (x > y) return 1;
+    bx = doubleBitsOf(x);
+    by = doubleBitsOf(y);
+    return bx == by ? 0 : (bx < by ? -1 : 1);
+}
+
+#define ARR_SORT(Name, T, Cmp)                                                             \
+    IMPL(Name) {                                                                           \
+        int32_t len = 0;                                                                    \
+        T *d;                                                                               \
+        if (!ARG(0)) {                                                                      \
+            arrNpe(c, "Arrays.sort");                                                       \
+            return;                                                                         \
+        }                                                                                   \
+        d = (T *)apak_jniArrayData(ARG(0), &len, NULL);                                     \
+        if (d && len > 1) qsort(d, (size_t)len, sizeof *d, Cmp);                             \
+    }
+
+ARR_SORT(arr_sortInt, int32_t, cmpI32)
+ARR_SORT(arr_sortLong, int64_t, cmpI64)
+ARR_SORT(arr_sortChar, uint16_t, cmpU16)
+ARR_SORT(arr_sortFloat, float, cmpF32)
+ARR_SORT(arr_sortDouble, double, cmpF64)
+ARR_SORT(arr_sortByte, int8_t, cmpI32)
+ARR_SORT(arr_sortShort, int16_t, cmpI32)
+
+/* An Object[] is sorted by compareTo. Strings are ordered by String's own
+ * comparison; any other element type is refused (logged once) rather than
+ * sorted by a guess, because this runtime has no Comparable dispatch yet. */
+IMPL(arr_sortObj) {
+    int32_t len = 0, i, j;
+    ApakJObject **d;
+    if (!ARG(0)) {
+        arrNpe(c, "Arrays.sort");
+        return;
+    }
+    d = (ApakJObject **)apak_jniArrayData(ARG(0), &len, NULL);
+    for (i = 0; d && i < len; i++) {
+        if (!d[i]) continue;
+        if (strcmp(apak_jniClassName(apak_jniClassOf(d[i])), "java/lang/String") != 0) {
+            apak_jniLogOnce("Arrays.sort(Object[])",
+                            "Arrays.sort(Object[]) sorts Strings only: another element type is refused, not guessed");
+            apak_jniThrow(c->env, "java/lang/ClassCastException", "Arrays.sort: element is not a String");
+            return;
+        }
+    }
+    for (i = 1; d && i < len; i++) {
+        ApakJObject *key = d[i];
+        for (j = i - 1; j >= 0 && d[j] && strCompareIgnoreCase(d[j], key) > 0; j--) d[j + 1] = d[j];
+        d[j + 1] = key;
+    }
+}
+
+static const ApakJMethodDef kArrays[] = {
+    S("toString", "([I)Ljava/lang/String;", arr_tsInt),
+    S("toString", "([J)Ljava/lang/String;", arr_tsLong),
+    S("toString", "([C)Ljava/lang/String;", arr_tsChar),
+    S("toString", "([Z)Ljava/lang/String;", arr_tsBool),
+    S("toString", "([B)Ljava/lang/String;", arr_tsByte),
+    S("toString", "([S)Ljava/lang/String;", arr_tsShort),
+    S("toString", "([F)Ljava/lang/String;", arr_tsFloat),
+    S("toString", "([D)Ljava/lang/String;", arr_tsDouble),
+    S("toString", "([Ljava/lang/Object;)Ljava/lang/String;", arr_tsObj),
+    S("fill", "([II)V", arr_fillInt), S("fill", "([JJ)V", arr_fillLong),
+    S("fill", "([CC)V", arr_fillChar), S("fill", "([ZZ)V", arr_fillBool),
+    S("fill", "([BB)V", arr_fillByte), S("fill", "([SS)V", arr_fillShort),
+    S("fill", "([FF)V", arr_fillFloat), S("fill", "([DD)V", arr_fillDouble),
+    S("fill", "([Ljava/lang/Object;Ljava/lang/Object;)V", arr_fillObj),
+    S("copyOf", "([II)[I", arr_copyInt), S("copyOf", "([JI)[J", arr_copyLong),
+    S("copyOf", "([CI)[C", arr_copyChar), S("copyOf", "([ZI)[Z", arr_copyBool),
+    S("copyOf", "([BI)[B", arr_copyByte), S("copyOf", "([SI)[S", arr_copyShort),
+    S("copyOf", "([FI)[F", arr_copyFloat), S("copyOf", "([DI)[D", arr_copyDouble),
+    S("copyOf", "([Ljava/lang/Object;I)[Ljava/lang/Object;", arr_copyObj),
+    S("copyOfRange", "([III)[I", arr_rangeInt), S("copyOfRange", "([JII)[J", arr_rangeLong),
+    S("copyOfRange", "([CII)[C", arr_rangeChar), S("copyOfRange", "([ZII)[Z", arr_rangeBool),
+    S("copyOfRange", "([BII)[B", arr_rangeByte), S("copyOfRange", "([SII)[S", arr_rangeShort),
+    S("copyOfRange", "([FII)[F", arr_rangeFloat), S("copyOfRange", "([DII)[D", arr_rangeDouble),
+    S("equals", "([I[I)Z", arr_eqInt), S("equals", "([J[J)Z", arr_eqLong),
+    S("equals", "([C[C)Z", arr_eqChar), S("equals", "([Z[Z)Z", arr_eqBool),
+    S("equals", "([B[B)Z", arr_eqByte), S("equals", "([S[S)Z", arr_eqShort),
+    S("equals", "([F[F)Z", arr_eqFloat), S("equals", "([D[D)Z", arr_eqDouble),
+    S("equals", "([Ljava/lang/Object;[Ljava/lang/Object;)Z", arr_eqObj),
+    S("sort", "([I)V", arr_sortInt), S("sort", "([J)V", arr_sortLong),
+    S("sort", "([C)V", arr_sortChar), S("sort", "([F)V", arr_sortFloat),
+    S("sort", "([D)V", arr_sortDouble), S("sort", "([B)V", arr_sortByte),
+    S("sort", "([S)V", arr_sortShort), S("sort", "([Ljava/lang/Object;)V", arr_sortObj),
+    END,
+};
 static const ApakJMethodDef kString[] = {
     M("<init>", "()V", str_initEmpty), M("<init>", "(Ljava/lang/String;)V", str_initStr),
     M("<init>", "([B)V", str_initBytes), M("<init>", "([BLjava/lang/String;)V", str_initBytesCs),
@@ -3362,10 +6904,32 @@ static const ApakJMethodDef kString[] = {
     M("startsWith", "(Ljava/lang/String;)Z", str_startsWith), M("endsWith", "(Ljava/lang/String;)Z", str_endsWith),
     M("substring", "(I)Ljava/lang/String;", str_substring1),
     M("substring", "(II)Ljava/lang/String;", str_substring2),
+    M("replace", "(CC)Ljava/lang/String;", str_replaceChar),
+    M("replace", "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;",
+      str_replaceSeq),
+    M("concat", "(Ljava/lang/String;)Ljava/lang/String;", str_concat),
+    M("compareTo", "(Ljava/lang/String;)I", str_compareTo),
+    M("compareToIgnoreCase", "(Ljava/lang/String;)I", str_compareToIgnoreCase),
+    M("equalsIgnoreCase", "(Ljava/lang/String;)Z", str_equalsIgnoreCase),
+    M("repeat", "(I)Ljava/lang/String;", str_repeat),
+    M("indexOf", "(I)I", str_indexOfChar), M("indexOf", "(II)I", str_indexOfCharFrom),
+    M("lastIndexOf", "(I)I", str_lastIndexOfChar),
+    M("startsWith", "(Ljava/lang/String;I)Z", str_startsWithFrom),
+    M("lastIndexOf", "(Ljava/lang/String;)I", str_lastIndexOf),
+    M("indexOf", "(Ljava/lang/String;I)I", str_indexOfFrom),
+    M("toCharArray", "()[C", str_toCharArray),
+    M("split", "(Ljava/lang/String;)[Ljava/lang/String;", str_split),
+    M("split", "(Ljava/lang/String;I)[Ljava/lang/String;", str_splitLimit),
     S("valueOf", "(I)Ljava/lang/String;", str_valueOfI), S("valueOf", "(J)Ljava/lang/String;", str_valueOfJ),
     S("valueOf", "(F)Ljava/lang/String;", str_valueOfF), S("valueOf", "(D)Ljava/lang/String;", str_valueOfD),
     S("valueOf", "(Z)Ljava/lang/String;", str_valueOfZ),
-    S("valueOf", "(Ljava/lang/Object;)Ljava/lang/String;", str_valueOfObj), END,
+    S("valueOf", "(C)Ljava/lang/String;", str_valueOfC),
+    S("valueOf", "(Ljava/lang/Object;)Ljava/lang/String;", str_valueOfObj),
+    S("valueOf", "([C)Ljava/lang/String;", str_valueOfChars),
+    S("format", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;", str_format),
+    S("format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;",
+      str_formatLocale),
+    END,
 };
 static const ApakJMethodDef kThrowable[] = {
     M("<init>", "()V", thr_init), M("<init>", "(Ljava/lang/String;)V", thr_initMsg),
@@ -3378,7 +6942,12 @@ static const ApakJMethodDef kThrowable[] = {
     M("getSuppressed", "()[Ljava/lang/Throwable;", thr_getSuppressed),
     M("getStackTrace", "()[Ljava/lang/StackTraceElement;", thr_stack), END,
 };
-static const ApakJFieldDef kValueI[] = { F("value", "I"), FEND };
+/* Integer's static bounds: an app compares against them, and
+ * Math.abs(Integer.MIN_VALUE) is the overflow case Java pins down. */
+static const ApakJFieldDef kIntegerFields[] = {
+    { "value", "I", 0 }, { "MIN_VALUE", "I", 1 }, { "MAX_VALUE", "I", 1 },
+    { NULL, NULL, 0 },
+};
 static const ApakJFieldDef kValueJ[] = { F("value", "J"), FEND };
 static const ApakJFieldDef kValueZ[] = { F("value", "Z"), FEND };
 static const ApakJFieldDef kValueF[] = { F("value", "F"), FEND };
@@ -3387,25 +6956,55 @@ static const ApakJMethodDef kInteger[] = {
     S("valueOf", "(I)Ljava/lang/Integer;", int_valueOf), M("<init>", "(I)V", int_init),
     M("intValue", "()I", int_intValue), M("longValue", "()J", int_longValue),
     M("floatValue", "()F", int_floatValue), M("doubleValue", "()D", int_doubleValue),
+    M("equals", "(Ljava/lang/Object;)Z", int_equals), M("hashCode", "()I", int_hash),
     S("parseInt", "(Ljava/lang/String;)I", int_parse), S("parseInt", "(Ljava/lang/String;I)I", int_parseRadix),
+    S("valueOf", "(Ljava/lang/String;)Ljava/lang/Integer;", int_fromText),
+    S("toHexString", "(I)Ljava/lang/String;", int_toHex),
+    S("toBinaryString", "(I)Ljava/lang/String;", int_toBinary),
+    S("toOctalString", "(I)Ljava/lang/String;", int_toOctal),
+    S("signum", "(I)I", int_signum), S("compare", "(II)I", int_compare),
     M("toString", "()Ljava/lang/String;", int_toString), S("toString", "(I)Ljava/lang/String;", str_valueOfI), END,
 };
 static const ApakJMethodDef kLong[] = {
     S("valueOf", "(J)Ljava/lang/Long;", long_valueOf), M("<init>", "(J)V", int_init),
     M("longValue", "()J", long_longValue), M("intValue", "()I", long_intValue),
-    S("parseLong", "(Ljava/lang/String;)J", long_parse), S("toString", "(J)Ljava/lang/String;", str_valueOfJ), END,
+    M("equals", "(Ljava/lang/Object;)Z", long_equals), M("hashCode", "()I", long_hash),
+    M("toString", "()Ljava/lang/String;", long_toStringSelf),
+    S("parseLong", "(Ljava/lang/String;)J", long_parse),
+    S("parseLong", "(Ljava/lang/String;I)J", long_parseRadix),
+    S("toHexString", "(J)Ljava/lang/String;", long_toHex),
+    S("toBinaryString", "(J)Ljava/lang/String;", long_toBinary),
+    S("toOctalString", "(J)Ljava/lang/String;", long_toOctal),
+    S("toString", "(J)Ljava/lang/String;", str_valueOfJ),
+    S("valueOf", "(Ljava/lang/String;)Ljava/lang/Long;", long_fromText),
+    S("toString", "(J)Ljava/lang/String;", long_toString), END,
 };
 static const ApakJMethodDef kBoolean[] = {
     S("valueOf", "(Z)Ljava/lang/Boolean;", bool_valueOf), M("<init>", "(Z)V", int_init),
-    M("booleanValue", "()Z", bool_value), S("parseBoolean", "(Ljava/lang/String;)Z", bool_parse), END,
+    M("booleanValue", "()Z", bool_value),
+    M("equals", "(Ljava/lang/Object;)Z", bool_equals), M("hashCode", "()I", bool_hash),
+    M("toString", "()Ljava/lang/String;", bool_toStringSelf),
+    S("parseBoolean", "(Ljava/lang/String;)Z", bool_parse),
+    S("toString", "(Z)Ljava/lang/String;", bool_toString), END,
 };
 static const ApakJMethodDef kFloat[] = {
     S("valueOf", "(F)Ljava/lang/Float;", float_valueOf), M("<init>", "(F)V", int_init),
-    M("floatValue", "()F", float_value), S("parseFloat", "(Ljava/lang/String;)F", float_parse), END,
+    M("floatValue", "()F", float_value),
+    M("equals", "(Ljava/lang/Object;)Z", float_equals), M("hashCode", "()I", float_hash),
+    M("toString", "()Ljava/lang/String;", float_toStringSelf),
+    S("parseFloat", "(Ljava/lang/String;)F", float_parse),
+    S("toString", "(F)Ljava/lang/String;", float_toStringF),
+    S("isNaN", "(F)Z", float_isNaN), S("valueOf", "(Ljava/lang/String;)Ljava/lang/Float;", float_fromText), END,
 };
 static const ApakJMethodDef kDouble[] = {
     S("valueOf", "(D)Ljava/lang/Double;", double_valueOf), M("<init>", "(D)V", int_init),
-    M("doubleValue", "()D", double_value), S("parseDouble", "(Ljava/lang/String;)D", double_parse), END,
+    M("doubleValue", "()D", double_value),
+    M("equals", "(Ljava/lang/Object;)Z", double_equals), M("hashCode", "()I", double_hash),
+    M("toString", "()Ljava/lang/String;", double_toStringSelf),
+    S("parseDouble", "(Ljava/lang/String;)D", double_parse),
+    S("toString", "(D)Ljava/lang/String;", double_toStringD),
+    S("isNaN", "(D)Z", double_isNaN), S("isInfinite", "(D)Z", double_isInfinite),
+    S("valueOf", "(Ljava/lang/String;)Ljava/lang/Double;", double_fromText), END,
 };
 static const ApakJMethodDef kThread[] = {
     S("currentThread", "()Ljava/lang/Thread;", thread_current), M("getName", "()Ljava/lang/String;", thread_getName),
@@ -3415,6 +7014,52 @@ static const ApakJMethodDef kThread[] = {
     M("setPriority", "(I)V", obj_noop), M("setDaemon", "(Z)V", obj_noop), M("interrupt", "()V", obj_noop),
     M("isInterrupted", "()Z", class_false), S("sleep", "(J)V", thread_sleep), S("yield", "()V", thread_yield), END,
 };
+/* System.getenv: the process environment is the app's, so a name the
+ * handheld's loader exports answers its value and an unset one answers null,
+ * as Java's does. getenv() (no name) hands back a HashMap of the environment,
+ * the same Map shape Java returns. */
+extern char **environ;
+
+IMPL(sys_getenv) { RETS(getenv(ARGS(0) ? ARGS(0) : "")); }
+
+IMPL(sys_getenvAll) {
+    ApakJObject *map = apak_jniNewInstance("java/util/HashMap");
+    hmap *m;
+    size_t i;
+    if (!map) {
+        RETO(NULL);
+        return;
+    }
+    m = hmapOf(map);
+    for (i = 0; environ && environ[i] && i < 256; i++) {
+        const char *eq = strchr(environ[i], '=');
+        char name[128];
+        ApakJObject *k, *v, *old;
+        size_t n;
+        if (!eq) continue;
+        n = (size_t)(eq - environ[i]);
+        if (n == 0 || n >= sizeof name) continue;
+        memcpy(name, environ[i], n);
+        name[n] = '\0';
+        k = apak_jniNewString(name);
+        v = apak_jniNewString(eq + 1);
+        if (k && v) {
+            /* The map takes its own reference; a freshly created object has
+             * none of its own, so it must not be released here. */
+            old = hmapPutPair(m, k, v);
+            apak_jniRelease(old);
+        }
+    }
+    RETO(map);
+}
+
+/* System.out and System.err: the two PrintStreams app code writes to. Both
+ * are the same class; err carries a payload that the log tag reads, which is
+ * the only difference between the two streams. */
+static const ApakJFieldDef kSystemFields[] = {
+    { "out", "Ljava/io/PrintStream;", 1 }, { "err", "Ljava/io/PrintStream;", 1 },
+    { NULL, NULL, 0 },
+};
 static const ApakJMethodDef kSystem[] = {
     S("currentTimeMillis", "()J", sys_millis), S("nanoTime", "()J", sys_nanos),
     S("getProperty", "(Ljava/lang/String;)Ljava/lang/String;", sys_getProperty),
@@ -3422,6 +7067,8 @@ static const ApakJMethodDef kSystem[] = {
     S("loadLibrary", "(Ljava/lang/String;)V", sys_loadLibrary), S("load", "(Ljava/lang/String;)V", sys_loadLibrary),
     S("gc", "()V", obj_noop), S("exit", "(I)V", sys_exit),
     S("identityHashCode", "(Ljava/lang/Object;)I", sys_identityHash),
+    S("getenv", "(Ljava/lang/String;)Ljava/lang/String;", sys_getenv),
+    S("getenv", "()Ljava/util/Map;", sys_getenvAll),
     S("arraycopy", "(Ljava/lang/Object;ILjava/lang/Object;II)V", sys_arraycopy), END,
 };
 static const ApakJMethodDef kRuntime[] = {
@@ -3639,17 +7286,146 @@ static const ApakJMethodDef kView[] = {
     M("getContext", "()Landroid/content/Context;", view_context), M("post", "(Ljava/lang/Runnable;)Z", view_post),
     M("setKeepScreenOn", "(Z)V", obj_noop), M("getWindowToken", "()Landroid/os/IBinder;", ret_null), END,
 };
+/* ── android.content.Intent's extras ──────────────────────────────── */
+
+IMPL(intent_init) { hmapOf(c->self); }
+
+IMPL(intent_putString) {
+    ApakJObject *key;
+    if (!ARG(0) || !ARG(1)) return;
+    key = apak_jniNewString(ARGS(0));
+    if (!key) return;
+    storePut(c->self, key, ARG(1)); /* the store owns the key from here */
+    RETO(c->self);
+}
+
+IMPL(intent_putInt) {
+    ApakJValue v;
+    ApakJObject *o, *key;
+    memset(&v, 0, sizeof v);
+    v.i = c->args[1].i;
+    if (!ARG(0)) return;
+    o = box("java/lang/Integer", v);
+    key = apak_jniNewString(ARGS(0));
+    if (o && key) storePut(c->self, key, o);
+    RETO(c->self);
+}
+
+IMPL(intent_putLong) {
+    ApakJValue v;
+    ApakJObject *o, *key;
+    memset(&v, 0, sizeof v);
+    v.j = c->args[1].j;
+    if (!ARG(0)) return;
+    o = box("java/lang/Long", v);
+    key = apak_jniNewString(ARGS(0));
+    if (o && key) storePut(c->self, key, o);
+    RETO(c->self);
+}
+
+IMPL(intent_putBoolean) {
+    ApakJValue v;
+    ApakJObject *o, *key;
+    memset(&v, 0, sizeof v);
+    v.z = c->args[1].z ? 1 : 0;
+    if (!ARG(0)) return;
+    o = box("java/lang/Boolean", v);
+    key = apak_jniNewString(ARGS(0));
+    if (o && key) storePut(c->self, key, o);
+    RETO(c->self);
+}
+
+IMPL(intent_putFloat) {
+    ApakJValue v;
+    ApakJObject *o, *key;
+    memset(&v, 0, sizeof v);
+    v.f = c->args[1].f;
+    if (!ARG(0)) return;
+    o = box("java/lang/Float", v);
+    key = apak_jniNewString(ARGS(0));
+    if (o && key) storePut(c->self, key, o);
+    RETO(c->self);
+}
+
+IMPL(intent_putDouble) {
+    ApakJValue v;
+    ApakJObject *o, *key;
+    memset(&v, 0, sizeof v);
+    v.d = c->args[1].d;
+    if (!ARG(0)) return;
+    o = box("java/lang/Double", v);
+    key = apak_jniNewString(ARGS(0));
+    if (o && key) storePut(c->self, key, o);
+    RETO(c->self);
+}
+
+IMPL(intent_putStringArray) {
+    ApakJObject *key;
+    if (!ARG(0) || !ARG(1)) return;
+    key = apak_jniNewString(ARGS(0));
+    if (!key) return;
+    storePut(c->self, key, ARG(1)); /* the store owns the key from here */
+    RETO(c->self);
+}
+
+IMPL(intent_getStringExtra) {
+    RETO(storeObject(c, "java/lang/String"));
+}
+
+IMPL(intent_getIntExtra) { RETI(storeInt(c, c->args[1].i)); }
+IMPL(intent_getLongExtra) { RETJ(storeLong(c, c->args[1].j)); }
+IMPL(intent_getBooleanExtra) { RETZ(storeBoolean(c, c->args[1].z)); }
+IMPL(intent_getFloatExtra) { RETF(storeFloat(c, c->args[1].f)); }
+IMPL(intent_getDoubleExtra) { RETD(storeDouble(c, c->args[1].d)); }
+
+IMPL(intent_getStringArrayExtra) {
+    RETO(storeObject(c, "[Ljava/lang/String;"));
+}
+
+IMPL(intent_hasExtra) { RETZ(storeGetName(c->self, ARGS(0)) != NULL); }
+
+IMPL(intent_getExtras) {
+    ApakJObject *b = apak_jniNewInstance("android/os/Bundle");
+    if (!b) {
+        RETO(NULL);
+        return;
+    }
+    hmapOf(b);
+    storeCopy(b, c->self);
+    RETO(b);
+}
+
+IMPL(intent_putExtras) {
+    if (ARG(0)) storeCopy(c->self, ARG(0));
+    RETO(c->self);
+}
+
 static const ApakJMethodDef kIntent[] = {
-    M("<init>", "()V", obj_noop), M("<init>", "(Ljava/lang/String;)V", obj_noop),
-    M("<init>", "(Ljava/lang/String;Landroid/net/Uri;)V", obj_noop),
+    M("<init>", "()V", intent_init), M("<init>", "(Ljava/lang/String;)V", intent_init),
+    M("<init>", "(Ljava/lang/String;Landroid/net/Uri;)V", intent_init),
     M("getAction", "()Ljava/lang/String;", intent_action),
-    M("getStringExtra", "(Ljava/lang/String;)Ljava/lang/String;", ret_null),
-    M("getIntExtra", "(Ljava/lang/String;I)I", intent_intDefault),
-    M("getBooleanExtra", "(Ljava/lang/String;Z)Z", intent_boolDefault),
-    M("getLongExtra", "(Ljava/lang/String;J)J", intent_longDefault),
-    M("hasExtra", "(Ljava/lang/String;)Z", act_false), M("getData", "()Landroid/net/Uri;", ret_null),
-    M("getDataString", "()Ljava/lang/String;", ret_null), M("getExtras", "()Landroid/os/Bundle;", ret_null), END,
+    M("putExtra", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;", intent_putString),
+    M("putExtra", "(Ljava/lang/String;I)Landroid/content/Intent;", intent_putInt),
+    M("putExtra", "(Ljava/lang/String;J)Landroid/content/Intent;", intent_putLong),
+    M("putExtra", "(Ljava/lang/String;Z)Landroid/content/Intent;", intent_putBoolean),
+    M("putExtra", "(Ljava/lang/String;F)Landroid/content/Intent;", intent_putFloat),
+    M("putExtra", "(Ljava/lang/String;D)Landroid/content/Intent;", intent_putDouble),
+    M("putExtra", "(Ljava/lang/String;[Ljava/lang/String;)Landroid/content/Intent;", intent_putStringArray),
+    M("getStringExtra", "(Ljava/lang/String;)Ljava/lang/String;", intent_getStringExtra),
+    M("getIntExtra", "(Ljava/lang/String;I)I", intent_getIntExtra),
+    M("getBooleanExtra", "(Ljava/lang/String;Z)Z", intent_getBooleanExtra),
+    M("getLongExtra", "(Ljava/lang/String;J)J", intent_getLongExtra),
+    M("getFloatExtra", "(Ljava/lang/String;F)F", intent_getFloatExtra),
+    M("getDoubleExtra", "(Ljava/lang/String;D)D", intent_getDoubleExtra),
+    M("getStringArrayExtra", "(Ljava/lang/String;)[Ljava/lang/String;", intent_getStringArrayExtra),
+    M("hasExtra", "(Ljava/lang/String;)Z", intent_hasExtra),
+    M("getExtras", "()Landroid/os/Bundle;", intent_getExtras),
+    M("putExtras", "(Landroid/content/Intent;)Landroid/content/Intent;", intent_putExtras),
+    M("putExtras", "(Landroid/os/Bundle;)Landroid/content/Intent;", intent_putExtras),
+    M("getData", "()Landroid/net/Uri;", ret_null),
+    M("getDataString", "()Ljava/lang/String;", ret_null), END,
 };
+
 static const ApakJMethodDef kUri[] = {
     S("parse", "(Ljava/lang/String;)Landroid/net/Uri;", uri_parse), M("toString", "()Ljava/lang/String;", uri_toString),
     END,
@@ -3864,6 +7640,9 @@ static const ApakJClassDef kBase[] = {
     { "java/lang/UnsupportedOperationException", "java/lang/RuntimeException", NULL, NULL },
     { "java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException", NULL, NULL },
     { "java/lang/ArrayIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException", NULL, NULL },
+    { "java/lang/ArrayStoreException", "java/lang/RuntimeException", NULL, NULL },
+    { "java/util/IllegalFormatException", "java/lang/IllegalArgumentException", NULL, NULL },
+    { "java/util/UnknownFormatConversionException", "java/util/IllegalFormatException", NULL, NULL },
     { "java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException", NULL, NULL },
     { "java/lang/NegativeArraySizeException", "java/lang/RuntimeException", NULL, NULL },
     { "java/lang/ClassCastException", "java/lang/RuntimeException", NULL, NULL },
@@ -3887,13 +7666,25 @@ static const ApakJClassDef kBase[] = {
     { "java/io/FileNotFoundException", "java/io/IOException", NULL, NULL },
     { "java/lang/StackTraceElement", "java/lang/Object", NULL, NULL },
     { "java/lang/Number", "java/lang/Object", NULL, NULL },
-    { "java/lang/Integer", "java/lang/Number", kInteger, kValueI },
+    { "java/lang/Integer", "java/lang/Number", kInteger, kIntegerFields },
     { "java/lang/Long", "java/lang/Number", kLong, kValueJ },
     { "java/lang/Boolean", "java/lang/Object", kBoolean, kValueZ },
     { "java/lang/Float", "java/lang/Number", kFloat, kValueF },
+    { "java/lang/Math", "java/lang/Object", kMath, kMathFields },
+    { "java/util/Random", "java/lang/Object", kRandom, NULL },
+    { "java/util/Date", "java/lang/Object", kDate, NULL },
+    { "android/os/Bundle", "java/lang/Object", kBundle, NULL },
     { "java/lang/Double", "java/lang/Number", kDouble, kValueD },
     { "java/lang/Thread", "java/lang/Object", kThread, NULL },
-    { "java/lang/System", "java/lang/Object", kSystem, NULL },
+    { "java/lang/StringBuilder", "java/lang/Object", kStringBuilder, NULL },
+    { "java/lang/StringBuffer", "java/lang/Object", kStringBuffer, NULL },
+    { "java/lang/System", "java/lang/Object", kSystem, kSystemFields },
+    /* The sink app code prints to and the array helpers startup code uses:
+     * both are plain classes with static methods over this runtime's own
+     * arrays, so no new mechanism is involved. */
+    { "java/io/PrintStream", "java/lang/Object", kPrintStream, NULL },
+    { "java/lang/Character", "java/lang/Object", kCharacter, NULL },
+    { "java/util/Arrays", "java/lang/Object", kArrays, NULL },
     { "java/lang/Runtime", "java/lang/Object", kRuntime, NULL },
     { "java/lang/reflect/Method", "java/lang/Object", NULL, NULL },
     { "java/lang/reflect/Field", "java/lang/Object", NULL, NULL },
@@ -3907,8 +7698,19 @@ static const ApakJClassDef kBase[] = {
     { "java/util/Set", "java/util/AbstractSet", NULL, NULL },
     { "java/util/HashSet", "java/util/Set", kHashSet, NULL },
     { "java/util/LinkedHashSet", "java/util/HashSet", NULL, NULL },
+    { "java/util/List", "java/util/Collection", NULL, NULL },
+    { "java/util/AbstractList", "java/util/AbstractCollection", NULL, NULL },
+    { "java/util/ArrayList", "java/util/AbstractList", kArrayList, NULL },
     { "java/util/Iterator", "java/lang/Object", NULL, NULL },
     { "java/util/HashSet$Iterator", "java/util/Iterator", kHashSetIterator, NULL },
+    { "java/util/ArrayList$Iterator", "java/util/Iterator", kArrayListIterator, NULL },
+    { "java/util/Map", "java/lang/Object", NULL, NULL },
+    { "java/util/AbstractMap", "java/util/Map", NULL, NULL },
+    { "java/util/HashMap", "java/util/AbstractMap", kHashMap, NULL },
+    { "java/util/Map$Entry", "java/lang/Object", NULL, NULL },
+    { "java/util/AbstractMap$SimpleEntry", "java/util/Map$Entry", kHashMapEntry, kHashMapEntryFields },
+    { "java/util/HashMap$View", "java/util/AbstractSet", kHashMapView, NULL },
+    { "java/util/HashMap$Iterator", "java/util/Iterator", kHashMapIterator, NULL },
     { "java/io/File", "java/lang/Object", kFile, NULL },
     { "java/nio/Buffer", "java/lang/Object", NULL, NULL },
     { "java/nio/ByteBuffer", "java/nio/Buffer", kBuffer, NULL },
@@ -4038,6 +7840,34 @@ static void staticInt(const char *cls, const char *name, int32_t v) {
 
 /* Context's service names and Environment's folders and media states: the
  * constants an app reads instead of writing the string itself. */
+/* Math's constants are static doubles, and Integer's bounds are the two
+ * static ints an app compares against; the DEX reads them with sget. */
+static void defineMath(void) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    v.d = 3.141592653589793;
+    apak_jniStaticSet("java/lang/Math", "PI", v);
+    v.d = 2.718281828459045;
+    apak_jniStaticSet("java/lang/Math", "E", v);
+    staticInt("java/lang/Integer", "MAX_VALUE", 0x7FFFFFFF);
+    v.i = (int32_t)0x80000000;
+    apak_jniStaticSet("java/lang/Integer", "MIN_VALUE", v);
+}
+
+/* System.out and System.err are the two PrintStreams app code writes to; the
+ * err one carries a payload that the log tag reads. */
+static void defineSystemStreams(void) {
+    ApakJValue v;
+    ApakJObject *out = apak_jniNewInstance("java/io/PrintStream");
+    ApakJObject *err = apak_jniNewInstance("java/io/PrintStream");
+    if (err) apak_jniSetPayload(err, (void *)(intptr_t)1, NULL);
+    memset(&v, 0, sizeof v);
+    v.l = out;
+    apak_jniStaticSet("java/lang/System", "out", v);
+    v.l = err;
+    apak_jniStaticSet("java/lang/System", "err", v);
+}
+
 static void defineServices(void) {
     staticInt("android/media/AudioDeviceInfo", "TYPE_UNKNOWN", 0);
     staticInt("android/media/AudioDeviceInfo", "TYPE_BUILTIN_EARPIECE", 1);
@@ -4099,4 +7929,6 @@ void apak_jniDefineBase(void) {
     apak_jniDefineAll(kBase);
     defineBuild();
     defineServices();
+    defineMath();
+    defineSystemStreams();
 }

@@ -729,7 +729,11 @@ func beginLaunchPowerProfile(config *Config, target string) func() {
 	}
 	if strings.TrimSpace(target) != "" {
 		onBattery, sourceKnown := powerSourceState()
-		cfg, _ = launchPowerProfileConfig(cfg, gameOptionsFor(target), powerLaunchSystem(target), onBattery, sourceKnown)
+		opts := gameOptionsFor(target)
+		if p, ok := perfProfileFor(target); ok {
+			opts = perfProfileGameOptions(opts, p)
+		}
+		cfg, _ = launchPowerProfileConfig(cfg, opts, powerLaunchSystem(target), onBattery, sourceKnown)
 	}
 	// Auto performance (autoperf.go) follows this game by its ROM path.
 	autoPerfLaunchBegin(target)

@@ -85,18 +85,6 @@ func sdFindings(fsType string, total, free int64, writeMBps float64, probed, ver
 	return out
 }
 
-// diskUsage reports total and free bytes for the filesystem holding path.
-func diskUsage(path string) (total, free int64, err error) {
-	var st syscallStatfs
-	if err := statfs(path, &st); err != nil {
-		return 0, 0, err
-	}
-	if st.Bsize <= 0 {
-		return 0, 0, fmt.Errorf("statfs reported block size %d", st.Bsize)
-	}
-	return st.Blocks * st.Bsize, st.Bavail * st.Bsize, nil
-}
-
 // mountEntry is one line of /proc/mounts.
 type mountEntry struct {
 	Device string

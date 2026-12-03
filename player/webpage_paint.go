@@ -27,6 +27,11 @@ const (
 	webShadowMaxBlur = 96
 	// webShadowMaxSteps bounds the translucent layers one soft shadow costs.
 	webShadowMaxSteps = 6
+	// webMaxBoxShadowLayers bounds the outer box-shadow layers one box keeps.
+	// A browser paints the whole list; four covers the longest lists
+	// frameworks ship (Tailwind's deepest is three), and a page cannot make a
+	// frame cost more shadows than that.
+	webMaxBoxShadowLayers = 4
 )
 
 // webShadow is one layer of a box-shadow or text-shadow list, in CSS px.
@@ -96,17 +101,6 @@ func webShadowVisible(s webShadow) bool {
 	return s.X != 0 || s.Y != 0 || s.Blur > 0 || s.Spread > 0
 }
 
-// webFirstOuterShadow returns the first visible outer layer of a box-shadow
-// list. Inset layers paint inside the box and are not modelled.
-func webFirstOuterShadow(value string, fontPx float64) (webShadow, bool) {
-	for _, s := range webShadowLayers(value, fontPx) {
-		if !s.Inset && webShadowVisible(s) {
-			return s, true
-		}
-	}
-	return webShadow{}, false
-}
-
 // webFirstTextShadow returns the first visible layer of a text-shadow list.
 func webFirstTextShadow(value string, fontPx float64) (webShadow, bool) {
 	for _, s := range webShadowLayers(value, fontPx) {
@@ -147,42 +141,61 @@ func (l *webLayouter) emitBoxShadow(style webStyle, box sdl.Rect, radius int32, 
 	if scale <= 0 {
 		scale = 1
 	}
-	color := sdl.Color{R: 0, G: 0, B: 0, A: 70}
-	if style.HasBoxShadowColor {
-		color = style.BoxShadowColor
-	}
-	if color.A == 0 {
-		return
-	}
 	paper := sdl.Color{R: 255, G: 255, B: 255, A: 255}
 	if l.doc != nil {
 		paper = l.doc.Paper
 	}
-	color = webFadeColor(color, paper, style)
-	rect := sdl.Rect{
-		X: box.X + int32(math.Round(style.BoxShadowX*scale)),
-		Y: box.Y + int32(math.Round(style.BoxShadowY*scale)),
-		W: box.W, H: box.H,
+	count := style.BoxShadowCount
+	if count <= 0 || count > webMaxBoxShadowLayers {
+		// A synthesized style (a widget frame, a test fixture) carries only
+		// the single layer in the scalar fields; a style from the cascade
+		// carries its list.
+		style.BoxShadows[0] = webShadow{
+			X: style.BoxShadowX, Y: style.BoxShadowY, Blur: style.BoxShadowBlur,
+			Spread: style.BoxShadowSpread, Color: style.BoxShadowColor, HasColor: style.HasBoxShadowColor,
+		}
+		count = 1
 	}
-	blur := int32(math.Round(style.BoxShadowBlur * scale))
-	if blur < 0 {
-		blur = 0
+	// CSS paints the first layer on top, and the Backgrounds pass draws in
+	// the order entries were appended: emit the list back to front.
+	for i := count - 1; i >= 0; i-- {
+		s := style.BoxShadows[i]
+		if s.Inset {
+			continue
+		}
+		color := sdl.Color{R: 0, G: 0, B: 0, A: 70}
+		if s.HasColor {
+			color = s.Color
+		}
+		if color.A == 0 {
+			continue
+		}
+		color = webFadeColor(color, paper, style)
+		rect := sdl.Rect{
+			X: box.X + int32(math.Round(s.X*scale)),
+			Y: box.Y + int32(math.Round(s.Y*scale)),
+			W: box.W, H: box.H,
+		}
+		blur := int32(math.Round(s.Blur * scale))
+		if blur < 0 {
+			blur = 0
+		}
+		if blur > webShadowMaxBlur {
+			blur = webShadowMaxBlur
+		}
+		spread := int32(math.Round(s.Spread * scale))
+		if spread > webShadowMaxBlur {
+			spread = webShadowMaxBlur
+		}
+		l.layout.Rects = append(l.layout.Rects, webRect{
+			Rect: rect, Color: color, Z: z - 1, Radius: radius,
+			Shadow: true, Blur: blur, Spread: spread,
+		})
+		l.layout.Backgrounds = append(l.layout.Backgrounds, webBackgroundPaint{
+			Rect: rect, Color: color, Radius: radius, Z: z,
+			Shadow: true, Blur: blur, Spread: spread,
+		})
 	}
-	if blur > webShadowMaxBlur {
-		blur = webShadowMaxBlur
-	}
-	spread := int32(math.Round(style.BoxShadowSpread * scale))
-	if spread > webShadowMaxBlur {
-		spread = webShadowMaxBlur
-	}
-	l.layout.Rects = append(l.layout.Rects, webRect{
-		Rect: rect, Color: color, Z: z - 1, Radius: radius,
-		Shadow: true, Blur: blur, Spread: spread,
-	})
-	l.layout.Backgrounds = append(l.layout.Backgrounds, webBackgroundPaint{
-		Rect: rect, Color: color, Radius: radius, Z: z,
-		Shadow: true, Blur: blur, Spread: spread,
-	})
 }
 
 // drawWebShadowPaint paints a Backgrounds shadow entry whose layout rect now

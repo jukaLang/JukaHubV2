@@ -11,6 +11,7 @@ package main
 // confirmation, which says how much space it frees.
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/veandco/go-sdl2/sdl"
@@ -295,17 +296,27 @@ func mediaHubDrawSheet(renderer *sdl.Renderer, config *Config) {
 		}
 	}
 
-	// Actions: a column of rows on the right.
+	// Actions: a marked section heading, then a column of rows on the right.
+	// The heading uses the same accent marker and quiet count pill as the
+	// hub's For you/Library headings, so the sheet reads as part of the page
+	// rather than a separate plain list.
 	rowFont := FontForRole(config, TypeBody)
 	colX := card.X + leftW + pad
 	colW := card.X + card.W - pad - colX
+	headingH := int32(0)
+	if rowFont != nil {
+		headingH = int32(rowFont.Height()) + 14
+		mediaDrawRowHeading(renderer, rowFont, FontForRole(config, TypeCaption),
+			sdl.Rect{X: colX, Y: card.Y + pad, W: colW}, "Actions",
+			strconv.Itoa(len(s.actions)), true, card.Y+pad)
+	}
 	rowH := int32(44)
 	gap := int32(6)
 	n := int32(len(s.actions))
-	if avail := card.H - 2*pad; n > 0 && n*(rowH+gap)-gap > avail {
+	if avail := card.H - 2*pad - headingH; n > 0 && n*(rowH+gap)-gap > avail {
 		rowH = (avail+gap)/n - gap
 	}
-	rowY := card.Y + pad
+	rowY := card.Y + pad + headingH
 	for i, label := range s.labels {
 		r := sdl.Rect{X: colX, Y: rowY, W: colW, H: rowH}
 		focused := i == s.focus

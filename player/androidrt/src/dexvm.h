@@ -12,12 +12,19 @@
  * What it executes: the Dalvik instruction set an app's startup code uses —
  * moves, integer/long/float/double arithmetic, branches, switches, arrays,
  * instance/static fields, virtual/direct/super/static/interface calls,
- * objects, strings, classes, exceptions with try/catch handlers and static
- * initialisers. What it does not: `invoke-custom` (Java 8 lambdas desugared
- * to LambdaMetafactory), `invoke-polymorphic` (MethodHandle), and a DEX an
- * app loads at run time (InMemoryDexClassLoader) — those opcodes throw
- * UnsupportedOperationException and are reported once per method, instead of
- * being silently mis-executed.
+ * objects, strings, classes, exceptions with try/catch handlers, static
+ * initialisers, and `invoke-custom` through java.lang.invoke.StringConcat-
+ * Factory (D8 compiles every `a + b` to that call site) and java.lang.
+ * invoke.LambdaMetafactory (every lambda and method reference is a call
+ * site: it becomes a real function object carrying its captured values and
+ * forwarding to the implementation, so a listener, a Runnable or a
+ * Comparator registered at startup works). What it does not:
+ * `altMetafactory`'s serializable/marker form and a constructor
+ * implementation handle — they throw a catchable UnsupportedOperationException
+ * from the app's own method — `invoke-polymorphic` (MethodHandle), and a DEX
+ * an app loads at run time (InMemoryDexClassLoader), whose classes stay
+ * phantoms. Those are reported once per method, instead of being silently
+ * mis-executed.
  *
  * The framework behind it is the part still being filled in: a Java activity
  * runs its lifecycle and its own logic, but there is no View/Canvas/Resources

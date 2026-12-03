@@ -662,17 +662,95 @@ func parseProcMeminfo(data []byte) memInfo {
 // users saw when a transition happened while RAM was tight.
 var cacheEvictor = &cachePressureEvictor{}
 
+// evictUnderGame decides what a memory level does while a game owns the
+// screen: only Critical clears JukaHub's caches, which is the memory a port
+// running out of room then swaps for (JH-K7NKHB). Pure.
+func evictUnderGame(level MemoryPressureLevel) bool { return level == MemCritical }
+
+// evictUnderGameNow is the game branch of EvictCachesForPressure: the
+// level, the evictor's cooldown and the full clear (evict) the caller
+// supplies — the clock is passed in, so the branch runs in a test without
+// SDL. A Warning level (or a Critical one with the assistant's overlay or a
+// ringing alarm up) runs the light clear the hub can give back without
+// drawing over the paused game. Main thread.
+func evictUnderGameNow(level MemoryPressureLevel, nowMS uint64, evict func()) bool {
+	if level != MemCritical && level != MemWarning {
+		return false
+	}
+	if !cacheEvictor.shouldAct(level, nowMS) {
+		return false
+	}
+	if gameAssistOverlayActive() || alarmFiringActive() {
+		// The hub is drawing over a paused game: its text and shapes stay
+		// (a game that runs with the assistant up keeps drawing them), and
+		// at Critical what it never draws goes.
+		if level != MemCritical {
+			return false
+		}
+		logInfo("mem", "Critical while a game runs (the hub is drawing over it): clearing what it does not draw")
+		gameLightEvict()
+		return true
+	}
+	if level == MemWarning {
+		// The report had 39 s between Warning and Critical: the light
+		// clear here is what keeps the first long stop from being long.
+		logInfo("mem", "Warning while a game runs: clearing what the hub can give back")
+		gameLightEvict()
+		return true
+	}
+	logTextureMemoryStats("game-critical-evict")
+	logInfo("mem", "Critical while a game runs: clearing JukaHub's caches for it")
+	evict()
+	return true
+}
+
+// evictCachesUnderGame is the light clear a game's pressure gets: the byte
+// caches, the page cache and the textures the hub draws no overlay with —
+// not its text and shapes, and no redraw. Main thread.
+func evictCachesUnderGame() {
+	clearAppIconCache()
+	clearChatImageCache()
+	clearChatAvatarCache()
+	clearThumbnailCache()
+	clearThumbnailDataCache()
+	conditionalCache.clear()
+	visionCacheClear()
+	pstoreTexClear()
+	homebrewTexClear()
+	browserClearPageCache()
+	ClearBgGradientCache()
+	gifWallShrinkForPressure()
+}
+
+// gameLightEvict is the light clear the branch runs (a seam for the test:
+// the branch itself needs SDL's clock).
+var gameLightEvict = evictCachesUnderGame
+
+// pressureTick is the main loop's memory-pressure check: on the handheld,
+// and once every ten iterations (EvictCachesForPressure's cadence). The
+// drawing loop and the parked one call it alike, so a game's pressure is
+// checked as the hub's own is (JH-K7NKHB). Main thread.
+func pressureTick(mm *MemoryMonitor, frames uint64) bool {
+	if !IsTrimuiDevice() || mm == nil || frames%10 != 0 {
+		return false
+	}
+	return EvictCachesForPressure(mm)
+}
+
 // EvictCachesForPressure clears render caches proportional to the current
 // memory pressure level. Returns true if any cache was evicted. A free-up
 // on another goroutine (memfree.go) may ask for an eviction whatever the
 // level: it runs first, here on the main thread, which owns the textures.
+// A game owns the screen in the drawing loop's place (the parked loop,
+// main.go), and only a Critical level clears the caches there
+// (evictUnderGame).
 func EvictCachesForPressure(mm *MemoryMonitor) bool {
 	if want := memFreeTakeEvict(); want != 0 {
 		if gameScreenSuspended() {
-			// A port owns the device while it runs: the hub's caches are not
-			// worth a teardown and a GC that would take RAM the port is about
-			// to use anyway. The request is answered so nothing waits on an
-			// eviction that only runs once the port has exited.
+			// A port owns the device while it runs: the free-up's own teardown
+			// and a GC would take RAM the port is about to use. The request
+			// is answered so nothing waits on it; a Critical level still
+			// clears the caches below, when that is what the port needs.
 			memFreeEvictDone.Add(1)
 			return false
 		}
@@ -688,13 +766,25 @@ func EvictCachesForPressure(mm *MemoryMonitor) bool {
 	if mm == nil {
 		return false
 	}
-	// A port owns the device while it runs. Pressure under a running port is
-	// the port's and the kernel's business: no GC, no cache teardown, no
-	// redraw — JukaHub is the accessory (ports.go's prelaunch cleanup already
-	// gave back everything it could before the port was exec'd, prelaunch.go).
+	// A port owns the device while it runs: no redraw and no GC — JukaHub is
+	// the accessory (ports.go's prelaunch cleanup already gave back what it
+	// could before the port was exec'd, prelaunch.go). Its caches stay while
+	// the room looks enough (vram.go's hand-over frees nothing then), but a
+	// Critical level clears them now: JH-K7NKHB's log shows Streets of Rage 4
+	// running with 29 MB free two minutes in, JukaHub stopped eight times
+	// (the longest 1m17s, the UI thread's gap 1m44s) and the card's swap
+	// file taking the port's pages back at 27 MB/s — the hub's caches are
+	// exactly the memory the port swaps for. A Warning level only says so.
 	if gameScreenSuspended() {
-		if cacheEvictor.shouldAct(MemCritical, sdl.GetTicks64()) {
-			logInfo("mem", "Pressure: Critical while a game runs — leaving the hub alone")
+		level := MemNormal
+		if mm != nil {
+			level = mm.Level()
+		}
+		if evictUnderGameNow(level, sdl.GetTicks64(), evictAllCachesForPressure) {
+			// The freed heap leaves JukaHub's resident figure off the render
+			// thread, as the hub's own Critical branch does.
+			go debug.FreeOSMemory()
+			return true
 		}
 		return false
 	}
