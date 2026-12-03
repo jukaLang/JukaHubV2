@@ -6863,13 +6863,8 @@ func handleTrigger(renderer *sdl.Renderer, config *Config, element Element) {
 	case "rom_organize_refresh":
 		ensureROMOrganizerScene(config)
 	case "rom_organize_detect":
-		if len(romOrganizeLast) == 0 {
-			showToast("Scan the games library first", ToastInfo())
-			break
-		}
-		romOrganizeLast = findROMDuplicates(romOrganizeLast)
-		ensureROMOrganizerScene(config)
-		showToast("Duplicate detection complete", ToastSuccess())
+		// Off the render thread: the check may read much of the card.
+		romOrganizeStartDetect(config)
 	case "rom_organize_merge":
 		if len(romOrganizeLast) == 0 {
 			showToast("Scan the games library first", ToastInfo())

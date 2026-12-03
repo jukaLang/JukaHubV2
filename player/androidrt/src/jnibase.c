@@ -1822,6 +1822,8 @@ IMPL(bw_close) { Bw *w = apak_jniPayload(c->self); if (w) { bwFlush(w, c); apak_
 
 /* ── android.content ──────────────────────────────────────────────── */
 
+static ApakJObject *g_holder;
+static ApakJObject *g_inflater;
 static ApakJObject *g_assets, *g_resources, *g_application, *g_window, *g_view, *g_wm, *g_display, *g_intent,
     *g_activityManager, *g_audioManager, *g_connectivity, *g_networkInfo, *g_power, *g_wakeLock, *g_vibrator,
     *g_battery, *g_displayManager, *g_packageManager;
@@ -1871,6 +1873,7 @@ IMPL(ctx_databasePath) {
 IMPL(ctx_packageName) { RETS(cfg()->packageName); }
 IMPL(ctx_packageCodePath) { RETS(cfg()->apkPath); }
 IMPL(ctx_appContext) { RETO(apak_jniActivity()); }
+IMPL(ctx_layoutInflater) { RETO(keep(&g_inflater, "android/view/LayoutInflater")); }
 IMPL(ctx_application) { RETO(keep(&g_application, "android/app/Application")); }
 IMPL(ctx_assets) { RETO(assetsObject()); }
 IMPL(ctx_resources) { RETO(keep(&g_resources, "android/content/res/Resources")); }
@@ -2492,6 +2495,9 @@ IMPL(act_finish) {
 IMPL(act_intent) { RETO(keep(&g_intent, "android/content/Intent")); }
 IMPL(act_orientation) { RETI(0); /* SCREEN_ORIENTATION_LANDSCAPE */ }
 IMPL(act_true) { RETZ(1); }
+IMPL(intent_self) { RETO(c->self); }
+IMPL(obj_ret_self) { RETO(c->self); }
+IMPL(view_holder) { RETO(keep(&g_holder, "android/view/SurfaceHolder")); }
 IMPL(act_false) { RETZ(0); }
 static void runRunnable(void *arg) {
     ApakJObject *r = (ApakJObject *)arg;
@@ -6353,6 +6359,13 @@ static const ApakJMethodDef kBundle[] = {
     M("getStringArray", "(Ljava/lang/String;)[Ljava/lang/String;", bundle_getStringArray),
     M("containsKey", "(Ljava/lang/String;)Z", bundle_containsKey),
     M("size", "()I", bundle_size), M("isEmpty", "()Z", bundle_isEmpty),
+    M("putParcelable", "(Ljava/lang/String;Landroid/os/Parcelable;)V", obj_noop),
+    M("putSerializable", "(Ljava/lang/String;Ljava/io/Serializable;)V", obj_noop),
+    M("putBundle", "(Ljava/lang/String;Landroid/os/Bundle;)V", obj_noop),
+    M("getParcelable", "(Ljava/lang/String;)Landroid/os/Parcelable;", ret_null),
+    M("getSerializable", "(Ljava/lang/String;)Ljava/io/Serializable;", ret_null),
+    M("getBundle", "(Ljava/lang/String;)Landroid/os/Bundle;", ret_null),
+    M("clear", "()V", obj_noop), M("remove", "(Ljava/lang/String;)V", obj_noop),
     M("putSerializable", "(Ljava/lang/String;Ljava/io/Serializable;)V", bundle_putSerializable),
     M("getSerializable", "(Ljava/lang/String;)Ljava/io/Serializable;", bundle_getSerializable),
     M("putParcelable", "(Ljava/lang/String;Landroid/os/Parcelable;)V", bundle_putParcelable),
@@ -7998,13 +8011,30 @@ static const ApakJMethodDef kActivity[] = {
     M("runOnUiThread", "(Ljava/lang/Runnable;)V", act_runOnUiThread),
     M("getApplication", "()Landroid/app/Application;", ctx_application),
     M("getPackageManager", "()Landroid/content/pm/PackageManager;", ctx_packageManager),
-    M("moveTaskToBack", "(Z)Z", act_true), END,
+    M("moveTaskToBack", "(Z)Z", act_true),
+    M("findViewById", "(I)Landroid/view/View;", view_self), M("setContentView", "(I)V", obj_noop),
+    M("setContentView", "(Landroid/view/View;)V", obj_noop),
+    M("setContentView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", obj_noop),
+    M("getResources", "()Landroid/content/res/Resources;", ctx_resources),
+    M("getAssets", "()Landroid/content/res/AssetManager;", ctx_assets),
+    M("getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", ctx_systemService),
+    M("getBaseContext", "()Landroid/content/Context;", view_context),
+    M("getApplicationContext", "()Landroid/content/Context;", ctx_appContext),
+    M("getLayoutInflater", "()Landroid/view/LayoutInflater;", ctx_layoutInflater),
+    M("onResume", "()V", obj_noop), M("onPause", "()V", obj_noop),
+    M("onStart", "()V", obj_noop), M("onStop", "()V", obj_noop),
+    M("onDestroy", "()V", obj_noop), M("onBackPressed", "()V", obj_noop), END,
 };
 static const ApakJMethodDef kPackageManager[] = {
     M("getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;", pm_getPackageInfo),
     M("getApplicationInfo", "(Ljava/lang/String;I)Landroid/content/pm/ApplicationInfo;", pm_getApplicationInfo),
     M("getInstallerPackageName", "(Ljava/lang/String;)Ljava/lang/String;", pm_nullString),
-    M("hasSystemFeature", "(Ljava/lang/String;)Z", pm_false), END,
+    M("hasSystemFeature", "(Ljava/lang/String;)Z", pm_false),
+    M("getApplicationLabel", "(Landroid/content/pm/ApplicationInfo;)Ljava/lang/CharSequence;", ret_null),
+    M("checkPermission", "(Ljava/lang/String;Ljava/lang/String;)I", disp_zero),
+    M("queryIntentActivities", "(Landroid/content/Intent;I)Ljava/util/List;", ret_null),
+    M("getInstalledApplications", "(I)Ljava/util/List;", ret_null),
+    M("getInstalledPackages", "(I)Ljava/util/List;", ret_null), END,
 };
 static const ApakJFieldDef kPackageInfoFields[] = {
     F("packageName", "Ljava/lang/String;"), F("versionName", "Ljava/lang/String;"), F("versionCode", "I"),
@@ -8040,12 +8070,24 @@ static const ApakJMethodDef kAudioDeviceInfo[] = {
 };
 
 static const ApakJMethodDef kAssets[] = {
-    M("list", "(Ljava/lang/String;)[Ljava/lang/String;", assets_list), M("close", "()V", obj_noop), END,
+    M("list", "(Ljava/lang/String;)[Ljava/lang/String;", assets_list), M("close", "()V", obj_noop),
+    M("open", "(Ljava/lang/String;)Ljava/io/InputStream;", ret_null),
+    M("open", "(Ljava/lang/String;I)Ljava/io/InputStream;", ret_null), END,
 };
 static const ApakJMethodDef kResources[] = {
     M("getConfiguration", "()Landroid/content/res/Configuration;", res_configuration),
     M("getDisplayMetrics", "()Landroid/util/DisplayMetrics;", res_metrics),
-    M("getIdentifier", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I", res_identifier), END,
+    M("getIdentifier", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I", res_identifier),
+    M("getString", "(I)Ljava/lang/String;", ret_null), M("getString", "(II)Ljava/lang/String;", ret_null),
+    M("getText", "(I)Ljava/lang/CharSequence;", ret_null),
+    M("getInteger", "(II)I", disp_zero), M("getBoolean", "(IZ)Z", disp_zero),
+    M("getDimension", "(I)F", disp_zero), M("getDimensionPixelSize", "(I)I", disp_zero),
+    M("getDimensionPixelOffset", "(I)I", disp_zero),
+    M("getColor", "(I)I", disp_zero), M("getDrawable", "(I)Landroid/graphics/drawable/Drawable;", ret_null),
+    M("openRawResource", "(I)Ljava/io/InputStream;", ret_null),
+    M("openRawResource", "(ILandroid/util/TypedValue;)Ljava/io/InputStream;", ret_null),
+    M("getLayout", "(I)Landroid/content/res/XmlResourceParser;", ret_null),
+    M("getXml", "(I)Landroid/content/res/XmlResourceParser;", ret_null), END,
 };
 static const ApakJMethodDef kConfiguration[] = { M("<init>", "()V", cfg_init), END };
 static const ApakJFieldDef kConfigurationFields[] = {
@@ -8060,7 +8102,12 @@ static const ApakJFieldDef kMetricsFields[] = {
     F("widthPixels", "I"), F("heightPixels", "I"), F("densityDpi", "I"), F("density", "F"),
     F("scaledDensity", "F"), F("xdpi", "F"), F("ydpi", "F"), FEND,
 };
-static const ApakJMethodDef kWindowManager[] = { M("getDefaultDisplay", "()Landroid/view/Display;", wm_display), END };
+static const ApakJMethodDef kWindowManager[] = {
+    M("getDefaultDisplay", "()Landroid/view/Display;", wm_display),
+    M("addView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", obj_noop),
+    M("removeView", "(Landroid/view/View;)V", obj_noop),
+    M("updateViewLayout", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", obj_noop), END,
+};
 static const ApakJMethodDef kDisplay[] = {
     M("getWidth", "()I", disp_width), M("getHeight", "()I", disp_height), M("getRotation", "()I", disp_zero),
     M("getOrientation", "()I", disp_zero), M("getDisplayId", "()I", disp_zero),
@@ -8077,10 +8124,24 @@ static const ApakJMethodDef kRect[] = {
     M("height", "()I", rect_height), END,
 };
 static const ApakJFieldDef kRectFields[] = { F("left", "I"), F("top", "I"), F("right", "I"), F("bottom", "I"), FEND };
+static const ApakJMethodDef kColor[] = {
+    S("red", "(I)I", disp_zero), S("green", "(I)I", disp_zero), S("blue", "(I)I", disp_zero),
+    S("alpha", "(I)I", disp_zero), S("rgb", "(III)I", disp_zero), S("argb", "(IIII)I", disp_zero),
+    S("parseColor", "(Ljava/lang/String;)I", disp_zero), END,
+};
+static const ApakJMethodDef kImageFormat[] = { END };
+static const ApakJFieldDef kImageFormatFields[] = {
+    F("JPEG", "I"), F("NV21", "I"), F("YV12", "I"), F("YUV_420_888", "I"), F("RGB_565", "I"), FEND,
+};
+static const ApakJMethodDef kPixelFormat[] = { END };
+static const ApakJFieldDef kPixelFormatFields[] = {
+    F("RGBA_8888", "I"), F("RGB_888", "I"), F("RGB_565", "I"), F("A_8", "I"), FEND,
+};
 static const ApakJMethodDef kWindow[] = {
     M("getDecorView", "()Landroid/view/View;", window_view), M("addFlags", "(I)V", obj_noop),
     M("clearFlags", "(I)V", obj_noop), M("setFlags", "(II)V", obj_noop), M("setSoftInputMode", "(I)V", obj_noop),
-    END,
+    M("setContentView", "(Landroid/view/View;)V", obj_noop),
+    M("setContentView", "(I)V", obj_noop), END,
 };
 static const ApakJMethodDef kView[] = {
     M("setSystemUiVisibility", "(I)V", obj_noop), M("getSystemUiVisibility", "()I", disp_zero),
@@ -8088,6 +8149,254 @@ static const ApakJMethodDef kView[] = {
     M("getRootView", "()Landroid/view/View;", view_self), M("requestFocus", "()Z", act_true),
     M("getContext", "()Landroid/content/Context;", view_context), M("post", "(Ljava/lang/Runnable;)Z", view_post),
     M("setKeepScreenOn", "(Z)V", obj_noop), M("getWindowToken", "()Landroid/os/IBinder;", ret_null), END,
+};
+/* Android graphics/view/opengl shim tables */
+static const ApakJMethodDef kBitmap[] = {
+    M("<init>", "()V", obj_noop),
+    S("createBitmap", "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;", obj_ret_self),
+    S("createBitmap", "(IIILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;", obj_ret_self),
+    M("getWidth", "()I", disp_zero), M("getHeight", "()I", disp_zero),
+    M("getConfig", "()Landroid/graphics/Bitmap$Config;", ret_null),
+    M("recycle", "()V", obj_noop), M("isRecycled", "()Z", disp_zero), END,
+};
+static const ApakJMethodDef kCanvas[] = {
+    M("<init>", "()V", obj_noop), M("<init>", "(Landroid/graphics/Bitmap;)V", obj_noop),
+    M("drawBitmap", "(Landroid/graphics/Bitmap;FFLandroid/graphics/Paint;)V", obj_noop),
+    M("drawBitmap", "(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/Rect;Landroid/graphics/Paint;)V", obj_noop),
+    M("drawColor", "(I)V", obj_noop), M("drawRect", "(FFFFLandroid/graphics/Paint;)V", obj_noop),
+    M("drawText", "(Ljava/lang/String;FFLandroid/graphics/Paint;)V", obj_noop),
+    M("getWidth", "()I", disp_zero), M("getHeight", "()I", disp_zero),
+    M("save", "()I", disp_zero), M("restore", "()V", obj_noop), END,
+};
+static const ApakJMethodDef kPaint[] = {
+    M("<init>", "()V", obj_noop), M("<init>", "(I)V", obj_noop),
+    M("setColor", "(I)V", obj_noop), M("setAlpha", "(I)V", obj_noop),
+    M("setTextSize", "(F)V", obj_noop), M("setAntiAlias", "(Z)V", obj_noop),
+    M("setStyle", "(Landroid/graphics/Paint$Style;)V", obj_noop), END,
+};
+static const ApakJMethodDef kSurfaceHolder[] = {
+    M("addCallback", "(Landroid/view/SurfaceHolder$Callback;)V", obj_noop),
+    M("removeCallback", "(Landroid/view/SurfaceHolder$Callback;)V", obj_noop),
+    M("getSurface", "()Landroid/view/Surface;", ret_null),
+    M("setFixedSize", "(II)V", obj_noop), M("setSizeFromLayout", "()V", obj_noop), END,
+};
+static const ApakJMethodDef kSurfaceView[] = {
+    M("<init>", "(Landroid/content/Context;)V", obj_noop),
+    M("getHolder", "()Landroid/view/SurfaceHolder;", view_holder),
+    M("setZOrderOnTop", "(Z)V", obj_noop), M("setZOrderMediaOverlay", "(Z)V", obj_noop), END,
+};
+static const ApakJMethodDef kViewGroup[] = {
+    M("<init>", "(Landroid/content/Context;)V", obj_noop),
+    M("addView", "(Landroid/view/View;)V", obj_noop),
+    M("addView", "(Landroid/view/View;I)V", obj_noop),
+    M("addView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", obj_noop),
+    M("removeView", "(Landroid/view/View;)V", obj_noop),
+    M("removeAllViews", "()V", obj_noop), M("getChildCount", "()I", disp_zero),
+    M("getChildAt", "(I)Landroid/view/View;", view_self), END,
+};
+static const ApakJMethodDef kLayoutParams[] = {
+    M("<init>", "(II)V", obj_noop), M("<init>", "(Landroid/view/ViewGroup$LayoutParams;)V", obj_noop), END,
+};
+static const ApakJFieldDef kLayoutParamsFields[] = {
+    F("width", "I"), F("height", "I"), F("leftMargin", "I"), F("topMargin", "I"),
+    F("rightMargin", "I"), F("bottomMargin", "I"), FEND,
+};
+static const ApakJMethodDef kMarginLayoutParams[] = {
+    M("<init>", "(II)V", obj_noop), M("<init>", "(Landroid/view/ViewGroup$LayoutParams;)V", obj_noop), END,
+};
+static const ApakJMethodDef kDrawable[] = {
+    M("<init>", "()V", obj_noop), M("draw", "(Landroid/graphics/Canvas;)V", obj_noop),
+    M("setBounds", "(IIII)V", obj_noop), M("getIntrinsicWidth", "()I", disp_zero),
+    M("getIntrinsicHeight", "()I", disp_zero), M("mutate", "()Landroid/graphics/drawable/Drawable;", obj_ret_self), END,
+};
+static const ApakJMethodDef kBitmapDrawable[] = {
+    M("<init>", "()V", obj_noop), M("<init>", "(Landroid/graphics/Bitmap;)V", obj_noop),
+    M("getBitmap", "()Landroid/graphics/Bitmap;", ret_null), END,
+};
+static const ApakJMethodDef kColorDrawable[] = {
+    M("<init>", "()V", obj_noop), M("<init>", "(I)V", obj_noop),
+    M("setColor", "(I)V", obj_noop), M("getColor", "()I", disp_zero), END,
+};
+static const ApakJMethodDef kGradientDrawable[] = {
+    M("<init>", "()V", obj_noop), M("<init>", "(II)V", obj_noop),
+    M("setColor", "(I)V", obj_noop), M("setColors", "([I)V", obj_noop),
+    M("setShape", "(I)V", obj_noop), M("setCornerRadius", "(F)V", obj_noop), END,
+};
+static const ApakJMethodDef kShapeDrawable[] = {
+    M("<init>", "()V", obj_noop), M("<init>", "(Landroid/graphics/drawable/shapes/Shape;)V", obj_noop),
+    M("getPaint", "()Landroid/graphics/Paint;", ret_null), M("setIntrinsicWidth", "(I)V", obj_noop),
+    M("setIntrinsicHeight", "(I)V", obj_noop), END,
+};
+static const ApakJMethodDef kColorStateList[] = {
+    S("valueOf", "(I)Landroid/content/res/ColorStateList;", obj_ret_self),
+    M("getColorForState", "([II)I", disp_zero), M("getDefaultColor", "()I", disp_zero), END,
+};
+static const ApakJMethodDef kTypedArray[] = {
+    M("getString", "(I)Ljava/lang/String;", ret_null), M("getText", "(I)Ljava/lang/CharSequence;", ret_null),
+    M("getInt", "(II)I", disp_zero), M("getBoolean", "(IZ)Z", disp_zero),
+    M("getFloat", "(IF)F", disp_zero), M("getDrawable", "(I)Landroid/graphics/drawable/Drawable;", ret_null),
+    M("getColor", "(II)I", disp_zero), M("getResourceId", "(II)I", disp_zero),
+    M("hasValue", "(I)Z", disp_zero), M("recycle", "()V", obj_noop), END,
+};
+static const ApakJMethodDef kMatrix[] = {
+    M("<init>", "()V", obj_noop), M("set", "(Landroid/graphics/Matrix;)V", obj_noop),
+    M("reset", "()V", obj_noop), M("postTranslate", "(FF)Z", act_true),
+    M("postScale", "(FF)Z", act_true), M("postRotate", "(F)Z", act_true), END,
+};
+static const ApakJMethodDef kRectF[] = {
+    M("<init>", "()V", obj_noop), M("<init>", "(FFFF)V", obj_noop),
+    M("set", "(FFFF)V", obj_noop), M("width", "()F", disp_zero), M("height", "()F", disp_zero), END,
+};
+static const ApakJMethodDef kPath[] = {
+    M("<init>", "()V", obj_noop), M("moveTo", "(FF)V", obj_noop), M("lineTo", "(FF)V", obj_noop),
+    M("quadTo", "(FFFF)V", obj_noop), M("cubicTo", "(FFFFFF)V", obj_noop),
+    M("close", "()V", obj_noop), M("reset", "()V", obj_noop), END,
+};
+static const ApakJMethodDef kChoreographer[] = {
+    S("getInstance", "()Landroid/view/Choreographer;", obj_ret_self),
+    M("postFrameCallback", "(Landroid/view/Choreographer$FrameCallback;)V", obj_noop),
+    M("postCallback", "(ILjava/lang/Runnable;Ljava/lang/Object;)V", obj_noop),
+    M("removeFrameCallback", "(Landroid/view/Choreographer$FrameCallback;)V", obj_noop), END,
+};
+static const ApakJMethodDef kTextureView[] = {
+    M("<init>", "(Landroid/content/Context;)V", obj_noop),
+    M("setSurfaceTextureListener", "(Landroid/view/TextureView$SurfaceTextureListener;)V", obj_noop),
+    M("getSurfaceTexture", "()Landroid/graphics/SurfaceTexture;", ret_null), END,
+};
+static const ApakJMethodDef kViewTreeObserver[] = {
+    M("addOnGlobalLayoutListener", "(Landroid/view/ViewTreeObserver$OnGlobalLayoutListener;)V", obj_noop),
+    M("removeOnGlobalLayoutListener", "(Landroid/view/ViewTreeObserver$OnGlobalLayoutListener;)V", obj_noop),
+    M("addOnDrawListener", "(Landroid/view/ViewTreeObserver$OnDrawListener;)V", obj_noop), END,
+};
+static const ApakJMethodDef kSurfaceHolderCallback[] = { END };
+static const ApakJMethodDef kGestureDetector[] = {
+    M("<init>", "(Landroid/view/GestureDetector$OnGestureListener;)V", obj_noop),
+    M("onTouchEvent", "(Landroid/view/MotionEvent;)Z", disp_zero), END,
+};
+static const ApakJMethodDef kScaleGestureDetector[] = {
+    M("<init>", "(Landroid/content/Context;Landroid/view/ScaleGestureDetector$OnScaleGestureListener;)V", obj_noop),
+    M("onTouchEvent", "(Landroid/view/MotionEvent;)Z", disp_zero),
+    M("getScaleFactor", "()F", disp_zero), END,
+};
+static const ApakJMethodDef kAnimation[] = {
+    M("<init>", "()V", obj_noop), M("start", "()V", obj_noop), M("cancel", "()V", obj_noop),
+    M("reset", "()V", obj_noop), M("setDuration", "(J)V", obj_noop),
+    M("setInterpolator", "(Landroid/view/animation/Interpolator;)V", obj_noop),
+    M("setAnimationListener", "(Landroid/view/animation/Animation$AnimationListener;)V", obj_noop),
+    M("getDuration", "()J", disp_zero), M("hasStarted", "()Z", disp_zero), M("hasEnded", "()Z", disp_zero), END,
+};
+static const ApakJMethodDef kAnimationSet[] = {
+    M("<init>", "()V", obj_noop), M("<init>", "(Z)V", obj_noop),
+    M("addAnimation", "(Landroid/view/animation/Animation;)V", obj_noop), END,
+};
+static const ApakJMethodDef kAlphaAnimation[] = {
+    M("<init>", "(FF)V", obj_noop), END,
+};
+static const ApakJMethodDef kTranslateAnimation[] = {
+    M("<init>", "(FFFF)V", obj_noop), M("<init>", "(IFIFIFIF)V", obj_noop), END,
+};
+static const ApakJMethodDef kScaleAnimation[] = {
+    M("<init>", "(FFFFFF)V", obj_noop), M("<init>", "(FFFF)V", obj_noop), END,
+};
+static const ApakJMethodDef kRotateAnimation[] = {
+    M("<init>", "(F)V", obj_noop), M("<init>", "(FFFF)V", obj_noop), END,
+};
+static const ApakJMethodDef kLinearInterpolator[] = {
+    M("<init>", "()V", obj_noop), END,
+};
+static const ApakJMethodDef kTextView[] = {
+    M("<init>", "(Landroid/content/Context;)V", obj_noop),
+    M("setText", "(Ljava/lang/CharSequence;)V", obj_noop),
+    M("setText", "(I)V", obj_noop), M("getText", "()Ljava/lang/CharSequence;", ret_null),
+    M("setTextSize", "(F)V", obj_noop), M("setTextColor", "(I)V", obj_noop),
+    M("setGravity", "(I)V", obj_noop), END,
+};
+static const ApakJMethodDef kButton[] = {
+    M("<init>", "(Landroid/content/Context;)V", obj_noop),
+    M("setOnClickListener", "(Landroid/view/View$OnClickListener;)V", obj_noop), END,
+};
+static const ApakJMethodDef kLinearLayout[] = {
+    M("<init>", "(Landroid/content/Context;)V", obj_noop),
+    M("setOrientation", "(I)V", obj_noop), M("setGravity", "(I)V", obj_noop), END,
+};
+static const ApakJMethodDef kFrameLayout[] = {
+    M("<init>", "(Landroid/content/Context;)V", obj_noop), END,
+};
+static const ApakJMethodDef kRelativeLayout[] = {
+    M("<init>", "(Landroid/content/Context;)V", obj_noop), END,
+};
+static const ApakJMethodDef kLayoutInflater[] = {
+    M("inflate", "(ILandroid/view/ViewGroup;)Landroid/view/View;", view_self),
+    M("inflate", "(ILandroid/view/ViewGroup;Z)Landroid/view/View;", view_self), END,
+};
+static const ApakJMethodDef kToast[] = {
+    S("makeText", "(Landroid/content/Context;Ljava/lang/CharSequence;I)Landroid/widget/Toast;", obj_ret_self),
+    M("show", "()V", obj_noop), M("cancel", "()V", obj_noop), M("setText", "(Ljava/lang/CharSequence;)V", obj_noop), END,
+};
+static const ApakJMethodDef kGLSurfaceView[] = {
+    M("<init>", "(Landroid/content/Context;)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;)V", obj_noop),
+    M("setRenderer", "(Landroid/opengl/GLSurfaceView$Renderer;)V", obj_noop),
+    M("setRenderMode", "(I)V", obj_noop), M("requestRender", "()V", obj_noop),
+    M("onResume", "()V", obj_noop), M("onPause", "()V", obj_noop),
+    M("queueEvent", "(Ljava/lang/Runnable;)V", obj_noop),
+    M("setEGLContextClientVersion", "(I)V", obj_noop),
+    M("getHolder", "()Landroid/view/SurfaceHolder;", view_holder), END,
+};
+static const ApakJMethodDef kGLES20[] = {
+    S("glClear", "(I)V", obj_noop), S("glClearColor", "(FFFF)V", obj_noop),
+    S("glViewport", "(IIII)V", obj_noop), S("glEnable", "(I)V", obj_noop),
+    S("glDisable", "(I)V", obj_noop), S("glDrawArrays", "(III)V", obj_noop),
+    S("glDrawElements", "(IIILjava/nio/Buffer;)V", obj_noop),
+    S("glGenTextures", "(I[II)V", obj_noop), S("glBindTexture", "(II)V", obj_noop),
+    S("glTexImage2D", "(IIIIIIIILjava/nio/Buffer;)V", obj_noop),
+    S("glTexParameteri", "(III)V", obj_noop), S("glGetError", "()I", disp_zero),
+    S("glGetString", "(I)Ljava/lang/String;", ret_null), END,
+};
+static const ApakJMethodDef kEGLConfig[] = { M("<init>", "()V", obj_noop), END };
+static const ApakJMethodDef kEGLContext[] = { M("<init>", "()V", obj_noop), END };
+static const ApakJMethodDef kEGLDisplay[] = { M("<init>", "()V", obj_noop), END };
+static const ApakJMethodDef kEGLSurface[] = { M("<init>", "()V", obj_noop), END };
+static const ApakJMethodDef kEGL14[] = {
+    S("eglGetDisplay", "(I)Landroid/opengl/EGLDisplay;", obj_ret_self),
+    S("eglInitialize", "(Landroid/opengl/EGLDisplay;[I[I)Z", act_true),
+    S("eglChooseConfig", "(Landroid/opengl/EGLDisplay;[I[ILandroid/opengl/EGLConfig;II[I)Z", act_true),
+    S("eglCreateContext", "(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLConfig;Landroid/opengl/EGLContext;[I)Landroid/opengl/EGLContext;", obj_ret_self),
+    S("eglCreateWindowSurface", "(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLConfig;Ljava/lang/Object;[I)Landroid/opengl/EGLSurface;", obj_ret_self),
+    S("eglMakeCurrent", "(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLSurface;Landroid/opengl/EGLSurface;Landroid/opengl/EGLContext;)Z", act_true),
+    S("eglSwapBuffers", "(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLSurface;)Z", act_true),
+    S("eglDestroySurface", "(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLSurface;)Z", act_true),
+    S("eglDestroyContext", "(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLContext;)Z", act_true),
+    S("eglTerminate", "(Landroid/opengl/EGLDisplay;)Z", act_true),
+    S("eglGetError", "()I", disp_zero), END,
+};
+static const ApakJMethodDef kWebView[] = {
+    M("<init>", "(Landroid/content/Context;)V", obj_noop),
+    M("loadUrl", "(Ljava/lang/String;)V", obj_noop),
+    M("loadData", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", obj_noop),
+    M("loadDataWithBaseURL", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", obj_noop),
+    M("getUrl", "()Ljava/lang/String;", ret_null),
+    M("getTitle", "()Ljava/lang/String;", ret_null),
+    M("setWebViewClient", "(Landroid/webkit/WebViewClient;)V", obj_noop),
+    M("getSettings", "()Landroid/webkit/WebSettings;", ret_null),
+    M("addJavascriptInterface", "(Ljava/lang/Object;Ljava/lang/String;)V", obj_noop),
+    M("evaluateJavascript", "(Ljava/lang/String;Landroid/webkit/ValueCallback;)V", obj_noop),
+    M("goBack", "()V", obj_noop), M("goForward", "()V", obj_noop), M("reload", "()V", obj_noop),
+    M("stopLoading", "()V", obj_noop), M("canGoBack", "()Z", disp_zero), M("canGoForward", "()Z", disp_zero),
+    M("destroy", "()V", obj_noop), END,
+};
+static const ApakJMethodDef kWebViewClient[] = {
+    M("<init>", "()V", obj_noop),
+    M("shouldOverrideUrlLoading", "(Landroid/webkit/WebView;Ljava/lang/String;)Z", disp_zero),
+    M("onPageStarted", "(Landroid/webkit/WebView;Ljava/lang/String;Landroid/graphics/Bitmap;)V", obj_noop),
+    M("onPageFinished", "(Landroid/webkit/WebView;Ljava/lang/String;)V", obj_noop),
+    M("onReceivedError", "(Landroid/webkit/WebView;ILjava/lang/String;Ljava/lang/String;)V", obj_noop), END,
+};
+static const ApakJMethodDef kWebSettings[] = {
+    M("setJavaScriptEnabled", "(Z)V", obj_noop), M("setDomStorageEnabled", "(Z)V", obj_noop),
+    M("setLoadWithOverviewMode", "(Z)V", obj_noop), M("setUseWideViewPort", "(Z)V", obj_noop),
+    M("setBuiltInZoomControls", "(Z)V", obj_noop), M("setDisplayZoomControls", "(Z)V", obj_noop),
+    M("setSupportZoom", "(Z)V", obj_noop), M("setCacheMode", "(I)V", obj_noop), END,
 };
 /* ── android.content.Intent's extras ──────────────────────────────── */
 
@@ -8226,8 +8535,17 @@ static const ApakJMethodDef kIntent[] = {
     M("putExtras", "(Landroid/content/Intent;)Landroid/content/Intent;", intent_putExtras),
     M("putExtras", "(Landroid/os/Bundle;)Landroid/content/Intent;", intent_putExtras),
     M("getData", "()Landroid/net/Uri;", ret_null),
-    M("getDataString", "()Ljava/lang/String;", ret_null), END,
+    M("getDataString", "()Ljava/lang/String;", ret_null),
+    M("setAction", "(Ljava/lang/String;)Landroid/content/Intent;", intent_self),
+    M("addFlags", "(I)Landroid/content/Intent;", intent_self),
+    M("setFlags", "(I)Landroid/content/Intent;", intent_self),
+    M("setComponent", "(Landroid/content/ComponentName;)Landroid/content/Intent;", intent_self),
+    M("setClassName", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;", intent_self),
+    M("setPackage", "(Ljava/lang/String;)Landroid/content/Intent;", intent_self),
+    M("setType", "(Ljava/lang/String;)Landroid/content/Intent;", intent_self),
+    M("setAction", "(Ljava/lang/String;)Landroid/content/Intent;", intent_self), END,
 };
+
 
 static const ApakJMethodDef kUri[] = {
     S("parse", "(Ljava/lang/String;)Landroid/net/Uri;", uri_parse), M("toString", "()Ljava/lang/String;", uri_toString),
@@ -8298,7 +8616,12 @@ static const ApakJMethodDef kMotionRange[] = {
     M("getResolution", "()F", range_fuzz), M("getSource", "()I", range_source), END,
 };
 static const ApakJFieldDef kMotionRangeFields[] = { F("mAxis", "I"), FEND };
-static const ApakJMethodDef kSurface[] = { M("isValid", "()Z", surface_valid), M("release", "()V", obj_noop), END };
+static const ApakJMethodDef kSurface[] = {
+    M("isValid", "()Z", surface_valid), M("release", "()V", obj_noop),
+    M("lockCanvas", "()Landroid/graphics/Canvas;", ret_null),
+    M("lockCanvas", "(Landroid/graphics/Rect;)Landroid/graphics/Canvas;", ret_null),
+    M("unlockCanvasAndPost", "(Landroid/graphics/Canvas;)V", obj_noop), END,
+};
 
 /* android.os.Build: static fields only, filled in by defineBuild(). */
 #define SF(n, s) { n, s, 1 }
@@ -10748,6 +11071,60 @@ static const ApakJClassDef kBase[] = {
     { "android/graphics/Rect", "java/lang/Object", kRect, kRectFields },
     { "android/view/Window", "java/lang/Object", kWindow, NULL },
     { "android/view/View", "java/lang/Object", kView, NULL },
+    { "android/view/SurfaceView", "android/view/View", kSurfaceView, NULL },
+    { "android/view/ViewGroup", "android/view/View", kViewGroup, NULL },
+    { "android/view/Choreographer", "java/lang/Object", kChoreographer, NULL },
+    { "android/view/TextureView", "android/view/View", kTextureView, NULL },
+    { "android/view/ViewTreeObserver", "java/lang/Object", kViewTreeObserver, NULL },
+    { "android/view/SurfaceHolder$Callback", "java/lang/Object", kSurfaceHolderCallback, NULL },
+    { "android/view/GestureDetector", "java/lang/Object", kGestureDetector, NULL },
+    { "android/view/ScaleGestureDetector", "java/lang/Object", kScaleGestureDetector, NULL },
+    { "android/view/animation/Animation", "java/lang/Object", kAnimation, NULL },
+    { "android/view/animation/AnimationSet", "android/view/animation/Animation", kAnimationSet, NULL },
+    { "android/view/animation/AlphaAnimation", "android/view/animation/Animation", kAlphaAnimation, NULL },
+    { "android/view/animation/TranslateAnimation", "android/view/animation/Animation", kTranslateAnimation, NULL },
+    { "android/view/animation/ScaleAnimation", "android/view/animation/Animation", kScaleAnimation, NULL },
+    { "android/view/animation/RotateAnimation", "android/view/animation/Animation", kRotateAnimation, NULL },
+    { "android/view/animation/LinearInterpolator", "java/lang/Object", kLinearInterpolator, NULL },
+    { "android/view/ViewGroup$MarginLayoutParams", "android/view/ViewGroup$LayoutParams", kMarginLayoutParams, NULL },
+    { "android/graphics/drawable/Drawable", "java/lang/Object", kDrawable, NULL },
+    { "android/graphics/drawable/BitmapDrawable", "android/graphics/drawable/Drawable", kBitmapDrawable, NULL },
+    { "android/graphics/drawable/ColorDrawable", "android/graphics/drawable/Drawable", kColorDrawable, NULL },
+    { "android/graphics/drawable/GradientDrawable", "android/graphics/drawable/Drawable", kGradientDrawable, NULL },
+    { "android/graphics/drawable/ShapeDrawable", "android/graphics/drawable/Drawable", kShapeDrawable, NULL },
+    { "android/content/res/ColorStateList", "java/lang/Object", kColorStateList, NULL },
+    { "android/content/res/TypedArray", "java/lang/Object", kTypedArray, NULL },
+    { "android/graphics/Matrix", "java/lang/Object", kMatrix, NULL },
+    { "android/graphics/RectF", "java/lang/Object", kRectF, NULL },
+    { "android/graphics/Path", "java/lang/Object", kPath, NULL },
+    { "android/view/ViewGroup$LayoutParams", "java/lang/Object", kLayoutParams, kLayoutParamsFields },
+    { "android/widget/TextView", "android/view/View", kTextView, NULL },
+    { "android/widget/Button", "android/widget/TextView", kButton, NULL },
+    { "android/widget/LinearLayout", "android/view/ViewGroup", kLinearLayout, NULL },
+    { "android/widget/FrameLayout", "android/view/ViewGroup", kFrameLayout, NULL },
+    { "android/widget/RelativeLayout", "android/view/ViewGroup", kRelativeLayout, NULL },
+    { "android/view/LayoutInflater", "java/lang/Object", kLayoutInflater, NULL },
+    { "android/widget/Toast", "java/lang/Object", kToast, NULL },
+    { "android/view/SurfaceHolder", "java/lang/Object", kSurfaceHolder, NULL },
+    { "android/graphics/Bitmap", "java/lang/Object", kBitmap, NULL },
+    { "android/graphics/Bitmap$Config", "java/lang/Enum", NULL, NULL },
+    { "android/graphics/Canvas", "java/lang/Object", kCanvas, NULL },
+    { "android/graphics/Paint", "java/lang/Object", kPaint, NULL },
+    { "android/graphics/Paint$Style", "java/lang/Enum", NULL, NULL },
+    { "android/graphics/Rect", "java/lang/Object", kRect, NULL },
+    { "android/graphics/Color", "java/lang/Object", kColor, NULL },
+    { "android/graphics/ImageFormat", "java/lang/Object", kImageFormat, kImageFormatFields },
+    { "android/graphics/PixelFormat", "java/lang/Object", kPixelFormat, kPixelFormatFields },
+    { "android/opengl/GLSurfaceView", "android/view/SurfaceView", kGLSurfaceView, NULL },
+    { "android/opengl/GLES20", "java/lang/Object", kGLES20, NULL },
+    { "android/opengl/EGL14", "java/lang/Object", kEGL14, NULL },
+    { "android/opengl/EGLConfig", "java/lang/Object", kEGLConfig, NULL },
+    { "android/opengl/EGLContext", "java/lang/Object", kEGLContext, NULL },
+    { "android/opengl/EGLDisplay", "java/lang/Object", kEGLDisplay, NULL },
+    { "android/opengl/EGLSurface", "java/lang/Object", kEGLSurface, NULL },
+    { "android/webkit/WebView", "android/view/View", kWebView, NULL },
+    { "android/webkit/WebViewClient", "java/lang/Object", kWebViewClient, NULL },
+    { "android/webkit/WebSettings", "java/lang/Object", kWebSettings, NULL },
     { "android/os/IBinder", "java/lang/Object", NULL, NULL },
     { "android/view/inputmethod/InputMethodManager", "java/lang/Object", kInputMethodManager, NULL },
     { "android/content/Intent", "java/lang/Object", kIntent, NULL },

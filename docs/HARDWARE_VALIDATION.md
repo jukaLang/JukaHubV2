@@ -342,6 +342,15 @@ game while playing is checked by VERIFY-HW-1 and SAVELOG-HW-1. See
 
 ### Regression checks without separate task IDs
 
+- **A card with large disc images keeps JukaHub running; the ROM organizer's duplicate check runs in the background** (CHANGELOG Fixed, 2026-12-03, JH-8V5CP8).
+  On a handheld whose card holds a game over 500 MB (a PS1, PSP or PS2 disc image), start JukaHub, open Games and
+  go back Home a few times over a minute or two: JukaHub stays up and its log has no `out of memory`. Then Settings
+  → General → Features hub → ROM organizer: Duplicates reads `not checked yet`; Detect duplicates shows
+  `checking…`, the menus stay responsive, and a toast gives the count when it ends (the log has
+  `duplicate check: N of M games are copies of another (…)`). Copy one ROM into a second Roms folder, let the
+  library rescan and Detect again: `1 game is a copy of another`, and this second check reads only the new copy
+  and its twin. A game started during a check plays without stutter (the check waits for it).
+
 - **Voice calls without feedback: the call microphone's echo, noise and howl cleaning** (CHANGELOG Fixed, 2026-12-02).
   Two handhelds (or a handheld and a PC with Mumble) in the same voice room, in different rooms, both microphones on,
   speakers at a normal volume: one talks for 10 s while the other stays quiet. After the first second or two the talker

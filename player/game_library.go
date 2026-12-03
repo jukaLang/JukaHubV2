@@ -193,12 +193,9 @@ func buildGameLibraryWith(report romScanReport, artRoot string, playtimeSeconds 
 	// OldBits Hub runs as a PortMaster port but is presented as its own
 	// console so it shows up in Games (ports_library.go).
 	libraryAddOldBitsGames(&lib, playtimeSeconds)
-	// Smart ROM organization: record duplicates/multi-disc detection for this scan.
-	entries := make([]ROMEntry, 0, len(report.Games))
-	for _, rom := range report.Games {
-		entries = append(entries, ROMEntry{Path: rom.Path, System: rom.System, Title: gameDisplayTitle(rom.Path)})
-	}
-	romOrganizeLast = findROMDuplicates(entries)
+	// The ROM organizer's list, names only: its duplicate check reads the
+	// files when asked, never on a build (romorganize.go, JH-8V5CP8).
+	romOrganizeNoteScan(report.Games)
 	sortLibrarySystems(lib.Systems)
 	return lib
 }

@@ -320,7 +320,7 @@ func ensurePerfProfileScene(config *Config) {
 }
 
 func ensureROMOrganizerScene(config *Config) {
-	lines := []string{"Entries: " + strconv.Itoa(len(romOrganizeLast)), "Duplicates: " + strconv.Itoa(countROMDuplicates())}
+	lines := []string{"Entries: " + strconv.Itoa(len(romOrganizeLast)), "Duplicates: " + romOrganizeDupesText()}
 	elems := []Element{{Type: "label", Text: "ROM organizer", X: 40, Y: 40, Color: "$labelColor", Font: "big"}}
 	y := int32(110)
 	for _, line := range lines {
