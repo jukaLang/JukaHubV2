@@ -61,12 +61,18 @@ func UICard(renderer *sdl.Renderer, rect sdl.Rect, style UICardStyle) {
 // clipping is testable without a screen; below 24 px the main line keeps a
 // sliver rather than a negative width.
 func overlayTextRoom(rowW, leftInset, rightInset, besideW int32) int32 {
+	if room := overlayRoom(rowW, leftInset, rightInset, besideW); room > 24 {
+		return room
+	}
+	return 24
+}
+
+// overlayRoom is overlayTextRoom before the 24 px floor: a row's line with its
+// own insets and a right-aligned element, less the 12 px gap. Pure.
+func overlayRoom(rowW, leftInset, rightInset, besideW int32) int32 {
 	room := rowW - leftInset - rightInset
 	if besideW > 0 {
 		room -= besideW + 12
-	}
-	if room < 24 {
-		room = 24
 	}
 	return room
 }
@@ -84,11 +90,20 @@ func overlayRowTextWidth(rowW, besideW int32) int32 {
 	return overlayRowTextRoom(rowW, 16, besideW)
 }
 
+// overlayTitleRoom is the room a row's right-aligned element (of besideW
+// pixels) leaves its title: the row less its 10 px inset at each end, the
+// element and the 12 px gap. It can go under 24 — overlayRowTextRoom floors
+// the room for drawing — so the measured-text table checks that the title's
+// column never collapses to nothing rather than passing on the floor.
+func overlayTitleRoom(rowW, besideW int32) int32 {
+	return overlayRoom(rowW, 10, 10, besideW)
+}
+
 // overlayRowIn is a list row's width inside a card of cardW: the card less
-// the 16 px inset its lists draw their rows with at each side. Every list
-// row (the Community hub, the Curation Hub, the theme library, the Save
-// Manager) is sized here, so the measured-text table asks the renderer's own
-// question. Pure.
+// the 24 px (`OverlayPadX`) inset its lists draw their rows with at each
+// side. Every list row (the Community hub, the Curation Hub, the theme
+// library, the Save Manager) is sized here, so the measured-text table asks
+// the renderer's own question. Pure.
 func overlayRowIn(cardW int32) int32 {
 	return cardW - 2*OverlayPadX
 }

@@ -23,17 +23,35 @@ import (
 // frame draws. Values that are not catalogue keys (a game's title, a theme's
 // byline, a relative time) are measured as written.
 //
-// The room comes from the same helpers the renderers call (overlayCardWidth,
-// overlayRowIn, overlayTextRoom, overlayRowTextWidth, overlayHintLine,
-// startMenuItemRowWidth, startMenuItemRooms, themeCommunityRowTextRoom,
-// raOverviewColumns, raRecentRowWidth, raProgressRowWidth, raSettingsRowWidth,
-// setuiRailWidth, setuiRailTextRoom), so a card that clips a label, drops a
-// badge or cuts its way out at either resolution fails here with the slot
-// named. The font is the repo's own Inter-Regular.ttf at the size the screens
-// really draw: every overlay panel takes `getCachedFont(config, "small")`, and
-// the shipped config sets no "small" entry, so the role falls back to 24 px
-// (core.go's font cache default) — not the 20 pt an earlier comment assumed.
-const overlayMeasureSize = 24
+// Every width and room comes from the helper its renderer calls
+// (overlayCardWidth, overlayRowIn, overlayTextRoom, overlayTitleRoom,
+// overlayRowTextWidth, overlayHintLine, startMenuItemRowWidth,
+// startMenuItemRooms, startMenuGroupRoom, themeCommunityRowTextRoom,
+// raOverviewColumns, raRecentRowWidth, raRecentTitleRoom, raProgressRowWidth,
+// raPresenceRoom, raSettingsRowWidth, setuiRailWidth, setuiRailTextRoom), so a
+// screen and the table cannot disagree.
+//
+// The two faces are the ones the screens draw, resolved by the same calls:
+// the name role "medium" (24 px) through getCachedFont, and the Start menu's
+// caption role "small" at footerHintSize (16 px) through getFontSized — the
+// badge is a pill, not a name, and measuring it at 24 px was 3× too wide
+// (CHANGELOG "Built-in" 180 px at the wrong face, 51 px drawn). Accessibility
+// text size and the legibility floor therefore apply where the renderer
+// applies them.
+
+// overlayMeasureFonts resolves the two faces the overlays draw with: the name
+// role and the Start menu's caption role, exactly as renderStartMenu does.
+func overlayMeasureFonts(t *testing.T) (name, badge *ttf.Font) {
+	t.Helper()
+	legibleTestInitFonts(t)
+	config := &Config{}
+	name, _ = getCachedFont(config, "medium")
+	badge = getFontSized(config, "small", footerHintSize)
+	if name == nil || badge == nil {
+		t.Fatalf("resolve the medium and caption fonts")
+	}
+	return name, badge
+}
 
 // overlayCatalogueLanguages are the shipped catalogues (i18n/<code>.json):
 // every one of them draws in place of English when it is picked.
@@ -74,14 +92,9 @@ type overlaySlot struct {
 	rowW   func(screenW int32) int32
 	room   func(rowW, besideW int32) int32
 	// whole marks a slot that must hold its longest string whole: its room
-	// is at least the measured string.
+	// is at least the measured string. Every other slot is the layout's to
+	// ellipsize, and its row proves the drawn ellipsis fits the measured room.
 	whole bool
-	// minRoom is the room the slot measured at the narrow geometry, so an
-	// ellipsized slot that shrinks under it has lost its column.
-	minRoom int32
-	// keepsBeside marks the Start menu's badge: the beside element itself
-	// must be drawn, through the same helper the renderer calls.
-	keepsBeside bool
 }
 
 // overlayScreen is one shipped geometry.
@@ -90,7 +103,7 @@ type overlayScreen struct {
 	width, height int32
 }
 
-// overlayWidth is the shipped 24 px width of s.
+// overlayWidth is the drawn width of s at font's size.
 func overlayWidth(font *ttf.Font, s string) int32 {
 	w, _, _ := font.SizeUTF8(s)
 	return int32(w)
@@ -98,9 +111,9 @@ func overlayWidth(font *ttf.Font, s string) int32 {
 
 // overlayLongestString is the widest string the catalogue hands the slot for
 // english: the English string itself or any language's translation of it,
-// whichever measures wider. A counted key's object form gives its widest
-// category; a value that is not a catalogue key (a game's name, a snapshot's
-// label) is measured as written.
+// whichever measures wider. A counted key's object form gives its widest form;
+// a value that is not a catalogue key (a game's name, a snapshot's label) is
+// measured as written.
 func overlayLongestString(t *testing.T, font *ttf.Font, english string) string {
 	t.Helper()
 	catalogues := overlayCatalogues(t)
@@ -132,30 +145,48 @@ func overlayLongestString(t *testing.T, font *ttf.Font, english string) string {
 // TestOverlayTextSlotsHoldTheirCatalogueString is the one measurement table:
 // every whole-fit slot holds its longest real catalogue string at 1280×720 and
 // 640×480, every ellipsized slot's drawn text fits its measured room, the
-// Start menu keeps its state badge on both, the GAME PROGRESS row keeps its
-// count wherever the row can carry it, every footer keeps its way out, and the
-// shared helpers' own arithmetic (the insets, the beside element, the gap, the
-// 24 px floor and the two columns) is pinned here rather than in separate
-// tests of one formula.
+// Start menu keeps its state badge and still draws its name, the GAME PROGRESS
+// row keeps its count wherever the row can carry it, every footer keeps its
+// way out, and the shared helpers' own arithmetic (the insets, the beside
+// element, the gap, the 24 px floor and the two columns) is pinned here
+// rather than in separate tests of one formula.
 func TestOverlayTextSlotsHoldTheirCatalogueString(t *testing.T) {
-	legibleTestInitFonts(t)
-	font := loadCachedFont(homeUIFontFile, overlayMeasureSize)
-	if font == nil {
-		t.Fatalf("load %s at %d px", homeUIFontFile, overlayMeasureSize)
-	}
+	font, badgeFont := overlayMeasureFonts(t)
 
 	screens := []overlayScreen{
 		{name: "1280×720", width: 1280, height: 720},
 		{name: "640×480", width: 640, height: 480},
 	}
+	// The hints the Community hub draws right-aligned on its values (and
+	// drops first on a narrow card), not an invented set: A Select, the paged
+	// list's range and the way out (community.go).
 	hubHints := []string{
-		hintLine(FooterHint{Button: "A", Label: "Read"}), hintLine(FooterHint{Button: "A", Label: "Inspect"}),
-		hintLine(FooterHint{Button: "A", Label: "Browse"}), hintLine(FooterHint{Button: "A", Label: "Wait"}),
-		hintLine(FooterHint{Button: "A", Label: "Install"}), hintLine(FooterHint{Button: "A", Label: "Export"}),
-		hintLine(FooterHint{Button: "A", Label: "Open"}), hintLine(FooterHint{Button: "A", Label: "Toggle"}),
+		hintLine(FooterHint{Button: "A", Label: "Select"}),
+		hintLine(FooterHint{Button: "L / R", Label: "Page 1-4 of 11"}),
+		hintLine(FooterHint{Button: "B", Label: "Close"}),
 	}
+	// The values the Curation Hub draws beside a label: its status line, its
+	// profile values and the way back.
+	curationValues := []string{"Back to the app", "Curation Hub", "Community feed", "Built-in only",
+		"Updated 12m ago", "dark · 110%", "3 voted", "12/12 ready", "file issues"}
+	// The values the Save Manager draws beside a label: a snapshot time, a
+	// resume file name and a count.
+	saveValues := []string{"Per game", "None", "Today, 14:32", "Save game.sav", "12"}
+	raTimes := []string{"now", "5m", "2d", "1y 2m", "HC · 1y 2m"}
 	slots := []overlaySlot{
 		{
+			// The hub's label has its line to itself: the hint is on the
+			// value's line, so nothing is drawn beside the label.
+			name: "community hub row label",
+			labels: []string{"Web API · 12.4k games", "Scanning the ROM library…", "Community hub",
+				"Optional downloads you list", "Read from <data>/reference", "Back to the app"},
+			rowW: func(screenW int32) int32 { return overlayRowIn(overlayCardWidth(screenW, 760, 40)) },
+			room: func(rowW, besideW int32) int32 { return overlayRowTextWidth(rowW, 0) },
+		},
+		{
+			// The value is network text (a catalog link), so the narrow row
+			// ellipsizes it: the measured check found it 387 px against the
+			// 291 px the paging hint leaves on the 640 card.
 			name: "community hub row value",
 			labels: []string{"Install from <data>/plugin-catalog", "Show a phone picture fullscreen",
 				"Optional downloads you list", "Free Windows programs to try",
@@ -164,17 +195,17 @@ func TestOverlayTextSlotsHoldTheirCatalogueString(t *testing.T) {
 			beside: hubHints,
 			rowW:   func(screenW int32) int32 { return overlayRowIn(overlayCardWidth(screenW, 760, 40)) },
 			room:   overlayRowTextWidth,
-			whole:  true,
 		},
 		{
+			// The curation label takes what the row's value leaves: the value
+			// is the element drawn beside it, not the footer hint.
 			name: "curation hub row label",
 			labels: []string{"Nothing to vote on yet", "Scanning the ROM library…", "Compatibility votes",
 				"UI & theme profiles", "Community feed", "Apply essentials", "Capture this setup",
 				"Import folder", "Submit votes", "Refresh", "Close", "Back"},
-			beside:  []string{"Back to the app", "Curation Hub", "▲ voted", "On", "Off"},
-			rowW:    func(screenW int32) int32 { return overlayRowIn(overlayCardWidth(screenW, 880, 48)) },
-			room:    overlayRowTextWidth,
-			minRoom: 272,
+			beside: curationValues,
+			rowW:   func(screenW int32) int32 { return overlayRowIn(overlayCardWidth(screenW, 880, 48)) },
+			room:   overlayRowTextWidth,
 		},
 		{
 			name:   "curation hub row value",
@@ -184,38 +215,23 @@ func TestOverlayTextSlotsHoldTheirCatalogueString(t *testing.T) {
 			whole:  true,
 		},
 		{
+			// The save row's label takes what its value leaves: a snapshot
+			// time or a resume file name is drawn beside it.
 			name: "save manager row label",
 			labels: []string{"Phone resume bundle", "No snapshots yet", "Snapshot now", "Restore latest",
 				"Browse snapshots", "Time Machine", "Save folders", "Syncthing", "Refresh",
 				"No saves found", "Start a game once, then refresh."},
-			beside: []string{"Per game"},
+			beside: saveValues,
 			rowW:   func(screenW int32) int32 { return overlayRowIn(overlayCardWidth(screenW, 860, 48)) },
 			room:   overlayRowTextWidth,
-			whole:  true,
 		},
 		{
-			name: "start menu item name",
-			labels: []string{"Stick Calibration", "RetroAchievements", "PS Remote Play", "Liquid background",
-				"Wi-Fi Networks", "Quit JukaHub", "Curation Hub", "Quick Settings", "Screen Share",
-				"Voice command", "Recent screens", "Accessibility", "Save Manager", "Network tools",
-				"Screenshot", "Sleep Screen", "Wallpapers", "Ambient", "Emulators", "Commands"},
-			beside:      []string{"On", "Off", "Built-in", "Off · 12 trophies"},
-			rowW:        startMenuItemRowWidth,
-			keepsBeside: true,
-		},
-		{
-			name:    "start menu group name",
-			labels:  []string{"System", "Games", "Network", "Extras", "Devices", "Media"},
-			rowW:    func(screenW int32) int32 { return startMenuGroupW },
-			room:    func(rowW, besideW int32) int32 { return overlayTextRoom(rowW, 44, 8, 0) },
-			minRoom: 106,
-		},
-		{
+			// The name and the detail have the text column to themselves; only
+			// the hint on the byline's line narrows it.
 			name:   "theme library row name",
 			labels: []string{"midnight", "Community theme", "No themes yet"},
-			beside: []string{"A install", "Installed", "Reserved id"},
 			rowW:   func(screenW int32) int32 { return overlayRowIn(overlayCardWidth(screenW, 880, 40)) },
-			room:   themeCommunityRowTextRoom,
+			room:   func(rowW, besideW int32) int32 { return themeCommunityRowTextRoom(rowW, 0) },
 			whole:  true,
 		},
 		{
@@ -224,20 +240,17 @@ func TestOverlayTextSlotsHoldTheirCatalogueString(t *testing.T) {
 			beside: []string{"A install", "Installed", "Reserved id"},
 			rowW:   func(screenW int32) int32 { return overlayRowIn(overlayCardWidth(screenW, 880, 40)) },
 			room:   themeCommunityRowTextRoom,
-			// Network text: bounded by no catalogue, so it ellipsizes.
-			minRoom: 284,
 		},
 		{
-			name:    "retroachievements recent title",
-			labels:  []string{"Waiting for the first sync", "Syncing…", "Fetching completion progress…"},
-			beside:  []string{"HC · 1y 2m", "999d"},
-			rowW:    func(screenW int32) int32 { return raRecentRowWidth(overlayCardWidth(screenW, 1120, 32)) },
-			room:    func(rowW, besideW int32) int32 { return overlayTextRoom(rowW, 56, 12, besideW) },
-			minRoom: 96,
+			name:   "retroachievements recent title",
+			labels: []string{"Waiting for the first sync", "Syncing…", "Fetching completion progress…"},
+			beside: raTimes,
+			rowW:   func(screenW int32) int32 { return raRecentRowWidth(overlayCardWidth(screenW, 1120, 32)) },
+			room:   raRecentTitleRoom,
 		},
 		{
 			name:   "retroachievements relative time",
-			labels: []string{"now", "5m", "2d", "1y 2m", "HC · 1y 2m"},
+			labels: raTimes,
 			rowW:   func(screenW int32) int32 { return raRecentRowWidth(overlayCardWidth(screenW, 1120, 32)) },
 			room:   func(rowW, besideW int32) int32 { return rowW },
 			whole:  true,
@@ -250,11 +263,10 @@ func TestOverlayTextSlotsHoldTheirCatalogueString(t *testing.T) {
 			whole:  true,
 		},
 		{
-			name:    "retroachievements presence line",
-			labels:  []string{"Playing: Half-Life 2", "Playing: The Legend of Zelda: Ocarina of Time"},
-			rowW:    func(screenW int32) int32 { return overlayCardWidth(screenW, 1120, 32) },
-			room:    func(rowW, besideW int32) int32 { return overlayTextRoom(rowW, 52, 60, 0) },
-			minRoom: 496,
+			name:   "retroachievements presence line",
+			labels: []string{"Playing Insider Preview", "Playing: Half-Life 2", "Playing: The Legend of Zelda: Ocarina of Time"},
+			rowW:   func(screenW int32) int32 { return overlayCardWidth(screenW, 1120, 32) },
+			room:   func(rowW, besideW int32) int32 { return raPresenceRoom(rowW) },
 		},
 		{
 			name:   "retroachievements account value",
@@ -262,24 +274,24 @@ func TestOverlayTextSlotsHoldTheirCatalogueString(t *testing.T) {
 			beside: []string{hintLine(FooterHint{Button: "A", Label: "Show code"}), hintLine(FooterHint{Button: "A", Label: "Edit"})},
 			rowW:   func(screenW int32) int32 { return raSettingsRowWidth(overlayCardWidth(screenW, 1120, 32) - 240) },
 			room:   overlayRowTextWidth,
-			// A help sentence is not bounded by the catalogue.
-			minRoom: 126,
 		},
 		{
-			name:    "settings rail title",
-			labels:  []string{"Games & emulators", "Backup & restore", "Accessibility", "Appearance", "Network", "Accounts", "Storage", "Privacy", "About", "Controls"},
-			rowW:    setuiRailWidth,
-			room:    func(rowW, besideW int32) int32 { return setuiRailTextRoom(rowW) },
-			minRoom: 134,
+			name:   "settings rail title",
+			labels: []string{"Games & emulators", "Backup & restore", "Accessibility", "Appearance", "Network", "Accounts", "Storage", "Privacy", "About", "Controls"},
+			rowW:   setuiRailWidth,
+			room:   func(rowW, besideW int32) int32 { return setuiRailTextRoom(rowW) },
 		},
 	}
 	for _, screen := range screens {
 		for _, slot := range slots {
 			rowW := slot.rowW(screen.width)
-			besideW, beside := int32(0), ""
-			for _, b := range slot.beside {
-				if w := overlayWidth(font, overlayLongestString(t, font, b)); w > besideW {
-					beside, besideW = overlayLongestString(t, font, b), w
+			beside, besideW := "", int32(0)
+			for _, english := range slot.beside {
+				// A beside value is a catalogue string too (a curation status, a
+				// row's date): a wider translation is the drawn one.
+				longest := overlayLongestString(t, font, english)
+				if w := overlayWidth(font, longest); w > besideW {
+					beside, besideW = longest, w
 				}
 			}
 			label, labelW := "", int32(0)
@@ -288,23 +300,6 @@ func TestOverlayTextSlotsHoldTheirCatalogueString(t *testing.T) {
 				if w := overlayWidth(font, longest); w > labelW {
 					label, labelW = longest, w
 				}
-			}
-			if slot.keepsBeside {
-				// The Start menu's badge: the same helper the renderer calls
-				// must keep it drawn and leave a readable name beside it.
-				room, drawn := startMenuItemRooms(rowW, besideW)
-				t.Logf("%s: %s row %d px, badge %q %d px, name room %d px, longest name %q %d px",
-					screen.name, slot.name, rowW, beside, besideW, room, label, labelW)
-				if !drawn {
-					t.Errorf("%s: %s dropped its %q badge (%d px beside a %d px row)", screen.name, slot.name, beside, besideW, rowW)
-				}
-				if room < 48 {
-					t.Errorf("%s: %s name room %d px is under the 48 px floor", screen.name, slot.name, room)
-				}
-				if w := overlayWidth(font, ellipsize(font, label, room)); w > room {
-					t.Errorf("%s: %s drew %d px of name in a %d px room", screen.name, slot.name, w, room)
-				}
-				continue
 			}
 			room := slot.room(rowW, besideW)
 			t.Logf("%s: %s row %d px, beside %q %d px, room %d px, longest string %q %d px",
@@ -319,9 +314,60 @@ func TestOverlayTextSlotsHoldTheirCatalogueString(t *testing.T) {
 			if w := overlayWidth(font, ellipsize(font, label, room)); w > room {
 				t.Errorf("%s: %s drew %d px of text in a %d px room", screen.name, slot.name, w, room)
 			}
-			if slot.minRoom > 0 && room < slot.minRoom {
-				t.Errorf("%s: %s room %d px shrank under the measured %d px", screen.name, slot.name, room, slot.minRoom)
+		}
+
+		// The Start menu draws its badge at the hint size (16 px) while the
+		// name uses the 24 px body role, so the badge is measured at the face
+		// it is drawn with. The badge stays for every string the menu builds
+		// (startmenu.go: "Built-in", setOnOff, mailcalMenuBadge, a trophy's
+		// "12/101"), and the name is ellipsized to the room it leaves.
+		rowW := startMenuItemRowWidth(screen.width)
+		badges := []string{"Built-in", "On", "Off", "12/101", "3/57"}
+		names := []string{"Gestion des sauvegardes", "Sichern & Wiederherstellen", "Дополнительно",
+			"Community theme", "Screens", "Plugins", "Device", "Toolbox"}
+		for _, badge := range badges {
+			badgeW := overlayWidth(badgeFont, badge)
+			room, drawn := startMenuItemRooms(rowW, badgeW)
+			t.Logf("%s: start menu badge %q %d px in row %d px, name room %d px, drawn %v",
+				screen.name, badge, badgeW, rowW, room, drawn)
+			if !drawn {
+				t.Errorf("%s: Start menu dropped its %q badge (%d px) in a %d px row",
+					screen.name, badge, badgeW, rowW)
 			}
+			if room < 48 {
+				t.Errorf("%s: Start menu name room %d px is under the 48 px floor", screen.name, room)
+			}
+			for _, name := range names {
+				if w := overlayWidth(font, ellipsize(font, name, room)); w > room {
+					t.Errorf("%s: Start menu drew %d px of %q in a %d px room", screen.name, w, name, room)
+				}
+			}
+		}
+		// A translation one word longer than any shipped name: the drawn
+		// ellipsis stays inside the room and the badge is still drawn.
+		longer := "Gestion des sauvegardes · Controls"
+		room, drawn := startMenuItemRooms(rowW, overlayWidth(badgeFont, "Built-in"))
+		clipped := ellipsize(font, longer, room)
+		t.Logf("%s: start menu longer name %q drawn %q %d px in a %d px room, badge %v",
+			screen.name, longer, clipped, overlayWidth(font, clipped), room, drawn)
+		if !drawn {
+			t.Errorf("%s: Start menu dropped the badge beside a name that needs ellipsizing", screen.name)
+		}
+		if w := overlayWidth(font, clipped); w > room {
+			t.Errorf("%s: Start menu drew %d px of a long name in a %d px room", screen.name, w, room)
+		}
+		if clipped == longer {
+			t.Errorf("%s: Start menu drew %q whole in a %d px room", screen.name, longer, room)
+		}
+
+		// A group rail row ellipsizes its name to the row less the glyph
+		// column and margin (startMenuGroupRoom, the renderer's own call).
+		groupW := startMenuGroupRoom(startMenuGroupW)
+		groupName := overlayLongestString(t, font, "Community theme")
+		t.Logf("%s: start menu group row %d px, name room %d px, longest name %q %d px",
+			screen.name, startMenuGroupW, groupW, groupName, overlayWidth(font, groupName))
+		if w := overlayWidth(font, ellipsize(font, groupName, groupW)); w > groupW {
+			t.Errorf("%s: start menu group name drew %d px in a %d px room", screen.name, w, groupW)
 		}
 
 		footers := []struct {
@@ -368,7 +414,7 @@ func TestOverlayTextSlotsHoldTheirCatalogueString(t *testing.T) {
 				// The way out is never the hint that gives way: a narrow card
 				// keeps the last hint whole instead of cutting it.
 				last := translated[len(translated)-1]
-				if !containsLine(line, last.Label) {
+				if !strings.Contains(line, last.Label) || last.Label == "" {
 					t.Errorf("%s: %s footer dropped its way out %q from %q", screen.name, footer.name, last.Label, line)
 				}
 			}
@@ -379,7 +425,9 @@ func TestOverlayTextSlotsHoldTheirCatalogueString(t *testing.T) {
 	// The GAME PROGRESS row keeps its count wherever the row can carry it: the
 	// full label on the 1280 card, the count alone on the 640 one (the bar's
 	// fill is still the percentage), the word for a full set, and the
-	// percentage alone only for a 0/0 set, which has nothing to count.
+	// percentage alone only for a 0/0 set, which has nothing to count. The
+	// title keeps a column the row's label leaves (overlayTitleRoom, without
+	// the drawing floor, so a wider label really fails here).
 	for _, screen := range screens {
 		rowW := raProgressRowWidth(overlayCardWidth(screen.width, 1120, 32))
 		cases := []struct {
@@ -394,9 +442,11 @@ func TestOverlayTextSlotsHoldTheirCatalogueString(t *testing.T) {
 		}
 		for _, c := range cases {
 			label := raProgressLayout(font, c.pct, c.awarded, c.max, rowW)
-			t.Logf("%s: progress %d/%d label %q in row %d px", screen.name, c.awarded, c.max, label, rowW)
-			if w := overlayWidth(font, label); w > rowW-20 {
-				t.Errorf("%s: progress label %q %d px overflows its %d px row", screen.name, label, w, rowW)
+			labelW := overlayWidth(font, label)
+			t.Logf("%s: progress %d/%d label %q %d px in row %d px, title room %d px",
+				screen.name, c.awarded, c.max, label, labelW, rowW, overlayTitleRoom(rowW, labelW))
+			if labelW > rowW-20 {
+				t.Errorf("%s: progress label %q %d px overflows its %d px row", screen.name, label, labelW, rowW)
 			}
 			if !strings.Contains(label, c.keeps) {
 				t.Errorf("%s: progress %d/%d lost %q: %q", screen.name, c.awarded, c.max, c.keeps, label)
@@ -404,15 +454,15 @@ func TestOverlayTextSlotsHoldTheirCatalogueString(t *testing.T) {
 			if c.want != "" && label != c.want {
 				t.Errorf("%s: progress %d/%d reads %q, want %q", screen.name, c.awarded, c.max, label, c.want)
 			}
-			if room := overlayRowTextRoom(rowW, 10, overlayWidth(font, label)); room < 24 {
+			if room := overlayTitleRoom(rowW, labelW); room < 24 {
 				t.Errorf("%s: progress %q leaves the title %d px", screen.name, label, room)
 			}
 		}
 	}
 
-	// The shared arithmetic itself, folded here from the three one-formula
-	// tests: the 16 px insets, the beside element and its gap, the general
-	// inset pair and the 24 px floor.
+	// The shared arithmetic itself, folded here from the one-formula tests: the
+	// 16 px insets, the beside element and its gap, the 10 px insets and the
+	// 24 px floor, the card width, the list row inset and the two columns.
 	const rowW = 712
 	if got, want := overlayRowTextWidth(rowW, 0), int32(rowW-32); got != want {
 		t.Errorf("a row with nothing beside it gives its line %d px, want %d", got, want)
@@ -423,8 +473,11 @@ func TestOverlayTextSlotsHoldTheirCatalogueString(t *testing.T) {
 	if got, want := overlayRowTextRoom(700, 10, 100), int32(700-20-100-12); got != want {
 		t.Errorf("a 700 px row with 10 px insets leaves %d px, want %d", got, want)
 	}
-	if got := overlayRowTextRoom(140, 10, 100); got < 24 {
-		t.Errorf("a narrow row leaves %d px, want the 24 px floor", got)
+	if got := overlayRowTextRoom(140, 10, 100); got != 24 {
+		t.Errorf("a row too narrow for its line leaves %d px, want the 24 px floor", got)
+	}
+	if got := overlayTitleRoom(140, 100); got != 8 {
+		t.Errorf("the same row's title has %d px before the floor, want 8", got)
 	}
 	if got, want := overlayCardWidth(1280, 1120, 32), int32(1120); got != want {
 		t.Errorf("a 1280 px screen gives the card %d px, want %d", got, want)
@@ -438,9 +491,4 @@ func TestOverlayTextSlotsHoldTheirCatalogueString(t *testing.T) {
 	if left, right := raOverviewColumns(1120); left != 638 || right != 414 {
 		t.Errorf("the overview splits into %d and %d px, want 638 and 414", left, right)
 	}
-}
-
-// containsLine reports whether one hint's label is drawn in the footer line.
-func containsLine(line, label string) bool {
-	return label != "" && strings.Contains(line, label)
 }

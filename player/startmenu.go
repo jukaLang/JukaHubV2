@@ -607,13 +607,17 @@ func startMenuItemRowWidth(screenW int32) int32 {
 // usable name beside the badge leaves it out, rather than drawing the badge
 // over the name. Pure, so the table asks the renderer's own question.
 func startMenuItemRooms(rowW, badgeW int32) (nameRoom int32, badge bool) {
-	if badgeW <= 0 {
-		return overlayTextRoom(rowW, 46, 14, 0), false
-	}
-	if room := overlayTextRoom(rowW, 46, 14, badgeW); room >= 48 {
+	if room := overlayTextRoom(rowW, 46, 14, badgeW); badgeW > 0 && room >= 48 {
 		return room, true
 	}
 	return overlayTextRoom(rowW, 46, 14, 0), false
+}
+
+// startMenuGroupRoom is a group rail row's name room on a row of rowW: the
+// row less the 44 px glyph column on the left and an 8 px margin. The
+// renderer ellipsizes the group name to it. Pure.
+func startMenuGroupRoom(rowW int32) int32 {
+	return overlayTextRoom(rowW, 44, 8, 0)
 }
 
 func startMenuOrigin() (int32, int32) {
@@ -802,7 +806,7 @@ func renderStartMenu(renderer *sdl.Renderer, config *Config) {
 			}
 			drawStartMenuMark(renderer, config, font, startMenuGlyph(startMenuEntry{name: g.name}), g.icon,
 				rect.X+12, rect.Y, rect.H, ColorTextSecondary())
-			renderText(renderer, config, font, ellipsize(font, g.name, overlayTextRoom(rect.W, 44, 8, 0)),
+			renderText(renderer, config, font, ellipsize(font, g.name, startMenuGroupRoom(rect.W)),
 				ColorTextPrimary(), rect.X+44, rect.Y+(rect.H-int32(font.Height()))/2)
 		}
 		// The phone's pairing code fills the rail's free space under the

@@ -71,6 +71,16 @@ panel shows the invite: the device's address and a five-character code, such as
 `192.168.1.42:8320 H7KQ2`. Socket addresses are resolved on the LAN; nothing is
 uploaded anywhere and no account is needed.
 
+While the session is up, the world's top-right corner carries the chip —
+`H7KQ2 · 3 in the world` while hosting (the code, so it can be read out
+mid-dig), `In Alex's deck · 3 in the world` while joined, and nothing while
+playing alone — so whether the session is still up is never a guess. A host on
+their own reads `H7KQ2 · waiting for friends`, the same words as the sheet's
+hint: the count is named in one place, so the two cannot disagree. A long
+device name ellipsizes to the chip instead of running off the world, the chip
+never starts off the world's edge on a narrow page, and the ore chips
+underneath move down by its height so the two never share a line.
+
 **Join.** Open the same panel on the other handheld. Sessions on the same Wi-Fi
 are listed under the host's name with how many people are in the world, and
 **A** joins one. **Join with a code** types an address and code instead, for a
@@ -83,6 +93,15 @@ even after a restart. A join that does not work says why — nothing listening a
 that address, the host did not answer, no session with that code — and leaves a
 **Try again** row holding the invite that failed, so the address never has to be
 typed twice.
+
+Each row draws its value — the address and code, or a nearby room's name and
+count — whole at the right edge and gives the label only the room left beside
+it, at every row height, so no card size cuts the code; every row in one card
+sits in the same row layout, so a card never mixes a left label with a centred
+one. The invite `192.168.1.42:8320 H7KQ2` draws 212 px in a 592 px row at
+1280×720 and in a 560 px row at 640×480, the longest invite the sheet ships —
+`fe80::8c2d:71ff:fe13:9a4b:8320 K7QXZ` — holds its 329 px whole, and a long
+label becomes `Restore the world you were playing…` beside the whole address.
 
 **What is shared.**
 
@@ -166,7 +185,8 @@ The tiles are 16-pixel pixel art painted by code into one small atlas texture
 (no image files to ship) and scaled by whole multiples so they stay crisp. A
 frame is the sky with its day/night colours, the tiles, the players, water over
 them, a darkness pass that turns caves and nights dark and torches into light,
-the aim cursor, break particles and the hotbar.
+the aim cursor, break particles, the hotbar and — while a session is up — its
+chip in the top-right corner.
 
 The darkness pass used to ask every visible cell about every light — 40 × 20
 cells times every torch, each with a square root — which is the pass that got

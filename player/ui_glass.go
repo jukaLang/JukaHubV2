@@ -524,17 +524,9 @@ func drawGlassText(renderer *sdl.Renderer, config *Config, font *ttf.Font, text 
 // low-alpha tint (an author's or the theme's button colour), the glass surface,
 // Home's bloom and ring when focused, and a centred label.
 func drawGlassButton(renderer *sdl.Renderer, config *Config, rect sdl.Rect, label string, font *ttf.Font, tint sdl.Color, st glassState) {
-	if renderer == nil || rect.W <= 0 || rect.H <= 0 {
+	if !glassButtonFrame(renderer, rect, tint, st) {
 		return
 	}
-	radius := glassButtonRadius(rect.H)
-	if st.Focused && !st.Disabled {
-		drawGlassFocusGlow(renderer, rect)
-	}
-	if tint.A > 0 && !st.Disabled {
-		fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, radius, tint)
-	}
-	drawGlassSurface(renderer, rect, radius, st)
 	if font == nil || strings.TrimSpace(label) == "" {
 		return
 	}
@@ -553,6 +545,83 @@ func drawGlassButton(renderer *sdl.Renderer, config *Config, rect sdl.Rect, labe
 		color = WithAlpha(ColorTextTertiary(), 160)
 	}
 	drawGlassText(renderer, config, font, text, color, rect.X+(rect.W-tw)/2, rect.Y+(rect.H-th)/2)
+}
+
+// glassButtonFrame draws the chrome every glass button shares — the radius,
+// the low-alpha tint an author's colour leaves, the bloom when focused and the
+// surface — and answers whether there is anything to draw on. drawGlassButton
+// and drawGlassRow both go through it, so the two can never drift apart.
+func glassButtonFrame(renderer *sdl.Renderer, rect sdl.Rect, tint sdl.Color, st glassState) bool {
+	if renderer == nil || rect.W <= 0 || rect.H <= 0 {
+		return false
+	}
+	radius := glassButtonRadius(rect.H)
+	if st.Focused && !st.Disabled {
+		drawGlassFocusGlow(renderer, rect)
+	}
+	if tint.A > 0 && !st.Disabled {
+		fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, radius, tint)
+	}
+	drawGlassSurface(renderer, rect, radius, st)
+	return true
+}
+
+// glassRowTexts is where a row's label and its right-aligned value are drawn
+// in a row of rowW: the value first — its measured width, its right edge at
+// the row's inset — then the label in the room that leaves, less the gap. The
+// value is the row's reason to exist (an invite's address and code, or a
+// room's name), so it is ellipsized only when it cannot fit the row alone;
+// the label is the text that gives way. Pure, so the measured-text test asks
+// the same question the renderer answers.
+func glassRowTexts(font *ttf.Font, label, value string, rowW int32) (labelText string, labelX int32, valueText string, valueX int32) {
+	maxW := rowW - 2*SpaceSM
+	if font == nil || maxW <= 0 {
+		return "", 0, "", 0
+	}
+	if strings.TrimSpace(value) == "" {
+		return ellipsize(font, label, maxW), SpaceSM, "", 0
+	}
+	valueText = ellipsize(font, value, maxW)
+	vw, _ := measureText(font, valueText)
+	valueX = rowW - SpaceSM - int32(vw)
+	room := maxW - int32(vw) - SpaceMD
+	if room <= 0 {
+		// A value that fills the row: it keeps the row and the label waits.
+		return "", SpaceSM, valueText, valueX
+	}
+	return ellipsize(font, label, room), SpaceSM, valueText, valueX
+}
+
+// drawGlassRow is a glass button whose label keeps the room a right-aligned
+// value leaves, so the value is drawn whole and never cut with an ellipsis.
+// The session and chat sheets draw every row through it, so one card never
+// mixes a left label with a centred one; a row with no detail keeps its
+// label at the left.
+func drawGlassRow(renderer *sdl.Renderer, config *Config, rect sdl.Rect, label, value string, font *ttf.Font, st glassState) {
+	if !glassButtonFrame(renderer, rect, sdl.Color{}, st) {
+		return
+	}
+	if font == nil {
+		return
+	}
+	if config != nil {
+		label = substituteVars(label, config.Variables.Custom)
+		value = substituteVars(value, config.Variables.Custom)
+	}
+	labelText, labelX, valueText, valueX := glassRowTexts(font, label, value, rect.W)
+	labelColor, valueColor := ColorTextPrimary(), ColorTextSecondary()
+	if st.Disabled {
+		labelColor = WithAlpha(ColorTextTertiary(), 160)
+		valueColor = labelColor
+	}
+	_, th := measureText(font, "Ag")
+	y := rect.Y + (rect.H-th)/2
+	if valueText != "" {
+		drawGlassText(renderer, config, font, valueText, valueColor, rect.X+valueX, y)
+	}
+	if labelText != "" {
+		drawGlassText(renderer, config, font, labelText, labelColor, rect.X+labelX, y)
+	}
 }
 
 // glassButtonTint is the low-alpha wash an author's button colour leaves under

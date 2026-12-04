@@ -1628,7 +1628,7 @@ func raRenderOverview(renderer *sdl.Renderer, config *Config, font, med *ttf.Fon
 		if !strings.HasPrefix(strings.ToLower(playing), "playing") {
 			playing = "Playing: " + playing
 		}
-		renderText(renderer, config, font, ellipsize(font, playing, overlayTextRoom(panelW, 52, 60, 0)), ColorTextTertiary(), panelX+52, contentY+14+medH+4+smallH+4)
+		renderText(renderer, config, font, ellipsize(font, playing, raPresenceRoom(panelW)), ColorTextTertiary(), panelX+52, contentY+14+medH+4+smallH+4)
 	}
 	if loading || (cache.UpdatedAt == 0 && creds.complete()) {
 		label := "Syncing…"
@@ -1715,13 +1715,14 @@ func raRenderOverview(renderer *sdl.Renderer, config *Config, font, med *ttf.Fon
 			}
 			ww, _, _ := measureUIText(font, when)
 			whenW := int32(ww)
-			titleW := overlayTextRoom(r.W, 56, 12, whenW)
-			renderText(renderer, config, med, ellipsize(med, a.Title, titleW), ColorTextPrimary(), r.X+56, r.Y+6)
+			renderText(renderer, config, med, ellipsize(med, a.Title, raRecentTitleRoom(r.W, whenW)), ColorTextPrimary(), r.X+56, r.Y+6)
 			game := a.GameTitle
 			if a.ConsoleName != "" {
 				game += " · " + a.ConsoleName
 			}
-			renderText(renderer, config, font, ellipsize(font, game, titleW), ColorTextTertiary(), r.X+56, r.Y+6+medH+1)
+			// The game line has the row to itself: the time is on the title's
+			// line above it, so no relative time narrows this one.
+			renderText(renderer, config, font, ellipsize(font, game, raRecentTitleRoom(r.W, 0)), ColorTextTertiary(), r.X+56, r.Y+6+medH+1)
 			renderText(renderer, config, font, when, timeCol, r.X+r.W-12-whenW, r.Y+8)
 		}
 		if count > int(rows) {
@@ -1821,6 +1822,20 @@ func raOverviewColumns(panelW int32) (left, right int32) {
 func raRecentRowWidth(panelW int32) int32 {
 	left, _ := raOverviewColumns(panelW)
 	return left - 32
+}
+
+// raRecentTitleRoom is a RECENT UNLOCKS title's room inside a row of rowW
+// with a right-aligned relative time of besideW pixels: the row less its 56
+// px left inset and 12 px right inset (the row's own 16 px insets are already
+// outside rowW) and the 12 px gap. Pure.
+func raRecentTitleRoom(rowW, besideW int32) int32 {
+	return overlayTextRoom(rowW, 56, 12, besideW)
+}
+
+// raPresenceRoom is a profile card's rich-presence line room: the card less
+// the 52 px its name and title start at and the 60 px on the right. Pure.
+func raPresenceRoom(panelW int32) int32 {
+	return overlayTextRoom(panelW, 52, 60, 0)
 }
 
 func raRenderSettings(renderer *sdl.Renderer, config *Config, font, med *ttf.Font, x, y, w, h int32, creds raCredentials) {

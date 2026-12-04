@@ -180,8 +180,8 @@ func jlandSheetMessage() string {
 		return jlandNet.err
 	}
 	if jlandNet.active() {
-		if n := len(jlandNet.players); n > 0 {
-			return fmt.Sprintf("%d in the world", n)
+		if n := jlandSessionCount(jlandNet.hosting, len(jlandNet.players)); n != "" {
+			return n
 		}
 		return "In the session"
 	}
@@ -192,6 +192,30 @@ func jlandSheetMessage() string {
 		return "Looking for sessions nearby…"
 	}
 	return "Host a world for friends on this Wi-Fi"
+}
+
+// jlandSessionCount is how many people the session sheet's hint and the
+// world's chip both name: a host on their own is waiting for friends rather
+// than "1 in the world" — the room seats the host — and a joiner on their own
+// is one person in the world. Empty when the world has nobody. One owner, so
+// the sheet and the chip cannot disagree on the first frame of hosting.
+func jlandSessionCount(hosting bool, players int) string {
+	switch {
+	case players > 1:
+		return fmt.Sprintf("%d in the world", players)
+	case hosting:
+		return "waiting for friends"
+	case players == 1:
+		return "1 in the world"
+	}
+	return ""
+}
+
+// jlandSheetCardWidth is the width of a sheet's card in a view: the sheet's
+// 640 px cap, with 16 px of edge each side on a narrower view. The row width
+// is this less OverlayPadX each side.
+func jlandSheetCardWidth(view sdl.Rect) int32 {
+	return min(int32(640), view.W-32)
 }
 
 // jlandNearbyBusy reports whether a scan has been started and is still going.
@@ -652,7 +676,7 @@ func jlandDrawSheet(r *sdl.Renderer, config *Config, view sdl.Rect) {
 		msgH = int32(lines)*lineH + 14
 	}
 	hintH := int32(hintFont.Height()) + 18
-	cardW := min(int32(640), view.W-32)
+	cardW := jlandSheetCardWidth(view)
 	cardH := headerH + msgH + int32(len(jlandUI.rows))*rowH + int32(max(0, len(jlandUI.rows)-1))*gap + hintH + 8
 	if cardH > view.H-16 {
 		// A short view (the browser's page area): rows shrink instead of the
@@ -698,11 +722,13 @@ func jlandDrawSheet(r *sdl.Renderer, config *Config, view sdl.Rect) {
 			break
 		}
 		rect := sdl.Rect{X: card.X + OverlayPadX, Y: y, W: card.W - 2*OverlayPadX, H: rowH}
-		label := row.label
-		if row.detail != "" && rowH >= 44 {
-			label = row.label + "  ·  " + row.detail
-		}
-		drawGlassButton(r, config, rect, label, font, sdl.Color{}, glassState{Focused: i == jlandUI.focus})
+		// Every row through the row layout — the label at the left, the
+		// detail whole at the right — so one card never mixes a left label
+		// with a centred one. The detail is the row's reason to exist (the
+		// invite's address and code, or a room's name and count), so one
+		// ellipsized line is not allowed to cut it and no row height drops
+		// it whole.
+		drawGlassRow(r, config, rect, row.label, row.detail, font, glassState{Focused: i == jlandUI.focus})
 		jlandUI.rects[i] = rect
 		jlandUI.count++
 		y += rowH + gap

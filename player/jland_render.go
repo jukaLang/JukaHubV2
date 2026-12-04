@@ -19,9 +19,11 @@ package main
 import (
 	"math"
 	"strconv"
+	"strings"
 	"unsafe"
 
 	"github.com/veandco/go-sdl2/sdl"
+	"github.com/veandco/go-sdl2/ttf"
 )
 
 const (
@@ -964,6 +966,79 @@ func jlandDrawParticles(r *sdl.Renderer, vp jlandViewport) {
 
 // ── HUD ──────────────────────────────────────────────────────────────────
 
+// jlandSessionChipText is the world's session chip: the code friends type
+// while this device hosts, or whose world this is while it has joined, with
+// how many people are in it. The count comes from jlandSessionCount — the
+// same owner as the sheet's hint — so the world and the sheet cannot
+// disagree, not even on the first frame of hosting. Empty while playing
+// alone. Pure.
+func jlandSessionChipText(hosting, joined bool, room, code string, players int) string {
+	count := jlandSessionCount(hosting, players)
+	switch {
+	case hosting:
+		text := strings.TrimSpace(code)
+		if text == "" {
+			text = "Session"
+		}
+		if count == "" {
+			count = "waiting for friends"
+		}
+		return text + " · " + count
+	case joined:
+		room = strings.TrimSpace(room)
+		if room == "" {
+			room = "a friend's world"
+		}
+		if count == "" {
+			count = "1 in the world"
+		}
+		return "In " + room + " · " + count
+	}
+	return ""
+}
+
+// jlandSessionChipRoom is the width the session chip has in a world of
+// viewW: half the view, so it never reaches across to the ore chips, and
+// never wider than the view leaves beside its 12 px inset and 20 px of
+// padding — so even a narrow page (the browser's offline card) keeps the
+// chip inside the world rather than off its left edge. Pure.
+func jlandSessionChipRoom(viewW int32) int32 {
+	if viewW <= 0 {
+		return 0
+	}
+	return min(max(int32(120), viewW/2-12), max(0, viewW-40))
+}
+
+// jlandSessionChipRect is the session chip's box and the text it draws in a
+// view: right-aligned 12 px inside it and 12 px down from its top, with the
+// pill 20 px wider than the drawn text. No rect and no text while playing
+// alone (or with no font), so the HUD draws nothing rather than an empty
+// pill. One owner of the box, so the test can ask where the chip is.
+func jlandSessionChipRect(font *ttf.Font, view sdl.Rect) (sdl.Rect, string) {
+	if font == nil || view.W <= 0 || view.H <= 0 {
+		return sdl.Rect{}, ""
+	}
+	text := jlandSessionChipText(jlandNet.hosting, jlandNet.client != nil, jlandNet.roomName, jlandNet.code, len(jlandNet.players))
+	if text == "" {
+		return sdl.Rect{}, ""
+	}
+	text = ellipsize(font, text, jlandSessionChipRoom(view.W))
+	tw, th := measureText(font, text)
+	if tw <= 0 {
+		return sdl.Rect{}, ""
+	}
+	return sdl.Rect{X: view.X + view.W - 12 - int32(tw) - 20, Y: view.Y + 12, W: int32(tw) + 20, H: th + 10}, text
+}
+
+// jlandChipsTop is the y the ore chips start on in a view: below the session
+// chip when one is drawn, so the two never share a line. Pure.
+func jlandChipsTop(view sdl.Rect, chip sdl.Rect) int32 {
+	if chip.H > 0 {
+		return view.Y + 12 + chip.H + 6
+	}
+	return view.Y + 12
+}
+
 // jlandHotbarLayout places the hotbar at the bottom centre of the view and
 // returns the slot size, the gap and the bar's rect.
 func jlandHotbarLayout(view sdl.Rect, hudBottom int32) (int32, int32, sdl.Rect) {
@@ -1044,9 +1119,26 @@ func jlandDrawHUD(r *sdl.Renderer, config *Config, g *jlandGame, atlas *sdl.Text
 		}
 	}
 
+	// The session chip, top right: while this device hosts or has joined it
+	// names the code friends can type or whose world this is, with how many
+	// people are in it, so whether the session is still up is never a guess.
+	// A long room name ellipsizes to the chip rather than off the world, and
+	// the ore chips below move down by its height so the two never share a
+	// line.
+	chip, chipText := sdl.Rect{}, ""
+	if font := FontForRole(config, TypeLabel); font != nil {
+		chip, chipText = jlandSessionChipRect(font, view)
+		if chip.W > 0 {
+			_, th := measureText(font, chipText)
+			fillRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, WithAlpha(ColorBackground, 178))
+			strokeRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, 1, glassEdge())
+			renderText(r, config, font, chipText, WithAlpha(glassAccent(), 235), chip.X+10, chip.Y+(chip.H-th)/2)
+		}
+	}
+
 	// Ore found so far, top left; nothing until the first one.
 	if font := FontForRole(config, TypeLabel); font != nil {
-		x, y := view.X+12, view.Y+12
+		x, y := view.X+12, jlandChipsTop(view, chip)
 		for i, count := range g.Stats.Ores {
 			if count <= 0 {
 				continue

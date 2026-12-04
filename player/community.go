@@ -1218,7 +1218,9 @@ func renderCommunityPanel(renderer *sdl.Renderer, config *Config) {
 		labelY := r.Y + rowPad
 		valueY := labelY + smallH + 2
 		detailY := valueY + medH + 2
-		renderText(renderer, config, font, row.label, ColorTextSecondary(), r.X+16, labelY)
+		// The label has the value's whole line: a long translated label is
+		// ellipsized to the row rather than running under the value.
+		renderText(renderer, config, font, ellipsize(font, row.label, overlayRowTextWidth(r.W, 0)), ColorTextSecondary(), r.X+16, labelY)
 		// The hint shares the value's line, right-aligned: its own translated
 		// width is what the value has to leave room for, or a long value runs
 		// under the hint and past the card.
