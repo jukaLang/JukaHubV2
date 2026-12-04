@@ -41,19 +41,20 @@ package main
 // price of not touching every call site. A web form's button that is clipped
 // through ellipsize is translated the same way when its label is a key.
 //
-// The measurement sweep converted 321 of the 398 direct font.SizeUTF8 calls
-// (289 through the font parameter, 109 through other receivers such as
-// medFont and small), 321 now measure through measureUIText (the translated,
-// cached measureText path), so a centred, right-aligned, wrapped or
-// ellipsized translated label is laid out at the width it is drawn at. Of the
-// 77 raw calls that remain, 71 are content that must draw as written — web
-// page text, the PDF viewer, the editor, chat, file names, lyrics, terminal
-// and text-browser content, and measureTextRaw's own TTF call. 48 are marked
-// i18n-raw-content and 23 are the web renderer's webpage*.go files, content by
-// file. The other 6 are UI in the shared community.go (row hint, panel footer,
-// QR label, message, "Saved locally" line and footer), measured at English
-// width while drawn translated; they are the restated I18N-1 backlog task,
-// not content.
+// The measurement sweep converted every direct font.SizeUTF8 call that draws
+// interface text (289 through the font parameter, 109 through other receivers
+// such as medFont and small), so they measure through measureUIText (the
+// translated, cached measureText path) and a centred, right-aligned, wrapped
+// or ellipsized translated label is laid out at the width it is drawn at. The
+// last six were I18N-1 in the shared community.go — the Community panel's row
+// hint and footer, and the diagnostics QR panel's "Scan to download" label,
+// its no-link message, the "Saved locally" line and the footer — converted
+// with the rest. Of the 71 raw calls that remain, every one is content that
+// must draw as written: web page text, the PDF viewer, the editor, chat, file
+// names, lyrics, terminal and text-browser content, and measureTextRaw's own
+// TTF call — 48 marked i18n-raw-content and 23 the web renderer's
+// webpage*.go files, content by file. The guard counts 329 translated
+// measurement sites and those 71 raw ones, and nothing is exempt from it now.
 // TestNoUnmarkedRawTextMeasurement fails on a new unmarked call, and
 // TestTranslatedLabelMeasuresAndWrapsAtTranslatedWidth pins that a translated
 // label is measured and clipped at its translated width. The boot film

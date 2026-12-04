@@ -997,11 +997,8 @@ func handleCommunityWheel(y int32) bool {
 // communityPanelSize is the card's size. headerH is the measured title band
 // (the shared page header plus the gap under it) rather than a number this
 // function guesses, so the card and the bar drawn into it cannot disagree.
-func communityPanelSize(page communityPage, rowH, headerH int32) (int32, int32) {
-	panelW := int32(760)
-	if panelW > screenWidth-40 {
-		panelW = screenWidth - 40
-	}
+func communityPanelSize(page communityPage, rowH, headerH, noteH int32) (int32, int32) {
+	panelW := overlayCardWidth(screenWidth, 760, 40)
 	var panelH int32
 	if page == communityPageChangelog || page == communityPageBIOSDoctor ||
 		page == communityPageROMAudit || page == communityPageJournal || page == communityPageSteamAch ||
@@ -1012,7 +1009,9 @@ func communityPanelSize(page communityPage, rowH, headerH int32) (int32, int32) 
 			panelH = screenHeight - 40
 		}
 	} else {
-		panelH = headerH + int32(len(communityRows(appConfig)))*rowH + 34 + 34
+		// The privacy line's band (noteH) is part of the card, so a short list
+		// keeps every row on screen and still shows the sentence.
+		panelH = headerH + int32(len(communityRows(appConfig)))*rowH + noteH + 34 + 34
 		if panelH > screenHeight-20 {
 			panelH = screenHeight - 20
 		}
@@ -1084,7 +1083,10 @@ func renderCommunityPanel(renderer *sdl.Renderer, config *Config) {
 	header := UIPanelHeader(title, sub, "chat")
 	headerH := UIPanelHeaderBand(config, header, 9)
 
-	panelW, panelH := communityPanelSize(communityPanel.page, rowH, headerH)
+	// The privacy line's band is part of the card's height and of the band the
+	// rows scroll inside, so the card and the list cannot disagree about it.
+	noteH := smallH + 6
+	panelW, panelH := communityPanelSize(communityPanel.page, rowH, headerH, noteH)
 	panelX := (screenWidth - panelW) / 2
 	panelY := (screenHeight - panelH) / 2
 	communityPanelRect = sdl.Rect{X: panelX, Y: panelY, W: panelW, H: panelH}
@@ -1170,10 +1172,23 @@ func renderCommunityPanel(renderer *sdl.Renderer, config *Config) {
 	if communityPanel.cursor < 0 {
 		communityPanel.cursor = 0
 	}
-	rowW := panelW - 2*padX
-	communityRowRects = make([]sdl.Rect, len(rows))
-	// clip the scrolling content to the card body
-	clip := sdl.Rect{X: panelX, Y: panelY + headerH, W: panelW, H: panelH - headerH - 40}
+	rowW := overlayRowIn(panelW)
+	// The hit rects are reused frame to frame with every one zeroed
+	// (brwMenuRects' pattern): building the slice anew allocated on every
+	// frame at 30 fps, and an entry the frame does not draw must not keep
+	// last frame's target.
+	if cap(communityRowRects) < len(rows) {
+		communityRowRects = make([]sdl.Rect, len(rows))
+	}
+	communityRowRects = communityRowRects[:len(rows)]
+	for i := range communityRowRects {
+		communityRowRects[i] = sdl.Rect{}
+	}
+	// clip the scrolling content to the card body, keeping the privacy line's
+	// band above the footer: that sentence used to be drawn only when every
+	// row fitted, which never happened on the Smart Pro's 720-tall card with
+	// the hub's eleven rows.
+	clip := sdl.Rect{X: panelX, Y: panelY + headerH, W: panelW, H: panelH - headerH - 40 - noteH}
 	visible := int(clip.H / rowH)
 	if visible < 1 {
 		visible = 1
@@ -1204,6 +1219,14 @@ func renderCommunityPanel(renderer *sdl.Renderer, config *Config) {
 		valueY := labelY + smallH + 2
 		detailY := valueY + medH + 2
 		renderText(renderer, config, font, row.label, ColorTextSecondary(), r.X+16, labelY)
+		// The hint shares the value's line, right-aligned: its own translated
+		// width is what the value has to leave room for, or a long value runs
+		// under the hint and past the card.
+		hintW := int32(0)
+		if row.hint != "" {
+			w, _, _ := measureUIText(font, row.hint)
+			hintW = int32(w)
+		}
 		valueColor := ColorTextPrimary()
 		if row.action == communityActionTelemetry {
 			if telemetryOptedIn() {
@@ -1212,17 +1235,21 @@ func renderCommunityPanel(renderer *sdl.Renderer, config *Config) {
 				valueColor = ColorTextTertiary()
 			}
 		}
-		renderText(renderer, config, medium, row.value, valueColor, r.X+16, valueY)
+		renderText(renderer, config, medium,
+			ellipsize(medium, row.value, overlayRowTextWidth(r.W, hintW)), valueColor, r.X+16, valueY)
 		if row.detail != "" {
-			renderText(renderer, config, font, ellipsize(font, row.detail, r.W-180), ColorTextTertiary(), r.X+16, detailY)
+			// The detail has its own line, so it takes the whole row: the old
+			// `r.W-180` was a hint allowance from when the hint sat on this
+			// line and cut a long detail 148 px early.
+			renderText(renderer, config, font,
+				ellipsize(font, row.detail, overlayRowTextWidth(r.W, 0)), ColorTextTertiary(), r.X+16, detailY)
 		}
 		if row.hint != "" {
 			hintColor := ColorTextSecondary()
 			if focused {
 				hintColor = focusColor
 			}
-			hw, _, _ := font.SizeUTF8(row.hint)
-			renderText(renderer, config, font, row.hint, hintColor, r.X+r.W-int32(hw)-16, valueY)
+			renderText(renderer, config, font, row.hint, hintColor, r.X+r.W-hintW-16, valueY)
 		}
 	}
 	if len(rows) > visible {
@@ -1232,14 +1259,27 @@ func renderCommunityPanel(renderer *sdl.Renderer, config *Config) {
 	}
 	renderer.SetClipRect(nil)
 
-	if len(rows) <= visible {
-		noteY := panelY + headerH + int32(len(rows))*rowH + 2
-		note := "Off by default. Never includes designs, files, links or account data."
-		renderText(renderer, config, font, ellipsize(font, note, rowW), ColorTextTertiary(), panelX+padX, noteY)
-	}
+	// The privacy sentence explains the switch in the list, so it is drawn
+	// under the rows whether or not they all fit: the band above the footer is
+	// reserved for it, which is the same line a short list already drew.
+	noteY := panelY + headerH + int32(visible)*rowH + 2
+	note := "Off by default. Never includes designs, files, links or account data."
+	renderText(renderer, config, font, ellipsize(font, note, rowW), ColorTextTertiary(), panelX+padX, noteY)
 
-	footer := hintLine(FooterHint{"A", "Select"}, FooterHint{"B", "Close"})
-	fw, _, _ := font.SizeUTF8(footer)
+	// The footer names what the panel accepts: the list pages with L/R (and a
+	// keyboard's Page Up/Down and Home/End through hintKeyFor), which a D-pad
+	// device had no way to discover. The range gives way first on a narrow
+	// card: the way out outranks it.
+	hints := []FooterHint{{Button: "A", Label: "Select"}}
+	var droppable []FooterHint
+	if len(rows) > visible {
+		page := FooterHint{Button: "L / R", Label: fmt.Sprintf("Page %d-%d of %d",
+			communityPanel.scroll+1, communityPanel.scroll+visible, len(rows))}
+		hints, droppable = append(hints, page), []FooterHint{page}
+	}
+	hints = append(hints, FooterHint{Button: "B", Label: "Close"})
+	footer := overlayHintLine(font, panelW-2*padX, hints, droppable)
+	fw, _, _ := measureUIText(font, footer)
 	renderText(renderer, config, font, footer, ColorTextTertiary(),
 		panelX+(panelW-int32(fw))/2, panelY+panelH-30)
 }
@@ -1262,7 +1302,7 @@ func renderCommunityDiagnosticsQR(renderer *sdl.Renderer, config *Config, font, 
 		communityQRRect = qrRect
 		strokeRoundedRect(renderer, qrRect.X-3, qrRect.Y-3, qrRect.W+6, qrRect.H+6, 12, 3, installHighlight())
 		label := "Scan to download · link expires in 10 minutes"
-		w, _, _ := font.SizeUTF8(label)
+		w, _, _ := measureUIText(font, label)
 		renderText(renderer, config, font, label, ColorTextSecondary(), panelX+(panelW-int32(w))/2, labelY)
 		labelY += int32(font.Height()) + 8
 	} else {
@@ -1271,7 +1311,7 @@ func renderCommunityDiagnosticsQR(renderer *sdl.Renderer, config *Config, font, 
 			message = "No QR link is available. Connect to Wi-Fi and try again."
 		}
 		lines := wrapMeasured([]rune(message), panelW-2*padX, func(s string) int32 {
-			w, _, _ := font.SizeUTF8(s)
+			w, _, _ := measureUIText(font, s)
 			return int32(w)
 		})
 		for _, line := range lines {
@@ -1285,7 +1325,7 @@ func renderCommunityDiagnosticsQR(renderer *sdl.Renderer, config *Config, font, 
 			name = name[i+1:]
 		}
 		label := "Saved locally: " + name
-		w, _, _ := font.SizeUTF8(label)
+		w, _, _ := measureUIText(font, label)
 		renderText(renderer, config, font, ellipsize(font, label, panelW-2*padX), ColorTextTertiary(),
 			panelX+(panelW-int32(w))/2, labelY)
 	}
@@ -1293,7 +1333,7 @@ func renderCommunityDiagnosticsQR(renderer *sdl.Renderer, config *Config, font, 
 	if len(communityDiagnosticQR.qr) > 0 {
 		footer = hintLine(FooterHint{"A", "Enlarge"}, FooterHint{"B", "Back"})
 	}
-	fw, _, _ := medium.SizeUTF8(footer)
+	fw, _, _ := measureUIText(medium, footer)
 	renderText(renderer, config, medium, footer, ColorTextTertiary(),
 		panelX+(panelW-int32(fw))/2, panelY+panelH-30)
 }

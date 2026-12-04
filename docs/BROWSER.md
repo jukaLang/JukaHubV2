@@ -97,8 +97,15 @@ they were, and Select still opens the menu. The choice is the
 * Draw what modern pages are built from: SVG logos and icons (inline, as
   `<img>` files and in CSS backgrounds), pictures inside lines of text (README
   badges, emoji, the icon in a link), inline-block nav bars, pagination and
-  button rows side by side, real bold and monospace code, soft shadows and
-  round avatars, with every line set on one baseline.
+  button rows side by side, icon tiles and avatars drawn at the width and
+  height their CSS asks for, a sized pill whose label is too long keeping its
+  width while the label clips or takes an ellipsis (Tailwind's `truncate`) —
+  including a rounded pill, one inside an `opacity` group, one in a positioned
+  layer, one beside a float, one in a sticky/fixed bar and one in a table cell
+  — and a badge sized inside a sized button keeping its own, real bold and monospace
+  code, soft shadows and
+  inner shadows (the sunken well of a search field, an input's inner glow),
+  and round avatars, with every line set on one baseline.
   [CSS_SUPPORT.md](../player/CSS_SUPPORT.md) lists exactly what is drawn.
 * Decode a page's pictures in process — PNG, JPEG, GIF, BMP, SVG and WebP —
   so a WebP hero picture or card photo draws even where SDL_image has no

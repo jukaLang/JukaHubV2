@@ -9,6 +9,7 @@ package main
 // it works on every config without adding a scene to anyone's layout.
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/veandco/go-sdl2/sdl"
@@ -29,6 +30,22 @@ var themeCommunityPanel themeCommunityPanelState
 var themeCommunityRowRects []sdl.Rect
 
 var themeCommunityPanelRect sdl.Rect
+
+// themeCommunityVisible is the number of rows that fitted the last render. The
+// key and pad handlers page by it without needing a font. Render/event thread
+// only.
+var themeCommunityVisible = 5
+
+// themeCommunitySwatchColumn is a row's swatch column: a 16 px inset and four
+// 18 px swatches, after which the name, byline and detail draw.
+const themeCommunitySwatchColumn = 16 + 4*18
+
+// themeCommunityRowTextRoom is a theme row's text room: the row less that
+// column, a 16 px right margin and, when the byline shares its line, the hint
+// that is right-aligned on it.
+func themeCommunityRowTextRoom(rowW, besideW int32) int32 {
+	return overlayTextRoom(rowW, themeCommunitySwatchColumn, 16, besideW)
+}
 
 // openThemeCommunityPanel shows the library and starts (or reuses) the fetch.
 func openThemeCommunityPanel(config *Config) {
@@ -84,6 +101,49 @@ func themeCommunityMove(delta int) {
 	}
 }
 
+// themeCommunityPageStep is how many rows a page key moves: the rows that
+// fitted the last render, and at least one when the panel never rendered.
+// Pure.
+func themeCommunityPageStep() int {
+	if themeCommunityVisible < 1 {
+		return 1
+	}
+	return themeCommunityVisible
+}
+
+// themeCommunityPage moves the focus by whole screens: the list had only the
+// row steps, so a keyboard or a shoulder could not page a long gallery.
+func themeCommunityPage(delta int) {
+	themeCommunityMove(delta * themeCommunityPageStep())
+}
+
+// themeCommunityCursorTo moves the focus to one row without wrapping: Home and
+// End have to land on the first and the last theme, not on the row a wrap from
+// the cursor happens to pick.
+func themeCommunityCursorTo(index int) {
+	rows := themeCommunityRows()
+	if len(rows) == 0 || index < 0 || index >= len(rows) {
+		return
+	}
+	if themeCommunityPanel.cursor == index {
+		return
+	}
+	themeCommunityPanel.cursor = index
+	PlayNavSound()
+}
+
+// handleThemeCommunityWheel scrolls the gallery on the mouse wheel. The panel
+// had no wheel handler, so a theme past the visible rows could only be reached
+// with a D-pad (whose focus wraps): a mouse or a touchscreen had no way to
+// scroll, and nothing on the panel said more themes existed.
+func handleThemeCommunityWheel(y int32) bool {
+	if !themeCommunityPanel.open || y == 0 {
+		return false
+	}
+	themeCommunityMove(-int(y) * 3)
+	return true
+}
+
 // themeCommunityActivate installs the focused entry. A failure is reported in
 // the toast and leaves the installed themes untouched.
 func themeCommunityActivate(config *Config) {
@@ -120,6 +180,14 @@ func handleThemeCommunityKey(e *sdl.KeyboardEvent, config *Config) bool {
 		themeCommunityMove(-1)
 	case sdl.K_DOWN, sdl.K_RIGHT:
 		themeCommunityMove(1)
+	case sdl.K_PAGEUP:
+		themeCommunityPage(-1)
+	case sdl.K_PAGEDOWN:
+		themeCommunityPage(1)
+	case sdl.K_HOME:
+		themeCommunityCursorTo(0)
+	case sdl.K_END:
+		themeCommunityCursorTo(len(themeCommunityRows()) - 1)
 	case sdl.K_RETURN, sdl.K_SPACE, sdl.K_a:
 		themeCommunityActivate(config)
 	case sdl.K_x:
@@ -171,6 +239,10 @@ func ctrlThemeCommunity(e *sdl.ControllerButtonEvent, config *Config) bool {
 		themeCommunityToggleDetail()
 	case sdl.CONTROLLER_BUTTON_Y:
 		themeCommunityRefresh()
+	case sdl.CONTROLLER_BUTTON_LEFTSHOULDER:
+		themeCommunityPage(-1)
+	case sdl.CONTROLLER_BUTTON_RIGHTSHOULDER:
+		themeCommunityPage(1)
 	case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_BACK:
 		themeCommunityBack()
 	}
@@ -274,10 +346,7 @@ func renderThemeCommunityPanel(renderer *sdl.Renderer, config *Config) {
 	header := UIPanelHeader("Theme library", "Community themes from the generator gallery", "palette")
 	headerH := UIPanelHeaderBand(config, header, 9)
 
-	panelW := int32(880)
-	if panelW > screenWidth-40 {
-		panelW = screenWidth - 40
-	}
+	panelW := overlayCardWidth(screenWidth, 880, 40)
 	visible := len(entries)
 	if visible == 0 {
 		visible = 1
@@ -300,7 +369,7 @@ func renderThemeCommunityPanel(renderer *sdl.Renderer, config *Config) {
 	header = overlayHeaderOnCard(header, sdl.Rect{X: panelX, Y: panelY, W: panelW, H: panelH})
 	UIPageHeaderDraw(renderer, config, header)
 
-	rowW := panelW - 2*padX
+	rowW := overlayRowIn(panelW)
 	bandH := panelH - headerH - 68
 	maxRows := int(bandH / rowH)
 	if maxRows < 1 {
@@ -418,25 +487,44 @@ func renderThemeCommunityPanel(renderer *sdl.Renderer, config *Config) {
 			for j, swatch := range themeCommunitySwatches(entry) {
 				fillRoundedRect(renderer, r.X+16+int32(j)*18, labelY, 14, 14, 4, swatch)
 			}
-			textX := r.X + 16 + 4*18
+			// The name and the detail have the text column to themselves; the
+			// hint shares the byline's line, so only the byline leaves it room.
+			// The old fixed r.W-160 cut all three 56 px early and let a long
+			// byline run 44 px under the hint.
+			textX := r.X + themeCommunitySwatchColumn
+			textW := themeCommunityRowTextRoom(r.W, 0)
+			hint := themeCommunityRowHint(entry)
+			hw, _, _ := measureUIText(font, hint)
+			hintW := int32(hw)
 			name := strings.TrimSpace(entry.Name)
 			if name == "" {
 				name = entry.ID
 			}
-			renderText(renderer, config, font, ellipsize(font, name, r.W-160), ColorTextSecondary(), textX, labelY)
-			renderText(renderer, config, medium, ellipsize(medium, themeCommunityByline(entry), r.W-160), ColorTextPrimary(), textX, valueY)
+			renderText(renderer, config, font, ellipsize(font, name, textW), ColorTextSecondary(), textX, labelY)
+			renderText(renderer, config, medium, ellipsize(medium, themeCommunityByline(entry), themeCommunityRowTextRoom(r.W, hintW)), ColorTextPrimary(), textX, valueY)
 			detail := strings.TrimSpace(entry.Description)
 			if detail == "" {
 				detail = "Community theme"
 			}
-			renderText(renderer, config, font, ellipsize(font, detail, r.W-160), ColorTextTertiary(), textX, detailY)
-			hint := themeCommunityRowHint(entry)
+			renderText(renderer, config, font, ellipsize(font, detail, textW), ColorTextTertiary(), textX, detailY)
 			hintColor := ColorTextSecondary()
 			if focused {
 				hintColor = focusColor
 			}
-			hw, _, _ := measureUIText(font, hint)
-			renderText(renderer, config, font, hint, hintColor, r.X+r.W-int32(hw)-16, valueY)
+			renderText(renderer, config, font, hint, hintColor, r.X+r.W-hintW-16, valueY)
+		}
+	}
+
+	// The list pages like the Community hub's and the Curation Hub's: the
+	// gallery had no scrollbar, no page range and no wheel handler, so a theme
+	// past the visible rows was unreachable with a mouse or touch. A theme's
+	// own page is not a list, so neither is drawn over its picture.
+	if !themeCommunityPanel.detail {
+		themeCommunityVisible = maxRows
+		if len(entries) > maxRows {
+			thumbFrac := float64(maxRows) / float64(len(entries))
+			scrollFrac := float64(scroll) / float64(len(entries)-maxRows)
+			drawScrollbar(renderer, panelX+panelW-12, panelY+headerH+4, 4, panelH-headerH-68-8, thumbFrac, scrollFrac)
 		}
 	}
 
@@ -444,10 +532,20 @@ func renderThemeCommunityPanel(renderer *sdl.Renderer, config *Config) {
 	note := "Installs as a theme file in themes/ — built-in palettes are never replaced."
 	renderText(renderer, config, font, ellipsize(font, note, rowW), ColorTextTertiary(), panelX+padX, noteY)
 
-	footer := hintLine(FooterHint{"A", "Install"}, FooterHint{"X", "Details"}, FooterHint{"Y", "Refresh"}, FooterHint{"B", "Close"})
+	refresh := FooterHint{Button: "Y", Label: "Refresh"}
+	hints := []FooterHint{{Button: "A", Label: "Install"}, {Button: "X", Label: "Details"}, refresh}
+	wayOut := "Close"
+	droppable := []FooterHint{refresh}
 	if themeCommunityPanel.detail {
-		footer = hintLine(FooterHint{"A", "Install"}, FooterHint{"D-Pad", "Next theme"}, FooterHint{"B", "Back"})
+		hints = []FooterHint{{Button: "A", Label: "Install"}, {Button: "D-Pad", Label: "Next theme"}}
+		wayOut, droppable = "Back", nil
+	} else if len(entries) > maxRows {
+		page := FooterHint{Button: "L / R", Label: fmt.Sprintf("Page %d-%d of %d", scroll+1, scroll+maxRows, len(entries))}
+		hints = append(hints, page)
+		droppable = []FooterHint{refresh, page}
 	}
+	hints = append(hints, FooterHint{Button: "B", Label: wayOut})
+	footer := overlayHintLine(font, panelW-2*padX, hints, droppable)
 	fw, _, _ := measureUIText(font, footer)
 	renderText(renderer, config, font, footer, ColorTextTertiary(),
 		panelX+(panelW-int32(fw))/2, panelY+panelH-30)

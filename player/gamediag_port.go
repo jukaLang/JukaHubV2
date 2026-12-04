@@ -357,13 +357,15 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 	// (stock TrimUI's launch_balanced.sh ends in `/bin/sh "$@"`), so the bash
 	// note does not cover the port's own script (JH-AN6U7W: OldBits Hub's
 	// `export -f`).
-	goodBash, fwLauncher := false, false
+	goodBash, fwLauncher, handoff := false, false, false
 	for _, n := range notes {
 		switch {
 		case strings.HasPrefix(n, "bash: the firmware's"), strings.HasPrefix(n, "bash: JukaHub's"):
 			goodBash = true
 		case strings.HasPrefix(n, "through the firmware's Ports launcher "):
 			fwLauncher = true
+		case strings.HasPrefix(n, oldBitsHandoffNote):
+			handoff = true
 		}
 	}
 	// The first line of each cause, and what the lines name.
@@ -658,8 +660,19 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 			// a bad install, which is why this does not lead with a reinstall.
 			// The game's own log travels in this report already; its own support
 			// is where the code can be read (JH-BVDGYW: Futurama's "#5532").
+			if handoff {
+				// The launch closed JukaHub while the game ran, and that is the
+				// one thing this start does that the Hub's own menu does not: the
+				// player can put it aside in JukaHub itself, without OldBits Hub,
+				// so the card says how (JH-R7FADN).
+				detail += " This launch closed JukaHub while the game ran (the hand-off note above):" +
+					" start it once more with Settings → Games & emulators → Heavy-game boost" +
+					" off, which starts it beside JukaHub. If it starts there, the hand-off is" +
+					" what it refuses; if it refuses there too, OldBits Hub's own menu is the" +
+					" next check."
+			}
 			detail += " If it starts from OldBits Hub's own menu, the Hub gives the game something" +
-				" JukaHub's launch does not — send this report, whose log is the game's own." +
+				" JukaHub's launch does not — send this report, whose log holds the launcher's own output." +
 				" If the Hub's own menu refuses it the same way, update it in OldBits Hub first" +
 				" (its Library marks a newer build of a game that was fixed), and if it still" +
 				" stops, OldBits' own Report a problem screen sends the code and the game's last" +

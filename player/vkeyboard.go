@@ -81,6 +81,8 @@ const (
 	vkTargetPlaylist        // audio player: name for a saved queue
 	vkTargetGroqKey         // Keyboard settings: the Groq API key voice typing uses
 	vkTargetBrowserURL      // Settings → Browser: the home page or a custom search address
+	vkTargetJLand           // JukaLand: the session invite (address and code)
+	vkTargetJLandChat       // JukaLand: a message for the session's chat
 )
 
 // podcastFeedInput holds the feed URL while it is being typed. It is only read
@@ -210,8 +212,11 @@ func vkOpenProgressAt(now uint64) float64 {
 // current layout (vklayouts.go); the digits row and the bottom row are shared.
 func vkRows() [][]string {
 	chat := vkTarget == vkTargetChat
+	// A message field's action key says SEND; only the Chat screen's own field
+	// carries the Ask AI key.
+	sending := chat || vkTarget == vkTargetJLandChat
 	action := "ENTER"
-	if chat {
+	if sending {
 		action = "SEND"
 	}
 	layout := vkCurrentLayout()
@@ -965,6 +970,10 @@ func vkCurrentText() string {
 		return feArchivePass.buffer
 	case vkTargetBrowserURL:
 		return brwPref.buffer
+	case vkTargetJLand:
+		return jlandUI.input
+	case vkTargetJLandChat:
+		return jlandUI.draft
 	}
 	return inputTextBuffer
 }
@@ -990,6 +999,10 @@ func vkSetText(text string, config *Config) {
 		tvSetQuery(text)
 	case vkTargetParty:
 		partyUI.input = text
+	case vkTargetJLand:
+		jlandUI.input = text
+	case vkTargetJLandChat:
+		jlandUI.draft = text
 	case vkTargetRA:
 		raPanel.input = text
 	case vkTargetMusic:
@@ -1274,6 +1287,10 @@ func vkTitle() string {
 		// The party target also carries the tool screens' text fields (a bug
 		// report's title and description); partyui.go names the field.
 		return partyVKTitle()
+	case vkTargetJLand:
+		return "JOIN A SESSION"
+	case vkTargetJLandChat:
+		return "SESSION CHAT"
 	case vkTargetRA:
 		if raPanel.edit == raEditAPIKey {
 			return "WEB API KEY"
@@ -1442,6 +1459,10 @@ func vkPlaceholder() string {
 		return "Search channels"
 	case vkTargetParty:
 		return partyVKPlaceholder()
+	case vkTargetJLand:
+		return "192.168.1.7:8320 ABC12"
+	case vkTargetJLandChat:
+		return "Say something to the world"
 	case vkTargetRA:
 		if raPanel.edit == raEditAPIKey {
 			return "32 letters or digits"
@@ -2906,6 +2927,13 @@ func vkSubmit(config *Config, askAI bool) {
 	case vkTargetParty:
 		vkCloseKeyboard()
 		partySubmitInput(text)
+	case vkTargetJLand:
+		vkCloseKeyboard()
+		jlandJoinSubmit(text)
+	case vkTargetJLandChat:
+		vkSetText("", config)
+		vkCloseKeyboard()
+		jlandChatSubmit(text)
 	case vkTargetMusic:
 		vkCloseKeyboard()
 		if !musicSearchPlay() {

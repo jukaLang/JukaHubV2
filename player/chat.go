@@ -2084,10 +2084,12 @@ func postChatMessage(sender, text string, mirror bool) {
 }
 
 // postChatMessageFiles is postChatMessage for a message that carries files
-// (attached on this device, so each has a Path); they go up with it.
-func postChatMessageFiles(sender, text string, files []ChatFile, mirror bool) {
+// (attached on this device, so each has a Path); they go up with it. It
+// returns the message's id, which is what its Discord copy is known by while
+// it waits to be sent (0-message: nothing was added).
+func postChatMessageFiles(sender, text string, files []ChatFile, mirror bool) string {
 	if strings.TrimSpace(text) == "" && len(files) == 0 {
-		return
+		return ""
 	}
 	msg := newChatMessage(sender, text)
 	msg.Files = files
@@ -2108,6 +2110,7 @@ func postChatMessageFiles(sender, text string, files []ChatFile, mirror bool) {
 		chatDiscordWanted.Store(true)
 		chatOutboxPoke()
 	}
+	return msg.ID
 }
 
 // isLocalChatSender reports whether a sender name is this device's user (the

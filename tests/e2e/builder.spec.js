@@ -525,6 +525,57 @@ test("the ask dialog traps the keyboard and Escape returns focus to its opener",
   expect(await page.evaluate(() => Object.keys(variables))).toEqual(variablesBefore);
 });
 
+// Clear All is "start over": the cleared project is what the next open must
+// restore. The shipped jukaconfig.json used to win over the auto-save, so a
+// reload brought the demo back over the cleared project, with no Undo left.
+test("a reload after Clear All keeps the cleared project", async ({ page }) => {
+  // Wait for the shipped design first, or its own load could land after this
+  // test's project and replace it.
+  await page.waitForFunction(() => typeof scenes === "object" && Object.keys(scenes).length > 5);
+  await page.evaluate(() => {
+    loadJukaApp({ Width: 1280, Height: 720, scenes: [
+      { name: "Mine", elements: [{ type: "button", text: "A", x: 20, y: 20, width: 100, height: 40 }] },
+      { name: "Other", elements: [] },
+    ] });
+  });
+  await page.waitForTimeout(700); // past the 500 ms autosave debounce
+  await page.locator("#clearButton").click();
+  await page.locator("#askConfirm").click();
+  await page.waitForTimeout(700);
+
+  await page.reload();
+  await page.waitForSelector("#canvas");
+  await page.waitForFunction(() => typeof buildEditorConfig === "function" && Object.keys(scenes).length > 0);
+  const names = await page.evaluate(() => Object.keys(scenes));
+  expect(names, "the reload restored the cleared project").toEqual(["Scene 1"]);
+  await page.waitForFunction(() => document.getElementById("validateCount").textContent !== "0");
+});
+
+// A reload is a load: it has to leave the design's own device Background on
+// the canvas, its Background path in the field and its count on the Check
+// badge, as loadJukaApp did and loadAutoSave did not.
+test("a reload restores the design's paint, Background field and Check count", async ({ page }) => {
+  await page.waitForFunction(() => typeof scenes === "object" && Object.keys(scenes).length > 5);
+  await page.evaluate(() => {
+    loadJukaApp({ Width: 1280, Height: 720, Background: "#0f1115",
+      variables: { backgroundImage: "/mnt/SDCARD/wall.png" },
+      scenes: [{ name: "Mine", elements: [{ type: "button", text: "A", x: 20, y: 20, width: 100, height: 40 }] }] });
+  });
+  await page.waitForTimeout(700); // past the 500 ms autosave debounce
+  await page.reload();
+  await page.waitForSelector("#canvas");
+  await page.waitForFunction(() => typeof buildEditorConfig === "function" && Object.keys(scenes).length > 0);
+  const after = await page.evaluate(() => ({
+    scenes: Object.keys(scenes),
+    paint: document.getElementById("canvas").style.backgroundColor,
+    field: document.getElementById("backgroundPathInput").value,
+  }));
+  expect(after.scenes, "the edited design is back").toEqual(["Mine"]);
+  expect(after.paint, "the design's own device Background is painted").toBe("rgb(15, 17, 21)");
+  expect(after.field, "the Background field shows the restored path").toBe("/mnt/SDCARD/wall.png");
+  await page.waitForFunction(() => document.getElementById("validateCount").textContent !== "0");
+});
+
 // Every Inspector panel is a phone surface too: nothing may be pushed off the
 // side of a 360px screen or make the page scroll sideways.
 test("all three Inspector panels fit a 360px phone", async ({ page }) => {

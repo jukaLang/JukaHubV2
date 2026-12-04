@@ -1,0 +1,191 @@
+# JukaLand
+
+JukaLand is the small block-building game that ships inside JukaHub: a side-on
+world of grass, stone, caves and ore that you walk around, dig into and build
+on. It is also what the browser shows when a page will not load, so there is
+something to do while the Wi-Fi comes back.
+
+- **The world** is one 160 × 64 tile world per device, generated from a seed and
+  saved in `jukauser.json` as you play (every few seconds after a change, when
+  you leave the screen, and when the app shuts down).
+- **Building is creative** — every block is always available — so the game is
+  about what you make, not about grinding for it.
+- **A session** shares the host's world with up to seven friends on the same
+  Wi-Fi, with block changes and positions live, and a chat that can also reach
+  the JukaHub Discord channel.
+
+## Controls
+
+<p align="center">
+  <img src="assets/controls.svg" width="960" alt="Control cheat sheet">
+</p>
+
+| Button | Action |
+|---|---|
+| D-pad | Move |
+| A | Jump |
+| Y | Mine the aimed block |
+| X | Build with the selected block |
+| L1 / R1 | Previous / next block |
+| Up / Down | Aim up and down the dial around you |
+| Left / Right | Turn around |
+| Left stick | Walk; click to put the aim dial back |
+| Right stick | Move the aim cursor freely |
+| **R3** | The session sheet: host, join, chat |
+| Start | Pause sheet (Resume, Multiplayer, New world, Leave) |
+| B | Leave JukaLand |
+
+| Key | Action |
+|---|---|
+| A / D, Left / Right | Walk |
+| Space / W | Jump |
+| F | Mine |
+| E | Build |
+| 1–0 | Pick a block |
+| Up / Down | Aim |
+| Z / C | Previous / next block |
+| Tab | Mine / Build for the mouse's left button |
+| **T** | Session chat |
+| **M** | Session sheet |
+| P | Pause |
+| Esc | Leave |
+
+With a mouse or a finger: hovering aims, a left press mines (or builds while
+the **Build** switch is on), a right press builds, and a press out of reach
+walks the character there and jumps the steps on the way. The hotbar and the
+Mine / Build switch answer their own taps.
+
+Digging, building and finding ore each have a sound of their own — an earthy
+thunk, a wooden tap and a two-note chime — rather than borrowing the menu's
+clicks. They follow the app's interface-sound switch and volume, and Quiet Mode
+silences them like everything else.
+
+## Multiplayer: one world, several players
+
+*For now there is a single world per host.* Hosting shares the world you are
+already in — the same world you dig in alone, saved to the same card — and
+every friend who joins lands in it.
+
+**Host.** **Start → Multiplayer → Host a session** (or **R3**, **M**). The
+panel shows the invite: the device's address and a five-character code, such as
+`192.168.1.42:8320 H7KQ2`. Socket addresses are resolved on the LAN; nothing is
+uploaded anywhere and no account is needed.
+
+**Join.** Open the same panel on the other handheld. Sessions on the same Wi-Fi
+are listed under the host's name with how many people are in the world, and
+**A** joins one. **Join with a code** types an address and code instead, for a
+network where broadcasts are filtered; a bare five-character code is looked up
+among the sessions nearby.
+
+**Getting back in.** The panel remembers the last session this device joined: a
+**Join again** row carries its address and code and joins it with one press,
+even after a restart. A join that does not work says why — nothing listening at
+that address, the host did not answer, no session with that code — and leaves a
+**Try again** row holding the invite that failed, so the address never has to be
+typed twice.
+
+**What is shared.**
+
+- **Blocks.** Your press is applied at once and sent to the host; the host checks
+  that your character could reach the block, applies it and numbers it, and
+  every device applies it in the same order. Bedrock cannot be broken and no one
+  may place it. A block the host refuses (two people reaching for the same cell,
+  a character that has moved on) makes the joiner load the world again, so no
+  one drifts.
+- **Positions.** Everyone's character is drawn in their own colour with their
+  name above it. People who have gone quiet for twelve seconds drop out of the
+  world and the player count.
+- **The clock.** The host's day and night is the session's, so everyone sees the
+  same dusk.
+- **Coming and going.** A friend walking in gets a soft two-note ping from the
+  game's own sound family (so the interface-sounds switch, the volume and Quiet
+  Mode govern it) and a `Session: … joined the world` line in the feed. Leaving
+  adds a quiet line and no sound at all.
+
+**Leaving.** **Leave the session** puts your own world back exactly as you left
+it — joining never overwrites your world — and a host who stops hosting keeps
+the world, including the blocks friends placed in it.
+
+A session ends when the game is left (B, the header's Back pill, the Start
+menu, or navigating away from the browser's offline card). The listener is plain
+HTTP on the LAN, guarded by the code and a random member ID; it is not built to
+be exposed to the internet, and joining across networks needs a port forward on
+the session port (8320 by default).
+
+| Variable | Effect |
+|---|---|
+| `JUKAHUB_JLAND_PORT` | Session port (default `8320`) |
+| `JUKAHUB_JLAND_DISCOVERY_PORT` | UDP port hosts answer scans on (default the session port + 1) |
+
+## Chat
+
+JukaLand's chat is the session's chat, and it is also the JukaHub Discord
+channel: the app already ships a Community channel for the **Chat** screen, so
+the same conversation is used in game.
+
+- **T** (or the **Chat** row on the session sheet) opens the chat: the last few
+  lines, **Say something…** for the on-screen keyboard, a quick phrase a pad can
+  send with one press, and the **Discord chat** row.
+- **Discord chat: On** (the default) posts what you say to the community channel
+  as well, and shows what the channel says back in the world, marked with `#`.
+  Turn it off and the conversation stays between the players in the session.
+- Messages are capped at 120 characters, control characters are stripped, and
+  one player may send at most one message every 0.6 seconds.
+- The last few lines also appear in the corner of the world for twenty seconds
+  after they arrive, so you do not have to open a sheet mid-dig.
+- Saying something never waits for Discord. The line is in the world at once
+  and the channel's copy is queued behind it, so the corner feed shows it as
+  `(sending…)` until Discord takes it and `(not sent)` if it does not. A post
+  that times out, is rate-limited (429) or gets a server error keeps its place
+  and is tried a few times with a growing wait; after that the line says it was
+  not sent and stays in the session. With no network it simply waits in the
+  Chat screen's queue, as a message typed there does.
+- The switch governs everything that has not reached Discord yet: turning it
+  off stops new in-game lines being posted and stops reading the channel, and a
+  line still in the queue — or waiting out a rate limit — is held, still shown
+  as `(sending…)`, rather than posted or marked unsent. Turn it back on and the
+  held line is posted once. Only a post already on the wire when the switch
+  goes off is allowed to finish.
+- A line that was not sent can be posted again without retyping it: the chat
+  sheet grows a **Retry: …** row that names the line, queues it afresh and
+  wakes the sender.
+- Everything drawn is folded the same way, whichever way it arrived — a friend's
+  line from the session, or a message from the channel. A line break becomes a
+  space, control characters are dropped, and a long message is cut to 120
+  characters, so a wall of text cannot push the corner feed or the sheet's rows
+  across the HUD. Sender names are cut to 24.
+
+Nothing about the chat needs a Discord account: the channel is the same one the
+**Chat** screen uses, and if it cannot be reached a message waits in the Chat
+tab's queue (marked *Pending*) and goes out when it can, exactly as a message
+typed on that screen would.
+
+## How a frame is drawn
+
+The tiles are 16-pixel pixel art painted by code into one small atlas texture
+(no image files to ship) and scaled by whole multiples so they stay crisp. A
+frame is the sky with its day/night colours, the tiles, the players, water over
+them, a darkness pass that turns caves and nights dark and torches into light,
+the aim cursor, break particles and the hotbar.
+
+The darkness pass used to ask every visible cell about every light — 40 × 20
+cells times every torch, each with a square root — which is the pass that got
+slow once a world had torches in it. It now builds a light map once a frame:
+each torch walks its own radius into a reused buffer and every other cell is
+just the sky's arithmetic. Blocks over dry ground also skip the second pass that
+puts water over the players. Both are measured in `player/jland_perf_test.go`
+(`go test -bench JlandLightPass ./player`) and the light map is checked cell by
+cell against the old formula, so the picture does not change.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `player/jland_world.go` | the world, its generator, physics, lighting and save format — no SDL |
+| `player/jland_render.go` | the atlas and everything drawn |
+| `player/jland_input.go` | the session (input, camera, autosave) |
+| `player/jland_net.go` | the session's rules: players, the numbered edit log, chat |
+| `player/jland_transport.go` | the LAN server, client and discovery |
+| `player/jland_session.go` | the live session: polling, applying, the Discord mirror |
+| `player/jland_session_ui.go` | the session and chat sheets, and their keyboard |
+| `player/jukaland.go` | the JukaLand screen and its pause sheet |

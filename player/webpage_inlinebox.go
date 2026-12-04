@@ -35,6 +35,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/veandco/go-sdl2/sdl"
+	"github.com/veandco/go-sdl2/ttf"
 )
 
 // webInlineChip is how an inline box paints around its text, in layout
@@ -48,6 +49,9 @@ type webInlineChip struct {
 	border      [4]int32
 	borderColor sdl.Color
 	block       bool
+	// opacity is the group fade the box's fill and border paint at, so a chip
+	// inside a translucent group is translucent over what is behind it.
+	opacity float64
 }
 
 // hasBorder reports a chip with at least one visible border edge.
@@ -221,7 +225,7 @@ func webRunChip(st *webStyle, baseSize float64, doc *webDocument) webInlineChip 
 		scale = 1
 	}
 	px := func(css float64) int32 { return int32(math.Round(math.Max(0, css) * scale)) }
-	c := webInlineChip{radius: px(st.Radius), block: st.DisplayInlineBlock}
+	c := webInlineChip{radius: px(st.Radius), block: st.DisplayInlineBlock, opacity: webPaintOpacity(*st)}
 	for side := 0; side < 4; side++ {
 		if w := webInlineBorderSide(st, side); w > 0 {
 			c.border[side] = max(px(w), 1)
@@ -265,26 +269,98 @@ func webInlineInsets(run *webRun, baseSize float64) int32 {
 	return int32(math.Round((run.Lead + run.Trail) * baseSize / 16))
 }
 
+// webInlineBoxWidth is an inline-block box's declared width in layout pixels,
+// and whether it is a border-box width (padding and border inside it). `width`
+// wins over `min-width`, which raises it, and `max-width` caps both; a
+// percentage is of the containing block's width — which for a box on a line is
+// the block's content width, exactly as CSS resolves it; contentW is that width
+// in layout pixels, so it is taken back to CSS px before a percentage is
+// resolved. haveOuter is the box's measured width with its padding and border:
+// a box with no width of its own is still capped by `max-width` once its
+// content grows past it, as a browser caps it. 0 means the box is as wide as its
+// content.
+func webInlineBoxWidth(st *webStyle, baseSize, contentW float64, haveOuter int32) (int32, bool) {
+	if st == nil || baseSize <= 0 {
+		return 0, false
+	}
+	scale := baseSize / 16
+	length := func(px, pct float64) float64 {
+		if pct > 0 && contentW > 0 {
+			return contentW / scale * pct / 100
+		}
+		if px > 0 {
+			return px
+		}
+		return 0
+	}
+	w := length(st.Width, st.WidthPct)
+	if floor := length(st.MinWidth, st.MinWidthPct); floor > w {
+		w = floor
+	}
+	if cap := length(st.MaxWidth, st.MaxWidthPct); cap > 0 && w > cap {
+		w = cap
+	}
+	if w <= 0 && haveOuter > 0 {
+		if cap := length(st.MaxWidth, st.MaxWidthPct); cap > 0 && haveOuter > int32(math.Round(cap*scale)) {
+			w = cap
+		}
+	}
+	if w <= 0 {
+		return 0, false
+	}
+	px := int32(math.Round(w * scale))
+	if px < 0 {
+		px = 0
+	}
+	return px, st.BoxSizing == 1
+}
+
+// webInlineCloseRun is how many runs the inline-block box that opens at runs[0]
+// spans, counting the boxes nested in it: the run where its own open is closed
+// by nesting depth, so a badge inside a button closes the badge first. 0 when
+// its end is not among the next limit runs.
+func webInlineCloseRun(runs []webRun, limit int) int {
+	depth := 0
+	for i := range runs {
+		if i >= limit {
+			return 0
+		}
+		if runs[i].OpensChip {
+			depth++
+		}
+		if runs[i].ClosesChip {
+			depth--
+			if depth <= 0 {
+				return i + 1
+			}
+		}
+	}
+	return 0
+}
+
 // inlineBlockSpan measures the inline-block box that opens at runs[0], in
-// layout pixels: its edges and the words of every run up to the one that
-// closes it, one space apart. n is how many runs it spans; 0 when its end is
-// not among the next few runs (a box that is not short enough to keep whole).
-func (l *webLayouter) inlineBlockSpan(runs []webRun) (width int32, n int) {
+// layout pixels: outer is its padding and border with the words of every run up
+// to the one that closes it, one space apart, and inner is those words alone.
+// n is how many runs it spans, the boxes nested in it included; 0 when its end
+// is not among the next limit runs (a box that is not short enough to keep
+// whole).
+func (l *webLayouter) inlineBlockSpan(runs []webRun, limit int) (outer, inner int32, n int) {
+	closeRun := webInlineCloseRun(runs, limit)
+	if closeRun == 0 {
+		return 0, 0, 0
+	}
 	scale := l.baseSize / 16
 	if scale <= 0 {
 		scale = 1
 	}
-	for i := range runs {
-		if i >= 16 {
-			break
-		}
+	for i := 0; i < closeRun; i++ {
 		run := &runs[i]
 		if run.Image != nil {
-			return 0, 0
+			return 0, 0, 0
 		}
 		font := l.styledFont(run.Style)
 		if font == nil {
-			return 0, 0
+			return 0, 0, 0
 		}
 		text := webTransformWord(strings.Join(strings.Fields(run.Text), " "), run.Style.Transform)
 		if text != "" {
@@ -293,19 +369,134 @@ func (l *webLayouter) inlineBlockSpan(runs []webRun) (width int32, n int) {
 			}
 			w, _, err := font.SizeUTF8(text)
 			if err != nil {
-				return 0, 0
+				return 0, 0, 0
 			}
-			width += int32(w)
+			outer += int32(w)
+			inner += int32(w)
 			if ls := int32(math.Round(run.Style.LetterSpacing * scale)); ls != 0 {
-				width += ls * int32(max(utf8.RuneCountInString(text)-1, 0))
+				lsW := ls * int32(max(utf8.RuneCountInString(text)-1, 0))
+				outer += lsW
+				inner += lsW
 			}
 		}
-		width += webInlineInsets(run, l.baseSize)
-		if run.ClosesChip {
-			return width, i + 1
+		outer += webInlineInsets(run, l.baseSize)
+	}
+	return outer, inner, closeRun
+}
+
+// webSizedInline is an inline-level box on the line whose CSS gives it a width:
+// the box is that wide whatever its label measures, so its room is filled — or
+// its label trimmed — once the run that closes it is placed
+// (webInlineBoxWidth, webSizeInlineBox). The line keeps one for every sized box
+// it has open, so a box nested in a box is sized on its own.
+type webSizedInline struct {
+	Target int32    // border-box width in layout px
+	Open   int      // index in line of the box's first run; len(line) at its open
+	Close  int      // block run index of the run that closes it
+	Align  int      // text-align inside the box
+	Lead   int32    // left chip room of its first run
+	Border int32    // right border alone
+	Style  webStyle // overflow and text-overflow of the box
+}
+
+// webInlineTrim shortens a run's text to room pixels at the box's edge: at a
+// word boundary with an ellipsis where the page asks for text-overflow:
+// ellipsis, otherwise the longest prefix of glyphs that fits (text-overflow:
+// clip, which is also the reader's fallback).
+func webInlineTrim(font *ttf.Font, text string, room int32, textOverflow int) string {
+	if font == nil || room <= 0 {
+		return ""
+	}
+	if textOverflow == 2 {
+		// ellipsizeRaw keeps a page's own words as written: no interface
+		// catalogue lookup, which would translate a label that happens to be a
+		// catalogue key and then clip the translation.
+		return ellipsizeRaw(font, text, room)
+	}
+	return webClipWordToWidth(text, room, func(s string) int32 {
+		w, _, err := font.SizeUTF8(s)
+		if err != nil {
+			return 0
+		}
+		return int32(w)
+	})
+}
+
+// webInlineRunWidth is a run's painted text width in layout pixels.
+func webInlineRunWidth(r webRunPos) int32 {
+	if r.Font == nil {
+		return 0
+	}
+	w, _, err := r.Font.SizeUTF8(r.Text)
+	if err != nil {
+		return 0
+	}
+	return int32(w)
+}
+
+// webSizeInlineBox fills a sized inline box once its label is placed: line's
+// runs from box.Open on are the box's own, x is the pen before the closing
+// word's glyphs, lead its left room, text and wordW the word as placed and
+// trail the closing run's right chip room. The box's content edge comes from
+// its declared width, so the room the label did not use stands after it — and
+// when the label is wider than the box, the box still ends where its width says
+// and the label either hangs past it (overflow: visible) or is trimmed at the
+// box's padding edge as its text-overflow asks. It returns the text to place,
+// its width, how far the closing word moves right to centre or end the label,
+// and the room the box's edge takes after the label, negative when the label
+// runs past the content edge.
+func webSizeInlineBox(line []webRunPos, box webSizedInline, x, lead int32, text string, wordW, trail int32, font *ttf.Font, measure func(string) int32) (string, int32, int32, int32) {
+	left := x + lead - box.Lead
+	if box.Open >= 0 && box.Open < len(line) {
+		left = line[box.Open].X - line[box.Open].ChipLead
+	}
+	contentRight := left + box.Target - trail
+	// overflow: auto and scroll clip their content as hidden does, with a bar
+	// the reader does not draw (the box is one line on a page, not a scroller).
+	if box.Style.OverflowX != 0 || box.Style.ScrollX {
+		// Overflow other than visible clips its label at the padding edge: the
+		// runs already placed inside the box go first, then this word.
+		padRight := left + box.Target - box.Border
+		for i := max(box.Open, 0); i < len(line); i++ {
+			r := &line[i]
+			if r.Font == nil || r.Text == "" {
+				continue
+			}
+			if r.X >= padRight {
+				r.Text = ""
+				continue
+			}
+			if r.X+webInlineRunWidth(*r) > padRight {
+				r.Text = webInlineTrim(r.Font, r.Text, padRight-r.X, box.Style.TextOverflow)
+			}
+		}
+		if room := padRight - (x + lead); wordW > room {
+			text = webInlineTrim(font, text, room, box.Style.TextOverflow)
+			wordW = measure(text)
 		}
 	}
-	return 0, 0
+	slack := contentRight - (x + lead + wordW)
+	shift := int32(0)
+	if slack > 0 {
+		switch box.Align {
+		case 1:
+			shift = slack / 2
+		case 2:
+			shift = slack
+		}
+		if shift > 0 {
+			// The label moves in by shift while the box stays where it starts:
+			// the first run's own room grows rather than the box moving with it.
+			if box.Open >= 0 && box.Open < len(line) {
+				line[box.Open].ChipLead += shift
+				for i := box.Open + 1; i < len(line); i++ {
+					line[i].X += shift
+				}
+			}
+			slack -= shift
+		}
+	}
+	return text, wordW, shift, slack
 }
 
 // --- Paint ---------------------------------------------------------------------
@@ -348,14 +539,14 @@ func webPaintChipSpan(r *sdl.Renderer, runs []webPaintRun, i int, x0, y int32) i
 		radius = 0
 	}
 	if first.HasBg {
-		webPaintFill(r, left, top, w, boxH, radius, first.Bg)
+		webPaintFill(r, left, top, w, boxH, radius, webAlphaColor(first.Bg, c.opacity))
 	}
 	if !c.hasBorder() {
 		return last
 	}
 	b := c.border
 	if whole && b[0] == b[1] && b[1] == b[2] && b[2] == b[3] {
-		webPaintStroke(r, left, top, w, boxH, radius, b[0], c.borderColor)
+		webPaintStroke(r, left, top, w, boxH, radius, b[0], webAlphaColor(c.borderColor, c.opacity))
 		return last
 	}
 	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)

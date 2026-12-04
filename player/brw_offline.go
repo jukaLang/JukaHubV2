@@ -550,6 +550,9 @@ func brwCardKey(config *Config, elem Element, e *sdl.KeyboardEvent) bool {
 // it.
 func brwPageTap(config *Config, elem Element, mx, my int32) bool {
 	if brwGame.active && brwGame.variable == elem.Variable {
+		if jlandSheetOpen() {
+			return jlandSheetTap(config, mx, my)
+		}
 		if brwGame.pill.W > 0 && pointInRect(mx, my, brwGame.pill) {
 			brwGameStop(config, elem, true)
 			return true
@@ -863,6 +866,9 @@ func brwGameEnd(config *Config) {
 	brwGame.active = false
 	brwGame.pill = sdl.Rect{}
 	jlandPersist(config)
+	// The page is gone, so the session is over: a host stops listening and a
+	// joiner goes back to its own world.
+	jlandNetLeave()
 }
 
 // brwGameStop is B / Esc in the game: back to the card, or straight to the
@@ -942,12 +948,12 @@ var (
 	brwGamePadHints = []FooterHint{
 		{Button: "D-Pad", Label: "Move"}, {Button: "A", Label: "Jump"}, {Button: "Y", Label: "Mine"},
 		{Button: "X", Label: "Build"}, {Button: "L1/R1", Label: "Block"}, {Button: "B", Label: "Leave game"},
-		{Button: "Up/Down", Label: "Aim"},
+		{Button: "Up/Down", Label: "Aim"}, {Button: "R3", Label: "Session"},
 	}
 	brwGameKeyHints = []FooterHint{
 		{Button: "A/D", Label: "Move"}, {Button: "Space", Label: "Jump"}, {Button: "F", Label: "Mine"},
 		{Button: "E", Label: "Build"}, {Button: "1-0", Label: "Block"}, {Button: "Esc", Label: "Leave game"},
-		{Button: "Up/Down", Label: "Aim"},
+		{Button: "Up/Down", Label: "Aim"}, {Button: "T", Label: "Chat"}, {Button: "M", Label: "Session"},
 	}
 )
 

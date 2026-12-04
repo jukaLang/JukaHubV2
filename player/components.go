@@ -55,6 +55,92 @@ func UICard(renderer *sdl.Renderer, rect sdl.Rect, style UICardStyle) {
 	}
 }
 
+// overlayTextRoom is what a row's main line has inside a row of rowW with its
+// own left and right insets, beside something right-aligned of besideW pixels
+// (0 when the row has nothing there), less a 12 px gap. Pure, so a row's
+// clipping is testable without a screen; below 24 px the main line keeps a
+// sliver rather than a negative width.
+func overlayTextRoom(rowW, leftInset, rightInset, besideW int32) int32 {
+	room := rowW - leftInset - rightInset
+	if besideW > 0 {
+		room -= besideW + 12
+	}
+	if room < 24 {
+		room = 24
+	}
+	return room
+}
+
+// overlayRowTextRoom is overlayTextRoom for a row whose own insets are the
+// same inset at each end.
+func overlayRowTextRoom(rowW, inset, besideW int32) int32 {
+	return overlayTextRoom(rowW, inset, inset, besideW)
+}
+
+// overlayRowTextWidth is the width a row's main line has beside something
+// right-aligned of besideW pixels (0 when the row has nothing there), inside
+// a row of rowW: one 16 px inset at each end and a 12 px gap.
+func overlayRowTextWidth(rowW, besideW int32) int32 {
+	return overlayRowTextRoom(rowW, 16, besideW)
+}
+
+// overlayRowIn is a list row's width inside a card of cardW: the card less
+// the 16 px inset its lists draw their rows with at each side. Every list
+// row (the Community hub, the Curation Hub, the theme library, the Save
+// Manager) is sized here, so the measured-text table asks the renderer's own
+// question. Pure.
+func overlayRowIn(cardW int32) int32 {
+	return cardW - 2*OverlayPadX
+}
+
+// overlayCardWidth is a modal card's width on a screen of screenW: maxW, or
+// the screen less margin when maxW is wider. Every overlay card sizes itself
+// here, so the room its rows draw into is measured from the same call the
+// renderer makes. Pure.
+func overlayCardWidth(screenW, maxW, margin int32) int32 {
+	if maxW > screenW-margin {
+		return screenW - margin
+	}
+	return maxW
+}
+
+// overlayHintLine is a card's footer line, made to fit maxW: the droppable
+// hints give way one at a time, the last one listed first (so a caller lists
+// them cheapest-to-lose last), and the last required hint is never shortened
+// into the ellipsis while another could go instead — so a narrow card keeps
+// its primary action and its way out. The keys of a dropped hint still work.
+func overlayHintLine(font *ttf.Font, maxW int32, hints, droppable []FooterHint) string {
+	if font == nil || len(hints) == 0 {
+		return ""
+	}
+	line := hintLine(hints...)
+	if w, _, _ := measureUIText(font, line); int32(w) <= maxW {
+		return line
+	}
+	keep := append([]FooterHint(nil), hints...)
+	for i := len(droppable) - 1; i >= 0 && len(keep) > 1; i-- {
+		keep = overlayDropHint(keep, droppable[i])
+		if w, _, _ := measureUIText(font, hintLine(keep...)); int32(w) <= maxW {
+			return hintLine(keep...)
+		}
+	}
+	return ellipsize(font, hintLine(keep...), maxW)
+}
+
+// overlayDropHint is hints without the first group equal to drop.
+func overlayDropHint(hints []FooterHint, drop FooterHint) []FooterHint {
+	kept := make([]FooterHint, 0, len(hints))
+	dropped := false
+	for _, hint := range hints {
+		if !dropped && hint == drop {
+			dropped = true
+			continue
+		}
+		kept = append(kept, hint)
+	}
+	return kept
+}
+
 // UIButtonVariant selects one of the app's semantic button roles. A custom
 // variant uses the fill and label colours supplied in the style instead.
 type UIButtonVariant int

@@ -299,7 +299,7 @@ no footer names may have no key.
 | Ambient | Y sleep timer · X screen off | Y or S · X; N next photo |
 | Patch | Hold A to confirm a risky step | Hold Enter |
 | Controller test | Hold Select closes | Esc closes, Enter or R resets |
-| JukaLand | its own footer | A / D move, Space jump, F mine, E build, 1–0 block, P pause, Esc back |
+| JukaLand | its own footer | A / D move, Space jump, F mine, E build, 1–0 block, Z / C block, T chat, M session, P pause, Esc back |
 
 
 
@@ -3225,15 +3225,21 @@ keyboard, and the grid moves up so the line being typed stays visible.
 
 ## JukaLand
 
+The block game, shared with friends on the same Wi-Fi; see
+[JukaLand](JUKALAND.md) for the session and the chat.
+
 | Button | Action |
 |--------|--------|
-| D-pad | Move |
+| D-pad | Move; Up / Down aims at the block you mean |
 | A | Jump |
-| B | Break block |
-| X | Place block |
-| Y | Enter / exit the car |
-| Start | Craft menu |
-| Back / Select | Exit the game |
+| Y | Mine the aimed block |
+| X | Build with the selected block |
+| L1 / R1 | Previous / next block |
+| Left stick | Walk (click puts the aim dial back) |
+| Right stick | Move the aim cursor |
+| R3 | Session sheet: host, join, chat |
+| Start | Pause sheet: Resume, Multiplayer, New world, Leave |
+| B | Leave JukaLand |
 
 ## Smart Pro Compatibility
 

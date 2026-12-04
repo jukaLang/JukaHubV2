@@ -134,6 +134,33 @@ gap, not a silent promise.
   edges without a space and the box moves to the next line whole; once its
   vertical padding and border outgrow the row's spacing the line grows to
   hold them, while a plain inline box's padding overlaps the lines around it.
+  An inline-level box's own `width`/`min-width`/`max-width` and `height` are
+  its size: the box is as wide as the page says whatever its label measures
+  (percentages of the block's content width, `box-sizing` honoured, the unused
+  room standing after the label or split by `text-align`), as tall as its
+  `height` asks with the label centred in it, and the text after it starts at
+  its edge (`webInlineBoxWidth`). A label wider than the box no longer widens
+  it: the box keeps its declared outer width and the text after it still starts
+  at that edge, the label hanging out of the box where its `overflow` is
+  `visible` and being trimmed at the box's padding edge for
+  `hidden`/`clip`/`auto`/`scroll` — with an ellipsis under `text-overflow:
+  ellipsis` (`webSizeInlineBox`). A `max-width` alone caps a box that has no
+  width of its own once its label grows past it, and a box sized inside a sized
+  box keeps its own width instead of taking its parent's. The declared size
+  survives the ways the box is painted: a rounded, clipping box keeps its width
+  and rounds its chip without shortening it, a box inside an `opacity` group
+  keeps its width while the group's fade reaches its label ink, boxes in
+  overlapping positioned layers each keep their own width and paint in
+  `z-index` order, a box beside a `float` starts after the float and the float
+  keeps its own width, a box in a `position: fixed` bar keeps its width at the
+  top of the view and after scrolling, and a box inside a `table` cell is
+  clipped inside the cell's content box
+  (`webpage_inlineblock_paint_combinations_test.go`). What stays partial there:
+  the fade reaches the label's ink but not the box's own background or border
+  (the reader has no compositing layer, so a translucent group does not
+  composite its boxes as a whole), `overflow: auto`/`scroll` trims like
+  `hidden` and draws no scrollbar, and a percentage width resolves against the
+  container's content width rather than the room left on the line.
 - Viewport units `vw`, `vh`, `vmin`, `vmax`, their logical aliases `vi`/`vb`,
   and the modern `sv*`, `dv*` and `lv*` forms (`svh`, `dvh`, `lvh`, ...). They
   resolve against the reader's screen, including inside `calc()`, `min()`,
@@ -406,8 +433,15 @@ gap, not a silent promise.
   softens the alpha.
 - `box-shadow`: every visible outer layer, up to four, painted in CSS order
   (the first on top), each with its offset, blur (a soft falloff of layered
-  translucent rects, up to 96 device px) and spread. Inset layers are skipped:
-  they paint inside the box, which this reader does not model.
+  translucent rects, up to 96 device px) and spread. Inset layers are painted
+  too, up to four: the shadow an input, well, pressed button or sunken panel
+  casts on its own inside edge. The hole a layer falls from is the padding box
+  shrunk by a positive spread and moved by the offset, so `inset 0 2px` is a
+  dark strip under the top edge and `inset 0 0 20px` an even glow round all
+  four; a blurred layer is a stack of bands moving inward, fading away from
+  the edge, and the bands keep the box's `border-radius`. The shadow paints
+  over the element's own background and under its text and borders, as CSS
+  orders them; a layer with a transparent colour paints nothing.
 - Borders in `solid`, `dashed`, `dotted`, `double`, `none` and `hidden`
   styles; border width and colour; outlines as a separate box edge with
   `outline-offset`; list styles and list-style none. The logical spellings
@@ -575,14 +609,14 @@ mistaken for working CSS.
 | Construct | Current behaviour |
 | --- | --- |
 | `font-family` and `@font-face` | A family of the page's `@font-face` rules is downloaded when the file is TrueType, OpenType, WOFF or WOFF2 (Brotli and the WOFF2 outline transforms unpacked by `webfont_brotli.go`/`webfont_woff2.go`; Google Fonts is asked for TrueType), only its regular and bold weights and only a subset holding Latin letters or private-use icons; italic is the face slanted, and past the per-run caps (8 files a page, 24 MB a run on a handheld) the reader's three faces set the text. Material Icons ligature names still become the nearest glyph the reader has. Font descriptors other than family, weight, style and `unicode-range` are ignored. |
-| `display: inline-block` on inline elements (`a`, `span`, `button`) and other block/inline conversion | They are inline boxes kept whole on their line, with their padding, border, radius and background; their own `width` and `height` are not applied, and a label wider than the whole line breaks like text instead of wrapping inside its box. Nested boxes with different backgrounds that end together paint the outer box's right padding in the inner one's colour. A block-level element containing block children inside an inline row is one item; text between inline-block siblings joins the box before it. |
+| `display: inline-block` on inline elements (`a`, `span`, `button`) and other block/inline conversion | They are inline boxes kept whole on their line, with their padding, border, radius and background, and their own `width`/`min-width`/`max-width` and `height` are the box's size (see above). A label wider than the declared width stays on the box's one line and overflows or is trimmed by the box's `overflow`, so it never widens the box or moves the text after it; it does not wrap onto a second line inside the box, and a label wider than the whole line still breaks like text. A label spanning more than 16 runs keeps its box's declared width but the box is no longer kept whole on the line, and one spanning more than 64 runs leaves the box sized by its content. Nested boxes with different backgrounds that end together paint the outer box's right padding in the inner one's colour. A block-level element containing block children inside an inline row is one item; text between inline-block siblings joins the box before it. |
 | Width/min-width/max-width on a flex/grid container | Accepted; item widths use the page measure because the container itself has no separate box in this engine. |
 | Percentage heights (`height: 50%`, `min-height`, `max-height`) | Resolved when the containing block has a definite height, including `calc()`, `min()`, `max()` and `clamp()` with percentages. An auto-height ancestor leaves them content-sized. |
 | aspect-ratio on a wrapper with no direct block | Accepted for ordinary blocks; a wrapper that only colours its children reserves its ratio through its box, not through a text row. |
 | `position: sticky` | Kept in normal flow and pinned as a copy of the element's whole subtree (a header's logo, menu and buttons, its floats and positioned children) once it scrolls past its inset, until its containing block (a table for a header cell) scrolls away; `bottom` alone sticks to the bottom edge. A bar taller than the view, or taller than two fifths of it across most of the width, scrolls; links in the pinned copy are reached at the bar's place in the page, and nested scroll containers are not modelled. |
 | `position: fixed` too big to pin, and boxes covering the screen | A fixed box taller than the view, or most of it across most of the width (a drawer, a consent panel), scrolls with the page (one on the bottom edge after its last line). A fixed box, or an absolute one with no positioned ancestor (a positioned `<html>`/`<body>` counts as none), that covers the whole screen (`inset: 0`, or most of the viewport both ways: a modal backdrop, a cookie wall) keeps its child blocks in the flow, since the reader cannot press its close button; only its own text is a layer. A positioned box inside another (a close button at a dialog's corner, a badge on a positioned card, a dropdown under a fixed header), up to four deep, is a layer of its own placed against the boxes of the layer it sits in and painted over it; a fixed box inside a layer moves with that layer. |
 | Effects of `isolation`, `filter`, `backdrop-filter`, `will-change`, `contain`, `mix-blend-mode`, `perspective`, `clip-path`, masks | They make stacking contexts (z-index nests inside them) and, for a transform or individual `translate`/`rotate`/`scale`, a filter, perspective, `contain` or `content-visibility`, the containing block of the positioned boxes inside them, but are not drawn: no blur, blend, clip shape or mask. A relatively positioned element is painted over a layer only where it overlaps one; its floats and its play cards are painted with it, inside its own stacking context. |
-| `box-shadow` inset; `text-shadow` blur | Every visible outer box-shadow layer is painted, up to four, the first on top; inset layers are skipped (they paint inside the box, which is not modelled). A text shadow's blur only lowers its alpha. |
+| `text-shadow` blur; `box-shadow` bands | Every visible box-shadow layer is painted, outer and inset, up to four of each, the first on top. An inset shadow is drawn as edge bands, so its corners follow the box radius rather than the hole's, and a layer offset or spread wider than the box fills it. A text shadow's blur only lowers its alpha. |
 | `transform` (except `translate`), the individual `rotate`/`scale`, `transition`, `animation`, `filter`, `clip-path` | Accepted or skipped; rotate, scale and skew are not drawn, so content stays upright (a transformed box is still a stacking context). A translated box in the flow is painted moved and keeps its place in the flow; the individual `translate` property is read like `translate()`. |
 | SVG `<text>`, `<image>`, filters, masks, clip paths, patterns, markers, dashes and `<foreignObject>`; external `<use href="sprite.svg#icon">` | Skipped; the rest of the drawing renders. |
 | non-rectangular `grid-template-areas` matrices | Accepted; named areas use the bounding box of their cells. |

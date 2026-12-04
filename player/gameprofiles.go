@@ -900,6 +900,21 @@ func launchGameProfileClaimed(entry gameProfileEntry, tl timelapseSettings) erro
 	}
 
 	env := cloneGameProfileEnv(entry.Profile.Env)
+	// An Android app's WebView is drawn by the hub's own page renderer, and
+	// its video by the ffmpeg copy the hub manages (androidwebview.go,
+	// androidrt/src/videoplay.c). Both are handed over as paths the runtime
+	// reads, so a device without either still runs everything else.
+	if entry.Profile.Runtime == gameRuntimeAndroidPak {
+		// Only a copy that is already installed: a launch must not start a
+		// download behind the press. Without one the runtime says why a
+		// video has no decoder.
+		if tool := getToolPath("ffmpeg", nil); tool != "" {
+			if info, statErr := os.Stat(tool); statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
+				env["ANDROIDPAK_FFMPEG"] = tool
+			}
+		}
+		androidWebViewAttach(env, androidPakDataDir(entry.Profile.ID))
+	}
 	var buildErr error
 	// AndroidPak staging happens at launch: the APK is triaged again (the
 	// card may have changed), extracted to tmpfs, and the staged tree is

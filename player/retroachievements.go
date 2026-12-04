@@ -877,14 +877,21 @@ const (
 )
 
 type raPanelState struct {
-	open      bool
-	settings  bool
-	cursor    int
-	scroll    int
-	rows      int
-	edit      int
-	input     string
-	returnEmu bool // opened from the Emulators panel; B returns there
+	open     bool
+	settings bool
+	cursor   int
+	scroll   int
+	rows     int
+	// The panel shows two lists side by side. column is the one the D-pad,
+	// the wheel and the page keys move; the two scroll apart, so each keeps
+	// its own cursor and scroll.
+	column         int
+	progressCursor int
+	progressScroll int
+	progressRows   int
+	edit           int
+	input          string
+	returnEmu      bool // opened from the Emulators panel; B returns there
 }
 
 var raPanel raPanelState
@@ -905,6 +912,7 @@ var (
 
 const (
 	raHitRecent   = "recent"
+	raHitProgress = "progress"
 	raHitUsername = "username"
 	raHitAPIKey   = "apiKey"
 	raHitPhone    = "phone"
@@ -1028,38 +1036,184 @@ func raPanelMove(delta int) {
 		PlayNavSound()
 		return
 	}
-	count := raAchievementCount()
+	cursor, _, _, count := raFocusedColumn()
 	if count == 0 {
 		return
 	}
-	raPanel.cursor += delta
-	if raPanel.cursor < 0 {
-		raPanel.cursor = count - 1
+	*cursor += delta
+	if *cursor < 0 {
+		*cursor = count - 1
 	}
-	if raPanel.cursor >= count {
-		raPanel.cursor = 0
+	if *cursor >= count {
+		*cursor = 0
 	}
-	raClampScroll(count)
+	raClampFocused()
 	PlayNavSound()
 }
 
-func raClampScroll(count int) {
-	rows := raPanel.rows
+// raFocusedColumn is the cursor and scroll the D-pad, the wheel and the page
+// keys move, with that column's row count and its list's length.
+func raFocusedColumn() (cursor, scroll *int, rows, count int) {
+	if raPanel.column == 1 {
+		return &raPanel.progressCursor, &raPanel.progressScroll, raPanel.progressRows, raProgressCount()
+	}
+	return &raPanel.cursor, &raPanel.scroll, raPanel.rows, raAchievementCount()
+}
+
+// raClampFocused clamps the focused column's scroll so its cursor stays in
+// view, at each column's own row pitch.
+func raClampFocused() {
+	cursor, scroll, rows, count := raFocusedColumn()
+	raClampList(cursor, scroll, count, rows)
+}
+
+// raClampList keeps one column's cursor inside its list and its scroll with
+// the cursor, the last row and the top. Pure, so both lists' scrolling is
+// testable without a screen.
+func raClampList(cursor, scroll *int, count, rows int) {
+	if count <= 0 {
+		*cursor = 0
+		*scroll = 0
+		return
+	}
+	if *cursor >= count {
+		*cursor = count - 1
+	}
+	if *cursor < 0 {
+		*cursor = 0
+	}
 	if rows <= 0 {
 		rows = 6
 	}
-	if raPanel.cursor < raPanel.scroll {
-		raPanel.scroll = raPanel.cursor
+	if *cursor < *scroll {
+		*scroll = *cursor
 	}
-	if raPanel.cursor >= raPanel.scroll+rows {
-		raPanel.scroll = raPanel.cursor - rows + 1
+	if *cursor >= *scroll+rows {
+		*scroll = *cursor - rows + 1
 	}
-	if raPanel.scroll > count-rows {
-		raPanel.scroll = count - rows
+	if *scroll > count-rows {
+		*scroll = count - rows
 	}
-	if raPanel.scroll < 0 {
-		raPanel.scroll = 0
+	if *scroll < 0 {
+		*scroll = 0
 	}
+}
+
+func raClampScroll(count int) {
+	raClampList(&raPanel.cursor, &raPanel.scroll, count, raPanel.rows)
+}
+
+func raClampProgressScroll(count int) {
+	raClampList(&raPanel.progressCursor, &raPanel.progressScroll, count, raPanel.progressRows)
+}
+
+// raPanelColumn picks the list the D-pad moves: the panel's two columns
+// scroll apart, so LEFT/RIGHT (and L / R) choose which one is focused.
+func raPanelColumn(delta int) {
+	if raPanel.settings || delta == 0 || !raPanel.open {
+		return
+	}
+	column := raPanel.column + delta
+	if column < 0 || column > 1 || column == raPanel.column {
+		return
+	}
+	raPanel.column = column
+	raClampFocused()
+	PlayNavSound()
+}
+
+// raPageStep is how many rows a page key or a shoulder moves in the focused
+// column, and at least one when the panel never rendered.
+func raPageStep() int {
+	rows := raPanel.rows
+	if raPanel.column == 1 {
+		rows = raPanel.progressRows
+	}
+	if rows < 1 {
+		return 1
+	}
+	return rows
+}
+
+// raPageScroll is the scroll a page lands on: the cursor at the top of the
+// view going down and at the bottom going up, so the rows the page reveals are
+// the ones shown. Pure; raClampList then keeps it inside the list.
+func raPageScroll(cursor, step, delta int) int {
+	if delta < 0 {
+		return cursor - step + 1
+	}
+	return cursor
+}
+
+// raPage moves the focused list by a whole screen, stopping at its ends: GAME
+// PROGRESS showed five of the thirty fetched sets and nothing but the D-pad
+// could move its focus. The view snaps to the page, because keeping the cursor
+// merely visible left the rows a page up should reveal above the viewport.
+func raPage(delta int) {
+	if raPanel.settings || delta == 0 || !raPanel.open {
+		return
+	}
+	cursor, scroll, _, count := raFocusedColumn()
+	if count == 0 {
+		return
+	}
+	step := raPageStep()
+	next := *cursor + delta*step
+	if next < 0 {
+		next = 0
+	}
+	if next >= count {
+		next = count - 1
+	}
+	*cursor = next
+	*scroll = raPageScroll(next, step, delta)
+	raClampFocused()
+	PlayNavSound()
+}
+
+// raCursorTo moves the focused list to one row, stopping at its ends.
+func raCursorTo(index int) {
+	if raPanel.settings || !raPanel.open {
+		return
+	}
+	cursor, _, _, count := raFocusedColumn()
+	if count == 0 {
+		return
+	}
+	if index < 0 {
+		index = 0
+	}
+	if index >= count {
+		index = count - 1
+	}
+	if *cursor == index {
+		return
+	}
+	*cursor = index
+	raClampFocused()
+	PlayNavSound()
+}
+
+// handleRetroAchievementsWheel scrolls the focused list under the wheel. The
+// panel had no wheel handler at all, so neither list could be moved with a
+// mouse or a touchscreen.
+func handleRetroAchievementsWheel(y int32) bool {
+	if !raPanel.open || raPanel.settings || y == 0 {
+		return false
+	}
+	cursor, _, _, count := raFocusedColumn()
+	if count == 0 {
+		return false
+	}
+	*cursor += -int(y) * 3
+	if *cursor < 0 {
+		*cursor = 0
+	}
+	if *cursor >= count {
+		*cursor = count - 1
+	}
+	raClampFocused()
+	return true
 }
 
 func raAchievementCount() int {
@@ -1070,6 +1224,18 @@ func raAchievementCount() int {
 		return 0
 	}
 	return len(raState.cache.Recent)
+}
+
+// raProgressCount is the fetched game-progress list's length, 0 for another
+// account's cache.
+func raProgressCount() int {
+	creds := raEffectiveCredentials()
+	raState.mu.Lock()
+	defer raState.mu.Unlock()
+	if !raCacheMatchesCreds(raState.cache, creds) {
+		return 0
+	}
+	return len(raState.cache.Progress)
 }
 
 func raCacheMatchesCreds(cache raCache, creds raCredentials) bool {
@@ -1190,6 +1356,19 @@ func handleRetroAchievementsKey(e *sdl.KeyboardEvent, config *Config) bool {
 		raPanelMove(-1)
 	case sdl.K_DOWN:
 		raPanelMove(1)
+	case sdl.K_LEFT:
+		raPanelColumn(-1)
+	case sdl.K_RIGHT:
+		raPanelColumn(1)
+	case sdl.K_PAGEUP:
+		raPage(-1)
+	case sdl.K_PAGEDOWN:
+		raPage(1)
+	case sdl.K_HOME:
+		raCursorTo(0)
+	case sdl.K_END:
+		_, _, _, count := raFocusedColumn()
+		raCursorTo(count - 1)
 	case sdl.K_y, sdl.K_r:
 		if !raSettingsReady() {
 			raPanel.settings = true
@@ -1215,6 +1394,14 @@ func ctrlRetroAchievements(e *sdl.ControllerButtonEvent, config *Config) bool {
 		raPanelMove(-1)
 	case sdl.CONTROLLER_BUTTON_DPAD_DOWN:
 		raPanelMove(1)
+	case sdl.CONTROLLER_BUTTON_DPAD_LEFT:
+		raPanelColumn(-1)
+	case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
+		raPanelColumn(1)
+	case sdl.CONTROLLER_BUTTON_LEFTSHOULDER:
+		raPage(-1)
+	case sdl.CONTROLLER_BUTTON_RIGHTSHOULDER:
+		raPage(1)
 	case sdl.CONTROLLER_BUTTON_A:
 		if raPanel.settings {
 			raSettingsActivate(raPanel.cursor)
@@ -1265,8 +1452,13 @@ func handleRetroAchievementsMouse(mx, my int32, config *Config) bool {
 		}
 		switch hit.kind {
 		case raHitRecent:
+			raPanel.column = 0
 			raPanel.cursor = hit.index
 			raClampScroll(raAchievementCount())
+		case raHitProgress:
+			raPanel.column = 1
+			raPanel.progressCursor = hit.index
+			raClampProgressScroll(raProgressCount())
 		case raHitUsername:
 			raPanel.cursor = 0
 			raBeginCredentialEdit(raEditUsername)
@@ -1301,10 +1493,7 @@ func renderRetroAchievementsPanel(renderer *sdl.Renderer, config *Config) {
 		med = font
 	}
 
-	panelW := int32(1120)
-	if panelW > screenWidth-32 {
-		panelW = screenWidth - 32
-	}
+	panelW := overlayCardWidth(screenWidth, 1120, 32)
 	panelH := int32(620)
 	if panelH > screenHeight-32 {
 		panelH = screenHeight - 32
@@ -1389,11 +1578,21 @@ func renderRetroAchievementsPanel(renderer *sdl.Renderer, config *Config) {
 		raRenderOverview(renderer, config, font, med, panelX, contentY, panelW, footerY, cache, creds, loading)
 	}
 
-	hint := hintLine(FooterHint{"D-Pad", "Navigate"}, FooterHint{"X", "Settings"},
-		FooterHint{"Y", "Refresh"}, FooterHint{"B", "Close"})
+	// The settings page is not a list: it names its own three keys and never
+	// measures the list's five hints. On the list the column selector and the
+	// refresh are the hints that give way first — LEFT and RIGHT still pick
+	// the column — so the way out is never cut on a narrow card.
+	var hints, droppable []FooterHint
 	if raPanel.settings {
-		hint = hintLine(FooterHint{"A", "Edit"}, FooterHint{"Y", "Refresh"}, FooterHint{"B", "Back"})
+		hints = []FooterHint{{Button: "A", Label: "Edit"}, {Button: "Y", Label: "Refresh"}, {Button: "B", Label: "Back"}}
+	} else {
+		hints = []FooterHint{{Button: "D-Pad", Label: "Navigate"}, {Button: "X", Label: "Settings"},
+			{Button: "Y", Label: "Refresh"}, {Button: "L / R", Label: "Column"}, {Button: "B", Label: "Close"}}
+		// Refresh gives way first, then the column hint, then the navigation
+		// hint: the keys all still work, and the way out never moves.
+		droppable = []FooterHint{{Button: "D-Pad", Label: "Navigate"}, {Button: "L / R", Label: "Column"}, {Button: "Y", Label: "Refresh"}}
 	}
+	hint := overlayHintLine(font, panelW-2*OverlayPadX, hints, droppable)
 	renderText(renderer, config, font, hint, ColorTextSecondary(), panelX+OverlayPadX, footerY)
 	if loading {
 		label := "Syncing…"
@@ -1429,11 +1628,7 @@ func raRenderOverview(renderer *sdl.Renderer, config *Config, font, med *ttf.Fon
 		if !strings.HasPrefix(strings.ToLower(playing), "playing") {
 			playing = "Playing: " + playing
 		}
-		pw := panelW - 112 - 360
-		if pw < 120 {
-			pw = 120
-		}
-		renderText(renderer, config, font, ellipsize(font, playing, pw), ColorTextTertiary(), panelX+52, contentY+14+medH+4+smallH+4)
+		renderText(renderer, config, font, ellipsize(font, playing, overlayTextRoom(panelW, 52, 60, 0)), ColorTextTertiary(), panelX+52, contentY+14+medH+4+smallH+4)
 	}
 	if loading || (cache.UpdatedAt == 0 && creds.complete()) {
 		label := "Syncing…"
@@ -1443,11 +1638,11 @@ func raRenderOverview(renderer *sdl.Renderer, config *Config, font, med *ttf.Fon
 
 	columnsY := contentY + profileH + 14
 	columnsH := footerY - 10 - columnsY
-	innerW := panelW - 56
-	leftW := innerW * 60 / 100
-	rightX := panelX + OverlayPadX + leftW + 16
-	rightW := panelX + panelW - 28 - rightX
+	// The two columns come from one pure function, so the rows the
+	// measured-text table sizes are exactly the rows this renderer draws.
+	leftW, rightW := raOverviewColumns(panelW)
 	leftX := panelX + OverlayPadX
+	rightX := leftX + leftW + 16
 
 	drawCard(renderer, leftX, columnsY, leftW, columnsH, 16)
 	drawCard(renderer, rightX, columnsY, rightW, columnsH, 16)
@@ -1489,9 +1684,9 @@ func raRenderOverview(renderer *sdl.Renderer, config *Config, font, med *ttf.Fon
 				break
 			}
 			a := cache.Recent[idx]
-			r := sdl.Rect{X: leftX + 16, Y: listY + i*rowH, W: leftW - 32, H: rowH - 8}
+			r := sdl.Rect{X: leftX + 16, Y: listY + i*rowH, W: raRecentRowWidth(panelW), H: rowH - 8}
 			raRowHits = append(raRowHits, raRowHit{kind: raHitRecent, index: idx, rect: r})
-			selected := idx == raPanel.cursor
+			selected := raPanel.column == 0 && idx == raPanel.cursor
 			bg := WithAlpha(ColorSurfaceRow, 170)
 			if selected {
 				bg = WithAlpha(focusColor, 42)
@@ -1509,13 +1704,9 @@ func raRenderOverview(renderer *sdl.Renderer, config *Config, font, med *ttf.Fon
 			pw, ph, _ := measureUIText(font, pts)
 			renderText(renderer, config, font, pts, tileCol, r.X+10+(36-int32(pw))/2, r.Y+10+(36-int32(ph))/2)
 
-			titleW := r.W - 220
-			renderText(renderer, config, med, ellipsize(med, a.Title, titleW), ColorTextPrimary(), r.X+56, r.Y+6)
-			game := a.GameTitle
-			if a.ConsoleName != "" {
-				game += " · " + a.ConsoleName
-			}
-			renderText(renderer, config, font, ellipsize(font, game, titleW), ColorTextTertiary(), r.X+56, r.Y+6+medH+1)
+			// The relative time is right-aligned on the title's line, so the
+			// title takes what it leaves: the fixed r.W-220 did not measure
+			// it, and a long label ran under the time.
 			when := raShortWhen(a.Date)
 			timeCol := ColorTextTertiary()
 			if a.HardcoreMode != 0 {
@@ -1523,17 +1714,31 @@ func raRenderOverview(renderer *sdl.Renderer, config *Config, font, med *ttf.Fon
 				timeCol = accentColor
 			}
 			ww, _, _ := measureUIText(font, when)
-			renderText(renderer, config, font, when, timeCol, r.X+r.W-12-int32(ww), r.Y+8)
+			whenW := int32(ww)
+			titleW := overlayTextRoom(r.W, 56, 12, whenW)
+			renderText(renderer, config, med, ellipsize(med, a.Title, titleW), ColorTextPrimary(), r.X+56, r.Y+6)
+			game := a.GameTitle
+			if a.ConsoleName != "" {
+				game += " · " + a.ConsoleName
+			}
+			renderText(renderer, config, font, ellipsize(font, game, titleW), ColorTextTertiary(), r.X+56, r.Y+6+medH+1)
+			renderText(renderer, config, font, when, timeCol, r.X+r.W-12-whenW, r.Y+8)
 		}
 		if count > int(rows) {
 			info := fmt.Sprintf("%d–%d of %d", raPanel.scroll+1, minInt(raPanel.scroll+int(rows), count), count)
 			iw, _, _ := measureUIText(font, info)
 			renderText(renderer, config, font, info, ColorTextTertiary(), leftX+leftW-20-int32(iw), columnsY+14)
+			// The column names its range, so it gets the thumb GAME PROGRESS
+			// draws beside it: two paged lists, one scrollbar, read as unequal.
+			thumbFrac := float64(rows) / float64(count)
+			scrollFrac := float64(raPanel.scroll) / float64(count-int(rows))
+			drawScrollbar(renderer, leftX+leftW-6, listY, 3, int32(rows)*rowH-8, thumbFrac, scrollFrac)
 		}
 	}
 
 	progress := cache.Progress
 	if len(progress) == 0 {
+		raPanel.progressRows = 0
 		msg := "Progress appears after your first sync."
 		if loading {
 			msg = "Fetching completion progress…"
@@ -1545,24 +1750,40 @@ func raRenderOverview(renderer *sdl.Renderer, config *Config, font, med *ttf.Fon
 	if progressRows < 1 {
 		progressRows = 1
 	}
-	if progressRows > len(progress) {
-		progressRows = len(progress)
+	raPanel.progressRows = progressRows
+	progressCount := len(progress)
+	raClampProgressScroll(progressCount)
+	// GAME PROGRESS pages like RECENT UNLOCKS: five rows fit the card of up
+	// to thirty fetched sets, and only the D-pad could move its focus, so the
+	// other twenty-five were unreachable with a mouse, a wheel or a page key.
+	if progressCount > progressRows {
+		info := fmt.Sprintf("%d–%d of %d", raPanel.progressScroll+1, minInt(raPanel.progressScroll+progressRows, progressCount), progressCount)
+		iw, _, _ := measureUIText(font, info)
+		renderText(renderer, config, font, info, ColorTextTertiary(), rightX+rightW-20-int32(iw), columnsY+14)
 	}
 	for i := 0; i < progressRows; i++ {
-		g := progress[i]
+		idx := raPanel.progressScroll + i
+		if idx >= progressCount {
+			break
+		}
+		g := progress[idx]
 		y := listY + int32(i)*58
 		rX := rightX + 16
-		rW := rightW - 32
+		rW := raProgressRowWidth(panelW)
+		raRowHits = append(raRowHits, raRowHit{kind: raHitProgress, index: idx, rect: sdl.Rect{X: rX, Y: y, W: rW, H: 52}})
 		fillRoundedRect(renderer, rX, y, rW, 52, 10, WithAlpha(ColorSurfaceRow, 150))
-		titleW := rW - 140
-		renderText(renderer, config, font, ellipsize(font, g.Title, titleW), ColorTextPrimary(), rX+10, y+5)
-		pct := raAwardPercent(g.NumAwarded, g.MaxPossible)
-		label := fmt.Sprintf("%d%% · %d/%d", pct, g.NumAwarded, g.MaxPossible)
-		if g.MaxPossible > 0 && g.NumAwarded >= g.MaxPossible {
-			label = fmt.Sprintf("Mastered · %d/%d", g.NumAwarded, g.MaxPossible)
+		if raPanel.column == 1 && idx == raPanel.progressCursor {
+			strokeRoundedRect(renderer, rX, y, rW, 52, 10, 1, installHighlight())
 		}
+		pct := raAwardPercent(g.NumAwarded, g.MaxPossible)
+		// The count is information the bar cannot show, so it is never
+		// dropped for length: a narrow row shows the count alone (the bar's
+		// fill is the percentage) and ellipsizes the title instead.
+		label := raProgressLayout(font, pct, g.NumAwarded, g.MaxPossible, rW)
 		lw, _, _ := measureUIText(font, label)
-		renderText(renderer, config, font, label, ColorTextSecondary(), rX+rW-10-int32(lw), y+5)
+		labelW := int32(lw)
+		renderText(renderer, config, font, ellipsize(font, g.Title, overlayRowTextRoom(rW, 10, labelW)), ColorTextPrimary(), rX+10, y+5)
+		renderText(renderer, config, font, label, ColorTextSecondary(), rX+rW-10-labelW, y+5)
 		barY := y + 36
 		barW := rW - 20
 		fillRoundedRect(renderer, rX+10, barY, barW, 6, 3, WithAlpha(ColorBorder, 110))
@@ -1570,6 +1791,36 @@ func raRenderOverview(renderer *sdl.Renderer, config *Config, font, med *ttf.Fon
 			fillRoundedRect(renderer, rX+10, barY, barW*int32(pct)/100, 6, 3, accentColor)
 		}
 	}
+	if progressCount > progressRows {
+		thumbFrac := float64(progressRows) / float64(progressCount)
+		scrollFrac := float64(raPanel.progressScroll) / float64(progressCount-progressRows)
+		drawScrollbar(renderer, rightX+rightW-6, listY, 3, int32(progressRows)*58-8, thumbFrac, scrollFrac)
+	}
+}
+
+// raSettingsRowWidth is an account/settings row's width in the settings
+// region's width regionW (the card less the 240 px its help column keeps).
+func raSettingsRowWidth(regionW int32) int32 {
+	return regionW - 48
+}
+
+// raOverviewColumns is the overview's two columns on a card of panelW: the
+// RECENT UNLOCKS column (60% of the card less its 56 px inner inset) and the
+// GAME PROGRESS column (from that split, past its own inset and the 16 px
+// gap, to the card's 28 px right margin). Pure, so the row widths below are
+// the numbers the renderer draws.
+func raOverviewColumns(panelW int32) (left, right int32) {
+	innerW := panelW - 56
+	left = innerW * 60 / 100
+	right = panelW - OverlayPadX - left - 44
+	return
+}
+
+// raRecentRowWidth is a RECENT UNLOCKS row's width: the left column less
+// the 16 px inset the row draws with at each side.
+func raRecentRowWidth(panelW int32) int32 {
+	left, _ := raOverviewColumns(panelW)
+	return left - 32
 }
 
 func raRenderSettings(renderer *sdl.Renderer, config *Config, font, med *ttf.Font, x, y, w, h int32, creds raCredentials) {
@@ -1577,7 +1828,7 @@ func raRenderSettings(renderer *sdl.Renderer, config *Config, font, med *ttf.Fon
 	renderText(renderer, config, med, "Account & sync", ColorTextPrimary(), x+24, y+18)
 	renderText(renderer, config, font, "JukaHub reads the RetroAchievements account already set up for this SD card.", ColorTextTertiary(), x+24, y+18+int32(med.Height())+4)
 
-	rowW := w - 48
+	rowW := raSettingsRowWidth(w)
 	rowH := int32(76)
 	// The subtitle is 24px tall on the shipped device config; start the rows
 	// below it rather than letting the first value overlap the second line.
@@ -1610,13 +1861,16 @@ func raRenderSettings(renderer *sdl.Renderer, config *Config, font, med *ttf.Fon
 		if value == "" || (row.kind == raHitAPIKey && creds.APIKey == "") {
 			value = "Not set"
 		}
-		renderText(renderer, config, med, ellipsize(med, value, r.W-140), ColorTextPrimary(), r.X+16, r.Y+30)
 		verb := "Edit"
 		if row.kind == raHitPhone {
 			verb = "Show code"
 		}
 		a := hintLine(FooterHint{"A", verb})
 		aw, _, _ := measureUIText(font, a)
+		// The value shares its line with the right-aligned "A Show code": the
+		// old fixed r.W-140 ran under it ("A Edit" is narrower, so it alone
+		// stayed clear).
+		renderText(renderer, config, med, ellipsize(med, value, overlayRowTextWidth(r.W, int32(aw))), ColorTextPrimary(), r.X+16, r.Y+30)
 		renderText(renderer, config, font, a, ColorTextTertiary(), r.X+r.W-16-int32(aw), r.Y+30)
 	}
 
@@ -1740,4 +1994,38 @@ func raRelativeTime(t time.Time) string {
 	default:
 		return formatDateNear(nil, t.Local(), time.Now())
 	}
+}
+
+// raProgressRowWidth is a GAME PROGRESS row's width: the right column less
+// the 16 px inset the row draws with at each side.
+func raProgressRowWidth(panelW int32) int32 {
+	_, right := raOverviewColumns(panelW)
+	return right - 32
+}
+
+// raProgressLayout is a GAME PROGRESS row's label, short enough to fit the
+// row without dropping the count: the percentage and the count, or the count
+// alone when the full label would leave the set's title under 48 px (the bar's
+// fill still shows the percentage), "Mastered" for a full set — the word says
+// all were awarded — and the percentage alone only when the count is
+// zero-information (a 0/0 set, where there is nothing to count yet). A count
+// too wide even alone is ellipsized to the row rather than deleted.
+func raProgressLayout(font *ttf.Font, pct, awarded, maxPossible int, rowW int32) string {
+	if maxPossible > 0 && awarded >= maxPossible {
+		return "Mastered"
+	}
+	if maxPossible == 0 {
+		// 0/0: nothing to count yet, and the bar is empty too.
+		return fmt.Sprintf("%d%%", pct)
+	}
+	content := rowW - 20
+	full := fmt.Sprintf("%d%% · %d/%d", pct, awarded, maxPossible)
+	if lw, _, _ := measureUIText(font, full); int32(lw) <= content && overlayRowTextRoom(rowW, 10, int32(lw)) >= 48 {
+		return full
+	}
+	count := fmt.Sprintf("%d/%d", awarded, maxPossible)
+	if lw, _, _ := measureUIText(font, count); int32(lw) > content {
+		return ellipsize(font, count, content)
+	}
+	return count
 }

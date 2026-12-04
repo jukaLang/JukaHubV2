@@ -336,6 +336,7 @@ func webStripBlockPaint(b *webBlock) {
 	st.HasBg, st.HasGradient, st.Gradient = false, false, nil
 	st.BackgroundImage, st.BackgroundLayerCount = "", 0
 	st.BoxBorder, st.Outline, st.HasBoxShadow = false, false, false
+	st.BoxInsetShadowCount = 0
 	st.BorderLeft, st.BorderRight, st.BorderTop, st.BorderBottom = false, false, false, false
 }
 

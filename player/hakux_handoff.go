@@ -82,6 +82,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1199,6 +1200,18 @@ func hakuxHandoffReturn() {
 	go launchRoomHandoffRecover()
 	status, _ := os.ReadFile(hakuxHandoffPath(hakuxHandoffStatusName))
 	run := hakuxHandoffParseStatus(status)
+	// A port's launch log is JukaHub's and travels in the report as the port's
+	// own: the hand-off's stopped at the launcher's own last line, because the
+	// watch startPortScript leaves behind never runs for a start the hand-off
+	// took. The end line goes in now, for a start that got going as well as one
+	// that did not, as a start beside JukaHub writes it (portLogNoteEnd) —
+	// JH-R7FADN's port log ends with the launcher's "[launcher] game ended"
+	// line and says nothing of the launch itself. On this thread: the return
+	// already reads and removes files here, and the line is in the log before
+	// a later start can open it afresh (portLogOpen starts it empty).
+	if note.Kind == handoffKindOldBits && run.HasStart {
+		hakuxHandoffNotePortEnd(note.Log, run)
+	}
 	hakuxHandoffClear()
 	game := note.game()
 	title := hakuxGameTitle(game)
@@ -1255,6 +1268,33 @@ func hakuxHandoffRecordCommand(note hakuxHandoffNote, rec *launchRecord) {
 	rec.Program = note.Command[0]
 	rec.Args = append([]string(nil), note.Command...)
 	rec.Dir = filepath.Dir(note.Launcher)
+}
+
+// hakuxHandoffNotePortEnd adds how a hand-off launch ended to the port's own
+// launch log, as portLogNoteEnd adds it for a start beside JukaHub. The
+// hand-off script writes the game's output there, and the watch startPortScript
+// leaves behind never runs for a start the hand-off took (that start returns
+// before it), so an OldBits game's log stopped at the launcher's own last line:
+// the card that travels with it could not say how long the game ran (JH-R7FADN).
+// A launch whose end or status was not recorded says so, rather than "exit
+// status 0" or "after 0s", and the 143 the script's trap writes for a stop
+// signal is no exit status either. Once, as the return takes the note.
+func hakuxHandoffNotePortEnd(logPath string, run hakuxHandoffRun) {
+	if strings.TrimSpace(logPath) == "" || !run.HasEnd {
+		return
+	}
+	var err error
+	switch {
+	case !run.HasRC:
+		err = errors.New("status unknown: the hand-off script recorded none")
+	case run.RC == hakuxHandoffSignalled:
+		// The script's trap records this when the power key stopped it:
+		// nothing exited with the status (hakuxHandoffSignalled).
+		err = errors.New("stopped by a signal: the power key")
+	case run.RC != 0:
+		err = fmt.Errorf("exit status %d", run.RC)
+	}
+	portLogNoteEnd(logPath, err, run.ran(), "")
 }
 
 // hakuxHandoffCredit counts the time played like a game played beside JukaHub

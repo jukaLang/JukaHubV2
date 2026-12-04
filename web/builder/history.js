@@ -124,6 +124,11 @@ globalThis.restoreSnapshot = function restoreSnapshot(snapshot) {
   canvas.style.backgroundImage = backgroundPath ? `url(${backgroundPath})` : '';
   canvas.style.backgroundSize = backgroundPath ? 'cover' : '';
   canvas.style.backgroundColor = snapshot.deviceBackground || '';
+  // The Background field is its own control (ai-prompts.js syncs it on load and
+  // on Clear All): without this, Undo after a clear kept an empty field while
+  // the canvas showed the restored picture.
+  const bgField = document.getElementById('backgroundPathInput');
+  if (bgField) bgField.value = backgroundPath && !backgroundPath.startsWith('data:') ? backgroundPath : '';
   syncCanvasSizeControls();
   const sizes = snapshot.fontSizes || {};
   ['title', 'big', 'medium', 'small'].forEach(role => {
@@ -414,6 +419,17 @@ globalThis.setupAutoSaveTracking = function setupAutoSaveTracking() {
 
   window.addEventListener('pagehide', flushAutoSave);
 };
+// The state that follows a design into the workspace: its own device
+// Background painted on the canvas, the Background field showing its path, and
+// the Check badge counting it. `loadJukaApp` did these and `loadAutoSave` did
+// not, so a reload — which loads the auto-save — dropped the paint, the field
+// and the count. One function, called by both loaders and by Clear All.
+globalThis.applyLoadedDesignState = function applyLoadedDesignState() {
+  applyDeviceBackground(importedConfig.top || {});
+  const field = document.getElementById('backgroundPathInput');
+  if (field) field.value = backgroundPath && !backgroundPath.startsWith('data:') ? backgroundPath : '';
+  scheduleValidationRefresh();
+};
 globalThis.loadAutoSave = function loadAutoSave() {
   try {
     const raw = localStorage.getItem('jukahub-autosave');
@@ -472,6 +488,9 @@ globalThis.loadAutoSave = function loadAutoSave() {
     updateVariableChangeSelector();
     updateAllMenuSceneButtons();
     updateAllStoredMenus();
+    // A reload is a load: it has to leave the design's paint, its Background
+    // path and its Check count behind like every other one.
+    applyLoadedDesignState();
     return true;
   } catch (e) {
     console.error('Failed to load auto-save:', e);

@@ -317,12 +317,26 @@ func saveManagerMove(delta int) {
 	PlayNavSound()
 }
 
+// saveManagerVisible is the number of rows that fitted the last render. The
+// page keys page by it: the old step was a hard-coded five, which moved less
+// than a screen on a taller panel and skipped rows on a shorter one.
+var saveManagerVisible = 5
+
+// saveManagerPageStep is how many rows a page key moves, and at least one when
+// the panel never rendered. Pure.
+func saveManagerPageStep() int {
+	if saveManagerVisible < 1 {
+		return 1
+	}
+	return saveManagerVisible
+}
+
 func saveManagerPage(dir int) {
 	rows := saveManagerRows()
 	if len(rows) == 0 {
 		return
 	}
-	savePanel.cursor += dir * 5
+	savePanel.cursor += dir * saveManagerPageStep()
 	if savePanel.cursor < 0 {
 		savePanel.cursor = 0
 	}
@@ -612,10 +626,7 @@ func renderSaveManagerPanel(renderer *sdl.Renderer, config *Config) {
 	headerH := UIPanelHeaderBand(config, header, 14)
 	footerH := 20 + smallH
 
-	panelW := int32(860)
-	if panelW > screenWidth-48 {
-		panelW = screenWidth - 48
-	}
+	panelW := overlayCardWidth(screenWidth, 860, 48)
 	maxRows := (screenHeight - 40 - headerH - footerH) / rowH
 	if maxRows < 3 {
 		maxRows = 3
@@ -651,8 +662,9 @@ func renderSaveManagerPanel(renderer *sdl.Renderer, config *Config) {
 	UIPageHeaderDraw(renderer, config, header)
 
 	focusColor := installHighlight()
-	rowW := panelW - 2*padX
-	saveRowHits = make([]saveRowHit, 0, visible)
+	rowW := overlayRowIn(panelW)
+	saveManagerVisible = int(visible)
+	saveRowHits = saveRowHits[:0]
 	for i := int32(0); i < visible; i++ {
 		idx := savePanel.scroll + int(i)
 		row := rows[idx]
@@ -676,10 +688,21 @@ func renderSaveManagerPanel(renderer *sdl.Renderer, config *Config) {
 			labelColor = ColorTextTertiary()
 			valueColor = ColorTextTertiary()
 		}
-		renderText(renderer, config, medium, ellipsize(medium, row.label, r.W-240), labelColor, r.X+16, r.Y+8)
+		// The value is right-aligned on the label's line, so it is drawn
+		// clipped to the row and the label takes what it leaves: the fixed
+		// 240 px label cut a 389 px snapshot label 149 px short, and the
+		// value was positioned by its unclipped width, so one wider than
+		// 220 px ended short of the card's right edge.
+		value := ""
+		valueW := int32(0)
 		if row.value != "" {
-			vw, _, _ := measureUIText(font, row.value)
-			renderText(renderer, config, font, ellipsize(font, row.value, 220), valueColor, r.X+r.W-16-int32(vw), r.Y+8+(medH-smallH)/2)
+			value = ellipsize(font, row.value, r.W-32)
+			vw, _, _ := measureUIText(font, value)
+			valueW = int32(vw)
+		}
+		renderText(renderer, config, medium, ellipsize(medium, row.label, overlayRowTextWidth(r.W, valueW)), labelColor, r.X+16, r.Y+8)
+		if value != "" {
+			renderText(renderer, config, font, value, valueColor, r.X+r.W-16-valueW, r.Y+8+(medH-smallH)/2)
 		}
 		if row.detail != "" {
 			renderText(renderer, config, font, ellipsize(font, row.detail, r.W-32), ColorTextTertiary(), r.X+16, r.Y+8+medH+4)
@@ -700,11 +723,13 @@ func renderSaveManagerPanel(renderer *sdl.Renderer, config *Config) {
 	if savePanel.mode == saveModeSyncthing {
 		hints = syncthingPanelHints()
 	}
+	var droppable []FooterHint
 	if len(rows) > int(visible) {
-		hints = append([]FooterHint{{Button: "L / R", Label: fmt.Sprintf("Page %d-%d of %d",
-			savePanel.scroll+1, savePanel.scroll+int(visible), len(rows))}}, hints...)
+		page := FooterHint{Button: "L / R", Label: fmt.Sprintf("Page %d-%d of %d",
+			savePanel.scroll+1, savePanel.scroll+int(visible), len(rows))}
+		hints, droppable = append(hints, page), []FooterHint{page}
 	}
-	hint := hintLine(hints...)
+	hint := overlayHintLine(font, panelW-2*padX, hints, droppable)
 	renderText(renderer, config, font, hint, ColorTextSecondary(), panelX+padX, panelY+panelH-footerH+8)
 
 	if len(rows) > int(visible) {

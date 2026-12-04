@@ -1178,3 +1178,139 @@ func TestBrowserHeadlessFormControlStates(t *testing.T) {
 	h.requireInk(raster, h.textRectPrefix(layout, "Cannot"), "disabled submit")
 	h.requireClearRightGutter(raster, "form states")
 }
+
+// TestBrowserHeadlessListMarkerHangs pins the list marker position rules:
+// with the page setting the list's own start padding (Wikipedia's
+// `ul { margin-left: 1.6em; padding: 0 }`) the marker hangs left of the
+// text, and a list on the browser's default padding keeps the marker
+// before the text inside its 40px gutter.
+func TestBrowserHeadlessListMarkerHangs(t *testing.T) {
+	h := newHeadlessBrowser(t)
+	cases := []struct {
+		name   string
+		html   string
+		gutter bool
+	}{
+		{"list-hang", `<style>ul{margin-left:100px;padding:0}li{margin:6px 0}</style><ul><li>One</li></ul>`, false},
+		{"list-default", `<style>ul{margin:0}</style><ul><li>One</li></ul>`, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, layout := h.load(c.name, c.html)
+			raster := h.rasterize(c.name)
+			bulletRect, ok := headlessTextRect(layout, "•")
+			if !ok {
+				t.Fatalf("list marker run is missing; runs=%v", headlessRunTexts(layout))
+			}
+			oneRect := h.textRect(layout, "One")
+			if !(bulletRect.X < oneRect.X) {
+				t.Fatalf("marker is not left of the text: marker=%+v text=%+v", bulletRect, oneRect)
+			}
+			if c.gutter && bulletRect.X >= 40 {
+				t.Fatalf("default list marker is not inside the 40px gutter: marker=%+v", bulletRect)
+			}
+			h.requireTextPixels(raster, layout, "•", "list marker")
+			h.requireTextPixels(raster, layout, "One", "list item")
+		})
+	}
+}
+
+// TestBrowserHeadlessInlineListStaysInLine: a list styled `display: inline`
+// (Wikipedia's `.hlist.inline ul`) stays in the line it starts in, so its
+// marker and its first item share a line.
+func TestBrowserHeadlessInlineListStaysInLine(t *testing.T) {
+	h := newHeadlessBrowser(t)
+	html := `<style>.hlist{display:inline}</style><ul class="hlist"><li>One</li></ul>`
+	_, layout := h.load("hlist-inline", html)
+	raster := h.rasterize("hlist-inline")
+	bulletRect, ok := headlessTextRect(layout, "•")
+	if !ok {
+		t.Fatalf("list marker run is missing; runs=%v", headlessRunTexts(layout))
+	}
+	oneRect := h.textRect(layout, "One")
+	if bulletRect.Y != oneRect.Y {
+		t.Fatalf("inline list marker and item are not in one line: marker=%+v item=%+v", bulletRect, oneRect)
+	}
+	h.requireTextPixels(raster, layout, "•", "hlist marker")
+	h.requireTextPixels(raster, layout, "One", "hlist item")
+}
+
+// TestBrowserHeadlessLineClampCountsOwnLines: a line-clamp on a wrapper
+// counts only the element's own lines, so a clamp on a wrapper of child
+// blocks does not count their lines.
+func TestBrowserHeadlessLineClampCountsOwnLines(t *testing.T) {
+	h := newHeadlessBrowser(t)
+	_, layout := h.load("clamp-wrapper-own", `<style>div{line-clamp:1}</style><div>Wrapper text<p>One</p><p>Two</p></div>`)
+	raster := h.rasterize("clamp-wrapper-own")
+	for _, txt := range []string{"Wrapper", "One", "Two"} {
+		if _, ok := headlessTextRect(layout, txt); !ok {
+			t.Fatalf("text %q missing; runs=%v", txt, headlessRunTexts(layout))
+		}
+	}
+	_, layout2 := h.load("clamp-own-cut", `<style>div{line-clamp:1}</style><div>Clamp A<br>Clamp B</div>`)
+	raster2 := h.rasterize("clamp-own-cut")
+	if _, ok := headlessTextRect(layout2, "Clamp"); !ok {
+		t.Fatalf("first clamped line is missing; runs=%v", headlessRunTexts(layout2))
+	}
+	if _, ok := headlessTextRect(layout2, "A…"); !ok {
+		t.Fatalf("clamp ellipsis is missing; runs=%v", headlessRunTexts(layout2))
+	}
+	if _, ok := headlessTextRect(layout2, "B"); ok {
+		t.Fatalf("line after the clamp was not cut: runs=%v", headlessRunTexts(layout2))
+	}
+	h.requireTextPixels(raster, layout, "Wrapper", "wrapper own line")
+	h.requireTextPixels(raster, layout, "One", "child block one")
+	h.requireTextPixels(raster, layout, "Two", "child block two")
+	h.requireTextPixels(raster2, layout2, "Clamp", "clamped line")
+	h.requireTextPixels(raster2, layout2, "A…", "clamp ellipsis")
+}
+
+// TestBrowserHeadlessFloatedInlineStaysInLine: a floated inline element
+// (`<span style="float:right">`) stays in its line.
+func TestBrowserHeadlessFloatedInlineStaysInLine(t *testing.T) {
+	h := newHeadlessBrowser(t)
+	html := `<style>span{float:right}</style><p>Text before<span>Floaty</span> after</p>`
+	_, layout := h.load("float-span-inline", html)
+	raster := h.rasterize("float-span-inline")
+	if _, ok := headlessTextRect(layout, "Floaty"); !ok {
+		t.Fatalf("floated inline element left the line; runs=%v", headlessRunTexts(layout))
+	}
+	if len(layout.Floats) != 0 {
+		t.Fatalf("floated inline element became a float layer: %d", len(layout.Floats))
+	}
+	h.requireTextPixels(raster, layout, "Floaty", "floated inline element")
+}
+
+// TestBrowserHeadlessFloatedImageFloatsAlone: a floated `<img>` floats on
+// its own, as a float layer.
+func TestBrowserHeadlessFloatedImageFloatsAlone(t *testing.T) {
+	h := newHeadlessBrowser(t)
+	html := `<img src="` + headlessPixel + `" style="float:right" width="60" height="30"><p>Text</p>`
+	_, layout := h.load("float-img", html)
+	if len(layout.Floats) != 1 {
+		t.Fatalf("floated image did not open one float layer: %d", len(layout.Floats))
+	}
+	if _, ok := headlessTextRect(layout, "Text"); !ok {
+		t.Fatalf("text missing; runs=%v", headlessRunTexts(layout))
+	}
+	raster := h.rasterize("float-img")
+	h.requireTextPixels(raster, layout, "Text", "text beside the floated image")
+}
+
+// TestBrowserHeadlessFloatInsideFloatedBox: a floated element inside a
+// floated box does not open its own float layer.
+func TestBrowserHeadlessFloatInsideFloatedBox(t *testing.T) {
+	h := newHeadlessBrowser(t)
+	html := `<div style="float:left;width:200px"><span style="float:right">Inner</span><p>In float</p></div><p>Text</p>`
+	_, layout := h.load("float-nested", html)
+	if len(layout.Floats) != 1 {
+		t.Fatalf("nested float opened %d layers; want one", len(layout.Floats))
+	}
+	// The inner floated element stays inside the floated box's layer.
+	h.floatTextRect(layout, "Inner")
+	if _, ok := headlessTextRect(layout, "Text"); !ok {
+		t.Fatalf("text missing; runs=%v", headlessRunTexts(layout))
+	}
+	raster := h.rasterize("float-nested")
+	h.requireTextPixels(raster, layout, "Text", "text beside the float")
+}

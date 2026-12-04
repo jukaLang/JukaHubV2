@@ -588,6 +588,34 @@ func startMenuSize() (int32, int32) {
 
 // startMenuOrigin anchors the menu under the Apps pill; without a measured
 // pill (first frame) it falls back to the top-left corner of the content area.
+// startMenuItemRowWidth is a Start menu item's row width on a screen of
+// screenW: the menu's own width (startMenuW, or the screen less 24) less the
+// rail, the divider column and the row's margins. Pure, so the measured-text
+// table asks the same question the renderer does.
+func startMenuItemRowWidth(screenW int32) int32 {
+	menuW := startMenuW
+	if menuW > screenW-24 {
+		menuW = screenW - 24
+	}
+	return menuW - startMenuGroupW - 46
+}
+
+// startMenuItemRooms is a Start menu item's name room on a row of rowW and
+// whether its state badge is drawn: the badge takes its own measured width
+// and the name is ellipsized to the room that leaves (48 px at least), so a
+// translated name never deletes the pill. Only a row too narrow for any
+// usable name beside the badge leaves it out, rather than drawing the badge
+// over the name. Pure, so the table asks the renderer's own question.
+func startMenuItemRooms(rowW, badgeW int32) (nameRoom int32, badge bool) {
+	if badgeW <= 0 {
+		return overlayTextRoom(rowW, 46, 14, 0), false
+	}
+	if room := overlayTextRoom(rowW, 46, 14, badgeW); room >= 48 {
+		return room, true
+	}
+	return overlayTextRoom(rowW, 46, 14, 0), false
+}
+
 func startMenuOrigin() (int32, int32) {
 	menuW, menuH := startMenuSize()
 	x := tb.startRect.X
@@ -774,7 +802,7 @@ func renderStartMenu(renderer *sdl.Renderer, config *Config) {
 			}
 			drawStartMenuMark(renderer, config, font, startMenuGlyph(startMenuEntry{name: g.name}), g.icon,
 				rect.X+12, rect.Y, rect.H, ColorTextSecondary())
-			renderText(renderer, config, font, ellipsize(font, g.name, rect.W-52),
+			renderText(renderer, config, font, ellipsize(font, g.name, overlayTextRoom(rect.W, 44, 8, 0)),
 				ColorTextPrimary(), rect.X+44, rect.Y+(rect.H-int32(font.Height()))/2)
 		}
 		// The phone's pairing code fills the rail's free space under the
@@ -790,7 +818,7 @@ func renderStartMenu(renderer *sdl.Renderer, config *Config) {
 
 		// ── Entries ─────────────────────────────────────────────────────
 		listX := dividerX + 13
-		listW := menuX + menuW - listX - 18
+		listW := startMenuItemRowWidth(screenWidth)
 		startMenuItemHits = startMenuItemHits[:0]
 		if len(items) == 0 {
 			if smallFont != nil {
@@ -822,22 +850,21 @@ func renderStartMenu(renderer *sdl.Renderer, config *Config) {
 			if focused {
 				iconCol = ColorTextPrimary()
 			}
-			// The name's room: the 46px icon column on the left, a 10px margin
-			// on the right — less the badge and its gap when the row has one.
-			textW := rect.W - 56
+			// The name and the state badge share the row: the badge takes its
+			// own measured width and the name is ellipsized to the room that
+			// leaves, so a long translation shortens the name and never
+			// deletes the pill.
+			textW := overlayTextRoom(rect.W, 46, 14, 0)
 			if entry.badge != "" && captionFont != nil {
-				// Only when the name keeps a usable width beside it: on a menu
-				// too narrow for both the name wins and the badge is left out,
-				// because ellipsize given no width returns the whole label,
-				// which would run under the badge.
-				if badgeW, badgeH := measureText(captionFont, entry.badge); textW-badgeW-14 >= 48 {
+				badgeW, badgeH := measureText(captionFont, entry.badge)
+				if room, ok := startMenuItemRooms(rect.W, badgeW); ok {
 					badgeInk := ColorTextTertiary()
 					if focused {
 						badgeInk = ColorTextSecondary()
 					}
 					renderText(renderer, config, captionFont, entry.badge, badgeInk,
 						rect.X+rect.W-14-badgeW, rect.Y+(rect.H-badgeH)/2)
-					textW -= badgeW + 14
+					textW = room
 				}
 			}
 			label := entry.name

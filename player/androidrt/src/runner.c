@@ -60,7 +60,14 @@ void apak_logInit(void);
 #include "bioniccompat.h"
 #include "bionicld.h"
 #include "device.h"
+#include "canvaswindow.h"
 #include "dexvm.h"
+
+/* jnibase.c: the Java View framebuffer a content view draws into. */
+extern int androidrt_activity_hasContentView(void);
+extern void androidrt_activity_drawFrame(void);
+extern uint32_t *androidrt_canvas_pixels(int *w, int *h);
+extern int androidrt_canvas_resize(int w, int h);
 #include "jni.h"
 #include "launchkind.h"
 #include "vulkan.h"
@@ -484,16 +491,22 @@ static int javaLoadLibrary(const char *name) {
     return 0;
 }
 
+/* The Java tier's window: a View tree is drawn into the software framebuffer
+ * (jnibase.c) and presented here at 30 fps, beside the app's own looper. An
+ * activity with no content view (a startup-only app) keeps the old silent
+ * pump, so nothing pretends there is something to show. */
 static int runJavaActivity(ActivityRunner *runner) {
     const char *v = getenv("ANDROIDPAK_JAVA_SECONDS");
     int seconds = 10;
     long ticks = 0, limit;
+    int failed, windowTried = 0, windowUp = 0, drew = 0;
+    const ApakJniConfig *jcfg = apak_jniConfig();
     if (v && *v) {
         int n = atoi(v);
         if (n >= 0 && n <= 3600) seconds = n;
     }
     limit = seconds == 0 ? -1 : (long)seconds * 100;
-    int failed;
+    if (jcfg && jcfg->panelW > 0 && jcfg->panelH > 0) androidrt_canvas_resize(jcfg->panelW, jcfg->panelH);
     runner->running = 1;
     fprintf(stderr, "[androidrt] lifecycle: Java activity, running onCreate through the DEX interpreter\n");
     failed = apak_dexvmStartActivity() != 0;
@@ -505,14 +518,45 @@ static int runJavaActivity(ActivityRunner *runner) {
     }
     while (!failed && !apak_jniFinished() && (limit < 0 || ticks < limit)) {
         apak_jniPump();
-        usleep(10000);
-        ticks++;
+        if (androidrt_activity_hasContentView()) {
+            int w = 0, h = 0;
+            uint32_t *px;
+            if (!windowTried) {
+                char why[200];
+                windowTried = 1;
+                why[0] = '\0';
+                windowUp = apak_canvasWindowOpen(jcfg && jcfg->panelW > 0 ? jcfg->panelW : 1280,
+                                                jcfg && jcfg->panelH > 0 ? jcfg->panelH : 720, why, sizeof why);
+                if (!windowUp)
+                    fprintf(stderr, "[androidrt] lifecycle: the app's View tree has no window: %s\n",
+                            why[0] ? why : "SDL2 could not open one");
+            }
+            androidrt_activity_drawFrame();
+            px = androidrt_canvas_pixels(&w, &h);
+            if (windowUp) apak_canvasWindowFrame(px, w, h);
+            if (!drew) {
+                drew = 1;
+                fprintf(stderr, "[androidrt] lifecycle: the app's View tree is drawing at %dx%d (30 fps)\n", w, h);
+            }
+            usleep(33000); /* 30 fps, as the framework's VSYNC would */
+            ticks += 3;
+        } else {
+            usleep(10000);
+            ticks++;
+        }
     }
-    if (!failed && !apak_jniFinished())
-        fprintf(stderr,
-                "[androidrt] lifecycle: the Java activity did not call finish(); Tier 2 has no View/Canvas "
-                "layer yet, so there is no window to keep open — stopping after %d s\n",
-                seconds);
+    if (!failed && !apak_jniFinished()) {
+        if (androidrt_activity_hasContentView())
+            fprintf(stderr,
+                    "[androidrt] lifecycle: the Java activity did not call finish(); its window stayed up for %d s\n",
+                    seconds);
+        else
+            fprintf(stderr,
+                    "[androidrt] lifecycle: the Java activity did not call finish() and it never called "
+                    "setContentView(View), so there is no window to keep up — stopping after %d s\n",
+                    seconds);
+    }
+    apak_canvasWindowClose();
     apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_PAUSE);
     apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_STOP);
     apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_DESTROY);
@@ -712,7 +756,8 @@ int main(int argc, char **argv) {
                         javaTier = 1;
                         fprintf(stderr,
                                 "[androidrt] %s: activity %s is Java bytecode — the DEX interpreter runs it "
-                                "(Tier 2, experimental: no View/Canvas layer yet).\n",
+                                "(Tier 2, experimental: a View tree it sets through setContentView(View) is drawn "
+                                "by the software Canvas and presented in a window).\n",
                                 manifest.package, manifest.activity);
                     } else {
                         fprintf(stderr,

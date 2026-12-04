@@ -124,16 +124,24 @@ const (
 	// powerInputParkSettle is the pause after the firmware input daemon is
 	// told to park, so a read it had under way ends before the suspend.
 	powerInputParkSettle = 100 * time.Millisecond
-	// powerInputParkFlag is the stock firmware's own "suspending" flag: its
-	// keymon creates it as it blanks the screen for a sleep, and its input
-	// daemon (trimui_inputd) parks the threads that poll the pad and sticks
-	// for as long as it is there. A poll that runs into the suspend leaves a
-	// bus in the middle of a transfer, and the device never wakes up (the
-	// Brick Pro's i2c sticks: NextUI #836).
-	powerInputParkFlag = "/tmp/system_suspend"
 	// sleepRestoreArg is `JukaHub --sleep-restore` (handleSleepRestoreCommand).
 	sleepRestoreArg = "--sleep-restore"
 )
+
+// powerInputParkFlag is the stock firmware's own "suspending" flag: its keymon
+// creates it as it blanks the screen for a sleep, and its input daemon
+// (trimui_inputd) parks the threads that poll the pad and sticks for as long as
+// it is there. A poll that runs into the suspend leaves a bus in the middle of
+// a transfer, and the device never wakes up (the Brick Pro's i2c sticks: NextUI
+// #836). A var so a test can point it at its own folder.
+var powerInputParkFlag = "/tmp/system_suspend"
+
+// powerInputParkedByUs is set when JukaHub raises powerInputParkFlag for a
+// suspend of the sleep that is running, and cleared by that sleep's start and
+// its wake check: the wake lowers a flag still up after it even when the marker
+// that normally says whose it is was lost, because a parked daemon is a pad
+// with no buttons (powerInputWakeCheck).
+var powerInputParkedByUs atomic.Bool
 
 // powerInputDaemons are the firmware input daemons that read powerInputParkFlag.
 var powerInputDaemons = []string{"trimui_inputd", "tsp_inputd"}
@@ -193,6 +201,9 @@ func sleepNow(source string) {
 	if !powerSleep.active.CompareAndSwap(false, true) {
 		return
 	}
+	// A flag a previous sleep left is the wake's to find, never this sleep's to
+	// claim as its own (powerInputWakeCheck).
+	powerInputParkedByUs.Store(false)
 	powerSleep.once.Do(func() { powerSleep.wake = make(chan struct{}, 1) })
 	// Drain a stale wake left by a press that arrived after the last sleep.
 	select {
@@ -269,14 +280,20 @@ func powerSleepRun(source string) {
 		if r := recover(); r != nil {
 			logWarn("sleep", "sleep failed: %v", r)
 		}
-		// Undo in reverse; each step is safe to run after a partial entry.
-		clearRTC()
+		// Undo in reverse; each step is safe to run after a partial entry, and
+		// each is on its own (sleepWakeStep): an unrecovered panic in a
+		// goroutine ends the process, so a step that panicked would otherwise
+		// take the hub down mid-wake and skip every step after it.
+		sleepWakeStep("clear the RTC alarm", clearRTC)
 		if lightOff {
-			backlightOn()
+			sleepWakeStep("switch the backlight back on", backlightOn)
 		}
+		// The firmware's input daemon must poll again: a park flag still up is
+		// a pad with no buttons (powerInputWakeCheck).
+		sleepWakeStep("let the input daemon run again", powerInputWakeCheck)
 		// The stick lights come back with the screen (ledsleep.go).
-		ledSleepWake()
-		powerSleepRelease(held)
+		sleepWakeStep("give the stick lights back", ledSleepWake)
+		sleepWakeStep("start the game again", func() { powerSleepRelease(held) })
 		powerSleep.screenOff.Store(false)
 		powerSleep.wokeAt.Store(int64(powerMonoNow()))
 		powerSleep.muteUntil.Store(time.Now().Add(powerSleepWakeMute).UnixNano())
@@ -300,7 +317,12 @@ func powerSleepRun(source string) {
 		// Everything is back: nothing for launch.sh to put back now.
 		_ = os.Remove(powerSleepMarker())
 		// Features that follow a wake (sleephooks.go), last.
-		sleepHooksRunWake(source, sleptFor, suspended)
+		sleepWakeStep("run the wake's own steps", func() { sleepHooksRunWake(source, sleptFor, suspended) })
+		// What the next report needs: whether the wake left the light on, the
+		// input taking events again, the sleep over or the rings out of their
+		// sleep look — a step above that left one behind says so here.
+		logInfo("sleep", "%s", powerSleepEndNote(backlightIsOff.Load(), powerSleep.active.Load(),
+			ledSleepDark.Load(), powerSleep.muteUntil.Load() > time.Now().Add(time.Second).UnixNano()))
 	}()
 
 	logInfo("sleep", "going to sleep (%s)", source)
@@ -457,6 +479,43 @@ func powerSleepRun(source string) {
 		}
 		return
 	}
+}
+
+// powerSleepEndNote is the wake's last log line: whether the light is back, the
+// input is taking events again, the sleep is over and the rings are out of the
+// sleep look. A wake that leaves one of them behind says so, so a report of a
+// device that "lags" or whose "controls don't work" after a sleep carries the
+// state it ended in. Pure.
+func powerSleepEndNote(lightOff, active, ledSleep, muted bool) string {
+	light, input, sleep, lights := "back on", "taking events again", "over", "awake"
+	if lightOff {
+		light = "still off"
+	}
+	if muted {
+		input = "still muted"
+	}
+	if active {
+		sleep = "still running"
+	}
+	if ledSleep {
+		lights = "still dark"
+	}
+	return "awake again: the backlight is " + light + ", the input is " + input +
+		", the sleep is " + sleep + " and the stick lights are " + lights
+}
+
+// sleepWakeStep runs one step of a wake (powerSleepRun's deferred undo), keeping
+// a panic in it from taking the rest with it: an unrecovered panic in a
+// goroutine ends the whole process, so before this the wake would die at a
+// panicking step and the steps after it — the screen, the lights, the games,
+// the input, powerSleep.active — would never run. Sleep goroutine.
+func sleepWakeStep(what string, fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			logWarn("sleep", "the wake could not %s: %v", what, r)
+		}
+	}()
+	fn()
 }
 
 // powerSleepScreenOffWait keeps the screen dark and the game stopped until the
@@ -671,6 +730,7 @@ func powerInputPark() func() {
 		return func() {}
 	}
 	logDebug("sleep", "%s parked for the suspend (%s)", daemon, powerInputParkFlag)
+	powerInputParkedByUs.Store(true)
 	// A read the daemon had under way ends before anything is frozen.
 	time.Sleep(powerInputParkSettle)
 	var once sync.Once
@@ -688,7 +748,35 @@ func powerInputUnpark() {
 		logWarn("sleep", "could not let the input daemon run again: %v", err)
 		return
 	}
+	// JukaHub's flag is down, so the wake's own check has nothing of its own
+	// left to lower: a flag the firmware raises later in the sleep is the
+	// keymon's, and powerInputWakeCheck must not take it (a stock sleep's
+	// poll into a suspend is the NextUI #836 case).
+	powerInputParkedByUs.Store(false)
 	_ = os.Remove(powerInputParkMarker())
+}
+
+// powerInputWakeCheck is the wake's own look at the park flag. powerInputUnpark
+// lowers only a flag whose marker says JukaHub raised it, so a marker lost to a
+// crash — or removed by a cleanup that ran while the sleep was still up — would
+// leave /tmp/system_suspend up for good, with the firmware's input daemon parked
+// and every button dead: the "controls don't work during wake" a report of the
+// Smart Pro's sleep describes. A flag JukaHub raised during this sleep comes
+// down here without the marker; one it never raised (the firmware's own keymon
+// had it up before the sleep) is left alone. Sleep goroutine.
+func powerInputWakeCheck() {
+	if !powerInputParkedByUs.Swap(false) {
+		return
+	}
+	if _, err := os.Lstat(powerInputParkFlag); err != nil {
+		return
+	}
+	if err := os.Remove(powerInputParkFlag); err != nil {
+		logWarn("sleep", "the input daemon's pause flag was still up after the wake and would not come down: %v", err)
+		return
+	}
+	_ = os.Remove(powerInputParkMarker())
+	logWarn("sleep", "the input daemon's pause flag was still up after the wake; lowered it so the pad works")
 }
 
 // powerSleepRadioOff switches the Wi-Fi radio off for a sleep whose suspend
@@ -923,9 +1011,15 @@ func powerSleepRelease(held powerSleepHeld) {
 // does not ask whether the lock is up: the caller owns that decision.
 func powerSleepGiveBack(held powerSleepHeld) {
 	for _, ch := range held.children {
-		if err := ch.stop(false); err != nil {
-			logWarn("sleep", "could not resume the game (pid %d): %v", ch.pid, err)
-		}
+		// One game's resume that fails or panics must not leave the games after
+		// it stopped: a frozen game behind a live hub reads as the handheld
+		// hanging.
+		ch := ch
+		sleepWakeStep(fmt.Sprintf("resume the game (pid %d)", ch.pid), func() {
+			if err := ch.stop(false); err != nil {
+				logWarn("sleep", "could not resume the game (pid %d): %v", ch.pid, err)
+			}
+		})
 	}
 	if held.music {
 		music.mu.Lock()

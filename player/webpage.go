@@ -481,8 +481,8 @@ type webStyle struct {
 	TextShadowY        float64
 	TextShadowColor    sdl.Color
 	HasTextShadowColor bool
-	// BoxShadow is the first outer shadow of a block. Inset shadows are not
-	// modelled; an outer offset still gives cards and menus their depth.
+	// BoxShadow is the first outer shadow of a block; an outer offset gives
+	// cards and menus their depth.
 	HasBoxShadow      bool
 	BoxShadowX        float64
 	BoxShadowY        float64
@@ -498,6 +498,14 @@ type webStyle struct {
 	// of its own with no buffer shared between two elements.
 	BoxShadows     [webMaxBoxShadowLayers]webShadow
 	BoxShadowCount int
+	// BoxInsetShadows is every visible inset layer of the declaration, in CSS
+	// order (the first painted on top). An inset shadow is the shadow the box
+	// casts on its own inside edge: the rings and inner glows of inputs,
+	// wells, pressed buttons and sunken panels. It is kept apart from the
+	// outer list because it paints inside the box, over the background and
+	// under the content, rather than lifting the box off the page.
+	BoxInsetShadows     [webMaxBoxShadowLayers]webShadow
+	BoxInsetShadowCount int
 	// BorderWidth is the widest declared border in CSS px; 0 keeps the
 	// reader's own default (3 for a side bar, 2 for a rule or an outline).
 	// A card written as `border: 3px` used to draw 2px, which reads as a
@@ -1669,6 +1677,13 @@ type webBackgroundPaint struct {
 	Shadow bool
 	Blur   int32
 	Spread int32
+	// InsetShadow paints this entry as an inset box-shadow instead
+	// (drawWebInsetShadow): Rect is the box itself, the shadow falls inside
+	// it from a hole moved by OffX/OffY, and the entry follows the surface it
+	// darkens so it paints over that colour and under the content.
+	InsetShadow bool
+	OffX        int32
+	OffY        int32
 	// cellKey and cellPart tag a table cell's own surface, as on webRect.
 	cellKey  int64
 	cellPart uint8
@@ -9118,9 +9133,21 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 	// placeholder ahead of one no longer drops the declaration, and every
 	// visible outer layer is kept, because a browser paints them all.
 	if v, ok := decls["box-shadow"]; ok {
-		st.BoxShadowCount = 0
+		st.BoxShadowCount, st.BoxInsetShadowCount = 0, 0
 		for _, s := range webShadowLayers(v, st.FontPx) {
-			if s.Inset || !webShadowVisible(s) || st.BoxShadowCount >= webMaxBoxShadowLayers {
+			if !webShadowVisible(s) {
+				continue
+			}
+			if s.Inset {
+				// An inset layer paints inside the box (webpage_paint.go); it is
+				// not one of the layers that lift it off the page.
+				if st.BoxInsetShadowCount < webMaxBoxShadowLayers {
+					st.BoxInsetShadows[st.BoxInsetShadowCount] = s
+					st.BoxInsetShadowCount++
+				}
+				continue
+			}
+			if st.BoxShadowCount >= webMaxBoxShadowLayers {
 				continue
 			}
 			st.BoxShadows[st.BoxShadowCount] = s
@@ -9449,7 +9476,14 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 	}
 	if v, ok := decls["opacity"]; ok {
 		if alpha, valid := webOpacityValue(v); valid {
-			st.HasOpacity, st.Opacity = true, alpha
+			// Opacity carries the ancestor group's fade into the subtree, so a
+			// nested group multiplies: `opacity:.5` inside another is .25, as
+			// CSS composites the two groups in turn.
+			group := 1.0
+			if st.HasOpacity {
+				group = st.Opacity
+			}
+			st.HasOpacity, st.Opacity = true, webClampOpacity(alpha*group)
 		}
 	}
 	if v, ok := decls["border-color"]; ok {
@@ -13455,7 +13489,7 @@ func webResetElementStyle(st *webStyle) {
 	st.HasBoxShadow, st.BoxShadowX, st.BoxShadowY = false, 0, 0
 	st.BoxShadowColor, st.HasBoxShadowColor = sdl.Color{}, false
 	st.BoxShadowBlur, st.BoxShadowSpread = 0, 0
-	st.BoxShadowCount = 0
+	st.BoxShadowCount, st.BoxInsetShadowCount = 0, 0
 	st.HasTranslate, st.Isolate, st.ContainsBlock = false, false, false
 	st.TranslateX, st.TranslateY, st.TranslatePctX, st.TranslatePctY = 0, 0, 0, 0
 	st.InsetPct = [4]float64{}
@@ -15719,6 +15753,9 @@ type webLayouter struct {
 	// parent flex/grid layout before this item's sublayout was measured.
 	constraintSkip int
 	fontAt         func(float64) *ttf.Font
+	// exactSurfaces turns off the hair of bleed a block's surface and border
+	// carry, so a float paints exactly on its layout box (layoutFloatGroup).
+	exactSurfaces bool
 	// boxFloor and boxOverride are set while a positioned subtree is laid out
 	// as a layer (webpage_layers.go): its container pass paints only the
 	// boxes from the root's on, and the root's box is measured from an
@@ -16699,9 +16736,14 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		// lineSeq counts the lines set, so a run can tell whether the line its
 		// last word went on is still open; edgeClosed is set when the word
 		// before closed an inline-block, whose edge is a break opportunity
-		// (webpage_inlinebox.go); atomicLeft is how many runs of an
-		// inline-block kept whole are still to come.
-		lineSeq, edgeClosed, atomicLeft := 0, false, 0
+		// (webpage_inlinebox.go). atomicEnds holds, for every inline-block the
+		// line is keeping whole, the run that closes it — a box opening inside
+		// another adds its own end instead of ending its parent's hold — and
+		// widthBoxes holds the sized boxes the line has open, innermost last
+		// (webSizedInline).
+		lineSeq, edgeClosed := 0, false
+		var atomicEnds []int
+		var widthBoxes []webSizedInline
 		blockWhiteSpace := block.WhiteSpace
 		if blockWhiteSpace == webWhiteSpaceNormal {
 			blockWhiteSpace = block.Style.WhiteSpace
@@ -16713,6 +16755,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				return
 			}
 			lineSeq++
+			atomicEnds, widthBoxes = atomicEnds[:0], widthBoxes[:0]
 			if clampRow >= 0 {
 				if !clampCut && clampRow < len(layout.Rows) {
 					webClampEllipsis(layout.Rows[clampRow].Runs, lineRight)
@@ -16849,8 +16892,17 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				// line-clamp has already cut the block; nothing after it is drawn.
 				break
 			}
-			if atomicLeft > 0 {
-				atomicLeft--
+			if atomicEnds != nil {
+				for len(atomicEnds) > 0 && runIdx > atomicEnds[len(atomicEnds)-1] {
+					atomicEnds = atomicEnds[:len(atomicEnds)-1]
+				}
+			}
+			if widthBoxes != nil {
+				// A box whose closing run was skipped (an empty run, a clipped
+				// word) must not hold up the boxes that close after it.
+				for len(widthBoxes) > 0 && runIdx > widthBoxes[len(widthBoxes)-1].Close {
+					widthBoxes = widthBoxes[:len(widthBoxes)-1]
+				}
 			}
 			// An inline image is one unbreakable box on the line, like a long
 			// word: it wraps when it does not fit and is placed once the line
@@ -16896,9 +16948,14 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			leadChip := int32(math.Round(run.ChipLead * baseSize / 16))
 			trailChip := int32(math.Round(run.ChipTrail * baseSize / 16))
 			var chip *webInlineChip
-			if run.Style.InlineChip {
+			if run.Style.InlineChip || (run.Style.DisplayInlineBlock && run.Style.Height > 0) {
 				c := webRunChip(&run.Style, baseSize, d)
-				if run.Style.Control != nil && run.Style.Height > 0 {
+				if run.Style.Height > 0 {
+					// A box with a height of its own — a 32px nav pill, a 40px
+					// button, a sized icon tile — is that tall with its label in
+					// the middle, as an inline-block's box is (webChipHeight).
+					// It used to be applied only to form controls, so `height`
+					// on a badge or a link was dropped.
 					if f := fontAtStyle(run.Style); f != nil {
 						webChipHeight(&c, &run.Style, int32(f.Height()), baseSize, rowH)
 					}
@@ -16907,13 +16964,59 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			}
 			// An inline-block (a button, a badge) is atomic: the line may break
 			// at its edges without a space, and the box goes to the next line
-			// whole when it is short enough to (CSS Text 3 §5.1). A run inside
-			// one already kept whole does not start another.
-			atomicStart := run.Style.DisplayInlineBlock && (run.OpensChip || leadPx > 0) && atomicLeft == 0
+			// whole when it is short enough to (CSS Text 3 §5.1). A box opening
+			// inside one already kept whole adds its own span, so a badge inside
+			// a button is kept whole too.
+			// A box with a width of its own (`display:inline-block; width:32px`,
+			// Tailwind's `w-8` icon tile, a 120px button) is as wide as its CSS
+			// says whatever its label measures: the reader sized every
+			// inline-block by its content, so a sized icon, avatar, button or
+			// nav item collapsed to the width of the few letters inside it and
+			// everything after it moved left.
+			sizing := run.Style.Width > 0 || run.Style.WidthPct > 0 || run.Style.MinWidth > 0 ||
+				run.Style.MinWidthPct > 0 || run.Style.MaxWidth > 0 || run.Style.MaxWidthPct > 0
+			atomicStart := run.Style.DisplayInlineBlock && (run.OpensChip || leadPx > 0 || sizing)
 			atomicW := int32(0)
 			if atomicStart {
-				if w, n := l.inlineBlockSpan(block.Runs[runIdx:]); n > 0 && w <= avail {
-					atomicW, atomicLeft = w, n
+				outer, _, span := l.inlineBlockSpan(block.Runs[runIdx:], 16)
+				if span == 0 && sizing {
+					// A sized box closes whatever its label's length: only its width
+					// matters, and a label longer than it may run past it.
+					span = webInlineCloseRun(block.Runs[runIdx:], 64)
+				}
+				if span > 0 {
+					declW, declBorderBox := webInlineBoxWidth(&run.Style, baseSize, float64(contentW), outer)
+					// A content-box width is the content alone, so the box's padding
+					// and border stand outside it; a border-box width already holds
+					// them (CSS Box Sizing §3).
+					declOuter := declW
+					if declW > 0 && !declBorderBox {
+						chrome := math.Max(run.Style.PadLeft, 0) + math.Max(run.Style.PadRight, 0) +
+							webInlineBorderSide(&run.Style, 0) + webInlineBorderSide(&run.Style, 1)
+						declOuter += int32(math.Round(chrome * baseSize / 16))
+					}
+					// A sized box takes the room its width asks for, not its label's:
+					// an over-wide label hangs out of it or is clipped, and what
+					// follows still starts at the declared edge.
+					var fits bool
+					atomicW, fits = outer, outer <= avail
+					if declOuter > 0 {
+						atomicW, fits = declOuter, declOuter <= avail
+					}
+					if fits {
+						atomicEnds = append(atomicEnds, runIdx+span-1)
+					}
+					if declOuter > 0 {
+						widthBoxes = append(widthBoxes, webSizedInline{
+							Target: declOuter,
+							Open:   len(line),
+							Close:  runIdx + span - 1,
+							Align:  run.Style.Align,
+							Lead:   leadChip,
+							Border: int32(math.Round(webInlineBorderSide(&run.Style, 1) * baseSize / 16)),
+							Style:  run.Style,
+						})
+					}
 				}
 			}
 			leadDone, trailDone := false, false
@@ -17205,13 +17308,36 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 					}
 					if isLast {
 						extraR = trailPx
+						// A sized box is filled here, once its label is measured
+						// where it lands: the room the label did not use stands after
+						// it, or the label is trimmed and the box still ends where its
+						// width says; a box the line has open closes innermost first,
+						// so each sized box keeps its own declared room
+						// (webSizeInlineBox).
+						for len(widthBoxes) > 0 && runIdx == widthBoxes[len(widthBoxes)-1].Close {
+							box := widthBoxes[len(widthBoxes)-1]
+							widthBoxes = widthBoxes[:len(widthBoxes)-1]
+							var shift, after int32
+							text, wordW, shift, after = webSizeInlineBox(line, box, x, extraL, text, wordW, trailChip, font, measure)
+							if shift > 0 {
+								if box.Open >= len(line) {
+									// The box is one run and has not been placed yet: its own
+									// left room grows so the box stays where it starts.
+									leadChip += shift
+								}
+								x += shift
+							}
+							extraR += after
+							trailChip += after
+						}
 					}
 					need := extraL + wordW + extraR
 					if isFirst && atomicW > 0 {
 						need = max(need, atomicW)
 					}
-					// Inside an inline-block kept whole the line does not break.
-					hold := atomicLeft > 0 && !(isFirst && atomicStart)
+					// Inside an inline-block kept whole the line does not break, and
+					// a box opening inside another keeps its parent whole too.
+					hold := len(atomicEnds) > 0 && !(isFirst && atomicStart && len(atomicEnds) == 1)
 					spaceBefore := int32(0)
 					if len(line) > 0 {
 						switch {
@@ -17320,7 +17446,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 						Invisible:      run.Style.Invisible || (run.Style.HasColor && run.Style.Color.A == 0 && run.Style.Control == nil),
 						VerticalOffset: webVerticalOffset(run.Style, font, baseSize),
 					}
-					if chip != nil && boxW == 0 && (pos.HasBg || chip.hasBorder()) {
+					if chip != nil && boxW == 0 && (pos.HasBg || chip.hasBorder() || run.Style.DisplayInlineBlock && run.Style.Height > 0) {
 						pos.Chip = chip
 						if isFirst {
 							pos.ChipLead, pos.ChipLeft = leadChip, run.OpensChip
@@ -17458,6 +17584,14 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			// author's 999px sentinel for every consumer to remember to clamp.
 			radius = half
 		}
+		// A block's surface bleeds a hair past its box so neighbouring blocks
+		// join without a paper seam. A float's painted surface is its layout
+		// box, edges included, so the float pass turns the bleed off.
+		bleed := int32(4)
+		if l.exactSurfaces {
+			bleed = 0
+		}
+		surface := sdl.Rect{X: padX - bleed, Y: startGrid * rowH, W: paintW + 2*bleed, H: height}
 		if block.Style.HasBoxShadow && !block.Style.Invisible && height > 0 {
 			// The shadow follows the surface that is actually filled (the
 			// background colour rect starts at the first row), or the border
@@ -17467,22 +17601,27 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			if block.HasBg {
 				shadowTop = startGrid * rowH
 			}
-			l.emitBoxShadow(block.Style, sdl.Rect{X: padX - 4, Y: shadowTop, W: paintW + 8, H: height}, radius, block.ZIndex)
+			l.emitBoxShadow(block.Style, sdl.Rect{X: surface.X, Y: shadowTop, W: surface.W, H: height}, radius, block.ZIndex)
 		}
 		if block.HasBg && !block.Style.Invisible && height > 0 {
-			layout.Rects = append(layout.Rects, webRect{
-				Rect:           sdl.Rect{X: padX - 4, Y: startGrid * rowH, W: paintW + 8, H: height},
-				Color:          webFadeColor(block.Background, d.Paper, block.Style),
-				Z:              block.ZIndex,
-				Radius:         radius,
-				BackgroundFill: true,
-			})
-			layout.Backgrounds = append(layout.Backgrounds, webBackgroundPaint{
-				Rect:   sdl.Rect{X: padX - 4, Y: startGrid * rowH, W: paintW + 8, H: height},
-				Color:  webFadeColor(block.Background, d.Paper, block.Style),
-				Radius: radius,
-				Z:      block.ZIndex,
-			})
+			{
+				// Rects keeps the colour as it shows on the paper, which is what
+				// contrast and hit-testing read; the painted entry carries the
+				// alpha so the surface composites over what is actually behind.
+				layout.Rects = append(layout.Rects, webRect{
+					Rect:           surface,
+					Color:          webFadeColor(block.Background, d.Paper, block.Style),
+					Z:              block.ZIndex,
+					Radius:         radius,
+					BackgroundFill: true,
+				})
+				layout.Backgrounds = append(layout.Backgrounds, webBackgroundPaint{
+					Rect:   surface,
+					Color:  webOpacityColor(block.Background, block.Style),
+					Radius: radius,
+					Z:      block.ZIndex,
+				})
+			}
 		}
 		if !block.Style.Invisible && height > 0 {
 			tileBox := sdl.Rect{X: padX + indent, Y: paintTop, W: blockW + indentRight, H: height}
@@ -17536,6 +17675,13 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				}
 			}
 		}
+		if block.Style.BoxInsetShadowCount > 0 && !block.Style.Invisible && height > 0 {
+			// An inset shadow paints inside the box: over the surface it
+			// darkens, under the words and borders on it. It is appended after
+			// the background so the Backgrounds pass, which paints in append
+			// order, puts it there.
+			l.emitInsetBoxShadows(block.Style, sdl.Rect{X: padX - 4, Y: startGrid * rowH, W: paintW + 8, H: height}, radius, block.ZIndex)
+		}
 		borderPaint := block.BorderStyle != webBorderNone && block.BorderStyle != webBorderHidden && !block.HasCollapseEdges
 		if block.HasCollapseEdges && !block.Style.Invisible && height > 0 {
 			x0, y0 := padX+indent, startGrid*rowH
@@ -17581,7 +17727,9 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			if block.HasBorderColor {
 				color = block.BorderColor
 			}
-			color = webFadeColor(color, d.Paper, block.Style)
+			// A border is a surface too: inside a translucent group its stroke is
+			// painted at the group's alpha over whatever is behind it.
+			color = webOpacityColor(color, block.Style)
 			// A side bar defaults wider than a horizontal rule, because it is
 			// the quote/sidebar idiom rather than a divider.
 			barW := int32(math.Round(block.BorderWidth))
@@ -17596,9 +17744,14 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				ruleH = 2
 			}
 			top := paintTop
+			barBleed := int32(8)
+			boxBleed := int32(6)
+			if l.exactSurfaces {
+				barBleed, boxBleed = 0, 0
+			}
 			if borderPaint && block.BorderLeft {
 				layout.Rects = append(layout.Rects, webRect{
-					Rect:        sdl.Rect{X: padX + indent - 8, Y: top, W: barW, H: height},
+					Rect:        sdl.Rect{X: padX + indent - barBleed, Y: top, W: barW, H: height},
 					Color:       color,
 					Z:           block.ZIndex,
 					BorderStyle: block.BorderStyle,
@@ -17607,6 +17760,9 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			if borderPaint && block.BorderRight {
 				// Mirrors the left bar into the same gutter on the other side.
 				x := padX + indent + blockW + 5
+				if l.exactSurfaces {
+					x = padX + indent + blockW + indentRight - barW
+				}
 				layout.Rects = append(layout.Rects, webRect{
 					Rect:        sdl.Rect{X: x, Y: top, W: barW, H: height},
 					Color:       color,
@@ -17615,8 +17771,8 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				})
 			}
 			if borderPaint && block.BoxBorder {
-				x := padX + indent - 6
-				w := blockW + indentRight + 12
+				x := padX + indent - boxBleed
+				w := blockW + indentRight + 2*boxBleed
 				if x < padX {
 					x = padX
 					w = paintW

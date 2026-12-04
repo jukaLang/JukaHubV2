@@ -118,19 +118,21 @@ release notes come from the tag's CHANGELOG section.
 
 ## Languages (I18N)
 
-### I18N-1 — Six UI measurements in the shared community file (P1, S) [OWNER]
+### I18N-1 — Six UI measurements in the shared community file (P1, S) [DONE 2026-12-04]
 **Where.** `community.go`: the Community panel's row hint (`row.hint`) and
 footer, and the diagnostics QR panel's "Scan to download" label, no-link
 message, "Saved locally" line and footer — six direct `font.SizeUTF8` /
 `medium.SizeUTF8` calls.
-**Why it is open.** The measurement sweep converted 321 of the 398 direct
-call sites and left 71 content sites raw (48 marked `i18n-raw-content`, 23 in
-`webpage*.go`). These six are UI drawn through translating `renderText`, so
-they still lay out at English width while the translation is drawn.
-`community.go` is a shared file the sweep was asked not to take ownership of,
-so it was left unedited.
-**Done when.** The six measure through `measureUIText` (or the screen's
-translated path) and the guard's six-site community exception is gone.
+**Done.** All six measure through `measureUIText`, and the guard's six-site
+community exception is gone (`TestNoUnmarkedRawTextMeasurement`: 329
+translated sites, 71 raw content sites, nothing exempt). The row's value is
+also clipped to the room the right-aligned hint leaves
+(`communityRowValueWidth`), so a long value ends in "…" instead of drawing
+under the hint and past the card. The hint and the footers were measured
+after `hintLine` had translated their labels, so those four keep their
+pixels; the QR label, its message and the "Saved locally" line are laid out
+at their translated width. Not checked on a handheld: no screen was
+available.
 
 ### I18N-4 — Input methods (P2, L)
 **Done when.** The on-screen keyboard has pinyin and kana composition with a

@@ -69,7 +69,7 @@ type jlandRuntime struct {
 	// The JukaLand screen's pause sheet.
 	paused     bool
 	pauseFocus int
-	pauseRects [3]sdl.Rect
+	pauseRects [8]sdl.Rect
 	newArmedAt uint64
 
 	invalidUntil uint64
@@ -77,6 +77,7 @@ type jlandRuntime struct {
 
 	// Render-thread scratch, reused every frame.
 	lights     []jlandLight
+	lightGrid  []float32
 	parts      [96]jlandParticle
 	partNext   int
 	burstSeed  int
@@ -148,6 +149,10 @@ func jlandPersist(config *Config) {
 
 // jlandNewWorld replaces the world with a fresh one and saves it.
 func jlandNewWorld(config *Config) {
+	// A new world cannot be shared: everyone else is standing in the old one.
+	if jlandNet.active() {
+		jlandNetLeave()
+	}
 	jlandRT.game = newJlandGame(time.Now().UnixNano())
 	trophyEvent(tkJlandWorld) // only the pause sheet's New world calls this
 	jlandRT.camReady = false
@@ -166,7 +171,7 @@ func (rt *jlandRuntime) pointerActive(now uint64) bool {
 // a menu, a panel, a keyboard or a scene fade. Polled input stops then, so the
 // player does not walk while the D-pad is driving the Start menu.
 func jlandInputBlocked() bool {
-	return virtualKeyboardActive || tb.startOpen || nc.open || qs.open || globalSearchOpen ||
+	return virtualKeyboardActive || jlandSheetOpen() || tb.startOpen || nc.open || qs.open || globalSearchOpen ||
 		controlsLegend.open || shortcutsOpen || clipSearchOpen || homeCalendarOpen || weatherPopoverOpen ||
 		imageViewerPath != "" || transitionPhase != "none" || modalPanelBlocksShoulders() ||
 		browserLinkPanel.open || browserCookiePanel.open || browserBookmarkPanel.open || browserHistoryPanel.open || brwInfo.open ||
@@ -423,6 +428,9 @@ func jlandSceneClick(mx, my int32, config *Config) bool {
 		config.Scenes[currentSceneIndex].Name != "JukaLand" {
 		return false
 	}
+	if jlandSheetOpen() {
+		return jlandSheetTap(config, mx, my)
+	}
 	if jlandRT.paused {
 		for i, rect := range jlandRT.pauseRects {
 			if rect.W > 0 && pointInRect(mx, my, rect) {
@@ -454,6 +462,11 @@ func jlandSyncPointer() {
 // button held across a pause does not fire as a fresh press afterwards.
 func jlandTick(config *Config, view sdl.Rect, paused bool) {
 	g := jlandSession()
+	// The session may hand back another world (a joiner's first frame, or a
+	// resync after an edit the host refused), so the tick uses what it returns.
+	g = jlandNetTick(g)
+	// A sheet owns the pad and the keys, and the world waits behind it.
+	paused = paused || jlandSheetOpen()
 	rt := &jlandRT
 	now := sdl.GetTicks64()
 	dt := 1.0 / 30
@@ -560,6 +573,13 @@ func jlandTick(config *Config, view sdl.Rect, paused bool) {
 	}
 }
 
+// jlandPlaySfx is where the world's own feedback goes — digging, building and
+// an ore find — through the sound device the interface uses (sound.go), so it
+// follows the interface-sounds switch, the volume and Quiet Mode. It is a
+// variable so the tests can listen instead of the speaker. No haptic: a dig
+// repeats every sixth of a second, and a buzzing handheld is not the point.
+var jlandPlaySfx = func(kind bootSfxKind) { bootSfxPlay(kind) }
+
 // jlandMine breaks the aimed cell. A repeat (a held button) stays silent when
 // it fails, so holding against bedrock is not a buzz.
 func jlandMine(repeat bool) {
@@ -571,7 +591,12 @@ func jlandMine(repeat bool) {
 	was, res := g.breakAt(tx, ty)
 	if res == jlandOK {
 		jlandBurst(tx, ty, was)
-		PlayNavSound()
+		jlandNetLocalEdit(tx, ty, jlandAir)
+		if jlandDef(was).Ore > 0 {
+			jlandPlaySfx(bootSfxOre)
+		} else {
+			jlandPlaySfx(bootSfxDig)
+		}
 		return
 	}
 	jlandRT.invalidUntil = sdl.GetTicks64() + 250
@@ -588,7 +613,8 @@ func jlandBuild(repeat bool) {
 	}
 	tx, ty := g.target()
 	if g.placeAt(tx, ty) == jlandOK {
-		PlayActivateSound()
+		jlandNetLocalEdit(tx, ty, g.selected())
+		jlandPlaySfx(bootSfxPlace)
 		return
 	}
 	jlandRT.invalidUntil = sdl.GetTicks64() + 250
@@ -633,9 +659,12 @@ func jlandHandlePad(config *Config, e *sdl.ControllerButtonEvent) jlandOutcome {
 	if e == nil || e.Type != sdl.CONTROLLERBUTTONDOWN {
 		return jlandIgnored
 	}
-	g := jlandSession()
 	rt := &jlandRT
 	rt.keyboard = false
+	if jlandSheetOpen() {
+		return jlandSheetPad(config, e)
+	}
+	g := jlandSession()
 	now := sdl.GetTicks64()
 	switch e.Button {
 	case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_BACK:
@@ -665,6 +694,8 @@ func jlandHandlePad(config *Config, e *sdl.ControllerButtonEvent) jlandOutcome {
 	case sdl.CONTROLLER_BUTTON_LEFTSTICK:
 		g.AimMode = jlandAimArc
 		g.Aim = jlandArcDefault
+	case sdl.CONTROLLER_BUTTON_RIGHTSTICK:
+		jlandOpenSessionSheet()
 	}
 	return jlandHandled
 }
@@ -675,9 +706,12 @@ func jlandHandleKey(config *Config, e *sdl.KeyboardEvent) jlandOutcome {
 	if e == nil || e.Type != sdl.KEYDOWN {
 		return jlandIgnored
 	}
-	g := jlandSession()
 	rt := &jlandRT
 	rt.keyboard = true
+	if jlandSheetOpen() {
+		return jlandSheetKey(config, e)
+	}
+	g := jlandSession()
 	now := sdl.GetTicks64()
 	sym := e.Keysym.Sym
 	switch {
@@ -719,6 +753,14 @@ func jlandHandleKey(config *Config, e *sdl.KeyboardEvent) jlandOutcome {
 		jlandSelectSlot(9)
 	case sym >= sdl.K_1 && sym <= sdl.K_9:
 		jlandSelectSlot(int(sym - sdl.K_1))
+	case sym == sdl.K_t:
+		if jlandNet.active() {
+			jlandOpenChatSheet()
+		} else {
+			jlandOpenSessionSheet()
+		}
+	case sym == sdl.K_m:
+		jlandOpenSessionSheet()
 	}
 	return jlandHandled
 }
@@ -729,15 +771,18 @@ var (
 	jlandPadHints = []FooterHint{
 		{Button: "D-Pad", Label: "Move"}, {Button: "A", Label: "Jump"}, {Button: "Y", Label: "Mine"},
 		{Button: "X", Label: "Build"}, {Button: "L1/R1", Label: "Block"}, {Button: "B", Label: "Back"},
-		{Button: "Up/Down", Label: "Aim"}, {Button: "Start", Label: "Pause"},
+		{Button: "Up/Down", Label: "Aim"}, {Button: "Start", Label: "Pause"}, {Button: "R3", Label: "Session"},
 	}
 	jlandKeyHints = []FooterHint{
 		{Button: "A/D", Label: "Move"}, {Button: "Space", Label: "Jump"}, {Button: "F", Label: "Mine"},
 		{Button: "E", Label: "Build"}, {Button: "1-0", Label: "Block"}, {Button: "Esc", Label: "Back"},
-		{Button: "Up/Down", Label: "Aim"}, {Button: "P", Label: "Pause"},
+		{Button: "Up/Down", Label: "Aim"}, {Button: "P", Label: "Pause"}, {Button: "T", Label: "Chat"}, {Button: "M", Label: "Session"},
 	}
 	jlandPauseHints = []FooterHint{
 		{Button: "D-Pad", Label: "Choose"}, {Button: "A", Label: "Select"}, {Button: "B", Label: "Resume"},
+	}
+	jlandSheetHints = []FooterHint{
+		{Button: "D-Pad", Label: "Choose"}, {Button: "A", Label: "Select"}, {Button: "B", Label: "Close"},
 	}
 )
 
@@ -746,6 +791,8 @@ var (
 func jlandSceneHints() []FooterHint {
 	hints := jlandPadHints
 	switch {
+	case jlandSheetOpen():
+		hints = jlandSheetHints
 	case jlandRT.paused:
 		hints = jlandPauseHints
 	case jlandRT.keyboard:

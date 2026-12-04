@@ -349,6 +349,70 @@ var chatUploadTargetNow = func() (chatUploadTarget, bool) {
 // chatDiscordUploadFn posts one message with its files; tests replace it.
 var chatDiscordUploadFn = chatDiscordUpload
 
+// chatTextPostTimeout bounds a text message's post. A message is short and the
+// channel is one request away; a post that has not answered by then is told to
+// wait and tried again (chatsync.go), instead of holding the queue.
+var chatTextPostTimeout = 20 * time.Second
+
+// errChatDiscordNotConnected is the post finding no open session.
+var errChatDiscordNotConnected = errors.New("community chat is not connected")
+
+// chatDiscordPostHTTP posts one text message and reads Discord's answer.
+//
+// It is the text half of chatDiscordUpload: the same endpoint, the same
+// credentials and the same "sender: text" content, as a short JSON body rather
+// than a multipart one. Going through discordgo's REST client (discordPostMessage)
+// meant the sender loop could sit inside the library's rate limiter for as long
+// as Discord asked, with no deadline of its own and no way to tell a 429 from a
+// refusal; this call has a deadline and hands back Discord's own answer — the
+// id it made, or the status, code, retry_after and reason it gave.
+func chatDiscordPostHTTP(sender, text, replyToID string) (string, error) {
+	target, ok := chatUploadTargetNow()
+	if !ok {
+		return "", errChatDiscordNotConnected
+	}
+	payload := map[string]interface{}{"content": chatUploadContent(sender, text)}
+	if replyToID != "" && isDiscordSnowflake(replyToID) {
+		failIfMissing := false
+		payload["message_reference"] = map[string]interface{}{
+			"message_id":         replyToID,
+			"channel_id":         target.channel,
+			"fail_if_not_exists": &failIfMissing,
+		}
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), chatTextPostTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, discordAPIBase+"/channels/"+target.channel+"/messages", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", target.auth)
+	if target.agent != "" {
+		req.Header.Set("User-Agent", target.agent)
+	}
+	resp, err := chatTransferClient().Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	m, err := chatUploadAnswer(resp.StatusCode, resp.Header, data)
+	if err != nil {
+		return "", err
+	}
+	if m == nil {
+		// Discord took it but the answer was not readable: the echo (or the
+		// history) gives the message its id.
+		return "", nil
+	}
+	return m.ID, nil
+}
+
 // chatDiscordUpload posts msg's text and files to the channel and returns the
 // message Discord made of it (nil when the answer could not be read; the
 // gateway's echo still brings the id then).
@@ -444,7 +508,9 @@ func chatDiscordUpload(ctx context.Context, target chatUploadTarget, msg ChatMes
 	return chatUploadAnswer(resp.StatusCode, resp.Header, data)
 }
 
-// chatUploadAnswer reads Discord's answer to an upload.
+// chatUploadAnswer reads Discord's answer to a post (a message with files, or
+// a text one): the message it made, or an error carrying its status, its
+// retry_after when it asked us to wait, and the sentence a person should see.
 func chatUploadAnswer(status int, header http.Header, data []byte) (*discordgo.Message, error) {
 	if status >= 200 && status < 300 {
 		var m discordgo.Message
@@ -469,7 +535,9 @@ func chatUploadAnswer(status int, header http.Header, data []byte) (*discordgo.M
 		// Discord's own trouble, or a request that took too long on its
 		// side: worth another try in a while.
 	case apiErr.Code == 50013, apiErr.Code == 50001, status == http.StatusForbidden:
-		e.refusal = "Not sent — this channel doesn't take files"
+		// No permission to post here: the same sentence for a line and for a
+		// file, because both are the message not being taken.
+		e.refusal = "Not sent — Discord won't let this device post here"
 	default:
 		// A caption past Discord's 2000 characters lands here too.
 		e.refusal = "Not sent — Discord refused the message"

@@ -200,6 +200,32 @@ func webFadeColor(c, behind sdl.Color, style webStyle) sdl.Color {
 	return sdl.Color{R: blend(c.R, behind.R), G: blend(c.G, behind.G), B: blend(c.B, behind.B), A: c.A}
 }
 
+// webAlphaColor scales a colour's alpha by a group's opacity, so a surface is
+// composited over whatever is already painted (a parent's colour, another
+// translucent box) instead of being pre-blended toward the paper. The painter
+// draws with BLENDMODE_BLEND, so the ordering is the page's own.
+func webAlphaColor(c sdl.Color, alpha float64) sdl.Color {
+	if alpha >= 0.999 {
+		return c
+	}
+	t := webClampOpacity(alpha)
+	if c.A == 0 {
+		c.A = 255
+	}
+	c.A = uint8(math.Round(float64(c.A) * t))
+	return c
+}
+
+// webOpacityColor is webAlphaColor for an element's own style. Over the page's
+// white paper the resulting pixel is the same blend webFadeColor produces, so
+// an opaque page renders exactly as before.
+func webOpacityColor(c sdl.Color, style webStyle) sdl.Color {
+	if !style.HasOpacity || style.Opacity >= 0.999 {
+		return c
+	}
+	return webAlphaColor(c, style.Opacity)
+}
+
 // webFirstLength reads the first length in a shorthand value: the reader draws
 // one corner radius per box, so `border-radius: 8px 8px 0 0` uses 8px and
 // `border-radius: 50%` (a circle) becomes a half-width radius at draw time.

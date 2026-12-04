@@ -571,12 +571,16 @@ func jlandDraw(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom int32) 
 	tx0, ty0 = max(tx0, 0), max(ty0, 0)
 	tx1, ty1 = min(tx1, int32(w.W-1)), min(ty1, int32(w.H-1))
 
+	waterSeen := false
 	if atlas != nil {
 		for ty := ty0; ty <= ty1; ty++ {
 			for tx := tx0; tx <= tx1; tx++ {
 				t := w.at(int(tx), int(ty))
 				switch t {
 				case jlandAir, jlandWater:
+					if t == jlandWater {
+						waterSeen = true
+					}
 					if surface := int32(w.surfaceRow(int(tx))); ty > surface {
 						back := jlandAtlasBackDirt
 						if ty > surface+4 {
@@ -592,9 +596,13 @@ func jlandDraw(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom int32) 
 	}
 
 	jlandDrawPlayer(r, g, vp)
+	jlandDrawRemotePlayers(r, g, vp)
 
-	// Water goes over the player, so wading reads as being in the lake.
-	if atlas != nil {
+	// Water goes over the player, so wading reads as being in the lake. The
+	// second pass over every visible cell only runs when a lake is in sight:
+	// most of a walk is over dry ground, and this pass costs a cell read and
+	// a possible copy for every tile on screen.
+	if atlas != nil && waterSeen {
 		for ty := ty0; ty <= ty1; ty++ {
 			for tx := tx0; tx <= tx1; tx++ {
 				if w.at(int(tx), int(ty)) != jlandWater {
@@ -619,6 +627,71 @@ func jlandDraw(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom int32) 
 		_ = r.SetClipRect(nil)
 	}
 	jlandDrawHUD(r, config, g, atlas, view, hudBottom)
+	jlandDrawChatFeed(r, config, view, hudBottom)
+	if jlandSheetOpen() {
+		jlandDrawSheet(r, config, view)
+	}
+}
+
+// jlandRemoteShirts are the colours friends' characters wear. One is picked
+// from the member ID, so the same player keeps the same colour for the whole
+// session.
+var jlandRemoteShirts = [...]sdl.Color{
+	{R: 226, G: 104, B: 152, A: 255},
+	{R: 232, G: 178, B: 64, A: 255},
+	{R: 122, G: 196, B: 96, A: 255},
+	{R: 96, G: 172, B: 232, A: 255},
+	{R: 168, G: 132, B: 232, A: 255},
+	{R: 232, G: 132, B: 92, A: 255},
+}
+
+// jlandDrawRemotePlayers draws everyone else in the session: a body in their
+// own colour, mirrored the way they face, with their name above it. Their
+// feet are where they told the host they were standing.
+func jlandDrawRemotePlayers(r *sdl.Renderer, g *jlandGame, vp jlandViewport) {
+	players := jlandNet.otherPlayers()
+	if r == nil || len(players) == 0 || vp.tile <= 0 {
+		return
+	}
+	unit := float64(vp.tile) / jlandArt
+	skin := jlandRGB(240, 196, 160)
+	hair := jlandRGB(88, 56, 32)
+	pants := jlandRGB(52, 64, 98)
+	shoe := jlandRGB(36, 36, 44)
+	for _, p := range players {
+		shirt := jlandRemoteShirts[jlandHash(len(p.ID), int(p.Slot), 173)%uint32(len(jlandRemoteShirts))]
+		left := vp.worldX(p.X) - int32(math.Round(5.5*unit))
+		top := vp.worldY(p.Y) - int32(math.Round(27*unit))
+		px := func(ax, ay, aw, ah float64, c sdl.Color) {
+			x := ax
+			if p.Facing < 0 {
+				x = 11 - ax - aw
+			}
+			jlandFill(r, left+int32(math.Round(x*unit)), top+int32(math.Round(ay*unit)),
+				int32(math.Ceil(aw*unit)), int32(math.Ceil(ah*unit)), c)
+		}
+		px(2, 17, 3, 9, pants)
+		px(6, 17, 3, 9, pants)
+		px(2, 25, 3, 2, shoe)
+		px(6, 25, 3, 2, shoe)
+		px(2, 8, 7, 9, shirt)
+		px(2, 16, 7, 1, jlandRGB(40, 44, 56))
+		px(2, 1, 7, 7, skin)
+		px(2, 0, 7, 2, hair)
+		px(2, 2, 2, 4, hair)
+		px(7, 4, 1, 2, jlandRGB(30, 30, 40))
+
+		if font, _ := getCachedFont(appConfig, "small"); font != nil && p.Name != "" {
+			tw, th := measureText(font, p.Name)
+			chip := sdl.Rect{
+				X: left + int32(math.Round(5.5*unit)) - tw/2 - 5,
+				Y: top - th - 8,
+				W: tw + 10, H: th + 4,
+			}
+			fillRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, WithAlpha(ColorBackground, 170))
+			renderText(r, appConfig, font, p.Name, WithAlpha(glassAccent(), 235), chip.X+5, chip.Y+2)
+		}
+	}
 }
 
 // jlandSkyColors is the sky's top and horizon colour for the light of day,
@@ -759,8 +832,13 @@ func jlandDrawDarkness(r *sdl.Renderer, g *jlandGame, vp jlandViewport, daylight
 	torches := len(rt.lights)
 	rt.lights = append(rt.lights, jlandLight{X: g.P.X, Y: g.P.Y - jlandPlayerH/2, Radius: 3.4, Power: 0.62})
 
+	// The light map is built once per frame: every light walks its own radius
+	// into the grid, and the cell loop below is then a single read.
+	cols := int(tx1-tx0) + 1
+	rt.lightGrid = g.lightGrid(int(tx0), int(ty0), int(tx1), int(ty1), daylight, rt.lights, rt.lightGrid)
 	shade := jlandRGBA(4, 6, 16, 0)
 	for ty := ty0; ty <= ty1; ty++ {
+		row := int(ty-ty0)*cols - int(tx0)
 		runStart, runLevel := tx0, -1
 		for tx := tx0; tx <= tx1+1; tx++ {
 			level := -1
@@ -768,7 +846,10 @@ func jlandDrawDarkness(r *sdl.Renderer, g *jlandGame, vp jlandViewport, daylight
 				level = 0
 				open := w.at(int(tx), int(ty)) == jlandAir && int(ty) < w.skyRow(int(tx))
 				if !open {
-					light := g.lightAt(int(tx), int(ty), daylight, rt.lights)
+					light := float64(rt.lightGrid[row+int(tx)])
+					if light > 1 {
+						light = 1
+					}
 					level = int(math.Round((1 - light) * 15))
 				}
 			}

@@ -82,7 +82,7 @@ var (
 // tests can stand in for the network.
 var (
 	chatDiscordConnectFn = discordConnectWith
-	chatDiscordPost      = discordPostMessage
+	chatDiscordPost      = chatDiscordPostHTTP
 	chatDiscordReady     = func() bool { return discordSession != nil }
 )
 
@@ -326,23 +326,59 @@ func chatSyncDiscord(now time.Time) {
 		if msg.Quote != nil {
 			replyID = msg.Quote.ID
 		}
+		// The world's in-game switch: with it off, a line said in JukaLand
+		// waits where it is — still queued, still shown as waiting — rather
+		// than reaching Discord or being marked unsent. The check sits in
+		// front of every attempt, so the retry after a 429, a 5xx or a
+		// timeout is held too; a post already on the wire is left to finish
+		// and is never followed up while the switch is off.
+		if jlandChatHeld(msg.ID) {
+			continue
+		}
 		// While the post is on its way the message is in flight, so an echo
 		// that beats Discord's answer finds it (chatEchoCandidate).
 		chatPostingBegin(msg.ID)
 		discordID, err := chatDiscordPost(msg.Sender, msg.Text, replyID)
 		if err != nil {
 			chatPostingEnd()
+			if errors.Is(err, errChatDiscordNotConnected) {
+				// The session went away between the queue's read and the post:
+				// the message waits for the connect to come back.
+				chatSendRetryAt = now.Add(5 * time.Second)
+				return
+			}
+			// Discord asking us to come back later (429, a 5xx, a request it
+			// did not finish): the message keeps its place in the queue and
+			// goes again after Discord's own wait, a few times. It is never
+			// retried without end, and the sender loop never sleeps on it.
+			if wait, busy := chatPostBusyWait(err); busy {
+				n := chatPostBusyNudge(msg.ID)
+				if n > chatPostBusyLimit {
+					logWarn("chat", "discord send gave up after %d busy answers: %v", n, err)
+					chatPostBusyForget()
+					chatUpdateMessage(chatTabCommunity, msg.ID, func(m *ChatMessage) {
+						m.Pending = false
+						m.Error = "Not sent — community chat is busy right now"
+					})
+					continue
+				}
+				chatSendRetryAt = now.Add(wait)
+				return
+			}
+			chatPostBusyForget()
 			if chatIsNetworkError(err) {
 				chatSendRetryAt = now.Add(15 * time.Second)
 				return
 			}
 			logWarn("chat", "discord send refused: %v", err)
+			reason := chatPostRefusal(err)
 			chatUpdateMessage(chatTabCommunity, msg.ID, func(m *ChatMessage) {
 				m.Pending = false
-				m.Error = "Not sent — Discord refused the message"
+				m.Error = reason
 			})
 			continue
 		}
+		chatPostBusyForget()
 		posted := chatUpdateMessage(chatTabCommunity, msg.ID, func(m *ChatMessage) {
 			m.Pending = false
 			m.Error = ""
@@ -388,6 +424,97 @@ func chatCommunityProblem(state chatNetState) string {
 		return "Not sent — community chat isn't set up on this device"
 	}
 	return "Not sent — community chat is unavailable right now"
+}
+
+// ── "Come back later" from Discord ─────────────────
+
+// chatPostBusyLimit is how many times Discord may answer a message with "not
+// now" (429, a 5xx, a request it did not finish) before the message is shown
+// as not sent. The queue keeps its order while it waits, and nothing is
+// retried without end.
+const chatPostBusyLimit = 4
+
+// chatPostBusyState counts the busy answers for the message at the head of the
+// queue, so the wait grows and the count has a limit.
+var chatPostBusyState struct {
+	mu sync.Mutex
+	id string
+	n  int
+}
+
+// chatPostBusyNudge counts a busy answer for id and returns the running count.
+func chatPostBusyNudge(id string) int {
+	chatPostBusyState.mu.Lock()
+	defer chatPostBusyState.mu.Unlock()
+	if chatPostBusyState.id != id {
+		chatPostBusyState.id, chatPostBusyState.n = id, 0
+	}
+	chatPostBusyState.n++
+	return chatPostBusyState.n
+}
+
+// chatPostBusyForget clears the count: the message went out, or it was a
+// different message.
+func chatPostBusyForget() {
+	chatPostBusyState.mu.Lock()
+	chatPostBusyState.id, chatPostBusyState.n = "", 0
+	chatPostBusyState.mu.Unlock()
+}
+
+// chatPostBusyWait reads "come back later" out of a failed post: Discord's own
+// retry_after on a 429, or a growing wait on a 5xx or a post that ran out of
+// time. Anything else (a refusal, a bad token) is not a wait.
+func chatPostBusyWait(err error) (time.Duration, bool) {
+	if err == nil {
+		return 0, false
+	}
+	var up *chatUploadError
+	if errors.As(err, &up) {
+		switch {
+		case up.status == http.StatusTooManyRequests:
+			wait := up.retryAfter
+			if wait <= 0 {
+				wait = chatPostBusyBackoff(1)
+			}
+			return wait, true
+		case up.status >= 500, up.status == http.StatusRequestTimeout:
+			return chatPostBusyBackoff(0), true
+		}
+		return 0, false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return chatPostBusyBackoff(0), true
+	}
+	return 0, false
+}
+
+// chatPostBusyBackoff is 5 s, 10 s, 20 s, then a minute. n above 0 is the count
+// to use; 0 asks the state (the answer before this one).
+func chatPostBusyBackoff(n int) time.Duration {
+	if n <= 0 {
+		chatPostBusyState.mu.Lock()
+		n = chatPostBusyState.n
+		chatPostBusyState.mu.Unlock()
+	}
+	switch {
+	case n <= 1:
+		return 5 * time.Second
+	case n == 2:
+		return 10 * time.Second
+	case n == 3:
+		return 20 * time.Second
+	}
+	return time.Minute
+}
+
+// chatPostRefusal is the one sentence a message shows when Discord will not
+// take it at all.
+func chatPostRefusal(err error) string {
+	var up *chatUploadError
+	if errors.As(err, &up) && up.refusal != "" {
+		return up.refusal
+	}
+	return "Not sent — Discord refused the message"
 }
 
 // chatIsNetworkError reports whether err is the network failing (worth a

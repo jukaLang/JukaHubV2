@@ -538,6 +538,7 @@ func (l *webLayouter) layoutFloatGroup(g webBlock, padX, contentW, row int32, re
 		root.style.IndentRight = max(root.style.IndentRight-cssMR, 0)
 		sl.boxOverride = map[int]webBoxInfo{info.rootBox: root}
 	}
+	sl.exactSurfaces = true
 	sl.layoutBlocks(blocks, 0, w)
 	l.absorbContainerRows(sl.containerRows)
 	if len(sub.Rows) == 0 && len(sub.Rects) == 0 && len(sub.Images) == 0 && len(sub.Backgrounds) == 0 &&

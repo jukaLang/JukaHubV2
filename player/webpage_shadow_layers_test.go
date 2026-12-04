@@ -56,27 +56,65 @@ func TestBoxShadowPaintsEveryOuterLayer(t *testing.T) {
 	}
 }
 
-// TestInsetBoxShadowIsNotPaintedAsAnOuterOne guards the other half: an inset
-// layer paints inside the box, which this reader does not model, so it must
-// not turn into an outer shadow that darkens the page around the box.
-func TestInsetBoxShadowIsNotPaintedAsAnOuterOne(t *testing.T) {
+// TestInsetBoxShadowPaintsInsideTheBox drives the other half: an inset layer
+// is the shadow the box casts on its own inside edge (the wells, pressed
+// buttons and inner glows of real pages). It must darken the band under the
+// box's top edge, fade away from that edge, and leave the page around the box
+// alone — it is not an outer shadow.
+func TestInsetBoxShadowPaintsInsideTheBox(t *testing.T) {
 	h := newHeadlessBrowser(t)
+	// The shadow sits on the bottom edge, so the panel's one line of words at
+	// the top is nowhere near the bands this test samples.
 	html := `<style>
 		body{margin:0;font-size:16px}
-		.panel{width:220px;height:90px;margin:140px auto;background:#f5f5f5;
-			box-shadow: inset 0 2px 8px rgba(0,0,0,.6)}
+		.panel{width:220px;height:160px;margin:100px auto;background:#f5f5f5;
+			box-shadow: inset 0 -8px 8px rgba(0,0,0,.65)}
 	</style><div class="panel">Panel words</div>`
 	doc, layout := h.load("shadow-inset", html)
-	if style, ok := headlessStyledBlock(doc); ok {
-		t.Fatalf("an inset-only shadow became an outer one: count=%d x=%v", style.BoxShadowCount, style.BoxShadowX)
+	var style webStyle
+	ok := false
+	for _, block := range doc.Blocks {
+		if block.Style.BoxInsetShadowCount > 0 {
+			style, ok = block.Style, true
+			break
+		}
+	}
+	if !ok {
+		t.Fatalf("no block kept the inset box-shadow (blocks=%d)", len(doc.Blocks))
+	}
+	if style.BoxInsetShadowCount != 1 {
+		t.Fatalf("kept %d inset layers, want 1", style.BoxInsetShadowCount)
+	}
+	if style.BoxShadowCount != 0 || style.HasBoxShadow {
+		t.Fatalf("an inset-only shadow was read as an outer one: count=%d", style.BoxShadowCount)
+	}
+	inset := 0
+	for _, bg := range layout.Backgrounds {
+		if bg.InsetShadow {
+			inset++
+		}
+	}
+	if inset != 1 {
+		t.Fatalf("painted %d inset shadows, want 1", inset)
 	}
 	panel, ok := headlessPaintedBox(layout, 0xf5, 0xf5, 0xf5)
 	if !ok {
 		t.Fatalf("the panel's painted box is missing; backgrounds=%v", layout.Backgrounds)
 	}
 	raster := h.rasterize("shadow-inset")
+	// Just above the bottom edge, inside the panel: the shadow's darkest part.
+	edge := sdl.Rect{X: panel.X + 30, Y: panel.Y + panel.H - 6, W: panel.W - 60, H: 5}
+	if matched, total := countPixels(raster, edge, headlessDarkInk); total == 0 || matched*4 < total {
+		t.Fatalf("the inset shadow did not darken the bottom edge: %d/%d dark pixels in %+v", matched, total, edge)
+	}
+	// The middle of the panel is past the shadow's reach.
+	middle := sdl.Rect{X: panel.X + 30, Y: panel.Y + panel.H/2, W: panel.W - 60, H: 10}
+	if matched, total := countPixels(raster, middle, headlessDarkInk); total > 0 && matched*10 > total {
+		t.Fatalf("the inset shadow reached the middle of its box: %d/%d dark pixels", matched, total)
+	}
+	// Nothing outside the box: an inset shadow never lifts the box.
 	outside := sdl.Rect{X: panel.X - 30, Y: panel.Y + 10, W: 20, H: panel.H - 20}
 	if matched, total := countPixels(raster, outside, headlessDarkInk); total > 0 && matched*10 > total {
-		t.Fatalf("an inset shadow painted outside its box: %d/%d dark pixels", matched, total)
+		t.Fatalf("the inset shadow painted outside its box: %d/%d dark pixels", matched, total)
 	}
 }

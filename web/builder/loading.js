@@ -264,7 +264,15 @@ globalThis.clearAll = async function clearAll() {
     smallSizeInput.value = 18;
 
     canvas.style.backgroundImage = '';
+    canvas.style.backgroundSize = '';
     backgroundPath = '';
+    // Everything the previous config carried that the builder does not model (theme
+    // colours, font paths, player settings, per-scene extras) is kept and written
+    // back on export, and only an import reset it — so a cleared project used to
+    // export the last website's metadata.
+    resetImportedConfig({});
+    // The Check panel's "Imported: …" line described the project that just went.
+    lastImportReport = null;
 
     updateCanvasSize();
     // Part of the clear, not a step of its own: one Undo must bring the whole
@@ -279,9 +287,16 @@ globalThis.clearAll = async function clearAll() {
 
     updateSceneChangeSelector();
     updateVariableChangeSelector();
+    // The cleared design is what the workspace has to show, exactly as a loaded
+    // one would: no device Background, no Background path, and a Check badge
+    // counting the cleared project rather than the one that just went.
+    applyLoadedDesignState();
     // The snapshot pushed above is what makes Clear All recoverable, so the
-    // history is deliberately kept: the button's own tooltip promises Undo.
-    try { localStorage.removeItem('jukahub-autosave'); } catch (e) {}
+    // history is deliberately kept: the button's own tooltip promises Undo. The
+    // clear also has to be what the next open restores (core.js loads the
+    // auto-save first), so save it here rather than removing the save it had
+    // already written — a removed save let the shipped design come back.
+    scheduleAutoSave();
     showToast('Project cleared — Undo restores it', 'success');
   }
 };
@@ -441,7 +456,9 @@ globalThis.loadJukaApp = function loadJukaApp(input) {
   backgroundPath = (data.variables && data.variables.backgroundImage) || '';
   canvas.style.backgroundImage = backgroundPath ? `url(${backgroundPath})` : '';
   canvas.style.backgroundSize = backgroundPath ? 'cover' : '';
-  applyDeviceBackground(importedConfig.top || data);
+  // Its device Background, its Background path and its Check count: the same
+  // state a reload has to leave behind (history.js).
+  applyLoadedDesignState();
   // Clear existing scenes and variables
   scenes = {};
   variables = {};

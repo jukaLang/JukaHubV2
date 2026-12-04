@@ -682,6 +682,41 @@ test('one Undo after Clear All brings the whole project back', async () => {
   assert.equal(window.eval('Object.keys(scenes).length'), before, 'Undo restores every scene, not just the new menu');
 });
 
+// Clear All is "start over": the metadata a config carries that the builder does
+// not model (theme colours, font paths, the device Background) is written back on
+// export, so it has to go with the rest, and the Check panel must stop showing
+// the old import.
+test('Clear All drops the last project\'s metadata, background and import report', async () => {
+  const { window } = dom;
+  window.eval(`loadJukaApp({ Width: 1280, Height: 720, Background: '#0f1115',
+    FontPath: '/mnt/SDCARD/fonts/old.ttf',
+    variables: { theme_preset: 'oled' },
+    scenes: [{ name: 'Home', elements: [{ type: 'button', text: 'A', x: 20, y: 20, width: 100, height: 40 }] }] })`);
+  assert.equal(window.eval('Boolean(lastImportReport)'), true, 'the import was reported first');
+  window.eval('clearAll()');
+  await answerAskDialog(window);
+  const exported = window.eval('buildEditorConfig()');
+  assert.equal(exported.Background, undefined, 'the previous device background is gone: ' + exported.Background);
+  assert.equal(exported.FontPath, undefined, 'the previous font path is gone');
+  assert.equal(exported.variables.theme_preset, undefined, 'the previous theme is gone');
+  assert.equal(window.eval('canvas.style.backgroundColor'), '', 'the canvas is not painted with the old background');
+  assert.equal(window.eval('lastImportReport'), null, 'the Check panel has no report of the old project');
+});
+
+// The Background field is its own control: Undo after a clear used to restore
+// the picture on the canvas while the field stayed empty.
+test('Undo after Clear All puts the background path back in its field', async () => {
+  const { window } = dom;
+  window.eval(`loadJukaApp({ Width: 1280, Height: 720,
+    variables: { backgroundImage: '/mnt/SDCARD/wall.png' },
+    scenes: [{ name: 'Home', elements: [{ type: 'label', text: 'A', x: 20, y: 20 }] }] })`);
+  window.eval('clearAll()');
+  await answerAskDialog(window);
+  assert.equal(window.eval('document.getElementById("backgroundPathInput").value'), '', 'the field is empty after the clear');
+  window.eval('undo()');
+  assert.equal(window.eval('document.getElementById("backgroundPathInput").value'), '/mnt/SDCARD/wall.png', 'Undo shows the restored path');
+});
+
 test('scene bars share one clock timer instead of leaking one per menu', () => {
   const { window } = dom;
   const realSetInterval = window.setInterval;

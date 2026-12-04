@@ -111,6 +111,12 @@ func oldBitsHandoffTicketSpec(script string) (ticket, game string, folders []str
 	return filepath.Join(hub, "lbhub"), filepath.Base(dir), oldBitsHubFolders(dir)
 }
 
+// oldBitsHandoffNote starts the launch note an OldBits start leaves in the
+// port's own log: JukaHub closed while the game ran (the hand-off), the one
+// thing such a start does that OldBits Hub's own menu does not, so the card
+// can name the check that settles it (gameDiagPortLogFindings, JH-R7FADN).
+const oldBitsHandoffNote = "the handheld given to the game: "
+
 // oldBitsHubFolders is the Hub's three folders, as its menu passes them to its
 // launchers and to the launch-ticket step: LBHUB_ROOT (where the games are),
 // LBHUB_MENU (which ports folder the menu is in) and LB_HUBD (the Hub's data
@@ -162,7 +168,7 @@ func oldBitsHandoffStart(name, script string, plan portLaunchPlan) bool {
 	// the command, its environment, the notes — which the script adds the
 	// launcher's output to and the return's card reads (diagnosePort).
 	notes := append(append([]string(nil), plan.Notes...),
-		"the handheld given to the game: JukaHub closed while it ran and started again after it (oldbits_handoff.go)")
+		oldBitsHandoffNote+"JukaHub closed while it ran and started again after it (oldbits_handoff.go)")
 	plan.Notes = notes
 	logPath := ""
 	if f, p := portLogOpen(name, script, plan); f != nil {

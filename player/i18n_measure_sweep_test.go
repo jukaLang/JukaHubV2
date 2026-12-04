@@ -92,8 +92,7 @@ func TestNoUnmarkedRawTextMeasurement(t *testing.T) {
 		t.Fatal(err)
 	}
 	var unmarked []string
-	contentSites, markedSites, webpageSites, blockedSites, convertedSites := 0, 0, 0, 0, 0
-	communityCalls := map[string]int{}
+	contentSites, markedSites, webpageSites, convertedSites := 0, 0, 0, 0
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -124,42 +123,13 @@ func TestNoUnmarkedRawTextMeasurement(t *testing.T) {
 				webpageSites++
 				continue
 			}
-			// community.go is the other actor's shared file. Its six raw UI
-			// measurements are the restated I18N-1: counted and reported, not
-			// quietly treated as content.
-			if strings.HasPrefix(name, "community") {
-				contentSites++
-				blockedSites++
-				communityCalls[strings.TrimSpace(line)]++
-				continue
-			}
+			// I18N-1's six Community panel measurements are converted, so
+			// community.go has no exception: a raw call there is a failure like
+			// any other.
 			unmarked = append(unmarked, filepath.Base(name)+":"+strconv.Itoa(i+1)+": "+strings.TrimSpace(line))
 		}
 	}
-	t.Logf("translated measurement call sites: %d; raw sites: %d (%d marked content, %d webpage content, %d community UI blocked)", convertedSites, contentSites, markedSites, webpageSites, blockedSites)
-	// I18N-1 is restated for these exact six calls, not "whatever is in
-	// community.go": a content measurement cannot consume the UI budget, and
-	// a converted site cannot be replaced by a different raw one.
-	wantCommunity := map[string]int{
-		"hw, _, _ := font.SizeUTF8(row.hint)": 1,
-		"fw, _, _ := font.SizeUTF8(footer)":   1,
-		"w, _, _ := font.SizeUTF8(label)":     2,
-		"w, _, _ := font.SizeUTF8(s)":         1,
-		"fw, _, _ := medium.SizeUTF8(footer)": 1,
-	}
-	if blockedSites != 6 {
-		t.Fatalf("community.go has %d raw UI measurements, want the six restated in I18N-1", blockedSites)
-	}
-	for call, want := range wantCommunity {
-		if got := communityCalls[call]; got != want {
-			t.Fatalf("community.go call %q appears %d times, want %d", call, got, want)
-		}
-	}
-	for call := range communityCalls {
-		if _, ok := wantCommunity[call]; !ok {
-			t.Fatalf("community.go has a new raw UI measurement not in I18N-1: %q", call)
-		}
-	}
+	t.Logf("translated measurement call sites: %d; raw sites: %d (%d marked content, %d webpage content)", convertedSites, contentSites, markedSites, webpageSites)
 	if len(unmarked) > 0 {
 		t.Fatalf("raw font measurement without a translation or an i18n-raw-content marker:\n%s\n"+
 			"measure the string with measureUIText, or mark it as content if it must stay raw", strings.Join(unmarked, "\n"))

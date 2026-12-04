@@ -180,6 +180,101 @@ The screen has four tabs ([player/apkstore.go](../player/apkstore.go)):
   failure says why in one line (offline, GitHub refusing, the card full, the
   download not verifying, the runtime not starting on this device).
 
+## A window for a Java app: the View/Canvas layer and its WebView and video
+
+The Tier 2 interpreter used to start a Java activity and exit without a
+window. Now the activity's own View tree is drawn: `setContentView(View)`
+stores the root, every frame the runner paints it into a software Canvas
+(`player/androidrt/src/jnibase.c`: rectangles, lines, circles, paths, text,
+clipping, translate/rotate, `Bitmap`, `Paint`) and presents the result at
+30 fps through the firmware's SDL2 (`src/canvaswindow.c`).
+`ANDROIDPAK_JAVA_SECONDS` still bounds a run whose activity never calls
+`finish()`; `ANDROIDPAK_JAVA_SECONDS=0` runs until it does.
+An app that builds its UI in code (`new TextView(this)`, `LinearLayout.addView`,
+a `WebView`) draws, and so does an app whose screen comes from an XML layout
+(`setContentView(R.layout.main)`) — that path is the next section.
+
+### XML layouts: `setContentView(R.layout.main)`
+
+An XML layout is three things the runtime has to join up: the id the app passes
+(an `int` from its `R` class), `resources.arsc` (which says that id names
+`res/layout/main.xml`), and that file, which aapt compiled into binary XML.
+`player/androidrt/src/apkres.c` reads both formats — string pools, packages,
+type/entry tables and the default configuration, plus the AXML chunk stream —
+and `jnibase.c` turns the tree into views:
+
+* Every element becomes the class its tag names (`LinearLayout`, `TextView`,
+  `Button`, `WebView`, a dotted class name), created through the same object
+  model as the rest of the framework, so the draw pass presents it exactly like
+  a code-built tree.
+* Attributes are resolved through the table, references and all: `android:id`
+  (so `findViewById` finds it), `text`, `textColor`, `textSize`, `background`
+  (a colour), `padding` and its four sides, `orientation`, `gravity`,
+  `visibility`, `layout_width`/`layout_height` (`match_parent`/`wrap_content`/a
+  dimension) and `layout_weight`.
+* `LayoutInflater` is real: `Context.getLayoutInflater()` and
+  `LayoutInflater.from`, `inflate(int, ViewGroup)` and
+  `inflate(int, ViewGroup, boolean)`, `setContentView(int)`, and `<include>` is
+  followed.
+* Measure/layout follows Android's LinearLayout rules: `match_parent` takes
+  what is offered, `wrap_content` takes what the content needs, a dimension
+  takes its pixels, weights divide what is left, and text measures as the
+  canvas's 8-pixel cells at its `textSize`.
+
+What it does not do, and handles deliberately rather than silently: an element
+whose class this runtime does not have becomes a real `View` with a placeholder
+background that names the class and logs that once (its children still inflate
+and draw); a bitmap or shape background, a font style, `android:src`, a scale
+type, `alpha` and `clickable` are each logged once and left at their default; a
+layout id that is not a layout in the table, or a layout file that does not
+parse, sets a placeholder View that says so — never an empty window. Only the
+default resource configuration is consulted, so a `layout-land/` or a
+locale-specific variant of a layout is not selected yet, and styles/themes are
+not applied.
+
+### WebView: the app's page, drawn by JukaHub's own Browser
+
+A WebView needs an HTML engine, and JukaHub already has one. The runtime does
+not carry a second engine: `android.webkit.WebView` is a real View whose
+pixels come from the Browser's page path.
+
+* The hub hands the app a directory in `ANDROIDPAK_WEBVIEW_DIR` and answers it
+  from `player/androidwebview.go`. The runtime writes `req` (the address, the
+  size, a serial, the scroll offset, and whether `req.html` holds inline
+  markup) and reads `frame` (`ANDROIDRTWV1 <w> <h> <code> <serial>
+  <titleLen>` then the title and w×h ARGB pixels, `src/webview.h`).
+* Each frame is painted in a short-lived child process (`JukaHub
+  --webview-frame <dir>`) with SDL's dummy video driver, using the same
+  `parseWebPage` → `fetchWebImages` → `browserPageLayout` → `drawWebDocument`
+  path the Browser window uses. A child is deliberate: SDL textures belong to
+  the renderer that made them, so a second page painted on the hub's own
+  renderer would break both.
+* The app sees Android's contract: `loadUrl`, `loadData`,
+  `loadDataWithBaseURL`, `getUrl`, `getTitle`, `goBack`/`goForward`/`reload`
+  with a real link history, `canGoBack`/`canGoForward`, `getSettings` (a real
+  object), `getProgress`, `scrollTo`/`scrollBy`, `setWebViewClient` with
+  `onPageStarted` and `onPageFinished` fired, and `destroy`.
+* What it does not do, and says so once in the log: `evaluateJavascript` has no
+  return value to hand back, and `addJavascriptInterface` cannot let a page
+  script call into the app.
+* No renderer attached (a PC build, or a hub that has not started one): the
+  view draws the reason instead of a blank rectangle, and the callbacks still
+  fire so the app is not left waiting. A page that could not be fetched comes
+  back as code 1 with the reason, which the view draws.
+
+### Video: ffmpeg, the copy JukaHub already manages
+
+`MediaPlayer` video is decoded by ffmpeg (`src/videoplay.c`), not by a
+MediaCodec: the launcher passes the hub's own binary as `ANDROIDPAK_FFMPEG`
+(`gameprofiles.go`), the runtime starts it with `-i <file> -an -vf scale=w:h
+-pix_fmt rgba -f rawvideo -r 30 -`, and a reader thread swaps complete frames
+into a double buffer the frame pass draws. `setDataSource` recognises the
+usual containers (mp4, mkv, webm, avi, mov, m4v, 3gp, ts, mpg, flv, wmv), and
+`setDisplay`/`setSurface` are recorded so the app's own calls keep working.
+Sound is still the mixer's job (`SoundPool`, `MediaPlayer` audio, OpenSL ES),
+so a movie's audio track is not played alongside its picture yet, and
+`getDuration()` answers Android's "unknown" (-1) rather than inventing one.
+
 ## Android Translation Layer: launching an app, not just its startup
 
 JukaHub's AndroidRT runs native code and a Java activity's startup; it has no

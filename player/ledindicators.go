@@ -300,11 +300,17 @@ func ledLayersNow(s ledLoopSettings, now time.Time, overGame bool) ledLayers {
 	// The battery level flash, which may have started the loop by itself
 	// (ledbattlevel.go).
 	level := ledBattLevelNow()
+	// Every layer carries the sleep, Juka's own too: with the user's lights
+	// off the loop runs for Juka alone, and that path built its layers
+	// without the sleep's flag — ledLayersFrame's sleep look then never ran,
+	// so the achievement rainbow (ledsilky.go) and the battery flash
+	// (ledbattlevel.go) could light the rings behind the dark screen
+	// (ledsleep.go).
 	if ledJukaOnly.Load() {
-		return ledLayers{x: currentLEDExtras(), silky: silky, level: level}
+		return ledSleepLayers(ledLayers{x: currentLEDExtras(), silky: silky, level: level})
 	}
 	x := currentLEDExtras()
-	l := ledLayers{x: x, silky: silky, level: level, sleep: ledSleepDark.Load()}
+	l := ledSleepLayers(ledLayers{x: x, silky: silky, level: level})
 	standby := ledStandbyNow()
 	want := ledIndNone
 	if x.lowBattery || x.charging || x.standby {
@@ -331,6 +337,18 @@ func ledLayersNow(s ledLoopSettings, now time.Time, overGame bool) ledLayers {
 	if overGame && s.policy == ledPolicyScreen && s.brightness > 0 && !standby {
 		l.screen = ledScreenOverGame(x, now)
 	}
+	return l
+}
+
+// ledSleepLayers marks l as a sleep's when a sleep has the panel dark
+// (ledsleep.go): ledLayersFrame then paints every layer dark but for the
+// Standby glow and the Charging light, until the wake. In Juka-only mode
+// (ledJukaOnly, with the user's lights off) the layers it covers are the
+// achievement rainbow and the battery flash, and a loop that holds layers
+// through the sleep also holds the rings rather than handing them back to the
+// firmware (holds). LED loop.
+func ledSleepLayers(l ledLayers) ledLayers {
+	l.sleep = ledSleepDark.Load()
 	return l
 }
 

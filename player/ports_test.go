@@ -691,6 +691,52 @@ func TestPortOldBitsGameCodeNeedsAnOldBitsLauncher(t *testing.T) {
 	}
 }
 
+// A launch that closed JukaHub while the game ran took the hand-off, which is
+// the one thing it does that OldBits Hub's own menu does not: the card says so
+// and names the check the player can run in JukaHub itself — the same game with
+// Heavy-game boost off, started beside JukaHub (JH-R7FADN). A start beside
+// JukaHub has nothing to turn off, so its card keeps the Hub's own menu only.
+func TestPortOldBitsHandoffNamesTheHandoffCheck(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "OldBits - Futurama.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/bash\n"+oldBitsLauncherDirMark+filepath.Join(dir, "futurama")+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The lines JH-R7FADN's port log ended with, and the hand-off's own note
+	// (oldbits_handoff.go) that says this launch took it.
+	lines := []string{
+		"governors: performance",
+		"env: options=",
+		"#5532",
+		"[launcher] game ended rc=1 after 0s",
+	}
+	handoff := []string{oldBitsHandoffNote + "JukaHub closed while it ran and started again after it (oldbits_handoff.go)"}
+	issues, _, _ := gameDiagPortLogFindings(handoff, lines, script)
+	if len(issues) != 1 {
+		t.Fatalf("issues = %+v, want one", issues)
+	}
+	for _, want := range []string{"closed JukaHub while the game ran", "Heavy-game boost off", "starts it beside JukaHub"} {
+		if !strings.Contains(issues[0].Detail, want) {
+			t.Errorf("the card does not say %q: %q", want, issues[0].Detail)
+		}
+	}
+	// The check comes before the Hub's own menu, which needs the other
+	// launcher.
+	if a, b := strings.Index(issues[0].Detail, "Heavy-game boost off"), strings.Index(issues[0].Detail, "OldBits Hub's own menu"); a < 0 || b < 0 || a > b {
+		t.Errorf("the hand-off check does not come first: %q", issues[0].Detail)
+	}
+	issues, _, _ = gameDiagPortLogFindings(nil, lines, script)
+	if len(issues) != 1 {
+		t.Fatalf("issues = %+v, want one", issues)
+	}
+	if strings.Contains(issues[0].Detail, "Heavy-game boost off") {
+		t.Errorf("a start beside JukaHub still sends the player to turn the boost off: %q", issues[0].Detail)
+	}
+	if !strings.Contains(issues[0].Detail, "OldBits Hub's own menu") {
+		t.Errorf("the card no longer names the Hub's own menu: %q", issues[0].Detail)
+	}
+}
+
 // JH-3FW283: Ren'Py's pygame_sdl2 failed to load gui/window_icon.png, and the
 // card said "Its graphics did not start" only because the picture's name holds
 // "window". The picture is the engine's own, not the screen: the card must say

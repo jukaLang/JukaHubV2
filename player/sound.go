@@ -381,6 +381,16 @@ const (
 	bootSfxToggle
 	bootSfxError
 	bootSfxSuccess
+	// JukaLand's own feedback: digging, building and finding ore sound like
+	// the world, not like a menu row. They ride the same switch, volume and
+	// Quiet Mode as every other interface sound, and carry no haptic — digging
+	// repeats every sixth of a second, which would buzz the handheld.
+	bootSfxDig
+	bootSfxPlace
+	bootSfxOre
+	// bootSfxJoin is a friend walking into the world: a soft two-note ping
+	// going up, quieter than an ore so it never interrupts a dig.
+	bootSfxJoin
 	bootSfxKindCount
 )
 
@@ -420,6 +430,29 @@ func bootSfxScore(kind bootSfxKind) []bootSfxTock {
 		return []bootSfxTock{
 			{0, 300, 252, 0.006, 0.012, 0.046, 0.24, 0.35, 0.15},
 			{0.074, 452, 392, 0.006, 0.030, 0.112, 0.20, 0.22, 0.05},
+		}
+	case bootSfxDig:
+		// An earthy thunk: a low body and a lot of grit. A held mine repeats
+		// it every 170 ms, so it stays short and well under full scale.
+		return []bootSfxTock{{0, 150, 98, 0.012, 0.022, 0.080, 0.30, 0.60, 0.45}}
+	case bootSfxPlace:
+		// A wooden tap: shorter and brighter than the dig, so building is
+		// told apart from breaking with the speaker alone.
+		return []bootSfxTock{{0, 540, 396, 0.005, 0.009, 0.040, 0.24, 0.55, 0.35}}
+	case bootSfxOre:
+		// Two bright notes going up: the world saying that one was worth the
+		// climb down.
+		return []bootSfxTock{
+			{0, 668, 640, 0.006, 0.030, 0.105, 0.22, 0.20, 0.05},
+			{0.085, 1000, 956, 0.006, 0.045, 0.155, 0.18, 0.12, 0},
+		}
+	case bootSfxJoin:
+		// A friend arriving: two soft notes a fourth apart, going up. Lower
+		// and quieter than the ore chime, so it is a greeting rather than a
+		// reward.
+		return []bootSfxTock{
+			{0, 587, 594, 0.008, 0.032, 0.105, 0.18, 0.10, 0.10},
+			{0.068, 784, 792, 0.008, 0.045, 0.150, 0.15, 0.08, 0.05},
 		}
 	}
 	return []bootSfxTock{{0, 310, 205, 0.006, 0.008, 0.030, 0.20, 0.35, 0.15}}

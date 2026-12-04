@@ -203,10 +203,189 @@ func (l *webLayouter) emitBoxShadow(style webStyle, box sdl.Rect, radius int32, 
 // blurred extent cannot reach it costs nothing.
 func drawWebShadowPaint(r *sdl.Renderer, bg webBackgroundPaint, x, y int32, view sdl.Rect) {
 	ext := bg.Blur + max32(bg.Spread, 0)
-	if bg.Rect.W <= 0 || bg.Rect.H <= 0 || y+bg.Rect.H+ext <= view.Y || y-ext >= view.Y+view.H {
+	if bg.Rect.W <= 0 || bg.Rect.H <= 0 {
+		return
+	}
+	if bg.InsetShadow {
+		// An inset shadow paints inside its box, so the box is all it can
+		// cover and the page's own visibility test decides.
+		if y+bg.Rect.H <= view.Y || y >= view.Y+view.H {
+			return
+		}
+		drawWebInsetShadow(r, sdl.Rect{X: x, Y: y, W: bg.Rect.W, H: bg.Rect.H}, bg.Radius, bg.Blur, bg.Spread, bg.OffX, bg.OffY, bg.Color)
+		return
+	}
+	if y+bg.Rect.H+ext <= view.Y || y-ext >= view.Y+view.H {
 		return
 	}
 	drawWebBoxShadow(r, sdl.Rect{X: x, Y: y, W: bg.Rect.W, H: bg.Rect.H}, bg.Radius, bg.Blur, bg.Spread, bg.Color)
+}
+
+// emitInsetBoxShadows records an element's inset box-shadow layers for box, its
+// painted box in layout-local coordinates. Every layer goes into
+// layout.Backgrounds after the element's own surface, so the pass that paints
+// backgrounds in append order draws the shadow over that colour and the text
+// rows that follow draw over the shadow, as CSS orders them.
+func (l *webLayouter) emitInsetBoxShadows(style webStyle, box sdl.Rect, radius int32, z int) {
+	if l == nil || l.layout == nil || style.BoxInsetShadowCount <= 0 || style.Invisible || box.W <= 0 || box.H <= 0 {
+		return
+	}
+	scale := l.baseSize / 16
+	if scale <= 0 {
+		scale = 1
+	}
+	paper := sdl.Color{R: 255, G: 255, B: 255, A: 255}
+	if l.doc != nil {
+		paper = l.doc.Paper
+	}
+	count := min(style.BoxInsetShadowCount, webMaxBoxShadowLayers)
+	// CSS paints the first layer on top and the pass draws in append order, so
+	// the list goes in back to front.
+	for i := count - 1; i >= 0; i-- {
+		s := style.BoxInsetShadows[i]
+		color := sdl.Color{R: 0, G: 0, B: 0, A: 70}
+		if s.HasColor {
+			color = s.Color
+		}
+		if color.A == 0 {
+			continue
+		}
+		color = webFadeColor(color, paper, style)
+		blur := int32(math.Round(s.Blur * scale))
+		if blur < 0 {
+			blur = 0
+		}
+		if blur > webShadowMaxBlur {
+			blur = webShadowMaxBlur
+		}
+		spread := int32(math.Round(s.Spread * scale))
+		if spread > webShadowMaxBlur {
+			spread = webShadowMaxBlur
+		}
+		if spread < -webShadowMaxBlur {
+			spread = -webShadowMaxBlur
+		}
+		l.layout.Backgrounds = append(l.layout.Backgrounds, webBackgroundPaint{
+			Rect: box, Color: color, Radius: radius, Z: z,
+			Shadow: true, InsetShadow: true,
+			Blur: blur, Spread: spread,
+			OffX: int32(math.Round(s.X * scale)),
+			OffY: int32(math.Round(s.Y * scale)),
+		})
+	}
+}
+
+// drawWebInsetShadow paints one inset box shadow inside box. The hole the
+// shadow falls from is the padding box shrunk by spread (grown by a negative
+// one) and moved by the offset, so `inset 0 2px` is a dark strip under the top
+// edge, `inset 0 0 0 3px` a 3px frame round all four, and `inset 0 0 20px` an
+// even inner glow. Every side's reach is the depth its edge of the hole sits at:
+// positive only where the hole left room. A blurred layer paints a solid band
+// over that reach and then a few thinner bands further in, each fainter, so the
+// shadow fades away from the edge the way a Gaussian does. When all four sides
+// reach the same depth — the shape `inset 0 0 0 Npx` and `inset 0 0 Npx` take —
+// the bands are rings of the box's own outline, so a rounded field keeps every
+// corner; otherwise each side is its own band.
+func drawWebInsetShadow(r *sdl.Renderer, box sdl.Rect, radius, blur, spread, offX, offY int32, color sdl.Color) {
+	if r == nil || color.A == 0 || box.W <= 0 || box.H <= 0 {
+		return
+	}
+	if half := min32(box.W, box.H) / 2; radius > half {
+		radius = half
+	}
+	// Left, right, top, bottom: how far the shadow reaches in from each edge.
+	depths := [4]int32{spread + offX, spread - offX, spread + offY, spread - offY}
+	even, depth := true, depths[0]
+	for _, d := range depths {
+		if d != depth {
+			even = false
+			break
+		}
+	}
+	steps, delta := int32(0), int32(0)
+	if blur > 0 {
+		steps = blur/3 + 2
+		if steps > webShadowMaxSteps {
+			steps = webShadowMaxSteps
+		}
+		delta = max32((blur+steps-1)/steps, 1)
+	}
+	band := func(k int32) sdl.Color {
+		c := color
+		if k >= 0 {
+			// The solid part keeps the authored alpha; the fade adds half of it
+			// over the first step, quarter over the next, and so on.
+			c.A = uint8(math.Max(1, math.Round(float64(color.A)*float64(steps-k)/float64(2*steps))))
+		}
+		return c
+	}
+	if even {
+		if depth > 0 {
+			webPaintRing(r, box, radius, 0, depth, color)
+		}
+		for k := int32(0); k < steps; k++ {
+			start := max32(depth, 0) + k*delta
+			webPaintRing(r, box, radius, start, delta, band(k))
+		}
+		return
+	}
+	for side, d := range depths {
+		if d <= 0 {
+			continue
+		}
+		webPaintInsetBand(r, box, side, 0, d, color)
+		for k := int32(0); k < steps; k++ {
+			webPaintInsetBand(r, box, side, d+k*delta, delta, band(k))
+		}
+	}
+}
+
+// webPaintRing paints the frame of the given thickness inside a box's edge,
+// `off` pixels in: one ring of the outline, so a rounded box keeps its radius
+// at every depth. Render thread.
+func webPaintRing(r *sdl.Renderer, box sdl.Rect, radius, off, thickness int32, c sdl.Color) {
+	if thickness <= 0 {
+		return
+	}
+	inner := sdl.Rect{X: box.X + off, Y: box.Y + off, W: box.W - 2*off, H: box.H - 2*off}
+	if inner.W <= 0 || inner.H <= 0 {
+		return
+	}
+	if thickness*2 >= inner.W || thickness*2 >= inner.H {
+		webPaintFill(r, inner.X, inner.Y, inner.W, inner.H, max32(radius-off, 0), c)
+		return
+	}
+	// webPaintStroke rings the rect from its edge inward, which is the side of
+	// it an inset shadow darkens.
+	webPaintStroke(r, inner.X, inner.Y, inner.W, inner.H, max32(radius-off, 0), thickness, c)
+}
+
+// webPaintInsetBand paints one side's band of an inset shadow: thickness
+// pixels in from that edge, `off` pixels in from it. side is 0 left, 1 right,
+// 2 top, 3 bottom. Render thread.
+func webPaintInsetBand(r *sdl.Renderer, box sdl.Rect, side int, off, thickness int32, c sdl.Color) {
+	if thickness <= 0 {
+		return
+	}
+	var rect sdl.Rect
+	switch side {
+	case 0:
+		rect = sdl.Rect{X: box.X + off, Y: box.Y, W: thickness, H: box.H}
+	case 1:
+		rect = sdl.Rect{X: box.X + box.W - off - thickness, Y: box.Y, W: thickness, H: box.H}
+	case 2:
+		rect = sdl.Rect{X: box.X, Y: box.Y + off, W: box.W, H: thickness}
+	default:
+		rect = sdl.Rect{X: box.X, Y: box.Y + box.H - off - thickness, W: box.W, H: thickness}
+	}
+	// Clip to the box: an offset deeper than the box fills it, as CSS paints.
+	x0, y0 := max32(rect.X, box.X), max32(rect.Y, box.Y)
+	x1 := min32(rect.X+rect.W, box.X+box.W)
+	y1 := min32(rect.Y+rect.H, box.Y+box.H)
+	if x1 <= x0 || y1 <= y0 {
+		return
+	}
+	webPaintFill(r, x0, y0, x1-x0, y1-y0, 0, c)
 }
 
 // drawWebBoxShadow paints one box shadow. rect is the box already moved by the

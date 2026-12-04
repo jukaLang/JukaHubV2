@@ -58,6 +58,12 @@ func main() {
 	if handled, code := handleSleepRestoreCommand(os.Args[1:]); handled {
 		os.Exit(code)
 	}
+	// `JukaHub --webview-frame <dir>` is AndroidRT's page renderer
+	// (androidwebview.go): an app's WebView asks for a frame and this child
+	// paints it with the Browser's own page path, touching no window.
+	if handled, code := handleWebViewFrameCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 	// `JukaHub --scene-dump <dir>` walks every configured scene at both
 	// canvases before SDL starts; the parent starts one child per size.
 	if handled, code := handleSceneDumpCommand(os.Args[1:]); handled {
@@ -2454,6 +2460,14 @@ func main() {
 					continue
 				}
 				if communityPanel.open && handleCommunityWheel(e.Y) {
+					continue
+				}
+				// The Community theme library scrolls its list under the wheel.
+				if themeCommunityPanel.open && handleThemeCommunityWheel(e.Y) {
+					continue
+				}
+				// RetroAchievements scrolls its two lists under the wheel.
+				if raPanel.open && handleRetroAchievementsWheel(e.Y) {
 					continue
 				}
 				// Watch Party, Toolbox, Audit toolkit, Security & trust and

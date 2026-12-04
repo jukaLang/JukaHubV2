@@ -386,7 +386,7 @@ func vkLearnLastWord() {
 // vkSentenceTarget is a field of prose, where a sentence starts capitalised.
 func vkSentenceTarget() bool {
 	switch vkTarget {
-	case vkTargetChat, vkTargetName, vkTargetPlaylist, homeTabsNameVKTarget:
+	case vkTargetChat, vkTargetJLandChat, vkTargetName, vkTargetPlaylist, homeTabsNameVKTarget:
 		return true
 	case vkTargetFileLine:
 		// A line of a plain text file, not of code or a config
@@ -778,6 +778,8 @@ func vkClipSource() string {
 	switch vkTarget {
 	case vkTargetChat:
 		return "Chat"
+	case vkTargetJLandChat:
+		return "JukaLand chat"
 	case vkTargetTerm:
 		return "Terminal"
 	}

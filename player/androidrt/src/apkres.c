@@ -1,0 +1,739 @@
+/* apkres.c — see apkres.h.
+ *
+ * Two Android binary formats, read straight out of an APK:
+ *
+ *   resources.arsc  the compiled resource table: a global string pool, one
+ *                   package per app (its own type and key string pools), and
+ *                   type chunks whose entries are the values R.* names point
+ *                   at (a layout's path, a string, a colour, a dimension).
+ *   compiled XML    the AXML chunk stream aapt2 writes for a layout file:
+ *                   a string pool, a resource map that gives attribute names
+ *                   their framework ids, then start/end element events.
+ *
+ * Both are walked with explicit bounds checks on every read: an APK is the
+ * app's, not ours, and a truncated or hand-crafted table must fail cleanly
+ * rather than read past the buffer.
+ */
+#define _GNU_SOURCE
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "apkres.h"
+
+#define RES_STRING_POOL 0x0001
+#define RES_TABLE 0x0002
+#define RES_XML 0x0003
+#define RES_XML_START_NS 0x0100
+#define RES_XML_END_NS 0x0101
+#define RES_XML_START 0x0102
+#define RES_XML_END 0x0103
+#define RES_XML_RESOURCE_MAP 0x0180
+#define RES_TABLE_PACKAGE 0x0200
+#define RES_TABLE_TYPE 0x0201
+#define RES_TABLE_TYPE_SPEC 0x0202
+
+#define TYPE_REFERENCE 0x01
+#define TYPE_STRING 0x03
+#define TYPE_FLOAT 0x04
+#define TYPE_DIMENSION 0x05
+#define TYPE_INT_DEC 0x10
+#define TYPE_INT_HEX 0x11
+#define TYPE_INT_BOOLEAN 0x12
+#define TYPE_INT_COLOR_ARGB8 0x1c
+#define TYPE_INT_COLOR_RGB8 0x1d
+#define TYPE_INT_COLOR_ARGB4 0x1e
+#define TYPE_INT_COLOR_RGB4 0x1f
+
+#define MAX_PACKAGES 16
+#define MAX_TYPES 128
+#define MAX_TYPE_NAME 48
+#define MAX_REF_HOPS 8
+
+static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | ((uint16_t)p[1] << 8)); }
+static uint32_t rd32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+/* ── string pools ─────────────────────────────────────────────────── */
+
+typedef struct {
+    const uint8_t *base; /* chunk start */
+    uint32_t size;       /* chunk size */
+    uint32_t count;
+    uint32_t stringsStart;
+    int utf8;
+} StrPool;
+
+/* Initialise a pool from a chunk at `chunk` whose whole header must be inside
+ * [chunk, chunk + avail). Returns 0 when it really is a string pool. */
+static int poolInit(StrPool *p, const uint8_t *chunk, size_t avail, char *err, size_t cap) {
+    uint32_t headerSize, size;
+    memset(p, 0, sizeof *p);
+    if (avail < 28) {
+        if (err && cap) snprintf(err, cap, "string pool is truncated");
+        return -1;
+    }
+    if (rd16(chunk) != RES_STRING_POOL) {
+        if (err && cap) snprintf(err, cap, "not a string pool (type 0x%04x)", rd16(chunk));
+        return -1;
+    }
+    headerSize = rd16(chunk + 2);
+    size = rd32(chunk + 4);
+    if (headerSize < 28 || size < headerSize || size > avail) {
+        if (err && cap) snprintf(err, cap, "string pool header is wrong (size %u of %zu)", size, avail);
+        return -1;
+    }
+    p->base = chunk;
+    p->size = size;
+    p->count = rd32(chunk + 8);
+    p->stringsStart = rd32(chunk + 20);
+    p->utf8 = (rd32(chunk + 16) & 0x100u) != 0;
+    if (p->count > (size - headerSize) / 4u) {
+        if (err && cap) snprintf(err, cap, "string pool claims %u strings", p->count);
+        return -1;
+    }
+    if (p->stringsStart < headerSize || p->stringsStart > size) {
+        if (err && cap) snprintf(err, cap, "string pool's stringsStart is out of range");
+        return -1;
+    }
+    return 0;
+}
+
+/* Copy string #idx as UTF-8 into out. Returns 0 on success. */
+static int poolString(const StrPool *p, uint32_t idx, char *out, size_t cap) {
+    uint32_t off;
+    const uint8_t *s, *end;
+    size_t n = 0;
+    if (!cap) return -1;
+    out[0] = '\0';
+    if (!p->base || idx >= p->count) return -1;
+    off = rd32(p->base + 28 + 4u * idx);
+    /* offset 0 is the first string, not a missing one */
+    if ((uint64_t)p->stringsStart + off >= p->size) return -1;
+    s = p->base + p->stringsStart + off;
+    end = p->base + p->size;
+    if (p->utf8) {
+        uint32_t utf8Len;
+        /* UTF-16 length first (unused), then the UTF-8 byte length. */
+        if (s >= end) return -1;
+        if (*s & 0x80) {
+            if (s + 1 >= end) return -1;
+            s += 2;
+        } else {
+            s += 1;
+        }
+        if (s >= end) return -1;
+        if (*s & 0x80) {
+            if (s + 1 >= end) return -1;
+            utf8Len = ((uint32_t)(s[0] & 0x7f) << 8) | s[1];
+            s += 2;
+        } else {
+            utf8Len = *s++;
+        }
+        while (utf8Len-- && s < end && *s && n + 1 < cap) out[n++] = (char)*s++;
+    } else {
+        uint32_t len;
+        if (s + 2 > end) return -1;
+        len = rd16(s);
+        s += 2;
+        if (len & 0x8000u) {
+            if (s + 2 > end) return -1;
+            len = ((len & 0x7fffu) << 16) | rd16(s);
+            s += 2;
+        }
+        while (len-- && s + 2 <= end) {
+            uint32_t c = rd16(s);
+            s += 2;
+            if (c >= 0xd800 && c < 0xdc00 && len && s + 2 <= end) {
+                uint32_t lo = rd16(s);
+                if (lo >= 0xdc00 && lo < 0xe000) {
+                    c = 0x10000 + ((c - 0xd800) << 10) + (lo - 0xdc00);
+                    s += 2;
+                    len--;
+                }
+            }
+            if (c < 0x80) {
+                if (n + 1 >= cap) break;
+                out[n++] = (char)c;
+            } else if (c < 0x800) {
+                if (n + 2 >= cap) break;
+                out[n++] = (char)(0xc0 | (c >> 6));
+                out[n++] = (char)(0x80 | (c & 0x3f));
+            } else if (c < 0x10000) {
+                if (n + 3 >= cap) break;
+                out[n++] = (char)(0xe0 | (c >> 12));
+                out[n++] = (char)(0x80 | ((c >> 6) & 0x3f));
+                out[n++] = (char)(0x80 | (c & 0x3f));
+            } else {
+                if (n + 4 >= cap) break;
+                out[n++] = (char)(0xf0 | (c >> 18));
+                out[n++] = (char)(0x80 | ((c >> 12) & 0x3f));
+                out[n++] = (char)(0x80 | ((c >> 6) & 0x3f));
+                out[n++] = (char)(0x80 | (c & 0x3f));
+            }
+        }
+    }
+    out[n] = '\0';
+    return 0;
+}
+
+/* ── resources.arsc ───────────────────────────────────────────────── */
+
+typedef struct {
+    uint32_t id; /* package id, e.g. 0x7f */
+    StrPool types;
+    StrPool keys;
+} Pkg;
+
+typedef struct {
+    uint32_t pkg;
+    uint8_t typeId;
+    const uint8_t *chunk;
+    uint32_t headerSize;
+    int isDefault;
+} TypeChunk;
+
+struct ApakRes {
+    const uint8_t *base;
+    size_t len;
+    StrPool global;
+    Pkg pkgs[MAX_PACKAGES];
+    int npkgs;
+    TypeChunk types[MAX_TYPES];
+    int ntypes;
+    char typeNames[MAX_TYPES][MAX_TYPE_NAME];
+};
+
+/* Does this type chunk carry the default configuration (no locale, density,
+ * size or other qualifier)? Every byte after the config's size word must be
+ * zero for that. */
+static int configIsDefault(const uint8_t *cfg, size_t avail) {
+    uint32_t size;
+    size_t i;
+    if (avail < 4) return 0;
+    size = rd32(cfg);
+    if (size < 4) return 0;
+    if (size > avail) size = (uint32_t)avail;
+    for (i = 4; i < size; i++)
+        if (cfg[i]) return 0;
+    return 1;
+}
+
+ApakRes *apak_resOpen(const void *arsc, size_t len, char *err, size_t cap) {
+    const uint8_t *b = (const uint8_t *)arsc;
+    uint32_t headerSize, total, off;
+    ApakRes *r;
+
+    if (!b || len < 12) {
+        if (err && cap) snprintf(err, cap, "resource table is shorter than its header");
+        return NULL;
+    }
+    if (rd16(b) != RES_TABLE) {
+        if (err && cap) snprintf(err, cap, "not a resource table (type 0x%04x)", rd16(b));
+        return NULL;
+    }
+    headerSize = rd16(b + 2);
+    total = rd32(b + 4);
+    if (headerSize < 12 || total < headerSize || total > len) {
+        if (err && cap) snprintf(err, cap, "resource table header is wrong");
+        return NULL;
+    }
+    r = (ApakRes *)calloc(1, sizeof *r);
+    if (!r) {
+        if (err && cap) snprintf(err, cap, "out of memory for the resource table");
+        return NULL;
+    }
+    r->base = b;
+    r->len = total;
+
+    off = headerSize;
+    if (poolInit(&r->global, b + off, total - off, err, cap) != 0) {
+        apak_resClose(r);
+        return NULL;
+    }
+    off += r->global.size;
+
+    while (off + 8 <= total) {
+        const uint8_t *chunk = b + off;
+        uint16_t type = rd16(chunk);
+        uint32_t csize = rd32(chunk + 4);
+        if (csize < 8 || off + csize > total) break;
+        if (type == RES_TABLE_PACKAGE && r->npkgs < MAX_PACKAGES) {
+            Pkg *p = &r->pkgs[r->npkgs];
+            uint32_t phs = rd16(chunk + 2);
+            uint32_t typeStr, keyStr;
+            if (phs < 288 || csize < 288) {
+                off += csize;
+                continue;
+            }
+            p->id = rd32(chunk + 8);
+            typeStr = rd32(chunk + 268);
+            keyStr = rd32(chunk + 276);
+            if (typeStr < csize && poolInit(&p->types, chunk + typeStr, csize - typeStr, NULL, 0) == 0 &&
+                keyStr < csize && poolInit(&p->keys, chunk + keyStr, csize - keyStr, NULL, 0) == 0) {
+                uint32_t inner = phs;
+                r->npkgs++;
+                while (inner + 8 <= csize) {
+                    const uint8_t *ic = chunk + inner;
+                    uint16_t it = rd16(ic);
+                    uint32_t isz = rd32(ic + 4);
+                    if (isz < 8 || inner + isz > csize) break;
+                    if (it == RES_TABLE_TYPE && isz >= 20 + 4) {
+                        uint32_t ihs = rd16(ic + 2);
+                        uint8_t tid = ic[8];
+                        const uint8_t *cfg = ic + 20;
+                        if (ihs >= 20 && ihs <= isz && r->ntypes < MAX_TYPES) {
+                            int def = configIsDefault(cfg, isz - 20);
+                            int slot = -1;
+                            for (int k = 0; k < r->ntypes; k++) {
+                                if (r->types[k].pkg == p->id && r->types[k].typeId == tid) {
+                                    slot = k;
+                                    break;
+                                }
+                            }
+                            if (slot < 0) {
+                                slot = r->ntypes++;
+                                r->types[slot].pkg = p->id;
+                                r->types[slot].typeId = tid;
+                                r->types[slot].chunk = ic;
+                                r->types[slot].headerSize = ihs;
+                                r->types[slot].isDefault = def;
+                                {
+                                    char nm[MAX_TYPE_NAME];
+                                    if (poolString(&p->types, (uint32_t)(tid - 1), nm, sizeof nm) == 0)
+                                        snprintf(r->typeNames[slot], MAX_TYPE_NAME, "%s", nm);
+                                    else
+                                        snprintf(r->typeNames[slot], MAX_TYPE_NAME, "type%d", tid);
+                                }
+                            } else if (def && !r->types[slot].isDefault) {
+                                /* The default configuration always wins over a
+                                 * qualified one, whichever order the table lists
+                                 * them in. */
+                                r->types[slot].chunk = ic;
+                                r->types[slot].headerSize = ihs;
+                                r->types[slot].isDefault = 1;
+                            }
+                        }
+                    }
+                    inner += isz;
+                }
+                (void)inner;
+            }
+        }
+        off += csize;
+    }
+    if (r->npkgs == 0 && err && cap) snprintf(err, cap, "resource table has no package");
+    return r;
+}
+
+void apak_resClose(ApakRes *r) { free(r); }
+
+static const TypeChunk *typeFor(const ApakRes *r, uint32_t pkg, uint8_t typeId) {
+    for (int i = 0; i < r->ntypes; i++)
+        if (r->types[i].pkg == pkg && r->types[i].typeId == typeId) return &r->types[i];
+    return NULL;
+}
+
+/* The simple value of one entry. Returns 0 on success; a complex entry (a
+ * style) has no single value and returns non-zero. */
+static int entryValue(const ApakRes *r, const TypeChunk *t, uint32_t entry, uint8_t *type, uint32_t *data) {
+    const uint8_t *chunk = t->chunk;
+    uint32_t size = rd32(chunk + 4);
+    uint32_t entryCount = rd32(chunk + 12);
+    uint32_t entriesStart = rd32(chunk + 16);
+    const uint8_t *e;
+    uint16_t flags;
+
+    if (!t->headerSize || t->headerSize > size || entryCount > (size - t->headerSize) / 4u) return -1;
+    if (entry >= entryCount) return -1;
+    if (t->headerSize + 4u * entry + 4u > size) return -1;
+    {
+        uint32_t rel = rd32(chunk + t->headerSize + 4u * entry);
+        if (rel == 0xffffffffu) return -1;
+        if (entriesStart > size || rel > size - entriesStart) return -1;
+        if (size - entriesStart - rel < 8) return -1;
+        e = chunk + entriesStart + rel;
+    }
+    flags = rd16(e + 2);
+    if (flags & 0x0001) return -2; /* complex: a style, not a single value */
+    if (size - entriesStart - (uint32_t)(e - (chunk + entriesStart)) < 16) return -1;
+    if (rd16(e + 8) < 8) return -1;
+    *type = e[11];
+    *data = rd32(e + 12);
+    return 0;
+}
+
+int apak_resIsRef(uint32_t raw) { return ((raw >> 24) & 0xff) == TYPE_REFERENCE; }
+
+static int decodeRaw(ApakRes *r, uint8_t type, uint32_t data, ApakResValue *out, int hops, uint32_t guard) {
+    if (!r || !out) return -1;
+    if (type == TYPE_REFERENCE) {
+        uint32_t id = data;
+        const TypeChunk *t;
+        uint8_t t2;
+        uint32_t d2;
+        if (++hops > MAX_REF_HOPS) return -2;
+        if (id == guard) {
+            /* A self-reference: how aapt marks an `id` resource. It has no
+             * value of its own; hand the reference back rather than looping. */
+            out->type = type;
+            out->data = data;
+            out->fromString = 0;
+            out->str[0] = '\0';
+            return 0;
+        }
+        t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xff));
+        if (!t) return -1;
+        if (entryValue(r, t, id & 0xffffu, &t2, &d2) != 0) return -1;
+        return decodeRaw(r, t2, d2, out, hops, guard ? guard : id);
+    }
+    out->type = type;
+    out->data = data;
+    out->fromString = 0;
+    out->str[0] = '\0';
+    if (type == TYPE_STRING && r->global.count) {
+        if (poolString(&r->global, data, out->str, sizeof out->str) == 0) out->fromString = 1;
+        else return -1;
+    }
+    return 0;
+}
+
+int apak_resDecode(ApakRes *r, uint32_t type, uint32_t data, ApakResValue *out) {
+    return decodeRaw(r, (uint8_t)type, data, out, 0, 0);
+}
+
+int apak_resValue(ApakRes *r, uint32_t id, ApakResValue *out) {
+    const TypeChunk *t;
+    uint8_t type;
+    uint32_t data;
+    if (!r || !out) return -1;
+    t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xff));
+    if (!t) return -1;
+    if (entryValue(r, t, id & 0xffffu, &type, &data) != 0) return -1;
+    return decodeRaw(r, type, data, out, 0, id);
+}
+
+int apak_resString(ApakRes *r, uint32_t id, char *out, size_t cap) {
+    ApakResValue v;
+    if (!out || !cap) return -1;
+    out[0] = '\0';
+    if (apak_resValue(r, id, &v) != 0) return -1;
+    if (v.type != TYPE_STRING || !v.fromString) return -1;
+    snprintf(out, cap, "%s", v.str);
+    return 0;
+}
+
+int apak_resPath(ApakRes *r, uint32_t id, char *out, size_t cap) {
+    ApakResValue v;
+    if (!out || !cap) return -1;
+    out[0] = '\0';
+    if (apak_resValue(r, id, &v) != 0 || v.type != TYPE_STRING || !v.fromString) return -1;
+    if (!strchr(v.str, '/')) return -1;
+    snprintf(out, cap, "%s", v.str);
+    return 0;
+}
+
+int apak_resDimenPx(ApakRes *r, uint32_t id, int dpi, int *out) {
+    ApakResValue v;
+    uint32_t unit;
+    double px;
+    if (!out) return -1;
+    *out = 0;
+    if (apak_resValue(r, id, &v) != 0) return -1;
+    if (v.type != TYPE_DIMENSION) return -1;
+    if (dpi <= 0) dpi = 160;
+    unit = v.data & 0xfu;
+    px = (double)(v.data >> 8);
+    switch (unit) {
+    case 0: break;                                        /* px */
+    case 1: px = px * dpi / 160.0; break;                 /* dp */
+    case 2: px = px * dpi / 160.0; break;                 /* sp */
+    case 3: px = px * dpi / 72.0; break;                  /* pt */
+    case 4: px = px * dpi; break;                         /* in */
+    case 5: px = px * dpi / 25.4; break;                  /* mm */
+    default: return -1;
+    }
+    *out = (int)(px + 0.5);
+    return 0;
+}
+
+int apak_resColor(ApakRes *r, uint32_t id, uint32_t *out) {
+    ApakResValue v;
+    uint32_t d;
+    if (!out) return -1;
+    if (apak_resValue(r, id, &v) != 0) return -1;
+    d = v.data;
+    switch (v.type) {
+    case TYPE_INT_COLOR_ARGB8: *out = d; return 0;
+    case TYPE_INT_COLOR_RGB8: *out = 0xff000000u | (d & 0xffffffu); return 0;
+    case TYPE_INT_COLOR_ARGB4: {
+        uint32_t a = ((d >> 12) & 0xfu) * 17u, rr = ((d >> 8) & 0xfu) * 17u,
+                 g = ((d >> 4) & 0xfu) * 17u, b = (d & 0xfu) * 17u;
+        *out = (a << 24) | (rr << 16) | (g << 8) | b;
+        return 0;
+    }
+    case TYPE_INT_COLOR_RGB4: {
+        uint32_t rr = ((d >> 8) & 0xfu) * 17u, g = ((d >> 4) & 0xfu) * 17u, b = (d & 0xfu) * 17u;
+        *out = 0xff000000u | (rr << 16) | (g << 8) | b;
+        return 0;
+    }
+    case TYPE_INT_DEC:
+    case TYPE_INT_HEX: *out = d; return 0;
+    default: return -1;
+    }
+}
+
+uint32_t apak_resIdOf(ApakRes *r, const char *type, const char *name) {
+    int i;
+    if (!r || !type || !name) return 0;
+    for (i = 0; i < r->ntypes; i++) {
+        const TypeChunk *t = &r->types[i];
+        uint32_t entryCount, entriesStart, size, e;
+        if (strcmp(r->typeNames[i], type) != 0) continue;
+        size = rd32(t->chunk + 4);
+        entryCount = rd32(t->chunk + 12);
+        entriesStart = rd32(t->chunk + 16);
+        if (t->headerSize > size || entriesStart > size) return 0;
+        for (e = 0; e < entryCount && t->headerSize + 4u * e + 4u <= size; e++) {
+            uint32_t rel = rd32(t->chunk + t->headerSize + 4u * e);
+            const uint8_t *ep;
+            char key[160];
+            const Pkg *pkg = NULL;
+            int k;
+            if (rel == 0xffffffffu || entriesStart + rel + 8 > size) continue;
+            ep = t->chunk + entriesStart + rel;
+            for (k = 0; k < r->npkgs; k++)
+                if (r->pkgs[k].id == t->pkg) pkg = &r->pkgs[k];
+            if (!pkg) continue;
+            if (poolString(&pkg->keys, rd32(ep + 4), key, sizeof key) != 0) continue;
+            if (strcmp(key, name) == 0) return (t->pkg << 24) | ((uint32_t)t->typeId << 16) | e;
+        }
+    }
+    return 0;
+}
+
+const char *apak_resTypeOf(ApakRes *r, uint32_t id) {
+    const TypeChunk *t;
+    if (!r) return NULL;
+    t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xff));
+    if (!t) return NULL;
+    return r->typeNames[t - r->types];
+}
+
+/* ── binary XML ───────────────────────────────────────────────────── */
+
+struct ApakXmlDoc {
+    ApakXmlNode *nodes;
+    int n, cap;
+    int root;
+};
+
+typedef struct {
+    const uint8_t *pool;
+    uint32_t size;
+    uint32_t count;
+    uint32_t stringsStart;
+    int utf8;
+    StrPool sp;
+    const uint8_t *map; /* resource map chunk (ids follow its header) */
+    uint32_t mapHeader;
+    uint32_t mapCount;
+} XmlState;
+
+static int xmlString(const XmlState *x, uint32_t idx, char *out, size_t cap) {
+    return poolString(&x->sp, idx, out, cap);
+}
+
+static void docAppend(ApakXmlDoc *d, const ApakXmlNode *n, int *out) {
+    if (d->n == d->cap) {
+        int cap = d->cap ? d->cap * 2 : 16;
+        ApakXmlNode *nn = (ApakXmlNode *)realloc(d->nodes, (size_t)cap * sizeof *nn);
+        if (!nn) {
+            *out = -1;
+            return;
+        }
+        d->nodes = nn;
+        d->cap = cap;
+    }
+    d->nodes[d->n] = *n;
+    *out = d->n;
+    d->n++;
+}
+
+ApakXmlDoc *apak_xmlParse(const void *data, size_t len, char *err, size_t cap) {
+    const uint8_t *b = (const uint8_t *)data;
+    uint32_t headerSize, total, off;
+    ApakXmlDoc *d;
+    XmlState x;
+    int stack[64], depth = 0;
+
+    if (!b || len < 8) {
+        if (err && cap) snprintf(err, cap, "XML file is shorter than its header");
+        return NULL;
+    }
+    if (rd16(b) == 0x0000 || rd16(b) == 0xfffe) {
+        if (err && cap) snprintf(err, cap, "XML is plain text, not compiled (AXML)");
+        return NULL;
+    }
+    if (rd16(b) != RES_XML) {
+        if (err && cap) snprintf(err, cap, "not compiled XML (type 0x%04x)", rd16(b));
+        return NULL;
+    }
+    headerSize = rd16(b + 2);
+    total = rd32(b + 4);
+    if (headerSize < 8 || total < headerSize || total > len) {
+        if (err && cap) snprintf(err, cap, "compiled XML header is wrong");
+        return NULL;
+    }
+    d = (ApakXmlDoc *)calloc(1, sizeof *d);
+    if (!d) {
+        if (err && cap) snprintf(err, cap, "out of memory for the XML tree");
+        return NULL;
+    }
+    d->root = -1;
+    memset(&x, 0, sizeof x);
+
+    /* Pass one: find the string pool and the resource map, wherever they are
+     * (aapt puts them first, but nothing requires that). */
+    off = headerSize;
+    while (off + 8 <= total) {
+        const uint8_t *c = b + off;
+        uint16_t type = rd16(c);
+        uint32_t size = rd32(c + 4);
+        if (size < 8 || off + size > total) break;
+        if (type == RES_STRING_POOL) {
+            if (poolInit(&x.sp, c, total - off, err, cap) != 0) {
+                apak_xmlClose(d);
+                return NULL;
+            }
+            x.pool = c;
+            x.size = size;
+            x.count = x.sp.count;
+            x.stringsStart = x.sp.stringsStart;
+            x.utf8 = x.sp.utf8;
+        } else if (type == RES_XML_RESOURCE_MAP) {
+            x.map = c;
+            x.mapHeader = rd16(c + 2);
+            x.mapCount = x.mapHeader <= size ? (size - x.mapHeader) / 4u : 0;
+        }
+        off += size;
+    }
+    if (!x.pool) {
+        if (err && cap) snprintf(err, cap, "compiled XML has no string pool");
+        apak_xmlClose(d);
+        return NULL;
+    }
+
+    /* Pass two: build the element tree from the start/end events. */
+    off = headerSize;
+    while (off + 8 <= total) {
+        const uint8_t *c = b + off;
+        uint16_t type = rd16(c);
+        uint16_t chs = rd16(c + 2);
+        uint32_t size = rd32(c + 4);
+        if (size < 8 || off + size > total) break;
+        if (type == RES_XML_START && size >= chs + 20u) {
+            ApakXmlNode n;
+            /* ResXMLTree_attrExt follows the 16-byte node header: ns, name,
+             * attributeStart, attributeSize, attributeCount, idIndex,
+             * classIndex, styleIndex. */
+            const uint8_t *ext = c + chs;
+            uint16_t attrStart = rd16(ext + 8);
+            uint16_t attrSize = rd16(ext + 10);
+            uint16_t attrCount = rd16(ext + 12);
+            uint32_t nameIdx = rd32(ext + 4);
+            const uint8_t *ap = ext + attrStart;
+            int idx;
+
+            memset(&n, 0, sizeof n);
+            n.parent = depth > 0 ? stack[depth - 1] : -1;
+            n.firstChild = -1;
+            n.nextSibling = -1;
+            n.depth = depth;
+            if (xmlString(&x, nameIdx, n.tag, sizeof n.tag) != 0) snprintf(n.tag, sizeof n.tag, "?");
+            if (attrStart < 20) attrStart = 20;
+            if (attrSize < 20) attrSize = 20;
+            for (uint32_t a = 0; a < attrCount && n.nattrs < 24; a++) {
+                const uint8_t *p = ap + (size_t)a * attrSize;
+                ApakXmlAttr *at = &n.attrs[n.nattrs];
+                uint32_t nsIdx, nmIdx, rawIdx;
+                if ((size_t)(p - c) + 20 > size) break;
+                nsIdx = rd32(p);
+                nmIdx = rd32(p + 4);
+                rawIdx = rd32(p + 8);
+                memset(at, 0, sizeof *at);
+                if (nsIdx != 0xffffffffu) xmlString(&x, nsIdx, at->ns, sizeof at->ns);
+                if (xmlString(&x, nmIdx, at->name, sizeof at->name) != 0)
+                    snprintf(at->name, sizeof at->name, "?");
+                if (x.map && nmIdx < x.mapCount && x.mapHeader <= size)
+                    at->nameId = rd32(x.map + x.mapHeader + 4u * nmIdx);
+                /* Res_value: size (u16), res0 (u8), dataType (u8), data (u32) */
+                at->type = p[15];
+                at->data = rd32(p + 16);
+                if (rawIdx != 0xffffffffu) {
+                    at->raw = rawIdx;
+                    xmlString(&x, rawIdx, at->str, sizeof at->str);
+                }
+                n.nattrs++;
+            }
+            if (depth < 64) {
+                docAppend(d, &n, &idx);
+                if (idx >= 0) {
+                    if (depth == 0) d->root = idx;
+                    else if (stack[depth - 1] >= 0) {
+                        int parent = stack[depth - 1];
+                        if (d->nodes[parent].firstChild < 0) {
+                            d->nodes[parent].firstChild = idx;
+                        } else {
+                            int s = d->nodes[parent].firstChild;
+                            while (d->nodes[s].nextSibling >= 0) s = d->nodes[s].nextSibling;
+                            d->nodes[s].nextSibling = idx;
+                        }
+                    }
+                    stack[depth++] = idx;
+                }
+            }
+        } else if (type == RES_XML_END) {
+            if (depth > 0) depth--;
+        }
+        off += size;
+    }
+    if (d->n == 0) {
+        if (err && cap) snprintf(err, cap, "compiled XML has no elements");
+        apak_xmlClose(d);
+        return NULL;
+    }
+    return d;
+}
+
+void apak_xmlClose(ApakXmlDoc *d) {
+    if (!d) return;
+    free(d->nodes);
+    free(d);
+}
+
+int apak_xmlCount(const ApakXmlDoc *d) { return d ? d->n : 0; }
+
+const ApakXmlNode *apak_xmlAt(const ApakXmlDoc *d, int index) {
+    if (!d || index < 0 || index >= d->n) return NULL;
+    return &d->nodes[index];
+}
+
+int apak_xmlRoot(const ApakXmlDoc *d) { return d ? d->root : -1; }
+
+const ApakXmlAttr *apak_xmlAttr(const ApakXmlNode *n, uint32_t id, const char *name) {
+    int i;
+    if (!n) return NULL;
+    if (id) {
+        for (i = 0; i < n->nattrs; i++)
+            if (n->attrs[i].nameId == id) return &n->attrs[i];
+    }
+    if (name && *name) {
+        for (i = 0; i < n->nattrs; i++)
+            if (strcmp(n->attrs[i].name, name) == 0) return &n->attrs[i];
+    }
+    return NULL;
+}

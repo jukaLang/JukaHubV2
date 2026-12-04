@@ -779,13 +779,7 @@ func setHubRender(renderer *sdl.Renderer, c *Config) {
 	header.X, header.Y, header.W = margin, top, screenWidth-2*margin
 	header.Status = "Changes save as you make them"
 	contentY := UIPageHeaderDraw(renderer, c, header) + 14
-	railW := screenWidth * 22 / 100
-	if railW < 200 {
-		railW = 200
-	}
-	if railW > 290 {
-		railW = 290
-	}
+	railW := setuiRailWidth(screenWidth)
 	rail := sdl.Rect{X: margin, Y: contentY, W: railW, H: bottom - contentY}
 	paneX := rail.X + rail.W + 20
 	pane := sdl.Rect{X: paneX, Y: contentY, W: screenWidth - margin - paneX, H: bottom - contentY}
@@ -892,7 +886,7 @@ func setHubDrawRail(renderer *sdl.Renderer, c *Config, f setHubFonts, rail sdl.R
 		if selected {
 			ink = ColorTextPrimary()
 		}
-		drawText(renderer, f.rail, ellipsize(f.rail, s.Title, r.X+r.W-12-tx), tx, r.Y+(r.H-textH)/2, ink, textAlignLeft)
+		drawText(renderer, f.rail, ellipsize(f.rail, s.Title, setuiRailTextRoom(r.W)), tx, r.Y+(r.H-textH)/2, ink, textAlignLeft)
 	}
 	// The rail scrolls with the selection; like every other scrolling list it
 	// needs a track, or the sections below the fold have no visible cue.
@@ -1647,4 +1641,23 @@ func init() {
 	for _, name := range setHubSceneNames {
 		registerScene(setHubScene{sceneBase{name: name}})
 	}
+}
+
+// setuiRailWidth is the settings rail's width on a screen of screenW: 22% of
+// the screen, between 200 and 290 px.
+func setuiRailWidth(screenW int32) int32 {
+	railW := screenW * 22 / 100
+	if railW < 200 {
+		railW = 200
+	}
+	if railW > 290 {
+		railW = 290
+	}
+	return railW
+}
+
+// setuiRailTextRoom is a section title's room in a rail of railW: the rail's
+// 18 px left inset, its widest icon (24 px), the 12 px gap and a 12 px margin.
+func setuiRailTextRoom(railW int32) int32 {
+	return overlayTextRoom(railW, 18+24+12, 12, 0)
 }

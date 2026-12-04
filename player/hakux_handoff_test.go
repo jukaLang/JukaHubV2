@@ -10,6 +10,61 @@ import (
 	"testing"
 )
 
+// A launch the hand-off took writes the game's output into the port's own
+// launch log, and startPortScript's watch never runs for it: JH-R7FADN's port
+// log ended at the launcher's own "[launcher] game ended rc=1 after 0s" line
+// and said nothing about the launch. The return adds JukaHub's end line, as a
+// start beside JukaHub gets it (portLogNoteEnd).
+func TestHakuxHandoffPortLogEnd(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "OldBits - Futurama.log")
+	body := "# JukaHub port launch x\n" + portLogOutputMarker + "\n[launcher] game ended rc=1 after 0s\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The hand-off's own status: the game's boot-clock start and end, one
+	// second apart, and its exit status.
+	run := hakuxHandoffParseStatus([]byte("version=1\nstarted=100\nended=101\nrc=1\n"))
+	hakuxHandoffNotePortEnd(path, run)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(data), body) {
+		t.Fatalf("the game's own output was changed:\n%s", data)
+	}
+	if want := portLogEndPrefix + " after 1s (exit status 1)"; !strings.Contains(string(data), want) {
+		t.Fatalf("the port log does not end with %q:\n%s", want, data)
+	}
+	// A clean end says so, as a start beside JukaHub says it.
+	hakuxHandoffNotePortEnd(path, hakuxHandoffParseStatus([]byte("started=100\nended=103\nrc=0\n")))
+	data, _ = os.ReadFile(path)
+	if want := portLogEndPrefix + " after 3s (exit status 0)"; !strings.Contains(string(data), want) {
+		t.Fatalf("a clean end is not recorded as %q:\n%s", want, data)
+	}
+	// A launch whose end was written but not its status does not say it exited
+	// cleanly, and one whose end was not written gets no line at all rather
+	// than "after 0s".
+	hakuxHandoffNotePortEnd(path, hakuxHandoffParseStatus([]byte("started=100\nended=102\n")))
+	data, _ = os.ReadFile(path)
+	if want := portLogEndPrefix + " after 2s (status unknown: the hand-off script recorded none)"; !strings.Contains(string(data), want) {
+		t.Fatalf("an unrecorded status is not recorded as %q:\n%s", want, data)
+	}
+	// A status the script's trap writes when the power key stopped it is no
+	// exit status: the line says a signal stopped the launch.
+	hakuxHandoffNotePortEnd(path, hakuxHandoffParseStatus([]byte("started=100\nended=101\nrc=143\n")))
+	data, _ = os.ReadFile(path)
+	if want := portLogEndPrefix + " after 1s (stopped by a signal: the power key)"; !strings.Contains(string(data), want) {
+		t.Fatalf("a stopped launch is not recorded as %q:\n%s", want, data)
+	}
+	before := string(data)
+	hakuxHandoffNotePortEnd(path, hakuxHandoffParseStatus([]byte("started=100\nrc=1\n")))
+	if data, _ = os.ReadFile(path); string(data) != before {
+		t.Fatalf("a launch with no recorded end got a line:\n%s", data)
+	}
+	// A port launch with no log is not a failure for the tag.
+	hakuxHandoffNotePortEnd("", run)
+}
+
 // The note a hand-off leaves now names the command its script started, in the
 // shape every other launch records (noteCommand: the program first), so the
 // report from that start says what ran instead of "JukaHub did not get as far

@@ -1,5 +1,114 @@
 # Hardware validation log
 
+## 2026-12-04 — Every overlay card's text slot measured from its own string (all screens)
+
+The rollout the entry below began (the Save Manager and RetroAchievements
+rows) now covers every overlay screen: the Community hub's card (760 px, or
+the screen less 40) and its row's fixed hint allowance, the Curation Hub's
+card and its value clip, the Community theme library's and Save Manager's
+cards, the Start menu's item name and badge rule, and the RetroAchievements
+panel's card, whose five-hint footer used to be cut with an ellipsis. They
+all measure through `player/components.go` now: `overlayCardWidth` gives a
+card the width its renderer draws, `overlayTextRoom` takes a row's own insets
+(the Start menu's 46 px icon column and 14 px margin), and `overlayHintLine`
+drops only what a card can do without — a paging range, a column selector, a
+refresh, a navigation reminder — one at a time and never the primary action
+or the way out. The Start menu keeps its badge only when the name fits beside
+it whole, and a GAME PROGRESS row says `42%` instead of `42% · 420/1000` when
+the count would leave a set's title under 48 px.
+
+`TestOverlayTextSlotsHoldTheirCatalogueString` measures every slot at the
+size the screens really draw: the shipped `small` role is **24 px**
+(`getCachedFont`'s default; `jukaconfig.json` sets only `big`), not the 20 pt
+an earlier note assumed. It takes the longest string the catalogue can hand a
+slot (the English text or any `i18n/*.json` translation, whichever is wider)
+at 1280x720 and 640x480. Measured at 24 px: the hub's `Install from
+<data>/plugin-catalog` is 387 px in a 559 px room (399 at 640) beside a
+109 px `A Read`; the Curation Hub's `Scanning the ROM library…` is 307 px in
+560 (272 at 640, where it ellipsizes) beside 228 px, its value 228 px in 800
+(512); the Save Manager's `Start a game once, then refresh.` is 365 px in 661
+(393) beside 107 px; the Start menu's `Gestion des sauvegardes` is 288 px in
+356 (352) with the badge dropped; the theme library's row name (`Community
+theme`) 207 px in 564 (284) beside 152 px; the achievements account value
+862 px against 638 (126) of room beside the 150 px `A Show code`, its
+rich-presence line 528 px in 1008 (496), and its GAME PROGRESS row 382 px on
+the 1280 card and 177 px on the 640 one, where `Mastered` (107 px) stays whole
+and the count gives way; the settings rail title has 215 (134) px of room; and
+the five footers are 489, 666, 681, 522 and 928 px wide in cards of 712/552,
+832/544, 832/552, 812/544 and 1072/560 px, each dropping only the hints it can
+do without — the achievements footer keeps `X Settings  B Close` on the 640
+card (349 px in 560). Five slots are ellipsized by design — the group name in
+its 106 px rail, the settings rail's section title, an achievement's title,
+the account value and a game's rich presence — and the table pins their room
+as a readable column (100 px, 64 for the achievements title) and that the
+drawn ellipsis stays inside it.
+
+The three single-formula tests are folded into this table, so the insets, the
+beside element and the card width are pinned once. Focused suites pass
+(`TestOverlayTextSlotsHoldTheirCatalogueString`, `TestUICataloguesParse`, the
+RA paging tests, `TestSaveManagerPageStepsByTheVisibleRows`,
+`TestThemeCommunityPageStepsByTheVisibleRows`); the full package suite still
+fails on the APK Store and core-update tests, which need a device or a network
+and failed here before this change. No handheld was available, so nothing here
+was seen on a screen.
+
+## 2026-12-04 — Three label/value rows: the Save Manager and RetroAchievements (superseded above)
+
+The Save Manager's row, the RetroAchievements progress row and the account
+row beside it each drew a label under or beside a right-aligned value. The
+Save Manager clipped its label to a fixed 240 px and its value to 220 px
+right-aligned while positioning it by its *unclipped* width, so a wider
+value ended before the card's right edge; the achievements panel clipped a
+set's title to `rW-140` under "Mastered · 1234/1234", its RECENT UNLOCKS
+title to `r.W-220` where the relative time is right-aligned, and its value
+to `r.W-140` under the right-aligned "A Show code". Each now measures
+the right-aligned element first and clips the label to what it leaves
+through the shared `overlayRowTextRoom` (`player/components.go`), and the
+Save Manager's value is clipped to the row before it is measured.
+
+Its **GAME PROGRESS** list showed five of the thirty fetched sets and only
+the D-pad could move its focus: it now has a cursor and a scroll of its
+own, LEFT/RIGHT (and L1/R1 pick a page, the D-pad left/right the column),
+the wheel and Page Up/Down/Home/End move the focused column, a click on a
+row focuses it, and both columns draw a scrollbar beside their `x–y of n`
+range (RECENT UNLOCKS had neither a thumb nor a hint that it paged). A page
+up snaps the view to the page it lands on rather than merely keeping the
+cursor visible. On the smallest 640×480 card the five-hint footer drops
+the column and refresh hints (their keys still work) instead of cutting
+"B Close" — the footer now goes through `overlayHintLine`, as the entry
+above measures. A mastered set's label is
+"Mastered" so a real title keeps the column (the full
+bar shows completion; the fraction repeated the set's own maximum). The
+Save Manager's page keys stepped by a hard-coded five rows on every screen
+and now step by the rows that fitted its last render.
+
+`TestOverlayTextSlotsHoldTheirCatalogueString`, `TestRAClampListKeepsTheCursorInView`,
+`TestRAPageStepFollowsTheFocusedColumn`, `TestRAPageSnapsTheViewToThePage`
+and `TestSaveManagerPageStepsByTheVisibleRows` pin the arithmetic. What no test
+here can show is the screen: the Save Manager's rows in German, Spanish,
+Russian and Ukrainian on a 1280×720 card and on a narrower one, the
+achievements panel's two columns with a mastered set and a `0/1000` one and
+sixty unlocks, and whether the footer's five hints still fit. No handheld
+was available, so none of this was seen.
+
+## 2026-12-04 — I18N-1 finished: the Community panel's six measurements (pending)
+
+The last six direct `.SizeUTF8` calls in the shared `community.go` measure
+through `measureUIText` now, and the guard's six-site community exception is
+gone: the package has no raw UI measurement left (the guard counts 329
+translated sites and 71 raw content sites — 48 marked `i18n-raw-content` and
+23 in `webpage*.go`).
+`TestNoUnmarkedRawTextMeasurement` fails on a new one, and the new
+`TestCommunityRowValueLeavesRoomForTheHint` pins that the Community panel's
+row value is clipped to the room the right-aligned hint leaves, so a long
+value ends in "…" instead of drawing under the hint and past the card. The
+hint and the footers were already measured after `hintLine` translated their
+labels, so those four keep their pixels. What no test here can show is the
+screen: the hub's rows and the diagnostics QR page in German, Spanish,
+Russian and Ukrainian on the Smart Pro's 1280×720 canvas and the Brick's
+smaller one, and whether a translated hint now sits where the value leaves
+it. No handheld was available, so none of this was seen.
+
 ## 2026-11-30 — Translated-width measurement sweep (pending)
 
 The measurement sweep has converted 321 of the 398 direct `font.SizeUTF8`

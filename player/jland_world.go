@@ -706,11 +706,10 @@ func (g *jlandGame) pointAt(tx, ty int) {
 }
 
 // inReach reports whether a cell's centre is within reach of the player's
-// middle.
+// middle. The one reach rule lives in jlandInReachOf, because the host measures
+// a joiner's edits with it too.
 func (g *jlandGame) inReach(tx, ty int) bool {
-	dx := float64(tx) + 0.5 - g.P.X
-	dy := float64(ty) + 0.5 - (g.P.Y - jlandPlayerH/2)
-	return dx*dx+dy*dy <= jlandReach*jlandReach
+	return jlandInReachOf(g.P.X, g.P.Y, tx, ty)
 }
 
 // overlapsPlayer reports whether a cell intersects the player's box.
@@ -990,24 +989,97 @@ type jlandLight struct {
 // with depth below a column's first solid cell, and any light source brightens
 // the cells around it.
 func (g *jlandGame) lightAt(tx, ty int, daylight float64, lights []jlandLight) float64 {
-	w := g.World
+	return math.Min(1, g.lightBase(tx, ty, daylight)+g.lightGlow(tx, ty, lights))
+}
+
+// lightBase is the light a cell gets from the sky and its depth, before any
+// torch. It is the cheap half of lightAt.
+func (g *jlandGame) lightBase(tx, ty int, daylight float64) float64 {
 	sky := daylight
-	if top := w.skyRow(tx); ty > top {
+	if top := g.World.skyRow(tx); ty > top {
 		sky = daylight * math.Max(0, 1-float64(ty-top)*0.2)
 	}
-	level := math.Max(sky, 0.05)
+	return math.Max(sky, 0.05)
+}
+
+// lightGlow is the brightest light source reaching a cell (0 when none does).
+func (g *jlandGame) lightGlow(tx, ty int, lights []jlandLight) float64 {
+	best := 0.0
 	cx, cy := float64(tx)+0.5, float64(ty)+0.5
 	for _, l := range lights {
+		if l.Radius <= 0 {
+			continue
+		}
 		dx, dy := cx-l.X, cy-l.Y
 		d2 := dx*dx + dy*dy
 		if d2 >= l.Radius*l.Radius {
 			continue
 		}
-		if v := l.Power * (1 - math.Sqrt(d2)/l.Radius); v > level {
-			level = v
+		if v := l.Power * (1 - math.Sqrt(d2)/l.Radius); v > best {
+			best = v
 		}
 	}
-	return math.Min(1, level)
+	return best
+}
+
+// lightGrid fills out with the light of every cell of the rect x0..x1 by
+// y0..y1, row-major, and returns it. It is the darkness pass's light map, and
+// it is what makes a frame cheap when torches are around: the old pass asked
+// every visible cell about every light (a square root each, ~800 times a
+// frame); this one walks each light's own radius and leaves the rest to the
+// sky's arithmetic, so the cost follows the torches, not cells times lights.
+// The buffer is reused from frame to frame.
+func (g *jlandGame) lightGrid(x0, y0, x1, y1 int, daylight float64, lights []jlandLight, out []float32) []float32 {
+	cols, rows := x1-x0+1, y1-y0+1
+	if g == nil || g.World == nil || cols <= 0 || rows <= 0 {
+		return out[:0]
+	}
+	need := cols * rows
+	if cap(out) < need {
+		out = make([]float32, need)
+	} else {
+		out = out[:need]
+	}
+	for ty := y0; ty <= y1; ty++ {
+		row := (ty - y0) * cols
+		for tx := x0; tx <= x1; tx++ {
+			out[row+tx-x0] = float32(g.lightBase(tx, ty, daylight))
+		}
+	}
+	for _, l := range lights {
+		r := l.Radius
+		if r <= 0 || l.Power <= 0 {
+			continue
+		}
+		r2 := r * r
+		minX := max(int(math.Floor(l.X-r)), x0)
+		maxX := min(int(math.Ceil(l.X+r)), x1)
+		minY := max(int(math.Floor(l.Y-r)), y0)
+		maxY := min(int(math.Ceil(l.Y+r)), y1)
+		for ty := minY; ty <= maxY; ty++ {
+			base := (ty-y0)*cols - x0
+			cy := float64(ty) + 0.5
+			for tx := minX; tx <= maxX; tx++ {
+				dx, dy := float64(tx)+0.5-l.X, cy-l.Y
+				d2 := dx*dx + dy*dy
+				if d2 >= r2 {
+					continue
+				}
+				// lightAt is the sky's light plus the brightest torch reaching
+				// the cell, so a light writes base+glow and keeps the greater.
+				// The base is the same for every light on a cell, so the
+				// greater base+glow is the base plus the greater glow.
+				lit := g.lightBase(tx, ty, daylight) + l.Power*(1-math.Sqrt(d2)/r)
+				if lit > 1 {
+					lit = 1
+				}
+				if float32(lit) > out[base+tx] {
+					out[base+tx] = float32(lit)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // ── Save format ──────────────────────────────────────────────────────────

@@ -1,0 +1,80 @@
+/* webview.h — Android's android.webkit.WebView, answered by JukaHub's browser.
+ *
+ * AndroidRT has no HTML engine and does not need its own: JukaHub already
+ * ships one (the Browser's page parser, CSS cascade and painter). A WebView
+ * here is therefore a *client* of that renderer. The two processes meet in a
+ * directory the Go launcher passes as ANDROIDPAK_WEBVIEW_DIR:
+ *
+ *   <dir>/req        the page the app asked for (this file is written last,
+ *                    so the host never reads half a request)
+ *   <dir>/req.html   loadData()/loadDataWithBaseURL()'s markup, when used
+ *   <dir>/frame      the rendered frame: a header line, then w*h ARGB pixels
+ *
+ * The request file is plain text, one field per line:
+ *
+ *   ANDROIDRTWV1
+ *   <width> <height>
+ *   <serial>
+ *   <scroll>                          pixels scrolled down the page
+ *   <url>                             the address, empty for inline HTML
+ *   <html?>                           1 when req.html holds the document
+ *
+ * The frame answers with its own serial, so a stale frame from the previous
+ * page is never drawn over the new one:
+ *
+ *   ANDROIDRTWV1 <width> <height> <code> <serial> <titleLen>\n
+ *   <title bytes><w*h ARGB pixels>
+ *
+ * code 0 means the page was rendered; 1 that the host could not fetch it (the
+ * title then carries the reason, one line); 2 that the document was too big.
+ *
+ * Nothing here fakes success: with no host attached, apak_wvAvailable() is 0
+ * and the WebView draws the reason instead of a blank rectangle, while
+ * WebViewClient callbacks still fire so the app is not left waiting.
+ */
+#ifndef ANDROIDRT_WEBVIEW_H
+#define ANDROIDRT_WEBVIEW_H
+
+#include <stdint.h>
+
+typedef struct ApakWebView ApakWebView;
+
+/* Read ANDROIDPAK_WEBVIEW_DIR once. Safe to call repeatedly. */
+void apak_wvGlobalInit(void);
+/* 1 when a renderer directory is configured (the host may still not answer). */
+int apak_wvAvailable(void);
+/* The directory in use, "" when none. */
+const char *apak_wvDir(void);
+
+ApakWebView *apak_wvNew(void);
+void apak_wvFree(ApakWebView *wv);
+
+/* loadUrl / loadData / loadDataWithBaseURL. Both mark the view for a render. */
+void apak_wvLoadUrl(ApakWebView *wv, const char *url);
+void apak_wvLoadData(ApakWebView *wv, const char *html, const char *baseUrl);
+/* goBack/goForward/reload: the URL history the app can walk. */
+int apak_wvCanGoBack(ApakWebView *wv);
+int apak_wvCanGoForward(ApakWebView *wv);
+void apak_wvGoBack(ApakWebView *wv);
+void apak_wvGoForward(ApakWebView *wv);
+void apak_wvReload(ApakWebView *wv);
+void apak_wvStop(ApakWebView *wv);
+const char *apak_wvUrl(ApakWebView *wv);
+const char *apak_wvTitle(ApakWebView *wv);
+/* JS is not interpreted for app pages (JukaHub's reader runs a page's own
+ * scripts, but an app's evaluateJavascript() result is a separate contract):
+ * the call is refused once in the log rather than answered with a wrong value. */
+void apak_wvNoteNoJavascript(void);
+void apak_wvScroll(ApakWebView *wv, int dy);
+void apak_wvSetScroll(ApakWebView *wv, int y);
+
+/* Ask for (or collect) the rendered page at w x h. Returns 1 when
+ * apak_wvPixels() holds a frame; the request is rate-limited, so calling this
+ * once a frame is what a view does. */
+int apak_wvRender(ApakWebView *wv, int w, int h);
+int apak_wvPixels(ApakWebView *wv, int *w, int *h, const uint32_t **px);
+int apak_wvFrameCount(ApakWebView *wv);
+int apak_wvStatus(ApakWebView *wv); /* last page's code, -1 before any */
+const char *apak_wvError(ApakWebView *wv);
+
+#endif /* ANDROIDRT_WEBVIEW_H */

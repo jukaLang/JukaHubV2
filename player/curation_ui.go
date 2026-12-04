@@ -814,10 +814,7 @@ func renderCurationPanel(renderer *sdl.Renderer, config *Config) {
 	headerH := UIPanelHeaderBand(config, header, 14)
 	footerH := 20 + smallH
 
-	panelW := int32(880)
-	if panelW > screenWidth-48 {
-		panelW = screenWidth - 48
-	}
+	panelW := overlayCardWidth(screenWidth, 880, 48)
 	maxRows := (screenHeight - 40 - headerH - footerH) / rowH
 	if maxRows < 3 {
 		maxRows = 3
@@ -853,7 +850,7 @@ func renderCurationPanel(renderer *sdl.Renderer, config *Config) {
 	UIPageHeaderDraw(renderer, config, header)
 
 	focusColor := installHighlight()
-	rowW := panelW - 2*padX
+	rowW := overlayRowIn(panelW)
 	curationRowHits = make([]curationRowHit, 0, visible)
 	for i := int32(0); i < visible; i++ {
 		idx := curationPanel.scroll + int(i)
@@ -882,31 +879,51 @@ func renderCurationPanel(renderer *sdl.Renderer, config *Config) {
 		if row.accent && row.enabled {
 			valueColor = focusColor
 		}
-		renderText(renderer, config, medium, ellipsize(medium, row.label, r.W-260), labelColor, r.X+16, r.Y+8)
+		// The value is right-aligned on the label's line, so it is measured
+		// first and the label takes what it leaves: the fixed 260 px label and
+		// 240 px value allowances let the two overlap by 12 px.
+		value, valueW := "", int32(0)
 		if row.value != "" {
-			value := ellipsize(font, row.value, 240)
+			// The value gets the row's own room: the fixed 240 px cut a longer
+			// value before the row ran out of space.
+			value = ellipsize(font, row.value, r.W-32)
 			vw, _, _ := measureUIText(font, value)
-			renderText(renderer, config, font, value, valueColor, r.X+r.W-16-int32(vw), r.Y+8+(medH-smallH)/2)
+			valueW = int32(vw)
+		}
+		renderText(renderer, config, medium,
+			ellipsize(medium, row.label, overlayRowTextWidth(r.W, valueW)), labelColor, r.X+16, r.Y+8)
+		if value != "" {
+			renderText(renderer, config, font, value, valueColor, r.X+r.W-16-valueW, r.Y+8+(medH-smallH)/2)
 		}
 		if row.detail != "" {
 			renderText(renderer, config, font, ellipsize(font, row.detail, r.W-32), detailColor, r.X+16, r.Y+8+medH+4)
 		}
 	}
 
-	hint := hintLine(FooterHint{"A", "Open"}, FooterHint{"B", "Close"})
+	hints := []FooterHint{{Button: "A", Label: "Open"}}
+	wayOut := "Close"
+	var droppable []FooterHint
 	switch curationPanel.page {
 	case curationPageEssentials:
-		hint = hintLine(FooterHint{"A", "Apply"}, FooterHint{"B", "Back"})
+		hints, wayOut = []FooterHint{{Button: "A", Label: "Apply"}}, "Back"
 	case curationPageProfiles:
-		hint = hintLine(FooterHint{"A", "Apply"}, FooterHint{"X", "Delete Saved"}, FooterHint{"Y", "Export"}, FooterHint{"B", "Back"})
+		export := FooterHint{Button: "Y", Label: "Export"}
+		droppable = []FooterHint{export}
+		hints = []FooterHint{{Button: "A", Label: "Apply"}, {Button: "X", Label: "Delete Saved"}, export}
+		wayOut = "Back"
 	case curationPageVotes:
-		hint = hintLine(FooterHint{"A", "Vote"}, FooterHint{"Y", "Submit"}, FooterHint{"B", "Back"})
+		hints, wayOut = []FooterHint{{Button: "A", Label: "Vote"}, {Button: "Y", Label: "Submit"}}, "Back"
 	}
 	if len(rows) > int(visible) {
-		hint = hintLine(FooterHint{"L / R", fmt.Sprintf("Page %d-%d of %d",
-			curationPanel.scroll+1, curationPanel.scroll+int(visible), len(rows))}, FooterHint{Label: hint})
+		page := FooterHint{Button: "L / R", Label: fmt.Sprintf("Page %d-%d of %d",
+			curationPanel.scroll+1, curationPanel.scroll+int(visible), len(rows))}
+		hints = append(hints, page)
+		// The range gives way before Export: a paged list can still be paged
+		// without the range, but a press saved is worth more on a narrow card.
+		droppable = append(droppable, page)
 	}
-	hint = ellipsize(font, hint, panelW-2*padX)
+	hints = append(hints, FooterHint{Button: "B", Label: wayOut})
+	hint := overlayHintLine(font, panelW-2*padX, hints, droppable)
 	renderText(renderer, config, font, hint, ColorTextSecondary(), panelX+padX, panelY+panelH-footerH+8)
 
 	if len(rows) > int(visible) {

@@ -27,7 +27,7 @@ func initJukaLand() {
 }
 
 // jlandPauseItems are the pause sheet's rows.
-var jlandPauseItems = [...]string{"Resume", "New world", "Leave JukaLand"}
+var jlandPauseItems = [...]string{"Resume", "Multiplayer", "New world", "Leave JukaLand"}
 
 // jlandSceneView is the game's rectangle on the JukaLand screen: everything
 // under the header.
@@ -94,7 +94,10 @@ func init() { registerScene(jukaScene{sceneBase{name: "JukaLand"}}) }
 // (goBackScene plays the back sound).
 func jlandLeave(config *Config) {
 	jlandRT.paused = false
+	// Leaving the game leaves the session: a host stops listening, a joiner
+	// takes its own world back (and saves the one it was in first).
 	jlandPersist(config)
+	jlandNetLeave()
 	goBackScene(config)
 }
 
@@ -112,6 +115,11 @@ func jlandSetPaused(on bool) {
 	jlandRT.paused = on
 	jlandRT.pauseFocus = 0
 	jlandRT.newArmedAt = 0
+	if on && jlandSheetOpen() {
+		jlandUI.sheet = jlandSheetNone
+		jlandUI.rows = nil
+		jlandUI.count = 0
+	}
 	if on {
 		PlayActivateSound()
 	} else {
@@ -126,6 +134,11 @@ func jlandPauseActivate(config *Config, i int) {
 	case 0:
 		jlandSetPaused(false)
 	case 1:
+		// The session sheet opens over the game; Resume brings the pause
+		// sheet back when it closes.
+		jlandSetPaused(false)
+		jlandOpenSessionSheet()
+	case 2:
 		now := sdl.GetTicks64()
 		if jlandRT.newArmedAt == 0 || now-jlandRT.newArmedAt > 4000 {
 			jlandRT.newArmedAt = now
@@ -135,7 +148,7 @@ func jlandPauseActivate(config *Config, i int) {
 		jlandNewWorld(config)
 		jlandSetPaused(false)
 		ShowToast("A new world is ready", ToastKindSuccess)
-	case 2:
+	case 3:
 		jlandLeave(config)
 	}
 }
@@ -201,10 +214,13 @@ func jlandDrawPause(r *sdl.Renderer, config *Config) {
 	y := card.Y + headerH
 	armed := jlandRT.newArmedAt != 0 && sdl.GetTicks64()-jlandRT.newArmedAt <= 4000
 	for i, label := range jlandPauseItems {
+		if i >= len(jlandRT.pauseRects) {
+			break
+		}
 		rect := sdl.Rect{X: card.X + OverlayPadX, Y: y, W: card.W - 2*OverlayPadX, H: rowH}
 		text := label
 		tint := sdl.Color{}
-		if i == 1 && armed {
+		if i == 2 && armed {
 			text = "Press again to replace this world"
 			tint = glassButtonTint(ColorDanger)
 		}

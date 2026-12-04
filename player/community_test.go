@@ -13,6 +13,22 @@ import (
 	"time"
 )
 
+// TestThemeCommunityPageStepsByTheVisibleRows: the Community theme library's
+// page keys and shoulders move by the rows that fitted the last render, and a
+// panel that never rendered pages by one rather than by nothing.
+func TestThemeCommunityPageStepsByTheVisibleRows(t *testing.T) {
+	old := themeCommunityVisible
+	t.Cleanup(func() { themeCommunityVisible = old })
+	themeCommunityVisible = 0
+	if step := themeCommunityPageStep(); step != 1 {
+		t.Fatalf("a list that never rendered steps by %d rows, want 1", step)
+	}
+	themeCommunityVisible = 4
+	if step := themeCommunityPageStep(); step != 4 {
+		t.Fatalf("four visible rows step by %d, want 4", step)
+	}
+}
+
 func TestCommunityHomeWindowFollowsCursor(t *testing.T) {
 	tests := []struct {
 		name                    string

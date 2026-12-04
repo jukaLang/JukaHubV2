@@ -1,0 +1,916 @@
+package main
+
+// jland_session.go — the live JukaLand session on this device.
+//
+// The session is the glue between a room (or a joined host) and the game: it
+// polls at a fixed pace, applies what came back on the main loop, sends the
+// local player's presses to the host, mirrors the chat to the community
+// (Discord) channel when that switch is on, and puts the joiner's own world
+// back when the session ends.
+//
+// Nothing here blocks a frame. Polls, edits and chat run on the client's
+// goroutines; this file only reads what has already arrived. The host's world
+// is changed by one piece of code only — the main loop — which is why a joiner
+// cannot edit it directly.
+
+import (
+	"errors"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/veandco/go-sdl2/sdl"
+)
+
+// jlandNetSession is this device's session state. The main thread owns it;
+// the client and the room have their own mutexes for what handlers read.
+type jlandNetSession struct {
+	server *jlandServer
+	beacon *jlandBeacon
+	client *jlandClient
+	room   *jlandRoom
+
+	hosting  bool
+	hostID   string
+	memberID string
+	name     string
+	code     string
+	roomName string
+	invite   string
+	hostAddr string
+
+	players []jlandNetPlayer
+	// who is everyone already seen in the world, by member ID, so a friend
+	// walking in is announced once. whoSet keeps a session's first list quiet:
+	// the people already there did not just arrive.
+	who     map[string]string
+	whoSet  bool
+	chat    []jlandChatLine
+	feed    []jlandChatLine
+	pending []jlandChatLine
+
+	rev      int
+	chatSeen int
+	err      string
+
+	// localWorld is the world the joiner was playing before joining; leaving
+	// puts it back.
+	localWorld *JukaLandState
+
+	// bridgeDiscord mirrors what is said in the session into the community
+	// (Discord) channel, and shows what the channel says back.
+	bridgeDiscord bool
+
+	lastPoll     time.Time
+	lastPresence time.Time
+	lastPublish  time.Time
+	lastFeed     time.Time
+	lastList     time.Time
+	lastChat     uint64
+
+	discordAt    time.Time
+	discordCache []jlandChatLine
+}
+
+var jlandNet jlandNetSession
+
+// active reports whether this device is in a session, hosting or joined.
+func (s *jlandNetSession) active() bool { return s.client != nil || s.room != nil }
+
+// feedLines is the chat as the game draws it: the session's own lines and the
+// community channel's, oldest first.
+func (s *jlandNetSession) feedLines() []jlandChatLine { return s.feed }
+
+// lastChatAt is when the newest line arrived, in SDL ticks, for the fading
+// corner feed.
+func (s *jlandNetSession) lastChatAt() uint64 { return s.lastChat }
+
+// players is a copy of everyone in the session, the host first.
+func (s *jlandNetSession) otherPlayers() []jlandNetPlayer {
+	if len(s.players) == 0 {
+		return nil
+	}
+	out := make([]jlandNetPlayer, 0, len(s.players))
+	for _, p := range s.players {
+		if p.ID == s.memberID {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// ── Starting and stopping ────────────────────────────────────────────────
+
+// jlandNetHost makes this device the world's host. The host's own world is the
+// session's world, so friends build in the same world the device saves.
+func jlandNetHost(config *Config) error {
+	jlandNetLeave()
+	g := jlandSession()
+	if g == nil || g.World == nil {
+		return errors.New("there is no world to share yet")
+	}
+	name := jlandDeviceName(config)
+	room, hostID := newJlandRoom(name, name)
+	srv := newJlandServer(room)
+	if err := srv.Start(); err != nil {
+		return errors.New("could not start the session — " + jlandShortError(err))
+	}
+	// Discovery is best effort: another process may hold the UDP port, and the
+	// invite still works by address and code without it.
+	beacon, err := startJlandBeacon(func() (jlandNetBeaconInfo, bool) {
+		return room.BeaconInfo(srv.Port()), true
+	})
+	if err != nil {
+		logPatch("[jland] discovery beacon unavailable: %v", err)
+		beacon = nil
+	}
+	code, roomName := room.CodeName()
+	jlandNet.server, jlandNet.room, jlandNet.beacon = srv, room, beacon
+	jlandNet.hosting = true
+	jlandNet.hostID, jlandNet.memberID, jlandNet.name = hostID, hostID, name
+	jlandNet.code, jlandNet.roomName = code, roomName
+	jlandNet.invite = srv.Invite()
+	jlandNet.hostAddr = jlandNet.invite
+	jlandNet.err = ""
+	jlandNetSetDiscord(true)
+	jlandNet.players = room.Players()
+	jlandNetNotePlayers(jlandNet.players)
+	jlandNet.chat, jlandNet.feed, jlandNet.pending = nil, nil, nil
+	jlandNet.chatSeen = 0
+	jlandNet.lastChat = sdl.GetTicks64()
+	jlandNetPublishWorld(g)
+	return nil
+}
+
+// jlandNetJoin joins a session from an invite ("address code", or a bare code
+// looked up among the sessions on this Wi-Fi) and replaces the screen's world
+// with the host's.
+func jlandNetJoin(config *Config, invite string) error {
+	baseURL, code, err := jlandParseInvite(invite)
+	if err != nil {
+		return err
+	}
+	if code == "" {
+		return errors.New("the invite is missing its code")
+	}
+	if baseURL == "" {
+		near, ok := jlandNearbyByCode(code)
+		if !ok {
+			return errors.New("no session " + code + " is listed nearby — enter its address too")
+		}
+		baseURL, err = jlandNormalizeBase(near.Addr)
+		if err != nil {
+			return err
+		}
+	}
+	jlandNetLeave()
+	name := jlandDeviceName(config)
+	client := newJlandClient(baseURL, code, "")
+	reply, err := client.Join(name)
+	if err != nil {
+		client.Close()
+		return err
+	}
+	next := jlandGameFromNetWorld(&reply.World)
+	if next == nil {
+		client.Close()
+		return errors.New("the host's world is not one this build can play")
+	}
+	if prev := jlandSession(); prev != nil {
+		jlandNet.localWorld = prev.snapshot()
+	}
+	jlandNetInstallWorld(next)
+	jlandNet.client = client
+	jlandNet.hosting = false
+	jlandNet.memberID, jlandNet.name = reply.MemberID, name
+	jlandNet.code, jlandNet.roomName = code, reply.State.Room
+	jlandNet.hostAddr = reply.State.HostAddr
+	jlandNet.invite = strings.TrimSpace(baseURL + " " + code)
+	jlandNet.rev = reply.World.Rev
+	jlandNet.chatSeen = reply.State.NextChat - 1
+	jlandNet.players = reply.State.Players
+	jlandNetNotePlayers(jlandNet.players)
+	jlandNet.chat = append([]jlandChatLine(nil), reply.State.Chat...)
+	jlandNet.pending = nil
+	jlandNet.err = ""
+	jlandNetSetDiscord(true)
+	jlandNet.lastChat = sdl.GetTicks64()
+	jlandRememberInvite(jlandNet.invite)
+	jlandNetRebuildFeed()
+	return nil
+}
+
+// ── Being able to come back ────────────────────────────────────────
+
+// jlandInviteKey is where the last session this device joined is kept, so the
+// sheet can offer it again after a restart. A Wi-Fi that filters broadcasts
+// leaves typing the address as the only way in, and that address should not
+// have to be typed twice.
+const jlandInviteKey = "jland_invite"
+
+var (
+	// jlandJoinedInvite is the last session this device joined successfully.
+	jlandJoinedInvite string
+	// jlandFailedInvite is the invite of the last join that did not work, so
+	// the sheet can offer one press to try exactly that again.
+	jlandFailedInvite string
+)
+
+// jlandRememberInvite records a join that worked and forgets a failed one.
+func jlandRememberInvite(invite string) {
+	invite = strings.TrimSpace(invite)
+	if invite == "" {
+		return
+	}
+	jlandJoinedInvite = invite
+	jlandFailedInvite = ""
+	if appConfig != nil {
+		// setStoreString hands the change to the debounced settings writer, so
+		// it survives a restart (and writes nothing while the suite runs).
+		setStoreString(appConfig, jlandInviteKey, invite)
+	}
+}
+
+// jlandSavedInvite is the session to offer as "Join again": this run's join,
+// else the one the settings kept.
+func jlandSavedInvite() string {
+	if v := strings.TrimSpace(jlandJoinedInvite); v != "" {
+		return v
+	}
+	if appConfig == nil {
+		return ""
+	}
+	if v, ok := customString(appConfig.Variables.Custom, jlandInviteKey); ok {
+		return strings.TrimSpace(v)
+	}
+	return ""
+}
+
+// jlandNoteJoinFailure remembers what to try again and asks the sheet to
+// rebuild, so the row is there the moment the failure is.
+func jlandNoteJoinFailure(invite string) {
+	jlandFailedInvite = strings.TrimSpace(invite)
+	jlandUI.rowSig = ""
+	jlandUI.rowsAt = 0
+}
+
+// jlandNetLeave ends the session: a host stops listening, a joiner says
+// goodbye, and the joiner's own world comes back.
+func jlandNetLeave() {
+	client, srv, beacon := jlandNet.client, jlandNet.server, jlandNet.beacon
+	local := jlandNet.localWorld
+	jlandNet.client, jlandNet.server, jlandNet.beacon, jlandNet.room = nil, nil, nil, nil
+	jlandNet.hosting = false
+	jlandNet.hostID, jlandNet.memberID, jlandNet.code, jlandNet.roomName = "", "", "", ""
+	jlandNet.invite, jlandNet.hostAddr = "", ""
+	jlandNet.players, jlandNet.chat, jlandNet.feed, jlandNet.pending = nil, nil, nil, nil
+	jlandNet.rev, jlandNet.chatSeen = 0, 0
+	jlandNet.who, jlandNet.whoSet = nil, false
+	jlandNet.err = ""
+	jlandNet.localWorld = nil
+	jlandStopDiscovery()
+	if client != nil {
+		client.Close()
+	}
+	if beacon != nil {
+		beacon.Stop()
+	}
+	if srv != nil {
+		srv.Stop()
+	}
+	if local != nil {
+		if g := jlandFromState(local); g != nil {
+			g.dirty = true
+			jlandNetInstallWorld(g)
+		}
+	}
+}
+
+// jlandNetInstallWorld puts a game on screen. The camera snaps to it and a
+// held button from the previous world is forgotten.
+func jlandNetInstallWorld(g *jlandGame) {
+	if g == nil {
+		return
+	}
+	jlandRT.game = g
+	jlandRT.camReady = false
+	jlandRT.parts = [96]jlandParticle{}
+	jlandRT.partNext = 0
+	jlandRT.walking = false
+	jlandRT.lastTick = 0
+	jlandRT.paused = false
+	jlandRT.newArmedAt = 0
+	jlandRT.jumpPressed = false
+	jlandRT.mineNext = 0
+	jlandRT.buildNext = 0
+}
+
+// ── The frame ────────────────────────────────────────────────────────────
+
+// jlandNetTick is called once per frame by jlandTick. It may replace the game
+// (a joiner's first world, or a resync), so it returns the game to use.
+func jlandNetTick(g *jlandGame) *jlandGame {
+	if !jlandNet.active() {
+		return g
+	}
+	now := time.Now()
+	if jlandNet.client != nil {
+		g = jlandNetDrainUpdates(g)
+		if err := jlandNet.client.Err(); err != "" {
+			jlandNet.err = err
+		} else if jlandNet.err != "" {
+			jlandNet.err = ""
+		}
+		if now.Sub(jlandNet.lastPoll) >= jlandPollEvery {
+			jlandNet.lastPoll = now
+			go jlandNet.client.Poll(g.P.X, g.P.Y, g.P.Facing, g.Slot)
+		}
+	}
+	if jlandNet.room != nil {
+		jlandNetDrainHostEdits(g)
+		if now.Sub(jlandNet.lastPresence) >= jlandPresenceEvery {
+			jlandNet.lastPresence = now
+			_ = jlandNet.room.Presence(jlandNet.hostID, g.P.X, g.P.Y, g.P.Facing, g.Slot)
+		}
+		if now.Sub(jlandNet.lastList) >= 500*time.Millisecond {
+			jlandNet.lastList = now
+			jlandNet.players = jlandNet.room.Players()
+			jlandNetNotePlayers(jlandNet.players)
+		}
+		if now.Sub(jlandNet.lastPublish) >= jlandPublishEvery {
+			jlandNetPublishWorld(g)
+		}
+		if lines, next := jlandNet.room.ChatLog(jlandNet.chatSeen); len(lines) > 0 {
+			jlandNet.chatSeen = next
+			jlandNetAppendChat(lines)
+		}
+	}
+	if now.Sub(jlandNet.lastFeed) >= time.Second {
+		jlandNet.lastFeed = now
+		jlandNetRebuildFeed()
+	}
+	return g
+}
+
+// jlandNetPublishWorld hands the room a snapshot joiners can load.
+func jlandNetPublishWorld(g *jlandGame) {
+	if jlandNet.room == nil || g == nil {
+		return
+	}
+	if world := g.netWorldOf(); world != nil {
+		jlandNet.room.PublishWorld(world)
+		jlandNet.lastPublish = time.Now()
+	}
+}
+
+// jlandNetDrainHostEdits applies what joiners asked for, a bounded amount per
+// frame so a flood cannot stall the picture.
+func jlandNetDrainHostEdits(g *jlandGame) {
+	for i := 0; i < jlandNetMaxEditsPerFrame; i++ {
+		select {
+		case req := <-jlandRemoteEdits:
+			if jlandNet.room == nil || req.room != jlandNet.room {
+				continue
+			}
+			jlandNetHostApply(g, req)
+		default:
+			return
+		}
+	}
+}
+
+// jlandNetHostApply checks one joiner's batch against the world's rules and
+// that player's last position, applies what passes, and numbers what it took.
+func jlandNetHostApply(g *jlandGame, req jlandEditReq) {
+	room := req.room
+	if g == nil || room == nil || len(req.edits) == 0 {
+		return
+	}
+	accepted := make([]jlandEdit, 0, len(req.edits))
+	rejected := 0
+	for _, e := range req.edits {
+		if !jlandInReachOf(req.x, req.y, e.X, e.Y) {
+			rejected++
+			continue
+		}
+		if e.Tile <= int(jlandAir) {
+			if g.applyNetBreak(e.X, e.Y) {
+				accepted = append(accepted, jlandEdit{X: e.X, Y: e.Y, Tile: int(jlandAir)})
+			} else {
+				rejected++
+			}
+			continue
+		}
+		tile, ok := jlandNetTile(e.Tile)
+		if !ok || !g.applyNetPlace(e.X, e.Y, tile) {
+			rejected++
+			continue
+		}
+		accepted = append(accepted, jlandEdit{X: e.X, Y: e.Y, Tile: int(tile)})
+	}
+	if len(accepted) > 0 {
+		room.RecordEdits(accepted)
+		// A block changed the world joiners load next time.
+		jlandNet.lastPublish = time.Time{}
+	}
+	for i := 0; i < rejected; i++ {
+		room.Reject(req.member)
+	}
+}
+
+// jlandNetDrainUpdates applies the answers that arrived since the last frame.
+func jlandNetDrainUpdates(g *jlandGame) *jlandGame {
+	for {
+		select {
+		case up := <-jlandNet.client.updates:
+			g = jlandNetApplyUpdate(g, up)
+		default:
+			return g
+		}
+	}
+}
+
+func jlandNetApplyUpdate(g *jlandGame, up jlandNetUpdate) *jlandGame {
+	if up.world != nil {
+		if next := jlandGameFromNetWorld(up.world); next != nil {
+			// Keep the player where they were standing when the world is
+			// re-sent after a refused edit, unless that spot is now solid.
+			x, y := 0.0, 0.0
+			if g != nil && g.World != nil {
+				x, y = g.P.X, g.P.Y
+			}
+			if g != nil && g.World != nil && next.World != nil && x > 0 && !next.World.boxHits(x, y) {
+				next.P.X, next.P.Y = x, y
+				next.P.OnGround = false
+			}
+			jlandNetInstallWorld(next)
+			g = next
+		}
+		if up.worldOnly {
+			jlandNet.rev = up.world.Rev
+			return g
+		}
+	}
+	if g == nil {
+		return g
+	}
+	for _, e := range up.state.Edits {
+		if e.Tile <= int(jlandAir) {
+			g.applyNetBreak(e.X, e.Y)
+		} else if tile, ok := jlandNetTile(e.Tile); ok {
+			g.applyNetPlace(e.X, e.Y, tile)
+		}
+		if e.Rev > jlandNet.rev {
+			jlandNet.rev = e.Rev
+		}
+	}
+	if up.state.Rev > jlandNet.rev {
+		jlandNet.rev = up.state.Rev
+	}
+	if up.state.Clock > 0 {
+		g.Clock = up.state.Clock
+	}
+	if len(up.state.Players) > 0 {
+		jlandNet.players = up.state.Players
+		jlandNetNotePlayers(jlandNet.players)
+	}
+	if up.state.Room != "" {
+		jlandNet.roomName = up.state.Room
+	}
+	if up.state.HostAddr != "" {
+		jlandNet.hostAddr = up.state.HostAddr
+	}
+	if len(up.state.Chat) > 0 {
+		jlandNetAppendChat(up.state.Chat)
+		jlandNet.rebuildFeedNow()
+	}
+	return g
+}
+
+// jlandNetAppendChat adds lines to the session's feed, folding the local echo
+// of a message that came back from the host into the line already shown.
+func jlandNetAppendChat(lines []jlandChatLine) {
+	changed := false
+	for _, line := range lines {
+		// Everything that reaches the feed is folded and cut here, whichever
+		// way it arrived: a line from the host's answer is no more trusted
+		// than one from the channel, and a break or a long name would push the
+		// corner chip and the sheet's rows across the HUD.
+		line.Name = partyCleanLabel(strings.Join(strings.Fields(line.Name), " "), jlandChatNameLimit)
+		line.Text = partyCleanLabel(strings.Join(strings.Fields(line.Text), " "), jlandNetChatLimit)
+		if line.Text == "" {
+			continue
+		}
+		matched := -1
+		for i, p := range jlandNet.pending {
+			if p.Text == line.Text && (p.Name == line.Name || p.Name == "") &&
+				jlandAbs64(line.At-p.At) < 8000 {
+				matched = i
+				break
+			}
+		}
+		if matched >= 0 {
+			jlandNet.pending = append(jlandNet.pending[:matched], jlandNet.pending[matched+1:]...)
+			changed = true
+			continue
+		}
+		jlandNet.chat = append(jlandNet.chat, line)
+		jlandNet.lastChat = sdl.GetTicks64()
+		changed = true
+	}
+	if len(jlandNet.chat) > jlandFeedChatMax {
+		jlandNet.chat = append([]jlandChatLine(nil), jlandNet.chat[len(jlandNet.chat)-jlandFeedChatMax:]...)
+	}
+	if changed {
+		jlandNet.rebuildFeedNow()
+	}
+}
+
+func jlandAbs64(v int64) int64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// jlandNetRebuildFeed merges the session's chat with the community channel's,
+// oldest first, for the corner feed and the chat sheet.
+func jlandNetRebuildFeed() {
+	jlandNet.rebuildFeedNow()
+}
+
+func (s *jlandNetSession) rebuildFeedNow() {
+	feed := make([]jlandChatLine, 0, len(s.chat)+8)
+	feed = append(feed, s.chat...)
+	if s.bridgeDiscord {
+		feed = append(feed, jlandDiscordLines()...)
+	}
+	// Both sides are already in time order; a shell sort of ten rows is not
+	// worth an import, but the order matters, so sort by insertion.
+	for i := 1; i < len(feed); i++ {
+		for k := i; k > 0 && feed[k-1].At > feed[k].At; k-- {
+			feed[k-1], feed[k] = feed[k], feed[k-1]
+		}
+	}
+	if len(feed) > 10 {
+		feed = feed[len(feed)-10:]
+	}
+	// What Discord has done with this device's lines: the copy is in the
+	// community tab, and its state is read there (the feed holds copies, so
+	// the chat itself is left as it is).
+	for i := range feed {
+		if feed[i].ChatID != "" {
+			feed[i].State = jlandChatStateOf(feed[i].ChatID)
+		}
+	}
+	s.feed = feed
+}
+
+// ── Local edits and chat ─────────────────────────────────────────────────
+
+// jlandNetLocalEdit tells the session about a block this player changed. On the
+// host the revision is handed out here, on the main thread, so the order of
+// everyone's edits is the order the world changed in.
+func jlandNetLocalEdit(tx, ty int, tile jlandTile) {
+	e := jlandEdit{X: tx, Y: ty, Tile: int(tile)}
+	switch {
+	case jlandNet.room != nil:
+		jlandNet.room.RecordEdits([]jlandEdit{e})
+		jlandNet.lastPublish = time.Time{}
+	case jlandNet.client != nil:
+		jlandNet.client.SendEdits([]jlandEdit{e})
+	}
+}
+
+// jlandNetSay sends a message to the session — and, with the Discord switch
+// on, to the community channel with it.
+//
+// Nothing here waits for Discord: the line is in the world's feed before this
+// returns, and the community tab queues its own copy for the sender loop
+// (chatsync.go). The copy's id goes with the line, so the feed can say whether
+// Discord has taken it yet — or has refused it — without another request.
+func jlandNetSay(text string) error {
+	text = partyCleanLabel(strings.Join(strings.Fields(text), " "), jlandNetChatLimit)
+	if text == "" {
+		return errors.New("type a message first")
+	}
+	var err error
+	switch {
+	case jlandNet.room != nil:
+		err = jlandNet.room.Say(jlandNet.hostID, text)
+	case jlandNet.client != nil:
+		jlandNet.client.SendChat(text)
+	default:
+		return errors.New("join a session to chat in the game")
+	}
+	if err != nil {
+		return err
+	}
+	line := jlandChatLine{Name: jlandNet.name, Text: text, At: time.Now().UnixMilli()}
+	if jlandNet.bridgeDiscord {
+		// The community tab queues the message and its own loop posts it. A
+		// message typed while Discord is down waits in the tab and goes out
+		// when it is back, as any chat message does.
+		line.ChatID = postChatMessageFiles(jlandChatSender(), text, nil, true)
+		// The sender loop may only hold the world's own lines, so it is told
+		// which copies are theirs.
+		jlandChatTrack(line.ChatID)
+	}
+	// The host's room echoes this line back on the next poll; the fold in
+	// jlandNetAppendChat drops that copy, so it is shown once.
+	jlandNet.pending = append(jlandNet.pending, line)
+	if len(jlandNet.pending) > jlandPendingMax {
+		jlandNet.pending = append([]jlandChatLine(nil), jlandNet.pending[len(jlandNet.pending)-jlandPendingMax:]...)
+	}
+	jlandNet.chat = append(jlandNet.chat, line)
+	if len(jlandNet.chat) > jlandFeedChatMax {
+		jlandNet.chat = append([]jlandChatLine(nil), jlandNet.chat[len(jlandNet.chat)-jlandFeedChatMax:]...)
+	}
+	jlandNet.lastChat = sdl.GetTicks64()
+	jlandNet.rebuildFeedNow()
+	return nil
+}
+
+// jlandChatSender is the name the community channel's copy of a line is signed
+// with. An empty chat name (a device with no name set) would make the message
+// look like somebody else's and leave it out of the queue, so the session's own
+// name stands in.
+func jlandChatSender() string {
+	if name := strings.TrimSpace(chatDisplayName()); name != "" {
+		return name
+	}
+	// The chat knows the legacy "You" placeholder as this device's own, so the
+	// line is still queued for the channel rather than taken for a stranger's.
+	return "You"
+}
+
+// chatStateOf is what the feed says about this device's copy of a line in the
+// community tab: nothing once it landed, "sending" while it waits, "not sent"
+// when Discord refused it or kept saying no.
+func jlandChatStateOf(chatID string) string {
+	msg, ok := chatFindMessage(chatTabCommunity, chatID)
+	switch {
+	case !ok:
+		return ""
+	case msg.Error != "":
+		return "not sent"
+	case msg.Pending:
+		return "sending"
+	}
+	return ""
+}
+
+// ── The switch, as the sender loop sees it ───────────────────────────────
+
+// jlandChatMirror is the world's Discord switch and the community tab's copies
+// of the lines the world queued. The sender loop runs on its own goroutine and
+// must not read the session's fields, so it asks here instead, in front of
+// every post it makes (chatsync.go).
+var jlandChatMirror struct {
+	mu  sync.Mutex
+	off bool
+	// ids are the world's queued lines, newest last. Only these are held when
+	// the switch is off: a message typed in the Chat screen still goes out.
+	ids []string
+}
+
+// jlandChatMirrorMax is how many queued lines the loop can be told about. A
+// world only ever shows the newest few; anything older has been delivered or
+// is long gone.
+const jlandChatMirrorMax = 64
+
+// jlandNetSetDiscord turns the community-channel mirror on or off. It is the
+// one place the switch changes, so the session and the sender loop agree.
+func jlandNetSetDiscord(on bool) {
+	jlandNet.bridgeDiscord = on
+	jlandChatMirror.mu.Lock()
+	jlandChatMirror.off = !on
+	jlandChatMirror.mu.Unlock()
+}
+
+// jlandChatTrack remembers chatID as the community tab's copy of a line said in
+// the world, so the sender loop knows it may hold it.
+func jlandChatTrack(chatID string) {
+	if chatID == "" {
+		return
+	}
+	jlandChatMirror.mu.Lock()
+	jlandChatMirror.ids = append(jlandChatMirror.ids, chatID)
+	if len(jlandChatMirror.ids) > jlandChatMirrorMax {
+		jlandChatMirror.ids = append([]string(nil), jlandChatMirror.ids[len(jlandChatMirror.ids)-jlandChatMirrorMax:]...)
+	}
+	jlandChatMirror.mu.Unlock()
+}
+
+// jlandChatHeld reports whether the sender loop must leave chatID queued: it is
+// one of the world's lines and the world's switch is off. The line is not
+// posted, not dropped and not marked "not sent": it keeps its place, still
+// shown as waiting, and goes out once — the first time the loop looks after the
+// switch comes back on.
+func jlandChatHeld(chatID string) bool {
+	if chatID == "" {
+		return false
+	}
+	jlandChatMirror.mu.Lock()
+	defer jlandChatMirror.mu.Unlock()
+	if !jlandChatMirror.off {
+		return false
+	}
+	for _, id := range jlandChatMirror.ids {
+		if id == chatID {
+			return true
+		}
+	}
+	return false
+}
+
+// jlandChatMirrorReset puts the switch back on and forgets the queued lines: a
+// session starting (and the tests) begin with the mirror on and nothing held.
+func jlandChatMirrorReset() {
+	jlandNetSetDiscord(true)
+	jlandChatMirror.mu.Lock()
+	jlandChatMirror.ids = nil
+	jlandChatMirror.mu.Unlock()
+}
+
+// jlandNetToggleDiscord flips the community-channel mirror and says which way
+// it went.
+func jlandNetToggleDiscord() {
+	on := !jlandNet.bridgeDiscord
+	jlandNetSetDiscord(on)
+	// Read the channel now rather than up to a second later, so the switch
+	// takes effect on the next frame either way.
+	jlandNet.discordAt = time.Time{}
+	jlandNet.rebuildFeedNow()
+	if on {
+		// A line held while the switch was off goes out now, not at the loop's
+		// next tick.
+		chatWakeSync()
+		ShowToast("Chat is also posted to the community channel", ToastKindSuccess)
+	} else {
+		ShowToast("Chat stays in the session", ToastKindInfo)
+	}
+	PlayNavSound()
+}
+
+// jlandDiscordLines reads what the community channel has said. It is the same
+// list the Chat screen's Community tab shows, so one conversation serves both.
+// Reading copies the tab, so it is done once a second at most.
+func jlandDiscordLines() []jlandChatLine {
+	if !jlandNet.bridgeDiscord {
+		// The switch is off: the channel is not read at all, so nothing it
+		// says can reach the world.
+		return nil
+	}
+	now := time.Now()
+	if !jlandNet.discordAt.IsZero() && now.Sub(jlandNet.discordAt) < time.Second {
+		return jlandNet.discordCache
+	}
+	jlandNet.discordAt = now
+	msgs := chatTabMessages(chatTabCommunity)
+	out := make([]jlandChatLine, 0, 8)
+	for _, m := range msgs {
+		// The channel's text is no more trusted than a player's: line breaks
+		// and control characters are folded away and a long message is cut to
+		// the session's own limit, or it would push the corner feed's chip and
+		// the sheet's rows across the HUD.
+		text := partyCleanLabel(strings.Join(strings.Fields(m.Text), " "), jlandNetChatLimit)
+		if text == "" {
+			continue
+		}
+		// A message this device sent is already in the session's own feed.
+		if m.Own && jlandNet.active() {
+			continue
+		}
+		name := partyCleanLabel(strings.Join(strings.Fields(m.Sender), " "), jlandChatNameLimit)
+		if name == "" {
+			name = "Discord"
+		}
+		out = append(out, jlandChatLine{Name: name, Text: text, At: m.Timestamp.UnixMilli(), Source: "discord"})
+	}
+	if len(out) > 8 {
+		out = append([]jlandChatLine(nil), out[len(out)-8:]...)
+	}
+	jlandNet.discordCache = out
+	return out
+}
+
+// jlandChatUnsent is the newest line this device said that the community
+// channel did not take, and whether there is one. It is what the chat sheet's
+// Retry row offers, so a failed line never has to be typed twice. Only the
+// newest few lines are looked at: after a refusal the line is always recent.
+func jlandChatUnsent() (jlandChatLine, bool) {
+	for i := len(jlandNet.chat) - 1; i >= 0 && i >= len(jlandNet.chat)-8; i-- {
+		line := jlandNet.chat[i]
+		if line.ChatID == "" {
+			continue
+		}
+		msg, ok := chatFindMessage(chatTabCommunity, line.ChatID)
+		if !ok {
+			continue
+		}
+		if !msg.Pending && msg.Error != "" {
+			return line, true
+		}
+	}
+	return jlandChatLine{}, false
+}
+
+// jlandChatRetry puts the newest unsent line back in the community queue and
+// wakes the sender loop, without the player retyping it. It reports whether
+// there was a line to post again.
+func jlandChatRetry() bool {
+	line, ok := jlandChatUnsent()
+	if !ok {
+		return false
+	}
+	if !chatUpdateMessage(chatTabCommunity, line.ChatID, func(m *ChatMessage) {
+		m.Pending = true
+		m.Error = ""
+	}) {
+		return false
+	}
+	// A refusal leaves whatever clock and busy count the sender had: a retry is
+	// a fresh attempt, now (the loop handles the flag on its own goroutine).
+	chatRetryRequested.Store(true)
+	chatWakeSync()
+	jlandNet.rebuildFeedNow()
+	return true
+}
+
+// jlandNetSayLocal puts a line in the session's own feed without sending it to
+// anyone: the world's own news, such as a friend arriving or leaving.
+func jlandNetSayLocal(name, text string) {
+	text = partyCleanLabel(strings.Join(strings.Fields(text), " "), jlandNetChatLimit)
+	if text == "" {
+		return
+	}
+	line := jlandChatLine{
+		Name: partyCleanLabel(strings.Join(strings.Fields(name), " "), jlandChatNameLimit),
+		Text: text,
+		At:   time.Now().UnixMilli(),
+	}
+	jlandNet.chat = append(jlandNet.chat, line)
+	if len(jlandNet.chat) > jlandFeedChatMax {
+		jlandNet.chat = append([]jlandChatLine(nil), jlandNet.chat[len(jlandNet.chat)-jlandFeedChatMax:]...)
+	}
+	jlandNet.lastChat = sdl.GetTicks64()
+	jlandNet.rebuildFeedNow()
+}
+
+// jlandNetNotePlayers keeps the set of people in the world and says so when
+// somebody arrives or leaves. A friend walking in gets a ping from the same
+// synthesized family as digging (so the interface-sounds switch, the volume and
+// Quiet Mode govern it) and a line in the feed; leaving is a quiet line and no
+// sound, because a friend closing the game is not something to cheer about.
+// The first list of a session is silent: the people already there did not just
+// arrive.
+func jlandNetNotePlayers(list []jlandNetPlayer) {
+	who := make(map[string]string, len(list)+1)
+	joined := ""
+	for _, p := range list {
+		if p.ID == "" {
+			continue
+		}
+		who[p.ID] = p.Name
+		if !jlandNet.whoSet || p.ID == jlandNet.memberID {
+			continue
+		}
+		if _, seen := jlandNet.who[p.ID]; !seen && joined == "" {
+			joined = p.Name
+		}
+	}
+	left := ""
+	if jlandNet.whoSet {
+		for id, name := range jlandNet.who {
+			if id == jlandNet.memberID {
+				continue
+			}
+			if _, still := who[id]; !still {
+				left = name
+				break
+			}
+		}
+	}
+	jlandNet.who, jlandNet.whoSet = who, true
+	if joined != "" {
+		jlandPlaySfx(bootSfxJoin)
+		jlandNetSayLocal("Session", joined+" joined the world")
+	}
+	if left != "" {
+		jlandNetSayLocal("Session", left+" left the world")
+	}
+}
+
+// jlandShortError turns a listen failure into a sentence.
+func jlandShortError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	if len(msg) > 90 {
+		msg = msg[:90]
+	}
+	return msg
+}

@@ -480,9 +480,12 @@ document.addEventListener('DOMContentLoaded', () => {
   // Update readouts
   updateCanvasReadout();
 
-  // Always start from the shipped player/jukaconfig.json so the website matches
-  // the app; fall back to the auto-save only if the config cannot be loaded.
-  loadDefaultConfig(() => { loadAutoSave(); });
+  // The auto-save is the project the person was editing, a cleared one
+  // included, so it wins; the shipped player/jukaconfig.json is the design a
+  // first visit (or one whose save is gone) starts from. The other order made
+  // the auto-save dead weight: a reload brought the shipped design back over
+  // the cleared project, with no Undo left after it.
+  if (!loadAutoSave()) loadDefaultConfig();
 
   // Fit the device once the layout (and the measured footer height) settles.
   fitCanvasToViewport();

@@ -388,16 +388,10 @@ if (typeof AI !== 'undefined' && typeof AI.init === 'function') {
       canvas.style.backgroundImage = backgroundPath ? `url(${backgroundPath})` : '';
       canvas.style.backgroundSize = backgroundPath ? 'cover' : '';
     });
-    const originalLoadJukaApp = loadJukaApp;
-    loadJukaApp = function (data) {
-      originalLoadJukaApp(data);
-      syncBgField();
-    };
-    const originalClearAll = clearAll;
-    clearAll = function () {
-      originalClearAll();
-      syncBgField();
-    };
+    // Loading, reloading and Clear All sync this field through
+    // applyLoadedDesignState (history.js), which owns the design's own state;
+    // wrapping the loaders here as well made four writers for one value, and
+    // the boot path was the one writer missing.
   }
 
   // "60-second demo": a controller-navigable taste of the real shell, boxed to
