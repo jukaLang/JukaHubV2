@@ -132,7 +132,7 @@ func controlsLegendSections(config *Config) []legendCardSection {
 // this card rather than a binding because neither has a key — both open from
 // the Tools panel — and the legend is where someone reads when the footer did
 // not answer the question. The section title carries the "where", so the rows
-// stay short enough to survive the card's 420px width.
+// stay short, and the card is sized to hold them whole (renderControlsLegend).
 func toolsLegendRows() []FooterHint {
 	return []FooterHint{
 		{Button: "Toolbox", Label: "Install and run CLI tools"},
@@ -200,6 +200,22 @@ func ctrlControlsLegend(e *sdl.ControllerButtonEvent) bool {
 	return true
 }
 
+// legendCardWidth is the card's width: wide enough for the widest binding and
+// its label together (want), never narrower than the Quick Settings list it is
+// a sibling of (base), and never wider than the screen's margin allows. It is
+// content-sized because a fixed width left the value column only a few
+// characters wide, and a label in a longer language was read as "На…"
+// (Juka, 2026-12-04). Pure so the sizing can be tested off-screen.
+func legendCardWidth(base, want, maxW int32) int32 {
+	if want > base {
+		base = want
+	}
+	if maxW > 0 && base > maxW {
+		base = maxW
+	}
+	return base
+}
+
 // legendRowPitch fits every binding row inside a card of the given height.
 // Headings keep their natural height, so only the rows compress, and the floor
 // stops a very short screen from collapsing the text onto itself — the card is
@@ -264,10 +280,29 @@ func renderControlsLegend(renderer *sdl.Renderer, config *Config) {
 	header.Centered = true
 	headerH := UIPanelHeaderBand(config, header, 8)
 
-	cardW := qsPanelWide + 20
-	if maxW := screenWidth - 24; cardW > maxW {
-		cardW = maxW
+	// The button column is the widest binding string, so "Select + Start"
+	// never collides with its label, and the label column is as wide as the
+	// longest label needs. The card holds both whole: a fixed width cut the
+	// values to "На…" / "Инс…" in Russian (Juka, 2026-12-04). Section titles
+	// share the card's padding.
+	buttonCol := OverlayPadX
+	buttonColMax := buttonCol
+	labelMax, titleMax := int32(0), int32(0)
+	for _, s := range sections {
+		if w, _, err := measureUIText(font, s.Title); err == nil {
+			titleMax = max32(titleMax, int32(w))
+		}
+		for _, h := range s.Rows {
+			if w, _, err := measureUIText(font, hintKeyFor(h.Button, h.Label)); err == nil && buttonCol+int32(w) > buttonColMax {
+				buttonColMax = buttonCol + int32(w)
+			}
+			if w, _, err := measureUIText(font, h.Label); err == nil {
+				labelMax = max32(labelMax, int32(w))
+			}
+		}
 	}
+	contentW := max32(titleMax, buttonColMax-buttonCol+16+labelMax)
+	cardW := legendCardWidth(qsPanelWide+20, contentW+2*OverlayPadX, screenWidth-24)
 	cardH := headerH + int32(len(sections))*sectionH + int32(bindingCount)*rowH + footerH
 	if maxH := screenHeight - 40; cardH > maxH {
 		cardH = maxH
@@ -283,18 +318,6 @@ func renderControlsLegend(renderer *sdl.Renderer, config *Config) {
 	drawOverlayCard(renderer, card)
 	header = overlayHeaderOnCard(header, card)
 	UIPageHeaderDraw(renderer, config, header)
-
-	// The button column is the widest binding string, so "Select + Start"
-	// never collides with its label.
-	buttonCol := OverlayPadX
-	buttonColMax := buttonCol
-	for _, s := range sections {
-		for _, h := range s.Rows {
-			if w, _, err := measureUIText(font, hintKeyFor(h.Button, h.Label)); err == nil && buttonCol+int32(w) > buttonColMax {
-				buttonColMax = buttonCol + int32(w)
-			}
-		}
-	}
 
 	x := cardX + OverlayPadX
 	textW := cardW - 2*OverlayPadX

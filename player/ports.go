@@ -822,6 +822,12 @@ func portMasterGate(name, path string) error {
 // launchPortScript starts a port, or PortMaster itself (name ==
 // portMasterAppName), and says so. Main thread.
 func launchPortScript(name, path string) {
+	// For now every OldBits launch opens OldBits Hub, the app, and says so
+	// (oldbits_games.go). startPortScript makes the same swap for a caller
+	// that reaches it directly.
+	if hub, ok := oldBitsRedirectToHub(path); ok {
+		name, path = portLibraryTitle(hub), hub
+	}
 	if privateGlibcPortNeedsRuntime(path) && !privateGlibcReady() {
 		ShowToast("Downloading GreenOvercast's compatibility runtime…", ToastKindInfo)
 		privateGlibcEnsureAsync(func(err error) {
@@ -851,6 +857,13 @@ func launchPortScript(name, path string) {
 // the launch log, a diagnosis when it quits at once, and afterwards the
 // helpers it left behind are ended and the lists are read again. Main thread.
 func startPortScript(name, path string) error {
+	// For now every OldBits launch opens OldBits Hub, the app, and nothing
+	// else: a game's own launcher is swapped for the Hub's script before the
+	// checks that belong to the game, and the launcher file on the card is
+	// left as it is (oldbits_games.go).
+	if hub, ok := oldBitsRedirectToHub(path); ok {
+		name, path = portLibraryTitle(hub), hub
+	}
 	if !regularFile(path) {
 		invalidatePortsCache()
 		return fmt.Errorf("%s is no longer installed", name)
@@ -941,17 +954,10 @@ func startPortScript(name, path string) error {
 		setOr(plan.Control, "unknown"), map[string]string{"": "", "link": ", linked", "xdg": ", via XDG_DATA_HOME"}[plan.Fix])
 	cmd := hiddenCommand(plan.Name, plan.Args...)
 	cmd.Dir = plan.Dir
-	if !master && needsPM {
-		// A gl4es port gets its OpenGL ES driver in the launch environment: its
-		// own libgl step exports SDL_VIDEO_GL_DRIVER from LIBGL_FB, and a launch
-		// that could not source PortMaster's libgl file must not start the game
-		// without a GPU (the port then closed at its first image: graphics did not
-		// start, and the port ended on its own — JH-3FW283, Just Kiss Him Already).
-		if gl4es, note := portGl4esLaunch(path); note != "" {
-			plan.Env = mergeGameProfileEnv(plan.Env, gl4es)
-			plan.Notes = append(plan.Notes, note)
-		}
-	}
+	// PortMaster's libgl step selects the graphics libraries. An inferred
+	// SDL_VIDEO_EGL_DRIVER under the game folder can override that choice;
+	// Doom II RPG's report shows this setting alongside an EGL load failure
+	// (JH-BV5NBV), without identifying which file or dependency failed.
 	// The environment is the port's alone, so JukaHub's own audio, libraries
 	// and the next launch are untouched even if the port crashes.
 	cmd.Env = plan.Env

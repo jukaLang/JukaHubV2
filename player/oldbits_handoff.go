@@ -89,16 +89,13 @@ func oldBitsHandoffQuits(script string) bool {
 	return oldBitsHubLauncherGenerator(oldBitsHubProgramDir(oldBitsPortScript())) != ""
 }
 
-// oldBitsHandoffTicketSpec is what the hand-off script's launch-ticket step
-// needs for the launch: OldBits Hub's launcher, the game's folder name, and the
-// Hub's folders as its menu passes them ("", "", nil when there is no Hub).
-// The card's launcher may be one an older JukaHub wrote, with no ticket step at
-// all — JH-UHTUGD started Disney's Extreme Skate Adventure from a 602-byte
-// script, JH-59P4SK and JH-8Q7Y8S started Futurama from a 618-byte one, and
-// each game ended at once on its own #5532 — or one whose own hubPrep failed.
-// So the hand-off asks for a fresh ticket on every OldBits start, as the Hub's
-// own menu does before every launcher; a launcher that asks for its own simply
-// asks twice, which the Hub allows. Main thread: it reads the card's script.
+// oldBitsHandoffTicketSpec gives the hand-off script the Hub folders as its
+// menu passes them, plus a ticket command only when the launcher needs one
+// ("", "", nil when there is no Hub).
+// The hand-off prepares a ticket only when neither the JukaHub wrapper nor
+// the installed Hub launcher does. Older wrappers and Hub launchers may lack
+// the step, but a current launcher such as Futurama.sh asks the Hub itself.
+// Main thread: it reads the card's scripts.
 func oldBitsHandoffTicketSpec(script string) (ticket, game string, folders []string) {
 	dir := oldBitsLauncherGameDir(script)
 	if dir == "" {
@@ -108,7 +105,14 @@ func oldBitsHandoffTicketSpec(script string) (ticket, game string, folders []str
 	if hub == "" {
 		return "", "", nil
 	}
-	return filepath.Join(hub, "lbhub"), filepath.Base(dir), oldBitsHubFolders(dir)
+	folders = oldBitsHubFolders(dir)
+	if oldBitsLauncherPreparesTicket(script) {
+		return "", "", folders
+	}
+	if launcher := oldBitsHubGameLauncher(dir); launcher != "" && oldBitsLauncherPreparesTicket(launcher) {
+		return "", "", folders
+	}
+	return filepath.Join(hub, "lbhub"), filepath.Base(dir), folders
 }
 
 // oldBitsHandoffNote starts the launch note an OldBits start leaves in the
@@ -186,8 +190,8 @@ func oldBitsHandoffStart(name, script string, plan portLaunchPlan) bool {
 	scriptPath := hakuxHandoffPath(hakuxHandoffScriptName)
 	statusPath := hakuxHandoffPath(hakuxHandoffStatusName)
 	notePath := hakuxHandoffPath(hakuxHandoffNoteName)
-	// A launcher an older JukaHub wrote has no launch-ticket step, and a game
-	// can refuse on a stale one: the hand-off script asks for it then.
+	// An older wrapper and Hub launcher may both lack a ticket step. Only
+	// then does the hand-off script ask for one.
 	ticket, ticketGame, ticketFolders := oldBitsHandoffTicketSpec(script)
 	spec := hakuxHandoffSpec{
 		PID:     os.Getpid(),

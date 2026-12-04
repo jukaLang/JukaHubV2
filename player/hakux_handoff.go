@@ -412,8 +412,8 @@ func hakuxHandoffStart(game libraryGame, launcher string, menu *hakuxHandoffMenu
 		KernelTune: boost && handoffKernelTune(),
 	}
 	if kind == handoffKindOldBits {
-		// A launcher an older JukaHub wrote has no launch-ticket step, and a
-		// game can refuse on a stale ticket: the hand-off script asks first.
+		// The hand-off passes the Hub's folders and prepares a ticket only
+		// when neither the wrapper nor the vendor launcher already does.
 		spec.Ticket, spec.TicketGame, spec.Folders = oldBitsHandoffTicketSpec(launcher)
 	}
 	// The battery watch stands in for the low-battery guard, which closes
@@ -597,10 +597,9 @@ type hakuxHandoffSpec struct {
 	// hand-off or JukaHub does not close ("" for none).
 	Restore string
 	// Ticket is OldBits Hub's launcher and TicketGame the game's folder
-	// name, for the launch ticket the hand-off script asks for before the
-	// game starts ("" when the launcher on the card asks for its own);
-	// Folders are the Hub's folders, as its menu passes them
-	// (oldBitsHandoffTicketSpec). The step runs after JukaHub has gone.
+	// name, for an optional ticket request before the game starts.
+	// Folders are the Hub's folders, as its menu passes them, whether the
+	// ticket request is needed or not (oldBitsHandoffTicketSpec).
 	Ticket     string
 	TicketGame string
 	Folders    []string
@@ -668,9 +667,9 @@ func hakuxHandoffScript(spec hakuxHandoffSpec) string {
 	fmt.Fprintf(&b, "TICKET_GAME=%s\n", psShellQuote(spec.TicketGame))
 	if spec.Ticket != "" {
 		fmt.Fprintf(&b, "TICKET_WAIT=%d\n", handoffTicketTimeout)
-		for _, f := range spec.Folders {
-			b.WriteString("export " + f + "\n")
-		}
+	}
+	for _, f := range spec.Folders {
+		b.WriteString("export " + f + "\n")
 	}
 	b.WriteString("set --")
 	for _, a := range spec.Command {
@@ -1085,10 +1084,8 @@ OSD_BEFORE="$(osd_pids)"
 [ "$FREE_CACHES" = 1 ] && free_caches
 [ "$KERNEL_TUNE" = 1 ] && kernel_tune
 [ "$BOOST" = 1 ] && tune_apply
-# The game's launcher on the card may be one an older JukaHub wrote,
-# without OldBits Hub's launch-ticket step (JH-UHTUGD's 602-byte script,
-# JH-59P4SK's 618-byte one): the Hub is asked for a fresh ticket here,
-# with the folders its menu passes (the export lines above), after
+# Older launchers may have no ticket step. When neither the JukaHub wrapper
+# nor the vendor launcher prepares one, the Hub is asked here after
 # JukaHub has gone and before the game starts.
 if [ -n "$TICKET" ] && [ -n "$TICKET_GAME" ]; then
     if timeout "$TICKET_WAIT" "$TICKET" --sx-run "$TICKET_GAME" >/dev/null 2>&1; then

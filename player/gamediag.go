@@ -1762,6 +1762,9 @@ func diagnosePort(name, script string, started time.Time) (gameDiagReport, bool)
 		}
 	}
 	finish := func(dir string) (gameDiagReport, bool) {
+		if issue := gameDiagPortReadOnlyIssue(script, dir); issue != nil {
+			report.Issues = append(report.Issues, *issue)
+		}
 		failed := gameDiagPortAddOutput(&report, notes, output, script, dir)
 		if report.LogPath == "" && len(notes) > 0 {
 			report.LogPath = jukaLog

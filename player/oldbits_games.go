@@ -484,6 +484,42 @@ func oldBitsHubGameLauncher(dir string) string {
 	return ""
 }
 
+// oldBitsLauncherPreparesTicket reports whether a launcher's active shell
+// lines already ask the Hub for a ticket. The game's own launcher does this
+// on current Hub installs; a comment mentioning the option does not count.
+func oldBitsLauncherPreparesTicket(path string) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if comment := strings.Index(line, " #"); comment >= 0 {
+			line = line[:comment]
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		switch fields[0] {
+		case "echo", "printf", "grep", "awk", "sed":
+			continue
+		}
+		for i := 1; i < len(fields); i++ {
+			if strings.HasPrefix(fields[i], "#") {
+				break
+			}
+			if fields[i] == "--sx-run" && strings.Contains(strings.ToLower(fields[i-1]), "lbhub") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // oldBitsLauncherScript is the little script that starts a game: the Hub's own
 // launcher when it is there, else the launcher the Hub would have written,
 // else the same "cd" and run the Hub does, with the options file and the
@@ -493,11 +529,11 @@ func oldBitsHubGameLauncher(dir string) string {
 //	LBHUB_WRAP=1 LB_NO_INTRO=$GAME_NOINTRO nice -n -19 bash "$GAME_SH"
 //
 // (the script as JH-AN6U7W's report quotes it) — with the intro video always
-// skipped (LB_NO_INTRO=1), so Games → OldBits starts a game directly. Before
-// every launcher it runs, the script first asks the Hub for a fresh launch
-// ticket (hubPrep), as the Hub's menu does: a launcher left on the card may
-// check a stale one, and the game refuses to start on its own #5532
-// (JH-BVDGYW, JH-YYCBS7).
+// skipped (LB_NO_INTRO=1), so Games → OldBits starts a game directly. Current
+// Hub launchers ask for their own ticket. Older ones and the plain-binary
+// fallback need JukaHub to ask for one. The reported Futurama launch asked
+// three times before #5532 (JH-BQP3MY); one request matches successful Hub
+// launches and avoids that unnecessary difference.
 //
 // The script stops no server itself. A game's launcher refuses to start while
 // system SSH is on (JH-QH8R5Q), and JukaHub ends SSH before every start and
@@ -529,9 +565,14 @@ func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 	}
 	// hubFolders are the Hub's three folders as it passes them: --sx-run
 	// looks the game up through them, and so does a launcher the Hub owns.
-	// hubEnv prefixes a command with them; hubPrep exports them. The hand-off
-	// script exports the same three (oldBitsHubFolders).
+	// hubEnv prefixes a command with them; hubExports also makes them
+	// available to the prep fallback. The hand-off script exports the same
+	// three (oldBitsHubFolders).
 	hubFolders := oldBitsHubFolders(game.Dir)
+	hubExports := ""
+	if hub != "" {
+		hubExports = "export " + strings.Join(hubFolders, "\nexport ") + "\n"
+	}
 	// LB_NO_INTRO=1 is the Hub's own switch for skipping the intro video,
 	// which its launchers play through lbintro before the game starts.
 	hubEnv := func() string {
@@ -565,17 +606,14 @@ func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 	runLauncher := func(launcher string) string {
 		return hubRun(oldBitsShellQuote(launcher)) + "rc=$?\n" + tail + "exit $rc\n"
 	}
-	// hubPrep asks the installed Hub for a fresh launch ticket before a
-	// launcher it owns runs, as the Hub's menu does (OldBits Hub.sh:142).
-	// A prep the Hub cannot do is printed and the launch goes on; the newest
-	// files in the Hub's data folder are named, so the next report shows
-	// whether a ticket appeared. "" when the Hub is not installed.
+	// hubPrep is used only when the game's launcher cannot prepare its own
+	// ticket. A prep the Hub cannot do is printed and the launch goes on; the
+	// newest files in its data folder are named for the next report.
 	hubPrep := func() string {
 		if hub == "" {
 			return ""
 		}
-		return "export " + strings.Join(hubFolders, "\nexport ") + "\n" +
-			"if ! timeout " + fmt.Sprint(handoffTicketTimeout) + " " + oldBitsShellQuote(filepath.Join(hub, "lbhub")) + " --sx-run " +
+		return "if ! timeout " + fmt.Sprint(handoffTicketTimeout) + " " + oldBitsShellQuote(filepath.Join(hub, "lbhub")) + " --sx-run " +
 			oldBitsShellQuote(filepath.Base(game.Dir)) + "; then\n" +
 			"  echo \"JukaHub: OldBits launch prep failed; open OldBits Hub once and try again\" >&2\n" +
 			"else\n" +
@@ -583,16 +621,16 @@ func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 			" 2>/dev/null | head -n 3 | tr '\\n' ' ')\" >&2\n" +
 			"fi\n"
 	}
-	// The ticket step goes before every launcher below, and before the Hub's
-	// generator writes one, so the script holds it once.
-	prep := hubPrep()
 	if launcher := oldBitsHubGameLauncher(game.Dir); launcher != "" {
-		// The Hub's own launcher is run as the Hub's menu runs it: a fresh
-		// ticket first (prep), then LBHUB_WRAP=1, LB_NO_INTRO=1 and the
-		// game's priority (OldBits Hub.sh:142).
-		return header + prep + runLauncher(launcher)
+		// The installed Futurama launcher asks the Hub itself. Older Hub
+		// launchers without that call still get one prep from JukaHub.
+		prep := ""
+		if !oldBitsLauncherPreparesTicket(launcher) {
+			prep = hubPrep()
+		}
+		return header + hubExports + prep + runLauncher(launcher)
 	}
-	script := header + prep
+	script := header + hubExports
 	// JukaHub installs the game's files itself, so the Hub has not written its
 	// per-game launcher yet: the menu writes one when it opens the game. The
 	// Hub ships the generator that writes it, so ask for the same file instead
@@ -605,25 +643,35 @@ func oldBitsLauncherScript(game oldBitsInstalledGame) string {
 		stem := oldBitsLauncherStem(game.Title)
 		generated := filepath.Join(filepath.Dir(game.Dir), stem+".sh")
 		qGenerated := oldBitsShellQuote(generated)
-		// The generator is the Hub's own script: LB_NO_INTRO=1 so the Hub
-		// never sees a request to play its intro video on a launch JukaHub
-		// made, and the ticket (prep) is already asked for above.
+		// The generator is the Hub's own script: LB_NO_INTRO=1 skips its
+		// intro. After it writes a launcher, ask for a ticket only if that
+		// launcher's active lines do not already ask for one.
+		ticketIfNeeded := ""
+		if hub != "" {
+			ticketIfNeeded = "  if ! awk '/^[[:space:]]*#/ { next } " +
+				"{ if ($1 == \"echo\" || $1 == \"printf\" || $1 == \"grep\" || $1 == \"awk\" || $1 == \"sed\") next; " +
+				"for (i = 2; i <= NF; i++) { if ($i ~ /^#/) break; " +
+				"if ($i == \"--sx-run\" && $(i - 1) ~ /[lL][bB][hH][uU][bB]/) { found = 1; exit } } } " +
+				"END { exit !found }' " + qGenerated + "; then\n" +
+				"    " + strings.ReplaceAll(strings.TrimSuffix(hubPrep(), "\n"), "\n", "\n    ") + "\n" +
+				"  fi\n"
+		}
 		script += "if [ ! -f " + qGenerated + " ]; then\n" +
 			"  LB_ROOT=" + oldBitsShellQuote(filepath.Dir(game.Dir)) + " LB_NO_INTRO=1 bash " + oldBitsShellQuote(gen) + " " +
 			oldBitsShellQuote(filepath.Base(game.Dir)) + " " + oldBitsShellQuote(stem) + " >/dev/null 2>&1\n" +
 			"fi\n" +
 			"if [ -f " + qGenerated + " ]; then\n" +
+			ticketIfNeeded +
 			"  " + hubRun(qGenerated) +
 			"  rc=$?\n" +
 			"  " + tail +
 			"  exit $rc\n" +
 			"fi\n"
 	}
-	// Without the generator (an older Hub, or its assets folder gone) the
-	// fallback runs the game's binary, with the ticket already asked for
-	// above the branches — so a player's own line in oldbits.env still wins
-	// over the prep's exports.
-	return script +
+	// Without a Hub launcher the fallback runs the game's binary, so it
+	// needs JukaHub's ticket. A player's own line in oldbits.env still wins
+	// over the Hub folder exports.
+	return script + hubPrep() +
 		"cd " + oldBitsShellQuote(game.Dir) + " || exit 1\n" +
 		"if [ -f oldbits.env ]; then set -a; . ./oldbits.env; set +a; fi\n" +
 		"if [ -f oldbits.env.default ]; then\n" +
@@ -801,6 +849,51 @@ func oldBitsLauncherGameDir(path string) string {
 		}
 	}
 	return ""
+}
+
+// ── For now every OldBits launch runs OldBits Hub ────────────────────────
+//
+// Juka, 2026-12-04: for now the games OldBits Hub installs and the Hub itself
+// all launch OldBits Hub — the app — and nothing else. The launcher scripts on
+// the card are left exactly as they are (oldBitsLauncherScript still writes
+// them, and the sync still keeps them up to date), so the games' own launches
+// come back by setting this false.
+const oldBitsLaunchRunsHub = true
+
+// oldBitsPressOpensHub reports whether a press on path opens OldBits Hub for
+// now: true for a game's launcher, and false for the Hub's own script, an
+// ordinary port and PortMaster, which start as they always have.
+func oldBitsPressOpensHub(path string) bool {
+	if !oldBitsLaunchRunsHub {
+		return false
+	}
+	_, ok := oldBitsLauncherGame(path)
+	return ok
+}
+
+// oldBitsRedirectToHub is where a press on path starts for now: an OldBits
+// game's launcher opens the installed Hub's own script, the app, instead of the
+// game. ok is false when the start is not redirected, including a card without
+// the Hub.
+func oldBitsRedirectToHub(path string) (string, bool) {
+	if !oldBitsPressOpensHub(path) {
+		return path, false
+	}
+	hub := oldBitsPortScript()
+	if hub == "" || !regularFile(hub) {
+		return path, false
+	}
+	return hub, true
+}
+
+// oldBitsHubOrInstallPath is what the library's press on an OldBits game opens
+// for now: the installed Hub's launcher, or the Hub's install row when it is
+// not on the card yet, which downloads it on that press (oldbits_install.go).
+func oldBitsHubOrInstallPath() string {
+	if hub := oldBitsPortScript(); hub != "" && regularFile(hub) {
+		return hub
+	}
+	return oldBitsInstallEntryPath
 }
 
 // ── What the Hub changed while it ran ────────────────────────────────────

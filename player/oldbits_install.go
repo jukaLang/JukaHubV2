@@ -41,6 +41,9 @@ import (
 const (
 	// oldBitsHubScriptName is the launcher the install looks for.
 	oldBitsHubScriptName = "OldBits Hub.sh"
+	// oldBitsInstallEntryPath is the library row that downloads and installs
+	// the hub when it is not on the card (ports_library.go).
+	oldBitsInstallEntryPath = "oldbits:install"
 	// oldBitsEnvKey names the URL in data/ports.env.
 	oldBitsEnvKey = "OLDBITS_HUB_URL"
 	// oldBitsCustomKey names the Custom setting.

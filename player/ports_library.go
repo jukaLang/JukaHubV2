@@ -489,7 +489,7 @@ func libraryAddOldBitsGames(lib *gameLibraryReport, seconds map[string]int64) {
 	if len(oldBits) == 0 {
 		// Still show the console so the first launch can download and install
 		// the hub (oldbits_install.go).
-		games := []libraryGame{{Path: "oldbits:install", System: oldBitsLibrarySystem, Title: "OldBits Hub (install)"}}
+		games := []libraryGame{{Path: oldBitsInstallEntryPath, System: oldBitsLibrarySystem, Title: "OldBits Hub (install)"}}
 		lib.Systems = append(lib.Systems, librarySystem{Name: oldBitsLibrarySystem, Games: games})
 		lib.Total++
 		return
@@ -514,6 +514,13 @@ func libraryAddOldBitsGames(lib *gameLibraryReport, seconds map[string]int64) {
 // launchPortLibraryGame starts a port from the library, Continue or search
 // (launchLibraryGame). Main thread.
 func launchPortLibraryGame(game libraryGame) error {
+	// For now every OldBits press opens OldBits Hub, the app, instead of a
+	// game: the game's own launcher is not run and stays on the card as it is
+	// (oldbits_games.go). The Hub's row then runs, so a card without the Hub
+	// downloads it on the press, exactly as the Hub's own row does.
+	if game.System == oldBitsLibrarySystem && oldBitsPressOpensHub(game.Path) {
+		game.Path = oldBitsHubOrInstallPath()
+	}
 	if game.System == oldBitsLibrarySystem {
 		// A game's own launcher (oldbits_games.go) starts like a port: the
 		// hub only has to be there for the hub's row itself.

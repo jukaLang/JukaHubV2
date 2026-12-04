@@ -87,6 +87,58 @@ const (
 	gameDiagPortIssueMax = 4
 )
 
+// gameDiagPortReadOnlyIssue checks the mount holding the port after a quick
+// exit. Some ports print nothing when the card cannot take their setup files
+// or log; a read-only mount is then a useful finding on its own (Stardew
+// Valley on a Brick Pro, JH-6JMP8K). This only reads the kernel's mount list.
+func gameDiagPortReadOnlyIssue(script, dir string) *launchIssue {
+	data, err := os.ReadFile("/proc/mounts")
+	if err != nil {
+		return nil
+	}
+	if real, err := filepath.EvalSymlinks(script); err == nil {
+		script = real
+	}
+	if dir != "" {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = real
+		}
+	}
+	return gameDiagPortReadOnlyIssueFromMounts(script, dir, cardCheckParseMounts(string(data)))
+}
+
+// gameDiagPortReadOnlyIssueFromMounts prefers the data folder, then the
+// launcher. It ignores the system root: a read-only firmware partition is
+// normal and says nothing about the game's writable storage.
+func gameDiagPortReadOnlyIssueFromMounts(script, dir string, mounts []cardCheckMount) *launchIssue {
+	for _, p := range []string{dir, script} {
+		if p == "" {
+			continue
+		}
+		m, ok := cardCheckMountFor(mounts, filepath.ToSlash(p))
+		if !ok || m.Target == "/" {
+			continue
+		}
+		readOnly := false
+		for _, opt := range m.Options {
+			if opt == "ro" {
+				readOnly = true
+				break
+			}
+		}
+		if !readOnly {
+			continue
+		}
+		return &launchIssue{
+			Level: int(gameDiagSure), Title: "The port's storage is read-only", Where: m.Target,
+			Detail: "The storage holding this port is mounted read-only, so setup files, logs and saves cannot be written. " +
+				"Shut down the handheld, back up the storage, repair its file system on a computer, then retry after it mounts read-write. " +
+				"For an SD card, Tools → System → Card check shows its condition.",
+		}
+	}
+	return nil
+}
+
 var (
 	// BusyBox ash and dash report bash syntax as `file: line 5: syntax error:
 	// unexpected "("` and `file: 5: Syntax error: "(" unexpected`; bash's own

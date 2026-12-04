@@ -158,7 +158,7 @@ func portNoWrapListMatches(list, script string) bool {
 
 // portNoWrapLaunch reports whether script must start exactly as the firmware
 // starts it (see the file comment), and why — the reason goes to the port's
-// launch log. Main thread; the script is read once, as portGl4esLaunch does.
+// launch log. Main thread.
 func portNoWrapLaunch(script string) (bool, string) {
 	slash := filepath.ToSlash(strings.TrimSpace(script))
 	if slash == "" {
