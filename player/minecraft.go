@@ -758,16 +758,17 @@ func mcPortInstallBusy() (mcPortKind, bool) {
 }
 
 // mcRunContext is the context a transfer runs on. The card's own token stops
-// it only when the player cancels this run (the card still carries its
-// number); a later begin by another tool retires the card's token too, and
-// the transfer then carries on without the card instead of dying halfway.
+// it only when the player cancels this run (or a game takes the screen); a
+// later begin by another tool retires the card's token too, and the transfer
+// then carries on without the card instead of dying halfway
+// (installBarStopsRun). A parallel run is never retired.
 func mcRunContext(gen uint64, card context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		select {
 		case <-ctx.Done():
 		case <-card.Done():
-			if installBarGeneration() == gen {
+			if installBarStopsRun(gen) {
 				cancel()
 			}
 		}

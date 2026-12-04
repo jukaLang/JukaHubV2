@@ -453,6 +453,59 @@ func TestWebRealSiteLayering(t *testing.T) {
 		assertBigSiteLayersOnPage(t, "cnn", layout)
 	})
 
+	t.Run("google", func(t *testing.T) {
+		doc, layout, stats, rules := h.loadBigSite("google", "google")
+
+		if doc.Title == "" {
+			t.Errorf("google: document parsed without a title")
+		}
+		if len(doc.Blocks) < 10 {
+			t.Errorf("google: parsed only %d blocks", len(doc.Blocks))
+		}
+		if len(layout.Rows) < 10 {
+			t.Errorf("google: laid out only %d rows", len(layout.Rows))
+		}
+		if stats.rules < 5000 || stats.decls < 9000 {
+			t.Errorf("google: only %d rules / %d declarations reached the cascade", stats.rules, stats.decls)
+		}
+		if stats.decls == 0 || stats.share() < 0.85 {
+			t.Errorf("google: only %d/%d declarations (%.1f%%) survive the cascade", stats.applied, stats.decls, 100*stats.share())
+		}
+		bigSiteRequireApplied(t, stats, "position", "z-index", "display", "top", "left", "right",
+			"width", "height", "margin", "padding", "color", "background-color", "font-size",
+			"font-weight", "line-height", "text-align", "flex-direction", "align-items",
+			"justify-content", "gap", "grid-template-columns", "border-radius", "box-shadow",
+			"transform", "opacity", "overflow", "white-space", "text-decoration", "letter-spacing",
+			"aspect-ratio")
+
+		// Google's toolbars are sticky: .OMqmfd at top 0, .V4YGke as a
+		// sticky flex column, .ldelsc at its bottom edge.
+		toolbarCSS := bigSiteRuleDecls(rules, ".OMqmfd")
+		if toolbarCSS["position"] != "sticky" || bigSiteCSSBytes(toolbarCSS["top"]) != 0 {
+			t.Errorf("google: .OMqmfd %v, want sticky top 0", toolbarCSS)
+		}
+		searchCSS := bigSiteRuleDecls(rules, ".V4YGke")
+		if searchCSS["position"] != "sticky" || searchCSS["display"] != "flex" || searchCSS["flex-direction"] != "column" {
+			t.Errorf("google: .V4YGke %v, want sticky flex column", searchCSS)
+		}
+		railCSS := bigSiteRuleDecls(rules, ".ldelsc")
+		if railCSS["position"] != "sticky" {
+			t.Errorf("google: .ldelsc %v, want sticky", railCSS)
+		}
+		// The consent bar is fixed with z-index 9997 and opacity 0;
+		// the sign-in avatar has object-fit: cover.
+		consentCSS := bigSiteRuleDecls(rules, ".kJFf0c")
+		if consentCSS["position"] != "fixed" || bigSiteCSSBytes(consentCSS["z-index"]) != 9997 || bigSiteCSSBytes(consentCSS["opacity"]) != 0 {
+			t.Errorf("google: .kJFf0c %v, want fixed z-index 9997 opacity 0", consentCSS)
+		}
+		imgCSS := bigSiteRuleDecls(rules, ".kWv5Te")
+		if imgCSS["object-fit"] != "cover" {
+			t.Errorf("google: .kWv5Te object-fit=%v, want cover", imgCSS["object-fit"])
+		}
+
+		assertBigSiteLayersOnPage(t, "google", layout)
+	})
+
 	t.Run("yahoo", func(t *testing.T) {
 		doc, layout, stats, rules := h.loadBigSite("yahoo", "yahoo")
 

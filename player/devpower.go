@@ -305,7 +305,7 @@ func autoSleepBlocker(config *Config) string {
 		return "an alarm is set"
 	case getBatteryCharging():
 		return "charging"
-	case installBarActive() || feExtractActive():
+	case installBarAnyActive() || feExtractActive():
 		return "an install or extraction is running"
 	case castWatcherCount() > 0:
 		return "the screen is being shared"
@@ -323,6 +323,10 @@ func autoSleepBlocker(config *Config) string {
 
 // autoSleepDownloading reports a download that is moving.
 func autoSleepDownloading() bool {
+	// A browser save has no pause: running or waiting its turn, it counts.
+	if browserDownloadsRunning() > 0 {
+		return true
+	}
 	if downloadsPaused() {
 		return false
 	}

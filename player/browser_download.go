@@ -44,7 +44,44 @@ const (
 	// browserDownloadLimit keeps the finished rows bounded. The files stay in
 	// Downloads; only the panel history is capped, like the media queue.
 	browserDownloadLimit = 20
+	// browserDownloadSlots is how many saves transfer at once. Every save is
+	// a stream onto the card of a 1 GB handheld: five at once made all five
+	// crawl, so a later one waits its turn as a queued row.
+	browserDownloadSlots = 3
 )
+
+// browserDownloadSlot holds a token for each save transferring now.
+var browserDownloadSlot = make(chan struct{}, browserDownloadSlots)
+
+// browserDownloadsRunning counts the saves transferring or waiting for a
+// place: they keep the handheld from sleeping by itself (devpower.go).
+func browserDownloadsRunning() int {
+	browserDownloads.mu.Lock()
+	defer browserDownloads.mu.Unlock()
+	n := 0
+	for _, it := range browserDownloads.items {
+		if it.Status == downloadActive || it.Status == downloadQueued {
+			n++
+		}
+	}
+	return n
+}
+
+// browserDownloadSetWaiting shows a save as queued while it waits for a
+// place, and as downloading once it has one. A row cancelled meanwhile is
+// gone and stays so.
+func browserDownloadSetWaiting(id int64, waiting bool) {
+	browserDownloads.mu.Lock()
+	defer browserDownloads.mu.Unlock()
+	it, _ := browserDownloadFindLocked(id)
+	switch {
+	case it == nil:
+	case waiting && it.Status == downloadActive:
+		it.Status = downloadQueued
+	case !waiting && it.Status == downloadQueued:
+		it.Status = downloadActive
+	}
+}
 
 // browserDownloadItem is one browser save. Its fields are written under
 // browserDownloads.mu; the panel reads copies (browserDownloadsSnapshot).
@@ -187,12 +224,22 @@ func browserStartDownload(address, nameHint string) bool {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	it.cancel = cancel
+	ahead := 0
+	for _, other := range browserDownloads.items {
+		if other.Status == downloadActive || other.Status == downloadQueued {
+			ahead++
+		}
+	}
 	browserDownloads.items = append(browserDownloads.items, it)
 	browserDownloads.trimLocked()
 	browserDownloads.mu.Unlock()
 
 	PlayActivateSound()
-	showToast("Download started — see Downloads", ToastInfo())
+	if ahead >= browserDownloadSlots {
+		showToast("Download queued — it starts when another one finishes", ToastInfo())
+	} else {
+		showToast("Download started — see Downloads", ToastInfo())
+	}
 	go browserRunDownload(id, ctx, address, dir, nameHint)
 	return true
 }
@@ -246,6 +293,20 @@ func (d *browserDownloadsQueue) trimLocked() {
 // failed or saved. A row removed while it ran (cancel) has no row left, so the
 // goroutine simply drops the result.
 func browserRunDownload(id int64, ctx context.Context, address, dir, hint string) {
+	// Up to browserDownloadSlots saves transfer at once; a later one waits as
+	// a queued row, and its cancel (the row's X) ends the wait.
+	select {
+	case browserDownloadSlot <- struct{}{}:
+	default:
+		browserDownloadSetWaiting(id, true)
+		select {
+		case browserDownloadSlot <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		browserDownloadSetWaiting(id, false)
+	}
+	defer func() { <-browserDownloadSlot }()
 	client := browserHTTPClient(0)
 	client.CheckRedirect = textBrowserRedirectPolicy
 	path, name, err := browserFetchToDir(ctx, client, address, dir, hint, func(p browserDownloadProgress) {

@@ -4,7 +4,10 @@ package main
 // service rewrites the rings on resume, so JukaHub must take them back instead
 // of counting that write against the repaints it spent before the sleep.
 
-import "testing"
+import (
+	"runtime"
+	"testing"
+)
 
 // ledWakeState is the part of the ring state these tests set and put back.
 type ledWakeState struct {
@@ -28,6 +31,9 @@ func writeWakeState(s ledWakeState) {
 	defer st.Unlock()
 	st.taken, st.hueSet, st.yielded, st.land = s.taken, s.hueSet, s.yielded, s.land
 	st.repaints, st.why, st.baseline, st.scaleBack = s.repaints, s.why, s.baseline, s.scaleBack
+	// A retake's keep-the-look flag never outlives a test: the next test's
+	// take would put another test's saved look back.
+	st.retakeKeep = false
 }
 
 // TestWakeRetakesTheRingsForJukaHub is the reported bug: after sleeping, the
@@ -55,6 +61,33 @@ func TestWakeRetakesTheRingsForJukaHub(t *testing.T) {
 	}
 	if got.land || got.why != "" || got.baseline != nil || got.scaleBack != 0 {
 		t.Fatalf("the old take was kept: land=%v why=%q baseline=%v scaleBack=%d", got.land, got.why, got.baseline, got.scaleBack)
+	}
+}
+
+// TestSleepMarkerTakesOnlyTheRingsBrightness: the marker a sleep leaves in the
+// temp directory (ledsleep.go) is read back by a root process, launch.sh's
+// --sleep-restore, so a line may only name a brightness node of the rings' own
+// driver, with a value such a node holds.
+func TestSleepMarkerTakesOnlyTheRingsBrightness(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the rings' driver is a Linux sysfs path")
+	}
+	for _, tc := range []struct {
+		line string
+		ok   bool
+	}{
+		{"/sys/class/led_anim/max_scale 40", true},
+		{"/sys/class/led_anim/max_scale_lr 60", true},
+		{"/sys/class/led_anim/../../../etc/passwd 1", false},
+		{"/sys/class/led_anim/effect_lr 4", false},
+		{"/etc/shadow 1", false},
+		{"/sys/class/led_anim/max_scale 0", false},
+		{"/sys/class/led_anim/max_scale 999", false},
+		{"/sys/class/led_anim/max_scale", false},
+	} {
+		if _, _, ok := ledSleepMarkerLine(tc.line); ok != tc.ok {
+			t.Errorf("ledSleepMarkerLine(%q) ok = %v, want %v", tc.line, ok, tc.ok)
+		}
 	}
 }
 

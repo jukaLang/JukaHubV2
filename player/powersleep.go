@@ -26,14 +26,14 @@ package main
 //     suspended process has none) — or, when it comes first, Power off after
 //     sleeping's deadline, whose wake saves the game and powers the device
 //     off, or sleeps again when it cannot (quickresume.go).
-//  5. The firmware's input daemon is told to park, the way the stock sleep
-//     does it (powerInputParkFlag), then suspendDevice (lowbattery.go):
-//     "mem", else "freeze". The write returns once the device is awake again.
-//  6. Everything comes back in reverse: the RTC alarm is cleared, the input
-//     daemon runs again, the backlight returns to the level it had, the
-//     children JukaHub stopped (and only those) continue, music resumes, and
-//     input stays muted a moment longer so the wake press does not act on
-//     the screen.
+//  5. suspendDevice (lowbattery.go): "mem", else "freeze", with the
+//     firmware's input daemon parked for it the way the stock sleep does it
+//     (powerSleepSuspend, powerInputParkFlag). The write returns once the
+//     device is awake again, and the daemon polls again at once.
+//  6. Everything comes back in reverse: the RTC alarm is cleared, the
+//     backlight returns to the level it had, the children JukaHub stopped (and
+//     only those) continue, music resumes, and input stays muted a moment
+//     longer so the wake press does not act on the screen.
 //
 // When the kernel refuses the suspend ("device or resource busy": a driver
 // that is busy, mostly the Wi-Fi radio rejoining after the last wake) or comes
@@ -142,9 +142,13 @@ var powerInputDaemons = []string{"trimui_inputd", "tsp_inputd"}
 // the temp directory (RAM on the handheld, empty at every boot). A run that
 // ends in the middle of a sleep — a crash, a kill — leaves them, and the next
 // start, or launch.sh at once through `JukaHub --sleep-restore`, puts back
-// what they name (powerSleepLeftovers). The backlight's is devpower.go's.
-func powerInputParkMarker() string { return filepath.Join(os.TempDir(), "jukahub-system-suspend") }
+// what they name (powerSleepLeftovers). The backlight's is devpower.go's. The
+// sleep's own says a sleep was under way, and that the build that left it
+// knows --sleep-restore: launch.sh never starts an older binary with a flag
+// it would not know (it would start the whole UI).
+func powerInputParkMarker() string  { return filepath.Join(os.TempDir(), "jukahub-system-suspend") }
 func powerSleepRadioMarker() string { return filepath.Join(os.TempDir(), "jukahub-sleep-wifi-off") }
+func powerSleepMarker() string      { return filepath.Join(os.TempDir(), "jukahub-sleep-active") }
 
 // powerSleep is the state of the one sleep that can run at a time. Any
 // goroutine.
@@ -258,10 +262,6 @@ func powerSleepRun(source string) {
 	var held powerSleepHeld
 	lightOff := false
 	clearRTC := func() {}
-	// The firmware input daemon's pause (powerInputPark), which the wake
-	// lifts. (The Wi-Fi a refused suspend switches off comes back by its
-	// marker: powerSleepRadioOff.)
-	unparkInput := func() {}
 	// How long the kernel really slept, for the wake hooks (sleephooks.go).
 	var sleptFor time.Duration
 	suspended := false
@@ -271,12 +271,11 @@ func powerSleepRun(source string) {
 		}
 		// Undo in reverse; each step is safe to run after a partial entry.
 		clearRTC()
-		// The input daemon first: a game continued below reads the pad
-		// through it.
-		unparkInput()
 		if lightOff {
 			backlightOn()
 		}
+		// The stick lights come back with the screen (ledsleep.go).
+		ledSleepWake()
 		powerSleepRelease(held)
 		powerSleep.screenOff.Store(false)
 		powerSleep.wokeAt.Store(int64(powerMonoNow()))
@@ -298,11 +297,20 @@ func powerSleepRun(source string) {
 		if powerSleepRadioPending() {
 			go powerSleepRadioOn("the wake")
 		}
+		// Everything is back: nothing for launch.sh to put back now.
+		_ = os.Remove(powerSleepMarker())
 		// Features that follow a wake (sleephooks.go), last.
 		sleepHooksRunWake(source, sleptFor, suspended)
 	}()
 
 	logInfo("sleep", "going to sleep (%s)", source)
+	// A run that ends from here to the wake leaves this marker: launch.sh
+	// then has `JukaHub --sleep-restore` put back what the sleep took.
+	if devPowerSupported() {
+		if err := os.WriteFile(powerSleepMarker(), []byte("1\n"), 0o600); err != nil {
+			logWarn("sleep", "could not mark the sleep for launch.sh: %v", err)
+		}
+	}
 	// Features that act while the game still runs (sleephooks.go).
 	sleepHooksRunBefore(source)
 	// "Lock after sleep" goes up now, before the screen comes back (bootlock.go).
@@ -315,15 +323,16 @@ func powerSleepRun(source string) {
 	// with a marker that lets the next start undo a light a crash left off.
 	backlightOff(nil)
 	lightOff = true
+	// The stick lights go out with the screen, as in the stock sleep, and stay
+	// out until the wake: the firmware lights them by itself after a refused
+	// suspend (ledsleep.go).
+	ledSleepEnter()
 	// A hotspot ends before the sleep, with the screen already dark, and Wi-Fi
 	// comes back with the wake (hotspotAfterSleep above; a no-op while off).
 	hotspotBeforeSleep()
 	if err := syncDisks(); err != nil {
 		logWarn("sleep", "sync before sleep failed: %v", err)
 	}
-	// The firmware's input daemon stops polling the pad and sticks for the
-	// suspend, as the stock firmware's own sleep has it do.
-	unparkInput = powerInputPark()
 	// Settings → Power off after sleeping: how long before the device wakes
 	// itself to save the game and power off (quickresume.go). A sleep only
 	// repeats when that wake could not, or need not, power off.
@@ -349,7 +358,7 @@ func powerSleepRun(source string) {
 		mark := powerSleepKernelMark()
 		from := powerMonoNow()
 		before := powerSleepReadClocks()
-		err := suspendDevice()
+		err := powerSleepSuspend()
 		after := powerSleepReadClocks()
 		slept, measured := powerSleepSlept(before, after)
 		switch {
@@ -466,8 +475,21 @@ func powerSleepScreenOffWait(since, limit time.Duration) bool {
 	defer ticker.Stop()
 	timer := time.NewTimer(limit)
 	defer timer.Stop()
+	// The stick lights are looked at often right after a try, when the
+	// firmware greets the refused suspend's resume, then now and then
+	// (ledsleep.go).
+	waitFrom := time.Now()
+	lights := time.NewTimer(ledSleepCheckFast)
+	defer lights.Stop()
 	for {
 		select {
+		case <-lights.C:
+			ledSleepKeepDark(true)
+			next := ledSleepCheckSlow
+			if time.Since(waitFrom) < ledSleepFastFor {
+				next = ledSleepCheckFast
+			}
+			lights.Reset(next)
 		case <-powerSleep.wake:
 			if travelLockEngagedNow() {
 				logInfo("sleep", "travel lock: power press ignored, the FN switch is locked")
@@ -604,14 +626,29 @@ func powerSleepKernelText(line string) string {
 
 // ── What a sleep switches off for the kernel ─────────────────────────────
 
-// powerInputPark raises powerInputParkFlag for a sleep when one of the
+// powerSleepSuspend is one kernel suspend (suspendDevice) the way the stock
+// firmware's own sleep makes it: the firmware's input daemon parks its pad and
+// stick polling for it (powerInputPark) and polls again the moment the kernel
+// returns — refused, or woken. Only the suspend itself: a daemon parked
+// through a screen-off wait would buy nothing. JukaHub's sleep, the travel
+// lock's re-sleep and the low-battery suspend all come through here.
+func powerSleepSuspend() error {
+	unpark := powerInputPark()
+	defer unpark()
+	// Whatever lit the stick lights since the last look (a refused try's
+	// resume greeting) would stay lit for the whole suspend (ledsleep.go).
+	ledSleepKeepDark(true)
+	return suspendDevice()
+}
+
+// powerInputPark raises powerInputParkFlag for a suspend when one of the
 // firmware's input daemons runs and returns what lowers it again (a no-op when
 // it did nothing): the stock firmware's keymon raises it as its own sleep
 // blanks the screen. A flag already up without JukaHub's marker is the
 // firmware's own, and stays as it is. The marker goes first, so whatever ends
-// this process before the wake leaves a marker for the next start or launch.sh
-// to lower it by (powerSleepLeftovers): a daemon left parked would leave the
-// stock menu with no buttons. The sleep goroutine.
+// this process before the flag comes down leaves a marker for the next start
+// or launch.sh to lower it by (powerSleepLeftovers): a daemon left parked would
+// leave the stock menu with no buttons.
 func powerInputPark() func() {
 	if !devPowerSupported() {
 		return func() {}
@@ -633,7 +670,7 @@ func powerInputPark() func() {
 		logWarn("sleep", "could not pause %s for the sleep: %v", daemon, err)
 		return func() {}
 	}
-	logDebug("sleep", "%s parked for the sleep (%s)", daemon, powerInputParkFlag)
+	logDebug("sleep", "%s parked for the suspend (%s)", daemon, powerInputParkFlag)
 	// A read the daemon had under way ends before anything is frozen.
 	time.Sleep(powerInputParkSettle)
 	var once sync.Once
@@ -738,6 +775,7 @@ func powerSleepLeftoverNames() []string {
 		{backlightMarkerPath(), "the backlight"},
 		{powerInputParkMarker(), "the firmware's input daemon"},
 		{powerSleepRadioMarker(), "Wi-Fi"},
+		{ledSleepMarker(), "the stick lights"},
 	} {
 		if _, err := os.Stat(m.path); err == nil {
 			names = append(names, m.name)
@@ -759,6 +797,8 @@ func powerSleepLeftovers() {
 	backlightRecover()
 	powerInputUnpark()
 	powerSleepRadioOn("an interrupted sleep")
+	ledSleepLeftovers()
+	_ = os.Remove(powerSleepMarker())
 }
 
 // handleSleepRestoreCommand is `JukaHub --sleep-restore`: launch.sh runs it
@@ -771,11 +811,11 @@ func handleSleepRestoreCommand(args []string) (bool, int) {
 		return false, 0
 	}
 	left := powerSleepLeftoverNames()
+	powerSleepLeftovers()
 	if len(left) == 0 {
 		fmt.Println("sleep-restore: nothing left switched off by a sleep")
 		return true, 0
 	}
-	powerSleepLeftovers()
 	still := powerSleepLeftoverNames()
 	var done []string
 	for _, name := range left {
@@ -805,6 +845,10 @@ func init() {
 	Cleanup = append(Cleanup, func() {
 		powerInputUnpark()
 		powerSleepRadioOn("JukaHub's exit")
+		// The firmware's stick lights a sleep put out (ledsleep.go): an exit
+		// in the middle of a sleep never reaches its wake.
+		ledSleepDark.Store(false)
+		ledSleepLeftovers()
 	})
 }
 

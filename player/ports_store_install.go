@@ -379,13 +379,16 @@ func pstoreRunJob(j *pstoreJob) portsInstallResult {
 	if err != nil {
 		return fail(err)
 	}
-	// The status strip shows one run at a time, and a begin retires the run
-	// before it: another tool's download goes first.
-	if !pstoreWaitForBar(j) {
-		return fail(errors.New("another download is still running — try again when it finishes"))
+	// The download gets its own row on the install card, beside any other
+	// tool's (installBarBeginParallel): it waits only while
+	// installBarMaxParallel transfers already run.
+	gen, card, ok := installBarAwaitParallel(j.name, "", pstoreWaitOtherDownload, func() {
+		pstoreSetState(j, pstoreJobWaiting, "Waiting for another download")
+	})
+	if !ok {
+		return fail(errors.New("two other downloads are still running — try again when one finishes"))
 	}
 	zipPath := j.zip
-	gen, card := installBarBeginRun(j.name)
 	j.gen = gen
 	if zipPath == "" {
 		pstoreSetState(j, pstoreJobDownloading, "")

@@ -8,16 +8,29 @@ package main
 // Visual language follows the toast/scene cards: rounded panel with a soft
 // shadow, an accent glyph tile, a pill progress track with a glowing tip, and
 // small secondary detail text (bytes done/total and speed).
+//
+// Runs side by side. The card used to hold one run, and every begin retired
+// the run before it — its token cancelled, its download stopped — so the
+// stores made a second download wait ("another download is still running")
+// and two downloads never showed at once. A flow that reports only through
+// its run's number can now begin a parallel run (installBarBeginParallel):
+// it works beside the others with its own row on the card, its own chip in
+// the activity strip, its own live row in the notifications and its own
+// token, and nothing but its own cancel stops it. Every other begin still
+// takes the primary run, which the calls without a run number act on, so
+// those flows behave exactly as before.
 
 import (
 	"context"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/veandco/go-sdl2/sdl"
+	"github.com/veandco/go-sdl2/ttf"
 )
 
 // install phases shown in the card.
@@ -30,10 +43,22 @@ const (
 	installPhaseError     = "Failed"
 )
 
-// installBarState is the single source of truth for the overlay. Writers are
-// download goroutines; the reader is the render loop on the main thread.
-type installBarState struct {
-	mu      sync.Mutex
+const (
+	// installBarMaxParallel is how many runs may work at once before a
+	// parallel begin waits: two transfers share the handheld's Wi-Fi and card
+	// well, a third mostly slows the other two down.
+	installBarMaxParallel = 2
+	// installBarCardRowsMax is how many runs the card lists; the rest are a
+	// "more" line (the strip names them all).
+	installBarCardRowsMax = 3
+	// installBarRetiredKeep bounds the list of retired run numbers.
+	installBarRetiredKeep = 16
+)
+
+// installRun is one operation on the card: the primary run (embedded in
+// installBarState, so installBar.tool is still the primary's tool) or a
+// parallel one (installBar.parallel).
+type installRun struct {
 	visible bool
 	tool    string
 	// label replaces the default "Installing <tool>" title when the operation
@@ -52,26 +77,58 @@ type installBarState struct {
 	// retryable keeps a failed install on screen (with an A: retry hint) so a
 	// dropped connection or an offline launch does not need an app restart.
 	retryable bool
-	// runCtx carries the cancellation for the operation this card shows. Each
-	// installBarBegin* mints a fresh one and the B/X cancel path fires it, so
-	// a download stopped from the card actually stops instead of running on
-	// behind a dismissed screen. Flows that already own a richer context
-	// (the Play path's loading-card cancel) keep theirs; the rest derive
-	// their timeouts from installBarRunContext.
+	// runCtx carries the cancellation for the operation this run shows. Each
+	// begin mints a fresh one and the B/X cancel path fires it, so a download
+	// stopped from the card actually stops instead of running on behind a
+	// dismissed screen. Flows that already own a richer context (the Play
+	// path's loading-card cancel) keep theirs; the rest derive their timeouts
+	// from installBarRunContext.
 	runCtx    context.Context
 	runCancel context.CancelFunc
 	// source is the name of the scene the run was launched from. The activity
 	// strip's chip tap focuses it, giving a background install a way back to
 	// the page that started it without a hunt through menus.
 	source string
-	// gen numbers the runs: every begin mints the next one. A flow that can
+	// gen is the run's number: every begin mints the next one. A flow that can
 	// overlap another (the helper-tool download runs outside the Patch lock)
 	// checks it before it reports, so it never fails, finishes or hides a card
 	// that now belongs to a different run.
 	gen uint64
 }
 
+// installBarState is the single source of truth for the overlay. Writers are
+// download goroutines; the reader is the render loop on the main thread.
+type installBarState struct {
+	mu sync.Mutex
+	// installRun is the primary run: every begin but a parallel one takes it,
+	// and the calls that carry no run number act on it.
+	installRun
+	// parallel are the runs begun with installBarBeginParallel, oldest first.
+	parallel []installRun
+	// seq is the last run number handed out (installBarNextGenLocked).
+	seq uint64
+	// retired are the latest runs whose token a later begin cancelled to
+	// retire them rather than to stop them (installBarStopsRun).
+	retired []uint64
+}
+
 var installBar installBarState
+
+// installBarNextGenLocked hands out the next run number. installBar.mu held.
+func installBarNextGenLocked() uint64 {
+	if installBar.seq < installBar.gen {
+		installBar.seq = installBar.gen
+	}
+	installBar.seq++
+	return installBar.seq
+}
+
+// installRunNotifKey is a run's live row in the notification centre: one per
+// run, so two downloads are two rows instead of one row that flips between
+// them.
+func installRunNotifKey(gen uint64) string {
+	return notifDownloadKey + ":" + strconv.FormatUint(gen, 10)
+}
 
 // installBarBegin shows the card for a tool install.
 func installBarBegin(tool string) {
@@ -103,33 +160,157 @@ func installBarBeginRunLabelled(tool, label string) (uint64, context.Context) {
 	return installBar.gen, installBar.runCtx
 }
 
-// installBarBeginLocked starts a run; installBar.mu is held.
+// installBarBeginLocked starts the primary run; installBar.mu is held.
 func installBarBeginLocked(tool, label string) {
-	now := time.Now()
-	// The previous run's token is freed here, not in installBarAbort: a run
-	// that is no longer on screen but whose goroutine is still winding down
-	// keeps a cancelled context, which is exactly where its own cleanup wants
-	// to see it.
+	// The previous primary run's token is freed here, not in installBarAbort:
+	// a run that is no longer on screen but whose goroutine is still winding
+	// down keeps a cancelled context, which is exactly where its own cleanup
+	// wants to see it. Its live notification row goes with it. Parallel runs
+	// are not touched.
 	if installBar.runCancel != nil {
 		installBar.runCancel()
+		installBarRetireLocked(installBar.gen)
 	}
-	installBar.runCtx, installBar.runCancel = context.WithCancel(context.Background())
-	installBar.gen++
-	installBar.visible = true
-	installBar.tool = tool
-	installBar.label = label
-	installBar.source = installSourceSceneName(appConfig)
-	installBar.phase = installPhaseResolving
-	installBar.done = 0
-	installBar.total = 0
-	installBar.speed = 0
-	installBar.message = ""
-	installBar.lastAt = now
-	installBar.lastLen = 0
-	installBar.endedAt = time.Time{}
-	installBar.animAt = now
-	installBar.retryable = false
-	notifUpdateDownload(installLabelLocked(), 0, 0, 0)
+	if installBar.gen != 0 {
+		notifFinishDownloadKey(installRunNotifKey(installBar.gen))
+	}
+	installBar.installRun.startLocked(installBarNextGenLocked(), tool, label)
+}
+
+// startLocked resets r for a fresh run numbered gen. installBar.mu held.
+func (r *installRun) startLocked(gen uint64, tool, label string) {
+	now := time.Now()
+	r.runCtx, r.runCancel = context.WithCancel(context.Background())
+	r.gen = gen
+	r.visible = true
+	r.tool = tool
+	r.label = label
+	r.source = installSourceSceneName(appConfig)
+	r.phase = installPhaseResolving
+	r.done = 0
+	r.total = 0
+	r.speed = 0
+	r.message = ""
+	r.lastAt = now
+	r.lastLen = 0
+	r.endedAt = time.Time{}
+	r.animAt = now
+	r.retryable = false
+	notifUpdateDownloadKey(installRunNotifKey(r.gen), r.labelText(), 0, 0, 0)
+}
+
+// installBarRetireLocked records a run whose token a begin cancelled to retire
+// it. installBar.mu held.
+func installBarRetireLocked(gen uint64) {
+	if gen == 0 {
+		return
+	}
+	installBar.retired = append(installBar.retired, gen)
+	if n := len(installBar.retired); n > installBarRetiredKeep {
+		installBar.retired = append(installBar.retired[:0], installBar.retired[n-installBarRetiredKeep:]...)
+	}
+}
+
+// installBarStopsRun reports whether run gen's token was cancelled to stop it
+// (the player's cancel, a game taking the screen) rather than retired by a
+// later begin, after which a transfer carries on without the card
+// (mcRunContext). A parallel run is never retired.
+func installBarStopsRun(gen uint64) bool {
+	installBar.mu.Lock()
+	defer installBar.mu.Unlock()
+	for _, g := range installBar.retired {
+		if g == gen {
+			return false
+		}
+	}
+	return true
+}
+
+// installBarBeginParallel starts a run beside the others instead of retiring
+// the primary one, and returns its number and token. Only for flows that
+// report through the run's number alone (installBarUpdateRun, installBarDoneRun,
+// installBarFailRun, installBarAbortRun); the calls without one act on the
+// primary run. It does not wait for room: installBarAwaitParallel does.
+func installBarBeginParallel(tool, label string) (uint64, context.Context) {
+	installBar.mu.Lock()
+	defer installBar.mu.Unlock()
+	return installBarBeginParallelLocked(tool, label)
+}
+
+// installBarBeginParallelLocked is installBarBeginParallel with the lock held.
+func installBarBeginParallelLocked(tool, label string) (uint64, context.Context) {
+	var r installRun
+	r.startLocked(installBarNextGenLocked(), tool, label)
+	installBar.parallel = append(installBar.parallel, r)
+	return r.gen, r.runCtx
+}
+
+// installBarWorkingLocked counts the runs still working, the primary one and
+// the parallel ones. installBar.mu held.
+func installBarWorkingLocked() int {
+	n := 0
+	if installBar.visible && installBar.endedAt.IsZero() {
+		n++
+	}
+	for i := range installBar.parallel {
+		if installBar.parallel[i].visible && installBar.parallel[i].endedAt.IsZero() {
+			n++
+		}
+	}
+	return n
+}
+
+// installBarAwaitParallel begins a parallel run once fewer than
+// installBarMaxParallel runs are working, waiting up to limit for that;
+// waiting runs once if it has to wait (a store row saying so). The check and
+// the begin share one lock, so two flows can never both take the last place.
+// ok is false when no room came in time.
+func installBarAwaitParallel(tool, label string, limit time.Duration, waiting func()) (gen uint64, ctx context.Context, ok bool) {
+	deadline := time.Now().Add(limit)
+	told := false
+	for {
+		installBar.mu.Lock()
+		if installBarWorkingLocked() < installBarMaxParallel {
+			gen, ctx = installBarBeginParallelLocked(tool, label)
+			installBar.mu.Unlock()
+			return gen, ctx, true
+		}
+		installBar.mu.Unlock()
+		if !time.Now().Before(deadline) {
+			return 0, nil, false
+		}
+		if !told && waiting != nil {
+			told = true
+			waiting()
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// installBarRunLocked finds run gen, primary or parallel, or nil.
+// installBar.mu held.
+func installBarRunLocked(gen uint64) *installRun {
+	if installBar.gen == gen {
+		return &installBar.installRun
+	}
+	for i := range installBar.parallel {
+		if installBar.parallel[i].gen == gen {
+			return &installBar.parallel[i]
+		}
+	}
+	return nil
+}
+
+// installBarDropParallelLocked removes parallel run gen from the list.
+// installBar.mu held.
+func installBarDropParallelLocked(gen uint64) {
+	kept := installBar.parallel[:0]
+	for _, r := range installBar.parallel {
+		if r.gen != gen {
+			kept = append(kept, r)
+		}
+	}
+	installBar.parallel = kept
 }
 
 // installSourceSceneName is the name of the scene that is up right now — the
@@ -165,7 +346,7 @@ func installBarPhase(phase string) {
 func installBarProgress(done, total int64) {
 	installBar.mu.Lock()
 	defer installBar.mu.Unlock()
-	installBarProgressLocked(done, total)
+	installBar.installRun.progressLocked(done, total)
 }
 
 // installBarUpdateRun changes one run's phase and progress together, without a
@@ -173,43 +354,46 @@ func installBarProgress(done, total int64) {
 func installBarUpdateRun(gen uint64, phase string, done, total int64) {
 	installBar.mu.Lock()
 	defer installBar.mu.Unlock()
-	if installBar.gen != gen || !installBar.visible {
+	r := installBarRunLocked(gen)
+	if r == nil || !r.visible {
 		return
 	}
-	installBar.phase = phase
-	installBarProgressLocked(done, total)
+	r.phase = phase
+	r.progressLocked(done, total)
 }
 
-// installLabelLocked is the notification row's title for the current run.
-// installBar.mu is held by every caller.
-func installLabelLocked() string {
-	if label := strings.TrimSpace(installBar.label); label != "" {
+// labelText is a run's title for its notification row and strip chip.
+// installBar.mu held.
+func (r *installRun) labelText() string {
+	if label := strings.TrimSpace(r.label); label != "" {
 		return label
 	}
-	if tool := strings.TrimSpace(installBar.tool); tool != "" {
+	if tool := strings.TrimSpace(r.tool); tool != "" {
 		return "Installing " + tool
 	}
 	return "Downloading"
 }
 
-func installBarProgressLocked(done, total int64) {
-	if !installBar.visible {
+// progressLocked records a run's bytes and smooths its speed. installBar.mu
+// held.
+func (r *installRun) progressLocked(done, total int64) {
+	if !r.visible {
 		return
 	}
 	now := time.Now()
-	if dt := now.Sub(installBar.lastAt); dt >= 250*time.Millisecond {
-		instant := float64(done-installBar.lastLen) / dt.Seconds()
-		if installBar.speed == 0 {
-			installBar.speed = instant
+	if dt := now.Sub(r.lastAt); dt >= 250*time.Millisecond {
+		instant := float64(done-r.lastLen) / dt.Seconds()
+		if r.speed == 0 {
+			r.speed = instant
 		} else {
-			installBar.speed = 0.7*installBar.speed + 0.3*instant
+			r.speed = 0.7*r.speed + 0.3*instant
 		}
-		installBar.lastAt = now
-		installBar.lastLen = done
+		r.lastAt = now
+		r.lastLen = done
 	}
-	installBar.done = done
-	installBar.total = total
-	notifUpdateDownload(installLabelLocked(), done, total, installBar.speed)
+	r.done = done
+	r.total = total
+	notifUpdateDownloadKey(installRunNotifKey(r.gen), r.labelText(), done, total, r.speed)
 }
 
 // installBarResetProgress empties the bar for a second pass over the same
@@ -278,11 +462,16 @@ func installBarDone() {
 
 // installBarDoneLocked is installBarDone with installBar.mu held.
 func installBarDoneLocked() {
-	installBar.phase = installPhaseDone
-	installBar.message = ""
-	installBar.endedAt = time.Now()
-	installBar.retryable = false
-	notifFinishDownload()
+	installBar.installRun.doneLocked()
+}
+
+// doneLocked settles a run as finished. installBar.mu held.
+func (r *installRun) doneLocked() {
+	r.phase = installPhaseDone
+	r.message = ""
+	r.endedAt = time.Now()
+	r.retryable = false
+	notifFinishDownloadKey(installRunNotifKey(r.gen))
 }
 
 // installBarAbort hides the card at once. It is for a user cancel, not a
@@ -319,7 +508,21 @@ func installBarAbortLocked() {
 	installBar.message = ""
 	installBar.endedAt = time.Time{}
 	installBar.retryable = false
-	notifFinishDownload()
+	notifFinishDownloadKey(installRunNotifKey(installBar.gen))
+}
+
+// installBarAbortParallelLocked stops parallel run gen and drops its row.
+// installBar.mu held.
+func installBarAbortParallelLocked(gen uint64) {
+	r := installBarRunLocked(gen)
+	if r == nil || r == &installBar.installRun {
+		return
+	}
+	if r.runCancel != nil {
+		r.runCancel()
+	}
+	notifFinishDownloadKey(installRunNotifKey(gen))
+	installBarDropParallelLocked(gen)
 }
 
 // installBarGeneration returns the number of the run the card belongs to.
@@ -333,7 +536,7 @@ func installBarGeneration() uint64 {
 // while the card is still that run's. A run whose token a later begin retired
 // used to call installBarAbort on its way out, and that cancelled the run that
 // had just replaced it — on a first boot the core update and the tool download
-// took each other down.
+// took each other down. A parallel run drops its own row.
 //
 // The ownership check and the abort happen under one lock: checked and acted on
 // in two calls, a begin from another goroutine could land in between and be
@@ -343,15 +546,17 @@ func installBarAbortRun(gen uint64) {
 	defer installBar.mu.Unlock()
 	if installBar.gen == gen {
 		installBarAbortLocked()
+		return
 	}
+	installBarAbortParallelLocked(gen)
 }
 
 // installBarDoneRun is installBarDone for one run (see installBarAbortRun).
 func installBarDoneRun(gen uint64) {
 	installBar.mu.Lock()
 	defer installBar.mu.Unlock()
-	if installBar.gen == gen {
-		installBarDoneLocked()
+	if r := installBarRunLocked(gen); r != nil {
+		r.doneLocked()
 	}
 }
 
@@ -361,19 +566,20 @@ func installBarDoneRun(gen uint64) {
 func installBarDoneRunDetail(gen uint64, message string) {
 	installBar.mu.Lock()
 	defer installBar.mu.Unlock()
-	if installBar.gen != gen {
+	r := installBarRunLocked(gen)
+	if r == nil {
 		return
 	}
-	installBarDoneLocked()
-	installBar.message = strings.TrimSpace(message)
+	r.doneLocked()
+	r.message = strings.TrimSpace(message)
 }
 
 // installBarFailRun is installBarFail for one run (see installBarAbortRun).
 func installBarFailRun(gen uint64, reason string) {
 	installBar.mu.Lock()
 	defer installBar.mu.Unlock()
-	if installBar.gen == gen {
-		installBarFailLocked(reason)
+	if r := installBarRunLocked(gen); r != nil {
+		r.failLocked(reason)
 	}
 }
 
@@ -386,11 +592,16 @@ func installBarFail(reason string) {
 
 // installBarFailLocked is installBarFail with installBar.mu held.
 func installBarFailLocked(reason string) {
-	installBar.phase = installPhaseError
-	installBar.message = reason
-	installBar.endedAt = time.Now()
-	installBar.retryable = false
-	notifFinishDownload()
+	installBar.installRun.failLocked(reason)
+}
+
+// failLocked settles a run as failed. installBar.mu held.
+func (r *installRun) failLocked(reason string) {
+	r.phase = installPhaseError
+	r.message = reason
+	r.endedAt = time.Now()
+	r.retryable = false
+	notifFinishDownloadKey(installRunNotifKey(r.gen))
 }
 
 // installBarRunContext returns the cancellation context of the run the card is
@@ -409,25 +620,74 @@ func installBarRunContext() context.Context {
 	return context.Background()
 }
 
-// installBarActive reports whether the card is showing an operation that is
-// still working, rather than a settled one holding its last frame (Ready or
-// the failure note). The activity strip draws an X only on the first.
+// installBarActive reports whether the card's primary run is still working,
+// rather than a settled one holding its last frame (Ready or the failure
+// note). Parallel runs do not count: they never block a primary one
+// (installBarAnyActive does count them).
 func installBarActive() bool {
 	installBar.mu.Lock()
 	defer installBar.mu.Unlock()
 	return installBar.visible && installBar.endedAt.IsZero()
 }
 
-// installBarCancelActive cancels the run the card (and the strip's install
-// chip) is showing and drops the card at once. It reports whether a working
-// install was actually cancelled, so callers can decide between feedback and
-// silence; a settled card has nothing to cancel.
+// installBarAnyActive reports whether any run, primary or parallel, is still
+// working: what keeps the handheld from auto-sleeping under a download.
+func installBarAnyActive() bool {
+	installBar.mu.Lock()
+	defer installBar.mu.Unlock()
+	return installBarWorkingLocked() > 0
+}
+
+// installBarCancelActive cancels the primary run the card is showing and
+// drops it at once. It reports whether a working install was actually
+// cancelled, so callers can decide between feedback and silence; a settled
+// card has nothing to cancel.
 func installBarCancelActive() bool {
 	if !installBarActive() {
 		return false
 	}
 	installBarAbort()
 	return true
+}
+
+// installBarCancelRun cancels one working run, primary or parallel: a chip's
+// X in the activity strip. It reports whether one was cancelled.
+func installBarCancelRun(gen uint64) bool {
+	installBar.mu.Lock()
+	defer installBar.mu.Unlock()
+	r := installBarRunLocked(gen)
+	if r == nil || !r.visible || !r.endedAt.IsZero() {
+		return false
+	}
+	if r == &installBar.installRun {
+		installBarAbortLocked()
+		return true
+	}
+	installBarAbortParallelLocked(gen)
+	return true
+}
+
+// installBarCancelAll cancels every working run, primary and parallel: a game
+// taking the screen, the power-off. It reports whether one was cancelled.
+func installBarCancelAll() bool {
+	installBar.mu.Lock()
+	defer installBar.mu.Unlock()
+	cancelled := false
+	if installBar.visible && installBar.endedAt.IsZero() {
+		installBarAbortLocked()
+		cancelled = true
+	}
+	var stop []uint64
+	for _, r := range installBar.parallel {
+		if r.visible && r.endedAt.IsZero() {
+			stop = append(stop, r.gen)
+		}
+	}
+	for _, gen := range stop {
+		installBarAbortParallelLocked(gen)
+		cancelled = true
+	}
+	return cancelled
 }
 
 // installCardDetail trims a failure reason to what fits the card's detail
@@ -457,6 +717,12 @@ func installBarFailRetryRun(gen uint64, tool, reason string) {
 	defer installBar.mu.Unlock()
 	if installBar.gen == gen {
 		installBarFailRetryLocked(tool, reason)
+		return
+	}
+	if r := installBarRunLocked(gen); r != nil {
+		// A parallel run has no retry on the A button (that is the primary
+		// run's): it shows the failure like any other.
+		r.failLocked(installCardDetail(reason))
 	}
 }
 
@@ -468,6 +734,7 @@ func installBarFailRetryLocked(tool, reason string) {
 	installBar.message = installCardDetail(reason)
 	installBar.endedAt = time.Now()
 	installBar.retryable = true
+	notifFinishDownloadKey(installRunNotifKey(installBar.gen))
 }
 
 // installBarRetryPending reports the tool whose failed install can be retried
@@ -481,47 +748,148 @@ func installBarRetryPending() (string, bool) {
 	return installBar.tool, true
 }
 
-// installBarSnapshot returns the values the renderer needs.
+// holdFor is how long a settled run stays on the card: long enough to read,
+// and a retryable failure long enough to act on.
+func (r *installRun) holdFor() time.Duration {
+	if r.phase != installPhaseError {
+		return 2 * time.Second
+	}
+	if r.retryable {
+		return 20 * time.Second
+	}
+	return 4 * time.Second
+}
+
+// installBarPruneLocked hides the runs whose settled frame has been held long
+// enough: the primary one goes invisible, a parallel one leaves the list.
+// installBar.mu held.
+func installBarPruneLocked(now time.Time) {
+	if installBar.visible && !installBar.endedAt.IsZero() && now.Sub(installBar.endedAt) > installBar.installRun.holdFor() {
+		installBar.visible = false
+	}
+	kept := installBar.parallel[:0]
+	for _, r := range installBar.parallel {
+		if !r.visible || (!r.endedAt.IsZero() && now.Sub(r.endedAt) > r.holdFor()) {
+			continue
+		}
+		kept = append(kept, r)
+	}
+	installBar.parallel = kept
+}
+
+// detailLocked is a run's detail line: its message, or the bytes, speed and
+// time left of a download. installBar.mu held.
+func (r *installRun) detailLocked() string {
+	if r.message != "" {
+		return r.message
+	}
+	if r.phase == installPhaseDownload && r.total > 0 {
+		detail := fmt.Sprintf("%s of %s", formatInstallBytes(r.done), formatInstallBytes(r.total))
+		if speedText := formatInstallSpeed(r.speed); speedText != "" {
+			detail += " · " + speedText
+		}
+		if eta := formatInstallETA(installETA(r.done, r.total, r.speed)); eta != "" {
+			detail += " · " + eta
+		}
+		return detail
+	}
+	if r.total > 0 {
+		// An install can count files or bytes too; without this the bar
+		// moved but the numbers under it said nothing.
+		return fmt.Sprintf("%s of %s", formatInstallBytes(r.done), formatInstallBytes(r.total))
+	}
+	return ""
+}
+
+// installBarSnapshot returns the values the renderer needs for the primary
+// run.
 func installBarSnapshot() (visible bool, tool, phase, detail string, done, total int64, speed float64, age time.Duration, ending bool) {
 	installBar.mu.Lock()
 	defer installBar.mu.Unlock()
+	// Auto-hide some time after the install settles. A retryable failure
+	// stays long enough to read and act on.
+	installBarPruneLocked(time.Now())
 	if !installBar.visible {
 		return false, "", "", "", 0, 0, 0, 0, false
 	}
-	// Auto-hide some time after the install settles. A retryable failure
-	// stays long enough to read and act on.
-	if !installBar.endedAt.IsZero() {
-		hold := 2 * time.Second
-		if installBar.phase == installPhaseError {
-			hold = 4 * time.Second
-			if installBar.retryable {
-				hold = 20 * time.Second
-			}
-		}
-		if time.Since(installBar.endedAt) > hold {
-			installBar.visible = false
-			return false, "", "", "", 0, 0, 0, 0, false
-		}
-	}
 	age = time.Since(installBar.animAt)
-	detail = installBar.message
-	if detail == "" {
-		if installBar.phase == installPhaseDownload && installBar.total > 0 {
-			detail = fmt.Sprintf("%s of %s", formatInstallBytes(installBar.done), formatInstallBytes(installBar.total))
-			if speedText := formatInstallSpeed(installBar.speed); speedText != "" {
-				detail += " · " + speedText
-			}
-			if eta := formatInstallETA(installETA(installBar.done, installBar.total, installBar.speed)); eta != "" {
-				detail += " · " + eta
-			}
-		} else if installBar.total > 0 {
-			// An install can count files or bytes too; without this the bar
-			// moved but the numbers under it said nothing.
-			detail = fmt.Sprintf("%s of %s", formatInstallBytes(installBar.done), formatInstallBytes(installBar.total))
-		}
-	}
+	detail = installBar.installRun.detailLocked()
 	return true, installBar.tool, installBar.phase, detail,
 		installBar.done, installBar.total, installBar.speed, age, !installBar.endedAt.IsZero()
+}
+
+// installRunView is one run as the card and the strip draw it.
+type installRunView struct {
+	gen       uint64
+	tool      string
+	label     string
+	phase     string
+	detail    string
+	done      int64
+	total     int64
+	speed     float64
+	age       time.Duration
+	working   bool
+	retryable bool
+	source    string
+}
+
+// installBarRuns lists the runs on the card, the primary one first and the
+// parallel ones in the order they began, hiding the settled ones whose frame
+// has been held long enough.
+func installBarRuns() []installRunView {
+	installBar.mu.Lock()
+	defer installBar.mu.Unlock()
+	now := time.Now()
+	installBarPruneLocked(now)
+	view := func(r *installRun) installRunView {
+		return installRunView{
+			gen: r.gen, tool: r.tool, label: r.label, phase: r.phase, detail: r.detailLocked(),
+			done: r.done, total: r.total, speed: r.speed, age: now.Sub(r.animAt),
+			working: r.endedAt.IsZero(), retryable: r.retryable, source: r.source,
+		}
+	}
+	var out []installRunView
+	if installBar.visible {
+		out = append(out, view(&installBar.installRun))
+	}
+	for i := range installBar.parallel {
+		out = append(out, view(&installBar.parallel[i]))
+	}
+	return out
+}
+
+// installBarAnyVisible reports whether the card shows any run: it needs every
+// frame then (dirtyframe.go).
+func installBarAnyVisible() bool {
+	installBar.mu.Lock()
+	defer installBar.mu.Unlock()
+	installBarPruneLocked(time.Now())
+	return installBar.visible || len(installBar.parallel) > 0
+}
+
+// installBarRunFraction is how far the run for tool on the card is, primary
+// or parallel; ok is false when no run of that name shows a size. A store
+// draws it on the game's own card, once per row and frame, so it reads the
+// runs in place.
+func installBarRunFraction(tool string) (float64, bool) {
+	installBar.mu.Lock()
+	defer installBar.mu.Unlock()
+	frac := func(r *installRun) (float64, bool) {
+		if !r.visible || r.tool != tool || r.total <= 0 {
+			return 0, false
+		}
+		return math.Min(float64(r.done)/float64(r.total), 1), true
+	}
+	if f, ok := frac(&installBar.installRun); ok {
+		return f, true
+	}
+	for i := range installBar.parallel {
+		if f, ok := frac(&installBar.parallel[i]); ok {
+			return f, true
+		}
+	}
+	return 0, false
 }
 
 // formatInstallBytes renders byte counts compactly ("78.4 MB", "912.0 KB"):
@@ -626,15 +994,48 @@ func installPhaseTint(phase string) sdl.Color {
 	return ColorTextSecondary()
 }
 
-// renderInstallBar draws the installer banner at top-center. It renders
-// nothing when no install is running and clears finished state by itself.
+// installCardDrawnH is the height of the card the last frame drew, 0 when it
+// drew none: the activity strip parks below a card that reaches its column.
+// Main thread.
+var installCardDrawnH int32
+
+// installRunTitle is a run's title on the card: its label, or the default
+// wording for its phase.
+func installRunTitle(v installRunView) string {
+	if v.label != "" {
+		return v.label
+	}
+	switch v.phase {
+	case installPhaseDone:
+		return v.tool + " installed"
+	case installPhaseError:
+		return "Could not install " + v.tool
+	}
+	return "Installing " + v.tool
+}
+
+// installRunRowHeight is the height one run takes on the card.
+func installRunRowHeight(titleFont, font *ttf.Font) int32 {
+	titleH, smallH := int32(titleFont.Height()), int32(font.Height())
+	if titleH <= 0 {
+		titleH = 22
+	}
+	if smallH <= 0 {
+		smallH = 16
+	}
+	return titleH + 16 + 8 + 10 + smallH
+}
+
+// renderInstallBar draws the installer banner at top-center: one card with a
+// row for each run on it. It renders nothing when no install is running and
+// clears finished state by itself.
 func renderInstallBar(renderer *sdl.Renderer, config *Config) {
+	installCardDrawnH = 0
 	if renderer == nil {
 		return
 	}
-	visible, tool, phase, detail, done, total, speed, age, _ := installBarSnapshot()
-	label := installBarTitle()
-	if !visible {
+	runs := installBarRuns()
+	if len(runs) == 0 {
 		return
 	}
 
@@ -647,12 +1048,17 @@ func renderInstallBar(renderer *sdl.Renderer, config *Config) {
 		titleFont = font
 	}
 
-	// Ease-out slide-in from above. The card is drawn fully opaque: the text
-	// cache is keyed by colour, so per-frame alpha ramps would churn it, and a
-	// 140ms slide reads as a deliberate entrance on its own.
+	// Ease-out slide-in from above, timed by the newest run. The card is drawn
+	// fully opaque: the text cache is keyed by colour, so per-frame alpha ramps
+	// would churn it, and a 140ms slide reads as a deliberate entrance on its
+	// own.
+	newest := runs[0].age
+	for _, r := range runs[1:] {
+		newest = min(newest, r.age)
+	}
 	slide := int32(0)
-	if age < 240*time.Millisecond {
-		t := float64(age) / float64(240*time.Millisecond)
+	if len(runs) == 1 && newest < 240*time.Millisecond {
+		t := float64(newest) / float64(240*time.Millisecond)
 		ease := 1 - (1-t)*(1-t)
 		slide = int32(16 * (1 - ease))
 	}
@@ -661,24 +1067,22 @@ func renderInstallBar(renderer *sdl.Renderer, config *Config) {
 		cardW  = int32(560)
 		padX   = int32(20)
 		padY   = int32(18)
-		tile   = int32(42)
-		gap    = int32(14)
-		barMin = int32(8)
+		rowGap = int32(14)
 	)
-
-	titleH := int32(titleFont.Height())
-	smallH := int32(font.Height())
-	if titleH <= 0 {
-		titleH = 22
+	shown := runs
+	more := 0
+	if len(runs) > installBarCardRowsMax {
+		shown, more = runs[:installBarCardRowsMax], len(runs)-installBarCardRowsMax
 	}
+	rowH := installRunRowHeight(titleFont, font)
+	smallH := int32(font.Height())
 	if smallH <= 0 {
 		smallH = 16
 	}
-
-	// Layout is measured from the fonts so it stays balanced on small screens.
-	barY := padY + titleH + 16
-	detailY := barY + barMin + 10
-	cardH := detailY + smallH + padY
+	cardH := padY*2 + int32(len(shown))*rowH + int32(len(shown)-1)*rowGap
+	if more > 0 {
+		cardH += rowGap/2 + smallH
+	}
 
 	x := (screenWidth - cardW) / 2
 	barH := int32(HomeTopBarH)
@@ -688,27 +1092,63 @@ func renderInstallBar(renderer *sdl.Renderer, config *Config) {
 	// Top-center, just below the status bar — a banner rather than a dialog, so
 	// it never collides with the bottom-right toast stack or the footer hints.
 	y := barH + 14 - slide
+	installCardDrawnH = cardH
 
-	drawLayer := func(offset int32, c sdl.Color) {
-		fillRoundedRect(renderer, x+offset, y+offset*2, cardW, cardH, 16, c)
-	}
 	renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	// Soft drop shadow, then the panel, then a hairline border and accent
 	// underline so the banner reads as a raised surface over the scene.
-	drawLayer(2, ShadowFill(70))
-	panel := ColorPanelRaised
-	fillRoundedRect(renderer, x, y, cardW, cardH, 16, panel)
+	fillRoundedRect(renderer, x+2, y+4, cardW, cardH, 16, ShadowFill(70))
+	fillRoundedRect(renderer, x, y, cardW, cardH, 16, ColorPanelRaised)
 	strokeRoundedRect(renderer, x, y, cardW, cardH, 16, 1, ColorBorderDefault)
 	highlight := installHighlight()
 	renderer.SetDrawColor(highlight.R, highlight.G, highlight.B, 90)
 	renderer.FillRect(&sdl.Rect{X: x + 16, Y: y + cardH - 2, W: cardW - 32, H: 1})
+
+	rowY := y + padY
+	for i, run := range shown {
+		if i > 0 {
+			// A hairline between two runs, so each reads as its own download.
+			renderer.SetDrawColor(ColorBorderDefault.R, ColorBorderDefault.G, ColorBorderDefault.B, 160)
+			renderer.FillRect(&sdl.Rect{X: x + padX, Y: rowY - rowGap/2, W: cardW - 2*padX, H: 1})
+		}
+		drawInstallRunRow(renderer, config, titleFont, font, run, x+padX, rowY, cardW-2*padX, len(runs) > 1)
+		rowY += rowH + rowGap
+	}
+	if more > 0 {
+		line := fmt.Sprintf("%d more running — see the strip on the right", more)
+		renderText(renderer, config, font, ellipsize(font, line, cardW-2*padX), ColorTextTertiary(),
+			x+padX, rowY-rowGap/2)
+	}
+}
+
+// drawInstallRunRow draws one run at (x, y) in a row w wide: the glyph tile,
+// the title with the phase or speed opposite, the progress pill and the
+// detail with the percent. several says the card lists more than one run:
+// the tile then shows the run's percent, so two downloads can be told apart
+// at a glance.
+func drawInstallRunRow(renderer *sdl.Renderer, config *Config, titleFont, font *ttf.Font, v installRunView, x, y, w int32, several bool) {
+	const (
+		tile   = int32(42)
+		gap    = int32(14)
+		barMin = int32(8)
+	)
+	titleH, smallH := int32(titleFont.Height()), int32(font.Height())
+	if titleH <= 0 {
+		titleH = 22
+	}
+	if smallH <= 0 {
+		smallH = 16
+	}
+	barY := titleH + 16
+	detailY := barY + barMin + 10
+	highlight := installHighlight()
 
 	// Accent glyph tile: download arrow while working, check when done. The
 	// glyph colour is derived from the tile so it stays readable whichever
 	// accent the active theme supplies.
 	tileColor := highlight
 	glyph := "↓"
-	switch phase {
+	switch v.phase {
 	case installPhaseDone:
 		glyph = "✓"
 		tileColor = ColorToastSuccess
@@ -716,37 +1156,44 @@ func renderInstallBar(renderer *sdl.Renderer, config *Config) {
 		glyph = "!"
 		tileColor = ColorToastError
 	}
-	tx := x + padX
-	ty := y + padY
-	fillRoundedRect(renderer, tx, ty, tile, tile, 12, tileColor)
-	if gw, gh, _ := measureUIText(titleFont, glyph); gw > 0 && gh > 0 {
-		renderText(renderer, config, titleFont, glyph, contrastText(tileColor),
-			tx+(tile-int32(gw))/2, ty+(tile-int32(gh))/2)
+	frac := 0.0
+	shimmer := true
+	switch {
+	case v.phase == installPhaseDone:
+		frac, shimmer = 1.0, false
+	case v.phase == installPhaseError:
+		frac, shimmer = 0.0, false
+	case v.total > 0:
+		frac = math.Min(float64(v.done)/float64(v.total), 1)
+		shimmer = false
+	}
+	fillRoundedRect(renderer, x, y, tile, tile, 12, tileColor)
+	tileFont := titleFont
+	if several && v.working && v.total > 0 {
+		// Two downloads at once: each tile says how far its own is.
+		glyph = fmt.Sprintf("%d%%", int(frac*100))
+		if f := FontForRole(config, TypeCaption); f != nil {
+			tileFont = f
+		}
+	}
+	if gw, gh, _ := measureUIText(tileFont, glyph); gw > 0 && gh > 0 {
+		renderText(renderer, config, tileFont, glyph, contrastText(tileColor),
+			x+(tile-int32(gw))/2, y+(tile-int32(gh))/2)
 	}
 
 	// Title row: "Installing ffmpeg" + phase/target on the right. A labelled
-	// card (a core update run) names the operation instead; its outcome is the
+	// run (a core update run) names the operation instead; its outcome is the
 	// glyph and the phase tint, which is the same reading an install gets.
-	textX := tx + tile + gap
-	title := "Installing " + tool
-	if label != "" {
-		title = label
-	} else {
-		switch phase {
-		case installPhaseDone:
-			title = tool + " installed"
-		case installPhaseError:
-			title = "Could not install " + tool
-		}
+	textX := x + tile + gap
+	title := installRunTitle(v)
+	status := v.phase
+	if v.speed > 0 && v.phase == installPhaseDownload {
+		status = formatInstallSpeed(v.speed)
 	}
-	status := phase
-	if speed > 0 && phase == installPhaseDownload {
-		status = formatInstallSpeed(speed)
-	}
-	if phase == installPhaseError && installBar.retryable {
+	if v.phase == installPhaseError && v.retryable {
 		status = hintLine(FooterHint{"A", "Retry"})
 	}
-	rowRight := x + cardW - padX
+	rowRight := x + w
 	statusW := int32(0)
 	if status != "" {
 		// Keep a long phase or transfer speed from covering the operation name.
@@ -759,34 +1206,19 @@ func renderInstallBar(renderer *sdl.Renderer, config *Config) {
 		titleW -= statusW + 12
 	}
 	if titleW > 0 {
-		renderText(renderer, config, titleFont, ellipsize(titleFont, title, titleW), ColorTextPrimary(), textX, y+padY)
+		renderText(renderer, config, titleFont, ellipsize(titleFont, title, titleW), ColorTextPrimary(), textX, y)
 	}
 	if statusW > 0 {
-		renderText(renderer, config, font, status, installPhaseTint(phase),
-			rowRight-statusW, y+padY+(titleH-smallH)/2+1)
+		renderText(renderer, config, font, status, installPhaseTint(v.phase),
+			rowRight-statusW, y+(titleH-smallH)/2+1)
 	}
 
 	// Progress pill with a bright travelling tip.
 	barX := textX
-	barW := cardW - (textX - x) - padX
+	barW := rowRight - textX
 	fillRoundedRect(renderer, barX, y+barY, barW, barMin, barMin/2, ColorTrack)
-
-	frac := 0.0
-	shimmer := true
-	switch {
-	case phase == installPhaseDone:
-		frac, shimmer = 1.0, false
-	case phase == installPhaseError:
-		frac, shimmer = 0.0, false
-	case total > 0:
-		frac = float64(done) / float64(total)
-		if frac > 1 {
-			frac = 1
-		}
-		shimmer = false
-	}
 	fillColor := highlight
-	if phase == installPhaseDone {
+	if v.phase == installPhaseDone {
 		fillColor = ColorToastSuccess
 	}
 	if !shimmer && frac > 0 {
@@ -808,7 +1240,7 @@ func renderInstallBar(renderer *sdl.Renderer, config *Config) {
 		// Indeterminate: a soft shimmer travelling inside the track.
 		span := barW / 3
 		period := 1300 * time.Millisecond
-		shift := int32(float64(barW+span) * (float64(age%period) / float64(period)))
+		shift := int32(float64(barW+span) * (float64(v.age%period) / float64(period)))
 		sc := highlight
 		sc.A = 150
 		renderWithClip(renderer, barX, y+barY, barW, barMin, func(r *sdl.Renderer) {
@@ -817,30 +1249,28 @@ func renderInstallBar(renderer *sdl.Renderer, config *Config) {
 	}
 
 	// Detail row: bytes (or message) on the left, percent on the right.
-	detailColor := ColorTextSecondary()
+	detail := v.detail
 	if detail == "" {
-		switch phase {
+		switch v.phase {
 		case installPhaseDownload:
 			// With or without a Content-Length, say what is known: bytes
 			// received and for how long the run has been going.
-			detail = "Received " + formatInstallBytes(done) + " · " + formatElapsed(age)
+			detail = "Received " + formatInstallBytes(v.done) + " · " + formatElapsed(v.age)
+		case installPhaseDone:
+			detail = "Ready"
 		default:
 			detail = "Preparing package"
 		}
 	}
-	if phase == installPhaseDone && detail == "" {
-		detail = "Ready — restart JukaHub to use it"
-		detailColor = ColorTextSecondary()
-	}
 	detailW := rowRight - textX
 	pct := ""
-	switch phase {
+	switch v.phase {
 	case installPhaseDone:
 		pct = "100%"
 	case installPhaseError:
 	default:
-		if total > 0 {
-			pct = formatInstallPercent(done, total, int64(frac*100+0.5))
+		if v.total > 0 {
+			pct = formatInstallPercent(v.done, v.total, int64(frac*100+0.5))
 		}
 	}
 	if pct != "" {
@@ -850,6 +1280,6 @@ func renderInstallBar(renderer *sdl.Renderer, config *Config) {
 		renderText(renderer, config, titleFont, pct, highlight, rowRight-pctW, y+detailY-4)
 	}
 	if detailW > 0 {
-		renderText(renderer, config, font, ellipsize(font, detail, detailW), detailColor, textX, y+detailY)
+		renderText(renderer, config, font, ellipsize(font, detail, detailW), ColorTextSecondary(), textX, y+detailY)
 	}
 }

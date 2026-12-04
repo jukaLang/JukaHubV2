@@ -216,7 +216,7 @@ func travelLockKeepAsleep() bool {
 		// The wall clock (Round(0) drops the monotonic reading) keeps counting
 		// through a suspend: the measure when the sleep clocks are missing.
 		wallBefore := time.Now().Round(0)
-		err := suspendDevice()
+		err := powerSleepSuspend()
 		after, haveAfter := powerSleepAsleepClock()
 		slept := time.Now().Round(0).Sub(wallBefore)
 		if haveBefore && haveAfter {

@@ -711,7 +711,9 @@ func protectLowBattery(holdUnused bool) {
 	if err := syncDisks(); err != nil {
 		Log().Warn("low battery: sync failed", "err", err)
 	}
-	if err := suspendDevice(); err != nil {
+	// With the firmware's input daemon parked for it, as every suspend
+	// (powersleep.go).
+	if err := powerSleepSuspend(); err != nil {
 		Log().Warn("low battery: suspend failed", "err", err)
 		showToast("Plug in now — this device could not suspend", ToastWarn())
 	}

@@ -102,7 +102,7 @@ func foreignScreenProbe() {
 	isActive := foreignScreen.active.Load()
 	foreignScreen.mu.Unlock()
 	if !wasActive && isActive && runningGameChildren.Load() == 0 {
-		if installBarCancelActive() {
+		if installBarCancelAll() {
 			logWarn("handover", "cancelled an install because an emulator took the screen")
 		}
 		logWarn("handover", "%s pid %d owns %s; parking JukaHub until the emulator leaves the display", owner.name, owner.pid, node)

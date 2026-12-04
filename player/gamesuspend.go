@@ -148,7 +148,7 @@ func noteGameChildStarted(cmd *exec.Cmd) {
 	// A manual core/tool install can still be downloading when the user starts a
 	// game. Stop its transfer before it competes with the game's reads and GPU
 	// work on the handheld; the install can be started again after play.
-	if IsTrimuiDevice() && installBarCancelActive() {
+	if IsTrimuiDevice() && installBarCancelAll() {
 		logInfo("handover", "paused an install because a game took the screen")
 	}
 	// The library's video snap would otherwise keep decoding under the game:

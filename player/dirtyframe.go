@@ -108,10 +108,10 @@ func toastOnScreen(now uint64) bool {
 }
 
 // installBarProgressing reports whether the install bar is up: it shows a
-// percentage, a speed and a spinner, so it needs every frame while it is.
+// percentage, a speed and a spinner, so it needs every frame while it is —
+// for any of its runs, the parallel ones too.
 func installBarProgressing() bool {
-	visible, _, _, _, _, _, _, _, _ := installBarSnapshot()
-	return visible
+	return installBarAnyVisible()
 }
 
 // dirtyFrameAnimated is the loop's "something moves by itself" answer, plus

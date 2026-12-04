@@ -137,6 +137,17 @@ func notifRecord(msg string, p notifPriority) {
 // It does not file a toast: the install bar and this row are the same progress,
 // and a percent toast on top of them was the duplicate people saw.
 func notifUpdateDownload(label string, done, total int64, speed float64) {
+	notifUpdateDownloadKey(notifDownloadKey, label, done, total, speed)
+}
+
+// notifLiveDownloadKey reports a live download row's key: the shared one, or
+// one install run's (installRunNotifKey) — two downloads at once are two rows.
+func notifLiveDownloadKey(key string) bool {
+	return key == notifDownloadKey || strings.HasPrefix(key, notifDownloadKey+":")
+}
+
+// notifUpdateDownloadKey is notifUpdateDownload for the live row with key.
+func notifUpdateDownloadKey(key, label string, done, total int64, speed float64) {
 	label = strings.TrimSpace(label)
 	if label == "" {
 		label = "Downloading"
@@ -146,7 +157,7 @@ func notifUpdateDownload(label string, done, total int64, speed float64) {
 	now := time.Now()
 	found := -1
 	for i := range nc.history {
-		if nc.history[i].Key == notifDownloadKey {
+		if nc.history[i].Key == key {
 			found = i
 			break
 		}
@@ -156,7 +167,7 @@ func notifUpdateDownload(label string, done, total int64, speed float64) {
 		notifSeq++
 		nc.history = append([]notification{{
 			Message: label, Priority: notifInfo, Read: true, Source: "Downloads",
-			Action: notifAction{}, Key: notifDownloadKey, ID: notifSeq,
+			Action: notifAction{}, Key: key, ID: notifSeq,
 			Timestamp: now, Repeat: 1, Done: done, Total: total, Rate: speed,
 		}}, nc.history...)
 		notifAdded++
@@ -179,17 +190,28 @@ func notifUpdateDownload(label string, done, total int64, speed float64) {
 
 // notifFinishDownload removes the live row when the run ends.
 func notifFinishDownload() {
+	notifFinishDownloadKey(notifDownloadKey)
+}
+
+// notifFinishDownloadKey removes the live row with key; nothing changes when
+// there is none.
+func notifFinishDownloadKey(key string) {
 	notifEnsureLoaded()
 	notifHistoryMu.Lock()
+	removed := false
 	kept := nc.history[:0]
 	for _, n := range nc.history {
-		if n.Key != notifDownloadKey {
+		if n.Key != key {
 			kept = append(kept, n)
+			continue
 		}
+		removed = true
 	}
 	nc.history = kept
 	notifHistoryMu.Unlock()
-	notifChanged()
+	if removed {
+		notifChanged()
+	}
 }
 
 var notifProgressSavedAt time.Time
@@ -237,7 +259,7 @@ func notifFile(n notification) {
 		// A live download row is replaced in place by its own writer. Folding
 		// an ordinary toast into it would make that toast vanish when the
 		// download ends and the row is removed.
-		if top.Key == notifDownloadKey {
+		if notifLiveDownloadKey(top.Key) {
 			top = nil
 		}
 		if top != nil && top.Message == n.Message && top.Priority == n.Priority && top.Read == n.Read && top.Action == n.Action {
@@ -714,7 +736,7 @@ func notifMeasureRows(font *ttf.Font, history []notification, maxW int32, cursor
 		}
 		lines := notifWrapLines(font, notifRowMessage(n), maxW, limit)
 		height := notifRowHeight(len(lines), lineH)
-		if n.Key == notifDownloadKey && n.Total > 0 {
+		if notifLiveDownloadKey(n.Key) && n.Total > 0 {
 			height += notifBarH + 4
 		}
 		rows = append(rows, notifRowLayout{lines: lines, height: height})
@@ -1034,7 +1056,7 @@ func renderNotifDropdown(renderer *sdl.Renderer, config *Config) {
 			// the line's far end: a pill on the highlighted row (A runs it, a
 			// tap too), the accent word on the others.
 			timeY := ry + notifRowPad + int32(len(row.lines))*lineH + 2
-			if n.Key == notifDownloadKey && n.Total > 0 {
+			if notifLiveDownloadKey(n.Key) && n.Total > 0 {
 				barW := rowW - 48
 				if barW > 40 {
 					frac := float64(n.Done) / float64(n.Total)

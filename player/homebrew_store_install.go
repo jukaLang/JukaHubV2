@@ -626,10 +626,20 @@ type hbJob struct {
 }
 
 var hbQueue struct {
-	mu      sync.Mutex
-	jobs    []*hbJob
-	running bool
+	mu   sync.Mutex
+	jobs []*hbJob
+	// workers counts the live workers: up to hbWorkerMax games download at
+	// once, each with its own row on the install card (hbBeginRun).
+	workers int
 }
+
+// hbWorkerMax is how many installs run at once: two games share the radio
+// and the card well, and an "Update all" no longer waits file by file.
+const hbWorkerMax = 2
+
+// hbFinishMu makes a job's free-name pick and its rename into the console
+// folder one step: two jobs at once must not both take one free name.
+var hbFinishMu sync.Mutex
 
 // hbErrCancelled is a job the player stopped from the status strip.
 var hbErrCancelled = errors.New("cancelled")
@@ -696,8 +706,10 @@ func hbEnqueue(it *hbItem, update bool) error {
 		kept[a], kept[b] = kept[b], kept[a]
 	}
 	hbQueue.jobs = append(kept, j)
-	start := !hbQueue.running
-	hbQueue.running = true
+	start := hbQueue.workers < hbWorkerMax
+	if start {
+		hbQueue.workers++
+	}
 	hbQueue.mu.Unlock()
 	if start {
 		go hbWorker()
@@ -725,7 +737,7 @@ func hbSetState(j *hbJob, s hbJobState, note string) {
 	hbQueue.mu.Unlock()
 }
 
-// hbNextJob takes the next queued job, or marks the worker idle.
+// hbNextJob takes the next queued job, or retires the worker.
 func hbNextJob() *hbJob {
 	hbQueue.mu.Lock()
 	defer hbQueue.mu.Unlock()
@@ -735,7 +747,7 @@ func hbNextJob() *hbJob {
 			return j
 		}
 	}
-	hbQueue.running = false
+	hbQueue.workers--
 	return nil
 }
 
@@ -795,18 +807,22 @@ func hbRunGuarded(j *hbJob) (rec hbInstallRec, err error) {
 	return hbRunJob(j)
 }
 
-// hbWaitForBar lets another tool's download finish first: the status strip
-// shows one run at a time.
-func hbWaitForBar() bool {
-	deadline := time.Now().Add(hbWaitOtherDownload)
-	for installBarActive() {
-		if time.Now().After(deadline) {
-			return false
-		}
-		time.Sleep(time.Second)
+// hbBeginRun gives a job its own row on the install card, beside any other
+// tool's download (installBarBeginParallel): it waits only while
+// installBarMaxParallel transfers already run, saying so on the game's card.
+// ok is false when none finished within hbWaitOtherDownload.
+func hbBeginRun(j *hbJob) (uint64, context.Context, bool) {
+	gen, card, ok := installBarAwaitParallel(j.title, "", hbWaitOtherDownload, func() {
+		hbSetState(j, hbJobWorking, "Waiting for another download")
+	})
+	if ok {
+		hbSetState(j, hbJobWorking, "")
 	}
-	return true
+	return gen, card, ok
 }
+
+// errHbNoRoom is a job that waited too long for a place beside two others.
+var errHbNoRoom = errors.New("two other downloads are still running — try again when one finishes")
 
 // hbRunJob does one install or update.
 func hbRunJob(j *hbJob) (hbInstallRec, error) {
@@ -889,10 +905,10 @@ func hbRunJob(j *hbJob) (hbInstallRec, error) {
 		return hbInstallRec{}, errors.New("the file is larger than a cartridge download can be")
 	}
 
-	if !hbWaitForBar() {
-		return hbInstallRec{}, errors.New("another download is still running — try again when it finishes")
+	gen, card, ok := hbBeginRun(j)
+	if !ok {
+		return hbInstallRec{}, errHbNoRoom
 	}
-	gen, card := installBarBeginRun(j.title)
 	j.gen = gen
 	rctx, rcancel := mcRunContext(gen, card)
 	defer rcancel()
@@ -973,6 +989,9 @@ func hbRunJob(j *hbJob) (hbInstallRec, error) {
 		_, lerr := os.Lstat(prev.Path)
 		prevGone = os.IsNotExist(lerr)
 	}
+	// Two jobs run at once (hbWorkerMax): the free name and the rename are
+	// one step, so two games with one title never land on one file.
+	hbFinishMu.Lock()
 	dest := ""
 	if hadPrev && (prevOurs || prevGone) && strings.EqualFold(filepath.Dir(prev.Path), dir) && strings.EqualFold(hbRomExt(prev.Path), ext) {
 		dest = prev.Path
@@ -980,11 +999,15 @@ func hbRunJob(j *hbJob) (hbInstallRec, error) {
 		stem := strings.TrimSuffix(filepath.Base(pick.Upload.Filename), filepath.Ext(pick.Upload.Filename))
 		dest = rommFreeName(filepath.Join(dir, hbCleanFileName(j.title, stem)+ext), hbInstallsTakenPaths(j.link))
 	}
+	var placeErr error
 	if !isPathWithin(dest, dir) {
-		return fail(errors.New("the file name is not safe"))
+		placeErr = errors.New("the file name is not safe")
+	} else {
+		placeErr = os.Rename(part, dest)
 	}
-	if err := os.Rename(part, dest); err != nil {
-		return fail(err)
+	hbFinishMu.Unlock()
+	if placeErr != nil {
+		return fail(placeErr)
 	}
 	if prevOurs && prev.Path != dest {
 		// Another console or format: the old file goes (its saves keep

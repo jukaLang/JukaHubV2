@@ -251,6 +251,7 @@ func oldBitsHandoffStart(name, script string, plan portLaunchPlan) bool {
 		Title:        game.Title,
 		DisplayTitle: game.DisplayTitle,
 		Launcher:     script,
+		Command:      append([]string(nil), spec.Command...),
 		Log:          logPath,
 		Script:       pid,
 		Kind:         handoffKindOldBits,

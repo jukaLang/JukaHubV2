@@ -342,18 +342,30 @@ game while playing is checked by VERIFY-HW-1 and SAVELOG-HW-1. See
 
 ### Regression checks without separate task IDs
 
+- **The stick lights stay dark through a power-button sleep and come back with the screen** (CHANGELOG Fixed,
+  2026-12-03). On the Smart Pro, once with JukaHub's Stick lights off and the stock LED on, once with Stick
+  lights on in a colour: sleep with a short power press, wake after 10 s, sleep again within 10 s of that wake
+  (the refused-try case), wake. The rings stay dark all the time the screen is off and come back as they were.
+  The log names what lit them (`stick lights: lit by something else while the screen is off; dark again node=…`)
+  and counts it at the wake (`put out again during the sleep times=…`). Over SSH during a sleep
+  `cat /sys/class/led_anim/max_scale*` reads 0; after the wake the old values, and `/tmp/jukahub-sleep-leds` is gone.
+- **Two downloads at once** (CHANGELOG Changed, 2026-12-03). Start a Ports store port and a Get Homebrew game
+  (or two homebrew games) together: the install card shows two rows with their own percent, the strip two chips
+  whose X each stops only its own, the bell two live rows, and both land. A third waits ("Waiting for another
+  download") and starts when one ends. Save two YouTube videos from Media at once: each bar fills once (no jump
+  back to 0 for the sound) and the Downloads header shows their speed together.
 - **A power-button sleep really suspends, comes back, and a crash in the middle of one leaves a lit menu with working buttons** (CHANGELOG Fixed, 2026-12-03).
   On the Smart Pro with Wi-Fi joined: sleep with a short power press, wait 10 s, wake; then sleep again within 10 s
   of the wake, wait, wake. The log has `awake after …` for both. Where the kernel refused a try it has `the kernel
   did not suspend: …` and `the kernel's log: …` (send that line: it names the driver), then `Wi-Fi switched off for
   the sleep`, `awake after …` and `Wi-Fi switched back on after the wake`, and Wi-Fi is joined again within about
-  15 s. Over SSH, `/tmp/system_suspend` exists while asleep and is gone after the wake, and the pad works at once.
+  15 s. After each wake the pad works at once, and over SSH `/tmp/system_suspend` is not left behind.
   Crash leftovers, over SSH with JukaHub closed: `touch /tmp/system_suspend /tmp/jukahub-system-suspend`, then
   `./JukaHub --sleep-restore` in its folder prints `sleep-restore: switched back on the firmware's input daemon`
   and both files are gone. With JukaHub open, a `kill -9 $(pidof JukaHub)` while the panel is dark in a screen-off
-  sleep brings the stock menu back lit with working buttons (errors.txt: `JukaHub ended in the middle of a
-  sleep…`). A sleep the kernel keeps refusing goes dark with `screen-off sleep until the next power press (the
-  kernel is asked again every 2m0s)`.
+  sleep brings the stock menu back lit with working buttons (errors.txt: `JukaHub ended with the backlight, the
+  pad or Wi-Fi still switched off…` and `sleep-restore: switched back on the backlight`). A sleep the kernel keeps
+  refusing goes dark with `screen-off sleep until the next power press (the kernel is asked again every 2m0s)`.
 - **A card with large disc images keeps JukaHub running; the ROM organizer's duplicate check runs in the background** (CHANGELOG Fixed, 2026-12-03, JH-8V5CP8).
   On a handheld whose card holds a game over 500 MB (a PS1, PSP or PS2 disc image), start JukaHub, open Games and
   go back Home a few times over a minute or two: JukaHub stays up and its log has no `out of memory`. Then Settings

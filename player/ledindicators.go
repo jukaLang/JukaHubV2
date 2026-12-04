@@ -275,12 +275,16 @@ type ledLayers struct {
 	silky ledSilkyLayer
 	// level: the battery level flash (ledbattlevel.go).
 	level ledBattShow
+	// sleep: a sleep has the panel dark; the frame is the sleep's look
+	// (ledSleepFrame).
+	sleep bool
 }
 
 // holds reports whether the layers keep the rings while a game owns the
-// screen, instead of handing them back to the firmware.
+// screen, instead of handing them back to the firmware. A sleep keeps them
+// too: the firmware's colour would light them behind the dark screen.
 func (l ledLayers) holds() bool {
-	return l.ind != ledIndNone || l.screen || l.silky.holds() || l.level.on
+	return l.ind != ledIndNone || l.screen || l.silky.holds() || l.level.on || l.sleep
 }
 
 // ledLayersNow decides the layers for one frame. With the loop running for
@@ -300,13 +304,19 @@ func ledLayersNow(s ledLoopSettings, now time.Time, overGame bool) ledLayers {
 		return ledLayers{x: currentLEDExtras(), silky: silky, level: level}
 	}
 	x := currentLEDExtras()
-	l := ledLayers{x: x, silky: silky, level: level}
+	l := ledLayers{x: x, silky: silky, level: level, sleep: ledSleepDark.Load()}
 	standby := ledStandbyNow()
 	want := ledIndNone
 	if x.lowBattery || x.charging || x.standby {
+		xi := x
+		if l.sleep {
+			// Asleep the warning has nobody to warn: it would only spend the
+			// last of the charge behind a dark screen (ledsleep.go).
+			xi.lowBattery = false
+		}
 		// Both readings are cached for a second (extras.go, widgets.go); the
 		// charger's is settled on top (ledChargingSteady).
-		want = ledIndicatorFor(x, getBatteryPercent(), ledChargingSteady(now), standby, ledIndShown.current() == ledIndLowBattery)
+		want = ledIndicatorFor(xi, getBatteryPercent(), ledChargingSteady(now), standby, ledIndShown.current() == ledIndLowBattery)
 	}
 	hold := ledIndSettle
 	if want == ledIndStandby || ledIndShown.current() == ledIndStandby {
@@ -328,6 +338,11 @@ func ledLayersNow(s ledLoopSettings, now time.Time, overGame bool) ledLayers {
 // over it (ledJukaFrame), lit over a game when Screen colours draws there, and
 // an indicator over both unless Juka is showing. LED loop.
 func ledLayersFrame(s ledLoopSettings, l ledLayers, now time.Time, overGame bool) (uint8, uint8, uint8) {
+	if l.sleep {
+		// A sleep with the panel dark: dark, but for the Standby glow and the
+		// Charging light (ledsleep.go).
+		return ledSleepFrame(l, now)
+	}
 	// The FN switch's dark and the achievement rainbow win over everything.
 	if r, g, b, ok := l.silky.frame(); ok {
 		ledAnimFill.Store(0)

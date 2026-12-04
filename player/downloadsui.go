@@ -289,6 +289,8 @@ func downloadPanelActivate(config *Config) {
 			}
 			closeDownloadsPanel()
 			chatOpenLocalFile(config, row.item.Path)
+		case downloadQueued:
+			ShowToast("Waiting for the downloads in progress — X cancels", ToastKindInfo)
 		default:
 			ShowToast("Still downloading — X cancels", ToastKindInfo)
 		}
@@ -570,6 +572,9 @@ func renderDownloadsPanel(renderer *sdl.Renderer, config *Config) {
 	status := "Saved audio, video and files stay in Downloads"
 	if compact {
 		status = downloadPanelStatusForItems(items)
+	} else if live := downloadPanelLiveSummary(items); live != "" {
+		// Files arriving: how many, how fast together, when they are done.
+		status = live
 	}
 	header := UIPanelHeader("Downloads", status, "media")
 	header.SubtitleColor = ColorTextSecondary()
@@ -1092,16 +1097,18 @@ func smallH(f *ttf.Font) int32 {
 func downloadRowStatus(it downloadItem) (string, sdl.Color) {
 	switch it.Status {
 	case downloadActive:
-		speed := ""
-		if it.Speed > 0 {
-			speed = fmt.Sprintf("%.1f MiB/s", it.Speed/(1024*1024))
-		}
+		// The install card's units (formatInstallSpeed), and the time left:
+		// with two files arriving at once, each row says when it is done.
+		speed := formatInstallSpeed(it.Speed)
 		if it.Total > 0 {
-			pct := fmt.Sprintf("%d%%", int(it.percent()*100))
+			parts := []string{fmt.Sprintf("%d%%", int(it.percent()*100))}
 			if speed != "" {
-				return pct + " · " + speed, ColorTextSecondary()
+				parts = append(parts, speed)
 			}
-			return pct, ColorTextSecondary()
+			if eta := formatInstallETA(installETA(it.Done, it.Total, it.Speed)); eta != "" {
+				parts = append(parts, eta)
+			}
+			return strings.Join(parts, " · "), ColorTextSecondary()
 		}
 		if speed != "" {
 			return speed, ColorTextSecondary()
@@ -1151,4 +1158,39 @@ func downloadRowDetail(it downloadItem) string {
 		return detail
 	}
 	return ""
+}
+
+// downloadPanelLiveSummary is the header's read-out while files arrive: how
+// many, their speed together and when the last should be done ("2
+// downloading · 3.4 MB/s · 2m left"); "" while nothing downloads.
+func downloadPanelLiveSummary(items []downloadItem) string {
+	active := 0
+	speed := 0.0
+	var left int64
+	sized := true
+	for _, it := range items {
+		if it.Status != downloadActive {
+			continue
+		}
+		active++
+		speed += it.Speed
+		if it.Total > 0 && it.Done <= it.Total {
+			left += it.Total - it.Done
+		} else {
+			sized = false
+		}
+	}
+	if active == 0 {
+		return ""
+	}
+	parts := []string{fmt.Sprintf("%d downloading", active)}
+	if s := formatInstallSpeed(speed); s != "" {
+		parts = append(parts, s)
+		if sized {
+			if eta := formatInstallETA(installETA(0, left, speed)); eta != "" {
+				parts = append(parts, eta)
+			}
+		}
+	}
+	return strings.Join(parts, " · ")
 }

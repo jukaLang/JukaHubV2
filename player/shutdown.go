@@ -190,7 +190,7 @@ func shutdownStopPlayback() (string, error) {
 func shutdownPauseDownloads() (string, error) {
 	active, queued, _, _ := downloadCounts(downloadsSnapshot())
 	downloadSetPaused(true)
-	installing := installBarCancelActive()
+	installing := installBarCancelAll()
 	artwork := stopArtworkFetch()
 	if active+queued == 0 && !installing && !artwork {
 		return "none running", nil

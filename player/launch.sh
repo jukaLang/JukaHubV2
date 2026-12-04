@@ -748,15 +748,21 @@ EOF
 # stock menu came back on a dark panel with no buttons: "it crashed and
 # doesn't load". The app leaves a marker in the temp directory for each, and
 # `JukaHub --sleep-restore` switches back on what they name. It gets ten
-# seconds (a build that hangs before main must not keep the menu away); the
-# input daemon's flag and a light switched off through sysfs also have a
-# fallback here. Nothing is done when no marker is there.
+# seconds (a build that hangs before main must not keep the menu away), and it
+# runs only when the sleep's own markers say the build that left them knows
+# that flag (an older binary would start its whole UI instead). The input
+# daemon's flag and a light switched off through sysfs also have a fallback
+# here. Nothing is done when no marker is there.
 SLEEP_TMP="${TMPDIR:-/tmp}"
 sleep_leftovers() {
-    [ -f "$SLEEP_TMP/jukahub-backlight-off" ] || [ -f "$SLEEP_TMP/jukahub-system-suspend" ] ||
-        [ -f "$SLEEP_TMP/jukahub-sleep-wifi-off" ] || return 0
-    say "JukaHub ended in the middle of a sleep; switching back on what the sleep had switched off"
-    if [ -x "$APP_DIR/JukaHub" ]; then
+    SL_NEW=""
+    if [ -f "$SLEEP_TMP/jukahub-sleep-active" ] || [ -f "$SLEEP_TMP/jukahub-system-suspend" ] ||
+        [ -f "$SLEEP_TMP/jukahub-sleep-wifi-off" ]; then
+        SL_NEW=1
+    fi
+    [ -n "$SL_NEW" ] || [ -f "$SLEEP_TMP/jukahub-backlight-off" ] || return 0
+    say "JukaHub ended with the backlight, the pad or Wi-Fi still switched off; switching them back on"
+    if [ -n "$SL_NEW" ] && [ -x "$APP_DIR/JukaHub" ]; then
         "$APP_DIR/JukaHub" --sleep-restore </dev/null >>"$LOG" 2>&1 &
         SL_PID=$!
         SL_N=0
@@ -779,6 +785,7 @@ sleep_leftovers() {
         rm -f /tmp/system_suspend "$SLEEP_TMP/jukahub-system-suspend"
         say "let the firmware's input daemon run again"
     fi
+    rm -f "$SLEEP_TMP/jukahub-sleep-active"
     if [ -f "$SLEEP_TMP/jukahub-backlight-off" ]; then
         SL_RAW=""
         read -r SL_RAW 2>/dev/null <"$SLEEP_TMP/jukahub-backlight-off"

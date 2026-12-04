@@ -357,10 +357,10 @@ func hbEasyRPGRunJob(ctx context.Context, j *hbJob, ups []hbUpload, gameID, keyI
 	// new one takes its place.
 	prevOurs := hadPrev && hbEasyRPGRec(prev) && hbRecFileOK(prev)
 
-	if !hbWaitForBar() {
-		return hbInstallRec{}, errors.New("another download is still running — try again when it finishes")
+	gen, card, ok := hbBeginRun(j)
+	if !ok {
+		return hbInstallRec{}, errHbNoRoom
 	}
-	gen, card := installBarBeginRun(j.title)
 	j.gen = gen
 	rctx, rcancel := mcRunContext(gen, card)
 	defer rcancel()
@@ -408,11 +408,15 @@ func hbEasyRPGRunJob(ctx context.Context, j *hbJob, ups []hbUpload, gameID, keyI
 		note = hbEasyRPGRTPNote
 	}
 	stem := strings.TrimSuffix(filepath.Base(up.Filename), filepath.Ext(up.Filename))
+	// The folder's free name and the swap into it are one step while two
+	// jobs run at once (hbFinishMu).
+	hbFinishMu.Lock()
 	target, err := hbEasyRPGTarget(dir, hbCleanFileName(j.title, stem), j.link, prev, hadPrev)
-	if err != nil {
-		return fail(err)
+	if err == nil {
+		err = hbEasyRPGSwap(gameDir, target, filepath.Join(dir, "."+hbHash(j.link)+".old"))
 	}
-	if err := hbEasyRPGSwap(gameDir, target, filepath.Join(dir, "."+hbHash(j.link)+".old")); err != nil {
+	hbFinishMu.Unlock()
+	if err != nil {
 		return fail(err)
 	}
 	if prevOurs && !strings.EqualFold(filepath.Dir(prev.Path), target) {

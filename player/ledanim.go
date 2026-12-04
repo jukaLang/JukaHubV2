@@ -214,6 +214,13 @@ var ledAnimState struct {
 	land bool
 	why  string
 
+	// retakeKeep: the next take is a wake's (ledAnimWakeRetake) and keeps the
+	// look the first take read. darkUntil: dark rings are read back until
+	// then, as during a sleep (ledAnimDarkWatch); darkAt is its last look.
+	retakeKeep bool
+	darkUntil  time.Time
+	darkAt     time.Time
+
 	// logAt and logSkipped rate-limit the colour-change line per reason.
 	logAt      map[string]time.Time
 	logSkipped map[string]int
@@ -589,6 +596,11 @@ func ledAnimLog(path, why, hex string) {
 // ledAnimTake reads what the rings show and prepares the driver. Under lock.
 func ledAnimTake(dir string) {
 	st := &ledAnimState
+	// A wake's retake keeps the look the first take read (ledAnimWakeRetake);
+	// the scales are copied, their slice is reused below.
+	keep, prevSaved := st.retakeKeep, st.saved
+	prevScales := append([]ledAnimScale(nil), st.scales...)
+	st.retakeKeep = false
 	// The modes can be reset by a suspend or a firmware service.
 	ledAnimUnlock(dir)
 	st.taken = true
@@ -634,6 +646,11 @@ func ledAnimTake(dir string) {
 		}
 		if !seen {
 			saved := ledAnimRead(dir, z.scale)
+			if v, ok := ledSleepTakenScale(filepath.Join(dir, z.scale)); ok {
+				// A sleep put this node out (ledsleep.go): the firmware's look
+				// is what it held before.
+				saved = v
+			}
 			st.scales = append(st.scales, ledAnimScale{file: z.scale, max: ledAnimScaleCeiling(saved), saved: saved})
 		}
 		if cycles := filepath.Join(dir, "effect_cycles_"+z.name); canWriteFile(cycles) {
@@ -690,6 +707,24 @@ func ledAnimTake(dir string) {
 	// The frame animation off before an effect is armed, as the firmware's
 	// own scripts do; on for the frame path (ledAnimFramesNode).
 	ledAnimFramesSet(dir, st.byFrame)
+	if keep {
+		// What the rings show after a wake is the firmware's greeting (or
+		// JukaHub's own colour), not the look the stock settings gave them:
+		// the release keeps putting back the one the first take read.
+		if len(prevSaved.zones) == len(st.saved.zones) {
+			st.saved = prevSaved
+		}
+		for i := range st.scales {
+			for _, p := range prevScales {
+				if p.file == st.scales[i].file {
+					st.scales[i].saved, st.scales[i].max = p.saved, p.max
+				}
+			}
+		}
+		if len(st.scales) > 0 {
+			st.scaleMax = st.scales[0].max
+		}
+	}
 	// What the driver showed and how JukaHub will drive it, once per take:
 	// if the rings still blink, this line (with the "colour written" and
 	// "read-back" ones) says why.
@@ -969,13 +1004,81 @@ func ledAnimWakeRetake() {
 		return
 	}
 	st.taken = false
+	st.retakeKeep = true
 	st.hueSet = false
 	st.baseline = nil
 	st.checkedAt = time.Now()
+	st.darkUntil = st.checkedAt.Add(ledAnimWakeDarkWatch)
 	st.scaleBack = 0
 	st.repaints, st.yielded = 0, false
 	st.land, st.why = false, ""
 	LogScene("led").Info("stick rings: awake again; taking them back from the firmware")
+}
+
+// ledAnimSleepWokeLocked readies the rings for the frames after a sleep that
+// had them dark (ledsleep.go). The firmware's wake greeting may have rewritten
+// the effect, the colour, the switches and the brightness: the next lit frame
+// lands JukaHub's colour as an outside change does (switches on, the frame
+// animation as its path needs), from the brightness the rings show now — no
+// dip when that is still the sleep's 0 — and a dark frame writes its 0 again.
+// The repaint allowance and the steady check start over, and dark rings are
+// read back for a while (ledAnimDarkWatch). Under ledAnimState's lock.
+func ledAnimSleepWokeLocked() {
+	st := &ledAnimState
+	if !st.taken {
+		return
+	}
+	now := time.Now()
+	st.land, st.why = true, "external (wake)"
+	st.repaints, st.yielded = 0, false
+	st.baseline = nil
+	st.checkedAt = now
+	st.darkUntil = now.Add(ledAnimWakeDarkWatch)
+	st.dipping, st.rising = false, false
+	st.lastScale = -1
+	if n, ok := readLEDInt(filepath.Join(ledAnimDir, st.scaleFile)); ok {
+		st.lastScale = n
+	}
+	if st.byFrame {
+		// The greeting may have armed an effect over the frame.
+		st.frameArmed = false
+	}
+}
+
+// ledAnimDarkWatch keeps rings JukaHub has dark dark while a sleep has the
+// panel off, and for ledAnimWakeDarkWatch after a wake: the steady check only
+// watches lit rings, and the firmware's LED service lights them by itself —
+// its greeting after every resume, a refused suspend's too. A brightness node
+// above 0 is set to 0 again; nothing else is written, so it costs no dip.
+// Under lock.
+func ledAnimDarkWatch(dir string, now time.Time) {
+	st := &ledAnimState
+	asleep := ledSleepDark.Load()
+	if st.lastScale != 0 || (!asleep && !now.Before(st.darkUntil)) {
+		return
+	}
+	if now.Sub(st.darkAt) < ledSleepCheckFast && !now.Before(st.darkAt) {
+		return
+	}
+	st.darkAt = now
+	lit := ""
+	for _, s := range st.scales {
+		if n, ok := readLEDInt(filepath.Join(dir, s.file)); ok && n > 0 {
+			lit = s.file + "=" + strconv.Itoa(n)
+			break
+		}
+	}
+	if lit == "" {
+		return
+	}
+	for _, s := range st.scales {
+		_ = writeLEDFile(filepath.Join(dir, s.file), "0")
+	}
+	if asleep {
+		ledSleepNoteRelit(lit)
+		return
+	}
+	LogScene("led").Debug("stick rings: lit by the firmware after the wake; dark again", "node", lit)
 }
 
 var ledWakeOnce sync.Once
@@ -1140,6 +1243,7 @@ func applyLEDAnim(dev ledDevice, r, g, b uint8) error {
 		// Dark wanted: no colour is written now (the next lit frame lands its
 		// own, already dark), and no dip is left half done.
 		st.dipping, st.rising = false, false
+		ledAnimDarkWatch(dev.Dir, now)
 	} else if st.land || !st.hueSet || !ledAnimHueNear(hue, st.hue) {
 		why := st.why
 		switch {

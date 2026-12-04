@@ -114,6 +114,11 @@ type downloadItem struct {
 	// height is a video row's picture ceiling (the playback quality), read
 	// when it was queued for the same reason; 0 for a track.
 	height int
+	// partBase, partDone and partTotal follow yt-dlp's parts: a video comes
+	// as a picture stream and a sound stream, each counted from 0, and the
+	// row adds the finished ones (partBase) to the one under way instead of
+	// jumping back to 0% (downloadsApplyProgress).
+	partBase, partDone, partTotal int64
 }
 
 // displayTitle is what a row shows before metadata arrives.
@@ -573,6 +578,7 @@ func downloadRetry(id int64) bool {
 	it.Done = 0
 	it.Total = 0
 	it.Speed = 0
+	it.partBase, it.partDone, it.partTotal = 0, 0, 0
 	yield := downloads.yieldSidecarLocked()
 	downloads.mu.Unlock()
 	if yield != nil {
@@ -838,6 +844,9 @@ func downloadsWorker() {
 		item.Status = downloadActive
 		item.Err = ""
 		item.Speed = 0
+		// A resumed run counts its parts afresh: yt-dlp skips the ones it
+		// finished and says so with no progress line.
+		item.partBase, item.partDone, item.partTotal = 0, 0, 0
 		job := downloadJob{
 			ID:     item.ID,
 			URL:    item.URL,
@@ -1011,16 +1020,37 @@ func downloadsApplyProgress(id int64, p downloadProgress) {
 	if source := strings.TrimSpace(p.Source); source != "" && source != "NA" {
 		it.Source = source
 	}
-	if p.Total > 0 {
-		it.Total = p.Total
-	}
-	if p.Done > 0 {
-		it.Done = p.Done
-	} else if p.Percent > 0 && it.Total > 0 {
-		it.Done = int64(p.Percent * float64(it.Total))
-	}
+	downloadPartsApply(it, p)
 	if p.Speed > 0 {
 		it.Speed = p.Speed
+	}
+}
+
+// downloadPartsApply moves a row's counters by one progress line. yt-dlp
+// counts each part of a video — the picture, then the sound — from 0: a line
+// that starts low again after a part that was nearly whole is the next part,
+// whose size is added on (partBase), so two videos downloading side by side
+// each fill one bar instead of reaching 100% and starting over. Pure on it.
+func downloadPartsApply(it *downloadItem, p downloadProgress) {
+	switch {
+	case p.Total > 0:
+		done := p.Done
+		if done <= 0 && p.Percent > 0 {
+			done = int64(p.Percent * float64(p.Total))
+		}
+		if it.partTotal > 0 && it.partDone*10 >= it.partTotal*9 && done*2 < it.partDone {
+			it.partBase += it.partTotal
+		}
+		it.partTotal, it.partDone = p.Total, done
+		it.Total = it.partBase + p.Total
+		if done > 0 {
+			it.Done = it.partBase + done
+		}
+	case p.Done > 0:
+		it.Done = it.partBase + p.Done
+	case p.Percent > 0 && it.partTotal > 0:
+		it.partDone = int64(p.Percent * float64(it.partTotal))
+		it.Done = it.partBase + it.partDone
 	}
 }
 

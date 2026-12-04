@@ -293,7 +293,7 @@ func notifParseStore(data []byte) []notification {
 func notifEncodeStore(rows []notification) []byte {
 	f := notifStoredFile{V: notifStoreVersion}
 	for _, n := range rows {
-		if !notifKeeps(n) || n.Key == notifDownloadKey {
+		if !notifKeeps(n) || notifLiveDownloadKey(n.Key) {
 			continue
 		}
 		r := notifStoredRow{Msg: notifCutBytes(n.Message, notifStoreMaxMsg), Prio: int(n.Priority), N: n.ID,

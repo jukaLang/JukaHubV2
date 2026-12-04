@@ -50,6 +50,18 @@ type activityItem struct {
 	// spin draws a turning spinner in the status tile instead of the glyph:
 	// work with no phase to name (activity_busy.go).
 	spin bool
+	// badge is drawn in the status tile instead of the glyph: a transfer's
+	// percent, so two downloads side by side can be told apart at a glance.
+	badge string
+}
+
+// activityPercentBadge is the tile's percent for a working transfer of known
+// size, "" otherwise.
+func activityPercentBadge(frac float64) string {
+	if frac < 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d%%", int(min(frac, 1)*100))
 }
 
 // activityRows assembles the strip's rows from the background-work sources,
@@ -58,46 +70,46 @@ func activityRows() []activityItem {
 	var rows []activityItem
 
 	// Anything on the installer card: a tool install, an emulator core update,
-	// the app's own update, a package install. They all publish through the
-	// installBar* helpers, so one snapshot covers all four.
-	if visible, tool, phase, _, done, total, _, _, _ := installBarSnapshot(); visible {
-		title := installBarTitle()
+	// the app's own update, a package install, a store's download. They all
+	// publish through the installBar* helpers; each run on the card, the
+	// primary one and the parallel ones (installBarBeginParallel), is a chip
+	// of its own with its own X.
+	for _, run := range installBarRuns() {
+		title := run.label
 		if title == "" {
-			title = tool
+			title = run.tool
 		}
 		frac := -1.0
-		if total > 0 {
-			frac = float64(done) / float64(total)
-			if frac > 1 {
-				frac = 1
-			}
+		if run.total > 0 {
+			frac = min(float64(run.done)/float64(run.total), 1)
 		}
 		item := activityItem{
-			glyph: activityGlyph(phase),
+			glyph: activityGlyph(run.phase),
 			label: title,
 			frac:  frac,
-			tint:  installPhaseTint(phase),
+			tint:  installPhaseTint(run.phase),
 		}
-		if installBarActive() {
-			// The X stops the operation the card is running, the same token
-			// every install flow shares.
-			item.cancel = func() { installBarCancelActive() }
+		if run.working {
+			// The X stops that run's operation through its own token.
+			gen := run.gen
+			item.cancel = func() { installBarCancelRun(gen) }
+			item.badge = activityPercentBadge(frac)
 		}
 		// The body tap returns to the scene that launched the install — where
 		// its result page and its own retry/offer actions live.
-		if src := installBarSource(); src != "" && sceneIndexExact(appConfig, src) >= 0 {
-			item.open = func() { activityFocusInstall() }
+		if src := run.source; src != "" && sceneIndexExact(appConfig, src) >= 0 {
+			item.open = func() { activityFocusScene(src) }
 		}
 		rows = append(rows, item)
 	}
 
-	// Media downloads. Active rows each get their chip; queued rows fold into
-	// one line, because waiting rows would otherwise spend the strip's small
-	// budget on work that has not begun. Failed rows are absent here — a
-	// failure is called out once as a toast, and the Downloads panel keeps the
-	// full history with its retry action.
+	// Media downloads and browser saves. Active rows each get their chip;
+	// queued rows fold into one line, because waiting rows would otherwise
+	// spend the strip's small budget on work that has not begun. Failed rows
+	// are absent here — a failure is called out once as a toast, and the
+	// Downloads panel keeps the full history with its retry action.
 	queued := 0
-	for _, it := range downloadsSnapshot() {
+	for _, it := range downloadPanelItems() {
 		switch it.Status {
 		case downloadActive:
 			frac := -1.0
@@ -105,14 +117,19 @@ func activityRows() []activityItem {
 				frac = it.percent()
 			}
 			id := it.ID
+			// The X aborts the transfer: the row goes, its partial folder
+			// goes with it — the same removal the Downloads panel offers.
+			cancel := func() { downloadRemove(id) }
+			if it.Kind == downloadKindFile {
+				cancel = func() { browserDownloadCancel(id) }
+			}
 			rows = append(rows, activityItem{
-				glyph: "↓",
-				label: it.displayTitle(),
-				frac:  frac,
-				tint:  installHighlight(),
-				// The X aborts the transfer: the row goes, its partial folder
-				// goes with it — the same removal the Downloads panel offers.
-				cancel: func() { downloadRemove(id) },
+				glyph:  "↓",
+				label:  it.displayTitle(),
+				frac:   frac,
+				tint:   installHighlight(),
+				cancel: cancel,
+				badge:  activityPercentBadge(frac),
 				// The body tap opens the Downloads panel, which owns progress,
 				// retry and removal for these rows.
 				open: func() { openDownloadsPanel() },
@@ -239,10 +256,11 @@ func renderActivityStrip(renderer *sdl.Renderer, config *Config) {
 	y := barH + 10
 	// The installer card slides in top-center; where its right half could
 	// reach the strip's column (narrow layouts) the strip parks below the
-	// card instead of beneath it.
-	if visible, _, _, _, _, _, _, _, _ := installBarSnapshot(); visible {
+	// card instead of beneath it — as tall as the last frame drew it, a row
+	// per run.
+	if cardH := installCardDrawnH; cardH > 0 {
 		if cardRight := (screenWidth + activityCardW) / 2; x < cardRight {
-			y = barH + 10 + activityCardH + 10
+			y = barH + 10 + max(cardH, activityCardH) + 10
 		}
 	}
 
@@ -264,9 +282,14 @@ func renderActivityStrip(renderer *sdl.Renderer, config *Config) {
 		// Status tile on the left: glyph over the tint, like the card's tile.
 		tile := chipH
 		fillRoundedRect(renderer, x, cy, tile, chipH, 10, row.tint)
+		badgeFont := FontForRole(config, TypeCaption)
 		if row.spin {
 			// Busy work turns instead of naming a phase (activity_busy.go).
 			renderSpinner(renderer, x+tile/2, cy+chipH/2, tile/4, contrastText(row.tint))
+		} else if bw, bh, _ := measureUIText(badgeFont, row.badge); row.badge != "" && badgeFont != nil && bw > 0 && int32(bw) <= tile-2 {
+			// A transfer's percent: two downloads side by side read apart.
+			renderText(renderer, config, badgeFont, row.badge, contrastText(row.tint),
+				x+(tile-int32(bw))/2, cy+(chipH-int32(bh))/2)
 		} else if gw, gh, _ := measureUIText(font, row.glyph); gw > 0 && gh > 0 {
 			renderText(renderer, config, font, row.glyph, contrastText(row.tint),
 				x+(tile-int32(gw))/2, cy+(chipH-glyphH)/2+3)
@@ -383,7 +406,12 @@ func activityStripClick(mx, my int32) bool {
 // run that began with no scene up, like a boot-time update) keeps the tap
 // silent rather than re-fading to the screen that is already drawn.
 func activityFocusInstall() {
-	src := installBarSource()
+	activityFocusScene(installBarSource())
+}
+
+// activityFocusScene changes to the scene named src: the one a run on the
+// install card was launched from.
+func activityFocusScene(src string) {
 	if src == "" || appConfig == nil {
 		return
 	}

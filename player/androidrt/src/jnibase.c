@@ -227,6 +227,83 @@ static void dotted(const char *in, char *out, size_t cap) {
 static uint32_t g_fb[320*240];
 static int g_fb_w = 320, g_fb_h = 240;
 
+/* Async handler queue with background worker thread */
+typedef struct { long long dueMs; int id; ApakJObject *runnable; } HMsg;
+#define HQCAP 64
+static HMsg g_hq[HQCAP];
+static int g_hqCount = 0;
+static pthread_mutex_t g_hqLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_hqCond = PTHREAD_COND_INITIALIZER;
+static int g_handler_dispatch_count = 0;
+static char g_handler_last_thread[64] = "main";
+static long long g_handler_last_ts = 0;
+static int g_handler_last_id = 0;
+static int g_worker_started = 0;
+
+static long long nowMs(void) { struct timespec ts; clock_gettime(CLOCK_REALTIME,&ts); return (long long)ts.tv_sec*1000 + ts.tv_nsec/1000000; }
+
+static void *handler_worker(void *arg) {
+    (void)arg;
+    snprintf(g_handler_last_thread, sizeof(g_handler_last_thread), "worker");
+    while (1) {
+        pthread_mutex_lock(&g_hqLock);
+        while (g_hqCount == 0) pthread_cond_wait(&g_hqCond, &g_hqLock);
+        /* find earliest due */
+        int idx = 0;
+        for (int i=1;i<g_hqCount;i++) if (g_hq[i].dueMs < g_hq[idx].dueMs) idx=i;
+        long long due = g_hq[idx].dueMs;
+        long long wait = due - nowMs();
+        if (wait > 0) {
+            struct timespec ts; ts.tv_sec = wait/1000; ts.tv_nsec = (wait%1000)*1000000L;
+            pthread_cond_timedwait(&g_hqCond, &g_hqLock, &ts);
+            /* re-check */
+            if (g_hqCount==0) { pthread_mutex_unlock(&g_hqLock); continue; }
+            idx=0; for(int i=1;i<g_hqCount;i++) if(g_hq[i].dueMs<g_hq[idx].dueMs) idx=i;
+            if (g_hq[idx].dueMs > nowMs()) { pthread_mutex_unlock(&g_hqLock); continue; }
+        }
+        int id = g_hq[idx].id;
+        ApakJObject *r = g_hq[idx].runnable;
+        /* remove */
+        for (int i=idx;i<g_hqCount-1;i++) g_hq[i]=g_hq[i+1];
+        g_hqCount--;
+        pthread_mutex_unlock(&g_hqLock);
+        if (r) apak_jniCallMethod(NULL, r, "run", "()V", NULL, NULL);
+        g_handler_dispatch_count++;
+        g_handler_last_id = id;
+        g_handler_last_ts = nowMs();
+        snprintf(g_handler_last_thread, sizeof(g_handler_last_thread), "worker");
+    }
+    return NULL;
+}
+
+static void ensure_worker(void) {
+    if (g_worker_started) return;
+    g_worker_started = 1;
+    pthread_t t; pthread_create(&t, NULL, handler_worker, NULL);
+    pthread_detach(t);
+}
+
+ANDROIDRT_EXPORT void androidrt_handler_post(ApakJObject *r, int id) {
+    ensure_worker();
+    pthread_mutex_lock(&g_hqLock);
+    if (g_hqCount < HQCAP) { g_hq[g_hqCount].dueMs = nowMs(); g_hq[g_hqCount].id = id; g_hq[g_hqCount].runnable = r; g_hqCount++; }
+    pthread_cond_signal(&g_hqCond);
+    pthread_mutex_unlock(&g_hqLock);
+}
+
+ANDROIDRT_EXPORT void androidrt_handler_postDelayed(ApakJObject *r, int id, int delayMs) {
+    ensure_worker();
+    pthread_mutex_lock(&g_hqLock);
+    if (g_hqCount < HQCAP) { g_hq[g_hqCount].dueMs = nowMs() + delayMs; g_hq[g_hqCount].id = id; g_hq[g_hqCount].runnable = r; g_hqCount++; }
+    pthread_cond_signal(&g_hqCond);
+    pthread_mutex_unlock(&g_hqLock);
+}
+
+ANDROIDRT_EXPORT int androidrt_handler_dispatchCount(void) { return g_handler_dispatch_count; }
+ANDROIDRT_EXPORT const char *androidrt_handler_lastThread(void) { return g_handler_last_thread; }
+ANDROIDRT_EXPORT long long androidrt_handler_lastTs(void) { return g_handler_last_ts; }
+ANDROIDRT_EXPORT int androidrt_handler_lastId(void) { return g_handler_last_id; }
+
 typedef struct { int measuredW, measuredH; int left,top,right,bottom; int needsLayout; } RtView;
 typedef struct { RtView base; RtView **children; int childCount, childCap; } RtViewGroup;
 
@@ -238,7 +315,20 @@ static void rt_view_requestLayout(RtView *v) { if(v) v->needsLayout=1; }
 static void rt_view_invalidate(RtView *v) { if(v) v->needsLayout=1; }
 static void rt_viewgroup_add(RtViewGroup *g, RtView *c) { if(!g||!c) return; if(g->childCount==g->childCap){g->childCap=g->childCap?g->childCap*2:4; g->children=realloc(g->children,g->childCap*sizeof(RtView*));} g->children[g->childCount++]=c; }
 static void rt_viewgroup_measure(RtViewGroup *g, int w, int h) { if(!g) return; for(int i=0;i<g->childCount;i++) rt_view_measure(g->children[i], w/g->childCount, h); rt_view_measure(&g->base, w, h); }
-static void rt_viewgroup_layout(RtViewGroup *g, int l, int t, int r, int b) { if(!g) return; rt_view_layout(&g->base,l,t,r,b); int x=l; for(int i=0;i<g->childCount;i++){ int cw=(r-l)/g->childCount; rt_view_layout(g->children[i], x, t, x+cw, b); x+=cw; } }
+static void rt_viewgroup_layout(RtViewGroup *g, int l, int t, int r, int b) { if(!g) return; rt_view_layout(&g->base,l,t,r,b); int x=l; for(int i=0;i<g->childCount;i++){ int cw=(r-l)/ (g->childCount?g->childCount:1); rt_view_layout(g->children[i], x, t, x+cw, b); x+=cw; } }
+
+/* Java View <-> native RtView binding */
+#define JVIEW_CAP 1024
+static void *jview_keys[JVIEW_CAP];
+static RtViewGroup *jview_vals[JVIEW_CAP];
+static int jview_n = 0;
+static RtViewGroup *jview_get(void *jo) {
+    for (int i=0;i<jview_n;i++) if (jview_keys[i]==jo) return jview_vals[i];
+    if (jview_n>=JVIEW_CAP) return NULL;
+    RtViewGroup *g = rt_viewgroup_new();
+    jview_keys[jview_n]=jo; jview_vals[jview_n]=g; jview_n++;
+    return g;
+}
 
 ANDROIDRT_EXPORT void *androidrt_view_new(void) { return rt_view_new(); }
 ANDROIDRT_EXPORT void *androidrt_viewgroup_new(void) { return rt_viewgroup_new(); }
@@ -254,9 +344,23 @@ ANDROIDRT_EXPORT int androidrt_view_measuredH(void *v) { return v?((RtView*)v)->
 ANDROIDRT_EXPORT int androidrt_view_left(void *v) { return v?((RtView*)v)->left:0; }
 ANDROIDRT_EXPORT int androidrt_view_right(void *v) { return v?((RtView*)v)->right:0; }
 ANDROIDRT_EXPORT int androidrt_view_needsLayout(void *v) { return v?((RtView*)v)->needsLayout:0; }
+static void jview_draw_tree(RtViewGroup *g, int depth);
+ANDROIDRT_EXPORT void androidrt_jview_draw(void *javaView) { RtViewGroup *g = jview_get(javaView); androidrt_canvas_drawColor(0xFF000000u); jview_draw_tree(g, 0); }
+ANDROIDRT_EXPORT void androidrt_jview_addView(void *parent, void *child) { RtViewGroup *p = jview_get(parent); RtViewGroup *c = jview_get(child); rt_viewgroup_add(p, &c->base); }
+ANDROIDRT_EXPORT void androidrt_jview_measure(void *v, int w, int h) { RtViewGroup *g = jview_get(v); rt_viewgroup_measure(g, w, h); }
+ANDROIDRT_EXPORT void androidrt_jview_layout(void *v, int l, int t, int r, int b) { RtViewGroup *g = jview_get(v); rt_viewgroup_layout(g, l, t, r, b); }
 
 static uint32_t g_bmp[64*64];
-static int g_bmp_w = 0, g_bmp_h = 0;
+ static int g_bmp_w = 0, g_bmp_h = 0;
+
+ typedef struct { int w, h; uint32_t *px; int recycled; } BmpState;
+ static void bmp_free(void *p) { BmpState *b = (BmpState*)p; if (b) { free(b->px); free(b); } }
+ static BmpState *bmp_of(ApakJObject *o) {
+    if (!o) return NULL;
+    BmpState *b = (BmpState*)apak_jniPayload(o);
+    if (!b) { b = calloc(1, sizeof *b); if (b) { b->w = g_bmp_w > 0 ? g_bmp_w : 1; b->h = g_bmp_h > 0 ? g_bmp_h : 1; b->px = calloc((size_t)b->w*b->h, sizeof(uint32_t)); for (int i=0;i<b->w*b->h;i++) if (b->px) b->px[i]=0xFFFF0000u; apak_jniSetPayload(o, b, bmp_free); } }
+    return b;
+ }
 static ApakJObject *g_bitmap = NULL;
 static ApakJObject *keep_bitmap(void) { return keep(&g_bitmap, "android/graphics/Bitmap"); }
 
@@ -383,15 +487,136 @@ IMPL(surface_unlockCanvasAndPost) { (void)c; }
  * path: Bitmap pixel access and text rasterization are out of scope. */
 
 
-IMPL(handler_post) { ApakJObject *r = (ApakJObject *)c->args[0].l; if (r) apak_jniCallMethod(NULL, r, "run", "()V", NULL, NULL); RETZ(1); }
+IMPL(handler_post) { ApakJObject *r = (ApakJObject *)c->args[0].l; long delay = (c->nargs > 1) ? (long)c->args[1].j : 0; if (delay > 0) androidrt_handler_postDelayed(r, 1, (int)delay); else androidrt_handler_post(r, 1); RETZ(1); }
 IMPL(handler_sendMessage) { ApakJObject *m = (ApakJObject *)c->args[0].l; (void)m; RETZ(1); }
 
 IMPL(surfaceHolder_addCallback) { ApakJObject *cb = (ApakJObject *)c->args[0].l; if (cb && g_surfaceCallbackCount < MAX_SURFACE_CALLBACKS) { g_surfaceCallbacks[g_surfaceCallbackCount++] = cb; } }
 IMPL(surfaceHolder_removeCallback) { ApakJObject *cb = (ApakJObject *)c->args[0].l; for (int i=0;i<g_surfaceCallbackCount;i++) { if (g_surfaceCallbacks[i]==cb) { for (int j=i;j<g_surfaceCallbackCount-1;j++) g_surfaceCallbacks[j]=g_surfaceCallbacks[j+1]; g_surfaceCallbacks[--g_surfaceCallbackCount]=NULL; break; } } }
 
-IMPL(bitmap_createBitmap) { int w=(int)c->args[0].i, h=(int)c->args[1].i; if (w<1) w=1; if (h<1) h=1; if (w>64) w=64; if (h>64) h=64; g_bmp_w=w; g_bmp_h=h; for (int i=0;i<w*h;i++) g_bmp[i]=0xFFFF0000u; RETO(keep_bitmap()); }
-IMPL(canvas_drawBitmap) { int x=(int)c->args[1].f, y=(int)c->args[2].f; if (g_bmp_w<=0||g_bmp_h<=0) return; for (int by=0;by<g_bmp_h;by++) for (int bx=0;bx<g_bmp_w;bx++) { int px=x+bx, py=y+by; if (px>=0 && py>=0 && px<g_fb_w && py<g_fb_h) g_fb[py*g_fb_w+px]=g_bmp[by*g_bmp_w+bx]; } }
+IMPL(bitmap_createBitmap) {
+    int w = 0, h = 0;
+    ApakJObject *srcArr = NULL; int offset = 0, stride = 0;
+    if (c->nargs >= 4 && c->args[0].l) {
+        /* createBitmap(int[] pixels, int width, int height, Config) or (pixels, offset, stride, width, height, Config) */
+        ApakJObject *o = (ApakJObject*)c->args[0].l;
+        int len = 0, et = 0;
+        void *data = apak_jniArrayData(o, &len, &et);
+        if (data) { srcArr = o; 
+            if (c->nargs >= 6) { offset = c->args[1].i; stride = c->args[2].i; w = c->args[3].i; h = c->args[4].i; }
+            else { w = c->args[1].i; h = c->args[2].i; stride = w; offset = 0; }
+        }
+    }
+    if (w < 1) { w = (c->nargs >= 2) ? (int)c->args[0].i : 1; }
+    if (h < 1) { h = (c->nargs >= 3 && !srcArr) ? (int)c->args[1].i : (h < 1 ? 1 : h); }
+    if (w < 1) w = 1; if (h < 1) h = 1;
+    if (w > 256) w = 256; if (h > 256) h = 256;
+    ApakJObject *o = apak_jniNewInstance("android/graphics/Bitmap");
+    if (!o) { RETO(NULL); return; }
+    BmpState *b = calloc(1, sizeof *b);
+    b->w = w; b->h = h; b->px = calloc((size_t)w*h, sizeof(uint32_t));
+    for (int i = 0; i < w*h; i++) if (b->px) b->px[i] = 0xFFFF0000u;
+    if (srcArr) {
+        int len = 0, et = 0;
+        int *data = (int*)apak_jniArrayData(srcArr, &len, &et);
+        if (data) {
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                int idx = offset + y*stride + x;
+                if (idx >= 0 && idx < len) b->px[y*w+x] = (uint32_t)data[idx];
+            }
+        }
+    }
+    apak_jniSetPayload(o, b, bmp_free);
+    /* keep legacy global in sync for C smoke path */
+    g_bmp_w = w < 64 ? w : 64; g_bmp_h = h < 64 ? h : 64;
+    for (int i = 0; i < g_bmp_w*g_bmp_h; i++) g_bmp[i] = b->px[i];
+    RETO(o);
+}
+IMPL(bitmap_getWidth) { BmpState *b = bmp_of(c->self); RETI(b ? b->w : 0); }
+IMPL(bitmap_getHeight) { BmpState *b = bmp_of(c->self); RETI(b ? b->h : 0); }
+IMPL(bitmap_getPixel) { BmpState *b = bmp_of(c->self); int x = (int)c->args[0].i, y = (int)c->args[1].i; if (!b || !b->px || x<0 || y<0 || x>=b->w || y>=b->h) { RETI(0); return; } RETI((int32_t)b->px[y*b->w+x]); }
+IMPL(bitmap_setPixel) { BmpState *b = bmp_of(c->self); int x=(int)c->args[0].i, y=(int)c->args[1].i, col=(int)c->args[2].i; if (!b||!b->px||x<0||y<0||x>=b->w||y>=b->h) return; b->px[y*b->w+x]=(uint32_t)col; }
+IMPL(bitmap_eraseColor) { BmpState *b = bmp_of(c->self); int col = (int)c->args[0].i; if (!b||!b->px) return; for (int i=0;i<b->w*b->h;i++) b->px[i]=(uint32_t)col; }
+IMPL(bitmap_recycle) { BmpState *b = (BmpState*)apak_jniPayload(c->self); if (b) { free(b->px); b->px=NULL; b->recycled=1; } }
+IMPL(bitmap_isRecycled) { BmpState *b = (BmpState*)apak_jniPayload(c->self); RETZ(b ? b->recycled : 0); }
+IMPL(bitmap_copyPixelsToBuffer) {
+    BmpState *b = bmp_of(c->self);
+    ApakJObject *buf = (ApakJObject*)c->args[0].l;
+    if (!b || !b->px || !buf) return;
+    int len = 0, et = 0;
+    void *data = apak_jniArrayData(buf, &len, &et);
+    if (data) {
+        int n = b->w*b->h;
+        if (n > len) n = len;
+        memcpy(data, b->px, (size_t)n * sizeof(uint32_t));
+    }
+}
+IMPL(bitmap_copyPixelsFromBuffer) {
+    BmpState *b = bmp_of(c->self);
+    ApakJObject *buf = (ApakJObject*)c->args[0].l;
+    if (!b || !b->px || !buf) return;
+    int len = 0, et = 0;
+    void *data = apak_jniArrayData(buf, &len, &et);
+    if (data) {
+        int n = b->w*b->h;
+        if (n > len) n = len;
+        memcpy(b->px, data, (size_t)n * sizeof(uint32_t));
+    }
+}
+IMPL(canvas_drawBitmap) {
+    ApakJObject *bmp = (ApakJObject*)c->args[0].l;
+    BmpState *b = bmp ? (BmpState*)apak_jniPayload(bmp) : NULL;
+    if (!b) b = bmp_of(bmp);
+    int x = (int)c->args[1].f, y = (int)c->args[2].f;
+    if (!b || !b->px) { /* fallback to legacy global */
+        if (g_bmp_w<=0||g_bmp_h<=0) return;
+        for (int by=0;by<g_bmp_h;by++) for (int bx=0;bx<g_bmp_w;bx++) { int px=x+bx, py=y+by; if (px>=0 && py>=0 && px<g_fb_w && py<g_fb_h) g_fb[py*g_fb_w+px]=g_bmp[by*g_bmp_w+bx]; }
+        return;
+    }
+    for (int by=0;by<b->h;by++) for (int bx=0;bx<b->w;bx++) { int px=x+bx, py=y+by; if (px>=0 && py>=0 && px<g_fb_w && py<g_fb_h) g_fb[py*g_fb_w+px]=b->px[by*b->w+bx]; }
+}
 IMPL(canvas_drawText) { const char *s = c->args[0].l ? apak_jniStringUtf((ApakJObject*)c->args[0].l) : NULL; int x=(int)c->args[1].f, y=(int)c->args[2].f; if (!s) return; for (int i=0; s[i]; i++) { for (int by=0;by<8;by++) for (int bx=0;bx<8;bx++) { int px=x+i*8+bx, py=y+by; if (px>=0 && py>=0 && px<g_fb_w && py<g_fb_h) g_fb[py*g_fb_w+px]=0xFFFFFFFFu; } } }
+
+static void jview_draw_tree(RtViewGroup *g, int depth) {
+    if (!g) return;
+    int l=g->base.left, t=g->base.top, r=g->base.right, b=g->base.bottom;
+    if (r<=l || b<=t) { l=0;t=0;r=320;b=240; }
+    unsigned col = 0xFF204060u + (depth*0x00102040u);
+    androidrt_canvas_drawRect(l, t, r, b, col);
+    for (int i=0;i<g->childCount;i++) jview_draw_tree((RtViewGroup*)g->children[i], depth+1);
+    if (g->childCount==0) androidrt_canvas_drawText("View", l+4, t+14);
+}
+IMPL(view_addView) {
+    RtViewGroup *parent = jview_get(c->self);
+    /* child is c->args[0].l (JObject*) */
+    RtViewGroup *child = jview_get((void*)(uintptr_t)c->args[0].l);
+    rt_viewgroup_add(parent, &child->base);
+}
+IMPL(view_removeView) {
+    /* no-op for now: keep childCount */
+    (void)c;
+}
+IMPL(view_draw) {
+    RtViewGroup *g = jview_get(c->self);
+    /* reset framebuffer to black first */
+    androidrt_canvas_drawColor(0xFF000000u);
+    jview_draw_tree(g, 0);
+}
+IMPL(view_measure) {
+    RtViewGroup *g = jview_get(c->self);
+    int w = c->nargs>0 ? (int)c->args[0].i : 320;
+    int h = c->nargs>1 ? (int)c->args[1].i : 240;
+    if (w<=0) w=320; if (h<=0) h=240;
+    rt_viewgroup_measure(g, w, h);
+}
+IMPL(view_layout) {
+    RtViewGroup *g = jview_get(c->self);
+    int l=0,t=0,r=320,b=240;
+    if (c->nargs>=4) { l=(int)c->args[0].i; t=(int)c->args[1].i; r=(int)c->args[2].i; b=(int)c->args[3].i; }
+    if (r<=l) r=l+320; if (b<=t) b=t+240;
+    rt_viewgroup_layout(g, l, t, r, b);
+}
+IMPL(view_requestLayout) { RtViewGroup *g = jview_get(c->self); rt_view_requestLayout(&g->base); }
+IMPL(view_invalidate) { RtViewGroup *g = jview_get(c->self); rt_view_invalidate(&g->base); }
 
 IMPL(obj_init) { (void)c; }
 IMPL(obj_getClass) { RETO((ApakJObject *)apak_jniClassOf(c->self)); }
@@ -6877,6 +7102,7 @@ static const ApakJMethodDef kRandom[] = {
     M("nextFloat", "()F", random_nextFloat), M("nextBoolean", "()Z", random_nextBoolean),
     END,
 };
+
 static const ApakJMethodDef kExecutors[] = {
     S("newFixedThreadPool", "(I)Ljava/util/concurrent/ExecutorService;", obj_ret_self),
     S("newSingleThreadExecutor", "()Ljava/util/concurrent/ExecutorService;", obj_ret_self),
@@ -8399,6 +8625,15 @@ static const ApakJMethodDef kWindow[] = {
     M("setContentView", "(I)V", obj_noop), END,
 };
 static const ApakJMethodDef kView[] = {
+    M("draw", "(Landroid/graphics/Canvas;)V", view_draw),
+    M("measure", "(II)V", view_measure), M("onMeasure", "(II)V", view_measure),
+    M("layout", "(IIII)V", view_layout), M("onLayout", "(ZIIII)V", view_layout),
+    M("requestLayout", "()V", view_requestLayout), M("invalidate", "()V", view_invalidate),
+    M("addView", "(Landroid/view/View;)V", view_addView),
+    M("addView", "(Landroid/view/View;I)V", view_addView),
+    M("addView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", view_addView),
+    M("removeView", "(Landroid/view/View;)V", view_removeView),
+    M("removeAllViews", "()V", view_removeView),
     M("setSystemUiVisibility", "(I)V", obj_noop), M("getSystemUiVisibility", "()I", disp_zero),
     M("getWidth", "()I", view_width), M("getHeight", "()I", view_height),
     M("getRootView", "()Landroid/view/View;", view_self), M("requestFocus", "()Z", act_true),
@@ -8410,11 +8645,13 @@ static const ApakJMethodDef kBitmap[] = {
     S("createBitmap", "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;", bitmap_createBitmap),
     S("createBitmap", "([IIILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;", bitmap_createBitmap),
     S("createBitmap", "(IIILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;", bitmap_createBitmap),
-    M("getWidth", "()I", disp_zero), M("getHeight", "()I", disp_zero),
+    M("getWidth", "()I", bitmap_getWidth), M("getHeight", "()I", bitmap_getHeight),
+    M("getPixel", "(II)I", bitmap_getPixel), M("setPixel", "(III)V", bitmap_setPixel),
+    M("eraseColor", "(I)V", bitmap_eraseColor),
+    M("recycle", "()V", bitmap_recycle), M("isRecycled", "()Z", bitmap_isRecycled),
     M("getConfig", "()Landroid/graphics/Bitmap$Config;", ret_null),
-    M("copyPixelsToBuffer", "(Ljava/nio/Buffer;)V", obj_noop),
-    M("copyPixelsFromBuffer", "(Ljava/nio/Buffer;)V", obj_noop),
-    M("recycle", "()V", obj_noop), M("isRecycled", "()Z", disp_zero),
+    M("copyPixelsToBuffer", "(Ljava/nio/Buffer;)V", bitmap_copyPixelsToBuffer),
+    M("copyPixelsFromBuffer", "(Ljava/nio/Buffer;)V", bitmap_copyPixelsFromBuffer),
     M("<init>", "()V", obj_noop), END,
 };
 static const ApakJMethodDef kCanvas[] = {
@@ -11269,6 +11506,7 @@ static const ApakJClassDef kBase[] = {
     { "java/lang/Float", "java/lang/Number", kFloat, kValueF },
     { "java/lang/Math", "java/lang/Object", kMath, kMathFields },
     { "java/util/Random", "java/lang/Object", kRandom, NULL },
+
     { "java/util/concurrent/Executors", "java/lang/Object", kExecutors, NULL },
     { "java/util/concurrent/ExecutorService", "java/lang/Object", kExecutorService, NULL },
     { "java/util/concurrent/Future", "java/lang/Object", kFuture, NULL },
@@ -11372,6 +11610,1146 @@ static const ApakJClassDef kBase[] = {
     { "java/io/File", "java/lang/Object", kFile, NULL },
     { "java/nio/Buffer", "java/lang/Object", NULL, NULL },
     { "java/nio/ByteBuffer", "java/nio/Buffer", kBuffer, NULL },
+    { "java/nio/CharBuffer", "java/nio/Buffer", kBuffer, NULL },
+    { "java/nio/IntBuffer", "java/nio/Buffer", kBuffer, NULL },
+    { "java/nio/FloatBuffer", "java/nio/Buffer", kBuffer, NULL },
+    { "java/nio/DoubleBuffer", "java/nio/Buffer", kBuffer, NULL },
+    { "java/nio/ShortBuffer", "java/nio/Buffer", kBuffer, NULL },
+    { "java/nio/LongBuffer", "java/nio/Buffer", kBuffer, NULL },
+    { "java/lang/reflect/Method", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Field", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Constructor", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Modifier", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Array", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Proxy", "java/lang/Object", kObject, NULL },
+    { "java/lang/annotation/Annotation", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/atomic/AtomicInteger", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/atomic/AtomicLong", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/atomic/AtomicBoolean", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/locks/ReentrantLock", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/ConcurrentHashMap", "java/util/AbstractMap", kHashMap, NULL },
+    /* Additional Android/Java classes */
+    { "android/app/AlertDialog", "android/app/Dialog", kObject, NULL },
+    { "android/app/Dialog", "java/lang/Object", kObject, NULL },
+    { "android/app/ProgressDialog", "android/app/AlertDialog", kObject, NULL },
+    { "android/widget/Toast", "java/lang/Object", kObject, NULL },
+    { "android/widget/PopupWindow", "java/lang/Object", kObject, NULL },
+    { "android/widget/ListView", "android/widget/AbsListView", kObject, NULL },
+    { "android/widget/AbsListView", "android/widget/AdapterView", kObject, NULL },
+    { "android/widget/AdapterView", "android/view/ViewGroup", kObject, NULL },
+    { "android/widget/GridView", "android/widget/AbsListView", kObject, NULL },
+    { "android/widget/Spinner", "android/widget/AbsSpinner", kObject, NULL },
+    { "android/widget/AbsSpinner", "android/widget/AdapterView", kObject, NULL },
+    { "android/widget/SeekBar", "android/widget/ProgressBar", kObject, NULL },
+    { "android/widget/RatingBar", "android/widget/AbsSeekBar", kObject, NULL },
+    { "android/widget/AbsSeekBar", "android/widget/ProgressBar", kObject, NULL },
+    { "android/widget/CompoundButton", "android/widget/Button", kObject, NULL },
+    { "android/widget/CheckBox", "android/widget/CompoundButton", kObject, NULL },
+    { "android/widget/RadioButton", "android/widget/CompoundButton", kObject, NULL },
+    { "android/widget/ToggleButton", "android/widget/CompoundButton", kObject, NULL },
+    { "android/widget/Switch", "android/widget/CompoundButton", kObject, NULL },
+    { "android/widget/EditText", "android/widget/TextView", kObject, NULL },
+    { "android/widget/AutoCompleteTextView", "android/widget/EditText", kObject, NULL },
+    { "android/widget/MultiAutoCompleteTextView", "android/widget/AutoCompleteTextView", kObject, NULL },
+    { "android/widget/Chronometer", "android/widget/TextView", kObject, NULL },
+    { "android/widget/TextClock", "android/widget/TextView", kObject, NULL },
+    { "android/widget/AnalogClock", "android/view/View", kObject, NULL },
+    { "android/widget/DigitalClock", "android/widget/TextView", kObject, NULL },
+    { "android/widget/DatePicker", "android/widget/FrameLayout", kObject, NULL },
+    { "android/widget/TimePicker", "android/widget/FrameLayout", kObject, NULL },
+    { "android/widget/NumberPicker", "android/widget/LinearLayout", kObject, NULL },
+    { "android/widget/CalendarView", "android/view/View", kObject, NULL },
+    { "android/widget/ScrollView", "android/widget/FrameLayout", kObject, NULL },
+    { "android/widget/HorizontalScrollView", "android/widget/FrameLayout", kObject, NULL },
+    { "android/widget/NestedScrollView", "android/widget/FrameLayout", kObject, NULL },
+    { "android/widget/ViewPager", "android/view/ViewGroup", kObject, NULL },
+    { "android/support/v4/view/ViewPager", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/viewpager/widget/ViewPager", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/viewpager2/widget/ViewPager2", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/recyclerview/widget/RecyclerView", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/recyclerview/widget/RecyclerView$Adapter", "java/lang/Object", kObject, NULL },
+    { "androidx/recyclerview/widget/RecyclerView$ViewHolder", "java/lang/Object", kObject, NULL },
+    { "androidx/recyclerview/widget/LinearLayoutManager", "java/lang/Object", kObject, NULL },
+    { "androidx/constraintlayout/widget/ConstraintLayout", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/cardview/widget/CardView", "android/widget/FrameLayout", kObject, NULL },
+    { "androidx/appcompat/widget/Toolbar", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/appcompat/app/AppCompatActivity", "android/app/Activity", kObject, NULL },
+    { "androidx/fragment/app/Fragment", "java/lang/Object", kObject, NULL },
+    { "androidx/fragment/app/FragmentActivity", "android/app/Activity", kObject, NULL },
+    { "androidx/fragment/app/FragmentManager", "java/lang/Object", kObject, NULL },
+    { "androidx/lifecycle/ViewModel", "java/lang/Object", kObject, NULL },
+    { "androidx/lifecycle/LiveData", "java/lang/Object", kObject, NULL },
+    { "androidx/lifecycle/MutableLiveData", "androidx/lifecycle/LiveData", kObject, NULL },
+    { "androidx/lifecycle/ViewModelProvider", "java/lang/Object", kObject, NULL },
+    { "androidx/room/RoomDatabase", "java/lang/Object", kObject, NULL },
+    { "android/arch/lifecycle/ViewModel", "java/lang/Object", kObject, NULL },
+    { "kotlin/jvm/internal/Intrinsics", "java/lang/Object", kObject, NULL },
+    { "kotlin/Unit", "java/lang/Object", kObject, NULL },
+    { "kotlin/coroutines/Continuation", "java/lang/Object", kObject, NULL },
+    { "kotlinx/coroutines/CoroutineScope", "java/lang/Object", kObject, NULL },
+    { "org/json/JSONObject", "java/lang/Object", kObject, NULL },
+    { "org/json/JSONArray", "java/lang/Object", kObject, NULL },
+    { "org/json/JSONException", "java/lang/Exception", kObject, NULL },
+    { "java/io/File", "java/lang/Object", kObject, NULL },
+    { "java/io/FileInputStream", "java/io/InputStream", kObject, NULL },
+    { "java/io/FileOutputStream", "java/io/OutputStream", kObject, NULL },
+    { "java/io/BufferedReader", "java/io/Reader", kObject, NULL },
+    { "java/io/BufferedWriter", "java/io/Writer", kObject, NULL },
+    { "java/io/InputStreamReader", "java/io/Reader", kObject, NULL },
+    { "java/io/OutputStreamWriter", "java/io/Writer", kObject, NULL },
+    { "java/io/StringReader", "java/io/Reader", kObject, NULL },
+    { "java/io/StringReader", "java/io/Reader", kObject, NULL },
+    { "java/io/ByteArrayInputStream", "java/io/InputStream", kObject, NULL },
+    { "java/io/DataOutputStream", "java/io/FilterOutputStream", kObject, NULL },
+    { "java/io/ObjectInputStream", "java/io/InputStream", kObject, NULL },
+    { "java/io/ObjectOutputStream", "java/io/OutputStream", kObject, NULL },
+    { "java/io/PrintWriter", "java/io/Writer", kObject, NULL },
+    { "java/io/RandomAccessFile", "java/lang/Object", kObject, NULL },
+    { "java/util/zip/ZipFile", "java/lang/Object", kObject, NULL },
+    { "java/util/zip/ZipEntry", "java/lang/Object", kObject, NULL },
+    { "java/util/zip/GZIPInputStream", "java/util/zip/InflaterInputStream", kObject, NULL },
+    { "java/util/zip/InflaterInputStream", "java/io/FilterInputStream", kObject, NULL },
+    { "java/util/zip/DeflaterOutputStream", "java/io/FilterOutputStream", kObject, NULL },
+    { "java/security/MessageDigest", "java/lang/Object", kObject, NULL },
+    { "java/security/DigestInputStream", "java/io/FilterInputStream", kObject, NULL },
+    { "javax/crypto/Cipher", "java/lang/Object", kObject, NULL },
+    { "javax/crypto/Mac", "java/lang/Object", kObject, NULL },
+    { "javax/crypto/spec/SecretKeySpec", "java/lang/Object", kObject, NULL },
+    { "java/net/HttpURLConnection", "java/net/URLConnection", kObject, NULL },
+    { "java/net/URL", "java/lang/Object", kObject, NULL },
+    { "java/net/URI", "java/lang/Object", kObject, NULL },
+    { "java/net/Socket", "java/lang/Object", kObject, NULL },
+    { "javax/net/ssl/HttpsURLConnection", "java/net/HttpURLConnection", kObject, NULL },
+    { "android/os/Handler", "java/lang/Object", kObject, NULL },
+    { "android/os/Looper", "java/lang/Object", kObject, NULL },
+    { "android/os/Message", "java/lang/Object", kObject, NULL },
+    { "android/os/MessageQueue", "java/lang/Object", kObject, NULL },
+    { "android/view/Choreographer", "java/lang/Object", kObject, NULL },
+    { "android/view/animation/Animation", "java/lang/Object", kObject, NULL },
+    { "android/animation/Animator", "java/lang/Object", kObject, NULL },
+    { "android/animation/ValueAnimator", "android/animation/Animator", kObject, NULL },
+    { "android/animation/ObjectAnimator", "android/animation/ValueAnimator", kObject, NULL },
+    { "android/animation/AnimatorSet", "android/animation/Animator", kObject, NULL },
+    { "android/graphics/PorterDuff", "java/lang/Object", kObject, NULL },
+    { "android/graphics/PorterDuff$Mode", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Paint$Style", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Paint$Align", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Path$Direction", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Region$Op", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Matrix$ScaleToFit", "java/lang/Enum", kObject, NULL },
+    { "android/text/TextUtils", "java/lang/Object", kObject, NULL },
+    { "android/text/SpannableString", "android/text/SpannableStringBuilder", kObject, NULL },
+    { "android/text/SpannableStringBuilder", "java/lang/Object", kObject, NULL },
+    { "android/text/Editable", "java/lang/CharSequence", kObject, NULL },
+    { "android/text/NoCopySpan", "java/lang/Object", kObject, NULL },
+    { "android/text/style/StyleSpan", "java/lang/Object", kObject, NULL },
+    { "android/text/style/ForegroundColorSpan", "java/lang/Object", kObject, NULL },
+    { "android/text/style/BackgroundColorSpan", "java/lang/Object", kObject, NULL },
+    { "android/text/style/UnderlineSpan", "java/lang/Object", kObject, NULL },
+    { "android/text/style/StrikethroughSpan", "java/lang/Object", kObject, NULL },
+    { "android/text/style/AbsoluteSizeSpan", "java/lang/Object", kObject, NULL },
+    { "android/text/style/RelativeSizeSpan", "java/lang/Object", kObject, NULL },
+    { "android/text/style/ImageSpan", "java/lang/Object", kObject, NULL },
+    { "android/text/method/TransformationMethod", "java/lang/Object", kObject, NULL },
+    { "android/text/method/PasswordTransformationMethod", "java/lang/Object", kObject, NULL },
+    { "android/text/method/HideReturnsTransformationMethod", "java/lang/Object", kObject, NULL },
+    { "android/widget/TextView$BufferType", "java/lang/Enum", kObject, NULL },
+    { "android/database/sqlite/SQLiteDatabase", "java/lang/Object", kObject, NULL },
+    { "android/database/sqlite/SQLiteOpenHelper", "java/lang/Object", kObject, NULL },
+    { "android/database/sqlite/SQLiteStatement", "java/lang/Object", kObject, NULL },
+    { "android/database/Cursor", "java/lang/Object", kObject, NULL },
+    { "android/database/ContentObserver", "java/lang/Object", kObject, NULL },
+    { "android/content/ContentProvider", "java/lang/Object", kObject, NULL },
+    { "android/content/ContentResolver", "java/lang/Object", kObject, NULL },
+    { "android/content/ContentValues", "java/lang/Object", kObject, NULL },
+    { "android/net/Uri", "java/lang/Object", kObject, NULL },
+    { "android/provider/MediaStore", "java/lang/Object", kObject, NULL },
+    { "android/provider/ContactsContract", "java/lang/Object", kObject, NULL },
+    { "android/provider/Settings", "java/lang/Object", kObject, NULL },
+    { "android/webkit/WebView", "android/view/View", kObject, NULL },
+    { "android/webkit/WebViewClient", "java/lang/Object", kObject, NULL },
+    { "android/webkit/WebChromeClient", "java/lang/Object", kObject, NULL },
+    { "android/webkit/WebSettings", "java/lang/Object", kObject, NULL },
+    { "android/webkit/JavascriptInterface", "java/lang/annotation/Annotation", kObject, NULL },
+    { "android/opengl/GLES20", "java/lang/Object", kObject, NULL },
+    { "android/opengl/GLSurfaceView", "android/view/SurfaceView", kObject, NULL },
+    { "android/opengl/GLSurfaceView$Renderer", "java/lang/Object", kObject, NULL },
+    { "android/content/res/Resources", "java/lang/Object", kObject, NULL },
+    { "android/content/res/TypedArray", "java/lang/Object", kObject, NULL },
+    { "android/content/res/AssetManager", "java/lang/Object", kObject, NULL },
+    { "android/content/res/Configuration", "java/lang/Object", kObject, NULL },
+    { "android/util/DisplayMetrics", "java/lang/Object", kObject, NULL },
+    { "android/util/Log", "java/lang/Object", kObject, NULL },
+    { "android/util/AttributeSet", "java/lang/Object", kObject, NULL },
+    { "android/util/Xml", "java/lang/Object", kObject, NULL },
+    { "android/view/LayoutInflater", "java/lang/Object", kObject, NULL },
+    { "android/view/Menu", "java/lang/Object", kObject, NULL },
+    { "android/view/MenuItem", "java/lang/Object", kObject, NULL },
+    { "android/view/ContextMenu", "android/view/Menu", kObject, NULL },
+    { "android/view/SubMenu", "android/view/Menu", kObject, NULL },
+    { "android/view/View$OnClickListener", "java/lang/Object", kObject, NULL },
+    { "android/view/View$OnTouchListener", "java/lang/Object", kObject, NULL },
+    { "android/view/ViewGroup$LayoutParams", "java/lang/Object", kObject, NULL },
+    { "android/view/ViewGroup$MarginLayoutParams", "android/view/ViewGroup$LayoutParams", kObject, NULL },
+    { "android/widget/LinearLayout$LayoutParams", "android/view/ViewGroup$MarginLayoutParams", kObject, NULL },
+    { "android/widget/FrameLayout$LayoutParams", "android/view/ViewGroup$MarginLayoutParams", kObject, NULL },
+    { "android/widget/RelativeLayout$LayoutParams", "android/view/ViewGroup$MarginLayoutParams", kObject, NULL },
+    { "android/content/Context", "java/lang/Object", kObject, NULL },
+    { "android/content/ContextWrapper", "android/content/Context", kObject, NULL },
+    { "android/content/ContextThemeWrapper", "android/content/ContextWrapper", kObject, NULL },
+    { "android/app/Activity", "android/content/ContextThemeWrapper", kObject, NULL },
+    { "android/app/Application", "android/content/Context", kObject, NULL },
+    { "android/app/Service", "android/content/ContextWrapper", kObject, NULL },
+    { "android/content/Intent", "java/lang/Object", kObject, NULL },
+    { "android/content/ComponentName", "java/lang/Object", kObject, NULL },
+    { "android/os/Bundle", "java/lang/Object", kObject, NULL },
+    { "android/os/Parcel", "java/lang/Object", kObject, NULL },
+    { "android/os/Parcelable", "java/lang/Object", kObject, NULL },
+    { "android/os/IBinder", "java/lang/Object", kObject, NULL },
+    { "android/preference/Preference", "java/lang/Object", kObject, NULL },
+    { "android/preference/PreferenceActivity", "android/app/Activity", kObject, NULL },
+    { "android/preference/PreferenceFragment", "java/lang/Object", kObject, NULL },
+    { "android/preference/SharedPreferences", "java/lang/Object", kObject, NULL },
+    { "android/content/SharedPreferences", "java/lang/Object", kObject, NULL },
+    { "android/content/SharedPreferences$Editor", "java/lang/Object", kObject, NULL },
+    { "android/content/SharedPreferences$OnSharedPreferenceChangeListener", "java/lang/Object", kObject, NULL },
+    { "android/app/Notification", "java/lang/Object", kObject, NULL },
+    { "android/app/NotificationManager", "java/lang/Object", kObject, NULL },
+    { "android/app/AlarmManager", "java/lang/Object", kObject, NULL },
+    { "android/app/DownloadManager", "java/lang/Object", kObject, NULL },
+    { "android/app/SearchManager", "java/lang/Object", kObject, NULL },
+    { "android/app/KeyguardManager", "java/lang/Object", kObject, NULL },
+    { "android/app/UiModeManager", "java/lang/Object", kObject, NULL },
+    { "android/app/WallpaperManager", "java/lang/Object", kObject, NULL },
+    { "android/app/admin/DevicePolicyManager", "java/lang/Object", kObject, NULL },
+    { "android/hardware/Sensor", "java/lang/Object", kObject, NULL },
+    { "android/hardware/SensorManager", "java/lang/Object", kObject, NULL },
+    { "android/hardware/Camera", "java/lang/Object", kObject, NULL },
+    { "android/hardware/camera2/CameraManager", "java/lang/Object", kObject, NULL },
+    { "android/location/LocationManager", "java/lang/Object", kObject, NULL },
+    { "android/location/Location", "java/lang/Object", kObject, NULL },
+    { "android/bluetooth/BluetoothAdapter", "java/lang/Object", kObject, NULL },
+    { "android/bluetooth/BluetoothDevice", "java/lang/Object", kObject, NULL },
+    { "android/bluetooth/BluetoothSocket", "java/lang/Object", kObject, NULL },
+    { "android/nfc/NfcAdapter", "java/lang/Object", kObject, NULL },
+    { "android/telephony/TelephonyManager", "java/lang/Object", kObject, NULL },
+    { "android/telephony/SmsManager", "java/lang/Object", kObject, NULL },
+    { "android/net/ConnectivityManager", "java/lang/Object", kObject, NULL },
+    { "android/net/NetworkInfo", "java/lang/Object", kObject, NULL },
+    { "android/net/wifi/WifiManager", "java/lang/Object", kObject, NULL },
+    { "android/view/inputmethod/InputMethodManager", "java/lang/Object", kObject, NULL },
+    { "android/view/inputmethod/EditorInfo", "java/lang/Object", kObject, NULL },
+    { "android/text/TextUtils", "java/lang/Object", kObject, NULL },
+    { "android/graphics/BitmapFactory", "java/lang/Object", kObject, NULL },
+    { "android/graphics/BitmapFactory$Options", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Color", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Paint", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Canvas", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Bitmap", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Rect", "java/lang/Object", kObject, NULL },
+    { "android/graphics/RectF", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Path", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Matrix", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Shader", "java/lang/Object", kObject, NULL },
+    { "android/graphics/LinearGradient", "android/graphics/Shader", kObject, NULL },
+    { "android/graphics/RadialGradient", "android/graphics/Shader", kObject, NULL },
+    { "android/graphics/SweepGradient", "android/graphics/Shader", kObject, NULL },
+    { "android/graphics/BitmapShader", "android/graphics/Shader", kObject, NULL },
+    { "android/graphics/ComposeShader", "android/graphics/Shader", kObject, NULL },
+    { "android/graphics/PorterDuffXfermode", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Xfermode", "java/lang/Object", kObject, NULL },
+    { "android/graphics/ColorFilter", "java/lang/Object", kObject, NULL },
+    { "android/graphics/ColorMatrixColorFilter", "android/graphics/ColorFilter", kObject, NULL },
+    { "android/graphics/LightingColorFilter", "android/graphics/ColorFilter", kObject, NULL },
+    { "android/graphics/PorterDuffColorFilter", "android/graphics/ColorFilter", kObject, NULL },
+    { "android/graphics/Typeface", "java/lang/Object", kObject, NULL },
+    { "android/graphics/drawable/Drawable", "java/lang/Object", kObject, NULL },
+    { "android/graphics/drawable/BitmapDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/ColorDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/ShapeDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/GradientDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/StateListDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/AnimationDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/LayerDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/InsetDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/ClipDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/ScaleDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/TransitionDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/RotateDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/NinePatchDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/view/View", "java/lang/Object", kObject, NULL },
+    { "android/view/ViewGroup", "android/view/View", kObject, NULL },
+    { "android/view/SurfaceView", "android/view/View", kObject, NULL },
+    { "android/view/TextureView", "android/view/View", kObject, NULL },
+    { "android/view/ViewStub", "android/view/View", kObject, NULL },
+    { "android/widget/TextView", "android/view/View", kObject, NULL },
+    { "android/widget/Button", "android/widget/TextView", kObject, NULL },
+    { "android/widget/ImageView", "android/view/View", kObject, NULL },
+    { "android/widget/ProgressBar", "android/view/View", kObject, NULL },
+    { "android/widget/SeekBar", "android/widget/ProgressBar", kObject, NULL },
+    { "android/widget/LinearLayout", "android/view/ViewGroup", kObject, NULL },
+    { "android/widget/FrameLayout", "android/view/ViewGroup", kObject, NULL },
+    { "android/widget/RelativeLayout", "android/view/ViewGroup", kObject, NULL },
+    { "android/widget/ConstraintLayout", "android/view/ViewGroup", kObject, NULL },
+    { "android/widget/ScrollView", "android/widget/FrameLayout", kObject, NULL },
+    { "android/widget/HorizontalScrollView", "android/widget/FrameLayout", kObject, NULL },
+    { "android/widget/ListView", "android/widget/AbsListView", kObject, NULL },
+    { "android/widget/GridView", "android/widget/AbsListView", kObject, NULL },
+    { "android/widget/Spinner", "android/widget/AbsSpinner", kObject, NULL },
+    { "android/widget/EditText", "android/widget/TextView", kObject, NULL },
+    { "android/widget/CheckBox", "android/widget/CompoundButton", kObject, NULL },
+    { "android/widget/RadioButton", "android/widget/CompoundButton", kObject, NULL },
+    { "android/widget/Switch", "android/widget/CompoundButton", kObject, NULL },
+    { "android/widget/ToggleButton", "android/widget/CompoundButton", kObject, NULL },
+    { "android/widget/RatingBar", "android/widget/AbsSeekBar", kObject, NULL },
+    { "android/widget/DatePicker", "android/widget/FrameLayout", kObject, NULL },
+    { "android/widget/TimePicker", "android/widget/FrameLayout", kObject, NULL },
+    { "android/widget/NumberPicker", "android/widget/LinearLayout", kObject, NULL },
+    { "android/widget/Chronometer", "android/widget/TextView", kObject, NULL },
+    { "android/widget/TextClock", "android/widget/TextView", kObject, NULL },
+    { "android/widget/AnalogClock", "android/view/View", kObject, NULL },
+    { "android/widget/DigitalClock", "android/widget/TextView", kObject, NULL },
+    { "android/widget/Toast", "java/lang/Object", kObject, NULL },
+    { "android/widget/PopupWindow", "java/lang/Object", kObject, NULL },
+    { "android/widget/ViewPager", "android/view/ViewGroup", kObject, NULL },
+    { "android/widget/SearchView", "android/widget/LinearLayout", kObject, NULL },
+    { "android/widget/VideoView", "android/view/SurfaceView", kObject, NULL },
+    { "android/widget/MediaController", "android/widget/FrameLayout", kObject, NULL },
+    { "android/widget/TabHost", "android/widget/FrameLayout", kObject, NULL },
+    { "android/widget/TabWidget", "android/widget/LinearLayout", kObject, NULL },
+    { "android/widget/SlidingDrawer", "android/view/ViewGroup", kObject, NULL },
+    { "android/widget/ZoomButton", "android/widget/ImageButton", kObject, NULL },
+    { "android/widget/ImageButton", "android/widget/ImageView", kObject, NULL },
+    { "android/widget/Gallery", "android/widget/AbsSpinner", kObject, NULL },
+    { "android/widget/AutoCompleteTextView", "android/widget/EditText", kObject, NULL },
+    { "android/widget/MultiAutoCompleteTextView", "android/widget/AutoCompleteTextView", kObject, NULL },
+    { "android/app/AlertDialog", "android/app/Dialog", kObject, NULL },
+    { "android/app/Dialog", "java/lang/Object", kObject, NULL },
+    { "android/app/ProgressDialog", "android/app/AlertDialog", kObject, NULL },
+    { "android/app/Activity", "android/content/ContextThemeWrapper", kObject, NULL },
+    { "android/app/Application", "android/content/Context", kObject, NULL },
+    { "android/app/Service", "android/content/ContextWrapper", kObject, NULL },
+    { "android/app/IntentService", "android/app/Service", kObject, NULL },
+    { "android/app/JobIntentService", "android/app/Service", kObject, NULL },
+    { "android/content/BroadcastReceiver", "java/lang/Object", kObject, NULL },
+    { "android/content/ContentProvider", "java/lang/Object", kObject, NULL },
+    { "android/content/ContentResolver", "java/lang/Object", kObject, NULL },
+    { "android/database/sqlite/SQLiteOpenHelper", "java/lang/Object", kObject, NULL },
+    { "android/database/sqlite/SQLiteDatabase", "java/lang/Object", kObject, NULL },
+    { "android/database/sqlite/SQLiteStatement", "java/lang/Object", kObject, NULL },
+    { "android/database/Cursor", "java/lang/Object", kObject, NULL },
+    { "android/database/MatrixCursor", "android/database/AbstractCursor", kObject, NULL },
+    { "android/database/AbstractCursor", "java/lang/Object", kObject, NULL },
+    { "android/webkit/WebView", "android/view/View", kObject, NULL },
+    { "android/webkit/WebViewClient", "java/lang/Object", kObject, NULL },
+    { "android/webkit/WebChromeClient", "java/lang/Object", kObject, NULL },
+    { "android/webkit/WebSettings", "java/lang/Object", kObject, NULL },
+    { "android/opengl/GLSurfaceView", "android/view/SurfaceView", kObject, NULL },
+    { "android/opengl/GLES20", "java/lang/Object", kObject, NULL },
+    { "android/media/MediaPlayer", "java/lang/Object", kObject, NULL },
+    { "android/media/MediaRecorder", "java/lang/Object", kObject, NULL },
+    { "android/media/AudioManager", "java/lang/Object", kObject, NULL },
+    { "android/media/SoundPool", "java/lang/Object", kObject, NULL },
+    { "android/media/AudioTrack", "java/lang/Object", kObject, NULL },
+    { "android/media/AudioRecord", "java/lang/Object", kObject, NULL },
+    { "android/location/LocationManager", "java/lang/Object", kObject, NULL },
+    { "android/telephony/TelephonyManager", "java/lang/Object", kObject, NULL },
+    { "android/bluetooth/BluetoothAdapter", "java/lang/Object", kObject, NULL },
+    { "android/nfc/NfcAdapter", "java/lang/Object", kObject, NULL },
+    { "android/hardware/SensorManager", "java/lang/Object", kObject, NULL },
+    { "android/hardware/Camera", "java/lang/Object", kObject, NULL },
+    { "android/net/ConnectivityManager", "java/lang/Object", kObject, NULL },
+    { "android/net/wifi/WifiManager", "java/lang/Object", kObject, NULL },
+    { "android/preference/PreferenceManager", "java/lang/Object", kObject, NULL },
+    { "android/content/res/Resources", "java/lang/Object", kObject, NULL },
+    { "android/content/res/AssetManager", "java/lang/Object", kObject, NULL },
+    { "android/content/res/TypedArray", "java/lang/Object", kObject, NULL },
+    { "android/content/res/Configuration", "java/lang/Object", kObject, NULL },
+    { "android/util/DisplayMetrics", "java/lang/Object", kObject, NULL },
+    { "android/view/LayoutInflater", "java/lang/Object", kObject, NULL },
+    { "android/view/WindowManager", "java/lang/Object", kObject, NULL },
+    { "android/view/Window", "java/lang/Object", kObject, NULL },
+    { "android/view/animation/Animation", "java/lang/Object", kObject, NULL },
+    { "android/view/animation/AnimationUtils", "java/lang/Object", kObject, NULL },
+    { "android/view/animation/Interpolator", "java/lang/Object", kObject, NULL },
+    { "android/animation/Animator", "java/lang/Object", kObject, NULL },
+    { "android/animation/ValueAnimator", "android/animation/Animator", kObject, NULL },
+    { "android/animation/ObjectAnimator", "android/animation/ValueAnimator", kObject, NULL },
+    { "android/animation/AnimatorSet", "android/animation/Animator", kObject, NULL },
+    { "android/graphics/Typeface", "java/lang/Object", kObject, NULL },
+    { "android/graphics/BitmapFactory", "java/lang/Object", kObject, NULL },
+    { "android/graphics/BitmapFactory$Options", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Color", "java/lang/Object", kObject, NULL },
+    { "android/text/TextUtils", "java/lang/Object", kObject, NULL },
+    { "android/text/SpannableString", "java/lang/Object", kObject, NULL },
+    { "android/text/SpannableStringBuilder", "java/lang/Object", kObject, NULL },
+    { "android/text/Editable", "java/lang/CharSequence", kObject, NULL },
+    { "android/text/Html", "java/lang/Object", kObject, NULL },
+    { "android/text/format/DateFormat", "java/lang/Object", kObject, NULL },
+    { "android/text/format/DateUtils", "java/lang/Object", kObject, NULL },
+    { "android/os/Handler", "java/lang/Object", kObject, NULL },
+    { "android/os/Looper", "java/lang/Object", kObject, NULL },
+    { "android/os/Message", "java/lang/Object", kObject, NULL },
+    { "android/os/Bundle", "java/lang/Object", kObject, NULL },
+    { "android/os/Parcel", "java/lang/Object", kObject, NULL },
+    { "android/os/Environment", "java/lang/Object", kObject, NULL },
+    { "android/os/Build", "java/lang/Object", kObject, NULL },
+    { "android/os/Build$VERSION", "java/lang/Object", kObject, NULL },
+    { "android/os/Process", "java/lang/Object", kObject, NULL },
+    { "android/os/SystemClock", "java/lang/Object", kObject, NULL },
+    { "android/os/PowerManager", "java/lang/Object", kObject, NULL },
+    { "android/os/Vibrator", "java/lang/Object", kObject, NULL },
+    { "android/os/StorageManager", "java/lang/Object", kObject, NULL },
+    { "android/os/UserManager", "java/lang/Object", kObject, NULL },
+    { "android/os/WorkManager", "java/lang/Object", kObject, NULL },
+    { "android/provider/Settings", "java/lang/Object", kObject, NULL },
+    { "android/provider/MediaStore", "java/lang/Object", kObject, NULL },
+    { "android/provider/ContactsContract", "java/lang/Object", kObject, NULL },
+    { "android/provider/CalendarContract", "java/lang/Object", kObject, NULL },
+    { "android/provider/DocumentsContract", "java/lang/Object", kObject, NULL },
+    { "android/inputmethodservice/InputMethodService", "android/app/Service", kObject, NULL },
+    { "android/gesture/GestureOverlayView", "android/view/View", kObject, NULL },
+    { "android/speech/RecognizerIntent", "java/lang/Object", kObject, NULL },
+    { "android/speech/tts/TextToSpeech", "java/lang/Object", kObject, NULL },
+    { "java/lang/Thread", "java/lang/Object", kObject, NULL },
+    { "java/lang/Runnable", "java/lang/Object", kObject, NULL },
+    { "java/lang/Comparable", "java/lang/Object", kObject, NULL },
+    { "java/lang/Cloneable", "java/lang/Object", kObject, NULL },
+    { "java/lang/Iterable", "java/lang/Object", kObject, NULL },
+    { "java/util/Iterator", "java/lang/Object", kObject, NULL },
+    { "java/util/List", "java/lang/Object", kObject, NULL },
+    { "java/util/ArrayList", "java/util/AbstractList", kArrayList, NULL },
+    { "java/util/LinkedList", "java/util/AbstractSequentialList", kObject, NULL },
+    { "java/util/HashMap", "java/util/AbstractMap", kHashMap, NULL },
+    { "java/util/TreeMap", "java/util/AbstractMap", kObject, NULL },
+    { "java/util/HashSet", "java/util/AbstractSet", kObject, NULL },
+    { "java/util/TreeSet", "java/util/AbstractSet", kObject, NULL },
+    { "java/util/LinkedHashMap", "java/util/HashMap", kObject, NULL },
+    { "java/util/LinkedHashSet", "java/util/HashSet", kObject, NULL },
+    { "java/util/Vector", "java/util/AbstractList", kObject, NULL },
+    { "java/util/Stack", "java/util/Vector", kObject, NULL },
+    { "java/util/Properties", "java/util/Hashtable", kObject, NULL },
+    { "java/util/Hashtable", "java/util/Dictionary", kObject, NULL },
+    { "java/util/Dictionary", "java/lang/Object", kObject, NULL },
+    { "java/util/Enumeration", "java/lang/Object", kObject, NULL },
+    { "java/util/Collection", "java/lang/Object", kObject, NULL },
+    { "java/util/Set", "java/util/Collection", kObject, NULL },
+    { "java/util/Map", "java/lang/Object", kObject, NULL },
+    { "java/util/Map$Entry", "java/lang/Object", kObject, NULL },
+    { "java/util/Queue", "java/util/Collection", kObject, NULL },
+    { "java/util/Deque", "java/util/Queue", kObject, NULL },
+    { "java/util/concurrent/BlockingQueue", "java/util/Queue", kObject, NULL },
+    { "java/util/concurrent/ConcurrentHashMap", "java/util/AbstractMap", kHashMap, NULL },
+    { "java/util/concurrent/ConcurrentLinkedQueue", "java/util/AbstractQueue", kObject, NULL },
+    { "java/util/concurrent/ArrayBlockingQueue", "java/util/AbstractQueue", kObject, NULL },
+    { "java/util/concurrent/LinkedBlockingQueue", "java/util/AbstractQueue", kObject, NULL },
+    { "java/util/concurrent/CopyOnWriteArrayList", "java/util/AbstractList", kObject, NULL },
+    { "java/util/concurrent/CopyOnWriteArraySet", "java/util/AbstractSet", kObject, NULL },
+    { "java/util/concurrent/atomic/AtomicInteger", "java/lang/Number", kObject, NULL },
+    { "java/util/concurrent/atomic/AtomicLong", "java/lang/Number", kObject, NULL },
+    { "java/util/concurrent/atomic/AtomicBoolean", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/atomic/AtomicReference", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/locks/ReentrantLock", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/locks/ReentrantReadWriteLock", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/Executor", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/ExecutorService", "java/util/concurrent/Executor", kObject, NULL },
+    { "java/util/concurrent/ThreadPoolExecutor", "java/util/concurrent/AbstractExecutorService", kObject, NULL },
+    { "java/util/concurrent/AbstractExecutorService", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/Future", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/FutureTask", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/Callable", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/TimeUnit", "java/lang/Enum", kObject, NULL },
+    { "java/util/regex/Pattern", "java/lang/Object", kObject, NULL },
+    { "java/util/regex/Matcher", "java/lang/Object", kObject, NULL },
+    { "java/util/Scanner", "java/lang/Object", kObject, NULL },
+    { "java/util/Calendar", "java/lang/Object", kObject, NULL },
+    { "java/util/GregorianCalendar", "java/util/Calendar", kObject, NULL },
+    { "java/util/Date", "java/lang/Object", kDate, NULL },
+    { "java/util/TimeZone", "java/lang/Object", kObject, NULL },
+    { "java/util/Locale", "java/lang/Object", kObject, NULL },
+    { "java/util/UUID", "java/lang/Object", kObject, NULL },
+    { "java/util/Objects", "java/lang/Object", kObject, NULL },
+    { "java/util/Collections", "java/lang/Object", kObject, NULL },
+    { "java/util/Arrays", "java/lang/Object", kObject, NULL },
+    { "java/util/Comparator", "java/lang/Object", kObject, NULL },
+    { "java/util/Comparable", "java/lang/Object", kObject, NULL },
+    { "java/util/Random", "java/lang/Object", kObject, NULL },
+    { "java/util/StringTokenizer", "java/lang/Object", kObject, NULL },
+    { "java/text/SimpleDateFormat", "java/text/DateFormat", kObject, NULL },
+    { "java/text/DateFormat", "java/lang/Object", kObject, NULL },
+    { "java/text/NumberFormat", "java/lang/Object", kObject, NULL },
+    { "java/text/DecimalFormat", "java/text/NumberFormat", kObject, NULL },
+    { "java/text/MessageFormat", "java/lang/Object", kObject, NULL },
+    { "java/math/BigInteger", "java/lang/Number", kBigInteger, kBigIntegerFields },
+    { "java/math/BigDecimal", "java/lang/Number", kObject, NULL },
+    { "java/nio/ByteBuffer", "java/nio/Buffer", kObject, NULL },
+    { "java/nio/Buffer", "java/lang/Object", kObject, NULL },
+    { "java/nio/CharBuffer", "java/nio/Buffer", kObject, NULL },
+    { "java/nio/IntBuffer", "java/nio/Buffer", kObject, NULL },
+    { "java/nio/FloatBuffer", "java/nio/Buffer", kObject, NULL },
+    { "java/nio/DoubleBuffer", "java/nio/Buffer", kObject, NULL },
+    { "java/nio/ShortBuffer", "java/nio/Buffer", kObject, NULL },
+    { "java/nio/LongBuffer", "java/nio/Buffer", kObject, NULL },
+    { "java/nio/ByteOrder", "java/lang/Object", kObject, NULL },
+    { "java/nio/charset/Charset", "java/lang/Object", kObject, NULL },
+    { "java/nio/charset/StandardCharsets", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Method", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Field", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Constructor", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Modifier", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Array", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Proxy", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/InvocationHandler", "java/lang/Object", kObject, NULL },
+    { "java/lang/annotation/Annotation", "java/lang/Object", kObject, NULL },
+    { "java/lang/ref/WeakReference", "java/lang/ref/Reference", kObject, NULL },
+    { "java/lang/ref/SoftReference", "java/lang/ref/Reference", kObject, NULL },
+    { "java/lang/ref/PhantomReference", "java/lang/ref/Reference", kObject, NULL },
+    { "java/lang/ref/Reference", "java/lang/Object", kObject, NULL },
+    { "java/lang/ref/ReferenceQueue", "java/lang/Object", kObject, NULL },
+    { "java/lang/ThreadLocal", "java/lang/Object", kObject, NULL },
+    { "java/lang/InheritableThreadLocal", "java/lang/ThreadLocal", kObject, NULL },
+    { "java/lang/SecurityManager", "java/lang/Object", kObject, NULL },
+    { "java/lang/SecurityException", "java/lang/RuntimeException", kObject, NULL },
+    { "java/lang/UnsupportedOperationException", "java/lang/RuntimeException", kObject, NULL },
+    { "java/lang/IllegalStateException", "java/lang/RuntimeException", kObject, NULL },
+    { "java/lang/IllegalArgumentException", "java/lang/RuntimeException", kObject, NULL },
+    { "java/lang/NullPointerException", "java/lang/RuntimeException", kObject, NULL },
+    { "java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException", kObject, NULL },
+    { "java/lang/ArrayIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException", kObject, NULL },
+    { "java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException", kObject, NULL },
+    { "java/lang/NumberFormatException", "java/lang/IllegalArgumentException", kObject, NULL },
+    { "java/lang/ClassCastException", "java/lang/RuntimeException", kObject, NULL },
+    { "java/lang/ArithmeticException", "java/lang/RuntimeException", kObject, NULL },
+    { "java/io/IOException", "java/lang/Exception", kObject, NULL },
+    { "java/io/FileNotFoundException", "java/io/IOException", kObject, NULL },
+    { "java/io/EOFException", "java/io/IOException", kObject, NULL },
+    { "java/io/InterruptedIOException", "java/io/IOException", kObject, NULL },
+    { "java/io/UnsupportedEncodingException", "java/io/IOException", kObject, NULL },
+    { "java/net/SocketException", "java/io/IOException", kObject, NULL },
+    { "java/net/SocketTimeoutException", "java/io/InterruptedIOException", kObject, NULL },
+    { "java/net/UnknownHostException", "java/io/IOException", kObject, NULL },
+    { "java/net/ConnectException", "java/net/SocketException", kObject, NULL },
+    { "java/net/NoRouteToHostException", "java/net/SocketException", kObject, NULL },
+    { "java/net/PortUnreachableException", "java/net/SocketException", kObject, NULL },
+    { "java/net/ProtocolException", "java/io/IOException", kObject, NULL },
+    { "java/net/MalformedURLException", "java/io/IOException", kObject, NULL },
+    { "java/net/URISyntaxException", "java/lang/Exception", kObject, NULL },
+    { "org/json/JSONException", "java/lang/Exception", kObject, NULL },
+    { "android/os/RemoteException", "java/lang/Exception", kObject, NULL },
+    { "android/os/DeadObjectException", "android/os/RemoteException", kObject, NULL },
+    { "android/content/ActivityNotFoundException", "android/content/IntentSender$SendIntentException", kObject, NULL },
+    { "android/content/res/Resources$NotFoundException", "java/lang/RuntimeException", kObject, NULL },
+    { "android/view/InflateException", "java/lang/RuntimeException", kObject, NULL },
+    { "android/database/sqlite/SQLiteException", "java/lang/RuntimeException", kObject, NULL },
+    { "android/database/sqlite/SQLiteConstraintException", "android/database/sqlite/SQLiteException", kObject, NULL },
+    { "android/database/sqlite/SQLiteDiskFullException", "android/database/sqlite/SQLiteException", kObject, NULL },
+    { "android/database/sqlite/SQLiteFullException", "android/database/sqlite/SQLiteException", kObject, NULL },
+    { "android/database/sqlite/SQLiteBlobTooBigException", "android/database/sqlite/SQLiteException", kObject, NULL },
+    { "android/database/sqlite/SQLiteDatatypeMismatchException", "android/database/sqlite/SQLiteException", kObject, NULL },
+    { "android/database/sqlite/SQLiteDoneException", "android/database/sqlite/SQLiteException", kObject, NULL },
+    { "android/database/sqlite/SQLiteMisuseException", "android/database/sqlite/SQLiteException", kObject, NULL },
+    { "android/database/sqlite/SQLiteOutOfMemoryException", "android/database/sqlite/SQLiteException", kObject, NULL },
+    { "android/database/sqlite/SQLiteReadOnlyDatabaseException", "android/database/sqlite/SQLiteException", kObject, NULL },
+    { "android/database/sqlite/SQLiteTableLockedException", "android/database/sqlite/SQLiteException", kObject, NULL },
+    { "android/webkit/WebView", "android/view/View", kObject, NULL },
+    { "android/opengl/EGL14", "java/lang/Object", kObject, NULL },
+    { "android/opengl/GLES30", "java/lang/Object", kObject, NULL },
+    { "android/opengl/GLES31", "java/lang/Object", kObject, NULL },
+    { "android/opengl/GLES32", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Paint$Style", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Paint$Align", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/PorterDuff$Mode", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Region$Op", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Matrix$ScaleToFit", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Shader$TileMode", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, NULL },
+    { "android/view/View$MeasureSpec", "java/lang/Object", kObject, NULL },
+    { "android/view/ViewGroup$LayoutParams", "java/lang/Object", kObject, NULL },
+    { "android/view/ViewGroup$MarginLayoutParams", "android/view/ViewGroup$LayoutParams", kObject, NULL },
+    { "android/view/animation/Animation$AnimationListener", "java/lang/Object", kObject, NULL },
+    { "android/view/View$OnAttachStateChangeListener", "java/lang/Object", kObject, NULL },
+    { "android/view/View$OnLayoutChangeListener", "java/lang/Object", kObject, NULL },
+    { "android/view/ViewTreeObserver", "java/lang/Object", kObject, NULL },
+    { "android/view/ViewTreeObserver$OnGlobalLayoutListener", "java/lang/Object", kObject, NULL },
+    { "android/view/ViewTreeObserver$OnDrawListener", "java/lang/Object", kObject, NULL },
+    { "android/view/ViewTreeObserver$OnPreDrawListener", "java/lang/Object", kObject, NULL },
+    { "android/view/ViewTreeObserver$OnScrollChangedListener", "java/lang/Object", kObject, NULL },
+    { "android/view/ViewTreeObserver$OnWindowFocusChangeListener", "java/lang/Object", kObject, NULL },
+    { "android/view/ViewTreeObserver$OnWindowAttachListener", "java/lang/Object", kObject, NULL },
+    { "android/view/Choreographer$FrameCallback", "java/lang/Object", kObject, NULL },
+    { "android/animation/Animator$AnimatorListener", "java/lang/Object", kObject, NULL },
+    { "android/animation/Animator$AnimatorPauseListener", "java/lang/Object", kObject, NULL },
+    { "android/animation/ValueAnimator$AnimatorUpdateListener", "java/lang/Object", kObject, NULL },
+    { "android/animation/ValueAnimator$AnimatorListener", "java/lang/Object", kObject, NULL },
+    { "android/widget/AdapterView$OnItemClickListener", "java/lang/Object", kObject, NULL },
+    { "android/widget/AdapterView$OnItemLongClickListener", "java/lang/Object", kObject, NULL },
+    { "android/widget/AdapterView$OnItemSelectedListener", "java/lang/Object", kObject, NULL },
+    { "android/widget/CompoundButton$OnCheckedChangeListener", "java/lang/Object", kObject, NULL },
+    { "android/widget/SeekBar$OnSeekBarChangeListener", "java/lang/Object", kObject, NULL },
+    { "android/widget/TextView$OnEditorActionListener", "java/lang/Object", kObject, NULL },
+    { "android/widget/PopupMenu$OnMenuItemClickListener", "java/lang/Object", kObject, NULL },
+    { "android/widget/PopupMenu$OnDismissListener", "java/lang/Object", kObject, NULL },
+    { "android/view/Menu$OnMenuItemClickListener", "java/lang/Object", kObject, NULL },
+    { "android/content/DialogInterface", "java/lang/Object", kObject, NULL },
+    { "android/content/DialogInterface$OnClickListener", "java/lang/Object", kObject, NULL },
+    { "android/content/DialogInterface$OnCancelListener", "java/lang/Object", kObject, NULL },
+    { "android/content/DialogInterface$OnDismissListener", "java/lang/Object", kObject, NULL },
+    { "android/content/DialogInterface$OnShowListener", "java/lang/Object", kObject, NULL },
+    { "android/content/DialogInterface$OnMultiChoiceClickListener", "java/lang/Object", kObject, NULL },
+    { "android/database/DataSetObserver", "java/lang/Object", kObject, NULL },
+    { "android/widget/Filter", "java/lang/Object", kObject, NULL },
+    { "android/widget/Filterable", "java/lang/Object", kObject, NULL },
+    { "android/widget/ListAdapter", "java/lang/Object", kObject, NULL },
+    { "android/widget/SpinnerAdapter", "android/widget/Adapter", kObject, NULL },
+    { "android/widget/Adapter", "java/lang/Object", kObject, NULL },
+    { "android/widget/WrapperListAdapter", "android/widget/ListAdapter", kObject, NULL },
+    { "android/widget/HeaderViewListAdapter", "android/widget/WrapperListAdapter", kObject, NULL },
+    { "android/widget/BaseAdapter", "java/lang/Object", kObject, NULL },
+    { "android/widget/ArrayAdapter", "android/widget/BaseAdapter", kObject, NULL },
+    { "android/widget/SimpleAdapter", "android/widget/BaseAdapter", kObject, NULL },
+    { "android/widget/SimpleCursorAdapter", "android/widget/ResourceCursorAdapter", kObject, NULL },
+    { "android/widget/ResourceCursorAdapter", "android/widget/CursorAdapter", kObject, NULL },
+    { "android/widget/CursorAdapter", "android/widget/BaseAdapter", kObject, NULL },
+    { "android/widget/SimpleExpandableListAdapter", "android/widget/BaseExpandableListAdapter", kObject, NULL },
+    { "android/widget/BaseExpandableListAdapter", "java/lang/Object", kObject, NULL },
+    { "android/widget/ExpandableListAdapter", "java/lang/Object", kObject, NULL },
+    { "android/widget/ExpandableListView", "android/widget/ListView", kObject, NULL },
+    { "android/widget/AbsListView$LayoutParams", "android/view/ViewGroup$LayoutParams", kObject, NULL },
+    { "android/widget/GridView$LayoutParams", "android/widget/AbsListView$LayoutParams", kObject, NULL },
+    { "android/widget/Gallery$LayoutParams", "android/view/ViewGroup$LayoutParams", kObject, NULL },
+    { "android/widget/Spinner$LayoutParams", "android/widget/AbsListView$LayoutParams", kObject, NULL },
+    { "android/widget/TableRow$LayoutParams", "android/widget/LinearLayout$LayoutParams", kObject, NULL },
+    { "android/widget/TableLayout$LayoutParams", "android/widget/LinearLayout$LayoutParams", kObject, NULL },
+    { "android/widget/RelativeLayout$LayoutParams", "android/view/ViewGroup$MarginLayoutParams", kObject, NULL },
+    { "android/widget/FrameLayout$LayoutParams", "android/view/ViewGroup$MarginLayoutParams", kObject, NULL },
+    { "android/widget/LinearLayout$LayoutParams", "android/view/ViewGroup$MarginLayoutParams", kObject, NULL },
+    { "android/widget/AbsoluteLayout$LayoutParams", "android/view/ViewGroup$LayoutParams", kObject, NULL },
+    { "android/view/ViewGroup$LayoutParams", "java/lang/Object", kObject, NULL },
+    { "android/view/ViewGroup$MarginLayoutParams", "android/view/ViewGroup$LayoutParams", kObject, NULL },
+    { "android/view/ViewGroup$OnHierarchyChangeListener", "java/lang/Object", kObject, NULL },
+    { "android/support/v4/app/Fragment", "java/lang/Object", kObject, NULL },
+    { "android/support/v4/app/FragmentActivity", "android/app/Activity", kObject, NULL },
+    { "android/support/v4/app/FragmentManager", "java/lang/Object", kObject, NULL },
+    { "android/support/v4/view/ViewPager", "android/view/ViewGroup", kObject, NULL },
+    { "android/support/v7/widget/Toolbar", "android/view/ViewGroup", kObject, NULL },
+    { "android/support/v7/app/AppCompatActivity", "android/app/Activity", kObject, NULL },
+    { "android/support/v7/app/AlertDialog", "android/app/AlertDialog", kObject, NULL },
+    { "android/support/v7/widget/RecyclerView", "android/view/ViewGroup", kObject, NULL },
+    { "android/support/v7/widget/LinearLayoutManager", "java/lang/Object", kObject, NULL },
+    { "android/support/v7/widget/CardView", "android/widget/FrameLayout", kObject, NULL },
+    { "android/support/annotation/NonNull", "java/lang/annotation/Annotation", kObject, NULL },
+    { "android/support/annotation/Nullable", "java/lang/annotation/Annotation", kObject, NULL },
+    { "android/support/annotation/Override", "java/lang/annotation/Annotation", kObject, NULL },
+    { "androidx/annotation/NonNull", "java/lang/annotation/Annotation", kObject, NULL },
+    { "androidx/annotation/Nullable", "java/lang/annotation/Annotation", kObject, NULL },
+    { "androidx/annotation/Override", "java/lang/annotation/Annotation", kObject, NULL },
+    { "androidx/core/app/ActivityCompat", "java/lang/Object", kObject, NULL },
+    { "androidx/core/content/ContextCompat", "java/lang/Object", kObject, NULL },
+    { "androidx/core/view/ViewCompat", "java/lang/Object", kObject, NULL },
+    { "androidx/core/os/BundleCompat", "java/lang/Object", kObject, NULL },
+    { "androidx/fragment/app/Fragment", "java/lang/Object", kObject, NULL },
+    { "androidx/fragment/app/FragmentActivity", "android/app/Activity", kObject, NULL },
+    { "androidx/fragment/app/FragmentManager", "java/lang/Object", kObject, NULL },
+    { "androidx/appcompat/app/AppCompatActivity", "android/app/Activity", kObject, NULL },
+    { "androidx/appcompat/widget/Toolbar", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/recyclerview/widget/RecyclerView", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/recyclerview/widget/RecyclerView$Adapter", "java/lang/Object", kObject, NULL },
+    { "androidx/recyclerview/widget/RecyclerView$ViewHolder", "java/lang/Object", kObject, NULL },
+    { "androidx/recyclerview/widget/LinearLayoutManager", "java/lang/Object", kObject, NULL },
+    { "androidx/constraintlayout/widget/ConstraintLayout", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/cardview/widget/CardView", "android/widget/FrameLayout", kObject, NULL },
+    { "androidx/viewpager/widget/ViewPager", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/viewpager2/widget/ViewPager2", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/lifecycle/ViewModel", "java/lang/Object", kObject, NULL },
+    { "androidx/lifecycle/LiveData", "java/lang/Object", kObject, NULL },
+    { "androidx/lifecycle/MutableLiveData", "androidx/lifecycle/LiveData", kObject, NULL },
+    { "androidx/lifecycle/ViewModelProvider", "java/lang/Object", kObject, NULL },
+    { "androidx/room/RoomDatabase", "java/lang/Object", kObject, NULL },
+    { "androidx/work/WorkManager", "java/lang/Object", kObject, NULL },
+    { "androidx/work/Worker", "java/lang/Object", kObject, NULL },
+    { "androidx/work/WorkRequest", "java/lang/Object", kObject, NULL },
+    { "androidx/navigation/NavController", "java/lang/Object", kObject, NULL },
+    { "androidx/navigation/NavHostController", "java/lang/Object", kObject, NULL },
+    { "kotlin/jvm/internal/Intrinsics", "java/lang/Object", kObject, NULL },
+    { "kotlin/Unit", "java/lang/Object", kObject, NULL },
+    { "kotlin/coroutines/Continuation", "java/lang/Object", kObject, NULL },
+    { "kotlinx/coroutines/CoroutineScope", "java/lang/Object", kObject, NULL },
+    { "kotlinx/coroutines/flow/Flow", "java/lang/Object", kObject, NULL },
+    { "org/json/JSONObject", "java/lang/Object", kObject, NULL },
+    { "org/json/JSONArray", "java/lang/Object", kObject, NULL },
+    { "org/json/JSONException", "java/lang/Exception", kObject, NULL },
+    { "com/google/gson/Gson", "java/lang/Object", kObject, NULL },
+    { "com/google/gson/JsonObject", "java/lang/Object", kObject, NULL },
+    { "com/google/gson/JsonArray", "java/lang/Object", kObject, NULL },
+    { "com/squareup/okhttp/OkHttpClient", "java/lang/Object", kObject, NULL },
+    { "com/squareup/okhttp/Request", "java/lang/Object", kObject, NULL },
+    { "com/squareup/okhttp/Response", "java/lang/Object", kObject, NULL },
+    { "com/squareup/okhttp/Call", "java/lang/Object", kObject, NULL },
+    { "com/squareup/okhttp/Callback", "java/lang/Object", kObject, NULL },
+    { "okhttp3/OkHttpClient", "java/lang/Object", kObject, NULL },
+    { "okhttp3/Request", "java/lang/Object", kObject, NULL },
+    { "okhttp3/Response", "java/lang/Object", kObject, NULL },
+    { "okhttp3/Call", "java/lang/Object", kObject, NULL },
+    { "okhttp3/Callback", "java/lang/Object", kObject, NULL },
+    { "okhttp3/Interceptor", "java/lang/Object", kObject, NULL },
+    { "retrofit2/Retrofit", "java/lang/Object", kObject, NULL },
+    { "retrofit2/Call", "java/lang/Object", kObject, NULL },
+    { "retrofit2/Callback", "java/lang/Object", kObject, NULL },
+    { "retrofit2/Converter", "java/lang/Object", kObject, NULL },
+    { "com/bumptech/glide/Glide", "java/lang/Object", kObject, NULL },
+    { "com/bumptech/glide/RequestManager", "java/lang/Object", kObject, NULL },
+    { "com/bumptech/glide/RequestBuilder", "java/lang/Object", kObject, NULL },
+    { "com/bumptech/glide/load/engine/DiskCacheStrategy", "java/lang/Enum", kObject, NULL },
+    { "com/facebook/FacebookSdk", "java/lang/Object", kObject, NULL },
+    { "com/google/firebase/FirebaseApp", "java/lang/Object", kObject, NULL },
+    { "com/google/firebase/database/FirebaseDatabase", "java/lang/Object", kObject, NULL },
+    { "com/google/firebase/auth/FirebaseAuth", "java/lang/Object", kObject, NULL },
+    { "com/google/android/gms/common/GooglePlayServicesUtil", "java/lang/Object", kObject, NULL },
+    { "com/google/android/gms/maps/GoogleMap", "java/lang/Object", kObject, NULL },
+    { "com/google/android/gms/maps/MapView", "android/view/View", kObject, NULL },
+    { "com/google/android/gms/ads/AdView", "android/view/View", kObject, NULL },
+    { "com/google/android/gms/ads/InterstitialAd", "java/lang/Object", kObject, NULL },
+    { "com/google/android/gms/location/FusedLocationProviderClient", "java/lang/Object", kObject, NULL },
+    { "io/reactivex/Observable", "java/lang/Object", kObject, NULL },
+    { "io/reactivex/Observer", "java/lang/Object", kObject, NULL },
+    { "io/reactivex/Subscriber", "java/lang/Object", kObject, NULL },
+    { "io/reactivex/Flowable", "java/lang/Object", kObject, NULL },
+    { "io/reactivex/Single", "java/lang/Object", kObject, NULL },
+    { "io/reactivex/Completable", "java/lang/Object", kObject, NULL },
+    { "io/reactivex/Maybe", "java/lang/Object", kObject, NULL },
+    { "io/reactivex/disposables/Disposable", "java/lang/Object", kObject, NULL },
+    { "io/reactivex/schedulers/Schedulers", "java/lang/Object", kObject, NULL },
+    { "io/reactivex/android/schedulers/AndroidSchedulers", "java/lang/Object", kObject, NULL },
+    { "rx/Observable", "java/lang/Object", kObject, NULL },
+    { "rx/Subscriber", "java/lang/Object", kObject, NULL },
+    { "rx/Observer", "java/lang/Object", kObject, NULL },
+    { "rx/Scheduler", "java/lang/Object", kObject, NULL },
+    { "rx/android/schedulers/AndroidSchedulers", "java/lang/Object", kObject, NULL },
+    { "org/greenrobot/eventbus/EventBus", "java/lang/Object", kObject, NULL },
+    { "org/greenrobot/greendao/DaoSession", "java/lang/Object", kObject, NULL },
+    { "com/j256/ormlite/dao/Dao", "java/lang/Object", kObject, NULL },
+    { "com/activeandroid/Model", "java/lang/Object", kObject, NULL },
+    { "io/realm/Realm", "java/lang/Object", kObject, NULL },
+    { "io/realm/RealmObject", "java/lang/Object", kObject, NULL },
+    { "io/realm/RealmResults", "java/lang/Object", kObject, NULL },
+    { "com/squareup/picasso/Picasso", "java/lang/Object", kObject, NULL },
+    { "com/squareup/picasso/RequestCreator", "java/lang/Object", kObject, NULL },
+    { "com/nostra13/universalimageloader/core/ImageLoader", "java/lang/Object", kObject, NULL },
+    { "com/facebook/drawee/view/SimpleDraweeView", "android/view/View", kObject, NULL },
+    { "com/facebook/drawee/backends/pipeline/Fresco", "java/lang/Object", kObject, NULL },
+    { "com/airbnb/lottie/LottieAnimationView", "android/view/View", kObject, NULL },
+    { "com/github/bumptech/glide/Glide", "java/lang/Object", kObject, NULL },
+    { "jp/wasabeef/glide/transformations/BlurTransformation", "java/lang/Object", kObject, NULL },
+    { "com/google/zxing/BarcodeReader", "java/lang/Object", kObject, NULL },
+    { "com/journeyapps/barcodescanner/DecoratedBarcodeView", "android/view/View", kObject, NULL },
+    { "com/github/chrisbanes/photoview/PhotoView", "android/widget/ImageView", kObject, NULL },
+    { "com/davemorrissey/labs/subscaleview/SubsamplingScaleImageView", "android/view/View", kObject, NULL },
+    { "com/github/mikephil/charting/charts/LineChart", "android/view/View", kObject, NULL },
+    { "com/github/mikephil/charting/charts/BarChart", "android/view/View", kObject, NULL },
+    { "com/github/mikephil/charting/charts/PieChart", "android/view/View", kObject, NULL },
+    { "com/afollestad/materialdialogs/MaterialDialog", "java/lang/Object", kObject, NULL },
+    { "com/google/android/material/button/MaterialButton", "android/widget/Button", kObject, NULL },
+    { "com/google/android/material/textfield/TextInputLayout", "android/view/ViewGroup", kObject, NULL },
+    { "com/google/android/material/textfield/TextInputEditText", "android/widget/EditText", kObject, NULL },
+    { "com/google/android/material/card/MaterialCardView", "android/widget/FrameLayout", kObject, NULL },
+    { "com/google/android/material/navigation/NavigationView", "android/view/ViewGroup", kObject, NULL },
+    { "com/google/android/material/bottomnavigation/BottomNavigationView", "android/view/ViewGroup", kObject, NULL },
+    { "com/google/android/material/tabs/TabLayout", "android/view/ViewGroup", kObject, NULL },
+    { "com/google/android/material/floatingactionbutton/FloatingActionButton", "android/widget/ImageView", kObject, NULL },
+    { "com/google/android/material/snackbar/Snackbar", "java/lang/Object", kObject, NULL },
+    { "com/google/android/material/appbar/AppBarLayout", "android/view/ViewGroup", kObject, NULL },
+    { "com/google/android/material/appbar/CollapsingToolbarLayout", "android/view/ViewGroup", kObject, NULL },
+    { "com/google/android/material/progressindicator/CircularProgressIndicator", "android/view/View", kObject, NULL },
+    { "com/google/android/material/progressindicator/LinearProgressIndicator", "android/view/View", kObject, NULL },
+    { "com/google/android/material/slider/Slider", "android/view/View", kObject, NULL },
+    { "com/google/android/material/switchmaterial/SwitchMaterial", "android/widget/Switch", kObject, NULL },
+    { "com/google/android/material/checkbox/MaterialCheckBox", "android/widget/CheckBox", kObject, NULL },
+    { "com/google/android/material/radiobutton/MaterialRadioButton", "android/widget/RadioButton", kObject, NULL },
+    { "com/google/android/material/dialog/MaterialAlertDialogBuilder", "java/lang/Object", kObject, NULL },
+    { "com/google/android/material/bottomsheet/BottomSheetBehavior", "java/lang/Object", kObject, NULL },
+    { "com/google/android/material/bottomsheet/BottomSheetDialog", "android/app/Dialog", kObject, NULL },
+    { "com/google/android/material/bottomsheet/BottomSheetDialogFragment", "androidx/fragment/app/DialogFragment", kObject, NULL },
+    { "androidx/fragment/app/DialogFragment", "androidx/fragment/app/Fragment", kObject, NULL },
+    { "androidx/appcompat/app/AlertDialog", "android/app/AlertDialog", kObject, NULL },
+    { "androidx/appcompat/widget/AppCompatButton", "android/widget/Button", kObject, NULL },
+    { "androidx/appcompat/widget/AppCompatTextView", "android/widget/TextView", kObject, NULL },
+    { "androidx/appcompat/widget/AppCompatEditText", "android/widget/EditText", kObject, NULL },
+    { "androidx/appcompat/widget/AppCompatImageView", "android/widget/ImageView", kObject, NULL },
+    { "androidx/appcompat/widget/AppCompatCheckBox", "android/widget/CheckBox", kObject, NULL },
+    { "androidx/appcompat/widget/AppCompatRadioButton", "android/widget/RadioButton", kObject, NULL },
+    { "androidx/appcompat/widget/AppCompatSpinner", "android/widget/Spinner", kObject, NULL },
+    { "androidx/appcompat/widget/SwitchCompat", "android/widget/Switch", kObject, NULL },
+    { "androidx/appcompat/widget/Toolbar", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/appcompat/widget/SearchView", "android/widget/LinearLayout", kObject, NULL },
+    { "androidx/drawerlayout/widget/DrawerLayout", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/swiperefreshlayout/widget/SwipeRefreshLayout", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/coordinatorlayout/widget/CoordinatorLayout", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/constraintlayout/widget/ConstraintLayout", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/gridlayout/widget/GridLayout", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/percentlayout/widget/PercentFrameLayout", "android/widget/FrameLayout", kObject, NULL },
+    { "androidx/percentlayout/widget/PercentRelativeLayout", "android/widget/RelativeLayout", kObject, NULL },
+    { "androidx/transition/Transition", "java/lang/Object", kObject, NULL },
+    { "androidx/transition/TransitionManager", "java/lang/Object", kObject, NULL },
+    { "androidx/transition/TransitionSet", "androidx/transition/Transition", kObject, NULL },
+    { "androidx/transition/Fade", "androidx/transition/Visibility", kObject, NULL },
+    { "androidx/transition/Visibility", "androidx/transition/Transition", kObject, NULL },
+    { "androidx/transition/Slide", "androidx/transition/Visibility", kObject, NULL },
+    { "androidx/transition/ChangeBounds", "androidx/transition/Transition", kObject, NULL },
+    { "androidx/transition/ChangeImageTransform", "androidx/transition/Transition", kObject, NULL },
+    { "androidx/transition/ChangeTransform", "androidx/transition/Transition", kObject, NULL },
+    { "androidx/transition/ChangeClipBounds", "androidx/transition/Transition", kObject, NULL },
+    { "androidx/transition/Explode", "androidx/transition/Visibility", kObject, NULL },
+    { "androidx/transition/AutoTransition", "androidx/transition/TransitionSet", kObject, NULL },
+    { "android/transition/Transition", "java/lang/Object", kObject, NULL },
+    { "android/transition/TransitionManager", "java/lang/Object", kObject, NULL },
+    { "android/transition/TransitionSet", "android/transition/Transition", kObject, NULL },
+    { "android/transition/Fade", "android/transition/Visibility", kObject, NULL },
+    { "android/transition/Visibility", "android/transition/Transition", kObject, NULL },
+    { "android/transition/Slide", "android/transition/Visibility", kObject, NULL },
+    { "android/transition/ChangeBounds", "android/transition/Transition", kObject, NULL },
+    { "android/transition/ChangeImageTransform", "android/transition/Transition", kObject, NULL },
+    { "android/transition/ChangeTransform", "android/transition/Transition", kObject, NULL },
+    { "android/transition/ChangeClipBounds", "android/transition/Transition", kObject, NULL },
+    { "android/transition/Explode", "android/transition/Visibility", kObject, NULL },
+    { "android/transition/AutoTransition", "android/transition/TransitionSet", kObject, NULL },
+    { "android/animation/LayoutTransition", "java/lang/Object", kObject, NULL },
+    { "android/animation/StateListAnimator", "java/lang/Object", kObject, NULL },
+    { "android/animation/AnimatorInflater", "java/lang/Object", kObject, NULL },
+    { "android/animation/PropertyValuesHolder", "java/lang/Object", kObject, NULL },
+    { "android/animation/Keyframe", "java/lang/Object", kObject, NULL },
+    { "android/animation/TypeEvaluator", "java/lang/Object", kObject, NULL },
+    { "android/animation/TimeInterpolator", "java/lang/Object", kObject, NULL },
+    { "android/animation/Interpolator", "android/animation/TimeInterpolator", kObject, NULL },
+    { "android/view/animation/Interpolator", "android/animation/TimeInterpolator", kObject, NULL },
+    { "android/view/animation/LinearInterpolator", "android/view/animation/BaseInterpolator", kObject, NULL },
+    { "android/view/animation/BaseInterpolator", "java/lang/Object", kObject, NULL },
+    { "android/view/animation/AccelerateInterpolator", "android/view/animation/BaseInterpolator", kObject, NULL },
+    { "android/view/animation/DecelerateInterpolator", "android/view/animation/BaseInterpolator", kObject, NULL },
+    { "android/view/animation/AccelerateDecelerateInterpolator", "android/view/animation/BaseInterpolator", kObject, NULL },
+    { "android/view/animation/AnticipateInterpolator", "android/view/animation/BaseInterpolator", kObject, NULL },
+    { "android/view/animation/OvershootInterpolator", "android/view/animation/BaseInterpolator", kObject, NULL },
+    { "android/view/animation/AnticipateOvershootInterpolator", "android/view/animation/BaseInterpolator", kObject, NULL },
+    { "android/view/animation/BounceInterpolator", "android/view/animation/BaseInterpolator", kObject, NULL },
+    { "android/view/animation/CycleInterpolator", "android/view/animation/BaseInterpolator", kObject, NULL },
+    { "android/view/animation/PathInterpolator", "android/view/animation/BaseInterpolator", kObject, NULL },
+    { "android/view/animation/AnimationUtils", "java/lang/Object", kObject, NULL },
+    { "android/view/animation/AnimationSet", "android/view/animation/Animation", kObject, NULL },
+    { "android/view/animation/AlphaAnimation", "android/view/animation/Animation", kObject, NULL },
+    { "android/view/animation/ScaleAnimation", "android/view/animation/Animation", kObject, NULL },
+    { "android/view/animation/TranslateAnimation", "android/view/animation/Animation", kObject, NULL },
+    { "android/view/animation/RotateAnimation", "android/view/animation/Animation", kObject, NULL },
+    { "android/graphics/drawable/Drawable", "java/lang/Object", kObject, NULL },
+    { "android/graphics/drawable/BitmapDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/ColorDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/ShapeDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/GradientDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/StateListDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/AnimationDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/LayerDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/InsetDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/ClipDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/ScaleDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/TransitionDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/RotateDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/NinePatchDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/PictureDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/VectorDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/AnimatedVectorDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/AnimatedStateListDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/RippleDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/drawable/InsetDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "android/graphics/Paint", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Canvas", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Bitmap", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Rect", "java/lang/Object", kObject, NULL },
+    { "android/graphics/RectF", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Path", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Matrix", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Shader", "java/lang/Object", kObject, NULL },
+    { "android/graphics/LinearGradient", "android/graphics/Shader", kObject, NULL },
+    { "android/graphics/RadialGradient", "android/graphics/Shader", kObject, NULL },
+    { "android/graphics/SweepGradient", "android/graphics/Shader", kObject, NULL },
+    { "android/graphics/BitmapShader", "android/graphics/Shader", kObject, NULL },
+    { "android/graphics/ComposeShader", "android/graphics/Shader", kObject, NULL },
+    { "android/graphics/PorterDuffXfermode", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Xfermode", "java/lang/Object", kObject, NULL },
+    { "android/graphics/ColorFilter", "java/lang/Object", kObject, NULL },
+    { "android/graphics/ColorMatrixColorFilter", "android/graphics/ColorFilter", kObject, NULL },
+    { "android/graphics/LightingColorFilter", "android/graphics/ColorFilter", kObject, NULL },
+    { "android/graphics/PorterDuffColorFilter", "android/graphics/ColorFilter", kObject, NULL },
+    { "android/graphics/Typeface", "java/lang/Object", kObject, NULL },
+    { "android/graphics/BitmapFactory", "java/lang/Object", kObject, NULL },
+    { "android/graphics/BitmapFactory$Options", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Color", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Paint$FontMetrics", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Paint$FontMetricsInt", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Paint$Style", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Paint$Align", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Paint$Cap", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Paint$Join", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/PorterDuff$Mode", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Region$Op", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Matrix$ScaleToFit", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Shader$TileMode", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, NULL },
+    { "android/view/View", "java/lang/Object", kView, NULL },
+    { "android/view/ViewGroup", "android/view/View", kViewGroup, NULL },
+    { "android/view/SurfaceView", "android/view/View", kObject, NULL },
+    { "android/view/TextureView", "android/view/View", kObject, NULL },
+    { "android/view/ViewStub", "android/view/View", kObject, NULL },
+    { "android/widget/TextView", "android/view/View", kObject, NULL },
+    { "android/widget/Button", "android/widget/TextView", kObject, NULL },
+    { "android/widget/ImageView", "android/view/View", kObject, NULL },
+    { "android/widget/ProgressBar", "android/view/View", kObject, NULL },
+    { "android/widget/LinearLayout", "android/view/ViewGroup", kObject, NULL },
+    { "android/widget/FrameLayout", "android/view/ViewGroup", kObject, NULL },
+    { "android/widget/RelativeLayout", "android/view/ViewGroup", kObject, NULL },
+    { "android/widget/ScrollView", "android/widget/FrameLayout", kObject, NULL },
+    { "android/widget/HorizontalScrollView", "android/widget/FrameLayout", kObject, NULL },
+    { "android/widget/ListView", "android/widget/AbsListView", kObject, NULL },
+    { "android/widget/GridView", "android/widget/AbsListView", kObject, NULL },
+    { "android/widget/Spinner", "android/widget/AbsSpinner", kObject, NULL },
+    { "android/widget/EditText", "android/widget/TextView", kObject, NULL },
+    { "android/widget/CheckBox", "android/widget/CompoundButton", kObject, NULL },
+    { "android/widget/RadioButton", "android/widget/CompoundButton", kObject, NULL },
+    { "android/widget/Switch", "android/widget/CompoundButton", kObject, NULL },
+    { "android/widget/ToggleButton", "android/widget/CompoundButton", kObject, NULL },
+    { "android/widget/RatingBar", "android/widget/AbsSeekBar", kObject, NULL },
+    { "android/widget/DatePicker", "android/widget/FrameLayout", kObject, NULL },
+    { "android/widget/TimePicker", "android/widget/FrameLayout", kObject, NULL },
+    { "android/widget/NumberPicker", "android/widget/LinearLayout", kObject, NULL },
+    { "android/widget/Chronometer", "android/widget/TextView", kObject, NULL },
+    { "android/widget/TextClock", "android/widget/TextView", kObject, NULL },
+    { "android/widget/AnalogClock", "android/view/View", kObject, NULL },
+    { "android/widget/DigitalClock", "android/widget/TextView", kObject, NULL },
+    { "android/widget/Toast", "java/lang/Object", kObject, NULL },
+    { "android/widget/PopupWindow", "java/lang/Object", kObject, NULL },
+    { "android/widget/ViewPager", "android/view/ViewGroup", kObject, NULL },
+    { "android/widget/SearchView", "android/widget/LinearLayout", kObject, NULL },
+    { "android/widget/VideoView", "android/view/SurfaceView", kObject, NULL },
+    { "android/widget/MediaController", "android/widget/FrameLayout", kObject, NULL },
+    { "android/widget/TabHost", "android/widget/FrameLayout", kObject, NULL },
+    { "android/widget/TabWidget", "android/widget/LinearLayout", kObject, NULL },
+    { "android/widget/SlidingDrawer", "android/view/ViewGroup", kObject, NULL },
+    { "android/widget/ZoomButton", "android/widget/ImageButton", kObject, NULL },
+    { "android/widget/ImageButton", "android/widget/ImageView", kObject, NULL },
+    { "android/widget/Gallery", "android/widget/AbsSpinner", kObject, NULL },
+    { "android/widget/AutoCompleteTextView", "android/widget/EditText", kObject, NULL },
+    { "android/widget/MultiAutoCompleteTextView", "android/widget/AutoCompleteTextView", kObject, NULL },
+    { "android/view/ViewGroup", "android/view/View", kViewGroup, NULL },
+    /* Reflection */
+    { "java/lang/reflect/Method", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Field", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Constructor", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Modifier", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Array", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Proxy", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/InvocationHandler", "java/lang/Object", kObject, NULL },
+    { "java/lang/annotation/Annotation", "java/lang/Object", kObject, NULL },
+    /* NIO channels */
+    { "java/nio/channels/FileChannel", "java/nio/channels/AbstractInterruptibleChannel", kObject, NULL },
+    { "java/nio/channels/AbstractInterruptibleChannel", "java/lang/Object", kObject, NULL },
+    { "java/nio/channels/SelectableChannel", "java/nio/channels/spi/AbstractSelectableChannel", kObject, NULL },
+    { "java/nio/channels/spi/AbstractSelectableChannel", "java/nio/channels/SelectableChannel", kObject, NULL },
+    { "java/nio/channels/Selector", "java/lang/Object", kObject, NULL },
+    { "java/nio/channels/SelectionKey", "java/lang/Object", kObject, NULL },
+    { "java/nio/channels/SocketChannel", "java/nio/channels/SelectableChannel", kObject, NULL },
+    { "java/nio/channels/ServerSocketChannel", "java/nio/channels/SelectableChannel", kObject, NULL },
+    { "java/nio/channels/DatagramChannel", "java/nio/channels/SelectableChannel", kObject, NULL },
+    /* SQLite */
+    { "android/database/sqlite/SQLiteDatabase", "java/lang/Object", kObject, NULL },
+    { "android/database/sqlite/SQLiteOpenHelper", "java/lang/Object", kObject, NULL },
+    { "android/database/sqlite/SQLiteStatement", "java/lang/Object", kObject, NULL },
+    { "android/database/sqlite/SQLiteQuery", "java/lang/Object", kObject, NULL },
+    { "android/database/sqlite/SQLiteCursor", "android/database/Cursor", kObject, NULL },
+    { "android/database/Cursor", "java/lang/Object", kObject, NULL },
+    { "android/database/CursorWrapper", "android/database/Cursor", kObject, NULL },
+    { "android/database/DatabaseUtils", "java/lang/Object", kObject, NULL },
+    /* SharedPreferences */
+    { "android/content/SharedPreferences", "java/lang/Object", kObject, NULL },
+    { "android/content/SharedPreferences$Editor", "java/lang/Object", kObject, NULL },
+    { "android/content/SharedPreferences$OnSharedPreferenceChangeListener", "java/lang/Object", kObject, NULL },
+    /* ContentProvider */
+    { "android/content/ContentProvider", "java/lang/Object", kObject, NULL },
+    { "android/content/ContentResolver", "java/lang/Object", kObject, NULL },
+    { "android/content/ContentValues", "java/lang/Object", kObject, NULL },
+    { "android/net/Uri", "java/lang/Object", kObject, NULL },
+    { "android/content/UriMatcher", "java/lang/Object", kObject, NULL },
+    /* Media */
+    { "android/media/MediaPlayer", "java/lang/Object", kObject, NULL },
+    { "android/media/MediaRecorder", "java/lang/Object", kObject, NULL },
+    { "android/media/AudioManager", "java/lang/Object", kObject, NULL },
+    { "android/media/MediaMetadataRetriever", "java/lang/Object", kObject, NULL },
+    { "android/media/SoundPool", "java/lang/Object", kObject, NULL },
+    { "android/media/AudioTrack", "java/lang/Object", kObject, NULL },
+    { "android/media/AudioRecord", "java/lang/Object", kObject, NULL },
+    /* Network */
+    { "java/net/HttpURLConnection", "java/net/URLConnection", kObject, NULL },
+    { "java/net/URLConnection", "java/lang/Object", kObject, NULL },
+    { "java/net/URL", "java/lang/Object", kObject, NULL },
+    { "java/net/URI", "java/lang/Object", kObject, NULL },
+    { "java/net/Socket", "java/lang/Object", kObject, NULL },
+    { "java/net/ServerSocket", "java/lang/Object", kObject, NULL },
+    { "java/net/InetAddress", "java/lang/Object", kObject, NULL },
+    /* WebView */
+    { "android/webkit/WebView", "android/view/View", kObject, NULL },
+    { "android/webkit/WebViewClient", "java/lang/Object", kObject, NULL },
+    { "android/webkit/WebChromeClient", "java/lang/Object", kObject, NULL },
+    { "android/webkit/WebSettings", "java/lang/Object", kObject, NULL },
+    { "android/webkit/JavascriptInterface", "java/lang/annotation/Annotation", kObject, NULL },
+    /* EGL/GL */
+    { "android/opengl/EGL10", "java/lang/Object", kObject, NULL },
+    { "android/opengl/EGL11", "android/opengl/EGL10", kObject, NULL },
+    { "android/opengl/EGLContext", "java/lang/Object", kObject, NULL },
+    { "android/opengl/EGLDisplay", "java/lang/Object", kObject, NULL },
+    { "android/opengl/EGLSurface", "java/lang/Object", kObject, NULL },
+    { "android/opengl/EGLConfig", "java/lang/Object", kObject, NULL },
+    { "android/opengl/GLES10", "java/lang/Object", kObject, NULL },
+    { "android/opengl/GLES11", "android/opengl/GLES10", kObject, NULL },
+    { "android/opengl/GLES20", "java/lang/Object", kObject, NULL },
+    { "android/opengl/GLSurfaceView", "android/view/SurfaceView", kObject, NULL },
+    { "android/opengl/GLSurfaceView$Renderer", "java/lang/Object", kObject, NULL },
+    /* Resources */
+    { "android/content/res/Resources", "java/lang/Object", kObject, NULL },
+    { "android/content/res/TypedArray", "java/lang/Object", kObject, NULL },
+    { "android/content/res/AssetManager", "java/lang/Object", kObject, NULL },
+    { "android/content/res/Configuration", "java/lang/Object", kObject, NULL },
+    { "android/util/DisplayMetrics", "java/lang/Object", kObject, NULL },
+    /* Intent/Bundle/Activity */
+    { "android/content/Intent", "java/lang/Object", kObject, NULL },
+    { "android/content/ComponentName", "java/lang/Object", kObject, NULL },
+    { "android/os/Bundle", "java/lang/Object", kObject, NULL },
+    { "android/app/Activity", "android/content/ContextThemeWrapper", kObject, NULL },
+    { "android/app/Application", "android/content/Context", kObject, NULL },
+    { "android/app/Service", "android/content/ContextWrapper", kObject, NULL },
+    { "android/app/ActivityManager", "java/lang/Object", kObject, NULL },
+    { "android/content/Context", "java/lang/Object", kObject, NULL },
+    { "android/content/ContextWrapper", "android/content/Context", kObject, NULL },
+    { "android/content/ContextThemeWrapper", "android/content/ContextWrapper", kObject, NULL },
+    { "java/util/Scanner", "java/lang/Object", kObject, NULL },
+    { "java/util/Calendar", "java/lang/Object", kObject, NULL },
+    { "java/util/GregorianCalendar", "java/util/Calendar", kObject, NULL },
+
+    { "java/text/SimpleDateFormat", "java/text/DateFormat", kObject, NULL },
+    { "java/text/DateFormat", "java/lang/Object", kObject, NULL },
+    { "java/util/TimeZone", "java/lang/Object", kObject, NULL },
+    { "java/util/Locale", "java/lang/Object", kObject, NULL },
+    { "java/util/UUID", "java/lang/Object", kObject, NULL },
+
+    { "java/math/BigDecimal", "java/lang/Number", kObject, NULL },
+    { "java/nio/charset/Charset", "java/lang/Object", kObject, NULL },
+    { "java/nio/charset/StandardCharsets", "java/lang/Object", kObject, NULL },
+    { "java/util/Objects", "java/lang/Object", kObject, NULL },
+    { "java/util/Collections", "java/lang/Object", kObject, NULL },
+    { "android/net/Uri", "java/lang/Object", kObject, NULL },
+    { "android/os/Build", "java/lang/Object", kObject, NULL },
+    { "android/os/Environment", "java/lang/Object", kObject, NULL },
+    { "android/os/Process", "java/lang/Object", kObject, NULL },
+    { "android/os/SystemClock", "java/lang/Object", kObject, NULL },
+    { "android/util/DisplayMetrics", "java/lang/Object", kObject, NULL },
+    { "android/util/TypedValue", "java/lang/Object", kObject, NULL },
+    { "android/content/pm/PackageInfo", "java/lang/Object", kObject, NULL },
+    { "android/content/pm/ApplicationInfo", "java/lang/Object", kObject, NULL },
+    { "android/content/pm/ActivityInfo", "java/lang/Object", kObject, NULL },
+    { "android/content/pm/ResolveInfo", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/PorterDuff$Mode", "java/lang/Enum", kObject, NULL },
+    { "android/view/View", "java/lang/Object", kObject, NULL },
+    { "android/view/ViewGroup", "android/view/View", kObject, NULL },
+    { "android/view/View$MeasureSpec", "java/lang/Object", kObject, NULL },
+    { "android/view/LayoutInflater", "java/lang/Object", kObject, NULL },
+    { "android/view/Window", "java/lang/Object", kObject, NULL },
+    { "android/view/WindowManager", "java/lang/Object", kObject, NULL },
+    { "android/view/SurfaceView", "android/view/View", kObject, NULL },
+    { "android/view/SurfaceHolder", "java/lang/Object", kObject, NULL },
+    { "android/view/SurfaceHolder$Callback", "java/lang/Object", kObject, NULL },
+    { "android/opengl/GLSurfaceView", "android/view/SurfaceView", kObject, NULL },
+    { "android/opengl/GLES20", "java/lang/Object", kObject, NULL },
+    { "android/webkit/WebView", "android/view/View", kObject, NULL },
+    { "android/webkit/WebViewClient", "java/lang/Object", kObject, NULL },
+    { "android/webkit/WebChromeClient", "java/lang/Object", kObject, NULL },
+    { "android/webkit/JsResult", "java/lang/Object", kObject, NULL },
+    { "android/webkit/ValueCallback", "java/lang/Object", kObject, NULL },
+    { "android/webkit/JavascriptInterface", "java/lang/annotation/Annotation", kObject, NULL },
+    { "android/media/MediaPlayer$OnPreparedListener", "java/lang/Object", kObject, NULL },
+    { "android/media/MediaPlayer$OnErrorListener", "java/lang/Object", kObject, NULL },
+    { "android/media/MediaPlayer$OnCompletionListener", "java/lang/Object", kObject, NULL },
+    { "android/view/View$OnClickListener", "java/lang/Object", kObject, NULL },
+    { "android/view/View$OnTouchListener", "java/lang/Object", kObject, NULL },
+    { "android/view/View$OnKeyListener", "java/lang/Object", kObject, NULL },
+    { "android/view/View$OnFocusChangeListener", "java/lang/Object", kObject, NULL },
+    { "android/view/ViewGroup$LayoutParams", "java/lang/Object", kObject, NULL },
+    { "android/view/ViewGroup$MarginLayoutParams", "android/view/ViewGroup$LayoutParams", kObject, NULL },
+    { "android/widget/LinearLayout$LayoutParams", "android/view/ViewGroup$MarginLayoutParams", kObject, NULL },
+    { "android/widget/FrameLayout$LayoutParams", "android/view/ViewGroup$MarginLayoutParams", kObject, NULL },
+    { "android/widget/RelativeLayout$LayoutParams", "android/view/ViewGroup$MarginLayoutParams", kObject, NULL },
+    { "android/os/Bundle", "java/lang/Object", kObject, NULL },
+    { "android/os/Parcel", "java/lang/Object", kObject, NULL },
+    { "android/os/Parcelable", "java/lang/Object", kObject, NULL },
+    { "android/os/IBinder", "java/lang/Object", kObject, NULL },
+    { "android/content/ContextWrapper", "android/content/Context", kObject, NULL },
+    { "android/content/ContextThemeWrapper", "android/content/ContextWrapper", kObject, NULL },
+    { "android/app/Activity", "android/content/ContextThemeWrapper", kObject, NULL },
+    { "android/content/ServiceConnection", "java/lang/Object", kObject, NULL },
+    { "android/content/BroadcastReceiver", "java/lang/Object", kObject, NULL },
+    { "android/content/IntentFilter", "java/lang/Object", kObject, NULL },
+    { "android/content/SharedPreferences", "java/lang/Object", kObject, NULL },
+    { "android/content/SharedPreferences$Editor", "java/lang/Object", kObject, NULL },
+    { "android/graphics/BitmapFactory", "java/lang/Object", kObject, NULL },
+    { "android/graphics/BitmapFactory$Options", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Canvas", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Paint$FontMetrics", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Color", "java/lang/Object", kObject, NULL },
+    { "android/util/Log", "java/lang/Object", kObject, NULL },
+    { "android/util/AttributeSet", "java/lang/Object", kObject, NULL },
+    { "android/util/Xml", "java/lang/Object", kObject, NULL },
+    { "android/view/LayoutInflater", "java/lang/Object", kObject, NULL },
+    { "android/view/Menu", "java/lang/Object", kObject, NULL },
+    { "android/view/MenuItem", "java/lang/Object", kObject, NULL },
+    { "android/view/ContextMenu", "android/view/Menu", kObject, NULL },
+    { "android/view/SubMenu", "android/view/Menu", kObject, NULL },
+    { "android/view/animation/Animation", "java/lang/Object", kObject, NULL },
+    { "android/view/animation/Animation$AnimationListener", "java/lang/Object", kObject, NULL },
+    { "android/webkit/WebSettings", "java/lang/Object", kObject, NULL },
+    { "android/media/MediaPlayer", "java/lang/Object", kObject, NULL },
+    { "android/media/AudioManager", "java/lang/Object", kObject, NULL },
+    { "android/media/MediaMetadataRetriever", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Canvas", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Paint", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Rect", "java/lang/Object", kObject, NULL },
+    { "android/graphics/RectF", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Bitmap", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Matrix", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Path", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Typeface", "java/lang/Object", kObject, NULL },
+    { "android/graphics/drawable/Drawable", "java/lang/Object", kObject, NULL },
+    { "android/content/Context", "java/lang/Object", kObject, NULL },
+    { "android/content/Intent", "java/lang/Object", kObject, NULL },
+    { "android/content/ComponentName", "java/lang/Object", kObject, NULL },
+    { "android/content/res/Resources", "java/lang/Object", kObject, NULL },
+    { "android/content/res/TypedArray", "java/lang/Object", kObject, NULL },
+    { "android/content/res/AssetManager", "java/lang/Object", kObject, NULL },
+    { "android/app/Activity", "android/content/Context", kObject, NULL },
+    { "android/app/Application", "android/content/Context", kObject, NULL },
+    { "android/os/Handler", "java/lang/Object", kObject, NULL },
+    { "android/os/Looper", "java/lang/Object", kObject, NULL },
+    { "android/os/Message", "java/lang/Object", kObject, NULL },
+    { "android/os/MessageQueue", "java/lang/Object", kObject, NULL },
+    { "android/os/HandlerThread", "java/lang/Thread", kObject, NULL },
+    { "android/widget/TextView", "android/view/View", kObject, NULL },
+    { "android/widget/Button", "android/widget/TextView", kObject, NULL },
+    { "android/widget/EditText", "android/widget/TextView", kObject, NULL },
+    { "android/widget/ImageView", "android/view/View", kObject, NULL },
+    { "android/widget/ProgressBar", "android/view/View", kObject, NULL },
+    { "android/widget/CheckBox", "android/widget/CompoundButton", kObject, NULL },
+    { "android/widget/CompoundButton", "android/widget/Button", kObject, NULL },
+    { "android/widget/ScrollView", "android/view/ViewGroup", kObject, NULL },
+    { "android/widget/LinearLayout", "android/view/ViewGroup", kObject, NULL },
+    { "android/widget/FrameLayout", "android/view/ViewGroup", kObject, NULL },
+    { "android/widget/RelativeLayout", "android/view/ViewGroup", kObject, NULL },
     { "java/nio/DirectByteBuffer", "java/nio/ByteBuffer", NULL, NULL },
     { "android/content/Context", "java/lang/Object", kContext, kContextFields },
     { "android/content/ContextWrapper", "android/content/Context", NULL, NULL },

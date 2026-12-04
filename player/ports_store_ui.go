@@ -413,14 +413,15 @@ func pstoreCardStatus(i int) (string, tbxTone, float64) {
 	return "", tbxToneNeutral, -1
 }
 
-// pstoreBarFraction is how far the status strip's download for name is, or
-// -1 when the strip shows something else.
+// pstoreBarFraction is how far the install card's download for name is —
+// its own run, beside any others (installBarRunFraction) — or -1 when no run
+// of that name shows a size.
 func pstoreBarFraction(name string) float64 {
-	visible, tool, _, _, done, total, _, _, _ := installBarSnapshot()
-	if !visible || tool != name || total <= 0 {
+	frac, ok := installBarRunFraction(name)
+	if !ok {
 		return -1
 	}
-	return float64(done) / float64(total)
+	return frac
 }
 
 // pstoreDrawShot draws a port's screenshot in rect, or its glyph card.
