@@ -806,8 +806,10 @@ func startScreensaverMonitor() {
 		initScreensaver()
 	}
 	// A backlight the last run switched off and never back on (a crash, a
-	// kill) comes back before anything is drawn (devpower.go).
-	backlightRecover()
+	// kill) comes back before anything is drawn (devpower.go), and so do the
+	// firmware's input daemon and Wi-Fi a sleep had switched off
+	// (powersleep.go).
+	powerSleepLeftovers()
 }
 
 // screensaverAutoCheckInterval throttles the idle check. One second keeps the

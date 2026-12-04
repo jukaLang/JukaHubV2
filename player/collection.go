@@ -113,7 +113,10 @@ func collectionOverviewBuild(report romScanReport, lib gameLibraryReport,
 func collectionOverviewLoad(states []SaveStateEntry) collectionOverview {
 	roots := romLibraryRoots()
 	report := scanROMLibrary(roots)
-	lib := buildGameLibrary(report, libraryArtworkRoot())
+	// Off the render thread: an empty playtime map, so the build never reads
+	// the live ledger the render thread writes (a fatal map race); the
+	// overview shows no playtime.
+	lib := buildGameLibraryWith(report, libraryArtworkRoot(), map[string]int64{})
 	free := int64(-1)
 	for _, root := range roots {
 		if _, f, err := diskUsage(root); err == nil {
@@ -257,9 +260,13 @@ func libraryExportOpen(config *Config) {
 		return
 	}
 	ShowToast("Exporting the game list…", ToastKindInfo)
+	// The playtime column is copied here, on the render thread: the build
+	// below runs on a goroutine, and reading the live ledger there while the
+	// render thread writes it ends the process (a fatal map race).
+	seconds := libraryPlaytimeSnapshot()
 	go func() {
 		report := scanROMLibrary(romLibraryRoots())
-		lib := buildGameLibrary(report, libraryArtworkRoot())
+		lib := buildGameLibraryWith(report, libraryArtworkRoot(), seconds)
 		path, count, err := libraryExportWriteTo(filepath.Join(dir, "exports"), lib)
 		if err != nil {
 			logWarn("collection", "game list export failed: %v", err)

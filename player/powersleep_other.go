@@ -13,6 +13,9 @@ import "time"
 // powerSleepSupported is false: sleep is the handheld's.
 func powerSleepSupported() bool { return false }
 
+// powerSleepKernelLog has no kernel log to read here.
+func powerSleepKernelLog() string { return "" }
+
 // powerSleepAsleepClock has no suspended-time clock here.
 func powerSleepAsleepClock() (time.Duration, bool) { return 0, false }
 

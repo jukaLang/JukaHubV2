@@ -361,8 +361,14 @@ func openBuiltInLibraryGame(game libraryGame, config *Config) bool {
 }
 
 func scanGameLibrary() gameLibraryReport {
-	lib := buildGameLibrary(scanROMLibrary(romLibraryRoots()), libraryArtworkRoot())
-	libraryAddHTML5Games(&lib, nil, html5LibraryRoots(), html5DataRoot())
+	// Its callers run off the render thread (the clip count's scene task,
+	// Nearby, the hand-off) and none shows playtime. A nil map would make the
+	// build read the live playtime ledger while the render thread writes it:
+	// Go ends the whole process on that ("concurrent map read and map write"),
+	// nothing can recover it. An empty one reads nothing.
+	seconds := map[string]int64{}
+	lib := buildGameLibraryWith(scanROMLibrary(romLibraryRoots()), libraryArtworkRoot(), seconds)
+	libraryAddHTML5Games(&lib, seconds, html5LibraryRoots(), html5DataRoot())
 	libraryAddBuiltInGames(&lib, builtInScenesPresent(appConfig), builtInCoverRoot())
 	return lib
 }

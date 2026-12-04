@@ -26,20 +26,34 @@ package main
 //     suspended process has none) — or, when it comes first, Power off after
 //     sleeping's deadline, whose wake saves the game and powers the device
 //     off, or sleeps again when it cannot (quickresume.go).
-//  5. suspendDevice (lowbattery.go): "mem", else "freeze". The write returns
-//     once the device is awake again.
-//  6. Everything comes back in reverse: the RTC alarm is cleared, the
-//     backlight returns to the level it had, the children JukaHub stopped (and
-//     only those) continue, music resumes, and input stays muted a moment
-//     longer so the wake press does not act on the screen.
+//  5. The firmware's input daemon is told to park, the way the stock sleep
+//     does it (powerInputParkFlag), then suspendDevice (lowbattery.go):
+//     "mem", else "freeze". The write returns once the device is awake again.
+//  6. Everything comes back in reverse: the RTC alarm is cleared, the input
+//     daemon runs again, the backlight returns to the level it had, the
+//     children JukaHub stopped (and only those) continue, music resumes, and
+//     input stays muted a moment longer so the wake press does not act on
+//     the screen.
 //
-// When the kernel cannot suspend (no /sys/power/state, not root, a driver that
-// refuses), or comes straight back (a wakeup source fired at once), the sleep
-// becomes a screen-off sleep: backlight off and the game stopped until the
-// next power press. That fallback needs the power-key watcher, since nothing
-// else can wake it once input is muted; without the watcher the screen comes
-// back at once with a toast instead of leaving a dark device that ignores
-// every button.
+// When the kernel refuses the suspend ("device or resource busy": a driver
+// that is busy, mostly the Wi-Fi radio rejoining after the last wake) or comes
+// straight back (a wakeup source fired at once), it is asked again, a moment
+// apart, up to powerSleepTries times; before the second try Wi-Fi is switched
+// off, as the stock firmware does for every sleep, and the wake switches it
+// back on. The kernel's own log lines about the refusal go into JukaHub's log.
+// After the last try the sleep becomes a screen-off sleep: backlight off and
+// the game stopped until the next power press, with the kernel asked again
+// every powerSleepRetryLater, and Power off after sleeping counting its dark
+// minutes. That fallback needs the power-key watcher, since nothing else can
+// wake it once input is muted; without the watcher the screen comes back with
+// a toast instead of leaving a dark device that ignores every button.
+//
+// A run that ends in the middle of a sleep (a crash elsewhere in JukaHub, the
+// out-of-memory killer) cannot give anything back itself: each step leaves a
+// marker in the temp directory, and launch.sh (`JukaHub --sleep-restore`) or
+// the next start switches the light, the input daemon and Wi-Fi back on
+// (powerSleepLeftovers), so the stock menu never comes back on a dark panel
+// with a parked pad.
 //
 // devpower.go's power card Sleep and Auto sleep come through here too
 // (devSleepNow calls sleepNow), so there is one suspend and one set of wake
@@ -51,16 +65,24 @@ package main
 // except behind the startup lock, which is about to own the screen; the unlock
 // gives that one back (bootlock.go).
 //
-// Wi-Fi and Bluetooth are not touched: the drivers handle a system suspend
-// themselves, and wake_resume.go already notices the gap and gets the network
-// back (wifi_resume.go nudges a slow radio). The Bluetooth and PS wake code
-// (bt*_*.go, psremote_wake.go) has no suspend hooks and needs none.
+// Wi-Fi is only switched off for a sleep whose suspend was refused (above);
+// otherwise the driver handles the suspend itself. Either way wake_resume.go
+// notices the gap and gets the network back (wifi_resume.go nudges a slow
+// radio). Bluetooth is not touched: restarting it on a wake made the Brick
+// Pro's stick reads time out and the kernel panic (nx-redux #258). The
+// Bluetooth and PS wake code (bt*_*.go, psremote_wake.go) has no suspend hooks
+// and needs none.
 
 import (
+	"fmt"
 	"math"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/veandco/go-sdl2/sdl"
 )
@@ -77,16 +99,60 @@ const (
 	powerSleepAlarmHorizon = 24 * time.Hour
 	// powerSleepSpuriousWake is the least a real suspend lasts: a write that
 	// returned sooner, with the clocks showing no time asleep, came straight
-	// back (a wakeup source fired) and turns into the screen-off sleep.
+	// back (a wakeup source fired) and counts as a refused try.
 	powerSleepSpuriousWake = time.Second
+	// powerSleepTries is how many tries in a row the kernel gets before the
+	// screen-off sleep takes over. A refusal is mostly a moment's trouble —
+	// device logs show "write /sys/power/state: device or resource busy" on
+	// the sleep after a wake, while Wi-Fi joins again — and NextUI's tg5040
+	// suspend asks five times too.
+	powerSleepTries = 5
+	// powerSleepRetryGap is the dark pause between those tries; a power press
+	// during it wakes the device as usual.
+	powerSleepRetryGap = 2 * time.Second
+	// powerSleepRetryLater is how often the screen-off sleep asks the kernel
+	// again: whatever refused may have settled, and a real suspend draws a
+	// fraction of what an awake device behind a dark panel does.
+	powerSleepRetryLater = 2 * time.Minute
+	// powerSleepFrameMS is the main loop's frame while a sleep has the panel
+	// dark (saverFrameBudget): nobody sees a frame, and a screen-off sleep
+	// can last hours.
+	powerSleepFrameMS = uint32(500)
+	// powerSleepRadioSettle is the pause after Wi-Fi is switched off for a
+	// refused suspend, so the driver has let the radio go before the next try.
+	powerSleepRadioSettle = 500 * time.Millisecond
+	// powerInputParkSettle is the pause after the firmware input daemon is
+	// told to park, so a read it had under way ends before the suspend.
+	powerInputParkSettle = 100 * time.Millisecond
+	// powerInputParkFlag is the stock firmware's own "suspending" flag: its
+	// keymon creates it as it blanks the screen for a sleep, and its input
+	// daemon (trimui_inputd) parks the threads that poll the pad and sticks
+	// for as long as it is there. A poll that runs into the suspend leaves a
+	// bus in the middle of a transfer, and the device never wakes up (the
+	// Brick Pro's i2c sticks: NextUI #836).
+	powerInputParkFlag = "/tmp/system_suspend"
+	// sleepRestoreArg is `JukaHub --sleep-restore` (handleSleepRestoreCommand).
+	sleepRestoreArg = "--sleep-restore"
 )
+
+// powerInputDaemons are the firmware input daemons that read powerInputParkFlag.
+var powerInputDaemons = []string{"trimui_inputd", "tsp_inputd"}
+
+// The markers of what a sleep switched off and its wake switches back on, in
+// the temp directory (RAM on the handheld, empty at every boot). A run that
+// ends in the middle of a sleep — a crash, a kill — leaves them, and the next
+// start, or launch.sh at once through `JukaHub --sleep-restore`, puts back
+// what they name (powerSleepLeftovers). The backlight's is devpower.go's.
+func powerInputParkMarker() string { return filepath.Join(os.TempDir(), "jukahub-system-suspend") }
+func powerSleepRadioMarker() string { return filepath.Join(os.TempDir(), "jukahub-sleep-wifi-off") }
 
 // powerSleep is the state of the one sleep that can run at a time. Any
 // goroutine.
 var powerSleep struct {
 	// active is set from sleepNow until everything has been given back.
 	active atomic.Bool
-	// screenOff is set while the fallback screen-off sleep waits for a press.
+	// screenOff is set while the sleep waits for a press with the kernel
+	// not suspended: between refused tries, and in the screen-off sleep.
 	screenOff atomic.Bool
 	// muteUntil is a UnixNano before which SDL input is dropped.
 	muteUntil atomic.Int64
@@ -97,7 +163,7 @@ var powerSleep struct {
 	// pressed during a sleep: the power-off deadline's wake checks that no
 	// press woke the device (quickresume.go).
 	pressAt atomic.Int64
-	// wake is signalled by a power press during the screen-off sleep.
+	// wake is signalled by a power press while screenOff is up.
 	wake chan struct{}
 	once sync.Once
 }
@@ -137,8 +203,9 @@ func sleepNow(source string) {
 // or being undone).
 func powerSleepActive() bool { return powerSleep.active.Load() }
 
-// powerSleepWakeFromPress is the power key during the screen-off sleep. It
-// reports whether the press was taken as the wake.
+// powerSleepWakeFromPress is the power key during a sleep: once the kernel has
+// refused a suspend (screenOff) the press is the wake. It reports whether the
+// press was taken as the wake.
 func powerSleepWakeFromPress() bool {
 	powerSleep.pressAt.Store(int64(powerMonoNow()))
 	if !powerSleep.screenOff.Load() {
@@ -191,6 +258,10 @@ func powerSleepRun(source string) {
 	var held powerSleepHeld
 	lightOff := false
 	clearRTC := func() {}
+	// The firmware input daemon's pause (powerInputPark), which the wake
+	// lifts. (The Wi-Fi a refused suspend switches off comes back by its
+	// marker: powerSleepRadioOff.)
+	unparkInput := func() {}
 	// How long the kernel really slept, for the wake hooks (sleephooks.go).
 	var sleptFor time.Duration
 	suspended := false
@@ -200,6 +271,9 @@ func powerSleepRun(source string) {
 		}
 		// Undo in reverse; each step is safe to run after a partial entry.
 		clearRTC()
+		// The input daemon first: a game continued below reads the pad
+		// through it.
+		unparkInput()
 		if lightOff {
 			backlightOn()
 		}
@@ -217,6 +291,13 @@ func powerSleepRun(source string) {
 		// A hotspot the sleep turned off gives the radio back to Wi-Fi now
 		// (hotspot.go; a no-op when there was none).
 		hotspotAfterSleep()
+		// Wi-Fi a refused suspend switched off comes back, on its own
+		// goroutine (the driver may take a moment). Its marker says whether
+		// one did, so a later refusal that found the radio already off
+		// cannot lose it.
+		if powerSleepRadioPending() {
+			go powerSleepRadioOn("the wake")
+		}
 		// Features that follow a wake (sleephooks.go), last.
 		sleepHooksRunWake(source, sleptFor, suspended)
 	}()
@@ -240,13 +321,20 @@ func powerSleepRun(source string) {
 	if err := syncDisks(); err != nil {
 		logWarn("sleep", "sync before sleep failed: %v", err)
 	}
+	// The firmware's input daemon stops polling the pad and sticks for the
+	// suspend, as the stock firmware's own sleep has it do.
+	unparkInput = powerInputPark()
 	// Settings → Power off after sleeping: how long before the device wakes
 	// itself to save the game and power off (quickresume.go). A sleep only
 	// repeats when that wake could not, or need not, power off.
 	deadline := quickSleepDeadline()
 	// left is what remains of it: a wake the travel lock sends back to sleep
-	// re-arms only the rest, so stray presses in a bag never postpone it.
+	// re-arms only the rest, so stray presses in a bag never postpone it, and
+	// a screen-off sleep's dark minutes count too.
 	left := deadline
+	// failed counts the tries in a row that did not suspend (refused, or
+	// straight back); powerSleepTries of them make the screen-off sleep.
+	failed := 0
 	for {
 		clearRTC()
 		clearRTC = powerSleepArmAlarm(left)
@@ -256,6 +344,9 @@ func powerSleepRun(source string) {
 
 		// Both clocks that count time asleep, before and after: the
 		// difference is how long the device really slept (powerSleepSlept).
+		// The kernel's log as it was, so a refusal's own lines can be told
+		// from older ones (powerSleepNoteRefused).
+		mark := powerSleepKernelMark()
 		from := powerMonoNow()
 		before := powerSleepReadClocks()
 		err := suspendDevice()
@@ -263,10 +354,13 @@ func powerSleepRun(source string) {
 		slept, measured := powerSleepSlept(before, after)
 		switch {
 		case err != nil:
-			logWarn("sleep", "the kernel did not suspend: %v", err)
+			failed++
+			powerSleepNoteRefused(failed, "the kernel did not suspend: "+err.Error(), mark)
 		case measured && slept < powerSleepSpuriousWake:
-			logWarn("sleep", "the device came straight back from suspend")
+			failed++
+			powerSleepNoteRefused(failed, "the device came straight back from suspend", mark)
 		default:
+			failed = 0
 			logInfo("sleep", "awake after %s%s", slept.Round(time.Second), powerSleepClockNote(before, after))
 			sleptFor, suspended = sleptFor+slept, true
 			powerKeyNoteOwnWake()
@@ -297,26 +391,81 @@ func powerSleepRun(source string) {
 			if travelLockKeepAsleep() {
 				return
 			}
+			// The kernel keeps coming straight back under the lock: the
+			// screen-off sleep (which ignores the power press while locked).
+			failed = powerSleepTries
 		}
-		break
-	}
-	// The kernel could not sleep: a screen-off sleep, if a power press can
-	// end it.
-	if !powerKeyWatcherLive() {
-		showToast("This device could not sleep", ToastWarn())
+		// Not asleep. The screen stays dark meanwhile and a power press
+		// wakes the device as from any sleep: a few tries a moment apart,
+		// then the screen-off sleep, which asks the kernel again now and
+		// then. From the first refusal on every press goes to the wait
+		// (powerSleepWakeFromPress) until the wake clears it, also one read
+		// while a later try is under way.
+		powerSleep.screenOff.Store(true)
+		wait := powerSleepRetryGap
+		if failed >= powerSleepTries {
+			if !powerKeyWatcherLive() {
+				// Nothing could end a screen-off sleep: no dark device
+				// that ignores every button.
+				showToast("This device could not sleep", ToastWarn())
+				return
+			}
+			if failed == powerSleepTries {
+				logInfo("sleep", "screen-off sleep until the next power press (the kernel is asked again every %s)", powerSleepRetryLater)
+			}
+			wait = powerSleepRetryLater
+			if deadline > 0 && left < wait {
+				wait = max(left, time.Second)
+			}
+		}
+		waitFrom := powerMonoNow()
+		if powerSleepScreenOffWait(from, wait) {
+			return
+		}
+		if failed == 1 {
+			// The stock firmware takes Wi-Fi down for every sleep: a radio
+			// busy with a scan, a join or a frame refuses (or ends) the
+			// suspend. The wake switches it back on.
+			powerSleepRadioOff()
+		}
+		if failed < powerSleepTries || deadline <= 0 {
+			continue
+		}
+		// Power off after sleeping counts the screen-off sleep's dark minutes
+		// too: a sleep the kernel never took must not run the battery flat
+		// with the game held. Its wake saves the game and powers off, or
+		// sleeps on (quickresume.go).
+		if left -= powerMonoNow() - waitFrom; left > 0 {
+			continue
+		}
+		logInfo("sleep", "the screen-off sleep reached the power-off time")
+		switch quickSleepAtDeadline(&held) {
+		case quickDeadlineSleepAgain:
+			left = deadline
+			continue
+		case quickDeadlinePoweringOff:
+			quickSleepAwaitPowerOff()
+		}
 		return
 	}
-	powerSleepScreenOffWait()
 }
 
 // powerSleepScreenOffWait keeps the screen dark and the game stopped until the
-// next power press, an alarm about to ring, or a quit request.
-func powerSleepScreenOffWait() {
-	logInfo("sleep", "screen-off sleep until the next power press")
-	powerSleep.screenOff.Store(true)
-	defer powerSleep.screenOff.Store(false)
+// next power press, an alarm about to ring or a quit request — reported true,
+// the wake — or until limit has passed (false: try the kernel again). The
+// caller has raised powerSleep.screenOff, so a press read from then on lands
+// in powerSleep.wake; one read since the monotonic time since but before that
+// (while the kernel was busy refusing the suspend) is in pressAt, and wakes it
+// at once: that press found no wait to end.
+func powerSleepScreenOffWait(since, limit time.Duration) bool {
+	if at := time.Duration(powerSleep.pressAt.Load()); at != 0 && at >= since && !travelLockEngagedNow() {
+		logInfo("sleep", "woken by the power button")
+		return true
+	}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
 	for {
 		select {
 		case <-powerSleep.wake:
@@ -325,17 +474,338 @@ func powerSleepScreenOffWait() {
 				continue
 			}
 			logInfo("sleep", "woken by the power button")
-			return
+			return true
+		case <-timer.C:
+			return false
 		case <-ticker.C:
 			if exitRequested.Load() {
-				return
+				return true
 			}
 			if at := powerSleepNextAlarm.Load(); at > 0 && time.Until(time.Unix(0, at)) <= powerSleepAlarmLead {
 				logInfo("sleep", "woken for an alarm")
-				return
+				return true
 			}
 		}
 	}
+}
+
+// powerSleepNoteRefused logs a try that did not suspend: the first in full,
+// with what the kernel's own log says about it since mark (the log's last line
+// before the try), the last before the screen-off sleep the same way (Wi-Fi
+// was off for it, so what still refused is the next thing to look at), the
+// ones between quietly.
+func powerSleepNoteRefused(failed int, why, mark string) {
+	if failed != 1 && failed != powerSleepTries {
+		logDebug("sleep", "%s (try %d)", why, failed)
+		return
+	}
+	if failed == 1 {
+		logWarn("sleep", "%s", why)
+	} else {
+		logWarn("sleep", "%s (try %d of %d)", why, failed, powerSleepTries)
+	}
+	if lines := powerSleepKernelLines(powerSleepKernelLog(), mark); lines != "" {
+		logWarn("sleep", "the kernel's log: %s", lines)
+	}
+}
+
+// powerSleepKernelMark is the kernel log's last line now ("" when it cannot be
+// read): powerSleepKernelLines reads only what came after it.
+func powerSleepKernelMark() string {
+	log := strings.TrimRight(powerSleepKernelLog(), "\r\n")
+	if i := strings.LastIndexByte(log, '\n'); i >= 0 {
+		return strings.TrimRight(log[i+1:], "\r")
+	}
+	return log
+}
+
+// powerSleepKernelWords mark a kernel log line that says why a suspend failed:
+// "PM: Device mmc1:0001 failed to suspend: error -16", "Freezing of tasks
+// aborted", "PM: Wakeup pending, aborting suspend", "active wakeup source:
+// …", "… returns -16", a driver's own "busy" or "can't suspend".
+var powerSleepKernelWords = []string{
+	"fail", "abort", "error", "wakeup", "wake up", "busy", "refus", "pending", "can't", "cannot", "unable", "returns -",
+}
+
+const (
+	// powerSleepKernelLinesMax and powerSleepKernelLineMax bound what goes
+	// into JukaHub's log; powerSleepKernelTail is how far back the lines are
+	// looked for when the mark is gone (the kernel's ring buffer wrapped).
+	powerSleepKernelLinesMax = 4
+	powerSleepKernelLineMax  = 160
+	powerSleepKernelTail     = 40
+)
+
+// powerSleepKernelLines is the lines of log (the kernel's, as the syslog call
+// returns it) after mark that say why a suspend failed (powerSleepKernelWords),
+// without their "<6>[   12.345678] " prefixes, at most powerSleepKernelLinesMax
+// of them joined with " | ". "" when none does: a refusal that leaves no line
+// (another suspend under way, the kernel's own sleep switched on) says nothing
+// there. Pure.
+func powerSleepKernelLines(log, mark string) string {
+	lines := strings.Split(strings.ReplaceAll(log, "\r", ""), "\n")
+	start := -1
+	if mark != "" {
+		for i := len(lines) - 1; i >= 0; i-- {
+			if lines[i] == mark {
+				start = i + 1
+				break
+			}
+		}
+	}
+	if start < 0 {
+		start = max(len(lines)-powerSleepKernelTail, 0)
+	}
+	var out []string
+	for _, line := range lines[start:] {
+		text := powerSleepKernelText(line)
+		if text == "" {
+			continue
+		}
+		lower := strings.ToLower(text)
+		for _, word := range powerSleepKernelWords {
+			if strings.Contains(lower, word) {
+				out = append(out, text)
+				break
+			}
+		}
+		if len(out) == powerSleepKernelLinesMax {
+			break
+		}
+	}
+	return strings.Join(out, " | ")
+}
+
+// powerSleepKernelText is one kernel log line without its "<level>" and
+// "[timestamp]" prefixes, cut to powerSleepKernelLineMax bytes on a rune
+// boundary. Pure.
+func powerSleepKernelText(line string) string {
+	s := strings.TrimSpace(line)
+	if strings.HasPrefix(s, "<") {
+		if i := strings.IndexByte(s, '>'); i > 0 && i <= 4 {
+			s = s[i+1:]
+		}
+	}
+	if strings.HasPrefix(s, "[") {
+		if i := strings.IndexByte(s, ']'); i > 0 {
+			s = s[i+1:]
+		}
+	}
+	s = strings.TrimSpace(s)
+	if len(s) > powerSleepKernelLineMax {
+		cut := powerSleepKernelLineMax
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = s[:cut] + "…"
+	}
+	return s
+}
+
+// ── What a sleep switches off for the kernel ─────────────────────────────
+
+// powerInputPark raises powerInputParkFlag for a sleep when one of the
+// firmware's input daemons runs and returns what lowers it again (a no-op when
+// it did nothing): the stock firmware's keymon raises it as its own sleep
+// blanks the screen. A flag already up without JukaHub's marker is the
+// firmware's own, and stays as it is. The marker goes first, so whatever ends
+// this process before the wake leaves a marker for the next start or launch.sh
+// to lower it by (powerSleepLeftovers): a daemon left parked would leave the
+// stock menu with no buttons. The sleep goroutine.
+func powerInputPark() func() {
+	if !devPowerSupported() {
+		return func() {}
+	}
+	_, markerErr := os.Stat(powerInputParkMarker())
+	if _, err := os.Lstat(powerInputParkFlag); err == nil && markerErr != nil {
+		return func() {}
+	}
+	daemon := procNameRunning(powerInputDaemons)
+	if daemon == "" {
+		return func() {}
+	}
+	if err := os.WriteFile(powerInputParkMarker(), []byte("1\n"), 0o600); err != nil {
+		logWarn("sleep", "could not record the input daemon's pause: %v", err)
+		return func() {}
+	}
+	if err := os.WriteFile(powerInputParkFlag, nil, 0o644); err != nil {
+		_ = os.Remove(powerInputParkMarker())
+		logWarn("sleep", "could not pause %s for the sleep: %v", daemon, err)
+		return func() {}
+	}
+	logDebug("sleep", "%s parked for the sleep (%s)", daemon, powerInputParkFlag)
+	// A read the daemon had under way ends before anything is frozen.
+	time.Sleep(powerInputParkSettle)
+	var once sync.Once
+	return func() { once.Do(powerInputUnpark) }
+}
+
+// powerInputUnpark lowers powerInputParkFlag when JukaHub raised it (its marker
+// says so) and the marker with it. Any goroutine.
+func powerInputUnpark() {
+	if _, err := os.Stat(powerInputParkMarker()); err != nil {
+		return
+	}
+	if err := os.Remove(powerInputParkFlag); err != nil && !os.IsNotExist(err) {
+		// The marker stays: the next start, or launch.sh, tries again.
+		logWarn("sleep", "could not let the input daemon run again: %v", err)
+		return
+	}
+	_ = os.Remove(powerInputParkMarker())
+}
+
+// powerSleepRadioOff switches the Wi-Fi radio off for a sleep whose suspend
+// was refused, as the stock firmware does for every sleep; the wake switches
+// it back on (powerSleepRadioOn, by the marker). Only a radio that is on,
+// behind the network stack's own switch (cfg80211's "phyN": a board's power
+// switch would take the chip's power, which may not come back), with no
+// hotspot on it before the sleep (hotspot.go gives that radio back itself)
+// and not JukaHub OS's Wi-Fi service; Airplane Mode and a radio switched off
+// are left as they are. The marker goes first, as for the input daemon. The
+// sleep goroutine.
+func powerSleepRadioOff() {
+	if !devPowerSupported() || hotspotHoldsRadio() || jukaosNativeWifiService() {
+		return
+	}
+	hotspotState.mu.Lock()
+	hotspotWasOn := hotspotState.sleepHeld
+	hotspotState.mu.Unlock()
+	if hotspotWasOn {
+		return
+	}
+	stack := false
+	for _, sw := range rfkillSysfsList(btRfkillRoot, rfkillWlan) {
+		if sw.soft || sw.hard {
+			return
+		}
+		stack = stack || sw.stack
+	}
+	if !stack {
+		return
+	}
+	if err := os.WriteFile(powerSleepRadioMarker(), []byte("1\n"), 0o600); err != nil {
+		logWarn("sleep", "could not record Wi-Fi's switch for the sleep: %v", err)
+		return
+	}
+	if err := rfkillSetRadio(rfkillWlan, false); err != nil {
+		_ = os.Remove(powerSleepRadioMarker())
+		logWarn("sleep", "could not switch Wi-Fi off for the sleep: %v", err)
+		return
+	}
+	logInfo("sleep", "Wi-Fi switched off for the sleep; it comes back with the wake")
+	// The network stack closes the interface as the switch moves; the
+	// driver gets a moment to let the radio go before the next try.
+	time.Sleep(powerSleepRadioSettle)
+}
+
+// powerSleepRadioPending reports whether a sleep's Wi-Fi switch-off still
+// waits to be undone (its marker is there).
+func powerSleepRadioPending() bool {
+	_, err := os.Stat(powerSleepRadioMarker())
+	return err == nil
+}
+
+// powerSleepRadioOn switches the Wi-Fi radio a sleep switched off back on (its
+// marker says so) and has the Wi-Fi keeper look again; after names the moment
+// for the log. It reports whether it did. The marker stays when the switch
+// refused, for the next try. Any goroutine.
+func powerSleepRadioOn(after string) bool {
+	if !powerSleepRadioPending() {
+		return false
+	}
+	if err := rfkillSetRadio(rfkillWlan, true); err != nil {
+		logWarn("sleep", "could not switch Wi-Fi back on after %s: %v", after, err)
+		return false
+	}
+	_ = os.Remove(powerSleepRadioMarker())
+	logInfo("sleep", "Wi-Fi switched back on after %s", after)
+	wifiKeeperKick()
+	return true
+}
+
+// powerSleepPanelDark reports a sleep with the panel's light off: the main
+// loop then draws a frame every powerSleepFrameMS (saverFrameBudget). Any
+// goroutine.
+func powerSleepPanelDark() bool { return powerSleepActive() && backlightIsOff.Load() }
+
+// ── What a sleep left behind ─────────────────────────────────────────────
+
+// powerSleepLeftoverNames names what the markers say a sleep still has
+// switched off, for launch.sh's line in errors.txt.
+func powerSleepLeftoverNames() []string {
+	var names []string
+	for _, m := range []struct{ path, name string }{
+		{backlightMarkerPath(), "the backlight"},
+		{powerInputParkMarker(), "the firmware's input daemon"},
+		{powerSleepRadioMarker(), "Wi-Fi"},
+	} {
+		if _, err := os.Stat(m.path); err == nil {
+			names = append(names, m.name)
+		}
+	}
+	return names
+}
+
+// powerSleepLeftovers switches back on what a sleep switched off and its wake
+// never gave back — this process's, or a run's that crashed or was killed in
+// the middle of a sleep: the panel's light, the firmware's input daemon and
+// the Wi-Fi radio, each only when its marker is there. At start
+// (startScreensaverMonitor), at exit (Cleanup) and from launch.sh after a run
+// (`JukaHub --sleep-restore`). Never while a sleep runs: its wake does it.
+func powerSleepLeftovers() {
+	if powerSleepActive() {
+		return
+	}
+	backlightRecover()
+	powerInputUnpark()
+	powerSleepRadioOn("an interrupted sleep")
+}
+
+// handleSleepRestoreCommand is `JukaHub --sleep-restore`: launch.sh runs it
+// when a run ended with a sleep's markers still in the temp directory (a
+// crash, a kill, with the panel dark), so the stock menu does not come back
+// on a dark panel with a parked pad. It touches nothing else and says what it
+// put back.
+func handleSleepRestoreCommand(args []string) (bool, int) {
+	if len(args) == 0 || args[0] != sleepRestoreArg {
+		return false, 0
+	}
+	left := powerSleepLeftoverNames()
+	if len(left) == 0 {
+		fmt.Println("sleep-restore: nothing left switched off by a sleep")
+		return true, 0
+	}
+	powerSleepLeftovers()
+	still := powerSleepLeftoverNames()
+	var done []string
+	for _, name := range left {
+		kept := false
+		for _, s := range still {
+			kept = kept || s == name
+		}
+		if !kept {
+			done = append(done, name)
+		}
+	}
+	if len(done) > 0 {
+		fmt.Println("sleep-restore: switched back on " + strings.Join(done, ", "))
+	}
+	if len(still) > 0 {
+		fmt.Println("sleep-restore: could not switch back on " + strings.Join(still, ", "))
+		return true, 1
+	}
+	return true, 0
+}
+
+func init() {
+	// Every exit that runs the deferred cleanup — the Exit button, a power
+	// off the sleep's own deadline asked for, a signal, a panic on the main
+	// loop — lets the input daemon run and gives Wi-Fi back if a sleep still
+	// had them (the light has its own hook, devpower.go).
+	Cleanup = append(Cleanup, func() {
+		powerInputUnpark()
+		powerSleepRadioOn("JukaHub's exit")
+	})
 }
 
 // childHandle is one screen-taking child this sleep stopped.

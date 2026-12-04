@@ -523,6 +523,13 @@ func saverToastShowing() bool {
 // cadence applies: awake, or while something is animating — a picture fading
 // in, a toast sliding — which at four frames a second would look broken.
 func saverFrameBudget(now time.Time) uint32 {
+	// A sleep with the panel dark (powersleep.go): nobody sees a frame, the
+	// GPU is better idle when the kernel suspends, and a screen-off sleep can
+	// last hours. The wake press is read by the power key's own reader, never
+	// through this loop.
+	if powerSleepPanelDark() {
+		return powerSleepFrameMS
+	}
 	if !saverLowPowerEngaged() {
 		return 0
 	}
@@ -554,6 +561,9 @@ func saverFrameSleep(normal uint32) {
 		framePressSleep(normal)
 		return
 	}
+	// A dark sleep's frame ends with the sleep: the panel lights up on a
+	// fresh frame, not one drawn before the suspend.
+	dark := powerSleepPanelDark()
 	start := sdl.GetTicks64()
 	for {
 		elapsed := sdl.GetTicks64() - start
@@ -566,7 +576,7 @@ func saverFrameSleep(normal uint32) {
 		}
 		sdl.Delay(uint32(step))
 		sdl.PumpEvents()
-		if saverPressQueued() {
+		if saverPressQueued() || (dark && !powerSleepPanelDark()) {
 			return
 		}
 	}

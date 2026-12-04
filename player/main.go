@@ -52,6 +52,12 @@ func main() {
 	if handled, code := handleCastAudioTapCommand(os.Args[1:]); handled {
 		os.Exit(code)
 	}
+	// `JukaHub --sleep-restore`: launch.sh, after a run that ended in the
+	// middle of a sleep, switches the backlight, the firmware's input daemon
+	// and Wi-Fi back on before the stock menu returns (powersleep.go).
+	if handled, code := handleSleepRestoreCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 	// `JukaHub --scene-dump <dir>` walks every configured scene at both
 	// canvases before SDL starts; the parent starts one child per size.
 	if handled, code := handleSceneDumpCommand(os.Args[1:]); handled {

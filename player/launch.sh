@@ -740,6 +740,63 @@ EOF
     [ -n "$CR_FIXED" ] && say "CPU settings differed from before the start; put back:$CR_FIXED"
 }
 
+# ------------------------------------------------ what a sleep left off
+# JukaHub's sleep switches the panel's light off, parks the firmware's input
+# daemon (the stock /tmp/system_suspend flag) and may switch Wi-Fi off; its
+# wake switches them back on. A run that ended in the middle of a sleep (a
+# crash elsewhere in the app, the out-of-memory killer) could not, and the
+# stock menu came back on a dark panel with no buttons: "it crashed and
+# doesn't load". The app leaves a marker in the temp directory for each, and
+# `JukaHub --sleep-restore` switches back on what they name. It gets ten
+# seconds (a build that hangs before main must not keep the menu away); the
+# input daemon's flag and a light switched off through sysfs also have a
+# fallback here. Nothing is done when no marker is there.
+SLEEP_TMP="${TMPDIR:-/tmp}"
+sleep_leftovers() {
+    [ -f "$SLEEP_TMP/jukahub-backlight-off" ] || [ -f "$SLEEP_TMP/jukahub-system-suspend" ] ||
+        [ -f "$SLEEP_TMP/jukahub-sleep-wifi-off" ] || return 0
+    say "JukaHub ended in the middle of a sleep; switching back on what the sleep had switched off"
+    if [ -x "$APP_DIR/JukaHub" ]; then
+        "$APP_DIR/JukaHub" --sleep-restore </dev/null >>"$LOG" 2>&1 &
+        SL_PID=$!
+        SL_N=0
+        # A zombie has finished: busybox and dash reap a background job only
+        # at the wait below, so kill -0 alone would wait out the limit.
+        while [ "$SL_N" -lt 50 ] && stat_of "$SL_PID" && [ "$ST_STATE" != Z ]; do
+            SL_N=$((SL_N + 1))
+            sleep 0.2 2>/dev/null || {
+                SL_N=$((SL_N + 4))
+                sleep 1
+            }
+        done
+        if stat_of "$SL_PID" && [ "$ST_STATE" != Z ]; then
+            kill -9 "$SL_PID" 2>/dev/null
+            say "JukaHub --sleep-restore did not finish within 10s; stopped it"
+        fi
+        wait "$SL_PID" 2>/dev/null
+    fi
+    if [ -f "$SLEEP_TMP/jukahub-system-suspend" ]; then
+        rm -f /tmp/system_suspend "$SLEEP_TMP/jukahub-system-suspend"
+        say "let the firmware's input daemon run again"
+    fi
+    if [ -f "$SLEEP_TMP/jukahub-backlight-off" ]; then
+        SL_RAW=""
+        read -r SL_RAW 2>/dev/null <"$SLEEP_TMP/jukahub-backlight-off"
+        SL_ON=""
+        if [ "$SL_RAW" = -1 ]; then
+            for SL_BL in /sys/class/backlight/*/bl_power; do
+                [ -f "$SL_BL" ] && echo 0 2>/dev/null >"$SL_BL" && SL_ON=1
+            done
+        fi
+        if [ -n "$SL_ON" ]; then
+            rm -f "$SLEEP_TMP/jukahub-backlight-off"
+            say "switched the backlight back on through sysfs"
+        else
+            say "the backlight is still switched off; JukaHub's next start switches it on"
+        fi
+    fi
+}
+
 # JukaHub OS reads a large executable from the SD card before its first frame.
 # The stock Smart Pro leaves that card at 128 KB read-ahead. Raise only the SD
 # disk (never the eMMC) while this OS session runs, then put its old value back
@@ -1378,6 +1435,9 @@ while :; do
         )
         rm -f "$LAUNCH_RESTORE"
     fi
+    # A run that ended in the middle of a sleep: the light, the input daemon
+    # and Wi-Fi come back before the menu or the next start (see above).
+    sleep_leftovers
     # A clean quit already synced in JukaHub's teardown. Syncing every dirty
     # card buffer a second time here delayed the Brick's hand-back most when
     # a download had just been active. Failed runs still flush the exit code

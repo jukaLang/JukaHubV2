@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -40,6 +41,32 @@ func powerSleepSupported() bool {
 		return true
 	}
 	return powerKeyWatcherLive()
+}
+
+// The syslog(2) actions powerSleepKernelLog uses.
+const (
+	syslogActionReadAll    = 3
+	syslogActionSizeBuffer = 10
+	// powerSleepKernelLogMax bounds the read: the handhelds' ring buffer is
+	// a few hundred KiB.
+	powerSleepKernelLogMax = 4 << 20
+)
+
+// powerSleepKernelLog is the kernel's log as it is now, the way dmesg reads it
+// (powerSleepKernelLines picks a refused suspend's own lines from it). "" when
+// it cannot be read: JukaHub runs as root on the handhelds, but a kernel may
+// restrict it.
+func powerSleepKernelLog() string {
+	n, err := syscall.Klogctl(syslogActionSizeBuffer, nil)
+	if err != nil || n <= 0 {
+		return ""
+	}
+	buf := make([]byte, min(n, powerSleepKernelLogMax))
+	m, err := syscall.Klogctl(syslogActionReadAll, buf)
+	if err != nil || m <= 0 {
+		return ""
+	}
+	return string(buf[:m])
 }
 
 // powerSleepAsleepClock is the time this boot has spent suspended:
