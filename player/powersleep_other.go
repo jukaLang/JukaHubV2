@@ -34,3 +34,8 @@ func powerRTCNow() (int64, bool) { return 0, false }
 // powerChildGroupStopped cannot tell; nothing is paused here anyway
 // (alarmCanPauseChildren is false on Windows).
 func powerChildGroupStopped(int) bool { return false }
+
+// The station is managed by the OS off Linux; powerSleepRadioOff never runs.
+func powerSleepWiFiLinkUp(string) (bool, error) { return false, nil }
+func powerSleepWiFiSetLink(string, bool) error  { return nil }
+func powerSleepStopSupplicant(string) error     { return nil }

@@ -162,7 +162,9 @@ static int g_nclasses;
 static size_t g_codeMethods;
 static size_t g_execCalls;
 static size_t g_execOps;
-static int g_depth;
+/* Per-thread: a game's render thread and the runner's frame pump both enter
+ * the interpreter, and the recursion guard must not be shared between them. */
+static __thread int g_depth;
 
 typedef struct NameEnt {
     char *s;

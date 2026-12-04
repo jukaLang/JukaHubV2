@@ -870,6 +870,14 @@ func startPortScript(name, path string) error {
 		return errors.New(problem)
 	}
 	master := name == portMasterAppName
+	// OldBits Hub is the games' menu, not a game: it runs beside JukaHub for as
+	// long as the player browses and installs, so it must not get the game
+	// launch's memory reclaim and small Go heap limit. Held for minutes, that
+	// 64 MB cap starves an otherwise-active JukaHub until the Go runtime ends it
+	// (a fatal out-of-memory, exit 2); jukaboot then starts JukaHub again over
+	// the still-running Hub — "automatically restarted in OldBits Hub"
+	// (JH-4AW3US). Like PortMaster's menu, it keeps the firmware's servers.
+	menu := oldBitsIsHubScript(path)
 	// PortMaster's files and runtimes come first for every port that borrows
 	// them; a Pocket Native build (Nintendo 3DS) carries its own program and
 	// sources nothing of PortMaster's (pocketnative.go), so its start skips all
@@ -979,10 +987,10 @@ func startPortScript(name, path string) error {
 	// another launcher left running, and the firmware's SSH and FTP servers,
 	// end before the port starts loading (portreclaim.go) — on a 1 GB handheld
 	// that is what its 110–140 MB of a start's memory were waiting for.
-	// PortMaster's own menu keeps them: it is not a game, and it installs over
-	// the network.
+	// PortMaster's and OldBits Hub's own menus keep them: they are not games,
+	// and the Hub installs over the network.
 	reclaim := portReclaimResult{}
-	if !master {
+	if !master && !menu {
 		reclaim = portReclaimStart()
 		logInfo("portmaster", "%s", reclaim.summary())
 	}
@@ -990,13 +998,17 @@ func startPortScript(name, path string) error {
 	// heap's free pages and the kernel's page cache, then a small Go memory
 	// limit for as long as it runs (prelaunch.go). The two INFO lines say what
 	// that gained; on a 1 GB handheld it is the difference between the kernel
-	// freezing the hub and not.
-	prepareForPortLaunch()
+	// freezing the hub and not. A menu that runs beside JukaHub (OldBits Hub)
+	// is left out: the limit is for a game JukaHub suspends for, and held for a
+	// long menu session it would end JukaHub itself (JH-4AW3US).
+	if !menu {
+		prepareForPortLaunch()
+	}
 	// A server the reclaim ended can be back before the port is exec'd: a
 	// firmware that supervises its services starts SSH again at once, and an
 	// OldBits launcher refuses to start while it runs. It is ended again here,
 	// with the reclaim's own record so the port's exit starts it.
-	if !master {
+	if !master && !menu {
 		if back := portReclaimDaemonSweep(&reclaim); len(back) > 0 {
 			logInfo("portmaster", "%s came back before the start and was stopped again", strings.Join(back, ", "))
 		}
@@ -1047,6 +1059,19 @@ func startPortScript(name, path string) error {
 		// (portmaster_splash.go).
 		splash = pmSplashWatchStart(cmd)
 	}
+	// The child already owns the screen. Its launch records may fsync several
+	// files on a slow SD card; keep those writes durable without holding the UI
+	// thread. The reaper waits before handing the screen back, and clean exit
+	// waits too (port_bookkeeping.go).
+	var recordDone <-chan struct{}
+	if !master {
+		recordDone = portBookkeepingAsync(func() {
+			// A first launch is a milestone only while the game is absent from
+			// recents, so keep this order even on the worker.
+			gmetaNoteLaunch(game)
+			recordGameLaunch(game)
+		})
+	}
 	go func() {
 		waitErr := cmd.Wait()
 		splashKind, endNote := splash.stop()
@@ -1065,6 +1090,9 @@ func startPortScript(name, path string) error {
 		}
 		if shadow != "" {
 			_ = os.Remove(shadow)
+		}
+		if recordDone != nil {
+			<-recordDone
 		}
 		screenChildReaped(cmd)
 		portLogWatchDone(logDone)
@@ -1093,11 +1121,6 @@ func startPortScript(name, path string) error {
 		trophyEventPeak(tkPortMaster, 1)
 		return nil
 	}
-	// A port is a game; PortMaster's own menu is not. recordGameLaunch counts
-	// the launch trophies and writes the recents entry Continue, playtime and
-	// the game assistant read.
-	gmetaNoteLaunch(game)
-	recordGameLaunch(game)
 	return nil
 }
 

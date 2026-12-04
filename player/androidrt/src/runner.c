@@ -66,6 +66,8 @@ void apak_logInit(void);
 /* jnibase.c: the Java View framebuffer a content view draws into. */
 extern int androidrt_activity_hasContentView(void);
 extern void androidrt_activity_drawFrame(void);
+extern void androidrt_activity_pumpFrameNow(void);
+extern void androidrt_activity_pumpInput(void);
 extern uint32_t *androidrt_canvas_pixels(int *w, int *h);
 extern int androidrt_canvas_resize(int w, int h);
 #include "jni.h"
@@ -518,6 +520,11 @@ static int runJavaActivity(ActivityRunner *runner) {
     }
     while (!failed && !apak_jniFinished() && (limit < 0 || ticks < limit)) {
         apak_jniPump();
+        /* Input first, then the Choreographer callbacks: a game's doFrame()
+         * reads the input state the events just set, as Android's VSYNC
+         * dispatch does. */
+        androidrt_activity_pumpInput();
+        androidrt_activity_pumpFrameNow();
         if (androidrt_activity_hasContentView()) {
             int w = 0, h = 0;
             uint32_t *px;
@@ -838,6 +845,9 @@ int main(int argc, char **argv) {
                             "ANDROIDPAK_JNI=off cannot run it\n", manifest.package);
             return 3;
         }
+        /* The Java tier's input path: the queue the evdev reader pushes into
+         * and the frame pump drains. Native tiers create it in their glue. */
+        android_inputQueueCreate();
 #ifdef JUKAHUB_EVDEV
         {
             const char *inputOpt = getenv("ANDROIDPAK_INPUT");

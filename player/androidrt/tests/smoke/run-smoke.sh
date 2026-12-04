@@ -593,6 +593,34 @@ if command -v python3 >/dev/null 2>&1; then
         "$WORK/dexvmtest" "$WORK/dexvm-onthrow.apk"
     expect_rc "a throwing onCreate fails the launch" 0
     expect "onCreate ran before it threw" "$WORK/dexvm-onthrow.log" "PASS: onCreate ran only when the constructor did"
+
+    # ── 0b3. the Java game tier: loop, SurfaceView, thread and input ────────
+    # A game does not just start: it draws in onDraw/doFrame, paints a
+    # SurfaceView through lockCanvas/unlockCanvasAndPost, runs a Thread, and
+    # reads touch/key events. mkdex_game.py writes a real classes.dex with
+    # all four; java_game_test.c drives the runner's own frame and input
+    # entry points and reads the counters back.
+    echo "== Java game tier: Choreographer, SurfaceView, Thread and input =="
+    python3 "$HERE/mkdex_game.py" "$WORK/dexvm-game.apk"
+    $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/java_game_test.c" \
+        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/apkres.c" "$SRC/webview.c" \
+        "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" \
+        "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
+        "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
+        -o "$WORK/javagametest" $JNILIBS -pthread -lm
+    rm -rf "$WORK/java-game-roots"
+    run_to "$WORK/java-game.log" env JNISERVICES_ROOT="$WORK/java-game-roots" \
+        "$WORK/javagametest" "$WORK/dexvm-game.apk"
+    expect_rc "the Java game loop, surface and input ran" 0
+    expect "a Thread subclass ran its run() on a real thread" "$WORK/java-game.log" "PASS: workerRuns"
+    expect "View.onDraw was dispatched for the custom View" "$WORK/java-game.log" "PASS: draws"
+    expect "the holder callbacks fired" "$WORK/java-game.log" "PASS: surfaceCreatedCalls"
+    expect "Choreographer.doFrame ran" "$WORK/java-game.log" "PASS: frames"
+    expect "lockCanvas/unlockCanvasAndPost posted a frame" "$WORK/java-game.log" "PASS: doFrame posted a surface frame"
+    expect "touch reached View.onTouchEvent" "$WORK/java-game.log" "PASS: touches"
+    expect "key reached Activity.onKeyDown" "$WORK/java-game.log" "PASS: lastKey"
+    expect "the game tier reports success" "$WORK/java-game.log" "SUCCESS: the Java game loop, surface and input all ran"
+    if grep -q '^FAIL: ' "$WORK/java-game.log"; then grep '^FAIL: ' "$WORK/java-game.log"; fi
 else
     skip "DEX interpreter fixture needs python3"
 fi
@@ -983,6 +1011,19 @@ if [ -f "$WORK/dexvm-test.apk" ]; then
         ANDROIDPAK_JAVA_SECONDS=30 "$LOADER"
     expect_rc "a throwing Java constructor exits 1 at once" 1
     expect "the constructor failure does not claim onCreate ran" "$WORK/java-ctor.log" "threw during onCreate"
+
+    # The same game APK through the real runner: the frame loop must present
+    # its View tree, not just start onCreate and go quiet.
+    if [ -f "$WORK/dexvm-game.apk" ]; then
+        run_to "$WORK/java-game-run.log" env -u ANDROIDPAK_SCAN \
+            ANDROIDPAK_APK="$WORK/dexvm-game.apk" ANDROIDPAK_STAGED="$WORK/java-stage" \
+            ANDROIDPAK_MAINLIB= ANDROIDPAK_DATA="$WORK/java-data" ANDROIDPAK_INPUT=off \
+            ANDROIDPAK_JAVA_SECONDS=1 "$LOADER"
+        expect_rc "the runner runs the Java game for its second" 0
+        expect "the runner presents the game's View tree" "$WORK/java-game-run.log" \
+            "the app's View tree is drawing"
+        expect_not "the runner does not refuse the Java game" "$WORK/java-game-run.log" "refusing by name"
+    fi
 else
     skip "the Java-only runner check needs the DEX fixture (python3)"
 fi

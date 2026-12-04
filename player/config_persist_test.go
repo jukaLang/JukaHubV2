@@ -244,6 +244,57 @@ func TestChosenFiveMinuteScreensaverSurvivesReload(t *testing.T) {
 	}
 }
 
+func TestQuickSettingsSaveKeepsDisplayLockScreenTimeout(t *testing.T) {
+	t.Chdir(t.TempDir())
+	keepUserConfigLatest(t)
+	prevCache, prevConfig, prevQS := userConfigCache, appConfig, qs
+	prevWrites, prevTimeout := userConfigWritesEnabled, screensaverIdleTimeout
+	userConfigWritesEnabled = true
+	cancelPendingUserConfigSave(t)
+	t.Cleanup(func() {
+		cancelPendingUserConfigSave(t)
+		userConfigCache, appConfig, qs = prevCache, prevConfig, prevQS
+		userConfigWritesEnabled, screensaverIdleTimeout = prevWrites, prevTimeout
+	})
+
+	userConfigCache = &UserConfig{Variables: UserVariables{ScreensaverTimeout: 25}}
+	live := &Config{}
+	live.Variables.Custom = map[string]interface{}{}
+	appConfig = live
+	qs = qsState{
+		cycles:  []qsCycle{{Value: 25}},
+		sliders: []qsSlider{{Value: 0.42, Available: true}, {}},
+	}
+	lockScreenAfterRow().Choose(live, "1800")
+	if live.Variables.ScreensaverTimeout != 1800 || qs.cycles[qsCycleScreensaverRow].Value != 1800 {
+		t.Fatalf("Display did not set 30m in the live config and panel: %d/%d",
+			live.Variables.ScreensaverTimeout, qs.cycles[qsCycleScreensaverRow].Value)
+	}
+
+	// A panel state restored from elsewhere can lag behind Display. Saving its
+	// unrelated volume slider must use the live timeout, not the stale cycle.
+	qs.cycles[qsCycleScreensaverRow].Value = 25
+	qsPersist(live)
+	flushPendingUserConfig()
+	onDisk, err := readUserConfigFile("jukauser.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if onDisk.Variables.ScreensaverTimeout != 1800 ||
+		onDisk.Variables.Custom["screensaverTimeout"] != "1800" ||
+		onDisk.Variables.Custom["screensaverTimeoutLabel"] != "30m" {
+		t.Fatalf("Quick Settings reverted the Display choice: %+v", onDisk.Variables)
+	}
+	if !onDisk.Variables.VolumeSet || onDisk.Variables.Volume != 42 {
+		t.Fatalf("Quick Settings did not save the volume: %+v", onDisk.Variables)
+	}
+	restarted := &Config{}
+	mergeUserConfig(restarted, onDisk)
+	if restarted.Variables.ScreensaverTimeout != 1800 {
+		t.Fatalf("30m was lost on restart: %d", restarted.Variables.ScreensaverTimeout)
+	}
+}
+
 func TestFailedUserConfigReloadKeepsLatestSave(t *testing.T) {
 	t.Chdir(t.TempDir())
 	keepUserConfigLatest(t)

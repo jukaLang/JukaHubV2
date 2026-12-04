@@ -1321,7 +1321,8 @@ func qsPersist(config *Config) {
 	if user == nil {
 		return
 	}
-	user.Variables.ScreensaverTimeout = qs.cycles[qsCycleScreensaverRow].Value
+	// The cycle mirrors the live timeout. A save for another Quick Settings
+	// control must not replace a newer Display choice with a stale cycle value.
 	on := config.Variables.NetPlayEnabled
 	user.Variables.NetPlayEnabled = &on
 	saveUserConfigDebounced(user)

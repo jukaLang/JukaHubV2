@@ -256,15 +256,17 @@ network is back, and the voice orb and voice typing hold what you said for up
 to 15 seconds. The community chat reconnects at once and shows the messages
 you missed.
 
-If the radio is slow, JukaHub nudges it — gently, because the firmware owns
-it: after 2 seconds it asks the supplicant to reconnect, after 10 seconds to
-rejoin, and when it has joined but has no address or route it asks DHCP again.
-It never starts a supplicant of its own after a wake (the firmware starts one,
-and two on one radio fight). If Wi-Fi is still down after 20 seconds you get
-one toast, **Wi-Fi is still reconnecting…**; open the Wi-Fi page to see why
-(Diagnostics). Each wake leaves one line in the log, for example
-`wifi: back online 6.2 s after wake (reconnect sent)`. None of this has been
-timed on a Smart Pro yet.
+If the radio is slow, JukaHub asks the supplicant to reconnect after 2 seconds
+and rejoin after 10 seconds. Once joined, a missing address or route prompts a
+DHCP renewal. A supplicant that remains in **SCANNING** for 40 seconds despite
+those requests is restarted once, provided Wi-Fi is on, no hotspot or user
+Wi-Fi action is in progress, and there is no default route through Wi-Fi.
+JukaHub first asks that unjoined process to exit and waits for it to go; it
+never starts a second one beside it. If Wi-Fi is still down after 20 seconds,
+you get one toast, **Wi-Fi is still reconnecting…**; open the Wi-Fi page to see
+why (Diagnostics).
+Each wake leaves one line in the log, for example
+`wifi: back online 6.2 s after wake (reconnect sent)`.
 
 Only a device sleep gets this treatment. If a heavy game starves JukaHub until
 the system stops it for a while (the log says `wake: JukaHub was stopped for 17s

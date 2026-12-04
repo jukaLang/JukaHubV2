@@ -11,6 +11,7 @@ package main
 // "+seconds" wakealarm form comes from the kernel's documentation.
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -19,6 +20,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -29,7 +32,99 @@ const (
 	// powerProcScanMax bounds the /proc walk; a handheld never runs this many
 	// processes.
 	powerProcScanMax = 1024
+	// Stock keymon uses SIGTERM for wpa_supplicant before suspend. Give the
+	// client a short chance to release an active scan without forcing a kill.
+	powerSleepSupplicantStopWait = 2 * time.Second
 )
+
+// powerSleepWiFiLinkUp reads IFF_UP, the administrative state keymon changes.
+// A carrier check would say down whenever the station is disconnected, even
+// when the interface must be brought back up after the sleep.
+func powerSleepWiFiLinkUp(iface string) (bool, error) {
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, 0)
+	if err != nil {
+		return false, err
+	}
+	defer unix.Close(fd)
+	ifr, err := unix.NewIfreq(iface)
+	if err != nil {
+		return false, err
+	}
+	if err := unix.IoctlIfreq(fd, unix.SIOCGIFFLAGS, ifr); err != nil {
+		return false, err
+	}
+	return ifr.Uint16()&uint16(unix.IFF_UP) != 0, nil
+}
+
+// powerSleepWiFiSetLink takes the station down and back up with the same ioctl
+// as ifconfig. It leaves every other interface flag as it found it.
+func powerSleepWiFiSetLink(iface string, up bool) error {
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	ifr, err := unix.NewIfreq(iface)
+	if err != nil {
+		return err
+	}
+	if err := unix.IoctlIfreq(fd, unix.SIOCGIFFLAGS, ifr); err != nil {
+		return err
+	}
+	flags := ifr.Uint16()
+	if up == (flags&uint16(unix.IFF_UP) != 0) {
+		return nil
+	}
+	if up {
+		flags |= uint16(unix.IFF_UP)
+	} else {
+		flags &^= uint16(unix.IFF_UP)
+	}
+	ifr.SetUint16(flags)
+	return unix.IoctlIfreq(fd, unix.SIOCSIFFLAGS, ifr)
+}
+
+// powerSleepSupplicantPIDServes rechecks a pid immediately before signalling
+// it: a reused pid or a supplicant for another interface is left alone.
+func powerSleepSupplicantPIDServes(pid int, iface string) bool {
+	if pid <= 1 || pid == os.Getpid() {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
+	if err != nil || len(raw) == 0 {
+		return false
+	}
+	return supplicantServes(strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00"), iface)
+}
+
+// powerSleepStopSupplicant follows keymon's SIGTERM on this one station. A
+// client that ignores it is reported and left alone; SIGKILL could interrupt
+// an unrelated late operation and is unnecessary for the link-down attempt.
+func powerSleepStopSupplicant(iface string) error {
+	deadline := time.Now().Add(powerSleepSupplicantStopWait)
+	for tries := 0; tries < 3; tries++ {
+		pid := supplicantPIDFor(iface)
+		if pid == 0 {
+			return nil
+		}
+		if !powerSleepSupplicantPIDServes(pid, iface) {
+			continue
+		}
+		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
+			return err
+		}
+		for time.Now().Before(deadline) && powerSleepSupplicantPIDServes(pid, iface) {
+			time.Sleep(50 * time.Millisecond)
+		}
+		if powerSleepSupplicantPIDServes(pid, iface) {
+			return fmt.Errorf("wpa_supplicant (pid %d) did not exit after SIGTERM", pid)
+		}
+	}
+	if pid := supplicantPIDFor(iface); pid > 0 {
+		return fmt.Errorf("wpa_supplicant (pid %d) is still running", pid)
+	}
+	return nil
+}
 
 // powerSleepSupported reports whether JukaHub can sleep this device at all: a
 // kernel suspend, or the screen-off sleep that the power key ends.

@@ -19,8 +19,8 @@ package main
 //     here, so each one is started again from the same program and arguments
 //     once the port exits — a report or a fix over SSH is still possible
 //     afterwards, and nothing is left off for good;
-//   - the page cache those processes held is dropped, so the memory reads as
-//     free for the port.
+//   - prepareForPortLaunch drops the page cache after these processes end, so
+//     their cached files and JukaHub's own caches are cleared in one pass.
 //
 // What is never touched: init and the kernel, JukaHub itself and everything
 // above it (launch.sh, the firmware's own menu — killing the process that drew

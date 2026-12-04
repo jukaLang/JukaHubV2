@@ -300,8 +300,16 @@ class Asm:
     def iget(self, dest, obj, field):
         self.ops.append(("iget", dest, obj, field))
 
+    def iget_object(self, dest, obj, field):
+        """iget-object: a reference field, not the 32-bit iget."""
+        self.ops.append(("iget_object", dest, obj, field))
+
     def iput(self, val, obj, field):
         self.ops.append(("iput", val, obj, field))
+
+    def iput_object(self, val, obj, field):
+        """iput-object: a reference field, not the 32-bit iput."""
+        self.ops.append(("iput_object", val, obj, field))
 
     def newinst(self, desc, r):
         self.ops.append(("newinst", desc, r))
@@ -412,7 +420,7 @@ class Asm:
         addr = 0
         sizes = {
             "label": 0, "const4": 1, "const16": 2, "sget": 2, "sget_object": 2, "sput": 2,
-            "iget": 2, "iput": 2, "newinst": 2, "newarray": 2,
+            "iget": 2, "iput": 2, "iget_object": 2, "iput_object": 2, "newinst": 2, "newarray": 2,
             "arraylength": 1, "aget": 2, "aput": 2, "add2": 1, "mul2": 1,
             "aget_object": 2,
             "addint": 2, "add8": 2, "invoke": 3, "move_result": 1, "throw": 1,
@@ -489,8 +497,12 @@ class Asm:
                 units += [0x67 | (op[1] << 8), dex.fidx[op[2]]]
             elif name == "iget":
                 units += [0x52 | (op[1] << 8) | (op[2] << 12), dex.fidx[op[3]]]
+            elif name == "iget_object":
+                units += [0x54 | (op[1] << 8) | (op[2] << 12), dex.fidx[op[3]]]
             elif name == "iput":
                 units += [0x59 | (op[1] << 8) | (op[2] << 12), dex.fidx[op[3]]]
+            elif name == "iput_object":
+                units += [0x5b | (op[1] << 8) | (op[2] << 12), dex.fidx[op[3]]]
             elif name == "newinst":
                 units += [0x22 | (op[2] << 8), dex.tidx[op[1]]]
             elif name == "newarray":
@@ -681,7 +693,7 @@ class Dex:
                     self.method(op[2])
                 elif op[0] in ("sget", "sget_wide", "sget_object", "sput"):
                     self.field(op[2])
-                elif op[0] in ("iget", "iput"):
+                elif op[0] in ("iget", "iput", "iget_object", "iput_object"):
                     self.field(op[3])
                 elif op[0] in ("newinst", "newarray", "filled_range"):
                     self.t(op[1])

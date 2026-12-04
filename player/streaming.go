@@ -534,7 +534,7 @@ func ytDlpGetURL(ctx context.Context, ytDlpPath string, args []string) (string, 
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()
 	if runErr != nil {
-		return "", fmt.Errorf("%w (%s)", runErr, streamFailureReason(stderr.String()))
+		return "", streamExtractorRunError(ctx, runErr, stderr.String())
 	}
 	var urls []string
 	for _, line := range strings.Split(stdout.String(), "\n") {
@@ -550,6 +550,15 @@ func ytDlpGetURL(ctx context.Context, ytDlpPath string, args []string) (string, 
 	return urls[0], nil
 }
 
+// streamExtractorRunError reports the context when JukaHub killed the helper
+// for a cancel or timeout. A live context preserves a real process crash.
+func streamExtractorRunError(ctx context.Context, runErr error, stderr string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w (%s)", runErr, streamFailureReason(stderr))
+}
+
 // ytDlpURLRunner runs one extraction and returns the media URL. It is a
 // parameter so the attempt order can be tested without subprocesses.
 type ytDlpURLRunner func(ctx context.Context, args []string) (string, error)
@@ -561,17 +570,24 @@ var ytNativeStreamFor = youtubeNativeStream
 // resolveDirectStream asks yt-dlp for a direct media URL, trying the client
 // strategies in order until one yields a single muxed stream.
 func resolveDirectStream(ctx context.Context, config *Config, ytDlpPath, source string, maxHeight int) (string, bool) {
+	return resolveDirectStreamWithRunner(ctx, config, ytDlpPath, source, maxHeight,
+		func(ctx context.Context, args []string) (string, error) { return ytDlpGetURL(ctx, ytDlpPath, args) })
+}
+
+// resolveDirectStreamWithRunner is the same resolution with an injected helper
+// for tests of cancellation and failure recording.
+func resolveDirectStreamWithRunner(ctx context.Context, config *Config, ytDlpPath, source string, maxHeight int, run ytDlpURLRunner) (string, bool) {
 	if ytDlpPath == "" || source == "" {
 		return "", false
 	}
 	// A QuickJS runtime next to the helper is named first (ytdownload.go);
 	// the user's own arguments still come last and win.
 	extra := append(ytDlpJSRuntimeArgs(ytDlpPath), ytDlpExtraArgsSlice(config)...)
-	direct, err := resolveWithRunner(ctx, source, maxHeight, extra, ytDlpJSRuntimePath(ytDlpPath) != "",
-		func(ctx context.Context, args []string) (string, error) {
-			return ytDlpGetURL(ctx, ytDlpPath, args)
-		})
+	direct, err := resolveWithRunner(ctx, source, maxHeight, extra, ytDlpJSRuntimePath(ytDlpPath) != "", run)
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return "", false // Play or navigation cancelled this helper
+		}
 		logWarn("stream", "could not stream %s: %v", sanitizeLogURL(source), err)
 		// The download that follows reports the failure; this is what it
 		// reads when its own stderr does not explain it.
@@ -613,16 +629,26 @@ func resolveWithRunner(ctx context.Context, source string, maxHeight int, extraA
 
 		attemptCtx, cancel := context.WithTimeout(ctx, streamAttemptTimeout)
 		direct, err := run(attemptCtx, args)
+		attemptErr := attemptCtx.Err()
 		cancel()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr // the caller ended this resolution
+		}
 		if err == nil {
 			logDebug("stream", "resolved %s with %s", sanitizeLogURL(source), attempt.name)
 			return direct, nil
+		}
+		if attemptErr != nil {
+			err = attemptErr // deadline's SIGKILL is a timeout, not a crash
 		}
 		lastErr = fmt.Errorf("%s: %w", attempt.name, err)
 		logWarn("stream", "%s failed for %s: %v", attempt.name, sanitizeLogURL(source), err)
 		if streamFailureFatal(err.Error()) {
 			return "", lastErr
 		}
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", ctxErr
 	}
 	if lastErr == nil {
 		lastErr = errors.New("extraction cancelled before it could run")

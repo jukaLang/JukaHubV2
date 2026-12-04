@@ -737,6 +737,33 @@ func TestPortOldBitsHandoffNamesTheHandoffCheck(t *testing.T) {
 	}
 }
 
+// JH-4AW3US: OldBits Hub is the games' menu, not a game. It runs beside JukaHub
+// for minutes while the player browses and installs, so startPortScript must not
+// give it the game launch's memory reclaim and 64 MB Go heap limit — held for a
+// long menu session, that cap starves an active JukaHub until the Go runtime
+// ends it, and jukaboot (JukaHub OS's launcher) then starts JukaHub again over
+// the still-running Hub: "automatically restarted in OldBits Hub". The gate is
+// oldBitsIsHubScript: true for the Hub, false for a game's launcher and an
+// ordinary port.
+func TestPortOldBitsHubIsAMenuNotAGame(t *testing.T) {
+	dir := t.TempDir()
+	if !oldBitsIsHubScript(filepath.Join(dir, oldBitsHubScriptName)) {
+		t.Errorf("%q is not recognised as the OldBits Hub menu", oldBitsHubScriptName)
+	}
+	// The match is case-insensitive, as the rest of the launch path uses.
+	if !oldBitsIsHubScript(filepath.Join(dir, "oldbits hub.sh")) {
+		t.Error("the Hub name is not matched case-insensitively")
+	}
+	game := filepath.Join(dir, oldBitsLauncherPrefix+"Futurama.sh")
+	if oldBitsIsHubScript(game) {
+		t.Errorf("a game launcher %q is treated as the Hub menu", filepath.Base(game))
+	}
+	other := filepath.Join(dir, "Some Port.sh")
+	if oldBitsIsHubScript(other) {
+		t.Errorf("an ordinary port %q is treated as the Hub menu", filepath.Base(other))
+	}
+}
+
 // JH-3FW283: Ren'Py's pygame_sdl2 failed to load gui/window_icon.png, and the
 // card said "Its graphics did not start" only because the picture's name holds
 // "window". The picture is the engine's own, not the screen: the card must say

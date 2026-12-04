@@ -846,31 +846,84 @@ card_readahead_restore() {
 }
 
 # Stock firmware starts trimui_osdd just before MainUI. Its input listener can
-# put the TrimUI quick menu over JukaHub OS when a pad button is pressed; it
-# also holds the framebuffer and ALSA playback device open. JukaHub OS has its
-# own controls, so close only the verified firmware OSD during an OS session.
-# The firmware restarts it on its next loop; restore it ourselves as well for a
-# launch from SSH or a firmware whose loop does not return to MainUI.
+# put the TrimUI quick menu over JukaHub when a pad button is pressed; it also
+# holds the framebuffer and ALSA playback device open. JukaHub has its own
+# controls and volume overlay, so close only the verified firmware OSD while
+# JukaHub has the screen, whether OS mode is on or the os/ folder is absent.
+# Some firmware starts the OSD again while JukaHub is running. Watch for that
+# until JukaHub exits, and remember the executable even if the first OSD only
+# appeared after the app started. Restore it for the stock menu on the way out.
 OSD_RESTART_EXE=""
 OSD_RESTART_LIBS="${JUKAHUB_ORIG_LD_LIBRARY_PATH:-/usr/trimui/lib}"
+OSD_STATE_DIR="$(umask 077; mktemp -d /tmp/jukahub-osd.XXXXXX 2>/dev/null)"
+OSD_RESTART_NOTE="$OSD_STATE_DIR/restore"
+OSD_WATCH_STOP="$OSD_STATE_DIR/stop"
+OSD_WATCH_PID=""
+[ -n "$OSD_STATE_DIR" ] || say "TrimUI quick menu watch unavailable: could not create temporary state"
+firmware_osd_executable() {
+    case "$1" in
+        /usr/trimui/osd/trimui_osdd | /mnt/SDCARD/trimui/osd/trimui_osdd | /mnt/UDISK/trimui/osd/trimui_osdd) return 0 ;;
+    esac
+    return 1
+}
 quiet_firmware_osd() {
-    [ -z "$OSD_RESTART_EXE" ] || return 0
     for OSD_P in $(pidof trimui_osdd 2>/dev/null || pgrep -x trimui_osdd 2>/dev/null); do
         OSD_EXE="$(readlink "/proc/$OSD_P/exe" 2>/dev/null)"
-        case "$OSD_EXE" in
-            /usr/trimui/osd/trimui_osdd | /mnt/SDCARD/trimui/osd/trimui_osdd | /mnt/UDISK/trimui/osd/trimui_osdd) ;;
-            *) continue ;;
-        esac
+        firmware_osd_executable "$OSD_EXE" || continue
         if kill -KILL "$OSD_P" 2>/dev/null; then
-            OSD_RESTART_EXE="$OSD_EXE"
-            say "paused TrimUI's quick menu for JukaHub OS"
+            if [ -z "$OSD_RESTART_EXE" ]; then
+                OSD_RESTART_EXE="$OSD_EXE"
+                # A watcher runs in a subshell. Give the parent the first
+                # executable it stopped when no OSD existed at launch.
+                if [ "${OSD_WATCHING:-0}" = 1 ]; then
+                    (umask 077; printf '%s\n' "$OSD_EXE" >"$OSD_RESTART_NOTE")
+                fi
+            fi
+            if [ "${OSD_WATCHING:-0}" = 1 ]; then
+                # A firmware that immediately respawns it must not fill the
+                # card's log once a second for the whole session.
+                if [ -z "${OSD_WATCH_NOTED:-}" ]; then
+                    say "TrimUI's quick menu reappeared during JukaHub; closed it (pid $OSD_P)"
+                    OSD_WATCH_NOTED=1
+                fi
+            else
+                say "paused TrimUI's quick menu for JukaHub (pid $OSD_P)"
+            fi
         fi
     done
 }
+osd_watch() {
+    OSD_WATCHING=1
+    OSD_WATCH_NOTED=""
+    while [ ! -f "$OSD_WATCH_STOP" ] && kill -0 "$1" 2>/dev/null; do
+        sleep 1
+        [ ! -f "$OSD_WATCH_STOP" ] || break
+        kill -0 "$1" 2>/dev/null || break
+        quiet_firmware_osd
+    done
+}
+osd_watch_stop() {
+    [ -n "$OSD_WATCH_PID" ] || return 0
+    # Let an in-flight kill finish recording what must be restored. The
+    # watcher checks this flag after its one-second sleep.
+    (umask 077; : >"$OSD_WATCH_STOP")
+    wait "$OSD_WATCH_PID" 2>/dev/null
+    OSD_WATCH_PID=""
+    rm -f "$OSD_WATCH_STOP"
+}
 restore_firmware_osd() {
+    if [ -z "$OSD_RESTART_EXE" ] && [ -n "$OSD_STATE_DIR" ] && [ -f "$OSD_RESTART_NOTE" ] && [ ! -L "$OSD_RESTART_NOTE" ]; then
+        IFS= read -r OSD_RESTART_EXE <"$OSD_RESTART_NOTE" || :
+    fi
+    if [ -n "$OSD_STATE_DIR" ]; then
+        rm -f "$OSD_RESTART_NOTE" "$OSD_WATCH_STOP"
+        rmdir "$OSD_STATE_DIR" 2>/dev/null || :
+        OSD_STATE_DIR=""
+    fi
     [ -n "$OSD_RESTART_EXE" ] || return 0
     OSD_EXE="$OSD_RESTART_EXE"
     OSD_RESTART_EXE=""
+    firmware_osd_executable "$OSD_EXE" || return 0
     [ -x "$OSD_EXE" ] || return 0
     [ -z "$(pidof trimui_osdd 2>/dev/null || pgrep -x trimui_osdd 2>/dev/null)" ] || return 0
     (
@@ -1346,14 +1399,13 @@ while :; do
     # starts as the app when OS mode cannot run; an older JukaHub ignores the
     # flag. The pattern is the boot hook's too (autostart.go): any spacing, and
     # a file saved on Windows (CRLF) still counts.
+    quiet_firmware_osd
     if [ -f "$APP_DIR/os/os.json" ] && grep -q '"enabled"[[:space:]]*:[[:space:]]*true' "$APP_DIR/os/os.json" 2>/dev/null; then
         card_readahead_start
-        quiet_firmware_osd
         say "starting JukaHub OS (os/os.json: OS mode on; what it applied follows as \"jukaos:\" lines)"
         "$APP_DIR/JukaHub" --os-session >>"$LOG" 2>&1 &
     else
         card_readahead_restore
-        restore_firmware_osd
         # Why this start is the app, for a report from a card that should
         # have booted JukaHub OS.
         if [ -f "$APP_DIR/os/os.json" ]; then
@@ -1364,6 +1416,12 @@ while :; do
         "$APP_DIR/JukaHub" >>"$LOG" 2>&1 &
     fi
     APP_PID=$!
+    # wait below blocks until this run exits. The watcher is a separate shell
+    # so a firmware OSD restarted after launch cannot keep covering JukaHub.
+    if [ -n "$OSD_STATE_DIR" ]; then
+        osd_watch "$APP_PID" </dev/null >/dev/null 2>&1 &
+        OSD_WATCH_PID=$!
+    fi
     WATCH_PID=""
     if [ "$PROBATION_ON" = 1 ]; then
         probation_watch "$APP_PID" "$PB_LIMIT" </dev/null >/dev/null 2>&1 &
@@ -1393,6 +1451,7 @@ while :; do
         RC_AGAIN=$?
         [ "$RC_AGAIN" -eq 127 ] || RC="$RC_AGAIN"
     fi
+    osd_watch_stop
     # The watchdog is gone before the verdict below reads what it left.
     if [ -n "$WATCH_PID" ]; then
         wait "$WATCH_PID" 2>/dev/null

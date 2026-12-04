@@ -162,9 +162,10 @@ func wifiKeeperRadioOn() {
 
 // wifiKeeperYield reports whether someone else drives the radio right now: a
 // join waiting, a Wi-Fi page operation or its hands-off minute, the wake
-// watcher, or the hotspot (hotspot.go), which holds the radio in AP mode.
+// watcher, the sleep that has taken the station down, or the hotspot
+// (hotspot.go), which holds the radio in AP mode.
 func wifiKeeperYield() bool {
-	return wifiJoinInProgress() || wifiUserOps.Load() > 0 || wifiKeeperHandsOffNow() || wifiResumeRunning.Load() > 0 || hotspotHoldsRadio()
+	return powerSleepActive() || wifiJoinInProgress() || wifiUserOps.Load() > 0 || wifiKeeperHandsOffNow() || wifiResumeRunning.Load() > 0 || hotspotHoldsRadio()
 }
 
 // wifiKeeperFirmwareAllows reports whether the firmware's Wi-Fi switch lets

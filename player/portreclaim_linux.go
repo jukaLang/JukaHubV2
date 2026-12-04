@@ -22,7 +22,9 @@ const (
 )
 
 // portReclaimStart gives the port the machine: the untracked apps and games,
-// then the firmware's SSH and FTP servers, then the page cache. Main thread,
+// then the firmware's SSH and FTP servers. prepareForPortLaunch drops the page
+// cache once after this scan, so doing it here as well would make two blocking
+// sync/drop_caches passes immediately before the port starts. Main thread,
 // before the port's process exists; a no-op on a PC or a Linux desktop.
 func portReclaimStart() portReclaimResult {
 	var r portReclaimResult
@@ -45,7 +47,6 @@ func portReclaimStart() portReclaimResult {
 			r.closed = append(r.closed, p.label+" (pid "+strconv.Itoa(p.pid)+")")
 		}
 	}
-	closeAllFlushCaches()
 	if after := closeAllMemMB(); after > before {
 		r.freedMB = after - before
 	}

@@ -7,8 +7,8 @@ package main
 // family that means wpa_supplicant is stopped and started again and wlan0 goes
 // down and up — which drops the default route even though the address stays.
 // Usually the supplicant joins again by itself within a few seconds. When it is
-// slow, this watcher nudges it, gently, because the firmware owns this radio and
-// JukaHub must never fight its own reconnect:
+// slow, this watcher nudges it without interrupting a join the firmware is
+// already making:
 //
 //   - 2 s after the wake, if the supplicant is not COMPLETED: RECONNECT. The
 //     supplicant only acts on it when it was told to disconnect; for one that
@@ -16,6 +16,12 @@ package main
 //   - 10 s after the wake, if it is still idle (DISCONNECTED, INACTIVE,
 //     SCANNING): REASSOCIATE, a fresh scan-and-join. Never in the middle of a
 //     handshake.
+//   - If it stays in SCANNING for 40 s despite those nudges, restart that one
+//     unjoined supplicant once. This is only for a wake that began online, with
+//     the radio still on, saved networks, no route and no user Wi-Fi operation.
+//     The firmware sometimes leaves its supplicant scanning for minutes, then
+//     drops it; waiting for the keeper's scan back-off delayed this device's
+//     return by nine minutes. A completed link is never restarted.
 //   - 3 s after COMPLETED with no IPv4 address or no default route on the
 //     interface: the DHCP client is asked again — SIGUSR1 to a udhcpc already
 //     serving the interface (busybox's "renew now"), else the one-shot client a
@@ -50,6 +56,8 @@ const (
 	wifiResumeReassocAt   = 10 * time.Second
 	wifiResumeDHCPAfter   = 5 * time.Second
 	wifiResumeMissingAt   = 20 * time.Second
+	wifiResumeStuckScan   = 40 * time.Second
+	wifiResumeStopWait    = 2 * time.Second
 	// wifiResumeBootQuiet is how long after JukaHub starts a "wake" never
 	// touches the radio: a stall while the device boots reads like a short
 	// sleep, and the supplicant is still on its first scan then.
@@ -138,6 +146,30 @@ func wifiResumeSummary() string {
 	return "probe only"
 }
 
+// wifiResumeScanRecovery counts one continuous spell of SCANNING. A short
+// transition into a join or an unavailable supplicant starts its clock over;
+// once due, it can ask for at most one restart in this wake. The watcher only
+// constructs this state after a real suspend of an online handheld.
+type wifiResumeScanRecovery struct {
+	since     time.Time
+	attempted bool
+}
+
+func (r *wifiResumeScanRecovery) due(now time.Time, state string) bool {
+	if state != "SCANNING" {
+		r.since = time.Time{}
+		return false
+	}
+	if r.since.IsZero() {
+		r.since = now
+	}
+	if r.attempted || now.Sub(r.since) < wifiResumeStuckScan {
+		return false
+	}
+	r.attempted = true
+	return true
+}
+
 // wifiResumeWatch follows the supplicant for the minute after a wake and
 // nudges it when it is slow (see the top of the file). It stops as soon as the
 // internet answers (the wake window closes) or a newer wake takes over.
@@ -155,6 +187,7 @@ func wifiResumeWatch(gen uint64) {
 		completedAt, lastReset                                 time.Time
 		lastState                                              string
 		reconnected, reassociated, renewed, told, radioChecked bool
+		scanRecovery                                           wifiResumeScanRecovery
 	)
 	for range ticker.C {
 		elapsed := time.Since(start)
@@ -164,6 +197,7 @@ func wifiResumeWatch(gen uint64) {
 		st, iface, ok := wifiResumeStatus()
 		if !ok {
 			completedAt, lastState = time.Time{}, ""
+			scanRecovery.due(time.Now(), "")
 			if !told && elapsed >= wifiResumeMissingAt {
 				told = true
 				if iface == "" {
@@ -185,6 +219,9 @@ func wifiResumeWatch(gen uint64) {
 		if st.State != lastState {
 			logDebug("wifi", "after wake: %s at %.1f s", st.State, elapsed.Seconds())
 			lastState = st.State
+		}
+		if scanRecovery.due(time.Now(), st.State) {
+			wifiResumeRecoverStuckScan(gen, iface)
 		}
 		if st.State == wifiCompleteState {
 			if completedAt.IsZero() {
@@ -237,6 +274,104 @@ func wifiResumeWatch(gen uint64) {
 			}
 		}
 	}
+}
+
+// wifiResumeRecoveryConditions holds the safety decision separately from the
+// live radio probes, so a slow scan can never reset a working or user-owned
+// connection merely because its elapsed time was long enough.
+type wifiResumeRecoveryConditions struct {
+	current, reconnecting, online bool
+	userOff, userBusy, hotspot    bool
+	firmwareOn, routed            bool
+	radioKnown, radioOn           bool
+}
+
+func (c wifiResumeRecoveryConditions) safe() bool {
+	return c.current && c.reconnecting && !c.online && !c.userOff && !c.userBusy &&
+		!c.hotspot && c.firmwareOn && !c.routed && c.radioKnown && c.radioOn
+}
+
+// wifiResumeMayRecoverScan checks that this is still the same wake, that the
+// radio is wanted, and that neither a user operation nor a working route owns
+// it now. The caller checks again immediately before changing the supplicant.
+func wifiResumeMayRecoverScan(gen uint64, iface string) bool {
+	on, known := wifiRadioState()
+	return (wifiResumeRecoveryConditions{
+		current:      wifiResumeCurrent(gen),
+		reconnecting: netReconnecting(),
+		online:       IsOnline(),
+		userOff:      wifiKeeperUserOff.Load(),
+		userBusy:     wifiUserOps.Load() > 0 || wifiKeeperHandsOffNow() || wifiJoinInProgress(),
+		hotspot:      hotspotHoldsRadio(),
+		firmwareOn:   wifiKeeperFirmwareAllows(),
+		routed:       wifiIfaceRouted(iface),
+		radioKnown:   known,
+		radioOn:      on,
+	}).safe()
+}
+
+// wifiResumeRecoverStuckScan resets a supplicant that still says SCANNING after
+// the wake's gentle reconnect/reassociate. The final status and every ownership
+// check are repeated under wifiOpMu: a Wi-Fi page operation that starts at the
+// same instant wins, and a network that joined meanwhile is left alone. The
+// process is asked to exit through its own control socket, never killed, and a
+// replacement is started only after it is gone. The scan tracker calls this at
+// most once per wake.
+func wifiResumeRecoverStuckScan(gen uint64, iface string) {
+	wifiOpMu.Lock()
+	defer wifiOpMu.Unlock()
+	if !wifiResumeMayRecoverScan(gen, iface) {
+		return
+	}
+	if wifiSupplicantConfigPath() == "" || !wifiToolExists("wpa_supplicant") {
+		return
+	}
+	st, serving, ok := wifiResumeStatus()
+	if !ok || serving != iface || st.State != "SCANNING" {
+		return
+	}
+	if saved, err := wifiReadSavedNetworks(); err != nil || len(saved) == 0 {
+		return
+	}
+	if supplicantPIDFor(iface) == 0 {
+		// A process we cannot identify must not be replaced by a second one.
+		logWarn("wifi", "after wake: %s stayed scanning, but its supplicant process could not be identified", iface)
+		return
+	}
+	// STATUS and the saved-list read can each wait for a slow supplicant.
+	// A newer wake, a radio switch or a join during them must win.
+	if !wifiResumeMayRecoverScan(gen, iface) {
+		return
+	}
+	st, serving, ok = wifiResumeStatus()
+	if !ok || serving != iface || st.State != "SCANNING" {
+		return
+	}
+	logWarn("wifi", "after wake: %s stayed scanning for %s; restarting its unjoined supplicant once", iface, wifiResumeStuckScan)
+	if _, err := wifiWPAChecked("terminate"); err != nil {
+		logWarn("wifi", "after wake: the scanning supplicant would not stop: %v", err)
+		wifiResumeNote(gen, "stuck scan restart refused")
+		return
+	}
+	deadline := time.Now().Add(wifiResumeStopWait)
+	for supplicantPIDFor(iface) != 0 && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if supplicantPIDFor(iface) != 0 {
+		logWarn("wifi", "after wake: the scanning supplicant did not exit; leaving it alone")
+		wifiResumeNote(gen, "stuck scan restart refused")
+		return
+	}
+	resetWiFiInterfaceCache()
+	ensureWifiBackendRetry(true)
+	if wifiSupplicantAnswers() {
+		logInfo("wifi", "after wake: the supplicant answers again on %s", iface)
+		wifiResumeNote(gen, "stuck scan reset")
+	} else {
+		logWarn("wifi", "after wake: the supplicant has not answered after the restart on %s", iface)
+		wifiResumeNote(gen, "stuck scan restart incomplete")
+	}
+	netNudge()
 }
 
 // wifiResumeStatus reads the supplicant's state: over its control socket when

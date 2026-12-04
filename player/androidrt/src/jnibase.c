@@ -57,6 +57,7 @@ extern char *strptime(const char *, const char *, struct tm *);
 #include "apkres.h"
 #include "apkzip.h"
 #include "device.h"
+#include "dexvm.h"
 #include "jni.h"
 #include "videoplay.h"
 #include "wavmix.h"
@@ -353,6 +354,9 @@ typedef struct {
     int kind;                /* APAK_KIND_* */
     char unavailableTag[96]; /* set when the layout named a view this runtime lacks */
     int drawn;               /* the draw pass touched this node (tests read it) */
+    /* The listeners a game installs on a custom view. They are Java objects
+     * the draw/input pass calls back into; retained while the view lives. */
+    ApakJObject *onClick, *onTouch, *onGenericMotion;
 } RtView;
 /* owner is the Java object this node was made for: the draw pass asks it what
  * kind of view it is (a page, a video, or a plain rectangle). */
@@ -514,7 +518,7 @@ static RtViewGroup *jview_get(void *jo) {
     return g;
 }
 /* What a View IS, so the draw pass can ask its source for pixels. */
-enum { APAK_VIEW_PLAIN = 0, APAK_VIEW_WEBVIEW = 1, APAK_VIEW_VIDEO = 2 };
+enum { APAK_VIEW_PLAIN = 0, APAK_VIEW_WEBVIEW = 1, APAK_VIEW_VIDEO = 2, APAK_VIEW_SURFACE = 3 };
 static int g_viewKind[JVIEW_CAP];
 static void jview_setKind(void *jo, int kind) {
     for (int i = 0; i < jview_n; i++) {
@@ -1109,14 +1113,39 @@ ANDROIDRT_EXPORT int androidrt_content_kind(int id) {
     ApakJObject *v = g_contentView ? findViewIn(g_contentView, id) : NULL;
     return v ? jview_get(v)->base.kind : -1;
 }
+#define MAX_SURFACE_CALLBACKS 16
+static ApakJObject *g_surfaceHolder = NULL;
+static ApakJObject *g_surface = NULL;
+static ApakJObject *g_surfaceCallbacks[MAX_SURFACE_CALLBACKS];
+static int g_surfaceCallbackCount = 0;
+/* A SurfaceView game paints through lockCanvas/unlockCanvasAndPost. Once it
+ * has posted a frame, the framebuffer holds that frame, so the runner must
+ * present it rather than clearing it and drawing the (empty) View tree. */
+static int g_surfaceDrawn = 0;
+static int g_surfaceAnnounced = 0;
+static int g_surfacePosts = 0;
+ANDROIDRT_EXPORT void androidrt_surface_created(void);
+ANDROIDRT_EXPORT void androidrt_surface_changed(int w, int h);
 ANDROIDRT_EXPORT void androidrt_activity_drawFrame(void) {
     int vw = 0, vh = 0;
     const uint32_t *vpx = NULL;
-    androidrt_canvas_drawColor(0xFF000000u);
     if (g_contentView) {
         RtViewGroup *cg = jview_get(g_contentView);
         if (cg && cg->base.needsLayout) contentViewLayout();
-        jview_draw_tree(cg, 0);
+        /* A SurfaceView's surface exists once the window has a size: that is
+         * when Android calls surfaceCreated/surfaceChanged on the holder's
+         * callbacks, which is where a game starts its render thread. */
+        if (g_surfaceCallbackCount > 0 && !g_surfaceAnnounced) {
+            g_surfaceAnnounced = 1;
+            androidrt_surface_created();
+            androidrt_surface_changed(g_fb_w, g_fb_h);
+        }
+    }
+    /* A posted surface frame is the frame to present. Clearing here would
+     * erase the game's own pixels a moment before they reach the panel. */
+    if (!g_surfaceDrawn) {
+        androidrt_canvas_drawColor(0xFF000000u);
+        if (g_contentView) jview_draw_tree(jview_get(g_contentView), 0);
     }
     if (g_mpVideoFramePixels(&vw, &vh, &vpx)) fbBlitPixels(vpx, vw, vh, 0, 0, g_fb_w, g_fb_h);
 }
@@ -1207,10 +1236,6 @@ static char *jstr_to_ascii(ApakJObject *o) {
  }
 static ApakJObject *g_bitmap = NULL;
 static ApakJObject *keep_bitmap(void) { return keep(&g_bitmap, "android/graphics/Bitmap"); }
-#define MAX_SURFACE_CALLBACKS 16
-static ApakJObject *g_surfaceHolder = NULL;
-static ApakJObject *g_surfaceCallbacks[MAX_SURFACE_CALLBACKS];
-static int g_surfaceCallbackCount = 0;
 typedef void (*surf_created_fn)(void);
 typedef void (*surf_changed_fn)(int,int);
 typedef void (*surf_destroyed_fn)(void);
@@ -1526,7 +1551,12 @@ IMPL(canvas_drawRectFloats) { int l=(int)c->args[0].f, t=(int)c->args[1].f, r=(i
 IMPL(canvas_drawRectFloatsColor) { int l=(int)c->args[0].f, t=(int)c->args[1].f, r=(int)c->args[2].f, b=(int)c->args[3].f; uint32_t color=(uint32_t)c->args[4].i; int stroke = g_strokeMode; for (int y=t; y<b; y++) for (int x=l; x<r; x++) { int isBorder = (x==l || x==r-1 || y==t || y==b-1); if (stroke && !isBorder) continue; int px,py; cvs_transform((float)x+0.5f,(float)y+0.5f,&px,&py); if (px>=0 && py>=0 && px<g_fb_w && py<g_fb_h && cvs_inclip(px,py)) g_fb[py*g_fb_w+px]=color; } }
 IMPL(canvas_drawRectRect) { (void)c; /* Rect field access requires JNI; no-op safe */ }
 IMPL(surface_lockCanvas) { RETO(keep_canvas()); }
-IMPL(surface_unlockCanvasAndPost) { (void)c; }
+IMPL(surface_unlockCanvasAndPost) { (void)c; g_surfaceDrawn = 1; g_surfacePosts++; }
+IMPL(surfaceHolder_getSurface) { RETO(keep(&g_surface, "android/view/Surface")); }
+/* The smoke suite reads these: a SurfaceView game is only running if its
+ * holder callbacks fired and it posted a frame. */
+ANDROIDRT_EXPORT int androidrt_surface_postCount(void) { return g_surfacePosts; }
+ANDROIDRT_EXPORT int androidrt_surface_announced(void) { return g_surfaceAnnounced; }
 /* drawBitmap/drawText are intentionally no-ops in this minimal framebuffer
  * path: Bitmap pixel access and text rasterization are out of scope. */
 IMPL(handler_post) { ApakJObject *r = (ApakJObject *)c->args[0].l; long delay = (c->nargs > 1) ? (long)c->args[1].j : 0; if (delay > 0) androidrt_handler_postDelayed(r, 1, (int)delay); else androidrt_handler_post(r, 1); RETZ(1); }
@@ -2014,6 +2044,16 @@ static void fbDrawTextView(const RtView *v, int l, int t, int r, int b) {
                                       v->bgColor ? v->bgColor : 0xFF000000u);
     }
 }
+/* Call a method the APK's own DEX declares on an object. A framework object
+ * answers 0, so the caller keeps the native behaviour; a custom View's
+ * onDraw/onTouchEvent replaces it. */
+static int callDeclared(ApakJObject *o, const char *name, const char *sig, ApakJValue *args, ApakJValue *ret) {
+    const char *cn;
+    if (!o) return 0;
+    cn = apak_jniClassName(apak_jniClassOf(o));
+    if (!cn || !*cn || !apak_dexvmHasMethod(cn, name, sig)) return 0;
+    return apak_jniCallMethod(apak_jniMainEnv(), o, name, sig, args, ret) == 0;
+}
 static void jview_draw_tree(RtViewGroup *g, int depth) {
     if (!g) return;
     int l=g->base.left, t=g->base.top, r=g->base.right, b=g->base.bottom;
@@ -2022,6 +2062,11 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
     if (r<=l || b<=t) { l=0;t=0;r=g_fb_w;b=g_fb_h; }
     v->drawn = 1;
     switch (jview_kindOf(g->owner)) {
+    case APAK_VIEW_SURFACE:
+        /* Its pixels come from the app's lockCanvas/unlockCanvasAndPost
+         * draws, which already landed in this framebuffer. Drawing a
+         * placeholder over them would erase the game. */
+        return;
     case APAK_VIEW_WEBVIEW:
         jview_draw_webview(g->owner, wvFor(g->owner, 0), l, t, r, b);
         return;
@@ -2040,6 +2085,30 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
         break;
     }
     if (v->bgColor) androidrt_canvas_drawRect(l, t, r, b, v->bgColor);
+    /* View.draw(canvas) calls onDraw(canvas). A game's custom View paints its
+     * whole frame there, so the native text/placeholder pass must not paint
+     * over it. The clip is the view's rectangle, as Android's canvas is
+     * clipped to the view being drawn. */
+    {
+        ApakJValue a[1], ret;
+        CanvasState saved = g_cvs;
+        int savedTop = g_cvsTop;
+        int painted;
+        a[0].l = keep_canvas();
+        g_cvs.clipL = l; g_cvs.clipT = t; g_cvs.clipR = r; g_cvs.clipB = b;
+        if (g_cvs.clipL < 0) g_cvs.clipL = 0;
+        if (g_cvs.clipT < 0) g_cvs.clipT = 0;
+        if (g_cvs.clipR > g_fb_w) g_cvs.clipR = g_fb_w;
+        if (g_cvs.clipB > g_fb_h) g_cvs.clipB = g_fb_h;
+        g_cvs.tx = 0; g_cvs.ty = 0; g_cvs.sx = 1; g_cvs.sy = 1; g_cvs.rot = 0;
+        painted = callDeclared(g->owner, "onDraw", "(Landroid/graphics/Canvas;)V", a, &ret);
+        g_cvs = saved;
+        g_cvsTop = savedTop;
+        if (painted) {
+            for (int i=0;i<g->childCount;i++) jview_draw_tree((RtViewGroup*)g->children[i], depth+1);
+            return;
+        }
+    }
     if (v->kind == APAK_KIND_TEXT || v->kind == APAK_KIND_UNAVAILABLE) {
         if (v->text[0]) fbDrawTextView(v, l, t, r, b);
     }
@@ -2778,6 +2847,178 @@ IMPL(thread_yield) {
 #if !defined(_WIN32)
     sched_yield();
 #endif
+}
+/* ── Thread.start(): a Java game's render/update thread ──────────────────
+ *
+ * A SurfaceView game usually runs its loop on a Thread it starts itself.
+ * Thread.start() spawns a real pthread that attaches through the JNI
+ * environment and calls run() virtually, so a subclass's override (or the
+ * Runnable passed to Thread(Runnable)) runs there. join() waits for it. */
+typedef struct {
+    ApakJObject *target;
+    pthread_mutex_t lock;
+    pthread_cond_t cond;
+    int alive;
+} ThreadState;
+static void threadStateFree(void *p) {
+    ThreadState *t = (ThreadState *)p;
+    if (!t) return;
+    if (t->target) apak_jniRelease(t->target);
+    pthread_mutex_destroy(&t->lock);
+    pthread_cond_destroy(&t->cond);
+    free(t);
+}
+static ThreadState *thread_of(ApakJObject *o, int create) {
+    ThreadState *t;
+    if (!o) return NULL;
+    t = (ThreadState *)apak_jniPayload(o);
+    if (!t && create) {
+        t = (ThreadState *)calloc(1, sizeof *t);
+        if (!t) return NULL;
+        pthread_mutex_init(&t->lock, NULL);
+        pthread_cond_init(&t->cond, NULL);
+        apak_jniSetPayload(o, t, threadStateFree);
+    }
+    return t;
+}
+static void *threadBody(void *arg) {
+    ApakJObject *self = (ApakJObject *)arg;
+    ThreadState *t = thread_of(self, 0);
+    void *env = apak_jniThreadEnv();
+    if (env) apak_jniCallMethod(env, self, "run", "()V", NULL, NULL);
+    if (t) {
+        pthread_mutex_lock(&t->lock);
+        t->alive = 0;
+        pthread_cond_broadcast(&t->cond);
+        pthread_mutex_unlock(&t->lock);
+    }
+    apak_jniRelease(self);
+    return NULL;
+}
+IMPL(thread_init_r) {
+    ThreadState *t = thread_of(c->self, 1);
+    ApakJObject *r = (ApakJObject *)c->args[0].l;
+    if (!t || !r || t->target == r) return;
+    apak_jniRetain(r);
+    if (t->target) apak_jniRelease(t->target);
+    t->target = r;
+}
+IMPL(thread_start) {
+    ThreadState *t = thread_of(c->self, 1);
+    pthread_t tid;
+    if (!t || t->alive) return;
+    t->alive = 1;
+    apak_jniRetain(c->self);
+    if (pthread_create(&tid, NULL, threadBody, c->self) != 0) {
+        t->alive = 0;
+        apak_jniRelease(c->self);
+        return;
+    }
+    pthread_detach(tid);
+}
+IMPL(thread_run) {
+    ThreadState *t = thread_of(c->self, 0);
+    if (t && t->target) apak_jniCallMethod(apak_jniMainEnv(), t->target, "run", "()V", NULL, NULL);
+}
+IMPL(thread_join) {
+    ThreadState *t = thread_of(c->self, 0);
+    if (!t) return;
+    pthread_mutex_lock(&t->lock);
+    while (t->alive) pthread_cond_wait(&t->cond, &t->lock);
+    pthread_mutex_unlock(&t->lock);
+}
+IMPL(thread_isAlive) {
+    ThreadState *t = thread_of(c->self, 0);
+    RETZ(t && t->alive);
+}
+/* ── the Java frame loop: Choreographer ─────────────────────────────────
+ *
+ * A Java game does not redraw because something invalidated a View: it posts
+ * a Choreographer.FrameCallback, gets doFrame(frameTimeNanos), draws, and
+ * posts itself again. The runner's frame pump calls the due callbacks on the
+ * main thread exactly once each, the way the framework's VSYNC does. Posts
+ * can come from the app's own render thread, so the list is locked. */
+#define CHOREO_CAP 64
+static ApakJObject *g_frameCallbacks[CHOREO_CAP];
+static int g_frameCallbackCount;
+static ApakJObject *g_postedRunnables[CHOREO_CAP];
+static int g_postedRunnableCount;
+static pthread_mutex_t g_choreoLock = PTHREAD_MUTEX_INITIALIZER;
+/* A real singleton, not the class object: the app calls postFrameCallback on
+ * what getInstance() returned, and virtual dispatch needs an instance. */
+static ApakJObject *g_choreographer = NULL;
+IMPL(choreo_getInstance) { RETO(keep(&g_choreographer, "android/view/Choreographer")); }
+IMPL(choreo_postFrameCallback) {
+    ApakJObject *cb = ARG(0);
+    if (!cb) return;
+    apak_jniRetain(cb);
+    pthread_mutex_lock(&g_choreoLock);
+    if (g_frameCallbackCount < CHOREO_CAP) g_frameCallbacks[g_frameCallbackCount++] = cb;
+    else apak_jniRelease(cb);
+    pthread_mutex_unlock(&g_choreoLock);
+}
+IMPL(choreo_removeFrameCallback) {
+    ApakJObject *cb = ARG(0);
+    int i, n = 0;
+    pthread_mutex_lock(&g_choreoLock);
+    for (i = 0; i < g_frameCallbackCount; i++) {
+        if (g_frameCallbacks[i] == cb) apak_jniRelease(g_frameCallbacks[i]);
+        else g_frameCallbacks[n++] = g_frameCallbacks[i];
+    }
+    g_frameCallbackCount = n;
+    pthread_mutex_unlock(&g_choreoLock);
+}
+IMPL(choreo_postCallback) {
+    ApakJObject *r = (ApakJObject *)c->args[1].l;
+    if (!r) return;
+    apak_jniRetain(r);
+    pthread_mutex_lock(&g_choreoLock);
+    if (g_postedRunnableCount < CHOREO_CAP) g_postedRunnables[g_postedRunnableCount++] = r;
+    else apak_jniRelease(r);
+    pthread_mutex_unlock(&g_choreoLock);
+}
+IMPL(choreo_removeCallbacks) {
+    ApakJObject *r = ARG(0);
+    int i, n = 0;
+    pthread_mutex_lock(&g_choreoLock);
+    for (i = 0; i < g_postedRunnableCount; i++) {
+        if (g_postedRunnables[i] == r) apak_jniRelease(g_postedRunnables[i]);
+        else g_postedRunnables[n++] = g_postedRunnables[i];
+    }
+    g_postedRunnableCount = n;
+    pthread_mutex_unlock(&g_choreoLock);
+}
+/* One frame: every callback that was due when the frame began, then every
+ * posted Runnable. A callback that reposts itself lands in the next frame,
+ * never in this one. */
+ANDROIDRT_EXPORT void androidrt_activity_pumpFrame(int64_t frameTimeNanos);
+ANDROIDRT_EXPORT void androidrt_activity_pumpFrameNow(void) {
+    androidrt_activity_pumpFrame(monoMs() * 1000000LL);
+}
+ANDROIDRT_EXPORT void androidrt_activity_pumpFrame(int64_t frameTimeNanos) {
+    ApakJObject *due[CHOREO_CAP];
+    int dueCount, i;
+    pthread_mutex_lock(&g_choreoLock);
+    dueCount = g_frameCallbackCount;
+    memcpy(due, g_frameCallbacks, (size_t)dueCount * sizeof due[0]);
+    g_frameCallbackCount = 0;
+    pthread_mutex_unlock(&g_choreoLock);
+    for (i = 0; i < dueCount; i++) {
+        ApakJValue a[1], r;
+        memset(a, 0, sizeof a);
+        a[0].j = frameTimeNanos;
+        apak_jniCallMethod(apak_jniMainEnv(), due[i], "doFrame", "(J)V", a, &r);
+        apak_jniRelease(due[i]);
+    }
+    pthread_mutex_lock(&g_choreoLock);
+    dueCount = g_postedRunnableCount;
+    memcpy(due, g_postedRunnables, (size_t)dueCount * sizeof due[0]);
+    g_postedRunnableCount = 0;
+    pthread_mutex_unlock(&g_choreoLock);
+    for (i = 0; i < dueCount; i++) {
+        apak_jniCallMethod(apak_jniMainEnv(), due[i], "run", "()V", NULL, NULL);
+        apak_jniRelease(due[i]);
+    }
 }
 IMPL(sys_millis) {
     struct timespec ts;
@@ -4425,6 +4666,243 @@ IMPL(webview_scrollTo) {
 }
 /* Activity.setContentView(View): the tree the runner draws and presents. */
 IMPL(act_setContentView) { androidrt_activity_setContentView(ARG(0)); }
+/* ── Java input dispatch ────────────────────────────────────────────────
+ *
+ * The Java tier has no ViewRootImpl. The runner drains the AInputQueue
+ * (inputshim.c, the same queue the native tiers use) and hands each event
+ * here, which reproduces the part of the framework a game relies on:
+ *
+ *   Activity.dispatchTouchEvent/KeyEvent   (when the app overrides it)
+ *   -> the deepest View under the touch point
+ *   -> View.dispatchTouchEvent             (listener, then onTouchEvent)
+ *   -> the custom View's onTouchEvent/onKeyDown, interpreted from its DEX.
+ *
+ * A framework View with no override answers through the native fallbacks,
+ * so nothing double-dispatches. */
+static int callViewBool(ApakJObject *v, const char *name, const char *sig, const ApakJValue *args) {
+    ApakJValue r;
+    memset(&r, 0, sizeof r);
+    if (!v) return 0;
+    if (apak_jniCallMethod(apak_jniMainEnv(), v, name, sig, args, &r) != 0) return 0;
+    return r.z != 0;
+}
+/* Does the object's own DEX class (or a DEX superclass) declare this method?
+ * Used to tell "the Activity overrode dispatchTouchEvent and said no" from
+ * "the Activity has no override, fall through to its content view". */
+static int hasDexOverride(ApakJObject *o, const char *name, const char *sig) {
+    const char *cn;
+    if (!o) return 0;
+    cn = apak_jniClassName(apak_jniClassOf(o));
+    return cn && apak_dexvmHasMethod(cn, name, sig);
+}
+static ApakJObject *viewHitOwner(RtViewGroup *g, float x, float y) {
+    if (!g || g->base.visible == 8) return NULL;
+    for (int i = g->childCount - 1; i >= 0; i--) {
+        RtViewGroup *ch = (RtViewGroup *)g->children[i];
+        if (!ch) continue;
+        if (x < ch->base.left || x >= ch->base.right || y < ch->base.top || y >= ch->base.bottom) continue;
+        {
+            ApakJObject *deep = viewHitOwner(ch, x, y);
+            return deep ? deep : ch->owner;
+        }
+    }
+    return NULL;
+}
+static ApakJObject *contentHit(float x, float y) {
+    RtViewGroup *cg = g_contentView ? jview_get(g_contentView) : NULL;
+    ApakJObject *hit = viewHitOwner(cg, x, y);
+    return hit ? hit : g_contentView;
+}
+static int dispatchMotionToViews(ApakJObject *ev, const char *actName, const char *viewName,
+                                 const char *sig, int isTouch) {
+    ApakJValue a[1];
+    ApakJObject *act = apak_jniActivity();
+    memset(a, 0, sizeof a);
+    a[0].l = ev;
+    if (act && hasDexOverride(act, actName, sig)) return callViewBool(act, actName, sig, a);
+    if (g_contentView) {
+        ApakJObject *hit = g_contentView;
+        if (isTouch) {
+            const ApakMotionEventData *d = (const ApakMotionEventData *)apak_jniPayload(ev);
+            if (d) hit = contentHit(d->axes[0], d->axes[1]);
+        }
+        if (hit && callViewBool(hit, viewName, sig, a)) return 1;
+        if (hit != g_contentView && callViewBool(g_contentView, viewName, sig, a)) return 1;
+    }
+    /* Activity.dispatchTouchEvent gives the window first chance; only an
+     * unhandled event reaches Activity.onTouchEvent. */
+    if (act) {
+        if (isTouch && hasDexOverride(act, "onTouchEvent", sig))
+            return callViewBool(act, "onTouchEvent", sig, a);
+        if (!isTouch && hasDexOverride(act, "onGenericMotionEvent", sig))
+            return callViewBool(act, "onGenericMotionEvent", sig, a);
+    }
+    return 0;
+}
+ANDROIDRT_EXPORT int androidrt_activity_dispatchMotion(ApakJObject *ev) {
+    const ApakMotionEventData *d = (const ApakMotionEventData *)apak_jniPayload(ev);
+    int touch = d && ((d->source & AINPUT_SOURCE_TOUCHSCREEN) || (d->source & AINPUT_SOURCE_MOUSE));
+    if (touch)
+        return dispatchMotionToViews(ev, "dispatchTouchEvent", "dispatchTouchEvent",
+                                     "(Landroid/view/MotionEvent;)Z", 1);
+    return dispatchMotionToViews(ev, "dispatchGenericMotionEvent", "dispatchGenericMotionEvent",
+                                 "(Landroid/view/MotionEvent;)Z", 0);
+}
+ANDROIDRT_EXPORT int androidrt_activity_dispatchKey(ApakJObject *ev) {
+    ApakJValue a[1];
+    ApakJObject *act = apak_jniActivity();
+    memset(a, 0, sizeof a);
+    a[0].l = ev;
+    if (act && hasDexOverride(act, "dispatchKeyEvent", "(Landroid/view/KeyEvent;)Z"))
+        return callViewBool(act, "dispatchKeyEvent", "(Landroid/view/KeyEvent;)Z", a);
+    if (g_contentView && callViewBool(g_contentView, "dispatchKeyEvent", "(Landroid/view/KeyEvent;)Z", a))
+        return 1;
+    if (act) {
+        const ApakKeyEventData *d = (const ApakKeyEventData *)apak_jniPayload(ev);
+        const char *name = d && d->action == AKEY_EVENT_ACTION_UP ? "onKeyUp" : "onKeyDown";
+        ApakJValue ka[2];
+        if (hasDexOverride(act, name, "(ILandroid/view/KeyEvent;)Z")) {
+            memset(ka, 0, sizeof ka);
+            ka[0].i = d ? d->keyCode : 0; ka[1].l = ev;
+            return callViewBool(act, name, "(ILandroid/view/KeyEvent;)Z", ka);
+        }
+    }
+    return 0;
+}
+/* View.dispatchTouchEvent: listener first, then onTouchEvent (the app's
+ * override, else the native fallback), exactly as Android orders them. */
+IMPL(view_dispatchTouch) {
+    RtView *rv = &jview_get(c->self)->base;
+    ApakJValue a[2];
+    if (rv->onTouch) {
+        memset(a, 0, sizeof a);
+        a[0].l = c->self; a[1].l = ARG(0);
+        if (callViewBool(rv->onTouch, "onTouch",
+                         "(Landroid/view/View;Landroid/view/MotionEvent;)Z", a)) RETZ(1);
+    }
+    memset(a, 0, sizeof a);
+    a[0].l = ARG(0);
+    RETZ(callViewBool(c->self, "onTouchEvent", "(Landroid/view/MotionEvent;)Z", a));
+}
+IMPL(view_onTouchEvent) {
+    RtView *rv = &jview_get(c->self)->base;
+    const ApakMotionEventData *d = (const ApakMotionEventData *)apak_jniPayload(ARG(0));
+    if (rv->onClick && d && d->action == AMOTION_EVENT_ACTION_UP) {
+        ApakJValue a[1];
+        a[0].l = c->self;
+        apak_jniCallMethod(apak_jniMainEnv(), rv->onClick, "onClick", "(Landroid/view/View;)V", a, NULL);
+        RETZ(1);
+    }
+    RETZ(0);
+}
+IMPL(view_dispatchGeneric) {
+    RtView *rv = &jview_get(c->self)->base;
+    ApakJValue a[2];
+    if (rv->onGenericMotion) {
+        memset(a, 0, sizeof a);
+        a[0].l = c->self; a[1].l = ARG(0);
+        if (callViewBool(rv->onGenericMotion, "onGenericMotion",
+                         "(Landroid/view/View;Landroid/view/MotionEvent;)Z", a)) RETZ(1);
+    }
+    memset(a, 0, sizeof a);
+    a[0].l = ARG(0);
+    RETZ(callViewBool(c->self, "onGenericMotionEvent", "(Landroid/view/MotionEvent;)Z", a));
+}
+IMPL(view_onGeneric) { (void)c; RETZ(0); }
+IMPL(view_dispatchKey) {
+    const ApakKeyEventData *d = (const ApakKeyEventData *)apak_jniPayload(ARG(0));
+    ApakJValue a[2];
+    const char *name = d && d->action == AKEY_EVENT_ACTION_UP ? "onKeyUp" : "onKeyDown";
+    memset(a, 0, sizeof a);
+    a[0].i = d ? d->keyCode : 0; a[1].l = ARG(0);
+    RETZ(callViewBool(c->self, name, "(ILandroid/view/KeyEvent;)Z", a));
+}
+IMPL(view_onKey) { (void)c; RETZ(0); }
+IMPL(view_setOnTouch) {
+    RtView *v = &jview_get(c->self)->base;
+    ApakJObject *l = ARG(0);
+    if (l) apak_jniRetain(l);
+    if (v->onTouch) apak_jniRelease(v->onTouch);
+    v->onTouch = l;
+}
+IMPL(view_setOnClick) {
+    RtView *v = &jview_get(c->self)->base;
+    ApakJObject *l = ARG(0);
+    if (l) apak_jniRetain(l);
+    if (v->onClick) apak_jniRelease(v->onClick);
+    v->onClick = l;
+}
+IMPL(view_setOnGeneric) {
+    RtView *v = &jview_get(c->self)->base;
+    ApakJObject *l = ARG(0);
+    if (l) apak_jniRetain(l);
+    if (v->onGenericMotion) apak_jniRelease(v->onGenericMotion);
+    v->onGenericMotion = l;
+}
+/* Activity's own defaults, for a game that calls super.dispatchTouchEvent()
+ * (or super.onKeyDown()) from its override: they hand the event to the
+ * window's content view, which is where this runtime keeps the tree. */
+IMPL(act_superTouch) {
+    RETZ(callViewBool(g_contentView, "dispatchTouchEvent", "(Landroid/view/MotionEvent;)Z", c->args));
+}
+IMPL(act_superGeneric) {
+    RETZ(callViewBool(g_contentView, "dispatchGenericMotionEvent", "(Landroid/view/MotionEvent;)Z", c->args));
+}
+IMPL(act_superKey) {
+    RETZ(callViewBool(g_contentView, "dispatchKeyEvent", "(Landroid/view/KeyEvent;)Z", c->args));
+}
+IMPL(act_superOnTouch) {
+    RETZ(callViewBool(g_contentView, "onTouchEvent", "(Landroid/view/MotionEvent;)Z", c->args));
+}
+IMPL(act_superOnGeneric) {
+    RETZ(callViewBool(g_contentView, "onGenericMotionEvent", "(Landroid/view/MotionEvent;)Z", c->args));
+}
+IMPL(act_superOnKey) {
+    const ApakKeyEventData *d = (const ApakKeyEventData *)apak_jniPayload((ApakJObject *)c->args[1].l);
+    const char *name = d && d->action == AKEY_EVENT_ACTION_UP ? "onKeyUp" : "onKeyDown";
+    RETZ(callViewBool(g_contentView, name, "(ILandroid/view/KeyEvent;)Z", c->args));
+}
+/* The runner's input pump: every queued event becomes a KeyEvent or
+ * MotionEvent object and goes through the dispatch above. finishEvent
+ * releases the queue slot with the handled flag, as the NDK contract says. */
+ANDROIDRT_EXPORT void androidrt_activity_pumpInput(void) {
+    AInputQueue *q = android_inputQueueCurrent();
+    AInputEvent *ev = NULL;
+    if (!q) return;
+    while (AInputQueue_getEvent(q, &ev) >= 0 && ev) {
+        int handled = 0;
+        int type = AInputEvent_getType(ev);
+        if (type == AINPUT_EVENT_TYPE_KEY) {
+            ApakKeyEventData k;
+            ApakJObject *o;
+            memset(&k, 0, sizeof k);
+            k.deviceId = AInputEvent_getDeviceId(ev);
+            k.source = AInputEvent_getSource(ev);
+            k.action = AKeyEvent_getAction(ev);
+            k.keyCode = AKeyEvent_getKeyCode(ev);
+            k.repeatCount = AKeyEvent_getRepeatCount(ev);
+            k.metaState = AKeyEvent_getMetaState(ev);
+            k.eventTimeNs = k.downTimeNs = monoMs() * 1000000LL;
+            o = apak_jniRetain(apak_jniNewKeyEvent(&k));
+            if (o) { handled = androidrt_activity_dispatchKey(o); apak_jniRelease(o); }
+        } else if (type == AINPUT_EVENT_TYPE_MOTION) {
+            ApakMotionEventData m;
+            ApakJObject *o;
+            int axis;
+            memset(&m, 0, sizeof m);
+            m.deviceId = AInputEvent_getDeviceId(ev);
+            m.source = AInputEvent_getSource(ev);
+            m.action = AMotionEvent_getAction(ev);
+            m.toolType = AMotionEvent_getToolType(ev, 0);
+            m.eventTimeNs = m.downTimeNs = monoMs() * 1000000LL;
+            for (axis = 0; axis < APAK_MOTION_AXES; axis++)
+                m.axes[axis] = AMotionEvent_getAxisValue(ev, axis, 0);
+            o = apak_jniRetain(apak_jniNewMotionEvent(&m));
+            if (o) { handled = androidrt_activity_dispatchMotion(o); apak_jniRelease(o); }
+        }
+        AInputQueue_finishEvent(q, ev, handled);
+    }
+}
 /* Activity */
 IMPL(act_window) { RETO(keep(&g_window, "android/view/Window")); }
 IMPL(act_windowManager) { RETO(keep(&g_wm, "android/view/WindowManager")); }
@@ -4438,7 +4916,7 @@ IMPL(act_orientation) { RETI(0); /* SCREEN_ORIENTATION_LANDSCAPE */ }
 IMPL(act_true) { RETZ(1); }
 IMPL(intent_self) { RETO(c->self); }
 IMPL(obj_ret_self) { RETO(c->self); }
-IMPL(view_holder) { RETO(keep(&g_holder, "android/view/SurfaceHolder")); }
+IMPL(view_holder) { jview_setKind(c->self, APAK_VIEW_SURFACE); RETO(keep(&g_holder, "android/view/SurfaceHolder")); }
 IMPL(act_false) { RETZ(0); }
 static void runRunnable(void *arg) {
     ApakJObject *r = (ApakJObject *)arg;
@@ -9637,6 +10115,12 @@ static const ApakJMethodDef kDouble[] = {
     S("valueOf", "(Ljava/lang/String;)Ljava/lang/Double;", double_fromText), END,
 };
 static const ApakJMethodDef kThread[] = {
+    M("<init>", "()V", obj_noop), M("<init>", "(Ljava/lang/String;)V", obj_noop),
+    M("<init>", "(Ljava/lang/Runnable;)V", thread_init_r),
+    M("<init>", "(Ljava/lang/Runnable;Ljava/lang/String;)V", thread_init_r),
+    M("start", "()V", thread_start), M("run", "()V", thread_run),
+    M("join", "()V", thread_join), M("join", "(J)V", thread_join),
+    M("isAlive", "()Z", thread_isAlive),
     S("currentThread", "()Ljava/lang/Thread;", thread_current), M("getName", "()Ljava/lang/String;", thread_getName),
     M("getId", "()J", thread_getId), M("setName", "(Ljava/lang/String;)V", thread_setName),
     M("getContextClassLoader", "()Ljava/lang/ClassLoader;", ctx_classLoader),
@@ -9845,6 +10329,13 @@ static const ApakJMethodDef kActivity[] = {
     M("setContentView", "(I)V", act_setContentViewId),
     M("setContentView", "(Landroid/view/View;)V", act_setContentView),
     M("setContentView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", act_setContentView),
+    M("dispatchTouchEvent", "(Landroid/view/MotionEvent;)Z", act_superTouch),
+    M("dispatchGenericMotionEvent", "(Landroid/view/MotionEvent;)Z", act_superGeneric),
+    M("dispatchKeyEvent", "(Landroid/view/KeyEvent;)Z", act_superKey),
+    M("onTouchEvent", "(Landroid/view/MotionEvent;)Z", act_superOnTouch),
+    M("onGenericMotionEvent", "(Landroid/view/MotionEvent;)Z", act_superOnGeneric),
+    M("onKeyDown", "(ILandroid/view/KeyEvent;)Z", act_superOnKey),
+    M("onKeyUp", "(ILandroid/view/KeyEvent;)Z", act_superOnKey),
     M("getResources", "()Landroid/content/res/Resources;", ctx_resources),
     M("getAssets", "()Landroid/content/res/AssetManager;", ctx_assets),
     M("getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", ctx_systemService),
@@ -9990,7 +10481,20 @@ static const ApakJMethodDef kView[] = {
     M("setPadding", "(IIII)V", view_setPadding), M("setVisibility", "(I)V", view_setVisibility),
     M("findViewById", "(I)Landroid/view/View;", view_findViewById),
     S("inflate", "(Landroid/content/Context;ILandroid/view/ViewGroup;)Landroid/view/View;", view_inflate_static),
-    M("setKeepScreenOn", "(Z)V", obj_noop), M("getWindowToken", "()Landroid/os/IBinder;", ret_null), END,
+    M("setKeepScreenOn", "(Z)V", obj_noop), M("getWindowToken", "()Landroid/os/IBinder;", ret_null),
+    /* Input: a custom View's overrides win through virtual dispatch; these
+     * natives are the framework defaults and the listener plumbing. */
+    M("dispatchTouchEvent", "(Landroid/view/MotionEvent;)Z", view_dispatchTouch),
+    M("onTouchEvent", "(Landroid/view/MotionEvent;)Z", view_onTouchEvent),
+    M("dispatchGenericMotionEvent", "(Landroid/view/MotionEvent;)Z", view_dispatchGeneric),
+    M("onGenericMotionEvent", "(Landroid/view/MotionEvent;)Z", view_onGeneric),
+    M("dispatchKeyEvent", "(Landroid/view/KeyEvent;)Z", view_dispatchKey),
+    M("onKeyDown", "(ILandroid/view/KeyEvent;)Z", view_onKey),
+    M("onKeyUp", "(ILandroid/view/KeyEvent;)Z", view_onKey),
+    M("setOnTouchListener", "(Landroid/view/View$OnTouchListener;)V", view_setOnTouch),
+    M("setOnClickListener", "(Landroid/view/View$OnClickListener;)V", view_setOnClick),
+    M("setOnGenericMotionListener", "(Landroid/view/View$OnGenericMotionListener;)V", view_setOnGeneric),
+    END,
 };
 /* Android graphics/view/opengl shim tables */
 static const ApakJMethodDef kBitmap[] = {
@@ -10046,7 +10550,10 @@ static const ApakJMethodDef kPaint[] = {
 static const ApakJMethodDef kSurfaceHolder[] = {
     M("addCallback", "(Landroid/view/SurfaceHolder$Callback;)V", surfaceHolder_addCallback),
     M("removeCallback", "(Landroid/view/SurfaceHolder$Callback;)V", surfaceHolder_removeCallback),
-    M("getSurface", "()Landroid/view/Surface;", ret_null),
+    M("getSurface", "()Landroid/view/Surface;", surfaceHolder_getSurface),
+    M("lockCanvas", "()Landroid/graphics/Canvas;", surface_lockCanvas),
+    M("lockCanvas", "(Landroid/graphics/Rect;)Landroid/graphics/Canvas;", surface_lockCanvas),
+    M("unlockCanvasAndPost", "(Landroid/graphics/Canvas;)V", surface_unlockCanvasAndPost),
     M("setFixedSize", "(II)V", obj_noop), M("setSizeFromLayout", "()V", obj_noop), END,
 };
 static const ApakJMethodDef kSurfaceView[] = {
@@ -10056,11 +10563,11 @@ static const ApakJMethodDef kSurfaceView[] = {
 };
 static const ApakJMethodDef kViewGroup[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
-    M("addView", "(Landroid/view/View;)V", obj_noop),
-    M("addView", "(Landroid/view/View;I)V", obj_noop),
-    M("addView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", obj_noop),
-    M("removeView", "(Landroid/view/View;)V", obj_noop),
-    M("removeAllViews", "()V", obj_noop), M("getChildCount", "()I", disp_zero),
+    M("addView", "(Landroid/view/View;)V", view_addView),
+    M("addView", "(Landroid/view/View;I)V", view_addView),
+    M("addView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", view_addView),
+    M("removeView", "(Landroid/view/View;)V", view_removeView),
+    M("removeAllViews", "()V", view_removeView), M("getChildCount", "()I", disp_zero),
     M("getChildAt", "(I)Landroid/view/View;", view_self), END,
 };
 static const ApakJMethodDef kLayoutParams[] = {
@@ -10132,10 +10639,13 @@ static const ApakJMethodDef kPath[] = {
     M("getFillType", "()Landroid/graphics/Path$FillType;", path_getFillType), END,
 };
 static const ApakJMethodDef kChoreographer[] = {
-    S("getInstance", "()Landroid/view/Choreographer;", obj_ret_self),
-    M("postFrameCallback", "(Landroid/view/Choreographer$FrameCallback;)V", obj_noop),
-    M("postCallback", "(ILjava/lang/Runnable;Ljava/lang/Object;)V", obj_noop),
-    M("removeFrameCallback", "(Landroid/view/Choreographer$FrameCallback;)V", obj_noop), END,
+    S("getInstance", "()Landroid/view/Choreographer;", choreo_getInstance),
+    M("postFrameCallback", "(Landroid/view/Choreographer$FrameCallback;)V", choreo_postFrameCallback),
+    M("postFrameCallbackDelayed", "(Landroid/view/Choreographer$FrameCallback;J)V", choreo_postFrameCallback),
+    M("postCallback", "(ILjava/lang/Runnable;Ljava/lang/Object;)V", choreo_postCallback),
+    M("postCallbackDelayed", "(ILjava/lang/Runnable;Ljava/lang/Object;J)V", choreo_postCallback),
+    M("removeFrameCallback", "(Landroid/view/Choreographer$FrameCallback;)V", choreo_removeFrameCallback),
+    M("removeCallbacks", "(ILjava/lang/Runnable;Ljava/lang/Object;)V", choreo_removeCallbacks), END,
 };
 static const ApakJMethodDef kTextureView[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
@@ -10309,7 +10819,7 @@ static const ApakJMethodDef kTextView[] = {
 };
 static const ApakJMethodDef kButton[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
-    M("setOnClickListener", "(Landroid/view/View$OnClickListener;)V", obj_noop), END,
+    M("setOnClickListener", "(Landroid/view/View$OnClickListener;)V", view_setOnClick), END,
 };
 static const ApakJMethodDef kCompoundButton[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),

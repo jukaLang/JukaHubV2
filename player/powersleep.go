@@ -74,6 +74,7 @@ package main
 // and needs none.
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -118,7 +119,7 @@ const (
 	// dark (saverFrameBudget): nobody sees a frame, and a screen-off sleep
 	// can last hours.
 	powerSleepFrameMS = uint32(500)
-	// powerSleepRadioSettle is the pause after Wi-Fi is switched off for a
+	// powerSleepRadioSettle is the pause after the station is taken down for a
 	// refused suspend, so the driver has let the radio go before the next try.
 	powerSleepRadioSettle = 500 * time.Millisecond
 	// powerInputParkSettle is the pause after the firmware input daemon is
@@ -779,19 +780,21 @@ func powerInputWakeCheck() {
 	logWarn("sleep", "the input daemon's pause flag was still up after the wake; lowered it so the pad works")
 }
 
-// powerSleepRadioOff switches the Wi-Fi radio off for a sleep whose suspend
-// was refused, as the stock firmware does for every sleep; the wake switches
-// it back on (powerSleepRadioOn, by the marker). Only a radio that is on,
-// behind the network stack's own switch (cfg80211's "phyN": a board's power
-// switch would take the chip's power, which may not come back), with no
-// hotspot on it before the sleep (hotspot.go gives that radio back itself)
-// and not JukaHub OS's Wi-Fi service; Airplane Mode and a radio switched off
-// are left as they are. The marker goes first, as for the input daemon. The
-// sleep goroutine.
+// powerSleepRadioOff takes the station down after a refused suspend. Stock
+// keymon lowers wlan0 and stops wpa_supplicant before asking the kernel to
+// suspend; rfkill alone leaves the netdev up and the busy wiphy can still
+// refuse with -EBUSY. Only a radio that is on behind cfg80211's own switch is
+// touched: a board power switch, hotspot, JukaHub OS service, Airplane Mode
+// and a radio already off are left alone. The marker precedes every change so
+// the wake or --sleep-restore can put back only the link and client it found.
 func powerSleepRadioOff() {
 	if !devPowerSupported() || hotspotHoldsRadio() || jukaosNativeWifiService() {
 		return
 	}
+	powerSleepRadioMu.Lock()
+	defer powerSleepRadioMu.Unlock()
+	wifiOpMu.Lock()
+	defer wifiOpMu.Unlock()
 	hotspotState.mu.Lock()
 	hotspotWasOn := hotspotState.sleepHeld
 	hotspotState.mu.Unlock()
@@ -808,20 +811,138 @@ func powerSleepRadioOff() {
 	if !stack {
 		return
 	}
-	if err := os.WriteFile(powerSleepRadioMarker(), []byte("1\n"), 0o600); err != nil {
-		logWarn("sleep", "could not record Wi-Fi's switch for the sleep: %v", err)
+	changed, err := powerSleepRadioOffAt(powerSleepRadioMarker(), wifiInterface(), powerSleepRadioSystemOps())
+	if err != nil {
+		logWarn("sleep", "could not fully quiet Wi-Fi for the sleep: %v", err)
+	}
+	if !changed {
 		return
 	}
-	if err := rfkillSetRadio(rfkillWlan, false); err != nil {
-		_ = os.Remove(powerSleepRadioMarker())
-		logWarn("sleep", "could not switch Wi-Fi off for the sleep: %v", err)
-		return
-	}
-	logInfo("sleep", "Wi-Fi switched off for the sleep; it comes back with the wake")
-	// The network stack closes the interface as the switch moves; the
-	// driver gets a moment to let the radio go before the next try.
+	logInfo("sleep", "Wi-Fi station and radio quieted for the sleep; they come back with the wake")
 	time.Sleep(powerSleepRadioSettle)
 }
+
+// powerSleepRadioState is what JukaHub found before it touched the station.
+// The first line of the marker is a version; the old "1\n" marker still means
+// only rfkill needs undoing. An invalid interface name is never sent to ioctl
+// or a client start, even if a stale marker was damaged.
+type powerSleepRadioState struct {
+	iface      string
+	linkUp     bool
+	supplicant bool
+}
+
+func (s powerSleepRadioState) marker() []byte {
+	if !validIfaceName(s.iface) {
+		return []byte("1\n")
+	}
+	return []byte(fmt.Sprintf("2\n%s\n%t\n%t\n", s.iface, s.linkUp, s.supplicant))
+}
+
+func powerSleepRadioMarkerState(raw []byte) powerSleepRadioState {
+	if len(raw) > 128 {
+		return powerSleepRadioState{}
+	}
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if len(lines) != 4 || lines[0] != "2" || !validIfaceName(lines[1]) {
+		return powerSleepRadioState{}
+	}
+	if (lines[2] != "true" && lines[2] != "false") || (lines[3] != "true" && lines[3] != "false") {
+		return powerSleepRadioState{}
+	}
+	if lines[3] == "true" && lines[2] != "true" {
+		return powerSleepRadioState{}
+	}
+	return powerSleepRadioState{iface: lines[1], linkUp: lines[2] == "true", supplicant: lines[3] == "true"}
+}
+
+// powerSleepRadioOps keeps the device operations explicit. Tests use a fake
+// station, so the rollback is checked without touching the host's network.
+type powerSleepRadioOps struct {
+	linkUp            func(string) (bool, error)
+	setLink           func(string, bool) error
+	supplicantRunning func(string) bool
+	stopSupplicant    func(string) error
+	startSupplicant   func(string) error
+	setRadio          func(bool) error
+}
+
+func powerSleepRadioSystemOps() powerSleepRadioOps {
+	return powerSleepRadioOps{
+		linkUp:            powerSleepWiFiLinkUp,
+		setLink:           powerSleepWiFiSetLink,
+		supplicantRunning: func(iface string) bool { return supplicantPIDFor(iface) > 0 },
+		stopSupplicant:    powerSleepStopSupplicant,
+		startSupplicant:   powerSleepStartSupplicant,
+		setRadio:          func(on bool) error { return rfkillSetRadio(rfkillWlan, on) },
+	}
+}
+
+// powerSleepRadioOffAt writes the undo first, then does keymon's link/client
+// shutdown and blocks the stack switch. A failed block rolls the earlier steps
+// back immediately; its marker remains if any undo refused, for a later retry.
+func powerSleepRadioOffAt(marker, iface string, ops powerSleepRadioOps) (bool, error) {
+	var state powerSleepRadioState
+	var errs []error
+	if validIfaceName(iface) {
+		up, err := ops.linkUp(iface)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("read %s link: %w", iface, err))
+		} else {
+			state = powerSleepRadioState{iface: iface, linkUp: up, supplicant: up && ops.supplicantRunning(iface)}
+		}
+	}
+	f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if os.IsExist(err) {
+		return false, nil // keep an earlier sleep's undo intact
+	}
+	if err != nil {
+		return false, errors.Join(append(errs, fmt.Errorf("record Wi-Fi undo: %w", err))...)
+	}
+	_, writeErr := f.Write(state.marker())
+	closeErr := f.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		_ = os.Remove(marker) // no station change was made
+		return false, errors.Join(append(errs, fmt.Errorf("record Wi-Fi undo: %w", err))...)
+	}
+	if state.linkUp {
+		if err := ops.setLink(iface, false); err != nil {
+			errs = append(errs, fmt.Errorf("lower %s: %w", iface, err))
+		}
+	}
+	if state.supplicant {
+		if err := ops.stopSupplicant(iface); err != nil {
+			errs = append(errs, fmt.Errorf("stop %s supplicant: %w", iface, err))
+		}
+	}
+	if err := ops.setRadio(false); err != nil {
+		errs = append(errs, fmt.Errorf("block Wi-Fi radio: %w", err))
+		if _, undoErr := powerSleepRadioOnAt(marker, ops); undoErr != nil {
+			errs = append(errs, fmt.Errorf("undo failed Wi-Fi switch: %w", undoErr))
+		}
+		return false, errors.Join(errs...)
+	}
+	return true, errors.Join(errs...)
+}
+
+// powerSleepStartSupplicant restores a client only when the marker says one
+// was running. The existing backend refuses a second client on the same radio.
+func powerSleepStartSupplicant(iface string) error {
+	if supplicantPIDFor(iface) > 0 {
+		return nil
+	}
+	resetWiFiInterfaceCache()
+	if got := wifiInterface(); got != iface {
+		return fmt.Errorf("Wi-Fi interface changed from %s to %s", iface, got)
+	}
+	ensureWifiBackendRetry(true)
+	if supplicantPIDFor(iface) == 0 {
+		return fmt.Errorf("wpa_supplicant did not restart on %s", iface)
+	}
+	return nil
+}
+
+var powerSleepRadioMu sync.Mutex
 
 // powerSleepRadioPending reports whether a sleep's Wi-Fi switch-off still
 // waits to be undone (its marker is there).
@@ -835,17 +956,55 @@ func powerSleepRadioPending() bool {
 // for the log. It reports whether it did. The marker stays when the switch
 // refused, for the next try. Any goroutine.
 func powerSleepRadioOn(after string) bool {
-	if !powerSleepRadioPending() {
+	powerSleepRadioMu.Lock()
+	defer powerSleepRadioMu.Unlock()
+	wifiOpMu.Lock()
+	defer wifiOpMu.Unlock()
+	restored, err := powerSleepRadioOnAt(powerSleepRadioMarker(), powerSleepRadioSystemOps())
+	if err != nil {
+		logWarn("sleep", "could not fully restore Wi-Fi after %s: %v", after, err)
 		return false
 	}
-	if err := rfkillSetRadio(rfkillWlan, true); err != nil {
-		logWarn("sleep", "could not switch Wi-Fi back on after %s: %v", after, err)
-		return false
+	if restored {
+		logInfo("sleep", "Wi-Fi station and radio restored after %s", after)
+		wifiKeeperKick()
 	}
-	_ = os.Remove(powerSleepRadioMarker())
-	logInfo("sleep", "Wi-Fi switched back on after %s", after)
-	wifiKeeperKick()
-	return true
+	return restored
+}
+
+// powerSleepRadioOnAt tries each owned undo, leaving the marker if any step
+// failed. The link is brought up even if rfkill refused, but the supplicant is
+// started only when both are ready. A later wake/start can retry the marker.
+func powerSleepRadioOnAt(marker string, ops powerSleepRadioOps) (bool, error) {
+	raw, err := os.ReadFile(marker)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read Wi-Fi undo: %w", err)
+	}
+	state := powerSleepRadioMarkerState(raw)
+	var errs []error
+	if err := ops.setRadio(true); err != nil {
+		errs = append(errs, fmt.Errorf("unblock Wi-Fi radio: %w", err))
+	}
+	if state.linkUp {
+		if err := ops.setLink(state.iface, true); err != nil {
+			errs = append(errs, fmt.Errorf("raise %s: %w", state.iface, err))
+		}
+	}
+	if len(errs) == 0 && state.supplicant {
+		if err := ops.startSupplicant(state.iface); err != nil {
+			errs = append(errs, fmt.Errorf("restart %s supplicant: %w", state.iface, err))
+		}
+	}
+	if len(errs) != 0 {
+		return false, errors.Join(errs...)
+	}
+	if err := os.Remove(marker); err != nil {
+		return false, fmt.Errorf("clear Wi-Fi undo: %w", err)
+	}
+	return true, nil
 }
 
 // powerSleepPanelDark reports a sleep with the panel's light off: the main
