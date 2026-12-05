@@ -6,9 +6,16 @@ package main
 // draws all of this.
 //
 // Focus has four zones, top to bottom: the tool row in the header (Copy, Paste,
-// Cut, Select all, Clear, the language globe, the mic and Close), the text
-// field (Left/Right move the caret there), the suggestion strip and the keys.
-// Up from the top key row walks into them, Down walks back.
+// Cut, Select all, Clear, Translate, the language globe, the mic and Close), the
+// text field (Left/Right move the caret there), the suggestion strip and the
+// keys. Up from the top key row walks into them, Down walks back.
+//
+// Two popups belong to the language chips: the accent list of a long press, and
+// the language lists. The globe's tap opens every layout while fewer than two
+// are enabled, the globe's hold lists the enabled ones, and Translate lists the
+// languages JukaHub's AI takes. The Translate list is longer than the sheet, so
+// a popup may scroll: vkPopup.first is the item drawn at the top and
+// vkPopup.window how many rows are drawn.
 
 import (
 	"strings"
@@ -37,6 +44,10 @@ const (
 	vkToolCut
 	vkToolSelectAll
 	vkToolClear
+	// vkToolTranslate asks JukaHub's AI to put the field into another language
+	// (vktranslate.go). It sits beside the globe, the keyboard's other language
+	// chip, and before it, so the globe's code stays the last of that pair.
+	vkToolTranslate
 	vkToolGlobe
 	vkToolMic
 	vkToolClose
@@ -708,6 +719,11 @@ func vkApplySuggestion(s vkSuggestion, config *Config) {
 // vkToolLabel is a tool chip's label; compact is the narrow-screen form.
 func vkToolLabel(t vkTool, compact bool) string {
 	switch t {
+	case vkToolTranslate:
+		if compact {
+			return "Tr"
+		}
+		return "Translate"
 	case vkToolCopy:
 		return "Copy"
 	case vkToolPaste:
@@ -740,7 +756,8 @@ func vkToolEnabled(t vkTool) bool {
 		}
 	}
 	switch t {
-	case vkToolCopy, vkToolCut:
+	case vkToolCopy, vkToolCut, vkToolTranslate:
+		// A password is neither copied nor handed to an AI.
 		return !empty && !vkSecretTarget()
 	case vkToolSelectAll, vkToolClear:
 		return !empty
@@ -763,6 +780,8 @@ func vkActivateTool(t vkTool, config *Config) {
 		vkSelectAll()
 	case vkToolClear:
 		vkClear(config)
+	case vkToolTranslate:
+		vkTranslatePressed(config)
 	case vkToolGlobe:
 		vkGlobePressed(config)
 	case vkToolMic:
@@ -906,11 +925,13 @@ func vkUndo(config *Config) bool {
 	return true
 }
 
-// vkGlobePressed switches to the next enabled layout, or explains where to add
-// one.
+// vkGlobePressed switches to the next enabled layout. With fewer than two
+// enabled there is nothing to cycle through, so the chip lists every layout the
+// keyboard has instead: a press on it always changes the language, even on a
+// fresh install where English is the only one on.
 func vkGlobePressed(config *Config) {
 	if len(vkEnabledLayouts()) < 2 {
-		ShowToast("Add keyboard languages in Settings → Controls → On-screen keyboard (hold the globe)", ToastKindInfo)
+		vkOpenAllLanguages(vkGeom.tools[vkToolGlobe])
 		return
 	}
 	vkCycleLayout(config)
@@ -939,6 +960,10 @@ type vkPopupKind int
 const (
 	vkPopupAccents vkPopupKind = iota
 	vkPopupLanguages
+	// vkPopupTranslate lists the languages JukaHub's AI can translate the
+	// field into (vktranslate.go). It scrolls: the list is longer than the
+	// sheet.
+	vkPopupTranslate
 )
 
 var vkPopup struct {
@@ -951,6 +976,12 @@ var vkPopup struct {
 	focus   int
 	replace bool   // the press already typed base: a pick replaces it
 	base    string // the key the popup belongs to
+	// first and window scroll a long list: first is the item drawn at the top
+	// and window how many rows are shown at once (0 shows all of them). The
+	// Translate picker has 29 languages and needs it; the accent and layout
+	// lists do not.
+	first  int
+	window int
 }
 
 // vkPopupSettingsItem is the language popup's last row.
@@ -960,6 +991,7 @@ func vkPopupClose() {
 	vkPopup.open = false
 	vkPopup.items = vkPopup.items[:0]
 	vkPopup.rects = vkPopup.rects[:0]
+	vkPopup.first, vkPopup.window = 0, 0
 }
 
 // vkOpenAccentPopup shows the variants of key above the cap at anchor.
@@ -975,6 +1007,7 @@ func vkOpenAccentPopup(anchor sdl.Rect, key string, replace bool) bool {
 	vkPopup.focus = 0
 	vkPopup.replace = replace
 	vkPopup.base = key
+	vkPopup.first, vkPopup.window = 0, 0
 	vkLayoutPopup()
 	vkPlay(PlayNavSound)
 	return true
@@ -997,6 +1030,32 @@ func vkOpenLanguagePopup(anchor sdl.Rect) {
 	vkPopup.items = append(vkPopup.items, vkPopupSettingsItem)
 	vkPopup.replace = false
 	vkPopup.base = "GLOBE"
+	vkPopup.first, vkPopup.window = 0, 0
+	vkLayoutPopup()
+	vkPlay(PlayNavSound)
+}
+
+// vkOpenAllLanguages lists every layout the keyboard has, not only the enabled
+// ones: it is what the globe offers while fewer than two are on, so picking a
+// language adds it and switches to it. The settings row stays last.
+func vkOpenAllLanguages(anchor sdl.Rect) {
+	vkPopup.open = true
+	vkPopup.kind = vkPopupLanguages
+	vkPopup.anchor = anchor
+	vkPopup.items = vkPopup.items[:0]
+	cur := vkCurrentLayout()
+	vkPopup.focus = 0
+	for i := range vkLayouts {
+		l := &vkLayouts[i]
+		vkPopup.items = append(vkPopup.items, l.Native)
+		if l == cur {
+			vkPopup.focus = i
+		}
+	}
+	vkPopup.items = append(vkPopup.items, vkPopupSettingsItem)
+	vkPopup.replace = false
+	vkPopup.base = "GLOBE"
+	vkPopup.first, vkPopup.window = 0, vkLangPopupRows
 	vkLayoutPopup()
 	vkPlay(PlayNavSound)
 }
@@ -1039,6 +1098,7 @@ func vkLayoutPopup() {
 		}
 		return
 	}
+	rows := vkPopupVisible()
 	rowH := a.H
 	if rowH < 40 {
 		rowH = 40
@@ -1047,7 +1107,7 @@ func vkLayoutPopup() {
 	if vkScreenSmall() {
 		w = 220
 	}
-	h := int32(n)*rowH + int32(n-1)*4 + 2*pad
+	h := int32(rows)*rowH + int32(rows-1)*4 + 2*pad
 	x := a.X + a.W/2 - w/2
 	y := a.Y - h - 6
 	if x < sheet.X+4 {
@@ -1060,9 +1120,33 @@ func vkLayoutPopup() {
 		y = 4
 	}
 	vkPopup.card = sdl.Rect{X: x, Y: y, W: w, H: h}
-	for i := 0; i < n; i++ {
+	for i := 0; i < rows; i++ {
 		vkPopup.rects = append(vkPopup.rects, sdl.Rect{X: x + pad, Y: y + pad + int32(i)*(rowH+4), W: w - 2*pad, H: rowH})
 	}
+}
+
+// vkPopupVisible is how many rows the list draws at once, keeping the focused
+// item inside the window and the window inside the list.
+func vkPopupVisible() int {
+	n := len(vkPopup.items)
+	if vkPopup.window <= 0 || vkPopup.window >= n {
+		vkPopup.first = 0
+		return n
+	}
+	rows := vkPopup.window
+	if vkPopup.focus < vkPopup.first {
+		vkPopup.first = vkPopup.focus
+	}
+	if vkPopup.focus >= vkPopup.first+rows {
+		vkPopup.first = vkPopup.focus - rows + 1
+	}
+	if vkPopup.first < 0 {
+		vkPopup.first = 0
+	}
+	if vkPopup.first > n-rows {
+		vkPopup.first = n - rows
+	}
+	return rows
 }
 
 // vkPopupMove walks the popup with the D-pad (accents run left/right, the
@@ -1083,10 +1167,16 @@ func vkPopupMove(dx, dy int) {
 	if vkPopup.focus >= n {
 		vkPopup.focus = n - 1
 	}
+	if vkPopup.window > 0 {
+		// A long list scrolls with the highlight: the window's rows are
+		// placed when it opened, so they are placed again as it moves.
+		vkLayoutPopup()
+	}
 }
 
 // vkPopupPick chooses item i.
 func vkPopupPick(i int, config *Config) {
+	i += vkPopup.first
 	if !vkPopup.open || i < 0 || i >= len(vkPopup.items) {
 		vkPopupClose()
 		return
@@ -1094,18 +1184,28 @@ func vkPopupPick(i int, config *Config) {
 	item := vkPopup.items[i]
 	kind, replace, base := vkPopup.kind, vkPopup.replace, vkPopup.base
 	vkPopupClose()
+	if kind == vkPopupTranslate {
+		vkTranslateTo(item, config)
+		return
+	}
 	if kind == vkPopupLanguages {
 		if item == vkPopupSettingsItem {
 			vkCloseKeyboard()
 			vkOpenSettings(config)
 			return
 		}
-		for _, l := range vkEnabledLayouts() {
-			if l.Native == item {
-				vkSetCurrentLayout(config, l.ID)
-				vkLangFlashUntil = sdl.GetTicks64() + vkLangFlashMs
-				vkSuggestState.valid = false
+		// The list may be every layout, not only the enabled ones: a pick of a
+		// language that is off turns it on, then switches to it.
+		for i := range vkLayouts {
+			l := &vkLayouts[i]
+			if l.Native != item {
+				continue
 			}
+			vkEnableLayout(config, l.ID)
+			vkSetCurrentLayout(config, l.ID)
+			vkLangFlashUntil = sdl.GetTicks64() + vkLangFlashMs
+			vkSuggestState.valid = false
+			return
 		}
 		return
 	}

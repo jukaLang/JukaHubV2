@@ -142,7 +142,17 @@ func TestPortJukaHubOldBitsLauncherPlan(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(portMasterSDRoot, "Ports", oldBitsHubScriptName), []byte("#!/bin/bash\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	src := oldBitsLauncherScript(oldBitsInstalledGame{Title: "Futurama", Dir: dir, Exe: filepath.Join(dir, "futurama")})
+	// The script an earlier version wrote for a game, with what the launch
+	// keys on: the folder mark, the no-wrap comment and the Hub's folders.
+	// JukaHub writes no such script any more (the Hub starts its own games),
+	// but a card that still holds one must start the firmware's way.
+	src := "#!/bin/bash\n" +
+		oldBitsLauncherDirMark + dir + "\n" +
+		"# " + portNoWrapMark + " — start it with the firmware's own sh and PATH, not JukaHub's bash\n" +
+		"NICE=\n" +
+		"nice -n -19 true 2>/dev/null && NICE=\"nice -n -19\"\n" +
+		"export LBHUB_ROOT='" + filepath.Dir(dir) + "'\n" +
+		"LB_NO_INTRO=1 LBHUB_WRAP=1 $NICE bash '" + filepath.Join(filepath.Dir(dir), "Futurama.sh") + "'\n"
 	// The launcher gets the folders it needs and the Hub's wrapper mark, and
 	// the Hub's own generated launcher is the thing that is run.
 	for _, want := range []string{

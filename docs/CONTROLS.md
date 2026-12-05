@@ -262,7 +262,7 @@ no footer names may have no key.
 | Video player | X captions · Y settings · L1 / R1 seek · L2 / R2 previous / next | X or C · Y or S · Shift+← / → or J / L · P / N (or Shift+↑ / ↓); K play / pause, M mute, F full screen, Q end playback, 1–4 speed |
 | Chat | L1 / R1 tabs (Voice after Saved) · Start send · X attach files · Y tab action | Tab · Ctrl+Enter · X · Y; Enter types inline, 1–3 pick a tab, 4 Voice, R renames you, Del drops a waiting file |
 | On-screen keyboard | A type · Start send / submit · B close · X delete · Y submit (Ask AI in chat) · L1 / R1 shift / layer · R2 voice typing | type on the keyboard · Esc · Backspace · Enter · Shift; Ctrl+C / Ctrl+V · F4 voice typing |
-| Settings | L1 / R1 sections · Y search settings · A on "More settings (N)" unfolds the rest · D-pad in an option sheet | Tab / Shift+Tab or PgUp / PgDn · Ctrl+F or type a letter on the rail to search · arrows (Left / Right page the sheet) |
+| Settings | L1 / R1 sections · Y search settings · D-pad in an option sheet | Tab / Shift+Tab or PgUp / PgDn · Ctrl+F or type a letter on the rail to search · arrows (Left / Right page the sheet) |
 | Tools hub, Network tools | L1 / R1 section · Y search the hub · X pin a tool on the hub, copy in a result sheet | PgUp / PgDn · Y, / or Ctrl+F search · X pin (X or C copies in a sheet); R runs a tool, E edits its target |
 | Voice command | A or Menu speak / stop · X type · Y phone QR · B back (cancels while listening or during the pause) | Enter · X · Y · Esc; F4 speak / stop |
 | Wi-Fi | X details · Y scan · Select diagnostics · L1 / R1 page | X · Y or R · I · PgUp / PgDn; D disconnect, C reconnect, F forget |
@@ -294,7 +294,7 @@ no footer names may have no key.
 | Stopwatch | A start / pause · X lap · Y reset (countdown being set: next preset) · L1 / R1 tab · countdown Left / Right field, Up / Down change | Enter · X · Y · Tab · arrows |
 | Solitaire | A pick up / put down · X draw · Y smart move · L1 / R1 undo / redo · Start menu | Enter or Space · D · F or Tab · Z / R (Ctrl+Z / Ctrl+Y) · M; N new game |
 | Synth | Start play / stop · L1 / R1 page · L2 / R2 pattern or instrument · Pattern: A step, Y / X note (accent / ratchet on drums) | Space · Tab / Shift+Tab · [ ] · Enter, Y or =, X or -; 1–7 play the pads |
-| Pads | Start play / stop · L1 / R1 page · Play: A pad, Y sound, X edit, Select finger drums, L2 / R2 bank · Beat: A step (hold to paint), Y / X note, Select accent · sticks play effects | Space · Tab / Shift+Tab · [ ] · Enter · M or ` (Select); 1–4, Q–R, A–F, Z–V play the pads |
+| Pads (Synth page) | Start play / stop · L1 / R1 page · Play: A pad, Y sound, X edit, Select finger drums, L2 / R2 bank · Beat: A step (hold to paint), Y / X note, Select accent · sticks play effects | Space · Tab / Shift+Tab · [ ] · Enter · M or ` (Select); 1–4, Q–R, A–F, Z–V play the pads |
 | Alarm | List: X toggle · Y new · L1 delete (press twice). Editor: Y save · X music / clear label · L1 / R1 ±10 min | X · Y or N · Del; editor Y or S · PgUp / PgDn |
 | Ambient | Y sleep timer · X screen off | Y or S · X; N next photo |
 | Patch | Hold A to confirm a risky step | Hold Enter |
@@ -1549,6 +1549,13 @@ handle, roles and last message.
 | Y | The tab's own action: **People** in the community tab, **New chat** (or **Add key**) in Juka AI |
 | B / Back | Leave the chat; an open card, list or action bar closes first, and on the waiting files B goes back to the composer |
 
+**A** on a message opens its actions: what its content offers (Enlarge, Files,
+Open link, Play…), then **Copy**, **Translate**, **Ask Juka**, **Save** and
+**Delete**. **Translate** asks JukaHub's AI for the message in JukaHub's own
+language — Groq with a Groq API key (Settings → General), the built-in offline
+model with Offline answers installed — and shows it in a card over the history
+with **Copy** and **Close**; the D-pad scrolls a long translation.
+
 On a keyboard, Tab / Shift+Tab (or 1–3) pick a tab, Enter types straight into
 the composer (Enter sends, Shift+Enter starts a new line, Esc stops typing),
 Ctrl+Enter sends, **X** attaches files, Del takes the waiting file under the
@@ -1648,6 +1655,18 @@ It also closes with its own close button, by tapping outside the panel, or when
 you press **Done** / **Send**. A tapped key flashes as pressed, a moving mouse
 pointer lights up the key it is over before you click, and an empty field keeps
 its caret visible so it is obvious where typing will land.
+
+The chips along the top of the sheet are the field's tools: **Copy**, **Paste**,
+**Cut**, **Select all** and **Clear**, then **Translate** and the language chip.
+**Translate** asks JukaHub's AI to put the field into another language — Groq
+with your key, or the built-in offline answers — and lists every language it
+takes; the translation replaces the field, and the keyboard's undo (Ctrl+Z, or
+the undo chord) brings the old text back. The language chip shows the layout in
+use (**EN** for English): a press switches to the next enabled layout, a hold
+lists the enabled ones, and while only one is enabled a press lists every layout
+the keyboard has — picking one turns it on and switches to it, so the chip
+always changes the language. Both lists scroll with the D-pad when they are
+longer than the sheet.
 
 **Keyboard settings → Typing → Wrap around** carries the highlight from one end
 of a row to the other instead of stopping at the edge; **Down** on the last row
@@ -3048,10 +3067,12 @@ screen like any other key.
 
 ## Synth
 
-A pocket groovebox (Start menu → Synth, or Tools → Synth): seven lanes of a
-16-step sequencer — kick, snare, hat, clap, bass, lead and chords — eight
-patterns, and every sound synthesized on the device. Start plays and stops
-on every page; L1 / R1 switch between the four pages.
+A pocket groovebox (Start menu → Synth, Apps → Synth or Tools → Synth): seven
+lanes of a 16-step sequencer — kick, snare, hat, clap, bass, lead and chords —
+eight patterns, and every sound synthesized on the device. Start plays and
+stops on every page; L1 / R1 switch between the five pages: Pattern, Play,
+Sound and Mix here, then **Pads**, the sampler below, whose own keys take over
+while it is on show (Back returns to these pages, Back again leaves the app).
 
 | Page | Buttons |
 |------|---------|
@@ -3059,6 +3080,7 @@ on every page; L1 / R1 switch between the four pages.
 | Play | The D-pad and Y X A are seven pads in the song's key and scale (the drums: kick, snare, hat, clap and three accented hits) · L2 / R2 change the instrument. With Mix → Record from Play on, what you play while the pattern runs is written into it |
 | Sound | L2 / R2 instrument · Up / Down choose a setting · Left / Right adjust · X / Y big steps · A listens (on Surprise me: a random sound) |
 | Mix | Tempo (A taps it), swing, key, scale, steps, pattern chaining, echo, volume, Record from Play; actions: copy, clear (press twice), random beat, the demo (press twice), Export to WAV |
+| Pads | The 64-pad sampler (below), with its own buttons while it is on show · B leaves it for the Synth's pages |
 
 Keyboard: Space plays, Tab / Shift+Tab change the page, `[` `]` are L2 / R2,
 Enter, Y (or `=`) and X (or `-`) are A, Y and X, and 1–7 play the pads.
@@ -3068,10 +3090,12 @@ into backups). The Synth only sounds while its page is on screen.
 
 ## Pads
 
-A 64-pad sample sequencer (Start menu → Pads, Apps → Pads or Tools → Pads):
-four banks of sixteen pads, eight patterns of 16 to 128 steps, a song chain and
+The Synth's last page (L1 / R1 to it; Start menu → Synth, Apps → Synth and
+Tools → Synth are the one entry to both): a 64-pad sample sequencer with four
+banks of sixteen pads, eight patterns of 16 to 128 steps, a song chain and
 effects on the sticks. Start plays and stops on every page; L1 / R1 switch
-between the six pages. See [Pads](PADS.md) for sounds, chops and exports.
+between the six pages, and B leaves the Pads page for the Synth's own pages.
+See [Pads](PADS.md) for sounds, chops and exports.
 
 | Page | Buttons |
 |------|---------|

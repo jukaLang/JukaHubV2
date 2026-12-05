@@ -34,9 +34,22 @@ const (
 )
 
 func padsSceneActive(config *Config) bool {
-	return config != nil && currentSceneIndex >= 0 && currentSceneIndex < len(config.Scenes) &&
-		config.Scenes[currentSceneIndex].Name == padsSceneName
+	if config == nil || currentSceneIndex < 0 || currentSceneIndex >= len(config.Scenes) {
+		return false
+	}
+	if config.Scenes[currentSceneIndex].Name == padsSceneName {
+		return true
+	}
+	// The Pads are a page of the Synth now (synth.go): while their page is on
+	// screen they own the sticks, the shoulders and their own device, exactly
+	// as the separate app did.
+	return config.Scenes[currentSceneIndex].Name == synthSceneName && synthUI.tab == synthTabPads
 }
+
+// padsTakesBack reports whether a Back press has something of the Pads' own to
+// close first: the sample browser, or finger drumming. Back with neither
+// leaves the Pads page for the Synth (synthLeavePads).
+func padsTakesBack() bool { return padsUI.br.open || padsUI.drum }
 
 // padsShoulder takes the shoulders and triggers (shoulders.go routes them).
 func padsShoulder(s padShoulder) {
@@ -623,19 +636,6 @@ func (padsScene) handleController(e *sdl.ControllerButtonEvent, c *Config) bool 
 	}
 	padsDo(in, src, c)
 	return true
-}
-
-// padsEnsureScene gives the page its scene, in memory, like the Synth's
-// (toolshub.go calls it at startup and after every reload).
-func padsEnsureScene(config *Config) {
-	if config == nil || sceneIndexExact(config, padsSceneName) >= 0 {
-		return
-	}
-	config.Scenes = append(config.Scenes, SceneConfig{
-		Name:        padsSceneName,
-		Icon:        "P",
-		Description: "64-pad sample sequencer",
-	})
 }
 
 // padsFooterHints names the keys of the page on show (extras.go).

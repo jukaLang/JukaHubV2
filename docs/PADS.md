@@ -2,10 +2,11 @@
 
 Pads is a 64-pad sample sequencer built into JukaHub. Put sounds on pads, tap
 out a beat, chop a recording into slices, build it into patterns, chain the
-patterns into a song and play the mix with effects on the analog sticks. It
-sits next to the Synth ([controls](CONTROLS.md#synth)) under **Apps**, the
-Tools hub and the Start menu, and Home search finds it as "pads", "sampler",
-"mpc" or "drum pads".
+patterns into a song and play the mix with effects on the analog sticks. It is
+the **last page of the Synth** ([controls](CONTROLS.md#synth)): open **Synth**
+from **Apps**, the Tools hub or the Start menu and press L1 / R1 until **Pads**
+is lit, or search Home for "synth", "pads", "sampler", "mpc" or "drum pads".
+B leaves the Pads page for the Synth's own pages; B again leaves the app.
 
 Pads is JukaHub's own code (`player/pads*.go`). It can use what a GrainBrick
 install (a granular instrument for TrimUI handhelds by another author) has

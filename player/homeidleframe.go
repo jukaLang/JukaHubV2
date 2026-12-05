@@ -21,6 +21,8 @@ import (
 var homeStill struct {
 	tex   *sdl.Texture
 	pix   []byte
+	texW  int32
+	texH  int32
 	valid bool
 	hits  uint64
 	miss  uint64
@@ -56,24 +58,42 @@ func homeStillFrameCapture(renderer *sdl.Renderer, config *Config) {
 		homeStill.valid = false
 		return
 	}
-	w, h := screenWidth, screenHeight
-	if w <= 0 || h <= 0 {
+	// The read is the renderer's viewport, not the canvas: SDL writes it into
+	// the buffer at the pitch given here, so the buffer has to hold the whole
+	// output. The canvas can be smaller than the window it is letterboxed
+	// into (a resized desktop window, a panel that is not the canvas), and a
+	// buffer made for the canvas alone would be written past its end — the
+	// heap corruption that later shows up as an unrelated crash inside an SDL
+	// call. Every other reader in the tree sizes from GetOutputSize for the
+	// same reason (screenshot.go, castcap.go, voicescreen.go, magnifier.go),
+	// and screenshotmode.go's own log note says the window may be scaled.
+	w, h, err := renderer.GetOutputSize()
+	if err != nil || w <= 0 || h <= 0 {
+		homeStill.valid = false
 		return
 	}
 	pitch := int(w) * 4
-	if homeStill.pix == nil {
-		homeStill.pix = make([]byte, pitch*int(h))
+	need := pitch * int(h)
+	if cap(homeStill.pix) < need {
+		homeStill.pix = make([]byte, need)
 	}
+	homeStill.pix = homeStill.pix[:need]
 	if err := renderer.ReadPixels(nil, sdl.PIXELFORMAT_ARGB8888, unsafe.Pointer(&homeStill.pix[0]), pitch); err != nil {
 		homeStill.valid = false
 		return
 	}
-	if homeStill.tex == nil {
+	if homeStill.tex == nil || homeStill.texW != w || homeStill.texH != h {
+		if homeStill.tex != nil {
+			homeStill.tex.Destroy()
+			homeStill.tex = nil
+		}
 		tex, err := renderer.CreateTexture(uint32(sdl.PIXELFORMAT_ARGB8888), sdl.TEXTUREACCESS_STATIC, w, h)
 		if err != nil || tex == nil {
+			homeStill.valid = false
 			return
 		}
 		homeStill.tex = tex
+		homeStill.texW, homeStill.texH = w, h
 	}
 	if err := homeStill.tex.Update(nil, unsafe.Pointer(&homeStill.pix[0]), pitch); err != nil {
 		homeStill.valid = false
@@ -87,6 +107,7 @@ func homeStillFrameCapture(renderer *sdl.Renderer, config *Config) {
 func homeStillFrameReset() {
 	homeStill.valid = false
 	homeStill.tex = nil
+	homeStill.texW, homeStill.texH = 0, 0
 	homeStill.pix = nil
 }
 

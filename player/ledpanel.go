@@ -581,7 +581,9 @@ func ledDrawPanelRow(renderer *sdl.Renderer, config *Config, font *ttf.Font, row
 			sdl.Color{R: accentColor.R, G: accentColor.G, B: accentColor.B, A: 220})
 		fillCircle(renderer, track.X+fillW, track.Y+track.H/2, 5, sdl.Color{R: 242, G: 246, B: 255, A: 240})
 	case ledRowSync:
-		ledRowLabel(renderer, config, font, "LED Sync", labelCol, rect)
+		// The switch Settings → Stick lights and Quick Settings carry calls the
+		// same thing: JukaHub's lights on or off (Juka, 2026-12-04).
+		ledRowLabel(renderer, config, font, "Stick lights", labelCol, rect)
 		on := config != nil && config.Variables.LEDSync
 		text := "Off"
 		if on {

@@ -179,15 +179,58 @@ func TestSaveRootSlug(t *testing.T) {
 }
 
 func TestIsSaveFile(t *testing.T) {
-	for _, name := range []string{".stfolder", ".stignore", ".DS_Store", "thumbs.db", "save.tmp", "save.part"} {
+	for _, name := range []string{
+		".stfolder", ".stignore", ".DS_Store", "thumbs.db", "save.tmp", "save.part",
+		// A game disc or an archive in a save folder is not a save.
+		"game.iso", "Game.CSO", "disc.cue", "states.7z",
+	} {
 		if isSaveFile(name) {
 			t.Fatalf("%s should be skipped", name)
 		}
 	}
-	for _, name := range []string{"mario.srm", "state.000", "battery.sav"} {
+	// .bin is a save as often as not — a PSP save is "<savedata>/DATA.BIN" —
+	// so the size rule catches a disc image, not the name.
+	for _, name := range []string{"mario.srm", "state.000", "battery.sav", "card.mcd", "DATA.BIN"} {
 		if !isSaveFile(name) {
 			t.Fatalf("%s should be captured", name)
 		}
+	}
+}
+
+// A game someone left in a save folder is not a save: the backup keeps the
+// real saves and leaves the game file out, instead of failing whole (2026-12-04:
+// TEKKEN6.BIN in a save folder refused every Save guard backup with "is it
+// really a save?").
+func TestSaveSnapshotLeavesAGameOut(t *testing.T) {
+	setSaveManagerTestDirs(t)
+	root := t.TempDir()
+	writeSaveTestFile(t, filepath.Join(root, "Mario.srm"), "original save")
+	// The report's own case: a disc image, 1.5 GB, named .BIN, sitting in a
+	// save folder. It is past the per-file limit, whatever it is called.
+	big := filepath.Join(root, "TEKKEN6.BIN")
+	f, err := os.Create(big)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(saveManagerMaxFile + 1); err != nil {
+		_ = f.Close()
+		t.Skipf("cannot make a file that big here: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := createSaveSnapshot([]saveRoot{{Name: "PPSSPP savedata", Path: root}}, "test")
+	if err != nil {
+		t.Fatalf("the backup failed on a game file: %v", err)
+	}
+	var got []string
+	for _, r := range snap.Manifest.Roots {
+		for _, f := range r.Files {
+			got = append(got, f.Path)
+		}
+	}
+	if len(got) != 1 || got[0] != "Mario.srm" {
+		t.Fatalf("snapshot holds %v, want only Mario.srm", got)
 	}
 }
 

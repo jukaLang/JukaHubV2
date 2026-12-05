@@ -470,8 +470,8 @@ func vkEnsureLayout() {
 // vkToolDesignWidth is a tool chip's width in design pixels; the globe carries
 // its icon and the layout code, the mic and Close are square.
 func vkToolDesignWidth(t vkTool, compact bool) int32 {
-	wide := [vkToolCount]int32{72, 76, 60, 100, 70, 78, 44, 0}
-	narrow := [vkToolCount]int32{58, 62, 48, 46, 56, 64, 36, 0}
+	wide := [vkToolCount]int32{72, 76, 60, 100, 70, 104, 78, 44, 0}
+	narrow := [vkToolCount]int32{58, 62, 48, 46, 56, 52, 64, 36, 0}
 	if compact {
 		return narrow[t]
 	}
@@ -2142,6 +2142,9 @@ func vkCloseKeyboard() {
 	vkResetNavRepeat()
 	vkClearPressFlash()
 	vkEndSession()
+	// A translation still running has no field to land in once the keyboard is
+	// gone, and the next session's field is not the one it was asked about.
+	vkTranslateCancel()
 	if vkTarget == vkTargetWiFi {
 		// A dismissed password field must not keep the secret around.
 		wifiPassphraseBuffer = ""

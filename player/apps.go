@@ -75,8 +75,7 @@ var builtinApplets = []struct {
 	{"Browser", "Browser", ""},
 	{"Trophies", playtimeSceneName, ""},
 	{"Synth", synthSceneName, ""},
-	// Pads (pads.go): the sample sequencer, beside the Synth.
-	{"Pads", padsSceneName, ""},
+	// The Pads (pads.go) are the Synth's last page, so the app is listed once.
 	// The everyday apps (osapps.go): the "is there a notes app?" screen is
 	// where people look for them first.
 	{"Notes", "Notes", ""},

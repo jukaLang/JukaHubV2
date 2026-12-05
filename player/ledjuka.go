@@ -342,6 +342,16 @@ func ledJukaManageLoop(config *Config, want bool, now time.Time) {
 	}
 }
 
+// ledJukaLightsOn hands the lights to the user when their own switch goes on
+// (Quick Settings, Settings → Stick lights, the style panel): a loop started
+// for Juka alone, with the lights off, shows no mode of the user's, so the
+// switch on its own left the stick lights dark until Juka's next frame. Main
+// thread.
+func ledJukaLightsOn() {
+	ledJukaState.forced = false
+	ledJukaOnly.Store(false)
+}
+
 // ledJukaHandOver gives a loop started for Juka to the LED style panel, which
 // would otherwise find the lights running and never stop them. Reports whether
 // there was such a loop. Main thread.

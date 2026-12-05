@@ -283,11 +283,18 @@ func (c *uiCatalog) translateSlow(s string) string {
 	return out
 }
 
+// uiNestMax bounds how many layers of a composed message are translated. A
+// notification nests: "Save guard" (a title), "Plugin error: %s", "backup
+// failed: %s", and the reason's own sentence is four.
+const uiNestMax = 5
+
 // applyRules tries the placeholder patterns, then the " · " and ": " joins.
 // It returns s itself when nothing applies.
-func (c *uiCatalog) applyRules(s string) string {
+func (c *uiCatalog) applyRules(s string) string { return c.applyRulesAt(s, 0) }
+
+func (c *uiCatalog) applyRulesAt(s string, depth int) string {
 	for i := range c.patterns {
-		if out, ok := c.patterns[i].apply(s, c.exact, c.code); ok {
+		if out, ok := c.patterns[i].apply(c, s, depth); ok {
 			return out
 		}
 	}
@@ -295,7 +302,7 @@ func (c *uiCatalog) applyRules(s string) string {
 		parts := strings.Split(s, " · ")
 		changed := false
 		for i, p := range parts {
-			if t := c.piece(p); t != p {
+			if t := c.pieceAt(p, depth+1); t != p {
 				parts[i] = t
 				changed = true
 			}
@@ -305,27 +312,33 @@ func (c *uiCatalog) applyRules(s string) string {
 		}
 		return s
 	}
-	return c.labelValue(s)
+	return c.labelValueAt(s, depth)
 }
 
 // piece translates one part of a joined line: a key, a pattern, or a
 // "Label: value" pair.
-func (c *uiCatalog) piece(p string) string {
+func (c *uiCatalog) piece(p string) string { return c.pieceAt(p, 0) }
+
+func (c *uiCatalog) pieceAt(p string, depth int) string {
 	if t, ok := c.exact[p]; ok {
 		return t
 	}
+	if depth >= uiNestMax {
+		return p
+	}
 	for i := range c.patterns {
-		if out, ok := c.patterns[i].apply(p, c.exact, c.code); ok {
+		if out, ok := c.patterns[i].apply(c, p, depth); ok {
 			return out
 		}
 	}
-	return c.labelValue(p)
+	return c.labelValueAt(p, depth)
 }
 
-// labelValue translates "Label: value" when Label is a key; the value is
-// translated too when it is a key ("On", "Auto"), and kept otherwise (a name,
-// a number).
-func (c *uiCatalog) labelValue(s string) string {
+// labelValueAt translates "Label: value" when Label is a key; the value is
+// translated too when it is a key, a pattern or a label of its own, so a
+// stacked message ("Save guard: Plugin error: backup failed: …") reads
+// translated to its last sentence, and kept otherwise (a name, a number).
+func (c *uiCatalog) labelValueAt(s string, depth int) string {
 	i := strings.Index(s, ": ")
 	if i <= 0 {
 		return s
@@ -334,16 +347,14 @@ func (c *uiCatalog) labelValue(s string) string {
 	if !ok {
 		return s
 	}
-	value := s[i+2:]
-	if t, ok := c.exact[value]; ok {
-		value = t
-	}
-	return label + ": " + value
+	return label + ": " + c.pieceAt(s[i+2:], depth+1)
 }
 
 // apply matches s against the pattern and fills in the translation. The
-// literal runs are matched left to right, each at its first occurrence.
-func (p *uiPattern) apply(s string, exact map[string]string, lang string) (string, bool) {
+// literal runs are matched left to right, each at its first occurrence. A %s
+// capture is translated too when it is a key or a message of its own, so
+// "Plugin error: backup failed: …" translates its whole stack.
+func (p *uiPattern) apply(c *uiCatalog, s string, depth int) (string, bool) {
 	n := len(p.kinds)
 	first, last := p.lits[0], p.lits[n]
 	if len(s) < len(first)+len(last)+n || !strings.HasPrefix(s, first) || !strings.HasSuffix(s, last) {
@@ -368,9 +379,7 @@ func (p *uiPattern) apply(s string, exact map[string]string, lang string) (strin
 			return "", false
 		}
 		if p.kinds[i] == 's' {
-			if t, ok := exact[cp]; ok {
-				cp = t
-			}
+			cp = c.pieceAt(cp, depth+1)
 		}
 		caps = append(caps, cp)
 	}
@@ -380,7 +389,7 @@ func (p *uiPattern) apply(s string, exact map[string]string, lang string) (strin
 		if !ok {
 			return "", false
 		}
-		tmpl = uiPluralForm(p.plurals, pluralForm(lang, n))
+		tmpl = uiPluralForm(p.plurals, pluralForm(c.code, n))
 		if tmpl == "" {
 			return "", false
 		}

@@ -745,9 +745,12 @@ type jlandClient struct {
 	rev      int
 	chat     int
 	inFlight bool
-	lastErr  string
-	lastOK   time.Time
-	tooOld   bool
+	// pushMu guards unsent, the answer the main loop has not taken yet (push).
+	pushMu  sync.Mutex
+	unsent  jlandUnsentUpdate
+	lastErr string
+	lastOK  time.Time
+	tooOld  bool
 
 	updates chan jlandNetUpdate
 	outbox  chan []jlandEdit
@@ -962,20 +965,65 @@ func (c *jlandClient) fetchWorld() {
 	c.push(jlandNetUpdate{world: &world, worldOnly: true})
 }
 
+// push hands one answer to the main loop. An answer the channel cannot take is
+// held and folded into the next one that gets in, never dropped: Poll has
+// already moved the client's revision past it, so an edit thrown away here
+// would never be asked for again and this joiner's world would drift from the
+// host's. Holding (rather than merging into the channel's oldest answer) keeps
+// every edit in revision order, which the apply loop relies on.
 func (c *jlandClient) push(up jlandNetUpdate) {
+	c.pushMu.Lock()
+	defer c.pushMu.Unlock()
+	if held := c.unsent; !held.empty() {
+		up = jlandNetMergeUpdates(held.update(), up)
+		c.unsent = jlandUnsentUpdate{}
+	}
 	select {
 	case c.updates <- up:
+		return
 	default:
-		// The main loop is behind; the newest state is the one that matters.
-		select {
-		case <-c.updates:
-		default:
-		}
-		select {
-		case c.updates <- up:
-		default:
-		}
 	}
+	c.unsent = unsentFrom(up)
+}
+
+// jlandUnsentUpdate is one answer the main loop has not been handed yet: its
+// edits and lines in arrival order, the newest world, and the revision it
+// reached.
+type jlandUnsentUpdate struct {
+	edits     []jlandEdit
+	chat      []jlandChatLine
+	world     *jlandNetWorld
+	worldOnly bool
+	rev       int
+}
+
+func (u jlandUnsentUpdate) empty() bool {
+	return len(u.edits) == 0 && len(u.chat) == 0 && u.world == nil
+}
+
+// update is the answer the held pieces make: a world answer when one came, and
+// never world-only, because the state's rev and players still matter.
+func (u jlandUnsentUpdate) update() jlandNetUpdate {
+	return jlandNetUpdate{
+		world: u.world,
+		state: jlandNetState{Rev: u.rev, Edits: u.edits, Chat: u.chat},
+	}
+}
+
+// unsentFrom keeps an answer the channel could not take. The edit ring bounds
+// it, as it bounds the host's log: an answer older than the ring is worthless
+// (the next poll sees the gap and asks for the world).
+func unsentFrom(up jlandNetUpdate) jlandUnsentUpdate {
+	u := jlandUnsentUpdate{world: up.world, worldOnly: up.worldOnly, rev: up.state.Rev}
+	u.edits = append(u.edits, up.state.Edits...)
+	if len(u.edits) > jlandNetEditRing {
+		u.edits = append([]jlandEdit(nil), u.edits[len(u.edits)-jlandNetEditRing:]...)
+	}
+	u.chat = append(u.chat, up.state.Chat...)
+	if len(u.chat) > jlandNetMaxChat {
+		u.chat = append([]jlandChatLine(nil), u.chat[len(u.chat)-jlandNetMaxChat:]...)
+	}
+	return u
 }
 
 // SendEdits queues block changes for the host. A full queue drops the batch:

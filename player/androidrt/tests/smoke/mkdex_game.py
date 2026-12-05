@@ -26,6 +26,17 @@ ACT = "test/GameActivity"
 VIEW = "test/GameView"
 WORKER = "test/Worker"
 
+# The class_def entries carry DEX *type descriptors* ("Ltest/GameActivity;"),
+# not the bare slashed names the field/method id tables use: the runtime's APK
+# class index reads the descriptors to tell a Java launcher from a native one,
+# and a bare name there leaves it with "the APK has no classes.dex".
+ACT_D = "L" + ACT + ";"
+VIEW_D = "L" + VIEW + ";"
+WORKER_D = "L" + WORKER + ";"
+ACTIVITY_D = "Landroid/app/Activity;"
+VIEW_CLASS_D = "Landroid/view/View;"
+THREAD_D = "Ljava/lang/Thread;"
+
 OBJ = "java/lang/Object"
 ACTIVITY = "android/app/Activity"
 CONTEXT = "android/content/Context"
@@ -71,7 +82,7 @@ def game_view(d):
     touch.const4(0, 1)
     touch.return_(0)
 
-    d.add_class(VIEW, "android/view/View", 1, [
+    d.add_class(VIEW_D, VIEW_CLASS_D, 1, [
         ("draws", "I", None),
         ("touches", "I", None),
         ("lastAction", "I", None),
@@ -95,7 +106,7 @@ def worker(d):
     run.sput(0, (ACT, "workerRuns", "I"))
     run.return_void()
 
-    d.add_class(WORKER, "java/lang/Thread", 1, [], [], [
+    d.add_class(WORKER_D, THREAD_D, 1, [], [], [
         ("<init>", "()V", 0x10001, init),
         ("run", "()V", 0x1, run),
     ])
@@ -169,7 +180,7 @@ def activity(d):
     on_key_down.const4(0, 1)
     on_key_down.return_(0)
 
-    d.add_class(ACT, "android/app/Activity", 1, [
+    d.add_class(ACT_D, ACTIVITY_D, 1, [
         ("frames", "I", None),
         ("surfaceCreatedCalls", "I", None),
         ("surfaceChangedCalls", "I", None),

@@ -144,14 +144,15 @@ func handleShoulderPress(s padShoulder, config *Config) bool {
 		pdfvShoulder(s)
 		return true
 	}
+	// Pads' triggers pick the bank, the pattern or the pad (pads_ui.go). Its
+	// page is the Synth's last one, so it is asked before the Synth's own.
+	if padsSceneActive(config) && !virtualKeyboardActive {
+		padsShoulder(s)
+		return true
+	}
 	// The Synth's triggers pick the pattern or the instrument (synth.go).
 	if synthSceneActive(config) && !virtualKeyboardActive {
 		synthShoulder(s)
-		return true
-	}
-	// Pads' triggers pick the bank, the pattern or the pad (pads_ui.go).
-	if padsSceneActive(config) && !virtualKeyboardActive {
-		padsShoulder(s)
 		return true
 	}
 	// R2 steps the liquid background Off → Slight → Medium → Lively

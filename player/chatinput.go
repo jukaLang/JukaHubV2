@@ -1022,6 +1022,14 @@ func chatFooterHints() []FooterHint {
 		return hints
 	}
 	switch {
+	case chatTranslateIsOpen():
+		// A message's translation is up (chat_translate.go): the card stands in
+		// the action bar's place, so its own keys are what the row names.
+		return []FooterHint{
+			{Button: "D-Pad", Label: "Scroll"},
+			{Button: "A", Label: "Copy"},
+			{Button: "B", Label: "Close"},
+		}
 	case chatFileSheet.open:
 		// A message's list of files is up (chatOpenFileSheet).
 		return []FooterHint{

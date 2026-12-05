@@ -290,6 +290,13 @@ func saveTimelineGameFiles(roots []saveRoot, g shoGame) []saveTimelineFile {
 			if err != nil {
 				return nil
 			}
+			if info.Size() > saveManagerMaxFile {
+				// The game itself in a save folder (a disc image): no save, so a
+				// moment leaves it out instead of refusing the whole capture
+				// (savemanager.go's rule).
+				logDebug("saves", "moment skipped %s: %s is larger than a save", rel, humanBytes(info.Size()))
+				return nil
+			}
 			out = append(out, saveTimelineFile{
 				root: root, rel: rel, path: p, size: info.Size(), mtime: info.ModTime().UnixNano(),
 				kind: saveLedgerKindOf(path.Base(rel), g),
@@ -474,9 +481,6 @@ func saveTimelineCaptureLocked(game libraryGame, roots []saveRoot, trigger, name
 	}
 	var total int64
 	for _, f := range files {
-		if f.size > saveManagerMaxFile {
-			return saveMoment{}, fmt.Errorf("%s is larger than %s — is it really a save?", path.Base(f.rel), humanBytes(saveManagerMaxFile))
-		}
 		total += f.size
 	}
 	if total > saveTimelineGameMax {

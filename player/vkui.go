@@ -430,6 +430,25 @@ func vkDrawToolChip(renderer *sdl.Renderer, fonts vkFontSet, pal vkPalette, t vk
 		if font != nil {
 			drawText(renderer, font, code, x+icon+6, r.Y+(r.H-ch)/2, ink, textAlignLeft)
 		}
+	case vkToolTranslate:
+		// The language glyph and its word (just the glyph on a narrow sheet,
+		// where the row has no room for it).
+		font := fonts.chip
+		label := ""
+		lw, lh := int32(0), int32(0)
+		if font != nil {
+			label = vkToolLabel(t, vkGeom.compact)
+			lw, lh = measureText(font, label)
+		}
+		total := icon
+		if label != "" {
+			total += 6 + lw
+		}
+		x := r.X + (r.W-total)/2
+		drawHomeGlyphTinted(renderer, "language", sdl.Rect{X: x, Y: r.Y + (r.H-icon)/2, W: icon, H: icon}, ink)
+		if label != "" && font != nil {
+			drawText(renderer, font, label, x+icon+6, r.Y+(r.H-lh)/2, ink, textAlignLeft)
+		}
 	case vkToolMic:
 		drawHomeGlyphTinted(renderer, "mic", sdl.Rect{X: r.X + (r.W-icon)/2, Y: r.Y + (r.H-icon)/2, W: icon, H: icon}, ink)
 	case vkToolClose:
@@ -684,6 +703,9 @@ func renderKeyboard(renderer *sdl.Renderer, config *Config) {
 	vkEnsureLayout()
 	vkMemoRefresh()
 	vkSyncSuggestions()
+	// A translation the AI finished since the last frame lands in the field here,
+	// on the thread that owns it (vktranslate.go).
+	vkTranslatePoll(config)
 
 	// Short rise-in animation (120ms) so the sheet slides up from the edge;
 	// the dim fades in with it, lighter over a live search's results.
@@ -1108,11 +1130,12 @@ func vkDrawPopup(renderer *sdl.Renderer, fonts vkFontSet, pal vkPalette) {
 	drawGlassSheet(renderer, vkPopup.card, glassRaisedFill())
 	cur := vkCurrentLayout()
 	for i, r := range vkPopup.rects {
-		if i >= len(vkPopup.items) {
+		k := vkPopup.first + i
+		if k >= len(vkPopup.items) {
 			break
 		}
-		item := vkPopup.items[i]
-		focused := i == vkPopup.focus
+		item := vkPopup.items[k]
+		focused := k == vkPopup.focus
 		fill, ink := pal.cap, pal.ink
 		if focused {
 			fill, ink = pal.accent, pal.accentInk
@@ -1132,7 +1155,7 @@ func vkDrawPopup(renderer *sdl.Renderer, fonts vkFontSet, pal vkPalette) {
 			continue
 		}
 		mark := ""
-		if cur != nil && item == cur.Native {
+		if vkPopup.kind == vkPopupLanguages && cur != nil && item == cur.Native {
 			mark = "✓"
 		}
 		markW, _ := measureText(font, mark)
@@ -1141,6 +1164,19 @@ func vkDrawPopup(renderer *sdl.Renderer, fonts vkFontSet, pal vkPalette) {
 		drawText(renderer, font, fitted, r.X+14, r.Y+(r.H-h)/2, ink, textAlignLeft)
 		if mark != "" {
 			drawText(renderer, font, mark, r.X+r.W-14-markW, r.Y+(r.H-h)/2, ink, textAlignLeft)
+		}
+	}
+	// A windowed list says there is more above or below it, and how many
+	// languages it holds, so the scrolling is not a secret.
+	if vkPopup.window > 0 && len(vkPopup.items) > len(vkPopup.rects) {
+		if font := fonts.label; font != nil {
+			card := vkPopup.card
+			if vkPopup.first > 0 {
+				drawText(renderer, font, "▲", card.X+card.W-18, card.Y+2, pal.ink3, textAlignLeft)
+			}
+			if vkPopup.first+len(vkPopup.rects) < len(vkPopup.items) {
+				drawText(renderer, font, "▼", card.X+card.W-18, card.Y+card.H-18, pal.ink3, textAlignLeft)
+			}
 		}
 	}
 }

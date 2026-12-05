@@ -399,7 +399,7 @@ func portEnsureCover(script string) {
 				if src == "" {
 					// No picture in the folder or the installed Hub: fetch the
 					// catalogue poster in the background.
-					oldBitsEnsureCoverAsync(script)
+					oldBitsEnsureCoverAsync(dir)
 					return
 				}
 			}
@@ -462,8 +462,14 @@ func libraryAddPortGames(lib *gameLibraryReport, seconds map[string]int64) {
 const oldBitsLibrarySystem = "OldBits"
 
 // libraryAddOldBitsGames adds an "OldBits" console containing the OldBits Hub
-// port, so it shows up in Games as if it were an emulator. Main thread / scan
-// goroutine. It reuses the port launch path (startPortScript).
+// port and the games it installed, so it shows up in Games as if it were an
+// emulator. Main thread / scan goroutine.
+//
+// Every row opens OldBits Hub: a game is started by the Hub, the way its own
+// menu starts it, and never by a script JukaHub wrote (oldbits_games.go). The
+// launchers an earlier version left on the card are taken off here, once per
+// scan, and a game is a row over its own folder so its cover and its tiles
+// stay that game's.
 func libraryAddOldBitsGames(lib *gameLibraryReport, seconds map[string]int64) {
 	if lib == nil || !portsLibraryEnabled() {
 		return
@@ -473,20 +479,18 @@ func libraryAddOldBitsGames(lib *gameLibraryReport, seconds map[string]int64) {
 			return // already added
 		}
 	}
-	found := scanPortLaunchers(portRoots(portMasterSDRoot))
-	var oldBits []portEntry
-	for _, p := range found {
+	oldBitsRemoveLaunchers()
+	hub := ""
+	for _, p := range scanPortLaunchers(portRoots(portMasterSDRoot)) {
 		if strings.EqualFold(filepath.Base(p.Launch), oldBitsHubScriptName) {
-			oldBits = append(oldBits, p)
+			hub = p.Launch
+			break
 		}
 	}
-	// The games the Hub installed, each one started by its own launcher
-	// (oldbits_games.go). The hub's folder is read here, so a game installed
+	// The games the Hub installed, read from its folder here, so one installed
 	// while JukaHub was not running is there on the next scan.
-	for _, path := range oldBitsSyncLaunchers() {
-		oldBits = append(oldBits, portEntry{Name: filepath.Base(path), Launch: path, Status: emuAvailable})
-	}
-	if len(oldBits) == 0 {
+	installed := oldBitsScanInstalled()
+	if hub == "" && len(installed) == 0 {
 		// Still show the console so the first launch can download and install
 		// the hub (oldbits_install.go).
 		games := []libraryGame{{Path: oldBitsInstallEntryPath, System: oldBitsLibrarySystem, Title: "OldBits Hub (install)"}}
@@ -494,15 +498,18 @@ func libraryAddOldBitsGames(lib *gameLibraryReport, seconds map[string]int64) {
 		lib.Total++
 		return
 	}
-	games := make([]libraryGame, 0, len(oldBits))
-	for _, p := range oldBits {
-		portEnsureCover(p.Launch)
-		g := portLibraryGame(p.Launch)
+	games := make([]libraryGame, 0, len(installed)+1)
+	if hub != "" {
+		portEnsureCover(hub)
+		g := portLibraryGame(hub)
 		g.System = oldBitsLibrarySystem
-		if info, err := os.Stat(p.Launch); err == nil {
+		if info, err := os.Stat(hub); err == nil {
 			g.AddedAt = info.ModTime()
 		}
 		games = append(games, g)
+	}
+	for _, game := range installed {
+		games = append(games, oldBitsLibraryRow(game))
 	}
 	libraryDecorateGames(games, seconds)
 	withArt := countCoveredGames(games)
@@ -514,28 +521,28 @@ func libraryAddOldBitsGames(lib *gameLibraryReport, seconds map[string]int64) {
 // launchPortLibraryGame starts a port from the library, Continue or search
 // (launchLibraryGame). Main thread.
 func launchPortLibraryGame(game libraryGame) error {
-	// For now every OldBits press opens OldBits Hub, the app, instead of a
-	// game: the game's own launcher is not run and stays on the card as it is
-	// (oldbits_games.go). The Hub's row then runs, so a card without the Hub
-	// downloads it on the press, exactly as the Hub's own row does.
-	if game.System == oldBitsLibrarySystem && oldBitsPressOpensHub(game.Path) {
-		game.Path = oldBitsHubOrInstallPath()
-	}
+	// A press on an OldBits row opens OldBits Hub, and the Hub starts the game
+	// the way its own menu does (Juka, 2026-12-04: 'just launch OldBits
+	// directly'): no launcher script of this app's runs. A game whose download
+	// did not finish is named before the Hub opens, and a card without the Hub
+	// downloads it on the press, as the Hub's own row always has.
 	if game.System == oldBitsLibrarySystem {
-		// A game's own launcher (oldbits_games.go) starts like a port: the
-		// hub only has to be there for the hub's row itself.
-		if _, isGame := oldBitsLauncherGame(game.Path); !isGame {
+		if problem := oldBitsGameLaunchProblem(game.Path); problem != "" {
+			return errors.New(problem)
+		}
+		if oldBitsIsHubScript(game.Path) || game.Path == oldBitsInstallEntryPath {
 			ShowToast("OldBits Hub — by OldBits (oldbits.net)", ToastKindInfo)
-			// Install the hub on first launch when it is missing. PortMaster's
-			// own files, if absent, are installed by startPortScript below.
-			path, err := oldBitsEnsureInstalled(appConfig)
-			if err != nil {
-				return err
-			}
-			game.Path = path
-			if err := oldBitsPreflight(path); err != nil {
-				return err
-			}
+		}
+		game.Path = oldBitsHubOrInstallPath()
+		// Install the hub on first launch when it is missing. PortMaster's own
+		// files, if absent, are installed by startPortScript below.
+		path, err := oldBitsEnsureInstalled(appConfig)
+		if err != nil {
+			return err
+		}
+		game.Path = path
+		if err := oldBitsPreflight(path); err != nil {
+			return err
 		}
 	}
 	if !portsLibraryEnabled() {

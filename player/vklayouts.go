@@ -58,6 +58,9 @@ const (
 	vkDefaultLayoutID = "en-US"
 	// vkMaxEnabledLayouts keeps the globe cycle short enough to be useful.
 	vkMaxEnabledLayouts = 8
+	// vkLangPopupRows is how many rows the all-languages list shows at once:
+	// every layout does not fit above the sheet on a handheld.
+	vkLangPopupRows = 6
 )
 
 const (
@@ -424,6 +427,37 @@ func vkSetCurrentLayout(config *Config, id string) {
 	}
 	vkSetCustom(config, vkKeyLayout, vkLayoutByID(id).ID)
 	vkLayoutChanged()
+}
+
+// vkEnableLayout adds a layout to the globe's cycle, as Keyboard settings
+// does, and keeps the current layout inside it. When vkMaxEnabledLayouts are
+// already on, the layout after the current one makes room, so the language the
+// person picked always ends up on: a pick never answers "the list is full".
+func vkEnableLayout(config *Config, id string) bool {
+	l := vkLayoutByID(id)
+	if l == nil {
+		return false
+	}
+	enabled := append([]*vkLayout(nil), vkEnabledLayouts()...)
+	for _, have := range enabled {
+		if have == l {
+			return true
+		}
+	}
+	if len(enabled) >= vkMaxEnabledLayouts {
+		cur := vkCurrentLayout()
+		drop := 0
+		for i, have := range enabled {
+			if have == cur {
+				drop = (i + 1) % len(enabled)
+				break
+			}
+		}
+		enabled = append(enabled[:drop], enabled[drop+1:]...)
+	}
+	enabled = append(enabled, l)
+	vkSetEnabledLayouts(config, enabled)
+	return true
 }
 
 // vkCycleLayout moves to the next enabled layout and returns it (the globe).

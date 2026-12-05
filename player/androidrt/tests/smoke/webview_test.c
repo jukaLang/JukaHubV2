@@ -48,7 +48,7 @@ static void hostFrame(const char *dir, unsigned serial, int w, int h, int code, 
 
 /* Read the serial and fields the WebView asked for. */
 static int hostReadRequest(const char *dir, unsigned *serial, int *w, int *h, int *scroll, char *url, size_t urlCap,
-                           int *html) {
+                           int *html, int *fresh) {
     /* One field per line, left to right. An empty line is an empty field (a
      * loadData request has no URL), so this reads lines rather than letting a
      * whitespace-skipping scanf walk past it. */
@@ -92,7 +92,17 @@ static int hostReadRequest(const char *dir, unsigned *serial, int *w, int *h, in
         while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = '\0';
         snprintf(url, urlCap, "%s", line);
     }
-    if (!fgets(line, sizeof line, f) || sscanf(line, "%d", html) != 1) *html = 0;
+    if (!fgets(line, sizeof line, f) || sscanf(line, "%d", html) != 1) {
+        *html = 0;
+        fclose(f);
+        return 0;
+    }
+    /* The base URL's line may be empty, so it is read as a line. */
+    if (!fgets(line, sizeof line, f)) {
+        fclose(f);
+        return 0;
+    }
+    if (!fgets(line, sizeof line, f) || sscanf(line, "%d", fresh) != 1) *fresh = -1;
     fclose(f);
     return 1;
 }
@@ -102,7 +112,7 @@ int main(int argc, char **argv) {
     char *dir;
     ApakWebView *wv;
     unsigned serial = 0;
-    int w = 0, h = 0, scroll = -1, html = -1;
+    int w = 0, h = 0, scroll = -1, html = -1, fresh = -1;
     char url[2400] = {0};
     int fw = 0, fh = 0;
     const uint32_t *px = NULL;
@@ -141,12 +151,13 @@ int main(int argc, char **argv) {
     check(apak_wvStatus(wv) == -1, "no page has been rendered yet");
 
     check(apak_wvRender(wv, 320, 240) == 0, "the first render asks the host and has no frame yet");
-    check(hostReadRequest(dir, &serial, &w, &h, &scroll, url, sizeof url, &html) == 1,
+    check(hostReadRequest(dir, &serial, &w, &h, &scroll, url, sizeof url, &html, &fresh) == 1,
           "the request file is the format the renderer reads");
     check(w == 320 && h == 240, "the request carries the view's size");
     check(strcmp(url, "https://example.test/hello") == 0, "the request carries the page's address");
     check(html == 0, "a URL load sends no inline document");
     check(serial != 0, "the request carries a serial");
+    check(fresh == 1, "a page load tells the host to ask the server");
 
     hostFrame(dir, serial, 320, 240, 0, "Example Page", 0xFF3366CCu);
     check(apak_wvRender(wv, 320, 240) == 1, "the host's frame is collected");
@@ -156,14 +167,35 @@ int main(int argc, char **argv) {
     check(apak_wvPixels(wv, &fw, &fh, &px) == 1 && fw == 320 && fh == 240, "the frame is the requested size");
     check(px && px[0] == 0xFF3366CCu && px[320 * 240 - 1] == 0xFF3366CCu, "the frame's pixels are the host's");
 
+    /* Scrolling the page already on screen: the request says "not fresh", so
+     * the renderer re-uses the page it holds instead of downloading it. */
+    apak_wvSetScroll(wv, 6);
+    apak_wvRender(wv, 320, 240);
+    check(hostReadRequest(dir, &serial, &w, &h, &scroll, url, sizeof url, &html, &fresh) == 1,
+          "a scroll asks for a frame");
+    check(scroll == 6, "a scroll request carries the new offset");
+    check(fresh == 0, "a scroll does not ask for the page again");
+    check(strcmp(url, "https://example.test/hello") == 0, "a scroll keeps the page's address");
+    hostFrame(dir, serial, 320, 240, 0, "Example Page", 0xFF3366CCu);
+    check(apak_wvRender(wv, 320, 240) == 1, "the scrolled frame is collected");
+
     /* A second page, then Back: Android's history contract. */
     apak_wvLoadUrl(wv, "https://example.test/second");
     check(apak_wvCanGoBack(wv) == 1, "a second page can go back");
     apak_wvRender(wv, 320, 240);
-    check(hostReadRequest(dir, &serial, &w, &h, &scroll, url, sizeof url, &html) == 1, "the second page is requested");
+    check(hostReadRequest(dir, &serial, &w, &h, &scroll, url, sizeof url, &html, &fresh) == 1, "the second page is requested");
     check(strcmp(url, "https://example.test/second") == 0, "the request moved to the second page");
+    check(fresh == 1, "a new address is asked for from the server");
     hostFrame(dir, serial, 320, 240, 0, "Second", 0xFF112233u);
     check(apak_wvRender(wv, 320, 240) == 1, "the second page's frame is collected");
+
+    /* An explicit reload asks again, unlike a scroll. */
+    apak_wvReload(wv);
+    apak_wvRender(wv, 320, 240);
+    check(hostReadRequest(dir, &serial, &w, &h, &scroll, url, sizeof url, &html, &fresh) == 1, "a reload asks for a frame");
+    check(fresh == 1, "a reload asks the server for the page again");
+    hostFrame(dir, serial, 320, 240, 0, "Second", 0xFF112233u);
+    check(apak_wvRender(wv, 320, 240) == 1, "the reloaded frame is collected");
     apak_wvGoBack(wv);
     check(apak_wvUrl(wv) && strcmp(apak_wvUrl(wv), "https://example.test/hello") == 0, "goBack restores the first URL");
     check(apak_wvCanGoForward(wv) == 1, "goBack leaves a page to go forward to");
@@ -173,7 +205,7 @@ int main(int argc, char **argv) {
     /* loadData: the inline document travels beside the request. */
     apak_wvLoadData(wv, "<html><body>inline</body></html>", "https://example.test/");
     apak_wvRender(wv, 320, 240);
-    check(hostReadRequest(dir, &serial, &w, &h, &scroll, url, sizeof url, &html) == 1, "an inline page is requested");
+    check(hostReadRequest(dir, &serial, &w, &h, &scroll, url, sizeof url, &html, &fresh) == 1, "an inline page is requested");
     check(html == 1, "the request says the markup is inline");
     snprintf(path, sizeof path, "%s/req.html", dir);
     {
@@ -192,7 +224,7 @@ int main(int argc, char **argv) {
     /* A page the renderer could not fetch is reported, not painted as success. */
     apak_wvLoadUrl(wv, "https://example.test/broken");
     apak_wvRender(wv, 320, 240);
-    check(hostReadRequest(dir, &serial, &w, &h, &scroll, url, sizeof url, &html) == 1, "the broken page is requested");
+    check(hostReadRequest(dir, &serial, &w, &h, &scroll, url, sizeof url, &html, &fresh) == 1, "the broken page is requested");
     hostFrame(dir, serial, 320, 240, 1, "Could not reach example.test", 0u);
     apak_wvRender(wv, 320, 240);
     check(apak_wvStatus(wv) == 1, "a failed page reports its own code");
@@ -205,7 +237,7 @@ int main(int argc, char **argv) {
     {
         unsigned freshSerial = 0;
         int before = apak_wvFrameCount(wv);
-        hostReadRequest(dir, &freshSerial, &w, &h, &scroll, url, sizeof url, &html);
+        hostReadRequest(dir, &freshSerial, &w, &h, &scroll, url, sizeof url, &html, &fresh);
         hostFrame(dir, freshSerial - 1, 320, 240, 0, "Stale", 0xFF00FF00u);
         apak_wvRender(wv, 320, 240);
         check(apak_wvFrameCount(wv) == before, "a frame from an older serial is ignored");

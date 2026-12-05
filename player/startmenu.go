@@ -184,7 +184,7 @@ func startMenuSceneEntries(config *Config) []startMenuEntry {
 		"Main", playtimeSceneName, "Tube", "LiveTV", "FileExplorer", "Chat", toolsHubSceneName, "Calculator",
 		"Pomodoro", "Alarm", "Dashboard", "Cron", "Settings",
 		"JukaLand", "CanvasSandbox", "Favorites", "Terminal",
-		"Dictionary", "PDFReader", "MusicPlayer", synthSceneName, padsSceneName, "Notes",
+		"Dictionary", "PDFReader", "MusicPlayer", synthSceneName, "Notes",
 		// The everyday apps beside Notes (osapps.go).
 		tasksSceneName, voiceMemoSceneName, paintSceneName, stopwatchSceneName,
 		"Games", solitaireSceneName, "Browser", "TextBrowser", "Apps", "Packages", "Shorts",
@@ -1100,7 +1100,7 @@ func startMenuActivateEntry(config *Config, app startMenuEntry) bool {
 // took the press.
 func sceneClaimsStart(name string) bool {
 	switch name {
-	case "Games", "Ambient", "JukaLand", "Terminal", synthSceneName, padsSceneName:
+	case "Games", "Ambient", "JukaLand", "Terminal", synthSceneName:
 		// The Synth's and Pads' Start plays and stops the pattern.
 		return true
 	case chip8SceneName:
@@ -1135,7 +1135,7 @@ func startMenuKeyOpen(e *sdl.KeyboardEvent, config *Config) bool {
 		// The Terminal's, the Synth's, Solitaire's and the music player's own
 		// Start is a key of their own (Enter, Space, M, K), so F10 still opens
 		// the menu there.
-		if name := config.Scenes[currentSceneIndex].Name; name != "Terminal" && name != synthSceneName && name != padsSceneName &&
+		if name := config.Scenes[currentSceneIndex].Name; name != "Terminal" && name != synthSceneName &&
 			name != solitaireSceneName && name != "MusicPlayer" && sceneClaimsStart(name) {
 			return false
 		}

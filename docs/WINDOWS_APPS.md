@@ -37,6 +37,47 @@ textures by it, sees what Settings → Games & emulators → **Video memory
 On Auto, Wine guesses from the GPU (see
 [DEVICE_TUNING.md](DEVICE_TUNING.md#video-memory-vram)).
 
+## Apps known to work
+
+These are the Windows programs JukaHub lists as supported: free and
+open-source desktop tools that are known to run under Wine. The same list is
+in the hub, on the Community panel's **Wine apps** page, with each project's
+page and licence; **A** on an entry opens the project's own download page (as a
+QR code on the handheld, in the browser on a PC). JukaHub ships and downloads
+none of them.
+
+| App | What it does | Licence | Weight |
+|-----|--------------|---------|--------|
+| 7-Zip | Open and make ZIP, 7z and tar archives | LGPL-2.1-or-later | Light |
+| Notepad++ | Edit notes, configs and scripts with syntax colours | GPL-3.0-or-later | Light |
+| WinSCP | Copy files to and from your own PC over SFTP/SCP | GPL-3.0-or-later | Light |
+| WinMerge | Compare and merge text files | GPL-2.0-or-later | Light |
+| Sumatra PDF | Read PDF and EPUB manuals on the card | GPL-3.0-or-later | Light |
+| KeePass | Keep passwords in an encrypted database | GPL-2.0-or-later | Light |
+| Explorer++ | A tabbed file manager for the Windows folders Wine uses | MPL-2.0 | Light |
+| PuTTY | SSH and serial access to a PC you own | MIT | Light |
+| WinDirStat | See what is filling the SD card, folder by folder | GPL-2.0 | Light |
+| Tera Term | Serial console and SSH to a board or PC you own | BSD-3-Clause | Light |
+| MPC-HC | Play local video and audio files | GPL-2.0-or-later | Medium |
+| FileZilla | Upload and download over FTP, FTPS and SFTP | GPL-2.0-or-later | Medium |
+| qBittorrent | Download large files over BitTorrent | GPL-2.0-or-later | Medium |
+| VLC media player | Play almost any video or audio file | GPL-2.0-or-later | Medium |
+| Audacity | Record and edit audio | GPL-2.0-or-later | Heavy |
+| GIMP | Edit photos and draw | GPL-3.0-or-later | Heavy |
+| HandBrake | Convert video to a smaller file | GPL-2.0 | Heavy |
+| LibreOffice | Open and edit .docx, .xlsx and .odt documents | MPL-2.0 | Heavy |
+
+**Weight** is what to expect on the handheld, not a promise for every build:
+**Light** starts in seconds, **Medium** is a normal wait, and **Heavy** takes
+minutes under Box64 — or may not fit the device's memory at all. Only the Wine
+test and Notepad++'s portable builds have been checked on a device so far (see
+the note at the top); the rest are listed because they are known to run under
+Wine on a PC, so treat a heavy one as a try, not a guarantee.
+
+A program that is not on this list may still run: put its own folder in the
+Windows Apps folder and start it like any other. The list is what JukaHub
+commits to, not the limit of what Wine can do.
+
 ## Starting a program
 
 No Windows program at hand? On the handheld the list always has **Wine Test

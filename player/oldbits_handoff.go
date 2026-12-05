@@ -76,8 +76,8 @@ func oldBitsHandoffWanted(script string) bool {
 
 // oldBitsHandoffQuits reports whether the game script starts runs through a
 // launcher OldBits Hub owns — the one beside the games folder, or the one the
-// Hub's generator writes (oldBitsLauncherScript) — whose quit watcher ends the
-// game with JukaHub closed. Main thread: it reads the games folder's scripts.
+// Hub's own generator writes — whose quit watcher ends the game with JukaHub
+// closed. Main thread: it reads the games folder's scripts.
 func oldBitsHandoffQuits(script string) bool {
 	dir := oldBitsLauncherGameDir(script)
 	if dir == "" {
@@ -124,9 +124,8 @@ const oldBitsHandoffNote = "the handheld given to the game: "
 // oldBitsHubFolders is the Hub's three folders, as its menu passes them to its
 // launchers and to the launch-ticket step: LBHUB_ROOT (where the games are),
 // LBHUB_MENU (which ports folder the menu is in) and LB_HUBD (the Hub's data
-// folder, "" for a card without the Hub). One place, so the launcher script
-// (oldBitsLauncherScript) and the hand-off script (hakuxHandoffSpec.Folders)
-// give the same three.
+// folder, "" for a card without the Hub). One place, so a launcher of the Hub's
+// and the hand-off script (hakuxHandoffSpec.Folders) give the same three.
 func oldBitsHubFolders(gameDir string) []string {
 	hubData := ""
 	if hub := oldBitsHubProgramDir(oldBitsPortScript()); hub != "" {

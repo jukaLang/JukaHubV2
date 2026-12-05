@@ -89,7 +89,6 @@ type setHubState struct {
 	kbWasOpen   bool
 	onSearch    bool     // the rail's Search entry is selected (setsearch.go)
 	viewSearch  bool     // the rows on screen are search results
-	folded      []bool   // rows hidden under More (setessentials.go)
 	searchRect  sdl.Rect // the Search entry, for the mouse
 	sheet       setSheetState
 	railRects   []sdl.Rect
@@ -247,17 +246,15 @@ func setHubRefresh(c *Config) {
 	if setHub.onSearch {
 		// The Search entry's pane: the results, read like any rows.
 		setHub.rows, setHub.views = setSearchRows(c)
-		setHub.folded = nil
 	} else {
+		// A section shows every row it has (setessentials.go).
 		sec := sections[setHub.section]
 		rows := setSectionRows(c, sec)
 		views := make([]setRowView, len(rows))
 		for i := range rows {
 			views[i] = setHubReadRow(c, rows[i])
 		}
-		// Essentials first, the rest under More (setessentials.go).
-		arranged := setEssentialsArrange(c, sec.ID, rows, views)
-		setHub.rows, setHub.views, setHub.folded = arranged.rows, arranged.views, arranged.folded
+		setHub.rows, setHub.views = rows, views
 	}
 	setHub.viewSection = setHub.section
 	setHub.refreshedAt = sdl.GetTicks64()
@@ -415,29 +412,14 @@ func setOpenSettingRow(c *Config, sectionID, rowID, label string) {
 
 // setHubFocusRow puts the focus on the row with this id, or — for a row that
 // predates ids — on the one with this label. It reports whether it found a
-// visible row; the caller leaves the first row focused when it did not. A row
-// folded under More unfolds its section first (setessentials.go), so search,
-// voice and deep links reach every row.
+// visible row; the caller leaves the first row focused when it did not. Every
+// row of a section is on show, so search, voice and deep links reach them all
+// without unfolding anything first.
 func setHubFocusRow(id, label string) bool {
 	if id == "" && label == "" {
 		// A deep link with no row (setHubEnter): nothing to find, and an
-		// unlabelled row must not unfold its section or take the focus.
+		// unlabelled row must not take the focus.
 		return false
-	}
-	if !setHub.onSearch {
-		for i := range setHub.rows {
-			if i >= len(setHub.folded) || !setHub.folded[i] {
-				continue
-			}
-			row := setHub.rows[i]
-			if (id != "" && row.ID == id) || (id == "" && row.Label == label) {
-				if sections := setSections(); setHub.section >= 0 && setHub.section < len(sections) {
-					setMoreOpen[sections[setHub.section].ID] = true
-					setHubRefresh(setHub.cfg)
-				}
-				break
-			}
-		}
 	}
 	for i := range setHub.rows {
 		if i >= len(setHub.views) || !setHub.views[i].visible {
@@ -1100,15 +1082,6 @@ func setHubDrawRow(renderer *sdl.Renderer, f setHubFonts, i int, r sdl.Rect, foc
 			ink = glassAccent()
 		}
 		switch {
-		case row.ID == setMoreRowID:
-			// More unfolds below itself: a plus to open, a minus to fold.
-			glyph := "plus"
-			if setHubSectionOpen() {
-				glyph = "minus"
-			}
-			icon := int32(20)
-			DrawHomeIcon(renderer, glyph, sdl.Rect{X: right - icon, Y: r.Y + (r.H-icon)/2, W: icon, H: icon}, focused)
-			ctrlW = icon
 		case row.Kind == setKindText:
 			icon := int32(20)
 			DrawHomeIcon(renderer, "edit", sdl.Rect{X: right - icon, Y: r.Y + (r.H-icon)/2, W: icon, H: icon}, focused)
@@ -1241,7 +1214,7 @@ func setHubDetailWidth(f setHubFonts, i int, r sdl.Rect) int32 {
 		}
 	case setKindAction, setKindText:
 		ctrlW = 12
-		if row.ID == setMoreRowID || row.Kind == setKindText {
+		if row.Kind == setKindText {
 			ctrlW = 20
 		}
 		if v.value != "" {
@@ -1566,14 +1539,7 @@ func setHubHints() []FooterHint {
 		}
 		return []FooterHint{{Button: "Left/Right", Label: "Change"}, {Button: "A", Label: a}, search, back}
 	case setKindAction:
-		a := "Open"
-		if row.ID == setMoreRowID {
-			a = "Show more"
-			if setHubSectionOpen() {
-				a = "Show fewer"
-			}
-		}
-		return []FooterHint{{Button: "D-Pad", Label: "Navigate"}, {Button: "A", Label: a}, search, back}
+		return []FooterHint{{Button: "D-Pad", Label: "Navigate"}, {Button: "A", Label: "Open"}, search, back}
 	case setKindText:
 		return []FooterHint{{Button: "D-Pad", Label: "Navigate"}, {Button: "A", Label: "Edit"}, search, back}
 	}

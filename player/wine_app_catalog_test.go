@@ -15,7 +15,7 @@ func TestWineAppTitleKeyFoldsSpellingDifferences(t *testing.T) {
 }
 
 func TestWineAppCatalogIsSafeAndReadable(t *testing.T) {
-	if len(wineAppSuggestions) < 5 {
+	if len(wineAppSuggestions) < 15 {
 		t.Fatalf("only %d apps listed", len(wineAppSuggestions))
 	}
 	if !wineAppCatalogWellFormed(wineAppSuggestions) {
@@ -31,13 +31,14 @@ func TestWineAppCatalogIsSafeAndReadable(t *testing.T) {
 			t.Fatalf("%s has no note", app.Name)
 		}
 	}
-	for _, title := range []string{"7-Zip", "Notepad++", "WinSCP", "WinMerge", "Sumatra PDF", "KeePass", "MPC-HC", "Explorer++", "PuTTY"} {
+	for _, title := range []string{"7-Zip", "Notepad++", "WinSCP", "WinMerge", "Sumatra PDF", "KeePass", "MPC-HC", "Explorer++", "PuTTY",
+		"FileZilla", "WinDirStat", "Tera Term", "qBittorrent", "VLC media player", "Audacity", "GIMP", "HandBrake", "LibreOffice"} {
 		if !seen[strings.ToLower(title)] {
 			t.Fatalf("catalogue has no %s", title)
 		}
 	}
 	lines := strings.Join(wineAppCatalogLines(0), "\n")
-	for _, want := range []string{"does not ship or download", "7-Zip", "GPL", "KeePass"} {
+	for _, want := range []string{"does not ship or download", "every app JukaHub supports", "7-Zip", "GPL", "KeePass", "Light", "Heavy"} {
 		if !strings.Contains(lines, want) {
 			t.Fatalf("card has no %q:\n%s", want, lines)
 		}

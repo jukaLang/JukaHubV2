@@ -138,7 +138,7 @@ echo "== virtual mouse: Menu's touch controls =="
 GMINBIN="$WORK/gamemaker-input"
 [ "$PLATFORM" = windows ] && GMINBIN="$GMINBIN.exe"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/gamemaker_input_test.c" \
-    "$SRC/gminput.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" \
+    "$SRC/gminput.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" \
     "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" \
     "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
     -o "$GMINBIN" $JNILIBS -pthread -lm
@@ -236,7 +236,7 @@ echo "== XML layouts: a layout-driven APK inflates and draws =="
 LAYOUTBIN="$WORK/layoutinflate"
 [ "$PLATFORM" = windows ] && LAYOUTBIN="$LAYOUTBIN.exe"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" -I"$HERE" "$HERE/layoutinflate_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
     -o "$LAYOUTBIN" $JNILIBS -pthread -lm
 run_to "$WORK/layoutinflate.log" "$LAYOUTBIN" "$WORK/layout-fixture.apk"
@@ -261,6 +261,21 @@ expect_rc "the WAV decoder and mixer" 0
 expect "every mixer check passed" "$WORK/wavmix.log" "SUCCESS: every wavmix check passed"
 if grep -q '^FAIL: ' "$WORK/wavmix.log"; then grep '^FAIL: ' "$WORK/wavmix.log"; fi
 
+# ── 0. the regex engine java.util.regex.Pattern is built on ──────────
+# AndroidRT used to hand Pattern.compile to the host's POSIX regcomp, which
+# reads \\d as a literal 'd', has no lazy quantifiers or (?:...), cannot put a
+# group into a replacement, and does not exist on Windows at all — where a real
+# title's startup stopped at its first Pattern.compile. The engine is
+# self-contained now, so this runs the syntax Java's own javadoc promises and
+# the one pathological pattern that must answer instead of hanging.
+echo "== java.util.regex: the engine Pattern sits on =="
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jregex_test.c" "$SRC/jregex.c" \
+    -o "$WORK/jregex" $JNILIBS
+run_to "$WORK/jregex.log" "$WORK/jregex"
+expect_rc "the regex engine's checks run" 0
+expect "every regex engine check passed" "$WORK/jregex.log" "SUCCESS: 46 checks, 0 failed"
+if grep -q '^FAIL: ' "$WORK/jregex.log"; then grep '^FAIL: ' "$WORK/jregex.log"; fi
+
 # ── 0. the services an app asks for at startup ────────────────────────
 # jnibase.c answers getSystemService for connectivity, power (and its wake
 # lock), the vibrator, the battery and the display, plus android.os.Environment
@@ -269,7 +284,7 @@ if grep -q '^FAIL: ' "$WORK/wavmix.log"; then grep '^FAIL: ' "$WORK/wavmix.log";
 # compiled JNI code does, with no runner, device or GPU involved.
 echo "== JNI services: what getSystemService answers =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jniservices_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$WORK/jniservices" $JNILIBS -pthread -lm
@@ -305,7 +320,7 @@ if grep -q '^FAIL: ' "$WORK/jniservices-flush.log"; then grep '^FAIL: ' "$WORK/j
 # dereferences must be real, and the loader must not leave an exception.
 echo "== JNI DEX loader: a title's own Java, loaded at startup =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jnidexloader_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$WORK/jnidexloader" $JNILIBS -pthread -lm
@@ -332,7 +347,7 @@ if command -v python3 >/dev/null 2>&1; then
     python3 "$HERE/mkdex.py" "$WORK/dexvm-ctor.apk" test.CtorThrowActivity
     python3 "$HERE/mkdex.py" "$WORK/dexvm-onthrow.apk" test.OnCreateThrowActivity
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/dexvm_test.c" \
-        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" \
+        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" \
         "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
         -o "$WORK/dexvmtest" $JNILIBS -pthread -lm
     run_to "$WORK/dexvm.log" env JNISERVICES_ROOT="$WORK/dexvm-roots" "$WORK/dexvmtest" "$WORK/dexvm-test.apk"
@@ -451,8 +466,13 @@ if command -v python3 >/dev/null 2>&1; then
         "PASS: split's first piece is the text before the separator"
     expect "split keeps a leading empty piece" "$WORK/dexvm.log" "PASS: splitLead"
     expect "a negative limit keeps the trailing empties" "$WORK/dexvm.log" "PASS: splitLimit"
-    expect "a regex separator is a catchable refusal" "$WORK/dexvm.log" "PASS: splitBlocked"
-    expect "the instruction after the caught split never ran" "$WORK/dexvm.log" "PASS: splitOk"
+    expect "a regex separator is no longer a refusal" "$WORK/dexvm.log" "PASS: splitBlocked"
+    expect "the instruction after the split ran" "$WORK/dexvm.log" "PASS: splitOk"
+    expect "a regex split on \\d yields two pieces" "$WORK/dexvm.log" "PASS: splitRegexCount"
+    expect "a regex split keeps the text after the match" "$WORK/dexvm.log" "PASS: a regex split keeps the text after the match"
+    expect "Pattern.compile and Matcher.find run in the interpreter" "$WORK/dexvm.log" "PASS: regexFound"
+    expect "the match starts where Java says it does" "$WORK/dexvm.log" "PASS: regexStart"
+    expect "Matcher.group returns the matched text" "$WORK/dexvm.log" "PASS: Pattern v[0-9]+ finds and groups v12"
     expect "replace(char, char) replaces every match" "$WORK/dexvm.log" \
         "PASS: String.replace(char, char) replaces every match"
     expect "replace(CharSequence, CharSequence) replaces every match" "$WORK/dexvm.log" \
@@ -603,7 +623,7 @@ if command -v python3 >/dev/null 2>&1; then
     echo "== Java game tier: Choreographer, SurfaceView, Thread and input =="
     python3 "$HERE/mkdex_game.py" "$WORK/dexvm-game.apk"
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/java_game_test.c" \
-        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/apkres.c" "$SRC/webview.c" \
+        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" \
         "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" \
         "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
         "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
@@ -690,7 +710,7 @@ if grep -q '^FAIL: ' "$WORK/apkzip.log"; then grep '^FAIL: ' "$WORK/apkzip.log";
 # run prints must say zero unknown classes and zero unimplemented members.
 echo "== Penguin Dash: the Java surface its APK asks for =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jniapp_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$WORK/jniapp" $JNILIBS -pthread -lm
@@ -730,7 +750,7 @@ if [ -n "$GAMEAPK" ] && [ -f "$GAMEAPK" ]; then
     JNIGAME_BIN="$WORK/jnigame"
     [ "$PLATFORM" = windows ] && JNIGAME_BIN="$JNIGAME_BIN.exe"
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jnigame_test.c" \
-        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
         "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
         -o "$JNIGAME_BIN" $JNILIBS -pthread -lm
     rm -rf "$WORK/jnigame-root"
@@ -765,7 +785,7 @@ if [ -n "$MUSICAPK" ] && [ -f "$MUSICAPK" ]; then
     OGGBIN="$WORK/oggmusic"
     [ "$PLATFORM" = windows ] && OGGBIN="$OGGBIN.exe"
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/oggmusic_test.c" \
-        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
         "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
         -o "$OGGBIN" $JNILIBS -pthread -lm
     rm -rf "$WORK/oggmusic-root"
@@ -799,7 +819,7 @@ if [ -n "$GAMEAPK" ] && [ -f "$GAMEAPK" ]; then
     GBAUDIO_BIN="$WORK/gbaudio"
     [ "$PLATFORM" = windows ] && GBAUDIO_BIN="$GBAUDIO_BIN.exe"
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/gbaudio_test.c" \
-        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
         "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" "$SRC/openslessim.c" \
         -o "$GBAUDIO_BIN" $JNILIBS -pthread -lm
     mkdir -p "$WORK/gbaudio-root"
@@ -932,7 +952,7 @@ echo "== GameMaker input: the live gamerunner loop =="
 GMLIVEBIN="$WORK/gamemaker-live"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/gamemaker_live_test.c" \
     "$SRC/gamerunner.c" "$SRC/gminput.c" "$SRC/virtualmouse.c" "$SRC/inputshim.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/androidshim.c" "$SRC/looper.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/androidshim.c" "$SRC/looper.c" \
     "$SRC/dlport.c" "$SRC/logshim.c" "$SRC/device.c" \
     "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" \
     -o "$GMLIVEBIN" $JNILIBS -pthread -lm
@@ -945,7 +965,7 @@ if grep -q '^FAIL: ' "$WORK/gamemaker-live.log"; then grep '^FAIL: ' "$WORK/game
 # ── 1. the runner ─────────────────────────────────────────────────────
 # The runtime's sources (build-tsp.sh compiles the same list for the device).
 RUNTIME_SRCS="$SRC/runner.c $SRC/activity.c $SRC/androidshim.c $SRC/inputshim.c $SRC/looper.c \
-$SRC/jnienv.c $SRC/jnibase.c $SRC/apkres.c $SRC/webview.c $SRC/videoplay.c $SRC/canvaswindow.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/sdlrun.c $SRC/gamerunner.c $SRC/gminput.c \
+$SRC/jnienv.c $SRC/jnibase.c $SRC/jregex.c $SRC/apkres.c $SRC/webview.c $SRC/videoplay.c $SRC/canvaswindow.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/sdlrun.c $SRC/gamerunner.c $SRC/gminput.c \
 $SRC/dexvm.c $SRC/apkzip.c \
 $SRC/inflate.c $SRC/apkmeta.c $SRC/launchkind.c \
 $SRC/wavmix.c $SRC/oggvorbis.c \
@@ -1023,6 +1043,16 @@ if [ -f "$WORK/dexvm-test.apk" ]; then
         expect "the runner presents the game's View tree" "$WORK/java-game-run.log" \
             "the app's View tree is drawing"
         expect_not "the runner does not refuse the Java game" "$WORK/java-game-run.log" "refusing by name"
+        # The fixture must be a real Java APK, not one whose class_def entries
+        # the runtime cannot read: a bare "test/GameActivity" descriptor used to
+        # leave the index with "the APK has no classes.dex" and the runner with
+        # nothing to start, so this run is the check that its DEX is well formed.
+        expect "the Java game APK's classes are indexed" "$WORK/java-game-run.log" \
+            "dex: 3 classes in 1 file(s)"
+        expect "the runner runs the Java game through the interpreter" "$WORK/java-game-run.log" \
+            "is Java bytecode"
+        expect "the Java game's run reports no unborn classes" "$WORK/java-game-run.log" \
+            "0 unknown classes, 0 APK classes without implementation"
     fi
 else
     skip "the Java-only runner check needs the DEX fixture (python3)"
@@ -1155,7 +1185,7 @@ echo "== SDL2 game driver (SDLActivity's Java side, in C) =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" -shared -fPIC -fvisibility=hidden "$HERE/fake_sdl2app.c" \
     -o "$LIBDIR/libfake_sdl2app.so"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/sdlapp_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/sdlrun.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/sdlrun.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" \
     "$SRC/inflate.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
     "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
     -o "$WORK/sdlapp" $JNILIBS -pthread -lm -ldl
@@ -1188,7 +1218,7 @@ $CC -O0 -g -std=gnu11 $WARN -I"$SRC" -shared -fPIC -fvisibility=hidden \
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" -shared -fPIC -fvisibility=hidden \
     "$HERE/fake_sdl1broken.c" -o "$LIBDIR/libfake_sdl1broken.so"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/sdl1app_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/sdlrun.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/sdlrun.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" \
     "$SRC/inflate.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
     "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
     -o "$WORK/sdl1app" $JNILIBS -pthread -lm -ldl
@@ -1590,6 +1620,40 @@ expect "the probe names the failed override on stderr" "$WORK/vulkan_probe_badli
     "ANDROIDPAK_VULKAN_LIB=/nonexistent/libvulkan.so.1:"
 expect "the probe has no loader to name" "$WORK/vulkan_probe_badlib.log" "libvulkan: none"
 expect "the no-loader verdict says so" "$WORK/vulkan_probe_badlib.log" "No libvulkan.so found on this device"
+# JukaHub's PS2 path stages a modern loader + ICD under data/ps2-vulkan-probe.
+# The probe names that package, and --staged measures it after the firmware's,
+# so one device run answers both loaders instead of two documented commands
+# with paths the reader has to assemble.
+mkdir -p "$WORK/staged-data/ps2-vulkan-probe"
+cp "$WORK/libfakevulkan.so" "$WORK/staged-data/ps2-vulkan-probe/libvulkan.so.1"
+printf '{"ICD":{"api_version":"1.0"}}\n' > "$WORK/staged-data/ps2-vulkan-probe/img_icd.json"
+run_to "$WORK/vulkan_probe_staged_hint.log" env "$FAKEVK" ANDROIDPAK_DATA="$WORK/staged-data" \
+    "$WORK/vulkan_probe"
+expect_rc "the probe with a staged package finishes" 0
+expect "the probe names the staged package" "$WORK/vulkan_probe_staged_hint.log" \
+    "staged loader: $WORK/staged-data/ps2-vulkan-probe (pass --staged to measure it too)"
+expect_not "a staged package is not measured unless asked" "$WORK/vulkan_probe_staged_hint.log" \
+    "second pass"
+run_to "$WORK/vulkan_probe_staged.log" env "$FAKEVK" ANDROIDPAK_DATA="$WORK/staged-data" \
+    "$WORK/vulkan_probe" --staged
+expect_rc "the probe measures both loaders" 0
+expect "the first pass is the firmware's loader" "$WORK/vulkan_probe_staged.log" \
+    "libvulkan: $WORK/libfakevulkan.so (ANDROIDPAK_VULKAN_LIB)"
+expect "the second pass is named" "$WORK/vulkan_probe_staged.log" "second pass: staged loader"
+expect "the second pass names its folder" "$WORK/vulkan_probe_staged.log" \
+    "folder: $WORK/staged-data/ps2-vulkan-probe"
+expect "the second pass names the ICD manifest" "$WORK/vulkan_probe_staged.log" \
+    "ICD manifest: $WORK/staged-data/ps2-vulkan-probe/img_icd.json"
+expect "the staged loader is the file opened" "$WORK/vulkan_probe_staged.log" \
+    "libvulkan: $WORK/staged-data/ps2-vulkan-probe/libvulkan.so.1 (staged)"
+expect_count "both loaders answer the device question" "$WORK/vulkan_probe_staged.log" 2 \
+    "physical devices: 1 (VK_SUCCESS)"
+# Asking for the staged pass where that package does not exist says so instead
+# of quietly printing one measurement.
+run_to "$WORK/vulkan_probe_nostaged.log" env "$FAKEVK" ANDROIDPAK_DATA="$WORK/no-such-data" \
+    "$WORK/vulkan_probe" --staged
+expect_rc "the probe finishes without a staged package" 0
+expect "a missing staged package is named" "$WORK/vulkan_probe_nostaged.log" "staged loader: none found"
 run_to "$WORK/vulkan-badoverride.log" env ANDROIDPAK_VULKAN_LIB=/nonexistent/libvulkan.so.1 \
     ANDROIDPAK_MAINLIB=lib/arm64-v8a/libfakevulkangame.so ANDROIDRT_SMOKE_FRAMES=5 $TO "$LOADER"
 if [ "$RC" -ne 0 ]; then

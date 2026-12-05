@@ -20,6 +20,12 @@
  * Usage:
  *   vulkan_probe                    print the readiness verdict
  *   vulkan_probe --vulkan-only      only question 1 (no EGL probe)
+ *   vulkan_probe --staged           also measure JukaHub's staged loader package
+ *                                   (data/ps2-vulkan-probe, the PS2 path's modern
+ *                                   loader + img_icd.json), a full second pass
+ *   vulkan_probe --staged-dir DIR   measure the package in DIR instead of the
+ *                                   searched folders (or name it with
+ *                                   ANDROIDPAK_STAGED_VULKAN_DIR)
  *
  * The verdict has one state, and only READY gives the "try a Vulkan game" /
  * EGLImage advice: a loader that cannot create an instance, writes no instance
@@ -95,6 +101,43 @@ static char g_eglDisplay[4096];
  * eglCreateImageKHR only through eglGetProcAddress, so dlsym alone would call a
  * supported path unsupported. */
 static int g_eglImageVia;
+
+/* Every measurement this file keeps, back to its before-open state, so one
+ * run can measure two loaders (the firmware's, then a staged package). The EGL
+ * half is re-asked for each pass because a staged loader can come with its own
+ * ICD but the EGL is the same firmware library either way; asking again costs a
+ * dlopen and keeps the two passes independent. */
+static void probeReset(void) {
+    if (g_vk) rt_dlclose(g_vk);
+    g_vk = NULL;
+    snprintf(g_vkName, sizeof g_vkName, "%s", "none");
+    g_vkState = PROBE_NO_LOADER;
+    g_vkCreateRc = 0;
+    g_vkEnumRc = 0;
+    g_vkDevices = 0;
+    g_vkExtKnown = 0;
+    g_vkExtCount = 0;
+    g_vkExtFlags = 0;
+    g_vkExtList[0] = 0;
+    g_eglRc = -1;
+    snprintf(g_eglName, sizeof g_eglName, "%s", "none");
+    g_eglClient[0] = 0;
+    g_eglDisplay[0] = 0;
+    g_eglImageVia = 0;
+}
+
+/* Open exactly this file, naming it in g_vkName as `label`. A path that does
+ * not load is final for that pass, exactly like ANDROIDPAK_VULKAN_LIB. */
+static int vulkanOpenPath(const char *path, const char *label) {
+    if (g_vk) return 1;
+    g_vk = rt_dlopen(path, 0);
+    if (!g_vk) {
+        fprintf(stderr, VK_TAG "%s=%s: %s\n", label, path, rt_dlerror());
+        return 0;
+    }
+    snprintf(g_vkName, sizeof g_vkName, "%s (%s)", path, label);
+    return 1;
+}
 
 static int vulkanOpen(void) {
     const char *override = getenv("ANDROIDPAK_VULKAN_LIB");
@@ -450,22 +493,13 @@ static int eglBridge(void) {
     return BRIDGE_NONE;
 }
 
-int main(int argc, char **argv) {
-    int vulkanOnly = 0;
-    int i;
-    for (i = 1; i < argc; i++)
-        if (strcmp(argv[i], "--vulkan-only") == 0) vulkanOnly = 1;
 
-    printf(VK_TAG "Vulkan readiness probe\n");
-    printf(VK_TAG "  device: %s\n", apak_device() ? apak_device()->model : "(unknown)");
-    /* Open before naming: vulkanName() reports what was opened (the override
-     * or the soname found on the library path), so it must not run first and
-     * print "none" beside a probe that then succeeds. */
-    (void)vulkanOpen();
-    printf(VK_TAG "  libvulkan: %s\n", g_vkName);
-    if (g_vk) vulkanQuery();
-    if (!vulkanOnly) eglProbe();
-
+/* ── the verdict ──────────────────────────────────────────────────────
+ * One state, one next step. Only READY gives the "try a Vulkan game" /
+ * EGLImage advice: a loader that cannot create an instance, writes no instance
+ * handle, does not export device enumeration, fails enumeration or reports zero
+ * devices is a different measurement with a different next step. */
+static void printVerdict(int vulkanOnly) {
     printf(VK_TAG "verdict:\n");
     if (!g_vk) {
         printf("    No libvulkan.so found on this device — Vulkan games cannot run through\n");
@@ -478,7 +512,7 @@ int main(int argc, char **argv) {
         printf("    kVirtual[]), so a game that ships its own libvulkan.so and does not need\n");
         printf("    to render (compute-only, or falls back to GLES) would still load — but a\n");
         printf("    game that needs Vulkan rendering will fail at swapchain creation.\n");
-        return 0;
+        return;
     }
 
     printf("    Vulkan loader present on device (%s).\n", g_vkName);
@@ -545,5 +579,144 @@ int main(int argc, char **argv) {
         default:
             break;
     }
+}
+
+/* ── one measurement pass ───────────────────────────────────────────────
+ * Both questions against one loader, then the verdict. `stagedPath` NULL asks
+ * vulkanOpen() — the env override, else the library path — which is the
+ * firmware's own loader; a path measures exactly that file. */
+static void probeRun(const char *stagedPath, const char *stagedLabel, int vulkanOnly) {
+    probeReset();
+    if (stagedPath)
+        (void)vulkanOpenPath(stagedPath, stagedLabel);
+    else
+        (void)vulkanOpen();
+    /* Open before naming: vulkanOpen reports what was opened (the override or
+     * the soname found on the library path), so it must not run after the name
+     * is printed and read "none" beside a probe that then succeeds. */
+    printf(VK_TAG "  libvulkan: %s\n", g_vkName);
+    if (g_vk) vulkanQuery();
+    if (!vulkanOnly) eglProbe();
+    printVerdict(vulkanOnly);
+}
+
+/* ── the staged JukaHub package ─────────────────────────────────────────
+ * JukaHub's PS2 path stages a modern loader and the PowerVR ICD manifest in
+ * data/ps2-vulkan-probe (ps2_vulkan_env.go: ps2VulkanProbeFolder). One device
+ * run can then measure both loaders: the firmware's, then that package's, which
+ * is what --staged does. ANDROIDPAK_STAGED_VULKAN_DIR names another folder, and
+ * --staged-dir takes a path on the command line. A folder without a loader is
+ * not a package, and a package without img_icd.json is measured without an ICD
+ * override (the loader then has to find its own). */
+static int fileReadable(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    fclose(f);
+    return 1;
+}
+
+/* Path buffers here hold three pieces at most and a device path can be long;
+ * these truncate instead of letting snprintf's sizes turn into warnings in
+ * every build of the probe. */
+static void copyTrunc(char *dst, size_t cap, const char *src) {
+    size_t n;
+    if (!cap) return;
+    n = strlen(src);
+    if (n >= cap) n = cap - 1;
+    memcpy(dst, src, n);
+    dst[n] = 0;
+}
+
+static void catTrunc(char *dst, size_t cap, const char *src) {
+    size_t used = strlen(dst);
+    if (used + 1 >= cap) return;
+    copyTrunc(dst + used, cap - used, src);
+}
+
+static int findStaged(const char *explicitDir, char *dirOut, size_t dirCap, char *libOut, size_t libCap,
+                      char *icdOut, size_t icdCap) {
+    static const char *suffix[] = {"/libvulkan.so.1", "/libvulkan.so"};
+    const char *data = getenv("ANDROIDPAK_DATA");
+    const char *home = getenv("JUKAHUB_HOME");
+    char candidates[5][600];
+    int n = 0, i, k;
+
+    dirOut[0] = libOut[0] = icdOut[0] = 0;
+    if (explicitDir && *explicitDir)
+        copyTrunc(candidates[n++], sizeof candidates[0], explicitDir);
+    if (data && *data) {
+        copyTrunc(candidates[n], sizeof candidates[0], data);
+        catTrunc(candidates[n++], sizeof candidates[0], "/ps2-vulkan-probe");
+    }
+    if (home && *home) {
+        copyTrunc(candidates[n], sizeof candidates[0], home);
+        catTrunc(candidates[n++], sizeof candidates[0], "/data/ps2-vulkan-probe");
+    }
+    copyTrunc(candidates[n++], sizeof candidates[0], "data/" "ps2-vulkan-probe");
+    copyTrunc(candidates[n++], sizeof candidates[0], "/mnt/SDCARD/Apps/JukaHub/data/ps2-vulkan-probe");
+
+    for (i = 0; i < n; i++) {
+        for (k = 0; k < (int)(sizeof suffix / sizeof suffix[0]); k++) {
+            char probe[700];
+            copyTrunc(probe, sizeof probe, candidates[i]);
+            catTrunc(probe, sizeof probe, suffix[k]);
+            if (!fileReadable(probe)) continue;
+            copyTrunc(dirOut, dirCap, candidates[i]);
+            copyTrunc(libOut, libCap, probe);
+            {
+                char icd[700];
+                copyTrunc(icd, sizeof icd, candidates[i]);
+                catTrunc(icd, sizeof icd, "/img_icd.json");
+                if (fileReadable(icd)) copyTrunc(icdOut, icdCap, icd);
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    int vulkanOnly = 0, measureStaged = 0;
+    const char *stagedDirArg = NULL;
+    char stagedDir[600], stagedLib[700], stagedIcd[700];
+    int i;
+
+    for (i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--vulkan-only") == 0)
+            vulkanOnly = 1;
+        else if (strcmp(argv[i], "--staged") == 0)
+            measureStaged = 1;
+        else if (strcmp(argv[i], "--staged-dir") == 0 && i + 1 < argc)
+            stagedDirArg = argv[++i];
+    }
+
+    /* --staged-dir names a folder; ANDROIDPAK_STAGED_VULKAN_DIR is the same
+     * choice for a script that then runs the probe without arguments. */
+    if (!stagedDirArg) stagedDirArg = getenv("ANDROIDPAK_STAGED_VULKAN_DIR");
+
+    printf(VK_TAG "Vulkan readiness probe\n");
+    printf(VK_TAG "  device: %s\n", apak_device() ? apak_device()->model : "(unknown)");
+    probeRun(NULL, NULL, vulkanOnly);
+
+    if (!findStaged(stagedDirArg, stagedDir, sizeof stagedDir, stagedLib, sizeof stagedLib, stagedIcd,
+                    sizeof stagedIcd)) {
+        if (measureStaged)
+            printf(VK_TAG "  staged loader: none found (data/ps2-vulkan-probe has no libvulkan.so[.1])\n");
+        return 0;
+    }
+    if (!measureStaged) {
+        printf(VK_TAG "  staged loader: %s (pass --staged to measure it too)\n", stagedDir);
+        return 0;
+    }
+    /* The staged package is a loader and the ICD manifest that goes with it:
+     * the manifest is what makes the PowerVR driver visible to it. An explicit
+     * VK_ICD_FILENAMES stays the caller's. */
+    if (stagedIcd[0] && (!getenv("VK_ICD_FILENAMES") || !*getenv("VK_ICD_FILENAMES")))
+        setenv("VK_ICD_FILENAMES", stagedIcd, 0);
+    printf("\n");
+    printf(VK_TAG "second pass: staged loader\n");
+    printf(VK_TAG "  folder: %s\n", stagedDir);
+    if (stagedIcd[0]) printf(VK_TAG "  ICD manifest: %s\n", stagedIcd);
+    probeRun(stagedLib, "staged", vulkanOnly);
     return 0;
 }

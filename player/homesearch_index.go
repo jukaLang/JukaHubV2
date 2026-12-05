@@ -249,8 +249,7 @@ func homeSearchCatalog() []homeSearchEntry {
 		{title: "Chat", where: "Apps", icon: "chat", keys: "chat messages ai assistant discord groq", scene: "Chat"},
 		{title: "Browser", where: "Apps", icon: "browser", keys: "browser web internet www website pages", open: openBrowserHome},
 		{title: "Browser settings", where: "Settings", icon: "browser", keys: "browser search engine default engine home page homepage start page google duckduckgo bing startpage", open: brwOpenSettings},
-		{title: "Synth", where: "Apps", icon: "synth", keys: "synth synthesizer music maker beat beats drum machine groovebox sequencer piano keyboard instrument make music hum", scene: synthSceneName},
-		{title: "Pads", where: "Apps", icon: "pads", keys: "pads pad sampler sample samples sequencer drum pads mpc beat beats chop slice slices loop loops song grainbrick music maker", scene: padsSceneName},
+		{title: "Synth", where: "Apps", icon: "synth", keys: "synth synthesizer music maker beat beats drum machine groovebox sequencer piano keyboard instrument make music hum pads pad sampler sample samples drum pads mpc chop slice slices loop loops song grainbrick", scene: synthSceneName},
 		{title: "JukaLand", where: "Games", icon: "gamepad", keys: "jukaland game sandbox craft blocks", scene: "JukaLand"},
 		{title: "Apps", where: "Apps", icon: "apps", keys: "apps applications launcher programs", scene: "Apps"},
 		{title: "App Center", where: "Apps", icon: "apps", keys: "app center app store trimui apps install update roll back crossmix koreader ritder screen recorder trimui drop gamepad bluetooth pad", open: func(c *Config) { acOpenCenter(c, "") }},
@@ -307,7 +306,7 @@ func homeSearchStoreEntries() []homeSearchEntry {
 	}
 	// Ubuntu's arm64 programs on the handheld (linuxpkg_ui.go): only there.
 	if linuxPkgSupported() {
-		entries = append(entries, homeSearchEntry{title: "Linux packages", where: "Tools", icon: "packages", keys: "linux packages apt apt-get install ubuntu debian deb python python3 perl git curl htop nano rsync ssh nmap john aircrack sqlite programs command line", open: linuxPkgOpenScreen})
+		entries = append(entries, homeSearchEntry{title: "Linux packages", where: "Tools", icon: "packages", keys: "linux packages apt apt-get install ubuntu debian deb python python3 perl git curl htop nano rsync ssh nmap john aircrack sqlite programs command line wget unzip zip jq 7zip tmux ncdu ripgrep fd-find fdfind bat batcat aria2", open: linuxPkgOpenScreen})
 	}
 	// Java programs and JukaHub's own Java (javaui.go).
 	entries = append(entries, homeSearchEntry{title: "Java", where: "Tools", icon: "java", keys: "java jar jre jdk javac jshell temurin openjdk adoptium jvm run jar file java program class source hello world", open: javaOpenScreen})

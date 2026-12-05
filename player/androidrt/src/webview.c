@@ -34,6 +34,7 @@ struct ApakWebView {
     char error[WV_TITLE_MAX];
     int hasHtml;
     int dirty;                /* a render is wanted                         */
+    int fresh;                /* the next request must not reuse a page     */
     int stopped;
     int scroll;
 
@@ -130,11 +131,13 @@ void apak_wvLoadUrl(ApakWebView *wv, const char *url) {
     wv->error[0] = '\0';
     if (!url || !*url) {
         snprintf(wv->error, sizeof wv->error, "loadUrl(\"\") — there is no address to open");
+        wv->fresh = 1;
         wv->dirty = 1;
         return;
     }
     snprintf(wv->url, sizeof wv->url, "%s", url);
     wvHistoryPush(wv, url);
+    wv->fresh = 1;
     wv->dirty = 1;
 }
 
@@ -159,6 +162,7 @@ void apak_wvLoadData(ApakWebView *wv, const char *html, const char *baseUrl) {
     } else {
         wv->base[0] = '\0';
     }
+    wv->fresh = 1;
     wv->dirty = 1;
 }
 
@@ -178,6 +182,7 @@ void apak_wvGoBack(ApakWebView *wv) {
     wv->html[0] = '\0';
     wv->scroll = 0;
     snprintf(wv->url, sizeof wv->url, "%s", wv->histUrl[wv->histAt]);
+    wv->fresh = 1;
     wv->dirty = 1;
 }
 
@@ -188,12 +193,14 @@ void apak_wvGoForward(ApakWebView *wv) {
     wv->html[0] = '\0';
     wv->scroll = 0;
     snprintf(wv->url, sizeof wv->url, "%s", wv->histUrl[wv->histAt]);
+    wv->fresh = 1;
     wv->dirty = 1;
 }
 
 void apak_wvReload(ApakWebView *wv) {
     if (!wv) return;
     wv->stopped = 0;
+    wv->fresh = 1; /* a reload asks the server again */
     wv->dirty = 1; /* a reload keeps the address, scroll and history */
 }
 
@@ -260,6 +267,8 @@ static int wvWriteRequest(ApakWebView *wv, int w, int h) {
     wvField(f, "", wv->url);
     fprintf(f, "%d\n", wv->hasHtml ? 1 : 0);
     wvField(f, "", wv->base);
+    /* 1: the host must ask the server, not reuse the page it already has. */
+    fprintf(f, "%d\n", wv->fresh ? 1 : 0);
     fclose(f);
     if (wv->hasHtml) {
         if (!wvPath(html, sizeof html, "req.html")) return 0;
@@ -275,6 +284,7 @@ static int wvWriteRequest(ApakWebView *wv, int w, int h) {
         remove(tmp);
         return 0;
     }
+    wv->fresh = 0; /* the request out carries it; a later scroll does not */
     return 1;
 }
 

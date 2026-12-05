@@ -43,8 +43,8 @@
 extern struct tm *localtime_r(const time_t *, struct tm *);
 extern struct tm *gmtime_r(const time_t *, struct tm *);
 extern char *strptime(const char *, const char *, struct tm *);
+#include "jregex.h"
 #if !defined(_WIN32)
-#include <regex.h>
 #include <dirent.h>
 #include <ifaddrs.h>
 #include <net/if.h>
@@ -6504,6 +6504,87 @@ static int jsetReserve(jset *s, size_t want) {
     s->cap = cap;
     return 1;
 }
+/* ── the Collection methods that take *any* Collection ─────────────────
+ * addAll/removeAll/retainAll/containsAll/toArray accept whatever Collection
+ * the app passes — its own ArrayList or HashSet, or a Collections wrapper,
+ * which hands back the same object — so the source is walked through the same
+ * iterator()/hasNext()/next() its own code uses instead of matched by class. */
+typedef struct {
+    ApakJObject **items;
+    size_t count, cap;
+} jcoll;
+
+static void jcollClear(jcoll *c) {
+    size_t i;
+    for (i = 0; i < c->count; i++) apak_jniRelease(c->items[i]);
+    free(c->items);
+    c->items = NULL;
+    c->count = c->cap = 0;
+}
+
+static int jcollPush(jcoll *c, ApakJObject *v) {
+    ApakJObject **grown;
+    size_t cap;
+    if (c->count == c->cap) {
+        cap = c->cap ? c->cap * 2 : 8;
+        grown = realloc(c->items, cap * sizeof *grown);
+        if (!grown) return 0;
+        c->items = grown;
+        c->cap = cap;
+    }
+    c->items[c->count++] = apak_jniRetain(v);
+    return 1;
+}
+
+/* Every item of a Collection, retained; the caller frees with jcollClear. A
+ * null source, or one that answers no iterator(), is an empty collection —
+ * what Java's own code would get from an empty one, never a crash. */
+static void jcollRead(ApakJCall *c, ApakJObject *coll, jcoll *out) {
+    ApakJValue v;
+    ApakJObject *it;
+    memset(out, 0, sizeof *out);
+    if (!coll) return;
+    memset(&v, 0, sizeof v);
+    /* apak_jniCallMethod answers 0 on success and -1 when the member is not
+     * there, so every ask below is a `< 0` failure test, not a truthiness one. */
+    if (apak_jniCallMethod(c->env, coll, "iterator", "()Ljava/util/Iterator;", NULL, &v) < 0 || !v.l)
+        return;
+    it = v.l;
+    for (;;) {
+        ApakJValue has, next;
+        memset(&has, 0, sizeof has);
+        if (apak_jniCallMethod(c->env, it, "hasNext", "()Z", NULL, &has) < 0 || !has.z) break;
+        memset(&next, 0, sizeof next);
+        if (apak_jniCallMethod(c->env, it, "next", "()Ljava/lang/Object;", NULL, &next) < 0 || !next.l) break;
+        if (!jcollPush(out, next.l)) break;
+    }
+}
+
+/* Collection.toArray(), or toArray(T[] ) when `into` is the caller's array and
+ * it has room: Java fills that array and leaves the element after the last one
+ * null, and allocates a new Object[] otherwise (it never answers an array that
+ * is too short). */
+static ApakJObject *jcollArray(ApakJCall *c, ApakJObject *self, ApakJObject *into) {
+    jcoll src;
+    ApakJObject *arr = into;
+    int32_t cap = 0, len = 0;
+    char type = 0;
+    size_t i;
+    jcollRead(c, self, &src);
+    if (arr) {
+        (void)apak_jniArrayData(arr, &cap, &type);
+        if (type != 'L' || cap < (int32_t)src.count) arr = NULL;
+    }
+    if (!arr) arr = apak_jniNewArray('L', (int32_t)src.count, "java/lang/Object");
+    if (arr) {
+        (void)apak_jniArrayData(arr, &len, &type);
+        for (i = 0; i < src.count && (int32_t)i < len; i++) apak_jniArraySet(arr, (int32_t)i, src.items[i]);
+        if ((int32_t)src.count < len) apak_jniArraySet(arr, (int32_t)src.count, NULL);
+    }
+    jcollClear(&src);
+    return arr;
+}
+
 IMPL(hashset_init) {
     (void)c;
     jsetOf(c->self);
@@ -6592,6 +6673,93 @@ IMPL(hashset_has_next) {
     jset *s = it && it->set ? jsetOf(it->set) : NULL;
     RETZ(s && it->at < s->count);
 }
+/* new HashSet(collection), and the Set methods that take a Collection. Each one
+ * goes through the set's own add/remove so the receiver still de-duplicates. */
+IMPL(hashset_initColl) {
+    jcoll src;
+    jset *s = jsetOf(c->self);
+    size_t i;
+    jcollRead(c, ARG(0), &src);
+    if (s)
+        for (i = 0; i < src.count; i++) {
+            if (jsetIndex(s, src.items[i]) >= 0) continue;
+            if (!jsetReserve(s, s->count + 1)) break;
+            s->items[s->count++] = apak_jniRetain(src.items[i]);
+        }
+    jcollClear(&src);
+}
+IMPL(hashset_addAll) {
+    jcoll src;
+    jset *s = jsetOf(c->self);
+    size_t i;
+    int changed = 0;
+    jcollRead(c, ARG(0), &src);
+    if (s)
+        for (i = 0; i < src.count; i++) {
+            if (jsetIndex(s, src.items[i]) >= 0) continue;
+            if (!jsetReserve(s, s->count + 1)) break;
+            s->items[s->count++] = apak_jniRetain(src.items[i]);
+            changed = 1;
+        }
+    jcollClear(&src);
+    RETZ(changed);
+}
+IMPL(hashset_removeAll) {
+    jcoll src;
+    jset *s = jsetOf(c->self);
+    size_t i;
+    int changed = 0;
+    jcollRead(c, ARG(0), &src);
+    for (i = 0; s && i < src.count; i++) {
+        int at = jsetIndex(s, src.items[i]);
+        if (at < 0) continue;
+        apak_jniRelease(s->items[at]);
+        memmove(&s->items[at], &s->items[at + 1], (s->count - (size_t)at - 1) * sizeof *s->items);
+        s->count--;
+        changed = 1;
+    }
+    jcollClear(&src);
+    RETZ(changed);
+}
+IMPL(hashset_retainAll) {
+    jcoll keep;
+    jset *s = jsetOf(c->self);
+    size_t i;
+    int changed = 0;
+    jcollRead(c, ARG(0), &keep);
+    for (i = s ? s->count : 0; i-- > 0;) {
+        size_t k;
+        int found = 0;
+        for (k = 0; k < keep.count; k++)
+            if (jsetSame(s->items[i], keep.items[k])) {
+                found = 1;
+                break;
+            }
+        if (found) continue;
+        apak_jniRelease(s->items[i]);
+        memmove(&s->items[i], &s->items[i + 1], (s->count - i - 1) * sizeof *s->items);
+        s->count--;
+        changed = 1;
+    }
+    jcollClear(&keep);
+    RETZ(changed);
+}
+IMPL(hashset_containsAll) {
+    jcoll src;
+    jset *s = jsetOf(c->self);
+    size_t i;
+    int all = 1;
+    jcollRead(c, ARG(0), &src);
+    for (i = 0; i < src.count; i++)
+        if (jsetIndex(s, src.items[i]) < 0) {
+            all = 0;
+            break;
+        }
+    jcollClear(&src);
+    RETZ(all);
+}
+IMPL(hashset_toArray) { RETO(jcollArray(c, c->self, NULL)); }
+IMPL(hashset_toArrayInto) { RETO(jcollArray(c, c->self, ARG(0))); }
 #define M(n, s, f) { n, s, 0, f }
 #define END { NULL, NULL, 0, NULL }
 static const ApakJMethodDef kByteArrayOutputStream[] = {
@@ -6772,8 +6940,14 @@ static const ApakJMethodDef kPrintWriter[] = {
 };
 static const ApakJMethodDef kHashSet[] = {
     M("<init>", "()V", hashset_init), M("<init>", "(I)V", hashset_init),
-    M("<init>", "(IF)V", hashset_init),
+    M("<init>", "(IF)V", hashset_init), M("<init>", "(Ljava/util/Collection;)V", hashset_initColl),
     M("add", "(Ljava/lang/Object;)Z", hashset_add),
+    M("addAll", "(Ljava/util/Collection;)Z", hashset_addAll),
+    M("removeAll", "(Ljava/util/Collection;)Z", hashset_removeAll),
+    M("retainAll", "(Ljava/util/Collection;)Z", hashset_retainAll),
+    M("containsAll", "(Ljava/util/Collection;)Z", hashset_containsAll),
+    M("toArray", "()[Ljava/lang/Object;", hashset_toArray),
+    M("toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", hashset_toArrayInto),
     M("contains", "(Ljava/lang/Object;)Z", hashset_contains),
     M("remove", "(Ljava/lang/Object;)Z", hashset_remove),
     M("clear", "()V", hashset_clear), M("size", "()I", hashset_size),
@@ -7388,9 +7562,138 @@ IMPL(list_iter_remove) {
     M("toString", "()Ljava/lang/String;", sb_toString), END
 static const ApakJMethodDef kStringBuilder[] = { SB_MEMBERS("java/lang/StringBuilder") };
 static const ApakJMethodDef kStringBuffer[] = { SB_MEMBERS("java/lang/StringBuffer") };
+/* new ArrayList(collection), and the List methods that take a Collection.
+ * addAll appends in the source's own order; removeAll and retainAll compare
+ * with jsetSame, so an equal-but-distinct String or boxed value is the element
+ * Java would remove. */
+IMPL(list_initColl) {
+    jcoll src;
+    jlist *l = jlistOf(c->self);
+    size_t i;
+    jcollRead(c, ARG(0), &src);
+    if (l)
+        for (i = 0; i < src.count; i++) {
+            if (!jlistReserve(l, l->count + 1)) break;
+            l->items[l->count++] = apak_jniRetain(src.items[i]);
+        }
+    jcollClear(&src);
+}
+IMPL(list_addAll) {
+    jcoll src;
+    jlist *l = jlistOf(c->self);
+    size_t i;
+    int added = 0;
+    jcollRead(c, ARG(0), &src);
+    if (l)
+        for (i = 0; i < src.count; i++) {
+            if (!jlistReserve(l, l->count + 1)) break;
+            l->items[l->count++] = apak_jniRetain(src.items[i]);
+            added++;
+        }
+    jcollClear(&src);
+    RETZ(added > 0);
+}
+IMPL(list_addAllAt) {
+    jcoll src;
+    jlist *l = jlistOf(c->self);
+    int32_t at = c->args[0].i;
+    size_t i;
+    int added = 0;
+    jcollRead(c, ARG(1), &src);
+    if (!l || at < 0 || (size_t)at > l->count) {
+        jcollClear(&src);
+        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "ArrayList.addAll(index, collection)");
+        return;
+    }
+    for (i = 0; i < src.count; i++) {
+        size_t put = (size_t)at + i;
+        int32_t len;
+        if (!jlistReserve(l, l->count + 1)) break;
+        len = (int32_t)put;
+        memmove(&l->items[len + 1], &l->items[len], (l->count - put) * sizeof *l->items);
+        l->items[len] = apak_jniRetain(src.items[i]);
+        l->count++;
+        added++;
+    }
+    jcollClear(&src);
+    RETZ(added > 0);
+}
+IMPL(list_removeAll) {
+    jcoll src;
+    jlist *l = jlistOf(c->self);
+    size_t i;
+    int changed = 0;
+    jcollRead(c, ARG(0), &src);
+    for (i = 0; l && i < src.count; i++) {
+        int at = jlistIndex(l, src.items[i]);
+        if (at < 0) continue;
+        apak_jniRelease(jlistDetach(l, (size_t)at));
+        changed = 1;
+    }
+    jcollClear(&src);
+    RETZ(changed);
+}
+IMPL(list_retainAll) {
+    jcoll keep;
+    jlist *l = jlistOf(c->self);
+    size_t i;
+    int changed = 0;
+    jcollRead(c, ARG(0), &keep);
+    for (i = l ? l->count : 0; i-- > 0;) {
+        size_t k;
+        int found = 0;
+        for (k = 0; k < keep.count; k++)
+            if (jsetSame(l->items[i], keep.items[k])) {
+                found = 1;
+                break;
+            }
+        if (found) continue;
+        apak_jniRelease(jlistDetach(l, i));
+        changed = 1;
+    }
+    jcollClear(&keep);
+    RETZ(changed);
+}
+IMPL(list_containsAll) {
+    jcoll src;
+    jlist *l = jlistOf(c->self);
+    size_t i;
+    int all = 1;
+    jcollRead(c, ARG(0), &src);
+    for (i = 0; i < src.count; i++)
+        if (jlistIndex(l, src.items[i]) < 0) {
+            all = 0;
+            break;
+        }
+    jcollClear(&src);
+    RETZ(all);
+}
+IMPL(list_lastIndexOf) {
+    jlist *l = jlistOf(c->self);
+    size_t i;
+    if (l)
+        for (i = l->count; i-- > 0;)
+            if (jsetSame(l->items[i], ARG(0))) {
+                RETI((int32_t)i);
+                return;
+            }
+    RETI(-1);
+}
+IMPL(list_toArray) { RETO(jcollArray(c, c->self, NULL)); }
+IMPL(list_toArrayInto) { RETO(jcollArray(c, c->self, ARG(0))); }
+
 static const ApakJMethodDef kArrayList[] = {
     M("<init>", "()V", list_init), M("<init>", "(I)V", list_initCap),
+    M("<init>", "(Ljava/util/Collection;)V", list_initColl),
     M("add", "(Ljava/lang/Object;)Z", list_add),
+    M("addAll", "(Ljava/util/Collection;)Z", list_addAll),
+    M("addAll", "(ILjava/util/Collection;)Z", list_addAllAt),
+    M("removeAll", "(Ljava/util/Collection;)Z", list_removeAll),
+    M("retainAll", "(Ljava/util/Collection;)Z", list_retainAll),
+    M("containsAll", "(Ljava/util/Collection;)Z", list_containsAll),
+    M("lastIndexOf", "(Ljava/lang/Object;)I", list_lastIndexOf),
+    M("toArray", "()[Ljava/lang/Object;", list_toArray),
+    M("toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", list_toArrayInto),
     M("add", "(ILjava/lang/Object;)V", list_addAt),
     M("get", "(I)Ljava/lang/Object;", list_get),
     M("set", "(ILjava/lang/Object;)Ljava/lang/Object;", list_set),
@@ -7964,10 +8267,72 @@ IMPL(hmapiter_remove) {
     }
     it->hasLast = 0;
 }
+/* new HashMap(map) and Map.putAll: every entry of the source map goes through
+ * its entrySet() iterator, so a HashMap, a LinkedHashMap or a Properties all
+ * copy the same way, and a replaced value follows put()'s rules. */
+static void hmapCopyFrom(ApakJCall *c, hmap *dst, ApakJObject *src) {
+    ApakJValue v;
+    ApakJObject *set, *it;
+    if (!dst || !src) return;
+    memset(&v, 0, sizeof v);
+    if (apak_jniCallMethod(c->env, src, "entrySet", "()Ljava/util/Set;", NULL, &v) < 0 || !v.l) return;
+    set = v.l;
+    memset(&v, 0, sizeof v);
+    if (apak_jniCallMethod(c->env, set, "iterator", "()Ljava/util/Iterator;", NULL, &v) < 0 || !v.l)
+        return;
+    it = v.l;
+    for (;;) {
+        ApakJValue has, ent, k, val;
+        ApakJObject *e;
+        ApakJObject *old;
+        memset(&has, 0, sizeof has);
+        if (apak_jniCallMethod(c->env, it, "hasNext", "()Z", NULL, &has) < 0 || !has.z) break;
+        memset(&ent, 0, sizeof ent);
+        if (apak_jniCallMethod(c->env, it, "next", "()Ljava/lang/Object;", NULL, &ent) < 0 || !ent.l)
+            break;
+        e = ent.l;
+        memset(&k, 0, sizeof k);
+        memset(&val, 0, sizeof val);
+        (void)apak_jniCallMethod(c->env, e, "getKey", "()Ljava/lang/Object;", NULL, &k);
+        (void)apak_jniCallMethod(c->env, e, "getValue", "()Ljava/lang/Object;", NULL, &val);
+        old = hmapPutPair(dst, k.l, val.l);
+        apak_jniRelease(old); /* put() answers the replaced value; putAll drops it */
+    }
+}
+IMPL(hmap_initMap) { hmapCopyFrom(c, hmapOf(c->self), ARG(0)); }
+IMPL(hmap_putAll) { hmapCopyFrom(c, hmapOf(c->self), ARG(0)); }
+IMPL(hmap_getOrDefault) {
+    hmap *m = hmapOf(c->self);
+    size_t at = 0;
+    ApakJObject *v;
+    if (!m || !hmapFind(m, ARG(0), hmapHash(ARG(0)), &at)) {
+        RETO(ARG(1));
+        return;
+    }
+    v = m->slots[at].value;
+    RETO(v ? v : ARG(1));
+}
+IMPL(hmap_putIfAbsent) {
+    hmap *m = hmapOf(c->self);
+    size_t at = 0;
+    if (!m) {
+        RETO(NULL);
+        return;
+    }
+    if (hmapFind(m, ARG(0), hmapHash(ARG(0)), &at) && m->slots[at].value) {
+        RETO(m->slots[at].value);
+        return;
+    }
+    RETO(hmapPutPair(m, ARG(0), ARG(1)));
+}
+
 static const ApakJMethodDef kHashMap[] = {
     M("<init>", "()V", hmap_init), M("<init>", "(I)V", hmap_initCap),
-    M("<init>", "(IF)V", hmap_initCap),
+    M("<init>", "(IF)V", hmap_initCap), M("<init>", "(Ljava/util/Map;)V", hmap_initMap),
     M("put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", hmap_put),
+    M("putAll", "(Ljava/util/Map;)V", hmap_putAll),
+    M("putIfAbsent", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", hmap_putIfAbsent),
+    M("getOrDefault", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", hmap_getOrDefault),
     M("get", "(Ljava/lang/Object;)Ljava/lang/Object;", hmap_get),
     M("remove", "(Ljava/lang/Object;)Ljava/lang/Object;", hmap_remove),
     M("containsKey", "(Ljava/lang/Object;)Z", hmap_hasKey),
@@ -8252,20 +8617,76 @@ static int strLiteralSep(const uint16_t *sep, size_t sn) {
     }
     return 1;
 }
+static void splitPush(char ***list, int *n, int *cap, const char *s, int len) {
+    char *buf;
+    if (len < 0) len = 0;
+    if (*n == *cap) {
+        *cap = *cap ? *cap * 2 : 8;
+        *list = realloc(*list, (size_t)*cap * sizeof **list);
+    }
+    buf = malloc((size_t)len + 1);
+    if (len) memcpy(buf, s, (size_t)len);
+    buf[len] = 0;
+    (*list)[(*n)++] = buf;
+}
+
+/* String.split is Pattern.split: Java's element rules (no leading empty piece
+ * for a zero-width match at the start, trailing empties trimmed at limit 0)
+ * over the same engine Pattern uses, so "a.b".split("\\.") is two pieces. */
+static ApakJObject *strSplitRegex(ApakJCall *c, const uint16_t *sep, size_t sn, int32_t limit) {
+    ApakJObject *patObj = strNewUnits(sep, sn);
+    const char *rx = patObj ? apak_jniStringUtf(patObj) : NULL;
+    const char *inp = apak_jniStringUtf(c->self);
+    char err[160];
+    int at = 0, *caps, ncaps, pos = 0, index = 0, i, len, limited;
+    char **pieces = NULL;
+    int np = 0, cap = 0;
+    JreProg *prog;
+    ApakJObject *arr;
+    if (!inp) inp = "";
+    len = (int)strlen(inp);
+    prog = jreCompile(rx ? rx : "", 0, err, sizeof err, &at);
+    if (!prog) {
+        char msg[320];
+        snprintf(msg, sizeof msg, "%s near index %d\n%s", err, at, rx ? rx : "");
+        apak_jniThrow(c->env, "java/util/regex/PatternSyntaxException", msg);
+        return NULL;
+    }
+    if (len == 0) {
+        jreFree(prog);
+        arr = apak_jniNewArray('L', 1, "java/lang/String");
+        if (arr) apak_jniArraySet(arr, 0, strNewUnits(NULL, 0));
+        return arr;
+    }
+    limited = limit > 0;
+    ncaps = 2 * (jreGroupCount(prog) + 1);
+    caps = malloc((size_t)ncaps * sizeof *caps);
+    while (caps && (!limited || np < limit - 1)) {
+        if (jreExec(prog, inp, pos, JRE_FIND, caps) != 1) break;
+        if (index == 0 && caps[0] == 0 && caps[1] == 0) { pos = 1; continue; }
+        splitPush(&pieces, &np, &cap, inp + index, caps[0] - index);
+        index = caps[1];
+        pos = caps[1] > caps[0] ? caps[1] : caps[1] + 1;
+    }
+    if (!limited || np < limit) splitPush(&pieces, &np, &cap, inp + index, len - index);
+    if (limit == 0) /* Java drops trailing empty pieces unless the limit is negative */
+        while (np > 0 && pieces[np - 1][0] == 0) np--;
+    arr = apak_jniNewArray('L', (int32_t)np, "java/lang/String");
+    for (i = 0; arr && i < np; i++) apak_jniArraySet(arr, (int32_t)i, apak_jniNewString(pieces[i]));
+    while (np > 0) free(pieces[--np]);
+    free(pieces);
+    free(caps);
+    jreFree(prog);
+    return arr;
+}
+
 static ApakJObject *strSplitBuild(ApakJCall *c, const uint16_t *sep, size_t sn, int32_t limit) {
     const uint16_t *src = apak_jniStringChars(c->self);
     int32_t n = apak_jniStringLength(c->self);
     const uint16_t **starts = NULL;
     size_t *lens = NULL, cap = 8, count = 0, i, at;
     ApakJObject *arr;
-    if (!strLiteralSep(sep, sn)) {
-        apak_jniLogOnce("String.split.regex",
-                        "String.split() with a regular expression is not supported: this runtime "
-                        "splits on a literal separator only");
-        apak_jniThrow(c->env, "java/lang/UnsupportedOperationException",
-                      "String.split: regular expressions are not supported");
-        return NULL;
-    }
+    if (!strLiteralSep(sep, sn)) return strSplitRegex(c, sep, sn, limit);
     if (n <= 0) {
         arr = apak_jniNewArray('L', 1, "java/lang/String");
         if (arr) apak_jniArraySet(arr, 0, strNewUnits(NULL, 0));
@@ -11996,202 +12417,297 @@ IMPL(tok_count) {
     while(t->pos<t->len){ cnt++; while(t->pos<t->len && !strchr(t->delim,t->s[t->pos])) t->pos++; tokSkip(t); }
     t->pos=save; RETI(cnt);
 }
-#if !defined(_WIN32)
-typedef struct { regex_t re; int valid; char *pattern; int flags; } PatState;
-typedef struct { regex_t *re; char *input; regmatch_t *pm; size_t nmatch; int pos; int found; int last_so; int last_eo; } MatState;
-static void freePat(void *p){ PatState *s=p; if(s){ if(s->valid) regfree(&s->re); free(s->pattern); free(s);} }
-static void freeMat(void *p){ MatState *m=p; if(m){ free(m->input); free(m->pm); free(m);} }
-static PatState *patState(ApakJObject *o){ return (PatState*)apak_jniPayload(o); }
-static MatState *matState(ApakJObject *o){ return (MatState*)apak_jniPayload(o); }
+/* java.util.regex: Pattern and Matcher over src/jregex.c.
+ *
+ * The host's POSIX regcomp was a different language — no \d \w \s \b, no lazy
+ * quantifiers, no (?:...), no $1 in a replacement — and there is no regcomp on
+ * Windows at all, which is where the real APK's startup stopped. The engine is
+ * the same on every platform, and a pattern that backtracks without bound
+ * answers "no match" instead of hanging the handheld. */
+typedef struct { JreProg *prog; int flags; int refs; } PatState;
+typedef struct { PatState *pat; char *input; int pos; int found; int *caps; int ncaps; } MatState;
+
+static void freePat(void *p) {
+    PatState *s = p;
+    if (!s) return;
+    if (--s->refs <= 0) { jreFree(s->prog); free(s); }
+}
+static void freeMat(void *p) {
+    MatState *m = p;
+    if (!m) return;
+    free(m->input);
+    free(m->caps);
+    if (m->pat) freePat(m->pat);
+    free(m);
+}
+static PatState *patState(ApakJObject *o) { return (PatState*)apak_jniPayload(o); }
+static MatState *matState(ApakJObject *o) { return (MatState*)apak_jniPayload(o); }
+
+static void throwPatternSyntax(ApakJCall *c, const char *pattern, const char *msg, int at) {
+    char buf[320];
+    snprintf(buf, sizeof buf, "%s near index %d\n%s", msg ? msg : "Invalid pattern", at, pattern ? pattern : "");
+    apak_jniThrow(c->env, "java/util/regex/PatternSyntaxException", buf);
+}
+
 IMPL(pat_compile) {
     const char *rx = ARGS(0);
     int flags = (c->nargs > 1) ? c->args[1].i : 0;
-    int cflags = REG_EXTENDED;
-    if (flags & 2) cflags |= REG_ICASE;
-    if (flags & 8) cflags |= REG_NEWLINE;
-    PatState *p = calloc(1, sizeof *p);
-    p->pattern = strdup(rx ? rx : "");
+    char err[160];
+    int at = 0;
+    JreProg *prog = jreCompile(rx ? rx : "", flags, err, sizeof err, &at);
+    PatState *p;
+    ApakJObject *o;
+    if (!prog) { throwPatternSyntax(c, rx, err, at); RETO(NULL); return; }
+    p = calloc(1, sizeof *p);
+    if (!p) { jreFree(prog); RETO(NULL); return; }
+    p->prog = prog;
     p->flags = flags;
-    if (regcomp(&p->re, p->pattern, cflags) != 0) {
-        free(p->pattern); free(p);
-        apak_jniThrow(c->env, "java/lang/IllegalArgumentException", "regex");
-        RETO(NULL); return;
-    }
-    p->valid = 1;
-    ApakJObject *o = apak_jniRetain(apak_jniNewInstance("java/util/regex/Pattern"));
+    p->refs = 1;
+    o = apak_jniRetain(apak_jniNewInstance("java/util/regex/Pattern"));
     apak_jniSetPayload(o, p, freePat);
     RETO(o);
 }
 IMPL(pat_matcher) {
     PatState *p = patState(c->self);
     const char *inp = ARGS(0);
-    if (!p || !p->valid) { RETO(NULL); return; }
-    MatState *m = calloc(1, sizeof *m);
-    m->re = &p->re;
+    MatState *m;
+    ApakJObject *o;
+    if (!p || !p->prog) { RETO(NULL); return; }
+    m = calloc(1, sizeof *m);
+    if (!m) { RETO(NULL); return; }
+    m->ncaps = 2 * (jreGroupCount(p->prog) + 1);
+    m->caps = malloc((size_t)m->ncaps * sizeof *m->caps);
+    if (!m->caps) { free(m); RETO(NULL); return; }
+    m->pat = p;
+    p->refs++;
     m->input = strdup(inp ? inp : "");
-    m->nmatch = p->re.re_nsub + 1;
-    m->pm = calloc(m->nmatch, sizeof *m->pm);
-    m->pos = 0; m->found = 0; m->last_so = -1; m->last_eo = -1;
-    ApakJObject *o = apak_jniRetain(apak_jniNewInstance("java/util/regex/Matcher"));
+    m->pos = 0;
+    m->found = 0;
+    o = apak_jniRetain(apak_jniNewInstance("java/util/regex/Matcher"));
     apak_jniSetPayload(o, m, freeMat);
     RETO(o);
 }
-IMPL(pat_pattern) { PatState *p = patState(c->self); RETS(p && p->pattern ? p->pattern : ""); }
+IMPL(pat_pattern) { PatState *p = patState(c->self); RETS(p && p->prog ? jrePattern(p->prog) : ""); }
 IMPL(pat_flags) { PatState *p = patState(c->self); RETI(p ? p->flags : 0); }
+IMPL(pat_matchesStatic) {   /* Pattern.matches(regex, input): compile, match whole, discard */
+    const char *rx = ARGS(0);
+    const char *inp = ARGS(1);
+    char err[160];
+    int at = 0, *caps, r, n;
+    JreProg *prog = jreCompile(rx ? rx : "", 0, err, sizeof err, &at);
+    if (!prog) { throwPatternSyntax(c, rx, err, at); RETZ(0); return; }
+    n = 2 * (jreGroupCount(prog) + 1);
+    caps = malloc((size_t)n * sizeof *caps);
+    r = caps ? jreExec(prog, inp ? inp : "", 0, JRE_MATCHES, caps) : 0;
+    free(caps);
+    jreFree(prog);
+    RETZ(r == 1);
+}
+IMPL(pat_quote) {   /* Pattern.quote: \Q...\E, which the engine reads literally */
+    const char *s = ARGS(0);
+    size_t n = strlen(s ? s : "");
+    char *buf = malloc(n + 5);
+    if (!buf) { RETO(NULL); return; }
+    memcpy(buf, "\\Q", 2);
+    if (n) memcpy(buf + 2, s, n);
+    memcpy(buf + 2 + n, "\\E", 3);
+    RETS(buf);
+    free(buf);
+}
+
+/* Pattern.split: Java's element rules, including the one that keeps a zero-width
+ * match at the start from producing a leading empty element, and the trailing
+ * empty-string trimming limit 0 asks for. */
+static ApakJObject *patSplit(PatState *p, const char *inp, int limit) {
+    int len, index = 0, pos = 0, n = 0, cap = 0, ncaps, *caps, limited;
+    char **list = NULL;
+    ApakJObject *arr;
+    if (!inp) inp = "";
+    len = (int)strlen(inp);
+    if (!p || !p->prog || len == 0) {
+        const char *one[1] = { "" };
+        return apak_jniNewStringArray(one, 1);
+    }
+    limited = limit > 0;
+    ncaps = 2 * (jreGroupCount(p->prog) + 1);
+    caps = malloc((size_t)ncaps * sizeof *caps);
+    if (!caps) return apak_jniNewStringArray(NULL, 0);
+    while (!limited || n < limit - 1) {
+        if (jreExec(p->prog, inp, pos, JRE_FIND, caps) != 1) break;
+        if (index == 0 && caps[0] == 0 && caps[1] == 0) { pos = 1; continue; }
+        splitPush(&list, &n, &cap, inp + index, caps[0] - index);
+        index = caps[1];
+        pos = caps[1] > caps[0] ? caps[1] : caps[1] + 1;
+    }
+    if (!limited || n < limit) splitPush(&list, &n, &cap, inp + index, len - index);
+    if (limit == 0) while (n > 0 && list[n - 1][0] == 0) n--;
+    arr = apak_jniNewStringArray((const char *const *)list, (size_t)n);
+    while (n > 0) free(list[--n]);
+    free(list);
+    free(caps);
+    return arr;
+}
 IMPL(pat_split) {
     PatState *p = patState(c->self);
-    const char *inp = ARGS(0);
-    if (!p || !p->valid || !inp) { RETO(apak_jniNewStringArray(NULL,0)); return; }
-    char **pieces = NULL; int npieces = 0, cap = 0;
-    size_t inlen = strlen(inp);
-    size_t i = 0;
-    size_t cur = 0;
-    while (cur < inlen) {
-        regmatch_t pm;
-        int rc = regexec(&p->re, inp + cur, 1, &pm, 0);
-        if (rc != 0 || pm.rm_so < 0) break;
-        size_t ms = cur + pm.rm_so;
-        size_t me = cur + pm.rm_eo;
-        if (me == cur && pm.rm_so == 0) { cur++; continue; }
-        if (npieces == cap) { cap = cap ? cap*2 : 8; pieces = realloc(pieces, cap*sizeof*pieces); }
-        size_t plen = ms - i;
-        char *buf = malloc(plen+1); memcpy(buf, inp+i, plen); buf[plen]=0;
-        pieces[npieces++] = buf;
-        i = me;
-        cur = me;
-        if (cur == ms) cur++;
-    }
-    if (npieces == cap) { cap = cap ? cap*2 : 8; pieces = realloc(pieces, cap*sizeof*pieces); }
-    size_t plen = inlen - i;
-    char *buf = malloc(plen+1); memcpy(buf, inp+i, plen); buf[plen]=0;
-    pieces[npieces++] = buf;
-    ApakJObject *arr = apak_jniNewStringArray((const char *const *)pieces, npieces);
-    for (int k=0;k<npieces;k++) free(pieces[k]);
-    free(pieces);
-    RETO(arr);
+    RETO(patSplit(p, ARGS(0), 0));
+}
+IMPL(pat_splitLimit) {
+    PatState *p = patState(c->self);
+    RETO(patSplit(p, ARGS(0), (c->nargs > 1) ? c->args[1].i : 0));
+}
+
+static int matRun(MatState *m, int start, int mode) {
+    int len, r;
+    if (!m || !m->pat || !m->pat->prog) return 0;
+    len = (int)strlen(m->input);
+    if (start < 0 || start > len) { m->found = 0; return 0; }
+    r = jreExec(m->pat->prog, m->input, start, mode, m->caps);
+    if (r != 1) { m->found = 0; return 0; }
+    m->found = 1;
+    return 1;
+}
+static void matAdvance(MatState *m) {
+    m->pos = m->caps[1] > m->caps[0] ? m->caps[1] : m->caps[0] + 1;
 }
 IMPL(mat_find) {
     MatState *m = matState(c->self);
-    if (!m || !m->re || !m->input) { RETZ(0); return; }
-    if (c->nargs > 0) m->pos = c->args[0].i;
-    if (m->pos < 0) m->pos = 0;
-    size_t inlen = strlen(m->input);
-    if ((size_t)m->pos > inlen) { RETZ(0); return; }
-    int rc = regexec(m->re, m->input + m->pos, m->nmatch, m->pm, 0);
-    if (rc == 0 && m->pm[0].rm_so >= 0) {
-        for (size_t i=0;i<m->nmatch;i++) if (m->pm[i].rm_so >= 0) { m->pm[i].rm_so += m->pos; m->pm[i].rm_eo += m->pos; }
-        m->last_so = m->pm[0].rm_so;
-        m->last_eo = m->pm[0].rm_eo;
-        m->found = 1;
-        m->pos = m->last_eo;
-        if (m->last_so == m->last_eo) m->pos++;
-        RETZ(1);
-    } else { m->found = 0; RETZ(0); }
+    int start;
+    if (!m) { RETZ(0); return; }
+    start = (c->nargs > 0) ? c->args[0].i : m->pos;
+    if (!matRun(m, start, JRE_FIND)) { RETZ(0); return; }
+    matAdvance(m);
+    RETZ(1);
 }
 IMPL(mat_matches) {
     MatState *m = matState(c->self);
-    if (!m || !m->re || !m->input) { RETZ(0); return; }
-    int rc = regexec(m->re, m->input, m->nmatch, m->pm, 0);
-    if (rc == 0 && m->pm[0].rm_so == 0 && (size_t)m->pm[0].rm_eo == strlen(m->input)) {
-        m->found = 1; m->last_so = 0; m->last_eo = m->pm[0].rm_eo; m->pos = m->last_eo;
-        RETZ(1);
-    } else { m->found = 0; RETZ(0); }
+    if (!matRun(m, 0, JRE_MATCHES)) { RETZ(0); return; }
+    m->pos = m->caps[1];
+    RETZ(1);
 }
 IMPL(mat_lookingAt) {
     MatState *m = matState(c->self);
-    if (!m || !m->re || !m->input) { RETZ(0); return; }
-    int rc = regexec(m->re, m->input, m->nmatch, m->pm, 0);
-    if (rc == 0 && m->pm[0].rm_so == 0) {
-        m->found = 1; m->last_so = 0; m->last_eo = m->pm[0].rm_eo; m->pos = m->last_eo;
-        RETZ(1);
-    } else { m->found = 0; RETZ(0); }
+    if (!matRun(m, 0, JRE_LOOKING_AT)) { RETZ(0); return; }
+    m->pos = m->caps[1];
+    RETZ(1);
 }
-static void mat_group_str(MatState *m, int g, ApakJCall *c) {
-    if (!m || !m->found || g < 0 || (size_t)g >= m->nmatch || m->pm[g].rm_so < 0) { RETO(NULL); return; }
-    int a = m->pm[g].rm_so, b = m->pm[g].rm_eo;
-    char *buf = malloc(b-a+1); memcpy(buf, m->input+a, b-a); buf[b-a]=0;
-    RETS(buf); free(buf);
+static int matGroupOrThrow(MatState *m, int g, ApakJCall *c) {
+    if (!m || !m->found) {
+        apak_jniThrow(c->env, "java/lang/IllegalStateException", "No match found");
+        return 0;
+    }
+    if (g < 0 || g > jreGroupCount(m->pat->prog)) {
+        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "No group");
+        return 0;
+    }
+    return 1;
 }
 IMPL(mat_group) {
     MatState *m = matState(c->self);
     int g = (c->nargs > 0) ? c->args[0].i : 0;
-    mat_group_str(m, g, c);
+    int a, b;
+    char *buf;
+    if (!matGroupOrThrow(m, g, c)) { RETO(NULL); return; }
+    a = m->caps[2 * g];
+    b = m->caps[2 * g + 1];
+    if (a < 0 || b < a) { RETO(NULL); return; }
+    buf = malloc((size_t)(b - a) + 1);
+    memcpy(buf, m->input + a, (size_t)(b - a));
+    buf[b - a] = 0;
+    RETS(buf);
+    free(buf);
 }
-IMPL(mat_groupCount) { MatState *m = matState(c->self); RETI(m ? (int)m->nmatch - 1 : 0); }
-IMPL(mat_start) { MatState *m = matState(c->self); int g=(c->nargs>0)?c->args[0].i:0; if(!m||g<0||(size_t)g>=m->nmatch||m->pm[g].rm_so<0){RETI(-1);return;} RETI(m->pm[g].rm_so); }
-IMPL(mat_end) { MatState *m = matState(c->self); int g=(c->nargs>0)?c->args[0].i:0; if(!m||g<0||(size_t)g>=m->nmatch||m->pm[g].rm_so<0){RETI(-1);return;} RETI(m->pm[g].rm_eo); }
+IMPL(mat_groupCount) { MatState *m = matState(c->self); RETI(m && m->pat ? jreGroupCount(m->pat->prog) : 0); }
+IMPL(mat_start) {
+    MatState *m = matState(c->self);
+    int g = (c->nargs > 0) ? c->args[0].i : 0;
+    if (!matGroupOrThrow(m, g, c)) { RETI(-1); return; }
+    RETI(m->caps[2 * g] < 0 ? -1 : m->caps[2 * g]);
+}
+IMPL(mat_end) {
+    MatState *m = matState(c->self);
+    int g = (c->nargs > 0) ? c->args[0].i : 0;
+    if (!matGroupOrThrow(m, g, c)) { RETI(-1); return; }
+    RETI(m->caps[2 * g + 1] < 0 ? -1 : m->caps[2 * g + 1]);
+}
 IMPL(mat_reset) {
     MatState *m = matState(c->self);
     if (!m) { RETO(c->self); return; }
     if (c->nargs > 0 && ARG(0)) {
-        free(m->input);
         const char *u = apak_jniStringUtf(ARG(0));
+        free(m->input);
         m->input = strdup(u ? u : "");
     }
-    m->pos = 0; m->found = 0; m->last_so = -1; m->last_eo = -1;
+    m->pos = 0;
+    m->found = 0;
     RETO(c->self);
+}
+IMPL(mat_quoteReplacement) {   /* Matcher.quoteReplacement: escape \ and $ */
+    const char *s = ARGS(0);
+    size_t i, k = 0, n = strlen(s ? s : "");
+    char *buf = malloc(n * 2 + 1);
+    if (!buf) { RETO(NULL); return; }
+    for (i = 0; i < n; i++) {
+        if (s[i] == '\\' || s[i] == '$') buf[k++] = '\\';
+        buf[k++] = s[i];
+    }
+    buf[k] = 0;
+    RETS(buf);
+    free(buf);
+}
+
+/* replaceAll / replaceFirst: the gap, then the expansion, then the gap, and a
+ * zero-width match still inserts its replacement without eating a character. */
+static char *matReplace(MatState *m, const char *repl, int all) {
+    size_t cap, olen = 0, inlen;
+    char *out;
+    int index = 0, pos = 0, groups;
+    if (!m || !m->pat || !m->pat->prog) return NULL;
+    inlen = strlen(m->input);
+    groups = jreGroupCount(m->pat->prog);
+    cap = inlen + 64;
+    out = malloc(cap);
+    if (!out) return NULL;
+    for (;;) {
+        int r = jreExec(m->pat->prog, m->input, pos, JRE_FIND, m->caps);
+        char *piece;
+        int s, e;
+        if (r != 1) break;
+        s = m->caps[0];
+        e = m->caps[1];
+        piece = jreExpandReplacement(repl, m->input, m->caps, groups);
+        while (olen + (size_t)(s - index) + (piece ? strlen(piece) : 0) + 1 > cap) {
+            cap *= 2;
+            out = realloc(out, cap);
+        }
+        memcpy(out + olen, m->input + index, (size_t)(s - index));
+        olen += (size_t)(s - index);
+        if (piece) { memcpy(out + olen, piece, strlen(piece)); olen += strlen(piece); free(piece); }
+        index = e;
+        pos = e > s ? e : e + 1;
+        if (!all) break;
+    }
+    while (olen + (inlen - (size_t)index) + 1 > cap) { cap *= 2; out = realloc(out, cap); }
+    memcpy(out + olen, m->input + index, inlen - (size_t)index);
+    olen += inlen - (size_t)index;
+    out[olen] = 0;
+    m->pos = 0;
+    m->found = 0;
+    return out;
 }
 IMPL(mat_replaceAll) {
     MatState *m = matState(c->self);
-    const char *repl = ARGS(0);
-    if (!m || !m->re || !m->input) { RETS(""); return; }
-    size_t inlen = strlen(m->input);
-    size_t cap = inlen*2+64; if (cap < 64) cap = 64;
-    char *out = malloc(cap); size_t olen = 0;
-    size_t i = 0;
-    regmatch_t *p = malloc(m->nmatch * sizeof *p);
-    while (i < inlen) {
-        int rc = regexec(m->re, m->input + i, m->nmatch, p, 0);
-        if (rc != 0 || p[0].rm_so != 0) {
-            if (olen + 2 >= cap) { cap *= 2; out = realloc(out, cap); }
-            out[olen++] = m->input[i++];
-            out[olen] = 0;
-            continue;
-        }
-        size_t ms = i + p[0].rm_so;
-        size_t me = i + p[0].rm_eo;
-        while (i < ms) { if (olen+2>=cap){cap*=2;out=realloc(out,cap);} out[olen++]=m->input[i++]; }
-        for (const char *r = repl ? repl : ""; *r; r++) { if (olen+2>=cap){cap*=2;out=realloc(out,cap);} out[olen++]=*r; }
-        i = me;
-        if (i == ms) i++;
-    }
-    out[olen] = 0;
+    char *out = matReplace(m, ARGS(0), 1);
+    if (!out) { RETS(m && m->input ? m->input : ""); return; }
     RETS(out);
-    free(out); free(p);
+    free(out);
 }
 IMPL(mat_replaceFirst) {
     MatState *m = matState(c->self);
-    const char *repl = ARGS(0);
-    if (!m || !m->re || !m->input) { RETS(m && m->input ? m->input : ""); return; }
-    size_t inlen = strlen(m->input);
-    size_t cap = inlen*2+64; if (cap < 64) cap = 64;
-    char *out = malloc(cap); size_t olen = 0;
-    size_t i = 0;
-    regmatch_t *p = malloc(m->nmatch * sizeof *p);
-    int done = 0;
-    while (i < inlen) {
-        if (!done) {
-            int rc = regexec(m->re, m->input + i, m->nmatch, p, 0);
-            if (rc == 0 && p[0].rm_so == 0) {
-                size_t ms = i + p[0].rm_so;
-                size_t me = i + p[0].rm_eo;
-                while (i < ms) { if (olen+2>=cap){cap*=2;out=realloc(out,cap);} out[olen++]=m->input[i++]; }
-                for (const char *r = repl ? repl : ""; *r; r++) { if (olen+2>=cap){cap*=2;out=realloc(out,cap);} out[olen++]=*r; }
-                i = me;
-                if (i == ms) i++;
-                done = 1;
-                continue;
-            }
-        }
-        if (olen + 2 >= cap) { cap *= 2; out = realloc(out, cap); }
-        out[olen++] = m->input[i++];
-        out[olen] = 0;
-    }
-    out[olen] = 0;
+    char *out = matReplace(m, ARGS(0), 0);
+    if (!out) { RETS(m && m->input ? m->input : ""); return; }
     RETS(out);
-    free(out); free(p);
+    free(out);
 }
-#endif
 /* function interfaces: class decls with SAM method */
 static void obj_identity(ApakJCall *c); static void obj_first(ApakJCall *c);
 static void class_true(ApakJCall *c); static void obj_null(ApakJCall *c);
@@ -12250,18 +12766,23 @@ static const ApakJMethodDef kStringTokenizer[] = {
     M("countTokens", "()I", tok_count),
     END,
 };
-#if !defined(_WIN32)
 static const ApakJMethodDef kPattern[] = {
     S("compile", "(Ljava/lang/String;)Ljava/util/regex/Pattern;", pat_compile),
     S("compile", "(Ljava/lang/String;I)Ljava/util/regex/Pattern;", pat_compile),
+    S("matches", "(Ljava/lang/String;Ljava/lang/CharSequence;)Z", pat_matchesStatic),
+    S("quote", "(Ljava/lang/String;)Ljava/lang/String;", pat_quote),
     M("matcher", "(Ljava/lang/CharSequence;)Ljava/util/regex/Matcher;", pat_matcher),
     M("pattern", "()Ljava/lang/String;", pat_pattern),
+    M("toString", "()Ljava/lang/String;", pat_pattern),
     M("flags", "()I", pat_flags),
     M("split", "(Ljava/lang/String;)[Ljava/lang/String;", pat_split),
     M("split", "(Ljava/lang/CharSequence;)[Ljava/lang/String;", pat_split),
+    M("split", "(Ljava/lang/String;I)[Ljava/lang/String;", pat_splitLimit),
+    M("split", "(Ljava/lang/CharSequence;I)[Ljava/lang/String;", pat_splitLimit),
     END,
 };
 static const ApakJMethodDef kMatcher[] = {
+    S("quoteReplacement", "(Ljava/lang/String;)Ljava/lang/String;", mat_quoteReplacement),
     M("find", "()Z", mat_find),
     M("find", "(I)Z", mat_find),
     M("matches", "()Z", mat_matches),
@@ -12279,7 +12800,6 @@ static const ApakJMethodDef kMatcher[] = {
     M("replaceFirst", "(Ljava/lang/String;)Ljava/lang/String;", mat_replaceFirst),
     END,
 };
-#endif
 /* ── java.util.TimeZone ──────────────────────────────────────────── */
 typedef struct { char *id; int32_t rawOffset; } Tz;
 static void tzFree(void *p) { if (p) { free(((Tz*)p)->id); free(p); } }
@@ -13499,10 +14019,8 @@ static const ApakJClassDef kBase[] = {
     { "java/util/Stack", "java/util/Vector", kStack, NULL },
     { "java/util/Properties", "java/util/HashMap", kProperties, NULL },
     { "java/util/StringTokenizer", "java/lang/Object", kStringTokenizer, NULL },
-#if !defined(_WIN32)
     { "java/util/regex/Pattern", "java/lang/Object", kPattern, NULL },
     { "java/util/regex/Matcher", "java/lang/Object", kMatcher, NULL },
-#endif
     { "java/util/EmptyStackException", "java/lang/RuntimeException", NULL, NULL },
     { "java/util/function/Function", "java/lang/Object", kFunction, NULL },
     { "java/util/function/BiFunction", "java/lang/Object", kBiFunction, NULL },
@@ -13988,8 +14506,7 @@ static const ApakJClassDef kBase[] = {
     { "java/util/concurrent/FutureTask", "java/lang/Object", kObject, NULL },
     { "java/util/concurrent/Callable", "java/lang/Object", kObject, NULL },
     { "java/util/concurrent/TimeUnit", "java/lang/Enum", kObject, NULL },
-    { "java/util/regex/Pattern", "java/lang/Object", kObject, NULL },
-    { "java/util/regex/Matcher", "java/lang/Object", kObject, NULL },
+    { "java/util/regex/PatternSyntaxException", "java/lang/IllegalArgumentException", kObject, NULL },
     { "java/util/Scanner", "java/lang/Object", kObject, NULL },
     { "java/util/Calendar", "java/lang/Object", kObject, NULL },
     { "java/util/GregorianCalendar", "java/util/Calendar", kObject, NULL },

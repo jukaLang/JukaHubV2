@@ -43,7 +43,7 @@ func TestJukaLandIsReachableUnderBuiltInGames(t *testing.T) {
 		len(lib.Systems[0].Games) != len(builtInLibraryGames) {
 		t.Fatalf("built-in library entries = %+v", lib)
 	}
-	for i, want := range []string{"JukaLand", synthSceneName, padsSceneName, solitaireSceneName} {
+	for i, want := range []string{"JukaLand", synthSceneName, solitaireSceneName} {
 		game := lib.Systems[0].Games[i]
 		builtIn, ok := builtInLibraryGameFor(game)
 		if !ok || builtIn.scene != want || !game.HasArt || !artworkLocalPNG(game.Art) {
@@ -53,7 +53,7 @@ func TestJukaLandIsReachableUnderBuiltInGames(t *testing.T) {
 			t.Errorf("%s has no embedded cover", want)
 		}
 	}
-	for _, game := range lib.Systems[0].Games[4:] {
+	for _, game := range lib.Systems[0].Games[3:] {
 		if builtIn, ok := builtInLibraryGameFor(game); !ok || builtIn.arcade == gameNone || !game.HasArt || !artworkLocalPNG(game.Art) {
 			t.Errorf("arcade game %+v has no PNG cover or no game to start", game)
 		}

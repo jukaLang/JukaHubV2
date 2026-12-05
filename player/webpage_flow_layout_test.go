@@ -124,6 +124,55 @@ func TestWebFlexBasisOverridesWidthAndShorthand(t *testing.T) {
 	}
 }
 
+// The logical sizing family sizes the physical axis this reader draws on: a
+// page's `inline-size` is the width and its `block-size` the height. Google's
+// own stylesheet writes columns that way, so before this it sized nothing.
+// Each spelling is measured against its physical twin on the same page, and
+// the paint boxes must match exactly.
+func TestWebLogicalSizingSizesThePhysicalAxis(t *testing.T) {
+	legibleTestInitFonts(t)
+	boxes := func(css string) [][4]int32 {
+		t.Helper()
+		source := `<style>.a{` + css + `;background:#ff0000}</style>` +
+			`<div class="a">A long line of text that would wrap in a narrow box</div>`
+		layout := parseWebPage(source, "", "https://example.com/").computeLayout(&Config{}, Element{Font: "body"}, 720)
+		var out [][4]int32
+		for _, rect := range layout.Rects {
+			if rect.Color.R == 255 && rect.Color.G == 0 && rect.Color.B == 0 {
+				out = append(out, [4]int32{rect.Rect.X, rect.Rect.Y, rect.Rect.W, rect.Rect.H})
+			}
+		}
+		if len(out) == 0 {
+			t.Fatalf("%s: the box painted nothing", css)
+		}
+		return out
+	}
+	for _, pair := range []struct{ physical, logical string }{
+		{"width:200px", "inline-size:200px"},
+		{"height:60px", "block-size:60px"},
+		{"min-width:150px", "min-inline-size:150px"},
+		{"max-width:150px", "max-inline-size:150px"},
+		{"min-height:40px", "min-block-size:40px"},
+		{"max-height:40px", "max-block-size:40px"},
+	} {
+		want, got := boxes(pair.physical), boxes(pair.logical)
+		if len(want) != len(got) {
+			t.Errorf("%s painted %d boxes, its physical twin %d", pair.logical, len(got), len(want))
+			continue
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Errorf("%s laid out %v, its physical twin %v", pair.logical, got[i], want[i])
+			}
+		}
+	}
+	// A physical declaration beside its logical twin keeps the physical size,
+	// the precedence the logical borders already take.
+	if got, want := boxes("width:240px;inline-size:10px"), boxes("width:240px"); len(got) != len(want) || got[0] != want[0] {
+		t.Errorf("width beside inline-size laid out %v, want the physical %v", got, want)
+	}
+}
+
 func TestWebFlexItemsKeepBackgroundLayersAndVideos(t *testing.T) {
 	legibleTestInitFonts(t)
 	source := `<style>` +

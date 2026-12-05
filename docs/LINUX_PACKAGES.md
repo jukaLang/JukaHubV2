@@ -3,9 +3,10 @@
 Stock TrimUI firmware is a small Linux (kernel 4.9, glibc 2.33) with no
 package manager, no Python and no Perl. **Linux packages** installs Ubuntu
 24.04 ("noble") arm64 programs onto the SD card and runs them there, without
-changing the firmware: Python 3, Perl, git, curl, htop, nano, rsync, the
-OpenSSH client, Nmap, John the Ripper, Aircrack-ng, SQLite, and anything else
-in Ubuntu's `main` and `universe` that works without a desktop or services.
+changing the firmware: Python 3, Perl, git, curl, wget, htop, nano, less, tree,
+jq, ripgrep, fd, bat, rsync, the OpenSSH client, tmux, aria2, unzip and zip,
+7-Zip, ncdu, Nmap, John the Ripper, Aircrack-ng, SQLite, and anything else in
+Ubuntu's `main` and `universe` that works without a desktop or services.
 
 It is available on ARM64 TrimUI handhelds only. On Windows and on a Linux PC,
 `apt` says it is the handheld's package manager (a PC's own `apt` is used
@@ -22,7 +23,10 @@ resolver and unpacking, `_runtime` wrappers, `_cli` commands, `_ui` page,
   updates** / **Update all**, a search with the on-screen keyboard (**Y**), a
   short list of useful programs with one-press install, and what you
   installed, each with **Remove**. Pressing **A** on a package first works out
-  what it would bring in and how big that is.
+  what it would bring in and how big that is. Where Ubuntu's binary has a
+  different name from the package, the row says so — **ripgrep (rg)**, **fd
+  (fdfind)**, **bat (batcat)**, **aria2 (aria2c)**, **7-Zip (7zz)** — because
+  that is the command you type in the Terminal.
 - **Terminal**: `apt update | upgrade | install | remove | autoremove | search
   | show | list --installed | list --upgradable | clean` (see
   [Terminal](TERMINAL.md#apt-linux-packages-on-the-handheld)).

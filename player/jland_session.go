@@ -447,8 +447,13 @@ func jlandNetApplyUpdate(g *jlandGame, up jlandNetUpdate) *jlandGame {
 			jlandNetInstallWorld(next)
 			g = next
 		}
-		if up.worldOnly {
+		// The revision the fresh world is at, world-only answer or not: an
+		// answer still waiting from before it must not put an older block
+		// back (the guard below).
+		if up.world.Rev > jlandNet.rev {
 			jlandNet.rev = up.world.Rev
+		}
+		if up.worldOnly {
 			return g
 		}
 	}
@@ -456,6 +461,12 @@ func jlandNetApplyUpdate(g *jlandGame, up jlandNetUpdate) *jlandGame {
 		return g
 	}
 	for _, e := range up.state.Edits {
+		// An answer that was waiting while the world was re-sent carries
+		// changes the fresh world already has (or newer ones have replaced);
+		// applying it again would undo the host's later work.
+		if e.Rev > 0 && e.Rev <= jlandNet.rev {
+			continue
+		}
 		if e.Tile <= int(jlandAir) {
 			g.applyNetBreak(e.X, e.Y)
 		} else if tile, ok := jlandNetTile(e.Tile); ok {

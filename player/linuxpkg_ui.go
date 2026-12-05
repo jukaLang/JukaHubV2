@@ -29,14 +29,35 @@ const linuxPkgSceneName = "LinuxPackages"
 // Ubuntu's build pulls in a desktop's worth of audio, video and GPU libraries
 // (hundreds of megabytes), and JukaHub already installs a static ffmpeg for
 // itself.
+//
+// Every entry is a real Ubuntu 24.04 "noble" arm64 package in main or
+// universe, and its dependency closure resolves in the package index JukaHub
+// keeps for the handheld with no package from linuxPkgSystem and nothing
+// missing — checked against the arm64 Packages files while the entry was
+// added. Where the program's Ubuntu binary has a different name (rg, fdfind,
+// batcat, aria2c, 7zz) the row's title names it, because that is what is typed
+// in the Terminal. A test pins the list's shape (linuxpkg_popular_test.go).
 var linuxPkgPopular = []struct{ pkg, title, about string }{
 	{"python3", "Python 3", "The Python language; sqlmap and many scripts need it"},
 	{"perl", "Perl", "The Perl language; Nikto needs it"},
 	{"curl", "curl", "Fetch and test web addresses from the command line"},
+	{"wget", "wget", "Download files from the command line; scripts call it"},
 	{"git", "git", "Clone and update code repositories"},
 	{"htop", "htop", "Live processes, CPU and memory (in an SSH session)"},
 	{"nano", "nano", "A simple text editor (in an SSH session)"},
+	{"less", "less", "Page through long files and command output"},
+	{"tree", "tree", "Show a folder and everything under it as a tree"},
+	{"jq", "jq", "Read and filter JSON in the Terminal"},
+	{"ripgrep", "ripgrep (rg)", "Search folders fast for text or a pattern"},
+	{"fd-find", "fd (fdfind)", "Find files by name, quickly"},
+	{"bat", "bat (batcat)", "Read files with line numbers and syntax colour"},
 	{"rsync", "rsync", "Copy and mirror folders, also to and from a PC"},
+	{"aria2", "aria2 (aria2c)", "Resumable downloads; several at once"},
+	{"unzip", "unzip", "Open ZIP archives (ROM sets, saves, releases)"},
+	{"zip", "zip", "Make ZIP archives to copy off the card"},
+	{"7zip", "7-Zip (7zz)", "Open and make 7z, ZIP, RAR and tar archives"},
+	{"ncdu", "ncdu", "What is taking up space on the card"},
+	{"tmux", "tmux", "Keep a session running over SSH and come back to it"},
 	{"openssh-client", "OpenSSH client", "ssh, scp and sftp to other machines"},
 	{"nmap", "Nmap", "Hosts, ports and services on networks you may scan"},
 	{"john", "John the Ripper", "Password audits of hashes you are allowed to test"},

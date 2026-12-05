@@ -5,16 +5,18 @@ package main
 //
 // The Hub keeps its games in a folder named "oldbits" next to the ports folder
 // and installs each one into "<oldbits>/<dir>/<binary>" (OldBits' catalogue
-// states "install": {"dir", "binary", "launcher_name"} for every game). To
-// start one from Games, JukaHub writes a small launcher script per installed
-// game under the ports folder's "OldBits" subfolder — "cd" into the game's
-// folder and run its binary — and lists that script as the game. The launch
-// then goes through the normal port path (ports.go), so a game gets the same
-// screen hand-off, audio pin, pad mapping, log, playtime and in-game menu.
+// states "install": {"dir", "binary", "launcher_name"} for every game). Games →
+// OldBits lists each installed game as a row over its own folder, with its own
+// title and cover, and a press on one opens OldBits Hub: the Hub starts the
+// game the official way, from its own menu, and nothing of the game is run from
+// JukaHub (Juka, 2026-12-04: "we should not launch ports directly but rather
+// run through OldBits Hub officially... so for OldBits games just launch
+// OldBits directly").
 //
-// A subfolder is deliberate: the Ports panel and the stock Ports menu list the
-// top-level .sh scripts, so the games appear in Games → OldBits and nowhere
-// else.
+// An earlier version wrote a launcher script per game into the ports folder's
+// "OldBits" subfolder and started that; oldBitsRemoveLaunchers takes those
+// scripts off the card, and only their readers stay, for a card that still
+// holds one.
 
 import (
 	"context"
@@ -367,32 +369,6 @@ func oldBitsCatalogTitles() map[string]string {
 	return names
 }
 
-// oldBitsLauncherStem is a game's title as a launcher file name: the title
-// with the characters a file name cannot hold removed. The Hub names its own
-// per-game launcher the same way.
-func oldBitsLauncherStem(title string) string {
-	safe := strings.Map(func(r rune) rune {
-		switch r {
-		case '/', '\\', ':', '*', '?', '"', '<', '>', '|', '\n', '\t':
-			return -1
-		}
-		return r
-	}, title)
-	safe = strings.Join(strings.Fields(safe), " ")
-	if safe == "" {
-		safe = "Game"
-	}
-	if len(safe) > 80 {
-		safe = strings.TrimSpace(safe[:80])
-	}
-	return safe
-}
-
-// oldBitsLauncherName is the script's file name for a game.
-func oldBitsLauncherName(title string) string {
-	return oldBitsLauncherPrefix + oldBitsLauncherStem(title) + ".sh"
-}
-
 // oldBitsHubLauncherGenerator finds the Hub's own per-game launcher generator.
 // The Hub ships it in its assets folder and runs it when its menu installs or
 // opens a game; JukaHub runs the same file instead of keeping a copy of the
@@ -442,11 +418,14 @@ func oldBitsGameMissingData(dir string) string {
 // oldBitsGameLaunchProblem is the sentence a launch shows when a game's
 // download did not finish, or "" when the launcher can start it.
 func oldBitsGameLaunchProblem(script string) string {
-	title, ok := oldBitsLauncherGame(script)
-	if !ok {
-		return ""
+	// Games → OldBits rows are the game's own folder now; a card that still
+	// holds one of the launchers an earlier version wrote is read too.
+	title, dir := "", ""
+	if info, err := os.Stat(script); err == nil && info.IsDir() {
+		title, dir = oldBitsGameTitle(filepath.Base(script)), script
+	} else if t, ok := oldBitsLauncherGame(script); ok {
+		title, dir = t, oldBitsLauncherGameDir(script)
 	}
-	dir := oldBitsLauncherGameDir(script)
 	if dir == "" {
 		return ""
 	}
@@ -520,194 +499,10 @@ func oldBitsLauncherPreparesTicket(path string) bool {
 	return false
 }
 
-// oldBitsLauncherScript is the little script that starts a game: the Hub's own
-// launcher when it is there, else the launcher the Hub would have written,
-// else the same "cd" and run the Hub does, with the options file and the
-// arguments the games require. A launcher the Hub owns runs the way OldBits
-// Hub's own menu runs it — OldBits Hub.sh:142 is
-//
-//	LBHUB_WRAP=1 LB_NO_INTRO=$GAME_NOINTRO nice -n -19 bash "$GAME_SH"
-//
-// (the script as JH-AN6U7W's report quotes it) — with the intro video always
-// skipped (LB_NO_INTRO=1), so Games → OldBits starts a game directly. Current
-// Hub launchers ask for their own ticket. Older ones and the plain-binary
-// fallback need JukaHub to ask for one. The reported Futurama launch asked
-// three times before #5532 (JH-BQP3MY); one request matches successful Hub
-// launches and avoids that unnecessary difference.
-//
-// The script stops no server itself. A game's launcher refuses to start while
-// system SSH is on (JH-QH8R5Q), and JukaHub ends SSH before every start and
-// starts exactly what it ended again afterwards: portreclaim.go beside JukaHub,
-// launchroom.go's hand-off stop when JukaHub closes for the game
-// (oldbits_handoff.go). The script's own pkill, its 0.3 s wait and its exit
-// trap went on 2026-12-02: the trap started sshd and dropbear by bare name
-// after every game, an SSH server the player had off included.
-func oldBitsLauncherScript(game oldBitsInstalledGame) string {
-	header := "#!/bin/bash\n" +
-		oldBitsLauncherDirMark + game.Dir + "\n" +
-		"# Written by JukaHub: Games → OldBits starts this game from its folder.\n" +
-		// OldBits' launcher (lhbub) refuses a launch JukaHub wrapped in its own
-		// bash and private PATH, so this script is started the firmware's own
-		// way (ports_nowrap.go). The marker says so in the script itself, which
-		// keeps that true even if the rest of this file changes.
-		"# " + portNoWrapMark + " — start it with the firmware's own sh and PATH, not JukaHub's bash\n" +
-		// The game runs at the priority OldBits Hub's menu gives it (nice -n
-		// -19), where the system lets this shell raise one: BusyBox's nice
-		// stops without running anything when it may not, so it is tried once
-		// on true, not on the game.
-		"NICE=\n" +
-		"nice -n -19 true 2>/dev/null && NICE=\"nice -n -19\"\n"
-	hub := oldBitsHubProgramDir(oldBitsPortScript())
-	// hubData is the Hub's data folder, for the newest files a prep wrote.
-	hubData := ""
-	if hub != "" {
-		hubData = filepath.Join(hub, "data")
-	}
-	// hubFolders are the Hub's three folders as it passes them: --sx-run
-	// looks the game up through them, and so does a launcher the Hub owns.
-	// hubEnv prefixes a command with them; hubExports also makes them
-	// available to the prep fallback. The hand-off script exports the same
-	// three (oldBitsHubFolders).
-	hubFolders := oldBitsHubFolders(game.Dir)
-	hubExports := ""
-	if hub != "" {
-		hubExports = "export " + strings.Join(hubFolders, "\nexport ") + "\n"
-	}
-	// LB_NO_INTRO=1 is the Hub's own switch for skipping the intro video,
-	// which its launchers play through lbintro before the game starts.
-	hubEnv := func() string {
-		if hub == "" {
-			return "LB_NO_INTRO=1 "
-		}
-		return strings.Join(hubFolders, " ") + " LB_NO_INTRO=1 "
-	}
-	log := filepath.Join(game.Dir, "log.txt")
-	qLog := oldBitsShellQuote(log)
-	tail := "[ -f " + qLog + " ] && tail -n 40 " + qLog + "\n"
-	// hubRun is the Hub menu's own line for a launcher it owns (OldBits
-	// Hub.sh:142): LBHUB_WRAP=1, the Hub's mark that its wrapper started the
-	// launcher, so the launcher records no second from=menu session; and the
-	// game's priority (NICE, set above). Juka, 2026-12-02: "LBHUB_WRAP continue
-	// to use".
-	hubRun := func(launcher string) string {
-		// JH-59P4SK's report shows the Hub launcher had already run to
-		// completion when the game refused (#5532), so which shell ran it,
-		// its wrapper mark and the folders it got are the open questions
-		// (`PM /bin/bash : BusyBox's sh (a link)`). The port log keeps
-		// this line as the script's own output. Nothing else changes.
-		return "echo \"JukaHub: OldBits launcher under ${BASH_VERSION:-sh $0}," +
-			" LBHUB_WRAP=1, folders $LBHUB_ROOT $LBHUB_MENU $LB_HUBD," +
-			" launcher " + launcher + "\" >&2\n" +
-			hubEnv() + "LBHUB_WRAP=1 $NICE bash " + launcher + " \"$@\"\n"
-	}
-	// runLauncher runs a launcher the Hub owns: it hands it the Hub's
-	// folders, LBHUB_WRAP=1, LB_NO_INTRO=1 and the game's priority, then
-	// keeps the game's own output in log.txt, whose last lines follow.
-	runLauncher := func(launcher string) string {
-		return hubRun(oldBitsShellQuote(launcher)) + "rc=$?\n" + tail + "exit $rc\n"
-	}
-	// hubPrep is used only when the game's launcher cannot prepare its own
-	// ticket. A prep the Hub cannot do is printed and the launch goes on; the
-	// newest files in its data folder are named for the next report.
-	hubPrep := func() string {
-		if hub == "" {
-			return ""
-		}
-		return "if ! timeout " + fmt.Sprint(handoffTicketTimeout) + " " + oldBitsShellQuote(filepath.Join(hub, "lbhub")) + " --sx-run " +
-			oldBitsShellQuote(filepath.Base(game.Dir)) + "; then\n" +
-			"  echo \"JukaHub: OldBits launch prep failed; open OldBits Hub once and try again\" >&2\n" +
-			"else\n" +
-			"  echo \"JukaHub: OldBits launch prep done: $(ls -t " + oldBitsShellQuote(hubData) +
-			" 2>/dev/null | head -n 3 | tr '\\n' ' ')\" >&2\n" +
-			"fi\n"
-	}
-	if launcher := oldBitsHubGameLauncher(game.Dir); launcher != "" {
-		// The installed Futurama launcher asks the Hub itself. Older Hub
-		// launchers without that call still get one prep from JukaHub.
-		prep := ""
-		if !oldBitsLauncherPreparesTicket(launcher) {
-			prep = hubPrep()
-		}
-		return header + hubExports + prep + runLauncher(launcher)
-	}
-	script := header + hubExports
-	// JukaHub installs the game's files itself, so the Hub has not written its
-	// per-game launcher yet: the menu writes one when it opens the game. The
-	// Hub ships the generator that writes it, so ask for the same file instead
-	// of reimplementing that launcher here. Everything the Hub does on a
-	// launch (ticket, intro, governors, log.txt) then happens exactly once,
-	// and the next launch finds the file beside the games folder — so the
-	// generator runs only while the file is not there yet, not on every start
-	// until the library's next scan rewrites this script.
-	if gen := oldBitsHubLauncherGenerator(hub); gen != "" {
-		stem := oldBitsLauncherStem(game.Title)
-		generated := filepath.Join(filepath.Dir(game.Dir), stem+".sh")
-		qGenerated := oldBitsShellQuote(generated)
-		// The generator is the Hub's own script: LB_NO_INTRO=1 skips its
-		// intro. After it writes a launcher, ask for a ticket only if that
-		// launcher's active lines do not already ask for one.
-		ticketIfNeeded := ""
-		if hub != "" {
-			ticketIfNeeded = "  if ! awk '/^[[:space:]]*#/ { next } " +
-				"{ if ($1 == \"echo\" || $1 == \"printf\" || $1 == \"grep\" || $1 == \"awk\" || $1 == \"sed\") next; " +
-				"for (i = 2; i <= NF; i++) { if ($i ~ /^#/) break; " +
-				"if ($i == \"--sx-run\" && $(i - 1) ~ /[lL][bB][hH][uU][bB]/) { found = 1; exit } } } " +
-				"END { exit !found }' " + qGenerated + "; then\n" +
-				"    " + strings.ReplaceAll(strings.TrimSuffix(hubPrep(), "\n"), "\n", "\n    ") + "\n" +
-				"  fi\n"
-		}
-		script += "if [ ! -f " + qGenerated + " ]; then\n" +
-			"  LB_ROOT=" + oldBitsShellQuote(filepath.Dir(game.Dir)) + " LB_NO_INTRO=1 bash " + oldBitsShellQuote(gen) + " " +
-			oldBitsShellQuote(filepath.Base(game.Dir)) + " " + oldBitsShellQuote(stem) + " >/dev/null 2>&1\n" +
-			"fi\n" +
-			"if [ -f " + qGenerated + " ]; then\n" +
-			ticketIfNeeded +
-			"  " + hubRun(qGenerated) +
-			"  rc=$?\n" +
-			"  " + tail +
-			"  exit $rc\n" +
-			"fi\n"
-	}
-	// Without a Hub launcher the fallback runs the game's binary, so it
-	// needs JukaHub's ticket. A player's own line in oldbits.env still wins
-	// over the Hub folder exports.
-	return script + hubPrep() +
-		"cd " + oldBitsShellQuote(game.Dir) + " || exit 1\n" +
-		"if [ -f oldbits.env ]; then set -a; . ./oldbits.env; set +a; fi\n" +
-		"if [ -f oldbits.env.default ]; then\n" +
-		"  while IFS= read -r line; do\n" +
-		"    case \"$line\" in ''|'#'*) continue;; esac\n" +
-		"    k=${line%%=*}\n" +
-		"    case \"$k\" in *[!A-Za-z0-9_]*|'') continue;; esac\n" +
-		"    grep -qE \"^[#[:space:]]*$k=\" oldbits.env 2>/dev/null && continue\n" +
-		"    export \"$line\"\n" +
-		"  done < oldbits.env.default\n" +
-		"fi\n" +
-		"export LB_GPU=gles\n" +
-		"export LB_RENDER_THREAD=1\n" +
-		"export LB_STALL_DUMP=1\n" +
-		// The Hub's launchers play the intro video through lbintro; its own
-		// switch skips it, so Games → OldBits starts the game directly.
-		"export LB_NO_INTRO=1\n" +
-		// The next report shows which disc the game is about to open; the
-		// game takes the prefix ./disc and looks for disc.obd/disc.obo beside
-		// it, so both files are named here rather than inferred.
-		"{\n" +
-		"  echo \"JukaHub: fallback launcher (the Hub has no launcher for this game)\"\n" +
-		"  ls -l disc.obo disc.obd 2>&1 | sed 's/^/JukaHub: /'\n" +
-		"} > " + qLog + "\n" +
-		// At the Hub menu's priority too (NICE: nothing when it may not).
-		"$NICE " + oldBitsShellQuote(game.Exe) + " ./disc \"$@\" >> " + qLog + " 2>&1\n" +
-		"rc=$?\n" +
-		tail +
-		"exit $rc\n"
-}
-
 // oldBitsHubLaunchEnv is what JukaHub adds to a launch of OldBits Hub itself,
 // or nil for any other port. The Hub plays its intro video before its menu
 // unless its own LB_NO_INTRO switch is set; JukaHub opens the Hub to install
-// and remove games, not to watch the intro, so the menu is there at once. The
-// per-game launchers get the same switch in their script (oldBitsLauncherScript).
+// and remove games, not to watch the intro, so the menu is there at once.
 func oldBitsHubLaunchEnv(script string) map[string]string {
 	if !oldBitsIsHubScript(script) {
 		return nil
@@ -731,44 +526,57 @@ func oldBitsLauncherFolderPick() string {
 	return filepath.Join(portMasterSDRoot, "Roms", "PORTS")
 }
 
-// oldBitsSyncLaunchers writes or refreshes one launcher per installed game and
-// removes the ones whose game is gone. It returns the launchers, in the order
-// the games are listed. Scan goroutine / port launch: it only touches files.
-func oldBitsSyncLaunchers() []string {
-	games := oldBitsScanInstalled()
-	root := oldBitsLauncherFolderPick()
-	dir := oldBitsLauncherDir(root)
-	if len(games) == 0 {
-		oldBitsRemoveStaleLaunchers(dir, nil)
-		oldBitsRemoveLauncherBackups(dir)
-		return nil
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		logDebug("oldbits", "cannot create %s: %v", dir, err)
-		return nil
-	}
-	paths := make([]string, 0, len(games))
-	keep := map[string]bool{}
-	for _, game := range games {
-		p := filepath.Join(dir, oldBitsLauncherName(game.Title))
-		want := oldBitsLauncherScript(game)
-		keep[p] = true
-		if raw, err := os.ReadFile(p); err != nil || string(raw) != want {
-			if err := AtomicWrite(p, []byte(want), 0o755); err != nil {
-				logDebug("oldbits", "cannot write %s: %v", p, err)
-				delete(keep, p)
-				continue
-			}
-		}
-		paths = append(paths, p)
-	}
-	oldBitsRemoveStaleLaunchers(dir, keep)
-	// AtomicWrite keeps the previous launcher as .bak; these scripts are
-	// generated text JukaHub rewrites itself, so a backup beside each one only
-	// doubles what the folder lists — and a removed game kept its .bak after
-	// its .sh was gone (JH-W242BR).
+// oldBitsRemoveLaunchers deletes the per-game launcher scripts an earlier
+// version wrote into the ports folder, and the .bak copies beside them. A game
+// is launched by OldBits Hub itself now (Juka, 2026-12-04: "for OldBits games
+// just launch OldBits directly"), so nothing writes one again: a game is a row
+// in Games → OldBits that opens the Hub, and the Hub lists and starts its own
+// games the official way.
+//
+// Only a file that still carries the mark this file wrote is removed, so a
+// script of the player's own in that folder stays, and the subfolder goes once
+// it is empty. Scan goroutine / port launch: it only touches files.
+func oldBitsRemoveLaunchers() {
+	dir := oldBitsLauncherDir(oldBitsLauncherFolderPick())
+	oldBitsRemoveStaleLaunchers(dir, nil)
 	oldBitsRemoveLauncherBackups(dir)
-	return paths
+	if left, err := os.ReadDir(dir); err == nil && len(left) == 0 {
+		_ = os.Remove(dir)
+	}
+}
+
+// oldBitsLibraryRow is one installed game in Games → OldBits. The game's folder
+// is the row's path, so its cover, playtime, recents and tags stay that game's,
+// and a press opens OldBits Hub, which starts it (ports_library.go).
+func oldBitsLibraryRow(game oldBitsInstalledGame) libraryGame {
+	rom := scannedROM{Path: game.Dir, System: portsLibrarySystem}
+	art := romCoverPath(rom, libraryArtworkRoot())
+	oldBitsAdoptGameCover(game.Dir, art)
+	oldBitsEnsureCoverAsync(game.Dir)
+	return libraryGame{
+		Path:   game.Dir,
+		System: oldBitsLibrarySystem,
+		Title:  game.Title,
+		Art:    art,
+		HasArt: artworkCoverPresent(art),
+	}
+}
+
+// oldBitsAdoptGameCover imports the picture the game's folder or the installed
+// Hub already holds as the row's library cover, so the grid draws without a
+// download; the catalogue poster still arrives in the background when there is
+// none (oldBitsEnsureCoverAsync). Scan goroutine.
+func oldBitsAdoptGameCover(dir, art string) {
+	if dir == "" || art == "" || artworkCoverPresent(art) {
+		return
+	}
+	src := oldBitsCoverInDir(dir)
+	if src == "" {
+		return
+	}
+	if err := portImportCover(src, art); err != nil {
+		logDebug("oldbits", "cover for %s: %v", filepath.Base(dir), err)
+	}
 }
 
 // oldBitsRemoveLauncherBackups removes the .bak copies an earlier version left
@@ -851,18 +659,20 @@ func oldBitsLauncherGameDir(path string) string {
 	return ""
 }
 
-// ── For now every OldBits launch runs OldBits Hub ────────────────────────
+// ── Every OldBits launch runs OldBits Hub ────────────────────────────────
 //
-// Juka, 2026-12-04: for now the games OldBits Hub installs and the Hub itself
-// all launch OldBits Hub — the app — and nothing else. The launcher scripts on
-// the card are left exactly as they are (oldBitsLauncherScript still writes
-// them, and the sync still keeps them up to date), so the games' own launches
-// come back by setting this false.
+// Juka, 2026-12-04: "we should not launch ports directly but rather run through
+// OldBits Hub officially... so for OldBits games just launch OldBits directly."
+// A Games → OldBits row opens the Hub (ports_library.go), and the launcher
+// scripts an earlier version wrote are taken off the card
+// (oldBitsRemoveLaunchers). What stays here is the reader for a card that has
+// not been scanned since: a press on one of those scripts still opens the Hub.
 const oldBitsLaunchRunsHub = true
 
-// oldBitsPressOpensHub reports whether a press on path opens OldBits Hub for
-// now: true for a game's launcher, and false for the Hub's own script, an
-// ordinary port and PortMaster, which start as they always have.
+// oldBitsPressOpensHub reports whether a press on path opens OldBits Hub: true
+// for one of the launcher scripts an earlier version left on the card, and
+// false for the Hub's own script, an ordinary port and PortMaster, which start
+// as they always have.
 func oldBitsPressOpensHub(path string) bool {
 	if !oldBitsLaunchRunsHub {
 		return false
@@ -929,9 +739,10 @@ func oldBitsNoteHubLaunch(script string) {
 
 // oldBitsHubExit is what a launch of the Hub added or removed, said for a
 // toast, and "" when nothing changed or the launch was not the Hub's. It
-// writes the launchers again first, so the console holds the games the Hub
-// just installed the moment it closes (oldbits_games.go's sync). Reaper
-// goroutine: it touches files and its own state only.
+// takes an earlier version's launchers off the card first and reads the games
+// the Hub just installed, so the console holds them the moment it closes
+// (oldbits_games.go). Reaper goroutine: it touches files and its own state
+// only.
 func oldBitsHubExit(script string) string {
 	if !oldBitsIsHubScript(script) {
 		return ""
@@ -943,7 +754,7 @@ func oldBitsHubExit(script string) string {
 	if at.IsZero() {
 		return ""
 	}
-	oldBitsSyncLaunchers()
+	oldBitsRemoveLaunchers()
 	after := make([]string, 0, len(before)+2)
 	for _, game := range oldBitsScanInstalled() {
 		after = append(after, game.Title)
@@ -1090,13 +901,12 @@ var oldBitsCoverFetches = struct {
 	tried  map[string]time.Time
 }{active: map[string]bool{}, tried: map[string]time.Time{}}
 
-// oldBitsEnsureCoverAsync downloads the catalogue poster for an installed game
-// that has no picture anywhere. Scan goroutine.
-func oldBitsEnsureCoverAsync(script string) {
-	if script == "" || !IsOnline() {
+// oldBitsEnsureCoverAsync downloads the catalogue poster for an installed
+// game's folder that has no picture anywhere. Scan goroutine.
+func oldBitsEnsureCoverAsync(dir string) {
+	if dir == "" || !IsOnline() {
 		return
 	}
-	dir := oldBitsLauncherGameDir(script)
 	url := oldBitsCoverURL(dir)
 	if url == "" {
 		return
@@ -1105,30 +915,30 @@ func oldBitsEnsureCoverAsync(script string) {
 	if root == "" {
 		return
 	}
-	rom := scannedROM{Path: script, System: portsLibrarySystem}
+	rom := scannedROM{Path: dir, System: portsLibrarySystem}
 	dst := romArtworkPath(rom, root)
 	if dst == "" || artworkCoverPresent(dst) || artworkNoCover(rom, root) {
 		return
 	}
 	now := time.Now()
 	oldBitsCoverFetches.Lock()
-	if oldBitsCoverFetches.active[script] || now.Sub(oldBitsCoverFetches.tried[script]) < 10*time.Minute {
+	if oldBitsCoverFetches.active[dir] || now.Sub(oldBitsCoverFetches.tried[dir]) < 10*time.Minute {
 		oldBitsCoverFetches.Unlock()
 		return
 	}
-	oldBitsCoverFetches.active[script] = true
-	oldBitsCoverFetches.tried[script] = now
+	oldBitsCoverFetches.active[dir] = true
+	oldBitsCoverFetches.tried[dir] = now
 	oldBitsCoverFetches.Unlock()
 	go func() {
 		defer func() {
 			oldBitsCoverFetches.Lock()
-			delete(oldBitsCoverFetches.active, script)
+			delete(oldBitsCoverFetches.active, dir)
 			oldBitsCoverFetches.Unlock()
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := oldBitsFetchCover(ctx, url, dst); err != nil {
-			logDebug("oldbits", "cover for %s: %v", filepath.Base(script), err)
+			logDebug("oldbits", "cover for %s: %v", filepath.Base(dir), err)
 			return
 		}
 		tbxPost(func() { libraryCoverChanged(rom) })

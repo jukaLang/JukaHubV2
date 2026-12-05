@@ -543,15 +543,6 @@ func setHubKeyStartsSearch(e *sdl.KeyboardEvent) bool {
 	return (sym >= sdl.K_a && sym <= sdl.K_z) || (sym >= sdl.K_0 && sym <= sdl.K_9)
 }
 
-// setHubSectionOpen reports whether the open section has More unfolded.
-func setHubSectionOpen() bool {
-	sections := setSections()
-	if setHub.section < 0 || setHub.section >= len(sections) {
-		return false
-	}
-	return setMoreOpen[sections[setHub.section].ID]
-}
-
 // setHubDrawRailSearch draws the rail's Search entry: a field while idle, the
 // rail's selection look while it is the open entry, with the words typed in
 // place of "Search".

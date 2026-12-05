@@ -147,6 +147,87 @@ type jlandNetState struct {
 	Chat       []jlandChatLine  `json:"chat,omitempty"`
 }
 
+// jlandNetMergeUpdates folds the answer the main loop has not been handed yet
+// into the next one. The client advances its revision as soon as an answer
+// arrives, so an answer it cannot hand over must never be thrown away: its
+// edits and chat lines would never be asked for again and the joiner's world
+// would drift from the host's. The older answer keeps its edits and lines
+// (first, in revision and chat-id order); the newer one keeps its rev, players,
+// clock and rejected count. Pure, so the fold is tested without a socket.
+func jlandNetMergeUpdates(old, next jlandNetUpdate) jlandNetUpdate {
+	merged := next
+
+	// A world answer replaces the world: keep the newest one, and only call it
+	// world-only when both answers did.
+	switch {
+	case old.world != nil && next.world != nil:
+		if next.world.Rev < old.world.Rev {
+			merged.world = old.world
+		}
+		merged.worldOnly = old.worldOnly && next.worldOnly
+	case old.world != nil:
+		merged.world = old.world
+		merged.worldOnly = old.worldOnly
+	}
+
+	if len(old.state.Edits) > 0 {
+		// The host numbers edits, so a revision identifies one change; an
+		// answer that already carries it does not need the older copy.
+		have := make(map[int]bool, len(next.state.Edits))
+		for _, e := range next.state.Edits {
+			have[e.Rev] = true
+		}
+		older := make([]jlandEdit, 0, len(old.state.Edits)+len(next.state.Edits))
+		for _, e := range old.state.Edits {
+			if !have[e.Rev] {
+				older = append(older, e)
+			}
+		}
+		if len(older) > 0 {
+			merged.state.Edits = append(older, next.state.Edits...)
+		}
+	}
+
+	if len(old.state.Chat) > 0 {
+		have := make(map[int]bool, len(next.state.Chat))
+		for _, line := range next.state.Chat {
+			have[line.ID] = true
+		}
+		older := make([]jlandChatLine, 0, len(old.state.Chat)+len(next.state.Chat))
+		for _, line := range old.state.Chat {
+			if !have[line.ID] {
+				older = append(older, line)
+			}
+		}
+		if len(older) > 0 {
+			merged.state.Chat = append(older, next.state.Chat...)
+		}
+	}
+
+	if old.state.Rev > merged.state.Rev {
+		merged.state.Rev = old.state.Rev
+	}
+	if old.state.Rejected > merged.state.Rejected {
+		merged.state.Rejected = old.state.Rejected
+	}
+	if len(merged.state.Players) == 0 {
+		merged.state.Players = old.state.Players
+	}
+	if merged.state.Clock == 0 {
+		merged.state.Clock = old.state.Clock
+	}
+	if merged.state.Room == "" {
+		merged.state.Room = old.state.Room
+	}
+	if merged.state.HostAddr == "" {
+		merged.state.HostAddr = old.state.HostAddr
+	}
+	if merged.state.NextChat < old.state.NextChat {
+		merged.state.NextChat = old.state.NextChat
+	}
+	return merged
+}
+
 // jlandNetJoinReply is what a successful join returns.
 type jlandNetJoinReply struct {
 	Protocol int           `json:"protocol"`

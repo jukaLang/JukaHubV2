@@ -3622,6 +3622,11 @@ var webSupportedProperties = map[string]bool{
 	"row-gap": true, "text-align": true, "text-indent": true,
 	"text-transform": true, "visibility": true, "white-space": true,
 	"width": true, "z-index": true, "table-layout": true,
+	// Logical sizing is the physical size on this horizontal, left-to-right
+	// axis (see applyWebLayoutDecls), so an @supports test names it as written.
+	"inline-size": true, "block-size": true,
+	"min-inline-size": true, "max-inline-size": true,
+	"min-block-size": true, "max-block-size": true,
 	"border-collapse": true, "border-spacing": true,
 	"line-clamp": true,
 }
@@ -10020,7 +10025,20 @@ func applyWebLayoutDecls(st *webStyle, decls map[string]string) {
 	if v, ok := decls["flex-basis"]; ok {
 		webFlexBasis(st, v)
 	}
-	if v, ok := decls["width"]; ok {
+	// Logical sizing. This reader is horizontal and left-to-right, so the
+	// inline axis is the width and the block axis the height — the same
+	// mapping the logical borders, insets and corner radii take. Google's own
+	// stylesheet writes `inline-size` where a browser sizes a column, and the
+	// family's six spellings each pair with a physical property. A page that
+	// sets both keeps the physical one, as it does for the logical borders.
+	size := func(physical, logical string) (string, bool) {
+		if v, ok := decls[physical]; ok {
+			return v, true
+		}
+		v, ok := decls[logical]
+		return v, ok
+	}
+	if v, ok := size("width", "inline-size"); ok {
 		if fit := webWidthKeyword(v); fit >= 0 {
 			// An intrinsic size, or stretch (which is auto for a block).
 			st.WidthFit = fit
@@ -10030,12 +10048,12 @@ func applyWebLayoutDecls(st *webStyle, decls map[string]string) {
 			st.Width = px
 		}
 	}
-	if v, ok := decls["height"]; ok {
+	if v, ok := size("height", "block-size"); ok {
 		if px := webHeightLength(v, st.FontPx); px > 0 {
 			st.Height = px
 		}
 	}
-	if v, ok := decls["min-width"]; ok {
+	if v, ok := size("min-width", "min-inline-size"); ok {
 		st.MinWidthAuto = webCSSAuto(v)
 		if pct, valid := webPercentValue(v); valid {
 			st.MinWidthPct = pct
@@ -10043,19 +10061,19 @@ func applyWebLayoutDecls(st *webStyle, decls map[string]string) {
 			st.MinWidth = px
 		}
 	}
-	if v, ok := decls["max-width"]; ok {
+	if v, ok := size("max-width", "max-inline-size"); ok {
 		if pct, valid := webPercentValue(v); valid {
 			st.MaxWidthPct = pct
 		} else if px := webLength(v, st.FontPx); px > 0 {
 			st.MaxWidth = px
 		}
 	}
-	if v, ok := decls["min-height"]; ok {
+	if v, ok := size("min-height", "min-block-size"); ok {
 		if px := webHeightLength(v, st.FontPx); px > 0 {
 			st.MinHeight = px
 		}
 	}
-	if v, ok := decls["max-height"]; ok {
+	if v, ok := size("max-height", "max-block-size"); ok {
 		if px := webHeightLength(v, st.FontPx); px > 0 {
 			st.MaxHeight = px
 		}

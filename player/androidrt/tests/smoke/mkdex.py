@@ -1940,6 +1940,85 @@ def build():
     a.move_result_object(2)
     a.sput_object(2, (HELLO, "listAfter", STR))
 
+    # ── the Collection methods an app calls on its own list and set ──
+    a.const_string(1, "keep")
+    a.const_string(2, "drop")
+    a.newinst(LIST, 3)
+    a.invoke("direct", (LIST, "<init>", "()V"), [3])
+    a.invoke("virtual", (LIST, "add", "(Ljava/lang/Object;)Z"), [3, 1])
+    a.invoke("virtual", (LIST, "add", "(Ljava/lang/Object;)Z"), [3, 2])
+    a.newinst(LIST, 0)
+    a.invoke("direct", (LIST, "<init>", "(Ljava/util/Collection;)V"), [0, 3])
+    a.invoke("virtual", (LIST, "addAll", "(Ljava/util/Collection;)Z"), [0, 3])
+    a.invoke("virtual", (LIST, "size", "()I"), [0])
+    a.move_result(1)
+    a.sput(1, (HELLO, "listAllSize", "I"))
+    a.const_string(1, "keep")
+    a.invoke("virtual", (LIST, "lastIndexOf", "(Ljava/lang/Object;)I"), [0, 1])
+    a.move_result(1)
+    a.sput(1, (HELLO, "listLast", "I"))
+    a.invoke("virtual", (LIST, "toArray", "()[Ljava/lang/Object;"), [0])
+    a.move_result_object(1)
+    a.arraylength(2, 1)
+    a.sput(2, (HELLO, "listArrLen", "I"))
+    a.newinst(LIST, 1)
+    a.invoke("direct", (LIST, "<init>", "()V"), [1])
+    a.const_string(2, "keep")
+    a.invoke("virtual", (LIST, "add", "(Ljava/lang/Object;)Z"), [1, 2])
+    a.invoke("virtual", (LIST, "retainAll", "(Ljava/util/Collection;)Z"), [0, 1])
+    a.invoke("virtual", (LIST, "size", "()I"), [0])
+    a.move_result(2)
+    a.sput(2, (HELLO, "listRetainSize", "I"))
+    # HashSet answers the same methods, and addAll still de-duplicates.
+    a.newinst("Ljava/util/HashSet;", 3)
+    a.invoke("direct", ("Ljava/util/HashSet;", "<init>", "()V"), [3])
+    a.invoke("virtual", ("Ljava/util/HashSet;", "addAll", "(Ljava/util/Collection;)Z"), [3, 1])
+    a.invoke("virtual", ("Ljava/util/HashSet;", "size", "()I"), [3])
+    a.move_result(4)
+    a.sput(4, (HELLO, "setAllSize", "I"))
+    a.invoke("virtual", ("Ljava/util/HashSet;", "containsAll", "(Ljava/util/Collection;)Z"), [3, 1])
+    a.move_result(4)
+    a.sput(4, (HELLO, "setAllHas", "I"))
+    a.invoke("virtual", ("Ljava/util/HashSet;", "toArray", "()[Ljava/lang/Object;"), [3])
+    a.move_result_object(4)
+    a.arraylength(5, 4)
+    a.sput(5, (HELLO, "setArrLen", "I"))
+    # HashMap: a default for a missing key, the old value kept by putIfAbsent,
+    # and putAll copying every entry.
+    a.newinst(HMAP, 0)
+    a.invoke("direct", (HMAP, "<init>", "()V"), [0])
+    a.const_string(1, "k")
+    a.const4(2, 3)
+    a.invoke("static", (INTBOX, "valueOf", "(I)Ljava/lang/Integer;"), [2])
+    a.move_result_object(3)
+    a.invoke("virtual", (HMAP, "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"), [0, 1, 3])
+    a.const_string(1, "missing")
+    a.const_string(2, "dflt")
+    a.invoke("virtual", (HMAP, "getOrDefault",
+                        "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"), [0, 1, 2])
+    a.move_result_object(2)
+    a.sput_object(2, (HELLO, "mapDefault", STR))
+    a.const_string(1, "k")
+    a.const4(2, 6)
+    a.invoke("static", (INTBOX, "valueOf", "(I)Ljava/lang/Integer;"), [2])
+    a.move_result_object(3)
+    a.invoke("virtual", (HMAP, "putIfAbsent",
+                        "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"), [0, 1, 3])
+    a.invoke("virtual", (HMAP, "toString", "()Ljava/lang/String;"), [0])
+    a.move_result_object(2)
+    a.sput_object(2, (HELLO, "mapAbsent", STR))
+    a.newinst(HMAP, 1)
+    a.invoke("direct", (HMAP, "<init>", "()V"), [1])
+    a.const_string(2, "z")
+    a.const4(4, 5)
+    a.invoke("static", (INTBOX, "valueOf", "(I)Ljava/lang/Integer;"), [4])
+    a.move_result_object(5)
+    a.invoke("virtual", (HMAP, "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"), [1, 2, 5])
+    a.invoke("virtual", (HMAP, "putAll", "(Ljava/util/Map;)V"), [0, 1])
+    a.invoke("virtual", (HMAP, "size", "()I"), [0])
+    a.move_result(1)
+    a.sput(1, (HELLO, "mapPutAll", "I"))
+
     # ── HashMap: toString and the views' Java shapes, iterator remove ──
     a.newinst(HMAP, 0)
     a.invoke("direct", (HMAP, "<init>", "()V"), [0])
@@ -2921,6 +3000,16 @@ def build():
         ("listIterSize", "I", None),
         ("listIterGone", "I", None),
         ("listAfter", STR, None),
+        ("listAllSize", "I", None),
+        ("listLast", "I", None),
+        ("listArrLen", "I", None),
+        ("listRetainSize", "I", None),
+        ("setAllSize", "I", None),
+        ("setAllHas", "I", None),
+        ("setArrLen", "I", None),
+        ("mapDefault", STR, None),
+        ("mapAbsent", STR, None),
+        ("mapPutAll", "I", None),
         ("mapStr", STR, None),
         ("mapKeyList", STR, None),
         ("mapValues", STR, None),
@@ -2986,6 +3075,11 @@ def build():
         ("splitLimit", "I", None),
         ("splitBlocked", "I", None),
         ("splitOk", "I", None),
+        ("splitRegexCount", "I", None),
+        ("splitRegexSecond", STR, None),
+        ("regexFound", "I", None),
+        ("regexStart", "I", None),
+        ("regexGroup", STR, None),
         ("replacedChar", STR, None),
         ("replacedSeq", STR, None),
         ("concatText", STR, None),
@@ -3382,12 +3476,18 @@ def build():
     texts.move_result_object(4)
     texts.arraylength(5, 4)
     texts.sput(5, (HELLO, "splitLimit", "I"))
+    # a regular-expression separator: \d is a digit class, not a literal 'd'
     texts.const_string(1, "a1b")
     texts.const_string(2, "\\d")
     texts.label("split_try")
     texts.invoke("virtual", ("java/lang/String", "split", "(Ljava/lang/String;)[Ljava/lang/String;"), [1, 2])
-    texts.move_result_object(3)
-    texts.const4(3, 0)
+    texts.move_result_object(4)
+    texts.arraylength(5, 4)
+    texts.sput(5, (HELLO, "splitRegexCount", "I"))
+    texts.const4(5, 1)
+    texts.aget_object(3, 4, 5)
+    texts.sput_object(3, (HELLO, "splitRegexSecond", STR))
+    texts.const4(3, 1)
     texts.sput(3, (HELLO, "splitOk", "I"))
     texts.label("split_end")
     texts.goto("split_after")
@@ -3395,6 +3495,24 @@ def build():
     texts.const4(3, 1)
     texts.sput(3, (HELLO, "splitBlocked", "I"))
     texts.label("split_after")
+    # java.util.regex the way a title uses it: compile, matcher, find, group
+    texts.const_string(1, "v[0-9]+")
+    texts.invoke("static", ("java/util/regex/Pattern", "compile",
+                            "(Ljava/lang/String;)Ljava/util/regex/Pattern;"), [1])
+    texts.move_result_object(2)
+    texts.const_string(3, "app v12 beta")
+    texts.invoke("virtual", ("java/util/regex/Pattern", "matcher",
+                             "(Ljava/lang/CharSequence;)Ljava/util/regex/Matcher;"), [2, 3])
+    texts.move_result_object(4)
+    texts.invoke("virtual", ("java/util/regex/Matcher", "find", "()Z"), [4])
+    texts.move_result(5)
+    texts.sput(5, (HELLO, "regexFound", "I"))
+    texts.invoke("virtual", ("java/util/regex/Matcher", "start", "()I"), [4])
+    texts.move_result(5)
+    texts.sput(5, (HELLO, "regexStart", "I"))
+    texts.invoke("virtual", ("java/util/regex/Matcher", "group", "()Ljava/lang/String;"), [4])
+    texts.move_result_object(3)
+    texts.sput_object(3, (HELLO, "regexGroup", STR))
     texts.const_string(1, "Hello")
     texts.const16(2, 108)
     texts.const16(3, 76)

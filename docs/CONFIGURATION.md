@@ -1359,15 +1359,16 @@ brightness, low-battery and (with `notifWhilePlaying` `"over"`) notification
 cards over the game's frames. Without the library the switch says it comes with
 the next package.
 
-### Glass, Settings lists and screen vision (`glassStyle`, `settingsShowAll`, `jukaSeesScreen`)
+### Glass and screen vision (`glassStyle`, `jukaSeesScreen`)
+
+Every Settings section shows every row it has: there is no "More settings"
+fold and no "Show all settings" switch, and an older config's
+`settingsShowAll` key is ignored. The Date & time rows are at the end of
+General and the Keyboard rows at the end of Controls; the section ids
+`datetime` and `keyboard` still resolve.
 
 - `glassStyle` (`"classic"` default, or `"realistic"`): Settings → Display &
   theme → Glass. See [THEMES.md](THEMES.md#glass-style).
-- `settingsShowAll` (bool, default `false`): Settings normally opens each
-  section on its most-used rows, with "More settings (N)" for the rest; `true`
-  shows every row, the old full lists (Settings → About → Show all settings).
-  The Date & time rows are at the end of General and the Keyboard rows at the
-  end of Controls; the section ids `datetime` and `keyboard` still resolve.
 - `jukaSeesScreen` (`"off"`, `"ask"` default, or `"always"`): Settings → Voice & AI → Let
   Juka see the screen. See [VOICE.md](VOICE.md#asking-about-whats-on-screen).
 

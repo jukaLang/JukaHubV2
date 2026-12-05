@@ -577,6 +577,15 @@ func qsDrawTile(renderer *sdl.Renderer, config *Config, f qsFonts, s qsSlot, l q
 	// apps & games" on one cell). The badge is a little smaller here than on
 	// a wide tile, to leave the name its two lines.
 	b = max32(24, min32(40, g.cellH*36/100))
+	if s.Size.W < 2 && s.Size.H < 2 {
+		// One cell has no second row to borrow from: a smaller badge and
+		// padding give the name the room for its two lines, so a longer name
+		// in another language ("Фоновая музыка", "Подсветка стиков") wraps
+		// instead of reading "Фоновая…" on the one line the badge left
+		// (Juka, 2026-12-04).
+		pad = max32(8, min32(10, g.cellH/10))
+		b = max32(20, min32(28, g.cellH*33/100))
+	}
 	badge := sdl.Rect{X: r.X + pad, Y: r.Y + pad, W: b, H: b}
 	qsDrawBadge(renderer, badge, l)
 	bottom := r.Y + r.H - pad

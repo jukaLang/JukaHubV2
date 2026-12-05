@@ -35,11 +35,26 @@ const (
 	// last update" without filling a small card.
 	saveSnapshotKeep = 10
 	// A single file or a whole snapshot larger than these is almost certainly
-	// a video or an ISO sitting in a save folder, not a save. Refuse instead
-	// of silently copying a card full of data.
+	// a video or an ISO sitting in a save folder, not a save: the file is left
+	// out of the snapshot (and said so in the log) instead of filling the card
+	// with copied game data, and never fails the backup.
 	saveManagerMaxFile  = 256 << 20
 	saveManagerMaxTotal = 1 << 30
 )
+
+// saveManagerGameExt are the file types that are never a save: a disc image, a
+// game archive or a video someone keeps in an emulator's folder. Only shapes a
+// save never has are listed — a .bin is left out of it on purpose, because a
+// PSP save is "<savedata>/DATA.BIN" (ssync_test.go pins it) and a tiny disc
+// image called .bin is better copied than a save is lost. The game itself is
+// caught by saveManagerMaxFile instead (a report's Save guard refused every
+// backup because a 1.5 GB TEKKEN6.BIN sat in a save folder, 2026-12-04).
+var saveManagerGameExt = map[string]bool{
+	".cue": true, ".iso": true, ".cso": true, ".chd": true,
+	".img": true, ".gcm": true, ".nrg": true, ".mdf": true, ".mds": true,
+	".ccd": true, ".pbp": true, ".zip": true, ".7z": true, ".rar": true,
+	".mp4": true, ".mkv": true, ".avi": true, ".webm": true,
+}
 
 // Overridable for tests, like the other data-folder features.
 var (
@@ -453,15 +468,19 @@ func copySaveFile(src, dst string, max int64) (string, int64, error) {
 }
 
 // isSaveFile reports whether a path should be captured. Syncthing's own marker
-// files, OS metadata and partial downloads are not saves.
+// files, OS metadata, partial downloads and a game disc or archive in the
+// folder are not saves.
 func isSaveFile(name string) bool {
-	base := filepath.Base(name)
-	switch strings.ToLower(base) {
+	lower := strings.ToLower(filepath.Base(name))
+	switch lower {
 	case ".stfolder", ".stignore", ".ds_store", "desktop.ini", "thumbs.db":
 		return false
 	}
-	return !strings.HasSuffix(strings.ToLower(base), ".tmp") &&
-		!strings.HasSuffix(strings.ToLower(base), ".part")
+	if saveManagerGameExt[filepath.Ext(lower)] {
+		return false
+	}
+	return !strings.HasSuffix(lower, ".tmp") &&
+		!strings.HasSuffix(lower, ".part")
 }
 
 // createSaveSnapshot copies every root into a new timestamped folder. The
@@ -565,7 +584,11 @@ func createSaveSnapshotFiltered(roots []saveRoot, label string, only func(rootPa
 				return err
 			}
 			if info.Size() > saveManagerMaxFile {
-				return fmt.Errorf("%s is larger than %s — is it really a save?", filepath.Base(path), humanBytes(saveManagerMaxFile))
+				// The game itself in a save folder (a disc image, a video): it is
+				// left out and the backup goes on, rather than every save going
+				// unbacked because of one stray file.
+				logDebug("saves", "skipped %s: %s is larger than a save", rel, humanBytes(info.Size()))
+				return nil
 			}
 			if total+info.Size() > saveManagerMaxTotal {
 				return fmt.Errorf("save folders exceed the %s snapshot limit", humanBytes(saveManagerMaxTotal))

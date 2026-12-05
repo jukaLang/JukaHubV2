@@ -2,7 +2,7 @@ package main
 
 // synth.go — the Synth page: a pocket groovebox for the handheld.
 //
-// Four pages, switched with L1 / R1 (Tab on a keyboard):
+// Five pages, switched with L1 / R1 (Tab on a keyboard):
 //
 //   - Pattern: a 16-step grid of seven lanes (four drums, bass, lead and
 //     chords). A sets a step, Y / X move a melodic step's note through the
@@ -18,6 +18,11 @@ package main
 //   - Mix: tempo (A taps it), swing, key, scale, pattern length, chaining,
 //     echo, volume, and the actions — copy, clear, a random beat, the demo
 //     and Export to WAV (Downloads/music, where the Music player finds it).
+//   - Pads: the 64-pad sampler (pads.go) as a page of this app, so the Synth
+//     and the Pads are one app in the Apps list, the built-in games, search,
+//     the Start menu and the Tools Hub. The Pads draw the whole screen and
+//     take their own keys and buttons there; Back leaves their page for the
+//     Synth, and Back again leaves the app.
 //
 // Start (Space) plays and stops wherever you are. The page opens its own
 // stereo device while it is on screen (the boot chime's pattern) and closes
@@ -60,10 +65,13 @@ const (
 	synthTabPlay
 	synthTabSound
 	synthTabMix
+	// synthTabPads is the Pads page (pads.go): the sampler app lives inside
+	// this one, so there is a single Synth to list, search and open.
+	synthTabPads
 	synthTabCount
 )
 
-var synthTabNames = [synthTabCount]string{"Pattern", "Play", "Sound", "Mix"}
+var synthTabNames = [synthTabCount]string{"Pattern", "Play", "Sound", "Mix", "Pads"}
 
 // synthLaneColors tint each lane's steps, pads and sliders.
 var synthLaneColors = [synthLanes]sdl.Color{
@@ -116,6 +124,8 @@ var synthUI struct {
 	padFlash [7]time.Time
 	taps     []time.Time
 	failShow bool
+	// padsFrom is the page the Pads page returns to with Back.
+	padsFrom int
 }
 
 var (
@@ -1017,6 +1027,10 @@ func synthPadIndex(in int) int {
 
 // synthDo runs one action on the page.
 func synthDo(in int, config *Config) {
+	if synthUI.tab == synthTabPads {
+		synthPadsDo(in, config)
+		return
+	}
 	switch in {
 	case synthInBack:
 		synthWithEngine(func(p *synthProject, e *synthEngine) { e.stop() })
@@ -1031,7 +1045,17 @@ func synthDo(in int, config *Config) {
 		if in == synthInTabPrev {
 			d = -1
 		}
-		synthUI.tab = (synthUI.tab + d + synthTabCount) % synthTabCount
+		if synthUI.tab != synthTabPads {
+			synthUI.padsFrom = synthUI.tab
+		}
+		next := (synthUI.tab + d + synthTabCount) % synthTabCount
+		if next == synthTabPads || synthUI.tab == synthTabPads {
+			// In or out of the Pads page: the Synth's device is the Pads' to
+			// take, and the project keeps what the page changed.
+			synthWithEngine(func(p *synthProject, e *synthEngine) { e.stop() })
+			synthMaybeSave(true)
+		}
+		synthUI.tab = next
 		synthUI.armed = ""
 		return
 	}
@@ -1053,6 +1077,65 @@ func synthDo(in int, config *Config) {
 	case synthTabMix:
 		synthDoRows(in, synthMixRows(), &synthUI.mixRow, nil)
 	}
+}
+
+// synthPadsDo routes the Synth's input to its Pads page (pads_ui.go). The
+// Pads keep their own Back while their browser or finger drumming is open; at
+// the top of the page Back leaves it for the Synth, not for the app.
+func synthPadsDo(in int, config *Config) {
+	if in == synthInBack && !padsTakesBack() {
+		synthLeavePads()
+		return
+	}
+	if mapped := synthPadsIn(in); mapped != padsInNone {
+		padsDo(mapped, padsHeld{}, config)
+	}
+}
+
+// synthLeavePads goes back to the page the Pads page was opened from, keeping
+// the sampler's project (the Pads saved on their own Back; here the Synth's
+// page takes the press).
+func synthLeavePads() {
+	padsMaybeSave(true)
+	to := synthUI.padsFrom
+	if to == synthTabPads || to < 0 || to >= synthTabCount {
+		to = synthTabPattern
+	}
+	synthUI.tab = to
+	synthUI.armed = ""
+}
+
+// synthPadsIn maps the Synth's action to the Pads' (pads_ui.go).
+func synthPadsIn(in int) int {
+	switch in {
+	case synthInUp:
+		return padsInUp
+	case synthInDown:
+		return padsInDown
+	case synthInLeft:
+		return padsInLeft
+	case synthInRight:
+		return padsInRight
+	case synthInA:
+		return padsInA
+	case synthInX:
+		return padsInX
+	case synthInY:
+		return padsInY
+	case synthInPlay:
+		return padsInPlay
+	case synthInTabPrev:
+		return padsInTabPrev
+	case synthInTabNext:
+		return padsInTabNext
+	case synthInPrev:
+		return padsInPrev
+	case synthInNext:
+		return padsInNext
+	case synthInBack:
+		return padsInBack
+	}
+	return padsInNone
 }
 
 func synthDoPattern(in int) {
@@ -1238,6 +1321,15 @@ func (synthScene) handleKey(e *sdl.KeyboardEvent, c *Config) bool {
 	if e == nil || e.Type != sdl.KEYDOWN {
 		return true
 	}
+	// The Pads page takes its own keys, as the separate app did; Back there
+	// leaves the page for the Synth.
+	if synthUI.tab == synthTabPads {
+		if synthKeyAction(e) == synthInBack && !padsTakesBack() {
+			synthLeavePads()
+			return true
+		}
+		return padsScene{}.handleKey(e, c)
+	}
 	// The number keys play the pads on the Play page.
 	if synthUI.tab == synthTabPlay && e.Keysym.Sym >= sdl.K_1 && e.Keysym.Sym <= sdl.K_7 {
 		if e.Repeat == 0 {
@@ -1261,6 +1353,18 @@ func (synthScene) handleKey(e *sdl.KeyboardEvent, c *Config) bool {
 }
 
 func (synthScene) handleController(e *sdl.ControllerButtonEvent, c *Config) bool {
+	if e == nil {
+		return false
+	}
+	// The Pads page takes its own buttons, as the separate app did; Back
+	// there leaves the page for the Synth.
+	if synthUI.tab == synthTabPads {
+		if synthPadAction(e) == synthInBack && !padsTakesBack() {
+			synthLeavePads()
+			return true
+		}
+		return padsScene{}.handleController(e, c)
+	}
 	// A held D-pad repeats (navrepeat.go): fine for walking the grid, but on
 	// the Play page it would machine-gun the pad.
 	if e.Which == padRepeatWhich && synthUI.tab == synthTabPlay {
@@ -1289,6 +1393,9 @@ func synthEnsureScene(config *Config) {
 
 // synthFooterHints names the keys of the page on show (extras.go).
 func synthFooterHints() []FooterHint {
+	if synthUI.tab == synthTabPads {
+		return padsFooterHints()
+	}
 	play := FooterHint{Button: "Start / Space", Label: "Play / Stop"}
 	tabs := FooterHint{Button: "L1/R1 / Tab", Label: "Page"}
 	back := FooterHint{Button: "B", Label: "Back"}
@@ -1358,6 +1465,12 @@ func synthFontH(font *ttf.Font) int32 {
 
 // renderSynth draws the page.
 func renderSynth(renderer *sdl.Renderer, config *Config) {
+	// The Pads page draws the whole screen the Pads app drew (pads_ui.go),
+	// so the Synth's device closes on its idle timer while it is on show.
+	if synthUI.tab == synthTabPads {
+		renderPads(renderer, config)
+		return
+	}
 	synthEnsureLoaded()
 	synthTouch()
 	p := synthSnapshot()
@@ -1413,7 +1526,7 @@ func renderSynth(renderer *sdl.Renderer, config *Config) {
 	synthMaybeSave(false)
 }
 
-// synthDrawTabs draws the four page pills.
+// synthDrawTabs draws the page pills.
 func synthDrawTabs(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect sdl.Rect) {
 	w := min32((rect.W-3*10)/synthTabCount, 170)
 	for i := 0; i < synthTabCount; i++ {

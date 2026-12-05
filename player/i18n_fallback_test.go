@@ -41,3 +41,49 @@ func TestUICatalogueMissingKeyFallsBack(t *testing.T) {
 		t.Fatalf("uiT with no catalogue = %q", got)
 	}
 }
+
+// A plugin error reads translated to its last sentence: the title, the plugin's
+// own layer and the reason are each a catalogue entry, so a Russian screen says
+// what failed instead of an English paragraph inside it (2026-12-04: a Save
+// guard backup error drew in English over a Russian interface).
+func TestUIComposedPluginErrorTranslates(t *testing.T) {
+	cat, err := uiParseCatalog("ru", []byte(`{
+		"language": "ru", "name": "Русский",
+		"strings": {
+			"Save guard": "Страж сохранений",
+			"Plugin error: %s": "Ошибка плагина: %s",
+			"backup failed: %s": "не удалось создать резервную копию: %s",
+			"save folders exceed the %s snapshot limit": "папки сохранений превышают лимит снимка (%s)"
+		}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The shipped Russian catalogue carries the same entries, so the real
+	// notification reads translated and not only this test's copy.
+	if ru, err := uiLoadCatalog("ru"); err != nil {
+		t.Fatalf("the shipped Russian catalogue: %v", err)
+	} else if got, want := ru.translatePlain("Save guard: Plugin error: backup failed: save folders exceed the 1.0 GB snapshot limit"), "Страж сохранений: Ошибка плагина: не удалось создать резервную копию: папки сохранений превышают лимит снимка (1.0 GB)"; got != want {
+		t.Fatalf("the shipped catalogue drew %q, want %q", got, want)
+	}
+	for _, tc := range []struct{ english, want string }{
+		{
+			"save folders exceed the 1.0 GB snapshot limit",
+			"папки сохранений превышают лимит снимка (1.0 GB)",
+		},
+		{
+			"Plugin error: backup failed: save folders exceed the 1.0 GB snapshot limit",
+			"Ошибка плагина: не удалось создать резервную копию: папки сохранений превышают лимит снимка (1.0 GB)",
+		},
+		{
+			"Save guard: Plugin error: backup failed: save folders exceed the 1.0 GB snapshot limit",
+			"Страж сохранений: Ошибка плагина: не удалось создать резервную копию: папки сохранений превышают лимит снимка (1.0 GB)",
+		},
+		// A name or a number in a message is not translated.
+		{"Plugin error: the port is no longer installed: Futurama.sh", "Ошибка плагина: the port is no longer installed: Futurama.sh"},
+	} {
+		if got := cat.translatePlain(tc.english); got != tc.want {
+			t.Fatalf("%q = %q, want %q", tc.english, got, tc.want)
+		}
+	}
+}

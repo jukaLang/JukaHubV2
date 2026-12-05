@@ -112,7 +112,11 @@ gap, not a silent promise.
   `min-content` and `stretch` with their vendor spellings: a fitted box is as
   wide as its longest line or widest word, its padding included, and
   `margin: 0 auto` centres it), `height`/`min-height`/`max-height` in
-  pixels and percentages against a definite parent height, `min-width`/`max-width`,
+  pixels and percentages against a definite parent height, `min-width`/`max-width`, the logical sizing spellings (`inline-size`,
+  `block-size`, `min-inline-size`/`max-inline-size`,
+  `min-block-size`/`max-block-size`) as the width and the height of this
+  horizontal, left-to-right axis, with the physical property winning where a
+  page sets both (the same precedence the logical borders take),
   `box-sizing: content-box/border-box` (padding is included in border-box
   width and height), aspect ratio on
   replaced media, margins, paddings, logical margin/padding variants, auto

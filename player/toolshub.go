@@ -119,9 +119,9 @@ func toolsHubEnsureScenes(config *Config) {
 	toolsHubEnsureScene(config, netToolsSceneName, "", "Network tools")
 	toolsHubEnsureScene(config, wifiScrSceneName, "", "Wi-Fi")
 	toolsHubEnsureScene(config, "Calculator", "C", "Quick math with history")
-	// The Synth (synth.go) is reached from this hub and the Start menu.
+	// The Synth (synth.go) is reached from this hub and the Start menu. The
+	// Pads (pads.go) are its last page, so the hub has one tile for both.
 	synthEnsureScene(config)
-	padsEnsureScene(config) // and Pads, the sample sequencer (pads.go)
 	// So are the everyday apps: Notes, Tasks, Voice Memos, Paint, Stopwatch,
 	// Pomodoro and Solitaire (osapps.go).
 	osAppsEnsureScenes(config)
@@ -580,10 +580,7 @@ func toolsHubBuildTiles(config *Config, net toolsHubNet, slow toolsHubSlowValues
 	system = append(system, toolsHubTile{id: "rommcloud", label: "RomM server", icon: "rom", value: "Your server's games, covers, saves and BIOS"})
 	// The Calculator is one of the everyday apps above.
 	if has(synthSceneName) {
-		system = append(system, toolsHubTile{id: "synth", label: "Synth", icon: "synth", value: "Pocket groovebox: beats, bass and melodies"})
-	}
-	if has(padsSceneName) {
-		system = append(system, toolsHubTile{id: "pads", label: "Pads", icon: "pads", value: "64-pad sampler: chop, sequence, song"})
+		system = append(system, toolsHubTile{id: "synth", label: "Synth", icon: "synth", value: "Groovebox and 64 pads: one app"})
 	}
 	// The trophy room is injected on demand (trophyOpenRoom), so its tile is
 	// there whatever the config carries. Its value is the live count, which is
@@ -825,8 +822,6 @@ func toolsHubActivate(config *Config, idx int) {
 		rommCloudOpen(config)
 	case "synth":
 		toolsHubOpenScene(config, synthSceneName)
-	case "pads":
-		toolsHubOpenScene(config, padsSceneName)
 	case "trophies":
 		trophyOpenRoom(config)
 	case "gbprinter":

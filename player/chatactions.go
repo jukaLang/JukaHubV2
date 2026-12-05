@@ -98,6 +98,8 @@ func ellipsizeRunes(text string, max int) string {
 // leaves the tray of waiting files and the paperclip too: it is back on the
 // composer's text field.
 func clearChatSelection() {
+	// A translation card stands in the bar's place, so it goes with it.
+	chatTranslateClose()
 	chatSelected = -1
 	chatSelectedID = ""
 	chatSelectionBar = chatSelection{}
@@ -192,6 +194,9 @@ func chatSelectionActions(index int) []chatProfileAction {
 	}
 	if strings.TrimSpace(msg.Text) != "" {
 		actions = append(actions, chatProfileAction{label: "Copy", kind: "copy"})
+		// Translate puts the message into JukaHub's own language with JukaHub's
+		// AI (chat_translate.go), beside Copy.
+		actions = append(actions, chatProfileAction{label: "Translate", kind: "translate"})
 	}
 	if tab != chatTabAI && (strings.TrimSpace(msg.Text) != "" || chatMessageImageURL(msg) != "") {
 		actions = append(actions, chatProfileAction{label: "Ask Juka", kind: "ask"})
@@ -304,6 +309,12 @@ func drawChatReplyStrip(renderer *sdl.Renderer, config *Config, font *ttf.Font, 
 // drawChatSelectionBar replaces the composer while a message's actions are
 // open: glass pills, the focused one with Home's ring.
 func drawChatSelectionBar(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect sdl.Rect) {
+	// A translation card stands in for the bar while it is up (it is drawn
+	// here because this is the bar's frame, over the history).
+	if chatTranslateIsOpen() {
+		drawChatTranslateCard(renderer, config, font)
+		return
+	}
 	if font == nil || rect.W <= 0 {
 		return
 	}
@@ -455,6 +466,10 @@ func activateChatSelectionAction(kind string, config *Config) {
 		}
 	case "reply":
 		setChatReply(index)
+	case "translate":
+		// The card takes the bar's place while it is up, so the bar stays
+		// open under it (chat_translate.go).
+		chatTranslateStart(msg, uiLanguageCode(), config)
 	case "copy":
 		if err := copyTextToClipboard(msg.Text, "Chat"); err != nil {
 			showToast("Could not copy the message", ColorToastWarn)
@@ -548,10 +563,13 @@ func deleteChatMessage(id string) {
 // the floating video is closed).
 func chatSelectionOwnsInput(config *Config) bool {
 	if !chatSelectionBar.open {
+		// A card never outlives the bar it stands in for.
+		chatTranslateClose()
 		return false
 	}
 	if !currentSceneHasChat(config) {
 		clearChatSelection()
+		chatTranslateClose()
 		return false
 	}
 	return true
@@ -565,6 +583,10 @@ func handleChatSelectionKey(e *sdl.KeyboardEvent, config *Config) bool {
 	}
 	if !chatSelectionOwnsInput(config) {
 		return false
+	}
+	// A translation card is up in the bar's place: it takes every key.
+	if chatTranslateIsOpen() {
+		return handleChatTranslateKey(e, config)
 	}
 	switch e.Keysym.Sym {
 	case sdl.K_ESCAPE, sdl.K_b, sdl.K_BACKSPACE:
@@ -588,6 +610,9 @@ func handleChatSelectionKey(e *sdl.KeyboardEvent, config *Config) bool {
 func ctrlChatSelection(e *sdl.ControllerButtonEvent, config *Config) bool {
 	if !chatSelectionOwnsInput(config) {
 		return false
+	}
+	if chatTranslateIsOpen() {
+		return ctrlChatTranslate(e, config)
 	}
 	switch e.Button {
 	case sdl.CONTROLLER_BUTTON_DPAD_LEFT, sdl.CONTROLLER_BUTTON_LEFTSHOULDER:
@@ -615,6 +640,10 @@ func ctrlChatSelection(e *sdl.ControllerButtonEvent, config *Config) bool {
 func chatMessageClick(mx, my int32, config *Config) bool {
 	if chatProfile.open || chatMembers.open {
 		return false
+	}
+	// The translation card floats where the bar is, and owns every click.
+	if chatTranslateIsOpen() {
+		return chatTranslateClick(mx, my, config)
 	}
 	if pointInRect(mx, my, chatHeaderMembersRect) {
 		openChatMembers()

@@ -240,14 +240,31 @@ pixels come from the Browser's page path.
 
 * The hub hands the app a directory in `ANDROIDPAK_WEBVIEW_DIR` and answers it
   from `player/androidwebview.go`. The runtime writes `req` (the address, the
-  size, a serial, the scroll offset, and whether `req.html` holds inline
-  markup) and reads `frame` (`ANDROIDRTWV1 <w> <h> <code> <serial>
-  <titleLen>` then the title and w×h ARGB pixels, `src/webview.h`).
+  size, a serial, the scroll offset, whether `req.html` holds inline markup, the
+  base URL, and a fresh flag) and reads `frame` (`ANDROIDRTWV1 <w> <h> <code>
+  <serial> <titleLen>` then the title and w×h ARGB pixels, `src/webview.h`).
+* One renderer serves the app (`JukaHub --webview-frame <dir> --watch`) and
+  stays until the hub exits — an app that used a WebView leaves it running
+  idle, holding the page it last drew. It is kept alive through its stdin
+  pipe, which closes when the hub exits, so no renderer outlives the hub. It holds the page it loaded,
+  and a scroll — which the runtime asks about like a page load — re-lays that
+  document out at the new offset instead of downloading it again. The fresh
+  flag is set by `loadUrl`, `loadData`, Back, Forward and `reload`, so an
+  explicit reload still asks the server; a request with no fresh line (an
+  older runtime) is treated as fresh. If the watching child cannot stay up,
+  the hub falls back to one child per request, which still draws every page.
 * Each frame is painted in a short-lived child process (`JukaHub
-  --webview-frame <dir>`) with SDL's dummy video driver, using the same
-  `parseWebPage` → `fetchWebImages` → `browserPageLayout` → `drawWebDocument`
-  path the Browser window uses. A child is deliberate: SDL textures belong to
-  the renderer that made them, so a second page painted on the hub's own
+  --webview-frame <dir>`) with SDL's dummy video driver. The page is loaded by
+  `browseWebPageResult`, the one load path the Browser window itself uses, so
+  the charset the response declares, the cookie jar a redirect fills, `<meta
+  refresh>`, the browser-identity headers, the linked style sheets and their
+  `@import`s, the ad and tracker filter, a bot check's card, the script pass
+  and the picture and web-font passes all behave as they do in the Browser;
+  it is drawn with `browserPageLayout` → `drawWebDocument` on the Browser's
+  own geometry (the element spans the view and the page is drawn seven pixels
+  in from each side). A page the Browser would answer with its failure card
+  gets that same card here. A child is deliberate: SDL textures belong to the
+  renderer that made them, so a second page painted on the hub's own
   renderer would break both.
 * The app sees Android's contract: `loadUrl`, `loadData`,
   `loadDataWithBaseURL`, `getUrl`, `getTitle`, `goBack`/`goForward`/`reload`
@@ -260,7 +277,8 @@ pixels come from the Browser's page path.
 * No renderer attached (a PC build, or a hub that has not started one): the
   view draws the reason instead of a blank rectangle, and the callbacks still
   fire so the app is not left waiting. A page that could not be fetched comes
-  back as code 1 with the reason, which the view draws.
+  back as code 1, with the Browser's card painted and its sentence as the
+  title, which the view draws.
 
 ### Video: ffmpeg, the copy JukaHub already manages
 
@@ -715,15 +733,42 @@ can be interpreted. AndroidRT answers those calls itself (`src/jni.h`,
   and boxed-value equality; duplicate add, remove and isEmpty are covered by
   the fixture, as are iterator/hasNext/next, clear, isEmpty after clear, and a
   caught NoSuchElementException from an exhausted iterator), so the same
-  startup executes past it. This is the tested core, not the whole JDK class:
-  `HashSet(Collection)`, `addAll`, `removeAll` and `toArray` are not implemented.
-  `Pattern.compile` is the next measured item, not a built regex engine: the
-  APK's method table references `Pattern.compile(String)`,
-  `Pattern.compile(String,int)`, `Pattern.matcher`, `Pattern.split`, `Matcher.find`,
-  `Matcher.group`, `Matcher.matches` and `Matcher.reset`, and the run stops at
-  the first compile before any match. A minimal supporting surface is those
-  methods over the simple version-check patterns the APK carries (for example
-  `v[0-9]+`), not a full `java.util.regex` engine. `java/util/Random` is also
+  startup executes past it. This is the tested core, not the whole JDK class.
+  The methods that take another collection — `addAll`, `removeAll`,
+  `retainAll`, `containsAll` and `toArray`/`toArray(T[])` — work on both
+  `HashSet` and `ArrayList`, with `ArrayList(Collection)`, `lastIndexOf` and
+  `addAll(index, collection)` beside them, and `HashMap` has its copy
+  constructor, `putAll`, `getOrDefault` and `putIfAbsent`. Each one walks
+  whatever collection or map the app passes through its own
+  `iterator()`/`entrySet()`, so a `Collections` wrapper, a `Properties` or the
+  app's own list works the same way, and a `Set` still de-duplicates.
+  `Pattern.compile` was the stop this run measured, and it is answered now:
+  `java/util/regex` is a real class over AndroidRT's own engine
+  (`player/androidrt/src/jregex.c`), not over the host's POSIX `regcomp`.
+  POSIX extended regular expressions are a different language — `\d`, `\w`,
+  `\s`, `\b`, lazy quantifiers, `(?:...)` and `$1` in a replacement are all
+  absent — and there is no `regcomp` at all on Windows, where the whole
+  class used to vanish behind `#if !defined(_WIN32)`. The engine is a
+  backtracking matcher over the subset Java apps use: character classes and
+  their shorthands, `.`, `^`, `$`, `\A`, `\z`, `\Z`, `\b`, `\B`, capturing
+  groups, `(?:...)`, lookahead `(?=)`/`(?!)`, alternation, `{n}`, `{n,}`,
+  `{n,m}` with the lazy (`?`) and possessive (`+`) suffixes, inline
+  `(?i)`/`(?s)`/`(?m)` flags, `\Q...\E`, and `$1`-`$9` in a replacement. It
+  matches UTF-8 text by character, and a step budget plus a depth limit make
+  a pattern that backtracks without bound answer "no match" instead of
+  hanging the handheld. Backreferences, lookbehind, named groups and
+  `\p{...}` classes are refused by name as a `PatternSyntaxException` rather
+  than misread. `Pattern.compile` (both overloads), `Pattern.matcher`,
+  `Pattern.split` (with a limit), `Pattern.quote`, `Pattern.matches`,
+  `Matcher.find`/`find(int)`/`matches`/`lookingAt`/`group`/`groupCount`/
+  `start`/`end`/`reset`/`replaceAll`/`replaceFirst` and
+  `Matcher.quoteReplacement` are registered on every platform and share one
+  implementation, and `String.split` goes through the same engine, so
+  `"a.b".split("\\.")` and `"a1b".split("\\d")` answer the two pieces Java
+  returns instead of a caught `UnsupportedOperationException`. The real 4.0.3
+  APK was not re-run in that pass (it is the opt-in `JUKAHUB_REAL_APK` test),
+  so what is proven there is the engine and its bindings on the host, not the
+  title getting past that line on a handheld. `java/util/Random` is also
   reported unknown, but its null result does not stop this startup. There is
   still no View/Canvas/Resources layer, so no screen follows even if the
   startup gets further.
@@ -749,7 +794,7 @@ can be interpreted. AndroidRT answers those calls itself (`src/jni.h`,
   `invoke-polymorphic` (MethodHandles) stay a catchable
   `UnsupportedOperationException`, classes defined at
   run time are still phantoms, and Java threads are not scheduled. Host proof: `tests/smoke/dexvm_test.c` runs a
-  real DEX through the interpreter (263 checks: loops, arrays, the startup
+  real DEX through the interpreter (273 checks: loops, arrays, the startup
   code's own `System.out`/`System.err` printing, `Integer`/`Long`/`Double`/
   `Float`/`Boolean`/`Character` parse and format, `String`'s trim/split/
   replace/case/compare/repeat/indexOf, `java.util.Arrays`' toString/fill/
@@ -1511,6 +1556,68 @@ is chosen like `auto`). The first device run's `[androidrt][present] backend
    other display path) and send both logs. JukaHub's own log (**Tools →
    Logs**) adds the `androidpak`, `androidrt` and `relpack` lines of the launch
    and of an install.
+
+## Vulkan (experimental; the device measurement decides the present layer)
+
+APKs that draw with **Vulkan** rather than GLES load and start through
+AndroidRT; what they cannot yet do is present a frame. That is measured, not
+guessed:
+
+- **The loader is bound.** `apak_vulkanPrepare()` (`player/androidrt/src/vulkan.c`)
+  opens the host's `libvulkan.so.1` — or `ANDROIDPAK_VULKAN_LIB` — and binds it as
+  the virtual `libvulkan.so` the game imports (a bundled `libvulkan.so` in the APK
+  still wins). A failed override is final: the name is parked and the game's
+  Vulkan imports stay undefined by name instead of silently binding another
+  loader. With a loader bound, `ANDROIDPAK_MISSING` defaults to `zero` (an absent
+  Vulkan function answers 0/NULL and the run continues); an explicit `trap`,
+  `zero` or `strict` is never overridden.
+- **The dispatch is intercepted.** `apak_vkBridgeInstall()` (`src/vulkanbridge.c`)
+  answers `vkGetInstanceProcAddr`/`vkGetDeviceProcAddr`, `vkCreateInstance` and
+  the surface/swapchain entry points, records what the game asked for, and prints
+  the report (`[androidrt][vulkan] dispatch: N asked, M resolved, K unavailable`).
+  It advertises `VK_KHR_android_surface` only when it can serve a surface; without
+  a present path `vkCreateAndroidSurfaceKHR` refuses with
+  `VK_ERROR_EXTENSION_NOT_PRESENT` and the log says so. It never reports a
+  present it cannot do.
+- **What is missing is the screen path.** Rendering a frame needs a swapchain
+  whose images the EGL present layer can show. The planned bridge is a dma-buf:
+  Vulkan exports the image (`VK_EXT_external_memory_dma_buf` +
+  `VK_KHR_external_memory_fd`), EGL imports it (`eglCreateImageKHR` +
+  `EGL_KHR_image_base` + `EGL_EXT_image_dma_buf_import`), and the present layer
+  draws it. Both halves are required; the `AHardwareBuffer` route is not usable
+  because AndroidRT implements no `AHardwareBuffer` JNI.
+
+### Measuring it on the device
+
+The probe ships beside the runtime (`Apps/JukaHub/androidrt/vulkan-probe`). One
+run answers both questions — the firmware's loader, then JukaHub's own staged
+package (the PS2 path's modern loader and PowerVR ICD in
+`data/ps2-vulkan-probe`, found by the probe):
+
+```sh
+cd /mnt/SDCARD/Apps/JukaHub/androidrt
+./vulkan-probe --staged
+```
+
+It prints `libvulkan:` (which file it opened), `loader API version`,
+`vkCreateInstance`, `physical devices`, `device external memory:` and, for each
+pass, the EGL client and display extension strings, `eglCreateImageKHR:` and a
+verdict. Read the verdict, not a single extension token:
+
+| Verdict | What it means |
+|---------|---------------|
+| `EGLImage bridge feasible: dma-buf import path` | EGL imports a dma-buf and the Vulkan device can export one: the screen path can be built. |
+| `EGLImage bridge NOT feasible` (EGL-only, pixmap-only or neither) | Vulkan games can load and compute, but cannot present on this firmware. |
+| `EGLImage bridge unknown` | The EGL or the device extension list could not be read; re-run and read the line above it. |
+| `No libvulkan.so found`, or a create/enumeration failure | No Vulkan device to render on; only a game shipping its own loader and not presenting could run. |
+
+`--staged-dir DIR` (or `ANDROIDPAK_STAGED_VULKAN_DIR=DIR`) names another staged
+folder; `VK_ICD_FILENAMES` you already set is kept. `--vulkan-only` skips the EGL
+questions.
+
+Until that measurement says the dma-buf path exists, a Vulkan title that needs to
+render will fail at `vkCreateAndroidSurfaceKHR`/`vkCreateSwapchainKHR`. Titles
+that only compute, or fall back to GLES, are unaffected.
 
 ## The ways Android could exist here, ranked
 

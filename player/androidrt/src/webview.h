@@ -18,6 +18,13 @@
  *   <scroll>                          pixels scrolled down the page
  *   <url>                             the address, empty for inline HTML
  *   <html?>                           1 when req.html holds the document
+ *   <base>                            the base URL for inline HTML, else empty
+ *   <fresh?>                          1 when the host must ask the server again
+ *
+ * A host may keep one renderer alive for the app's whole session. Then a
+ * request with fresh 0 for the page it already loaded is a scroll: the host
+ * re-lays that page out at the new offset instead of fetching it again.
+ * loadUrl, loadData, Back, Forward and reload set fresh; a scroll does not.
  *
  * The frame answers with its own serial, so a stale frame from the previous
  * page is never drawn over the new one:

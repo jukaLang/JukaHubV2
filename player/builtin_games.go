@@ -26,7 +26,6 @@ const (
 	builtInLibrarySystem = "Built-in games"
 	jukaLandLibraryPath  = "builtin:jukaland"
 	synthLibraryPath     = "builtin:synth"
-	padsLibraryPath      = "builtin:pads"
 	solitaireLibraryPath = "builtin:solitaire"
 )
 
@@ -51,8 +50,7 @@ type builtInLibraryGame struct {
 // builtInLibraryGames is the order the "Built-in games" console lists them in.
 var builtInLibraryGames = []builtInLibraryGame{
 	{path: jukaLandLibraryPath, scene: "JukaLand", title: "JukaLand", detail: "Built-in JukaHub game", glyph: "jukaland", cover: "jukaland.png"},
-	{path: synthLibraryPath, scene: synthSceneName, title: "Synth", detail: "Built-in groovebox: make music", glyph: "synth", cover: "synth.png"},
-	{path: padsLibraryPath, scene: padsSceneName, title: "Pads", detail: "Built-in sampler: chop and sequence", glyph: "pads", cover: "synth.png"},
+	{path: synthLibraryPath, scene: synthSceneName, title: "Synth", detail: "Built-in groovebox and pads: make music", glyph: "synth", cover: "synth.png"},
 	{path: solitaireLibraryPath, scene: solitaireSceneName, title: "Solitaire", detail: "Built-in card game: Klondike", glyph: "cards", cover: "solitaire.png"},
 	{path: "builtin:snake", scene: "Games", arcade: gameSnake, title: "Snake", detail: "Built-in arcade game: eat, grow, survive", glyph: "arcade", cover: "snake.png"},
 	{path: "builtin:tetris", scene: "Games", arcade: gameTetris, title: "Tetris", detail: "Built-in arcade game: stack blocks, clear lines", glyph: "arcade", cover: "tetris.png"},

@@ -134,6 +134,9 @@ func ledSettingsEnsureOn(c *Config) bool {
 	}
 	c.Variables.LEDSync = true
 	ledPanel.forcedSync = false
+	// A loop Juka started for itself while the lights were off shows no mode
+	// of the user's; switching them on hands it over (ledjuka.go).
+	ledJukaLightsOn()
 	return true
 }
 

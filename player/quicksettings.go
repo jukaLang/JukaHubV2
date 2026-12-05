@@ -153,7 +153,10 @@ func qsInit() {
 				OnColor: sdl.Color{R: 240, G: 180, B: 60, A: 255}, OffColor: qsToggleOff},
 			{Label: "VPN", Icon: "[K]", Action: qsActionVPN,
 				OnColor: sdl.Color{R: 70, G: 190, B: 150, A: 255}, OffColor: qsToggleOff},
-			{Label: "LED Sync", Icon: "[R]", Action: qsActionLedSync,
+			// The stick lights' own switch: Settings → Stick lights has the same
+			// one, and it turns JukaHub's lights on and off for every mode, not
+			// only the audio sync it used to be called after (Juka, 2026-12-04).
+			{Label: "Stick lights", Icon: "[R]", Action: qsActionLedSync,
 				OnColor: sdl.Color{R: 255, G: 105, B: 180, A: 255}, OffColor: qsToggleOff},
 			{Label: "Low Power", Icon: "[=]", Action: qsActionLowPower,
 				OnColor: sdl.Color{R: 80, G: 200, B: 120, A: 255}, OffColor: qsToggleOff},
@@ -1054,6 +1057,15 @@ func qsApplyToggle(t *qsToggle, want bool) error {
 		}
 		if appConfig != nil {
 			appConfig.Variables.LEDSync = want
+		}
+		if want {
+			// The switch is the lights' own: a loop Juka started for itself
+			// with the lights off shows no mode of the user's (ledjuka.go),
+			// so switching on has to hand it over or the stick lights stay
+			// dark with the switch on. The mode chosen beside it is published
+			// now rather than on the loop's next refresh.
+			ledJukaLightsOn()
+			syncLEDLoopSettings(appConfig)
 		}
 		return nil
 	case qsActionMagnifier:

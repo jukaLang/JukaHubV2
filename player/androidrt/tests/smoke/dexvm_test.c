@@ -230,6 +230,13 @@ int main(int argc, char **argv) {
     const char *plain;
     int32_t seed = -1;
 
+    /* The runner's own log lines go to stderr while this fixture's checks go
+     * to stdout. Redirected to one file, block-buffered stdout could be
+     * flushed in the middle of a check line, so a reader greps a truncated
+     * "PASS: " (the check is there, the line is cut). Line buffering makes
+     * every check one write, and stderr can then only land between lines. */
+    setvbuf(stdout, NULL, _IOLBF, 0);
+
     if (argc < 2) {
         fprintf(stderr, "usage: %s path/to/fixture.apk\n", argv[0]);
         return 2;
@@ -356,6 +363,23 @@ int main(int argc, char **argv) {
     expect_int("listIterGone", 0);
     expect_str("listAfter", "[a, c]");
 
+    /* The Collection methods an app calls on its own list and set: a copy
+     * constructor, addAll appending in order, lastIndexOf, toArray's length
+     * and retainAll keeping only what the other collection holds. */
+    expect_int("listAllSize", 4);
+    expect_int("listLast", 2);
+    expect_int("listArrLen", 4);
+    expect_int("listRetainSize", 2);
+    /* HashSet answers the same methods and still de-duplicates. */
+    expect_int("setAllSize", 1);
+    expect_int("setAllHas", 1);
+    expect_int("setArrLen", 1);
+    /* HashMap: a default for a missing key, the old value kept by putIfAbsent,
+     * and putAll copying every entry of the source map. */
+    expect_str("mapDefault", "dflt");
+    expect_str("mapAbsent", "{k=3}");
+    expect_int("mapPutAll", 2);
+
     /* HashMap: Java's text shapes, and iterator remove. */
     expect_str("mapStr", "{k1=1}");
     expect_str("mapKeyList", "[k1]");
@@ -473,8 +497,19 @@ int main(int argc, char **argv) {
           rec ? rec : "the field is null");
     expect_int_of("test/HelloActivity", "splitLead", 3); /* the leading empty piece is kept */
     expect_int_of("test/HelloActivity", "splitLimit", 4); /* a negative limit keeps trailing empties */
-    expect_int_of("test/HelloActivity", "splitBlocked", 1); /* a regex is a catchable refusal */
-    expect_int_of("test/HelloActivity", "splitOk", 0);      /* the next instruction never ran */
+    expect_int_of("test/HelloActivity", "splitBlocked", 0); /* a regex separator is not a refusal */
+    expect_int_of("test/HelloActivity", "splitOk", 1);      /* so the instruction after it ran */
+    expect_int_of("test/HelloActivity", "splitRegexCount", 2); /* "a1b".split("\\d") is two pieces */
+    rec = read_str_of("test/HelloActivity", "splitRegexSecond");
+    check(rec && strcmp(rec, "b") == 0, "a regex split keeps the text after the match",
+          rec ? rec : "the field is null");
+    /* java.util.regex through the interpreter: the pattern the real title
+     * stopped on, compiled and run instead of handed to POSIX regcomp. */
+    expect_int_of("test/HelloActivity", "regexFound", 1);
+    expect_int_of("test/HelloActivity", "regexStart", 4);
+    rec = read_str_of("test/HelloActivity", "regexGroup");
+    check(rec && strcmp(rec, "v12") == 0, "Pattern v[0-9]+ finds and groups v12",
+          rec ? rec : "the field is null");
     rec = read_str_of("test/HelloActivity", "replacedChar");
     check(rec && strcmp(rec, "HeLLo") == 0, "String.replace(char, char) replaces every match",
           rec ? rec : "the field is null");
