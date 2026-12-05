@@ -226,9 +226,38 @@ int main(void) {
     p = jreCompile("a{3,1}", 0, err, sizeof err, &at);
     ok(p == NULL, "a backwards repetition range is a syntax error");
     jreFree(p);
-    p = jreCompile("(a)\\1", 0, err, sizeof err, &at);
-    ok(p == NULL, "a backreference says it is not supported");
-    jreFree(p);
+    /* Backreferences: the Editor's keyword pattern carries one, and an app that
+     * spells "(a)\\1" means the text its group took, not a syntax error. */
+    ok(modeMatches("(a)\\1", "aa", JRE_MATCHES) == 1, "a backreference matches the group's text");
+    ok(modeMatches("(a)\\1", "ab", JRE_MATCHES) == 0, "a backreference refuses different text");
+    ok(modeMatchesF("(?i)(a)\\1", 0, "aA", JRE_MATCHES) == 1, "a fold-aware backreference matches aA");
+    ok(strcmp(groupText("(\\w+) \\1", 0, "hey hey now", 1), "hey") == 0,
+       "the group beside a backreference reports its own text");
+    /* {n,} — an open-ended repetition, which used to be an illegal range. */
+    ok(modeMatches("a{2,}", "aaaa", JRE_MATCHES) == 1, "a{2,} matches four");
+    ok(modeMatches("a{2,}", "a", JRE_MATCHES) == 0, "a{2,} refuses one");
+    /* More than 32 capturing groups: the Editor's keyword pattern has about a
+     * thousand, and the old 32-group cap refused to compile it. */
+    {
+        char pat[512], text[128];
+        size_t len = 0;
+        int i, n = 40;
+        JreProg *gp;
+        int *caps;
+        gp = NULL;
+        for (i = 0; i < n; i++) len += (size_t)snprintf(pat + len, sizeof pat - len, "(a)");
+        snprintf(pat + len, sizeof pat - len, "b");
+        memset(text, 'a', (size_t)n);
+        text[n] = 0;
+        strcat(text, "b");
+        gp = jreCompile(pat, 0, err, sizeof err, &at);
+        ok(gp != NULL && jreGroupCount(gp) == n, "a pattern with forty groups compiles");
+        caps = calloc(2 * (size_t)(n + 1), sizeof *caps);
+        ok(gp != NULL && caps != NULL && jreExec(gp, text, 0, JRE_MATCHES, caps) == 1,
+           "a pattern with forty groups matches");
+        jreFree(gp);
+        free(caps);
+    }
 
     printf("%s: %d checks, %d failed\n", fails ? "FAIL" : "SUCCESS", checks, fails);
     return fails ? 1 : 0;

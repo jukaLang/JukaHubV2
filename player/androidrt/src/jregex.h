@@ -17,11 +17,18 @@
  *   groups `(...)`, `(?:...)`, lookahead `(?=...)` `(?!...)`
  *   alternation `|`
  *   quantifiers `* + ? {n} {n,} {n,m}`, lazy `?` and possessive `+` suffixes
+ *   backreferences `\1`-`\9` (fold-aware under `(?i)`; a group that did not
+ *   take part makes the reference fail, as Java's does)
  *   inline flags `(?i)`, `(?s)`, `(?m)`, `(?is)` applying to what follows
  *
+ * Up to JRE_MAX_GROUPS capturing groups compile (an app's keyword alternation
+ * can carry a thousand), and the per-match caps array is sized from the
+ * pattern's own group count, so the cap bounds what one pattern may ask for
+ * rather than how many groups a Matcher can hold.
+ *
  * Not in it, and refused as a PatternSyntaxException rather than silently
- * misread: backreferences, lookbehind, named groups, `\p{...}` classes, POSIX
- * bracket expressions.
+ * misread: lookbehind, named groups, `\p{...}` classes, POSIX bracket
+ * expressions.
  *
  * Text is UTF-8 and offsets are byte offsets into it, so an ASCII pattern over
  * ASCII text reports exactly the indices Java does; `.` and a class consume a

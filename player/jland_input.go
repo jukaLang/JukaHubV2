@@ -66,6 +66,12 @@ type jlandRuntime struct {
 	// hints name keys instead of pad buttons.
 	keyboard bool
 
+	// l2Down is when the chat key (L2) went down, for telling a tap (quick
+	// chat) from a hold (hide or show the feed). 0 when it is up. r2Down is
+	// whether the session key (R2) was already down, so it opens once per pull.
+	l2Down uint64
+	r2Down bool
+
 	// The JukaLand screen's pause sheet.
 	paused     bool
 	pauseFocus int
@@ -494,6 +500,7 @@ func jlandTick(config *Config, view sdl.Rect, paused bool) {
 	default:
 		c, mine, build = jlandPoll(config, g, dt)
 		jlandPointer(config, g, view, now, &mine, &build)
+		jlandPadTriggersTick(config, now)
 	}
 	if rt.jumpPressed {
 		c.Jump = true
@@ -652,6 +659,55 @@ func jlandTurn(dir int) {
 	jlandRT.walking = false
 }
 
+const (
+	// jlandChatKeyHold is how long the chat key is held before it hides or
+	// shows the feed instead of opening the quick-chat keyboard: long enough
+	// that a press meant as a tap cannot hide the chat, short enough to feel
+	// like a hold.
+	jlandChatKeyHold = 450
+	// jlandTriggerDown is where a trigger counts as pulled. Triggers are axes
+	// on these pads, not buttons, so L2 and R2 are read as values.
+	jlandTriggerDown = 12000
+)
+
+// jlandPadTriggersTick reads L2 (chat) and R2 (session) from the pad.
+// They are polled, not taken from events: a trigger is an axis, and polling
+// sees a release even when the keyboard that a tap opened would now swallow
+// the event. L2: a tap opens the quick-chat keyboard, a hold hides or shows
+// the always-on feed. R2 opens the session sheet once per pull.
+func jlandPadTriggersTick(config *Config, now uint64) {
+	rt := &jlandRT
+	pad := gameController
+	if pad == nil {
+		rt.l2Down, rt.r2Down = 0, false
+		return
+	}
+	l2 := pad.Axis(sdl.GameControllerAxis(sdl.CONTROLLER_AXIS_TRIGGERLEFT)) > jlandTriggerDown
+	r2 := pad.Axis(sdl.GameControllerAxis(sdl.CONTROLLER_AXIS_TRIGGERRIGHT)) > jlandTriggerDown
+
+	if r2 && !rt.r2Down {
+		// R2, not R3: the handhelds have no stick click, and a hint naming a
+		// button that is not there is worse than no hint (Juka, 2026-12-05).
+		jlandOpenSessionSheet()
+	}
+	rt.r2Down = r2
+
+	switch {
+	case l2 && rt.l2Down == 0:
+		rt.l2Down = now
+	case l2:
+		// Still held: the hold is decided on release.
+	case rt.l2Down != 0:
+		held := now - rt.l2Down
+		rt.l2Down = 0
+		if held >= jlandChatKeyHold {
+			jlandToggleChatFeed()
+		} else {
+			jlandQuickChat()
+		}
+	}
+}
+
 // jlandHandlePad answers a pad press. B (and Select) and Start are left to the
 // screen that forwarded the press: the JukaLand screen leaves or pauses, the
 // browser goes back to its offline card.
@@ -694,8 +750,6 @@ func jlandHandlePad(config *Config, e *sdl.ControllerButtonEvent) jlandOutcome {
 	case sdl.CONTROLLER_BUTTON_LEFTSTICK:
 		g.AimMode = jlandAimArc
 		g.Aim = jlandArcDefault
-	case sdl.CONTROLLER_BUTTON_RIGHTSTICK:
-		jlandOpenSessionSheet()
 	}
 	return jlandHandled
 }
@@ -754,11 +808,9 @@ func jlandHandleKey(config *Config, e *sdl.KeyboardEvent) jlandOutcome {
 	case sym >= sdl.K_1 && sym <= sdl.K_9:
 		jlandSelectSlot(int(sym - sdl.K_1))
 	case sym == sdl.K_t:
-		if jlandNet.active() {
-			jlandOpenChatSheet()
-		} else {
-			jlandOpenSessionSheet()
-		}
+		jlandQuickChat()
+	case sym == sdl.K_h:
+		jlandToggleChatFeed()
 	case sym == sdl.K_m:
 		jlandOpenSessionSheet()
 	}
@@ -771,12 +823,14 @@ var (
 	jlandPadHints = []FooterHint{
 		{Button: "D-Pad", Label: "Move"}, {Button: "A", Label: "Jump"}, {Button: "Y", Label: "Mine"},
 		{Button: "X", Label: "Build"}, {Button: "L1/R1", Label: "Block"}, {Button: "B", Label: "Back"},
-		{Button: "Up/Down", Label: "Aim"}, {Button: "Start", Label: "Pause"}, {Button: "R3", Label: "Session"},
+		{Button: "Up/Down", Label: "Aim"}, {Button: "Start", Label: "Pause"}, {Button: "L2", Label: "Chat"},
+		{Button: "Hold L2", Label: "Hide chat"}, {Button: "R2", Label: "Session"},
 	}
 	jlandKeyHints = []FooterHint{
 		{Button: "A/D", Label: "Move"}, {Button: "Space", Label: "Jump"}, {Button: "F", Label: "Mine"},
 		{Button: "E", Label: "Build"}, {Button: "1-0", Label: "Block"}, {Button: "Esc", Label: "Back"},
-		{Button: "Up/Down", Label: "Aim"}, {Button: "P", Label: "Pause"}, {Button: "T", Label: "Chat"}, {Button: "M", Label: "Session"},
+		{Button: "Up/Down", Label: "Aim"}, {Button: "P", Label: "Pause"}, {Button: "T", Label: "Chat"},
+		{Button: "H", Label: "Hide chat"}, {Button: "M", Label: "Session"},
 	}
 	jlandPauseHints = []FooterHint{
 		{Button: "D-Pad", Label: "Choose"}, {Button: "A", Label: "Select"}, {Button: "B", Label: "Resume"},

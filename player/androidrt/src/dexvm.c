@@ -1159,12 +1159,12 @@ static int arrayGet(void *env, void *arr, int32_t idx, char *elem, uint64_t *out
     char et = 0;
     void *data;
     if (!arr) {
-        throwNew(env, "java/lang/NullPointerException", "");
+        throwNew(env, "java/lang/NullPointerException", "array read on a null array");
         return -1;
     }
     data = apak_jniArrayData((ApakJObject *)arr, &len, &et);
     if (!data || idx < 0 || idx >= len) {
-        throwNew(env, "java/lang/ArrayIndexOutOfBoundsException", "");
+        throwNew(env, "java/lang/ArrayIndexOutOfBoundsException", "array read past the end");
         return -1;
     }
     *elem = et;
@@ -1190,12 +1190,12 @@ static int arrayPut(void *env, void *arr, int32_t idx, uint64_t v) {
     char et = 0;
     void *data;
     if (!arr) {
-        throwNew(env, "java/lang/NullPointerException", "");
+        throwNew(env, "java/lang/NullPointerException", "array write on a null array");
         return -1;
     }
     data = apak_jniArrayData((ApakJObject *)arr, &len, &et);
     if (!data || idx < 0 || idx >= len) {
-        throwNew(env, "java/lang/ArrayIndexOutOfBoundsException", "");
+        throwNew(env, "java/lang/ArrayIndexOutOfBoundsException", "array write past the end");
         return -1;
     }
     switch (et) {
@@ -1213,6 +1213,13 @@ static int arrayPut(void *env, void *arr, int32_t idx, uint64_t v) {
     return 0;
 }
 
+/* The last framework calls the interpreter made, so a failure inside one of
+ * them can be traced back: the exception's message names only the operation
+ * (e.g. "array read on a null array"), not the call that handed it a null. */
+#define DEX_TRACE_RING 24
+static char g_trace[DEX_TRACE_RING][200];
+static int g_traceN;
+
 static int invokeDex(Frame *f, void *env, int kind, uint32_t midx, const uint16_t *regs, int count) {
     DexMethod *dm;
     ApakJValue a[APAK_JNI_MAXARGS];
@@ -1221,6 +1228,8 @@ static int invokeDex(Frame *f, void *env, int kind, uint32_t midx, const uint16_
     char ret;
     if (!f->m->file || midx >= f->m->file->nmethods) return -1;
     dm = &f->m->file->methods[midx];
+    snprintf(g_trace[g_traceN++ % DEX_TRACE_RING], sizeof g_trace[0], "%s.%s%s",
+             dm->cls ? dm->cls : "?", dm->name ? dm->name : "?", dm->sig ? dm->sig : "?");
     memset(a, 0, sizeof a);
     /* The opcode settles staticness for a framework method: its method_id has
      * no access flags, so dm->isStatic is only known for the APK's own
@@ -2500,7 +2509,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 int32_t len = 0;
                 char et;
                 if (!o) {
-                    throwNew(env, "java/lang/NullPointerException", "");
+                    throwNew(env, "java/lang/NullPointerException", "array-length of a null array");
                     if (handlePending(&f, env) < 0) goto done;
                     break;
                 }
@@ -2667,7 +2676,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
             case 0x27: { /* throw */
                 void *o = OBJ(u0 >> 8);
                 if (!o) {
-                    throwNew(env, "java/lang/NullPointerException", "");
+                    throwNew(env, "java/lang/NullPointerException", "throw of a null exception");
                 } else {
                     JFF(env, J_Throw, FnThrow, env, o);
                 }
@@ -2839,7 +2848,10 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 ApakJValue v;
                 void *o = OBJ(b);
                 if (!o) {
-                    throwNew(env, "java/lang/NullPointerException", "");
+                    char why[160];
+                    snprintf(why, sizeof why, "read of field %s on null", fidx < m->file->nfields &&
+                             m->file->fields[fidx].name ? m->file->fields[fidx].name : "?");
+                    throwNew(env, "java/lang/NullPointerException", why);
                     if (handlePending(&f, env) < 0) goto done;
                     break;
                 }
@@ -2865,7 +2877,10 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 ApakJValue v;
                 void *o = OBJ(b);
                 if (!o) {
-                    throwNew(env, "java/lang/NullPointerException", "");
+                    char why[160];
+                    snprintf(why, sizeof why, "write of field %s on null", fidx < m->file->nfields &&
+                             m->file->fields[fidx].name ? m->file->fields[fidx].name : "?");
+                    throwNew(env, "java/lang/NullPointerException", why);
                     if (handlePending(&f, env) < 0) goto done;
                     break;
                 }
@@ -3388,6 +3403,13 @@ static void normalizeName(const char *in, char *out, size_t cap) {
 static void reportPending(void *env, const char *where) {
     if (!excCheck(env)) return;
     apak_jniExceptionReport(env, where);
+    if (g_traceN > 0) {
+        int first = g_traceN > DEX_TRACE_RING ? g_traceN - DEX_TRACE_RING : 0;
+        int i;
+        fprintf(stderr, DEX_TAG "the calls that led here:\n");
+        for (i = first; i < g_traceN; i++)
+            fprintf(stderr, DEX_TAG "    %s\n", g_trace[i % DEX_TRACE_RING]);
+    }
 }
 
 static int callActivityMethod(void *env, const char *clsName, const char *name, const char *sig) {

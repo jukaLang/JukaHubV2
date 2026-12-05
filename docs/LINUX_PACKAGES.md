@@ -236,3 +236,66 @@ installed before this update gets XML::Writer and JSON on its first
 **Terminal** or **Version** and then starts; Python and Perl arrive by
 themselves after the first start on an idle device (log: `audit: installing
 … for the Audit toolkit at a quiet moment`).
+
+## Installing with apt-get on a development machine (proved 2026-12-05)
+
+The sections above describe JukaHub's own installer on the TrimUI. This one is
+the other path: plain `apt-get` on a real Ubuntu, which is how the catalogue's
+packages and commands are checked while no handheld is attached. It was run on
+this machine's WSL distro (`Ubuntu-24.04`, `apt 2.8.4`, amd64, default user
+root) on 2026-12-05.
+
+**Commands, in order.** Nothing else was needed — no repair step:
+
+```sh
+df -h /                                  # headroom first (see below)
+apt-get clean                            # drop downloaded .debs from an earlier run
+apt-get update                           # exit 0, 6.2 MB of index fetched
+dpkg --audit                             # empty: no half-configured package
+DEBIAN_FRONTEND=noninteractive apt-get install -y cowsay sl pv htop   # exit 0
+```
+
+apt said: `0 upgraded, 7 newly installed, 0 to remove and 48 not upgraded.
+Need to get 456 kB of archives. After this operation, 1351 kB of additional
+disk space will be used.` The four asked for plus three dependencies
+(`libncurses6`, `libnl-3-200`, `libnl-genl-3-200`).
+
+**Verified installed and running** (not just "would install"):
+
+| Package | `dpkg -s` | Running it |
+|---|---|---|
+| `htop` | `Status: install ok installed`, `Version: 3.3.0-4build1` | `htop --version` → `htop 3.3.0` |
+| `pv` | `Status: install ok installed`, `Version: 1.8.5-2build1` | `pv --version` → `pv 1.8.5` |
+| `cowsay` | `Status: install ok installed`, `Version: 3.03+dfsg2-8` | `echo hi \| cowsay` drew the cow |
+| `sl` | `Status: install ok installed`, `Version: 5.02-1` | `/usr/games/sl` ran its animation |
+
+`apt-get update` finished with exit status 0, no `dpkg` or lock errors, and
+`dpkg --audit` printed nothing before and after the install.
+
+**Repairs needed: none.** The previous session's 100 %-full disk had not left a
+broken apt behind: no `dpkg was interrupted`, no half-configured package, no
+stale lock (the three `/var/lib/dpkg/lock*` files were empty and owned by root,
+which is normal) and the package lists were intact. If that state does happen,
+the order that fixes it is:
+
+```sh
+dpkg --configure -a          # finish whatever was interrupted
+apt-get --fix-broken install # then let apt settle the rest
+apt-get update               # and only then install
+```
+
+**Disk space this needs.** The index under `/var/lib/apt/lists` is about 30 MB
+after `apt-get update`; downloads land in `/var/cache/apt/archives` and briefly
+take the size of every .deb being installed (this batch: 456 kB), and the
+installed files take a little more than that (1.4 MB here). A single small tool
+is therefore tens of megabytes at worst, but `apt-get upgrade` on a fresh noble
+image can pull several hundred — so keep **at least 1 GB free** before a batch
+install (2 GB comfortable) and run `apt-get clean` afterwards. On this Windows
+host the room came from the Go build cache and its temp directories
+(`go clean -cache`, `%LOCALAPPDATA%\Temp\go-build*` and `go-link*`), which are
+pure build output and hold no user data; together they took C: from 20 GB to
+22 GB free. Nothing in a user's home directory, documents or game saves is
+touched by any of this.
+
+Note that this installs into the WSL distro, not onto a TrimUI: it proves the
+commands, the mirror and the disk arithmetic, not the handheld's own installer.

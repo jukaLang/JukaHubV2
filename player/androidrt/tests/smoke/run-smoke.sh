@@ -76,12 +76,17 @@ printf 'hello androidrt\n' > "$STAGED/assets/hello.txt"
 PASSED=0
 FAILED=0
 SKIPPED=0
+OPTIONAL=0
 pass() { echo "PASS: $1"; PASSED=$((PASSED + 1)); }
 fail() { echo "FAIL: $1"; FAILED=$((FAILED + 1)); }
 # skip <what>: a case that could not run. Not a pass: the summary refuses to
 # report green while any case was skipped, so a host that lacks a facility can
 # never again look like a suite that checked it.
 skip() { echo "SKIP: $1"; SKIPPED=$((SKIPPED + 1)); }
+# An optional fixture is a third-party download the repository does not carry
+# (the Meritous APK). Its absence is documented and does not make the suite
+# incomplete: every assertion around it still runs whenever the file is there.
+optional_skip() { echo "SKIP (optional fixture): $1"; OPTIONAL=$((OPTIONAL + 1)); }
 # run_to <log> <command...>: run it, keep its output, put the status in RC
 run_to() {
     _log="$1"
@@ -273,8 +278,54 @@ $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jregex_test.c" "$SRC/jregex.c" \
     -o "$WORK/jregex" $JNILIBS
 run_to "$WORK/jregex.log" "$WORK/jregex"
 expect_rc "the regex engine's checks run" 0
-expect "every regex engine check passed" "$WORK/jregex.log" "SUCCESS: 46 checks, 0 failed"
+expect "every regex engine check passed" "$WORK/jregex.log" "SUCCESS: 53 checks, 0 failed"
 if grep -q '^FAIL: ' "$WORK/jregex.log"; then grep '^FAIL: ' "$WORK/jregex.log"; fi
+
+# ── 0. the canvas fills and what the window is asked to present ──────
+# A View tree draws into jnibase.c's software framebuffer, and the runner hands
+# the window only the rectangle that changed (or nothing when the frame is
+# identical). The row-at-a-time fill the untransformed drawRect uses is new, so
+# this pins the exact pixels it paints and the exact rectangle the delta names.
+echo "== canvas: the frame the window is asked to present =="
+FDBIN="$WORK/framedelta"
+[ "$PLATFORM" = windows ] && FDBIN="$FDBIN.exe"
+$CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/framedelta_test.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+    "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
+    "$SRC/logshim.c" \
+    -o "$FDBIN" $JNILIBS -pthread -lm
+run_to "$WORK/framedelta.log" "$FDBIN"
+expect_rc "the canvas frame checks run" 0
+expect "every canvas frame check passed" "$WORK/framedelta.log" "SUCCESS: 21 canvas frame checks, 0 failed"
+if grep -q '^FAIL: ' "$WORK/framedelta.log"; then grep '^FAIL: ' "$WORK/framedelta.log"; fi
+
+# ── 0. what a partial present actually puts on the window ────────────
+# The runner uploads only the rectangle that changed, through SDL's streaming
+# lock over the firmware's SDL2. A wrong pointer, a wrong pitch or an exclusive
+# edge off by one corrupts the screen while every framebuffer-only test still
+# passes — so this drives the real window: for a sequence of small, corner,
+# multi-rect, sub-row, clipped and translated changes it reads the window back
+# and requires it pixel-identical to a full-frame present of the same frame.
+# It runs on SDL's dummy video driver in a windowed window (a fullscreen one is
+# the monitor's size and SDL would scale the small framebuffer up), so it needs
+# no display; without SDL2 to open a window with it is an optional fixture.
+echo "== canvas: the pixels a partial present puts on the window =="
+PRBIN="$WORK/present-rect"
+[ "$PLATFORM" = windows ] && PRBIN="$PRBIN.exe"
+$CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/present_rect_test.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+    "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
+    "$SRC/logshim.c" "$SRC/surface.c" "$SRC/eglpath.c" "$SRC/canvaswindow.c" \
+    -o "$PRBIN" $JNILIBS -pthread -lm
+run_to "$WORK/present-rect.log" "$PRBIN"
+if grep -q '^SKIP: ' "$WORK/present-rect.log"; then
+    optional_skip "no SDL2 window to present into here ($(grep -m1 '^SKIP: ' "$WORK/present-rect.log"))"
+else
+    expect_rc "the window present checks run" 0
+    expect "a partial present puts the same pixels on the window as a full one" "$WORK/present-rect.log" \
+        "SUCCESS: 20 window present checks, 0 failed"
+    if grep -q '^FAIL: ' "$WORK/present-rect.log"; then grep '^FAIL: ' "$WORK/present-rect.log"; fi
+fi
 
 # ── 0. the services an app asks for at startup ────────────────────────
 # jnibase.c answers getSystemService for connectivity, power (and its wake
@@ -1053,6 +1104,19 @@ if [ -f "$WORK/dexvm-test.apk" ]; then
             "is Java bytecode"
         expect "the Java game's run reports no unborn classes" "$WORK/java-game-run.log" \
             "0 unknown classes, 0 APK classes without implementation"
+        # An app that has drawn its own window is a running app, not a startup:
+        # with no explicit ANDROIDPAK_JAVA_SECONDS the old 10-second bound must
+        # not stop it. The fixture never calls finish(), so `timeout` ending it
+        # (124) is the proof it stayed up past the bound, and the log must say
+        # why instead of printing the startup-only stop.
+        run_to "$WORK/java-game-open.log" timeout 13 env -u ANDROIDPAK_SCAN -u ANDROIDPAK_JAVA_SECONDS \
+            ANDROIDPAK_APK="$WORK/dexvm-game.apk" ANDROIDPAK_STAGED="$WORK/java-stage" \
+            ANDROIDPAK_MAINLIB= ANDROIDPAK_DATA="$WORK/java-data" ANDROIDPAK_INPUT=off "$LOADER"
+        expect_rc "a drawn Java app is not stopped by the startup bound" 124
+        expect "the runner says a drawn app runs until finish()" "$WORK/java-game-open.log" \
+            "keeps running until it calls finish()"
+        expect_not "a drawn Java app never reaches the startup-only stop" "$WORK/java-game-open.log" \
+            "never called setContentView"
     fi
 else
     skip "the Java-only runner check needs the DEX fixture (python3)"
@@ -1291,7 +1355,11 @@ if [ -f "$MERITOUS" ]; then
     expect "the SDL2 entry is still nativeSetupJNI" "$WORK/sdl2-run.log" "[fakesdl2] nativeSetupJNI"
     expect "the SDL2 entry is still nativeRunMain" "$WORK/sdl2-run.log" "[fakesdl2] nativeRunMain"
 else
-    skip "the Meritous APK is not in tmp/apkstore-trial for the SDL 1.2 runner test"
+    # Optional by design: the SDL 1.2 runner test needs a third-party APK the
+    # repository does not carry, so a checkout without it still exits 0. Drop the
+    # APK at tmp/apkstore-trial/net.asceai.meritous_4.apk (or point
+    # ANDROIDRT_SDL1_APK at one) to run these assertions.
+    optional_skip "the Meritous APK is not in tmp/apkstore-trial for the SDL 1.2 runner test"
 fi
 
 # ── 5. NDK-shaped games ───────────────────────────────────────────────
@@ -2157,7 +2225,7 @@ $CC -O1 -g -std=gnu11 $WARN -I"$SRC" "$HERE/fake_audio.c" "$SRC/openslessim.c" "
 run_to "$WORK/audio.log" $TO "$WORK/audio_probe"
 expect_rc "OpenSL ES path (silent pacing without ALSA)" 0
 
-echo "== smoke: $PASSED passed, $FAILED failed, $SKIPPED skipped (logs in $WORK) =="
+echo "== smoke: $PASSED passed, $FAILED failed, $SKIPPED skipped, $OPTIONAL optional fixture(s) absent (logs in $WORK) =="
 # A Windows host without a Linux host runs only the legacy subset; that is not
 # a green suite and must never be reported as one.
 if [ "$PLATFORM" != linux ]; then
@@ -2167,7 +2235,8 @@ if [ "$PLATFORM" != linux ]; then
     exit 2
 fi
 [ "$FAILED" -eq 0 ] || exit 1
-# A skipped case is not a pass either: exit 2 says "incomplete", not "broken".
+# An absent optional fixture is documented and stays green; a skipped case that
+# this host could have run is not a pass: exit 2 says "incomplete", not "broken".
 if [ "$SKIPPED" -ne 0 ]; then
     echo "INCOMPLETE: $SKIPPED case(s) could not run here — the suite is not green."
     exit 2

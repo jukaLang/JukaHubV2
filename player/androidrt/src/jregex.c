@@ -9,7 +9,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define JRE_MAX_GROUPS 32
+/* Java itself has no 32-group limit: an app's syntax highlighter compiles a
+ * keyword alternation as one group per word (the Editor's is over a thousand),
+ * and a 32-group cap turned that into a PatternSyntaxException in its
+ * constructor, before its window could be built. The per-match caps array is
+ * sized from the pattern's own group count (jregex.h), so this only bounds what
+ * one hostile pattern can ask the compiler to allocate — not every Matcher. */
+#define JRE_MAX_GROUPS 8192
 #define JRE_INF        1000000
 #define JRE_MAX_STEPS  2000000
 #define JRE_MAX_DEPTH  360
@@ -28,6 +34,7 @@ enum {
     N_NWORDB,
     N_GROUP_OPEN,
     N_GROUP_CLOSE,
+    N_BACKREF,   /* 1..\9: the text the referenced group captured */
     N_ALT,
     N_REPEAT,
     N_AGAIN,   /* a repetition's body has matched: one more, or go on? */
@@ -65,6 +72,7 @@ struct JreProg {
     char *pattern;
     int flags;
     int groups;
+    int repeats;
 };
 
 typedef struct {
@@ -476,7 +484,30 @@ static JreNode *parseAtom(Parser *p) {
             n->op = c == 'A' ? N_TEXT_START : c == 'z' ? N_TEXT_END : c == 'Z' ? N_TEXT_END_Z : c == 'b' ? N_WORDB : N_NWORDB;
             return n;
         }
-        if (c >= '1' && c <= '9') { fail(p, "Backreferences are not supported"); return NULL; }
+        if (c >= '1' && c <= '9') {     /* \1..: what group n captured */
+            JreNode *n;
+            int num = c - '0';
+            p->pos++;
+            /* Java reads two digits as one group number when groups go that
+             * far; otherwise the second digit is a literal ("\10" is group 1
+             * then "0" when there is no group 10). */
+            if (!atEnd(p) && p->s[p->pos] >= '0' && p->s[p->pos] <= '9') {
+                int two = num * 10 + (p->s[p->pos] - '0');
+                if (two <= p->groups) { num = two; p->pos++; }
+            }
+            if (num > p->groups) {
+                char what[48];
+                snprintf(what, sizeof what, "No group %d", num);
+                fail(p, what);
+                return NULL;
+            }
+            n = newNode(p);
+            if (!n) return NULL;
+            n->op = N_BACKREF;
+            n->group = num;
+            n->fold = (p->flags & (JRE_CASE_INSENSITIVE | JRE_UNICODE_CASE)) != 0;
+            return n;
+        }
         if (c == 'Q') {                     /* \Q...\E is literal text */
             JreNode *head = NULL;
             p->pos++;
@@ -526,13 +557,17 @@ static JreNode *parseRepeat(Parser *p) {
             if (a > JRE_INF) a = JRE_INF;
         }
         if (peekCh(p) == ',') {
+            int hasMax = 0;
             p->pos++;
             b = 0;
             digits = 1;
             while (!atEnd(p) && p->s[p->pos] >= '0' && p->s[p->pos] <= '9') {
                 b = b * 10 + (p->s[p->pos++] - '0');
+                hasMax = 1;
                 if (b > JRE_INF) b = JRE_INF;
             }
+            /* Java's {n,} is n or more; {n,m} still has to be m >= n. */
+            if (!hasMax) b = JRE_INF;
         } else {
             b = a;
         }
@@ -637,6 +672,7 @@ JreProg *jreCompile(const char *pattern, int flags, char *err, size_t errcap, in
         return NULL;
     }
     prog->groups = p.groups;
+    prog->repeats = p.repeats;
     if (at) *at = p.len;
     return prog;
 }
@@ -667,14 +703,45 @@ typedef struct {
     const char *t;
     int end;
     int *caps;
-    int rc[JRE_MAX_GROUPS];   /* repetitions taken, per repeat node */
-    int rp[JRE_MAX_GROUPS];   /* start of the last one, for an empty body */
+    int *rc;         /* repetitions taken, per repeat node (repeats+1 ints) */
+    int *rp;         /* start of the last one, for an empty body */
+    int *snap;       /* capture snapshots for alternation and lookahead */
+    int snapStride;  /* ints per snapshot: 2 * (groups + 1) */
+    int snapDepth;   /* snapshots in use */
+    int snapMax;     /* snapshots the buffer holds */
     int steps;
     int depth;
     int overflow;
 } Ctx;
 
+/* The matcher's own arrays are sized from the pattern: an app's syntax
+ * highlighter can compile a thousand-group alternation, and a fixed
+ * JRE_MAX_GROUPS-sized struct here would be megabytes on the stack (and copied
+ * at every alternation). These live on the heap for the length of one exec. */
+#define JRE_SNAP_MAX 64
+
 static int matchNode(const JreNode *n, int pos, Ctx *ctx);
+
+/* Push a capture snapshot and answer its offset in ctx->snap. An offset rather
+ * than a pointer because a nested alternation may grow the buffer, and the
+ * caller still has to read its snapshot after that call returns. -1 means the
+ * snapshot budget is spent, which the caller reports as a spent budget too. */
+static int snapPush(Ctx *ctx) {
+    int base, next;
+    if (ctx->snapDepth == ctx->snapMax) {
+        int *p;
+        next = ctx->snapMax ? ctx->snapMax * 2 : 4;
+        if (next > JRE_SNAP_MAX) next = JRE_SNAP_MAX;
+        if (next == ctx->snapMax) return -1;
+        p = realloc(ctx->snap, (size_t)next * (size_t)ctx->snapStride * sizeof(int));
+        if (!p) return -1;
+        ctx->snap = p;
+        ctx->snapMax = next;
+    }
+    base = ctx->snapDepth * ctx->snapStride;
+    ctx->snapDepth++;
+    return base;
+}
 
 static int charEq(const JreNode *n, const char *t, int pos, int end) {
     int i;
@@ -819,19 +886,22 @@ static int matchNode(const JreNode *n, int pos, Ctx *ctx) {
         break;
     }
     case N_ALT: {
-        int saved[2 * (JRE_MAX_GROUPS + 1)];
+        int base = snapPush(ctx);
         JreNode *tl = n->tail, *tr = n->tail2;
         JreNode *savedL = tl ? tl->next : NULL, *savedR = tr ? tr->next : NULL;
-        memcpy(saved, ctx->caps, sizeof saved);
+        size_t bytes = (size_t)ctx->snapStride * sizeof(int);
+        if (base < 0) { ctx->overflow = 1; break; }
+        memcpy(ctx->snap + base, ctx->caps, bytes);
         if (tl) tl->next = (JreNode *)next;
         r = matchNode(n->sub, pos, ctx);
         if (r < 0 && !ctx->overflow) {
-            memcpy(ctx->caps, saved, sizeof saved);
+            memcpy(ctx->caps, ctx->snap + base, bytes);
             if (tr) tr->next = (JreNode *)next;
             r = matchNode(n->alt, pos, ctx);
         }
         if (tl) tl->next = savedL;
         if (tr) tr->next = savedR;
+        ctx->snapDepth--;
         break;
     }
     case N_REPEAT:
@@ -842,13 +912,34 @@ static int matchNode(const JreNode *n, int pos, Ctx *ctx) {
         r = repeatStep(n->sub, pos, ctx);
         break;
     case N_LOOK: {
-        int saved[2 * (JRE_MAX_GROUPS + 1)];
+        int base = snapPush(ctx);
         int q;
-        memcpy(saved, ctx->caps, sizeof saved);
+        size_t bytes = (size_t)ctx->snapStride * sizeof(int);
+        if (base < 0) { ctx->overflow = 1; break; }
+        memcpy(ctx->snap + base, ctx->caps, bytes);
         q = matchNode(n->sub, pos, ctx);
-        memcpy(ctx->caps, saved, sizeof saved);
+        memcpy(ctx->caps, ctx->snap + base, bytes);
+        ctx->snapDepth--;
         if (!ctx->overflow && (n->look_neg ? (q < 0) : (q >= 0)))
             r = matchNode(next, pos, ctx);
+        break;
+    }
+    case N_BACKREF: {
+        int g = n->group;
+        int gs = ctx->caps[2 * g], ge = ctx->caps[2 * g + 1];
+        /* Java: a group that took no part in the match cannot be referenced
+         * back to, so the backreference simply fails there. */
+        if (gs >= 0 && ge >= gs) {
+            int len = ge - gs, i, same = pos + len <= ctx->end;
+            for (i = 0; same && i < len; i++) {
+                unsigned char a = (unsigned char)ctx->t[pos + i];
+                unsigned char b = (unsigned char)ctx->t[gs + i];
+                if (a == b) continue;
+                if (n->fold && oppositeCase(a) == b) continue;
+                same = 0;
+            }
+            if (same) r = matchNode(next, pos + len, ctx);
+        }
         break;
     }
     default:
@@ -869,23 +960,48 @@ int jreExec(const JreProg *p, const char *text, int start, int mode, int *caps) 
     ctx.t = text;
     ctx.end = end;
     ctx.caps = caps;
+    ctx.rc = calloc((size_t)p->repeats + 1, sizeof(int));
+    ctx.rp = malloc(((size_t)p->repeats + 1) * sizeof(int));
+    ctx.snapStride = 2 * (p->groups + 1);
+    if (!ctx.rc || !ctx.rp) {
+        free(ctx.rc);
+        free(ctx.rp);
+        return -1;
+    }
     for (i = start; i <= end; i++) {
         int r;
         for (g = 0; g < 2 * (p->groups + 1); g++) caps[g] = -1;
-        memset(ctx.rc, 0, sizeof ctx.rc);
-        for (g = 0; g < JRE_MAX_GROUPS; g++) ctx.rp[g] = -1;
+        memset(ctx.rc, 0, ((size_t)p->repeats + 1) * sizeof(int));
+        for (g = 0; g <= p->repeats; g++) ctx.rp[g] = -1;
+        ctx.snapDepth = 0;
         ctx.steps = 0;
         ctx.depth = 0;
         ctx.overflow = 0;
         r = matchNode(p->root, i, &ctx);
-        if (ctx.overflow) return -1;
+        if (ctx.overflow) {
+            free(ctx.rc);
+            free(ctx.rp);
+            free(ctx.snap);
+            return -1;
+        }
         if (r >= 0 && (mode == JRE_FIND || (mode == JRE_MATCHES ? r == end : 1))) {
             caps[0] = i;
             caps[1] = r;
+            free(ctx.rc);
+            free(ctx.rp);
+            free(ctx.snap);
             return 1;
         }
-        if (mode != JRE_FIND) return 0;
+        if (mode != JRE_FIND) {
+            free(ctx.rc);
+            free(ctx.rp);
+            free(ctx.snap);
+            return 0;
+        }
     }
+    free(ctx.rc);
+    free(ctx.rp);
+    free(ctx.snap);
     return 0;
 }
 

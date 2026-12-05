@@ -15,6 +15,15 @@
 /* 1 when a window is up. Idempotent; a second size reopens the texture. */
 int apak_canvasWindowOpen(int w, int h, char *why, unsigned cap);
 void apak_canvasWindowFrame(const uint32_t *px, int w, int h);
+/* Present only the pixels that changed: a static screen then costs nothing,
+ * and a scrolling one uploads the band it moved. l/t/r/b are exclusive on the
+ * right and bottom, in framebuffer pixels. */
+void apak_canvasWindowFrameRect(const uint32_t *px, int w, int h, int l, int t, int r, int b);
+/* What the window is showing right now, as ARGB8888 pixels (w*h, tight rows):
+ * the smoke suite uses it to prove a partial present put the changed pixels
+ * where the framebuffer has them, compared against a full-frame present.
+ * 1 on success; 0 with the window down or an SDL2 without SDL_RenderReadPixels. */
+int apak_canvasWindowReadBack(uint32_t *out, int w, int h);
 void apak_canvasWindowClose(void);
 int apak_canvasWindowUp(void);
 /* The SDL2 library the window uses ("" when it never came up). */

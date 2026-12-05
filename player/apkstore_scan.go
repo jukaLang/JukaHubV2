@@ -74,12 +74,18 @@ type apkStoreInfo struct {
 	TriageErr   string
 	// Entry is what the libraries said about a native entry point (looked at
 	// only for native code behind a Java start).
-	Entry     apkStoreEntryCheck
-	Tier      apkStoreTier
-	Verdict   string
-	Why       string
-	IconEntry string
-	Icon      *image.NRGBA
+	Entry   apkStoreEntryCheck
+	Tier    apkStoreTier
+	Verdict string
+	Why     string
+	// Screenless marks a Java-tier APK the store knows cannot put a screen up:
+	// an engine's own OpenGL surface, an Android TV app's Leanback UI, a media
+	// app with no decoder behind it, a Mono app. A plain Java/Kotlin app draws
+	// the views it builds, so this is false there and Play starts it straight
+	// away, with no pre-launch warning (apkStoreLaunchNotice).
+	Screenless bool
+	IconEntry  string
+	Icon       *image.NRGBA
 	// IconTried reports that the icon was looked for; an analysis made after
 	// the scan's icon budget ran out is read again for its icon next time.
 	IconTried bool
@@ -602,7 +608,7 @@ func apkStoreAnalyze(p string, withIcon bool) (info apkStoreInfo) {
 		}
 	}
 	info.Engine = engine
-	info.Tier, info.Verdict, info.Why = apkStoreVerdict(apkStoreVerdictInput{
+	verdictIn := apkStoreVerdictInput{
 		TriageErr:      info.TriageErr,
 		ManifestErr:    info.ManifestErr,
 		ABIs:           info.ABIs,
@@ -619,7 +625,9 @@ func apkStoreAnalyze(p string, withIcon bool) (info apkStoreInfo) {
 		Media:          apkStoreMediaApp(libNames),
 		JavaOnly:       libs.Java,
 		Package:        m.Package,
-	})
+	}
+	info.Tier, info.Verdict, info.Why = apkStoreVerdict(verdictIn)
+	info.Screenless = apkStoreVerdictScreenless(verdictIn)
 
 	if withIcon {
 		info.IconTried = true

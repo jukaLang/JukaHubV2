@@ -426,6 +426,70 @@ int apak_resString(ApakRes *r, uint32_t id, char *out, size_t cap) {
     return 0;
 }
 
+/* The map items of a complex entry (an array or a style): the entry header,
+ * its item count, and where the items start. A simple value is not a map. */
+static int entryMap(const ApakRes *r, const TypeChunk *t, uint32_t entry,
+                    const uint8_t **maps, uint32_t *count) {
+    const uint8_t *chunk = t->chunk;
+    uint32_t size = rd32(chunk + 4);
+    uint32_t entryCount = rd32(chunk + 12);
+    uint32_t entriesStart = rd32(chunk + 16);
+    const uint8_t *e;
+    uint16_t flags;
+    uint32_t rel, avail, n;
+
+    if (!t->headerSize || t->headerSize > size || entryCount > (size - t->headerSize) / 4u) return -1;
+    if (entry >= entryCount) return -1;
+    if (t->headerSize + 4u * entry + 4u > size) return -1;
+    rel = rd32(chunk + t->headerSize + 4u * entry);
+    if (rel == 0xffffffffu) return -1;
+    if (entriesStart > size || rel > size - entriesStart) return -1;
+    avail = size - entriesStart - rel;
+    if (avail < 16) return -1;
+    e = chunk + entriesStart + rel;
+    flags = rd16(e + 2);
+    if (!(flags & 0x0001)) return -1;      /* simple value, not a map */
+    /* ResTable_map_entry: the base entry (8 bytes), the parent reference (4),
+     * then the item count. The items themselves follow the 16-byte header, each
+     * a ResTable_map of a 4-byte name reference and an 8-byte Res_value. */
+    n = rd32(e + 12);
+    if (avail < 16 || n > (avail - 16u) / 12u) return -1;
+    *maps = e + 16;
+    *count = n;
+    return 0;
+}
+
+int apak_resArrayCount(ApakRes *r, uint32_t id) {
+    const TypeChunk *t;
+    const uint8_t *maps;
+    uint32_t n;
+    if (!r) return -1;
+    t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xffff));
+    if (!t) return -1;
+    if (entryMap(r, t, id & 0xffffu, &maps, &n) != 0) return -1;
+    return (int)n;
+}
+
+int apak_resArrayString(ApakRes *r, uint32_t id, int index, char *out, size_t cap) {
+    const TypeChunk *t;
+    const uint8_t *maps;
+    uint32_t n;
+    ApakResValue v;
+    if (!r || !out || !cap || index < 0) return -1;
+    out[0] = '\0';
+    t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xffff));
+    if (!t) return -1;
+    if (entryMap(r, t, id & 0xffffu, &maps, &n) != 0 || (uint32_t)index >= n) return -1;
+    {
+        const uint8_t *item = maps + 12u * (uint32_t)index + 4u;  /* past the name reference */
+        if (rd16(item) < 8) return -1;
+        if (decodeRaw(r, item[3], rd32(item + 4), &v, 0, id) != 0) return -1;
+    }
+    if (v.type != TYPE_STRING || !v.fromString) return -1;
+    snprintf(out, cap, "%s", v.str);
+    return 0;
+}
+
 int apak_resPath(ApakRes *r, uint32_t id, char *out, size_t cap) {
     ApakResValue v;
     if (!out || !cap) return -1;

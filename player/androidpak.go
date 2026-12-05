@@ -16,7 +16,7 @@ package main
 //      (arm64-v8a first, matching the A133P), which .so is the native entry,
 //      and refuse up front the things that will never work this way (no
 //      native libs at all → a Java-only APK; the store can still keep it as a
-//      startup-only profile, while native staging is not used).
+//      Java-type profile, while native staging is not used).
 //   2. STAGE — extract the parts a native process reads from disk
 //      (lib/<abi>, assets/, res/, manifest, resources.arsc — never
 //      classes.dex or META-INF) into a bounded tmpfs staging dir, so a play

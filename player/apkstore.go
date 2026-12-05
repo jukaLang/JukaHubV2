@@ -11,22 +11,23 @@ package main
 // through the same launch path. Its four tabs:
 //
 //   - Your APKs: every APK found, with a verdict (apkstore_verdict.go) — "Native
-//     game — try it", "Minecraft class pack", "May not run", "Startup only",
-//     "Wrong CPU" — and A for what can be done with it. "Startup only" is a
-//     Java-only APK the DEX interpreter starts with no screen layer yet; it is
-//     addable and launchable on purpose, not presented as full app support.
+//     game — try it", "Minecraft class pack", "May not run", "Try it" (a Java
+//     app), "Wrong CPU" — and A for what can be done with it. A Java/Kotlin app
+//     runs on the DEX interpreter and draws the views it builds, so it is added
+//     and played like a native game; where the store knows it cannot draw, the
+//     verdict says which part is missing.
 //   - Store: a short, honest catalogue (apkstore_catalog.go) of titles and
 //     kinds of APK, where to get them legally and the route that works when
 //     AndroidRT cannot.
 //   - F-Droid: its signed repository index, searchable here; downloads are
 //     checked, and compatible native or Java-startup APKs can be added to
-//     Games (the Java tier is labelled startup-only).
+//     Games.
 //   - Runtime: whether AndroidRT is installed, whether this machine can run it,
 //     and what AndroidRT (and the Android Translation Layer) can launch here.
 //
 // AndroidRT has run one native game on a Smart Pro. Other native APKs remain
-// experimental, and a Java-only APK is offered only as startup: its own code
-// runs, but there is no View/Canvas layer to show a screen.
+// experimental; a Java/Kotlin APK runs with the views it builds drawn at 60 fps,
+// and an engine's own OpenGL surface is what still stops.
 //
 // The screen uses the tool screens' frame (tbxui.go): Home's glass, the shared
 // header, a focus list that scrolls, the shared sheet. Reading the card is scene
@@ -896,8 +897,8 @@ func apkStoreProfileNotice(p GameProfile) (title, body string, ok bool) {
 		return "", "", false
 	}
 	if strings.TrimSpace(info.Why) == "" {
-		info.Why = "It has no native code AndroidRT can start: the app is Java/Kotlin bytecode and AndroidRT has " +
-			"no View layer or hardware video decoder for it."
+		info.Why = "AndroidRT runs this app's Java itself; its launch log names the first thing the app asked for " +
+			"that the runtime does not answer."
 	}
 	return apkStoreLaunchNotice(info)
 }
@@ -912,7 +913,7 @@ func apkStoreLaunchAsk(config *Config, p GameProfile, start func()) bool {
 		return false
 	}
 	// Where Android Translation Layer is installed, it is a real start — an
-	// Android window — not the startup-only experiment, so it is offered
+	// Android window — a different route from the runtime's own, so it is offered
 	// first and says so. Nothing runs until a button is pressed.
 	if info, found := apkStoreProfileInfo(p); found {
 		if atl := atlRuntimeFind(); atl != "" && strings.TrimSpace(info.Path) != "" {
@@ -939,7 +940,12 @@ func apkStoreLaunchAsk(config *Config, p GameProfile, start func()) bool {
 // start but cannot show: the store's own explanation (which names what is
 // missing and the route that works) plus what pressing on does. Pure.
 func apkStoreLaunchNotice(info apkStoreInfo) (title, body string, ok bool) {
-	if info.Tier != apkTierJava {
+	// A plain Java/Kotlin app draws its own window and is simply started: only a
+	// Java APK the store knows cannot draw (an engine's GL surface, Leanback, a
+	// media app, Mono) gets the sheet that explains it. Before this, every Java
+	// APK asked first, which made a working Java app one press harder than a
+	// game and read as if it could not run at all.
+	if info.Tier != apkTierJava || !info.Screenless {
 		return "", "", false
 	}
 	label := strings.TrimSpace(info.Label)
@@ -1106,7 +1112,7 @@ func apkStoreDownloadAndInspectEntry(config *Config, e apkStoreCatalogEntry) {
 			if info.Tier == apkTierBroken {
 				body.WriteString("\n\nThe APK could not be read as an Android package. It may be corrupted.")
 			} else if info.Tier == apkTierJava {
-				body.WriteString("\n\n" + info.Verdict + ". Add it from Your APKs to keep it as a startup-only game; the catalogue install path stays native-only.")
+				body.WriteString("\n\n" + info.Verdict + ". Add it from Your APKs to keep it in Games; the catalogue install path stays native-only.")
 			} else if apkStoreCanAddDownloaded(info) {
 				if canPlay {
 					buttons = append(buttons, tbxSheetButton{label: "Add to Games", primary: true, run: func() { apkStoreAddOrOffer(config, info) }})
@@ -1245,7 +1251,7 @@ func apkStoreInstallEntry(config *Config, e apkStoreCatalogEntry) {
 			}
 			buttons := []tbxSheetButton{}
 			if info.Tier == apkTierJava {
-				body.WriteString("\n\n" + info.Verdict + ". Add it from Your APKs to keep it as a startup-only game; the catalogue install path stays native-only.")
+				body.WriteString("\n\n" + info.Verdict + ". Add it from Your APKs to keep it in Games; the catalogue install path stays native-only.")
 			} else if apkStoreCanAddDownloaded(info) {
 				if _, already := apkStoreUI.games[info.Path]; already {
 					body.WriteString("\n\nThis APK is already in Games.")
@@ -1701,7 +1707,7 @@ func apkStoreRuntimeText(rt apkStoreRuntime) string {
 		"first; JUKAHUB_ANDROIDRT can point anywhere.\n\n" +
 		"## What it is\n" +
 		"AndroidRT loads an Android game's native library with its own bionic loader, answers the game's Java calls " +
-		"itself and can run an APK's own startup bytecode (there is no View/Canvas layer yet), and draws through " +
+		"itself, draws the views an APK builds and runs its Java bytecode, and draws through " +
 		"the firmware's own SDL2 and EGL. It is experimental: " +
 		"Penguin Dash has run on a Smart Pro; other games still need testing. docs/ANDROID.md has the details.")
 	return b.String()

@@ -146,7 +146,7 @@ func apkStoreFDroidLocal(app fdroidApp) apkStoreCatalogLocalMatch {
 
 func apkStoreDrawFDroid(renderer *sdl.Renderer, config *Config, fonts tbxFonts, frame tbxFrame, body sdl.Rect, top, y int32) {
 	nav := &apkStoreUI.nav
-	note := "Official F-Droid apps · APKs are checked before saving · native ARM64, plus Java startup-only from Your APKs"
+	note := "Official F-Droid apps · APKs are checked before saving · native ARM64, plus Java/Kotlin apps from Your APKs"
 	if apkStoreUI.fdroidLoading {
 		note = "Reading F-Droid's signed app list… first download may take a while"
 	}
@@ -274,7 +274,7 @@ func apkStoreOpenFDroidEntry(config *Config, app fdroidApp) {
 	if len(app.Categories) > 0 {
 		b.WriteString("\nCategories: " + strings.Join(app.Categories, ", "))
 	}
-	b.WriteString("\n\nJukaHub checks the downloaded APK against F-Droid's signed list, then inspects its actual launcher. An eligible native ARM64 app is added to Games automatically. A Java-only app can be added from Your APKs as Java startup only — its code runs, but there is no screen yet; other incompatible Java apps need Android.")
+	b.WriteString("\n\nJukaHub checks the downloaded APK against F-Droid's signed list, then inspects its actual launcher. An eligible native ARM64 app is added to Games automatically. A Java/Kotlin app can be added from Your APKs and runs with the screen it builds; an app that needs a part AndroidRT has no answer for (an engine, Leanback, MediaCodec) says so instead.")
 	if app.Package == "org.fdroid.fdroid" {
 		b.WriteString("\n\nThis is F-Droid's Android client APK. Its Java startup can be interpreted, but it needs Android's package manager and system services to do anything; this JukaHub tab is the F-Droid browser that works on stock TrimUI.")
 	}

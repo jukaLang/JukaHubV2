@@ -10,9 +10,10 @@ other games need individual testing. The **APK Store**
 it: it finds the APKs on the card, says what each one is and whether it can
 run, and adds the ones worth trying to Games in one press — the Games
 Library's Android row and Game Profiles. A Java app (almost every Android app)
-can be added as a **Java startup only — no screen yet** experiment: the DEX
-interpreter runs its startup, but there is no View/Canvas layer, so it cannot
-draw and the store never presents it as full app support. Where the Android
+runs on AndroidRT's DEX interpreter: the app's own Java runs and the views it
+builds — in code or from an XML layout — are drawn at 60 fps, so it is added to
+Games and played like a native game. An app that draws through an engine's own
+OpenGL surface still stops, and the store says so instead of promising it. Where the Android
 Translation Layer is available, on Linux machines with a Wayland or X11 display,
 it can launch a Java APK; the store does not install into an Android container.
 The **F-Droid** tab browses F-Droid's signed repository
@@ -89,11 +90,13 @@ The screen has four tabs ([player/apkstore.go](../player/apkstore.go)):
 
   The verdict is one of: **Native APK — try it (experimental)**, **Minecraft
   class pack (experimental)**, **Native entry, Java start — may not run**,
-  **Java startup only — no screen yet** (the DEX interpreter runs the startup,
-  but there is no View/Canvas layer; the APK can be added from **Your APKs** as
-  a startup-only experiment and Play starts it, with the reason and the route
-  that works instead, such as a PortMaster build or PortMaster's GMLoader for
-  GameMaker games — Java apps that carry helper libraries included), **One piece of a split APK** (a `base.apk` or `split_config…` piece
+  **Java app — try it (experimental)** (the DEX interpreter runs the activity
+  and the views it builds are drawn at 60 fps; the APK can be added from **Your
+  APKs** and Play starts it. Where the store knows the app cannot draw — an
+  engine's own OpenGL surface, an Android TV app's Leanback UI, a media app's
+  decoder, a Mono app — the launch says why first, with the route that works
+  instead, such as a PortMaster build or PortMaster's GMLoader for GameMaker
+  games — Java apps that carry helper libraries included), **One piece of a split APK** (a `base.apk` or `split_config…` piece
   of an App Bundle install: it needs a single, universal APK), **Wrong CPU**
   (x86-only builds, and 32-bit-only `armeabi-v7a` builds: AndroidRT's loader
   takes 64-bit `arm64-v8a` libraries only) or **Not a readable APK**. A Java
@@ -108,7 +111,7 @@ The screen has four tabs ([player/apkstore.go](../player/apkstore.go)):
   manifest's NativeActivity library — `android.app.lib_name` X is `libX.so`,
   as Android maps it — or the discovered native entry as `mainLib`) and saves the
   launcher icon as the game's cover. A Java-only APK uses the same path with
-  an empty `mainLib`, `javaOnly: true` and the startup-only wording. The game then appears on the **Games
+  an empty `mainLib` and `javaOnly: true`. The game then appears on the **Games
   Library's Android row** ([GAME_LIBRARY.md](GAME_LIBRARY.md#android-games))
   and in **Start → Games → Game Profiles**. Two APKs of one package (two
   versions of a game) get two profiles: the second id carries a short hash of
@@ -164,8 +167,8 @@ The screen has four tabs ([player/apkstore.go](../player/apkstore.go)):
   listed apps. **Download & check** verifies the selected APK against the
   signed index's SHA-256 and saves it in the APKs folder. The store then
   checks the actual package and native entry: an eligible ARM64 native APK is
-  added to Games, and a Java-only APK can be added from **Your APKs** as
-  **Java startup only — no screen yet**. Other incompatible APKs remain there
+  added to Games; a Java/Kotlin APK is added from **Your APKs** the same way and
+  draws its own screen. An APK the runtime has no answer for remains there
   with their cannot-run verdict. The downloaded app is not claimed to run until
   tested on the handheld. The F-Droid Android client itself still needs
   Android.
@@ -187,7 +190,23 @@ window. Now the activity's own View tree is drawn: `setContentView(View)`
 stores the root, every frame the runner paints it into a software Canvas
 (`player/androidrt/src/jnibase.c`: rectangles, lines, circles, paths, text,
 clipping, translate/rotate, `Bitmap`, `Paint`) and presents the result at
-30 fps through the firmware's SDL2 (`src/canvaswindow.c`).
+60 fps through the firmware's SDL2 (`src/canvaswindow.c`).
+`ANDROIDPAK_JAVA_FPS` sets that rate (1–240, `0` for no cap; 60 is the
+default, the framework's own VSYNC rate), and the presenter uploads only the
+rectangle that changed, so a screen the app drew the same as last frame costs
+a row compare instead of a 1280x720 texture upload (`androidrt_canvas_frameDelta`
+in `src/jnibase.c`, `apak_canvasWindowFrameRect` in `src/canvaswindow.c`). The
+upload goes through `SDL_LockTexture(texture, &rect)` with a row copy and
+`SDL_UnlockTexture` — `SDL_UpdateTexture` with a rectangle was measured landing
+only that rectangle's first row on SDL's software renderer, which corrupts the
+picture the moment an app changes something without failing any framebuffer
+test. `tests/smoke/present_rect_test.c` guards it: it drives the real window
+(SDL's dummy video driver, `ANDROIDPAK_JAVA_WINDOW=windowed` so the surface is
+1:1) through small, corner, multi-rect, sub-row, clipped and translated
+changes, reads the window back after each and requires it pixel-identical to a
+full-frame present of the same frame. `ANDROIDPAK_JAVA_WINDOW=windowed` is also
+what a desktop run wants, since fullscreen-desktop is the monitor's size and
+SDL scales a small framebuffer up to it.
 `ANDROIDPAK_JAVA_SECONDS` still bounds a run whose activity never calls
 `finish()`; `ANDROIDPAK_JAVA_SECONDS=0` runs until it does.
 An app that builds its UI in code (`new TextView(this)`, `LinearLayout.addView`,
@@ -331,8 +350,8 @@ X11, a GPU stack and Java, and nothing in this repository tests it on a TrimUI.
 An `.apk` is a zip holding DEX bytecode, optional native libraries, and
 resources. Running it needs:
 
-* **ART** to execute the DEX — AndroidRT has a partial interpreter for an
-  activity's startup, but not ART's runtime, JIT or View/Canvas layer;
+* **ART** to execute the DEX — AndroidRT has a partial interpreter that runs an
+  activity and draws the views it builds, but not ART's runtime or JIT;
 * **bionic** for the native `.so` files — they are linked against Android's
   libc, not glibc, so a Linux loader cannot start them;
 * **the Android framework** — every app's lifecycle, resources, intents and
@@ -419,8 +438,8 @@ profile runtime](GAME_PROFILES.md) is the hub's side of exactly this path:
   (the manifest's `android.app.lib_name`, an exported activity entry found by
   the APK Store, or the largest library as a fallback), and a hard refusal
   with a reason for packages that ship only x86 ABIs. A pure Java/Dalvik APK
-  has no native entry; the store can keep it as a startup-only profile (the
-  DEX interpreter runs its activity, with no screen yet).
+  has no native entry; the store keeps it as a Java profile (the DEX interpreter
+  runs its activity and draws the views it builds).
 * **Staging.** The native subset (`lib/<chosen abi>`, `assets/`, `res/`,
   manifest, `resources.arsc`) is extracted into a bounded tmpfs staging dir
   (`$TMPDIR/jukahub-android/pak-<id>`, 512 MiB cap), so a small game's
@@ -722,7 +741,7 @@ can be interpreted. AndroidRT answers those calls itself (`src/jni.h`,
   classifies the manifest's activity through the APK's own DEX (`GameActivity`
   → drive it, `NativeActivity` → drive it, a framework `Activity` with nothing
   native in between → the DEX interpreter). The store now writes that profile
-  as **Java startup only — no screen yet** and accepts it from **Your APKs**;
+  as **Java app — try it (experimental)** and accepts it from **Your APKs**;
   it is no longer refused by name. Measured on the real 4.0.3 APK through the
   runner: the activity's constructor completes, `onCreate` runs 24 interpreted
   calls and 236 bytecode ops, and stops at
@@ -756,9 +775,13 @@ can be interpreted. AndroidRT answers those calls itself (`src/jni.h`,
   `(?i)`/`(?s)`/`(?m)` flags, `\Q...\E`, and `$1`-`$9` in a replacement. It
   matches UTF-8 text by character, and a step budget plus a depth limit make
   a pattern that backtracks without bound answer "no match" instead of
-  hanging the handheld. Backreferences, lookbehind, named groups and
-  `\p{...}` classes are refused by name as a `PatternSyntaxException` rather
-  than misread. `Pattern.compile` (both overloads), `Pattern.matcher`,
+  hanging the handheld. Backreferences (`\1`-`\9`, fold-aware under `(?i)`,
+  failing when the group did not take part) and up to 8192 capturing groups are
+  supported — the Editor APK's keyword alternation carries about a thousand, and
+  the old 32-group cap turned its `Pattern.compile` into a
+  `PatternSyntaxException` before its window existed. Lookbehind, named groups
+  and `\p{...}` classes are still refused by name as a
+  `PatternSyntaxException` rather than misread. `Pattern.compile` (both overloads), `Pattern.matcher`,
   `Pattern.split` (with a limit), `Pattern.quote`, `Pattern.matches`,
   `Matcher.find`/`find(int)`/`matches`/`lookingAt`/`group`/`groupCount`/
   `start`/`end`/`reset`/`replaceAll`/`replaceFirst` and
@@ -769,9 +792,9 @@ can be interpreted. AndroidRT answers those calls itself (`src/jni.h`,
   APK was not re-run in that pass (it is the opt-in `JUKAHUB_REAL_APK` test),
   so what is proven there is the engine and its bindings on the host, not the
   title getting past that line on a handheld. `java/util/Random` is also
-  reported unknown, but its null result does not stop this startup. There is
-  still no View/Canvas/Resources layer, so no screen follows even if the
-  startup gets further.
+  reported unknown, but its null result does not stop this startup. A Java app
+  that gets past these lines has a screen — the runner draws the views it builds
+  — so the stop this run reports is now the one thing between it and a window.
 * **Tier 2: the DEX interpreter runs a Java title's startup (`src/dexvm.c`).**
   The APK's `classes*.dex` is parsed and bound into the JNI object model, and
   a launcher activity with no native entry is run as the app's own bytecode:
@@ -780,10 +803,23 @@ can be interpreted. AndroidRT answers those calls itself (`src/jni.h`,
   static initialisers, `System.loadLibrary` from the staged `lib/<abi>`
   folder, and the `onCreate` → `onResume` → `onPause` → `onStop` →
   `onDestroy` lifecycle. `ANDROIDPAK_JAVA=off` disables the tier, and a title
-  that never calls `finish()` is stopped after `ANDROIDPAK_JAVA_SECONDS`
-  (default 10) because there is no window to keep up. What it is not: a UI.
-  There is no View/Canvas/Resources layer yet, so a Java app starts and
-  initialises but cannot draw. An `invoke-custom` call site is executed when
+  that never calls `setContentView` is stopped after `ANDROIDPAK_JAVA_SECONDS`
+  (default 10) because there is no window to keep up. Once the app's own View
+  tree is drawing, that bound comes off and the app runs until `finish()` — an
+  explicit `ANDROIDPAK_JAVA_SECONDS` still bounds it. What it is not: all of
+  Android. Leanback is missing, and the Resources layer reaches only as far as
+  an app's own `resources.arsc` (strings, formatted strings and string-arrays)
+  plus the framework objects named here, so an app that needs more stops where
+  the log says. The measured real-APK proof: the F-Droid Editor
+  (`org.billthefarmer.editor` 1.98, 319 classes, no native libraries) was added
+  by the store itself, launched by `launchGameProfile`, and drew its own
+  1280x720 window at 60 fps for the whole 35 s it was given, then exited 0 —
+  the eight runtime fixes that run needed are the `ResTable_map_entry` layout in
+  the array reader, `Activity.getActionBar()` answering a real bar,
+  `View.getViewTreeObserver()`, `Uri.fromFile`, `Typeface.create`, the
+  `TextView`/`EditText` editing methods, the subclassable
+  `SimpleOnGestureListener`/`SimpleOnScaleGestureListener` classes, and the
+  regex engine's group cap, backreferences and `{n,}`. An `invoke-custom` call site is executed when
   its bootstrap is `StringConcatFactory` — D8 compiles every `a + b` into one,
   so a startup that builds a message runs (the recipe form and `makeConcat`
   are both handled) — or `LambdaMetafactory.metafactory`, so a lambda or
@@ -1097,9 +1133,9 @@ launcher gap: `libnethack.so` contains no `ANativeWindow`, no `egl*` and no `SDL
 symbol at all — its only exports are `Java_com_tbd_forkfront_NetHackIO_RunNetHack`
 and `…SaveNetHackState`, and ForkFront draws every cell in Java. Starting those
 engines would mean running their Java UI, which is a bytecode interpreter, not a
-launch kind. Tier 2 can start their Java now, and the store can add them as
-**Java startup only — no screen yet**; with no View/Canvas layer ForkFront
-still cannot draw, so the profile never claims they run.
+launch kind. Tier 2 runs their Java now, and the store adds them as **Java app —
+try it (experimental)**; ForkFront draws every cell in Java, so the views it
+builds are the screen the runner draws, and the log still names where it stops.
 
 ### The null native window, and where it came from
 
@@ -1624,7 +1660,7 @@ that only compute, or fall back to GLES, are unaffected.
 | Approach | Verdict |
 |----------|---------|
 | **QEMU / full emulation** | Not viable. There is no KVM on the handheld, so it is software emulation on a 1.8 GHz A53: single-digit FPS, plus the system image's RAM. |
-| **A custom ART/Dalvik interpreter** | **A narrow DEX interpreter ships for startup only** (`src/dexvm.c`): it runs the launcher activity's own bytecode against the JNI object model, then stops at the missing framework (no View/Canvas/Resources, partial reflection and collections). A full ART replacement is still out of scope — the framework, bionic and SurfaceFlinger are the rest. |
+| **A custom ART/Dalvik interpreter** | **A narrow DEX interpreter ships** (`src/dexvm.c`): it runs the launcher activity's own bytecode against the JNI object model, and the runner draws the views it builds at 60 fps; it still stops at the missing framework (no Resources or Leanback, partial reflection and collections). A full ART replacement is still out of scope — the framework, bionic and SurfaceFlinger are the rest. |
 | **AndroidPak — NDK games via AndroidRT** | **Shipped; experimental.** The hub triages APKs, stages the native subset to tmpfs and launches AndroidRT — bundled with JukaHub's TrimUI packages, or installed from its releases by the APK Store — with its own bionic loader, JNI environment and SDL2/EGL present layer. Penguin Dash v0.5.0 raced on a Smart Pro with physical A, B, stick and X controls; B exited cleanly. Sound and other titles remain unverified ([GAME_PROFILES.md](GAME_PROFILES.md), [AndroidRT](../player/androidrt/README.md)). |
 | **Full Android firmware** | **Available for the original Smart Pro.** [GammaOS Core Beta 3](https://github.com/TheGammaSqueeze/GammaOSCore/releases/tag/beta3_a133p) boots Android 13 from microSD. It can run ordinary APKs through Android itself, subject to app and device compatibility. JukaHub's stock-Linux build does not run in that Android session. |
 | **ADB bridge to a real phone** | A different product: install and drive apps on a paired phone. Not part of this engine. |
@@ -1655,13 +1691,15 @@ that only compute, or fall back to GLES, are unaffected.
 
 ## Limits
 
-* AndroidRT runs native (NDK) apps and games, and it can start a Java
-  activity's own startup through the DEX interpreter. That startup tier has no
-  View/Canvas/Resources layer, so a Java app has no screen and is offered only
-  as **Java startup only — no screen yet**; the engines that draw through the
-  Java View layer (Unity, Unreal, Godot, GameMaker, LÖVE, SDL, Cocos2d-x) still
-  cannot run, and the store says so — with the route that works instead where
-  there is one (a PortMaster build, PortMaster's GMLoader for GameMaker games).
+* AndroidRT runs native (NDK) apps and games, and it runs a Java activity on the
+  DEX interpreter, drawing the views it builds at 60 fps; a plain Java/Kotlin app
+  is therefore a native game's equal in the store. What it still cannot do is
+  draw an engine's own surface or supply Android's heavy parts (Resources,
+  Leanback, MediaCodec, a full ART), so the engines that draw through their own
+  OpenGL surface (Unity, Unreal, Godot, GameMaker, LÖVE, Cocos2d-x) and TV/media
+  apps still cannot run, and the store says so — with the route that works
+  instead where there is one (a PortMaster build, PortMaster's GMLoader for
+  GameMaker games).
   JukaHub's own Java (Tools → Java, [JAVA.md](JAVA.md)) runs desktop `.jar`
   programs and J2ME phone games, but it is not what runs an APK's DEX code;
   `src/dexvm.c` is. A real Android screen and full app support still need a

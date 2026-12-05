@@ -7,6 +7,7 @@
 #include "canvaswindow.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "sdlhost.h"
@@ -38,6 +39,9 @@ typedef int (*PFN_RenderClear)(CWRenderer *);
 typedef int (*PFN_RenderCopy)(CWRenderer *, CWTexture *, const void *, const void *);
 typedef void (*PFN_RenderPresent)(CWRenderer *);
 typedef int (*PFN_SetRenderDrawColor)(CWRenderer *, uint8_t, uint8_t, uint8_t, uint8_t);
+typedef int (*PFN_RenderReadPixels)(CWRenderer *, const void *, uint32_t, void *, int);
+typedef int (*PFN_LockTexture)(CWTexture *, const void *, void **, int *);
+typedef void (*PFN_UnlockTexture)(CWTexture *);
 
 static struct {
     void *lib;
@@ -56,6 +60,9 @@ static struct {
     PFN_RenderCopy RenderCopy;
     PFN_RenderPresent RenderPresent;
     PFN_SetRenderDrawColor SetRenderDrawColor;
+    PFN_RenderReadPixels RenderReadPixels;
+    PFN_LockTexture LockTexture;
+    PFN_UnlockTexture UnlockTexture;
 } CW;
 #endif
 
@@ -121,6 +128,9 @@ static int cwLoad(void) {
     CW.RenderCopy = (PFN_RenderCopy)cwSym("SDL_RenderCopy");
     CW.RenderPresent = (PFN_RenderPresent)cwSym("SDL_RenderPresent");
     CW.SetRenderDrawColor = (PFN_SetRenderDrawColor)cwSym("SDL_SetRenderDrawColor");
+    CW.RenderReadPixels = (PFN_RenderReadPixels)cwSym("SDL_RenderReadPixels");
+    CW.LockTexture = (PFN_LockTexture)cwSym("SDL_LockTexture");
+    CW.UnlockTexture = (PFN_UnlockTexture)cwSym("SDL_UnlockTexture");
     if (!CW.CreateWindow || !CW.CreateRenderer || !CW.CreateTexture || !CW.UpdateTexture || !CW.RenderCopy ||
         !CW.RenderPresent) {
         fprintf(stderr, "[androidrt] Java UI window: this SDL2 has no software renderer path (no "
@@ -148,9 +158,19 @@ int apak_canvasWindowOpen(int w, int h, char *why, unsigned cap) {
         if (why && cap) snprintf(why, cap, "the firmware has no SDL2 to open a window with");
         return 0;
     }
-    apak_canvasWindowClose();
-    CW.window = CW.CreateWindow("JukaHub Android app", APAK_SDL_WINDOWPOS_UNDEFINED, APAK_SDL_WINDOWPOS_UNDEFINED, w, h,
-                                APAK_SDL_WINDOW_FULLSCREEN_DESKTOP);
+    /* Fullscreen on a handheld: the panel is the framebuffer, so the texture
+     * lands 1:1. ANDROIDPAK_JAVA_WINDOW=windowed asks for an ordinary window
+     * instead, which is what a desktop run wants (fullscreen-desktop would
+     * scale a small framebuffer up to the monitor) and what the smoke suite
+     * needs to read the window back pixel for pixel. */
+    {
+        const char *mode = getenv("ANDROIDPAK_JAVA_WINDOW");
+        uint32_t flags = APAK_SDL_WINDOW_FULLSCREEN_DESKTOP;
+        if (mode && strcmp(mode, "windowed") == 0) flags = 0;
+        apak_canvasWindowClose();
+        CW.window = CW.CreateWindow("JukaHub Android app", APAK_SDL_WINDOWPOS_UNDEFINED,
+                                    APAK_SDL_WINDOWPOS_UNDEFINED, w, h, flags);
+    }
     if (!CW.window) {
         if (why && cap) snprintf(why, cap, "SDL_CreateWindow(%dx%d) failed", w, h);
         return 0;
@@ -173,17 +193,60 @@ int apak_canvasWindowOpen(int w, int h, char *why, unsigned cap) {
     return 1;
 }
 
-void apak_canvasWindowFrame(const uint32_t *px, int w, int h) {
+void apak_canvasWindowFrameRect(const uint32_t *px, int w, int h, int l, int t, int r, int b) {
+    struct SdlRect { int x, y, w, h; } rc;
     if (!px || !CW.window || !CW.texture) return;
     if (w != CW.w || h != CW.h) {
         char why[128];
         if (!apak_canvasWindowOpen(w, h, why, sizeof why)) return;
     }
-    if (CW.UpdateTexture(CW.texture, NULL, px, w * 4) != 0) return;
+    if (l < 0) l = 0;
+    if (t < 0) t = 0;
+    if (r > w) r = w;
+    if (b > h) b = h;
+    if (r <= l || b <= t) return;
+    rc.x = l;
+    rc.y = t;
+    rc.w = r - l;
+    rc.h = b - t;
+    /* Upload through SDL's streaming API: lock the rectangle, copy its rows,
+     * unlock. SDL_UpdateTexture(texture, rect, …) looks like the same thing and
+     * is not — measured against SDL 2.30's software renderer by reading the
+     * target back, a sub-rectangle updated that way landed only its first row
+     * (and a whole frame no rectangle at all unless the pointer was the frame
+     * start), which is a corrupted screen that no framebuffer test can see. The
+     * lock/unlock path is the one SDL documents for streaming textures and the
+     * one the same read-back proves exact: every row, every edge. */
+    if (CW.LockTexture && CW.UnlockTexture) {
+        void *dst = NULL;
+        int dpitch = 0, row;
+        if (CW.LockTexture(CW.texture, &rc, &dst, &dpitch) != 0 || !dst) return;
+        for (row = 0; row < rc.h; row++)
+            memcpy((uint8_t *)dst + (size_t)row * (size_t)dpitch, px + (size_t)(t + row) * (size_t)w + (size_t)l,
+                   (size_t)rc.w * sizeof(uint32_t));
+        CW.UnlockTexture(CW.texture);
+    } else if (CW.UpdateTexture(CW.texture, NULL, px, w * 4) != 0) {
+        return;
+    }
     if (CW.SetRenderDrawColor) CW.SetRenderDrawColor(CW.renderer, 0, 0, 0, 255);
     CW.RenderClear(CW.renderer);
     CW.RenderCopy(CW.renderer, CW.texture, NULL, NULL);
     CW.RenderPresent(CW.renderer);
+}
+
+void apak_canvasWindowFrame(const uint32_t *px, int w, int h) {
+    apak_canvasWindowFrameRect(px, w, h, 0, 0, w, h);
+}
+
+int apak_canvasWindowReadBack(uint32_t *out, int w, int h) {
+    struct SdlRect { int x, y, w, h; } rc;
+    if (!out || w < 1 || h < 1 || !CW.renderer || !CW.RenderReadPixels) return 0;
+    if (CW.w != w || CW.h != h) return 0;
+    rc.x = 0;
+    rc.y = 0;
+    rc.w = w;
+    rc.h = h;
+    return CW.RenderReadPixels(CW.renderer, &rc, CW_PIXELFORMAT_ARGB8888, out, w * 4) == 0;
 }
 
 #else /* _WIN32 */
@@ -195,10 +258,25 @@ int apak_canvasWindowOpen(int w, int h, char *why, unsigned cap) {
     return 0;
 }
 
-void apak_canvasWindowFrame(const uint32_t *px, int w, int h) {
+void apak_canvasWindowFrameRect(const uint32_t *px, int w, int h, int l, int t, int r, int b) {
     (void)px;
     (void)w;
     (void)h;
+    (void)l;
+    (void)t;
+    (void)r;
+    (void)b;
+}
+
+void apak_canvasWindowFrame(const uint32_t *px, int w, int h) {
+    apak_canvasWindowFrameRect(px, w, h, 0, 0, w, h);
+}
+
+int apak_canvasWindowReadBack(uint32_t *out, int w, int h) {
+    (void)out;
+    (void)w;
+    (void)h;
+    return 0;
 }
 
 #endif

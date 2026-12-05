@@ -62,7 +62,7 @@ type GameProfile struct {
 	Env           map[string]string `json:"env,omitempty"`
 	// AndroidPak profiles: mainLib names the native entry .so by base name
 	// (see androidpak.go for the runtime contract). JavaOnly marks a
-	// startup-only DEX profile: mainLib stays empty and the runtime takes the
+	// Java DEX profile: mainLib stays empty and the runtime takes the
 	// interpreter, except a helper that exports SDL's entry keeps its native
 	// start.
 	MainLib        string `json:"mainLib,omitempty"`

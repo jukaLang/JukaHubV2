@@ -34,6 +34,7 @@ const (
 	jlandActLeave                     // leave the session
 	jlandActChat                      // open the chat sheet
 	jlandActDiscord                   // switch the Discord mirror
+	jlandActRelay                     // set the internet relay
 	jlandActRefresh                   // scan again
 	jlandActSay                       // type a message
 	jlandActQuick                     // send the quick phrase on screen
@@ -79,6 +80,10 @@ var jlandUI struct {
 	quick int
 	input string // the join field's buffer
 	draft string // the chat field's buffer
+	// relayInput is the internet relay address being typed, and chatHidden
+	// is the player's word on the always-on chat feed (hold L2).
+	relayInput string
+	chatHidden bool
 
 	rowsAt    uint64
 	rowSig    string
@@ -276,7 +281,12 @@ func jlandSessionRows() []jlandSheetRow {
 		)
 		return rows
 	}
-	rows = append(rows, jlandSheetRow{label: "Host a session", detail: "Share this world on your Wi-Fi", action: jlandActHost})
+	relay := jlandRelayConfigured(appConfig)
+	host := jlandSheetRow{label: "Host a session", detail: "Share this world on your Wi-Fi", action: jlandActHost}
+	if relay != "" {
+		host = jlandSheetRow{label: "Host on the internet", detail: "Through " + relay, action: jlandActHost}
+	}
+	settings := jlandSheetRow{label: jlandRelayRowLabel(relay), detail: jlandRelayRowDetail(relay), action: jlandActRelay}
 
 	// One press to get back into the session joined last time, and one press
 	// to try what just failed, so a filtered Wi-Fi never means retyping an
@@ -293,7 +303,16 @@ func jlandSessionRows() []jlandSheetRow {
 	if failed != "" && failed != saved {
 		tail++
 	}
-	nearby := jlandSheetRowCap(appConfig, jlandUI.view) - 1 - tail
+	capRows := jlandSheetRowCap(appConfig, jlandUI.view)
+	head := []jlandSheetRow{host}
+	if capRows >= len(head)+1+tail {
+		// The relay address is a setting, set once and rarely looked at again,
+		// so it is the first row to give way when the panel cannot hold it:
+		// what a player needs now is to host, join, scan again or close.
+		head = append(head, settings)
+	}
+	rows = append(rows, head...)
+	nearby := capRows - len(head) - tail
 	if nearby > 0 {
 		for _, room := range jlandNearbySnapshot() {
 			if nearby == 0 {
@@ -316,10 +335,88 @@ func jlandSessionRows() []jlandSheetRow {
 	if failed != "" && failed != saved {
 		rows = append(rows, jlandSheetRow{label: "Try again", detail: failed, action: jlandActJoin, invite: failed})
 	}
-	rows = append(rows, jlandSheetRow{label: "Join with a code", detail: "Type the address and code", action: jlandActJoinCode})
+	detail := "Type the address and code"
+	if relay != "" {
+		detail = "Type the code — the relay finds the world"
+	}
+	rows = append(rows, jlandSheetRow{label: "Join with a code", detail: detail, action: jlandActJoinCode})
 	rows = append(rows, jlandSheetRow{label: "Look again", detail: "Scan this Wi-Fi again", action: jlandActRefresh})
 	rows = append(rows, jlandSheetRow{label: "Close", action: jlandActClose})
 	return rows
+}
+
+// jlandRelayRowLabel and jlandRelayRowDetail name the internet row: with no
+// relay set it explains what one buys, and with one it shows it.
+func jlandRelayRowLabel(relay string) string {
+	if relay == "" {
+		return "Play over the internet"
+	}
+	return "Internet relay: set"
+}
+
+func jlandRelayRowDetail(relay string) string {
+	if relay == "" {
+		return "Enter a relay address to play anywhere, not just on this Wi-Fi"
+	}
+	return relay
+}
+
+// vkOpenJLandRelay opens the keyboard on the relay address.
+func vkOpenJLandRelay() {
+	chatInputActive = false
+	unitInputActive = false
+	vkTarget = vkTargetJLandRelay
+	vkLayer = vkLayerLetters
+	vkLayoutSig = ""
+	keyboardPosY, keyboardPosX = 0, 0
+	jlandUI.relayInput = jlandRelayConfigured(appConfig)
+	virtualKeyboardActive = true
+	vkAnimStart = sdl.GetTicks64()
+	sdl.StartTextInput()
+}
+
+// jlandRelaySubmit stores the relay address typed on the keyboard ("" clears
+// it), and says which kind of session the next host or join will be.
+func jlandRelaySubmit(text string) {
+	if err := jlandRelaySet(appConfig, text); err != nil {
+		ShowToast(err.Error(), ToastKindWarning)
+		return
+	}
+	relay := jlandRelayConfigured(appConfig)
+	if relay == "" {
+		ShowToast("Internet relay cleared — sessions stay on your Wi-Fi", ToastKindInfo)
+		return
+	}
+	ShowToast("Internet relay set — host, or join a friend's code", ToastKindSuccess)
+}
+
+// jlandToggleChatFeed shows or hides the always-on chat feed (hold L2).
+func jlandToggleChatFeed() {
+	if !jlandNet.active() {
+		return
+	}
+	jlandUI.chatHidden = !jlandUI.chatHidden
+	PlayNavSound()
+	if jlandUI.chatHidden {
+		ShowToast("Chat hidden — hold L2 to show it", ToastKindInfo)
+	} else {
+		ShowToast("Chat on screen", ToastKindInfo)
+	}
+}
+
+// jlandQuickChat opens the keyboard on the session's chat (tap L2, or T):
+// the quick way to say something without leaving the world. Without a session
+// it opens the session sheet, where a world can be hosted or joined.
+func jlandQuickChat() {
+	if jlandRT.paused || jlandSheetOpen() {
+		return
+	}
+	if !jlandNet.active() {
+		jlandOpenSessionSheet()
+		return
+	}
+	jlandUI.chatHidden = false
+	vkOpenJLandChat()
 }
 
 // jlandChatRows builds the chat sheet's rows.
@@ -469,7 +566,11 @@ func jlandSheetActivate(config *Config, i int) {
 			ShowToast(err.Error(), ToastKindWarning)
 			return
 		}
-		ShowToast("Hosting on this Wi-Fi — "+jlandNet.invite, ToastKindSuccess)
+		if jlandNet.relay != nil {
+			ShowToast("Hosting on the internet — code "+jlandNet.code, ToastKindSuccess)
+		} else {
+			ShowToast("Hosting on this Wi-Fi — "+jlandNet.invite, ToastKindSuccess)
+		}
 	case jlandActJoin:
 		if err := jlandNetJoin(config, row.invite); err != nil {
 			jlandNoteJoinFailure(row.invite)
@@ -488,6 +589,9 @@ func jlandSheetActivate(config *Config, i int) {
 		ShowToast("Left the session — your own world is back", ToastKindSuccess)
 	case jlandActChat:
 		jlandOpenChatSheet()
+		return
+	case jlandActRelay:
+		vkOpenJLandRelay()
 		return
 	case jlandActDiscord:
 		jlandNetToggleDiscord()
@@ -770,17 +874,18 @@ func jlandDrawChatFeed(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom
 	if font == nil {
 		return
 	}
-	now := sdl.GetTicks64()
-	last := now
-	if n := jlandNet.lastChatAt(); n > 0 {
-		last = n
-	}
-	if now > last+20000 {
-		return
-	}
+	// The feed is always on screen while a session runs (Juka, 2026-12-05).
+	// It used to fade away twenty seconds after the last line, so a friend's
+	// message could land on a screen with nothing on it; hiding it is the
+	// player's own choice now — hold L2 (jlandToggleChatFeed).
 	alpha := uint8(255)
-	if now > last+15000 {
-		alpha = uint8(255 * (20000 - (now - last)) / 5000)
+	if jlandUI.chatHidden {
+		hint := "Chat hidden · hold L2"
+		tw, th := measureText(font, hint)
+		chip := sdl.Rect{X: view.X + 10, Y: hudBottom - th - 12, W: tw + 16, H: th + 6}
+		fillRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, WithAlpha(ColorBackground, 110))
+		renderText(r, config, font, hint, WithAlpha(ColorTextSecondary(), 170), chip.X+8, chip.Y+3)
+		return
 	}
 	n := min(len(feed), 4)
 	lineH := int32(font.Height()) + 6

@@ -39,6 +39,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/stat.h>
 #if !defined(_WIN32)
 #include <unistd.h>
@@ -66,6 +67,8 @@ void apak_logInit(void);
 /* jnibase.c: the Java View framebuffer a content view draws into. */
 extern int androidrt_activity_hasContentView(void);
 extern void androidrt_activity_drawFrame(void);
+extern int androidrt_canvas_frameDelta(int *l, int *t, int *r, int *b);
+extern void androidrt_canvas_frameMark(int l, int t, int r, int b);
 extern void androidrt_activity_pumpFrameNow(void);
 extern void androidrt_activity_pumpInput(void);
 extern uint32_t *androidrt_canvas_pixels(int *w, int *h);
@@ -456,10 +459,48 @@ static void crashReportInstall(void) {
 /* A Java-only activity has no native entry the runner could call: its startup
  * is bytecode. The DEX interpreter runs the lifecycle on this thread and the
  * app's own code decides when to finish(). Tier 2 still has no View/Canvas
- * layer, so an app that does not finish is stopped after ANDROIDPAK_JAVA_SECONDS
- * (default 10, 0 = wait for finish) with a line saying why — a window that was
- * never going to be drawn must not look like a hang. */
+ * The 10-second bound is for a startup that never draws: an app that called
+ * setContentView is a running app, so once its own window is on screen it keeps
+ * running until finish(), and only ANDROIDPAK_JAVA_SECONDS puts a limit on it
+ * (0 = until finish). Before this, every Java app — drawn or not — was stopped
+ * after ten seconds, which is what made a Java Android app impossible to use. */
 static char g_javaLibDir[4096];
+
+/* Frame cost, for ANDROIDPAK_DEBUG: how long the app's View tree takes to draw
+ * and how long its frame takes to reach the window. Two numbers, because they
+ * have different fixes (the draw pass is this runtime's, the present is SDL's). */
+/* ANDROIDPAK_JAVA_WINDOW=off draws a Java app's View tree into the framebuffer
+ * with no window at all: what a host without a display needs, and what a frame
+ * cost measurement wants (SDL's present is the host's, not this runtime's). */
+/* Frames per second the View tree is drawn and presented at. Android's VSYNC
+ * is 60 Hz, so 60 is the default: the runtime used to sleep a flat 33 ms and
+ * cap every Java app at 30 fps even when a frame costs a fraction of that.
+ * ANDROIDPAK_JAVA_FPS=0 removes the cap (the frame cost becomes the limit);
+ * 1..240 sets it explicitly. */
+static int javaFrameRate(void) {
+    const char *v = getenv("ANDROIDPAK_JAVA_FPS");
+    int n;
+    if (!v || !*v) return 60;
+    n = atoi(v);
+    if (n < 0) return 60;
+    if (n > 240) return 240;
+    return n;
+}
+
+static int javaWindowOff(void) {
+    const char *v = getenv("ANDROIDPAK_JAVA_WINDOW");
+    return v && strcmp(v, "off") == 0;
+}
+
+static long long frameNowUs(void) {
+#if defined(__linux__) || defined(__APPLE__)
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+#else
+    return 0;
+#endif
+}
 
 /* System.loadLibrary(name): the APK's own libraries are staged beside the main
  * one, so a Java app's native methods can come from lib<name>.so. Loading it
@@ -501,11 +542,23 @@ static int runJavaActivity(ActivityRunner *runner) {
     const char *v = getenv("ANDROIDPAK_JAVA_SECONDS");
     int seconds = 10;
     long ticks = 0, limit;
-    int failed, windowTried = 0, windowUp = 0, drew = 0;
+    int failed, windowTried = 0, windowUp = 0, drew = 0, hasEnv = 0;
+    int stats = 0, statFrames = 0, statTotal = 0, statSkipped = 0;
+    long long accDraw = 0, accPresent = 0, statWindow = 0;
+    int fps = javaFrameRate();
+    long long framePeriod = fps > 0 ? 1000000 / fps : 0;
+    long long startUs = frameNowUs();
     const ApakJniConfig *jcfg = apak_jniConfig();
     if (v && *v) {
         int n = atoi(v);
-        if (n >= 0 && n <= 3600) seconds = n;
+        if (n >= 0 && n <= 3600) {
+            seconds = n;
+            hasEnv = 1;
+        }
+    }
+    {
+        const char *dbg = getenv("ANDROIDPAK_DEBUG");
+        stats = dbg && *dbg && strcmp(dbg, "0") != 0;
     }
     limit = seconds == 0 ? -1 : (long)seconds * 100;
     if (jcfg && jcfg->panelW > 0 && jcfg->panelH > 0) androidrt_canvas_resize(jcfg->panelW, jcfg->panelH);
@@ -532,21 +585,78 @@ static int runJavaActivity(ActivityRunner *runner) {
                 char why[200];
                 windowTried = 1;
                 why[0] = '\0';
-                windowUp = apak_canvasWindowOpen(jcfg && jcfg->panelW > 0 ? jcfg->panelW : 1280,
-                                                jcfg && jcfg->panelH > 0 ? jcfg->panelH : 720, why, sizeof why);
-                if (!windowUp)
+                if (javaWindowOff()) {
+                    fprintf(stderr, "[androidrt] lifecycle: ANDROIDPAK_JAVA_WINDOW=off, the View tree draws with no window\n");
+                } else {
+                    windowUp = apak_canvasWindowOpen(jcfg && jcfg->panelW > 0 ? jcfg->panelW : 1280,
+                                                    jcfg && jcfg->panelH > 0 ? jcfg->panelH : 720, why, sizeof why);
+                }
+
+                if (!windowUp && !javaWindowOff())
                     fprintf(stderr, "[androidrt] lifecycle: the app's View tree has no window: %s\n",
                             why[0] ? why : "SDL2 could not open one");
             }
-            androidrt_activity_drawFrame();
-            px = androidrt_canvas_pixels(&w, &h);
-            if (windowUp) apak_canvasWindowFrame(px, w, h);
+            {
+                long long t0 = frameNowUs(), t1, t2, spent;
+                int dl = 0, dt = 0, dr = 0, db = 0;
+                androidrt_activity_drawFrame();
+                t1 = frameNowUs();
+                px = androidrt_canvas_pixels(&w, &h);
+                /* Present only what this frame changed. A screen the app drew
+                 * the same as last time is not uploaded at all, so an idle
+                 * activity costs a row compare instead of a full-frame blit. */
+                if (windowUp && androidrt_canvas_frameDelta(&dl, &dt, &dr, &db)) {
+                    apak_canvasWindowFrameRect(px, w, h, dl, dt, dr, db);
+                    androidrt_canvas_frameMark(dl, dt, dr, db);
+                } else if (windowUp && stats) {
+                    statSkipped++;
+                }
+                t2 = frameNowUs();
+                /* Pace to ANDROIDPAK_JAVA_FPS: the sleep fills only the time
+                 * the frame did not spend, which is what VSYNC does. */
+                spent = t2 - t0;
+                if (framePeriod > 0 && spent < framePeriod) usleep((unsigned)(framePeriod - spent));
+                if (stats) {
+                    accDraw += t1 - t0;
+                    accPresent += t2 - t1;
+                    if (statFrames == 0) statWindow = t0;
+                    statFrames++;
+                    statTotal++;
+                    if (statTotal <= 5)
+                        fprintf(stderr, "[androidrt] frame %d: draw %.2f ms, present %.2f ms, %s\n",
+                                statTotal, (double)(t1 - t0) / 1000.0, (double)(t2 - t1) / 1000.0,
+                                !windowUp ? "no window" : (t2 - t1 > 0 ? "presented" : "nothing changed"));
+                    if (t2 - statWindow >= 2000000) {
+                        fprintf(stderr,
+                                "[androidrt] frame stats: %d frames, draw %.2f ms, present %.2f ms "
+                                "(%.1f fps, %d unchanged) at %dx%d\n",
+                                statFrames, (double)accDraw / statFrames / 1000.0,
+                                (double)accPresent / statFrames / 1000.0,
+                                statFrames * 1000000.0 / (double)(t2 - statWindow), statSkipped, w, h);
+                        statSkipped = 0;
+                        statFrames = 0;
+                        accDraw = 0;
+                        accPresent = 0;
+                    }
+                }
+            }
             if (!drew) {
                 drew = 1;
-                fprintf(stderr, "[androidrt] lifecycle: the app's View tree is drawing at %dx%d (30 fps)\n", w, h);
+                if (!hasEnv) {
+                    /* A window of the app's own making: this is a running
+                     * app, not a startup, so the 10-second startup bound
+                     * comes off and it runs until it calls finish(). */
+                    limit = -1;
+                    fprintf(stderr,
+                            "[androidrt] lifecycle: the app draws its own window, so it keeps running "
+                            "until it calls finish() (set ANDROIDPAK_JAVA_SECONDS to put a limit on it)\n");
+                }
+                fprintf(stderr, "[androidrt] lifecycle: the app's View tree is drawing at %dx%d (%d fps)\n", w, h,
+                        fps > 0 ? fps : 60);
             }
-            usleep(33000); /* 30 fps, as the framework's VSYNC would */
-            ticks += 3;
+            /* The seconds bound is real time, not a frame count: the frame rate
+             * is configurable, so counting frames would cut a 60 fps run short. */
+            ticks = (long)((frameNowUs() - startUs) / 10000);
         } else {
             usleep(10000);
             ticks++;
@@ -555,8 +665,8 @@ static int runJavaActivity(ActivityRunner *runner) {
     if (!failed && !apak_jniFinished()) {
         if (androidrt_activity_hasContentView())
             fprintf(stderr,
-                    "[androidrt] lifecycle: the Java activity did not call finish(); its window stayed up for %d s\n",
-                    seconds);
+                    "[androidrt] lifecycle: the Java activity's window was up; the launch ended before "
+                    "it called finish()\n");
         else
             fprintf(stderr,
                     "[androidrt] lifecycle: the Java activity did not call finish() and it never called "

@@ -83,6 +83,7 @@ const (
 	vkTargetBrowserURL      // Settings → Browser: the home page or a custom search address
 	vkTargetJLand           // JukaLand: the session invite (address and code)
 	vkTargetJLandChat       // JukaLand: a message for the session's chat
+	vkTargetJLandRelay      // JukaLand: the internet relay's address
 )
 
 // podcastFeedInput holds the feed URL while it is being typed. It is only read
@@ -974,6 +975,8 @@ func vkCurrentText() string {
 		return jlandUI.input
 	case vkTargetJLandChat:
 		return jlandUI.draft
+	case vkTargetJLandRelay:
+		return jlandUI.relayInput
 	}
 	return inputTextBuffer
 }
@@ -1003,6 +1006,8 @@ func vkSetText(text string, config *Config) {
 		jlandUI.input = text
 	case vkTargetJLandChat:
 		jlandUI.draft = text
+	case vkTargetJLandRelay:
+		jlandUI.relayInput = text
 	case vkTargetRA:
 		raPanel.input = text
 	case vkTargetMusic:
@@ -1291,6 +1296,8 @@ func vkTitle() string {
 		return "JOIN A SESSION"
 	case vkTargetJLandChat:
 		return "SESSION CHAT"
+	case vkTargetJLandRelay:
+		return "INTERNET RELAY"
 	case vkTargetRA:
 		if raPanel.edit == raEditAPIKey {
 			return "WEB API KEY"
@@ -1463,6 +1470,8 @@ func vkPlaceholder() string {
 		return "192.168.1.7:8320 ABC12"
 	case vkTargetJLandChat:
 		return "Say something to the world"
+	case vkTargetJLandRelay:
+		return "https://relay.example.com"
 	case vkTargetRA:
 		if raPanel.edit == raEditAPIKey {
 			return "32 letters or digits"
@@ -2937,6 +2946,9 @@ func vkSubmit(config *Config, askAI bool) {
 		vkSetText("", config)
 		vkCloseKeyboard()
 		jlandChatSubmit(text)
+	case vkTargetJLandRelay:
+		vkCloseKeyboard()
+		jlandRelaySubmit(text)
 	case vkTargetMusic:
 		vkCloseKeyboard()
 		if !musicSearchPlay() {

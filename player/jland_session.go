@@ -30,7 +30,12 @@ type jlandNetSession struct {
 	client *jlandClient
 	room   *jlandRoom
 
-	hosting  bool
+	hosting bool
+	// relay is the room this device hosts on an internet relay (nil on the
+	// LAN path and for a joiner); relayURL is the relay a session went
+	// through, for the sheet's hint.
+	relay    *jlandRelayHost
+	relayURL string
 	hostID   string
 	memberID string
 	name     string
@@ -113,24 +118,47 @@ func jlandNetHost(config *Config) error {
 	name := jlandDeviceName(config)
 	room, hostID := newJlandRoom(name, name)
 	srv := newJlandServer(room)
-	if err := srv.Start(); err != nil {
-		return errors.New("could not start the session — " + jlandShortError(err))
-	}
-	// Discovery is best effort: another process may hold the UDP port, and the
-	// invite still works by address and code without it.
-	beacon, err := startJlandBeacon(func() (jlandNetBeaconInfo, bool) {
-		return room.BeaconInfo(srv.Port()), true
-	})
-	if err != nil {
-		logPatch("[jland] discovery beacon unavailable: %v", err)
-		beacon = nil
+	var beacon *jlandBeacon
+	relayURL := jlandRelayConfigured(config)
+	var relay *jlandRelayHost
+	if relayURL != "" {
+		// Internet: both devices reach a relay, so neither needs a public
+		// address (jland_relay.go).
+		h, err := startJlandRelayHost(relayURL, srv)
+		if err != nil {
+			return errors.New("could not start the internet session — " + jlandShortError(err))
+		}
+		relay = h
+	} else {
+		if err := srv.Start(); err != nil {
+			return errors.New("could not start the session — " + jlandShortError(err))
+		}
+		// Discovery is best effort: another process may hold the UDP port, and
+		// the invite still works by address and code without it.
+		b, err := startJlandBeacon(func() (jlandNetBeaconInfo, bool) {
+			return room.BeaconInfo(srv.Port()), true
+		})
+		if err != nil {
+			logPatch("[jland] discovery beacon unavailable: %v", err)
+		} else {
+			beacon = b
+		}
 	}
 	code, roomName := room.CodeName()
+	if relay != nil {
+		code = relay.Code()
+	}
 	jlandNet.server, jlandNet.room, jlandNet.beacon = srv, room, beacon
+	jlandNet.relay, jlandNet.relayURL = relay, relayURL
 	jlandNet.hosting = true
 	jlandNet.hostID, jlandNet.memberID, jlandNet.name = hostID, hostID, name
 	jlandNet.code, jlandNet.roomName = code, roomName
 	jlandNet.invite = srv.Invite()
+	if relay != nil {
+		// A friend needs the code; their own relay setting is where they
+		// reach the room from.
+		jlandNet.invite = code
+	}
 	jlandNet.hostAddr = jlandNet.invite
 	jlandNet.err = ""
 	jlandNetSetDiscord(true)
@@ -154,7 +182,10 @@ func jlandNetJoin(config *Config, invite string) error {
 	if code == "" {
 		return errors.New("the invite is missing its code")
 	}
-	if baseURL == "" {
+	// A relay is a third way to know where a code lives: with one set, a bare
+	// code is looked up there (jland_relay.go) rather than on the LAN.
+	relayURL := jlandRelayConfigured(config)
+	if baseURL == "" && relayURL == "" {
 		near, ok := jlandNearbyByCode(code)
 		if !ok {
 			return errors.New("no session " + code + " is listed nearby — enter its address too")
@@ -166,7 +197,13 @@ func jlandNetJoin(config *Config, invite string) error {
 	}
 	jlandNetLeave()
 	name := jlandDeviceName(config)
-	client := newJlandClient(baseURL, code, "")
+	var client *jlandClient
+	if baseURL == "" && relayURL != "" {
+		// Internet: the code names a room on the relay (jland_relay.go).
+		client = jlandNewRelayClient(relayURL, code)
+	} else {
+		client = newJlandClient(baseURL, code, "")
+	}
 	reply, err := client.Join(name)
 	if err != nil {
 		client.Close()
@@ -187,6 +224,7 @@ func jlandNetJoin(config *Config, invite string) error {
 	jlandNet.code, jlandNet.roomName = code, reply.State.Room
 	jlandNet.hostAddr = reply.State.HostAddr
 	jlandNet.invite = strings.TrimSpace(baseURL + " " + code)
+	jlandNet.relayURL = relayURL
 	jlandNet.rev = reply.World.Rev
 	jlandNet.chatSeen = reply.State.NextChat - 1
 	jlandNet.players = reply.State.Players
@@ -259,8 +297,10 @@ func jlandNoteJoinFailure(invite string) {
 // goodbye, and the joiner's own world comes back.
 func jlandNetLeave() {
 	client, srv, beacon := jlandNet.client, jlandNet.server, jlandNet.beacon
+	relay := jlandNet.relay
 	local := jlandNet.localWorld
 	jlandNet.client, jlandNet.server, jlandNet.beacon, jlandNet.room = nil, nil, nil, nil
+	jlandNet.relay, jlandNet.relayURL = nil, ""
 	jlandNet.hosting = false
 	jlandNet.hostID, jlandNet.memberID, jlandNet.code, jlandNet.roomName = "", "", "", ""
 	jlandNet.invite, jlandNet.hostAddr = "", ""
@@ -278,6 +318,9 @@ func jlandNetLeave() {
 	}
 	if srv != nil {
 		srv.Stop()
+	}
+	if relay != nil {
+		relay.Stop()
 	}
 	if local != nil {
 		if g := jlandFromState(local); g != nil {

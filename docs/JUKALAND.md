@@ -10,9 +10,9 @@ something to do while the Wi-Fi comes back.
   you leave the screen, and when the app shuts down).
 - **Building is creative** — every block is always available — so the game is
   about what you make, not about grinding for it.
-- **A session** shares the host's world with up to seven friends on the same
-  Wi-Fi, with block changes and positions live, and a chat that can also reach
-  the JukaHub Discord channel.
+- **A session** shares the host's world with up to seven friends — on the same
+  Wi-Fi, or from anywhere through a small relay — with block changes and
+  positions live, and a chat that can also reach the JukaHub Discord channel.
 
 ## Controls
 
@@ -31,7 +31,9 @@ something to do while the Wi-Fi comes back.
 | Left / Right | Turn around |
 | Left stick | Walk; click to put the aim dial back |
 | Right stick | Move the aim cursor freely |
-| **R3** | The session sheet: host, join, chat |
+| **L2** (tap) | Chat: opens the virtual keyboard on a message |
+| **L2** (hold) | Hide or show the chat feed |
+| **R2** | The session sheet: host, join, chat |
 | Start | Pause sheet (Resume, Multiplayer, New world, Leave) |
 | B | Leave JukaLand |
 
@@ -45,7 +47,8 @@ something to do while the Wi-Fi comes back.
 | Up / Down | Aim |
 | Z / C | Previous / next block |
 | Tab | Mine / Build for the mouse's left button |
-| **T** | Session chat |
+| **T** | Session chat (the keyboard, without opening a sheet) |
+| **H** | Hide or show the chat feed |
 | **M** | Session sheet |
 | P | Pause |
 | Esc | Leave |
@@ -66,7 +69,7 @@ silences them like everything else.
 already in — the same world you dig in alone, saved to the same card — and
 every friend who joins lands in it.
 
-**Host.** **Start → Multiplayer → Host a session** (or **R3**, **M**). The
+**Host.** **Start → Multiplayer → Host a session** (or **R2**, **M**). The
 panel shows the invite: the device's address and a five-character code, such as
 `192.168.1.42:8320 H7KQ2`. Socket addresses are resolved on the LAN; nothing is
 uploaded anywhere and no account is needed.
@@ -126,10 +129,52 @@ it — joining never overwrites your world — and a host who stops hosting keep
 the world, including the blocks friends placed in it.
 
 A session ends when the game is left (B, the header's Back pill, the Start
-menu, or navigating away from the browser's offline card). The listener is plain
-HTTP on the LAN, guarded by the code and a random member ID; it is not built to
-be exposed to the internet, and joining across networks needs a port forward on
-the session port (8320 by default).
+menu, or navigating away from the browser's offline card). The LAN listener is
+plain HTTP guarded by the code and a random member ID, and it is not built to be
+exposed to the internet: for another home, use the relay below rather than a
+port forward.
+
+## Multiplayer over the internet
+
+Two handhelds on one Wi-Fi talk directly. Two handhelds in different homes
+cannot: neither has a public address, and home routers refuse incoming
+connections. An **internet session** goes through a *relay* — one HTTPS address
+both devices can reach — so every connection is outgoing on both sides and
+nothing has to be opened on a router.
+
+The session itself does not change. A relay host keeps the room it already has
+(same five-character code, same rules for edits, presence and chat) and keeps a
+long-poll open with the relay; the relay hands it each request a friend makes
+through `POST /v1/rooms/<code>/call`, the host answers it through its own session
+handler, and the answer is carried back. The relay never reads a world or a
+message: it moves a method, a path and a body, and it forgets a room thirty
+minutes after the host stops calling.
+
+**Set it up once, on both devices:** *Session sheet → **Play over the
+internet***, and type the relay's address (`https://relay.example.com`). The
+address is stored in `jukauser.json` as `variables.custom.jlandRelay`, and
+`JUKAHUB_JLAND_RELAY` works too (the setting wins). With a relay set, **Host on
+the internet** registers the room there and the invite is just the code (there is
+no address to read out); **Join with a code** on the other device looks that code
+up at the relay instead of scanning the Wi-Fi. With no relay set, everything is
+exactly as it was: the LAN listener, discovery and the address-and-code invite.
+
+**Run the relay** — a small Go program in this repository, `cmd/jlandrelay`,
+with no database and no account:
+
+```sh
+go run ./cmd/jlandrelay -addr :8325
+```
+
+Put it behind HTTPS (a reverse proxy, or its own certificate) on any VPS or free
+host, and give both devices that address. Plain `http://` is accepted only for a
+loopback or LAN address, because a session over the internet carries where
+everyone is and what they say. The relay needs no storage: rooms live in memory
+and expire.
+
+What this does not do yet: the relay must be reachable at one address by both
+players, so it is something you run (nothing is hosted for you), and a session
+still needs the host online — there is no server-side world.
 
 | Variable | Effect |
 |---|---|
@@ -142,16 +187,20 @@ JukaLand's chat is the session's chat, and it is also the JukaHub Discord
 channel: the app already ships a Community channel for the **Chat** screen, so
 the same conversation is used in game.
 
-- **T** (or the **Chat** row on the session sheet) opens the chat: the last few
-  lines, **Say something…** for the on-screen keyboard, a quick phrase a pad can
-  send with one press, and the **Discord chat** row.
+- **T** (or **L2**, a tap) opens the keyboard straight on a message, without a
+  sheet in the way. The **Chat** row on the session sheet opens the sheet on the
+  last few lines instead, with **Say something…**, a quick phrase a pad can send
+  with one press, and the **Discord chat** row.
 - **Discord chat: On** (the default) posts what you say to the community channel
   as well, and shows what the channel says back in the world, marked with `#`.
   Turn it off and the conversation stays between the players in the session.
 - Messages are capped at 120 characters, control characters are stripped, and
   one player may send at most one message every 0.6 seconds.
-- The last few lines also appear in the corner of the world for twenty seconds
-  after they arrive, so you do not have to open a sheet mid-dig.
+- The last few lines stay in the corner of the world the whole time a session is
+  up — they used to fade out twenty seconds after the last line, so a friend's
+  message could land on a screen with nothing on it. **Hold L2** (or press **H**)
+  to hide the feed; hold it again to bring it back, and a tap to chat always
+  shows it. While it is hidden a small `Chat hidden · hold L2` chip says so.
 - Saying something never waits for Discord. The line is in the world at once
   and the channel's copy is queued behind it, so the corner feed shows it as
   `(sending…)` until Discord takes it and `(not sent)` if it does not. A post
@@ -206,6 +255,9 @@ cell against the old formula, so the picture does not change.
 | `player/jland_input.go` | the session (input, camera, autosave) |
 | `player/jland_net.go` | the session's rules: players, the numbered edit log, chat |
 | `player/jland_transport.go` | the LAN server, client and discovery |
+| `player/jland_relay.go` | internet sessions: the relay client, the host's tunnel, the setting |
+| `player/internal/jlandrelay/relay.go` | the relay itself (rooms and its HTTP API) |
+| `player/cmd/jlandrelay/` | the relay's `main`: run it anywhere both players can reach |
 | `player/jland_session.go` | the live session: polling, applying, the Discord mirror |
 | `player/jland_session_ui.go` | the session and chat sheets, and their keyboard |
 | `player/jukaland.go` | the JukaLand screen and its pause sheet |

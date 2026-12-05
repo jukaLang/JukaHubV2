@@ -138,9 +138,9 @@ func apkStoreBuildProfile(info apkStoreInfo, roots []string) (GameProfile, error
 	notes := "Added by the APK Store from " + filepath.Base(info.Path) + ". AndroidRT runs native Android games experimentally; " +
 		"if this one stops, its launch log names what is missing (docs/ANDROID.md)."
 	if info.Tier == apkTierJava {
-		notes = "Added by the APK Store from " + filepath.Base(info.Path) + ". AndroidRT starts this app's Java startup " +
-			"code but has no View/Canvas layer yet, so there is no screen. A launch stops after a few seconds and its " +
-			"log names the first exception, unsupported opcode or missing API (docs/ANDROID.md)."
+		notes = "Added by the APK Store from " + filepath.Base(info.Path) + ". AndroidRT runs this app's own Java and " +
+			"draws the views it builds at 60 fps; it runs until it calls finish(). If it stops, the launch log names the " +
+			"first exception, unsupported opcode or missing API (docs/ANDROID.md)."
 	}
 	mainLib := info.MainLib
 	javaOnly := info.Tier == apkTierJava

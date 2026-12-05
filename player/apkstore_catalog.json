@@ -37,7 +37,7 @@
       "status": "experimental",
       "summary": "Apps and games started from a native arm64 library by NativeActivity or GameActivity are what AndroidRT can try. Penguin Dash has been played on a Smart Pro; other titles need individual testing.",
       "get": "Copy APKs you own into the APKs folder on the card, or send them from your phone with the Phone Companion. Your APKs tab checks each one and marks the ones worth trying.",
-      "notes": "Use the 64-bit (arm64-v8a) build when an app offers one. If it stops, its launch log names what AndroidRT is missing; Java and Kotlin apps can be added as a startup-only experiment, with no screen yet."
+      "notes": "Use the 64-bit (arm64-v8a) build when an app offers one. If it stops, its launch log names what AndroidRT is missing; Java and Kotlin apps are added and played the same way: AndroidRT runs their own Java and draws the views they build."
     },
     {
       "id": "gameactivity-games",
@@ -369,7 +369,7 @@
       "status": "wontrun",
       "summary": "SmartTube is an Android TV YouTube client: a Kotlin/Java TV interface (Leanback and the View framework) over ExoPlayer and Android's MediaCodec decoder, so every part it needs is the Android Java framework AndroidRT does not have. It cannot start on the handheld.",
       "get": "Get it only from its own project: https://github.com/yuliskov/SmartTube/releases (or F-Droid's app.smarttube.fdroid build). Do not install a copy from an app site or blog.",
-      "notes": "The store recognises SmartTube's package when you copy the APK in and says this instead of a generic Java answer. Its arm64-v8a APK has no NativeActivity or GameActivity entry AndroidRT could start, and AndroidRT has no View layer to draw the TV interface or hardware video decoder to play with.",
+      "notes": "The store recognises SmartTube's package when you copy the APK in and says this instead of a generic Java answer. Its arm64-v8a APK has no NativeActivity or GameActivity entry AndroidRT could start, and AndroidRT has no Leanback TV framework to draw the interface or hardware video decoder to play with.",
       "route": "YouTube plays here on JukaHub's own YouTube screen (Start → Media): its For you, Trending and Shorts tabs and its search box search, play and download with yt-dlp, and a youtube.com link opens the same player from the Browser. Running SmartTube itself needs a full Android firmware for the device (gammaOS Core on a Smart Pro, gammaOS Nano on a Brick) or the Android Translation Layer on a Linux machine with Wayland or X11.",
       "license": "see its repository"
     },
@@ -378,7 +378,7 @@
       "title": "Movie and TV streaming apps",
       "kind": "category",
       "status": "wontrun",
-      "summary": "Streaming and video apps (Colosseum, Stremio, VLC and the like) are Java or Qt apps built on Android's media framework. AndroidRT can start their Java startup, but with no View/Canvas layer there is no player UI, so none of them play video on the handheld.",
+      "summary": "Streaming and video apps (Colosseum, Stremio, VLC and the like) are Java or Qt apps built on Android's media framework. AndroidRT can run their Java, but with no MediaCodec decoder there is no player UI, so none of them play video on the handheld.",
       "route": "Media › Movies & TV plays films and shows here: your Jellyfin server, the media servers on your home network (a NAS, Plex's DLNA server, Windows media sharing) and free public-domain classics from the Internet Archive. Live TV, podcasts and the videos on the SD card are in Media too."
     },
     {
@@ -386,7 +386,7 @@
       "title": "Java and Kotlin apps",
       "kind": "category",
       "status": "experimental",
-      "summary": "Java/Kotlin apps can be added as a startup-only experiment: AndroidRT interprets the activity's startup bytecode, but there is no View/Canvas layer, so the app cannot draw a screen. A full Android runtime is still needed to use them.",
+      "summary": "Java/Kotlin apps are added and played like native ones: AndroidRT runs the activity's own bytecode and draws the views it builds at 30 fps, until the app finishes. An engine that draws through its own OpenGL surface, or an app that needs Resources, Leanback or MediaCodec, still stops where the launch log says.",
       "route": "A full Android firmware for the device, or the Android Translation Layer on a Linux machine with Wayland or X11, runs them."
     }
   ]

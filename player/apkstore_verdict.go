@@ -5,9 +5,11 @@ package main
 // AndroidRT (docs/ANDROID.md) runs one kind of Android game: native (NDK) code
 // started by NativeActivity or androidx GameActivity, with a thin Java side it
 // answers itself. AndroidRT's DEX interpreter can also run a Java activity's
-// startup (Tier 2), so a Java/Kotlin app can be added experimentally: it starts
-// and initialises, but with no View/Canvas layer it has no screen to draw. The
-// store says exactly that instead of refusing it; an engine's name usually
+// startup (Tier 2): a Java/Kotlin app's own views are drawn at 60 fps and it
+// runs until it calls finish(), so it is addable and playable like a native APK.
+// What the runtime still has no answer for is an engine's own OpenGL surface, a
+// TV app's Leanback UI, a media app's decoder and Mono apps; the store names
+// those instead of promising them, and an engine's name usually
 // says which side of that line a game is on: Unity, Godot, GameMaker, LÖVE and
 // SDL games all start in Java even though most of their code is native.
 //
@@ -32,7 +34,7 @@ const (
 	apkTierNative                        // native game: try it (experimental)
 	apkTierMinecraft                     // Minecraft and its class pack (experimental)
 	apkTierMaybe                         // a native entry point, but a Java start: may not get far
-	apkTierJava                          // Java startup only: no screen layer yet
+	apkTierJava                          // a Java/Kotlin app: its views are drawn (experimental)
 	apkTierWrongCPU                      // no 64-bit ARM code (AndroidRT loads arm64-v8a only)
 	apkTierSplit                         // one piece of a split app: runs only with its pieces
 )
@@ -63,7 +65,7 @@ func (t apkStoreTier) pill() string {
 	case apkTierMaybe:
 		return "May not run"
 	case apkTierJava:
-		return "Startup only"
+		return "Try it"
 	case apkTierWrongCPU:
 		return "Wrong CPU"
 	case apkTierSplit:
@@ -227,8 +229,8 @@ var apkStoreKnownTVApps = []struct {
 			"com.loxi.smarttube", "com.loxi.smarttube.beta", "com.teamsmart.videomanager.tv"},
 		Why: "an Android TV app: a Kotlin/Java TV interface (Android's Leanback and View framework) " +
 			"over ExoPlayer and Android's MediaCodec decoder, so its screen, its input and its video all come from " +
-			"the Java framework AndroidRT does not implement — there is no View layer and no hardware video " +
-			"decoder to hand it. Its native libraries, if any, are helpers; none has a NativeActivity or " +
+			"the Java framework AndroidRT does not implement — there is no Leanback TV framework and no hardware " +
+			"video decoder to hand it. Its native libraries, if any, are helpers; none has a NativeActivity or " +
 			"GameActivity entry AndroidRT could start. The launch log names where the startup stopped.",
 	},
 }
@@ -381,17 +383,26 @@ type apkStoreVerdictInput struct {
 	// verdict that it cannot run ends with the route that plays films here.
 	Media bool
 	// JavaOnly marks an APK with classes.dex and no native libraries:
-	// AndroidRT can start its Java activity, with no screen layer.
+	// AndroidRT runs its Java activity and draws the views it builds.
 	JavaOnly bool
 	// Package is the manifest's package name, for an app the store knows by
 	// name (apkStoreKnownTVApps).
 	Package string
 }
 
-// apkJavaVerdict is the one-line answer for every Java-startup tier. It must
-// stay in step with the pill ("Startup only") and the docs: the app starts,
-// there is no screen yet.
-const apkJavaVerdict = "Java startup only — no screen yet"
+// apkJavaVerdict is the one-line answer for every Java/Kotlin APK. It must stay
+// in step with the pill ("Try it") and the docs: the app runs and draws the
+// views it builds. Where the store knows it cannot — an engine's GL surface, a
+// TV app, a media app, Mono — the explanation says so and the launch asks first.
+const apkJavaVerdict = "Java app — try it (experimental)"
+
+// apkJavaDrawsWhy explains the Java tier for a plain Android app: what the
+// runtime does with it, and the one thing it still cannot draw.
+const apkJavaDrawsWhy = "It has no native code: the whole app is Java/Kotlin bytecode, so AndroidRT runs the activity " +
+	"itself. The screen it builds from Android views — in code or from an XML layout — is drawn at 60 fps, a WebView " +
+	"and a video view are drawn by JukaHub, and it keeps running until it calls finish(). What it has no answer for is " +
+	"an app that draws through its own OpenGL surface (Unity, Godot, LÖVE, GameMaker); the launch log names where it " +
+	"stopped."
 
 // apkStoreSplitWhy explains a split piece: it cannot run, and what to get
 // instead.
@@ -469,6 +480,32 @@ func apkStoreVerdict(in apkStoreVerdictInput) (apkStoreTier, string, string) {
 	return tier, verdict, why
 }
 
+// apkStoreVerdictScreenless reports whether a Java-tier APK is one the store
+// knows cannot put a screen up: a game engine that draws through its own OpenGL
+// surface (Unity, Godot, LÖVE, GameMaker, SDL's Java shell), an Android TV app's
+// Leanback UI, a media app with no decoder behind it, or a Mono/Xamarin app whose
+// framework is missing. A plain Java/Kotlin app is not one of these: it draws the
+// views it builds, so the launch gate lets it start straight away.
+func apkStoreVerdictScreenless(in apkStoreVerdictInput) bool {
+	if tier, _, _ := apkStoreVerdictFor(in); tier != apkTierJava {
+		return false
+	}
+	if _, _, ok := apkStoreKnownTVApp(in.Package); ok {
+		return true
+	}
+	if in.Media {
+		return true
+	}
+	lower := strings.ToLower(in.TriageErr)
+	if strings.Contains(lower, "xamarin") || strings.Contains(lower, "mono") {
+		return true
+	}
+	if _, javaOnly := apkStoreJavaEngine(in.Engine); javaOnly {
+		return true
+	}
+	return false
+}
+
 // apkStoreVerdictFor is the verdict before the media route is added.
 func apkStoreVerdictFor(in apkStoreVerdictInput) (apkStoreTier, string, string) {
 	// A split piece first: the base piece has no libraries, which triage would
@@ -477,15 +514,13 @@ func apkStoreVerdictFor(in apkStoreVerdictInput) (apkStoreTier, string, string) 
 		return apkTierSplit, "One piece of a split APK — can't run on its own", apkStoreSplitWhy(in)
 	}
 	// A readable manifest is the identity every later step needs: a Java-only
-	// library set must not turn a corrupt manifest into a startup-only app.
+	// library set must not turn a corrupt manifest into a Java app.
 	if in.ManifestErr != "" {
 		return apkTierBroken, "Cannot be prepared", "Its AndroidManifest.xml could not be read: " + in.ManifestErr +
 			". The APK may be damaged; re-download it from its source."
 	}
 	if in.JavaOnly {
-		return apkTierJava, apkJavaVerdict, "It has no native code: the whole app is Java/Kotlin bytecode. " +
-			"AndroidRT's DEX interpreter runs the activity's startup, but there is no View/Canvas layer yet, so it cannot " +
-			"show a screen. The launch log names where execution stopped."
+		return apkTierJava, apkJavaVerdict, apkJavaDrawsWhy
 	}
 	if in.TriageErr != "" {
 		lower := strings.ToLower(in.TriageErr)
@@ -497,9 +532,7 @@ func apkStoreVerdictFor(in apkStoreVerdictInput) (apkStoreTier, string, string) 
 		case strings.Contains(lower, "xamarin"), strings.Contains(lower, "mono"):
 			return apkTierJava, apkJavaVerdict, in.TriageErr + "."
 		case strings.Contains(lower, "no native libraries"):
-			return apkTierJava, apkJavaVerdict,
-				"It has no native code: the whole app is Java/Kotlin bytecode. AndroidRT's DEX interpreter runs its " +
-					"startup, but there is no View/Canvas layer yet, so it cannot show a screen."
+			return apkTierJava, apkJavaVerdict, apkJavaDrawsWhy
 		case strings.Contains(lower, "minecraft"):
 			return apkTierWrongCPU, "Wrong build for the handheld", in.TriageErr + "."
 		case strings.Contains(lower, "no abi"):
@@ -575,8 +608,8 @@ func apkStoreVerdictFor(in apkStoreVerdictInput) (apkStoreTier, string, string) 
 		// point, and a library without one is a helper for Java code (runner.c).
 		return apkTierJava, apkJavaVerdict, "It starts in " + launcher +
 			", and its native libraries are helpers for that Java code: none of them has the NativeActivity or " +
-			"GameActivity entry point AndroidRT starts a game from. The DEX interpreter can run the Java startup, " +
-			"but with no View/Canvas layer it has no screen to show; a full Android firmware runs it."
+			"GameActivity entry point AndroidRT starts a game from. The DEX interpreter runs the Java startup and " +
+			"draws the views it builds, but a full Android firmware is still the sure route for this one."
 	case apkEntryFound:
 		return apkTierNative, "Native entry found — try it (experimental)", "One of its libraries has a NativeActivity or " +
 			"GameActivity entry point, so AndroidRT can start it even though the app's launcher is " + launcher +

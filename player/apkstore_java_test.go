@@ -11,7 +11,7 @@ import (
 
 // TestSmartTubeVerdictNamesTheAppAndTheYouTubeRoute pins the answer an Android
 // TV app people ask for by name gets: the Java tier it really has, the reason
-// (no View layer, no hardware decoder) and the route that plays YouTube here —
+// (no Leanback, no hardware decoder) and the route that plays YouTube here —
 // and that no other package is given SmartTube's words.
 func TestSmartTubeVerdictNamesTheAppAndTheYouTubeRoute(t *testing.T) {
 	for _, pkg := range []string{"app.smarttube.fdroid", "org.smarttube.beta", "com.teamsmart.videomanager.tv"} {
@@ -22,7 +22,7 @@ func TestSmartTubeVerdictNamesTheAppAndTheYouTubeRoute(t *testing.T) {
 		if verdict != apkJavaVerdict {
 			t.Fatalf("%s: verdict %q, want %q", pkg, verdict, apkJavaVerdict)
 		}
-		for _, want := range []string{"SmartTube", "no View layer", "YouTube screen (Start → Media)"} {
+		for _, want := range []string{"SmartTube", "Leanback TV framework", "YouTube screen (Start → Media)"} {
 			if !strings.Contains(why, want) {
 				t.Fatalf("%s: explanation does not mention %q: %q", pkg, want, why)
 			}
@@ -74,7 +74,7 @@ func TestJavaProfileLaunchCommandKeepsMainLibEmpty(t *testing.T) {
 }
 
 // A Java-only APK has classes.dex and no lib/ directory. It must be offered by
-// the store as a startup-only app, and its Games profile must be launchable
+// the store as a Java app, and its Games profile must be launchable
 // with no native main library.
 func TestApkStoreJavaOnlyAPKIsAddableWithoutMainLib(t *testing.T) {
 	root := axEl("manifest", []axAttr{{name: "package", typ: apkxTypeString, str: "org.example.javaonly"}},
@@ -116,8 +116,14 @@ func TestApkStoreJavaOnlyAPKIsAddableWithoutMainLib(t *testing.T) {
 	if info.Tier != apkTierJava || !info.Tier.canAdd() || info.Verdict != apkJavaVerdict {
 		t.Fatalf("Java-only verdict: tier=%v addable=%v verdict=%q", info.Tier, info.Tier.canAdd(), info.Verdict)
 	}
-	if !strings.Contains(info.Why, "no View/Canvas layer") {
-		t.Fatalf("Java-only explanation does not say there is no screen layer: %q", info.Why)
+	if !strings.Contains(info.Why, "drawn at 60 fps") {
+		t.Fatalf("Java-only explanation does not say the views are drawn: %q", info.Why)
+	}
+	if info.Screenless {
+		t.Fatalf("a plain Java APK was marked screenless: %q", info.Why)
+	}
+	if title, _, gated := apkStoreLaunchNotice(info); gated {
+		t.Fatalf("a plain Java APK asks before starting (sheet title %q)", title)
 	}
 	if info.EntryLib != "" || info.MainLib != "" {
 		t.Fatalf("Java-only APK got a native entry: main=%q entry=%q", info.MainLib, info.EntryLib)
@@ -163,8 +169,8 @@ func TestApkStoreJavaOnlyAPKIsAddableWithoutMainLib(t *testing.T) {
 	if got := androidPakMainLib(native, androidPakLibs{MainLib: "lib/arm64-v8a/libgame.so"}); got != "lib/arm64-v8a/libgame.so" {
 		t.Fatalf("native profile main library = %q, want the staged-relative lib/arm64-v8a/libgame.so", got)
 	}
-	if !strings.Contains(profile.Notes, "no screen") {
-		t.Fatalf("Java-only profile notes do not say there is no screen: %q", profile.Notes)
+	if !strings.Contains(profile.Notes, "draws the views it builds") {
+		t.Fatalf("Java-only profile notes do not say the views are drawn: %q", profile.Notes)
 	}
 
 	stage := t.TempDir()
@@ -176,5 +182,43 @@ func TestApkStoreJavaOnlyAPKIsAddableWithoutMainLib(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(stage, "lib")); err == nil {
 		t.Fatal("staged Java-only tree has a lib/ directory with no libraries")
+	}
+}
+
+// TestJavaStoreOnlyWarnsWhereItKnowsTheScreenCannotCome pins the line between a
+// plain Java/Kotlin app and a Java APK the store knows cannot draw. Both are the
+// Java tier and both are addable; only the second is marked screenless, keeps the
+// pre-launch sheet and gets the warning pill. Before this change every Java APK
+// was treated as screenless, so a working app asked first and looked broken.
+func TestJavaStoreOnlyWarnsWhereItKnowsTheScreenCannotCome(t *testing.T) {
+	cases := []struct {
+		name string
+		in   apkStoreVerdictInput
+		want bool
+	}{
+		{"plain Java app", apkStoreVerdictInput{JavaOnly: true, Package: "com.example.notes"}, false},
+		{"SmartTube", apkStoreVerdictInput{JavaOnly: true, Package: "org.smarttube.stable"}, true},
+		{"video app", apkStoreVerdictInput{JavaOnly: true, Package: "com.example.player", Media: true}, true},
+		{"Mono app", apkStoreVerdictInput{JavaOnly: true, Package: "com.example.mono",
+			TriageErr: "this is a Xamarin/Mono app"}, true},
+		{"Unity game", apkStoreVerdictInput{JavaOnly: true, Package: "com.example.unity", Engine: apkEngineUnity}, true},
+		{"native shell", apkStoreVerdictInput{JavaOnly: true, Package: "com.example.native", Engine: apkEngineNativeActivity}, false},
+	}
+	for _, c := range cases {
+		tier, verdict, _ := apkStoreVerdict(c.in)
+		if tier != apkTierJava || verdict != apkJavaVerdict {
+			t.Errorf("%s: tier=%v verdict=%q, want the Java tier", c.name, tier, verdict)
+			continue
+		}
+		if got := apkStoreVerdictScreenless(c.in); got != c.want {
+			t.Errorf("%s: screenless=%v, want %v", c.name, got, c.want)
+		}
+		info := apkStoreInfo{Tier: tier, Verdict: verdict, Screenless: apkStoreVerdictScreenless(c.in)}
+		if _, _, gated := apkStoreLaunchNotice(info); gated != c.want {
+			t.Errorf("%s: the launch gate says %v, want %v", c.name, gated, c.want)
+		}
+		if pill, _ := apkStoreRowPill(info); pill != "Try it" {
+			t.Errorf("%s: pill %q, want Try it", c.name, pill)
+		}
 	}
 }

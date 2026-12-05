@@ -27,7 +27,7 @@ func TestApkStoreJavaEngineIsAddableStartupOnly(t *testing.T) {
 		}
 		tier, verdict, _ := apkStoreVerdict(in)
 		if tier != apkTierJava || !tier.canAdd() || verdict != apkJavaVerdict {
-			t.Errorf("Java-started %s = %v (%q), want an addable startup-only Java APK", engine, tier, verdict)
+			t.Errorf("Java-started %s = %v (%q), want an addable Java APK", engine, tier, verdict)
 		}
 	}
 }
@@ -42,7 +42,7 @@ func TestApkStoreNativeEntryBehindJavaLauncherIsExperimental(t *testing.T) {
 	}
 	in.Entry = apkEntryNone
 	if tier, verdict, _ := apkStoreVerdict(in); tier != apkTierJava || !tier.canAdd() || verdict != apkJavaVerdict {
-		t.Errorf("Java subclass without native entry = %v (%q), want addable startup-only", tier, verdict)
+		t.Errorf("Java subclass without native entry = %v (%q), want addable Java", tier, verdict)
 	}
 }
 

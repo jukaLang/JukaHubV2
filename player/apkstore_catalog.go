@@ -116,9 +116,9 @@ func apkStoreCatalogMatchOnCard(e apkStoreCatalogEntry, apks []apkStoreInfo, gam
 		_, inGames := games[info.Path]
 		score := 0
 		// The native start comes first when the card holds several copies of
-		// a package: canAdd alone no longer says so, because a Java-only copy
-		// can be added too — it just starts with no screen to draw on, so it
-		// only wins when it is the only copy there is.
+		// a package: both kinds are addable now, and the native copy is the one
+		// with the entry the runtime starts directly; a Java copy wins only when
+		// it is the only copy there is.
 		if info.Tier.canAdd() && info.Tier != apkTierJava {
 			score += 2
 		}

@@ -1302,15 +1302,112 @@ ANDROIDRT_EXPORT void androidrt_surface_destroyed(void) {
         if (g_c_destroyed[i]) g_c_destroyed[i]();
     }
 }
+/* What changed since the last frame the window was given. The runner presents
+ * only this rectangle, and nothing at all when the app drew the same picture
+ * again — an idle Java screen must not pay a full 1280x720 texture upload and
+ * scale 60 times a second just to show the frame it already shows. The compare
+ * is exact (memcmp per row), not a dirty flag some write path could forget. */
+static uint32_t *g_lastFrame = NULL;
+static int g_lastFbW = 0, g_lastFbH = 0;
+
+ANDROIDRT_EXPORT int androidrt_canvas_frameDelta(int *l, int *t, int *r, int *b) {
+    int x, y, minx = g_fb_w, miny = g_fb_h, maxx = 0, maxy = 0;
+    if (l) *l = 0;
+    if (t) *t = 0;
+    if (r) *r = 0;
+    if (b) *b = 0;
+    fbEnsure();
+    if (!g_fb || g_fb_w < 1 || g_fb_h < 1) return 0;
+    if (!g_lastFrame || g_lastFbW != g_fb_w || g_lastFbH != g_fb_h) {
+        uint32_t *fresh = (uint32_t *)realloc(g_lastFrame, (size_t)g_fb_w * (size_t)g_fb_h * sizeof(uint32_t));
+        if (!fresh) return 0;
+        g_lastFrame = fresh;
+        g_lastFbW = g_fb_w;
+        g_lastFbH = g_fb_h;
+        memset(g_lastFrame, 0, (size_t)g_fb_w * (size_t)g_fb_h * sizeof(uint32_t));
+        if (l) *l = 0;
+        if (t) *t = 0;
+        if (r) *r = g_fb_w;
+        if (b) *b = g_fb_h;
+        return 1;
+    }
+    for (y = 0; y < g_fb_h; y++) {
+        const uint32_t *now = g_fb + (size_t)y * g_fb_w;
+        const uint32_t *was = g_lastFrame + (size_t)y * g_fb_w;
+        if (memcmp(now, was, (size_t)g_fb_w * sizeof(uint32_t)) == 0) continue;
+        for (x = 0; x < g_fb_w; x++) if (now[x] != was[x]) { if (x < minx) minx = x; break; }
+        for (x = g_fb_w - 1; x >= 0; x--) if (now[x] != was[x]) { if (x > maxx) maxx = x; break; }
+        if (y < miny) miny = y;
+        maxy = y + 1;
+    }
+    if (maxy <= miny || maxx < minx) return 0;
+    if (l) *l = minx;
+    if (t) *t = miny;
+    if (r) *r = maxx + 1;
+    if (b) *b = maxy;
+    return 1;
+}
+
+ANDROIDRT_EXPORT void androidrt_canvas_frameMark(int l, int t, int r, int b) {
+    if (!g_lastFrame || g_lastFbW != g_fb_w || g_lastFbH != g_fb_h) return;
+    if (l < 0) l = 0;
+    if (t < 0) t = 0;
+    if (r > g_fb_w) r = g_fb_w;
+    if (b > g_fb_h) b = g_fb_h;
+    if (r <= l || b <= t) return;
+    for (int y = t; y < b; y++)
+        memcpy(g_lastFrame + (size_t)y * g_fb_w + l, g_fb + (size_t)y * g_fb_w + l,
+               (size_t)(r - l) * sizeof(uint32_t));
+}
+
 ANDROIDRT_EXPORT uint32_t *androidrt_canvas_get_pixels(int *w, int *h) {
     if (w) *w = g_fb_w;
     if (h) *h = g_fb_h;
     return g_fb;
 }
 ANDROIDRT_EXPORT void androidrt_canvas_drawColor(uint32_t color) {
+    int x0 = g_cvs.clipL, y0 = g_cvs.clipT, x1 = g_cvs.clipR, y1 = g_cvs.clipB;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > g_fb_w) x1 = g_fb_w;
+    if (y1 > g_fb_h) y1 = g_fb_h;
+    if (x1 <= x0 || y1 <= y0) return;
+    if (g_cvs.rot == 0 && g_cvs.sx == 1 && g_cvs.sy == 1 && g_cvs.tx == 0 && g_cvs.ty == 0) {
+        for (int y = y0; y < y1; y++) {
+            uint32_t *row = g_fb + (size_t)y * g_fb_w;
+            for (int x = x0; x < x1; x++) row[x] = color;
+        }
+        return;
+    }
     for (int y = g_cvs.clipT; y < g_cvs.clipB; y++) for (int x = g_cvs.clipL; x < g_cvs.clipR; x++) g_fb[y*g_fb_w+x] = color;
 }
 ANDROIDRT_EXPORT void androidrt_canvas_drawRect(int l, int t, int r, int b, uint32_t color) {
+    /* The common case by far: an untransformed rectangle under the canvas clip.
+     * Every glyph cell and every background goes through here, so the per-pixel
+     * cvs_transform (sin/cos plus two multiplies) is hoisted out of the loop —
+     * a text-heavy screen spends its whole draw pass in this call. */
+    if (g_cvs.rot == 0 && g_cvs.sx == 1 && g_cvs.sy == 1 && g_cvs.tx == 0 && g_cvs.ty == 0) {
+        int x0 = l, y0 = t, x1 = r, y1 = b;
+        if (x0 < g_cvs.clipL) x0 = g_cvs.clipL;
+        if (y0 < g_cvs.clipT) y0 = g_cvs.clipT;
+        if (x1 > g_cvs.clipR) x1 = g_cvs.clipR;
+        if (y1 > g_cvs.clipB) y1 = g_cvs.clipB;
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > g_fb_w) x1 = g_fb_w;
+        if (y1 > g_fb_h) y1 = g_fb_h;
+        if (x1 <= x0 || y1 <= y0) return;
+        for (int y = y0; y < y1; y++) {
+            uint32_t *row = g_fb + (size_t)y * g_fb_w;
+            if (!g_strokeMode || y == t || y == b - 1) {
+                for (int x = x0; x < x1; x++) row[x] = color;
+            } else {
+                if (l >= x0 && l < x1) row[l] = color;
+                if (r - 1 >= x0 && r - 1 < x1) row[r - 1] = color;
+            }
+        }
+        return;
+    }
     for (int y = t; y < b; y++) for (int x = l; x < r; x++) {
         int isBorder = (x == l || x == r-1 || y == t || y == b-1);
         if (g_strokeMode && !isBorder) continue;
@@ -2947,6 +3044,7 @@ static pthread_mutex_t g_choreoLock = PTHREAD_MUTEX_INITIALIZER;
 /* A real singleton, not the class object: the app calls postFrameCallback on
  * what getInstance() returned, and virtual dispatch needs an instance. */
 static ApakJObject *g_choreographer = NULL;
+static ApakJObject *g_actionbar = NULL;
 IMPL(choreo_getInstance) { RETO(keep(&g_choreographer, "android/view/Choreographer")); }
 IMPL(choreo_postFrameCallback) {
     ApakJObject *cb = ARG(0);
@@ -4905,6 +5003,24 @@ ANDROIDRT_EXPORT void androidrt_activity_pumpInput(void) {
 }
 /* Activity */
 IMPL(act_window) { RETO(keep(&g_window, "android/view/Window")); }
+/* android.app.ActionBar: the activity's own title bar. An app runs
+ * getActionBar().setSubtitle(...) in onCreate, and a null here threw a
+ * NullPointerException before the activity could build its screen (the Editor
+ * stopped exactly there). The bar is a real object; this runtime does not draw
+ * it yet, so its calls are no-ops whose first use is named in the log. */
+IMPL(act_actionbar) { RETO(keep(&g_actionbar, "android/app/ActionBar")); }
+/* The bar's custom view: the app inflates a layout into it and then asks for it
+ * back (the Editor builds its title row that way, so returning null here was the
+ * next NullPointerException in its onCreate). */
+static ApakJObject *g_actionbarView = NULL;
+static void actionbarSetView(ApakJObject *v) {
+    if (v) apak_jniRetain(v);
+    if (g_actionbarView) apak_jniRelease(g_actionbarView);
+    g_actionbarView = v;
+}
+IMPL(actionbar_setCustomView) { actionbarSetView((ApakJObject *)c->args[0].l); }
+IMPL(actionbar_setCustomViewId) { actionbarSetView(inflateLayoutId((int)c->args[0].i, NULL)); }
+IMPL(actionbar_getCustomView) { RETO(g_actionbarView); }
 IMPL(act_windowManager) { RETO(keep(&g_wm, "android/view/WindowManager")); }
 IMPL(act_finish) {
     (void)c;
@@ -5031,8 +5147,16 @@ IMPL(res_identifier) {
 static int res_id_from_arg(void) { return 0; }
 IMPL(res_getString) {
     int id = (int)c->args[0].i;
-    ResEntry *e = res_get(id, 1);
-    const char *s = (e && e->str) ? e->str : NULL;
+    ApakRes *table = layoutTable();
+    char app[512];
+    ResEntry *e;
+    const char *s;
+    /* An app's R.string id is in its own resources.arsc, which the layout
+     * inflater already reads; answer it there before the runtime's registry of
+     * ids it was handed directly. */
+    if (table && apak_resString(table, (uint32_t)id, app, sizeof app) == 0) RETS(app);
+    e = res_get(id, 1);
+    s = (e && e->str) ? e->str : NULL;
     if (!s) { char buf[64]; snprintf(buf, sizeof buf, "resource_%d", id); s = buf; if (e) { free(e->str); e->str = strdup(buf); } }
     RETS(s);
 }
@@ -5042,7 +5166,47 @@ IMPL(res_getStringFmt) {
     const char *s = (e && e->str) ? e->str : "resource";
     RETS(s);
 }
-IMPL(res_getText) { int id = (int)c->args[0].i; ResEntry *e = res_get(id, 1); const char *s = (e && e->str) ? e->str : ""; RETS(s); }
+IMPL(res_getText) {
+    int id = (int)c->args[0].i;
+    ApakRes *table = layoutTable();
+    char app[512];
+    ResEntry *e;
+    const char *s;
+    if (table && apak_resString(table, (uint32_t)id, app, sizeof app) == 0) RETS(app);
+    e = res_get(id, 1);
+    s = (e && e->str) ? e->str : "";
+    RETS(s);
+}
+/* Resources.getStringArray: an app's <string-array> out of resources.arsc. The
+ * Editor's syntax highlighter asks for its keyword lists this way; a null here
+ * was a NullPointerException in its onCreate. An item that is not a string is
+ * answered as an empty string, which is also what Android's resource table would
+ * hold for a non-string item in a string array. */
+IMPL(res_getStringArray) {
+    int id = (int)c->args[0].i;
+    ApakRes *table = layoutTable();
+    int n, i;
+    char **items;
+    ApakJObject *arr;
+    if (!table) RETO(NULL);
+    n = apak_resArrayCount(table, (uint32_t)id);
+    if (n < 0) {
+        fprintf(stderr, "[androidrt][jni] getStringArray(0x%08x): not an array in the APK resources\n", (unsigned)id);
+        RETO(NULL);
+    }
+    items = (char **)calloc((size_t)(n > 0 ? n : 1), sizeof *items);
+    if (!items) RETO(NULL);
+    for (i = 0; i < n; i++) {
+        char buf[512];
+        buf[0] = 0;
+        if (apak_resArrayString(table, (uint32_t)id, i, buf, sizeof buf) != 0) buf[0] = 0;
+        items[i] = strdup(buf);
+    }
+    arr = apak_jniNewStringArray((const char *const *)items, (size_t)n);
+    for (i = 0; i < n; i++) free(items[i]);
+    free(items);
+    RETO(arr);
+}
 IMPL(res_getInteger) {
     int id = (int)c->args[0].i, def = (c->nargs >= 2) ? (int)c->args[1].i : 0;
     ResEntry *e = res_get(id, 0);
@@ -5135,6 +5299,14 @@ IMPL(view_width) { RETI(cfg()->panelW); }
 IMPL(view_height) { RETI(cfg()->panelH); }
 IMPL(view_self) { RETO(c->self); }
 IMPL(view_context) { RETO(apak_jniActivity()); }
+static ApakJObject *g_viewTreeObserver = NULL;
+static ApakJObject *g_typeface = NULL;
+/* A View's tree observer: an app attaches a global-layout listener to it, so it
+ * has to be a real object (returning null was a NullPointerException in the
+ * Editor's onCreate). Nothing lays out through it yet. */
+IMPL(view_viewTreeObserver) { RETO(keep(&g_viewTreeObserver, "android/view/ViewTreeObserver")); }
+IMPL(typeface_create) { RETO(keep(&g_typeface, "android/graphics/Typeface")); }
+IMPL(typeface_from) { RETO(ARG(0) ? ARG(0) : keep(&g_typeface, "android/graphics/Typeface")); }
 IMPL(view_post) {
     ApakJObject *r = ARG(0);
     if (r) apak_jniPost(runRunnable, apak_jniRetain(r));
@@ -5149,6 +5321,56 @@ IMPL(uri_parse) {
 IMPL(uri_toString) {
     const char *s = (const char *)apak_jniPayload(c->self);
     RETS(s ? s : "");
+}
+/* android.net.Uri.fromFile(File): the Editor turns its default file into a Uri
+ * and then reads the path back out of it. A null here stopped its onCreate. */
+static const char *uriText(ApakJObject *o) {
+    const char *s = o ? (const char *)apak_jniPayload(o) : NULL;
+    return s ? s : "";
+}
+IMPL(uri_fromFile) {
+    const char *path = filePath((ApakJObject *)c->args[0].l);
+    char buf[2048];
+    ApakJObject *o;
+    snprintf(buf, sizeof buf, "file://%s", path ? path : "");
+    o = apak_jniNewInstance("android/net/Uri");
+    if (o) apak_jniSetPayload(o, strdup(buf), free);
+    RETO(o);
+}
+/* The path of a Uri: past the scheme and the authority. file:///a/b is /a/b,
+ * and content://media/external/x is /external/x, which is what Android answers. */
+IMPL(uri_getPath) {
+    const char *s = uriText(c->self);
+    const char *rest = strstr(s, "://");
+    if (rest) {
+        rest += 3;
+        if (*rest && *rest != '/') {
+            const char *slash = strchr(rest, '/');
+            rest = slash ? slash : "";
+        }
+    } else {
+        rest = s;
+    }
+    RETS(rest);
+}
+IMPL(uri_getScheme) {
+    const char *s = uriText(c->self);
+    const char *sep = strstr(s, ":");
+    char buf[32];
+    size_t n;
+    if (!sep) RETS("");
+    n = (size_t)(sep - s);
+    if (n >= sizeof buf) n = sizeof buf - 1;
+    memcpy(buf, s, n);
+    buf[n] = 0;
+    RETS(buf);
+}
+IMPL(uri_lastSegment) {
+    const char *p = (const char *)apak_jniPayload(c->self);
+    const char *slash;
+    if (!p) RETS("");
+    slash = strrchr(p, '/');
+    RETS(slash ? slash + 1 : p);
 }
 IMPL(assets_list) {
     const char *dir = ARGS(0);
@@ -6434,6 +6656,19 @@ IMPL(ctx_sharedPrefs) {
     prefsStore *st = prefStoreNamed(name);
     if (st) RETO(st->obj); /* the registry holds it; the caller gets its own ref */
 }
+/* android.preference.PreferenceManager.getDefaultSharedPreferences(Context):
+ * Android's default file is "<package>_preferences" in the app's
+ * shared_prefs folder, which is the same real store Context.getSharedPreferences
+ * opens. An app that reads its settings through PreferenceManager used to get
+ * null and throw a NullPointerException in its own getBoolean. */
+IMPL(prefmanager_default) {
+    char name[128];
+    prefsStore *st;
+    snprintf(name, sizeof name, "%s_preferences", cfg()->packageName);
+    st = prefStoreNamed(name);
+    if (st) RETO(st->obj);
+}
+
 /* ── java.util.HashSet, the first collection a Java startup reaches ── */
 /* The interpreter gives Java code the framework classes it asks for. A
  * HashSet is small enough to be real instead of a phantom: ordered insertion
@@ -10737,6 +10972,9 @@ static void view_inflate_static(ApakJCall *c);
 static const ApakJMethodDef kActivity[] = {
     M("onCreate", "(Landroid/os/Bundle;)V", obj_noop),
     M("getWindow", "()Landroid/view/Window;", act_window),
+    M("getActionBar", "()Landroid/app/ActionBar;", act_actionbar),
+    M("setTheme", "(I)V", obj_noop),
+    M("requestWindowFeature", "(I)Z", act_true),
     M("getWindowManager", "()Landroid/view/WindowManager;", act_windowManager), M("finish", "()V", act_finish),
     M("finishAffinity", "()V", act_finish), M("finishAndRemoveTask", "()V", act_finish),
     M("isFinishing", "()Z", act_false), M("isDestroyed", "()Z", act_false), M("hasWindowFocus", "()Z", act_true),
@@ -10820,6 +11058,7 @@ static const ApakJMethodDef kResources[] = {
     M("getDisplayMetrics", "()Landroid/util/DisplayMetrics;", res_metrics),
     M("getIdentifier", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I", res_identifier),
     M("getString", "(I)Ljava/lang/String;", res_getString), M("getString", "(II)Ljava/lang/String;", res_getStringFmt),
+    M("getStringArray", "(I)[Ljava/lang/String;", res_getStringArray),
     M("getText", "(I)Ljava/lang/CharSequence;", res_getText),
     M("getInteger", "(II)I", res_getInteger), M("getBoolean", "(IZ)Z", res_getBoolean),
     M("getDimension", "(I)F", res_getDimension), M("getDimensionPixelSize", "(I)I", res_getDimensionPixelSize),
@@ -10829,6 +11068,30 @@ static const ApakJMethodDef kResources[] = {
     M("openRawResource", "(ILandroid/util/TypedValue;)Ljava/io/InputStream;", res_openRawResource),
     M("getLayout", "(I)Landroid/content/res/XmlResourceParser;", ret_null),
     M("getXml", "(I)Landroid/content/res/XmlResourceParser;", ret_null), END,
+};
+/* The action bar's surface, as much of it as an app touches before it draws
+ * its own screen. It is not painted yet; every call is a no-op, so a title or a
+ * subtitle the app sets is recorded nowhere instead of throwing. */
+static const ApakJMethodDef kActionBar[] = {
+    M("setTitle", "(Ljava/lang/CharSequence;)V", obj_noop), M("setTitle", "(I)V", obj_noop),
+    M("setSubtitle", "(Ljava/lang/CharSequence;)V", obj_noop), M("setSubtitle", "(I)V", obj_noop),
+    M("setDisplayHomeAsUpEnabled", "(Z)V", obj_noop),
+    M("setDisplayShowHomeEnabled", "(Z)V", obj_noop),
+    M("setDisplayShowTitleEnabled", "(Z)V", obj_noop),
+    M("setHomeButtonEnabled", "(Z)V", obj_noop),
+    M("setDisplayOptions", "(I)V", obj_noop), M("setDisplayOptions", "(II)V", obj_noop),
+    M("setElevation", "(F)V", obj_noop),
+    M("show", "()V", obj_noop), M("hide", "()V", obj_noop),
+    M("setCustomView", "(Landroid/view/View;)V", actionbar_setCustomView),
+    M("setCustomView", "(I)V", actionbar_setCustomViewId),
+    M("getCustomView", "()Landroid/view/View;", actionbar_getCustomView),
+    M("setDisplayShowCustomEnabled", "(Z)V", obj_noop),
+    M("getHeight", "()I", obj_noop),
+    END,
+};
+static const ApakJMethodDef kPreferenceManager[] = {
+    S("getDefaultSharedPreferences", "(Landroid/content/Context;)Landroid/content/SharedPreferences;",
+      prefmanager_default), END,
 };
 static const ApakJMethodDef kConfiguration[] = { M("<init>", "()V", cfg_init), END };
 static const ApakJFieldDef kConfigurationFields[] = {
@@ -10914,6 +11177,14 @@ static const ApakJMethodDef kView[] = {
     M("onKeyUp", "(ILandroid/view/KeyEvent;)Z", view_onKey),
     M("setOnTouchListener", "(Landroid/view/View$OnTouchListener;)V", view_setOnTouch),
     M("setOnClickListener", "(Landroid/view/View$OnClickListener;)V", view_setOnClick),
+    M("setOnLongClickListener", "(Landroid/view/View$OnLongClickListener;)V", obj_noop),
+    M("setOnFocusChangeListener", "(Landroid/view/View$OnFocusChangeListener;)V", obj_noop),
+    M("setOnKeyListener", "(Landroid/view/View$OnKeyListener;)V", obj_noop),
+    M("getViewTreeObserver", "()Landroid/view/ViewTreeObserver;", view_viewTreeObserver),
+    M("removeCallbacks", "(Ljava/lang/Runnable;)Z", act_true),
+    M("postDelayed", "(Ljava/lang/Runnable;J)Z", view_post),
+    M("setFocusable", "(Z)V", obj_noop), M("setFocusableInTouchMode", "(Z)V", obj_noop),
+    M("setSelected", "(Z)V", obj_noop), M("isSelected", "()Z", act_false),
     M("setOnGenericMotionListener", "(Landroid/view/View$OnGenericMotionListener;)V", view_setOnGeneric),
     END,
 };
@@ -11104,6 +11375,34 @@ static const ApakJMethodDef kScaleGestureDetector[] = {
     M("onTouchEvent", "(Landroid/view/MotionEvent;)Z", disp_zero),
     M("getScaleFactor", "()F", disp_zero), END,
 };
+/* The "simple" listener adapters are meant to be subclassed: an app writes
+ * `class Scale extends ScaleGestureDetector.SimpleOnScaleGestureListener` and
+ * constructs it, so the class has to exist with a constructor (the Editor's
+ * pinch-to-zoom listener was a NoSuchMethodError before this). */
+static const ApakJMethodDef kSimpleGestureListener[] = {
+    M("<init>", "()V", obj_noop),
+    M("onDown", "(Landroid/view/MotionEvent;)Z", disp_zero),
+    M("onSingleTapUp", "(Landroid/view/MotionEvent;)Z", disp_zero),
+    M("onScroll", "(Landroid/view/MotionEvent;Landroid/view/MotionEvent;FF)Z", disp_zero),
+    M("onLongPress", "(Landroid/view/MotionEvent;)V", obj_noop),
+    M("onFling", "(Landroid/view/MotionEvent;Landroid/view/MotionEvent;FF)Z", disp_zero), END,
+};
+static const ApakJMethodDef kSimpleScaleListener[] = {
+    M("<init>", "()V", obj_noop),
+    M("onScale", "(Landroid/view/ScaleGestureDetector;)Z", disp_zero),
+    M("onScaleBegin", "(Landroid/view/ScaleGestureDetector;)Z", disp_zero),
+    M("onScaleEnd", "(Landroid/view/ScaleGestureDetector;)V", obj_noop), END,
+};
+static const ApakJMethodDef kTypeface[] = {
+    S("create", "(Ljava/lang/String;I)Landroid/graphics/Typeface;", typeface_create),
+    S("create", "(Landroid/graphics/Typeface;I)Landroid/graphics/Typeface;", typeface_from),
+    S("defaultFromStyle", "(I)Landroid/graphics/Typeface;", typeface_create),
+    M("isBold", "()Z", act_false), M("isItalic", "()Z", act_false),
+    END,
+};
+static const ApakJMethodDef kColorSpan[] = {
+    M("<init>", "(I)V", obj_noop), M("<init>", "(ILandroid/content/Context;)V", obj_noop), END,
+};
 static const ApakJMethodDef kAnimation[] = {
     M("<init>", "()V", obj_noop), M("start", "()V", obj_noop), M("cancel", "()V", obj_noop),
     M("reset", "()V", obj_noop), M("setDuration", "(J)V", obj_noop),
@@ -11236,7 +11535,18 @@ static const ApakJMethodDef kTextView[] = {
     M("setText", "(Ljava/lang/CharSequence;)V", tv_setText),
     M("setText", "(I)V", tv_setTextRes), M("getText", "()Ljava/lang/CharSequence;", tv_getText),
     M("setTextSize", "(F)V", tv_setTextSize), M("setTextColor", "(I)V", tv_setTextColor),
-    M("setGravity", "(I)V", tv_setGravity), END,
+    M("setGravity", "(I)V", tv_setGravity),
+    M("setTypeface", "(Landroid/graphics/Typeface;)V", obj_noop),
+    M("setTypeface", "(Landroid/graphics/Typeface;I)V", obj_noop),
+    M("setSingleLine", "()V", obj_noop), M("setSingleLine", "(Z)V", obj_noop),
+    M("setHorizontallyScrolling", "(Z)V", obj_noop),
+    M("setTextSize", "(IF)V", obj_noop), M("getTextSize", "()F", disp_zero),
+    M("addTextChangedListener", "(Landroid/text/TextWatcher;)V", obj_noop),
+    M("removeTextChangedListener", "(Landroid/text/TextWatcher;)V", obj_noop),
+    M("setSelection", "(I)V", obj_noop), M("setSelection", "(II)V", obj_noop),
+    M("getSelectionStart", "()I", disp_zero), M("getSelectionEnd", "()I", disp_zero),
+    M("setEditableFactory", "(Landroid/text/Editable$Factory;)V", obj_noop),
+    END,
 };
 static const ApakJMethodDef kButton[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
@@ -11250,7 +11560,13 @@ static const ApakJMethodDef kCompoundButton[] = {
 static const ApakJMethodDef kEditText[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
     M("getText", "()Landroid/text/Editable;", ret_null),
-    M("setText", "(Ljava/lang/CharSequence;)V", obj_noop), END,
+    M("setText", "(Ljava/lang/CharSequence;)V", obj_noop),
+    M("setText", "(Ljava/lang/CharSequence;Landroid/widget/TextView$BufferType;)V", obj_noop),
+    M("setRawInputType", "(I)V", obj_noop), M("setInputType", "(I)V", obj_noop),
+    M("setTextIsSelectable", "(Z)V", obj_noop),
+    M("addTextChangedListener", "(Landroid/text/TextWatcher;)V", obj_noop),
+    M("setSelection", "(I)V", obj_noop),
+    END,
 };
 static const ApakJMethodDef kImageView[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
@@ -11492,7 +11808,12 @@ static const ApakJMethodDef kIntent[] = {
     M("setAction", "(Ljava/lang/String;)Landroid/content/Intent;", intent_self), END,
 };
 static const ApakJMethodDef kUri[] = {
-    S("parse", "(Ljava/lang/String;)Landroid/net/Uri;", uri_parse), M("toString", "()Ljava/lang/String;", uri_toString),
+    S("parse", "(Ljava/lang/String;)Landroid/net/Uri;", uri_parse),
+    S("fromFile", "(Ljava/io/File;)Landroid/net/Uri;", uri_fromFile),
+    M("toString", "()Ljava/lang/String;", uri_toString),
+    M("getPath", "()Ljava/lang/String;", uri_getPath), M("getEncodedPath", "()Ljava/lang/String;", uri_getPath),
+    M("getScheme", "()Ljava/lang/String;", uri_getScheme),
+    M("getLastPathSegment", "()Ljava/lang/String;", uri_lastSegment),
     END,
 };
 static const ApakJMethodDef kProcess[] = {
@@ -14190,8 +14511,8 @@ static const ApakJClassDef kBase[] = {
     { "android/text/Editable", "java/lang/CharSequence", kObject, NULL },
     { "android/text/NoCopySpan", "java/lang/Object", kObject, NULL },
     { "android/text/style/StyleSpan", "java/lang/Object", kObject, NULL },
-    { "android/text/style/ForegroundColorSpan", "java/lang/Object", kObject, NULL },
-    { "android/text/style/BackgroundColorSpan", "java/lang/Object", kObject, NULL },
+    { "android/text/style/ForegroundColorSpan", "java/lang/Object", kColorSpan, NULL },
+    { "android/text/style/BackgroundColorSpan", "java/lang/Object", kColorSpan, NULL },
     { "android/text/style/UnderlineSpan", "java/lang/Object", kObject, NULL },
     { "android/text/style/StrikethroughSpan", "java/lang/Object", kObject, NULL },
     { "android/text/style/AbsoluteSizeSpan", "java/lang/Object", kObject, NULL },
@@ -14245,6 +14566,7 @@ static const ApakJClassDef kBase[] = {
     { "android/content/ContextWrapper", "android/content/Context", kObject, NULL },
     { "android/content/ContextThemeWrapper", "android/content/ContextWrapper", kObject, NULL },
     { "android/app/Activity", "android/content/ContextThemeWrapper", kObject, NULL },
+    { "android/app/ActionBar", "java/lang/Object", kActionBar, NULL },
     { "android/app/Application", "android/content/Context", kObject, NULL },
     { "android/app/Service", "android/content/ContextWrapper", kObject, NULL },
     { "android/content/Intent", "java/lang/Object", kObject, NULL },
@@ -14407,7 +14729,7 @@ static const ApakJClassDef kBase[] = {
     { "android/hardware/Camera", "java/lang/Object", kObject, NULL },
     { "android/net/ConnectivityManager", "java/lang/Object", kObject, NULL },
     { "android/net/wifi/WifiManager", "java/lang/Object", kObject, NULL },
-    { "android/preference/PreferenceManager", "java/lang/Object", kObject, NULL },
+    { "android/preference/PreferenceManager", "java/lang/Object", kPreferenceManager, NULL },
     { "android/content/res/Resources", "java/lang/Object", kObject, NULL },
     { "android/content/res/AssetManager", "java/lang/Object", kObject, NULL },
     { "android/content/res/TypedArray", "java/lang/Object", kObject, NULL },
@@ -15232,7 +15554,12 @@ static const ApakJClassDef kBase[] = {
     { "android/view/ViewTreeObserver", "java/lang/Object", kViewTreeObserver, NULL },
     { "android/view/SurfaceHolder$Callback", "java/lang/Object", kSurfaceHolderCallback, NULL },
     { "android/view/GestureDetector", "java/lang/Object", kGestureDetector, NULL },
+    { "android/graphics/Typeface", "java/lang/Object", kTypeface, NULL },
     { "android/view/ScaleGestureDetector", "java/lang/Object", kScaleGestureDetector, NULL },
+    { "android/view/ScaleGestureDetector$OnScaleGestureListener", "java/lang/Object", kObject, NULL },
+    { "android/view/ScaleGestureDetector$SimpleOnScaleGestureListener", "java/lang/Object", kSimpleScaleListener, NULL },
+    { "android/view/GestureDetector$OnGestureListener", "java/lang/Object", kObject, NULL },
+    { "android/view/GestureDetector$SimpleOnGestureListener", "java/lang/Object", kSimpleGestureListener, NULL },
     { "android/view/animation/Animation", "java/lang/Object", kAnimation, NULL },
     { "android/view/animation/AnimationSet", "android/view/animation/Animation", kAnimationSet, NULL },
     { "android/view/animation/AlphaAnimation", "android/view/animation/Animation", kAlphaAnimation, NULL },

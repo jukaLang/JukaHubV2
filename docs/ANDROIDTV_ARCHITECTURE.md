@@ -26,9 +26,11 @@ SDL2/EGL stack or the native/GMB backends
 a Java activity's startup with its own DEX interpreter and a JNI object
 model. Three things it does **not** have decide this design:
 
-* **No View/Canvas/Resources layer.** The interpreter runs a Java activity's
-  startup, not its UI. The APK references 1,082 `android.*` classes and
-  7,151 framework class+method names, 325 of them on `View` alone.
+* **No Resources layer, no Leanback.** The interpreter runs a Java activity and
+  the runner draws the views it builds (30 fps), but `resources.arsc`,
+  `Theme`/`Tint`, Leanback and a full ART are not there. The APK references
+  1,082 `android.*` classes and 7,151 framework class+method names, 325 of them
+  on `View` alone.
 * **No hardware video decoder.** The APK ships no codec library; its
   `MediaCodec` calls (20 methods) have nothing behind them today.
 * **No browser engine.** `android.webkit.WebView` (29 methods) is an

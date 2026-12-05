@@ -132,15 +132,15 @@ func TestSmartTubeFixtureThroughStoreScanScanRowAndDetails(t *testing.T) {
 	if info.Verdict != apkJavaVerdict {
 		t.Fatalf("verdict %q, want %q", info.Verdict, apkJavaVerdict)
 	}
-	for _, want := range []string{"SmartTube", "no View layer", "hardware video decoder"} {
+	for _, want := range []string{"SmartTube", "Leanback TV framework", "hardware video decoder"} {
 		if !strings.Contains(info.Why, want) {
 			t.Fatalf("explanation does not mention %q: %q", want, info.Why)
 		}
 	}
 
 	// The row (apkStoreDrawAPKRow reads these two) and the details sheet.
-	if pill, _ := apkStoreRowPill(info); pill != "Startup only" {
-		t.Fatalf("row pill %q, want \"Startup only\"", pill)
+	if pill, _ := apkStoreRowPill(info); pill != "Try it" {
+		t.Fatalf("row pill %q, want \"Try it\"", pill)
 	}
 	if sub := apkStoreRowSubtitle(info); !strings.Contains(sub, apkJavaVerdict) {
 		t.Fatalf("row subtitle %q does not carry the verdict %q", sub, apkJavaVerdict)
@@ -183,7 +183,7 @@ func TestSmartTubeLaunchAttemptShowsTheHonestSheet(t *testing.T) {
 	if title != "No screen for SmartTube yet" {
 		t.Fatalf("launch sheet title %q, want %q", title, "No screen for SmartTube yet")
 	}
-	for _, want := range []string{"no View layer", "hardware video decoder", "YouTube screen (Start → Media)", "Start it anyway"} {
+	for _, want := range []string{"Leanback TV framework", "hardware video decoder", "YouTube screen (Start → Media)", "Start it anyway"} {
 		if want == "Start it anyway" {
 			continue // the button, checked below
 		}
@@ -258,7 +258,7 @@ func TestJavaTierProfileNoticeGatesLibraryAndPanel(t *testing.T) {
 		t.Fatalf("gate sheet title %q, want %q", got, "No screen for SmartTube yet")
 	}
 	body := tbxSheet.spec.body
-	for _, want := range []string{"SmartTube", "no View layer", "hardware video decoder", "YouTube screen (Start → Media)"} {
+	for _, want := range []string{"SmartTube", "Leanback TV framework", "hardware video decoder", "YouTube screen (Start → Media)"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("gate sheet does not mention %q:\n%s", want, body)
 		}

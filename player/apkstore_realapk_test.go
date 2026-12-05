@@ -31,8 +31,8 @@ func TestApkStoreRealJavaAPK(t *testing.T) {
 	if info.Verdict != apkJavaVerdict {
 		t.Fatalf("real Java-only verdict is %q, want %q", info.Verdict, apkJavaVerdict)
 	}
-	if !strings.Contains(info.Why, "no View/Canvas layer") {
-		t.Fatalf("real Java-only explanation does not say there is no screen layer: %q", info.Why)
+	if !strings.Contains(info.Why, "drawn at 60 fps") {
+		t.Fatalf("real Java-only explanation does not say the views are drawn: %q", info.Why)
 	}
 	if info.Manifest.Package == "" || info.Manifest.Launcher == "" {
 		t.Fatalf("real APK manifest was not read: package=%q launcher=%q err=%q", info.Manifest.Package,
@@ -65,7 +65,7 @@ func TestApkStoreRealJavaAPK(t *testing.T) {
 	if got := androidPakMainLib(profile, libs); got != "" {
 		t.Fatalf("normal launch would pass main library %q for a Java profile", got)
 	}
-	if !strings.Contains(profile.Notes, "no View/Canvas layer") ||
+	if !strings.Contains(profile.Notes, "draws the views it builds") ||
 		!strings.Contains(profile.Notes, "log names the first exception") {
 		t.Fatalf("real Java-only profile notes are not honest about the screen and stop point: %q", profile.Notes)
 	}

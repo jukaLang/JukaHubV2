@@ -799,6 +799,8 @@ func vkClipSource() string {
 		return "Chat"
 	case vkTargetJLandChat:
 		return "JukaLand chat"
+	case vkTargetJLandRelay:
+		return "JukaLand relay"
 	case vkTargetTerm:
 		return "Terminal"
 	}

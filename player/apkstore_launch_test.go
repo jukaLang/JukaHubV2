@@ -547,6 +547,112 @@ func TestApkStoreRealShatteredPixelDungeonLaunch(t *testing.T) {
 	}
 }
 
+// TestApkStoreRealEditorLaunchPastStartupBound stores a real third-party Java
+// APK through the same add path a user's "add an APK" takes, launches it through
+// the normal AndroidPak launcher, and requires it to draw its own window and
+// still be running far past the ten-second startup bound that used to stop every
+// Java app. It is opt-in: it needs the downloaded APK and a Linux runtime build.
+//
+//	JUKAHUB_REAL_APK=org.billthefarmer.editor_198.apk
+//	JUKAHUB_ANDROIDRT_TEST_LOADER=/path/to/loader
+//
+// ANDROIDPAK_JAVA_SECONDS is the launch's own limit, not the runtime's startup
+// bound: at 35 s the run has drawn for half a minute when the runner stops it.
+func TestApkStoreRealEditorLaunchPastStartupBound(t *testing.T) {
+	apk := strings.TrimSpace(os.Getenv("JUKAHUB_REAL_APK"))
+	loader := strings.TrimSpace(os.Getenv("JUKAHUB_ANDROIDRT_TEST_LOADER"))
+	if apk == "" || loader == "" {
+		t.Skip("set JUKAHUB_REAL_APK and JUKAHUB_ANDROIDRT_TEST_LOADER to run the real store launch")
+	}
+	apk, err := filepath.Abs(apk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(apk); err != nil {
+		t.Fatalf("real APK: %v", err)
+	}
+
+	prevDir, prevRoots := gameProfilesDirOverride, gameProfileRootsOverride
+	gameProfilesDirOverride = t.TempDir()
+	gameProfileRootsOverride = []string{filepath.Dir(apk)}
+	invalidateGameProfileCache()
+	t.Cleanup(func() {
+		gameProfilesDirOverride, gameProfileRootsOverride = prevDir, prevRoots
+		invalidateGameProfileCache()
+	})
+
+	// The store's own add path: analyze the APK, then add it to the Games
+	// catalog as a Java profile with no native main library.
+	info := apkStoreAnalyze(apk, false)
+	if info.Tier != apkTierJava || !info.Tier.canAdd() {
+		t.Fatalf("real APK is tier %v (addable %v): %q", info.Tier, info.Tier.canAdd(), info.Why)
+	}
+	added, err := apkStoreAddProfile(info)
+	if err != nil {
+		t.Fatalf("store add: %v", err)
+	}
+	if !added.JavaOnly || added.MainLib != "" {
+		t.Fatalf("store profile: javaOnly=%v main=%q", added.JavaOnly, added.MainLib)
+	}
+
+	rt := t.TempDir()
+	script := filepath.Join(rt, "launch.sh")
+	if err := os.WriteFile(script, []byte(launchTestWrapper(loader)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("JUKAHUB_ANDROIDRT", rt)
+	t.Setenv("JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB", "0")
+	t.Setenv("ANDROIDPAK_DEBUG", "1")
+	t.Setenv("ANDROIDPAK_INPUT", "off")
+	t.Setenv("ANDROIDPAK_JAVA_SECONDS", "35")
+
+	invalidateGameProfileCache()
+	var entry gameProfileEntry
+	for _, e := range gameProfileEntries() {
+		if e.Profile.ID == added.ID {
+			entry = e
+			break
+		}
+	}
+	if entry.Profile.ID == "" {
+		t.Fatalf("store profile %s is not in the Games catalog", added.ID)
+	}
+	if entry.Issue != "" {
+		t.Fatalf("store profile is not launchable: %s", entry.Issue)
+	}
+
+	if err := launchGameProfile(entry); err != nil {
+		t.Fatalf("launchGameProfile: %v", err)
+	}
+	logText := waitForProfileLog(t, entry.Profile.ID, 150*time.Second, "lifecycle: done", "exit: ")
+	t.Logf("real APK runner output:\n%s", logText)
+
+	if !strings.Contains(logText, "lifecycle: Java activity") {
+		t.Fatalf("the real APK did not start its Java activity; output:\n%s", logText)
+	}
+	if strings.Contains(logText, "threw during onCreate") {
+		t.Fatalf("the real APK threw during onCreate; output:\n%s", logText)
+	}
+	if !strings.Contains(logText, "the app's View tree is drawing at") {
+		t.Fatalf("the real APK never drew its own window; output:\n%s", logText)
+	}
+	// With a limit set the runner does not print the bound-lifted line; it
+	// stops at the limit instead, so the proof is a window that outlived the
+	// old ten-second startup bound. The smoke suite covers the no-limit case.
+	if strings.Contains(logText, "never called setContentView") {
+		t.Fatalf("the real APK was treated as a startup, not a drawn app; output:\n%s", logText)
+	}
+	if !strings.Contains(logText, "mainlib=\n") {
+		t.Fatalf("the Java launch exported a main library; output:\n%s", logText)
+	}
+	if !strings.Contains(logText, "the Java activity's window was up; the launch ended before it called finish()") {
+		t.Fatalf("the launch did not record a running, drawn window; output:\n%s", logText)
+	}
+	if !strings.Contains(logText, "lifecycle: done, exit status 0") {
+		t.Fatalf("the drawn launch did not end cleanly; output:\n%s", logText)
+	}
+}
+
 // waitForProfileLog waits for the launch's own log to hold every want string.
 // The log file is closed a moment after the child exits, so the caller reads
 // the whole file once both the child's last lifecycle line and the profile's
@@ -615,6 +721,7 @@ exec $WSL -e env \
   ANDROIDPAK_JAVA_HELPER="${ANDROIDPAK_JAVA_HELPER:-}" \
   ANDROIDPAK_ABIS="${ANDROIDPAK_ABIS:-}" \
   ANDROIDPAK_JAVA_SECONDS="${ANDROIDPAK_JAVA_SECONDS:-5}" \
+  ANDROIDPAK_INPUT="${ANDROIDPAK_INPUT:-}" \
   ANDROIDPAK_DEBUG="${ANDROIDPAK_DEBUG:-0}" \
   "$LOADER"
 `

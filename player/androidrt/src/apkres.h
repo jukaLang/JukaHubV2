@@ -46,6 +46,13 @@ int apak_resValue(ApakRes *r, uint32_t id, ApakResValue *out);
 /* String for `id` ("" and a non-zero return when there is none). */
 int apak_resString(ApakRes *r, uint32_t id, char *out, size_t cap);
 
+/* An array resource (a <string-array>, what Resources.getStringArray returns):
+ * how many items `id` holds (non-zero return when it is not an array), and item
+ * `index` as a string. An item that is not a string (a reference chain that
+ * ends elsewhere) answers non-zero and leaves out empty. */
+int apak_resArrayCount(ApakRes *r, uint32_t id);
+int apak_resArrayString(ApakRes *r, uint32_t id, int index, char *out, size_t cap);
+
 /* File path inside the APK for a resource whose value is a path string —
  * "res/layout/main.xml" for a layout, "res/drawable/x.png" for a drawable. */
 int apak_resPath(ApakRes *r, uint32_t id, char *out, size_t cap);
