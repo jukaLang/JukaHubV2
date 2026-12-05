@@ -986,4 +986,8 @@ func brwSceneDeparture(config *Config) {
 	brwInfoForget()
 	brwGameEnd(config)
 	jlandSceneDeparture(config, leaving)
+	// A minigame left behind by the Games screen's own Back stops too: its
+	// tick would keep moving a game nobody can see, and the loop would keep
+	// the real-time apps' 60 fps budget for it (games.go).
+	minigameSceneDeparture(leaving)
 }

@@ -306,7 +306,7 @@ func homeSearchStoreEntries() []homeSearchEntry {
 	}
 	// Ubuntu's arm64 programs on the handheld (linuxpkg_ui.go): only there.
 	if linuxPkgSupported() {
-		entries = append(entries, homeSearchEntry{title: "Linux packages", where: "Tools", icon: "packages", keys: "linux packages apt apt-get install ubuntu debian deb python python3 perl git curl htop nano rsync ssh nmap john aircrack sqlite programs command line wget unzip zip jq 7zip tmux ncdu ripgrep fd-find fdfind bat batcat aria2", open: linuxPkgOpenScreen})
+		entries = append(entries, homeSearchEntry{title: "Linux packages", where: "Tools", icon: "packages", keys: "linux packages apt apt-get install ubuntu debian deb python python3 perl git curl htop nano rsync ssh nmap john aircrack sqlite programs command line wget unzip zip jq bsdtar tmux ncdu ripgrep fd-find fdfind bat batcat aria2 fzf strace lsof netcat nc tcpdump pv", open: linuxPkgOpenScreen})
 	}
 	// Java programs and JukaHub's own Java (javaui.go).
 	entries = append(entries, homeSearchEntry{title: "Java", where: "Tools", icon: "java", keys: "java jar jre jdk javac jshell temurin openjdk adoptium jvm run jar file java program class source hello world", open: javaOpenScreen})

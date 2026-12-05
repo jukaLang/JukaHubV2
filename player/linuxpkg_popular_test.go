@@ -60,6 +60,43 @@ func TestLinuxPkgPopularListsInstallablePackages(t *testing.T) {
 	}
 }
 
+// The command each of these packages installs is not the package's name, and
+// the page's row has to name the command. These were measured by installing
+// every row in an Ubuntu 24.04 arm64 chroot through this package manager's own
+// `apt-get install` and running the program it produced (CHANGELOG, 2026-12-05).
+func TestLinuxPkgPopularRowsNameTheInstalledProgram(t *testing.T) {
+	binaries := map[string]string{
+		"ripgrep":          "rg",
+		"fd-find":          "fdfind",
+		"bat":              "batcat",
+		"aria2":            "aria2c",
+		"libarchive-tools": "bsdtar",
+		"netcat-openbsd":   "nc.openbsd",
+	}
+	for _, p := range linuxPkgPopular {
+		want, ok := binaries[p.pkg]
+		if !ok {
+			continue
+		}
+		if !strings.Contains(p.title, want) {
+			t.Errorf("%s installs %q, but the row is called %q", p.pkg, want, p.title)
+		}
+	}
+}
+
+// 7zip must not come back without a fix: every launcher Ubuntu's package ships
+// is a shell script that execs /usr/lib/7zip/... by absolute path, which is the
+// build server's path, not the card's, so none of them starts from the card
+// root. That was seen by installing the package and running each launcher.
+func TestLinuxPkgPopularLeavesOut7zip(t *testing.T) {
+	for _, p := range linuxPkgPopular {
+		if p.pkg == "7zip" {
+			t.Fatalf("7zip is on the list, but 7z, 7za, 7zr and p7zip cannot start from the card: " +
+				"their launchers exec /usr/lib/7zip/... by absolute path; use libarchive-tools (bsdtar)")
+		}
+	}
+}
+
 // Install instructions on the web say apt, apt-get or both. They are one
 // package manager here: the command is handled (never passed to a shell that
 // has no apt), and off the handheld it says so in the browser's own words.

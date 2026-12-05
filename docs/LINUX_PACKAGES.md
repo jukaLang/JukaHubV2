@@ -4,9 +4,11 @@ Stock TrimUI firmware is a small Linux (kernel 4.9, glibc 2.33) with no
 package manager, no Python and no Perl. **Linux packages** installs Ubuntu
 24.04 ("noble") arm64 programs onto the SD card and runs them there, without
 changing the firmware: Python 3, Perl, git, curl, wget, htop, nano, less, tree,
-jq, ripgrep, fd, bat, rsync, the OpenSSH client, tmux, aria2, unzip and zip,
-7-Zip, ncdu, Nmap, John the Ripper, Aircrack-ng, SQLite, and anything else in
-Ubuntu's `main` and `universe` that works without a desktop or services.
+jq, ripgrep, fzf, fd, bat, rsync, the OpenSSH client, tmux, aria2, pv, unzip
+and zip, bsdtar, ncdu, Nmap, netcat (nc.openbsd), tcpdump, lsof, strace, John
+the Ripper,
+Aircrack-ng, SQLite, and anything else in Ubuntu's `main` and `universe` that
+works without a desktop or services.
 
 It is available on ARM64 TrimUI handhelds only. On Windows and on a Linux PC,
 `apt` says it is the handheld's package manager (a PC's own `apt` is used
@@ -25,8 +27,13 @@ resolver and unpacking, `_runtime` wrappers, `_cli` commands, `_ui` page,
   installed, each with **Remove**. Pressing **A** on a package first works out
   what it would bring in and how big that is. Where Ubuntu's binary has a
   different name from the package, the row says so — **ripgrep (rg)**, **fd
-  (fdfind)**, **bat (batcat)**, **aria2 (aria2c)**, **7-Zip (7zz)** — because
-  that is the command you type in the Terminal.
+  (fdfind)**, **bat (batcat)**, **aria2 (aria2c)**, **bsdtar
+  (libarchive-tools)** — because that is the command you type in the Terminal.
+  Ubuntu's `7zip` package is not on the list: its launchers (`7z`, `7za`,
+  `7zr`, `p7zip`) are shell scripts that run `exec /usr/lib/7zip/…` by
+  absolute path, which is the server's path, not the card's — they install but
+  cannot start. `bsdtar` reads 7z, RAR, ZIP and tar archives and is a real
+  binary.
 - **Terminal**: `apt update | upgrade | install | remove | autoremove | search
   | show | list --installed | list --upgradable | clean` (see
   [Terminal](TERMINAL.md#apt-linux-packages-on-the-handheld)).

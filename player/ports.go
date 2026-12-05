@@ -973,7 +973,7 @@ func startPortScript(name, path string) error {
 	// real bash, and a port that starts this firmware's RetroArch the card's
 	// (portmaster_binbash.go, portmaster_retroarch.go). A port that checks for
 	// that cover gets none (ports_nowrap.go). Applied just before the start.
-	nsPlan, nsNotes := portLaunchNamespace(appConfig, plan, master)
+	nsPlan, nsNotes := portLaunchNamespace(appConfig, plan)
 	plan.Notes = append(plan.Notes, nsNotes...)
 	logFile, logPath := portLogOpen(name, path, plan)
 	if logFile != nil {

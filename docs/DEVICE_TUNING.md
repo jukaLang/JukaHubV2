@@ -249,6 +249,30 @@ launches takes the launch profile's full clock anyway, so it does not need to
 be in it; Battery Saver's own budget still stretches these frames when it is
 on.
 
+The seven arcade minigames on the Games screen — Snake, Tetris, 2048, Pong,
+Minesweeper, Flappy, Brick Breaker — are the same kind of picture while one is
+played. They draw into that scene's frames, so a running game takes the same
+60 fps budget and the same heavy clock class (the settings row says `Games`),
+and the loop draws every frame while it runs; the Games screen with no game
+open is a menu like any other. Until 2026-12-05 they were left out of both
+halves: dirty-frame presentation only presents a frame when something changed
+or moved by itself, a game asked for neither, so the panel was redrawn about
+once a second and Flappy moved a screen at a time between presses
+(`player/minigame_framerate_test.go`). JukaLand asked for no frames either,
+since its 60 fps budget only set how long a frame could wait, not whether it
+was drawn; it now asks every tick the way the liquid background does.
+
+What one frame costs, measured by `player/minigame_loop_test.go` — which plays each
+game for a simulated second through the real loop (`dirtyFrameDue` -> `tickActiveGame`
+-> the Games scene's `render` -> `Present`) into an SDL software renderer on the
+dev machine, three runs: Snake 4.1-4.2 ms average, 5.3-6.0 ms 95th percentile;
+Tetris 3.1-4.3 / 4.1-7.0; 2048 3.3-4.1 / 3.9-5.9; Pong 3.1-3.8 / 4.1-5.1;
+Minesweeper 3.7-4.2 / 5.2-6.1; Flappy 4.9-5.2 / 5.5-6.2; Brick Breaker
+3.8-4.5 / 5.1-6.2. Every game drew 63 of the second's 63 iterations, no steady
+frame crossed 10.8 ms of the 16 ms budget, and the idle Games menu drew 1 frame
+in 63 (the safety redraw). The handheld's A133P is not this machine: its own
+figures are still to be measured.
+
 ### Faster game starts
 
 The seconds between **A** and a game's first frame went to three things, and

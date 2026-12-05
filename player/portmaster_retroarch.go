@@ -158,15 +158,30 @@ func portRetroArchAsk(config *Config) (pmNsAsk, string, bool) {
 		return pmNsAsk{}, portRetroArchPath + " is not on this firmware and the card has no RetroArch to put there: " +
 			"a port script that starts it stops (install RetroArch in Emulators)", false
 	}
-	wrapper, err := portRetroArchWrapper(bin)
+	ask, err := portRetroArchCover(bin)
 	if err != nil {
 		return pmNsAsk{}, portRetroArchPath + ": JukaHub could not write the wrapper for the card's RetroArch: " + err.Error(), false
 	}
+	return ask, portRetroArchPath + " is not on this firmware, so this launch's own mount namespace gives a port that starts it the card's RetroArch " +
+		bin + ", started as retroarch as the port's key mapper expects (the first line of the output below says whether that worked)", true
+}
+
+// portRetroArchCover is the cover that puts the card's RetroArch at
+// /usr/bin/retroarch: the folder /usr/bin is the one bound, and retroarch goes
+// into it. The ask must name the folder, not the file a script types —
+// pmNsGroup asks pmNsRealDir whether ask.path is a folder, and with the file
+// path there it said "there was nothing to cover there" and dropped the cover,
+// so the launch got no mount namespace and 2048 still stopped at line 55
+// (report JH-46YAZX).
+func portRetroArchCover(bin string) (pmNsAsk, error) {
+	wrapper, err := portRetroArchWrapper(bin)
+	if err != nil {
+		return pmNsAsk{}, err
+	}
 	return pmNsAsk{
-		path: portRetroArchPath,
+		path: pmNsFolder(portRetroArchPath),
 		adds: []pmNsEntry{{name: portRetroArchName, to: wrapper}},
 		what: portRetroArchPath,
 		desc: "the card's RetroArch (" + bin + ")",
-	}, portRetroArchPath + " is not on this firmware, so this launch's own mount namespace gives a port that starts it the card's RetroArch " +
-		bin + ", started as retroarch as the port's key mapper expects (the first line of the output below says whether that worked)", true
+	}, nil
 }

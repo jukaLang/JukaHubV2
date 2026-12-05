@@ -56,6 +56,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -156,6 +157,13 @@ type pmNsCover struct {
 	dir, orig, farm string
 	adds            []pmNsEntry
 	what, desc      string
+}
+
+// pmNsFolder is the folder of a device path (/usr/bin/retroarch -> /usr/bin)
+// on every host: these are the handheld's paths, and filepath.Dir would read
+// them as Windows paths when a test runs on Windows.
+func pmNsFolder(file string) string {
+	return path.Dir(filepath.ToSlash(file))
 }
 
 // pmNsRealDir is a folder with its links followed — the folder a bind over the
@@ -386,19 +394,25 @@ func pmBinBashWriteSetup(base, text string) (string, error) {
 }
 
 // pmBinBashCoverAsk is the /bin/bash cover for a launch that has target (a
-// real bash) to put there.
+// real bash) to put there. path is /bin, the folder a bind covers, and not
+// /bin/bash itself: pmNsRealDir asks whether ask.path is a folder, so a file
+// path here was dropped with "there was nothing to cover there" and the launch
+// got no mount namespace at all (report JH-46YAZX).
 func pmBinBashCoverAsk(target string) pmNsAsk {
 	return pmNsAsk{
-		path: pmBinBashSystem,
+		path: pmNsFolder(pmBinBashSystem),
 		adds: []pmNsEntry{{name: "bash", to: target}},
 		what: pmBinBashSystem,
 		desc: "a real bash (" + target + ")",
 	}
 }
 
-// pmNsPlan is a launch's own mount namespace, prepared.
+// pmNsPlan is a launch's own mount namespace, prepared. covers is what the
+// setup script binds (the launch log already has their words), kept so a test
+// can read the plan a launch is actually handed.
 type pmNsPlan struct {
 	sh, setup, host string
+	covers          []pmNsCover
 }
 
 // pmBinBashAsk is the /bin/bash cover for a launch, or why it gets none.
@@ -423,11 +437,27 @@ func pmBinBashAsk(config *Config, c pmRuntimeCheck) (pmNsAsk, string, bool) {
 // (portmaster_retroarch.go) — and gets the covers and the setup script ready.
 // The notes are for the launch log (none when nothing was needed); a nil plan
 // leaves the launch as it is. Main thread.
+// pmRuntimeAppliesFn and pmRuntimeSnapshotFn are pmRuntimeApplies and
+// pmRuntimeSnapshot for the tests: a launch's planning is gated on the device
+// and fed by its probe, so a test on another host says what the handheld would,
+// as raGetCardFn does for the card's RetroArch.
+var (
+	pmRuntimeAppliesFn  = pmRuntimeApplies
+	pmRuntimeSnapshotFn = pmRuntimeSnapshot
+)
+
 func pmNsPrepare(config *Config, wantRetroArch bool) (*pmNsPlan, []string) {
-	if !pmRuntimeApplies() {
+	if !pmRuntimeAppliesFn() {
 		return nil, nil
 	}
-	c := pmRuntimeSnapshot()
+	return pmNsPrepareFor(config, wantRetroArch, pmRuntimeSnapshotFn())
+}
+
+// pmNsPrepareFor is the planning pmNsPrepare does, with the firmware's answers
+// given by the caller: no platform gate and no probe of its own, so a test can
+// drive the real covers with a handheld's answers (its /bin/bash is BusyBox's,
+// its /usr/bin/retroarch is missing) on any host that has the folders.
+func pmNsPrepareFor(config *Config, wantRetroArch bool, c pmRuntimeCheck) (*pmNsPlan, []string) {
 	var notes []string
 	var asks []pmNsAsk
 	add := func(a pmNsAsk, why string, ok bool) {
@@ -492,7 +522,7 @@ func pmNsMake(covers []pmNsCover) (*pmNsPlan, error) {
 	if err != nil {
 		return nil, fmt.Errorf("writing the setup script: %w", err)
 	}
-	return &pmNsPlan{sh: sh, setup: setup, host: host}, nil
+	return &pmNsPlan{sh: sh, setup: setup, host: host, covers: covers}, nil
 }
 
 // apply makes cmd start in a mount namespace of its own through the setup

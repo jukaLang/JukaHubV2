@@ -98,6 +98,14 @@ type FrameRateController struct {
 	// videoActive is a video on screen that is playing: it gets the active
 	// cadence whatever the power setting, or a 30 fps clip judders at 24.
 	videoActive bool
+	// gameActive is an arcade minigame being played (games.go). It is the one
+	// answer both halves of the frame decision need: dirty-frame presentation
+	// draws every iteration while it is set, and the main loop gives it the
+	// same 60 fps budget as the hub's other real-time apps
+	// (realtimeapps.go). Without it the games fell to the 1 Hz idle redraw —
+	// Flappy moved about a frame a second, so Juka asked why it was so slow
+	// (2026-12-05).
+	gameActive bool
 	// backdropMS is what the moving pictures drawn in the last frame asked
 	// for (requestFrameEvery): a new frame at least every backdropMS ms, 0
 	// when nothing on screen moves by itself.
@@ -196,6 +204,29 @@ func (fc *FrameRateController) SetPerformance(on bool) {
 	fc.mu.Lock()
 	fc.performancePinned = on
 	fc.mu.Unlock()
+}
+
+// SetGameActive reports whether an arcade minigame is being played. nil-safe:
+// the games call it from their tick without knowing whether the loop has a
+// controller.
+func (fc *FrameRateController) SetGameActive(on bool) {
+	if fc == nil {
+		return
+	}
+	fc.mu.Lock()
+	fc.gameActive = on
+	fc.mu.Unlock()
+}
+
+// GameActive reports whether a minigame is being played (false on a nil
+// controller). Dirty-frame presentation asks: a game draws every frame.
+func (fc *FrameRateController) GameActive() bool {
+	if fc == nil {
+		return false
+	}
+	fc.mu.Lock()
+	defer fc.mu.Unlock()
+	return fc.gameActive
 }
 
 // SetVideoActive reports whether a playing video is on screen. The decoder

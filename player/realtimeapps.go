@@ -29,6 +29,11 @@ package main
 // browser, a video — never appears here: launching one takes the whole CPU
 // through the launch profile anyway (powerprofile.go).
 
+// The seven arcade minigames (games.go) are the same kind of picture while one
+// is played: they draw into the Games screen's frames, so the flag their tick
+// sets (adaptive.go's gameActive) counts here as well, and the Games screen
+// with no game open stays the menu it is — the name reported is "Games".
+//
 // realtimeAppScenes are the hub's own apps whose picture moves by itself and
 // whose frames the player follows: the world, the card table, CHIP8 and the
 // instruments.
@@ -49,7 +54,25 @@ func realtimeAppName(config *Config) string {
 	return realtimeAppScenes[config.Scenes[currentSceneIndex].Name]
 }
 
-// realtimeAppActive reports whether one of them is the scene in front.
+// realtimeAppActive reports whether one of them is the scene in front, or an
+// arcade minigame is being played on the Games screen: the seven minigames
+// draw into that scene's frames the way JukaLand draws into its own, and they
+// need the same 60 fps budget and the same "draw this frame" answer
+// (adaptive.go's gameActive, set by games.go). The Games screen with no game
+// running is a menu like any other.
 func realtimeAppActive(config *Config) bool {
-	return realtimeAppName(config) != ""
+	return realtimeAppLabel(config) != ""
+}
+
+// realtimeAppLabel names the app realtimeAppActive is answering for, in the
+// words the settings row and the power log use: a minigame on the Games screen
+// has no scene of its own, so it is "Games".
+func realtimeAppLabel(config *Config) string {
+	if name := realtimeAppName(config); name != "" {
+		return name
+	}
+	if frameRateCtrl != nil && frameRateCtrl.GameActive() {
+		return "Games"
+	}
+	return ""
 }

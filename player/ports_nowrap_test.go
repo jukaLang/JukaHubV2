@@ -57,7 +57,7 @@ func TestPortOldBitsLaunchIsTheFirmwaresOwn(t *testing.T) {
 			t.Fatalf("the launch still carries JukaHub's runtime: %q", kv)
 		}
 	}
-	if ns, _ := portLaunchNamespace(nil, plan, false); ns != nil {
+	if ns, _ := portLaunchNamespace(nil, plan); ns != nil {
 		t.Fatal("an OldBits launch was put in a mount namespace of its own")
 	}
 	// The reason is in the launch log, so a report says which route ran.
@@ -219,7 +219,7 @@ func TestPortJukaHubOldBitsLauncherPlan(t *testing.T) {
 			t.Fatalf("the launch carries JukaHub's runtime: %q", kv)
 		}
 	}
-	if ns, _ := portLaunchNamespace(nil, plan, false); ns != nil {
+	if ns, _ := portLaunchNamespace(nil, plan); ns != nil {
 		t.Fatal("the OldBits launch was put in a mount namespace of its own")
 	}
 }
@@ -228,11 +228,11 @@ func TestPortJukaHubOldBitsLauncherPlan(t *testing.T) {
 // namespace decision is still the one pmNsPrepare makes.
 func TestPortOtherLaunchKeepsTheNamespaceAsk(t *testing.T) {
 	want, wantNotes := pmNsPrepare(nil, true)
-	got, gotNotes := portLaunchNamespace(nil, portLaunchPlan{}, false)
+	got, gotNotes := portLaunchNamespace(nil, portLaunchPlan{})
 	if (got == nil) != (want == nil) || len(gotNotes) != len(wantNotes) {
 		t.Fatalf("a plain port's namespace decision changed: %v/%q, want %v/%q", got, gotNotes, want, wantNotes)
 	}
-	if ns, _ := portLaunchNamespace(nil, portLaunchPlan{NoWrap: true}, false); ns != nil {
+	if ns, _ := portLaunchNamespace(nil, portLaunchPlan{NoWrap: true}); ns != nil {
 		t.Fatal("a no-wrap port was given a mount namespace")
 	}
 }
@@ -305,7 +305,7 @@ func TestPortNFSU2StartsTheFirmwaresOwnWay(t *testing.T) {
 			t.Fatalf("%s = %q, want %q — the port cannot start without it", key, got, want)
 		}
 	}
-	if ns, _ := portLaunchNamespace(nil, plan, false); ns != nil {
+	if ns, _ := portLaunchNamespace(nil, plan); ns != nil {
 		t.Fatal("NFSU2 was given a mount namespace")
 	}
 }

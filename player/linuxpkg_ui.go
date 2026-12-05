@@ -35,8 +35,16 @@ const linuxPkgSceneName = "LinuxPackages"
 // keeps for the handheld with no package from linuxPkgSystem and nothing
 // missing — checked against the arm64 Packages files while the entry was
 // added. Where the program's Ubuntu binary has a different name (rg, fdfind,
-// batcat, aria2c, 7zz) the row's title names it, because that is what is typed
-// in the Terminal. A test pins the list's shape (linuxpkg_popular_test.go).
+// batcat, aria2c, nc.openbsd, and bsdtar, whose package is libarchive-tools)
+// the row's
+// title names it, because that is what is typed in the Terminal. A test pins
+// the list's shape and those names (linuxpkg_popular_test.go).
+//
+// 7zip is deliberately not here, and the test refuses it: it installs, but
+// every launcher Ubuntu's package ships (7z, 7za, 7zr, p7zip) is a shell script
+// that runs "exec /usr/lib/7zip/…" by absolute path — the server's path, not
+// the card's — so none of them starts from the card root. libarchive's bsdtar
+// is a real binary and reads the same archives.
 var linuxPkgPopular = []struct{ pkg, title, about string }{
 	{"python3", "Python 3", "The Python language; sqlmap and many scripts need it"},
 	{"perl", "Perl", "The Perl language; Nikto needs it"},
@@ -44,22 +52,28 @@ var linuxPkgPopular = []struct{ pkg, title, about string }{
 	{"wget", "wget", "Download files from the command line; scripts call it"},
 	{"git", "git", "Clone and update code repositories"},
 	{"htop", "htop", "Live processes, CPU and memory (in an SSH session)"},
+	{"lsof", "lsof", "Which program has a file or a port open"},
+	{"strace", "strace", "Follow what a program asks the system for"},
 	{"nano", "nano", "A simple text editor (in an SSH session)"},
 	{"less", "less", "Page through long files and command output"},
 	{"tree", "tree", "Show a folder and everything under it as a tree"},
 	{"jq", "jq", "Read and filter JSON in the Terminal"},
 	{"ripgrep", "ripgrep (rg)", "Search folders fast for text or a pattern"},
+	{"fzf", "fzf", "Fuzzy-find files, folders and command history"},
 	{"fd-find", "fd (fdfind)", "Find files by name, quickly"},
 	{"bat", "bat (batcat)", "Read files with line numbers and syntax colour"},
 	{"rsync", "rsync", "Copy and mirror folders, also to and from a PC"},
 	{"aria2", "aria2 (aria2c)", "Resumable downloads; several at once"},
+	{"pv", "pv", "Watch a pipe move data, and how fast"},
 	{"unzip", "unzip", "Open ZIP archives (ROM sets, saves, releases)"},
 	{"zip", "zip", "Make ZIP archives to copy off the card"},
-	{"7zip", "7-Zip (7zz)", "Open and make 7z, ZIP, RAR and tar archives"},
+	{"libarchive-tools", "bsdtar", "Read 7z, RAR, ZIP and tar archives (libarchive)"},
 	{"ncdu", "ncdu", "What is taking up space on the card"},
 	{"tmux", "tmux", "Keep a session running over SSH and come back to it"},
 	{"openssh-client", "OpenSSH client", "ssh, scp and sftp to other machines"},
 	{"nmap", "Nmap", "Hosts, ports and services on networks you may scan"},
+	{"netcat-openbsd", "netcat (nc.openbsd)", "Send and receive over TCP or UDP; Ubuntu makes the nc name"},
+	{"tcpdump", "tcpdump", "Capture network traffic to a file"},
 	{"john", "John the Ripper", "Password audits of hashes you are allowed to test"},
 	{"aircrack-ng", "Aircrack-ng", "Analyse Wi-Fi captures (this Wi-Fi chip cannot capture)"},
 	{"sqlite3", "SQLite", "Open and query SQLite databases"},

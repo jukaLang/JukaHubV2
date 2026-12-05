@@ -771,6 +771,15 @@ func westonBinBashPlan(shell string, env []string, off bool) (*pmNsPlan, string)
 	if ok {
 		return nil, ""
 	}
+	return westonBashCoverPlan(shell, why, off)
+}
+
+// westonBashCoverPlan is the rest of westonBinBashPlan once the session's
+// /bin/bash is known not to be bash: the /bin cover and the plan that starts
+// the session through it. Split off so a test can drive the real cover with a
+// handheld's probe answer (BusyBox's /bin/bash) on a host whose /bin/bash is a
+// real one, where the probe rightly finds nothing to cover.
+func westonBashCoverPlan(shell, why string, off bool) (*pmNsPlan, string) {
 	why = setOr(why, pmBinBashSystem+" is not bash")
 	if off {
 		return nil, why + "; portBinBash is off, so a script's own #!/bin/bash line gets the firmware's"

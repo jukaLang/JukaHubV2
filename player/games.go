@@ -265,6 +265,39 @@ var minigameWake = make(chan struct{}, 1)
 // place the same piece a second time when it met a hard drop.
 var minigameMu sync.Mutex
 
+// minigameFrameActive is whether a game is on screen and still moving, read
+// with minigameMu held. A game over screen is still drawn (its score and its
+// ghost), but nothing on it moves, so it may settle to the idle cadence.
+func minigameFrameActive() bool { return activeGame != gameNone && !gameOver }
+
+// noteMinigameCadence tells the frame governor whether a minigame is being
+// played (adaptive.go's SetGameActive), which keeps the games at the active
+// cadence and makes dirty-frame presentation draw every iteration. Called
+// with minigameMu held: from the tick that moves the game, and from the
+// places that open or leave one, because the tick parks while no game is open
+// and would otherwise leave the last answer standing.
+func noteMinigameCadence() {
+	if frameRateCtrl != nil {
+		frameRateCtrl.SetGameActive(minigameFrameActive())
+	}
+}
+
+// minigameSceneDeparture clears a game the Games screen was playing when that
+// screen is left any other way than the game's own Esc or B (the header's
+// Back pill, the Start menu, a notification, core.go's transition). The tick
+// would otherwise keep moving a game nobody can see and the loop would keep
+// the real-time apps' 60 fps budget and clock class for it.
+func minigameSceneDeparture(leaving string) {
+	if leaving != "Games" {
+		return
+	}
+	minigameMu.Lock()
+	activeGame = gameNone
+	gameOver = false
+	noteMinigameCadence()
+	minigameMu.Unlock()
+}
+
 // gameStartQueued is an arcade game the library opened
 // (openBuiltInLibraryGame). It starts on the Games screen's first frame after
 // the scene fade, so Flappy's bird does not fall and Snake does not crawl
@@ -280,6 +313,7 @@ func queueGameStart(config *Config, id gameID) {
 	minigameMu.Lock()
 	activeGame = gameNone
 	gameOver = false
+	noteMinigameCadence()
 	minigameMu.Unlock()
 	gameStartQueued, gameStartQueuedAt = id, sdl.GetTicks64()
 	for i, g := range gameMenuEntries(config) {
@@ -313,6 +347,7 @@ func startGame(id gameID) {
 	default:
 	}
 	gameOver = false
+	noteMinigameCadence()
 	gameScore = 0
 	gameStartTime = time.Now()
 	trophyEvent(tkArcadePlay)
@@ -383,6 +418,7 @@ func handleActiveGameInput(event *sdl.KeyboardEvent) bool {
 	switch event.Keysym.Sym {
 	case sdl.K_ESCAPE, sdl.K_q:
 		activeGame = gameNone
+		noteMinigameCadence()
 		PlayBackSound()
 		return true
 	case sdl.K_y:
@@ -414,6 +450,9 @@ func handleActiveGameInput(event *sdl.KeyboardEvent) bool {
 func tickActiveGame() {
 	minigameMu.Lock()
 	defer minigameMu.Unlock()
+	// The tick is the one place that knows a game over just ended the run, so
+	// it is also what lets the governor idle down again.
+	noteMinigameCadence()
 	if activeGame == gameNone || gameOver {
 		return
 	}
@@ -1430,6 +1469,7 @@ func ctrlActiveGame(e *sdl.ControllerButtonEvent) bool {
 	if e.Button == sdl.CONTROLLER_BUTTON_B || e.Button == sdl.CONTROLLER_BUTTON_BACK {
 		activeGame = gameNone
 		gameOver = false
+		noteMinigameCadence()
 		PlayBackSound()
 		return true
 	}

@@ -243,9 +243,18 @@ func portNativeShell() string {
 // portLaunchNamespace is the mount namespace this launch gets, or nil when the
 // launch must stay the firmware's own. A wrapped launch is what an OldBits game
 // refuses to start in, so the two decisions are made in one place.
-func portLaunchNamespace(config *Config, plan portLaunchPlan, master bool) (*pmNsPlan, []string) {
+//
+// Every PortMaster launch gets the covers, PortMaster's own menu included: the
+// ports that menu starts are its children, a child inherits its mount
+// namespace, and a port picked inside PortMaster started /usr/bin/retroarch on
+// a firmware that keeps none and died exactly as 2048 did from the Ports tab
+// (JH-46YAZX). The menu itself starts no RetroArch, so the cover costs it
+// nothing; before this, master launches got the /bin/bash cover and no
+// /usr/bin/retroarch, so every port started from inside PortMaster was left
+// without one.
+func portLaunchNamespace(config *Config, plan portLaunchPlan) (*pmNsPlan, []string) {
 	if plan.NoWrap {
 		return nil, nil
 	}
-	return pmNsPrepare(config, !master)
+	return pmNsPrepare(config, true)
 }

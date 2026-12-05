@@ -74,6 +74,52 @@ func TestNsGroupOneCoverPerFolder(t *testing.T) {
 	}
 }
 
+// The asks name the folder a bind covers, never the file a script types.
+// JH-46YAZX: both carried file paths, pmNsGroup asked pmNsRealDir whether each
+// was a folder, answered "there was nothing to cover there" for both, and the
+// launch ran with no mount namespace — so 2048 still stopped at
+// /usr/bin/retroarch: No such file or directory.
+func TestNsAsksNameTheFolderToCover(t *testing.T) {
+	bash := pmBinBashCoverAsk("/opt/jukahub/bin/bash")
+	if bash.path != "/bin" {
+		t.Errorf("bash cover covers %q, want /bin", bash.path)
+	}
+	if len(bash.adds) != 1 || bash.adds[0].name != "bash" || bash.adds[0].to != "/opt/jukahub/bin/bash" {
+		t.Errorf("bash cover adds %+v", bash.adds)
+	}
+
+	bin := filepath.ToSlash(filepath.Join(t.TempDir(), "ra64.trimui"))
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ra, err := portRetroArchCover(bin)
+	if err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("no symlinks on this host: %v", err)
+		}
+		t.Fatalf("retroarch cover: %v", err)
+	}
+	if ra.path != "/usr/bin" {
+		t.Errorf("retroarch cover covers %q, want /usr/bin", ra.path)
+	}
+	if len(ra.adds) != 1 || ra.adds[0].name != "retroarch" {
+		t.Errorf("retroarch cover adds %+v", ra.adds)
+	}
+	if ra.what != "/usr/bin/retroarch" || !strings.Contains(ra.desc, "RetroArch") {
+		t.Errorf("retroarch cover says %q / %q, want the file the script names", ra.what, ra.desc)
+	}
+
+	// Grouped as pmNsPrepare groups them, both covers must survive.
+	look := func(p string) (string, bool) { return p, p == "/bin" || p == "/usr/bin" }
+	covers, notes := pmNsGroup([]pmNsAsk{bash, ra}, look)
+	if len(notes) != 0 {
+		t.Errorf("grouping dropped a cover: %v", notes)
+	}
+	if len(covers) != 2 || covers[0].dir != "/bin" || covers[1].dir != "/usr/bin" {
+		t.Errorf("covers: %+v", covers)
+	}
+}
+
 func TestNsSetupTextCoversEveryFolder(t *testing.T) {
 	covers := []pmNsCover{
 		{dir: "/bin", orig: "/tmp/ns/orig-bin", farm: "/tmp/ns/farm-bin", what: "/bin/bash", desc: "a real bash (/opt/bash)"},

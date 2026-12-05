@@ -130,6 +130,14 @@ func dirtyFrameAnimated(base, starting bool) bool {
 	if playerPhase() == "playing" || frameRateCtrl != nil && frameRateCtrl.BackdropRequested() {
 		return true
 	}
+	// A minigame on the Games screen: its tick moves the bird, the ball or
+	// the snake every sixtieth of a second, so every iteration has something
+	// new to show. Without this the games fell to the idle rule below — one
+	// frame a second unless a key was pressed — which is why Flappy looked
+	// like it ran in slow motion (games.go, 2026-12-05).
+	if frameRateCtrl != nil && frameRateCtrl.GameActive() {
+		return true
+	}
 	if ambientIsActive() || ss.active || alarmFiringActive() || gameAssistOverlayActive() {
 		return true
 	}

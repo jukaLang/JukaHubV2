@@ -367,8 +367,9 @@ func autoPerfHubContext(config *Config) (string, string, autoPerfClass) {
 		// JukaLand, the card table, CHIP8: a picture that moves by itself and
 		// frames the player follows. Read as a menu they got a menu's 1.2 GHz
 		// start and 816 MHz floor, and their frames waited on the CPU
-		// (realtimeapps.go).
-		name := realtimeAppName(config)
+		// (realtimeapps.go). A minigame on the Games screen is "Games": its
+		// frames are the player's, and a menu's clock made Flappy crawl.
+		name := realtimeAppLabel(config)
 		return "hub:app:" + strings.ToLower(name), name, autoPerfClassHeavy
 	case musicSceneActive():
 		return "hub:music", "Music", autoPerfClassMedia

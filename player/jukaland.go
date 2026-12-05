@@ -44,6 +44,15 @@ func (jukaScene) render(r *sdl.Renderer, c *Config) bool {
 	// The footer band floats over the world's bottom edge; a click on it is
 	// not a click on the ground under it.
 	jlandRT.noPointer = band
+	// The world moves by itself — the sky's daylight clock, the camera's
+	// glide, falling blocks, another player's avatar — so the screen asks for
+	// a frame every tick at the active cadence (adaptive.go). Without this
+	// dirty-frame presentation fell back to its 1 Hz idle redraw whenever
+	// nothing was pressed, and the world moved in slow motion between presses
+	// (2026-12-05). Paused, the world is still.
+	if !jlandRT.paused {
+		requestFrameEveryPastLowPower(1)
+	}
 	jlandTick(c, view, jlandRT.paused)
 	jlandDraw(r, c, view, band.Y-12)
 	renderStatusBar(r, c)
