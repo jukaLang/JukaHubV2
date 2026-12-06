@@ -268,15 +268,44 @@ and `jnibase.c` turns the tree into views:
   JNIEnv's `RETI` value (a `RETI(...)` without a `return` left the caller
   reading a stale value).
 
+A layout written for a library is inflated as the framework widget that
+library wraps, the same swap Android's own AppCompat inflater makes: an
+`<androidx.appcompat.widget.AppCompatTextView>` (or an `AppCompatButton`, an
+`EditText`, a `SwitchCompat`, a support-v7 name) is the framework widget, and
+the Material tags — `MaterialButton`, `MaterialTextView`, `TextInputLayout`,
+`MaterialCardView`, `MaterialToolbar`, `Chip`, `Slider` and the rest — are the
+framework or androidx widget each stands for (`viewAliasClass` in
+`src/jnibase.c`), so the app's text, sizes and clicks are real instead of a
+placeholder where its screen should be.
+
 What it does not do, and handles deliberately rather than silently: an element
 whose class this runtime does not have becomes a real `View` with a placeholder
 background that names the class and logs that once (its children still inflate
-and draw); a font style, a scale type, `alpha` and `clickable` are each logged
-once and left at their default; a layout id that is not a layout in the table,
-or a layout file that does not parse, sets a placeholder View that says so —
-never an empty window. Only the default resource configuration is consulted,
-so a `layout-land/` or a locale-specific variant of a layout is not selected
-yet.
+and draw); a font style and `clickable` are each logged once and left at their
+default; a layout id that is not a layout in the table, or a layout file that
+does not parse, sets a placeholder View that says so — never an empty window.
+Only the default resource configuration is consulted, so a `layout-land/` or a
+locale-specific variant of a layout is not selected yet.
+
+Two attributes an app's screen is usually built from are honoured rather than
+logged. `android:alpha` is the view's own opacity, and `setAlpha(float)` and
+`getAlpha()` read and write the same value: a value above 1 is opaque and one
+below 0 is invisible, the clamp Android applies when it composites, and the
+fade really draws — the view's background rectangle, its picture's pixels and
+its text cells are composited with what is behind them, and a child inherits
+its parent's alpha the way Android multiplies down the tree, so a faded
+container fades what it holds. An `ImageView`'s picture is placed by its
+`scaleType`, from the layout (`android:scaleType="centerCrop"`) or from code
+(`setScaleType`/`getScaleType` with `ImageView.ScaleType`'s eight constants,
+`valueOf` and `values` included), and every one of them scales the picture
+for real: `fitXY` stretches it into the view, `fitStart`/`fitCenter`/`fitEnd`
+fit it inside and letterbox it left, centre or right, `center` leaves it at
+its own size and crops what overhangs, `centerCrop` fills the view and crops
+the picture's edges away, `centerInside` fits it but never enlarges it, and
+`matrix` uses the app's own image matrix (identity here). An unknown scale
+type is named once and the previous one stands. WebView, video and surface
+views present through their own backend, so an alpha above one of those is not
+applied to its pixels yet.
 
 ### Drawables: the pictures and shapes a screen is made of
 
@@ -562,10 +591,17 @@ profile runtime](GAME_PROFILES.md) is the hub's side of exactly this path:
   against the staged bytes plus a runtime budget and the room the hub keeps
   for itself. The measure is the hub's headroom (`MemAvailable` plus the swap
   credit, as every other start gate counts it), and being short is not a
-  refusal by itself: JukaHub frees what it can first — its caches and idle
-  helpers and the kernel's page cache, which the APK and the hub's own reading
-  have just filled — and only a launch still short after that is refused, with
-  the numbers. `JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB` (MiB, `0` disables) opts out.
+  refusal by itself: JukaHub frees what it can first — every texture and byte
+  cache it holds (as `memFreeLaunch`: the screen hand-over that would clear
+  them runs after this check), its idle helpers and the kernel's page cache,
+  which the APK and the hub's own reading have just filled — and only a launch
+  still short after that is refused, with the numbers. A launch that is
+  refused has given its textures up for nothing, so the menu behind the card
+  redraws them, once. The card that refusal opens offers **Launch anyway**,
+  which starts that same profile with the check skipped for that one start and
+  the numbers kept in the log: a handheld has no shell to set a variable in, so
+  the choice has to be on the card. `JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB` (MiB,
+  `0` disables) still opts a whole run out.
   The pre-flight lives in [player/androidpak.go](../player/androidpak.go).
 * **Input.** The runtime hands games a real `AInputQueue` fed from the
   device's `/dev/input/event*` by the evdev reader; `ANDROIDPAK_INPUT=off`
@@ -689,10 +725,17 @@ can be interpreted. AndroidRT answers those calls itself (`src/jni.h`,
   control character) is refused instead of joined into a path — spaces are
   allowed, as Android allows them; a file over 1 MiB or one that cannot be
   read is left alone and `commit()` answers false rather than overwriting it
-  with less. What the runtime cannot honour
-  says so in the log instead of pretending: change listeners are Java bytecode
-  and never run, `getStringSet` stores nothing and answers the caller's
-  default, and `getAll` has no `java.util.Map` class to return.
+  with less. A `Set<String>` is stored too, in the shape Android's own file
+  keeps one — `<set name="…">` with a `<string>` each, sorted — so
+  `putStringSet`/`getStringSet` round-trip an app's tags or favourites, and a
+  null set is a remove as `commitToMemory` takes it. `getAll()` answers Android's
+  map: a `java.util.HashMap` holding every key the store has, each value in the
+  type it was stored with — a `String`, a boxed `Integer`, `Long`, `Float` or
+  `Boolean`, or a `Set<String>` — for values read out of the prefs file and for
+  values an `apply()` staged in this process (a snapshot is taken under the
+  store's lock, then boxed outside it). What the runtime cannot honour says so
+  in the log instead of pretending: change listeners are Java bytecode and
+  never run.
 * **The sound classes a title loads samples and music with.**
   `android.media.SoundPool` is real: it decodes the WAV effects a title ships
   (8- or 16-bit PCM, mono or stereo, any rate — resampled to 48 kHz stereo,
@@ -2064,6 +2107,64 @@ fixture: `tests/smoke/mkdex.py` writes an `invoke-static/range` call, an
 (`range` 123, `iface` 1, `notIface` 0), while `run-smoke.sh` asserts the
 three `PASS:` lines. The suite reports **708 passed, 0 failed, 0 skipped**.
 
+### Interfaces: `instanceof` answers Java's way
+
+Java puts an interface *beside* a class's superclass, never in it, so a
+`HashSet`'s chain is `AbstractSet → AbstractCollection → Collection → Object`
+and `java.util.Set` is nowhere on it. The runtime keeps each class's interfaces
+in a list of its own (`ApakJClass.ifaces`) and `isSubclassLocked` walks them —
+honouring an interface that extends another, and one a superclass implements —
+so `instanceof`, `check-cast` and `IsAssignableFrom` all agree with Java. What
+was missing was the data: `kBaseIfaces` in `src/jnibase.c` described the
+runtime's own classes but nothing registered it, so a real `HashSet` answered
+false for `Set`, `Collection` and `Iterable`, a `HashMap` false for `Map`, and
+an app that branches on them (`if (extra instanceof Set)`) took the wrong
+path. `apak_jniDefineBase` now calls `apak_jniDefineBaseIfaces(kBaseIfaces)`
+after the class tables exist, and the table covers the collection hierarchy
+(`Set`/`List`/`Queue` → `Collection` → `Iterable`, `Deque` → `Queue`,
+`SortedSet`/`NavigableSet`, `SortedMap`/`NavigableMap`), every concrete
+collection the runtime builds (`ArrayList`, `LinkedList`, `HashSet`,
+`LinkedHashSet`, `TreeSet`, `HashMap`, `LinkedHashMap`, `TreeMap`,
+`ArrayDeque`, the copy-on-write collections — with `Serializable`, `Cloneable`
+and `RandomAccess` where Java has them), `String`/`StringBuilder` →
+`CharSequence` (and `Appendable`, `Comparable`, `Serializable`), the boxed
+numbers → `Comparable`, `Thread` → `Runnable`, and `SpannableString` →
+`CharSequence`. The interface names an app tests are classes too
+(`java.lang.CharSequence`, `java.util.RandomAccess`, `SortedMap`,
+`NavigableSet`, …), because a name the runtime has never heard of answers false
+for a value that really implements it. Nothing is made true speculatively: a
+`HashSet` is still not a `List` or a `Map`, and a `HashMap` still not a `Set`,
+a `Collection` or a `Deque` — `tests/smoke/typeassign_test.c` (90 checks) walks
+the true and false matrix, including `TreeSet`'s three-deep interface chain,
+`LinkedList`'s `Queue` through `Deque`, and that a `LinkedHashMap` is still a
+`HashMap` through its superclass.
+
+The rest of the table is the framework's own interfaces, each row a fact about
+the class it sits on: `android.os.Parcelable` on the values an app saves
+(`Bundle`, `Intent`, `Bitmap`, `Rect`, `Uri`) and `java.lang.Cloneable` where
+Android has it (`Bundle`, `Intent`), `java.io.Serializable` on
+`AbstractMap.SimpleEntry`, `java.io.Closeable`/`Flushable`/`Appendable` on the
+streams an app writes and closes (`InputStream`/`OutputStream`/`Reader`/
+`Writer`/`PrintStream`/`RandomAccessFile`/`Socket`, with `Closeable` →
+`AutoCloseable`), `java.io.Serializable`/`Comparable` on `java.io.File`, and
+`java.util.Iterator` on the one iterator that had been built without it. Map
+entries answer through their real superclass — the runtime's entries are
+`AbstractMap.SimpleEntry`, whose parent is `java.util.Map$Entry` — so an entry
+from `entrySet()` or its iterator is a `Map.Entry` and a `keySet()` iterator's
+`next()` is the key, not an entry. `java.util.AbstractSequentialList` is a
+class now, which restores `LinkedList`'s real superclass chain
+(`AbstractSequentialList → AbstractList → AbstractCollection → Collection`)
+instead of linking it to `Object`.
+
+What is still not answered, deliberately: `android.os.Parcel` is **not** a
+`Parcelable` — Java's `Parcel` parcels other objects and nothing parcels it, so
+answering true would send an app down a path calling `writeToParcel` on a class
+that has none — and the test asserts that false answer. Nothing the runtime
+builds is a `Comparator` (there are no runtime comparator objects to ask
+about). A name that is not in the table, on a class that does not implement it,
+still answers false; that is the only remaining shape of the gap, and closing
+it is another row, not another mechanism.
+
 Still open, in the order the logs hit it: the null array inside
 `java.util.LinkedHashMap`'s constructor (the collection
 `FragmentManagerViewModel` builds), androidx's fragment main-thread check, and
@@ -2145,6 +2246,284 @@ link are the verified checks here.
 Honest gaps: no frame dump for any APK; `AtomicReferenceFieldUpdater`, the
 `Window` callback, the notes constructor cast and the `R$styleable` opcode
 0xfb are the next root causes. Nothing was committed or pushed.
+
+## Running a modern (Android 13-era) APK (2026-12-06 round)
+
+F-Droid's `org.secuso.privacyfriendlysudoku` 101 - an AppCompat app with 7471
+classes, an `activity-alias` launcher and a `targetSdk` 31 build of the same
+shape a 33 one has - was run through `tests/smoke/manual/apk-run.sh` again.
+
+| What the run showed | Why |
+| --- | --- |
+| `androidx/appcompat/R$styleable.<clinit>`: `opcode 0xfb at 126 is not implemented` | `0xfb` is not an opcode there: it is the high half of the `sput-object` at 125. `fill-array-data` resumed at `pc0 + 3 + payload length`, so a payload dx had placed at the *end* of the method (where it always puts one) moved execution into the middle of the next instruction. |
+| then `NullPointerException: hasValue on a null receiver` | `Context`/`Activity.obtainStyledAttributes` did not exist, so the splash screen's `TypedArray` was null. |
+| then `IllegalArgumentException: Window callback may not be null` | `Window.getCallback()` did not exist; androidx's `WindowCallbackWrapper` refuses a null. |
+| then `Throwable: unknown component` | `Context.getComponentName()` and `ComponentName` did not exist, so the component handed to `PackageManager.getActivityInfo` was null. |
+| then `NullPointerException: findFragmentByTag on a null receiver` | `Activity.getFragmentManager()` had no framework `FragmentManager`. |
+| now: `IllegalStateException: You need to use a Theme.AppCompat theme (or descendant)` | androidx's own check. The runtime resolves no theme attribute yet, so this is where a modern AppCompat app stops today. |
+
+What the round fixed, all general: execution after `fill-array-data` is the
+next instruction (`src/dexvm.c`), proven by a fixture whose payload sits last
+(`mkdex.py`'s `fill_array`; `dexvm_test.c` reads `fillHit` = 44); a real
+`TypedArray` behind `Context`/`Activity.obtainStyledAttributes` (`length()`,
+`hasValue()` false, getters answering the app's default); `ComponentName`
+(both constructors, the getters, `flattenToString`, `unflattenFromString`,
+`equals`/`hashCode`) and `Context.getComponentName()`;
+`PackageManager.getActivityInfo` with an `ActivityInfo` carrying `name`,
+`packageName`, `exported`, `enabled`, `configChanges`, `softInputMode` and
+`theme`; `Locale.forLanguageTag`, `LocaleList(Locale[])`,
+`Collections.singleton`, `ArrayDeque.remove(Object)`,
+`HashMap$View.removeAll(Collection)` and `LinkedHashMap(int, float, boolean)`
+(the map is real; its `accessOrder` flag is not modelled);
+`LayoutInflater.getFactory`/`getFactory2`/`setFactory`/`setFactory2` and
+`cloneInContext`; `Window.getCallback`/`setCallback`;
+`Activity.getLastNonConfigurationInstance`; and a `FragmentManager`/
+`FragmentTransaction` that answer null/accept their steps because no fragment
+is ever added. `java/util/Locale` was also registered three times with an
+empty member table winning, so the class had no methods at all; all three
+rows carry the real table now.
+
+Measured on the same APK: 958 -> 1071 interpreted calls, and the report's
+*called* misses went from 12 to 0, and the activity finishes with exit status 0. The
+suite covers the new members and the
+payload-last fixture; the androidx theme check it stops on is the next gap, and
+closed in the round below (theme attributes resolve now; the run stops one step
+further on, at androidx's own decor cast).
+## Running a modern (Android 13-era) APK, round two: the theme, and a second screen (2026-12-06)
+
+The same measured target as the round before (`org.secuso.privacyfriendlysudoku`
+101, AppCompat, `targetSdk` 34), the same command
+(`APK=... SECS=15 sh tests/smoke/manual/apk-run.sh` after
+`sh tests/smoke/manual/build-loader.sh`), the same host. What changed, stop by
+stop:
+
+| what the run said | what it was | where it is fixed |
+|---|---|---|
+| `IllegalStateException: You need to use a Theme.AppCompat theme (or descendant)` | the marker androidx reads (`AppCompatTheme_windowActionBar`) resolved to nothing, for every attribute | `src/apkres.c` (`growTypes`: the type-chunk table was capped at 128 and this APK has 187), `src/jnibase.c` (`Resources$Theme`, `TypedArray`, `TypedValue`, `themedStyleId`) |
+| `ClassCastException: androidx/appcompat/widget/DecorContentParent` | androidx casting its own decor view out of `findViewById`, which this runtime does not build | not fixed — the next gap |
+
+The cap is the interesting one. `typeFor` answered from a fixed
+`TypeChunk types[128]`, and a real table carries one chunk per resource type
+*and configuration*: attr, color, dimen, drawable, id, layout, mipmap, string,
+style, styleable … × the densities, locales and sdk versions the app ships
+resources for. At 187 the scan simply stopped, which dropped the style type
+(the app's whole `R.style` table, `Theme.AppCompat` and the 122-item
+`Base.V7.Theme.AppCompat.Light` with it). `apak_resTypeOf`, `apak_styleValue`
+and every `?attr/...` lookup after them answered nothing — with no error,
+because a missing type is indistinguishable from a missing attribute. The
+array grows now; the layout fixture writes 140 empty chunks before its five
+real ones, so a fixed cap loses everything and the suite says so.
+
+On top of that the theme layer an AppCompat activity uses exists:
+`Resources.newTheme()`, `Theme.setTo`/`applyStyle`/`resolveAttribute`,
+`obtainStyledAttributes` over the theme's chain, and a `TypedArray` that
+answers the *declared* value per attribute (a colour, a boolean, a reference
+for `getResourceId`, a string, a dimension), with `TypedValue`'s `TYPE_*`
+codes. `ContextThemeWrapper.setTheme` reaches `Theme.applyStyle`, and the
+theme a lookup starts from is the applied one — the splash-screen pattern
+(`SplashTheme` in the manifest, `setTheme(R.style.AppTheme)` in `onCreate`)
+resolves against `AppTheme` afterwards, which is why the androidx marker is
+found. `ANDROIDPAK_THEME_DEBUG=1` prints the chain a lookup walks.
+
+An explicit `startActivity(Intent)` naming another screen of the app now runs
+that screen: a new activity object of that class is created, its `onCreate`
+runs with the intent as `getIntent()` (extras included, since an `Intent`'s
+extras are the map it stores), the screen that started it finishing itself is
+ignored, and the new screen gets its own `Window`, `WindowManager`, decor view
+and theme — androidx refuses to install its delegate into a window one is
+already installed in, which is `IllegalStateException: AppCompat has already
+installed itself into the Window`. One screen runs at a time; there is no back
+stack, and a class the DEX index does not resolve is reported and skipped.
+
+Measured: 1071 → 1882 interpreted calls, 0 called misses in the compatibility
+report, exit status 0, and the stop is androidx's decor cast.
+
+Remaining gaps, in the order the run meets them:
+
+* the AppCompat decor hierarchy (`abc_screen_simple`, `decor_content_parent`,
+  `action_bar_activity_content` and the widgets they hold) — a `findViewById`
+  answer that is the class androidx casts it to;
+* a screen start whose class the JNI class table has not seen yet
+  (`...TutorialActivity is not a screen this runtime can start`: the class has
+  to be resolved through the DEX index before the activity object is made);
+* no frame is drawn yet — the app has not called `setContentView`.
+
+## Running a modern (Android 13-era) APK, round three: the declared class, and the window's decor (2026-12-06)
+
+Same target (`org.secuso.privacyfriendlysudoku` 101, AppCompat, `targetSdk` 34),
+same command (`APK=... SECS=15 sh tests/smoke/manual/apk-run.sh` after
+`sh tests/smoke/manual/build-loader.sh`), same host.
+
+| what the run said | what it was | where it is fixed |
+|---|---|---|
+| `ClassCastException: androidx/appcompat/widget/DecorContentParent` | the app's DEX declares `ActionBarOverlayLayout implements DecorContentParent`, but the inflated object was the alias (`FrameLayout`), so the object's class never carried the interface | `src/jnibase.c` (`declaredViewClass`, inflation prefers the declared class), `src/jnienv.c` (`apak_jniDeclareIfaces`) |
+| the sub-decor had no `action_bar_activity_content` | `<include layout="@layout/...">` resolved its attribute first, following the reference into the layout file's type and losing the id | `src/jnibase.c` (`inflateChildren`, the include branch) |
+| `NullPointerException: setDecorPadding on a null receiver` | androidx asks the **Window** for `android.R.id.content`; this runtime's window has no decor view with a content frame | not fixed — the remaining gap, see below |
+
+Measured: 1882 → 2061 interpreted calls, the decor cast gone, 1 called miss
+(`TutorialActivity.getTitle()`), and the stop is the window's missing decor
+hierarchy. Frames are presented (1280x720, 60 fps) but the app's own window is
+black: `onCreate` never reaches `setContentView`.
+
+A layout element is now inflated as the class its tag declares whenever that
+class exists — an app's DEX declares androidx's widgets with their real
+superclass and interfaces, so the object answers `instanceof`, `check-cast` and
+`IsAssignableFrom` from its own class_def rather than by the shape the runtime
+gave it. The alias class is still what supplies the behaviour (a `TextView`
+measures and draws), and it remains the fallback for a class nothing declares.
+
+Reflection: `Class.getDeclaredMethod`/`getMethod` build a real
+`java.lang.reflect.Method` (name, accessible flag, `invoke`), and `invoke` calls
+the method's own signature — the lookup is by name and parameter list
+(`apak_jniMethodSig`), because the caller never names a return type. That is
+what lets AppCompat's `ViewUtils` reach `View.makeOptionalFitsSystemWindows`
+and `computeFitSystemWindows`.
+
+Framework members that run then needed: `View.setLayoutParams`/`getLayoutParams`
+(width and height become the measure spec), `setOnApplyWindowInsetsListener`/
+`get`, `getPaddingLeft/Top/Right/Bottom`, `(Context, AttributeSet, int)`
+constructors, `ImageView.getDrawable`, `TypedArray.getLayoutDimension`,
+`Window.findViewById` (decor, then the installed content view) and
+`Activity.getTitle`/`setTitle`. `ANDROIDPAK_LAYOUT_DEBUG=1` prints each inflated
+element with the class it became and its id.
+
+Remaining gaps, in the order the run meets them:
+
+* the window's decor hierarchy: `Window.findViewById(android.R.id.content)` has
+  to be a content frame the sub-decor can adopt, and the sub-decor's own
+  `setDecorPadding`/`setAttachListener` need it to be a real `ContentFrameLayout`
+  — the runtime's window is one view, not a decor tree. This is architectural,
+  not a missing member: every member the run called exists;
+* `TutorialActivity` — a screen started by class name whose class the JNI table
+  resolves differently from the DEX index, so `getTitle` was looked up on the
+  screen class instead of `android/app/Activity` (1 called miss in the report);
+* no frame of the app's own content yet, because of the first gap.
+
+## Running a modern (Android 13-era) APK, round four: the decor tree, the content frame, and a screen from the DEX index (2026-12-06)
+
+Same target (`org.secuso.privacyfriendlysudoku` 101, AppCompat, `targetSdk` 34),
+same command (`APK=... SECS=15 sh tests/smoke/manual/apk-run.sh` after
+`sh tests/smoke/manual/build-loader.sh`), same host. This round took the
+window's missing decor hierarchy as its first obstacle instead of an
+architectural limit.
+
+| what the run said | what it was | where it is fixed |
+|---|---|---|
+| `NullPointerException: setDecorPadding on a null receiver` | androidx asks the **Window** for `android.R.id.content` and the window was one view, so there was no content frame to adopt | `src/jnibase.c`: `decorBuild` builds a root decor and, inside it, a content frame (`androidx/appcompat/widget/ContentFrameLayout`, id `android.R.id.content`) before any app content exists; `Window.findViewById(int)` searches that decor first and `Window.getDecorView()` answers it |
+| `ContentFrameLayout.setId(I)V`, `setForeground(Drawable)V` called and not implemented | the `View` members androidx writes on the frame it adopts (it renames the frame's id to `android.R.id.content` and sets its foreground) | `View.setId`/`getId`/`setForeground`/`getForeground`/`setBackground`/`getBackground`/`getParent`/`setContentDescription`/`getContentDescription`/`setTooltipText`/`setEllipsize`/`getTransformationMethod`/`setWillNotDraw`/`setDescendantFocusability`/`isLaidOut`/`postOnAnimation` |
+| `NullPointerException: Rect.set(IIII) on a null receiver` | the content frame's padding `Rect` is a **field initialiser**, which runs in the class's constructor — and the runtime made the object without running one | `src/dexvm.c` `apak_dexvmRunCtor` runs a class's own constructor (`(Context, AttributeSet)`, then `(Context)`, then `()`), called for the decor's frame and for every inflated view of a class the APK declares |
+| `NullPointerException: getDeclaredField on a null receiver`, `NoClassDefFoundError: no class android/widget/Scroller` | a Java activity through the interpreter constructs framework classes this runtime does not model (`WindowInsets`, `Scroller`, `DataSetObservable`, `SparseBooleanArray`, `EdgeEffect`) | unknown classes become phantoms for a Java activity (`apak_jniUnknownClassesBecomePhantoms`, called by `src/runner.c` when the interpreter runs the app), and `new-instance` of a class nothing implements makes a phantom instance instead of throwing |
+| `TutorialActivity` "could not start" and `TutorialActivity.getTitle()` called-but-unimplemented | the screen's class is the APK's own and had no JNI-table entry, and its inherited members were looked up on the screen class | `src/jnienv.c` `apak_jniSetActivityClass` falls back to the DEX index (`apak_jniLoadClass`) when the table has no entry, which registers the class with its DEX superclass chain; `src/dexvm.c` logs which start step failed |
+
+Measured on the same APK, same command: **2061 → 2622 interpreted calls**, the
+window's content frame exists (`Window.findViewById(android.R.id.content)`
+answers it, one child: the activity's content view), and the run now stops at a
+member list rather than a crash: `WindowInsets.consumeDisplayCutout`,
+`Scroller.<init>`, `EdgeEffect.<init>`, `ViewPager.getImportantForAccessibility`
+/ `setImportantForAccessibility` / `setAccessibilityDelegate`,
+`TutorialActivity.onCreatePanelView` / `getTitle`,
+`ComponentActivity.onCreatePanelMenu` / `onPreparePanel` — 11 called members.
+`android.R.id.content` resolving to the new frame is what let androidx reach
+`applyFixedSizeWindow` at all. The members that run then asked for and got:
+`View$MeasureSpec.makeMeasureSpec`/`getMode`/`getSize` (the 32-bit measure word),
+`ViewConfiguration`'s static `getTapTimeout`/`getLongPressTimeout` real
+milliseconds, `KeyCharacterMap.load(int)`, `MenuInflater(Context)`, and
+`Resources.getIntArray`/`getBoolean(int)`, `TypedArray.getValue`,
+`Rect.set`, `Html.fromHtml`.
+
+**Not reached this round, stated plainly:** the app's own `onCreate` still does
+not finish `setContentView`, so the sudoku window is still black
+(`tmp/apk-frame.ppm` is a single colour). The stop is inside
+`AppCompatDelegateImpl.createSubDecor`, where `WindowInsetsCompat$Impl`'s
+reflective read of `android.view.WindowInsets` calls `Class.getDeclaredField` on
+a null `Class` and the view constructor throws; the 13 called misses above are
+the rest of the tail. Neither the mission's "nonzero frames of the app's own
+content" nor "0 called misses" is met.
+
+The suite pins what did land with three named checks:
+`Window.findViewById(android.R.id.content) answers the content frame`,
+`the activity's content view sits under that content frame` (in
+`tests/smoke/layoutinflate_test.c`), and
+`a screen class absent from the JNI table resolves through the DEX index` plus
+`and the screen it names starts` (in `tests/smoke/dexvm_test.c`).
+`sh tests/smoke/run-smoke.sh` from a clean `tmp/`: 810 → **815 passed, 0 failed,
+0 skipped**, exit 0.
+
+Remaining gaps, in the order the run meets them:
+
+* `WindowInsetsCompat`'s reflective field read — a null `Class` for
+  `android/view/WindowInsets` (`Class.getDeclaredField` has a real answer now;
+  the class the app asks for is what is missing);
+* `android/widget/Scroller`, `android/widget/EdgeEffect`,
+  `android/util/SparseBooleanArray.clear` — framework classes the runtime still
+  answers as phantoms (an object exists, its methods do not);
+* the accessibility members on `View` (`getImportantForAccessibility`,
+  `setImportantForAccessibility`, `setAccessibilityDelegate`);
+* the activity lifecycle callbacks androidx forwards through
+  `ComponentActivity` (`onCreatePanelMenu`, `onPreparePanel`,
+  `onCreatePanelView`) and `MenuInflater.<init>`;
+* only after those: `setContentView` completing and the frame being drawn.
+
+## Running a modern (Android 13-era) APK, round five: the app's own screen draws (2026-12-06)
+
+Same target (`org.secuso.privacyfriendlysudoku` 101, AppCompat, `targetSdk` 34),
+same command (`APK=... SECS=20 sh tests/smoke/manual/apk-run.sh` after
+`sh tests/smoke/manual/build-loader.sh`), same host, clean `tmp/`. This round
+started from the stop the last one named — `createSubDecor` reflecting through a
+null `Class` — and ended with the app's own activity's tree on screen.
+
+| what the run said | what it was | where it is fixed |
+|---|---|---|
+| `NoClassDefFoundError: no class android/database/DataSetObservable`, `NoSuchMethodError: android/animation/AnimatorListenerAdapter.<init>()V`, `no class android/view/View$AccessibilityDelegate`, `GetStaticFieldID android/text/TextUtils$TruncateAt.END` | androidx's sub-decor constructs these; as phantoms they had no constructor, no callbacks and no enum constants | `src/jnibase.c`: `android.database.Observable`/`DataSetObservable` with a real observer list (`notifyChanged`/`notifyInvalidated` call `onChanged`/`onInvalidated`), `android.view.View$AccessibilityDelegate` with the framework's defaults, `android.animation.AnimatorListenerAdapter` with its empty callbacks, and `android.text.TextUtils$TruncateAt` as a real enum (`START`/`MIDDLE`/`END` exist with the class) |
+| `TutorialActivity.getTitle()` and `onCreatePanelView()` called-but-unimplemented | they are `Activity` members and only existed in the ActionBar's table | `kActivity` carries `getTitle`, `setTitle(CharSequence)`, `setTitle(int)` (which resolves the string resource through the APK's table), `onCreatePanelView`, `onCreatePanelMenu`, `onPreparePanel` and `onMenuItemSelected` |
+| `ViewGroup.onDraw(Canvas)` called and not implemented | the framework's `View.onDraw` has an empty body and a custom view that calls `super.onDraw(canvas)` reached nothing | `View.onDraw`/`ViewGroup.onDraw` exist with that empty body |
+| the tree exists but every view is `0x0`, so `tmp/apk-frame.ppm` is one colour | Android's `addView` calls `requestLayout()` and the request walks to the window's root; the node layer has no parent links, so nothing re-laid the tree after `setContentView(View)` | `view_addView` marks the window's content view and its frame for the next layout pass (`requestWindowLayout`), and `setContentView` replaces the frame's previous child instead of stacking |
+| a screen that "started" without running its `onCreate` | `callActivityMethod` answered success when the class or the method id was missing | `src/dexvm.c` logs which class declares the callback and fails loudly when the class object or method id is absent |
+
+Measured on the same APK, same command: **2622 → 3691 interpreted calls**;
+**0 unknown classes, 0 APK classes without implementation, 0 unimplemented
+members (0 called)**; the second screen `TutorialActivity` starts from the APK's
+DEX index with its `onCreate` resolved through its own class chain; the run
+prints
+
+```
+[androidrt] lifecycle: org/secuso/privacyfriendlysudoku/ui/TutorialActivity set its content view (androidx/appcompat/widget/ActionBarOverlayLayout) — the activity's own view tree is under android.R.id.content and the window draws it
+[androidrt] lifecycle: the app's View tree is drawing at 1280x720 (60 fps)
+[androidrt] lifecycle: drew 1036 frames of the activity's window at 1280x720
+```
+
+and the saved frame holds the tutorial screen's own pixels — 7 distinct
+colours (a white divider at 1280×2, the pager's colours, the dots), not one
+cleared colour. The count is `androidrt_activity_framesDrawn()`, incremented by
+the draw pass and reported by `src/runner.c`; the pixels come from the same
+software canvas the rest of the runtime draws into.
+
+What the run shows, in the order the app builds it: the decor
+(`FrameLayout` → `ContentFrameLayout` → `ActionBarOverlayLayout` →
+`ContentFrameLayout` with id `android.R.id.content`), the app's
+`RelativeLayout` filling 1280×720, its `ViewPager`, the dots `LinearLayout` with
+three 64×56 `TextView`s, the white 1280×2 divider and the two `Button`s.
+`ANDROIDPAK_LAYOUT_DEBUG=1` prints exactly that tree, one line per view, which is
+how the missing geometry was found; the run also says what the window background
+resolved to (`the window background is the runtime's own` here).
+
+**Still open, stated plainly:** the app's later screens were not driven — the
+tutorial's *Skip* is not pressed, so the game screen itself is not run; nothing
+was tried on a handheld; the window's `windowBackground` comes from an AppCompat
+resource this runtime does not resolve, so the window paints black behind the
+app's tree (the tree itself paints in its own colours); and the frame count is
+this host's software canvas, not a presented surface.
+
+The suite pins the new behaviour with seven named checks in
+`tests/smoke/layoutinflate_test.c` (`Object.getClass on a framework object
+answers its Class, not null`, `Class.getSuperclass of a framework class is its
+real superclass`, `Class.getDeclaredField finds a framework class's real field`,
+`the activity's setContentView completed and installed its root`, `the activity's
+view tree is under android.R.id.content, with its children`, `the frame counter
+counts one frame per draw of the window`, `the drawn frame holds the view
+tree's own colours, not one cleared colour`), all named in
+`tests/smoke/run-smoke.sh`, whose clean-`tmp/` run is **822 passed, 0 failed,
+0 skipped**, exit 0.
 
 ## Related
 

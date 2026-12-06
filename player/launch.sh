@@ -652,6 +652,25 @@ JUKAHUB_PAUSED_RECORD=1
 # probation): only then does the app write a plan before an update.
 JUKAHUB_UPDATE_PROBATION=1
 export LD_LIBRARY_PATH PATH HOME JUKAHUB_LAUNCHED_BY JUKAHUB_SCREEN_HANDOFF JUKAHUB_PAUSED_RECORD JUKAHUB_UPDATE_PROBATION
+
+# --- the Go runtime's stack shrinker, off on the handheld ------------------
+# crash-20261205-232238.txt (JH-A8SX52, Smart Pro, v0.4.0): JukaHub died in
+# the collector, not in a panic. The fatal runtime error was thrown inside
+# (*stkframe).getStackMap from scanstack, while the main goroutine sat in
+# SDL_Delay — a cgo call — in the loop that parks behind a running game
+# (main.go's game-suspended branch). getStackMap throws "missing stackmap" or
+# "bad symbol table" (runtime/stkframe.go:195, 202, 222, 227) only when the
+# stack map it finds does not fit the frame it is scanning, which is the shape
+# of the open Go bug about shrinking a stack that has a cgo call on it
+# (golang/go#80377); Go's workaround there is to stop shrinking stacks. Left
+# off by default that costs memory, not speed: a goroutine keeps the stack it
+# once needed instead of handing the rest back, and the collector still runs
+# as often. A card that wants the old behaviour sets GODEBUG=gcshrinkstackoff=0.
+case ",${GODEBUG:-}," in
+    *,gcshrinkstackoff=*) ;;
+    *) GODEBUG="${GODEBUG:+$GODEBUG,}gcshrinkstackoff=1" ;;
+esac
+export GODEBUG
 # This launcher lends the SD card out when JukaHub asks (usb_storage_handoff):
 # not under NextUI, whose own menu runs from the card.
 if [ "${JUKAHUB_HOST:-}" = nextui ] || [ -n "${SHARED_USERDATA_PATH:-}" ]; then

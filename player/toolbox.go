@@ -75,9 +75,9 @@ func toolboxPlatformKey(goos, goarch string) string {
 	return goos + "/" + goarch
 }
 
-// toolboxCatalog is the whole catalog: nine tools, each with official release
-// binaries for the two targets JukaHub actually ships on. Six work on the card
-// itself; the three at the end scan the local network and are marked
+// toolboxCatalog is the whole catalog: thirteen tools, each with official
+// release binaries for the two targets JukaHub actually ships on. Ten work on
+// the card itself; the three at the end scan the local network and are marked
 // NetworkScan.
 func toolboxCatalog() []toolboxTool {
 	// Windows assets publish the binary with the extension already in the name;
@@ -166,6 +166,62 @@ func toolboxCatalog() []toolboxTool {
 				"linux/arm64":   {{"linux-arm64", ".tar.gz"}},
 				"linux/amd64":   {{"linux-amd64", ".tar.gz"}},
 				"windows/amd64": {{"windows-amd64", ".zip"}},
+			},
+		},
+		{
+			ID:      "yq",
+			Name:    "yq",
+			Summary: "Read and change YAML and JSON with one query language",
+			Repo:    "mikefarah/yq",
+			Binary:  "yq",
+			Licence: "MIT",
+			Example: []string{"--version"},
+			Assets: map[string][][]string{
+				"linux/arm64":   {{"yq_linux_arm64"}},
+				"linux/amd64":   {{"yq_linux_amd64"}},
+				"windows/amd64": {{"yq_windows_amd64.exe"}},
+			},
+		},
+		{
+			ID:      "fzf",
+			Name:    "fzf",
+			Summary: "Fuzzy-find a file, a game or a line in a long list",
+			Repo:    "junegunn/fzf",
+			Binary:  "fzf",
+			Licence: "MIT",
+			Example: []string{"--version"},
+			Assets: map[string][][]string{
+				"linux/arm64":   {{"linux_arm64", ".tar.gz"}},
+				"linux/amd64":   {{"linux_amd64", ".tar.gz"}},
+				"windows/amd64": {{"windows_amd64", ".zip"}},
+			},
+		},
+		{
+			ID:      "bat",
+			Name:    "bat",
+			Summary: "Show a config or a script with colours and line numbers",
+			Repo:    "sharkdp/bat",
+			Binary:  "bat",
+			Licence: "MIT / Apache-2.0",
+			Example: []string{"--version"},
+			Assets: map[string][][]string{
+				"linux/arm64":   {{"aarch64", "linux-gnu", ".tar.gz"}},
+				"linux/amd64":   {{"x86_64", "linux-gnu", ".tar.gz"}},
+				"windows/amd64": {{"x86_64", "windows-msvc", ".zip"}},
+			},
+		},
+		{
+			ID:      "zoxide",
+			Name:    "zoxide",
+			Summary: "Jump between folders it remembers you use",
+			Repo:    "ajeetdsouza/zoxide",
+			Binary:  "zoxide",
+			Licence: "MIT",
+			Example: []string{"--version"},
+			Assets: map[string][][]string{
+				"linux/arm64":   {{"aarch64", "linux-musl", ".tar.gz"}},
+				"linux/amd64":   {{"x86_64", "linux-musl", ".tar.gz"}},
+				"windows/amd64": {{"x86_64", "windows-msvc", ".zip"}},
 			},
 		},
 		{
@@ -408,7 +464,7 @@ func toolboxChecksumAsset(assets []releaseAsset, asset string) (sum releaseAsset
 	for _, a := range assets {
 		n := strings.ToLower(a.Name)
 		switch {
-		case n == "sha256sums", n == "sha256sums.txt", n == "sha256sum.txt", n == "checksums.txt":
+		case n == "sha256sums", n == "sha256sums.txt", n == "sha256sum.txt", n == "checksums", n == "checksums.txt":
 			return a, false, true
 		case strings.HasSuffix(n, "_sha256sums"):
 			return a, false, true
@@ -432,30 +488,58 @@ func toolboxIsSHA256(s string) bool {
 	return true
 }
 
-// toolboxParseChecksum returns the SHA-256 a checksum file lists for asset. The
-// usual "<hash>  <name>" and "<hash> *<name>" lines are read; a side-car
-// (single) may also hold the hash alone. Signature armour and other lines are
-// ignored.
-func toolboxParseChecksum(text, asset string, single bool) (string, bool) {
+// toolboxChecksumSums returns every SHA-256-shaped candidate a checksum file
+// lists for asset. The usual "<hash>  <name>" and "<hash> *<name>" lines are
+// read, and so are name-first rows such as yq's bare "checksums", which puts
+// the file name first and several algorithms' columns after it: the column
+// that is the file's SHA-256 is the one to find, without assuming its place.
+// A side-car (single) may also hold the hash alone. Signature armour and other
+// lines are ignored.
+func toolboxChecksumSums(text, asset string, single bool) []string {
+	var out []string
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) == 0 || !toolboxIsSHA256(fields[0]) {
+		if len(fields) == 0 {
 			continue
 		}
-		sum := strings.ToLower(fields[0])
-		if len(fields) == 1 {
-			if single {
-				return sum, true
+		var sums []string
+		named := false
+		for _, field := range fields {
+			field = strings.TrimPrefix(field, "*")
+			if toolboxIsSHA256(field) {
+				sums = append(sums, strings.ToLower(field))
+				continue
 			}
-			continue
+			name := path.Base(strings.TrimPrefix(field, "./"))
+			if strings.EqualFold(name, asset) {
+				named = true
+			}
 		}
-		name := strings.TrimPrefix(fields[len(fields)-1], "*")
-		name = path.Base(strings.TrimPrefix(name, "./"))
-		if strings.EqualFold(name, asset) {
-			return sum, true
+		switch {
+		case named:
+			out = append(out, sums...)
+		case single && len(fields) == 1 && len(sums) == 1:
+			out = append(out, sums...)
 		}
 	}
-	return "", false
+	return out
+}
+
+// toolboxChecksumMatches compares fileSum with every SHA-256 candidate the
+// list has for asset. found is false when the list does not name the asset
+// (installing unverified is the caller's choice); matched is false when it
+// names the asset but none of the candidates is the file's hash.
+func toolboxChecksumMatches(fileSum, list, asset string, single bool) (found, matched bool) {
+	wants := toolboxChecksumSums(list, asset, single)
+	if len(wants) == 0 {
+		return false, false
+	}
+	for _, want := range wants {
+		if strings.EqualFold(fileSum, want) {
+			return true, true
+		}
+	}
+	return true, false
 }
 
 // toolboxFetchSmall downloads a small text file (a checksum list) from GitHub.
@@ -512,11 +596,11 @@ func toolboxVerifyDownload(ctx context.Context, assets []releaseAsset, asset, fi
 // file lists for asset. verified is false (with no error) when the list does
 // not mention the asset; a different value is an error.
 func toolboxMatchChecksum(fileSum, list, asset string, single bool) (bool, error) {
-	want, ok := toolboxParseChecksum(list, asset, single)
-	if !ok {
+	found, matched := toolboxChecksumMatches(fileSum, list, asset, single)
+	if !found {
 		return false, nil
 	}
-	if !strings.EqualFold(fileSum, want) {
+	if !matched {
 		return false, fmt.Errorf("the download does not match the SHA-256 the project publishes for %s", asset)
 	}
 	return true, nil

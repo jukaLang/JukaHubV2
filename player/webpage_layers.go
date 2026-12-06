@@ -1,7 +1,5 @@
 package main
 
-
-
 // webpage_layers.go — the reader's layering engine: which boxes leave the
 
 // flow, how they stack, and the order a page is painted in.
@@ -128,23 +126,14 @@ package main
 
 //     tap goes to the topmost one.
 
-
-
 import (
-
 	"math"
 
-		"sort"
+	"sort"
 	"strings"
-	"unsafe"
-
-
 
 	"github.com/veandco/go-sdl2/sdl"
-
 )
-
-
 
 // Where a layer goes in the paint order (webFloat.Phase).
 
@@ -171,10 +160,7 @@ const (
 	// under its text, its pictures and every positioned layer.
 
 	webLayerFloat
-
 )
-
-
 
 // How a position: fixed layer holds to the screen (webFloat.Pin).
 
@@ -195,10 +181,7 @@ const (
 	// webPinCenter: centred in the view's height (inset: 0; margin: auto).
 
 	webPinCenter
-
 )
-
-
 
 const (
 
@@ -231,22 +214,15 @@ const (
 	// flow, as they used to.
 
 	webMaxPositioned = 2000
-
 )
-
-
 
 // webStaticPos is a layer's static position in page coordinates: where its
 
 // root would have started in the flow, and that flow column's left edge.
 
 type webStaticPos struct {
-
 	X, Y int32
-
 }
-
-
 
 // webStickyInfo is one position: sticky element as the parser saw it: its
 
@@ -257,16 +233,15 @@ type webStaticPos struct {
 // place in the document.
 
 type webStickyInfo struct {
+	style webStyle
 
-	style    webStyle
+	rootBox int
 
-	rootBox  int
-
-	lastBox  int
+	lastBox int
 
 	limitBox int
 
-	seq      int
+	seq int
 
 	// key is the bar's stacking key: the stacking contexts around it, then
 
@@ -277,10 +252,7 @@ type webStickyInfo struct {
 	// z-index: 50 does not lift it over a z-index: 2 panel beside the card.
 
 	key webStackKey
-
 }
-
-
 
 // webPositionedInfo is one relatively positioned element of the flow: its
 
@@ -293,16 +265,12 @@ type webStickyInfo struct {
 // it overlaps — which is where layout lifts it (webLiftPositioned).
 
 type webPositionedInfo struct {
-
 	rootBox int
 
 	lastBox int
 
-	key     webStackKey
-
+	key webStackKey
 }
-
-
 
 // webSuspendedLine is the paragraph an absolutely positioned inline element
 
@@ -315,46 +283,38 @@ type webPositionedInfo struct {
 // the line's, not the layer's.
 
 type webSuspendedLine struct {
+	current *webBlock
 
-	current          *webBlock
+	space bool
 
-	space            bool
+	inlineGroup int
 
-	inlineGroup      int
-
-	pendingLead      float64
+	pendingLead float64
 
 	pendingChipStart float64
 
-	pendingChip      bool
+	pendingChip bool
 
-	pendingOpens     bool
+	pendingOpens bool
 
-	pendingB         string
+	pendingB string
 
-	pendingBStyle    webStyle
+	pendingBStyle webStyle
 
 	hasPendingBStyle bool
 
-	flushes          int
-
+	flushes int
 }
-
-
 
 // webStackLevel is one participant in a stacking order: a z-index and a
 
 // place in the document (the element's parser sequence).
 
 type webStackLevel struct {
-
-	z     int
+	z int
 
 	order int
-
 }
-
-
 
 // webStackKey orders layers the way nested stacking contexts do. Level 0 is
 
@@ -367,14 +327,10 @@ type webStackLevel struct {
 // kept, then the layer itself.
 
 type webStackKey struct {
-
 	levels [3]webStackLevel
 
-	n      int
-
+	n int
 }
-
-
 
 // webFreeStackKey is the key of a box outside every stacking context.
 
@@ -387,8 +343,6 @@ func webFreeStackKey(z, order int) webStackKey {
 	return k
 
 }
-
-
 
 // less reports whether a is painted before (under) b.
 
@@ -414,8 +368,6 @@ func (a webStackKey) less(b webStackKey) bool {
 
 }
 
-
-
 // webLayerPhaseFor picks a positioned layer's paint pass from its key and its
 
 // own z-index.
@@ -438,8 +390,6 @@ func webLayerPhaseFor(key webStackKey, z int) uint8 {
 
 }
 
-
-
 // webLayerInfo is what the parser knows about one positioned subtree when
 
 // its root opens: the root's style (insets, width, z-index, translate), how
@@ -449,16 +399,15 @@ func webLayerPhaseFor(key webStackKey, z int) uint8 {
 // its stacking key. Blocks inside carry the layer's number (webBlock.Layer).
 
 type webLayerInfo struct {
-
-	style      webStyle
+	style webStyle
 
 	outerBoxes int
 
-	outerFlex  int
+	outerFlex int
 
-	rootBox    int
+	rootBox int
 
-	key        webStackKey
+	key webStackKey
 
 	// flexGroup is the flex or grid container the root itself opens (0 when
 
@@ -478,29 +427,22 @@ type webLayerInfo struct {
 
 	parent int
 
-	depth  int
-
+	depth int
 }
-
-
 
 // webLayerGroup is the blocks of one layer, in document order. layer is 0 for
 
 // a lone positioned block that opened no layer (see webMaxLayers).
 
 type webLayerGroup struct {
-
-	layer  int
+	layer int
 
 	blocks []webBlock
 
 	// nested are the layers inside this one (webLayerInfo.parent).
 
 	nested []webLayerGroup
-
 }
-
-
 
 // webMaxLayerDepth bounds how deep positioned boxes nest as layers of their
 
@@ -510,11 +452,7 @@ type webLayerGroup struct {
 
 const webMaxLayerDepth = 4
 
-
-
 // --- Parser ------------------------------------------------------------------
-
-
 
 // webStyleIsAnchor reports an element the absolutely positioned boxes inside
 
@@ -533,8 +471,6 @@ func webStyleIsAnchor(st *webStyle) bool {
 	return st.Position != webPositionStatic || st.Sticky || st.ContainsBlock
 
 }
-
-
 
 // webStackingContext reports an element whose box starts a stacking context
 
@@ -578,8 +514,6 @@ func webStackingContext(st, parent *webStyle) bool {
 
 }
 
-
-
 // webLayerBlockLevel mirrors startTag's choice of a block push.
 
 func webLayerBlockLevel(name string, st *webStyle) bool {
@@ -605,8 +539,6 @@ func webLayerBlockLevel(name string, st *webStyle) bool {
 	return (webBlockElement(name) && !st.DisplayInline) || st.DisplayBlock || st.Display >= webDisplayTable
 
 }
-
-
 
 // webLayerHiddenBlock reports a positioned block a browser shows nothing of:
 
@@ -657,8 +589,6 @@ func webLayerHiddenBlock(name string, st *webStyle) bool {
 	return (tiny(st.Width) && tiny(st.Height)) || (clipped && (tiny(st.Width) || tiny(st.Height)))
 
 }
-
-
 
 // webOffCanvas reports a positioned box parked wholly off the screen until a
 
@@ -734,8 +664,6 @@ func webOffCanvas(st *webStyle) bool {
 
 }
 
-
-
 // webLayerCoversScreen reports a box that would cover most of the screen: a
 
 // modal backdrop, a cookie wall, an app shell (inset: 0, or most of the
@@ -753,8 +681,6 @@ func webLayerCoversScreen(st *webStyle) bool {
 	return tall && wide
 
 }
-
-
 
 // wantsLayer decides whether an absolutely or fixed positioned block opens a
 
@@ -828,8 +754,6 @@ func (p *webParser) wantsLayer(style *webStyle) bool {
 
 }
 
-
-
 // openLayerIn returns the layer the first n open elements put new blocks in:
 
 // the innermost positioned subtree among them, or 0 for the flow.
@@ -850,8 +774,6 @@ func (p *webParser) openLayerIn(n int) int {
 
 }
 
-
-
 // layerDepthIn is how many layers nest at the first n open elements.
 
 func (p *webParser) layerDepthIn(n int) int {
@@ -865,8 +787,6 @@ func (p *webParser) layerDepthIn(n int) int {
 	return 0
 
 }
-
-
 
 // blockFrameSeq is the parser sequence of the element a new block takes its
 
@@ -887,8 +807,6 @@ func (p *webParser) blockFrameSeq() int {
 	return 0
 
 }
-
-
 
 // newLayer records a positioned subtree whose root is about to be pushed with
 
@@ -911,8 +829,6 @@ func (p *webParser) newLayer(style webStyle, boxID, seq int) int {
 	return len(p.doc.Layers)
 
 }
-
-
 
 // stackKey is the stacking key of an element about to be pushed with
 
@@ -971,8 +887,6 @@ func (p *webParser) stackKey(style webStyle, seq int) webStackKey {
 	return key
 
 }
-
-
 
 // detachesInlineLayer reports an absolutely or fixed positioned inline element
 
@@ -1086,8 +1000,6 @@ func (p *webParser) detachesInlineLayer(name string, st *webStyle) bool {
 
 }
 
-
-
 // detachInlineLayer opens a detachesInlineLayer element as a layer without
 
 // ending the line it sits in: the paragraph is set aside, the element's own
@@ -1109,7 +1021,6 @@ func (p *webParser) detachInlineLayer(el webElement, style webStyle, attrs strin
 		pendingB: p.pendingB, pendingBStyle: p.pendingBStyle, hasPendingBStyle: p.hasPendingBStyle,
 
 		flushes: p.lineFlushes,
-
 	}
 
 	p.current, p.space, p.inlineGroup = nil, false, 0
@@ -1129,8 +1040,6 @@ func (p *webParser) detachInlineLayer(el webElement, style webStyle, attrs strin
 	}
 
 }
-
-
 
 // resumeDetachedAbove finishes the detached layers open above stack index i
 
@@ -1156,8 +1065,6 @@ func (p *webParser) resumeDetachedAbove(i int) {
 
 }
 
-
-
 // resumeLine puts back the paragraph a detached layer set aside. The layer's
 
 // own last block has been flushed already.
@@ -1181,8 +1088,6 @@ func (p *webParser) resumeLine(s *webSuspendedLine) {
 	p.lineFlushes = s.flushes
 
 }
-
-
 
 // webStackingProperty reports a declaration that makes its element a stacking
 
@@ -1288,8 +1193,6 @@ func webStackingProperty(name, value string) bool {
 
 }
 
-
-
 // webContainingBlockProperty reports a declaration that makes its element the
 
 // containing block of the absolutely and fixed positioned boxes inside it,
@@ -1380,8 +1283,6 @@ func webContainingBlockProperty(name, value string) bool {
 
 }
 
-
-
 // layerMarker leaves an empty block in the flow where a layer's root is about
 
 // to open: layout records its place as the layer's static position, which a
@@ -1442,8 +1343,6 @@ func (p *webParser) layerMarker(layer, seq int) {
 
 }
 
-
-
 // newStickyRoot records a position: sticky element about to be pushed with
 
 // box boxID: its subtree is pinned as one bar once laid out. The box it may
@@ -1497,14 +1396,11 @@ func (p *webParser) newStickyRoot(style webStyle, boxID, seq int) int {
 		style: style, rootBox: boxID, limitBox: limit, seq: seq,
 
 		key: p.stackKey(style, seq),
-
 	})
 
 	return len(p.doc.Stickies)
 
 }
-
-
 
 // layerSpacer gives a positioned container whose every child left the flow a
 
@@ -1648,8 +1544,6 @@ func (p *webParser) layerSpacer(i int) {
 
 }
 
-
-
 // webBlockOutsideFlow reports a block that takes no line of its container's
 
 // flow although it opened no layer: a positioned block whose own text stayed
@@ -1672,11 +1566,7 @@ func webBlockOutsideFlow(b *webBlock) bool {
 
 }
 
-
-
 // --- Layout ------------------------------------------------------------------
-
-
 
 // layoutLayers lays out every positioned subtree and parks it in the layer
 
@@ -1774,8 +1664,6 @@ func (l *webLayouter) layoutLayers(blocks []webBlock, padX, contentW int32) {
 
 }
 
-
-
 // nestLayerGroups puts each layer's group inside the group of the layer it
 
 // sits in (webLayerInfo.parent), so it is laid out in that layer's pass; a
@@ -1855,8 +1743,6 @@ func (l *webLayouter) nestLayerGroups(groups []webLayerGroup, index map[int]int)
 	return out
 
 }
-
-
 
 // layoutLayer measures one positioned subtree (or one lone positioned block),
 
@@ -1968,8 +1854,6 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 
 	}
 
-
-
 	// The layer's width: authored, stretched between two insets, or shrunk
 
 	// to its widest line within the room its inset leaves.
@@ -2063,8 +1947,6 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 	}
 
 	w = min32(max32(w, 1), pageW)
-
-
 
 	// The subtree is laid out at that width, as ordinary flow inside the
 
@@ -2225,7 +2107,6 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 		spaceWidths: l.spaceWidths, sanitized: l.sanitized,
 
 		containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan),
-
 	}
 
 	if layered {
@@ -2314,8 +2195,6 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 
 	}
 
-
-
 	// Percentage insets resolve against the containing block (a fixed box's
 
 	// vertical ones against the screen), and translate() moves the box by
@@ -2366,8 +2245,6 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 
 	}
 
-
-
 	// A fixed layer holds to the screen: at its top or bottom inset, centred
 
 	// by auto margins, or (without insets) at its static place at scroll 0.
@@ -2405,8 +2282,6 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 		}
 
 	}
-
-
 
 	x := anchor.X
 
@@ -2520,8 +2395,6 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 
 	}
 
-
-
 	f := webFloat{
 
 		Z: st.ZIndex, X: x, Y: y, H: h, W: w, Pin: pin, Bottom: bottom,
@@ -2531,7 +2404,6 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 		Rows: sub.Rows, Rects: sub.Rects, Backgrounds: sub.Backgrounds,
 
 		Images: sub.Images, Videos: sub.Videos,
-
 	}
 
 	if hasClip && pin == webPinNone {
@@ -2618,8 +2490,6 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 
 }
 
-
-
 // webViewHeightPx is the height of the screen the page is read on, in layout
 
 // pixels: what a fixed box's percentages and vh units resolve against.
@@ -2635,8 +2505,6 @@ func webViewHeightPx(scale float64, fallback int32) int32 {
 	return fallback
 
 }
-
-
 
 // layerAnchor finds a layer's containing block: the laid-out rectangle of
 
@@ -2714,8 +2582,6 @@ func (l *webLayouter) layerAnchor(first webBlock, info webLayerInfo, padX, conte
 
 }
 
-
-
 // containmentAnchor is the innermost ancestor box that holds a fixed layer
 
 // through containment (webStyle.ContainsBlock): the transformed, filtered or
@@ -2753,8 +2619,6 @@ func (l *webLayouter) containmentAnchor(first webBlock, info webLayerInfo) (sdl.
 	return sdl.Rect{}, 0, false
 
 }
-
-
 
 // layerClip is the overflow clip of a layer whose containing block is the
 
@@ -2826,8 +2690,6 @@ func (l *webLayouter) layerClip(boxes []int, anchor int, anchorRect sdl.Rect) (s
 
 }
 
-
-
 // webLayerExtent is how far a measured layer reaches below its top: its rows,
 
 // and any surface, picture or play card past them.
@@ -2871,8 +2733,6 @@ func webLayerExtent(sub *webLayout) int32 {
 	return h
 
 }
-
-
 
 // webStretchLayerSurface grows a layer measured `from` pixels tall to `to`:
 
@@ -2936,8 +2796,6 @@ func webStretchLayerSurface(sub *webLayout, rootBox int, from, to int32) {
 
 }
 
-
-
 // webRectsOverlap reports whether two rectangles share any area.
 
 func webRectsOverlap(a, b sdl.Rect) bool {
@@ -2945,8 +2803,6 @@ func webRectsOverlap(a, b sdl.Rect) bool {
 	return a.X < b.X+b.W && b.X < a.X+a.W && a.Y < b.Y+b.H && b.Y < a.Y+a.H
 
 }
-
-
 
 // webBoxesHave reports whether a chain of box IDs contains id.
 
@@ -2965,8 +2821,6 @@ func webBoxesHave(boxes []int, id int) bool {
 	return false
 
 }
-
-
 
 // webSortPaintOrder puts a layout's surfaces in CSS paint order: by z-index,
 
@@ -3016,8 +2870,6 @@ func webSortPaintOrder(layout *webLayout) {
 
 }
 
-
-
 // webPaintTree is a paint's place in tree order: its box's own surface, or
 
 // the content painted inside that box.
@@ -3033,8 +2885,6 @@ func webPaintTree(box int, inner bool) int {
 	return box * 2
 
 }
-
-
 
 // webCollectStickies builds the pinned copy of every sticky element once the
 
@@ -3133,21 +2983,19 @@ func webCollectStickies(d *webDocument, layout *webLayout, l *webLayouter) {
 	}
 
 	type stickyAcc struct {
+		rows []webRow
 
-		rows       []webRow
+		rects []webRect
 
-		rects      []webRect
+		bgs []webBackgroundPaint
 
-		bgs        []webBackgroundPaint
-
-		images     []webImagePos
+		images []webImagePos
 
 		minX, minY int32
 
 		maxX, maxY int32
 
-		seen       bool
-
+		seen bool
 	}
 
 	accs := make([]stickyAcc, n)
@@ -3409,7 +3257,6 @@ func webCollectStickies(d *webDocument, layout *webLayout, l *webLayouter) {
 			Z: s.style.ZIndex, Y: top, H: a.maxY - top, W: a.maxX - a.minX,
 
 			Phase: webLayerPhaseFor(s.key, s.style.ZIndex), Key: s.key, LimitBox: s.limitBox, Root: s.rootBox,
-
 		}
 
 		// Rows from the bar's layers came after its own: the painter walks
@@ -3524,8 +3371,6 @@ func webCollectStickies(d *webDocument, layout *webLayout, l *webLayouter) {
 
 }
 
-
-
 // webLiftPositioned paints the relatively positioned elements of the flow
 
 // where CSS stacks them. A browser paints a positioned element with
@@ -3561,11 +3406,9 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 	}
 
 	type over struct {
-
 		rect sdl.Rect
 
-		key  webStackKey
-
+		key webStackKey
 	}
 
 	var layers []over
@@ -3691,11 +3534,9 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 	// Each element's extent on the page, its nested elements' included.
 
 	type extent struct {
-
 		minX, minY, maxX, maxY int32
 
-		seen                   bool
-
+		seen bool
 	}
 
 	ext := make([]extent, n)
@@ -3881,7 +3722,6 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 			Phase: webLayerAbove, Key: key, Z: key.levels[key.n-1].z, Lift: true,
 
 			Root: d.Positioned[root].rootBox,
-
 		}
 
 		floats[root] = f
@@ -4216,8 +4056,6 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 
 }
 
-
-
 // webIntsHave reports whether a short list of ints contains v.
 
 func webIntsHave(list []int, v int) bool {
@@ -4236,11 +4074,7 @@ func webIntsHave(list []int, v int) bool {
 
 }
 
-
-
 // --- Paint -------------------------------------------------------------------
-
-
 
 // paintRuns is webLayout.paintRuns for a layer's own rows. strip drops the
 
@@ -4286,8 +4120,6 @@ func (f *webFloat) paintRuns(i int, strip bool) []webPaintRun {
 
 }
 
-
-
 // drawWebLayerPhase paints the layers of one pass (negative z-index layers,
 
 // or the floats) at the page's current scroll.
@@ -4305,8 +4137,6 @@ func drawWebLayerPhase(r *sdl.Renderer, config *Config, doc *webDocument, layout
 	}
 
 }
-
-
 
 // drawWebTopLayers paints what sits over the flow — positioned layers and
 
@@ -4372,8 +4202,6 @@ func drawWebTopLayers(r *sdl.Renderer, config *Config, doc *webDocument, layout 
 
 }
 
-
-
 // webLayerTop is where a layer's top edge is on screen: at its page place
 
 // moved by the scroll, or — pinned to the screen — at its place in the view
@@ -4402,8 +4230,6 @@ func webLayerTop(f *webFloat, view sdl.Rect, offset int32) int32 {
 
 }
 
-
-
 // webPinnedHitRect is a pinned layer's hit (webLinkHit.Pinned) on screen:
 
 // view is the page's rectangle there. ok is false for any other hit.
@@ -4422,8 +4248,6 @@ func webPinnedHitRect(layout *webLayout, hit webLinkHit, view sdl.Rect) (sdl.Rec
 
 }
 
-
-
 // drawWebFloatLayer paints one positioned layer or float at its page place
 
 // (or its place on the screen when pinned), inside its containing block's
@@ -4431,6 +4255,14 @@ func webPinnedHitRect(layout *webLayout, hit webLinkHit, view sdl.Rect) (sdl.Rec
 // clip when it has one.
 
 func drawWebFloatLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, rect sdl.Rect, f *webFloat, offset int32) {
+
+	if f.GroupOf > 0 {
+
+		// Painted into its opacity group's target, which composites once.
+
+		return
+
+	}
 
 	top := webLayerTop(f, rect, offset)
 
@@ -4448,104 +4280,126 @@ func drawWebFloatLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout
 
 	}
 
-	// Opacity compositing group: render the layer's subtree at full opacity
+	// An `opacity` below 1 fades the element as one group: its whole subtree is
+	// painted at full opacity into a render target and that target composited
+	// once at the group's alpha, so two overlapping children do not fade twice
+	// (webpage.go unbakes the group alpha from their colours for this).
+	if f.HasGroupOpacity && f.GroupOpacity < 0.999 {
 
-	// into a render target, then composite it once with the group alpha.
+		self := 0
 
-		if f.HasGroupOpacity && f.GroupOpacity < 0.999 {
-		webTiles.failed = true
-		println("ENTER texture path", f.Root, f.HasGroupOpacity)
-		w := f.W
+		for i := range layout.Floats {
 
-		hh := f.H
+			if &layout.Floats[i] == f {
 
-		if w <= 0 {
+				self = i
 
-			w = rect.W
-
-		}
-
-		if hh <= 0 {
-
-			hh = int32(len(f.Rows)) * layout.RowH
-
-		}
-
-		if w <= 0 || hh <= 0 {
-
-			w = 1
-
-			hh = 1
-
-		}
-
-		tex, err := r.CreateTexture(sdl.PIXELFORMAT_ARGB8888, sdl.TEXTUREACCESS_TARGET, w, hh)
-
-		if err == nil && tex != nil {
-
-			_ = tex.SetBlendMode(sdl.BLENDMODE_BLEND)
-
-										prev := r.GetRenderTarget()
-				if err := r.SetRenderTarget(tex); err == nil {
-
-								_ = r.SetDrawColor(0, 0, 0, 0)
-				_ = r.Clear()
-				_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-				// Paint the layer at full opacity into float-local coords.
-								lf := *f
-				lf.X = 0
-				println("PAINT float", f.Root, "bgs", len(lf.Backgrounds), "rects", len(lf.Rects), "rows", len(lf.Rows), "W", lf.W, "H", lf.H)
-				renderWithClip(r, 0, 0, w, hh, func(rr *sdl.Renderer) {
-					drawWebLayer(rr, config, doc, layout, sdl.Rect{X: 0, Y: 0, W: w, H: hh}, &lf, 0, false)
-				})
-				px2 := make([]byte, w*hh*4)
-				_ = r.ReadPixels(nil, sdl.PIXELFORMAT_ARGB8888, unsafe.Pointer(&px2[0]), int(w*4))
-				nz := 0
-				for i := 0; i < len(px2); i += 4 {
-					if px2[i+3] > 0 { nz++ }
-				}
-				println("TEX nz", nz, "of", w*hh)
-
-												_ = r.SetRenderTarget(prev)
-				_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-
-				// Composite the texture once with the group alpha.
-
-				alpha := uint8(math.Round(f.GroupOpacity * 255))
-
-				_ = tex.SetAlphaMod(alpha)
-
-								restore := webClipPaint(r, rect, f.Clip, f.HasClip, rect.X, rect.Y-offset)
-				dst := sdl.Rect{X: 0, Y: 0, W: w, H: hh}
-				cr := r.GetClipRect()
-				vp := r.GetViewport()
-				println("CLIP", cr.X, cr.Y, cr.W, cr.H, "VP", vp.X, vp.Y, vp.W, vp.H, "dst", dst.X, dst.Y, "targetNil", r.GetRenderTarget() == nil)
-				_ = r.Copy(tex, nil, &dst)
-				r.Present()
-				px := make([]byte, 4)
-				_ = r.ReadPixels(&sdl.Rect{X: 100, Y: 100, W: 1, H: 1}, sdl.PIXELFORMAT_ARGB8888, unsafe.Pointer(&px[0]), 4)
-				println("IMMEDIATE (100,100):", px[0], px[1], px[2], px[3])
-				restore()
-				tex.Destroy()
-				return
+				break
 
 			}
 
-			// Fall through to normal paint if texture creation failed.
+		}
+
+		if drawWebLayerGroup(r, config, doc, layout, rect, f, top, self) {
+
+			return
 
 		}
 
 	}
-
 	restore := webClipPaint(r, rect, f.Clip, f.HasClip, rect.X, rect.Y-offset)
-
 	drawWebLayer(r, config, doc, layout, rect, f, top, false)
-
 	restore()
-
 }
 
-
+// drawWebLayerGroup paints a layer's subtree at full opacity into a render
+// target the size of the layer, then composites that target once at the
+// group's alpha, at the layer's place on the page. It reports whether it could:
+// without a render target (or when one cannot be made) the caller paints the
+// layer directly, faded per primitive — the old behaviour, which double-fades
+// overlaps but draws everything.
+func drawWebLayerGroup(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, rect sdl.Rect, f *webFloat, top int32, self int) bool {
+	if r == nil || !r.RenderTargetSupported() {
+		return false
+	}
+	w, h := f.W, f.H
+	if w <= 0 {
+		w = rect.W
+	}
+	if h <= 0 {
+		h = int32(len(f.Rows)) * layout.RowH
+	}
+	if w <= 0 || h <= 0 {
+		return false
+	}
+	// The layers nested in the group paint into the same target, so the
+	// target covers the group and everything it holds.
+	x0, y0, x1, y1 := int32(0), int32(0), w, h
+	for i := range layout.Floats {
+		c := &layout.Floats[i]
+		if c.GroupOf != self+1 {
+			continue
+		}
+		x0 = min(x0, c.X-f.X)
+		y0 = min(y0, c.Y-f.Y)
+		x1 = max(x1, c.X-f.X+c.W)
+		y1 = max(y1, c.Y-f.Y+c.H)
+	}
+	w, h = x1-x0, y1-y0
+	tex, err := r.CreateTexture(sdl.PIXELFORMAT_ARGB8888, sdl.TEXTUREACCESS_TARGET, w, h)
+	if err != nil || tex == nil {
+		return false
+	}
+	defer tex.Destroy()
+	_ = tex.SetBlendMode(sdl.BLENDMODE_BLEND)
+	// The layer paints in its own coordinates: the target's origin is the
+	// layer's top-left corner, whatever its place on the page.
+	local := *f
+	local.X = -x0
+	local.Clip, local.HasClip = sdl.Rect{}, false
+	prev := r.GetRenderTarget()
+	hadClip := r.IsClipEnabled()
+	clip := r.GetClipRect()
+	if err := r.SetRenderTarget(tex); err != nil {
+		return false
+	}
+	_ = r.SetDrawColor(0, 0, 0, 0)
+	_ = r.Clear()
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+	view := sdl.Rect{X: 0, Y: 0, W: w, H: h}
+	renderWithClip(r, view.X, view.Y, view.W, view.H, func(rr *sdl.Renderer) {
+		drawWebLayer(rr, config, doc, layout, view, &local, -y0, false)
+		for i := range layout.Floats {
+			c := &layout.Floats[i]
+			if c.GroupOf != self+1 {
+				continue
+			}
+			child := *c
+			child.X = c.X - f.X - x0
+			if child.HasClip {
+				child.Clip.X -= f.X + x0
+				child.Clip.Y -= f.Y + y0
+			}
+			restore := webClipPaint(rr, view, child.Clip, child.HasClip, 0, 0)
+			drawWebLayer(rr, config, doc, layout, view, &child, c.Y-f.Y-y0, false)
+			restore()
+		}
+	})
+	// The screen gets the renderer back whatever happened while it painted.
+	_ = r.SetRenderTarget(prev)
+	if hadClip {
+		_ = r.SetClipRect(&clip)
+	} else {
+		_ = r.SetClipRect(nil)
+	}
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+	// Composite the group once, at the layer's place on the page.
+	restore := webClipPaint(r, rect, f.Clip, f.HasClip, rect.X+f.X+x0, top+y0)
+	defer restore()
+	_ = tex.SetAlphaMod(uint8(math.Round(f.GroupOpacity * 255)))
+	dst := sdl.Rect{X: rect.X + f.X + x0, Y: top + y0, W: w, H: h}
+	return r.Copy(tex, nil, &dst) == nil
+}
 
 // drawWebStickyLayer paints a sticky bar's pinned copy once its place in the
 
@@ -4570,8 +4424,6 @@ func drawWebStickyLayer(r *sdl.Renderer, config *Config, doc *webDocument, layou
 	drawWebLayer(r, config, doc, layout, rect, f, top, true)
 
 }
-
-
 
 // webStickyPinnedTop is where a sticky bar's pinned copy goes on screen at
 
@@ -4643,11 +4495,7 @@ func webStickyPinnedTop(f *webFloat, rect sdl.Rect, offset int32) (int32, bool) 
 
 }
 
-
-
 // --- Hit testing -------------------------------------------------------------
-
-
 
 // collectWebLayerHits turns the links and form controls inside layers and
 
@@ -4705,9 +4553,9 @@ func collectWebLayerHits(layout *webLayout, seen map[string]bool) []webLinkHit {
 
 				run := row.Runs[i]
 
-				link := run.Control == nil && webHrefFollowable(run.Href)
+				link := run.Control == nil && !run.PointerEventsNone && webHrefFollowable(run.Href)
 
-				if run.Font == nil || run.Invisible || (!link && run.Control == nil) {
+				if run.Font == nil || run.Invisible || run.PointerEventsNone || (!link && run.Control == nil) {
 
 					i++
 
@@ -4825,12 +4673,11 @@ func collectWebLayerHits(layout *webLayout, seen map[string]bool) []webLinkHit {
 
 					Row: rowIdx,
 
-					X:   box.X, W: box.W, Box: box,
+					X: box.X, W: box.W, Box: box,
 
-					Text:  strings.Join(strings.Fields(label), " "),
+					Text: strings.Join(strings.Fields(label), " "),
 
 					Layer: true, Pinned: pinned,
-
 				}
 
 				if link {
@@ -4854,4 +4701,3 @@ func collectWebLayerHits(layout *webLayout, seen map[string]bool) []webLinkHit {
 	return hits
 
 }
-

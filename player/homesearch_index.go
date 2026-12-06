@@ -244,7 +244,7 @@ func homeSearchCatalog() []homeSearchEntry {
 		{title: "Report a bug", where: "Tools", icon: "bug", keys: "report bug feedback issue crash problem", open: bugrepOpenScreen},
 		{title: "Weather", where: "Tools", icon: "sun", keys: "weather forecast temperature rain", scene: "Weather"},
 		{title: "Alarm", where: "Clock", icon: "alarm", keys: "alarm alarms clock timer wake up", open: func(c *Config) { openAlarmScene(c) }},
-		{title: "Converter", where: "Tools", icon: "calculator", keys: "unit converter convert units calculator math", scene: "UnitConverter"},
+		{title: "Converter", where: "Tools", icon: "calculator", keys: "unit converter convert units calculator math length weight mass temperature volume speed time data area metric imperial", scene: "UnitConverter"},
 		{title: "Tickers", where: "Tools", icon: "list", keys: "tickers stocks crypto finance market prices", scene: "Tickers"},
 		{title: "Chat", where: "Apps", icon: "chat", keys: "chat messages ai assistant discord groq", scene: "Chat"},
 		{title: "Browser", where: "Apps", icon: "browser", keys: "browser web internet www website pages", open: openBrowserHome},

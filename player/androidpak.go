@@ -161,7 +161,7 @@ var androidPakMemInfoPath = "/proc/meminfo"
 var (
 	androidPakHeadroomMB = memHeadroomMB
 	androidPakFreeRoom   = func(ctx context.Context, needMB uint64) bool {
-		return memFreeEnsure(ctx, needMB, memFreeGame, "an Android game")
+		return memFreeEnsure(ctx, needMB, memFreeLaunch, "an Android game")
 	}
 )
 
@@ -281,10 +281,16 @@ func androidPakPreflightMB(floor int64) uint64 {
 // what is still missing afterwards is a refusal, with the exact numbers; an
 // unreadable or unparseable meminfo lets the launch proceed — this check must
 // never block a launch it cannot actually know about.
-func androidPakPreflight(apk string, libs androidPakLibs) error {
+//
+// anyway is the player's own answer to that refusal: the failure card's
+// "Launch anyway" (launchMemoryRetry, launch_errors.go) — carried as a
+// parameter of the start it belongs to, so it cannot outlive it — or
+// JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB=0 for a whole run. The numbers still go to
+// the log; the launch goes ahead.
+func androidPakPreflight(apk string, libs androidPakLibs, anyway bool) error {
 	// JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB=0 is the documented way past the
-	// check (the refusal below says so, docs/ANDROID.md too): the floor
-	// without the reserve still refused such a launch.
+	// check (docs/ANDROID.md): the floor without the reserve still refused
+	// such a launch.
 	reserve := androidPakHubReserveBytes()
 	if reserve == 0 {
 		return nil
@@ -302,6 +308,16 @@ func androidPakPreflight(apk string, libs androidPakLibs) error {
 	// and a handheld whose user turned on Extra memory (swap) must not be
 	// refused here for room it can actually get.
 	need := androidPakPreflightMB(floor)
+	if anyway {
+		// The player chose Launch anyway on the card this check refused: what
+		// the launch gives up is the hub's reserve, so a game that starts this
+		// short can stutter or end suddenly — their choice, made with the
+		// numbers in front of them. Nothing is freed again here: the launch's
+		// own hand-over (launchroom.go) does that a second later.
+		logInfo("mem", "launching an Android game anyway at the player's choice: %d MiB free, %d MiB wanted (staged %d MiB + runtime %d MiB + %d MiB for the hub)",
+			androidPakHeadroomMB(need), need, footprint>>20, androidPakRuntimeOverhead>>20, reserve>>20)
+		return nil
+	}
 	if androidPakHeadroomMB(need) >= need {
 		return nil // room already there: nothing is given up for it
 	}
@@ -318,8 +334,11 @@ func androidPakPreflight(apk string, libs androidPakLibs) error {
 	}
 	mib := func(n int64) string { return fmt.Sprintf("%d MiB", n>>20) }
 	// The floor is staged + runtime + reserve: the hub keeps the reserve, not
-	// the runtime's share a second time.
-	return withLaunchFailureKind(launchFailureMemory, fmt.Errorf("not enough free memory for this launch: %d MiB free, launch needs ~%s (staged %s + runtime %s, keeping %s for the hub itself) — JukaHub already freed what it could; free memory or set JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB=0 to launch anyway",
+	// the runtime's share a second time. The card this refusal opens turns it
+	// into a choice (launchMemoryRetry, launch_errors.go): a handheld player
+	// has no shell to set JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB in, and being left
+	// at the numbers with no way forward is not an answer.
+	return withLaunchFailureKind(launchFailureMemory, fmt.Errorf("not enough free memory for this launch: %d MiB free, launch needs ~%s (staged %s + runtime %s, keeping %s for the hub itself) — JukaHub already freed what it could; free memory and try again, or launch it anyway",
 		have, mib(floor), mib(footprint), mib(androidPakRuntimeOverhead), mib(reserve)))
 }
 

@@ -102,6 +102,36 @@ func padsDo(in int, src padsHeld, config *Config) {
 		padsBrowserDo(in)
 		return
 	}
+	// The tab bar is a band the D-pad stands on: Up from the first row of any
+	// page gets there, Left / Right pick a page, Down or A comes back. The
+	// grids keep every direction of their own, so nothing else moves.
+	if padsUI.band {
+		switch in {
+		case padsInLeft:
+			padsSwitchTab(padsInTabPrev)
+		case padsInRight:
+			padsSwitchTab(padsInTabNext)
+		case padsInTabPrev, padsInTabNext:
+			padsSwitchTab(in)
+		case padsInDown, padsInA, padsInSelect, padsInUp:
+			padsUI.band = false
+		case padsInPlay:
+			padsTogglePlay()
+		case padsInPrev, padsInNext, padsInX, padsInY:
+			// The tabs carry no bank, pattern or pad of their own.
+		case padsInBack, padsInB:
+			padsUI.band = false
+			padsWithEngine(func(p *padsProject, e *padsEngine) { e.stop() })
+			padsMaybeSave(true)
+			goBackScene(config)
+		}
+		return
+	}
+	if in == padsInUp && padsAtTop() {
+		padsUI.band = true
+		padsUI.painting = false
+		return
+	}
 	if padsUI.tab == padsTabPlay && padsUI.drum {
 		switch in {
 		case padsInPlay:
@@ -125,6 +155,7 @@ func padsDo(in int, src padsHeld, config *Config) {
 	}
 	switch in {
 	case padsInBack, padsInB:
+		padsUI.band = false
 		padsWithEngine(func(p *padsProject, e *padsEngine) { e.stop() })
 		padsMaybeSave(true)
 		goBackScene(config)
@@ -154,6 +185,9 @@ func padsDo(in int, src padsHeld, config *Config) {
 		}
 		padsUI.bank = padsUI.pad / padsPerBank
 		padsUI.cur = padsUI.pad % padsPerBank
+		// A pad can have fewer settings than the last one: keep the cursor on
+		// a row that exists, so the next Up is the way out to the tabs.
+		padsUI.padRow = padsClampInt(padsUI.padRow, 0, len(padsPadRows(padsUI.pad))-1)
 	case padsTabSong:
 		padsDoSong(in)
 	case padsTabFX:
@@ -191,6 +225,36 @@ func padsSwitchTab(in int) {
 	if padsUI.tab == padsTabBeat {
 		padsUI.row = padsUI.cur
 	}
+}
+
+// padsAtTop reports whether the D-pad's cursor on the page on show stands on
+// its first row, where Up leaves the grid for the tab bar.
+func padsAtTop() bool {
+	// Finger drumming gives the D-pad to the pads, Up included.
+	if padsUI.tab == padsTabPlay && padsUI.drum {
+		return false
+	}
+	switch padsUI.tab {
+	case padsTabPlay, padsTabBeat:
+		// Up climbs the banks first and leaves them from the first one, so
+		// a bank above it keeps the way up it always had.
+		if padsUI.bank != 0 {
+			return false
+		}
+		if padsUI.tab == padsTabPlay {
+			return padsUI.cur/4 == 0
+		}
+		return padsUI.row == 0
+	case padsTabPad:
+		return padsUI.padRow == 0
+	case padsTabSong:
+		return padsUI.songRow == 0
+	case padsTabFX:
+		return padsUI.fxRow == 0
+	case padsTabMix:
+		return padsUI.mixRow == 0
+	}
+	return false
 }
 
 // padsDoPlay is the Play page outside finger drumming.
@@ -606,6 +670,10 @@ func (padsScene) handleKey(e *sdl.KeyboardEvent, c *Config) bool {
 	if e.Repeat != 0 && padsUI.tab == padsTabPlay && padsUI.drum {
 		return true
 	}
+	// The press that reached the tab bar was the move: holding keeps it there.
+	if e.Repeat != 0 && padsUI.band {
+		return true
+	}
 	src := padsHeld{}
 	if in == padsInA {
 		sc := int(e.Keysym.Scancode)
@@ -629,6 +697,9 @@ func (padsScene) handleController(e *sdl.ControllerButtonEvent, c *Config) bool 
 		if in != padsInUp && in != padsInDown && in != padsInLeft && in != padsInRight {
 			return true
 		}
+		if padsUI.band {
+			return true
+		}
 	}
 	src := padsHeld{}
 	if e.Which != padRepeatWhich {
@@ -642,6 +713,10 @@ func (padsScene) handleController(e *sdl.ControllerButtonEvent, c *Config) bool 
 func padsFooterHints() []FooterHint {
 	play := FooterHint{Button: "Start / Space", Label: "Play / Stop"}
 	tabs := FooterHint{Button: "L1/R1 / Tab", Label: "Page"}
+	if padsAtTop() {
+		// Up is a way to the pages from the first row (and first bank) only.
+		tabs.Button = "L1/R1 / ↑"
+	}
 	back := FooterHint{Button: "B", Label: "Back"}
 	if padsUI.br.open {
 		return []FooterHint{
@@ -649,6 +724,13 @@ func padsFooterHints() []FooterHint {
 			{Button: "Y", Label: "Listen"},
 			{Button: "Left/Right", Label: "Page"},
 			{Button: "B", Label: "Up / Close"},
+		}
+	}
+	if padsUI.band {
+		return []FooterHint{
+			{Button: "← →", Label: "Page"},
+			{Button: "↓ / A", Label: "Back to the pads"},
+			play, back,
 		}
 	}
 	switch padsUI.tab {
@@ -719,6 +801,11 @@ func padsFooterHints() []FooterHint {
 // renderPads draws the page.
 func renderPads(renderer *sdl.Renderer, config *Config) {
 	padsEnsureLoaded()
+	// Coming back to the page after another screen starts on the pads, not on
+	// whichever band the D-pad was left on.
+	if last := padsLastSeen.Load(); last != 0 && time.Since(time.Unix(0, last)) > padsIdleStop {
+		padsUI.band = false
+	}
 	padsTouch()
 	padsPollHeld()
 	if padsUI.painting && !padsAHeld() {
@@ -798,6 +885,9 @@ func padsDrawTabs(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect s
 		if i == padsUI.tab {
 			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, r.H/2, WithAlpha(glassAccent(), 210))
 			ink = ColorIconDark
+			if padsUI.band {
+				drawGlassFocusHalo(renderer, r)
+			}
 		} else {
 			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, r.H/2, glassFill())
 			strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, r.H/2, 1, glassEdge())

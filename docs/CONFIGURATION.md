@@ -805,7 +805,8 @@ RetroArch override, and the consoles whose Roms folder it found or made
 the setting on again). See
 [GAME_LIBRARY.md](GAME_LIBRARY.md#gamecube-and-wii-on-the-handheld).
 
-`gamecubeSpeed` (`"auto"`/`"fastest"`/`"fast"`/`"own"`, default `"auto"`) is
+`gamecubeSpeed` (`"auto"`/`"extreme"`/`"fastest"`/`"fast"`/`"own"`, default
+`"auto"`) is
 Settings → Games & emulators → **GameCube speed**: the Dolphin settings each
 launch gets, written for that launch and put back when RetroArch exits.
 `fast` sets dual core, background shaders, native resolution, no duplicate
@@ -814,7 +815,7 @@ resolution (`dolphin_efb_scaled_copy` off), the fastest texture cache
 (`dolphin_texture_cache_accuracy`), frame timing slept on the timer instead of
 spun on the core (`dolphin_precision_frame_timing` off), and no run-ahead,
 preemptive frames or rewind; `fastest` adds skipped EFB reads
-(`dolphin_efb_access_enable` off), VI Skip (`dolphin_vi_skip`), fog off
+(`dolphin_efb_access_enable` off), fog off
 (`dolphin_disable_fog`), EFB format changes not emulated
 (`dolphin_efb_emulate_format_changes` off), GPU texture decoding, Immediate XFB,
 Disable EFB to VRAM,
@@ -822,8 +823,32 @@ nearest texture filtering (`dolphin_force_texture_filtering_mode`), deferred
 EFB invalidations (`dolphin_efb_access_defer_invalidation`), async audio
 (`dolphin_call_back_audio_method`), fast disc transfer
 (`dolphin_fast_disc_speed`), rush frame presentation
-(`dolphin_rush_presentation`) and vsync off; `own` writes nothing; `auto` is
-`fastest` on every model. Dolphin's own defaults already skip the CPU's
+(`dolphin_rush_presentation`) and vsync off; `extreme` adds everything Fastest
+does and the last CPU lever of the core's own table that still lets a game
+boot — the emulated GameCube CPU at 80% of its clock
+(`dolphin_cpu_clock_rate` `0.80`, a fifth fewer emulated cycles; 50% is not
+written because it stalls boot sequences that count cycles, and the CPU clock
+row still overrides it) — plus the core's own on-screen messages off
+(`dolphin_osd_enabled`) and RetroArch no longer pacing itself on the audio
+clock (`audio_sync` off); `own` writes nothing; `auto` is `extreme` on the
+A133P (Smart Pro, Brick, Brick Pro, Hammer) and `fastest` on the A523 (Smart
+Pro S). **No level writes Dolphin's VI Skip** (`dolphin_vi_skip`): the core
+skips VI updates whenever it is more than 20 ms behind
+(`CoreTiming.cpp`'s `UpdateVISkip`/`GetVISkip` at the commit
+`player/testdata/coreoptions.json` pins), and a GameCube game on this chip runs
+at about 1.9 FPS — a 535 ms frame — so it would skip every frame's VI update,
+the update a boot sequence waits on. That is the intro-screen stop the levels
+used to ship, so Automatic leaves the option at Dolphin's own off and only the
+`gamecubeFrameskip` row's **On** turns it on. Every level that changes anything
+also writes `dolphin_cpu_core = "4"` (JITARM64, which is the core's own default
+on aarch64): the core's other two CPU cores are interpreters, and a card whose
+options file was left at one of them would run the game at interpreter speed for
+no picture gain. The reading to quote for a title is JukaHub's own: every
+GameCube start times RetroArch's command port (one answer per emulated frame)
+and leaves the result in `data/shader-speed.json` and a `shader: <rom> with
+frameskip: N of 60 FPS (command port)` line in the log — on the card,
+`grep 'with frameskip:' /mnt/SDCARD/Apps/JukaHub/errors.txt | tail -n 3`, or the
+title's row in Settings → Games & emulators after the session. Dolphin's own defaults already skip the CPU's
 frame-buffer reads (`dolphin_efb_access_enable` off) and format-change
 emulation (`dolphin_efb_emulate_format_changes` off), so Fastest only writes
 the fast value where a file holds another one, and an `enabled` you set for a
@@ -831,7 +856,8 @@ game that needs it stays. `dolphin_no_mipmapping` is not among them: the core
 declares it only for macOS builds. Beyond the levels, `gamecubeCpuClock` (the emulated
 clock, `1.00`/`0.80`/`0.50`, the core's own stops) and `gamecubeFrameskip`
 (`auto`/`on`/`off`, Dolphin's VI Skip) are the player's own rows, written for
-one launch whatever the level. The emulated CPU's clock is 100% unless chosen:
+one launch; `auto` is Dolphin's own off and only `on` turns VI Skip on — a
+measured frame rate no longer turns it on for a game. The emulated CPU's clock is 100% unless chosen:
 at 50% timing-sensitive games stall at their logo. Every option these writers
 emit is checked against the cores' own declarations by
 `player/coreoptions_test.go`. See

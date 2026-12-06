@@ -165,7 +165,10 @@ ApakJObject *apak_jniNewInstance(const char *className);
 ApakJObject *apak_jniNewArray(char elemType, int32_t len, const char *elemClass);
 ApakJObject *apak_jniNewByteArray(const void *data, size_t len);
 ApakJObject *apak_jniNewStringArray(const char *const *items, size_t n);
+ApakJObject *apak_jniNewIntArray(const int32_t *vals, size_t n);
 int apak_jniArraySet(ApakJObject *array, int32_t index, ApakJObject *value);
+int32_t apak_jniArrayCount(ApakJObject *array);              /* length, 0 when not an array */
+ApakJObject *apak_jniArrayGet(ApakJObject *array, int32_t index); /* reference arrays; NULL when out of range */
 void *apak_jniArrayData(ApakJObject *array, int32_t *len, char *elemType);
 ApakJObject *apak_jniArrayClone(ApakJObject *array);
 const char *apak_jniStringUtf(ApakJObject *str);   /* modified UTF-8, NULL if not a string */
@@ -210,6 +213,10 @@ typedef struct {
     const char *iface;
 } ApakJIfaceDef;
 void apak_jniDefineBaseIfaces(const ApakJIfaceDef *defs);
+/* A Java activity through the DEX interpreter may construct framework classes
+ * this runtime does not model: make unknown classes phantoms (the report still
+ * lists them) instead of aborting onCreate on NoClassDefFoundError. */
+void apak_jniUnknownClassesBecomePhantoms(void);
 int apak_jniCallMethod(void *env, ApakJObject *self, const char *name, const char *sig, const ApakJValue *args,
                        ApakJValue *ret);
 
@@ -219,6 +226,20 @@ int64_t apak_jniProcessRss(void);          /* this process's resident set, bytes
 void apak_jniLocale(char *out, size_t cap); /* "en_US" from LANG/LC_ALL */
 int apak_jniNetworkUp(void);                /* a non-loopback interface is up */
 void apak_jniFinish(void);                  /* Activity.finish(): end the run */
+/* Start another screen of this app: a new activity object of `clsName` becomes
+ * the one this app runs, and the launch's activity class follows it, so the DEX
+ * tier's onCreate/onStart/onResume reach that class. One screen runs at a time
+ * (there is no back stack); 0 on success. */
+int apak_jniSetActivityClass(const char *clsName);
+/* The new screen gets its own Window, WindowManager and decor view objects (the
+ * ones the previous screen set its own delegate into are dropped). */
+void apak_jniResetActivityWindow(void);
+/* The new screen is themed by its own android:theme: the cached manifest theme
+ * and the style the previous screen applied are dropped. */
+void apak_jniResetActivityTheme(void);
+/* The activity that started another screen has finished: the run carries on with
+ * the screen it started (clears the finish request). */
+void apak_jniUnfinish(void);
 
 /* Input events as android.view.KeyEvent / MotionEvent objects (the
  * GameActivity bridge hands these to the game's natives). Times are ns. */
@@ -269,6 +290,15 @@ void *apak_jniVmDeclareClass(const char *name, const char *superName);
 int apak_jniVmDeclareMethod(void *clsObj, const char *name, const char *sig, int isStatic, int accessFlags,
                             ApakJImpl impl, void *vmData);
 int apak_jniVmDeclareField(void *clsObj, const char *name, const char *sig, int isStatic, int accessFlags);
+/* Attach the interfaces a class declares, for a caller that has its own class
+ * model (the DEX bind reads them from each class_def; a test or a library
+ * class states them here). instanceof/check-cast follow them. Returns how many
+ * were added, or -1 when the class object is not one. */
+int apak_jniDeclareIfaces(void *clsObj, const char *const *names, int n);
+/* The real signature of the named method (by name and parameter list) on a
+ * class or one it inherits: reflection's Method carries the method's own return
+ * type, which invoke() needs. 1 when found. */
+int apak_jniMethodSig(ApakJObject *classObj, const char *name, const char *params, char *out, size_t cap);
 /* The cookie apak_jniVmDeclareMethod stored for a method (the interpreter's
  * own descriptor), read back inside the trampoline. */
 void *apak_jniVmData(const ApakJMethod *method);

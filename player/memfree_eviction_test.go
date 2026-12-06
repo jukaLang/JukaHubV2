@@ -5,6 +5,23 @@ import (
 	"time"
 )
 
+// TestMemFreeEvictLevel pins which starts ask for the full clear: a question's
+// model, a recognizer, and an Android game's pre-flight — which decides before
+// the hand-over that would have cleared the textures — while a game that took
+// the screen keeps the trim (its textures are already gone, memfree.go).
+func TestMemFreeEvictLevel(t *testing.T) {
+	full := map[memFreePurpose]bool{memFreeAI: true, memFreeSpeech: true, memFreeLaunch: true}
+	for _, p := range []memFreePurpose{memFreeAuto, memFreeAIPreload, memFreeAI, memFreeSpeech, memFreeGame, memFreeLaunch} {
+		want := memEvictTrim
+		if full[p] {
+			want = memEvictFull
+		}
+		if got := memFreeEvictLevel(p); got != want {
+			t.Fatalf("purpose %d asks for eviction %d, want %d", p, got, want)
+		}
+	}
+}
+
 func TestMemFreeFullClearSupersedesRecentTrim(t *testing.T) {
 	now := time.Now()
 	recent := now.Add(-time.Second)

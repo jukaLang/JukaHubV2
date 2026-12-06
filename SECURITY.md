@@ -470,8 +470,8 @@ PATCH_SIGN_KEY=<hex private key> go run ./tools/build-patch-repo --src ./patch-p
 
 JukaHub fetches two kinds of files itself: the helper tools it needs to play
 media (`yt-dlp`, `ffmpeg`, `ffprobe`) and the tools a user installs
-from **Tools → Toolbox** (`jq`, `rclone`, `ripgrep`, `fd`, `pandoc`, `age`, and
-the scanners `naabu`, `httpx`, `dnsx`).
+from **Tools → Toolbox** (`jq`, `rclone`, `ripgrep`, `fd`, `pandoc`, `age`,
+`yq`, `fzf`, `bat`, `zoxide`, and the scanners `naabu`, `httpx`, `dnsx`).
 
 **What bounds a download**
 
@@ -502,7 +502,7 @@ Helper and toolbox binaries are **not** checked against an upstream hash or
 signature. The Patch / package path does verify (see below) because it ships its
 own signed index; these tools publish releases with their own hashes and
 signatures, and pinning those would mean maintaining a second signed index that
-has to follow six upstream release cadences. The trust boundary is therefore:
+has to follow ten upstream release cadences. The trust boundary is therefore:
 GitHub TLS, the upstream project's release process, and this repo's allowlist.
 If that is not enough for a given deployment, install the binaries yourself and
 copy them into `required/` — JukaHub uses a present file and never overwrites it.

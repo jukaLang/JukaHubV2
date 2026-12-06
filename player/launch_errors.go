@@ -21,9 +21,14 @@ package main
 // that met BusyBox's sh because the firmware's launcher ran it gets a third
 // button, Try it directly (gameDiagReport.TryDirect): A remembers that choice
 // for this port and starts it again under JukaHub's bash, and it opens
-// focused. A card that reports no failure — a check the player asked for
-// ("Check why it won't start"), Splore without PICO-8 — keeps its single
-// Dismiss, unless it can offer the retry too.
+// focused. A launch the Android memory pre-flight refused (androidpak.go) gets
+// its own way forward in the same place — Launch anyway (launchMemoryRetry),
+// which starts the same profile with the check skipped for that one start —
+// but that card opens on Cancel: a handheld has no shell to set
+// JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB in, so the way out has to be on the card,
+// and overriding the guard is one deliberate Left away. A card that reports no
+// failure — a check the player asked for ("Check why it won't start"), Splore
+// without PICO-8 — keeps its single Dismiss, unless it can offer the retry too.
 
 import (
 	"errors"
@@ -64,6 +69,11 @@ type launchFailureState struct {
 	// tryDirect is the port a "Try it directly" button starts again under
 	// JukaHub's bash (ports_env.go); nil when the card does not offer it.
 	tryDirect *gameDiagTryDirect
+	// retry is the card's own way forward when the launch was refused for
+	// memory: "Launch anyway" (launchMemoryRetry). nil when it offers none,
+	// and never set beside tryDirect — a diagnosis is a program that ran and
+	// failed, a retry is one that never started.
+	retry *launchRetry
 	// scroll is the first body line drawn; maxScroll is set by the renderer.
 	scroll    int
 	maxScroll int
@@ -73,14 +83,16 @@ type launchFailureState struct {
 	// report is the bug report the card offers (launchreport.go); nil on a
 	// card that reports no failure, whose only answer is Dismiss.
 	report *launchReportDraft
-	// focus is the button A presses (launchFocusTry when the card offers the
-	// retry, else launchFocusSubmit where it opens, or launchFocusCancel).
+	// focus is the button A presses, as its opener set it: Cancel on a card
+	// with a way forward (the override must be deliberate), Submit for a
+	// diagnosis (showLaunchDiagnosis), and a plain failure card's buttons are
+	// reached with Left/Right.
 	focus int
 	// page is how many lines L1/R1 scroll; card and the buttons are the
 	// renderer's hit targets for a tap or a click.
 	page       int
 	card       sdl.Rect
-	tryRect    sdl.Rect
+	fixRect    sdl.Rect
 	submitRect sdl.Rect
 	cancelRect sdl.Rect
 	// openedAt arms the buttons launchFailureArmDelay later.
@@ -89,9 +101,14 @@ type launchFailureState struct {
 
 var launchFailure launchFailureState
 
+// launchFailureBackSound is the click the card plays as it closes. A variable
+// so a test can press its buttons without opening SDL's audio device.
+var launchFailureBackSound = PlayBackSound
+
 // The report card's buttons, in the order Left/Right step through them.
 const (
 	launchFocusTry = iota
+	launchFocusRetry
 	launchFocusCancel
 	launchFocusSubmit
 )
@@ -156,6 +173,74 @@ func withLaunchFailureKind(kind launchFailureKind, err error) error {
 	return &launchFailureCause{kind: kind, err: err}
 }
 
+// launchFailureIsMemory reports a launch JukaHub refused because the device
+// could not make room for it (androidpak.go's pre-flight). The error is only
+// read, so any goroutine may ask.
+func launchFailureIsMemory(err error) bool {
+	var cause *launchFailureCause
+	return errors.As(err, &cause) && cause.kind == launchFailureMemory
+}
+
+// launchRetry is a failure card's own way forward: the label it draws and what
+// a press runs on the main thread. It carries its own label where TryDirect is
+// always the port one, so the memory pre-flight's refusal can offer
+// "Launch anyway" (launchMemoryRetry).
+type launchRetry struct {
+	label string
+	run   func()
+}
+
+// launchMemoryRetry is the "Launch anyway" the card offers when the Android
+// memory pre-flight refused the launch (androidpak.go): the player starts the
+// game with what is free now — at the risk the estimate warns about — instead
+// of being left at the numbers. A handheld has no shell to set
+// JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB in, so this is the only way past the check
+// there. start launches the same profile again exactly as the press that
+// failed did, carrying the player's answer as its own argument; nothing is
+// stored, so a start that refuses before it launches cannot leave the memory
+// guard off for the next one. nil for every other failure. Pure; the caller
+// owns start.
+func launchMemoryRetry(err error, start func()) *launchRetry {
+	if !launchFailureIsMemory(err) || start == nil {
+		return nil
+	}
+	return &launchRetry{
+		label: "Launch anyway",
+		run: func() {
+			logInfo("mem", "Launch anyway chosen on the failure card: the memory pre-flight is skipped for this start")
+			start()
+		},
+	}
+}
+
+// launchMemorySuggestion is the memory refusal's advice. Swap already on (the
+// state the log's own swap credit shows) is said as such instead of being
+// offered again: on a handheld it usually is, and "turn it on" reads as a knob
+// that changes nothing. The two wordings are pure; the caller reads /proc/swaps
+// once, when the card opens.
+func launchMemorySuggestion(swapOn bool) string {
+	const risk = " Launch anyway starts it with what is free now, which can stutter or end suddenly."
+	if swapOn {
+		return "Free memory and try again by closing other apps and games — Extra memory (swap) is already on, so there is nothing more to switch on." + risk
+	}
+	return "Free memory and try again: close other apps and games, or turn on Settings → Games & emulators → Extra memory (swap)." + risk
+}
+
+// launchFailureFixButton is the card's leftmost button: "Try it directly" for
+// a port that met BusyBox through the firmware's launcher, "Launch anyway" for
+// a start the memory pre-flight refused. They never appear together. It
+// returns the label and the focus value the button takes; "" when the card
+// offers neither.
+func launchFailureFixButton(st *launchFailureState) (string, int) {
+	if st.tryDirect != nil {
+		return "Try it directly", launchFocusTry
+	}
+	if st.retry != nil {
+		return st.retry.label, launchFocusRetry
+	}
+	return "", 0
+}
+
 func launchFailureSuggestion(err error) string {
 	// A display that stopped on a library older than the program needs: the
 	// cause is the firmware's file, not anything the player can install from
@@ -180,7 +265,7 @@ func launchFailureSuggestion(err error) string {
 		case launchFailureRuntimeMissing:
 			return "The launcher or a required runtime is missing. Reinstall the emulator, then check its BIOS/runtime setup."
 		case launchFailureMemory:
-			return "Free memory and try again: close other apps and games, or turn on Settings → Games & emulators → Extra memory (swap)."
+			return launchMemorySuggestion(len(memSwapList()) > 0)
 		}
 	}
 	// An unclassified exec.ErrNotFound comes from the command or runtime. A
@@ -202,18 +287,33 @@ func launchFailureSuggestion(err error) string {
 // record holds only that, the error and the log — a caller that knows the
 // program uses showLaunchFailureRecord.
 func showLaunchFailureDialog(target string, err error, logPath string) {
+	showLaunchFailureDialogRetry(target, err, logPath, nil)
+}
+
+// showLaunchFailureDialogRetry is showLaunchFailureDialog with the card's own
+// way forward: the "Launch anyway" of a launch the memory pre-flight refused
+// (launchMemoryRetry), nil for every other failure. Main thread.
+func showLaunchFailureDialogRetry(target string, err error, logPath string, retry *launchRetry) {
 	if err == nil {
 		return
 	}
 	rec := launchRecordNew("Launch", target, "")
 	rec.Reason = err.Error()
 	rec.LogPath = strings.TrimSpace(logPath)
-	showLaunchFailureRecord(rec, err, logPath)
+	showLaunchFailureRecordRetry(rec, err, logPath, retry)
 }
 
 // showLaunchFailureRecord is showLaunchFailureDialog for a launch whose record
 // says what was run (launchreport.go). Main thread.
 func showLaunchFailureRecord(rec *launchRecord, err error, logPath string) {
+	showLaunchFailureRecordRetry(rec, err, logPath, nil)
+}
+
+// showLaunchFailureRecordRetry is showLaunchFailureRecord with a retry button
+// (launchMemoryRetry): Cancel opens focused, so a press meant for the game
+// cannot start one the hub just measured as not fitting, and Launch anyway is
+// one Left/Right away. Main thread.
+func showLaunchFailureRecordRetry(rec *launchRecord, err error, logPath string, retry *launchRetry) {
 	if err == nil {
 		return
 	}
@@ -232,7 +332,15 @@ func showLaunchFailureRecord(rec *launchRecord, err error, logPath string) {
 		fix:      launchFailureSuggestion(err),
 		issues:   issues,
 		log:      strings.TrimSpace(logPath),
+		retry:    retry,
 		openedAt: time.Now(),
+	}
+	if retry != nil {
+		// Cancel is focused, not the button that starts a game JukaHub has
+		// just measured as not fitting: A is one double press away from Play,
+		// and overriding the guard should be deliberate. Launch anyway is one
+		// Left/Right away.
+		launchFailure.focus = launchFocusCancel
 	}
 	if rec != nil {
 		title := "Couldn't launch"
@@ -292,7 +400,7 @@ func showLaunchDiagnosisReport(report gameDiagReport) {
 
 func closeLaunchFailureDialog() {
 	launchFailure = launchFailureState{}
-	PlayBackSound()
+	launchFailureBackSound()
 	// A game whose emulator did not start it is asked again, in a different
 	// one (emupicker.go, emuPickRetryRun).
 	emuPickRetryRun()
@@ -325,12 +433,41 @@ func launchFailureTryDirect() {
 	launchPortScript(d.Name, d.Script)
 }
 
+// launchFailureRetryRun is the card's own way forward, pressed: the card closes
+// and the launch it describes starts again with the refusal out of the way
+// (launchMemoryRetry). Main thread.
+func launchFailureRetryRun() {
+	r := launchFailure.retry
+	if r == nil || r.run == nil {
+		return
+	}
+	launchFailure.retry = nil // one press, one start
+	closeLaunchFailureDialog()
+	r.run()
+}
+
+// launchFailureFixPress is a press on the card's own way forward, from A or a
+// tap: whichever button occupies the slot runs, and the focus moves there so
+// the drawn card matches. The two never share a card (launchFailureFixButton).
+// Main thread.
+func launchFailureFixPress() {
+	switch {
+	case launchFailure.tryDirect != nil:
+		launchFailure.focus = launchFocusTry
+		launchFailureTryDirect()
+	case launchFailure.retry != nil:
+		launchFailure.focus = launchFocusRetry
+		launchFailureRetryRun()
+	}
+}
+
 // launchFailureFocusMove moves the focused button one step in the card's order:
-// Try it directly, Cancel, Submit report.
+// the card's own way forward when it has one (Try it directly, Launch anyway),
+// Cancel, Submit report.
 func launchFailureFocusMove(delta int) {
-	order := make([]int, 0, 3)
-	if launchFailure.tryDirect != nil {
-		order = append(order, launchFocusTry)
+	order := make([]int, 0, 4)
+	if label, focus := launchFailureFixButton(&launchFailure); label != "" {
+		order = append(order, focus)
 	}
 	if launchFailure.report != nil {
 		order = append(order, launchFocusCancel, launchFocusSubmit)
@@ -399,8 +536,8 @@ func launchFailureAction(act tbxAction) {
 			return
 		}
 		switch launchFailure.focus {
-		case launchFocusTry:
-			launchFailureTryDirect()
+		case launchFocusTry, launchFocusRetry:
+			launchFailureFixPress()
 		case launchFocusCancel:
 			launchFailureCancel()
 		default:
@@ -420,7 +557,7 @@ func handleLaunchFailureKey(e *sdl.KeyboardEvent) bool {
 	if !launchFailure.open || e == nil || e.Type != sdl.KEYDOWN {
 		return false
 	}
-	if launchFailure.report != nil || launchFailure.tryDirect != nil {
+	if launchFailure.report != nil || launchFailure.tryDirect != nil || launchFailure.retry != nil {
 		launchFailureAction(tbxKeyAction(e))
 		return true
 	}
@@ -440,7 +577,7 @@ func handleLaunchFailureController(e *sdl.ControllerButtonEvent) bool {
 	if !launchFailure.open || e == nil || e.Type != sdl.CONTROLLERBUTTONDOWN {
 		return false
 	}
-	if launchFailure.report != nil || launchFailure.tryDirect != nil {
+	if launchFailure.report != nil || launchFailure.tryDirect != nil || launchFailure.retry != nil {
 		launchFailureAction(tbxPadAction(e))
 		return true
 	}
@@ -463,15 +600,14 @@ func handleLaunchFailureMouse(mx, my int32) bool {
 	if !launchFailure.open {
 		return false
 	}
-	if launchFailure.report == nil && launchFailure.tryDirect == nil {
+	if launchFailure.report == nil && launchFailure.tryDirect == nil && launchFailure.retry == nil {
 		closeLaunchFailureDialog()
 		return true
 	}
 	switch {
 	case !launchFailureArmed():
-	case launchFailure.tryRect.W > 0 && pointInRect(mx, my, launchFailure.tryRect):
-		launchFailure.focus = launchFocusTry
-		launchFailureTryDirect()
+	case launchFailure.fixRect.W > 0 && pointInRect(mx, my, launchFailure.fixRect):
+		launchFailureFixPress()
 	case launchFailure.submitRect.W > 0 && pointInRect(mx, my, launchFailure.submitRect):
 		launchFailure.focus = launchFocusSubmit
 		launchReportSubmit()
@@ -813,7 +949,7 @@ func renderLaunchFailure(renderer *sdl.Renderer, config *Config) {
 	}
 	headTop := 20 + f.titleH + 14
 	footH := int32(56)
-	if st.report != nil || st.tryDirect != nil {
+	if st.report != nil || st.tryDirect != nil || st.retry != nil {
 		footH = 72
 	}
 	panelH := headTop + contentH + footH
@@ -889,8 +1025,8 @@ func renderLaunchFailure(renderer *sdl.Renderer, config *Config) {
 	}
 
 	footY := panelY + panelH - footH
-	if st.report == nil && st.tryDirect == nil {
-		st.tryRect, st.submitRect, st.cancelRect = sdl.Rect{}, sdl.Rect{}, sdl.Rect{}
+	if st.report == nil && st.tryDirect == nil && st.retry == nil {
+		st.fixRect, st.submitRect, st.cancelRect = sdl.Rect{}, sdl.Rect{}, sdl.Rect{}
 		hints := []FooterHint{{"A", "Dismiss"}}
 		if st.maxScroll > 0 {
 			hints = append([]FooterHint{{"Up/Down", "Scroll"}}, hints...)
@@ -900,9 +1036,11 @@ func renderLaunchFailure(renderer *sdl.Renderer, config *Config) {
 		renderText(renderer, config, f.body, footer, ColorTextTertiary(), panelX+(panelW-fw)/2, footY+(footH-fh)/2)
 		return
 	}
-	// The buttons, right to left: Submit report, Cancel, and for a port that
-	// met BusyBox through the firmware's launcher, Try it directly.
-	st.tryRect, st.submitRect, st.cancelRect = sdl.Rect{}, sdl.Rect{}, sdl.Rect{}
+	// The buttons, right to left: Submit report, Cancel, and the card's own way
+	// forward when it has one — Try it directly for a port that met BusyBox
+	// through the firmware's launcher, Launch anyway for a start the memory
+	// pre-flight refused.
+	st.fixRect, st.submitRect, st.cancelRect = sdl.Rect{}, sdl.Rect{}, sdl.Rect{}
 	const buttonH = int32(46)
 	by := footY + (footH-buttonH)/2
 	left := panelX + panelW - padX
@@ -919,13 +1057,12 @@ func renderLaunchFailure(renderer *sdl.Renderer, config *Config) {
 		st.cancelRect = sdl.Rect{X: st.submitRect.X - 12 - cw, Y: by, W: cw, H: buttonH}
 		left = st.cancelRect.X - 12
 	}
-	if st.tryDirect != nil {
-		tw := tbxButtonWidth(f.head, "Try it directly", 190)
-		st.tryRect = sdl.Rect{X: left - tw, Y: by, W: tw, H: buttonH}
-		left = st.tryRect.X - 12
-	}
-	if st.tryDirect != nil {
-		tbxDrawButton(renderer, config, f.head, st.tryRect, "Try it directly", true, st.focus == launchFocusTry, false)
+	fixLabel, fixFocus := launchFailureFixButton(st)
+	if fixLabel != "" {
+		fw := tbxButtonWidth(f.head, fixLabel, 190)
+		st.fixRect = sdl.Rect{X: left - fw, Y: by, W: fw, H: buttonH}
+		left = st.fixRect.X - 12
+		tbxDrawButton(renderer, config, f.head, st.fixRect, fixLabel, true, st.focus == fixFocus, false)
 	}
 	if st.report != nil {
 		tbxDrawButton(renderer, config, f.head, st.cancelRect, "Cancel", false, st.focus == launchFocusCancel, false)
@@ -934,7 +1071,7 @@ func renderLaunchFailure(renderer *sdl.Renderer, config *Config) {
 	var hints []FooterHint
 	if st.report != nil {
 		hints = []FooterHint{{"Left/Right", "Choose"}, {"B", "Cancel"}}
-	} else if st.tryDirect != nil {
+	} else if fixLabel != "" {
 		hints = []FooterHint{{"B", "Cancel"}}
 	}
 	if st.maxScroll > 0 {

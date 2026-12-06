@@ -73,6 +73,10 @@ const (
 	gameDiagLogTail = 96 << 10
 	// gameDiagExcerptMax is how many log lines the card shows.
 	gameDiagExcerptMax = 8
+	// gameDiagStartupNoteWindow is how soon after a launch an empty RetroArch
+	// log still means the emulator stopped in its own startup
+	// (gameDiagStartupNote).
+	gameDiagStartupNoteWindow = 3 * time.Second
 	// gameDiagListFileMax bounds a .cue/.m3u/.gdi/launch script read.
 	gameDiagListFileMax = 64 << 10
 )
@@ -164,7 +168,10 @@ func gameDiagRetroArchLogValues(dir string) []raScopeValue {
 // returned watch goes to the reaper goroutine (exited).
 func prepareGameDiag(game libraryGame, launcher string) *gameDiagLaunch {
 	d := &gameDiagLaunch{game: game, launcher: launcher, started: time.Now(), memMB: gameLaunchMemFreeMB()}
-	if !retroArchLauncher(launcher) {
+	// A stub that only sources the card's loader names no emulator: the
+	// RetroArch hooks read the script it will run (gamediag_loader.go).
+	inspect := firmwareLoaderInspect(launcher, game.Path)
+	if !retroArchLauncher(inspect) {
 		return d
 	}
 	dir := gameDiagLogDir()
@@ -178,11 +185,11 @@ func prepareGameDiag(game libraryGame, launcher string) *gameDiagLaunch {
 	values := gameDiagRetroArchLogValues(dir)
 	// A heavy console's core that already played here this run logs warnings
 	// only: each line is a write to the card while the game plays (emuspeed.go).
-	if emuSpeedQuietCoreLog(game, launcher) {
+	if emuSpeedQuietCoreLog(game, inspect) {
 		values = gameDiagQuietCoreLog(values)
 	}
 	configured := false
-	for _, path := range raScopeTargets(raLaunchCandidates(launcher, retroArchConfigCandidates())) {
+	for _, path := range raScopeTargets(raLaunchCandidates(inspect, retroArchConfigCandidates())) {
 		if _, err := raScopeApply(path, values); err != nil {
 			logWarn("gamediag", "cannot turn on RetroArch's log in %s: %v", path, err)
 			continue
@@ -300,6 +307,9 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 		report, failed = diagnoseLibraryGame(d.game, d.launcher, d.logPath)
 		// What the launch script itself said: "ra64.trimui: not found".
 		d.addLauncherOutput(&report)
+		// The BIOS the gate already found missing for the emulator the player
+		// chose, when this launch's own check ran for a different script.
+		d.addPreLaunchBIOS(&report)
 	}
 	// A fatal signal JukaHub did not send: the emulator's own program ended,
 	// and that is a finding of its own — a launch like that used to reach the
@@ -462,6 +472,11 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 		}
 	default:
 		report.Summary = when + ". JukaHub found no missing BIOS, core or game file." + memory
+		// A hand-over launcher whose RetroArch log stayed empty: the emulator
+		// stopped in its own startup, which nothing else on the card explains.
+		if note := d.gameDiagStartupNote(report, code, ran); note != "" {
+			report.Summary += " " + note
+		}
 		if len(report.LogLines) > 0 {
 			report.Summary += " The emulator's own last words are below."
 		} else {
@@ -487,6 +502,37 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 	}
 	logInfoDiag(report)
 	gameDiagPost(report)
+}
+
+// gameDiagStartupNote explains a quick exit nothing else explains: the launch
+// script runs RetroArch (by hand-over to the card's loader or directly), this
+// launch set up RetroArch's log, and that log stayed empty — the emulator
+// stopped in its own startup, before it named a core or a game (the shape of
+// JH-TR9NMQ: a CrossMix stub, exit status 1 after 1.5 s). "" when any of that
+// does not hold, so a standalone emulator, a player leaving, a log that names
+// the core and a launch with a finding of its own get no note.
+func (d *gameDiagLaunch) gameDiagStartupNote(report gameDiagReport, code int, ran time.Duration) string {
+	if d == nil || d.port != "" || d.stopped || code <= 0 || len(report.Issues) > 0 {
+		return ""
+	}
+	if ran > gameDiagStartupNoteWindow || d.logPath == "" {
+		return ""
+	}
+	if len(gameDiagReadTail(d.logPath, time.Time{})) > 0 {
+		return ""
+	}
+	script := firmwareLoaderInspect(d.launcher, d.game.Path)
+	if script == "" || !retroArchLauncher(script) {
+		return ""
+	}
+	base := filepath.Base(script)
+	lead := "The emulator stopped during its own startup, before it named a core or a game: "
+	if script == d.launcher {
+		return lead + base + " runs RetroArch, and RetroArch's own log for this launch is empty. " +
+			"Try another emulator for this game (Game options → Emulator)."
+	}
+	return lead + "this launcher only hands over to the card's loader, which starts " + base +
+		", and RetroArch's own log for this launch is empty. Try another emulator for this game (Game options → Emulator)."
 }
 
 // logInfoDiag puts the findings in JukaHub's own log too, for bug reports.
@@ -590,6 +636,13 @@ func diagnoseLibraryGame(game libraryGame, launcher, logPath string) (gameDiagRe
 	issues = append(issues, gameDiagROMIssues(game.System, game.Path)...)
 	// A Godot pack that is none, or of an engine the port lacks (godot.go).
 	issues = append(issues, godotDiagIssues(game.System, game.Path, launcher)...)
+	raLauncher, loaderWant := launcher, ""
+	if path, want, stub := firmwareLoaderResolve(launcher, game.Path); stub {
+		raLauncher = path
+		if path == "" {
+			loaderWant = want
+		}
+	}
 	if strings.TrimSpace(launcher) == "" {
 		issues = append(issues, launchIssue{
 			Level:  int(gameDiagSure),
@@ -604,17 +657,23 @@ func diagnoseLibraryGame(game libraryGame, launcher, logPath string) (gameDiagRe
 			Where:  filepath.Dir(launcher),
 			Detail: "Reinstall the emulator, then rescan the Emulators screen.",
 		})
-	} else if retroArchLauncher(launcher) {
-		core, known, coreIssues := gameDiagCoreIssues(launcher, game.System)
+	} else if loaderWant != "" {
+		// The launcher hands over to the card's loader, which names a script
+		// that is not there: nothing else can be the reason.
+		issues = append(issues, gameDiagLoaderMissingIssue(launcher, loaderWant))
+	} else if retroArchLauncher(raLauncher) {
+		// A stub that only sources the firmware's loader names no core: the
+		// checks read the script the loader will really run (gamediag_loader.go).
+		core, known, coreIssues := gameDiagCoreIssues(raLauncher, game.System)
 		issues = append(issues, coreIssues...)
 		if core != "" {
-			issues = append(issues, gameDiagBIOSIssues(game.System, game.Path, launcher, core, known)...)
+			issues = append(issues, gameDiagBIOSIssues(game.System, game.Path, raLauncher, core, known)...)
 		}
 	}
 	failed := false
 	if logPath != "" {
 		if lines := gameDiagReadTail(logPath, time.Time{}); len(lines) > 0 {
-			sysDir, _, _ := gameDiagSystemDir(launcher, game.Path)
+			sysDir, _, _ := gameDiagSystemDir(raLauncher, game.Path)
 			logIssues, excerpt, logFailed := gameDiagLogFindings(lines, game.Path, sysDir)
 			issues = gameDiagMergeIssues(issues, logIssues)
 			report.LogLines = excerpt
@@ -625,6 +684,36 @@ func diagnoseLibraryGame(game libraryGame, launcher, logPath string) (gameDiagRe
 	sort.SliceStable(issues, func(i, j int) bool { return issues[i].Level < issues[j].Level })
 	report.Issues = issues
 	return report, failed
+}
+
+// addPreLaunchBIOS re-runs the BIOS check with the core Game Ready's gate
+// resolved for the emulator the player chose, and adds what it finds when this
+// launch's own checks ran for another script and found nothing. On CrossMix the
+// command JukaHub runs is a stub (Emus/PS/default.sh) and the launch diagnosis
+// reads the script the card's loader names, while the gate checks the emulator
+// the game is set to; the two can be different cores with different firmware,
+// so a missing PlayStation BIOS was reported by the gate and then dropped from
+// the card (JH-HK4GC8). The check runs again now, so a BIOS copied since the
+// gate saw it is not reported.
+func (d *gameDiagLaunch) addPreLaunchBIOS(report *gameDiagReport) {
+	if d == nil || report == nil {
+		return
+	}
+	for _, is := range report.Issues {
+		if strings.Contains(strings.ToLower(is.Title), "bios") {
+			return // this launch's own checks already said it
+		}
+	}
+	res, ok := gameReadyRemembered(d.game.Path)
+	if !ok {
+		return
+	}
+	issues := gameDiagBIOSIssues(d.game.System, d.game.Path, res.launcher, res.core, true)
+	if len(issues) == 0 {
+		return
+	}
+	report.Issues = append(report.Issues, issues...)
+	sort.SliceStable(report.Issues, func(i, j int) bool { return report.Issues[i].Level < report.Issues[j].Level })
 }
 
 // gameDiagMergeIssues adds the log's findings, skipping a file the static
@@ -778,6 +867,7 @@ func (d *gameDiagLaunch) coreUsed() (core, path string) {
 	if d == nil {
 		return "", ""
 	}
+	launcher := d.launcher
 	if d.logPath != "" {
 		if head, err := gameDiagReadHead(d.logPath); err == nil {
 			if m := gameDiagLogCoreRe.FindSubmatch(head); m != nil {
@@ -791,14 +881,14 @@ func (d *gameDiagLaunch) coreUsed() (core, path string) {
 			}
 		}
 	}
-	if ext := strings.ToLower(filepath.Ext(d.launcher)); ext == ".so" || ext == ".dll" {
-		name, _ := parseCoreFile(filepath.Base(d.launcher))
-		return name, d.launcher
+	if ext := strings.ToLower(filepath.Ext(launcher)); ext == ".so" || ext == ".dll" {
+		name, _ := parseCoreFile(filepath.Base(launcher))
+		return name, launcher
 	}
-	if d.logPath != "" || !retroArchLauncher(d.launcher) {
+	if d.logPath != "" || !retroArchLauncher(launcher) {
 		return "", ""
 	}
-	if head, err := gameDiagReadHead(d.launcher); err == nil {
+	if head, err := gameDiagReadHead(launcher); err == nil {
 		if names := coreNamesIn(string(head)); len(names) == 1 {
 			return names[0], ""
 		}
@@ -1125,18 +1215,14 @@ func gameDiagROMIssues(system, romPath string) []launchIssue {
 		if !gameDiagHasMagic(romPath, 0, []byte("\x00PBP")) {
 			out = append(out, gameDiagDamaged(romPath, "PBP file"))
 		}
-	case ".cue":
-		if missing := gameDiagCueMissing(romPath); len(missing) > 0 {
-			out = append(out, gameDiagTracksIssue(romPath, missing))
-		}
-	case ".gdi":
-		if missing := gameDiagGdiMissing(romPath); len(missing) > 0 {
-			out = append(out, gameDiagTracksIssue(romPath, missing))
-		}
+	case ".cue", ".gdi":
+		out = append(out, gameDiagSheetIssues(romPath)...)
 	case ".ccd":
 		img := strings.TrimSuffix(base, filepath.Ext(base)) + ".img"
-		if _, ok := gameDiagFileIn(dir, img); !ok {
+		if found, ok := gameDiagFileIn(dir, img); !ok {
 			out = append(out, gameDiagTracksIssue(romPath, []string{img}))
+		} else if gameDiagFileIsEmpty(found) {
+			out = append(out, gameDiagEmptyTracksIssue(romPath, []string{img}))
 		}
 	case ".m3u":
 		out = append(out, gameDiagM3UIssues(romPath)...)
@@ -1238,20 +1324,38 @@ func gameDiagTracksIssue(path string, missing []string) launchIssue {
 	}
 }
 
+// gameDiagEmptyTracksIssue reports files a disc's index lists that are there but
+// hold nothing: a copy that stopped partway, which a core then fails to read.
+func gameDiagEmptyTracksIssue(path string, empty []string) launchIssue {
+	return launchIssue{
+		Level: int(gameDiagSure),
+		Title: "Files the " + strings.ToLower(filepath.Ext(path)) + " lists are empty (0 bytes)",
+		Files: empty,
+		Where: filepath.Dir(path),
+		Detail: filepath.Base(path) + " names these files, and they hold nothing: the copy onto the card stopped before the data " +
+			"was written, and no core can read a disc from them. Copy the game onto the card again.",
+	}
+}
+
+// gameDiagFileIsEmpty reports an existing regular file of 0 bytes.
+func gameDiagFileIsEmpty(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Size() == 0
+}
+
 var (
 	gameDiagCueFileRe = regexp.MustCompile(`(?i)^\s*FILE\s+(?:"([^"]+)"|(\S+))`)
 	gameDiagGdiLineRe = regexp.MustCompile(`^\s*\d+\s+\d+\s+\d+\s+\d+\s+(?:"([^"]+)"|(\S+))`)
 )
 
-// gameDiagListedMissing reads an index file and returns the files it names
-// that are not in its folder.
-func gameDiagListedMissing(path string, re *regexp.Regexp) []string {
+// gameDiagListedProblems reads an index file and returns the files it names
+// that are not in its folder, and the ones that are there but empty.
+func gameDiagListedProblems(path string, re *regexp.Regexp) (missing, empty []string) {
 	data, err := gameDiagReadHead(path)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	dir := filepath.Dir(path)
-	var missing []string
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	for scanner.Scan() {
 		m := re.FindStringSubmatch(scanner.Text())
@@ -1263,15 +1367,35 @@ func gameDiagListedMissing(path string, re *regexp.Regexp) []string {
 			name = m[2]
 		}
 		name = filepath.FromSlash(strings.ReplaceAll(name, `\`, "/"))
-		if _, ok := gameDiagFileIn(filepath.Join(dir, filepath.Dir(name)), filepath.Base(name)); !ok {
+		found, ok := gameDiagFileIn(filepath.Join(dir, filepath.Dir(name)), filepath.Base(name))
+		if !ok {
 			missing = append(missing, name)
+			continue
+		}
+		if gameDiagFileIsEmpty(found) {
+			empty = append(empty, name)
 		}
 	}
-	return missing
+	return missing, empty
 }
 
-func gameDiagCueMissing(path string) []string { return gameDiagListedMissing(path, gameDiagCueFileRe) }
-func gameDiagGdiMissing(path string) []string { return gameDiagListedMissing(path, gameDiagGdiLineRe) }
+// gameDiagSheetIssues checks a disc sheet (.cue, .gdi): the tracks it names
+// that are not there, and the ones that are there but empty.
+func gameDiagSheetIssues(path string) []launchIssue {
+	re := gameDiagCueFileRe
+	if strings.EqualFold(filepath.Ext(path), ".gdi") {
+		re = gameDiagGdiLineRe
+	}
+	missing, empty := gameDiagListedProblems(path, re)
+	var out []launchIssue
+	if len(missing) > 0 {
+		out = append(out, gameDiagTracksIssue(path, missing))
+	}
+	if len(empty) > 0 {
+		out = append(out, gameDiagEmptyTracksIssue(path, empty))
+	}
+	return out
+}
 
 // gameDiagM3UIssues checks every disc a playlist names, and each disc's own
 // track list.
@@ -1303,14 +1427,8 @@ func gameDiagM3UIssues(path string) []launchIssue {
 			continue
 		}
 		switch strings.ToLower(filepath.Ext(found)) {
-		case ".cue":
-			if m := gameDiagCueMissing(found); len(m) > 0 {
-				out = append(out, gameDiagTracksIssue(found, m))
-			}
-		case ".gdi":
-			if m := gameDiagGdiMissing(found); len(m) > 0 {
-				out = append(out, gameDiagTracksIssue(found, m))
-			}
+		case ".cue", ".gdi":
+			out = append(out, gameDiagSheetIssues(found)...)
 		}
 	}
 	if len(missing) > 0 {

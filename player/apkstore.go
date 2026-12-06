@@ -823,10 +823,10 @@ func apkStorePlay(config *Config, info apkStoreInfo) {
 	// is staged or claimed: what the app needs and where its content plays
 	// instead. Starting it anyway is still offered.
 	if title, body, notice := apkStoreLaunchNotice(info); notice {
-		apkStoreShowLaunchNotice(config, title, body, func() { apkStorePlayAnyway(config, info) })
+		apkStoreShowLaunchNotice(config, title, body, func() { apkStorePlayAnyway(config, info, false) })
 		return
 	}
-	apkStorePlayAnyway(config, info)
+	apkStorePlayAnyway(config, info, false)
 }
 
 // apkStoreShowLaunchNotice is the one pre-launch sheet every APK entry point
@@ -958,7 +958,7 @@ func apkStoreLaunchNotice(info apkStoreInfo) (title, body string, ok bool) {
 
 // apkStorePlayAnyway is the launch itself, after apkStorePlay has said what it
 // will and will not do.
-func apkStorePlayAnyway(config *Config, info apkStoreInfo) {
+func apkStorePlayAnyway(config *Config, info apkStoreInfo, memAnyway bool) {
 	st, ok := apkStoreUI.games[info.Path]
 	if !ok {
 		return
@@ -988,7 +988,7 @@ func apkStorePlayAnyway(config *Config, info apkStoreInfo) {
 			defer gameProfileReleaseStart(st.ID)
 			entry, found = apkStoreFindEntry(st.ID)
 			if found && entry.ready() {
-				err = launchGameProfileClaimed(entry, tl)
+				err = launchGameProfileClaimed(entry, tl, memAnyway)
 			} else if found {
 				// The one thing Play can put right itself: no AndroidRT yet.
 				rtMissing = androidRTSupported() && androidRuntimeMissingNow()
@@ -1024,7 +1024,10 @@ func apkStorePlayAnyway(config *Config, info apkStoreInfo) {
 				if !regularFile(logPath) {
 					logPath = ""
 				}
-				showLaunchFailureDialog(entry.Profile.Title, err, logPath)
+				// A launch refused for memory is not a dead end: the card's
+				// Launch anyway starts the same profile with the check skipped.
+				showLaunchFailureDialogRetry(entry.Profile.Title, err, logPath,
+					launchMemoryRetry(err, func() { apkStorePlayAnyway(config, info, true) }))
 			default:
 				PlaySuccessSound()
 				ShowToast("Launching "+entry.Profile.Title+" (experimental)", ToastKindSuccess)

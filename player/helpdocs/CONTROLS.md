@@ -3070,17 +3070,23 @@ screen like any other key.
 A pocket groovebox (Start menu → Synth, Apps → Synth or Tools → Synth): seven
 lanes of a 16-step sequencer — kick, snare, hat, clap, bass, lead and chords —
 eight patterns, and every sound synthesized on the device. Start plays and
-stops on every page; L1 / R1 switch between the five pages: Pattern, Play,
-Sound and Mix here, then **Pads**, the sampler below, whose own keys take over
-while it is on show (Back returns to these pages, Back again leaves the app).
+stops on every page. L1 / R1 change the page in one press from anywhere on these four pages, and
+the D-pad reaches every control on the screen too: up past the top of a page it
+stands on the five page tabs, down past the bottom on the eight pattern slots,
+and on Play and Sound up once more on the instrument chips. Left / Right pick a
+tab, an instrument or a pattern there, A or Down returns to the page, and the
+footer names the band the D-pad is on. The fifth page is **Pads**, the sampler
+below, whose own keys take over while it is on show — its own tab bar is a band
+the D-pad reaches the same way, up from the first row — and Back returns to
+these pages, Back again leaves the app.
 
 | Page | Buttons |
 |------|---------|
-| Pattern | D-pad moves · A sets / clears a step · Y / X move a melodic step's note up / down the scale (on a drum lane: accent / ratchet) · A on a lane's name mutes it · L2 / R2 previous / next pattern |
-| Play | The D-pad and Y X A are seven pads in the song's key and scale (the drums: kick, snare, hat, clap and three accented hits) · L2 / R2 change the instrument. With Mix → Record from Play on, what you play while the pattern runs is written into it |
-| Sound | L2 / R2 instrument · Up / Down choose a setting · Left / Right adjust · X / Y big steps · A listens (on Surprise me: a random sound) |
+| Pattern | D-pad moves (up from the top lane reaches the page tabs, down from the bottom lane the patterns) · A sets / clears a step · Y / X move a melodic step's note up / down the scale (on a drum lane: accent / ratchet) · A on a lane's name mutes it · L2 / R2 previous / next pattern |
+| Play | The D-pad walks the seven pads of the song's key and scale (the drums: kick, snare, hat, clap and three accented hits) — four on the top row, three under them — and each sounds as the ring lands on it · A plays the pad under the ring · L2 / R2 change the instrument. With Mix → Record from Play on, what you play while the pattern runs is written into it |
+| Sound | D-pad up from the first setting: the instrument chips · Up / Down choose a setting · Left / Right adjust · X / Y big steps · A listens (on Surprise me: a random sound) |
 | Mix | Tempo (A taps it), swing, key, scale, steps, pattern chaining, echo, volume, Record from Play; actions: copy, clear (press twice), random beat, the demo (press twice), Export to WAV |
-| Pads | The 64-pad sampler (below), with its own buttons while it is on show · B leaves it for the Synth's pages |
+| Pads | The 64-pad sampler (below), with its own buttons while it is on show · up from its first row (on Play and Beat: from the first bank) reaches its own six page tabs · B leaves it for the Synth's pages |
 
 Keyboard: Space plays, Tab / Shift+Tab change the page, `[` `]` are L2 / R2,
 Enter, Y (or `=`) and X (or `-`) are A, Y and X, and 1–7 play the pads.
@@ -3094,12 +3100,14 @@ The Synth's last page (L1 / R1 to it; Start menu → Synth, Apps → Synth and
 Tools → Synth are the one entry to both): a 64-pad sample sequencer with four
 banks of sixteen pads, eight patterns of 16 to 128 steps, a song chain and
 effects on the sticks. Start plays and stops on every page; L1 / R1 switch
-between the six pages, and B leaves the Pads page for the Synth's own pages.
+between the six pages, and so does the D-pad: up from the first row of any page (on Play and Beat: once the
+banks are on the first) stands on the six page tabs, Left / Right picks one, and Down or A comes back
+to the pads below it. B leaves the Pads page for the Synth's own pages.
 See [Pads](PADS.md) for sounds, chops and exports.
 
 | Page | Buttons |
 |------|---------|
-| Play | D-pad moves (Up / Down past the edge change bank) · A plays the pad · Y picks its sound · X edits it · L2 / R2 bank · Select: finger drumming, where the D-pad plays one row (Left, Up, Down, Right) and Y X B A the row under it, L2 / R2 move two rows and Select stops |
+| Play | D-pad moves (up from the top row reaches the page tabs; down past the bottom row changes bank) · A plays the pad · Y picks its sound · X edits it · L2 / R2 bank · Select: finger drumming, where the D-pad plays one row (Left, Up, Down, Right) and Y X B A the row under it, L2 / R2 move two rows and Select stops |
 | Beat | D-pad moves · A sets / clears a step (hold A and move to paint the row) · Y / X note up / down a semitone · Select accent · L2 / R2 pattern |
 | Pad | L2 / R2 previous / next pad · Up / Down choose a setting · Left / Right adjust · X / Y big steps (Pitch: an octave) · A runs the row or plays the pad · Select plays the pad |
 | Song | Settings on the left, the song's slots on the right: on a slot Left / Right change its pattern, Y repeats it, X removes it, A opens its pattern |

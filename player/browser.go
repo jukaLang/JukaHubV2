@@ -2646,6 +2646,9 @@ func browserTapPageVideo(config *Config, elem Element, mx, my int32) bool {
 	scrollPx := int32(scroll) * layout.RowH
 	doc := browserDocumentFor(elem.Variable)
 	for _, v := range layout.Videos {
+		if v.PointerEventsNone {
+			continue // the page let taps through this card
+		}
 		x := left + v.Rect.X
 		y := top + v.Rect.Y - scrollPx
 		if y >= top+height || y+v.Rect.H <= top {

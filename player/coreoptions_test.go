@@ -93,6 +93,31 @@ func coreDeclarations(t *testing.T) map[string]declaredCoreOption {
 	return flat
 }
 
+// TestDolphinDeclarationsCarryTheAarch64JIT pins the one declaration whose
+// values and default come from a preprocessor branch in Options.cpp. The
+// extractor used not to expand `#if defined(_M_ARM_64)`, so the file described
+// the 32-bit/else build: values 0 and 5 and the label "Cached Interpreter
+// (slower)" as the default. Every handheld this app installs a core on is
+// aarch64, where the core declares "4" (JITARM64) and defaults to it; without
+// that entry the app's JIT write would be rejected as undeclared and the check
+// would push every card towards an interpreter.
+func TestDolphinDeclarationsCarryTheAarch64JIT(t *testing.T) {
+	declared := coreDeclarations(t)
+	opt, ok := declared["dolphin_cpu_core"]
+	if !ok {
+		t.Fatal("dolphin_cpu_core is not declared")
+	}
+	if opt.Default != "4" {
+		t.Errorf("dolphin_cpu_core's declared default = %q, want 4 (JITARM64 on aarch64)", opt.Default)
+	}
+	if !slices.Contains(opt.Values, "4") {
+		t.Errorf("dolphin_cpu_core's declared values %v do not include 4 (JITARM64)", opt.Values)
+	}
+	if slices.Contains(opt.Values, "1") {
+		t.Errorf("dolphin_cpu_core's declarations include 1 (JIT64), which the aarch64 core does not offer: %v", opt.Values)
+	}
+}
+
 func coreOfOption(key string) string {
 	for _, core := range []string{"armsx2", "dolphin"} {
 		if strings.HasPrefix(key, core+"_") {
@@ -135,13 +160,13 @@ func appCoreWrites() []coreWrite {
 	}
 	// GameCube speed levels carry their own table (Dolphin's VI Skip, GPU and
 	// disc trades), separate from the console tables above.
-	for _, level := range []string{dolphinSpeedFast, dolphinSpeedFastest} {
+	for _, level := range []string{dolphinSpeedFast, dolphinSpeedFastest, dolphinSpeedExtreme} {
 		for _, o := range dolphinSpeedTable(level) {
 			push("GameCube speed "+level, o.Key, o.Value)
 		}
 	}
 	// The GameCube crash fallback writes a fixed table when a start crashed.
-	for _, level := range []string{dolphinSpeedFastest, dolphinSpeedFast} {
+	for _, level := range []string{dolphinSpeedFastest, dolphinSpeedExtreme, dolphinSpeedFast} {
 		for _, o := range dolphinCrashTable(level) {
 			push("the GameCube crash fallback", o.Key, o.Value)
 		}
@@ -260,7 +285,7 @@ func TestCoreOptionDefaultsAndLegacySpellingsAreDeclared(t *testing.T) {
 			}
 		}
 	}
-	for _, level := range []string{dolphinSpeedFast, dolphinSpeedFastest} {
+	for _, level := range []string{dolphinSpeedFast, dolphinSpeedFastest, dolphinSpeedExtreme} {
 		for _, o := range dolphinSpeedTable(level) {
 			for _, d := range o.Defaults {
 				check("GameCube speed "+level, o.Key, d, "a default")

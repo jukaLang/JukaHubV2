@@ -12,14 +12,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
-
-	"github.com/ulikunitz/xz"
 )
 
 // allowedToolRepos is the GitHub repos JukaHub downloads tool release assets
@@ -42,6 +42,10 @@ var allowedToolRepos = map[string]bool{
 	"sharkdp/fd":         true,
 	"jgm/pandoc":         true,
 	"filosottile/age":    true,
+	"mikefarah/yq":       true,
+	"junegunn/fzf":       true,
+	"sharkdp/bat":        true,
+	"ajeetdsouza/zoxide": true,
 	// Network scanners (Toolbox → naabu, httpx, dnsx) and the Audit toolkit's
 	// Nuclei. Same trust rule as the rest, plus the release's own checksum list
 	// when it publishes one (toolboxVerifyDownload). Their runs also sit behind
@@ -486,8 +490,8 @@ func copyFileStream(src, dst string, perm os.FileMode) error {
 // errBadToolArchive marks an archive that could not be read back: truncated,
 // corrupt, or in a format the decoders do not handle. Such a download is
 // deleted so the next attempt fetches a fresh copy. A write failure (a full or
-// read-only card) is returned untagged instead, because downloading the same
-// bytes again would not help.
+// read-only card) or too little free memory for the decoder is returned
+// untagged instead, because downloading the same bytes again would not help.
 var errBadToolArchive = errors.New("archive is damaged")
 
 // maxToolEntryBytes caps a single unpacked tool. BtbN's static ffmpeg is in the
@@ -530,6 +534,77 @@ func (a *archiveReader) Read(p []byte) (int, error) {
 	return n, fmt.Errorf("%w (%v)", errBadToolArchive, err)
 }
 
+// toolXzDictMax is the largest LZMA2 dictionary a tool archive may ask for.
+// Archives packed the usual way stay within feXzMaxDict (xz -9 uses 64 MiB),
+// but FFmpeg-Builds has packed its bundles with a far larger one since late
+// November 2026 (192 MiB in its issue #707, 256 MiB by a downstream report),
+// so that the three near-identical static binaries are stored about once
+// (52 MB instead of 126 MB), and a wider window may follow. Past this one an
+// archive is refused before any memory is looked for.
+const toolXzDictMax = int64(1 << 30)
+
+// toolXzDictSlackMB is the headroom an unpack keeps besides its dictionary:
+// the tar and copy buffers, and room for the rest of JukaHub, so a 1 GB
+// handheld stays out of direct reclaim while the dictionary fills.
+const toolXzDictSlackMB = 48
+
+// toolXzDictLimit is the dictionary limit to unpack the .xz in r (size bytes
+// long) with: feXzMaxDict, or the largest dictionary its blocks declare when
+// that is more, once memory for it has been found (memFreeEnsure). name is
+// for the log. The vendored decoder's own default refuses anything over
+// 128 MiB, which made every FFmpeg bundle since late November 2026 a
+// "damaged" download: deleted, then fetched again by the next request.
+func toolXzDictLimit(ctx context.Context, r io.ReaderAt, size int64, name string) (int64, error) {
+	limit := feXzMaxDict
+	// feXzDictTooBig reports the first block over the limit it is given;
+	// asking again from there ends at the largest. A dictionary size is one
+	// of 41 codes, so that takes as many header walks at most.
+	for range 41 {
+		dict, big := feXzDictTooBig(r, size, limit)
+		if !big {
+			break
+		}
+		limit = dict
+	}
+	if limit <= feXzMaxDict {
+		return feXzMaxDict, nil
+	}
+	if limit > toolXzDictMax {
+		return 0, feXzUnsupportedErr{what: fmt.Sprintf("its xz compression needs %s of memory, more than the %s JukaHub allows", humanBytes(limit), humanBytes(toolXzDictMax))}
+	}
+	needMB := uint64(limit>>20) + toolXzDictSlackMB
+	if !memFreeEnsure(ctx, needMB, memFreeAuto, "unpacking "+name) {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		// Not a damaged archive: the download is kept, and the next attempt
+		// unpacks it without fetching it again.
+		return 0, &toolInstallError{reason: fmt.Sprintf("Not enough free memory to unpack (%d MB needed) — close other apps, then retry", needMB)}
+	}
+	return limit, nil
+}
+
+// toolUnpackLiftMemoryLimit raises the collector's soft memory limit by extra
+// bytes for one unpack and returns what puts it back. A handheld's limit is
+// 384 MiB (perf.go gcSettingsFor), and a 192 or 256 MiB dictionary — one
+// live, pointer-free buffer — would otherwise hold the heap near it and keep
+// the collector running back to back for the whole unpack. The old limit returns
+// only if nothing else changed it meanwhile (a port launch sets its own,
+// prelaunch.go).
+func toolUnpackLiftMemoryLimit(extra int64) func() {
+	cur := debug.SetMemoryLimit(-1)
+	if extra <= 0 || cur <= 0 || cur > math.MaxInt64-extra {
+		return func() {}
+	}
+	raised := cur + extra
+	debug.SetMemoryLimit(raised)
+	return func() {
+		if debug.SetMemoryLimit(-1) == raised {
+			debug.SetMemoryLimit(cur)
+		}
+	}
+}
+
 // extractTarMembers streams a tar archive once and writes only the wanted
 // regular files into stage, matched by lower-cased base name, so an ffmpeg
 // bundle costs the card the binaries it was opened for rather than its whole
@@ -550,20 +625,42 @@ func extractTarMembers(ctx context.Context, archivePath, stage string, want map[
 	if info, err := f.Stat(); err == nil {
 		total = info.Size()
 	}
+	compression, _ := toolTarCompression(archivePath)
+	var xzDict int64
+	if compression == "xz" {
+		if xzDict, err = toolXzDictLimit(ctx, f, total, filepath.Base(archivePath)); err != nil {
+			return nil, err
+		}
+		if xzDict > feXzMaxDict {
+			restore := toolUnpackLiftMemoryLimit(xzDict)
+			defer func() {
+				restore()
+				// The dictionary is garbage once extractTarStream has returned:
+				// its pages go back to the system now, not whenever the
+				// scavenger gets round to them on a 1 GB handheld.
+				debug.FreeOSMemory()
+			}()
+		}
+	}
 	// Progress counts the compressed bytes consumed, the one figure known up
 	// front. The buffer above it matters for speed: the xz decoder pulls its
 	// input a byte at a time, and unbuffered every byte of a 128 MB download
 	// would be a read system call.
 	src := bufio.NewReaderSize(&progressReader{r: f, total: total, fn: progress}, 1<<20)
+	return extractTarStream(ctx, src, compression, xzDict, stageRoot, stage, want)
+}
+
+// extractTarStream is extractTarMembers' reading half, apart so that nothing
+// holds the xz dictionary once it returns: src is the archive, compression its
+// toolTarCompression and xzDict the dictionary limit for an .xz.
+func extractTarStream(ctx context.Context, src io.Reader, compression string, xzDict int64, stageRoot *os.Root, stage string, want map[string]bool) (map[string]string, error) {
 	var stream io.Reader = src
-	compression, _ := toolTarCompression(archivePath)
 	switch compression {
 	case "xz":
-		xr, err := xz.NewReader(src)
-		if err != nil {
-			return nil, fmt.Errorf("%w (xz: %v)", errBadToolArchive, err)
-		}
-		stream = xr
+		// The Files extraction's reader takes the container apart itself and
+		// checks every block's dictionary against xzDict before it allocates
+		// anything (files_extract_xz.go).
+		stream = newFeXzReader(ctx, src, xzDict)
 	case "gz":
 		gr, err := gzip.NewReader(src)
 		if err != nil {

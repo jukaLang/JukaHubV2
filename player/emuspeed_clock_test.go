@@ -324,9 +324,13 @@ func TestDolphinClockAppliesAndRevertsAroundALaunch(t *testing.T) {
 		t.Fatalf("the launch did not write the chosen clock:\n%s", applied)
 	}
 	// The level's own trades are still written beside it (Automatic is
-	// Fastest), so the clock is added to the launch, not instead of it.
-	if !strings.Contains(applied, `dolphin_vi_skip = "enabled"`) {
+	// Extreme on this chip), so the clock is added to the launch, not instead
+	// of it — and VI Skip is still nobody's trade.
+	if !strings.Contains(applied, `dolphin_main_cpu_thread = "enabled"`) {
 		t.Fatalf("the GameCube speed level did not reach the launch:\n%s", applied)
+	}
+	if strings.Contains(applied, `dolphin_vi_skip = "enabled"`) {
+		t.Fatalf("the GameCube speed level turned VI Skip on:\n%s", applied)
 	}
 	if n := raScopeRestoreNow(t); n == 0 {
 		t.Fatalf("the launch wrote settings but the restore restored nothing")
@@ -336,10 +340,12 @@ func TestDolphinClockAppliesAndRevertsAroundALaunch(t *testing.T) {
 	}
 }
 
+// On a chip with the cores to spare, the stock clock row means Dolphin's own
+// clock: Automatic there is Fastest, which writes no clock at all.
 func TestDolphinClockAtStockWritesNoClock(t *testing.T) {
 	raScopeTestSetup(t)
 	launcher, _, opt := clockTestInstall(t)
-	clockTestHandheld(t, socA133P)
+	clockTestHandheld(t, socA523)
 	clockTestLaunch(t)
 	appConfig = &Config{}
 	game := libraryGame{Title: "A GameCube game", System: "GameCube", Path: filepath.Join(filepath.Dir(opt), "game.iso")}
@@ -352,6 +358,34 @@ func TestDolphinClockAtStockWritesNoClock(t *testing.T) {
 	}
 	if strings.Contains(applied, `dolphin_cpu_clock_rate = "0.80"`) {
 		t.Fatalf("the stock setting wrote an underclock:\n%s", applied)
+	}
+	raScopeRestoreNow(t)
+}
+
+// On the A133P, Automatic is Extreme (2026-12-06: "for gamecube core is way too
+// slow....we need to do advanced hacks that can run on Trimui Smart pro"), so
+// the level's own 80% clock is written even though the player's CPU clock row
+// is at its stock setting: the underclock is the level's trade there, and the
+// row itself still overrides it (TestDolphinClockAppliesAndRevertsAroundALaunch).
+func TestDolphinClockAtStockIsExtremesUnderclockOnTheSlowChip(t *testing.T) {
+	raScopeTestSetup(t)
+	launcher, _, opt := clockTestInstall(t)
+	clockTestHandheld(t, socA133P)
+	clockTestLaunch(t)
+	appConfig = &Config{}
+	game := libraryGame{Title: "A GameCube game", System: "GameCube", Path: filepath.Join(filepath.Dir(opt), "game.iso")}
+
+	dolphinSpeedPrepare(launcher, game)
+
+	applied := raScopeRead(t, opt)
+	if !strings.Contains(applied, `dolphin_cpu_clock_rate = "0.80"`) {
+		t.Fatalf("Automatic on the A133P did not write Extreme's clock:\n%s", applied)
+	}
+	if !strings.Contains(applied, `dolphin_main_cpu_thread = "enabled"`) {
+		t.Fatalf("Extreme did not reach the launch:\n%s", applied)
+	}
+	if strings.Contains(applied, `dolphin_vi_skip = "enabled"`) {
+		t.Fatalf("Automatic on the A133P turned VI Skip on; the intro-stop option must stay out of every level:\n%s", applied)
 	}
 	raScopeRestoreNow(t)
 }

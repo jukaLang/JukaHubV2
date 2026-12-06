@@ -563,6 +563,15 @@ func TestWebCSSAcceptedPropertiesHaveCoverage(t *testing.T) {
 		"border-left-width", "border-radius", "border-right", "border-right-width",
 		"border-style", "border-top", "border-top-left-radius", "border-top-right-radius", "border-top-width",
 		"border-width", "bottom", "box-shadow", "box-sizing", "clear", "color", "column-gap",
+		// Multi-column layout (webpage_columns_test.go): column-count and
+		// column-width set the tracks, the `columns` shorthand writes both,
+		// column-span breaks a child out of them, column-rule draws the gutter
+		// divider.
+		"column-count", "column-width", "columns", "column-span",
+		// Hit testing honours pointer-events: none and its inherited `auto`
+		// (webpage_pointer_events_test.go).
+		"pointer-events",
+		"column-rule", "column-rule-width", "column-rule-style", "column-rule-color",
 		"table-layout", "border-collapse", "border-spacing",
 		"container", "container-name", "container-type", "content", "counter-increment",
 		"counter-reset", "counter-set", "display", "flex",

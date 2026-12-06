@@ -226,6 +226,8 @@ $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/apkres_test.c" \
 run_to "$WORK/apkres.log" "$APKRESBIN"
 expect_rc "the APK resource table" 0
 expect "every resource check passed" "$WORK/apkres.log" "SUCCESS: 0 checks failed"
+expect "a resource table with more than 128 type chunks keeps its types" "$WORK/apkres.log" \
+    "PASS: a resource table with more than 128 type chunks keeps every type indexed"
 if grep -q '^FAIL: ' "$WORK/apkres.log"; then grep '^FAIL: ' "$WORK/apkres.log"; fi
 
 # ── 0e2. PNG images: the drawables an app's screen is made of ──────
@@ -264,10 +266,60 @@ $CC -O0 -g -std=gnu11 $WARN -I"$SRC" -I"$HERE" "$HERE/layoutinflate_test.c" \
 run_to "$WORK/layoutinflate.log" "$LAYOUTBIN" "$WORK/layout-fixture.apk"
 expect_rc "the XML-layout app" 0
 expect "every layout check passed" "$WORK/layoutinflate.log" "SUCCESS: 0 checks failed"
+expect "the window has a real decor tree and android.R.id.content names a content frame inside it" "$WORK/layoutinflate.log" \
+    "PASS: Window.findViewById(android.R.id.content) answers the content frame"
+expect "the content frame is a view inside the decor, not the decor itself" "$WORK/layoutinflate.log" \
+    "PASS: and the content frame is a view inside the decor, not the decor itself"
+expect "an activity's setContentView puts the app's root under that content frame" "$WORK/layoutinflate.log" \
+    "PASS: the activity's content view sits under that content frame"
 expect "the layout's text came from the APK" "$WORK/layoutinflate.log" \
     "PASS: its android:text resolved through resources.arsc"
 expect "the unknown class became a placeholder" "$WORK/layoutinflate.log" \
     "PASS: the element this runtime has no class for became a placeholder View"
+expect "the app's declared class and the interface it implements are in the class table" "$WORK/layoutinflate.log" \
+    "PASS: the app declares androidx's AppCompatTextView and the interface it implements"
+expect "an inflated view is the class the layout declares, not only its alias" "$WORK/layoutinflate.log" \
+    "PASS: the inflated view is the class the layout declares"
+expect "instanceof answers the declared superclass" "$WORK/layoutinflate.log" \
+    "PASS: and it answers the superclass that class declares"
+expect "instanceof answers the interface the declared class implements" "$WORK/layoutinflate.log" \
+    "PASS: and the interface its declared class implements"
+expect "a library widget's tag inflates as the framework widget it wraps" "$WORK/layoutinflate.log" \
+    "PASS: an <androidx.appcompat.widget.AppCompatTextView> is a real TextView"
+expect "and is found by its android:id" "$WORK/layoutinflate.log" \
+    "PASS: findViewById finds the aliased widget by its android:id"
+expect "android:alpha fades the view it is on" "$WORK/layoutinflate.log" \
+    "PASS: android:alpha=\".5\" in the layout reads back from getAlpha()"
+expect "and the faded view is really composited, not replaced" "$WORK/layoutinflate.log" \
+    "PASS: a half-transparent view is composited with what is behind it"
+expect "setAlpha clamps out-of-range values the Android way" "$WORK/layoutinflate.log" \
+    "PASS: setAlpha(2) clamps to 1 and getAlpha() answers 1"
+expect "android:scaleType from the layout is what getScaleType() answers" "$WORK/layoutinflate.log" \
+    "PASS: android:scaleType=\"centerCrop\" from the layout reads back from getScaleType()"
+expect "every standard ScaleType draws where it says" "$WORK/layoutinflate.log" \
+    "PASS: CENTER_INSIDE centres a small picture and does not enlarge it"
+expect "CENTER_CROP shows a crop, not the whole picture" "$WORK/layoutinflate.log" \
+    "PASS: CENTER_CROP fills the box by cropping the picture's edges away"
+expect "an unknown ScaleType is refused without crashing" "$WORK/layoutinflate.log" \
+    "PASS: ScaleType.valueOf(\"SIDEWAYS\") throws IllegalArgumentException, as Android's does"
+expect "ScaleType.values() answers the eight constants" "$WORK/layoutinflate.log" \
+    "PASS: ScaleType.values() answers the eight standard constants"
+expect "and lists them in order, agreeing with valueOf and the static fields" "$WORK/layoutinflate.log" \
+    "PASS: each entry is that constant, in order: name, ordinal, static field and valueOf agree"
+expect "a framework object's Class is real reflective metadata, not null" "$WORK/layoutinflate.log" \
+    "PASS: Object.getClass on a framework object answers its Class, not null"
+expect "and that Class knows its superclass" "$WORK/layoutinflate.log" \
+    "PASS: Class.getSuperclass of a framework class is its real superclass"
+expect "and its declared fields are readable off the instance" "$WORK/layoutinflate.log" \
+    "PASS: Class.getDeclaredField finds a framework class's real field"
+expect "the app's setContentView completes with its view tree under android.R.id.content" "$WORK/layoutinflate.log" \
+    "PASS: the activity's setContentView completed and installed its root"
+expect "and the tree really is under the content frame, with children" "$WORK/layoutinflate.log" \
+    "PASS: the activity's view tree is under android.R.id.content, with its children"
+expect "the frame counter counts frames actually drawn" "$WORK/layoutinflate.log" \
+    "PASS: the frame counter counts one frame per draw of the window"
+expect "and a drawn frame holds the tree's colours, not one cleared colour" "$WORK/layoutinflate.log" \
+    "PASS: the drawn frame holds the view tree's own colours, not one cleared colour"
 if grep -q '^FAIL: ' "$WORK/layoutinflate.log"; then grep '^FAIL: ' "$WORK/layoutinflate.log"; fi
 
 # ── 0a. the WAV decoder and mixer behind SoundPool ──────────────
@@ -360,12 +412,48 @@ rm -rf "$WORK/jnisvc"
 run_to "$WORK/jniservices.log" env JNISERVICES_ROOT="$WORK/jnisvc" "$WORK/jniservices"
 expect_rc "the services an app asks for answer" 0
 expect "every service check passed" "$WORK/jniservices.log" "SUCCESS: every service check passed"
+    expect "Locale.forLanguageTag builds a Locale from a tag" "$WORK/jniservices.log" \
+        "PASS: Locale.forLanguageTag builds a Locale from a tag"
+    expect "LocaleList(Locale[]) answers the locale it was built from" "$WORK/jniservices.log" \
+        "PASS: LocaleList(Locale[]) takes the locales"
+    expect "Collections.singleton answers a Set of one" "$WORK/jniservices.log" \
+        "PASS: Collections.singleton answers a Set"
+    expect "ArrayDeque.remove(Object) removes the element it holds" "$WORK/jniservices.log" \
+        "PASS: ArrayDeque.remove(Object) removes the element it holds"
+    expect "LinkedHashMap(int, float, boolean) is the access-order constructor" "$WORK/jniservices.log" \
+        "PASS: LinkedHashMap(int, float, boolean) is the access-order constructor"
+    expect "ComponentName(package, class) flattens to package/class" "$WORK/jniservices.log" \
+        "PASS: and it flattens to package/class"
+    expect "PackageManager.getActivityInfo names the activity" "$WORK/jniservices.log" \
+        "PASS: and names the activity it was asked about"
+    expect "keySet().removeAll(keys) clears the keys it names" "$WORK/jniservices.log" \
+        "PASS: keySet().removeAll(keys) clears the keys it names"
+    expect "an explicit Intent keeps its extras across startActivity" "$WORK/jniservices.log" \
+        "PASS: an explicit Intent keeps its extras across startActivity"
+    expect "and still names the screen it starts" "$WORK/jniservices.log" \
+        "PASS: and still names the screen it starts"
+    expect "PorterDuff.Mode.SRC_IN is a real mode" "$WORK/jniservices.log" \
+        "PASS: PorterDuff.Mode.SRC_IN is a real mode"
+expect "getAll() answers every stored type, staged in process" "$WORK/jniservices.log" \
+    "PASS: staged by apply(): getAll()[n] is a boxed Integer, not a String or a Long"
+expect "getAll() answers the string set too" "$WORK/jniservices.log" \
+    "PASS: staged by apply(): getAll()[tags] is the Set<String> that was put"
+expect "a string set round-trips through SharedPreferences" "$WORK/jniservices.log" \
+    "PASS: getStringSet() answers the two strings that were stored"
+expect "and is written in Android's own <set> shape" "$WORK/jniservices.log" \
+    "PASS: the set is on the card in Android's own <set> shape"
 if grep -q '^FAIL: ' "$WORK/jniservices.log"; then grep '^FAIL: ' "$WORK/jniservices.log"; fi
 # The same binary in a second process: SharedPreferences is only worth having
 # if what one run committed is what the next run reads back from the card.
 run_to "$WORK/jniservices-reload.log" env JNISERVICES_ROOT="$WORK/jnisvc" "$WORK/jniservices" --prefs-reload
 expect_rc "the persisted settings load in a new process" 0
 expect "and every check passed after the restart" "$WORK/jniservices-reload.log" "SUCCESS: every service check passed"
+expect "getAll() answers the same types from the reloaded file" "$WORK/jniservices-reload.log" \
+    "PASS: reloaded from the file: getAll()[big] is a boxed Long with all its bits"
+expect "and the string set is a Set from the file too" "$WORK/jniservices-reload.log" \
+    "PASS: reloaded from the file: getAll()[tags] is the Set<String> that was put"
+expect "the string set survives a restart" "$WORK/jniservices-reload.log" \
+    "PASS: a committed string set survives a restart"
 if grep -q '^FAIL: ' "$WORK/jniservices-reload.log"; then grep '^FAIL: ' "$WORK/jniservices-reload.log"; fi
 
 # The runner calls apak_prefsFlush() before _exit() (which skips atexit), so
@@ -376,9 +464,58 @@ expect_rc "apak_prefsFlush() and the fallback that follows" 0
 expect "the flush checks passed" "$WORK/jniservices-flush.log" "SUCCESS: every service check passed"
 expect "apak_prefsFlush() wrote a queued apply()" "$WORK/jniservices-flush.log" \
     "PASS: apak_prefsFlush() wrote the queued apply() to the card"
+expect "the getAll() set is a Set, a Collection and an Iterable" "$WORK/jniservices.log" \
+    "PASS: staged by apply(): and it is a java.util.Set, a Collection and an Iterable"
+expect "and not a List, a Map or a String" "$WORK/jniservices.log" \
+    "PASS: staged by apply(): but not a List, a Map or a String"
 expect "apply() still writes when the writer is stopped" "$WORK/jniservices-flush.log" \
     "PASS: with the writer stopped, apply() still writes on its own thread"
 if grep -q '^FAIL: ' "$WORK/jniservices-flush.log"; then grep '^FAIL: ' "$WORK/jniservices-flush.log"; fi
+
+# ── 0h. instanceof: the interfaces the runtime's own classes implement ─
+# Java puts an interface beside a class's superclass, not in it, so a
+# HashSet's chain (AbstractSet → AbstractCollection → Collection → Object)
+# never names java.util.Set and `value instanceof Set` answered false — an app
+# that branches on Set/Map/Collection/List took the wrong path. The runtime's
+# classes carry the interfaces they really implement (kBaseIfaces in
+# src/jnibase.c), and this test is the proof that the answers are Java's: true
+# for what a value is, false for what it is not. It drives the same function
+# the DEX's instance-of and check-cast reach.
+echo "== instanceof: the runtime's own classes and their interfaces =="
+TYPEBIN="$WORK/typeassign"
+[ "$PLATFORM" = windows ] && TYPEBIN="$TYPEBIN.exe"
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/typeassign_test.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
+    -o "$TYPEBIN" $JNILIBS -pthread -lm
+run_to "$WORK/typeassign.log" "$TYPEBIN"
+expect_rc "the type model answers Java's way" 0
+expect "every assignability check passed" "$WORK/typeassign.log" "SUCCESS: 0 checks failed"
+expect "a HashSet is a Set, and reaches Collection and Iterable" "$WORK/typeassign.log" \
+    "PASS: and reaches Iterable through Collection"
+expect "a HashMap is a Map and is not a Set" "$WORK/typeassign.log" \
+    "PASS: a HashMap is not a Set"
+expect "a String is a CharSequence" "$WORK/typeassign.log" \
+    "PASS: a String is a CharSequence"
+expect "an ArrayList is a List and a Deque is not" "$WORK/typeassign.log" \
+    "PASS: which is a Queue (through Deque)"
+expect "a LinkedList keeps its AbstractList superclass chain" "$WORK/typeassign.log" \
+    "PASS: and an AbstractList (through its superclass)"
+expect "a Bundle is a Parcelable" "$WORK/typeassign.log" \
+    "PASS: a Bundle is a Parcelable"
+expect "and a Bundle is not a Map.Entry, a Set or a CharSequence" "$WORK/typeassign.log" \
+    "PASS: a Bundle is not a Map.Entry"
+expect "a Parcel is not a Parcelable, as in Android" "$WORK/typeassign.log" \
+    "PASS: a Parcel is not a Parcelable, as in Android (it parcels, it is not parcelled)"
+expect "an entry from entrySet().iterator() is a java.util.Map\$Entry" "$WORK/typeassign.log" \
+    "PASS: an entry from entrySet().iterator() is a java.util.Map\$Entry"
+expect "and an entry is not a Collection or a Set" "$WORK/typeassign.log" \
+    "PASS: an entry is not a Collection"
+expect "a String is still not a Map.Entry" "$WORK/typeassign.log" \
+    "PASS: a String is not a Map.Entry"
+expect "the streams an app closes are Closeable" "$WORK/typeassign.log" \
+    "PASS: an output stream is Closeable"
+if grep -q '^FAIL: ' "$WORK/typeassign.log"; then grep '^FAIL: ' "$WORK/typeassign.log"; fi
 
 # ── 0a. org.json: the JSON a reply or a setting arrives in ────────────
 # An app decodes a server's reply, a saved file or a settings blob with
@@ -444,6 +581,9 @@ if command -v python3 >/dev/null 2>&1; then
     run_to "$WORK/dexvm.log" env JNISERVICES_ROOT="$WORK/dexvm-roots" "$WORK/dexvmtest" "$WORK/dexvm-test.apk"
     expect_rc "a Java activity's bytecode runs" 0
     expect "every DEX interpreter check passed" "$WORK/dexvm.log" "SUCCESS: every DEX interpreter check passed"
+    expect "a screen class absent from the JNI table resolves through the DEX index" "$WORK/dexvm.log" \
+        "PASS: a screen class absent from the JNI table resolves through the DEX index"
+    expect "and the screen it names starts" "$WORK/dexvm.log" "PASS: and the screen it names starts"
     expect "the counted loop and static write agree with Dalvik" "$WORK/dexvm.log" "PASS: counter"
     expect "a malformed 35c count is a catchable VerifyError" "$WORK/dexvm.log" "PASS: badCount"
     expect "a NULL allocation with no exception throws a catchable error" "$WORK/dexvm.log" "PASS: badArray"
@@ -451,6 +591,8 @@ if command -v python3 >/dev/null 2>&1; then
     expect "a failed <clinit> surfaces on first use" "$WORK/dexvm.log" "PASS: clinitFirst"
     expect "a failed <clinit> is NoClassDefFoundError afterwards" "$WORK/dexvm.log" "PASS: clinitSecond"
     expect "the int[] sum agrees with Dalvik" "$WORK/dexvm.log" "PASS: sum"
+    expect "fill-array-data reads a payload at the end of the method" "$WORK/dexvm.log" \
+        "PASS: fillHit"
     expect "the overridden virtual call dispatches to Helper2" "$WORK/dexvm.log" "PASS: helper2"
     expect "invoke-static/range reads the method index before the registers" "$WORK/dexvm.log" \n        "PASS: range"
     expect "a class_def interface list satisfies check-cast" "$WORK/dexvm.log" "PASS: iface"
@@ -1290,6 +1432,7 @@ if [ -f "$WORK/dexvm-test.apk" ]; then
     expect "the runner recognises the activity as bytecode" "$WORK/java-app.log" \
         "is Java bytecode — the DEX interpreter runs it"
     expect "the APK's classes and code are bound" "$WORK/java-app.log" "bound 19 classes (29 with bytecode)"
+
     expect "onCreate ran in the interpreter" "$WORK/java-app.log" "lifecycle: Java activity"
     expect "the interpreter's call count is reported" "$WORK/java-app.log" "interpreted call"
     expect "the runner finishes after Activity.finish()" "$WORK/java-app.log" "lifecycle: done, exit status 0"

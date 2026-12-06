@@ -71,6 +71,12 @@ int apak_dexvmHasMethod(const char *className, const char *name, const char *sig
  * cleared here, because this is an entry point: the runner has no caller to
  * hand it to. */
 int apak_dexvmStartActivity(void);
+/* Start another screen of the app by class name (an explicit Intent's
+ * component): that class becomes the activity this run drives. 0 on success. */
+int apak_dexvmStartActivityClass(const char *clsName);
+/* Run a class's own constructor on an object the runtime created (a decor view):
+ * Android's field initialisers live there. 0 on success. */
+int apak_dexvmRunCtor(void *jobj, const char *clsName);
 
 /* Deliver one further lifecycle callback (APAK_DEX_LIFECYCLE_*). Absent
  * methods are not a failure: an app that does not override onPause simply has

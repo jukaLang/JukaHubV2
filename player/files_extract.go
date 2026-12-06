@@ -39,6 +39,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"io/fs"
 	"os"
@@ -1424,7 +1425,10 @@ func feXzDictTooBig(r io.ReaderAt, size, limit int64) (int64, bool) {
 }
 
 // feXzBlockDictTooBig reads one block header at off and reports an LZMA2
-// dictionary larger than limit.
+// dictionary larger than limit. A header whose CRC does not match says
+// nothing: the tool installer finds memory for the size reported here and
+// keeps the download when there is not enough, so a corrupt byte must not
+// pass for a real dictionary (the decoder refuses that header itself).
 func feXzBlockDictTooBig(r io.ReaderAt, off, limit int64) (int64, bool) {
 	var first [1]byte
 	if _, err := r.ReadAt(first[:], off); err != nil || first[0] == 0 {
@@ -1432,6 +1436,9 @@ func feXzBlockDictTooBig(r io.ReaderAt, off, limit int64) (int64, bool) {
 	}
 	hdr := make([]byte, (int(first[0])+1)*4)
 	if _, err := r.ReadAt(hdr, off); err != nil {
+		return 0, false
+	}
+	if crc32.ChecksumIEEE(hdr[:len(hdr)-4]) != binary.LittleEndian.Uint32(hdr[len(hdr)-4:]) {
 		return 0, false
 	}
 	flags := hdr[1]

@@ -233,13 +233,13 @@ func webUnbakeOpacityColor(c sdl.Color, group float64) sdl.Color {
 	if group >= 0.999 || c.A == 0 {
 		return c
 	}
-	c.A = uint8(math.Round(float64(c.A) / group))
-	if c.A > 255 {
-		c.A = 255
+	// The division goes past 255 for the opaque case (128/0.5 is 256), and a
+	// uint8 of that wraps to 0: clamp in float, before the conversion.
+	a := math.Round(float64(c.A) / group)
+	if a > 255 {
+		a = 255
 	}
-	if c.A == 0 {
-		c.A = 1
-	}
+	c.A = uint8(a)
 	return c
 }
 

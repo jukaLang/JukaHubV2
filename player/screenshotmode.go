@@ -44,7 +44,12 @@ package main
 // size (1280x720 and the Brick's 1024x768), every configured scene in each,
 // written as <dir>/<size>/<scene>.png. It is for reviewing layouts, not for
 // README pictures, so it switches without the fade and does not wait out
-// loading cards; Exit is skipped because opening it quits.
+// loading cards; Exit is skipped because opening it quits. A few states are
+// appended after the pages, reached through the same actions a pad sends:
+// the Text lab's read/replace/clear/transform/generate sheets and cap notice,
+// the Convert tile with a live result (screenshot_textlab.go), and the Synth's
+// pages with the tab bar, the instrument chips and the pattern strip under the
+// D-pad's ring (screenshot_synth.go).
 
 import (
 	"errors"
@@ -380,6 +385,15 @@ func shotDumpSteps(c *Config, w, h int32) []shotStep {
 			enter:  func(c *Config) bool { return shotDumpEnter(c, idx) },
 			ready:  func(c *Config) bool { return shotOnScene(c, idx) },
 		})
+	}
+	// A few states the pages cannot show at rest: the Text lab's input, read,
+	// transform and generate sheets, and the Convert tile with a live result.
+	if sceneIndexExact(c, textLabSceneName) >= 0 {
+		steps = append(steps, shotTextLabDumpSteps(w, h)...)
+	}
+	// The Synth's pages and the bands its D-pad can stand on.
+	if sceneIndexExact(c, synthSceneName) >= 0 {
+		steps = append(steps, shotSynthDumpSteps(w, h)...)
 	}
 	return steps
 }

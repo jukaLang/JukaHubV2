@@ -940,6 +940,9 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	if prepareVideoFilter(launcher, game.Path) {
 		prepareShaderSpeedCheck(launcher, game.Path)
 	}
+	// No look: a PS2 or GameCube start still gets a command-port reading of its
+	// own, for the frameskip its next launch may need (frameskip_auto.go).
+	prepareFrameskipProbe(launcher, game)
 	// A core started directly that never ran here gets the handheld's speed
 	// settings for N64, Dreamcast and PSP (emuchoices.go).
 	emuCoreChoiceSeedOptions(launcher, game)

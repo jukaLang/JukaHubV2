@@ -815,6 +815,19 @@ folder. When the launcher is a declared script rather than `launch.sh` or
 `launch`, the Emulators tile names it, so you can see which emulator a console
 starts.
 
+A launcher that is only a hand-over is read through: CrossMix gives a console
+one small stub (`default.sh`) that sources
+`/mnt/SDCARD/System/usr/trimui/scripts/load_launcher.sh` and names no emulator
+itself. That loader runs the game's `.games_config/<game>.cfg` first, else the
+console's `launchers.cfg` — each the name of one `launchlist` entry — else
+`config.json`'s first entry with a launch, else `launch.sh`. The diagnosis, the
+BIOS check, the crash finding and the RetroArch log read the script that loader
+will run, so they see the core the game really runs (a card that names a core
+JukaHub never looked at once said "no missing BIOS, core or game file" about a
+launch it could not check), and a script the loader would run that is not on
+the card is its own finding. The stub is still what JukaHub starts, with the
+game as the firmware passes it.
+
 The launcher is started detached with the ROM path as its first argument,
 in the form MainUI passes it — the emulator folder, then `../../Roms/...` —
 because CrossMix's RetroArch launchers (`common_launcher.sh`) work out their
@@ -839,7 +852,12 @@ JukaHub did not send ("the system stopped it (signal 9, SIGKILL)" — on a
 handheld, memory running out — with the memory that was free at the start);
 on the handheld it also opens for any library game over within three seconds,
 whatever its status. Stops JukaHub sends itself — the in-game menu's Quit,
-quitting JukaHub, the low-battery save — never open it. JukaHub's log
+quitting JukaHub, the low-battery save — never open it. A launch script that
+runs RetroArch — by hand-over or directly — whose RetroArch log is set up and
+stays empty has one more sentence: the emulator stopped in its own startup,
+before it named a core or a game, and the card names the script and suggests
+another emulator — so a quick exit nothing else explains is not just "nothing
+is missing" (JH-TR9NMQ). JukaHub's log
 (`errors.txt` beside it on the handheld) gets a line for every library launch,
 with the exact command, its folder, the pid and the memory free, and one when
 it ends, with how long it ran and its exit status or signal:
@@ -1130,6 +1148,11 @@ than its ISO.
   mid-frame draws with the last one) and turns fog off (distant scenery loses
   its haze); vsync is off (the picture may tear).
   **Automatic** is Fastest on every model; **Dolphin's own** changes nothing.
+  **GameCube frame skipping** is Automatic unless you choose On or Off: the level
+  decides, and a game JukaHub measures below full speed gets VI Skip on its next
+  starts even at Fast, until two full-speed runs take it back off; Dolphin's own
+  is never changed (see
+  [DEVICE_TUNING.md](DEVICE_TUNING.md#emulator-speed)).
   Options you saved for a game in RetroArch stay, and so does a value you set
   in Core Options, except dual core, background shaders, duplicate frames and
   deferred EFB copies — and a value equal to one of Dolphin's own defaults,
@@ -1239,8 +1262,14 @@ ISO. A stray `.bin` is not listed as a game.
   frame; a progressive game is unaffected). The emulated CPU keeps PCSX2's own timing: the
   EE cycle rate and cycle skip hacks are the two PCSX2 prints "Cycle rate/skip
   is not at default, this may crash or make games run too slow" about, so
-  JukaHub leaves both off and a game that wants them gets them from RetroArch's
-  Core Options for itself. A game whose effects matter plays at **Fast** or
+  JukaHub's levels set neither; a game that wants them gets them from RetroArch's
+  Core Options for itself. The one exception is measured: a game JukaHub counts
+  below full speed (its own frame count on the handheld, or the Shader speed
+  row's reading) gets the cycle skip its shortfall asks for on the next start
+  (mild, `moderate` under 60 %, `maximum` under 30 % of its
+  rate), and two full-speed runs take it off
+  ([DEVICE_TUNING.md](DEVICE_TUNING.md#emulator-speed)). A game whose effects
+  matter plays at **Fast** or
   **Emulators' own**, and a value you set in Core Options stays. On a card
   RetroArch has not written ARMSX2's options file on yet, the first PS2 start
   makes that file itself, so the first game gets its speed level and its CPU
@@ -1542,7 +1571,7 @@ show the short answers — *Ready*, *Manual*, *Controls: Arcade 6-button*,
 
 Before a game from the library starts, JukaHub checks the things that most
 often stop a game (`gameready.go`): the game file itself (empty, damaged, an
-empty zip, a `.cue`/`.gdi`/`.m3u` whose files are missing), the emulator and
+empty zip, a `.cue`/`.gdi`/`.m3u` whose files are missing or empty), the emulator and
 the RetroArch core its launch script names, and the BIOS that core needs — in
 the folder this device's RetroArch really reads (`system_directory` in its
 `retroarch.cfg`). On a PC it also says when no controller is connected, and

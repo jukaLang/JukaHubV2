@@ -387,6 +387,16 @@ game while playing is checked by VERIFY-HW-1 and SAVELOG-HW-1. See
 
 ### Regression checks without separate task IDs
 
+- **The ffmpeg install downloads the bundle once, unpacks FFmpeg-Builds' wide-window archive and does not start
+  over by itself** (CHANGELOG Fixed, 2026-12-06). On a Smart Pro, delete `required/ffmpeg`,
+  `required/ffprobe` and any `required/.ffmpeg-bundle.tar.xz`, then restart JukaHub (the boot check starts the
+  install). "Installing ffmpeg" downloads about 52 MB once, "Unpacking — this can take a minute" then runs to
+  100 % (a minute or so) and both tools land in `required/`. The log has one `[TOOLS] downloading ffmpeg from`,
+  then `[TOOLS] ffmpeg installed`, and a `mem: freed … for unpacking .ffmpeg-bundle.tar.xz` line when memory had
+  to be found. Pressing Play on a video during the download must not start a second one after it. With the
+  offline AI loaded and little memory left the card may read "Not enough free memory to unpack (about 300 MB
+  needed)"; A then unpacks the kept download without fetching it again.
+
 - **The stick lights stay dark through a power-button sleep and come back with the screen** (CHANGELOG Fixed,
   2026-12-03). On the Smart Pro, once with JukaHub's Stick lights off and the stock LED on, once with Stick
   lights on in a colour: sleep with a short power press, wake after 10 s, sleep again within 10 s of that wake

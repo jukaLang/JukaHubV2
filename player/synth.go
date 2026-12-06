@@ -2,16 +2,23 @@ package main
 
 // synth.go — the Synth page: a pocket groovebox for the handheld.
 //
-// Five pages, switched with L1 / R1 (Tab on a keyboard):
+// Five pages, switched with L1 / R1 (Tab on a keyboard) or from the page tabs
+// with the D-pad:
 //
 //   - Pattern: a 16-step grid of seven lanes (four drums, bass, lead and
 //     chords). A sets a step, Y / X move a melodic step's note through the
 //     scale (accent and ratchet on a drum lane), A on a lane's name mutes it,
 //     L2 / R2 pick one of eight patterns.
-//   - Play: the face buttons and the D-pad are seven pads in the song's
-//     scale, so nothing played is ever out of key. L2 / R2 change the
-//     instrument; with "Record from Play" on, notes land in the pattern while
-//     it plays.
+//   - Play: seven pads in the song's scale as a keyboard the D-pad walks —
+//     each pad sounds as the ring lands on it, A plays it again — so nothing
+//     played is ever out of key. L2 / R2 change the instrument; with "Record
+//     from Play" on, notes land in the pattern while it plays.
+//
+// The D-pad reaches every control on the screen: at the top of a page it moves
+// up into the page tabs, at the bottom down into the pattern strip, and on the
+// Play and Sound pages up once more onto the instrument chips. Left / Right
+// pick a tab, an instrument or a pattern there, A or Down returns to the page,
+// and L1 / R1 still change the page from anywhere (synthDoChrome).
 //   - Sound: the instrument's preset and every parameter (wave, filter,
 //     envelope, glide, detune, echo...), or the drum kit's tune / decay /
 //     level per drum.
@@ -118,6 +125,11 @@ var synthUI struct {
 	inst     int
 	soundRow int
 	mixRow   int
+	// zone is what the D-pad is moving: the page's own controls, the page
+	// tabs, the instrument chips or the pattern strip (synthDoChrome).
+	zone int
+	// playPad is the Play page's pad under the ring.
+	playPad  int
 	lastNote [synthLanes]int
 	armed    string
 	armedAt  time.Time
@@ -966,6 +978,16 @@ func synthAdjustRow(r synthRow, dir int, big bool) {
 
 // ── Input ────────────────────────────────────────────────────────────────
 
+// The bands of the page the D-pad can stand on: the page's own controls, the
+// five page tabs above them, the instrument chips (Play and Sound) and the
+// eight pattern slots below them. Every control on screen is in one of them.
+const (
+	synthZoneContent = iota
+	synthZoneTabs
+	synthZoneChips
+	synthZoneStrip
+)
+
 // synth input actions, whatever device produced them.
 const (
 	synthInNone = iota
@@ -1003,28 +1025,6 @@ func synthShoulder(s padShoulder) {
 	}
 }
 
-// synthPadIndex maps a direction / face action to a Play pad: the D-pad is
-// pads 1-4 (left, up, right, down), Y X A are 5-7 (left, top, right).
-func synthPadIndex(in int) int {
-	switch in {
-	case synthInLeft:
-		return 0
-	case synthInUp:
-		return 1
-	case synthInRight:
-		return 2
-	case synthInDown:
-		return 3
-	case synthInY:
-		return 4
-	case synthInX:
-		return 5
-	case synthInA:
-		return 6
-	}
-	return -1
-}
-
 // synthDo runs one action on the page.
 func synthDo(in int, config *Config) {
 	if synthUI.tab == synthTabPads {
@@ -1045,38 +1045,167 @@ func synthDo(in int, config *Config) {
 		if in == synthInTabPrev {
 			d = -1
 		}
-		if synthUI.tab != synthTabPads {
-			synthUI.padsFrom = synthUI.tab
-		}
-		next := (synthUI.tab + d + synthTabCount) % synthTabCount
-		if next == synthTabPads || synthUI.tab == synthTabPads {
-			// In or out of the Pads page: the Synth's device is the Pads' to
-			// take, and the project keeps what the page changed.
-			synthWithEngine(func(p *synthProject, e *synthEngine) { e.stop() })
-			synthMaybeSave(true)
-		}
-		synthUI.tab = next
-		synthUI.armed = ""
+		synthSwitchTab(d)
+		return
+	}
+	if synthDoChrome(in) {
 		return
 	}
 	switch synthUI.tab {
 	case synthTabPattern:
 		synthDoPattern(in)
 	case synthTabPlay:
-		switch in {
-		case synthInPrev:
-			synthUI.inst = (synthUI.inst + synthInsts - 1) % synthInsts
-		case synthInNext:
-			synthUI.inst = (synthUI.inst + 1) % synthInsts
-		default:
-			synthPadPlay(synthPadIndex(in))
-		}
+		synthDoPlay(in)
 	case synthTabSound:
 		rows := synthSoundRows(synthUI.inst)
+		if in == synthInUp && synthUI.soundRow <= 0 {
+			synthUI.zone = synthZoneChips
+			return
+		}
+		if in == synthInDown && synthUI.soundRow >= len(rows)-1 {
+			synthUI.zone = synthZoneStrip
+			return
+		}
 		synthDoRows(in, rows, &synthUI.soundRow, func() { synthAuditionInst(synthUI.inst) })
 	case synthTabMix:
-		synthDoRows(in, synthMixRows(), &synthUI.mixRow, nil)
+		rows := synthMixRows()
+		if in == synthInUp && synthUI.mixRow <= 0 {
+			synthUI.zone = synthZoneTabs
+			return
+		}
+		if in == synthInDown && synthUI.mixRow >= len(rows)-1 {
+			synthUI.zone = synthZoneStrip
+			return
+		}
+		synthDoRows(in, rows, &synthUI.mixRow, nil)
 	}
+}
+
+// synthSwitchTab changes the page by d pages, stopping the Synth's device when
+// the Pads page is entered or left (it takes the speaker for its own). A page
+// change from the D-pad's tab bar keeps the ring on the tab bar.
+func synthSwitchTab(d int) {
+	inTabs := synthUI.zone == synthZoneTabs
+	if synthUI.tab != synthTabPads {
+		synthUI.padsFrom = synthUI.tab
+	}
+	next := (synthUI.tab + d + synthTabCount) % synthTabCount
+	if next == synthTabPads || synthUI.tab == synthTabPads {
+		// In or out of the Pads page: the Synth's device is the Pads' to take,
+		// and the project keeps what the page changed.
+		synthWithEngine(func(p *synthProject, e *synthEngine) { e.stop() })
+		synthMaybeSave(true)
+	}
+	synthUI.tab = next
+	synthUI.armed = ""
+	if next != synthTabPads {
+		padsUI.band = false
+	}
+	if inTabs && next != synthTabPads {
+		synthUI.zone = synthZoneTabs
+	} else {
+		synthUI.zone = synthZoneContent
+	}
+}
+
+// synthDoChrome drives the bands the page sits between with the D-pad: the
+// page tabs, the instrument chips and the pattern strip. Left / Right picks a
+// tab, an instrument or a pattern, A or the way back returns to the page, so
+// no button on the screen needs a shoulder.
+func synthDoChrome(in int) bool {
+	if synthUI.zone == synthZoneContent {
+		return false
+	}
+	switch synthUI.zone {
+	case synthZoneTabs:
+		switch in {
+		case synthInLeft:
+			synthSwitchTab(-1)
+		case synthInRight:
+			synthSwitchTab(1)
+		case synthInUp, synthInDown, synthInA:
+			synthUI.zone = synthZoneContent
+		}
+	case synthZoneChips:
+		switch in {
+		case synthInLeft, synthInPrev:
+			synthUI.inst = (synthUI.inst + synthInsts - 1) % synthInsts
+			synthUI.soundRow = 0
+		case synthInRight, synthInNext:
+			synthUI.inst = (synthUI.inst + 1) % synthInsts
+			synthUI.soundRow = 0
+		case synthInUp:
+			synthUI.zone = synthZoneTabs
+		case synthInDown, synthInA:
+			synthUI.zone = synthZoneContent
+		}
+	case synthZoneStrip:
+		switch in {
+		case synthInLeft, synthInPrev:
+			synthSetPattern(-1)
+		case synthInRight, synthInNext:
+			synthSetPattern(1)
+		case synthInUp, synthInDown, synthInA:
+			synthUI.zone = synthZoneContent
+		}
+	}
+	return true
+}
+
+// synthDoPlay walks the Play page's seven pads with the D-pad. The pads are
+// laid out four above three, so a walk sounds each pad as the ring lands on
+// it and A plays the one under the ring again; up from the top row reaches the
+// instrument chips, down from the bottom row the pattern strip.
+func synthDoPlay(in int) {
+	pad := synthClampInt(synthUI.playPad, 0, 6)
+	row, col := pad/4, pad%4
+	switch in {
+	case synthInUp:
+		if row == 0 {
+			synthUI.zone = synthZoneChips
+			return
+		}
+		row = 0
+	case synthInDown:
+		if row == 1 {
+			synthUI.zone = synthZoneStrip
+			return
+		}
+		row = 1
+	case synthInLeft:
+		if col > 0 {
+			col--
+		}
+	case synthInRight:
+		if col < synthPlayRowPads(row)-1 {
+			col++
+		}
+	case synthInA:
+		synthPadPlay(pad)
+		return
+	case synthInPrev:
+		synthUI.inst = (synthUI.inst + synthInsts - 1) % synthInsts
+		return
+	case synthInNext:
+		synthUI.inst = (synthUI.inst + 1) % synthInsts
+		return
+	default:
+		return
+	}
+	if n := synthPlayRowPads(row); col >= n {
+		col = n - 1
+	}
+	synthUI.playPad = row*4 + col
+	synthPadPlay(synthUI.playPad)
+}
+
+// synthPlayRowPads is how many of the seven pads sit in row 0 (four) and row 1
+// (three): four above three, as the pads are drawn.
+func synthPlayRowPads(row int) int {
+	if row <= 0 {
+		return 4
+	}
+	return 3
 }
 
 // synthPadsDo routes the Synth's input to its Pads page (pads_ui.go). The
@@ -1097,6 +1226,8 @@ func synthPadsDo(in int, config *Config) {
 // page takes the press).
 func synthLeavePads() {
 	padsMaybeSave(true)
+	padsUI.band = false
+	synthUI.zone = synthZoneContent
 	to := synthUI.padsFrom
 	if to == synthTabPads || to < 0 || to >= synthTabCount {
 		to = synthTabPattern
@@ -1146,9 +1277,19 @@ func synthDoPattern(in int) {
 	}
 	switch in {
 	case synthInUp:
-		synthUI.lane = (synthUI.lane + synthLanes - 1) % synthLanes
+		// Up from the top lane, and down from the bottom one, leave the grid
+		// for the page tabs and the pattern strip (synthDoChrome).
+		if synthUI.lane == 0 {
+			synthUI.zone = synthZoneTabs
+			return
+		}
+		synthUI.lane--
 	case synthInDown:
-		synthUI.lane = (synthUI.lane + 1) % synthLanes
+		if synthUI.lane == synthLanes-1 {
+			synthUI.zone = synthZoneStrip
+			return
+		}
+		synthUI.lane++
 	case synthInLeft:
 		synthUI.step--
 		if synthUI.step < -1 {
@@ -1345,6 +1486,11 @@ func (synthScene) handleKey(e *sdl.KeyboardEvent, c *Config) bool {
 	if e.Repeat != 0 && in != synthInUp && in != synthInDown && in != synthInLeft && in != synthInRight {
 		return true
 	}
+	// A repeat must not hop between the bands: the press that reached the tab
+	// bar or the strip was the move, and holding the key keeps it there.
+	if e.Repeat != 0 && synthUI.zone != synthZoneContent {
+		return true
+	}
 	if e.Repeat != 0 && synthUI.tab == synthTabPlay {
 		return true
 	}
@@ -1366,8 +1512,9 @@ func (synthScene) handleController(e *sdl.ControllerButtonEvent, c *Config) bool
 		return padsScene{}.handleController(e, c)
 	}
 	// A held D-pad repeats (navrepeat.go): fine for walking the grid, but on
-	// the Play page it would machine-gun the pad.
-	if e.Which == padRepeatWhich && synthUI.tab == synthTabPlay {
+	// the Play page it would machine-gun the pad, and on the tabs or the strip
+	// it would cycle pages and patterns.
+	if e.Which == padRepeatWhich && (synthUI.tab == synthTabPlay || synthUI.zone != synthZoneContent) {
 		return true
 	}
 	in := synthPadAction(e)
@@ -1391,58 +1538,75 @@ func synthEnsureScene(config *Config) {
 	})
 }
 
-// synthFooterHints names the keys of the page on show (extras.go).
+// synthFooterHints names the keys of the page on show (extras.go). The band the
+// D-pad is on gets its own hints, so the way up to the tabs, the chips and down
+// to the patterns is always on screen.
 func synthFooterHints() []FooterHint {
 	if synthUI.tab == synthTabPads {
 		return padsFooterHints()
 	}
 	play := FooterHint{Button: "Start / Space", Label: "Play / Stop"}
-	tabs := FooterHint{Button: "L1/R1 / Tab", Label: "Page"}
 	back := FooterHint{Button: "B", Label: "Back"}
+	switch synthUI.zone {
+	case synthZoneTabs:
+		return []FooterHint{
+			{Button: "← →", Label: "Page"},
+			{Button: "↓ / A", Label: "Back to the page"},
+			play, back,
+		}
+	case synthZoneChips:
+		return []FooterHint{
+			{Button: "← →", Label: "Instrument"},
+			{Button: "↑", Label: "Pages"},
+			{Button: "↓ / A", Label: "Back to the page"},
+			play, back,
+		}
+	case synthZoneStrip:
+		return []FooterHint{
+			{Button: "← →", Label: "Pattern"},
+			{Button: "↑ / A", Label: "Back to the page"},
+			play, back,
+		}
+	}
+	pages := FooterHint{Button: "↑ ↓", Label: "Pages / Patterns"}
 	switch synthUI.tab {
 	case synthTabPlay:
 		return []FooterHint{
-			{Button: "D-Pad", Label: "Pads 1-4"},
-			{Button: "Y X A", Label: "Pads 5-7"},
-			{Button: "L2/R2 / [ ]", Label: "Instrument"},
-			play, tabs, back,
+			{Button: "D-Pad", Label: "Walk the pads"},
+			{Button: "A", Label: "Play"},
+			pages, play, back,
 		}
-	case synthTabSound, synthTabMix:
-		other := FooterHint{Button: "L2/R2 / [ ]", Label: "Pattern"}
-		a := FooterHint{Button: "A", Label: "Run"}
-		if synthUI.tab == synthTabSound {
-			other.Label = "Instrument"
-			a.Label = "Listen"
-		}
+	case synthTabSound:
 		return []FooterHint{
 			{Button: "D-Pad", Label: "Choose / Adjust"},
-			{Button: "X / Y", Label: "Big step"},
-			a, other, play, tabs, back,
+			{Button: "A", Label: "Listen"},
+			pages, play, back,
+		}
+	case synthTabMix:
+		return []FooterHint{
+			{Button: "D-Pad", Label: "Choose / Adjust"},
+			{Button: "A", Label: "Run / tap"},
+			pages, play, back,
 		}
 	}
 	if synthUI.step < 0 {
 		return []FooterHint{
 			{Button: "D-Pad", Label: "Move"},
 			{Button: "A", Label: "Mute"},
-			{Button: "L2/R2 / [ ]", Label: "Pattern"},
-			play, tabs, back,
+			pages, play, back,
 		}
 	}
 	if synthUI.lane < synthDrumLanes {
 		return []FooterHint{
 			{Button: "A", Label: "Step"},
-			{Button: "Y", Label: "Accent"},
-			{Button: "X", Label: "Ratchet"},
-			{Button: "L2/R2 / [ ]", Label: "Pattern"},
-			play, tabs, back,
+			{Button: "Y / X", Label: "Accent / Ratchet"},
+			pages, play, back,
 		}
 	}
 	return []FooterHint{
 		{Button: "A", Label: "Step"},
-		{Button: "Y", Label: "Note up"},
-		{Button: "X", Label: "Note down"},
-		{Button: "L2/R2 / [ ]", Label: "Pattern"},
-		play, tabs, back,
+		{Button: "Y / X", Label: "Note up / down"},
+		pages, play, back,
 	}
 }
 
@@ -1472,6 +1636,11 @@ func renderSynth(renderer *sdl.Renderer, config *Config) {
 		return
 	}
 	synthEnsureLoaded()
+	// Coming back to the page after another screen starts on its controls, not
+	// on whichever band the D-pad was left on.
+	if last := synthLastSeen.Load(); last != 0 && time.Since(time.Unix(0, last)) > synthIdleStop {
+		synthUI.zone = synthZoneContent
+	}
 	synthTouch()
 	p := synthSnapshot()
 	live := synthLive()
@@ -1504,9 +1673,9 @@ func renderSynth(renderer *sdl.Renderer, config *Config) {
 	small, _ := getCachedFont(config, "small")
 	medium, _ := getCachedFont(config, "medium")
 
-	tabsH := int32(40)
+	tabsH := int32(44)
 	synthDrawTabs(renderer, config, medium, sdl.Rect{X: body.X, Y: body.Y, W: body.W, H: tabsH})
-	stripH := int32(56)
+	stripH := int32(64)
 	gap := int32(12)
 	content := sdl.Rect{X: body.X, Y: body.Y + tabsH + gap, W: body.W, H: body.H - tabsH - stripH - 2*gap}
 	if content.H > 40 {
@@ -1526,15 +1695,21 @@ func renderSynth(renderer *sdl.Renderer, config *Config) {
 	synthMaybeSave(false)
 }
 
-// synthDrawTabs draws the page pills.
+// synthDrawTabs draws the page tabs: five pills, the page on show filled with
+// the accent, and the D-pad's ring around it while the tab bar has the focus.
+// The shoulders are the same move from anywhere, named at the row's end.
 func synthDrawTabs(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect sdl.Rect) {
-	w := min32((rect.W-3*10)/synthTabCount, 170)
+	gap := int32(10)
+	w := min32((rect.W-4*gap)/synthTabCount, 190)
 	for i := 0; i < synthTabCount; i++ {
-		r := sdl.Rect{X: rect.X + int32(i)*(w+10), Y: rect.Y, W: w, H: rect.H}
+		r := sdl.Rect{X: rect.X + int32(i)*(w+gap), Y: rect.Y, W: w, H: rect.H}
 		ink := ColorTextSecondary()
 		if i == synthUI.tab {
-			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, r.H/2, WithAlpha(glassAccent(), 210))
+			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, r.H/2, WithAlpha(glassAccent(), 220))
 			ink = ColorIconDark
+			if synthUI.zone == synthZoneTabs {
+				drawGlassFocusHalo(renderer, r)
+			}
 		} else {
 			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, r.H/2, glassFill())
 			strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, r.H/2, 1, glassEdge())
@@ -1543,6 +1718,13 @@ func synthDrawTabs(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect 
 			label := synthTabNames[i]
 			tw := synthTextW(font, label)
 			renderText(renderer, config, font, label, ink, r.X+(r.W-tw)/2, r.Y+(r.H-synthFontH(font))/2)
+		}
+	}
+	if font != nil {
+		hint := "L1 / R1"
+		x := rect.X + int32(synthTabCount)*(w+gap) + 10
+		if x+synthTextW(font, hint) <= rect.X+rect.W {
+			renderText(renderer, config, font, hint, ColorTextTertiary(), x, rect.Y+(rect.H-synthFontH(font))/2)
 		}
 	}
 }
@@ -1556,38 +1738,50 @@ func synthStepRect(gx, y, pitch, groupGap, h int32, s int) sdl.Rect {
 
 func synthDrawPattern(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect sdl.Rect, p *synthProject, live *synthLiveView) {
 	steps := synthClampInt(p.Steps, 4, synthMaxSteps)
-	infoH := int32(30)
-	rowH := min32((rect.H-infoH)/synthLanes, 58)
-	if rowH < 20 {
-		rowH = 20
+	// A ruler names each bar of four steps, so the grid reads as music.
+	rulerH := int32(26)
+	infoH := int32(28)
+	rowH := min32((rect.H-rulerH-infoH-8)/synthLanes, 64)
+	if rowH < 22 {
+		rowH = 22
 	}
-	nameW := min32(124, rect.W/7)
-	gx := rect.X + nameW + 10
-	groupGap := int32(8)
+	nameW := min32(150, rect.W/6)
+	gx := rect.X + nameW + 12
+	groupGap := int32(10)
 	groups := int32((steps + 3) / 4)
-	pitch := (rect.W - nameW - 10 - groupGap*(groups-1)) / int32(steps)
+	pitch := (rect.W - nameW - 12 - groupGap*(groups-1)) / int32(steps)
 	pat := &p.Patterns[p.Current]
 	showHead := live.playing && live.firedPat == p.Current && live.step >= 0 && live.step < steps
+	gridY := rect.Y + rulerH
+	focused := synthUI.zone == synthZoneContent
+
+	if font != nil {
+		for g := int32(0); g < groups; g++ {
+			x := gx + g*4*pitch + g*groupGap
+			renderText(renderer, config, font, strconv.Itoa(int(g)+1), ColorTextTertiary(), x, rect.Y+2)
+		}
+	}
+	fillRoundedRect(renderer, rect.X, gridY-6, rect.W, 1, 0, glassEdge())
 
 	if showHead {
-		col := synthStepRect(gx, rect.Y-4, pitch, groupGap, rowH*synthLanes+4, live.step)
-		fillRoundedRect(renderer, col.X-2, col.Y, col.W+4, col.H, 8, sdl.Color{R: 255, G: 255, B: 255, A: 26})
+		col := synthStepRect(gx, gridY-2, pitch, groupGap, rowH*synthLanes+2, live.step)
+		fillRoundedRect(renderer, col.X-3, col.Y, col.W+6, col.H, 10, sdl.Color{R: 255, G: 255, B: 255, A: 24})
 	}
 	for lane := 0; lane < synthLanes; lane++ {
-		y := rect.Y + int32(lane)*rowH
-		ch := rowH - 6
+		y := gridY + int32(lane)*rowH
+		ch := rowH - 8
 		color := synthLaneColors[lane]
 		muted := p.Mute[lane]
 		// The lane's name cell (A mutes it).
 		nr := sdl.Rect{X: rect.X, Y: y, W: nameW, H: ch}
-		fillRoundedRect(renderer, nr.X, nr.Y, nr.W, nr.H, 10, glassFill())
+		fillRoundedRect(renderer, nr.X, nr.Y, nr.W, nr.H, 12, glassFill())
 		dot := WithAlpha(color, 255)
 		if muted {
 			dot = WithAlpha(color, 70)
 		} else if fl := live.flash[lane]; fl > 0.05 {
-			fillRoundedRect(renderer, nr.X, nr.Y, nr.W, nr.H, 10, WithAlpha(color, uint8(60*fl)))
+			fillRoundedRect(renderer, nr.X, nr.Y, nr.W, nr.H, 12, WithAlpha(color, uint8(60*fl)))
 		}
-		fillCircle(renderer, nr.X+16, nr.Y+ch/2, 6, dot)
+		fillCircle(renderer, nr.X+18, nr.Y+ch/2, 7, dot)
 		if font != nil {
 			ink := ColorTextPrimary()
 			label := synthLaneNames[lane]
@@ -1595,31 +1789,31 @@ func synthDrawPattern(renderer *sdl.Renderer, config *Config, font *ttf.Font, re
 				ink = ColorTextTertiary()
 				label += " (off)"
 			}
-			label = fitTextCached(font, label, nr.W-34)
-			renderText(renderer, config, font, label, ink, nr.X+30, nr.Y+(ch-synthFontH(font))/2)
+			label = fitTextCached(font, label, nr.W-40)
+			renderText(renderer, config, font, label, ink, nr.X+34, nr.Y+(ch-synthFontH(font))/2)
 		}
-		if synthUI.lane == lane && synthUI.step < 0 {
-			drawGlassFocusRing(renderer, nr, 10)
+		if focused && synthUI.lane == lane && synthUI.step < 0 {
+			drawGlassFocusRing(renderer, nr, 12)
 		}
 		for s := 0; s < steps; s++ {
 			c := synthStepRect(gx, y, pitch, groupGap, ch, s)
 			st := pat.Lanes[lane][s]
 			if !st.On {
-				a := uint8(14)
+				a := uint8(18)
 				if s%4 == 0 {
-					a = 24
+					a = 32
 				}
-				fillRoundedRect(renderer, c.X, c.Y, c.W, c.H, 7, sdl.Color{R: 255, G: 255, B: 255, A: a})
+				fillRoundedRect(renderer, c.X, c.Y, c.W, c.H, 9, sdl.Color{R: 255, G: 255, B: 255, A: a})
 			} else {
-				a := uint8(200)
+				a := uint8(210)
 				if muted {
 					a = 80
 				} else if showHead && s == live.step {
 					a = 255
 				}
-				fillRoundedRect(renderer, c.X, c.Y, c.W, c.H, 7, WithAlpha(color, a))
+				fillRoundedRect(renderer, c.X, c.Y, c.W, c.H, 9, WithAlpha(color, a))
 				if st.Accent {
-					fillCircle(renderer, c.X+c.W-8, c.Y+8, 3, sdl.Color{R: 255, G: 255, B: 255, A: 230})
+					fillCircle(renderer, c.X+c.W-9, c.Y+9, 3, sdl.Color{R: 255, G: 255, B: 255, A: 230})
 				}
 				if st.Ratchet {
 					for k := int32(0); k < 2; k++ {
@@ -1633,8 +1827,8 @@ func synthDrawPattern(renderer *sdl.Renderer, config *Config, font *ttf.Font, re
 					}
 				}
 			}
-			if synthUI.lane == lane && synthUI.step == s {
-				drawGlassFocusRing(renderer, c, 7)
+			if focused && synthUI.lane == lane && synthUI.step == s {
+				drawGlassFocusRing(renderer, c, 9)
 			}
 		}
 	}
@@ -1667,7 +1861,7 @@ func synthDrawPattern(renderer *sdl.Renderer, config *Config, font *ttf.Font, re
 			}
 		}
 	}
-	y := rect.Y + rowH*synthLanes + 4
+	y := gridY + rowH*synthLanes + 8
 	renderText(renderer, config, font, info, ColorTextSecondary(), rect.X, y)
 	if live.playing && live.nextPat != p.Current && p.Chain <= 1 {
 		msg := "Pattern " + strconv.Itoa(p.Current+1) + " starts with the next bar"
@@ -1675,70 +1869,95 @@ func synthDrawPattern(renderer *sdl.Renderer, config *Config, font *ttf.Font, re
 	}
 }
 
-// synthPadRects places the seven pads like the buttons that play them: a
-// cross on the left (the D-pad) and Y / X / A of a diamond on the right.
+// synthPadRects places the seven pads as a keyboard the D-pad walks: four on
+// the top row, three under them, and a card in the eighth cell with the sound
+// and what the page's buttons do.
 func synthPadRects(rect sdl.Rect) ([7]sdl.Rect, sdl.Rect) {
-	// The cross is three pads and two gaps tall (3s + s/4).
-	s := min32(rect.H*4/13, 104)
-	g := s / 8
-	cy := rect.Y + rect.H/2
-	lx := rect.X + rect.W/4
-	rx := rect.X + rect.W*3/4
-	at := func(cx, cy int32) sdl.Rect { return sdl.Rect{X: cx - s/2, Y: cy - s/2, W: s, H: s} }
-	d := s + g
-	pads := [7]sdl.Rect{
-		at(lx-d, cy), at(lx, cy-d), at(lx+d, cy), at(lx, cy+d),
-		at(rx-d, cy), at(rx, cy-d), at(rx+d, cy),
+	gap := int32(12)
+	cellH := min32((rect.H-gap)/2, 170)
+	w := (rect.W - 3*gap) / 4
+	y0 := rect.Y + (rect.H-(2*cellH+gap))/2
+	var pads [7]sdl.Rect
+	for i := 0; i < 4; i++ {
+		pads[i] = sdl.Rect{X: rect.X + int32(i)*(w+gap), Y: y0, W: w, H: cellH}
 	}
-	return pads, at(rx, cy+d)
+	for i := 4; i < 7; i++ {
+		pads[i] = sdl.Rect{X: rect.X + int32(i-4)*(w+gap), Y: y0 + cellH + gap, W: w, H: cellH}
+	}
+	return pads, sdl.Rect{X: rect.X + 3*(w+gap), Y: y0 + cellH + gap, W: w, H: cellH}
 }
 
 func synthDrawPlay(renderer *sdl.Renderer, config *Config, small, medium *ttf.Font, rect sdl.Rect, p *synthProject) {
 	inst := synthUI.inst
 	color := synthInstColor(inst)
 	// The instrument chips.
-	synthDrawInstChips(renderer, config, small, sdl.Rect{X: rect.X, Y: rect.Y, W: rect.W, H: 34}, inst)
-	area := sdl.Rect{X: rect.X, Y: rect.Y + 44, W: rect.W, H: rect.H - 44}
-	padArea := area
-	padArea.H -= synthFontH(small) + 8
-	pads, bRect := synthPadRects(padArea)
-	keys := [7]string{"1", "2", "3", "4", "Y · 5", "X · 6", "A · 7"}
+	synthDrawInstChips(renderer, config, small, sdl.Rect{X: rect.X, Y: rect.Y, W: rect.W, H: 38}, inst)
+	area := sdl.Rect{X: rect.X, Y: rect.Y + 50, W: rect.W, H: rect.H - 50}
+	pads, info := synthPadRects(area)
 	now := time.Now()
+	focused := synthUI.zone == synthZoneContent
+	large, _ := getCachedFont(config, "large")
+	big := large
+	if big == nil {
+		big = medium
+	}
 	for i, r := range pads {
 		lane, st := synthPadLaneStep(inst, i)
-		fill := WithAlpha(color, 70)
-		if fl := 1 - now.Sub(synthUI.padFlash[i]).Seconds()/0.25; fl > 0 {
-			fill = WithAlpha(color, uint8(70+185*fl))
+		pc := synthLaneColors[lane]
+		fill := WithAlpha(color, 46)
+		switch {
+		case now.Sub(synthUI.padFlash[i]) < 250*time.Millisecond:
+			fl := 1 - now.Sub(synthUI.padFlash[i]).Seconds()/0.25
+			fill = WithAlpha(pc, uint8(90+140*fl))
+		case focused && i == synthUI.playPad:
+			fill = WithAlpha(pc, 120)
 		}
-		fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 18, fill)
-		strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, 18, 2, WithAlpha(color, 200))
+		fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 16, fill)
+		strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, 16, 2, WithAlpha(pc, 160))
+		if focused && i == synthUI.playPad {
+			drawGlassFocusRing(renderer, r, 16)
+		}
 		label := synthLaneNames[lane]
 		if inst != synthInstDrums {
 			label = synthNoteName(synthDegreeMidi(p, inst, st.Note))
 		} else if st.Accent {
 			label += "+"
 		}
-		if medium != nil {
-			tw := synthTextW(medium, label)
-			renderText(renderer, config, medium, label, ColorTextPrimary(), r.X+(r.W-tw)/2, r.Y+(r.H-synthFontH(medium))/2-6)
+		if big != nil {
+			tw := synthTextW(big, label)
+			renderText(renderer, config, big, label, ColorTextPrimary(), r.X+(r.W-tw)/2, r.Y+(r.H-synthFontH(big))/2-6)
 		}
 		if small != nil {
-			k := keys[i]
+			k := strconv.Itoa(i + 1)
 			tw := synthTextW(small, k)
-			renderText(renderer, config, small, k, ColorTextTertiary(), r.X+(r.W-tw)/2, r.Y+r.H-synthFontH(small)-6)
+			renderText(renderer, config, small, k, WithAlpha(ColorTextTertiary(), 190), r.X+(r.W-tw)/2, r.Y+r.H-synthFontH(small)-8)
 		}
 	}
-	// B stays Back, drawn dim where it sits on the pad.
-	strokeRoundedRect(renderer, bRect.X, bRect.Y, bRect.W, bRect.H, 18, 1, glassEdge())
+	// The card in the eighth cell: the sound, and the keys that walk it.
+	strokeRoundedRect(renderer, info.X, info.Y, info.W, info.H, 16, 1, glassEdge())
+	fillRoundedRect(renderer, info.X, info.Y, info.W, info.H, 16, sdl.Color{R: 255, G: 255, B: 255, A: 8})
 	if small != nil {
-		tw := synthTextW(small, "B · Back")
-		renderText(renderer, config, small, "B · Back", ColorTextTertiary(), bRect.X+(bRect.W-tw)/2, bRect.Y+(bRect.H-synthFontH(small))/2)
-		line := synthPresetName(p, inst) + " · " + synthKeyNames[synthClampInt(p.Key, 0, 11)] + " " +
-			synthScales[synthClampInt(p.Scale, 0, len(synthScales)-1)].name
-		if p.RecLive {
-			line += " · Notes are recorded while the pattern plays"
+		tx := info.X + 16
+		top := info.Y + 14
+		lines := []string{
+			synthPresetName(p, inst),
+			synthKeyNames[synthClampInt(p.Key, 0, 11)] + " " + synthScales[synthClampInt(p.Scale, 0, len(synthScales)-1)].name,
 		}
-		renderText(renderer, config, small, line, ColorTextSecondary(), area.X, area.Y+area.H-synthFontH(small))
+		hints := []string{"A plays the pad", "D-pad walks them"}
+		if p.RecLive {
+			hints = append(hints, "Recording on")
+		}
+		for i, line := range lines {
+			ink := ColorTextTertiary()
+			if i == 0 {
+				ink = ColorTextSecondary()
+			}
+			renderText(renderer, config, small, fitTextCached(small, line, info.W-28), ink, tx, top+int32(i)*(synthFontH(small)+6))
+		}
+		gap := synthFontH(small) + 6
+		for i, line := range hints {
+			renderText(renderer, config, small, fitTextCached(small, line, info.W-28), ColorTextTertiary(), tx, top+int32(len(lines))*gap+int32(i)*gap+4)
+		}
 	}
 }
 
@@ -1746,27 +1965,36 @@ func synthDrawInstChips(renderer *sdl.Renderer, config *Config, font *ttf.Font, 
 	x := rect.X
 	for i := 0; i < synthInsts; i++ {
 		label := synthInstNames[i]
-		w := synthTextW(font, label) + 36
+		w := max32(synthTextW(font, label)+38, 104)
 		r := sdl.Rect{X: x, Y: rect.Y, W: w, H: rect.H}
 		c := synthInstColor(i)
 		if i == cur {
-			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, r.H/2, WithAlpha(c, 220))
+			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, r.H/2, WithAlpha(c, 225))
+			if synthUI.zone == synthZoneChips {
+				drawGlassFocusHalo(renderer, r)
+			}
 		} else {
 			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, r.H/2, glassFill())
-			fillCircle(renderer, r.X+14, r.Y+r.H/2, 4, c)
+			strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, r.H/2, 1, glassEdge())
+			fillCircle(renderer, r.X+16, r.Y+r.H/2, 4, c)
 		}
 		if font != nil {
 			ink := ColorTextSecondary()
+			tw := synthTextW(font, label)
+			tx := r.X + 26
 			if i == cur {
 				ink = ColorIconDark
+				tx = r.X + (r.W-tw)/2
 			}
-			renderText(renderer, config, font, label, ink, r.X+22, r.Y+(r.H-synthFontH(font))/2)
+			renderText(renderer, config, font, label, ink, tx, r.Y+(r.H-synthFontH(font))/2)
 		}
 		x += w + 8
 	}
 	if font != nil {
-		hint := hintKeyFor("L2/R2 / [ ]", "Instrument") + " changes the instrument"
-		renderText(renderer, config, font, hint, ColorTextTertiary(), rect.X+rect.W-synthTextW(font, hint), rect.Y+(rect.H-synthFontH(font))/2)
+		hint := "L2 / R2"
+		if x+synthTextW(font, hint) <= rect.X+rect.W {
+			renderText(renderer, config, font, hint, ColorTextTertiary(), rect.X+rect.W-synthTextW(font, hint), rect.Y+(rect.H-synthFontH(font))/2)
+		}
 	}
 }
 
@@ -1774,9 +2002,9 @@ func synthDrawInstChips(renderer *sdl.Renderer, config *Config, font *ttf.Font, 
 // label, a slider (or the choice) and its value.
 func synthDrawRows(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect sdl.Rect, p *synthProject, rows []synthRow, cur int, color sdl.Color, chips bool) {
 	if chips {
-		synthDrawInstChips(renderer, config, font, sdl.Rect{X: rect.X, Y: rect.Y, W: rect.W, H: 34}, synthUI.inst)
-		rect.Y += 44
-		rect.H -= 44
+		synthDrawInstChips(renderer, config, font, sdl.Rect{X: rect.X, Y: rect.Y, W: rect.W, H: 38}, synthUI.inst)
+		rect.Y += 48
+		rect.H -= 48
 	}
 	n := len(rows)
 	if n == 0 {
@@ -1786,18 +2014,23 @@ func synthDrawRows(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect 
 	if !chips {
 		perCol = 10 // Mix: the settings on the left, the actions on the right
 	}
-	rowH := min32(rect.H/int32(perCol), 44)
-	if rowH < 22 {
-		rowH = 22
+	rowH := min32(rect.H/int32(perCol), 46)
+	if rowH < 24 {
+		rowH = 24
 	}
 	colGap := int32(24)
 	colW := (rect.W - colGap) / 2
 	cur = synthClampInt(cur, 0, n-1)
+	pageFocused := synthUI.zone == synthZoneContent
 	for i, r := range rows {
 		col, row := i/perCol, i%perCol
 		box := sdl.Rect{X: rect.X + int32(col)*(colW+colGap), Y: rect.Y + int32(row)*rowH, W: colW, H: rowH - 6}
-		focused := i == cur
-		drawGlassSurface(renderer, box, 10, glassState{Focused: focused, NoLift: true})
+		focused := pageFocused && i == cur
+		drawGlassSurface(renderer, box, 12, glassState{Focused: focused, NoLift: true})
+		if focused {
+			// The card under the ring is the one A acts on.
+			fillRoundedRect(renderer, box.X+2, box.Y+box.H/2-9, 3, 18, 2, WithAlpha(color, 230))
+		}
 		if font == nil {
 			continue
 		}
@@ -1806,17 +2039,40 @@ func synthDrawRows(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect 
 		ink := ColorTextPrimary()
 		if r.kind == synthRowAction {
 			ink = ColorTextAccent()
+			// An action has no value beside it: its label is the button.
+			labelW = box.W - 64
 		}
-		renderText(renderer, config, font, fitTextCached(font, r.label, labelW-16), ink, box.X+14, ty)
+		renderText(renderer, config, font, fitTextCached(font, r.label, labelW-18), ink, box.X+16, ty)
 		val := ""
 		if r.text != nil {
 			val = r.text(p)
 		}
+		valInk := ColorTextSecondary()
+		if focused {
+			valInk = ColorTextAccent()
+		}
 		vw := synthTextW(font, val)
-		renderText(renderer, config, font, val, ColorTextSecondary(), box.X+box.W-14-vw, ty)
+		vx := box.X + box.W - 16 - vw
+		switch r.kind {
+		case synthRowChoice:
+			if vw+28 <= box.W-labelW {
+				renderText(renderer, config, font, "‹", WithAlpha(ColorTextTertiary(), 170), vx-14, ty)
+				renderText(renderer, config, font, "›", WithAlpha(ColorTextTertiary(), 170), box.X+box.W-14, ty)
+			}
+		case synthRowAction:
+			// A button, not a setting: a ring around the A that runs it.
+			if focused {
+				badge := sdl.Rect{X: box.X + box.W - 34, Y: box.Y + box.H/2 - 12, W: 24, H: 24}
+				fillRoundedRect(renderer, badge.X, badge.Y, badge.W, badge.H, 12, WithAlpha(glassAccent(), 220))
+				tw := synthTextW(font, "A")
+				renderText(renderer, config, font, "A", ColorIconDark, badge.X+(badge.W-tw)/2, badge.Y+(badge.H-synthFontH(font))/2)
+				vx = box.X + box.W - 46 - vw
+			}
+		}
+		renderText(renderer, config, font, val, valInk, vx, ty)
 		if r.kind == synthRowSlider && r.get != nil {
 			tx := box.X + labelW
-			tw := box.W - labelW - 14 - max32(vw, 64) - 14
+			tw := box.W - labelW - 16 - max32(vw, 64) - 16 - 4
 			if tw > 30 {
 				th := int32(6)
 				tyy := box.Y + box.H/2 - th/2
@@ -1825,7 +2081,12 @@ func synthDrawRows(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect 
 				if fw > 0 {
 					fillRoundedRect(renderer, tx, tyy, fw, th, th/2, WithAlpha(color, 230))
 				}
-				fillCircle(renderer, tx+fw, tyy+th/2, 7, WithAlpha(color, 255))
+				kr := int32(6)
+				if focused {
+					kr = 8
+					fillCircle(renderer, tx+fw, tyy+th/2, kr+4, WithAlpha(color, 60))
+				}
+				fillCircle(renderer, tx+fw, tyy+th/2, kr, WithAlpha(color, 255))
 			}
 		}
 	}
@@ -1833,31 +2094,42 @@ func synthDrawRows(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect 
 		// Under the actions: where an export goes.
 		y := rect.Y + int32(n-perCol)*rowH + 8
 		x := rect.X + colW + colGap + 4
-		renderText(renderer, config, font, "Exports go to Downloads/music, where Music plays them.", ColorTextTertiary(), x, y)
+		renderText(renderer, config, font, fitTextCached(font, "Exports go to Downloads/music", colW-8), ColorTextTertiary(), x, y)
 		if synthExporting.Load() {
 			renderText(renderer, config, font, "Exporting…", ColorTextAccent(), x, y+synthFontH(font)+4)
 		}
 	}
 }
 
-// synthDrawStrip is the bottom band on every page: the eight pattern slots
-// and the output scope.
+// synthDrawStrip is the bottom band on every page: the eight pattern slots,
+// each with how full it is, and the output scope. The D-pad can stand on a
+// slot (synthDoChrome), so the band is a set of buttons too.
 func synthDrawStrip(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect sdl.Rect, p *synthProject, live *synthLiveView) {
 	box := rect.H - 8
+	steps := synthClampInt(p.Steps, 4, synthMaxSteps)
 	x := rect.X
 	for i := 0; i < synthPatterns; i++ {
 		r := sdl.Rect{X: x, Y: rect.Y + 4, W: box, H: box}
 		playing := live.playing && live.firedPat == i
+		current := i == p.Current
 		switch {
 		case playing:
-			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 10, WithAlpha(glassAccent(), 200))
+			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 12, WithAlpha(glassAccent(), 210))
+		case current:
+			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 12, WithAlpha(glassAccent(), 60))
 		case !p.Patterns[i].empty():
-			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 10, sdl.Color{R: 255, G: 255, B: 255, A: 40})
+			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 12, sdl.Color{R: 255, G: 255, B: 255, A: 40})
 		default:
-			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 10, glassFill())
+			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 12, glassFill())
+			strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, 12, 1, glassEdge())
 		}
-		if i == p.Current {
-			strokeRoundedRectAt(renderer, r, homeFocusGlide.apply(r), 10, 3, glassAccent())
+		if current {
+			if synthUI.zone == synthZoneStrip {
+				strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, 12, 3, glassAccent())
+				drawGlassFocusHalo(renderer, r)
+			} else if !playing {
+				strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, 12, 1, WithAlpha(glassAccent(), 200))
+			}
 		}
 		if font != nil {
 			n := strconv.Itoa(i + 1)
@@ -1865,21 +2137,50 @@ func synthDrawStrip(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect
 			if playing {
 				ink = ColorIconDark
 			}
-			renderText(renderer, config, font, n, ink, r.X+(r.W-synthTextW(font, n))/2, r.Y+(r.H-synthFontH(font))/2)
+			renderText(renderer, config, font, n, ink, r.X+(r.W-synthTextW(font, n))/2, r.Y+8)
+		}
+		// How much of the pattern is filled, as a small meter.
+		if box >= 44 {
+			on := 0
+			for lane := 0; lane < synthLanes; lane++ {
+				for s := 0; s < steps; s++ {
+					if p.Patterns[i].Lanes[lane][s].On {
+						on++
+					}
+				}
+			}
+			mw, mh := r.W-20, int32(4)
+			my := r.Y + r.H - 12
+			fillRoundedRect(renderer, r.X+10, my, mw, mh, mh/2, sdl.Color{R: 255, G: 255, B: 255, A: 36})
+			if on > 0 {
+				f := int32(float64(mw) * float64(on) / float64(synthLanes*steps))
+				if f < 3 {
+					f = 3
+				}
+				ink := WithAlpha(glassAccent(), 230)
+				if playing {
+					ink = ColorIconDark
+				}
+				fillRoundedRect(renderer, r.X+10, my, f, mh, mh/2, ink)
+			}
 		}
 		x += box + 8
 	}
-	// The scope.
+	// The scope, named and framed like a small screen of its own.
 	sc := sdl.Rect{X: x + 16, Y: rect.Y + 4, W: rect.X + rect.W - x - 16, H: box}
 	if sc.W < 60 {
 		return
 	}
-	fillRoundedRect(renderer, sc.X, sc.Y, sc.W, sc.H, 10, glassFill())
+	fillRoundedRect(renderer, sc.X, sc.Y, sc.W, sc.H, 12, glassFill())
+	strokeRoundedRect(renderer, sc.X, sc.Y, sc.W, sc.H, 12, 1, glassEdge())
 	mid := sc.Y + sc.H/2
+	if font != nil {
+		renderText(renderer, config, font, "OUT", ColorTextTertiary(), sc.X+12, sc.Y+6)
+	}
 	pts := make([]sdl.Point, 0, 128)
 	for i := int32(0); i < 128; i++ {
 		v := live.scope[int(i)*synthScopeLen/128]
-		pts = append(pts, sdl.Point{X: sc.X + 8 + i*(sc.W-16)/127, Y: mid - int32(float32(sc.H/2-4)*v)})
+		pts = append(pts, sdl.Point{X: sc.X + 10 + i*(sc.W-20)/127, Y: mid - int32(float32(sc.H/2-8)*v)})
 	}
 	c := glassAccent()
 	_ = renderer.SetDrawColor(c.R, c.G, c.B, 230)

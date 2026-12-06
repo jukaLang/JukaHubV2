@@ -269,7 +269,7 @@ int main(int argc, char **argv) {
     /* 2. The bootstrap an android-activity launch performs. */
     {
         ApakJValue v;
-        void *activity, *window, *view, *assets, *app, *km, *dev;
+        void *activity, *window, *view, *assets, *app, *km, *dev, *content = NULL;
         void *audio = NULL;
         int sdk = -1;
 
@@ -281,6 +281,33 @@ int main(int argc, char **argv) {
         check(window != NULL, "Activity.getWindow() answers a Window", NULL);
         view = window ? callObj(window, "getDecorView", "()Landroid/view/View;") : NULL;
         check(view != NULL, "Window.getDecorView() answers a View", NULL);
+        /* The window owns a real decor tree: android.R.id.content names a content
+         * frame inside the decor, the view androidx adopts, pads and hangs its
+         * attach listener on. */
+        if (window) {
+            ApakJValue a[1], r;
+            memset(a, 0, sizeof a);
+            memset(&r, 0, sizeof r);
+            a[0].i = 0x01020002; /* android.R.id.content */
+            if (call(window, "findViewById", "(I)Landroid/view/View;", a, &r) == 0) content = r.l;
+            check(content != NULL, "Window.findViewById(android.R.id.content) answers a content frame", NULL);
+            check(content != NULL && view != NULL && content != view,
+                  "and that frame is a view inside the decor, not the decor itself", NULL);
+        }
+        /* An activity's setContentView puts the app's root under that frame, so
+         * the draw pass walks it with the rest of the window. */
+        if (activity && content) {
+            ApakJValue a[1], r;
+            void *root = apak_jniNewInstance("android/widget/FrameLayout");
+            int kids = -1;
+            memset(a, 0, sizeof a);
+            memset(&r, 0, sizeof r);
+            a[0].l = root;
+            call(activity, "setContentView", "(Landroid/view/View;)V", a, &r);
+            kids = callInt(content, "getChildCount", "()I", -1);
+            check(root != NULL && kids == 1,
+                  "Activity.setContentView(View) adds the app's root under the content frame", NULL);
+        }
         assets = activity ? callObj(activity, "getAssets", "()Landroid/content/res/AssetManager;") : NULL;
         check(assets != NULL, "Activity.getAssets() answers the AssetManager", NULL);
         app = activity ? callObj(activity, "getApplication", "()Landroid/app/Application;") : NULL;

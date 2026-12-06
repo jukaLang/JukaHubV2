@@ -839,7 +839,7 @@ func renderRecoveryCard(renderer *sdl.Renderer, config *Config) {
 	x := card.X + OverlayPadX
 	y := card.Y + headerH
 	for _, line := range lines {
-		tbxDrawSheetLine(renderer, config, fonts, line, x, y, textW)
+		tbxDrawSheetLine(renderer, config, fonts, line, x, y, textW, false)
 		y += lineH
 	}
 	y += 16

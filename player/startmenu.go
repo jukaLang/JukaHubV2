@@ -184,7 +184,7 @@ func startMenuSceneEntries(config *Config) []startMenuEntry {
 		"Main", playtimeSceneName, "Tube", "LiveTV", "FileExplorer", "Chat", toolsHubSceneName, "Calculator",
 		"Pomodoro", "Alarm", "Dashboard", "Cron", "Settings",
 		"JukaLand", "CanvasSandbox", "Favorites", "Terminal",
-		"Dictionary", "PDFReader", "MusicPlayer", synthSceneName, "Notes",
+		"Dictionary", "PDFReader", "MusicPlayer", synthSceneName, "Notes", textLabSceneName,
 		// The everyday apps beside Notes (osapps.go).
 		tasksSceneName, voiceMemoSceneName, paintSceneName, stopwatchSceneName,
 		"Games", solitaireSceneName, "Browser", "TextBrowser", "Apps", "Packages", "Shorts",

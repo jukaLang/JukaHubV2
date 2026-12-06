@@ -925,7 +925,7 @@ func pstoreDrawDetail(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 	y := viewTop - d.scroll
 	for _, line := range lines {
 		if y+lineH >= viewTop && y <= viewTop+viewH {
-			tbxDrawSheetLine(renderer, config, fonts, line, tx, y, tw)
+			tbxDrawSheetLine(renderer, config, fonts, line, tx, y, tw, false)
 		}
 		y += lineH
 	}

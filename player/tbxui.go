@@ -1103,7 +1103,8 @@ type tbxSheetButton struct {
 
 // tbxSheetSpec is everything a sheet shows. body is plain text: blank lines
 // separate paragraphs, a line starting with "## " is a small heading and a line
-// starting with "• " is a bullet.
+// starting with "• " is a bullet; plain turns that markup off for text that is
+// being shown exactly as it is.
 type tbxSheetSpec struct {
 	// token names a sheet that a background task fills in later
 	// (tbxUpdateSheet): an answer for a sheet that was closed is dropped.
@@ -1112,6 +1113,7 @@ type tbxSheetSpec struct {
 	subtitle string
 	icon     string
 	body     string
+	plain    bool
 	qr       [][]bool
 	qrLabel  string
 	buttons  []tbxSheetButton
@@ -1387,7 +1389,7 @@ func tbxRenderSheet(renderer *sdl.Renderer, config *Config) {
 	y := viewTop - tbxSheet.scroll
 	for _, line := range lines {
 		if y+lineH >= viewTop && y <= viewTop+viewH {
-			tbxDrawSheetLine(renderer, config, fonts, line, textX, y, textW)
+			tbxDrawSheetLine(renderer, config, fonts, line, textX, y, textW, spec.plain)
 		}
 		y += lineH
 	}
@@ -1437,8 +1439,13 @@ func tbxRenderSheet(renderer *sdl.Renderer, config *Config) {
 	}
 }
 
-// tbxDrawSheetLine draws one wrapped body line with the sheet's light markup.
-func tbxDrawSheetLine(renderer *sdl.Renderer, config *Config, fonts tbxFonts, line string, x, y, w int32) {
+// tbxDrawSheetLine draws one wrapped body line with the sheet's light markup,
+// or literally when plain is set.
+func tbxDrawSheetLine(renderer *sdl.Renderer, config *Config, fonts tbxFonts, line string, x, y, w int32, plain bool) {
+	if plain {
+		renderText(renderer, config, fonts.body, line, ColorTextSecondary(), x, y)
+		return
+	}
 	switch {
 	case strings.HasPrefix(line, "## "):
 		renderText(renderer, config, fonts.small, ellipsize(fonts.small, strings.ToUpper(strings.TrimPrefix(line, "## ")), w),

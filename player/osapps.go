@@ -58,6 +58,8 @@ type osAppSpec struct {
 var osAppSpecs = [...]osAppSpec{
 	{scene: "Notes", mono: "N", title: "Notes", desc: "Write things down, in folders", glyph: "edit",
 		keys: "notes note notepad write writing text memo jot journal diary"},
+	{scene: textLabSceneName, mono: "L", title: "Text lab", desc: "Format, transform, hash and generate text", glyph: "code",
+		keys: "text lab textlab text tool json format pretty minify case upper lower title snake kebab camel camelcase sort lines unique duplicate reverse trim hash checksum sha256 sha-256 sha1 md5 crc32 uuid password generate random string"},
 	{scene: tasksSceneName, mono: "K", title: "Tasks", desc: "Checklists and reminders", glyph: "checklist",
 		keys: "tasks task todo to do to-do checklist checklists list lists reminders reminder shopping errands due"},
 	{scene: voiceMemoSceneName, mono: "V", title: "Voice Memos", desc: "Record, name and replay short recordings", glyph: "mic",
@@ -158,7 +160,7 @@ const osAppsTilePrefix = "osapp:"
 // with the Calculator and Alarms among them. A tile whose scene the config
 // cannot have is left out (has reports it).
 func osAppsHubTiles(has func(string) bool) []toolsHubTile {
-	tiles := make([]toolsHubTile, 0, len(osAppSpecs)+2)
+	tiles := make([]toolsHubTile, 0, len(osAppSpecs)+3)
 	add := func(scene, label, glyph, value string) {
 		if !has(scene) {
 			return
@@ -177,6 +179,8 @@ func osAppsHubTiles(has func(string) bool) []toolsHubTile {
 			live, _ = paintHubValue() // a drawing to continue is not "on"
 		case stopwatchSceneName:
 			live, on = stopwatchHubValue()
+		case textLabSceneName:
+			live, _ = textLabHubValue() // a text to continue is not "on"
 		}
 		if live != "" {
 			t.value = live
@@ -197,6 +201,24 @@ func osAppsHubTiles(has func(string) bool) []toolsHubTile {
 			add("Calculator", "Calculator", "calculator", "Quick math with history")
 			add("Alarm", "Alarms", "alarm", "Wake-up alarms and their sounds")
 		}
+	}
+	// The Unit converter is an element scene the shipped config owns (unit.go),
+	// so it is not one of the apps above; its tile was missing from the hub even
+	// though Home search said "Tools". It goes beside the calculator when that
+	// tile exists, at the end when it does not: it never depends on Stopwatch or
+	// any other app being in the config.
+	if has("UnitConverter") {
+		tile := unitConvertHubTile()
+		at := len(tiles)
+		for i := range tiles {
+			if tiles[i].id == osAppsTilePrefix+"Calculator" {
+				at = i + 1
+				break
+			}
+		}
+		tiles = append(tiles, toolsHubTile{})
+		copy(tiles[at+1:], tiles[at:])
+		tiles[at] = tile
 	}
 	if len(tiles) > 0 {
 		tiles[0].section, tiles[0].sectionIcon = "Everyday apps", "apps"
@@ -256,7 +278,7 @@ var osAppsLive string
 // lifecycle (Notes and Pomodoro keep theirs in core.go).
 func osAppsIsApp(scene string) bool {
 	switch scene {
-	case paintSceneName, voiceMemoSceneName, solitaireSceneName, tasksSceneName, stopwatchSceneName:
+	case paintSceneName, voiceMemoSceneName, solitaireSceneName, tasksSceneName, stopwatchSceneName, textLabSceneName:
 		return true
 	}
 	return false
@@ -286,6 +308,8 @@ func osAppsSceneEnter(config *Config, scene string) {
 		tasksEnter(config)
 	case stopwatchSceneName:
 		stopwatchEnter(config)
+	case textLabSceneName:
+		textLabEnter(config)
 	}
 }
 
@@ -329,6 +353,8 @@ func osAppsFooterHints(scene string) ([]FooterHint, bool) {
 		return tasksFooterHints(), true
 	case stopwatchSceneName:
 		return stopwatchFooterHints(), true
+	case textLabSceneName:
+		return textLabFooterHints(), true
 	}
 	return nil, false
 }
@@ -359,6 +385,8 @@ func osAppsClick(mx, my int32, config *Config) bool {
 		return tasksClick(mx, my, config)
 	case stopwatchSceneName:
 		return stopwatchClick(mx, my, config)
+	case textLabSceneName:
+		return textLabClick(mx, my, config)
 	}
 	return false
 }
@@ -376,6 +404,8 @@ func osAppsWheel(config *Config, y int32) bool {
 		return tasksWheel(y)
 	case stopwatchSceneName:
 		return stopwatchWheel(y)
+	case textLabSceneName:
+		return textLabWheel(y)
 	}
 	return false
 }
@@ -413,6 +443,9 @@ var osPrompt struct {
 	// secret masks the text and keeps it out of the suggestion strip and
 	// the learned words (vkSecretTarget): a password.
 	secret bool
+	// keepSpaces leaves leading and trailing spaces in the text handed to
+	// submit: a text being hashed or formatted, not a name being cleaned.
+	keepSpaces bool
 }
 
 // osPromptOpen opens the on-screen keyboard (or takes a physical keyboard's
@@ -422,21 +455,29 @@ var osPrompt struct {
 // longest text accepted (0 is 200). submit gets the trimmed text on Done —
 // possibly empty, which the caller decides about — and nothing on B.
 func osPromptOpen(title, placeholder, action, seed string, maxRunes int, submit func(string)) {
-	osPromptOpenAs(false, title, placeholder, action, seed, maxRunes, submit)
+	osPromptOpenAs(false, false, title, placeholder, action, seed, maxRunes, submit)
+}
+
+// osPromptOpenExact is osPromptOpen that hands over the field exactly as typed,
+// leading and trailing spaces included: the Text lab edits a text, and trimming
+// it would change what a hash or a format is computed over.
+func osPromptOpenExact(title, placeholder, action, seed string, maxRunes int, submit func(string)) {
+	osPromptOpenAs(false, true, title, placeholder, action, seed, maxRunes, submit)
 }
 
 // osPromptOpenSecret is osPromptOpen for a password: masked, never learned,
 // no suggestions, no starting text.
 func osPromptOpenSecret(title, placeholder, action string, maxRunes int, submit func(string)) {
-	osPromptOpenAs(true, title, placeholder, action, "", maxRunes, submit)
+	osPromptOpenAs(true, false, title, placeholder, action, "", maxRunes, submit)
 }
 
 // osPromptOpenAs is osPromptOpen with the secret switch.
-func osPromptOpenAs(secret bool, title, placeholder, action, seed string, maxRunes int, submit func(string)) {
+func osPromptOpenAs(secret, keepSpaces bool, title, placeholder, action, seed string, maxRunes int, submit func(string)) {
 	if maxRunes <= 0 {
 		maxRunes = 200
 	}
 	osPrompt.secret = secret
+	osPrompt.keepSpaces = keepSpaces
 	osPrompt.title = strings.ToUpper(strings.TrimSpace(title))
 	osPrompt.placeholder = placeholder
 	osPrompt.action = action
@@ -483,13 +524,22 @@ func osPromptTake() func(string) {
 	return fn
 }
 
-// osPromptRun calls a taken callback with the trimmed text. It runs after the
-// keyboard closed, so the callback may open the keyboard again (a second
-// field) without the close undoing it.
+// osPromptRun calls a taken callback with the text. It runs after the keyboard
+// closed, so the callback may open the keyboard again (a second field) without
+// the close undoing it. A prompt opened with osPromptOpenExact keeps its
+// spaces; every other prompt is trimmed, as names and searches expect.
 func osPromptRun(fn func(string), text string) {
 	if fn != nil {
-		fn(strings.TrimSpace(text))
+		fn(osPromptSubmitText(text, osPrompt.keepSpaces))
 	}
+}
+
+// osPromptSubmitText is the one place a prompt's text is (or is not) trimmed.
+func osPromptSubmitText(text string, keepSpaces bool) string {
+	if keepSpaces {
+		return text
+	}
+	return strings.TrimSpace(text)
 }
 
 // osPromptActive reports whether the keyboard is up on an app's prompt.

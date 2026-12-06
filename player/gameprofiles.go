@@ -868,7 +868,7 @@ func launchGameProfile(entry gameProfileEntry) error {
 		return fmt.Errorf("%s is already starting", entry.Profile.Title)
 	}
 	defer gameProfileReleaseStart(id)
-	return launchGameProfileClaimed(entry, timelapseSettingsFor(appConfig))
+	return launchGameProfileClaimed(entry, timelapseSettingsFor(appConfig), false)
 }
 
 // launchGameProfileClaimed re-resolves the profile (the SD card may have
@@ -881,7 +881,12 @@ func launchGameProfile(entry gameProfileEntry) error {
 // APK Store and the Game Profiles panel run this in the background (every
 // runtime but Wine: a Wine profile's launch reads its settings where it runs,
 // the panel's render thread, through launchGameProfile).
-func launchGameProfileClaimed(entry gameProfileEntry, tl timelapseSettings) error {
+//
+// memAnyway is the player's own answer to AndroidPak's memory refusal — the
+// failure card's "Launch anyway" (launchMemoryRetry, launch_errors.go) — and
+// belongs to this start alone: it is a parameter, so a start that refuses
+// before the launch leaves nothing armed for the next one.
+func launchGameProfileClaimed(entry gameProfileEntry, tl timelapseSettings, memAnyway bool) error {
 	id := entry.Profile.ID
 	if pid := gameProfileRunningPID(id); pid > 0 {
 		return fmt.Errorf("%s is already running (pid %d)", entry.Profile.Title, pid)
@@ -928,8 +933,9 @@ func launchGameProfileClaimed(entry gameProfileEntry, tl timelapseSettings) erro
 		}
 		// Room check before anything lands in tmpfs: a launch that does not
 		// keep the hub itself alive should not start (androidpak.go's
-		// memory pre-flight; JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB opts out).
-		if memErr := androidPakPreflight(exe, libs); memErr != nil {
+		// memory pre-flight; JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB opts out, and
+		// the failure card's "Launch anyway" skips it for this one start).
+		if memErr := androidPakPreflight(exe, libs, memAnyway); memErr != nil {
 			return memErr
 		}
 		staged, _, gen, stageErr := stageAndroidPakGen(id, exe, libs)

@@ -247,16 +247,25 @@ func launchAndroidLibraryGame(game libraryGame) error {
 		return errors.New("it is no longer in Games — add it again in the APK Store")
 	}
 	// An APK AndroidRT can start but cannot show says so before anything is
-	// claimed or spawned — the same sheet the APK Store's Play opens.
-	if apkStoreLaunchAsk(appConfig, p, func() { _ = launchAndroidLibraryGameAnyway(game) }) {
+	// claimed or spawned — the same sheet the APK Store's Play opens. A start
+	// the sheet's press then refuses (the runtime went away, a playtime limit)
+	// is said as a toast: the sheet has closed, and saying nothing is a dead
+	// end.
+	if apkStoreLaunchAsk(appConfig, p, func() {
+		if again := launchAndroidLibraryGameAnyway(game, false); again != nil {
+			gameLaunchErrorToast(game.Label(), again)
+		}
+	}) {
 		return nil
 	}
-	return launchAndroidLibraryGameAnyway(game)
+	return launchAndroidLibraryGameAnyway(game, false)
 }
 
 // launchAndroidLibraryGameAnyway is the launch itself, once the pre-launch
-// notice (if any) has been acknowledged.
-func launchAndroidLibraryGameAnyway(game libraryGame) error {
+// notice (if any) has been acknowledged. memAnyway is the failure card's
+// "Launch anyway" (launchMemoryRetry): this start alone may skip the AndroidPak
+// memory pre-flight.
+func launchAndroidLibraryGameAnyway(game libraryGame, memAnyway bool) error {
 	p, ok := androidLibraryProfileFor(game.Path)
 	if !ok {
 		return errors.New("it is no longer in Games — add it again in the APK Store")
@@ -299,7 +308,7 @@ func launchAndroidLibraryGameAnyway(game libraryGame) error {
 			// catalog does (paths inside the game folders, the runtime
 			// planned, the APK triaged) and returns the same errors, so the
 			// APK is not triaged twice.
-			return launchGameProfileClaimed(gameProfileEntry{Profile: p, Source: "local"}, tl)
+			return launchGameProfileClaimed(gameProfileEntry{Profile: p, Source: "local"}, tl, memAnyway)
 		}()
 		if err == nil {
 			// Only a game that started joins the recents (the library's
@@ -323,7 +332,13 @@ func launchAndroidLibraryGameAnyway(game libraryGame) error {
 		}
 		tbxPost(func() {
 			PlayErrorSound()
-			showLaunchFailureDialog(title, err, logPath)
+			// A launch refused for memory is not a dead end: the card's Launch
+			// anyway starts the same game with the check skipped (androidpak.go).
+			showLaunchFailureDialogRetry(title, err, logPath, launchMemoryRetry(err, func() {
+				if again := launchAndroidLibraryGameAnyway(game, true); again != nil {
+					gameLaunchErrorToast(title, again)
+				}
+			}))
 		})
 	}()
 	return nil

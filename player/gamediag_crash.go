@@ -69,12 +69,13 @@ var gameDiagCrashDynarecWords = []string{
 }
 
 // gameDiagCrashCore is the core the launch ran, for the finding's words: the
-// one its log names, else the one core a launch script names, else "".
+// one its log names, else the one core a launch script names (the stub's own
+// answer included: gamediag_loader.go), else "".
 func (d *gameDiagLaunch) gameDiagCrashCore() string {
 	if core, _ := d.coreUsed(); core != "" {
 		return core
 	}
-	return gameCoreFromLauncher(d.launcher, d.game.System)
+	return gameCoreFromLauncher(firmwareLoaderInspect(d.launcher, d.game.Path), d.game.System)
 }
 
 // gameDiagCrashLines is what the launch wrote: the RetroArch log, and the

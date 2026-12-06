@@ -6,10 +6,13 @@ package main
 // in tools.go. Downloads are then matched against the published checksums.
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestToolboxCatalogIsAllowlisted(t *testing.T) {
@@ -208,27 +211,27 @@ func TestToolboxChecksumAssetPicksThePublishedList(t *testing.T) {
 	}
 }
 
-func TestToolboxParseChecksum(t *testing.T) {
+func TestToolboxChecksumSums(t *testing.T) {
 	hashA := strings.Repeat("a", 64)
 	hashB := strings.Repeat("B", 64)
 	list := "-----BEGIN PGP SIGNED MESSAGE-----\n" +
 		hashA + "  rclone-v1.70.1-linux-arm64.zip\r\n" +
 		hashB + " *./rclone-v1.70.1-windows-amd64.zip\n" +
 		"not-a-hash  other.zip\n"
-	if got, ok := toolboxParseChecksum(list, "rclone-v1.70.1-linux-arm64.zip", false); !ok || got != hashA {
-		t.Fatalf("linux sum = %q %v", got, ok)
+	if sums := toolboxChecksumSums(list, "rclone-v1.70.1-linux-arm64.zip", false); len(sums) != 1 || sums[0] != hashA {
+		t.Fatalf("linux sums = %v", sums)
 	}
-	if got, ok := toolboxParseChecksum(list, "RCLONE-v1.70.1-windows-amd64.zip", false); !ok || got != strings.ToLower(hashB) {
-		t.Fatalf("binary-mode sum = %q %v, want it lower-cased", got, ok)
+	if sums := toolboxChecksumSums(list, "RCLONE-v1.70.1-windows-amd64.zip", false); len(sums) != 1 || sums[0] != strings.ToLower(hashB) {
+		t.Fatalf("binary-mode sums = %v, want one lower-cased hash", sums)
 	}
-	if _, ok := toolboxParseChecksum(list, "missing.zip", false); ok {
+	if sums := toolboxChecksumSums(list, "missing.zip", false); len(sums) != 0 {
 		t.Fatal("a file the list does not name was found")
 	}
 	// A side-car may hold the hash alone; a shared list may not.
-	if got, ok := toolboxParseChecksum(hashA+"\n", "x.tar.gz", true); !ok || got != hashA {
-		t.Fatalf("bare side-car = %q %v", got, ok)
+	if sums := toolboxChecksumSums(hashA+"\n", "x.tar.gz", true); len(sums) != 1 || sums[0] != hashA {
+		t.Fatalf("bare side-car = %v", sums)
 	}
-	if _, ok := toolboxParseChecksum(hashA+"\n", "x.tar.gz", false); ok {
+	if sums := toolboxChecksumSums(hashA+"\n", "x.tar.gz", false); len(sums) != 0 {
 		t.Fatal("a bare hash in a shared list was taken for this file")
 	}
 	if toolboxIsSHA256(strings.Repeat("g", 64)) || toolboxIsSHA256(hashA[:63]) || !toolboxIsSHA256(hashB) {
@@ -300,6 +303,171 @@ func TestToolboxTerminalCommand(t *testing.T) {
 	}
 	if got := toolboxTerminalCommand(tool, `C:\Juka Hub\tools\jq.exe`, `.[0] "a b"`); got != `"C:\Juka Hub\tools\jq.exe" .[0] "a b"` {
 		t.Fatalf("typed = %q", got)
+	}
+}
+
+// The four tools added with the Text lab expansion pick the right file out of
+// releases that also carry other architectures, other archive types and
+// checksum lists. The names are the ones the projects publish today; the
+// tokens match their stable parts, not their version numbers.
+func TestToolboxTextLabAdditionsPickTheirAssets(t *testing.T) {
+	cases := []struct {
+		id     string
+		want   map[string]string
+		assets []releaseAsset
+	}{
+		{
+			id:   "yq",
+			want: map[string]string{"linux/arm64": "yq-arm64", "linux/amd64": "yq-amd64", "windows/amd64": "yq-win"},
+			assets: []releaseAsset{
+				{Name: "checksums", URL: "checksums"},
+				{Name: "yq_linux_arm64", URL: "yq-arm64"},
+				{Name: "yq_linux_arm64.tar.gz", URL: "yq-arm64-tar"},
+				{Name: "yq_linux_amd64", URL: "yq-amd64"},
+				{Name: "yq_windows_amd64.exe", URL: "yq-win"},
+				{Name: "yq_windows_amd64.zip", URL: "yq-win-zip"},
+			},
+		},
+		{
+			id:   "fzf",
+			want: map[string]string{"linux/arm64": "fzf-arm64", "linux/amd64": "fzf-amd64", "windows/amd64": "fzf-win"},
+			assets: []releaseAsset{
+				{Name: "fzf_0.75.0_checksums.txt", URL: "checksums"},
+				{Name: "fzf-0.75.0-linux_armv7.tar.gz", URL: "fzf-armv7"},
+				{Name: "fzf-0.75.0-linux_arm64.tar.gz", URL: "fzf-arm64"},
+				{Name: "fzf-0.75.0-linux_amd64.tar.gz", URL: "fzf-amd64"},
+				{Name: "fzf-0.75.0-windows_amd64.msi", URL: "fzf-msi"},
+				{Name: "fzf-0.75.0-windows_amd64.zip", URL: "fzf-win"},
+			},
+		},
+		{
+			id:   "bat",
+			want: map[string]string{"linux/arm64": "bat-arm64", "linux/amd64": "bat-amd64", "windows/amd64": "bat-win"},
+			assets: []releaseAsset{
+				{Name: "bat-v0.27.0-arm-unknown-linux-gnueabihf.tar.gz", URL: "bat-arm"},
+				{Name: "bat-v0.27.0-aarch64-unknown-linux-musl.tar.gz", URL: "bat-arm64-musl"},
+				{Name: "bat-v0.27.0-aarch64-unknown-linux-gnu.tar.gz", URL: "bat-arm64"},
+				{Name: "bat-v0.27.0-x86_64-unknown-linux-gnu.tar.gz", URL: "bat-amd64"},
+				{Name: "bat-v0.27.0-aarch64-pc-windows-msvc.zip", URL: "bat-win-arm"},
+				{Name: "bat-v0.27.0-x86_64-pc-windows-msvc.zip", URL: "bat-win"},
+			},
+		},
+		{
+			id:   "zoxide",
+			want: map[string]string{"linux/arm64": "zoxide-arm64", "linux/amd64": "zoxide-amd64", "windows/amd64": "zoxide-win"},
+			assets: []releaseAsset{
+				{Name: "zoxide-0.11.0-arm-unknown-linux-musleabihf.tar.gz", URL: "zoxide-arm"},
+				{Name: "zoxide-0.11.0-aarch64-unknown-linux-musl.tar.gz", URL: "zoxide-arm64"},
+				{Name: "zoxide-0.11.0-x86_64-unknown-linux-musl.tar.gz", URL: "zoxide-amd64"},
+				{Name: "zoxide-0.11.0-x86_64-pc-windows-msvc.zip", URL: "zoxide-win"},
+			},
+		},
+	}
+	for _, c := range cases {
+		tool, ok := toolboxFind(c.id)
+		if !ok {
+			t.Errorf("%s is missing from the catalog", c.id)
+			continue
+		}
+		for target, want := range c.want {
+			goos, goarch, _ := strings.Cut(target, "/")
+			groups, err := toolboxAssetPatterns(tool, goos, goarch)
+			if err != nil {
+				t.Errorf("%s/%s: %v", c.id, target, err)
+				continue
+			}
+			picked, ok := pickToolAsset(c.assets, groups)
+			if !ok {
+				t.Errorf("%s/%s: nothing matched %v", c.id, target, groups)
+				continue
+			}
+			if picked.URL != want {
+				t.Errorf("%s/%s picked %q, want %q", c.id, target, picked.URL, want)
+			}
+		}
+	}
+}
+
+// The new catalog entries are proven end to end, not only by their patterns:
+// the real installer fetches yq's release into a temporary tools directory
+// (records included) and the real runner executes the installed binary. GitHub
+// is the one outside dependency; an offline checkout skips rather than fails.
+func TestToolboxYQInstallsAndRuns(t *testing.T) {
+	if testing.Short() {
+		t.Skip("network install test")
+	}
+	tool, ok := toolboxFind("yq")
+	if !ok {
+		t.Fatal("yq left the catalog")
+	}
+	if _, err := toolboxAssetPatterns(tool, runtime.GOOS, runtime.GOARCH); err != nil {
+		t.Skipf("yq has no release for %s/%s: %v", runtime.GOOS, runtime.GOARCH, err)
+	}
+	client := &http.Client{Timeout: 15 * time.Second}
+	req, err := http.NewRequest(http.MethodHead, "https://api.github.com/repos/mikefarah/yq/releases/latest", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Skipf("GitHub is unavailable: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+		t.Skipf("GitHub is rate-limiting: %s", resp.Status)
+	}
+
+	oldDir := toolboxToolsDirOverride
+	toolboxToolsDirOverride = t.TempDir()
+	t.Cleanup(func() {
+		toolboxToolsDirOverride = oldDir
+		toolboxManifest.mu.Lock()
+		toolboxManifest.loaded = false
+		toolboxManifest.dir = ""
+		toolboxManifest.mu.Unlock()
+	})
+	toolsDir := toolboxToolsDirOverride
+	if err := toolboxInstall("yq", &Config{}); err != nil {
+		t.Fatalf("install yq: %v", err)
+	}
+	installed := toolboxInstalled(tool)
+	if installed == "" {
+		t.Fatal("the installer reported success but yq is missing")
+	}
+	if !strings.HasPrefix(filepath.Clean(installed), filepath.Clean(toolsDir)+string(os.PathSeparator)) {
+		t.Fatalf("yq was installed at %q, outside the temporary tools directory %q", installed, toolsDir)
+	}
+	rec, ok := toolboxRecordFor("yq")
+	if !ok || !rec.Verified || rec.SHA256 == "" {
+		t.Fatalf("the install record does not show a verified download: %+v", rec)
+	}
+	out, err := toolboxRun("yq", "--version", 30*time.Second)
+	if err != nil {
+		t.Fatalf("run yq --version: %v\n%s", err, out)
+	}
+	if !strings.Contains(strings.ToLower(out), "yq") {
+		t.Fatalf("yq --version printed %q", out)
+	}
+	t.Logf("yq: %s", strings.TrimSpace(out))
+}
+
+// yq publishes a bare "checksums" file with the file name first and several
+// algorithms' columns after it; the SHA-256 is whichever 64-hex column matches
+// the download, not a fixed place in the row. The list is accepted and a
+// different file is refused.
+func TestToolboxNameFirstChecksumList(t *testing.T) {
+	const asset = "yq_windows_amd64.exe"
+	sum := strings.Repeat("a", 64)
+	list := asset + "  " + strings.Repeat("b", 64) + "  " + strings.Repeat("0", 32) + "  " + sum + "\n"
+	if ok, err := toolboxMatchChecksum(sum, list, asset, false); !ok || err != nil {
+		t.Fatalf("name-first checksum: ok %v err %v", ok, err)
+	}
+	if _, err := toolboxMatchChecksum(strings.Repeat("c", 64), list, asset, false); err == nil {
+		t.Fatal("a different download matched the name-first checksum list")
+	}
+	sumAsset, single, ok := toolboxChecksumAsset([]releaseAsset{{Name: "checksums", URL: "https://github.com/"}}, asset)
+	if !ok || single || sumAsset.Name != "checksums" {
+		t.Fatalf("bare checksums asset = %+v, single %v, ok %v", sumAsset, single, ok)
 	}
 }
 

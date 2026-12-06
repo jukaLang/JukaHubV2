@@ -482,11 +482,11 @@ func syncthingInstall(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("download the published checksum: %w", err)
 	}
-	want, ok := toolboxParseChecksum(string(list), asset.Name, false)
-	if !ok {
+	checksumFound, checksumMatched := toolboxChecksumMatches(got, string(list), asset.Name, false)
+	if !checksumFound {
 		return fmt.Errorf("%s does not list %s; nothing was installed", sumAsset.Name, asset.Name)
 	}
-	if !strings.EqualFold(got, want) {
+	if !checksumMatched {
 		return fmt.Errorf("the download does not match the SHA-256 Syncthing publishes for %s", asset.Name)
 	}
 

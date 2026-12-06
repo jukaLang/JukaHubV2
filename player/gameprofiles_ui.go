@@ -186,15 +186,17 @@ func gameProfilePanelStart(entry gameProfileEntry) {
 	// The same pre-launch notice the APK Store's Play shows: an APK AndroidRT
 	// can start but cannot show says what it needs, and where the content
 	// plays instead, before the start is claimed.
-	if apkStoreLaunchAsk(appConfig, entry.Profile, func() { gameProfilePanelStartAnyway(entry) }) {
+	if apkStoreLaunchAsk(appConfig, entry.Profile, func() { gameProfilePanelStartAnyway(entry, false) }) {
 		return
 	}
-	gameProfilePanelStartAnyway(entry)
+	gameProfilePanelStartAnyway(entry, false)
 }
 
 // gameProfilePanelStartAnyway starts a profile in the background, once the
-// pre-launch notice (if any) has been acknowledged.
-func gameProfilePanelStartAnyway(entry gameProfileEntry) {
+// pre-launch notice (if any) has been acknowledged. memAnyway is the failure
+// card's "Launch anyway" (launchMemoryRetry): this start alone may skip the
+// AndroidPak memory pre-flight.
+func gameProfilePanelStartAnyway(entry gameProfileEntry, memAnyway bool) {
 	id, title := entry.Profile.ID, entry.Profile.Title
 	if !gameProfileClaimStart(id) {
 		PlayNavSound()
@@ -209,7 +211,7 @@ func gameProfilePanelStartAnyway(entry gameProfileEntry) {
 			// Released once the game has started (its PID is recorded by
 			// then, and the running check takes over) or the start failed.
 			defer gameProfileReleaseStart(id)
-			return launchGameProfileClaimed(entry, tl)
+			return launchGameProfileClaimed(entry, tl, memAnyway)
 		}()
 		tbxPost(func() {
 			if gameProfilePanelStartingID == id {
@@ -243,7 +245,11 @@ func gameProfilePanelFailed(entry gameProfileEntry, err error) {
 		logPath = ""
 	}
 	PlayErrorSound()
-	showLaunchFailureDialog(entry.Profile.Title, err, logPath)
+	// A launch refused for memory is not a dead end: the card's Launch anyway
+	// starts the same profile with the check skipped (androidpak.go). The
+	// pre-launch notice it already acknowledged is not asked again.
+	showLaunchFailureDialogRetry(entry.Profile.Title, err, logPath,
+		launchMemoryRetry(err, func() { gameProfilePanelStartAnyway(entry, true) }))
 }
 
 // gameProfilePanelInstallAndPlay is A on the "Install and play" offer:

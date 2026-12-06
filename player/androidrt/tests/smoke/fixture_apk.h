@@ -28,6 +28,7 @@
 #define FX_COLOR_INK      0x7f030001u /* 0xFFFFFFFF — the title's text */
 #define FX_COLOR_TITLEBG  0x7f030002u /* 0xFF204060 — the title's background */
 #define FX_COLOR_BUTTONBG 0x7f030003u /* 0xFF3060A0 — the button's background */
+#define FX_COLOR_ALPHABG  0x7f030004u /* 0xFF4080C0 — drawn at android:alpha=".5" */
 #define FX_DIMEN_PAD      0x7f040000u /* 8dp  — the root's padding */
 #define FX_DIMEN_TITLE    0x7f040001u /* 20dp — the title's text size */
 #define FX_ID_ROOT        0x7f050000u
@@ -35,6 +36,9 @@
 #define FX_ID_ACTION      0x7f050002u
 #define FX_ID_MERGE_ROW   0x7f050003u /* a child of the merge */
 #define FX_ID_MERGE_ODD   0x7f050004u /* a child whose class is missing */
+#define FX_ID_APPCOMPAT   0x7f050005u /* a library widget tag, aliased to a framework one */
+#define FX_ID_FADED       0x7f050006u /* android:alpha=".5" over alphabg */
+#define FX_ID_PHOTO       0x7f050007u /* an ImageView with android:scaleType */
 
 /* Framework attribute ids the compiled layout carries (android:* attrs). */
 #define FX_ATTR_ID            0x010100d0u
@@ -46,8 +50,14 @@
 #define FX_ATTR_ORIENTATION   0x010100c4u
 #define FX_ATTR_LAYOUT_WIDTH  0x010100f4u
 #define FX_ATTR_LAYOUT_HEIGHT 0x010100f5u
+#define FX_ATTR_SCALE_TYPE    0x0101011du /* android:scaleType, an enum int */
+#define FX_ATTR_ALPHA         0x0101031fu /* android:alpha, a float */
 
 #define FX_NS_ANDROID "http://schemas.android.com/apk/res/android"
+
+/* Empty type chunks written before the real ones, so the table has more chunks
+ * than the fixed cap the reader used to have (128). */
+#define FX_PAD_CHUNKS 140
 
 /* The view tags the fixture's layout contains, in document order. */
 #define FX_TAG_ROOT   "LinearLayout"
@@ -55,6 +65,9 @@
 #define FX_TAG_ACTION "Button"
 #define FX_TAG_ODD    "com.example.vendor.FancyChart" /* unknown to the runtime */
 #define FX_TAG_MERGE  "merge"
+/* A tag a modern layout carries for the framework widget it wraps. */
+#define FX_TAG_APPCOMPAT "androidx.appcompat.widget.AppCompatTextView"
+#define FX_TAG_IMAGE "ImageView" /* the picture's own scale type */
 
 /* ── byte buffer ──────────────────────────────────────────────────── */
 typedef struct {
@@ -181,18 +194,21 @@ static void fx_documentXml(FxBuf *out, int asMerge) {
     /* attribute-name strings first; their indexes feed the resource map */
     static const char *const names[] = {
         "android", "id", "orientation", "background", "padding", "layout_width", "layout_height",
-        "text", "textColor", "textSize", "xmlns",
+        "text", "textColor", "textSize", "xmlns", "scaleType", "alpha",
     };
-    enum { N_NS, N_ID, N_ORIENT, N_BG, N_PAD, N_W, N_H, N_TEXT, N_TCOLOR, N_TSIZE, N_XMLNS, N_NAMES };
+    enum { N_NS, N_ID, N_ORIENT, N_BG, N_PAD, N_W, N_H, N_TEXT, N_TCOLOR, N_TSIZE, N_XMLNS, N_STYPE, N_ALPHA,
+           N_NAMES };
     static const uint32_t ids[] = {
         0, FX_ATTR_ID, FX_ATTR_ORIENTATION, FX_ATTR_BACKGROUND, FX_ATTR_PADDING, FX_ATTR_LAYOUT_WIDTH,
-        FX_ATTR_LAYOUT_HEIGHT, FX_ATTR_TEXT, FX_ATTR_TEXTCOLOR, FX_ATTR_TEXTSIZE, 0,
+        FX_ATTR_LAYOUT_HEIGHT, FX_ATTR_TEXT, FX_ATTR_TEXTCOLOR, FX_ATTR_TEXTSIZE, 0, FX_ATTR_SCALE_TYPE,
+        FX_ATTR_ALPHA,
     };
     /* value strings, then the element tags */
     static const char *const vals[] = {
-        FX_NS_ANDROID, FX_TAG_ROOT, FX_TAG_TITLE, FX_TAG_ACTION, FX_TAG_ODD, FX_TAG_MERGE,
+        FX_NS_ANDROID, FX_TAG_ROOT, FX_TAG_TITLE, FX_TAG_ACTION, FX_TAG_ODD, FX_TAG_MERGE, FX_TAG_APPCOMPAT,
+        FX_TAG_IMAGE,
     };
-    enum { V_NS, V_ROOT, V_TITLE, V_ACTION, V_ODD, V_MERGE, V_COUNT };
+    enum { V_NS, V_ROOT, V_TITLE, V_ACTION, V_ODD, V_MERGE, V_APPCOMPAT, V_IMAGE, V_COUNT };
     size_t start = out->n, poolAt, mapAt, mapSize;
 
     /* The document's string pool: attribute names, then values and tags. */
@@ -227,7 +243,7 @@ static void fx_documentXml(FxBuf *out, int asMerge) {
 
     /* element list */
     {
-        FxElem e[4];
+        FxElem e[7];
         memset(e, 0, sizeof e);
         if (asMerge) {
             /* <merge>: no view of its own, so no attributes either */
@@ -273,13 +289,43 @@ static void fx_documentXml(FxBuf *out, int asMerge) {
         e[3].attrs[asMerge ? 1 : 0] = (FxAttr){"layout_width", FX_ATTR_LAYOUT_WIDTH, 0, 0x10, 0xffffffffu};
         e[3].attrs[asMerge ? 2 : 1] = (FxAttr){"layout_height", FX_ATTR_LAYOUT_HEIGHT, 0, 0x05, (24u << 8) | 1u};
 
+        /* A widget named by the library that wraps it: Android's AppCompat
+         * inflater inflates this as a TextView, so a screen built from such a
+         * layout is the app's text and not a placeholder. */
+        e[4].tag = V_APPCOMPAT;
+        e[4].nattrs = 4;
+        e[4].attrs[0] = (FxAttr){"id", FX_ATTR_ID, 0, 0x01, FX_ID_APPCOMPAT};
+        e[4].attrs[1] = (FxAttr){"layout_width", FX_ATTR_LAYOUT_WIDTH, 0, 0x10, 0xffffffffu};
+        e[4].attrs[2] = (FxAttr){"layout_height", FX_ATTR_LAYOUT_HEIGHT, 0, 0x10, 0xfffffffeu};
+        e[4].attrs[3] = (FxAttr){"text", FX_ATTR_TEXT, 0, 0x01, FX_STRING_HELLO};
+
+        /* A plain View faded by the layout alone: android:alpha is a float
+         * (0.5f), and the background is what shows the fade — over the root's
+         * screen colour it composites to a third colour, not to either one. */
+        e[5].tag = V_TITLE;
+        e[5].nattrs = 5;
+        e[5].attrs[0] = (FxAttr){"id", FX_ATTR_ID, 0, 0x01, FX_ID_FADED};
+        e[5].attrs[1] = (FxAttr){"layout_width", FX_ATTR_LAYOUT_WIDTH, 0, 0x10, 0xffffffffu};  /* match_parent */
+        e[5].attrs[2] = (FxAttr){"layout_height", FX_ATTR_LAYOUT_HEIGHT, 0, 0x05, (20u << 8) | 1u}; /* 20dp */
+        e[5].attrs[3] = (FxAttr){"background", FX_ATTR_BACKGROUND, 0, 0x01, FX_COLOR_ALPHABG};
+        e[5].attrs[4] = (FxAttr){"alpha", FX_ATTR_ALPHA, 0, 0x04, 0x3f000000u}; /* 0.5f */
+
+        /* An ImageView that names its scale type from XML, as a layout does
+         * for a picture it wants cropped rather than letterboxed. */
+        e[6].tag = V_IMAGE;
+        e[6].nattrs = 4;
+        e[6].attrs[0] = (FxAttr){"id", FX_ATTR_ID, 0, 0x01, FX_ID_PHOTO};
+        e[6].attrs[1] = (FxAttr){"layout_width", FX_ATTR_LAYOUT_WIDTH, 0, 0x05, (20u << 8) | 1u}; /* 20dp */
+        e[6].attrs[2] = (FxAttr){"layout_height", FX_ATTR_LAYOUT_HEIGHT, 0, 0x05, (10u << 8) | 1u}; /* 10dp */
+        e[6].attrs[3] = (FxAttr){"scaleType", FX_ATTR_SCALE_TYPE, 0, 0x10, 6u}; /* CENTER_CROP */
+
         /* Document order: the root opens, each child opens and closes, and
          * the root closes last — a reader builds the tree from exactly this
          * order, the way it reads a real layout. */
         {
-            static const int opens[8] = {1, 1, 0, 1, 0, 1, 0, 0};
-            static const int which[8] = {0, 1, 1, 2, 2, 3, 3, 0};
-            for (int k = 0; k < 8; k++) {
+            static const int opens[14] = {1, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0};
+            static const int which[14] = {0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 0};
+            for (int k = 0; k < 14; k++) {
                 int i = which[k];
                 if (opens[k]) {
                     fx_u16(out, 0x0102);
@@ -425,7 +471,11 @@ static void fx_arsc(FxBuf *out) {
     types[2].ids[3] = FX_COLOR_BUTTONBG;
     types[2].types[3] = 0x1c;
     types[2].data[3] = 0xff3060a0u;
-    types[2].count = 4;
+    types[2].names[4] = "alphabg";
+    types[2].ids[4] = FX_COLOR_ALPHABG;
+    types[2].types[4] = 0x1c;
+    types[2].data[4] = 0xff4080c0u;
+    types[2].count = 5;
 
     types[3].type = "dimen";
     types[3].names[0] = "pad";
@@ -451,7 +501,15 @@ static void fx_arsc(FxBuf *out) {
     types[4].ids[2] = FX_ID_ACTION;
     types[4].types[2] = 0x01;
     types[4].data[2] = FX_ID_ACTION;
-    types[4].count = 3;
+    types[4].names[3] = "faded";
+    types[4].ids[3] = FX_ID_FADED;
+    types[4].types[3] = 0x01;
+    types[4].data[3] = FX_ID_FADED;
+    types[4].names[4] = "photo";
+    types[4].ids[4] = FX_ID_PHOTO;
+    types[4].types[4] = 0x01;
+    types[4].data[4] = FX_ID_PHOTO;
+    types[4].count = 5;
 
     fx_stringPool(&typePool, typeNames, 5, 0); /* UTF-16 */
     for (int t = 0; t < 5; t++)
@@ -499,6 +557,26 @@ static void fx_arsc(FxBuf *out) {
     fx_put(out, keyPool.p, keyPool.n);
     (void)typeStrAt;
     (void)keyStrAt;
+
+    /* Padding type chunks: a modern APK's resource table carries one type chunk
+     * per resource type *and configuration* (a real one has 187), so this fixture
+     * writes 140 empty ones first. A reader that caps its chunk table (the old
+     * fixed 128 did) then cannot see any of the five real types below, which is
+     * exactly the bug this fixture now guards against. */
+    for (int pad = 0; pad < FX_PAD_CHUNKS; pad++) {
+        size_t pAt = out->n;
+        fx_u16(out, 0x0201);
+        fx_u16(out, 20 + 44);
+        fx_u32(out, 0);                       /* size, patched */
+        fx_u8(out, 0x20);                     /* a type id this fixture has no resources for */
+        fx_u8(out, 0);
+        fx_u16(out, 0);
+        fx_u32(out, 0);                       /* entryCount */
+        fx_u32(out, 20 + 44);                 /* entriesStart (no entries) */
+        fx_u32(out, 44);                      /* ResTable_config size */
+        fx_zeros(out, 40);
+        fx_set32(out, pAt + 4, (uint32_t)(out->n - pAt));
+    }
 
     /* type specs and types */
     {

@@ -2306,6 +2306,19 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
     }
     g_depth++;
     g_execCalls++;
+    /* ANDROIDPAK_TRACE=<substring>: every interpreted method whose class or name
+     * contains it, in call order — the one log that shows the order a real APK's
+     * start-up takes instead of only the stack at the stop. */
+    {
+        static const char *trace;
+        static int traceTried;
+        if (!traceTried) {
+            traceTried = 1;
+            trace = getenv("ANDROIDPAK_TRACE");
+        }
+        if (trace && *trace && ((m->owner && strstr(m->owner->name, trace)) || strstr(m->name, trace)))
+            fprintf(stderr, DEX_TAG "call %s.%s%s\n", m->owner ? m->owner->name : "?", m->name, m->sig);
+    }
     if (m->ins > m->registers || m->registers > 4096) {
         throwNew(env, "java/lang/VerifyError", "register count");
         g_depth--;
@@ -2584,14 +2597,24 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 }
                 c = jcFind(env, n);
                 if (!c) {
-                    /* A class nothing registered would otherwise become a
-                     * null instance whose <init> faults two steps later;
-                     * name the class that is missing instead. */
-                    char why[320];
-                    snprintf(why, sizeof why, "no class %s for new-instance", n);
-                    throwNew(env, "java/lang/NoClassDefFoundError", why);
-                    if (handlePending(&f, env) < 0) goto done;
-                    continue;
+                    /* A framework class this runtime does not implement itself
+                     * (android/widget/Scroller, android/database/DataSetObservable)
+                     * is still something the app may hold an object of: build a
+                     * phantom instance, the same answer FindClass gives on the
+                     * JNI side, so the code that constructs it keeps running. */
+                    ApakJObject *ph = apak_jniNewInstance(n);
+                    if (ph) {
+                        R(u0 >> 8) = (uint64_t)(uintptr_t)ph;
+                        NEXT(2);
+                        break;
+                    }
+                    {
+                        char why[320];
+                        snprintf(why, sizeof why, "no class %s for new-instance", n);
+                        throwNew(env, "java/lang/NoClassDefFoundError", why);
+                        if (handlePending(&f, env) < 0) goto done;
+                        continue;
+                    }
                 }
                 R(u0 >> 8) = (uint64_t)(uintptr_t)JFF(env, J_AllocObject, FnAlloc, env, c);
                 NEXT(2);
@@ -2744,12 +2767,17 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                         default: break;
                     }
                 }
-                {
-                    uint32_t adv = 3;
-                    if ((pc0 + adv) & 1) adv++;
-                    adv += 4 + (uint32_t)(((size_t)size * width + 1) / 2);
-                    NEXT(adv);
-                }
+                /* Execution continues at the instruction after this one, which
+                 * is always three code units on. The payload is data that sits
+                 * wherever dx put it (at the end of the method, after a
+                 * return-void, not next to the instruction that reads it), and
+                 * no control flow ever enters it: the previous code added the
+                 * payload's own length to pc0+3, so a payload that was not
+                 * adjacent — every real APK's — jumped into the middle of a
+                 * later instruction and the interpreter read half an opcode
+                 * (`opcode 0xfb`, the high half of a sput-object's field index,
+                 * is what stopped sudoku in androidx's R$styleable.<clinit>). */
+                NEXT(3);
                 break;
             }
             case 0x27: { /* throw */
@@ -3497,12 +3525,31 @@ static void reportPending(void *env, const char *where) {
 
 static int callActivityMethod(void *env, const char *clsName, const char *name, const char *sig) {
     DexClass *c = findClassModel(clsName);
+    DexClass *owner;
     void *cls, *mid;
-    if (!c || !findMethodOwner(c, name, sig)) return 0;
+    if (!c) return -1;
+    owner = findMethodOwner(c, name, sig);
+    if (!owner) {
+        /* a screen that declares no such callback is not a failure: Android's
+         * base class answers it */
+        return 0;
+    }
+    /* where the callback really lives: an app's screen inherits onCreate from
+     * its own base class, and saying which class answers it (and whether that
+     * class carries bytecode) is what makes a screen that starts but never
+     * builds its content actionable */
+    fprintf(stderr, DEX_TAG "%s.%s%s is declared by %s (%s)\n", clsName, name, sig, owner->name,
+            findMethodIn(owner, name, sig) ? "with code" : "without code");
     cls = jcFind(env, clsName);
-    if (!cls) return 0;
+    if (!cls) {
+        fprintf(stderr, DEX_TAG "%s has no class object to call %s on\n", clsName, name);
+        return -1;
+    }
     mid = jniMethod(env, cls, name, sig, 0);
-    if (!mid) return 0;
+    if (!mid) {
+        fprintf(stderr, DEX_TAG "%s.%s%s has no method id\n", clsName, name, sig);
+        return -1;
+    }
     {
         ApakJValue r, a;
         memset(&a, 0, sizeof a);
@@ -3545,9 +3592,18 @@ int apak_dexvmStartActivity(void) {
     if (!env || !cfg) return -1;
     normalizeName(cfg->activityClass, name, sizeof name);
     c = findClassModel(name);
-    if (!c) return -1;
+    if (!c) {
+        /* A screen is started by class name; when the DEX index does not hold
+         * it there is nothing to run, and saying which class is missing is what
+         * makes the next gap actionable instead of a silent non-start. */
+        fprintf(stderr, DEX_TAG "the class index has no %s, so that screen cannot run\n", name);
+        return -1;
+    }
     act = apak_jniActivity();
-    if (!act) return -1;
+    if (!act) {
+        fprintf(stderr, DEX_TAG "the activity object for %s could not be made\n", name);
+        return -1;
+    }
     {
         int failed = 0;
         if (findMethodOwner(c, "<init>", "()V")) {
@@ -3566,6 +3622,59 @@ int apak_dexvmStartActivity(void) {
         if (callActivityMethod(env, name, "onCreate", "(Landroid/os/Bundle;)V") != 0) failed = 1;
         return failed ? -1 : 0;
     }
+}
+
+/* An explicit start of another screen: the activity class follows the intent,
+ * then the same create-and-onCreate path runs for it. */
+/* Run a class's own constructor on an object the runtime created itself (a view
+ * it made for the window's decor). Android's field initialisers live in the
+ * constructor, so an object made without it starts with null fields — the
+ * sub-decor's padding rect was the sudoku APK's stop. Runs the (Context)
+ * constructor when the class has one, else the no-argument one. 0 on success. */
+int apak_dexvmRunCtor(void *jobj, const char *clsName) {
+    static const char *const sigs[3] = {"(Landroid/content/Context;Landroid/util/AttributeSet;)V",
+                                        "(Landroid/content/Context;)V", "()V"};
+    char name[512];
+    DexClass *c;
+    void *env = apak_jniMainEnv();
+    void *cls;
+    int i;
+    if (!jobj || !clsName || !env) return -1;
+    normalizeName(clsName, name, sizeof name);
+    c = findClassModel(name);
+    if (!c) return -1;
+    cls = jcFind(env, name);
+    if (!cls) return -1;
+    for (i = 0; i < 3; i++) {
+        void *mid;
+        ApakJValue a, r;
+        if (!findMethodOwner(c, "<init>", sigs[i])) continue;
+        mid = jniMethod(env, cls, "<init>", sigs[i], 0);
+        if (!mid) continue;
+        memset(&a, 0, sizeof a);
+        memset(&r, 0, sizeof r);
+        if (i < 2) a.l = apak_jniActivity();             /* Context */
+        callJava(env, 1, jobj, cls, mid, 'V', i < 2 ? &a : NULL, &r);
+        if (excCheck(env)) {
+            reportPending(env, "a view's constructor");
+            return -1;
+        }
+        return 0;
+    }
+    return -1;
+}
+
+int apak_dexvmStartActivityClass(const char *clsName) {
+    int r;
+    if (!clsName || !*clsName) return -1;
+    if (apak_jniSetActivityClass(clsName) != 0) {
+        fprintf(stderr, DEX_TAG "%s could not become the running screen (no class object)\n", clsName);
+        return -1;
+    }
+    r = apak_dexvmStartActivity();
+    if (r != 0)
+        fprintf(stderr, DEX_TAG "%s could not start: its onCreate did not run to completion\n", clsName);
+    return r;
 }
 
 void apak_dexvmActivityEvent(int event) {

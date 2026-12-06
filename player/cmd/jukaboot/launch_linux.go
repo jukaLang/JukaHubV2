@@ -234,6 +234,18 @@ func (b *booter) jukahubEnv() []string {
 	} {
 		env = setEnv(env, kv[0], kv[1])
 	}
+	// The Go runtime's stack shrinker, off: player/launch.sh carries the report
+	// and the reason (crash-20261205-232238.txt — a fatal runtime error in
+	// getStackMap with a cgo call on the goroutine). A GODEBUG the card exported
+	// is kept, and one that names the setting is left alone, so
+	// GODEBUG=gcshrinkstackoff=0 still asks for the old behaviour.
+	if g, ok := lookupEnv(env, "GODEBUG"); ok && strings.Contains(g, "gcshrinkstackoff=") {
+		// the card's own choice
+	} else if g != "" {
+		env = setEnv(env, "GODEBUG", g+",gcshrinkstackoff=1")
+	} else {
+		env = setEnv(env, "GODEBUG", "gcshrinkstackoff=1")
+	}
 	if tz := jukaTZ(appDir + "/jukatimezone"); tz != "" {
 		env = setEnv(env, "TZ", tz)
 	}

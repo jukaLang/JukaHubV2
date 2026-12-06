@@ -778,6 +778,8 @@ func toolsHubActivate(config *Config, idx int) {
 		screenTestOpen(config)
 	case "qrmaker":
 		qrMakerOpen(config)
+	case "unitconv":
+		toolsHubOpenScene(config, "UnitConverter")
 	case "terminal":
 		toolsHubOpenScene(config, "Terminal")
 	case "cmddeck":

@@ -304,9 +304,10 @@
     ]
    },
    "dolphin_cpu_core": {
-    "default": "Cached Interpreter (slower)",
+    "default": "4",
     "values": [
      "0",
+     "4",
      "5"
     ]
    },

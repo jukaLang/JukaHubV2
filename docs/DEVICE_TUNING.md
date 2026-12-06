@@ -809,10 +809,34 @@ what is dropped, so it is a speed hack and its own warning stands.
 not let a frontend change a core option in a running core, so JukaHub closes the
 loop across launches with the reading it already takes: RetroArch's own
 frame-timing line in the launch log (the one the Shader speed row shows) is kept
-per game. Two runs in a row below 97 % of the game's rate engage frameskip for
-that game's next launch — Dolphin's VI Skip on (VI Skip then decides within the
-run by itself), ARMSX2's cycle skip at `mild`, since that core has no adaptive
-version — and two full-speed runs take it back off. The rows stay the player's:
+per game. A run below 97 % of the game's rate engages frameskip, as hard as the
+shortfall asks, for that game's next launch: Dolphin's VI Skip on (it then decides
+within the run by itself), ARMSX2's cycle skip at `mild` under 97 %, `moderate`
+under 60 % and `maximum` under 30 %, since that core has no adaptive version. A
+dip under 97 % needs two runs in a row (one can be a loading scene); a run below
+60 % engages at once, because a game that slow is not one. Two full-speed runs
+take it back off. A game JukaHub has already measured (its command-port probe, or the number its
+Shader speed row shows) gets the lever on its very next start with no frameskip
+run recorded yet, so a game already measured at 2.39 of 60 FPS is a `maximum`
+cycle skip next time. On a PS2 start, or a GameCube start below Fastest, with no
+look applied and the lever JukaHub's to move, the governor takes its own reading
+from RetroArch's command port: while the core plays, RetroArch polls that port
+once per emulated frame, so the pace of its GET_STATUS answers is the game's
+frame pace. The port is the one the launch scopes on (`network_cmd_enable`), and
+the reading needs no framebuffer, so it sees ARMSX2's Vulkan output on the PS2
+and a KMS/DRM panel too. The first sample starts about nine seconds after the
+launch (the loading skip and settle) and takes about two seconds at 2.39 FPS; it
+is retried while RetroArch is still loading, and sampled again every ten seconds,
+so the latest reading before the game ends is the one the next start uses. A
+session shorter than `frameskipAutoMinRun` (30 s) still counts for that reading:
+the 30 s minimum only gates folding the exit log into the record. The probe is
+quiet (no toast) and keeps its reading under its own key in
+`data/shader-speed.json`. If the command port cannot answer (the interface is
+off or blocked, or a build does not read it), the probe writes nothing and
+RetroArch's own line — 4096 frames, about 28 minutes at 2.39 FPS — remains the
+only fallback. Nothing here was measured on a device; 2.39 FPS is the reading
+that started this work.
+The rows stay the player's: a choice by hand —
 a non-default row (frame skipping On or Off, cycle skip Mild/Moderate/Maximum)
 is never measured against or replaced, "Emulators' own" speed is left alone, and
 the lever is scoped to that launch, so the options file is unchanged after the

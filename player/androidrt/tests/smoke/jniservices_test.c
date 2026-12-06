@@ -77,6 +77,17 @@ static int call(ApakJObject *self, const char *name, const char *sig, ApakJValue
     return 0;
 }
 
+/* staticCall calls a static method by name, the way an app does. */
+static int staticCall(const char *cls, const char *name, const char *sig, ApakJValue *args, ApakJValue *ret) {
+    void *c = FN(S_FindClass, FnFindClass)(g_env, cls);
+    ApakJValue r;
+    memset(&r, 0, sizeof r);
+    if (!c) return -1;
+    if (apak_jniVmCallStatic(g_env, c, name, sig, args, &r) != 0) return -1;
+    if (ret) *ret = r;
+    return 0;
+}
+
 /* staticString reads a static String field the way an app does. */
 static const char *staticString(void *clazz, const char *name) {
     void *fid = FN(S_GetStaticFieldID, FnGetStaticFieldID)(g_env, clazz, name, "Ljava/lang/String;");
@@ -112,6 +123,102 @@ static char *readFile(const char *path) {
     fclose(f);
     buf[n] = '\0';
     return buf;
+}
+
+/* getAll()'s map, read the way an app reads it: get(key), then the boxed
+ * type's own accessor. Nothing here trusts what the store says it holds. */
+static ApakJObject *mapGet(ApakJObject *map, const char *key) {
+    ApakJValue a[1], r;
+    memset(a, 0, sizeof a);
+    memset(&r, 0, sizeof r);
+    a[0].l = newStr(key);
+    if (call(map, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", a, &r) != 0) return NULL;
+    return (ApakJObject *)r.l;
+}
+static void checkGetAll(ApakJObject *map, const char *when) {
+    char label[220];
+    ApakJValue r;
+    ApakJObject *v;
+
+    snprintf(label, sizeof label, "%s: getAll() answers a java.util.Map", when);
+    check(map != NULL && apak_jniIsInstance(map, "java/util/Map"), label, NULL);
+    if (!map) return;
+    memset(&r, 0, sizeof r);
+    snprintf(label, sizeof label, "%s: getAll() holds every key the store has", when);
+    check(call(map, "size", "()I", NULL, &r) == 0 && r.i == 6, label, NULL);
+
+    v = mapGet(map, "name");
+    snprintf(label, sizeof label, "%s: getAll()[name] is the String that was put", when);
+    check(v && apak_jniIsInstance(v, "java/lang/String") &&
+              strcmp(apak_jniStringUtf(v), "Ada") == 0,
+          label, NULL);
+
+    v = mapGet(map, "n");
+    memset(&r, 0, sizeof r);
+    snprintf(label, sizeof label, "%s: getAll()[n] is a boxed Integer, not a String or a Long", when);
+    check(v && apak_jniIsInstance(v, "java/lang/Integer") && !apak_jniIsInstance(v, "java/lang/Long") &&
+              call(v, "intValue", "()I", NULL, &r) == 0 && r.i == 42,
+          label, NULL);
+
+    v = mapGet(map, "big");
+    memset(&r, 0, sizeof r);
+    snprintf(label, sizeof label, "%s: getAll()[big] is a boxed Long with all its bits", when);
+    check(v && apak_jniIsInstance(v, "java/lang/Long") &&
+              call(v, "longValue", "()J", NULL, &r) == 0 && r.j == 9000000000000LL,
+          label, NULL);
+
+    v = mapGet(map, "ratio");
+    memset(&r, 0, sizeof r);
+    snprintf(label, sizeof label, "%s: getAll()[ratio] is a boxed Float", when);
+    check(v && apak_jniIsInstance(v, "java/lang/Float") &&
+              call(v, "floatValue", "()F", NULL, &r) == 0 && fabsf(r.f - 0.75f) < 0.0001f,
+          label, NULL);
+
+    v = mapGet(map, "flag");
+    memset(&r, 0, sizeof r);
+    snprintf(label, sizeof label, "%s: getAll()[flag] is a boxed Boolean", when);
+    check(v && apak_jniIsInstance(v, "java/lang/Boolean") &&
+              call(v, "booleanValue", "()Z", NULL, &r) == 0 && r.z == 1,
+          label, NULL);
+
+    v = mapGet(map, "tags");
+    snprintf(label, sizeof label, "%s: getAll()[tags] is the Set<String> that was put", when);
+    if (v && apak_jniIsInstance(v, "java/util/Set")) {
+        ApakJValue sa[1];
+        int in = 0, sz = 0;
+        memset(&r, 0, sizeof r);
+        call(v, "size", "()I", NULL, &r);
+        sz = r.i;
+        memset(sa, 0, sizeof sa);
+        memset(&r, 0, sizeof r);
+        sa[0].l = newStr("beta");
+        call(v, "contains", "(Ljava/lang/Object;)Z", sa, &r);
+        in = r.z;
+        {
+            char det[96];
+            snprintf(det, sizeof det, "size %d, contains(beta) %d", sz, in);
+            check(sz == 2 && in == 1, label, det);
+        }
+        /* The value is a real Set, and an app says so with instanceof before
+         * it calls Set methods: the interface is beside HashSet's superclass
+         * chain, not in it, so this answers through the class's own interface
+         * list. */
+        {
+            char l2[240];
+            snprintf(l2, sizeof l2, "%s: and it is a java.util.Set, a Collection and an Iterable", when);
+            check(apak_jniIsInstance(v, "java/util/Set") && apak_jniIsInstance(v, "java/util/Collection") &&
+                      apak_jniIsInstance(v, "java/lang/Iterable"),
+                  l2, NULL);
+            snprintf(l2, sizeof l2, "%s: but not a List, a Map or a String", when);
+            check(!apak_jniIsInstance(v, "java/util/List") && !apak_jniIsInstance(v, "java/util/Map") &&
+                      !apak_jniIsInstance(v, "java/lang/String"),
+                  l2, NULL);
+        }
+    } else {
+        char det[120];
+        snprintf(det, sizeof det, "get(tags) %s", v ? "is not a java.util.Set" : "is null");
+        check(0, label, det);
+    }
 }
 
 int main(int argc, char **argv) {
@@ -419,6 +526,26 @@ int main(int argc, char **argv) {
             check(ret.z == 0, "a removed key is gone after a restart", NULL);
 
             memset(a, 0, sizeof a);
+            a[0].l = newStr("tags");
+            a[1].l = NULL;
+            ret.l = NULL;
+            call(prefs, "getStringSet", "(Ljava/lang/String;Ljava/util/Set;)Ljava/util/Set;", a, &ret);
+            if (ret.l) {
+                ApakJObject *tags = (ApakJObject *)ret.l;
+                memset(a, 0, sizeof a);
+                ret.i = -1;
+                call(tags, "size", "()I", NULL, &ret);
+                check(ret.i == 2, "a committed string set survives a restart", NULL);
+                memset(a, 0, sizeof a);
+                a[0].l = newStr("beta");
+                ret.z = 0;
+                call(tags, "contains", "(Ljava/lang/Object;)Z", a, &ret);
+                check(ret.z == 1, "and it holds the strings the earlier process stored", NULL);
+            } else {
+                check(0, "a committed string set survives a restart", "getStringSet answered the default");
+            }
+
+            memset(a, 0, sizeof a);
             a[0].l = newStr("persist");
             a[1].l = newStr("no");
             ret.l = NULL;
@@ -482,13 +609,16 @@ int main(int argc, char **argv) {
             call(prefs, "getInt", "(Ljava/lang/String;I)I", a, &ret);
             check(ret.i == -1, "an absent int answers the caller's default", NULL);
 
-            memset(a, 0, sizeof a);
-            a[0].l = newStr("volume");
-            a[1].l = newStr("a string default");
-            ret.l = NULL;
-            call(prefs, "getStringSet", "(Ljava/lang/String;Ljava/util/Set;)Ljava/util/Set;", a, &ret);
-            check(ret.l && strcmp(apak_jniStringUtf((ApakJObject *)ret.l), "a string default") == 0,
-                  "getStringSet is not stored and answers the caller's default", NULL);
+            {
+                ApakJObject *dflt = apak_jniNewInstance("java/util/HashSet");
+                memset(a, 0, sizeof a);
+                a[0].l = newStr("notstored");
+                a[1].l = dflt;
+                ret.l = NULL;
+                call(prefs, "getStringSet", "(Ljava/lang/String;Ljava/util/Set;)Ljava/util/Set;", a, &ret);
+                check(dflt && ret.l == dflt,
+                      "getStringSet() for an absent key answers the caller's default", NULL);
+            }
 
             ret.l = NULL;
             check(call(prefs, "edit", "()Landroid/content/SharedPreferences$Editor;", NULL, &ret) == 0 && ret.l,
@@ -560,6 +690,78 @@ int main(int argc, char **argv) {
             ret.z = 0;
             call(prefs, "contains", "(Ljava/lang/String;)Z", a, &ret);
             check(ret.z == 1, "contains() sees a stored key", NULL);
+
+            /* A Set<String> is a real value, not a dropped one: Android keeps
+             * one as a <set> of strings in its own file, so an app that stores
+             * its tags, bookmarks or favourites reads them back — here and in
+             * a new process (the reload phase below). */
+            {
+                ApakJObject *set = apak_jniNewInstance("java/util/HashSet");
+                ApakJObject *got = NULL;
+                char *sxml;
+                check(set != NULL, "a java.util.HashSet can be built for putStringSet", NULL);
+                memset(a, 0, sizeof a);
+                a[0].l = newStr("beta");
+                if (set) call(set, "add", "(Ljava/lang/Object;)Z", a, &ret);
+                memset(a, 0, sizeof a);
+                a[0].l = newStr("alpha");
+                if (set) call(set, "add", "(Ljava/lang/Object;)Z", a, &ret);
+                memset(a, 0, sizeof a);
+                a[0].l = newStr("tags");
+                a[1].l = set;
+                ret.l = NULL;
+                check(call(ed, "putStringSet",
+                           "(Ljava/lang/String;Ljava/util/Set;)Landroid/content/SharedPreferences$Editor;", a, &ret) == 0 &&
+                          ret.l == ed,
+                      "Editor.putStringSet() returns the editor, so calls chain", NULL);
+                call(ed, "commit", "()Z", NULL, &ret);
+
+                memset(a, 0, sizeof a);
+                a[0].l = newStr("tags");
+                a[1].l = NULL;
+                ret.l = NULL;
+                call(prefs, "getStringSet", "(Ljava/lang/String;Ljava/util/Set;)Ljava/util/Set;", a, &ret);
+                got = (ApakJObject *)ret.l;
+                memset(a, 0, sizeof a);
+                ret.i = -1;
+                if (got) call(got, "size", "()I", NULL, &ret);
+                check(got && ret.i == 2, "getStringSet() answers the two strings that were stored", NULL);
+                memset(a, 0, sizeof a);
+                a[0].l = newStr("alpha");
+                ret.z = 0;
+                if (got) call(got, "contains", "(Ljava/lang/Object;)Z", a, &ret);
+                check(ret.z == 1, "the set that comes back contains the strings putStringSet() was given", NULL);
+
+                sxml = readFile(file);
+                check(sxml && strstr(sxml, "<set name=\"tags\">") != NULL,
+                      "the set is on the card in Android's own <set> shape", NULL);
+                if (sxml) {
+                    char *pa = strstr(sxml, "<string>alpha</string>");
+                    char *pb = strstr(sxml, "<string>beta</string>");
+                    check(pa && pb && pa < pb, "and its strings are written sorted, as Android writes a set", NULL);
+                }
+                free(sxml);
+
+                /* putStringSet(key, null) removes the key, as commitToMemory
+                 * removes a null value. */
+                memset(a, 0, sizeof a);
+                a[0].l = newStr("voidset");
+                a[1].l = set;
+                call(ed, "putStringSet",
+                     "(Ljava/lang/String;Ljava/util/Set;)Landroid/content/SharedPreferences$Editor;", a, &ret);
+                call(ed, "commit", "()Z", NULL, &ret);
+                memset(a, 0, sizeof a);
+                a[0].l = newStr("voidset");
+                a[1].l = NULL;
+                call(ed, "putStringSet",
+                     "(Ljava/lang/String;Ljava/util/Set;)Landroid/content/SharedPreferences$Editor;", a, &ret);
+                call(ed, "commit", "()Z", NULL, &ret);
+                memset(a, 0, sizeof a);
+                a[0].l = newStr("voidset");
+                ret.z = 1;
+                call(prefs, "contains", "(Ljava/lang/String;)Z", a, &ret);
+                check(ret.z == 0, "putStringSet(key, null) removes the key, as Android's commit does", NULL);
+            }
 
             /* commit() with nothing staged must not rewrite the file: a game
              * that saves defensively should not pay an SD-card write. */
@@ -883,8 +1085,292 @@ int main(int argc, char **argv) {
         }
     }
 
-    /* 9. Nothing above may be left as a gap in the compatibility report: it
-     *    counts what the app asked for and did not get, and it must be 0. */
+    /* 8b. SharedPreferences.getAll(): the whole store as a real map, every
+     *     value in the type it was stored with — the String, the boxed int,
+     *     long, float and boolean, and the string set. It answers for values
+     *     an apply() staged in this process as well as for a store read back
+     *     from the card by the next process (the --prefs-reload run), which is
+     *     exactly how an app uses it: read the store, iterate what is there. */
+    if (!(argc > 1 && strcmp(argv[1], "--prefs-flush") == 0)) {
+        ApakJObject *ctx = apak_jniNewInstance("android/content/Context");
+        ApakJObject *p = NULL, *ed = NULL, *map = NULL;
+        const int reload = argc > 1 && strcmp(argv[1], "--prefs-reload") == 0;
+        ApakJValue a[3];
+
+        memset(a, 0, sizeof a);
+        a[0].l = newStr("getall");
+        a[1].i = 0;
+        ret.l = NULL;
+        check(call(ctx, "getSharedPreferences", "(Ljava/lang/String;I)Landroid/content/SharedPreferences;", a, &ret) ==
+                      0 &&
+                  ret.l != NULL,
+              "a store to read with getAll()", NULL);
+        p = (ApakJObject *)ret.l;
+
+        if (!reload) {
+            ret.l = NULL;
+            call(p, "getAll", "()Ljava/util/Map;", NULL, &ret);
+            map = (ApakJObject *)ret.l;
+            {
+                ApakJValue sz;
+                memset(&sz, 0, sizeof sz);
+                check(map != NULL && call(map, "size", "()I", NULL, &sz) == 0 && sz.i == 0,
+                      "getAll() on a store with nothing in it is an empty map, not null", NULL);
+            }
+
+            ret.l = NULL;
+            call(p, "edit", "()Landroid/content/SharedPreferences$Editor;", NULL, &ret);
+            ed = (ApakJObject *)ret.l;
+            memset(a, 0, sizeof a);
+            a[0].l = newStr("name");
+            a[1].l = newStr("Ada");
+            call(ed, "putString", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;", a,
+                 &ret);
+            memset(a, 0, sizeof a);
+            a[0].l = newStr("n");
+            a[1].i = 42;
+            call(ed, "putInt", "(Ljava/lang/String;I)Landroid/content/SharedPreferences$Editor;", a, &ret);
+            memset(a, 0, sizeof a);
+            a[0].l = newStr("big");
+            a[1].j = 9000000000000LL;
+            call(ed, "putLong", "(Ljava/lang/String;J)Landroid/content/SharedPreferences$Editor;", a, &ret);
+            memset(a, 0, sizeof a);
+            a[0].l = newStr("ratio");
+            a[1].f = 0.75f;
+            call(ed, "putFloat", "(Ljava/lang/String;F)Landroid/content/SharedPreferences$Editor;", a, &ret);
+            memset(a, 0, sizeof a);
+            a[0].l = newStr("flag");
+            a[1].z = 1;
+            call(ed, "putBoolean", "(Ljava/lang/String;Z)Landroid/content/SharedPreferences$Editor;", a, &ret);
+            {
+                ApakJObject *set = apak_jniNewInstance("java/util/HashSet");
+                ApakJValue sa[1];
+                memset(sa, 0, sizeof sa);
+                sa[0].l = newStr("beta");
+                call(set, "add", "(Ljava/lang/Object;)Z", sa, NULL);
+                memset(sa, 0, sizeof sa);
+                sa[0].l = newStr("alpha");
+                call(set, "add", "(Ljava/lang/Object;)Z", sa, NULL);
+                memset(a, 0, sizeof a);
+                a[0].l = newStr("tags");
+                a[1].l = set;
+                call(ed, "putStringSet", "(Ljava/lang/String;Ljava/util/Set;)Landroid/content/SharedPreferences$Editor;",
+                     a, &ret);
+            }
+            check(ed != NULL && call(ed, "apply", "()V", NULL, NULL) == 0,
+                  "one of every type is staged with apply()", NULL);
+
+            ret.l = NULL;
+            check(call(p, "getAll", "()Ljava/util/Map;", NULL, &ret) == 0 && ret.l != NULL,
+                  "getAll() answers a map before commit() has written anything", NULL);
+            checkGetAll((ApakJObject *)ret.l, "staged by apply()");
+
+            ret.z = 0;
+            check(call(ed, "commit", "()Z", NULL, &ret) == 0 && ret.z == 1,
+                  "the same store is committed for the next process", NULL);
+        } else {
+            ret.l = NULL;
+            check(call(p, "getAll", "()Ljava/util/Map;", NULL, &ret) == 0 && ret.l != NULL,
+                  "getAll() reads the store the previous process left", NULL);
+            checkGetAll((ApakJObject *)ret.l, "reloaded from the file");
+        }
+    }
+
+
+    /* 9. The members a real APK's start-up asked for and did not get: a Locale
+     *    from a language tag, a LocaleList from Locale[], a singleton set, a
+     *    deque removal, LinkedHashMap's access-order constructor, a
+     *    ComponentName for a component, the ActivityInfo it names, and a map
+     *    view's removeAll. */
+    {
+        ApakJValue a[3], r;
+        ApakJObject *loc = NULL;
+
+        memset(a, 0, sizeof a);
+        memset(&r, 0, sizeof r);
+        a[0].l = apak_jniNewString("en-US");
+        check(staticCall("java/util/Locale", "forLanguageTag", "(Ljava/lang/String;)Ljava/util/Locale;", a, &r) == 0 &&
+                  r.l != NULL,
+              "Locale.forLanguageTag builds a Locale from a tag", NULL);
+        loc = (ApakJObject *)r.l;
+        {
+            ApakJValue g;
+            memset(&g, 0, sizeof g);
+            check(loc && call(loc, "getLanguage", "()Ljava/lang/String;", NULL, &g) == 0 && g.l &&
+                      strcmp(apak_jniStringUtf((ApakJObject *)g.l), "en") == 0,
+                  "and its language is en", NULL);
+            memset(&g, 0, sizeof g);
+            check(loc && call(loc, "getCountry", "()Ljava/lang/String;", NULL, &g) == 0 && g.l &&
+                      strcmp(apak_jniStringUtf((ApakJObject *)g.l), "US") == 0,
+                  "and its country is US", NULL);
+        }
+        {
+            ApakJObject *arr = apak_jniNewArray('L', 1, "java/util/Locale");
+            ApakJObject *ll = apak_jniNewInstance("android/os/LocaleList");
+            ApakJValue la[1], lr;
+            if (arr && loc) apak_jniArraySet(arr, 0, loc);
+            memset(la, 0, sizeof la);
+            la[0].l = arr;
+            check(ll && arr && call(ll, "<init>", "([Ljava/util/Locale;)V", la, NULL) == 0,
+                  "LocaleList(Locale[]) takes the locales", NULL);
+            memset(&lr, 0, sizeof lr);
+            check(ll && call(ll, "size", "()I", NULL, &lr) == 0 && lr.i == 1,
+                  "and answers the one locale it was built from", NULL);
+        }
+        memset(a, 0, sizeof a);
+        memset(&r, 0, sizeof r);
+        a[0].l = apak_jniNewString("x");
+        check(staticCall("java/util/Collections", "singleton", "(Ljava/lang/Object;)Ljava/util/Set;", a, &r) == 0 &&
+                  r.l != NULL,
+              "Collections.singleton answers a Set", NULL);
+        if (r.l) {
+            ApakJValue g;
+            memset(&g, 0, sizeof g);
+            check(call((ApakJObject *)r.l, "size", "()I", NULL, &g) == 0 && g.i == 1,
+                  "that holds the one element", NULL);
+        }
+        {
+            ApakJObject *d = apak_jniNewInstance("java/util/ArrayDeque");
+            ApakJValue da[1], dr;
+            memset(da, 0, sizeof da);
+            da[0].l = apak_jniNewString("e");
+            if (d) call(d, "add", "(Ljava/lang/Object;)Z", da, NULL);
+            memset(&dr, 0, sizeof dr);
+            check(d && call(d, "remove", "(Ljava/lang/Object;)Z", da, &dr) == 0 && dr.z == 1,
+                  "ArrayDeque.remove(Object) removes the element it holds", NULL);
+            memset(&dr, 0, sizeof dr);
+            check(d && call(d, "remove", "(Ljava/lang/Object;)Z", da, &dr) == 0 && dr.z == 0,
+                  "and answers false once it is gone", NULL);
+        }
+        {
+            ApakJObject *m = apak_jniNewInstance("java/util/LinkedHashMap");
+            ApakJValue ma[3], mr;
+            memset(ma, 0, sizeof ma);
+            ma[0].i = 16;
+            ma[1].f = 0.75f;
+            ma[2].z = 1;
+            check(m && call(m, "<init>", "(IFZ)V", ma, NULL) == 0,
+                  "LinkedHashMap(int, float, boolean) is the access-order constructor", NULL);
+            ma[0].l = apak_jniNewString("k");
+            ma[1].l = apak_jniNewString("v");
+            check(m && call(m, "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", ma, NULL) == 0,
+                  "and the map it builds takes a key", NULL);
+            memset(&mr, 0, sizeof mr);
+            check(m && call(m, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", ma, &mr) == 0 && mr.l != NULL,
+                  "and answers it back", NULL);
+        }
+        {
+            ApakJObject *cn = apak_jniNewInstance("android/content/ComponentName");
+            ApakJValue ca[2], cr;
+            memset(ca, 0, sizeof ca);
+            ca[0].l = apak_jniNewString("com.example.app");
+            ca[1].l = apak_jniNewString("com.example.app.Main");
+            check(cn && call(cn, "<init>", "(Ljava/lang/String;Ljava/lang/String;)V", ca, NULL) == 0,
+                  "ComponentName(package, class) is built", NULL);
+            memset(&cr, 0, sizeof cr);
+            check(cn && call(cn, "getShortClassName", "()Ljava/lang/String;", NULL, &cr) == 0 && cr.l &&
+                      strcmp(apak_jniStringUtf((ApakJObject *)cr.l), ".Main") == 0,
+                  "and its short class name is .Main", NULL);
+            memset(&cr, 0, sizeof cr);
+            check(cn && call(cn, "flattenToString", "()Ljava/lang/String;", NULL, &cr) == 0 && cr.l &&
+                      strcmp(apak_jniStringUtf((ApakJObject *)cr.l), "com.example.app/com.example.app.Main") == 0,
+                  "and it flattens to package/class", NULL);
+            {
+                ApakJObject *pm = apak_jniNewInstance("android/content/pm/PackageManager");
+                ApakJValue pa[2], pr;
+                memset(pa, 0, sizeof pa);
+                pa[0].l = cn;
+                memset(&pr, 0, sizeof pr);
+                check(pm && call(pm, "getActivityInfo",
+                                 "(Landroid/content/ComponentName;I)Landroid/content/pm/ActivityInfo;", pa, &pr) == 0 &&
+                          pr.l != NULL,
+                      "PackageManager.getActivityInfo describes a component", NULL);
+                if (pr.l) {
+                    ApakJValue f;
+                    memset(&f, 0, sizeof f);
+                    check(apak_jniFieldGet((ApakJObject *)pr.l, "name", &f) == 0 && f.l &&
+                              strcmp(apak_jniStringUtf((ApakJObject *)f.l), "com.example.app.Main") == 0,
+                          "and names the activity it was asked about", NULL);
+                }
+            }
+        }
+        {
+            ApakJObject *m = apak_jniNewInstance("java/util/HashMap");
+            ApakJObject *victim = apak_jniNewInstance("java/util/ArrayList");
+            ApakJObject *ks = NULL;
+            ApakJValue ma[2], mr;
+            memset(ma, 0, sizeof ma);
+            ma[0].l = apak_jniNewString("a");
+            ma[1].l = apak_jniNewInstance("java/lang/Integer");
+            if (m) call(m, "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", ma, NULL);
+            memset(&mr, 0, sizeof mr);
+            if (m) call(m, "keySet", "()Ljava/util/Set;", NULL, &mr);
+            ks = (ApakJObject *)mr.l;
+            ma[0].l = apak_jniNewString("a");
+            if (victim) call(victim, "add", "(Ljava/lang/Object;)Z", ma, NULL);
+            ma[0].l = victim;
+            memset(&mr, 0, sizeof mr);
+            check(ks && victim && call(ks, "removeAll", "(Ljava/util/Collection;)Z", ma, &mr) == 0 && mr.z == 1,
+                  "keySet().removeAll(keys) clears the keys it names", NULL);
+            memset(&mr, 0, sizeof mr);
+            check(m && call(m, "size", "()I", NULL, &mr) == 0 && mr.i == 0, "and the map is empty afterwards", NULL);
+        }
+    }
+
+    /* 9. An explicit Intent to another screen: the component names that screen,
+     *    the extras the app put on the intent are still on it after the start,
+     *    and getIntent() hands the same intent back. */
+    {
+        ApakJObject *intent = apak_jniNewInstance("android/content/Intent");
+        ApakJObject *cn = apak_jniNewInstance("android/content/ComponentName");
+        ApakJValue a[2], r;
+        memset(a, 0, sizeof a);
+        a[0].l = apak_jniNewString("com.example.app");
+        a[1].l = apak_jniNewString("com.example.app.Other");
+        if (cn) call(cn, "<init>", "(Ljava/lang/String;Ljava/lang/String;)V", a, NULL);
+        if (intent && cn) {
+            ApakJValue v;
+            memset(&v, 0, sizeof v);
+            v.l = cn;
+            apak_jniFieldSet(intent, "component", v);
+            memset(a, 0, sizeof a);
+            a[0].l = apak_jniNewString("level");
+            a[1].i = 7;
+            call(intent, "putExtra", "(Ljava/lang/String;I)Landroid/content/Intent;", a, NULL);
+        }
+        {
+            ApakJObject *act = apak_jniActivity();
+            memset(a, 0, sizeof a);
+            a[0].l = intent;
+            if (act) call(act, "startActivity", "(Landroid/content/Intent;)V", a, NULL);
+        }
+        memset(a, 0, sizeof a);
+        a[0].l = apak_jniNewString("level");
+        a[1].i = 0;
+        memset(&r, 0, sizeof r);
+        check(intent && call(intent, "getIntExtra", "(Ljava/lang/String;I)I", a, &r) == 0 && r.i == 7,
+              "an explicit Intent keeps its extras across startActivity", NULL);
+        memset(&r, 0, sizeof r);
+        check(intent && call(intent, "getClassName", "()Ljava/lang/String;", NULL, &r) == 0 && r.l &&
+                  strcmp(apak_jniStringUtf((ApakJObject *)r.l), "com.example.app.Other") == 0,
+              "and still names the screen it starts", NULL);
+    }
+    /* 10. PorterDuff.Mode.SRC_IN: the compositing mode androidx tints a drawable
+     *     with. It used to read as null, and a null mode is a null colour filter. */
+    {
+        ApakJValue v;
+        ApakJObject *mode;
+        memset(&v, 0, sizeof v);
+        apak_jniStaticGet("android/graphics/PorterDuff$Mode", "SRC_IN", &v);
+        mode = (ApakJObject *)v.l;
+        memset(&v, 0, sizeof v);
+        check(mode && call(mode, "name", "()Ljava/lang/String;", NULL, &v) == 0 && v.l &&
+                  strcmp(apak_jniStringUtf((ApakJObject *)v.l), "SRC_IN") == 0,
+              "PorterDuff.Mode.SRC_IN is a real mode", NULL);
+    }
+
+    /* 11. Nothing above may be left as a gap in the compatibility report: it
+     *     counts what the app asked for and did not get, and it must be 0. */
     apak_jniReport();
 
     if (failures) {

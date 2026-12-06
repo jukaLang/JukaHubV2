@@ -113,11 +113,12 @@ type padsHeld struct {
 // padsUI is the page's own state. Main thread only.
 var padsUI struct {
 	tab       int
-	bank      int // the bank on show (Play and Beat)
-	cur       int // focused pad in the bank (Play)
-	pad       int // the pad the Pad page edits (0..63)
-	row       int // Beat cursor: pad in the bank
-	step      int // Beat cursor: step
+	band      bool // the D-pad is on the page tabs above the pads
+	bank      int  // the bank on show (Play and Beat)
+	cur       int  // focused pad in the bank (Play)
+	pad       int  // the pad the Pad page edits (0..63)
+	row       int  // Beat cursor: pad in the bank
+	step      int  // Beat cursor: step
 	drum      bool
 	drumPair  int // finger drumming: bank*2 + half
 	padRow    int

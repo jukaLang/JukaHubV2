@@ -56,6 +56,65 @@ def expand_macros(header):
     return macros
 
 
+ARCH_GUARDS = ("_M_X86_64", "_M_ARM_32", "_M_ARM_64")
+
+
+def arch_macros(src, want="_M_ARM_64"):
+    """The #defines inside Options.cpp's `#if defined(want)` branch.
+
+    Some option definitions take their values and their default from the build's
+    architecture (Main.Core's CPU Core is the one): `#if defined(_M_X86_64)`
+    defines the JIT64 entry, `_M_ARM_32` none, `_M_ARM_64` the JITARM64 entry,
+    and `#else` the cached interpreter. Every handheld this app installs a core
+    on is aarch64, so the aarch64 branch is the build the writers are checked
+    against. Expanding the other branches would declare a value the core does
+    not accept there (JIT64's "1"), and expanding none — what this did before —
+    lost the JITARM64 entry and read the option as 0/5 with the *label* "Cached
+    Interpreter (slower)" as its default, which is the one mode a GameCube game
+    on these chips cannot run at speed in.
+    """
+    macros = {}
+    stack = []  # (is_arch_guard, branch_active)
+    for line in src.splitlines():
+        s = line.strip()
+        m = re.match(r"#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)", s)
+        if m:
+            kind, rest = m.group(1), m.group(2)
+            if kind in ("if", "ifdef", "ifndef"):
+                names = re.findall(r"defined\s*\(\s*(\w+)\s*\)", rest)
+                if kind in ("ifdef", "ifndef"):
+                    names = re.findall(r"(\w+)", rest[: rest.find("//")]
+                                       if "//" in rest else rest)
+                if any(n in ARCH_GUARDS for n in names):
+                    active = want in names
+                    if kind == "ifndef":
+                        active = want not in names
+                    stack.append((True, active))
+                else:
+                    stack.append((False, True))
+                continue
+            if kind == "elif":
+                if stack and stack[-1][0]:
+                    names = re.findall(r"defined\s*\(\s*(\w+)\s*\)", rest)
+                    stack[-1] = (True, want in names)
+                continue
+            if kind == "else":
+                if stack and stack[-1][0]:
+                    stack[-1] = (True, not stack[-1][1])
+                continue
+            if kind == "endif":
+                if stack:
+                    stack.pop()
+                continue
+        arch = [entry for entry in stack if entry[0]]
+        if arch and not arch[-1][1]:
+            continue
+        d = re.match(r"#\s*define\s+(\w+)\s+(.*)", s)
+        if d:
+            macros[d.group(1)] = d.group(2).strip()
+    return macros
+
+
 def dolphin_keys(header):
     keys = {}
     ns = None
@@ -109,6 +168,9 @@ def dolphin(cpp_path, header_path):
     src = strip_apple_only(open(cpp_path, encoding="utf-8").read())
     keys = dolphin_keys(header)
     macros = expand_macros(header)
+    # The architecture branches live in the .cpp (Options.cpp's CPU_CORE_*),
+    # and the app's target is aarch64: see arch_macros.
+    macros.update(arch_macros(src))
     opts = {}
     for m in re.finditer(r"Libretro::Options::(?:(\w+)::)?(\w+),", src):
         ns, const = m.group(1) or "", m.group(2)

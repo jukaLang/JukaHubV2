@@ -84,6 +84,13 @@ int main(int argc, char **argv) {
     check(strcmp(strOr(apak_resTypeOf(res, FX_STRING_HELLO)), "string") == 0, "the string id is typed string",
           apak_resTypeOf(res, FX_STRING_HELLO));
     check(apak_resTypeOf(res, 0x7f090123u) == NULL, "an unknown id has no type", NULL);
+    /* The fixture writes 140 empty type chunks before its five real ones, the way
+     * a modern APK's table has hundreds of configuration variants; a reader with
+     * a fixed chunk cap lost every type after the cap and the app's whole style
+     * table with them. */
+    check(strcmp(strOr(apak_resTypeOf(res, FX_STRING_HELLO)), "string") == 0 &&
+              strcmp(strOr(apak_resTypeOf(res, FX_COLOR_SCREEN)), "color") == 0,
+          "a resource table with more than 128 type chunks keeps every type indexed", NULL);
 
     check(apak_resString(res, FX_STRING_HELLO, buf, sizeof buf) == 0 && strcmp(buf, "Hello from a layout") == 0,
           "@string/hello is the layout's title", buf);
@@ -124,7 +131,7 @@ int main(int argc, char **argv) {
     if (!doc) return 1;
     nodes = apak_xmlCount(doc);
     root = apak_xmlRoot(doc);
-    check(nodes == 4, "the layout has four elements", NULL);
+    check(nodes == 7, "the layout has seven elements", NULL);
     check(root == 0, "the root is the first node", NULL);
     if (root >= 0) {
         const ApakXmlNode *n = apak_xmlAt(doc, root);
@@ -153,7 +160,7 @@ int main(int argc, char **argv) {
                 kids++;
                 k = apak_xmlAt(doc, k)->nextSibling;
             }
-            check(kids == 3, "the root has three children", NULL);
+            check(kids == 6, "the root has six children", NULL);
         }
     }
     /* 5. The title TextView: the attributes an inflater reads. */

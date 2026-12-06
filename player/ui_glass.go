@@ -450,6 +450,14 @@ func drawGlassFocusRingInk(renderer *sdl.Renderer, rect sdl.Rect, radius int32, 
 	strokeRoundedRectAt(renderer, rect, homeFocusGlide.apply(rect), radius, glassFocusRingWidth, ink)
 }
 
+// drawGlassFocusHalo rings a control the D-pad stands on just outside it, in
+// the text ink: the accent ring of the glass controls disappears into an
+// accent-filled pill (the tab and chip that have the focus).
+func drawGlassFocusHalo(renderer *sdl.Renderer, rect sdl.Rect) {
+	ring := sdl.Rect{X: rect.X - 3, Y: rect.Y - 3, W: rect.W + 6, H: rect.H + 6}
+	strokeRoundedRect(renderer, ring.X, ring.Y, ring.W, ring.H, ring.H/2, 2, WithAlpha(ColorTextPrimary(), 190))
+}
+
 // focusRingInk picks the ring ink for a solid fill. The theme accent is the
 // first choice; if it sits too close to the fill, the fill's contrasting text
 // ink draws the boundary instead. A ring that is the fill's own colour is not

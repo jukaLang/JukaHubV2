@@ -42,6 +42,11 @@ package main
 // memFreeGame: its textures were already cleared on the main thread at the
 // hand-over, and it never closes an app either.
 //
+// The AndroidPak memory pre-flight (androidpak.go) decides before that
+// hand-over, so it frees as memFreeLaunch: everything memFreeGame does, and
+// the full eviction of JukaHub's textures as well — they are still here at that
+// point, and the check must judge the room the launch will really have.
+//
 // "Free" here is memHeadroomMB: MemAvailable plus a cautious share of free
 // swap (memSwapCreditMB, memswap.go). The read-outs (Home's gauge, the
 // Hardware screen, the log) keep showing RAM alone.
@@ -70,6 +75,11 @@ const (
 	memFreeAI                              // the model starting for a question: every step
 	memFreeSpeech                          // a speech recognizer starting: every step
 	memFreeGame                            // a game took the screen short of its Video memory (vram.go): steps 1–3, textures already gone
+	// memFreeLaunch is an Android game's memory pre-flight (androidpak.go),
+	// which decides before the screen is handed over: the textures the
+	// hand-over would have cleared on the main thread are still here, so it
+	// asks for the full eviction rather than a trim.
+	memFreeLaunch
 )
 
 // memEvictTrim and memEvictFull are the forced evictions memFreeEvictWant
@@ -222,10 +232,7 @@ func memFreeUp(ctx context.Context, needMB uint64, purpose memFreePurpose, reaso
 	// must not delay the full clear a question needs to start its model.
 	debug.FreeOSMemory()
 	steps = append(steps, "Go heap")
-	level := memEvictTrim
-	if purpose == memFreeAI || purpose == memFreeSpeech {
-		level = memEvictFull
-	}
+	level := memFreeEvictLevel(purpose)
 	if !met() && memFreeEvictDue(time.Now(), memFree.evictAt, memFree.evictLevel, level) {
 		if memFreeEvictCaches(level == memEvictFull) {
 			memFree.evictAt = time.Now()
@@ -268,8 +275,20 @@ func memFreeUp(ctx context.Context, needMB uint64, purpose memFreePurpose, reaso
 	return have
 }
 
-// memFreeEvictDue spaces repeat clears, but lets a full AI/speech clear
-// supersede a recent light trim. Pure; the caller holds memFree.mu.
+// memFreeEvictLevel is the eviction a free-up for purpose asks the main loop
+// for: every texture and byte cache for the starts that can spend them (a
+// question's model, a recognizer, and a launch measured before the hand-over
+// that would have cleared them), a trim otherwise. Pure.
+func memFreeEvictLevel(purpose memFreePurpose) int32 {
+	switch purpose {
+	case memFreeAI, memFreeSpeech, memFreeLaunch:
+		return memEvictFull
+	}
+	return memEvictTrim
+}
+
+// memFreeEvictDue spaces repeat clears, but lets a full clear (AI, speech, a
+// launch) supersede a recent light trim. Pure; the caller holds memFree.mu.
 func memFreeEvictDue(now, last time.Time, lastLevel, requestedLevel int32) bool {
 	return last.IsZero() || now.Sub(last) >= memFreeEvictEvery || requestedLevel > lastLevel
 }
@@ -366,7 +385,7 @@ func memFreeStopHelpers(purpose memFreePurpose) []string {
 	if purpose != memFreeAI && purpose != memFreeAIPreload && offlineAIServerStopIdle(why) {
 		out = append(out, "offline AI")
 	}
-	if purpose == memFreeAI || purpose == memFreeSpeech || purpose == memFreeGame {
+	if purpose == memFreeAI || purpose == memFreeSpeech || purpose == memFreeGame || purpose == memFreeLaunch {
 		// The user is talking to Juka or playing, not browsing videos: the
 		// link extractors (Python, tens of MB each) and the library's ffprobe
 		// scan carry on later from where they stopped.

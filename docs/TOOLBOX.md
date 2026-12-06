@@ -15,6 +15,10 @@ fetching it safely and remembering what you installed.
 | `fd` | Find files by name without `find` syntax | MIT / Apache-2.0 |
 | `pandoc` | Convert Markdown, HTML and EPUB between formats | GPL-2.0 |
 | `age` | Encrypt a save file or a note with a passphrase or a key | BSD-3-Clause |
+| `yq` | Read and change YAML and JSON with one query language | MIT |
+| `fzf` | Fuzzy-find a file, a game or a line in a long list | MIT |
+| `bat` | Show a config or a script with colours and line numbers | MIT / Apache-2.0 |
+| `zoxide` | Jump between folders it remembers you use | MIT |
 | `naabu` | Scan a host or a LAN range for open TCP ports | MIT |
 | `httpx` | Check which hosts answer HTTP, with status, title and server | MIT |
 | `dnsx` | Resolve names and walk DNS records for a host | MIT |
@@ -254,7 +258,7 @@ for your deployment, is in
 |---|---|
 | "Offline — connect WiFi to install" | The install is refused rather than failed; join a network and press **A** again |
 | "github api rate limit exceeded" | Unauthenticated GitHub API calls are limited per address; wait for the retry window |
-| "no asset in … matched …" | The upstream renamed its files. The error names the patterns; update `toolboxCatalog` and a test in `toolbox_test.go` |
+| "no asset in … matched …" | The upstream renamed its files. The error names the patterns; update `toolboxCatalog` and the asset-picking tests in `toolbox_test.go` |
 | "archive did not contain <name>" | The upstream changed the binary's name inside the archive; same fix as above |
 | The row still says Not installed | Check free space on the card; the install card reports the first useful error instead of a generic one |
 | The tool runs but finds no files | It runs with the app's working directory; pass absolute paths |

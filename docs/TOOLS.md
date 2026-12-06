@@ -3,13 +3,14 @@
 The Tools screen (**Start → Tools**) holds everything that is not a game or a
 video, in sections: Together, Everyday apps, Toolkits, Connectivity, System,
 Your setup, and Updates & support. This page is about getting to a tool fast,
-and about five small tools that answer everyday questions: why the internet
-does not work, what fills the card, whether a download is intact, whether the
-screen has a dead pixel, and how to get a link onto a phone.
-
-They are new (2026-11-23) and **not yet checked on a TrimUI**: everything below
-was built and checked on the code, and the device steps are in the backlog
-(TOOLS-HW-1 in [MODERNIZATION.md](../player/MODERNIZATION.md)).
+and about the small tools that answer everyday questions: why the internet does
+not work, what fills the card, whether a download is intact, whether the screen
+has a dead pixel, how to get a link onto a phone, and what a piece of text
+becomes when it is formatted, hashed or converted. The five checks are new
+(2026-11-23), the Text lab is newer (2026-12-06), and the checks are **not yet
+checked on a TrimUI**: they were built and checked on the code, and the device
+steps are in the backlog (TOOLS-HW-1 in
+[MODERNIZATION.md](../player/MODERNIZATION.md)).
 
 ## Search and pins
 
@@ -138,3 +139,54 @@ named `qr_<date>_<time>.png`, in the screenshots folder (JukaHub's own
 the Photos and wallpaper pickers already list, and that the phone's Files
 card reaches. The code stays on screen; a toast says where the file went.
 Pairing codes are never offered for saving: they carry the companion's PIN.
+
+## Text lab
+
+**Tools → Everyday apps → Text lab** works on one piece of text and sends it
+nowhere: it answers "is this JSON valid", "what is this in snake_case", "how
+many lines did I paste" and "give me a UUID or a password" without a computer.
+The app is also in the Start menu, the Apps screen and Home search, under *text
+lab*, *json*, *hash* or *password*.
+
+The card at the top is the text. **A** opens the keyboard for a single line;
+**Y** pastes the clipboard — the way a whole config or a block of lines
+arrives, because a pasted block keeps its line breaks and a keyboard field
+cannot — and asks before replacing a text that is already there; **X** clears
+it, after asking. The card counts characters, words and lines as the text
+changes. **A** on a text that has line breaks or tabs opens a tall read-only
+sheet instead, with **Keep**, **Paste** and **Clear**: the whole block can be
+read before anything is done to it, and it is shown exactly, without the
+sheet's headings or bullets. A text of nothing but spaces is still a text —
+**Hash** and **Copy** work on it.
+
+The rows below run in one press and open the result sheet:
+
+| Section | What the rows do |
+|---|---|
+| Format | **JSON, pretty** (a two-space indent) and **JSON, one line**. Key order and numbers are kept as written, and a bad document's error names where it stopped |
+| Change the case | **UPPER CASE**, **lower case**, **Title Case**, **snake_case**, **kebab-case** and **camelCase**. A word boundary is a separator or a capital inside a name, so `HTTPServer` becomes HTTP and Server |
+| Tidy lines | **Sort lines** (A to Z, ignoring case), **Remove duplicate lines** (the first of each is kept), **Reverse the line order** and **Trim every line** |
+| Hash | **SHA-256**, **SHA-1**, **MD5** and **CRC32** in one read — the same four [Verify a file](#verify-a-file) shows. **Copy SHA-256** takes the one people paste, **Copy all** takes the labelled four |
+| Generate | **UUID v4**, and a **Password** with letters, digits and symbols. **Left/Right** changes its length (12–48, in steps of four); **New** in the sheet makes another |
+
+In the result sheet **Use as input** makes the result the next row's text, so
+a block can be pretty-printed, re-cased and sorted in three presses; **Copy**
+puts it on the clipboard exactly; **B** closes the sheet. The text keeps the
+bytes it arrived with — a Windows file's CRLF endings stay, so **Hash** matches
+the file while it fits under the cap — while the line tidiers read CRLF and CR
+as one line break and write one `\n` per line. Up to 4,000 characters are held, for the session only — the
+text and any generated password are not written to the card. A paste that had
+to be cut says so on the card itself, not only in a toast that has already
+gone, and a result that looks like the sheet's own `## ` headings or `• `
+bullets is shown as it is.
+
+## Convert
+
+**Tools → Everyday apps → Convert** is the unit converter, which Home search
+already found under *converter*, *units* or *metric*; it had been missing from
+the hub itself. It opens on **Length**; the tab row switches to Weight,
+Temperature, Volume, Speed, Time, Data or Area. Tapping a unit box steps it
+through the category's units (a keyboard's Left/Right steps the *from* unit),
+tapping the value field opens the number keyboard, and **Swap** trades the two
+sides. Temperature is converted through Celsius; every other category through
+its own base unit.

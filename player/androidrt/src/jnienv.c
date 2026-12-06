@@ -490,12 +490,27 @@ static ApakJClass *findClassLocked(const char *rawName, int allowPhantom) {
         c = newClassLocked(name, "java/lang/Object");
         if (!c) return NULL;
         c->phantom = 1;
-        reportAdd(&g_apkClasses, &g_nApkClasses, name);
+        /* not counted as an unknown class (the lookup did not fail) nor as an APK
+         * class without implementation (it is a framework class this runtime
+         * does not model); the line below names it once */
         snprintf(key, sizeof key, "phantom %s", name);
         apak_jniLogOnce(key, "class %s is unknown — phantom (ANDROIDPAK_JNI_UNKNOWN=phantom)", name);
         return c;
     }
     return NULL;
+}
+
+/* A Java activity runs through the DEX interpreter, which must be able to hold
+ * an object of every framework class the app's code constructs, even one this
+ * runtime does not model (ViewPager's android/widget/Scroller, androidx's
+ * DataSetObservable). Phantom classes answer defaults and are listed in the
+ * report; the alternative is an onCreate that aborts on NoClassDefFoundError. */
+static int g_unknownPhantomWanted;
+void apak_jniUnknownClassesBecomePhantoms(void) {
+    lock();
+    g_unknownPhantomWanted = 1;
+    g_unknownPhantom = 1;
+    unlock();
 }
 
 static void computeLayoutLocked(ApakJClass *c) {
@@ -1078,16 +1093,23 @@ void apak_jniExceptionReport(void *env, const char *where) {
 /* ── members ─────────────────────────────────────────────────────────── */
 
 static ApakJMethod *findMethodLocked(ApakJClass *c, const char *name, const char *sig, int isStatic) {
+    ApakJMethod *stub = NULL;
     int depth = 0;
     while (c && depth++ < 64) {
         size_t i;
         for (i = 0; i < c->nmethods; i++) {
             ApakJMethod *m = c->methods[i];
-            if (m->isStatic == isStatic && strcmp(m->name, name) == 0 && strcmp(m->sig, sig) == 0) return m;
+            if (m->isStatic != isStatic || strcmp(m->name, name) != 0 || strcmp(m->sig, sig) != 0) continue;
+            /* A stub created before the real method existed (a lookup that ran
+             * while the class's superclass chain was not resolved yet) must not
+             * shadow the inherited method it was standing in for: keep walking
+             * and answer the stub only if nothing implements it. */
+            if (m->impl) return m;
+            if (!stub) stub = m;
         }
         c = superOfLocked(c);
     }
-    return NULL;
+    return stub;
 }
 
 static ApakJMethod *lookupMethod(ApakJClass *c, const char *name, const char *sig, int isStatic) {
@@ -1449,6 +1471,26 @@ static void invoke(ApakJEnv *e, int mode, ApakJObject *self, ApakJClass *c, Apak
             unlock();
             fprintf(stderr, JNI_TAG "called %s.%s%s — not implemented, returned %s\n", target->cls->name, target->name,
                     target->sig, defaultName(target->ret));
+            if (getenv("ANDROIDPAK_CLASS_DEBUG")) {
+                /* which classes the lookup walked: a chain that stops short of
+                 * the framework class that declares the member is the bug */
+                ApakJClass *k2 = mode == CALL_VIRTUAL && self ? self->cls : target->cls;
+                int d = 0;
+                fprintf(stderr, JNI_TAG "class chain for %s: ", k2 ? k2->name : "?");
+                for (; k2 && d++ < 40; k2 = superOfLocked(k2)) {
+                    size_t mi;
+                    int has = 0;
+                    for (mi = 0; mi < k2->nmethods; mi++)
+                        if (strcmp(k2->methods[mi]->name, target->name) == 0) {
+                            fprintf(stderr, "[%s has %s%s static=%d phantom=%d impl=%p] ", k2->name, k2->methods[mi]->name,
+                                    k2->methods[mi]->sig, k2->methods[mi]->isStatic, k2->methods[mi]->phantom,
+                                    (void *)k2->methods[mi]->impl);
+                            has = 1;
+                        }
+                    fprintf(stderr, "%s(%zu methods%s) <- ", k2->name, k2->nmethods, has ? ", named" : "");
+                }
+                fprintf(stderr, "END\n");
+            }
         }
     }
 }
@@ -2754,7 +2796,7 @@ static void initOnce(const ApakJniConfig *cfg) {
     if (g_ready) return;
     if (!cfg) cfg = &empty;
     g_trace = getenv("ANDROIDPAK_JNI_TRACE") && strcmp(getenv("ANDROIDPAK_JNI_TRACE"), "0") != 0;
-    g_unknownPhantom = unknown && strcmp(unknown, "phantom") == 0;
+    g_unknownPhantom = g_unknownPhantomWanted || (unknown && strcmp(unknown, "phantom") == 0);
     g_cfg = *cfg;
     g_cfg.packageName = dupOr(cfg->packageName, "");
     g_cfg.activityClass = dupOr(cfg->activityClass, "");
@@ -2849,6 +2891,57 @@ void *apak_jniActivityObject(void) {
 void *apak_jniMainEnv(void) { return g_mainEnv; }
 void *apak_jniThreadEnv(void) { return threadEnv(1); }
 ApakJObject *apak_jniActivity(void) { return g_activity; }
+
+/* Another screen of this app starts: a new activity object of that class becomes
+ * the one the app runs, and the launch's activity class follows it, so the DEX
+ * tier's onCreate for it lands on that class. One screen runs at a time; the
+ * screen that started it keeps its own object (and its own finish() is then
+ * ignored, as Android's finished activity no longer owns the window). */
+int apak_jniSetActivityClass(const char *clsName) {
+    char name[512];
+    ApakJClass *c;
+    ApakJObject *a;
+    if (!apak_jniEnabled() || !g_ready || !clsName || !*clsName) return -1;
+    {
+        const char *p = clsName;
+        size_t i;
+        for (i = 0; p[i] && i + 1 < sizeof name; i++) name[i] = p[i] == '.' ? '/' : p[i];
+        name[i] = '\0';
+    }
+    lock();
+    c = findClassLocked(name, 1);
+    if (!c) {
+        /* A class the app names that the table has not seen yet is resolved
+         * through the DEX index (the same path Class.forName takes), so a screen
+         * the manifest or an Intent names by string still starts. */
+        unlock();
+        c = apak_jniLoadClass(name);
+        lock();
+    }
+    if (!c) {
+        unlock();
+        fprintf(stderr, "[androidrt][lifecycle] %s is not a class this runtime can make\n", name);
+        return -1;
+    }
+    a = newInstanceLocked(c);
+    if (!a) {
+        unlock();
+        fprintf(stderr, "[androidrt][lifecycle] %s could not be instantiated\n", name);
+        return -1;
+    }
+    a->flags |= F_PERMANENT;
+    if (g_activity && g_activity != a) g_activity->flags &= ~(unsigned)F_PERMANENT;
+    g_activity = a;
+    g_cfg.activityClass = strdup(name);
+    unlock();
+    /* the Window, its manager and the decor view belong to the screen that had
+     * them: the new screen builds its own, and it is themed by its own
+     * android:theme */
+    apak_jniResetActivityWindow();
+    apak_jniResetActivityTheme();
+    return 0;
+}
+
 
 int apak_jniCallOnLoad(void *onLoad, const char *libName) {
     typedef int32_t (*OnLoad)(void *vm, void *reserved);
@@ -2975,6 +3068,14 @@ ApakJObject *apak_jniNewByteArray(const void *data, size_t len) {
     return o;
 }
 
+ApakJObject *apak_jniNewIntArray(const int32_t *vals, size_t n) {
+    ApakJObject *o;
+    if (n > 0x7fffffff) return NULL;
+    o = apak_jniNewArray('I', (int32_t)n, NULL);
+    if (o && n && vals) memcpy(o->u.a.data, vals, n * sizeof(int32_t));
+    return o;
+}
+
 ApakJObject *apak_jniNewStringArray(const char *const *items, size_t n) {
     ApakJObject *o;
     size_t i;
@@ -3004,6 +3105,23 @@ void *apak_jniArrayData(ApakJObject *array, int32_t *len, char *elemType) {
     if (len) *len = array->u.a.len;
     if (elemType) *elemType = array->u.a.elem;
     return array->u.a.data;
+}
+
+/* An array's length and one of its elements, for the runtime's own callers
+ * (a Java array answers array-length, but a C caller has no opcode to read). */
+int32_t apak_jniArrayCount(ApakJObject *array) {
+    int32_t n = 0;
+    apak_jniArrayData(array, &n, NULL);
+    return n;
+}
+ApakJObject *apak_jniArrayGet(ApakJObject *array, int32_t index) {
+    int32_t n = 0;
+    char et = 0;
+    void *d;
+    if (index < 0) return NULL;
+    d = apak_jniArrayData(array, &n, &et);
+    if (!d || et != 'L' || index >= n) return NULL;
+    return ((ApakJObject **)d)[index];
 }
 
 const char *apak_jniStringUtf(ApakJObject *s) {
@@ -3296,6 +3414,66 @@ void *apak_jniVmDeclareClass(const char *name, const char *superName) {
     }
     unlock();
     return c;
+}
+
+/* Attach the interfaces a class declares. The DEX bind reads them from the
+ * class_def for every APK class (loadIfacesLocked); this is how a caller that
+ * has its own class model — a test, or a runtime defining a library class —
+ * states the same thing, so instanceof, check-cast and IsAssignableFrom answer
+ * Java's way for it. Returns how many were added. */
+/* The real signature of a method a Class declares or inherits under this name
+ * and this parameter list. Reflection hands back a Method whose return type the
+ * caller never named (Object[];Object; in Java's own getMethod shape), and
+ * invoke() has to call the method's own signature. 1 when one was found. */
+int apak_jniMethodSig(ApakJObject *classObj, const char *name, const char *params, char *out, size_t cap) {
+    ApakJClass *c = cls(classObj);
+    size_t plen = params ? strlen(params) : 0;
+    int depth = 0;
+    if (!c || !name || !out || !cap || !plen) return 0;
+    lock();
+    while (c && depth++ < 64) {
+        size_t i;
+        for (i = 0; i < c->nmethods; i++) {
+            ApakJMethod *m = c->methods[i];
+            if (strcmp(m->name, name) == 0 && strncmp(m->sig, params, plen) == 0) {
+                snprintf(out, cap, "%s", m->sig);
+                unlock();
+                return 1;
+            }
+        }
+        c = superOfLocked(c);
+    }
+    unlock();
+    return 0;
+}
+
+int apak_jniDeclareIfaces(void *clsObj, const char *const *names, int n) {
+    ApakJClass *k = cls(clsObj);
+    int i, added = 0;
+    if (!k) return -1;
+    lock();
+    for (i = 0; i < n; i++) {
+        int j, have = 0;
+        if (!names || !names[i] || !*names[i]) continue;
+        for (j = 0; j < k->nifaces; j++)
+            if (strcmp(k->ifaces[j], names[i]) == 0) { have = 1; break; }
+        if (have) continue;
+        ifacesAddLocked(k, names[i]);
+        /* The interface itself has to be a class of the table, or a cast to it
+         * cannot resolve a target and answers false: an interface is a
+         * class_def in the DEX (so the bind registers it); one stated here is
+         * registered the same way, extending java/lang/Object. */
+        if (!registeredLocked(names[i])) {
+            ApakJClass *ic = newClassLocked(names[i], "java/lang/Object");
+            if (ic) {
+                ic->phantom = 1;
+                ic->ifacesLoaded = 1;
+            }
+        }
+        added++;
+    }
+    unlock();
+    return added;
 }
 
 int apak_jniVmDeclareMethod(void *clsObj, const char *name, const char *sig, int isStatic, int accessFlags,

@@ -56,6 +56,9 @@ int apak_resString(ApakRes *r, uint32_t id, char *out, size_t cap);
  * ends elsewhere) answers non-zero and leaves out empty. */
 int apak_resArrayCount(ApakRes *r, uint32_t id);
 int apak_resArrayString(ApakRes *r, uint32_t id, int index, char *out, size_t cap);
+/* One item of an array resource, whatever its type (an int, a colour, a
+ * reference): what Resources.getIntArray reads. 0 on success. */
+int apak_resArrayItem(ApakRes *r, uint32_t id, int index, ApakResValue *out);
 
 /* File path inside the APK for a resource whose value is a path string —
  * "res/layout/main.xml" for a layout, "res/drawable/x.png" for a drawable. */

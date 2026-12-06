@@ -483,15 +483,15 @@ func tailscaledRedirectOK(req *http.Request, via []*http.Request) error {
 // publishes beside it (the hash alone, or "<hash>  <name>"). It returns the
 // file's hash; a mismatch or an unreadable list is an error.
 func tailscaledCheckSum(file, published, tarball string) (string, error) {
-	want, ok := toolboxParseChecksum(published, tarball, true)
-	if !ok {
-		return "", errors.New("Tailscale's published SHA-256 is unreadable; nothing was installed")
-	}
 	got, err := hashFile(file)
 	if err != nil {
 		return "", fmt.Errorf("hash the download: %w", err)
 	}
-	if !strings.EqualFold(got, want) {
+	found, matched := toolboxChecksumMatches(got, published, tarball, true)
+	if !found {
+		return "", errors.New("Tailscale's published SHA-256 is unreadable; nothing was installed")
+	}
+	if !matched {
 		return "", errors.New("the download does not match the SHA-256 Tailscale publishes; nothing was installed")
 	}
 	return got, nil

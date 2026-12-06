@@ -152,7 +152,7 @@ func TestPS2SpeedReachesTheOptionsFileTheCoreReads(t *testing.T) {
 }
 
 // TestDolphinSpeedReachesTheOptionsFileTheCoreReads is the same for the
-// GameCube: the level's own table, VI Skip (the frameskip lever) included.
+// GameCube: the level's own table, with no VI Skip in it.
 func TestDolphinSpeedReachesTheOptionsFileTheCoreReads(t *testing.T) {
 	raScopeTestSetup(t)
 	launcher, ps2Opt, dolphinOpt, raCfg := speedTestInstall(t)
@@ -173,8 +173,8 @@ func TestDolphinSpeedReachesTheOptionsFileTheCoreReads(t *testing.T) {
 			t.Errorf("the core's options hold %s = %q, want the level's %q", o.Key, got, o.Value)
 		}
 	}
-	if got, _ := raConfigGet(text, "dolphin_vi_skip"); got != "enabled" {
-		t.Errorf("VI Skip reached the core as %q, want enabled under Fastest", got)
+	if got, _ := raConfigGet(text, "dolphin_vi_skip"); raValueEqual(got, "enabled") {
+		t.Errorf("VI Skip reached the core as enabled under Fastest; no shipped level may skip VI updates")
 	}
 	if got, _ := raConfigGet(raScopeRead(t, raCfg), "video_vsync"); got != "false" {
 		t.Errorf("RetroArch's vsync is %q, want the Fastest level's false", got)
@@ -364,8 +364,8 @@ func TestDolphinFirstLaunchMakesItsOptionsFile(t *testing.T) {
 			t.Errorf("the first launch left %s = %q, want the level's %q", o.Key, got, o.Value)
 		}
 	}
-	if got, _ := raConfigGet(text, "dolphin_vi_skip"); got != "enabled" {
-		t.Errorf("the first launch left VI Skip = %q, want enabled under Fastest", got)
+	if got, _ := raConfigGet(text, "dolphin_vi_skip"); raValueEqual(got, "enabled") {
+		t.Errorf("the first launch left VI Skip on; no shipped level may skip VI updates")
 	}
 	if n := raScopeRestoreNow(t); n == 0 {
 		t.Fatal("the first launch wrote settings but the restore restored nothing")

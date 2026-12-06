@@ -502,6 +502,26 @@ func EnsureHelperTool(tool string, config *Config) error {
 // download at a time.
 var helperInstallMu sync.Mutex
 
+// helperInstallFailure is the last failed install of one download: when it
+// ended and why.
+type helperInstallFailure struct {
+	at  time.Time
+	err error
+}
+
+// helperInstallFailed holds the last failed install of each download, by
+// helperInstallKey. Under helperInstallMu.
+var helperInstallFailed = map[string]helperInstallFailure{}
+
+// helperInstallKey names the download that installs tool: ffmpeg and ffprobe
+// come out of one FFmpeg bundle.
+func helperInstallKey(tool string) string {
+	if ffmpegFamilyTool(tool) {
+		return "ffmpeg"
+	}
+	return tool
+}
+
 // errToolsOffline is returned instead of starting a download when the device
 // has no connectivity. The install card shows the retry hint for it.
 var errToolsOffline = errors.New("offline: connect to WiFi to install helper tools")
@@ -531,6 +551,9 @@ func ensureHelperToolCtx(ctx context.Context, tool string, config *Config) error
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// Read before the lock: an install that fails after this moment ran while
+	// this request was waiting for it (see helperInstallFailed below).
+	asked := time.Now()
 	helperInstallMu.Lock()
 	defer helperInstallMu.Unlock()
 	dir := P().ToolsDir()
@@ -563,6 +586,18 @@ func ensureHelperToolCtx(ctx context.Context, tool string, config *Config) error
 	} else if !os.IsNotExist(statErr) {
 		return fmt.Errorf("tools directory check failed for %s: %w", target, statErr)
 	}
+	// An install of the same download that failed while this request waited
+	// for the lock answers for it too. Every waiter used to start over the
+	// moment the lock came free (the boot install, a reconnect's retry, a Play
+	// pressed meanwhile, ffprobe after ffmpeg), so each failure was followed at
+	// once by the whole download again: the "download loop" of 2026-12-06. A
+	// request made after the failure (A on the card, the next Play) still
+	// starts afresh.
+	key := helperInstallKey(tool)
+	if last, ok := helperInstallFailed[key]; ok && last.at.After(asked) {
+		logPatch("[TOOLS] %s missing; the %s install that failed while this request waited answers for it: %v", tool, key, last.err)
+		return last.err
+	}
 	// Do not start a download that cannot succeed: on the TrimUI the app may be
 	// launched before WiFi is connected. The card keeps the retry action so a
 	// single A press after joining a network installs the tool.
@@ -594,9 +629,11 @@ func ensureHelperToolCtx(ctx context.Context, tool string, config *Config) error
 			installBarAbortRun(run)
 			return ctx.Err()
 		}
+		helperInstallFailed[key] = helperInstallFailure{at: time.Now(), err: err}
 		installBarFailRetryRun(run, tool, toolInstallFailureReason(err))
 		return err
 	}
+	delete(helperInstallFailed, key)
 	installBarDoneRun(run)
 	logPatch("[TOOLS] %s installed at %s", tool, target)
 	// The cached versions (and the Patch row that shows them) must notice the
@@ -1082,10 +1119,11 @@ func ffmpegBundleWanted(dir, need, goos string) []string {
 
 // ffmpegBundleCachePath is where a downloaded FFmpeg bundle waits while it is
 // unpacked, and stays after an install that failed for a reason other than
-// the archive itself (a full card, a cancel). The next attempt unpacks it
-// again instead of downloading ~130 MB over handheld Wi-Fi once more: a failed
-// install used to cost a full download on every retry, and again for each of
-// ffplay, ffmpeg and ffprobe.
+// the archive itself (a full card, too little free memory for its decoder, a
+// cancel). The next attempt unpacks it again instead of downloading the whole
+// bundle (52 MB, 126 MB before FFmpeg-Builds' late-2026 repack) over handheld
+// Wi-Fi once more: a failed install used to cost a full download on every
+// retry, and again for each of ffplay, ffmpeg and ffprobe.
 func ffmpegBundleCachePath(dir, ext string) string {
 	return filepath.Join(dir, ".ffmpeg-bundle"+ext)
 }
@@ -1107,10 +1145,11 @@ func ffmpegBundleCacheUsable(path string, now time.Time) bool {
 }
 
 // ffmpegBundleSpaceNeeded estimates the free space an install needs: the
-// archive unless it is already on disk, plus each binary it unpacks. A static
-// BtbN binary is about as large as the whole compressed bundle, so each one
-// is budgeted at the archive's size. That errs low on purpose: the check only
-// stops an install that certainly cannot fit.
+// archive unless it is already on disk, plus each binary it unpacks, each
+// budgeted at the archive's size. A static binary used to be about that large;
+// since FFmpeg-Builds' late-2026 repack (one xz window of 192 MiB or more
+// across all three) it is nearer three times that. Either way this errs low
+// on purpose: the check only stops an install that certainly cannot fit.
 func ffmpegBundleSpaceNeeded(archiveSize int64, haveArchive bool, binaries int) int64 {
 	if archiveSize <= 0 || binaries <= 0 {
 		return 0

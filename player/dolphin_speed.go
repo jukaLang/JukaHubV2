@@ -33,10 +33,7 @@ package main
 //	         game boot: the CPU's reads of the GPU's frame buffer skipped
 //	         ("Skip EFB Access from CPU": a read-back on a mobile GPU waits
 //	         for every draw before it; some effects that read the screen go —
-//	         Sunshine's goop, a lens flare, a targeting reticle), VI Skip on
-//	         (Dolphin skips vertical-blank interrupts when it falls behind,
-//	         so a slow game skips frames instead of slowing its audio;
-//	         Dolphin warns it can freeze or glitch some games), textures
+//	         Sunshine's goop, a lens flare, a targeting reticle), textures
 //	         decoded on the GPU, XFB copies presented immediately and EFB
 //	         copies kept out of VRAM (two copies per frame fewer; a game that
 //	         reads its own output later shows it late or not at all), disc
@@ -50,16 +47,75 @@ package main
 //	         off (every fogged fragment loses its blend and its distance term
 //	         on a GPU with no room for either; distant scenery loses its haze),
 //	         and RetroArch's vsync off (no wait for the panel between frames;
-//	         the picture may tear). The half-clock trade was dropped: it breaks
-//	         timing-sensitive games (Luigi's Mansion stalls at the Nintendo
-//	         logo, boot sequences that count emulated CPU cycles never
-//	         advance). A game with cycles to spare can still set it, and VI
-//	         Skip, by hand in Dolphin's own menu.
+//	         the picture may tear). VI Skip is deliberately NOT part of any
+//	         level (2026-12-06, below), and neither is the half-clock trade: it breaks
+//         timing-sensitive games (Luigi's Mansion stalls at the Nintendo
+//         logo, boot sequences that count emulated CPU cycles never
+//         advance). A game with cycles to spare can still set it, and VI
+//         Skip, by hand in Dolphin's own menu.
+//	Extreme  Fastest, and the last CPU lever the core's table has that still
+//	         lets a game boot: the emulated GameCube CPU at 80% of its clock
+//	         (a fifth fewer PowerPC cycles to interpret on four A53 cores,
+//	         which is where a GameCube game's time goes), the core's own
+//	         on-screen messages off, and RetroArch no longer pacing itself on
+//	         the audio clock (the game's own timing is Dolphin's). 80% rather
+//	         than the 50% the levels used to take: half-clock stalls boot
+//	         sequences that count cycles (Luigi's Mansion at the Nintendo
+//	         logo), and a game stuck at a logo is worse than a slow one. The
+//	         clock stays the player's row, and a rate chosen there wins over
+//	         this level for that launch.
+//
+// ── Why no level turns VI Skip on ───────────────────────────────────────
+//
+// Juka, 2026-12-06: "we get stuck at the intro screen". Every level up to that
+// point turned Dolphin's VI Skip on (dolphin_vi_skip), Dolphin's own frame
+// skipping, and its option text is "Skip VI updates to improve performance".
+// The core only skips when it is behind — CoreTiming.cpp at the commit
+// testdata/coreoptions.json pins (libretro/dolphin ef51acdf):
+//
+//	UpdateVISkip(): vi_fallback = min(m_max_variance, m_max_fallback);
+//	                m_throttle_disable_vi_int = target_time < current_time - vi_fallback / 2;
+//	GetVISkip():    m_throttle_disable_vi_int && bVISkip && !WantsDeterminism()
+//
+// with m_max_fallback from MAIN_MAX_FALLBACK (100 ms) and m_max_variance from
+// MAIN_TIMING_VARIANCE (40 ms), so the threshold is 20 ms of lag. A GameCube
+// game on this chip runs at about 1.9 FPS — a 535 ms frame — which is more than
+// twenty times that threshold on every single frame: VI Skip is on for the
+// whole session, and what it drops is the video interface's per-frame work and
+// its interrupt (VideoInterface.cpp's VI update, the retrace a game's video
+// player and many boot sequences wait on). A game that waits for that update
+// stops where it is: the intro screen. Dolphin's own warning on the setting is
+// that it "can cause freezes and compatibility issues", and Dolphin's code
+// has no fallback for a game that never gets its VI. So no shipped level
+// writes it, and GameCube frame skipping's Automatic (the player's row, below)
+// leaves it at Dolphin's own off. The lever is still there for a game that
+// needs frames and does not wait on VI: Settings → Games & GameCube frame
+// skipping → On. The CPU trade that actually matters (the emulated clock in
+// Extreme) stays, because it changes how much work a frame takes rather than
+// removing a frame the game can be waiting on.
+//
+// The core runs its JIT, and every level that changes anything says so. The
+// core's own option table has three CPU cores and licenses one: "0"
+// Interpreter (slowest), "4" JITARM64 (Recommended), "5" Cached Interpreter
+// (slower) (Options.cpp's option_defs at the commit testdata/coreoptions.json
+// pins), and under #if defined(_M_ARM_64) its default is "4". A game at 1.9
+// FPS through either interpreter has no frames to tune, and a card whose
+// options file was written by an older build, a 32-bit core or a hand edit can
+// pin one. So Fast writes dolphin_cpu_core = "4" over whatever the file holds:
+// it changes no pixel and no timing, and it is the difference between
+// emulating the GameCube and interpreting it. On the A133P this is still the
+// honest ceiling: with the JIT, both cores, the clock at 80% and every picture
+// trade above, four A53s at 2 GHz remain an order of magnitude below what
+// Dolphin's JIT needs for a full-speed GameCube — which is why Automatic is
+// Extreme here at all, and why the Emulators page calls the chip's GameCube
+// support "runs poorly" rather than playable.
 //
 // "Dolphin's own" writes nothing but the first start's shader settings
-// (dolphin_video.go). Automatic is Fastest on every model — Juka, 2026-12-01:
-// "we want it to run at maximum speed" — and a game whose effects matter can
-// be switched to Fast or "Dolphin's own" in Settings. The audio resampler is
+// (dolphin_video.go). Automatic is Extreme on the A133P — Juka, 2026-12-06:
+// "for gamecube core is way too slow....we need to do advanced hacks that can
+// run on Trimui Smart pro device...running at 1.87 fps" — and Fastest on the
+// A523, whose extra cores buy the full clock; a game whose effects matter can
+// be switched to Fastest, Fast or "Dolphin's own" in Settings. The audio resampler is
 // the Emulation page's, whose Automatic picks the fast one for GameCube, Wii
 // and PS2 (ratuning.go).
 //
@@ -105,13 +161,14 @@ const (
 	// dolphinSpeedSetting stores the choice.
 	dolphinSpeedSetting = "gamecubeSpeed"
 	dolphinSpeedAuto    = "auto"
+	dolphinSpeedExtreme = "extreme"
 	dolphinSpeedFastest = "fastest"
 	dolphinSpeedFast    = "fast"
 	dolphinSpeedOwn     = "own"
 )
 
 // dolphinSpeedModes is the Settings row's order.
-var dolphinSpeedModes = []string{dolphinSpeedAuto, dolphinSpeedFastest, dolphinSpeedFast, dolphinSpeedOwn}
+var dolphinSpeedModes = []string{dolphinSpeedAuto, dolphinSpeedExtreme, dolphinSpeedFastest, dolphinSpeedFast, dolphinSpeedOwn}
 
 // dolphinSpeedFrom reads the setting: Automatic when unset or unknown.
 func dolphinSpeedFrom(c *Config) string {
@@ -126,23 +183,29 @@ func dolphinSpeedFrom(c *Config) string {
 	return dolphinSpeedAuto
 }
 
-// dolphinSpeedAutoLevel is what Automatic means here: Fastest everywhere, so
-// the handheld gets the most frames it can; a game that needs accuracy can be
-// switched to Fast or "Dolphin's own" in Settings.
-func dolphinSpeedAutoLevel() string {
+// dolphinSpeedAutoLevel is what Automatic means here: Extreme on the A133P
+// (Smart Pro, Brick, Brick Pro, Hammer), whose four A53 cores cannot play a
+// GameCube game at any setting, so there is no accuracy left to protect; every
+// other chip Fastest, where the extra cores pay for the full clock. Pure.
+func dolphinSpeedAutoLevel(soc string) string {
+	if soc == socA133P {
+		return dolphinSpeedExtreme
+	}
 	return dolphinSpeedFastest
 }
 
-// dolphinSpeedLevel is the level launches use: fastest, fast or own.
+// dolphinSpeedLevel is the level launches use: extreme, fastest, fast or own.
 func dolphinSpeedLevel(c *Config) string {
 	if mode := dolphinSpeedFrom(c); mode != dolphinSpeedAuto {
 		return mode
 	}
-	return dolphinSpeedAutoLevel()
+	return dolphinSpeedAutoLevel(dolphinSoC())
 }
 
 func dolphinSpeedLabel(level string) string {
 	switch level {
+	case dolphinSpeedExtreme:
+		return "Extreme"
 	case dolphinSpeedFastest:
 		return "Fastest"
 	case dolphinSpeedFast:
@@ -171,6 +234,13 @@ type dolphinSpeedOpt struct {
 
 // dolphinSpeedFastOpts are Fast's options (see the file comment).
 var dolphinSpeedFastOpts = []dolphinSpeedOpt{
+	// The JIT, whatever the file holds. Dolphin's table offers "0"
+	// Interpreter, "4" JITARM64 and "5" Cached Interpreter, and on aarch64
+	// ships "4" as its default (CPU_CORE_DEFAULT under #if defined(_M_ARM_64),
+	// labelled "JITARM64 (Recommended)"). The other two are interpreters, and
+	// a game this chip runs at 1.9 FPS through one of them is not a game whose
+	// frames can be tuned. Nothing else changes: same pixels, same timing.
+	{Key: "dolphin_cpu_core", Value: "4", Always: true},
 	{Key: "dolphin_main_cpu_thread", Value: "enabled", Always: true},
 	// Ubershaders (1, 2) cost these GPUs more than the stutter they save
 	// (dolphin_video.go), so every other mode counts as nobody's choice too.
@@ -202,15 +272,6 @@ var dolphinSpeedFastestOpts = []dolphinSpeedOpt{
 	// that reads the screen and stays. It used to be listed as a default,
 	// which turned that choice off although the trade was already the core's.
 	{Key: "dolphin_efb_access_enable", Value: "disabled", Defaults: []string{"disabled"}},
-	// VI Skip (VBI Skip): Dolphin skips vertical-blank interrupts when it
-	// falls behind, so a slow game can skip frames instead of slowing its
-	// audio. Dolphin's own warning: "can cause freezes and compatibility
-	// issues". It is one of Dolphin's defaults off, so "Disabled" in the
-	// core's own file reads as nobody's choice and is written over: a game
-	// that freezes gets VI Skip off in its own options file (RetroArch's
-	// Save Game Options), which a level never touches, and a crash hands it
-	// back too (dolphin_crash.go).
-	{Key: "dolphin_vi_skip", Value: "enabled", Defaults: []string{"disabled"}},
 	// Decode textures on the GPU instead of the CPU: a clear win on these
 	// PowerVR GPUs, and it does not change a game's picture.
 	{Key: "dolphin_gpu_texture_decoding", Value: "enabled", Defaults: []string{"disabled"}},
@@ -272,9 +333,31 @@ var dolphinSpeedFastestOpts = []dolphinSpeedOpt{
 	// still set it by hand in Dolphin's own menu; JukaHub no longer writes it.
 }
 
+// dolphinSpeedExtremeOpts are what Extreme adds to Fastest: the last CPU
+// lever of the core's own table that still lets a game boot.
+var dolphinSpeedExtremeOpts = []dolphinSpeedOpt{
+	// The emulated GameCube CPU at 80% of its clock (Dolphin's own
+	// dolphin_cpu_clock_rate, 1.00 by default): the game's PowerPC instructions
+	// are what the four A53 cores spend their time on, so a fifth fewer of
+	// them is the largest gain any option here gives that does not stop a game
+	// at its logo. 50% (the trade the levels used to take) is not written: it
+	// stalls boot sequences that count emulated cycles (Luigi's Mansion at the
+	// Nintendo logo), and a game that never gets past its logo is not a faster
+	// game. The CPU clock row still writes a rate the player chose, which
+	// replaces this one for that launch (dolphinClockOpt).
+	{Key: "dolphin_cpu_clock_rate", Value: "0.80", Defaults: []string{"1.00", "100%"}},
+	// The core's own on-screen messages off: no layout and no text drawn over
+	// the game by the core itself. JukaHub's FPS counter is RetroArch's own OSD
+	// and stays.
+	{Key: "dolphin_osd_enabled", Value: "disabled", Defaults: []string{"enabled"}},
+}
+
 // dolphinSpeedTable is a level's core options. Pure.
 func dolphinSpeedTable(level string) []dolphinSpeedOpt {
 	switch level {
+	case dolphinSpeedExtreme:
+		out := append(slices.Clone(dolphinSpeedFastOpts), dolphinSpeedFastestOpts...)
+		return append(out, dolphinSpeedExtremeOpts...)
 	case dolphinSpeedFastest:
 		return append(slices.Clone(dolphinSpeedFastOpts), dolphinSpeedFastestOpts...)
 	case dolphinSpeedFast:
@@ -329,7 +412,7 @@ func dolphinSpeedStaleCore(launcher string) bool {
 
 // dolphinSpeedConfigValues are a level's RetroArch settings. Pure.
 func dolphinSpeedConfigValues(level string) []raScopeValue {
-	if level != dolphinSpeedFast && level != dolphinSpeedFastest {
+	if level != dolphinSpeedFast && level != dolphinSpeedFastest && level != dolphinSpeedExtreme {
 		return nil
 	}
 	values := []raScopeValue{
@@ -337,8 +420,16 @@ func dolphinSpeedConfigValues(level string) []raScopeValue {
 		{Key: "preemptive_frames_enable", Value: "false"},
 		{Key: "rewind_enable", Value: "false"},
 	}
-	if level == dolphinSpeedFastest {
+	if level == dolphinSpeedFastest || level == dolphinSpeedExtreme {
 		values = append(values, raScopeValue{Key: "video_vsync", Value: "false"})
+	}
+	if level == dolphinSpeedExtreme {
+		// RetroArch no longer throttles the core to the audio clock: at 2 fps a
+		// game is nowhere near the rate audio would hold it to, but a burst
+		// (a menu, a logo) is no longer slowed to real time either. Dolphin
+		// keeps the game's own timing (emulation speed is the core's), so this
+		// changes pacing, not accuracy.
+		values = append(values, raScopeValue{Key: "audio_sync", Value: "false"})
 	}
 	return values
 }
@@ -431,13 +522,6 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 	// included, because choosing one is choosing an edit.
 	clock := dolphinClockOpt(appConfig)
 	frameskip := dolphinFrameskipOpt(appConfig)
-	// A game whose own measured runs were late gets Dolphin's VI Skip for
-	// this launch. Only Automatic reaches here: On and Off are the player's
-	// choice (frameskip is set), and Dolphin's own level is left alone.
-	if frameskip == nil && level != dolphinSpeedOwn && frameskipAutoEngaged(game.Path) {
-		frameskip = &dolphinSpeedOpt{Key: "dolphin_vi_skip", Value: "enabled", Always: true}
-		logInfo("emulation", "GameCube speed: %s measured below full speed; VI Skip on for this launch", game.Title)
-	}
 	if level == dolphinSpeedOwn && clock == nil && frameskip == nil {
 		if stale {
 			logWarn("emulation", "GameCube speed: Dolphin's own settings, in a core older than its dual-core fix; it can freeze about ten seconds into a game (update it in Emulators → Dolphin)")
@@ -615,9 +699,10 @@ func dolphinSpeedSettingsRow() setRow {
 		},
 		Detail: dolphinSpeedDetail,
 		Options: func(*Config) []setOption {
-			auto := "Automatic · " + dolphinSpeedLabel(dolphinSpeedAutoLevel())
+			auto := "Automatic · " + dolphinSpeedLabel(dolphinSpeedAutoLevel(dolphinSoC()))
 			notes := map[string]string{
-				dolphinSpeedAuto:    "Fastest here: the most frames this handheld can give a game",
+				dolphinSpeedAuto:    "Extreme on the Smart Pro, Brick and Brick Pro (Fastest on the Smart Pro S): the most frames this chip can give a game",
+				dolphinSpeedExtreme: "Fastest, plus the last CPU trade that still lets a game boot: the emulated GameCube CPU at 80% of its clock (a fifth fewer emulated cycles), frames handed over as early as Dolphin can time them, and the core's own on-screen messages off. A game that counts its CPU cycles can misbehave; the CPU clock row still overrides it",
 				dolphinSpeedFastest: "Fast, plus: Dolphin skips the CPU's reads of the picture (some effects vanish), VI Skip is on (frames may be skipped to keep audio moving), textures are decoded on the GPU and sampled nearest, disc reads run at full speed, pictures are presented the moment they are drawn and EFB copies stay off VRAM, EFB format changes are not emulated (an effect that switches format mid-frame shows the last one), fog is off (distant scenery loses its haze), and vsync is off (the picture may tear)",
 				dolphinSpeedFast:    "Dual core, shaders in the background, native resolution, no duplicate frames, no EFB copy upscale at native resolution, no run-ahead or rewind: every game still looks as it should",
 				dolphinSpeedOwn:     "Only what you set in RetroArch's Core Options",
@@ -646,6 +731,8 @@ func dolphinSpeedSettingsRow() setRow {
 // dolphinSpeedDetail is the row's second line. Cheap: drawn every frame.
 func dolphinSpeedDetail(c *Config) string {
 	switch dolphinSpeedLevel(c) {
+	case dolphinSpeedExtreme:
+		return "Extreme · Fastest plus the emulated CPU at 80% of its clock (the most speed this chip can give); a cycle-counting game can misbehave"
 	case dolphinSpeedFastest:
 		return "Fastest · speed before effects; options you saved for a game in RetroArch stay"
 	case dolphinSpeedFast:
@@ -722,15 +809,13 @@ func dolphinClockOpt(c *Config) *dolphinSpeedOpt {
 //
 // Dolphin's own frame skipping is VI Skip (dolphin_vi_skip in Options.cpp,
 // "Skip VI updates to improve performance", default disabled): when the
-// emulator cannot keep up, it stops running the vertical-blank interrupt for a
-// frame instead of slowing the game's audio and timing down. It is the one
-// lever in Dolphin's table that trades a picture for frames rather than detail
-// or accuracy, and Fastest already turns it on — but a game that freezes with
-// it (Dolphin warns it "can cause freezes") has to have it off, and a player
-// on Fast may want it on without Fastest's other trades. This row is that
-// choice: Automatic follows the level, On and Off write it whatever the file
-// holds, for one launch, and the level's own entry is replaced rather than
-// written twice.
+// emulator cannot keep up, it stops running the vertical-blank interrupt, and
+// the core decides per frame (CoreTiming.cpp's GetVISkip; the file comment at
+// the top says why nothing ships with it on). No level writes it, so this row
+// is the only writer: Automatic is Dolphin's own off, and On is the opt-in for
+// a game that needs frames more than it needs its VI (Dolphin's own warning is
+// that it "can cause freezes and compatibility issues"). The row writes it for
+// one launch, and the file goes back when RetroArch exits.
 const (
 	dolphinFrameskipKey  = "gamecubeFrameskip"
 	dolphinFrameskipAuto = "auto"
@@ -805,20 +890,17 @@ func dolphinFrameskipSettingsRow() setRow {
 		Detail: func(c *Config) string {
 			switch dolphinFrameskipFrom(c) {
 			case dolphinFrameskipOn:
-				return "On · Dolphin skips VI updates when it falls behind: frames are dropped instead of the game slowing down"
+				return "On · Dolphin skips VI updates when it falls behind: frames are dropped instead of the game slowing down, and a boot sequence can freeze"
 			case dolphinFrameskipOff:
-				return "Off · every VI update is drawn; a game that froze with skipping stays on"
+				return "Off · every VI update is drawn; Dolphin's own value, and no shipped speed level changes it"
 			}
-			if dolphinSpeedLevel(c) == dolphinSpeedFastest {
-				return "Automatic · Fastest skips frames when it falls behind (VI Skip); can freeze a game"
-			}
-			return "Automatic · this speed level leaves Dolphin's own VI Skip (off)"
+			return "Automatic · Dolphin's own VI Skip (off): a level never removes a VI update, so no game is stuck on one"
 		},
 		Options: func(*Config) []setOption {
 			return []setOption{
-				{Value: dolphinFrameskipAuto, Label: "Automatic", Note: "The speed level decides: Fastest turns Dolphin's VI Skip on, Fast and Dolphin's own leave it off"},
-				{Value: dolphinFrameskipOn, Label: "On", Note: "Dolphin skips VI updates when the handheld falls behind, so a slow scene drops frames instead of slowing the game's audio; Dolphin warns it can freeze or glitch some games"},
-				{Value: dolphinFrameskipOff, Label: "Off", Note: "Every VI update is drawn, even when the game falls behind: the slowest, and the setting for a game that froze with skipping on"},
+				{Value: dolphinFrameskipAuto, Label: "Automatic", Note: "Dolphin's own VI Skip: off, for every speed level. Skipping is what stops a game at its intro on this chip, so nothing here turns it on for you"},
+				{Value: dolphinFrameskipOn, Label: "On", Note: "Dolphin skips VI updates when the handheld falls behind, so a slow scene drops frames instead of slowing the game's audio; Dolphin warns it can freeze or glitch some games, and a boot sequence that waits on VI will stop"},
+				{Value: dolphinFrameskipOff, Label: "Off", Note: "Every VI update is drawn, even when the game falls behind: Dolphin's own value, and the setting for a game that froze with skipping on"},
 			}
 		},
 		Current: func(c *Config) int { return slices.Index(dolphinFrameskipModes, dolphinFrameskipFrom(c)) },

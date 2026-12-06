@@ -67,6 +67,7 @@ void apak_logInit(void);
 /* jnibase.c: the Java View framebuffer a content view draws into. */
 extern int androidrt_activity_hasContentView(void);
 extern void androidrt_activity_drawFrame(void);
+extern unsigned long androidrt_activity_framesDrawn(void);
 extern int androidrt_canvas_frameDelta(int *l, int *t, int *r, int *b);
 extern void androidrt_canvas_frameMark(int l, int t, int r, int b);
 extern void androidrt_activity_pumpFrameNow(void);
@@ -696,6 +697,11 @@ static int runJavaActivity(ActivityRunner *runner) {
             ticks++;
         }
     }
+    if (androidrt_activity_hasContentView())
+        fprintf(stderr, "[androidrt] lifecycle: drew %lu frame%s of the activity's window at %dx%d\n",
+                androidrt_activity_framesDrawn(), androidrt_activity_framesDrawn() == 1 ? "" : "s",
+                jcfg && jcfg->panelW > 0 ? jcfg->panelW : 1280,
+                jcfg && jcfg->panelH > 0 ? jcfg->panelH : 720);
     if (!failed && !apak_jniFinished()) {
         if (androidrt_activity_hasContentView())
             fprintf(stderr,
@@ -905,6 +911,7 @@ int main(int argc, char **argv) {
                     apak_dexvmLoad(runner.apkPath);
                     if (javaWanted && apak_dexvmCanRun(manifest.activity)) {
                         javaTier = 1;
+                        apak_jniUnknownClassesBecomePhantoms();
                         fprintf(stderr,
                                 "[androidrt] %s: activity %s is Java bytecode — the DEX interpreter runs it "
                                 "(Tier 2, experimental: a View tree it sets through setContentView(View) is drawn "

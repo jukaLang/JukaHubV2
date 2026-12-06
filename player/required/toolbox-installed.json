@@ -1,9 +1,9 @@
 {
   "yt-dlp": {
-    "tag": "2026.11.23",
+    "tag": "2026.12.06",
     "asset": "yt-dlp.exe",
-    "sha256": "622ed48023cac1daa52a3bf3a6ac38f03514de214b5f0fa069389fd0f6d17e5c",
+    "sha256": "ac8abef21e2c2a6a341cff7969b05497aad40390b22beb5ab1bd1cdcf8792df5",
     "verified": true,
-    "installed_at": "2026-11-24T02:48:57Z"
+    "installed_at": "2026-12-06T08:44:56Z"
   }
 }

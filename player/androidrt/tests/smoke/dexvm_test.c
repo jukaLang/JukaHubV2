@@ -274,6 +274,11 @@ int main(int argc, char **argv) {
     apak_jniInit(&cfg);
 
     check(apak_jniEnabled(), "the Java environment started", NULL);
+    /* The screen's class is the APK's own and has no entry in the JNI table: it
+     * has to be resolved through the DEX index and start from there, which is
+     * how a startActivity() to a second screen works. */
+    check(apak_jniSetActivityClass("test/HelloActivity") == 0,
+          "a screen class absent from the JNI table resolves through the DEX index", NULL);
 #if !defined(_WIN32)
     /* System.out and System.err go through the log, which is fd 2 on this
      * host: capture it around the launch so the fixture's own prints are
@@ -282,7 +287,8 @@ int main(int argc, char **argv) {
         int saved = dup(2);
         FILE *sink = fopen("system-out.log", "w");
         if (sink) dup2(fileno(sink), 2);
-        apak_dexvmStartActivity();
+        check(apak_dexvmStartActivityClass("test/HelloActivity") == 0,
+              "and the screen it names starts", NULL);
         fflush(stderr);
         if (sink) {
             dup2(saved, 2);
@@ -291,7 +297,7 @@ int main(int argc, char **argv) {
         if (saved >= 0) close(saved);
     }
 #else
-    apak_dexvmStartActivity();
+    check(apak_dexvmStartActivityClass("test/HelloActivity") == 0, "and the screen it names starts", NULL);
 #endif
 
     expect_int("counter", 20);   /* counted loop + sput */
@@ -667,6 +673,7 @@ int main(int argc, char **argv) {
     expect_int_of("test/HelloActivity", "jSortFirst", 1);   /* Arrays.sort({3,1,2}) */
     expect_int_of("test/HelloActivity", "jSortLast", 3);
     expect_int_of("test/HelloActivity", "jFill", 7);        /* Arrays.fill(b, 7) */
+    expect_int_of("test/HelloActivity", "fillHit", 44);      /* fill-array-data, payload last */
     expect_str("jJoin", "[1; 2; 3]");                       /* toString.trim.toUpperCase.replace */
     expect_int_of("test/HelloActivity", "jCopyLen", 5);     /* Arrays.copyOf(a, 5) */
     expect_int_of("test/HelloActivity", "jCopyVal", 2);

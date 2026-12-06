@@ -108,6 +108,14 @@ type webImagePos struct {
 	// Lifted marks a picture a lifted layer draws instead of the flow
 	// (webLiftPositioned).
 	Lifted bool
+	// Href is the anchor this picture belongs to, so a link made only of an
+	// image is a cursor stop and a tap target (collectWebImageLinks). Alt is
+	// the picture's text alternative, which names that stop.
+	Href string
+	Alt  string
+	// PointerEventsNone marks a picture taps pass through (pointer-events:
+	// none on it or on an ancestor).
+	PointerEventsNone bool
 }
 
 // webSrcsetTargetWidth is the design-pixel width a responsive image should
@@ -1470,14 +1478,17 @@ func (l *webLayouter) emitImageBox(b webBlock, box sdl.Rect) {
 		}
 	}
 	layout.Images = append(layout.Images, webImagePos{
-		Key:            b.ImageSrc,
-		Rect:           box,
-		ObjectFit:      b.Style.ObjectFit,
-		ObjectPosition: b.Style.ObjectPosition,
-		Invisible:      b.Style.Invisible,
-		Opacity:        webPaintOpacity(b.Style),
-		Radius:         radius,
-		Boxes:          b.Boxes,
+		Key:               b.ImageSrc,
+		Rect:              box,
+		Href:              b.Style.Href,
+		Alt:               b.ImageAlt,
+		PointerEventsNone: b.Style.PointerEventsNone,
+		ObjectFit:         b.Style.ObjectFit,
+		ObjectPosition:    b.Style.ObjectPosition,
+		Invisible:         b.Style.Invisible,
+		Opacity:           webPaintOpacity(b.Style),
+		Radius:            radius,
+		Boxes:             b.Boxes,
 	})
 }
 

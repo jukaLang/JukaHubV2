@@ -14,13 +14,16 @@ saved: it reads those sound files, nothing else of GrainBrick's.
 
 ## Pages
 
-L1 / R1 (Tab on a keyboard) move between six pages. Start (Space) plays and
+L1 / R1 (Tab on a keyboard) move between six pages, and the D-pad does too:
+up from the first row of any page (on Play and Beat: once the banks
+are on the first) stands on the six page tabs, Left / Right
+picks one, and Down or A steps back to the pads. Start (Space) plays and
 stops on every page.
 
 | Page | What it does |
 |------|--------------|
-| **Play** | Sixteen pads of one bank (A–D, so 64 pads). D-pad walks them, **A** plays the focused pad, **Y** picks its sound, **X** opens it on the Pad page, L2 / R2 change bank (Up / Down past the edge does too). **Select** turns on finger drumming. |
-| **Beat** | The pattern's grid for the bank's sixteen pads, sixteen steps at a time. **A** sets or clears a step; hold A and move left / right to paint the row. **Y / X** move a step's note a semitone up / down, **Select** accents it, L2 / R2 change the pattern. Up / Down past the edge go to the next bank. |
+| **Play** | Sixteen pads of one bank (A–D, so 64 pads). D-pad walks them, **A** plays the focused pad, **Y** picks its sound, **X** opens it on the Pad page, L2 / R2 change bank (down past the bottom row does too; up from the top row of the first bank reaches the page tabs). **Select** turns on finger drumming. |
+| **Beat** | The pattern's grid for the bank's sixteen pads, sixteen steps at a time. **A** sets or clears a step; hold A and move left / right to paint the row. **Y / X** move a step's note a semitone up / down, **Select** accents it, L2 / R2 change the pattern. Down past the bottom row goes to the next bank; up from the top row of the first bank reaches the page tabs. |
 | **Pad** | The pad's sound and settings: volume, pitch (X / Y move an octave) and fine tune, a one-knob filter (left of the middle low-pass, right of it high-pass), start and end trim, fade in and out, reverse, play mode, choke group, pan, echo and reverb sends, lo-fi and mute. **Chop now** cuts the pad's sound into 4, 8 or 16 pads, in equal slices or at the hits it hears. Copy, paste and clear a pad. L2 / R2 step through all 64 pads. |
 | **Song** | Whether Start plays the song or loops the pattern, the pattern being edited and its length (16 to 128 steps), copy to the next empty pattern, clear, a random beat on the bank's first four sounds, and the song: up to 64 slots played in order. On a slot Left / Right change its pattern, **Y** repeats it, **X** removes it and **A** opens its pattern on the Beat page. |
 | **FX** | Which effect each of the eight stick directions plays, and "Hold" amounts that keep an effect on without a stick (for the Brick, which has none). |

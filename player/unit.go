@@ -39,6 +39,25 @@ var unitConversionTable = map[string]map[string]float64{
 	},
 }
 
+// unitConvertHubTile is the Tools hub's Convert tile. The converter is an
+// element scene the shipped config owns (not an everyday app), so its tile and
+// its live line are built here, beside the conversion.
+func unitConvertHubTile() toolsHubTile {
+	return toolsHubTile{id: "unitconv", label: "Convert", icon: "calculator", value: unitConvertTileValue()}
+}
+
+// unitConvertTileValue is the tile's line: the last successful result, else
+// what the converter can do. "Error" and "Invalid number" are what the screen
+// puts in unitResult when a conversion fails, and they are not a result.
+func unitConvertTileValue() string {
+	v := strings.TrimSpace(unitResult)
+	switch v {
+	case "", "Error", "Invalid number":
+		return "Length, weight, temperature and more"
+	}
+	return "Last: " + v
+}
+
 func convertTemperature(value float64, from, to string) (float64, bool) {
 	var c float64
 	switch strings.ToLower(from) {

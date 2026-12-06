@@ -139,7 +139,7 @@ func TestAndroidPakPreflightReportedBoundary(t *testing.T) {
 
 	t.Run("328 MiB free, and the free-up finds the room: the launch is admitted", func(t *testing.T) {
 		asks := withAndroidPakMemSeams(t, []uint64{328, 512}, true)
-		if err := androidPakPreflight(apk, libs); err != nil {
+		if err := androidPakPreflight(apk, libs, false); err != nil {
 			t.Fatalf("refused a launch whose free-up found the room: %v", err)
 		}
 		if got := asks(); len(got) != 1 || got[0] != need {
@@ -149,7 +149,7 @@ func TestAndroidPakPreflightReportedBoundary(t *testing.T) {
 
 	t.Run("short before and after: refused only once the free-up ran, reporting what it found", func(t *testing.T) {
 		asks := withAndroidPakMemSeams(t, []uint64{328, 300}, false)
-		err := androidPakPreflight(apk, libs)
+		err := androidPakPreflight(apk, libs, false)
 		if err == nil {
 			t.Fatal("a launch still short after freeing was not refused")
 		}
@@ -188,7 +188,7 @@ func TestAndroidPakPreflightReportedBoundary(t *testing.T) {
 
 	t.Run("room already there: nothing is given up for it", func(t *testing.T) {
 		asks := withAndroidPakMemSeams(t, []uint64{500}, false)
-		if err := androidPakPreflight(apk, libs); err != nil {
+		if err := androidPakPreflight(apk, libs, false); err != nil {
 			t.Fatalf("refused a launch with 500 MiB free: %v", err)
 		}
 		if got := asks(); len(got) != 0 {
@@ -196,10 +196,20 @@ func TestAndroidPakPreflightReportedBoundary(t *testing.T) {
 		}
 	})
 
+	t.Run("Launch anyway: the player's choice starts it without another free-up", func(t *testing.T) {
+		asks := withAndroidPakMemSeams(t, []uint64{288, 288}, false)
+		if err := androidPakPreflight(apk, libs, true); err != nil {
+			t.Fatalf("the card's Launch anyway was refused: %v", err)
+		}
+		if got := asks(); len(got) != 0 {
+			t.Fatalf("spent the free-up on a launch already chosen to go ahead: asks = %v", got)
+		}
+	})
+
 	t.Run("JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB=0 still opts out", func(t *testing.T) {
 		t.Setenv("JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB", "0")
 		asks := withAndroidPakMemSeams(t, []uint64{0, 0}, false)
-		if err := androidPakPreflight(apk, libs); err != nil {
+		if err := androidPakPreflight(apk, libs, false); err != nil {
 			t.Fatalf("the documented opt-out was refused: %v", err)
 		}
 		if got := asks(); len(got) != 0 {
@@ -212,7 +222,7 @@ func TestAndroidPakPreflightReportedBoundary(t *testing.T) {
 		androidPakMemInfoPath = filepath.Join(t.TempDir(), "meminfo")
 		t.Cleanup(func() { androidPakMemInfoPath = prev })
 		asks := withAndroidPakMemSeams(t, []uint64{0, 0}, false)
-		if err := androidPakPreflight(apk, libs); err != nil {
+		if err := androidPakPreflight(apk, libs, false); err != nil {
 			t.Fatalf("a launch with no readable meminfo was refused: %v", err)
 		}
 		if got := asks(); len(got) != 0 {

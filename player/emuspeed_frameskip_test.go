@@ -1,9 +1,10 @@
 package main
 
 // emuspeed_frameskip_test.go pins the two "drop the work when the game falls
-// behind" settings: Dolphin's own VI Skip (dolphin_vi_skip — a real frame
-// skipping lever, written at every level by the player's choice, and replacing
-// Fastest's own entry rather than being written twice) and ARMSX2's EE Cycle
+// behind" settings: Dolphin's own VI Skip (dolphin_vi_skip — the player's, and
+// only the player's: no shipped level writes it, because on this chip every
+// frame is behind and the VI update it drops is one a boot sequence can wait on,
+// which is the intro-screen stop; see dolphin_speed.go) and ARMSX2's EE Cycle
 // Skip (armsx2_ee_cycle_skip — the core's nearest trade to a frameskip, since
 // ARMSX2 has no frame-skip option at all). Both default to the cores' own
 // "off", both are written for one launch only, and both rows are checked
@@ -111,7 +112,8 @@ func TestDolphinFrameskipOpts(t *testing.T) {
 		t.Fatalf("Off wrote %+v, want dolphin_vi_skip = disabled (always)", off)
 	}
 
-	// Fastest carries Dolphin's VI Skip itself, Fast does not.
+	// No shipped level carries Dolphin's VI Skip: Fastest used to, and that is
+	// the option that stopped games at their intro here.
 	viSkip := func(table []dolphinSpeedOpt) (string, int) {
 		val, n := "", 0
 		for _, o := range table {
@@ -121,11 +123,10 @@ func TestDolphinFrameskipOpts(t *testing.T) {
 		}
 		return val, n
 	}
-	if val, n := viSkip(dolphinSpeedTable(dolphinSpeedFastest)); n != 1 || val != "enabled" {
-		t.Fatalf("Fastest carries %d VI Skip entries (%q), want its own enabled", n, val)
-	}
-	if _, n := viSkip(dolphinSpeedTable(dolphinSpeedFast)); n != 0 {
-		t.Fatalf("Fast carries VI Skip; that is Fastest's trade")
+	for _, level := range []string{dolphinSpeedFast, dolphinSpeedFastest, dolphinSpeedExtreme} {
+		if val, n := viSkip(dolphinSpeedTable(level)); n != 0 {
+			t.Fatalf("%s carries %d VI Skip entries (%q); no shipped level may skip VI updates", dolphinSpeedLabel(level), n, val)
+		}
 	}
 
 	// The player's choice replaces the level's entry rather than writing twice,
@@ -139,9 +140,9 @@ func TestDolphinFrameskipOpts(t *testing.T) {
 		t.Fatalf("the options text holds more than one VI Skip line:\n%s", text)
 	}
 
-	// Automatic leaves Fastest's own entry alone.
-	if val, n := viSkip(dolphinSpeedMerge(dolphinSpeedTable(dolphinSpeedFastest), nil)); n != 1 || val != "enabled" {
-		t.Fatalf("Automatic changed Fastest's VI Skip: %d entries (%q)", n, val)
+	// Automatic writes no VI Skip at all: Dolphin's own off stands.
+	if val, n := viSkip(dolphinSpeedMerge(dolphinSpeedTable(dolphinSpeedFastest), nil)); n != 0 {
+		t.Fatalf("Automatic wrote VI Skip: %d entries (%q)", n, val)
 	}
 }
 

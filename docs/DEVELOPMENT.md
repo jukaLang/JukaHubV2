@@ -617,7 +617,10 @@ window opens and its page is waited out — scripts, pictures and web fonts stil
 on the wire delay the capture (up to 20 s), so its PNG is the page, not the
 loading card. The Exit scene is skipped because opening it quits. Sheets, the
 Start menu and Quick Settings are drawn over a scene rather than being scenes,
-so they are not in the dump. On a machine without a display, run it with
+so they are not in the dump. A few states a page cannot show at rest are added after
+the pages, reached the way a pad reaches them: the Text lab's sheets and the Convert
+tile (`screenshot_textlab.go`), the Synth's four pages with its page tabs, instrument
+chips and pattern strip under the D-pad's ring, and the Pads page's own tab bar (`screenshot_synth.go`). On a machine without a display, run it with
 `SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy`; the parent starts one child per
 size so each layout is built at the canvas it is captured at, and the whole
 walk takes well under a minute per size. Network pages show whatever state they

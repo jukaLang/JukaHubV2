@@ -171,6 +171,46 @@ func TestExtractToolFilesTarXZDamaged(t *testing.T) {
 	}
 }
 
+// TestExtractToolFilesTarXZWideDictionary: FFmpeg-Builds has packed its bundles
+// with an xz dictionary of 192 MiB or more since late November 2026. The
+// decoder's 128 MiB default refused them, so every download counted as damaged
+// and was deleted, and the next request fetched it again: the ffmpeg download
+// loop.
+func TestExtractToolFilesTarXZWideDictionary(t *testing.T) {
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "plain.tar.xz")
+	body := append([]byte("\x7fELF-ffmpeg"), randomBytes(5, 64<<10)...)
+	buildToolTarXZ(t, plain, []*tar.Header{
+		{Name: "pkg/bin/ffmpeg", Typeflag: tar.TypeReg, Mode: 0o755},
+	}, map[string][]byte{"pkg/bin/ffmpeg": body})
+	data, err := os.ReadFile(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Dictionary code 31 is 3 << 26 bytes (192 MiB), code 32 is 2 << 27 (256 MiB).
+	for _, code := range []byte{31, 32} {
+		wide := filepath.Join(dir, "wide.tar.xz")
+		if err := os.WriteFile(wide, feXzTestSetDict(t, data, code), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out := t.TempDir()
+		if found, err := extractToolFiles(wide, out, []string{"ffmpeg"}); err != nil || len(found) != 1 {
+			t.Fatalf("dictionary code %d: found %v, err %v; want ffmpeg unpacked", code, found, err)
+		}
+		if got, err := os.ReadFile(filepath.Join(out, "ffmpeg")); err != nil || !bytes.Equal(got, body) {
+			t.Fatalf("dictionary code %d: ffmpeg is %d bytes, err %v; want %d bytes", code, len(got), err, len(body))
+		}
+	}
+	// Past toolXzDictMax the archive is still refused (code 40 is 4 GiB).
+	huge := filepath.Join(dir, "huge.tar.xz")
+	if err := os.WriteFile(huge, feXzTestSetDict(t, data, 40), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := extractToolFiles(huge, t.TempDir(), []string{"ffmpeg"}); !errors.Is(err, errBadToolArchive) {
+		t.Fatalf("4 GiB dictionary: err = %v, want a refused archive", err)
+	}
+}
+
 // Unknown formats are refused instead of being unpacked by an external tar,
 // which cannot enforce our regular-file-only extraction policy.
 func TestExtractToolFilesRefusesUnsupportedArchive(t *testing.T) {

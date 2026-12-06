@@ -3030,6 +3030,302 @@ func stretchGridItemBackgrounds(sub *webLayout, contentH, areaH int32) {
 	}
 }
 
+// webMaxColumns caps CSS multi-column layout. A page that asks for eight
+// columns on a handheld gets at most this many, and layoutBlockColumns narrows
+// that further when the tracks would be too thin to read.
+const webMaxColumns = 6
+
+// webColumnSpec is the multi-column container a run of blocks belongs to: the
+// ancestor box that declares it, how many columns it asks for, and where its
+// run of blocks ends.
+type webColumnSpec struct {
+	id    int
+	depth int
+	count int
+	width float64
+	end   int
+}
+
+// columnSpecAt finds the innermost multi-column container of blocks[i] and the
+// end of the run of following blocks that belong to it. Columns are read from
+// the boxes every block already carries, so the parser needs no extra tag: a
+// block lists its ancestor boxes outermost first, and the container's children
+// share the same box at the same depth. A nested multi-column container
+// therefore claims its own blocks first, and the outer run resumes after it.
+func (l *webLayouter) columnSpecAt(blocks []webBlock, i int) (webColumnSpec, bool) {
+	if l == nil || l.doc == nil || i < 0 || i >= len(blocks) {
+		return webColumnSpec{}, false
+	}
+	boxes := blocks[i].Boxes
+	for k := len(boxes) - 1; k >= 0; k-- {
+		info, ok := l.doc.Boxes[boxes[k]]
+		if !ok {
+			continue
+		}
+		st := info.style
+		if st.ColumnCount <= 0 && st.ColumnWidth <= 0 {
+			continue
+		}
+		spec := webColumnSpec{id: boxes[k], depth: k, count: st.ColumnCount, width: st.ColumnWidth, end: i + 1}
+		for spec.end < len(blocks) && len(blocks[spec.end].Boxes) > k && blocks[spec.end].Boxes[k] == spec.id {
+			spec.end++
+		}
+		return spec, true
+	}
+	return webColumnSpec{}, false
+}
+
+// newColumnSublayout is a throwaway layouter for one column of a multi-column
+// container. The container's own width and padding set the band this pass was
+// handed, so the blocks inside a column must not apply them a second time;
+// everything below the container (a nested wrapper, the block's own box) is
+// still applied at the column's width.
+func (l *webLayouter) newColumnSublayout(depth int) (*webLayout, *webLayouter) {
+	sub := &webLayout{RowH: l.rowH}
+	sl := &webLayouter{
+		doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize,
+		fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
+		spaceWidths: l.spaceWidths, sanitized: l.sanitized,
+		containerSizes: l.containerSizes,
+		containerRows:  make(map[int]webContainerRowSpan),
+		boxOverride:    l.boxOverride,
+		constraintSkip: depth + 1,
+		// The container this column belongs to is already being laid out by
+		// the pass that made this one; a column's blocks carry its box too,
+		// so the mark has to travel with them.
+		columnDone: l.columnDone,
+	}
+	return sub, sl
+}
+
+// measureColumnBlock is one block's height in layout pixels at a column's
+// width, used to balance the columns before they are placed.
+func (l *webLayouter) measureColumnBlock(b webBlock, depth int, colW int32) int32 {
+	sub, sl := l.newColumnSublayout(depth)
+	sl.layoutBlocksFlat([]webBlock{b}, 0, colW)
+	l.absorbContainerRows(sl.containerRows)
+	return webFlexCellExtent(sub)
+}
+
+// webColumnSplit deals the blocks into at most count columns, each as close to
+// target pixels tall as whole blocks allow. It returns the end index of every
+// column's run.
+func webColumnSplit(heights []int32, count int, target int32) []int {
+	if count < 1 || len(heights) == 0 {
+		return nil
+	}
+	ends := make([]int, 0, count)
+	start := 0
+	for c := 0; c < count && start < len(heights); c++ {
+		end := start
+		filled := int32(0)
+		for end < len(heights) {
+			if end > start && filled+heights[end] > target {
+				break
+			}
+			filled += heights[end]
+			end++
+			if filled >= target {
+				break
+			}
+		}
+		if end == start {
+			end = start + 1
+		}
+		ends = append(ends, end)
+		start = end
+	}
+	return ends
+}
+
+// columnSpanningBlock reports whether a block is part of a child of the
+// multi-column container that asks to span all its columns (`column-span:
+// all`). The declaration sits on the element, so the block's own style or the
+// box of the container's direct child in its ancestry carries it — a spanning
+// child gets a box because it takes the container's whole measure.
+func (l *webLayouter) columnSpanningBlock(b webBlock, spec webColumnSpec) bool {
+	if b.Style.ColumnSpanAll {
+		return true
+	}
+	if l == nil || l.doc == nil || len(b.Boxes) <= spec.depth+1 {
+		return false
+	}
+	info, ok := l.doc.Boxes[b.Boxes[spec.depth+1]]
+	return ok && info.style.ColumnSpanAll
+}
+
+// layoutBlockColumns lays a multi-column container's blocks out in balanced
+// columns, as Chrome's column-count and column-width do. A child with
+// column-span: all leaves the column flow: the blocks before it are one
+// balanced band, the child takes the container's whole measure, and the
+// blocks after it start a new band that is balanced on its own.
+func (l *webLayouter) layoutBlockColumns(blocks []webBlock, spec webColumnSpec, padX, contentW int32) {
+	start := 0
+	for k := 0; k < len(blocks); k++ {
+		if !l.columnSpanningBlock(blocks[k], spec) {
+			continue
+		}
+		if k > start {
+			l.layoutColumnBand(blocks[start:k], spec, padX, contentW)
+		}
+		// A spanning child is never measured at a column's width and never
+		// lands on a column track: it is laid out once across the container.
+		l.layoutBlocksFlat(blocks[k:k+1], padX, contentW)
+		start = k + 1
+	}
+	if start < len(blocks) {
+		l.layoutColumnBand(blocks[start:], spec, padX, contentW)
+	}
+}
+
+// layoutColumnBand lays one run of a multi-column container's blocks out in
+// balanced columns: the run is measured at one column's width, dealt into
+// columns of matching height (a block is never split across two, so a column
+// break falls between blocks), and each column is laid out by its own layouter
+// and merged beside the others at the band's rows. Content past the last
+// column — one block taller than a column, say — stacks under the band instead
+// of being dropped. The band also paints the container's column-rule.
+func (l *webLayouter) layoutColumnBand(blocks []webBlock, spec webColumnSpec, padX, contentW int32) {
+	if len(blocks) == 0 || l.rowH <= 0 || contentW <= 0 || l.doc == nil {
+		return
+	}
+	scale := l.baseSize / 16
+	if scale <= 0 {
+		scale = 1
+	}
+	container := l.doc.Boxes[spec.id].style
+	// The gutter is column-gap, which the parser stores as GapX. CSS's initial
+	// value inside a multi-column box is 1em, not flexbox's 0.
+	gap := int32(math.Round(container.GapX * scale))
+	if gap <= 0 {
+		gap = int32(math.Round(container.FontPx * scale))
+	}
+	if maxGap := contentW / 4; gap > maxGap {
+		gap = maxGap
+	}
+	count := spec.count
+	if count <= 0 && spec.width > 0 {
+		// column-width alone asks for as many tracks of that width as fit.
+		track := int32(math.Round(spec.width * scale))
+		if track > 0 {
+			count = int((contentW + gap) / (track + gap))
+		}
+	}
+	if count > webMaxColumns {
+		count = webMaxColumns
+	}
+	// A track narrower than a comfortable line is not worth having: reduce
+	// the count until every column can hold readable text.
+	minColumn := int32(math.Round(96 * scale))
+	for count > 2 && contentW-gap*int32(count-1) < minColumn*int32(count) {
+		count--
+	}
+	colW := (contentW - gap*int32(count-1)) / int32(count)
+	if count < 2 || colW < int32(math.Round(48*scale)) {
+		l.layoutBlocksFlat(blocks, padX, contentW)
+		return
+	}
+
+	heights := make([]int32, len(blocks))
+	total := int32(0)
+	for k := range blocks {
+		heights[k] = l.measureColumnBlock(blocks[k], spec.depth, colW)
+		total += heights[k]
+	}
+	target := max((total+int32(count)-1)/int32(count), l.rowH)
+	var ends []int
+	for attempt := 0; attempt < 8; attempt++ {
+		ends = webColumnSplit(heights, count, target)
+		if len(ends) == 0 || ends[len(ends)-1] >= len(blocks) {
+			break
+		}
+		// Whole blocks did not fill the columns; give each one more room
+		// rather than leaving the tail of the list outside the band.
+		target += target/4 + l.rowH
+	}
+
+	baseRow := int32(len(l.layout.Rows))
+	maxRows := int32(0)
+	var columnX []int32
+	start := 0
+	for ci := 0; ci < len(ends) && start < len(blocks); ci++ {
+		end := ends[ci]
+		if end <= start {
+			continue
+		}
+		x := padX + int32(ci)*(colW+gap)
+		sub, sl := l.newColumnSublayout(spec.depth)
+		sl.layoutBlocksFlat(blocks[start:end], 0, colW)
+		l.absorbContainerRows(sl.containerRows)
+		l.mergeFlexSubLayoutShift(sub, x, baseRow, 0)
+		columnX = append(columnX, x)
+		maxRows = max(maxRows, int32(len(sub.Rows)))
+		start = end
+	}
+	for int32(len(l.layout.Rows)) < baseRow+maxRows && len(l.layout.Rows) < webMaxRows {
+		idx := int32(len(l.layout.Rows))
+		l.layout.Rows = append(l.layout.Rows, webRow{Y: idx * l.rowH})
+	}
+	// column-rule draws a divider centred in every gutter *between* two
+	// columns. Chrome draws none at the band's outer edges, and none at all
+	// when the band resolved to a single column.
+	if ruleW, ruleStyle, ruleColor, ok := webColumnRule(container, scale); ok && maxRows > 0 && len(columnX) > 1 {
+		top := int32(0)
+		if int(baseRow) < len(l.layout.Rows) {
+			top = l.layout.Rows[baseRow].Y
+		}
+		height := maxRows * l.rowH
+		for i := 1; i < len(columnX); i++ {
+			center := (columnX[i-1] + colW + columnX[i]) / 2
+			rect := sdl.Rect{X: center - ruleW/2, Y: top, W: ruleW, H: height}
+			if ruleStyle == webBorderSolid {
+				l.layout.Rects = append(l.layout.Rects, webRect{Rect: rect, Color: ruleColor})
+				continue
+			}
+			for _, piece := range webBorderPaintRects(rect, ruleW, ruleStyle, false) {
+				l.layout.Rects = append(l.layout.Rects, webRect{Rect: piece, Color: ruleColor, BorderStyle: ruleStyle})
+			}
+		}
+	}
+	if start < len(blocks) {
+		l.layoutBlocksFlat(blocks[start:], padX, contentW)
+	}
+}
+
+// webColumnRule resolves the divider a multi-column container paints in its
+// gutters: its width in layout pixels, its style and its colour. currentColor
+// and CSS's initial `medium` width are the defaults, and an undeclared, none or
+// hidden style, a zero width or a transparent colour draws nothing.
+func webColumnRule(st webStyle, scale float64) (int32, int, sdl.Color, bool) {
+	if !st.ColumnRuleStyleSet {
+		return 0, 0, sdl.Color{}, false
+	}
+	style := st.ColumnRuleStyle
+	if style < webBorderSolid || style > webBorderDouble {
+		return 0, 0, sdl.Color{}, false
+	}
+	width := st.ColumnRuleWidth
+	if !st.ColumnRuleWidthSet {
+		width = 3 // CSS's initial `medium`
+	}
+	w := int32(math.Round(width * scale))
+	if width <= 0 || w < 1 {
+		return 0, 0, sdl.Color{}, false
+	}
+	color := st.ColumnRuleColor
+	if !st.ColumnRuleHasColor {
+		if st.HasColor {
+			color = st.Color
+		} else {
+			color = sdl.Color{R: 0, G: 0, B: 0, A: 255}
+		}
+	}
+	if color.A == 0 {
+		return 0, 0, sdl.Color{}, false
+	}
+	return w, style, color, true
+}
+
 // layoutFlexRow lays one container's items out side by side: widths from
 // width/flex-basis, the rest shared by flex-grow, then justify-content places
 // the resulting columns.

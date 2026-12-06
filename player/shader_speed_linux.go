@@ -12,7 +12,10 @@ package main
 // changes is the played frame rate, measured from outside the emulator, with
 // the shader and everything else it costs included. A driver that never pans
 // (a single buffer, DRM page flips) shows no change at all; the check then
-// falls back to RetroArch's own log.
+// falls back to RetroArch's own log. The frameskip governor's own probe
+// (frameskip_auto.go) does not use this counter: it reads the pace of
+// RetroArch's command-port answers, so the PS2's Vulkan output and a KMS/DRM
+// panel get a reading too.
 //
 // One descriptor, one buffer and one syscall per poll: nothing is allocated
 // while it counts. It polls fast only while the check is in a stretch of play

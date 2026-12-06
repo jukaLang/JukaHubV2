@@ -79,6 +79,7 @@ var builtinApplets = []struct {
 	// The everyday apps (osapps.go): the "is there a notes app?" screen is
 	// where people look for them first.
 	{"Notes", "Notes", ""},
+	{"Text lab", textLabSceneName, ""},
 	{"Tasks", tasksSceneName, ""},
 	{"Voice Memos", voiceMemoSceneName, ""},
 	{"Paint", paintSceneName, ""},

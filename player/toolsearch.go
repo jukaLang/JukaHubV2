@@ -465,6 +465,8 @@ func toolsSearchWords(id string) string {
 		return "screen test display dead pixel stuck pixel backlight bleed colours colors banding ghosting lcd"
 	case "qrmaker":
 		return "qr code maker share phone link text"
+	case "unitconv":
+		return "unit converter convert units length weight mass temperature volume speed time data area metric imperial"
 	case "devcheck":
 		return "device check buttons speaker headphones test"
 	case "cardcheck":

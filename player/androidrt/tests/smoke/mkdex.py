@@ -245,6 +245,8 @@ class Asm:
         self.typed = []  # (type descriptor, handler label) before the catch-all
         self.payloads = []  # switch payloads, placed after the method's code
         self.switch_addrs = {}
+        self.fill_payloads = []  # fill-array-data payloads, placed after the code
+        self.fill_addrs = []
 
     def label(self, name):
         self.ops.append(("label", name))
@@ -324,6 +326,13 @@ class Asm:
 
     def check_cast(self, r, desc):
         self.ops.append(("check_cast", r, desc))
+
+    def fill_array(self, reg, values):
+        """fill-array-data: the values are one payload at the end of the
+        method, where dx puts them, not next to the instruction. Execution
+        continues with the instruction that follows this one."""
+        self.ops.append(("fill_array", reg, tuple(values)))
+        self.fill_payloads.append(tuple(values))
 
     def packed_switch(self, r, cases):
         """cases is [(key, label), ...] for consecutive keys."""
@@ -446,7 +455,7 @@ class Asm:
             "const_wide16": 2, "int_to_byte": 1, "div_int": 2, "div2": 1, "add_long2": 1,
             "move_result_wide": 1, "return_wide": 1, "filled_range": 3, "aget_wide": 2,
             "sput_wide": 2, "move_result_object": 1, "unsupported": 1,
-            "check_cast": 2, "packed_switch": 3,
+            "check_cast": 2, "packed_switch": 3, "fill_array": 3,
             "const_string": 2, "sput_object": 2, "invoke_custom": 3,
             "sget_wide": 2, "const32": 3, "int_to_double": 1,
             "mul_double": 1, "div_double": 1, "neg_double": 1, "mul_float": 1,
@@ -468,6 +477,10 @@ class Asm:
             if addr & 1:
                 addr += 1
             addr += 4 + 2 * len(cases)
+        for values in self.fill_payloads:
+            if addr & 1:
+                addr += 1
+            addr += 4 + 2 * len(values)
         return addr
 
     def assemble(self, dex):
@@ -531,6 +544,9 @@ class Asm:
                 # The payload address is known after the code is laid out; its
                 # offset is filled below once the payloads are placed.
                 units += [0x2B | (op[1] << 8), 0, 0]
+            elif name == "fill_array":
+                self.fill_addrs.append(addr)
+                units += [0x26 | (op[1] << 8), 0, 0]
             elif name == "arraylength":
                 units.append(0x21 | (op[1] << 8) | (op[2] << 12))
             elif name == "filled_range":
@@ -635,6 +651,17 @@ class Asm:
             for key, label in cases:
                 delta = (self.labels[label] - switch_addr) & 0xFFFFFFFF
                 units += [delta & 0xFFFF, (delta >> 16) & 0xFFFF]
+        for i, values in enumerate(self.fill_payloads):
+            if len(units) & 1:
+                units.append(0)
+            payload_addr = len(units)
+            fill_addr = self.fill_addrs[i]
+            off = (payload_addr - fill_addr) & 0xFFFFFFFF
+            units[fill_addr + 1] = off & 0xFFFF
+            units[fill_addr + 2] = (off >> 16) & 0xFFFF
+            units += [0x0300, 4, len(values) & 0xFFFF, (len(values) >> 16) & 0xFFFF]
+            for v in values:
+                units += [v & 0xFFFF, (v >> 16) & 0xFFFF]
         assert len(units) == size, (len(units), size)
         return units
 
@@ -1314,6 +1341,18 @@ def build():
     a.check_cast(2, "[Ljava/lang/Object;")
     a.arraylength(3, 2)
     a.sput(3, (HELLO, "arrayCast", "I"))
+
+    # fill-array-data with its payload at the END of the method, where dx puts
+    # it: execution continues with the next instruction, not past the payload.
+    # Adding the payload's length to the instruction's own end used to land in
+    # the middle of a later instruction and read half an opcode (androidx's
+    # R$styleable.<clinit> stopped the sudoku APK that way).
+    a.const16(2, 4)
+    a.newarray("[I", 3, 2)
+    a.fill_array(3, [11, 22, 33, 44])
+    a.const4(4, 3)
+    a.aget(5, 3, 4)
+    a.sput(5, (HELLO, "fillHit", "I"))
 
     # A framework static call: its method_id carries no access flags, so only
     # invoke-static itself says there is no receiver to expect.
@@ -3181,6 +3220,7 @@ def build():
         ("mapEntryList", STR, None),
         ("mapIterSize", "I", None),
         ("mapIterGone", "I", None),
+        ("fillHit", "I", None),
         ("boxEq", "I", None),
         ("boxHash", "I", None),
         ("boxEqCross", "I", None),

@@ -303,9 +303,14 @@ terminal, JukaLand, desktop keys) are in **[docs/CONTROLS.md](docs/CONTROLS.md)*
   login. [docs/AMBIENT.md](docs/AMBIENT.md)
 - **The web builder** — the same layout file, edited visually in a browser, and
   pushed to the device over Wi-Fi.
+- **Everyday tools** — Notes, Tasks, Voice Memos, Paint, the Stopwatch and
+  Pomodoro, the Calculator, a unit **Convert**er and a **QR maker**, plus a
+  **Text lab** that formats JSON, changes case, tidies lines, hashes text and
+  makes UUIDs and passwords without a computer.
 - **Extend** — signed packages from a repository with rollback, plugins, and a
-  Toolbox that installs `rclone`, `jq`, `ripgrep`, `fd`, `pandoc` and `age` on
-  demand. [docs/PACKAGES.md](docs/PACKAGES.md) · [Toolbox](#toolbox)
+  Toolbox that installs `rclone`, `jq`, `ripgrep`, `fd`, `pandoc`, `age`, `yq`,
+  `fzf`, `bat` and `zoxide` on demand. [docs/PACKAGES.md](docs/PACKAGES.md) ·
+  [Toolbox](#toolbox)
 
 <table>
   <tr>
@@ -512,7 +517,8 @@ limits; **Tools → Security & trust** shows the live state on the device.
 ## Toolbox
 
 **Tools → Toolbox** installs popular command-line tools on demand and runs them
-with visible output: `rclone`, `jq`, `ripgrep`, `fd`, `pandoc` and `age`. **A**
+with visible output: `rclone`, `jq`, `ripgrep`, `fd`, `pandoc`, `age`, `yq`,
+`fzf`, `bat` and `zoxide`. **A**
 installs the first time and runs afterwards, **X** opens the keyboard for
 arguments, **Y** copies the installed path. Installed tools also work from
 Power tools → Script snippets, so one press can turn a tool into a button. The

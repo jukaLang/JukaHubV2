@@ -717,6 +717,26 @@ type webStyle struct {
 	// AspectRatio is a CSS width/height ratio (16/9), used by replaced
 	// elements when the stylesheet supplies it.
 	AspectRatio float64
+	// ColumnCount and ColumnWidth are CSS multi-column layout: the element's
+	// children flow into that many balanced columns (column-count), or into as
+	// many columns of that CSS width as the measure holds (column-width). The
+	// gutter between them is column-gap, which is GapX. Neither is inherited.
+	ColumnCount int
+	ColumnWidth float64
+	// ColumnSpanAll is `column-span: all`: the child leaves the column flow
+	// and takes the container's whole measure, splitting the column bands
+	// around it (layoutBlockColumns).
+	ColumnSpanAll bool
+	// ColumnRule* is the divider painted in each gutter between two columns
+	// (column-rule-width / -style / -color). RuleStyle starts at none, as CSS
+	// does, so a width or a colour alone paints nothing; RuleWidthSet records
+	// a declared width so `medium` (3px) is only used when none was written.
+	ColumnRuleWidth    float64
+	ColumnRuleWidthSet bool
+	ColumnRuleStyle    int
+	ColumnRuleStyleSet bool
+	ColumnRuleColor    sdl.Color
+	ColumnRuleHasColor bool
 	// ObjectFit controls how replaced content fills its box: 0 fill, 1 contain,
 	// 2 cover, 3 none, 4 scale-down. It is stored on the image box so paint can
 	// crop or letterbox without re-reading CSS.
@@ -754,11 +774,21 @@ type webStyle struct {
 	// label still knows where it points and the browser can walk links with
 	// the D-pad.
 	Href string
+	// PointerEventsNone is `pointer-events: none`: the element and the text it
+	// draws are not tap targets. It is inherited, so an overlay that switches
+	// it on hides its whole subtree from hit testing, while `auto` on a
+	// descendant re-enables it there.
+	PointerEventsNone bool
 	// Control is set on the text a form control renders as (a field's
 	// placeholder, a button's label), so a tap or A on it opens the keyboard
 	// instead of following anything. Deliberately not inherited from a parent:
 	// a control is one run, not a subtree.
 	Control *webControl
+	// LabelKey is the parser's label-table index of the <label> this text sits
+	// in, or 0. A label's text is a tap on the control the label names, as in
+	// every browser; the target is resolved once the page is read because the
+	// label may come before the control it points at (resolveLabels).
+	LabelKey int
 	// Content is the cascaded value of the `content` property. It is only
 	// consulted on a generated box (::before, ::after, ::marker); ordinary
 	// elements keep it empty.
@@ -944,6 +974,10 @@ type webRun struct {
 	// Image is set on the run that stands for an inline image once layout
 	// has stitched an image-split paragraph back together (webpage_inline.go).
 	Image *webBlock
+	// TapControl is the control this text activates when tapped without being
+	// its run: the text of a <label>, which ticks or focuses the field the
+	// label names, as a browser does.
+	TapControl *webControl
 	// Lead and Trail are the room the edges of the inline boxes that open
 	// before the run's first word and close after its last take in the line,
 	// in CSS px (margin, border and padding); ChipLead and ChipTrail are the
@@ -1413,6 +1447,11 @@ type webBoxInfo struct {
 	// it is a containing block for absolutely positioned descendants
 	// (webpage_layers.go) and takes no part in flow, measure or paint.
 	anchor bool
+	// group is the box of the nearest ancestor with opacity below 1, which
+	// composites this element's subtree as one group (see the unbake pass in
+	// layoutPage): layers inside the group paint into its render target
+	// instead of fading on their own.
+	group int
 }
 
 // webRunPos is a measured run, ready to draw.
@@ -1451,8 +1490,15 @@ type webRunPos struct {
 	HasBg bool
 	Bg    sdl.Color
 	// Control carries the form control this run draws, if any.
-	Control    *webControl
-	BoxW, BoxH int32
+	Control *webControl
+	// TapControl carries a control this run does not draw but activates when
+	// tapped: the text of a <label>, which toggles or focuses the field it
+	// names without becoming that field's own run.
+	TapControl *webControl
+	// PointerEventsNone marks text a tap must pass through: the element it is
+	// drawn for, or an ancestor, declares `pointer-events: none`.
+	PointerEventsNone bool
+	BoxW, BoxH        int32
 	// Field is a text field's own border and corner radius from the page's
 	// CSS (webPaintField); nil leaves the plain filled box.
 	Field *webInlineChip
@@ -1577,6 +1623,10 @@ type webFloat struct {
 	// instead of baking the alpha into every descendant primitive.
 	HasGroupOpacity bool
 	GroupOpacity    float64
+	// GroupOf is 1-based the float that collects this one into its opacity
+	// group: the layer is painted into that group's render target, at full
+	// opacity, and not again on its own.
+	GroupOf int
 	// Phase picks the paint pass (webLayerAbove, webLayerUnder, …) and Key
 	// orders the layer within it, the way stacking contexts nest.
 	Phase uint8
@@ -3607,7 +3657,10 @@ var webSupportedProperties = map[string]bool{
 	"border-start-start-radius": true, "border-start-end-radius": true,
 	"border-end-start-radius": true, "border-end-end-radius": true,
 	"text-underline-offset": true, "font-variant": true, "font-variant-caps": true,
-	"column-gap": true, "container": true, "container-name": true, "container-type": true,
+	"column-gap": true, "column-count": true, "column-width": true, "columns": true,
+	"column-span": true, "column-rule": true, "column-rule-width": true,
+	"column-rule-style": true, "column-rule-color": true,
+	"container": true, "container-name": true, "container-type": true,
 	"display": true, "flex": true, "flex-basis": true, "flex-direction": true, "flex-flow": true,
 	"float": true, "clear": true,
 	"flex-grow": true, "flex-wrap": true, "font": true, "font-size": true,
@@ -3630,7 +3683,8 @@ var webSupportedProperties = map[string]bool{
 	"overflow-wrap": true, "word-wrap": true, "word-break": true, "text-overflow": true,
 	"row-gap": true, "text-align": true, "text-indent": true,
 	"text-transform": true, "visibility": true, "white-space": true,
-	"width": true, "z-index": true, "table-layout": true,
+	"pointer-events": true,
+	"width":          true, "z-index": true, "table-layout": true,
 	// Logical sizing is the physical size on this horizontal, left-to-right
 	// axis (see applyWebLayoutDecls), so an @supports test names it as written.
 	"inline-size": true, "block-size": true,
@@ -9351,6 +9405,12 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 			st.Invisible = false
 		}
 	}
+	if v, ok := decls["pointer-events"]; ok {
+		// Inherited, as CSS says: `none` on an overlay switches its whole
+		// subtree off as a tap target, and `auto` (or any of SVG's other
+		// values) switches this element and its children back on.
+		st.PointerEventsNone = strings.EqualFold(strings.TrimSpace(v), "none")
+	}
 	// The content of a generated box is resolved when that box is created,
 	// because attr() needs the originating element's attributes. Keeping the
 	// raw value here preserves the cascade (and var() substitution) first.
@@ -10168,6 +10228,70 @@ func applyWebLayoutDecls(st *webStyle, decls map[string]string) {
 	}
 	if v, ok := decls["object-position"]; ok {
 		st.ObjectPosition = strings.TrimSpace(v)
+	}
+	// Multi-column layout. column-count fixes the track count, column-width
+	// lets it follow the room, and the `columns` shorthand writes either or
+	// both. Chrome caps a count at 1..N, so `column-count: 0` is invalid and
+	// `auto` leaves the width to decide (layoutBlockColumns).
+	if v, ok := decls["column-count"]; ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n > 0 {
+			st.ColumnCount = min(n, webMaxColumns)
+		}
+	}
+	if v, ok := decls["column-width"]; ok {
+		if px := webLength(v, st.FontPx); px > 0 {
+			st.ColumnWidth = px
+		}
+	}
+	if v, ok := decls["columns"]; ok {
+		// <column-width> || <column-count>, in either order, each optional.
+		for _, field := range webCSSSpaceFields(v) {
+			if n, err := strconv.Atoi(field); err == nil && n > 0 {
+				st.ColumnCount = min(n, webMaxColumns)
+				continue
+			}
+			if px := webLength(field, st.FontPx); px > 0 {
+				st.ColumnWidth = px
+			}
+		}
+	}
+	if v, ok := decls["column-span"]; ok {
+		st.ColumnSpanAll = strings.EqualFold(strings.TrimSpace(v), "all")
+	}
+	// column-rule and its longhands read the same width/style/colour tokens a
+	// border does (webBorderWidthInValue, webBorderStyleInValue,
+	// webColorInValueAny), so `column-rule: 1px solid #ccc` means what Chrome
+	// means. A declared zero width switches the rule off.
+	columnRuleWidth := func(value string) {
+		if px := webBorderWidthInValue(value, st.FontPx); px > 0 {
+			st.ColumnRuleWidth, st.ColumnRuleWidthSet = px, true
+			return
+		}
+		if field := strings.ToLower(strings.TrimSpace(value)); field == "0" || webSupportsZeroLength(field) {
+			st.ColumnRuleWidth, st.ColumnRuleWidthSet = 0, true
+		}
+	}
+	if v, ok := decls["column-rule"]; ok {
+		columnRuleWidth(v)
+		if style := webBorderStyleInValue(v); style >= 0 {
+			st.ColumnRuleStyle, st.ColumnRuleStyleSet = style, true
+		}
+		if c, valid := webColorInValueAny(v); valid {
+			st.ColumnRuleColor, st.ColumnRuleHasColor = c, true
+		}
+	}
+	if v, ok := decls["column-rule-width"]; ok {
+		columnRuleWidth(v)
+	}
+	if v, ok := decls["column-rule-style"]; ok {
+		if style := webBorderStyleInValue(v); style >= 0 {
+			st.ColumnRuleStyle, st.ColumnRuleStyleSet = style, true
+		}
+	}
+	if v, ok := decls["column-rule-color"]; ok {
+		if c, valid := webColorInValueAny(v); valid {
+			st.ColumnRuleColor, st.ColumnRuleHasColor = c, true
+		}
 	}
 	if v, ok := decls["position"]; ok {
 		switch strings.ToLower(strings.TrimSpace(v)) {
@@ -11022,6 +11146,14 @@ type webPictureFrame struct {
 	selected bool
 }
 
+// webLabelTarget is one <label> element: the control it names by `for`, and
+// the control it wraps, whichever of the two the page actually has.
+type webLabelTarget struct {
+	key   int
+	forID string
+	ctrl  *webControl
+}
+
 type webParser struct {
 	doc     *webDocument
 	rules   []webRule
@@ -11064,10 +11196,17 @@ type webParser struct {
 	pendingCounterResets []string
 	flexSeq              int
 	boxSeq               int
-	treeSeq              int
-	containerSeq         int
-	hasContainerUnits    bool
-	flexStack            []webFlexFrame
+	// labels holds each <label> met while the page is read; ctrlByID
+	// remembers controls by id, so a label can name a control declared
+	// before or after it. resolveLabels binds the label's text to the control
+	// once the page has been read.
+	labels            []webLabelTarget
+	labelSeq          int
+	ctrlByID          map[string]*webControl
+	treeSeq           int
+	containerSeq      int
+	hasContainerUnits bool
+	flexStack         []webFlexFrame
 	// tables is the stack of open table formatting contexts. A real <table>
 	// or any element with a table display role opens one; rows and cells get
 	// its ID, row counter and inherited table settings.
@@ -11235,6 +11374,9 @@ func parseWebPageWithLinkedSheets(source, extraCSS, baseURL string, sheets []web
 			doc.Positioned[i].lastBox = p.boxSeq
 		}
 	}
+	// A <label>'s words are a tap on the control the label names, which is
+	// only known now that every control has been read.
+	p.resolveLabels()
 	doc.FormHidden = p.formHidden
 	doc.HasContainerUnits = p.hasContainerUnits
 	// Every block is kept. The reader used to drop everything outside <main>
@@ -13227,9 +13369,19 @@ func (p *webParser) push(el webElement, style webStyle, kind string, attrs strin
 		if p.doc.Boxes == nil {
 			p.doc.Boxes = make(map[int]webBoxInfo)
 		}
+		group := 0
+		if path := p.boxPath(); len(path) > 0 {
+			for i := len(path) - 1; i >= 0; i-- {
+				if b, ok := p.doc.Boxes[path[i]]; ok && b.style.HasOpacity && b.style.Opacity < 0.999 {
+					group = path[i]
+					break
+				}
+			}
+		}
 		p.doc.Boxes[boxID] = webBoxInfo{
 			style: style, visual: webStyleHasBox(style),
 			anchor: !webStyleHasBox(style) && !webStyleHasLayoutBox(style),
+			group:  group,
 		}
 	}
 	// An absolutely positioned block opens a layer for its whole subtree,
@@ -13509,6 +13661,11 @@ func webResetElementStyle(st *webStyle) {
 	st.AlignContent = webContentStretch
 	st.JustifyItems, st.JustifySelf = webItemStretch, -1
 	st.GapX, st.GapY, st.FlexWrap, st.GridCols, st.GridMin = 0, 0, false, 0, 0
+	st.ColumnCount, st.ColumnWidth = 0, 0
+	st.ColumnSpanAll = false
+	st.ColumnRuleWidth, st.ColumnRuleWidthSet = 0, false
+	st.ColumnRuleStyle, st.ColumnRuleStyleSet = webBorderNone, false
+	st.ColumnRuleColor, st.ColumnRuleHasColor = sdl.Color{}, false
 	st.GridAutoColSpecs, st.GridAutoColCount = [6]webGridTrackSpec{}, 0
 	st.GridAutoRowSpecs, st.GridAutoRowCount = [6]webGridTrackSpec{}, 0
 	st.GridWeights, st.GridBases = [6]float64{}, [6]float64{}
@@ -14080,6 +14237,18 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 	if needsCQ {
 		st.CQ = &webCQContext{base: base, decls: rawDecls, vars: st.Vars, parentHeight: parentHeight, rootPx: p.rootFontPx}
 		p.hasContainerUnits = true
+	}
+	// A <label> names the control its text activates: the field it wraps, or
+	// the one its `for` attribute points at. The key rides down to the label's
+	// text runs, which become taps on that control (resolveLabels), so
+	// tapping the words ticks the box the way it does in a browser.
+	if el.tag == "label" {
+		p.labelSeq++
+		p.labels = append(p.labels, webLabelTarget{
+			key:   p.labelSeq,
+			forID: strings.TrimSpace(htmlAttrValue(htmlTagAttribute(attrs, "for"))),
+		})
+		st.LabelKey = p.labelSeq
 	}
 	// The anchor target is not a CSS property and is never inherited from a
 	// sibling: every <a> names its own, and its children inherit that.
@@ -14755,7 +14924,13 @@ func webStyleHasBox(st webStyle) bool {
 func webStyleHasLayoutBox(st webStyle) bool {
 	return st.Width > 0 || st.WidthPct > 0 || st.WidthFit != 0 || st.MaxWidth > 0 || st.MaxWidthPct > 0 ||
 		st.MinWidth > 0 || st.MinWidthPct > 0 || st.Height > 0 || st.MinHeight > 0 ||
-		st.Indent != 0 || st.IndentRight != 0
+		st.Indent != 0 || st.IndentRight != 0 ||
+		// A multi-column container (column-count / column-width) constrains
+		// its children to a column's measure, so its box has to be on their
+		// ancestry for layout to find the container and its gutter. A child
+		// spanning all columns does the opposite — it takes the whole
+		// measure — and layout has to find that child too.
+		st.ColumnCount > 0 || st.ColumnWidth > 0 || st.ColumnSpanAll
 }
 
 func (p *webParser) tagFlexBlock(block *webBlock, st webStyle) {
@@ -14816,10 +14991,12 @@ func (p *webParser) addControlFromInput(attrs string, style webStyle) {
 	value := htmlAttrValue(htmlTagAttribute(attrs, "value"))
 	placeholder := htmlAttrValue(htmlTagAttribute(attrs, "placeholder"))
 	checked := htmlTagAttributeHas(attrs, "checked")
+	id := strings.TrimSpace(htmlAttrValue(htmlTagAttribute(attrs, "id")))
 
 	switch kind {
 	case "submit", "button":
 		ctrl := &webControl{Kind: "submit", Name: name, Value: value, Form: p.form}
+		p.noteControlID(id, ctrl)
 		p.emitControl(ctrl, style, true)
 		return
 	case "hidden":
@@ -14840,6 +15017,7 @@ func (p *webParser) addControlFromInput(attrs string, style webStyle) {
 			ctrlKind = "radio"
 		}
 		ctrl := &webControl{Kind: ctrlKind, Name: name, Value: value, Checked: checked, Form: p.form}
+		p.noteControlID(id, ctrl)
 		p.emitControl(ctrl, style, false)
 		return
 	case "text", "search", "email", "url", "tel", "number", "password":
@@ -14854,14 +15032,64 @@ func (p *webParser) addControlFromInput(attrs string, style webStyle) {
 			Secret:      kind == "password",
 			Form:        p.form,
 		}
+		p.noteControlID(id, ctrl)
 		p.emitControl(ctrl, style, true)
 		return
 	case "file":
 		// The value is the local path the picker chose, not the markup's:
 		// browsers never let a page preselect a file, and neither does this.
 		ctrl := &webControl{Kind: "file", Name: name, Form: p.form}
+		p.noteControlID(id, ctrl)
 		p.emitControl(ctrl, style, true)
 		return
+	}
+}
+
+// noteControlID remembers a control under its element id, so a <label for=
+// "that-id"> can point at it (resolveLabels).
+func (p *webParser) noteControlID(id string, ctrl *webControl) {
+	id = strings.TrimSpace(id)
+	if id == "" || ctrl == nil {
+		return
+	}
+	if p.ctrlByID == nil {
+		p.ctrlByID = make(map[string]*webControl, 8)
+	}
+	p.ctrlByID[id] = ctrl
+}
+
+// resolveLabels binds every <label>'s text runs to the control the label
+// names: the field it wraps, else the control its `for` points at. Runs that
+// draw a control of their own keep it. The binding is a tap target only
+// (webRun.TapControl): the label's words keep the look the page gave them.
+func (p *webParser) resolveLabels() {
+	if len(p.labels) == 0 {
+		return
+	}
+	byKey := make(map[int]*webControl, len(p.labels))
+	for _, l := range p.labels {
+		ctrl := l.ctrl
+		if ctrl == nil && l.forID != "" {
+			ctrl = p.ctrlByID[l.forID]
+		}
+		if ctrl != nil {
+			byKey[l.key] = ctrl
+		}
+	}
+	if len(byKey) == 0 {
+		return
+	}
+	for bi := range p.blocks {
+		runs := p.blocks[bi].Runs
+		for ri := range runs {
+			key := runs[ri].Style.LabelKey
+			if key == 0 || runs[ri].Style.Control != nil || runs[ri].TapControl != nil {
+				continue
+			}
+			if ctrl, ok := byKey[key]; ok {
+				runs[ri].TapControl = ctrl
+			}
+		}
 	}
 }
 
@@ -14870,6 +15098,12 @@ func (p *webParser) addControlFromInput(attrs string, style webStyle) {
 // read as a control, while a tick box is just the box glyph.
 func (p *webParser) emitControl(ctrl *webControl, style webStyle, boxed bool) {
 	st := style
+	// A field inside its own <label> is the field the label's words stand for.
+	if st.LabelKey > 0 && st.LabelKey <= len(p.labels) {
+		if l := &p.labels[st.LabelKey-1]; l.ctrl == nil {
+			l.ctrl = ctrl
+		}
+	}
 	st.Control = ctrl
 	ctrl.Width, ctrl.WidthPct, ctrl.Height = style.Width, style.WidthPct, style.Height
 	button := boxed && ctrl.Kind == "submit"
@@ -14995,6 +15229,7 @@ func (p *webParser) startTextarea(attrs string, style webStyle) {
 		Placeholder: htmlAttrValue(htmlTagAttribute(attrs, "placeholder")),
 		Form:        p.form,
 	}
+	p.noteControlID(htmlAttrValue(htmlTagAttribute(attrs, "id")), p.textarea)
 	// The element's own style (background, colour, border, :disabled state)
 	// belongs to the field, not to whatever element happens to be on top when
 	// the closing tag arrives.
@@ -15013,6 +15248,7 @@ func (p *webParser) startButton(attrs string, style webStyle) {
 		Kind: "submit", Name: htmlAttrValue(htmlTagAttribute(attrs, "name")),
 		Value: htmlAttrValue(htmlTagAttribute(attrs, "value")), Form: p.form,
 	}
+	p.noteControlID(htmlAttrValue(htmlTagAttribute(attrs, "id")), p.buttonCtrl)
 	p.buttonStyle = style
 	p.buttonText.Reset()
 }
@@ -15062,6 +15298,7 @@ func (p *webParser) startSelect(attrs string) {
 		Name: htmlAttrValue(htmlTagAttribute(attrs, "name")),
 		Form: p.form,
 	}
+	p.noteControlID(htmlAttrValue(htmlTagAttribute(attrs, "id")), p.selectCtrl)
 }
 
 // startOption adds one entry to the open <select>, remembering which entry the
@@ -15545,7 +15782,7 @@ func (d *webDocument) computeLayout(config *Config, elem Element, width int32) *
 		sizes := webNewContainerSizes(d.Containers, pageWidth)
 		l := &webLayouter{
 			page: true,
-			doc: d, layout: layout, rowH: rowH, baseSize: baseSize, fontAt: fontAt, fontAtStyle: fontAtStyle,
+			doc:  d, layout: layout, rowH: rowH, baseSize: baseSize, fontAt: fontAt, fontAtStyle: fontAtStyle,
 			spaceWidths:    map[*ttf.Font]int32{},
 			sanitized:      make(map[webSanitizeKey]string, 256),
 			containerSizes: sizes,
@@ -15617,63 +15854,44 @@ func (d *webDocument) computeLayout(config *Config, elem Element, width int32) *
 	// A relatively positioned element that CSS paints over an earlier layer
 	// is painted in stacking order with the layers (webpage_layers.go).
 	webLiftPositioned(d, layout)
-	// Opacity compositing groups: a layer (positioned or CSS float) whose
-	// root element declares opacity < 1 is painted at full opacity into a
-	// render target and the target is composited once with that alpha. Stop
-	// baking the group alpha into the layer's descendant primitives so the
-	// group fade is applied a single time (overlapping descendants no longer
-	// double-fade).
+	// Opacity compositing groups: an element with opacity < 1 paints its
+	// whole subtree at full opacity into a render target and composites that
+	// target once with the alpha, so two overlapping descendants fade as one
+	// (webUnbakeOpacityColor takes the baked group alpha back out of their
+	// colours). A layer inside the group is painted into the group's target
+	// (webFloat.GroupOf), not on its own.
+	roots := make(map[int]int, 4)
 	for i := range layout.Floats {
 		f := &layout.Floats[i]
 		if f.Root == 0 {
 			continue
 		}
 		info, ok := d.Boxes[f.Root]
-		if !ok || !info.style.HasOpacity || info.style.Opacity >= 0.999 {
+		if !ok || info.group != 0 || !info.style.HasOpacity || info.style.Opacity >= 0.999 {
 			continue
 		}
 		f.HasGroupOpacity = true
 		f.GroupOpacity = info.style.Opacity
-		println("UNBAKE", f.Root, f.GroupOpacity)
-		group := info.style.Opacity
-		for j := range f.Backgrounds {
-			bg := &f.Backgrounds[j]
-			bg.Color = webUnbakeOpacityColor(bg.Color, group)
-			if bg.HasGradient {
-				for k := range bg.Gradient.Stops {
-					bg.Gradient.Stops[k].Color = webUnbakeOpacityColor(bg.Gradient.Stops[k].Color, group)
-				}
-			}
-			if bg.Opacity > 0 && bg.Opacity < 1 {
-				bg.Opacity = math.Min(1, bg.Opacity/group)
-			}
+		if _, seen := roots[f.Root]; !seen {
+			roots[f.Root] = i
 		}
-		for j := range f.Rects {
-			r := &f.Rects[j]
-			r.Color = webUnbakeOpacityColor(r.Color, group)
+		unbakeWebGroupOpacity(f, info.style.Opacity)
+	}
+	for i := range layout.Floats {
+		f := &layout.Floats[i]
+		if f.Root == 0 {
+			continue
 		}
-		for j := range f.Images {
-			im := &f.Images[j]
-			if im.Opacity > 0 && im.Opacity < 1 {
-				im.Opacity = math.Min(1, im.Opacity/group)
-			}
+		info, ok := d.Boxes[f.Root]
+		if !ok || info.group == 0 {
+			continue
 		}
-		for j := range f.Rows {
-			row := &f.Rows[j]
-			for k := range row.Runs {
-				run := &row.Runs[k]
-				run.Color = webUnbakeOpacityColor(run.Color, group)
-				if run.HasDecorationColor {
-					run.DecorationColor = webUnbakeOpacityColor(run.DecorationColor, group)
-				}
-				if run.HasShadowColor {
-					run.ShadowColor = webUnbakeOpacityColor(run.ShadowColor, group)
-				}
-				if run.HasBg {
-					run.Bg = webUnbakeOpacityColor(run.Bg, group)
-				}
-			}
+		owner, ok := roots[info.group]
+		if !ok || owner == i {
+			continue
 		}
+		f.GroupOf = owner + 1
+		unbakeWebGroupOpacity(f, d.Boxes[info.group].style.Opacity)
 	}
 	layout.Links = collectWebLinks(layout)
 	// Play cards and form controls are cursor stops too: the same hit shape as
@@ -15690,6 +15908,7 @@ func (d *webDocument) computeLayout(config *Config, elem Element, width int32) *
 			seen[hit.Href] = true
 		}
 	}
+	layout.Links = append(layout.Links, collectWebImageLinks(layout, seen)...)
 	layout.Links = append(layout.Links, collectWebLayerHits(layout, seen)...)
 	if len(layout.Links) > 0 {
 		sort.SliceStable(layout.Links, func(i, j int) bool {
@@ -15697,6 +15916,54 @@ func (d *webDocument) computeLayout(config *Config, elem Element, width int32) *
 		})
 	}
 	return layout
+}
+
+// unbakeWebGroupOpacity takes an opacity group's alpha back out of a layer's
+// primitives, which the layout baked into their colours: the layer paints at
+// full opacity into the group's render target, and the target is composited
+// once with the alpha instead (drawWebLayerGroup).
+func unbakeWebGroupOpacity(f *webFloat, group float64) {
+	if group >= 0.999 {
+		return
+	}
+	for j := range f.Backgrounds {
+		bg := &f.Backgrounds[j]
+		bg.Color = webUnbakeOpacityColor(bg.Color, group)
+		if bg.HasGradient {
+			for k := range bg.Gradient.Stops {
+				bg.Gradient.Stops[k].Color = webUnbakeOpacityColor(bg.Gradient.Stops[k].Color, group)
+			}
+		}
+		if bg.Opacity > 0 && bg.Opacity < 1 {
+			bg.Opacity = math.Min(1, bg.Opacity/group)
+		}
+	}
+	for j := range f.Rects {
+		r := &f.Rects[j]
+		r.Color = webUnbakeOpacityColor(r.Color, group)
+	}
+	for j := range f.Images {
+		im := &f.Images[j]
+		if im.Opacity > 0 && im.Opacity < 1 {
+			im.Opacity = math.Min(1, im.Opacity/group)
+		}
+	}
+	for j := range f.Rows {
+		row := &f.Rows[j]
+		for k := range row.Runs {
+			run := &row.Runs[k]
+			run.Color = webUnbakeOpacityColor(run.Color, group)
+			if run.HasDecorationColor {
+				run.DecorationColor = webUnbakeOpacityColor(run.DecorationColor, group)
+			}
+			if run.HasShadowColor {
+				run.ShadowColor = webUnbakeOpacityColor(run.ShadowColor, group)
+			}
+			if run.HasBg {
+				run.Bg = webUnbakeOpacityColor(run.Bg, group)
+			}
+		}
+	}
 }
 
 // webNewContainerSizes seeds each container from the page's real content width.
@@ -15877,7 +16144,11 @@ type webLayouter struct {
 	// constraintSkip is the ancestor box prefix already resolved by the
 	// parent flex/grid layout before this item's sublayout was measured.
 	constraintSkip int
-	fontAt         func(float64) *ttf.Font
+	// columnDone marks the multi-column containers this pass already laid
+	// out, so a column's own sublayout does not columnize them a second time
+	// (layoutBlockColumns). It is shared with the sublayouts that pass makes.
+	columnDone map[int]bool
+	fontAt     func(float64) *ttf.Font
 	// exactSurfaces turns off the hair of bleed a block's surface and border
 	// carry, so a float paints exactly on its layout box (layoutFloatGroup).
 	exactSurfaces bool
@@ -16569,6 +16840,33 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			previousMarginBot = block.MarginBot
 			continue
 		}
+		// A multi-column container (column-count / column-width) flows its
+		// children into balanced columns (webpage_flow.go). A flex or grid
+		// item's blocks keep their own pass, and a floated subtree is measured
+		// as one block.
+		if block.FlexGroup == 0 && len(block.FloatBlocks) == 0 {
+			if spec, ok := l.columnSpecAt(blocks, i); ok && spec.end > i+1 && !l.columnDone[spec.id] {
+				if l.columnDone == nil {
+					l.columnDone = make(map[int]bool, 4)
+				}
+				l.columnDone[spec.id] = true
+				lead := block.MarginTop
+				if previousMarginBot > lead {
+					lead = previousMarginBot
+				}
+				if len(layout.Rows) > 0 {
+					skipRows(marginRows(lead))
+				}
+				// The container's own width and padding set the band; its
+				// columns then sit beside the floats around it, as a block
+				// formatting context does.
+				groupPadX, groupW := besideFloats(padX, contentW, 0)
+				l.layoutBlockColumns(blocks[i:spec.end], spec, groupPadX, groupW)
+				previousMarginBot = 0
+				i = spec.end - 1
+				continue
+			}
+		}
 		// A run of blocks tagged with one flex group is that container's
 		// items. In a row they become side-by-side columns; in a column they
 		// are ordinary blocks separated by the container's gap.
@@ -16737,7 +17035,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		if boxInset > 0 {
 			// The margin keeps the reader's row rounding; the box's padding and
 			// border do not, so the box lands where CSS puts it.
-			advanceExact(int32(math.Round(gap*baseSize/16))-gapRows*rowH+boxInset)
+			advanceExact(int32(math.Round(gap*baseSize/16)) - gapRows*rowH + boxInset)
 		}
 		previousMarginBot = math.Max(0, block.MarginBot-block.Style.PadBot)
 		// `clear` moves the block below the floats it names instead of letting
@@ -17720,6 +18018,8 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 						HasBg:               run.Style.HasBg && (!block.HasBg || boxW > 0 || run.Style.Background != block.Background),
 						Bg:                  run.Style.Background,
 						Control:             run.Style.Control,
+						TapControl:          run.TapControl,
+						PointerEventsNone:   run.Style.PointerEventsNone,
 						BoxW:                boxW, BoxH: boxH,
 						// color: transparent keeps the words' room and paints none.
 						Invisible:      run.Style.Invisible || (run.Style.HasColor && run.Style.Color.A == 0 && run.Style.Control == nil),
@@ -18171,6 +18471,48 @@ func (l *webLayouter) tagPaints(box int, inner bool, rectStart, bgStart int) {
 	}
 }
 
+// collectWebImageLinks turns the pictures an anchor wraps into link hits: a
+// logo, a thumbnail or an icon whose link is only the image has no text run to
+// carry the href, and used to draw as a picture nothing could open. A picture
+// inside a link that also draws text stays on the text's stop, so one link is
+// still one stop.
+func collectWebImageLinks(layout *webLayout, seen map[string]bool) []webLinkHit {
+	if layout == nil || layout.RowH <= 0 || len(layout.Images) == 0 || len(layout.Rows) == 0 {
+		return nil
+	}
+	var hits []webLinkHit
+	for _, im := range layout.Images {
+		href := strings.TrimSpace(im.Href)
+		if im.Lifted || im.Invisible || im.PointerEventsNone || !webHrefFollowable(href) || seen[href] {
+			continue
+		}
+		if im.Rect.W <= 0 || im.Rect.H <= 0 {
+			continue
+		}
+		seen[href] = true
+		row := int(im.Rect.Y / layout.RowH)
+		if row < 0 {
+			row = 0
+		}
+		if row >= len(layout.Rows) {
+			row = len(layout.Rows) - 1
+		}
+		label := strings.TrimSpace(im.Alt)
+		if label == "" {
+			label = "Image link"
+		}
+		hits = append(hits, webLinkHit{
+			Row:  row,
+			X:    im.Rect.X,
+			W:    im.Rect.W,
+			Box:  im.Rect,
+			Href: href,
+			Text: label,
+		})
+	}
+	return hits
+}
+
 // webHrefFollowable reports whether an anchor target is worth a cursor stop:
 // http, https or a relative path. In-page anchors and non-web schemes
 // (javascript:, mailto:, data:, file:) are not pages the browser can open.
@@ -18193,17 +18535,22 @@ func webHrefFollowable(href string) bool {
 // A link that wraps across rows, or a nav entry repeated in the header and the
 // footer, appears once; walking it with the D-pad would otherwise stop twice
 // on the same place. In-page anchors have nothing to fetch and are skipped.
-// collectWebControls finds the form controls a page drew. A control is one run
-// or a few adjacent runs sharing the same *webControl, so it is grouped exactly
-// the way a link's runs are, and it becomes the same kind of hit: the browser
-// outlines it, walks it with the D-pad and activates it.
+// collectWebControls finds the controls a page drew. A control is one run or a
+// few adjacent runs sharing the same *webControl, so it is grouped exactly the
+// way a link's runs are, and it becomes the same kind of hit: the browser
+// outlines it, walks it with the D-pad and activates it. A <label>'s words are
+// grouped with the field they name (webRun.TapControl), so the label is the
+// tap target the box is, exactly as in a browser.
 func collectWebControls(layout *webLayout) []webLinkHit {
 	var hits []webLinkHit
 	for rowIdx := 0; rowIdx < len(layout.Rows); rowIdx++ {
 		row := layout.Rows[rowIdx]
 		for i := 0; i < len(row.Runs); {
 			ctrl := row.Runs[i].Control
-			if ctrl == nil || row.Runs[i].Font == nil {
+			if ctrl == nil {
+				ctrl = row.Runs[i].TapControl
+			}
+			if ctrl == nil || row.Runs[i].Font == nil || row.Runs[i].PointerEventsNone {
 				i++
 				continue
 			}
@@ -18213,7 +18560,11 @@ func collectWebControls(layout *webLayout) []webLinkHit {
 			j := i
 			for ; j < len(row.Runs); j++ {
 				cur := row.Runs[j]
-				if cur.Control != ctrl || cur.Font == nil {
+				curCtrl := cur.Control
+				if curCtrl == nil {
+					curCtrl = cur.TapControl
+				}
+				if curCtrl != ctrl || cur.Font == nil || cur.PointerEventsNone {
 					break
 				}
 				w, _, err := cur.Font.SizeUTF8(cur.Text)
@@ -18229,29 +18580,56 @@ func collectWebControls(layout *webLayout) []webLinkHit {
 				j = i + 1
 			}
 			hit := webLinkHit{Row: rowIdx, X: startX, W: endX - startX, Text: strings.TrimSpace(label), Control: ctrl}
-			run := row.Runs[i]
-			// The control is drawn VerticalOffset below its row (a field in a
-			// centred flex item, a grid track's edge); so is its target.
-			y := row.Y + run.VerticalOffset
-			if run.BoxW > 0 && run.BoxH > 0 {
-				hit.W = run.BoxW
-				hit.Box = sdl.Rect{X: run.X, Y: y, W: run.BoxW, H: run.BoxH}
-			} else if run.Font != nil {
-				// A submit button draws its label as ordinary text and has no
-				// control frame of its own. Its hit box was left at 0×0, so the
-				// D-pad could focus the button but not touch it. Use the measured
-				// run as the hit target, just like a link uses its own extent,
-				// with the button's padding and border round it.
-				if w, h, err := run.Font.SizeUTF8(run.Text); err == nil && w > 0 && h > 0 {
-					hit.Box = sdl.Rect{X: run.X, Y: y, W: int32(w), H: int32(h)}
-					if c := run.Chip; c != nil {
-						hit.Box.X -= run.ChipLead
-						hit.Box.W += run.ChipLead + run.ChipTrail
-						hit.Box.Y -= c.padT
-						hit.Box.H += c.padT + c.padB
-						hit.X, hit.W = hit.Box.X, hit.Box.W
-					}
+			// The tap target is everything that activates the control: its own
+			// box where it draws one, plus the extent of the words that do it
+			// too — a <label>'s text beside the box it ticks, a field's prompt
+			// — unioned, so touching either works as it does in a browser. A
+			// control is drawn VerticalOffset below its row (a field in a
+			// centred flex item, a grid track's edge), and so is its target.
+			var box sdl.Rect
+			hasBox := false
+			addBox := func(r sdl.Rect) {
+				if r.W <= 0 || r.H <= 0 {
+					return
 				}
+				if !hasBox {
+					box, hasBox = r, true
+					return
+				}
+				x0, y0 := min(box.X, r.X), min(box.Y, r.Y)
+				x1, y1 := max(box.X+box.W, r.X+r.W), max(box.Y+box.H, r.Y+r.H)
+				box = sdl.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+			}
+			for k := i; k < j; k++ {
+				cur := row.Runs[k]
+				y := row.Y + cur.VerticalOffset
+				if cur.BoxW > 0 && cur.BoxH > 0 {
+					addBox(sdl.Rect{X: cur.X, Y: y, W: cur.BoxW, H: cur.BoxH})
+					continue
+				}
+				// A submit button draws its label as ordinary text and has no
+				// control frame of its own, and a label's words are plain text
+				// beside the box they tick: measure the run, with the button's
+				// padding and border round it.
+				if cur.Font == nil {
+					continue
+				}
+				w, h, err := cur.Font.SizeUTF8(cur.Text)
+				if err != nil || w <= 0 || h <= 0 {
+					continue
+				}
+				r := sdl.Rect{X: cur.X, Y: y, W: int32(w), H: int32(h)}
+				if c := cur.Chip; c != nil {
+					r.X -= cur.ChipLead
+					r.W += cur.ChipLead + cur.ChipTrail
+					r.Y -= c.padT
+					r.H += c.padT + c.padB
+				}
+				addBox(r)
+			}
+			if hasBox {
+				hit.Box = box
+				hit.X, hit.W = box.X, box.W
 			}
 			hits = append(hits, hit)
 			i = j
@@ -18270,7 +18648,7 @@ func collectWebLinks(layout *webLayout) []webLinkHit {
 		row := layout.Rows[rowIdx]
 		for i := 0; i < len(row.Runs); {
 			run := row.Runs[i]
-			if run.Font == nil || !webHrefFollowable(run.Href) {
+			if run.Font == nil || run.PointerEventsNone || !webHrefFollowable(run.Href) {
 				i++
 				continue
 			}

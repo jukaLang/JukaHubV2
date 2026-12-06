@@ -39,5 +39,14 @@ extractor drops because the handheld's Linux build does not compile it (the
 core's Disable Mipmapping is macOS-only), so a write for it would be a line no
 core reads.
 
+One option takes its *values* from the architecture: Dolphin's Main.Core CPU
+Core is `#if defined(_M_X86_64)` JIT64, `_M_ARM_32` none, `_M_ARM_64` JITARM64
+(default), `#else` the cached interpreter. Every handheld this app installs a
+core on is aarch64, so the extractor resolves that branch (`arch_macros`) and
+the file declares `0`, `4`, `5` with `4` as the default — not the union with
+JIT64's `1`, which an aarch64 core does not accept, and not the interpreter
+list alone, which would make the app's own JIT write look undeclared.
+`TestDolphinDeclarationsCarryTheAarch64JIT` fails if it regresses.
+
 Only the declarations are stored, not the cores' sources: the JSON names the
 repository, commit and file for each table, and the extractor is the recipe.

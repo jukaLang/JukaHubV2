@@ -460,6 +460,19 @@ func trophyOverlayActive() bool {
 	return trophyShow.active || trophyConfettiAlive() > 0
 }
 
+// trophyDismiss puts the card and its confetti away without opening the room.
+// The screenshot tour uses it so a still is the page underneath, not a
+// celebration that happened to be earned by the action being photographed.
+// Render thread.
+func trophyDismiss() {
+	trophyShow.active = false
+	trophyShow.card = sdl.Rect{}
+	for i := range trophyConfetti.pieces {
+		trophyConfetti.pieces[i].alive = false
+	}
+	trophyConfetti.live = 0
+}
+
 // trophyCardClick takes a tap or click on the card on screen: the card ends
 // and the trophy room opens, so a trophy just earned is one touch from the
 // whole collection. main.go asks after the modal panels, the Start menu and the

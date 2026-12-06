@@ -48,9 +48,12 @@ type webVideoPos struct {
 	ObjectFit      int
 	ObjectPosition string
 	Invisible      bool
-	Clip           sdl.Rect
-	HasClip        bool
-	Opacity        float64
+	// PointerEventsNone marks a card taps pass through (pointer-events: none
+	// on it or on an ancestor).
+	PointerEventsNone bool
+	Clip              sdl.Rect
+	HasClip           bool
+	Opacity           float64
 	// Boxes is the box chain the play card was laid out in: the relatively
 	// positioned element a card belongs to is found from it, so a lifted
 	// element can paint the card with itself (webLiftPositioned).
@@ -436,15 +439,16 @@ func (l *webLayouter) layoutVideo(b webBlock, padX, contentW int32) {
 		x = padX
 	}
 	layout.Videos = append(layout.Videos, webVideoPos{
-		Src:            b.VideoSrc,
-		Title:          b.VideoTitle,
-		Thumb:          b.VideoThumb,
-		Rect:           sdl.Rect{X: x, Y: l.baseY + idx*rowH, W: w, H: h},
-		ObjectFit:      b.Style.ObjectFit,
-		ObjectPosition: b.Style.ObjectPosition,
-		Invisible:      b.Style.Invisible,
-		Opacity:        webPaintOpacity(b.Style),
-		Boxes:          append([]int(nil), b.Boxes...),
+		Src:               b.VideoSrc,
+		Title:             b.VideoTitle,
+		Thumb:             b.VideoThumb,
+		Rect:              sdl.Rect{X: x, Y: l.baseY + idx*rowH, W: w, H: h},
+		ObjectFit:         b.Style.ObjectFit,
+		ObjectPosition:    b.Style.ObjectPosition,
+		Invisible:         b.Style.Invisible,
+		PointerEventsNone: b.Style.PointerEventsNone,
+		Opacity:           webPaintOpacity(b.Style),
+		Boxes:             append([]int(nil), b.Boxes...),
 	})
 	for i := int32(0); i < slots && len(layout.Rows) < webMaxRows; i++ {
 		layout.Rows = append(layout.Rows, webRow{Y: l.baseY + (idx+i)*rowH})
@@ -461,6 +465,9 @@ func collectWebVideoLinks(layout *webLayout) []webLinkHit {
 	}
 	out := make([]webLinkHit, 0, len(layout.Videos))
 	for _, v := range layout.Videos {
+		if v.PointerEventsNone {
+			continue
+		}
 		title := strings.TrimSpace(v.Title)
 		if title == "" {
 			title = "Play video"

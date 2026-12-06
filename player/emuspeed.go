@@ -1265,6 +1265,19 @@ const (
 // ps2CycleSkipRates is the row's order, the core's own values.
 var ps2CycleSkipRates = []string{ps2CycleSkipOff, "mild", "moderate", "maximum"}
 
+// ps2CycleSkipForLevel names the table's value for a frameskip level: 0 is
+// disabled, 1 mild, 2 moderate, 3 maximum (the governor's scale). A level
+// past the table gets the core's maximum.
+func ps2CycleSkipForLevel(level int) string {
+	if level <= 0 {
+		return ps2CycleSkipOff
+	}
+	if level >= len(ps2CycleSkipRates) {
+		return ps2CycleSkipRates[len(ps2CycleSkipRates)-1]
+	}
+	return ps2CycleSkipRates[level]
+}
+
 // ps2CycleSkipFrom reads the setting: disabled when unset or unknown.
 func ps2CycleSkipFrom(c *Config) string {
 	if c != nil {
@@ -1304,14 +1317,18 @@ func ps2CPUTradesPrepare(launcher string, game libraryGame) {
 		return
 	}
 	cycleSkip := ps2CycleSkipValue(appConfig)
-	// A game whose own measured runs were late gets the gentlest cycle skip
-	// for this launch. An explicit rate is the player's and is never replaced,
+	// A game whose own measured runs were late gets the cycle skip its shortfall
+	// asks for — mild for a dip, up to maximum for a game far below its rate —
+	// for this launch. An explicit value is the player's and is never replaced,
 	// "Emulators' own" is left alone, and a crash retry keeps the core's own
 	// timing (ps2AccuratePrepare would put it back anyway).
 	if len(cycleSkip) == 0 && emuSpeedLevelFor(appConfig, ps2SystemName) != emuSpeedOwn &&
-		!ps2AccurateChosen(game.Path) && frameskipAutoEngaged(game.Path) {
-		cycleSkip = []raScopeValue{{Key: "armsx2_ee_cycle_skip", Value: frameskipAutoPS2Value}}
-		logInfo("emulation", "PS2 CPU trades: %s measured below full speed; mild cycle skip for this launch", game.Title)
+		!ps2AccurateChosen(game.Path) {
+		if level := frameskipAutoLevel(game.Path); level > 0 {
+			value := ps2CycleSkipForLevel(level)
+			cycleSkip = []raScopeValue{{Key: "armsx2_ee_cycle_skip", Value: value}}
+			logInfo("emulation", "PS2 CPU trades: %s measured below full speed; %s cycle skip for this launch", game.Title, value)
+		}
 	}
 	values := append(ps2EEClockValue(appConfig), cycleSkip...)
 	if len(values) == 0 {
@@ -1343,11 +1360,11 @@ func ps2CycleSkipSettingsRow() setRow {
 			if rate := ps2CycleSkipFrom(c); rate != ps2CycleSkipOff {
 				return rate + " · the emulated EE skips cycles when it falls behind: faster, and a VU-timed game can break"
 			}
-			return "Off · ARMSX2's own cycle skip · the PS2 has no frameskip, this is its nearest trade"
+			return "Off · ARMSX2's own cycle skip · the PS2 has no frameskip; a game measured far below its rate gets it, up to Maximum"
 		},
 		Options: func(*Config) []setOption {
 			return []setOption{
-				{Value: ps2CycleSkipOff, Label: "Off", Note: "ARMSX2's own setting: nothing changes, and no game is affected"},
+				{Value: ps2CycleSkipOff, Label: "Off", Note: "ARMSX2's own setting: nothing changes by hand; a game JukaHub measures far below its rate still gets up to Maximum on its next start"},
 				{Value: "mild", Label: "Mild", Note: "A few emulated EE cycles skipped: the smallest gain, for a game that only dips in busy scenes"},
 				{Value: "moderate", Label: "Moderate", Note: "More cycles skipped: a bigger gain in VU-bound games, and more chance of a timing glitch"},
 				{Value: "maximum", Label: "Maximum", Note: "The most the core skips: the biggest gain, and ARMSX2 warns it can break games and misreport the FPS"},

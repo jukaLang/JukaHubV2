@@ -29,6 +29,12 @@ package main
 //     gameDiagLaunch.exited). Threaded video turns that estimate off, and
 //     RetroArch gives none before 4096 frames.
 //
+// The governor's own probe (frameskip_auto.go) reads the same command port a
+// third way: while a core plays, RetroArch polls the port once per emulated
+// frame, so the pace of GET_STATUS answers is the game's frame pace without
+// any framebuffer. It is quiet, needs no look, and feeds only the frameskip
+// decision; its reading is kept under its own key.
+//
 // Full speed is 97 % of the game's rate (50 for a PAL release of a home
 // console that showed no more than that and for the Virtual Boy, else 60) or
 // better; a reading over
@@ -45,6 +51,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -85,6 +92,19 @@ const (
 	shaderSpeedLogNeeds = 80 * time.Second
 	// shaderSpeedLogTail is how much of the end of RetroArch's log is read.
 	shaderSpeedLogTail = 64 << 10
+	// shaderSpeedPingWant is the play a command-port reading covers, and
+	// shaderSpeedPingMax the longest one sample may take. While a core plays,
+	// RetroArch polls its command interfaces once per emulated frame (inside
+	// input_driver_poll, which runloop.c's core_run reaches every frame), so a
+	// GET_STATUS sent then is answered on the next frame: the replies' pace is
+	// the game's frame pace. At 2.39 FPS four replies take about 1.7 s; at 60
+	// FPS a second holds sixty. shaderSpeedPingWait is longer than a frame at
+	// the slowest rate the probe is useful at, and shaderSpeedPingIdle keeps a
+	// paused or loading game from being asked four times a second.
+	shaderSpeedPingWant = time.Second
+	shaderSpeedPingMax  = 12 * time.Second
+	shaderSpeedPingWait = 4 * time.Second
+	shaderSpeedPingIdle = 250 * time.Millisecond
 	// The verdict's shares of the game's rate: full speed from 97 %, and
 	// past 110 % of the 60 Hz the screens run at it is fast-forward (or a
 	// faster screen), not the game.
@@ -110,8 +130,10 @@ type shaderSpeedResult struct {
 	Available bool      `json:"available"`
 	Reason    string    `json:"reason,omitempty"`
 	// Method is how the reading was taken: "frames" (page flips counted while
-	// the game was played) or "log" (RetroArch's own average); Deviation is a
-	// log reading's frame time deviation, per cent. Older entries have neither.
+	// the game was played), "ping" (the pace of RetroArch's command-port
+	// answers, the governor's own probe) or "log" (RetroArch's own average);
+	// Deviation is a log reading's frame time deviation, per cent. Older
+	// entries have neither.
 	Method    string  `json:"method,omitempty"`
 	Deviation float64 `json:"deviation,omitempty"`
 }
@@ -121,12 +143,21 @@ type shaderSpeedRun struct {
 	gen      uint64
 	rom      string
 	mode     string
-	port     int // RetroArch's command port; 0 when frames cannot be counted
+	port     int // RetroArch's command port; 0 when it could not be scoped on
 	launchAt time.Time
 	// end gets the launch's RetroArch log once the game is gone.
 	end chan string
+	// done is closed when the run's goroutine returns (a probe's test waits
+	// for it before the timing knobs go back).
+	done chan struct{}
 	// measuring is true until the launch has its result (the store's lock).
 	measuring bool
+	// key is where the result is kept in data/shader-speed.json: the ROM path,
+	// or the frameskip governor's own key for its probe.
+	key string
+	// quiet keeps a probe's result out of the toasts: it is not a look, and
+	// the player did not ask for a verdict.
+	quiet bool
 }
 
 var shaderSpeedPath = func() string {
@@ -148,6 +179,15 @@ var shaderSpeedStore struct {
 	values  map[string]shaderSpeedResult
 	active  *shaderSpeedRun
 }
+
+// shaderSpeedProbeStart and shaderSpeedProbeEvery time the governor's own
+// probe: the first sample after the launch has loaded and settled, then one
+// every ten seconds, so the reading the next launch uses is the last one the
+// session gave (a loading screen's 60 FPS is replaced by the game's own rate).
+var (
+	shaderSpeedProbeStart = shaderSpeedSkipStart + shaderSpeedSettle
+	shaderSpeedProbeEvery = 10 * time.Second
+)
 
 // shaderSpeedWriteMu keeps the file writes in order, outside the store's lock.
 var shaderSpeedWriteMu sync.Mutex
@@ -210,15 +250,42 @@ func shaderSpeedPeek(rom, mode string) (r shaderSpeedResult, ok, measuring bool)
 	if a := shaderSpeedStore.active; a != nil && a.measuring && a.rom == rom && a.mode == mode {
 		measuring = true
 	}
-	if !shaderSpeedStore.loaded {
-		if !shaderSpeedStore.loading {
-			shaderSpeedStore.loading = true
-			go shaderSpeedEnsureLoaded()
-		}
+	if !shaderSpeedLoadedLocked() {
 		return r, false, measuring
 	}
 	r, ok = shaderSpeedStore.values[rom]
 	return r, ok && r.Mode == mode, measuring
+}
+
+// shaderSpeedCached is a game's stored result from the in-memory store, never
+// the card: the launch hooks that ask run on the main thread. It starts the
+// store's one load (a goroutine) when that has not run yet, so the next launch
+// has the reading; ok is false until then.
+func shaderSpeedCached(rom string) (shaderSpeedResult, bool) {
+	rom = strings.TrimSpace(rom)
+	if rom == "" {
+		return shaderSpeedResult{}, false
+	}
+	shaderSpeedStore.Lock()
+	defer shaderSpeedStore.Unlock()
+	if !shaderSpeedLoadedLocked() {
+		return shaderSpeedResult{}, false
+	}
+	r, ok := shaderSpeedStore.values[rom]
+	return r, ok
+}
+
+// shaderSpeedLoadedLocked reports whether the results are in the store, and
+// starts its one load (a goroutine) when they are not. The store's lock.
+func shaderSpeedLoadedLocked() bool {
+	if shaderSpeedStore.loaded {
+		return true
+	}
+	if !shaderSpeedStore.loading {
+		shaderSpeedStore.loading = true
+		go shaderSpeedEnsureLoaded()
+	}
+	return false
 }
 
 // shaderSpeedPrev is the stored result for rom with this look. Off the main
@@ -396,29 +463,56 @@ func prepareShaderSpeedCheck(launcher, rom string) {
 	if !videoFilterIsLook(mode) || !retroArchLauncher(launcher) {
 		return
 	}
+	shaderSpeedStart(rom, mode, scopeRetroArchCommandPort(launcher, false))
+}
+
+// scopeRetroArchCommandPort scopes RetroArch's command interface on for this
+// launch and returns its port; 0 when no RetroArch config could be written, or
+// when the look's page-flip counter has no framebuffer to read. forProbe asks
+// for the port for the governor's own command-port probe, which needs no
+// framebuffer (ARMSX2's Vulkan output on a KMS/DRM panel has none to pan).
+func scopeRetroArchCommandPort(launcher string, forProbe bool) int {
+	if !forProbe && !shaderSpeedFramesPossible() {
+		return 0
+	}
 	port := 0
-	if shaderSpeedFramesPossible() {
-		for _, path := range raScopeTargets(raLaunchCandidates(launcher, savestateResumeCandidates())) {
-			if _, err := raScopeApply(path, []raScopeValue{{Key: "network_cmd_enable", Value: "true"}}); err != nil {
-				continue
-			}
-			if port == 0 {
-				if raw, err := os.ReadFile(path); err == nil {
-					port = networkCmdPort(string(raw))
-				}
+	for _, path := range raScopeTargets(raLaunchCandidates(launcher, savestateResumeCandidates())) {
+		if _, err := raScopeApply(path, []raScopeValue{{Key: "network_cmd_enable", Value: "true"}}); err != nil {
+			continue
+		}
+		if port == 0 {
+			if raw, err := os.ReadFile(path); err == nil {
+				port = networkCmdPort(string(raw))
 			}
 		}
 	}
-	shaderSpeedStart(rom, mode, port)
+	return port
 }
 
 func shaderSpeedStart(rom, mode string, port int) {
-	run := &shaderSpeedRun{rom: rom, mode: mode, port: port, launchAt: time.Now(), end: make(chan string, 1), measuring: true}
+	shaderSpeedStartKey(rom, rom, mode, port, false)
+}
+
+// shaderSpeedNewRun is one launch's check: rom is the game, key where its
+// result is kept, mode what the run is called.
+func shaderSpeedNewRun(rom, key, mode string, port int, quiet bool) *shaderSpeedRun {
+	return &shaderSpeedRun{rom: rom, key: key, mode: mode, port: port, quiet: quiet, launchAt: time.Now(), end: make(chan string, 1), done: make(chan struct{}), measuring: true}
+}
+
+// shaderSpeedStartKey starts a check whose result is kept under key (the ROM
+// path for a look; frameskipProbeKey for the governor's own count) and, with
+// quiet, without a toast.
+func shaderSpeedStartKey(rom, key, mode string, port int, quiet bool) {
+	run := shaderSpeedNewRun(rom, key, mode, port, quiet)
 	shaderSpeedStore.Lock()
 	shaderSpeedStore.gen++
 	run.gen = shaderSpeedStore.gen
 	shaderSpeedStore.active = run
 	shaderSpeedStore.Unlock()
+	if quiet && mode == frameskipProbeMode {
+		go shaderSpeedWatchProbe(run)
+		return
+	}
 	go shaderSpeedWatch(run)
 }
 
@@ -449,7 +543,7 @@ func shaderSpeedDone(run *shaderSpeedRun) {
 // shaderSpeedGameEnded is gamediag.go's hook (gameDiagLaunch.exited, on the
 // reaper goroutine once the game's process group is gone): the launch of rom
 // that started at started is over, and logPath is its RetroArch log ("" when
-// none was set up). A port, a game without a look and an older launch of the
+// none was set up). A launch this check did not start and an older launch of the
 // same game are no one's.
 func shaderSpeedGameEnded(rom, logPath string, started time.Time) {
 	shaderSpeedStore.Lock()
@@ -475,12 +569,13 @@ func shaderSpeedGameEnded(rom, logPath string, started time.Time) {
 // count while the game plays, then RetroArch's log if the count gave nothing,
 // then the result and the notice.
 func shaderSpeedWatch(run *shaderSpeedRun) {
+	defer close(run.done)
 	defer func() {
 		if r := recover(); r != nil {
 			logWarn("shader", "the speed check stopped: %v", r)
 		}
 	}()
-	prev, hadPrev := shaderSpeedPrev(run.rom, run.mode)
+	prev, hadPrev := shaderSpeedPrev(run.key, run.mode)
 	guess := shaderSpeedTarget(run.rom)
 	fr := &shaderSpeedFrames{run: run, guess: guess, on: run.port > 0, freezes: shaderSpeedFreezes.Load()}
 	defer fr.stop()
@@ -559,7 +654,7 @@ watch:
 	if fr.result == nil {
 		// A launch that gave nothing keeps the reading an earlier one gave.
 		if result.Available || !hadPrev || !prev.Available {
-			shaderSpeedSave(run.rom, result)
+			shaderSpeedSave(run.key, result)
 		}
 	}
 	shaderSpeedDone(run)
@@ -570,9 +665,142 @@ watch:
 	if fr.result == nil {
 		logInfo("shader", "%s with %s: %.1f of %.0f FPS (%s)", filepath.Base(run.rom), run.mode, result.FPS, result.Target, result.Method)
 	}
-	if !hadPrev || !prev.Available || shaderSpeedFull(prev) != shaderSpeedFull(result) {
+	if !run.quiet && (!hadPrev || !prev.Available || shaderSpeedFull(prev) != shaderSpeedFull(result)) {
 		shaderSpeedNotify(run.gen, shaderSpeedNotice(run.mode, result))
 	}
+}
+
+// shaderSpeedWatchProbe is the governor's own measurement (prepareFrameskipProbe):
+// it asks RetroArch's command port for its pace while the game plays and keeps
+// the result under the probe's key. It never raises a toast — the player did
+// not ask for a look's verdict — and it samples again every
+// shaderSpeedProbeEvery seconds, so a loading screen's rate is replaced by the
+// game's. The exit log is still frameskipAutoMeasure's fallback: a probe that
+// gets no answer writes nothing. Its own goroutine; the frameskip probe's
+// tests wait on run.done.
+func shaderSpeedWatchProbe(run *shaderSpeedRun) {
+	defer close(run.done)
+	defer func() {
+		if r := recover(); r != nil {
+			logWarn("shader", "the frameskip probe stopped: %v", r)
+		}
+	}()
+	if run.port <= 0 {
+		shaderSpeedDone(run)
+		return
+	}
+	guess := shaderSpeedTarget(run.rom)
+	failed := false
+	next := run.launchAt.Add(shaderSpeedProbeStart)
+	ticker := time.NewTicker(shaderSpeedTick)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-run.end:
+			shaderSpeedDone(run)
+			return
+		case <-ticker.C:
+		}
+		if !shaderSpeedCurrent(run.gen) {
+			return
+		}
+		if time.Since(run.launchAt) > shaderSpeedFramesMax {
+			shaderSpeedDone(run)
+			return
+		}
+		if time.Now().Before(next) {
+			continue
+		}
+		// The game must own the screen: a launch still loading, JukaHub's
+		// in-game menu, an alarm or the sleep would answer at the display's
+		// rate, not the game's.
+		if !gameScreenSuspended() || shaderSpeedHeld() {
+			next = time.Now().Add(shaderSpeedTick)
+			continue
+		}
+		fps, err := shaderSpeedPingFPS(run.port)
+		if !shaderSpeedCurrent(run.gen) {
+			return
+		}
+		switch {
+		case err != nil:
+			if !failed {
+				logInfo("shader", "frameskip probe: %s gave no frame pace (%v); trying again", filepath.Base(run.rom), err)
+				failed = true
+			}
+			next = time.Now().Add(shaderSpeedTick)
+		default:
+			target := shaderSpeedRateFor(guess, fps)
+			if fps > target*shaderSpeedFastShare {
+				// Fast-forward (or a screen faster than the game): the pace
+				// is not the game's, so it is no reading.
+				if !failed {
+					logInfo("shader", "frameskip probe: %s answered at %.1f FPS, faster than its %.0f FPS screen; trying again", filepath.Base(run.rom), fps, target)
+					failed = true
+				}
+				next = time.Now().Add(shaderSpeedTick)
+			} else {
+				r := shaderSpeedResult{Mode: run.mode, FPS: fps, Target: target, At: time.Now(), Available: true, Method: "ping"}
+				shaderSpeedSave(run.key, r)
+				failed = false
+				next = time.Now().Add(shaderSpeedProbeEvery)
+				logInfo("shader", "%s with %s: %.1f of %.0f FPS (command port)", filepath.Base(run.rom), run.mode, fps, target)
+			}
+		}
+	}
+}
+
+// shaderSpeedPingFPS measures the game's frame pace from the answer time of
+// RetroArch's command port. While a core plays, RetroArch calls
+// input_driver_poll once per emulated frame, and that call polls the command
+// interfaces at its end (input/input_driver.c; runloop.c's core_run is the
+// per-frame caller). A GET_STATUS sent then is answered on the next frame, so
+// the median gap between replies is the frame time. This needs no framebuffer
+// and no particular video driver: it reads ARMSX2's Vulkan output on a KMS/DRM
+// panel and a RetroArch that pans /dev/fb0 alike. It refuses a stretch that is
+// not playing or that gives fewer than three gaps.
+func shaderSpeedPingFPS(port int) (float64, error) {
+	if port <= 0 {
+		return 0, fmt.Errorf("no command port")
+	}
+	start := time.Now()
+	var last time.Time
+	gaps := make([]float64, 0, 64)
+	for {
+		if len(gaps) >= 3 && time.Since(start) >= shaderSpeedPingWant {
+			break
+		}
+		if time.Since(start) >= shaderSpeedPingMax {
+			break
+		}
+		reply, err := askRetroArchNetCmd(port, "GET_STATUS", shaderSpeedPingWait)
+		if err != nil {
+			return 0, err
+		}
+		if raStatusWord(reply) != "PLAYING" {
+			// A menu, a pause or a load: the display's 60 Hz is not the
+			// game's rate.
+			last = time.Time{}
+			time.Sleep(shaderSpeedPingIdle)
+			continue
+		}
+		now := time.Now()
+		if !last.IsZero() {
+			if d := now.Sub(last).Seconds(); d > 0 && d <= shaderSpeedPingWait.Seconds() {
+				gaps = append(gaps, d)
+			}
+		}
+		last = now
+	}
+	if len(gaps) < 3 {
+		return 0, fmt.Errorf("not enough answers while the game played")
+	}
+	sort.Float64s(gaps)
+	median := gaps[len(gaps)/2]
+	if median <= 0 {
+		return 0, fmt.Errorf("no frame time")
+	}
+	return 1 / median, nil
 }
 
 // shaderSpeedFrames is the played-frame count of one launch. The watch
@@ -697,7 +925,7 @@ func (fr *shaderSpeedFrames) tick(now time.Time) {
 		r := fr.reading()
 		fr.stop()
 		fr.result = &r
-		shaderSpeedSave(fr.run.rom, r)
+		shaderSpeedSave(fr.run.key, r)
 		shaderSpeedDone(fr.run)
 		logInfo("shader", "%s with %s: %.1f of %.0f FPS (frames)", filepath.Base(fr.run.rom), fr.run.mode, r.FPS, r.Target)
 	}

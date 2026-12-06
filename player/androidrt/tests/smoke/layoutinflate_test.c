@@ -51,6 +51,8 @@ extern int androidrt_activity_hasContentView(void);
 extern void androidrt_activity_clearContentView(void);
 extern void androidrt_activity_drawFrame(void);
 extern int androidrt_content_kind(int id);
+extern unsigned long androidrt_activity_framesDrawn(void);
+extern void *androidrt_activity_contentView(void);
 extern const char *androidrt_content_text(int id);
 
 static int failures;
@@ -70,6 +72,105 @@ static int call(ApakJObject *self, const char *name, const char *sig, ApakJValue
     if (apak_jniCallMethod(apak_jniMainEnv(), self, name, sig, args, &r) != 0) return -1;
     if (ret) *ret = r;
     return 0;
+}
+
+/* What a view's box shows: how many pixels are not the parent's background,
+ * where the drawn ones start and end, and how many are the picture's blue
+ * marker row. Rectangles are half-open: [l,r) x [t,b). */
+typedef struct {
+    int cover, minx, maxx, miny, maxy, blue;
+} BoxStats;
+static BoxStats boxStats(const uint32_t *px, int w, int l, int t, int r, int b, uint32_t bg) {
+    BoxStats s;
+    int x, y;
+    memset(&s, 0, sizeof s);
+    s.minx = s.miny = 1 << 30;
+    s.maxx = s.maxy = -1;
+    for (y = t; y < b; y++)
+        for (x = l; x < r; x++) {
+            uint32_t c = px[y * w + x];
+            if (c == bg) continue;
+            s.cover++;
+            if (x < s.minx) s.minx = x;
+            if (x > s.maxx) s.maxx = x;
+            if (y < s.miny) s.miny = y;
+            if (y > s.maxy) s.maxy = y;
+            if (c == 0xFF0000FFu) s.blue++;
+        }
+    return s;
+}
+static int nearf(float a, float b) { return a > b - 0.001f && a < b + 0.001f; }
+static int nearColor(uint32_t got, uint32_t want, int tol) {
+    int i;
+    for (i = 0; i < 32; i += 8) {
+        int d = (int)((got >> i) & 0xffu) - (int)((want >> i) & 0xffu);
+        if (d < 0) d = -d;
+        if (d > tol) return 0;
+    }
+    return 1;
+}
+static int getInt(ApakJObject *o, const char *name, int *out) {
+    ApakJValue r;
+    memset(&r, 0, sizeof r);
+    if (!o || call(o, name, "()I", NULL, &r) != 0) return 0;
+    *out = r.i;
+    return 1;
+}
+static int getFloat(ApakJObject *o, const char *name, float *out) {
+    ApakJValue r;
+    memset(&r, 0, sizeof r);
+    if (!o || call(o, name, "()F", NULL, &r) != 0) return 0;
+    *out = r.f;
+    return 1;
+}
+/* An n×n bitmap built in code: `fill` everywhere, the last row blue and the
+ * last column yellow, so where a scale type puts each edge is readable in
+ * the framebuffer. */
+static ApakJObject *newBitmap(int n, uint32_t fill) {
+    ApakJClass *cls = apak_jniFindClass("android/graphics/Bitmap");
+    ApakJValue a[3], r;
+    ApakJObject *bm;
+    int x, y;
+    memset(a, 0, sizeof a);
+    memset(&r, 0, sizeof r);
+    a[0].i = n;
+    a[1].i = n;
+    a[2].l = NULL; /* the config is not what a software bitmap holds */
+    if (!cls || apak_jniVmCallStatic(NULL, cls, "createBitmap",
+                                     "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;", a, &r) != 0)
+        return NULL;
+    bm = (ApakJObject *)r.l;
+    if (!bm) return NULL;
+    for (y = 0; y < n; y++)
+        for (x = 0; x < n; x++) {
+            ApakJValue pa[3];
+            uint32_t c = fill;
+            if (y == n - 1) c = 0xFF0000FFu;
+            if (x == n - 1) c = 0xFFFFFF00u;
+            memset(pa, 0, sizeof pa);
+            pa[0].i = x;
+            pa[1].i = y;
+            pa[2].i = (int32_t)c;
+            call(bm, "setPixel", "(III)V", pa, NULL);
+        }
+    return bm;
+}
+static ApakJObject *scaleTypeConst(const char *name) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    if (apak_jniStaticGet("android/widget/ImageView$ScaleType", name, &v) != 0) return NULL;
+    return (ApakJObject *)v.l;
+}
+static ApakJObject *scaleTypeValueOf(const char *name) {
+    ApakJClass *cls = apak_jniFindClass("android/widget/ImageView$ScaleType");
+    ApakJValue a[1], r;
+    memset(a, 0, sizeof a);
+    memset(&r, 0, sizeof r);
+    a[0].l = apak_jniNewString(name);
+    if (!cls || apak_jniVmCallStatic(NULL, cls, "valueOf",
+                                     "(Ljava/lang/String;)Landroid/widget/ImageView$ScaleType;", a, &r) != 0)
+        return NULL;
+    return (ApakJObject *)r.l;
 }
 
 /* How many pixels of a colour are inside a horizontal band. */
@@ -119,6 +220,19 @@ int main(int argc, char **argv) {
     cfg.cacheDir = "layout-data/cache";
     apak_jniInit(&cfg);
 
+    /* 1b. A class the app declares, with the hierarchy it declares. A real APK's
+     *     DEX is read into the class table with its superclass and interfaces
+     *     (apak_dexvmBind); this fixture ships no DEX, so the test states what a
+     *     dex would: androidx's AppCompatTextView is a TextView that also
+     *     implements TintableCompoundDrawablesView, and the layout names it. */
+    {
+        static const char *const ifaces[] = {"androidx/core/widget/TintableCompoundDrawablesView"};
+        void *k = apak_jniVmDeclareClass("androidx/appcompat/widget/AppCompatTextView",
+                                         "android/widget/TextView");
+        check(k != NULL && apak_jniDeclareIfaces(k, ifaces, 1) == 1,
+              "the app declares androidx's AppCompatTextView and the interface it implements", NULL);
+    }
+
     activity = apak_jniNewInstance("android/app/Activity");
     check(activity != NULL, "the app's Activity exists", NULL);
     if (!activity) return 1;
@@ -129,6 +243,32 @@ int main(int argc, char **argv) {
           "Activity.setContentView(R.layout.main) is answered", NULL);
     check(androidrt_activity_hasContentView() != 0,
           "the inflated layout became the content view", NULL);
+
+    /* 2b. The window owns a real decor tree. android.R.id.content names a content
+     *     frame inside the decor — the view androidx adopts, pads, fits system
+     *     windows and hangs its attach listener on — and the activity's content
+     *     view was added under that frame, not hung off the window directly. */
+    {
+        ApakJValue a, r;
+        void *window = NULL, *decor = NULL, *content = NULL;
+        int kids = -1;
+        memset(&a, 0, sizeof a);
+        memset(&r, 0, sizeof r);
+        if (call(activity, "getWindow", "()Landroid/view/Window;", NULL, &r) == 0) window = r.l;
+        check(window != NULL, "Activity.getWindow() answers a Window", NULL);
+        memset(&r, 0, sizeof r);
+        if (window && call(window, "getDecorView", "()Landroid/view/View;", NULL, &r) == 0) decor = r.l;
+        check(decor != NULL, "Window.getDecorView() answers the window's decor", NULL);
+        a.i = 0x01020002; /* android.R.id.content */
+        memset(&r, 0, sizeof r);
+        if (window && call(window, "findViewById", "(I)Landroid/view/View;", &a, &r) == 0) content = r.l;
+        check(content != NULL, "Window.findViewById(android.R.id.content) answers the content frame", NULL);
+        check(content != NULL && content != decor,
+              "and the content frame is a view inside the decor, not the decor itself", NULL);
+        memset(&r, 0, sizeof r);
+        if (content && call(content, "getChildCount", "()I", NULL, &r) == 0) kids = (int)r.i;
+        check(content && kids == 1, "the activity's content view sits under that content frame", NULL);
+    }
 
     /* 3. The elements became the views their tags name. */
     check(androidrt_content_kind((int)FX_ID_TITLE) == 1,
@@ -149,6 +289,38 @@ int main(int argc, char **argv) {
                   strcmp(apak_jniStringUtf((ApakJObject *)got.l), "Hello from a layout") == 0,
               "the view's getText() returns the layout's string", NULL);
     }
+
+    /* 3b. A tag a modern layout carries for a library widget. Android's own
+     * AppCompat inflater inflates <androidx.appcompat.widget.AppCompatTextView>
+     * as the framework TextView it wraps, so this runtime does the same rather
+     * than leaving a placeholder where the app's text should be. */
+    check(androidrt_content_kind((int)FX_ID_APPCOMPAT) == 1,
+          "an <androidx.appcompat.widget.AppCompatTextView> is a real TextView", NULL);
+    /* The view is the class the layout declares, not only the framework widget
+     * that stands in for its behaviour, so a caller's cast answers from the
+     * class_def androidx ships: its superclass chain and its interfaces. */
+    arg.i = (int32_t)FX_ID_APPCOMPAT;
+    if (call(activity, "findViewById", "(I)Landroid/view/View;", &arg, &ret) == 0 && ret.l) {
+        ApakJObject *declared = (ApakJObject *)ret.l;
+        const char *clsName = apak_jniClassName(apak_jniClassOf(declared));
+        check(clsName && strcmp(clsName, "androidx/appcompat/widget/AppCompatTextView") == 0,
+              "the inflated view is the class the layout declares", clsName);
+        check(apak_jniIsInstance(declared, "android/widget/TextView"),
+              "and it answers the superclass that class declares", NULL);
+        check(apak_jniIsInstance(declared, "androidx/core/widget/TintableCompoundDrawablesView"),
+              "and the interface its declared class implements", NULL);
+    } else {
+        check(0, "the inflated view is the class the layout declares", "findViewById answered null");
+    }
+    {
+        const char *text = androidrt_content_text((int)FX_ID_APPCOMPAT);
+        check(text && strcmp(text, "Hello from a layout") == 0,
+              "and its android:text resolved through resources.arsc", text ? text : "(null)");
+    }
+    arg.i = (int32_t)FX_ID_APPCOMPAT;
+    ret.l = NULL;
+    check(call(activity, "findViewById", "(I)Landroid/view/View;", &arg, &ret) == 0 && ret.l != NULL,
+          "findViewById finds the aliased widget by its android:id", NULL);
 
     /* 4. Draw it into the framebuffer and read the pixels back. */
     androidrt_activity_drawFrame();
@@ -173,6 +345,256 @@ int main(int argc, char **argv) {
                  screen, w * h);
         check(screen > w * h / 2, "the layout, not a placeholder, owns the screen", detail);
         (void)i;
+    }
+
+    /* 4b. android:alpha — the layout fades one view, and the framebuffer
+     * shows that view composited with what is behind it, not in its own
+     * colour and not replaced by the background either. Then View.setAlpha
+     * and getAlpha round-trip, out-of-range values clamp the Android way, and
+     * the drawing follows the value rather than only storing it. */
+    {
+        ApakJObject *faded = NULL;
+        int ftop = 0, fh = 0, fleft = 0;
+        arg.i = (int32_t)FX_ID_FADED;
+        ret.l = NULL;
+        check(call(activity, "findViewById", "(I)Landroid/view/View;", &arg, &ret) == 0 && ret.l != NULL,
+              "findViewById finds the view the layout fades", NULL);
+        faded = (ApakJObject *)ret.l;
+
+        {
+            float a0 = -1.0f;
+            check(faded && getFloat(faded, "getAlpha", &a0) && nearf(a0, 0.5f),
+                  "android:alpha=\".5\" in the layout reads back from getAlpha()", NULL);
+        }
+        check(faded && getInt(faded, "getTop", &ftop) && getInt(faded, "getHeight", &fh) &&
+                  getInt(faded, "getLeft", &fleft) && fh == 20,
+              "the faded view is the 20dp band the layout gave it", NULL);
+        {
+            uint32_t blended = px[(ftop + 2) * w + fleft + 1];
+            char detail[160];
+            snprintf(detail, sizeof detail, "got 0x%08X at (%d,%d)", blended, fleft + 1, ftop + 2);
+            /* 0.5 alpha of 0xFF4080C0 over the root's 0xFF102030 */
+            check(nearColor(blended, 0xFF285078u, 3) && blended != 0xFF4080C0u && blended != 0xFF102030u,
+                  "a half-transparent view is composited with what is behind it", detail);
+            check(countColor(px, w, ftop, ftop + fh, 0xFF285078u) > 200,
+                  "the whole faded band is the blend, not just one pixel", NULL);
+            check(countColor(px, w, ftop, ftop + fh, 0xFF4080C0u) == 0,
+                  "none of the band is drawn at full opacity", NULL);
+        }
+        if (faded) {
+            float a = 0.0f;
+            ApakJValue sa[1];
+            /* Android clamps: a fade that overshoots is opaque, a negative one
+             * is invisible, and getAlpha answers the clamped value. */
+            memset(sa, 0, sizeof sa);
+            sa[0].f = 2.0f;
+            call(faded, "setAlpha", "(F)V", sa, NULL);
+            check(getFloat(faded, "getAlpha", &a) && nearf(a, 1.0f),
+                  "setAlpha(2) clamps to 1 and getAlpha() answers 1", NULL);
+            androidrt_activity_drawFrame();
+            check(px[ftop * w + fleft + 1] == 0xFF4080C0u, "an opaque view draws its own colour again", NULL);
+
+            memset(sa, 0, sizeof sa);
+            sa[0].f = -0.5f;
+            call(faded, "setAlpha", "(F)V", sa, NULL);
+            check(getFloat(faded, "getAlpha", &a) && nearf(a, 0.0f),
+                  "setAlpha(-0.5) clamps to 0 and getAlpha() answers 0", NULL);
+            androidrt_activity_drawFrame();
+            check(px[ftop * w + fleft + 1] == 0xFF102030u, "a fully transparent view lets the background through", NULL);
+
+            memset(sa, 0, sizeof sa);
+            sa[0].f = 0.25f;
+            call(faded, "setAlpha", "(F)V", sa, NULL);
+            check(getFloat(faded, "getAlpha", &a) && nearf(a, 0.25f),
+                  "setAlpha(0.25) round-trips through getAlpha()", NULL);
+            memset(sa, 0, sizeof sa);
+            sa[0].f = 1.0f;
+            call(faded, "setAlpha", "(F)V", sa, NULL);
+            androidrt_activity_drawFrame();
+            check(px[ftop * w + fleft + 1] == 0xFF4080C0u,
+                  "setAlpha(1) draws the view the way the layout's opaque one was", NULL);
+        }
+    }
+
+    /* 4c. ImageView scale types. The layout names one from XML; setScaleType
+     * and getScaleType take the whole standard enum; and the drawn picture is
+     * where each scale type says it should be, read back from the pixels. The
+     * picture is an 8x8 built in code (last row blue, last column yellow), so
+     * its edges are visible: cropped means an edge is gone, letterboxed means
+     * background on one side. */
+    {
+        static const struct {
+            const char *name;
+            int ord, cover, dx, dy, dw, dh; /* ord: ScaleType's own ordinal */
+        } cases[] = {
+            {"FIT_XY", 1, 200, 0, 0, 20, 10},    {"FIT_START", 2, 100, 0, 0, 10, 10},
+            {"FIT_CENTER", 3, 100, 5, 0, 10, 10}, {"FIT_END", 4, 100, 10, 0, 10, 10},
+            {"CENTER", 5, 64, 6, 1, 8, 8},        {"CENTER_CROP", 6, 200, 0, 0, 20, 10},
+            {"MATRIX", 0, 64, 0, 0, 8, 8},
+        };
+        ApakJObject *photo = NULL, *bmp8;
+        int bl = 0, bt = 0, bw = 0, bh = 0;
+
+        arg.i = (int32_t)FX_ID_PHOTO;
+        ret.l = NULL;
+        check(call(activity, "findViewById", "(I)Landroid/view/View;", &arg, &ret) == 0 && ret.l != NULL,
+              "findViewById finds the ImageView the layout declares", NULL);
+        photo = (ApakJObject *)ret.l;
+        check(photo && getInt(photo, "getLeft", &bl) && getInt(photo, "getTop", &bt) &&
+                  getInt(photo, "getWidth", &bw) && getInt(photo, "getHeight", &bh) && bw == 20 && bh == 10,
+              "the ImageView got the 20x10 box the layout asked for", NULL);
+
+        /* the layout's own android:scaleType, before anything sets one */
+        {
+            ApakJValue got;
+            memset(&got, 0, sizeof got);
+            check(photo && call(photo, "getScaleType", "()Landroid/widget/ImageView$ScaleType;", NULL, &got) == 0 &&
+                      got.l != NULL && got.l == scaleTypeConst("CENTER_CROP"),
+                  "android:scaleType=\"centerCrop\" from the layout reads back from getScaleType()", NULL);
+        }
+
+        bmp8 = newBitmap(8, 0xFF00FF00u);
+        check(bmp8 != NULL, "a Bitmap built in code exists to scale", NULL);
+        if (photo && bmp8) {
+            for (i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+                ApakJValue sa[1], got;
+                BoxStats s;
+                char label[240], detail[200];
+                memset(sa, 0, sizeof sa);
+                sa[0].l = scaleTypeConst(cases[i].name);
+                call(photo, "setScaleType", "(Landroid/widget/ImageView$ScaleType;)V", sa, NULL);
+                memset(sa, 0, sizeof sa);
+                sa[0].l = bmp8;
+                call(photo, "setImageBitmap", "(Landroid/graphics/Bitmap;)V", sa, NULL);
+                androidrt_activity_drawFrame();
+                s = boxStats(px, w, bl, bt, bl + bw, bt + bh, 0xFF102030u);
+                /* the picture inside the box is opaque, so the parent's
+                 * background cannot show through it */
+                snprintf(label, sizeof label, "setScaleType(%s) draws the picture at +%d+%d, %dx%d",
+                         cases[i].name, cases[i].dx, cases[i].dy, cases[i].dw, cases[i].dh);
+                snprintf(detail, sizeof detail,
+                         "cover %d (want %d), x %d..%d (want %d..%d), y %d..%d (want %d..%d)", s.cover,
+                         cases[i].cover, s.minx - bl, s.maxx - bl, cases[i].dx, cases[i].dx + cases[i].dw - 1,
+                         s.miny - bt, s.maxy - bt, cases[i].dy, cases[i].dy + cases[i].dh - 1);
+                check(s.cover == cases[i].cover && s.minx == bl + cases[i].dx && s.maxx == bl + cases[i].dx + cases[i].dw - 1 &&
+                          s.miny == bt + cases[i].dy && s.maxy == bt + cases[i].dy + cases[i].dh - 1,
+                      label, detail);
+
+                memset(&got, 0, sizeof got);
+                snprintf(label, sizeof label, "getScaleType() answers %s after setScaleType()", cases[i].name);
+                check(call(photo, "getScaleType", "()Landroid/widget/ImageView$ScaleType;", NULL, &got) == 0 &&
+                          got.l == scaleTypeConst(cases[i].name),
+                      label, NULL);
+                snprintf(label, sizeof label, "and that constant's name() and ordinal() are its own");
+                {
+                    ApakJValue nm;
+                    int ord = -1, rcn;
+                    char det[160];
+                    memset(&nm, 0, sizeof nm);
+                    rcn = call((ApakJObject *)got.l, "name", "()Ljava/lang/String;", NULL, &nm);
+                    getInt((ApakJObject *)got.l, "ordinal", &ord);
+                    snprintf(det, sizeof det, "name rc %d -> %s, ordinal %d", rcn,
+                             nm.l ? apak_jniStringUtf((ApakJObject *)nm.l) : "(null)", ord);
+                    check(rcn == 0 && nm.l && strcmp(apak_jniStringUtf((ApakJObject *)nm.l), cases[i].name) == 0 &&
+                              ord == cases[i].ord,
+                          label, det);
+                }
+                if (strcmp(cases[i].name, "CENTER_CROP") == 0)
+                    check(s.blue == 0, "CENTER_CROP fills the box by cropping the picture's edges away", NULL);
+                if (strcmp(cases[i].name, "FIT_XY") == 0)
+                    check(s.blue > 0, "FIT_XY stretches the whole picture into the box", NULL);
+            }
+
+            /* The eighth constant needs a picture smaller than its view to be
+             * told apart from FIT_CENTER: it must not enlarge it. */
+            {
+                ApakJObject *small = newBitmap(4, 0xFFFF00FFu);
+                ApakJValue sa[1];
+                BoxStats s;
+                memset(sa, 0, sizeof sa);
+                sa[0].l = scaleTypeConst("CENTER_INSIDE");
+                call(photo, "setScaleType", "(Landroid/widget/ImageView$ScaleType;)V", sa, NULL);
+                memset(sa, 0, sizeof sa);
+                sa[0].l = small;
+                call(photo, "setImageBitmap", "(Landroid/graphics/Bitmap;)V", sa, NULL);
+                androidrt_activity_drawFrame();
+                s = boxStats(px, w, bl, bt, bl + bw, bt + bh, 0xFF102030u);
+                check(small != NULL && s.cover == 16 && s.minx == bl + 8 && s.maxx == bl + 11 &&
+                          s.miny == bt + 3 && s.maxy == bt + 6,
+                      "CENTER_INSIDE centres a small picture and does not enlarge it", NULL);
+            }
+
+            /* An unknown value is refused without crashing and without
+             * changing what the view had; valueOf throws as Android's does. */
+            {
+                ApakJValue na[1], got;
+                ApakJObject *kept = scaleTypeConst("CENTER_INSIDE");
+                memset(na, 0, sizeof na);
+                call(photo, "setScaleType", "(Landroid/widget/ImageView$ScaleType;)V", na, NULL);
+                memset(&got, 0, sizeof got);
+                check(call(photo, "getScaleType", "()Landroid/widget/ImageView$ScaleType;", NULL, &got) == 0 &&
+                          got.l != NULL && got.l == kept,
+                      "setScaleType(null) does not crash and keeps the previous scale type", NULL);
+            }
+            {
+                ApakJClass *cls = apak_jniFindClass("android/widget/ImageView$ScaleType");
+                ApakJValue a2[1], r2;
+                char detail[128];
+                memset(a2, 0, sizeof a2);
+                memset(&r2, 0, sizeof r2);
+                a2[0].l = apak_jniNewString("SIDEWAYS");
+                apak_jniVmCallStatic(NULL, cls, "valueOf",
+                                     "(Ljava/lang/String;)Landroid/widget/ImageView$ScaleType;", a2, &r2);
+                snprintf(detail, sizeof detail, "valueOf answered %s", r2.l ? "an object" : "null");
+                check(r2.l == NULL && apak_jniExceptionPending(apak_jniMainEnv()) != 0,
+                      "ScaleType.valueOf(\"SIDEWAYS\") throws IllegalArgumentException, as Android's does", detail);
+                apak_jniExceptionReport(apak_jniMainEnv(), "layoutinflate_test");
+                memset(&r2, 0, sizeof r2);
+                memset(a2, 0, sizeof a2);
+                a2[0].l = apak_jniNewString("FIT_END");
+                apak_jniVmCallStatic(NULL, cls, "valueOf",
+                                     "(Ljava/lang/String;)Landroid/widget/ImageView$ScaleType;", a2, &r2);
+                check(r2.l != NULL && (ApakJObject *)r2.l == scaleTypeConst("FIT_END"),
+                      "and valueOf(\"FIT_END\") answers the same constant == would", NULL);
+            }
+            /* values(): the eight constants in ordinal order — the array an
+             * app iterates or switches over — each one the very object its
+             * static field and valueOf answer with. */
+            {
+                static const char *const order[] = {"MATRIX", "FIT_XY", "FIT_START", "FIT_CENTER",
+                                                    "FIT_END", "CENTER", "CENTER_CROP", "CENTER_INSIDE"};
+                ApakJClass *cls = apak_jniFindClass("android/widget/ImageView$ScaleType");
+                ApakJValue r3;
+                int k, ok = 1, n = -1;
+                char detail[240];
+                memset(&r3, 0, sizeof r3);
+                apak_jniVmCallStatic(NULL, cls, "values", "()[Landroid/widget/ImageView$ScaleType;", NULL, &r3);
+                if (r3.l) n = apak_jniArrayCount((ApakJObject *)r3.l);
+                snprintf(detail, sizeof detail, "values() answered %d entries", n);
+                check(n == 8, "ScaleType.values() answers the eight standard constants", detail);
+                detail[0] = '\0';
+                if (n == 8) {
+                    for (k = 0; k < 8; k++) {
+                        ApakJObject *e = apak_jniArrayGet((ApakJObject *)r3.l, k);
+                        ApakJValue nm;
+                        int ord = -1;
+                        size_t before = strlen(detail);
+                        memset(&nm, 0, sizeof nm);
+                        if (!e || e != scaleTypeConst(order[k]) || e != scaleTypeValueOf(order[k])) ok = 0;
+                        if (e && (call(e, "name", "()Ljava/lang/String;", NULL, &nm) != 0 || !nm.l ||
+                                  strcmp(apak_jniStringUtf((ApakJObject *)nm.l), order[k]) != 0))
+                            ok = 0;
+                        if (e && !getInt(e, "ordinal", &ord)) ok = 0;
+                        if (ord != k) ok = 0;
+                        if (!ok && before == strlen(detail))
+                            snprintf(detail, sizeof detail, "entry %d is not %s", k, order[k]);
+                    }
+                }
+                check(n == 8 && ok,
+                      "each entry is that constant, in order: name, ordinal, static field and valueOf agree",
+                      n == 8 ? (detail[0] ? detail : NULL) : "values() did not answer eight entries");
+            }
+        }
     }
 
     /* 5. LayoutInflater.inflate(id, root, false) hands back the tree. */
@@ -255,6 +677,100 @@ int main(int argc, char **argv) {
     androidrt_activity_drawFrame();
     check(countColor(px, w, 0, h, 0xFF402020u) > 100,
           "the placeholder is what the window shows, and it says why", NULL);
+
+    /* 8. This pass's behaviours. androidx's WindowInsetsCompat reflects on
+     * android.view.WindowInsets through Object.getClass() and then through the
+     * Class's superclass and declared members; a null Class there threw inside
+     * AppCompatDelegateImpl.createSubDecor, which is what this runtime now
+     * answers with real metadata. */
+    {
+        ApakJObject *insets = apak_jniNewInstance("android/view/WindowInsets");
+        ApakJValue r;
+        memset(&r, 0, sizeof r);
+        check(insets != NULL && call(insets, "getClass", "()Ljava/lang/Class;", NULL, &r) == 0 && r.l != NULL,
+              "Object.getClass on a framework object answers its Class, not null", NULL);
+        if (insets && r.l) {
+            ApakJObject *cls = (ApakJObject *)r.l;
+            ApakJValue s, f, g;
+            memset(&s, 0, sizeof s);
+            memset(&f, 0, sizeof f);
+            memset(&g, 0, sizeof g);
+            {
+                const char *supName = NULL;
+                ApakJValue sn;
+                memset(&sn, 0, sizeof sn);
+                if (call(cls, "getSuperclass", "()Ljava/lang/Class;", NULL, &s) == 0 && s.l &&
+                    call((ApakJObject *)s.l, "getName", "()Ljava/lang/String;", NULL, &sn) == 0 && sn.l)
+                    supName = apak_jniStringUtf((ApakJObject *)sn.l);
+                check(supName && (strcmp(supName, "java/lang/Object") == 0 || strcmp(supName, "java.lang.Object") == 0),
+                      "Class.getSuperclass of a framework class is its real superclass",
+                      supName ? supName : "(null)");
+            }
+            {
+                ApakJValue a;
+                memset(&a, 0, sizeof a);
+                a.l = apak_jniNewString("mInsetLeft");
+                check(call(cls, "getDeclaredField", "(Ljava/lang/String;)Ljava/lang/reflect/Field;", &a, &f) == 0 &&
+                          f.l != NULL,
+                      "Class.getDeclaredField finds a framework class's real field", NULL);
+                if (f.l) {
+                    ApakJValue fa;
+                    memset(&fa, 0, sizeof fa);
+                    fa.l = insets;
+                    check(call((ApakJObject *)f.l, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", &fa, &g) == 0,
+                          "and Field.get reads it off the instance", NULL);
+                }
+            }
+        }
+    }
+
+    /* 9. A completed setContentView: the app's own activity, the window's
+     * content frame, and the app's root with its children inside it. */
+    {
+        ApakJObject *frameView = NULL, *rootView = NULL;
+        ApakJValue r;
+        char detail[160];
+        int kids = -1, depth = -1;
+        androidrt_activity_clearContentView();
+        arg.i = (int32_t)FX_LAYOUT_MAIN;
+        check(call(activity, "setContentView", "(I)V", &arg, NULL) == 0 && androidrt_activity_hasContentView() != 0,
+              "the activity's setContentView completed and installed its root", NULL);
+        memset(&r, 0, sizeof r);
+        if (call(activity, "getWindow", "()Landroid/view/Window;", NULL, &r) == 0 && r.l) {
+            ApakJObject *win = (ApakJObject *)r.l;
+            arg.i = 0x01020002; /* android.R.id.content */
+            memset(&r, 0, sizeof r);
+            if (call(win, "findViewById", "(I)Landroid/view/View;", &arg, &r) == 0) frameView = (ApakJObject *)r.l;
+        }
+        if (frameView) getInt(frameView, "getChildCount", &kids);
+        rootView = frameView ? (ApakJObject *)androidrt_activity_contentView() : NULL;
+        if (rootView) getInt(rootView, "getChildCount", &depth);
+        snprintf(detail, sizeof detail, "frame %s, %d child(ren); root %s, %d child(ren)",
+                 frameView ? "found" : "missing", kids, rootView ? "found" : "missing", depth);
+        check(frameView && kids == 1 && rootView && depth > 0,
+              "the activity's view tree is under android.R.id.content, with its children", detail);
+    }
+
+    /* 10. Frames were drawn with that tree: the counter moves once per draw and
+     * the frame is the layout's colours, not one cleared colour. */
+    {
+        unsigned long before = androidrt_activity_framesDrawn();
+        uint32_t *fpx;
+        int fw = 0, fh = 0, distinct = 0, i, j;
+        androidrt_activity_drawFrame();
+        androidrt_activity_drawFrame();
+        check(androidrt_activity_framesDrawn() == before + 2,
+              "the frame counter counts one frame per draw of the window", NULL);
+        fpx = androidrt_canvas_pixels(&fw, &fh);
+        for (i = 0; fpx && i < fw * fh; i += 7) {
+            int seen = 0;
+            for (j = 0; j < i; j += 7)
+                if (fpx[j] == fpx[i]) { seen = 1; break; }
+            if (!seen) distinct++;
+        }
+        check(fpx != NULL && distinct > 1,
+              "the drawn frame holds the view tree's own colours, not one cleared colour", NULL);
+    }
 
     printf("%s: %d check%s failed\n", failures ? "FAILURE" : "SUCCESS", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;

@@ -127,6 +127,28 @@ gap, not a silent promise.
   a span or a label straight inside a flex row is an item with its own
   padding, background, border and radius (the buttons, pills and badges of
   most toolbars).
+- Multi-column layout (`webpage_columns_test.go`): `column-count` (1 to 6) and
+  `column-width` (as many columns of that width as the measure holds), with
+  `column-gap` and the `columns` shorthand in either order.
+  `column-count: 1` is the ordinary flow. A container's children are balanced
+  across the columns by whole blocks — a column break falls between two
+  blocks, never inside one — and every column gets its own measure, so text,
+  lists, images, floats and nested boxes wrap and paint at the column's width.
+  The gap is the page's `column-gap`, or CSS's 1em when the page sets none;
+  the count shrinks until each column can hold a readable line (96px here),
+  and the band stays inside the container's own width, `max-width` and
+  padding, with the container's background spanning all the columns. A
+  container the reader cannot balance — one child — keeps the ordinary flow,
+  and content past the last column stacks under the band instead of being
+  dropped. `column-rule`, with its `column-rule-width`/`-style`/`-color`
+  longhands, paints a divider centred in each gutter *between* two columns at
+  the parsed width (CSS's `medium`, 3px, when none is declared) and colour
+  (currentColor by default), and nothing at the band's outer edges, nothing
+  for a band that resolved to one column and nothing for
+  `column-rule-style: none`. `column-span: all` on a child lifts it out of the
+  columns to the container's whole measure, so the siblings before and after
+  it are columnized into two separate balanced bands; `column-span: none` is
+  ordinary column flow.
 - Inline boxes (`webpage_inlinebox.go`): an inline element's horizontal
   margin, border and padding take their room before its first word and after
   its last, its background chip covers its padding and border on every side
@@ -625,6 +647,7 @@ mistaken for working CSS.
 | SVG `<text>`, `<image>`, filters, masks, clip paths, patterns, markers, dashes and `<foreignObject>`; external `<use href="sprite.svg#icon">` | Skipped; the rest of the drawing renders. |
 | non-rectangular `grid-template-areas` matrices | Accepted; named areas use the bounding box of their cells. |
 | Table row groups (`thead`/`tbody`/`tfoot`) as separate layout boxes; borders/backgrounds on `colgroup`/`col` | Rows share one table grid; column width and span are applied, but column-level borders/backgrounds are not painted. |
+| `column-fill: auto` | Read but not modelled: columns are always balanced, so an `auto` container still balances its content rather than filling each column to the band's height in turn. |
 | `list-style-image`, `list-style-position` | Markers are text only (an image marker draws the list's text marker). `list-style-position: outside` hangs the marker left of the text when the page sets the list's own start padding (Wikipedia's `ul { margin-left: 1.6em; padding: 0 }`); a list on the browser's default padding keeps the marker before the text inside its 40px gutter. A list styled `display: inline` stays in its line (Wikipedia's `.hlist.inline`). |
 | `background-clip: text` | The glyphs take the gradient's average colour; the ramp is not clipped to the letter shapes. |
 | `line-clamp` on a wrapper whose text sits in child blocks | Only the element's own lines are clamped; a clamp on a wrapper of paragraphs does not count their lines. |
