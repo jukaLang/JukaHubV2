@@ -702,9 +702,6 @@ type vcursorRun struct {
 	fill        bool
 }
 
-// vcursorRuns is the bitmap as runs, built once.
-var vcursorRuns = vcursorBuildRuns(vcursorBitmap[:])
-
 func vcursorBuildRuns(rows []string) []vcursorRun {
 	var out []vcursorRun
 	for r, line := range rows {
@@ -728,14 +725,20 @@ func vcursorBuildRuns(rows []string) []vcursorRun {
 var vcursorRects struct{ edge, fill []sdl.Rect }
 
 // vcursorRender draws the pointer on top of the finished frame, unless it is
-// dozing. The fill turns blue while A is held so a press is visible.
-func vcursorRender(renderer *sdl.Renderer) {
+// dozing. The icon and its colours come from cursoricons.go: the idle icon
+// picked in Settings, or a hand while the pointer is over a control, in the
+// chosen colour. The fill turns blue while A is held so a press is visible.
+func vcursorRender(renderer *sdl.Renderer, config *Config) {
 	if !vcursor.active || vcursor.dozing || renderer == nil {
 		return
 	}
-	x0, y0 := int32(math.Round(vcursor.x)), int32(math.Round(vcursor.y))
+	shape := cursorShownShape(config)
+	spec := cursorShapeSpec(shape)
+	pal := cursorPaletteFor(config)
+	x0 := int32(math.Round(vcursor.x)) - spec.hotX*vcursorScale
+	y0 := int32(math.Round(vcursor.y)) - spec.hotY*vcursorScale
 	edge, fill := vcursorRects.edge[:0], vcursorRects.fill[:0]
-	for _, run := range vcursorRuns {
+	for _, run := range cursorShapeRuns(shape) {
 		rc := sdl.Rect{X: x0 + run.col*vcursorScale, Y: y0 + run.row*vcursorScale, W: run.n * vcursorScale, H: vcursorScale}
 		if run.fill {
 			fill = append(fill, rc)
@@ -745,12 +748,12 @@ func vcursorRender(renderer *sdl.Renderer) {
 	}
 	vcursorRects.edge, vcursorRects.fill = edge, fill
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_NONE)
-	_ = renderer.SetDrawColor(20, 20, 24, 255)
+	_ = renderer.SetDrawColor(pal.Edge.R, pal.Edge.G, pal.Edge.B, 255)
 	_ = renderer.FillRects(edge)
 	if vcursor.pressed {
 		_ = renderer.SetDrawColor(120, 190, 255, 255)
 	} else {
-		_ = renderer.SetDrawColor(250, 250, 252, 255)
+		_ = renderer.SetDrawColor(pal.Fill.R, pal.Fill.G, pal.Fill.B, 255)
 	}
 	_ = renderer.FillRects(fill)
 }

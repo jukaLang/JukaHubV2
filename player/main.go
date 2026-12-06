@@ -890,7 +890,8 @@ func main() {
 	drmHandoffInit()
 
 	// Mouse and touch arrive in physical window pixels. The handheld canvases
-	// are scaled to their panel (notably 960x720 onto the Brick's 1024x768), so
+	// are scaled to their panel (notably the 16:9 design onto the Brick's 4:3
+	// 1024x768), so
 	// seed the inverse transform now instead of waiting for a resize event that
 	// never comes in fullscreen.
 	if ow, oh, err := renderer.GetOutputSize(); err == nil && ow > 0 && oh > 0 {
@@ -4156,10 +4157,14 @@ func main() {
 		// cheaply instead of presenting identical frames all night.
 		if ambientIsScreenOff() {
 			if ambientNeedsBlackFrame() {
-				renderer.SetDrawColor(0, 0, 0, 255)
-				renderer.Clear()
-				renderer.Present()
-				ambientMarkBlackFrameDrawn()
+				// The black frame is painted once; panelPaintFrame claims the
+				// gate and releases it around the draw (panelpaint.go).
+				panelPaintFrame(func() {
+					renderer.SetDrawColor(0, 0, 0, 255)
+					renderer.Clear()
+					renderer.Present()
+					ambientMarkBlackFrameDrawn()
+				})
 			}
 			// The dark dock is the idle screen too: its low-power state keeps
 			// following it (saver_power.go), e.g. dropping to the quiet profile
@@ -4196,6 +4201,17 @@ func main() {
 		// Switch access steps the focus on its own while the mode is on
 		// (switchaccess.go).
 		switchScanTick(config)
+		// Claim the panel before the frame's first GL work — texture teardown
+		// happens in the ticks below, before the first draw — so a sleep that
+		// parks mid-frame waits for the whole frame, not just its Present
+		// (panelpaint.go). While parked, only keys and the alarm clock run.
+		if !panelPaintBegin() {
+			powerKeyTick(config, false)
+			hwKeysTick(config, false)
+			brightnessFrameTick()
+			sdl.Delay(100)
+			continue
+		}
 		// A video whose decoder reached the end releases the player here, even
 		// when its scene is not the one on screen (the flag used to wait for a
 		// repaint of a scene the user had already left).
@@ -4254,7 +4270,9 @@ func main() {
 			// wait for a frame still run (the power key's Exit card, the
 			// brightness keys, the display probe), then the loop idles on its
 			// usual cadence; a press raised a dirty flag above and draws at
-			// once, and the 1 Hz safety redraw catches everything else.
+			// once, and the 1 Hz safety redraw catches everything else. No GL
+			// comes after this point on this path, so a sleep may park now.
+			panelPaintEnd()
 			powerKeyTick(config, false)
 			hwKeysTick(config, false)
 			brightnessFrameTick()
@@ -4416,6 +4434,7 @@ func main() {
 			if appRestartRequested.Load() {
 				// A staged update was handed to the swap helper; quit so it can
 				// replace the executable and relaunch JukaHub.
+				panelPaintEnd()
 				running = false
 				continue
 			}
@@ -4749,7 +4768,11 @@ func main() {
 			voiceOrbRender(renderer, config)
 			// The virtual cursor goes on last, after both captures, so it is on
 			// screen but never in a screenshot (virtualcursor.go).
-			vcursorRender(renderer)
+			vcursorRender(renderer, config)
+			// The busy ring beside the pointer, and the real mouse's system
+			// cursor shape (cursoricons.go). After the captures for the same
+			// reason the pointer is: never in a screenshot.
+			cursorOverlayRender(renderer, config)
 			// The accessibility magnifier draws after the captures above, so a
 			// screenshot or a shared frame is the screen and not the lens, and
 			// before the dimmer, because it copies the finished frame
@@ -4781,9 +4804,11 @@ func main() {
 		// A screen child may also have started from a queued/background action
 		// while this frame was being assembled. Never present it over the game.
 		if gameScreenSuspended() && !alarmFiringActive() && !gameAssistOverlayActive() {
+			panelPaintEnd()
 			continue
 		}
 		renderer.Present()
+		panelPaintEnd()
 		// Measured after Present, so the idle delay at the end of the loop is
 		// not counted as frame cost — and tagged with why it was drawn, so the
 		// 1 Hz still-frame redraws are reported apart from interactive frames

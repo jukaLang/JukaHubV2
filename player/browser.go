@@ -2716,6 +2716,26 @@ func browserTapPageLink(renderer *sdl.Renderer, config *Config, elem Element, mx
 	return false
 }
 
+// browserNotePageHover gives the pointer the hand over a page's link or form
+// control (cursoricons.go). The rectangles are the tap targets the click path
+// uses (browserPageLinkRects), so the hand appears exactly where a click would
+// follow the link.
+func browserNotePageHover(config *Config, elem Element, layout *webLayout) {
+	if layout == nil || len(layout.Links) == 0 {
+		return
+	}
+	left, top, width, height := browserPageContentBox(elem)
+	if mouseX < left || mouseX >= left+width || mouseY < top || mouseY >= top+height {
+		return
+	}
+	for _, r := range browserPageLinkRects(config, elem, layout) {
+		if r.W > 0 && r.H > 0 && pointInRect(mouseX, mouseY, r) {
+			cursorNoteHover(cursorHand, r)
+			return
+		}
+	}
+}
+
 // browserTapPageHit activates hit i of the page when the tap at (mx, my) is
 // on its rectangle, reporting whether it was.
 func browserTapPageHit(renderer *sdl.Renderer, config *Config, elem Element, layout *webLayout, i int, rect sdl.Rect, mx, my, top, height int32) bool {

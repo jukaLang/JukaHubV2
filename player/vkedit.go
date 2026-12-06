@@ -745,7 +745,13 @@ func vkToolLabel(t vkTool, compact bool) string {
 
 // vkToolEnabled reports whether a chip can act right now.
 func vkToolEnabled(t vkTool) bool {
-	empty := vkCurrentText() == ""
+	text := vkCurrentText()
+	empty := text == ""
+	// Spaces alone are nothing to translate, even though they are text to
+	// copy or clear.
+	if t == vkToolTranslate && strings.TrimSpace(text) == "" {
+		empty = true
+	}
 	if vkEnterTypesNewline() {
 		// A note's body: the field's selection is all or nothing, so Select
 		// all, Cut and Clear would each take the whole note away with one
@@ -765,6 +771,13 @@ func vkToolEnabled(t vkTool) bool {
 		return vkVoiceAvailable()
 	}
 	return true
+}
+
+// vkToolPressable reports whether a press on a chip reaches it. Translate is
+// pressed even while it looks disabled, so a press on an empty field answers
+// "type something first" instead of doing nothing at all.
+func vkToolPressable(t vkTool) bool {
+	return vkToolEnabled(t) || t == vkToolTranslate
 }
 
 // vkActivateTool runs a header chip.

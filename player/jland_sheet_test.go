@@ -103,7 +103,7 @@ func TestJlandSessionSheetEveryRowFitsThePanel(t *testing.T) {
 		scale float64
 	}{
 		{"wide-1280", 1280, 720, 1.0},
-		{"compact-960", uiCanvasCompactW, uiCanvasCompactH, 1.0},
+		{"compact-1024", uiCanvasCompactW, uiCanvasCompactH, 1.0},
 		{"compact-maxtext", uiCanvasCompactW, uiCanvasCompactH, a11yMaxScale},
 		// A narrow desktop window or the browser's page area: shorter than any
 		// shipped canvas, so the nearby list has to give way.
@@ -263,7 +263,7 @@ func TestJlandRememberedInviteSurvivesAColdStart(t *testing.T) {
 	// A new process remembers nothing in memory.
 	jlandJoinedInvite, jlandFailedInvite = "", ""
 	appConfig = fresh
-	jlandUI.view = sdl.Rect{X: 0, Y: 0, W: 960, H: uiCanvasCompactH}
+	jlandUI.view = sdl.Rect{X: 0, Y: 0, W: uiCanvasCompactW, H: uiCanvasCompactH}
 	rows := jlandSessionRows()
 	at := -1
 	for i, row := range rows {

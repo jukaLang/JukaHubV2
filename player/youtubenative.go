@@ -21,7 +21,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -137,17 +136,10 @@ func ytClient() *http.Client {
 // (bugrepRootCAs: a cacert.pem next to the app or a firmware copy) is used
 // then. With a normal store this is the default transport.
 func ytTransport() http.RoundTripper {
-	pool := bugrepRootCAs()
-	if pool == nil {
-		return http.DefaultTransport
+	if tr := firmwareRootTransport(); tr != nil {
+		return tr
 	}
-	base, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return http.DefaultTransport
-	}
-	tr := base.Clone()
-	tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
-	return tr
+	return http.DefaultTransport
 }
 
 var (

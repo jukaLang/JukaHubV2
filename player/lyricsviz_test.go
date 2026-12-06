@@ -289,7 +289,7 @@ func TestLyricStageKeepsItsTypeInsideTheStage(t *testing.T) {
 		width, height int32
 	}{
 		{"wide", 1280, 720},
-		{"compact", 960, 720},
+		{"compact", 1024, 768},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			screenWidth, screenHeight = c.width, c.height

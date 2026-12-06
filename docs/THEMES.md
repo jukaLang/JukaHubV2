@@ -35,7 +35,7 @@ fields accept only opaque `#RRGGBB` colors.
 | `arrangement` | Optional Home layout. `dashboard`, `grid`, `carousel`, `widgets` and `tabs` make a total conversion; blank, `custom` or an unknown value leaves the layout alone. |
 | `bloom` | Optional color for the first glow in Home's backdrop. |
 | `bloom2` | Optional color for the second glow in Home's backdrop. |
-| `carouselStyle` | Optional Home composition for the Carousel layout: `shelf` (PS4 game shelf), `strip` (equal square tiles), `ps1` (paged, bevelled system menu), `ps2` (vertical browser list and blue orbit), `psp` (horizontal icon crossbar and waves), `switch` (Switch 2 home screen), `hub` (PS5 welcome hub), or `text` (Minimal UI text list; aliases `minimal`, `list`). Blank or unknown keeps the centred carousel. Only visible with `"arrangement": "carousel"` — except `library`, the Library look, which dresses the Tabs Home instead (use it with `"arrangement": "tabs"`). |
+| `carouselStyle` | Optional Home composition for the Carousel layout: `shelf` (PS4 game shelf), `strip` (equal square tiles), `ps1` (paged, bevelled system menu), `ps2` (vertical browser list and blue orbit), `ps3` (cross media bar: a column of icons crossing a line over blue waves), `psp` (horizontal icon crossbar and waves), `switch` (Switch 2 home screen), `hub` (PS5 welcome hub), or `text` (Minimal UI text list; aliases `minimal`, `list`). Blank or unknown keeps the centred carousel. Only visible with `"arrangement": "carousel"` — except `library`, the Library look, which dresses the Tabs Home instead (use it with `"arrangement": "tabs"`). |
 | `tileRadius` | Optional corner radius of Home's tiles and the shared cards, in 1280x720 design pixels, `0` to `32`. `0` or missing keeps 20. |
 | `focusRing` | Optional `#RRGGBB` color for the ring around a focused Home tile. Missing uses `info`. |
 | `focusRing2` | Optional `#RRGGBB` color the ring pulses toward for about two seconds after each move. Needs `focusRing`; the pulse stays off with reduced motion. |
@@ -90,6 +90,7 @@ conversion themes remain available in Styles.
 | PS4 Style | PS4 Night | Carousel, `shelf` | Near-black navy with a deep-blue glow. Small 14 px rounded tiles run along the top-left; the focused tile is larger, with a white ring and its name and description beside it. (This was PS5 Style before the welcome hub.) |
 | PS1 Style | PS1 Grey | Carousel, `ps1` | A six-tile paged system menu with light grey bevels, small controller-colour accents and a blue focus frame. Left and Right move between pages. |
 | PS2 Style | PS2 Black | Carousel, `ps2` | A vertical browser list on black and deep indigo, with the selected item beside a blue orbit. Up and Down walk the list. |
+| PS3 Style | PS3 Night | Carousel, `ps3` | The cross media bar: a column of icons runs above and below a line across the screen, the focused one on the line and larger, its name and description reading to the right of the crossing, over slow blue waves. Up and Down walk the column; Left and Right step off it to the top bar and footer. |
 | PSP Style | PSP Waves | Carousel, `psp` | A horizontal crossbar of floating icons above translucent blue waves. The selected item's name and detail sit below the row; Left and Right walk it. |
 | Switch 2 Style | Switch Light | Carousel, `switch` | The console's home screen on light grey. Your picture sits in the top-left corner (A opens Trophies), the time, signal and battery in the top-right. One row of square tiles with 6 px corners: the games you played last come first, each its box art edge to edge, then your Home tiles as colour squares. The row scrolls only at its edges; the focused tile's name sits above it in cyan and a cyan outline pulses after each move. Under the row is a centred line of round buttons: Games, Chat (with its unread count), Store, Search, PlayStation Remote Play (on the handheld), Xbox Remote Play, Phone Companion, Settings and Power. A hairline, a controller glyph and the Start and A hints close the screen. The greeting, search pill, Remote Play pills, pairing code and power pill give way to the round buttons. Edit Home edits the tiles with its usual strip. |
 | Switch 2 Style Dark | Switch Dark | Carousel, `switch` | The same home screen on charcoal grey. |
@@ -237,8 +238,10 @@ as `"glassStyle": "classic" | "realistic"` in the custom variables.
 **Glass opacity** (10 % to 100 %, default 100 %) makes the glass panes, the focused card and row fills, the Tabs
 Home's tab pill and list highlight, and Realistic glass's frost more see-through,
 so the wallpaper shows through them. Edges and focus rings stay as they are.
-Reduce transparency keeps everything solid whatever it says. Stored as
-`"mainColourOpacity": "10"` … `"100"`.
+Reduce transparency keeps everything solid whatever it says. It is also a
+switch in **Quick Settings**, next to Magnifier and Increase contrast, so a
+screen whose text is hard to read can be made solid without finding this page.
+Stored as `"mainColourOpacity": "10"` … `"100"`.
 
 ## Animations
 

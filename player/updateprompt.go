@@ -238,7 +238,7 @@ const (
 	updatePillRightPad = int32(12)
 	// updatePillIconWidth is the pill's width without the label: the arrow's
 	// drawn span plus a pad on either side. The 4:3 device canvases are only
-	// 960px wide, and there the word "Update" costs the header more room than
+	// 1024px wide, and there the word "Update" costs the header more room than
 	// the offer is worth next to the bell, so the pill keeps just the arrow.
 	updatePillIconWidth = int32(28)
 )
@@ -254,7 +254,7 @@ func updatePillHeight() int32 {
 }
 
 // updatePillIconOnly reports whether the offer is drawn without its label. The
-// wide 1280 canvas has room for the word; the compact 960 canvas the 4:3
+// wide 1280 canvas has room for the word; the compact 1024 canvas the 4:3
 // devices draw into does not, and there the pill shrinks to its arrow so it
 // stays a system-corner chip instead of a wide button crowding the bell.
 func updatePillIconOnly() bool {

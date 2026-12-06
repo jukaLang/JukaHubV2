@@ -319,7 +319,10 @@ func TestApkStoreJavaProfileLaunchesRealChild(t *testing.T) {
 	if !strings.Contains(logText, wantLibdir) {
 		t.Fatalf("real runner did not resolve the Java library directory %q; output:\n%s", wantLibdir, logText)
 	}
-	if !strings.Contains(logText, "bound 14 classes (24 with bytecode)") {
+	// The counts are the generated fixture's own: mkdex.py writes 19 classes,
+	// 29 of whose methods carry bytecode. A stale APK (an older generator's
+	// output) is regenerated with the command the fixture loader names.
+	if !strings.Contains(logText, "bound 19 classes (29 with bytecode)") {
 		t.Fatalf("real runner did not bind the Java fixture's classes; output:\n%s", logText)
 	}
 	if !strings.Contains(logText, "lifecycle: done, exit status 0") {

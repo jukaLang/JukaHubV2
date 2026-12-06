@@ -133,3 +133,36 @@ func TestOfflineAISmallerModelAndGamePrompt(t *testing.T) {
 		t.Fatalf("offline game prompt lost context or allowed role spoofing: %q", prompt)
 	}
 }
+
+// The offline model answers with JukaHub's own world in front of it: the
+// handheld, what the launcher does and where things live — not as a general
+// chatbot — and the system half still leaves room in the 384-token context.
+func TestOfflineAIPromptFocusesOnJukaHubAndTheHandheld(t *testing.T) {
+	prompt := offlineAIPrompt("why is my PS2 game slow?", false)
+	for _, want := range []string{"JukaHub", "TrimUI", "Games screen", "PS2", "Dolphin", "one short"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("offline prompt does not name %q: %q", want, prompt)
+		}
+	}
+	system, _, ok := strings.Cut(prompt, "<|im_start|>user")
+	if !ok {
+		t.Fatalf("offline prompt has no user turn: %q", prompt)
+	}
+	if words := len(strings.Fields(system)); words > 130 {
+		t.Fatalf("system prompt is %d words; the 384-token context needs room for the question", words)
+	}
+	if !strings.Contains(offlineAIGamePrompt("Dino Game", "Arcade", "jump?"), "Games screen") {
+		t.Fatal("the game prompt lost JukaHub's context")
+	}
+}
+
+// An offline answer is filed as it was written: no "Offline — …" banner.
+func TestOfflineAILiteReplyHasNoBanner(t *testing.T) {
+	body := "Storage: 12 GB free.\n\nGames: 34 installed."
+	if got := aiLiteReplyText(body); got != body {
+		t.Fatalf("reply = %q, want the body alone", got)
+	}
+	if strings.Contains(aiLiteReplyText(body), "look but not change") {
+		t.Fatal("the reply still carries the old Offline banner")
+	}
+}

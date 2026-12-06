@@ -1523,7 +1523,7 @@ func renderFooter(renderer *sdl.Renderer, config *Config) {
 	drawGlassFooterBand(renderer, band)
 
 	// planFooterHints measures the row and re-lays it out until it fits,
-	// because on the Brick's 960-wide canvas the full Tube row used to run off
+	// because on the Brick's 1024-wide canvas the full Tube row used to run off
 	// both edges ("d Navigate" … "R2").
 	pad := scaleX(16, screenWidth)
 	hints := footerHints(config, scene)

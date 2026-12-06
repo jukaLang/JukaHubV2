@@ -5,14 +5,20 @@ package main
 // The shipped design is authored at 1280x720. The Smart Pro and Smart Pro S
 // are 16:9, so that canvas maps 1:1. The Brick, Brick Pro and Hammer are 4:3
 // (1024x768); rendering the 16:9 canvas there either letterboxes the UI into a
-// short strip or, when a config declares 1024x768, clips elements authored
-// past x=1024.
+// short strip or, when a config declares 1024x768 without scaling, clips
+// elements authored past x=1024.
 //
-// For the 4:3 devices JukaHub uses a 960x720 canvas instead: same height, same
-// aspect as the panel, and 75% of the design width. Scene geometry is scaled
-// horizontally into that canvas once at load. SDL then maps 960x720 onto the
-// 1024x768 panel, so the UI fills the screen and stays uniformly sized instead
-// of being clipped or squeezed into a letterbox.
+// For the 4:3 devices JukaHub draws into the panel's own 1024x768 canvas.
+// Scene geometry is mapped into it once at load (x by 0.8, y by 1.0667), so
+// the 16:9 design fills the 4:3 screen without clipping or a letterbox. Text
+// is scaled by the same 0.8 and rasterised at that size: every glyph lands on
+// a panel pixel, with no resample between the canvas and the screen.
+//
+// The canvas used to be 960x720, which SDL then upscaled 1.0667x to the
+// panel. That put every UI pixel between two panel pixels: horizontal and
+// vertical strokes stepped, and small labels read as pixelated. The effective
+// layout and type size are the same at 1024x768 (0.8 of the design maps to
+// 0.8 of the panel), so nothing moves; the picture is simply sharp.
 
 import (
 	"fmt"
@@ -24,8 +30,8 @@ import (
 const (
 	uiCanvasWideWidth   int32 = 1280
 	uiCanvasWideHeight  int32 = 720
-	uiCanvasCompactW    int32 = 960
-	uiCanvasCompactH    int32 = 720
+	uiCanvasCompactW    int32 = 1024
+	uiCanvasCompactH    int32 = 768
 	uiNativeBrickWidth  int32 = 1024
 	uiNativeBrickHeight int32 = 768
 )
@@ -191,8 +197,10 @@ func canvasDimension(v int) int32 {
 }
 
 // scaleSceneGeometry maps the authored scene coordinates into the target
-// canvas. Heights stay at the 720 design height on compact devices; widths and
-// x positions shrink by 25% so nothing runs off the 4:3 panel.
+// canvas. On the Brick family that is 1024x768: x and widths shrink by 20% so
+// nothing runs off the 4:3 panel, and y and heights grow by 6.7% so the design
+// fills the panel's extra height. That is the same mapping the old 960x720
+// canvas got after SDL upscaled it, but performed before rasterisation.
 func scaleSceneGeometry(config *Config, designW, designH, targetW, targetH int32) {
 	if config == nil || designW <= 0 || designH <= 0 || targetW <= 0 || targetH <= 0 {
 		return
@@ -229,10 +237,10 @@ func scaleSceneGeometry(config *Config, designW, designH, targetW, targetH int32
 }
 
 // uiTextScaleFactor returns how far logical font sizes shrink when the
-// authored 1280-wide design is squeezed into a narrower canvas. The compact
-// panels keep the 720 height and lose a quarter of the width, so text has to
-// give the same 25% or every row of labels overflows: at the 1280 type scale
-// a 960-wide panel truncates "Play Link" to "Play …" and clips the whole
+// authored 1280-wide design is mapped into a narrower canvas. The compact
+// panel loses a fifth of the design width (1024 of 1280), so text has to give
+// the same 20% or every row of labels overflows: at the 1280 type scale a
+// 1024-wide panel truncates "Play Link" to "Play …" and clips the whole
 // right end of the controller hint bar. Wide canvases are unscaled.
 func uiTextScaleFactor() float64 {
 	if screenWidth <= 0 || screenWidth >= uiCanvasWideWidth {

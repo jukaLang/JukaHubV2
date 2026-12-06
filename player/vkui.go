@@ -165,8 +165,8 @@ func vkMemoRefresh() {
 // inputhints.go). Hints are dropped from the end when the sheet is narrow, so
 // they are in order of importance.
 func vkHintList() []FooterHint {
-	// Start and Enter send (vkSubmit without Ask AI); in chat Y is the second
-	// way out, to Juka AI, and elsewhere Y does what Start does.
+	// Start and Enter send (vkSubmit without Ask AI); Y types a space, and
+	// Ask AI in chat is the ASK_AI key on the bottom row.
 	send := vkActionLabel()
 	chat := vkTarget == vkTargetChat
 	if chat {
@@ -178,7 +178,10 @@ func vkHintList() []FooterHint {
 		send = "Done"
 	}
 	layer := "123"
-	if vkLayer == vkLayerSymbols {
+	switch vkLayer {
+	case vkLayerSymbols:
+		layer = "Emoji"
+	case vkLayerEmoji:
 		layer = "ABC"
 	}
 	if hintsUseKeyboard() {
@@ -204,9 +207,7 @@ func vkHintList() []FooterHint {
 		{Button: "Start", Label: send},
 		{Button: "B", Label: "Close"},
 		{Button: "X", Label: "Delete"},
-	}
-	if chat {
-		hints = append(hints, FooterHint{Button: "Y", Label: "Ask AI"})
+		{Button: "Y", Label: "Space"},
 	}
 	hints = append(hints,
 		FooterHint{Button: "L1", Label: "Shift"},
@@ -753,6 +754,22 @@ func vkDrawLive(renderer *sdl.Renderer, config *Config, fonts vkFontSet, pal vkP
 	if px, py, ok := vkPointerLogical(); ok {
 		hoverTool = vkToolHit(px, py)
 		hoverCell = vkStripHit(px, py)
+	}
+	// The cap, chip or cell under the pointer wears the hand (cursoricons.go).
+	if hoverTool >= 0 && hoverTool < len(vkGeom.tools) {
+		r := vkGeom.tools[hoverTool]
+		r.Y += offset
+		cursorNoteHover(cursorHand, r)
+	}
+	if hoverCell >= 0 && hoverCell < vkGeom.nCells {
+		r := vkGeom.cells[hoverCell]
+		r.Y += offset
+		cursorNoteHover(cursorHand, r)
+	}
+	if hoverKey >= 0 && hoverKey < len(keyboardRects) {
+		r := keyboardRects[hoverKey]
+		r.Y += offset
+		cursorNoteHover(cursorHand, r)
 	}
 
 	// The mic shows it is listening; the focused or hovered chip gets its ring.

@@ -69,7 +69,7 @@ settings such as `search_query` or `stream_url`.
 | `themeAutoUpdate` | bool | Settings → Theme & look → **Update themes automatically** (on by default): a theme installed from the gallery (Community themes) gets its author's new version when the gallery index is read — on opening the panel, and once a day in the background while online. A theme on screen repaints itself. A theme file you edited on the device is never replaced automatically: the panel tags it **Edited · A update**, and A asks once more, keeping your file as `themes/<id>.edited.json.bak`. Off: new versions are only tagged **A update** in the panel |
 | `fonts`, `fontSizes` | object | per-role font file and size (e.g. `small`, `medium`, `big`) |
 | `fullscreen` | bool | start in fullscreen |
-| `screenWidth`, `screenHeight` | int | window size on desktop. On supported TrimUI models the runtime uses the device's canvas: 1280×720 on the Smart Pro / Smart Pro S and a compact 960×720 canvas scaled to the 1024×768 Brick, Brick Pro and Hammer panels. Logical font sizes follow that canvas (0.75× on the compact one) so text keeps its proportion to the layout. |
+| `screenWidth`, `screenHeight` | int | window size on desktop. On supported TrimUI models the runtime uses the device's canvas: 1280×720 on the Smart Pro / Smart Pro S and the native 1024×768 of the Brick, Brick Pro and Hammer panels. Logical font sizes follow that canvas (0.8× on the compact one) so text keeps its proportion to the layout and is rasterised at the panel's own pixels. |
 | `tools_path` | string | where yt-dlp / ffmpeg live |
 | `fileExplorerRoot` | string | starting directory of the file explorer |
 | `weatherEnabled`, `weatherUnit` | bool, `""`/`"C"`/`"F"` | status-bar weather; empty picks C/F from the detected country. In Settings → General, press Weather Unit to cycle Auto, Celsius and Fahrenheit. |
@@ -823,8 +823,18 @@ EFB invalidations (`dolphin_efb_access_defer_invalidation`), async audio
 (`dolphin_call_back_audio_method`), fast disc transfer
 (`dolphin_fast_disc_speed`), rush frame presentation
 (`dolphin_rush_presentation`) and vsync off; `own` writes nothing; `auto` is
-`fastest` on every model. The emulated CPU's clock is left at 100%: at 50%
-timing-sensitive games stall at their logo. See
+`fastest` on every model. Dolphin's own defaults already skip the CPU's
+frame-buffer reads (`dolphin_efb_access_enable` off) and format-change
+emulation (`dolphin_efb_emulate_format_changes` off), so Fastest only writes
+the fast value where a file holds another one, and an `enabled` you set for a
+game that needs it stays. `dolphin_no_mipmapping` is not among them: the core
+declares it only for macOS builds. Beyond the levels, `gamecubeCpuClock` (the emulated
+clock, `1.00`/`0.80`/`0.50`, the core's own stops) and `gamecubeFrameskip`
+(`auto`/`on`/`off`, Dolphin's VI Skip) are the player's own rows, written for
+one launch whatever the level. The emulated CPU's clock is 100% unless chosen:
+at 50% timing-sensitive games stall at their logo. Every option these writers
+emit is checked against the cores' own declarations by
+`player/coreoptions_test.go`. See
 [GAME_LIBRARY.md](GAME_LIBRARY.md#gamecube-and-wii-on-the-handheld).
 
 `xboxSpeed` (`"auto"`/`"fastest"`/`"own"`, default `"auto"`) is

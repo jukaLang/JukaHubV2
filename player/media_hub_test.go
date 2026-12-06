@@ -54,7 +54,7 @@ func TestMediaTabsWrapInsideContent(t *testing.T) {
 		width, height int32
 	}{
 		{"wide", 1280, 720},
-		{"compact", 960, 720},
+		{"compact", 1024, 768},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			screenWidth, screenHeight = c.width, c.height
@@ -63,7 +63,7 @@ func TestMediaTabsWrapInsideContent(t *testing.T) {
 			if l.tabRows < 1 {
 				t.Fatal("the media tabs got no row")
 			}
-			if c.width == 960 && l.tabRows < 2 {
+			if c.width == uiCanvasCompactW && l.tabRows < 2 {
 				t.Fatalf("compact media tabs fit on %d row(s); the strip should wrap", l.tabRows)
 			}
 			if l.tabs.H < 38 {

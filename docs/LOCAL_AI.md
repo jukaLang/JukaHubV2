@@ -155,13 +155,22 @@ Once installed, it can be used entirely offline.
 
 Offline, Chat's Juka AI tab can still check the device: without a Groq key,
 or without internet for a question about storage, a game that won't start,
-Wi-Fi, battery or settings, Juka runs its read-only tools and shows what they
-found ("Offline — Juka can look but not change things"). The model above is
-too small to call tools itself; see [AI_TOOLS.md](AI_TOOLS.md).
+Wi-Fi, battery or settings, Juka runs its read-only tools and files what they
+found as the answer, with no "Offline — …" banner in front of it. The model
+above is too small to call tools itself; see [AI_TOOLS.md](AI_TOOLS.md).
+
+The model is asked with JukaHub's own context in front of it, so its one
+sentence is about this handheld rather than a general answer: it is told it is
+Juka on a TrimUI Smart Pro, that JukaHub starts ROMs through RetroArch cores
+(PS2 with ARMSX2, GameCube and Wii with Dolphin, plus PSP, N64, DS, Dreamcast
+and older consoles), that the Games screen is where they start and that
+Settings holds Display, Controls, Wi-Fi, Games & emulators and Voice & AI.
+The context is a single short paragraph because the model's whole context is
+384 tokens shared with the question and the answer (`offlineAIContext` in
+`player/offline_ai.go`).
 
 Typing works without a key whether or not device tools are on: a question no
-tool answers goes to this model, and its reply is filed under "Offline
-answer." When the model is not installed the reply says to install it in
+tool answers goes to this model. When the model is not installed the reply says to install it in
 **Settings → Voice & AI → Offline answers** (or add a Groq key), and the tab
 keeps its "Add a Groq API key" banner. Pictures and files still need Groq,
 because Groq's vision models read them.

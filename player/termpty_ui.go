@@ -1649,7 +1649,7 @@ func termPtyFooterHints() []FooterHint {
 		return []FooterHint{{Button: "B", Label: "Close"}}
 	}
 	// The way out and the menu come first: a narrow canvas (the Brick's
-	// 960 px) drops hints from the end (planFooterHints).
+	// 1024 px) drops hints from the end (planFooterHints).
 	return []FooterHint{
 		{Button: "Hold B", Label: "Leave"},
 		{Button: "Start", Label: "Menu"},

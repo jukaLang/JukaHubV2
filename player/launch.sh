@@ -619,13 +619,21 @@ PATH="$APP_DIR:$APP_DIR/required:$PATH"
 HOME="$APP_DIR"
 # Give downloads a CA bundle. Some Smart Pro firmware bundles are present but
 # too old for the libretro buildbot; the Juka package on the same card carries
-# a maintained bundle. Keep an explicit owner-provided path, and fall back to
-# the firmware bundle where Juka is absent.
+# a maintained bundle. The Brick keeps its bundle on the card under
+# System/etc/ssl/certs instead of /etc, so that path is checked too: without
+# it Go and every child tool start with no roots at all and GitHub downloads
+# fail with "certificate signed by unknown authority". Keep an explicit
+# owner-provided path, and fall back to the firmware bundle where Juka is
+# absent.
 if [ -z "${SSL_CERT_FILE:-}" ]; then
     if [ -s "$APP_DIR/../Juka/ca-certificates.crt" ]; then
         SSL_CERT_FILE="$APP_DIR/../Juka/ca-certificates.crt"
+    elif [ -s "$APP_DIR/cacert.pem" ]; then
+        SSL_CERT_FILE="$APP_DIR/cacert.pem"
     elif [ -r /etc/ssl/certs/ca-certificates.crt ]; then
         SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+    elif [ -r /mnt/SDCARD/System/etc/ssl/certs/ca-certificates.crt ]; then
+        SSL_CERT_FILE=/mnt/SDCARD/System/etc/ssl/certs/ca-certificates.crt
     fi
     export SSL_CERT_FILE
 fi

@@ -57,7 +57,11 @@ package main
 // the file does not have (a core build without it) is not added, and a game's
 // or a content folder's own options file (RetroArch's "Save Game Options") is
 // not touched at all. A core that has never run has no options file yet;
-// RetroArch writes one when it exits, so its second start gets the level.
+// RetroArch writes one when it exits, so its second start gets the level. The
+// PS2 and the GameCube are the exception: ARMSX2's and Dolphin's own options
+// files are made for that first launch when the card has none
+// (emuSpeedPrepare, dolphinSpeedNewOptionsFile), so the first game gets its
+// level and, for the PS2, the player's CPU rows too.
 // Standalone emulators keep their own settings, except JukaHub's own PPSSPP,
 // whose ppsspp.ini gets the PSP's level the same way (emuspeed_ppsspp.go).
 //
@@ -71,6 +75,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -571,13 +576,31 @@ func init() {
 		}
 	}
 	gameLaunchRegisterPrepare(emuSpeedPrepare)
+	gameLaunchRegisterPrepare(ps2CPUTradesPrepare)
 	gameLaunchRegisterExited(emuSpeedGameExited)
 }
 
 // ── Which level ──────────────────────────────────────────────────────────
 
+// emuSpeedTestSoC overrides the handheld's chip for tests: "" asks the
+// device. A PC cannot present a TrimUI, and the settings rows and the launch
+// hooks are the same code on both, so this is how a test reaches them
+// (emuspeed_clock_test.go). Production never sets it.
+var emuSpeedTestSoC string
+
+// emuSpeedChip is the chip the device reports, or the test seam's.
+func emuSpeedChip() string {
+	if emuSpeedTestSoC != "" {
+		return emuSpeedTestSoC
+	}
+	return deviceHardware(DetectDevice()).SoC
+}
+
 // emuSpeedSupported: the TrimUI handhelds. A PC's emulators have the power.
 func emuSpeedSupported() bool {
+	if emuSpeedTestSoC != "" {
+		return true
+	}
 	return runtime.GOOS == "linux" && !IsWindows() && IsTrimuiDevice()
 }
 
@@ -586,7 +609,7 @@ func emuSpeedSoC() string {
 	if !emuSpeedSupported() {
 		return ""
 	}
-	return deviceHardware(DetectDevice()).SoC
+	return emuSpeedChip()
 }
 
 func normaliseEmuSpeed(v string) string {
@@ -716,6 +739,20 @@ func emuSpeedValues(opt string, table []emuSpeedOpt) (values []raScopeValue, kep
 		values = append(values, raScopeValue{Key: o.Key, Value: value})
 	}
 	return values, kept
+}
+
+// emuSpeedValuesFresh are the values a launch writes into the options file it
+// just made for a core that had none: every option of the level's table, since
+// a fresh file has no lines for any of them. Only a file JukaHub made for that
+// launch is written this way; an existing file keeps emuSpeedValues' rule (no
+// line, no write), so a core build without an option is never handed one.
+// Pure.
+func emuSpeedValuesFresh(table []emuSpeedOpt) []raScopeValue {
+	out := make([]raScopeValue, 0, len(table))
+	for _, o := range table {
+		out = append(out, raScopeValue{Key: o.Key, Value: o.Value})
+	}
+	return out
 }
 
 // emuSpeedIsDefault reports a value that is empty or one of defaults.
@@ -859,6 +896,27 @@ func emuSpeedPrepare(launcher string, game libraryGame) {
 	}
 	if table := emuSpeedTableFor(core, level); len(table) > 0 {
 		opt := raTuneCoreOptionFile(targets[0], core, game.Path)
+		// The first launch of a fresh card has no options file for this core
+		// yet (RetroArch writes one on the core's first exit). On the PS2 the
+		// level's table then had nowhere to go: ps2LaunchPrepare's renderer
+		// write, which makes the file, runs after this hook, so that first
+		// game ran Fastest's trades off. Make ARMSX2's own file here so this
+		// launch gets its level, and write every value into the fresh file (an
+		// existing file is still only written where it has a line — a core
+		// build without an option is not given one).
+		fresh := false
+		if opt == "" && normalizeCoreName(core) == ps2CoreName {
+			path, made, err := raTuneEnsureCoreOptionFile(targets[0], core, game.Path)
+			switch {
+			case err != nil:
+				logWarn("emulation", "emulator speed: cannot make %s's options file: %v", core, err)
+			case path != "":
+				opt, fresh = path, made
+				if made {
+					logInfo("emulation", "emulator speed: made %s for this launch (RetroArch had not written one yet)", path)
+				}
+			}
+		}
 		switch {
 		case opt == "":
 			logInfo("emulation", "emulator speed: %s has no options file yet (RetroArch writes one when it exits); its own options this launch", core)
@@ -874,7 +932,13 @@ func emuSpeedPrepare(launcher string, game libraryGame) {
 				logWarn("emulation", "emulator speed: cannot read %s: %v", opt, err)
 				break
 			}
-			values, kept := emuSpeedValues(string(raw), table)
+			var values []raScopeValue
+			var kept []string
+			if fresh {
+				values = emuSpeedValuesFresh(table)
+			} else {
+				values, kept = emuSpeedValues(string(raw), table)
+			}
 			if len(kept) > 0 {
 				logInfo("emulation", "emulator speed: kept your own %s", strings.Join(kept, ", "))
 			}
@@ -1122,6 +1186,215 @@ func ps2SpeedSettingsRow() setRow {
 			}
 			setStoreString(c, raTuneConsoleKey(ps2SystemName, "speed"), value)
 			setToast("PS2 speed: " + emuSpeedLabel(emuSpeedLevelFor(c, ps2SystemName)) + " · from the next game")
+		},
+	}
+}
+
+// ── The PS2's CPU underclock ─────────────────────────────────────────────
+//
+// ARMSX2's own EE Cycle Rate (armsx2_ee_cycle_rate in Main.cpp: 50%|60%|75%|
+// 100%|130%|180%|300%, 100% the default) is the one speed lever its option
+// table has that the levels do not take. Its own words:
+//
+//	"Underclocks or overclocks the emulated Emotion Engine. Below 100% speeds
+//	 up emulation but can cause stutter or breakage."
+//
+// A level must not write it: the emulated CPU's timing is what a PS2 game's
+// speed, physics and audio sync are built on, and PCSX2 prints "Cycle rate/skip
+// is not at default, this may crash or make games run too slow" over it. It is
+// a real win on an A133P, though — a game bound by the emulated EE runs a fifth
+// to a half faster — so it is a row of its own, off by default, and the launch
+// writes it for that launch only (raScopeApply puts the file back when
+// RetroArch exits). A value the player sets in RetroArch's Core Options is
+// written over only while they have chosen a rate here; "100%" leaves every
+// game to its own options.
+const (
+	ps2EEClockKey   = "ps2EEClockRate"
+	ps2EEClockStock = "100%"
+)
+
+// ps2EEClockRates is the row's order: the core's own clock, then the two
+// underclocks its table offers (60% is left out: 50% and 75% bracket it).
+var ps2EEClockRates = []string{ps2EEClockStock, "75%", "50%"}
+
+// ps2EEClockFrom reads the setting: the stock clock when unset or unknown.
+func ps2EEClockFrom(c *Config) string {
+	if c != nil {
+		if v, ok := customString(c.Variables.Custom, ps2EEClockKey); ok {
+			v = strings.TrimSpace(v)
+			if slices.Contains(ps2EEClockRates, v) {
+				return v
+			}
+		}
+	}
+	return ps2EEClockStock
+}
+
+// ps2EEClockValue is the option a launch writes, nothing at the stock clock.
+// Pure but for the settings read.
+func ps2EEClockValue(c *Config) []raScopeValue {
+	if rate := ps2EEClockFrom(c); rate != ps2EEClockStock {
+		return []raScopeValue{{Key: "armsx2_ee_cycle_rate", Value: rate}}
+	}
+	return nil
+}
+
+// ── The PS2's cycle skip ────────────────────────────────────────────────
+//
+// ARMSX2 has no video frameskip: its option table (Main.cpp) has no frame-skip
+// entry, and RetroArch skips frames only while fast-forwarding, so a PS2 game
+// that falls behind cannot drop frames the way Dolphin can. What the core does
+// offer is EE Cycle Skip (armsx2_ee_cycle_skip: disabled|mild|moderate|maximum,
+// disabled the default), PCSX2's "do less on the emulated CPU when it falls
+// behind" lever. Its own words:
+//
+//	"Makes the emulated EE skip cycles. Helps games with obvious VU-driven
+//	 slowdown; can cause false FPS readings and breakage."
+//
+// It is the closest thing this core has to a frameskip — the game keeps its
+// speed and the emulated work is dropped — but it is a speed hack, not a
+// picture trade, so it is off by default, a row of its own beside the
+// underclock, and written for one launch only. The accurate-timing retry
+// (ps2_video.go) puts it back to disabled with the stock clock: a retry exists
+// because the fast options broke the picture.
+const (
+	ps2CycleSkipKey = "ps2CycleSkip"
+	ps2CycleSkipOff = "disabled"
+)
+
+// ps2CycleSkipRates is the row's order, the core's own values.
+var ps2CycleSkipRates = []string{ps2CycleSkipOff, "mild", "moderate", "maximum"}
+
+// ps2CycleSkipFrom reads the setting: disabled when unset or unknown.
+func ps2CycleSkipFrom(c *Config) string {
+	if c != nil {
+		if v, ok := customString(c.Variables.Custom, ps2CycleSkipKey); ok {
+			v = strings.ToLower(strings.TrimSpace(v))
+			if slices.Contains(ps2CycleSkipRates, v) {
+				return v
+			}
+		}
+	}
+	return ps2CycleSkipOff
+}
+
+// ps2CycleSkipValue is the option a launch writes, nothing when disabled.
+// Pure but for the settings read.
+func ps2CycleSkipValue(c *Config) []raScopeValue {
+	if v := ps2CycleSkipFrom(c); v != ps2CycleSkipOff {
+		return []raScopeValue{{Key: "armsx2_ee_cycle_skip", Value: v}}
+	}
+	return nil
+}
+
+// ps2CPUTradesPrepare is the launch hook that writes the PS2 CPU trades the
+// player chose — the underclock and the cycle skip — into the options file
+// RetroArch reads for the core, for this launch only. It never blocks or fails
+// a launch. Main thread.
+func ps2CPUTradesPrepare(launcher string, game libraryGame) {
+	defer func() {
+		if r := recover(); r != nil {
+			logWarn("emulation", "PS2 CPU underclock: preparing the launch failed: %v", r)
+		}
+	}()
+	if appConfig == nil || ps2SoC() == "" || !retroArchLauncher(launcher) || nextuiIsPakLauncher(launcher) {
+		return
+	}
+	if !ps2LauncherPlays(launcher, game.System) {
+		return
+	}
+	cycleSkip := ps2CycleSkipValue(appConfig)
+	// A game whose own measured runs were late gets the gentlest cycle skip
+	// for this launch. An explicit rate is the player's and is never replaced,
+	// "Emulators' own" is left alone, and a crash retry keeps the core's own
+	// timing (ps2AccuratePrepare would put it back anyway).
+	if len(cycleSkip) == 0 && emuSpeedLevelFor(appConfig, ps2SystemName) != emuSpeedOwn &&
+		!ps2AccurateChosen(game.Path) && frameskipAutoEngaged(game.Path) {
+		cycleSkip = []raScopeValue{{Key: "armsx2_ee_cycle_skip", Value: frameskipAutoPS2Value}}
+		logInfo("emulation", "PS2 CPU trades: %s measured below full speed; mild cycle skip for this launch", game.Title)
+	}
+	values := append(ps2EEClockValue(appConfig), cycleSkip...)
+	if len(values) == 0 {
+		return
+	}
+	optPath := ps2OptionsPath(launcher, game.Path)
+	if optPath == "" {
+		logInfo("emulation", "PS2 CPU trades: no options file to set them in; ARMSX2's own settings this launch")
+		return
+	}
+	if _, err := raScopeApply(optPath, values); err != nil {
+		logWarn("emulation", "PS2 CPU trades: cannot set them in %s: %v", optPath, err)
+		return
+	}
+	set := make([]string, 0, len(values))
+	for _, v := range values {
+		set = append(set, v.Key+" = "+v.Value)
+	}
+	Log().Info("PS2 CPU trades for this launch", "game", game.Title, "settings", strings.Join(set, ", "))
+}
+
+// ps2CycleSkipSettingsRow is "PS2 cycle skip", under "PS2 CPU underclock":
+// the core's own answer to a game that falls behind, off by default.
+func ps2CycleSkipSettingsRow() setRow {
+	return setRow{
+		ID: ps2CycleSkipKey, Label: "PS2 cycle skip", Kind: setKindChoice,
+		Visible: func(c *Config) bool { return ps2SoC() != "" && ps2Enabled(c) },
+		Detail: func(c *Config) string {
+			if rate := ps2CycleSkipFrom(c); rate != ps2CycleSkipOff {
+				return rate + " · the emulated EE skips cycles when it falls behind: faster, and a VU-timed game can break"
+			}
+			return "Off · ARMSX2's own cycle skip · the PS2 has no frameskip, this is its nearest trade"
+		},
+		Options: func(*Config) []setOption {
+			return []setOption{
+				{Value: ps2CycleSkipOff, Label: "Off", Note: "ARMSX2's own setting: nothing changes, and no game is affected"},
+				{Value: "mild", Label: "Mild", Note: "A few emulated EE cycles skipped: the smallest gain, for a game that only dips in busy scenes"},
+				{Value: "moderate", Label: "Moderate", Note: "More cycles skipped: a bigger gain in VU-bound games, and more chance of a timing glitch"},
+				{Value: "maximum", Label: "Maximum", Note: "The most the core skips: the biggest gain, and ARMSX2 warns it can break games and misreport the FPS"},
+			}
+		},
+		Current: func(c *Config) int { return slices.Index(ps2CycleSkipRates, ps2CycleSkipFrom(c)) },
+		Choose: func(c *Config, value string) {
+			value = strings.ToLower(strings.TrimSpace(value))
+			if !slices.Contains(ps2CycleSkipRates, value) {
+				value = ps2CycleSkipOff
+			}
+			setStoreString(c, ps2CycleSkipKey, value)
+			label := value
+			if value == ps2CycleSkipOff {
+				label = "Off"
+			}
+			setToast("PS2 cycle skip: " + label + " · from the next game")
+		},
+	}
+}
+
+// ps2EEClockSettingsRow is "PS2 CPU underclock", under "PS2 speed": the one
+// trade the speed levels leave alone.
+func ps2EEClockSettingsRow() setRow {
+	return setRow{
+		ID: ps2EEClockKey, Label: "PS2 CPU underclock", Kind: setKindChoice,
+		Visible: func(c *Config) bool { return ps2SoC() != "" && ps2Enabled(c) },
+		Detail: func(c *Config) string {
+			if rate := ps2EEClockFrom(c); rate != ps2EEClockStock {
+				return rate + " · ARMSX2's EE below its own clock: faster, and a timing-sensitive game can stutter or break"
+			}
+			return "100% · the PS2's own clock · lower rates run the emulated CPU below it for frames"
+		},
+		Options: func(*Config) []setOption {
+			return []setOption{
+				{Value: ps2EEClockStock, Label: "100%", Note: "ARMSX2's own clock: nothing changes, and no game is affected"},
+				{Value: "75%", Label: "75%", Note: "Three quarters of the emulated EE's cycles: a real gain in CPU-bound scenes; a game that times itself can stutter"},
+				{Value: "50%", Label: "50%", Note: "Half the emulated EE's cycles: the biggest gain, and the most likely to break a game's timing or audio sync"},
+			}
+		},
+		Current: func(c *Config) int { return slices.Index(ps2EEClockRates, ps2EEClockFrom(c)) },
+		Choose: func(c *Config, value string) {
+			if !slices.Contains(ps2EEClockRates, value) {
+				value = ps2EEClockStock
+			}
+			setStoreString(c, ps2EEClockKey, value)
+			setToast("PS2 CPU underclock: " + value + " · from the next game")
 		},
 	}
 }

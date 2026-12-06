@@ -411,6 +411,15 @@ game while playing is checked by VERIFY-HW-1 and SAVELOG-HW-1. See
   sleep brings the stock menu back lit with working buttons (errors.txt: `JukaHub ended with the backlight, the
   pad or Wi-Fi still switched off…` and `sleep-restore: switched back on the backlight`). A sleep the kernel keeps
   refusing goes dark with `screen-off sleep until the next power press (the kernel is asked again every 2m0s)`.
+- **A Brick wakes to a live lock screen, not a stopped clock and dead buttons** (CHANGELOG Fixed, 2026-12-05).
+  With the startup lock set to **Wake** and a button code (not a password), sleep with the power button, wait 10 s,
+  press it again: the lock screen appears and its clock moves with every passing minute, the pad's buttons enter
+  the code, and the device unlocks without a reboot. Repeat three times, including one sleep less than 10 s after
+  the last wake. The log has `going to sleep (…)` followed by `parking the panel before the suspend (the sleep)`,
+  and `the panel draws again (the wake)` before the lock screen returns; a firmware that sleeps on the key itself
+  logs `parking the panel before the suspend (the power key)` instead. If the panel still freezes, the
+  log's `stall: UI thread has not finished a frame …` stack (and `the panel was still drawing after 2s`) names
+  where, and should be sent as a new report. Not checked: no Brick here.
 - **A card with large disc images keeps JukaHub running; the ROM organizer's duplicate check runs in the background** (CHANGELOG Fixed, 2026-12-03, JH-8V5CP8).
   On a handheld whose card holds a game over 500 MB (a PS1, PSP or PS2 disc image), start JukaHub, open Games and
   go back Home a few times over a minute or two: JukaHub stays up and its log has no `out of memory`. Then Settings
@@ -804,7 +813,7 @@ game while playing is checked by VERIFY-HW-1 and SAVELOG-HW-1. See
   the logo, the form and the results. A page with a plain table, and a
   form with a text field and a button, still look as before.
 - **First-run tour fits its card** (CHANGELOG Fixed, 2026-11-25). Settings →
-  General → Replay tour on Windows (1280×720), on a Brick (960×720 canvas) and
+  General → Replay tour on Windows (1280×720), on a Brick (1024×768 canvas) and
   once at Accessibility text size 145 %: on all 13 pages no text runs past the
   card or across a row's border, "Open date & time settings" is whole, and the
   controls hint under the card stays clear of it.
@@ -974,7 +983,7 @@ game while playing is checked by VERIFY-HW-1 and SAVELOG-HW-1. See
   Idle and network changes stop FTP with a toast. When started before Wi-Fi on a
   cold boot, it stays up through network time correction and stops 15 minutes
   after last use. Check SFTP's card root and “Share whole system…” separately.
-- **Input and layout:** On a Brick's 960×720 canvas, check the date/time picker
+- **Input and layout:** On a Brick's 1024×768 canvas, check the date/time picker
   and first-run Wi-Fi and time-zone buttons. On a Smart Pro and Brick, the
   Controller test lights X for the printed X; disabling **Swap X and Y** restores
   the old mapping. Check the phone remote's X/Y, charging bolt on plug/unplug,

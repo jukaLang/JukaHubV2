@@ -948,13 +948,13 @@ var (
 	brwGamePadHints = []FooterHint{
 		{Button: "D-Pad", Label: "Move"}, {Button: "A", Label: "Jump"}, {Button: "Y", Label: "Mine"},
 		{Button: "X", Label: "Build"}, {Button: "L1/R1", Label: "Block"}, {Button: "B", Label: "Leave game"},
-		{Button: "Up/Down", Label: "Aim"}, {Button: "L2", Label: "Chat"},
+		{Button: "Up/Down", Label: "Aim"}, {Button: "L2", Label: "Discord chat"},
 		{Button: "Hold L2", Label: "Hide chat"}, {Button: "R2", Label: "Session"},
 	}
 	brwGameKeyHints = []FooterHint{
 		{Button: "A/D", Label: "Move"}, {Button: "Space", Label: "Jump"}, {Button: "F", Label: "Mine"},
 		{Button: "E", Label: "Build"}, {Button: "1-0", Label: "Block"}, {Button: "Esc", Label: "Leave game"},
-		{Button: "Up/Down", Label: "Aim"}, {Button: "T", Label: "Chat"},
+		{Button: "Up/Down", Label: "Aim"}, {Button: "T", Label: "Discord chat"},
 		{Button: "H", Label: "Hide chat"}, {Button: "M", Label: "Session"},
 	}
 )

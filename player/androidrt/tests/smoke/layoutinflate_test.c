@@ -168,8 +168,10 @@ int main(int argc, char **argv) {
     {
         /* Nothing of the old placeholder look: the screen is the layout. */
         int screen = countColor(px, w, 0, h, 0xFF102030u);
-        check(screen > w * h / 2, "the layout, not a placeholder, owns the screen",
-              "the root's background should cover most of the frame");
+        char detail[96];
+        snprintf(detail, sizeof detail, "%d of %d pixels are the root's background",
+                 screen, w * h);
+        check(screen > w * h / 2, "the layout, not a placeholder, owns the screen", detail);
         (void)i;
     }
 
@@ -192,7 +194,58 @@ int main(int argc, char **argv) {
         check(0, "LayoutInflater.inflate(layout, root, false) is answered", "no LinearLayout class");
     }
 
-    /* 6. An id that is not a layout still sets something visible. */
+    /* 6. A <merge> layout: its children go into the caller's root, and their
+     * android:id is kept — a merge is not a view at all, so a merge that became
+     * a stand-in of its own, or a child whose class the runtime lacks that lost
+     * its id, left an app's findViewById null (the Notes app's exact stop). */
+    androidrt_activity_clearContentView();
+    arg.i = (int32_t)FX_LAYOUT_MERGE;
+    check(call(activity, "setContentView", "(I)V", &arg, NULL) == 0,
+          "setContentView of a merge-rooted layout is answered", NULL);
+    check(androidrt_activity_hasContentView() != 0,
+          "a merge-rooted layout became the content view", NULL);
+    arg.i = (int32_t)FX_ID_MERGE_ROW;
+    ret.l = NULL;
+    check(call(activity, "findViewById", "(I)Landroid/view/View;", &arg, &ret) == 0 && ret.l != NULL,
+          "findViewById finds a child of the merge by its android:id", NULL);
+    check(androidrt_content_kind((int)FX_ID_MERGE_ROW) == 1,
+          "that child is a real TextView", NULL);
+    {
+        const char *text = androidrt_content_text((int)FX_ID_MERGE_ROW);
+        check(text && strcmp(text, "Hello from a layout") == 0,
+              "its android:text resolved through resources.arsc", text ? text : "(null)");
+    }
+    arg.i = (int32_t)FX_ID_MERGE_ODD;
+    ret.l = NULL;
+    check(call(activity, "findViewById", "(I)Landroid/view/View;", &arg, &ret) == 0 && ret.l != NULL,
+          "a merge child whose class is missing still keeps its android:id", NULL);
+    check(androidrt_content_kind((int)FX_ID_MERGE_ODD) == 4, /* APAK_KIND_UNAVAILABLE */
+          "and it is the placeholder View, not a real class", NULL);
+    /* inflate(merge, root, false) fills the caller's root and returns it. */
+    root = apak_jniNewInstance("android/widget/LinearLayout");
+    if (root) {
+        ApakJValue args[3];
+        ApakJValue got;
+        memset(args, 0, sizeof args);
+        memset(&got, 0, sizeof got);
+        args[0].i = (int32_t)FX_LAYOUT_MERGE;
+        args[1].l = root;
+        /* real Android takes a merge only with attachToRoot=true: the children
+         * go into the root the caller supplies, and it answers that root. */
+        args[2].z = 1;
+        check(call(apak_jniNewInstance("android/view/LayoutInflater"), "inflate",
+                   "(ILandroid/view/ViewGroup;Z)Landroid/view/View;", args, &got) == 0 &&
+                  (ApakJObject *)got.l == root,
+              "inflate(merge, root, true) answers the root the caller supplied", NULL);
+        arg.i = (int32_t)FX_ID_MERGE_ROW;
+        ret.l = NULL;
+        check(call(root, "findViewById", "(I)Landroid/view/View;", &arg, &ret) == 0 && ret.l != NULL,
+              "and the merge's child is inside that root", NULL);
+    } else {
+        check(0, "inflate(merge, root, true) answers the root", "no LinearLayout class");
+    }
+
+    /* 7. An id that is not a layout still sets something visible. */
     androidrt_activity_clearContentView();
     arg.i = 0x7f0fffff;
     check(call(activity, "setContentView", "(I)V", &arg, NULL) == 0,

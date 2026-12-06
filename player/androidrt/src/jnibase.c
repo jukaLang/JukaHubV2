@@ -54,6 +54,7 @@ extern char *strptime(const char *, const char *, struct tm *);
 #include <unistd.h>
 #endif
 #include "actbridge.h"
+#include "apkdraw.h"
 #include "apkres.h"
 #include "apkzip.h"
 #include "device.h"
@@ -348,6 +349,7 @@ typedef struct {
     int gravity;             /* android.view.Gravity bits, as the app sees them */
     int padL, padT, padR, padB;
     int weight;              /* layout_weight, 0 = none */
+    int layoutGravity;       /* android:layout_gravity, 0 = the parent's gravity */
     /* layout_width / layout_height: -1 match_parent, -2 wrap_content, else px */
     int wSpec, hSpec;
     int visible;             /* 0 VISIBLE, 4 INVISIBLE, 8 GONE */
@@ -357,6 +359,13 @@ typedef struct {
     /* The listeners a game installs on a custom view. They are Java objects
      * the draw/input pass calls back into; retained while the view lives. */
     ApakJObject *onClick, *onTouch, *onGenericMotion;
+    /* A drawable an XML layout (or the app) gave the view: the resource id
+     * and the pixels it rasterised to. A background fills the view; a
+     * source (an ImageView's icon) keeps its own size and is centred. */
+    uint32_t bgResId, srcResId;
+    uint32_t *bgPx, *srcPx;
+    int bgPxW, bgPxH, srcPxW, srcPxH;
+    int bgWantW, bgWantH;
 } RtView;
 /* owner is the Java object this node was made for: the draw pass asks it what
  * kind of view it is (a page, a video, or a plain rectangle). */
@@ -385,6 +394,52 @@ static void rt_viewgroup_layout(RtViewGroup *g, int l, int t, int r, int b) { if
  * the space offered, wrap_content takes what the content needs, a dimension
  * takes its pixels, weights divide what is left. Text measures as a grid of
  * 8px cells (the canvas's own glyph cell) at its textSize. */
+static void jview_loadSource(RtView *v);
+/* A FrameLayout and its family (a ScrollView, a ViewSwitcher, a
+ * RelativeLayout, the window's merge frame) stack their children on top of
+ * each other; a LinearLayout puts them in a row or a column. The class
+ * decides, as it does in Android — the ViewSwitcher in the Notes app is a
+ * FrameLayout, and laying its children out side by side left the editor
+ * with no width at all. */
+/* A ViewSwitcher (a ViewAnimator) shows one child at a time: the current
+ * one is the first until the app calls showNext. Its other child is
+ * measured and drawn as if it were not there — which is what makes the
+ * Notes app's edit view the one on screen. */
+static int jview_showsOneChild(const RtView *v) {
+    const RtViewGroup *g = (const RtViewGroup *)v;
+    const char *cn;
+    if (!g->owner) return 0;
+    cn = apak_jniClassName(apak_jniClassOf(g->owner));
+    if (!cn) return 0;
+    return strstr(cn, "ViewSwitcher") != NULL || strstr(cn, "ViewAnimator") != NULL ||
+           strstr(cn, "ViewFlipper") != NULL;
+}
+static int jview_childrenToShow(const RtView *v) {
+    const RtViewGroup *g = (const RtViewGroup *)v;
+    if (jview_showsOneChild(v)) return g->childCount > 0 ? 1 : 0;
+    return g->childCount;
+}
+/* Where a child sits in a box its gravity does not fill: the layout_gravity
+ * of a FlowLayout child, or the gravity of a FrameLayout (a merge root). */
+static void gravityOffset(int g, int boxW, int boxH, int w, int h, int *dx, int *dy) {
+    *dx = 0;
+    *dy = 0;
+    if ((g & 0x07) == 0x05) *dx = boxW - w;
+    else if ((g & 0x07) == 0x01) *dx = (boxW - w) / 2;
+    if ((g & 0x70) == 0x50) *dy = boxH - h;
+    else if ((g & 0x70) == 0x10) *dy = (boxH - h) / 2;
+}
+static int jview_stacksChildren(const RtView *v) {
+    const RtViewGroup *g = (const RtViewGroup *)v;
+    const char *cn;
+    if (!g->owner) return 0;
+    cn = apak_jniClassName(apak_jniClassOf(g->owner));
+    if (!cn) return 0;
+    return strstr(cn, "FrameLayout") != NULL || strstr(cn, "ScrollView") != NULL ||
+           strstr(cn, "ViewSwitcher") != NULL || strstr(cn, "ViewAnimator") != NULL ||
+           strstr(cn, "ViewFlipper") != NULL || strstr(cn, "RelativeLayout") != NULL ||
+           strstr(cn, "AbsoluteLayout") != NULL || strstr(cn, "GridLayout") != NULL;
+}
 static int rtv_textCellH(const RtView *v) { return v->textSizePx > 0 ? v->textSizePx : 8; }
 static void rtv_measure(RtView *v, int availW, int availH) {
     int i, contentW = 0, contentH = 0;
@@ -404,6 +459,23 @@ static void rtv_measure(RtView *v, int availW, int availH) {
         int weights = 0, fixedW = 0, fixedH = 0;
         if (boxW < 0) boxW = 0;
         if (boxH < 0) boxH = 0;
+        if (jview_stacksChildren(v)) {
+            int shown = jview_childrenToShow(v);
+            for (i = 0; i < shown; i++) {
+                RtView *c = g->children[i];
+                rtv_measure(c, boxW, boxH);
+                if (c->measuredW > contentW) contentW = c->measuredW;
+                if (c->measuredH > contentH) contentH = c->measuredH;
+            }
+            contentW += v->padL + v->padR;
+            contentH += v->padT + v->padB;
+            v->measuredW = v->wSpec >= 0 ? v->wSpec : (v->wSpec == -1 ? availW : contentW);
+            v->measuredH = v->hSpec >= 0 ? v->hSpec : (v->hSpec == -1 ? availH : contentH);
+            if (v->measuredW > availW && v->wSpec == -1) v->measuredW = availW;
+            if (v->measuredH > availH && v->hSpec == -1) v->measuredH = availH;
+            v->needsLayout = 0;
+            return;
+        }
         for (i = 0; i < g->childCount; i++) {
             RtView *c = g->children[i];
             if (c->weight > 0) weights += c->weight;
@@ -425,6 +497,11 @@ static void rtv_measure(RtView *v, int availW, int availH) {
         (void)fixedW; (void)fixedH;
         contentW += v->padL + v->padR;
         contentH += v->padT + v->padB;
+    } else if (v->srcResId || v->srcPx) {
+        /* an ImageView without a size is as big as its icon */
+        jview_loadSource(v);
+        contentW = v->srcPxW + v->padL + v->padR;
+        contentH = v->srcPxH + v->padT + v->padB;
     } else {
         contentW = v->padL + v->padR;
         contentH = v->padT + v->padB;
@@ -441,6 +518,26 @@ static void rtv_layout_children(RtView *v, int boxL, int boxT, int boxR, int box
     int i, cursorX = boxL, cursorY = boxT, totalWeight = 0, used = 0;
     int boxW = boxR - boxL, boxH = boxB - boxT;
     if (boxW < 0 || boxH < 0) return;
+    if (jview_stacksChildren(v)) {
+        /* every child gets the same box: a FrameLayout stacks them */
+        int shown = jview_childrenToShow(v);
+        for (i = 0; i < shown; i++) {
+            RtView *c = g->children[i];
+            int cl, ct, cr, cb, cw, ch, dx = 0, dy = 0;
+            if (c->visible == 8) { rt_view_layout(c, boxL, boxT, boxL, boxT); continue; }
+            cw = c->wSpec == -1 ? boxW : (c->wSpec == -2 ? c->measuredW : c->wSpec);
+            ch = c->hSpec == -1 ? boxH : (c->hSpec == -2 ? c->measuredH : c->hSpec);
+            if (cw > boxW) cw = boxW;
+            if (ch > boxH) ch = boxH;
+            gravityOffset(c->layoutGravity, boxW, boxH, cw, ch, &dx, &dy);
+            cl = boxL + dx;
+            ct = boxT + dy;
+            cr = cl + cw;
+            cb = ct + ch;
+            rtv_layout(c, cl, ct, cr, cb);
+        }
+        return;
+    }
     for (i = 0; i < g->childCount; i++) {
         RtView *c = g->children[i];
         int cl, ct, cr, cb, cw, ch;
@@ -452,18 +549,26 @@ static void rtv_layout_children(RtView *v, int boxL, int boxT, int boxR, int box
             if (cw > boxW - (cursorX - boxL)) cw = boxW - (cursorX - boxL);
             if (ch > boxH) ch = boxH;
             cl = cursorX; ct = boxT; cr = cl + cw; cb = ct + ch;
-            /* vertical gravity inside a horizontal row */
-            if ((v->gravity & 0x10) && c->hSpec != -1) { int dy = (boxH - ch) / 2; ct += dy; cb += dy; }
-            else if ((v->gravity & 0x50) && c->hSpec != -1) { int dy = boxH - ch; ct += dy; cb += dy; }
+            /* vertical gravity inside a horizontal row (the child's
+             * layout_gravity wins over the parent's gravity) */
+            if (c->hSpec != -1) {
+                int dx = 0, dy = 0;
+                gravityOffset(c->layoutGravity ? c->layoutGravity : v->gravity, boxW, boxH, cw, ch, &dx, &dy);
+                ct += dy;
+                cb += dy;
+            }
             cursorX = cr;
             if (cw > 0) used += cw;
         } else {
             if (ch > boxH - (cursorY - boxT)) ch = boxH - (cursorY - boxT);
             if (cw > boxW) cw = boxW;
             cl = boxL; ct = cursorY; cr = cl + cw; cb = ct + ch;
-            if ((v->gravity & 0x01) && c->wSpec != -1) { /* left, default */ }
-            else if ((v->gravity & 0x11) == 0x11 && c->wSpec != -1) { int dx = (boxW - cw) / 2; cl += dx; cr += dx; }
-            else if ((v->gravity & 0x05) == 0x05 && c->wSpec != -1) { int dx = boxW - cw; cl += dx; cr += dx; }
+            if (c->wSpec != -1) {
+                int dx = 0, dy = 0;
+                gravityOffset(c->layoutGravity ? c->layoutGravity : v->gravity, boxW, boxH, cw, ch, &dx, &dy);
+                cl += dx;
+                cr += dx;
+            }
             cursorY = cb;
             if (ch > 0) used += ch;
         }
@@ -496,14 +601,10 @@ static void rtv_layout(RtView *v, int l, int t, int r, int b) {
     if (v->kind == APAK_KIND_TEXT || v->kind == APAK_KIND_UNAVAILABLE) return;
     rtv_layout_children(v, l + v->padL, t + v->padT, r - v->padR, b - v->padB);
 }
-/* The JNI View tree is measured and laid out as an Android layout would be. */
+/* The JNI View tree is measured and laid out as an Android layout would be
+ * through androidrt_jview_measure and androidrt_jview_layout, the two the
+ * runner calls; a subclass that overrides onMeasure/onLayout is not honoured. */
 static RtViewGroup *jview_get(void *jo);
-static void jview_measure_layout(void *jo, int w, int h) {
-    RtViewGroup *g = jview_get(jo);
-    if (!g) return;
-    rtv_measure(&g->base, w, h);
-    rtv_layout(&g->base, 0, 0, w, h);
-}
 /* Java View <-> native RtView binding */
 #define JVIEW_CAP 1024
 static void *jview_keys[JVIEW_CAP];
@@ -572,15 +673,14 @@ ANDROIDRT_EXPORT void androidrt_jview_layout(void *v, int l, int t, int r, int b
  * decoder the view says so on screen and the app keeps running. */
 static void *g_wvKeys[JVIEW_CAP];
 static ApakWebView *g_wvVals[JVIEW_CAP];
-static ApakJObject *g_wvClients[JVIEW_CAP];
-static int g_wvAnnounced[JVIEW_CAP]; /* frames at the last onPageFinished */
+static ApakJObject *g_wvClients[JVIEW_CAP]; /* the app's WebViewClient   */
 static int g_wvN;
 static int g_mpVideoFramePixels(int *w, int *h, const uint32_t **px); /* MediaPlayer */
 ANDROIDRT_EXPORT void androidrt_canvas_drawRect(int l, int t, int r, int b, uint32_t color);
 ANDROIDRT_EXPORT void androidrt_canvas_drawText(const char *s, int x, int y);
 ANDROIDRT_EXPORT void androidrt_canvas_drawColor(uint32_t color);
 static void jview_draw_tree(RtViewGroup *g, int depth);
-static void wvClientFired(void *owner, ApakWebView *wv);
+
 static ApakWebView *wvFor(void *jo, int create) {
     int i;
     if (!jo) return NULL;
@@ -590,7 +690,6 @@ static ApakWebView *wvFor(void *jo, int create) {
     g_wvKeys[g_wvN] = jo;
     g_wvVals[g_wvN] = apak_wvNew();
     g_wvClients[g_wvN] = NULL;
-    g_wvAnnounced[g_wvN] = 0;
     g_wvN++;
     return g_wvVals[g_wvN - 1];
 }
@@ -599,10 +698,71 @@ ANDROIDRT_EXPORT void androidrt_view_bindWebView(void *jo) {
     wvFor(jo, 1);
     jview_setKind(jo, APAK_VIEW_WEBVIEW);
 }
+/* The app's client is a Java object; these are the calls the runtime's own
+ * layer (webview.c) makes, turned into calls on that object. Android's
+ * contract is the same on both sides: onPageStarted, onPageFinished,
+ * onReceivedError (with the frame's code, the host's reason and the page's
+ * address) and shouldOverrideUrlLoading before a navigation (a true answer
+ * leaves the page as it is). */
+static ApakJObject *wvClientFor(void *owner) {
+    int i;
+    for (i = 0; i < g_wvN; i++)
+        if (g_wvKeys[i] == owner) return g_wvClients[i];
+    return NULL;
+}
+static void wvClientPageStarted(void *user, ApakWebView *wv, const char *url) {
+    ApakJObject *client = wvClientFor(user);
+    (void)wv;
+    ApakJValue a[3];
+    if (!client) return;
+    a[0].l = user;
+    a[1].l = apak_jniNewString(url && *url ? url : "about:blank");
+    a[2].l = NULL;
+    apak_jniCallMethod(apak_jniMainEnv(), client, "onPageStarted",
+                       "(Landroid/webkit/WebView;Ljava/lang/String;Landroid/graphics/Bitmap;)V", a, NULL);
+}
+static void wvClientPageFinished(void *user, ApakWebView *wv, const char *url) {
+    ApakJObject *client = wvClientFor(user);
+    (void)wv;
+    ApakJValue a[2];
+    if (!client) return;
+    a[0].l = user;
+    a[1].l = apak_jniNewString(url ? url : "");
+    apak_jniCallMethod(apak_jniMainEnv(), client, "onPageFinished",
+                       "(Landroid/webkit/WebView;Ljava/lang/String;)V", a, NULL);
+}
+static void wvClientReceivedError(void *user, ApakWebView *wv, int code, const char *description,
+                                  const char *url) {
+    ApakJObject *client = wvClientFor(user);
+    (void)wv;
+    ApakJValue a[4];
+    if (!client) return;
+    a[0].l = user;
+    a[1].i = code;
+    a[2].l = apak_jniNewString(description ? description : "");
+    a[3].l = apak_jniNewString(url ? url : "");
+    apak_jniCallMethod(apak_jniMainEnv(), client, "onReceivedError",
+                       "(Landroid/webkit/WebView;ILjava/lang/String;Ljava/lang/String;)V", a, NULL);
+}
+static int wvClientOverride(void *user, ApakWebView *wv, const char *url) {
+    ApakJObject *client = wvClientFor(user);
+    (void)wv;
+    ApakJValue a[2], r;
+    memset(&r, 0, sizeof r);
+    if (!client) return 0;
+    a[0].l = user;
+    a[1].l = apak_jniNewString(url && *url ? url : "");
+    if (apak_jniCallMethod(apak_jniMainEnv(), client, "shouldOverrideUrlLoading",
+                           "(Landroid/webkit/WebView;Ljava/lang/String;)Z", a, &r) != 0)
+        return 0;
+    return r.z != 0;
+}
 ANDROIDRT_EXPORT void androidrt_view_bindWebViewClient(void *jo, ApakJObject *client) {
+    ApakWebViewClient hooks;
+    ApakWebView *wv;
     int i;
     if (!jo) return;
-    wvFor(jo, 1);
+    wv = wvFor(jo, 1);
     for (i = 0; i < g_wvN; i++) {
         if (g_wvKeys[i] != jo) continue;
         if (g_wvClients[i] != client) {
@@ -610,8 +770,19 @@ ANDROIDRT_EXPORT void androidrt_view_bindWebViewClient(void *jo, ApakJObject *cl
             if (g_wvClients[i]) apak_jniRelease(g_wvClients[i]);
             g_wvClients[i] = client ? apak_jniRetain(client) : NULL;
         }
+        break;
+    }
+    if (!client) {
+        apak_wvSetClient(wv, NULL);
         return;
     }
+    memset(&hooks, 0, sizeof hooks);
+    hooks.user = jo;
+    hooks.onPageStarted = wvClientPageStarted;
+    hooks.onPageFinished = wvClientPageFinished;
+    hooks.onReceivedError = wvClientReceivedError;
+    hooks.shouldOverrideUrlLoading = wvClientOverride;
+    apak_wvSetClient(wv, &hooks);
 }
 ANDROIDRT_EXPORT ApakWebView *androidrt_view_webView(void *jo) { return wvFor(jo, 1); }
 ANDROIDRT_EXPORT void androidrt_view_bindVideo(void *jo) {
@@ -636,16 +807,49 @@ static void fbBlitPixels(const uint32_t *px, int pw, int ph, int l, int t, int r
         }
     }
 }
+/* Source-over, the way Android composites a picture that is not opaque (an
+ * icon's transparent corners, a rounded background) over what is behind it. */
+/* An opaque source copies its pixels; the per-pixel check costs nothing
+ * next to the blend it avoids on every pixel of a full-screen background. */
+static uint32_t fbBlend(uint32_t s, uint32_t d) {
+    unsigned sa = (s >> 24) & 0xffu, da = (d >> 24) & 0xffu, oa, r, g, b;
+    if (sa == 0) return d;
+    if (sa == 255) return s | 0xff000000u;
+    oa = sa * 255u + da * (255u - sa);
+    if (oa == 0) return 0;
+    r = (((s >> 16) & 0xffu) * sa * 255u + ((d >> 16) & 0xffu) * da * (255u - sa)) / oa;
+    g = (((s >> 8) & 0xffu) * sa * 255u + ((d >> 8) & 0xffu) * da * (255u - sa)) / oa;
+    b = ((s & 0xffu) * sa * 255u + (d & 0xffu) * da * (255u - sa)) / oa;
+    return (((oa / 255u) & 0xffu) << 24) | ((r & 0xffu) << 16) | ((g & 0xffu) << 8) | (b & 0xffu);
+}
+static void fbBlendPixels(const uint32_t *px, int pw, int ph, int l, int t, int r, int b) {
+    int w = r - l, h = b - t, x, y;
+    if (!px || pw < 1 || ph < 1 || w < 1 || h < 1) return;
+    for (y = 0; y < h; y++) {
+        int sy = (int)((long long)y * ph / h);
+        int py = t + y;
+        if (py < 0 || py >= g_fb_h) continue;
+        for (x = 0; x < w; x++) {
+            int sx = (int)((long long)x * pw / w);
+            int pxx = l + x;
+            if (pxx < 0 || pxx >= g_fb_w) continue;
+            if (!cvs_inclip(pxx, py)) continue;
+            {
+                uint32_t s = px[sy * pw + sx];
+                g_fb[py * g_fb_w + pxx] = ((s >> 24) == 255) ? s : fbBlend(s, g_fb[py * g_fb_w + pxx]);
+            }
+        }
+    }
+}
 /* A page the app loaded is drawn here, and its first frame is what fires
  * WebViewClient.onPageFinished (as the framework's renderer does). */
-static void jview_draw_webview(void *owner, ApakWebView *wv, int l, int t, int r, int b) {
+static void jview_draw_webview(ApakWebView *wv, int l, int t, int r, int b) {
     int fw = 0, fh = 0;
     const uint32_t *px = NULL;
     if (!wv) return;
     apak_wvRender(wv, r - l, b - t);
     if (apak_wvPixels(wv, &fw, &fh, &px)) {
         fbBlitPixels(px, fw, fh, l, t, r, b);
-        wvClientFired(owner, wv);
         return;
     }
     androidrt_canvas_drawRect(l, t, r, b, 0xFF101820u);
@@ -661,8 +865,28 @@ static void jview_draw_webview(void *owner, ApakWebView *wv, int l, int t, int r
  * window that stays up. */
 static ApakJObject *g_contentView;
 static void contentViewLayout(void);
+/* The framework ids a decor carries, by their documented values: content is
+ * android.R.id.content (16908290) and home is android.R.id.home (16908332);
+ * action_bar is com.android.internal.R.id.action_bar, which an app asks for by
+ * name because it is not in android.R. */
+#define ANDROID_ID_CONTENT     0x01020002u
+#define ANDROID_ID_ACTION_BAR  0x0102000du
+#define ANDROID_ID_HOME        0x0102002cu
+/* The window has an action bar, as PhoneWindow always has: a real
+ * android.widget.Toolbar whose id is android.R.id.action_bar. The Notes app
+ * gets its Toolbar that way and sets its navigation icon there; a lookup that
+ * answered null (or an invented id) left that call on null. The bar draws
+ * nothing yet (its navigation icon and title are no-ops), so the app's own
+ * screen is still what the window shows: the app's root stays the content
+ * view and is android.R.id.content. */
+static ApakJObject *g_decor;
+static ApakJObject *g_actionBarView;
+static void decorBuild(void);
 ANDROIDRT_EXPORT void androidrt_activity_setContentView(ApakJObject *v) {
     if (!v) return;
+    decorBuild();
+    /* the app's root is android.R.id.content when its layout gave it no id */
+    if (!jview_get(v)->base.viewId) jview_get(v)->base.viewId = (int)ANDROID_ID_CONTENT;
     if (g_contentView != v) {
         if (g_contentView) apak_jniRelease(g_contentView);
         g_contentView = apak_jniRetain(v);
@@ -670,11 +894,15 @@ ANDROIDRT_EXPORT void androidrt_activity_setContentView(ApakJObject *v) {
         contentViewLayout();
     }
 }
-ANDROIDRT_EXPORT int androidrt_activity_hasContentView(void) { return g_contentView != NULL; }
+ANDROIDRT_EXPORT int androidrt_activity_hasContentView(void) {
+    return g_contentView != NULL;
+}
 ANDROIDRT_EXPORT void androidrt_activity_clearContentView(void) {
-    if (g_contentView) apak_jniRelease(g_contentView);
+    if (!g_contentView) return;
+    apak_jniRelease(g_contentView);
     g_contentView = NULL;
 }
+
 /* ── XML layouts: a compiled res/layout file → the same View objects ──
  *
  * `setContentView(R.layout.main)` hands the framework an int, not a tree.
@@ -692,6 +920,7 @@ ANDROIDRT_EXPORT void androidrt_activity_clearContentView(void) {
  * at its default. A layout that cannot be read at all becomes a placeholder
  * View that says so, and setContentView still sets something. */
 #define A_ATTR_ID            0x010100d0u
+#define A_ATTR_STYLE         0x010100ddu
 #define A_ATTR_BACKGROUND    0x010100d4u
 #define A_ATTR_PADDING       0x010100d5u
 #define A_ATTR_PADDING_L     0x010100d6u
@@ -760,7 +989,471 @@ static ApakRes *layoutTable(void) {
     }
     g_layRes = apak_resOpen(bytes, len, err, sizeof err);
     if (!g_layRes) layoutNote("resources.arsc did not parse, so a layout id cannot be resolved");
+    else apak_resSetConfig(g_layRes, cfg()->sdkVersion, (int)(cfg()->dpi + 0.5f));
     return g_layRes;
+}
+
+/* A drawable a view carries is rasterised when it is first drawn (a
+ * background) or measured (an icon): a shape or a vector takes the view's
+ * size (the icon its own), and a PNG keeps the size its file says. A
+ * drawable this runtime cannot rasterise is reported once and the attribute
+ * is then treated as absent, so it is not reported again every frame. */
+static void jview_loadSource(RtView *v) {
+    char err[256];
+    ApakDraw *d;
+    if (!v || !v->srcResId || v->srcPx) return;
+    err[0] = 0;
+    d = apak_drawLoad(layoutTable(), layoutZip(), v->srcResId, 0, 0, (int)cfg()->dpi, err, sizeof err);
+    if (!d) {
+        layoutNote(err[0] ? err : "android:src is not a drawable file");
+        v->srcResId = 0;
+        return;
+    }
+    v->srcPx = d->px;
+    d->px = NULL;
+    v->srcPxW = d->w;
+    v->srcPxH = d->h;
+    apak_drawClose(d);
+    v->needsLayout = 1;
+}
+
+static void jview_loadBackground(RtView *v, int w, int h) {
+    char err[256];
+    ApakDraw *d;
+    if (!v || !v->bgResId) return;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (v->bgPx && v->bgWantW == w && v->bgWantH == h) return;
+    err[0] = 0;
+    d = apak_drawLoad(layoutTable(), layoutZip(), v->bgResId, w, h, (int)cfg()->dpi, err, sizeof err);
+    if (!d) {
+        layoutNote(err[0] ? err : "a background is not a drawable this runtime reads");
+        v->bgResId = 0;
+        return;
+    }
+    free(v->bgPx);
+    v->bgPx = d->px;
+    d->px = NULL;
+    v->bgPxW = d->w;
+    v->bgPxH = d->h;
+    v->bgWantW = w;
+    v->bgWantH = h;
+    apak_drawClose(d);
+}
+
+/* ── the window's background, which a theme gives ──────────────────────
+ * An activity's window is painted with the theme's android:windowBackground
+ * before the app's own views draw: that is where almost every app's page
+ * colour comes from — white for a light theme, #303030 for Material. The
+ * theme is the manifest's android:theme for the activity (else the
+ * application's), resolved through resources.arsc's style chain. A theme
+ * inherits from a framework style (Theme.Material, Theme.Holo...) that is
+ * on the device, not in the APK, so those answers come from the small
+ * table below, whose values are the framework's documented defaults. */
+static void *layoutBytes(const char *path, size_t *len);
+#define A_ATTR_THEME_ATTR        0x01010000u
+#define A_ATTR_WINDOW_BACKGROUND 0x01010054u
+static int g_windowBgTried;
+static uint32_t g_windowBgColor;
+static char g_windowBgPath[512];
+static uint32_t *g_windowBgPx;
+static int g_windowBgPxW, g_windowBgPxH;
+
+static uint32_t colorOfValue(const ApakResValue *v) {
+    switch (v->type) {
+    case 0x1c: return v->data;
+    case 0x1d: return v->data | 0xff000000u;
+    case 0x1e:
+        return (((v->data >> 12) & 0xfu) * 17u) << 24 | (((v->data >> 8) & 0xfu) * 17u) << 16 |
+               (((v->data >> 4) & 0xfu) * 17u) << 8 | ((v->data & 0xfu) * 17u);
+    case 0x1f:
+        return 0xff000000u | (((v->data >> 8) & 0xfu) * 17u) << 16 | (((v->data >> 4) & 0xfu) * 17u) << 8 |
+               ((v->data & 0xfu) * 17u);
+    case 0x10:
+    case 0x11: return v->data;
+    default: return 0;
+    }
+}
+
+static int attrText(const ApakXmlAttr *a, char *out, size_t cap);
+
+/* Is this manifest android:name the Activity this run launches? A manifest
+ * may spell it dotted (com.example.app.MainActivity) or slashed. */
+static int nameIsLaunched(const char *name) {
+    const char *want = cfg()->activityClass;
+    size_t i;
+    if (!name || !*name || !want || !*want) return 0;
+    if (strcmp(name, want) == 0) return 1;
+    for (i = 0; name[i] && want[i]; i++) {
+        char a = name[i] == '/' ? '.' : name[i];
+        if (a != want[i]) return 0;
+    }
+    return name[i] == '\0' && want[i] == '\0';
+}
+
+/* Every <activity android:theme> under one manifest node (the manifest's
+ * own children, or its <application>'s, which is where a real manifest
+ * puts them): the launched activity's theme is `found`, and another
+ * activity's is remembered in `other`. */
+static void activityThemesIn(ApakXmlDoc *doc, const ApakXmlNode *parent, uint32_t *found,
+                             uint32_t *other) {
+    int c;
+    if (!parent) return;
+    for (c = parent->firstChild; c >= 0; c = apak_xmlAt(doc, c)->nextSibling) {
+        const ApakXmlNode *n = apak_xmlAt(doc, c);
+        const ApakXmlAttr *a;
+        char name[160];
+        if (!n || strcmp(n->tag, "activity") != 0) continue;
+        a = apak_xmlAttr(n, A_ATTR_THEME_ATTR, "theme");
+        if (!a || a->type != 0x01) continue;
+        name[0] = '\0';
+        attrText(apak_xmlAttr(n, 0, "name"), name, sizeof name);
+        if (nameIsLaunched(name)) *found = a->data;   /* this screen's theme */
+        else if (!*other) *other = a->data;
+    }
+}
+
+/* The theme the manifest gives the activity (or, failing that, its
+ * application): @style/... is a reference. The launched activity's own
+ * android:theme wins over its application's, and a second activity's theme
+ * is not taken for the first, so each screen of an app is themed by its own
+ * declaration. */
+static uint32_t manifestTheme(ApakXmlDoc *doc) {
+    int root = apak_xmlRoot(doc), c;
+    const ApakXmlNode *rn = root >= 0 ? apak_xmlAt(doc, root) : NULL;
+    uint32_t found = 0, other = 0, fromApplication = 0;
+    if (!rn) return 0;
+    activityThemesIn(doc, rn, &found, &other);   /* a manifest that lists them here */
+    for (c = rn->firstChild; c >= 0; c = apak_xmlAt(doc, c)->nextSibling) {
+        const ApakXmlNode *n = apak_xmlAt(doc, c);
+        const ApakXmlAttr *a;
+        if (!n || strcmp(n->tag, "application") != 0) continue;
+        a = apak_xmlAttr(n, A_ATTR_THEME_ATTR, "theme");
+        if (a && a->type == 0x01) fromApplication = a->data;
+        activityThemesIn(doc, n, &found, &other);  /* where a real manifest puts them */
+    }
+    if (found) return found;
+    return fromApplication ? fromApplication : other;
+}
+
+/* ── the framework themes a parent="@android:style/..." names ─────────
+ * A theme can inherit from a framework style (`parent="@android:style/
+ * Theme.Material.Light"`, or a manifest that names one directly), which
+ * lives on the device and not in the APK, so a table lookup cannot answer
+ * it: the items below are the framework's own documented values for the
+ * attributes this runtime applies — windowBackground, textColorPrimary,
+ * listPreferredItemHeight (and colorPrimary where the framework has it).
+ * A framework theme's parent is followed too (DeviceDefault ends in Holo),
+ * and an id that is not one of these is a miss, so a caller keeps the
+ * default it has instead of a guess. */
+#define A_ATTR_TEXT_COLOR_PRIMARY        0x01010036u
+#define A_ATTR_TEXT_COLOR                0x01010098u
+#define A_ATTR_LIST_PREFERRED_ITEM_HEIGHT 0x0101004du
+
+typedef struct {
+    uint32_t theme;
+    uint32_t windowBackground;
+    uint32_t textColorPrimary;
+    uint32_t textColor;     /* the default text colour a widget takes */
+    int listItemHeightDp;   /* the framework's list row, 0 when none */
+    uint32_t parent;        /* the next framework theme, 0 when it ends */
+} FwTheme;
+
+static const FwTheme fwThemes[] = {
+    /* Theme.Material.Light: background_material_light, primary text
+     * material light (#DE000000), that text colour and 48dp rows. */
+    {0x01030237u, 0xFFFAFAFAu, 0xDE000000u, 0xDE000000u, 48, 0u},
+    {0x01030224u, 0xFF303030u, 0xFFFFFFFFu, 0xFFFFFFFFu, 48, 0u},
+    {0x0103012bu, 0xFFFAFAFAu, 0xFF000000u, 0xFF000000u, 48, 0x0103006eu},  /* DeviceDefault.Light -> Holo.Light */
+    {0x01030128u, 0xFF303030u, 0xFFFFFFFFu, 0xFFFFFFFFu, 48, 0x0103006bu},  /* DeviceDefault -> Holo */
+    {0x0103006eu, 0xFFF3F3F3u, 0xFF000000u, 0xFF000000u, 64, 0u},            /* Holo.Light */
+    {0x0103006bu, 0xFF000000u, 0xFFFFFFFFu, 0xFFFFFFFFu, 64, 0u},            /* Holo */
+    {0x0103000cu, 0xFFFFFFFFu, 0xFF000000u, 0xFF000000u, 64, 0u},            /* Light */
+    {0x01030005u, 0xFF000000u, 0xFFFFFFFFu, 0xFFFFFFFFu, 64, 0u},            /* Theme */
+};
+
+static const FwTheme *fwThemeOf(uint32_t themeId) {
+    int i;
+    for (i = 0; i < (int)(sizeof fwThemes / sizeof fwThemes[0]); i++)
+        if (fwThemes[i].theme == themeId) return &fwThemes[i];
+    return NULL;
+}
+
+/* One item of a framework theme. A dimension (listPreferredItemHeight) is a
+ * dp value; a colour is ARGB8; an attribute the framework does not set in
+ * that theme is a miss. */
+static int frameworkThemeItem(uint32_t themeId, uint32_t attrId, ApakResValue *out) {
+    const FwTheme *t = fwThemeOf(themeId);
+    uint32_t colour = 0;
+    if (!t || !out) return -1;
+    if (attrId == A_ATTR_LIST_PREFERRED_ITEM_HEIGHT) {
+        if (!t->listItemHeightDp) return -1;
+        memset(out, 0, sizeof *out);
+        out->type = 0x05;   /* a dimension, in dp */
+        out->data = ((uint32_t)t->listItemHeightDp << 8) | 1u;
+        return 0;
+    }
+    if (attrId == A_ATTR_WINDOW_BACKGROUND) colour = t->windowBackground;
+    else if (attrId == A_ATTR_TEXT_COLOR_PRIMARY) colour = t->textColorPrimary;
+    else if (attrId == A_ATTR_TEXT_COLOR) colour = t->textColor;
+    if (!colour) return -1;
+    memset(out, 0, sizeof *out);
+    out->type = 0x1c;   /* ARGB8 */
+    out->data = colour;
+    return 0;
+}
+
+/* The activity's theme: Activity.setTheme's id, else the manifest's
+ * <activity android:theme>, else its <application android:theme>. Resolved
+ * once, and again after setTheme, which an app calls before it inflates. */
+static int g_themeTried;
+static uint32_t g_themeId;
+static uint32_t g_themeOverride;
+static uint32_t activityTheme(void);
+
+/* ── the widget's default style ──────────────────────────────────────
+ * Android's last source for a view attribute is the style that belongs to
+ * the widget's class: the theme's android:buttonStyle /
+ * android:textViewStyle / android:editTextStyle ... names it (a framework
+ * style such as Widget.Button), and that style — with its parent chain and
+ * its textAppearance — is what a widget with nothing else gets:
+ * Widget.Button's android:textColor is @color/primary_text_light
+ * (#FF000000), Widget.EditText's is ?attr/editTextColor and
+ * Widget.TextView's textAppearance names TextAppearance.Small, whose 14sp
+ * and ?attr/textColorSecondary are its own. A style item that is itself a
+ * ?attr is followed through the theme (and the framework's documented
+ * default for it when the theme gives none), the chain is walked, and a
+ * class or item this runtime does not carry keeps today's default. It is
+ * asked only after the element, its style= and the theme. */
+#define A_ATTR_TEXT_APPEARANCE               0x01010034u
+#define A_ATTR_TEXT_COLOR_SECONDARY          0x01010038u
+#define A_ATTR_TEXT_COLOR_PRIMARY_INVERSE    0x01010039u
+#define A_ATTR_TEXT_COLOR_SECONDARY_INVERSE  0x0101003au
+#define A_ATTR_TEXT_APPEARANCE_MEDIUM        0x01010041u
+#define A_ATTR_TEXT_APPEARANCE_SMALL         0x01010042u
+#define A_ATTR_TEXT_APPEARANCE_MEDIUM_INVERSE 0x01010044u
+#define A_ATTR_TEXT_APPEARANCE_SMALL_INVERSE  0x01010045u
+#define A_ATTR_BUTTON_STYLE                  0x01010048u
+#define A_ATTR_BUTTON_STYLE_TOGGLE            0x0101004bu
+#define A_ATTR_CHECKBOX_STYLE                 0x0101006cu
+#define A_ATTR_EDIT_TEXT_STYLE                0x0101006eu
+#define A_ATTR_IMAGE_BUTTON_STYLE             0x01010072u
+#define A_ATTR_PROGRESS_BAR_STYLE             0x01010077u
+#define A_ATTR_SEEK_BAR_STYLE                 0x0101007bu
+#define A_ATTR_RADIO_BUTTON_STYLE             0x0101007eu
+#define A_ATTR_TEXT_VIEW_STYLE                0x01010084u
+#define A_ATTR_EDIT_TEXT_COLOR                0x01010351u
+#define A_ATTR_SWITCH_STYLE                   0x010103dau
+
+/* the framework's documented default styles (android.R.style's values),
+ * whose items are the API's own. */
+typedef struct {
+    uint32_t style;
+    uint32_t parent;          /* 0 when the chain ends there */
+    uint32_t textAppearance;  /* the ?attr the style names, 0 when none */
+    uint32_t textColor;       /* #AARRGGBB, 0 when the style sets none */
+    uint32_t textColorAttr;   /* the ?attr it names, 0 when the style sets none */
+    int textSizeSp;           /* 0 when the style sets no textSize */
+    int gravity;              /* 0 when the style sets none */
+} FwStyle;
+
+static const FwStyle fwStyles[] = {
+    /* Widget: textAppearance ?textAppearance alone. */
+    {0x01030012u, 0u,           A_ATTR_TEXT_APPEARANCE, 0u, 0u, 0, 0},
+    /* Widget.Button: primary_text_light, centre, ?textAppearanceSmallInverse. */
+    {0x01030014u, 0x01030012u,  A_ATTR_TEXT_APPEARANCE_SMALL_INVERSE, 0xFF000000u, 0u, 0, 0x11},
+    /* Widget.TextView: textAppearance ?textAppearanceSmall alone. */
+    {0x01030022u, 0x01030012u,  A_ATTR_TEXT_APPEARANCE_SMALL, 0u, 0u, 0, 0},
+    /* Widget.EditText: ?textAppearanceMediumInverse, ?editTextColor, gravity 0x10. */
+    {0x01030023u, 0x01030012u,  A_ATTR_TEXT_APPEARANCE_MEDIUM_INVERSE, 0u, A_ATTR_EDIT_TEXT_COLOR, 0, 0x10},
+    /* Widget.ImageButton: a background and a scaleType only. */
+    {0x01030026u, 0x01030012u,  0u, 0u, 0u, 0, 0},
+    /* TextAppearance: 16sp, ?textColorPrimary. */
+    {0x0103003eu, 0u,           0u, 0u, A_ATTR_TEXT_COLOR_PRIMARY, 16, 0},
+    /* TextAppearance.Medium: 18sp. */
+    {0x01030044u, 0x0103003eu,  0u, 0u, 0u, 18, 0},
+    /* TextAppearance.Medium.Inverse: ?textColorPrimaryInverse. */
+    {0x01030045u, 0x01030044u,  0u, 0u, A_ATTR_TEXT_COLOR_PRIMARY_INVERSE, 0, 0},
+    /* TextAppearance.Small: 14sp, ?textColorSecondary. */
+    {0x01030046u, 0x0103003eu,  0u, 0u, A_ATTR_TEXT_COLOR_SECONDARY, 14, 0},
+    /* TextAppearance.Small.Inverse: ?textColorSecondaryInverse. */
+    {0x01030047u, 0x01030046u,  0u, 0u, A_ATTR_TEXT_COLOR_SECONDARY_INVERSE, 0, 0},
+};
+
+static int themeItem(uint32_t attrId, ApakResValue *out, int hops);
+
+/* The framework's documented default for a theme attribute the activity
+ * theme does not define — what the framework's own Theme/Theme.Light set,
+ * so a parentless theme still gets the platform's values:
+ * editTextColor and textColorPrimary @color/primary_text_light
+ * (#FF000000), textColorSecondary @color/secondary_text_light
+ * (#8A000000), and their inverses. */
+static int frameworkAttrValue(uint32_t attrId, ApakResValue *out) {
+    uint32_t colour = 0;
+    if (attrId == A_ATTR_EDIT_TEXT_COLOR || attrId == A_ATTR_TEXT_COLOR_PRIMARY) colour = 0xFF000000u;
+    else if (attrId == A_ATTR_TEXT_COLOR_SECONDARY) colour = 0x8A000000u;
+    else if (attrId == A_ATTR_TEXT_COLOR_PRIMARY_INVERSE) colour = 0xFF000000u;
+    else if (attrId == A_ATTR_TEXT_COLOR_SECONDARY_INVERSE) colour = 0x8A000000u;
+    if (!colour || !out) return -1;
+    memset(out, 0, sizeof *out);
+    out->type = 0x1c;   /* ARGB8 */
+    out->data = colour;
+    return 0;
+}
+
+/* A ?attr a framework style names: the activity theme's item first, then
+ * the framework's documented default for it (above). */
+static int themeAttrValue(uint32_t attrId, ApakResValue *out) {
+    ApakResValue v;
+    if (themeItem(attrId, &v, 0) == 0) { *out = v; return 0; }
+    return frameworkAttrValue(attrId, out);
+}
+
+/* The TextAppearance.* style a ?textAppearance* names: the theme's item
+ * when it gives a style, else the framework's own (TextAppearance.Small
+ * for ?textAppearanceSmall, and so on). */
+static int appearanceStyle(uint32_t attrId, uint32_t *styleId) {
+    ApakResValue v;
+    if (themeItem(attrId, &v, 0) == 0 && v.type == 0x01) { *styleId = v.data; return 0; }
+    switch (attrId) {
+    case A_ATTR_TEXT_APPEARANCE: *styleId = 0x0103003eu; return 0;
+    case A_ATTR_TEXT_APPEARANCE_MEDIUM: *styleId = 0x01030044u; return 0;
+    case A_ATTR_TEXT_APPEARANCE_SMALL: *styleId = 0x01030046u; return 0;
+    case A_ATTR_TEXT_APPEARANCE_MEDIUM_INVERSE: *styleId = 0x01030045u; return 0;
+    case A_ATTR_TEXT_APPEARANCE_SMALL_INVERSE: *styleId = 0x01030047u; return 0;
+    default: return -1;
+    }
+}
+
+static const FwStyle *fwStyleOf(uint32_t styleId) {
+    int i;
+    for (i = 0; i < (int)(sizeof fwStyles / sizeof fwStyles[0]); i++)
+        if (fwStyles[i].style == styleId) return &fwStyles[i];
+    return NULL;
+}
+
+/* One item of a framework style: its own item, its ?attr followed through
+ * the theme, its textAppearance's textColor/textSize, then its parent
+ * (Widget.Button -> Widget). A dimension is dp/sp, a colour ARGB8, and an
+ * attribute the chain does not set is a miss. */
+static int frameworkStyleItem(uint32_t styleId, uint32_t attrId, ApakResValue *out, int hops) {
+    while (styleId && hops <= 8) {
+        const FwStyle *s = fwStyleOf(styleId);
+        ApakResValue v;
+        if (!s) return -1;   /* a framework style this runtime does not carry */
+        if (attrId == A_ATTR_TEXT_COLOR) {
+            if (s->textColor) {
+                memset(out, 0, sizeof *out);
+                out->type = 0x1c;   /* ARGB8 */
+                out->data = s->textColor;
+                return 0;
+            }
+            if (s->textColorAttr && themeAttrValue(s->textColorAttr, &v) == 0) { *out = v; return 0; }
+        } else if (attrId == A_ATTR_TEXTSIZE) {
+            if (s->textSizeSp) {
+                memset(out, 0, sizeof *out);
+                out->type = 0x05;   /* a dimension, in sp */
+                out->data = ((uint32_t)s->textSizeSp << 8) | 2u;
+                return 0;
+            }
+        } else if (attrId == A_ATTR_GRAVITY) {
+            if (s->gravity) {
+                memset(out, 0, sizeof *out);
+                out->type = 0x10;   /* an int */
+                out->data = (uint32_t)s->gravity;
+                return 0;
+            }
+        }
+        if ((attrId == A_ATTR_TEXT_COLOR || attrId == A_ATTR_TEXTSIZE) && s->textAppearance) {
+            uint32_t ta = 0;
+            if (appearanceStyle(s->textAppearance, &ta) == 0 &&
+                frameworkStyleItem(ta, attrId, out, hops + 1) == 0) return 0;
+        }
+        styleId = s->parent;
+        hops++;
+    }
+    return -1;
+}
+
+/* The style attribute a widget class's default style is named by, or 0 when
+ * this runtime has no default style for it (LinearLayout and the other
+ * layouts have none in the API either, and keep today's default). */
+static uint32_t defaultStyleAttr(const char *tag) {
+    static const struct { const char *tag; uint32_t attr; } classes[] = {
+        {"Button", A_ATTR_BUTTON_STYLE},
+        {"ImageButton", A_ATTR_IMAGE_BUTTON_STYLE},
+        {"TextView", A_ATTR_TEXT_VIEW_STYLE},
+        {"EditText", A_ATTR_EDIT_TEXT_STYLE},
+        {"CheckBox", A_ATTR_CHECKBOX_STYLE},
+        {"RadioButton", A_ATTR_RADIO_BUTTON_STYLE},
+        {"ToggleButton", A_ATTR_BUTTON_STYLE_TOGGLE},
+        {"ProgressBar", A_ATTR_PROGRESS_BAR_STYLE},
+        {"SeekBar", A_ATTR_SEEK_BAR_STYLE},
+        {"Switch", A_ATTR_SWITCH_STYLE},
+    };
+    int i;
+    if (!tag) return 0;
+    for (i = 0; i < (int)(sizeof classes / sizeof classes[0]); i++)
+        if (strcmp(tag, classes[i].tag) == 0) return classes[i].attr;
+    return 0;
+}
+
+/* The framework's default style for a class style attribute the theme does
+ * not name: the API's own Theme values (Widget.Button and so on). */
+static uint32_t frameworkStyleFor(uint32_t styleAttr) {
+    switch (styleAttr) {
+    case A_ATTR_BUTTON_STYLE: return 0x01030014u;             /* Widget.Button */
+    case A_ATTR_IMAGE_BUTTON_STYLE: return 0x01030026u;        /* Widget.ImageButton */
+    case A_ATTR_TEXT_VIEW_STYLE: return 0x01030022u;           /* Widget.TextView */
+    case A_ATTR_EDIT_TEXT_STYLE: return 0x01030023u;           /* Widget.EditText */
+    case A_ATTR_CHECKBOX_STYLE: return 0x01030019u;            /* Widget.CompoundButton.CheckBox */
+    case A_ATTR_RADIO_BUTTON_STYLE: return 0x0103001au;        /* Widget.CompoundButton.RadioButton */
+    case A_ATTR_BUTTON_STYLE_TOGGLE: return 0x01030017u;        /* Widget.Button.Toggle */
+    case A_ATTR_PROGRESS_BAR_STYLE: return 0x0103001cu;         /* Widget.ProgressBar */
+    case A_ATTR_SEEK_BAR_STYLE: return 0x01030020u;             /* Widget.SeekBar */
+    default: return 0;   /* Switch and the layouts: today's default */
+    }
+}
+
+static void windowBackgroundLoad(void) {
+    ApakResValue v;
+    if (g_windowBgTried) return;
+    g_windowBgTried = 1;
+    if (themeItem(A_ATTR_WINDOW_BACKGROUND, &v, 0) != 0) return;
+    if (v.type >= 0x1c && v.type <= 0x1f) {
+        g_windowBgColor = colorOfValue(&v);
+        return;
+    }
+    if (v.type == 0x00) return;   /* @null: the window has no background */
+    if (v.type == 0x03 && v.fromString && strchr(v.str, '/'))
+        snprintf(g_windowBgPath, sizeof g_windowBgPath, "%s", v.str);
+}
+
+/* Paint the window background (a colour, or a drawable stretched over the
+ * panel — a gradient or a texture from the theme). */
+static void windowBackgroundPaint(void) {
+    windowBackgroundLoad();
+    if (g_windowBgPath[0]) {
+        if (!g_windowBgPx || g_windowBgPxW != g_fb_w || g_windowBgPxH != g_fb_h) {
+            ApakDraw *d;
+            free(g_windowBgPx);
+            g_windowBgPx = NULL;
+            g_windowBgPxW = g_windowBgPxH = 0;
+            d = apak_drawLoadPath(layoutTable(), layoutZip(), g_windowBgPath, g_fb_w, g_fb_h, (int)cfg()->dpi, NULL, 0);
+            if (d) {
+                g_windowBgPx = d->px;
+                d->px = NULL;
+                g_windowBgPxW = d->w;
+                g_windowBgPxH = d->h;
+                apak_drawClose(d);
+            }
+        }
+        if (g_windowBgPx) {
+            fbBlendPixels(g_windowBgPx, g_windowBgPxW, g_windowBgPxH, 0, 0, g_fb_w, g_fb_h);
+            return;
+        }
+    }
+    androidrt_canvas_drawColor(g_windowBgColor ? g_windowBgColor : 0xFF000000u);
 }
 
 static void *layoutBytes(const char *path, size_t *len) {
@@ -771,6 +1464,81 @@ static void *layoutBytes(const char *path, size_t *len) {
     e = apak_zipFind(z, path);
     if (!e) return NULL;
     return apak_zipReadAll(z, e, 8u << 20, len, err, sizeof err);
+}
+
+static uint32_t activityTheme(void) {
+    ApakRes *res;
+    ApakXmlDoc *doc;
+    void *bytes;
+    size_t len = 0;
+    if (g_themeTried) return g_themeId;
+    g_themeTried = 1;
+    g_themeId = g_themeOverride;
+    if (g_themeId) return g_themeId;
+    res = layoutTable();
+    bytes = layoutBytes("AndroidManifest.xml", &len);
+    if (!res || !bytes) {
+        free(bytes);
+        return 0;
+    }
+    doc = apak_xmlParse(bytes, len, NULL, 0);
+    free(bytes);
+    if (!doc) return 0;
+    g_themeId = manifestTheme(doc);
+    apak_xmlClose(doc);
+    return g_themeId;
+}
+
+/* The activity theme's item for attrId: the app's styles and their app
+ * parents first (apak_styleValue walks them), then a framework style the
+ * app's chain ends in, then that framework theme's parent (DeviceDefault
+ * ends in Holo). A theme that ends without the item is a miss, so its
+ * caller keeps today's default. */
+static int themeItem(uint32_t attrId, ApakResValue *out, int hops) {
+    ApakRes *res = layoutTable();
+    uint32_t themeId = activityTheme();
+    while (themeId && hops <= 8) {
+        const FwTheme *fw;
+        ApakResValue v;
+        uint32_t end = 0;
+        if (res && apak_styleValue(res, themeId, attrId, &v) == 0) {
+            *out = v;
+            return 0;
+        }
+        if (frameworkThemeItem(themeId, attrId, out) == 0) return 0;
+        fw = fwThemeOf(themeId);
+        if (fw) {
+            if (!fw->parent || fw->parent == themeId) return -1;
+            themeId = fw->parent;
+        } else {
+            if (!res || apak_styleEnd(res, themeId, &end) != 0 || !end || end == themeId) return -1;
+            themeId = end;
+        }
+        hops++;
+    }
+    return -1;
+}
+
+/* A theme-attribute value (?attr/name): the activity theme's item, followed
+ * through a reference when it is one, so a layout, a style item or a
+ * drawable can name a theme attribute and get its value (app-declared or
+ * framework). An attribute the theme does not define is a miss, and its
+ * caller keeps today's default. */
+static int resolveThemeAttr(uint32_t attrId, ApakResValue *v, int hops) {
+    ApakRes *res = layoutTable();
+    ApakResValue item;
+    if (!res || hops > 8) return -1;
+    if (themeItem(attrId, &item, hops) != 0) return -1;
+    if (item.type == 0x02) return resolveThemeAttr(item.data, v, hops + 1);
+    if (item.type == 0x01) {
+        ApakResValue deref;
+        if (apak_resValue(res, item.data, &deref) == 0) {
+            *v = deref;
+            return 0;
+        }
+    }
+    *v = item;
+    return 0;
 }
 
 /* A dimension value (Res_value data of type 0x05) in pixels. */
@@ -793,6 +1561,13 @@ static int dimenPx(uint32_t data, int dpi) {
 static int resolveAttr(const ApakXmlAttr *a, ApakResValue *v) {
     ApakRes *res = layoutTable();
     memset(v, 0, sizeof *v);
+    if (a->type == 0x02) {
+        /* ?attr/name: the activity theme's item for it. */
+        if (resolveThemeAttr(a->data, v, 0) == 0) return 0;
+        v->type = 0x02;
+        v->data = a->data;
+        return -1;
+    }
     if (a->type == 0x01) {
         if (res && apak_resValue(res, a->data, v) == 0) return 0;
         v->type = 0x01;
@@ -872,8 +1647,73 @@ static int viewClassForTag(const char *tag, char *out, size_t cap) {
     return 1;
 }
 
+/* ── style="" on an inflated element ─────────────────────────────────
+ * A layout element names a style (`style="@style/Headline"`) and Android
+ * applies that style, and every style it inherits from, for whatever the
+ * element does not set itself: a value on the element wins. The items are
+ * read out of the APK's resources.arsc through apak_styleValue, which
+ * already walks a style's parent chain, so one lookup asks the whole chain. */
+typedef struct {
+    const ApakXmlNode *n;
+    uint32_t styleId;   /* R.style.<name> named by style="", or 0 */
+    const char *tag;    /* the element's tag, for the widget's default style */
+} AttrSrc;
+
+static int attrSrcFind(const AttrSrc *src, uint32_t id, const char *name, ApakXmlAttr *out) {
+    const ApakXmlAttr *a;
+    ApakRes *res;
+    ApakResValue v;
+    if (!src || !out) return 0;
+    if (src->n && (a = apak_xmlAttr(src->n, id, name))) {
+        *out = *a;
+        return 1;
+    }
+    res = layoutTable();
+    if (!res) return 0;
+    /* The element's style=, then the activity's theme: an attribute the
+     * element and its style leave unset is a theme item, which is how a
+     * widget's text colour or a panel size reaches it. */
+    if (src->styleId) {
+        uint32_t end = 0;
+        if (apak_styleValue(res, src->styleId, id, &v) == 0) goto found;
+        /* A style's parent can be a framework style too (Theme.Holo.Light,
+         * Widget.TextView): its items are defaults after the app's styles
+         * and before the theme, as Android resolves them. */
+        if (apak_styleEnd(res, src->styleId, &end) == 0 && end &&
+            frameworkThemeItem(end, id, &v) == 0) goto found;
+    }
+    if (id != 0 && themeItem(id, &v, 0) == 0) goto found;
+    /* The widget's default style, last as Android orders it: the class's
+     * android:buttonStyle / android:textViewStyle / android:editTextStyle
+     * when the theme names one, else the framework's documented default
+     * for it (Widget.Button, Widget.TextView, Widget.EditText ...). */
+    if (id != 0 && src->tag) {
+        uint32_t styleAttr = defaultStyleAttr(src->tag);
+        uint32_t styleId = 0;
+        if (styleAttr) {
+            ApakResValue tv;
+            if (themeItem(styleAttr, &tv, 0) == 0 && tv.type == 0x01) styleId = tv.data;
+            else styleId = frameworkStyleFor(styleAttr);
+            if (styleId && frameworkStyleItem(styleId, id, &v, 0) == 0) goto found;
+        }
+    }
+    return 0;
+found:
+    memset(out, 0, sizeof *out);
+    out->type = (uint8_t)v.type;
+    out->data = v.data;
+    if (v.fromString) snprintf(out->str, sizeof out->str, "%s", v.str);
+    return 1;
+}
+
+/* One attribute of the element, its style's when the element omits it.
+ * src and tmp are applyLayoutAttrs' own; a value is used at once. */
+#define LAYOUT_ATTR(id, name) (attrSrcFind(&src, (id), (name), &tmp) ? &tmp : NULL)
+
 static void applyLayoutAttrs(RtView *v, const ApakXmlNode *n) {
     const ApakXmlAttr *a;
+    AttrSrc src;
+    ApakXmlAttr tmp;
     char cls[160];
     int i;
     static const struct { uint32_t id; const char *name; } unsupported[] = {
@@ -882,33 +1722,59 @@ static void applyLayoutAttrs(RtView *v, const ApakXmlNode *n) {
         {A_ATTR_SCALE_TYPE, "scaleType"},
         {A_ATTR_ALPHA, "alpha"},
         {A_ATTR_CLICKABLE, "clickable"},
-        {A_ATTR_LAYOUT_GRAVITY, "layout_gravity"},
-        {A_ATTR_SRC, "src"},
     };
-    if ((a = apak_xmlAttr(n, A_ATTR_ID, "id")) && a->type == 0x01) v->viewId = (int)a->data;
-    if ((a = apak_xmlAttr(n, A_ATTR_ORIENTATION, "orientation"))) v->orientation = attrInt(a, 0) ? 1 : 0;
-    if ((a = apak_xmlAttr(n, A_ATTR_GRAVITY, "gravity"))) v->gravity = attrInt(a, 0);
-    if ((a = apak_xmlAttr(n, A_ATTR_BACKGROUND, "background"))) {
-        ApakResValue val;
-        if (resolveAttr(a, &val) == 0 && val.type >= 0x1c && val.type <= 0x1f)
-            v->bgColor = attrColor(a, 0);
-        else if (v->kind != APAK_KIND_TEXT)
-            layoutNote("a background that is not a colour (a bitmap or a shape) is not drawn");
+    memset(&src, 0, sizeof src);
+    src.n = n;
+    src.tag = n->tag;
+    /* style="@style/X": its items, and its parents', are the defaults for
+     * every attribute below, and the element's own values win. */
+    if ((a = LAYOUT_ATTR(A_ATTR_STYLE, "style")) && a->type == 0x01) src.styleId = a->data;
+    /* an id is a reference (0x01) or an int (0x10 decimal, 0x11 hex) depending
+     * on the aapt that compiled it; any other type is reported. */
+    if ((a = LAYOUT_ATTR(A_ATTR_ID, "id"))) {
+        if (a->type == 0x01 || a->type == 0x10 || a->type == 0x11) v->viewId = (int)a->data;
+        else {
+            char why[96];
+            snprintf(why, sizeof why, "android:id with value type 0x%02x is not an id this runtime reads",
+                     (unsigned)a->type);
+            layoutNote(why);
+        }
     }
-    if ((a = apak_xmlAttr(n, A_ATTR_TEXT, "text"))) attrText(a, v->text, sizeof v->text);
-    if ((a = apak_xmlAttr(n, A_ATTR_TEXTCOLOR, "textColor"))) v->textColor = attrColor(a, 0);
-    if ((a = apak_xmlAttr(n, A_ATTR_TEXTSIZE, "textSize"))) v->textSizePx = attrInt(a, 0);
-    if ((a = apak_xmlAttr(n, A_ATTR_PADDING, "padding"))) {
+    if ((a = LAYOUT_ATTR(A_ATTR_ORIENTATION, "orientation"))) v->orientation = attrInt(a, 0) ? 1 : 0;
+    if ((a = LAYOUT_ATTR(A_ATTR_GRAVITY, "gravity"))) v->gravity = attrInt(a, 0);
+    if ((a = LAYOUT_ATTR(A_ATTR_LAYOUT_GRAVITY, "layout_gravity"))) v->layoutGravity = attrInt(a, 0);
+    if ((a = LAYOUT_ATTR(A_ATTR_BACKGROUND, "background"))) {
+        ApakResValue val;
+        if (resolveAttr(a, &val) == 0 && val.type >= 0x1c && val.type <= 0x1f) {
+            v->bgColor = attrColor(a, 0);
+        } else if (a->type == 0x01) {
+            /* a drawable: the draw pass decodes it, it knows the view's size */
+            v->bgResId = a->data;
+        } else if (v->kind != APAK_KIND_TEXT) {
+            layoutNote("a background that is not a colour, a bitmap or a drawable file is not drawn");
+        }
+    }
+    if ((a = LAYOUT_ATTR(A_ATTR_SRC, "src"))) {
+        ApakResValue val;
+        if (a->type == 0x01 && resolveAttr(a, &val) == 0 && val.type == 0x03)
+            v->srcResId = a->data;   /* an ImageView's icon, decoded by the draw pass */
+        else if (v->kind != APAK_KIND_TEXT)
+            layoutNote("android:src is not a drawable file");
+    }
+    if ((a = LAYOUT_ATTR(A_ATTR_TEXT, "text"))) attrText(a, v->text, sizeof v->text);
+    if ((a = LAYOUT_ATTR(A_ATTR_TEXTCOLOR, "textColor"))) v->textColor = attrColor(a, 0);
+    if ((a = LAYOUT_ATTR(A_ATTR_TEXTSIZE, "textSize"))) v->textSizePx = attrInt(a, 0);
+    if ((a = LAYOUT_ATTR(A_ATTR_PADDING, "padding"))) {
         int p = attrInt(a, 0);
         v->padL = v->padT = v->padR = v->padB = p;
     }
-    if ((a = apak_xmlAttr(n, A_ATTR_PADDING_L, "paddingLeft"))) v->padL = attrInt(a, v->padL);
-    if ((a = apak_xmlAttr(n, A_ATTR_PADDING_R, "paddingRight"))) v->padR = attrInt(a, v->padR);
-    if ((a = apak_xmlAttr(n, A_ATTR_PADDING_T, "paddingTop"))) v->padT = attrInt(a, v->padT);
-    if ((a = apak_xmlAttr(n, A_ATTR_PADDING_B, "paddingBottom"))) v->padB = attrInt(a, v->padB);
-    if ((a = apak_xmlAttr(n, A_ATTR_LAYOUT_WIDTH, "layout_width"))) v->wSpec = attrSpec(a);
-    if ((a = apak_xmlAttr(n, A_ATTR_LAYOUT_HEIGHT, "layout_height"))) v->hSpec = attrSpec(a);
-    if ((a = apak_xmlAttr(n, A_ATTR_LAYOUT_WEIGHT, "layout_weight"))) {
+    if ((a = LAYOUT_ATTR(A_ATTR_PADDING_L, "paddingLeft"))) v->padL = attrInt(a, v->padL);
+    if ((a = LAYOUT_ATTR(A_ATTR_PADDING_R, "paddingRight"))) v->padR = attrInt(a, v->padR);
+    if ((a = LAYOUT_ATTR(A_ATTR_PADDING_T, "paddingTop"))) v->padT = attrInt(a, v->padT);
+    if ((a = LAYOUT_ATTR(A_ATTR_PADDING_B, "paddingBottom"))) v->padB = attrInt(a, v->padB);
+    if ((a = LAYOUT_ATTR(A_ATTR_LAYOUT_WIDTH, "layout_width"))) v->wSpec = attrSpec(a);
+    if ((a = LAYOUT_ATTR(A_ATTR_LAYOUT_HEIGHT, "layout_height"))) v->hSpec = attrSpec(a);
+    if ((a = LAYOUT_ATTR(A_ATTR_LAYOUT_WEIGHT, "layout_weight"))) {
         ApakResValue val;
         if (resolveAttr(a, &val) == 0) {
             if (val.type == 0x04) {
@@ -920,15 +1786,13 @@ static void applyLayoutAttrs(RtView *v, const ApakXmlNode *n) {
             }
         }
     }
-    if ((a = apak_xmlAttr(n, A_ATTR_VISIBILITY, "visibility"))) v->visible = attrInt(a, 0);
-    if (attrText(apak_xmlAttr(n, 0, "contentDescription"), cls, sizeof cls) && v->kind == APAK_KIND_TEXT) {
+    if ((a = LAYOUT_ATTR(A_ATTR_VISIBILITY, "visibility"))) v->visible = attrInt(a, 0);
+    if (attrText(LAYOUT_ATTR(0, "contentDescription"), cls, sizeof cls) && v->kind == APAK_KIND_TEXT) {
         if (!v->text[0]) snprintf(v->text, sizeof v->text, "%s", cls);
     }
     for (i = 0; i < (int)(sizeof unsupported / sizeof unsupported[0]); i++) {
         if (!apak_xmlAttr(n, unsupported[i].id, unsupported[i].name)) continue;
-        if (unsupported[i].id == A_ATTR_SRC && v->kind != APAK_KIND_TEXT) {
-            layoutNote("android:src is not drawn (this runtime has no bitmap decoder here)");
-        } else if (unsupported[i].id != A_ATTR_SRC) {
+        {
             char why[96];
             snprintf(why, sizeof why, "android:%s is not applied by this runtime", unsupported[i].name);
             layoutNote(why);
@@ -944,15 +1808,78 @@ static void addChildView(ApakJObject *parent, ApakJObject *child) {
     if (p && c) rt_viewgroup_add(p, &c->base);
 }
 
+/* A View the decor owns, kept for the whole run and carrying its id. */
+static ApakJObject *decorView(const char *cls, uint32_t id) {
+    ApakJObject *o = apak_jniNewInstance(cls);
+    if (!o) return NULL;
+    apak_jniRetain(o);
+    if (id) jview_get(o)->base.viewId = (int32_t)id;
+    return o;
+}
+
+/* The window's action bar: a real android.widget.Toolbar, held in a container
+ * that is not drawn, so findViewById(android.R.id.action_bar) answers it and
+ * the app's own screen is untouched. */
+static void decorBuild(void) {
+    if (g_decor) return;
+    g_decor = decorView("android/widget/FrameLayout", 0);
+    if (!g_decor) return;
+    g_actionBarView = decorView("android/widget/Toolbar", ANDROID_ID_ACTION_BAR);
+    if (g_actionBarView) addChildView(g_decor, g_actionBarView);
+}
+
+/* The framework ids an app asks for by name (getIdentifier("action_bar",
+ * "id", "android")): the decor's own views, so the lookup and the decor
+ * agree. 0 is not one of them. */
+static int frameworkIdOf(const char *type, const char *name) {
+    if (!type || !name || strcmp(type, "id") != 0) return 0;
+    if (strcmp(name, "content") == 0) return (int)ANDROID_ID_CONTENT;
+    if (strcmp(name, "action_bar") == 0) return (int)ANDROID_ID_ACTION_BAR;
+    if (strcmp(name, "home") == 0) return (int)ANDROID_ID_HOME;
+    return 0;
+}
+
 static ApakJObject *inflateNode(ApakXmlDoc *doc, int idx, int depth);
 
-static ApakJObject *inflateElement(ApakXmlDoc *doc, int idx, int depth, const char *tagOverride) {
+static ApakJObject *inflateElement(ApakXmlDoc *doc, int idx, int depth, const char *tagOverride,
+                                   ApakJObject *mergeRoot);
+static int inflateChildren(ApakXmlDoc *doc, const ApakXmlNode *n, int depth, ApakJObject *container);
+static ApakJObject *placeholderView(const char *why);
+
+/* <merge> is not a view: real Android inflates its children straight into the
+ * root its caller supplied — setContentView's content frame, an <include>'s
+ * parent, an ActionBar's custom view — and this runtime's stand-in with no
+ * root is a transparent FrameLayout, so the children stay one tree and their
+ * ids are found. The Notes app's main layout is this: a Toolbar and a
+ * ViewSwitcher as merge children, and a merge that dropped their android:id
+ * left its own findViewById null, which was its next stop. */
+static ApakJObject *inflateMerge(ApakXmlDoc *doc, int idx, int depth, ApakJObject *mergeRoot) {
+    const ApakXmlNode *n = apak_xmlAt(doc, idx);
+    ApakJObject *container = mergeRoot;
+    RtView *rv;
+    if (!container) {
+        container = apak_jniNewInstance("android/widget/FrameLayout");
+        if (!container) return placeholderView("layout merge");
+        rv = &jview_get(container)->base;
+        rv->kind = APAK_KIND_PLAIN;
+        rv->bgColor = 0;    /* a merge draws nothing of its own */
+        rv->wSpec = -1;
+        rv->hSpec = -1;
+    }
+    inflateChildren(doc, n, depth, container);
+    return container;
+}
+
+static ApakJObject *inflateElement(ApakXmlDoc *doc, int idx, int depth, const char *tagOverride,
+                                   ApakJObject *mergeRoot) {
     const ApakXmlNode *n = apak_xmlAt(doc, idx);
     char cls[160];
-    ApakJObject *o = NULL, *child;
+    ApakJObject *o = NULL;
+    const ApakXmlAttr *idAttr;
     RtView *rv;
-    int childIdx, kids = 0;
+    int kids = 0;
     if (!n || depth > 32) return NULL;
+    if (!tagOverride && strcmp(n->tag, "merge") == 0) return inflateMerge(doc, idx, depth, mergeRoot);
     if (!viewClassForTag(tagOverride ? tagOverride : n->tag, cls, sizeof cls)) return NULL;
     o = apak_jniNewInstance(cls);
     if (!o) {
@@ -968,6 +1895,12 @@ static ApakJObject *inflateElement(ApakXmlDoc *doc, int idx, int depth, const ch
         if (!rv->bgColor) rv->bgColor = 0xFF402020u;
         if (!rv->text[0]) snprintf(rv->text, sizeof rv->text, "%s", rv->unavailableTag);
         if (!rv->textSizePx) rv->textSizePx = 8;
+        /* android:id is a real View's own field even when its class is a
+         * stand-in: without it the app's findViewById answers null, which is
+         * exactly what the Notes app hit next. */
+        idAttr = apak_xmlAttr(n, A_ATTR_ID, "id");
+        if (idAttr && (idAttr->type == 0x01 || idAttr->type == 0x10 || idAttr->type == 0x11))
+            rv->viewId = (int)idAttr->data;
     }
     rv = &jview_get(o)->base;
     if (apak_jniIsInstance(o, "android/webkit/WebView")) {
@@ -982,8 +1915,21 @@ static ApakJObject *inflateElement(ApakXmlDoc *doc, int idx, int depth, const ch
         rv->wSpec = attrSpec(apak_xmlAttr(n, A_ATTR_LAYOUT_WIDTH, "layout_width"));
         rv->hSpec = attrSpec(apak_xmlAttr(n, A_ATTR_LAYOUT_HEIGHT, "layout_height"));
     }
+    kids = inflateChildren(doc, n, depth, o);
+    if (!kids && rv->kind == APAK_KIND_PLAIN && !n->firstChild && depth > 0) {
+        /* an empty container is fine and draws nothing, like Android */
+    }
+    return o;
+}
+
+/* Every child of a node into one container; an <include>'s layout is one of
+ * them, and when that layout is merge-rooted its children go into the same
+ * container rather than into a stand-in of their own. */
+static int inflateChildren(ApakXmlDoc *doc, const ApakXmlNode *n, int depth, ApakJObject *container) {
+    int childIdx, kids = 0;
     for (childIdx = n->firstChild; childIdx >= 0; childIdx = apak_xmlAt(doc, childIdx)->nextSibling) {
         const ApakXmlNode *cn = apak_xmlAt(doc, childIdx);
+        ApakJObject *child;
         if (strcmp(cn->tag, "requestFocus") == 0) continue;
         if (strcmp(cn->tag, "include") == 0) {
             const ApakXmlAttr *a = apak_xmlAttr(cn, 0, "layout");
@@ -998,8 +1944,8 @@ static ApakJObject *inflateElement(ApakXmlDoc *doc, int idx, int depth, const ch
                     if (sub) {
                         int r = apak_xmlRoot(sub);
                         if (r >= 0) {
-                            ApakJObject *inc = inflateElement(sub, r, depth + 1, NULL);
-                            if (inc) addChildView(o, inc);
+                            ApakJObject *inc = inflateElement(sub, r, depth + 1, NULL, container);
+                            if (inc && inc != container) { addChildView(container, inc); kids++; }
                         }
                         apak_xmlClose(sub);
                     }
@@ -1008,13 +1954,10 @@ static ApakJObject *inflateElement(ApakXmlDoc *doc, int idx, int depth, const ch
             }
             continue;
         }
-        child = inflateElement(doc, childIdx, depth + 1, NULL);
-        if (child) { addChildView(o, child); kids++; }
+        child = inflateElement(doc, childIdx, depth + 1, NULL, NULL);
+        if (child) { addChildView(container, child); kids++; }
     }
-    if (!kids && rv->kind == APAK_KIND_PLAIN && !n->firstChild && depth > 0) {
-        /* an empty container is fine and draws nothing, like Android */
-    }
-    return o;
+    return kids;
 }
 
 static ApakJObject *placeholderView(const char *why) {
@@ -1069,9 +2012,10 @@ static ApakJObject *inflateLayoutId(int layoutId, ApakJObject *root) {
         return NULL;
     }
     r = apak_xmlRoot(doc);
-    o = r >= 0 ? inflateElement(doc, r, 0, NULL) : NULL;
+    /* a merge root is the caller's root, so nothing is added on top of it */
+    o = r >= 0 ? inflateElement(doc, r, 0, NULL, root) : NULL;
     apak_xmlClose(doc);
-    if (o && root) addChildView(root, o);
+    if (o && root && o != root) addChildView(root, o);
     return o;
 }
 
@@ -1090,6 +2034,21 @@ static ApakJObject *findViewIn(void *jo, int id) {
     return NULL;
 }
 
+/* The laid-out tree, one line per view, when the run asks for it
+ * (ANDROIDPAK_DEBUG=1): what a window showed and what each view's geometry
+ * came out as, which is what tells an empty screen apart from a window that
+ * was laid out too small. Three dumps per run, so a redraw is readable. */
+static void jview_dumpTree(const RtView *v, int depth) {
+    const RtViewGroup *g = (const RtViewGroup *)v;
+    int i;
+    static int dumps;
+    if (!v || depth > 12) return;
+    if (depth == 0 && dumps++ > 3) return;
+    fprintf(stderr, "[androidrt][views]%*s kind=%d id=0x%08x rect=%d,%d..%d,%d spec=%d/%d bg=0x%08x bgRes=0x%08x srcRes=0x%08x text=\"%.20s\"\n",
+            depth * 2, "", v->kind, v->viewId, v->left, v->top, v->right, v->bottom, v->wSpec, v->hSpec, v->bgColor,
+            v->bgResId, v->srcResId, v->text);
+    for (i = 0; i < g->childCount; i++) jview_dumpTree(g->children[i], depth + 1);
+}
 /* Lay the content view out at the framebuffer's size, which is what makes an
  * inflated tree's match_parent and weights resolve to the panel. */
 static void contentViewLayout(void) {
@@ -1103,6 +2062,7 @@ static void contentViewLayout(void) {
     g->base.hSpec = -1;
     rtv_measure(&g->base, g_fb_w, g_fb_h);
     rtv_layout(&g->base, 0, 0, g_fb_w, g_fb_h);
+    if (getenv("ANDROIDPAK_DEBUG")) jview_dumpTree(&g->base, 0);
 }
 ANDROIDRT_EXPORT void androidrt_activity_layoutToScreen(void) { contentViewLayout(); }
 ANDROIDRT_EXPORT const char *androidrt_content_text(int id) {
@@ -1144,7 +2104,7 @@ ANDROIDRT_EXPORT void androidrt_activity_drawFrame(void) {
     /* A posted surface frame is the frame to present. Clearing here would
      * erase the game's own pixels a moment before they reach the panel. */
     if (!g_surfaceDrawn) {
-        androidrt_canvas_drawColor(0xFF000000u);
+        windowBackgroundPaint();
         if (g_contentView) jview_draw_tree(jview_get(g_contentView), 0);
     }
     if (g_mpVideoFramePixels(&vw, &vh, &vpx)) fbBlitPixels(vpx, vw, vh, 0, 0, g_fb_w, g_fb_h);
@@ -2084,27 +3044,6 @@ IMPL(canvas_drawBitmap) {
     for (int by=0;by<b->h;by++) for (int bx=0;bx<b->w;bx++) { int px=tx+bx, py=ty+by; if (px>=0 && py>=0 && px<g_fb_w && py<g_fb_h && cvs_inclip(px,py)) g_fb[py*g_fb_w+px]=b->px[by*b->w+bx]; }
 }
 IMPL(canvas_drawText) { const char *s = c->args[0].l ? apak_jniStringUtf((ApakJObject*)c->args[0].l) : NULL; int tx, ty; cvs_transform(c->args[1].f, c->args[2].f, &tx, &ty); int x=tx, y=ty; if (!s) return; for (int i=0; s[i]; i++) { for (int by=0;by<8;by++) for (int bx=0;bx<8;bx++) { int px=x+i*8+bx, py=y+by; if (px>=0 && py>=0 && px<g_fb_w && py<g_fb_h && cvs_inclip(px,py)) g_fb[py*g_fb_w+px]=0xFFFFFFFFu; } } }
-/* The app's first page's frame is what a WebViewClient hears about, exactly
- * once per page: the framework's renderer fires it, and so does this one. */
-static void wvClientFired(void *owner, ApakWebView *wv) {
-    int i, frames;
-    if (!wv) return;
-    frames = apak_wvFrameCount(wv);
-    for (i = 0; i < g_wvN; i++) {
-        ApakJValue a[2];
-        const char *url;
-        if (g_wvKeys[i] != owner) continue;
-        if (!g_wvClients[i]) return;
-        if (frames == g_wvAnnounced[i]) return;
-        g_wvAnnounced[i] = frames;
-        url = apak_wvUrl(wv);
-        a[0].l = owner;
-        a[1].l = apak_jniNewString(url ? url : "");
-        apak_jniCallMethod(apak_jniMainEnv(), g_wvClients[i], "onPageFinished",
-                           "(Landroid/webkit/WebView;Ljava/lang/String;)V", a, NULL);
-        return;
-    }
-}
 /* The canvas's glyph is a filled cell (this framebuffer has no font). A
  * TextView draws its text as those cells, scaled by its textSize and in its
  * own colour, which is what makes an inflated layout's text visible. */
@@ -2151,12 +3090,27 @@ static int callDeclared(ApakJObject *o, const char *name, const char *sig, ApakJ
     if (!cn || !*cn || !apak_dexvmHasMethod(cn, name, sig)) return 0;
     return apak_jniCallMethod(apak_jniMainEnv(), o, name, sig, args, ret) == 0;
 }
+/* What the draw pass painted, once per run (ANDROIDPAK_DEBUG=1), so a
+ * window that is empty can say which view was last to draw there. */
+static void jview_traceDraw(const RtView *v, int depth) {
+    static int n;
+    if (!v || depth > 8 || n++ >= 60) return;
+    fprintf(stderr, "[androidrt][draw]%*s kind=%d id=0x%08x rect=%d,%d..%d,%d bg=0x%08x bgRes=0x%08x src=0x%08x textlen=%d\n",
+            depth * 2, "", v->kind, v->viewId, v->left, v->top, v->right, v->bottom, v->bgColor, v->bgResId,
+            v->srcResId, (int)strlen(v->text));
+}
 static void jview_draw_tree(RtViewGroup *g, int depth) {
     if (!g) return;
     int l=g->base.left, t=g->base.top, r=g->base.right, b=g->base.bottom;
     RtView *v = &g->base;
     if (v->visible == 8) return;
-    if (r<=l || b<=t) { l=0;t=0;r=g_fb_w;b=g_fb_h; }
+    if (r<=l || b<=t) {
+        /* a view laid out to nothing draws nothing (an icon-sized button
+         * with no size yet); only the window's root falls back to the panel */
+        if (depth > 0) return;
+        l=0;t=0;r=g_fb_w;b=g_fb_h;
+    }
+    if (getenv("ANDROIDPAK_DEBUG")) jview_traceDraw(&g->base, depth);
     v->drawn = 1;
     switch (jview_kindOf(g->owner)) {
     case APAK_VIEW_SURFACE:
@@ -2165,7 +3119,7 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
          * placeholder over them would erase the game. */
         return;
     case APAK_VIEW_WEBVIEW:
-        jview_draw_webview(g->owner, wvFor(g->owner, 0), l, t, r, b);
+        jview_draw_webview(wvFor(g->owner, 0), l, t, r, b);
         return;
     case APAK_VIEW_VIDEO: {
         int vw = 0, vh = 0;
@@ -2182,6 +3136,10 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
         break;
     }
     if (v->bgColor) androidrt_canvas_drawRect(l, t, r, b, v->bgColor);
+    if (v->bgResId || v->bgPx) {
+        jview_loadBackground(v, r - l, b - t);
+        if (v->bgPx) fbBlendPixels(v->bgPx, v->bgPxW, v->bgPxH, l, t, r, b);
+    }
     /* View.draw(canvas) calls onDraw(canvas). A game's custom View paints its
      * whole frame there, so the native text/placeholder pass must not paint
      * over it. The clip is the view's rectangle, as Android's canvas is
@@ -2202,18 +3160,39 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
         g_cvs = saved;
         g_cvsTop = savedTop;
         if (painted) {
-            for (int i=0;i<g->childCount;i++) jview_draw_tree((RtViewGroup*)g->children[i], depth+1);
+            for (int i=0;i<jview_childrenToShow(v);i++) jview_draw_tree((RtViewGroup*)g->children[i], depth+1);
             return;
         }
     }
     if (v->kind == APAK_KIND_TEXT || v->kind == APAK_KIND_UNAVAILABLE) {
         if (v->text[0]) fbDrawTextView(v, l, t, r, b);
     }
-    for (int i=0;i<g->childCount;i++) jview_draw_tree((RtViewGroup*)g->children[i], depth+1);
+    if (v->srcResId || v->srcPx) {
+        /* an ImageView's icon: its own size, shrunk to fit, centred */
+        jview_loadSource(v);
+        if (v->srcPx) {
+            int innerW = r - l - v->padL - v->padR, innerH = b - t - v->padT - v->padB;
+            int dw = v->srcPxW, dh = v->srcPxH;
+            if (innerW > 0 && innerH > 0) {
+                if (dw > innerW || dh > innerH) {
+                    double fx = (double)dw / innerW, fy = (double)dh / innerH;
+                    double f = fx > fy ? fx : fy;
+                    dw = (int)(v->srcPxW / f);
+                    dh = (int)(v->srcPxH / f);
+                    if (dw < 1) dw = 1;
+                    if (dh < 1) dh = 1;
+                }
+                fbBlendPixels(v->srcPx, v->srcPxW, v->srcPxH, l + v->padL + (innerW - dw) / 2,
+                                t + v->padT + (innerH - dh) / 2, l + v->padL + (innerW - dw) / 2 + dw,
+                                t + v->padT + (innerH - dh) / 2 + dh);
+            }
+        }
+    }
+    for (int i=0;i<jview_childrenToShow(v);i++) jview_draw_tree((RtViewGroup*)g->children[i], depth+1);
     /* A container that has nothing to draw still shows that it is there, the
      * way this draw pass has always shown a plain View — an app that builds
      * an empty layout sees a window, not a black screen. */
-    if (g->childCount==0 && v->kind == APAK_KIND_PLAIN && !v->text[0] && !v->bgColor) {
+    if (g->childCount==0 && v->kind == APAK_KIND_PLAIN && !v->text[0] && !v->bgColor && !v->bgPx && !v->srcPx) {
         unsigned col = 0xFF204060u + (depth*0x00102040u);
         androidrt_canvas_drawRect(l, t, r, b, col);
         androidrt_canvas_drawText("View", l+4, t+14);
@@ -2300,6 +3279,19 @@ IMPL(class_forName) {
         return;
     }
     RETO((ApakJObject *)k);
+}
+/* Class.newInstance(): the class's own no-argument constructor, as Java
+ * runs it (kotlin.internal.PlatformImplementations is reached this way).
+ * A class without one is InstantiationException, not a null object. */
+IMPL(class_newInstance) {
+    const char *name = apak_jniClassName(apak_jniAsClass(c->self));
+    ApakJObject *o = name && *name ? apak_jniNewInstance(name) : NULL;
+    if (!o) {
+        apak_jniThrow(c->env, "java/lang/InstantiationException", name && *name ? name : "(null)");
+        RETO(NULL);
+        return;
+    }
+    RETO(o);
 }
 IMPL(class_isInstance) { RETZ(apak_jniIsInstance(ARG(0), apak_jniClassName(apak_jniAsClass(c->self)))); }
 IMPL(class_isArray) { RETZ(apak_jniClassName(apak_jniAsClass(c->self))[0] == '['); }
@@ -2916,7 +3908,10 @@ IMPL(double_fromText) {
     RETO(box("java/lang/Double", x));
 }
 /* ── Thread / System / Runtime ─────────────────────────────────────── */
-IMPL(thread_current) { RETO(apak_jniNewInstance("java/lang/Thread")); }
+/* one main thread object for the whole run: Looper.getThread()
+ * answers the same object Thread.currentThread() does. */
+static ApakJObject *mainThreadObj(void);
+IMPL(thread_current) { RETO(mainThreadObj()); }
 IMPL(thread_getName) { RETS(c->env == apak_jniMainEnv() ? "main" : "Thread-native"); }
 IMPL(thread_getId) { RETJ(c->env == apak_jniMainEnv() ? 1 : 2); }
 IMPL(thread_setName) {
@@ -3270,6 +4265,23 @@ static void localePart(ApakJCall *c, int country, char sep) {
         snprintf(buf, sizeof buf, "%s", u ? u + 1 : "");
     } else {
         snprintf(buf, sizeof buf, "%.*s", u ? (int)(u - tag) : (int)strlen(tag), tag);
+    }
+    RETS(buf);
+}
+/* toLanguageTags() is Java 19's list form (API 33 on Android): the locale's
+ * own tag, then its language, comma-separated, so code that asks for it gets
+ * a real list instead of a null it would dereference. */
+IMPL(loc_tags) {
+    const char *tag = (const char *)apak_jniPayload(c->self);
+    const char *u;
+    char buf[128];
+    if (!tag) tag = "en_US";
+    u = strchr(tag, '_');
+    if (u) {
+        int l = (int)(u - tag);
+        snprintf(buf, sizeof buf, "%.*s-%s,%.*s", l, tag, u + 1, l, tag);
+    } else {
+        snprintf(buf, sizeof buf, "%s,%s", tag, tag);
     }
     RETS(buf);
 }
@@ -4694,38 +5706,18 @@ IMPL(mp_setVolume) {
  * is said once in the log instead of being faked.
  */
 static ApakJObject *g_webSettings;
-static ApakJObject *wvClientOf(void *owner) {
-    int i;
-    for (i = 0; i < g_wvN; i++)
-        if (g_wvKeys[i] == owner) return g_wvClients[i];
-    return NULL;
-}
-static void wvFireStarted(ApakJObject *view, const char *url) {
-    ApakJObject *client = wvClientOf(view);
-    ApakJValue a[3];
-    if (!client) return;
-    a[0].l = view;
-    a[1].l = apak_jniNewString(url && *url ? url : "about:blank");
-    a[2].l = NULL;
-    apak_jniCallMethod(apak_jniMainEnv(), client, "onPageStarted",
-                       "(Landroid/webkit/WebView;Ljava/lang/String;Landroid/graphics/Bitmap;)V", a, NULL);
-}
 IMPL(webview_init) { androidrt_view_bindWebView(c->self); }
 IMPL(webview_loadUrl) {
-    ApakWebView *wv = androidrt_view_webView(c->self);
-    const char *url = ARGS(0);
-    apak_wvLoadUrl(wv, url);
-    wvFireStarted(c->self, url);
+    /* webview.c asks the app's client before navigating (a true answer
+     * leaves the page as it is) and starts the page the client is told
+     * about, so the callback order is the same here and in the bridge. */
+    apak_wvLoadUrl(androidrt_view_webView(c->self), ARGS(0));
 }
 IMPL(webview_loadData) {
-    ApakWebView *wv = androidrt_view_webView(c->self);
-    apak_wvLoadData(wv, ARGS(0), NULL);
-    wvFireStarted(c->self, "about:blank");
+    apak_wvLoadData(androidrt_view_webView(c->self), ARGS(0), NULL);
 }
 IMPL(webview_loadDataWithBaseURL) {
-    ApakWebView *wv = androidrt_view_webView(c->self);
-    apak_wvLoadData(wv, ARGS(1), ARGS(0));
-    wvFireStarted(c->self, ARGS(0) && *ARGS(0) ? ARGS(0) : "about:blank");
+    apak_wvLoadData(androidrt_view_webView(c->self), ARGS(1), ARGS(0));
 }
 IMPL(webview_getUrl) {
     const char *url = apak_wvUrl(androidrt_view_webView(c->self));
@@ -5009,6 +6001,15 @@ IMPL(act_window) { RETO(keep(&g_window, "android/view/Window")); }
  * stopped exactly there). The bar is a real object; this runtime does not draw
  * it yet, so its calls are no-ops whose first use is named in the log. */
 IMPL(act_actionbar) { RETO(keep(&g_actionbar, "android/app/ActionBar")); }
+/* androidx's support action bar is the framework bar: setSupportActionBar()
+ * stores nothing (there is one bar) and getSupportActionBar() answers a real
+ * object of androidx's class, so the title, subtitle and navigation icon an app
+ * sets on it are no-ops of the bar's own. A null there was the Notes app's next
+ * NullPointerException in onCreate, right after it had built its whole screen. */
+static ApakJObject *g_supportActionBar = NULL;
+IMPL(act_supportActionBar) {
+    RETO(keep(&g_supportActionBar, "androidx/appcompat/app/ActionBar"));
+}
 /* The bar's custom view: the app inflates a layout into it and then asks for it
  * back (the Editor builds its title row that way, so returning null here was the
  * next NullPointerException in its onCreate). */
@@ -5119,20 +6120,39 @@ IMPL(res_metrics) {
     RETO(o);
 }
 IMPL(res_identifier) {
-    char namebuf[256], typebuf[256];
+    char namebuf[256], typebuf[256], pkgbuf[256];
+    ApakRes *table;
+    uint32_t found;
     /* args: name(String), defType(String), defPackage(String) */
+    /* jstr_to_ascii answers one shared buffer, so each argument is copied
+     * out before the next conversion (they used to alias each other). */
     char *n = jstr_to_ascii((ApakJObject*)c->args[0].l);
-    char *t = jstr_to_ascii((ApakJObject*)c->args[1].l);
     snprintf(namebuf, sizeof namebuf, "%s", n ? n : "");
-    snprintf(typebuf, sizeof typebuf, "%s", t ? t : "");
-    /* search existing */
-    for (int i = 0; i < RES_CAP; i++) {
-        if (g_res[i].used && g_res[i].name && strcmp(g_res[i].name, namebuf) == 0 &&
-            /* match type via name prefix not stored; accept any */ 1) {
-            /* store type in name? We'll key by composite name:type */
-        }
+    n = jstr_to_ascii((ApakJObject*)c->args[1].l);
+    snprintf(typebuf, sizeof typebuf, "%s", n ? n : "");
+    n = c->nargs > 2 ? jstr_to_ascii((ApakJObject*)c->args[2].l) : NULL;
+    snprintf(pkgbuf, sizeof pkgbuf, "%s", n ? n : "");
+    /* The id an app asks for by name ("toolbar" of type "id") is in its own
+     * resources.arsc, where aapt compiled the id its layouts carry. Inventing
+     * one here answered an id the layouts never had, so the app's
+     * findViewById found nothing (the Notes app stopped exactly there). */
+    table = layoutTable();
+    if (strcmp(pkgbuf, "android") == 0) {
+        int fid = frameworkIdOf(typebuf, namebuf);
+        if (fid) { RETI(fid); return; }   /* RETI only sets the value */
+    } else if (table && namebuf[0] && typebuf[0]) {
+        found = apak_resIdOf(table, typebuf, namebuf);
+        if (found) { RETI((int32_t)found); return; }
     }
-    /* composite key */
+    {
+        char why[512];
+        snprintf(why, sizeof why, "getIdentifier(\"%s\", \"%s\", \"%s\") is not in this"
+                 " APK's resource table, so the id it answers is the runtime's own",
+                 namebuf, typebuf,
+                 pkgbuf[0] ? pkgbuf : "");
+        layoutNote(why);
+    }
+    /* composite key: an id the runtime itself was handed, not the app's */
     char key[512];
     snprintf(key, sizeof key, "%s:%s", typebuf, namebuf);
     for (int i = 0; i < RES_CAP; i++) {
@@ -5240,14 +6260,33 @@ IMPL(res_getColor) {
 IMPL(res_getDrawable) {
     int id = (int)c->args[0].i;
     ResEntry *e = res_get(id, 0);
+    ApakDraw *d;
+    ApakJObject *bmp;
+    BmpState *b;
     if (e && e->drawable) { RETO(e->drawable); return; }
-    /* create a 1x1 bitmap placeholder */
-    ApakJObject *bmp = apak_jniNewInstance("android/graphics/Bitmap");
-    if (bmp) {
-        BmpState *b = calloc(1, sizeof *b); b->w = 1; b->h = 1; b->px = calloc(1, sizeof(uint32_t)); b->px[0] = e ? (uint32_t)e->color : 0xFF888888u;
+    /* The drawable is the APK's own file: a PNG, a shape, a vector or a
+     * selector — decoded to the pixels a Bitmap holds (its alpha included). */
+    d = apak_drawLoad(layoutTable(), layoutZip(), (uint32_t)id, 0, 0, (int)cfg()->dpi, NULL, 0);
+    bmp = apak_jniNewInstance("android/graphics/Bitmap");
+    b = calloc(1, sizeof *b);
+    if (bmp && b) {
+        if (d) {
+            b->w = d->w;
+            b->h = d->h;
+            b->px = d->px;
+            d->px = NULL;
+        } else {
+            b->w = 1;
+            b->h = 1;
+            b->px = calloc(1, sizeof(uint32_t));
+            if (b->px) b->px[0] = e ? (uint32_t)e->color : 0xFF888888u;
+        }
         apak_jniSetPayload(bmp, b, bmp_free);
         if (e) e->drawable = bmp;
+    } else {
+        free(b);
     }
+    apak_drawClose(d);
     RETO(bmp);
 }
 IMPL(res_openRawResource) {
@@ -5295,8 +6334,37 @@ IMPL(rect_init4) {
 IMPL(rect_width) { RETI(getInt(c->self, "right") - getInt(c->self, "left")); }
 IMPL(rect_height) { RETI(getInt(c->self, "bottom") - getInt(c->self, "top")); }
 IMPL(window_view) { RETO(keep(&g_view, "android/view/View")); }
-IMPL(view_width) { RETI(cfg()->panelW); }
-IMPL(view_height) { RETI(cfg()->panelH); }
+/* View.getWidth()/getHeight() are the size the last measure/layout pass gave
+ * this view. They answered the panel's size instead, so an app that asked its
+ * own TextView how wide it had been laid out read the window's width — a
+ * label measured in code could never be smaller than the screen. Android
+ * answers 0 for a view that has not been laid out yet, and so does this. */
+IMPL(view_width) {
+    RtViewGroup *g = jview_get(c->self);
+    RETI(g && g->base.right > g->base.left ? g->base.right - g->base.left : 0);
+}
+IMPL(view_height) {
+    RtViewGroup *g = jview_get(c->self);
+    RETI(g && g->base.bottom > g->base.top ? g->base.bottom - g->base.top : 0);
+}
+/* View.getLeft()/getTop()/getRight()/getBottom(): where the layout pass put
+ * the view inside its parent (0 until it has run, as on Android). */
+IMPL(view_left) {
+    RtViewGroup *g = jview_get(c->self);
+    RETI(g ? g->base.left : 0);
+}
+IMPL(view_top) {
+    RtViewGroup *g = jview_get(c->self);
+    RETI(g ? g->base.top : 0);
+}
+IMPL(view_right) {
+    RtViewGroup *g = jview_get(c->self);
+    RETI(g ? g->base.right : 0);
+}
+IMPL(view_bottom) {
+    RtViewGroup *g = jview_get(c->self);
+    RETI(g ? g->base.bottom : 0);
+}
 IMPL(view_self) { RETO(c->self); }
 IMPL(view_context) { RETO(apak_jniActivity()); }
 static ApakJObject *g_viewTreeObserver = NULL;
@@ -7309,6 +8377,26 @@ IMPL(sb_appendObject) {
     if (s) jsbPutValue(c, s, ARG(0));
     RETO(c->self);
 }
+/* append(CharSequence, start, end): Kotlin's shared StringBuilder code goes
+ * through this overload, and it may be handed a null sequence, which Java
+ * appends as "null". A CharSequence that is not a String is appended by its
+ * toString(), the text Java's AbstractStringBuilder would copy. */
+IMPL(sb_appendCsq) {
+    jsb *s = jsbOf(c->self);
+    if (s) jsbPutValue(c, s, ARG(0));
+    RETO(c->self);
+}
+IMPL(sb_appendCsqRange) {
+    jsb *s = jsbOf(c->self);
+    jsb tmp = { 0, 0, 0 };
+    int32_t start = c->args[1].i, end = c->args[2].i;
+    jsbPutValue(c, &tmp, ARG(0));
+    if (start < 0) start = 0;
+    if (end > (int32_t)tmp.len) end = (int32_t)tmp.len;
+    if (s && start <= end) jsbPut(s, tmp.buf + start, (size_t)(end - start));
+    free(tmp.buf);
+    RETO(c->self);
+}
 IMPL(sb_appendChar) {
     jsb *s = jsbOf(c->self);
     uint16_t ch = c->args[0].c;
@@ -7619,11 +8707,20 @@ IMPL(list_add) {
     l->items[l->count++] = apak_jniRetain(v);
     RETZ(1);
 }
+/* The message Java's own IndexOutOfBoundsException carries, so a runner
+ * log names the index and the size instead of only the method. */
+static const char *listBounds(char *buf, size_t cap, int32_t at, jlist *l) {
+    snprintf(buf, cap, "Index %d out of bounds for length %d", (int)at,
+             l ? (int)l->count : 0);
+    return buf;
+}
 IMPL(list_get) {
     jlist *l = jlistOf(c->self);
     int32_t at = c->args[0].i;
     if (!l || at < 0 || (size_t)at >= l->count) {
-        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "ArrayList.get");
+        char msg[80];
+        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException",
+                      listBounds(msg, sizeof msg, at, l));
         RETO(NULL);
         return;
     }
@@ -7634,7 +8731,8 @@ IMPL(list_set) {
     int32_t at = c->args[0].i;
     ApakJObject *v = ARG(1), *old;
     if (!l || at < 0 || (size_t)at >= l->count) {
-        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "ArrayList.set");
+        char msg[80];
+        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", listBounds(msg, sizeof msg, at, l));
         RETO(NULL);
         return;
     }
@@ -7711,7 +8809,8 @@ IMPL(list_removeAt) {
     jlist *l = jlistOf(c->self);
     int32_t at = c->args[0].i;
     if (!l || at < 0 || (size_t)at >= l->count) {
-        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "ArrayList.remove");
+        char msg[80];
+        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", listBounds(msg, sizeof msg, at, l));
         RETO(NULL);
         return;
     }
@@ -7779,6 +8878,8 @@ IMPL(list_iter_remove) {
     M("<init>", "(Ljava/lang/String;)V", sb_initString),                                               \
     M("append", "(Ljava/lang/String;)L" T ";", sb_appendString),                                      \
     M("append", "(Ljava/lang/Object;)L" T ";", sb_appendObject),                                      \
+    M("append", "(Ljava/lang/CharSequence;)L" T ";", sb_appendCsq),                                \
+    M("append", "(Ljava/lang/CharSequence;II)L" T ";", sb_appendCsqRange),                            \
     M("append", "(C)L" T ";", sb_appendChar), M("append", "(I)L" T ";", sb_appendInt),              \
     M("append", "(J)L" T ";", sb_appendLong), M("append", "(Z)L" T ";", sb_appendBool),             \
     M("append", "(F)L" T ";", sb_appendFloat), M("append", "(D)L" T ";", sb_appendDouble),          \
@@ -7944,6 +9045,165 @@ static const ApakJMethodDef kArrayList[] = {
 static const ApakJMethodDef kArrayListIterator[] = {
     M("hasNext", "()Z", list_iter_has_next), M("next", "()Ljava/lang/Object;", list_iter_next),
     M("remove", "()V", list_iter_remove), END,
+};
+
+/* java.util.concurrent: the copy-on-write collections.
+ * WorkManager's startup initialiser adds observers to a CopyOnWriteArraySet
+ * and a CopyOnWriteArrayList from more than one thread, so these carry the
+ * list of their elements and hand an iterator a snapshot: the array the
+ * iterator walks is copied when it is made, and a value added afterwards is
+ * not in it, which is Java's guarantee. */
+typedef struct {
+    ApakJObject **items;
+    size_t count, at;
+} cowIter;
+static void cowIterFree(void *p) {
+    cowIter *it = p;
+    size_t i;
+    if (!it) return;
+    for (i = 0; i < it->count; i++) apak_jniRelease(it->items[i]);
+    free(it->items);
+    free(it);
+}
+IMPL(cow_addIfAbsent) {
+    jlist *l = jlistOf(c->self);
+    ApakJObject *v = ARG(0);
+    if (l && jlistIndex(l, v) >= 0) {
+        RETZ(0);
+        return;
+    }
+    if (!l || !jlistReserve(l, l->count + 1)) {
+        RETZ(0);
+        return;
+    }
+    l->items[l->count++] = apak_jniRetain(v);
+    RETZ(1);
+}
+IMPL(cow_addAllAbsent) {
+    jcoll src;
+    jlist *l = jlistOf(c->self);
+    size_t i;
+    int added = 0;
+    jcollRead(c, ARG(0), &src);
+    for (i = 0; l && i < src.count; i++) {
+        ApakJObject *v = src.items[i];
+        if (jlistIndex(l, v) >= 0) continue;
+        if (!jlistReserve(l, l->count + 1)) break;
+        l->items[l->count++] = apak_jniRetain(v);
+        added++;
+    }
+    jcollClear(&src);
+    RETI(added);
+}
+IMPL(cow_iterator) {
+    jlist *l = jlistOf(c->self);
+    ApakJObject *o = apak_jniNewInstance("java/util/concurrent/CopyOnWriteArrayList$Iterator");
+    cowIter *it;
+    size_t i;
+    if (!o) {
+        RETO(NULL);
+        return;
+    }
+    it = calloc(1, sizeof *it);
+    if (!it) {
+        apak_jniRelease(o);
+        RETO(NULL);
+        return;
+    }
+    if (l && l->count) {
+        it->items = calloc(l->count, sizeof *it->items);
+        if (!it->items) {
+            free(it);
+            apak_jniRelease(o);
+            RETO(NULL);
+            return;
+        }
+        for (i = 0; i < l->count; i++) it->items[it->count++] = apak_jniRetain(l->items[i]);
+    }
+    apak_jniSetPayload(o, it, cowIterFree);
+    RETO(o);
+}
+IMPL(cow_iter_hasNext) {
+    cowIter *it = apak_jniPayload(c->self);
+    RETZ(it && it->at < it->count);
+}
+IMPL(cow_iter_next) {
+    cowIter *it = apak_jniPayload(c->self);
+    if (!it || it->at >= it->count) {
+        apak_jniThrow(c->env, "java/util/NoSuchElementException", "CopyOnWriteArrayList iterator exhausted");
+        RETO(NULL);
+        return;
+    }
+    RETO(it->items[it->at++]);
+}
+IMPL(cow_iter_remove) {
+    /* Java's snapshot iterators refuse remove() rather than skipping a
+     * neighbour: the array the iterator walks is not the list's. */
+    apak_jniThrow(c->env, "java/lang/UnsupportedOperationException", "remove");
+}
+static const ApakJMethodDef kCopyOnWriteArrayList[] = {
+    M("<init>", "()V", list_init), M("<init>", "(Ljava/util/Collection;)V", list_initColl),
+    M("<init>", "([Ljava/lang/Object;)V", list_initColl),
+    M("add", "(Ljava/lang/Object;)Z", list_add), M("add", "(ILjava/lang/Object;)V", list_addAt),
+    M("addIfAbsent", "(Ljava/lang/Object;)Z", cow_addIfAbsent),
+    M("addAll", "(Ljava/util/Collection;)Z", list_addAll),
+    M("addAll", "(ILjava/util/Collection;)Z", list_addAllAt),
+    M("addAllAbsent", "(Ljava/util/Collection;)I", cow_addAllAbsent),
+    M("get", "(I)Ljava/lang/Object;", list_get), M("set", "(ILjava/lang/Object;)Ljava/lang/Object;", list_set),
+    M("size", "()I", list_size), M("isEmpty", "()Z", list_empty),
+    M("contains", "(Ljava/lang/Object;)Z", list_contains),
+    M("indexOf", "(Ljava/lang/Object;)I", list_indexOf),
+    M("lastIndexOf", "(Ljava/lang/Object;)I", list_lastIndexOf),
+    M("clear", "()V", list_clear),
+    M("remove", "(Ljava/lang/Object;)Z", list_removeObject),
+    M("remove", "(I)Ljava/lang/Object;", list_removeAt),
+    M("toArray", "()[Ljava/lang/Object;", list_toArray),
+    M("toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", list_toArrayInto),
+    M("iterator", "()Ljava/util/Iterator;", cow_iterator),
+    M("toString", "()Ljava/lang/String;", list_toString), END,
+};
+static const ApakJMethodDef kCopyOnWriteArraySet[] = {
+    M("<init>", "()V", list_init), M("<init>", "(Ljava/util/Collection;)V", list_initColl),
+    M("add", "(Ljava/lang/Object;)Z", cow_addIfAbsent),
+    M("addAll", "(Ljava/util/Collection;)Z", list_addAll),
+    M("remove", "(Ljava/lang/Object;)Z", list_removeObject),
+    M("contains", "(Ljava/lang/Object;)Z", list_contains),
+    M("size", "()I", list_size), M("isEmpty", "()Z", list_empty),
+    M("clear", "()V", list_clear),
+    M("iterator", "()Ljava/util/Iterator;", cow_iterator),
+    M("toArray", "()[Ljava/lang/Object;", list_toArray),
+    M("toString", "()Ljava/lang/String;", list_toString), END,
+};
+static const ApakJMethodDef kCopyOnWriteIterator[] = {
+    M("hasNext", "()Z", cow_iter_hasNext), M("next", "()Ljava/lang/Object;", cow_iter_next),
+    M("remove", "()V", cow_iter_remove), END,
+};
+/* the runtime's own class hierarchy implements these interfaces */
+static const ApakJIfaceDef kBaseIfaces[] = {
+    { "java/util/Collection", "java/lang/Iterable" },
+    { "java/util/AbstractCollection", "java/util/Collection" },
+    { "java/util/AbstractList", "java/util/List" },
+    { "java/util/AbstractSet", "java/util/Set" },
+    { "java/util/AbstractSequentialList", "java/util/List" },
+    { "java/util/AbstractMap", "java/util/Map" },
+    { "java/util/ArrayList", "java/util/List" },
+    { "java/util/ArrayList", "java/util/RandomAccess" },
+    { "java/util/LinkedList", "java/util/List" },
+    { "java/util/LinkedList", "java/util/Deque" },
+    { "java/util/HashSet", "java/util/Set" },
+    { "java/util/LinkedHashSet", "java/util/Set" },
+    { "java/util/TreeSet", "java/util/NavigableSet" },
+    { "java/util/HashMap", "java/util/Map" },
+    { "java/util/LinkedHashMap", "java/util/Map" },
+    { "java/util/TreeMap", "java/util/NavigableMap" },
+    { "java/util/ArrayDeque", "java/util/Deque" },
+    { "java/util/concurrent/CopyOnWriteArrayList", "java/util/List" },
+    { "java/util/concurrent/CopyOnWriteArrayList", "java/util/RandomAccess" },
+    { "java/util/concurrent/CopyOnWriteArraySet", "java/util/Set" },
+    { "java/lang/Thread", "java/lang/Runnable" },
+    { "java/lang/Thread", "java/lang/Comparable" },
+    { "org/json/JSONObject$Keys", "java/util/Iterator" },
+    { NULL, NULL },
 };
 /* ── java.util.HashMap, and the Map.Entry / view iteration it hands out ── */
 /* Java and Kotlin build a HashMap in onCreate and read it back by key:
@@ -8604,7 +9864,76 @@ static const ApakJFieldDef kHashMapEntryFields[] = {
 /* ── the class table ──────────────────────────────────────────────── */
 #define S(n, s, f) { n, s, 1, f }
 #define F(n, s) { n, s, 0 }
+#define FS(n, s) { n, s, 1 }
 #define FEND { NULL, NULL, 0 }
+/* android.os.LocaleList: androidx's ComponentDialog asks for its language
+ * tags. The class had a stub with no toLanguageTags, so the call returned
+ * null and the dialog constructor dereferenced it; the payload is the
+ * comma-separated tag list and get(i) hands out a java.util.Locale whose
+ * payload is the underscore form. */
+static const char *localeListTags(ApakJObject *o) {
+    const char *s = (const char *)apak_jniPayload(o);
+    return s ? s : "en-US";
+}
+IMPL(llist_init) { apak_jniSetPayload(c->self, strdup(ARGS(0) ? ARGS(0) : "en-US"), free); }
+IMPL(llist_initArr) { apak_jniSetPayload(c->self, strdup("en-US"), free); }
+IMPL(llist_toTags) { RETS(localeListTags(c->self)); }
+IMPL(llist_toString) {
+    char buf[256];
+    snprintf(buf, sizeof buf, "[%s]", localeListTags(c->self));
+    RETS(buf);
+}
+IMPL(llist_size) {
+    const char *s = localeListTags(c->self);
+    int n = 1;
+    for (; *s; s++)
+        if (*s == ',') n++;
+    RETI(n);
+}
+IMPL(llist_isEmpty) { RETZ(localeListTags(c->self)[0] == 0); }
+IMPL(llist_get) {
+    int32_t i = c->args[0].i, k = 0;
+    const char *s = localeListTags(c->self), *e;
+    char buf[96];
+    ApakJObject *loc;
+    while (k < i && (s = strchr(s, ',')) != NULL) { s++; k++; }
+    e = strchr(s, ',');
+    if (e) snprintf(buf, sizeof buf, "%.*s", (int)(e - s), s);
+    else snprintf(buf, sizeof buf, "%s", s);
+    if (strchr(buf, '-')) *strchr(buf, '-') = '_';
+    loc = apak_jniNewInstance("java/util/Locale");
+    if (loc) apak_jniSetPayload(loc, strdup(buf), free);
+    RETO(loc);
+}
+IMPL(llist_getDefault) {
+    ApakJObject *o = apak_jniNewInstance("android/os/LocaleList");
+    if (o) apak_jniSetPayload(o, strdup("en-US"), free);
+    RETO(o);
+}
+IMPL(llist_forTags) {
+    ApakJObject *o = apak_jniNewInstance("android/os/LocaleList");
+    if (o) apak_jniSetPayload(o, strdup(ARGS(0) ? ARGS(0) : "en-US"), free);
+    RETO(o);
+}
+static const ApakJMethodDef kLocaleList[] = {
+    M("<init>", "(Ljava/lang/String;)V", llist_init),
+    M("<init>", "([Ljava/lang/String;)V", llist_initArr),
+    M("toLanguageTags", "()Ljava/lang/String;", llist_toTags),
+    M("toString", "()Ljava/lang/String;", llist_toString),
+    M("size", "()I", llist_size), M("isEmpty", "()Z", llist_isEmpty),
+    M("get", "(I)Ljava/util/Locale;", llist_get),
+    S("getDefault", "()Landroid/os/LocaleList;", llist_getDefault),
+    S("forLanguageTags", "(Ljava/lang/String;)Landroid/os/LocaleList;", llist_forTags), END,
+};
+/* clone(): an array comes back as a fresh array of the same element type and
+ * length with every element copied, and any other object as itself.
+ * Enum.values() is $VALUES.clone(), so a null here made every enum's
+ * values() null and androidx's $SwitchMap tables crash with "array-length
+ * of a null array". */
+IMPL(obj_clone) {
+    ApakJObject *copy = apak_jniArrayClone(c->self);
+    RETO(copy ? copy : c->self);
+}
 static const ApakJMethodDef kObject[] = {
     M("<init>", "()V", obj_init), M("getClass", "()Ljava/lang/Class;", obj_getClass),
     M("hashCode", "()I", obj_hashCode), M("equals", "(Ljava/lang/Object;)Z", obj_equals),
@@ -10956,6 +12285,9 @@ static void tv_setText(ApakJCall *c);
 static void tv_setTextRes(ApakJCall *c);
 static void tv_getText(ApakJCall *c);
 static void tv_setTextSize(ApakJCall *c);
+static void tv_getTextSize(ApakJCall *c);
+static void tv_getTextColor(ApakJCall *c);
+static void act_setTheme(ApakJCall *c);
 static void tv_setTextColor(ApakJCall *c);
 static void tv_setGravity(ApakJCall *c);
 static void ll_setOrientation(ApakJCall *c);
@@ -10973,7 +12305,7 @@ static const ApakJMethodDef kActivity[] = {
     M("onCreate", "(Landroid/os/Bundle;)V", obj_noop),
     M("getWindow", "()Landroid/view/Window;", act_window),
     M("getActionBar", "()Landroid/app/ActionBar;", act_actionbar),
-    M("setTheme", "(I)V", obj_noop),
+    M("setTheme", "(I)V", act_setTheme),
     M("requestWindowFeature", "(I)Z", act_true),
     M("getWindowManager", "()Landroid/view/WindowManager;", act_windowManager), M("finish", "()V", act_finish),
     M("finishAffinity", "()V", act_finish), M("finishAndRemoveTask", "()V", act_finish),
@@ -11159,6 +12491,8 @@ static const ApakJMethodDef kView[] = {
     M("removeAllViews", "()V", view_removeView),
     M("setSystemUiVisibility", "(I)V", obj_noop), M("getSystemUiVisibility", "()I", disp_zero),
     M("getWidth", "()I", view_width), M("getHeight", "()I", view_height),
+    M("getLeft", "()I", view_left), M("getTop", "()I", view_top),
+    M("getRight", "()I", view_right), M("getBottom", "()I", view_bottom),
     M("getRootView", "()Landroid/view/View;", view_self), M("requestFocus", "()Z", act_true),
     M("getContext", "()Landroid/content/Context;", view_context), M("post", "(Ljava/lang/Runnable;)Z", view_post),
     M("setBackgroundColor", "(I)V", view_setBgColor), M("setBackgroundResource", "(I)V", obj_noop),
@@ -11452,6 +12786,29 @@ IMPL(tv_getText) {
     RtView *v = &jview_get(c->self)->base;
     RETS(v->text);
 }
+/* Activity.setTheme(id): the theme the app chose for this screen, used by
+ * every attribute and drawable the layout inflated after it names. Android
+ * asks for it before setContentView, which is when the tree is inflated. */
+IMPL(act_setTheme) {
+    uint32_t id = (uint32_t)c->args[0].i;
+    if (id == g_themeOverride) return;
+    g_themeOverride = id;
+    g_themeTried = 0;    /* re-resolve: the manifest's theme is no longer it */
+    g_themeId = 0;
+}
+
+/* The size and colour a TextView was inflated with (the XML's or a style's)
+ * or that the app set: what a real TextView reports back. An unset colour is
+ * the draw pass's white, and an unset size the 8px cell the layout pass uses. */
+IMPL(tv_getTextColor) {
+    RtView *v = &jview_get(c->self)->base;
+    RETI(v->textColor ? (int32_t)v->textColor : (int32_t)0xFFFFFFFFu);
+}
+IMPL(tv_getTextSize) {
+    RtView *v = &jview_get(c->self)->base;
+    RETF((float)rtv_textCellH(v));
+}
+
 IMPL(tv_setTextSize) {
     RtView *v = &jview_get(c->self)->base;
     int dpi = (int)cfg()->dpi;
@@ -11540,7 +12897,8 @@ static const ApakJMethodDef kTextView[] = {
     M("setTypeface", "(Landroid/graphics/Typeface;I)V", obj_noop),
     M("setSingleLine", "()V", obj_noop), M("setSingleLine", "(Z)V", obj_noop),
     M("setHorizontallyScrolling", "(Z)V", obj_noop),
-    M("setTextSize", "(IF)V", obj_noop), M("getTextSize", "()F", disp_zero),
+    M("setTextSize", "(IF)V", obj_noop), M("getTextSize", "()F", tv_getTextSize),
+    M("getCurrentTextColor", "()I", tv_getTextColor),
     M("addTextChangedListener", "(Landroid/text/TextWatcher;)V", obj_noop),
     M("removeTextChangedListener", "(Landroid/text/TextWatcher;)V", obj_noop),
     M("setSelection", "(I)V", obj_noop), M("setSelection", "(II)V", obj_noop),
@@ -14224,6 +15582,1547 @@ static const ApakJMethodDef kBigInteger[] = {
     M("doubleValue", "()D", bi_doubleValue),
     END,
 };
+/* ── org.json: the JSON an app parses a reply or a setting from ─────────
+ *
+ * Almost every Android app that talks to a server, saves a setting or reads a
+ * bundled file decodes it with org.json, and the class table only declared
+ * JSONObject and JSONArray as phantoms: every getString() answered null and a
+ * reply looked empty. These are real. The text is parsed into
+ * JSONObject/JSONArray objects that hold what Java's org.json holds (an
+ * Integer, a Long or a Double for a number, a Boolean, a String, or null), a
+ * get of a missing key or of a value of the wrong type throws
+ * JSONException as Android's does, the opt* getters answer their default
+ * instead, and toString() writes the object back out as compact JSON (or
+ * indented with toString(n)).
+ *
+ * An explicit JSON null is stored as a present key whose value is null, so
+ * has() is true and isNull() is true as on Android, get() answers null and
+ * optString() answers its fallback. Java's JSONObject.NULL sentinel is a
+ * static field this runtime does not carry, so reading it is already null;
+ * keeping null in the map is what makes `value != JSONObject.NULL` mean what
+ * an app intends.
+ */
+typedef struct {
+    ApakJObject **keys; /* java/lang/String, retained */
+    ApakJObject **vals; /* retained; NULL is a JSON null */
+    int n, cap;
+} jsobj;
+typedef struct {
+    ApakJObject **vals; /* retained; NULL is a JSON null */
+    int n, cap;
+} jsarr;
+typedef struct {
+    ApakJObject **keys; /* retained: the key names the iterator walks */
+    int n, at;
+} jskeys;
+
+static void jsobjFree(void *p) {
+    jsobj *m = (jsobj *)p;
+    int i;
+    if (!m) return;
+    for (i = 0; i < m->n; i++) {
+        apak_jniRelease(m->keys[i]);
+        apak_jniRelease(m->vals[i]);
+    }
+    free(m->keys);
+    free(m->vals);
+    free(m);
+}
+static void jsarrFree(void *p) {
+    jsarr *a = (jsarr *)p;
+    int i;
+    if (!a) return;
+    for (i = 0; i < a->n; i++) apak_jniRelease(a->vals[i]);
+    free(a->vals);
+    free(a);
+}
+static void jskeysFree(void *p) {
+    jskeys *k = (jskeys *)p;
+    int i;
+    if (!k) return;
+    for (i = 0; i < k->n; i++) apak_jniRelease(k->keys[i]);
+    free(k->keys);
+    free(k);
+}
+static jsobj *jsobjOf(ApakJObject *o) {
+    jsobj *m;
+    if (!o) return NULL;
+    m = (jsobj *)apak_jniPayload(o);
+    if (!m) {
+        m = (jsobj *)calloc(1, sizeof *m);
+        if (m) apak_jniSetPayload(o, m, jsobjFree);
+    }
+    return m;
+}
+static jsarr *jsarrOf(ApakJObject *o) {
+    jsarr *a;
+    if (!o) return NULL;
+    a = (jsarr *)apak_jniPayload(o);
+    if (!a) {
+        a = (jsarr *)calloc(1, sizeof *a);
+        if (a) apak_jniSetPayload(o, a, jsarrFree);
+    }
+    return a;
+}
+static jskeys *jskeysOf(ApakJObject *o) {
+    jskeys *k;
+    if (!o) return NULL;
+    k = (jskeys *)apak_jniPayload(o);
+    if (!k) {
+        k = (jskeys *)calloc(1, sizeof *k);
+        if (k) apak_jniSetPayload(o, k, jskeysFree);
+    }
+    return k;
+}
+
+/* The index of a key given as UTF-16 units, or -1. Keys are compared by
+ * their text, the way a Java map compares equal Strings. */
+static int jsobjIndexUnits(jsobj *m, const uint16_t *chars, int32_t n) {
+    int i, j;
+    if (!m || !chars || n < 0) return -1;
+    for (i = 0; i < m->n; i++) {
+        const uint16_t *kc = apak_jniStringChars(m->keys[i]);
+        int32_t kn = apak_jniStringLength(m->keys[i]);
+        if (kn != n || !kc) continue;
+        for (j = 0; j < n; j++)
+            if (kc[j] != chars[j]) break;
+        if (j == n) return i;
+    }
+    return -1;
+}
+static int jsobjIndex(jsobj *m, ApakJObject *key) {
+    if (!key) return -1;
+    return jsobjIndexUnits(m, apak_jniStringChars(key), apak_jniStringLength(key));
+}
+/* The argument index of a JSONObject method's name argument. */
+static int jnameIndex(ApakJCall *c) {
+    return jsobjIndexUnits(jsobjOf(c->self), apak_jniStringChars(ARG(0)),
+                           apak_jniStringLength(ARG(0)));
+}
+/* Store (or replace) one pair. Both references are retained here, so a
+ * floating value is adopted by the object and never released by the caller. */
+static int jsobjStore(jsobj *m, ApakJObject *key, ApakJObject *val) {
+    int at;
+    if (!m || !key) return 0;
+    at = jsobjIndex(m, key);
+    if (at >= 0) {
+        ApakJObject *old = m->vals[at];
+        m->vals[at] = apak_jniRetain(val);
+        apak_jniRelease(old);
+        return 1;
+    }
+    if (m->n == m->cap) {
+        int cap = m->cap ? m->cap * 2 : 8;
+        ApakJObject **keys = (ApakJObject **)realloc(m->keys, (size_t)cap * sizeof *keys);
+        ApakJObject **vals;
+        if (!keys) return 0;
+        m->keys = keys;
+        vals = (ApakJObject **)realloc(m->vals, (size_t)cap * sizeof *vals);
+        if (!vals) return 0;
+        m->vals = vals;
+        m->cap = cap;
+    }
+    m->keys[m->n] = apak_jniRetain(key);
+    m->vals[m->n] = apak_jniRetain(val);
+    m->n++;
+    return 1;
+}
+/* Remove one pair; 1 when it was there. The key and value references the
+ * object held are released. */
+static int jsobjDropAt(jsobj *m, int at) {
+    int i;
+    if (!m || at < 0 || at >= m->n) return 0;
+    apak_jniRelease(m->keys[at]);
+    apak_jniRelease(m->vals[at]);
+    for (i = at + 1; i < m->n; i++) {
+        m->keys[i - 1] = m->keys[i];
+        m->vals[i - 1] = m->vals[i];
+    }
+    m->n--;
+    return 1;
+}
+static int jsarrAppend(jsarr *a, ApakJObject *v) {
+    if (!a) return 0;
+    if (a->n == a->cap) {
+        int cap = a->cap ? a->cap * 2 : 8;
+        ApakJObject **vals = (ApakJObject **)realloc(a->vals, (size_t)cap * sizeof *vals);
+        if (!vals) return 0;
+        a->vals = vals;
+        a->cap = cap;
+    }
+    a->vals[a->n++] = apak_jniRetain(v);
+    return 1;
+}
+static int jsarrSetAt(jsarr *a, int at, ApakJObject *v) {
+    ApakJObject *old;
+    if (!a || at < 0 || at >= a->n) return 0;
+    old = a->vals[at];
+    a->vals[at] = apak_jniRetain(v);
+    apak_jniRelease(old);
+    return 1;
+}
+static int jsarrDropAt(jsarr *a, int at) {
+    int i;
+    if (!a || at < 0 || at >= a->n) return 0;
+    apak_jniRelease(a->vals[at]);
+    for (i = at + 1; i < a->n; i++) a->vals[i - 1] = a->vals[i];
+    a->n--;
+    return 1;
+}
+
+/* ── the values org.json holds ─────────────────────────────────────── */
+static const char *jclsName(ApakJObject *o) {
+    return o ? apak_jniClassName(apak_jniClassOf(o)) : NULL;
+}
+static int jclsIs(ApakJObject *o, const char *want) {
+    const char *c = jclsName(o);
+    return c && strcmp(c, want) == 0;
+}
+/* Java's Number.intValue()/longValue()/doubleValue() on a boxed number. */
+static int jsonAsInt(ApakJObject *v, int32_t *out) {
+    const char *c = jclsName(v);
+    if (!c) return 0;
+    if (!strcmp(c, "java/lang/Integer")) { *out = unbox(v).i; return 1; }
+    if (!strcmp(c, "java/lang/Long")) { *out = (int32_t)unbox(v).j; return 1; }
+    if (!strcmp(c, "java/lang/Double")) { *out = (int32_t)unbox(v).d; return 1; }
+    if (!strcmp(c, "java/lang/Float")) { *out = (int32_t)unbox(v).f; return 1; }
+    return 0;
+}
+static int jsonAsLong(ApakJObject *v, int64_t *out) {
+    const char *c = jclsName(v);
+    if (!c) return 0;
+    if (!strcmp(c, "java/lang/Integer")) { *out = unbox(v).i; return 1; }
+    if (!strcmp(c, "java/lang/Long")) { *out = unbox(v).j; return 1; }
+    if (!strcmp(c, "java/lang/Double")) { *out = (int64_t)unbox(v).d; return 1; }
+    if (!strcmp(c, "java/lang/Float")) { *out = (int64_t)unbox(v).f; return 1; }
+    return 0;
+}
+static int jsonAsDouble(ApakJObject *v, double *out) {
+    const char *c = jclsName(v);
+    if (!c) return 0;
+    if (!strcmp(c, "java/lang/Integer")) { *out = unbox(v).i; return 1; }
+    if (!strcmp(c, "java/lang/Long")) { *out = (double)unbox(v).j; return 1; }
+    if (!strcmp(c, "java/lang/Double")) { *out = unbox(v).d; return 1; }
+    if (!strcmp(c, "java/lang/Float")) { *out = (double)unbox(v).f; return 1; }
+    return 0;
+}
+/* The object's own toString(), as Java's JSON.toString(Object) reads it. */
+static void jsonTextOf(ApakJObject *o, char *out, size_t cap) {
+    ApakJValue r;
+    const char *s;
+    out[0] = '\0';
+    if (!o) return;
+    s = apak_jniStringUtf(o);
+    if (s) {
+        snprintf(out, cap, "%s", s);
+        return;
+    }
+    memset(&r, 0, sizeof r);
+    if (apak_jniCallMethod(apak_jniMainEnv(), o, "toString", "()Ljava/lang/String;", NULL, &r) == 0 &&
+        r.l) {
+        s = apak_jniStringUtf((ApakJObject *)r.l);
+        if (s) snprintf(out, cap, "%s", s);
+    }
+}
+static void jsonNoValue(ApakJCall *c, const char *name) {
+    char msg[220];
+    snprintf(msg, sizeof msg, "No value for %s", name ? name : "");
+    apak_jniThrow(c->env, "org/json/JSONException", msg);
+}
+static void jsonTypeMismatch(ApakJCall *c, const char *name, ApakJObject *value, const char *want) {
+    char text[400], cls[200], msg[800];
+    if (!value) {
+        snprintf(msg, sizeof msg, "Value null at %s cannot be converted to %s", name ? name : "", want);
+        apak_jniThrow(c->env, "org/json/JSONException", msg);
+        return;
+    }
+    jsonTextOf(value, text, sizeof text);
+    dotted(jclsName(value), cls, sizeof cls);
+    snprintf(msg, sizeof msg, "Value %s at %s of type %s cannot be converted to %s", text,
+             name ? name : "", cls, want);
+    apak_jniThrow(c->env, "org/json/JSONException", msg);
+}
+static void jsonIndexOut(ApakJCall *c, int at, int n) {
+    char msg[120];
+    snprintf(msg, sizeof msg, "Index %d out of range [0..%d)", at, n);
+    apak_jniThrow(c->env, "org/json/JSONException", msg);
+}
+/* Android's checkDouble(): NaN and infinity are forbidden numeric values. */
+static int jsonFinite(ApakJCall *c, double d) {
+    char b[48], msg[140];
+    if (d == d && d != INFINITY && d != -INFINITY) return 1;
+    javaNumText(d, 0, b, sizeof b);
+    snprintf(msg, sizeof msg, "Forbidden numeric value: %s", b);
+    apak_jniThrow(c->env, "org/json/JSONException", msg);
+    return 0;
+}
+
+/* ── the text writer ──────────────────────────────────────────────── */
+typedef struct {
+    uint16_t *p;
+    int n, cap;
+    int bad;
+} jstext;
+static int jstPut(jstext *t, uint16_t u) {
+    if (t->n + 1 > t->cap) {
+        int cap = t->cap ? t->cap * 2 : 128;
+        uint16_t *p = (uint16_t *)realloc(t->p, (size_t)cap * sizeof *p);
+        if (!p) {
+            t->bad = 1;
+            return 0;
+        }
+        t->p = p;
+        t->cap = cap;
+    }
+    t->p[t->n++] = u;
+    return 1;
+}
+static int jstAscii(jstext *t, const char *s) {
+    for (; s && *s; s++)
+        if (!jstPut(t, (uint16_t)(unsigned char)*s)) return 0;
+    return 1;
+}
+static void jstIndent(jstext *t, int indent, int level) {
+    int i;
+    if (indent <= 0) return;
+    jstPut(t, '\n');
+    for (i = 0; i < indent * level; i++) jstPut(t, ' ');
+}
+/* Android's JSONStringer.string(): the escapes it writes. */
+static void jstQuoted(jstext *t, const uint16_t *chars, int32_t n) {
+    int i;
+    jstPut(t, '"');
+    for (i = 0; chars && i < n; i++) {
+        uint16_t u = chars[i];
+        if (u == '"') jstAscii(t, "\\\"");
+        else if (u == '\\') jstAscii(t, "\\\\");
+        else if (u == '/') jstAscii(t, "\\/");
+        else if (u == '\b') jstAscii(t, "\\b");
+        else if (u == '\f') jstAscii(t, "\\f");
+        else if (u == '\n') jstAscii(t, "\\n");
+        else if (u == '\r') jstAscii(t, "\\r");
+        else if (u == '\t') jstAscii(t, "\\t");
+        else if (u < 0x20 || (u >= 0x7f && u <= 0x9f) || u == 0xad || (u >= 0x600 && u <= 0x603) ||
+                 u == 0x2028 || u == 0x2029) {
+            char b[16];
+            snprintf(b, sizeof b, "\\u%04x", (unsigned)u);
+            jstAscii(t, b);
+        } else {
+            jstPut(t, u);
+        }
+    }
+    jstPut(t, '"');
+}
+/* A UTF-8 text (an object's toString) quoted; a byte above ASCII is taken
+ * as the code point it ends up as, which is all a log line needs. */
+static void jstQuotedText(jstext *t, const char *s) {
+    int n = s ? (int)strlen(s) : 0, i;
+    uint16_t *u = n > 0 ? (uint16_t *)malloc((size_t)n * sizeof *u) : NULL;
+    if (u) {
+        for (i = 0; i < n; i++) u[i] = (uint16_t)(unsigned char)s[i];
+        jstQuoted(t, u, n);
+        free(u);
+        return;
+    }
+    jstQuoted(t, NULL, 0);
+}
+static void jsonWriteValue(jstext *t, ApakJObject *v, int indent, int level);
+static void jsonWriteObject(jstext *t, jsobj *m, int indent, int level) {
+    int i;
+    jstPut(t, '{');
+    for (i = 0; m && i < m->n; i++) {
+        if (i) jstPut(t, ',');
+        jstIndent(t, indent, level + 1);
+        jstQuoted(t, apak_jniStringChars(m->keys[i]), apak_jniStringLength(m->keys[i]));
+        jstPut(t, ':');
+        if (indent > 0) jstPut(t, ' ');
+        jsonWriteValue(t, m->vals[i], indent, level + 1);
+    }
+    if (m && m->n) jstIndent(t, indent, level);
+    jstPut(t, '}');
+}
+static void jsonWriteArray(jstext *t, jsarr *a, int indent, int level) {
+    int i;
+    jstPut(t, '[');
+    for (i = 0; a && i < a->n; i++) {
+        if (i) jstPut(t, ',');
+        jstIndent(t, indent, level + 1);
+        jsonWriteValue(t, a->vals[i], indent, level + 1);
+    }
+    if (a && a->n) jstIndent(t, indent, level);
+    jstPut(t, ']');
+}
+static void jsonWriteValue(jstext *t, ApakJObject *v, int indent, int level) {
+    const char *c = jclsName(v);
+    if (!c) {
+        jstAscii(t, "null");
+        return;
+    }
+    if (!strcmp(c, "java/lang/String")) {
+        jstQuoted(t, apak_jniStringChars(v), apak_jniStringLength(v));
+        return;
+    }
+    if (!strcmp(c, "java/lang/Boolean")) {
+        jstAscii(t, unbox(v).z ? "true" : "false");
+        return;
+    }
+    if (!strcmp(c, "java/lang/Integer")) {
+        char b[24];
+        snprintf(b, sizeof b, "%d", (int)unbox(v).i);
+        jstAscii(t, b);
+        return;
+    }
+    if (!strcmp(c, "java/lang/Long")) {
+        char b[32];
+        snprintf(b, sizeof b, "%lld", (long long)unbox(v).j);
+        jstAscii(t, b);
+        return;
+    }
+    if (!strcmp(c, "java/lang/Float")) {
+        char b[48];
+        float f = unbox(v).f;
+        if (f != f || f == INFINITY || f == -INFINITY) {
+            jstAscii(t, "null");
+            return;
+        }
+        javaNumText((double)f, 1, b, sizeof b);
+        jstAscii(t, b);
+        return;
+    }
+    if (!strcmp(c, "java/lang/Double")) {
+        char b[48];
+        double d = unbox(v).d;
+        if (d != d || d == INFINITY || d == -INFINITY) {
+            jstAscii(t, "null");
+            return;
+        }
+        javaNumText(d, 0, b, sizeof b);
+        jstAscii(t, b);
+        return;
+    }
+    if (!strcmp(c, "org/json/JSONObject")) {
+        jsonWriteObject(t, jsobjOf(v), indent, level);
+        return;
+    }
+    if (!strcmp(c, "org/json/JSONArray")) {
+        jsonWriteArray(t, jsarrOf(v), indent, level);
+        return;
+    }
+    /* Anything else is written as its toString(), quoted, which is what
+     * Android's stringer does for an object it does not know. */
+    {
+        char text[600];
+        jsonTextOf(v, text, sizeof text);
+        jstQuotedText(t, text);
+    }
+}
+static ApakJObject *jsonTextResult(jstext *t) {
+    ApakJObject *o;
+    if (t->bad || !t->p) return NULL;
+    o = apak_jniNewStringUtf16(t->p, (int32_t)t->n);
+    free(t->p);
+    t->p = NULL;
+    t->n = t->cap = 0;
+    return o;
+}
+
+/* ── the text reader ─────────────────────────────────────────────── */
+typedef struct {
+    const uint16_t *p;
+    int32_t n, i;
+    const char *why; /* what went wrong, NULL while the text is JSON */
+} jsparse;
+static void jsSkip(jsparse *s) {
+    while (s->i < s->n) {
+        uint16_t u = s->p[s->i];
+        if (u == ' ' || u == '\t' || u == '\n' || u == '\r') s->i++;
+        else break;
+    }
+}
+static int jsAt(jsparse *s) { return s->i < s->n ? (int)s->p[s->i] : -1; }
+static int jsWord(jsparse *s, const char *w) {
+    int i;
+    for (i = 0; w[i]; i++) {
+        if (s->i >= s->n || s->p[s->i] != (uint16_t)(unsigned char)w[i]) return 0;
+        s->i++;
+    }
+    return 1;
+}
+/* JSON's number grammar, strictly: -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)? */
+static int jsNumberShape(const char *t, int n) {
+    int i = 0;
+    if (i < n && t[i] == '-') i++;
+    if (i >= n) return 0;
+    if (t[i] == '0') {
+        i++;
+    } else if (t[i] >= '1' && t[i] <= '9') {
+        while (i < n && t[i] >= '0' && t[i] <= '9') i++;
+    } else {
+        return 0;
+    }
+    if (i < n && t[i] == '.') {
+        i++;
+        if (i >= n || t[i] < '0' || t[i] > '9') return 0;
+        while (i < n && t[i] >= '0' && t[i] <= '9') i++;
+    }
+    if (i < n && (t[i] == 'e' || t[i] == 'E')) {
+        i++;
+        if (i < n && (t[i] == '+' || t[i] == '-')) i++;
+        if (i >= n || t[i] < '0' || t[i] > '9') return 0;
+        while (i < n && t[i] >= '0' && t[i] <= '9') i++;
+    }
+    return i == n;
+}
+/* Android's JSONTokener: an integral number that fits an int is an Integer,
+ * one that fits a long is a Long, and anything else is a Double. */
+static ApakJObject *jsNumber(jsparse *s) {
+    int start = s->i, n, i, floaty = 0;
+    char buf[64];
+    ApakJValue v;
+    while (s->i < s->n) {
+        uint16_t u = s->p[s->i];
+        if ((u >= '0' && u <= '9') || u == '-' || u == '+' || u == '.' || u == 'e' || u == 'E') {
+            if (u == '.' || u == 'e' || u == 'E') floaty = 1;
+            s->i++;
+        } else {
+            break;
+        }
+    }
+    n = s->i - start;
+    if (n <= 0 || n >= (int)sizeof buf) {
+        s->why = "a value was expected";
+        return NULL;
+    }
+    for (i = 0; i < n; i++) buf[i] = (char)s->p[start + i];
+    buf[n] = '\0';
+    if (!jsNumberShape(buf, n)) {
+        s->why = "a number was malformed";
+        return NULL;
+    }
+    memset(&v, 0, sizeof v);
+    if (floaty) {
+        v.d = strtod(buf, NULL);
+        return box("java/lang/Double", v);
+    }
+    {
+        char *end = NULL;
+        long long lv;
+        errno = 0;
+        lv = strtoll(buf, &end, 10);
+        if (!end || *end || errno == ERANGE) {
+            v.d = strtod(buf, NULL);
+            return box("java/lang/Double", v);
+        }
+        if (lv >= INT32_MIN && lv <= INT32_MAX) {
+            v.i = (int32_t)lv;
+            return box("java/lang/Integer", v);
+        }
+        v.j = (int64_t)lv;
+        return box("java/lang/Long", v);
+    }
+}
+static ApakJObject *jsString(jsparse *s) {
+    uint16_t *out = (uint16_t *)malloc(32 * sizeof *out);
+    int n = 0, cap = 32;
+    ApakJObject *str;
+    s->i++; /* the opening quote */
+    if (!out) {
+        s->why = "out of memory";
+        return NULL;
+    }
+    for (;;) {
+        int ch = jsAt(s);
+        if (ch < 0) {
+            s->why = "a string was unterminated";
+            break;
+        }
+        s->i++;
+        if (ch == '"') break;
+        if (ch == '\\') {
+            int e = jsAt(s);
+            if (e < 0) {
+                s->why = "a string was unterminated";
+                break;
+            }
+            s->i++;
+            if (e == '"' || e == '\\' || e == '/') ch = e;
+            else if (e == 'b') ch = '\b';
+            else if (e == 'f') ch = '\f';
+            else if (e == 'n') ch = '\n';
+            else if (e == 'r') ch = '\r';
+            else if (e == 't') ch = '\t';
+            else if (e == 'u') {
+                int k, hex = 0, ok = 1;
+                for (k = 0; k < 4; k++) {
+                    int h = jsAt(s), d = -1;
+                    if (h >= '0' && h <= '9') d = h - '0';
+                    else if (h >= 'a' && h <= 'f') d = h - 'a' + 10;
+                    else if (h >= 'A' && h <= 'F') d = h - 'A' + 10;
+                    if (d < 0) {
+                        ok = 0;
+                        break;
+                    }
+                    hex = hex * 16 + d;
+                    s->i++;
+                }
+                if (!ok) {
+                    s->why = "a \\u escape was malformed";
+                    break;
+                }
+                ch = hex;
+            } else {
+                s->why = "an escape was not one JSON has";
+                break;
+            }
+        } else if (ch < 0x20) {
+            s->why = "a string held a raw control character";
+            break;
+        }
+        if (n == cap) {
+            int want = cap * 2;
+            uint16_t *p = (uint16_t *)realloc(out, (size_t)want * sizeof *p);
+            if (!p) {
+                s->why = "out of memory";
+                break;
+            }
+            out = p;
+            cap = want;
+        }
+        out[n++] = (uint16_t)ch;
+    }
+    if (s->why) {
+        free(out);
+        return NULL;
+    }
+    str = apak_jniNewStringUtf16(out, (int32_t)n);
+    free(out);
+    return str;
+}
+static ApakJObject *jsValue(jsparse *s, int depth);
+static int jsFillObject(jsobj *m, jsparse *s, int depth) {
+    if (depth > 64) {
+        s->why = "the text nests too deeply";
+        return 0;
+    }
+    s->i++; /* '{' */
+    jsSkip(s);
+    if (jsAt(s) == '}') {
+        s->i++;
+        return 1;
+    }
+    for (;;) {
+        ApakJObject *key, *val;
+        jsSkip(s);
+        if (jsAt(s) != '"') {
+            s->why = "an object key was not a quoted string";
+            return 0;
+        }
+        key = jsString(s);
+        if (!key) return 0;
+        jsSkip(s);
+        if (jsAt(s) != ':') {
+            s->why = "an object key was not followed by ':'";
+            return 0;
+        }
+        s->i++;
+        val = jsValue(s, depth + 1);
+        if (s->why) return 0;
+        if (!jsobjStore(m, key, val)) {
+            s->why = "out of memory";
+            return 0;
+        }
+        jsSkip(s);
+        if (jsAt(s) == ',') {
+            s->i++;
+            continue;
+        }
+        if (jsAt(s) == '}') {
+            s->i++;
+            return 1;
+        }
+        s->why = "an object was not closed";
+        return 0;
+    }
+}
+static int jsFillArray(jsarr *a, jsparse *s, int depth) {
+    if (depth > 64) {
+        s->why = "the text nests too deeply";
+        return 0;
+    }
+    s->i++; /* '[' */
+    jsSkip(s);
+    if (jsAt(s) == ']') {
+        s->i++;
+        return 1;
+    }
+    for (;;) {
+        ApakJObject *val = jsValue(s, depth + 1);
+        if (s->why) return 0;
+        if (!jsarrAppend(a, val)) {
+            s->why = "out of memory";
+            return 0;
+        }
+        jsSkip(s);
+        if (jsAt(s) == ',') {
+            s->i++;
+            continue;
+        }
+        if (jsAt(s) == ']') {
+            s->i++;
+            return 1;
+        }
+        s->why = "an array was not closed";
+        return 0;
+    }
+}
+static ApakJObject *jsValue(jsparse *s, int depth) {
+    ApakJObject *o;
+    ApakJValue v;
+    if (s->why) return NULL;
+    jsSkip(s);
+    switch (jsAt(s)) {
+    case '{':
+        o = apak_jniNewInstance("org/json/JSONObject");
+        if (!o) {
+            s->why = "out of memory";
+            return NULL;
+        }
+        jsFillObject(jsobjOf(o), s, depth);
+        return o;
+    case '[':
+        o = apak_jniNewInstance("org/json/JSONArray");
+        if (!o) {
+            s->why = "out of memory";
+            return NULL;
+        }
+        jsFillArray(jsarrOf(o), s, depth);
+        return o;
+    case '"':
+        return jsString(s);
+    case 't':
+        memset(&v, 0, sizeof v);
+        if (!jsWord(s, "true")) {
+            s->why = "a literal was not true or false";
+            return NULL;
+        }
+        v.z = 1;
+        return box("java/lang/Boolean", v);
+    case 'f':
+        memset(&v, 0, sizeof v);
+        if (!jsWord(s, "false")) {
+            s->why = "a literal was not true or false";
+            return NULL;
+        }
+        return box("java/lang/Boolean", v);
+    case 'n':
+        if (!jsWord(s, "null")) s->why = "a literal was not null";
+        return NULL; /* the JSON null value */
+    default:
+        return jsNumber(s);
+    }
+}
+/* Parse the whole text into the object the constructor was called on. */
+static void jsonReadContainer(ApakJCall *c, int wantObject) {
+    jsparse s;
+    const uint16_t *chars = apak_jniStringChars(ARG(0));
+    char msg[300];
+    s.p = chars;
+    s.n = chars ? apak_jniStringLength(ARG(0)) : 0;
+    if (s.n < 0) s.n = 0;
+    s.i = 0;
+    s.why = NULL;
+    jsSkip(&s);
+    if (wantObject) {
+        if (jsAt(&s) != '{') s.why = "the text is not a JSON object";
+        else jsFillObject(jsobjOf(c->self), &s, 0);
+    } else {
+        if (jsAt(&s) != '[') s.why = "the text is not a JSON array";
+        else jsFillArray(jsarrOf(c->self), &s, 0);
+    }
+    if (!s.why) {
+        jsSkip(&s);
+        if (s.i != s.n) s.why = "text followed the value";
+    }
+    if (s.why) {
+        snprintf(msg, sizeof msg, "%s: %s (at character %d)", wantObject ? "JSONObject" : "JSONArray",
+                 s.why, (int)s.i);
+        apak_jniThrow(c->env, "org/json/JSONException", msg);
+    }
+}
+
+/* ── org.json.JSONObject ─────────────────────────────────────────── */
+IMPL(json_init) { jsobjOf(c->self); }
+IMPL(json_initStr) { jsonReadContainer(c, 1); }
+IMPL(json_get) {
+    int at = jnameIndex(c);
+    if (at < 0) {
+        jsonNoValue(c, ARGS(0));
+        RETO(NULL);
+        return;
+    }
+    RETO(jsobjOf(c->self)->vals[at]);
+}
+IMPL(json_opt) {
+    int at = jnameIndex(c);
+    RETO(at < 0 ? NULL : jsobjOf(c->self)->vals[at]);
+}
+IMPL(json_has) { RETZ(jnameIndex(c) >= 0); }
+IMPL(json_isNull) {
+    int at = jnameIndex(c);
+    RETZ(at < 0 || jsobjOf(c->self)->vals[at] == NULL);
+}
+IMPL(json_length) {
+    jsobj *m = jsobjOf(c->self);
+    RETI(m ? m->n : 0);
+}
+IMPL(json_getString) {
+    int at = jnameIndex(c);
+    ApakJObject *v;
+    if (at < 0) {
+        jsonNoValue(c, ARGS(0));
+        RETO(NULL);
+        return;
+    }
+    v = jsobjOf(c->self)->vals[at];
+    if (!jclsIs(v, "java/lang/String")) {
+        jsonTypeMismatch(c, ARGS(0), v, "java.lang.String");
+        RETO(NULL);
+        return;
+    }
+    RETO(v);
+}
+IMPL(json_optString) {
+    int at = jnameIndex(c);
+    ApakJObject *v = at < 0 ? NULL : jsobjOf(c->self)->vals[at];
+    char text[600];
+    if (!v) {
+        if (c->nargs > 1) RETO(ARG(1));
+        else RETS("");
+        return;
+    }
+    if (apak_jniStringUtf(v)) {
+        RETO(v);
+        return;
+    }
+    jsonTextOf(v, text, sizeof text);
+    RETS(text);
+}
+IMPL(json_getInt) {
+    int at = jnameIndex(c);
+    int32_t n;
+    if (at < 0) {
+        jsonNoValue(c, ARGS(0));
+        RETI(0);
+        return;
+    }
+    if (!jsonAsInt(jsobjOf(c->self)->vals[at], &n)) {
+        jsonTypeMismatch(c, ARGS(0), jsobjOf(c->self)->vals[at], "int");
+        RETI(0);
+        return;
+    }
+    RETI(n);
+}
+IMPL(json_optInt) {
+    int at = jnameIndex(c);
+    int32_t n;
+    if (at < 0 || !jsonAsInt(jsobjOf(c->self)->vals[at], &n)) {
+        RETI(c->nargs > 1 ? c->args[1].i : 0);
+        return;
+    }
+    RETI(n);
+}
+IMPL(json_getLong) {
+    int at = jnameIndex(c);
+    int64_t n;
+    if (at < 0) {
+        jsonNoValue(c, ARGS(0));
+        RETJ(0);
+        return;
+    }
+    if (!jsonAsLong(jsobjOf(c->self)->vals[at], &n)) {
+        jsonTypeMismatch(c, ARGS(0), jsobjOf(c->self)->vals[at], "long");
+        RETJ(0);
+        return;
+    }
+    RETJ(n);
+}
+IMPL(json_optLong) {
+    int at = jnameIndex(c);
+    int64_t n;
+    if (at < 0 || !jsonAsLong(jsobjOf(c->self)->vals[at], &n)) {
+        RETJ(c->nargs > 1 ? c->args[1].j : 0);
+        return;
+    }
+    RETJ(n);
+}
+IMPL(json_getDouble) {
+    int at = jnameIndex(c);
+    double d;
+    if (at < 0) {
+        jsonNoValue(c, ARGS(0));
+        RETD(0);
+        return;
+    }
+    if (!jsonAsDouble(jsobjOf(c->self)->vals[at], &d)) {
+        jsonTypeMismatch(c, ARGS(0), jsobjOf(c->self)->vals[at], "double");
+        RETD(0);
+        return;
+    }
+    RETD(d);
+}
+/* optDouble() answers NaN when there is no default, as Android's does. */
+IMPL(json_optDouble) {
+    int at = jnameIndex(c);
+    double d;
+    if (at < 0 || !jsonAsDouble(jsobjOf(c->self)->vals[at], &d)) {
+        RETD(c->nargs > 1 ? c->args[1].d : (double)NAN);
+        return;
+    }
+    RETD(d);
+}
+IMPL(json_getBoolean) {
+    int at = jnameIndex(c);
+    ApakJObject *v;
+    if (at < 0) {
+        jsonNoValue(c, ARGS(0));
+        RETZ(0);
+        return;
+    }
+    v = jsobjOf(c->self)->vals[at];
+    if (!jclsIs(v, "java/lang/Boolean")) {
+        jsonTypeMismatch(c, ARGS(0), v, "boolean");
+        RETZ(0);
+        return;
+    }
+    RETZ(unbox(v).z);
+}
+IMPL(json_optBoolean) {
+    int at = jnameIndex(c);
+    ApakJObject *v = at < 0 ? NULL : jsobjOf(c->self)->vals[at];
+    if (!jclsIs(v, "java/lang/Boolean")) {
+        RETZ(c->nargs > 1 ? c->args[1].z : 0);
+        return;
+    }
+    RETZ(unbox(v).z);
+}
+IMPL(json_getObject) {
+    int at = jnameIndex(c);
+    ApakJObject *v;
+    if (at < 0) {
+        jsonNoValue(c, ARGS(0));
+        RETO(NULL);
+        return;
+    }
+    v = jsobjOf(c->self)->vals[at];
+    if (!jclsIs(v, "org/json/JSONObject")) {
+        jsonTypeMismatch(c, ARGS(0), v, "org.json.JSONObject");
+        RETO(NULL);
+        return;
+    }
+    RETO(v);
+}
+IMPL(json_optObject) {
+    int at = jnameIndex(c);
+    ApakJObject *v = at < 0 ? NULL : jsobjOf(c->self)->vals[at];
+    RETO(jclsIs(v, "org/json/JSONObject") ? v : NULL);
+}
+IMPL(json_getArray) {
+    int at = jnameIndex(c);
+    ApakJObject *v;
+    if (at < 0) {
+        jsonNoValue(c, ARGS(0));
+        RETO(NULL);
+        return;
+    }
+    v = jsobjOf(c->self)->vals[at];
+    if (!jclsIs(v, "org/json/JSONArray")) {
+        jsonTypeMismatch(c, ARGS(0), v, "org.json.JSONArray");
+        RETO(NULL);
+        return;
+    }
+    RETO(v);
+}
+IMPL(json_optArray) {
+    int at = jnameIndex(c);
+    ApakJObject *v = at < 0 ? NULL : jsobjOf(c->self)->vals[at];
+    RETO(jclsIs(v, "org/json/JSONArray") ? v : NULL);
+}
+/* put(name, value): a null value removes the key, as Java's JSONObject does. */
+static void jsonPut(ApakJCall *c, ApakJObject *value) {
+    jsobj *m = jsobjOf(c->self);
+    if (!ARG(0)) {
+        apak_jniThrow(c->env, "java/lang/NullPointerException", "name == null");
+        RETO(c->self);
+        return;
+    }
+    if (!m) {
+        apak_jniThrow(c->env, "java/lang/OutOfMemoryError", "JSONObject");
+        RETO(c->self);
+        return;
+    }
+    if (!value) {
+        jsobjDropAt(m, jsobjIndex(m, ARG(0)));
+        RETO(c->self);
+        return;
+    }
+    if (!jsobjStore(m, ARG(0), value)) {
+        apak_jniThrow(c->env, "java/lang/OutOfMemoryError", "JSONObject");
+        RETO(c->self);
+        return;
+    }
+    RETO(c->self);
+}
+IMPL(json_put) { jsonPut(c, ARG(1)); }
+IMPL(json_putInt) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    v.i = c->args[1].i;
+    jsonPut(c, box("java/lang/Integer", v));
+}
+IMPL(json_putLong) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    v.j = c->args[1].j;
+    jsonPut(c, box("java/lang/Long", v));
+}
+IMPL(json_putDouble) {
+    ApakJValue v;
+    if (!jsonFinite(c, c->args[1].d)) {
+        RETO(c->self);
+        return;
+    }
+    memset(&v, 0, sizeof v);
+    v.d = c->args[1].d;
+    jsonPut(c, box("java/lang/Double", v));
+}
+IMPL(json_putBoolean) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    v.z = (uint8_t)(c->args[1].z != 0);
+    jsonPut(c, box("java/lang/Boolean", v));
+}
+IMPL(json_remove) {
+    jsobj *m = jsobjOf(c->self);
+    ApakJObject *v;
+    int at = jnameIndex(c);
+    if (!m || at < 0) {
+        RETO(NULL);
+        return;
+    }
+    v = m->vals[at];
+    if (v) apak_jniRetain(v); /* for the caller */
+    jsobjDropAt(m, at);
+    RETO(v);
+}
+IMPL(json_keys) {
+    jsobj *m = jsobjOf(c->self);
+    ApakJObject *it = apak_jniNewInstance("org/json/JSONObject$Keys");
+    int i, n = m ? m->n : 0;
+    jskeys *k;
+    if (!it) {
+        RETO(NULL);
+        return;
+    }
+    k = jskeysOf(it);
+    if (k && n > 0) {
+        k->keys = (ApakJObject **)malloc((size_t)n * sizeof *k->keys);
+        if (!k->keys) {
+            RETO(it);
+            return;
+        }
+        for (i = 0; i < n; i++) k->keys[i] = apak_jniRetain(m->keys[i]);
+        k->n = n;
+    }
+    RETO(it);
+}
+IMPL(json_names) {
+    jsobj *m = jsobjOf(c->self);
+    ApakJObject *arr = apak_jniNewInstance("org/json/JSONArray");
+    jsarr *a;
+    int i;
+    if (!arr) {
+        RETO(NULL);
+        return;
+    }
+    a = jsarrOf(arr);
+    for (i = 0; m && i < m->n; i++) jsarrAppend(a, m->keys[i]);
+    RETO(arr);
+}
+IMPL(json_toString) {
+    jstext t;
+    memset(&t, 0, sizeof t);
+    jsonWriteObject(&t, jsobjOf(c->self), 0, 0);
+    RETO(jsonTextResult(&t));
+}
+IMPL(json_toStringIndent) {
+    jstext t;
+    int indent = c->args[0].i;
+    if (indent < 0) {
+        apak_jniThrow(c->env, "org/json/JSONException", "indentSpaces < 0");
+        RETO(NULL);
+        return;
+    }
+    memset(&t, 0, sizeof t);
+    jsonWriteObject(&t, jsobjOf(c->self), indent, 0);
+    RETO(jsonTextResult(&t));
+}
+
+/* ── org.json.JSONObject$Keys: the iterator keys() returns ────────── */
+IMPL(keys_hasNext) {
+    jskeys *k = jskeysOf(c->self);
+    RETZ(k && k->at < k->n);
+}
+IMPL(keys_next) {
+    jskeys *k = jskeysOf(c->self);
+    if (!k || k->at >= k->n) {
+        apak_jniThrow(c->env, "java/util/NoSuchElementException", "JSONObject.keys()");
+        RETO(NULL);
+        return;
+    }
+    RETO(k->keys[k->at++]);
+}
+/* The keys are a snapshot, so changing the object while it is walked does not
+ * change what is walked and remove() has nothing to remove; it says so. */
+IMPL(keys_remove) {
+    apak_jniThrow(c->env, "java/lang/UnsupportedOperationException",
+                  "JSONObject.keys() walks a snapshot; remove() is not supported");
+}
+static const ApakJMethodDef kJsonKeys[] = {
+    M("hasNext", "()Z", keys_hasNext),
+    M("next", "()Ljava/lang/Object;", keys_next),
+    M("remove", "()V", keys_remove),
+    END,
+};
+
+/* ── org.json.JSONArray ──────────────────────────────────────────── */
+/* The value at this call's index; *at and *n are always set, so a caller can
+ * tell an index out of range from a JSON null that is in range. */
+static ApakJObject *jarrGet(ApakJCall *c, int *at, int *n) {
+    jsarr *a = jsarrOf(c->self);
+    int i = c->args[0].i;
+    if (at) *at = i;
+    if (n) *n = a ? a->n : 0;
+    if (!a || i < 0 || i >= a->n) return NULL;
+    return a->vals[i];
+}
+IMPL(jarr_init) { jsarrOf(c->self); }
+IMPL(jarr_initStr) { jsonReadContainer(c, 0); }
+IMPL(jarr_length) {
+    jsarr *a = jsarrOf(c->self);
+    RETI(a ? a->n : 0);
+}
+IMPL(jarr_get) {
+    int at = 0, n = 0;
+    ApakJObject *v = jarrGet(c, &at, &n);
+    if (at < 0 || at >= n) {
+        jsonIndexOut(c, at, n);
+        RETO(NULL);
+        return;
+    }
+    RETO(v);
+}
+IMPL(jarr_opt) {
+    int at = 0, n = 0;
+    RETO(jarrGet(c, &at, &n));
+}
+IMPL(jarr_isNull) {
+    int at = 0, n = 0;
+    ApakJObject *v = jarrGet(c, &at, &n);
+    RETZ(at < 0 || at >= n || v == NULL);
+}
+/* Android names the index of a mistyped value "[i]". */
+static const char *jarrName(int at, char *buf, size_t cap) {
+    snprintf(buf, cap, "[%d]", at);
+    return buf;
+}
+IMPL(jarr_getString) {
+    int at = 0, n = 0;
+    char name[32];
+    ApakJObject *v = jarrGet(c, &at, &n);
+    if (at < 0 || at >= n) {
+        jsonIndexOut(c, at, n);
+        RETO(NULL);
+        return;
+    }
+    if (!jclsIs(v, "java/lang/String")) {
+        jsonTypeMismatch(c, jarrName(at, name, sizeof name), v, "java.lang.String");
+        RETO(NULL);
+        return;
+    }
+    RETO(v);
+}
+IMPL(jarr_optString) {
+    int at = 0, n = 0;
+    ApakJObject *v = jarrGet(c, &at, &n);
+    char text[600];
+    if (at < 0 || at >= n || !v) {
+        if (c->nargs > 1) RETO(ARG(1));
+        else RETS("");
+        return;
+    }
+    if (apak_jniStringUtf(v)) {
+        RETO(v);
+        return;
+    }
+    jsonTextOf(v, text, sizeof text);
+    RETS(text);
+}
+IMPL(jarr_getInt) {
+    int at = 0, n = 0;
+    char name[32];
+    int32_t v32;
+    ApakJObject *v = jarrGet(c, &at, &n);
+    if (at < 0 || at >= n) {
+        jsonIndexOut(c, at, n);
+        RETI(0);
+        return;
+    }
+    if (!jsonAsInt(v, &v32)) {
+        jsonTypeMismatch(c, jarrName(at, name, sizeof name), v, "int");
+        RETI(0);
+        return;
+    }
+    RETI(v32);
+}
+IMPL(jarr_optInt) {
+    int at = 0, n = 0;
+    int32_t v32;
+    ApakJObject *v = jarrGet(c, &at, &n);
+    if (at < 0 || at >= n || !jsonAsInt(v, &v32)) {
+        RETI(c->nargs > 1 ? c->args[1].i : 0);
+        return;
+    }
+    RETI(v32);
+}
+IMPL(jarr_getLong) {
+    int at = 0, n = 0;
+    char name[32];
+    int64_t v64;
+    ApakJObject *v = jarrGet(c, &at, &n);
+    if (at < 0 || at >= n) {
+        jsonIndexOut(c, at, n);
+        RETJ(0);
+        return;
+    }
+    if (!jsonAsLong(v, &v64)) {
+        jsonTypeMismatch(c, jarrName(at, name, sizeof name), v, "long");
+        RETJ(0);
+        return;
+    }
+    RETJ(v64);
+}
+IMPL(jarr_optLong) {
+    int at = 0, n = 0;
+    int64_t v64;
+    ApakJObject *v = jarrGet(c, &at, &n);
+    if (at < 0 || at >= n || !jsonAsLong(v, &v64)) {
+        RETJ(c->nargs > 1 ? c->args[1].j : 0);
+        return;
+    }
+    RETJ(v64);
+}
+IMPL(jarr_getDouble) {
+    int at = 0, n = 0;
+    char name[32];
+    double d;
+    ApakJObject *v = jarrGet(c, &at, &n);
+    if (at < 0 || at >= n) {
+        jsonIndexOut(c, at, n);
+        RETD(0);
+        return;
+    }
+    if (!jsonAsDouble(v, &d)) {
+        jsonTypeMismatch(c, jarrName(at, name, sizeof name), v, "double");
+        RETD(0);
+        return;
+    }
+    RETD(d);
+}
+IMPL(jarr_optDouble) {
+    int at = 0, n = 0;
+    double d;
+    ApakJObject *v = jarrGet(c, &at, &n);
+    if (at < 0 || at >= n || !jsonAsDouble(v, &d)) {
+        RETD(c->nargs > 1 ? c->args[1].d : (double)NAN);
+        return;
+    }
+    RETD(d);
+}
+IMPL(jarr_getBoolean) {
+    int at = 0, n = 0;
+    char name[32];
+    ApakJObject *v = jarrGet(c, &at, &n);
+    if (at < 0 || at >= n) {
+        jsonIndexOut(c, at, n);
+        RETZ(0);
+        return;
+    }
+    if (!jclsIs(v, "java/lang/Boolean")) {
+        jsonTypeMismatch(c, jarrName(at, name, sizeof name), v, "boolean");
+        RETZ(0);
+        return;
+    }
+    RETZ(unbox(v).z);
+}
+IMPL(jarr_optBoolean) {
+    int at = 0, n = 0;
+    ApakJObject *v = jarrGet(c, &at, &n);
+    if (at < 0 || at >= n || !jclsIs(v, "java/lang/Boolean")) {
+        RETZ(c->nargs > 1 ? c->args[1].z : 0);
+        return;
+    }
+    RETZ(unbox(v).z);
+}
+IMPL(jarr_getObject) {
+    int at = 0, n = 0;
+    char name[32];
+    ApakJObject *v = jarrGet(c, &at, &n);
+    if (at < 0 || at >= n) {
+        jsonIndexOut(c, at, n);
+        RETO(NULL);
+        return;
+    }
+    if (!jclsIs(v, "org/json/JSONObject")) {
+        jsonTypeMismatch(c, jarrName(at, name, sizeof name), v, "org.json.JSONObject");
+        RETO(NULL);
+        return;
+    }
+    RETO(v);
+}
+IMPL(jarr_optObject) {
+    int at = 0, n = 0;
+    ApakJObject *v = jarrGet(c, &at, &n);
+    RETO(jclsIs(v, "org/json/JSONObject") ? v : NULL);
+}
+IMPL(jarr_getArray) {
+    int at = 0, n = 0;
+    char name[32];
+    ApakJObject *v = jarrGet(c, &at, &n);
+    if (at < 0 || at >= n) {
+        jsonIndexOut(c, at, n);
+        RETO(NULL);
+        return;
+    }
+    if (!jclsIs(v, "org/json/JSONArray")) {
+        jsonTypeMismatch(c, jarrName(at, name, sizeof name), v, "org.json.JSONArray");
+        RETO(NULL);
+        return;
+    }
+    RETO(v);
+}
+IMPL(jarr_optArray) {
+    int at = 0, n = 0;
+    ApakJObject *v = jarrGet(c, &at, &n);
+    RETO(jclsIs(v, "org/json/JSONArray") ? v : NULL);
+}
+/* put(value) and its boxed forms append at the end; only put(index, value)
+ * takes an index, so a value is never read as one. */
+static void jarrAppendValue(ApakJCall *c, ApakJObject *value) {
+    jsarr *a = jsarrOf(c->self);
+    if (!a || !jsarrAppend(a, value)) apak_jniThrow(c->env, "java/lang/OutOfMemoryError", "JSONArray");
+    RETO(c->self);
+}
+IMPL(jarr_put) { jarrAppendValue(c, ARG(0)); }
+/* put(index, value): Android's rules — an index below zero or past the end
+ * throws, an index equal to the size appends, and one inside replaces. */
+static void jarrPutAt(ApakJCall *c, ApakJObject *value) {
+    jsarr *a = jsarrOf(c->self);
+    int at = c->args[0].i;
+    char msg[120];
+    if (!a) {
+        apak_jniThrow(c->env, "java/lang/OutOfMemoryError", "JSONArray");
+        RETO(c->self);
+        return;
+    }
+    if (at < 0) {
+        snprintf(msg, sizeof msg, "Index < 0: %d", at);
+        apak_jniThrow(c->env, "org/json/JSONException", msg);
+        RETO(c->self);
+        return;
+    }
+    if (at > a->n) {
+        snprintf(msg, sizeof msg, "Index > size: %d > %d", at, a->n);
+        apak_jniThrow(c->env, "org/json/JSONException", msg);
+        RETO(c->self);
+        return;
+    }
+    if (at == a->n) {
+        if (!jsarrAppend(a, value)) apak_jniThrow(c->env, "java/lang/OutOfMemoryError", "JSONArray");
+        RETO(c->self);
+        return;
+    }
+    jsarrSetAt(a, at, value);
+    RETO(c->self);
+}
+IMPL(jarr_putAt) { jarrPutAt(c, ARG(1)); }
+IMPL(jarr_putInt) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    v.i = c->args[0].i;
+    jarrAppendValue(c, box("java/lang/Integer", v));
+}
+IMPL(jarr_putLong) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    v.j = c->args[0].j;
+    jarrAppendValue(c, box("java/lang/Long", v));
+}
+IMPL(jarr_putDouble) {
+    ApakJValue v;
+    if (!jsonFinite(c, c->args[0].d)) {
+        RETO(c->self);
+        return;
+    }
+    memset(&v, 0, sizeof v);
+    v.d = c->args[0].d;
+    jarrAppendValue(c, box("java/lang/Double", v));
+}
+IMPL(jarr_putBoolean) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    v.z = (uint8_t)(c->args[0].z != 0);
+    jarrAppendValue(c, box("java/lang/Boolean", v));
+}
+IMPL(jarr_putAtInt) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    v.i = c->args[1].i;
+    jarrPutAt(c, box("java/lang/Integer", v));
+}
+IMPL(jarr_putAtLong) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    v.j = c->args[1].j;
+    jarrPutAt(c, box("java/lang/Long", v));
+}
+IMPL(jarr_putAtDouble) {
+    ApakJValue v;
+    if (!jsonFinite(c, c->args[1].d)) {
+        RETO(c->self);
+        return;
+    }
+    memset(&v, 0, sizeof v);
+    v.d = c->args[1].d;
+    jarrPutAt(c, box("java/lang/Double", v));
+}
+IMPL(jarr_putAtBoolean) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    v.z = (uint8_t)(c->args[1].z != 0);
+    jarrPutAt(c, box("java/lang/Boolean", v));
+}
+IMPL(jarr_remove) {
+    jsarr *a = jsarrOf(c->self);
+    int at = c->args[0].i;
+    ApakJObject *v;
+    if (!a || at < 0 || at >= a->n) {
+        RETO(NULL);
+        return;
+    }
+    v = a->vals[at];
+    if (v) apak_jniRetain(v); /* for the caller */
+    jsarrDropAt(a, at);
+    RETO(v);
+}
+IMPL(jarr_toString) {
+    jstext t;
+    memset(&t, 0, sizeof t);
+    jsonWriteArray(&t, jsarrOf(c->self), 0, 0);
+    RETO(jsonTextResult(&t));
+}
+IMPL(jarr_toStringIndent) {
+    jstext t;
+    int indent = c->args[0].i;
+    if (indent < 0) {
+        apak_jniThrow(c->env, "org/json/JSONException", "indentSpaces < 0");
+        RETO(NULL);
+        return;
+    }
+    memset(&t, 0, sizeof t);
+    jsonWriteArray(&t, jsarrOf(c->self), indent, 0);
+    RETO(jsonTextResult(&t));
+}
+
+static const ApakJMethodDef kJsonObject[] = {
+    M("<init>", "()V", json_init),
+    M("<init>", "(Ljava/lang/String;)V", json_initStr),
+    M("get", "(Ljava/lang/String;)Ljava/lang/Object;", json_get),
+    M("opt", "(Ljava/lang/String;)Ljava/lang/Object;", json_opt),
+    M("has", "(Ljava/lang/String;)Z", json_has),
+    M("isNull", "(Ljava/lang/String;)Z", json_isNull),
+    M("length", "()I", json_length),
+    M("getString", "(Ljava/lang/String;)Ljava/lang/String;", json_getString),
+    M("optString", "(Ljava/lang/String;)Ljava/lang/String;", json_optString),
+    M("optString", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", json_optString),
+    M("getInt", "(Ljava/lang/String;)I", json_getInt),
+    M("optInt", "(Ljava/lang/String;)I", json_optInt),
+    M("optInt", "(Ljava/lang/String;I)I", json_optInt),
+    M("getLong", "(Ljava/lang/String;)J", json_getLong),
+    M("optLong", "(Ljava/lang/String;)J", json_optLong),
+    M("optLong", "(Ljava/lang/String;J)J", json_optLong),
+    M("getDouble", "(Ljava/lang/String;)D", json_getDouble),
+    M("optDouble", "(Ljava/lang/String;)D", json_optDouble),
+    M("optDouble", "(Ljava/lang/String;D)D", json_optDouble),
+    M("getBoolean", "(Ljava/lang/String;)Z", json_getBoolean),
+    M("optBoolean", "(Ljava/lang/String;)Z", json_optBoolean),
+    M("optBoolean", "(Ljava/lang/String;Z)Z", json_optBoolean),
+    M("getJSONObject", "(Ljava/lang/String;)Lorg/json/JSONObject;", json_getObject),
+    M("optJSONObject", "(Ljava/lang/String;)Lorg/json/JSONObject;", json_optObject),
+    M("getJSONArray", "(Ljava/lang/String;)Lorg/json/JSONArray;", json_getArray),
+    M("optJSONArray", "(Ljava/lang/String;)Lorg/json/JSONArray;", json_optArray),
+    M("put", "(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;", json_put),
+    M("put", "(Ljava/lang/String;I)Lorg/json/JSONObject;", json_putInt),
+    M("put", "(Ljava/lang/String;J)Lorg/json/JSONObject;", json_putLong),
+    M("put", "(Ljava/lang/String;D)Lorg/json/JSONObject;", json_putDouble),
+    M("put", "(Ljava/lang/String;Z)Lorg/json/JSONObject;", json_putBoolean),
+    M("remove", "(Ljava/lang/String;)Ljava/lang/Object;", json_remove),
+    M("keys", "()Ljava/util/Iterator;", json_keys),
+    M("names", "()Lorg/json/JSONArray;", json_names),
+    M("toString", "()Ljava/lang/String;", json_toString),
+    M("toString", "(I)Ljava/lang/String;", json_toStringIndent),
+    END,
+};
+static const ApakJMethodDef kJsonArray[] = {
+    M("<init>", "()V", jarr_init),
+    M("<init>", "(Ljava/lang/String;)V", jarr_initStr),
+    M("length", "()I", jarr_length),
+    M("get", "(I)Ljava/lang/Object;", jarr_get),
+    M("opt", "(I)Ljava/lang/Object;", jarr_opt),
+    M("isNull", "(I)Z", jarr_isNull),
+    M("getString", "(I)Ljava/lang/String;", jarr_getString),
+    M("optString", "(I)Ljava/lang/String;", jarr_optString),
+    M("optString", "(ILjava/lang/String;)Ljava/lang/String;", jarr_optString),
+    M("getInt", "(I)I", jarr_getInt),
+    M("optInt", "(I)I", jarr_optInt),
+    M("optInt", "(II)I", jarr_optInt),
+    M("getLong", "(I)J", jarr_getLong),
+    M("optLong", "(I)J", jarr_optLong),
+    M("optLong", "(IJ)J", jarr_optLong),
+    M("getDouble", "(I)D", jarr_getDouble),
+    M("optDouble", "(I)D", jarr_optDouble),
+    M("optDouble", "(ID)D", jarr_optDouble),
+    M("getBoolean", "(I)Z", jarr_getBoolean),
+    M("optBoolean", "(I)Z", jarr_optBoolean),
+    M("optBoolean", "(IZ)Z", jarr_optBoolean),
+    M("getJSONObject", "(I)Lorg/json/JSONObject;", jarr_getObject),
+    M("optJSONObject", "(I)Lorg/json/JSONObject;", jarr_optObject),
+    M("getJSONArray", "(I)Lorg/json/JSONArray;", jarr_getArray),
+    M("optJSONArray", "(I)Lorg/json/JSONArray;", jarr_optArray),
+    M("put", "(Ljava/lang/Object;)Lorg/json/JSONArray;", jarr_put),
+    M("put", "(ILjava/lang/Object;)Lorg/json/JSONArray;", jarr_putAt),
+    M("put", "(I)Lorg/json/JSONArray;", jarr_putInt),
+    M("put", "(J)Lorg/json/JSONArray;", jarr_putLong),
+    M("put", "(D)Lorg/json/JSONArray;", jarr_putDouble),
+    M("put", "(Z)Lorg/json/JSONArray;", jarr_putBoolean),
+    M("put", "(II)Lorg/json/JSONArray;", jarr_putAtInt),
+    M("put", "(IJ)Lorg/json/JSONArray;", jarr_putAtLong),
+    M("put", "(ID)Lorg/json/JSONArray;", jarr_putAtDouble),
+    M("put", "(IZ)Lorg/json/JSONArray;", jarr_putAtBoolean),
+    M("remove", "(I)Ljava/lang/Object;", jarr_remove),
+    M("toString", "()Ljava/lang/String;", jarr_toString),
+    M("toString", "(I)Ljava/lang/String;", jarr_toStringIndent),
+    END,
+};
 static const ApakJClassDef kBase[] = {
     { "java/lang/Object", NULL, kObject, NULL },
     { "java/lang/Class", "java/lang/Object", kClass, NULL },
@@ -14454,8 +17353,9 @@ static const ApakJClassDef kBase[] = {
     { "kotlin/Unit", "java/lang/Object", kObject, NULL },
     { "kotlin/coroutines/Continuation", "java/lang/Object", kObject, NULL },
     { "kotlinx/coroutines/CoroutineScope", "java/lang/Object", kObject, NULL },
-    { "org/json/JSONObject", "java/lang/Object", kObject, NULL },
-    { "org/json/JSONArray", "java/lang/Object", kObject, NULL },
+    { "org/json/JSONObject", "java/lang/Object", kJsonObject, NULL },
+    { "org/json/JSONArray", "java/lang/Object", kJsonArray, NULL },
+    { "org/json/JSONObject$Keys", "java/lang/Object", kJsonKeys, NULL },
     { "org/json/JSONException", "java/lang/Exception", kObject, NULL },
     { "java/io/File", "java/lang/Object", kObject, NULL },
     { "java/io/FileInputStream", "java/io/InputStream", kObject, NULL },
@@ -15044,8 +17944,8 @@ static const ApakJClassDef kBase[] = {
     { "kotlin/coroutines/Continuation", "java/lang/Object", kObject, NULL },
     { "kotlinx/coroutines/CoroutineScope", "java/lang/Object", kObject, NULL },
     { "kotlinx/coroutines/flow/Flow", "java/lang/Object", kObject, NULL },
-    { "org/json/JSONObject", "java/lang/Object", kObject, NULL },
-    { "org/json/JSONArray", "java/lang/Object", kObject, NULL },
+    { "org/json/JSONObject", "java/lang/Object", kJsonObject, NULL },
+    { "org/json/JSONArray", "java/lang/Object", kJsonArray, NULL },
     { "org/json/JSONException", "java/lang/Exception", kObject, NULL },
     { "com/google/gson/Gson", "java/lang/Object", kObject, NULL },
     { "com/google/gson/JsonObject", "java/lang/Object", kObject, NULL },
@@ -15871,8 +18771,545 @@ static void definePathFillTypes(void) {
     v.l = g_pathFillTypeInverseWinding; apak_jniStaticSet("android/graphics/Path$FillType", "INVERSE_WINDING", v);
     v.l = g_pathFillTypeInverseEvenOdd; apak_jniStaticSet("android/graphics/Path$FillType", "INVERSE_EVEN_ODD", v);
 }
+/* -- late definitions --------------------------------------------------
+ * These classes and members are registered last so their implementations
+ * win over any earlier stub row for the same name and signature: a later
+ * apak_jniDefine for the same name+sig replaces the impl, which is how a
+ * no-op row used to hide a real one. */
+/* java.util.Random's nextInt(origin, bound) (Java 17) with the same
+ * rejection loop as nextInt(bound); HEAD's Random keeps the other draws. */
+static int32_t jrandBound(jrand *r, int32_t bound) {
+    int32_t u, rr, m;
+    if (!r || bound <= 0) return 0;
+    u = (int32_t)jrandNext(r, 31);
+    m = bound - 1;
+    if ((bound & m) == 0) return (int32_t)(((int64_t)bound * (int64_t)u) >> 31);
+    for (;;) {
+        rr = u % bound;
+        if ((int32_t)((uint32_t)u - (uint32_t)rr + (uint32_t)m) >= 0) break;
+        u = (int32_t)jrandNext(r, 31);
+    }
+    return rr;
+}
+IMPL(random_nextIntRange) {
+    jrand *r = jrandOf(c->self);
+    int32_t origin = c->args[0].i, bound = c->args[1].i;
+    if (bound <= origin) {
+        apak_jniThrow(c->env, "java/lang/IllegalArgumentException", "bound must be greater than origin");
+        RETI(0);
+        return;
+    }
+    RETI((int32_t)((uint32_t)origin + (uint32_t)jrandBound(r, (int32_t)((uint32_t)bound - (uint32_t)origin))));
+}
+static const ApakJMethodDef kRandomExtra[] = {
+    M("nextInt", "(II)I", random_nextIntRange), END,
+};
+/* ThreadLocalRandom is Random's generator behind one per-thread instance. */
+IMPL(tlr_current) {
+    static ApakJObject *one;
+    if (!one) {
+        one = apak_jniNewInstance("java/util/concurrent/ThreadLocalRandom");
+        if (one) apak_jniRetain(one);
+    }
+    RETO(one);
+}
+static const ApakJMethodDef kThreadLocalRandom[] = {
+    M("<init>", "()V", random_initSeed),
+    S("current", "()Ljava/util/concurrent/ThreadLocalRandom;", tlr_current),
+    M("nextInt", "()I", random_nextInt), M("nextInt", "(I)I", random_nextIntBound),
+    M("nextInt", "(II)I", random_nextIntRange),
+    M("nextLong", "()J", random_nextLong), M("nextDouble", "()D", random_nextDouble),
+    M("nextFloat", "()F", random_nextFloat), M("nextBoolean", "()Z", random_nextBoolean),
+    M("setSeed", "(J)V", random_setSeed), END,
+};
+/* A Handler carries the Looper it posts to; getLooper() falls back to the
+ * main looper, so androidx's main-thread check compares real loopers. */
+typedef struct {
+    ApakJObject *looper;
+} HandlerState;
+static ApakJObject *mainThreadObj(void) {
+    static ApakJObject *one;
+    if (!one) {
+        one = apak_jniNewInstance("java/lang/Thread");
+        if (one) apak_jniRetain(one);
+    }
+    return one;
+}
+static ApakJObject *mainLooperObj(void) {
+    static ApakJObject *one;
+    if (!one) {
+        one = apak_jniNewInstance("android/os/Looper");
+        if (one) apak_jniRetain(one);
+    }
+    return one;
+}
+static void handlerFreeLate(void *p) {
+    HandlerState *h = p;
+    if (!h) return;
+    apak_jniRelease(h->looper);
+    free(h);
+}
+static HandlerState *handlerOfLate(ApakJObject *o) {
+    HandlerState *h = apak_jniPayload(o);
+    if (!h) {
+        h = calloc(1, sizeof *h);
+        if (h) apak_jniSetPayload(o, h, handlerFreeLate);
+    }
+    return h;
+}
+static void handlerPutLooperLate(ApakJObject *self, ApakJObject *looper) {
+    HandlerState *h = handlerOfLate(self);
+    if (!h) return;
+    apak_jniRetain(looper);
+    apak_jniRelease(h->looper);
+    h->looper = looper;
+}
+IMPL(handler_init) { handlerPutLooperLate(c->self, mainLooperObj()); }
+IMPL(handler_initLooper) { handlerPutLooperLate(c->self, ARG(0) ? ARG(0) : mainLooperObj()); }
+IMPL(handler_getLooper) {
+    HandlerState *h = handlerOfLate(c->self);
+    RETO((h && h->looper) ? h->looper : mainLooperObj());
+}
+static const ApakJMethodDef kHandlerLate[] = {
+    M("<init>", "()V", handler_init), M("<init>", "(Landroid/os/Looper;)V", handler_initLooper),
+    M("<init>", "(Landroid/os/Looper;Landroid/os/Handler$Callback;)V", handler_initLooper),
+    M("getLooper", "()Landroid/os/Looper;", handler_getLooper), END,
+};
+/* Class.newInstance(): a real instance, or InstantiationException. */
+IMPL(class_newInstanceLate) {
+    const char *n = apak_jniClassName(c->self);
+    ApakJObject *o = n ? apak_jniNewInstance(n) : NULL;
+    if (!o) {
+        apak_jniThrow(c->env, "java/lang/InstantiationException", n ? n : "?");
+        RETO(NULL);
+        return;
+    }
+    RETO(o);
+}
+static const ApakJMethodDef kClassLate[] = {
+    M("newInstance", "()Ljava/lang/Object;", class_newInstanceLate), END,
+};
+/* Configuration.getLocales()/getLocale(): a null made ComponentDialog's
+ * language-tag call die on a null receiver. */
+IMPL(cfg_locales) {
+    ApakJObject *o = apak_jniNewInstance("android/os/LocaleList");
+    if (o) apak_jniSetPayload(o, strdup("en-US"), free);
+    RETO(o);
+}
+IMPL(cfg_locale) {
+    ApakJObject *o = apak_jniNewInstance("java/util/Locale");
+    if (o) apak_jniSetPayload(o, strdup("en_US"), free);
+    RETO(o);
+}
+static const ApakJMethodDef kConfigurationLate[] = {
+    M("getLocales", "()Landroid/os/LocaleList;", cfg_locales),
+    M("getLocale", "()Ljava/util/Locale;", cfg_locale), END,
+};
+static const ApakJMethodDef kObjectLate[] = {
+    M("clone", "()Ljava/lang/Object;", obj_clone), END,
+};
+/* java.lang.Enum: every enum constant is built through
+ * Enum.<init>(String, int), and name()/ordinal()/equals()/hashCode() read
+ * what it stored. The class had been registered only as a super of the
+ * drawable enums, so a constant's <init> threw NoSuchMethodError. */
+typedef struct {
+    ApakJObject *name;
+    int32_t ordinal;
+} EnumState;
+static void enumFreeEnum(void *p) {
+    EnumState *e = p;
+    if (!e) return;
+    apak_jniRelease(e->name);
+    free(e);
+}
+static EnumState *enumOf(ApakJObject *o) {
+    EnumState *e = apak_jniPayload(o);
+    if (!e) {
+        e = calloc(1, sizeof *e);
+        if (e) apak_jniSetPayload(o, e, enumFreeEnum);
+    }
+    return e;
+}
+IMPL(enum_init) {
+    EnumState *e = enumOf(c->self);
+    if (!e) return;
+    apak_jniRetain(ARG(0));
+    apak_jniRelease(e->name);
+    e->name = ARG(0);
+    e->ordinal = c->args[1].i;
+}
+IMPL(enum_name) {
+    EnumState *e = enumOf(c->self);
+    RETO(e ? e->name : NULL);
+}
+IMPL(enum_ordinal) {
+    EnumState *e = enumOf(c->self);
+    RETI(e ? e->ordinal : 0);
+}
+IMPL(enum_equals) { RETZ(c->self == ARG(0)); }
+IMPL(enum_hashCode) { RETI((int32_t)((uintptr_t)c->self >> 4)); }
+IMPL(enum_compareTo) {
+    EnumState *a = enumOf(c->self);
+    EnumState *b = enumOf(ARG(0));
+    RETI((a ? a->ordinal : 0) - (b ? b->ordinal : 0));
+}
+static const ApakJFieldDef kEnumFields[] = {
+    { "name", "Ljava/lang/String;", 0 }, { "ordinal", "I", 0 },
+    { NULL, NULL, 0 },
+};
+static const ApakJMethodDef kEnum[] = {
+    M("<init>", "(Ljava/lang/String;I)V", enum_init),
+    M("name", "()Ljava/lang/String;", enum_name),
+    M("ordinal", "()I", enum_ordinal),
+    M("toString", "()Ljava/lang/String;", enum_name),
+    M("equals", "(Ljava/lang/Object;)Z", enum_equals),
+    M("hashCode", "()I", enum_hashCode),
+    M("compareTo", "(Ljava/lang/Enum;)I", enum_compareTo), END,
+};
+/* ArrayDeque on the runtime's list payload: FragmentManager pushes and
+ * pops pending actions with addFirst/removeFirst/peek/poll, so those map to
+ * the list they already sit on (a deque with no removals in between is a
+ * list). */
+static void listCallWith(ApakJCall *c, ApakJImpl f, ApakJValue *args, int nargs) {
+    ApakJCall t = *c;
+    t.args = args;
+    t.nargs = nargs;
+    f(&t);
+    c->ret = t.ret;
+}
+IMPL(deque_addFirst) {
+    ApakJValue a[2];
+    memset(a, 0, sizeof a);
+    a[1] = c->args[0];
+    listCallWith(c, list_addAt, a, 2);
+}
+IMPL(deque_getFirst) {
+    ApakJValue a[1];
+    memset(a, 0, sizeof a);
+    listCallWith(c, list_get, a, 1);
+}
+IMPL(deque_getLast) {
+    ApakJValue a[1];
+    jlist *l = jlistOf(c->self);
+    memset(a, 0, sizeof a);
+    a[0].i = l && l->count ? (int32_t)(l->count - 1) : -1;
+    listCallWith(c, list_get, a, 1);
+}
+IMPL(deque_removeFirst) {
+    ApakJValue a[1];
+    memset(a, 0, sizeof a);
+    listCallWith(c, list_removeAt, a, 1);
+}
+IMPL(deque_removeLast) {
+    ApakJValue a[1];
+    jlist *l = jlistOf(c->self);
+    memset(a, 0, sizeof a);
+    a[0].i = l && l->count ? (int32_t)(l->count - 1) : -1;
+    listCallWith(c, list_removeAt, a, 1);
+}
+IMPL(deque_peek) {
+    jlist *l = jlistOf(c->self);
+    if (!l || !l->count) {
+        RETO(NULL);
+        return;
+    }
+    deque_getFirst(c);
+}
+IMPL(deque_poll) {
+    jlist *l = jlistOf(c->self);
+    if (!l || !l->count) {
+        RETO(NULL);
+        return;
+    }
+    deque_removeFirst(c);
+}
+IMPL(deque_pop) { deque_removeFirst(c); }
+static const ApakJMethodDef kDequeLate[] = {
+    M("<init>", "()V", list_init), M("<init>", "(I)V", list_initCap),
+    M("<init>", "(Ljava/util/Collection;)V", list_initColl),
+    M("add", "(Ljava/lang/Object;)Z", list_add),
+    M("addFirst", "(Ljava/lang/Object;)V", deque_addFirst),
+    M("addLast", "(Ljava/lang/Object;)V", list_add),
+    M("offer", "(Ljava/lang/Object;)Z", list_add),
+    M("offerFirst", "(Ljava/lang/Object;)Z", deque_addFirst),
+    M("offerLast", "(Ljava/lang/Object;)Z", list_add),
+    M("push", "(Ljava/lang/Object;)V", deque_addFirst),
+    M("pop", "()Ljava/lang/Object;", deque_pop),
+    M("poll", "()Ljava/lang/Object;", deque_poll),
+    M("pollFirst", "()Ljava/lang/Object;", deque_poll),
+    M("pollLast", "()Ljava/lang/Object;", deque_removeLast),
+    M("peek", "()Ljava/lang/Object;", deque_peek),
+    M("peekFirst", "()Ljava/lang/Object;", deque_peek),
+    M("peekLast", "()Ljava/lang/Object;", deque_peek),
+    M("getFirst", "()Ljava/lang/Object;", deque_getFirst),
+    M("getLast", "()Ljava/lang/Object;", deque_getLast),
+    M("element", "()Ljava/lang/Object;", deque_getFirst),
+    M("removeFirst", "()Ljava/lang/Object;", deque_removeFirst),
+    M("removeLast", "()Ljava/lang/Object;", deque_removeLast),
+    M("get", "(I)Ljava/lang/Object;", list_get),
+    M("size", "()I", list_size), M("isEmpty", "()Z", list_empty),
+    M("iterator", "()Ljava/util/Iterator;", list_iterator),
+    M("clear", "()V", list_clear), M("toString", "()Ljava/lang/String;", list_toString), END,
+};
+/* WeakReference: this runtime never collects, so the referent stays alive;
+ * get() answers it (or null after the reference was built with null). */
+static void refFreeRef(void *p) {
+    if (p) apak_jniRelease((ApakJObject *)p);
+}
+IMPL(ref_init) {
+    ApakJObject *o = ARG(0);
+    if (o) apak_jniRetain(o);
+    apak_jniSetPayload(c->self, o, refFreeRef);
+}
+IMPL(ref_initQueue) {
+    ApakJObject *o = ARG(0);
+    if (o) apak_jniRetain(o);
+    apak_jniSetPayload(c->self, o, refFreeRef);
+}
+IMPL(ref_get) { RETO(apak_jniPayload(c->self)); }
+IMPL(ref_clear) { apak_jniSetPayload(c->self, NULL, NULL); }
+static const ApakJMethodDef kReferenceLate[] = {
+    M("<init>", "(Ljava/lang/Object;)V", ref_init),
+    M("<init>", "(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V", ref_initQueue),
+    M("get", "()Ljava/lang/Object;", ref_get),
+    M("clear", "()V", ref_clear), END,
+};
+/* Looper: getMainLooper()/myLooper() used to answer `self` for a static
+ * call (null), so everything that asked for the main looper got null and
+ * the next call on it faulted. This runtime runs one thread: the main
+ * looper and the current looper are the same object, and its thread is the
+ * run's main thread. */
+IMPL(looper_mainLate) { RETO(mainLooperObj()); }
+IMPL(looper_threadLate) { RETO(mainThreadObj()); }
+static const ApakJMethodDef kLooperLate[] = {
+    M("<init>", "()V", obj_noop),
+    S("getMainLooper", "()Landroid/os/Looper;", looper_mainLate),
+    S("myLooper", "()Landroid/os/Looper;", looper_mainLate),
+    S("prepare", "()V", obj_noop), S("prepareMainLooper", "()V", obj_noop),
+    M("loop", "()V", obj_noop),
+    M("getThread", "()Ljava/lang/Thread;", looper_threadLate),
+    M("isCurrentThread", "()Z", act_true),
+    M("getQueue", "()Landroid/os/MessageQueue;", ret_null),
+    M("quit", "()V", obj_noop), M("quitSafely", "()V", obj_noop), END,
+};
+/* Executors: the factory overloads answer a real executor object whose
+ * execute()/submit() are the runtime's stubs, so a caller no longer gets
+ * null back from the factory. */
+IMPL(exec_poolLate) {
+    ApakJObject *o = apak_jniNewInstance("java/util/concurrent/ThreadPoolExecutor");
+    RETO(o);
+}
+static const ApakJMethodDef kExecutorsLate[] = {
+    S("newFixedThreadPool", "(I)Ljava/util/concurrent/ExecutorService;", exec_poolLate),
+    S("newFixedThreadPool", "(ILjava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ExecutorService;", exec_poolLate),
+    S("newSingleThreadExecutor", "()Ljava/util/concurrent/ExecutorService;", exec_poolLate),
+    S("newSingleThreadExecutor", "(Ljava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ExecutorService;", exec_poolLate),
+    S("newCachedThreadPool", "()Ljava/util/concurrent/ExecutorService;", exec_poolLate),
+    S("newCachedThreadPool", "(Ljava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ExecutorService;", exec_poolLate),
+    END,
+};
+/* Atomic boxes: this runtime runs one thread, so get/set are plain reads
+ * and writes, and the increment/compare-and-set answers are Java's. */
+typedef struct {
+    int64_t v;
+    ApakJObject *obj;
+} AtomicState;
+static void atomicFreeLate(void *p) {
+    AtomicState *a = p;
+    if (!a) return;
+    apak_jniRelease(a->obj);
+    free(a);
+}
+static AtomicState *atomicOfLate(ApakJObject *o) {
+    AtomicState *a = apak_jniPayload(o);
+    if (!a) {
+        a = calloc(1, sizeof *a);
+        if (a) apak_jniSetPayload(o, a, atomicFreeLate);
+    }
+    return a;
+}
+IMPL(atomic_initLate) {
+    AtomicState *a = atomicOfLate(c->self);
+    if (a) a->v = 0;
+}
+IMPL(atomic_initValLate) {
+    AtomicState *a = atomicOfLate(c->self);
+    if (a) a->v = c->args[0].i;
+}
+IMPL(atomic_initRefLate) {
+    AtomicState *a = atomicOfLate(c->self);
+    ApakJObject *o = ARG(0);
+    if (!a) return;
+    if (o) apak_jniRetain(o);
+    apak_jniRelease(a->obj);
+    a->obj = o;
+}
+IMPL(atomic_getLate) {
+    AtomicState *a = atomicOfLate(c->self);
+    RETI(a ? (int32_t)a->v : 0);
+}
+IMPL(atomic_getLongLate) {
+    AtomicState *a = atomicOfLate(c->self);
+    RETJ(a ? a->v : 0);
+}
+IMPL(atomic_getObjLate) {
+    AtomicState *a = atomicOfLate(c->self);
+    RETO(a ? a->obj : NULL);
+}
+IMPL(atomic_setLate) {
+    AtomicState *a = atomicOfLate(c->self);
+    if (a) a->v = c->args[0].i;
+}
+IMPL(atomic_setLongLate) {
+    AtomicState *a = atomicOfLate(c->self);
+    if (a) a->v = c->args[0].j;
+}
+IMPL(atomic_setObjLate) {
+    AtomicState *a = atomicOfLate(c->self);
+    ApakJObject *o = ARG(0);
+    if (!a) return;
+    if (o) apak_jniRetain(o);
+    apak_jniRelease(a->obj);
+    a->obj = o;
+}
+IMPL(atomic_getSetLate) {
+    AtomicState *a = atomicOfLate(c->self);
+    int32_t old = a ? (int32_t)a->v : 0;
+    if (a) a->v = c->args[0].i;
+    RETI(old);
+}
+IMPL(atomic_getAndAddLate) {
+    AtomicState *a = atomicOfLate(c->self);
+    int32_t old = a ? (int32_t)a->v : 0;
+    if (a) a->v = (int32_t)((uint32_t)a->v + (uint32_t)c->args[0].i);
+    RETI(old);
+}
+IMPL(atomic_addAndGetLate) {
+    AtomicState *a = atomicOfLate(c->self);
+    if (a) a->v = (int32_t)((uint32_t)a->v + (uint32_t)c->args[0].i);
+    RETI(a ? (int32_t)a->v : 0);
+}
+IMPL(atomic_incAndGetLate) {
+    AtomicState *a = atomicOfLate(c->self);
+    if (a) a->v = (int32_t)((uint32_t)a->v + 1u);
+    RETI(a ? (int32_t)a->v : 0);
+}
+IMPL(atomic_getAndIncLate) {
+    AtomicState *a = atomicOfLate(c->self);
+    int32_t old = a ? (int32_t)a->v : 0;
+    if (a) a->v = (int32_t)((uint32_t)a->v + 1u);
+    RETI(old);
+}
+IMPL(atomic_decAndGetLate) {
+    AtomicState *a = atomicOfLate(c->self);
+    if (a) a->v = (int32_t)((uint32_t)a->v - 1u);
+    RETI(a ? (int32_t)a->v : 0);
+}
+IMPL(atomic_getAndDecLate) {
+    AtomicState *a = atomicOfLate(c->self);
+    int32_t old = a ? (int32_t)a->v : 0;
+    if (a) a->v = (int32_t)((uint32_t)a->v - 1u);
+    RETI(old);
+}
+IMPL(atomic_compareAndSetLate) {
+    AtomicState *a = atomicOfLate(c->self);
+    int ok = a && (int32_t)a->v == c->args[0].i;
+    if (ok) a->v = c->args[1].i;
+    RETZ(ok);
+}
+IMPL(atomic_compareAndSetObjLate) {
+    AtomicState *a = atomicOfLate(c->self);
+    int ok = a && a->obj == ARG(0);
+    if (ok) atomic_setObjLate(c);
+    RETZ(ok);
+}
+static const ApakJMethodDef kAtomicIntLate[] = {
+    M("<init>", "()V", atomic_initLate), M("<init>", "(I)V", atomic_initValLate),
+    M("get", "()I", atomic_getLate), M("set", "(I)V", atomic_setLate),
+    M("intValue", "()I", atomic_getLate), M("longValue", "()J", atomic_getLongLate),
+    M("getAndSet", "(I)I", atomic_getSetLate),
+    M("getAndAdd", "(I)I", atomic_getAndAddLate), M("addAndGet", "(I)I", atomic_addAndGetLate),
+    M("incrementAndGet", "()I", atomic_incAndGetLate), M("getAndIncrement", "()I", atomic_getAndIncLate),
+    M("decrementAndGet", "()I", atomic_decAndGetLate), M("getAndDecrement", "()I", atomic_getAndDecLate),
+    M("compareAndSet", "(II)Z", atomic_compareAndSetLate), END,
+};
+static const ApakJMethodDef kAtomicLongLate[] = {
+    M("<init>", "()V", atomic_initLate), M("<init>", "(J)V", atomic_initValLate),
+    M("get", "()J", atomic_getLongLate), M("set", "(J)V", atomic_setLongLate),
+    M("longValue", "()J", atomic_getLongLate), M("intValue", "()I", atomic_getLate),
+    M("getAndAdd", "(J)J", atomic_getAndAddLate), M("addAndGet", "(J)J", atomic_addAndGetLate),
+    M("incrementAndGet", "()J", atomic_incAndGetLate), M("getAndIncrement", "()J", atomic_getAndIncLate),
+    M("compareAndSet", "(JJ)Z", atomic_compareAndSetLate), END,
+};
+static const ApakJMethodDef kAtomicBooleanLate[] = {
+    M("<init>", "()V", atomic_initLate), M("<init>", "(Z)V", atomic_initValLate),
+    M("get", "()Z", atomic_getLate), M("set", "(Z)V", atomic_setLate),
+    M("compareAndSet", "(ZZ)Z", atomic_compareAndSetLate),
+    M("getAndSet", "(Z)Z", atomic_getSetLate), END,
+};
+static const ApakJMethodDef kAtomicRefLate[] = {
+    M("<init>", "()V", atomic_initLate), M("<init>", "(Ljava/lang/Object;)V", atomic_initRefLate),
+    M("get", "()Ljava/lang/Object;", atomic_getObjLate),
+    M("set", "(Ljava/lang/Object;)V", atomic_setObjLate),
+    M("getAndSet", "(Ljava/lang/Object;)Ljava/lang/Object;", atomic_setObjLate),
+    M("compareAndSet", "(Ljava/lang/Object;Ljava/lang/Object;)Z", atomic_compareAndSetObjLate), END,
+};
+/* Bundle carries objects again: the object rows in kBundle were no-op
+ * stubs (putParcelable threw UnsupportedOperationException and
+ * getParcelable refused the read), which broke the state restore that
+ * FragmentActivity does in onCreate. */
+IMPL(bundle_putObjLate) {
+    ApakJObject *key;
+    if (!ARG(0) || !ARG(1)) return;
+    key = apak_jniNewString(ARGS(0));
+    if (!key) return;
+    storePut(c->self, key, ARG(1)); /* the store owns the key from here */
+}
+IMPL(bundle_getObjLate) { RETO(storeGetName(c->self, ARGS(0))); }
+static const ApakJMethodDef kBundleLate[] = {
+    M("putParcelable", "(Ljava/lang/String;Landroid/os/Parcelable;)V", bundle_putObjLate),
+    /* putSerializable keeps the String-only carrier (and its refusal for
+     * anything else), so it is not upgraded here. */
+    M("putBundle", "(Ljava/lang/String;Landroid/os/Bundle;)V", bundle_putObjLate),
+    M("putParcelableArrayList", "(Ljava/lang/String;Ljava/util/ArrayList;)V", bundle_putObjLate),
+    M("putIntegerArrayList", "(Ljava/lang/String;Ljava/util/ArrayList;)V", bundle_putObjLate),
+    M("putStringArrayList", "(Ljava/lang/String;Ljava/util/ArrayList;)V", bundle_putObjLate),
+    M("getParcelable", "(Ljava/lang/String;)Landroid/os/Parcelable;", bundle_getObjLate),
+    M("getSerializable", "(Ljava/lang/String;)Ljava/io/Serializable;", bundle_getObjLate),
+    M("getBundle", "(Ljava/lang/String;)Landroid/os/Bundle;", bundle_getObjLate),
+    M("getParcelableArrayList", "(Ljava/lang/String;)Ljava/util/ArrayList;", bundle_getObjLate),
+    M("getStringArrayList", "(Ljava/lang/String;)Ljava/util/ArrayList;", bundle_getObjLate), END,
+};
+static const ApakJClassDef kLate[] = {
+    { "java/lang/Object", "java/lang/Object", kObjectLate, NULL },
+    { "java/lang/Class", "java/lang/Object", kClassLate, NULL },
+    { "java/util/Random", "java/lang/Object", kRandomExtra, NULL },
+    { "java/lang/Enum", "java/lang/Object", kEnum, kEnumFields },
+    { "java/util/ArrayDeque", "java/util/Deque", kDequeLate, NULL },
+    { "java/util/concurrent/CopyOnWriteArrayList", "java/util/List", kCopyOnWriteArrayList, NULL },
+    { "java/util/concurrent/CopyOnWriteArraySet", "java/util/Set", kCopyOnWriteArraySet, NULL },
+    { "java/util/concurrent/CopyOnWriteArrayList$Iterator", "java/lang/Object", kCopyOnWriteIterator, NULL },
+    { "android/os/Bundle", "java/lang/Object", kBundleLate, NULL },
+    { "android/os/Looper", "java/lang/Object", kLooperLate, NULL },
+    { "java/util/concurrent/Executors", "java/lang/Object", kExecutorsLate, NULL },
+    { "java/util/concurrent/ThreadPoolExecutor", "java/util/concurrent/ExecutorService", kExecutorService, NULL },
+    { "java/util/concurrent/atomic/AtomicInteger", "java/lang/Number", kAtomicIntLate, NULL },
+    { "java/util/concurrent/atomic/AtomicLong", "java/lang/Number", kAtomicLongLate, NULL },
+    { "java/util/concurrent/atomic/AtomicBoolean", "java/lang/Object", kAtomicBooleanLate, NULL },
+    { "java/util/concurrent/atomic/AtomicReference", "java/lang/Object", kAtomicRefLate, NULL },
+    { "java/lang/ref/Reference", "java/lang/Object", kReferenceLate, NULL },
+    { "java/lang/ref/WeakReference", "java/lang/ref/Reference", kReferenceLate, NULL },
+    { "java/util/WeakHashMap", "java/util/Map", kHashMap, NULL },
+    { "java/util/concurrent/ConcurrentHashMap", "java/util/Map", kHashMap, NULL },
+    { "java/util/concurrent/ThreadLocalRandom", "java/util/Random", kThreadLocalRandom, NULL },
+    { "android/os/Handler", "java/lang/Object", kHandlerLate, NULL },
+    { "android/os/LocaleList", "java/lang/Object", kLocaleList, NULL },
+    { "android/content/res/Configuration", "java/lang/Object", kConfigurationLate, NULL },
+    { NULL, NULL, NULL, NULL },
+};
 void apak_jniDefineBase(void) {
     apak_jniDefineAll(kBase);
+    apak_jniDefineAll(kLate);
     definePaintStyles();
     definePathFillTypes();
     defineBuild();

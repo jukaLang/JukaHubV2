@@ -448,6 +448,50 @@ func TestFocusRingsPaintOnEveryNavigableSurface(t *testing.T) {
 	}
 }
 
+// TestFocusRingOfTheLastRowIsNotClipped walks the Settings pane's focus to its
+// last row. The pane used to ease its scroll towards the focused row, so for a
+// dozen frames the row's foot sat under the list's clip and the bottom of its
+// ring was never painted. A newly focused row is brought wholly into view on
+// the frame it is focused (Chrome's scroll-behavior: auto), so the row is
+// inside the list and all four sides of the ring are in the frame.
+func TestFocusRingOfTheLastRowIsNotClipped(t *testing.T) {
+	focusTestRestore(t)
+	legibleTestInitFonts(t)
+	if err := sdl.Init(sdl.INIT_VIDEO); err != nil {
+		t.Fatalf("initialize SDL video: %v", err)
+	}
+	cfg := focusMenuConfig()
+	profile := containmentProfiles(t)[0]
+	focusTestProfile(profile)
+	focusTestTheme(t, "hub")
+	focusSeedSettings(cfg)
+	setHub.inPane = true
+	setHub.row, setHub.follow = 0, true
+	scroll := func() focusFrame {
+		return focusRender(t, profile.width, profile.height, func(r *sdl.Renderer) {
+			setHubRender(r, cfg)
+		})
+	}
+	scroll()
+	last := -1
+	for i := len(setHub.rowRects) - 1; i >= 0; i-- {
+		if setHub.rowRects[i].H > 0 {
+			last = i
+			break
+		}
+	}
+	if last < 0 {
+		t.Fatal("the Settings pane drew no rows")
+	}
+	setHub.inPane, setHub.row, setHub.follow = true, last, true
+	f := scroll()
+	row, list := setHub.rowRects[last], setHub.listRect
+	if row.Y < list.Y || row.Y+row.H > list.Y+list.H {
+		t.Fatalf("the focused last row %+v is not wholly inside the list %+v: the ring's bottom is under the clip", row, list)
+	}
+	focusAssertRing(t, "Settings pane last row", f, row, glassAccent())
+}
+
 // TestFocusRingIsNotHoverAndSolidButtonsUseContrastingInk covers the shared
 // button recipe and the hover-only row: a hover is a fill/hairline, not a ring;
 // a focused solid accent button cannot use an accent-on-accent ring.

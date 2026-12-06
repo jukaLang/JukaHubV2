@@ -42,7 +42,7 @@ const (
 )
 
 // chatPx scales a design length the way the type scale is scaled, so the
-// Brick's 960-wide canvas gets the same density as the Smart Pro.
+// Brick's 1024-wide canvas gets the same density as the Smart Pro.
 func chatPx(v int32) int32 {
 	if v == 0 {
 		return 0

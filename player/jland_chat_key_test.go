@@ -24,8 +24,8 @@ func TestJlandHintsNameChatOnL2AndSessionOnR2(t *testing.T) {
 	jlandUI.sheet = jlandSheetNone
 
 	want := map[bool][]string{
-		false: {"L2 Chat", "Hold L2 Hide chat", "R2 Session"},
-		true:  {"T Chat", "H Hide chat", "M Session"},
+		false: {"L2 Discord chat", "Hold L2 Hide chat", "R2 Session"},
+		true:  {"T Discord chat", "H Hide chat", "M Session"},
 	}
 	for _, keyboard := range []bool{false, true} {
 		jlandRT.keyboard = keyboard
@@ -107,10 +107,10 @@ func TestJlandBrowserGameHintsAgreeWithTheGame(t *testing.T) {
 				t.Fatalf("the browser game's %s hints name R3: %q", name, entry)
 			}
 		}
-		for _, want := range []string{"Chat", "Session"} {
+		for _, want := range []string{"Discord chat", "Session"} {
 			found := false
 			for entry := range seen {
-				if strings.HasSuffix(entry, " "+want) {
+				if strings.HasSuffix(strings.ToLower(entry), " "+strings.ToLower(want)) {
 					found = true
 					break
 				}

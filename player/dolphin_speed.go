@@ -196,7 +196,12 @@ var dolphinSpeedFastOpts = []dolphinSpeedOpt{
 
 // dolphinSpeedFastestOpts are what Fastest adds.
 var dolphinSpeedFastestOpts = []dolphinSpeedOpt{
-	{Key: "dolphin_efb_access_enable", Value: "disabled", Defaults: []string{"enabled"}},
+	// EFB Access from CPU: Dolphin's own default is already off ("Allow CPU
+	// EFB access. Required for some games but slow"). The level writes that
+	// fast value; an "enabled" in the file is a player's choice for a game
+	// that reads the screen and stays. It used to be listed as a default,
+	// which turned that choice off although the trade was already the core's.
+	{Key: "dolphin_efb_access_enable", Value: "disabled", Defaults: []string{"disabled"}},
 	// VI Skip (VBI Skip): Dolphin skips vertical-blank interrupts when it
 	// falls behind, so a slow game can skip frames instead of slowing its
 	// audio. Dolphin's own warning: "can cause freezes and compatibility
@@ -236,6 +241,9 @@ var dolphinSpeedFastestOpts = []dolphinSpeedOpt{
 	// picture. A blurrier look is the price; the effects trades above already
 	// change the picture more.
 	{Key: "dolphin_force_texture_filtering_mode", Value: "1", Defaults: []string{"0"}},
+	// Disable Mipmapping is not here: the libretro core declares it only under
+	// #ifdef __APPLE__ ("workaround for macOS drivers"), so this Linux build
+	// has no such option and a write for it is a line no core reads.
 	// EFB access invalidations deferred: Dolphin stops flushing the whole EFB
 	// cache on every access the CPU makes of it, and settles them when it must.
 	{Key: "dolphin_efb_access_defer_invalidation", Value: "enabled", Defaults: []string{"disabled"}},
@@ -254,7 +262,10 @@ var dolphinSpeedFastestOpts = []dolphinSpeedOpt{
 	// an effect that changes format mid-frame keeps drawing with the last one
 	// it had (the documented cost of the hack); a game that boots wrong gets
 	// it back in its own options file, which a level never touches.
-	{Key: "dolphin_efb_emulate_format_changes", Value: "disabled", Defaults: []string{"enabled"}},
+	// Dolphin's own default is already off, so an "enabled" in the file is a
+	// player's choice (format-change emulation for an effect that needs it)
+	// and stays; listing "enabled" as a default used to turn that off.
+	{Key: "dolphin_efb_emulate_format_changes", Value: "disabled", Defaults: []string{"disabled"}},
 	// Half-clock (0.50) was removed from Fastest: it breaks timing-sensitive
 	// games (Luigi's Mansion stalls at the Nintendo logo, boot sequences that
 	// count emulated CPU cycles never advance). A game with cycles to spare can
@@ -296,31 +307,13 @@ func dolphinSpeedSingleCore(table []dolphinSpeedOpt) []dolphinSpeedOpt {
 
 // dolphinSpeedNewOptionsFile is the core's own options file, made for a launch
 // that has none: <menu config dir>/<core>/<core>.opt, the file RetroArch reads
-// for the core's options. It is only made where RetroArch already keeps that
-// folder, and an empty file is what RetroArch would have written on its first
-// run. "" when there is nowhere to put it: a config whose folder RetroArch has
-// not made yet (nothing RetroArch would read).
+// for the core's options. An empty file is what RetroArch would have written on
+// its first run, and the folder is made with it (raTuneEnsureCoreOptionFile):
+// the first game after install has no folder either, and that is exactly the
+// launch this file exists for. "" when the config names no file it can know.
 func dolphinSpeedNewOptionsFile(cfgPath, core string) (string, error) {
-	folders := raTuneCoreFolders[core]
-	if len(folders) == 0 {
-		return "", nil
-	}
-	raw, err := os.ReadFile(cfgPath)
-	if err != nil {
-		return "", err
-	}
-	dir := filepath.Join(raTuneMenuConfigDir(string(raw), cfgPath), folders[0])
-	if !dirExists(dir) {
-		return "", nil
-	}
-	path := filepath.Join(dir, folders[0]+".opt")
-	if regularFile(path) {
-		return path, nil
-	}
-	if err := AtomicWrite(path, nil, 0o644); err != nil {
-		return "", err
-	}
-	return path, nil
+	path, _, err := raTuneEnsureCoreOptionFile(cfgPath, core, "")
+	return path, err
 }
 
 // dolphinSpeedStaleCore reports whether the Dolphin this launch runs is a build
@@ -433,7 +426,19 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 	// changes nothing, dual core included, so it is left exactly as it is —
 	// the warning below is all JukaHub says about that build there.
 	stale := dolphinSpeedStaleCore(launcher)
-	if level == dolphinSpeedOwn {
+	// The CPU clock and the frame skipping are the player's own settings, not
+	// a level's trade: they are written at every level, "Dolphin's own"
+	// included, because choosing one is choosing an edit.
+	clock := dolphinClockOpt(appConfig)
+	frameskip := dolphinFrameskipOpt(appConfig)
+	// A game whose own measured runs were late gets Dolphin's VI Skip for
+	// this launch. Only Automatic reaches here: On and Off are the player's
+	// choice (frameskip is set), and Dolphin's own level is left alone.
+	if frameskip == nil && level != dolphinSpeedOwn && frameskipAutoEngaged(game.Path) {
+		frameskip = &dolphinSpeedOpt{Key: "dolphin_vi_skip", Value: "enabled", Always: true}
+		logInfo("emulation", "GameCube speed: %s measured below full speed; VI Skip on for this launch", game.Title)
+	}
+	if level == dolphinSpeedOwn && clock == nil && frameskip == nil {
 		if stale {
 			logWarn("emulation", "GameCube speed: Dolphin's own settings, in a core older than its dual-core fix; it can freeze about ten seconds into a game (update it in Emulators → Dolphin)")
 		}
@@ -479,8 +484,10 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 	if len(targets) == 0 {
 		return
 	}
-	// The options this launch writes: every level's table, dual core on top.
-	table := dolphinSpeedTable(level)
+	// The options this launch writes: every level's table, the player's CPU
+	// clock and frame skipping when they chose them (over the level's own VI
+	// Skip), dual core on top.
+	table := dolphinSpeedMerge(dolphinSpeedTable(level), clock, frameskip)
 	if stale {
 		table = dolphinSpeedSingleCore(table)
 		logWarn("emulation", "GameCube speed: this Dolphin is older than its dual-core fix; its CPU runs on one thread so the game does not freeze")
@@ -543,10 +550,21 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 		}
 	case dolphinSpeedGameFile(opt):
 		// Its own options are the player's, and they stay — except the one
-		// thread a build from before its dual-core fix needs, for this launch
-		// only: raScopeApply puts the file back when RetroArch exits, and a
-		// game that crashed into a file of its own (dolphin_crash.go) reads
-		// it on every start from then on.
+		// thread a build from before its dual-core fix needs, and the CPU
+		// clock the player chose in Settings, for this launch only:
+		// raScopeApply puts the file back when RetroArch exits, and a game
+		// that crashed into a file of its own (dolphin_crash.go) reads it on
+		// every start from then on.
+		for _, own := range []*dolphinSpeedOpt{clock, frameskip} {
+			if own == nil {
+				continue
+			}
+			if _, err := raScopeApply(opt, []raScopeValue{{Key: own.Key, Value: own.Value}}); err != nil {
+				logWarn("emulation", "GameCube speed: cannot set %s in %s: %v", own.Key, opt, err)
+			} else {
+				set = append(set, own.Key+" = "+own.Value)
+			}
+		}
 		if stale {
 			if _, err := raScopeApply(opt, []raScopeValue{{Key: "dolphin_main_cpu_thread", Value: "disabled"}}); err != nil {
 				logWarn("emulation", "GameCube speed: cannot give this launch one thread in %s: %v", opt, err)
@@ -634,6 +652,220 @@ func dolphinSpeedDetail(c *Config) string {
 		return "Fast · speed settings that change no game's picture"
 	}
 	return "Dolphin's own settings · JukaHub changes none"
+}
+
+// ── The CPU clock ────────────────────────────────────────────────────────
+//
+// Dolphin's own CPU Clock Rate (dolphin_cpu_clock_rate in Options.cpp:
+// 0.05–3.00, 1.00 the default) is the largest speed lever its option table has
+// that the levels do not take, and for a reason: underclocking the emulated
+// GameCube CPU breaks games that count its cycles (Luigi's Mansion stalls at
+// the Nintendo logo), which is why Fastest stopped writing the half clock. It
+// stays a real win on an A133P for the games that do not count cycles, so it is
+// a row of its own, at 100% unless the player picks otherwise, written for each
+// launch and put back when RetroArch exits.
+const (
+	dolphinClockKey   = "gamecubeCpuClock"
+	dolphinClockStock = "1.00"
+)
+
+// dolphinClockRates is the row's order: Dolphin's own clock, then two of the
+// underclocks that table offers. They have to be stops of the core's own enum
+// (dolphin_cpu_clock_rate: 0.05, 0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70,
+// 0.80, 0.90, 1.00, 1.50, 2.00, 2.50, 3.00) — a decimal the core does not
+// list, such as 0.75, is a value RetroArch stores and Dolphin never applies,
+// which is what coreoptions_test.go caught. 0.80 is the smallest step below
+// the stock clock; 0.50 is the one the levels used to take.
+var dolphinClockRates = []string{dolphinClockStock, "0.80", "0.50"}
+
+// dolphinClockFrom reads the setting: Dolphin's own clock when unset or
+// unknown.
+func dolphinClockFrom(c *Config) string {
+	if c != nil {
+		if v, ok := customString(c.Variables.Custom, dolphinClockKey); ok {
+			v = strings.TrimSpace(v)
+			if slices.Contains(dolphinClockRates, v) {
+				return v
+			}
+		}
+	}
+	return dolphinClockStock
+}
+
+// dolphinClockLabel is a stored rate as the row shows it: the core stores
+// multipliers, the row speaks percentages.
+func dolphinClockLabel(rate string) string {
+	switch rate {
+	case "0.80":
+		return "80%"
+	case "0.50":
+		return "50%"
+	}
+	return "100%"
+}
+
+// dolphinClockOpt is the option a launch writes, nil at Dolphin's own clock.
+// Always: the player chose it here, so it wins over a value the file holds.
+func dolphinClockOpt(c *Config) *dolphinSpeedOpt {
+	rate := dolphinClockFrom(c)
+	if rate == dolphinClockStock {
+		return nil
+	}
+	old := "" // a build before the 2025 rebase spelled the half clock "50%"
+	if rate == "0.50" {
+		old = "50%"
+	}
+	return &dolphinSpeedOpt{Key: "dolphin_cpu_clock_rate", Value: rate, Old: old, Always: true}
+}
+
+// ── Frame skipping ───────────────────────────────────────────────────────
+//
+// Dolphin's own frame skipping is VI Skip (dolphin_vi_skip in Options.cpp,
+// "Skip VI updates to improve performance", default disabled): when the
+// emulator cannot keep up, it stops running the vertical-blank interrupt for a
+// frame instead of slowing the game's audio and timing down. It is the one
+// lever in Dolphin's table that trades a picture for frames rather than detail
+// or accuracy, and Fastest already turns it on — but a game that freezes with
+// it (Dolphin warns it "can cause freezes") has to have it off, and a player
+// on Fast may want it on without Fastest's other trades. This row is that
+// choice: Automatic follows the level, On and Off write it whatever the file
+// holds, for one launch, and the level's own entry is replaced rather than
+// written twice.
+const (
+	dolphinFrameskipKey  = "gamecubeFrameskip"
+	dolphinFrameskipAuto = "auto"
+	dolphinFrameskipOn   = "on"
+	dolphinFrameskipOff  = "off"
+)
+
+// dolphinFrameskipModes is the row's order.
+var dolphinFrameskipModes = []string{dolphinFrameskipAuto, dolphinFrameskipOn, dolphinFrameskipOff}
+
+// dolphinFrameskipFrom reads the setting: Automatic when unset or unknown.
+func dolphinFrameskipFrom(c *Config) string {
+	if c != nil {
+		if v, ok := customString(c.Variables.Custom, dolphinFrameskipKey); ok {
+			v = strings.ToLower(strings.TrimSpace(v))
+			if slices.Contains(dolphinFrameskipModes, v) {
+				return v
+			}
+		}
+	}
+	return dolphinFrameskipAuto
+}
+
+// dolphinFrameskipOpt is the option a launch writes, nil under Automatic (the
+// level's own answer). Always: the player chose it here.
+func dolphinFrameskipOpt(c *Config) *dolphinSpeedOpt {
+	switch dolphinFrameskipFrom(c) {
+	case dolphinFrameskipOn:
+		return &dolphinSpeedOpt{Key: "dolphin_vi_skip", Value: "enabled", Always: true}
+	case dolphinFrameskipOff:
+		return &dolphinSpeedOpt{Key: "dolphin_vi_skip", Value: "disabled", Always: true}
+	}
+	return nil
+}
+
+// dolphinSpeedMerge adds the player's own options to a level's table. An
+// option for a key the table already carries replaces it, so the file is
+// written once per key and a chosen Off really is off under Fastest.
+func dolphinSpeedMerge(table []dolphinSpeedOpt, extras ...*dolphinSpeedOpt) []dolphinSpeedOpt {
+	out := slices.Clone(table)
+	for _, extra := range extras {
+		if extra == nil {
+			continue
+		}
+		placed := false
+		for i := range out {
+			if out[i].Key == extra.Key {
+				out[i] = *extra
+				placed = true
+				break
+			}
+		}
+		if !placed {
+			out = append(out, *extra)
+		}
+	}
+	return out
+}
+
+// dolphinFrameskipSettingsRow is "GameCube frame skipping", beside GameCube
+// speed: Dolphin's own VI Skip as a choice of its own.
+func dolphinFrameskipSettingsRow() setRow {
+	return setRow{
+		ID: dolphinFrameskipKey, Label: "GameCube frame skipping", Kind: setKindChoice,
+		Visible: func(c *Config) bool {
+			switch dolphinModeFrom(c) {
+			case dolphinModeOn, dolphinModeAuto:
+				return dolphinSoC() != ""
+			}
+			return false
+		},
+		Detail: func(c *Config) string {
+			switch dolphinFrameskipFrom(c) {
+			case dolphinFrameskipOn:
+				return "On · Dolphin skips VI updates when it falls behind: frames are dropped instead of the game slowing down"
+			case dolphinFrameskipOff:
+				return "Off · every VI update is drawn; a game that froze with skipping stays on"
+			}
+			if dolphinSpeedLevel(c) == dolphinSpeedFastest {
+				return "Automatic · Fastest skips frames when it falls behind (VI Skip); can freeze a game"
+			}
+			return "Automatic · this speed level leaves Dolphin's own VI Skip (off)"
+		},
+		Options: func(*Config) []setOption {
+			return []setOption{
+				{Value: dolphinFrameskipAuto, Label: "Automatic", Note: "The speed level decides: Fastest turns Dolphin's VI Skip on, Fast and Dolphin's own leave it off"},
+				{Value: dolphinFrameskipOn, Label: "On", Note: "Dolphin skips VI updates when the handheld falls behind, so a slow scene drops frames instead of slowing the game's audio; Dolphin warns it can freeze or glitch some games"},
+				{Value: dolphinFrameskipOff, Label: "Off", Note: "Every VI update is drawn, even when the game falls behind: the slowest, and the setting for a game that froze with skipping on"},
+			}
+		},
+		Current: func(c *Config) int { return slices.Index(dolphinFrameskipModes, dolphinFrameskipFrom(c)) },
+		Choose: func(c *Config, value string) {
+			if !slices.Contains(dolphinFrameskipModes, value) {
+				value = dolphinFrameskipAuto
+			}
+			setStoreString(c, dolphinFrameskipKey, value)
+			setToast("GameCube frame skipping: " + setOnOff(value == dolphinFrameskipOn) + " · from the next game")
+		},
+	}
+}
+
+// dolphinClockSettingsRow is "GameCube & Wii CPU clock", beside GameCube
+// speed: the one trade the speed levels leave alone.
+func dolphinClockSettingsRow() setRow {
+	return setRow{
+		ID: dolphinClockKey, Label: "GameCube & Wii CPU clock", Kind: setKindChoice,
+		Visible: func(c *Config) bool {
+			switch dolphinModeFrom(c) {
+			case dolphinModeOn, dolphinModeAuto:
+				return dolphinSoC() != ""
+			}
+			return false
+		},
+		Detail: func(c *Config) string {
+			if rate := dolphinClockFrom(c); rate != dolphinClockStock {
+				return dolphinClockLabel(rate) + " × the GameCube's clock · faster, and a game that counts CPU cycles can stall"
+			}
+			return "100% · Dolphin's own clock · lower rates run the emulated CPU below it for frames"
+		},
+		Options: func(*Config) []setOption {
+			return []setOption{
+				{Value: dolphinClockStock, Label: "100%", Note: "Dolphin's own clock: nothing changes, and no game is affected"},
+				{Value: "0.80", Label: "80%", Note: "A fifth fewer emulated CPU cycles: a real gain in CPU-bound scenes; a game that counts cycles can stall"},
+				{Value: "0.50", Label: "50%", Note: "Half the emulated CPU cycles: the biggest gain, and the games that count cycles stall at once (Luigi's Mansion stops at the logo)"},
+			}
+		},
+		Current: func(c *Config) int { return slices.Index(dolphinClockRates, dolphinClockFrom(c)) },
+		Choose: func(c *Config, value string) {
+			if !slices.Contains(dolphinClockRates, value) {
+				value = dolphinClockStock
+			}
+			setStoreString(c, dolphinClockKey, value)
+			setToast("GameCube & Wii CPU clock: " + dolphinClockLabel(value) + " · from the next game")
+		},
+	}
 }
 
 func init() {

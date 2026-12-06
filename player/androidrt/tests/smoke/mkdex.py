@@ -23,6 +23,10 @@ STR = "Ljava/lang/String;"
 SYS = "Ljava/lang/System;"
 PM = "Landroid/content/pm/PackageManager;"
 HELLO = "Ltest/HelloActivity;"
+GREETER = "Ltest/Greeter;"
+OTHER = "Ltest/Other;"
+IMPL = "Ltest/Impl;"
+ALIST = "Ljava/util/ArrayList;"
 HELPER = "Ltest/Helper;"
 HELPER2 = "Ltest/Helper2;"
 SETCHECK = "Ltest/SetCheck;"
@@ -229,6 +233,7 @@ class Asm:
     """One method body. Ops are symbolic; ids are resolved at assembly."""
 
     KINDS = {"virtual": 0x6E, "super": 0x6F, "direct": 0x70, "static": 0x71, "interface": 0x72}
+    RANGE_KINDS = {"virtual": 0x74, "super": 0x75, "direct": 0x76, "static": 0x77, "interface": 0x78}
 
     def __init__(self, regs, ins, outs):
         self.regs = regs
@@ -391,6 +396,19 @@ class Asm:
         assert 0 <= len(regs) <= 5
         self.ops.append(("invoke", kind, method, tuple(regs)))
 
+    def raw(self, units):
+        """Two code units written as-is (an encoding the builder lacks)."""
+        self.ops.append(("units", list(units)))
+
+    def invoke_range(self, kind, method, first, count):
+        """invoke-*/range 3rc: AA word count from register BBBB (CCCC)."""
+        assert 0 <= count <= 255
+        self.ops.append(("invoke_range", kind, method, first, count))
+
+    def instance_of(self, dest, src, desc):
+        """instance-of 22c: dest = src instanceof desc."""
+        self.ops.append(("instance_of", dest, src, desc))
+
     def invoke_bad_count(self, kind, method, regs, count):
         """A malformed 35c invoke: the A nibble is a word count above 5."""
         self.ops.append(("invoke", kind, method, tuple(regs), count))
@@ -432,7 +450,7 @@ class Asm:
             "const_string": 2, "sput_object": 2, "invoke_custom": 3,
             "sget_wide": 2, "const32": 3, "int_to_double": 1,
             "mul_double": 1, "div_double": 1, "neg_double": 1, "mul_float": 1,
-            "aput_int": 2,
+            "aput_int": 2, "invoke_range": 3, "instance_of": 2, "units": 2,
         }
         for op in self.ops:
             if op[0] == "label":
@@ -516,7 +534,9 @@ class Asm:
             elif name == "arraylength":
                 units.append(0x21 | (op[1] << 8) | (op[2] << 12))
             elif name == "filled_range":
-                units += [0x25 | (op[4] << 8), op[3], dex.tidx[op[1]]]
+                # 3rc is AA|op BBBB CCCC: the type index comes before the
+                # first register, not after it.
+                units += [0x25 | (op[4] << 8), dex.tidx[op[1]], op[3]]
             elif name == "aget_wide":
                 units += [0x45 | (op[1] << 8), op[2] | (op[3] << 8)]
             elif name == "sput_wide":
@@ -538,11 +558,16 @@ class Asm:
             elif name == "addint":
                 units += [0x90 | (op[1] << 8), op[2] | (op[3] << 8)]
             elif name == "add8":
-                units += [0xD8 | (op[1] << 8) | (op[2] << 12), op[3] & 0xFF]
+                # 22b is AA|op CC|BB: the signed literal is the second
+                # unit's high byte (CC) and the source register its low byte
+                # (BB), so the two are not the same byte.
+                units += [0xD8 | (op[1] << 8), op[2] | ((op[3] & 0xFF) << 8)]
             elif name == "const_wide16":
                 units += [0x16 | (op[1] << 8), op[2] & 0xFFFF]
             elif name == "int_to_byte":
-                units.append(0x84 | (op[1] << 8) | (op[2] << 12))
+                # 0x84 is long-to-int and 0x8d is int-to-byte; the old value
+                # made the sign-extension check read a garbage wide value.
+                units.append(0x8D | (op[1] << 8) | (op[2] << 12))
             elif name == "div_int":
                 units += [0x93 | (op[1] << 8), op[2] | (op[3] << 8)]
             elif name == "div2":
@@ -563,6 +588,13 @@ class Asm:
                     dex.midx[method],
                     padded[0] | (padded[1] << 4) | (padded[2] << 8) | (padded[3] << 12),
                 ]
+            elif name == "units":
+                units.extend(op[1])
+            elif name == "invoke_range":
+                kind, method, first, count = op[1], op[2], op[3], op[4]
+                units += [self.RANGE_KINDS[kind] | (count << 8), dex.midx[method], first]
+            elif name == "instance_of":
+                units += [0x20 | (op[1] << 8) | (op[2] << 12), dex.tidx[op[3]]]
             elif name == "unsupported":
                 units.append(op[1])
             elif name == "move_result":
@@ -670,10 +702,13 @@ class Dex:
         self.call_sites.add(key)
         return key
 
-    def add_class(self, name, super_name, access, static_fields, instance_fields, methods):
+    def add_class(self, name, super_name, access, static_fields, instance_fields, methods,
+                  interfaces=()):
         self.t(name)
         if super_name:
             self.t(super_name)
+        for ty in interfaces:
+            self.t(ty)
         for name2, ty, value in static_fields:
             self.t(ty)
             self.field((name, name2, ty))
@@ -691,6 +726,10 @@ class Dex:
             for op in asm.ops if asm else []:
                 if op[0] == "invoke":
                     self.method(op[2])
+                elif op[0] == "invoke_range":
+                    self.method(op[2])
+                elif op[0] == "instance_of":
+                    self.t(op[3])
                 elif op[0] in ("sget", "sget_wide", "sget_object", "sput"):
                     self.field(op[2])
                 elif op[0] in ("iget", "iput", "iget_object", "iput_object"):
@@ -710,7 +749,7 @@ class Dex:
         self.classes.append({
             "name": name, "super": super_name, "access": access,
             "static_fields": static_fields, "instance_fields": instance_fields,
-            "methods": methods,
+            "methods": methods, "interfaces": tuple(interfaces),
         })
 
     def finish(self):
@@ -755,8 +794,12 @@ class Dex:
                     continue
                 units = asm.assemble(self)
                 tries = []
-                for start, end, catch in asm.tries:
-                    tries.append((asm.labels[start], asm.labels[end] - asm.labels[start], asm.labels[catch]))
+                for entry in asm.tries:
+                    typed = [(d, l) for d, l in asm.typed if asm.labels[l] == asm.labels[entry[2]]]
+                    if len(entry) > 3:
+                        typed = list(entry[3])
+                    tries.append((asm.labels[entry[0]], asm.labels[entry[1]] - asm.labels[entry[0]],
+                                  asm.labels[entry[2]], typed))
                 self.code[(c["name"], name, sig)] = (asm, units, tries)
 
         self._build_data()
@@ -822,14 +865,23 @@ class Dex:
                     body += u16(u)
                 if tries and (len(units) & 1):
                     body += u16(0)
-                for start, count, catch in tries:
-                    body += u32(start) + u16(count) + u16(0)
+                # Each try_item names its own encoded_catch_handler by a byte
+                # offset into the list, and the list starts with its entry
+                # count. One shared handler made every later try unwind to the
+                # first try's catch code instead of its own.
+                handlers = bytearray()
+                offsets = []
                 if tries:
-                    typed = [(self.tidx[d], asm.labels[label]) for d, label in asm.typed]
-                    body += sleb(-len(typed) if typed else 0)
-                    for tidx, addr in typed:
-                        body += sleb(tidx) + uleb(addr)
-                    body += uleb(tries[0][2])
+                    handlers += uleb(len(tries))
+                    for start, count, catch, typed in tries:
+                        offsets.append(len(handlers))
+                        handlers += sleb(-len(typed) if typed else 0)
+                        for desc, label in typed:
+                            handlers += uleb(self.tidx[desc]) + uleb(asm.labels[label])
+                        handlers += uleb(catch)
+                for i, (start, count, catch, typed) in enumerate(tries):
+                    body += u32(start) + u16(count) + u16(offsets[i])
+                body += handlers
                 buf += body
 
         # class_data, byte aligned.
@@ -862,6 +914,20 @@ class Dex:
                     buf += uleb(idx - prev) + uleb(m[2])
                     buf += uleb(self.code_off.get((c["name"], m[0], m[1]), 0))
                     prev = idx
+
+        # interfaces, each a type_list the class_def points at. A class_def's
+        # interfaces_off was always 0, so an APK class that implements an
+        # interface could never satisfy a check-cast to it.
+        self.iface_off = {}
+        for c in self.classes:
+            ifaces = c.get("interfaces") or ()
+            if not ifaces:
+                continue
+            pad4()
+            self.iface_off[c["name"]] = here()
+            buf += u32(len(ifaces))
+            for ty in ifaces:
+                buf += u16(self.tidx[ty])
 
         # encoded static values, in reverse class_data order.
         self.static_values_off = {}
@@ -973,7 +1039,7 @@ class Dex:
             out += u32(self.tidx[c["name"]])
             out += u32(c["access"])
             out += u32(self.tidx[c["super"]] if c["super"] else 0xFFFFFFFF)
-            out += u32(0)  # interfaces_off
+            out += u32(self.iface_off.get(c["name"], 0))  # interfaces_off
             out += u32(0xFFFFFFFF)  # source_file_idx
             out += u32(0)  # annotations_off
             out += u32(self.class_data_off[c["name"]])
@@ -995,8 +1061,13 @@ class Dex:
         self.dex = bytes(out)
 
 
-def axml_manifest(activity="test.HelloActivity"):
+def axml_manifest(activity="test.HelloActivity", plain_first=None):
     """A tiny real binary AndroidManifest: package test, one Activity.
+
+    plain_first adds a second activity with no intent filter *before* the
+    launcher: apkmeta.c must then pick the launcher from MAIN/LAUNCHER rather
+    than from "the first activity", which is the only way to tell the two
+    apart.
 
     apkmeta.c reads AXML directly (string pool, start/end element chunks).
     Attributes are matched by name here, so no resource-map chunk is needed.
@@ -1004,7 +1075,13 @@ def axml_manifest(activity="test.HelloActivity"):
     pkg = "test"
     uri = "http://schemas.android.com/apk/res/android"
     strings = ["name", "package", "versionName", "activity", "application", "manifest",
-               "android", uri, pkg, activity, "1.0"]
+               "android", uri, pkg, activity, "1.0",
+               plain_first or "test.SplashActivity",
+               # A launcher activity is the one whose intent filter carries MAIN
+               # and LAUNCHER; apkmeta.c resolves it from this filter, so the
+               # manifest has to carry one rather than relying on "first".
+               "intent-filter", "action", "category",
+               "android.intent.action.MAIN", "android.intent.category.LAUNCHER"]
     idx = {s: i for i, s in enumerate(strings)}
     sdata = bytearray()
     offsets = []
@@ -1041,7 +1118,15 @@ def axml_manifest(activity="test.HelloActivity"):
     chunks = [bytes(pool), ns_start,
               start("manifest", [(None, "package", pkg), (None, "versionName", "1.0")]),
               start("application", []),
+              ] + ([start("activity", [(uri, "name", plain_first)]), end("activity")]
+                   if plain_first else []) + [
               start("activity", [(uri, "name", activity)]),
+              start("intent-filter", []),
+              start("action", [(uri, "name", "android.intent.action.MAIN")]),
+              end("action"),
+              start("category", [(uri, "name", "android.intent.category.LAUNCHER")]),
+              end("category"),
+              end("intent-filter"),
               end("activity"), end("application"), end("manifest"), ns_end]
     body = b"".join(chunks)
     total = 8 + len(body)
@@ -1057,6 +1142,13 @@ def build():
     hello_init = Asm(1, 1, 1)
     hello_init.invoke("direct", (ACT, "<init>", "()V"), [0])
     hello_init.return_void()
+
+    # The static method an invoke-static/range reaches: the last three of its
+    # four registers are the parameters, so the body reads v1..v3.
+    add3 = Asm(4, 3, 0)
+    add3.add_int(1, 1, 2)
+    add3.add_int(1, 1, 3)
+    add3.return_(1)
 
     # onCreate: loop to 20, double it, sum {10,20,30,5}, construct Helper and
     # Helper2, call value(3) through Helper on both (the second must override),
@@ -1081,16 +1173,16 @@ def build():
     a.newarray("[I", 2, 1)
     a.const4(3, 0)
     a.const16(4, 10)
-    a.aput(4, 2, 3)
+    a.aput_int(4, 2, 3)
     a.const16(3, 1)
     a.const16(4, 20)
-    a.aput(4, 2, 3)
+    a.aput_int(4, 2, 3)
     a.const4(3, 2)
     a.const16(4, 30)
-    a.aput(4, 2, 3)
+    a.aput_int(4, 2, 3)
     a.const4(3, 3)
     a.const4(4, 5)
-    a.aput(4, 2, 3)
+    a.aput_int(4, 2, 3)
 
     a.const4(3, 0)
     a.const4(5, 0)
@@ -1234,7 +1326,7 @@ def build():
     # Activity.getPackageManager() and PackageManager.getPackageInfo() used to
     # resolve to nothing, so the real app's first version check hit a null and
     # threw. Exercise the whole shape here, without needing a framework object.
-    a.invoke("virtual", (ACT, "getPackageName", "()Ljava/lang/String;"), [8])
+    a.invoke("virtual", (ACT, "getPackageManager", "()Landroid/content/pm/PackageManager;"), [8])
     a.move_result_object(0)
     a.const4(1, 0)
     a.invoke("virtual", (PM, "getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;"), [0, 0, 1])
@@ -2098,16 +2190,81 @@ def build():
     a.move_result_object(1)
     a.sput_object(1, (HELLO, "fltText", STR))
 
+    # invoke-*/range: the method index and the first register were read out
+    # of order, so every /range call in an obfuscated APK threw VerifyError.
+    # Three words from v2, v3 and v4 reach a static method that sums them;
+    # a swapped decode would read 100 as the method index and v2's two as the
+    # first register instead.
+    a.const16(2, 100)
+    a.const16(3, 20)
+    a.const4(4, 3)
+    a.invoke_range("static", (HELLO, "add3", "(III)I"), 2, 3)
+    a.move_result(5)
+    a.sput(5, (HELLO, "range", "I"))
+
+    # A check-cast follows the interfaces a class_def lists: an Impl is a
+    # Greeter but not an Other, and the framework's own Activity is a
+    # LifecycleOwner through a superclass's list.
+    a.newinst(IMPL, 6)
+    a.invoke("direct", (IMPL, "<init>", "()V"), [6])
+    a.check_cast(6, GREETER)
+    a.instance_of(7, 6, GREETER)
+    a.sput(7, (HELLO, "iface", "I"))
+    a.instance_of(7, 6, OTHER)
+    a.sput(7, (HELLO, "notIface", "I"))
+
+    # java.util.ArrayList: a real size, a real element, and a get() past the
+    # end throws a catchable IndexOutOfBoundsException that names the index
+    # and the length, as Java's own message does.
+    a.newinst(ALIST, 6)
+    a.invoke("direct", (ALIST, "<init>", "()V"), [6])
+    a.const16(0, 1001)
+    a.invoke("static", (INTBOX, "valueOf", "(I)Ljava/lang/Integer;"), [0])
+    a.move_result_object(0)
+    a.invoke("virtual", (ALIST, "add", "(Ljava/lang/Object;)Z"), [6, 0])
+    a.invoke("virtual", (ALIST, "size", "()I"), [6])
+    a.move_result(7)
+    a.sput(7, (HELLO, "listSize", "I"))
+    a.const4(0, 0)
+    a.invoke("virtual", (ALIST, "get", "(I)Ljava/lang/Object;"), [6, 0])
+    a.move_result_object(0)
+    a.invoke("virtual", (INTBOX, "intValue", "()I"), [0])
+    a.move_result(7)
+    a.sput(7, (HELLO, "listFirst", "I"))
+    a.label("list_start")
+    a.const4(0, 3)
+    a.invoke("virtual", (ALIST, "get", "(I)Ljava/lang/Object;"), [6, 0])
+    a.label("list_end")
+    a.goto("list_done")
+    a.label("list_catch")
+    a.const4(7, 1)
+    a.sput(7, (HELLO, "listMiss", "I"))
+    a.label("list_done")
+    # add-int/lit8 (22b): the case is unit1's high byte and the source
+    # register its low byte, so 5+3 is 8 and 9+(-2) is 7.
+    a.const4(0, 5)
+    a.raw([0xD8 | (0 << 8), (3 << 8) | 0])
+    a.sput(0, (HELLO, "lit8Add", "I"))
+    a.const16(1, 9)  # 9 is too wide for the four bits const/4 has
+    a.raw([0xD8 | (1 << 8), (0xFE << 8) | 1])
+    a.sput(1, (HELLO, "lit8Sub", "I"))
+
     a.label("finish")
     a.invoke("virtual", (ACT, "finish", "()V"), [8])
     a.return_void()
     a.tries.append(("try_start", "try_end", "catch"))
-    a.tries.append(("try2_start", "try2_end", "catch"))
+    # The null throw picks the typed NullPointerException handler that sits
+    # in front of this try's catch-all; the catch-all alone would also catch
+    # it, which is what the same encoded handler must not do.
+    a.tries.append(("try2_start", "try2_end", "catch", [("Ljava/lang/NullPointerException;", "typed")]))
     a.tries.append(("bad35_start", "bad35_end", "count_handler"))
     a.tries.append(("badarr_start", "badarr_end", "array_handler"))
     a.tries.append(("badop_start", "badop_end", "opcode_handler"))
     a.tries.append(("clinit1_start", "clinit1_end", "clinit_handler"))
     a.tries.append(("clinit2_start", "clinit2_end", "clinit2_handler"))
+    # The try items must be in ascending start order, so this one is
+    # appended after the earlier ranges, not where its code sits.
+    a.tries.append(("list_start", "list_end", "list_catch"))
     a.typed.append(("Ljava/lang/NullPointerException;", "typed"))
     a.typed.append(("Ljava/lang/VerifyError;", "count_handler"))
     a.typed.append(("Ljava/lang/IllegalArgumentException;", "array_handler"))
@@ -2951,6 +3108,14 @@ def build():
 
     d.add_class(HELLO, ACT, 1, [
         ("counter", "I", None),
+        ("range", "I", None),
+        ("listSize", "I", None),
+        ("listFirst", "I", None),
+        ("listMiss", "I", None),
+        ("lit8Add", "I", None),
+        ("lit8Sub", "I", None),
+        ("iface", "I", None),
+        ("notIface", "I", None),
         ("twice", "I", None),
         ("sum", "I", None),
         ("helper", "I", None),
@@ -3039,7 +3204,7 @@ def build():
         ("sbText", STR, None),
         ("sbLen", "I", None),
         ("sbReversed", STR, None),
-        ("listSize", "I", None),
+        ("listTextSize", "I", None),
         ("listGet", STR, None),
         ("listHas", "I", None),
         ("listRemoved", "I", None),
@@ -3237,12 +3402,23 @@ def build():
     ], [], [
         ("<init>", "()V", 0x10001, hello_init),
         ("onCreate", "(Landroid/os/Bundle;)V", 0x1, a),
+        ("add3", "(III)I", 0x9, add3),
     ])
     d.add_class(HELPER, OBJ, 1, [], [("base", "I")], [
         ("<init>", "()V", 0x10001, helper_init),
         ("value", "(I)I", 0x1, helper_value),
         ("wide", "(J)J", 0x1, helper_wide),
     ])
+    # A static method reached through invoke-static/range: the caller fills
+    # v2, v3 and v4 and the callee receives them as v0, v1 and v2.
+    impl_init = Asm(1, 1, 1)
+    impl_init.invoke("direct", (OBJ, "<init>", "()V"), [0])
+    impl_init.return_void()
+    d.add_class(GREETER, None, 0x601, [], [], [])
+    d.add_class(OTHER, None, 0x601, [], [], [])
+    d.add_class(IMPL, OBJ, 1, [], [], [
+        ("<init>", "()V", 0x10001, impl_init),
+    ], interfaces=(GREETER,))
     d.add_class(HELPER2, HELPER, 1, [], [], [
         ("<init>", "()V", 0x10001, helper2_init),
         ("value", "(I)I", 0x1, helper2_value),
@@ -3420,7 +3596,7 @@ def build():
     texts.invoke("virtual", ("java/util/ArrayList", "add", "(Ljava/lang/Object;)Z"), [0, 1])
     texts.invoke("virtual", ("java/util/ArrayList", "size", "()I"), [0])
     texts.move_result(2)
-    texts.sput(2, (HELLO, "listSize", "I"))
+    texts.sput(2, (HELLO, "listTextSize", "I"))
     texts.const4(1, 1)
     texts.invoke("virtual", ("java/util/ArrayList", "get", "(I)Ljava/lang/Object;"), [0, 1])
     texts.move_result_object(2)

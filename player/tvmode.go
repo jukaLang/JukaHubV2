@@ -39,7 +39,7 @@ package main
 //     backlight off while the TV is connected; the backlight guard
 //     (devpower.go) leaves it dark only while TV mode holds it.
 //
-// The canvas: a 4:3 model draws a 960x720 canvas (uiprofile.go), and the
+// The canvas: a 4:3 model draws its native 1024x768 canvas (uiprofile.go), and the
 // scene geometry is squeezed into it once, at start, for the window SDL made.
 // That cannot change under a running window, so when the display is 16:9 at
 // start (the firmware made the TV the screen) the wide canvas is chosen then,

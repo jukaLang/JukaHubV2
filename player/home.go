@@ -1037,11 +1037,11 @@ func renderHomeModern(renderer *sdl.Renderer, config *Config) {
 // fall back to. Fonts are cached so the render loop never allocates per frame.
 func loadHomeFonts() HomeFonts {
 	homeFontsOnce.Do(func() {
-		// The compact 4:3 canvas keeps the 720 height but loses a quarter of the
+		// The compact 4:3 canvas is 1024x768: it loses a fifth of the 1280
 		// width, so the home type scale shrinks with it; otherwise the narrow
 		// feature row truncates "Favorites" to "Favo…". The legibility floor
 		// (uiLegibleFontSize) stops the 14px captions there at 12px instead of
-		// the 11px the bare scale gave a 3.2" panel.
+		// the 11px the bare 0.8 scale gives a 3.2" panel.
 		homeFontsCache = HomeFonts{
 			Brand:    openHomeFont(uiLegibleFontSize(26)),
 			Greeting: openHomeFont(uiLegibleFontSize(32)),

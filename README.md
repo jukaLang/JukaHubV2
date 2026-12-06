@@ -146,9 +146,10 @@ JukaHub reads them where they are.
 | To try JukaHub on a Windows PC | `JukaHub-Windows.zip` |
 
 The same TrimUI download runs on the whole line — Smart Pro, Smart Pro S,
-Brick, Brick Pro and Hammer. JukaHub detects the panel and picks its canvas:
-1280×720 on the Smart Pro family, a compact 960×720 canvas scaled to the
-1024×768 4:3 screens on the Bricks and the Hammer.
+Brick, Brick Pro and Hammer. JukaHub detects the panel and draws at its
+resolution: 1280×720 on the Smart Pro family, and 1024×768 on the 4:3 screens
+of the Bricks and the Hammer, so text reaches the panel pixel-for-pixel
+instead of being resampled.
 
 **JukaHub as the OS:** download `JukaHub-OS-Trimui.zip` instead and extract it
 to the **root** of the card, merging the `Apps` and `System` folders. The

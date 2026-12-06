@@ -188,7 +188,7 @@ func TestHeaderTrophyHitArea(t *testing.T) {
 // click agree where their touch targets meet), kept out of config overrides,
 // the overlap audit and the boot arrival's cards.
 func TestHomeLayoutHasTheTrophyCup(t *testing.T) {
-	for _, c := range []struct{ w, h int32 }{{1280, 720}, {960, 720}} {
+	for _, c := range []struct{ w, h int32 }{{1280, 720}, {1024, 768}} {
 		layout := NewHomeLayout(c.w, c.h)
 		r := layout.Items[HomeFocusTrophy].Rect
 		if r.W <= 0 || r.H <= 0 || r.X < 0 || r.Y < 0 || r.X+r.W > c.w || r.Y+r.H > c.h {

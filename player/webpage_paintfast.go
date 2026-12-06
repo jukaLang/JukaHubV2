@@ -333,7 +333,6 @@ func webGeomDraw(r *sdl.Renderer) bool {
 	if len(webGeom.v) == 0 || len(webGeom.idx) == 0 {
 		return true
 	}
-	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	if err := r.RenderGeometry(nil, webGeom.v, webGeom.idx); err != nil {
 		webGeomFailed = true
 		logWarn("browser", "RenderGeometry is unavailable for page boxes, using the shape cache: %v", err)
@@ -355,7 +354,6 @@ func webPaintFill(r *sdl.Renderer, x, y, w, h, radius int32, c sdl.Color) {
 	if radius <= 1 {
 		// A one-pixel radius cannot be seen; the shape cache baked a texture
 		// for it all the same.
-		_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 		_ = r.SetDrawColor(c.R, c.G, c.B, c.A)
 		_ = r.FillRect(&sdl.Rect{X: x, Y: y, W: w, H: h})
 		return

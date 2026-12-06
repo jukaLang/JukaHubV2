@@ -7,7 +7,7 @@ import (
 )
 
 func TestHeaderBugIsBetweenBellAndTrophy(t *testing.T) {
-	for _, size := range []struct{ w, h int32 }{{1280, 720}, {960, 720}} {
+	for _, size := range []struct{ w, h int32 }{{1280, 720}, {1024, 768}} {
 		h := NewHomeLayout(size.w, size.h)
 		bug := h.Items[HomeFocusBug]
 		if bug.Action != HomeActionBugReport || bug.Rect.W <= 0 || !h.Focus.IsEnabled(HomeFocusBug) {

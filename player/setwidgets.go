@@ -7,7 +7,7 @@ package main
 // Each one measures before it draws. The old Settings page placed fixed boxes
 // and then drew whatever text arrived into them, which is how the theme
 // gallery's "Current" badge came out smaller than its own word and how the
-// Video snaps and Cookies rows ran out of their buttons on the 960-wide canvas.
+// Video snaps and Cookies rows ran out of their buttons on the 1024-wide canvas.
 // Here the box is derived from the measured text (pill) or the text is fitted to
 // the box (carousel), so neither can happen.
 //

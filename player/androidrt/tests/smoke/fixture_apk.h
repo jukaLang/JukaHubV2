@@ -20,6 +20,7 @@
 
 /* ── the fixture's resources ──────────────────────────────────────── */
 #define FX_LAYOUT_MAIN    0x7f010000u
+#define FX_LAYOUT_MERGE   0x7f010001u /* a <merge>-rooted layout */
 #define FX_STRING_HELLO   0x7f020000u /* "Hello from a layout" */
 #define FX_STRING_PRESS   0x7f020001u /* "Press me" */
 #define FX_STRING_APP     0x7f020002u /* "Layout Fixture" */
@@ -32,6 +33,8 @@
 #define FX_ID_ROOT        0x7f050000u
 #define FX_ID_TITLE       0x7f050001u
 #define FX_ID_ACTION      0x7f050002u
+#define FX_ID_MERGE_ROW   0x7f050003u /* a child of the merge */
+#define FX_ID_MERGE_ODD   0x7f050004u /* a child whose class is missing */
 
 /* Framework attribute ids the compiled layout carries (android:* attrs). */
 #define FX_ATTR_ID            0x010100d0u
@@ -51,6 +54,7 @@
 #define FX_TAG_TITLE  "TextView"
 #define FX_TAG_ACTION "Button"
 #define FX_TAG_ODD    "com.example.vendor.FancyChart" /* unknown to the runtime */
+#define FX_TAG_MERGE  "merge"
 
 /* ── byte buffer ──────────────────────────────────────────────────── */
 typedef struct {
@@ -170,8 +174,10 @@ typedef struct {
     FxAttr attrs[8];
 } FxElem;
 
-/* Build res/layout/main.xml as compiled XML. */
-static void fx_layoutXml(FxBuf *out) {
+/* Build res/layout/main.xml as compiled XML, or res/layout/merged.xml: the
+ * first is a LinearLayout, the second is a <merge> whose children go into the
+ * root the caller supplies (real Android's merge). */
+static void fx_documentXml(FxBuf *out, int asMerge) {
     /* attribute-name strings first; their indexes feed the resource map */
     static const char *const names[] = {
         "android", "id", "orientation", "background", "padding", "layout_width", "layout_height",
@@ -184,9 +190,9 @@ static void fx_layoutXml(FxBuf *out) {
     };
     /* value strings, then the element tags */
     static const char *const vals[] = {
-        FX_NS_ANDROID, FX_TAG_ROOT, FX_TAG_TITLE, FX_TAG_ACTION, FX_TAG_ODD,
+        FX_NS_ANDROID, FX_TAG_ROOT, FX_TAG_TITLE, FX_TAG_ACTION, FX_TAG_ODD, FX_TAG_MERGE,
     };
-    enum { V_NS, V_ROOT, V_TITLE, V_ACTION, V_ODD, V_COUNT };
+    enum { V_NS, V_ROOT, V_TITLE, V_ACTION, V_ODD, V_MERGE, V_COUNT };
     size_t start = out->n, poolAt, mapAt, mapSize;
 
     /* The document's string pool: attribute names, then values and tags. */
@@ -223,17 +229,23 @@ static void fx_layoutXml(FxBuf *out) {
     {
         FxElem e[4];
         memset(e, 0, sizeof e);
-        e[0].tag = V_ROOT;
-        e[0].nattrs = 5;
-        e[0].attrs[0] = (FxAttr){"xmlns", 0, N_NAMES + V_NS, 0x03, N_NAMES + V_NS};
-        e[0].attrs[1] = (FxAttr){"id", FX_ATTR_ID, 0, 0x01, FX_ID_ROOT};
-        e[0].attrs[2] = (FxAttr){"orientation", FX_ATTR_ORIENTATION, 0, 0x10, 1}; /* vertical */
-        e[0].attrs[3] = (FxAttr){"background", FX_ATTR_BACKGROUND, 0, 0x01, FX_COLOR_SCREEN};
-        e[0].attrs[4] = (FxAttr){"padding", FX_ATTR_PADDING, 0, 0x01, FX_DIMEN_PAD};
+        if (asMerge) {
+            /* <merge>: no view of its own, so no attributes either */
+            e[0].tag = V_MERGE;
+        } else {
+            e[0].tag = V_ROOT;
+            e[0].nattrs = 5;
+            e[0].attrs[0] = (FxAttr){"xmlns", 0, N_NAMES + V_NS, 0x03, N_NAMES + V_NS};
+            e[0].attrs[1] = (FxAttr){"id", FX_ATTR_ID, 0, 0x01, FX_ID_ROOT};
+            e[0].attrs[2] = (FxAttr){"orientation", FX_ATTR_ORIENTATION, 0, 0x10, 1}; /* vertical */
+            e[0].attrs[3] = (FxAttr){"background", FX_ATTR_BACKGROUND, 0, 0x01, FX_COLOR_SCREEN};
+            e[0].attrs[4] = (FxAttr){"padding", FX_ATTR_PADDING, 0, 0x01, FX_DIMEN_PAD};
+        }
 
         e[1].tag = V_TITLE;
         e[1].nattrs = 7;
-        e[1].attrs[0] = (FxAttr){"id", FX_ATTR_ID, 0, 0x01, FX_ID_TITLE};
+        e[1].attrs[0] = (FxAttr){"id", FX_ATTR_ID, 0, 0x01,
+                                  asMerge ? FX_ID_MERGE_ROW : FX_ID_TITLE};
         e[1].attrs[1] = (FxAttr){"layout_width", FX_ATTR_LAYOUT_WIDTH, 0, 0x10, 0xffffffffu};  /* match_parent */
         e[1].attrs[2] = (FxAttr){"layout_height", FX_ATTR_LAYOUT_HEIGHT, 0, 0x10, 0xfffffffeu}; /* wrap_content */
         e[1].attrs[3] = (FxAttr){"text", FX_ATTR_TEXT, 0, 0x01, FX_STRING_HELLO};
@@ -253,9 +265,13 @@ static void fx_layoutXml(FxBuf *out) {
          * defaults must hold for it */
 
         e[3].tag = V_ODD;
-        e[3].nattrs = 2;
-        e[3].attrs[0] = (FxAttr){"layout_width", FX_ATTR_LAYOUT_WIDTH, 0, 0x10, 0xffffffffu};
-        e[3].attrs[1] = (FxAttr){"layout_height", FX_ATTR_LAYOUT_HEIGHT, 0, 0x05, (24u << 8) | 1u};
+        e[3].nattrs = asMerge ? 3 : 2;
+        if (asMerge)
+            /* the class is missing, but android:id is a real View's own: a
+             * placeholder that drops it leaves findViewById null */
+            e[3].attrs[0] = (FxAttr){"id", FX_ATTR_ID, 0, 0x01, FX_ID_MERGE_ODD};
+        e[3].attrs[asMerge ? 1 : 0] = (FxAttr){"layout_width", FX_ATTR_LAYOUT_WIDTH, 0, 0x10, 0xffffffffu};
+        e[3].attrs[asMerge ? 2 : 1] = (FxAttr){"layout_height", FX_ATTR_LAYOUT_HEIGHT, 0, 0x05, (24u << 8) | 1u};
 
         /* Document order: the root opens, each child opens and closes, and
          * the root closes last — a reader builds the tree from exactly this
@@ -353,6 +369,7 @@ static void fx_arsc(FxBuf *out) {
         "Hello from a layout",
         "Press me",
         "Layout Fixture",
+        "res/layout/merged.xml",
     };
     FxType types[5];
     static const char *const typeNames[] = {"layout", "string", "color", "dimen", "id"};
@@ -370,7 +387,11 @@ static void fx_arsc(FxBuf *out) {
     types[0].ids[0] = FX_LAYOUT_MAIN;
     types[0].types[0] = 0x03;
     types[0].data[0] = 0;
-    types[0].count = 1;
+    types[0].names[1] = "merged";
+    types[0].ids[1] = FX_LAYOUT_MERGE;
+    types[0].types[1] = 0x03;
+    types[0].data[1] = 4;
+    types[0].count = 2;
 
     types[1].type = "string";
     types[1].names[0] = "hello";
@@ -449,7 +470,7 @@ static void fx_arsc(FxBuf *out) {
     fx_u16(out, 12);
     fx_u32(out, 0);      /* size, patched */
     fx_u32(out, 1);      /* package count */
-    fx_stringPool(out, global, 4, 1);
+    fx_stringPool(out, global, (int)(sizeof global / sizeof global[0]), 1);
 
     /* package */
     pkgAt = out->n;
@@ -635,18 +656,21 @@ static int fx_writeZip(const char *path, FxEntry *e, int n, char *err, size_t ca
 
 /* Build the layout APK at `path`. 0 on success, with a reason in err. */
 static int fixture_writeLayoutApk(const char *path, char *err, size_t cap) {
-    FxBuf arsc, xml, dex;
-    FxEntry e[4];
+    FxBuf arsc, xml, merged, dex;
+    FxEntry e[5];
     int rc;
     memset(&arsc, 0, sizeof arsc);
     memset(&xml, 0, sizeof xml);
+    memset(&merged, 0, sizeof merged);
     memset(&dex, 0, sizeof dex);
     fx_arsc(&arsc);
-    fx_layoutXml(&xml);
-    if (arsc.oom || xml.oom) {
+    fx_documentXml(&xml, 0);
+    fx_documentXml(&merged, 1);
+    if (arsc.oom || xml.oom || merged.oom) {
         snprintf(err, cap, "out of memory building the fixture");
         fx_free(&arsc);
         fx_free(&xml);
+        fx_free(&merged);
         return -1;
     }
     /* a dex is not needed to inflate; the manifest is, for the runner */
@@ -658,12 +682,16 @@ static int fixture_writeLayoutApk(const char *path, char *err, size_t cap) {
     e[1].name = "res/layout/main.xml";
     e[1].data = xml.p;
     e[1].len = xml.n;
-    e[2].name = "classes.dex";
-    e[2].data = dex.p;
-    e[2].len = dex.n;
-    rc = fx_writeZip(path, e, 3, err, cap);
+    e[2].name = "res/layout/merged.xml";
+    e[2].data = merged.p;
+    e[2].len = merged.n;
+    e[3].name = "classes.dex";
+    e[3].data = dex.p;
+    e[3].len = dex.n;
+    rc = fx_writeZip(path, e, 4, err, cap);
     fx_free(&arsc);
     fx_free(&xml);
+    fx_free(&merged);
     fx_free(&dex);
     return rc;
 }

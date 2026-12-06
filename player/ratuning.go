@@ -741,6 +741,75 @@ func raTuneCoreOptionFile(cfgPath, core, romPath string) string {
 	return ""
 }
 
+// raTuneEnsureCoreOptionFile is raTuneCoreOptionFile with the core's own
+// options file made when this card has none yet: the file RetroArch writes on
+// the core's first exit, so the first launch of a fresh card gets its settings
+// instead of RetroArch's own. It is the same path raTuneCoreOptionFile picks
+// for the core ("<config dir>/<folder>/<folder>.opt", or the shared file when
+// global_core_options says so), made empty here. created reports that JukaHub
+// made the file this time, so a caller whose values a fresh file has no lines
+// for can write them all; "" with no error is a config whose options file it
+// cannot know (a core no folder is known for, or global_core_options with no
+// path). The shared file is RetroArch's and is created the same way.
+func raTuneEnsureCoreOptionFile(cfgPath, core, romPath string) (path string, created bool, err error) {
+	if p := raTuneCoreOptionFile(cfgPath, core, romPath); p != "" {
+		return p, false, nil
+	}
+	folders := raTuneCoreFolders[core]
+	if len(folders) == 0 {
+		return "", false, nil
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return "", false, err
+	}
+	cfg := string(raw)
+	global, hasGlobal := raConfigGet(cfg, "global_core_options")
+	if hasGlobal && raValueEqual(global, "true") {
+		return raTuneEnsureOptionFileAt(raTuneGlobalOptionFile(cfg, cfgPath))
+	}
+	if !hasGlobal {
+		// A config without the key predates per-core options (RetroArch
+		// before 1.9): the shared file is the one, as raTuneCoreOptionFile says.
+		return raTuneEnsureOptionFileAt(raTuneGlobalOptionFile(cfg, cfgPath))
+	}
+	dir := filepath.Join(raTuneMenuConfigDir(cfg, cfgPath), folders[0])
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", false, err
+	}
+	return raTuneEnsureOptionFileAt(filepath.Join(dir, folders[0]+".opt"))
+}
+
+// raTuneGlobalOptionFile is the one options file an old or global_core_options
+// config reads for every core (core_options_path, else the file beside the
+// config). "" when the config names a path JukaHub cannot resolve.
+func raTuneGlobalOptionFile(cfg, cfgPath string) string {
+	if v, ok := raConfigGet(cfg, "core_options_path"); ok {
+		if p := videoFilterExpandDir(v, cfgPath); p != "" {
+			return p
+		}
+	}
+	return filepath.Join(filepath.Dir(cfgPath), "retroarch-core-options.cfg")
+}
+
+// raTuneEnsureOptionFileAt makes an empty options file at path when none is
+// there. An empty file is what RetroArch writes itself; nothing else changes.
+func raTuneEnsureOptionFileAt(path string) (string, bool, error) {
+	if path == "" {
+		return "", false, nil
+	}
+	if regularFile(path) {
+		return path, false, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", false, err
+	}
+	if err := AtomicWrite(path, nil, 0o644); err != nil {
+		return "", false, err
+	}
+	return path, true, nil
+}
+
 // ── Launch ───────────────────────────────────────────────────────────────
 
 // prepareRATuning is the launch-time entry point (game_library.go, beside

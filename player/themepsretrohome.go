@@ -1,11 +1,12 @@
 package main
 
-// The three early PlayStation styles keep JukaHub's controls and tile actions,
-// but give Home a menu composition of its own. The PS1 uses a paged, bevelled
-// system menu; the PS2 a vertical browser beside a blue orbit; the PSP a
-// horizontal icon crossbar over quiet waves. No console marks or artwork are
-// used. These styles are deliberately confined to the Carousel arrangement:
-// their matching Colour presets remain ordinary palettes.
+// The PlayStation styles keep JukaHub's controls and tile actions, but give
+// Home a menu composition of its own. The PS1 uses a paged, bevelled system
+// menu; the PS2 a vertical browser beside a blue orbit; the PS3 the cross
+// media bar, a column of icons above and below the crossing line over blue
+// waves; the PSP a horizontal icon crossbar over quiet waves. No console marks
+// or artwork are used. These styles are deliberately confined to the Carousel
+// arrangement: their matching Colour presets remain ordinary palettes.
 
 import (
 	"math"
@@ -17,14 +18,25 @@ import (
 const (
 	homeCarouselPS1 = "ps1"
 	homeCarouselPS2 = "ps2"
+	homeCarouselPS3 = "ps3"
 	homeCarouselPSP = "psp"
 
 	homePS1PageSize = 6
+
+	// The PS3's cross media bar, in 1280x720 design units: the crossing line,
+	// the column of icons that runs above and below it, and how far either way
+	// it reaches. The focused icon sits on the line, larger than its neighbours.
+	homePS3CrossY = 352.0
+	homePS3ColX   = 236.0
+	homePS3Big    = 96.0
+	homePS3Small  = 60.0
+	homePS3Step   = 66.0
+	homePS3Reach  = 2
 )
 
 func homeRetroStyle(style string) bool {
 	switch style {
-	case homeCarouselPS1, homeCarouselPS2, homeCarouselPSP:
+	case homeCarouselPS1, homeCarouselPS2, homeCarouselPS3, homeCarouselPSP:
 		return true
 	}
 	return false
@@ -53,6 +65,21 @@ func (h *HomeLayout) retroTileRect(i int) (sdl.Rect, bool) {
 			return sdl.Rect{}, false
 		}
 		return h.carDesignRect(142, 211+float64(d+3)*55, 650, 48), true
+	case homeCarouselPS3:
+		d := i - h.dyn.carIdx
+		if d < -homePS3Reach || d > homePS3Reach {
+			return sdl.Rect{}, false
+		}
+		side := homePS3Small
+		if d == 0 {
+			side = homePS3Big
+		}
+		cy := homePS3CrossY + float64(d)*homePS3Step
+		r := h.carDesignRect(homePS3ColX-side/2, cy-side/2, side, side)
+		if r.X+r.W <= 0 || r.X >= h.Width || r.Y+r.H <= 0 || r.Y >= h.Height {
+			return sdl.Rect{}, false
+		}
+		return r, true
 	case homeCarouselPSP:
 		d := i - h.dyn.carIdx
 		if d < -4 || d > 4 {
@@ -124,6 +151,24 @@ func (h *HomeLayout) retroStepFrom(cur HomeFocusID, i int, direction FocusDirect
 			return "", false
 		}
 		return cur, true
+	case homeCarouselPS3:
+		// The cross media bar's column: Up and Down walk it, Left and Right
+		// step off it to the top bar and footer like the PSP's crossbar.
+		switch direction {
+		case FocusUp:
+			if i > 0 {
+				return h.dyn.tiles[i-1].ID, true
+			}
+			return "", false
+		case FocusDown:
+			if i+1 < n {
+				return h.dyn.tiles[i+1].ID, true
+			}
+			return "", false
+		case FocusLeft, FocusRight:
+			return "", false
+		}
+		return cur, true
 	case homeCarouselPSP:
 		switch direction {
 		case FocusLeft:
@@ -152,6 +197,8 @@ func (h *HomeLayout) retroDrawHeading(renderer *sdl.Renderer, fonts HomeFonts) b
 		heading = "System menu"
 	case homeCarouselPS2:
 		heading = "Browser"
+	case homeCarouselPS3:
+		heading = "Cross media bar"
 	case homeCarouselPSP:
 		heading = "Home"
 	}
@@ -169,6 +216,8 @@ func (h *HomeLayout) retroRender(renderer *sdl.Renderer, fonts HomeFonts, data H
 		h.retroDrawPS1(renderer, fonts, data, focused)
 	case homeCarouselPS2:
 		h.retroDrawPS2(renderer, fonts, data, focused)
+	case homeCarouselPS3:
+		h.retroDrawPS3(renderer, fonts, data, focused)
 	case homeCarouselPSP:
 		h.retroDrawPSP(renderer, fonts, data, focused)
 	}
@@ -305,6 +354,95 @@ func (h *HomeLayout) retroDrawPS2(renderer *sdl.Renderer, fonts HomeFonts, data 
 	}
 }
 
+// retroDrawPS3 draws the cross media bar: a column of icons crossing the line
+// that runs across the screen, the focused icon on the line and larger than
+// its neighbours, its name and description reading to the right of the
+// crossing, and slow blue waves along the bottom. No category labels or
+// artwork, just the composition.
+func (h *HomeLayout) retroDrawPS3(renderer *sdl.Renderer, fonts HomeFonts, data HomeViewData, focused HomeFocusID) {
+	h.retroPS3Waves(renderer)
+	crossY := scaleY(int32(homePS3CrossY), h.Height)
+	lineL, lineR := scaleX(48, h.Width), h.Width-scaleX(48, h.Width)
+	renderer.SetDrawColor(255, 255, 255, 40)
+	_ = renderer.DrawLine(lineL, crossY, lineR, crossY)
+	for _, t := range h.dyn.tiles {
+		item := h.Items[t.ID]
+		r := item.Rect
+		if r.W <= 0 || r.H <= 0 {
+			continue
+		}
+		selected := t.ID == focused
+		if data.Pressed == t.ID {
+			r.Y += homePressOffset(data.PressDepth, h.Height)
+		}
+		icon := item.Icon
+		if icon == "" {
+			icon = "apps"
+		}
+		if selected {
+			drawHomeFocusGlow(renderer, r)
+			fillRoundedRectAt(renderer, item.Rect, r, homeTileRadius, WithAlpha(ColorSurfaceRaised, 96))
+			strokeRoundedRectAt(renderer, item.Rect, r, homeTileRadius, 1, WithAlpha(ColorTextPrimary(), 150))
+			drawHomeFocusRing(renderer, item.Rect, r, homeTileRadius)
+		}
+		ink := WithAlpha(ColorTextPrimary(), 168)
+		if selected {
+			ink = ColorTextPrimary()
+		}
+		if t.Dim {
+			ink = ColorTextTertiary()
+		}
+		g := r.W * 58 / 100
+		drawHomeGlyphTinted(renderer, icon, sdl.Rect{X: r.X + (r.W-g)/2, Y: r.Y + (r.H-g)/2, W: g, H: g}, ink)
+	}
+	// The crossing's own label: the focused tile's name beside the line, its
+	// description under it, the way the bar names the item it is on.
+	if i := h.dyn.carIdx; i >= 0 && i < len(h.dyn.tiles) {
+		item := h.Items[h.dyn.tiles[i].ID]
+		textX := scaleX(int32(homePS3ColX+homePS3Big/2+40), h.Width)
+		textW := h.Width - textX - scaleX(80, h.Width)
+		if fonts.Greeting != nil && textW > 0 {
+			drawText(renderer, fonts.Greeting, ellipsize(fonts.Greeting, item.Title, textW), textX,
+				crossY-scaleY(46, h.Height), ColorTextPrimary(), textAlignLeft)
+		}
+		if fonts.Card != nil && textW > 0 {
+			drawText(renderer, fonts.Card, ellipsize(fonts.Card, item.Subtitle, textW), textX,
+				crossY+scaleY(8, h.Height), ColorTextSecondary(), textAlignLeft)
+		}
+	}
+	if homeEdit.open {
+		for _, t := range h.dyn.tiles {
+			item := h.Items[t.ID]
+			if t.Kind == homeTileAdd || item.Rect.W <= 0 {
+				continue
+			}
+			h.drawEditBadges(renderer, fonts, t, item.Rect, false)
+		}
+	}
+}
+
+// retroPS3Waves is the bar's backdrop: four slow bands of blue light along the
+// bottom of the page, the shape the XMB is known for without any artwork.
+func (h *HomeLayout) retroPS3Waves(renderer *sdl.Renderer) {
+	homeGlowBlob(renderer, ScaleHomeRect(sdl.Rect{X: 40, Y: 290, W: 1200, H: 360}, h.Width, h.Height), ColorInfo, 52)
+	const steps = 56
+	var points [steps + 1]sdl.Point
+	for band := 0; band < 4; band++ {
+		alpha := uint8(28 + band*14)
+		renderer.SetDrawColor(196, 224, 255, alpha)
+		for j := range points {
+			x := float64(j) / steps
+			y := 442.0 + float64(band)*30 + 26*math.Sin(x*1.8*math.Pi+float64(band)*0.42) - 26*x
+			points[j] = sdl.Point{X: int32(math.Round(x * float64(h.Width))), Y: int32(math.Round(y * float64(h.Height) / float64(HomeBaseHeight)))}
+		}
+		_ = renderer.DrawLines(points[:])
+		for i := range points {
+			points[i].Y++
+		}
+		_ = renderer.DrawLines(points[:])
+	}
+}
+
 func (h *HomeLayout) retroDrawPSP(renderer *sdl.Renderer, fonts HomeFonts, data HomeViewData, focused HomeFocusID) {
 	h.retroPSPWaves(renderer)
 	lineY := scaleY(348, h.Height)
@@ -413,6 +551,28 @@ func drawRetroHomeSketch(renderer *sdl.Renderer, style string, x, y, w, h int32,
 		}
 		strokeCircle(renderer, x+w*78/100, y+h/2, min32(w, h)/4, accent)
 		strokeCircle(renderer, x+w*78/100, y+h/2, min32(w, h)/6, soft)
+	case homeCarouselPS3:
+		// A column of items crossing a line, the middle one larger and ringed.
+		cy := y + h*46/100
+		_ = renderer.SetDrawColor(ink.R, ink.G, ink.B, 70)
+		_ = renderer.DrawLine(x+w/6, cy, x+w*5/6, cy)
+		for i := int32(-2); i <= 2; i++ {
+			r := max32(3, h/12)
+			if i == 0 {
+				r = max32(5, h/8)
+			}
+			dot := sdl.Point{X: x + w/4, Y: cy + i*h/7}
+			strokeCircle(renderer, dot.X, dot.Y, r, ink)
+			if i == 0 {
+				strokeCircle(renderer, dot.X, dot.Y, r+3, accent)
+				_ = renderer.SetDrawColor(ink.R, ink.G, ink.B, 140)
+				_ = renderer.DrawLine(dot.X+r+8, cy, x+w*4/5, cy)
+			}
+		}
+		for i := int32(0); i < 3; i++ {
+			_ = renderer.SetDrawColor(accent.R, accent.G, accent.B, uint8(60-i*16))
+			_ = renderer.DrawLine(x+w/12, y+h*70/100+i*h/12, x+w*11/12, y+h*78/100+i*h/14)
+		}
 	case homeCarouselPSP:
 		cy := y + h*42/100
 		for i := int32(0); i < 5; i++ {

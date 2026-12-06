@@ -226,6 +226,23 @@ func webOpacityColor(c sdl.Color, style webStyle) sdl.Color {
 	return webAlphaColor(c, style.Opacity)
 }
 
+// webUnbakeOpacityColor removes a group opacity that was previously baked into
+// a colour, so the colour can be repainted at full opacity into a compositing
+// group and faded once at composite time.
+func webUnbakeOpacityColor(c sdl.Color, group float64) sdl.Color {
+	if group >= 0.999 || c.A == 0 {
+		return c
+	}
+	c.A = uint8(math.Round(float64(c.A) / group))
+	if c.A > 255 {
+		c.A = 255
+	}
+	if c.A == 0 {
+		c.A = 1
+	}
+	return c
+}
+
 // webFirstLength reads the first length in a shorthand value: the reader draws
 // one corner radius per box, so `border-radius: 8px 8px 0 0` uses 8px and
 // `border-radius: 50%` (a circle) becomes a half-width radius at draw time.

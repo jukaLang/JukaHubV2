@@ -138,7 +138,7 @@ def selfcheck():
     assert l["sprite"] == (550, 219, 180, 180), l
     assert (l["word_px"], l["word_top"], l["line_h"]) == (43, 421, 52), l
     assert l["track"] == (512, 513, 256, 3) and l["status_y"] == 529, l
-    # The Brick's 960x720 canvas scaled to its 1024x768 panel meets the panel's
+    # The Brick's native 1024x768 panel meets the panel's
     # own placement within a pixel and a half.
     canvas, panel, k = place(960, 720), place(1024, 768), 768 / 720
     for got, want in ((panel["sprite"][0], canvas["sprite"][0] * k), (panel["sprite"][1], canvas["sprite"][1] * k),

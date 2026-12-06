@@ -103,6 +103,9 @@ func dolphinIsSystem(system string) bool {
 // dolphinSoC is this handheld's chip (socA523, socA133P), or "" on a PC and on
 // a board nobody named.
 func dolphinSoC() string {
+	if emuSpeedTestSoC != "" {
+		return emuSpeedTestSoC
+	}
 	if runtime.GOOS != "linux" || IsWindows() || !IsTrimuiDevice() {
 		return ""
 	}

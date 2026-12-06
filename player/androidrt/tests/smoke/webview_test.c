@@ -17,6 +17,40 @@
 
 static int failures;
 
+/* The app's client: every call the bridge makes is recorded, so the test can
+ * check the contract an app depends on. */
+static int g_started, g_finished, g_errors, g_overrideAsked, g_override;
+static int g_errorCode;
+static char g_startedUrl[2400], g_errorDesc[2400], g_errorUrl[2400];
+static void cbStarted(void *user, ApakWebView *wv, const char *url) {
+    (void)user;
+    (void)wv;
+    g_started++;
+    snprintf(g_startedUrl, sizeof g_startedUrl, "%s", url ? url : "");
+}
+static void cbFinished(void *user, ApakWebView *wv, const char *url) {
+    (void)user;
+    (void)wv;
+    (void)url;
+    g_finished++;
+}
+static void cbError(void *user, ApakWebView *wv, int code, const char *description, const char *url) {
+    (void)user;
+    (void)wv;
+    g_errors++;
+    g_errorCode = code;
+    snprintf(g_errorDesc, sizeof g_errorDesc, "%s", description ? description : "");
+    snprintf(g_errorUrl, sizeof g_errorUrl, "%s", url ? url : "");
+}
+static int cbOverride(void *user, ApakWebView *wv, const char *url) {
+    (void)user;
+    (void)wv;
+    (void)url;
+    g_overrideAsked++;
+    return g_override;
+}
+static const ApakWebViewClient g_client = {NULL, cbStarted, cbFinished, cbError, cbOverride};
+
 static void check(int ok, const char *what) {
     if (ok) {
         printf("PASS: %s\n", what);
@@ -144,7 +178,10 @@ int main(int argc, char **argv) {
     check(apak_wvAvailable() == 1, "a renderer directory means the WebView is available");
 
     wv = apak_wvNew();
+    apak_wvSetClient(wv, &g_client);
     apak_wvLoadUrl(wv, "https://example.test/hello");
+    check(g_started == 1 && strcmp(g_startedUrl, "https://example.test/hello") == 0,
+          "a load starts the page and tells the client");
     check(apak_wvUrl(wv) && strcmp(apak_wvUrl(wv), "https://example.test/hello") == 0,
           "getUrl answers the address the app loaded");
     check(apak_wvCanGoBack(wv) == 0, "a first page has nothing to go back to");
@@ -164,6 +201,7 @@ int main(int argc, char **argv) {
     check(apak_wvStatus(wv) == 0, "a rendered page reports success");
     check(apak_wvFrameCount(wv) == 1, "one frame was counted");
     check(apak_wvTitle(wv) && strcmp(apak_wvTitle(wv), "Example Page") == 0, "getTitle answers the page's title");
+    check(g_finished == 1, "a page's frame finishes it and tells the client");
     check(apak_wvPixels(wv, &fw, &fh, &px) == 1 && fw == 320 && fh == 240, "the frame is the requested size");
     check(px && px[0] == 0xFF3366CCu && px[320 * 240 - 1] == 0xFF3366CCu, "the frame's pixels are the host's");
 
@@ -225,11 +263,31 @@ int main(int argc, char **argv) {
     apak_wvLoadUrl(wv, "https://example.test/broken");
     apak_wvRender(wv, 320, 240);
     check(hostReadRequest(dir, &serial, &w, &h, &scroll, url, sizeof url, &html, &fresh) == 1, "the broken page is requested");
-    hostFrame(dir, serial, 320, 240, 1, "Could not reach example.test", 0u);
-    apak_wvRender(wv, 320, 240);
+    {
+        int finishedBefore = g_finished;
+        hostFrame(dir, serial, 320, 240, 1, "Could not reach example.test", 0u);
+        apak_wvRender(wv, 320, 240);
     check(apak_wvStatus(wv) == 1, "a failed page reports its own code");
     check(apak_wvError(wv) && strstr(apak_wvError(wv), "Could not reach") != NULL,
           "the failure's reason is the host's message");
+    check(g_errors == 1 && g_errorCode == 1, "a page the Browser cannot fetch reaches onReceivedError once");
+    check(strstr(g_errorDesc, "Could not reach") != NULL,
+          "onReceivedError's description is the Browser's reason");
+    check(strcmp(g_errorUrl, "https://example.test/broken") == 0,
+          "onReceivedError's url is the page's address");
+    check(g_finished == finishedBefore + 1,
+          "a failed page still finishes so the app is not left waiting");
+    }
+
+    /* The frame's own code reaches the client: 2 is a document too big. */
+    apak_wvLoadUrl(wv, "https://example.test/huge");
+    apak_wvRender(wv, 320, 240);
+    check(hostReadRequest(dir, &serial, &w, &h, &scroll, url, sizeof url, &html, &fresh) == 1,
+          "the too-big page is requested");
+    hostFrame(dir, serial, 320, 240, 2, "The document is too big", 0u);
+    apak_wvRender(wv, 320, 240);
+    check(g_errors == 2 && g_errorCode == 2, "a document too big reaches onReceivedError with code 2");
+    check(strstr(g_errorDesc, "too big") != NULL, "the second failure carries its own reason");
 
     /* A stale frame must not paint over a newer page. */
     apak_wvLoadUrl(wv, "https://example.test/fresh");
@@ -245,6 +303,34 @@ int main(int argc, char **argv) {
         check(apak_wvRender(wv, 320, 240) == 1, "the new page's frame is taken");
         check(apak_wvFrameCount(wv) == before + 1, "exactly one new frame was adopted");
         check(apak_wvPixels(wv, &fw, &fh, &px) == 1 && px[0] == 0xFF00FFFFu, "the new page's pixels are on screen");
+    }
+
+    /* The client decides a navigation: true refuses it (the page, the request
+     * and onPageStarted stay as they are), false loads the new page. */
+    {
+        int framesBefore = apak_wvFrameCount(wv);
+        int startedBefore = g_started;
+        int askedBefore = g_overrideAsked;
+        g_override = 1;
+        apak_wvLoadUrl(wv, "https://example.test/refused");
+        check(g_overrideAsked == askedBefore + 1, "a navigation consults shouldOverrideUrlLoading");
+        check(g_started == startedBefore, "a refused navigation does not start the page");
+        check(apak_wvUrl(wv) && strcmp(apak_wvUrl(wv), "https://example.test/fresh") == 0,
+              "an override returning true leaves the page as it is");
+        apak_wvRender(wv, 320, 240);
+        check(apak_wvFrameCount(wv) == framesBefore, "a refused navigation asks the host for nothing");
+
+        g_override = 0;
+        apak_wvLoadUrl(wv, "https://example.test/after");
+        check(g_overrideAsked == askedBefore + 2, "the client is asked about the next navigation too");
+        check(g_started == startedBefore + 1 && strcmp(g_startedUrl, "https://example.test/after") == 0,
+              "an override returning false starts the new page");
+        apak_wvRender(wv, 320, 240);
+        check(hostReadRequest(dir, &serial, &w, &h, &scroll, url, sizeof url, &html, &fresh) == 1 &&
+                  strcmp(url, "https://example.test/after") == 0,
+              "an override returning false loads the new page");
+        hostFrame(dir, serial, 320, 240, 0, "After", 0xFF223344u);
+        check(apak_wvRender(wv, 320, 240) == 1, "the allowed navigation's frame is collected");
     }
 
     apak_wvFree(wv);

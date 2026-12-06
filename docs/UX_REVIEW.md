@@ -20,7 +20,7 @@ friction or inconsistency a user notices; P3 is polish.
 1. **Legibility is physical.** The Smart Pro's 4.96" 1280×720 panel is ~296 PPI and is
    read from 30–40 cm. A 14 px canvas glyph is about 1.2 mm tall — the smallest text a
    user should ever have to read. Body text belongs at 16–18 px, labels at 20 px and up.
-   The Brick's 960-wide canvas scales type by 0.75, so its floor is 12 px.
+   The Brick's 1024-wide canvas scales type by 0.8, so its floor is 12 px.
 2. **Focus is the cursor.** On a D-pad device the focus indicator is the only pointer.
    It has to be visible at a glance on any wallpaper or box art: one treatment
    everywhere — a 3 px accent ring standing off the control, a brighter fill, and the

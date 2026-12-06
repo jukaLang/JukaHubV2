@@ -185,7 +185,7 @@ func TestMusicSearchSheetContainsItsRows(t *testing.T) {
 
 // TestMusicPEQLabelsDoNotCollide checks every selected band at both canvases.
 // The selected band's label and the fifth-band label beside it used to be
-// painted on top of each other (the 960 canvas showed "160200").
+// painted on top of each other (the compact canvas showed "160200").
 func TestMusicPEQLabelsDoNotCollide(t *testing.T) {
 	legibleTestInitFonts(t)
 	oldW, oldH := screenWidth, screenHeight
@@ -201,7 +201,7 @@ func TestMusicPEQLabelsDoNotCollide(t *testing.T) {
 		width, height int32
 	}{
 		{"wide", 1280, 720},
-		{"compact", 960, 720},
+		{"compact", 1024, 768},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			screenWidth, screenHeight = c.width, c.height
@@ -283,7 +283,7 @@ func TestMusicStockOSKeepsTextClearOfControls(t *testing.T) {
 		width, height int32
 	}{
 		{"wide", 1280, 720},
-		{"compact", 960, 720},
+		{"compact", 1024, 768},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			screenWidth, screenHeight = c.width, c.height
@@ -355,7 +355,7 @@ func TestMusicSettingsAndStreamCardsStayAboveFooter(t *testing.T) {
 		width, height int32
 	}{
 		{"wide", 1280, 720},
-		{"compact", 960, 720},
+		{"compact", 1024, 768},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			screenWidth, screenHeight = c.width, c.height

@@ -226,7 +226,7 @@ const (
 
 // toastMaxWidth is the widest the toast card gets on a canvas screenW wide:
 // 45% of it, so a long message wraps into a few readable lines instead of a
-// tall column (576 px on the 1280 canvas, 432 on the Brick's 960), never
+// tall column (576 px on the 1280 canvas, 460 on the Brick's 1024), never
 // narrower than the old fixed 420, never wider than 600, and always inside the
 // screen's margins.
 func toastMaxWidth(screenW int32) int32 {

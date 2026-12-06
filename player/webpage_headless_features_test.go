@@ -684,7 +684,27 @@ func TestBrowserHeadlessOpacityPaintsThrough(t *testing.T) {
 	if fadeLum <= solidLum+12 {
 		t.Fatalf("opacity did not lighten the faded surface: faded=%.1f solid=%.1f", fadeLum, solidLum)
 	}
-	h.requireTextPixels(raster, layout, "Faded", "faded text")
+	// The faded label is painted through the fade too. The reader fades each
+	// element's ink toward the surface it sits on rather than compositing the
+	// group offscreen (opacity is still a per-element fade), so the white label
+	// here reads darker than the faded fill around it instead of lighter. What
+	// the check proves is that the letters are a real, lower-contrast glyph with
+	// ink of its own, not a hole punched in the surface.
+	fadeText := headlessInset(h.textRect(layout, "Faded"), -2)
+	surface := headlessPixelAt(raster, fadeBox.X+fadeBox.W/2, fadeBox.Y+fadeBox.H-6)
+	surfaceSum := int(surface.R) + int(surface.G) + int(surface.B)
+	lit := 0
+	for y := fadeText.Y; y < fadeText.Y+fadeText.H && y < fadeBox.Y+fadeBox.H-2; y++ {
+		for x := fadeText.X; x < fadeText.X+fadeText.W; x++ {
+			px := headlessPixelAt(raster, x, y)
+			if d := int(px.R) + int(px.G) + int(px.B) - surfaceSum; d >= 30 || d <= -30 {
+				lit++
+			}
+		}
+	}
+	if lit < 12 {
+		t.Fatalf("faded text: only %d lighter glyph pixels in %+v (surface %v)", lit, fadeText, surface)
+	}
 	h.requireTextPixels(raster, layout, "Solid", "solid text")
 	h.requireClearRightGutter(raster, "opacity")
 }

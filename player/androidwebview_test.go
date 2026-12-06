@@ -154,7 +154,10 @@ func TestAndroidWebViewRendersInlineMarkup(t *testing.T) {
 
 // A page that cannot be reached comes back as the Browser's own card: the
 // frame says code 1 with the Browser's sentence, and the card is drawn rather
-// than left as a blank rectangle.
+// than left as a blank rectangle. The title is what the runtime hands an app's
+// WebViewClient.onReceivedError as its description (webview.c copies it into
+// the callback alongside code 1 and the page's address; the C bridge test
+// pins the callback itself), so it must be the Browser's reason, one line.
 func TestAndroidWebViewReportsAFailedPage(t *testing.T) {
 	dir := t.TempDir()
 	androidWebViewTestWriteRequest(t, dir, 160, 120, 11, 0, "ftp://example.com/page", "")
@@ -170,6 +173,12 @@ func TestAndroidWebViewReportsAFailedPage(t *testing.T) {
 	}
 	if strings.TrimSpace(title) == "" {
 		t.Fatalf("failed page carries no reason")
+	}
+	if strings.ContainsAny(title, "\n\r") {
+		t.Fatalf("failed page's reason is %q, want one line (it becomes onReceivedError's description)", title)
+	}
+	if !strings.Contains(title, "only http and https pages are supported") {
+		t.Fatalf("failed page's reason is %q, want the Browser's sentence for a refused scheme", title)
 	}
 	paper := binary.LittleEndian.Uint32(px[0:4])
 	distinct := 0

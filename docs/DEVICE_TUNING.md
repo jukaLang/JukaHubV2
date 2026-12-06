@@ -6,12 +6,19 @@ it could not do instead of pretending.
 
 ## The Brick-family canvas: type follows geometry
 
-The Brick, Brick Pro and Hammer run the 1280×720 design on a **960×720** canvas
-(same height, three quarters of the width) so SDL fills the 1024×768 panel
-instead of letterboxing it. Scene geometry is scaled once at load — and so is
-every logical font size (`uiScaleFontSize`: 0.75×, floor 9px). Text that kept its
-1280 size on a 960 canvas overflows: buttons ellipsised to "Play …" and the
-seven-group Media hint row ran off both edges.
+The Brick, Brick Pro and Hammer run the 1280×720 design on their panel's own
+**1024×768** canvas, so SDL presents it 1:1 instead of upscaling a smaller
+frame. Scene geometry is mapped once at load — and so is every logical font
+size (`uiScaleFontSize`: 0.8×, floor 9px): x and widths shrink by a fifth, y
+and heights grow by 6.7% (48 px). Text that kept its 1280 size on a 1024 canvas
+overflows: buttons ellipsised to "Play …" and the seven-group Media hint row
+ran off both edges.
+
+The canvas used to be 960×720, which SDL then stretched 1.0667× to the panel
+with nearest-neighbour sampling. Every glyph landed between panel pixels, so
+strokes stepped and captions looked pixelated even though their effective size
+(0.75 × 1.0667 = 0.8) was right. Drawing at 1024×768 keeps that size and gains
+the missing pixels.
 
 Two rows adapt instead of clipping:
 
@@ -25,14 +32,14 @@ Two rows adapt instead of clipping:
 
 Scenes are still authored at 1280×720, and labels with no width of their own are
 ellipsised at the panel edge rather than drawn past it. Nothing in a config has
-to change for the compact canvas. `JUKAHUB_BRICK_DUMP=1 go test -run
-TestCompactCanvasRendersEveryScene` renders every shipped scene at 960×720 and
-writes the frames to `tmp/` for a visual pass.
+to change for the compact canvas. `JukaHub --scene-dump tmp/scenes` renders
+every shipped scene at 1280×720 and 1024×768 and writes the frames to `tmp/`
+for a visual pass.
 
 The canvas is normally chosen from the detected device. When the hardware cannot
 be named, the panel's own aspect decides: a 4:3 display gets the compact canvas
 instead of a letterboxed 16:9 strip, and the startup log says so (`[ui] panel
-1024x768 (device not identified): 1024x768 panel, compact canvas 960x720`).
+1024x768 (device not identified): 1024x768 panel, compact canvas 1024x768`).
 
 ### How the device names itself
 
@@ -761,6 +768,56 @@ only variables are the loaded game's DIP switches).
 reason or a reason for a core the catalogue no longer names. It prints the tally
 (97 / 39 / 58) on every run.
 
+**The CPU clock, for the two consoles whose emulated CPU is the bottleneck.**
+Beside the levels there are two rows whose trade the levels deliberately do not
+take, both at the emulated CPU's own clock unless you choose otherwise:
+**PS2 CPU underclock** (ARMSX2's `armsx2_ee_cycle_rate`, `100%` | `75%` | `50%`
+— its own words are "Below 100% speeds up emulation but can cause stutter or
+breakage") and **GameCube & Wii CPU clock** (Dolphin's `dolphin_cpu_clock_rate`,
+`1.00` | `0.80` | `0.50` — stops of the core's own clock enum; 0.75 is not one,
+so a launch writing it would store a value Dolphin never applies, which is what
+`coreoptions_test.go` caught). Each is written for that launch only, through
+`raScopeApply`, and put back when RetroArch exits; the PS2's accurate-timing
+retry of a crashed start resets its clock to 100% with the rest of the picture
+(`ps2AccurateOptionValues`, `ps2_video.go`). A game that counts the emulated
+CPU's cycles — Luigi's Mansion at the Nintendo logo, a boot sequence that waits
+on one — stalls at anything below 100%; that is why the levels keep the clock
+and these rows are a choice by hand.
+
+**Frame skipping, where the core has any.** Dolphin's frame skipping is VI Skip
+(`dolphin_vi_skip`, "Skip VI updates to improve performance", off by default):
+when it cannot keep up it stops running the vertical-blank interrupt for a frame
+instead of slowing the game's audio and timing down. Fastest already turns it on;
+**GameCube frame skipping** beside GameCube speed makes it the player's own choice
+— Automatic follows the level, On turns it on under any level (including
+"Dolphin's own"), Off turns it off even under Fastest for the game Dolphin warns it
+can freeze. The choice replaces the level's entry in the table rather than writing
+the key twice, and is written for one launch only.
+
+ARMSX2 has no frame-skip option at all — its table has none, and RetroArch skips
+frames only while fast-forwarding — so a PS2 game that falls behind cannot drop
+frames the way Dolphin can. The core's nearest trade is EE Cycle Skip
+(`armsx2_ee_cycle_skip`, `disabled` | `mild` | `moderate` | `maximum`, disabled by
+default; "Makes the emulated EE skip cycles. Helps games with obvious VU-driven
+slowdown; can cause false FPS readings and breakage"). **PS2 cycle skip** is that
+as a row of its own, off by default, written for one launch only, and reset to
+`disabled` by the accurate-timing retry with the stock clock. Treating it as a
+frameskip would be wrong: the game keeps its speed and the emulated CPU's work is
+what is dropped, so it is a speed hack and its own warning stands.
+
+**A game that measures late gets frameskip on its next start.** RetroArch does
+not let a frontend change a core option in a running core, so JukaHub closes the
+loop across launches with the reading it already takes: RetroArch's own
+frame-timing line in the launch log (the one the Shader speed row shows) is kept
+per game. Two runs in a row below 97 % of the game's rate engage frameskip for
+that game's next launch — Dolphin's VI Skip on (VI Skip then decides within the
+run by itself), ARMSX2's cycle skip at `mild`, since that core has no adaptive
+version — and two full-speed runs take it back off. The rows stay the player's:
+a non-default row (frame skipping On or Off, cycle skip Mild/Moderate/Maximum)
+is never measured against or replaced, "Emulators' own" speed is left alone, and
+the lever is scoped to that launch, so the options file is unchanged after the
+game. The record lives in `data/frameskip-auto.json`.
+
 **Auto** (the default) is by console and chip: the 8/16-bit consoles and the
 handhelds keep their emulators' own settings; PlayStation, N64, DS, arcade and
 the CD consoles get Fast; PSP, Dreamcast, Saturn, Jaguar and PS2 get Fastest on
@@ -772,7 +829,11 @@ A setting someone made wins: an option is written only where the core's
 options file holds the core's own default for it, a key the file lacks is not
 added, and a game's or a folder's own options file (RetroArch's "Save Game
 Options") is left alone. A core that never ran has no options file yet;
-RetroArch writes one when it exits, so its second start gets the level.
+RetroArch writes one when it exits, so its second start gets the level. The
+GameCube and PS2 are the exception: their launch hooks make the core's own
+options file (with its folder) for that first game, so the first PS2 game gets
+Fastest and the CPU underclock/cycle skip rows, and the first GameCube game
+gets Fastest and VI Skip, instead of waiting for a second start.
 JukaHub's own PPSSPP gets the PSP's level in its `ppsspp.ini` the same way
 (`FrameSkip 1` + `AutoFrameSkip`, not while `SkipBufferEffects` is on, a pair
 PPSSPP never runs together; Fastest adds `TextureBackoffCache`,

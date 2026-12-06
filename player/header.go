@@ -143,7 +143,7 @@ func headerCaptionText(version, scene string) string {
 }
 
 // headerBrandX is the wordmark's left edge: the same gutter the page content
-// uses. The bar's margin is a design-canvas value, so the compact 960-wide
+// uses. The bar's margin is a design-canvas value, so the compact 1024-wide
 // canvas scales it with the content instead of leaving the brand inset from
 // the greeting and cards below it.
 func headerBrandX() int32 {

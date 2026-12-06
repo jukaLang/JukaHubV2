@@ -244,27 +244,52 @@ func TestPlaceholderKeepsItsParagraphSpacing(t *testing.T) {
 // no box is reserved, but the form is still explained — the sentence and a way
 // forward stand where the mount was.
 func TestInvisibleWidgetGetsANoteAndNoBox(t *testing.T) {
-	doc := parseWebPage(`<form><div class="cf-turnstile" data-sitekey="k" data-appearance="interaction-only"></div><button>Send</button></form>`,
-		"", "https://example.com/form")
-	if doc == nil {
-		t.Fatal("parseWebPage returned nil")
+	// The way forward a mount offers depends on where it is: a challenged
+	// search carries its words to DuckDuckGo Lite as one press, while an
+	// ordinary form has no search to carry and says the plain action instead
+	// (webCaptchaWayOut, webCaptchaPlainWayOut).
+	cases := []struct {
+		name     string
+		url      string
+		wantLink bool
+	}{
+		{"form", "https://example.com/form", false},
+		{"challenged-search", "https://duckduckgo.com/?q=passport+renewal", true},
 	}
-	note, link := false, false
-	for _, b := range doc.Blocks {
-		if b.Style.Height >= 60 && b.Style.Width >= 290 {
-			t.Fatalf("an invisible widget reserved a %.0fx%.0f box", b.Style.Width, b.Style.Height)
-		}
-		for _, run := range b.Runs {
-			if strings.Contains(run.Text, "cannot be completed inside this browser") {
-				note = true
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			doc := parseWebPage(`<form><div class="cf-turnstile" data-sitekey="k" data-appearance="interaction-only"></div><button>Send</button></form>`,
+				"", c.url)
+			if doc == nil {
+				t.Fatal("parseWebPage returned nil")
 			}
-			if run.Style.Href != "" && strings.Contains(run.Style.Href, "duckduckgo") {
-				link = true
+			note, link, wayOut := false, false, false
+			for _, b := range doc.Blocks {
+				if b.Style.Height >= 60 && b.Style.Width >= 290 {
+					t.Fatalf("an invisible widget reserved a %.0fx%.0f box", b.Style.Width, b.Style.Height)
+				}
+				for _, run := range b.Runs {
+					if strings.Contains(run.Text, "cannot be completed inside this browser") {
+						note = true
+					}
+					if strings.Contains(run.Text, webCaptchaPlainWayOut) {
+						wayOut = true
+					}
+					if run.Style.Href != "" && strings.Contains(run.Style.Href, "duckduckgo") {
+						link = true
+					}
+				}
 			}
-		}
-	}
-	if !note || !link {
-		t.Fatalf("the invisible widget's note is note=%v link=%v (blocks=%d)", note, link, len(doc.Blocks))
+			if !note {
+				t.Fatalf("the invisible widget's note is missing (blocks=%d)", len(doc.Blocks))
+			}
+			if c.wantLink && !link {
+				t.Fatalf("a challenged search got no DuckDuckGo way out (blocks=%d)", len(doc.Blocks))
+			}
+			if !c.wantLink && (link || !wayOut) {
+				t.Fatalf("an ordinary form got link=%v and the plain way out=%v, want the plain sentence alone", link, wayOut)
+			}
+		})
 	}
 }
 

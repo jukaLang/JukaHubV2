@@ -234,7 +234,7 @@ func xpackSyncScenes(config *Config) {
 }
 
 // xpackScaledScene copies a pack scene for the live config, scaled from the
-// 1280x720 it is authored at to the canvas in use (the Brick's is 960 wide).
+// 1280x720 it is authored at to the canvas in use (the Brick's is 1024 wide).
 // At startup the device profile has not been applied yet, so the copy stays at
 // design size and the profile scales it with every other scene.
 func xpackScaledScene(config *Config, sc SceneConfig) SceneConfig {

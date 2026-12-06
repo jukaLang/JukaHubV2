@@ -202,6 +202,10 @@ func wakeNotice(ev wakeEvent) {
 	// no supplicant to nudge and no request that died with it. Only a real
 	// suspend closes the pooled connections and gets the radio watched.
 	if ev.Suspend {
+		// A firmware sleep had no /sys/power/state call to park around, and
+		// its power press's timer may still be waiting out the rest of the
+		// delay: let the panel draw the wake's first frame now (panelpaint.go).
+		panelPaintWakeNotice()
 		// A Juka request that went out before the sleep is asked again once the
 		// network answers, instead of holding the queue until its timeout.
 		chatAICancelForWake()

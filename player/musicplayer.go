@@ -2062,7 +2062,7 @@ func renderMusicPlayer(renderer *sdl.Renderer, config *Config) {
 	// measured, not guessed: a fixed 124 px repeat button ellipsized
 	// "Repeat Off" (120 px at the 1280 type scale) to "Repeat O…". The fixed
 	// x offsets had a worse failure: they only ever fit the widest canvas, so
-	// on the Brick's 960 canvas Fav was drawn underneath the volume buttons and
+	// on the Brick's 1024 canvas Fav was drawn underneath the volume buttons and
 	// on an 800 px window it fell off the card. The modes now pack into the
 	// space really left of the volume cluster and wrap to a second line inside
 	// the card when they must, taking the height from the transport row first.

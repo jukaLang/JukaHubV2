@@ -134,6 +134,8 @@ struct DexFile {
 struct DexClass {
     char *name;
     char *superName;        /* NULL for java/lang/Object                      */
+    const char **ifaces;    /* names from the class_def's interfaces         */
+    int nifaces;
     DexFile *file;
     uint32_t staticValuesOff;
     DexMethod **methods;
@@ -561,6 +563,27 @@ static int parseDex(DexFile *f, uint8_t *data, size_t len) {
         c = findOrCreateClass(name, superName);
         if (!c) continue;
         c->inApk = 1;
+        {
+            /* A class's class_def lists the interfaces it implements after
+             * its superclass; a check-cast to one of them must succeed,
+             * which asked androidx's Activity to be a LifecycleOwner. */
+            uint32_t ifOff = rd32(p + 12);
+            if (ifOff && ifOff < len) {
+                const uint8_t *ip = h + ifOff;
+                uint32_t n = rd32(ip);
+                if (n < 256 && (size_t)ifOff + 4 + 2u * n <= len) {
+                    c->ifaces = (const char **)calloc(n, sizeof *c->ifaces);
+                    if (c->ifaces) {
+                        uint32_t k;
+                        for (k = 0; k < n; k++)
+                            c->ifaces[k] = classNameOf(dexType(f, rd16(ip + 4 + 2u * k)));
+                        c->nifaces = (int)n;
+                        if (getenv("ANDROIDRT_REG_DEBUG"))
+                            fprintf(stderr, "IF %s %u\n", name, (unsigned)n);
+                    }
+                }
+            }
+        }
         c->file = f;
         c->staticValuesOff = rd32(p + 28);
         if (rd32(p + 24)) classDataParse(f, c, rd32(p + 24));
@@ -1061,7 +1084,10 @@ static int findHandler(Frame *f, void *env, void *ex) {
          * the typed ones must be tried first. */
         n = size < 0 ? (size == INT32_MIN ? 0 : -size) : size;
         for (k = 0; k < n && p < end; k++) {
-            int32_t typeIdx = sleb(&p, end);
+            /* encoded_type_addr_pair: the type index is uleb128 (a sleb128
+             * read turns every index above 63 into a negative one) and the
+             * address is the handler's bytecode address in code units. */
+            int32_t typeIdx = (int32_t)uleb(&p, end);
             uint32_t addr = uleb(&p, end);
             if (typeInstantiated(env, ex, file, typeIdx)) return (int)addr;
         }
@@ -1228,8 +1254,11 @@ static int invokeDex(Frame *f, void *env, int kind, uint32_t midx, const uint16_
     char ret;
     if (!f->m->file || midx >= f->m->file->nmethods) return -1;
     dm = &f->m->file->methods[midx];
-    snprintf(g_trace[g_traceN++ % DEX_TRACE_RING], sizeof g_trace[0], "%s.%s%s",
-             dm->cls ? dm->cls : "?", dm->name ? dm->name : "?", dm->sig ? dm->sig : "?");
+    /* Caller and callee both: the callee alone loses which method made the
+     * call, which is what a failure inside a framework method needs. */
+    snprintf(g_trace[g_traceN++ % DEX_TRACE_RING], sizeof g_trace[0], "%s.%s -> %s.%s%s",
+             f->m->owner ? f->m->owner->name : "?", f->m->name, dm->cls ? dm->cls : "?",
+             dm->name ? dm->name : "?", dm->sig ? dm->sig : "?");
     memset(a, 0, sizeof a);
     /* The opcode settles staticness for a framework method: its method_id has
      * no access flags, so dm->isStatic is only known for the APK's own
@@ -1249,7 +1278,14 @@ static int invokeDex(Frame *f, void *env, int kind, uint32_t midx, const uint16_
          * declared parameters, so it must not also sit in a[0]. */
         obj = (void *)(uintptr_t)f->r[regs[ri++]];
         if (!obj) {
-            throwNew(env, "java/lang/NullPointerException", dm->name);
+            {
+                /* Name the class and method whose receiver was null; the
+                 * bare method name said nothing about the object. */
+                char why[320];
+                snprintf(why, sizeof why, "%s on a null receiver (%s.%s%s)", dm->name,
+                         dm->cls ? dm->cls : "?", dm->name, dm->sig);
+                throwNew(env, "java/lang/NullPointerException", why);
+            }
             return -1;
         }
     }
@@ -2240,6 +2276,15 @@ static int invokeCustom(Frame *f, void *env, uint32_t index, const uint16_t *reg
 }
 
 /* kind: 0 virtual, 1 nonvirtual (direct/super), 2 static */
+/* A register operand the method does not have: the message names the
+ * method, the opcode and the pc, so the failing instruction of an APK
+ * can be found from the log instead of guessed. */
+static void badRegister(void *env, DexMethod *m, uint8_t op, uint32_t pc0) {
+    char msg[220];
+    snprintf(msg, sizeof msg, "register operand outside the method: %s.%s%s op 0x%02x at %u with %d registers",
+             m->owner ? m->owner->name : "?", m->name, m->sig, op, pc0, (int)m->registers);
+    throwNew(env, "java/lang/VerifyError", msg);
+}
 static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJValue *args, ApakJValue *out) {
     Frame f;
     const uint16_t *cu;
@@ -2329,13 +2374,13 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 R(A) = (uint32_t)R(B);
                 NEXT(1);
                 break;
-            case 0x02: /* move/from16 */
-                if (cu[pc0 + 1] >= m->registers) goto bad_register;
-                R(A) = (uint32_t)R(cu[pc0 + 1]);
+            case 0x02: /* move/from16 (22x: the destination is 8 bits, the source 16) */
+                if (cu[pc0 + 1] >= m->registers) { badRegister(env, m, op, pc0); goto bad_register; }
+                R(u0 >> 8) = (uint32_t)R(cu[pc0 + 1]);
                 NEXT(2);
                 break;
             case 0x03: /* move/16 */
-                if (cu[pc0 + 1] >= m->registers || cu[pc0 + 2] >= m->registers) goto bad_register;
+                if (cu[pc0 + 1] >= m->registers || cu[pc0 + 2] >= m->registers) { badRegister(env, m, op, pc0); goto bad_register; }
                 R(cu[pc0 + 1]) = (uint32_t)R(cu[pc0 + 2]);
                 NEXT(3);
                 break;
@@ -2346,7 +2391,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 break;
             case 0x05: {
                 uint32_t a = u0 >> 8, b = cu[pc0 + 1];
-                if (b + 1 >= m->registers) goto bad_register;
+                if (b + 1 >= m->registers) { badRegister(env, m, op, pc0); goto bad_register; }
                 R(a) = R(b);
                 R(a + 1) = R(b + 1);
                 NEXT(2);
@@ -2354,7 +2399,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
             }
             case 0x06: {
                 uint32_t a = cu[pc0 + 1], b = cu[pc0 + 2];
-                if (a + 1 >= m->registers || b + 1 >= m->registers) goto bad_register;
+                if (a + 1 >= m->registers || b + 1 >= m->registers) { badRegister(env, m, op, pc0); goto bad_register; }
                 R(a) = R(b);
                 R(a + 1) = R(b + 1);
                 NEXT(3);
@@ -2365,12 +2410,12 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 NEXT(1);
                 break;
             case 0x08: /* move-object/from16 */
-                if (cu[pc0 + 1] >= m->registers) goto bad_register;
+                if (cu[pc0 + 1] >= m->registers) { badRegister(env, m, op, pc0); goto bad_register; }
                 R(A) = R(cu[pc0 + 1]);
                 NEXT(2);
                 break;
             case 0x09: /* move-object/16 */
-                if (cu[pc0 + 1] >= m->registers || cu[pc0 + 2] >= m->registers) goto bad_register;
+                if (cu[pc0 + 1] >= m->registers || cu[pc0 + 2] >= m->registers) { badRegister(env, m, op, pc0); goto bad_register; }
                 R(cu[pc0 + 1]) = R(cu[pc0 + 2]);
                 NEXT(3);
                 break;
@@ -2482,6 +2527,10 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     if (o && n) {
                         void *c = jcFind(env, n);
                         if (c && !jniIsA(env, o, c)) {
+                            if (getenv("ANDROIDRT_REG_DEBUG"))
+                                fprintf(stderr, "CAST obj=%s target=%s in %s.%s\n",
+                                        apak_jniClassName(apak_jniClassOf((ApakJObject *)o)),
+                                        n, m->cls ? m->cls : "?", m->name ? m->name : "?");
                             throwNew(env, "java/lang/ClassCastException", n);
                             if (handlePending(&f, env) < 0) goto done;
                             break;
@@ -2534,7 +2583,17 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     continue;
                 }
                 c = jcFind(env, n);
-                R(u0 >> 8) = c ? (uint64_t)(uintptr_t)JFF(env, J_AllocObject, FnAlloc, env, c) : 0;
+                if (!c) {
+                    /* A class nothing registered would otherwise become a
+                     * null instance whose <init> faults two steps later;
+                     * name the class that is missing instead. */
+                    char why[320];
+                    snprintf(why, sizeof why, "no class %s for new-instance", n);
+                    throwNew(env, "java/lang/NoClassDefFoundError", why);
+                    if (handlePending(&f, env) < 0) goto done;
+                    continue;
+                }
+                R(u0 >> 8) = (uint64_t)(uintptr_t)JFF(env, J_AllocObject, FnAlloc, env, c);
                 NEXT(2);
                 break;
             }
@@ -2552,9 +2611,14 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 NEXT(2);
                 break;
             }
-            case 0x24: /* filled-new-array */
-            case 0x25: { /* filled-new-array/range */
-                const char *d = dexType(m->file, cu[pc0 + (op == 0x24 ? 1 : 2)]);
+            case 0x24: /* filled-new-array (35c) */
+            case 0x25: { /* filled-new-array/range (3rc) */
+                /* Both forms put the type index in the first unit after the
+                 * opcode. 3rc's second unit is the first register: reading it
+                 * as the type made the register check fire on a type index
+                 * (VerifyError in androidx's drawable manager constructor)
+                 * and filled the array from the wrong type's slot. */
+                const char *d = dexType(m->file, cu[pc0 + 1]);
                 void *arr;
                 int count, first, k, elems, wide;
                 int regs[5];
@@ -2564,12 +2628,22 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     regs[1] = (cu[pc0 + 2] >> 4) & 0xf;
                     regs[2] = (cu[pc0 + 2] >> 8) & 0xf;
                     regs[3] = (cu[pc0 + 2] >> 12) & 0xf;
-                    regs[4] = (int)((u0 >> 8) & 0xf);
-                    first = 0;
-                } else {
+                    					regs[4] = (int)((u0 >> 8) & 0xf);
+					first = 0;
+					/* 35c names its registers in nibbles, so the /range
+					 * bound check below never covered this form: a count
+					 * with a register past the frame read outside it. */
+					if (count > 5) {
+						throwNew(env, "java/lang/VerifyError", "filled-new-array count");
+						if (handlePending(&f, env) < 0) goto done;
+						continue;
+					}
+					for (k = 0; k < count; k++)
+						if ((uint32_t)regs[k] >= m->registers) { badRegister(env, m, op, pc0); goto bad_register; }
+				} else {
                     count = (int)(u0 >> 8);
-                    first = cu[pc0 + 1];
-                    if ((uint32_t)(first + count) > m->registers) goto bad_register;
+                    first = cu[pc0 + 2];
+                    if ((uint32_t)(first + count) > m->registers) { badRegister(env, m, op, pc0); goto bad_register; }
                 }
                 /* The 35c form has four register nibbles plus G, so at most
                  * five words. The /range form carries an 8-bit count and may
@@ -2619,16 +2693,21 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 void *arr = OBJ(a);
                 uint16_t width;
                 uint32_t size, k;
+                int64_t at;
                 int32_t len = 0;
                 char et = 0;
                 void *data;
-                if (off < 0 || (uint32_t)off > m->insnsSize - pc0 ||
-                    (uint32_t)off + 8u > m->insnsSize - pc0) {
+                at = (int64_t)pc0 + off;
+                /* The header is 8 bytes, so four code units; the data size
+                 * is in bytes while insnsSize counts code units. Comparing
+                 * either as eight code units refused every payload that sat
+                 * near the end of its method, which is where dx puts them. */
+                if (at < 0 || at + 4 > (int64_t)m->insnsSize) {
                     throwNew(env, "java/lang/VerifyError", "fill-array-data offset");
                     if (handlePending(&f, env) < 0) goto done;
                     continue;
                 }
-                pay = (const uint8_t *)(cu + pc0 + off);
+                pay = (const uint8_t *)(cu + at);
                 if (rd16(pay) != 0x0300) {
                     throwNew(env, "java/lang/VerifyError", "fill-array-data payload");
                     if (handlePending(&f, env) < 0) goto done;
@@ -2637,7 +2716,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 width = rd16(pay + 2);
                 size = rd32(pay + 4);
                 if (width == 0 || width > 8 ||
-                    (uint64_t)size * width + 8u > (uint64_t)(m->insnsSize - pc0 - (uint32_t)off)) {
+                    (uint64_t)size * width + 8u > (uint64_t)(m->insnsSize - (uint32_t)at) * 2u) {
                     throwNew(env, "java/lang/VerifyError", "fill-array-data payload size");
                     if (handlePending(&f, env) < 0) goto done;
                     continue;
@@ -2991,11 +3070,11 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
             case 0x74: case 0x75: case 0x76: case 0x77: case 0x78: { /* invoke-* 3rc */
                 int kind = (op == 0x74 || op == 0x78) ? 0 : (op == 0x75 ? 1 : (op == 0x76 ? 1 : 2));
                 int count = (int)(u0 >> 8);
-                uint16_t first = cu[pc0 + 1];
-                uint32_t midx = cu[pc0 + 2];
+                uint32_t midx = cu[pc0 + 1];
+                uint16_t first = cu[pc0 + 2];
                 uint16_t regs[256];
                 int i2;
-                if ((uint32_t)(first + count) > m->registers) goto bad_register;
+                if ((uint32_t)(first + count) > m->registers) { badRegister(env, m, op, pc0); goto bad_register; }
                 for (i2 = 0; i2 < count; i2++) regs[i2] = (uint16_t)(first + i2);
                 if (invokeDex(&f, env, kind, midx, regs, count) != 0) {
                     int h = handlePending(&f, env);
@@ -3029,12 +3108,12 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                         continue;
                     }
                     for (k = 0; k < count; k++)
-                        if (regs[k] >= m->registers) goto bad_register;
+                        if (regs[k] >= m->registers) { badRegister(env, m, op, pc0); goto bad_register; }
                 } else { /* /range: AA argument words from CCCC */
                     count = (int)(u0 >> 8);
                     first = (int)cu[pc0 + 2];
                     if ((uint32_t)(first + count) > m->registers || count > (int)(sizeof regs / sizeof regs[0]))
-                        goto bad_register;
+                        { badRegister(env, m, op, pc0); goto bad_register; }
                     for (k = 0; k < count; k++) regs[k] = (uint16_t)(first + k);
                 }
                 if (invokeCustom(&f, env, csidx, regs, count) != 0) {
@@ -3069,7 +3148,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
             case 0x81: SETW(A, (int64_t)(int32_t)I32(B)); NEXT(1); break;
             case 0x82: R(A) = f32bits((float)(int32_t)I32(B)); NEXT(1); break;
             case 0x83: SETW(A, f64bits((double)(int32_t)I32(B))); NEXT(1); break;
-            case 0x84: R(A) = (uint32_t)(int32_t)(int8_t)I32(B); NEXT(1); break;
+            case 0x84: R(A) = (uint32_t)I32(B); NEXT(1); break;   /* long-to-int: the low 32 bits (int-to-byte is 0x8d) */
             case 0x85: R(A) = f32bits((float)(int64_t)WIDE(B)); NEXT(1); break;
             case 0x86: SETW(A, f64bits((double)(int64_t)WIDE(B))); NEXT(1); break;
             case 0x87:
@@ -3120,7 +3199,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     case 0x95: R(a) = (uint32_t)(x & y); break;
                     case 0x96: R(a) = (uint32_t)(x | y); break;
                     case 0x97: R(a) = (uint32_t)(x ^ y); break;
-                    case 0x98: R(a) = (uint32_t)(x << (y & 31)); break;
+                    case 0x98: R(a) = ((uint32_t)x << (y & 31)); break;
                     case 0x99: R(a) = (uint32_t)(x >> (y & 31)); break;
                     case 0x9a: R(a) = (uint32_t)x >> (y & 31); break;
                 }
@@ -3155,7 +3234,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     case 0xa0: SETW(a, (uint64_t)(x & y)); break;
                     case 0xa1: SETW(a, (uint64_t)(x | y)); break;
                     case 0xa2: SETW(a, (uint64_t)(x ^ y)); break;
-                    case 0xa3: SETW(a, (uint64_t)(x << (y & 63))); break;
+                    case 0xa3: SETW(a, ((uint64_t)x << (y & 63))); break;
                     case 0xa4: SETW(a, (uint64_t)(x >> (y & 63))); break;
                     case 0xa5: SETW(a, ((uint64_t)x) >> (y & 63)); break;
                 }
@@ -3206,7 +3285,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     case 0xb5: R(A) = (uint32_t)(x & y); break;
                     case 0xb6: R(A) = (uint32_t)(x | y); break;
                     case 0xb7: R(A) = (uint32_t)(x ^ y); break;
-                    case 0xb8: R(A) = (uint32_t)(x << (y & 31)); break;
+                    case 0xb8: R(A) = ((uint32_t)x << (y & 31)); break;
                     case 0xb9: R(A) = (uint32_t)(x >> (y & 31)); break;
                     case 0xba: R(A) = (uint32_t)x >> (y & 31); break;
                 }
@@ -3231,7 +3310,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     case 0xc0: SETW(A, (uint64_t)(x & y)); break;
                     case 0xc1: SETW(A, (uint64_t)(x | y)); break;
                     case 0xc2: SETW(A, (uint64_t)(x ^ y)); break;
-                    case 0xc3: SETW(A, (uint64_t)(x << (y & 63))); break;
+                    case 0xc3: SETW(A, ((uint64_t)x << (y & 63))); break;
                     case 0xc4: SETW(A, (uint64_t)(x >> (y & 63))); break;
                     case 0xc5: SETW(A, ((uint64_t)x) >> (y & 63)); break;
                 }
@@ -3287,7 +3366,12 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
             case 0xd8: case 0xd9: case 0xda: case 0xdb: case 0xdc: case 0xdd: case 0xde: case 0xdf: case 0xe0:
             case 0xe1: case 0xe2: { /* lit8 */
                 uint32_t a = A;
-                int32_t x = (int32_t)I32(B), y = (int8_t)(cu[pc0 + 1] & 0xff);
+                /* 22b's second unit is CC|BB: the literal is its high byte and
+                 * the source register its low byte. Reading the source out of
+                 * unit0's nibble (which holds the destination) and the literal
+                 * out of BB made every add-int/lit8 compute a garbage value. */
+                int32_t x = (int32_t)I32(cu[pc0 + 1] & 0xff);
+                int32_t y = (int8_t)(cu[pc0 + 1] >> 8);
                 switch (op) {
                     case 0xd8: R(a) = (uint32_t)(x + y); break;
                     case 0xd9: R(a) = (uint32_t)(y - x); break;
@@ -3303,7 +3387,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     case 0xdd: R(a) = (uint32_t)(x & y); break;
                     case 0xde: R(a) = (uint32_t)(x | y); break;
                     case 0xdf: R(a) = (uint32_t)(x ^ y); break;
-                    case 0xe0: R(a) = (uint32_t)(x << (y & 31)); break;
+                    case 0xe0: R(a) = ((uint32_t)x << (y & 31)); break;
                     case 0xe1: R(a) = (uint32_t)(x >> (y & 31)); break;
                     case 0xe2: R(a) = (uint32_t)x >> (y & 31); break;
                 }
@@ -3328,7 +3412,6 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
     rc = -1;
     goto done;
 bad_register:
-    throwNew(env, "java/lang/VerifyError", "register operand outside the method");
     rc = -1;
 done:
     if (lf) localFramePop(env, (!excCheck(env) && m->ret == 'L') ? out->l : NULL);
@@ -3627,4 +3710,11 @@ void apak_dexvmFree(void) {
         }
         g_nameBuckets[i] = NULL;
     }
+}
+
+int apak_dexClassIfaces(const char *name, const char ***out) {
+    DexClass *c = name ? findClassModel(name) : NULL;
+    if (!c || !out) return 0;
+    *out = c->ifaces;
+    return c->nifaces;
 }

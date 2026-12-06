@@ -1560,6 +1560,12 @@ type webFloat struct {
 	Backgrounds []webBackgroundPaint
 	Images      []webImagePos
 	Videos      []webVideoPos
+	// GroupOpacity is the element's own opacity when it establishes a
+	// compositing group: the layer's subtree is painted at full opacity into
+	// a render target and the target is composited once with this alpha,
+	// instead of baking the alpha into every descendant primitive.
+	HasGroupOpacity bool
+	GroupOpacity    float64
 	// Phase picks the paint pass (webLayerAbove, webLayerUnder, …) and Key
 	// orders the layer within it, the way stacking contexts nest.
 	Phase uint8

@@ -1490,7 +1490,7 @@ func (l *webLayouter) layoutPlaceholder(b webBlock, padX, contentW int32) {
 	if x < padX {
 		x = padX
 	}
-	y := int32(len(layout.Rows)) * rowH
+	y := l.baseY + int32(len(layout.Rows))*rowH
 	if !b.Style.Invisible {
 		if b.HasBg {
 			layout.Rects = append(layout.Rects, webRect{Rect: sdl.Rect{X: x, Y: y, W: w, H: h}, Color: b.Background, Z: b.ZIndex})

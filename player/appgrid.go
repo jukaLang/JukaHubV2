@@ -180,7 +180,7 @@ func homeAppIsBuiltin(entry FileEntry) bool {
 }
 
 // appJukaBadgeSize is the type size of the Juka badge on a launcher tile: the
-// smallest size that still reads on the compact 960-wide canvas once
+// smallest size that still reads on the compact 1024-wide canvas once
 // uiScaleFontSize has scaled it down.
 const appJukaBadgeSize = 13
 

@@ -100,10 +100,11 @@ func TestPS2KeepsADitheringThePlayerChose(t *testing.T) {
 	}
 }
 
-func TestDolphinFastestEmitsEFBFormatChangesOff(t *testing.T) {
+func TestDolphinFastestLeavesEFBFormatChangesAlone(t *testing.T) {
 	table := dolphinSpeedTable(dolphinSpeedFastest)
-	// A file at Dolphin's own defaults: format changes on, VI Skip off.
-	const defaults = "dolphin_efb_emulate_format_changes = \"enabled\"\n" +
+	// A file at Dolphin's own defaults: format changes off (the core's own
+	// default), VI Skip off.
+	const defaults = "dolphin_efb_emulate_format_changes = \"disabled\"\n" +
 		"dolphin_vi_skip = \"disabled\"\n"
 	values, kept := dolphinSpeedValues(defaults, table)
 	if len(kept) != 0 {
@@ -114,7 +115,7 @@ func TestDolphinFastestEmitsEFBFormatChangesOff(t *testing.T) {
 		t.Fatalf("Fastest changed nothing in a file at Dolphin's defaults")
 	}
 	if !strings.Contains(text, `dolphin_efb_emulate_format_changes = "disabled"`) {
-		t.Errorf("the options text has no EFB format changes off:\n%s", text)
+		t.Errorf("the options text flipped EFB format changes:\n%s", text)
 	}
 	if !strings.Contains(text, `dolphin_vi_skip = "enabled"`) {
 		t.Errorf("the options text has no VI Skip on:\n%s", text)
@@ -126,6 +127,13 @@ func TestDolphinFastestEmitsEFBFormatChangesOff(t *testing.T) {
 	if got := dolphinSpeedOptValue(again, "dolphin_efb_emulate_format_changes"); got != "disabled" {
 		t.Fatalf("a file already off became %q, want disabled", got)
 	}
+	// Dolphin's default is already off, so an "enabled" is a player's choice
+	// (a game whose effect needs format-change emulation); the level has no
+	// trade to take there and leaves it.
+	playerChoice, _ := dolphinSpeedValues("dolphin_efb_emulate_format_changes = \"enabled\"\n", table)
+	if got := dolphinSpeedOptValue(playerChoice, "dolphin_efb_emulate_format_changes"); got != "" {
+		t.Fatalf("Fastest wrote a player's format-change setting as %q", got)
+	}
 	// Fast promises to change no game's picture: it writes neither.
 	for _, o := range dolphinSpeedTable(dolphinSpeedFast) {
 		if o.Key == "dolphin_efb_emulate_format_changes" || o.Key == "dolphin_disable_fog" {
@@ -134,9 +142,10 @@ func TestDolphinFastestEmitsEFBFormatChangesOff(t *testing.T) {
 	}
 }
 
-// The two trades are Fastest's alone. Every other level — Fast, the emulators'
-// own settings, Auto — leaves the generated options text without either key,
-// so a player who picked one of them keeps the picture the core would draw.
+// The picture trades are Fastest's alone. Every other level — Fast, the
+// emulators' own settings, Auto — leaves the generated options text without
+// either key, so a player who picked one of them keeps the picture the core
+// would draw (the format-change line here is a player's own, and stays).
 func TestOnlyFastestCarriesThePictureTrades(t *testing.T) {
 	const dolphinDefaults = "dolphin_efb_emulate_format_changes = \"enabled\"\n" +
 		"dolphin_vi_skip = \"disabled\"\n"

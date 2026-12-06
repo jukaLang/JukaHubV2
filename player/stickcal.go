@@ -617,6 +617,8 @@ func stickCalSettingsRows() []setRow {
 	out := make([]setRow, 0, len(rows)+3)
 	out = append(out, rows[0])
 	out = append(out, vcursorModeSettingsRows()...)
+	// The pointer's own icon and colour (cursoricons.go).
+	out = append(out, cursorSettingsRows()...)
 	// "In-game menu": Select + L2 over a game (gamemenu.go), a handheld's row.
 	out = append(out, gameMenuSettingsRow())
 	// "In-game menu entries": which rows it shows (gamemenu_entries.go).

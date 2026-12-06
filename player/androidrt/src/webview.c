@@ -54,6 +54,9 @@ struct ApakWebView {
     char histUrl[WV_HISTORY][WV_URL_MAX];
     int histLen;
     int histAt; /* index of the current entry; -1 when empty */
+
+    /* The app's client (setWebViewClient), which hears what happens. */
+    ApakWebViewClient client;
 };
 
 static char g_dir[512];
@@ -104,6 +107,32 @@ void apak_wvFree(ApakWebView *wv) {
     free(wv);
 }
 
+void apak_wvSetClient(ApakWebView *wv, const ApakWebViewClient *client) {
+    if (!wv) return;
+    if (client) wv->client = *client;
+    else memset(&wv->client, 0, sizeof wv->client);
+}
+
+/* The address a page is known by: its URL, or the base URL of markup an app
+ * loaded (about:blank when it named none). */
+static const char *wvPageUrl(ApakWebView *wv) {
+    if (wv->hasHtml) return wv->base[0] ? wv->base : "about:blank";
+    return wv->url;
+}
+
+static void wvFireStarted(ApakWebView *wv, const char *url) {
+    if (wv->client.onPageStarted) wv->client.onPageStarted(wv->client.user, wv, url);
+}
+
+static void wvFireFinished(ApakWebView *wv) {
+    if (wv->client.onPageFinished) wv->client.onPageFinished(wv->client.user, wv, wvPageUrl(wv));
+}
+
+static void wvFireError(ApakWebView *wv, int code) {
+    if (wv->client.onReceivedError)
+        wv->client.onReceivedError(wv->client.user, wv, code, wv->error, wvPageUrl(wv));
+}
+
 static void wvHistoryPush(ApakWebView *wv, const char *url) {
     int i;
     if (!wv || !url || !*url) return;
@@ -123,6 +152,13 @@ static void wvHistoryPush(ApakWebView *wv, const char *url) {
 
 void apak_wvLoadUrl(ApakWebView *wv, const char *url) {
     if (!wv) return;
+    /* Android asks the client before a navigation. A true answer leaves the
+     * page as it is: nothing is written, so the request, address, scroll,
+     * history and onPageStarted all stay where they were. An empty address
+     * is not a navigation, so it is not what the client is asked about. */
+    if (url && *url && wv->client.shouldOverrideUrlLoading &&
+        wv->client.shouldOverrideUrlLoading(wv->client.user, wv, url))
+        return;
     wv->hasHtml = 0;
     wv->html[0] = '\0';
     wv->scroll = 0;
@@ -139,6 +175,7 @@ void apak_wvLoadUrl(ApakWebView *wv, const char *url) {
     wvHistoryPush(wv, url);
     wv->fresh = 1;
     wv->dirty = 1;
+    wvFireStarted(wv, url);
 }
 
 void apak_wvLoadData(ApakWebView *wv, const char *html, const char *baseUrl) {
@@ -164,6 +201,7 @@ void apak_wvLoadData(ApakWebView *wv, const char *html, const char *baseUrl) {
     }
     wv->fresh = 1;
     wv->dirty = 1;
+    wvFireStarted(wv, wvPageUrl(wv));
 }
 
 const char *apak_wvUrl(ApakWebView *wv) { return wv && wv->url[0] ? wv->url : NULL; }
@@ -184,6 +222,7 @@ void apak_wvGoBack(ApakWebView *wv) {
     snprintf(wv->url, sizeof wv->url, "%s", wv->histUrl[wv->histAt]);
     wv->fresh = 1;
     wv->dirty = 1;
+    wvFireStarted(wv, wv->url);
 }
 
 void apak_wvGoForward(ApakWebView *wv) {
@@ -195,6 +234,7 @@ void apak_wvGoForward(ApakWebView *wv) {
     snprintf(wv->url, sizeof wv->url, "%s", wv->histUrl[wv->histAt]);
     wv->fresh = 1;
     wv->dirty = 1;
+    wvFireStarted(wv, wv->url);
 }
 
 void apak_wvReload(ApakWebView *wv) {
@@ -202,6 +242,7 @@ void apak_wvReload(ApakWebView *wv) {
     wv->stopped = 0;
     wv->fresh = 1; /* a reload asks the server again */
     wv->dirty = 1; /* a reload keeps the address, scroll and history */
+    wvFireStarted(wv, wvPageUrl(wv));
 }
 
 void apak_wvStop(ApakWebView *wv) {
@@ -335,7 +376,10 @@ static int wvReadFrame(ApakWebView *wv) {
         snprintf(wv->title, sizeof wv->title, "%s", n > 0 ? title : "");
     }
     if (code != 0) {
-        /* A failed page: keep the reason and a frame of pure paper. */
+        /* A failed page: keep the reason and a frame of paper. The app's
+         * client hears the frame's own code (1 the host could not fetch the
+         * page, 2 the document was too big), the Browser's reason and the
+         * page's address, and the page still finishes so nothing waits. */
         wv->status = code;
         snprintf(wv->error, sizeof wv->error, "%s", wv->title[0] ? wv->title : "the page could not be rendered");
         free(wv->px);
@@ -347,6 +391,8 @@ static int wvReadFrame(ApakWebView *wv) {
         wv->consumed = wv->serial;
         wv->pending = 0;
         wv->dirty = 0;
+        wvFireError(wv, code);
+        wvFireFinished(wv);
         return 1;
     }
     need = (size_t)w * (size_t)h;
@@ -370,6 +416,7 @@ static int wvReadFrame(ApakWebView *wv) {
     wv->consumed = wv->serial;
     wv->pending = 0;
     wv->dirty = 0;
+    wvFireFinished(wv);
     return 1;
 }
 

@@ -490,8 +490,9 @@ func bugrepClockWrong(now time.Time) bool {
 // clock-wrong and was retried for ever instead of retiring after a month.
 var bugrepPlausibleFloor = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// bugrepCAPaths are certificate bundles used when the system store is empty:
-// one shipped next to the app first, then the usual firmware locations.
+// bugrepCAPaths are certificate bundles appended to the system pool: one
+// shipped next to the app first, then the usual firmware locations. Appending
+// rather than replacing matters on a firmware whose own store is partial.
 func bugrepCAPaths() []string {
 	var out []string
 	if dir := exeDir(); dir != "" {
@@ -515,23 +516,63 @@ var bugrepCAs struct {
 	pool *x509.CertPool
 }
 
-// bugrepRootCAs returns a pool to verify the collector with, or nil to use the
-// system store as-is. It only builds its own pool when the system store is
-// empty, which is the case on firmwares without a CA bundle.
+// bugrepRootCAsFrom completes a system pool with every readable bundle in
+// paths and returns the result, or nil when there is no root at all. The
+// system store is cloned, never mutated: Go may hand back a shared pool.
+// Bundles are appended even when the system store already has roots, because
+// a firmware can ship a partial or stale store next to a good card bundle —
+// the case that still failed on a Brick after the old empty-store-only
+// fallback. Appending can only add trust, never remove it.
+func bugrepRootCAsFrom(system *x509.CertPool, paths []string) *x509.CertPool {
+	pool := x509.NewCertPool()
+	if system != nil {
+		pool = system.Clone()
+	}
+	for _, p := range paths {
+		if data, err := os.ReadFile(p); err == nil {
+			pool.AppendCertsFromPEM(data)
+		}
+	}
+	if pool.Equal(x509.NewCertPool()) {
+		return nil
+	}
+	return pool
+}
+
+// bugrepRootCAs returns a pool to verify downloads, reports and the shared
+// clients with, or nil when this firmware has no roots at all. It is built
+// once per run: adding a bundle while JukaHub is open takes a restart.
 func bugrepRootCAs() *x509.CertPool {
 	bugrepCAs.once.Do(func() {
-		if pool, err := x509.SystemCertPool(); err == nil && pool != nil && !pool.Equal(x509.NewCertPool()) {
-			return
+		system, err := x509.SystemCertPool()
+		if err != nil {
+			system = nil
 		}
-		pool := x509.NewCertPool()
-		for _, p := range bugrepCAPaths() {
-			if data, err := os.ReadFile(p); err == nil && pool.AppendCertsFromPEM(data) {
-				bugrepCAs.pool = pool
-				return
-			}
-		}
+		bugrepCAs.pool = bugrepRootCAsFrom(system, bugrepCAPaths())
 	})
 	return bugrepCAs.pool
+}
+
+// firmwareRootTransport is the one transport the app's download clients share:
+// a clone of Go's default transport that, when this firmware offers roots,
+// verifies against them (bugrepRootCAs). It returns nil when the host has
+// replaced DefaultTransport. It is built once and shared so every
+// &http.Client{Transport: ytTransport()} call reuses one connection pool
+// instead of cloning (and leaking idle connections) per request.
+func firmwareRootTransport() *http.Transport { return firmwareRootTransportOnce() }
+
+var firmwareRootTransportOnce = sync.OnceValue(buildFirmwareRootTransport)
+
+func buildFirmwareRootTransport() *http.Transport {
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil
+	}
+	tr := base.Clone()
+	if pool := bugrepRootCAs(); pool != nil {
+		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	}
+	return tr
 }
 
 // bugrepHTTPClient is the client reports are sent with. Reports are rare, so

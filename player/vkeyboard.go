@@ -40,6 +40,9 @@ type vkLayerKind int
 const (
 	vkLayerLetters vkLayerKind = iota
 	vkLayerSymbols
+	// vkLayerEmoji is R1's third layer: the emoticons and symbols the
+	// interface font can actually draw (fonts.go turns a real emoji into "…").
+	vkLayerEmoji
 )
 
 // vkTargetKind names the buffer the keyboard writes into. A single explicit
@@ -222,7 +225,7 @@ func vkRows() [][]string {
 	}
 	layout := vkCurrentLayout()
 	bottom := []string{"123"}
-	if vkLayer == vkLayerSymbols {
+	if vkLayer != vkLayerLetters {
 		bottom[0] = "ABC"
 	}
 	// The globe joins the bottom row once there is a second language to
@@ -233,6 +236,20 @@ func vkRows() [][]string {
 	bottom = append(bottom, ",", "SPACE", ".", action)
 	if chat {
 		bottom = append(bottom, "ASK_AI")
+	}
+
+	// R1's third layer: faces and symbols typed as text. Inter has no emoji
+	// glyphs (fonts.go draws every emoji as "…"), so the layer offers the
+	// emoticons and the few symbols the interface font draws; each key types
+	// exactly the text it shows. BACK ends the last row, as on the letters.
+	if vkLayer == vkLayerEmoji {
+		return [][]string{
+			{"♥", "★", "☀", "❤", ":)", ":D", ";)", ":P", ":O", ":("},
+			{"<3", ":*", "xD", ":3", ":/", ":|", "=)", "8)", "^_^", "-_-"},
+			{":'(", "T_T", "o_O", "D:", ":S", ":$", ":@", ":X", ">_>", "<_<"},
+			{"o/", "\\o/", ":v", "^^", ":')", "=D", ":9", ":^)", "B)", "BACK"},
+			bottom,
+		}
 	}
 
 	digits := []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"}
@@ -779,7 +796,7 @@ func vkHandlePointerDown(mx, my int32, source vkHoldSource, config *Config) bool
 		vkFlashPressedRect(vkGeom.tools[t])
 		if tool == vkToolGlobe {
 			vkGlobeAction(source, vkGeom.tools[t], config)
-		} else if vkToolEnabled(tool) {
+		} else if vkToolPressable(tool) {
 			vkActivateTool(tool, config)
 		}
 		return !virtualKeyboardActive
@@ -2311,7 +2328,7 @@ func vkActivateFocused(config *Config) {
 		t := vkTool(vkZoneIndex)
 		if t >= 0 && t < vkToolCount {
 			vkFlashPressedRect(vkGeom.tools[t])
-			if vkToolEnabled(t) {
+			if vkToolPressable(t) {
 				vkActivateTool(t, config)
 			}
 		}
@@ -2334,8 +2351,11 @@ func vkActivateFocused(config *Config) {
 	switch key {
 	case "⇧":
 		toggleKeyboardCase()
-	case "123", "ABC":
+	case "123":
 		vkToggleLayer()
+	case "ABC":
+		// ABC always goes back to the letters, whichever layer it is on.
+		vkSetLayer(vkLayerLetters)
 	case "GLOBE":
 		vkGlobePressed(config)
 	case "BACK":
@@ -2443,9 +2463,9 @@ func vkHoverFromPointer() int {
 //	B / Back   close (an open popup or a recording first)
 //	Start      send / submit: Send in chat, the field's action key elsewhere
 //	X          delete (hold to repeat)
-//	Y          submit (Ask AI in chat)
+//	Y          space
 //	L1         Shift (twice quickly: caps lock)
-//	R1         letters / symbols; with L1 held: next language
+//	R1         letters / numbers / emoji; with L1 held: next language
 //	L1 + X/Y   copy / paste
 func vkHandleControllerButton(button uint8, config *Config) bool {
 	vkSyncSession()
@@ -2524,9 +2544,14 @@ func vkHandleControllerButton(button uint8, config *Config) bool {
 			vkToggleLayer()
 		}
 	case sdl.CONTROLLER_BUTTON_Y:
-		// Y is the secondary submit: Ask AI in chat, Done everywhere else.
-		vkPlay(PlayActivateSound)
-		vkSubmit(config, vkTarget == vkTargetChat)
+		// Y is the space bar (Juka 2026-12-05): the quick space a chat or a
+		// search needs without walking the grid to the wide bottom key. Ask AI
+		// in chat is the ASK_AI key on the bottom row. L1+Y stays paste.
+		vkInsertText(" ", config)
+		vkKeySound()
+		if i := vkKeyIndex("SPACE"); i >= 0 {
+			vkFlashPressedRect(keyboardRects[i])
+		}
 	default:
 		return false
 	}
@@ -3128,15 +3153,23 @@ func toggleKeyboardCase() {
 	vkEnsureLayout()
 }
 
-// vkToggleLayer switches between the letters and symbols layer. The 123/ABC key
-// and the right shoulder both use it, so punctuation is one press away instead
-// of a walk down to the bottom row.
+// vkToggleLayer is R1 (and the 123 key): letters → numbers, numbers → emoji,
+// emoji → letters, so punctuation and faces are one press away instead of a
+// walk down to the bottom row. The ABC key goes straight back to the letters.
 func vkToggleLayer() {
-	if vkLayer == vkLayerSymbols {
-		vkLayer = vkLayerLetters
-	} else {
-		vkLayer = vkLayerSymbols
+	switch vkLayer {
+	case vkLayerLetters:
+		vkSetLayer(vkLayerSymbols)
+	case vkLayerSymbols:
+		vkSetLayer(vkLayerEmoji)
+	default:
+		vkSetLayer(vkLayerLetters)
 	}
+}
+
+// vkSetLayer switches the key grid's layer and rebuilds it.
+func vkSetLayer(layer vkLayerKind) {
+	vkLayer = layer
 	vkLayoutSig = ""
 	vkEnsureLayout()
 }

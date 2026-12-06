@@ -62,14 +62,41 @@ func TestOpacityGroupFadesBoxSurfaces(t *testing.T) {
 	requireBlend(t, img, cell, half, 6, "chip in opacity:.5")
 	requireBlend(t, img, cell, quarter, 6, "chip in nested opacity")
 
-	// A border stroke is a surface too: #1a202c at half over the paper.
+	// A border stroke is a surface too: #1a202c at half over the paper. The
+	// stroke is a ring on the float's own box — a border is not a filled box,
+	// in Chrome or here — so the check reads the ring's corner and requires
+	// the box's middle to still be the paper the float is drawn on.
+	_, ruledLayer := h.floatTextRect(layout, "B")
+	if ruledLayer < 0 || ruledLayer >= len(layout.Floats) {
+		t.Fatalf("the bordered float has no layer (layer=%d of %d)", ruledLayer, len(layout.Floats))
+	}
+	ruled := layout.Floats[ruledLayer]
+	ruleBox := sdl.Rect{X: ruled.X + pageOriginX, Y: ruled.Y, W: ruled.W, H: ruled.H}
 	rule := sdl.Color{R: 0x8c, G: 0x8f, B: 0x95, A: 255}
-	requireBlend(t, img, sdl.Rect{X: 0, Y: 0, W: int32(img.Bounds().Dx()), H: int32(img.Bounds().Dy())}, rule, 8, "border in opacity:.5")
+	ring, ok := inlineColorBox(img, color.NRGBA{R: rule.R, G: rule.G, B: rule.B, A: 255}, 8)
+	if !ok {
+		t.Fatalf("border in opacity:.5: no faded stroke was painted")
+	}
+	requireEdges(t, ruleBox, ring, "border in opacity:.5")
+	checkPixel(t, img, sdl.Rect{X: ring.X + 1, Y: ring.Y + 1, W: 1, H: 1}, rule, 8, "border in opacity:.5")
+	if mid := headlessPixelAt(img, ring.X+ring.W/2, ring.Y+ring.H/2); !headlessNear(mid, sdl.Color{R: 0xff, G: 0xff, B: 0xff, A: 255}, 8) {
+		t.Fatalf("border in opacity:.5 filled its box: the middle of %+v is (%d,%d,%d), want the paper", ring, mid.R, mid.G, mid.B)
+	}
 
 	// A block box's own fill fades over the paper: #003366 at half is
 	// (128,153,178), and its opaque twin is the exact colour the page asked
 	// for, so the alpha is the group's and not a blanket fade.
-	floated, ok := inlineColorBox(img, color.NRGBA{R: 0x80, G: 0x99, B: 0xb2, A: 255}, 6)
+	// The fill is read inside the float's own box: the solid float's white
+	// "S" antialiases to the same blend as a translucent #003366 over the
+	// paper, so a page-wide search would take in that glyph's edge and call
+	// the fill wider than the float.
+	_, floatLayer := h.floatTextRect(layout, "F")
+	if floatLayer < 0 || floatLayer >= len(layout.Floats) {
+		t.Fatalf("the translucent float has no layer (layer=%d of %d)", floatLayer, len(layout.Floats))
+	}
+	ff := layout.Floats[floatLayer]
+	fillRegion := sdl.Rect{X: ff.X + pageOriginX, Y: ff.Y, W: ff.W, H: ff.H}
+	floated, ok := inlineColorBoxIn(img, fillRegion, color.NRGBA{R: 0x80, G: 0x99, B: 0xb2, A: 255}, 6)
 	if !ok {
 		t.Fatalf("the translucent float's own fill was not painted at half over the paper")
 	}
@@ -176,14 +203,14 @@ func TestFloatSurfaceMatchesItsBox(t *testing.T) {
 		t.Fatalf("the float's fill %+v is not inside its border ring %+v", fill, ring)
 	}
 
-	// The control: a static box keeps the reader's surface, a few pixels wider
-	// than its own box, so the exactness above is the float's alone.
+	// The control: a static box is Chrome's content box too — 110px of content
+	// with a 3px border drawn outside it, so its border box is 116 CSS px.
 	static, ok := inlineColorBox(img, color.NRGBA{R: 0x2f, G: 0x85, B: 0x5a, A: 255}, 4)
 	if !ok {
 		t.Fatalf("the static control box's border was not painted")
 	}
-	if d := abs64(int64(static.W - h.cssPx(110))); d > 2 {
-		t.Fatalf("the static control's border box is %dpx wide, its declared width is %dpx: static boxes changed", static.W, h.cssPx(110))
+	if want := h.cssPx(110) + 2*h.cssPx(3); abs64(int64(static.W-want)) > 2 {
+		t.Fatalf("the static control's border box is %dpx wide, want %dpx (110px of content + 2x3px border): static boxes changed", static.W, want)
 	}
 	if ring.W < static.W-2 || ring.W > static.W+2 {
 		t.Fatalf("the float's border box is %dpx wide, the static control's %dpx: the float surface no longer matches the box the reader draws", ring.W, static.W)

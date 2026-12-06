@@ -132,7 +132,7 @@ func brandLogoUpload(renderer *sdl.Renderer, pic *image.NRGBA) *sdl.Texture {
 		return nil
 	}
 	// Linear filtering for the one scale left: a canvas drawn at a logical
-	// size (the Brick's 960x720 on its 1024x768 panel), where nearest sampling
+	// size (the Brick's native 1024x768 panel), where nearest sampling
 	// doubles every fifteenth row of the rim. At 1:1 it reads the same pixel.
 	// The hint is read when a texture is created, and put back for the rest.
 	prev := sdl.GetHint(sdl.HINT_RENDER_SCALE_QUALITY)

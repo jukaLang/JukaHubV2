@@ -17,6 +17,7 @@ func TestEarlyPlayStationStylesUseDistinctHomeCompositions(t *testing.T) {
 	want := map[string]string{
 		"convert-ps1": homeCarouselPS1,
 		"convert-ps2": homeCarouselPS2,
+		"convert-ps3": homeCarouselPS3,
 		"convert-psp": homeCarouselPSP,
 	}
 	for id, style := range want {
@@ -34,9 +35,9 @@ func TestEarlyPlayStationStylesUseDistinctHomeCompositions(t *testing.T) {
 func TestEarlyPlayStationMenusKeepVisibleTilesOnScreen(t *testing.T) {
 	previous := homeConsoleLook.carousel
 	defer func() { homeConsoleLook.carousel = previous }()
-	for _, style := range []string{homeCarouselPS1, homeCarouselPS2, homeCarouselPSP} {
+	for _, style := range []string{homeCarouselPS1, homeCarouselPS2, homeCarouselPS3, homeCarouselPSP} {
 		homeConsoleLook.carousel = style
-		for _, size := range [][2]int32{{1280, 720}, {960, 720}} {
+		for _, size := range [][2]int32{{1280, 720}, {1024, 768}} {
 			h := retroTestLayout(size[0], size[1], 13, 7)
 			shown := 0
 			for i := range h.dyn.tiles {

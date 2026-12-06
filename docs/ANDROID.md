@@ -228,28 +228,104 @@ and `jnibase.c` turns the tree into views:
   a code-built tree.
 * Attributes are resolved through the table, references and all: `android:id`
   (so `findViewById` finds it), `text`, `textColor`, `textSize`, `background`
-  (a colour), `padding` and its four sides, `orientation`, `gravity`,
-  `visibility`, `layout_width`/`layout_height` (`match_parent`/`wrap_content`/a
-  dimension) and `layout_weight`.
+  (a colour or a drawable), `src` (an ImageView's icon), `padding` and its
+  four sides, `orientation`, `gravity`, `layout_gravity`, `visibility`,
+  `layout_width`/`layout_height` (`match_parent`/`wrap_content`/a dimension)
+  and `layout_weight`.
 * `LayoutInflater` is real: `Context.getLayoutInflater()` and
   `LayoutInflater.from`, `inflate(int, ViewGroup)` and
   `inflate(int, ViewGroup, boolean)`, `setContentView(int)`, and `<include>` is
   followed.
-* Measure/layout follows Android's LinearLayout rules: `match_parent` takes
-  what is offered, `wrap_content` takes what the content needs, a dimension
-  takes its pixels, weights divide what is left, and text measures as the
-  canvas's 8-pixel cells at its `textSize`.
+* Measure/layout follows Android's own rules: `match_parent` takes what is
+  offered, `wrap_content` takes what the content needs, a dimension takes its
+  pixels, weights divide what is left, and text measures as the canvas's
+  8-pixel cells at its `textSize`. A `LinearLayout` puts its children in a
+  row or a column; a `FrameLayout` and its family (`ScrollView`,
+  `ViewSwitcher`, `RelativeLayout`, the window's frame) stack them, each at
+  the parent's box, and `layout_gravity` places one that does not fill it.
+  A `ViewSwitcher` shows one child at a time — the first, until the app
+  switches — so the other is not measured or drawn. The Notes app's editor
+  is a `ViewSwitcher` around a `ScrollView`; laying that switcher's children
+  out side by side had left the editor with no width at all.
+* A `<merge>` root is what real Android makes it: it is no View of its own, so
+  its children go into the root the caller supplied — `inflate(int, root,
+  true)` answers that root, and `setContentView` puts the children in the
+  window's content frame — and a `<merge>` child whose class this runtime does
+  not have keeps its `android:id` on the placeholder, so a lookup by id still
+  answers it. Real Android refuses a merge with `attachToRoot=false`
+  (`InflateException`), so this runtime does too. The Notes app's
+  `findViewById(getResources().getIdentifier("action_bar", "id",
+  "android"))` answered null because the `<merge>` had lost that id.
+* The window has an action bar the way `PhoneWindow` has one: a real
+  `android.widget.Toolbar` that `findViewById` answers for the id
+  `getIdentifier("action_bar", "id", "android")` names, kept beside the app's
+  screen (the app's root is `android.R.id.content`, `16908290`), so an app
+  that sets its navigation icon, title or subtitle there calls a real object
+  rather than a null. `Resources.getIdentifier` consults the APK's
+  `resources.arsc` for the app's own package and the framework table by name
+  for `android` (`content`, `action_bar`, `home`); an id it cannot resolve is
+  `0`, as Android answers, and the lookups are real returns, not only the
+  JNIEnv's `RETI` value (a `RETI(...)` without a `return` left the caller
+  reading a stale value).
 
 What it does not do, and handles deliberately rather than silently: an element
 whose class this runtime does not have becomes a real `View` with a placeholder
 background that names the class and logs that once (its children still inflate
-and draw); a bitmap or shape background, a font style, `android:src`, a scale
-type, `alpha` and `clickable` are each logged once and left at their default; a
-layout id that is not a layout in the table, or a layout file that does not
-parse, sets a placeholder View that says so — never an empty window. Only the
-default resource configuration is consulted, so a `layout-land/` or a
-locale-specific variant of a layout is not selected yet, and styles/themes are
-not applied.
+and draw); a font style, a scale type, `alpha` and `clickable` are each logged
+once and left at their default; a layout id that is not a layout in the table,
+or a layout file that does not parse, sets a placeholder View that says so —
+never an empty window. Only the default resource configuration is consulted,
+so a `layout-land/` or a locale-specific variant of a layout is not selected
+yet.
+
+### Drawables: the pictures and shapes a screen is made of
+
+`android:background` and `android:src` name a drawable resource, and in an APK
+that is a file: a PNG, or a compiled XML drawable. Both are decoded here, into
+the pixels the software framebuffer draws (composited by their alpha, so an
+icon's transparent corners stay transparent).
+
+* `apkpng.c` is the PNG decoder: truecolour, truecolour with alpha,
+  grayscale, grayscale with alpha and palette images, bit depths 1/2/4/8
+  (palette and grayscale), `tRNS` transparency, and the per-row filters
+  (None, Sub, Up, Average, Paeth). Its DEFLATE stream is decoded by
+  `inflate.c`, the same built-in RFC 1951 decoder the zip reader uses, so no
+  zlib is linked; a corrupt or truncated stream is a clean refusal with a
+  reason, and an interlaced PNG is refused by name rather than misread.
+* `apkdraw.c` rasterises the XML drawables an app's buttons and backgrounds
+  use: `<shape>` (a solid colour or a linear gradient, a rounded rectangle
+  or an oval, its `<size>`), `<selector>` (the item with no state, which is
+  the default), `<layer-list>` and `<ripple>` (their items, composited),
+  `<bitmap>`, `<inset>`, and `<vector>` — its `pathData` and `fillColor`
+  (with `M L H V C S Q T A Z`, absolute and relative, `<group>` transforms
+  and `evenOdd` fill) rasterised by a scanline fill. A drawable this module
+  does not know (an animated vector, a level list) is logged once with its
+  tag and left undrawn, not silently blank.
+* A view's background fills its bounds, a shape's or a vector's size comes
+  from the view (a PNG keeps its own), and an ImageView's `src` is drawn at
+  its intrinsic size, shrunk to fit and centred — Android's `FIT_CENTER`.
+  The draw is cached and re-rasterised only when the view's size changes.
+  `View.setBackgroundResource`, `setBackgroundColor`, `setImageResource`,
+  `setImageBitmap` and the two `setBackground(Drawable)`/
+  `setImageDrawable(Drawable)` setters do the same from code, and
+  `Resources.getDrawable` answers the PNG's or shape's real pixels.
+
+### Themes: the window's own background
+
+An activity's window is painted with its theme's `android:windowBackground`
+before the app's views draw — that is where nearly every app's page colour comes
+from (white for a light theme, `#303030` for Material). `apkres.c` now reads
+styles as well as values: `apak_styleValue` follows a style's parent chain to
+the given framework attribute, and `apak_styleEnd` names the style the chain
+ends in that the APK does not contain. The manifest's `android:theme` (the
+activity's, else the application's) resolves through them; a theme whose chain
+reaches the device's own framework style gets the framework's documented
+default for the ones this runtime knows (`Theme`, `Theme.Light`, `Theme.Holo`,
+`Theme.Holo.Light`, `Theme.Material`, `Theme.Material.Light`,
+`Theme.DeviceDefault`, `Theme.DeviceDefault.Light`). A window background that
+is a drawable (a gradient, a texture) is rasterised and stretched over the
+panel. The Notes app's window was black until this: its theme inherits
+`Theme.Material`, and the app draws its own page in code on top of it.
 
 ### WebView: the app's page, drawn by JukaHub's own Browser
 
@@ -288,16 +364,33 @@ pixels come from the Browser's page path.
 * The app sees Android's contract: `loadUrl`, `loadData`,
   `loadDataWithBaseURL`, `getUrl`, `getTitle`, `goBack`/`goForward`/`reload`
   with a real link history, `canGoBack`/`canGoForward`, `getSettings` (a real
-  object), `getProgress`, `scrollTo`/`scrollBy`, `setWebViewClient` with
-  `onPageStarted` and `onPageFinished` fired, and `destroy`.
+  object), `getProgress`, `scrollTo`/`scrollBy`, `setWebViewClient`, and
+  `destroy`.
+* `setWebViewClient` is Android's client contract, kept on the runtime's side
+  (`src/webview.c`'s `ApakWebViewClient`, filled by `src/jnibase.c` with
+  thunks that call the app's own Java object):
+  * `onPageStarted` when a load begins — `loadUrl`, `loadData`, Back, Forward
+    or `reload`. A navigation the client took is not one.
+  * `onPageFinished` once per page whose frame arrived, whether it rendered
+    or failed, so the app is not left waiting.
+  * `onReceivedError` when the page could not be loaded, with the frame's own
+    code (never a guessed Android `ERROR_*` value: 1 when the host could not
+    fetch the page, 2 when the document was too big), the Browser's sentence
+    as the description and the page's address as the url (`about:blank` for
+    `loadData`).
+  * `shouldOverrideUrlLoading` before every `loadUrl` navigation, and its
+    boolean decides: a true answer leaves the page as it is — no request is
+    written and the address, scroll, history and `onPageStarted` do not
+    change — while false loads the new page. `loadData` is not consulted, as
+    on Android.
 * What it does not do, and says so once in the log: `evaluateJavascript` has no
   return value to hand back, and `addJavascriptInterface` cannot let a page
   script call into the app.
 * No renderer attached (a PC build, or a hub that has not started one): the
-  view draws the reason instead of a blank rectangle, and the callbacks still
-  fire so the app is not left waiting. A page that could not be fetched comes
-  back as code 1, with the Browser's card painted and its sentence as the
-  title, which the view draws.
+  view draws the reason instead of a blank rectangle and `onPageStarted` still
+  fires, so the app is not left waiting. A page that could not be fetched
+  comes back as code 1, with the Browser's card painted and its sentence as
+  the title, which the view draws and `onReceivedError` reports.
 
 ### Video: ffmpeg, the copy JukaHub already manages
 
@@ -779,8 +872,26 @@ can be interpreted. AndroidRT answers those calls itself (`src/jni.h`,
   failing when the group did not take part) and up to 8192 capturing groups are
   supported — the Editor APK's keyword alternation carries about a thousand, and
   the old 32-group cap turned its `Pattern.compile` into a
-  `PatternSyntaxException` before its window existed. Lookbehind, named groups
-  and `\p{...}` classes are still refused by name as a
+  `PatternSyntaxException` before its window existed. Java's property classes
+  (`\p{...}`/`\P{...}`: the US-ASCII POSIX classes, the Unicode general
+  categories, the binary properties such as `IsAlphabetic`/`IsWhite_Space`,
+  `java.lang.Character`'s own tests such as `javaLowerCase`, and the scripts
+  `IsLatin`/`sc=Greek` and blocks `InGreek_and_Coptic`/`blk=Greek`, inside a
+  class or on their own) are answered now, so the F-Droid **Notes** APK
+  (`org.billthefarmer.notes` 1.42, 449 classes, 1996 methods) gets past the
+  `\p{Graph}` its checklist pattern carried — it used to stop in the
+  pattern's constructor with `Illegal repetition near index 43`, before its
+  window existed. Measured through the runner, its activity inflates its whole
+  screen (`setContentView`, `Resources.getIdentifier`, `findViewById`) and
+  **reaches a 1280x720 window** — 35 interpreted calls, 557 bytecode ops,
+  **0 unimplemented members**, 59.9 fps, exit status 0 — since the `<merge>`
+  layout, the action bar and `getIdentifier` were fixed (the layout section
+  above). Its dumped first frame is its own full background with one small
+  white block at the top left: the layout is laid out to the whole window,
+  but the widgets that need a bitmap or a shape background are not drawn yet,
+  so what is proven is the window and the tree, not the editor's real UI.
+  Lookbehind, named groups
+  and an unknown property name are still refused by name as a
   `PatternSyntaxException` rather than misread. `Pattern.compile` (both overloads), `Pattern.matcher`,
   `Pattern.split` (with a limit), `Pattern.quote`, `Pattern.matches`,
   `Matcher.find`/`find(int)`/`matches`/`lookingAt`/`group`/`groupCount`/
@@ -830,7 +941,9 @@ can be interpreted. AndroidRT answers those calls itself (`src/jni.h`,
   `invoke-polymorphic` (MethodHandles) stay a catchable
   `UnsupportedOperationException`, classes defined at
   run time are still phantoms, and Java threads are not scheduled. Host proof: `tests/smoke/dexvm_test.c` runs a
-  real DEX through the interpreter (273 checks: loops, arrays, the startup
+  real DEX through the interpreter (311 checks: loops, arrays, `22b`'s
+  literal and source bytes, `3rc`'s type index, sign extension, one
+  `encoded_catch_handler` per `try_item`, the startup
   code's own `System.out`/`System.err` printing, `Integer`/`Long`/`Double`/
   `Float`/`Boolean`/`Character` parse and format, `String`'s trim/split/
   replace/case/compare/repeat/indexOf, `java.util.Arrays`' toString/fill/
@@ -882,10 +995,183 @@ can be interpreted. AndroidRT answers those calls itself (`src/jni.h`,
   `{k1=1}`/`[k1]`/`[1]`/`[k1=1]` shapes and its iterator's removal, and
   the boxed `equals`/`hashCode`/`toString` (an `Integer` never equal to a
   `Long`), and
-  `run-smoke.sh` launches a Java-only APK through the real runner. The other
+  `run-smoke.sh` launches a Java-only APK through the real runner. The
+  interpreter itself now completes that fixture — `SUCCESS: every DEX
+  interpreter check passed`, 29 interpreted calls and 2,596 bytecode
+  operations, 0 unimplemented members — and every value the checks read back
+  (the loop's sum, the wide array's two elements, `int-to-byte`'s -1, the
+  typed and catch-all handlers, the packed switch) travels through
+  `apak_jniStaticGet`, out of the JNI layer. A DEX the Java compiler
+  produced is the other half of the proof:
+  `tests/smoke/javac/Probe.java` through javac and dx becomes a real
+  `classes.dex` whose counted loop, 64-bit long, long shift, sign extension
+  and two caught exceptions run on the interpreter and come back through
+  JNI (`tests/smoke/javac_dex_test.c`: 55, 1099511627783, 256, -56, 1, 1)
+  — which is what caught opcode `0x84` being implemented as `int-to-byte`
+  when the spec says `long-to-int` (`0x8d` is `int-to-byte`). An app, not a
+  bare class, is the end of that proof: `tests/smoke/javac/app/MainActivity.java`
+  is an Activity built the same way, and `tests/smoke/javac_app_test.c`
+  resolves its launcher from the APK manifest's MAIN/LAUNCHER intent filter
+  with `apkmeta.c`, instantiates it, runs onCreate → onStart → onResume. Its
+  screen is the APK's, not the code's: aapt2 (8.1.1, `ANDROIDRT_AAPT2` or the
+  git-ignored `tmp/toolchain/aapt2`) compiles `res/layout/main.xml` into
+  binary XML and links it against `android.jar` into `resources.arsc` and `R`,
+  so `setContentView(R.layout.main)` inflates that tree,
+  `findViewById(R.id.label)`/`(R.id.tap)` find the ids the XML declared, the
+  TextView's text is the XML's `@string/greeting`, its 200x8 size comes from
+  a real measure+layout pass over `wrap_content`, the
+  `<com.example.app.CounterView>`'s `onDraw` counts the frames (1, then 2),
+  and a touch injected at the inflated Button's centre `(24,60)` through the
+  real input queue runs its `OnClickListener`, which rewrites the label to
+  `clicked 1`; the state comes back through
+  `apak_jniStaticGet`/`apak_jniVmCallStatic`: a lifecycle of 7, the Intent's
+  action MAIN, one click and two drawn frames. That run found a real
+  resolution bug and fixed it: aapt2 writes an empty default
+  `res/layout/main.xml` beside the real `res/layout-v1/main.xml`, and
+  `apkres.c` kept one chunk per type preferring the default, so the tree
+  inflated with every attribute dropped (no id, no text, no layout params);
+  a table now keeps every configuration of a type and resolves an id from the
+  most specific one that applies to the device (`apak_resSetConfig` takes its
+  sdk version and dpi) and holds the entry. The earlier pass's two fixes
+  remain: `View.getWidth()`/`getHeight()` answer the view's laid-out size
+  instead of the panel's, and `getLeft`/`getTop`/`getRight`/`getBottom`
+  exist. The other
   four corpus titles below were not re-run for this pass; Shattered Pixel
   Dungeon 4.0.3 is the one real APK that was, and its Tier 2 stop point is
   recorded above (the table keeps its Tier 1 baseline).
+
+* **An activity's theme feeds its widgets, not just the window: `?attr/...`
+  resolves, a theme item is the fallback for an attribute the element and
+  its style leave unset, and the element's own value wins (element > style
+  > theme).** `activityTheme()` takes `Activity.setTheme(id)` first (it used
+  to be a no-op), then the launched `<activity android:theme>` matched by
+  `android:name` and scanned under `<application>` — where a real manifest
+  puts it, which is the bug the first attempt exposed — then its
+  `<application android:theme>`; `resolveAttr` reads a `?attr/name` through
+  `resolveThemeAttr` (the theme's items via `apak_styleValue`, following a
+  reference, 8 hops at most), and `attrSrcFind` falls back to the theme
+  after the element and its `style`. Proof: `AppTheme`
+  (`android:textColor #FFFF00FF`, `panelWidth 90dp`, `accentColor
+  #FF3366CC`) and `Accented`'s `?attr/accentColor`; the app reads
+  `themedWidth = 90` from `?attr/panelWidth` alone,
+  `themedColor`/`colorsColor = 0xFFFF00FF`, `overriddenThemeColor =
+  0xFF00FF00` and `accentedColor = 0xFF3366CC`.
+
+* **A widget with no colour anywhere (no element attribute, no `style=`, no
+  theme item) takes its class's default style — its own item, its
+  `textAppearance`'s, or what a `?attr` there resolves to — the
+  platform's black.** `defaultStyleAttr` maps the framework's widget style
+  attributes to their classes: Button and ImageButton
+  `android:buttonStyle`, TextView `android:textViewStyle`, EditText
+  `android:editTextStyle` (0x0101006E), CheckBox `android:checkboxStyle`,
+  RadioButton `android:radioButtonStyle`, ToggleButton
+  `android:buttonStyleToggle`, ProgressBar `android:progressBarStyle`,
+  SeekBar `android:seekBarStyle` and Switch `android:switchStyle`; the
+  theme's item names the style, and otherwise `frameworkStyleFor` applies
+  the API's own `Theme` value per attribute (`Widget.Button`, `Widget.Text-
+  View` 0x01030022, `Widget.EditText` 0x01030023, `Widget.ImageButton`,
+  `Widget.CompoundButton.CheckBox`/`RadioButton`, `Widget.Button.Toggle`,
+  `Widget.ProgressBar`, `Widget.SeekBar`). The layouts have no such
+  attribute in the API and keep today's default.
+  `frameworkStyleItem` follows a style's own item, then a `?attr` item
+  through the theme (`themeAttrValue`: the activity theme's item, else the
+  framework's documented default — `editTextColor`/`textColorPrimary`
+  `@color/primary_text_light` `#FF000000`, `textColorSecondary`
+  `@color/secondary_text_light` `#8A000000`, and their inverses), then the
+  style's `textAppearance` (the theme's `?textAppearance*` style, else the
+  framework's `TextAppearance`/`.Medium`/`.Small`/`.Medium.Inverse`/
+  `.Small.Inverse`) whose `textColor`/`textSize` sit below the theme and
+  above the built-in fallback, then the parent chain (`Widget.Button` →
+  `Widget`), 8 hops. It is the last source, after the theme (element >
+  `style=` > theme > default style), so a Button in `AppTheme` still takes
+  `#FFFF00FF`: `PlainTheme` (`parent=""`) with `res/layout/plain.xml`'s
+  Button gives `plainColor = 0xFF000000`, its `plainLabel` (a TextView)
+  `Widget.TextView`'s `textAppearance` → `TextAppearance.Small`'s 14sp and
+  `?textColorSecondary` (`#8A000000`), its `plainInput` (an EditText)
+  `?editTextColor` → `#FF000000`, and the main screen's Button
+  `tapColor = 0xFFFF00FF`; `frameworkFound = 127`.
+
+* **A theme's `parent` can be a framework style: its items then come from
+  the runtime's own framework table, and the element's own value still
+  wins.** `AppTheme parent="@android:style/Theme.Holo.Light"` declares
+  only its extras, and the framework style (on the device, not in the APK)
+  supplies `android:windowBackground` (`#FFF3F3F3`) and the
+  `?android:attr/textColorPrimary` (`0xFF000000`) and
+  `?android:attr/listPreferredItemHeight` (64dp) that a view names —
+  `frameworkItem`'s height is 64, `frameworkColor`'s colour `0xFF000000`,
+  and `frameworkOverride`'s own `#FF112233` beats the style's framework
+  colour. The table also carries `Theme.Material.Light`/`Theme.Material`
+  (`#DE000000` text, 48dp rows) and `DeviceDefault`, which ends in Holo,
+  with a device's ids; an unknown framework theme is a miss, so a caller
+  keeps today's default. The fixture links against the API-16
+  `android.jar` the toolchain uses (Holo, not Material), which is why it
+  proves the path with `Theme.Holo.Light`.
+
+* **A style's `parent` can be a framework style too: its items are
+  defaults after the app's own styles and before the theme.** `attrSrcFind`
+  follows the style chain's end (`apak_styleEnd`) into the framework table
+  (`frameworkThemeItem`) before it asks the theme — `FrameworkParent`
+  (`parent="@android:style/Theme.Holo.Light"`, whose own `panelWidth 70dp`
+  nothing here references) styles the app's `frameworkStyled` view with no
+  own colour, and the framework
+  style's `android:textColor` (`#FF000000`) wins over `AppTheme`'s
+  `#FFFF00FF` — `frameworkStyledColor = 0xFF000000`. The framework table
+  carries `android:textColor` too (API 16's `Theme.Light` =
+  `@color/primary_text_light`), so a widget's default text colour is the
+  framework's rather than white when the theme or a style supplies it.
+
+* **A view's `style="@style/..."` is read out of the APK's
+  `resources.arsc` — with every style it inherits from — and a value on the
+  element itself still wins.** Real apps put their look in
+  `res/values/styles.xml` and name it from the layout
+  (`style="@style/Headline"`); this runtime read only the element's own
+  attributes, so a styled view kept the default size, colour and 8px text.
+  `applyLayoutAttrs` now reads the `style` attribute (framework id
+  `0x010100dd`) through `apak_styleValue`, which walks the style's `parent`
+  chain, and uses its items as the defaults for every attribute it applies
+  (`android:id`, `orientation`, `gravity`, `layout_gravity`, `background`,
+  `src`, `text`, `textColor`, `textSize`, `padding` and its four sides,
+  `layout_width`/`layout_height`, `layout_weight`, `visibility`), while the
+  element's own value is read first and wins. `TextView.getTextSize()`
+  answers the inflated size in px and `getCurrentTextColor()` the inflated
+  colour (or the draw pass's white) instead of a phantom 0 and a missing
+  method. Proof: `Headline` inherits `Base` (120dp x 24dp) and adds
+  `textColor #FFFFA000` and `textSize 20sp`; the app reads back
+  `styledWidth = 120`, `styledHeight = 24` (from the parent, so the chain is
+  exercised), `styledColor = 0xFFFFA000`, `styledSize = 20.0`, and
+  `overriddenWidth = 40`/`overriddenHeight = 12` from an element that sets
+  its own size over the same style.
+
+* **`org.json` is real, so a server's reply or a saved setting is data, not a
+  null.** Almost every Java app decodes a reply, a saved file or a settings
+  blob with `org.json`, and the class table declared `JSONObject` and
+  `JSONArray` as phantoms — every `getString()` answered null and the reply
+  looked empty. Now `new JSONObject(String)` / `new JSONArray(String)` parse
+  (objects, arrays, and strings with `\" \\ \/ \b \f \n \r \t` and
+  `\uXXXX`; an integral number that fits an `int` is an `Integer`, one that
+  fits a `long` a `Long`, anything else a `Double`; `true`/`false`/`null`),
+  `get`/`getString`/`getInt`/`getLong`/`getDouble`/`getBoolean`/
+  `getJSONObject`/`getJSONArray` throw Android's `JSONException` for a
+  missing key ("No value for …") or a value of the wrong type ("Value … at …
+  of type … cannot be converted to …"), the `opt*` getters answer their
+  default (`NaN` for `optDouble`, `""` for `optString`), `has`/`isNull`/
+  `length` answer the stored pairs, `put` (every primitive, and by index on an
+  array) stores, replaces, appends and removes a null, `remove` answers the
+  removed value, `keys()` walks the names in insertion order through a real
+  `org/json/JSONObject$Keys` iterator (`remove()` is a catchable
+  `UnsupportedOperationException`, because the walk is a snapshot), `names()`
+  answers the key list as a `JSONArray`, and `toString()`/`toString(n)` write
+  compact/indented JSON (Java's number text, the escapes Android's writer
+  names, and a printable non-ASCII character as itself). An explicit JSON null
+  is a present key whose value is null, so `has`/`isNull` are true and
+  `optString` answers its fallback — which is what an app's `!= JSONObject.NULL`
+  intends, since Java's sentinel is a static field this runtime does not
+  carry. Host proof: `tests/smoke/json_test.c` drives all of it through
+  `apak_jniCallMethod` (78 checks, ending "SUCCESS: every org.json check
+  passed"), pinning the two exception texts and a settings round trip. Not
+  checked: no Java APK that parses JSON was launched here, so what is proven
+  is the runtime's own classes, not an app on a handheld.
+
 ### The APK corpus, measured title by title
 
 Every APK in the test corpus, classified from its manifest activity through the
@@ -1718,6 +2004,71 @@ that only compute, or fall back to GLES, are unaffected.
   The store's reading, triage, verdicts, profiles and catalogue also have
   host-side tests; other Android games need individual device tests.
 
+## Running unseen real APKs (2026-12-05 round)
+
+Four more F-Droid releases were run through the runner to find interpreter
+gaps. All four are downloaded from `https://f-droid.org/repo/<package>_<versionCode>.apk`:
+
+| Package | Version | Source | What the run shows now |
+| --- | --- | --- | --- |
+| `de.marmaro.krt.ffupdater` | 179 | F-Droid repo (2 DEX files) | `MainActivity.onCreate` runs, then stops at a copy-on-write collection the WorkManager initialiser adds to (the process then takes signal 11) |
+| `com.simplemobiletools.flashlight` | 66 | F-Droid repo (an `activity-alias` names the launcher) | stops at an `ArrayList.get` index while an atomic counter is built |
+| `org.secuso.privacyfriendlysudoku` | 101 | F-Droid repo (AppCompat ActionBar theme) | stops on a cast of what `Thread.currentThread()` answers |
+| `org.secuso.privacyfriendlynotes` | 105 | F-Droid repo (1102 resource entries, 3 DEX files) | stops on the same `Thread.currentThread()` cast |
+
+None of them draws a frame yet, so they are not counted as working apps.
+What the round did fix is general: the `invoke-*/range` operand order in
+`src/dexvm.c` (the method index and first register were swapped, so every
+`/range` call in an obfuscated APK threw `VerifyError`), `fill-array-data`
+bounds in code units, `Enum`'s `(String,int)` constructor, the reference
+and atomic boxes with the three field updaters, `Executors` (real services
+that run a submitted task, and the `ThreadFactory` overloads),
+`Looper`/`Thread` singletons that live for the whole run, casts that follow
+a class's `class_def` interfaces, and the reflection methods
+(`getDeclaredMethods`, `getInterfaces`, annotations) answering empty arrays
+instead of null. The suite still reports **705 passed, 0 failed, 0 skipped**.
+
+Still open: the copy-on-write collections, the lifecycle/fragment Java code
+these apps run at startup, and a regression fixture for the `/range`
+decoding and the interface-aware cast, which have none yet.
+
+## Running unseen real APKs (2026-12-05 round 2)
+
+The same four F-Droid releases were run again, through the same runner, after
+the interface-aware cast and the copy-on-write collections:
+
+| Package | Version | Source | What the run shows now |
+| --- | --- | --- | --- |
+| `de.marmaro.krt.ffupdater` | 179 | F-Droid repo (2 DEX files) | `onCreate` now gets past the Kotlin/WorkManager startup and the `Boolean`/`AtomicReferenceArray` lookups it needed; it stops in androidx's fragment/ViewModel initialisation (a null array in a collection's constructor), and a `-O1` build of the runner takes signal 11 before that is reached (an ASan build runs on to `FragmentHostCallback`) |
+| `com.simplemobiletools.flashlight` | 66 | F-Droid repo (an `activity-alias` names the launcher) | stops at `ArrayList.get` while an atomic counter is built |
+| `org.secuso.privacyfriendlysudoku` | 101 | F-Droid repo (AppCompat ActionBar theme) | stops at `ArrayList.get` (its constructor's read of an empty collection) |
+| `org.secuso.privacyfriendlynotes` | 105 | F-Droid repo (1102 resource entries, 3 DEX files) | stops at the same `ArrayList.get` |
+
+None of them draws a frame yet, so the table above is startup progress,
+not four working apps — no frame dump exists for any of them.
+
+What the round fixed is general:
+`java/lang/Boolean`'s `TRUE`/`FALSE` are now real static fields of type
+`java.lang.Boolean` (they were absent, so `GetStaticFieldID` answered -1 and
+the app dereferenced null), and `java.util.concurrent.atomic.AtomicReferenceArray`
+is implemented (`<init>(I)`, `length`, `get`, `set`, `lazySet`, `getAndSet`,
+`compareAndSet`, backed by a payload array of retained references).
+`src/dexvm.c` also no longer shifts a negative `int` left (undefined in C) —
+the shift now goes through `uint32_t`/`uint64_t`, which UBSan flagged at
+`shl-int/lit8`.
+
+The `/range` decoding and the interface-aware cast now have their regression
+fixture: `tests/smoke/mkdex.py` writes an `invoke-static/range` call, an
+`instance-of` and a `class_def` whose interface `type_list` names
+`test/Greeter`, and `tests/smoke/dexvm_test.c` reads the three fields back
+(`range` 123, `iface` 1, `notIface` 0), while `run-smoke.sh` asserts the
+three `PASS:` lines. The suite reports **708 passed, 0 failed, 0 skipped**.
+
+Still open, in the order the logs hit it: the null array inside
+`java.util.LinkedHashMap`'s constructor (the collection
+`FragmentManagerViewModel` builds), androidx's fragment main-thread check, and
+the `ArrayList.get` index error in flashlight, sudoku and notes.
+
 ## Next slices
 
 1. **Verify game audio** — exercise Penguin Dash's sound output on the Smart
@@ -1733,6 +2084,68 @@ that only compute, or fall back to GLES, are unaffected.
    (`libgame_base.so`) is the next one: its Java surface and ELF imports are
    measured and answered on the host, so what is left to prove is the launch
    itself.
+## Fifth slice: repairing the lost file and reaching onCreate
+
+A scripted edit had truncated `jnibase.c`; the missing part had never been
+committed, so it was rebuilt in the normal way from the last committed
+version (`git show HEAD:player/androidrt/src/jnibase.c`) and the classes that
+had lived only in the deleted region were re-registered in a `kLate` table
+that is defined after every other table, so their real implementations win
+over the no-op stubs that were hiding them (a later `apak_jniDefine` for the
+same name and signature replaces the impl). The runtime now builds and links
+at `-O0`.
+
+The result is the first time an Activity is constructed at all: before this
+slice all four APKs died in `Activity.<init>` with `NullPointerException`,
+which the runtime's own report explained as
+`FindClass returned null for java/util/WeakHashMap`, then `java/lang/Enum`,
+`java/util/ArrayDeque`, `java/lang/ref/WeakReference`. Those and the
+following are real runtime capabilities again:
+
+- `java.util.WeakHashMap` and `java.util.concurrent.ConcurrentHashMap` on the
+  runtime's map payload, `java.lang.Enum` (`<init>(String,int)`, `name`,
+  `ordinal`, `equals`, `hashCode`, `compareTo`), `java.util.ArrayDeque`
+  (`addFirst`/`peek`/`poll`/`push`/`pop` on the list payload),
+  `java.lang.ref.WeakReference`/`Reference`, `Executors`'s `ThreadFactory`
+  overloads (answering a real executor object), and the atomic boxes
+  (`AtomicInteger`, `AtomicLong`, `AtomicBoolean`, `AtomicReference`).
+- `Looper.getMainLooper()`/`myLooper()` answered a *static* call with
+  `self`, i.e. null, so everything that asked for the main looper got null;
+  they now answer this run's one main looper, `getThread()` answers the main
+  thread, and `isCurrentThread()` is true for it. With `Handler.getLooper()`
+  falling back to the same looper, androidx's "Must be called from main
+  thread of fragment host" is gone from every log.
+- `CopyOnWriteArrayList`/`CopyOnWriteArraySet` keep their real method tables
+  (they had been re-registered as plain `Object`s), and `Bundle` carries
+  objects again (the object rows were no-op stubs).
+- `new-instance` on a class nothing registered now throws
+  `NoClassDefFoundError` naming the class instead of producing a null whose
+  `<init>` faults two steps later, and a null receiver's
+  `NullPointerException` names the class and signature.
+
+### Frame dump evidence
+
+There is none. No staged APK reaches a drawn frame yet, so there are no
+pixel counts or colour histograms to quote. The runner does now reach
+Activity instantiation and `onCreate`; the first remaining failures are:
+
+| Package | Version | Source | First remaining failure |
+| --- | --- | --- | --- |
+| `org.secuso.privacyfriendlysudoku` | 101 / 3.2.6 | https://f-droid.org/repo/org.secuso.privacyfriendlysudoku_101.apk | `IllegalArgumentException: Window callback may not be null`, then `androidx/appcompat/R$styleable.<clinit>` dies on `opcode 0xfb at 126` |
+| `org.secuso.privacyfriendlynotes` | 105 / 2.2.2 | https://f-droid.org/repo/org.secuso.privacyfriendlynotes_105.apk | `ClassCastException: java/util/List` in the constructor |
+| `com.simplemobiletools.flashlight` | 66 / 5.2.0 | https://f-droid.org/repo/com.simplemobiletools.flashlight_66.apk | `NoSuchMethodError: AtomicReferenceFieldUpdater.newUpdater` |
+| `de.marmaro.krt.ffupdater` | 179 / 81.0.0 | https://f-droid.org/repo/de.marmaro.krt.ffupdater_179.apk | `NoSuchMethodError: AtomicReferenceFieldUpdater.newUpdater` |
+
+The smoke suite was not run this round: the WSL VM died with
+`Wsl/Service/0x8007274c` on every long run again, so the last complete run
+is still the earlier 708 passed, 0 failed, 0 skipped, and this round's
+fixture change is unverified by a full run. The loader's own compile and
+link are the verified checks here.
+
+Honest gaps: no frame dump for any APK; `AtomicReferenceFieldUpdater`, the
+`Window` callback, the notes constructor cast and the `R$styleable` opcode
+0xfb are the next root causes. Nothing was committed or pushed.
+
 ## Related
 
 * [Windows apps](WINDOWS_APPS.md) — the same integration pattern for Wine.

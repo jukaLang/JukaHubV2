@@ -457,6 +457,10 @@ func (l *webLayouter) layoutFloatGroup(g webBlock, padX, contentW, row int32, re
 	cssML, cssMR := max(st.Indent-st.PadLeft, 0), max(st.IndentRight-st.PadRight, 0)
 	marginL, marginR := px(cssML), px(cssMR)
 	pads := max(px(st.PadLeft), 0) + max(px(st.PadRight), 0)
+	// Chrome's border box is the declared width plus padding and border: a
+	// `width:40px; border:4px` float takes 48 CSS px of the line, not 40.
+	bTop, bRight, bBot, bLeft := webBorderBoxSides(&st, scale)
+	borders := bLeft + bRight
 	if st.Clear != 0 {
 		row = max(row, webClearRow(reserves, row, st.Clear))
 	}
@@ -467,27 +471,27 @@ func (l *webLayouter) layoutFloatGroup(g webBlock, padX, contentW, row int32, re
 	case st.WidthPct > 0:
 		w = int32(float64(contentW) * st.WidthPct / 100)
 		if st.BoxSizing != 1 {
-			w += pads
+			w += pads + borders
 		}
 	case st.Width > 0:
 		w = px(st.Width)
 		if st.BoxSizing != 1 {
-			w += pads
+			w += pads + borders
 		}
 	default:
-		w = l.floatGroupWidth(g.FloatBlocks, info, max(room-pads, 1)) + pads
+		w = l.floatGroupWidth(g.FloatBlocks, info, max(room-pads-borders, 1)) + pads + borders
 	}
 	if maxW := webConstraintLength(st.MaxWidth, st.MaxWidthPct, contentW, scale); maxW > 0 {
 		limit := int32(maxW * scale)
 		if st.BoxSizing != 1 {
-			limit += pads
+			limit += pads + borders
 		}
 		w = min(w, limit)
 	}
 	if minW := webConstraintLength(st.MinWidth, st.MinWidthPct, contentW, scale); minW > 0 {
 		floor := int32(minW * scale)
 		if st.BoxSizing != 1 {
-			floor += pads
+			floor += pads + borders
 		}
 		w = max(w, floor)
 	}
@@ -540,6 +544,9 @@ func (l *webLayouter) layoutFloatGroup(g webBlock, padX, contentW, row int32, re
 	}
 	sl.exactSurfaces = true
 	sl.layoutBlocks(blocks, 0, w)
+	// The sub-layout's flow already reserved the float's top border and padding
+	// (layoutBlocks), so its box starts at the float's own top with no further
+	// shift.
 	l.absorbContainerRows(sl.containerRows)
 	if len(sub.Rows) == 0 && len(sub.Rects) == 0 && len(sub.Images) == 0 && len(sub.Backgrounds) == 0 &&
 		len(sub.Videos) == 0 && len(sub.Floats) == 0 {
@@ -547,15 +554,16 @@ func (l *webLayouter) layoutFloatGroup(g webBlock, padX, contentW, row int32, re
 	}
 	webSortPaintOrder(sub)
 	h := max(webLayerExtent(sub), sub.PaintBottom)
-	if floor := px(max(st.Height, st.MinHeight)); floor > 0 {
-		if st.BoxSizing != 1 {
-			floor += px(st.PadTop + st.PadBot)
+	if want := webDeclaredBoxHeight(&st, scale, px(st.PadTop), px(st.PadBot), bTop, bBot); want > 0 {
+		// A declared height is the box's own: paint it rather than rounding it
+		// up to whole text rows, and keep the rows when the content is taller.
+		if content := webPaintedBoxBottom(sub, info.rootBox); want >= content {
+			h = want
 		}
-		h = max(h, floor)
 	}
 	// The root's bottom padding and margin come after its content.
 	h = max(h+max(px(st.MarginBot), 0), l.rowH)
-	y := row * l.rowH
+	y := l.baseY + row*l.rowH
 	// A float paints over the flow's surfaces and under its text and every
 	// positioned layer (webpage_layers.go); its box's own surface is painted
 	// with the flow's, from its runs (paintContainerBoxes).

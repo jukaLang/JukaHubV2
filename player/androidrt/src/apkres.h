@@ -30,6 +30,10 @@ typedef struct ApakRes ApakRes;
 ApakRes *apak_resOpen(const void *arsc, size_t len, char *err, size_t cap);
 void apak_resClose(ApakRes *r);
 
+/* The sdk version and density this runtime resolves configurations for, so a
+ * qualified variant that does not apply is not chosen over the default one. */
+void apak_resSetConfig(ApakRes *r, int sdkVersion, int dpi);
+
 /* A resolved value, already chased through @reference chains. */
 typedef struct ApakResValue {
     uint8_t type;      /* Res_value::dataType (0x03 string, 0x1c..0x1f colour,
@@ -78,6 +82,19 @@ int apak_resIsRef(uint32_t raw);
 /* Resolve a raw Res_value (type+data) rather than an id: follows references
  * and decodes strings. Returns 0 on success. */
 int apak_resDecode(ApakRes *r, uint32_t type, uint32_t data, ApakResValue *out);
+
+/* A style (a <style> resource, what a theme is): the value it gives the
+ * framework attribute `attr`. The style's parent chain is followed, which
+ * is how a theme inherits its window background and text colours from
+ * Theme.Material / Theme.AppCompat. Returns 0 on success, non-zero when the
+ * resource is not a style, the attribute is not set in the chain, or a
+ * value cannot be decoded. */
+int apak_styleValue(ApakRes *r, uint32_t styleId, uint32_t attrId, ApakResValue *out);
+
+/* The style a chain ends in that this table does not have: a framework style
+ * (Theme.Material, Theme.Holo...), which lives on the device rather than in
+ * the APK (0 when the chain ends inside the APK, non-zero on error). */
+int apak_styleEnd(ApakRes *r, uint32_t styleId, uint32_t *out);
 
 /* ── binary XML (compiled layouts) ────────────────────────────────── */
 

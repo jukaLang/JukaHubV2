@@ -32,7 +32,7 @@
 #define APAK_JNI_ERR         (-1)
 #define APAK_JNI_EDETACHED   (-2)
 #define APAK_JNI_EVERSION    (-3)
-#define APAK_JNI_MAXARGS     32
+#define APAK_JNI_MAXARGS     128
 
 /* jvalue: the same 8-byte union every JNI caller passes. */
 typedef union ApakJValue {
@@ -167,6 +167,7 @@ ApakJObject *apak_jniNewByteArray(const void *data, size_t len);
 ApakJObject *apak_jniNewStringArray(const char *const *items, size_t n);
 int apak_jniArraySet(ApakJObject *array, int32_t index, ApakJObject *value);
 void *apak_jniArrayData(ApakJObject *array, int32_t *len, char *elemType);
+ApakJObject *apak_jniArrayClone(ApakJObject *array);
 const char *apak_jniStringUtf(ApakJObject *str);   /* modified UTF-8, NULL if not a string */
 int32_t apak_jniStringLength(ApakJObject *str);
 const uint16_t *apak_jniStringChars(ApakJObject *str);
@@ -201,6 +202,14 @@ const char *apak_jniClassName(const ApakJClass *cls);
 int apak_jniIsInstance(ApakJObject *obj, const char *className);
 /* Invoke a Java method of self by name (virtual dispatch, phantoms
  * included). 0 when a method was invoked. */
+/* One interface a class defined in the runtime's own tables implements
+ * (java.util.AbstractList is a List, an ArrayList is a List and a
+ * RandomAccess). A check-cast follows these like a class_def's list. */
+typedef struct {
+    const char *cls;
+    const char *iface;
+} ApakJIfaceDef;
+void apak_jniDefineBaseIfaces(const ApakJIfaceDef *defs);
 int apak_jniCallMethod(void *env, ApakJObject *self, const char *name, const char *sig, const ApakJValue *args,
                        ApakJValue *ret);
 

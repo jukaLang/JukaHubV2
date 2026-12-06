@@ -478,16 +478,7 @@ func ps2AccuratePrepare(launcher, romPath string) {
 		logInfo("emulators", "PS2: no options file for the accurate-timing retry; ARMSX2's own timing unless RetroArch's options say otherwise")
 		return
 	}
-	values := []raScopeValue{
-		{Key: "armsx2_blending_accuracy", Value: "Basic"},
-		{Key: "armsx2_hw_download_mode", Value: "Accurate"},
-		{Key: "armsx2_mipmapping", Value: "enabled"},
-		{Key: "armsx2_texture_filtering", Value: "Bilinear (PS2)"},
-		{Key: "armsx2_trilinear_filtering", Value: "Automatic"},
-		{Key: "armsx2_dithering", Value: "Unscaled"},
-		{Key: "armsx2_deinterlacing", Value: "Automatic"},
-		{Key: "armsx2_fast_boot", Value: "disabled"},
-	}
+	values := ps2AccurateOptionValues()
 	if _, err := raScopeApply(optPath, values); err != nil {
 		logWarn("emulators", "PS2: could not set ARMSX2's own timing in %s: %v", optPath, err)
 		return
@@ -500,6 +491,25 @@ func ps2AccuratePrepare(launcher, romPath string) {
 		r.AccurateTried = ps2AccurateKey(romPath, core)
 	})
 	logInfo("emulators", "PS2: %s runs with ARMSX2's own picture this start (accurate blending and readbacks, mipmaps, trilinear and dithering, the BIOS intro); the last start crashed with JukaHub's speed trades on", filepath.Base(romPath))
+}
+
+// ps2AccurateOptionValues is ARMSX2's own picture for the accurate-timing
+// retry, and its own CPU clock (100%): a start that crashed with JukaHub's
+// speed hacks on must not also keep a "PS2 CPU underclock" the player chose,
+// or the retry answers two questions at once. Pure.
+func ps2AccurateOptionValues() []raScopeValue {
+	return []raScopeValue{
+		{Key: "armsx2_blending_accuracy", Value: "Basic"},
+		{Key: "armsx2_hw_download_mode", Value: "Accurate"},
+		{Key: "armsx2_mipmapping", Value: "enabled"},
+		{Key: "armsx2_texture_filtering", Value: "Bilinear (PS2)"},
+		{Key: "armsx2_trilinear_filtering", Value: "Automatic"},
+		{Key: "armsx2_dithering", Value: "Unscaled"},
+		{Key: "armsx2_deinterlacing", Value: "Automatic"},
+		{Key: "armsx2_fast_boot", Value: "disabled"},
+		{Key: "armsx2_ee_cycle_rate", Value: "100%"},
+		{Key: "armsx2_ee_cycle_skip", Value: "disabled"},
+	}
 }
 
 // ps2OverridePath is ARMSX2's RetroArch override (config/ARMSX2/ARMSX2.cfg)
@@ -610,23 +620,12 @@ func ps2OptionsPath(launcher, romPath string) string {
 		return ""
 	}
 	cfgPath := targets[0]
-	if p := raTuneCoreOptionFile(cfgPath, ps2CoreName, romPath); p != "" {
-		return p
-	}
-	raw, err := os.ReadFile(cfgPath)
+	path, _, err := raTuneEnsureCoreOptionFile(cfgPath, ps2CoreName, romPath)
 	if err != nil {
+		logWarn("emulators", "PS2: cannot make ARMSX2's options file: %v", err)
 		return ""
 	}
-	cfg := string(raw)
-	if global, ok := raConfigGet(cfg, "global_core_options"); ok && !raValueEqual(global, "true") {
-		return filepath.Join(raTuneMenuConfigDir(cfg, cfgPath), ps2CoreConfigName, ps2CoreConfigName+".opt")
-	}
-	if v, ok := raConfigGet(cfg, "core_options_path"); ok {
-		if p := videoFilterExpandDir(v, cfgPath); p != "" {
-			return p
-		}
-	}
-	return filepath.Join(filepath.Dir(cfgPath), "retroarch-core-options.cfg")
+	return path
 }
 
 // ── After a start ────────────────────────────────────────────────────────

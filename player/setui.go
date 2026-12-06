@@ -24,7 +24,7 @@ package main
 //
 // Values are read twice a second and after every change, never per frame, and
 // the page's geometry is measured from the fonts, so nothing is cut off on the
-// 960-wide canvas or at 145% text size: labels ellipsize, the rail and the rows
+// 1024-wide canvas or at 145% text size: labels ellipsize, the rail and the rows
 // scroll, and carousels size themselves from their widest value.
 
 import (
@@ -985,7 +985,13 @@ func setHubDrawPane(renderer *sdl.Renderer, c *Config, f setHubFonts, pane sdl.R
 	if setHub.target < 0 {
 		setHub.target = 0
 	}
-	if effectiveReducedMotion(c) {
+	// A focused row that is not wholly inside the list is brought into view on
+	// this frame: Chrome scrolls a newly focused element into view at once
+	// (scroll-behavior: auto), and while the view eased towards it the focused
+	// row's ring sat under the list's clip and was never painted.
+	snap := setHub.follow && setHub.inPane && focusTop >= 0 &&
+		(float64(focusTop) < setHub.scroll || float64(focusBottom) > setHub.scroll+float64(list.H))
+	if snap || effectiveReducedMotion(c) {
 		setHub.scroll = setHub.target
 	} else {
 		setHub.scroll += (setHub.target - setHub.scroll) * 0.35
@@ -1025,6 +1031,11 @@ func setHubDrawPane(renderer *sdl.Renderer, c *Config, f setHubFonts, pane sdl.R
 func setHubDrawRow(renderer *sdl.Renderer, f setHubFonts, i int, r sdl.Rect, focused bool) setCarouselParts {
 	row, v := setHub.rows[i], setHub.views[i]
 	hovered := !focused && pointInRect(mouseX, mouseY, r) && pointInRect(mouseX, mouseY, setHub.listRect)
+	// A row under the pointer wears the hand, unless it is greyed out
+	// (cursoricons.go).
+	if !v.disabled && pointInRect(mouseX, mouseY, setHub.listRect) {
+		cursorNoteHover(cursorHand, r)
+	}
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	if focused {
 		fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, glassRowRadius, WithAlpha(glassAccent(), 26))

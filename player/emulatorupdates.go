@@ -40,6 +40,7 @@ import (
 	"archive/zip"
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -1372,13 +1373,78 @@ func runEmulatorUpdates(ctx context.Context, client *http.Client) emulatorUpdate
 	return report
 }
 
+// buildEmulatorUpdateTransport is the transport every emulator and RetroArch
+// download uses. A handheld's firmware may keep its certificate bundle where
+// Go's own system store does not look — a Brick's card has one under
+// System/etc/ssl/certs — or ship none at all, which made the one path that
+// installs RetroArch fail with "x509: certificate signed by unknown
+// authority" while every other JukaHub download worked. firmwareRootTransport
+// is the same clone the rest of the app verifies with; where the system store
+// is healthy it keeps the system roots.
+//
+// It is built once (emulatorUpdateTransport) because a transport owns a
+// connection pool: cloning one per newEmulatorUpdateClient call would drop
+// keep-alive and leave idle connections on a memory-tight handheld.
+func buildEmulatorUpdateTransport() http.RoundTripper {
+	base := http.DefaultTransport
+	if shared := firmwareRootTransport(); shared != nil {
+		// The shared transport has no response-header timeout and must not be
+		// mutated by one feature; this client's clone is built once too.
+		tr := shared.Clone()
+		// emuPassClient only adds this when it gets a nil transport; setting it
+		// here keeps the 25 s response-header guard now that the client always
+		// has one.
+		tr.ResponseHeaderTimeout = patchHTTPTimeout
+		base = tr
+	}
+	return emulatorTLSTransport{base: base}
+}
+
+var emulatorUpdateTransport = sync.OnceValue(buildEmulatorUpdateTransport)
+
+// emulatorTLSTransport turns a certificate failure into a sentence that says
+// what to do about it. The firmware on a Brick has no real-time clock: after a
+// power cycle it can boot at 1970, and GitHub's certificate then looks
+// expired, so "check the clock" and "this firmware has no CA list" have to be
+// distinguishable in the toast, not inferred from an x509 line.
+type emulatorTLSTransport struct{ base http.RoundTripper }
+
+func (t emulatorTLSTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		err = emulatorTLSHint(err)
+	}
+	return resp, err
+}
+
+func emulatorTLSHint(err error) error {
+	if err == nil {
+		return nil
+	}
+	var unknown x509.UnknownAuthorityError
+	var roots x509.SystemRootsError
+	var invalid x509.CertificateInvalidError
+	var host x509.HostnameError
+	switch {
+	case errors.As(err, &unknown), errors.As(err, &roots):
+		return fmt.Errorf("%w — this device has no certificate list that trusts GitHub (its firmware ships no CA bundle); update the firmware, or put cacert.pem beside JukaHub and restart it", err)
+	case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
+		return fmt.Errorf("%w — the device's clock is wrong, so GitHub's certificate looks expired; set the date and time in Settings → Date & time, then try again", err)
+	case errors.As(err, &host):
+		return fmt.Errorf("%w — the certificate is for another name; a Wi-Fi sign-in page or a proxy may be intercepting the connection", err)
+	}
+	return err
+}
+
 // newEmulatorUpdateClient is the patch client with a longer deadline: a core or
 // emulator archive can exceed 100 MB, and the 25 s metadata timeout would
 // cut a slow handheld download in half. Redirects are still checked against the
-// same host policy.
+// same host policy. It verifies certificates against the firmware bundle the
+// rest of JukaHub uses (emulatorUpdateTransport).
 func newEmulatorUpdateClient() *http.Client {
 	return &http.Client{
-		Timeout: 30 * time.Minute,
+		Timeout:   30 * time.Minute,
+		Transport: emulatorUpdateTransport(),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) > 5 {
 				return errors.New("too many redirects")

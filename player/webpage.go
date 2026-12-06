@@ -821,6 +821,9 @@ type webStyle struct {
 	// a mask (webStackingProperty) — so a z-index inside it orders only what
 	// is inside it. Not inherited.
 	Isolate bool
+	// BlendMode: 0 normal, 1 multiply (mix-blend-mode: multiply). Only
+	// multiply is drawn; other modes keep normal blending.
+	BlendMode int
 	// ContainsBlock marks an element that is the containing block of the
 	// absolutely and fixed positioned boxes inside it through a containment
 	// property — a transform or the individual translate/rotate/scale, a
@@ -1568,6 +1571,12 @@ type webFloat struct {
 	Backgrounds []webBackgroundPaint
 	Images      []webImagePos
 	Videos      []webVideoPos
+	// GroupOpacity is the element's own opacity when it establishes a
+	// compositing group: the layer's subtree is painted at full opacity into
+	// a render target and the target is composited once with this alpha,
+	// instead of baking the alpha into every descendant primitive.
+	HasGroupOpacity bool
+	GroupOpacity    float64
 	// Phase picks the paint pass (webLayerAbove, webLayerUnder, …) and Key
 	// orders the layer within it, the way stacking contexts nest.
 	Phase uint8
@@ -8434,6 +8443,34 @@ func webPaintOpacity(style webStyle) float64 {
 	return webClampOpacity(style.Opacity)
 }
 
+// webBlendModeForBoxID returns the SDL blend mode an element's box asks for
+// (mix-blend-mode: multiply -> MOD), or normal blending otherwise.
+func webBlendModeForBoxID(doc *webDocument, boxID int) sdl.BlendMode {
+	if doc == nil || boxID == 0 {
+		return sdl.BLENDMODE_BLEND
+	}
+	if b, ok := doc.Boxes[boxID]; ok && b.style.BlendMode == 1 {
+		return sdl.BLENDMODE_MOD
+	}
+	return sdl.BLENDMODE_BLEND
+}
+
+// webBlendModeForBoxes walks the container boxes of a paint (innermost first)
+// for a mix-blend-mode request.
+func webBlendModeForBoxes(doc *webDocument, boxes []int) sdl.BlendMode {
+	if doc == nil {
+		return sdl.BLENDMODE_BLEND
+	}
+	for i := len(boxes) - 1; i >= 0; i-- {
+		if id := boxes[i]; id != 0 {
+			if b, ok := doc.Boxes[id]; ok && b.style.BlendMode == 1 {
+				return sdl.BLENDMODE_MOD
+			}
+		}
+	}
+	return sdl.BLENDMODE_BLEND
+}
+
 func webScaleColorAlpha(color sdl.Color, opacity float64) sdl.Color {
 	if opacity >= 0.999 {
 		return color
@@ -9197,6 +9234,12 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 	} {
 		if v, ok := decls[key]; ok && webStackingProperty(key, v) {
 			st.Isolate = true
+		}
+	}
+	if v, ok := decls["mix-blend-mode"]; ok {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "multiply":
+			st.BlendMode = 1
 		}
 	}
 	// The individual `translate` property (CSS Transforms Level 2) is what
@@ -15501,6 +15544,7 @@ func (d *webDocument) computeLayout(config *Config, elem Element, width int32) *
 		pageWidth := float64(contentW) * 16 / baseSize
 		sizes := webNewContainerSizes(d.Containers, pageWidth)
 		l := &webLayouter{
+			page: true,
 			doc: d, layout: layout, rowH: rowH, baseSize: baseSize, fontAt: fontAt, fontAtStyle: fontAtStyle,
 			spaceWidths:    map[*ttf.Font]int32{},
 			sanitized:      make(map[webSanitizeKey]string, 256),
@@ -15529,11 +15573,11 @@ func (d *webDocument) computeLayout(config *Config, elem Element, width int32) *
 		// A table cell paints its bottom padding a row past its content rows
 		// (webTagCellSurface), so the page keeps that row: a table at the end
 		// of a page was cut there at max scroll.
-		for int32(len(layout.Rows))*rowH < layout.PaintBottom && len(layout.Rows) < webMaxRows {
+		for l.baseY+int32(len(layout.Rows))*rowH < layout.PaintBottom && len(layout.Rows) < webMaxRows {
 			idx := int32(len(layout.Rows))
-			layout.Rows = append(layout.Rows, webRow{Y: idx * rowH})
+			layout.Rows = append(layout.Rows, webRow{Y: l.baseY + idx*rowH})
 		}
-		layout.Height = int32(len(layout.Rows)) * rowH
+		layout.Height = l.baseY + int32(len(layout.Rows))*rowH
 		l.layoutLayers(floats, padX, contentW)
 		l.paintContainerBoxes()
 		l.finishContainerSizes(layout)
@@ -15569,10 +15613,68 @@ func (d *webDocument) computeLayout(config *Config, elem Element, width int32) *
 	webSortPaintOrder(layout)
 	// Sticky elements are copied whole from the finished page, surfaces
 	// included, into the bars the painter pins.
-	webCollectStickies(d, layout, &webLayouter{doc: d, layout: layout, rowH: rowH, baseSize: baseSize})
+	webCollectStickies(d, layout, &webLayouter{doc: d, layout: layout, rowH: rowH, baseSize: baseSize, page: true})
 	// A relatively positioned element that CSS paints over an earlier layer
 	// is painted in stacking order with the layers (webpage_layers.go).
 	webLiftPositioned(d, layout)
+	// Opacity compositing groups: a layer (positioned or CSS float) whose
+	// root element declares opacity < 1 is painted at full opacity into a
+	// render target and the target is composited once with that alpha. Stop
+	// baking the group alpha into the layer's descendant primitives so the
+	// group fade is applied a single time (overlapping descendants no longer
+	// double-fade).
+	for i := range layout.Floats {
+		f := &layout.Floats[i]
+		if f.Root == 0 {
+			continue
+		}
+		info, ok := d.Boxes[f.Root]
+		if !ok || !info.style.HasOpacity || info.style.Opacity >= 0.999 {
+			continue
+		}
+		f.HasGroupOpacity = true
+		f.GroupOpacity = info.style.Opacity
+		println("UNBAKE", f.Root, f.GroupOpacity)
+		group := info.style.Opacity
+		for j := range f.Backgrounds {
+			bg := &f.Backgrounds[j]
+			bg.Color = webUnbakeOpacityColor(bg.Color, group)
+			if bg.HasGradient {
+				for k := range bg.Gradient.Stops {
+					bg.Gradient.Stops[k].Color = webUnbakeOpacityColor(bg.Gradient.Stops[k].Color, group)
+				}
+			}
+			if bg.Opacity > 0 && bg.Opacity < 1 {
+				bg.Opacity = math.Min(1, bg.Opacity/group)
+			}
+		}
+		for j := range f.Rects {
+			r := &f.Rects[j]
+			r.Color = webUnbakeOpacityColor(r.Color, group)
+		}
+		for j := range f.Images {
+			im := &f.Images[j]
+			if im.Opacity > 0 && im.Opacity < 1 {
+				im.Opacity = math.Min(1, im.Opacity/group)
+			}
+		}
+		for j := range f.Rows {
+			row := &f.Rows[j]
+			for k := range row.Runs {
+				run := &row.Runs[k]
+				run.Color = webUnbakeOpacityColor(run.Color, group)
+				if run.HasDecorationColor {
+					run.DecorationColor = webUnbakeOpacityColor(run.DecorationColor, group)
+				}
+				if run.HasShadowColor {
+					run.ShadowColor = webUnbakeOpacityColor(run.ShadowColor, group)
+				}
+				if run.HasBg {
+					run.Bg = webUnbakeOpacityColor(run.Bg, group)
+				}
+			}
+		}
+	}
 	layout.Links = collectWebLinks(layout)
 	// Play cards and form controls are cursor stops too: the same hit shape as
 	// a link, with the video or the control attached instead of a destination.
@@ -15767,6 +15869,11 @@ type webLayouter struct {
 	layout   *webLayout
 	rowH     int32
 	baseSize float64
+	// baseY is the layout-local Y of grid row 0: rows themselves stay on the
+	// uniform text grid, and baseY carries the sub-row remainder of the boxes
+	// before them, so a block starts at its exact border box and the next one
+	// starts at that box's foot, as Chrome's flow does.
+	baseY int32
 	// constraintSkip is the ancestor box prefix already resolved by the
 	// parent flex/grid layout before this item's sublayout was measured.
 	constraintSkip int
@@ -15774,6 +15881,11 @@ type webLayouter struct {
 	// exactSurfaces turns off the hair of bleed a block's surface and border
 	// carry, so a float paints exactly on its layout box (layoutFloatGroup).
 	exactSurfaces bool
+	// page is set on the layouter that builds the page's own layout, not on the
+	// throwaway ones that measure a float, a layer, a flex item or a grid cell.
+	// Only the page has an edge above its first row: a sub-layout's top border
+	// hangs above its content rows and is moved into place by its merger.
+	page bool
 	// boxFloor and boxOverride are set while a positioned subtree is laid out
 	// as a layer (webpage_layers.go): its container pass paints only the
 	// boxes from the root's on, and the root's box is measured from an
@@ -15945,6 +16057,89 @@ func webBlockContentWidth(block webBlock, contentW int32, baseSize float64) int3
 	return int32(math.Round(content * scale))
 }
 
+// webPaintedBoxBottom is how far down the box a sub-layout painted for rootBox
+// reaches: its surface, its fill, or the content inside it. It is the box
+// Chrome draws; the row grid may pad that box out to further whole rows for
+// whatever follows it, so a float or layer that kept the rows' height was one
+// text row taller than the page asked for.
+func webPaintedBoxBottom(sub *webLayout, rootBox int) int32 {
+	if sub == nil {
+		return 0
+	}
+	bottom := int32(0)
+	for _, r := range sub.Rows {
+		if len(r.Runs) > 0 {
+			bottom = max(bottom, r.Y+sub.RowH)
+		}
+	}
+	for _, r := range sub.Rects {
+		if !r.Inner {
+			bottom = max(bottom, r.Rect.Y+r.Rect.H)
+		}
+	}
+	for _, bg := range sub.Backgrounds {
+		if !bg.Inner {
+			bottom = max(bottom, bg.Rect.Y+bg.Rect.H)
+		}
+	}
+	for _, im := range sub.Images {
+		bottom = max(bottom, im.Rect.Y+im.Rect.H)
+	}
+	for _, v := range sub.Videos {
+		bottom = max(bottom, v.Rect.Y+v.Rect.H)
+	}
+	return bottom
+}
+
+// webDeclaredBoxHeight is the height a box asked for, as a painted box: the
+// authored height (or min-height) plus the padding and border outside its
+// content, and 0 when the page declared neither. It is content-box sizing, as
+// Chrome's default is.
+func webDeclaredBoxHeight(st *webStyle, scale float64, padTop, padBot, bTop, bBot int32) int32 {
+	if st == nil {
+		return 0
+	}
+	h := max(st.Height, st.MinHeight)
+	if h <= 0 {
+		return 0
+	}
+	if scale <= 0 {
+		scale = 1
+	}
+	return int32(math.Round(webHeightContentTarget(*st, h)*scale)) + padTop + padBot + bTop + bBot
+}
+
+// webBorderBoxSides is the border each edge draws, in layout pixels: the side's
+// own declared width (or the widest border the sheet wrote, and CSS's medium
+// 3px when it wrote a side with no width), scaled by the reader's text scale the
+// way every other length is, and zero on an edge the element does not draw.
+// Chrome adds these to the declared width — content-box sizing is the default —
+// so `width:40px; border:4px` is a 48 CSS px box.
+func webBorderBoxSides(st *webStyle, scale float64) (top, right, bottom, left int32) {
+	if st == nil {
+		return 0, 0, 0, 0
+	}
+	if scale <= 0 {
+		scale = 1
+	}
+	px := func(side int, drawn bool) int32 {
+		if !drawn {
+			return 0
+		}
+		w := st.BorderSideWidth[side]
+		if w <= 0 {
+			w = st.BorderWidth
+		}
+		if w <= 0 {
+			w = 3
+		}
+		return int32(math.Round(w * scale))
+	}
+	// BorderSideWidth is indexed by side: left, right, top, bottom.
+	return px(2, st.BoxBorder || st.BorderTop), px(1, st.BoxBorder || st.BorderRight),
+		px(3, st.BoxBorder || st.BorderBottom), px(0, st.BoxBorder || st.BorderLeft)
+}
+
 // webFloatReserve is the part of the flow a CSS float occupies: the rows from
 // startRow up to endRow, and across them x0..x1, the float's margin box in
 // layout pixels. The lines beside it are shortened to clear that span (and a
@@ -16085,7 +16280,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		fontAtStyle = func(style webStyle) *ttf.Font { return fontAt(style.FontPx) }
 	}
 	d := l.doc
-	nextY := func() int32 { return int32(len(layout.Rows)) * rowH }
+	nextY := func() int32 { return l.baseY + int32(len(layout.Rows))*rowH }
 	skipRows := func(n int32) {
 		for i := int32(0); i < n && len(layout.Rows) < webMaxRows; i++ {
 			layout.Rows = append(layout.Rows, webRow{Y: nextY()})
@@ -16104,13 +16299,13 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			slots = need
 		}
 		idx := int32(len(layout.Rows))
-		y := idx * rowH
+		y := l.baseY + idx*rowH
 		if slots > 1 {
 			y += (slots*rowH - fontH) / 2
 		}
 		layout.Rows = append(layout.Rows, webRow{Y: y, Runs: runs})
 		for i := int32(1); i < slots && len(layout.Rows) < webMaxRows; i++ {
-			layout.Rows = append(layout.Rows, webRow{Y: (idx + i) * rowH})
+			layout.Rows = append(layout.Rows, webRow{Y: l.baseY + (idx+i)*rowH})
 		}
 	}
 	marginRows := func(cssPx float64) int32 { return webMarginRows(cssPx, baseSize, rowH) }
@@ -16126,6 +16321,27 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 	// item consumed all the free space the item's margin-top:auto would have
 	// taken, pinning it to the top of the column.
 	previousMarginBot := 0.0
+	// pendingLead is how far the last painted box reaches below its final text
+	// row (its bottom padding and border). The flow resumes at that box's foot,
+	// as Chrome advances past a block's whole border box.
+	var pendingLead int32
+	// lastOwnBox is the box the block just laid out paints itself. Its bottom
+	// padding and border are pendingLead, so closing that box must not count
+	// them again as a margin for the next block.
+	lastOwnBox := 0
+	// advanceExact moves the flow by dev layout pixels: whole rows become empty
+	// rows, and the remainder shifts the rows that follow (baseY), so a box can
+	// begin and end at its own border box instead of the nearest text row.
+	advanceExact := func(dev int32) {
+		if dev == 0 || layout == nil || rowH <= 0 {
+			return
+		}
+		if rows := dev / rowH; rows > 0 {
+			skipRows(rows)
+			dev -= rows * rowH
+		}
+		l.baseY += dev
+	}
 	ownedBoxes := make(map[int]bool, 8)
 	for _, b := range blocks {
 		if b.BoxOwner != 0 {
@@ -16158,7 +16374,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		// start below it instead of running over the padded edge. Opening the
 		// box already skipped its top inset; the bottom used to be dropped and
 		// a heading could land inside a contents box's bottom padding.
-		if bottom := info.style.MarginBot; bottom > previousMarginBot {
+		if bottom := info.style.MarginBot; bottom > previousMarginBot && id != lastOwnBox {
 			previousMarginBot = bottom
 		}
 		px := max(info.style.Height, info.style.MinHeight)
@@ -16268,7 +16484,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			if layout.statics == nil {
 				layout.statics = make(map[int]webStaticPos, 4)
 			}
-			layout.statics[block.LayerMarker] = webStaticPos{X: markX, Y: int32(len(layout.Rows)) * rowH}
+			layout.statics[block.LayerMarker] = webStaticPos{X: markX, Y: l.baseY + int32(len(layout.Rows))*rowH}
 			continue
 		}
 		if block.ClearMarker {
@@ -16476,20 +16692,54 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			}
 			continue
 		}
-		gap := block.MarginTop
+		// The last painted box reaches past its text rows by its bottom padding
+		// and border; the flow resumes at that box's foot.
+		advanceExact(pendingLead)
+		pendingLead = 0
+		// MarginTop/MarginBot carry the block's own padding as well as its
+		// margin (a painted box's inset never collapses below its padding). The
+		// gap between two boxes is their margin alone: the box's padding is
+		// placed exactly below, on its own.
+		gap := block.MarginTop - block.Style.PadTop
 		if previousMarginBot > gap {
 			gap = previousMarginBot
 		}
-		// The page's first block takes no leading margin row: a margin collapses
-		// out of the page top. The padding it paints inside its own box stays,
-		// though, or a card that opens the page lost its inset and its content
-		// sat against (or over) its own top border. MarginTop holds both, so the
-		// padding is taken on its own there.
-		if len(layout.Rows) == 0 {
-			gap = math.Max(0, block.Style.PadTop)
+		if gap < 0 {
+			gap = 0
 		}
-		skipRows(marginRows(gap))
-		previousMarginBot = block.MarginBot
+		// A painted box owns its own top border and padding: the flow advances
+		// exactly past them, so the box starts at the flow's edge — the page's
+		// edge for the first block — with its border and padding all inside the
+		// page, as Chrome lays a border box out. A rule, a picture, a play card
+		// or a float keeps its insets on the row grid.
+		boxInset := int32(0)
+		if block.Rule || block.Image || block.Video || block.Placeholder ||
+			block.Style.FloatSide != 0 || block.HasCollapseEdges {
+			// The page's first block takes no leading margin row: a margin
+			// collapses out of the page top. The padding it paints inside its own
+			// box stays, so it is taken here as the reader always has.
+			if len(layout.Rows) == 0 {
+				gap = math.Max(0, block.Style.PadTop)
+			}
+		} else {
+			boxInset = int32(math.Round(block.Style.PadTop * baseSize / 16))
+			if boxInset < 0 {
+				boxInset = 0
+			}
+			top, _, _, _ := webBorderBoxSides(&block.Style, baseSize/16)
+			boxInset += top
+			if len(layout.Rows) == 0 {
+				gap = 0
+			}
+		}
+		gapRows := marginRows(gap)
+		skipRows(gapRows)
+		if boxInset > 0 {
+			// The margin keeps the reader's row rounding; the box's padding and
+			// border do not, so the box lands where CSS puts it.
+			advanceExact(int32(math.Round(gap*baseSize/16))-gapRows*rowH+boxInset)
+		}
+		previousMarginBot = math.Max(0, block.MarginBot-block.Style.PadBot)
 		// `clear` moves the block below the floats it names instead of letting
 		// it slide into the narrowed band beside them.
 		if block.Style.Clear != 0 && len(floatReserves) > 0 {
@@ -16604,7 +16854,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		if padBot < 0 {
 			padBot = 0
 		}
-		paintTop := startGrid*rowH - padTop
+		paintTop := l.baseY + startGrid*rowH - padTop
 
 		indent := int32(block.Indent * baseSize / 16)
 		if indent < 0 {
@@ -16640,6 +16890,17 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		// blockW is the measure from the text's left edge; paintW is the full
 		// box including the right gutter, so an unconstrained block keeps the
 		// page-wide box it always had.
+		// Chrome's default sizing is content-box, and its border box starts at
+		// the flow's own x: the border is drawn outside the declared width, the
+		// text moves in by it, and the box takes that much more of the column
+		// rather than overflowing it. `width:40px; border:4px` is a 48 CSS px
+		// box with 40 CSS px of content.
+		bTop, bRight, bBot, bLeft := webBorderBoxSides(&block.Style, baseSize/16)
+		if block.HasCollapseEdges {
+			bTop, bRight, bBot, bLeft = 0, 0, 0, 0
+		}
+		padX += bLeft
+		contentW = max(contentW-bLeft-bRight, 0)
 		blockW := webBlockContentWidth(block, contentW, baseSize)
 		paintW := indent + blockW + indentRight
 		if paintW > contentW {
@@ -17549,6 +17810,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			skipRows(1)
 			endGrid = int32(len(layout.Rows))
 		}
+		contentEnd := endGrid
 		// A pixel height is a floor for the flow box: short content pads out,
 		// taller content keeps its rows (CSS overflow is not clipped).
 		if minBoxH := webHeightContentTarget(block.Style, block.Style.Height) * baseSize / 16; minBoxH > 0 {
@@ -17597,29 +17859,44 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		}
 		l.recordContainerRows(block, blockStart, endGrid)
 		height := (endGrid-startGrid)*rowH + padTop + padBot
-		if half := min32(paintW, height) / 2; radius > half {
+		// An explicit height is the box's own: Chrome paints a `height:30px`
+		// box 30 CSS px tall, and the rows it spans are only how the flow rounds
+		// that height up for whatever follows it. A box whose content is taller
+		// than its height keeps the content rows, as overflow: visible does.
+		if target := webHeightContentTarget(block.Style, block.Style.Height); target > 0 && !block.HasCollapseEdges {
+			if want := int32(math.Round(target*baseSize/16)) + padTop + padBot; want > 0 && want >= (contentEnd-startGrid)*rowH {
+				height = want
+			}
+		}
+		// The box the page sees is Chrome's border box: the padding box the text
+		// sits in plus the borders drawn around it, so `width:40px; border:4px`
+		// takes 48 CSS px. The fill reaches under those borders, as a browser's
+		// background does.
+		box := sdl.Rect{X: padX - bLeft, Y: paintTop - bTop, W: paintW + bLeft + bRight, H: height + bTop + bBot}
+		// The flow resumes at the box's foot: its bottom padding and border are
+		// where the next block starts, exactly as CSS lays a border box out,
+		// rather than the nearest text row below the last line.
+		pendingLead = padBot + bBot
+		lastOwnBox = ownBoxOf(block)
+		// The first box on a page has nothing above its first row to hang a top
+		// border or padding in: it starts at the page's edge, as a page whose
+		// content starts at the top does in a browser.
+		if box.Y < 0 && l.page {
+			box.H += box.Y
+			box.Y = 0
+			if box.H < 0 {
+				box.H = 0
+			}
+		}
+		if half := min32(box.W, box.H) / 2; radius > half {
 			// A pill/circle radius is clamped on the used box, not left as the
 			// author's 999px sentinel for every consumer to remember to clamp.
 			radius = half
 		}
-		// A block's surface bleeds a hair past its box so neighbouring blocks
-		// join without a paper seam. A float's painted surface is its layout
-		// box, edges included, so the float pass turns the bleed off.
-		bleed := int32(4)
-		if l.exactSurfaces {
-			bleed = 0
-		}
-		surface := sdl.Rect{X: padX - bleed, Y: startGrid * rowH, W: paintW + 2*bleed, H: height}
 		if block.Style.HasBoxShadow && !block.Style.Invisible && height > 0 {
-			// The shadow follows the surface that is actually filled (the
-			// background colour rect starts at the first row), or the border
-			// box when the block has no colour of its own. It is emitted just
-			// before that background so it paints underneath it.
-			shadowTop := paintTop
-			if block.HasBg {
-				shadowTop = startGrid * rowH
-			}
-			l.emitBoxShadow(block.Style, sdl.Rect{X: surface.X, Y: shadowTop, W: surface.W, H: height}, radius, block.ZIndex)
+			// The shadow follows the box that is actually filled, and is emitted
+			// just before that background so it paints underneath it.
+			l.emitBoxShadow(block.Style, sdl.Rect{X: box.X, Y: box.Y, W: box.W, H: box.H}, radius, block.ZIndex)
 		}
 		if block.HasBg && !block.Style.Invisible && height > 0 {
 			{
@@ -17627,14 +17904,14 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				// contrast and hit-testing read; the painted entry carries the
 				// alpha so the surface composites over what is actually behind.
 				layout.Rects = append(layout.Rects, webRect{
-					Rect:           surface,
+					Rect:           box,
 					Color:          webFadeColor(block.Background, d.Paper, block.Style),
 					Z:              block.ZIndex,
 					Radius:         radius,
 					BackgroundFill: true,
 				})
 				layout.Backgrounds = append(layout.Backgrounds, webBackgroundPaint{
-					Rect:   surface,
+					Rect:   box,
 					Color:  webOpacityColor(block.Background, block.Style),
 					Radius: radius,
 					Z:      block.ZIndex,
@@ -17698,11 +17975,11 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			// darkens, under the words and borders on it. It is appended after
 			// the background so the Backgrounds pass, which paints in append
 			// order, puts it there.
-			l.emitInsetBoxShadows(block.Style, sdl.Rect{X: padX - 4, Y: startGrid * rowH, W: paintW + 8, H: height}, radius, block.ZIndex)
+			l.emitInsetBoxShadows(block.Style, sdl.Rect{X: box.X, Y: box.Y, W: box.W, H: box.H}, radius, block.ZIndex)
 		}
 		borderPaint := block.BorderStyle != webBorderNone && block.BorderStyle != webBorderHidden && !block.HasCollapseEdges
 		if block.HasCollapseEdges && !block.Style.Invisible && height > 0 {
-			x0, y0 := padX+indent, startGrid*rowH
+			x0, y0 := padX+indent, l.baseY+startGrid*rowH
 			for side, edge := range block.CollapseEdges {
 				if !edge.valid || edge.width <= 0 || edge.style == webBorderNone || edge.style == webBorderHidden {
 					continue
@@ -17748,58 +18025,37 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			// A border is a surface too: inside a translucent group its stroke is
 			// painted at the group's alpha over whatever is behind it.
 			color = webOpacityColor(color, block.Style)
-			// A side bar defaults wider than a horizontal rule, because it is
-			// the quote/sidebar idiom rather than a divider.
-			barW := int32(math.Round(block.BorderWidth))
+			// Each edge is drawn at its own declared width on the border box,
+			// which is where Chrome puts it: `border:4px` takes 4 CSS px outside
+			// the padding box (6 layout px at 1.5× text), never inside the
+			// declared width. An uncoloured edge keeps currentColor.
+			barW := max32(max32(bLeft, bRight), max32(bTop, bBot))
 			if barW <= 0 {
 				barW = 3
 			}
-			if barW > 12 {
-				barW = 12
-			}
-			ruleH := barW
-			if block.BorderWidth <= 0 {
-				ruleH = 2
-			}
-			top := paintTop
-			barBleed := int32(8)
-			boxBleed := int32(6)
-			if l.exactSurfaces {
-				barBleed, boxBleed = 0, 0
-			}
 			if borderPaint && block.BorderLeft {
 				layout.Rects = append(layout.Rects, webRect{
-					Rect:        sdl.Rect{X: padX + indent - barBleed, Y: top, W: barW, H: height},
+					Rect:        sdl.Rect{X: box.X, Y: box.Y, W: max(bLeft, 1), H: box.H},
 					Color:       color,
 					Z:           block.ZIndex,
 					BorderStyle: block.BorderStyle,
 				})
 			}
 			if borderPaint && block.BorderRight {
-				// Mirrors the left bar into the same gutter on the other side.
-				x := padX + indent + blockW + 5
-				if l.exactSurfaces {
-					x = padX + indent + blockW + indentRight - barW
-				}
+				w := max(bRight, 1)
 				layout.Rects = append(layout.Rects, webRect{
-					Rect:        sdl.Rect{X: x, Y: top, W: barW, H: height},
+					Rect:        sdl.Rect{X: box.X + box.W - w, Y: box.Y, W: w, H: box.H},
 					Color:       color,
 					Z:           block.ZIndex,
 					BorderStyle: block.BorderStyle,
 				})
 			}
 			if borderPaint && block.BoxBorder {
-				x := padX + indent - boxBleed
-				w := blockW + indentRight + 2*boxBleed
-				if x < padX {
-					x = padX
-					w = paintW
-				}
 				layout.Rects = append(layout.Rects, webRect{
-					Rect:        sdl.Rect{X: x, Y: top, W: w, H: height},
+					Rect:        box,
 					Color:       color,
 					Stroke:      true,
-					Thickness:   ruleH,
+					Thickness:   barW,
 					Z:           block.ZIndex,
 					Radius:      radius,
 					BorderStyle: block.BorderStyle,
@@ -17807,15 +18063,16 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			} else {
 				if borderPaint && block.BorderTop {
 					layout.Rects = append(layout.Rects, webRect{
-						Rect:        sdl.Rect{X: padX, Y: top, W: paintW, H: ruleH},
+						Rect:        sdl.Rect{X: box.X, Y: box.Y, W: box.W, H: max(bTop, 1)},
 						Color:       color,
 						Z:           block.ZIndex,
 						BorderStyle: block.BorderStyle,
 					})
 				}
 				if borderPaint && block.BorderBottom {
+					h := max(bBot, 1)
 					layout.Rects = append(layout.Rects, webRect{
-						Rect:        sdl.Rect{X: padX, Y: top + height - ruleH, W: paintW, H: ruleH},
+						Rect:        sdl.Rect{X: box.X, Y: box.Y + box.H - h, W: box.W, H: h},
 						Color:       color,
 						Z:           block.ZIndex,
 						BorderStyle: block.BorderStyle,
@@ -17824,17 +18081,11 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			}
 			if block.Outline {
 				off := int32(math.Round(block.OutlineOffset * baseSize / 16))
-				x := padX + indent - 6 - off
-				w := blockW + indentRight + 12 + off*2
-				if x < padX && off <= 0 {
-					x = padX
-					w = paintW
-				}
 				layout.Rects = append(layout.Rects, webRect{
-					Rect:      sdl.Rect{X: x, Y: top - off, W: w, H: height + off*2},
+					Rect:      sdl.Rect{X: box.X - 3 - off, Y: box.Y - off, W: box.W + 6 + off*2, H: box.H + off*2},
 					Color:     color,
 					Stroke:    true,
-					Thickness: ruleH,
+					Thickness: barW,
 					Z:         block.ZIndex,
 					Radius:    radius + off,
 				})
@@ -17846,7 +18097,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				clip.X, clip.W = padX+indent, blockW+indentRight
 			}
 			if block.Style.OverflowY != 0 {
-				clip.Y, clip.H = startGrid*rowH, height
+				clip.Y, clip.H = l.baseY+startGrid*rowH, height
 			}
 			for i := int(startGrid); i < len(layout.Rows) && i < int(endGrid); i++ {
 				for j := range layout.Rows[i].Runs {
@@ -17865,7 +18116,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		}
 		if block.Style.TableRole == webTableRoleCell && block.Style.CellOwn {
 			// The row gives a cell's surface its full height (webpage_table.go).
-			webTagCellSurface(layout, block, rectStart, bgStart, paintTop, startGrid*rowH, height)
+			webTagCellSurface(layout, block, rectStart, bgStart, paintTop, l.baseY+startGrid*rowH, height)
 		}
 		// A relative left/right in percent is of the containing block's width,
 		// and translate() moves the box by lengths and by percentages of its
@@ -18540,6 +18791,7 @@ func drawWebPageContent(r *sdl.Renderer, config *Config, doc *webDocument, layou
 			// Painted with its positioned element (webLiftPositioned).
 			continue
 		}
+		_ = r.SetDrawBlendMode(webBlendModeForBoxID(doc, bg.BoxID))
 		y := rect.Y + bg.Rect.Y - offset
 		if bg.Shadow {
 			// A soft shadow reaches past its box by the blur, so it has
@@ -18564,12 +18816,14 @@ func drawWebPageContent(r *sdl.Renderer, config *Config, doc *webDocument, layou
 		}
 		webPaintFill(r, rect.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, bg.Radius, bg.Color)
 	}
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	for _, bg := range layout.Rects {
 		if bg.BackgroundFill || bg.Shadow || bg.Lifted {
 			// Both are painted from layout.Backgrounds, in CSS order; a
 			// lifted one with its positioned element.
 			continue
 		}
+		_ = r.SetDrawBlendMode(webBlendModeForBoxID(doc, bg.BoxID))
 		y := rect.Y + bg.Rect.Y - offset
 		if y+bg.Rect.H <= rect.Y || y >= rect.Y+rect.H {
 			continue
@@ -18600,6 +18854,7 @@ func drawWebPageContent(r *sdl.Renderer, config *Config, doc *webDocument, layou
 		}
 		webPaintFill(r, rect.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, webRectCorner(bg, 2), bg.Color)
 	}
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	drawWebLayerPhase(r, config, doc, layout, rect, offset, webLayerUnderText)
 	drawWebLayerPhase(r, config, doc, layout, rect, offset, webLayerFloat)
 	// Images draw on their own reserved rows, before the text, so a page
@@ -18609,6 +18864,7 @@ func drawWebPageContent(r *sdl.Renderer, config *Config, doc *webDocument, layou
 		if im.Invisible || im.Lifted {
 			continue
 		}
+		_ = r.SetDrawBlendMode(webBlendModeForBoxes(doc, im.Boxes))
 		y := rect.Y + im.Rect.Y - offset
 		if im.Rect.H <= 0 || y >= rect.Y+rect.H || y+im.Rect.H <= rect.Y {
 			continue
@@ -18617,6 +18873,7 @@ func drawWebPageContent(r *sdl.Renderer, config *Config, doc *webDocument, layou
 		drawWebImage(r, config, doc, im, rect.X+im.Rect.X, y)
 		restore()
 	}
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	// Video play cards come after the images on the same terms: they
 	// own their reserved rows and draw before the text rows.
 	for i := range layout.Videos {
@@ -18634,12 +18891,18 @@ func drawWebPageContent(r *sdl.Renderer, config *Config, doc *webDocument, layou
 		drawWebVideo(r, config, doc, v, rect.X+v.Rect.X, y)
 		restore()
 	}
-	start := int(offset / layout.RowH)
+	// The rows are on the text grid, but a box's exact padding and border shift
+	// the rows after it (layout.Top notes the first shift), so the first row the
+	// view reaches is found by its own Y rather than by dividing the offset.
+	start := sort.Search(len(layout.Rows), func(i int) bool {
+		return layout.Rows[i].Y+layout.RowH > offset
+	})
 	if part == webPaintScrolling {
 		// A tile's top edge cuts through lines: a heading's glyphs reach
 		// below the row they are laid out in.
 		start -= webTileRowLead
 	}
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	for i := max(start, 0); i < len(layout.Rows); i++ {
 		y := rect.Y + layout.Rows[i].Y - offset
 		if y >= rect.Y+rect.H {

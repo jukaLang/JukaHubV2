@@ -34,6 +34,14 @@
   {
     "device": "Development build",
     "kind": "sequential",
+    "write": 836.4478153423006,
+    "read": 4020.7368324181725,
+    "at": "2026-12-05T18:37:02Z",
+    "version": "0.4.0"
+  },
+  {
+    "device": "Development build",
+    "kind": "sequential",
     "write": 805.9434888943887,
     "read": 4462.025531914893,
     "at": "2026-12-02T07:49:41Z",
@@ -66,6 +74,14 @@
   {
     "device": "Development build",
     "kind": "sequential",
+    "write": 760.972522791235,
+    "read": 2902.198702477692,
+    "at": "2026-12-05T18:48:50Z",
+    "version": "0.4.0"
+  },
+  {
+    "device": "Development build",
+    "kind": "sequential",
     "write": 748.9507592531749,
     "read": 4821.526775122081,
     "at": "2026-11-02T07:23:52Z",
@@ -93,6 +109,22 @@
     "write": 659.772226766501,
     "read": 3678.129954680024,
     "at": "2026-12-02T07:47:02Z",
+    "version": "0.4.0"
+  },
+  {
+    "device": "Development build",
+    "kind": "sequential",
+    "write": 642.1415168751255,
+    "read": 2652.4336876400744,
+    "at": "2026-12-05T19:09:47Z",
+    "version": "0.4.0"
+  },
+  {
+    "device": "Development build",
+    "kind": "sequential",
+    "write": 578.4449041511515,
+    "read": 2545.5940259954655,
+    "at": "2026-12-05T18:37:54Z",
     "version": "0.4.0"
   }
 ]

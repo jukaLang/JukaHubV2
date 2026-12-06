@@ -512,7 +512,7 @@ func musicPEQPanelRect() sdl.Rect {
 
 // musicPEQLabelShown reports whether a band gets a frequency label. Every
 // fifth band is labelled, plus the selection; a fifth band next to the
-// selection is dropped, because on the 960 canvas its label and the selected
+// selection is dropped, because on the 1024 canvas its label and the selected
 // band's label overlap ("160" and "200" were painted as "160200"). The
 // selected frequency is still shown in the panel header either way.
 func musicPEQLabelShown(band, selected int) bool {
@@ -527,7 +527,7 @@ func musicPEQLabelShown(band, selected int) bool {
 		if d < 0 {
 			d = -d
 		}
-		// Two bands away is still too close on the 960 canvas: its selected
+		// Two bands away is still too close on the 1024 canvas: its selected
 		// labels are up to 58px wide and the band step is 25px.
 		if d <= 2 {
 			return false

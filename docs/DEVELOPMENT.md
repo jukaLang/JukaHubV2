@@ -610,7 +610,7 @@ PNG into `--screenshot-dir` (default: the `screenshots` folder beside the app).
 
 `JukaHub --scene-dump ../scenes` writes every configured scene at both canvases
 and quits: `../scenes/1280x720/<scene>.png` and
-`../scenes/960x720/<scene>.png`. It is a walk of the real pages, not the
+`../scenes/1024x768/<scene>.png`. It is a walk of the real pages, not the
 README tour, so it is the quick way to see what a layout change did to all of
 them. The Browser is included because `main.go` injects its scene before the
 window opens and its page is waited out — scripts, pictures and web fonts still

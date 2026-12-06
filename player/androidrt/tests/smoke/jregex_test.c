@@ -259,6 +259,69 @@ int main(void) {
         free(caps);
     }
 
+    /* \p{...}: Java's property classes, inside a class and on its own. The
+     * Editor's checklist pattern is what stopped its constructor before this:
+     * a property name used to be read as a repetition of a literal. */
+    ok(groupCountOf("\\p{Graph}") == 0, "a property class compiles");
+    ok(strcmp(groupText("\\p{Graph}+", 0, "  abc  ", 0), "abc") == 0,
+       "\\p{Graph}+ matches the printable run");
+    ok(strcmp(groupText("\\P{Graph}+", 0, "ab\n\ncd", 0), "\n\n") == 0,
+       "\\P{Graph}+ matches what is not printable");
+    ok(modeMatches("\\p{Lu}", "A", JRE_MATCHES) == 1 &&
+           modeMatches("\\p{Lu}", "a", JRE_MATCHES) == 0,
+       "\\p{Lu} takes an uppercase letter only");
+    ok(modeMatches("\\p{L}", "a", JRE_MATCHES) == 1 &&
+           modeMatches("\\p{L}", "5", JRE_MATCHES) == 0,
+       "\\p{L} takes a letter and not a digit");
+    ok(modeMatches("\\p{Nd}+", "42", JRE_MATCHES) == 1, "\\p{Nd} takes a decimal digit");
+    ok(modeMatches("\\p{P}", ".", JRE_MATCHES) == 1, "\\p{P} takes punctuation");
+    /* Java's POSIX classes are US-ASCII only, so e-acute is not \p{Alpha};
+     * the Unicode categories and Character's own tests do take it. */
+    ok(modeMatches("\\p{Alpha}", "\u00e9", JRE_MATCHES) == 0,
+       "\\p{Alpha} is US-ASCII, so it refuses e-acute");
+    ok(modeMatches("\\p{L}", "\u00e9", JRE_MATCHES) == 1 &&
+           modeMatches("\\p{javaLowerCase}", "\u00e9", JRE_MATCHES) == 1,
+       "\\p{L} and \\p{javaLowerCase} take e-acute");
+    ok(modeMatches("\\p{ASCII}", "a", JRE_MATCHES) == 1 &&
+           modeMatches("\\p{ASCII}", "\u00e9", JRE_MATCHES) == 0,
+       "\\p{ASCII} stops above U+007F");
+    ok(modeMatches("\\p{IsLatin}", "a", JRE_MATCHES) == 1 &&
+           modeMatches("\\p{IsLatin}", "\u03b1", JRE_MATCHES) == 0,
+       "\\p{IsLatin} takes a Latin letter and not Greek alpha");
+    ok(modeMatches("\\p{sc=Greek}", "\u03b1", JRE_MATCHES) == 1,
+       "\\p{sc=Greek} takes Greek alpha");
+    ok(modeMatches("\\p{InGreek_and_Coptic}", "\u03b1", JRE_MATCHES) == 1,
+       "\\p{InGreek_and_Coptic} takes Greek alpha");
+    ok(modeMatches("\\p{IsWhite_Space}", " ", JRE_MATCHES) == 1,
+       "\\p{IsWhite_Space} takes a space");
+    /* inside a class, beside its bytes, and negated */
+    ok(strcmp(groupText("[\\p{L}\\d]+", 0, "ab1-", 0), "ab1") == 0,
+       "a property works inside a class");
+    ok(strcmp(groupText("[^\\p{L}]+", 0, "abc 12!", 0), " 12!") == 0,
+       "a negated class with a property matches the rest");
+    ok(modeMatches("\\P{L}", "1", JRE_MATCHES) == 1, "\\P{L} takes a non-letter");
+    /* Java's fold: a case property under CASE_INSENSITIVE takes the other
+     * case, as a folded class range does. */
+    ok(modeMatchesF("\\p{Lu}", JRE_CASE_INSENSITIVE, "a", JRE_MATCHES) == 1,
+       "CASE_INSENSITIVE folds \\p{Lu}");
+    /* the Editor's own pattern, and a match on a checklist line */
+    ok(groupCountOf("^\\s*(?:[-+*]|\\d+\\.)\\s+\\[(X|x|\\s)\\]\\s+(?=\\p{Graph}+)") == 1,
+       "the Editor's checklist pattern with \\p{Graph} compiles");
+    ok(strcmp(groupText("^\\s*(?:[-+*]|\\d+\\.)\\s+\\[(X|x|\\s)\\]\\s+(?=\\p{Graph}+)", 0,
+                        "  - [X] buy milk", 1), "X") == 0,
+       "and it reads the box of a checklist line");
+    /* a property name it does not classify is a PatternSyntaxException */
+    {
+        JreProg *bad = jreCompile("\\p{Nope}", 0, err, sizeof err, &at);
+        ok(bad == NULL && strcmp(err, "Unknown character property name {Nope}") == 0,
+           "an unknown property name is a syntax error that names it");
+        jreFree(bad);
+        bad = jreCompile("\\p{Graph", 0, err, sizeof err, &at);
+        ok(bad == NULL && strcmp(err, "Unclosed character family") == 0,
+           "a property without its brace is a syntax error");
+        jreFree(bad);
+    }
+
     printf("%s: %d checks, %d failed\n", fails ? "FAIL" : "SUCCESS", checks, fails);
     return fails ? 1 : 0;
 }

@@ -699,6 +699,28 @@ var themePresets = map[string]ThemePreset{
 		Info:          "#ff71ce",
 		Overlay:       "#140b26cc",
 	},
+	// copper: warm bronze on a dark forge — a new character palette.
+	"copper": {
+		Name:          "Copper",
+		Background:    "#1a120c",
+		ButtonColor:   "#3a2416",
+		LabelColor:    "#ffe8d6",
+		InputColor:    "#261810",
+		Surface:       "#261810",
+		SurfaceAlt:    "#332116",
+		SurfaceRaised: "#3a2416",
+		TextPrimary:   "#fff1e6",
+		TextSecondary: "#f0c9a8",
+		TextTertiary:  "#b88a66",
+		BorderSubtle:  "#ff99661c",
+		BorderDefault: "#5a3a22",
+		BorderFocus:   "#ff9966",
+		Success:       "#8bc34a",
+		Warning:       "#ffc107",
+		Danger:        "#ff5252",
+		Info:          "#ff9966",
+		Overlay:       "#1a120ccc",
+	},
 	// The palettes below carry their own backdrop glows (Bloom/Bloom2), and each
 	// has a total conversion of the same name. Every one clears the readability
 	// floors in themes_test.go and the stricter ones in themes_conversion_test.go.
@@ -1766,7 +1788,7 @@ var themePresetOrder = []string{
 	"cb-deuteranopia", "cb-protanopia", "cb-tritanopia",
 	"anime", "cute", "girly",
 	"sakura", "lavender", "sand", "nord", "gruvbox", "dracula", "matrix",
-	"fallout", "cyberpunk", "mono", "vaporwave",
+	"fallout", "cyberpunk", "mono", "vaporwave", "copper",
 	// The palettes that bring their own backdrop glows.
 	"aurora", "segablue", "dmg", "synthwave", "solarized-light", "paper",
 	"forest", "amber", "oceanglass", "arcade", "eink", "ember", "moss",

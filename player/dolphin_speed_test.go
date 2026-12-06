@@ -75,15 +75,9 @@ func TestDolphinSpeedMakesTheCoreOptionsFileWhenThereIsNone(t *testing.T) {
 	if err := os.WriteFile(cfg, []byte("global_core_options = \"false\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// No config/dolphin-emu folder yet: there is no file RetroArch would read,
-	// so nothing is made (the first game after install has one only once
-	// RetroArch has run the core).
-	if p, err := dolphinSpeedNewOptionsFile(cfg, dolphinCoreName); err != nil || p != "" {
-		t.Fatalf("made a file with no folder to keep it in: %q, %v", p, err)
-	}
-	if err := os.MkdirAll(filepath.Join(dir, "config", "dolphin-emu"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	// No config/dolphin-emu folder yet — the first game after install. The
+	// file is made with its folder, so that first game gets the level (and an
+	// old build gets the one thread that keeps it from freezing).
 	p, err := dolphinSpeedNewOptionsFile(cfg, dolphinCoreName)
 	if err != nil {
 		t.Fatal(err)
@@ -165,9 +159,15 @@ func TestDolphinSpeedFastestTakesEveryTrade(t *testing.T) {
 	if got := dolphinSpeedOptValue(values, "dolphin_efb_emulate_format_changes"); got != "disabled" {
 		t.Errorf("Fastest wrote EFB format changes = %q, want disabled", got)
 	}
-	// Dolphin's default is on, so a file already saying so is nobody's choice.
-	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_efb_emulate_format_changes = \"enabled\"\n", fastest), "dolphin_efb_emulate_format_changes"); got != "disabled" {
-		t.Errorf("a file at Dolphin's own format-change default survived: %q", got)
+	// Dolphin's own default is off, so an "enabled" in the file is a player's
+	// choice (a game whose effect needs format-change emulation) and stays:
+	// the level writes nothing for it and reports it as kept.
+	playerChoice, keptNames := dolphinSpeedValues("dolphin_efb_emulate_format_changes = \"enabled\"\n", fastest)
+	if got := dolphinSpeedOptValue(playerChoice, "dolphin_efb_emulate_format_changes"); got != "" {
+		t.Errorf("Fastest wrote a player's format-change setting as %q", got)
+	}
+	if len(keptNames) != 1 {
+		t.Errorf("the player's format-change setting was not reported as kept: %v", keptNames)
 	}
 	// Fast promises to change no game's picture, so it sets none of them.
 	fast := mustDolphinSpeedValues(t, "", dolphinSpeedTable(dolphinSpeedFast))

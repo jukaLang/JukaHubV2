@@ -469,8 +469,13 @@ func writeAndroidWebViewFrame(dir string, req androidWebViewRequest, pixels []by
 		return fmt.Errorf("write frame: %w", err)
 	}
 	if err := os.Rename(tmp, filepath.Join(dir, androidWebViewFrameFile)); err != nil {
-		os.Remove(tmp)
-		return fmt.Errorf("publish frame: %w", err)
+		// Windows cannot rename over an existing file, so drop the previous
+		// frame and retry once.
+		os.Remove(filepath.Join(dir, androidWebViewFrameFile))
+		if err2 := os.Rename(tmp, filepath.Join(dir, androidWebViewFrameFile)); err2 != nil {
+			os.Remove(tmp)
+			return fmt.Errorf("publish frame: %w", err2)
+		}
 	}
 	return nil
 }

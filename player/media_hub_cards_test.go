@@ -167,7 +167,7 @@ func TestMediaHubSectionLinesFitCards(t *testing.T) {
 	for _, canvas := range []struct {
 		name          string
 		width, height int32
-	}{{"compact", 960, 720}, {"wide", 1920, 1080}} {
+	}{{"compact", 1024, 768}, {"wide", 1920, 1080}} {
 		screenWidth, screenHeight = canvas.width, canvas.height
 		rowW := mediaCardTestTextW(mediaRowCardW())
 		layout := mediaHubComputeLayout(cfg, 0)

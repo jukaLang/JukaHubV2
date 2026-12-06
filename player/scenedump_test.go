@@ -23,9 +23,9 @@ func TestSceneDumpOptions(t *testing.T) {
 		t.Fatalf("dumpDir = %q, want tmp/scenes", opts.dumpDir)
 	}
 
-	opts = shotParseOptions([]string{"--scene-dump=out", "--canvas", "960x720"}, func(string) string { return "" })
-	if opts.dumpDir != "out" || opts.canvasW != 960 || opts.canvasH != 720 {
-		t.Fatalf("dump options = %+v, want out at 960x720", opts)
+	opts = shotParseOptions([]string{"--scene-dump=out", "--canvas", "1024x768"}, func(string) string { return "" })
+	if opts.dumpDir != "out" || opts.canvasW != 1024 || opts.canvasH != 768 {
+		t.Fatalf("dump options = %+v, want out at 1024x768", opts)
 	}
 
 	// A canvas override alone is not a dump: it is how a dump child is told
@@ -74,13 +74,13 @@ func TestSceneDumpStepsCoverEveryScene(t *testing.T) {
 		}
 	}
 
-	small := shotDumpSteps(cfg, 960, 720)
+	small := shotDumpSteps(cfg, 1024, 768)
 	if len(small) != len(want) {
-		t.Fatalf("960 dump has %d steps, want %d", len(small), len(want))
+		t.Fatalf("1024 dump has %d steps, want %d", len(small), len(want))
 	}
 	for i, step := range small {
-		if !strings.HasPrefix(step.file, "960x720/") {
-			t.Errorf("960 step %d file = %q", i, step.file)
+		if !strings.HasPrefix(step.file, "1024x768/") {
+			t.Errorf("1024 step %d file = %q", i, step.file)
 		}
 	}
 

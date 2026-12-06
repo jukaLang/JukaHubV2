@@ -142,12 +142,26 @@ func offlineAICheckMemory(ctx context.Context, model string) error {
 	return nil
 }
 
+// offlineAIContext is what the small model needs to answer as JukaHub's
+// assistant rather than a general chatbot: the device it is on, what JukaHub
+// does, and where a person finds things. It is deliberately short — the
+// model's whole context is 384 tokens, and the question and reply live in the
+// same one. Kept as a constant so the server's primed prompt and a one-shot
+// run say exactly the same thing.
+const offlineAIContext = "You are Juka, the assistant built into JukaHub on a TrimUI Smart Pro handheld. " +
+	"JukaHub is a game and media launcher: its Games screen starts ROMs through RetroArch cores " +
+	"(PS2 with ARMSX2, GameCube and Wii with Dolphin, plus PSP, N64, DS, Dreamcast and older consoles), " +
+	"and it plays music, video, radio and the browser too. " +
+	"Settings has Display, Controls, Wi-Fi, Games & emulators and Voice & AI. " +
+	"Answer about JukaHub, this handheld and its games; answer anything else only briefly."
+
 func offlineAIPrompt(question string, unmatchedAction bool) string {
-	system := "You are Juka. Answer in one short factual sentence. Say if unsure. You cannot take actions."
+	system := offlineAIContext + " Answer in one short factual sentence, in plain words. " +
+		"Say if you are unsure. You cannot change settings or start anything yourself."
 	if unmatchedAction {
-		system = "You are Juka. Reply in one short sentence. You were unable to perform the user's request. " +
-			"Name the failed action and give a manual step. Example: User: Open Dino Game. " +
-			"Juka: I couldn't open Dino Game; try looking in Apps."
+		system = offlineAIContext + " You were unable to perform the user's request. " +
+			"Reply in one short sentence: name the failed action and give one manual step. " +
+			"Example: User: Open Dino Game. Juka: I couldn't open Dino Game; try looking in Games."
 	}
 	return offlineAIChatPrompt(system, question)
 }
@@ -171,7 +185,8 @@ func offlineAIChatPrompt(system, question string) string {
 // The small offline model cannot see a paused game's picture. Give a useful
 // general hint from its name, or ask for detail instead of inventing a move.
 func offlineAIGamePrompt(game, platform, question string) string {
-	system := "You are Juka, a game helper. Give one short practical hint. You cannot see the game screen offline. " +
+	system := offlineAIContext + " You are helping with the game named below. " +
+		"Give one short practical hint. You cannot see the game screen offline. " +
 		"Do not invent exact buttons, levels or locations. If unsure, ask for one detail."
 	game = strings.TrimSpace(game)
 	if game == "" {

@@ -50,7 +50,7 @@ type containmentProfile struct {
 }
 
 // containmentProfiles covers both shipped canvases and the smallest supported
-// space: the 960-wide compact canvas at the largest accessibility text size.
+// space: the 1024-wide compact canvas at the largest accessibility text size.
 func containmentProfiles(t *testing.T) []containmentProfile {
 	t.Helper()
 	wide, okWide := deviceScreenProfileFor(DeviceTrimuiSmartPro)
@@ -60,8 +60,8 @@ func containmentProfiles(t *testing.T) []containmentProfile {
 	}
 	return []containmentProfile{
 		{"wide-1280", wide.CanvasW, wide.CanvasH, 1.0},
-		{"compact-960", compact.CanvasW, compact.CanvasH, 1.0},
-		{"small-960-maxtext", compact.CanvasW, compact.CanvasH, a11yMaxScale},
+		{"compact-1024", compact.CanvasW, compact.CanvasH, 1.0},
+		{"small-1024-maxtext", compact.CanvasW, compact.CanvasH, a11yMaxScale},
 	}
 }
 

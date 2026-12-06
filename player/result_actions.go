@@ -120,7 +120,7 @@ func resultActionKind(action int) (downloadKind, bool) {
 // resultActionPills lays the pills out inside a result card and returns them in
 // resultActionOrder, plus the x where the title/metadata column must stop. The
 // width is measured from the font so the same layout works on the 1280-wide
-// panel and the 960-wide Brick, and it is reserved on every row so text does
+// panel and the 1024-wide Brick, and it is reserved on every row so text does
 // not reflow as the highlight moves. Audio and Video are separate because
 // saving the sound is a different choice from saving the picture, and the Save
 // pill is how a result lands in the Favorites library.

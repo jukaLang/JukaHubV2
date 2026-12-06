@@ -481,7 +481,7 @@ func upchStatusView() upchView {
 }
 
 // upchBuildView words the channel's state. The lines stay short: the Patch row
-// shows them whole on the 960-wide canvas too.
+// shows them whole on the 1024-wide canvas too.
 func upchBuildView(running bool, runTag string, done, total int64, lastErr, fromTag, fromKind string) upchView {
 	v := upchView{Progress: -1}
 	if running {

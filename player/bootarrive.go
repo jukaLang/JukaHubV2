@@ -21,7 +21,7 @@ package main
 // cards fade in turn, and the wordmark fades out where it is.
 //
 // The cards move by whole canvas pixels and are never scaled. A canvas drawn
-// at a logical size (the Brick's 960x720 on its 1024x768 panel, a resized
+// at the panel's own size (the Brick's 1024x768, a resized
 // window) turns a whole canvas pixel into a fraction of a panel pixel, so the
 // arrival's targets are linear-filtered: a rising card glides instead of
 // shimmering as its rows snap from one panel row to the next.

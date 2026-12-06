@@ -940,6 +940,11 @@ func (l *webLayouter) layoutCSSFloat(block webBlock, padX, contentW, startRow in
 		scale = 1
 	}
 	style := block.Style
+	// Chrome's border box is the declared width plus the border drawn outside
+	// it (content-box sizing), so a `width:40px; border:4px` float takes 48
+	// CSS px of the line.
+	bTop, bRight, bBot, bLeft := webBorderBoxSides(&style, scale)
+	borders := bLeft + bRight
 	width, marginL, marginR, marginB := int32(0), int32(0), int32(0), int32(0)
 	picture := false
 	if block.Image {
@@ -968,6 +973,9 @@ func (l *webLayouter) layoutCSSFloat(block webBlock, padX, contentW, startRow in
 			}
 		} else {
 			width = webBlockContentWidth(block, contentW, l.baseSize)
+		}
+		if style.BoxSizing != 1 {
+			width += borders
 		}
 	}
 	row, left, right := webFloatPlace(reserves, startRow, padX, contentW, width+marginL+marginR)
@@ -1035,25 +1043,32 @@ func (l *webLayouter) layoutCSSFloat(block webBlock, padX, contentW, startRow in
 	if padBot < 0 || picture {
 		padBot = 0
 	}
-	boxH := int32(len(sub.Rows))*l.rowH + padTop + padBot
-	if picture {
-		boxH = max(webLayerExtent(sub), l.rowH)
-	} else if floor := int32(math.Round(max(block.Style.Height, block.Style.MinHeight) * scale)); floor > boxH {
-		boxH = floor + padTop + padBot
-	}
-	endRow := row + int32(math.Ceil(float64(boxH+marginB)/float64(l.rowH)))
-	// The innermost box the float sits in places it inside a sticky bar,
-	// whose pinned copy carries it (webCollectStickies).
+	// The innermost box the float sits in places it inside a sticky bar, whose
+	// pinned copy carries it (webCollectStickies).
 	root := 0
 	if n := len(block.Boxes); n > 0 {
 		root = block.Boxes[n-1]
 	}
+	boxH := int32(len(sub.Rows))*l.rowH + padTop + padBot + bTop + bBot
+	if picture {
+		boxH = max(webLayerExtent(sub), l.rowH)
+	} else if want := webDeclaredBoxHeight(&style, scale, padTop, padBot, bTop, bBot); want > 0 && want < boxH {
+		// The declared height is the box's own: paint it rather than rounding
+		// it up to the rows the flow reserves for what follows, but never clip
+		// content taller than it (overflow: visible).
+		if content := webPaintedBoxBottom(sub, root); want >= content {
+			boxH = want
+		}
+	}
+	// The sub-layout's flow reserved the float's top border and padding itself
+	// (layoutBlocks), so its box starts at the float's own top.
+	endRow := row + int32(math.Ceil(float64(boxH+marginB)/float64(l.rowH)))
 	// A float paints over the flow's surfaces and under its text and every
 	// positioned layer (webpage_layers.go), in document order.
 	l.layout.Floats = append(l.layout.Floats, webFloat{
 		Z:           block.ZIndex,
 		X:           x,
-		Y:           row * l.rowH,
+		Y:           l.baseY + row*l.rowH,
 		H:           boxH,
 		W:           width,
 		Phase:       webLayerFloat,
@@ -3784,6 +3799,7 @@ func drawWebLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout *web
 	// they do on an in-flow card. A fixed or sticky header usually carries
 	// its only colour here, so dropping these left it transparent.
 	for _, bg := range f.Backgrounds {
+		_ = r.SetDrawBlendMode(webBlendModeForBoxID(doc, bg.BoxID))
 		y := top + bg.Rect.Y
 		if bg.Shadow {
 			drawWebShadowPaint(r, bg, rect.X+f.X+bg.Rect.X, y, rect)
@@ -3806,10 +3822,12 @@ func drawWebLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout *web
 		}
 		webPaintFill(r, rect.X+f.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, bg.Radius, bg.Color)
 	}
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	for _, im := range f.Images {
 		if im.Invisible {
 			continue
 		}
+		_ = r.SetDrawBlendMode(webBlendModeForBoxes(doc, im.Boxes))
 		y := top + im.Rect.Y
 		if im.Rect.H <= 0 || y >= rect.Y+rect.H || y+im.Rect.H <= rect.Y {
 			continue
@@ -3841,6 +3859,7 @@ func drawWebLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout *web
 			// here again would double a translucent fill.
 			continue
 		}
+		_ = r.SetDrawBlendMode(webBlendModeForBoxID(doc, bg.BoxID))
 		y := top + bg.Rect.Y
 		if y+bg.Rect.H <= rect.Y || y >= rect.Y+rect.H {
 			continue
@@ -3859,6 +3878,7 @@ func drawWebLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout *web
 		}
 		webPaintFill(r, rect.X+f.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, webRectCorner(bg, 2), bg.Color)
 	}
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	// The rows are drawn the way the page draws its own (webpage_paintfast.go):
 	// joined stretches with their chips, shadows and decorations. A layer's
 	// run clips are in its own coordinates.

@@ -105,6 +105,9 @@ func ps2IsSystem(system string) bool {
 // Hammer; socA523 on the Smart Pro S), or "" on a PC, on a board nobody named,
 // and on a build that is not 64-bit ARM (ARMSX2 is arm64 only).
 func ps2SoC() string {
+	if emuSpeedTestSoC != "" {
+		return emuSpeedTestSoC
+	}
 	if runtime.GOOS != "linux" || runtime.GOARCH != "arm64" || IsWindows() || !IsTrimuiDevice() {
 		return ""
 	}

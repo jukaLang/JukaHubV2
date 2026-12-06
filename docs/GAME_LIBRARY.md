@@ -1241,7 +1241,10 @@ ISO. A stray `.bin` is not listed as a game.
   is not at default, this may crash or make games run too slow" about, so
   JukaHub leaves both off and a game that wants them gets them from RetroArch's
   Core Options for itself. A game whose effects matter plays at **Fast** or
-  **Emulators' own**, and a value you set in Core Options stays. A PS2 game
+  **Emulators' own**, and a value you set in Core Options stays. On a card
+  RetroArch has not written ARMSX2's options file on yet, the first PS2 start
+  makes that file itself, so the first game gets its speed level and its CPU
+  rows too (a GameCube start does the same for Dolphin). A PS2 game
   gets what **Heavy-game boost** gives an Xbox game.
 - **Save states.** A PS2 start leaves RetroArch's automatic save-state off:
   ARMSX2's states are PCSX2 snapshots tied to the core build, the GS renderer

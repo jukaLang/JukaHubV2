@@ -261,7 +261,7 @@ no footer names may have no key.
 | Browser | Select menu (link mode, site info, …) · L1 / R1 scroll · L2 / R2 zoom · X links · Y search | M or the Menu key · PgUp / PgDn · - / + · X or L · Y or **/** · Tab; F find, N / P next / previous match, I site info, Backspace or Alt+← / Alt+→ back / forward, F5 reload |
 | Video player | X captions · Y settings · L1 / R1 seek · L2 / R2 previous / next | X or C · Y or S · Shift+← / → or J / L · P / N (or Shift+↑ / ↓); K play / pause, M mute, F full screen, Q end playback, 1–4 speed |
 | Chat | L1 / R1 tabs (Voice after Saved) · Start send · X attach files · Y tab action | Tab · Ctrl+Enter · X · Y; Enter types inline, 1–3 pick a tab, 4 Voice, R renames you, Del drops a waiting file |
-| On-screen keyboard | A type · Start send / submit · B close · X delete · Y submit (Ask AI in chat) · L1 / R1 shift / layer · R2 voice typing | type on the keyboard · Esc · Backspace · Enter · Shift; Ctrl+C / Ctrl+V · F4 voice typing |
+| On-screen keyboard | A type · Start send / submit · B close · X delete · Y space · L1 / R1 shift / layer (letters, numbers, emoji) · R2 voice typing | type on the keyboard · Esc · Backspace · Enter · Shift; Ctrl+C / Ctrl+V · F4 voice typing |
 | Settings | L1 / R1 sections · Y search settings · D-pad in an option sheet | Tab / Shift+Tab or PgUp / PgDn · Ctrl+F or type a letter on the rail to search · arrows (Left / Right page the sheet) |
 | Tools hub, Network tools | L1 / R1 section · Y search the hub · X pin a tool on the hub, copy in a result sheet | PgUp / PgDn · Y, / or Ctrl+F search · X pin (X or C copies in a sheet); R runs a tool, E edits its target |
 | Voice command | A or Menu speak / stop · X type · Y phone QR · B back (cancels while listening or during the pause) | Enter · X · Y · Esc; F4 speak / stop |
@@ -446,6 +446,28 @@ chord is read from the physical buttons, like the quit chord, so it is the same
 in every control profile and with any Accessibility remap; a control-profile
 line for `select+l1` only runs with Mouse mode turned off. Press Select first:
 an L1 pressed before Select still turns the page it always does.
+
+#### The pointer's look
+
+The pointer behaves like a desktop one: it is an arrow over the screen, turns
+into a **hand** over anything a click would press — a button, a home tile, a
+Settings row, a keyboard key, a browser toolbar chip or a link on a page — and
+turns back as it leaves. A real mouse gets the same hand from the system
+cursor, so a USB or Bluetooth mouse on the handheld and the pointer over the PC
+window do it too.
+
+While content is loading — a page, a package, a scan, anything JukaHub's busy
+indicator counts — a **small ring turns beside the pointer** (below and to the
+right of it, so its tip stays on what you are pointing at). It only appears
+while the pointer is visible: a dozing pointer or the real mouse's hidden
+cursor shows nothing, and work that finishes in less than a quarter second
+never flashes it.
+
+**Settings → Controls → Cursor icon** picks the pointer's shape when it is over
+nothing: **Arrow**, **Dot** or **Crosshair**. **Cursor colour** picks it from
+White (the default), Black, Amber, Cyan, Green, Pink, Red and Violet; the
+outline follows the colour so the pointer stays readable on light pages and in
+the browser. A press still tints it blue.
 
 #### Mouse in games and apps
 
@@ -1646,10 +1668,16 @@ Opens for search fields, the chat composer, the terminal and the unit converter.
 | D-pad | Move between keys; **hold** to keep moving (320 ms, then every 70 ms) |
 | A | Type the selected key |
 | L1 | Shift (upper/lower case), without losing the focused key |
-| R1 | Switch between the letters and the numbers/symbols layer |
-| Y | Submit (send in chat, search elsewhere) |
+| R1 | Next layer: letters → numbers/symbols → emoji → letters (with L1 held: next language) |
+| Y | Space (Ask AI in chat is the ASK_AI key on the bottom row) |
 | R2 | Voice typing: press to talk, press again to send (**F4** on a keyboard). With the pointer up over the page above the keyboard, R2 scrolls instead |
 | B / Back / Start | Close |
+
+R1's third layer is the emoji layer: emoticons (`:)`, `:D`, `<3`, `^_^`…) and
+the symbols the interface font can draw (`♥`, `★`, `☀`), each key typing exactly
+the text it shows. The bundled font has no emoji glyphs, so a real emoji would
+be drawn as "…"; the faces are text that always shows.
+The bottom **ABC** key goes straight back to the letters from either layer.
 
 It also closes with its own close button, by tapping outside the panel, or when
 you press **Done** / **Send**. A tapped key flashes as pressed, a moving mouse
@@ -1661,7 +1689,9 @@ The chips along the top of the sheet are the field's tools: **Copy**, **Paste**,
 **Translate** asks JukaHub's AI to put the field into another language — Groq
 with your key, or the built-in offline answers — and lists every language it
 takes; the translation replaces the field, and the keyboard's undo (Ctrl+Z, or
-the undo chord) brings the old text back. The language chip shows the layout in
+the undo chord) brings the old text back. Every press answers: an empty field
+says to type something first, a password field says it is not translated, and
+with no AI set up the message names where to add a key or the offline answers. The language chip shows the layout in
 use (**EN** for English): a press switches to the next enabled layout, a hold
 lists the enabled ones, and while only one is enabled a press lists every layout
 the keyboard has — picking one turns it on and switches to it, so the chip

@@ -603,6 +603,11 @@ func renderMenuTile(renderer *sdl.Renderer, config *Config, elem Element, select
 	// pressable: the press gate below explains it in full.
 	_, blocked := offlineTileBlocked(elem)
 	rect := sdl.Rect{X: elem.X, Y: elem.Y, W: w, H: h}
+	// A tile under the pointer wears the hand (cursoricons.go); a blocked one
+	// is not pressable, so it does not.
+	if !blocked {
+		cursorNoteHover(cursorHand, rect)
+	}
 	UICategoryTileDraw(renderer, config, UICategoryTile{
 		Rect:          rect,
 		Label:         elem.Text,

@@ -167,6 +167,10 @@ var qsTileSpecs = [...]qsTileSpec{
 	{ID: "quiet", Kind: qsKindToggle, Toggle: qsActionQuiet, Glyph: "moon"},
 	{ID: "music", Kind: qsKindToggle, Toggle: qsActionBgMusic, Glyph: "music"},
 	{ID: "magnifier", Kind: qsKindToggle, Toggle: qsActionMagnifier, Glyph: "search"},
+	// Vision comfort, next to the lens: a bright wallpaper can wash out glass
+	// text on a Smart Pro S, and these are the two switches that fix it.
+	{ID: "solidglass", Kind: qsKindToggle, Toggle: qsActionReduceTransparency, Glyph: "appearance"},
+	{ID: "contrast", Kind: qsKindToggle, Toggle: qsActionIncreaseContrast, Glyph: "text"},
 	// Record screen, on a handheld that can (screenrec.go).
 	{ID: "screenrec", Kind: qsKindToggle, Toggle: qsActionScreenRec, Glyph: "video"},
 	{ID: "powermode", Kind: qsKindCycle, Cycle: qsCycleRowPowerMode, Glyph: "bolt", Size: homeTileSize{W: 2, H: 1}},

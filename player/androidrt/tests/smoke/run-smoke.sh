@@ -144,7 +144,7 @@ GMINBIN="$WORK/gamemaker-input"
 [ "$PLATFORM" = windows ] && GMINBIN="$GMINBIN.exe"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/gamemaker_input_test.c" \
     "$SRC/gminput.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" \
-    "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" \
+    "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" \
     "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
     -o "$GMINBIN" $JNILIBS -pthread -lm
 run_to "$WORK/gamemaker-input.log" "$GMINBIN"
@@ -221,12 +221,29 @@ echo "== the APK's resources: resources.arsc and compiled layouts =="
 APKRESBIN="$WORK/apkres"
 [ "$PLATFORM" = windows ] && APKRESBIN="$APKRESBIN.exe"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/apkres_test.c" \
-    "$SRC/apkres.c" "$SRC/apkzip.c" "$SRC/inflate.c" \
+    "$SRC/apkres.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
     -o "$APKRESBIN" -pthread -lm
 run_to "$WORK/apkres.log" "$APKRESBIN"
 expect_rc "the APK resource table" 0
 expect "every resource check passed" "$WORK/apkres.log" "SUCCESS: 0 checks failed"
 if grep -q '^FAIL: ' "$WORK/apkres.log"; then grep '^FAIL: ' "$WORK/apkres.log"; fi
+
+# ── 0e2. PNG images: the drawables an app's screen is made of ──────
+# A drawable resource is a PNG as often as it is XML, and the runtime
+# decodes it itself (src/apkpng.c on top of the built-in inflate.c). The test
+# writes the PNG variants aapt ships — truecolour with alpha, an 8-bit and a
+# 4-bit palette, rows with the Sub and Paeth filters — into memory and
+# checks every pixel, then checks that a corrupt stream and a truncated file
+# are refused with a reason instead of read as an image.
+echo "== PNG images: the drawables a screen is made of =="
+PNGBIN="$WORK/apkpng"
+[ "$PLATFORM" = windows ] && PNGBIN="$PNGBIN.exe"
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/apkpng_test.c" "$SRC/apkpng.c" "$SRC/inflate.c" \
+    -o "$PNGBIN" -lm
+run_to "$WORK/apkpng.log" "$PNGBIN"
+expect_rc "the PNG decoder" 0
+expect "every PNG check passed" "$WORK/apkpng.log" "SUCCESS"
+if grep -q '^FAIL: ' "$WORK/apkpng.log"; then grep '^FAIL: ' "$WORK/apkpng.log"; fi
 
 # ── 0f. XML layouts: setContentView(R.layout.main) inflates and draws ─
 # An app whose screen comes from an XML layout used to get an empty window:
@@ -241,7 +258,7 @@ echo "== XML layouts: a layout-driven APK inflates and draws =="
 LAYOUTBIN="$WORK/layoutinflate"
 [ "$PLATFORM" = windows ] && LAYOUTBIN="$LAYOUTBIN.exe"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" -I"$HERE" "$HERE/layoutinflate_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
     -o "$LAYOUTBIN" $JNILIBS -pthread -lm
 run_to "$WORK/layoutinflate.log" "$LAYOUTBIN" "$WORK/layout-fixture.apk"
@@ -278,7 +295,7 @@ $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jregex_test.c" "$SRC/jregex.c" \
     -o "$WORK/jregex" $JNILIBS
 run_to "$WORK/jregex.log" "$WORK/jregex"
 expect_rc "the regex engine's checks run" 0
-expect "every regex engine check passed" "$WORK/jregex.log" "SUCCESS: 53 checks, 0 failed"
+expect "every regex engine check passed" "$WORK/jregex.log" "SUCCESS: 75 checks, 0 failed"
 if grep -q '^FAIL: ' "$WORK/jregex.log"; then grep '^FAIL: ' "$WORK/jregex.log"; fi
 
 # ── 0. the canvas fills and what the window is asked to present ──────
@@ -290,7 +307,7 @@ echo "== canvas: the frame the window is asked to present =="
 FDBIN="$WORK/framedelta"
 [ "$PLATFORM" = windows ] && FDBIN="$FDBIN.exe"
 $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/framedelta_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$FDBIN" $JNILIBS -pthread -lm
@@ -313,7 +330,7 @@ echo "== canvas: the pixels a partial present puts on the window =="
 PRBIN="$WORK/present-rect"
 [ "$PLATFORM" = windows ] && PRBIN="$PRBIN.exe"
 $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/present_rect_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" "$SRC/surface.c" "$SRC/eglpath.c" "$SRC/canvaswindow.c" \
     -o "$PRBIN" $JNILIBS -pthread -lm
@@ -335,7 +352,7 @@ fi
 # compiled JNI code does, with no runner, device or GPU involved.
 echo "== JNI services: what getSystemService answers =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jniservices_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$WORK/jniservices" $JNILIBS -pthread -lm
@@ -363,6 +380,29 @@ expect "apply() still writes when the writer is stopped" "$WORK/jniservices-flus
     "PASS: with the writer stopped, apply() still writes on its own thread"
 if grep -q '^FAIL: ' "$WORK/jniservices-flush.log"; then grep '^FAIL: ' "$WORK/jniservices-flush.log"; fi
 
+# ── 0a. org.json: the JSON a reply or a setting arrives in ────────────
+# An app decodes a server's reply, a saved file or a settings blob with
+# org.json. The class table declared JSONObject and JSONArray as phantoms,
+# so every getString() answered null and a reply looked empty; this test
+# parses, reads by type, answers opt* defaults, refuses a missing key with
+# Android's JSONException, puts/removes, walks keys() and writes the value
+# back out.
+echo "== org.json: JSONObject / JSONArray =="
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/json_test.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
+    "$SRC/logshim.c" \
+    -o "$WORK/json" $JNILIBS -pthread -lm
+rm -rf "$WORK/json-data"
+run_to "$WORK/json.log" "$WORK/json"
+expect_rc "the org.json checks run" 0
+expect "every org.json check passed" "$WORK/json.log" "SUCCESS: every org.json check passed"
+expect "a missing key throws Android's JSONException" "$WORK/json.log" \
+    "exception in json: org/json/JSONException: No value for missing"
+expect "a value of the wrong type names the type it has" "$WORK/json.log" \
+    "of type java.lang.String cannot be converted to int"
+if grep -q '^FAIL: ' "$WORK/json.log"; then grep '^FAIL: ' "$WORK/json.log"; fi
+
 # ── 0b. the DEX class loader a title loads its own Java through ───────
 # A title can carry Java inside its native library as a DEX and load it at
 # run time (Slint does, so Cedinia does): InMemoryDexClassLoader /
@@ -371,7 +411,7 @@ if grep -q '^FAIL: ' "$WORK/jniservices-flush.log"; then grep '^FAIL: ' "$WORK/j
 # dereferences must be real, and the loader must not leave an exception.
 echo "== JNI DEX loader: a title's own Java, loaded at startup =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jnidexloader_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$WORK/jnidexloader" $JNILIBS -pthread -lm
@@ -398,7 +438,7 @@ if command -v python3 >/dev/null 2>&1; then
     python3 "$HERE/mkdex.py" "$WORK/dexvm-ctor.apk" test.CtorThrowActivity
     python3 "$HERE/mkdex.py" "$WORK/dexvm-onthrow.apk" test.OnCreateThrowActivity
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/dexvm_test.c" \
-        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" \
+        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
         "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
         -o "$WORK/dexvmtest" $JNILIBS -pthread -lm
     run_to "$WORK/dexvm.log" env JNISERVICES_ROOT="$WORK/dexvm-roots" "$WORK/dexvmtest" "$WORK/dexvm-test.apk"
@@ -412,6 +452,13 @@ if command -v python3 >/dev/null 2>&1; then
     expect "a failed <clinit> is NoClassDefFoundError afterwards" "$WORK/dexvm.log" "PASS: clinitSecond"
     expect "the int[] sum agrees with Dalvik" "$WORK/dexvm.log" "PASS: sum"
     expect "the overridden virtual call dispatches to Helper2" "$WORK/dexvm.log" "PASS: helper2"
+    expect "invoke-static/range reads the method index before the registers" "$WORK/dexvm.log" \n        "PASS: range"
+    expect "a class_def interface list satisfies check-cast" "$WORK/dexvm.log" "PASS: iface"
+    expect "a class that does not implement the interface is not one" "$WORK/dexvm.log" \n        "PASS: notIface"
+    expect "ArrayList.size() and get() are real Java state" "$WORK/dexvm.log" \n        "PASS: listSize"
+    expect "ArrayList.get() past the end is a catchable Java exception" "$WORK/dexvm.log" \n        "PASS: listMiss"
+    expect "add-int/lit8 decodes its literal and register (22b in order)" "$WORK/dexvm.log" \n        "PASS: lit8Add"
+    expect "add-int/lit8 adds a negative literal" "$WORK/dexvm.log" "PASS: lit8Sub"
     expect "the catch-all handler caught the throw" "$WORK/dexvm.log" "PASS: caught"
     expect "invoke-custom recipe builds the concatenated string" "$WORK/dexvm.log" \
         "PASS: invoke-custom recipe: an argument and a constant"
@@ -675,7 +722,7 @@ if command -v python3 >/dev/null 2>&1; then
     python3 "$HERE/mkdex_game.py" "$WORK/dexvm-game.apk"
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/java_game_test.c" \
         "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" \
-        "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" \
+        "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
         "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
         "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
         -o "$WORK/javagametest" $JNILIBS -pthread -lm
@@ -694,6 +741,190 @@ if command -v python3 >/dev/null 2>&1; then
     if grep -q '^FAIL: ' "$WORK/java-game.log"; then grep '^FAIL: ' "$WORK/java-game.log"; fi
 else
     skip "DEX interpreter fixture needs python3"
+fi
+
+# ── 0b3. a DEX the Java compiler produced, not the fixture ────────────
+# The fixture above is assembled by mkdex.py; this is the other half of the
+# proof: javac compiles javac/Probe.java and dx turns the class file into
+# classes.dex, so the bytecode is the compiler's. The interpreter runs its
+# counted loop, 64-bit long, long shift, sign extension and two caught
+# exceptions, and the values come back out through the JNI layer. A JDK and the
+# dx jar are not in the repository, so their absence is an optional fixture,
+# never a fake pass. This is what caught 0x84: it was implemented as
+# int-to-byte, but the spec says long-to-int, and only compiler output ran it.
+echo "== a javac + dx DEX runs, not just the fixture =="
+JAVAC=$(command -v javac 2>/dev/null || true)
+DXJAR="${ANDROIDRT_DX_JAR:-}"
+JROOT=$(CDPATH= cd -- "$HERE/../../../.." && pwd)
+if [ -z "$DXJAR" ] && [ -f "$JROOT/tmp/toolchain/dalvik-dx.jar" ]; then
+    DXJAR="$JROOT/tmp/toolchain/dalvik-dx.jar"
+fi
+if [ -z "$JAVAC" ] || [ -z "$DXJAR" ]; then
+    optional_skip "no javac + dx jar for the compiled-Java DEX proof (set ANDROIDRT_DX_JAR)"
+else
+    rm -rf "$WORK/javac"
+    mkdir -p "$WORK/javac/classes"
+    "$JAVAC" --release 8 -d "$WORK/javac/classes" "$HERE/javac/Probe.java" \
+        > "$WORK/javac-build.log" 2>&1
+    java -cp "$DXJAR" com.android.dx.command.Main --dex \
+        --output="$WORK/javac/classes.dex" "$WORK/javac/classes" >> "$WORK/javac-build.log" 2>&1
+    PYTHONPATH="$HERE" python3 - "$WORK/javac/classes.dex" "$WORK/javac/test.Probe.apk" \
+        >> "$WORK/javac-build.log" 2>&1 <<'PY'
+import sys, zipfile, mkdex
+with zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_STORED) as z:
+    z.writestr("AndroidManifest.xml", mkdex.axml_manifest("test.Probe"))
+    z.writestr("classes.dex", open(sys.argv[1], "rb").read())
+PY
+    $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/javac_dex_test.c" \
+        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
+        "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
+        -o "$WORK/javacdex" $JNILIBS -pthread -lm
+    run_to "$WORK/javac.log" env JNISERVICES_ROOT="$WORK/javac-roots" \
+        "$WORK/javacdex" "$WORK/javac/test.Probe.apk"
+    expect_rc "a DEX from javac + dx runs to the end" 0
+    expect "the compiled loop's sum came back through JNI" "$WORK/javac.log" "PASS: loopSum = 55"
+    expect "the compiled 64-bit long came back through JNI" "$WORK/javac.log" \
+        "PASS: wideBits = 1099511627783"
+    expect "the compiled long shift came back through JNI" "$WORK/javac.log" "PASS: wideShift = 256"
+    expect "compiler-emitted sign extension came back through JNI" "$WORK/javac.log" "PASS: signByte = -56"
+    expect "the compiled caught exception came back through JNI" "$WORK/javac.log" "PASS: caught = 1"
+    expect "the compiled caught NPE came back through JNI" "$WORK/javac.log" "PASS: caughtNpe = 1"
+    expect "every compiled-Java DEX check passed" "$WORK/javac.log" \
+        "SUCCESS: every compiled-Java DEX check passed"
+fi
+
+# â”€â”€ 0b4. a compiled Android app: the launcher Activity hosts its XML â”€â”€â”€
+# The Probe above is a plain class called by name. This is an app: aapt2
+# compiles javac/app/res (the layout and its strings) into binary XML and
+# resources.arsc and generates R, javac compiles javac/app's Activity against
+# a real android.jar, dx makes classes.dex, and the APK's binary manifest
+# carries the launcher's MAIN/LAUNCHER intent filter. The Activity inflates
+# its screen with setContentView(R.layout.main) and finds its views with
+# findViewById(R.id.label)/(R.id.tap), so the TextView's text, the Button's
+# id, the LinearLayout's orientation and every layout_width/layout_height
+# come out of the APK's own resource table. The test parses that manifest
+# with the runtime's own reader, launches the launcher it resolves, runs
+# onCreate -> onStart -> onResume, lays the inflated tree out, draws frames
+# (the XML's custom View counts them), injects a real touch into the real
+# input queue at the inflated Button's centre and reads the app's state back
+# through JNI. javac, dx, android.jar and aapt2 are not in the repository,
+# so their absence is an optional fixture, never a fake pass;
+# ANDROIDRT_ANDROID_JAR names an android.jar and ANDROIDRT_AAPT2 an aapt2.
+echo "== a compiled app: launcher Activity, its XML screen, a frame and a click =="
+JAVAC=${JAVAC:-$(command -v javac 2>/dev/null || true)}
+AAPT2="${ANDROIDRT_AAPT2:-}"
+if [ -z "$AAPT2" ]; then
+    AAPT2=$(command -v aapt2 2>/dev/null || true)
+fi
+if [ -z "$AAPT2" ] && [ -x "$JROOT/tmp/toolchain/aapt2/aapt2" ]; then
+    AAPT2="$JROOT/tmp/toolchain/aapt2/aapt2"
+fi
+ANDROIDJAR="${ANDROIDRT_ANDROID_JAR:-}"
+if [ -z "$ANDROIDJAR" ] && [ -f "$JROOT/tmp/toolchain/android.jar" ]; then
+    ANDROIDJAR="$JROOT/tmp/toolchain/android.jar"
+fi
+if [ -z "$JAVAC" ] || [ -z "$DXJAR" ] || [ -z "$ANDROIDJAR" ] || [ -z "$AAPT2" ]; then
+    optional_skip "no javac + dx + android.jar + aapt2 for the compiled-app launch (set ANDROIDRT_ANDROID_JAR and ANDROIDRT_AAPT2)"
+else
+    rm -rf "$WORK/javac-app"
+    mkdir -p "$WORK/javac-app/classes" "$WORK/javac-app/gen"
+    "$AAPT2" compile --dir "$HERE/javac/app/res" -o "$WORK/javac-app/res.zip" \
+        > "$WORK/javac-app-build.log" 2>&1
+    "$AAPT2" link -o "$WORK/javac-app/base.apk" -I "$ANDROIDJAR" \
+        --manifest "$HERE/javac/app/AndroidManifest.xml" --java "$WORK/javac-app/gen" \
+        "$WORK/javac-app/res.zip" >> "$WORK/javac-app-build.log" 2>&1
+    "$JAVAC" -classpath "$ANDROIDJAR" --release 8 -d "$WORK/javac-app/classes" \
+        "$WORK/javac-app/gen/com/example/app/R.java" \
+        "$HERE/javac/app/MainActivity.java" "$HERE/javac/app/CounterView.java" \
+        >> "$WORK/javac-app-build.log" 2>&1
+    java -cp "$DXJAR" com.android.dx.command.Main --dex \
+        --output="$WORK/javac-app/classes.dex" "$WORK/javac-app/classes" >> "$WORK/javac-app-build.log" 2>&1
+    PYTHONPATH="$HERE" python3 - "$WORK/javac-app/base.apk" "$WORK/javac-app/classes.dex" \
+        "$WORK/javac-app/app.apk" >> "$WORK/javac-app-build.log" 2>&1 <<'PY'
+import sys, zipfile
+# aapt2's APK already holds the binary manifest and resources.arsc; the
+# app's own classes.dex goes in beside them, as a packaging step does.
+with zipfile.ZipFile(sys.argv[1]) as zin, zipfile.ZipFile(sys.argv[3], "w") as zout:
+    for item in zin.infolist():
+        zout.writestr(item.filename, zin.read(item.filename),
+                      zipfile.ZIP_STORED if item.filename == "resources.arsc" else zipfile.ZIP_DEFLATED)
+    zout.write(sys.argv[2], "classes.dex", zipfile.ZIP_STORED)
+PY
+    $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/javac_app_test.c" \
+        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
+        "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
+        -o "$WORK/javacapp" $JNILIBS -pthread -lm
+    run_to "$WORK/javac-app.log" env JNISERVICES_ROOT="$WORK/javac-app-roots" \
+        "$WORK/javacapp" "$WORK/javac-app/app.apk"
+    expect_rc "the compiled app runs to the end" 0
+    expect "the manifest's MAIN/LAUNCHER resolves the app's Activity" "$WORK/javac-app.log" \
+        "PASS: the launcher resolves to com.example.app.MainActivity"
+    expect "the launcher's constructor and onCreate ran on the interpreter" "$WORK/javac-app.log" \
+        "PASS: the Activity's constructor and onCreate ran"
+    expect "the APK's XML layout became the Activity's screen" "$WORK/javac-app.log" \
+        "PASS: setContentView(R.layout.main) installed the XML tree"
+    expect "findViewById found the XML-declared ids" "$WORK/javac-app.log" \
+        "PASS: findViewById(R.id.label) and (R.id.tap) both hit"
+    expect "onCreate, onStart and onResume all ran" "$WORK/javac-app.log" \
+        "PASS: com.example.app.MainActivity.lifecycle = 7, want 7"
+    expect "the framework's Intent carries MAIN" "$WORK/javac-app.log" \
+        "PASS: com.example.app.MainActivity.intentMain = 1, want 1"
+    expect "the XML's custom View drew the first frame" "$WORK/javac-app.log" \
+        "PASS: com.example.app.CounterView.draws = 1, want 1"
+    expect "the XML label was measured and laid out" "$WORK/javac-app.log" \
+        "PASS: the XML label was measured and laid out ("
+    expect "the TextView's text came from the XML's @string" "$WORK/javac-app.log" \
+        "PASS: the TextView's text came from the XML's @string"
+    expect "findViewById found the style=\"@style/..\" views" "$WORK/javac-app.log" \
+        "PASS: findViewById found 3 of the style views' 3 ids"
+    expect "a style's width and its parent's height applied" "$WORK/javac-app.log" \
+        "PASS: the style's layout_width and its parent Base's layout_height applied"
+    expect "a style's text colour applied" "$WORK/javac-app.log" \
+        "PASS: the style's android:textColor applied"
+    expect "a style's text size applied" "$WORK/javac-app.log" \
+        "PASS: the style's android:textSize applied"
+    expect "a value on the element wins over its style" "$WORK/javac-app.log" \
+        "PASS: a value on the element wins over the style's"
+    expect "findViewById found the views the theme supplies" "$WORK/javac-app.log" \
+        "PASS: findViewById found 15 of the theme views' 15 ids"
+    expect "a layout_width only the theme's ?attr gives applied" "$WORK/javac-app.log" \
+        "PASS: a layout_width that only the theme's ?attr/panelWidth gives"
+    expect "a text colour only the theme supplies applied" "$WORK/javac-app.log" \
+        "PASS: a text colour that only the theme supplies"
+    expect "a view with no textColor takes the theme's" "$WORK/javac-app.log" \
+        "PASS: a view with no textColor at all takes the theme's"
+    expect "an element's own colour wins over the theme's" "$WORK/javac-app.log" \
+        "PASS: an element's own colour wins over the theme's"
+    expect "?attr/accentColor inside a style resolves" "$WORK/javac-app.log" \
+        "PASS: ?attr/accentColor inside a style resolves through the theme"
+    expect "findViewById found the framework-theme views" "$WORK/javac-app.log" \
+        "PASS: findViewById found 127 of the framework-theme views' 127 ids"
+    expect "a layout_height only the framework theme gives" "$WORK/javac-app.log" \
+        "PASS: a layout_height only the framework theme's 64dp item gives"
+    expect "a colour only the framework theme supplies" "$WORK/javac-app.log" \
+        "PASS: a colour only the framework theme supplies"
+    expect "an element's own colour wins over the framework theme" "$WORK/javac-app.log" \
+        "PASS: an element's own colour wins over the framework theme's"
+    expect "a style's framework parent gives its colour" "$WORK/javac-app.log" \
+        "PASS: a style's framework-parent item beats the theme's colour"
+    expect "a widget with no colour anywhere is black" "$WORK/javac-app.log" \
+        "PASS: the widget default style's black, not the draw pass's white"
+    expect "the theme still beats the widget default style" "$WORK/javac-app.log" \
+        "PASS: the theme's colour still beats the widget default style"
+    expect "the default style's textAppearance colour" "$WORK/javac-app.log" \
+        "PASS: the widget default style's textAppearance colour"
+    expect "the default style's textAppearance textSize" "$WORK/javac-app.log" \
+        "PASS: the widget default style's textAppearance textSize"
+    expect "a styled-by-nothing EditText is the platform default" "$WORK/javac-app.log" \
+        "PASS: the platform default text colour"
+    expect "a real touch ran the inflated Button's OnClickListener" "$WORK/javac-app.log" \
+        "PASS: com.example.app.MainActivity.clicks = 1, want 1"
+    expect "the click handler rewrote the XML TextView" "$WORK/javac-app.log" \
+        "PASS: the click handler rewrote the XML TextView"
+    expect "the second frame drew again" "$WORK/javac-app.log" \
+        "PASS: com.example.app.CounterView.draws = 2, want 2"
+    expect "every compiled-app check passed" "$WORK/javac-app.log" \
+        "SUCCESS: the compiled app's XML screen launched, laid out, drew and took a click"
 fi
 
 # ── 0c. the null GLES a real title draws against ────────────
@@ -724,7 +955,7 @@ done
 echo "== APK assets: stored, fixed, dynamic, multi-block =="
 APKZIP_TEST="$WORK/apkzip_test"
 [ "$PLATFORM" = windows ] && APKZIP_TEST="$APKZIP_TEST.exe"
-$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/apkzip_test.c" "$SRC/apkzip.c" "$SRC/inflate.c" \
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/apkzip_test.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" \
     -o "$APKZIP_TEST" -pthread
 APKZIP_ARGS="$WORK/apk-assets.zip"
 if [ -n "${APK:-}" ] && [ -f "$APK" ]; then APKZIP_ARGS="$APKZIP_ARGS $APK"; fi
@@ -761,7 +992,7 @@ if grep -q '^FAIL: ' "$WORK/apkzip.log"; then grep '^FAIL: ' "$WORK/apkzip.log";
 # run prints must say zero unknown classes and zero unimplemented members.
 echo "== Penguin Dash: the Java surface its APK asks for =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jniapp_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$WORK/jniapp" $JNILIBS -pthread -lm
@@ -801,7 +1032,7 @@ if [ -n "$GAMEAPK" ] && [ -f "$GAMEAPK" ]; then
     JNIGAME_BIN="$WORK/jnigame"
     [ "$PLATFORM" = windows ] && JNIGAME_BIN="$JNIGAME_BIN.exe"
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jnigame_test.c" \
-        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
         "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
         -o "$JNIGAME_BIN" $JNILIBS -pthread -lm
     rm -rf "$WORK/jnigame-root"
@@ -836,7 +1067,7 @@ if [ -n "$MUSICAPK" ] && [ -f "$MUSICAPK" ]; then
     OGGBIN="$WORK/oggmusic"
     [ "$PLATFORM" = windows ] && OGGBIN="$OGGBIN.exe"
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/oggmusic_test.c" \
-        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
         "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
         -o "$OGGBIN" $JNILIBS -pthread -lm
     rm -rf "$WORK/oggmusic-root"
@@ -870,7 +1101,7 @@ if [ -n "$GAMEAPK" ] && [ -f "$GAMEAPK" ]; then
     GBAUDIO_BIN="$WORK/gbaudio"
     [ "$PLATFORM" = windows ] && GBAUDIO_BIN="$GBAUDIO_BIN.exe"
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/gbaudio_test.c" \
-        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" \
+        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
         "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" "$SRC/openslessim.c" \
         -o "$GBAUDIO_BIN" $JNILIBS -pthread -lm
     mkdir -p "$WORK/gbaudio-root"
@@ -966,7 +1197,7 @@ if [ "$PLATFORM" = windows ]; then
     $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" \
         "$SRC/runner.c" "$SRC/activity.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" \
         "$SRC/jnistub.c" "$SRC/logshim.c" "$SRC/openslessim.c" "$SRC/aaudiosim.c" "$SRC/surface.c" "$SRC/eglpath.c" "$SRC/dlport.c" \
-        "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/device.c" "$SRC/launchkind.c" -o "$LOADER" -pthread -lm
+        "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/device.c" "$SRC/launchkind.c" -o "$LOADER" -pthread -lm
     run_to "$WORK/legacy.log" env ANDROIDPAK_MAINLIB=lib/arm64-v8a/fake_game.dll ANDROIDRT_SMOKE_FRAMES=5 "$LOADER"
     expect_rc "legacy lifecycle (LoadLibrary)" 0
     expect "the framework hands the game a real native window" "$WORK/legacy.log" \
@@ -1005,7 +1236,7 @@ $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/gamemaker_live_test.c" \
     "$SRC/gamerunner.c" "$SRC/gminput.c" "$SRC/virtualmouse.c" "$SRC/inputshim.c" \
     "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/androidshim.c" "$SRC/looper.c" \
     "$SRC/dlport.c" "$SRC/logshim.c" "$SRC/device.c" \
-    "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkmeta.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" \
+    "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" \
     -o "$GMLIVEBIN" $JNILIBS -pthread -lm
 run_to "$WORK/gamemaker-live.log" "$GMLIVEBIN"
 expect_rc "GameMaker input through runGameMakerActivity" 0
@@ -1018,7 +1249,7 @@ if grep -q '^FAIL: ' "$WORK/gamemaker-live.log"; then grep '^FAIL: ' "$WORK/game
 RUNTIME_SRCS="$SRC/runner.c $SRC/activity.c $SRC/androidshim.c $SRC/inputshim.c $SRC/looper.c \
 $SRC/jnienv.c $SRC/jnibase.c $SRC/jregex.c $SRC/apkres.c $SRC/webview.c $SRC/videoplay.c $SRC/canvaswindow.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/sdlrun.c $SRC/gamerunner.c $SRC/gminput.c \
 $SRC/dexvm.c $SRC/apkzip.c \
-$SRC/inflate.c $SRC/apkmeta.c $SRC/launchkind.c \
+$SRC/inflate.c $SRC/apkpng.c $SRC/apkdraw.c $SRC/apkmeta.c $SRC/launchkind.c \
 $SRC/wavmix.c $SRC/oggvorbis.c \
 $SRC/device.c $SRC/logshim.c $SRC/openslessim.c $SRC/aaudiosim.c $SRC/surface.c $SRC/eglpath.c $SRC/eglpresent.c $SRC/dlport.c $SRC/virtualmouse.c $SRC/touchoverlay.c \
 $SRC/elfdyn.c $SRC/bionicld.c $SRC/bioniccompat.c $SRC/bionicpthread.c $SRC/bionicjmp.S $SRC/sysprops.c $SRC/vulkan.c $SRC/vulkanbridge.c"
@@ -1058,7 +1289,7 @@ if [ -f "$WORK/dexvm-test.apk" ]; then
     expect_rc "the runner exits 0 after the Java activity finishes" 0
     expect "the runner recognises the activity as bytecode" "$WORK/java-app.log" \
         "is Java bytecode — the DEX interpreter runs it"
-    expect "the APK's classes and code are bound" "$WORK/java-app.log" "bound 16 classes (27 with bytecode)"
+    expect "the APK's classes and code are bound" "$WORK/java-app.log" "bound 19 classes (29 with bytecode)"
     expect "onCreate ran in the interpreter" "$WORK/java-app.log" "lifecycle: Java activity"
     expect "the interpreter's call count is reported" "$WORK/java-app.log" "interpreted call"
     expect "the runner finishes after Activity.finish()" "$WORK/java-app.log" "lifecycle: done, exit status 0"
@@ -1250,7 +1481,7 @@ $CC -O0 -g -std=gnu11 $WARN -I"$SRC" -shared -fPIC -fvisibility=hidden "$HERE/fa
     -o "$LIBDIR/libfake_sdl2app.so"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/sdlapp_test.c" \
     "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/sdlrun.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" \
-    "$SRC/inflate.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
+    "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
     "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
     -o "$WORK/sdlapp" $JNILIBS -pthread -lm -ldl
 run_to "$WORK/sdlapp.log" env ANDROIDPAK_SDL_TEST_ROOT="$WORK/sdlapp-data" ANDROIDRT_SMOKE_FRAMES=60 \
@@ -1283,7 +1514,7 @@ $CC -O0 -g -std=gnu11 $WARN -I"$SRC" -shared -fPIC -fvisibility=hidden \
     "$HERE/fake_sdl1broken.c" -o "$LIBDIR/libfake_sdl1broken.so"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/sdl1app_test.c" \
     "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/sdlrun.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" \
-    "$SRC/inflate.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
+    "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
     "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
     -o "$WORK/sdl1app" $JNILIBS -pthread -lm -ldl
 run_to "$WORK/sdl1app.log" env LD_LIBRARY_PATH="$LIBDIR" ANDROIDPAK_SDL_TEST_ROOT="$WORK/sdl1-data" \
@@ -2209,7 +2440,7 @@ expect_not "the runner's probe starts no SDL video of its own" "$WORK/probe-runn
 # ── 9. ALooper + AInputQueue probe ────────────────────────────────────
 echo "== looper/input probe =="
 $CC -O1 -g -std=gnu11 $WARN -I"$SRC" "$HERE/fake_input.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
-    "$SRC/looper.c" "$SRC/surface.c" "$SRC/eglpath.c" "$SRC/dlport.c" "$SRC/apkzip.c" "$SRC/inflate.c" \
+    "$SRC/looper.c" "$SRC/surface.c" "$SRC/eglpath.c" "$SRC/dlport.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" \
     "$SRC/device.c" -o "$WORK/input_probe" \
     -pthread -ldl
 run_to "$WORK/input.log" $TO "$WORK/input_probe"

@@ -86,17 +86,17 @@ The handheld's own model (SmolLM2-135M, 384-token context — see
 [LOCAL_AI.md](LOCAL_AI.md)) is too small to call tools or read their results.
 Without a key, or offline with a device question, Juka picks the read-only
 tools by keywords (storage, Wi-Fi, battery, a game that won't start,
-duplicates, errors, settings), runs them, and shows what they found under
-**"Offline — Juka can look but not change things."** Other questions offline
-wait for the connection as before (or get one sentence from the offline
-model when there is no key).
+duplicates, errors, settings), runs them, and files what they found as the
+answer. There is no "Offline — …" line in front of it: the answer's own words
+are the whole bubble. Other questions offline wait for the connection as
+before (or get one sentence from the offline model when there is no key).
 
 With no key at all, **every** typed question is taken: no tool fits it, so
-the installed offline model writes the answer (LOCAL_AI.md) and the reply says
-**"Offline answer."** Where neither is available the reply names both ways to
-get one — install **Offline answers** or add a Groq key — instead of refusing
-the question, and the tab's "Add a Groq API key" banner stays. The three
-tool switches no longer decide whether a typed question is accepted.
+the installed offline model writes the answer (LOCAL_AI.md). Where neither is
+available the reply names both ways to get one — install **Offline answers**
+or add a Groq key — instead of refusing the question, and the tab's "Add a
+Groq API key" banner stays. The three tool switches no longer decide whether
+a typed question is accepted.
 
 ## Using it without typing
 

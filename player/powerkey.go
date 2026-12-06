@@ -219,6 +219,44 @@ func powerButtonSettingsRow() setRow {
 	}
 }
 
+// ── The panel gate on a power press ─────────────────────────────────────
+//
+// A firmware that sleeps on the key itself (the stock keymon path above) gives
+// JukaHub no /sys/power/state call to park the GLES panel around. Parking on
+// every Sleep-mode press, not only after powerKeyFirmwareSleeps has been
+// learned, covers the first press after a reboot too; a press that does not
+// sleep opens the gate again by its timer. panelpaint.go owns the gate itself.
+
+// panelKeyPressGen separates a later press's resume timer from an earlier
+// one: only the newest park's timer may let the panel draw again.
+var panelKeyPressGen atomic.Uint64
+
+// panelKeyPressHold is how long a press's park waits for the device to go
+// down before it lets the panel draw again. A variable so a test does not
+// have to sit through the real delay.
+var panelKeyPressHold = powerKeyFirmwareWait + 500*time.Millisecond
+
+// panelKeyParkForPowerKey parks for a press that may sleep the device. The
+// device may go down before the timer runs; timers do not count suspended
+// time, so the resume lands after the wake at the latest. A long hold's Exit
+// card opens at powerKeyLongPress (1.5 s), after this 1.4 s resume.
+func panelKeyParkForPowerKey() {
+	gen := panelKeyPressGen.Add(1)
+	panelPaintPark("the power key")
+	time.AfterFunc(panelKeyPressHold, func() {
+		if !panelKeyPressDue(gen) {
+			return // a newer press owns the gate, or a sleep's wake does
+		}
+		panelPaintResume("the power press did not sleep")
+	})
+}
+
+// panelKeyPressDue reports whether this press still owns the gate and no sleep
+// is running. Pure apart from the atomics; called by the timer and tested.
+func panelKeyPressDue(gen uint64) bool {
+	return panelKeyPressGen.Load() == gen && !powerSleepActive()
+}
+
 // ── The press state machine ─────────────────────────────────────────────
 
 // powerKey is the one key's state. Several devices may report it; a press
@@ -276,6 +314,12 @@ func powerKeyEdge(down bool) {
 		powerKey.gen++
 		gen := powerKey.gen
 		powerKey.longFired = false
+		// A press that follows a suspend is the wake press, whoever slept
+		// the device. Its panel gate is opened below, and it must not park a
+		// panel that is about to draw the lock screen.
+		woke := !powerSleepActive() && (powerSleepJustWoke(powerKeyWakeGuard) ||
+			(powerKey.lastOK && powerKeySleptBetween(powerKey.last, now, powerKeySleptMin)) ||
+			(powerKey.jumpMono != 0 && now.mono-powerKey.jumpMono < powerKeyWakeGuard))
 		swallow := false
 		switch {
 		case powerSleepActive():
@@ -302,9 +346,23 @@ func powerKeyEdge(down bool) {
 		powerKey.press = now
 		powerKey.last, powerKey.lastOK = now, true
 		powerKey.mu.Unlock()
+		if woke {
+			panelPaintWakePress()
+		}
 		if swallow {
 			logDebug("power", "power key: wake press swallowed")
 			return
+		}
+		// A Sleep-mode press may be the firmware's own suspend, and JukaHub
+		// never reaches /sys/power/state for it: park now, while the firmware
+		// is still deciding, or the suspend can land under a Present. This is
+		// true of the first press after a reboot too, not only after the
+		// firmware's handling has been learned. A JukaHub sleep parks the
+		// same gate on its way down, and a press that does not sleep opens it
+		// again by its timer (panelpaint.go, panelKeyParkForPowerKey).
+		if !woke && powerKeyModeNow() == powerKeySleep &&
+			!powerSleepActive() && !nextuiPakOwnsPowerKey() && !gameScreenSuspended() {
+			go panelKeyParkForPowerKey()
 		}
 		time.AfterFunc(powerKeyLongPress, func() { powerKeyLongDue(gen) })
 		return

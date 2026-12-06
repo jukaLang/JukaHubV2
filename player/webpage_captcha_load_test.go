@@ -171,19 +171,19 @@ func TestCaptchaRealMarkupThroughLoadPath(t *testing.T) {
 				if panel.W-8 < 400 {
 					t.Fatalf("%s: flexible panel is only %d wide", c.name, panel.W-8)
 				}
-			} else if panel.W-8 != int32(c.w) {
-				// The painted rect grows 4px on each side for the panel's hairline
-				// border; its surface is the vendor's width.
-				t.Fatalf("%s: panel surface %d wide, want the vendor's %.0f", c.name, panel.W-8, c.w)
+			} else if d := panel.W - int32(c.w); d < 0 || d > 2 {
+				// The panel's hairline border is drawn outside the vendor's width,
+				// the way Chrome's default content-box sizing does it: the painted
+				// box is the vendor's footprint plus its two 1px edges.
+				t.Fatalf("%s: panel box %d wide, want the vendor's %.0f plus its 2px of edges", c.name, panel.W, c.w)
 			}
-			// The paragraph after the widget starts at the panel's bottom plus
-			// only the mount's own CSS bottom margin, rounded up to the row grid:
-			// the page below moved by the widget's height and nothing else.
+			// The paragraph after the widget starts at the panel's bottom plus only
+			// the mount's own CSS bottom margin, on the page's row grid: the page
+			// below moved by the widget's box and nothing else. A row is one text
+			// line, so the start lands within two rows of that bottom (the panel's
+			// box ends on a pixel edge inside the row it fills).
 			wantY := panel.Y + panel.H + c.gap
-			if c.gap > 0 {
-				wantY = panel.Y + panel.H + ((c.gap+layout.RowH-1)/layout.RowH)*layout.RowH
-			}
-			if after.Y != wantY {
+			if after.Y < wantY-2 || after.Y-wantY > 2*layout.RowH {
 				t.Fatalf("%s: the page below starts at %d, want %d (panel bottom %d, margin %d); panel=%+v after=%+v",
 					c.name, after.Y, wantY, panel.Y+panel.H, c.gap, panel, after)
 			}

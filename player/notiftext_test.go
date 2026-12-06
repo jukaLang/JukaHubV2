@@ -48,14 +48,14 @@ func TestToastLongMessageIsNotCut(t *testing.T) {
 	}
 }
 
-// The Brick's compact canvas (960 wide, type scaled to ~18 px) holds about the
-// same text per line as the Smart Pro.
+// The Brick's compact canvas (1024 wide, type scaled to ~18 px) holds about
+// the same text per line as the Smart Pro.
 func TestToastWidthFollowsTheCanvas(t *testing.T) {
 	cases := []struct {
 		screenW, want int32
 	}{
 		{1280, 576}, // Smart Pro, Windows
-		{960, 432},  // Brick compact canvas
+		{1024, 460}, // Brick compact canvas
 		{640, 420},  // never narrower than the old fixed card
 		{3840, 600}, // capped
 		{300, 260},  // inside the margins on a tiny panel

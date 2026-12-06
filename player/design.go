@@ -773,13 +773,13 @@ func (r TypeRole) Size() int32 {
 // 30 cm) and recommends 12px; on the Smart Pro's 4.96" 1280x720 panel those
 // are about 12 and 16.5 canvas pixels. The design sheet sets every caption at
 // 14px (mockups/home-16x9-and-4x3.html), but screens drew badges, overlines and
-// metadata at 12-13px, and the Brick's 0.75 text scale took the 14px captions
+// metadata at 12-13px, and the Brick's 0.8 text scale took the 14px captions
 // down to 11px and the 13px badges to 10px on a 3.2" panel.
 const (
 	// uiMinTextSize is the smallest size, in 1280-canvas design pixels, for
 	// text a user has to read: captions, metadata, badges and hints.
 	uiMinTextSize = 14
-	// uiMinTextSizeCompact is the floor on the 960-wide compact canvas, after
+	// uiMinTextSizeCompact is the floor on the 1024-wide compact canvas, after
 	// its text scale: the most the Brick's fixed layouts take without
 	// re-measuring them on the device (the sheet's own Brick frame asks 15).
 	uiMinTextSizeCompact = 12

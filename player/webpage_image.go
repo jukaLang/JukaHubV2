@@ -1392,9 +1392,9 @@ func (l *webLayouter) layoutImage(b webBlock, padX, contentW int32) {
 	if x < padX {
 		x = padX
 	}
-	l.emitImageBox(b, sdl.Rect{X: x, Y: idx * rowH, W: w, H: h})
+	l.emitImageBox(b, sdl.Rect{X: x, Y: l.baseY + idx*rowH, W: w, H: h})
 	for i := int32(0); i < slots && len(layout.Rows) < webMaxRows; i++ {
-		layout.Rows = append(layout.Rows, webRow{Y: (idx + i) * rowH})
+		layout.Rows = append(layout.Rows, webRow{Y: l.baseY + (idx+i)*rowH})
 	}
 }
 

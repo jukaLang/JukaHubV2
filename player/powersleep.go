@@ -289,6 +289,10 @@ func powerSleepRun(source string) {
 		if lightOff {
 			sleepWakeStep("switch the backlight back on", backlightOn)
 		}
+		// Let the loop draw again only now, with the panel lit: a frame must
+		// never be in flight while a GLES suspend is under way, and the wake's
+		// first picture has to be a fresh one (panelpaint.go).
+		sleepWakeStep("let the panel draw again", func() { panelPaintResume("the wake") })
 		// The firmware's input daemon must poll again: a park flag still up is
 		// a pad with no buttons (powerInputWakeCheck).
 		sleepWakeStep("let the input daemon run again", powerInputWakeCheck)
@@ -342,6 +346,12 @@ func powerSleepRun(source string) {
 	// A screen recording ends here (screenrec.go; never waits): ffmpeg is not
 	// a held child, and across a suspend its wall-clock frames would jump.
 	screenRecStop("the handheld went to sleep")
+	// Park the GLES panel before the backlight goes: the PowerVR driver hangs
+	// when the display is suspended under a frame in flight, which left the
+	// Brick's lock screen up with a stopped clock and dead buttons. The sleep
+	// keeps the gate parked through every suspend try and the whole screen-off
+	// wait; the wake resumes it above (panelpaint.go).
+	panelPaintPark("the sleep")
 	// devpower.go's switch: the display driver's backlight on the TrimUI,
 	// with a marker that lets the next start undo a light a crash left off.
 	backlightOff(nil)

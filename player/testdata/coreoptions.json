@@ -1,0 +1,1779 @@
+{
+ "cores": {
+  "armsx2": {
+   "armsx2_anisotropic_filtering": {
+    "default": "0",
+    "values": [
+     "0",
+     "2",
+     "4",
+     "8",
+     "16"
+    ]
+   },
+   "armsx2_aspect_ratio": {
+    "default": "Auto 4:3/3:2",
+    "values": [
+     "Auto 4:3/3:2",
+     "4:3",
+     "16:9",
+     "Stretch"
+    ]
+   },
+   "armsx2_bios": {
+    "default": "auto",
+    "values": [
+     "auto"
+    ]
+   },
+   "armsx2_blending_accuracy": {
+    "default": "Basic",
+    "values": [
+     "Basic",
+     "Minimum",
+     "Medium",
+     "High",
+     "Full",
+     "Maximum"
+    ]
+   },
+   "armsx2_cheats": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "armsx2_deinterlacing": {
+    "default": "Automatic",
+    "values": [
+     "Automatic",
+     "Off",
+     "Weave TFF",
+     "Weave BFF",
+     "Bob TFF",
+     "Bob BFF",
+     "Blend TFF",
+     "Blend BFF",
+     "Adaptive TFF",
+     "Adaptive BFF"
+    ]
+   },
+   "armsx2_dithering": {
+    "default": "Unscaled",
+    "values": [
+     "Unscaled",
+     "Off",
+     "Scaled"
+    ]
+   },
+   "armsx2_ee_cycle_rate": {
+    "default": "100%",
+    "values": [
+     "100%",
+     "50%",
+     "60%",
+     "75%",
+     "130%",
+     "180%",
+     "300%"
+    ]
+   },
+   "armsx2_ee_cycle_skip": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "mild",
+     "moderate",
+     "maximum"
+    ]
+   },
+   "armsx2_fast_boot": {
+    "default": "enabled",
+    "values": [
+     "enabled",
+     "disabled"
+    ]
+   },
+   "armsx2_fxaa": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "armsx2_hw_download_mode": {
+    "default": "Accurate",
+    "values": [
+     "Accurate",
+     "Disable Readbacks",
+     "Unsynchronized",
+     "Disabled"
+    ]
+   },
+   "armsx2_instant_vu1": {
+    "default": "enabled",
+    "values": [
+     "enabled",
+     "disabled"
+    ]
+   },
+   "armsx2_mipmapping": {
+    "default": "enabled",
+    "values": [
+     "enabled",
+     "disabled"
+    ]
+   },
+   "armsx2_mtvu": {
+    "default": "enabled",
+    "values": [
+     "enabled",
+     "disabled"
+    ]
+   },
+   "armsx2_multitap": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "port1",
+     "port2",
+     "both"
+    ]
+   },
+   "armsx2_no_interlacing_patches": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "armsx2_renderer": {
+    "default": "Vulkan",
+    "values": [
+     "Vulkan",
+     "OpenGL",
+     "Software"
+    ]
+   },
+   "armsx2_show_fps": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "armsx2_sw_threads": {
+    "default": "2",
+    "values": [
+     "2",
+     "0",
+     "1",
+     "3",
+     "4"
+    ]
+   },
+   "armsx2_texture_filtering": {
+    "default": "Bilinear (PS2)",
+    "values": [
+     "Bilinear (PS2)",
+     "Nearest",
+     "Bilinear (Forced)",
+     "Bilinear (Forced excluding sprites)"
+    ]
+   },
+   "armsx2_trilinear_filtering": {
+    "default": "Automatic",
+    "values": [
+     "Automatic",
+     "Off",
+     "Trilinear (PS2)",
+     "Trilinear (Forced)"
+    ]
+   },
+   "armsx2_upscale": {
+    "default": "1x",
+    "values": [
+     "1x",
+     "2x",
+     "3x",
+     "4x"
+    ]
+   },
+   "armsx2_widescreen_patches": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   }
+  },
+  "dolphin": {
+   "dolphin_alt_gc_ports_on_wii": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_anti_aliasing": {
+    "default": "0",
+    "values": [
+     "0",
+     "1",
+     "2",
+     "3",
+     "4",
+     "5",
+     "6"
+    ]
+   },
+   "dolphin_aspect_ratio": {
+    "default": "3",
+    "values": [
+     "0",
+     "1",
+     "2",
+     "3",
+     "4",
+     "5",
+     "6"
+    ]
+   },
+   "dolphin_bbox_enabled": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_bluetooth_passthrough": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_cache_custom_textures": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_call_back_audio_method": {
+    "default": "1",
+    "values": [
+     "0",
+     "1",
+     "2"
+    ]
+   },
+   "dolphin_cheats_enabled": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_cheats_import": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_cpu_clock_rate": {
+    "default": "1.00",
+    "values": [
+     "0.05",
+     "0.10",
+     "0.20",
+     "0.30",
+     "0.40",
+     "0.50",
+     "0.60",
+     "0.70",
+     "0.80",
+     "0.90",
+     "1.00",
+     "1.50",
+     "2.00",
+     "2.50",
+     "3.00"
+    ]
+   },
+   "dolphin_cpu_core": {
+    "default": "Cached Interpreter (slower)",
+    "values": [
+     "0",
+     "5"
+    ]
+   },
+   "dolphin_crop_overscan": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_debug_mode_enabled": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_default_mouse_bindings_enabled": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_defer_efb_copies": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_disable_copy_filter": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_disable_fog": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_disc_based_games_boot_to_wii_menu": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_dsp_hle": {
+    "default": "enabled",
+    "values": [
+     "enabled",
+     "disabled"
+    ]
+   },
+   "dolphin_dsp_jit": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_dsu_enabled": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_dsu_ip_octet1": {
+    "default": "127",
+    "values": [
+     "127",
+     "192"
+    ]
+   },
+   "dolphin_dsu_ip_octet2": {
+    "default": "0",
+    "values": [
+     "0",
+     "168"
+    ]
+   },
+   "dolphin_dsu_ip_octet3": {
+    "default": "0",
+    "values": [
+     "0",
+     "1",
+     "2",
+     "3",
+     "4",
+     "5",
+     "6",
+     "7",
+     "8",
+     "9",
+     "10",
+     "11",
+     "12",
+     "13",
+     "14",
+     "15",
+     "16",
+     "17",
+     "18",
+     "19",
+     "20",
+     "21",
+     "22",
+     "23",
+     "24",
+     "25",
+     "26",
+     "27",
+     "28",
+     "29",
+     "30",
+     "31",
+     "32",
+     "33",
+     "34",
+     "35",
+     "36",
+     "37",
+     "38",
+     "39",
+     "40",
+     "41",
+     "42",
+     "43",
+     "44",
+     "45",
+     "46",
+     "47",
+     "48",
+     "49",
+     "50",
+     "51",
+     "52",
+     "53",
+     "54",
+     "55",
+     "56",
+     "57",
+     "58",
+     "59",
+     "60",
+     "61",
+     "62",
+     "63",
+     "64",
+     "65",
+     "66",
+     "67",
+     "68",
+     "69",
+     "70",
+     "71",
+     "72",
+     "73",
+     "74",
+     "75",
+     "76",
+     "77",
+     "78",
+     "79",
+     "80",
+     "81",
+     "82",
+     "83",
+     "84",
+     "85",
+     "86",
+     "87",
+     "88",
+     "89",
+     "90",
+     "91",
+     "92",
+     "93",
+     "94",
+     "95",
+     "96",
+     "97",
+     "98",
+     "99",
+     "100",
+     "101",
+     "102",
+     "103",
+     "104",
+     "105",
+     "106",
+     "107",
+     "108",
+     "109",
+     "110",
+     "111",
+     "112",
+     "113",
+     "114",
+     "115",
+     "116",
+     "117",
+     "118",
+     "119",
+     "120",
+     "121",
+     "122",
+     "123",
+     "124"
+    ]
+   },
+   "dolphin_dsu_ip_octet4": {
+    "default": "1",
+    "values": [
+     "0",
+     "1",
+     "2",
+     "3",
+     "4",
+     "5",
+     "6",
+     "7",
+     "8",
+     "9",
+     "10",
+     "11",
+     "12",
+     "13",
+     "14",
+     "15",
+     "16",
+     "17",
+     "18",
+     "19",
+     "20",
+     "21",
+     "22",
+     "23",
+     "24",
+     "25",
+     "26",
+     "27",
+     "28",
+     "29",
+     "30",
+     "31",
+     "32",
+     "33",
+     "34",
+     "35",
+     "36",
+     "37",
+     "38",
+     "39",
+     "40",
+     "41",
+     "42",
+     "43",
+     "44",
+     "45",
+     "46",
+     "47",
+     "48",
+     "49",
+     "50",
+     "51",
+     "52",
+     "53",
+     "54",
+     "55",
+     "56",
+     "57",
+     "58",
+     "59",
+     "60",
+     "61",
+     "62",
+     "63",
+     "64",
+     "65",
+     "66",
+     "67",
+     "68",
+     "69",
+     "70",
+     "71",
+     "72",
+     "73",
+     "74",
+     "75",
+     "76",
+     "77",
+     "78",
+     "79",
+     "80",
+     "81",
+     "82",
+     "83",
+     "84",
+     "85",
+     "86",
+     "87",
+     "88",
+     "89",
+     "90",
+     "91",
+     "92",
+     "93",
+     "94",
+     "95",
+     "96",
+     "97",
+     "98",
+     "99",
+     "100",
+     "101",
+     "102",
+     "103",
+     "104",
+     "105",
+     "106",
+     "107",
+     "108",
+     "109",
+     "110",
+     "111",
+     "112",
+     "113",
+     "114",
+     "115",
+     "116",
+     "117",
+     "118",
+     "119",
+     "120",
+     "121",
+     "122",
+     "123",
+     "124"
+    ]
+   },
+   "dolphin_dsu_port": {
+    "default": "26760",
+    "values": [
+     "26760",
+     "26761",
+     "26762",
+     "26763",
+     "26764",
+     "26765"
+    ]
+   },
+   "dolphin_early_presentation": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_early_xfb_output": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_efb_access_defer_invalidation": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_efb_access_enable": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_efb_access_tile_size": {
+    "default": "64",
+    "values": [
+     "1",
+     "4",
+     "8",
+     "16",
+     "32",
+     "64"
+    ]
+   },
+   "dolphin_efb_emulate_format_changes": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_efb_scale": {
+    "default": "1",
+    "values": [
+     "1",
+     "2",
+     "3",
+     "4",
+     "5",
+     "6",
+     "7",
+     "8",
+     "9",
+     "10",
+     "11",
+     "12"
+    ]
+   },
+   "dolphin_efb_scaled_copy": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_efb_to_texture": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_efb_to_vram": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_emulation_speed": {
+    "default": "0.0",
+    "values": [
+     "1.0",
+     "0.0"
+    ]
+   },
+   "dolphin_enable_gamecube_mic": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_enable_rumble": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_enhance_hdr_output": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_enhance_output_resampling": {
+    "default": "0",
+    "values": [
+     "0",
+     "1",
+     "2",
+     "3",
+     "4",
+     "5",
+     "6"
+    ]
+   },
+   "dolphin_fast_depth_calculation": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_fast_disc_speed": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_fast_texture_sampling": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_fastmem": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_fastmem_arena": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_force_progressive": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_force_texture_filtering_mode": {
+    "default": "0",
+    "values": [
+     "0",
+     "1",
+     "2"
+    ]
+   },
+   "dolphin_force_true_color": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_gc_sp1": {
+    "default": "255",
+    "values": [
+     "255",
+     "0",
+     "5",
+     "10",
+     "11",
+     "12",
+     "14",
+     "13",
+     "6"
+    ]
+   },
+   "dolphin_gpu_texture_decoding": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_hotkey_activate_microphone": {
+    "default": "Select",
+    "values": [
+     "L3",
+     "R3",
+     "L1",
+     "R1",
+     "L2",
+     "R2",
+     "A",
+     "B",
+     "X",
+     "Y",
+     "Start",
+     "Select"
+    ]
+   },
+   "dolphin_hotkey_sideways_toggle": {
+    "default": "L3",
+    "values": [
+     "L3",
+     "R3",
+     "L1",
+     "R1",
+     "L2",
+     "R2",
+     "A",
+     "B",
+     "X",
+     "Y",
+     "Start",
+     "Select"
+    ]
+   },
+   "dolphin_hotkey_upright_toggle": {
+    "default": "Disabled",
+    "values": [
+     "L3",
+     "R3",
+     "L1",
+     "R1",
+     "L2",
+     "R2",
+     "A",
+     "B",
+     "X",
+     "Y",
+     "Start",
+     "Select"
+    ]
+   },
+   "dolphin_immediate_xfb": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_ir_deadzone": {
+    "default": "0",
+    "values": [
+     "0",
+     "1",
+     "2",
+     "3",
+     "4",
+     "5",
+     "6",
+     "7",
+     "8",
+     "9",
+     "10",
+     "11",
+     "12",
+     "13",
+     "14",
+     "15",
+     "16",
+     "17",
+     "18",
+     "19",
+     "20",
+     "21",
+     "22",
+     "23",
+     "24",
+     "25",
+     "26",
+     "27",
+     "28",
+     "29",
+     "30",
+     "31",
+     "32",
+     "33",
+     "34",
+     "35",
+     "36",
+     "37",
+     "38",
+     "39",
+     "40",
+     "41",
+     "42",
+     "43",
+     "44",
+     "45",
+     "46",
+     "47",
+     "48",
+     "49",
+     "50"
+    ]
+   },
+   "dolphin_ir_mode": {
+    "default": "1",
+    "values": [
+     "0",
+     "1",
+     "2"
+    ]
+   },
+   "dolphin_ir_modifier": {
+    "default": "Select",
+    "values": [
+     "L3",
+     "R3",
+     "L1",
+     "R1",
+     "L2",
+     "R2",
+     "A",
+     "B",
+     "X",
+     "Y",
+     "Start",
+     "Select"
+    ]
+   },
+   "dolphin_ir_offset": {
+    "default": "0",
+    "values": [
+     "10",
+     "11",
+     "12",
+     "13",
+     "14",
+     "15",
+     "16",
+     "17",
+     "18",
+     "19",
+     "20",
+     "21",
+     "22",
+     "23",
+     "24",
+     "25",
+     "26",
+     "27",
+     "28",
+     "29",
+     "30",
+     "31",
+     "32",
+     "33",
+     "34",
+     "35",
+     "36",
+     "37",
+     "38",
+     "39",
+     "40",
+     "41",
+     "42",
+     "43",
+     "44",
+     "45",
+     "46",
+     "47",
+     "48",
+     "49",
+     "50",
+     "-50",
+     "-49",
+     "-48",
+     "-47",
+     "-46",
+     "-45",
+     "-44",
+     "-43",
+     "-42",
+     "-41",
+     "-40",
+     "-39",
+     "-38",
+     "-37",
+     "-36",
+     "-35",
+     "-34",
+     "-33",
+     "-32",
+     "-31",
+     "-30",
+     "-29",
+     "-28",
+     "-27",
+     "-26",
+     "-25",
+     "-24",
+     "-23",
+     "-22",
+     "-21",
+     "-20",
+     "-19",
+     "-18",
+     "-17",
+     "-16",
+     "-15",
+     "-14",
+     "-13",
+     "-12",
+     "-11",
+     "-10",
+     "-9",
+     "-8",
+     "-7",
+     "-6",
+     "-5",
+     "-4",
+     "-3",
+     "-2",
+     "-1",
+     "0",
+     "1",
+     "2",
+     "3",
+     "4",
+     "5",
+     "6",
+     "7",
+     "8",
+     "9"
+    ]
+   },
+   "dolphin_ir_passthrough": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_ir_pitch": {
+    "default": "25",
+    "values": [
+     "15",
+     "16",
+     "17",
+     "18",
+     "19",
+     "20",
+     "21",
+     "22",
+     "23",
+     "24",
+     "25",
+     "26",
+     "27",
+     "28",
+     "29",
+     "30",
+     "31",
+     "32",
+     "33",
+     "34",
+     "35",
+     "36",
+     "37",
+     "38",
+     "39",
+     "40",
+     "41",
+     "42",
+     "43",
+     "44",
+     "45",
+     "46",
+     "47",
+     "48",
+     "49",
+     "50",
+     "51",
+     "52",
+     "53",
+     "54",
+     "55",
+     "56",
+     "57",
+     "58",
+     "59",
+     "60",
+     "61",
+     "62",
+     "63",
+     "64",
+     "65",
+     "66",
+     "67",
+     "68",
+     "69",
+     "70",
+     "71",
+     "72",
+     "73",
+     "74",
+     "75",
+     "76",
+     "77",
+     "78",
+     "79",
+     "80",
+     "81",
+     "82",
+     "83",
+     "84",
+     "85",
+     "86",
+     "87",
+     "88",
+     "89",
+     "90",
+     "91",
+     "92",
+     "93",
+     "94",
+     "95",
+     "96",
+     "97",
+     "98",
+     "99",
+     "100",
+     "0",
+     "1",
+     "2",
+     "3",
+     "4",
+     "5",
+     "6",
+     "7",
+     "8",
+     "9",
+     "10",
+     "11",
+     "12",
+     "13",
+     "14"
+    ]
+   },
+   "dolphin_ir_yaw": {
+    "default": "25",
+    "values": [
+     "15",
+     "16",
+     "17",
+     "18",
+     "19",
+     "20",
+     "21",
+     "22",
+     "23",
+     "24",
+     "25",
+     "26",
+     "27",
+     "28",
+     "29",
+     "30",
+     "31",
+     "32",
+     "33",
+     "34",
+     "35",
+     "36",
+     "37",
+     "38",
+     "39",
+     "40",
+     "41",
+     "42",
+     "43",
+     "44",
+     "45",
+     "46",
+     "47",
+     "48",
+     "49",
+     "50",
+     "51",
+     "52",
+     "53",
+     "54",
+     "55",
+     "56",
+     "57",
+     "58",
+     "59",
+     "60",
+     "61",
+     "62",
+     "63",
+     "64",
+     "65",
+     "66",
+     "67",
+     "68",
+     "69",
+     "70",
+     "71",
+     "72",
+     "73",
+     "74",
+     "75",
+     "76",
+     "77",
+     "78",
+     "79",
+     "80",
+     "81",
+     "82",
+     "83",
+     "84",
+     "85",
+     "86",
+     "87",
+     "88",
+     "89",
+     "90",
+     "91",
+     "92",
+     "93",
+     "94",
+     "95",
+     "96",
+     "97",
+     "98",
+     "99",
+     "100",
+     "0",
+     "1",
+     "2",
+     "3",
+     "4",
+     "5",
+     "6",
+     "7",
+     "8",
+     "9",
+     "10",
+     "11",
+     "12",
+     "13",
+     "14"
+    ]
+   },
+   "dolphin_language": {
+    "default": "1",
+    "values": [
+     "1",
+     "0",
+     "2",
+     "3",
+     "4",
+     "5",
+     "6",
+     "7",
+     "8",
+     "9"
+    ]
+   },
+   "dolphin_libretro_vfs_enabled": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_load_custom_textures": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_log_boot_enabled": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_log_common_enabled": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_log_core_enabled": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_log_dsp_mail_enabled": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_log_dsphle_enabled": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_log_dspinterface_enabled": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_log_dsplle_enabled": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_log_host_gpu_enabled": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_log_level": {
+    "default": "4",
+    "values": [
+     "1",
+     "2",
+     "3",
+     "4",
+     "5"
+    ]
+   },
+   "dolphin_log_memmap_enabled": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_log_popups_enabled": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_log_video_enabled": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_main_accurate_cpu_cache": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_main_cpu_thread": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_main_load_game_into_memory": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_main_mmu": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_max_anisotropy": {
+    "default": "0",
+    "values": [
+     "0",
+     "1",
+     "2",
+     "3",
+     "4"
+    ]
+   },
+   "dolphin_mipmap_detection": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_mods_enabled": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_osd_enabled": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_pal60": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_per_queries_enable": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_pixel_lighting": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_precision_frame_timing": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_progressive_scan": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_renderer": {
+    "default": "Hardware",
+    "values": [
+     "Hardware",
+     "Software",
+     "Null"
+    ]
+   },
+   "dolphin_rush_presentation": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_save_load_settings": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_sensor_bar_position": {
+    "default": "0",
+    "values": [
+     "0",
+     "1"
+    ]
+   },
+   "dolphin_shader_compilation_mode": {
+    "default": "0",
+    "values": [
+     "0",
+     "3",
+     "1",
+     "2"
+    ]
+   },
+   "dolphin_skip_dupe_frames": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_skip_gc_bios": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_supports_binding_layout": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_supports_copy_sub_image": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_supports_gl_base_vertex": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_swing_angle": {
+    "default": "90",
+    "values": [
+     "1",
+     "5",
+     "10",
+     "15",
+     "20",
+     "25",
+     "30",
+     "35",
+     "40",
+     "45",
+     "50",
+     "55",
+     "60",
+     "65",
+     "70",
+     "75",
+     "80",
+     "85",
+     "90",
+     "100",
+     "110",
+     "120",
+     "130",
+     "140",
+     "150",
+     "160",
+     "170",
+     "180"
+    ]
+   },
+   "dolphin_swing_modifier": {
+    "default": "Select",
+    "values": [
+     "L3",
+     "R3",
+     "L1",
+     "R1",
+     "L2",
+     "R2",
+     "A",
+     "B",
+     "X",
+     "Y",
+     "Start",
+     "Select"
+    ]
+   },
+   "dolphin_sync_gpu": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_texture_cache_accuracy": {
+    "default": "128",
+    "values": [
+     "128",
+     "512",
+     "0"
+    ]
+   },
+   "dolphin_vertex_rounding": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_vi_skip": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_vr_mode": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "stereo",
+     "immersive"
+    ]
+   },
+   "dolphin_wait_for_shaders": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_widescreen": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_widescreen_hack": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_wii_logi_microphone_enable": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_wiimote_continuous_scanning": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_wiispeak_enable": {
+    "default": "disabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_wiispeak_muted": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   },
+   "dolphin_xfb_to_texture_enable": {
+    "default": "enabled",
+    "values": [
+     "disabled",
+     "enabled"
+    ]
+   }
+  }
+ },
+ "generated_from": {
+  "armsx2": {
+   "commit": "bcfb7fdd66f31248555e01a447b8b63795b059b2",
+   "file": "pcsx2-libretro/Main.cpp",
+   "repo": "https://github.com/ARMSX2/ARMSX2",
+   "table": "kCoreVariables (the legacy retro_variable list the core registers)"
+  },
+  "dolphin": {
+   "commit": "ef51acdf9160f57da0222c2f9a705b685b5690a5",
+   "files": [
+    "Source/Core/DolphinLibretro/Common/Options.h",
+    "Source/Core/DolphinLibretro/Common/Options.cpp"
+   ],
+   "repo": "https://github.com/libretro/dolphin",
+   "table": "option_defs (retro_core_option_v2_definition, keys from Options.h)"
+  }
+ }
+}

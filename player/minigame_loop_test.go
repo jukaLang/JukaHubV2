@@ -49,6 +49,33 @@ func minigameStillRunning() bool {
 	return minigameFrameActive()
 }
 
+// minigameFrameBudgetFactor is how many calibration frames one game frame may
+// cost. The calibration frame is the Games screen drawing itself through the
+// same renderer, so it carries the same text, shapes and Present cost the game
+// frames pay: a game adds its own board on top of that. Four of them is the
+// regression gate, and it is measured beside each game, not once per run (see
+// minigameFrameCalibration).
+//
+// The absolute 16 ms budget cannot be the gate here. Measured on one desktop
+// machine, the very same snake frame cost between 6 and 34 ms depending on what
+// else the machine was doing (a 7x spread), so a wall-clock comparison against
+// 16 ms fails for a busy host rather than an expensive game. The report still
+// carries the absolute milliseconds and their share of 16 ms, so a human
+// reading a passing run sees how close the game is to the handheld's frame.
+const minigameFrameBudgetFactor = 4.0
+
+// minigameCalibrationFrames is how many screen frames the calibration is
+// measured over, after the warm-up frames that fill the text and shape caches.
+// The median of them is the unit, so one scheduler hiccup does not set the
+// budget for everything after it.
+const minigameCalibrationFrames = 15
+
+// minigameCalibrationWarmup is how many screen frames are drawn before the
+// timed ones. Without it the first calibration of a process measured cold text
+// and shape caches (40 ms a frame) while the game frames after it measured warm
+// ones, and the unit was four times the work it names.
+const minigameCalibrationWarmup = 5
+
 type minigameLoopResult struct {
 	name         string
 	polls, drawn int
@@ -73,6 +100,50 @@ func (r minigameLoopResult) stats() (avg, p95, max time.Duration) {
 	}
 	p95 = sorted[min(len(sorted)-1, len(sorted)*95/100)]
 	return total / time.Duration(len(sorted)), p95, sorted[len(sorted)-1]
+}
+
+// median is the frame cost the ratio is taken from: half the frames are
+// cheaper than it, so a pause the host took mid-run (or one cold cache) does
+// not decide whether a game is cheap enough.
+func (r minigameLoopResult) median() time.Duration {
+	if len(r.work) == 0 {
+		return 0
+	}
+	sorted := append([]time.Duration(nil), r.work...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	return sorted[len(sorted)/2]
+}
+
+// minigameFrameCalibration times the unit a game frame is compared against:
+// the Games screen drawing one frame with no game open, through the same
+// renderer, font cache and Present. Its median is the calibration frame.
+//
+// It runs with no game open, so it costs one screen frame and nothing of the
+// game; the caller measures it on both sides of the game's second because a
+// host that starts competing for the CPU mid-run slows the game's frames and
+// this frame together, and the slower of the two is the honest unit.
+func minigameFrameCalibration(t *testing.T, scene gamesScene, renderer *sdl.Renderer, cfg *Config) time.Duration {
+	t.Helper()
+	minigameMu.Lock()
+	activeGame, gameOver = gameNone, false
+	minigameMu.Unlock()
+	draw := func() {
+		if !scene.render(renderer, cfg) {
+			t.Fatal("the Games screen did not draw for the calibration frame")
+		}
+		renderer.Present()
+	}
+	for i := 0; i < minigameCalibrationWarmup; i++ {
+		draw()
+	}
+	frames := make([]time.Duration, 0, minigameCalibrationFrames)
+	for i := 0; i < minigameCalibrationFrames; i++ {
+		start := time.Now()
+		draw()
+		frames = append(frames, time.Since(start))
+	}
+	sort.Slice(frames, func(i, j int) bool { return frames[i] < frames[j] })
+	return frames[len(frames)/2]
 }
 
 // TestEveryMinigameDrawsEveryPollOfTheRealLoop plays each game for a simulated
@@ -140,13 +211,27 @@ func TestEveryMinigameDrawsEveryPollOfTheRealLoop(t *testing.T) {
 	}
 
 	var results []minigameLoopResult
+	// Each game's unit is the screen frame drawn beside it: before its second
+	// and after it, the slower of the two. A host that starts competing for
+	// the CPU mid-run slows the game's frames and this screen frame together.
+	units := make([]time.Duration, 0, len(games))
 	for _, g := range games {
+		before := minigameFrameCalibration(t, scene, renderer, cfg)
 		r := playOneSecondOfMinigame(t, scene, renderer, cfg, g)
+		after := minigameFrameCalibration(t, scene, renderer, cfg)
+		unit := before
+		if after > unit {
+			unit = after
+		}
+		if unit <= 0 {
+			t.Fatalf("%s: the calibration frame beside it cost %v", g.name, unit)
+		}
+		units = append(units, unit)
 		r.moves = minigameWorldMovesByItself(g.id)
 		results = append(results, r)
 	}
 
-	for _, r := range results {
+	for i, r := range results {
 		avg, p95, max := r.stats()
 		var warmMax time.Duration
 		for _, d := range r.warm {
@@ -154,27 +239,31 @@ func TestEveryMinigameDrawsEveryPollOfTheRealLoop(t *testing.T) {
 				warmMax = d
 			}
 		}
-		t.Logf("%-13s %2d/%2d frames drawn, %d distinct frames, update+render+present avg %.2f ms (%.0f%% of the 16 ms budget), p95 %.2f ms, max %.2f ms (first frames, cold caches: %.2f ms)",
-			r.name, r.drawn, r.polls, r.distinct, float64(avg)/float64(time.Millisecond),
-			100*float64(avg)/float64(16*time.Millisecond),
+		median := r.median()
+		// The i-th result belongs to the i-th game, whose unit was measured
+		// beside it above.
+		unit := units[i]
+		t.Logf("%-13s %2d/%2d frames drawn, %d distinct frames, update+render+present median %.2f ms = %.2fx the calibration frame (%.2f ms), avg %.2f ms, p95 %.2f ms, max %.2f ms (first frames, cold caches: %.2f ms)",
+			r.name, r.drawn, r.polls, r.distinct, float64(median)/float64(time.Millisecond),
+			float64(median)/float64(unit), float64(unit)/float64(time.Millisecond),
+			float64(avg)/float64(time.Millisecond),
 			float64(p95)/float64(time.Millisecond), float64(max)/float64(time.Millisecond),
 			float64(warmMax)/float64(time.Millisecond))
 	}
-	for _, r := range results {
+	for i, r := range results {
 		if r.drawn != r.polls {
 			t.Errorf("%s drew %d of %d loop iterations", r.name, r.drawn, r.polls)
 		}
-		avg, p95, _ := r.stats()
-		if avg >= 16*time.Millisecond {
-			t.Errorf("%s: update+render+present averages %.2f ms, over the 16 ms frame budget",
-				r.name, float64(avg)/float64(time.Millisecond))
-		}
-		// The 95th percentile is the frame that has to fit: one stray
-		// scheduler or GC pause in a 63-frame harness is the machine, not
-		// the game, and the max is reported beside it.
-		if p95 >= 16*time.Millisecond {
-			t.Errorf("%s: the 95th percentile frame costs %.2f ms, over the 16 ms frame budget",
-				r.name, float64(p95)/float64(time.Millisecond))
+		// The cost gate is the game frame against this run's calibration frame:
+		// both go through the same renderer, so the ratio says how much work the
+		// game itself adds, whatever the host is doing meanwhile.
+		unit := units[i]
+		median := r.median()
+		ratio := float64(median) / float64(unit)
+		if ratio > minigameFrameBudgetFactor {
+			t.Errorf("%s: a frame costs %.2f ms = %.2fx the calibration frame (%.2f ms), over the %.1fx budget",
+				r.name, float64(median)/float64(time.Millisecond), ratio,
+				float64(unit)/float64(time.Millisecond), minigameFrameBudgetFactor)
 		}
 		// The frames were drawn; did the game's own timing run? Snake's step
 		// timer, Flappy's gravity, Tetris's drop and the balls move the

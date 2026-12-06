@@ -764,6 +764,24 @@ func chatRefreshName(c *Config) {
 // chatDisplayName returns the name the local user's messages are signed with:
 // the user's name (userName), or the device name followed by "'s user" when
 // none is set. Safe off the main thread: it never reads the config itself.
+// deviceChatRole is the chat role tag for this device, auto-assigned from the
+// handheld model. Empty on devices without a role.
+func deviceChatRole() string {
+	switch DetectDevice() {
+	case DeviceTrimuiSmartPro:
+		return "[TSP]"
+	case DeviceTrimuiSmartProS:
+		return "[TSPS]"
+	case DeviceTrimuiBrick:
+		return "[TB]"
+	case DeviceTrimuiBrickPro:
+		return "[TBP]"
+	case DeviceTrimuiHammer:
+		return "[TH]"
+	}
+	return ""
+}
+
 func chatDisplayName() string {
 	chatNameCache.Lock()
 	n, valid := chatNameCache.name, chatNameCache.valid
@@ -775,7 +793,13 @@ func chatDisplayName() string {
 		}
 	}
 	if n != "" {
+		if r := deviceChatRole(); r != "" {
+			return n + " " + r
+		}
 		return n
+	}
+	if r := deviceChatRole(); r != "" {
+		return peerDeviceName() + "'s user " + r
 	}
 	return peerDeviceName() + "'s user"
 }

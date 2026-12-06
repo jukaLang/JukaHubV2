@@ -124,6 +124,8 @@ func normalizeCarouselStyle(s string) string {
 		return homeCarouselPS1
 	case homeCarouselPS2:
 		return homeCarouselPS2
+	case homeCarouselPS3, "playstation3", "xmb":
+		return homeCarouselPS3
 	case homeCarouselPSP:
 		return homeCarouselPSP
 	case homeCarouselText, "minimal", "list":
@@ -295,7 +297,7 @@ func (h *HomeLayout) carStyleRect(i int, o float64) (sdl.Rect, bool) {
 		return h.hubRowRect(o)
 	case homeCarouselText:
 		return h.textRowRect(i)
-	case homeCarouselPS1, homeCarouselPS2, homeCarouselPSP:
+	case homeCarouselPS1, homeCarouselPS2, homeCarouselPS3, homeCarouselPSP:
 		return h.retroTileRect(i)
 	}
 	if math.Abs(o) > homeCarReach {

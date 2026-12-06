@@ -49,10 +49,22 @@ func inlineChipWidth(run webRunPos) int32 {
 // page coordinates. A chip's surface is the only thing painted in that colour,
 // so the box is the box the reader drew.
 func inlineColorBox(img *image.NRGBA, c color.NRGBA, tolerance int) (sdl.Rect, bool) {
+	b := img.Bounds()
+	return inlineColorBoxIn(img, sdl.Rect{X: int32(b.Min.X), Y: int32(b.Min.Y), W: int32(b.Dx()), H: int32(b.Dy())}, c, tolerance)
+}
+
+// inlineColorBoxIn is inlineColorBox inside one region. A page can paint the
+// same blend twice — a translucent fill and an antialiased glyph's soft edge
+// can come out to the same colour — so a caller that knows the box it means
+// reads only that box.
+func inlineColorBoxIn(img *image.NRGBA, within sdl.Rect, c color.NRGBA, tolerance int) (sdl.Rect, bool) {
 	minX, minY := int32(1<<30-1), int32(1<<30-1)
 	maxX, maxY := int32(-1), int32(-1)
-	for y := 0; y < img.Bounds().Dy(); y++ {
-		for x := 0; x < img.Bounds().Dx(); x++ {
+	b := img.Bounds()
+	x0, y0 := max(int(within.X), b.Min.X), max(int(within.Y), b.Min.Y)
+	x1, y1 := min(int(within.X+within.W), b.Max.X), min(int(within.Y+within.H), b.Max.Y)
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
 			px := img.NRGBAAt(x, y)
 			if abs(int(px.R)-int(c.R)) > tolerance || abs(int(px.G)-int(c.G)) > tolerance || abs(int(px.B)-int(c.B)) > tolerance {
 				continue

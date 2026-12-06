@@ -534,6 +534,32 @@ static int javaLoadLibrary(const char *name) {
     return 0;
 }
 
+/* ANDROIDPAK_DUMP=frame.ppm writes the first drawn frame as a binary PPM,
+ * which is how a host run shows what a Java app's window really contains
+ * (the pixels, not only the log line that says it drew). */
+static void dumpFrame(const uint32_t *px, int w, int h, const char *path) {
+    FILE *f;
+    int x, y;
+    if (!px || w <= 0 || h <= 0) return;
+    f = fopen(path, "wb");
+    if (!f) {
+        fprintf(stderr, "[androidrt] dump: %s could not be written\n", path);
+        return;
+    }
+    fprintf(f, "P6\n%d %d\n255\n", w, h);
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            uint32_t p = px[y * w + x];
+            unsigned char rgb[3];
+            rgb[0] = (unsigned char)((p >> 16) & 0xff);
+            rgb[1] = (unsigned char)((p >> 8) & 0xff);
+            rgb[2] = (unsigned char)(p & 0xff);
+            fwrite(rgb, 1, 3, f);
+        }
+    fclose(f);
+    fprintf(stderr, "[androidrt] dump: the first drawn frame is %s (%dx%d)\n", path, w, h);
+}
+
 /* The Java tier's window: a View tree is drawn into the software framebuffer
  * (jnibase.c) and presented here at 30 fps, beside the app's own looper. An
  * activity with no content view (a startup-only app) keeps the old silent
@@ -602,6 +628,14 @@ static int runJavaActivity(ActivityRunner *runner) {
                 androidrt_activity_drawFrame();
                 t1 = frameNowUs();
                 px = androidrt_canvas_pixels(&w, &h);
+                {
+                    static int dumped;
+                    const char *dumpTo = getenv("ANDROIDPAK_DUMP");
+                    if (!dumped && dumpTo && *dumpTo && px) {
+                        dumped = 1;
+                        dumpFrame(px, w, h, dumpTo);
+                    }
+                }
                 /* Present only what this frame changed. A screen the app drew
                  * the same as last time is not uploaded at all, so an idle
                  * activity costs a row compare instead of a full-frame blit. */

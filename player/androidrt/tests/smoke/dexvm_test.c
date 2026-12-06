@@ -330,6 +330,14 @@ int main(int argc, char **argv) {
     expect_int("setClearEmpty", 1); /* isEmpty() after clear() */
     expect_int("setExhaust", 1);   /* exhausted next() throws, catchable */
     expect_int("rangeCount", 6);   /* filled-new-array/range may exceed five words */
+    expect_int("range", 123);      /* invoke-static/range: v2..v4 reach the callee as v0..v2 */
+    expect_int("listSize", 1);     /* ArrayList.size() is the real element count */
+    expect_int("listFirst", 1001); /* ArrayList.get(0) is the element add() stored */
+    expect_int("listMiss", 1);     /* get() past the end is a catchable Java exception */
+    expect_int("lit8Add", 8);      /* add-int/lit8 reads unit1's high byte as the literal */
+    expect_int("lit8Sub", 7);      /* and its low byte as the source register (9 + -2) */
+    expect_int("iface", 1);        /* a class_def interface list satisfies a check-cast */
+    expect_int("notIface", 0);    /* and a class that does not implement it is not one */
         expect_int("switchHit", 20);  /* packed-switch payload unit count and offsets */
 
     /* java.lang.System: the clock, arraycopy in both array kinds, getenv. */
@@ -433,7 +441,7 @@ int main(int argc, char **argv) {
     expect_int_of("test/HelloActivity", "sbLen", 4);
     rec = read_str_of("test/HelloActivity", "sbReversed");
     check(rec && strcmp(rec, "7Aba") == 0, "StringBuilder reverse", rec ? rec : "the field is null");
-    expect_int_of("test/HelloActivity", "listSize", 2);
+    expect_int_of("test/HelloActivity", "listTextSize", 2);
     rec = read_str_of("test/HelloActivity", "listGet");
     check(rec && strcmp(rec, "yo") == 0, "ArrayList.get returns the stored element",
           rec ? rec : "the field is null");

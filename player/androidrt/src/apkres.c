@@ -23,6 +23,11 @@
 
 #include "apkres.h"
 
+/* The sdk version configurations are matched against until the runtime says
+ * otherwise through apak_resSetConfig: the same level actbridge.h plays as. */
+#define RES_DEFAULT_SDK 28
+#define RES_DEFAULT_DPI 160
+
 #define RES_STRING_POOL 0x0001
 #define RES_TABLE 0x0002
 #define RES_XML 0x0003
@@ -193,12 +198,16 @@ typedef struct {
     uint8_t typeId;
     const uint8_t *chunk;
     uint32_t headerSize;
-    int isDefault;
+    int spec;         /* how many configuration qualifiers it sets */
+    uint16_t sdkVersion;
+    uint16_t density;
 } TypeChunk;
 
 struct ApakRes {
     const uint8_t *base;
     size_t len;
+    int sdkVersion;   /* the device's, for configuration matching */
+    int dpi;
     StrPool global;
     Pkg pkgs[MAX_PACKAGES];
     int npkgs;
@@ -207,19 +216,35 @@ struct ApakRes {
     char typeNames[MAX_TYPES][MAX_TYPE_NAME];
 };
 
-/* Does this type chunk carry the default configuration (no locale, density,
- * size or other qualifier)? Every byte after the config's size word must be
- * zero for that. */
-static int configIsDefault(const uint8_t *cfg, size_t avail) {
+/* How specific a type chunk's configuration is, and which device it applies
+ * to: the number of qualifier axes it sets (0 for the default configuration),
+ * its sdk version and its density. Resolution prefers a more specific
+ * configuration that applies to this device, which is how aapt2's qualified
+ * res/layout-v1/X wins over the empty default res/layout/X beside it. The
+ * offsets follow ResTable_config: mcc/mnc (4,6), language/country (8..11),
+ * orientation/touchscreen/density (12,13,14), input (16..19), screen size
+ * (20,22) and sdk version (24). */
+static void configSpecs(const uint8_t *cfg, size_t avail, TypeChunk *t) {
     uint32_t size;
-    size_t i;
-    if (avail < 4) return 0;
+    int spec = 0;
+    if (!cfg || avail < 4) return;
     size = rd32(cfg);
-    if (size < 4) return 0;
+    if (size < 4) return;
     if (size > avail) size = (uint32_t)avail;
-    for (i = 4; i < size; i++)
-        if (cfg[i]) return 0;
-    return 1;
+    if (size > 8 && (rd16(cfg + 4) || rd16(cfg + 6))) spec++;              /* mcc/mnc */
+    if (size > 12 && (cfg[8] || cfg[9] || cfg[10] || cfg[11])) spec++;      /* locale */
+    if (size > 14 && (cfg[12] || cfg[13])) spec++;                          /* orientation */
+    if (size > 16) {
+        t->density = rd16(cfg + 14);
+        if (t->density) spec++;                                             /* density */
+    }
+    if (size > 20 && (cfg[16] || cfg[17] || cfg[18] || cfg[19])) spec++;     /* input */
+    if (size > 24 && (rd16(cfg + 20) || rd16(cfg + 22))) spec++;             /* screen size */
+    if (size > 28) {
+        t->sdkVersion = rd16(cfg + 24);
+        if (t->sdkVersion) spec++;                                           /* sdk version */
+    }
+    t->spec = spec;
 }
 
 ApakRes *apak_resOpen(const void *arsc, size_t len, char *err, size_t cap) {
@@ -248,6 +273,8 @@ ApakRes *apak_resOpen(const void *arsc, size_t len, char *err, size_t cap) {
     }
     r->base = b;
     r->len = total;
+    r->sdkVersion = RES_DEFAULT_SDK;
+    r->dpi = RES_DEFAULT_DPI;
 
     off = headerSize;
     if (poolInit(&r->global, b + off, total - off, err, cap) != 0) {
@@ -286,36 +313,24 @@ ApakRes *apak_resOpen(const void *arsc, size_t len, char *err, size_t cap) {
                         uint8_t tid = ic[8];
                         const uint8_t *cfg = ic + 20;
                         if (ihs >= 20 && ihs <= isz && r->ntypes < MAX_TYPES) {
-                            int def = configIsDefault(cfg, isz - 20);
-                            int slot = -1;
-                            for (int k = 0; k < r->ntypes; k++) {
-                                if (r->types[k].pkg == p->id && r->types[k].typeId == tid) {
-                                    slot = k;
-                                    break;
-                                }
-                            }
-                            if (slot < 0) {
-                                slot = r->ntypes++;
-                                r->types[slot].pkg = p->id;
-                                r->types[slot].typeId = tid;
-                                r->types[slot].chunk = ic;
-                                r->types[slot].headerSize = ihs;
-                                r->types[slot].isDefault = def;
-                                {
-                                    char nm[MAX_TYPE_NAME];
-                                    if (poolString(&p->types, (uint32_t)(tid - 1), nm, sizeof nm) == 0)
-                                        snprintf(r->typeNames[slot], MAX_TYPE_NAME, "%s", nm);
-                                    else
-                                        snprintf(r->typeNames[slot], MAX_TYPE_NAME, "type%d", tid);
-                                }
-                            } else if (def && !r->types[slot].isDefault) {
-                                /* The default configuration always wins over a
-                                 * qualified one, whichever order the table lists
-                                 * them in. */
-                                r->types[slot].chunk = ic;
-                                r->types[slot].headerSize = ihs;
-                                r->types[slot].isDefault = 1;
-                            }
+                            TypeChunk *t = &r->types[r->ntypes];
+                            char nm[MAX_TYPE_NAME];
+                            /* Keep every configuration of a type: which one
+                             * supplies a given entry is decided when the id is
+                             * resolved (see typeFor). aapt2, for one, writes
+                             * an empty default res/layout/X next to the real
+                             * res/layout-v1/X. */
+                            memset(t, 0, sizeof *t);
+                            t->pkg = p->id;
+                            t->typeId = tid;
+                            t->chunk = ic;
+                            t->headerSize = ihs;
+                            configSpecs(cfg, isz - 20, t);
+                            if (poolString(&p->types, (uint32_t)(tid - 1), nm, sizeof nm) == 0)
+                                snprintf(r->typeNames[r->ntypes], MAX_TYPE_NAME, "%s", nm);
+                            else
+                                snprintf(r->typeNames[r->ntypes], MAX_TYPE_NAME, "type%d", tid);
+                            r->ntypes++;
                         }
                     }
                     inner += isz;
@@ -331,10 +346,34 @@ ApakRes *apak_resOpen(const void *arsc, size_t len, char *err, size_t cap) {
 
 void apak_resClose(ApakRes *r) { free(r); }
 
-static const TypeChunk *typeFor(const ApakRes *r, uint32_t pkg, uint8_t typeId) {
-    for (int i = 0; i < r->ntypes; i++)
-        if (r->types[i].pkg == pkg && r->types[i].typeId == typeId) return &r->types[i];
-    return NULL;
+void apak_resSetConfig(ApakRes *r, int sdkVersion, int dpi) {
+    if (!r) return;
+    if (sdkVersion > 0) r->sdkVersion = sdkVersion;
+    if (dpi > 0) r->dpi = dpi;
+}
+
+static int entryValue(const ApakRes *r, const TypeChunk *t, uint32_t entry, uint8_t *type, uint32_t *data);
+
+/* The chunk that supplies one entry of a type. aapt2 emits, next to a
+ * resource's default configuration, a qualified copy of it (res/layout-v1) that
+ * holds the real content while the default one is an empty stub, so the most
+ * specific configuration that applies to this device and actually has the entry
+ * wins; failing that the most specific applicable configuration, which lets the
+ * caller report the entry as missing. */
+static const TypeChunk *typeFor(const ApakRes *r, uint32_t pkg, uint8_t typeId, uint32_t entry) {
+    const TypeChunk *best = NULL, *applicable = NULL;
+    for (int i = 0; i < r->ntypes; i++) {
+        const TypeChunk *t = &r->types[i];
+        uint8_t type;
+        uint32_t data;
+        if (t->pkg != pkg || t->typeId != typeId) continue;
+        if (t->sdkVersion > r->sdkVersion) continue;
+        if (t->density && t->density != r->dpi) continue;
+        if (!applicable || t->spec > applicable->spec) applicable = t;
+        if (entryValue(r, t, entry, &type, &data) == -1) continue;
+        if (!best || t->spec > best->spec) best = t;
+    }
+    return best ? best : applicable;
 }
 
 /* The simple value of one entry. Returns 0 on success; a complex entry (a
@@ -385,7 +424,7 @@ static int decodeRaw(ApakRes *r, uint8_t type, uint32_t data, ApakResValue *out,
             out->str[0] = '\0';
             return 0;
         }
-        t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xff));
+        t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xff), id & 0xffffu);
         if (!t) return -1;
         if (entryValue(r, t, id & 0xffffu, &t2, &d2) != 0) return -1;
         return decodeRaw(r, t2, d2, out, hops, guard ? guard : id);
@@ -410,7 +449,7 @@ int apak_resValue(ApakRes *r, uint32_t id, ApakResValue *out) {
     uint8_t type;
     uint32_t data;
     if (!r || !out) return -1;
-    t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xff));
+    t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xff), id & 0xffffu);
     if (!t) return -1;
     if (entryValue(r, t, id & 0xffffu, &type, &data) != 0) return -1;
     return decodeRaw(r, type, data, out, 0, id);
@@ -459,12 +498,85 @@ static int entryMap(const ApakRes *r, const TypeChunk *t, uint32_t entry,
     return 0;
 }
 
+/* entryMap plus the bag's parent style, which is what a style inherits from
+ * (e+8 in the map entry; 0 when the style has no parent). */
+static int entryBag(const ApakRes *r, const TypeChunk *t, uint32_t entry, const uint8_t **maps,
+                    uint32_t *count, uint32_t *parent) {
+    const uint8_t *chunk = t->chunk;
+    uint32_t size = rd32(chunk + 4);
+    uint32_t entryCount = rd32(chunk + 12);
+    uint32_t entriesStart = rd32(chunk + 16);
+    const uint8_t *e;
+    uint16_t flags;
+    uint32_t rel, avail, n;
+
+    if (!t->headerSize || t->headerSize > size || entryCount > (size - t->headerSize) / 4u) return -1;
+    if (entry >= entryCount) return -1;
+    if (t->headerSize + 4u * entry + 4u > size) return -1;
+    rel = rd32(chunk + t->headerSize + 4u * entry);
+    if (rel == 0xffffffffu) return -1;
+    if (entriesStart > size || rel > size - entriesStart) return -1;
+    avail = size - entriesStart - rel;
+    if (avail < 16) return -1;
+    e = chunk + entriesStart + rel;
+    flags = rd16(e + 2);
+    if (!(flags & 0x0001)) return -1;      /* simple value, not a bag */
+    n = rd32(e + 12);
+    if (avail < 16 || n > (avail - 16u) / 12u) return -1;
+    *maps = e + 16;
+    *count = n;
+    *parent = rd32(e + 8);
+    return 0;
+}
+
+int apak_styleValue(ApakRes *r, uint32_t styleId, uint32_t attrId, ApakResValue *out) {
+    uint32_t id = styleId;
+    int hops;
+    if (!r || !out || !styleId) return -1;
+    for (hops = 0; hops < 8 && id; hops++) {
+        const TypeChunk *t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xffff), id & 0xffffu);
+        const uint8_t *maps;
+        uint32_t n = 0, parent = 0, i;
+        if (!t) return -1;
+        if (entryBag(r, t, id & 0xffffu, &maps, &n, &parent) != 0) return -1;
+        for (i = 0; i < n; i++) {
+            const uint8_t *v = maps + 12u * i + 4u;   /* past the attribute id */
+            if (rd32(maps + 12u * i) != attrId) continue;
+            if (rd16(v) < 8) return -1;
+            return decodeRaw(r, v[3], rd32(v + 4), out, 0, id);
+        }
+        id = parent;
+    }
+    return -1;
+}
+
+int apak_styleEnd(ApakRes *r, uint32_t styleId, uint32_t *out) {
+    uint32_t id = styleId;
+    int hops;
+    if (!r || !out) return -1;
+    *out = 0;
+    if (!styleId) return 0;
+    for (hops = 0; hops < 32; hops++) {
+        const TypeChunk *t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xffff), id & 0xffffu);
+        const uint8_t *maps;
+        uint32_t n = 0, parent = 0;
+        if (!t) {          /* this table has no such style: a framework one */
+            *out = id;
+            return 0;
+        }
+        if (entryBag(r, t, id & 0xffffu, &maps, &n, &parent) != 0) return -1;
+        if (!parent) return 0;
+        id = parent;
+    }
+    return -1;
+}
+
 int apak_resArrayCount(ApakRes *r, uint32_t id) {
     const TypeChunk *t;
     const uint8_t *maps;
     uint32_t n;
     if (!r) return -1;
-    t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xffff));
+    t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xffff), id & 0xffffu);
     if (!t) return -1;
     if (entryMap(r, t, id & 0xffffu, &maps, &n) != 0) return -1;
     return (int)n;
@@ -477,7 +589,7 @@ int apak_resArrayString(ApakRes *r, uint32_t id, int index, char *out, size_t ca
     ApakResValue v;
     if (!r || !out || !cap || index < 0) return -1;
     out[0] = '\0';
-    t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xffff));
+    t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xffff), id & 0xffffu);
     if (!t) return -1;
     if (entryMap(r, t, id & 0xffffu, &maps, &n) != 0 || (uint32_t)index >= n) return -1;
     {
@@ -582,7 +694,7 @@ uint32_t apak_resIdOf(ApakRes *r, const char *type, const char *name) {
 const char *apak_resTypeOf(ApakRes *r, uint32_t id) {
     const TypeChunk *t;
     if (!r) return NULL;
-    t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xff));
+    t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xff), id & 0xffffu);
     if (!t) return NULL;
     return r->typeNames[t - r->types];
 }

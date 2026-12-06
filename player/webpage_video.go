@@ -439,7 +439,7 @@ func (l *webLayouter) layoutVideo(b webBlock, padX, contentW int32) {
 		Src:            b.VideoSrc,
 		Title:          b.VideoTitle,
 		Thumb:          b.VideoThumb,
-		Rect:           sdl.Rect{X: x, Y: idx * rowH, W: w, H: h},
+		Rect:           sdl.Rect{X: x, Y: l.baseY + idx*rowH, W: w, H: h},
 		ObjectFit:      b.Style.ObjectFit,
 		ObjectPosition: b.Style.ObjectPosition,
 		Invisible:      b.Style.Invisible,
@@ -447,7 +447,7 @@ func (l *webLayouter) layoutVideo(b webBlock, padX, contentW int32) {
 		Boxes:          append([]int(nil), b.Boxes...),
 	})
 	for i := int32(0); i < slots && len(layout.Rows) < webMaxRows; i++ {
-		layout.Rows = append(layout.Rows, webRow{Y: (idx + i) * rowH})
+		layout.Rows = append(layout.Rows, webRow{Y: l.baseY + (idx+i)*rowH})
 	}
 }
 

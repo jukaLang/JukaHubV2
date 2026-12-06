@@ -17,8 +17,8 @@ package main
 // Offline (no key, or no internet): the handheld's own model is SmolLM2-135M
 // with a 384-token context (offline_ai.go) — it cannot call tools or read a
 // 4 KB result. So offline Juka is "lite": a keyword router picks read-only
-// tools for the question, runs them, and the answer is their results,
-// labelled "Offline — Juka can look but not change things".
+// tools for the question, runs them, and the answer is their results. The
+// bubble shows the answer alone: no "Offline — …" banner (Juka 2026-12-05).
 //
 // The model is asked to end with "FOLLOWUPS: a | b | c"; that line is cut
 // from the answer and becomes up to three chips under it (aiagent_view.go).
@@ -691,6 +691,12 @@ func aiLiteWanted(key, question string) bool {
 	return !IsOnline() && !netReconnecting() && len(aiLiteRoute(question)) > 0
 }
 
+// aiLiteReplyText is the bubble's text for an offline answer: the answer as
+// the tools and the model wrote it, with no banner in front. The old
+// "Offline — Juka can look but not change things." line named a limit instead
+// of answering, so it is gone (Juka 2026-12-05).
+func aiLiteReplyText(body string) string { return body }
+
 // aiOfflineNothingText is the answer when nothing on the device could answer:
 // no tool fits the question and the offline model is not installed. It names
 // both ways to get one, and only the ones this device could actually take.
@@ -734,11 +740,7 @@ func aiLiteRunChat(prompt ChatMessage) {
 		}
 	}
 	chatStreamEnd()
-	prefix := "Offline — Juka can look but not change things.\n\n"
-	if !aiToolsOn() {
-		prefix = "Offline answer.\n\n"
-	}
-	reply := prefix + body
+	reply := aiLiteReplyText(body)
 	aiSetChips(prompt.ID, nil, "", nil)
 	now := time.Now()
 	answer := ChatMessage{ID: newChatMessageID(), Sender: chatAISender, Text: reply, Timestamp: now}

@@ -30,7 +30,7 @@ that still does not fit at that floor is ellipsised. The scale is a readability
 aid, not a zoom.
 
 These rules were checked by a render audit of both shipped configs at 145% on
-both real canvases (1280×720 and the Brick's 960×720) until the render tests
+both real canvases (1280×720 and the Brick's 1024×768) until the render tests
 were retired in November 2026; check both canvases by eye when you change a
 label size, a font role or a control's footprint
 

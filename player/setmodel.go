@@ -7,7 +7,7 @@ package main
 // buttons. Each feature that wanted a switch injected one more button into
 // whichever corner of General was still free (snaps, cookies, the screensaver,
 // vibration, the OSD, the tour), which is how rows ended up cut off on the
-// 960-wide canvas, and why half the device's settings (Quick Settings' power
+// 1024-wide canvas, and why half the device's settings (Quick Settings' power
 // mode, the battery saver, accessibility, the keyboard, Wi-Fi) could not be
 // found from Settings at all.
 //
@@ -1943,12 +1943,25 @@ func setBuildSections() []setSection {
 				// Dolphin's accuracy goes for frames (dolphin_speed.go).
 				dolphinSettingsRow(),
 				dolphinSpeedSettingsRow(),
+				// "GameCube & Wii CPU clock": Dolphin's own emulated clock
+				// (dolphin_cpu_clock_rate), the one trade the levels leave to the
+				// player (dolphin_speed.go).
+				dolphinClockSettingsRow(),
+				// "GameCube frame skipping": Dolphin's own VI Skip, the level's
+				// frameskip made the player's choice (dolphin_speed.go).
+				dolphinFrameskipSettingsRow(),
 				// "PlayStation 2" and "PS2 emulator": RetroArch's ARMSX2 core,
 				// on every TrimUI model by default (ps2.go).
 				ps2SettingsRow(),
 				ps2EmulatorRow(),
 				// "PS2 speed": the PlayStation 2's Speed level (emuspeed.go).
 				ps2SpeedSettingsRow(),
+				// "PS2 CPU underclock": ARMSX2's own EE Cycle Rate, the one trade
+				// the levels leave to the player (emuspeed.go).
+				ps2EEClockSettingsRow(),
+				// "PS2 cycle skip": the core's own answer to a game that falls
+				// behind, ARMSX2's nearest trade to a frameskip (emuspeed.go).
+				ps2CycleSkipSettingsRow(),
 				// "Xbox speed": hakuX's display-only frame skip, in its own
 				// settings file for one launch (hakux_speed.go).
 				hakuxSpeedSettingsRow(),

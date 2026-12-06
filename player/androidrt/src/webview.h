@@ -84,4 +84,45 @@ int apak_wvFrameCount(ApakWebView *wv);
 int apak_wvStatus(ApakWebView *wv); /* last page's code, -1 before any */
 const char *apak_wvError(ApakWebView *wv);
 
+/* -- the app's WebViewClient -----------------------------------------
+ *
+ * setWebViewClient() registers the app's client. That is Android's contract,
+ * kept on the runtime's side so it can be tested without a Java object (the
+ * JNI thunks that call the app's Java object live in jnibase.c):
+ *
+ *   onPageStarted             a load began: loadUrl, loadData, Back,
+ *                             Forward or reload. A navigation the client
+ *                             took with shouldOverrideUrlLoading (a
+ *                             non-zero answer) does not fire it.
+ *   onPageFinished            the page's frame arrived, failed or not.
+ *   onReceivedError           the page could not be loaded. The code is the
+ *                             frame header's own, never a guessed Android
+ *                             ERROR_* value: 1 when the host could not
+ *                             fetch the page, 2 when the document was too
+ *                             big. The description is the host's reason
+ *                             (the Browser's sentence) and the url is the
+ *                             page's address ("about:blank" for markup
+ *                             an app loaded with loadData).
+ *   shouldOverrideUrlLoading  called before a loadUrl navigation. A non-zero
+ *                             answer leaves the page as it is: no request
+ *                             is written and the address, scroll, history
+ *                             and onPageStarted do not change. loadData()
+ *                             is not consulted, as on Android.
+ *
+ * A null member is not called; apak_wvSetClient(wv, NULL) clears all of
+ * them. evaluateJavascript() and addJavascriptInterface() stay out of this
+ * contract: the bridge refuses them once in the log instead of faking them.
+ */
+typedef struct ApakWebViewClient {
+    void *user; /* passed back to every callback (jnibase.c: the app's
+                 * WebView object that registered the client) */
+    void (*onPageStarted)(void *user, ApakWebView *wv, const char *url);
+    void (*onPageFinished)(void *user, ApakWebView *wv, const char *url);
+    void (*onReceivedError)(void *user, ApakWebView *wv, int code, const char *description,
+                            const char *url);
+    int (*shouldOverrideUrlLoading)(void *user, ApakWebView *wv, const char *url);
+} ApakWebViewClient;
+
+void apak_wvSetClient(ApakWebView *wv, const ApakWebViewClient *client);
+
 #endif /* ANDROIDRT_WEBVIEW_H */

@@ -249,6 +249,9 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 		// game's time.
 		ran = d.ended.Sub(d.started)
 	}
+	// The same log's frame timing, kept per game: two late runs turn that
+	// core's frameskip on for its next start (frameskip_auto.go).
+	frameskipAutoMeasure(d.game, d.launcher, d.logPath, ran)
 	quick := gameDiagQuickExit
 	if d.port != "" {
 		quick = gameDiagPortQuickExit

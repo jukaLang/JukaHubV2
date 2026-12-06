@@ -244,6 +244,8 @@ var themeRetroConversions = []themeRetroConversion{
 		summary: "System menu · grey bevels and blue focus", carousel: homeCarouselPS1, radius: 6, ring: "#2f5fc4", ring2: "#c8407a"},
 	{key: "convert-ps2", name: "PS2 Style", palette: "ps2", arrangement: homeArrangementCarousel,
 		summary: "Browser · indigo list and blue orbit", carousel: homeCarouselPS2, radius: 10, ring: "#6f9bff"},
+	{key: "convert-ps3", name: "PS3 Style", palette: "ps3", arrangement: homeArrangementCarousel,
+		summary: "Cross media bar · icons on the line, blue waves", carousel: homeCarouselPS3, radius: 8, ring: "#ffffff", ring2: "#7fb2ff"},
 	{key: "convert-psp", name: "PSP Style", palette: "psp", arrangement: homeArrangementCarousel,
 		summary: "Crossbar · floating icons and blue waves", carousel: homeCarouselPSP, radius: 12, ring: "#ffffff"},
 	{key: "convert-snes", name: "Super Nintendo Style", palette: "snes", arrangement: homeArrangementGrid,
@@ -261,7 +263,7 @@ var themeRetroConversions = []themeRetroConversion{
 // themeStyleTabOrder puts distinct looks first, grouped by maker, with Minimal
 // UI last. New conversion styles appear after these in catalogue order.
 var themeStyleTabOrder = []string{
-	"convert-ps5", "convert-ps4", "convert-ps1", "convert-ps2", "convert-psp",
+	"convert-ps5", "convert-ps4", "convert-ps1", "convert-ps2", "convert-ps3", "convert-psp",
 	"convert-switch", "convert-switch-dark", "convert-snes", "convert-n64",
 	"convert-gamecube",
 	"convert-xbox", "convert-xboxone",
@@ -297,7 +299,13 @@ func registerRetroThemes() {
 	}
 	keys := make([]string, 0, len(themeRetroConversions))
 	for _, c := range themeRetroConversions {
+		// A palette of this file first, then one the catalogue already
+		// carries (PS3 Night lives in themes.go with the other console
+		// palettes), so a conversion can sit on either.
 		base, ok := themeRetroPalettes[c.palette]
+		if !ok {
+			base, ok = themePresets[c.palette]
+		}
 		if !ok {
 			continue
 		}

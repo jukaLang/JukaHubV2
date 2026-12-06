@@ -637,6 +637,9 @@ func renderTextBrowser(renderer *sdl.Renderer, config *Config, element Element) 
 			W: elemW - 14,
 			H: contentH,
 		}, int(textBrowserScrollY))
+		// A link or form control under the pointer wears the hand, as in a
+		// desktop browser (cursoricons.go).
+		browserNotePageHover(config, element, styledLayout)
 		// Above the page, below the toolbar: the D-pad's current link.
 		browserDrawPageLinkFocus(renderer, element, styledLayout, int(textBrowserScrollY), contentTop+4, contentH)
 		// Then the in-page search's own marks, so the current match is never
@@ -981,7 +984,7 @@ func textBrowserToolbarLayout(config *Config, element Element) (address, mode, s
 	// old constants were narrower than their own labels ("SEARCH" is 97px and
 	// "SCROLL" 94px at the 1280 type scale, against 84/80px chips), so both
 	// words spilled past the chip's border and read as broken chrome; and
-	// fixed pixels do not follow the canvas, so on the 960 panel they ate a
+	// fixed pixels do not follow the canvas, so on the 1024 panel they ate a
 	// disproportionate share of the row and truncated URLs the Smart Pro shows
 	// in full. A measured chip keeps its padding at every canvas and at every
 	// accessibility text-size step, and it shrinks on compact panels in step

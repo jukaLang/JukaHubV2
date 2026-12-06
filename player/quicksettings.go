@@ -41,6 +41,12 @@ const (
 	// The zoom lens (magnifier.go) is a comfort switch, not a radio: it has no
 	// backend to probe and works on every device.
 	qsActionMagnifier
+	// The two vision switches from Settings → Accessibility. A Smart Pro S
+	// owner reported text that was nearly invisible over a bright wallpaper
+	// and had to find the option "blind"; both are one press from any screen
+	// here and write the same a11y tokens the settings page does.
+	qsActionReduceTransparency
+	qsActionIncreaseContrast
 	// The WireGuard VPN (vpn.go), offered once a configuration is set.
 	qsActionVPN
 	// Background music (bgmusic.go): the same switch as Settings → Sound &
@@ -174,6 +180,10 @@ func qsInit() {
 				OnColor: sdl.Color{R: 80, G: 200, B: 170, A: 255}, OffColor: qsToggleOff},
 			{Label: "Magnifier", Icon: "[+]", Action: qsActionMagnifier,
 				OnColor: sdl.Color{R: 120, G: 200, B: 255, A: 255}, OffColor: qsToggleOff},
+			{Label: "Reduce transparency", Icon: "[T]", Action: qsActionReduceTransparency,
+				OnColor: sdl.Color{R: 150, G: 210, B: 255, A: 255}, OffColor: qsToggleOff},
+			{Label: "Increase contrast", Icon: "[C]", Action: qsActionIncreaseContrast,
+				OnColor: sdl.Color{R: 255, G: 220, B: 120, A: 255}, OffColor: qsToggleOff},
 		},
 		sliders: []qsSlider{
 			{Label: "Volume", Icon: "[V]", Action: "volume", Value: 0.8, Min: 0, Max: 1},
@@ -309,19 +319,21 @@ var qsBootSkipWifiProbe bool
 // (cheap) — reading their state happens when the panel opens.
 func qsRefreshAvailability() {
 	available := map[qsAction]bool{
-		qsActionWifi:          wifiBackend() != "",
-		qsActionBluetooth:     bluetoothBackend() != "",
-		qsActionAirplane:      airplaneBackend(),
-		qsActionLedSync:       ledSyncAvailable(),
-		qsActionLowPower:      true,
-		qsActionReducedMotion: true,
-		qsActionQuiet:         true,
-		qsActionFullscreen:    true,
-		qsActionNetplay:       true,
-		qsActionMagnifier:     true,
-		qsActionBgMusic:       true,
-		qsActionScreenRec:     true,                                        // only added where it works (screenRecQSToggles)
-		qsActionVPN:           vpnQSAvailable() || vpnEnabledIn(appConfig), // on can always go off
+		qsActionWifi:               wifiBackend() != "",
+		qsActionBluetooth:          bluetoothBackend() != "",
+		qsActionAirplane:           airplaneBackend(),
+		qsActionLedSync:            ledSyncAvailable(),
+		qsActionLowPower:           true,
+		qsActionReducedMotion:      true,
+		qsActionQuiet:              true,
+		qsActionFullscreen:         true,
+		qsActionNetplay:            true,
+		qsActionMagnifier:          true,
+		qsActionReduceTransparency: true,
+		qsActionIncreaseContrast:   true,
+		qsActionBgMusic:            true,
+		qsActionScreenRec:          true,                                        // only added where it works (screenRecQSToggles)
+		qsActionVPN:                vpnQSAvailable() || vpnEnabledIn(appConfig), // on can always go off
 	}
 	detail := map[qsAction]string{
 		qsActionWifi:      "no nmcli/rfkill",
@@ -523,6 +535,10 @@ func qsSyncFromConfig(config *Config) {
 				qs.toggles[i].Value = netplayEnabled(config)
 			case qsActionMagnifier:
 				qs.toggles[i].Value = a11y.magnifier
+			case qsActionReduceTransparency:
+				qs.toggles[i].Value = a11y.reduceTransparency
+			case qsActionIncreaseContrast:
+				qs.toggles[i].Value = a11y.increaseContrast
 			case qsActionVPN:
 				qs.toggles[i].Value = vpnSettingOn(config)
 			case qsActionBgMusic:
@@ -1074,6 +1090,18 @@ func qsApplyToggle(t *qsToggle, want bool) error {
 		if a11ySetMagnifier(want) {
 			a11yStore(appConfig)
 		}
+		return nil
+	case qsActionReduceTransparency:
+		// The same tokens and save path as Settings → Accessibility, written
+		// here so the panel's batch save is the only disk write; the glass
+		// reads the token every frame, so the change shows at once.
+		a11y.reduceTransparency = want
+		a11yStore(appConfig)
+		return nil
+	case qsActionIncreaseContrast:
+		a11y.increaseContrast = want
+		a11yApplyVision()
+		a11yStore(appConfig)
 		return nil
 	case qsActionVPN:
 		// The same switch as Settings → Network → VPN: it saves, wakes the

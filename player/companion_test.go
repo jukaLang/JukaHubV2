@@ -538,7 +538,7 @@ func TestCompanionHeaderQRFillsItsTile(t *testing.T) {
 // y=44) draws a pairing URL's 29-module code with 3px modules, and stays clear
 // of the ring a focused, lifted Media card draws under it.
 func TestHomeHeaderQRTileFitsTheBand(t *testing.T) {
-	for _, c := range []struct{ w, h int32 }{{1280, 720}, {960, 720}} {
+	for _, c := range []struct{ w, h int32 }{{1280, 720}, {1024, 768}} {
 		layout := NewHomeLayout(c.w, c.h)
 		qr := layout.headerQRRect(c.w-scaleX(homeSideMargin, c.w), 44)
 		if m := headerQRModule(qr.W, 29); m < 3 {

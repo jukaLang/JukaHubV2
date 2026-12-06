@@ -58,7 +58,14 @@ func vkTranslateRunning() bool {
 // into a language, that JukaHub has an AI to ask, then list the languages.
 func vkTranslatePressed(config *Config) {
 	text := vkCurrentText()
-	if strings.TrimSpace(text) == "" || vkSecretTarget() {
+	// A press always answers: an empty field and a password field used to
+	// return in silence, which made the chip look broken.
+	if strings.TrimSpace(text) == "" {
+		ShowToast("Type something to translate first", ToastKindInfo)
+		return
+	}
+	if vkSecretTarget() {
+		ShowToast("A password field is not translated", ToastKindInfo)
 		return
 	}
 	if vkTranslateRunning() {

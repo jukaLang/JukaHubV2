@@ -41,10 +41,10 @@ package main
 // ambient.png into <dir>, and quits.
 //
 // `JukaHub --scene-dump <dir>` is the scene-dump mode: one child per canvas
-// size (1280x720 and 960x720), every configured scene in each, written as
-// <dir>/<size>/<scene>.png. It is for reviewing layouts, not for README
-// pictures, so it switches without the fade and does not wait out loading
-// cards; Exit is skipped because opening it quits.
+// size (1280x720 and the Brick's 1024x768), every configured scene in each,
+// written as <dir>/<size>/<scene>.png. It is for reviewing layouts, not for
+// README pictures, so it switches without the fade and does not wait out
+// loading cards; Exit is skipped because opening it quits.
 
 import (
 	"errors"
@@ -422,7 +422,7 @@ func shotSlugOf(name string) string {
 // child of itself per canvas size, so every scene is laid out twice rather
 // than scaled from one canvas. A child has --canvas and runs the app with the
 // dump engine in shotTick. The output is
-// <dir>/1280x720/<scene>.png and <dir>/960x720/<scene>.png.
+// <dir>/1280x720/<scene>.png and <dir>/1024x768/<scene>.png.
 func handleSceneDumpCommand(args []string) (bool, int) {
 	opts := shotParseOptions(args, os.Getenv)
 	if opts.dumpDir == "" || opts.canvasW > 0 {
@@ -438,7 +438,11 @@ func handleSceneDumpCommand(args []string) (bool, int) {
 		fmt.Fprintf(os.Stderr, "scene dump: %v\n", err)
 		return true, 1
 	}
-	for _, size := range [][2]int32{{1280, 720}, {960, 720}} {
+	compactW, compactH := uiCanvasCompactW, uiCanvasCompactH
+	if compact, ok := deviceScreenProfileFor(DeviceTrimuiBrick); ok {
+		compactW, compactH = compact.CanvasW, compact.CanvasH
+	}
+	for _, size := range [][2]int32{{uiCanvasWideWidth, uiCanvasWideHeight}, {compactW, compactH}} {
 		cmd := exec.Command(exe, "--scene-dump", dir, "--canvas", fmt.Sprintf("%dx%d", size[0], size[1]))
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {
@@ -446,7 +450,8 @@ func handleSceneDumpCommand(args []string) (bool, int) {
 			return true, 1
 		}
 	}
-	fmt.Printf("scene dump: every scene at 1280x720 and 960x720 in %s\n", dir)
+	fmt.Printf("scene dump: every scene at %dx%d and %dx%d in %s\n",
+		uiCanvasWideWidth, uiCanvasWideHeight, compactW, compactH, dir)
 	return true, 0
 }
 

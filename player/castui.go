@@ -484,7 +484,7 @@ type castPanelLayout struct {
 }
 
 // castPanelLayoutFor lays the card out on a w×h canvas: the Smart Pro's
-// 1280x720 and the Brick's 960x720 both fit the same 880-wide card, and a
+// 1280x720 and the Brick's 1024x768 both fit the same 880-wide card, and a
 // smaller window shrinks it. controls are the rows in order (the code among
 // them is skipped).
 func castPanelLayoutFor(w, h int32, controls []int, titleH, lineH int32) castPanelLayout {

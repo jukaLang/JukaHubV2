@@ -38,7 +38,8 @@ enum {
     N_ALT,
     N_REPEAT,
     N_AGAIN,   /* a repetition's body has matched: one more, or go on? */
-    N_LOOK
+    N_LOOK,
+    N_PROP    /* \p{...}: a property the class or atom asks about */
 };
 
 typedef struct JreNode {
@@ -48,6 +49,8 @@ typedef struct JreNode {
     const struct JreNode *alt;
     unsigned char set[32];
     int neg;
+    int prop;    /* \p{...}: the property's index (see kProps) */
+    int pneg;    /* \P{...}: the property negated */
     int min, max, greedy;
     int group;
     int look_neg;
@@ -171,6 +174,640 @@ static int charLen(const char *t, int pos, int end) {
     return n;
 }
 
+/* ── \p{...}: Java's Unicode property classes ─────────────────────
+ *
+ * A class here is a 256-bit set of bytes, so its literals are ASCII; a
+ * property is asked about a whole character instead, which is why a class can
+ * carry property terms beside its bytes (N_PROP nodes, asked about the decoded
+ * code point). The classification is exact for ASCII and Latin-1; above those
+ * it follows the blocks an app's text lives in (the Latin, Greek, Cyrillic,
+ * Hebrew, Arabic, Devanagari, Thai, Hangul, Hiragana, Katakana and Han letter
+ * blocks, combining marks, and the punctuation, symbol, number and private-use
+ * blocks), and a code point outside every one of them is classified as an
+ * unassigned code point. Java's names are read as letters and digits in any
+ * case, with spaces, '_' or '-' between words, and `sc=`, `gc=`, `blk=` plus
+ * their long forms pick the family a name means.
+ */
+
+/* Unicode's general categories, one bit each. */
+enum {
+    C_LU, C_LL, C_LT, C_LM, C_LO,
+    C_MN, C_MC, C_ME,
+    C_ND, C_NL, C_NO,
+    C_PC, C_PD, C_PS, C_PE, C_PI, C_PF, C_PO,
+    C_SM, C_SC, C_SK, C_SO,
+    C_ZS, C_ZL, C_ZP,
+    C_CC, C_CF, C_CO, C_CN
+};
+#define CAT(c) (1u << (c))
+
+/* A property's family, and what each family needs. */
+enum { PK_CAT, PK_POSIX, PK_BINARY, PK_JAVA, PK_SCRIPT, PK_BLOCK };
+
+/* Java's POSIX classes (US-ASCII only), its java.lang.Character tests, and
+ * the scripts this runtime classifies. */
+enum {
+    PX_LOWER, PX_UPPER, PX_ASCII, PX_ALPHA, PX_DIGIT, PX_ALNUM, PX_PUNCT,
+    PX_GRAPH, PX_PRINT, PX_BLANK, PX_CNTRL, PX_XDIGIT, PX_SPACE
+};
+enum {
+    B_ALPHABETIC, B_LETTER, B_IDEOGRAPHIC, B_LOWERCASE, B_UPPERCASE, B_TITLECASE,
+    B_PUNCTUATION, B_CONTROL, B_WHITE_SPACE, B_DIGIT, B_HEX_DIGIT, B_JOIN_CONTROL,
+    B_NONCHARACTER, B_ASSIGNED, B_CASED, B_CASE_IGNORABLE, B_ASCII
+};
+enum {
+    J_LOWER, J_UPPER, J_ALPHA, J_IDEO, J_TITLE, J_DIGIT, J_DEFINED, J_LETTER,
+    J_LETTERORDIGIT, J_IDSTART, J_IDPART, J_UIDSTART, J_UIDPART, J_IGNORABLE,
+    J_SPACECHAR, J_WHITESPACE, J_ISOCONTROL, J_MIRRORED
+};
+enum {
+    S_LATIN, S_GREEK, S_CYRILLIC, S_ARMENIAN, S_HEBREW, S_ARABIC, S_DEVANAGARI,
+    S_THAI, S_HIRAGANA, S_KATAKANA, S_HAN, S_HANGUL, S_GEORGIAN
+};
+
+typedef struct {
+    const char *name;    /* normalized: lowercase letters and digits only */
+    unsigned char kind;
+    unsigned char ax;    /* the POSIX/binary/java test, or a script id */
+    unsigned int a, b;   /* a category mask, or a block's code point range */
+} JrePropDef;
+
+static int propCategory(unsigned long cp);
+static int scriptHas(int id, unsigned long cp);
+static int binaryIn(int which, unsigned long cp);
+static int javaIn(int which, unsigned long cp);
+
+/* The names Java accepts, in the form the lookup compares them. */
+static const JrePropDef kProps[] = {
+    /* Unicode general categories, and the one-letter groups */
+    { "lu", PK_CAT, 0, CAT(C_LU), 0 }, { "ll", PK_CAT, 0, CAT(C_LL), 0 },
+    { "lt", PK_CAT, 0, CAT(C_LT), 0 }, { "lm", PK_CAT, 0, CAT(C_LM), 0 },
+    { "lo", PK_CAT, 0, CAT(C_LO), 0 },
+    { "l", PK_CAT, 0, CAT(C_LU) | CAT(C_LL) | CAT(C_LT) | CAT(C_LM) | CAT(C_LO), 0 },
+    { "mn", PK_CAT, 0, CAT(C_MN), 0 }, { "mc", PK_CAT, 0, CAT(C_MC), 0 },
+    { "me", PK_CAT, 0, CAT(C_ME), 0 }, { "m", PK_CAT, 0, CAT(C_MN) | CAT(C_MC) | CAT(C_ME), 0 },
+    { "nd", PK_CAT, 0, CAT(C_ND), 0 }, { "nl", PK_CAT, 0, CAT(C_NL), 0 },
+    { "no", PK_CAT, 0, CAT(C_NO), 0 }, { "n", PK_CAT, 0, CAT(C_ND) | CAT(C_NL) | CAT(C_NO), 0 },
+    { "pc", PK_CAT, 0, CAT(C_PC), 0 }, { "pd", PK_CAT, 0, CAT(C_PD), 0 },
+    { "ps", PK_CAT, 0, CAT(C_PS), 0 }, { "pe", PK_CAT, 0, CAT(C_PE), 0 },
+    { "pi", PK_CAT, 0, CAT(C_PI), 0 }, { "pf", PK_CAT, 0, CAT(C_PF), 0 },
+    { "po", PK_CAT, 0, CAT(C_PO), 0 },
+    { "p", PK_CAT, 0, CAT(C_PC) | CAT(C_PD) | CAT(C_PS) | CAT(C_PE) | CAT(C_PI) | CAT(C_PF) | CAT(C_PO), 0 },
+    { "sm", PK_CAT, 0, CAT(C_SM), 0 }, { "sc", PK_CAT, 0, CAT(C_SC), 0 },
+    { "sk", PK_CAT, 0, CAT(C_SK), 0 }, { "so", PK_CAT, 0, CAT(C_SO), 0 },
+    { "s", PK_CAT, 0, CAT(C_SM) | CAT(C_SC) | CAT(C_SK) | CAT(C_SO), 0 },
+    { "zs", PK_CAT, 0, CAT(C_ZS), 0 }, { "zl", PK_CAT, 0, CAT(C_ZL), 0 },
+    { "zp", PK_CAT, 0, CAT(C_ZP), 0 }, { "z", PK_CAT, 0, CAT(C_ZS) | CAT(C_ZL) | CAT(C_ZP), 0 },
+    { "cc", PK_CAT, 0, CAT(C_CC), 0 }, { "cf", PK_CAT, 0, CAT(C_CF), 0 },
+    { "co", PK_CAT, 0, CAT(C_CO), 0 },
+    { "cn", PK_CAT, 0, CAT(C_CN), 0 },
+    { "c", PK_CAT, 0, CAT(C_CC) | CAT(C_CF) | CAT(C_CO) | CAT(C_CN), 0 },
+    /* Java's POSIX classes: US-ASCII only */
+    { "lower", PK_POSIX, PX_LOWER, 0, 0 }, { "upper", PK_POSIX, PX_UPPER, 0, 0 },
+    { "ascii", PK_POSIX, PX_ASCII, 0, 0 }, { "alpha", PK_POSIX, PX_ALPHA, 0, 0 },
+    { "digit", PK_POSIX, PX_DIGIT, 0, 0 }, { "alnum", PK_POSIX, PX_ALNUM, 0, 0 },
+    { "punct", PK_POSIX, PX_PUNCT, 0, 0 }, { "graph", PK_POSIX, PX_GRAPH, 0, 0 },
+    { "print", PK_POSIX, PX_PRINT, 0, 0 }, { "blank", PK_POSIX, PX_BLANK, 0, 0 },
+    { "cntrl", PK_POSIX, PX_CNTRL, 0, 0 }, { "xdigit", PK_POSIX, PX_XDIGIT, 0, 0 },
+    { "space", PK_POSIX, PX_SPACE, 0, 0 },
+    /* Unicode binary properties (Java's \p{Is…} names) */
+    { "alphabetic", PK_BINARY, B_ALPHABETIC, 0, 0 }, { "letter", PK_BINARY, B_LETTER, 0, 0 },
+    { "ideographic", PK_BINARY, B_IDEOGRAPHIC, 0, 0 },
+    { "lowercase", PK_BINARY, B_LOWERCASE, 0, 0 }, { "uppercase", PK_BINARY, B_UPPERCASE, 0, 0 },
+    { "titlecase", PK_BINARY, B_TITLECASE, 0, 0 },
+    { "punctuation", PK_BINARY, B_PUNCTUATION, 0, 0 }, { "control", PK_BINARY, B_CONTROL, 0, 0 },
+    { "whitespace", PK_BINARY, B_WHITE_SPACE, 0, 0 }, { "digit", PK_BINARY, B_DIGIT, 0, 0 },
+    { "hexdigit", PK_BINARY, B_HEX_DIGIT, 0, 0 },
+    { "joincontrol", PK_BINARY, B_JOIN_CONTROL, 0, 0 },
+    { "noncharactercodepoint", PK_BINARY, B_NONCHARACTER, 0, 0 },
+    { "assigned", PK_BINARY, B_ASSIGNED, 0, 0 }, { "cased", PK_BINARY, B_CASED, 0, 0 },
+    { "caseignorable", PK_BINARY, B_CASE_IGNORABLE, 0, 0 },
+    /* java.lang.Character's own tests */
+    { "javalowercase", PK_JAVA, J_LOWER, 0, 0 }, { "javauppercase", PK_JAVA, J_UPPER, 0, 0 },
+    { "javaalphabetic", PK_JAVA, J_ALPHA, 0, 0 },
+    { "javaideographic", PK_JAVA, J_IDEO, 0, 0 }, { "javatitlecase", PK_JAVA, J_TITLE, 0, 0 },
+    { "javadigit", PK_JAVA, J_DIGIT, 0, 0 }, { "javadefined", PK_JAVA, J_DEFINED, 0, 0 },
+    { "javaletter", PK_JAVA, J_LETTER, 0, 0 },
+    { "javaletterordigit", PK_JAVA, J_LETTERORDIGIT, 0, 0 },
+    { "javajavaidentifierstart", PK_JAVA, J_IDSTART, 0, 0 },
+    { "javajavaidentifierpart", PK_JAVA, J_IDPART, 0, 0 },
+    { "javaunicodeidentifierstart", PK_JAVA, J_UIDSTART, 0, 0 },
+    { "javaunicodeidentifierpart", PK_JAVA, J_UIDPART, 0, 0 },
+    { "javaidentifierignorable", PK_JAVA, J_IGNORABLE, 0, 0 },
+    { "javaspacechar", PK_JAVA, J_SPACECHAR, 0, 0 },
+    { "javawhitespace", PK_JAVA, J_WHITESPACE, 0, 0 },
+    { "javaisocontrol", PK_JAVA, J_ISOCONTROL, 0, 0 },
+    { "javamirrored", PK_JAVA, J_MIRRORED, 0, 0 },
+    /* Unicode scripts (\p{IsLatin}, \p{sc=Latin}) */
+    { "latin", PK_SCRIPT, S_LATIN, 0, 0 }, { "greek", PK_SCRIPT, S_GREEK, 0, 0 },
+    { "cyrillic", PK_SCRIPT, S_CYRILLIC, 0, 0 }, { "armenian", PK_SCRIPT, S_ARMENIAN, 0, 0 },
+    { "hebrew", PK_SCRIPT, S_HEBREW, 0, 0 }, { "arabic", PK_SCRIPT, S_ARABIC, 0, 0 },
+    { "devanagari", PK_SCRIPT, S_DEVANAGARI, 0, 0 }, { "thai", PK_SCRIPT, S_THAI, 0, 0 },
+    { "hiragana", PK_SCRIPT, S_HIRAGANA, 0, 0 }, { "katakana", PK_SCRIPT, S_KATAKANA, 0, 0 },
+    { "han", PK_SCRIPT, S_HAN, 0, 0 }, { "hangul", PK_SCRIPT, S_HANGUL, 0, 0 },
+    { "georgian", PK_SCRIPT, S_GEORGIAN, 0, 0 },
+    /* Unicode blocks (\p{InGreek}, \p{blk=Greek}) */
+    { "basiclatin", PK_BLOCK, 0, 0x00, 0x7f },
+    { "latin1supplement", PK_BLOCK, 0, 0x80, 0xff },
+    { "latinextendeda", PK_BLOCK, 0, 0x100, 0x17f },
+    { "latinextendedb", PK_BLOCK, 0, 0x180, 0x24f },
+    { "combiningdiacriticalmarks", PK_BLOCK, 0, 0x300, 0x36f },
+    { "greek", PK_BLOCK, 0, 0x370, 0x3ff }, { "greekandcoptic", PK_BLOCK, 0, 0x370, 0x3ff },
+    { "cyrillic", PK_BLOCK, 0, 0x400, 0x4ff },
+    { "armenian", PK_BLOCK, 0, 0x530, 0x58f },
+    { "hebrew", PK_BLOCK, 0, 0x590, 0x5ff },
+    { "arabic", PK_BLOCK, 0, 0x600, 0x6ff },
+    { "devanagari", PK_BLOCK, 0, 0x900, 0x97f },
+    { "thai", PK_BLOCK, 0, 0xe00, 0xe7f },
+    { "generalpunctuation", PK_BLOCK, 0, 0x2000, 0x206f },
+    { "currencysymbols", PK_BLOCK, 0, 0x20a0, 0x20cf },
+    { "arrows", PK_BLOCK, 0, 0x2190, 0x21ff },
+    { "mathematicaloperators", PK_BLOCK, 0, 0x2200, 0x22ff },
+    { "hiragana", PK_BLOCK, 0, 0x3040, 0x309f },
+    { "katakana", PK_BLOCK, 0, 0x30a0, 0x30ff },
+    { "cjkunifiedideographs", PK_BLOCK, 0, 0x4e00, 0x9fff },
+    { "hangulsyllables", PK_BLOCK, 0, 0xac00, 0xd7af },
+    { "privateusearea", PK_BLOCK, 0, 0xe000, 0xf8ff },
+    { "halfwidthandfullwidthforms", PK_BLOCK, 0, 0xff00, 0xffef },
+    { "emoticons", PK_BLOCK, 0, 0x1f600, 0x1f64f },
+    { NULL, 0, 0, 0, 0 }
+};
+
+/* A code point's general category (see the block map above). */
+static int propCategory(unsigned long cp) {
+    if (cp < 0x80) {
+        if (cp >= 'A' && cp <= 'Z') return C_LU;
+        if (cp >= 'a' && cp <= 'z') return C_LL;
+        if (cp >= '0' && cp <= '9') return C_ND;
+        if (cp < 0x20 || cp == 0x7f) return C_CC;
+        switch (cp) {
+        case ' ': return C_ZS;
+        case '_': return C_PC;
+        case '(': case '[': case '{': return C_PS;
+        case ')': case ']': case '}': return C_PE;
+        case '$': case '+': case '<': case '=': case '>': case '|': case '`': case '~': return C_SM;
+        case '^': return C_SK;
+        default: return C_PO;
+        }
+    }
+    if (cp < 0xa0) return C_CC;
+    if (cp == 0xa0) return C_ZS;
+    if (cp == 0xad) return C_CF;
+    if (cp == 0xaa || cp == 0xba) return C_LO;
+    if (cp == 0xb5) return C_LL;
+    if (cp == 0xb2 || cp == 0xb3 || cp == 0xb9 || (cp >= 0xbc && cp <= 0xbe)) return C_NO;
+    if (cp == 0xb1 || cp == 0xd7 || cp == 0xf7 || cp == 0xac) return C_SM;
+    if (cp == 0xa8 || cp == 0xaf || cp == 0xb4 || cp == 0xb8) return C_SK;
+    if (cp == 0xa6 || cp == 0xa9 || cp == 0xae || cp == 0xb0) return C_SO;
+    if (cp >= 0xa2 && cp <= 0xa5) return C_SC;
+    if (cp == 0xab) return C_PI;
+    if (cp == 0xbb) return C_PF;
+    if ((cp >= 0xc0 && cp <= 0xd6) || (cp >= 0xd8 && cp <= 0xde)) return C_LU;
+    if (cp >= 0xe0 && cp <= 0xff) return C_LL;
+    if (cp == 0xdf) return C_LL;
+    if (cp >= 0x100 && cp <= 0x2af) {
+        /* Latin Extended-A and B, and IPA: a letter, upper or lower by the
+         * range's own pairing */
+        return ((cp & 1) == 0 ? C_LU : C_LL);
+    }
+    if (cp >= 0x300 && cp <= 0x36f) return C_MN;
+    if (cp >= 0x370 && cp <= 0x3ff) {
+        if (cp == 0x387) return C_PO;
+        if (cp == 0x37e) return C_PO;
+        if (cp == 0x386 || (cp >= 0x388 && cp <= 0x38a) || cp == 0x38c || cp == 0x38e ||
+            cp == 0x38f || (cp >= 0x391 && cp <= 0x3a1) || (cp >= 0x3a3 && cp <= 0x3ab))
+            return C_LU;
+        if ((cp >= 0x3ac && cp <= 0x3ce) || cp == 0x390 || cp == 0x3b0) return C_LL;
+        if (cp >= 0x3d0 && cp <= 0x3ef) return C_LL;
+        if ((cp >= 0x37a && cp <= 0x37d) || cp == 0x37f || cp == 0x384 || cp == 0x385 ||
+            (cp == 0x3f3) || (cp == 0x3f4))
+            return C_LM;
+        return C_SK;
+    }
+    if (cp >= 0x400 && cp <= 0x52f) {
+        if ((cp >= 0x400 && cp <= 0x42f) || (cp >= 0x460 && cp <= 0x481) ||
+            (cp >= 0x48a && cp <= 0x4bf) || cp == 0x4c0 || (cp >= 0x4c1 && cp <= 0x4ce))
+            return (cp & 1) && cp < 0x480 ? C_LL : C_LU;
+        if (cp == 0x484 || cp == 0x485) return C_LM;
+        if (cp == 0x483 || cp == 0x486 || cp == 0x488 || cp == 0x489) return C_MN;
+        return C_LL;
+    }
+    if (cp >= 0x591 && cp <= 0x5f4) {
+        if ((cp >= 0x591 && cp <= 0x5bd) || cp == 0x5bf || cp == 0x5c1 || cp == 0x5c2 ||
+            cp == 0x5c4 || cp == 0x5c5 || cp == 0x5c7)
+            return C_MN;
+        return C_LO;
+    }
+    if (cp >= 0x600 && cp <= 0x6ff) {
+        if ((cp >= 0x610 && cp <= 0x61a) || (cp >= 0x64b && cp <= 0x65f) || cp == 0x670 ||
+            (cp >= 0x6d6 && cp <= 0x6dc) || (cp >= 0x6df && cp <= 0x6e4) || cp == 0x6e7 ||
+            cp == 0x6e8 || (cp >= 0x6ea && cp <= 0x6ed))
+            return C_MN;
+        if ((cp >= 0x660 && cp <= 0x669) || (cp >= 0x6f0 && cp <= 0x6f9)) return C_ND;
+        if (cp == 0x60c || cp == 0x61b || cp == 0x61f || cp == 0x6d4) return C_PO;
+        return C_LO;
+    }
+    if (cp >= 0x900 && cp <= 0x97f) {
+        if ((cp >= 0x93c && cp <= 0x94f) || (cp >= 0x951 && cp <= 0x954) || cp == 0x955 ||
+            cp == 0x956 || cp == 0x962 || cp == 0x963)
+            return C_MN;
+        if (cp >= 0x966 && cp <= 0x96f) return C_ND;
+        if (cp == 0x964 || cp == 0x965) return C_PO;
+        return C_LO;
+    }
+    if (cp >= 0xe00 && cp <= 0xe7f) {
+        if ((cp >= 0xe31 && cp <= 0xe3a) || (cp >= 0xe47 && cp <= 0xe4e)) return C_MN;
+        if (cp >= 0xe50 && cp <= 0xe59) return C_ND;
+        if (cp == 0xe3f) return C_SC;
+        return C_LO;
+    }
+    if (cp >= 0x1e00 && cp <= 0x1eff) return (cp & 1) ? C_LL : C_LU;
+    if (cp >= 0x2000 && cp <= 0x206f) {
+        if (cp <= 0x200a) return C_ZS;
+        if (cp == 0x2028) return C_ZL;
+        if (cp == 0x2029) return C_ZP;
+        if (cp == 0x202f || cp == 0x205f) return C_ZS;
+        if ((cp >= 0x200b && cp <= 0x200f) || (cp >= 0x202a && cp <= 0x202e) ||
+            (cp >= 0x2060 && cp <= 0x2064))
+            return C_CF;
+        if (cp == 0x2010 || cp == 0x2011 || cp == 0x2012 || cp == 0x2013 || cp == 0x2014 ||
+            cp == 0x2015 || cp == 0x2018 || cp == 0x2019 || cp == 0x201c || cp == 0x201d ||
+            cp == 0x2020 || cp == 0x2021 || cp == 0x2022 || cp == 0x2025 || cp == 0x2026 ||
+            cp == 0x2030 || cp == 0x2031 || cp == 0x2032 || cp == 0x2033 || cp == 0x203d ||
+            cp == 0x2044 || cp == 0x2052 || cp == 0x2053)
+            return C_PO;
+        if (cp == 0x2016 || cp == 0x2017) return C_PO;
+        if (cp == 0x201a) return C_PS;
+        if (cp == 0x201b) return C_PI;
+        if (cp == 0x201e) return C_PS;
+        if (cp == 0x201f) return C_PI;
+        if (cp == 0x2039) return C_PI;
+        if (cp == 0x203a) return C_PF;
+        if (cp == 0x203b || cp == 0x203c) return C_PO;
+        if (cp == 0x203e) return C_PC;
+        if (cp >= 0x203f && cp <= 0x2040) return C_PC;
+        if (cp == 0x2041 || cp == 0x2042 || cp == 0x2043) return C_PO;
+        if (cp == 0x2045) return C_PS;
+        if (cp == 0x2046) return C_PE;
+        if (cp == 0x2054) return C_PC;
+        if (cp == 0x2056) return C_PE;
+        if (cp >= 0x2058 && cp <= 0x205e) return C_PO;
+        return C_PO;
+    }
+    if (cp >= 0x20a0 && cp <= 0x20cf) return C_SC;
+    if (cp >= 0x2190 && cp <= 0x21ff) return C_SM;
+    if (cp >= 0x2200 && cp <= 0x22ff) return C_SM;
+    if (cp >= 0x2300 && cp <= 0x23ff) return C_SO;
+    if (cp >= 0x2500 && cp <= 0x25ff) return C_SO;
+    if (cp >= 0x2600 && cp <= 0x26ff) return C_SO;
+    if (cp >= 0x2700 && cp <= 0x27bf) return C_SO;
+    if (cp >= 0x2e80 && cp <= 0x2fdf) return C_SO;
+    if (cp >= 0x3000 && cp <= 0x303f) {
+        if (cp == 0x3000) return C_ZS;
+        if (cp == 0x3001 || cp == 0x3002 || cp == 0x3003) return C_PO;
+        if (cp == 0x3008) return C_PS;
+        if (cp == 0x3009) return C_PE;
+        if (cp == 0x300a) return C_PS;
+        if (cp == 0x300b) return C_PE;
+        if (cp == 0x300c) return C_PS;
+        if (cp == 0x300d) return C_PE;
+        if (cp == 0x300e) return C_PS;
+        if (cp == 0x300f) return C_PE;
+        if (cp == 0x3010) return C_PS;
+        if (cp == 0x3011) return C_PE;
+        if (cp == 0x3014) return C_PS;
+        if (cp == 0x3015) return C_PE;
+        if (cp == 0x3016) return C_PS;
+        if (cp == 0x3017) return C_PE;
+        if (cp == 0x3018) return C_PS;
+        if (cp == 0x3019) return C_PE;
+        if (cp == 0x301a) return C_PS;
+        if (cp == 0x301b) return C_PE;
+        if (cp == 0x301e || cp == 0x301f) return C_PE;
+        if (cp >= 0x3021 && cp <= 0x3029) return C_NL;
+        if (cp >= 0x302a && cp <= 0x302f) return C_MN;
+        if (cp >= 0x3031 && cp <= 0x3035) return C_LM;
+        if (cp == 0x3037) return C_SO;
+        if (cp >= 0x3038 && cp <= 0x303a) return C_NL;
+        if (cp == 0x303b) return C_LM;
+        if (cp == 0x303c || cp == 0x303d) return C_PO;
+        return C_SO;
+    }
+    if (cp >= 0x3040 && cp <= 0x309f) return (cp >= 0x3099 && cp <= 0x309a) ? C_MN : C_LO;
+    if (cp >= 0x30a0 && cp <= 0x30ff) {
+        if (cp == 0x30fb) return C_PO;
+        if (cp == 0x30fc) return C_LM;
+        return C_LO;
+    }
+    if (cp >= 0x3100 && cp <= 0x312f) return C_LO;
+    if (cp >= 0x3130 && cp <= 0x318f) return C_LO;
+    if (cp >= 0x31f0 && cp <= 0x31ff) return C_LO;
+    if (cp >= 0x3200 && cp <= 0x4dbf) return C_SO;
+    if (cp >= 0x4e00 && cp <= 0x9fff) return C_LO;
+    if (cp >= 0xa000 && cp <= 0xa4cf) return C_LO;
+    if (cp >= 0xac00 && cp <= 0xd7ff) return C_LO;
+    if (cp >= 0xe000 && cp <= 0xf8ff) return C_CO;
+    if (cp >= 0xf900 && cp <= 0xfaff) return C_LO;
+    if (cp >= 0xfb00 && cp <= 0xfb06) return C_LL;
+    if (cp >= 0xfb1d && cp <= 0xfb4f) return C_LO;
+    if (cp >= 0xfb50 && cp <= 0xfdfd) return C_LO;
+    if (cp >= 0xfe20 && cp <= 0xfe2f) return C_MN;
+    if (cp >= 0xfe30 && cp <= 0xfe4f) return C_PO;
+    if (cp >= 0xfe70 && cp <= 0xfefe) return C_LO;
+    if (cp >= 0xff00 && cp <= 0xffef) {
+        if (cp == 0xff3f) return C_PC;
+        if ((cp >= 0xff10 && cp <= 0xff19) || (cp >= 0xff21 && cp <= 0xff3a) ||
+            (cp >= 0xff41 && cp <= 0xff5a))
+            return (cp >= 0xff10 && cp <= 0xff19) ? C_ND
+                 : (cp >= 0xff21 && cp <= 0xff3a) ? C_LU : C_LL;
+        return C_LO;
+    }
+    if (cp >= 0x1f000 && cp <= 0x1faff) return C_SO;
+    if (cp >= 0x20000 && cp <= 0x2fa1f) return C_LO;
+    if (cp >= 0xf0000 && cp <= 0x10ffff) return C_CO;
+    return C_CN;
+}
+
+/* ── scripts ─────────────────────────────────────────────────────── */
+
+static int inRange(unsigned long cp, unsigned long lo, unsigned long hi) {
+    return cp >= lo && cp <= hi;
+}
+
+static int scriptHas(int id, unsigned long cp) {
+    switch (id) {
+    case S_LATIN:
+        return inRange(cp, 0x41, 0x5a) || inRange(cp, 0x61, 0x7a) || cp == 0xaa || cp == 0xba ||
+               inRange(cp, 0xc0, 0xd6) || inRange(cp, 0xd8, 0xf6) || inRange(cp, 0xf8, 0x2b8) ||
+               inRange(cp, 0x1e00, 0x1eff) || inRange(cp, 0x2c60, 0x2c7f) ||
+               inRange(cp, 0xa720, 0xa7ff) || inRange(cp, 0xfb00, 0xfb06) ||
+               inRange(cp, 0xff21, 0xff3a) || inRange(cp, 0xff41, 0xff5a);
+    case S_GREEK:
+        return inRange(cp, 0x370, 0x373) || inRange(cp, 0x375, 0x377) ||
+               inRange(cp, 0x37a, 0x37d) || cp == 0x37f || cp == 0x384 || cp == 0x386 ||
+               inRange(cp, 0x388, 0x38a) || cp == 0x38c || inRange(cp, 0x38e, 0x3a1) ||
+               inRange(cp, 0x3a3, 0x3e1) || inRange(cp, 0x3f0, 0x3ff) ||
+               inRange(cp, 0x1f00, 0x1ffe);
+    case S_CYRILLIC:
+        return inRange(cp, 0x400, 0x484) || inRange(cp, 0x487, 0x52f) ||
+               inRange(cp, 0x1c80, 0x1c88) || inRange(cp, 0x2de0, 0x2dff) ||
+               inRange(cp, 0xa640, 0xa69f);
+    case S_ARMENIAN:
+        return inRange(cp, 0x531, 0x556) || cp == 0x559 || inRange(cp, 0x55a, 0x55f) ||
+               inRange(cp, 0x561, 0x587) || cp == 0x58a || inRange(cp, 0x58d, 0x58f) ||
+               inRange(cp, 0xfb13, 0xfb17);
+    case S_HEBREW:
+        return inRange(cp, 0x591, 0x5c7) || inRange(cp, 0x5d0, 0x5ea) ||
+               inRange(cp, 0x5ef, 0x5f4) || inRange(cp, 0xfb1d, 0xfb4f);
+    case S_ARABIC:
+        return inRange(cp, 0x600, 0x604) || inRange(cp, 0x606, 0x60b) ||
+               inRange(cp, 0x60d, 0x61a) || inRange(cp, 0x61c, 0x61e) ||
+               inRange(cp, 0x620, 0x63f) || inRange(cp, 0x641, 0x64a) ||
+               inRange(cp, 0x656, 0x66f) || inRange(cp, 0x671, 0x6dc) ||
+               inRange(cp, 0x6de, 0x6ff) || inRange(cp, 0x750, 0x77f) ||
+               inRange(cp, 0x8a0, 0x8ff) || inRange(cp, 0xfb50, 0xfdfd) ||
+               inRange(cp, 0xfe70, 0xfefc);
+    case S_DEVANAGARI:
+        return inRange(cp, 0x900, 0x950) || inRange(cp, 0x955, 0x963) ||
+               inRange(cp, 0x966, 0x97f) || inRange(cp, 0xa8e0, 0xa8ff);
+    case S_THAI:
+        return inRange(cp, 0xe01, 0xe3a) || inRange(cp, 0xe3f, 0xe5b);
+    case S_HIRAGANA:
+        return inRange(cp, 0x3041, 0x3096) || inRange(cp, 0x309d, 0x309f) ||
+               inRange(cp, 0x1b001, 0x1b11f);
+    case S_KATAKANA:
+        return inRange(cp, 0x30a1, 0x30fa) || inRange(cp, 0x30fd, 0x30ff) ||
+               inRange(cp, 0x31f0, 0x31ff) || inRange(cp, 0x32d0, 0x32fe) ||
+               inRange(cp, 0x3300, 0x3357) || inRange(cp, 0xff66, 0xff9d) || cp == 0x1b000;
+    case S_HAN:
+        return inRange(cp, 0x2e80, 0x2e99) || inRange(cp, 0x2f00, 0x2fd5) || cp == 0x3005 ||
+               cp == 0x3007 || inRange(cp, 0x3021, 0x3029) || inRange(cp, 0x3038, 0x303b) ||
+               inRange(cp, 0x3400, 0x4dbf) || inRange(cp, 0x4e00, 0x9fff) ||
+               inRange(cp, 0xf900, 0xfaff) || inRange(cp, 0x20000, 0x2fa1f);
+    case S_HANGUL:
+        return inRange(cp, 0x1100, 0x11ff) || inRange(cp, 0x3130, 0x318f) ||
+               inRange(cp, 0xa960, 0xa97f) || inRange(cp, 0xac00, 0xd7af) ||
+               inRange(cp, 0xd7b0, 0xd7ff) || inRange(cp, 0xffa0, 0xffdc);
+    case S_GEORGIAN:
+        return inRange(cp, 0x10a0, 0x10c5) || inRange(cp, 0x10d0, 0x10fa) ||
+               inRange(cp, 0x10fc, 0x10ff) || inRange(cp, 0x1c90, 0x1cbf) ||
+               inRange(cp, 0x2d00, 0x2d2f);
+    }
+    return 0;
+}
+
+/* ── the property tests ─────────────────────────────────────────── */
+
+static int posixIn(int which, unsigned long cp, int fold) {
+    int alpha, digit;
+    if (cp > 0x7f) return 0;   /* Java's POSIX classes are US-ASCII only */
+    alpha = (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z');
+    digit = cp >= '0' && cp <= '9';
+    switch (which) {
+    case PX_LOWER: return fold ? alpha : (cp >= 'a' && cp <= 'z');
+    case PX_UPPER: return fold ? alpha : (cp >= 'A' && cp <= 'Z');
+    case PX_ASCII: return 1;
+    case PX_ALPHA: return alpha;
+    case PX_DIGIT: return digit;
+    case PX_ALNUM: return alpha || digit;
+    case PX_PUNCT: return cp >= 0x21 && cp <= 0x7e && !alpha && !digit;
+    case PX_GRAPH: return cp >= 0x21 && cp <= 0x7e;
+    case PX_PRINT: return cp >= 0x20 && cp <= 0x7e;
+    case PX_BLANK: return cp == ' ' || cp == '\t';
+    case PX_CNTRL: return cp < 0x20 || cp == 0x7f;
+    case PX_XDIGIT: return digit || (cp >= 'a' && cp <= 'f') || (cp >= 'A' && cp <= 'F');
+    case PX_SPACE: return isSpaceByte((unsigned char)cp);
+    }
+    return 0;
+}
+
+static int binaryIn(int which, unsigned long cp) {
+    int c = propCategory(cp);
+    switch (which) {
+    case B_ALPHABETIC: return c == C_LU || c == C_LL || c == C_LT || c == C_LM || c == C_LO || c == C_NL;
+    case B_LETTER: return c == C_LU || c == C_LL || c == C_LT || c == C_LM || c == C_LO;
+    case B_IDEOGRAPHIC: return c == C_LO && scriptHas(S_HAN, cp);
+    case B_LOWERCASE: return c == C_LL;
+    case B_UPPERCASE: return c == C_LU;
+    case B_TITLECASE: return c == C_LT;
+    case B_PUNCTUATION: return c >= C_PC && c <= C_PO;
+    case B_CONTROL: return c == C_CC;
+    case B_WHITE_SPACE: return c == C_ZS || c == C_ZL || c == C_ZP || cp == 0x85;
+    case B_DIGIT: return c == C_ND;
+    case B_HEX_DIGIT:
+        return (cp >= '0' && cp <= '9') || (cp >= 'a' && cp <= 'f') || (cp >= 'A' && cp <= 'F') ||
+               (cp >= 0xff10 && cp <= 0xff19) || (cp >= 0xff21 && cp <= 0xff26) ||
+               (cp >= 0xff41 && cp <= 0xff46);
+    case B_JOIN_CONTROL: return cp == 0x200c || cp == 0x200d;
+    case B_NONCHARACTER:
+        return inRange(cp, 0xfdd0, 0xfdef) || (cp & 0xfffe) == 0xfffe || cp > 0x10ffff;
+    case B_ASSIGNED: return c != C_CN;
+    case B_CASED: return c == C_LU || c == C_LL || c == C_LT;
+    case B_CASE_IGNORABLE:
+        return c == C_MN || c == C_ME || c == C_CF || c == C_LM || cp == 0x27 || cp == 0x2e ||
+               cp == 0x3a || cp == 0xb7;
+    case B_ASCII: return cp < 0x80;
+    }
+    return 0;
+}
+
+static int javaIn(int which, unsigned long cp) {
+    int c = propCategory(cp);
+    switch (which) {
+    case J_LOWER: return c == C_LL;
+    case J_UPPER: return c == C_LU;
+    case J_ALPHA: return binaryIn(B_ALPHABETIC, cp);
+    case J_IDEO: return binaryIn(B_IDEOGRAPHIC, cp);
+    case J_TITLE: return c == C_LT;
+    case J_DIGIT: return c == C_ND;
+    case J_DEFINED: return c != C_CN;
+    case J_LETTER: return binaryIn(B_LETTER, cp);
+    case J_LETTERORDIGIT: return binaryIn(B_LETTER, cp) || c == C_ND;
+    case J_IDSTART: return binaryIn(B_LETTER, cp) || c == C_NL || c == C_SC || c == C_PC;
+    case J_IDPART:
+        return javaIn(J_IDSTART, cp) || c == C_ND || c == C_MN || c == C_MC || c == C_CF;
+    case J_UIDSTART: return binaryIn(B_LETTER, cp) || c == C_NL;
+    case J_UIDPART:
+        return javaIn(J_UIDSTART, cp) || c == C_ND || c == C_MN || c == C_MC || c == C_PC ||
+               c == C_CF;
+    case J_IGNORABLE:
+        return c == C_CF || cp <= 0x08 || inRange(cp, 0x0e, 0x1b) || inRange(cp, 0x7f, 0x9f);
+    case J_SPACECHAR: return c == C_ZS || c == C_ZL || c == C_ZP;
+    case J_WHITESPACE:
+        return javaIn(J_SPACECHAR, cp) || inRange(cp, 0x09, 0x0d) || inRange(cp, 0x1c, 0x1f) ||
+               cp == 0x85;
+    case J_ISOCONTROL: return cp <= 0x1f || inRange(cp, 0x7f, 0x9f);
+    case J_MIRRORED:
+        return cp == '(' || cp == ')' || cp == '<' || cp == '>' || cp == '[' || cp == ']' ||
+               cp == '{' || cp == '}' || cp == 0xab || cp == 0xbb || cp == 0x2039 || cp == 0x203a;
+    }
+    return 0;
+}
+
+/* Is `cp` in property `id`? CASE_INSENSITIVE folds a case test the way it
+ * folds a class range (Lower and Upper, Lu/Ll/Lt, the java* case tests), and
+ * every other property is exact. */
+static int propIn(int id, unsigned long cp, int fold) {
+    const JrePropDef *d = &kProps[id];
+    int c;
+    switch (d->kind) {
+    case PK_CAT:
+        c = propCategory(cp);
+        if ((d->a & CAT(c)) != 0) return 1;
+        if (fold && (d->a & (CAT(C_LU) | CAT(C_LL) | CAT(C_LT))) != 0 && c <= C_LT) return 1;
+        return 0;
+    case PK_POSIX: return posixIn(d->ax, cp, fold);
+    case PK_BINARY:
+        if (fold) {
+            if (d->ax == B_LOWERCASE || d->ax == B_UPPERCASE) return binaryIn(B_CASED, cp);
+        }
+        return binaryIn(d->ax, cp);
+    case PK_JAVA:
+        if (fold) {
+            if (d->ax == J_LOWER || d->ax == J_UPPER) return javaIn(J_TITLE, cp) || javaIn(J_LOWER, cp) || javaIn(J_UPPER, cp);
+        }
+        return javaIn(d->ax, cp);
+    case PK_SCRIPT: return scriptHas(d->ax, cp);
+    case PK_BLOCK: return cp >= d->a && cp <= d->b;
+    }
+    return 0;
+}
+
+static const char *propAfterPrefix(const char *name, const char *prefix) {
+    size_t n = strlen(prefix);
+    return strncmp(name, prefix, n) == 0 ? name + n : NULL;
+}
+
+/* The table's index for a normalized name, or -1. */
+static int propFind(const char *name) {
+    const char *rest;
+    int i, kind = -1;
+    if (!*name) return -1;
+    if ((rest = propAfterPrefix(name, "script")) != NULL) kind = PK_SCRIPT;
+    else if ((rest = propAfterPrefix(name, "sc")) != NULL) kind = PK_SCRIPT;
+    else if ((rest = propAfterPrefix(name, "generalcategory")) != NULL) kind = PK_CAT;
+    else if ((rest = propAfterPrefix(name, "gc")) != NULL) kind = PK_CAT;
+    else if ((rest = propAfterPrefix(name, "block")) != NULL) kind = PK_BLOCK;
+    else if ((rest = propAfterPrefix(name, "blk")) != NULL) kind = PK_BLOCK;
+    if (kind >= 0) {
+        if (!*rest) return -1;
+        for (i = 0; kProps[i].name; i++)
+            if (kProps[i].kind == kind && strcmp(kProps[i].name, rest) == 0) return i;
+        return -1;
+    }
+    for (i = 0; kProps[i].name; i++)
+        if (strcmp(kProps[i].name, name) == 0) return i;
+    /* \p{IsLatin} is a script, \p{IsAlphabetic} a binary property, and
+     * \p{InGreek} a block, so the prefix picks the family. */
+    if ((rest = propAfterPrefix(name, "is")) != NULL && *rest) {
+        for (i = 0; kProps[i].name; i++)
+            if (kProps[i].kind == PK_SCRIPT && strcmp(kProps[i].name, rest) == 0) return i;
+        for (i = 0; kProps[i].name; i++)
+            if (kProps[i].kind == PK_BINARY && strcmp(kProps[i].name, rest) == 0) return i;
+        for (i = 0; kProps[i].name; i++)
+            if (kProps[i].kind == PK_BLOCK && strcmp(kProps[i].name, rest) == 0) return i;
+        return -1;
+    }
+    if ((rest = propAfterPrefix(name, "in")) != NULL && *rest) {
+        for (i = 0; kProps[i].name; i++)
+            if (kProps[i].kind == PK_BLOCK && strcmp(kProps[i].name, rest) == 0) return i;
+        return -1;
+    }
+    return -1;
+}
+
+/* A property's index from the text between the braces, or -1 with Java's
+ * "Unknown character property name {…}". */
+static int propLookup(const char *raw, int len, char *err, size_t cap) {
+    char name[64];
+    int n = 0, i, id;
+    for (i = 0; i < len && n < (int)sizeof name - 1; i++) {
+        unsigned char c = (unsigned char)raw[i];
+        if (c >= 'A' && c <= 'Z') name[n++] = (char)(c - 'A' + 'a');
+        else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) name[n++] = (char)c;
+        else if (c >= 0x80) { n = 0; break; }
+    }
+    name[n] = 0;
+    id = n ? propFind(name) : -1;
+    if (id < 0 && err && cap)
+        snprintf(err, cap, "Unknown character property name {%.*s}", len, raw);
+    return id;
+}
+
+/* One UTF-8 character at pos: its code point in *cp and its byte length, or 0
+ * when the bytes there are not one (a malformed string is not a match). */
+static int utf8Decode(const char *t, int pos, int end, unsigned long *cp) {
+    unsigned char c0, c1, c2, c3;
+    int len;
+    if (pos >= end) return 0;
+    c0 = (unsigned char)t[pos];
+    len = charLen(t, pos, end);
+    switch (len) {
+    case 1: *cp = c0; return 1;
+    case 2:
+        if (pos + 1 >= end) return 0;
+        c1 = (unsigned char)t[pos + 1];
+        *cp = ((unsigned long)(c0 & 0x1f) << 6) | (unsigned long)(c1 & 0x3f);
+        return *cp >= 0x80 ? 2 : 0;
+    case 3:
+        if (pos + 2 >= end) return 0;
+        c1 = (unsigned char)t[pos + 1];
+        c2 = (unsigned char)t[pos + 2];
+        *cp = ((unsigned long)(c0 & 0x0f) << 12) | ((unsigned long)(c1 & 0x3f) << 6) |
+              (unsigned long)(c2 & 0x3f);
+        return *cp >= 0x800 ? 3 : 0;
+    case 4:
+        if (pos + 3 >= end) return 0;
+        c1 = (unsigned char)t[pos + 1];
+        c2 = (unsigned char)t[pos + 2];
+        c3 = (unsigned char)t[pos + 3];
+        *cp = ((unsigned long)(c0 & 0x07) << 18) | ((unsigned long)(c1 & 0x3f) << 12) |
+              ((unsigned long)(c2 & 0x3f) << 6) | (unsigned long)(c3 & 0x3f);
+        return *cp >= 0x10000 && *cp <= 0x10ffff ? 4 : 0;
+    }
+    return 0;
+}
+
 /* ── parser ─────────────────────────────────────────────────────── */
 
 static JreNode *parseAlt(Parser *p);
@@ -268,6 +905,36 @@ static int parseEscape(Parser *p, unsigned char *out, int *outLen, unsigned char
     }
 }
 
+/* \p{...} and \P{...}, with p->pos on the 'p' or 'P': one term a class
+ * carries beside its bytes, or an atom of its own. */
+static JreNode *parseProperty(Parser *p) {
+    int neg = (unsigned char)p->s[p->pos] == 'P';
+    int start, id;
+    char err[200];
+    JreNode *n;
+    p->pos++;
+    if (peekCh(p) != '{') { fail(p, "Unknown character property name"); return NULL; }
+    p->pos++;
+    start = p->pos;
+    while (!atEnd(p) && p->s[p->pos] != '}') p->pos++;
+    if (atEnd(p)) { fail(p, "Unclosed character family"); return NULL; }
+    id = propLookup(p->s + start, p->pos - start, err, sizeof err);
+    p->pos++;                       /* past } */
+    if (id < 0) {
+        /* Java's index is where the name starts, not where the brace was. */
+        p->pos = start;
+        fail(p, err);
+        return NULL;
+    }
+    n = newNode(p);
+    if (!n) return NULL;
+    n->op = N_PROP;
+    n->prop = id;
+    n->pneg = neg;
+    n->fold = (p->flags & (JRE_CASE_INSENSITIVE | JRE_UNICODE_CASE)) != 0;
+    return n;
+}
+
 static JreNode *parseClass(Parser *p) {
     JreNode *n = newNode(p);
     int first = 1;
@@ -286,6 +953,15 @@ static JreNode *parseClass(Parser *p) {
             unsigned char lit[4], sub[32];
             int len = 0, kind = 0;
             p->pos++;
+            if (peekCh(p) == 'p' || peekCh(p) == 'P') {
+                JreNode *term = parseProperty(p);
+                if (!term) return NULL;
+                /* the class's bytes stay in its set; a property term hangs
+                 * off sub, where classMatch asks it about a whole character */
+                term->next = (JreNode *)n->sub;
+                n->sub = term;
+                continue;
+            }
             if (!parseEscape(p, lit, &len, sub, &kind)) return NULL;
             if (kind) {
                 int i;
@@ -477,6 +1153,7 @@ static JreNode *parseAtom(Parser *p) {
         int len = 0, kind = 0;
         p->pos++;
         c = peekCh(p);
+        if (c == 'p' || c == 'P') return parseProperty(p);
         if (c == 'A' || c == 'z' || c == 'Z' || c == 'b' || c == 'B') {
             JreNode *n = newNode(p);
             p->pos++;
@@ -756,9 +1433,17 @@ static int charEq(const JreNode *n, const char *t, int pos, int end) {
     return 1;
 }
 
-static int classMatch(const JreNode *n, const char *t, int pos) {
+/* A class matches a byte in its ASCII set, or a whole character that one
+ * of its property terms takes (and then its own negation applies). */
+static int classMatch(const JreNode *n, const char *t, int pos, int end) {
     unsigned char c = (unsigned char)t[pos];
+    const JreNode *term;
     int in = c < 0x80 ? setHas(n->set, c) : 0;
+    for (term = n->sub; term && !in; term = term->next) {
+        unsigned long cp = 0;
+        if (utf8Decode(t, pos, end, &cp) > 0 && propIn(term->prop, cp, n->fold) != term->pneg)
+            in = 1;
+    }
     return n->neg ? !in : in;
 }
 
@@ -835,9 +1520,16 @@ static int matchNode(const JreNode *n, int pos, Ctx *ctx) {
             r = matchNode(next, pos + charLen(ctx->t, pos, ctx->end), ctx);
         break;
     case N_CLASS:
-        if (pos < ctx->end && classMatch(n, ctx->t, pos))
+        if (pos < ctx->end && classMatch(n, ctx->t, pos, ctx->end))
             r = matchNode(next, pos + charLen(ctx->t, pos, ctx->end), ctx);
         break;
+    case N_PROP: {
+        unsigned long cp = 0;
+        int len;
+        if (pos >= ctx->end || (len = utf8Decode(ctx->t, pos, ctx->end, &cp)) <= 0) break;
+        if (propIn(n->prop, cp, n->fold) != n->pneg) r = matchNode(next, pos + len, ctx);
+        break;
+    }
     case N_BOL:
         if (pos == 0 || (n->multiline && ctx->t[pos - 1] == '\n')) r = matchNode(next, pos, ctx);
         break;

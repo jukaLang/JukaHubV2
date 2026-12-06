@@ -13,6 +13,7 @@
  *   literals, `\n \r \t \f \a \e \0 \xHH \uHHHH` and `\\ \. \[ ...`
  *   `.` (DOTALL-aware), `^` `$` (MULTILINE-aware), `\A \z \Z \b \B`
  *   `\d \D \w \W \s \S` (Java's ASCII definitions)
+ *   `\p{...}`/`\P{...}`, inside a class and on its own
  *   character classes `[...]`, `[^...]`, ranges, those shorthands inside
  *   groups `(...)`, `(?:...)`, lookahead `(?=...)` `(?!...)`
  *   alternation `|`
@@ -26,9 +27,22 @@
  * pattern's own group count, so the cap bounds what one pattern may ask for
  * rather than how many groups a Matcher can hold.
  *
+ * `\p{...}` and `\P{...}` are Java's property classes: the POSIX
+ * classes (US-ASCII, as Java's are), the Unicode general categories, the
+ * binary properties (`IsAlphabetic`, `IsWhite_Space`, …),
+ * java.lang.Character's own tests (`javaLowerCase`, …), and the scripts
+ * (`IsLatin`, `sc=Latin`) and blocks (`InGreek`, `blk=Greek`) in
+ * jregex.c's table. The classification is exact for ASCII and Latin-1;
+ * above those it follows the blocks an app's text lives in, and a code point
+ * outside every one of them is an unassigned code point. A class is still a
+ * 256-bit set of bytes, so a property term is what lets one match a
+ * character a byte cannot. CASE_INSENSITIVE folds a case test (Lower and
+ * Upper, Lu/Ll/Lt, the case-property names); every other property is exact.
+ *
  * Not in it, and refused as a PatternSyntaxException rather than silently
- * misread: lookbehind, named groups, `\p{...}` classes, POSIX bracket
- * expressions.
+ * misread: lookbehind, named groups, POSIX bracket expressions, and a
+ * property name it does not classify (Java's own "Unknown character
+ * property name {…}").
  *
  * Text is UTF-8 and offsets are byte offsets into it, so an ASCII pattern over
  * ASCII text reports exactly the indices Java does; `.` and a class consume a

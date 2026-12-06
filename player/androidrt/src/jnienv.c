@@ -109,6 +109,9 @@ struct ApakJClass {
     int superResolved;
     int phantom;     /* nothing implements it                         */
     int fromApk;     /* the APK's DEX defines it                       */
+    char **ifaces;   /* the interfaces the APK's class_def lists        */
+    int nifaces, capIfaces;
+    int ifacesLoaded;
     int stringKind;  /* instances are strings (java/lang/String)       */
     ApakJMethod **methods;
     size_t nmethods, capMethods;
@@ -374,6 +377,30 @@ static ApakJClass *newClassLocked(const char *name, const char *superName) {
 }
 
 static ApakJClass *findClassLocked(const char *name, int allowPhantom);
+int apak_dexClassIfaces(const char *name, const char ***out); /* dexvm.c */
+static void ifacesAddLocked(ApakJClass *c, const char *name) {
+    char **grown;
+    if (!c || !name) return;
+    if (c->nifaces == c->capIfaces) {
+        int cap = c->capIfaces ? c->capIfaces * 2 : 4;
+        grown = (char **)realloc(c->ifaces, (size_t)cap * sizeof *grown);
+        if (!grown) return;
+        c->ifaces = grown;
+        c->capIfaces = cap;
+    }
+    c->ifaces[c->nifaces++] = strdup(name);
+}
+/* The APK's class_def lists the interfaces of classes the runtime also
+ * defines itself (kBase's androidx/activity/ComponentActivity row), so the
+ * list is read for every class once, not only for the APK's own phantoms. */
+static void loadIfacesLocked(ApakJClass *c) {
+    const char **ifaces = NULL;
+    int n, i;
+    if (!c || c->ifacesLoaded) return;
+    c->ifacesLoaded = 1;
+    n = apak_dexClassIfaces(c->name, &ifaces);
+    for (i = 0; i < n; i++) ifacesAddLocked(c, ifaces[i]);
+}
 
 static ApakJClass *superOfLocked(ApakJClass *c) {
     if (!c || c->superResolved) return c ? c->super : NULL;
@@ -408,6 +435,19 @@ static ApakJClass *superOfLocked(ApakJClass *c) {
     return c->super;
 }
 
+/* The runtime's own tables describe classes, not interfaces; a cast to
+ * java.util.Collection from an ArrayList needs this list, which the APK's
+ * class_def can never supply for a framework class. */
+void apak_jniDefineBaseIfaces(const ApakJIfaceDef *defs) {
+    int i;
+    for (i = 0; defs && defs[i].cls; i++) {
+        ApakJClass *c;
+        lock();
+        c = findClassLocked(defs[i].cls, 1);
+        if (c) ifacesAddLocked(c, defs[i].iface);
+        unlock();
+    }
+}
 static ApakJClass *arrayClassLocked(const char *name) {
     ApakJClass *c = registeredLocked(name);
     if (c) return c;
@@ -426,7 +466,10 @@ static ApakJClass *findClassLocked(const char *rawName, int allowPhantom) {
     normalizeName(rawName, name, sizeof name);
     if (!name[0]) return NULL;
     c = registeredLocked(name);
-    if (c) return c;
+    if (c) {
+        loadIfacesLocked(c);
+        return c;
+    }
     if (name[0] == '[') return arrayClassLocked(name);
     if (!allowPhantom) return NULL;
     if (g_cfg.classInApk && g_cfg.classInApk(name, &super)) {
@@ -435,6 +478,7 @@ static ApakJClass *findClassLocked(const char *rawName, int allowPhantom) {
         if (!c) return NULL;
         c->phantom = 1;
         c->fromApk = 1;
+        loadIfacesLocked(c);
         reportAdd(&g_apkClasses, &g_nApkClasses, name);
         snprintf(key, sizeof key, "apk %s", name);
         apak_jniLogOnce(key, "class %s is the APK's Java code (extends %s) — no implementation here; its members "
@@ -1557,6 +1601,21 @@ static void *jni_GetSuperclass(void *env, void *c) {
     return s;
 }
 
+/* Does the class (or a superclass) implement the interface, directly or
+ * through an interface it extends? An Activity is a LifecycleOwner
+ * through a superclass's class_def, so a cast must follow these. */
+static int ifaceMatchLocked(ApakJClass *k, ApakJClass *sup, int depth) {
+    int i;
+    if (!k || !sup || depth > 16) return 0;
+    for (i = 0; i < k->nifaces; i++) {
+        if (strcmp(k->ifaces[i], sup->name) == 0) return 1;
+        {
+            ApakJClass *p = findClassLocked(k->ifaces[i], 1);
+            if (p && p != k && ifaceMatchLocked(p, sup, depth + 1)) return 1;
+        }
+    }
+    return 0;
+}
 static int isSubclassLocked(ApakJClass *sub, ApakJClass *sup) {
     int depth = 0;
     if (!sub || !sup) return 0;
@@ -1575,6 +1634,7 @@ static int isSubclassLocked(ApakJClass *sub, ApakJClass *sup) {
     }
     while (sub && depth++ < 64) {
         if (sub == sup) return 1;
+        if (ifaceMatchLocked(sub, sup, 0)) return 1;
         sub = superOfLocked(sub);
     }
     return 0;
@@ -3308,4 +3368,36 @@ int apak_jniVmCallStatic(void *env, void *clsObj, const char *name, const char *
     if (!m) return -1;
     invoke(E(env ? env : g_mainEnv), CALL_STATIC, NULL, k, m, args, ret);
     return 0;
+}
+/* clone(): the copy keeps the component class, so a cast back to the
+ * original array type succeeds (Enum.values() is $VALUES.clone() and
+ * androidx casts the result to its own enum array). */
+ApakJObject *apak_jniArrayClone(ApakJObject *array) {
+    ApakJObject *copy = NULL;
+    const char *n;
+    char comp[512];
+    int32_t len;
+    char elem;
+    size_t w;
+    if (!array || array->magic != OBJ_MAGIC || array->kind != K_ARRAY) return NULL;
+    len = array->u.a.len;
+    elem = array->u.a.elem;
+    if (elem == 'L' || elem == '[') {
+        n = (array->cls && array->cls->name) ? array->cls->name : "[Ljava/lang/Object;";
+        if (n[0] == '[' && n[1] == 'L' && strlen(n) > 3) {
+            snprintf(comp, sizeof comp, "%.*s", (int)(strlen(n) - 3), n + 2);
+            copy = newArrayLocked('L', len, comp);
+        } else if (n[0] == '[') {
+            copy = newArrayLocked('L', len, n + 1);
+        } else {
+            copy = newArrayLocked('L', len, n);
+        }
+        w = sizeof(void *);
+    } else {
+        copy = newArrayLocked(elem, len, NULL);
+        w = elemSize(elem);
+    }
+    if (copy && copy->u.a.data && array->u.a.data && len > 0)
+        memcpy(copy->u.a.data, array->u.a.data, (size_t)len * w);
+    return copy;
 }

@@ -790,7 +790,7 @@ func getCachedFont(config *Config, fontName string) (*ttf.Font, int) {
 			break
 		}
 	}
-	// The compact canvas squeezes the 1280-wide design into 960, so type is
+	// The compact canvas squeezes the 1280-wide design into 1024, so type is
 	// scaled with it; then accessibility scaling applies here, at the one place
 	// every logical font is resolved, so no screen is left behind. The
 	// legibility floor (design.go) keeps a theme's tiny role readable.
@@ -1155,7 +1155,7 @@ func ensureBackgroundTexture(renderer *sdl.Renderer, config *Config) {
 
 // fitBackgroundTexture turns a loaded wallpaper into a static, opaque texture
 // the size of the canvas, once, at load. A phone photo or a 4K wallpaper is
-// drawn at 1280x720 (960x720 on the Brick) every frame anyway; keeping it at
+// drawn at 1280x720 (1024x768 on the Brick) every frame anyway; keeping it at
 // full size held tens of MB of texture for pixels the screen cannot show, and
 // made every frame minify it without mipmaps. The picture is scaled by the GPU
 // onto an opaque black canvas in a scratch render target, read back, and
@@ -1580,7 +1580,6 @@ func fillRoundedRectAt(renderer *sdl.Renderer, base, dst sdl.Rect, r int32, c sd
 	if w <= 0 || h <= 0 || renderer == nil {
 		return
 	}
-	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	if r < 1 {
 		setDrawColor(renderer, c)
 		renderer.FillRect(&sdl.Rect{X: x, Y: y, W: w, H: h})
@@ -1901,6 +1900,11 @@ func renderDarkButtonElement(renderer *sdl.Renderer, config *Config, elem Elemen
 	}
 	font = buttonLabelFont(config, elem.Font, label, width)
 	x, y := elem.X, elem.Y
+	// A button under the pointer wears the hand, the way Windows' pointer
+	// does (cursoricons.go). A busy control is not pressable, so it does not.
+	if !busy {
+		cursorNoteHover(cursorHand, sdl.Rect{X: x, Y: y, W: width, H: height})
+	}
 
 	// Hover scale: grow by up to 2px around the same centre. The element's
 	// rect is untouched, so hit testing and the focus graph keep their
@@ -1952,6 +1956,9 @@ func renderAppTile(renderer *sdl.Renderer, config *Config, elem Element, elemInd
 	if rect, ok := homeTileRect(elemIndex); ok {
 		x, y, width, height = rect.X, rect.Y, rect.W, rect.H
 	}
+
+	// A tile under the pointer wears the hand (cursoricons.go).
+	cursorNoteHover(cursorHand, sdl.Rect{X: x, Y: y, W: width, H: height})
 
 	// One card anatomy app-wide: Home's glass tile with the icon badge in the
 	// top-left corner and the name anchored bottom-left (UICategoryTileDraw).
@@ -4039,17 +4046,29 @@ func runInputModal(renderer *sdl.Renderer, config *Config) {
 		// to click the keys must still bring its hidden cursor back
 		// (mousehide.go).
 		mouseHideTick(vcursorClock())
-		renderer.SetDrawColor(ColorBackground.R, ColorBackground.G, ColorBackground.B, 255)
-		renderer.Clear()
-		if currentSceneIndex >= 0 && currentSceneIndex < len(config.Scenes) {
-			renderScene(renderer, config, config.Scenes[currentSceneIndex])
+		if !panelPaintFrame(func() {
+			renderer.SetDrawColor(ColorBackground.R, ColorBackground.G, ColorBackground.B, 255)
+			renderer.Clear()
+			if currentSceneIndex >= 0 && currentSceneIndex < len(config.Scenes) {
+				renderScene(renderer, config, config.Scenes[currentSceneIndex])
+			}
+			renderKeyboard(renderer, config)
+			// The keyboard's own answers (Translate's "type something first", a
+			// finished translation) are toasts, and this loop stands in for the
+			// main one: without this they were raised and never drawn.
+			renderToast(renderer, config)
+			// The picture layer and the software dimmer cover this loop's frames
+			// too (displaytune_soft.go, brightnessctl.go).
+			displayTuneSoftRender(renderer)
+			brightnessSoftRender(renderer)
+			renderer.Present()
+		}) {
+			// A sleep has parked the panel; no GL call may run until it wakes
+			// (panelpaint.go). An exit request is still checked at the top of
+			// the loop; a quit chord is polled when the gate resumes.
+			sdl.Delay(50)
+			continue
 		}
-		renderKeyboard(renderer, config)
-		// The picture layer and the software dimmer cover this loop's frames
-		// too (displaytune_soft.go, brightnessctl.go).
-		displayTuneSoftRender(renderer)
-		brightnessSoftRender(renderer)
-		renderer.Present()
 
 		quit := false
 		for event := sdl.PollEvent(); event != nil; event = sdl.PollEvent() {
