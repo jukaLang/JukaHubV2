@@ -818,7 +818,7 @@ func renderChatProfile(renderer *sdl.Renderer, config *Config) {
 	nameCol := ColorTextPrimary()
 	// Names and messages are what people wrote, so they are drawn without the
 	// config's $variable substitution.
-	chatText(renderer, config, titleFont, ellipsize(titleFont, sanitizeCached(titleFont, displayName), textW), nameCol, textX, ay+2)
+	chatDrawSenderName(renderer, config, titleFont, displayName, nameCol, textX, ay+2, textW)
 	handle := ""
 	if p.Handle != "" {
 		handle = "@" + p.Handle
@@ -979,7 +979,7 @@ func renderChatMembers(renderer *sdl.Renderer, config *Config) {
 			}
 			textY := rowRect.Y + max32(0, (rowRect.H-2*int32(font.Height()))/2)
 			if nameW > 0 {
-				chatText(renderer, config, font, ellipsize(font, sanitizeCached(font, row.Name), nameW), ColorTextPrimary(), nameX, textY)
+				chatDrawSenderName(renderer, config, font, row.Name, ColorTextPrimary(), nameX, textY, nameW)
 			}
 			meta := fmt.Sprintf("%d msg", row.Messages)
 			if !row.LastSeen.IsZero() {

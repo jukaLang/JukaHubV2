@@ -89,7 +89,7 @@ const (
 
 // aiTrServerSetup is what a launch hands the server, read on the main thread.
 type aiTrServerSetup struct {
-	key    string // the Groq key ("" answers with the error that says so)
+	key    string // the answering provider's key (aiproviders.go); "" answers with the error that says so
 	lang   aiTrLang
 	speech bool // the launch reads aloud
 	title  string
@@ -234,7 +234,7 @@ func (s *aiTrServer) translate(ctx context.Context, frame image.Image, label str
 		return aiTrReply{Error: "For JukaHub's translation set RetroArch's AI Service Output to Text Mode"}
 	}
 	if s.setup.key == "" {
-		return aiTrReply{Error: "No AI key - add your Groq API key in JukaHub: Settings > General"}
+		return aiTrReply{Error: "No AI key - add your " + aiProviderName() + " API key in JukaHub: Settings > General"}
 	}
 	if !IsOnline() {
 		return aiTrReply{Error: "No internet - translating needs Wi-Fi"}

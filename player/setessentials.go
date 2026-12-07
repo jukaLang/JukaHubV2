@@ -45,7 +45,7 @@ func setArrangeSections(sections []setSection) []setSection {
 	}
 	if drop["datetime"] {
 		if i := find("general"); i >= 0 {
-			sections[i].Subtitle = "You, language, the clock, your Groq key and the weather"
+			sections[i].Subtitle = "You, language, the clock, your AI key and the weather"
 		}
 	}
 	if drop["keyboard"] {

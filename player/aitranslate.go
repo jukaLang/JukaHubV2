@@ -348,7 +348,7 @@ func aiTrPrepare(launcher string, game libraryGame) {
 	} else {
 		var err error
 		srv, err = aiTrServerStart(aiTrServerSetup{
-			key:    strings.TrimSpace(groqAPIKey()),
+			key:    strings.TrimSpace(aiKeyNow()),
 			lang:   lang,
 			speech: show == aiTrShowSpeech,
 			title:  game.Title,

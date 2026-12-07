@@ -67,6 +67,7 @@ var gmEntries = []gmEntry{
 	{gmSwitch, "switcher", "Game switcher", "Quit, then pick up another recent game"},
 	{gmRecord, "record", "Record screen", "Record a clip of the game"},
 	{gmPerf, "perf", "Performance", "The game's CPU profile, changed while it runs"},
+	{gmControls, "buttons", "Buttons", "A/B and X/Y for the port on screen"},
 	{gmQuick, "quick", "Quick settings", "Brightness, volume, Wi-Fi, lights, power off"},
 	{gmCloseBg, "closeapps", "Close background apps", "Free memory and keep the game"},
 	{gmSleep, "sleep", "Sleep", "The game carries on when the handheld wakes"},

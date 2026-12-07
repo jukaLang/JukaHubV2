@@ -306,24 +306,19 @@ func aiGroqRound(ctx context.Context, key, model string, messages []map[string]a
 	if err != nil {
 		return aiChatResp{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, chatGroqEndpoint, bytes.NewReader(body))
+	provider := aiProviderNow()
+	client := &http.Client{Timeout: 90 * time.Second}
+	resp, err := aiChatPost(ctx, client, key, provider, body)
 	if err != nil {
 		return aiChatResp{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+key)
-	client := &http.Client{Timeout: 90 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return aiChatResp{}, fmt.Errorf("Groq request failed: %w", err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
-		return aiChatResp{}, fmt.Errorf("Groq stream interrupted: %w", err)
+		return aiChatResp{}, fmt.Errorf("%s stream interrupted: %w", provider.Name, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		gerr := groqErrorFromResponse(resp.StatusCode, raw)
+		gerr := aiChatError(provider, resp.StatusCode, raw)
 		// A malformed tool call ("tool_use_failed") is the model's fault: the
 		// next model in the chain may do better.
 		if resp.StatusCode == http.StatusBadRequest && bytes.Contains(raw, []byte("tool_use_failed")) {
@@ -363,7 +358,7 @@ func aiAgentLoop(ctx context.Context, run *aiRun, key string, models []string, m
 	modelIdx := 0
 	for step := 0; step < aiMaxSteps; step++ {
 		if modelIdx >= len(models) {
-			return "", errors.New("no Groq model could use the tools")
+			return "", errors.New("no " + aiProviderName() + " model could use the tools")
 		}
 		resp, err := aiGroqRound(ctx, key, models[modelIdx], messages, tools, "auto")
 		if err != nil {
@@ -411,7 +406,7 @@ func aiAgentLoop(ctx context.Context, run *aiRun, key string, models []string, m
 			return "", err
 		}
 	}
-	return "", errors.New("no Groq model could finish the answer")
+	return "", errors.New("no " + aiProviderName() + " model could finish the answer")
 }
 
 // aiExecCall runs one tool call, asking the user first when it changes
@@ -701,13 +696,14 @@ func aiLiteReplyText(body string) string { return body }
 // no tool fits the question and the offline model is not installed. It names
 // both ways to get one, and only the ones this device could actually take.
 func aiOfflineNothingText() string {
+	key := aiProviderName() + " API key"
 	if offlineAISupported() {
-		return "Offline answers aren't installed yet. Install them in Settings → Voice & AI → Offline answers and ask again, or add a Groq API key for full answers."
+		return "Offline answers aren't installed yet. Install them in Settings → Voice & AI → Offline answers and ask again, or add a " + key + " for full answers."
 	}
 	if aiToolsOn() {
-		return "Offline, Juka can check storage, logs, a game that won't start, Wi-Fi, battery and settings. Try one of the buttons below, or add a Groq API key for full answers."
+		return "Offline, Juka can check storage, logs, a game that won't start, Wi-Fi, battery and settings. Try one of the buttons below, or add a " + key + " for full answers."
 	}
-	return "This one needs a Groq API key: add it in Settings → General → Groq API key. With device tools on, offline Juka can also check storage, logs, a game that won't start, Wi-Fi, battery and settings."
+	return "This one needs a " + key + ": add it in Settings → General. With device tools on, offline Juka can also check storage, logs, a game that won't start, Wi-Fi, battery and settings."
 }
 
 // aiLiteRunChat answers a queued question offline and files the answer
@@ -803,7 +799,7 @@ func aiVoiceWants(text string) bool {
 // main thread.
 func aiAgentVoiceAnswer(ctx context.Context, question string) (string, bool, error) {
 	run := &aiRun{readOnly: true, voice: true}
-	key := strings.TrimSpace(groqAPIKey())
+	key := strings.TrimSpace(aiKeyNow())
 	if key != "" && (IsOnline() || netReconnecting()) {
 		messages := []map[string]any{
 			{"role": "system", "content": aiSystemFor(run)},

@@ -65,15 +65,34 @@ func vkOpenSettings(config *Config) {
 	changeSceneTo(config, idx)
 }
 
-// ── Groq key ─────────────────────────────────────────────────────────────
+// ── AI key ───────────────────────────────────────────────────────────────
 
 // vkGroqKeyBuffer holds the key while it is typed or pasted; it is cleared
 // when the keyboard closes.
 var vkGroqKeyBuffer string
 
-// vkOpenGroqKeyKeyboard opens the on-screen keyboard for the Groq API key. It
-// starts empty: the stored key is a secret and is never shown.
-func vkOpenGroqKeyKeyboard() {
+// vkKeyFor is the provider whose key the open keyboard edits: the row under
+// "AI provider", or Groq's from the voice-typing note. The zero value means
+// "whichever provider answers" (a setup opened without the sheet).
+var vkKeyFor aiProvider
+
+// vkKeyProviderNow is that provider.
+func vkKeyProviderNow() aiProvider {
+	if vkKeyFor.ID != "" {
+		return vkKeyFor
+	}
+	return aiProviderNow()
+}
+
+// vkOpenGroqKeyKeyboard opens the on-screen keyboard for the answering
+// provider's key (aiproviders.go). It starts empty: the stored key is a secret
+// and is never shown.
+func vkOpenGroqKeyKeyboard() { vkOpenGroqKeyKeyboardFor(aiProviderNow()) }
+
+// vkOpenGroqKeyKeyboardFor opens it for one provider's key: the sheet's own
+// row, or Groq's from the voice-typing note under another provider.
+func vkOpenGroqKeyKeyboardFor(p aiProvider) {
+	vkKeyFor = p
 	chatInputActive = false
 	unitInputActive = false
 	vkTarget = vkTargetGroqKey
@@ -87,28 +106,32 @@ func vkOpenGroqKeyKeyboard() {
 	vkEnsureLayout()
 }
 
-// vkSaveGroqKey stores a typed key in the setting Settings → General edits
-// (groq_api_key). An empty submit keeps the old key rather than erasing it.
+// vkSaveGroqKey stores a typed key for the provider answering now — the row
+// under "AI provider" — in that provider's setting (aiproviders.go). An empty
+// submit keeps the old key rather than erasing it.
 func vkSaveGroqKey(config *Config, key string) {
-	key = strings.TrimSpace(key)
-	if key == "" || config == nil {
-		return
-	}
-	vkSetCustom(config, "groq_api_key", key)
-	ShowToast("Groq key saved — voice typing is ready", ToastKindSuccess)
+	vkSaveProviderKey(config, aiProviderNow(), key)
 }
 
-// vkGroqKeyHint shows the stored key's last four characters, never the key.
-func vkGroqKeyHint() string {
-	key := strings.TrimSpace(groqAPIKey())
-	if key == "" {
-		return ""
+// vkSaveProviderKey stores one provider's key. The startup migration seals a
+// plaintext *_api_key in the config with the device key (secretstore.go).
+func vkSaveProviderKey(config *Config, p aiProvider, key string) bool {
+	key = strings.TrimSpace(key)
+	if key == "" || config == nil {
+		return false
 	}
-	if len(key) <= 4 {
-		return "••••"
+	vkSetCustom(config, aiKeySetting(p), key)
+	if p.ID == aiGroqID {
+		ShowToast("Groq key saved — voice typing is ready", ToastKindSuccess)
+	} else {
+		ShowToast(p.Name+" key saved — Juka AI answers through it", ToastKindSuccess)
 	}
-	return "••••" + key[len(key)-4:]
+	return true
 }
+
+// vkGroqKeyHint shows the stored Groq key's last four characters, never the
+// key: voice typing and spoken replies are Groq's whatever provider answers.
+func vkGroqKeyHint() string { return aiKeyHintFor(groqProvider()) }
 
 // ── Rows ─────────────────────────────────────────────────────────────────
 
@@ -247,7 +270,7 @@ func vkSettingsRows() []vkSetRow {
 	if hint := vkGroqKeyHint(); hint != "" {
 		keyDetail = "Set " + hint + " · shared with Settings → General"
 	}
-	rows = append(rows, vkSetRow{kind: vkSetGroqKey, title: "Groq API key", detail: keyDetail})
+	rows = append(rows, vkSetRow{kind: vkSetGroqKey, title: "Groq key (voice typing)", detail: keyDetail})
 	langDetail := "Match the keyboard's language"
 	if !vkVoiceFollowsLayout() {
 		langDetail = "Detect automatically"
@@ -331,7 +354,9 @@ func vkSetActivate(config *Config, i int) {
 		}
 	case vkSetGroqKey:
 		PlayActivateSound()
-		vkOpenGroqKeyKeyboard()
+		// Groq's own key: listening and spoken replies are its, whichever
+		// provider answers in Settings → General (aiproviders.go).
+		vkOpenGroqKeyKeyboardFor(groqProvider())
 	case vkSetVoiceLang:
 		value := "auto"
 		if !vkVoiceFollowsLayout() {

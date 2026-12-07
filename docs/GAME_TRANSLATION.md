@@ -55,8 +55,9 @@ Translate screen (or press the hotkey) again to play on.
 **JukaHub's own** is a small service inside JukaHub that runs only while the
 game does. It listens only on the handheld itself (127.0.0.1), on a port and
 address picked fresh for each game. RetroArch hands it the game's picture; it
-asks the vision model JukaHub's AI already uses (Groq, with the key in
-**Settings → General → Groq API key**) for the screen's text in your language
+asks the vision model JukaHub's AI already uses (the AI provider chosen in
+**Settings → General** — Groq by default — with its key on the row under it) for
+the screen's text in your language
 and hands the answer back. A small console picture (a Game Boy's 160 lines) is
 enlarged first, pixel for pixel, so the model can read pixel fonts. Without a
 key, offline, or when Groq is busy, RetroArch shows a one-line message saying
@@ -105,7 +106,7 @@ JukaHub writes no button binding (`input_*` key).
   says so at the start of the game); RetroArch built without the AI service
   ignores it. Try *Read aloud*, or your own service in picture mode.
 - **"No AI key"**, **"No internet"**, **"No text to translate"**: what they
-  say. The first is fixed in Settings → General → Groq API key.
+  say. The first is fixed in Settings → General → the AI key row.
 - **"Set RetroArch's AI Service Output to Text Mode"**: the AI service mode
   was changed in RetroArch's own menu during the game; JukaHub's service
   answers with text or speech, not pictures.

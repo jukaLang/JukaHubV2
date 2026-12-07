@@ -133,9 +133,9 @@ func aiTrToggleDetail(c *Config) string {
 		return "A picture of the game screen goes to " + host + " when you ask; JukaHub keeps nothing. " + how
 	}
 	if !aiTrHaveKey(c) {
-		return "Needs your Groq API key (Settings → General → Groq API key)"
+		return "Needs your " + aiProviderName() + " API key (Settings → General)"
 	}
-	return "A picture of the game screen goes to Groq with your key when you ask; nothing is stored. " + how
+	return "A picture of the game screen goes to " + aiProviderName() + " with your key when you ask; nothing is stored. " + how
 }
 
 // aiTrShowOptions are the ways the translation can be shown with the chosen

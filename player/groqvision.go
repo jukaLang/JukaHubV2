@@ -120,7 +120,7 @@ func groqVisionChat(ctx context.Context, key string, prefix []map[string]string,
 		ctx = context.Background()
 	}
 	if strings.TrimSpace(key) == "" {
-		return "", visionSay("Add your Groq API key in Settings to ask Juka")
+		return "", visionSay("Add your " + aiProviderNow().Name + " API key in Settings → General to ask Juka")
 	}
 	images = visionUsable(images)
 	if len(images) == 0 {
@@ -129,9 +129,9 @@ func groqVisionChat(ctx context.Context, key string, prefix []map[string]string,
 	if strings.TrimSpace(question) == "" {
 		question = visionDefaultQuestion(len(images))
 	}
-	models := []string{visionModelQwen, visionModelMuse}
-	if len(images) > visionQwenMaxImages {
-		models = []string{visionModelMuse, visionModelQwen}
+	models := visionProviderModels(len(images))
+	if len(models) == 0 {
+		return "", visionSay(aiProviderNow().Name + " can't look at pictures — choose Groq, OpenAI, Claude or Google Gemini in Settings → General")
 	}
 	var lastErr, qwenErr error
 	lastModel := ""
@@ -155,6 +155,20 @@ func groqVisionChat(ctx context.Context, key string, prefix []map[string]string,
 		lastErr = qwenErr
 	}
 	return "", visionFinalError(lastErr)
+}
+
+// visionProviderModels is what asks for a look at n pictures: Groq's own two
+// models (the one with the larger picture limit first when there are many), or
+// the single vision model of the provider chosen in Settings. nil when that
+// provider cannot see pictures.
+func visionProviderModels(n int) []string {
+	if aiProviderNow().ID != aiGroqID {
+		return aiVisionModelsNow()
+	}
+	if n > visionQwenMaxImages {
+		return []string{visionModelMuse, visionModelQwen}
+	}
+	return []string{visionModelQwen, visionModelMuse}
 }
 
 // visionDefaultQuestion is what a picture sent without words asks.
@@ -301,21 +315,18 @@ func visionStream(ctx context.Context, key, model string, prefix []map[string]st
 	if err != nil {
 		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, chatGroqEndpoint, bytes.NewReader(body))
+	// The provider chosen in Settings sees the pictures too: Groq's own list
+	// of models is chosen by visionProviderModels, every other provider asks
+	// its vision model through the same translated request (aiproviders.go).
+	provider := aiProviderNow()
+	resp, err := aiChatPost(ctx, visionHTTP, key, provider, body)
 	if err != nil {
 		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "text/event-stream")
-	req.Header.Set("Authorization", "Bearer "+key)
-	resp, err := visionHTTP.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("Groq request failed: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return "", groqErrorFromResponse(resp.StatusCode, raw)
+		return "", aiChatError(provider, resp.StatusCode, raw)
 	}
 	reply, err := chatReadGroqStream(resp.Body, func(partial string) {
 		if onDelta == nil {

@@ -746,8 +746,9 @@ func drainCompanionQueue(config *Config) {
 			psPanelAccountArrived(ev.Text)
 		case companionEventGroqKey:
 			// The phone's Groq key card, saved the way the key field in
-			// Keyboard settings saves it (companion_groq.go).
-			vkSaveGroqKey(config, ev.Text)
+			// Keyboard settings saves it (companion_groq.go): always Groq's own
+			// setting, whichever provider answers.
+			vkSaveProviderKey(config, groqProvider(), ev.Text)
 			companionRefreshGroqStatus(config)
 			// The code Settings showed for it has done its job
 			// (companion_phonecard.go).

@@ -243,7 +243,7 @@ func portsPanelActivateOption(e portEntry) {
 // portMasterWhyRun checks the firmware again (bash, python3) and shows what
 // keeps PortMaster from opening. Main thread; the check runs off it.
 func portMasterWhyRun(launcher string) {
-	env := portFirmwareEnv(appConfig)
+	env := portFirmwareEnv(appConfig, "")
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {

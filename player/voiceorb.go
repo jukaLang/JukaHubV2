@@ -1190,7 +1190,7 @@ func voiceOrbListen(config *Config) {
 	voiceScreenRequest(config) // one picture of the screen, read next frame (voicescreen.go)
 	voiceOrb.title = "Listening…"
 	voiceOrb.sub = "Say “open YouTube” or “volume 50”"
-	if sttModeOf(config) != sttModeOffline && strings.TrimSpace(groqAPIKey()) != "" && (IsOnline() || netReconnecting()) {
+	if sttModeOf(config) != sttModeOffline && strings.TrimSpace(aiKeyNow()) != "" && (IsOnline() || netReconnecting()) {
 		voiceOrb.sub += " — or ask a question"
 	}
 	voiceOrb.tone, voiceOrb.offer = tbxToneNeutral, orbOfferNone
@@ -1438,10 +1438,10 @@ func voiceOrbCommand(config *Config, text string) {
 	logDebug("voice", "orb: command understood as intent %d", int(in.Kind))
 	out := voiceExecute(config, in, voiceFromMic)
 	if voiceOrbWantsJuka(in, out) {
-		if orbAnswerChoice(groqAPIKey(), IsOnline() || netReconnecting(), offlineAIReady()) != "" {
+		if orbAnswerChoice(aiKeyNow(), IsOnline() || netReconnecting(), offlineAIReady()) != "" {
 			voiceOrbAsk(text, in.Verb != "" || !orbLooksLikeQuestion(in.Heard))
 		} else if offlineAISupported() {
-			voiceOrbSay("I couldn't answer that yet", "Install offline answers, or add a Groq key", tbxToneWarn, orbOfferOfflineAI)
+			voiceOrbSay("I couldn't answer that yet", "Install offline answers, or add an AI key in Settings", tbxToneWarn, orbOfferOfflineAI)
 			PlayErrorSound()
 		} else {
 			voiceOrbShowOutcome(out)
@@ -1657,10 +1657,12 @@ func orbLooksLikeQuestion(folded string) bool {
 // itself — a setting change it asks for is checked against the catalogue and
 // run by voiceOrbSettingsReply (voicesettings_ai.go).
 func voiceOrbAsk(question string, unmatchedAction bool) {
-	key := strings.TrimSpace(groqAPIKey())
+	// The answering provider's key (aiproviders.go); voice typing still uses
+	// Groq's own key, which the listening step above asks for.
+	key := strings.TrimSpace(aiKeyNow())
 	local := offlineAIReady()
 	cloud := orbAnswerChoice(key, IsOnline() || netReconnecting(), local) == "groq"
-	models := groqCandidatesFor(groqModel())
+	models := aiModelsNow()
 	voiceOrbCancelRequest()
 	gen := voiceOrb.gen
 	ctx, cancel := context.WithCancel(context.Background())

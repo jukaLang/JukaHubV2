@@ -159,17 +159,18 @@ func aiTranslateClean(reply string) string {
 // aiTranslateAvailable reports whether JukaHub's AI can translate right now:
 // a Groq key, or the built-in offline model installed.
 func aiTranslateAvailable() bool {
-	return strings.TrimSpace(groqAPIKey()) != "" || offlineAIReady()
+	return strings.TrimSpace(aiKeyNow()) != "" || offlineAIReady()
 }
 
 // aiTranslateUnavailable names the two ways to give JukaHub AI, and only the
 // ones this device could actually take. It is what the person is told when a
 // translation is asked for with neither.
 func aiTranslateUnavailable() string {
+	key := aiProviderName() + " API key"
 	if offlineAISupported() {
-		return "Translation needs JukaHub's AI: add a Groq API key in Settings → General → Groq API key, or install Offline answers under Settings → Voice & AI."
+		return "Translation needs JukaHub's AI: add a " + key + " in Settings → General, or install Offline answers under Settings → Voice & AI."
 	}
-	return "Translation needs JukaHub's AI: add a Groq API key in Settings → General → Groq API key."
+	return "Translation needs JukaHub's AI: add a " + key + " in Settings → General."
 }
 
 // errAITranslateUnavailable is the error aiTranslateText answers when there is
@@ -190,12 +191,12 @@ func aiTranslateText(ctx context.Context, text, code string) (string, error) {
 		ctx = context.Background()
 	}
 	prompt := aiTranslatePrompt(text, code)
-	if key := strings.TrimSpace(groqAPIKey()); key != "" {
+	if key := strings.TrimSpace(aiKeyNow()); key != "" {
 		messages := []map[string]string{
 			{"role": "system", "content": aiTranslateSystemPrompt()},
 			{"role": "user", "content": prompt},
 		}
-		reply, err := chatGroqAskCtx(ctx, key, groqCandidatesFor(groqModel()), messages, nil)
+		reply, err := chatGroqAskCtx(ctx, key, aiModelsNow(), messages, nil)
 		if err != nil {
 			return "", err
 		}

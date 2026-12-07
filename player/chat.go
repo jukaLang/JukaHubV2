@@ -764,6 +764,43 @@ func chatRefreshName(c *Config) {
 // chatDisplayName returns the name the local user's messages are signed with:
 // the user's name (userName), or the device name followed by "'s user" when
 // none is set. Safe off the main thread: it never reads the config itself.
+// chatDeviceGroup is one handheld group worn as a tag in a chat name, with the
+// colour that tag is drawn in. The tag is plain text in the name (deviceChatRole
+// appends it), so the colour is what tells a Smart Pro from a Brick at a glance.
+type chatDeviceGroup struct {
+	color sdl.Color
+	// tags are the upper-case spellings accepted inside the brackets. The chip
+	// shows the spelling the name used, so "[TSP-S]" stays as it was written;
+	// the long forms are there because people type them into their own name.
+	tags []string
+}
+
+var chatDeviceGroups = []chatDeviceGroup{
+	{color: sdl.Color{R: 85, G: 216, B: 255, A: 255}, tags: []string{"TSP", "SMART PRO", "TRIMUI SMART PRO"}},               // Smart Pro
+	{color: sdl.Color{R: 72, G: 213, B: 151, A: 255}, tags: []string{"TSPS", "TSP-S", "SMART PRO S", "TRIMUI SMART PRO S"}}, // Smart Pro S
+	{color: sdl.Color{R: 255, G: 191, B: 105, A: 255}, tags: []string{"TB", "BRICK", "TRIMUI BRICK"}},                       // Brick
+	{color: sdl.Color{R: 173, G: 122, B: 255, A: 255}, tags: []string{"TBP", "BRICK PRO", "TRIMUI BRICK PRO"}},              // Brick Pro
+	{color: sdl.Color{R: 255, G: 138, B: 101, A: 255}, tags: []string{"TH", "HAMMER", "TRIMUI HAMMER"}},                     // Hammer
+}
+
+// chatGroupTagForName splits a display name into the name and a trailing device
+// group tag ("Alex [TSP]"). Matching ignores case and accepts the long forms.
+// ok is false for a name without a known tag.
+func chatGroupTagForName(name string) (base, tag string, color sdl.Color, ok bool) {
+	trimmed := strings.TrimSpace(name)
+	upper := strings.ToUpper(trimmed)
+	for _, group := range chatDeviceGroups {
+		for _, label := range group.tags {
+			suffix := "[" + label + "]"
+			if strings.HasSuffix(upper, suffix) {
+				base = strings.TrimSpace(trimmed[:len(trimmed)-len(suffix)])
+				return base, "[" + label + "]", group.color, true
+			}
+		}
+	}
+	return name, "", sdl.Color{}, false
+}
+
 // deviceChatRole is the chat role tag for this device, auto-assigned from the
 // handheld model. Empty on devices without a role.
 func deviceChatRole() string {

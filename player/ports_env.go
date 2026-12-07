@@ -344,14 +344,15 @@ func portEnsureControl(env []string) ([]string, string, string, []string) {
 
 // portBaseEnv is a port's environment: the firmware's (portFirmwareEnv) with,
 // on a TrimUI, what PortMaster needs and the firmware lacks
-// (portmaster_runtime.go).
-func portBaseEnv(config *Config) []string {
-	return pmRuntimeEnv(portFirmwareEnv(config))
+// (portmaster_runtime.go). script is the port being started, for the mapping
+// it has of its own; "" asks for JukaHub's own switches.
+func portBaseEnv(config *Config, script string) []string {
+	return pmRuntimeEnv(portFirmwareEnv(config, script))
 }
 
 // portFirmwareEnv is the firmware's environment for a port: screenChildEnv
 // without JukaHub's own variables, plus the audio pin and the udevadm guard.
-func portFirmwareEnv(config *Config) []string {
+func portFirmwareEnv(config *Config, script string) []string {
 	env := screenChildEnv(os.Environ())
 	out := make([]string, 0, len(env)+4)
 	for _, kv := range env {
@@ -364,7 +365,7 @@ func portFirmwareEnv(config *Config) []string {
 	// The audio pin replaces an inherited SDL_AUDIODRIVER / AUDIODEV instead
 	// of being appended after it: one value per key.
 	pin := map[string]string{}
-	for _, kv := range portLaunchEnv(config) {
+	for _, kv := range portLaunchEnv(config, script) {
 		if key, value, ok := strings.Cut(kv, "="); ok {
 			pin[key] = value
 		}
@@ -491,11 +492,11 @@ func portEnvOverrides() map[string]string {
 // app, which MainUI runs directly as an app, so it is always direct.
 func portBuildLaunchPlan(config *Config, script string, master bool) portLaunchPlan {
 	noWrap, noWrapWhy := portNoWrapLaunch(script)
-	plan := portLaunchPlan{Env: portBaseEnv(config), NoWrap: noWrap, NoWrapWhy: noWrapWhy}
+	plan := portLaunchPlan{Env: portBaseEnv(config, script), NoWrap: noWrap, NoWrapWhy: noWrapWhy}
 	if noWrap {
 		// Nothing of JukaHub's in the environment: a launch that checks for one
 		// (OldBits' lhbub) must see what the firmware's own Ports tab gives it.
-		plan.Env = portNativeEnv(config)
+		plan.Env = portNativeEnv(config, script)
 		plan.Notes = append(plan.Notes, noWrapWhy)
 	} else if !master {
 		// The port's own library folders first, as its script puts them before

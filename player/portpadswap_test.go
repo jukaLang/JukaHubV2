@@ -36,6 +36,33 @@ func TestSwapPadMappingLeavesAHalfMappedPad(t *testing.T) {
 	}
 }
 
+// A port's own pair (the in-game menu's Buttons card) wins over JukaHub's
+// switches, and an unset or junk value follows them.
+func TestGamePadSwapFor(t *testing.T) {
+	if ab, xy := gamePadSwapFor(gameOptions{}, true, false); !ab || xy {
+		t.Fatalf("no stored pair should follow JukaHub (true, false), got %v, %v", ab, xy)
+	}
+	if ab, xy := gamePadSwapFor(gameOptions{SwapAB: "off", SwapXY: "on"}, true, false); ab || !xy {
+		t.Fatalf("the port's own pair did not win: %v, %v", ab, xy)
+	}
+	if ab, xy := gamePadSwapFor(gameOptions{SwapAB: " YES ", SwapXY: "junk"}, false, true); !ab || !xy {
+		t.Fatalf("a stored on and a junk value read as %v, %v", ab, xy)
+	}
+	if got := normaliseGameSwap("nonsense"); got != "" {
+		t.Fatalf("junk normalised to %q", got)
+	}
+	if gameSwapValue(true) != "on" || gameSwapValue(false) != "off" {
+		t.Fatal("gameSwapValue does not write on/off")
+	}
+	opts := normaliseGameOptions(gameOptions{SwapAB: "ON", SwapXY: "off"})
+	if opts.SwapAB != "on" || opts.SwapXY != "off" || opts.empty() {
+		t.Fatalf("normaliseGameOptions lost the pair: %+v", opts)
+	}
+	if !(gameOptions{}).empty() {
+		t.Fatal("a game with no options is not empty")
+	}
+}
+
 func TestPortPadSwapEnvOnlyForLinuxAndOnlyWhenSwapped(t *testing.T) {
 	pad := "guid,Pad,a:b0,b:b1"
 	if env := portPadSwapEnvFor("windows", true, false, []string{pad}); env != nil {

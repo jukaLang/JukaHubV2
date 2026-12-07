@@ -92,7 +92,10 @@ func voicePrewarm(config *Config) {
 	voiceBoost.mu.Unlock()
 	voiceBoostHold(voiceBoostListen)
 	avail := freeMemoryMB()
-	key := strings.TrimSpace(groqAPIKey())
+	// Two keys: the answering provider's for the question, Groq's for the
+	// device voice and listening that follow it (aiproviders.go).
+	key := strings.TrimSpace(aiKeyNow())
+	speechKey := strings.TrimSpace(groqAPIKey())
 	online := IsOnline() || netReconnecting()
 	// A paused game's text-only question can use the smaller offline model.
 	// The memory check includes the game's resident process and speech model.
@@ -103,7 +106,7 @@ func voicePrewarm(config *Config) {
 	if (runningGameChildren.Load() == 0 || pausedGame) && orbAnswerChoice(key, online, offlineAIReady()) == "offline" {
 		llm = offlineAIPrewarm(avail, pausedGame)
 	}
-	if voiceDeviceVoiceLikely(config, key, online) {
+	if voiceDeviceVoiceLikely(config, speechKey, online) {
 		need := uint64(voiceSTTReserveMB + voicePiperWarmMB)
 		if llm && !llmLoaded {
 			_, model := offlineAIFiles()

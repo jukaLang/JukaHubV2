@@ -690,7 +690,7 @@ func setBuildSections() []setSection {
 	return []setSection{
 		{
 			ID: "general", Title: "General", Glyph: "settings",
-			Subtitle: "You, your Groq key, the weather and everyday basics",
+			Subtitle: "You, your AI provider and key, the weather and everyday basics",
 			Rows: []setRow{
 				{
 					ID: "name", Label: "Your name", Kind: setKindText, Field: "tspUsername",
@@ -733,10 +733,21 @@ func setBuildSections() []setSection {
 					SheetValue: func(*Config) string { return uiLanguageCode() },
 					SheetTitle: "Language",
 				},
-				// The key Juka AI, voice typing and voice commands need, with
-				// a sheet that takes it from the phone or the keyboard
-				// (groqkey_sheet.go). The stored key is never shown.
+				// Which service answers Juka AI (Groq, OpenAI, Claude, Gemini,
+				// Qwen, OpenRouter, DeepSeek, Mistral) and its key, with a sheet
+				// that takes the key from the phone or the keyboard
+				// (aiproviders.go, groqkey_sheet.go). The stored key is never
+				// shown.
+				aiProviderRow(),
 				groqKeyRow(),
+				{
+					// The release check near the top of General, where a new
+					// version is looked for; the System page keeps its own row
+					// with the channel and the download switches (upch.go).
+					ID: "generalUpdatesCheck", Label: "Check for updates", Kind: setKindAction,
+					Detail: func(*Config) string { return upchLastCheckLine() },
+					Open:   upchCheckNowFromSettings,
+				},
 				{
 					ID: "weather", Label: "Weather", Kind: setKindToggle,
 					Detail: func(c *Config) string {

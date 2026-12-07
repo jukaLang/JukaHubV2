@@ -696,10 +696,10 @@ const ps2ScreenTakenWindow = 4 * time.Second
 // after the core never drew (gamediag.go): a core that looked for its
 // resources folder on disk gets it at the next start (ps2_setup.go's
 // ResNeeded); a crash in the first half minute with JukaHub's speed hacks on
-// gets one accurate-timing retry first (ps2AccuratePrepare); then a renderer
-// that could not draw — or that the start crashed with, when its log names
-// nothing else — is replaced by the next one, or, chosen in Settings, named on
-// the card. ok is false for every other start. Reaper goroutine.
+// gets one accurate-timing retry first (ps2AccuratePrepare); a renderer that
+// could not draw — read before the resources folder, which holds only fonts and
+// the BIOS index — or that the start crashed with, when its log names nothing
+// else, is replaced by the next one, or, chosen in Settings, named on the card. ok is false for every other start. Reaper goroutine.
 func ps2AfterGame(game libraryGame, launcher, logPath string, crashSig, takenSig int) (issue launchIssue, ok bool) {
 	if ps2SoC() == "" || !ps2LauncherPlays(launcher, game.System) {
 		return launchIssue{}, false
@@ -721,17 +721,27 @@ func ps2AfterGame(game libraryGame, launcher, logPath string, crashSig, takenSig
 	if strings.TrimSpace(logPath) == "" && crashSig == 0 {
 		return launchIssue{}, false
 	}
-	if line := ps2LogLastLine(logPath, ps2ResourcesFailureLine); line != "" {
-		if issue, ok := ps2ResourcesAfterGame(core, line); ok {
-			return issue, true
+	// The renderer's failure comes first. A core RetroArch gave no graphics API
+	// draws nothing however long it runs, and the resources folder only holds
+	// the core's fonts and BIOS index: when a log names both, the renderer is
+	// what stopped the start (JH-CCTGN6 read a font probe as the cause of a
+	// start whose core had no GS at all, so the next start would have fetched
+	// the folder instead of the renderer). The folder is the answer only when
+	// the log names no renderer failure.
+	line, resources := ps2AfterGameLine(logPath)
+	if resources {
+		if line != "" {
+			if issue, ok := ps2ResourcesAfterGame(core, line); ok {
+				return issue, true
+			}
 		}
+		line = ""
 	}
 	// What JukaHub knows, in the card's words: RetroArch's own line about a
 	// driver it could not open, or the signal this start ended on. A GPU
 	// driver that falls over while the renderer starts leaves no line —
 	// RetroArch's last lines die with it — and none is ever made up for the
 	// card to quote as its log.
-	line := ps2VideoFailureIn(logPath)
 	rendererLine := line
 	quoted := ""
 	switch {
@@ -858,6 +868,17 @@ func ps2AfterGame(game libraryGame, launcher, logPath string, crashSig, takenSig
 		Title:  "ARMSX2 will draw with " + ps2RendererLabel(next) + " next time",
 		Detail: "ARMSX2 could not draw with " + ps2RendererLabel(current) + " here (" + quoted + "). JukaHub set its GS Renderer to " + next + " (" + optPath + "): start the game again.",
 	}, true
+}
+
+// ps2AfterGameLine is the log line ps2AfterGame reads for a start that never
+// got going: the renderer's failure, or, when the log names none, the core
+// looking for its resources folder on disk (resources: for
+// ps2ResourcesAfterGame). "" when the log says neither.
+func ps2AfterGameLine(logPath string) (line string, resources bool) {
+	if line = ps2VideoFailureIn(logPath); line != "" {
+		return line, false
+	}
+	return ps2LogLastLine(logPath, ps2ResourcesFailureLine), true
 }
 
 // ps2ResourcesAfterGame records that JukaHub's core, a build that carries its
@@ -1007,11 +1028,29 @@ func ps2VideoFailureLine(line string) bool {
 	return false
 }
 
-// ps2NullGSLine reports whether a log line is the core falling back to its
-// Null GS: "Frontend refused Vulkan HW context; falling back to Null GS."
+// ps2NullGSLine reports whether a log line is the core on its Null GS: the
+// fall back line ("Frontend refused Vulkan HW context; falling back to Null
+// GS."), or the device its Null GS names on the next one ("Null host device
+// (no graphics API)"). The core then keeps running with no picture and
+// nothing ends by itself, so a start like that is one that never drew however
+// long the player left it (JH-CCTGN6: a quit after 2m14s).
 func ps2NullGSLine(line string) bool {
 	l := strings.ToLower(line)
-	return strings.Contains(l, "null gs") && (strings.Contains(l, "fall") || strings.Contains(l, "refus"))
+	if strings.Contains(l, "null gs") && (strings.Contains(l, "fall") || strings.Contains(l, "refus")) {
+		return true
+	}
+	return strings.Contains(l, "null host device")
+}
+
+// ps2NullGSIn reports whether any of RetroArch's log lines is the core on its
+// Null GS (ps2NullGSLine).
+func ps2NullGSIn(lines []string) bool {
+	for _, line := range lines {
+		if ps2NullGSLine(line) {
+			return true
+		}
+	}
+	return false
 }
 
 // ps2ResourcesFailureLine reports whether a log line is the core failing to

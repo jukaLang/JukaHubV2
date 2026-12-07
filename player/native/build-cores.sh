@@ -182,6 +182,16 @@ case "${1:-}" in
     *) die "usage: build-cores.sh [list|groups]" ;;
 esac
 
+# The build installs packages in the root, adds Ubuntu's toolchain PPA to apt
+# and edits /usr, so it has to be root; .github/scripts/build-root.sh's
+# `build cores` runs it with in_root for that reason. Any other user stops
+# here, by name, instead of at apt's lock file in the first install (which is
+# how every group of the CI run before this check failed). `list` and `groups`
+# above need neither root nor the root.
+if [ "$(id -u)" != 0 ]; then
+    die "must run as root in the build root (build-root.sh build cores does that)"
+fi
+
 # version_le A B: A <= B for dotted version numbers.
 version_le() {
     [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)" = "$2" ]

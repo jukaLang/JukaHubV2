@@ -172,5 +172,6 @@ The context is a single short paragraph because the model's whole context is
 Typing works without a key whether or not device tools are on: a question no
 tool answers goes to this model. When the model is not installed the reply says to install it in
 **Settings → Voice & AI → Offline answers** (or add a Groq key), and the tab
-keeps its "Add a Groq API key" banner. Pictures and files still need Groq,
-because Groq's vision models read them.
+keeps its "Add a … API key" banner. Pictures and files still need a key whose
+provider can see (Groq, OpenAI, Claude, Gemini, Qwen, OpenRouter or Mistral;
+their vision models read them).

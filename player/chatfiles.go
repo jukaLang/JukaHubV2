@@ -630,7 +630,7 @@ func chatPickBegin(config *Config, tab chatTab) bool {
 		return false
 	}
 	if tab == chatTabAI && !chatHasGroqKey() {
-		showToast("Add your Groq API key to talk to Juka", ToastWarn())
+		showToast("Add your "+aiProviderName()+" API key to talk to Juka", ToastWarn())
 		return false
 	}
 	if chatStagedCount(tab) >= chatStageLimit(tab) {

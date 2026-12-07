@@ -561,6 +561,7 @@ stays on screen, dimmed, and a small menu opens over it:
 | Game switcher | Quits the game as Quit to JukaHub does (RetroArch writes its auto save), then opens the [Game switcher](#game-switcher) (only with Settings → Games & emulators → Game switcher on) |
 | Stopwatch / Timer | Once the [Stopwatch](#everyday-apps) or its countdown has been started: "Stopwatch 12:34.5" or "Timer 4:59 left", live; **A** starts or pauses it, **Right** takes a lap |
 | Quick settings | Brightness, volume, mute, Wi-Fi, Bluetooth, the stick lights, rumble and Power off without leaving the game, with CPU, temperature, memory and battery at the top (see below) |
+| Buttons | Swap A and B and X and Y for the port on screen: over a port the pair is saved for that port alone (its next start gets it in `SDL_GAMECONTROLLERCONFIG`); over an emulator it changes JukaHub's own switches. A port that reads the pad itself keeps its current buttons until it starts again |
 
 | Button | Action |
 |--------|--------|
@@ -1574,7 +1575,8 @@ handle, roles and last message.
 **A** on a message opens its actions: what its content offers (Enlarge, Files,
 Open link, Play…), then **Copy**, **Translate**, **Ask Juka**, **Save** and
 **Delete**. **Translate** asks JukaHub's AI for the message in JukaHub's own
-language — Groq with a Groq API key (Settings → General), the built-in offline
+language — the AI provider chosen in Settings → General with its key (Groq,
+OpenAI, Claude, Google Gemini, Qwen, OpenRouter, DeepSeek or Mistral), the built-in offline
 model with Offline answers installed — and shows it in a card over the history
 with **Copy** and **Close**; the D-pad scrolls a long translation.
 

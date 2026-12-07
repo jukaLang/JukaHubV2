@@ -7,3 +7,5 @@ package main
 
 // powerKeyStartDevices opens nothing.
 func powerKeyStartDevices() bool { return false }
+
+func powerKeyStockKeymonRunning() bool { return false }

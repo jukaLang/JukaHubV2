@@ -1943,8 +1943,9 @@ func trophyGateOpen(gate string) bool {
 		// Pairing goes through bluetoothctl (a cached lookup).
 		return btDevicesAvailable()
 	case "ai":
-		// Juka AI answers with the user's own Groq key.
-		return groqAPIKey() != ""
+		// Juka AI answers with the user's own key for the provider chosen in
+		// Settings (aiproviders.go).
+		return aiKeyNow() != ""
 	case "smarthome":
 		return appConfig != nil && currentSmartHomeSettings(appConfig).hasHA()
 	}

@@ -79,13 +79,62 @@ type gameOptions struct {
 	// a failure asks again instead (emupicker.go): starting a game over and
 	// over in the emulator that failed it is what this makes impossible.
 	FailedEmulator string `json:"failed_emulator,omitempty"`
+
+	// SwapAB and SwapXY are the face buttons this game's own launch gets:
+	// "on", "off", or "" for JukaHub's own switches (Settings → Games →
+	// Swap A and B / Swap X and Y). They exist for ports, which are separate
+	// programs reading the pad themselves: a port that shows A where B should
+	// be is fixed for that port alone, from the in-game menu's Buttons card
+	// (gamemenu_controls.go), and its next start gets the mapping in
+	// SDL_GAMECONTROLLERCONFIG (portpadswap.go).
+	SwapAB string `json:"swap_ab,omitempty"`
+	SwapXY string `json:"swap_xy,omitempty"`
+}
+
+// gameSwapValue is a face-button switch as the stored word ("on" or "off").
+func gameSwapValue(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
+}
+
+// normaliseGameSwap reads a stored face-button swap: "on" or "off", and
+// anything else (a typo, a value from another build) leaves the game on
+// JukaHub's own switches.
+func normaliseGameSwap(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "on", "1", "true", "yes":
+		return "on"
+	case "off", "0", "false", "no":
+		return "off"
+	}
+	return ""
+}
+
+// gameSwapOn is a stored swap as a switch: unset means def.
+func gameSwapOn(v string, def bool) bool {
+	switch normaliseGameSwap(v) {
+	case "on":
+		return true
+	case "off":
+		return false
+	}
+	return def
+}
+
+// gamePadSwapFor is the A/B and X/Y swap a game's launch gets: its own where it
+// has one, JukaHub's effective switches (effectiveFaceSwapAB, portpadswap.go)
+// where it has not. Pure.
+func gamePadSwapFor(o gameOptions, defAB, defXY bool) (bool, bool) {
+	return gameSwapOn(o.SwapAB, defAB), gameSwapOn(o.SwapXY, defXY)
 }
 
 func (o gameOptions) empty() bool {
 	return o.MaxFreqKHz <= 0 && strings.TrimSpace(o.Args) == "" &&
 		strings.TrimSpace(o.Env) == "" &&
 		o.CPUProfile == "" && o.VideoFilter == "" && o.Emulator == "" && o.LastEmulator == "" &&
-		o.FailedEmulator == ""
+		o.FailedEmulator == "" && o.SwapAB == "" && o.SwapXY == ""
 }
 
 // ── CPU profile per game ─────────────────────────────────────────────────
@@ -477,6 +526,8 @@ func normaliseGameOptions(o gameOptions) gameOptions {
 	o.Emulator = strings.TrimSpace(o.Emulator)
 	o.LastEmulator = strings.TrimSpace(o.LastEmulator)
 	o.FailedEmulator = strings.TrimSpace(o.FailedEmulator)
+	o.SwapAB = normaliseGameSwap(o.SwapAB)
+	o.SwapXY = normaliseGameSwap(o.SwapXY)
 	return o
 }
 

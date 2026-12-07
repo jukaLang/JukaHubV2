@@ -305,7 +305,7 @@ func pmRuntimeGate(master bool, retry func()) error {
 	}
 	online := IsOnline()
 	if !c.Done || (online && (time.Since(attempted) > pmRuntimeRetryAfter || (needPython && !pyTried))) {
-		pmRuntimeStart(portFirmwareEnv(appConfig), portMasterLauncher(portMasterSDRoot), master, online, retry)
+		pmRuntimeStart(portFirmwareEnv(appConfig, ""), portMasterLauncher(portMasterSDRoot), master, online, retry)
 		return errPortPreparing
 	}
 	if needPython {
@@ -508,7 +508,7 @@ func pmRuntimePrefetch() {
 	if !pmRuntimeApplies() || !IsOnline() || portMasterLauncher(portMasterSDRoot) == "" {
 		return
 	}
-	pmRuntimeStart(portFirmwareEnv(appConfig), portMasterLauncher(portMasterSDRoot), false, true, nil)
+	pmRuntimeStart(portFirmwareEnv(appConfig, ""), portMasterLauncher(portMasterSDRoot), false, true, nil)
 }
 
 // pmBashShimDir is a tmpfs folder whose `bash` runs good — a real bash the

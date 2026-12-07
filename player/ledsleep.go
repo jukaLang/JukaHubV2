@@ -67,6 +67,11 @@ const (
 // going off to it coming on again. Any goroutine.
 var ledSleepDark atomic.Bool
 
+// A stock-keymon press and JukaHub's own sleep can enter or leave the LED
+// sleep look from different goroutines. Serialize the snapshot and restore so
+// a second entry cannot replace the original brightness with its dark zero.
+var ledSleepTransition sync.Mutex
+
 // ledSleepNode is one brightness node of the rings and the value it held when
 // the sleep began, -1 when that could not be read.
 type ledSleepNode struct {
@@ -93,7 +98,9 @@ var ledSleepState struct {
 
 // ledSleepMarker is where a sleep notes the brightness it took from the
 // firmware's rings, for a run that ends before the wake.
-func ledSleepMarker() string { return filepath.Join(os.TempDir(), "jukahub-sleep-leds") }
+var ledSleepMarkerPath = filepath.Join(os.TempDir(), "jukahub-sleep-leds")
+
+func ledSleepMarker() string { return ledSleepMarkerPath }
 
 // ledSleepScaleNodes lists the rings' brightness nodes in dir: the scale node
 // of every writable zone, once each (ledAnimZones). The firmware ships them
@@ -118,9 +125,17 @@ func ledSleepScaleNodes(dir string) []string {
 
 // ledSleepEnter is the sleep's first step for the lights, right after the
 // backlight went off: from now on the LED loop paints the sleep's look, and
-// the firmware's rings are put out. Sleep goroutine.
-func ledSleepEnter() {
-	paths := ledSleepScaleNodes(ledAnimDir)
+// the firmware's rings are put out. The stock-keymon power-key path also
+// enters this look as soon as it parks the panel.
+func ledSleepEnter() { ledSleepEnterAt(ledAnimDir) }
+
+func ledSleepEnterAt(dir string) {
+	ledSleepTransition.Lock()
+	defer ledSleepTransition.Unlock()
+	if ledSleepDark.Load() {
+		return
+	}
+	paths := ledSleepScaleNodes(dir)
 	st := &ledAnimState
 	st.Lock()
 	nodes := make([]ledSleepNode, 0, len(paths))
@@ -130,12 +145,12 @@ func ledSleepEnter() {
 			// The loop has the rings: what they held before it is the look
 			// it keeps to give back.
 			for _, s := range st.scales {
-				if filepath.Join(ledAnimDir, s.file) == path {
+				if filepath.Join(dir, s.file) == path {
 					raw = s.saved
 				}
 			}
 		} else {
-			raw = ledAnimRead(ledAnimDir, filepath.Base(path))
+			raw = ledAnimRead(dir, filepath.Base(path))
 		}
 		n, err := strconv.Atoi(strings.TrimSpace(raw))
 		if err != nil {
@@ -266,8 +281,37 @@ func ledSleepTakenScale(path string) (string, bool) {
 // ledSleepWake gives the rings back as the sleep ends, right after the
 // backlight came on: the LED loop's next frame paints the awake look over
 // whatever the firmware's wake greeting wrote, or the firmware's rings get the
-// brightness the sleep took. Sleep goroutine (its deferred undo).
+// brightness the sleep took. JukaHub's own sleep calls this in its deferred
+// undo; a stock-keymon wake calls ledSleepWakeForPress instead.
 func ledSleepWake() {
+	ledSleepTransition.Lock()
+	defer ledSleepTransition.Unlock()
+	ledSleepWakeLocked()
+}
+
+// ledSleepWakeForPress refuses an older stock-keymon waiter's wake after a
+// newer power press or JukaHub sleep has taken over.
+func ledSleepWakeForPress(gen uint64) {
+	ledSleepTransition.Lock()
+	defer ledSleepTransition.Unlock()
+	if panelKeyPressDue(gen) {
+		ledSleepWakeLocked()
+	}
+}
+
+// A clock-based wake notice can trail a newer physical power press. Its LED
+// restore is allowed only when no stock-keymon press currently owns the dark
+// screen; the check and restore stay under the transition lock.
+func ledSleepWakeForNotice(gen uint64) {
+	ledSleepTransition.Lock()
+	defer ledSleepTransition.Unlock()
+	if panelKeyPressDue(gen) && panelKeyStockPending.Load() == 0 {
+		ledSleepWakeLocked()
+	}
+}
+
+// ledSleepWakeLocked restores the snapshot under ledSleepTransition.
+func ledSleepWakeLocked() {
 	if !ledSleepDark.Swap(false) {
 		return
 	}

@@ -321,9 +321,8 @@ func aiRedactWith(text string, secrets []string) string {
 // credentials, decrypted where they are stored encrypted.
 func aiStoredSecrets() []string {
 	var out []string
-	if k := strings.TrimSpace(groqAPIKey()); k != "" {
-		out = append(out, k)
-	}
+	// Every provider's key, whichever one answers: a secret is a secret.
+	out = append(out, aiAllKeys()...)
 	return append(out, aiStoredSecretsOf(appConfig)...)
 }
 

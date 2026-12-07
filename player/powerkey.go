@@ -8,23 +8,27 @@ package main
 // firmware and a running game still get every event, and the gamepad's own
 // device is never opened at all. That is what lets the key work on Home, on
 // every JukaHub screen and while a game, emulator or port owns the screen.
+// On stock TrimUI firmware, /usr/trimui/bin/keymon reads that same PMIC node
+// and controls the LCD and suspend itself. JukaHub leaves each physical press
+// to it, so one press never starts two independent sleeps.
 //
-// What a press does (Settings → Power & battery → Power button):
+// Without stock keymon, what a press does (Settings → Power & battery → Power
+// button):
 //   - Sleep (the default): a short press sleeps the device (sleepNow,
 //     powersleep.go), game paused and all;
 //   - Exit card: a short press opens Home's "Exit JukaHub?" card
 //     (home_power.go) instead;
 //   - Nothing: JukaHub leaves the key to the firmware entirely.
 //
-// A long press (powerKeyLongPress) on Home or any JukaHub screen opens the
-// Exit card in both Sleep and Exit-card modes. While a game owns the screen a
-// long press does nothing in JukaHub: the firmware's own long press (its
+// Without stock keymon, a long press (powerKeyLongPress) on Home or any
+// JukaHub screen opens the Exit card in both Sleep and Exit-card modes. While
+// a game owns the screen, a long press does nothing in JukaHub: the firmware's
+// own long press (its
 // force-quit, then the PMIC's hard power-off) is left exactly as it was, and
 // JukaHub cannot draw a card over a running game anyway.
 //
-// Double handling. On some firmwares the stock daemon (keymon) suspends the
-// device on the power key by itself (wake_resume.go was written for exactly
-// that). JukaHub must not sleep a second time on top of it, so:
+// Other firmware handlers may sleep on the key without the verified stock
+// keymon executable. JukaHub still guards against a second sleep there:
 //   - a short press is acted on only after powerKeyFirmwareWait; if the
 //     device slept in that time (CLOCK_BOOTTIME ran ahead of CLOCK_MONOTONIC,
 //     or the RTC did on a kernel that adds no suspend to BOOTTIME:
@@ -46,6 +50,7 @@ package main
 // Settings row is hidden.
 
 import (
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -109,6 +114,12 @@ var (
 	// powerKeyFirmwareSleeps is set once the firmware was seen sleeping the
 	// device on the key itself; JukaHub then only swallows the wake press.
 	powerKeyFirmwareSleeps atomic.Bool
+	// powerKeyStockOwnerNoted logs once when the stock keymon is found on the
+	// same PMIC event device as this watcher.
+	powerKeyStockOwnerNoted atomic.Bool
+	// powerKeyStockOwnerLive is a once-a-second UI snapshot. The key-down path
+	// checks /proc afresh so a daemon restart cannot race ownership.
+	powerKeyStockOwnerLive atomic.Bool
 	// powerKeyCardRequested asks the main loop to open the Exit card.
 	powerKeyCardRequested atomic.Bool
 	// powerMonoBase is the reference for the monotonic stamps below; Go's
@@ -164,6 +175,9 @@ func powerButtonSettingsRow() setRow {
 		ID: powerButtonKey, Label: "Power button", Kind: setKindChoice,
 		Visible: func(*Config) bool { return powerKeyWatcherLive() },
 		Detail: func(c *Config) string {
+			if powerKeyStockOwnerLive.Load() {
+				return "The stock firmware controls this button and sleeps the device"
+			}
 			switch powerKeyModeFor(c) {
 			case powerKeyExitCard:
 				return "A press asks to exit JukaHub"
@@ -175,6 +189,7 @@ func powerButtonSettingsRow() setRow {
 			}
 			return "A press sleeps, even in a game; hold it to exit"
 		},
+		Disabled: func(*Config) bool { return powerKeyStockOwnerLive.Load() },
 		Options: func(*Config) []setOption {
 			out := make([]setOption, 0, len(powerKeyModes))
 			for _, m := range powerKeyModes {
@@ -183,6 +198,9 @@ func powerButtonSettingsRow() setRow {
 			return out
 		},
 		Current: func(c *Config) int {
+			if powerKeyStockOwnerLive.Load() {
+				return -1 // show Value instead of a JukaHub choice the firmware ignores
+			}
 			mode := powerKeyModeFor(c)
 			for i, m := range powerKeyModes {
 				if m.mode == mode {
@@ -192,6 +210,9 @@ func powerButtonSettingsRow() setRow {
 			return 0
 		},
 		Value: func(c *Config) string {
+			if powerKeyStockOwnerLive.Load() {
+				return "Firmware sleep"
+			}
 			mode := powerKeyModeFor(c)
 			for _, m := range powerKeyModes {
 				if m.mode == mode {
@@ -201,7 +222,7 @@ func powerButtonSettingsRow() setRow {
 			return ""
 		},
 		Choose: func(c *Config, value string) {
-			if c == nil {
+			if c == nil || powerKeyStockKeymonRunning() {
 				return
 			}
 			if c.Variables.Custom == nil {
@@ -221,20 +242,36 @@ func powerButtonSettingsRow() setRow {
 
 // ── The panel gate on a power press ─────────────────────────────────────
 //
-// A firmware that sleeps on the key itself (the stock keymon path above) gives
-// JukaHub no /sys/power/state call to park the GLES panel around. Parking on
-// every Sleep-mode press, not only after powerKeyFirmwareSleeps has been
-// learned, covers the first press after a reboot too; a press that does not
-// sleep opens the gate again by its timer. panelpaint.go owns the gate itself.
+// A firmware that sleeps on the key itself gives JukaHub no /sys/power/state
+// call to park the GLES panel around. Stock keymon raises system_suspend when
+// it turns the LCD off and removes it after restoring the LCD, so its press
+// parks the gate through that interval. Other firmwares get the short timer.
+// panelpaint.go owns the gate itself.
 
-// panelKeyPressGen separates a later press's resume timer from an earlier
-// one: only the newest park's timer may let the panel draw again.
+// panelKeyPressGen separates a later press's resume from an earlier one: only
+// the newest press may let the panel draw again.
 var panelKeyPressGen atomic.Uint64
+
+// A stock-keymon press owns the screen until its release and panel restore
+// have finished. The independent wake watcher must not reopen a new press's
+// gate just because it noticed the previous suspend a little late.
+var panelKeyStockPending atomic.Uint64
 
 // panelKeyPressHold is how long a press's park waits for the device to go
 // down before it lets the panel draw again. A variable so a test does not
 // have to sit through the real delay.
 var panelKeyPressHold = powerKeyFirmwareWait + 500*time.Millisecond
+
+// Stock keymon raises /tmp/system_suspend on the key's release, after it
+// switches the LCD off. Give that write a moment to land before deciding the
+// press did not sleep. It removes the flag only after restoring the panel,
+// including after a refused suspend.
+var panelKeyFirmwareReleaseGrace = 500 * time.Millisecond
+
+const (
+	panelKeyFirmwarePoll    = 100 * time.Millisecond
+	panelKeyFirmwareMaxHold = 30 * time.Second
+)
 
 // panelKeyParkForPowerKey parks for a press that may sleep the device. The
 // device may go down before the timer runs; timers do not count suspended
@@ -242,13 +279,84 @@ var panelKeyPressHold = powerKeyFirmwareWait + 500*time.Millisecond
 // card opens at powerKeyLongPress (1.5 s), after this 1.4 s resume.
 func panelKeyParkForPowerKey() {
 	gen := panelKeyPressGen.Add(1)
-	panelPaintPark("the power key")
+	panelKeyParkForPowerKeyGen(gen)
+}
+
+func panelKeyParkForPowerKeyGen(gen uint64) {
+	if !panelKeyPressDue(gen) {
+		return
+	}
+	panelPaintClaimPark("the power key")
+	panelKeyWatchPowerKeyGen(gen)
+}
+
+func panelKeyWatchPowerKeyGen(gen uint64) {
+	panelPaintWaitPark()
 	time.AfterFunc(panelKeyPressHold, func() {
 		if !panelKeyPressDue(gen) {
 			return // a newer press owns the gate, or a sleep's wake does
 		}
-		panelPaintResume("the power press did not sleep")
+		panelPaintResumeForPress(gen, "the power press did not sleep")
 	})
+}
+
+// panelKeyParkForStockKeymon keeps JukaHub's GLES frames out of keymon's
+// suspend. The firmware raises its flag on release, so the grace starts then,
+// not on key-down. The gate stays parked until keymon has restored the LCD
+// and lowered the flag, even if it delayed or refused the kernel suspend.
+func panelKeyParkForStockKeymon(gen uint64, released <-chan struct{}) {
+	if !panelKeyPressDue(gen) {
+		return
+	}
+	panelPaintClaimPark("the power key")
+	panelKeyWatchStockKeymon(gen, released)
+}
+
+func panelKeyWatchStockKeymon(gen uint64, released <-chan struct{}) {
+	panelPaintWaitPark()
+	select {
+	case <-released:
+	case <-time.After(panelKeyFirmwareMaxHold):
+		logWarn("sleep", "the power key's release was not seen; checking the firmware's suspend state")
+	}
+	time.Sleep(panelKeyFirmwareReleaseGrace)
+	panelKeyResumeAfterFirmware(gen, "stock keymon restored the panel", true)
+}
+
+// panelKeyFirmwareFlagUp reports that the stock firmware is still handling
+// the display or suspend. The keymon removes this flag only after its panel
+// restore; JukaHub also uses it for its own suspend, whose wake owns the gate.
+func panelKeyFirmwareFlagUp() bool {
+	_, err := os.Lstat(powerInputParkFlag)
+	return err == nil
+}
+
+// panelKeyResumeAfterFirmware waits for keymon's display/input restore before
+// drawing again. A newer press or a JukaHub sleep takes the gate away. A flag
+// still up means the firmware has not finished restoring its panel and input.
+func panelKeyResumeAfterFirmware(gen uint64, why string, stockWaiter bool) {
+	if stockWaiter {
+		defer panelKeyStockPending.CompareAndSwap(gen, 0)
+	}
+	deadline := time.Now().Add(panelKeyFirmwareMaxHold)
+	warned := false
+	for panelKeyPressDue(gen) && panelKeyFirmwareFlagUp() {
+		if !warned && time.Now().After(deadline) {
+			logWarn("sleep", "the firmware's suspend flag stayed up for %s; still waiting for the panel and input to return", panelKeyFirmwareMaxHold)
+			warned = true
+		}
+		ledSleepKeepDark(true)
+		time.Sleep(panelKeyFirmwarePoll)
+	}
+	if panelKeyPressDue(gen) {
+		if stockWaiter {
+			ledSleepWakeForPress(gen)
+			panelPaintResumeForPress(gen, why)
+		} else {
+			ledSleepWakeForNotice(gen)
+			panelPaintResumeForNotice(gen, why)
+		}
+	}
 }
 
 // panelKeyPressDue reports whether this press still owns the gate and no sleep
@@ -267,6 +375,8 @@ var powerKey struct {
 	gen       uint64
 	swallow   bool // this press was the wake press
 	longFired bool
+	firmware  bool          // stock keymon owned this press from key-down
+	release   chan struct{} // closed at key-up for the stock keymon panel gate
 	// press is the time-asleep clocks (BOOTTIME and the RTC,
 	// powerSleepReadClocks) read when the press came.
 	press powerSleepClocks
@@ -301,7 +411,12 @@ func powerKeySleptSure(before, after powerSleepClocks, least time.Duration) bool
 // powerKeyEdge feeds one press (down) or release from a device reader.
 func powerKeyEdge(down bool) {
 	now := powerSleepReadClocks()
+	// The stock TrimUI keymon reads the same PMIC event device and toggles the
+	// LCD on release. Choose one owner at key-down; a kernel suspend refusal
+	// cannot be used to learn ownership after keymon has blanked the screen.
+	firmware := down && (powerKeyStockKeymonRunning() || panelKeyStockPending.Load() != 0 || panelKeyFirmwareFlagUp())
 	if down {
+		powerKeyStockOwnerLive.Store(firmware)
 		powerKeyLastDown.Store(int64(now.mono))
 	}
 	powerKey.mu.Lock()
@@ -313,7 +428,14 @@ func powerKeyEdge(down bool) {
 		powerKey.down = true
 		powerKey.gen++
 		gen := powerKey.gen
+		panelGen := panelKeyPressGen.Add(1)
 		powerKey.longFired = false
+		powerKey.firmware = firmware
+		powerKey.release = nil
+		if firmware {
+			powerKey.release = make(chan struct{})
+		}
+		release := powerKey.release
 		// A press that follows a suspend is the wake press, whoever slept
 		// the device. Its panel gate is opened below, and it must not park a
 		// panel that is about to draw the lock screen.
@@ -327,7 +449,7 @@ func powerKeyEdge(down bool) {
 			// screen-off sleep is the wake; any other press is not acted on.
 			powerSleepWakeFromPress()
 			swallow = true
-		case quickMusicDarkPress():
+		case !firmware && quickMusicDarkPress():
 			// The screen is dark for music (quickresume.go): this press
 			// lights it, at once.
 			swallow = true
@@ -345,26 +467,50 @@ func powerKeyEdge(down bool) {
 		powerKey.swallow = swallow
 		powerKey.press = now
 		powerKey.last, powerKey.lastOK = now, true
+		// Every distinct stock-keymon press can change the LCD, including a
+		// quick second press inside the generic wake guard. Claim the gate even
+		// while a game has the screen: it may hand control back before keymon
+		// finishes. Other firmware keeps the older Sleep-mode guard.
+		stockPress := firmware && !powerSleepActive()
+		park := stockPress || (!firmware && !woke && !swallow && powerKeyModeNow() == powerKeySleep &&
+			!powerSleepActive() && !nextuiPakOwnsPowerKey() && !gameScreenSuspended())
+		if stockPress {
+			panelKeyStockPending.Store(panelGen)
+		}
+		if park {
+			panelPaintClaimPark("the power key")
+		}
 		powerKey.mu.Unlock()
-		if woke {
+		if woke && !firmware {
 			panelPaintWakePress()
 		}
 		if swallow {
 			logDebug("power", "power key: wake press swallowed")
-			return
+			if !stockPress {
+				return
+			}
+		}
+		if firmware && !powerKeyStockOwnerNoted.Swap(true) {
+			logInfo("power", "stock keymon owns the power button; JukaHub leaves physical presses to it")
 		}
 		// A Sleep-mode press may be the firmware's own suspend, and JukaHub
 		// never reaches /sys/power/state for it: park now, while the firmware
 		// is still deciding, or the suspend can land under a Present. This is
 		// true of the first press after a reboot too, not only after the
 		// firmware's handling has been learned. A JukaHub sleep parks the
-		// same gate on its way down, and a press that does not sleep opens it
-		// again by its timer (panelpaint.go, panelKeyParkForPowerKey).
-		if !woke && powerKeyModeNow() == powerKeySleep &&
-			!powerSleepActive() && !nextuiPakOwnsPowerKey() && !gameScreenSuspended() {
-			go panelKeyParkForPowerKey()
+		// same gate on its way down. Stock keymon's flag, or the fallback
+		// timer on other firmware, opens it again (panelpaint.go).
+		if stockPress {
+			// The stock firmware also blanks a game's screen. Even when the
+			// previous press was a wake, its LED loop follows this press.
+			ledSleepEnter()
+			go panelKeyWatchStockKeymon(panelGen, release)
+		} else if park {
+			go panelKeyWatchPowerKeyGen(panelGen)
 		}
-		time.AfterFunc(powerKeyLongPress, func() { powerKeyLongDue(gen) })
+		if !firmware {
+			time.AfterFunc(powerKeyLongPress, func() { powerKeyLongDue(gen) })
+		}
 		return
 	}
 	if !powerKey.down {
@@ -372,9 +518,14 @@ func powerKeyEdge(down bool) {
 		return
 	}
 	powerKey.down = false
-	act := !powerKey.swallow && !powerKey.longFired
+	act := !powerKey.swallow && !powerKey.longFired && !powerKey.firmware
 	gen, press := powerKey.gen, powerKey.press
+	release := powerKey.release
+	powerKey.release = nil
 	powerKey.mu.Unlock()
+	if release != nil {
+		close(release)
+	}
 	if act {
 		go powerKeyShortPress(gen, press)
 	}
@@ -383,13 +534,13 @@ func powerKeyEdge(down bool) {
 // powerKeyLongDue fires powerKeyLongPress after a press that is still held.
 func powerKeyLongDue(gen uint64) {
 	powerKey.mu.Lock()
-	if !powerKey.down || powerKey.gen != gen || powerKey.swallow {
+	if !powerKey.down || powerKey.gen != gen || powerKey.swallow || powerKey.firmware {
 		powerKey.mu.Unlock()
 		return
 	}
 	powerKey.longFired = true
 	powerKey.mu.Unlock()
-	if powerKeyModeNow() == powerKeyNothing || gameScreenSuspended() || powerSleepActive() || nextuiPakOwnsPowerKey() {
+	if powerKeyModeNow() == powerKeyNothing || powerKeyStockKeymonRunning() || gameScreenSuspended() || powerSleepActive() || nextuiPakOwnsPowerKey() {
 		return
 	}
 	// "Ask before power off" Off: the hold powers off, no card (power_options.go).
@@ -408,6 +559,11 @@ func powerKeyShortPress(gen uint64, press powerSleepClocks) {
 	if mode == powerKeyNothing {
 		return
 	}
+	// A stock keymon that started after this press's key-down can still see
+	// its release. Firmware ownership always wins over a delayed JukaHub action.
+	if powerKeyStockKeymonRunning() || panelKeyStockPending.Load() != 0 || panelKeyFirmwareFlagUp() {
+		return
+	}
 	// A NextUI pak game: minarch sleeps and powers off on the key itself
 	// (nextui.go). Asked before the firmware wait, so its sleep is not
 	// learned as the firmware's for the rest of the session.
@@ -422,6 +578,9 @@ func powerKeyShortPress(gen uint64, press powerSleepClocks) {
 	newer := powerKey.gen != gen
 	powerKey.mu.Unlock()
 	if newer {
+		return
+	}
+	if powerKeyStockKeymonRunning() || panelKeyStockPending.Load() != 0 || panelKeyFirmwareFlagUp() {
 		return
 	}
 	after := powerSleepReadClocks()
@@ -511,6 +670,7 @@ func powerKeyTick(config *Config, parked bool) {
 	if now.Sub(powerKeyTickAt) >= time.Second {
 		powerKeyTickAt = now
 		powerKeyNoteConfig(config)
+		powerKeyStockOwnerLive.Store(powerKeyStockKeymonRunning())
 		if at := powerSleepNextAlarmAt(now); at.IsZero() {
 			powerSleepNextAlarm.Store(0)
 		} else {

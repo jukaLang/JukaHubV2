@@ -330,7 +330,7 @@ func voiceScreenTakeQuestion(c *Config, text string) bool {
 	if voiceShortcutMatch(voiceShortcutsLoad(c), in.Heard, near) >= 0 {
 		return false
 	}
-	if orbAnswerChoice(groqAPIKey(), IsOnline() || netReconnecting(), offlineAIReady()) == "" {
+	if orbAnswerChoice(aiKeyNow(), IsOnline() || netReconnecting(), offlineAIReady()) == "" {
 		return false
 	}
 	logDebug("voice", "orb: a question about the screen")

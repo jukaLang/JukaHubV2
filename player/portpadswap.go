@@ -27,12 +27,20 @@ import (
 )
 
 // portPadSwapEnv returns SDL_GAMECONTROLLERCONFIG for a launch, when this
-// shell's A/B or X/Y swap is on. Main thread (it asks SDL for the pads).
-func portPadSwapEnv(config *Config) []string {
+// shell's A/B or X/Y swap is on — or when the port script being launched has a
+// mapping of its own (gameoptions.go's swap_ab / swap_xy, written by the
+// in-game menu's Buttons card, gamemenu_controls.go): that port's pair wins
+// over the shell's switches, so one mixed-up port is fixed without changing
+// every other one. script "" asks for the shell's own. Main thread (it asks
+// SDL for the pads).
+func portPadSwapEnv(config *Config, script string) []string {
 	if config == nil || runtime.GOOS != "linux" {
 		return nil
 	}
 	swapAB, swapXY := effectiveFaceSwapAB(config), effectiveFaceSwapXY(config)
+	if strings.TrimSpace(script) != "" {
+		swapAB, swapXY = gamePadSwapFor(gameOptionsFor(script), swapAB, swapXY)
+	}
 	if !swapAB && !swapXY {
 		return nil
 	}

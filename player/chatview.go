@@ -864,13 +864,13 @@ func chatCommunityMemberCount() int {
 
 // ── Banner ───────────────────────────────────────────────────────────────
 
-// chatHasGroqKey reports whether a Groq key is configured, without decrypting
-// it on every frame.
+// chatHasGroqKey reports whether the answering provider's key is configured,
+// without decrypting it on every frame (the snapshot carries it).
 func chatHasGroqKey() bool {
 	if c := chatCredsNow(); c.valid {
 		return c.groqKey != ""
 	}
-	return chatRawGroqKey(appConfig) != ""
+	return aiKeyNow() != ""
 }
 
 // chatCurrentBanner is the banner a tab shows, if any.
@@ -904,7 +904,7 @@ func chatCurrentBanner(tab chatTab) chatBanner {
 		}
 	case chatTabAI:
 		if !chatHasGroqKey() {
-			return chatBanner{show: true, icon: "key", text: "Add a Groq API key to talk to Juka", button: "Add key", action: chatBannerAddKey}
+			return chatBanner{show: true, icon: "key", text: "Add a " + aiProviderName() + " API key to talk to Juka", button: "Add key", action: chatBannerAddKey}
 		}
 		if !online {
 			n := chatPendingCount(chatTabAI)
@@ -1362,6 +1362,46 @@ func chatResolveAnchor(view *chatTabView, it chatItem, list sdl.Rect) {
 	view.anchorMode = chatAnchorNone
 }
 
+// chatDrawSenderName draws a sender's name, rendering a trailing device group
+// tag ("Alex [TSP]") as a chip in that group's colour instead of one more word
+// in the name. It returns the width used — the name, the gap and the chip — so
+// the clock drawn beside it lands in the same place whether or not the sender
+// has a tag. maxW caps the whole name; 0 means no cap.
+func chatDrawSenderName(renderer *sdl.Renderer, config *Config, font *ttf.Font, name string, color sdl.Color, x, y, maxW int32) int32 {
+	if font == nil {
+		return 0
+	}
+	base, tag, tagCol, ok := chatGroupTagForName(name)
+	if !ok {
+		text := sanitizeCached(font, name)
+		if maxW > 0 {
+			text = ellipsize(font, text, maxW)
+		}
+		w, _ := drawTextRun(renderer, config, font, text, color, x, y)
+		return w
+	}
+	tagW, _ := measureText(font, tag)
+	chipW := tagW + chatPx(12)
+	chipH := int32(font.Height()) + chatPx(2)
+	gap := chatPx(6)
+	var used int32
+	if base != "" {
+		baseText := sanitizeCached(font, base)
+		if maxW > 0 {
+			baseText = ellipsize(font, baseText, max32(chatPx(20), maxW-chipW-gap))
+		}
+		bw, _ := drawTextRun(renderer, config, font, baseText, color, x, y)
+		if bw > 0 {
+			used = bw + gap
+		}
+	}
+	chipX := x + used
+	chipY := y - (chipH-int32(font.Height()))/2
+	chatFillRound(renderer, sdl.Rect{X: chipX, Y: chipY, W: chipW, H: chipH}, chipH/2, WithAlpha(tagCol, 40))
+	drawTextRun(renderer, config, font, sanitizeCached(font, tag), tagCol, chipX+chatPx(6), y)
+	return used + chipW
+}
+
 // chatBubbleColors is a bubble's fill and edge.
 func chatBubbleColors(own, ai, pending, failed bool) (sdl.Color, sdl.Color) {
 	accent := glassAccent()
@@ -1444,9 +1484,7 @@ func chatDrawMessage(renderer *sdl.Renderer, config *Config, fonts chatFonts, m 
 				nameCol = glassAccent()
 			}
 			maxName := max32(chatPx(40), list.X+list.W-bx-chatPx(80))
-			name := ellipsize(fonts.meta, sanitizeCached(fonts.meta, msg.Sender), maxName)
-			nw, _ := measureText(fonts.meta, name)
-			drawTextRun(renderer, config, fonts.meta, name, nameCol, bx+chatPx(4), hy)
+			nw := chatDrawSenderName(renderer, config, fonts.meta, msg.Sender, nameCol, bx+chatPx(4), hy, maxName)
 			nameHit = chatClipRect(sdl.Rect{X: bx + chatPx(4), Y: hy, W: nw, H: m.metaH}, list)
 			chatText(renderer, config, fonts.meta, l.clock, ColorTextTertiary(), bx+chatPx(4)+nw+chatPx(8), hy)
 		}
@@ -1683,10 +1721,11 @@ func chatDrawIntro(renderer *sdl.Renderer, config *Config, fonts chatFonts, list
 func chatIntroText(tab chatTab) (string, string) {
 	switch tab {
 	case chatTabAI:
+		name := aiProviderName()
 		if aiToolsOn() {
-			return "Juka AI", "Juka checks this device to answer; what it finds goes to Groq with your question."
+			return "Juka AI", "Juka checks this device to answer; what it finds goes to " + name + " with your question."
 		}
-		return "Juka AI", "Answers come from Groq. Juka only sees this conversation."
+		return "Juka AI", "Answers come from " + name + ". Juka only sees this conversation."
 	case chatTabSaved:
 		return "Saved", "Notes, links and files for yourself. Only this device sees them."
 	}

@@ -30,6 +30,38 @@ const (
 	portMasterInstallSize = "about 24 MB"
 )
 
+// portOnScreen is the port on screen and the script it started from: the
+// in-game menu's Buttons card writes that port's own face-button mapping for
+// its next start (gamemenu_controls.go). Empty when no port runs.
+var portOnScreen struct {
+	mu     sync.Mutex
+	script string
+}
+
+// portOnScreenSet records the port on screen.
+func portOnScreenSet(script string) {
+	portOnScreen.mu.Lock()
+	portOnScreen.script = script
+	portOnScreen.mu.Unlock()
+}
+
+// portOnScreenClear forgets script when it is still the one on screen, so a
+// port that ends after the next one started leaves its record alone.
+func portOnScreenClear(script string) {
+	portOnScreen.mu.Lock()
+	if portOnScreen.script == script {
+		portOnScreen.script = ""
+	}
+	portOnScreen.mu.Unlock()
+}
+
+// portOnScreenScript is the script of the port on screen, "" when none is.
+func portOnScreenScript() string {
+	portOnScreen.mu.Lock()
+	defer portOnScreen.mu.Unlock()
+	return portOnScreen.script
+}
+
 var (
 	// portMasterInstallURL is the official TrimUI package from the PortMaster
 	// GUI releases. The "latest" path always resolves to the current release.
@@ -1038,6 +1070,9 @@ func startPortScript(name, path string) error {
 		return fmt.Errorf("could not launch %s", name)
 	}
 	noteGameChildStarted(cmd)
+	// The in-game menu's Buttons card writes this port's own A/B and X/Y
+	// (gamemenu_controls.go); the record ends with the port.
+	portOnScreenSet(path)
 	// The OldBits Hub installs and removes games while it runs: the games it
 	// had are remembered now, so its exit can name the change (oldbits_games.go).
 	oldBitsNoteHubLaunch(path)
@@ -1109,6 +1144,7 @@ func startPortScript(name, path string) error {
 		// says so once (prelaunch.go): that message is what stops a freeze
 		// being read as the hub having been slow.
 		portLaunchEnded(name)
+		portOnScreenClear(path)
 		if !master {
 			gameLaunchLogEnd(game, waitErr, time.Since(launchedAt), stopped)
 		}
@@ -1156,14 +1192,15 @@ func portCompatIgnored(config *Config) bool {
 //	portAudioDevice      optional, passed as SDL_AUDIODEV
 //
 // The pads' SDL mapping goes with it: a port that uses SDL2 gets A/B and X/Y
-// the way JukaHub's own screens have them (portpadswap.go), instead of the
-// firmware's mirrored report of the face buttons.
-func portLaunchEnv(config *Config) []string {
+// the way JukaHub's own screens have them (portpadswap.go) — or the way that
+// port was given in the in-game menu's Buttons card, which wins for its own
+// next start — instead of the firmware's mirrored report of the face buttons.
+func portLaunchEnv(config *Config, script string) []string {
 	if config == nil {
 		return portAudioEnvFor(runtime.GOOS, nil)
 	}
 	env := portAudioEnvFor(runtime.GOOS, config.Variables.Custom)
-	return append(env, portPadSwapEnv(config)...)
+	return append(env, portPadSwapEnv(config, script)...)
 }
 
 // portAudioEnvFor is the pure form, so the policy is testable on any host.

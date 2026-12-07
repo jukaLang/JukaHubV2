@@ -177,7 +177,7 @@ func pstoreEnqueueWith(e mcCatalogEntry, openPM bool) error {
 		return errors.New("connect to Wi-Fi — PortMaster and the port download first")
 	}
 	pstoreAddJob(&pstoreJob{key: strings.ToLower(e.Zip), name: name, entry: e, store: true, openPM: openPM,
-		mode: pstoreInstallerMode(), env: portBaseEnv(appConfig)})
+		mode: pstoreInstallerMode(), env: portBaseEnv(appConfig, "")})
 	return nil
 }
 
@@ -215,7 +215,7 @@ func portsInstallZip(req portsInstallRequest) {
 	pstoreAddJob(&pstoreJob{
 		key: strings.ToLower(filepath.Base(req.Zip)), name: name, zip: req.Zip,
 		openPM: req.OpenPortMaster, keep: req.Keep, done: req.Done,
-		mode: pstoreInstallerMode(), env: portBaseEnv(appConfig),
+		mode: pstoreInstallerMode(), env: portBaseEnv(appConfig, ""),
 	})
 }
 

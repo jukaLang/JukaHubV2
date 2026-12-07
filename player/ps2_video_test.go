@@ -40,3 +40,43 @@ func TestPs2LogProbeBeforeTheGameDoesNotCount(t *testing.T) {
 		t.Error("the Null GS fall back did not count")
 	}
 }
+
+// A core that ended on its Null GS had no graphics API at all: the fall-back
+// attempt at a context above it in the same log is not "this build needs
+// desktop OpenGL", and the renderer — not the resources folder — is what the
+// start card has to name. JH-CCTGN6: ARMSX2, a Vulkan core, ran 2m14s on a
+// black screen, was called a desktop OpenGL build, was blacklisted for that,
+// and the card sent the player to fetch the resources folder.
+func TestPs2NullHostDeviceIsNotADesktopGLBuild(t *testing.T) {
+	lines := []string{
+		"[INFO] [Video]: Requesting OpenGL context, but RetroArch is compiled against OpenGLES.",
+		"[libretro INFO] Font resource 'promptfont.otf' is missing, continuing without it.",
+		"[libretro INFO] None Graphics Driver Info:",
+		"[libretro INFO] Null host device (no graphics API)",
+		"[libretro INFO] EE ARM64: Entering recompiled code (pc=0xBFC00000)",
+	}
+	if !ps2NullGSLine(lines[3]) || !ps2NullGSIn(lines) {
+		t.Fatal("the Null GS device line was not read as the core with no graphics API")
+	}
+	if issue, ok := gameDiagGPULogIssue(lines); ok {
+		t.Fatalf("a core on its Null GS was called a desktop OpenGL build: %+v", issue)
+	}
+	// Without that line the same refusal is still the desktop OpenGL finding.
+	if _, ok := gameDiagGPULogIssue(lines[:2]); !ok {
+		t.Fatal("a desktop OpenGL refusal with no Null GS was not reported")
+	}
+	// And the renderer line, not the font probe, is what ps2AfterGame reads.
+	if line, resources := ps2AfterGameLine(ps2TestLog(t, lines...)); resources || !strings.Contains(line, "Null host device") {
+		t.Fatalf("ps2AfterGameLine = %q, resources %v; want the Null host device line", line, resources)
+	}
+}
+
+// ps2TestLog writes RetroArch log lines to a temporary file and returns it.
+func ps2TestLog(t *testing.T, lines ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "retroarch.log")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}

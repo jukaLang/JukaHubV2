@@ -199,9 +199,22 @@ func sleepNow(source string) {
 		showToast("Sleep is not available on this device", ToastInfo())
 		return
 	}
-	if !powerSleep.active.CompareAndSwap(false, true) {
+	// Stock keymon may already have the LCD dark while it tears down Wi-Fi
+	// or retries a refused suspend. A second JukaHub sleep in that interval
+	// would restore the backlight and rings before keymon is finished. Hold
+	// the same short lock its key-down uses to claim the screen, so this check
+	// and the active claim cannot cross that press's pending/park transition.
+	powerKey.mu.Lock()
+	if panelKeyStockPending.Load() != 0 || panelKeyFirmwareFlagUp() {
+		powerKey.mu.Unlock()
+		logDebug("sleep", "firmware power sleep is still handling the screen")
 		return
 	}
+	if !powerSleep.active.CompareAndSwap(false, true) {
+		powerKey.mu.Unlock()
+		return
+	}
+	powerKey.mu.Unlock()
 	// A flag a previous sleep left is the wake's to find, never this sleep's to
 	// claim as its own (powerInputWakeCheck).
 	powerInputParkedByUs.Store(false)
@@ -394,15 +407,22 @@ func powerSleepRun(source string) {
 		err := powerSleepSuspend()
 		after := powerSleepReadClocks()
 		slept, measured := powerSleepSlept(before, after)
+		woke := powerSleepWoke(err, slept, measured)
 		switch {
-		case err != nil:
+		case !woke && err != nil:
 			failed++
 			powerSleepNoteRefused(failed, "the kernel did not suspend: "+err.Error(), mark)
-		case measured && slept < powerSleepSpuriousWake:
+		case !woke:
 			failed++
 			powerSleepNoteRefused(failed, "the device came straight back from suspend", mark)
 		default:
 			failed = 0
+			if err != nil {
+				// Some TrimUI kernels return an error from /sys/power/state
+				// after a completed suspend. Retrying then treats the wake press
+				// as another sleep and leaves the panel and input dark.
+				logWarn("sleep", "the kernel reported %v after %s asleep; treating this as a wake", err, slept.Round(time.Second))
+			}
 			logInfo("sleep", "awake after %s%s", slept.Round(time.Second), powerSleepClockNote(before, after))
 			sleptFor, suspended = sleptFor+slept, true
 			powerKeyNoteOwnWake()
@@ -490,6 +510,17 @@ func powerSleepRun(source string) {
 		}
 		return
 	}
+}
+
+// powerSleepWoke decides whether a suspend attempt really ended in a wake.
+// The clocks take precedence over an error from /sys/power/state: on some
+// kernels that write reports failure after the device has already slept.
+// Without a usable clock, a successful write is the only evidence available.
+func powerSleepWoke(err error, slept time.Duration, measured bool) bool {
+	if measured {
+		return slept >= powerSleepSpuriousWake
+	}
+	return err == nil
 }
 
 // powerSleepEndNote is the wake's last log line: whether the light is back, the

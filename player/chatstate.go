@@ -706,12 +706,12 @@ func chatAskAIWith(text string, files []ChatFile) bool {
 	}
 	// Without a key a typed question is still answered on the device: offline
 	// Juka's read-only checks, then the offline model when it is installed
-	// (aiagent.go, "lite" mode). Only a file needs Groq, because a picture,
-	// a video or a document is read by Groq's vision models.
-	if groqAPIKey() == "" {
-		groqStatus = "Groq: no API key"
+	// (aiagent.go, "lite" mode). Only a file needs a key, because a picture,
+	// a video or a document is read by the provider's vision model.
+	if aiKeyNow() == "" {
+		groqStatus = aiProviderName() + ": no API key"
 		if len(files) > 0 {
-			showToast("Pictures and files need a Groq API key", ToastWarn())
+			showToast("Pictures and files need a "+aiProviderName()+" API key in Settings → General", ToastWarn())
 			return false
 		}
 	}

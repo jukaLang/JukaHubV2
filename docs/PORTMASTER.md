@@ -39,6 +39,11 @@ or from search. While it runs:
   save), and kills it 6 seconds later if it is still there. Most ports also
   quit on a short Select + Start themselves through PortMaster's key mapper.
 - **Hold Menu**: screenshot. **Power**: sleep; the port carries on after.
+- **Buttons** in the in-game menu: this port's own A/B and X/Y, for a port whose
+  letters answer mixed up (Postmaster's own menu, a port reading the pad
+  itself). The pair is saved for that port and its next start gets it in
+  `SDL_GAMECONTROLLERCONFIG` — a running port keeps the mapping it started
+  with, and a port driven by PortMaster's key mapper keeps its own controls.
 - **Select + L1 (0.7 s)**: the pad becomes a mouse, when *Mouse in games and
   apps* is on. Off again with the same chord or Menu. While it is on, the port
   (and PortMaster's key mapper) does not see the pad.

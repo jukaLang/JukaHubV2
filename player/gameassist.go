@@ -505,11 +505,11 @@ func gaAsk(question string) {
 	if closeAllGameCommand(question) {
 		return
 	}
-	key := strings.TrimSpace(groqAPIKey())
+	key := strings.TrimSpace(aiKeyNow())
 	cloud := key != "" && (IsOnline() || netReconnecting())
 	local := offlineAIReady()
 	game, platform := gaOverlay.title, gaOverlay.system
-	models := groqCandidatesFor(groqModel())
+	models := aiModelsNow()
 	// The settings Juka may change, when the question asks for a change.
 	base := jukaSystemPrompt() + " " + gaVoicePrompt + voiceSettingsAIPrompt(appConfig, question)
 	textSystem := base

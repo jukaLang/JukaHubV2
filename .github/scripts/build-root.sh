@@ -345,9 +345,26 @@ build() {
                 LOG_DIR=/tmp/jukahub-ppsspp-logs /bin/sh /src/player/native/build-ppsspp.sh
             ;;
         cores)
-            in_root_as JOBS="$JOBS" CORES="${CORES:-}" SOURCE_COMMIT="$(source_commit)" \
+            # build-cores.sh runs as root, as its own header says: it installs
+            # packages in the root (zlib1g-dev, the toolchain PPA's GCC 13, a
+            # JDK 8 and Ant for FreeJ2ME-Plus's jar, libudev-dev), adds that
+            # PPA to apt, and takes the root's libudev development link out of
+            # the linker's reach. Started as the build user it stopped at the
+            # first install -- "E: Could not open lock file
+            # /var/lib/dpkg/lock-frontend - open (13: Permission denied)" -- in
+            # every runner group, so no core was built at all.
+            cr_status=0
+            in_root JOBS="$JOBS" CORES="${CORES:-}" SOURCE_COMMIT="$(source_commit)" \
                 OUT_DIR=/src/player/native/bin/cores LOG_DIR=/tmp/jukahub-cores-logs \
-                /bin/sh /src/player/native/build-cores.sh
+                /bin/sh /src/player/native/build-cores.sh || cr_status=$?
+            # Root wrote the builds into the mounted checkout. They are handed
+            # back to the workspace's owner, so a run leaves nothing of the
+            # runner's checkout owned by uid 0 — and the builds that did
+            # succeed are kept even when a later core of the group failed.
+            if cr_owner="$(stat -c '%u:%g' "$WORKSPACE" 2> /dev/null || true)" && [ -n "$cr_owner" ]; then
+                quietly cores-ownership in_root chown -R "$cr_owner" /src/player/native/bin/cores || true
+            fi
+            [ "$cr_status" -eq 0 ] || exit "$cr_status"
             ;;
         stt)
             in_root_as JOBS="$JOBS" /bin/sh /src/player/native/build-stt.sh

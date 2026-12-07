@@ -1427,7 +1427,7 @@ func vkTitle() string {
 		}
 		return "DEVICE ADDRESS"
 	case vkTargetGroqKey:
-		return "GROQ API KEY"
+		return strings.ToUpper(vkKeyProviderNow().KeyLabel)
 	case homebrewKeyVKTarget:
 		return "ITCH.IO API KEY"
 	case nasPassVKTarget:
@@ -1606,7 +1606,7 @@ func vkPlaceholder() string {
 		}
 		return "user@192.168.1.7:2222/roms"
 	case vkTargetGroqKey:
-		return "Paste your key from console.groq.com"
+		return "Paste your key from " + aiKeyHost(vkKeyProviderNow())
 	case homebrewKeyVKTarget:
 		return "Your key from itch.io/user/settings/api-keys"
 	case nasPassVKTarget:
@@ -2196,8 +2196,10 @@ func vkCloseKeyboard() {
 		netPromptBuffer = ""
 	}
 	if vkTarget == vkTargetGroqKey {
-		// A pasted key must not outlive the field that asked for it.
+		// A pasted key must not outlive the field that asked for it, and the
+		// next one opens for whichever provider answers then.
 		vkGroqKeyBuffer = ""
+		vkKeyFor = aiProvider{}
 	}
 	if vkTarget == homebrewKeyVKTarget {
 		// Nor the itch.io key; a submit has read it already.
@@ -2840,9 +2842,11 @@ func vkSubmit(config *Config, askAI bool) {
 		vkCloseKeyboard()
 		screenScraperPassSubmit(pass)
 	case vkTargetGroqKey:
-		// Read before closing: closing clears the buffer.
+		// Read before closing: closing clears the buffer and the provider it
+		// was opened for.
+		provider := vkKeyProviderNow()
 		vkCloseKeyboard()
-		vkSaveGroqKey(config, text)
+		vkSaveProviderKey(config, provider, text)
 	case bootLockVKTarget:
 		// The same: the startup lock checks the password it was handed.
 		vkCloseKeyboard()

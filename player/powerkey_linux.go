@@ -15,7 +15,43 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
+
+// The stock TrimUI keymon reads the same axp2202-pek event node as JukaHub
+// and handles KEY_POWER itself, including the LCD and suspend. Other
+// firmwares can run a different keymon for volume/menu keys only, so the
+// executable path matters as well as the process name.
+const powerKeyStockKeymonPath = "/usr/trimui/bin/keymon"
+
+// powerKeyStockKeymonRunning is checked at key-down, rather than relying on a
+// clock jump after the press: a refused or delayed firmware suspend makes no
+// jump, even though keymon has already switched the LCD and input daemon.
+func powerKeyStockKeymonRunning() bool {
+	return powerKeyStockKeymonRunningAt("/proc")
+}
+
+func powerKeyStockKeymonRunningAt(procRoot string) bool {
+	entries, err := os.ReadDir(procRoot)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		pid := entry.Name()
+		if pid == "" || pid[0] < '0' || pid[0] > '9' {
+			continue
+		}
+		comm, err := os.ReadFile(filepath.Join(procRoot, pid, "comm"))
+		if err != nil || strings.TrimSpace(string(comm)) != "keymon" {
+			continue
+		}
+		exe, err := os.Readlink(filepath.Join(procRoot, pid, "exe"))
+		if err == nil && (exe == powerKeyStockKeymonPath || exe == powerKeyStockKeymonPath+" (deleted)") {
+			return true
+		}
+	}
+	return false
+}
 
 // powerKeyStartDevices opens every power-key device and starts a reader for
 // each. It reports whether any could be opened.

@@ -1103,6 +1103,15 @@ func (d *gameDiagLaunch) longRunOutcome(core string) (coreRunOutcome, string) {
 // OpenGL ES one in the same words ("Cannot use HW context"), and ARMSX2, a
 // Vulkan core, reads the refusal as its Null GS (JH-KAZ2G3).
 func gameDiagGPULogIssue(lines []string) (launchIssue, bool) {
+	// ARMSX2 on its Null GS had no graphics API at all: the fall-back attempt
+	// at a context earlier in the same log is not this build asking for desktop
+	// OpenGL, and ps2_video.go names the renderer problem instead (JH-CCTGN6
+	// called ARMSX2, a Vulkan core, a desktop OpenGL build after 2m14s of a
+	// black screen, told the player to roll it back and remembered the build
+	// as refused).
+	if ps2NullGSIn(lines) {
+		return launchIssue{}, false
+	}
 	const fix = " The firmware's own build of this core draws with OpenGL ES: roll the core back on the Emulators page (R1) or in Core builds."
 	desktopIssue := launchIssue{
 		Level:  int(gameDiagSure),

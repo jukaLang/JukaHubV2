@@ -94,8 +94,9 @@ before (or get one sentence from the offline model when there is no key).
 With no key at all, **every** typed question is taken: no tool fits it, so
 the installed offline model writes the answer (LOCAL_AI.md). Where neither is
 available the reply names both ways to get one — install **Offline answers**
-or add a Groq key — instead of refusing the question, and the tab's "Add a
-Groq API key" banner stays. The three tool switches no longer decide whether
+or add an AI key (Groq, OpenAI, Claude, Google Gemini, Qwen, OpenRouter,
+DeepSeek or Mistral, in Settings → General) — instead of refusing the question,
+and the tab's "Add a … API key" banner stays. The three tool switches no longer decide whether
 a typed question is accepted.
 
 ## Using it without typing

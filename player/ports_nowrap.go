@@ -209,7 +209,7 @@ func portNoWrapLaunch(script string) (bool, string) {
 // trigger`, and OldBits' launcher has no such call. A port that does need it
 // should not be put on this route, or should be given one that also keeps the
 // firmware's PATH.
-func portNativeEnv(config *Config) []string {
+func portNativeEnv(config *Config, script string) []string {
 	env := screenChildEnv(os.Environ())
 	out := make([]string, 0, len(env)+2)
 	for _, kv := range env {
@@ -222,7 +222,7 @@ func portNativeEnv(config *Config) []string {
 	pin := map[string]string{"PATH": portNativePath}
 	// The audio pin replaces an inherited driver instead of being appended
 	// after it: one value per key (portFirmwareEnv does the same).
-	for _, kv := range portLaunchEnv(config) {
+	for _, kv := range portLaunchEnv(config, script) {
 		if key, value, ok := strings.Cut(kv, "="); ok {
 			pin[key] = value
 		}

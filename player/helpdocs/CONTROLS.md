@@ -1552,7 +1552,8 @@ handle, roles and last message.
 **A** on a message opens its actions: what its content offers (Enlarge, Files,
 Open link, Play…), then **Copy**, **Translate**, **Ask Juka**, **Save** and
 **Delete**. **Translate** asks JukaHub's AI for the message in JukaHub's own
-language — Groq with a Groq API key (Settings → General), the built-in offline
+language — the AI provider chosen in Settings → General with its key (Groq,
+OpenAI, Claude, Google Gemini, Qwen, OpenRouter, DeepSeek or Mistral), the built-in offline
 model with Offline answers installed — and shows it in a card over the history
 with **Copy** and **Close**; the D-pad scrolls a long translation.
 

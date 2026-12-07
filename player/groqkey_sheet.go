@@ -1,23 +1,31 @@
 package main
 
-// groqkey_sheet.go — Settings → General → Groq API key, the row right under
-// "Your name".
+// groqkey_sheet.go — Settings → General → the AI key, under "AI provider".
+//
+// The row used to be Groq's alone ("Groq API key", right under "Your name").
+// JukaHub takes OpenAI, Claude, Google Gemini, Qwen, OpenRouter, DeepSeek and
+// Mistral keys now (aiproviders.go), so General asks which provider answers
+// and this row edits that provider's key: its label, its console page and its
+// stored setting follow the choice.
 //
 // A on it opens a sheet of ways to give JukaHub the key, as the VPN
 // configuration row does (vpn.go):
 //
 //   - Paste it from your phone: a full-screen QR code that opens the Phone
-//     Companion at its Groq key card (companion_phonecard.go). The phone pastes
-//     the key there, the handheld checks it with Groq and saves it
-//     (companion_groq.go), and the code closes itself when the key arrives.
+//     Companion at its Groq key card (companion_phonecard.go) — Groq's key
+//     only, because that is the page the phone has.
 //   - Type or paste it here: the keyboard's own key field (vksettings.go). It
 //     starts empty and saves on submit only; its Paste chip, L1+Y and Ctrl+V
 //     paste what this device copied.
-//   - Get a free key (Windows): Groq's console in the browser.
+//   - Get a key: the provider's console in the browser (Windows).
 //   - Remove the key, once one is saved, behind a confirmation.
 //
+// Voice typing, voice commands and spoken replies stay on Groq's speech
+// endpoints, so its key is still entered in Settings → Voice & AI even when
+// another provider answers; the sheet says where when it is not Groq's turn.
+//
 // The key itself is never shown: the row and the sheet name its last four
-// characters (vkGroqKeyHint).
+// characters (aiKeyHint).
 
 import (
 	"runtime"
@@ -27,24 +35,89 @@ import (
 )
 
 const (
-	// groqConsoleKeysURL is the page of Groq's console that hands out keys.
-	groqConsoleKeysURL = "https://console.groq.com/keys"
 	// groqKeyRowID is the General row's id: search results and the Chat
-	// banner's "Add key" land on it.
+	// banner's "Add key" land on it. It stayed the same when the row grew a
+	// provider, so those links keep working.
 	groqKeyRowID = "aiKey"
+	// aiProviderRowID is the row above it, the provider choice.
+	aiProviderRowID = "aiProvider"
 	// groqKeyPendingMS bounds how long a request to open the sheet waits for
 	// Settings to come up (groqKeyHubEnter).
 	groqKeyPendingMS = 5000
+	// groqConsoleKeysURL is the page of Groq's console that hands out keys.
+	groqConsoleKeysURL = "https://console.groq.com/keys"
 )
 
 // groqKeyPendingAt is when a screen outside Settings asked for the key's
 // sheet (0 = nobody). Main thread only.
 var groqKeyPendingAt uint64
 
-// groqKeyRow is the General row.
+// groqProvider is Groq's entry: the default provider and the one whose key
+// voice typing and spoken replies use.
+func groqProvider() aiProvider {
+	p, _ := aiProviderFor(aiGroqID)
+	return p
+}
+
+// aiProviderRow is General's choice of the service that answers.
+func aiProviderRow() setRow {
+	return setRow{
+		ID: aiProviderRowID, Label: "AI provider", Kind: setKindChoice,
+		Detail: func(*Config) string {
+			p := aiProviderNow()
+			return p.Name + " answers Juka AI, voice answers and translation · its key is the row below"
+		},
+		Options: aiProviderRowOptions,
+		Current: aiProviderIndex,
+		Choose:  aiProviderChoose,
+	}
+}
+
+// aiProviderRowOptions is aiProviderOptions as the row wants it.
+func aiProviderRowOptions(*Config) []setOption { return aiProviderOptions() }
+
+// aiProviderOptions lists every provider, Groq first.
+func aiProviderOptions() []setOption {
+	out := make([]setOption, 0, len(aiProviderList))
+	for _, p := range aiProviderList {
+		out = append(out, setOption{Value: p.ID, Label: p.Name, Note: p.KeyNote})
+	}
+	return out
+}
+
+// aiProviderIndex is the chosen provider's place in the list.
+func aiProviderIndex(*Config) int {
+	p := aiProviderNow()
+	for i, cand := range aiProviderList {
+		if cand.ID == p.ID {
+			return i
+		}
+	}
+	return 0
+}
+
+// aiProviderChoose stores the choice. Keys already saved stay where they are:
+// switching back to a provider finds its key again.
+func aiProviderChoose(c *Config, value string) {
+	p, ok := aiProviderFor(value)
+	if !ok {
+		p = groqProvider()
+	}
+	setStoreString(c, aiProviderSetting, p.ID)
+	if hint := aiKeyHintFor(p); hint != "" {
+		setToast("AI provider: " + p.Name + " · key saved " + hint)
+		return
+	}
+	setToast("AI provider: " + p.Name + " · add its key below")
+}
+
+// groqKeyRow is the General row: the answering provider's key. Its label stays
+// provider-neutral because the Settings catalogue is built once, before the
+// choice may be known; the provider's name is the first thing its live detail
+// line says, which is also what search reads.
 func groqKeyRow() setRow {
 	return setRow{
-		ID: groqKeyRowID, Label: "Groq API key", Kind: setKindAction,
+		ID: groqKeyRowID, Label: "AI API key", Kind: setKindAction,
 		Detail: groqKeyRowDetail,
 		Value:  groqKeyRowValue,
 		Open:   groqKeyOpenSheet,
@@ -54,7 +127,7 @@ func groqKeyRow() setRow {
 // groqKeyRowValue is the row's read-out: the key's last four characters,
 // never the key.
 func groqKeyRowValue(*Config) string {
-	if hint := vkGroqKeyHint(); hint != "" {
+	if hint := aiKeyHintFor(aiProviderNow()); hint != "" {
 		return "Saved · " + hint
 	}
 	return "Not set"
@@ -63,33 +136,48 @@ func groqKeyRowValue(*Config) string {
 // groqKeyRowDetail is the line under the label. Search reads it too, so it
 // names what the key is for ("Juka AI", "voice typing").
 func groqKeyRowDetail(*Config) string {
-	if vkGroqKeyHint() != "" {
-		return "Juka AI in Chat, voice typing and voice commands use it"
+	p := aiProviderNow()
+	if aiKeyHintFor(p) != "" {
+		return p.Name + " · Juka AI in Chat, voice answers, translation and the device tools use it"
 	}
-	return "For Juka AI and voice typing: paste it from your phone or type it"
+	if p.ID == aiGroqID {
+		return "Groq · for Juka AI and voice typing: paste it from your phone or type it"
+	}
+	return p.Name + " · for Juka AI and voice answers: type or paste it; voice typing keeps the Groq key"
 }
 
 // groqKeyOpenSheet lists the ways to give JukaHub the key. The handheld puts
-// the phone first (typing a 56-character key with a pad is the slow way); a
-// PC puts the keyboard first, where Ctrl+V pastes a copied key at once.
+// the phone first (typing a long key with a pad is the slow way); a PC puts
+// the keyboard first, where Ctrl+V pastes a copied key at once.
 func groqKeyOpenSheet(c *Config) {
+	p := aiProviderNow()
 	phone := setOption{Value: "phone", Label: "Paste it from your phone",
 		Note: "Scan a code: your phone opens the key field, you paste and tap Save"}
 	typed := setOption{Value: "type", Label: "Type or paste it here", Note: groqKeyTypeNote()}
-	opts := []setOption{phone, typed}
-	if !setHandheld() {
-		opts = []setOption{typed, phone}
+	// The phone's page is Groq's key card, so only Groq has that way in.
+	opts := []setOption{typed}
+	if p.ID == aiGroqID {
+		if setHandheld() {
+			opts = []setOption{phone, typed}
+		} else {
+			opts = []setOption{typed, phone}
+		}
 	}
 	if runtime.GOOS == "windows" {
-		opts = append(opts, setOption{Value: "get", Label: "Get a free key", Note: "Opens console.groq.com/keys in your browser"})
+		opts = append(opts, setOption{Value: "get", Label: "Get a key", Note: p.KeyNote})
 	}
-	note := "Juka AI in Chat, voice typing, voice commands and Juka's voice use it · free at console.groq.com"
-	if hint := vkGroqKeyHint(); hint != "" {
+	note := p.KeyNote + " · answers Juka AI in Chat, voice answers and translation"
+	if p.ID != aiGroqID {
+		opts = append(opts, setOption{Value: "groq", Label: "Set the Groq key (voice typing)",
+			Note: "Listening, spoken replies and the wake word use Groq's key, whichever provider answers"})
+		note += " · voice typing still uses the Groq key"
+	}
+	if hint := aiKeyHintFor(p); hint != "" {
 		opts = append(opts, setOption{Value: "remove", Label: "Remove the key",
-			Note: "Juka AI and voice typing stop until a new key is saved"})
+			Note: p.Name + " stops answering until a new key is saved"})
 		note = "Saved · " + hint + " · a new key replaces it"
 	}
-	setSheetOpen(&setHub.sheet, "Groq API key", note, opts, "", func(value string) {
+	setSheetOpen(&setHub.sheet, p.KeyLabel, note, opts, "", func(value string) {
 		groqKeyAction(c, value)
 	})
 }
@@ -104,19 +192,22 @@ func groqKeyTypeNote() string {
 
 // groqKeyAction runs the sheet's choice.
 func groqKeyAction(c *Config, value string) {
+	p := aiProviderNow()
 	switch value {
 	case "phone":
 		groqKeyFromPhone()
 	case "type":
 		vkOpenGroqKeyKeyboard()
+	case "groq":
+		vkOpenGroqKeyKeyboardFor(groqProvider())
 	case "get":
-		if err := openExternalURL(groqConsoleKeysURL); err != nil {
-			setToast("Open console.groq.com/keys in a browser")
+		if err := openExternalURL(p.KeyURL); err != nil {
+			setToast("Open " + p.KeyURL + " in a browser")
 			return
 		}
-		setToast("Create a key on Groq's page, copy it, then paste it here")
+		setToast("Create a key on " + p.Name + "'s page, copy it, then paste it here")
 	case "remove":
-		setSheetOpen(&setHub.sheet, "Remove the Groq key?", "Juka AI, voice typing and voice commands stop until a new key is saved",
+		setSheetOpen(&setHub.sheet, "Remove the "+p.Name+" key?", p.Name+" stops answering until a new key is saved",
 			[]setOption{{Value: "keep", Label: "Keep it"}, {Value: "remove", Label: "Remove"}}, "keep",
 			func(choice string) {
 				if choice == "remove" {
@@ -132,18 +223,24 @@ func groqKeyFromPhone() {
 		"Scan it, paste the key and tap Save on handheld")
 }
 
-// groqKeyRemove clears the key, and the old setting name an early build
-// stored it under.
+// groqKeyRemove clears the answering provider's key.
 func groqKeyRemove(c *Config) {
 	if c == nil {
 		return
 	}
-	for _, key := range []string{"groq_api_key", "GroqApiKey"} {
+	p := aiProviderNow()
+	removed := false
+	for _, key := range aiKeySettingNames(p) {
 		if v, _ := c.Variables.Custom[key].(string); strings.TrimSpace(v) != "" {
 			vkSetCustom(c, key, "")
+			removed = true
 		}
 	}
-	setToast("Groq key removed")
+	if !removed {
+		setToast("No " + p.Name + " key was saved")
+		return
+	}
+	setToast(p.Name + " key removed")
 }
 
 // groqKeyOpenFromAnywhere takes the user to the key's row with its sheet open:

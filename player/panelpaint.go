@@ -52,8 +52,9 @@ var panelPaintParkWait = 2 * time.Second
 
 var panelPaint struct {
 	mu      sync.Mutex
-	busy    bool // a frame is between its first GL call and Present
-	parked  bool // a sleep (or a firmware power press) owns the panel
+	busy    bool   // a frame is between its first GL call and Present
+	parked  bool   // a sleep (or a firmware power press) owns the panel
+	epoch   uint64 // each new park invalidates an earlier in-flight resume
 	because string
 }
 
@@ -110,12 +111,13 @@ func panelPaintWaitIdle(bound time.Duration) bool {
 	return idle
 }
 
-// panelPaintPark stops new frames and waits for one in flight to finish. It
-// is safe to call from the sleep goroutine, the power-key reader and a timer;
-// the gate stays parked until panelPaintResume.
-func panelPaintPark(why string) {
+// panelPaintClaimPark closes the gate at once. The power-key reader uses this
+// before returning from key-down, so keymon cannot suspend under a frame that
+// started while a goroutine was still waiting to be scheduled.
+func panelPaintClaimPark(why string) {
 	panelPaint.mu.Lock()
 	already := panelPaint.parked
+	panelPaint.epoch++
 	panelPaint.parked = true
 	if why != "" {
 		panelPaint.because = why
@@ -124,6 +126,11 @@ func panelPaintPark(why string) {
 	if !already && why != "" {
 		logInfo("sleep", "parking the panel before the suspend (%s)", why)
 	}
+}
+
+// panelPaintWaitPark waits for the frame that was already in flight. The
+// kernel suspend and stock-keymon watchers do this off the input reader.
+func panelPaintWaitPark() {
 	if !panelPaintWaitIdle(panelPaintParkWait) {
 		panelPaint.mu.Lock()
 		parkWhy := panelPaint.because
@@ -132,13 +139,38 @@ func panelPaintPark(why string) {
 	}
 }
 
+// panelPaintPark closes the gate and waits for the in-flight frame. The gate
+// stays parked until panelPaintResume.
+func panelPaintPark(why string) {
+	panelPaintClaimPark(why)
+	panelPaintWaitPark()
+}
+
 // panelPaintResume lets frames start again, after the backlight is back on
 // (or after a firmware press that did not sleep). It is idempotent. A parked
 // gate waits for a frame already in flight to end before it reopens, so no
 // frame can start over a frame that has not presented.
 func panelPaintResume(why string) {
+	panelPaintResumeChecked(why, 0, false, false)
+}
+
+// panelPaintResumeForPress opens only the gate still owned by this press. A
+// delayed keymon restore or timer must not open a newer press's park.
+func panelPaintResumeForPress(gen uint64, why string) {
+	panelPaintResumeChecked(why, gen, true, false)
+}
+
+// panelPaintResumeForNotice is the independent clock watcher's wake. A stock
+// key press in progress owns its own resume, even if this watcher noticed the
+// previous sleep after that newer press began.
+func panelPaintResumeForNotice(gen uint64, why string) {
+	panelPaintResumeChecked(why, gen, true, true)
+}
+
+func panelPaintResumeChecked(why string, gen uint64, press, notice bool) {
 	panelPaint.mu.Lock()
-	was := panelPaint.parked
+	was := panelPaint.parked && (!press || panelKeyPressDue(gen)) && (!notice || panelKeyStockPending.Load() == 0)
+	epoch := panelPaint.epoch
 	panelPaint.mu.Unlock()
 	if was && !panelPaintWaitIdle(panelPaintParkWait) {
 		panelPaint.mu.Lock()
@@ -147,12 +179,14 @@ func panelPaintResume(why string) {
 		logWarn("sleep", "the panel was still drawing at the resume after %s (%s); opening anyway (a Present is wedged)", panelPaintParkWait, parkWhy)
 	}
 	panelPaint.mu.Lock()
-	if was {
+	opened := was && panelPaint.parked && panelPaint.epoch == epoch &&
+		(!press || panelKeyPressDue(gen)) && (!notice || panelKeyStockPending.Load() == 0)
+	if opened {
 		panelPaint.parked = false
 		panelPaint.because = ""
 	}
 	panelPaint.mu.Unlock()
-	if was {
+	if opened {
 		logInfo("sleep", "the panel draws again (%s)", why)
 	}
 }
@@ -179,20 +213,34 @@ func panelPaintParked() bool {
 }
 
 // panelPaintWakePress lets the panel draw when the press is what woke the
-// device. Called from the power-key reader before the press is swallowed.
+// device, after stock keymon has finished restoring it. Called from the
+// power-key reader before the press is swallowed.
 func panelPaintWakePress() {
 	if powerSleepActive() {
 		return // the sleep's own wake resumes it
 	}
-	panelPaintResume("the power key woke it")
+	gen := panelKeyPressGen.Load()
+	if panelKeyFirmwareFlagUp() {
+		go panelKeyResumeAfterFirmware(gen, "the power key woke it", false)
+		return
+	}
+	panelKeyResumeAfterFirmware(gen, "the power key woke it", false)
 }
 
 // panelPaintWakeNotice is the wake watcher's resume for a wake with no press
-// (an RTC alarm or a charger): a firmware press's timer may still be waiting
-// out the rest of its delay.
+// (an RTC alarm or a charger). A stock firmware restore must lower its flag
+// before frames start again.
 func panelPaintWakeNotice() {
 	if powerSleepActive() {
 		return // the sleep's own wake resumes it
 	}
-	panelPaintResume("the device woke")
+	if panelKeyStockPending.Load() != 0 {
+		return // that press's marker waiter owns its wake
+	}
+	gen := panelKeyPressGen.Load()
+	if panelKeyFirmwareFlagUp() {
+		go panelKeyResumeAfterFirmware(gen, "the device woke", false)
+		return
+	}
+	panelKeyResumeAfterFirmware(gen, "the device woke", false)
 }

@@ -149,6 +149,8 @@ func gmItems(config *Config) []gmItem {
 		// The game's CPU profile, changed while it runs (ingamehud.go).
 		items = append(items, gmPerf)
 	}
+	// The port's own A/B and X/Y (gamemenu_controls.go).
+	items = append(items, gmControls)
 	// Brightness, volume, radios, lights, power off (gamemenu_quick.go).
 	items = append(items, gmQuick)
 	// Rows hidden in Settings → Controls → In-game menu entries go last
@@ -207,6 +209,8 @@ func gmLabel(it gmItem) (string, string) {
 		return gmQuickLabel()
 	case gmPerf:
 		return gmPerfLabel()
+	case gmControls:
+		return gmcLabel()
 	}
 	return "Resume game", ""
 }
@@ -240,6 +244,10 @@ func gmPress(config *Config, b gaButton) {
 	}
 	if ingameMusicActive() {
 		ingameMusicPress(b) // the Music panel (ingame_music.go)
+		return
+	}
+	if gmControlsActive() {
+		gmControlsPress(config, b) // the port's A/B and X/Y (gamemenu_controls.go)
 		return
 	}
 	if gmQuickActive() {
@@ -333,6 +341,8 @@ func gmPress(config *Config, b gaButton) {
 		case gmTranslate:
 			// Gives the game back, then asks RetroArch (aitranslate.go).
 			aiTranslateMenuPress()
+		case gmControls:
+			gmControlsOpen()
 		case gmQuick:
 			gmQuickOpenRow()
 		case gmPerf:
@@ -494,6 +504,10 @@ func gmDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 	}
 	if ingameMusicActive() {
 		ingameMusicDraw(renderer, fonts)
+		return
+	}
+	if gmControlsActive() {
+		gmControlsDraw(renderer, config, fonts)
 		return
 	}
 	if gmQuickActive() {

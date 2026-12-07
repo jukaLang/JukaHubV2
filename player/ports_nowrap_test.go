@@ -240,7 +240,7 @@ func TestPortOtherLaunchKeepsTheNamespaceAsk(t *testing.T) {
 // The native PATH is the firmware's list, whatever PATH JukaHub inherited.
 func TestPortNativeEnvUsesTheFirmwarePath(t *testing.T) {
 	t.Setenv("PATH", "/mnt/SDCARD/Apps/JukaHub-Trimui/data/private-glibc/bin:/usr/bin")
-	env := portNativeEnv(nil)
+	env := portNativeEnv(nil, "")
 	path, ok := childEnvLookup(env, "PATH")
 	if !ok || path != portNativePath {
 		t.Fatalf("PATH = %q (%v), want %q", path, ok, portNativePath)

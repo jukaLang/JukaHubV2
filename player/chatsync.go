@@ -157,17 +157,15 @@ var (
 	chatCreds  chatCredSnapshot
 )
 
-// chatRawGroqKey is the stored Groq key value, encrypted or not, without
-// decrypting it: enough to notice a change.
+// chatRawGroqKey is what the AI credentials were built from: the provider
+// chosen in Settings, and its stored key and model as the config holds them
+// (the key still encrypted). Enough to notice a change, never used as a key.
 func chatRawGroqKey(config *Config) string {
 	if config == nil || config.Variables.Custom == nil {
 		return ""
 	}
-	if v, ok := config.Variables.Custom["groq_api_key"].(string); ok && v != "" {
-		return v
-	}
-	v, _ := config.Variables.Custom["GroqApiKey"].(string)
-	return v
+	p, _ := aiProviderFor(aiProviderIDFrom(config))
+	return p.ID + "\x00" + aiKeyStoredValue(config, p) + "\x00" + aiModelFrom(config, p)
 }
 
 // chatRawDiscordToken is the stored Discord token value, as discordCreds reads
@@ -204,15 +202,12 @@ func chatRefreshCreds(config *Config, now time.Time, force bool) {
 		snap.rawTok = rawTok
 	}
 	if !snap.valid || rawGroq != snap.rawGroq {
-		snap.groqKey = groqAPIKey()
+		// The answering provider's own key and model (aiproviders.go): Groq's
+		// unless another one was chosen, and Groq's own key is still what voice
+		// typing uses (groqAPIKey).
+		snap.groqKey = aiKeyNow()
+		snap.groqModel = aiModelNow()
 		snap.rawGroq = rawGroq
-	}
-	// The model is normalised only when it changes: a retired id is logged
-	// each time it is mapped, and this runs every second.
-	rawModel, _ := appConfig.Variables.Custom["groq_model"].(string)
-	if !snap.valid || rawModel != snap.rawModel {
-		snap.groqModel = groqModel()
-		snap.rawModel = rawModel
 	}
 	snap.channel = discordChannel()
 	snap.tokenType = discordTokenType()
@@ -704,7 +699,7 @@ func chatSyncAI(now time.Time) {
 	if creds.groqKey == "" {
 		chatUpdateMessage(chatTabAI, prompt.ID, func(m *ChatMessage) {
 			m.Pending = false
-			m.Error = "Add a Groq API key in Settings to ask Juka"
+			m.Error = "Add a " + aiProviderName() + " API key in Settings → General to ask Juka"
 		})
 		return
 	}
@@ -715,7 +710,7 @@ func chatSyncAI(now time.Time) {
 		return
 	}
 	chatAIBusy.Store(true)
-	go chatRunAI(creds.groqKey, groqCandidatesFor(creds.groqModel), prompt)
+	go chatRunAI(creds.groqKey, aiModelsFrom(creds.groqModel), prompt)
 }
 
 // chatAIHistoryBefore is the AI conversation that precedes a question.
@@ -769,7 +764,7 @@ func chatRunAI(key string, models []string, prompt ChatMessage) {
 		}
 		question += "\n\n" + extra
 	}
-	groqStatus = "Groq: thinking..."
+	groqStatus = aiProviderName() + ": thinking..."
 	chatStreamBegin(prompt.ID)
 	var reply string
 	var err error
@@ -803,18 +798,18 @@ func chatRunAI(key string, models []string, prompt ChatMessage) {
 		// the probe that finds the internet wakes the loop (chatNetworkBack).
 		// A whole answer the agent's way brought back anyway is kept.
 		logInfo("groq", "the handheld slept during a Juka request: asking again once the network answers")
-		groqStatus = "Groq: waiting for the network"
+		groqStatus = aiProviderName() + ": waiting for the network"
 		again = true
 		return
 	}
 	if err != nil {
 		logWarn("groq", "request failed: %v", err)
 		if chatIsNetworkError(err) {
-			groqStatus = "Groq: offline"
+			groqStatus = aiProviderName() + ": offline"
 			chatAIRetryLater(now)
 			return
 		}
-		groqStatus = "Groq: error"
+		groqStatus = aiProviderName() + ": error"
 		chatUpdateMessage(chatTabAI, prompt.ID, func(m *ChatMessage) {
 			m.Pending = false
 			m.Error = chatFriendlyAIError(err)
@@ -831,7 +826,7 @@ func chatRunAI(key string, models []string, prompt ChatMessage) {
 	}
 	chatAIRetryReset()
 	trophyEvent(tkAIAsk)
-	groqStatus = "Groq: connected"
+	groqStatus = aiProviderName() + ": connected"
 	answer := ChatMessage{ID: newChatMessageID(), Sender: chatAISender, Text: reply, Timestamp: now}
 	chatMutex.Lock()
 	chatUpdateLocked(chatTabAI, prompt.ID, func(m *ChatMessage) {
@@ -861,13 +856,13 @@ func chatFriendlyAIError(err error) string {
 	if errors.As(err, &apiErr) {
 		switch {
 		case apiErr.status == http.StatusUnauthorized || apiErr.status == http.StatusForbidden:
-			return "Groq rejected the API key — check it in Settings"
+			return aiProviderName() + " rejected the API key — check it in Settings → General"
 		case apiErr.status == http.StatusTooManyRequests:
 			return "Juka is busy right now — try again in a moment"
 		case apiErr.model:
-			return "No Groq model is available right now"
+			return "No " + aiProviderName() + " model is available right now"
 		case apiErr.status >= 500:
-			return "Groq is down right now — try again later"
+			return aiProviderName() + " is down right now — try again later"
 		}
 	}
 	return "Juka couldn't answer — try again"
@@ -940,21 +935,18 @@ func chatGroqStreamModel(ctx context.Context, client *http.Client, key, model st
 	if err != nil {
 		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, chatGroqEndpoint, bytes.NewReader(body))
+	// The provider chosen in Settings answers: its URL and key, and for Claude
+	// the request and the stream translated to the OpenAI shape chatReadGroqStream
+	// reads (aiproviders.go).
+	provider := aiProviderNow()
+	resp, err := aiChatPost(ctx, client, key, provider, body)
 	if err != nil {
 		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "text/event-stream")
-	req.Header.Set("Authorization", "Bearer "+key)
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("Groq request failed: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return "", groqErrorFromResponse(resp.StatusCode, raw)
+		return "", aiChatError(provider, resp.StatusCode, raw)
 	}
 	return chatReadGroqStream(resp.Body, onDelta)
 }
