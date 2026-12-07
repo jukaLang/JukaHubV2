@@ -117,8 +117,9 @@ func TestDolphinFastestLeavesEFBFormatChangesAlone(t *testing.T) {
 	if !strings.Contains(text, `dolphin_efb_emulate_format_changes = "disabled"`) {
 		t.Errorf("the options text flipped EFB format changes:\n%s", text)
 	}
-	// VI Skip is nobody's trade any more (dolphin_speed.go): Dolphin's own
-	// off stays, which is what a game that boots through its intro needs.
+	// VI Skip is written off by every level (dolphin_speed.go): that is what
+	// a game that boots through its intro needs, and what clears an old
+	// level's enabled value.
 	if !strings.Contains(text, `dolphin_vi_skip = "disabled"`) {
 		t.Errorf("the options text lost Dolphin's own VI Skip off:\n%s", text)
 	}

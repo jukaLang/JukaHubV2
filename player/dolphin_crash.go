@@ -10,8 +10,9 @@ package main
 // that reads the screen, a scan visor or a targeting reticle, can glitch or
 // crash without it), every level defers the GPU's copies back to
 // RAM (dolphin_defer_efb_copies — a game that copies a frame and reads it later
-// can read the wrong one), and Fastest's VI Skip (dolphin_vi_skip), which
-// Dolphin says "can cause freezes and compatibility issues". The half-clock
+// can read the wrong one), and VI Skip (dolphin_vi_skip), which Dolphin says
+// "can cause freezes and compatibility issues" (the levels write it off, and
+// this fallback keeps it off for a game they were on for). The half-clock
 // trade (dolphin_cpu_clock_rate) was dropped from Fastest: it breaks
 // timing-sensitive games. A crash is reported
 // as the game "crashing and restarting" the handheld, and nothing on screen says
@@ -204,7 +205,7 @@ func dolphinCrashAfterGame(game libraryGame, launcher, logPath string, sig int, 
 		return launchIssue{
 			Level: int(gameDiagLikely),
 			Title: "GameCube: this game crashed in Dolphin",
-			Detail: "It ended on signal " + strconv.Itoa(sig) + " (" + gameDiagSignalName(sig) + "). JukaHub's GameCube speed settings skip the console's reads of the GPU's picture, defer its frame-buffer copies and keep those copies out of VRAM in Fastest, and Fastest also turns VI Skip on, which Dolphin's own documentation says can freeze a game; a game that reads the screen or its own frame buffer can crash on the first three. " +
+			Detail: "It ended on signal " + strconv.Itoa(sig) + " (" + gameDiagSignalName(sig) + "). JukaHub's GameCube speed settings skip the console's reads of the GPU's picture, defer its frame-buffer copies and keep those copies out of VRAM in Fastest, and Dolphin's own documentation says the read-back and copy trades can break a game that uses its screen; a game that reads the screen or its own frame buffer can crash on them. " +
 				"This RetroArch keeps one set of core options for every game, so this one cannot be given its own: open RetroArch's Quick Menu → Core Options in this game and set EFB Access from CPU to enabled, Defer EFB Copies to disabled, Disable EFB to VRAM to disabled, VI Skip to disabled and CPU Clock Rate to 100%, then start it again.",
 		}, true
 	}

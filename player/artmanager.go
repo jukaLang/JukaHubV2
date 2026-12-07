@@ -504,8 +504,9 @@ func artMgrRunReset(system string, files []artCleanupFile) {
 }
 
 // artMgrForgetMisses drops a collection's not-found answers (box art,
-// screenshots, title screens) from the not-found file. Off the render
-// thread, with no fetch running (artMgrAskReset checks).
+// screenshots, title screens) from the not-found file, and the thumbnail
+// server's fallback sources' caches too (LaunchBox, ScreenScraper). Off the
+// render thread, with no fetch running (artMgrAskReset checks).
 func artMgrForgetMisses(dest, collection string) {
 	misses := loadArtworkMisses(dest)
 	prefixes := []string{artworkMissKey(collection, "")}
@@ -526,6 +527,11 @@ func artMgrForgetMisses(dest, collection string) {
 		if err := saveArtworkMisses(dest, misses); err != nil {
 			logWarn("art", "cannot save the not-found cache: %v", err)
 		}
+	}
+	if collection != "" {
+		prefix := collection + "/"
+		launchBoxMisses.forgetPrefix(prefix)
+		screenScraperMisses.forgetPrefix(prefix)
 	}
 }
 

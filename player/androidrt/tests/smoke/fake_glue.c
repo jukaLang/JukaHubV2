@@ -444,9 +444,9 @@ static void android_main(struct android_app *app) {
     app->onInputEvent = handleInput;
     AConfiguration_getLanguage(app->config, lang);
     check(lang[0] == 'e' && lang[1] == 'n' && AConfiguration_getOrientation(app->config) == 2 &&
-              AConfiguration_getDensity(app->config) == 320 && AConfiguration_getSdkVersion(app->config) == 28 &&
+              AConfiguration_getDensity(app->config) == 320 && AConfiguration_getSdkVersion(app->config) == 33 &&
               AConfiguration_getScreenWidthDp(app->config) == 640 && AConfiguration_getNavigation(app->config) == 2,
-          "AConfiguration describes a landscape xhdpi d-pad device on SDK 28");
+          "AConfiguration describes a landscape xhdpi d-pad device on SDK 33");
     for (;;) {
         int events = 0;
         struct android_poll_source *source = 0;

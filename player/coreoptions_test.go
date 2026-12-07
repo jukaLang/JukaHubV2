@@ -382,12 +382,10 @@ var intentionallyNotWritten = map[string]string{
 	"dolphin_main_load_game_into_memory": "needs the disc image to fit in RAM; on a 1 GB handheld it fails for the games this matters for",
 	"dolphin_widescreen_hack":            "a picture choice, not frames",
 	"dolphin_efb_access_tile_size":       "64 by default; only used when EFB access is on (written enabled by the crash fallback)",
-	"dolphin_max_anisotropy":             "0 by default; a texture-quality choice",
 	// Already the core's own fast value, so writing it would change nothing.
 	"dolphin_skip_gc_bios":                      "enabled by default: the BIOS intro is already skipped",
 	"dolphin_xfb_to_texture_enable":             "enabled by default; the app leaves the core's own XFB path alone",
 	"dolphin_early_xfb_output":                  "enabled by default",
-	"dolphin_fastmem":                           "enabled by default",
 	"dolphin_fastmem_arena":                     "enabled by default",
 	"dolphin_fast_texture_sampling":             "enabled by default",
 	"dolphin_disable_copy_filter":               "enabled by default: the copy filter is already off",

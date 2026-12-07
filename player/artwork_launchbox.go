@@ -566,6 +566,28 @@ func (c *artworkSourceMisses) note(key string, miss bool) {
 	}
 }
 
+// forgetPrefix drops every miss under a console prefix ("Collection/"), so a
+// reset asks that source again instead of keeping its old answer. Off the
+// render thread, with no fetch running (artmanager.go).
+func (c *artworkSourceMisses) forgetPrefix(prefix string) {
+	c.mu.Lock()
+	c.loadLocked()
+	changed := false
+	for key := range c.m {
+		if strings.HasPrefix(key, prefix) {
+			delete(c.m, key)
+			changed = true
+		}
+	}
+	if changed {
+		c.dirty++
+	}
+	c.mu.Unlock()
+	if changed {
+		c.flush()
+	}
+}
+
 // flush writes the cache when it changed, dropping entries long expired.
 func (c *artworkSourceMisses) flush() {
 	c.mu.Lock()
@@ -648,11 +670,13 @@ func fetchLaunchBoxCover(ctx context.Context, rom scannedROM, stem string) ([]by
 	if bare, numbered := artworkStripReleaseNumber(lookup); numbered {
 		lookup = bare
 	}
-	title := stripArtworkTagGroups(lookup)
+	title := artworkStripBareVersion(stripArtworkTagGroups(lookup))
 	if platform == "" || strings.TrimSpace(title) == "" {
 		return nil, os.ErrNotExist
 	}
-	key := rom.Collection + "/" + lookup
+	// The miss belongs to the title asked for, not the file name: a versioned
+	// name's old miss must not hide the stripped title's fresh search.
+	key := rom.Collection + "/" + title
 	if launchBoxMisses.recent(key, launchBoxMissTTL) {
 		return nil, os.ErrNotExist
 	}
@@ -660,7 +684,7 @@ func fetchLaunchBoxCover(ctx context.Context, rom scannedROM, stem string) ([]by
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	pick, ok := launchBoxMatch(results, platform, lookup)
+	pick, ok := launchBoxMatch(results, platform, title)
 	if !ok {
 		launchBoxMisses.note(key, true)
 		return nil, os.ErrNotExist

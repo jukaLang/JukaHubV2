@@ -58,8 +58,8 @@ type osAppSpec struct {
 var osAppSpecs = [...]osAppSpec{
 	{scene: "Notes", mono: "N", title: "Notes", desc: "Write things down, in folders", glyph: "edit",
 		keys: "notes note notepad write writing text memo jot journal diary"},
-	{scene: textLabSceneName, mono: "L", title: "Text lab", desc: "Format, transform, hash and generate text", glyph: "code",
-		keys: "text lab textlab text tool json format pretty minify case upper lower title snake kebab camel camelcase sort lines unique duplicate reverse trim hash checksum sha256 sha-256 sha1 md5 crc32 uuid password generate random string"},
+	{scene: textLabSceneName, mono: "L", title: "Text lab", desc: "Format, encode, hash and generate text", glyph: "code",
+		keys: "text lab textlab text tool json format pretty minify case upper lower title snake kebab camel camelcase sort lines unique duplicate reverse trim hash checksum sha256 sha-256 sha1 md5 crc32 uuid password generate random string base64 b64 encode decode url uri percent escape unescape hex html entities"},
 	{scene: tasksSceneName, mono: "K", title: "Tasks", desc: "Checklists and reminders", glyph: "checklist",
 		keys: "tasks task todo to do to-do checklist checklists list lists reminders reminder shopping errands due"},
 	{scene: voiceMemoSceneName, mono: "V", title: "Voice Memos", desc: "Record, name and replay short recordings", glyph: "mic",

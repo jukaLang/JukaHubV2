@@ -64,7 +64,7 @@ func TestRomArgForLaunch(t *testing.T) {
 	if err := os.WriteFile(plain, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, cleanup := romArgForLaunch(plain, nil)
+	got, cleanup := romArgForLaunch(plain, "Game Boy", nil)
 	cleanup()
 	if got != plain {
 		t.Fatalf("a non-zip path changed: %q", got)
@@ -82,7 +82,7 @@ func TestRomArgForLaunch(t *testing.T) {
 	_ = f.Close()
 
 	rec := &launchRecord{}
-	got, cleanup = romArgForLaunch(archive, rec)
+	got, cleanup = romArgForLaunch(archive, "Super Nintendo", rec)
 	if got == archive || rec.ROMCleanup == nil {
 		t.Fatalf("ASCII rewrite = %q, cleanup set = %v", got, rec.ROMCleanup != nil)
 	}

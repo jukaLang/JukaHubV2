@@ -370,7 +370,7 @@ int main(int argc, char **argv) {
             void *cls = FN(S_FindClass, FnFindClass)(g_env, "android/os/Build$VERSION");
             void *fid = cls ? FN(S_GetStaticFieldID, FnGetStaticFieldID)(g_env, cls, "SDK_INT", "I") : NULL;
             if (fid) sdk = FN(S_GetStaticIntField, FnGetStaticIntField)(g_env, cls, fid);
-            check(sdk == 28, "Build$VERSION.SDK_INT reads back as the runtime's API level", NULL);
+            check(sdk == 33, "Build$VERSION.SDK_INT reads back as the runtime's API level", NULL);
         }
         (void)v;
     }

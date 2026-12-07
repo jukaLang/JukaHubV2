@@ -279,13 +279,26 @@ func TestTextLabEveryOperationOpensAndCopies(t *testing.T) {
 		id, input, title, body string
 	}{
 		{"op:json-min", `{ "a": 1 }`, "JSON, one line", `{"a":1}`},
+		{"op:json-pretty", `{"a":1}`, "JSON, pretty", "{\n  \"a\": 1\n}"},
 		{"op:upper", "abc", "UPPER CASE", "ABC"},
 		{"op:lower", "ABC", "lower case", "abc"},
 		{"op:title", "hello world", "Title Case", "Hello World"},
 		{"op:kebab", "Hello World", "kebab-case", "hello-world"},
+		{"op:snake", "Hello World", "snake_case", "hello_world"},
+		{"op:sort-lines", "b\na", "Sort lines", "a\nb"},
+		{"op:unique-lines", "a\na", "Remove duplicate lines", "a"},
 		{"op:camel", "hello world", "camelCase", "helloWorld"},
 		{"op:reverse-lines", "a\nb", "Reverse the line order", "b\na"},
 		{"op:trim-lines", " a \n b ", "Trim every line", "a\nb"},
+		{"op:b64-encode", "abc", "Base64 encode", "YWJj"},
+		{"op:b64-url", "subjects?", "Base64 URL-safe", "c3ViamVjdHM_"},
+		{"op:b64-decode", "YWJj", "Base64 decode", "abc"},
+		{"op:url-encode", "a b", "URL encode", "a+b"},
+		{"op:url-decode", "a+b", "URL decode", "a b"},
+		{"op:hex-encode", "Hi", "Hex encode", "4869"},
+		{"op:hex-decode", "4869", "Hex decode", "Hi"},
+		{"op:html-escape", "<b>", "HTML escape", "&lt;b&gt;"},
+		{"op:html-unescape", "&lt;b&gt;", "HTML unescape", "<b>"},
 	}
 	s := newTextLabSession(t)
 	for _, c := range cases {
@@ -300,6 +313,88 @@ func TestTextLabEveryOperationOpensAndCopies(t *testing.T) {
 			t.Fatalf("%s: Copy = %q, want %q", c.id, got, c.body)
 		}
 		s.closeSheet()
+	}
+}
+
+// An encoded result can be longer than the text cap. The sheet shows and
+// copies all of it, but offers no Use as input: that path cuts at 4,000, and a
+// cut Base64 string is still valid Base64 for different bytes.
+func TestTextLabOverCapResultKeepsItsCopyButLosesUseAsInput(t *testing.T) {
+	s := newTextLabSession(t)
+	textLabSetText(strings.Repeat("x", 3100))
+	s.activate("op:b64-encode")
+	spec := s.sheet()
+	if n := utf8.RuneCountInString(spec.body); n <= textLabMaxRunes {
+		t.Fatalf("the result is %d characters, want more than the %d cap", n, textLabMaxRunes)
+	}
+	if !strings.Contains(spec.subtitle, "not usable as input") {
+		t.Fatalf("subtitle = %q, want it to explain the cap", spec.subtitle)
+	}
+	for _, b := range spec.buttons {
+		if b.label == "Use as input" {
+			t.Fatal("the sheet offers Use as input for a result that would be cut")
+		}
+	}
+	s.button("Copy")
+	if got := s.copied[len(s.copied)-1]; got != spec.body {
+		t.Fatalf("Copy = %d characters, want the whole %d-character result", len(got), len(spec.body))
+	}
+	s.closeSheet()
+
+	// How far over the cap a row goes must not matter: escaping every `<` of a
+	// full text is the widest result the screen can make.
+	textLabSetText(strings.Repeat("<", textLabMaxRunes))
+	s.activate("op:html-escape")
+	spec = s.sheet()
+	if n := utf8.RuneCountInString(spec.body); n <= textLabMaxRunes {
+		t.Fatalf("the escaped result is %d characters, want more than the %d cap", n, textLabMaxRunes)
+	}
+	for _, b := range spec.buttons {
+		if b.label == "Use as input" {
+			t.Fatal("the escape sheet offers Use as input for an over-cap result")
+		}
+	}
+	s.button("Copy")
+	if got := s.copied[len(s.copied)-1]; got != spec.body {
+		t.Fatalf("escaped Copy = %d characters, want the whole %d-character result", len(got), len(spec.body))
+	}
+}
+
+// Exactly at the cap is still usable: the sheet keeps Use as input and the
+// text lands whole, with no cut notice. This is the boundary the over-cap
+// guard must not cross.
+func TestTextLabResultAtTheCapIsStillUsable(t *testing.T) {
+	s := newTextLabSession(t)
+	textLabSetText(strings.Repeat("x", 3000)) // Base64 is 4,000 characters, no padding
+	s.activate("op:b64-encode")
+	spec := s.sheet()
+	if n := utf8.RuneCountInString(spec.body); n != textLabMaxRunes {
+		t.Fatalf("the result is %d characters, want exactly the %d cap", n, textLabMaxRunes)
+	}
+	if strings.Contains(spec.subtitle, "not usable") {
+		t.Fatalf("subtitle = %q, want no cap warning at the limit", spec.subtitle)
+	}
+	s.button("Use as input")
+	if textLabUI.text != spec.body {
+		t.Fatalf("Use as input stored %d characters, want the %d-character result",
+			utf8.RuneCountInString(textLabUI.text), utf8.RuneCountInString(spec.body))
+	}
+	if textLabUI.notice != "" {
+		t.Fatalf("notice = %q, want no cut notice at the limit", textLabUI.notice)
+	}
+}
+
+// A value the decoder cannot read is a warning toast, not a result sheet with
+// a half-decoded body.
+func TestTextLabDecodeErrorsAreWarnings(t *testing.T) {
+	s := newTextLabSession(t)
+	textLabSetText("not base64!")
+	s.activate("op:b64-decode")
+	if tbxSheetVisible(s.cfg) {
+		t.Fatal("an invalid Base64 value opened a result sheet")
+	}
+	if msg := s.toast(); !strings.Contains(msg, "Base64") {
+		t.Fatalf("toast = %q, want it to name Base64", msg)
 	}
 }
 

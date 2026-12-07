@@ -85,13 +85,13 @@ func headlessPageText(layout *webLayout) string {
 // paragraph after the widget starting at its bottom.
 func TestCaptchaRealMarkupThroughLoadPath(t *testing.T) {
 	cases := []struct {
-		name     string
-		css      string
-		widget   string
-		w, h     float64
-		full     bool
-		noPanel  bool // an invisible widget reserves nothing
-		gap      int32 // the mount's own bottom margin, at the row grid
+		name    string
+		css     string
+		widget  string
+		w, h    float64
+		full    bool
+		noPanel bool  // an invisible widget reserves nothing
+		gap     int32 // the mount's own bottom margin, at the row grid
 	}{
 		{
 			name:   "recaptcha-v2-max-width",

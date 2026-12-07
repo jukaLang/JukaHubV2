@@ -671,11 +671,15 @@ func pstoreOpenDetail(e mcCatalogEntry, idx int, launch string, compat portCompa
 		}
 	}
 	var b strings.Builder
+	dir := ""
+	if d.launch != "" {
+		dir, _ = gameDiagPortDir(d.launch)
+	}
 	b.WriteString(setOr(e.Description, "PortMaster's catalogue has no description for this port."))
 	b.WriteString("\n\n## What you need\n")
 	switch {
 	case e.Instructions != "":
-		b.WriteString(e.Instructions)
+		b.WriteString(gameDiagPortRetargetNote(e.Instructions, dir))
 	case e.RTR:
 		b.WriteString("Nothing else: it is Ready to Run.")
 	default:
@@ -683,10 +687,6 @@ func pstoreOpenDetail(e mcCatalogEntry, idx int, launch string, compat portCompa
 	}
 	if !e.RTR {
 		b.WriteString("\n\n## Where its game files go\n")
-		dir := ""
-		if d.launch != "" {
-			dir, _ = gameDiagPortDir(d.launch)
-		}
 		switch {
 		case dir != "":
 			folder, sub := portGameDataFolder(dir)
@@ -698,13 +698,13 @@ func pstoreOpenDetail(e mcCatalogEntry, idx int, launch string, compat portCompa
 			// Read the installed port's own startup script for the file it
 			// stops without, so this page names it here instead of pointing
 			// at "Why didn't it start?".
-			need := gameDiagPortNeededFile(d.launch, dir)
+			need, needDir := gameDiagPortNeededFile(d.launch, dir)
 			if need != "" && sub != "" {
 				if trimmed, ok := strings.CutPrefix(need, sub+"/"); ok && trimmed != "" {
 					need = trimmed
 				}
 			}
-			b.WriteString(gameDiagPortDataDetail(folder, need))
+			b.WriteString(gameDiagPortDataDetail(folder, need, needDir))
 		default:
 			b.WriteString("Install the port first: these details then name the exact folder on the card (Data/ports) to copy them into, and Why didn't it start? names the file a port waits for.")
 		}

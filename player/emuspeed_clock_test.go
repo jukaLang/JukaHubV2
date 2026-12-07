@@ -36,24 +36,32 @@ func TestPS2EEClockRatesAreArmsx2sOwn(t *testing.T) {
 		t.Fatalf("the stock clock is %q, want ARMSX2's default 100%%", ps2EEClockStock)
 	}
 	for _, rate := range ps2EEClockRates {
+		if rate == ps2EEClockAuto {
+			continue // the row's own "let PS2 speed choose", not a core value
+		}
 		if !own[rate] {
 			t.Errorf("the row offers %q, which armsx2_ee_cycle_rate does not take", rate)
 		}
 	}
-	if ps2EEClockRates[0] != ps2EEClockStock {
-		t.Errorf("the row starts at %q, want the stock clock first", ps2EEClockRates[0])
+	if ps2EEClockRates[0] != ps2EEClockAuto {
+		t.Errorf("the row starts at %q, want Automatic first", ps2EEClockRates[0])
+	}
+	if ps2EEClockFastest != "75%" {
+		t.Errorf("Fastest underclocks to %q, want the EE at 75%%", ps2EEClockFastest)
 	}
 }
 
-func TestPS2EEClockWritesOnlyWhenUnderclocked(t *testing.T) {
+func TestPS2EEClockWritesOnlyWhenPinned(t *testing.T) {
 	if v := ps2EEClockValue(&Config{}); len(v) != 0 {
-		t.Fatalf("an unset setting wrote %v, want nothing", v)
+		t.Fatalf("an unset setting wrote %v, want nothing (the level chooses)", v)
 	}
-	if v := ps2EEClockValue(clockConfig(ps2EEClockKey, ps2EEClockStock)); len(v) != 0 {
-		t.Fatalf("the stock clock wrote %v, want nothing", v)
+	// Pinning stock is a real write: it is how the PS2's own clock survives
+	// the Fastest level's automatic underclock.
+	if v := ps2EEClockValue(clockConfig(ps2EEClockKey, ps2EEClockStock)); len(v) != 1 || v[0].Value != ps2EEClockStock {
+		t.Fatalf("the pinned stock clock wrote %v, want armsx2_ee_cycle_rate = 100%%", v)
 	}
-	if got := ps2EEClockFrom(clockConfig(ps2EEClockKey, "66%")); got != ps2EEClockStock {
-		t.Fatalf("an unknown rate read as %q, want the stock clock", got)
+	if got := ps2EEClockFrom(clockConfig(ps2EEClockKey, "66%")); got != ps2EEClockAuto {
+		t.Fatalf("an unknown rate read as %q, want the level's own choice", got)
 	}
 	values := ps2EEClockValue(clockConfig(ps2EEClockKey, "75%"))
 	if len(values) != 1 || values[0].Key != "armsx2_ee_cycle_rate" || values[0].Value != "75%" {
@@ -86,6 +94,39 @@ func TestPS2AccurateRetryKeepsTheStockClock(t *testing.T) {
 	}
 	if clock != ps2EEClockStock {
 		t.Fatalf("the accurate retry wrote the CPU clock as %q, want %q", clock, ps2EEClockStock)
+	}
+}
+
+// The retry has to win over Fastest's automatic underclock: for the game whose
+// crash asked for an accurate start the launch hook writes no CPU trade at
+// all, so the retry's own 100% (ps2_video.go) stands whatever order the hooks
+// run in. ps2AccurateTestGame is the seam for the record a real crash writes.
+func TestPS2AccurateRetryBeatsTheAutomaticUnderclock(t *testing.T) {
+	raScopeTestSetup(t)
+	launcher, opt, _ := clockTestInstall(t)
+	clockTestHandheld(t, socA133P)
+	clockTestLaunch(t)
+	game := libraryGame{Title: "A PS2 game", System: ps2SystemName, Path: filepath.Join(filepath.Dir(opt), "crashed.iso")}
+	prev := ps2AccurateTestGame
+	ps2AccurateTestGame = game.Path
+	t.Cleanup(func() { ps2AccurateTestGame = prev })
+	appConfig = &Config{}
+	pre := raScopeRead(t, opt)
+
+	ps2CPUTradesPrepare(launcher, game)
+
+	if got := raScopeRead(t, opt); got != pre {
+		t.Fatalf("the accurate retry's start wrote the level's CPU trades:\n%s", got)
+	}
+	// And the retry's own clock is the PS2's, not the level's 75%.
+	var clock string
+	for _, v := range ps2AccurateOptionValues() {
+		if v.Key == "armsx2_ee_cycle_rate" {
+			clock = v.Value
+		}
+	}
+	if clock != ps2EEClockStock {
+		t.Fatalf("the accurate retry writes the CPU clock as %q, want %q", clock, ps2EEClockStock)
 	}
 }
 
@@ -126,19 +167,25 @@ func TestDolphinClockOptUsesDolphinsSpellings(t *testing.T) {
 	}
 }
 
-// Both rows start at the stock clock, and both say so in their own words.
-func TestClockRowsStartAtStock(t *testing.T) {
+// Both rows start at their own default: the PS2 at Automatic (the level's
+// choice, the Fastest level's 75%), Dolphin at its stock clock. Both say so
+// in their own words.
+func TestClockRowsStartAtTheirDefault(t *testing.T) {
+	first := map[string]string{
+		"PS2":      "Automatic",
+		"GameCube": "100%",
+	}
 	rows := map[string]setRow{
 		"PS2":      ps2EEClockSettingsRow(),
 		"GameCube": dolphinClockSettingsRow(),
 	}
 	for name, row := range rows {
 		opts := row.Options(&Config{})
-		if len(opts) == 0 || opts[0].Label != "100%" {
-			t.Errorf("%s row: first option = %+v, want 100%%", name, opts)
+		if len(opts) == 0 || opts[0].Label != first[name] {
+			t.Errorf("%s row: first option = %+v, want %s", name, opts, first[name])
 		}
 		if got := row.Current(&Config{}); got != 0 {
-			t.Errorf("%s row: unset setting shows option %d, want 0 (100%%)", name, got)
+			t.Errorf("%s row: unset setting shows option %d, want 0 (%s)", name, got, first[name])
 		}
 	}
 }
@@ -196,20 +243,30 @@ func TestClockRowsAreRegisteredAndVisible(t *testing.T) {
 		if !f.row.Visible(&Config{}) {
 			t.Errorf("row %q is hidden on the handheld that plays it", id)
 		}
-		// Both cores accept the middle stop as written: ARMSX2's own 75%, and
-		// Dolphin's 0.80 — 0.75 is not a stop its clock enum has.
+		// Both cores accept the underclock stops as written: ARMSX2's own
+		// 75% and 50%, and Dolphin's 0.80 — 0.75 is not a stop its clock enum
+		// has. The PS2 row leads with Automatic, the level's own choice.
 		opts := f.row.Options(&Config{})
-		mid := "75%"
+		var underclock int
+		want := []string{"Automatic", "100%", "75%", "50%"}
 		if id == dolphinClockKey {
-			mid = "80%"
+			want = []string{"100%", "80%", "50%"}
+			underclock = 1
+		} else {
+			underclock = 2
 		}
-		if len(opts) != 3 || opts[0].Label != "100%" || opts[1].Label != mid || opts[2].Label != "50%" {
-			t.Errorf("row %q offers %+v, want 100%% / %s / 50%%", id, opts, mid)
+		if len(opts) != len(want) {
+			t.Fatalf("row %q offers %+v, want %v", id, opts, want)
 		}
-		// The middle stop is stored in its own core's spelling ("75%" for
+		for i, label := range want {
+			if opts[i].Label != label {
+				t.Errorf("row %q stop %d is %q, want %q", id, i, opts[i].Label, label)
+			}
+		}
+		// The underclock stop is stored in its own core's spelling ("75%" for
 		// ARMSX2, "0.80" for Dolphin) and is the one the row shows.
-		if got, want := opts[f.row.Current(clockConfig(id, opts[1].Value))].Label, opts[1].Label; got != want {
-			t.Errorf("row %q shows %q for a chosen %s, want %q", id, got, opts[1].Value, want)
+		if got, want := opts[f.row.Current(clockConfig(id, opts[underclock].Value))].Label, opts[underclock].Label; got != want {
+			t.Errorf("row %q shows %q for a chosen %s, want %q", id, got, opts[underclock].Value, want)
 		}
 	}
 
@@ -289,9 +346,15 @@ func TestPS2EEClockAppliesAndRevertsAroundALaunch(t *testing.T) {
 	}
 }
 
-func TestPS2EEClockAtStockLeavesEverythingAlone(t *testing.T) {
+// A pinned stock clock is the player saying "not even Fastest": on the A133P,
+// where Automatic is Fastest, the launch writes 100% over a file holding the
+// level's 75% and puts it back when RetroArch exits.
+func TestPS2EEClockPinnedStockBeatsFastest(t *testing.T) {
 	dir := raScopeTestSetup(t)
 	launcher, opt, _ := clockTestInstall(t)
+	// The file a Fastest launch left behind (or a player's own 75%): the pin
+	// has to be written over it, not left where it is.
+	raScopeWrite(t, opt, ps2DefaultOptions+"armsx2_ee_cycle_rate = \"75%\"\n")
 	clockTestHandheld(t, socA133P)
 	clockTestLaunch(t)
 	appConfig = clockConfig(ps2EEClockKey, ps2EEClockStock)
@@ -300,11 +363,75 @@ func TestPS2EEClockAtStockLeavesEverythingAlone(t *testing.T) {
 
 	ps2CPUTradesPrepare(launcher, game)
 
-	if got := raScopeRead(t, opt); got != pre {
-		t.Fatalf("the stock clock changed the file:\n%s", got)
+	applied := raScopeRead(t, opt)
+	if !strings.Contains(applied, `armsx2_ee_cycle_rate = "100%"`) {
+		t.Fatalf("the pinned stock clock did not reach the launch:\n%s", applied)
 	}
-	if _, err := os.Stat(filepath.Join(dir, raScopeJournalName)); err == nil {
-		t.Errorf("the stock clock wrote a launch journal")
+	if strings.Contains(applied, `armsx2_ee_cycle_rate = "75%"`) {
+		t.Fatalf("the Fastest level underclocked over the player's pinned stock clock:\n%s", applied)
+	}
+	if _, err := os.Stat(filepath.Join(dir, raScopeJournalName)); err != nil {
+		t.Errorf("the pinned stock clock wrote no launch journal, so the file is not put back")
+	}
+	if n := raScopeRestoreNow(t); n == 0 {
+		t.Fatalf("the launch wrote the clock but the restore restored nothing")
+	}
+	if got := raScopeRead(t, opt); got != pre {
+		t.Fatalf("after the launch the file is\n%q\nwant its pre-launch bytes\n%q", got, pre)
+	}
+}
+
+// With the row on Automatic, the level chooses: Fastest underclocks the
+// emulated EE to 75% for the launch, and every other level leaves the core's
+// own clock alone. A crash retry keeps the core's timing too (the accurate
+// start writes the stock clock itself).
+func TestPS2EEClockAutomaticFollowsTheLevel(t *testing.T) {
+	cases := []struct {
+		name  string
+		level string
+		want  string
+	}{
+		{"automatic on the A133P", "", "75%"},
+		{"Fast", emuSpeedFast, ""},
+		{"Emulators' own", emuSpeedOwn, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raScopeTestSetup(t)
+			launcher, opt, _ := clockTestInstall(t)
+			clockTestHandheld(t, socA133P)
+			clockTestLaunch(t)
+			appConfig = &Config{}
+			if tc.level != "" {
+				appConfig = clockConfig(raTuneConsoleKey(ps2SystemName, "speed"), tc.level)
+			}
+			pre := raScopeRead(t, opt)
+			game := libraryGame{Title: "A PS2 game", System: ps2SystemName, Path: filepath.Join(filepath.Dir(opt), "game.iso")}
+
+			ps2CPUTradesPrepare(launcher, game)
+
+			applied := raScopeRead(t, opt)
+			if tc.want == "" {
+				// The launch is still the core's own clock: the pre-launch
+				// file's 100% is what the core reads, and nothing moved.
+				if got, _ := raConfigGet(applied, "armsx2_ee_cycle_rate"); !raValueEqual(got, ps2EEClockStock) {
+					t.Fatalf("the launch left armsx2_ee_cycle_rate = %q, want the core's own 100%%", got)
+				}
+				if got := raScopeRead(t, opt); got != pre {
+					t.Errorf("%s changed the file:\n%s", tc.name, got)
+				}
+				return
+			}
+			if got, _ := raConfigGet(applied, "armsx2_ee_cycle_rate"); !raValueEqual(got, tc.want) {
+				t.Fatalf("the launch left armsx2_ee_cycle_rate = %q, want %s", got, tc.want)
+			}
+			if n := raScopeRestoreNow(t); n == 0 {
+				t.Fatalf("the launch wrote the clock but the restore restored nothing")
+			}
+			if got := raScopeRead(t, opt); got != pre {
+				t.Fatalf("after the launch the file is\n%q\nwant its pre-launch bytes\n%q", got, pre)
+			}
+		})
 	}
 }
 
@@ -325,7 +452,7 @@ func TestDolphinClockAppliesAndRevertsAroundALaunch(t *testing.T) {
 	}
 	// The level's own trades are still written beside it (Automatic is
 	// Extreme on this chip), so the clock is added to the launch, not instead
-	// of it — and VI Skip is still nobody's trade.
+	// of it — and the level still writes VI Skip off.
 	if !strings.Contains(applied, `dolphin_main_cpu_thread = "enabled"`) {
 		t.Fatalf("the GameCube speed level did not reach the launch:\n%s", applied)
 	}

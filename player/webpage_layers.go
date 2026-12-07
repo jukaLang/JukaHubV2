@@ -316,18 +316,34 @@ type webStackLevel struct {
 	order int
 }
 
+// webMaxStackLevels bounds the context chain a stacking key records: the
+
+// outermost seven stacking contexts and the element itself. A page nests
+
+// contexts a handful deep, and an outer context decides before an inner one,
+
+// so past this depth the deepest contexts are dropped rather than the chain
+
+// being compressed (which used to reorder layers).
+
+const webMaxStackLevels = 8
+
 // webStackKey orders layers the way nested stacking contexts do. Level 0 is
 
 // what competes at page level: the outermost stacking context around the
 
 // layer, or the layer itself when there is none. A deeper level only orders
 
-// layers inside the same context. The outermost and the innermost context are
+// layers inside the same context. The whole chain of contexts is kept,
 
-// kept, then the layer itself.
+// outermost first, then the layer itself, so two layers that share an outer
+
+// context are decided by the innermost context they differ in instead of by
+
+// one several levels apart (webStackKey.less).
 
 type webStackKey struct {
-	levels [3]webStackLevel
+	levels [webMaxStackLevels]webStackLevel
 
 	n int
 }
@@ -348,7 +364,9 @@ func webFreeStackKey(z, order int) webStackKey {
 
 func (a webStackKey) less(b webStackKey) bool {
 
-	for i := 0; i < a.n && i < b.n; i++ {
+	i := 0
+
+	for i < a.n && i < b.n {
 
 		if a.levels[i].z != b.levels[i].z {
 
@@ -362,9 +380,59 @@ func (a webStackKey) less(b webStackKey) bool {
 
 		}
 
+		i++
+
 	}
 
-	return a.n < b.n
+	switch {
+
+	case a.n == b.n:
+
+		return false
+
+	case a.n < b.n:
+
+		// b sits inside a's last element, which is a stacking context: a
+
+		// negative z-index child paints before that context, anything else
+
+		// after it.
+
+		return b.levels[a.n].z >= 0
+
+	default:
+
+		return a.levels[b.n].z < 0
+
+	}
+
+}
+
+// hasPrefix reports whether k's context chain starts with prefix's levels: the
+
+// element of prefix is a stacking context that holds k's element, so k paints
+
+// inside it as one of its descendants. A key never prefixes itself.
+
+func (k webStackKey) hasPrefix(prefix webStackKey) bool {
+
+	if prefix.n == 0 || prefix.n >= k.n {
+
+		return false
+
+	}
+
+	for i := 0; i < prefix.n; i++ {
+
+		if k.levels[i] != prefix.levels[i] {
+
+			return false
+
+		}
+
+	}
+
+	return true
 
 }
 
@@ -834,11 +902,11 @@ func (p *webParser) newLayer(style webStyle, boxID, seq int) int {
 
 // sequence seq (the stack is exactly its ancestors): the stacking contexts
 
-// around it, the outermost and the innermost kept, then its own z-index and
+// around it, in order outermost first, then its own z-index and place in the
 
-// place in the document. A flex or grid item with a z-index is a stacking
+// document. A flex or grid item with a z-index is a stacking context too,
 
-// context too, positioned or not, as in CSS.
+// positioned or not, as in CSS.
 
 func (p *webParser) stackKey(style webStyle, seq int) webStackKey {
 
@@ -864,9 +932,13 @@ func (p *webParser) stackKey(style webStyle, seq int) webStackKey {
 
 	}
 
-	if len(ctx) > 2 {
+	if len(ctx) > webMaxStackLevels-1 {
 
-		ctx = []webStackLevel{ctx[0], ctx[len(ctx)-1]}
+		// Keep the outermost contexts, which decide the order of every layer
+
+		// beneath them, rather than a sample of the chain.
+
+		ctx = ctx[:webMaxStackLevels-1]
 
 	}
 
@@ -1664,6 +1736,64 @@ func (l *webLayouter) layoutLayers(blocks []webBlock, padX, contentW int32) {
 
 }
 
+// adoptChildKey puts a float inside the layer into the layer's paint pass. A
+
+// CSS float is part of the layer's stacking context. A pinned bar paints as
+
+// one unit with everything in it, because its whole subtree moves with it. A
+
+// negative z-index layer inside a stacking context paints with it, over its
+
+// surface: the reader paints a context as one unit — its surface and its text
+
+// are one float — so lifting the child out would hide it behind the surface.
+
+// A positive layer inside a negative one joins that pass too, but keeps its
+
+// own key, so its z-index still orders it against its siblings (the chain
+
+// already sorts it after the layer's surface). Inside a positioned box that
+
+// starts no stacking context a negative child keeps its pass and paints
+
+// before the box, as CSS puts a negative-z layer under the flow's content.
+
+func (f *webFloat) adoptChildKey(sf *webFloat) {
+
+	if sf.Phase == webLayerFloat || f.Pin != webPinNone {
+
+		sf.Phase, sf.Key = f.Phase, f.Key
+
+		return
+
+	}
+
+	if !sf.Key.hasPrefix(f.Key) {
+
+		return
+
+	}
+
+	switch {
+
+	case sf.Phase != webLayerAbove:
+
+		// A negative child goes with the context, after its surface.
+
+		sf.Phase, sf.Key = f.Phase, f.Key
+
+	case f.Phase != webLayerAbove:
+
+		// A positive child of a negative layer stays in that layer's pass
+
+		// but keeps its key: two children still order by their z-index.
+
+		sf.Phase = f.Phase
+
+	}
+
+}
+
 // nestLayerGroups puts each layer's group inside the group of the layer it
 
 // sits in (webLayerInfo.parent), so it is laid out in that layer's pass; a
@@ -2432,11 +2562,19 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 
 	}
 
-	// A float inside the layer paints with the layer, at its place in the
+	// A CSS float inside the layer paints with the layer, at its place in the
 
 	// stack (and on the screen when the layer is pinned), not with the page's
 
-	// floats under the text.
+	// floats under the text (adoptChildKey), and so does a layer inside a
+
+	// context or a negative one. A positioned box that opened a layer of its
+
+	// own otherwise keeps its own stacking key: a `z-index: 10` badge inside a
+
+	// positioned card at `z-index: auto` goes over a `z-index: 5` panel beside
+
+	// the card, because the card is no stacking context.
 
 	for _, sf := range sub.Floats {
 
@@ -2454,7 +2592,9 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 
 		sf.Y = local + y
 
-		sf.Phase, sf.Key, sf.Pin, sf.Root = f.Phase, f.Key, f.Pin, f.Root
+		sf.Pin, sf.Root = f.Pin, f.Root
+
+		f.adoptChildKey(&sf)
 
 		switch f.Pin {
 

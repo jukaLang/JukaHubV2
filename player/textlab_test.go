@@ -153,6 +153,114 @@ func TestTextLabHashesMatchKnownVectors(t *testing.T) {
 	}
 }
 
+// The encoders and decoders are inverses on the texts a config carries, and
+// the decoders read the forms a copied value really has. Hex is checked with
+// two bytes that are not UTF-8 as well: the screen must say so, not show a
+// replacement character and pretend.
+func TestTextLabEncodersAndDecoders(t *testing.T) {
+	for _, c := range []struct{ text, b64, hex string }{
+		{"abc", "YWJj", "616263"},
+		{"a b", "YSBi", "612062"},
+		{"héllo", "aMOpbGxv", "68c3a96c6c6f"},
+	} {
+		if got := textLabBase64Encode(c.text); got != c.b64 {
+			t.Errorf("Base64(%q) = %q, want %q", c.text, got, c.b64)
+		}
+		if got := textLabHexEncode(c.text); got != c.hex {
+			t.Errorf("hex(%q) = %q, want %q", c.text, got, c.hex)
+		}
+		if got, err := textLabBase64Decode(c.b64); err != nil || got != c.text {
+			t.Errorf("decode(%q) = %q, %v; want %q", c.b64, got, err, c.text)
+		}
+		if got, err := textLabHexDecode(c.hex); err != nil || got != c.text {
+			t.Errorf("hex decode(%q) = %q, %v; want %q", c.hex, got, err, c.text)
+		}
+	}
+
+	// One value, every form a paste may have: standard, URL-safe, padded or
+	// not, and wrapped across lines.
+	const subjects = "subjects?"
+	for _, in := range []string{"c3ViamVjdHM/", "c3ViamVjdHM_", "c3Viam\r\nVjdHM/"} {
+		if got, err := textLabBase64Decode(in); err != nil || got != subjects {
+			t.Errorf("Base64 decode(%q) = %q, %v; want %q", in, got, err, subjects)
+		}
+	}
+	for _, in := range []string{"aGVsbG8=", "aGVsbG8"} {
+		if got, err := textLabBase64Decode(in); err != nil || got != "hello" {
+			t.Errorf("Base64 decode(%q) = %q, %v; want hello", in, got, err)
+		}
+	}
+	// The URL-safe encoder is the alphabet a token needs, and the decoder
+	// reads it back (the loop above covers the padded and wrapped forms).
+	if got := textLabBase64URLEncode(subjects); got != "c3ViamVjdHM_" {
+		t.Errorf("URL-safe Base64(%q) = %q, want c3ViamVjdHM_", subjects, got)
+	}
+
+	for _, in := range []string{"48656c6c6f", "48 65 6c 6c 6f", "0x48656c6c6f", "0X48656C6C6F"} {
+		if got, err := textLabHexDecode(in); err != nil || got != "Hello" {
+			t.Errorf("hex decode(%q) = %q, %v; want Hello", in, got, err)
+		}
+	}
+
+	// URL encoding is the query-string one (+ for a space), and a percent
+	// that runs out of digits is an error, not something to pass through.
+	const query = "a b&c=d/é?"
+	const escaped = "a+b%26c%3Dd%2F%C3%A9%3F"
+	if got := textLabURLEncode(query); got != escaped {
+		t.Errorf("URL encode(%q) = %q, want %q", query, got, escaped)
+	}
+	if got, err := textLabURLDecode(escaped); err != nil || got != query {
+		t.Errorf("URL decode(%q) = %q, %v; want %q", escaped, got, err, query)
+	}
+
+	// HTML escapes the five markup characters and reads named and numeric
+	// entities back.
+	const markup = `<b>"x" & 'y'</b>`
+	const entities = "&lt;b&gt;&#34;x&#34; &amp; &#39;y&#39;&lt;/b&gt;"
+	if got := textLabHTMLEscape(markup); got != entities {
+		t.Errorf("HTML escape(%q) = %q, want %q", markup, got, entities)
+	}
+	if got := textLabHTMLUnescape(entities); got != markup {
+		t.Errorf("HTML unescape(%q) = %q, want %q", entities, got, markup)
+	}
+	if got := textLabHTMLUnescape("&lt;b&gt; &amp; &#39;"); got != "<b> & '" {
+		t.Errorf("HTML unescape of named entities = %q", got)
+	}
+}
+
+// A decoder says what is wrong, and refuses binary instead of mangling it.
+func TestTextLabDecodersRejectWhatIsNotText(t *testing.T) {
+	bad := []struct {
+		name  string
+		fn    func(string) (string, error)
+		input string
+		want  string
+	}{
+		{"Base64 alphabet", textLabBase64Decode, "not base64!", "not valid Base64"},
+		{"Base64 length", textLabBase64Decode, "a", "not valid Base64"},
+		{"Base64 padding", textLabBase64Decode, "aGVsbG8==", "not valid Base64"},
+		{"Base64 binary", textLabBase64Decode, "//4=", "2 bytes of binary"},
+		{"Base64 NUL", textLabBase64Decode, "AA==", "NUL"},
+		{"hex digits", textLabHexDecode, "zz", "not valid hex"},
+		{"hex pair", textLabHexDecode, "486", "pairs of digits"},
+		{"hex binary", textLabHexDecode, "fffe", "2 bytes of binary"},
+		{"hex NUL", textLabHexDecode, "00", "NUL"},
+		{"URL percent", textLabURLDecode, "%zz", "two hex digits"},
+		{"URL binary", textLabURLDecode, "%FF", "1 byte of binary"},
+		{"URL NUL", textLabURLDecode, "%00", "NUL"},
+	}
+	for _, c := range bad {
+		got, err := c.fn(c.input)
+		if err == nil {
+			t.Errorf("%s: %q decoded to %q, want an error", c.name, c.input, got)
+			continue
+		}
+		if !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: error %q does not mention %q", c.name, err, c.want)
+		}
+	}
+}
+
 func TestTextLabUUIDShape(t *testing.T) {
 	seen := map[string]bool{}
 	for i := 0; i < 200; i++ {
@@ -342,7 +450,19 @@ func TestTextLabCatalogIsRunnable(t *testing.T) {
 			t.Errorf("%s has no run function", op.id)
 			continue
 		}
+		// A decoder needs a sample it can read; everything else runs on the
+		// same JSON line, which is what a user's first row usually has.
 		text := `{"a": 1}`
+		switch op.id {
+		case "b64-decode":
+			text = "YWJj"
+		case "url-decode":
+			text = "a%20b"
+		case "hex-decode":
+			text = "4869"
+		case "html-unescape":
+			text = "&lt;b&gt;"
+		}
 		if _, err := op.run(text, textLabOptions{PasswordLen: 20}); err != nil {
 			t.Errorf("%s failed on sample text: %v", op.id, err)
 		}

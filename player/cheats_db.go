@@ -400,8 +400,9 @@ func cheatsRank(refs []cheatRef, stem string) []cheatRef {
 		if loose := artworkLooseKey(tokens); loose != "" {
 			add(idx.loose[loose])
 		}
-		// "Zelda II" for "Zelda II - The Adventure of Link", as the box-art
-		// matcher allows it: a numbered title whose files are all one game.
+		// "Zelda II" for "Zelda II - The Adventure of Link": a numbered title
+		// whose files are all one game. (The cover matcher uses its alias table
+		// for this and no longer accepts a bare numbered head.)
 		if len(cands) == 0 && artworkNumbered(tokens) {
 			if head := idx.head[key]; len(head) > 0 && idx.oneTitle(head) {
 				add(head)

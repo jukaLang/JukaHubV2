@@ -156,6 +156,23 @@ func TestFirmwareLoaderLauncherFollowsTheLoader(t *testing.T) {
 	})
 }
 
+// TestGameLaunchPrepLauncherFollowsTheLoader: a CrossMix stub names no
+// emulator, and the script its loader runs does (JH-RPQSVP): the launch's
+// one-launch prep and glibc plan read that script, not the stub.
+func TestGameLaunchPrepLauncherFollowsTheLoader(t *testing.T) {
+	card := gamediagLoaderCardAt(t, gamediagLoaderCfg)
+	if retroArchLauncher(card.stub) {
+		t.Fatalf("the stub reads as RetroArch on its own; the resolution below would not be tested")
+	}
+	prep := gameLaunchPrepLauncher(card.stub, card.game)
+	if prep != filepath.Join(card.emu, "pcsx.sh") {
+		t.Fatalf("the prep reads %q, want pcsx.sh (the loader's first launchlist entry)", prep)
+	}
+	if !retroArchLauncher(prep) {
+		t.Fatalf("the script the loader runs is not seen as a RetroArch launcher: %q", prep)
+	}
+}
+
 func TestFirmwareLoaderLauncherLeavesOtherScriptsAlone(t *testing.T) {
 	card := gamediagLoaderCardAt(t, gamediagLoaderCfg)
 	if got := gamediagLoaderPath(t, filepath.Join(card.emu, "pcsx.sh"), card.game); got != "" {

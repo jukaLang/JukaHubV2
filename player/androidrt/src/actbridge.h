@@ -11,7 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define ANDROIDRT_SDK_VERSION 28 /* plays as Android 9: covers GLES3 assets */
+#define ANDROIDRT_SDK_VERSION 33 /* plays as Android 13: covers GLES3 assets */
 
 /* Symbol export for the runner's game-facing ABI. The runner is built with
  * -fvisibility=hidden and -Wl,--export-dynamic, so exactly these symbols are

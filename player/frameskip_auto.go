@@ -83,7 +83,8 @@ const (
 	frameskipAutoMaximumShare  = 0.30
 	// frameskipAutoLevels is the top of the shortfall scale: 1 is a mild dip,
 	// 3 the core's maximum. The PS2 names a value for each
-	// (ps2CycleSkipForLevel, emuspeed.go); Dolphin's VI Skip is on at any level.
+	// (ps2CycleSkipForLevel, emuspeed.go); the GameCube gets no level, because
+	// its VI Skip is written off by every level and is the player's row alone.
 	frameskipAutoLevels = 3
 )
 

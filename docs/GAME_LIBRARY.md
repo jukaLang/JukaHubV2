@@ -1109,8 +1109,15 @@ than its ISO.
   the buildbot has a new build nearly every day), JukaHub's own build is only
   ever replaced by a newer one of its own, and **Get more cores** does not
   fetch it.
-- **All the cores Dolphin can use, with a freeze guard.** Every GameCube speed
-  level JukaHub writes turns on Dolphin's dual-core mode — its CPU on a thread
+- **The JIT, not an interpreter, and its fast memory path.** Every speed level
+  writes `dolphin_cpu_core = "4"` (JITARM64) and clears the JIT's slow
+  correctness modes: exact CPU cache emulation, the MMU, fastmem off, the DSP
+  JIT off and waiting for shaders. Those are Dolphin's own fast values; the
+  safety table restores them when a hand edit or an old compatibility test left
+  one behind, because on four A53s they turn every guest memory access into an
+  interpreter path.
+- **All the cores Dolphin can use, with a freeze guard.** Fast, Fastest and
+  Extreme turn on Dolphin's dual-core mode — its CPU on a thread
   of its own beside the GPU's, both cores this four-core handheld can give an
   emulator that is already far below speed — and a fixed core is never held to
   one. A core built before 23 October 2026 froze an aarch64 RetroArch about ten
@@ -1138,32 +1145,42 @@ than its ISO.
   fastest texture cache, frame timing slept on the timer instead of spun on a
   core, no run-ahead, preemptive frames or rewind. **Fastest** also skips the
   CPU's reads of the picture (screen-reading effects such as Sunshine's goop or
-  a lens flare go), turns VI Skip on (a game that falls behind skips frames
-  instead of dragging its audio, which Dolphin warns can freeze it), decodes
-  textures on the GPU, samples them nearest (a blurrier look), presents the
-  picture the moment it is drawn, keeps EFB copies off VRAM, defers the EFB
-  invalidations a read-back asks for, pushes audio asynchronously, reads the
-  disc as fast as the game asks (a load stops waiting on the card), stops
-  emulating the frame buffer's format changes (an effect that switches format
-  mid-frame draws with the last one) and turns fog off (distant scenery loses
-  its haze); vsync is off (the picture may tear).
-  **Automatic** is Fastest on every model; **Dolphin's own** changes nothing.
-  **GameCube frame skipping** is Automatic unless you choose On or Off: the level
-  decides, and a game JukaHub measures below full speed gets VI Skip on its next
-  starts even at Fast, until two full-speed runs take it back off; Dolphin's own
-  is never changed (see
+  a lens flare go), decodes textures on the GPU, samples them nearest (a
+  blurrier look), presents the picture the moment it is drawn, keeps EFB copies
+  off VRAM, defers the EFB invalidations a read-back asks for, pushes audio
+  asynchronously, reads the disc as fast as the game asks (a load stops waiting
+  on the card), stops emulating the frame buffer's format changes (an effect
+  that switches format mid-frame draws with the last one) and turns fog off
+  (distant scenery loses its haze); vsync is off (the picture may tear). Fast,
+  Fastest and Extreme run the JIT on both cores and write Dolphin's Hardware
+  renderer and stock VI Skip off, so a card left on the software rasterizer, an
+  interpreter, one core or VI Skip from an old level is brought back to the
+  settings that can boot and draw at all.
+  **Automatic** is Extreme on the A133P (Smart Pro, Brick, Brick Pro, Hammer)
+  and Fastest on the Smart Pro S; **Dolphin's own** adds no level trade (the
+  frame-skipping and CPU-clock rows still apply).
+  **GameCube frame skipping** is Automatic unless you choose On or Off:
+  Automatic keeps the level's stock VI Skip off, On turns it on under any
+  level for a game that needs frames, and Off keeps it off. A measured frame
+  rate never changes this row (see
   [DEVICE_TUNING.md](DEVICE_TUNING.md#emulator-speed)).
   Options you saved for a game in RetroArch stay, and so does a value you set
-  in Core Options, except dual core, background shaders, duplicate frames and
-  deferred EFB copies — and a value equal to one of Dolphin's own defaults,
-  which is written over. On the A133P even Fastest leaves the heavy 3D games
+  in Core Options, except the JIT, dual core, background shaders, duplicate
+  frames and deferred EFB copies, the Hardware renderer, VI Skip and a clock
+  left by another level (the old 50% or Extreme's 80%; all safety or the
+  level's own trade) — and a value equal to one
+  of Dolphin's own defaults, which is written over. A game's own options file
+  gets that same safety cleanup (JIT and its fast memory path, dual core,
+  Hardware renderer, VI Skip off,
+  and Fast/Fastest clearing a clock left by an old level); its other values stay. On the
+  A133P even Extreme leaves the heavy 3D games
   far from full speed; the lighter games gain the most. Disc images load fastest as ISO, or as RVZ compressed with
   Zstandard: LZMA and bzip2 take these chips long to unpack.
 - **A crash hands the trades back.** Dolphin's own documentation warns that
-  skipping the CPU's reads of the picture, deferring the frame-buffer copies
-  and VI Skip can each make a game that reads the screen or falls behind crash
-  or freeze — which on this device looks like the game crashing and the
-  handheld needing a restart. When a start ends
+  skipping the CPU's reads of the picture and deferring the frame-buffer copies
+  can each make a game that reads the screen crash or freeze, and VI Skip can
+  do the same for a game that falls behind — which on this device looks like the
+  game crashing and the handheld needing a restart. When a start ends
   on SIGABRT, SIGBUS or SIGSEGV, that game gets its own Dolphin options
   (`config/dolphin-emu/<game>.opt`) with those three back at Dolphin's values
   and the rest of the level kept, so it stays as fast as it can be without the
@@ -1259,13 +1276,18 @@ ISO. A stray `.bin` is not listed as a game.
   blending (`armsx2_blending_accuracy`), GS readbacks ignored
   (`armsx2_hw_download_mode` = Disabled: no frame-buffer copy for the EE at
   all) and deinterlacing off (`armsx2_deinterlacing`, no blend pass on a 480i
-  frame; a progressive game is unaffected). The emulated CPU keeps PCSX2's own timing: the
-  EE cycle rate and cycle skip hacks are the two PCSX2 prints "Cycle rate/skip
-  is not at default, this may crash or make games run too slow" about, so
-  JukaHub's levels set neither; a game that wants them gets them from RetroArch's
-  Core Options for itself. The one exception is measured: a game JukaHub counts
+  frame; a progressive game is unaffected). Fastest also runs the emulated EE
+  at 75 % of its clock (`armsx2_ee_cycle_rate`), PCSX2's own middle
+  underclock: a CPU-bound game runs a fifth faster, and a game that times
+  itself can stutter or break (PCSX2 prints "Cycle rate/skip is not at
+  default, this may crash or make games run too slow" over any non-default
+  rate). **Settings → Games & emulators → PS2 CPU underclock** is
+  **Automatic** by default — 75 % at Fastest, the PS2's own clock at Fast and
+  Emulators' own — and pins 100 %, 75 % or 50 % for every level when you pick
+  one; 100 % is how a game that needs its clock keeps it at Fastest. The
+  cycle skip is a speed hack the levels never take: a game JukaHub counts
   below full speed (its own frame count on the handheld, or the Shader speed
-  row's reading) gets the cycle skip its shortfall asks for on the next start
+  row's reading) gets the skip its shortfall asks for on the next start
   (mild, `moderate` under 60 %, `maximum` under 30 % of its
   rate), and two full-speed runs take it off
   ([DEVICE_TUNING.md](DEVICE_TUNING.md#emulator-speed)). A game whose effects
@@ -1282,6 +1304,35 @@ ISO. A stray `.bin` is not listed as a game.
   still work (and are flushed periodically), and the in-game menu's save slots
   are still there when you ask for one. The Smart Pro's two sticks are the DualShock 2's; the Brick and Hammer
   have none, so a game that needs a stick is hard to play there.
+
+### Nintendo 3DS on the handheld
+
+A 3DS game plays here one of two ways. The smooth route is **Pocket Native**
+(`pocketnative.go`): its kit on a PC rebuilds your own game dump into a native
+program for this chip, and the folder it leaves in `Roms/Nintendo 3DS` (or
+`Roms/3DS`) is what the shelf starts. The other is Azahar's libretro core —
+the Citra fork (`github.com/azahar-emu/azahar`) — and it is **experimental**:
+the core expects 2 GB of RAM and a Vulkan driver, and a Smart Pro has 1 GB,
+so only the lightest games reach playable speed. JukaHub does not install it
+and does not offer it on the Emulators page (it is one of the cores
+the page knows cannot run well here); the app builds it for this chip in
+`player/native/build-cores.sh` and the `cores-aarch64` release carries
+`azahar_libretro.so`. To use it, copy that file (and, if the release has one,
+`azahar_libretro.info`) into `RetroArch/.retroarch/cores/` by hand: the
+"Nintendo 3DS" shelf is then a console this machine plays, its `Roms/3DS`
+games start through RetroArch like any other core's, and the library no longer
+says the console is desktop-only. The console has a speed row of its own on
+the **Emulation** page (it counts as a Heavy console there — no run-ahead or
+rewind, the fast audio resampler): on the A133P models (Smart Pro, Brick,
+Hammer, Brick Pro) **Automatic** is **Fastest**, which turns the shader unit's
+accurate multiply off (`citra_shaders_accurate_mul`) and runs the emulated CPU
+at 75 % (`citra_cpu_clock_percentage`) for that launch only; on the A523
+(Smart Pro S) Automatic is **Fast** and keeps the core's own timing, and
+**Emulators' own** never writes either. A 3DS times itself by its CPU clock, so
+lower the level for a game that misbehaves. A decrypted ROM is required
+(encrypted `.3ds`/`.cia` files are not read by the core). There is no switch to
+turn on: the core's presence in the cores folder is the whole setting, and
+without it the shelf keeps saying how to add one.
 
 ### Per-game launch options
 

@@ -290,9 +290,9 @@ func TestGameRenameNamesAndSheets(t *testing.T) {
 	}
 }
 
-// A ROM whose name matches no cover exactly still gets the closest one: the
-// same game under its full title, or at least the same series, never an
-// unrelated title.
+// A ROM whose name matches no cover exactly still gets the closest one when
+// it is the same game under its full or trimmed title; another game in the
+// series and an unrelated title are not taken.
 func TestArtworkClosestCover(t *testing.T) {
 	idx := newArtworkIndex([]string{
 		"Legend of Zelda, The - The Minish Cap (USA)",
@@ -309,15 +309,19 @@ func TestArtworkClosestCover(t *testing.T) {
 		"Zelda Minish Cap":       "Legend of Zelda, The - The Minish Cap (USA)",
 		"Pokemon Saphire (U)":    "Pokemon - Sapphire Version (USA)",
 		"SuperMarioWorld2":       "Super Mario World 2 - Yoshi's Island (USA)",
+		"SuperMarioWorld2 (USA)": "Super Mario World 2 - Yoshi's Island (USA)",
 		"Sonic 2":                "Sonic The Hedgehog 2 (World)",
-		"Street Fighter Alpha 3": "Street Fighter Alpha 2 (USA)",
 		"Aria of Sorrow":         "Castlevania - Aria of Sorrow (USA)",
+		"Metroid":                "", // not Super Metroid's cover
+		"Sonic":                  "", // not Sonic The Hedgehog's cover
+		"Zelda":                  "", // not The Minish Cap's cover
 		"My Homebrew Game":       "",
-		// More pictures beat fewer (2026-11-17): the series' cover for
-		// another number, and a title clearly ahead of the rest.
-		"Zelda 3":               "Legend of Zelda, The - The Minish Cap (USA)",
-		"Castlevania Dracula X": "Castlevania - Aria of Sorrow (USA)",
-		"Of the Game":           "",
+		// Another subtitle or another number is another game: a series mate is
+		// no longer taken for it (2026-12-07, the GTA report).
+		"Street Fighter Alpha 3": "",
+		"Zelda 3":                "",
+		"Castlevania Dracula X":  "",
+		"Of the Game":            "",
 	} {
 		if _, exact := idx.match(stem); exact {
 			t.Errorf("%q matched exactly; pick a stem only the closest step finds", stem)

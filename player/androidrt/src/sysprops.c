@@ -3,7 +3,7 @@
  * Android games read build properties to pick code paths (SDK level,
  * device model, GLES version, ABI). There is no property service here, so
  * this is an in-process table: Smart Pro defaults that describe the device
- * honestly as an Android 9 (SDK 28) arm64 handheld with GLES 3.2, then
+ * honestly as an Android 13 (SDK 33) arm64 handheld with GLES 3.2, then
  * `key=value` lines from $ANDROIDPAK_PROPS or <AndroidRT>/props.txt (the
  * ANDROIDPAK_RT directory), then __system_property_set calls (process-local).
  */
@@ -41,16 +41,16 @@ static int g_propsReady;
 #endif
 
 static const char *const kDefaults[][2] = {
-    { "ro.build.version.sdk", "28" },
-    { "ro.build.version.release", "9" },
+    { "ro.build.version.sdk", "33" },
+    { "ro.build.version.release", "13" },
     { "ro.build.version.codename", "REL" },
     { "ro.build.version.incremental", "androidrt" },
-    { "ro.build.version.security_patch", "2019-08-05" },
+    { "ro.build.version.security_patch", "2023-08-05" },
     { "ro.build.id", "JUKAHUB" },
     { "ro.build.display.id", "JukaHub AndroidRT" },
     { "ro.build.type", "user" },
     { "ro.build.tags", "release-keys" },
-    { "ro.build.fingerprint", "TrimUI/tg5040/tg5040:9/JUKAHUB/1:user/release-keys" },
+    { "ro.build.fingerprint", "TrimUI/tg5040/tg5040:13/JUKAHUB/1:user/release-keys" },
     { "ro.build.characteristics", "default" },
     { "ro.product.manufacturer", "TrimUI" },
     { "ro.product.brand", "TrimUI" },

@@ -740,14 +740,14 @@ turn off, so no level writes for them.
 **Every supported core is accounted for, not only the ones with a trade.** The
 list is the app's own core catalogue — `emuCoreSystems` in
 `player/emusystems.go`, the table the Emulators and Core builds pages read to
-say which console a core runs — **78 rows, which expand to 97 concrete core
+say which console a core runs — **79 rows, which expand to 98 concrete core
 stems** once the family prefixes are expanded (`emuSpeedCoreAliases`, e.g.
 `mame` → MAME 2000/2003/2003-Plus/2003 Midway/2010/2015/2016/current,
 `beetle_saturn` → Beetle Saturn and Mednafen Saturn). Each stem is in exactly
-one of two states: a speed table in `player/emuspeed.go` (**39** of the 97, and
-MAME 2000's `mame2000-frameskip` `auto` was the last one added), or a written
-reason in `player/emuspeed_coverage.go` (**58**) saying what was checked and why
-no level changes it. The reasons group as:
+one of two states: a speed table in `player/emuspeed.go` (**41** of the 98 —
+Azahar's core and the older Citra it shares a table with joined on 2026-12-07),
+or a written reason in `player/emuspeed_coverage.go` (**57**) saying what was
+checked and why no level changes it. The reasons group as:
 
 * the 8/16-bit and handheld cores Automatic already leaves at the emulator's
 own settings, and whose own option tables register no filter, resampler or
@@ -756,7 +756,7 @@ Neo Geo Pocket and WonderSwan cores, Virtual Boy, Pokémon Mini, Gearboy, TGB
 Dual, VBA-M, Meteor, SMS Plus, Gearsystem, Blastem, bsnes, QuickNES, Mesen,
 Mesen-S, Beetle PCE and Mednafen PCE);
 * the emulators that are not RetroArch launches at all — DuckStation, PCSX2,
-Play!, lrps2, Citra, and Dolphin (whose speed is `dolphin_speed.go`'s);
+  Play!, lrps2, and Dolphin (whose speed is `dolphin_speed.go`'s);
 * the cores whose only lever is a correctness one — current MAME's and MAME
 2015/2016's throttle (off runs games too fast), DOSBox-pure's CPU cycles, NeoCD's
 CD speed — and the two cores with no frameskip at all (ParaLLEl N64, whose
@@ -766,33 +766,57 @@ only variables are the loaded game's DIP switches).
 `player/emuspeed_coverage_test.go` enforces the mapping: a core added to
 `emuCoreSystems` without a table or a reason fails it, as does a placeholder
 reason or a reason for a core the catalogue no longer names. It prints the tally
-(97 / 39 / 58) on every run.
+(98 / 41 / 57) on every run.
 
 **The CPU clock, for the two consoles whose emulated CPU is the bottleneck.**
-Beside the levels there are two rows whose trade the levels deliberately do not
-take, both at the emulated CPU's own clock unless you choose otherwise:
-**PS2 CPU underclock** (ARMSX2's `armsx2_ee_cycle_rate`, `100%` | `75%` | `50%`
+Beside the levels there are two rows for the emulated CPU's clock: **PS2 CPU
+underclock** (ARMSX2's `armsx2_ee_cycle_rate`, `auto` | `100%` | `75%` | `50%`
 — its own words are "Below 100% speeds up emulation but can cause stutter or
 breakage") and **GameCube & Wii CPU clock** (Dolphin's `dolphin_cpu_clock_rate`,
 `1.00` | `0.80` | `0.50` — stops of the core's own clock enum; 0.75 is not one,
 so a launch writing it would store a value Dolphin never applies, which is what
-`coreoptions_test.go` caught). Each is written for that launch only, through
-`raScopeApply`, and put back when RetroArch exits; the PS2's accurate-timing
-retry of a crashed start resets its clock to 100% with the rest of the picture
-(`ps2AccurateOptionValues`, `ps2_video.go`). A game that counts the emulated
-CPU's cycles — Luigi's Mansion at the Nintendo logo, a boot sequence that waits
-on one — stalls at anything below 100%; that is why the levels keep the clock
-and these rows are a choice by hand.
+`coreoptions_test.go` caught). The PS2 row's default, **Automatic**, follows
+PS2 speed: **Fastest** runs the emulated EE at 75% (2026-12-07: Juka, "focus on
+raw performance even if graphics dont look good"), and Fast and Emulators' own
+keep the PS2's own clock; a rate pins that clock at every level, and `100%` is
+how a game that counts the emulated CPU's cycles — a boot sequence that waits
+on one — keeps its timing at Fastest. The GameCube row defaults to the stock
+clock and only a chosen rate writes it. Fast, Fastest and Extreme clear a clock
+trade left by another level (the old 50% or Extreme's 80%): Extreme writes 80%,
+Fast and Fastest write 100% where the file still held either. A game's own
+options file gets the same cleanup (including the JIT and dual core); Dolphin's
+own leaves it. A player who wants 50% or 80% chooses it in this row, whose value
+is merged after the level and wins. Each is written for that launch only,
+through `raScopeApply`, and put back when RetroArch exits; the PS2's
+accurate-timing retry of a crashed start resets its clock to 100% with the rest
+of the picture (`ps2AccurateOptionValues`, `ps2_video.go`).
+
+**The 3DS, when Azahar's libretro core is on the card.** The console counts as
+Heavy (no run-ahead or rewind, the fast audio resampler) and has a speed row of
+its own; its **Fastest** level writes the core's `citra_cpu_clock_percentage`
+at `75` and `citra_shaders_accurate_mul` `disabled`
+(`emuSpeedTableFor("azahar", …)`) for one launch, put back when RetroArch
+exits, and **Fast** and **Emulators' own** write nothing. JukaHub does not
+install the core (it expects 2 GB of RAM and a Vulkan driver — see
+[GAME_LIBRARY.md](GAME_LIBRARY.md#nintendo-3ds-on-the-handheld)), so the row has
+a launch to act on only after a player copies `azahar_libretro.so` into
+RetroArch's cores folder by hand.
 
 **Frame skipping, where the core has any.** Dolphin's frame skipping is VI Skip
 (`dolphin_vi_skip`, "Skip VI updates to improve performance", off by default):
 when it cannot keep up it stops running the vertical-blank interrupt for a frame
-instead of slowing the game's audio and timing down. Fastest already turns it on;
-**GameCube frame skipping** beside GameCube speed makes it the player's own choice
-— Automatic follows the level, On turns it on under any level (including
-"Dolphin's own"), Off turns it off even under Fastest for the game Dolphin warns it
-can freeze. The choice replaces the level's entry in the table rather than writing
-the key twice, and is written for one launch only.
+instead of slowing the game's audio and timing down. On this chip every frame is
+late enough to engage it, and the dropped VI update can be the one a boot
+sequence waits on, so **Fast, Fastest and Extreme write stock VI Skip off**
+(a game's own options file gets the same cleanup, plus the JIT and dual core).
+That is also how an old level's `enabled`
+value is cleared: a level that merely omitted the key would leave it in the
+core's options file. **GameCube frame skipping**
+beside GameCube speed is the player's own choice — Automatic keeps the level's
+off, On turns stock VI Skip on under any level (including "Dolphin's own"), and
+Off pins it off even under a level for a game Dolphin warns it can freeze. The choice
+replaces the level's entry in the table rather than writing the key twice, and
+is written for one launch only.
 
 ARMSX2 has no frame-skip option at all — its table has none, and RetroArch skips
 frames only while fast-forwarding — so a PS2 game that falls behind cannot drop
@@ -805,21 +829,26 @@ as a row of its own, off by default, written for one launch only, and reset to
 frameskip would be wrong: the game keeps its speed and the emulated CPU's work is
 what is dropped, so it is a speed hack and its own warning stands.
 
-**A game that measures late gets frameskip on its next start.** RetroArch does
-not let a frontend change a core option in a running core, so JukaHub closes the
-loop across launches with the reading it already takes: RetroArch's own
+**A PS2 game that measures late gets cycle skip on its next start.** RetroArch
+does not let a frontend change a core option in a running core, so JukaHub closes
+the loop across launches with the reading it already takes: RetroArch's own
 frame-timing line in the launch log (the one the Shader speed row shows) is kept
-per game. A run below 97 % of the game's rate engages frameskip, as hard as the
-shortfall asks, for that game's next launch: Dolphin's VI Skip on (it then decides
-within the run by itself), ARMSX2's cycle skip at `mild` under 97 %, `moderate`
-under 60 % and `maximum` under 30 %, since that core has no adaptive version. A
-dip under 97 % needs two runs in a row (one can be a loading scene); a run below
-60 % engages at once, because a game that slow is not one. Two full-speed runs
-take it back off. A game JukaHub has already measured (its command-port probe, or the number its
-Shader speed row shows) gets the lever on its very next start with no frameskip
-run recorded yet, so a game already measured at 2.39 of 60 FPS is a `maximum`
-cycle skip next time. On a PS2 start, or a GameCube start below Fastest, with no
-look applied and the lever JukaHub's to move, the governor takes its own reading
+per game. A run below 97 % of the game's rate engages ARMSX2's cycle skip at
+`mild` under 97 %, `moderate` under 60 % and `maximum` under 30 %, since that
+core has no adaptive version. A dip under 97 % needs two runs in a row (one can
+be a loading scene); a run below 60 % engages at once, because a game that slow
+is not one. Two full-speed runs take it back off. A game JukaHub has already
+measured (its command-port probe, or the number its Shader speed row shows) gets
+the lever on its very next start with no frameskip run recorded yet, so a game
+already measured at 2.39 of 60 FPS is a `maximum` cycle skip next time. **The
+GameCube gets no automatic measured lever**: stock VI Skip is off in every
+speed level and the frame-skipping row is the player's, because the
+measured 1.87 FPS is exactly the case that used to turn on the option that
+stopped the intro. The same
+command-port probe still runs on a GameCube start, quietly, only to record how
+far from playable the chip is (the title's FPS in Settings and
+`data/shader-speed.json`); it changes no option. On a PS2 start, with no look
+applied and the lever JukaHub's to move, the governor takes its own reading
 from RetroArch's command port: while the core plays, RetroArch polls that port
 once per emulated frame, so the pace of its GET_STATUS answers is the game's
 frame pace. The port is the one the launch scopes on (`network_cmd_enable`), and
@@ -857,7 +886,8 @@ RetroArch writes one when it exits, so its second start gets the level. The
 GameCube and PS2 are the exception: their launch hooks make the core's own
 options file (with its folder) for that first game, so the first PS2 game gets
 Fastest and the CPU underclock/cycle skip rows, and the first GameCube game
-gets Fastest and VI Skip, instead of waiting for a second start.
+gets its level (Extreme on the A133P, Fastest on the Smart Pro S) with VI Skip
+off, instead of waiting for a second start.
 JukaHub's own PPSSPP gets the PSP's level in its `ppsspp.ini` the same way
 (`FrameSkip 1` + `AutoFrameSkip`, not while `SkipBufferEffects` is on, a pair
 PPSSPP never runs together; Fastest adds `TextureBackoffCache`,

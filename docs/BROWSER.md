@@ -143,9 +143,10 @@ they were, and Select still opens the menu. The choice is the
   pinned to the screen while the page scrolls under it, and a sticky header
   is pinned whole (logo, menu and buttons) until its section ends (a sticky
   table header stays with its table). Layers, floats and sticky bars paint
-  in `z-index` order inside their stacking contexts, a section's background
-  stays under the code block or note inside it, and a card's surface reaches
-  behind its photo. A news card whose cover is `picture img{position:absolute;
+  in `z-index` order inside their stacking contexts (each level of a nested
+  chain decides for the layers under it), a section's background stays under
+  the code block or note inside it,
+  and a card's surface reaches behind its photo. A news card whose cover is `picture img{position:absolute;
   inset:0}` in a 16:9 frame stays in that frame — it is clipped to the card's
   column and drawn under the card's own headline, not across the page. Screen-reader-only headings and skip links no longer
   appear over the page, carousel slides outside their frame are hidden, and

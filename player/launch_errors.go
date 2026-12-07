@@ -66,6 +66,10 @@ type launchFailureState struct {
 	summary  string
 	issues   []launchIssue
 	logLines []string
+	// notes are what the launch path did before the emulator ran (the
+	// GameCube profile it wrote, the image it unpacked), shown as
+	// "What JukaHub did".
+	notes []string
 	// tryDirect is the port a "Try it directly" button starts again under
 	// JukaHub's bash (ports_env.go); nil when the card does not offer it.
 	tryDirect *gameDiagTryDirect
@@ -388,6 +392,7 @@ func showLaunchDiagnosis(title, summary string, issues []launchIssue, logLines [
 // the fix. Main thread only.
 func showLaunchDiagnosisReport(report gameDiagReport) {
 	showLaunchDiagnosis(report.Title, report.Summary, report.Issues, report.LogLines, report.LogPath)
+	launchFailure.notes = append([]string(nil), report.Notes...)
 	if report.TryDirect != nil {
 		launchFailure.tryDirect = report.TryDirect
 		launchFailure.focus = launchFocusTry
@@ -796,6 +801,13 @@ func launchFailureParagraphs(st *launchFailureState) []launchFailureLine {
 			add(launchLinePath, issue.Where)
 		}
 		add(launchLineBody, issue.Detail)
+		add(launchLineGap, "")
+	}
+	if len(st.notes) > 0 {
+		add(launchLineHeading, "What JukaHub did for this launch")
+		for _, note := range st.notes {
+			add(launchLineDim, note)
+		}
 		add(launchLineGap, "")
 	}
 	if len(st.logLines) > 0 {

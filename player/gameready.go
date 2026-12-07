@@ -111,10 +111,6 @@ type gameReadyResult struct {
 	emulator string
 	// desktopOnly: no emulator, and the console needs a PC (emuDesktopSystems).
 	desktopOnly bool
-	// core is the core this check resolved for the emulator, when it resolved
-	// one. The launch diagnosis keeps it for a launch that ends at once: it can
-	// read a different script than this check did (JH-HK4GC8).
-	core string
 	// quick: the gate's check, without the core's load and build advisories.
 	quick  bool
 	issues []gameReadyIssue
@@ -211,9 +207,18 @@ func gameReadyCompute(game libraryGame, launcher string, quick bool) gameReadyRe
 		res.add(launchIssue{Level: int(gameDiagSure), Title: title, Detail: detail}, gameReadyKindEmulator, true)
 		return res
 	}
-	res.emulator = gameReadyEmulatorLabel(launcher, game.System)
+	// The script that really runs: a CrossMix stub only hands over to the
+	// card's loader, and its answer says which emulator and core this launch
+	// starts (gamediag_loader.go). Reading the stub would find neither, and a
+	// finding from any other script is a finding about a core that does not run
+	// this game.
+	script := firmwareLoaderInspect(launcher, game.Path)
+	if script == "" {
+		script = launcher
+	}
+	res.emulator = gameReadyEmulatorLabel(script, game.System)
 	res.checked = append(res.checked, "Emulator: "+res.emulator)
-	if !retroArchLauncher(launcher) {
+	if !retroArchLauncher(script) {
 		// A standalone emulator: its own setup is its own (xemu's firmware
 		// is checked by the launch path, emuStandaloneLaunchCheck).
 		return res
@@ -221,7 +226,7 @@ func gameReadyCompute(game libraryGame, launcher string, quick bool) gameReadyRe
 	// The binary the script calls is the first thing that can stop the game.
 	// Check it before the core and BIOS so a card with no RetroArch gets one
 	// clear finding instead of a doomed "Play anyway" and exit 127.
-	if is, ok := gameReadyRetroArchQuick(launcher); ok {
+	if is, ok := gameReadyRetroArchQuick(script); ok {
 		res.add(is, gameReadyKindRetroArch, true)
 		return res
 	}
@@ -229,13 +234,12 @@ func gameReadyCompute(game libraryGame, launcher string, quick bool) gameReadyRe
 	var known bool
 	var coreIssues []launchIssue
 	if quick {
-		core, known, coreIssues = gameReadyCoreQuick(launcher, game.System)
+		core, known, coreIssues = gameReadyCoreQuick(script, game.System)
 	} else {
-		core, known, coreIssues = gameDiagCoreIssues(launcher, game.System)
+		core, known, coreIssues = gameDiagCoreIssues(script, game.System)
 	}
-	res.core = core
 	for _, is := range coreIssues {
-		block := is.Level == int(gameDiagSure) && known && !gameReadyCoreBeside(launcher, core)
+		block := is.Level == int(gameDiagSure) && known && !gameReadyCoreBeside(script, core)
 		res.add(is, gameReadyKindCore, block)
 	}
 	if core == "" {
@@ -249,12 +253,12 @@ func gameReadyCompute(game libraryGame, launcher string, quick bool) gameReadyRe
 		}
 		res.checked = append(res.checked, line)
 	}
-	biosIssues := gameDiagBIOSIssues(game.System, game.Path, launcher, core, known)
+	biosIssues := gameDiagBIOSIssues(game.System, game.Path, script, core, known)
 	dirSure := false
 	if len(biosIssues) > 0 {
 		// A BIOS folder guessed because no retroarch.cfg was readable may not
 		// be the one RetroArch reads: said, never held for.
-		_, dirSure, _ = gameDiagSystemDir(launcher, game.Path)
+		_, dirSure, _ = gameDiagSystemDir(script, game.Path)
 	}
 	for _, is := range biosIssues {
 		res.add(is, gameReadyKindBIOS, is.Level == int(gameDiagSure) && dirSure)
@@ -494,27 +498,6 @@ func gameReadyStore(res gameReadyResult) {
 	}
 	gameReadyLatest[res.path] = res
 }
-
-// gameReadyRemembered is the last answer the gate stored for this game,
-// whichever launch script it checked. The launch diagnosis reads only the
-// command JukaHub ran, which on CrossMix is a stub whose loader can name a
-// different script than the emulator the player chose and the gate checked — so
-// the diagnosis can run its BIOS check for another core and find nothing
-// missing while Game Ready had already held the launch for a missing BIOS
-// (JH-HK4GC8, Shin Megami Tensei: held twice, exit status 1, "nothing is
-// missing"). Its core is what the card re-checks; a BIOS copied since is
-// found by that check and reported by nobody.
-func gameReadyRemembered(path string) (gameReadyResult, bool) {
-	res, ok := gameReadyLatest[path]
-	if !ok || strings.TrimSpace(res.core) == "" || time.Since(res.at) > gameReadyRemember {
-		return gameReadyResult{}, false
-	}
-	return res, true
-}
-
-// gameReadyRemember is how long a gate's answer stands behind a launch that
-// failed afterwards.
-const gameReadyRemember = 30 * time.Minute
 
 // gameReadyForget drops a game's answers, its chip's too: the player says
 // something changed (gameReadyRefreshPage reads it again).

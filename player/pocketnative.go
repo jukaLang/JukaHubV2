@@ -235,6 +235,11 @@ func pocketNativeCardReads() int {
 // Azahar on a PC (emu_azahar.go), and on the card the console's games play as
 // Pocket Native builds. "" for any other console, and on Windows, where the
 // desktop route is the answer (emusystems.go's emuDesktopSystems).
+//
+// Azahar's libretro core is the other way — a hand-installed build whose
+// launch is a real launcher (azahar_handheld.go), so this hint is only asked
+// when that core is not on the card — and it is named here, after the hint's
+// own route, so a player who wants an emulator knows what to install.
 func pocketNativeLauncherHint(system string) string {
 	if IsWindows() || !strings.EqualFold(strings.TrimSpace(system), emu3DSSystem) {
 		return ""
@@ -242,10 +247,11 @@ func pocketNativeLauncherHint(system string) string {
 	if n := pocketNativeGameCount(); n > 0 {
 		return "3DS games play on this handheld through " + pocketNativeAppName + ": " +
 			pluralizeCount(n, "game", "games") + " in Ports → " + pocketNativeAppName + ", ready to start. " +
-			"Build another with " + pocketNativeAppName + "'s kit on a PC, then copy its folder to the card again"
+			"Build another with " + pocketNativeAppName + "'s kit on a PC, then copy its folder to the card again. " +
+			azaharInstallHint()
 	}
 	return "3DS games play on this handheld through " + pocketNativeAppName +
 		" (github.com/whovian64/pocket-native): its kit on a PC rebuilds your own game dump into a program for this " +
 		"chip, and the " + pocketNativeAppName + " folder it leaves in Ports shows up here once copied to the card. " +
-		"A 3DS emulator (Citra, Azahar, Panda3DS) needs far more than the TrimUI chips have"
+		azaharInstallHint()
 }

@@ -508,6 +508,15 @@ func portBuildLaunchPlan(config *Config, script string, master bool) portLaunchP
 		if len(libs) > 0 {
 			plan.Notes = append(plan.Notes, "the port's own libraries first on LD_LIBRARY_PATH: "+strings.Join(libs, ", "))
 		}
+		// A library on the card that the LÖVE runtime or the port loads may
+		// be there only in a build this firmware cannot load (CrossMix's
+		// libmodplug.so.1 needs GLIBC_2.38, JH-8XVDH2); the bundle's copy
+		// then goes ahead of it instead of after the firmware's folders.
+		var codecNote string
+		plan.Env, codecNote = pmCodecRepairEnv(plan.Env, libs)
+		if codecNote != "" {
+			plan.Notes = append(plan.Notes, codecNote)
+		}
 	}
 	via := portLaunchVia(config)
 	fw := ""

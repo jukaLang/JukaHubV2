@@ -97,6 +97,7 @@ fbneo|https://github.com/libretro/FBNeo.git|src/burner/libretro|Makefile|
 freej2me_plus|https://github.com/TASEmulators/freej2me-plus.git|src/libretro|Makefile|TARGET_NAME=freej2me_plus
 wasm4|https://github.com/aduros/wasm4.git|runtimes/native|cmake|-DLIBRETRO=ON -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF
 dolphin|https://github.com/libretro/dolphin.git|.|cmake|-DLIBRETRO=ON -DENABLE_QT=OFF -DENABLE_NOGUI=OFF -DENABLE_CLI_TOOL=OFF -DENABLE_TESTS=OFF -DENABLE_X11=OFF -DENABLE_EVDEV=OFF -DENABLE_BLUEZ=OFF -DENABLE_HWDB=OFF -DENABLE_SDL=OFF -DENABLE_LTO=OFF -DENABLE_LLVM=OFF -DENABLE_AUTOUPDATE=OFF -DENABLE_ANALYTICS=OFF -DUSE_DISCORD_PRESENCE=OFF -DUSE_UPNP=OFF -DUSE_MGBA=OFF -DENCODE_FRAMEDUMPS=OFF -DUSE_SYSTEM_LIBS=OFF
+azahar|https://github.com/azahar-emu/azahar.git|.|cmake|-DENABLE_LIBRETRO=ON -DENABLE_LTO=OFF -DENABLE_TESTS=OFF -DCITRA_WARNINGS_AS_ERRORS=OFF
 '
 
 # Dolphin (GameCube and Wii, player/dolphin*.go) is libretro/dolphin, whose
@@ -119,6 +120,24 @@ dolphin|https://github.com/libretro/dolphin.git|.|cmake|-DLIBRETRO=ON -DENABLE_Q
 # a switch a newer tree dropped costs nothing. One attempt only: without the
 # extras it is not a libretro build, and a build takes most of an hour.
 
+# Azahar (Nintendo 3DS, player/azahar_handheld.go) is the Citra fork's
+# libretro target. It is built here for the players who want an emulator on the
+# card, not installed by JukaHub: the core's own documentation asks for 2 GB of
+# RAM and a Vulkan GPU, and a 3DS title on the Smart Pro's A133P reaches
+# playable speed only when it is light. Upstream's libretro CI builds in
+# Release with -DENABLE_LTO=OFF; the same recipe here keeps the core's libraries
+# to the firmware's set. ENABLE_LIBRETRO itself forces the frontend options its
+# CMakeLists.txt calls incompatible (Qt, SDL2, room, web service, scripting,
+# gdbstub, OpenAL, cubeb, libusb, FFmpeg) off, and a conflicting option passed
+# as ON is a CMake error, so none is passed. -DENABLE_TESTS=OFF keeps the test
+# tree out, and -DCITRA_WARNINGS_AS_ERRORS=OFF is the one upstream switch that
+# matters here: the core builds with -Werror by default and its CI uses GCC 12,
+# while the root's toolchain is GCC 13, whose newer warnings would stop a build
+# over code that is not wrong. -DENABLE_OPENGL is left alone: the aarch64
+# default is OFF (Vulkan and the software renderer), and the handheld has no
+# desktop GL 4.x for the core's OpenGL path. A CMake switch a newer tree drops
+# is only a warning.
+
 # WASM-4 (wasm4.org fantasy-console carts, player/wasm4*.go) is upstream's
 # runtimes/native CMake project built for its wasm4_libretro target, the
 # libretro buildbot's own recipe: LIBRETRO=ON is the flag its .gitlab-ci.yml
@@ -128,7 +147,7 @@ dolphin|https://github.com/libretro/dolphin.git|.|cmake|-DLIBRETRO=ON -DENABLE_Q
 
 # The workflow's runners: the Game Boy cores together (the ones a broken
 # stock card needs first), the small cores together (FreeJ2ME-Plus's bridge is
-# one C file; its jar adds a JDK and Ant to that runner's root), and the three
+# one C file; its jar adds a JDK and Ant to that runner's root), and the four
 # long builds on runners of their own. Every core in the table is in exactly
 # one group.
 CORE_GROUPS='
@@ -137,6 +156,7 @@ fceumm nestopia picodrive genesis_plus_gx mednafen_pce_fast mednafen_wswan medna
 pcsx_rearmed
 fbneo
 dolphin
+azahar
 '
 
 say() { printf 'build-cores: %s\n' "$*"; }
@@ -261,7 +281,7 @@ print(lib.retro_api_version())' "$c_bin" > "$LOG_DIR/$c_core/load-test.out" 2> "
 # the table). The PPA's newest GCC for 20.04 is 13.
 core_gcc() {
     case "$1" in
-        dolphin) echo 13 ;;
+        dolphin | azahar) echo 13 ;;
     esac
 }
 
@@ -269,15 +289,23 @@ core_gcc() {
 # Dolphin's code (its vertex loaders and texture decoders when they are not
 # JIT-generated, the DSP's emulation, the GPU thread's work) runs on the
 # A133P's Cortex-A53, an in-order core that gains most from instructions laid
-# out for its pipeline: -mtune=cortex-a53 does that and, unlike -mcpu, uses no
-# instruction the A53 or the Smart Pro S's Cortex-A55 might lack. mGBA and
-# WASM-4 (the other CMake rows, interpreters both) get it too since 2026-11-21:
-# CMake adds the flags before its own -O3 -DNDEBUG, so nothing of the
-# Release build is lost. The make rows keep their Makefiles' flags: some read
-# CFLAGS with ?=, where any value would replace their own -O level.
+# out for its pipeline: -mtune=cortex-a53 does that. Since 2026-12-07 (Juka,
+# "focus on raw performance") the heavy cores also get -mcpu=cortex-a53, which
+# lets GCC use the A53's own baseline instructions (armv8-a's integer and
+# floating-point set, no CRC or crypto extension), all of which the Smart Pro
+# S's Cortex-A55 has too. -fno-semantic-interposition lets GCC inline and
+# optimise a core's own global functions inside the .so instead of assuming a
+# caller could interpose them — the build is the only thing in the module, so
+# the assumption costs Dolphin a call per function. mGBA and WASM-4 (the other
+# CMake rows, interpreters both) get the tuning only since 2026-11-21, and
+# Azahar's JIT and interpreter get the same pair as Dolphin's code. CMake adds
+# the flags before its own -O3 -DNDEBUG, so nothing of the Release build is
+# lost. The make rows keep their Makefiles' flags: some read CFLAGS with ?=,
+# where any value would replace their own -O level.
 core_cflags() {
     case "$1" in
-        dolphin | mgba | wasm4) echo "-mtune=cortex-a53" ;;
+        dolphin | azahar) echo "-mcpu=cortex-a53 -mtune=cortex-a53 -fno-semantic-interposition" ;;
+        mgba | wasm4) echo "-mtune=cortex-a53" ;;
     esac
 }
 

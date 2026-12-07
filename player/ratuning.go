@@ -153,7 +153,7 @@ type raTuneTier int
 const (
 	raTuneLight  raTuneTier = iota // 8/16-bit consoles and the handhelds
 	raTuneMedium                   // PlayStation, N64, DS, CD and arcade systems
-	raTuneHeavy                    // PSP, Dreamcast, Saturn, Jaguar, GameCube, Wii, PS2
+	raTuneHeavy                    // PSP, Dreamcast, Saturn, Jaguar, GameCube, Wii, PS2, 3DS
 )
 
 // raTuneSystem is one console the Emulation page can tune on its own.
@@ -189,6 +189,15 @@ var raTuneSystems = []raTuneSystem{
 	{"PlayStation", raTuneMedium, false},
 	{"Nintendo 64", raTuneMedium, false},
 	{"Nintendo DS", raTuneMedium, false},
+	// The 3DS is Heavy: its only launcher here is Azahar's libretro core, which
+	// a player installs by hand (azahar_handheld.go), and the core is the
+	// heaviest thing JukaHub launches on this chip, so it gets the heavy
+	// consoles' settings — no run-ahead or rewind, the fast audio resampler —
+	// and a speed row of its own whose Fastest level takes its CPU clock and
+	// shader accuracy (emuspeed.go). The row is here whether or not the core
+	// is: it has no launch to act on until one is installed, and re-scanning a
+	// table that depends on a card's files is not worth the confusion.
+	{"Nintendo 3DS", raTuneHeavy, false},
 	{"Sega CD", raTuneMedium, false},
 	{"32X", raTuneMedium, false},
 	{"Arcade", raTuneMedium, false},

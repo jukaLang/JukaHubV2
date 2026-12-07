@@ -112,7 +112,6 @@ var emuSpeedExamined = map[string]string{
 	"pcsx2":       "Standalone PlayStation 2 emulator for Windows (emuDesktopSystems). The handheld plays PS2 in ARMSX2, whose trade is ps2CoreName's table; a PCSX2 launch is not a RetroArch launch and emuSpeedPrepare returns before any write.",
 	"lrps2":       "Another PlayStation 2 core. The app's PS2 launches pick ps2CoreName (ARMSX2, ps2.go), so emuSpeedPrepare never selects this core and its own options are untouched.",
 	"play":        "Another PlayStation 2 core (the Play! core). The app launches PS2 in ARMSX2 (ps2CoreName), so emuSpeedTableFor is never asked for this core and no level reaches its options.",
-	"citra":       "Nintendo 3DS core. 3DS is a desktop-only console on this hardware (emuDesktopSystems): the handheld never launches it, so emuSpeedPrepare never runs for it and no speed level applies.",
 	"dolphin":     "GameCube and Wii speed is dolphin_speed.go's setting, not this page's: emuSpeedPrepare returns for dolphinLauncherPlays and the Emulation page's row shows GameCube speed instead.",
 	"wasm4":       "The WASM-4 fantasy-console core (libretro/wasm4) runs a cartridge's own fixed 60 Hz loop and registers no frameskip or filter option, so there is nothing per frame for emuSpeedTableFor to write.",
 

@@ -33,8 +33,19 @@ func isASCII(s string) bool {
 // only when a different path came back. The returned cleanup is always safe
 // to call: it removes the temporary folder if one was made, and is a no-op
 // otherwise. Errors are logged, never swallowed, and keep the original path.
-func romArgForLaunch(gamePath string, rec *launchRecord) (string, func()) {
+func romArgForLaunch(gamePath, system string, rec *launchRecord) (string, func()) {
 	nop := func() {}
+	// A game still inside an archive no core here can decode is unpacked once
+	// into JukaHub's cache and that image is what starts (rompacked.go). The
+	// record names the image, and its note says where it came from, so the
+	// report and the card do too.
+	if image, note, ok := romPackedImage(gamePath, system); ok {
+		if rec != nil {
+			rec.ROM = image
+			rec.Notes = append(rec.Notes, note)
+		}
+		return image, nop
+	}
 	if !strings.EqualFold(filepath.Ext(gamePath), ".zip") {
 		return gamePath, nop
 	}

@@ -144,7 +144,8 @@ Pairing codes are never offered for saving: they carry the companion's PIN.
 
 **Tools → Everyday apps → Text lab** works on one piece of text and sends it
 nowhere: it answers "is this JSON valid", "what is this in snake_case", "how
-many lines did I paste" and "give me a UUID or a password" without a computer.
+many lines did I paste", "what does this token decode to" and "give me a UUID
+or a password" without a computer.
 The app is also in the Start menu, the Apps screen and Home search, under *text
 lab*, *json*, *hash* or *password*.
 
@@ -164,6 +165,7 @@ The rows below run in one press and open the result sheet:
 | Section | What the rows do |
 |---|---|
 | Format | **JSON, pretty** (a two-space indent) and **JSON, one line**. Key order and numbers are kept as written, and a bad document's error names where it stopped |
+| Encode / decode | **Base64 encode**, **Base64 URL-safe** (the URL alphabet: `-` and `_` instead of `+` and `/`; padding is kept, so a JWT segment has to have it removed) and **Base64 decode** (both alphabets, padding or not, line breaks ignored), **URL encode** and **URL decode** (the query-string form, so a space is `+`), **Hex encode** and **Hex decode** (decode takes spaces and one `0x`) and **HTML escape** and **HTML unescape** (the five markup characters, and named or numeric entities). A value that does not decode says why in a toast; one that is not UTF-8 text is refused with its size rather than shown mangled |
 | Change the case | **UPPER CASE**, **lower case**, **Title Case**, **snake_case**, **kebab-case** and **camelCase**. A word boundary is a separator or a capital inside a name, so `HTTPServer` becomes HTTP and Server |
 | Tidy lines | **Sort lines** (A to Z, ignoring case), **Remove duplicate lines** (the first of each is kept), **Reverse the line order** and **Trim every line** |
 | Hash | **SHA-256**, **SHA-1**, **MD5** and **CRC32** in one read — the same four [Verify a file](#verify-a-file) shows. **Copy SHA-256** takes the one people paste, **Copy all** takes the labelled four |
@@ -171,7 +173,10 @@ The rows below run in one press and open the result sheet:
 
 In the result sheet **Use as input** makes the result the next row's text, so
 a block can be pretty-printed, re-cased and sorted in three presses; **Copy**
-puts it on the clipboard exactly; **B** closes the sheet. The text keeps the
+puts it on the clipboard exactly; **B** closes the sheet. A result can be longer
+than the 4,000-character text limit (an encoded or a pretty-printed one): it is
+still shown and copied in full, but the sheet leaves out **Use as input** (that
+path would cut it) and says so under the title. The text keeps the
 bytes it arrived with — a Windows file's CRLF endings stay, so **Hash** matches
 the file while it fits under the cap — while the line tidiers read CRLF and CR
 as one line break and write one `\n` per line. Up to 4,000 characters are held, for the session only — the

@@ -345,8 +345,8 @@ same name.
 The Emulators page lists every core the buildbot publishes for this device as
 a tile to install, and **Get more cores** picks from the same list. Neither
 offers a core that cannot work on a TrimUI handheld (`player/coretrimui.go`):
-one for a console no TrimUI chip runs (3DS, Wii U, PS3, Vita, Switch, Xbox
-360 — and GameCube and Wii while **GameCube & Wii** is Off), a PS2 core other
+one for a console no TrimUI chip runs (Wii U, PS3, Vita, Switch, Xbox 360 —
+and GameCube and Wii while **GameCube & Wii** is Off), a PS2 core other
 than ARMSX2 (Play!, PCSX2), Kronos (desktop OpenGL 4.3), Beetle Saturn and the
 accuracy-first bsnes and higan builds (a desktop-class CPU), Doom 3, RemoteJoy
 (a PSP on a USB cable), the video processor (a capture card), Dolphin's
@@ -354,6 +354,14 @@ launcher core and RetroArch's developer tests; nor a build this device already
 refused for a reason no new try changes (not one JukaHub's private glibc would
 fix) — the buildbot's next build of that core gets its own check, and its tile
 comes back. A core that is installed is always listed, whatever it is.
+
+The 3DS is the one console that has both a route here and no listed core:
+Azahar's libretro core is built for this chip in the `cores-aarch64` release
+and plays the shelf's games when copied into `RetroArch/.retroarch/cores/` by
+hand, but it expects 2 GB of RAM and a Vulkan driver (a Smart Pro has 1 GB)
+and only the lightest games reach playable speed, so the page does not offer
+it; Pocket Native builds play 3DS games smoothly
+([GAME_LIBRARY.md](GAME_LIBRARY.md#nintendo-3ds-on-the-handheld)).
 
 Since 2026-11-23 the page also knows, before any download, which of the
 buildbot's builds load here at all. JukaHub's cores workflow reads every

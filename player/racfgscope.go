@@ -521,7 +521,13 @@ func raLaunchCandidates(launcher string, candidates []string) []string {
 			return append([]string{filepath.Join(filepath.Dir(exe), "retroarch.cfg")}, candidates...)
 		}
 	}
-	if emuIsCoreLaunch(launcher) {
+	// A core file started directly (emuchoices.go) runs in the RetroArch that
+	// owns its folder. The extension is checked here rather than through
+	// emuIsCoreLaunch, which is about starting one on this OS: resolving a
+	// launch's config must work wherever the core and its RetroArch are laid
+	// out, including a PC test of the handheld's path (and the RetroArch is
+	// what decides whether that start can happen at all, emuCoreLaunchCheck).
+	if strings.EqualFold(filepath.Ext(launcher), ".so") {
 		if bin := coreRetroArchBinary(filepath.Dir(launcher)); bin != "" {
 			return append(raConfigsIn(filepath.Dir(bin)), candidates...)
 		}

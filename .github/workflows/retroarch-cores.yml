@@ -19,8 +19,8 @@ name: RetroArch cores for TrimUI (aarch64, glibc 2.31)
 # when a core on the card cannot load, it puts back a build the card kept or
 # installs this release's (player/corefix.go). MODERNIZATION LIB-26.
 #
-# How: five arm64 runners side by side (build-cores.sh groups: the Game Boy
-# cores, the small cores, PCSX-ReARMed, FinalBurn Neo, Dolphin), each in the
+# How: six arm64 runners side by side (build-cores.sh groups: the Game Boy
+# cores, the small cores, PCSX-ReARMed, FinalBurn Neo, Dolphin, Azahar), each in the
 # Ubuntu 20.04 build root the Remote Play helpers and PPSSPP use
 # (.github/scripts/build-root.sh build cores → player/native/build-cores.sh,
 # which checks every build: aarch64, only libraries the firmware has, glibc <=

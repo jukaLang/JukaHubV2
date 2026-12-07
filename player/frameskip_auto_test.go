@@ -94,7 +94,7 @@ func TestGameCubeStartIsMeasuredWithoutALever(t *testing.T) {
 // Skip is a 20 ms threshold (CoreTiming.cpp), so every 535 ms frame was behind
 // and the VI update a boot sequence waits on was dropped every frame, stopping
 // the game at its intro. Late runs, severe runs included, must leave the core's
-// options file without a VI Skip line, and the modeled core presents every
+// options file with VI Skip written off, and the modeled core presents every
 // frame because the option is off.
 func TestFrameskipGovernorNeverTurnsVISkipOnForAGameCubeGame(t *testing.T) {
 	raScopeTestSetup(t)
@@ -107,8 +107,8 @@ func TestFrameskipGovernorNeverTurnsVISkipOnForAGameCubeGame(t *testing.T) {
 	}}}
 	game := speedTestGCGame(opt)
 	for _, o := range dolphinSpeedTable(dolphinSpeedFast) {
-		if o.Key == "dolphin_vi_skip" {
-			t.Fatalf("Fast carries VI Skip by itself (%+v); this check would prove nothing", o)
+		if o.Key == "dolphin_vi_skip" && !raValueEqual(o.Value, "disabled") {
+			t.Fatalf("Fast carries VI Skip = %q; the level must write it off", o.Value)
 		}
 	}
 

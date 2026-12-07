@@ -6,14 +6,16 @@ package main
 // tags, articles and spacing are set aside. A ROM named "Zelda Minish Cap",
 // "Pokemon Saphire" or "SuperMarioWorld2" passed none of those steps and got
 // no picture at all. Some picture beats none, so when every exact step fails
-// the cover whose title shares the most words with the ROM's is taken, as
-// long as it shares enough of them that it is plausibly the same game (or at
-// least the same series).
+// the cover whose title is plausibly the same game is taken, as long as it
+// shares enough words with the ROM's: a subtitle or series word left out on
+// one side, or a spelling slip. A shared series name alone is not enough.
 //
 // 2026-11-17 (Juka: "better to get more pics than less"): the bar is lower,
-// a title that is clearly the best on the list is taken even below it, a
-// sequel's cover stands in for another number of the same series, and
-// "game"/"games" count as little as "of".
+// and a title that is clearly the best on the list is taken even below it.
+// 2026-12-07 (the GTA report): "same series" is not enough — another subtitle
+// or another number is another game, and taking its cover was the reported
+// wrong art — so the closest step now requires the same game
+// (artworkClosestSameGame).
 
 import (
 	"sort"
@@ -277,6 +279,9 @@ func (idx *artworkIndex) closest(stem string) (string, bool) {
 	lowI, lowScore, lowTag, lowCover := -1, 0.0, 0, 0.0
 	for i := range cands {
 		cand := artworkClosestWords(strings.Fields(idx.keys[i]))
+		if !artworkClosestSameGame(rom, cand) {
+			continue // another game in the series is not this one
+		}
 		score, cover := artworkClosestScore(rom, cand)
 		tag := artworkCandidateScore(tags, idx.names[i])
 		if cover < artworkClosestMinCover || score < artworkClosestMinScore {
@@ -295,8 +300,14 @@ func (idx *artworkIndex) closest(stem string) (string, bool) {
 	if bestI >= 0 {
 		return idx.names[bestI], true
 	}
-	if name, ok := idx.closestJoined(rom, tags); ok {
-		return name, true
+	// The joined fallback is for a title typed without spaces
+	// ("SuperMarioWorld2"), ignoring its dump tags ("... (USA)"); a normally
+	// spaced title already has its chance above, and joining it would make
+	// "Final Fantasy 7" a prefix of "Final Fantasy 7 Remake".
+	if !strings.ContainsAny(stripArtworkTagGroups(stem), " \t") {
+		if name, ok := idx.closestJoined(rom, tags); ok {
+			return name, true
+		}
 	}
 	if lowI >= 0 && lowCover > 0 {
 		// Clearly ahead: no other title (other releases of the same title
@@ -333,6 +344,77 @@ func artworkSharesRealWord(rom, cand []string) bool {
 	return false
 }
 
+// artworkEditionWords name another release of a game, not a subtitle of it.
+// The no-spaces fallback rejects a matching prefix followed by one of these
+// ("FinalFantasy7Remake", "MarioKart8Deluxe"), so the base title's cover is
+// not used for another product.
+var artworkEditionWords = map[string]bool{
+	"remake": true, "remaster": true, "remastered": true, "deluxe": true,
+	"definitive": true, "special": true, "anniversary": true, "ultimate": true,
+	"complete": true, "goty": true, "hd": true, "collection": true,
+	"trilogy": true, "compilation": true, "director": true, "directors": true,
+	"cut": true, "redux": true, "enhanced": true, "extended": true,
+	"gold": true, "legendary": true, "premium": true, "bundle": true,
+	// Follow-ups a numbered base title is not: these are different games, not
+	// the base game under a longer name.
+	"rebirth": true, "intergrade": true, "royal": true, "strikers": true,
+	"crisis": true, "core": true, "episode": true, "expansion": true,
+	"standalone": true, "prequel": true, "sequel": true, "spinoff": true,
+	"dlc": true, "soldier": true, "first": true,
+}
+
+// artworkClosestSameGame reports whether cand is plausibly the same game as
+// rom, not another entry in its series: the last words must name the same game
+// (equal, or a one-letter slip), and after that one title's remaining words
+// must be a prefix or suffix of the other's — a subtitle or series word left
+// out — not a different middle ("Liberty City Stories" is not "Vice City
+// Stories" just because both end in "City Stories"). "Grand Theft Auto -
+// Chinatown Wars" and "Grand Theft Auto - Sindaco Chronicles" share only their
+// series' name, so the closest step no longer takes one for the other
+// (2026-12-07).
+func artworkClosestSameGame(rom, cand []string) bool {
+	if len(rom) == 0 || len(cand) == 0 {
+		return false
+	}
+	lastR, lastC := rom[len(rom)-1], cand[len(cand)-1]
+	if lastR != lastC && artworkWordsAlike(lastR, lastC) == 0 {
+		return false
+	}
+	// A one-word candidate (just the shared last word) names no game on its
+	// own: "Super Metroid" must not take "Metroid"'s cover.
+	if len(rom) < 2 || len(cand) < 2 {
+		return false
+	}
+	// Compare what is left after the last word: one spelling slip in an
+	// otherwise equal title ("Symphony"/"Symhony") is the same game; a
+	// different middle ("Liberty"/"Vice") is not.
+	r, c := rom[:len(rom)-1], cand[:len(cand)-1]
+	if len(r) == len(c) {
+		diffs := 0
+		for i := range r {
+			if r[i] == c[i] {
+				continue
+			}
+			if artworkWordsAlike(r[i], c[i]) == 0 {
+				return false
+			}
+			diffs++
+		}
+		return diffs <= 1
+	}
+	// Different lengths: common start, common end, and nothing of both in
+	// between (a subtitle or series word left out).
+	start := 0
+	for start < len(r) && start < len(c) && r[start] == c[start] {
+		start++
+	}
+	end := 0
+	for end < len(r)-start && end < len(c)-start && r[len(r)-1-end] == c[len(c)-1-end] {
+		end++
+	}
+	return start+end == len(r) || start+end == len(c)
+}
+
 // closestJoined matches a name typed without spaces ("SuperMarioWorld2") by
 // the start of the joined-up titles: the cover whose joined title and the
 // ROM's share the longest start, at least artworkClosestMinLoose letters and
@@ -345,6 +427,27 @@ func (idx *artworkIndex) closestJoined(rom, tags []string) (string, bool) {
 	var best []int
 	bestLen := 0
 	for key, list := range idx.loose {
+		if !artworkSameNumbers(joined, key) {
+			continue // a different number is a different game (Alpha 3 / Alpha 2)
+		}
+		if !strings.HasPrefix(key, joined) && !strings.HasPrefix(joined, key) {
+			continue // only a prefix and a tail: "Sonic" is not "Sonic CD"
+		}
+		if len(key) > len(joined) && artworkJoinedEditionSuffix(key[len(joined):]) {
+			continue // "FinalFantasy7Remake" is not "FinalFantasy7"
+		}
+		if len(joined) > len(key) && artworkJoinedEditionSuffix(joined[len(key):]) {
+			continue // the ROM names the remake; the base cover is another product
+		}
+		if len(key) != len(joined) {
+			short := joined
+			if len(key) < len(short) {
+				short = key
+			}
+			if !strings.ContainsAny(short, "0123456789") {
+				continue // a shorter name with no number is not the longer title
+			}
+		}
 		n := 0
 		for n < len(key) && n < len(joined) && key[n] == joined[n] {
 			n++
@@ -369,6 +472,51 @@ func (idx *artworkIndex) closestJoined(rom, tags []string) (string, bool) {
 		return "", false
 	}
 	return idx.best(best, tags), true
+}
+
+// artworkJoinedEditionSuffix reports a joined suffix that names another
+// release ("deluxe", "remake", "specialedition") rather than a subtitle.
+func artworkJoinedEditionSuffix(rest string) bool {
+	for w := range artworkEditionWords {
+		if strings.HasPrefix(rest, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// artworkSameNumbers reports whether a and b hold the same numbers: a joined
+// title typed without spaces keeps its sequel number, and another number is a
+// different game ("streetfighteralpha3" / "streetfighteralpha2").
+func artworkSameNumbers(a, b string) bool {
+	nums := func(s string) map[string]bool {
+		out := map[string]bool{}
+		var cur strings.Builder
+		for _, r := range s {
+			if r >= '0' && r <= '9' {
+				cur.WriteRune(r)
+				continue
+			}
+			if cur.Len() > 0 {
+				out[cur.String()] = true
+				cur.Reset()
+			}
+		}
+		if cur.Len() > 0 {
+			out[cur.String()] = true
+		}
+		return out
+	}
+	x, y := nums(a), nums(b)
+	if len(x) != len(y) {
+		return false
+	}
+	for n := range x {
+		if !y[n] {
+			return false
+		}
+	}
+	return true
 }
 
 // closestN is the Choose cover list (GAME-7, artwork_choose.go): up to n cover

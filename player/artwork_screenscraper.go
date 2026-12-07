@@ -550,7 +550,10 @@ func fetchScreenScraperCover(ctx context.Context, rom scannedROM, stem string) (
 	if system == 0 || err != nil || !info.Mode().IsRegular() {
 		return nil, os.ErrNotExist
 	}
-	key := rom.Collection + "/" + filepath.Base(rom.Path)
+	lookupName := screenScraperLookupName(rom.Path)
+	// The miss belongs to the name asked for: a versioned file's old miss must
+	// not hide the stripped name's fresh lookup.
+	key := rom.Collection + "/" + lookupName
 	if screenScraperMisses.recent(key, screenScraperMissTTL) {
 		return nil, os.ErrNotExist
 	}
@@ -560,7 +563,7 @@ func fetchScreenScraperCover(ctx context.Context, rom scannedROM, stem string) (
 	q := url.Values{}
 	q.Set("systemeid", strconv.Itoa(system))
 	q.Set("romtype", "rom")
-	q.Set("romnom", filepath.Base(rom.Path))
+	q.Set("romnom", lookupName)
 	q.Set("romtaille", strconv.FormatInt(info.Size(), 10))
 	if crcs := gmetaROMCRCs(rom.Path); len(crcs) > 0 {
 		q.Set("crc", crcs[0])
@@ -602,6 +605,23 @@ func fetchScreenScraperCover(ctx context.Context, rom scannedROM, stem string) (
 	screenScraperMisses.note(key, false)
 	logInfo("art", "%s: cover and details from ScreenScraper", stem)
 	return data, nil
+}
+
+// screenScraperLookupName is the file name ScreenScraper is asked about: the
+// bare version suffix is no part of a game's name (the reported "2.0 EN"), and
+// the extension stays so the name still looks like a ROM.
+func screenScraperLookupName(path string) string {
+	base := filepath.Base(path)
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	// "... 2.0 EN (USA)": strip the version from the title part and keep the
+	// tags, which ScreenScraper uses to tell releases and regions apart.
+	if i := strings.IndexAny(stem, "(["); i > 0 {
+		head := strings.TrimSpace(stem[:i])
+		tags := strings.TrimSpace(stem[i:])
+		return strings.TrimSpace(artworkStripBareVersion(head)+" "+tags) + ext
+	}
+	return artworkStripBareVersion(stem) + ext
 }
 
 // screenScraperPicture downloads a media address from the answer, asked at

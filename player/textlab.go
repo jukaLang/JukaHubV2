@@ -18,12 +18,15 @@ import (
 	"crypto/rand"
 	"crypto/sha1"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"html"
 	"math/big"
+	"net/url"
 	"sort"
 	"strings"
 	"unicode"
@@ -105,6 +108,38 @@ var textLabOpList = []textLabOp{
 	{id: "json-min", section: "Format", sectionIcon: "code", icon: "code",
 		title: "JSON, one line", subtitle: "Drop the whitespace", kind: textLabNeedsText,
 		run: func(text string, _ textLabOptions) (string, error) { return textLabJSON(text, false) }},
+
+	// Encode and decode. The decoders are the forgiving half: a value is
+	// usually copied out of a config, a URL or a dump, not typed.
+	{id: "b64-encode", section: "Encode / decode", sectionIcon: "code", icon: "code",
+		title: "Base64 encode", subtitle: "Text as standard Base64", kind: textLabNeedsText,
+		run: func(text string, _ textLabOptions) (string, error) { return textLabBase64Encode(text), nil }},
+	{id: "b64-url", section: "Encode / decode", sectionIcon: "code", icon: "code",
+		title: "Base64 URL-safe", subtitle: "The alphabet for URLs: - and _ for + and /", kind: textLabNeedsText,
+		run: func(text string, _ textLabOptions) (string, error) {
+			return textLabBase64URLEncode(text), nil
+		}},
+	{id: "b64-decode", section: "Encode / decode", sectionIcon: "code", icon: "code",
+		title: "Base64 decode", subtitle: "Back to text; URL-safe is read too", kind: textLabNeedsText,
+		run: func(text string, _ textLabOptions) (string, error) { return textLabBase64Decode(text) }},
+	{id: "url-encode", section: "Encode / decode", sectionIcon: "code", icon: "link",
+		title: "URL encode", subtitle: "For a query: a space becomes +", kind: textLabNeedsText,
+		run: func(text string, _ textLabOptions) (string, error) { return textLabURLEncode(text), nil }},
+	{id: "url-decode", section: "Encode / decode", sectionIcon: "code", icon: "link",
+		title: "URL decode", subtitle: "Percent escapes back to characters", kind: textLabNeedsText,
+		run: func(text string, _ textLabOptions) (string, error) { return textLabURLDecode(text) }},
+	{id: "hex-encode", section: "Encode / decode", sectionIcon: "code", icon: "code",
+		title: "Hex encode", subtitle: "Every byte as two hex digits", kind: textLabNeedsText,
+		run: func(text string, _ textLabOptions) (string, error) { return textLabHexEncode(text), nil }},
+	{id: "hex-decode", section: "Encode / decode", sectionIcon: "code", icon: "code",
+		title: "Hex decode", subtitle: "Hex digits back to text; 0x is fine", kind: textLabNeedsText,
+		run: func(text string, _ textLabOptions) (string, error) { return textLabHexDecode(text) }},
+	{id: "html-escape", section: "Encode / decode", sectionIcon: "code", icon: "code",
+		title: "HTML escape", subtitle: "& < > \" ' as entities", kind: textLabNeedsText,
+		run: func(text string, _ textLabOptions) (string, error) { return textLabHTMLEscape(text), nil }},
+	{id: "html-unescape", section: "Encode / decode", sectionIcon: "code", icon: "code",
+		title: "HTML unescape", subtitle: "Entities back to characters", kind: textLabNeedsText,
+		run: func(text string, _ textLabOptions) (string, error) { return textLabHTMLUnescape(text), nil }},
 
 	// Change the case.
 	{id: "upper", section: "Change the case", sectionIcon: "text", icon: "text",
@@ -229,6 +264,117 @@ func textLabJSON(text string, pretty bool) (string, error) {
 	}
 	return buf.String(), nil
 }
+
+// ── Encoding ──────────────────────────────────────────────────────────────
+
+// textLabBase64Encode writes the standard alphabet with padding: the form a
+// `base64` command, a token dump or a config's value uses.
+func textLabBase64Encode(text string) string {
+	return base64.StdEncoding.EncodeToString([]byte(text))
+}
+
+// textLabBase64URLEncode writes the URL-safe alphabet: - and _ instead of +
+// and /, so a value can be pasted into a URL or a token field without
+// escaping. It keeps the padding the standard form has; the decoder reads
+// either, and a format that forbids padding (a JWT segment) needs it removed.
+func textLabBase64URLEncode(text string) string {
+	return base64.URLEncoding.EncodeToString([]byte(text))
+}
+
+// textLabBase64Decode reads what the encode row and most tools write. It
+// takes the standard and the URL-safe alphabets and both padding styles,
+// because a JWT segment or a copied value may be either, and it drops the
+// whitespace a wrapped value carries. Bytes that are not UTF-8 are refused
+// with their size rather than shown as mangled text: this screen has no
+// viewer for them, and replacing them would lie about the data.
+func textLabBase64Decode(text string) (string, error) {
+	body := strings.Join(strings.Fields(text), "")
+	if body == "" {
+		return "", errors.New("there is nothing to decode")
+	}
+	var raw []byte
+	decoded := false
+	for _, enc := range []*base64.Encoding{
+		base64.StdEncoding, base64.RawStdEncoding,
+		base64.URLEncoding, base64.RawURLEncoding,
+	} {
+		if b, err := enc.DecodeString(body); err == nil {
+			raw, decoded = b, true
+			break
+		}
+	}
+	if !decoded {
+		return "", errors.New("not valid Base64: the alphabet or the padding is wrong")
+	}
+	return textLabDecodedText(raw)
+}
+
+// textLabBinaryError is the one sentence a decoder says when its bytes are not
+// text: the screen holds one text and has no binary viewer, so the size is the
+// useful part.
+func textLabBinaryError(n int) error {
+	return fmt.Errorf("that decodes to %s of binary, not text", pluralizeCount(n, "byte", "bytes"))
+}
+
+// textLabDecodedText turns decoded bytes into the text this screen can hold.
+// NUL is refused as well as invalid UTF-8: the clipboard and the renderer are
+// C-string based, so a stored NUL would be copied and drawn only up to it
+// while the sheet showed everything — the same silent truncation the text cap
+// guard avoids.
+func textLabDecodedText(raw []byte) (string, error) {
+	if !utf8.Valid(raw) {
+		return "", textLabBinaryError(len(raw))
+	}
+	if i := bytes.IndexByte(raw, 0); i >= 0 {
+		return "", errors.New("that decodes to text with a NUL byte, which this screen cannot show or copy")
+	}
+	return string(raw), nil
+}
+
+// textLabURLEncode escapes a value for a URL query string, where a space is +
+// rather than %20. It is the form a plugin URL or a form field needs.
+func textLabURLEncode(text string) string { return url.QueryEscape(text) }
+
+// textLabURLDecode turns percent escapes back into characters, reading + as a
+// space as a query string does. A % without two hex digits after it is
+// reported instead of being passed through, because it usually means half a
+// copied URL.
+func textLabURLDecode(text string) (string, error) {
+	out, err := url.QueryUnescape(text)
+	if err != nil {
+		return "", errors.New("not valid URL encoding: a % needs two hex digits after it")
+	}
+	return textLabDecodedText([]byte(out))
+}
+
+// textLabHexEncode writes the text's UTF-8 bytes as lower-case hex digits:
+// what an escape sequence in a script or a byte dump shows.
+func textLabHexEncode(text string) string { return hex.EncodeToString([]byte(text)) }
+
+// textLabHexDecode reads hex digits back to text. Spaces and line breaks are
+// ignored (a dump is usually grouped) and one 0x prefix is accepted, since
+// that is how the value is written in code.
+func textLabHexDecode(text string) (string, error) {
+	body := strings.Join(strings.Fields(text), "")
+	body = strings.TrimPrefix(strings.TrimPrefix(body, "0x"), "0X")
+	if body == "" {
+		return "", errors.New("there is nothing to decode")
+	}
+	if len(body)%2 != 0 {
+		return "", errors.New("hex needs pairs of digits, and this has an odd number")
+	}
+	raw, err := hex.DecodeString(body)
+	if err != nil {
+		return "", errors.New("not valid hex: use the digits 0-9 and a-f")
+	}
+	return textLabDecodedText(raw)
+}
+
+// textLabHTMLEscape writes the characters that would otherwise be markup as
+// entities — what a plugin's HTML or a config template needs — and
+// textLabHTMLUnescape reads named and numeric entities back.
+func textLabHTMLEscape(text string) string   { return html.EscapeString(text) }
+func textLabHTMLUnescape(text string) string { return html.UnescapeString(text) }
 
 // textLabWords splits text into lower-case words for the case converters.
 // Separators are anything that is not a letter, digit or mark; a camel-case

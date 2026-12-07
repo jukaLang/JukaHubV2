@@ -417,8 +417,16 @@ func portWhyReport(name, script string) gameDiagReport {
 		}
 	}
 	report.Issues = issues
+	// A data finding already names the folder its game files go in.
+	haveData := false
+	for _, is := range report.Issues {
+		if gameDiagIsPortDataTitle(is.Title) {
+			haveData = true
+			break
+		}
+	}
 	if meta.Inst != "" {
-		detail := meta.Inst
+		detail := gameDiagPortRetargetNote(meta.Inst, meta.Dir)
 		if readme := filepath.Join(meta.Dir, "README.md"); meta.Dir != "" && regularFile(readme) {
 			detail += " (more in " + readme + ")"
 		}
@@ -434,20 +442,13 @@ func portWhyReport(name, script string) gameDiagReport {
 	// the script checks for a file, and a port with neither leaves the player
 	// to guess where a copy goes.
 	if meta.Dir != "" {
-		haveData := false
-		for _, is := range report.Issues {
-			if gameDiagIsPortDataTitle(is.Title) {
-				haveData = true
-				break
-			}
-		}
 		folder, _ := portGameDataFolder(meta.Dir)
 		if !haveData && !gameDiagDirHasGameFiles(folder, 2) {
 			report.Issues = append(report.Issues, launchIssue{
 				Level:  int(gameDiagMaybe),
 				Title:  "Where its game files go",
 				Where:  folder,
-				Detail: gameDiagPortDataDetail(folder, ""),
+				Detail: gameDiagPortDataDetail(folder, "", false),
 			})
 		}
 	}

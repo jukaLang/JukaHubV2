@@ -84,6 +84,13 @@ func firmwareLoaderInspect(launcher, romPath string) string {
 	return launcher
 }
 
+// gameLaunchPrepLauncher is the script a launch's one-launch writers and its
+// glibc plan read: the script a CrossMix stub's loader will run, else launcher
+// itself. The launch still starts launcher, as the firmware does (JH-RPQSVP).
+func gameLaunchPrepLauncher(launcher, romPath string) string {
+	return firmwareLoaderInspect(launcher, romPath)
+}
+
 // firmwareLoaderStub reports whether launcher is a shell script that only
 // sources the firmware's loader.
 func firmwareLoaderStub(launcher string) bool {

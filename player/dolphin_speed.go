@@ -9,7 +9,7 @@ package main
 // written for, and the machine is already the game's while it plays
 // (xboxboost.go: every core at its top clock, the GPU at full speed, JukaHub's
 // memory handed back, the game's process ahead of everything else). What is
-// left is Dolphin's own settings and RetroArch's around it. Two levels, written
+// left is Dolphin's own settings and RetroArch's around it. The levels, written
 // for one launch at a time through raScopeApply (racfgscope.go: journalled,
 // put back when RetroArch exits) into the options file RetroArch reads for the
 // game (raTuneCoreOptionFile) and into its config:
@@ -47,25 +47,27 @@ package main
 //	         off (every fogged fragment loses its blend and its distance term
 //	         on a GPU with no room for either; distant scenery loses its haze),
 //	         and RetroArch's vsync off (no wait for the panel between frames;
-//	         the picture may tear). VI Skip is deliberately NOT part of any
-//	         level (2026-12-06, below), and neither is the half-clock trade: it breaks
-//         timing-sensitive games (Luigi's Mansion stalls at the Nintendo
-//         logo, boot sequences that count emulated CPU cycles never
-//         advance). A game with cycles to spare can still set it, and VI
-//         Skip, by hand in Dolphin's own menu.
+//	         the picture may tear). VI Skip is deliberately NOT shipped on by
+//	         any level (2026-12-06, below): Fast, Fastest and Extreme write it
+//	         off, which also clears the "enabled" old levels left behind. The half-clock
+//	         trade is not shipped either: it breaks timing-sensitive games
+//	         (Luigi's Mansion stalls at the Nintendo logo, boot sequences that
+//	         count emulated CPU cycles never advance), and an old file's 50%
+//	         is cleared too. A game with cycles to spare can still set the clock,
+//	         and VI Skip, by hand in Dolphin's own menu or with the rows below.
 //	Extreme  Fastest, and the last CPU lever the core's table has that still
 //	         lets a game boot: the emulated GameCube CPU at 80% of its clock
 //	         (a fifth fewer PowerPC cycles to interpret on four A53 cores,
 //	         which is where a GameCube game's time goes), the core's own
-//	         on-screen messages off, and RetroArch no longer pacing itself on
-//	         the audio clock (the game's own timing is Dolphin's). 80% rather
+//         on-screen messages off, and RetroArch no longer pacing itself on
+//         the audio clock (the game's own timing is Dolphin's). 80% rather
 //	         than the 50% the levels used to take: half-clock stalls boot
 //	         sequences that count cycles (Luigi's Mansion at the Nintendo
 //	         logo), and a game stuck at a logo is worse than a slow one. The
 //	         clock stays the player's row, and a rate chosen there wins over
 //	         this level for that launch.
 //
-// ── Why no level turns VI Skip on ───────────────────────────────────────
+// ── Why every speed level writes VI Skip off ────────────────────────────
 //
 // Juka, 2026-12-06: "we get stuck at the intro screen". Every level up to that
 // point turned Dolphin's VI Skip on (dolphin_vi_skip), Dolphin's own frame
@@ -86,15 +88,23 @@ package main
 // player and many boot sequences wait on). A game that waits for that update
 // stops where it is: the intro screen. Dolphin's own warning on the setting is
 // that it "can cause freezes and compatibility issues", and Dolphin's code
-// has no fallback for a game that never gets its VI. So no shipped level
-// writes it, and GameCube frame skipping's Automatic (the player's row, below)
-// leaves it at Dolphin's own off. The lever is still there for a game that
-// needs frames and does not wait on VI: Settings → Games & GameCube frame
-// skipping → On. The CPU trade that actually matters (the emulated clock in
+// has no fallback for a game that never gets its VI. So Fast, Fastest and
+// Extreme write it off (a game's own options file gets the same cleanup), and
+// GameCube frame skipping's Automatic (the player's row,
+// below) leaves that off. An old level's "enabled" would otherwise survive in
+// the core's options file, because a level that merely omitted the key would
+// leave it alone; the explicit off is what clears that intro-screen stop.
+// The lever is still there for a game that needs frames: Settings → Games &
+// GameCube frame skipping → On, which is merged after the level and wins. The
+// CPU trade that actually matters (the emulated clock in
 // Extreme) stays, because it changes how much work a frame takes rather than
 // removing a frame the game can be waiting on.
 //
-// The core runs its JIT, and every level that changes anything says so. The
+// The core runs its JIT and its Hardware renderer, and every level that changes
+// anything says so. The software rasterizer is the other renderer Dolphin's
+// table offers; on this chip it is not a slower picture but a different order of
+// slow, and a card left on it (an old hand edit, a failed video setup) would
+// never see any of the GPU trades below. The
 // core's own option table has three CPU cores and licenses one: "0"
 // Interpreter (slowest), "4" JITARM64 (Recommended), "5" Cached Interpreter
 // (slower) (Options.cpp's option_defs at the commit testdata/coreoptions.json
@@ -110,7 +120,8 @@ package main
 // Extreme here at all, and why the Emulators page calls the chip's GameCube
 // support "runs poorly" rather than playable.
 //
-// "Dolphin's own" writes nothing but the first start's shader settings
+// "Dolphin's own" writes no level trade (the frame-skipping and CPU-clock
+// rows still apply) beyond the first start's shader settings
 // (dolphin_video.go). Automatic is Extreme on the A133P — Juka, 2026-12-06:
 // "for gamecube core is way too slow....we need to do advanced hacks that can
 // run on Trimui Smart pro device...running at 1.87 fps" — and Fastest on the
@@ -121,8 +132,8 @@ package main
 //
 // Fast and Fastest put Dolphin's CPU on a thread of its own beside its GPU's —
 // "dual core", the name Dolphin gives running on two of the chip's cores, and
-// the one setting every level forces: a four-core chip is all this emulator
-// gets, so both cores it can use are worth more than any picture trade. A
+// the one setting every speed level forces: a four-core chip is all this
+// emulator gets, so both cores it can use are worth more than any picture trade. A
 // build from before the dual-core fix is the exception:
 // dolphinPrepareLibraryLaunch replaces such a core before it starts, but a core
 // that could not be fetched (offline, the buildbot down, a full card) still
@@ -136,14 +147,17 @@ package main
 //
 // A choice someone made wins, as with N64 graphics (n64light.go): an option is
 // written while the file holds nothing for it, a value Dolphin ships with, or
-// the value written here — except dual core, background shaders, duplicate
-// frames and deferred EFB copies, which Fast sets whatever the file holds.
+// the value written here — except the safety settings (JIT and its fast
+// memory path, dual core, Hardware renderer, VI Skip off), background shaders, duplicate frames,
+// deferred EFB copies, and the clock trade a previous level left, which Fast
+// sets whatever the file holds.
 // "Dolphin's own" leaves all of them to the player and to Dolphin, dual core
 // included (Dolphin's own default is on), so the level that promises to change
 // nothing really changes nothing; an old build under it can freeze, and the log
 // says which build it is instead of quietly taking a core away. A game's own
-// options file
-// (RetroArch's "Save Game Options") is not touched at all. An older core build
+// options file (RetroArch's "Save Game Options") keeps its choices except the
+// safety settings above (JIT and its fast memory path, dual core, Hardware
+// renderer, VI Skip off) and an old half clock. An older core build
 // spelled some values differently (the CPU clock as "100%", the resolution as
 // "x1 (640 x 528)"); the spelling of the value in the file is followed. A
 // value a build does not offer is dropped by RetroArch, which then uses the
@@ -229,11 +243,25 @@ type dolphinSpeedOpt struct {
 	// any other value in the file is someone's and stays. Always sets the
 	// value whatever the file holds.
 	Defaults []string
-	Always   bool
+	// Stale are values an old JukaHub level shipped, not choices a player can
+	// reasonably have made with the current UI. They are cleared the same way
+	// as a core default, with one difference in meaning worth keeping explicit:
+	// Defaults is Dolphin's behaviour, Stale is JukaHub's old behaviour.
+	Stale []string
+	// OnlyIfStale writes only when the file is there and holds one of Stale's
+	// values. It is how Fast and Fastest clear the old half clock without
+	// starting to write a clock of their own (the player's clock row is merged
+	// after the level and still wins).
+	OnlyIfStale bool
+	Always      bool
 }
 
-// dolphinSpeedFastOpts are Fast's options (see the file comment).
-var dolphinSpeedFastOpts = []dolphinSpeedOpt{
+// dolphinSpeedSafetyOpts are settings that are not a matter of taste on this
+// chip, so they apply to a game's own options file as well as every speed
+// level: the JIT, dual core, Hardware rendering, VI Skip off, and the JIT's own
+// slow correctness modes off. A player's frame-skipping row still overrides the
+// last, merged after the table.
+var dolphinSpeedSafetyOpts = []dolphinSpeedOpt{
 	// The JIT, whatever the file holds. Dolphin's table offers "0"
 	// Interpreter, "4" JITARM64 and "5" Cached Interpreter, and on aarch64
 	// ships "4" as its default (CPU_CORE_DEFAULT under #if defined(_M_ARM_64),
@@ -241,7 +269,43 @@ var dolphinSpeedFastOpts = []dolphinSpeedOpt{
 	// a game this chip runs at 1.9 FPS through one of them is not a game whose
 	// frames can be tuned. Nothing else changes: same pixels, same timing.
 	{Key: "dolphin_cpu_core", Value: "4", Always: true},
+	// Hardware rendering, whatever the file holds. Dolphin's other renderer is
+	// its software rasterizer: on an A133P that is not a slow picture, it is a
+	// different order of slow, and a card left on it (an old hand edit, a
+	// failed video setup) would never see any GPU trade. A safety switch like
+	// the JIT above, not a picture choice.
+	{Key: "dolphin_renderer", Value: "Hardware", Always: true},
 	{Key: "dolphin_main_cpu_thread", Value: "enabled", Always: true},
+	// VI Skip is Dolphin's frame skipping, and on this chip it is exactly the
+	// wrong trade: a 535 ms frame is more than the core's 20 ms lag threshold,
+	// so every frame drops its VI update, including the update a boot sequence
+	// waits on. Fast, Fastest and Extreme write it off, not merely omit it: an
+	// old level left "enabled" in the options file, and omitting the key would
+	// preserve that intro-screen stop for every later launch. The player's
+	// frame-skipping row On is merged after the table and still wins.
+	{Key: "dolphin_vi_skip", Value: "disabled", Stale: []string{"enabled"}},
+	// The JIT's slow correctness modes. These are not picture trades and a
+	// card that never touched them already has Dolphin's own fast values, but
+	// an old hand edit or a compatibility experiment can leave one on: exact
+	// CPU-cache emulation invalidates and single-steps every memory access,
+	// the MMU turns each guest address into a page-table walk, fastmem off
+	// replaces the JIT's direct load/store with a helper call, and a DSP JIT
+	// that is off interprets the audio program instead. On four A53s these are
+	// the difference between emulating a game and emulating its memory system;
+	// clearing them is what makes the JIT the fast path the profile promises.
+	{Key: "dolphin_main_accurate_cpu_cache", Value: "disabled", Always: true},
+	{Key: "dolphin_fastmem", Value: "enabled", Always: true},
+	{Key: "dolphin_main_mmu", Value: "disabled", Always: true},
+	{Key: "dolphin_dsp_jit", Value: "enabled", Always: true},
+	// Shader compilation is already asynchronous on Fast and above; waiting for
+	// the shaders at boot would put the compile back in front of the first
+	// frame, which is the one frame a 1.9 FPS start cannot afford to lose.
+	{Key: "dolphin_wait_for_shaders", Value: "disabled", Always: true},
+}
+
+// dolphinSpeedFastOpts are Fast's options beyond the safety table (see the
+// file comment).
+var dolphinSpeedFastOpts = []dolphinSpeedOpt{
 	// Ubershaders (1, 2) cost these GPUs more than the stutter they save
 	// (dolphin_video.go), so every other mode counts as nobody's choice too.
 	{Key: "dolphin_shader_compilation_mode", Value: "3", Old: "a-sync Skip Rendering", Always: true},
@@ -302,6 +366,15 @@ var dolphinSpeedFastestOpts = []dolphinSpeedOpt{
 	// picture. A blurrier look is the price; the effects trades above already
 	// change the picture more.
 	{Key: "dolphin_force_texture_filtering_mode", Value: "1", Defaults: []string{"0"}},
+	// No MSAA: the option Dolphin calls Anti-Aliasing, off at every level this
+	// chip could try to use it — a PowerVR GE8300 resolves an 8x multisample
+	// buffer in the tile memory it shares with the framebuffer, and a GameCube
+	// game here draws 640x528 once per half second. Dolphin's own default is
+	// already 0, so a file at another value is the player's and stays.
+	{Key: "dolphin_anti_aliasing", Value: "0", Defaults: []string{"0"}},
+	// No anisotropic filtering, for the same reason: the filter is per-texel
+	// work on a tiler that already samples nearest. Dolphin's default is 0.
+	{Key: "dolphin_max_anisotropy", Value: "0", Defaults: []string{"0"}},
 	// Disable Mipmapping is not here: the libretro core declares it only under
 	// #ifdef __APPLE__ ("workaround for macOS drivers"), so this Linux build
 	// has no such option and a write for it is a line no core reads.
@@ -333,6 +406,56 @@ var dolphinSpeedFastestOpts = []dolphinSpeedOpt{
 	// still set it by hand in Dolphin's own menu; JukaHub no longer writes it.
 }
 
+// dolphinSpeedExtremeHardwareOpts are the two hardware-path switches the
+// low-end profile names: the GPU thread is not synchronized with the CPU
+// (Dolphin's own default, and the one setting a game with a race in its own
+// drawing code can need — the card's Core Options still offer it), and the DSP
+// is emulated high-level (fast) rather than interpreted, which is what the
+// audio thread costs when a frame is already 500 ms long. Both are written at
+// Dolphin's own default, so a card that never touched them gets the value
+// written and a player's own choice (`enabled` for the sync, `disabled` for
+// the DSP) stays, like every other entry in these tables. Idle skipping is not
+// written because the libretro core declares no option for it: Dolphin's own
+// Skip Idle is on and nothing in its libretro table exposes it, so a line for
+// it would be a line no core reads (like the macOS-only mipmapping switch).
+var dolphinSpeedExtremeHardwareOpts = []dolphinSpeedOpt{
+	{Key: "dolphin_sync_gpu", Value: "disabled", Defaults: []string{"disabled"}},
+	{Key: "dolphin_dsp_hle", Value: "enabled", Defaults: []string{"enabled"}},
+}
+
+// dolphinSpeedOldClockCleanup clears the old half clock from a game's own
+// options file. 1.00 is written only where the file still holds one; an absent
+// value stays absent and the game's other choices stay. Extreme's 0.80 is a
+// current trade and is cleared only by Fast or Fastest (below).
+var dolphinSpeedOldClockCleanup = dolphinSpeedOpt{
+	Key: "dolphin_cpu_clock_rate", Value: "1.00", Old: "100%",
+	Stale: []string{"0.50", "50%"}, OnlyIfStale: true,
+}
+
+// dolphinSpeedLevelClockCleanup clears the clock trade a previous speed level
+// left, without making Fast or Fastest take one of their own: 0.50 was the old
+// half clock, and 0.80 is Extreme's current trade. Switching Extreme → Fast or
+// Fastest must not silently keep Extreme's CPU underclock. A player's clock row
+// is merged after the level and still wins, including 0.80 or 0.50.
+var dolphinSpeedLevelClockCleanup = dolphinSpeedOpt{
+	Key: "dolphin_cpu_clock_rate", Value: "1.00", Old: "100%",
+	Stale: []string{"0.50", "50%", "0.80", "80%"}, OnlyIfStale: true,
+}
+
+// dolphinSpeedSafetyTable is the cleanup a game's own options file gets too:
+// the settings that are not a matter of taste on this chip and that an old
+// level or a hand edit can leave behind. Other values in that file stay; a
+// player's frame-skipping or CPU-clock row is applied after this and wins.
+// Fast and Fastest clear Extreme's 0.80 clock as well as the old half clock;
+// Extreme itself keeps 0.80 because that is the level's current trade.
+func dolphinSpeedSafetyTable(level string) []dolphinSpeedOpt {
+	out := slices.Clone(dolphinSpeedSafetyOpts)
+	if level == dolphinSpeedFast || level == dolphinSpeedFastest {
+		return append(out, dolphinSpeedLevelClockCleanup)
+	}
+	return append(out, dolphinSpeedOldClockCleanup)
+}
+
 // dolphinSpeedExtremeOpts are what Extreme adds to Fastest: the last CPU
 // lever of the core's own table that still lets a game boot.
 var dolphinSpeedExtremeOpts = []dolphinSpeedOpt{
@@ -345,23 +468,36 @@ var dolphinSpeedExtremeOpts = []dolphinSpeedOpt{
 	// Nintendo logo), and a game that never gets past its logo is not a faster
 	// game. The CPU clock row still writes a rate the player chose, which
 	// replaces this one for that launch (dolphinClockOpt).
-	{Key: "dolphin_cpu_clock_rate", Value: "0.80", Defaults: []string{"1.00", "100%"}},
+	// 0.50/50% is Stale: that was the half-clock the old levels shipped, and a
+	// file still holding it would otherwise read as a player's choice and keep
+	// the intro-screen stall this level exists to avoid. A player who wants the
+	// half clock picks it in the CPU clock row, which is merged after this table
+	// and writes the value for the launch.
+	{Key: "dolphin_cpu_clock_rate", Value: "0.80", Defaults: []string{"1.00", "100%"}, Stale: []string{"0.50", "50%"}},
 	// The core's own on-screen messages off: no layout and no text drawn over
-	// the game by the core itself. JukaHub's FPS counter is RetroArch's own OSD
-	// and stays.
+	// the game by the core itself. RetroArch's OSD is the player's preset and
+	// is not touched by the launch.
 	{Key: "dolphin_osd_enabled", Value: "disabled", Defaults: []string{"enabled"}},
+}
+
+// dolphinSpeedBaseTable is the safety settings plus Fast's own options. Pure.
+func dolphinSpeedBaseTable() []dolphinSpeedOpt {
+	out := slices.Clone(dolphinSpeedSafetyOpts)
+	return append(out, dolphinSpeedFastOpts...)
 }
 
 // dolphinSpeedTable is a level's core options. Pure.
 func dolphinSpeedTable(level string) []dolphinSpeedOpt {
 	switch level {
 	case dolphinSpeedExtreme:
-		out := append(slices.Clone(dolphinSpeedFastOpts), dolphinSpeedFastestOpts...)
+		out := append(dolphinSpeedBaseTable(), dolphinSpeedFastestOpts...)
+		out = append(out, dolphinSpeedExtremeHardwareOpts...)
 		return append(out, dolphinSpeedExtremeOpts...)
 	case dolphinSpeedFastest:
-		return append(slices.Clone(dolphinSpeedFastOpts), dolphinSpeedFastestOpts...)
+		out := append(dolphinSpeedBaseTable(), dolphinSpeedFastestOpts...)
+		return append(out, dolphinSpeedLevelClockCleanup)
 	case dolphinSpeedFast:
-		return slices.Clone(dolphinSpeedFastOpts)
+		return append(dolphinSpeedBaseTable(), dolphinSpeedLevelClockCleanup)
 	}
 	return nil
 }
@@ -441,9 +577,10 @@ func dolphinSpeedNumeric(v string) bool {
 }
 
 // dolphinSpeedValues are the values an options file takes from table: every
-// option it has no value for, holds at one of Dolphin's defaults or at the
-// value already, and every Always option. kept names the options left at
-// someone's own value, for the log. Pure.
+// option it has no value for, holds at one of Dolphin's defaults, at one of an
+// old level's values (Stale) or at the value already, and every Always option.
+// An OnlyIfStale option is written only where the file still holds a Stale
+// value. kept names the options left at someone's own value, for the log. Pure.
 func dolphinSpeedValues(opt string, table []dolphinSpeedOpt) (values []raScopeValue, kept []string) {
 	for _, o := range table {
 		cur, had := raConfigGet(opt, o.Key)
@@ -451,15 +588,18 @@ func dolphinSpeedValues(opt string, table []dolphinSpeedOpt) (values []raScopeVa
 		if had && o.Old != "" && strings.TrimSpace(cur) != "" && !dolphinSpeedNumeric(cur) {
 			value = o.Old
 		}
-		if had && !o.Always && !raValueEqual(cur, value) && !dolphinSpeedIsDefault(cur, o.Defaults) {
+		if had && !o.Always && !raValueEqual(cur, value) && !dolphinSpeedIsDefault(cur, o.Defaults) && !dolphinSpeedIsDefault(cur, o.Stale) {
 			// The file holds a value of its own for this launch: a player's
 			// choice (VI Skip off for a game that froze, a resolution they
 			// picked) stays and the level writes nothing for it. The level
 			// writes when the file holds nothing for the key, the value it
-			// writes itself, or one of Dolphin's own defaults (Defaults) — a
-			// default is nobody's choice, and RetroArch writes them into the
-			// options file the first time the core runs.
+			// writes itself, one of Dolphin's own defaults (Defaults), or one
+			// of the old levels' values (Stale).
 			kept = append(kept, o.Key+" = "+strings.TrimSpace(cur))
+			continue
+		}
+		if o.OnlyIfStale && (!had || !dolphinSpeedIsDefault(cur, o.Stale)) {
+			// Nothing to clean up: no line, a core value, or a player's own.
 			continue
 		}
 		values = append(values, raScopeValue{Key: o.Key, Value: value})
@@ -467,8 +607,8 @@ func dolphinSpeedValues(opt string, table []dolphinSpeedOpt) (values []raScopeVa
 	return values, kept
 }
 
-// dolphinSpeedIsDefault reports a value that is empty or one of the core's
-// own (either spelling).
+// dolphinSpeedIsDefault reports a value that is empty or in list (a core
+// default or an old level's value, either spelling).
 func dolphinSpeedIsDefault(v string, defaults []string) bool {
 	v = strings.TrimSpace(v)
 	if v == "" {
@@ -484,7 +624,7 @@ func dolphinSpeedIsDefault(v string, defaults []string) bool {
 
 // dolphinSpeedGameFile reports an options file of one game or one folder's
 // games (config/dolphin-emu/<name>.opt other than the core's own): a choice
-// made for those games, which a level leaves alone.
+// made for those games, which a level leaves alone except the safety settings.
 func dolphinSpeedGameFile(opt string) bool {
 	return strings.EqualFold(filepath.Base(filepath.Dir(opt)), dolphinCoreConfigName) &&
 		!strings.EqualFold(filepath.Base(opt), dolphinCoreConfigName+".opt")
@@ -502,10 +642,16 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 			logWarn("emulation", "GameCube speed: preparing the launch failed: %v", r)
 		}
 	}()
-	if appConfig == nil || dolphinSoC() == "" || !retroArchLauncher(launcher) || nextuiIsPakLauncher(launcher) {
+	// The script that really runs: Emus/GC/default.sh on CrossMix is a stub that
+	// only hands over to the card's load_launcher.sh, and the emulator, the
+	// core and RetroArch's config are the ones that script names
+	// (gamediag_loader.go). Reading the stub found no RetroArch in it, so the
+	// profile was never written on exactly the card this mission reports from.
+	script := scriptForLaunch(launcher, game.Path)
+	if appConfig == nil || dolphinSoC() == "" || !retroArchLauncher(script) || nextuiIsPakLauncher(script) {
 		return
 	}
-	if !dolphinLauncherPlays(launcher, game.System) {
+	if !dolphinLauncherPlays(script, game.System) {
 		return
 	}
 	level := dolphinSpeedLevel(appConfig)
@@ -516,7 +662,7 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 	// the game, not at why the core is old. "Dolphin's own" is the level that
 	// changes nothing, dual core included, so it is left exactly as it is —
 	// the warning below is all JukaHub says about that build there.
-	stale := dolphinSpeedStaleCore(launcher)
+	stale := dolphinSpeedStaleCore(script)
 	// The CPU clock and the frame skipping are the player's own settings, not
 	// a level's trade: they are written at every level, "Dolphin's own"
 	// included, because choosing one is choosing an edit.
@@ -528,19 +674,23 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 		}
 		return
 	}
-	targets := raScopeTargets(raLaunchCandidates(launcher, raTuneCandidates()))
-	// On TrimUI handhelds, show FPS + framecount + memory stats so the player
-	// can see how fast the game is running (especially on Trimui Smart Pro).
-	// This scopes the "stats" preset's display switches for this launch only;
-	// the player's own OSD preset goes back when RetroArch exits.
-	if IsTrimuiDevice() {
-		osdValues := osdPresetScopeValues("stats")
-		for _, path := range targets {
-			if _, err := raScopeApply(path, osdValues); err != nil {
-				logWarn("emulation", "GameCube speed: cannot show FPS stats in %s: %v", path, err)
-			}
-		}
+	// The install the script itself starts comes first. raTuneCandidates is the
+	// device's scan, and on a card with more than one RetroArch (a stale Apps
+	// copy beside the one the loader runs) its first hit is not this launch's:
+	// the profile would land in the install the game never reads, which is a
+	// profile the core never sees. The script names its install with HOME= and
+	// -c, so that install is the one to write (dolphinScriptConfigCandidates).
+	candidates := raLaunchCandidates(script, raTuneCandidates())
+	if own := dolphinScriptConfigCandidates(script); len(own) > 0 {
+		candidates = append(own, candidates...)
 	}
+	targets := raScopeTargets(candidates)
+	// The player's OSD preset is not touched here. The old launch forced the
+	// "stats" preset (FPS, frame count and memory) over it on every TrimUI;
+	// that is one more text overlay drawn over a 1.9 FPS frame, and it took
+	// away a choice that is already a Settings row. A player who wants the
+	// counters chooses "notifications + stats" there and gets it from
+	// prepareOSDPreset, like every other RetroArch launch.
 	// On TrimUI handhelds with no Vulkan driver (Smart Pro, Brick, Brick Pro,
 	// Hammer: PowerVR GE8300), Dolphin's Automatic tries Vulkan first and falls
 	// back to OpenGL ES when it fails — a failed start, a "could not draw" card
@@ -551,7 +701,7 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 	if IsTrimuiDevice() && dolphinVulkanPresent() {
 		// This chip has Vulkan: leave the driver to Dolphin's own choice.
 	} else if IsTrimuiDevice() {
-		if _, override := dolphinOverridePaths(launcher); override != "" {
+		if _, override := dolphinOverridePaths(script); override != "" {
 			if raw, err := os.ReadFile(override); err == nil {
 				if cur, has := raConfigGet(string(raw), "video_driver"); !has || strings.TrimSpace(cur) == "" {
 					if err := dolphinOverrideWrite(override, string(raw), dolphinVideoGL); err != nil {
@@ -566,6 +716,10 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 		}
 	}
 	if len(targets) == 0 {
+		// Nothing the emulator reads was found to write: the card must say the
+		// profile did not land (the launch card shows the launch's notes), not
+		// leave it looking as though it had.
+		dolphinSpeedNote("not written: no RetroArch config was found for this launch")
 		return
 	}
 	// The options this launch writes: every level's table, the player's CPU
@@ -585,7 +739,7 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 			logWarn("emulation", "GameCube speed: cannot set RetroArch's settings in %s: %v", path, err)
 		}
 	}
-	if _, override := dolphinOverridePaths(launcher); override != "" {
+	if _, override := dolphinOverridePaths(script); override != "" {
 		if raw, err := os.ReadFile(override); err == nil {
 			var held []raScopeValue
 			for _, v := range cfgValues {
@@ -604,7 +758,7 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 		set = append(set, v.Key+" = "+v.Value)
 	}
 	// Dolphin's options.
-	core := gameCoreFromLauncher(launcher, game.System)
+	core := gameCoreFromLauncher(script, game.System)
 	opt := raTuneCoreOptionFile(targets[0], core, game.Path)
 	switch {
 	case opt == "":
@@ -633,12 +787,26 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 			}
 		}
 	case dolphinSpeedGameFile(opt):
-		// Its own options are the player's, and they stay — except the one
-		// thread a build from before its dual-core fix needs, and the CPU
-		// clock the player chose in Settings, for this launch only:
-		// raScopeApply puts the file back when RetroArch exits, and a game
-		// that crashed into a file of its own (dolphin_crash.go) reads it on
-		// every start from then on.
+		// Its own options are the player's, and they stay — except the
+		// safety cleanup above (an old level's VI Skip, Software renderer or
+		// half clock has no place in any game), the one thread a build from
+		// before its dual-core fix needs, and the CPU clock the player chose
+		// in Settings, for this launch only: raScopeApply puts the file back
+		// when RetroArch exits, and a game that crashed into a file of its
+		// own (dolphin_crash.go) reads it on every start from then on.
+		if level != dolphinSpeedOwn {
+			if raw, err := os.ReadFile(opt); err != nil {
+				logWarn("emulation", "GameCube speed: cannot read %s: %v", opt, err)
+			} else if values, _ := dolphinSpeedValues(string(raw), dolphinSpeedSafetyTable(level)); len(values) > 0 {
+				if _, err := raScopeApply(opt, values); err != nil {
+					logWarn("emulation", "GameCube speed: cannot clear the old safety values in %s: %v", opt, err)
+				} else {
+					for _, v := range values {
+						set = append(set, v.Key+" = "+v.Value)
+					}
+				}
+			}
+		}
 		for _, own := range []*dolphinSpeedOpt{clock, frameskip} {
 			if own == nil {
 				continue
@@ -656,7 +824,7 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 				set = append(set, "dolphin_main_cpu_thread = disabled")
 			}
 		}
-		logInfo("emulation", "GameCube speed: %s has options of its own (%s); they stay", game.Title, filepath.Base(opt))
+		logInfo("emulation", "GameCube speed: %s has options of its own (%s)", game.Title, filepath.Base(opt))
 	default:
 		raw, err := os.ReadFile(opt)
 		if err != nil {
@@ -679,6 +847,91 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 		}
 	}
 	Log().Info("GameCube speed for this launch", "game", game.Title, "level", dolphinSpeedLabel(level), "settings", strings.Join(set, ", "))
+	// What the launch report and the card say was written, and where: a launch
+	// whose profile never landed must not read as though nothing was wrong.
+	where := append([]string(nil), targets...)
+	if opt != "" {
+		where = append(where, opt)
+	}
+	names := make([]string, 0, len(where))
+	for _, p := range where {
+		if base := filepath.Base(p); base != "" && !slices.Contains(names, base) {
+			names = append(names, base)
+		}
+	}
+	dolphinSpeedNote(dolphinSpeedLabel(level) + " written for this launch (" + strings.Join(names, ", ") + "): " + strconv.Itoa(len(set)) + " settings")
+}
+
+// dolphinScriptConfigCandidates are the config files of the RetroArch install a
+// launch script starts, named by the script itself: HOME= (its config folder,
+// as RetroArch keeps it, or retroarch.cfg beside the binary) or -c/--config
+// (the file it was told to read). Only files that are there are returned, so a
+// script that names an install the card does not have gives nothing and the
+// device's own scan stays the answer. Pure.
+func dolphinScriptConfigCandidates(script string) []string {
+	head, err := gameDiagReadHead(script)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" || !regularFile(p) || slices.Contains(out, p) {
+			return
+		}
+		out = append(out, p)
+	}
+	for _, line := range strings.Split(string(head), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := shellWordFields(line)
+		for i, f := range fields {
+			kv := strings.TrimSpace(strings.TrimPrefix(f, "export "))
+			if home, ok := strings.CutPrefix(kv, "HOME="); ok {
+				// A path built at run time ("$SDCARD/RetroArch") cannot be
+				// known here, and must not be guessed at.
+				if home = strings.TrimSuffix(home, "/"); home == "" || strings.ContainsAny(home, "$`") {
+					continue
+				}
+				for _, name := range []string{
+					"retroarch.cfg",
+					filepath.Join(".retroarch", "retroarch.cfg"),
+					filepath.Join(".config", "retroarch", "retroarch.cfg"),
+				} {
+					add(filepath.Join(home, name))
+				}
+			}
+			switch {
+			case f == "-c" || f == "--config":
+				if i+1 < len(fields) {
+					add(fields[i+1])
+				}
+			case strings.HasPrefix(f, "--config="):
+				add(strings.TrimPrefix(f, "--config="))
+			}
+		}
+	}
+	return out
+}
+
+// scriptForLaunch is the script a launch really starts: a CrossMix stub is read
+// through the card's loader (gamediag_loader.go), anything else is itself.
+func scriptForLaunch(launcher, romPath string) string {
+	if inspect := firmwareLoaderInspect(launcher, romPath); inspect != "" {
+		return inspect
+	}
+	return launcher
+}
+
+// dolphinSpeedNote adds a fact about this launch's GameCube profile to the
+// launch record that is under way (launchreport.go): the report prints it, and
+// the failure card shows it under "What JukaHub did".
+func dolphinSpeedNote(text string) {
+	if rec := launchAttempt; rec != nil {
+		rec.Notes = append(rec.Notes, "GameCube speed profile: "+text)
+	}
 }
 
 // ── Settings → Games & emulators ─────────────────────────────────────────
@@ -703,7 +956,7 @@ func dolphinSpeedSettingsRow() setRow {
 			notes := map[string]string{
 				dolphinSpeedAuto:    "Extreme on the Smart Pro, Brick and Brick Pro (Fastest on the Smart Pro S): the most frames this chip can give a game",
 				dolphinSpeedExtreme: "Fastest, plus the last CPU trade that still lets a game boot: the emulated GameCube CPU at 80% of its clock (a fifth fewer emulated cycles), frames handed over as early as Dolphin can time them, and the core's own on-screen messages off. A game that counts its CPU cycles can misbehave; the CPU clock row still overrides it",
-				dolphinSpeedFastest: "Fast, plus: Dolphin skips the CPU's reads of the picture (some effects vanish), VI Skip is on (frames may be skipped to keep audio moving), textures are decoded on the GPU and sampled nearest, disc reads run at full speed, pictures are presented the moment they are drawn and EFB copies stay off VRAM, EFB format changes are not emulated (an effect that switches format mid-frame shows the last one), fog is off (distant scenery loses its haze), and vsync is off (the picture may tear)",
+				dolphinSpeedFastest: "Fast, plus: Dolphin skips the CPU's reads of the picture (some effects vanish), textures are decoded on the GPU and sampled nearest, disc reads run at full speed, pictures are presented the moment they are drawn and EFB copies stay off VRAM, EFB format changes are not emulated (an effect that switches format mid-frame shows the last one), fog is off (distant scenery loses its haze), and vsync is off (the picture may tear). VI Skip stays off even here (a boot sequence can freeze); the GameCube frame skipping row can turn it on for a game that needs it",
 				dolphinSpeedFast:    "Dual core, shaders in the background, native resolution, no duplicate frames, no EFB copy upscale at native resolution, no run-ahead or rewind: every game still looks as it should",
 				dolphinSpeedOwn:     "Only what you set in RetroArch's Core Options",
 			}
@@ -811,11 +1064,13 @@ func dolphinClockOpt(c *Config) *dolphinSpeedOpt {
 // "Skip VI updates to improve performance", default disabled): when the
 // emulator cannot keep up, it stops running the vertical-blank interrupt, and
 // the core decides per frame (CoreTiming.cpp's GetVISkip; the file comment at
-// the top says why nothing ships with it on). No level writes it, so this row
-// is the only writer: Automatic is Dolphin's own off, and On is the opt-in for
-// a game that needs frames more than it needs its VI (Dolphin's own warning is
-// that it "can cause freezes and compatibility issues"). The row writes it for
-// one launch, and the file goes back when RetroArch exits.
+// the top says why nothing ships with it on). Fast, Fastest and Extreme write
+// it off
+// (dolphinSpeedFastOpts), so this row is what can turn it on: Automatic keeps
+// the level's off, and On is the opt-in for a game that needs frames more than
+// it needs its VI (Dolphin's own warning is that it "can cause freezes and
+// compatibility issues"). The row writes it for one launch, and the file goes
+// back when RetroArch exits.
 const (
 	dolphinFrameskipKey  = "gamecubeFrameskip"
 	dolphinFrameskipAuto = "auto"
@@ -894,11 +1149,11 @@ func dolphinFrameskipSettingsRow() setRow {
 			case dolphinFrameskipOff:
 				return "Off · every VI update is drawn; Dolphin's own value, and no shipped speed level changes it"
 			}
-			return "Automatic · Dolphin's own VI Skip (off): a level never removes a VI update, so no game is stuck on one"
+			return "Automatic · VI Skip off: every speed level writes it off, so a boot sequence gets its VI update; On opts a game in"
 		},
 		Options: func(*Config) []setOption {
 			return []setOption{
-				{Value: dolphinFrameskipAuto, Label: "Automatic", Note: "Dolphin's own VI Skip: off, for every speed level. Skipping is what stops a game at its intro on this chip, so nothing here turns it on for you"},
+				{Value: dolphinFrameskipAuto, Label: "Automatic", Note: "Every speed level writes Dolphin's VI Skip off. Skipping is what stops a game at its intro on this chip, so nothing here turns it on for you"},
 				{Value: dolphinFrameskipOn, Label: "On", Note: "Dolphin skips VI updates when the handheld falls behind, so a slow scene drops frames instead of slowing the game's audio; Dolphin warns it can freeze or glitch some games, and a boot sequence that waits on VI will stop"},
 				{Value: dolphinFrameskipOff, Label: "Off", Note: "Every VI update is drawn, even when the game falls behind: Dolphin's own value, and the setting for a game that froze with skipping on"},
 			}

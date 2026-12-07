@@ -4704,6 +4704,17 @@ IMPL(sys_loadLibrary) {
     }
     apak_jniThrow(c->env, "java/lang/UnsatisfiedLinkError", n ? n : "(null)");
 }
+/* System.mapLibraryName(name) is the documented "lib" + name + ".so" (the
+ * JNI library naming rule). It was a phantom: getMethodID answered null, so
+ * an app that mapped a library name loaded the literal path "null". */
+IMPL(sys_mapLibraryName) {
+    const char *n = ARGS(0);
+    char buf[512];
+    if (!n || !*n) { c->ret.l = NULL; return; }
+    if (strncmp(n, "lib", 3) == 0 && strstr(n, ".so")) snprintf(buf, sizeof buf, "%s", n);
+    else snprintf(buf, sizeof buf, "lib%s.so", n);
+    c->ret.l = apak_jniNewString(buf);
+}
 IMPL(sys_exit) {
     fprintf(stderr, "[androidrt][jni] System.exit(%d) requested by the game\n", c->args[0].i);
     apak_jniFinish();
@@ -8782,6 +8793,7 @@ static int jsetSame(ApakJObject *a, ApakJObject *b) {
         if (strcmp(ca, "java/lang/Boolean") == 0) return va.z == vb.z;
         if (strcmp(ca, "java/lang/Float") == 0) return va.f == vb.f;
         if (strcmp(ca, "java/lang/Double") == 0) return va.d == vb.d;
+        if (strcmp(ca, "java/lang/Character") == 0) return va.i == vb.i;
     }
     return 0;
 }
@@ -8971,6 +8983,58 @@ IMPL(hashset_has_next) {
     jsetIter *it = apak_jniPayload(c->self);
     jset *s = it && it->set ? jsetOf(it->set) : NULL;
     RETZ(s && it->at < s->count);
+}
+/* ── java.util.EnumSet ─────────────────────────────────────────────────
+ * A set of enum constants. The Notes app's markdown parser builds its
+ * autolink set with EnumSet.allOf, which a phantom answered null, and the
+ * next constructor threw "linkTypes must not be null". A real EnumSet here
+ * is HashSet-shaped (every Set method works) and its static factories fill it:
+ * allOf runs the enum's own values() through the interpreter and adds each
+ * constant; noneOf is empty; of() adds what it is given. */
+static ApakJObject *enumsetNew(void) { return apak_jniNewInstance("java/util/EnumSet"); }
+static void enumsetPut(ApakJObject *set, ApakJObject *v) {
+    jset *s;
+    if (!set || !v) return;
+    s = jsetOf(set);
+    if (!s || jsetIndex(s, v) >= 0) return;
+    if (!jsetReserve(s, s->count + 1)) return;
+    s->items[s->count++] = apak_jniRetain(v);
+}
+IMPL(enumset_allOf) {
+    ApakJObject *clsArg = ARG(0);
+    ApakJObject *set = enumsetNew();
+    ApakJClass *k = apak_jniAsClass(clsArg);
+    const char *cn = k ? apak_jniClassName(k) : NULL;
+    if (!set) {
+        RETO(NULL);
+        return;
+    }
+    if (cn && *cn && strlen(cn) < 480) {
+        char sig[512];
+        ApakJValue r;
+        snprintf(sig, sizeof sig, "()[L%s;", cn);
+        if (apak_jniVmCallStatic(c->env, clsArg, "values", sig, NULL, &r) == 0 && r.l) {
+            int32_t n = apak_jniArrayCount((ApakJObject *)r.l), i;
+            for (i = 0; i < n; i++) enumsetPut(set, apak_jniArrayGet((ApakJObject *)r.l, i));
+        }
+    }
+    RETO(set);
+}
+IMPL(enumset_noneOf) { RETO(enumsetNew()); }
+IMPL(enumset_of) {
+    ApakJObject *set = enumsetNew();
+    int i, n = (int)c->nargs;
+    for (i = 0; i < n; i++) {
+        ApakJObject *a = (ApakJObject *)c->args[i].l;
+        const char *ac = a ? apak_jniClassName(apak_jniClassOf(a)) : NULL;
+        if (ac && ac[0] == '[') {
+            int32_t j, m = apak_jniArrayCount(a);
+            for (j = 0; j < m; j++) enumsetPut(set, apak_jniArrayGet(a, j));
+        } else {
+            enumsetPut(set, a);
+        }
+    }
+    RETO(set);
 }
 /* new HashSet(collection), and the Set methods that take a Collection. Each one
  * goes through the set's own add/remove so the receiver still de-duplicates. */
@@ -9254,6 +9318,20 @@ static const ApakJMethodDef kHashSet[] = {
 };
 static const ApakJMethodDef kHashSetIterator[] = {
     M("hasNext", "()Z", hashset_has_next), M("next", "()Ljava/lang/Object;", hashset_next), END,
+};
+/* S() is defined further down, so the static entries spell the struct out
+ * ({ name, sig, isStatic, fn }) as M() does with isStatic 0. */
+static const ApakJMethodDef kEnumSet[] = {
+    M("<init>", "()V", obj_noop),
+    { "allOf", "(Ljava/lang/Class;)Ljava/util/EnumSet;", 1, enumset_allOf },
+    { "noneOf", "(Ljava/lang/Class;)Ljava/util/EnumSet;", 1, enumset_noneOf },
+    { "of", "(Ljava/lang/Enum;)Ljava/util/EnumSet;", 1, enumset_of },
+    { "of", "(Ljava/lang/Enum;Ljava/lang/Enum;)Ljava/util/EnumSet;", 1, enumset_of },
+    { "of", "(Ljava/lang/Enum;Ljava/lang/Enum;Ljava/lang/Enum;)Ljava/util/EnumSet;", 1, enumset_of },
+    { "of", "(Ljava/lang/Enum;Ljava/lang/Enum;Ljava/lang/Enum;Ljava/lang/Enum;)Ljava/util/EnumSet;", 1, enumset_of },
+    { "of", "(Ljava/lang/Enum;Ljava/lang/Enum;Ljava/lang/Enum;Ljava/lang/Enum;Ljava/lang/Enum;)Ljava/util/EnumSet;", 1,
+      enumset_of },
+    { "of", "(Ljava/lang/Enum;[Ljava/lang/Enum;)Ljava/util/EnumSet;", 1, enumset_of }, END,
 };
 /* ── java.lang.StringBuilder and java.util.ArrayList ─────────────────── */
 /* Kotlin compiles every "a $b" template to `new StringBuilder()`, and
@@ -9866,6 +9944,78 @@ IMPL(list_iter_remove) {
     }
     it->hasLast = 0;
 }
+/* ListIterator: the same cursor a plain iterator uses, plus the backwards
+ * moves and in-place edits Java's ListIterator has. The Notes app's markdown
+ * parser walks a LinkedList with listIterator() to insert delimiter
+ * processors in sorted order; a phantom answered null and the first
+ * hasNext() was a null receiver. */
+IMPL(list_listIterator) {
+    ApakJObject *o = apak_jniNewInstance("java/util/ListIterator");
+    jlistIter *it;
+    if (!o) {
+        RETO(NULL);
+        return;
+    }
+    it = calloc(1, sizeof *it);
+    if (!it) {
+        apak_jniRelease(o);
+        RETO(NULL);
+        return;
+    }
+    it->list = apak_jniRetain(c->self);
+    if (c->nargs > 0 && c->args[0].i > 0) it->at = (size_t)c->args[0].i;
+    apak_jniSetPayload(o, it, jlistIterFree);
+    RETO(o);
+}
+IMPL(listiter_hasPrevious) {
+    jlistIter *it = apak_jniPayload(c->self);
+    RETZ(it && it->at > 0);
+}
+IMPL(listiter_previous) {
+    jlistIter *it = apak_jniPayload(c->self);
+    jlist *l = it && it->list ? jlistOf(it->list) : NULL;
+    if (!l || it->at == 0) {
+        apak_jniThrow(c->env, "java/util/NoSuchElementException", "ListIterator previous");
+        RETO(NULL);
+        return;
+    }
+    it->at--;
+    it->lastAt = it->at;
+    it->hasLast = 1;
+    RETO(l->items[it->at]);
+}
+IMPL(listiter_nextIndex) {
+    jlistIter *it = apak_jniPayload(c->self);
+    RETI(it ? (int32_t)it->at : 0);
+}
+IMPL(listiter_previousIndex) {
+    jlistIter *it = apak_jniPayload(c->self);
+    RETI(it ? (int32_t)it->at - 1 : -1);
+}
+IMPL(listiter_add) {
+    jlistIter *it = apak_jniPayload(c->self);
+    jlist *l = it && it->list ? jlistOf(it->list) : NULL;
+    ApakJObject *v = ARG(0);
+    if (!l || it->at > l->count || !jlistReserve(l, l->count + 1)) return;
+    memmove(&l->items[it->at + 1], &l->items[it->at], (l->count - it->at) * sizeof *l->items);
+    l->items[it->at] = apak_jniRetain(v);
+    l->count++;
+    it->at++;
+    it->hasLast = 0;
+}
+IMPL(listiter_set) {
+    jlistIter *it = apak_jniPayload(c->self);
+    jlist *l = it && it->list ? jlistOf(it->list) : NULL;
+    ApakJObject *v = ARG(0), *old;
+    if (!l || !it->hasLast) {
+        apak_jniThrow(c->env, "java/lang/IllegalStateException", "ListIterator set");
+        return;
+    }
+    old = l->items[it->lastAt];
+    apak_jniRetain(old);
+    l->items[it->lastAt] = apak_jniRetain(v);
+    apak_jniRelease(old);
+}
 /* One member list for both classes: StringBuffer answers its own type from
  * append/insert/reverse, so only the return descriptors differ and the table
  * is written once through the type name. */
@@ -10036,11 +10186,20 @@ static const ApakJMethodDef kArrayList[] = {
     M("remove", "(Ljava/lang/Object;)Z", list_removeObject),
     M("remove", "(I)Ljava/lang/Object;", list_removeAt),
     M("iterator", "()Ljava/util/Iterator;", list_iterator),
+    M("listIterator", "()Ljava/util/ListIterator;", list_listIterator),
+    M("listIterator", "(I)Ljava/util/ListIterator;", list_listIterator),
     M("toString", "()Ljava/lang/String;", list_toString), END,
 };
 static const ApakJMethodDef kArrayListIterator[] = {
     M("hasNext", "()Z", list_iter_has_next), M("next", "()Ljava/lang/Object;", list_iter_next),
     M("remove", "()V", list_iter_remove), END,
+};
+static const ApakJMethodDef kListIterator[] = {
+    M("hasNext", "()Z", list_iter_has_next), M("next", "()Ljava/lang/Object;", list_iter_next),
+    M("hasPrevious", "()Z", listiter_hasPrevious), M("previous", "()Ljava/lang/Object;", listiter_previous),
+    M("nextIndex", "()I", listiter_nextIndex), M("previousIndex", "()I", listiter_previousIndex),
+    M("remove", "()V", list_iter_remove), M("set", "(Ljava/lang/Object;)V", listiter_set),
+    M("add", "(Ljava/lang/Object;)V", listiter_add), END,
 };
 
 /* java.util.concurrent: the copy-on-write collections.
@@ -10198,6 +10357,7 @@ static const ApakJIfaceDef kBaseIfaces[] = {
     { "java/util/AbstractCollection", "java/util/Collection" },
     { "java/util/AbstractList", "java/util/List" },
     { "java/util/AbstractSet", "java/util/Set" },
+    { "java/util/ListIterator", "java/util/Iterator" },
     { "java/util/AbstractSequentialList", "java/util/List" },
     { "java/util/AbstractMap", "java/util/Map" },
     { "java/util/ArrayList", "java/util/List" },
@@ -10205,6 +10365,7 @@ static const ApakJIfaceDef kBaseIfaces[] = {
     { "java/util/LinkedList", "java/util/List" },
     { "java/util/LinkedList", "java/util/Deque" },
     { "java/util/HashSet", "java/util/Set" },
+    { "java/util/EnumSet", "java/util/Set" },
     { "java/util/LinkedHashSet", "java/util/Set" },
     { "java/util/TreeSet", "java/util/NavigableSet" },
     { "java/util/HashMap", "java/util/Map" },
@@ -10372,6 +10533,8 @@ static uint32_t hmapHash(ApakJObject *k) {
         double d = unbox(k).d;
         memcpy(&bits, &d, sizeof bits);
         h = hmapMix(h ^ (uint32_t)bits ^ (uint32_t)(bits >> 32));
+    } else if (strcmp(cn, "java/lang/Character") == 0) {
+        h = hmapMix(h ^ (uint32_t)unbox(k).i);
     } else {
         h = hmapMix(h ^ (uint32_t)(((uintptr_t)k) >> 4));
     }
@@ -13350,6 +13513,17 @@ IMPL(chr_toStringC) {
     uint16_t u = c->args[0].c;
     RETO(strNewUnits(&u, 1));
 }
+/* Character.valueOf: a boxed char whose value is the code point. The markdown
+ * parser keys a Map by Character.valueOf(c); returning null made every char
+ * the same null key, so adding the '_' processor saw the '*' one already
+ * there and threw "Cannot add two delimiter processors for char '_'". */
+IMPL(chr_valueOf) {
+    ApakJValue v;
+    v.j = 0;
+    v.i = (int32_t)c->args[0].c;
+    RETO(box("java/lang/Character", v));
+}
+IMPL(chr_charValue) { RETI(unbox(c->self).i); }
 static const ApakJMethodDef kCharacter[] = {
     S("isDigit", "(C)Z", chr_isDigit), S("isLetter", "(C)Z", chr_isLetter),
     S("isLetterOrDigit", "(C)Z", chr_isLetterOrDigit), S("isAlphabetic", "(C)Z", chr_isAlphabetic),
@@ -13357,7 +13531,9 @@ static const ApakJMethodDef kCharacter[] = {
     S("isUpperCase", "(C)Z", chr_isUpperCase), S("isLowerCase", "(C)Z", chr_isLowerCase),
     S("toUpperCase", "(C)C", chr_toUpperCase), S("toLowerCase", "(C)C", chr_toLowerCase),
     S("digit", "(CI)I", chr_digit), S("getNumericValue", "(C)I", chr_getNumericValue),
-    S("toString", "(C)Ljava/lang/String;", chr_toStringC), END,
+    S("toString", "(C)Ljava/lang/String;", chr_toStringC),
+    S("valueOf", "(C)Ljava/lang/Character;", chr_valueOf),
+    M("charValue", "()C", chr_charValue), END,
 };
 /* ── the number types' format helpers ────────────────────────────────── */
 IMPL(int_toBinary) {
@@ -13946,6 +14122,7 @@ static const ApakJFieldDef kIntegerFields[] = {
     { NULL, NULL, 0 },
 };
 static const ApakJFieldDef kValueJ[] = { F("value", "J"), FEND };
+static const ApakJFieldDef kValueC[] = { F("value", "I"), FEND };
 static const ApakJFieldDef kValueZ[] = { F("value", "Z"), FEND };
 static const ApakJFieldDef kValueF[] = { F("value", "F"), FEND };
 static const ApakJFieldDef kValueD[] = { F("value", "D"), FEND };
@@ -14074,6 +14251,7 @@ static const ApakJMethodDef kSystem[] = {
     S("getProperty", "(Ljava/lang/String;)Ljava/lang/String;", sys_getProperty),
     S("getProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", sys_getPropertyDefault),
     S("loadLibrary", "(Ljava/lang/String;)V", sys_loadLibrary), S("load", "(Ljava/lang/String;)V", sys_loadLibrary),
+    S("mapLibraryName", "(Ljava/lang/String;)Ljava/lang/String;", sys_mapLibraryName),
     S("gc", "()V", obj_noop), S("exit", "(I)V", sys_exit),
     S("identityHashCode", "(Ljava/lang/Object;)I", sys_identityHash),
     S("getenv", "(Ljava/lang/String;)Ljava/lang/String;", sys_getenv),
@@ -16141,9 +16319,18 @@ IMPL(view_findViewById) {
  * longer requires the window to fit system windows; this runtime has no system
  * insets to fit (the panel is the window), so the observable part is the
  * relayout Android asks for. */
-/* Activity.findViewById searches the window's content view, which is what the
- * activity set — an inflated layout's ids are found there. */
+/* Activity.findViewById searches the window's decor, as Android's does: the
+ * decor holds the content frame (android.R.id.content, with the activity's
+ * inflated layout inside it) and the window's action bar
+ * (android.R.id.action_bar), so an app that looks up its Toolbar by that id
+ * finds the real one rather than a null. A run with no decor yet falls back to
+ * the content view the activity set. */
 IMPL(act_findViewById) {
+    decorBuild();
+    if (g_decor) {
+        RETO(findViewIn(g_decor, (int)c->args[0].i));
+        return;
+    }
     RETO(g_contentView ? findViewIn(g_contentView, (int)c->args[0].i) : NULL);
 }
 IMPL(inflater_from) { RETO(keep(&g_inflater, "android/view/LayoutInflater")); }
@@ -16371,6 +16558,14 @@ static const ApakJMethodDef kLinearLayout[] = {
 };
 static const ApakJMethodDef kFrameLayout[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop), END,
+};
+static const ApakJMethodDef kToolbar[] = {
+    M("<init>", "(Landroid/content/Context;)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;)V", obj_noop),
+    M("setNavigationIcon", "(I)V", obj_noop),
+    M("setNavigationIcon", "(Landroid/graphics/drawable/Drawable;)V", obj_noop),
+    M("setTitle", "(Ljava/lang/CharSequence;)V", obj_noop),
+    M("setTitle", "(I)V", obj_noop), END,
 };
 static const ApakJMethodDef kRelativeLayout[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop), END,
@@ -17511,6 +17706,13 @@ static const ApakJMethodDef kCollections[] = {
     S("synchronizedSet", "(Ljava/util/Set;)Ljava/util/Set;", coll_synchronizedSet),
     S("synchronizedMap", "(Ljava/util/Map;)Ljava/util/Map;", coll_synchronizedMap), END,
 };
+/* Collections' three shared empty statics: the markdown parser reads
+ * Collections.EMPTY_LIST and calls iterator() on it, so a null static field
+ * was "iterator on a null receiver". Filled by defineCollections(). */
+static const ApakJFieldDef kCollectionsFields[] = {
+    { "EMPTY_LIST", "Ljava/util/List;", 1 }, { "EMPTY_SET", "Ljava/util/Set;", 1 },
+    { "EMPTY_MAP", "Ljava/util/Map;", 1 }, { NULL, NULL, 0 },
+};
 static void list_getFirst(ApakJCall *c); static void list_getLast(ApakJCall *c);
 static void list_removeFirst(ApakJCall *c); static void list_removeLast(ApakJCall *c);
 static void list_peek(ApakJCall *c); static void list_poll(ApakJCall *c);
@@ -17527,6 +17729,8 @@ static const ApakJMethodDef kLinkedList[] = {
     M("remove", "(Ljava/lang/Object;)Z", list_removeObject),
     M("remove", "(I)Ljava/lang/Object;", list_removeAt),
     M("iterator", "()Ljava/util/Iterator;", list_iterator),
+    M("listIterator", "()Ljava/util/ListIterator;", list_listIterator),
+    M("listIterator", "(I)Ljava/util/ListIterator;", list_listIterator),
     M("toString", "()Ljava/lang/String;", list_toString),
     M("addFirst", "(Ljava/lang/Object;)V", list_add),
     M("addLast", "(Ljava/lang/Object;)V", list_add),
@@ -20618,6 +20822,214 @@ static const ApakJMethodDef kJsonArray[] = {
     M("toString", "(I)Ljava/lang/String;", jarr_toStringIndent),
     END,
 };
+/* ── dialogs: android.app.Dialog / AlertDialog / ProgressDialog ──────────
+ * A dialog is a real window. AlertDialog.Builder accumulates its title,
+ * message and button labels; show() creates an AlertDialog whose view is
+ * attached to the window decor last, so the draw pass paints it over the
+ * activity. Before this the builder was a phantom class — getMethodID
+ * answered null and show() returned null — so the dialog an app asked for
+ * (Notes' first-run welcome screen, the editor's prompts) never existed. */
+typedef struct {
+    char title[192], message[384], positive[64], negative[64];
+    int cancelable;
+} DlgState;
+static void dlg_stateFree(void *p) { free(p); }
+static DlgState *dlg_state(ApakJObject *o) {
+    DlgState *d;
+    if (!o) return NULL;
+    d = (DlgState*)apak_jniPayload(o);
+    if (!d) {
+        d = calloc(1, sizeof *d);
+        if (d) { d->cancelable = 1; apak_jniSetPayload(o, d, dlg_stateFree); }
+    }
+    return d;
+}
+static void dlg_resString(int id, char *buf, size_t cap) {
+    ApakRes *res = layoutTable();
+    if (id == 0) { buf[0] = '\0'; return; }
+    if (!res || apak_resString(res, (uint32_t)id, buf, cap) != 0)
+        snprintf(buf, cap, "resource_%d", id);
+}
+static void dlg_buttonLine(DlgState *d, char *buf, size_t cap) {
+    size_t n = 0;
+    buf[0] = '\0';
+    if (!d) return;
+    if (d->positive[0]) { snprintf(buf, cap, "%s", d->positive); n = strlen(buf); }
+    if (d->negative[0])
+        snprintf(buf + n, cap > n ? cap - n : 0, "%s%s", n ? " / " : "", d->negative);
+}
+static ApakJObject *g_dialogWindow;
+static RtView *g_dialogWindowNode;
+static int g_dialogWindowShowing;
+static void dialogWindowShow(const char *title, const char *message) {
+    RtView *v;
+    int w, h;
+    if (!g_decor) decorBuild();
+    if (!g_decor) return;
+    if (!g_dialogWindow) {
+        g_dialogWindow = apak_jniNewInstance("android/widget/TextView");
+        if (!g_dialogWindow) return;
+        apak_jniRetain(g_dialogWindow);
+        g_dialogWindowNode = &jview_get(g_dialogWindow)->base;
+        g_dialogWindowNode->kind = APAK_KIND_TEXT;
+        g_dialogWindowNode->alpha = 1.0f;
+        addChildView(g_decor, g_dialogWindow);   /* last child: painted on top */
+    }
+    v = g_dialogWindowNode ? g_dialogWindowNode : &jview_get(g_dialogWindow)->base;
+    v->kind = APAK_KIND_TEXT;
+    v->alpha = 1.0f;
+    w = g_fb_w > 0 ? g_fb_w : 1280;
+    h = g_fb_h > 0 ? g_fb_h : 720;
+    v->left = w / 8; v->top = h / 6;
+    v->right = w - w / 8; v->bottom = h / 6 + h / 2;
+    v->bgColor = 0xFF39405Fu;
+    v->textColor = 0xFFFFFFFFu;
+    v->textSizePx = 16;
+    v->visible = 0;
+    v->needsLayout = 0;
+    if (title && *title)
+        snprintf(v->text, sizeof v->text, "%s\n\n%s", title, message ? message : "");
+    else
+        snprintf(v->text, sizeof v->text, "%s", message ? message : "");
+    g_dialogWindowShowing = 1;
+    fprintf(stderr, "[androidrt] lifecycle: a dialog window was shown and is drawn over the activity (%s%s)\n",
+            (title && *title) ? title : "", (title && *title) ? "" : (message ? message : ""));
+}
+static void dialogWindowHide(void) {
+    if (g_dialogWindowShowing)
+        fprintf(stderr, "[androidrt] lifecycle: the dialog window was dismissed\n");
+    if (g_dialogWindow) jview_get(g_dialogWindow)->base.visible = 8;
+    g_dialogWindowShowing = 0;
+}
+
+IMPL(dlg_init) { (void)c; dlg_state(c->self); }
+IMPL(dlg_init_int) { (void)c; dlg_state(c->self); }
+IMPL(dlg_show) {
+    DlgState *d = dlg_state(c->self);
+    char line[160], msg[512];
+    dlg_buttonLine(d, line, sizeof line);
+    snprintf(msg, sizeof msg, "%s%s%s", d ? d->message : "", line[0] ? "\n\n" : "", line);
+    dialogWindowShow(d ? d->title : NULL, msg);
+}
+IMPL(dlg_dismiss) { (void)c; dialogWindowHide(); }
+IMPL(dlg_isShowing) { RETZ(g_dialogWindowShowing); }
+IMPL(dlg_setTitleRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString((int)ARG(0), d->title, sizeof d->title); }
+IMPL(dlg_setTitleCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) snprintf(d->title, sizeof d->title, "%s", s ? s : ""); }
+IMPL(dlg_setMessageRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString((int)ARG(0), d->message, sizeof d->message); }
+IMPL(dlg_setMessageCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) snprintf(d->message, sizeof d->message, "%s", s ? s : ""); }
+IMPL(dlg_setCancelable) { DlgState *d = dlg_state(c->self); if (d) d->cancelable = c->args[0].z ? 1 : 0; }
+IMPL(dlg_setIconRes) { (void)c; }
+IMPL(dlg_findViewById) { c->ret.l = g_dialogWindow; }
+IMPL(dlg_getButton) { c->ret.l = g_dialogWindow; }
+IMPL(dlg_getContext) { c->ret.l = apak_jniActivity(); }
+
+IMPL(dlg_builderInit) { (void)c; dlg_state(c->self); }
+IMPL(dlg_builder_setTitleRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString((int)ARG(0), d->title, sizeof d->title); c->ret.l = c->self; }
+IMPL(dlg_builder_setTitleCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) snprintf(d->title, sizeof d->title, "%s", s ? s : ""); c->ret.l = c->self; }
+IMPL(dlg_builder_setMessageRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString((int)ARG(0), d->message, sizeof d->message); c->ret.l = c->self; }
+IMPL(dlg_builder_setMessageCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) snprintf(d->message, sizeof d->message, "%s", s ? s : ""); c->ret.l = c->self; }
+IMPL(dlg_builder_setPositiveRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString((int)ARG(0), d->positive, sizeof d->positive); c->ret.l = c->self; }
+IMPL(dlg_builder_setPositiveCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) snprintf(d->positive, sizeof d->positive, "%s", s ? s : ""); c->ret.l = c->self; }
+IMPL(dlg_builder_setNegativeRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString((int)ARG(0), d->negative, sizeof d->negative); c->ret.l = c->self; }
+IMPL(dlg_builder_setNegativeCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) snprintf(d->negative, sizeof d->negative, "%s", s ? s : ""); c->ret.l = c->self; }
+IMPL(dlg_builder_setCancelable) { DlgState *d = dlg_state(c->self); if (d) d->cancelable = c->args[0].z ? 1 : 0; c->ret.l = c->self; }
+IMPL(dlg_builder_setIconRes) { c->ret.l = c->self; }
+IMPL(dlg_builder_setView) { c->ret.l = c->self; }
+IMPL(dlg_builder_create) {
+    ApakJObject *dlg = apak_jniNewInstance("android/app/AlertDialog");
+    DlgState *s = dlg_state(c->self), *dd = dlg_state(dlg);
+    if (dd && s) {
+        snprintf(dd->title, sizeof dd->title, "%s", s->title);
+        snprintf(dd->message, sizeof dd->message, "%s", s->message);
+        snprintf(dd->positive, sizeof dd->positive, "%s", s->positive);
+        snprintf(dd->negative, sizeof dd->negative, "%s", s->negative);
+        dd->cancelable = s->cancelable;
+    }
+    c->ret.l = dlg;
+}
+IMPL(dlg_builderShow) {
+    DlgState *s = dlg_state(c->self);
+    char line[160], msg[512];
+    dlg_builder_create(c);   /* builds the AlertDialog and copies its state */
+    dlg_buttonLine(s, line, sizeof line);
+    snprintf(msg, sizeof msg, "%s%s%s", s ? s->message : "", line[0] ? "\n\n" : "", line);
+    dialogWindowShow(s ? s->title : NULL, msg);
+}
+IMPL(prog_init) { (void)c; dlg_state(c->self); }
+IMPL(prog_init_int) { (void)c; dlg_state(c->self); }
+IMPL(prog_setMessageCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) snprintf(d->message, sizeof d->message, "%s", s ? s : ""); }
+IMPL(prog_setMessageRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString((int)ARG(0), d->message, sizeof d->message); }
+IMPL(prog_noop) { (void)c; }
+
+static const ApakJMethodDef kDialog[] = {
+    M("<init>", "(Landroid/content/Context;)V", dlg_init),
+    M("<init>", "(Landroid/content/Context;I)V", dlg_init_int),
+    M("show", "()V", dlg_show),
+    M("dismiss", "()V", dlg_dismiss), M("hide", "()V", dlg_dismiss), M("cancel", "()V", dlg_dismiss),
+    M("isShowing", "()Z", dlg_isShowing),
+    M("setTitle", "(I)V", dlg_setTitleRes), M("setTitle", "(Ljava/lang/CharSequence;)V", dlg_setTitleCs),
+    M("setMessage", "(I)V", dlg_setMessageRes), M("setMessage", "(Ljava/lang/CharSequence;)V", dlg_setMessageCs),
+    M("setCancelable", "(Z)V", dlg_setCancelable), M("setCanceledOnTouchOutside", "(Z)V", obj_noop),
+    M("setIcon", "(I)V", dlg_setIconRes),
+    M("setOnDismissListener", "(Landroid/content/DialogInterface$OnDismissListener;)V", obj_noop),
+    M("setOnCancelListener", "(Landroid/content/DialogInterface$OnCancelListener;)V", obj_noop),
+    M("setOnShowListener", "(Landroid/content/DialogInterface$OnShowListener;)V", obj_noop),
+    M("findViewById", "(I)Landroid/view/View;", dlg_findViewById),
+    M("getContext", "()Landroid/content/Context;", dlg_getContext),
+    M("onBackPressed", "()V", dlg_dismiss), M("setContentView", "(Landroid/view/View;)V", obj_noop),
+    END,
+};
+static const ApakJMethodDef kAlertDialog[] = {
+    M("<init>", "(Landroid/content/Context;)V", dlg_init),
+    M("<init>", "(Landroid/content/Context;I)V", dlg_init_int),
+    M("show", "()V", dlg_show),
+    M("dismiss", "()V", dlg_dismiss), M("hide", "()V", dlg_dismiss), M("cancel", "()V", dlg_dismiss),
+    M("isShowing", "()Z", dlg_isShowing),
+    M("setTitle", "(I)V", dlg_setTitleRes), M("setTitle", "(Ljava/lang/CharSequence;)V", dlg_setTitleCs),
+    M("setMessage", "(I)V", dlg_setMessageRes), M("setMessage", "(Ljava/lang/CharSequence;)V", dlg_setMessageCs),
+    M("setCancelable", "(Z)V", dlg_setCancelable), M("setCanceledOnTouchOutside", "(Z)V", obj_noop),
+    M("setIcon", "(I)V", dlg_setIconRes),
+    M("setOnDismissListener", "(Landroid/content/DialogInterface$OnDismissListener;)V", obj_noop),
+    M("setOnCancelListener", "(Landroid/content/DialogInterface$OnCancelListener;)V", obj_noop),
+    M("setOnShowListener", "(Landroid/content/DialogInterface$OnShowListener;)V", obj_noop),
+    M("findViewById", "(I)Landroid/view/View;", dlg_findViewById),
+    M("getButton", "(I)Landroid/widget/Button;", dlg_getButton),
+    M("getContext", "()Landroid/content/Context;", dlg_getContext),
+    M("onBackPressed", "()V", dlg_dismiss), M("setContentView", "(Landroid/view/View;)V", obj_noop),
+    END,
+};
+static const ApakJMethodDef kProgressDialog[] = {
+    M("<init>", "(Landroid/content/Context;)V", prog_init),
+    M("<init>", "(Landroid/content/Context;I)V", prog_init_int),
+    M("show", "()V", dlg_show), M("dismiss", "()V", dlg_dismiss), M("hide", "()V", dlg_dismiss),
+    M("isShowing", "()Z", dlg_isShowing),
+    M("setMessage", "(Ljava/lang/CharSequence;)V", prog_setMessageCs),
+    M("setMessage", "(I)V", prog_setMessageRes),
+    M("setTitle", "(I)V", dlg_setTitleRes), M("setTitle", "(Ljava/lang/CharSequence;)V", dlg_setTitleCs),
+    M("setProgress", "(I)V", prog_noop), M("setProgress", "(II)V", prog_noop),
+    M("setIndeterminate", "(Z)V", prog_noop), M("setCancelable", "(Z)V", dlg_setCancelable),
+    END,
+};
+static const ApakJMethodDef kAlertDialogBuilder[] = {
+    M("<init>", "(Landroid/content/Context;)V", dlg_builderInit),
+    M("setTitle", "(I)Landroid/app/AlertDialog$Builder;", dlg_builder_setTitleRes),
+    M("setTitle", "(Ljava/lang/CharSequence;)Landroid/app/AlertDialog$Builder;", dlg_builder_setTitleCs),
+    M("setMessage", "(I)Landroid/app/AlertDialog$Builder;", dlg_builder_setMessageRes),
+    M("setMessage", "(Ljava/lang/CharSequence;)Landroid/app/AlertDialog$Builder;", dlg_builder_setMessageCs),
+    M("setPositiveButton", "(ILandroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;", dlg_builder_setPositiveRes),
+    M("setPositiveButton", "(Ljava/lang/CharSequence;Landroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;", dlg_builder_setPositiveCs),
+    M("setNegativeButton", "(ILandroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;", dlg_builder_setNegativeRes),
+    M("setNegativeButton", "(Ljava/lang/CharSequence;Landroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;", dlg_builder_setNegativeCs),
+    M("setNeutralButton", "(ILandroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;", dlg_builder_setPositiveRes),
+    M("setNeutralButton", "(Ljava/lang/CharSequence;Landroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;", dlg_builder_setPositiveCs),
+    M("setCancelable", "(Z)Landroid/app/AlertDialog$Builder;", dlg_builder_setCancelable),
+    M("setCanceledOnTouchOutside", "(Z)Landroid/app/AlertDialog$Builder;", dlg_builder_setCancelable),
+    M("setIcon", "(I)Landroid/app/AlertDialog$Builder;", dlg_builder_setIconRes),
+    M("setView", "(Landroid/view/View;)Landroid/app/AlertDialog$Builder;", dlg_builder_setView),
+    M("create", "()Landroid/app/AlertDialog;", dlg_builder_create),
+    M("show", "()Landroid/app/AlertDialog;", dlg_builderShow),
+    END,
+};
 static const ApakJClassDef kBase[] = {
     { "java/lang/Object", NULL, kObject, NULL },
     { "java/lang/Class", "java/lang/Object", kClass, NULL },
@@ -20724,10 +21136,10 @@ static const ApakJClassDef kBase[] = {
     { "java/io/InputStreamReader", "java/io/Reader", kInputStreamReader, NULL },
     { "java/io/OutputStreamWriter", "java/io/Writer", kOutputStreamWriter, NULL },
     { "java/io/PrintWriter", "java/io/Writer", kPrintWriter, NULL },
-    { "java/lang/Character", "java/lang/Object", kCharacter, NULL },
+    { "java/lang/Character", "java/lang/Object", kCharacter, kValueC },
     { "java/util/Arrays", "java/lang/Object", kArrays, NULL },
     { "java/util/Objects", "java/lang/Object", kObjects, NULL },
-    { "java/util/Collections", "java/lang/Object", kCollections, NULL },
+    { "java/util/Collections", "java/lang/Object", kCollections, kCollectionsFields },
     { "java/util/Comparator", "java/lang/Object", kComparator, NULL },
     { "java/util/LinkedList", "java/util/AbstractList", kLinkedList, NULL },
     { "java/util/Vector", "java/util/AbstractList", kVector, NULL },
@@ -20754,6 +21166,7 @@ static const ApakJClassDef kBase[] = {
     { "java/util/AbstractSet", "java/util/AbstractCollection", NULL, NULL },
     { "java/util/Set", "java/util/AbstractSet", NULL, NULL },
     { "java/util/HashSet", "java/util/Set", kHashSet, NULL },
+    { "java/util/EnumSet", "java/util/HashSet", kEnumSet, NULL },
     { "java/util/LinkedHashSet", "java/util/HashSet", NULL, NULL },
     { "java/util/List", "java/util/Collection", NULL, NULL },
     { "java/util/AbstractList", "java/util/AbstractCollection", NULL, NULL },
@@ -20765,6 +21178,7 @@ static const ApakJClassDef kBase[] = {
     { "java/util/Iterator", "java/lang/Object", NULL, NULL },
     { "java/util/HashSet$Iterator", "java/util/Iterator", kHashSetIterator, NULL },
     { "java/util/ArrayList$Iterator", "java/util/Iterator", kArrayListIterator, NULL },
+    { "java/util/ListIterator", "java/util/Iterator", kListIterator, NULL },
     { "java/util/Map", "java/lang/Object", NULL, NULL },
     { "java/util/AbstractMap", "java/util/Map", NULL, NULL },
     { "java/util/HashMap", "java/util/AbstractMap", kHashMap, NULL },
@@ -20794,9 +21208,10 @@ static const ApakJClassDef kBase[] = {
     { "java/util/concurrent/locks/ReentrantLock", "java/lang/Object", kObject, NULL },
     { "java/util/concurrent/ConcurrentHashMap", "java/util/AbstractMap", kHashMap, NULL },
     /* Additional Android/Java classes */
-    { "android/app/AlertDialog", "android/app/Dialog", kObject, NULL },
-    { "android/app/Dialog", "java/lang/Object", kObject, NULL },
-    { "android/app/ProgressDialog", "android/app/AlertDialog", kObject, NULL },
+    { "android/app/AlertDialog$Builder", "java/lang/Object", kAlertDialogBuilder, NULL },
+    { "android/app/AlertDialog", "android/app/Dialog", kAlertDialog, NULL },
+    { "android/app/Dialog", "java/lang/Object", kDialog, NULL },
+    { "android/app/ProgressDialog", "android/app/AlertDialog", kProgressDialog, NULL },
     { "android/widget/Toast", "java/lang/Object", kObject, NULL },
     { "android/widget/PopupWindow", "java/lang/Object", kObject, NULL },
     { "android/widget/ListView", "android/widget/AbsListView", kObject, NULL },
@@ -21092,9 +21507,10 @@ static const ApakJClassDef kBase[] = {
     { "android/widget/Gallery", "android/widget/AbsSpinner", kObject, NULL },
     { "android/widget/AutoCompleteTextView", "android/widget/EditText", kObject, NULL },
     { "android/widget/MultiAutoCompleteTextView", "android/widget/AutoCompleteTextView", kObject, NULL },
-    { "android/app/AlertDialog", "android/app/Dialog", kObject, NULL },
-    { "android/app/Dialog", "java/lang/Object", kObject, NULL },
-    { "android/app/ProgressDialog", "android/app/AlertDialog", kObject, NULL },
+    { "android/app/AlertDialog$Builder", "java/lang/Object", kAlertDialogBuilder, NULL },
+    { "android/app/AlertDialog", "android/app/Dialog", kAlertDialog, NULL },
+    { "android/app/Dialog", "java/lang/Object", kDialog, NULL },
+    { "android/app/ProgressDialog", "android/app/AlertDialog", kProgressDialog, NULL },
     { "android/app/Activity", "android/content/ContextThemeWrapper", kObject, NULL },
     { "android/app/Application", "android/content/Context", kObject, NULL },
     { "android/app/Service", "android/content/ContextWrapper", kObject, NULL },
@@ -22018,6 +22434,7 @@ static const ApakJClassDef kBase[] = {
     { "android/widget/CompoundButton", "android/widget/Button", kCompoundButton, NULL },
     { "android/widget/LinearLayout", "android/view/ViewGroup", kLinearLayout, NULL },
     { "android/widget/FrameLayout", "android/view/ViewGroup", kFrameLayout, NULL },
+    { "android/widget/Toolbar", "android/view/ViewGroup", kToolbar, NULL },
     { "android/widget/RelativeLayout", "android/view/ViewGroup", kRelativeLayout, NULL },
     { "android/view/LayoutInflater", "java/lang/Object", kLayoutInflater, NULL },
     { "android/widget/Toast", "java/lang/Object", kToast, NULL },
@@ -22884,6 +23301,16 @@ static const ApakJClassDef kLate[] = {
     { "android/content/res/Configuration", "java/lang/Object", kConfigurationLate, NULL },
     { NULL, NULL, NULL, NULL },
 };
+static void defineCollections(void) {
+    ApakJValue v;
+    v.j = 0;
+    v.l = apak_jniNewInstance("java/util/ArrayList");
+    apak_jniStaticSet("java/util/Collections", "EMPTY_LIST", v);
+    v.l = apak_jniNewInstance("java/util/HashSet");
+    apak_jniStaticSet("java/util/Collections", "EMPTY_SET", v);
+    v.l = apak_jniNewInstance("java/util/HashMap");
+    apak_jniStaticSet("java/util/Collections", "EMPTY_MAP", v);
+}
 void apak_jniDefineBase(void) {
     apak_jniDefineAll(kBase);
     apak_jniDefineAll(kLate);
@@ -22904,6 +23331,7 @@ void apak_jniDefineBase(void) {
     defineCalendar();
     defineText();
     defineBigInt();
+    defineCollections();
 }
 static time_t cal_mktime(struct tm *tm) {
 #if defined(_WIN32)

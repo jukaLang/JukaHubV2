@@ -66,6 +66,15 @@ var soundPackScores = map[string]soundScore{
 			{Hz: 740, Ms: 240, Gain: 0.5},
 		},
 	},
+	"blossom": {
+		Name: "Blossom",
+		Notes: []soundNote{
+			{Hz: 523.25, Ms: 110, Gain: 0.4}, {Hz: 0, Ms: 30, Gain: 0},
+			{Hz: 659.25, Ms: 110, Gain: 0.4}, {Hz: 0, Ms: 30, Gain: 0},
+			{Hz: 783.99, Ms: 110, Gain: 0.4}, {Hz: 0, Ms: 40, Gain: 0},
+			{Hz: 1046.5, Ms: 220, Gain: 0.45},
+		},
+	},
 }
 
 // soundPackScore resolves a built-in name, with an optional "-soft" suffix.

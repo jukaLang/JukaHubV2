@@ -964,8 +964,8 @@ fi
 	if err := os.WriteFile(script, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := gameDiagPortNeededFile(script, dir); got != "valve/halflife.wad" {
-		t.Fatalf("missing data check: %q, want valve/halflife.wad", got)
+	if got, isDir := gameDiagPortNeededFile(script, dir); got != "valve/halflife.wad" || isDir {
+		t.Fatalf("missing data check: %q dir=%v, want valve/halflife.wad false", got, isDir)
 	}
 	// With the game's file there the port goes on.
 	if err := os.MkdirAll(filepath.Join(dir, "valve"), 0o755); err != nil {
@@ -974,7 +974,7 @@ fi
 	if err := os.WriteFile(filepath.Join(dir, "valve", "halflife.wad"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := gameDiagPortNeededFile(script, dir); got != "" {
+	if got, _ := gameDiagPortNeededFile(script, dir); got != "" {
 		t.Fatalf("data present, still reported: %q", got)
 	}
 	// Half-Life builds GAMEDIR from PORTDIR: the folder is found, and the
@@ -1000,7 +1000,7 @@ fi
 	if dir, found := gameDiagPortDir(filepath.Join(card, "Half-Life.sh")); dir != portDir || found != "Half-Life" {
 		t.Fatalf("GAMEDIR built from PORTDIR: folder %q rel %q, want %q", dir, found, portDir)
 	}
-	if got := gameDiagPortNeededFile(filepath.Join(card, "Half-Life.sh"), portDir); got != "valve/halflife.wad" {
+	if got, _ := gameDiagPortNeededFile(filepath.Join(card, "Half-Life.sh"), portDir); got != "valve/halflife.wad" {
 		t.Fatalf("GAMEDIR built from PORTDIR: missing data %q", got)
 	}
 	// A script that checks something outside its folder says nothing about
@@ -1009,8 +1009,157 @@ fi
 	if err := os.WriteFile(outside, []byte("if [ ! -f /roms/bios/scph1001.bin ]; then\n  echo \"Missing BIOS\"\n  exit 1\nfi\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := gameDiagPortNeededFile(outside, dir); got != "" {
+	if got, _ := gameDiagPortNeededFile(outside, dir); got != "" {
 		t.Fatalf("outside-file check reported: %q", got)
+	}
+	// GTA III checks for the data folder itself and stops (JH-WACRN2): the
+	// card has to say folder, not file.
+	gtaDir := t.TempDir()
+	gta := filepath.Join(gtaDir, "Grand Theft Auto 3.sh")
+	gtaBody := `#!/bin/bash
+GAMEDIR="` + gtaDir + `"
+if [[ ! -d "$GAMEDIR/data" ]]; then
+  echo "Missing game files. Copy original game files to roms/ports/gta3." > $CUR_TTY
+  sleep 5
+  $ESUDO systemctl restart oga_events &
+  exit 1
+fi
+`
+	if err := os.WriteFile(gta, []byte(gtaBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, isDir := gameDiagPortNeededFile(gta, gtaDir); got != "data" || !isDir {
+		t.Fatalf("GTA III folder check: %q dir=%v, want data true", got, isDir)
+	}
+	if err := os.MkdirAll(filepath.Join(gtaDir, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := gameDiagPortNeededFile(gta, gtaDir); got != "" {
+		t.Fatalf("GTA III data present, still reported: %q", got)
+	}
+}
+
+// The report's own chain: the script checks its data folder, port.json carries
+// PortMaster's classic-release note, and the manage card must name the folder
+// and show the full note once (JH-WACRN2).
+func TestPortWhyReportCarriesGTA3DataNoteOnce(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+
+	dir := filepath.Join(portMasterSDRoot, "Data", "ports", "gta3")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(portMasterSDRoot, "Data", "ports", "Grand Theft Auto 3.sh")
+	body := `#!/bin/bash
+GAMEDIR="` + dir + `"
+if [[ ! -d "$GAMEDIR/data" ]]; then
+  echo "Missing game files. Copy original game files to roms/ports/gta3." > $CUR_TTY
+  sleep 5
+  exit 1
+fi
+`
+	if err := os.WriteFile(script, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"version":2,"name":"gta3.zip","items":["Grand Theft Auto 3.sh","gta3"],"attr":{"title":"Grand Theft Auto 3","inst":"Copy all files from the original game to roms/ports/gta3. The game requires assets from the classic version released in 2001 (not the Definitive Edition, 2021).\n\nIf needed, readjust analog sticks sensitivity in re3.ini."}}`
+	if err := os.WriteFile(filepath.Join(dir, "port.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	report := portWhyReport("Grand Theft Auto 3", script)
+	text := ""
+	for _, is := range report.Issues {
+		text += is.Title + "\n" + is.Detail + "\n"
+	}
+	if n := strings.Count(text, "classic version released in 2001"); n != 1 {
+		t.Fatalf("the port's own note appears %d times, want once:\n%s", n, text)
+	}
+	if !strings.Contains(text, "What this port needs from you") {
+		t.Errorf("the full note is not on the manage card:\n%s", text)
+	}
+	if !strings.Contains(text, "If needed, readjust analog sticks sensitivity in re3.ini.") {
+		t.Errorf("the note's second paragraph is missing:\n%s", text)
+	}
+	if !strings.Contains(text, "Data/ports/gta3/data") {
+		t.Errorf("the card does not name the game's data folder:\n%s", text)
+	}
+	if strings.Contains(text, "roms/ports/gta3") {
+		t.Errorf("the manage note still names PortMaster's path:\n%s", text)
+	}
+	if strings.Contains(text, "Copy the file there") {
+		t.Errorf("the card calls the folder a file:\n%s", text)
+	}
+}
+
+// The launch card carries the port's own note, all of it, with PortMaster's
+// generic ports path pointed at this card's folder: GTA III needs all files of
+// the classic 2001 release, and for some ports the placement step is the second
+// paragraph (JH-WACRN2).
+func TestGameDiagPortInstructionsStraightToTheCard(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+
+	dir := filepath.Join(portMasterSDRoot, "Data", "ports", "gta3")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(portMasterSDRoot, "Data", "ports", "Grand Theft Auto 3.sh")
+	body := `#!/bin/bash
+GAMEDIR="` + dir + `"
+if [[ ! -d "$GAMEDIR/data" ]]; then
+  echo "Missing game files." > $CUR_TTY
+  exit 1
+fi
+`
+	if err := os.WriteFile(script, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	write := func(inst string) {
+		raw := `{"version":2,"name":"gta3.zip","items":["Grand Theft Auto 3.sh","gta3"],"attr":{"title":"Grand Theft Auto 3","inst":"` + strings.ReplaceAll(inst, "\n", "\\n") + `"}}`
+		if err := os.WriteFile(filepath.Join(dir, "port.json"), []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		portMetaForget()
+	}
+	card := func() string {
+		report, _ := gameDiagPortLaunchReport("Grand Theft Auto 3", script, time.Time{})
+		for _, is := range report.Issues {
+			if gameDiagIsPortDataTitle(is.Title) {
+				return is.Detail
+			}
+		}
+		return ""
+	}
+
+	write("Copy all files from the original game to roms/ports/gta3. The game requires assets from the classic version released in 2001 (not the Definitive Edition, 2021).\n\nPut GTA3_Linux.pck in gamedata.")
+	detail := card()
+	for _, want := range []string{
+		"Data/ports/gta3", // the card's folder, not PortMaster's roms/ path
+		"classic version released in 2001",
+		"Put GTA3_Linux.pck in gamedata.", // the second paragraph can be the copy step
+	} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("launch detail %q does not name %q", detail, want)
+		}
+	}
+	if strings.Contains(detail, "roms/ports/gta3") {
+		t.Errorf("the launch detail still sends the player to PortMaster's path: %q", detail)
+	}
+	if !strings.HasSuffix(detail, "Start the port again when the files are in place.") {
+		t.Errorf("the card does not end with the restart step: %q", detail)
+	}
+	// A note with a leading slash is retargeted too.
+	write("Put the files in /roms/ports/gta3.")
+	if detail := card(); !strings.Contains(detail, "Put the files in Data/ports/gta3.") || strings.Contains(detail, "/Data/ports/gta3") {
+		t.Errorf("a leading-slash note was not retargeted: %q", detail)
+	}
+	// A long note is not cut at 500 runes: a copy step at its end survives.
+	write(strings.Repeat("A", 700) + " Copy game.pck into the folder.")
+	if detail := card(); !strings.Contains(detail, "Copy game.pck into the folder.") {
+		t.Errorf("a 700-rune note lost its copy step: %q", detail)
 	}
 }
 
@@ -1040,7 +1189,7 @@ func TestPortGameDataFolder(t *testing.T) {
 	}
 	// The card's detail names the folder on the card and the file the script
 	// stops without, so a copy is made in the right place, one folder deep.
-	detail := gameDiagPortDataDetail(dir, "valve/halflife.wad")
+	detail := gameDiagPortDataDetail(dir, "valve/halflife.wad", false)
 	for _, want := range []string{
 		"Data/ports/Half-Life",
 		"The port's startup script stops until valve/halflife.wad is there",
@@ -1057,9 +1206,26 @@ func TestPortGameDataFolder(t *testing.T) {
 		t.Errorf("detail %q still points below instead of naming the file", detail)
 	}
 	// Without a file the script checks, the detail still says where a copy goes.
-	plain := gameDiagPortDataDetail(dir, "")
+	plain := gameDiagPortDataDetail(dir, "", false)
 	if !strings.Contains(plain, "Data/ports/Half-Life") || strings.Contains(plain, "startup script") {
 		t.Errorf("detail without a checked file: %q", plain)
+	}
+	// A folder check (GTA III's data, JH-WACRN2) is a folder on the card: the
+	// detail must not say only "copy the data folder" (re3 needs the rest of
+	// the game's files too), and it must not call a folder a file.
+	gtaDetail := gameDiagPortDataDetail(dir, "data", true)
+	for _, want := range []string{
+		"data folder",
+		"Data/ports/Half-Life/data",
+		"not only the files inside it",
+		"Copy all the game's files",
+	} {
+		if !strings.Contains(gtaDetail, want) {
+			t.Errorf("folder detail %q does not name %q", gtaDetail, want)
+		}
+	}
+	if strings.Contains(gtaDetail, "Copy the file there") {
+		t.Errorf("folder detail calls a folder a file: %q", gtaDetail)
 	}
 	// The finding names the port, so the card says whose data is missing, and
 	// the port's own checks know it apart from their other findings.

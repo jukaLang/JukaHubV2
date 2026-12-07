@@ -41,6 +41,9 @@ func TestDolphinLevelsForceTheJIT(t *testing.T) {
 		if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_cpu_core = \"5\"\n", table), "dolphin_cpu_core"); got != "4" {
 			t.Errorf("%s left a cached-interpreter file alone: %q", dolphinSpeedLabel(level), got)
 		}
+		if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_renderer = \"Software\"\n", table), "dolphin_renderer"); got != "Hardware" {
+			t.Errorf("%s left the software renderer alone: %q", dolphinSpeedLabel(level), got)
+		}
 	}
 	for _, o := range dolphinSpeedTable(dolphinSpeedOwn) {
 		if o.Key == "dolphin_cpu_core" {
@@ -128,18 +131,31 @@ func TestDolphinSpeedKeepsDualCoreOnAFixedBuild(t *testing.T) {
 	}
 }
 
-// Fastest trades accuracy for frames: VI Skip (Dolphin's own frame-skipping
-// hack), GPU texture decoding, Immediate XFB and no EFB-to-VRAM copies are
-// what it adds on top of Fast, and a value someone set in the options file
-// (one that is not one of Dolphin's own) still wins.
+// Fastest trades accuracy for frames: GPU texture decoding, Immediate XFB and
+// no EFB-to-VRAM copies are what it adds on top of Fast, and a value someone
+// set in the options file (one that is not one of Dolphin's own) still wins.
+// VI Skip is not a trade: Fast, Fastest and Extreme write it off, clearing the
+// old levels' enabled value that stopped games at their intro.
 func TestDolphinSpeedFastestTakesEveryTrade(t *testing.T) {
 	fastest := dolphinSpeedTable(dolphinSpeedFastest)
 	values := mustDolphinSpeedValues(t, "", fastest)
-	// VI Skip is NOT one of Fastest's trades: see the file comment and
-	// TestDolphinShippedLevelsNeverSkipVI. It is what stops a game at its
-	// intro on this chip, so no shipped level may write it.
-	if got := dolphinSpeedOptValue(values, "dolphin_vi_skip"); got != "" {
-		t.Errorf("Fastest wrote VI Skip = %q; no shipped level may skip VI updates", got)
+	if got := dolphinSpeedOptValue(values, "dolphin_vi_skip"); got != "disabled" {
+		t.Errorf("Fastest wrote VI Skip = %q, want disabled", got)
+	}
+	// An old level's enabled value is one of the values this level clears, not
+	// a player's choice: omitting the key would leave the intro freeze in the
+	// core's options file.
+	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_vi_skip = \"enabled\"\n", fastest), "dolphin_vi_skip"); got != "disabled" {
+		t.Errorf("an old enabled VI Skip survived Fastest: %q", got)
+	}
+	// The Hardware renderer is forced like the JIT: Dolphin's software
+	// renderer on this chip never reaches a playable frame, and a stale
+	// Software value would undo every GPU trade below.
+	if got := dolphinSpeedOptValue(values, "dolphin_renderer"); got != "Hardware" {
+		t.Errorf("Fastest wrote the renderer = %q, want Hardware", got)
+	}
+	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_renderer = \"Software\"\n", fastest), "dolphin_renderer"); got != "Hardware" {
+		t.Errorf("a stale software renderer survived Fastest: %q", got)
 	}
 	if got := dolphinSpeedOptValue(values, "dolphin_gpu_texture_decoding"); got != "enabled" {
 		t.Errorf("Fastest wrote GPU texture decoding = %q, want enabled", got)
@@ -195,9 +211,14 @@ func TestDolphinSpeedFastestTakesEveryTrade(t *testing.T) {
 	if len(keptNames) != 1 {
 		t.Errorf("the player's format-change setting was not reported as kept: %v", keptNames)
 	}
-	// Fast promises to change no game's picture, so it sets none of them.
+	// Fast promises to change no game's picture, so it sets none of those
+	// trades. VI Skip off is not a picture change and is written by every
+	// level as the safety switch above.
 	fast := mustDolphinSpeedValues(t, "", dolphinSpeedTable(dolphinSpeedFast))
-	for _, key := range []string{"dolphin_vi_skip", "dolphin_gpu_texture_decoding", "dolphin_immediate_xfb", "dolphin_efb_to_vram", "dolphin_fast_disc_speed", "dolphin_rush_presentation", "dolphin_disable_fog", "dolphin_efb_emulate_format_changes"} {
+	if got := dolphinSpeedOptValue(fast, "dolphin_vi_skip"); got != "disabled" {
+		t.Errorf("Fast wrote VI Skip = %q, want disabled", got)
+	}
+	for _, key := range []string{"dolphin_gpu_texture_decoding", "dolphin_immediate_xfb", "dolphin_efb_to_vram", "dolphin_fast_disc_speed", "dolphin_rush_presentation", "dolphin_disable_fog", "dolphin_efb_emulate_format_changes"} {
 		if got := dolphinSpeedOptValue(fast, key); got != "" {
 			t.Errorf("Fast wrote %s = %q, want nothing", key, got)
 		}
@@ -207,6 +228,51 @@ func TestDolphinSpeedFastestTakesEveryTrade(t *testing.T) {
 // Fast takes the waits no game's picture depends on: the fullscreen upscale of
 // every EFB copy at native resolution, a texture cache below Dolphin's fastest
 // level, and frame timing spun on the core instead of slept on the timer.
+// The JIT is only fast when its slow correctness modes are off. A card that
+// never touched these already has Dolphin's own fast values, but a hand edit or
+// an old compatibility experiment can leave one on; every shipped level and a
+// game's own safety cleanup must put the fast value back.
+func TestDolphinLevelsClearSlowJITModes(t *testing.T) {
+	bad := map[string]string{
+		"dolphin_main_accurate_cpu_cache": "enabled",
+		"dolphin_fastmem":                 "disabled",
+		"dolphin_main_mmu":                "enabled",
+		"dolphin_dsp_jit":                 "disabled",
+		"dolphin_wait_for_shaders":        "enabled",
+	}
+	want := map[string]string{
+		"dolphin_main_accurate_cpu_cache": "disabled",
+		"dolphin_fastmem":                 "enabled",
+		"dolphin_main_mmu":                "disabled",
+		"dolphin_dsp_jit":                 "enabled",
+		"dolphin_wait_for_shaders":        "disabled",
+	}
+	for _, level := range []string{dolphinSpeedFast, dolphinSpeedFastest, dolphinSpeedExtreme} {
+		var text strings.Builder
+		for key, value := range bad {
+			text.WriteString(key + " = \"" + value + "\"\n")
+		}
+		values := mustDolphinSpeedValues(t, text.String(), dolphinSpeedTable(level))
+		for key, value := range want {
+			if got := dolphinSpeedOptValue(values, key); got != value {
+				t.Errorf("%s left %s = %q, want the JIT's fast %q", dolphinSpeedLabel(level), key, got, value)
+			}
+		}
+	}
+	// The same settings reach a game's own options file through the safety
+	// table, over whatever the file held.
+	safety := mustDolphinSpeedValues(t, "dolphin_main_accurate_cpu_cache = \"enabled\"\n"+
+		"dolphin_fastmem = \"disabled\"\n"+
+		"dolphin_main_mmu = \"enabled\"\n"+
+		"dolphin_dsp_jit = \"disabled\"\n"+
+		"dolphin_wait_for_shaders = \"enabled\"\n", dolphinSpeedSafetyTable(dolphinSpeedFastest))
+	for key, value := range want {
+		if got := dolphinSpeedOptValue(safety, key); got != value {
+			t.Errorf("the game-options safety table left %s = %q, want %q", key, got, value)
+		}
+	}
+}
+
 func TestDolphinSpeedFastTakesTheFreeWaits(t *testing.T) {
 	fast := dolphinSpeedTable(dolphinSpeedFast)
 	values := mustDolphinSpeedValues(t, "", fast)
@@ -278,16 +344,32 @@ func TestDolphinSpeedExtremeTakesTheLastCPUTrade(t *testing.T) {
 	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_cpu_clock_rate = \"1.00\"\n", extreme), "dolphin_cpu_clock_rate"); got != "0.80" {
 		t.Errorf("a file at Dolphin's own clock kept %q, want 0.80", got)
 	}
-	// A rate the player picked in the CPU clock row is theirs: the level
-	// writes nothing for it, and even the half clock survives.
-	kept, names := dolphinSpeedValues("dolphin_cpu_clock_rate = \"0.50\"\n", extreme)
-	if got := dolphinSpeedOptValue(kept, "dolphin_cpu_clock_rate"); got != "" {
-		t.Errorf("Extreme overrode the player's half clock with %q (kept %v)", got, names)
+	// 0.50 is the old levels' half clock. A file still holding it must not be
+	// read as a player's choice: that value is the intro-screen stall this
+	// level exists to avoid. A player who wants the half clock chooses it in
+	// the CPU clock row, which is merged after the level and still wins.
+	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_cpu_clock_rate = \"0.50\"\n", extreme), "dolphin_cpu_clock_rate"); got != "0.80" {
+		t.Errorf("an old half clock survived Extreme: %q, want 0.80", got)
 	}
-	// Fastest and Fast do not take the clock: only Extreme does.
+	merged := dolphinSpeedMerge(extreme, dolphinClockOpt(clockConfig(dolphinClockKey, "0.50")))
+	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "", merged), "dolphin_cpu_clock_rate"); got != "0.50" {
+		t.Errorf("the player's half-clock row wrote %q, want 0.50", got)
+	}
+	// Fastest and Fast do not take the clock: only Extreme does. They still
+	// clear the old levels' half clock when a file holds it, and write nothing
+	// when it does not.
 	for _, level := range []string{dolphinSpeedFastest, dolphinSpeedFast} {
 		if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "", dolphinSpeedTable(level)), "dolphin_cpu_clock_rate"); got != "" {
 			t.Errorf("%s wrote the CPU clock = %q, want nothing", dolphinSpeedLabel(level), got)
+		}
+		if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_cpu_clock_rate = \"0.50\"\n", dolphinSpeedTable(level)), "dolphin_cpu_clock_rate"); got != "1.00" {
+			t.Errorf("%s kept the old half clock as %q, want 1.00", dolphinSpeedLabel(level), got)
+		}
+		if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_cpu_clock_rate = \"0.80\"\n", dolphinSpeedTable(level)), "dolphin_cpu_clock_rate"); got != "1.00" {
+			t.Errorf("%s kept Extreme's clock as %q, want 1.00", dolphinSpeedLabel(level), got)
+		}
+		if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_cpu_clock_rate = \"80%\"\n", dolphinSpeedTable(level)), "dolphin_cpu_clock_rate"); got != "100%" {
+			t.Errorf("%s kept the old 80%% spelling as %q, want 100%%", dolphinSpeedLabel(level), got)
 		}
 	}
 }
@@ -352,7 +434,7 @@ func mustDolphinSpeedConfigValue(level, key string) string {
 }
 
 // The freeze guard: no shipped GameCube speed level — Fast, Fastest or Extreme,
-// and therefore Automatic on any chip — may write Dolphin's VI Skip.
+// and therefore Automatic on any chip — may enable Dolphin's VI Skip.
 //
 // CoreTiming.cpp at the commit testdata/coreoptions.json pins (libretro/dolphin
 // ef51acdf): UpdateVISkip sets m_throttle_disable_vi_int when the target time is
@@ -391,7 +473,7 @@ func TestDolphinShippedLevelsNeverSkipVI(t *testing.T) {
 
 // The boot path itself: the production launch hook, on a card laid out the way
 // RetroArch leaves it, with Automatic on the A133P. The options file the core
-// reads must have the CPU trade and no VI Skip at all.
+// reads must have the CPU trade and VI Skip written off.
 func TestDolphinAutomaticOnA133PLeavesVISkipAloneAtLaunch(t *testing.T) {
 	raScopeTestSetup(t)
 	launcher, _, opt := clockTestInstall(t)
@@ -411,6 +493,132 @@ func TestDolphinAutomaticOnA133PLeavesVISkipAloneAtLaunch(t *testing.T) {
 	}
 	if !strings.Contains(applied, `dolphin_main_cpu_thread = "enabled"`) {
 		t.Fatalf("the automatic GameCube launch lost dual core:\n%s", applied)
+	}
+	// The old launch forced RetroArch's stats OSD over the player's preset on
+	// every TrimUI. The overlay is drawn over every frame; the launch must
+	// leave that choice to the OSD row now.
+	for _, key := range []string{"fps_show", "framecount_show", "memory_show"} {
+		if got, _ := raConfigGet(applied, key); got == "true" {
+			t.Errorf("the GameCube launch forced %s on over the player's OSD preset", key)
+		}
+	}
+	raScopeRestoreNow(t)
+}
+
+// The reported old card: a previous level left VI Skip on and the half clock
+// at 50%, and a hand edit once left the software renderer behind. The next
+// Automatic launch must replace all three, not treat them as the player's
+// choices, or the intro freeze and the slow renderer survive the fix.
+func TestDolphinSpeedClearsOldIntroSettingsAtLaunch(t *testing.T) {
+	raScopeTestSetup(t)
+	launcher, _, opt := clockTestInstall(t)
+	clockTestHandheld(t, socA133P)
+	clockTestLaunch(t)
+	appConfig = &Config{}
+	raScopeWrite(t, opt, "dolphin_vi_skip = \"enabled\"\n"+
+		"dolphin_cpu_clock_rate = \"0.50\"\n"+
+		"dolphin_renderer = \"Software\"\n")
+	game := libraryGame{Title: "A GameCube game", System: "GameCube", Path: filepath.Join(filepath.Dir(opt), "game.iso")}
+
+	dolphinSpeedPrepare(launcher, game)
+
+	applied := raScopeRead(t, opt)
+	for key, want := range map[string]string{
+		"dolphin_vi_skip":        "disabled",
+		"dolphin_cpu_clock_rate": "0.80",
+		"dolphin_renderer":       "Hardware",
+	} {
+		if got, _ := raConfigGet(applied, key); !raValueEqual(got, want) {
+			t.Errorf("an old launch value survived: %s = %q, want %q\n%s", key, got, want, applied)
+		}
+	}
+	raScopeRestoreNow(t)
+}
+
+// A game's own options file is the player's, but an old level's safety values
+// in it are not: VI Skip, the Software renderer and the half clock are cleared
+// there too, while the player's resolution stays.
+func TestDolphinSpeedClearsOldSafetyValuesInAGameOptionsFile(t *testing.T) {
+	raScopeTestSetup(t)
+	launcher, _, opt := clockTestInstall(t)
+	clockTestHandheld(t, socA133P)
+	clockTestLaunch(t)
+	appConfig = &Config{Variables: Variables{Custom: map[string]interface{}{dolphinSpeedSetting: dolphinSpeedFast}}}
+	gameOpt := filepath.Join(filepath.Dir(opt), "game.opt")
+	raScopeWrite(t, gameOpt, "dolphin_vi_skip = \"enabled\"\n"+
+		"dolphin_renderer = \"Software\"\n"+
+		"dolphin_cpu_clock_rate = \"0.80\"\n"+
+		"dolphin_cpu_core = \"5\"\n"+
+		"dolphin_main_cpu_thread = \"disabled\"\n"+
+		"dolphin_main_accurate_cpu_cache = \"enabled\"\n"+
+		"dolphin_fastmem = \"disabled\"\n"+
+		"dolphin_main_mmu = \"enabled\"\n"+
+		"dolphin_dsp_jit = \"disabled\"\n"+
+		"dolphin_wait_for_shaders = \"enabled\"\n"+
+		"dolphin_efb_scale = \"2\"\n")
+	game := libraryGame{Title: "A GameCube game", System: "GameCube", Path: filepath.Join(filepath.Dir(opt), "game.iso")}
+
+	dolphinSpeedPrepare(launcher, game)
+
+	applied := raScopeRead(t, gameOpt)
+	for key, want := range map[string]string{
+		"dolphin_vi_skip":                 "disabled",
+		"dolphin_renderer":                "Hardware",
+		"dolphin_cpu_clock_rate":          "1.00",
+		"dolphin_cpu_core":                "4",
+		"dolphin_main_cpu_thread":         "enabled",
+		"dolphin_main_accurate_cpu_cache": "disabled",
+		"dolphin_fastmem":                 "enabled",
+		"dolphin_main_mmu":                "disabled",
+		"dolphin_dsp_jit":                 "enabled",
+		"dolphin_wait_for_shaders":        "disabled",
+		"dolphin_efb_scale":               "2",
+	} {
+		if got, _ := raConfigGet(applied, key); !raValueEqual(got, want) {
+			t.Errorf("game options hold %s = %q, want %q\n%s", key, got, want, applied)
+		}
+	}
+	raScopeRestoreNow(t)
+}
+
+// Extreme's own 0.80 is the level's current trade, so a game's options file
+// keeps it; only Fast and Fastest clear it back to 1.00.
+func TestDolphinSpeedExtremeGameOptionsKeepItsClock(t *testing.T) {
+	raScopeTestSetup(t)
+	launcher, _, opt := clockTestInstall(t)
+	clockTestHandheld(t, socA133P)
+	clockTestLaunch(t)
+	appConfig = &Config{Variables: Variables{Custom: map[string]interface{}{dolphinSpeedSetting: dolphinSpeedExtreme}}}
+	gameOpt := filepath.Join(filepath.Dir(opt), "game.opt")
+	raScopeWrite(t, gameOpt, "dolphin_cpu_clock_rate = \"0.80\"\n")
+	game := libraryGame{Title: "A GameCube game", System: "GameCube", Path: filepath.Join(filepath.Dir(opt), "game.iso")}
+
+	dolphinSpeedPrepare(launcher, game)
+
+	if got, _ := raConfigGet(raScopeRead(t, gameOpt), "dolphin_cpu_clock_rate"); !raValueEqual(got, "0.80") {
+		t.Fatalf("Extreme cleared its own clock in a game's options file: got %q, want 0.80", got)
+	}
+	raScopeRestoreNow(t)
+}
+
+// Fast clears the clock trade a previous level left, but the player's own
+// clock row is still written after it: choosing 0.80 under Fast is a choice,
+// not a stale Extreme value.
+func TestDolphinSpeedFastKeepsThePlayersClock(t *testing.T) {
+	raScopeTestSetup(t)
+	launcher, _, opt := clockTestInstall(t)
+	clockTestHandheld(t, socA133P)
+	clockTestLaunch(t)
+	appConfig = &Config{Variables: Variables{Custom: map[string]interface{}{
+		dolphinSpeedSetting: dolphinSpeedFast,
+		dolphinClockKey:     "0.80",
+	}}}
+	game := libraryGame{Title: "A GameCube game", System: "GameCube", Path: filepath.Join(filepath.Dir(opt), "game.iso")}
+
+	dolphinSpeedPrepare(launcher, game)
+
+	if got, _ := raConfigGet(raScopeRead(t, opt), "dolphin_cpu_clock_rate"); got != "0.80" {
+		t.Errorf("the player's 0.80 clock under Fast reached the core as %q, want 0.80", got)
 	}
 	raScopeRestoreNow(t)
 }

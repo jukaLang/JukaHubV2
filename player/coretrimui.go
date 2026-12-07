@@ -12,8 +12,10 @@ package main
 //
 //   - it plays a console no TrimUI chip can run (emuDesktopSystems: the 3DS,
 //     Wii U, PS3, Vita, Switch, Xbox 360). The 3DS is the one whose games do
-//     play on the handheld, as Pocket Native builds rather than through a
-//     core (pocketnative.go): its own cores are still refused here;
+//     play on the handheld — as Pocket Native builds (pocketnative.go), and in
+//     Azahar's libretro core when the player copies it onto the card by hand
+//     (azahar_handheld.go) — but neither is a buildbot core to install here:
+//     Azahar's own build is the one the page refuses;
 //   - it is a PlayStation 2 core other than ARMSX2, the PS2 core JukaHub sets
 //     up here (ps2.go): Play! needs far more CPU, PCSX2 an x86-64 one;
 //   - it needs what these handhelds do not have (coreTrimuiNever): desktop
@@ -77,7 +79,7 @@ import (
 // emuCoreInfo knows.
 var coreTrimuiNever = map[string]string{
 	"cemu":                   "Wii U emulation needs a desktop-class CPU and GPU",
-	"azahar":                 "3DS emulation needs far more than the TrimUI chips (3DS games play here as Pocket Native builds: pocketnative.go)",
+	"azahar":                 "3DS emulation needs far more than the TrimUI chips: Azahar's libretro core is built for this chip and plays the lightest games when copied onto the card by hand (azahar_handheld.go), and Pocket Native builds play 3DS games smoothly (pocketnative.go)",
 	"lime3ds":                "3DS emulation needs far more than the TrimUI chips (3DS games play here as Pocket Native builds: pocketnative.go)",
 	"panda3ds":               "3DS emulation needs far more than the TrimUI chips (3DS games play here as Pocket Native builds: pocketnative.go)",
 	"kronos":                 "Kronos draws with desktop OpenGL 4.3, which these GPUs do not have",

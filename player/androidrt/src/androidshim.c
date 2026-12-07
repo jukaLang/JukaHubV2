@@ -4,7 +4,7 @@
  *   ANativeWindow_* queries, buffer geometry, software lock/post
  *   AAssetManager_* / AAsset_* / AAssetDir_* over the staged assets/ tree
  *   AConfiguration_* describing the Smart Pro (1280x720 landscape, xhdpi,
- *     d-pad navigation, no touch, SDK 28)
+ *     d-pad navigation, no touch, SDK 33)
  *   ASensorManager_* (a device without sensors), ATrace_* (no tracing)
  * ALooper/AChoreographer live in looper.c, AInputQueue in inputshim.c.
  * Everything camera/identity/privacy-shaped is deliberately absent.

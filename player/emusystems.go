@@ -72,6 +72,7 @@ var emuCoreSystems = []emuCoreSystem{
 	{"meteor", "Game Boy Advance", emuFamilyNintendo},
 	{"melonds", "Nintendo DS", emuFamilyNintendo},
 	{"desmume", "Nintendo DS", emuFamilyNintendo},
+	{"azahar", "Nintendo 3DS", emuFamilyNintendo},
 	{"citra", "Nintendo 3DS", emuFamilyNintendo},
 	{"dolphin", "GameCube", emuFamilyNintendo},
 	{"pokemini", "Pokémon Mini", emuFamilyNintendo},
@@ -228,13 +229,20 @@ var emuDesktopSystems = []emuDesktopSystem{
 		System:   "Nintendo 3DS",
 		Folders:  []string{"3ds", "n3ds", "nintendo 3ds", "nintendo - nintendo 3ds"},
 		Emulator: "Azahar",
-		Reason:   "3DS files open in Azahar on a PC: no TrimUI chip emulates a 3DS. On the handheld the console's games play as Pocket Native builds (pocketnative.go): its kit on a PC rebuilds your own game dump into a program for this chip, and the games start from Ports.",
+		// The handheld half is the core, not a setup JukaHub installs
+		// (azahar_handheld.go): with azahar_libretro.so on the card this entry
+		// is not reached at all (azaharPlaysSystemHere), and without it this
+		// says how to add the core beside the Pocket Native route.
+		Reason: azaharInstallHint() + ". Without it the console's games play on the handheld as Pocket Native builds " +
+			"(pocketnative.go): its kit on a PC rebuilds your own game dump into a program for this chip, and the games start from Ports.",
 	},
 }
 
 // emuDesktopSystemFor finds the desktop-only console a Roms/ folder or system
 // name belongs to. GameCube, Wii and PlayStation 2 are not desktop-only on a
-// handheld that plays them now (dolphinPlaysSystemHere, ps2PlaysSystemHere).
+// handheld that plays them now (dolphinPlaysSystemHere, ps2PlaysSystemHere),
+// and neither is the 3DS with Azahar's libretro core on the card
+// (azaharPlaysSystemHere, azahar_handheld.go).
 func emuDesktopSystemFor(name string) (emuDesktopSystem, bool) {
 	key := strings.ToLower(strings.TrimSpace(name))
 	if key == "" {
@@ -250,7 +258,7 @@ func emuDesktopSystemFor(name string) (emuDesktopSystem, bool) {
 		if !match {
 			continue
 		}
-		if dolphinPlaysSystemHere(sys.System) || ps2PlaysSystemHere(sys.System) {
+		if dolphinPlaysSystemHere(sys.System) || ps2PlaysSystemHere(sys.System) || azaharPlaysSystemHere(sys.System) {
 			return emuDesktopSystem{}, false
 		}
 		return sys, true

@@ -1,0 +1,7 @@
+dolphin_renderer = Hardware
+dolphin_cpu_core = 4
+dolphin_cpu_clock_rate = 1.00
+dolphin_vi_skip = disabled
+dolphin_main_cpu_thread = enabled
+dolphin_efb_scale = 1
+dolphin_osd_enabled = disabled

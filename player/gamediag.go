@@ -98,6 +98,10 @@ type gameDiagReport struct {
 	// its card offers no report.
 	Launch  *launchRecord
 	Details string
+	// Notes are what the launch path did for this start before the emulator
+	// ran (a speed profile written, a game unpacked out of its archive), as
+	// launchRecord.Notes holds them, so the card shows them too.
+	Notes []string
 }
 
 // gameDiagTryDirect is a port the launch card can start again under JukaHub's
@@ -302,15 +306,29 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 	var report gameDiagReport
 	var failed bool
 	if d.port != "" {
-		report, failed = diagnosePort(d.portName, d.port, d.started)
+		report, failed = gameDiagPortLaunchReport(d.portName, d.port, d.started)
 	} else {
 		report, failed = diagnoseLibraryGame(d.game, d.launcher, d.logPath)
 		// What the launch script itself said: "ra64.trimui: not found".
 		d.addLauncherOutput(&report)
-		// The BIOS the gate already found missing for the emulator the player
-		// chose, when this launch's own check ran for a different script.
-		d.addPreLaunchBIOS(&report)
+		// A game still packed in an archive JukaHub cannot look inside: the
+		// card must not say nothing is missing when the file the core was
+		// handed was never checked (JH-29TKQ4, a .7z in Roms/N64).
+		d.addPackedGameStopper(&report)
+		d.addNoCoreLoadedStopper(&report)
+		// The emulator's own log shows it opening and shutting down without
+		// loading a core: nothing JukaHub can check is missing, and the launch
+		// still never reached a core (JH-TR9NMQ, MTV Music Generator on
+		// PlayStation).
 	}
+
+	// What the launch path did before the emulator ran: the GameCube profile it
+	// wrote, the image it unpacked. The card shows them, so a start whose
+	// profile never landed cannot read as though nothing was wrong.
+	if d.rec != nil {
+		report.Notes = append(report.Notes, d.rec.Notes...)
+	}
+
 	// A fatal signal JukaHub did not send: the emulator's own program ended,
 	// and that is a finding of its own — a launch like that used to reach the
 	// card with nothing to say (gamediag_crash.go: JH-N8NGPX, JH-RW63TU).
@@ -664,7 +682,30 @@ func diagnoseLibraryGame(game libraryGame, launcher, logPath string) (gameDiagRe
 	} else if retroArchLauncher(raLauncher) {
 		// A stub that only sources the firmware's loader names no core: the
 		// checks read the script the loader will really run (gamediag_loader.go).
+		//
+		// The exact core file that script names is checked first: a card can
+		// hold a build of the core somewhere and still fail every start whose
+		// script points at a path that is not there (emucore_target.go).
+		corePath := launchScriptCorePath(raLauncher)
+		targetIssue := false
+		if problem := coreFileProblem(corePath); problem != "" {
+			issues = append(issues, gameDiagCoreTargetIssue(raLauncher, corePath, problem,
+				firmwareLoaderAlternative(launcher, game.Path)))
+			targetIssue = true
+		}
 		core, known, coreIssues := gameDiagCoreIssues(raLauncher, game.System)
+		if targetIssue {
+			// The finding above already says the core is not there; a second
+			// "is not installed" for the same file would only repeat it.
+			kept := coreIssues[:0]
+			for _, is := range coreIssues {
+				if strings.Contains(is.Title, "core is not installed") {
+					continue
+				}
+				kept = append(kept, is)
+			}
+			coreIssues = kept
+		}
 		issues = append(issues, coreIssues...)
 		if core != "" {
 			issues = append(issues, gameDiagBIOSIssues(game.System, game.Path, raLauncher, core, known)...)
@@ -686,33 +727,157 @@ func diagnoseLibraryGame(game libraryGame, launcher, logPath string) (gameDiagRe
 	return report, failed
 }
 
-// addPreLaunchBIOS re-runs the BIOS check with the core Game Ready's gate
-// resolved for the emulator the player chose, and adds what it finds when this
-// launch's own checks ran for another script and found nothing. On CrossMix the
-// command JukaHub runs is a stub (Emus/PS/default.sh) and the launch diagnosis
-// reads the script the card's loader names, while the gate checks the emulator
-// the game is set to; the two can be different cores with different firmware,
-// so a missing PlayStation BIOS was reported by the gate and then dropped from
-// the card (JH-HK4GC8). The check runs again now, so a BIOS copied since the
-// gate saw it is not reported.
-func (d *gameDiagLaunch) addPreLaunchBIOS(report *gameDiagReport) {
-	if d == nil || report == nil {
+// gameDiagPackedExts are the archives no core here reads directly and JukaHub
+// cannot open: listing their contents needs a 7-Zip/RAR decoder the app does
+// not carry, so a game inside one was never checked. A .zip is not here:
+// gameDiagZipIssues reads it.
+var gameDiagPackedExts = map[string]bool{
+	".7z": true, ".rar": true, ".tar": true, ".gz": true, ".tgz": true, ".bz2": true, ".xz": true,
+}
+
+// addNoCoreLoadedStopper says a launch whose emulator log shows RetroArch
+// opening and shutting down without a line loading a core: every file JukaHub
+// can check is there, and the game still never reached a core. It is the
+// reported PlayStation start JH-TR9NMQ (MTV Music Generator, exit status 1
+// after 1.5 s, the launcher's log drawing the frontend and then "LIBGL:
+// Shuting down" with no core line), which reached the player as "JukaHub found
+// no missing BIOS, core or game file". JH-RPQSVP (Quake II, the same outcome)
+// had the frontend's startup only in the launch script's captured output,
+// with RetroArch's own log empty, so both are read. The finding is likely, not
+// sure: it reports what the emulator's own log shows and what that looks
+// like, and the card still shows the log itself. A packed archive keeps its
+// own finding, which already says the core could not read the file.
+func (d *gameDiagLaunch) addNoCoreLoadedStopper(report *gameDiagReport) {
+	if d == nil || report == nil || d.port != "" || d.game.Path == "" || d.stopped {
 		return
 	}
 	for _, is := range report.Issues {
-		if strings.Contains(strings.ToLower(is.Title), "bios") {
-			return // this launch's own checks already said it
+		if is.Level == int(gameDiagSure) {
+			return // the card already names a certain cause
+		}
+		if strings.Contains(is.Title, "packed in a ") {
+			return // the archive finding says the same thing, about a known cause
 		}
 	}
-	res, ok := gameReadyRemembered(d.game.Path)
-	if !ok {
+	if !d.gameDiagCorelessStart() {
 		return
 	}
-	issues := gameDiagBIOSIssues(d.game.System, d.game.Path, res.launcher, res.core, true)
-	if len(issues) == 0 {
+	report.Issues = append(report.Issues, launchIssue{
+		Level: int(gameDiagLikely),
+		Title: "The emulator quit without loading a core",
+		Files: []string{filepath.Base(d.launcher)},
+		Where: filepath.Dir(d.launcher),
+		Detail: "RetroArch's log for this launch — its own, or the launch script's output — shows it opening and shutting " +
+			"down, and no line in it loads a core: " +
+			"the game was never handed to one. That is what a core RetroArch could not open looks like — a core file that is " +
+			"missing from its cores folder, one built for another CPU or needing a newer C library than this firmware's, " +
+			"or a launch script naming a core that is not on the card. " +
+			"Try another emulator for this game (Game options → Emulator); the log is below.",
+	})
+	sort.SliceStable(report.Issues, func(i, j int) bool { return report.Issues[i].Level < report.Issues[j].Level })
+}
+
+// gameDiagCorelessStart reports whether a launch's logs show RetroArch opening
+// and shutting down without a line loading a core. It reads both the
+// frontend's own log and the launch script's captured output: on some cards
+// (the CrossMix stub) the frontend writes its startup to stdout and leaves its
+// own log empty, so the launcher's output is the only evidence (JH-RPQSVP).
+func (d *gameDiagLaunch) gameDiagCorelessStart() bool {
+	if d == nil {
+		return false
+	}
+	var lines []string
+	for _, path := range []string{d.logPath, d.outPath} {
+		if strings.TrimSpace(path) != "" {
+			lines = append(lines, gameDiagReadTail(path, d.started)...)
+		}
+	}
+	coreLoaded, mentionsRA, frontend := false, false, false
+	for _, line := range lines {
+		lower := strings.ToLower(line)
+		if strings.Contains(lower, "libretro core") && !gameDiagCoreLoadFailed(lower) {
+			coreLoaded = true
+		}
+		if strings.Contains(lower, "retroarch") {
+			mentionsRA = true
+			// A frontend marker on that line, not just a folder called
+			// RetroArch: a standalone emulator's log may name that folder (a
+			// GL shim's current-folder line, HOME, a path, even an [ERROR] about
+			// a file under it) without being RetroArch at all.
+			if strings.Contains(lower, "g_defaults.") || strings.Contains(lower, "retroarch.cfg") {
+				frontend = true
+			}
+		}
+	}
+	return mentionsRA && frontend && !coreLoaded
+}
+
+// gameDiagCoreLoadFailed reports whether a line that names a libretro core says
+// the core did not load: RetroArch's own "Failed to open libretro core from"
+// and the loader's "cannot open". Such a line is not proof that a core ran
+// (JH-RPQSVP: the core that needed the glibc wrapper never opened).
+func gameDiagCoreLoadFailed(lower string) bool {
+	for _, phrase := range []string{
+		"failed to open libretro core", "failed to load libretro core",
+		"could not open libretro core", "could not load libretro core",
+		"cannot open libretro core", "cannot load libretro core",
+		"unable to open libretro core", "unable to load libretro core",
+		"error loading libretro core", "error opening libretro core",
+	} {
+		if strings.Contains(lower, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+// addPackedGameStopper says a launch that ended at once was handed an archive
+// JukaHub could not look inside. Nothing else on the card is wrong when it
+// fires (files present, magic right), so without it the card said "JukaHub
+// found no missing BIOS, core or game file" about a launch whose game file was
+// never checked (JH-29TKQ4: Animal Crossing - City Folk, a 53.3 MB .7z in
+// Roms/N64, exit status 1 after 4.2 s, RetroArch's log showing its menu and
+// then shutdown with no core). The finding is likely, not sure: whether the
+// core can read what the archive holds depends on the archive. It says what
+// was not checked, what the console's cores read, and what to do, so the card
+// never claims a clean bill of health for it.
+func (d *gameDiagLaunch) addPackedGameStopper(report *gameDiagReport) {
+	if d == nil || report == nil || d.port != "" || d.game.Path == "" {
 		return
 	}
-	report.Issues = append(report.Issues, issues...)
+	for _, is := range report.Issues {
+		if is.Level == int(gameDiagSure) {
+			return // the card already names a certain cause
+		}
+	}
+	// An image was unpacked out of the archive and that image is what ran
+	// (rompacked.go): there is nothing packed left to blame.
+	if d.rec != nil && d.rec.ROM != "" && d.rec.ROM != d.game.Path {
+		return
+	}
+	ext := strings.ToLower(filepath.Ext(d.game.Path))
+	if !gameDiagPackedExts[ext] || gameDiagFileIsEmpty(d.game.Path) {
+		return
+	}
+	exts, known := gameDiagSystemExts(d.game.System, d.game.Path)
+	if !known || gameDiagHasExt(exts, ext) {
+		return
+	}
+	detail := filepath.Base(d.game.Path) + " is a compressed archive, and JukaHub cannot look inside " + ext +
+		" files, so it could not check that the game in it is one this console's core reads (" + strings.Join(exts, " ") + ")."
+	// A log that names no core: what a content file the core cannot read
+	// looks like.
+	if d.gameDiagCorelessStart() {
+		detail += " RetroArch's log for this launch (its own, or the launch script's output) shows it opening and shutting down without loading a core, which is what a file it cannot read looks like."
+	}
+	detail += " Unpack the archive on a computer and copy the game file itself into " + filepath.Dir(d.game.Path) + "."
+	report.Issues = append(report.Issues, launchIssue{
+		Level:  int(gameDiagLikely),
+		Title:  "The game is still packed in a " + ext + " archive",
+		Files:  []string{filepath.Base(d.game.Path)},
+		Where:  d.game.Path,
+		Detail: detail,
+	})
 	sort.SliceStable(report.Issues, func(i, j int) bool { return report.Issues[i].Level < report.Issues[j].Level })
 }
 
@@ -1312,15 +1477,45 @@ func gameDiagZipIssues(path string, exts []string, checkContent bool) []launchIs
 	}}
 }
 
-// gameDiagTracksIssue reports files a disc's index lists but the folder lacks.
+// gameDiagTracksIssue reports files a disc's index lists but the folder lacks,
+// with the full path each one is expected at: a .cue that says
+// "Shin Megami Tensei (English v1.1).bin" finds nothing if the copy left the
+// image out or named it differently, and the core then quits without a word.
 func gameDiagTracksIssue(path string, missing []string) launchIssue {
+	dir := filepath.Dir(path)
+	var expected []string
+	for i, name := range missing {
+		if i == 3 {
+			expected = append(expected, "and "+strconv.Itoa(len(missing)-i)+" more")
+			break
+		}
+		expected = append(expected, filepath.Join(dir, filepath.FromSlash(name)))
+	}
 	return launchIssue{
 		Level: int(gameDiagSure),
 		Title: "Files the " + strings.ToLower(filepath.Ext(path)) + " lists are missing",
 		Files: missing,
 		Where: filepath.Dir(path),
 		Detail: filepath.Base(path) + " only describes the disc; the files it names must sit beside it with exactly these names. " +
-			"Renaming a .bin without editing the .cue breaks it.",
+			"Expected: " + strings.Join(expected, ", ") + ". Renaming a .bin without editing the .cue breaks it.",
+	}
+}
+
+// gameDiagSheetNoFilesIssue is a disc sheet that names no disc image at all:
+// no FILE line in a .cue, no track line in a .gdi. No core can find a disc in
+// it, so every launch of it ends the same way.
+func gameDiagSheetNoFilesIssue(path string) launchIssue {
+	ext := strings.ToLower(filepath.Ext(path))
+	want := `FILE "<name>.bin" BINARY`
+	if ext == ".gdi" {
+		want = "a track line (track, LBA, type, sector size, file name)"
+	}
+	return launchIssue{
+		Level:  int(gameDiagSure),
+		Title:  "The " + ext + " names no disc image",
+		Files:  []string{filepath.Base(path)},
+		Where:  path,
+		Detail: filepath.Base(path) + " holds no " + want + " line, so there is no disc image for a core to read and this launch cannot start. Copy the game onto the card again, or write a sheet that names the image.",
 	}
 }
 
@@ -1349,11 +1544,12 @@ var (
 )
 
 // gameDiagListedProblems reads an index file and returns the files it names
-// that are not in its folder, and the ones that are there but empty.
-func gameDiagListedProblems(path string, re *regexp.Regexp) (missing, empty []string) {
+// that are not in its folder, the ones that are there but empty, and how many
+// it named at all (0: no disc image is named, which no core can read).
+func gameDiagListedProblems(path string, re *regexp.Regexp) (missing, empty []string, named int) {
 	data, err := gameDiagReadHead(path)
 	if err != nil {
-		return nil, nil
+		return nil, nil, -1 // unreadable is not a sheet with nothing in it
 	}
 	dir := filepath.Dir(path)
 	scanner := bufio.NewScanner(bytes.NewReader(data))
@@ -1367,6 +1563,7 @@ func gameDiagListedProblems(path string, re *regexp.Regexp) (missing, empty []st
 			name = m[2]
 		}
 		name = filepath.FromSlash(strings.ReplaceAll(name, `\`, "/"))
+		named++
 		found, ok := gameDiagFileIn(filepath.Join(dir, filepath.Dir(name)), filepath.Base(name))
 		if !ok {
 			missing = append(missing, name)
@@ -1376,7 +1573,7 @@ func gameDiagListedProblems(path string, re *regexp.Regexp) (missing, empty []st
 			empty = append(empty, name)
 		}
 	}
-	return missing, empty
+	return missing, empty, named
 }
 
 // gameDiagSheetIssues checks a disc sheet (.cue, .gdi): the tracks it names
@@ -1386,13 +1583,16 @@ func gameDiagSheetIssues(path string) []launchIssue {
 	if strings.EqualFold(filepath.Ext(path), ".gdi") {
 		re = gameDiagGdiLineRe
 	}
-	missing, empty := gameDiagListedProblems(path, re)
+	missing, empty, named := gameDiagListedProblems(path, re)
 	var out []launchIssue
 	if len(missing) > 0 {
 		out = append(out, gameDiagTracksIssue(path, missing))
 	}
 	if len(empty) > 0 {
 		out = append(out, gameDiagEmptyTracksIssue(path, empty))
+	}
+	if named == 0 && len(missing) == 0 && len(empty) == 0 {
+		out = append(out, gameDiagSheetNoFilesIssue(path))
 	}
 	return out
 }
@@ -1914,14 +2114,14 @@ func diagnosePort(name, script string, started time.Time) (gameDiagReport, bool)
 	// (gameDiagPortNeededFile): the message it prints for that goes to the
 	// screen, not to any log, so the file it wants is read from its script.
 	// Half-Life is one (a Smart Pro report, JH-AGE2UH).
-	need := gameDiagPortNeededFile(script, dir)
+	need, needDir := gameDiagPortNeededFile(script, dir)
 	if need != "" {
 		report.Issues = append(report.Issues, launchIssue{
 			Level:  int(gameDiagLikely),
 			Title:  gameDiagPortDataTitle(name),
 			Files:  []string{need},
 			Where:  dir,
-			Detail: gameDiagPortDataDetail(dir, need),
+			Detail: gameDiagPortDataDetail(dir, need, needDir),
 		})
 	}
 	for _, sub := range []string{"gamedata", "data", "assets", "game"} {
@@ -1939,7 +2139,7 @@ func diagnosePort(name, script string, started time.Time) (gameDiagReport, bool)
 			Level:  int(gameDiagLikely),
 			Title:  gameDiagPortDataTitle(name),
 			Where:  data,
-			Detail: gameDiagPortDataDetail(data, ""),
+			Detail: gameDiagPortDataDetail(data, "", false),
 		})
 		break
 	}
@@ -1993,9 +2193,10 @@ func gameDiagIsPortDataTitle(title string) bool {
 // gameDiagPortDataDetail says what a port that runs the original game's data
 // needs, and exactly where the files go: the folder named beside it, as the
 // card shows it with the card in a PC (Data/ports/<port>, or the port's
-// gamedata folder inside it). need is the file the port's script itself stops
-// without (gameDiagPortNeededFile), "" when the script checks nothing.
-func gameDiagPortDataDetail(dir, need string) string {
+// gamedata folder inside it). need is the file or folder the port's script
+// itself stops without (gameDiagPortNeededFile), "" when the script checks
+// nothing; needDir says it is a folder.
+func gameDiagPortDataDetail(dir, need string, needDir bool) string {
 	where := gameDiagPortCardPath(dir)
 	onCard := where != "" && where != filepath.ToSlash(dir)
 	detail := "PortMaster cannot ship the game's own data. Copy the game's files from a copy of the game you own"
@@ -2011,12 +2212,25 @@ func gameDiagPortDataDetail(dir, need string) string {
 	if need != "" {
 		need = filepath.ToSlash(need)
 		detail += " The port's startup script stops until " + need + " is there."
-		if folder, _, ok := strings.Cut(need, "/"); ok {
+		if folder, _, nested := strings.Cut(need, "/"); nested {
+			what := "file"
+			if needDir {
+				what = "folder"
+			}
 			detail += " Copy the whole " + folder + " folder"
 			if where != "" {
-				detail += "; the file must be at " + strings.TrimSuffix(where, "/") + "/" + need
+				detail += "; the " + what + " must be at " + strings.TrimSuffix(where, "/") + "/" + need
 			}
 			detail += ", not one folder deeper."
+		} else if needDir {
+			detail += " Copy all the game's files"
+			if where != "" {
+				dest := strings.TrimSuffix(where, "/")
+				detail += " into " + dest + ", so that its " + need + " folder is at " + dest + "/" + need
+			} else {
+				detail += ", keeping its " + need + " folder"
+			}
+			detail += " (copy the folder itself, not only the files inside it)."
 		} else {
 			detail += " Copy the file there."
 		}
@@ -2026,6 +2240,82 @@ func gameDiagPortDataDetail(dir, need string) string {
 	}
 	detail += " Start the port again when the files are in place."
 	return detail
+}
+
+// gameDiagPortInstructionsMax bounds the port's own note on the launch card;
+// the manage screen always has the whole of it.
+const gameDiagPortInstructionsMax = 2000
+
+// gameDiagPortRetargetNote points a PortMaster note's generic ports folder at
+// the folder this card shows: the catalogue writes roms/ports/<name> (some
+// notes /roms/ports/<name>) for every firmware, which is another device's
+// path. dir "" and a note that already names the card's folder are left as
+// they are.
+func gameDiagPortRetargetNote(inst, dir string) string {
+	if inst == "" || dir == "" {
+		return inst
+	}
+	where := gameDiagPortCardPath(dir)
+	base := filepath.Base(dir)
+	if where == "" || base == "" || base == "." || base == string(filepath.Separator) || strings.Contains(inst, where) {
+		return inst
+	}
+	const mark = "\x00"
+	for _, p := range []string{"/roms/ports/" + base, "/ports/" + base, "roms/ports/" + base, "ports/" + base} {
+		inst = strings.ReplaceAll(inst, p, mark)
+	}
+	return strings.ReplaceAll(inst, mark, where)
+}
+
+// gameDiagPortLaunchReport is the launch card's report for a port: the
+// diagnosis plus the port's own note, which only a launch card shows.
+func gameDiagPortLaunchReport(name, script string, started time.Time) (gameDiagReport, bool) {
+	report, failed := diagnosePort(name, script, started)
+	gameDiagPortAddInstructions(&report, script)
+	return report, failed
+}
+
+// gameDiagPortAddInstructions puts the port's own port.json note on the
+// launch card's game-data finding: GTA III's says all files of the classic
+// 2001 release, not the Definitive Edition, which the generic advice cannot
+// know (JH-WACRN2). The manage screen shows the same note as "What this port
+// needs from you", so only a launch card calls this. Every paragraph stays —
+// for some ports the placement step is the second one — and the note's
+// generic ports path is pointed at this card's folder. A pathological note is
+// capped. The restart step stays last.
+func gameDiagPortAddInstructions(report *gameDiagReport, script string) {
+	if report == nil || script == "" {
+		return
+	}
+	inst := strings.TrimSpace(portMetaFor(script).Inst)
+	if inst == "" {
+		return
+	}
+	inst = strings.Join(strings.Fields(inst), " ")
+	if dir, _ := gameDiagPortDir(script); dir != "" {
+		inst = gameDiagPortRetargetNote(inst, dir)
+	}
+	if r := []rune(inst); len(r) > gameDiagPortInstructionsMax {
+		inst = strings.TrimSpace(string(r[:gameDiagPortInstructionsMax])) + "…"
+	}
+	const restart = " Start the port again when the files are in place."
+	for i := range report.Issues {
+		if !gameDiagIsPortDataTitle(report.Issues[i].Title) {
+			continue
+		}
+		detail := report.Issues[i].Detail
+		if strings.Contains(detail, inst) {
+			return
+		}
+		note := " PortMaster's instructions for this port: " + inst
+		if strings.HasSuffix(detail, restart) {
+			detail = strings.TrimSuffix(detail, restart) + note + restart
+		} else {
+			detail += note
+		}
+		report.Issues[i].Detail = detail
+		return
+	}
 }
 
 // gameDiagPortCardPath is a port folder as the card shows it: relative to the

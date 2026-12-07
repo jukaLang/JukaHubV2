@@ -809,9 +809,10 @@ the setting on again). See
 `"auto"`) is
 Settings → Games & emulators → **GameCube speed**: the Dolphin settings each
 launch gets, written for that launch and put back when RetroArch exits.
-`fast` sets dual core, background shaders, native resolution, no duplicate
-frames, deferred EFB copies, no upscale of every EFB copy at native
-resolution (`dolphin_efb_scaled_copy` off), the fastest texture cache
+`fast` sets dual core, background shaders, native resolution, the Hardware
+renderer (Dolphin's Software rasterizer is not a playable choice on this chip),
+VI Skip off, no duplicate frames, deferred EFB copies, no upscale of every EFB
+copy at native resolution (`dolphin_efb_scaled_copy` off), the fastest texture cache
 (`dolphin_texture_cache_accuracy`), frame timing slept on the timer instead of
 spun on the core (`dolphin_precision_frame_timing` off), and no run-ahead,
 preemptive frames or rewind; `fastest` adds skipped EFB reads
@@ -830,20 +831,36 @@ boot — the emulated GameCube CPU at 80% of its clock
 written because it stalls boot sequences that count cycles, and the CPU clock
 row still overrides it) — plus the core's own on-screen messages off
 (`dolphin_osd_enabled`) and RetroArch no longer pacing itself on the audio
-clock (`audio_sync` off); `own` writes nothing; `auto` is `extreme` on the
-A133P (Smart Pro, Brick, Brick Pro, Hammer) and `fastest` on the A523 (Smart
-Pro S). **No level writes Dolphin's VI Skip** (`dolphin_vi_skip`): the core
-skips VI updates whenever it is more than 20 ms behind
+clock (`audio_sync` off); `own` writes nothing of the level (the frame-skipping
+and CPU-clock rows still apply); `auto` is `extreme` on the A133P (Smart Pro,
+Brick, Brick Pro, Hammer) and `fastest` on the A523 (Smart Pro S). **Fast,
+Fastest and Extreme write Dolphin's stock VI Skip off** (`dolphin_vi_skip`), not
+merely omit it: an old level left `enabled` in the options file, and a level
+that omitted the key would preserve that intro-screen stop. A game's own
+options file gets the same safety cleanup (JIT, dual core, VI Skip off,
+Hardware renderer and Fast/Fastest clearing an old level's clock), while its other values
+stay. The JIT's slow correctness modes are cleared with it: exact emulated CPU
+caches (`dolphin_main_accurate_cpu_cache` off), the MMU
+(`dolphin_main_mmu` off), fastmem (`dolphin_fastmem` on), the DSP JIT on and
+waiting for shaders off. Those are Dolphin's fast defaults; the safety table
+puts them back when a hand edit or an old compatibility experiment left one at
+a per-access interpreter path. The launch no longer forces RetroArch's stats OSD (FPS, frame count and
+memory) over the player's preset on a TrimUI: that overlay was drawn over every
+frame, and the OSD row is the place to choose it. The core skips VI
+updates whenever it is more than 20 ms behind
 (`CoreTiming.cpp`'s `UpdateVISkip`/`GetVISkip` at the commit
 `player/testdata/coreoptions.json` pins), and a GameCube game on this chip runs
 at about 1.9 FPS — a 535 ms frame — so it would skip every frame's VI update,
-the update a boot sequence waits on. That is the intro-screen stop the levels
-used to ship, so Automatic leaves the option at Dolphin's own off and only the
-`gamecubeFrameskip` row's **On** turns it on. Every level that changes anything
-also writes `dolphin_cpu_core = "4"` (JITARM64, which is the core's own default
+the update a boot sequence waits on. The `gamecubeFrameskip` row's **On** turns stock VI Skip back on for a launch; **Off** pins it off. Fast, Fastest and Extreme
+also write `dolphin_cpu_core = "4"` (JITARM64, which is the core's own default
 on aarch64): the core's other two CPU cores are interpreters, and a card whose
 options file was left at one of them would run the game at interpreter speed for
-no picture gain. The reading to quote for a title is JukaHub's own: every
+no picture gain. The safety table also writes `dolphin_main_accurate_cpu_cache =
+"disabled"`, `dolphin_main_mmu = "disabled"`, `dolphin_fastmem = "enabled"`,
+`dolphin_dsp_jit = "enabled"` and `dolphin_wait_for_shaders = "disabled"`: exact
+CPU-cache emulation and the MMU turn each guest memory access into a slow path,
+fastmem is the JIT's direct load/store, and waiting for shaders puts a compile
+in front of the first frame. The reading to quote for a title is JukaHub's own: every
 GameCube start times RetroArch's command port (one answer per emulated frame)
 and leaves the result in `data/shader-speed.json` and a `shader: <rom> with
 frameskip: N of 60 FPS (command port)` line in the log — on the card,
@@ -856,9 +873,14 @@ game that needs it stays. `dolphin_no_mipmapping` is not among them: the core
 declares it only for macOS builds. Beyond the levels, `gamecubeCpuClock` (the emulated
 clock, `1.00`/`0.80`/`0.50`, the core's own stops) and `gamecubeFrameskip`
 (`auto`/`on`/`off`, Dolphin's VI Skip) are the player's own rows, written for
-one launch; `auto` is Dolphin's own off and only `on` turns VI Skip on — a
+one launch; `auto` keeps the level's off and only `on` turns VI Skip on — a
 measured frame rate no longer turns it on for a game. The emulated CPU's clock is 100% unless chosen:
-at 50% timing-sensitive games stall at their logo. Every option these writers
+at 50% timing-sensitive games stall at their logo. A 50% value left in the
+options file by the old half-clock levels is cleared by every speed level:
+Extreme writes 80%, Fast and Fastest write 100% where the file still held 50%
+or Extreme's 80%; a Core Options 0.80 is treated as the level's trade too, not a
+player choice. Choosing 50% (or 0.80) here still writes it for the launch, after
+the level. Every option these writers
 emit is checked against the cores' own declarations by
 `player/coreoptions_test.go`. See
 [GAME_LIBRARY.md](GAME_LIBRARY.md#gamecube-and-wii-on-the-handheld).
@@ -917,6 +939,20 @@ Fastest. A value you set in RetroArch's own menu stays. Any other value is
 written at every start. Each PS2 start also
 gets `driver_switch_enable = "true"` and `video_threaded = "false"` for that
 start only.
+
+`ps2EEClockRate` (`"auto"`/`"100%"`/`"75%"`/`"50%"`, default `"auto"`) is
+Settings → Games & emulators → **PS2 CPU underclock**: the emulated EE's clock
+(`armsx2_ee_cycle_rate`, ARMSX2's own option). `auto` (**Automatic**) follows
+**PS2 speed**: **Fastest** runs the EE at 75%, **Fast** and **Emulators' own**
+keep the PS2's clock. A rate pins that clock at every level — `100%` is how a
+game that needs its own timing keeps it at Fastest — and the launch writes it
+for that start only (journalled and put back when RetroArch exits; the
+accurate-timing crash retry, `player/ps2_video.go`, writes the core's own
+100%). ARMSX2's own text is that any non-default rate "may crash or make games
+run too slow", so only the level that already trades the whole picture for
+frames spends it by default, and the cycle skip (`ps2CycleSkip`) stays the
+measured governor's and the player's. See
+[GAME_LIBRARY.md](GAME_LIBRARY.md#playstation-2-on-the-handheld).
 
 `led_brightness` (int, 0–100, default 100) trims every policy's colour, so it
 dims audio, battery, charging, temperature and custom alike; 0 is an off LED. It

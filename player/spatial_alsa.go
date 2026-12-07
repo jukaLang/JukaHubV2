@@ -613,14 +613,19 @@ func spatialALSAWriteFiles(name, defaultName, pluginDir, slave string, takeDefau
 	return spatialALSAWriteConf(name, spatialALSAConfText(pluginDir, slave, defaultFile, mode, room, strength))
 }
 
-// spatialALSAWriteConf writes one file into spatialALSAConfDir (through a
-// temporary file, so a program opening its sound meanwhile never reads half
+// spatialALSAConfDirNow is spatialALSAConfDir; a test points it at a temporary
+// folder so the files a launch writes can be read without touching /tmp.
+var spatialALSAConfDirNow = func() string { return spatialALSAConfDir }
+
+// spatialALSAWriteConf writes one file into the launch's config folder (through
+// a temporary file, so a program opening its sound meanwhile never reads half
 // of one) and returns its path.
 func spatialALSAWriteConf(name, text string) (string, error) {
-	if err := os.MkdirAll(spatialALSAConfDir, 0o755); err != nil {
+	dir := spatialALSAConfDirNow()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	path := filepath.Join(spatialALSAConfDir, name)
+	path := filepath.Join(dir, name)
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
 		_ = os.Remove(tmp)
@@ -703,6 +708,63 @@ func spatialEnvWithout(env []string, names ...string) []string {
 	return out
 }
 
+// spatialLaunchRunsRetroArch reports whether the program cmd starts is
+// RetroArch: the program itself, or the script a loader stub hands over to
+// (gamediag_loader.go), read the way the loader picks it.
+func spatialLaunchRunsRetroArch(cmd *exec.Cmd) bool {
+	if cmd == nil {
+		return false
+	}
+	if retroArchProgramName(cmd.Path) {
+		return true
+	}
+	rom := ""
+	if len(cmd.Args) > 1 {
+		rom = cmd.Args[len(cmd.Args)-1]
+	}
+	for _, arg := range cmd.Args {
+		if arg == "" || arg == cmd.Path || !strings.EqualFold(filepath.Ext(arg), ".sh") || !regularFile(arg) {
+			continue
+		}
+		if retroArchLauncher(firmwareLoaderInspect(arg, rom)) {
+			return true
+		}
+	}
+	return false
+}
+
+// retroArchProgramName is retroArchLauncher for a program path that may not be
+// readable (a cmd's own path), so only its name is used.
+func retroArchProgramName(path string) bool {
+	base := strings.ToLower(filepath.Base(path))
+	if base == "retroarch" || base == "retroarch.exe" {
+		return true
+	}
+	for _, segment := range strings.Split(strings.ToLower(filepath.ToSlash(path)), "/") {
+		if segment == "retroarch" {
+			return true
+		}
+	}
+	return false
+}
+
+// spatialChildName names a child in the spatial log the way the card's launch
+// names it.
+func spatialChildName(cmd *exec.Cmd) string {
+	if cmd == nil {
+		return "this program"
+	}
+	for i := len(cmd.Args) - 1; i >= 0; i-- {
+		if arg := cmd.Args[i]; arg != "" && strings.EqualFold(filepath.Ext(arg), ".sh") {
+			return filepath.Base(arg)
+		}
+	}
+	if cmd.Path != "" {
+		return filepath.Base(cmd.Path)
+	}
+	return "this program"
+}
+
 // spatialChildEnv is env for the screen-taking child cmd (screengroup_unix.go,
 // run before audioRouteChildEnv, which then leaves both variables alone): with
 // spatial audio in games on, a mode in force and the route proven, the child
@@ -710,12 +772,34 @@ func spatialEnvWithout(env []string, names ...string) []string {
 // as it was: a launch never waits for or fails on spatial audio. It may run on
 // a launch goroutine, so it reads the settings snapshot spatialBind publishes,
 // never the config itself.
+// The three live facts spatialChildEnv needs, each replaceable by a test so the
+// child's own environment can be built and read without a handheld.
+var (
+	spatialRouteAppliesFor = func() bool { return spatialSystemRouteApplies() }
+	spatialRouteStateFor   = spatialSystemRouteState
+	spatialLaunchConfFor   = spatialALSALaunchConf
+)
+
 func spatialChildEnv(cmd *exec.Cmd, env []string) []string {
-	if !spatialSystemRouteApplies() {
+	if !spatialRouteAppliesFor() {
 		return env
 	}
 	// RetroArch's filter carries this launch (spatial_games.go).
 	if spatialDSPArmedFor(cmd) {
+		return env
+	}
+	// RetroArch does not get the ALSA route. Its filter is the only spatial path
+	// it has that it reads at all: AUDIODEV is an SDL variable its ALSA driver
+	// never looks at, and in the SDL-only shape (the one JH-TR9NMQ's log names,
+	// "the system default (defined in /etc/asound.conf; SDL programs only)") the
+	// generated file holds no pcm.!default either — so the two names cannot
+	// change its audio, and withholding them takes away the one way they could
+	// disturb its ALSA init. A build whose filter is armed never gets here, so
+	// a RetroArch start that does reaches this branch only when its core cannot
+	// load JukaHub's filter; it plays without spatial audio instead.
+	if spatialLaunchRunsRetroArch(cmd) {
+		spatialLogOnce("alsa-retroarch:"+spatialChildName(cmd),
+			"spatial audio: %s starts RetroArch, whose own filter carries it; the SDL-only ALSA override is not handed to it", spatialChildName(cmd))
 		return env
 	}
 	sp := spatialSettingsLive.Load()
@@ -735,7 +819,7 @@ func spatialChildEnv(cmd *exec.Cmd, env []string) []string {
 		spatialLogOnce("alsa-own-dev:"+v, "spatial audio skips programs started with AUDIODEV=%s", v)
 		return env
 	}
-	ok, why, known := spatialSystemRouteState()
+	ok, why, known := spatialRouteStateFor()
 	if !known {
 		spatialSystemRouteKick()
 		spatialLogOnce("alsa-pending", "spatial audio: the system audio route is still being checked; this program plays without it")
@@ -755,11 +839,21 @@ func spatialChildEnv(cmd *exec.Cmd, env []string) []string {
 			return env
 		}
 	}
-	path, err := spatialALSALaunchConf(mode, spatialRoomIndex(s.Room), s.Strength)
+	path, err := spatialLaunchConfFor(mode, spatialRoomIndex(s.Room), s.Strength)
 	if err != nil {
 		logWarn("spatial", "cannot prepare spatial audio for this program: %v", err)
 		return env
 	}
+	// This is safe for a program that is not SDL, RetroArch's ALSA driver
+	// included. When the firmware defines its own "default",
+	// spatialALSALaunchConf keeps takeDefault false and the file holds only the
+	// jhspatial* PCMs, with no hook and no pcm.!default: a program that opens
+	// ALSA's "default" gets the firmware's own definition, unchanged, and
+	// AUDIODEV is an SDL variable no other program reads. When the chain can
+	// take "default" over (sysdefault, a headset route, the music mix), the
+	// file does, and RetroArch never gets here with its filter unarmed unless
+	// its build cannot load one — the case the "system audio route" log line is
+	// about. Pinned by TestSpatialALSASdlOnlyFileLeavesDefaultAlone.
 	env = spatialEnvWithout(env, "AUDIODEV")
 	env = append(env, "ALSA_CONFIG_PATH="+path, "AUDIODEV="+spatialALSAPCM)
 	return env

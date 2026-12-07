@@ -36,8 +36,8 @@ func FuzzCueGdiSheets(f *testing.F) {
 		if err := os.WriteFile(path, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = gameDiagListedProblems(path, gameDiagCueFileRe)
-		_, _ = gameDiagListedProblems(path, gameDiagGdiLineRe)
+		_, _, _ = gameDiagListedProblems(path, gameDiagCueFileRe)
+		_, _, _ = gameDiagListedProblems(path, gameDiagGdiLineRe)
 	})
 }
 

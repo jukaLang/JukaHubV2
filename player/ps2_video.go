@@ -417,10 +417,11 @@ func ps2LaunchPrepare(launcher string, game libraryGame) {
 // ps2HacksForLaunch is what the last PS2 launch's speed level asked ARMSX2
 // for: true when it was Fastest, whose picture trades (minimum blending, GS
 // readbacks ignored, deinterlacing off, no mipmaps, nearest textures, no
-// trilinear or dithering) are
-// JukaHub's own — the emulated CPU keeps PCSX2's timing, so the core never
-// shows its cycle-hack warning. ps2LaunchPrepare sets it on the main thread
-// and ps2AfterGame reads it on the reaper's.
+// trilinear or dithering) are JukaHub's own, and whose CPU trade is the
+// emulated EE at 75% (the default of the PS2 CPU underclock row,
+// ps2CPUTradesPrepare in emuspeed.go). A crash retry runs the core's own
+// timing and clock instead (ps2AccuratePrepare below). ps2LaunchPrepare sets
+// it on the main thread and ps2AfterGame reads it on the reaper's.
 var ps2HacksForLaunch atomic.Bool
 
 // ps2CoreFor is the ARMSX2 core a start in launcher runs: the core file
@@ -448,9 +449,20 @@ func ps2AccurateChosen(romPath string) bool {
 	if gamePath == "" {
 		return false
 	}
+	// The seam emuspeed_clock_test.go uses to prove the launch hooks' order:
+	// the record itself lives in the data folder, and a test does not write
+	// there. Production never sets it.
+	if ps2AccurateTestGame != "" {
+		return filepath.Clean(ps2AccurateTestGame) == filepath.Clean(gamePath)
+	}
 	rec := ps2RecordGet()
 	return rec.AccurateGame != "" && filepath.Clean(rec.AccurateGame) == filepath.Clean(gamePath)
 }
+
+// ps2AccurateTestGame makes ps2AccurateChosen answer true for this ROM path,
+// for the test of the accurate retry's precedence over the automatic
+// underclock. Production never sets it.
+var ps2AccurateTestGame string
 
 // ps2AccuratePending reports whether the game at romPath still needs its
 // accurate-timing values written: it is the retry's game and this core build

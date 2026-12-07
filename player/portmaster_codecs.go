@@ -14,15 +14,25 @@ package main
 // run before Java — died with "love.aarch64: error while loading shared
 // libraries: libmpg123.so.0" (report JH-TKWGE5).
 //
-// So JukaHub installs Ubuntu's ARM64 builds of those three libraries into
-// <data>/private-glibc/portmaster-codecs/ and puts that folder at the END of a
-// port's LD_LIBRARY_PATH — where PortMaster itself puts its own libs.aarch64
+// So JukaHub installs Ubuntu's ARM64 builds of those libraries into
+// <data>/private-glibc/portmaster-codecs/ and normally puts that folder at the
+// END of a port's LD_LIBRARY_PATH — where PortMaster itself puts its own libs.aarch64
 // (funcs.txt appends PM_LIBRARY_PATH after the system's own), so a firmware
-// that has a library keeps using its copy. Each package is pinned by size and
-// SHA-256 and only its one expected ELF member is extracted, never a symbolic
-// link; the download is about 200 KB and only what is missing is fetched. No
-// firmware file is touched, and a card whose firmware has the three libraries
-// downloads nothing.
+// that has a usable library keeps using its copy. Each package is pinned by
+// size and SHA-256 and only its one expected ELF member is extracted, never a
+// symbolic link; the download is about 350 KB and only what is missing is
+// fetched. No firmware file is touched, and a card whose firmware has the
+// libraries downloads nothing.
+//
+// A copy that is there but built for a newer C library than the firmware's
+// counts as missing, and the bundle then goes FIRST on the port's library path
+// instead: a library the loader would refuse is worse than no library, and the
+// card's own copy cannot be used at all. Doom Engines was that case — its LÖVE
+// runtime loads libmodplug.so.1, and the copy on a CrossMix Smart Pro needs
+// GLIBC_2.38 while the firmware defines up to GLIBC_2.33 (JH-8XVDH2): the
+// launcher opened its window and the loader then stopped it. A copy that loads
+// keeps its place, and a library no folder on the card has stays at the end, as
+// before.
 
 import (
 	"archive/tar"
@@ -81,6 +91,14 @@ var pmCodecPackages = []pmCodecPackage{
 		member: "libvorbisfile.so.3.3.7", sha: "b55509f1b24bbb6bbbf3c69b4b41504d1b1c5a629a22b3f54b2ab7b7e51009d9",
 		size: 15300, expanded: 34616,
 	},
+	// liblove-11.5.so needs libmodplug.so.1 for tracker music, and a card
+	// may hold a copy built for a newer glibc (CrossMix's needs GLIBC_2.38,
+	// JH-8XVDH2). Focal's needs GLIBC_2.29 at most on the firmware's 2.33.
+	{
+		name: "libmodplug.so.1", archive: "pool/universe/libm/libmodplug/libmodplug1_0.8.9.0-2build1_arm64.deb",
+		member: "libmodplug.so.1.0.0", sha: "5a8ae9e17512f569ea1853d8e9e6fc98f4440aa8f36467b3ca8c10e722cc5bc5",
+		size: 140408, expanded: 277064,
+	},
 }
 
 var pmCodecInstallMu sync.Mutex
@@ -127,16 +145,6 @@ func pmCodecInstalledNames() []string {
 	return out
 }
 
-// pmCodecLibPresent reports a library of this name in one of dirs.
-func pmCodecLibPresent(dirs []string, name string) bool {
-	for _, dir := range dirs {
-		if dir != "" && regularFile(filepath.Join(dir, name)) {
-			return true
-		}
-	}
-	return false
-}
-
 // pmLoveRuntimeDir is PortMaster's LÖVE 11.5 folder, "" when it is not there.
 func pmLoveRuntimeDir(control string) string {
 	if control == "" {
@@ -149,29 +157,41 @@ func pmLoveRuntimeDir(control string) string {
 	return ""
 }
 
-// pmCodecSearchDirs is where the loader would find these three libraries on a
-// port launch: the LÖVE runtime's own folder, PortMaster's shared libs folders
-// (funcs.txt puts them on LD_LIBRARY_PATH too) and the firmware's.
+// pmCodecSearchDirs is where the loader would find these libraries on a port
+// launch: the LÖVE runtime's own folder, PortMaster's shared libs folders
+// (funcs.txt puts them on LD_LIBRARY_PATH too) and the firmware's — including a
+// custom firmware's own library folders on the card, which the launch's
+// LD_LIBRARY_PATH carries (a CrossMix Smart Pro's /mnt/SDCARD/trimui/lib and
+// /mnt/SDCARD/System/lib, JH-8XVDH2).
 func pmCodecSearchDirs(control string) []string {
 	var dirs []string
 	if love := pmLoveRuntimeDir(control); love != "" {
-		dirs = append(dirs, filepath.Join(love, "libs.aarch64"))
+		dirs = append(dirs, love, filepath.Join(love, "libs.aarch64"))
 	}
 	if control != "" {
 		dirs = append(dirs, filepath.Join(control, "libs.aarch64"), filepath.Join(control, "libs.armhf"),
 			filepath.Join(control, "libs"))
 	}
-	return append(dirs, pmTrimuiLibDir, "/usr/lib", "/lib")
+	return append(dirs, pmTrimuiLibDir,
+		filepath.Join(portMasterSDRoot, "trimui", "lib"),
+		filepath.Join(portMasterSDRoot, "System", "lib"),
+		"/usr/lib", "/lib")
 }
 
 // pmCodecMissing is the libraries neither the card's PortMaster nor the
-// firmware has and the bundle does not hold yet. Pure apart from existence
-// checks.
+// firmware has in a build this firmware can load, and the bundle does not hold
+// yet. Pure apart from existence and ELF checks.
 func pmCodecMissing(control string) []pmCodecPackage {
-	dirs := pmCodecSearchDirs(control)
+	return pmCodecMissingIn(pmCodecSearchDirs(control), pmCodecInstalled, nativeLoadProblem)
+}
+
+// pmCodecMissingIn is pmCodecMissing for a set of folders and checks, so the
+// tests can give an answer on a host that is not the handheld (the ELF check
+// stands aside off Linux).
+func pmCodecMissingIn(dirs []string, installed func(pmCodecPackage) bool, loadProblem func(string) string) []pmCodecPackage {
 	var out []pmCodecPackage
 	for _, p := range pmCodecPackages {
-		if pmCodecInstalled(p) || pmCodecLibPresent(dirs, p.name) {
+		if installed(p) || pmCodecCopyLoads(dirs, p.name, loadProblem) {
 			continue
 		}
 		out = append(out, p)
@@ -179,9 +199,40 @@ func pmCodecMissing(control string) []pmCodecPackage {
 	return out
 }
 
+// pmCodecCopies are the distinct files in dirs that hold name, in dir order.
+func pmCodecCopies(dirs []string, name string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		if seen[path] || !regularFile(path) {
+			continue
+		}
+		seen[path] = true
+		out = append(out, path)
+	}
+	return out
+}
+
+// pmCodecCopyLoads reports at least one copy of name is in dirs and every copy
+// there loads on this firmware (or the check cannot tell). No copy at all is
+// false: the bundle is what supplies it.
+func pmCodecCopyLoads(dirs []string, name string, loadProblem func(string) string) bool {
+	copies := pmCodecCopies(dirs, name)
+	for _, path := range copies {
+		if loadProblem(path) != "" {
+			return false
+		}
+	}
+	return len(copies) > 0
+}
+
 // pmCodecsNeeded is what a port launch still has to fetch: nothing unless this
-// is an ARM64 TrimUI whose PortMaster has the LÖVE runtime but not the three
-// libraries the runtime loads from the firmware.
+// is an ARM64 TrimUI whose PortMaster has the LÖVE runtime and one of the
+// libraries the runtime loads from the card is missing or unusable here.
 func pmCodecsNeeded() []pmCodecPackage {
 	if !pmRuntimeApplies() {
 		return nil
@@ -201,6 +252,115 @@ func pmCodecEnv(env []string) []string {
 		return env
 	}
 	return pmCodecPathEnv(env, dir)
+}
+
+// pmCodecRepairPath is pmCodecRepairEnv's decision without the environment: the
+// bundle goes first when one of its installed libraries has a copy in scanDirs
+// that cannot load here. cur is the port's current LD_LIBRARY_PATH. broken
+// names the libraries that made the move (nil when nothing moves), for the log.
+func pmCodecRepairPath(cur, bundle string, scanDirs []string, installed func(pmCodecPackage) bool, loadProblem func(string) string) (string, []string) {
+	broken := pmCodecBrokenCopies(scanDirs, installed, loadProblem)
+	if len(broken) == 0 {
+		return cur, nil
+	}
+	return pmCodecPathFirst(cur, bundle), broken
+}
+
+// pmCodecRepairEnv moves the bundle to the front of a port's LD_LIBRARY_PATH
+// when a copy of one of its libraries the loader could pick cannot load on this
+// firmware (a build for a newer C library). portDirs are the port's own library
+// folders, added after the launch's existing path. A library with no other copy
+// on the card keeps the bundle at the end, where PortMaster puts libraries a
+// firmware may lack. The second return is a note for the launch log ("" when
+// nothing was moved).
+func pmCodecRepairEnv(env []string, portDirs []string) ([]string, string) {
+	dir := pmCodecDir()
+	if dir == "" || !pmCodecDirReady() {
+		return env, ""
+	}
+	cur, _ := childEnvLookup(env, "LD_LIBRARY_PATH")
+	var dirs []string
+	for _, part := range strings.Split(cur, ":") {
+		if part = strings.TrimSpace(part); part != "" && filepath.Clean(part) != filepath.Clean(dir) {
+			dirs = append(dirs, part)
+		}
+	}
+	for _, d := range portDirs {
+		if d != "" && filepath.Clean(d) != filepath.Clean(dir) {
+			dirs = append(dirs, d)
+		}
+	}
+	dirs = append(dirs, pmCodecSearchDirs(portRealControlFolder())...)
+	value, broken := pmCodecRepairPath(cur, dir, dirs, pmCodecInstalled, nativeLoadProblem)
+	if len(broken) == 0 {
+		return env, ""
+	}
+	note := "audio codecs: JukaHub's " + strings.Join(broken, ", ") +
+		" first on LD_LIBRARY_PATH — the copy this card has cannot load here"
+	if value == cur {
+		return env, note
+	}
+	return mergeGameProfileEnv(env, map[string]string{"LD_LIBRARY_PATH": value}), note
+}
+
+// pmCodecBrokenCopies names the bundle's installed libraries that a folder in
+// dirs holds in a build this firmware cannot load. A library no folder holds is
+// not named: there is no copy to replace.
+func pmCodecBrokenCopies(dirs []string, installed func(pmCodecPackage) bool, loadProblem func(string) string) []string {
+	var out []string
+	for _, p := range pmCodecPackages {
+		if !installed(p) {
+			continue
+		}
+		for _, path := range pmCodecCopies(dirs, p.name) {
+			if loadProblem(path) != "" {
+				out = append(out, p.name)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// pmCodecPathFirst is an LD_LIBRARY_PATH with dir first and every other folder
+// in its own order, with dir not repeated.
+func pmCodecPathFirst(cur, dir string) string {
+	out := []string{dir}
+	for _, part := range strings.Split(cur, ":") {
+		if part = strings.TrimSpace(part); part == "" || filepath.Clean(part) == filepath.Clean(dir) {
+			continue
+		}
+		out = append(out, part)
+	}
+	return strings.Join(out, ":")
+}
+
+// pmCodecReplaces reports a library the bundle can stand in for, by its SONAME.
+func pmCodecReplaces(name string) bool {
+	base := strings.ToLower(filepath.Base(strings.TrimSpace(name)))
+	for _, p := range pmCodecPackages {
+		if strings.ToLower(p.name) == base {
+			return true
+		}
+	}
+	return false
+}
+
+// pmCodecFixText is the launch card's advice for a program stopped by a copy of
+// a library the bundle can replace with one built for this firmware's C library.
+// "" for a library it does not hold.
+func pmCodecFixText(name string) string {
+	base := filepath.Base(strings.TrimSpace(name))
+	for _, p := range pmCodecPackages {
+		if !strings.EqualFold(p.name, base) {
+			continue
+		}
+		if pmCodecInstalled(p) {
+			return "JukaHub has a copy of " + base + " that loads here: start the port again."
+		}
+		return "JukaHub can add a copy of " + base + " built for this firmware's C library (about 140 KB): connect to Wi-Fi and start the port again."
+	}
+	return ""
 }
 
 // pmCodecPathEnv adds dir last on env's LD_LIBRARY_PATH — PortMaster's own

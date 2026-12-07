@@ -357,7 +357,7 @@ static int funClose(void *cookie) {
 
 static void propCb(void *cookie, const char *name, const char *value, uint32_t serial) {
     (void)serial;
-    *(int *)cookie = streq(name, "ro.build.version.sdk") && streq(value, "28");
+    *(int *)cookie = streq(name, "ro.build.version.sdk") && streq(value, "33");
 }
 
 static void testLibc(void) {
@@ -374,8 +374,8 @@ static void testLibc(void) {
     check(fileno(STDOUT_F) == 1 && fileno(STDERR_F) == 2, "&__sF[n] maps to the host stdio streams");
     fputs("[bionic-test] ok: fputs through &__sF[2]\n", STDERR_F);
     check(sysconf(0x27) >= 4096 && sysconf(0x61) >= 1, "sysconf speaks bionic's _SC_PAGESIZE/_SC_NPROCESSORS_ONLN");
-    check(__system_property_get("ro.build.version.sdk", buf) == 2 && streq(buf, "28"),
-          "__system_property_get(ro.build.version.sdk) = 28");
+    check(__system_property_get("ro.build.version.sdk", buf) == 2 && streq(buf, "33"),
+          "__system_property_get(ro.build.version.sdk) = 33");
     check(__system_property_get("ro.product.model", buf) > 0 && streq(buf, "Smart Pro"), "ro.product.model");
     __system_property_read_callback(__system_property_find("ro.build.version.sdk"), propCb, &propOk);
     check(propOk, "__system_property_find + read_callback");

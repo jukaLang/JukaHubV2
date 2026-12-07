@@ -1574,7 +1574,7 @@ expect "the store never claims a license" "$WORK/jni.log" "[jnigame] store licen
 expect "the store reports itself unavailable to the game" "$WORK/jni.log" "[jnigame] native: store initialized=0 listener=0x5eed"
 expect "a posted Java callback reaches a registered native" "$WORK/jni.log" "[jnigame] native: image pick canceled, token 77"
 expect "no JNI check failed" "$WORK/jni.log" "[jnigame] onCreate done, 0 failure(s)"
-expect "android.os.Build describes the handheld" "$WORK/jni.log" "[jnigame] Build.MODEL=Smart Pro MANUFACTURER=TrimUI SDK_INT=28"
+expect "android.os.Build describes the handheld" "$WORK/jni.log" "[jnigame] Build.MODEL=Smart Pro MANUFACTURER=TrimUI SDK_INT=33"
 expect "exit prints the compatibility report" "$WORK/jni.log" "[androidrt][jni] report:"
 if [ "$(count_of "$WORK/jni.log" 'FindClass ("com/example/SmokeNoSuchClass") -> null')" = 1 ]; then
     pass "a class asked for twice is logged once"

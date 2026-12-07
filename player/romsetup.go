@@ -679,13 +679,14 @@ const artworkMissFile = ".missing-art.json"
 // matching changes: a title that was "not found" under the old lookup deserves
 // one more try instead of waiting out the artworkMissTTL window. 7: LaunchBox
 // (and ScreenScraper when signed in) answer for the thumbnail server's misses
-// (artwork_launchbox.go).
-const artworkMissVersion = 7
+// (artwork_launchbox.go). 8: a bare version ("2.0 EN") is no longer part of a
+// title, and a near name must not take another game in the series.
+const artworkMissVersion = 8
 
 // artworkVariantLimit caps how many names one ROM asks the thumbnail server
 // for. A library fetch walks every ROM, so a title that generates ten lookups
 // would multiply the whole job; eight covers the shapes the matcher builds
-// (exact, tags off, subtitle off, article off, then spelling guesses) without
+// (exact, tags off, bare version off, article off, then spelling guesses) without
 // turning a miss into a sweep. It only applies when the server gives no cover
 // list to match against (artwork_match.go).
 const artworkVariantLimit = 8
@@ -1017,8 +1018,10 @@ func artworkFetchOrder(roms []scannedROM, first string) []scannedROM {
 // ROM in the folder often does not:
 //
 //   - "(USA)", "(Rev 1)", "[!]" and friends are dump tags, not part of a title;
-//   - a reference title carries the subtitle ("Zelda II - The Adventure of
-//     Link") while a trimmed ROM name may only say "Zelda II";
+//   - a reference title carries a subtitle ("Zelda II - The Adventure of
+//     Link") while a trimmed ROM name may only say "Zelda II" (the alias
+//     table restores that one; a ROM's own subtitle is never cut, because
+//     that asks for the series' base game and its cover is another game);
 //   - a reference title may open with an article the local name drops, or the
 //     other way round;
 //   - the server writes & * / : ` < > ? \ | as "_" (artworkServerName).
@@ -1054,8 +1057,9 @@ func artworkTitleVariants(title string) []string {
 
 	tagged := stripArtworkTagGroups(base)
 	add(tagged)
-	add(artworkSubtitleCut(tagged))
-	add(artworkSubtitleCut(base))
+	// "Sindaco Chronicles 2.0 EN": the version is no part of the title.
+	add(artworkStripBareVersion(tagged))
+	add(artworkStripBareVersion(base))
 	// Articles last: dropping "The" is a bigger change to the name than
 	// dropping a dump tag, so it is asked for last.
 	for _, name := range append([]string(nil), spaced...) {
@@ -1128,7 +1132,7 @@ func artworkAliasFor(name string) (string, bool) {
 // artworkNormalizeTitle reduces a title to a comparable key: no dump tags, no
 // accents, lower case, and punctuation folded to spaces (apostrophes dropped).
 func artworkNormalizeTitle(s string) string {
-	s = stripArtworkTagGroups(s)
+	s = artworkStripBareVersion(stripArtworkTagGroups(s))
 	s = artworkFoldDiacritics(s)
 	var b strings.Builder
 	for _, r := range s {
@@ -1312,17 +1316,6 @@ func stripArtworkTagGroups(s string) string {
 		}
 	}
 	return strings.Join(strings.Fields(b.String()), " ")
-}
-
-// artworkSubtitleCut keeps the part before the first " - ", the separator the
-// reference sets use between a series name and its subtitle.
-func artworkSubtitleCut(s string) string {
-	if i := strings.Index(s, " - "); i > 0 {
-		if head := strings.TrimSpace(s[:i]); head != "" {
-			return head
-		}
-	}
-	return s
 }
 
 // trimArtworkArticle drops a leading "The", "A" or "An". A name that is only

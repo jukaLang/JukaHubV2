@@ -4,7 +4,7 @@ package main
 // getting it onto the card.
 //
 // The first fetcher only guessed names: the ROM's file name, then the same name
-// with its tags, subtitle or article dropped, each asked for in turn. The server
+// with its tags or article dropped, each asked for in turn. The server
 // names a cover after the No-Intro title ("Super Mario World (USA)",
 // "Legend of Zelda, The - A Link to the Past (USA)"), so most cards — ROMs
 // called "Super Mario World.sfc", "Pokemon Emerald (U).gba" or
@@ -18,9 +18,11 @@ package main
 // directory page, cached on the card for two weeks) and matches the ROM against
 // it: the exact name, then the title with tags, articles, "and"/"&",
 // punctuation and Roman numerals folded, then the same with spaces and filler
-// words ("version", "edition") dropped, then a title whose subtitle the ROM's
-// name left out when only one game carries it. When several releases share the
-// title, the ROM's own tags (region, disc, revision) pick the release; without
+// words ("version", "edition") dropped, then the alias table's known subtitle
+// ("Zelda II"). A near name is only taken when it is the same game: another
+// subtitle or another number is another game (artwork_closest.go). When
+// several releases share the title, the ROM's own tags (region, disc,
+// revision) pick the release; without
 // any, USA, World, Europe and Japan win in that order and betas or demos lose.
 // A title the list does not know gets one more chance through the game
 // database's CRC match (gmeta_dat.go) when that database is already on the card.
@@ -651,12 +653,10 @@ func (idx *artworkIndex) match(stem string) (string, bool) {
 	if cands := idx.loose[artworkLooseKey(tokens)]; len(cands) > 0 {
 		return idx.best(cands, tags), true
 	}
-	// "Zelda II" for "Zelda II - The Adventure of Link": only for a numbered
-	// title (a bare "Metroid" must not become "Metroid - Zero Mission"), and
-	// only when every cover with that head is the same game.
-	if cands := idx.head[key]; len(cands) > 0 && artworkNumbered(tokens) && idx.oneTitle(cands) {
-		return idx.best(cands, tags), true
-	}
+	// No head step: "Final Fantasy 7" must not become "Final Fantasy 7 -
+	// Remake" or "Mario Kart 8" "Mario Kart 8 - Deluxe". A subtitle that
+	// really is the same game is handled by the alias table ("Zelda II"), not
+	// by guessing every subtitle after a numbered base title.
 	return "", false
 }
 
@@ -720,7 +720,7 @@ var artworkLooseDropWords = map[string]bool{"a": true, "an": true, "version": tr
 // gone and Roman numerals II–XX (not the one-letter V and X) written as
 // numbers.
 func artworkMatchTokens(name string) []string {
-	s := strings.ToLower(artworkFoldDiacritics(stripArtworkTagGroups(name)))
+	s := strings.ToLower(artworkFoldDiacritics(artworkStripBareVersion(stripArtworkTagGroups(name))))
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s {
@@ -748,6 +748,62 @@ func artworkMatchTokens(name string) []string {
 		out = append(out, w)
 	}
 	return out
+}
+
+// artworkBareVersionLanguages are the language codes a scene release puts
+// after a bare version ("Sindaco Chronicles 2.0 EN"). Only read after a
+// version word, so a title ending in "It" is left alone.
+var artworkBareVersionLanguages = map[string]bool{
+	"en": true, "eng": true, "us": true, "usa": true, "eu": true, "eur": true,
+	"jp": true, "jpn": true, "fr": true, "fra": true, "de": true, "deu": true,
+	"es": true, "spa": true, "it": true, "ita": true, "nl": true, "nld": true,
+	"pt": true, "por": true, "br": true, "ru": true, "rus": true, "pl": true,
+	"pol": true, "cn": true, "zh": true, "chn": true, "ko": true, "kr": true,
+	"kor": true, "sv": true, "swe": true, "no": true, "nor": true, "da": true,
+	"dan": true, "fi": true, "fin": true, "tr": true, "tur": true, "ar": true,
+	"ara": true, "he": true, "heb": true, "hi": true, "hin": true, "id": true,
+	"ind": true, "th": true, "tha": true, "vi": true, "vie": true, "cs": true,
+	"ces": true, "hu": true, "hun": true, "ro": true, "ron": true, "el": true,
+	"ell": true, "uk": true, "ukr": true,
+}
+
+// artworkStripBareVersion removes a version written outside parentheses from
+// the end of a name: "Sindaco Chronicles 2.0 EN", "Game v1.0.3". A title's own
+// number ("Grand Theft Auto 2", "Final Fantasy 7") has no dot in it and stays.
+func artworkStripBareVersion(name string) string {
+	fields := strings.Fields(name)
+	if len(fields) < 2 {
+		return name
+	}
+	langs := 0
+	for langs < 2 && len(fields)-langs-1 >= 0 && artworkBareVersionLanguages[strings.ToLower(fields[len(fields)-langs-1])] {
+		langs++
+	}
+	v := len(fields) - langs - 1
+	if v <= 0 || !artworkBareVersionWord(fields[v]) {
+		return name
+	}
+	return strings.Join(fields[:v], " ")
+}
+
+// artworkBareVersionWord reports a version token: digits with at least one
+// dot, optionally a leading "v" ("2.0", "v1.0.3").
+func artworkBareVersionWord(w string) bool {
+	w = strings.ToLower(strings.TrimPrefix(w, "v"))
+	if !strings.Contains(w, ".") || strings.HasPrefix(w, ".") || strings.HasSuffix(w, ".") {
+		return false
+	}
+	digits := 0
+	for _, r := range w {
+		switch {
+		case r >= '0' && r <= '9':
+			digits++
+		case r == '.':
+		default:
+			return false
+		}
+	}
+	return digits > 0
 }
 
 // artworkLooseKey is the tokens without the loose drop words and without

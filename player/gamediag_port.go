@@ -396,6 +396,24 @@ func portRuntimeRenamesExplained(script string) bool {
 	return true
 }
 
+// gameDiagPortGlibcAdvice is the last sentence of the "newer C library" card.
+// For a library JukaHub's LÖVE bundle can replace, a build that cannot load
+// here is not a dead end (JH-8XVDH2: CrossMix's libmodplug.so.1 needs
+// GLIBC_2.38 and stopped Doom Engines, though a compatible copy is at hand):
+// the card then says how the port gets one instead of telling the player to
+// find another port or firmware. supplied says JukaHub's bundle applies to
+// this device; hasC says the gap is the C library itself, not C++.
+func gameDiagPortGlibcAdvice(name string, hasC, supplied bool) string {
+	const deadEnd = "This build cannot load here — look for an update of the port, or a firmware with newer libraries."
+	if !hasC || !supplied || !pmCodecReplaces(name) {
+		return deadEnd
+	}
+	if fix := pmCodecFixText(name); fix != "" {
+		return fix
+	}
+	return deadEnd
+}
+
 // gameDiagPortLogFindings sorts a port's output (and JukaHub's launch notes)
 // into the causes listed at the top of this file. It returns the issues, the
 // surest first and at most gameDiagPortIssueMax, the output lines that show
@@ -644,7 +662,7 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 				detail += "; this firmware has " + host
 			}
 		}
-		add(gameDiagSure, title, detail+". This build cannot load here — look for an update of the port, or a firmware with newer libraries.", glibc, nil)
+		add(gameDiagSure, title, detail+". "+gameDiagPortGlibcAdvice(glibcBy, hasC, pmRuntimeApplies()), glibc, nil)
 	}
 	if lib != "" {
 		// Where each library actually is, rather than a claim that it is
@@ -871,15 +889,17 @@ var gameDiagPortGameDataWords = []string{"missing", "not found", "no such", "cop
 // a message about the game's files and exits. Half-Life checks its data that
 // way, prints "Missing game files, see README for more info." on the screen
 // (which JukaHub's log never sees), sleeps five seconds and exits 1 — a Smart
-// Pro report (JH-AGE2UH) was told only that the firmware lacks lscpu. It
-// returns the missing file's path inside the port's folder, or "".
-func gameDiagPortNeededFile(script, dir string) string {
+// Pro report (JH-AGE2UH) was told only that the firmware lacks lscpu. GTA III
+// checks for a folder (`! -d "$GAMEDIR/data"`, JH-WACRN2), which the card has
+// to call a folder. It returns the missing path inside the port's folder and
+// whether the script wants a folder there (-d), or "", false.
+func gameDiagPortNeededFile(script, dir string) (missing string, isDir bool) {
 	if dir == "" {
-		return ""
+		return "", false
 	}
 	head, err := gameDiagReadHead(script)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	lines := strings.Split(strings.ReplaceAll(string(head), "\r\n", "\n"), "\n")
 	for i, line := range lines {
@@ -905,9 +925,9 @@ func gameDiagPortNeededFile(script, dir string) string {
 		if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
 			continue
 		}
-		return filepath.ToSlash(rel)
+		return filepath.ToSlash(rel), kind == "d"
 	}
-	return ""
+	return "", false
 }
 
 // gameDiagPortGuardStops reports whether an if block's own body prints a

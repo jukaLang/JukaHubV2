@@ -260,12 +260,16 @@ func coverPercent(withArt, total int) int {
 // firmware gives its launchers. Names are compared after normalisation, so
 // "mGBA" and "mgba" are the same candidate.
 var systemLauncherAliases = map[string][]string{
-	"NES":                  {"nes", "fc", "fceux", "fceumm", "famicom"},
-	"SNES":                 {"snes", "sfc", "snes9x", "bsnes"},
-	"Game Boy":             {"gb", "gameboy", "gambatte"},
-	"Game Boy Color":       {"gbc", "gameboycolor"},
-	"Game Boy Advance":     {"gba", "mgba"},
-	"Nintendo DS":          {"nds", "melonds", "drastic", "desmume"},
+	"NES":              {"nes", "fc", "fceux", "fceumm", "famicom"},
+	"SNES":             {"snes", "sfc", "snes9x", "bsnes"},
+	"Game Boy":         {"gb", "gameboy", "gambatte"},
+	"Game Boy Color":   {"gbc", "gameboycolor"},
+	"Game Boy Advance": {"gba", "mgba"},
+	"Nintendo DS":      {"nds", "melonds", "drastic", "desmume"},
+	// The 3DS is desktop-only unless Azahar's libretro core is on the card
+	// (azahar_handheld.go): the aliases are the two 3DS cores' names, so an
+	// installed core is found for the shelf's games.
+	"Nintendo 3DS":         {"3ds", "n3ds", "azahar", "citra"},
 	"Nintendo 64":          {"n64", "mupen64plus", "mupen64"},
 	"Mega Drive":           {"md", "megadrive", "genesis", "genesisplusgx"},
 	"Saturn":               {"sat", "saturn", "yabause", "kronos", "beetlesaturn"},
@@ -778,6 +782,50 @@ func launchLibraryGame(game libraryGame, launcher string) error {
 	return launchLibraryFailed(rec, err)
 }
 
+// gameLaunchPrepareAll is the list of one-launch writers a start runs before
+// the emulator is spawned, in order: the RetroArch config the game is about to
+// read, then the per-game switches. launchLibraryGameRun calls it, and a test
+// that wants the real sequence calls it too rather than copying the list.
+func gameLaunchPrepareAll(launcher string, game libraryGame) {
+	shaderSpeedCancel()
+	prepareSavestateResume(launcher, game.System)
+	// The previous auto save, and the in-game menu's save slots (savestate_resume.go).
+	prepareGameMenuStates(launcher, game.Path)
+	prepareRetroTransport(launcher, game.Path, game.System)
+	// A multi-disc game's start disc, and its discs for the in-game menu (discpage.go).
+	prepareDiscStart(launcher, game)
+	// The in-game OSD is the emulator's, so its preset is written to the same
+	// config just before the launch, beside the save-state switches.
+	prepareOSDPreset(launcher)
+	prepareRecordings(launcher)
+	// Spatial audio in games: the DSP preset for this launch (spatial_games.go).
+	prepareSpatialAudio(launcher)
+	// The picture mode (sharp, smooth, scanlines…) for this launch (videofilter.go).
+	if prepareVideoFilter(launcher, game.Path) {
+		prepareShaderSpeedCheck(launcher, game.Path)
+	}
+	// No look: a PS2 or GameCube start still gets a command-port reading of its
+	// own, for the frameskip its next launch may need (frameskip_auto.go).
+	prepareFrameskipProbe(launcher, game)
+	// A core started directly that never ran here gets the handheld's speed
+	// settings for N64, Dreamcast and PSP (emuchoices.go).
+	emuCoreChoiceSeedOptions(launcher, game)
+	// Emulation settings for this launch: audio quality, latency, overlay,
+	// rumble strength, arcade rotation, PAL (ratuning.go).
+	prepareRATuning(launcher, game)
+	// Per-game performance profile: governor and vsync for this launch.
+	preparePerfProfile(launcher, game.Path)
+	// The cheats switched on for this game in its options sheet (cheats.go).
+	prepareCheats(launcher, game)
+	// Buttons and turbo for this launch, and the in-game menu's cheat list (racontrols.go).
+	prepareGameControls(launcher, game)
+	// The one-launch settings of the features that register for it: shelves,
+	// control layouts, Game Lab (gamelaunch_hooks.go).
+	gameLaunchRunPrepares(launcher, game)
+	// Save-state screenshots for the game switcher (gameswitcher.go).
+	prepareGameSwitcher(launcher, game)
+}
+
 // launchLibraryGameRun is launchLibraryGame's launch; launchAttempt is its
 // record. An answer that is not a failure — a gate holding the launch, a time
 // limit, "one moment", a console this device does not run — is marked as a
@@ -877,10 +925,22 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	if deferred, err := ps2PrepareLibraryLaunch(game, launcher); err != nil || deferred {
 		return err
 	}
+	// The emulator the loader picks names a core file that is not on the card,
+	// and another emulator the same folder lists has one that is there: start
+	// that one rather than dying in RetroArch's own menu (emucore_target.go).
+	// The record names the swap, so the card and the report say why the game did
+	// not run the emulator the loader chose. It is resolved before the glibc
+	// plan, so the plan wraps the emulator that really starts.
+	launcher = launchCoreFallback(game, launcher)
+	// A CrossMix stub names no emulator itself: follow the card's loader to the
+	// script it will run (gamediag_loader.go), so the one-launch prep and the
+	// glibc plan are for the RetroArch this launch really starts. The stub stays
+	// the program JukaHub runs, as the firmware runs it.
+	prepLauncher := gameLaunchPrepLauncher(launcher, game.Path)
 	// A core that needs a newer glibc than the firmware's starts RetroArch on
 	// JukaHub's private one (ra_glibc.go); when that is not installed yet, it is
 	// fetched first and the launch runs again from the main loop.
-	ragPlan, ragDeferred := raGlibcPrepareLibraryLaunch(game, launcher)
+	ragPlan, ragDeferred := raGlibcPrepareLibraryLaunch(game, prepLauncher)
 	if ragDeferred {
 		return nil
 	}
@@ -914,58 +974,22 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	// Faster game starts (faststart.go): the RetroArch settings below are
 	// written as they come and synced once, just before the game starts
 	// (racfgscope.go), and the card reads ahead for the game's first seconds.
-	defer fastStartPrepare(game, launcher)()
+	defer fastStartPrepare(game, prepLauncher)()
 	// DraStic, Flycast and Mednafen save a state as they quit only when their
 	// own option is on; turn it on for this launch and put it back after the
 	// game (standalonesave.go).
-	prepareStandaloneSaveOnExit(launcher, nil)
+	prepareStandaloneSaveOnExit(prepLauncher, nil)
 	// A RetroArch launcher gets the two cfg switches that make the next boot
 	// continue from the auto state, plus the folder its own record toggle
 	// writes captures to, so the Recordings screen can list them. Standalone
 	// emulators are left alone.
-	shaderSpeedCancel()
-	prepareSavestateResume(launcher, game.System)
-	// The previous auto save, and the in-game menu's save slots (savestate_resume.go).
-	prepareGameMenuStates(launcher, game.Path)
-	prepareRetroTransport(launcher, game.Path, game.System)
-	// A multi-disc game's start disc, and its discs for the in-game menu (discpage.go).
-	prepareDiscStart(launcher, game)
-	// The in-game OSD is the emulator's, so its preset is written to the same
-	// config just before the launch, beside the save-state switches.
-	prepareOSDPreset(launcher)
-	prepareRecordings(launcher)
-	// Spatial audio in games: the DSP preset for this launch (spatial_games.go).
-	prepareSpatialAudio(launcher)
-	// The picture mode (sharp, smooth, scanlines…) for this launch (videofilter.go).
-	if prepareVideoFilter(launcher, game.Path) {
-		prepareShaderSpeedCheck(launcher, game.Path)
-	}
-	// No look: a PS2 or GameCube start still gets a command-port reading of its
-	// own, for the frameskip its next launch may need (frameskip_auto.go).
-	prepareFrameskipProbe(launcher, game)
-	// A core started directly that never ran here gets the handheld's speed
-	// settings for N64, Dreamcast and PSP (emuchoices.go).
-	emuCoreChoiceSeedOptions(launcher, game)
-	// Emulation settings for this launch: audio quality, latency, overlay,
-	// rumble strength, arcade rotation, PAL (ratuning.go).
-	prepareRATuning(launcher, game)
-	// Per-game performance profile: governor and vsync for this launch.
-	preparePerfProfile(launcher, game.Path)
-	// The cheats switched on for this game in its options sheet (cheats.go).
-	prepareCheats(launcher, game)
-	// Buttons and turbo for this launch, and the in-game menu's cheat list (racontrols.go).
-	prepareGameControls(launcher, game)
-	// The one-launch settings of the features that register for it: shelves,
-	// control layouts, Game Lab (gamelaunch_hooks.go).
-	gameLaunchRunPrepares(launcher, game)
-	// Save-state screenshots for the game switcher (gameswitcher.go).
-	prepareGameSwitcher(launcher, game)
+	gameLaunchPrepareAll(prepLauncher, game)
 	// RetroArch's log for this launch, read if the game quits at once (gamediag.go).
 	diag := prepareGameDiag(game, launcher)
 	// Which core build the game is about to run, where it came from and the
 	// GPU library it links, for the device log (corebuilds_probation.go).
-	if retroArchLauncher(launcher) {
-		go coreLaunchNote(launcher, game.System)
+	if retroArchLauncher(prepLauncher) {
+		go coreLaunchNote(prepLauncher, game.System)
 	}
 	// Per-game options are read here, at launch time, so an edit made in the
 	// options sheet applies to the very next start without a rescan.
@@ -992,7 +1016,7 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	// RetroArch cannot extract archives whose entry names are not ASCII. The
 	// helper extracts only those ZIPs, records the cleanup on the launch
 	// record, and always returns a path we can hand to the emulator.
-	romArg, romCleanup := romArgForLaunch(game.Path, rec)
+	romArg, romCleanup := romArgForLaunch(game.Path, game.System, rec)
 	abortROM := func() {
 		romCleanup()
 		if rec != nil {

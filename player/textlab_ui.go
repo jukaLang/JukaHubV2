@@ -88,7 +88,7 @@ func textLabCurrent() textLabSummary {
 	}
 	c := textLabCount(textLabUI.text)
 	s := textLabSummary{counts: c, empty: textLabUI.text == ""}
-	s.preview = "No text yet — press A to type, Y to paste"
+	s.preview = hintSentence2("No text yet — press %s to type, %s to paste", "A", "Type", "Y", "Paste")
 	if textLabUI.text != "" {
 		first := textLabUI.text
 		if i := strings.IndexByte(first, '\n'); i >= 0 {
@@ -136,7 +136,7 @@ func textLabHubValue() (string, bool) {
 
 func textLabRender(renderer *sdl.Renderer, config *Config) {
 	summary := textLabCurrent()
-	header := tbxHeader("Text lab", "Format, transform, hash and generate — works offline", "code", summary.status, ColorTextAccent())
+	header := tbxHeader("Text lab", "Format, encode, hash and generate — works offline", "code", summary.status, ColorTextAccent())
 	fonts, ok := tbxLoadFonts(config)
 	if !ok {
 		return
@@ -350,6 +350,11 @@ func textLabSheetBody(op textLabOp, out string) string {
 	return out
 }
 
+// textLabResultOverCap reports whether a result is longer than the text the
+// screen can hold. The subtitle and the buttons both read it, so the sheet's
+// sentence and whether it offers Use as input cannot disagree.
+func textLabResultOverCap(out string) bool { return textLabCount(out).chars > textLabMaxRunes }
+
 // textLabSheetSubtitle is the one line under the result's title.
 func textLabSheetSubtitle(op textLabOp, out string) string {
 	if op.id == textLabHashOpID {
@@ -359,8 +364,15 @@ func textLabSheetSubtitle(op textLabOp, out string) string {
 	if op.kind == textLabGenerates {
 		return pluralizeCount(c.chars, "character", "characters")
 	}
-	return pluralizeCount(c.chars, "character", "characters") + " · " +
+	line := pluralizeCount(c.chars, "character", "characters") + " · " +
 		pluralizeCount(c.lines, "line", "lines")
+	if textLabResultOverCap(out) {
+		// The encode rows are the first that can grow a text past the cap:
+		// say why the sheet has no Use as input instead of letting the cut
+		// happen silently on the next row.
+		line += " · over the text limit, so not usable as input"
+	}
+	return line
 }
 
 // textLabShowResult opens the result sheet.
@@ -384,6 +396,17 @@ func textLabShowResult(config *Config, op textLabOp, out string) {
 			tbxSheetButton{label: "Copy", primary: true, run: func() { textLabCopyText(out, "Copied") }},
 		)
 	default:
+		// Use as input caps at the text limit. A longer result would be cut
+		// there, and for these rows the cut is still valid-looking data (4,000
+		// Base64 characters decode to something), so the button is left out
+		// and the subtitle says why; Copy still takes the whole result.
+		overCap := textLabResultOverCap(out)
+		if overCap {
+			buttons = append(buttons,
+				tbxSheetButton{label: "Copy", primary: true, run: func() { textLabCopyText(out, "Copied") }},
+			)
+			break
+		}
 		buttons = append(buttons,
 			tbxSheetButton{label: "Use as input", run: func() {
 				cut := textLabSetText(out)

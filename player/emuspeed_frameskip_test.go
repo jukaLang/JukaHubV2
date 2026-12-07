@@ -1,14 +1,15 @@
 package main
 
 // emuspeed_frameskip_test.go pins the two "drop the work when the game falls
-// behind" settings: Dolphin's own VI Skip (dolphin_vi_skip — the player's, and
-// only the player's: no shipped level writes it, because on this chip every
-// frame is behind and the VI update it drops is one a boot sequence can wait on,
-// which is the intro-screen stop; see dolphin_speed.go) and ARMSX2's EE Cycle
-// Skip (armsx2_ee_cycle_skip — the core's nearest trade to a frameskip, since
-// ARMSX2 has no frame-skip option at all). Both default to the cores' own
-// "off", both are written for one launch only, and both rows are checked
-// through the real settings model and the real launch hooks.
+// behind" settings: Dolphin's own VI Skip (dolphin_vi_skip — every shipped
+// level writes it off, because on this chip every frame is behind and the VI
+// update it drops is one a boot sequence can wait on, which is the intro-screen
+// stop; the player's row On is merged afterwards and can still enable it for a
+// game that needs it; see dolphin_speed.go) and ARMSX2's EE Cycle Skip
+// (armsx2_ee_cycle_skip — the core's nearest trade to a frameskip, since ARMSX2
+// has no frame-skip option at all). Both default to the cores' own "off", both
+// are written for one launch only, and both rows are checked through the real
+// settings model and the real launch hooks.
 
 import (
 	"os"
@@ -112,8 +113,10 @@ func TestDolphinFrameskipOpts(t *testing.T) {
 		t.Fatalf("Off wrote %+v, want dolphin_vi_skip = disabled (always)", off)
 	}
 
-	// No shipped level carries Dolphin's VI Skip: Fastest used to, and that is
-	// the option that stopped games at their intro here.
+	// Every shipped level writes Dolphin's VI Skip off. Fastest used to turn
+	// it on, and that is the option that stopped games at their intro here; a
+	// level that merely omitted the key would leave an old enabled value in the
+	// core's options file.
 	viSkip := func(table []dolphinSpeedOpt) (string, int) {
 		val, n := "", 0
 		for _, o := range table {
@@ -124,13 +127,17 @@ func TestDolphinFrameskipOpts(t *testing.T) {
 		return val, n
 	}
 	for _, level := range []string{dolphinSpeedFast, dolphinSpeedFastest, dolphinSpeedExtreme} {
-		if val, n := viSkip(dolphinSpeedTable(level)); n != 0 {
-			t.Fatalf("%s carries %d VI Skip entries (%q); no shipped level may skip VI updates", dolphinSpeedLabel(level), n, val)
+		if val, n := viSkip(dolphinSpeedTable(level)); n != 1 || val != "disabled" {
+			t.Fatalf("%s carries %d VI Skip entries (%q), want one disabled", dolphinSpeedLabel(level), n, val)
 		}
 	}
 
 	// The player's choice replaces the level's entry rather than writing twice,
-	// so an Off really is off under Fastest.
+	// so On can still enable it and Off really is off under Fastest.
+	onMerged := dolphinSpeedMerge(dolphinSpeedTable(dolphinSpeedFastest), on)
+	if val, n := viSkip(onMerged); n != 1 || val != "enabled" {
+		t.Fatalf("On under Fastest gave %d entries (%q), want one enabled", n, val)
+	}
 	merged := dolphinSpeedMerge(dolphinSpeedTable(dolphinSpeedFastest), off)
 	if val, n := viSkip(merged); n != 1 || val != "disabled" {
 		t.Fatalf("Off under Fastest gave %d entries (%q), want one disabled", n, val)
@@ -140,9 +147,9 @@ func TestDolphinFrameskipOpts(t *testing.T) {
 		t.Fatalf("the options text holds more than one VI Skip line:\n%s", text)
 	}
 
-	// Automatic writes no VI Skip at all: Dolphin's own off stands.
-	if val, n := viSkip(dolphinSpeedMerge(dolphinSpeedTable(dolphinSpeedFastest), nil)); n != 0 {
-		t.Fatalf("Automatic wrote VI Skip: %d entries (%q)", n, val)
+	// Automatic keeps the level's off: no measured frame rate turns it on.
+	if val, n := viSkip(dolphinSpeedMerge(dolphinSpeedTable(dolphinSpeedFastest), nil)); n != 1 || val != "disabled" {
+		t.Fatalf("Automatic wrote %d VI Skip entries (%q), want one disabled", n, val)
 	}
 }
 
@@ -358,7 +365,7 @@ func TestPS2CycleSkipAppliesAndRevertsAroundALaunch(t *testing.T) {
 	}
 }
 
-func TestPS2CycleSkipOffWritesNothing(t *testing.T) {
+func TestPS2CycleSkipOffWritesNoCycleSkip(t *testing.T) {
 	dir := raScopeTestSetup(t)
 	launcher, opt, _ := clockTestInstall(t)
 	clockTestHandheld(t, socA133P)
@@ -369,10 +376,23 @@ func TestPS2CycleSkipOffWritesNothing(t *testing.T) {
 
 	ps2CPUTradesPrepare(launcher, game)
 
-	if got := raScopeRead(t, opt); got != pre {
-		t.Fatalf("Off changed the file:\n%s", got)
+	// Off means no cycle skip. The launch is still Fastest on this chip, so the
+	// level's own CPU underclock is written (75%, see emuspeed_clock_test.go);
+	// what must not appear is an armsx2_ee_cycle_skip line.
+	applied := raScopeRead(t, opt)
+	if _, had := raConfigGet(applied, "armsx2_ee_cycle_skip"); had {
+		t.Fatalf("Off wrote a cycle skip:\n%s", applied)
 	}
-	if _, err := os.Stat(filepath.Join(dir, raScopeJournalName)); err == nil {
-		t.Error("Off wrote a launch journal")
+	if got, _ := raConfigGet(applied, "armsx2_ee_cycle_rate"); !raValueEqual(got, ps2EEClockFastest) {
+		t.Fatalf("the launch left armsx2_ee_cycle_rate = %q, want Fastest's %s", got, ps2EEClockFastest)
+	}
+	if _, err := os.Stat(filepath.Join(dir, raScopeJournalName)); err != nil {
+		t.Error("the launch wrote the clock but no launch journal")
+	}
+	if n := raScopeRestoreNow(t); n == 0 {
+		t.Fatal("the launch wrote the clock but the restore restored nothing")
+	}
+	if got := raScopeRead(t, opt); got != pre {
+		t.Fatalf("after the launch the file is\n%q\nwant its pre-launch bytes\n%q", got, pre)
 	}
 }

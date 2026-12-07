@@ -128,10 +128,13 @@ func TestPS2SpeedReachesTheOptionsFileTheCoreReads(t *testing.T) {
 			t.Errorf("the core's options hold %s = %q, want the level's %q", o.Key, got, o.Value)
 		}
 	}
-	// No row was chosen: the cycle hacks stay at ARMSX2's own values, so the
-	// core's "Cycle rate/skip is not at default" warning cannot appear.
-	if got, _ := raConfigGet(text, "armsx2_ee_cycle_rate"); got != "100%" {
-		t.Errorf("the EE clock reached the core as %q, want 100%%", got)
+	// No row was chosen, so the level chooses the CPU clock: Fastest on this
+	// chip runs the emulated EE at 75%. The cycle skip stays at ARMSX2's own
+	// value until a game measures below its rate, so the core's "Cycle
+	// rate/skip is not at default" warning is answered by the underclock row
+	// being Automatic, not by a hack the player did not ask for.
+	if got, _ := raConfigGet(text, "armsx2_ee_cycle_rate"); got != "75%" {
+		t.Errorf("the EE clock reached the core as %q, want Fastest's 75%%", got)
 	}
 	if got, _ := raConfigGet(text, "armsx2_ee_cycle_skip"); got != "disabled" {
 		t.Errorf("EE cycle skip reached the core as %q, want disabled", got)
@@ -152,7 +155,7 @@ func TestPS2SpeedReachesTheOptionsFileTheCoreReads(t *testing.T) {
 }
 
 // TestDolphinSpeedReachesTheOptionsFileTheCoreReads is the same for the
-// GameCube: the level's own table, with no VI Skip in it.
+// GameCube: the level's own table, with VI Skip written off.
 func TestDolphinSpeedReachesTheOptionsFileTheCoreReads(t *testing.T) {
 	raScopeTestSetup(t)
 	launcher, ps2Opt, dolphinOpt, raCfg := speedTestInstall(t)
@@ -169,6 +172,9 @@ func TestDolphinSpeedReachesTheOptionsFileTheCoreReads(t *testing.T) {
 	}
 	text := raScopeRead(t, dolphinOpt)
 	for _, o := range dolphinSpeedTable(dolphinSpeedFastest) {
+		if o.OnlyIfStale {
+			continue // written only where the options file still holds an old value
+		}
 		if got, _ := raConfigGet(text, o.Key); !raValueEqual(got, o.Value) {
 			t.Errorf("the core's options hold %s = %q, want the level's %q", o.Key, got, o.Value)
 		}
@@ -336,7 +342,7 @@ func TestPS2FirstLaunchMakesItsOptionsFile(t *testing.T) {
 
 // TestDolphinFirstLaunchMakesItsOptionsFile: the same first-launch case for
 // the GameCube, whose core options folder does not exist either. It is made
-// with the file, so the first game gets Fastest and VI Skip.
+// with the file, so the first game gets Fastest and VI Skip off.
 func TestDolphinFirstLaunchMakesItsOptionsFile(t *testing.T) {
 	dir := raScopeTestSetup(t)
 	launcher := filepath.Join(dir, "retroarch")
@@ -360,6 +366,9 @@ func TestDolphinFirstLaunchMakesItsOptionsFile(t *testing.T) {
 	}
 	text := raScopeRead(t, opt)
 	for _, o := range dolphinSpeedTable(dolphinSpeedFastest) {
+		if o.OnlyIfStale {
+			continue // written only where the options file still holds an old value
+		}
 		if got, _ := raConfigGet(text, o.Key); !raValueEqual(got, o.Value) {
 			t.Errorf("the first launch left %s = %q, want the level's %q", o.Key, got, o.Value)
 		}
@@ -382,21 +391,9 @@ func TestDolphinFirstLaunchMakesItsOptionsFile(t *testing.T) {
 // start are not here: they do not touch the emulator's settings for the card
 // these tests build.
 func productionLaunchSteps(launcher string, game libraryGame) {
-	prepareSavestateResume(launcher, game.System)
-	prepareGameMenuStates(launcher, game.Path)
-	prepareRetroTransport(launcher, game.Path, game.System)
-	prepareDiscStart(launcher, game)
-	prepareOSDPreset(launcher)
-	prepareRecordings(launcher)
-	prepareSpatialAudio(launcher)
-	prepareVideoFilter(launcher, game.Path)
-	emuCoreChoiceSeedOptions(launcher, game)
-	prepareRATuning(launcher, game)
-	preparePerfProfile(launcher, game.Path)
-	prepareCheats(launcher, game)
-	prepareGameControls(launcher, game)
-	gameLaunchRunPrepares(launcher, game)
-	prepareGameSwitcher(launcher, game)
+	// The production sequence itself, not a copy of it: launchLibraryGameRun
+	// calls this same function before it builds the command.
+	gameLaunchPrepareAll(launcher, game)
 }
 
 // TestPS2SpeedSurvivesTheWholeLaunchPath runs every production writer before
@@ -526,8 +523,8 @@ func TestDolphinSpeedSurvivesTheWholeLaunchPath(t *testing.T) {
 
 	text := raScopeRead(t, opt)
 	for _, o := range dolphinSpeedTable(dolphinSpeedFastest) {
-		if o.Key == "dolphin_vi_skip" || o.Key == "dolphin_efb_scale" {
-			continue // the player's own, below
+		if o.Key == "dolphin_vi_skip" || o.Key == "dolphin_efb_scale" || o.OnlyIfStale {
+			continue // the player's own, below, or written only over an old value
 		}
 		if got, _ := raConfigGet(text, o.Key); !raValueEqual(got, o.Value) {
 			t.Errorf("at the core's start %s = %q, want the level's %q", o.Key, got, o.Value)
