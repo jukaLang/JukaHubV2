@@ -19,6 +19,9 @@ fetching it safely and remembering what you installed.
 | `fzf` | Fuzzy-find a file, a game or a line in a long list | MIT |
 | `bat` | Show a config or a script with colours and line numbers | MIT / Apache-2.0 |
 | `zoxide` | Jump between folders it remembers you use | MIT |
+| `croc` | Send a ROM, a save or a clip to a PC or phone with one code | MIT |
+| `qrcp` | Send or receive a file by scanning a QR code with a phone | MIT |
+| `kopia` | Snapshot saves and folders to a cloud, SSH or local repository | Apache-2.0 |
 | `naabu` | Scan a host or a LAN range for open TCP ports | MIT |
 | `httpx` | Check which hosts answer HTTP, with status, title and server | MIT |
 | `dnsx` | Resolve names and walk DNS records for a host | MIT |

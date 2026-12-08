@@ -2193,8 +2193,9 @@ func setBuildSections() []setSection {
 				powerKeyMusicSettingsRow(),
 				// The Power tile and a held key power off without the card (power_options.go).
 				powerOffConfirmSettingsRow(),
-				// What the FN switch does: Travel lock (travellock.go), mute,
-				// lights off or airplane mode (fnswitch.go).
+				// What the FN switch does: the stock Fnkey setting's
+				// multi-selection — CPU performance, mute, lights off, airplane
+				// mode — plus Travel lock (fnswitch.go, travellock.go).
 				fnSwitchSettingsRow(),
 				// The GPU at full speed under heavy consoles (gpuboost.go).
 				gpuBoostSettingsRow(),

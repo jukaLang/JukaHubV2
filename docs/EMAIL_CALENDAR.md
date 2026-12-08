@@ -156,6 +156,16 @@ snippets, calendar events).
   images off until **I** (or the menu's **Show images**); **H** switches to the
   converted plain text. Links open in the Browser. Replies and new mail stay
   plain text; attachments can be saved.
+- **Pictures the message carries are shown.** A `multipart/related` part a
+  `cid:` reference names (a logo, a signature, a chart) is turned into a `data:`
+  URI before the engine draws the page, so it shows with remote images off and
+  nothing is fetched for it; the part is drawn in place and not listed as a
+  file. A `data:` URI the message already uses is handled the same way.
+- **An attachment that is a page or a picture opens in the reader.** An HTML
+  or XHTML attachment is sanitised and drawn as a page (its scripts removed), a
+  text file is drawn as preformatted text, and an image is drawn from its own
+  bytes; a type the engine cannot draw (a PDF, an archive) is refused with a
+  message rather than opened as garbage.
 - **No push.** Mail is checked on the interval above, and when you open Mail
   or press Sync now; there is no IMAP IDLE yet.
 - **Inbox first.** Mail lists the inbox of each account.

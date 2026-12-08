@@ -309,7 +309,8 @@ terminal, JukaLand, desktop keys) are in **[docs/CONTROLS.md](docs/CONTROLS.md)*
   makes UUIDs and passwords without a computer.
 - **Extend** — signed packages from a repository with rollback, plugins, and a
   Toolbox that installs `rclone`, `jq`, `ripgrep`, `fd`, `pandoc`, `age`, `yq`,
-  `fzf`, `bat` and `zoxide` on demand. [docs/PACKAGES.md](docs/PACKAGES.md) ·
+  `fzf`, `bat`, `zoxide`, `croc`, `qrcp` and `kopia` on demand.
+  [docs/PACKAGES.md](docs/PACKAGES.md) ·
   [Toolbox](#toolbox)
 
 <table>
@@ -518,7 +519,7 @@ limits; **Tools → Security & trust** shows the live state on the device.
 
 **Tools → Toolbox** installs popular command-line tools on demand and runs them
 with visible output: `rclone`, `jq`, `ripgrep`, `fd`, `pandoc`, `age`, `yq`,
-`fzf`, `bat` and `zoxide`. **A**
+`fzf`, `bat`, `zoxide`, `croc`, `qrcp` and `kopia`. **A**
 installs the first time and runs afterwards, **X** opens the keyboard for
 arguments, **Y** copies the installed path. Installed tools also work from
 Power tools → Script snippets, so one press can turn a tool into a button. The

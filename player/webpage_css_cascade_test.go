@@ -596,7 +596,9 @@ func TestWebCSSAcceptedPropertiesHaveCoverage(t *testing.T) {
 		"vertical-align", "visibility", "white-space", "width", "word-spacing", "z-index",
 		// Rendered since 2026-11-21: an inline <svg>'s root paint
 		// (webpage_svg.go) and translate() on positioned boxes.
-		"fill", "stroke", "transform",
+		// transform-origin places the point rotate/scale/skew turn about
+		// (webLayerOrigin).
+		"fill", "stroke", "transform", "transform-origin", "-webkit-transform-origin",
 		// Read since 2026-11-24 only as stacking contexts (webStackingProperty);
 		// their effects are in CSS_SUPPORT.md's not-rendered table.
 		"isolation", "filter", "backdrop-filter", "-webkit-backdrop-filter", "mix-blend-mode", "will-change",

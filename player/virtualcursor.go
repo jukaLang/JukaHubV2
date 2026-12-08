@@ -52,8 +52,9 @@ const (
 	vcursorKey = "virtualCursor"
 	// vcursorShowTilt is the calibrated right-stick tilt (0 inside the dead
 	// zone, 1 at the reach) that brings the pointer up: a deliberate move,
-	// never a stick resting a little off centre.
-	vcursorShowTilt = 0.25
+	// never a stick resting a little off centre. It is a fifth of the travel
+	// past the dead zone, so a light nudge shows the pointer on the first try.
+	vcursorShowTilt = 0.2
 	// vcursorActiveTilt is the tilt that counts as using the pointer (it keeps
 	// the idle hide away).
 	vcursorActiveTilt = 0.1
@@ -213,6 +214,24 @@ func vcursorResetAxes() {
 		vcursorPushButton(false)
 	}
 	stickCalDeviceChanged()
+}
+
+// axisDrivesPointer reports a stick axis that belongs to JukaHub's pointer:
+// the right stick (virtualcursor.go), and either stick in mouse mode
+// (vcursor_mode.go). Such an axis is the pointer's own input, so the screen's
+// wake must not swallow its first push: a held stick that only woke the panel
+// would otherwise never be seen, and the pointer would not come up at all.
+func axisDrivesPointer(axis uint8) bool {
+	if !vcursorEnabled(appConfig) && !vcursor.mode {
+		return false
+	}
+	switch axis {
+	case sdl.CONTROLLER_AXIS_RIGHTX, sdl.CONTROLLER_AXIS_RIGHTY:
+		return true
+	case sdl.CONTROLLER_AXIS_LEFTX, sdl.CONTROLLER_AXIS_LEFTY:
+		return vcursorModeLive(appConfig)
+	}
+	return false
 }
 
 // vcursorRightTilt is how far the right stick is tilted, calibrated (0
@@ -725,14 +744,20 @@ func vcursorBuildRuns(rows []string) []vcursorRun {
 var vcursorRects struct{ edge, fill []sdl.Rect }
 
 // vcursorRender draws the pointer on top of the finished frame, unless it is
-// dozing. The icon and its colours come from cursoricons.go: the idle icon
-// picked in Settings, or a hand while the pointer is over a control, in the
-// chosen colour. The fill turns blue while A is held so a press is visible.
+// dozing. An artwork pack picked in Settings draws first (cursorpack.go: the
+// arrow, the pointing hand, the hand's click frame); with no pack, the icon
+// and its colours come from cursoricons.go: the idle icon picked in Settings,
+// or a hand while the pointer is over a control, in the chosen colour. A press
+// never changes the pointer's colour: a pack's click frame carries its own
+// mark, and the bitmap hand keeps the colour the user chose.
 func vcursorRender(renderer *sdl.Renderer, config *Config) {
 	if !vcursor.active || vcursor.dozing || renderer == nil {
 		return
 	}
 	shape := cursorShownShape(config)
+	if cursorPackDraw(renderer, config, shape) {
+		return
+	}
 	spec := cursorShapeSpec(shape)
 	pal := cursorPaletteFor(config)
 	x0 := int32(math.Round(vcursor.x)) - spec.hotX*vcursorScale
@@ -750,10 +775,6 @@ func vcursorRender(renderer *sdl.Renderer, config *Config) {
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_NONE)
 	_ = renderer.SetDrawColor(pal.Edge.R, pal.Edge.G, pal.Edge.B, 255)
 	_ = renderer.FillRects(edge)
-	if vcursor.pressed {
-		_ = renderer.SetDrawColor(120, 190, 255, 255)
-	} else {
-		_ = renderer.SetDrawColor(pal.Fill.R, pal.Fill.G, pal.Fill.B, 255)
-	}
+	_ = renderer.SetDrawColor(pal.Fill.R, pal.Fill.G, pal.Fill.B, 255)
 	_ = renderer.FillRects(fill)
 }

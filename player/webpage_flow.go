@@ -4119,6 +4119,42 @@ func drawWebLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout *web
 		webPaintFill(r, rect.X+f.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, bg.Radius, bg.Color)
 	}
 	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+	// The element's own border and outline paint next: CSS paints a box's
+	// background and border, and only then its negative z-index children, so a
+	// `mix-blend-mode` child blends against the border as part of the group
+	// backdrop instead of being covered by it.
+	for _, bg := range f.Rects {
+		if bg.BackgroundFill || bg.Shadow {
+			// The block colour and the box shadow are already in
+			// f.Backgrounds, where layers stack in CSS order; painting them
+			// here again would double a translucent fill.
+			continue
+		}
+		_ = r.SetDrawBlendMode(webBlendModeForBoxID(doc, bg.BoxID))
+		y := top + bg.Rect.Y
+		if y+bg.Rect.H <= rect.Y || y >= rect.Y+rect.H {
+			continue
+		}
+		if bg.Stroke {
+			thickness := bg.Thickness
+			if thickness < 1 {
+				thickness = 1
+			}
+			webPaintStroke(r, rect.X+f.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, webRectCorner(bg, 3), thickness, bg.Color)
+			continue
+		}
+		if bg.HasGradient {
+			drawWebGradient(r, sdl.Rect{X: rect.X + f.X + bg.Rect.X, Y: y, W: bg.Rect.W, H: bg.Rect.H}, webRectCorner(bg, 2), bg.Gradient)
+			continue
+		}
+		webPaintFill(r, rect.X+f.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, webRectCorner(bg, 2), bg.Color)
+	}
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+	// Negative z-index children of a painted context are stacked inside it:
+	// over its background and borders, under its content (webPaintNestedLayers).
+	if !sticky {
+		webPaintNestedLayers(r, config, doc, layout, rect, f, top)
+	}
 	for _, im := range f.Images {
 		if im.Invisible {
 			continue
@@ -4148,33 +4184,6 @@ func drawWebLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout *web
 		}
 		drawWebVideo(r, config, doc, v, rect.X+f.X+v.Rect.X, y)
 	}
-	for _, bg := range f.Rects {
-		if bg.BackgroundFill || bg.Shadow {
-			// The block colour and the box shadow are already in
-			// f.Backgrounds, where layers stack in CSS order; painting them
-			// here again would double a translucent fill.
-			continue
-		}
-		_ = r.SetDrawBlendMode(webBlendModeForBoxID(doc, bg.BoxID))
-		y := top + bg.Rect.Y
-		if y+bg.Rect.H <= rect.Y || y >= rect.Y+rect.H {
-			continue
-		}
-		if bg.Stroke {
-			thickness := bg.Thickness
-			if thickness < 1 {
-				thickness = 1
-			}
-			webPaintStroke(r, rect.X+f.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, webRectCorner(bg, 3), thickness, bg.Color)
-			continue
-		}
-		if bg.HasGradient {
-			drawWebGradient(r, sdl.Rect{X: rect.X + f.X + bg.Rect.X, Y: y, W: bg.Rect.W, H: bg.Rect.H}, webRectCorner(bg, 2), bg.Gradient)
-			continue
-		}
-		webPaintFill(r, rect.X+f.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, webRectCorner(bg, 2), bg.Color)
-	}
-	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	// The rows are drawn the way the page draws its own (webpage_paintfast.go):
 	// joined stretches with their chips, shadows and decorations. A layer's
 	// run clips are in its own coordinates.

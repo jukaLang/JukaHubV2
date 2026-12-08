@@ -52,6 +52,11 @@ public class MainActivity extends Activity implements View.OnClickListener {
     public static float plainLabelSize;  /* TextAppearance.Small's 14sp            */
     public static int plainInputColor;  /* ?editTextColor, the platform default   */
     public static int tapColor;      /* the theme's colour, ahead of it       */
+    public static int permCalls;     /* onRequestPermissionsResult ran        */
+    public static int permCode;      /* its request code, 7                   */
+    public static int permCount;     /* how many permissions came back        */
+    public static int permGrant;     /* grantResults[0]: 0 = GRANTED          */
+    public static int permCamera;    /* grantResults[1]: -1 = DENIED          */
 
     private static TextView label;
     private static Button button;
@@ -105,6 +110,20 @@ public class MainActivity extends Activity implements View.OnClickListener {
         frameworkOverride = (TextView) findViewById(R.id.frameworkOverride);
         frameworkStyled = (TextView) findViewById(R.id.frameworkStyled);
         button.setOnClickListener(this);
+        /* A first-run permission gate, the way a file app asks for storage:
+         * the runtime answers it in onRequestPermissionsResult instead of the
+         * app waiting on a screen that never comes back. */
+        requestPermissions(new String[] { "android.permission.READ_MEDIA_IMAGES",
+                                          "android.permission.CAMERA" }, 7);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        permCalls = permCalls + 1;
+        permCode = code;
+        permCount = permissions != null ? permissions.length : -1;
+        permGrant = results != null && results.length > 0 ? results[0] : -2;
+        permCamera = results != null && results.length > 1 ? results[1] : 2;
     }
 
     @Override

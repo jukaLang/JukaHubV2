@@ -46,6 +46,12 @@ var allowedToolRepos = map[string]bool{
 	"junegunn/fzf":       true,
 	"sharkdp/bat":        true,
 	"ajeetdsouza/zoxide": true,
+	// File transfer and backups for the card (toolbox.go): a code or a QR
+	// moves a file to or from a PC or phone, and kopia snapshots the saves
+	// that cannot be downloaded again.
+	"schollz/croc":         true,
+	"claudiodangelis/qrcp": true,
+	"kopia/kopia":          true,
 	// Network scanners (Toolbox → naabu, httpx, dnsx) and the Audit toolkit's
 	// Nuclei. Same trust rule as the rest, plus the release's own checksum list
 	// when it publishes one (toolboxVerifyDownload). Their runs also sit behind

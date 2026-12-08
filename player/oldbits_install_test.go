@@ -138,6 +138,162 @@ func TestOldBitsHubProgramDir(t *testing.T) {
 	}
 }
 
+func writeOldBitsInstallFile(t *testing.T, path, body string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sameOldBitsPath reports whether two paths name the same file or folder. On a
+// case-insensitive host (Windows) Roms/Ports and Roms/PORTS are one folder, so
+// comparing the spelled path would fail although the device's choice is right.
+func sameOldBitsPath(got, want string) bool {
+	g, err := os.Stat(got)
+	if err != nil {
+		return false
+	}
+	w, err := os.Stat(want)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(g, w)
+}
+
+// A CrossMix/TrimUI card keeps the menu script in Roms/PORTS and the program
+// folder in Data/ports. The launcher itself looks there, so JukaHub must too:
+// it used to find no program and refuse a working Hub as "incomplete".
+func TestOldBitsHubSplitLayoutFindsTheProgram(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	card := portMasterSDRoot
+
+	script := filepath.Join(card, "Roms", "PORTS", oldBitsHubScriptName)
+	program := filepath.Join(card, "Data", "ports", "oldbits-hub")
+	writeOldBitsInstallFile(t, script, "#!/bin/bash\n", 0o755)
+	writeOldBitsInstallFile(t, filepath.Join(program, "lbhub"), "\x7fELF", 0o755)
+	writeOldBitsInstallFile(t, filepath.Join(program, "lib", "libSDL2-2.0.so.0"), "x", 0o644)
+
+	if got := oldBitsHubProgramDir(script); got != program {
+		t.Fatalf("oldBitsHubProgramDir = %q, want %q", got, program)
+	}
+	if err := oldBitsPreflight(script); err != nil {
+		t.Fatalf("preflight: %v", err)
+	}
+	if got := oldBitsPortScript(); !sameOldBitsPath(got, script) {
+		t.Fatalf("oldBitsPortScript = %q, want the menu script %q", got, script)
+	}
+}
+
+// The first press on a split-layout Hub must be accepted as installed: no
+// catalogue read, no download, just the launcher's path.
+func TestOldBitsEnsureInstalledAcceptsASplitLayout(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	card := portMasterSDRoot
+
+	script := filepath.Join(card, "Roms", "PORTS", oldBitsHubScriptName)
+	program := filepath.Join(card, "Data", "ports", "oldbits-hub")
+	writeOldBitsInstallFile(t, script, "#!/bin/bash\n", 0o755)
+	writeOldBitsInstallFile(t, filepath.Join(program, "lbhub"), "\x7fELF", 0o755)
+	writeOldBitsInstallFile(t, filepath.Join(program, "lib", "libSDL2-2.0.so.0"), "x", 0o644)
+
+	got, err := oldBitsEnsureInstalled(nil)
+	if err != nil {
+		t.Fatalf("oldBitsEnsureInstalled: %v", err)
+	}
+	if !sameOldBitsPath(got, script) {
+		t.Fatalf("oldBitsEnsureInstalled = %q, want %q", got, script)
+	}
+}
+
+// A bare launcher left in an earlier ports folder must not shadow a complete
+// one: the complete Hub is the row that starts.
+func TestOldBitsPortScriptSkipsABareLeftover(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	card := portMasterSDRoot
+
+	writeOldBitsInstallFile(t, filepath.Join(card, "Ports", oldBitsHubScriptName), "#!/bin/bash\n", 0o755)
+	script := filepath.Join(card, "Roms", "PORTS", oldBitsHubScriptName)
+	writeOldBitsInstallFile(t, script, "#!/bin/bash\n", 0o755)
+	writeOldBitsInstallFile(t, filepath.Join(card, "Roms", "PORTS", "oldbits-hub", "lbhub"), "\x7fELF", 0o755)
+
+	if got := oldBitsPortScript(); !sameOldBitsPath(got, script) {
+		t.Fatalf("oldBitsPortScript = %q, want the complete launcher %q", got, script)
+	}
+}
+
+// Two complete copies are distinguished by where the Hub's games folder is:
+// the Hub keeps games beside the menu folder that started it, so that copy is
+// the one the player's installed games belong to.
+func TestOldBitsPortScriptFollowsTheGamesFolder(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	card := portMasterSDRoot
+
+	roms := filepath.Join(card, "Roms", "PORTS")
+	for _, dir := range []string{filepath.Join(card, "Ports"), roms} {
+		writeOldBitsInstallFile(t, filepath.Join(dir, oldBitsHubScriptName), "#!/bin/bash\n", 0o755)
+		writeOldBitsInstallFile(t, filepath.Join(dir, "oldbits-hub", "lbhub"), "\x7fELF", 0o755)
+	}
+	if err := os.MkdirAll(filepath.Join(card, "Roms", "oldbits", "gh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := oldBitsPortScript(); !sameOldBitsPath(got, filepath.Join(roms, oldBitsHubScriptName)) {
+		t.Fatalf("oldBitsPortScript = %q, want the launcher whose games folder exists", got)
+	}
+}
+
+// On a TrimUI a fresh install goes under Roms, where the firmware's Ports menu
+// reads launchers (the route the Hub is known to start on), even when a
+// top-level Ports exists.
+func TestOldBitsInstallRootOnTrimUI(t *testing.T) {
+	card := t.TempDir()
+	for _, dir := range []string{"Ports", filepath.Join("Roms", "PORTS")} {
+		if err := os.MkdirAll(filepath.Join(card, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := oldBitsInstallRootIn(card, true); !sameOldBitsPath(got, filepath.Join(card, "Roms", "PORTS")) {
+		t.Fatalf("TrimUI install root = %q, want Roms/PORTS", got)
+	}
+
+	older := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(older, "Roms", "Ports"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := oldBitsInstallRootIn(older, true); !sameOldBitsPath(got, filepath.Join(older, "Roms", "Ports")) {
+		t.Fatalf("TrimUI install root = %q, want Roms/Ports", got)
+	}
+
+	empty := t.TempDir()
+	if got := oldBitsInstallRootIn(empty, true); got != filepath.Join(empty, "Roms", "PORTS") {
+		t.Fatalf("TrimUI install root = %q, want a new Roms/PORTS", got)
+	}
+}
+
+// Elsewhere the first ports folder that exists is kept, as before.
+func TestOldBitsInstallRootKeepsTheFirstExistingFolderElsewhere(t *testing.T) {
+	card := t.TempDir()
+	ports := filepath.Join(card, "Ports")
+	for _, dir := range []string{"Ports", filepath.Join("Roms", "PORTS")} {
+		if err := os.MkdirAll(filepath.Join(card, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := oldBitsInstallRootIn(card, false); got != ports {
+		t.Fatalf("install root = %q, want %q", got, ports)
+	}
+}
+
 func TestOldBitsConsoleStartsAsAPort(t *testing.T) {
 	if got := resolveGameLauncher(oldBitsLibrarySystem); got != portsLibraryLauncher {
 		t.Fatalf("resolveGameLauncher(%q) = %q, want the port launcher %q", oldBitsLibrarySystem, got, portsLibraryLauncher)

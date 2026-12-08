@@ -22,6 +22,7 @@ package main
 
 import (
 	"context"
+	"html"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -68,6 +69,31 @@ type mailMenuItem struct {
 	raw bool
 }
 
+// mailHTMLView is the browser engine's parsed and laid-out copy of one HTML
+// source, kept between frames so scrolling costs only paint. key names the
+// source (the message body, or attachment name and type), so a new source is
+// parsed even when the width happens to match.
+type mailHTMLView struct {
+	key     string
+	doc     *webDocument
+	layout  *webLayout
+	width   int32
+	body    sdl.Rect
+	headerH int32
+}
+
+// mailAttachView is an attachment open in the reader. kind is "html", "image"
+// or "text"; raw is the HTML an .html attachment was decoded from, kept so
+// Show images can sanitise it again without re-reading the message.
+type mailAttachView struct {
+	name string
+	typ  string
+	size int
+	kind string
+	raw  string
+	html string
+}
+
 // mailUI is the screen's state. Main thread only.
 var mailUI struct {
 	visit tbxVisit
@@ -101,13 +127,12 @@ var mailUI struct {
 	readWrap   tbxWrapCache
 	readHTML   bool
 	showImages bool
-	// htmlDoc and htmlLayout are the browser engine's view of the current
-	// HTML body: parsed and laid out once per width, then drawn each frame.
-	htmlDoc     *webDocument
-	htmlLayout  *webLayout
-	htmlWidth   int32
-	htmlBody    sdl.Rect
-	htmlHeaderH int32
+	// htmlView is the browser engine's view of the current HTML body and
+	// attachView its view of an attachment opened from the menu: each parsed
+	// and laid out once per width, then drawn each frame.
+	htmlView   mailHTMLView
+	attach     *mailAttachView
+	attachView mailHTMLView
 
 	compose mailCompose
 
@@ -206,10 +231,10 @@ func (mailScene) handleKey(e *sdl.KeyboardEvent, c *Config) bool {
 		case sym == sdl.K_r && mailUI.view == mailViewRead:
 			mailReplyOpen(c, false)
 			return true
-		case sym == sdl.K_h && mailUI.view == mailViewRead && mailHTMLAvailable():
+		case sym == sdl.K_h && mailUI.view == mailViewRead && mailUI.attach == nil && mailHTMLAvailable():
 			mailSetReadHTML(!mailUI.readHTML)
 			return true
-		case sym == sdl.K_i && mailUI.view == mailViewRead && mailUI.readHTML:
+		case sym == sdl.K_i && mailUI.view == mailViewRead && (mailUI.readHTML || mailUI.attach != nil):
 			mailSetShowImages(!mailUI.showImages)
 			return true
 		}
@@ -297,7 +322,7 @@ func mailSceneClick(mx, my int32, config *Config) bool {
 			}
 		}
 	}
-	if mailUI.view == mailViewRead && mailUI.readHTML && mailHTMLTapLink(config, mx, my) {
+	if mailUI.view == mailViewRead && (mailUI.readHTML || mailUI.attach != nil) && mailHTMLTapLink(config, mx, my) {
 		return true
 	}
 	nav := mailActiveNav()
@@ -317,6 +342,13 @@ func mailSceneHints() []FooterHint {
 	menu := FooterHint{Button: "Select / M", Label: "Menu"}
 	switch mailUI.view {
 	case mailViewRead:
+		if mailUI.attach != nil {
+			hints := []FooterHint{{Button: "D-Pad", Label: "Scroll"}}
+			if !mailUI.showImages && strings.Contains(strings.ToLower(mailUI.attach.html), "<img") {
+				hints = append(hints, FooterHint{Button: "I", Label: "Images"})
+			}
+			return append(hints, menu, FooterHint{Button: "B", Label: "Message"})
+		}
 		hints := []FooterHint{{Button: "D-Pad", Label: "Scroll"}}
 		if mailHTMLAvailable() {
 			label := "HTML"
@@ -802,6 +834,7 @@ func mailOpenMessage(r mailRow) {
 	mailUI.openGen++
 	gen := mailUI.openGen
 	mailUI.entry, mailUI.openErr, mailUI.loading, mailUI.readText = nil, "", true, ""
+	mailUI.attach, mailUI.attachView = nil, mailHTMLView{}
 	mailUI.readNav.scroll = 0
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -836,20 +869,24 @@ func mailHTMLAvailable() bool {
 // clears showImages, so every message starts with remote images off.
 func mailSetReadHTML(on bool) {
 	mailUI.readHTML = on && mailHTMLAvailable()
-	mailUI.htmlDoc, mailUI.htmlLayout = nil, nil
-	mailUI.htmlWidth, mailUI.htmlHeaderH = 0, 0
+	mailUI.htmlView = mailHTMLView{}
+	mailUI.attach, mailUI.attachView = nil, mailHTMLView{}
 	mailUI.readNav.scroll = 0
 }
 
 // mailSetShowImages lets remote pictures into an HTML message (or blocks them
-// again); the page is parsed afresh so the tags come back or go away.
+// again); the page is parsed afresh so the tags come back or go away. An open
+// HTML attachment is sanitised again from its own source.
 func mailSetShowImages(on bool) {
 	if mailUI.showImages == on {
 		return
 	}
 	mailUI.showImages = on
-	mailUI.htmlDoc, mailUI.htmlLayout = nil, nil
-	mailUI.htmlWidth = 0
+	mailUI.htmlView = mailHTMLView{}
+	mailUI.attachView = mailHTMLView{}
+	if a := mailUI.attach; a != nil && a.kind == "html" {
+		a.html = mailSafeHTML(a.raw, on)
+	}
 }
 
 var (
@@ -857,16 +894,23 @@ var (
 	mailHTMLFrame  = regexp.MustCompile(`(?is)<(iframe|object|embed|form|video|audio|meta|base|link)\b[^>]*>.*?</(iframe|object|form|video|audio)\s*>`)
 	mailHTMLVoid   = regexp.MustCompile(`(?is)<(embed|meta|base|link)\b[^>]*>`)
 	mailHTMLImage  = regexp.MustCompile(`(?is)<img\b[^>]*>`)
-	mailHTMLEvent  = regexp.MustCompile(`(?is)\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`)
-	mailHTMLJS     = regexp.MustCompile(`(?is)(href|src)\s*=\s*(["']?)\s*javascript\s*:`)
-	mailHTMLCSSURL = regexp.MustCompile(`(?is)url\s*\([^)]*\)`)
+	mailHTMLSource = regexp.MustCompile(`(?is)<source\b[^>]*>`)
+	// mailHTMLRemoteSource drops the alternative sources a lazy loader or a
+	// responsive picture keeps beside a local src: leaving srcset or data-src
+	// on an embedded image would let it fetch a remote copy after all.
+	mailHTMLRemoteSource = regexp.MustCompile(`(?is)\s+(?:srcset|data-srcset|data-src|data-lazy-src|data-original|data-original-set)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`)
+	mailHTMLEvent        = regexp.MustCompile(`(?is)\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`)
+	mailHTMLJS           = regexp.MustCompile(`(?is)(href|src)\s*=\s*(["']?)\s*javascript\s*:`)
+	mailHTMLCSSURL       = regexp.MustCompile(`(?is)url\s*\([^)]*\)`)
 )
 
 // mailSafeHTML makes an HTML body safe to hand to the browser engine: scripts
 // and active embeds are removed, event handlers and javascript: URLs are
 // dropped, and remote pictures (img tags and CSS url() layers) are removed
-// until the reader presses Show images. The engine never runs page scripts; it
-// only parses and lays the markup out.
+// until the reader presses Show images. A picture the message itself embeds —
+// already a data: URI after mailResolveEmbedded — is local content, so it stays
+// even with remote images off. The engine never runs page scripts; it only
+// parses and lays the markup out.
 func mailSafeHTML(src string, showImages bool) string {
 	src = mailHTMLScript.ReplaceAllString(src, "")
 	src = mailHTMLFrame.ReplaceAllString(src, "")
@@ -874,16 +918,41 @@ func mailSafeHTML(src string, showImages bool) string {
 	src = mailHTMLEvent.ReplaceAllString(src, "")
 	src = mailHTMLJS.ReplaceAllString(src, `${1}=${2}about:blank`)
 	if !showImages {
-		src = mailHTMLImage.ReplaceAllString(src, "")
-		src = mailHTMLCSSURL.ReplaceAllString(src, "none")
+		src = mailHTMLImage.ReplaceAllStringFunc(src, mailLocalImageTag)
+		src = mailHTMLSource.ReplaceAllString(src, "")
+		src = mailHTMLCSSURL.ReplaceAllStringFunc(src, mailLocalCSSURL)
 	}
 	return src
+}
+
+// mailLocalImageTag keeps an <img> whose src is a data: picture and removes
+// every other one. A kept tag loses its responsive/lazy sources, so a remote
+// srcset cannot turn the local picture into a network request.
+func mailLocalImageTag(tag string) string {
+	src := strings.ToLower(strings.TrimSpace(htmlAttrValue(htmlTagAttribute(tag, "src"))))
+	if !strings.HasPrefix(src, "data:image/") {
+		return ""
+	}
+	return mailHTMLRemoteSource.ReplaceAllString(tag, "")
+}
+
+// mailLocalCSSURL keeps a url(...) that names a data: picture.
+func mailLocalCSSURL(u string) string {
+	i, j := strings.IndexByte(u, '('), strings.LastIndexByte(u, ')')
+	if i < 0 || j <= i {
+		return "none"
+	}
+	value := strings.Trim(strings.TrimSpace(u[i+1:j]), `"'`)
+	if strings.HasPrefix(strings.ToLower(value), "data:image/") {
+		return u
+	}
+	return "none"
 }
 
 // mailAttachHeading heads the attachment list in the reader. The reader
 // matches the whole line, so a body line that happens to start with "## " is
 // still drawn as written rather than as an interface heading.
-const mailAttachHeading = "## Attachments — Select saves them to Downloads"
+const mailAttachHeading = "## Attachments — Select opens or saves them"
 
 // mailReaderText is what the reader draws below the headers.
 func mailReaderText() string {
@@ -905,20 +974,140 @@ func mailReaderText() string {
 		}
 		text = text[:cut] + "\n\n[The rest is too long to show on the handheld.]"
 	}
-	if len(e.body.Attachments) > 0 {
-		var b strings.Builder
-		b.WriteString(text)
-		b.WriteString("\n\n" + mailAttachHeading + "\n")
-		for _, a := range e.body.Attachments {
-			b.WriteString("• " + mailClean(a.Name, 80) + " · " + formatSize(int64(a.Size)))
-			if a.Partial {
-				b.WriteString(" (incomplete)")
-			}
-			b.WriteByte('\n')
+	var b strings.Builder
+	b.WriteString(text)
+	wrote := false
+	for _, a := range e.body.Attachments {
+		if a.Inline {
+			// Already drawn in the HTML body; not a file to save.
+			continue
 		}
-		text = b.String()
+		if !wrote {
+			b.WriteString("\n\n" + mailAttachHeading + "\n")
+			wrote = true
+		}
+		b.WriteString("• " + mailClean(a.Name, 80) + " · " + formatSize(int64(a.Size)))
+		if a.Partial {
+			b.WriteString(" (incomplete)")
+		}
+		b.WriteByte('\n')
 	}
-	return text
+	return b.String()
+}
+
+// mailAttachmentType is an attachment's media type without parameters.
+func mailAttachmentType(a mailAttachment) string {
+	t := strings.ToLower(strings.TrimSpace(a.Type))
+	if i := strings.IndexByte(t, ';'); i >= 0 {
+		t = t[:i]
+	}
+	return t
+}
+
+// mailAttachmentViewable reports whether the reader can open this attachment
+// in Mail: HTML and XHTML pages through the browser engine, pictures as one
+// image, and text as preformatted text. Inline pictures belong to the body and
+// are not offered as files of their own.
+func mailAttachmentViewable(a mailAttachment) bool {
+	if a.Inline {
+		return false
+	}
+	t := mailAttachmentType(a)
+	return t == "text/html" || t == "application/xhtml+xml" ||
+		strings.HasPrefix(t, "image/") || strings.HasPrefix(t, "text/")
+}
+
+// mailAttachmentIcon names the glyph a menu row shows for an attachment.
+func mailAttachmentIcon(a mailAttachment) string {
+	t := mailAttachmentType(a)
+	switch {
+	case t == "text/html" || t == "application/xhtml+xml":
+		return "globe"
+	case strings.HasPrefix(t, "image/"):
+		return "image"
+	}
+	return "message"
+}
+
+// mailOpenAttachment decodes attachment i and shows it in the reader through
+// the browser engine. The decode runs off the main thread: an attachment can
+// be a megabyte of base64 and a handheld should not hitch on the menu press.
+func mailOpenAttachment(i int) {
+	e := mailUI.entry
+	if e == nil || i < 0 || i >= len(e.body.Attachments) {
+		return
+	}
+	att := e.body.Attachments[i]
+	if !mailAttachmentViewable(att) {
+		ShowToast("This kind of file opens after saving it to Downloads", ToastKindInfo)
+		return
+	}
+	raw := e.raw
+	var view *mailAttachView
+	mailRunAction("Opening…", func(context.Context) error {
+		data, ok := mailExtractAttachment(raw, att.index)
+		if !ok {
+			return &mailError{kind: mailErrServer, msg: "the attachment could not be read"}
+		}
+		v, err := mailAttachmentPage(att, data)
+		if err != nil {
+			return err
+		}
+		view = v
+		return nil
+	}, func(err error) {
+		if err != nil {
+			ShowToast(mailUpperFirst(err.Error()), ToastKindWarning)
+			return
+		}
+		if view == nil {
+			return
+		}
+		mailUI.attach, mailUI.attachView = view, mailHTMLView{}
+		mailUI.readNav.scroll = 0
+	})
+}
+
+// mailCloseAttachment leaves the attachment preview and returns to the message.
+func mailCloseAttachment() {
+	mailUI.attach, mailUI.attachView = nil, mailHTMLView{}
+	mailUI.readNav.scroll = 0
+}
+
+// mailAttachmentPage turns decoded attachment bytes into the HTML source the
+// browser engine draws. An HTML file is used as written (then sanitised); a
+// picture becomes one data: image; text becomes escaped, preformatted text.
+func mailAttachmentPage(a mailAttachment, data []byte) (*mailAttachView, error) {
+	t := mailAttachmentType(a)
+	v := &mailAttachView{name: a.Name, typ: t, size: len(data)}
+	switch {
+	case t == "text/html" || t == "application/xhtml+xml":
+		v.kind = "html"
+		v.raw = mailDecodeCharset(a.Charset, data)
+		if strings.TrimSpace(v.raw) == "" {
+			return nil, &mailError{kind: mailErrServer, msg: "the attachment is empty"}
+		}
+		v.html = mailSafeHTML(v.raw, mailUI.showImages)
+	case strings.HasPrefix(t, "image/"):
+		v.kind = "image"
+		uri := mailDataURI(t, data)
+		if uri == "" {
+			return nil, &mailError{kind: mailErrServer, msg: "this picture's format cannot be shown"}
+		}
+		v.html = `<html><head><style>html,body{margin:0;background:#ffffff}` +
+			`img{display:block;max-width:100%;height:auto;margin:0 auto}</style></head><body><img src="` +
+			uri + `" alt="` + html.EscapeString(a.Name) + `"></body></html>`
+	case strings.HasPrefix(t, "text/"):
+		v.kind = "text"
+		text := mailCleanText(mailDecodeCharset(a.Charset, data))
+		v.html = `<html><head><style>html,body{margin:0;background:#ffffff}` +
+			`pre{white-space:pre-wrap;word-wrap:break-word;font-family:monospace;font-size:14px;` +
+			`line-height:1.35;margin:12px;color:#111111}</style></head><body><pre>` +
+			html.EscapeString(text) + `</pre></body></html>`
+	default:
+		return nil, &mailError{kind: mailErrServer, msg: "this kind of file cannot be shown in Mail"}
+	}
+	return v, nil
 }
 
 func mailRenderReader(renderer *sdl.Renderer, config *Config) {
@@ -927,7 +1116,11 @@ func mailRenderReader(renderer *sdl.Renderer, config *Config) {
 		return
 	}
 	m := mailUI.open.msg
-	header := tbxHeader(setOr(m.Subject, "(no subject)"), mailUI.open.acct.label(), "message", mailUI.busy, glassAccent())
+	title, sub := setOr(m.Subject, "(no subject)"), mailUI.open.acct.label()
+	if a := mailUI.attach; a != nil {
+		title, sub = a.name, "Attachment"
+	}
+	header := tbxHeader(title, sub, "message", mailUI.busy, glassAccent())
 	frame := tbxBeginFrame(renderer, config, header)
 	body := frame.bodyRect()
 	nav := &mailUI.readNav
@@ -941,6 +1134,15 @@ func mailRenderReader(renderer *sdl.Renderer, config *Config) {
 	case mailUI.openErr != "":
 		nav.end()
 		tbxDrawEmpty(renderer, config, body, "warning", "The message did not open", mailUI.openErr)
+		tbxEndFrame(renderer, config)
+		return
+	}
+	if mailUI.attach != nil {
+		if mailRenderAttachView(renderer, config, frame, body, fonts) {
+			return
+		}
+		nav.end()
+		tbxDrawEmpty(renderer, config, body, "warning", "This attachment cannot be shown", "Save it to Downloads and open it there.")
 		tbxEndFrame(renderer, config)
 		return
 	}
@@ -1005,28 +1207,6 @@ func mailRenderReader(renderer *sdl.Renderer, config *Config) {
 // reader on its plain text.
 func mailRenderHTMLReader(renderer *sdl.Renderer, config *Config, frame tbxFrame, body sdl.Rect, fonts tbxFonts) bool {
 	m := mailUI.open.msg
-	nav := &mailUI.readNav
-	html := mailSafeHTML(mailUI.entry.body.HTML, mailUI.showImages)
-	width := body.W
-	if width < 80 {
-		return false
-	}
-	if mailUI.htmlDoc == nil || mailUI.htmlWidth != width {
-		mailUI.htmlDoc = parseWebPage(html, "", "")
-		mailUI.htmlWidth = width
-		mailUI.htmlLayout = nil
-	}
-	layout := mailUI.htmlLayout
-	if layout == nil {
-		layout, _ = webDocumentRows(mailUI.htmlDoc, config, Element{Font: "body"}, width)
-		mailUI.htmlLayout = layout
-	}
-	if layout == nil || len(layout.Rows) == 0 {
-		return false
-	}
-
-	top := body.Y - nav.scroll
-	x, w := frame.x, frame.w
 	lines := []string{"From  " + mailFromLine(m)}
 	if m.To != "" {
 		lines = append(lines, "To  "+m.To)
@@ -1037,6 +1217,53 @@ func mailRenderHTMLReader(renderer *sdl.Renderer, config *Config, frame tbxFrame
 	if d := mailFullDate(config, m.Date); d != "" {
 		lines = append(lines, d)
 	}
+	src := mailSafeHTML(mailUI.entry.body.HTML, mailUI.showImages)
+	return mailRenderHTMLPage(renderer, config, frame, body, fonts, &mailUI.htmlView, "body", src, lines)
+}
+
+// mailRenderAttachView draws an attachment opened from the reader's menu with
+// the same browser engine the message body uses: an .html file as its own
+// page, a picture as one image, a text file as preformatted text. It reports
+// false when the engine finds nothing to draw.
+func mailRenderAttachView(renderer *sdl.Renderer, config *Config, frame tbxFrame, body sdl.Rect, fonts tbxFonts) bool {
+	a := mailUI.attach
+	if a == nil {
+		return false
+	}
+	lines := []string{"Attachment  " + mailClean(a.name, 120), "Type  " + a.typ}
+	if a.size > 0 {
+		lines = append(lines, "Size  "+formatSize(int64(a.size)))
+	}
+	lines = append(lines, "In  "+setOr(mailUI.open.msg.Subject, "(no subject)"))
+	key := "attach:" + a.name + "\x00" + a.typ
+	return mailRenderHTMLPage(renderer, config, frame, body, fonts, &mailUI.attachView, key, a.html, lines)
+}
+
+// mailRenderHTMLPage draws one source through the browser engine: a header
+// card, then the laid-out page, scrolled as one. view keeps the parse and the
+// layout between frames and is reset when the source or the width changes.
+func mailRenderHTMLPage(renderer *sdl.Renderer, config *Config, frame tbxFrame, body sdl.Rect, fonts tbxFonts, view *mailHTMLView, key, src string, lines []string) bool {
+	width := body.W
+	if view == nil || width < 80 {
+		return false
+	}
+	nav := &mailUI.readNav
+	if view.doc == nil || view.width != width || view.key != key {
+		view.doc = parseWebPage(src, "", "")
+		view.width, view.key = width, key
+		view.layout = nil
+	}
+	layout := view.layout
+	if layout == nil {
+		layout, _ = webDocumentRows(view.doc, config, Element{Font: "body"}, width)
+		view.layout = layout
+	}
+	if layout == nil || len(layout.Rows) == 0 {
+		return false
+	}
+
+	top := body.Y - nav.scroll
+	x, w := frame.x, frame.w
 	cardH := int32(len(lines))*(fonts.smallH+4) + 24
 	UICard(renderer, sdl.Rect{X: x, Y: top, W: w, H: cardH}, DefaultUICardStyle())
 	ly := top + 12
@@ -1050,9 +1277,9 @@ func mailRenderHTMLReader(renderer *sdl.Renderer, config *Config, frame tbxFrame
 		pageH = int32(len(layout.Rows)) * layout.RowH
 	}
 	headerH := cardH + 18
-	mailUI.htmlHeaderH, mailUI.htmlBody = headerH, body
+	view.headerH, view.body = headerH, body
 	tbxClip(renderer, body)
-	drawWebPageContent(renderer, config, mailUI.htmlDoc, layout,
+	drawWebPageContent(renderer, config, view.doc, layout,
 		sdl.Rect{X: body.X, Y: top + headerH, W: width, H: pageH}, 0, webPaintAll)
 	nav.extend(headerH + pageH + 20)
 	tbxUnclip(renderer)
@@ -1065,12 +1292,16 @@ func mailRenderHTMLReader(renderer *sdl.Renderer, config *Config, frame tbxFrame
 // mailHTMLTapLink opens the HTML link under a tap in the Browser. It reports
 // whether the tap was on one, so the reader can keep the click for scrolling.
 func mailHTMLTapLink(config *Config, mx, my int32) bool {
-	layout := mailUI.htmlLayout
-	body := mailUI.htmlBody
+	view := &mailUI.htmlView
+	if mailUI.attach != nil {
+		view = &mailUI.attachView
+	}
+	layout := view.layout
+	body := view.body
 	if layout == nil || body.W <= 0 || layout.RowH <= 0 {
 		return false
 	}
-	contentTop := body.Y + mailUI.htmlHeaderH - mailUI.readNav.scroll
+	contentTop := body.Y + view.headerH - mailUI.readNav.scroll
 	for _, hit := range layout.Links {
 		if hit.Control != nil || hit.Video {
 			continue

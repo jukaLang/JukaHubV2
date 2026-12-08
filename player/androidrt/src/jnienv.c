@@ -697,12 +697,22 @@ static size_t toMutf8(const uint16_t *s, int32_t len, char *out) {
 
 /* ── objects ─────────────────────────────────────────────────────────── */
 
+/* Every object this runtime creates for Java starts with one reference, held by
+ * whoever created it: a native method that builds an object and returns it keeps
+ * that reference for its caller (the return path in invoke() then makes it a
+ * local of the calling frame as well), so nothing the native does while it is
+ * still running — dropping a temporary, freeing a state that outlived its use —
+ * can leave the caller with a pointer that was already destroyed. An object that
+ * is created with no reference at all is destroyed by the first cleanup that
+ * touches it, which is what `the game used a JNI reference after deleting it`
+ * reported for a drawable a native had just returned. */
 static ApakJObject *allocObject(ApakJClass *cls, int kind) {
     ApakJObject *o = (ApakJObject *)calloc(1, sizeof *o);
     if (!o) return NULL;
     o->magic = OBJ_MAGIC;
     o->kind = (uint16_t)kind;
     o->cls = cls;
+    o->refs = 1;
     return o;
 }
 
@@ -839,6 +849,17 @@ static void finalFree(ApakJObject *o) {
         free(o->monitor);
     }
     free(o);
+}
+
+/* ANDROIDPAK_JNI_DEBUG=1: the local-reference bookkeeping for drawable
+ * objects, which is what makes a returned object's death visible. */
+static int jniDebugOn(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("ANDROIDPAK_JNI_DEBUG");
+        on = e && *e && strcmp(e, "0") != 0;
+    }
+    return on;
 }
 
 static void destroyLocked(ApakJObject *o) {
@@ -1092,7 +1113,34 @@ void apak_jniExceptionReport(void *env, const char *where) {
 
 /* ── members ─────────────────────────────────────────────────────────── */
 
-static ApakJMethod *findMethodLocked(ApakJClass *c, const char *name, const char *sig, int isStatic) {
+/* A default method is inherited exactly like a superclass method, and a
+ * minSdk-24 DEX keeps an interface's Java 8 bodies as real code on the
+ * interface. Walking only the superclass chain missed them, so `hf1.c(...)`
+ * — a call on an app class that implements an interface with a default body
+ * — answered null and the Fossify apps died in onCreate. */
+static ApakJMethod *findIfaceMethodLocked(ApakJClass *c, const char *name, const char *sig, int isStatic,
+                                          int depth) {
+    int i;
+    if (!c || depth > 8) return NULL;
+    loadIfacesLocked(c);
+    for (i = 0; i < c->nifaces; i++) {
+        ApakJClass *k = findClassLocked(c->ifaces[i], 1);
+        ApakJMethod *d;
+        size_t j;
+        if (!k || k == c) continue;
+        for (j = 0; j < k->nmethods; j++) {
+            ApakJMethod *m = k->methods[j];
+            if (m->isStatic == isStatic && m->impl && strcmp(m->name, name) == 0 &&
+                strcmp(m->sig, sig) == 0)
+                return m;
+        }
+        d = findIfaceMethodLocked(k, name, sig, isStatic, depth + 1);
+        if (d) return d;
+    }
+    return NULL;
+}
+static ApakJMethod *findMethodLocked(ApakJClass *start, const char *name, const char *sig, int isStatic) {
+    ApakJClass *c = start;
     ApakJMethod *stub = NULL;
     int depth = 0;
     while (c && depth++ < 64) {
@@ -1109,6 +1157,7 @@ static ApakJMethod *findMethodLocked(ApakJClass *c, const char *name, const char
         }
         c = superOfLocked(c);
     }
+    if (!stub) stub = findIfaceMethodLocked(start, name, sig, isStatic, 0);
     return stub;
 }
 
@@ -1123,9 +1172,12 @@ static ApakJMethod *lookupMethod(ApakJClass *c, const char *name, const char *si
         snprintf(key, sizeof key, "%s.%s%s", c->name, name, sig);
         reportAdd(&g_phantomMembers, &g_nPhantomMembers, key);
         if (firstTime(key))
-            fprintf(stderr, JNI_TAG "%s %s.%s%s -> not implemented; calls return %s\n",
+            fprintf(stderr, JNI_TAG "%s %s.%s%s -> not implemented; calls return %s"
+                                " (class has %u method(s), super %s)\n",
                     isStatic ? "GetStaticMethodID" : "GetMethodID", c->name, name, sig,
-                    defaultName(m ? m->ret : 'V'));
+                    defaultName(m ? m->ret : 'V'), (unsigned)c->nmethods,
+                    c->super ? c->super->name : "-");
+
     }
     unlock();
     if (g_trace) fprintf(stderr, JNI_TAG "trace: %s %s.%s%s\n", isStatic ? "GetStaticMethodID" : "GetMethodID",
@@ -1400,6 +1452,31 @@ static int phantomAnswer(ApakJEnv *e, const ApakJMethod *m, ApakJValue *ret) {
     return 0;
 }
 
+/* An implementation a class inherits from an INTERFACE (a Java 8 default
+ * method) is as real as one from a superclass: `getBinding()` called
+ * `Lazy.getValue()` through an interface and the walk stopped at the abstract
+ * declaration, so the lazy answered null and the app read its binding's toolbar
+ * on null. */
+static ApakJMethod *findDefaultLocked(ApakJClass *k, const char *name, const char *sig, int depth) {
+    int i;
+    if (!k || depth > 8) return NULL;
+    loadIfacesLocked(k);
+    for (i = 0; i < k->nifaces; i++) {
+        ApakJClass *ik = findClassLocked(k->ifaces[i], 1);
+        ApakJMethod *d;
+        size_t j;
+        if (!ik) continue;
+        for (j = 0; j < ik->nmethods; j++) {
+            ApakJMethod *x = ik->methods[j];
+            if (!x->isStatic && x->impl && !x->phantom && strcmp(x->name, name) == 0 &&
+                strcmp(x->sig, sig) == 0)
+                return x;
+        }
+        d = findDefaultLocked(ik, name, sig, depth + 1);
+        if (d) return d;
+    }
+    return NULL;
+}
 static ApakJMethod *resolveVirtualLocked(ApakJObject *self, ApakJMethod *m) {
     ApakJClass *k;
     int depth = 0;
@@ -1413,6 +1490,10 @@ static ApakJMethod *resolveVirtualLocked(ApakJObject *self, ApakJMethod *m) {
         }
         if (findNativeLocked(k, m->name, m->sig, NULL)) return m; /* a game native on the way up */
         if (k == m->cls) break;
+    }
+    {
+        ApakJMethod *d = findDefaultLocked(self->cls, m->name, m->sig, 0);
+        if (d) return d;
     }
     return m;
 }
@@ -1452,6 +1533,14 @@ static void invoke(ApakJEnv *e, int mode, ApakJObject *self, ApakJClass *c, Apak
         call.nargs = target->nargs;
         target->impl(&call);
         *ret = call.ret;
+        /* A shim that writes the wrong arm of the return union (an int into an
+         * Object return) hands back something no dereference can survive. */
+        if (target->ret == 'L' && ret->l && (uintptr_t)ret->l < 4096) {
+            fprintf(stderr, JNI_TAG "%s.%s%s returned %p, which is not an object — dropped\n",
+                    target->cls->name, target->name, target->sig, ret->l);
+            *ret = call.ret;
+            ret->l = NULL;
+        }
         if (target->ret == 'L' && ret->l) localRef(e, (ApakJObject *)ret->l);
         return;
     }
@@ -1459,6 +1548,23 @@ static void invoke(ApakJEnv *e, int mode, ApakJObject *self, ApakJClass *c, Apak
         ffiCall(native, e, mode == CALL_STATIC ? (void *)(c ? c : owner) : (void *)self, target->args, target->nargs,
                 args, target->ret, ret);
         return;
+    }
+    /* A builder method answers the builder itself so calls chain. An overload
+     * this runtime has no implementation for still returns its own class, and
+     * an answer of null is what NPEs on the very next call in the app's chain:
+     * answer the receiver, which is what the platform's builder does. */
+    if (!target->isStatic && self && target->ret == 'L' && mode == CALL_VIRTUAL) {
+        const char *cls = self->cls ? self->cls->name : NULL;
+        const char *rp = target->sig ? strrchr(target->sig, ')') : NULL;
+        if (cls && strstr(cls, "Builder") && rp && rp[1] == 'L') {
+            const char *semi = strchr(rp + 2, ';');
+            size_t n = semi ? (size_t)(semi - (rp + 2)) : 0;
+            if (n && n == strlen(cls) && strncmp(rp + 2, cls, n) == 0) {
+                ret->l = self;
+                localRef(e, self);
+                return;
+            }
+        }
     }
     if (phantomAnswer(e, target, ret)) return;
     {
@@ -1747,6 +1853,37 @@ static void *jni_PopLocalFrame(void *env, void *result) {
     lock();
     retainLocked(r);
     popFrameLocked(e);
+    if (r) {
+        addLocalLocked(e, r);
+        releaseLocked(r);
+    }
+    unlock();
+    return r;
+}
+
+/* PopLocalFrame, but the frame's other local references go to the enclosing
+ * frame instead of being released. A native method holds jobjects in C locals
+ * for as long as its frame lives, but the DEX interpreter holds raw pointers in
+ * bytecode registers and in objects it created, and has no handle of its own to
+ * tie them to a frame: an object it stored in a register and then passed to a
+ * nested call was released by that call's PopLocalFrame while the caller still
+ * pointed at it (`the game used a JNI reference after deleting it`, and a
+ * getChildCount on a view inflated one call earlier). Keeping the frame's
+ * references in the enclosing frame bounds their life to the outermost
+ * interpreted call — the activity's onCreate, onResume or one frame — instead
+ * of to the inner call that happened to create them. */
+void *apak_jniPopFrameKeep(void *env, void *result) {
+    ApakJEnv *e = E(env);
+    ApakJObject *r = obj(result);
+    lock();
+    retainLocked(r);
+    if (e->nframes) {
+        size_t start = e->frames[--e->nframes];
+        /* The outermost frame is the end of the interpreted call: nothing above
+         * it holds the pointers, so everything this run created goes. */
+        if (e->nframes == 0)
+            while (e->nlocals > start) releaseLocked(e->locals[--e->nlocals]);
+    }
     if (r) {
         addLocalLocked(e, r);
         releaseLocked(r);
@@ -2930,7 +3067,17 @@ int apak_jniSetActivityClass(const char *clsName) {
         return -1;
     }
     a->flags |= F_PERMANENT;
-    if (g_activity && g_activity != a) g_activity->flags &= ~(unsigned)F_PERMANENT;
+    if (g_activity && g_activity != a) {
+        /* The screen that started this one keeps its own object: the app may
+         * still hold it — a posted callback that calls finish(), a listener it
+         * stored on a view — so the runtime keeps a reference of its own. Without
+         * it the previous screen was destroyed as soon as anything dropped its
+         * last handle, and the app's own callback then called finish() on a dead
+         * reference ("no method TutorialActivity.finish()V (receiver class )",
+         * NoSuchMethodError in a posted callback). */
+        g_activity->flags &= ~(unsigned)F_PERMANENT;
+        retainLocked(g_activity);
+    }
     g_activity = a;
     g_cfg.activityClass = strdup(name);
     unlock();
@@ -3049,6 +3196,11 @@ ApakJObject *apak_jniNewInstance(const char *className) {
     lock();
     o = newInstanceLocked(findClassLocked(className, 1));
     unlock();
+    /* A constructor that hands back nothing is what leaves an app's own field
+     * null and its next call a null-receiver throw: name the class here, so
+     * the log says which allocation the run was missing. */
+    if (!o && className && getenv("ANDROIDPAK_LAYOUT_DEBUG"))
+        fprintf(stderr, "[androidrt][jni] new %s produced no object\n", className);
     return o;
 }
 
@@ -3281,6 +3433,11 @@ int apak_jniCallMethod(void *env, ApakJObject *self, const char *name, const cha
         /* invoke() made it a local of env; the caller treats it as borrowed */
     }
     return 0;
+}
+
+const char *apak_jniObjectClassName(ApakJObject *o) {
+    if (!o || o->magic != OBJ_MAGIC || o->kind != K_INSTANCE || !o->cls) return "?";
+    return o->cls->name ? o->cls->name : "?";
 }
 
 int apak_jniIsInstance(ApakJObject *o, const char *className) {

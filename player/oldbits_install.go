@@ -79,16 +79,60 @@ type oldBitsCatalogueDoc struct {
 	} `json:"hub"`
 }
 
-// oldBitsPortScript finds an installed OldBits Hub launcher in the card's
-// ports folders, or "".
-func oldBitsPortScript() string {
+// oldBitsHubScriptCandidates lists every "OldBits Hub.sh" in the card's ports
+// folders, in the order the folders are read. A card can hold two (an older
+// JukaHub wrote one, PortMaster or the Hub's own update made another), so the
+// caller picks the one that is actually complete.
+func oldBitsHubScriptCandidates() []string {
+	seen := map[string]bool{}
+	var out []string
 	for _, root := range portRoots(portMasterSDRoot) {
 		p := filepath.Join(root, oldBitsHubScriptName)
-		if regularFile(p) {
-			return p
+		if !regularFile(p) {
+			continue
+		}
+		key := strings.ToLower(filepath.Clean(p))
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, p)
+	}
+	return out
+}
+
+// oldBitsPortScript finds an installed OldBits Hub launcher in the card's
+// ports folders, or "". The ports folders are read in the order the firmware
+// and JukaHub list them, so a Hub the player already uses is picked. A bare
+// leftover script loses to one whose oldbits-hub folder is on the card, and
+// between two complete copies the one whose games folder exists wins: the Hub
+// keeps its games beside the menu folder that started it, so that copy is the
+// one the player's installed games belong to.
+func oldBitsPortScript() string {
+	var first, withProgram, withGames string
+	for _, p := range oldBitsHubScriptCandidates() {
+		if first == "" {
+			first = p
+		}
+		if oldBitsHubProgramDir(p) == "" {
+			continue
+		}
+		if withProgram == "" {
+			withProgram = p
+		}
+		// The launcher's own rule: games live in "oldbits" next to the ports
+		// folder it sits in (<card>/Roms/PORTS -> <card>/Roms/oldbits).
+		if withGames == "" && dirExists(filepath.Join(filepath.Dir(filepath.Dir(p)), oldBitsFolderName)) {
+			withGames = p
 		}
 	}
-	return ""
+	switch {
+	case withGames != "":
+		return withGames
+	case withProgram != "":
+		return withProgram
+	}
+	return first
 }
 
 // oldBitsConfiguredURL returns the address set by hand, or "".
@@ -150,12 +194,44 @@ func oldBitsCatalogueHub() (oldBitsSource, error) {
 	}, nil
 }
 
+// oldBitsInstallRoot is where a fresh Hub install goes. On a TrimUI it is a
+// folder under Roms, the one the firmware's own Ports menu reads (Roms/PORTS
+// on stock, Roms/Ports on older cards), because JukaHub keeps the Hub on that
+// launcher — the route known to start it on a Smart Pro. Elsewhere the first
+// ports folder that exists is used, as before.
+func oldBitsInstallRoot() string {
+	return oldBitsInstallRootIn(portMasterSDRoot, DetectDevice().IsTrimui())
+}
+
+// oldBitsInstallRootIn is oldBitsInstallRoot for a card and whether it is a
+// TrimUI, so the choice can be tested without a device.
+func oldBitsInstallRootIn(sdRoot string, trimui bool) string {
+	if trimui {
+		for _, name := range []string{"PORTS", "Ports"} {
+			p := filepath.Join(sdRoot, "Roms", name)
+			if dirExists(p) {
+				return p
+			}
+		}
+		return filepath.Join(sdRoot, "Roms", "PORTS")
+	}
+	for _, r := range portRoots(sdRoot) {
+		if dirExists(r) {
+			return r
+		}
+	}
+	return filepath.Join(sdRoot, "Roms", "PORTS")
+}
+
 // oldBitsEnsureInstalled downloads and installs the hub when it is not there
-// yet, and returns the launcher path. Main thread: it downloads on the render
-// thread, as a port's first start already does for PortMaster's files.
+// yet, and returns the launcher path. A launcher whose program folder is
+// missing is repaired in place rather than left as an "incomplete" Hub.
+// Main thread: it downloads on the render thread, as a port's first start
+// already does for PortMaster's files.
 func oldBitsEnsureInstalled(config *Config) (string, error) {
-	if p := oldBitsPortScript(); p != "" {
-		return p, nil
+	script := oldBitsPortScript()
+	if script != "" && oldBitsHubProgramDir(script) != "" {
+		return script, nil
 	}
 	src, err := oldBitsHubSource(config)
 	if err != nil {
@@ -175,14 +251,13 @@ func oldBitsEnsureInstalled(config *Config) (string, error) {
 		return "", fmt.Errorf("could not unpack OldBits Hub: %w", err)
 	}
 	root := ""
-	for _, r := range portRoots(portMasterSDRoot) {
-		if dirExists(r) {
-			root = r
-			break
-		}
+	if script != "" {
+		// The player's row already points at this launcher (only its program
+		// folder is missing), so put the program there: the same press works.
+		root = filepath.Dir(script)
 	}
 	if root == "" {
-		root = filepath.Join(portMasterSDRoot, "Roms", "PORTS")
+		root = oldBitsInstallRoot()
 	}
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return "", err
@@ -416,24 +491,52 @@ func oldBitsLaunchScriptPath(config *Config) (string, error) {
 	return oldBitsEnsureInstalled(config)
 }
 
-// oldBitsHubProgramDir finds the hub's program folder beside its launcher: the
-// archive puts it in "oldbits-hub" next to "OldBits Hub.sh", and the launcher
-// also accepts a copy one folder deeper (a zip extracted into its own folder).
+// oldBitsHubProgramDir finds the hub's program folder: the archive puts it in
+// "oldbits-hub" next to "OldBits Hub.sh", and the launcher also accepts a copy
+// one or two folders deeper (a zip extracted into its own folder). The two can
+// also live in different ports folders: CrossMix on TrimUI keeps the menu in
+// <card>/Roms/PORTS and the program in <card>/Data/ports, and the launcher
+// itself looks there. Missing that layout made JukaHub call a working Hub
+// "incomplete".
 func oldBitsHubProgramDir(script string) string {
 	if script == "" {
 		return ""
 	}
 	dir := filepath.Dir(script)
 	candidates := []string{filepath.Join(dir, "oldbits-hub")}
-	if deeper, err := filepath.Glob(filepath.Join(dir, "*", "oldbits-hub")); err == nil {
-		candidates = append(candidates, deeper...)
+	for _, pattern := range []string{"*/oldbits-hub", "*/*/oldbits-hub"} {
+		if deeper, err := filepath.Glob(filepath.Join(dir, pattern)); err == nil {
+			candidates = append(candidates, deeper...)
+		}
 	}
+	// The launcher's split layouts: CrossMix/TrimUI keeps the menu in
+	// <card>/Roms/PORTS and the program in <card>/Data/ports. Only those
+	// pairings are borrowed, so a bare leftover script in another ports
+	// folder is not made "complete" by a program folder that belongs to
+	// another copy.
+	candidates = append(candidates, oldBitsSplitProgramDirs(dir)...)
 	for _, c := range candidates {
 		if regularFile(filepath.Join(c, "lbhub")) {
 			return c
 		}
 	}
 	return ""
+}
+
+// oldBitsSplitProgramDirs are the program folders a menu script under
+// <card>/Roms can use when its own folder has none: the TrimUI/CrossMix
+// layout's <card>/Data/ports.
+func oldBitsSplitProgramDirs(scriptDir string) []string {
+	dir := filepath.Clean(scriptDir)
+	parent := filepath.Dir(dir)
+	if !strings.EqualFold(filepath.Base(parent), "Roms") {
+		return nil
+	}
+	card := filepath.Dir(parent)
+	return []string{
+		filepath.Join(card, "Data", "ports", "oldbits-hub"),
+		filepath.Join(card, "Data", "Ports", "oldbits-hub"),
+	}
 }
 
 // oldBitsPreflight checks the parts of the hub that make a launch die in its
@@ -443,14 +546,14 @@ func oldBitsHubProgramDir(script string) string {
 func oldBitsPreflight(script string) error {
 	hub := oldBitsHubProgramDir(script)
 	if hub == "" {
-		return fmt.Errorf("OldBits Hub is incomplete: its oldbits-hub folder (with lbhub inside) is missing beside %s. Delete its folder in %s and open it again to reinstall it",
-			filepath.Base(script), filepath.Dir(script))
+		return fmt.Errorf("OldBits Hub is incomplete: its oldbits-hub folder (with lbhub inside) is missing beside %s and in the card's ports folders. Open OldBits Hub again to reinstall it",
+			filepath.Base(script))
 	}
 	if !regularFile(filepath.Join(hub, "lib", "libSDL2-2.0.so.0")) &&
 		!regularFile("/usr/trimui/lib/libSDL2-2.0.so.0") &&
 		!regularFile("/mnt/SDCARD/System/lib/libSDL2-2.0.so.0") {
-		return fmt.Errorf("OldBits Hub is incomplete (%s is missing). Delete its folder in %s and open it again to reinstall it",
-			filepath.Join(hub, "lib", "libSDL2-2.0.so.0"), filepath.Dir(script))
+		return fmt.Errorf("OldBits Hub is incomplete (%s is missing). Open OldBits Hub again to reinstall it",
+			filepath.Join(hub, "lib", "libSDL2-2.0.so.0"))
 	}
 	return nil
 }

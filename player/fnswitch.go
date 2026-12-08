@@ -1,28 +1,40 @@
 package main
 
-// fnswitch.go — what the Smart Pro's FN switch does: mute, RGB lights,
-// airplane mode.
+// fnswitch.go — what the Smart Pro's FN switch does: the stock Fnkey setting's
+// multi-selection — CPU performance, mute, stick lights off, airplane mode —
+// plus Travel lock.
 //
 // The switch was Travel lock's alone (travellock.go). Settings → Power &
-// battery → "FN switch does" now picks one of:
+// battery → "Fn key setting" is now TrimUI's own Fnkey setting, whose 1.0.3
+// editor selects several functions at once; A opens a set sheet in which the
+// functions are checked, and each checked one runs while the switch is slid:
 //
-//   - Nothing.
-//   - Travel lock: travellock.go, unchanged — its setting, its calibration and
-//     its boot hook. Picking it turns that setting on, picking anything else
-//     turns it off (which takes the boot hook off the card). A config with
-//     Travel lock on reads as this choice: nothing to migrate.
+//   - CPU performance: the game CPU boost set to always while slid, the mode
+//     it had put back when slid back (cpuboost.go).
 //   - Mute: slid, the speaker goes to 0 through the header speaker's own path
 //     (volumectl.go); slid back, the level it had comes back.
-//   - Lights off: the stick lights go dark, over games too, and come back to
+//   - Stick lights off: the lights go dark, over games too, and come back to
 //     the user's mode (ledsilky.go).
 //   - Airplane mode: Wi-Fi and Bluetooth off; slid back, exactly the radios
 //     that were on come back (one the user had off stays off).
+//   - Travel lock: travellock.go, unchanged — its setting, its calibration and
+//     its boot hook. It is exclusive: checking it clears the others, and
+//     checking one of them turns it off (which takes the boot hook off the
+//     card). A config with Travel lock on reads as this choice.
 //
 // Calibration. Which reading of the pin is which side is not documented, so
-// this does what Travel lock does: picking an action stores the position the
-// switch is in right then as "off" (the device is in use as it is) and the
-// other as "on" (fnSwitchAtKey). That also makes it fail safe: a pin that is
-// not a switch never changes, so it never mutes anything.
+// this does what Travel lock does: the first function checked stores the
+// position the switch is in right then as "off" (the device is in use as it
+// is) and the other as "on" (fnSwitchAtKey). A device whose config carries the
+// setting but no reading gets one on the reader's first refresh. That also
+// makes it fail safe: a pin that is not a switch never changes, so it never
+// mutes anything.
+//
+// The notification. Every settled move of the switch raises JukaHub's own
+// card — "FN on · Mute + Stick lights off", or "FN off" — whatever the setting
+// is, even with nothing checked (fnhud.go). It is drawn rather than left to
+// the stock OSD, whose pop-up belongs to the firmware's own layer and can
+// linger; this one takes itself away.
 //
 // Set, not toggled. The switch's position decides: "on" mutes, darkens or
 // blocks only what is not so already, "off" undoes only what the switch did
@@ -32,13 +44,15 @@ package main
 // run left. An unchanged switch never mutes or unmutes by itself.
 //
 // The reader. A goroutine reads the pin every 250 ms with Travel lock's reader
-// (travelLockReadSwitch), only while an action is picked, and believes a new
-// position once two readings agree. The main loop applies it (fnSwitchTick,
-// from powerKeyTick: every frame, and every parked iteration while a game owns
-// the screen), so the switch works in games too; toasts only when JukaHub has
-// the screen. Only on the boards Travel lock supports (travelLockHardware): the
-// row is hidden elsewhere. The Brick's F1/F2 keys are frontkeys*.go's, not
-// this switch.
+// (travelLockReadSwitch), armed whenever the board has the pin, and believes a
+// new position once two readings agree. The main loop applies it
+// (fnSwitchTick, from powerKeyTick: every frame, and every parked iteration
+// while a game owns the screen), so the switch works in games too; toasts only
+// when JukaHub has the screen. Only on the boards Travel lock supports
+// (travelLockHardware) is the switch JukaHub's; on the other TrimUI handhelds
+// the firmware reads it and runs its own Fnkey setting, so the row is shown,
+// disabled, and names that screen. The Brick's F1/F2 keys are frontkeys*.go's,
+// not this switch.
 
 import (
 	"errors"
@@ -50,16 +64,26 @@ import (
 )
 
 const (
-	// fnSwitchModeKey is the setting: one of the fnSwitch* modes below.
+	// fnSwitchModeKey is the old single-choice setting: one of the fnSwitch*
+	// modes below. It is still read, so a config saved by an earlier build
+	// keeps running the function it picked; a pick writes fnSwitchModesKey.
 	// Travel lock is read from travelLockKey, its own setting.
 	fnSwitchModeKey = "fnSwitchMode"
+	// fnSwitchModesKey is the stock-style multi-selection: the functions the
+	// switch runs, comma separated (fnSwitchIsAction's values). TrimUI's own
+	// Fnkey setting is a multi-selection too (its 1.0.3 notes: "Fn key editor.
+	// multi-selection for cpu mode/LED/Silent/…"), so several can be on.
+	fnSwitchModesKey = "fnSwitchModes"
 	// fnSwitchAtKey is the reading that means "on", "0" or "1", stored when
-	// an action is picked. Bookkeeping (cfgdocRuntimeKeys): another device's
-	// switch may read the other way round.
+	// a function is picked (or the first time JukaHub sees the switch).
+	// Bookkeeping (cfgdocRuntimeKeys): another device's switch may read the
+	// other way round.
 	fnSwitchAtKey = "fnSwitchAt"
-	// fnSwitchHeldKey is what the switch holds now: "mute" or
-	// "mute:<level>" (the level it muted from), "lights", "airplane" or
-	// "airplane:<radios>" (fnSwitchRadios.String), "" for nothing.
+	// fnSwitchHeldKey is what the switch holds now: one entry per function,
+	// separated by ';'. An entry is "mute:<level>" (the level it muted from),
+	// "lights", "airplane:<radios>" (fnSwitchRadios.String) or "perf:<mode>"
+	// (the CPU boost mode it replaced), and "" for nothing. A single entry
+	// with no ';' is an earlier build's value and parses the same way.
 	// Bookkeeping too.
 	fnSwitchHeldKey = "fnSwitchHeld"
 
@@ -68,6 +92,9 @@ const (
 	fnSwitchMute     = "mute"
 	fnSwitchLights   = "lights"
 	fnSwitchAirplane = "airplane"
+	// fnSwitchPerf is the stock editor's "CPU Performance Mode": the CPU boost
+	// in games set to always while the switch is slid (cpuboost.go).
+	fnSwitchPerf = "perf"
 
 	// fnSwitchPoll is the reader's pace while an action is picked,
 	// fnSwitchIdlePoll its check for one while none is.
@@ -90,15 +117,15 @@ var fnSwitch struct {
 	// The rest belongs to the main thread.
 	tickAt   time.Time
 	configAt time.Time
-	mode     string // fnSwitchModeOf as last read
-	onAt     int32  // the "on" reading, -1 when none is stored
-	held     string // the action the switch holds now, "" for none
-	// muteLevel is the level Mute took the speaker from, 0 when it found it
-	// muted already (then sliding back leaves it so). Kept in held's value,
-	// so a restart puts back that level, not the default one.
-	muteLevel int
-	loaded    bool // held was read from the config
-	decided   bool // the first decision since start has run
+	mode     []string          // fnSwitchActionsOf as last read
+	onAt     int32             // the "on" reading, -1 when none is stored
+	held     fnSwitchHeldState // what the switch holds now, per function
+	loaded   bool              // held was read from the config
+	decided  bool              // the first decision since start has run
+	shownPos int32             // the position the notification last showed
+	// calibrated notes the first refresh stored the switch's "on" reading
+	// (a device that never picked a function still needs one to be shown).
+	calibrated bool
 }
 
 // fnSwitchRadios is what the radios were before the switch blocked them:
@@ -140,14 +167,130 @@ var fnSwitchRadio struct {
 // is no longer the newest leaves the radios to the newer one.
 var fnSwitchRadioSeq atomic.Uint64
 
-func init() { fnSwitch.pos.Store(-1) }
+func init() { fnSwitch.pos.Store(-1); fnSwitch.shownPos = -1 }
+
+// fnSwitchHardwareProbe is the board test; tests replace it.
+var fnSwitchHardwareProbe = func() bool { return travelLockHardware() }
+
+// fnSwitchReadSwitch reads the pin; tests replace it.
+var fnSwitchReadSwitch = func() (int, bool) { return travelLockReadSwitch() }
+
+// fnSwitchHardware reports a board whose FN switch JukaHub can read. On the
+// other TrimUI handhelds the firmware reads the switch and runs TrimUI's own
+// Fnkey setting, so JukaHub shows that setting's name instead of driving it.
+func fnSwitchHardware() bool { return fnSwitchHardwareProbe() }
+
+// fnSwitchActionOrder is the order the functions are listed and stored in:
+// the stock editor's own order (CPU mode, LED, Silent), then the two JukaHub
+// adds (airplane mode, travel lock is a row of its own).
+func fnSwitchSortKey(action string) int {
+	switch action {
+	case fnSwitchPerf:
+		return 0
+	case fnSwitchMute:
+		return 1
+	case fnSwitchLights:
+		return 2
+	case fnSwitchAirplane:
+		return 3
+	case fnSwitchTravel:
+		return 4
+	}
+	return 5
+}
+
+func fnSwitchContains(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+// fnSwitchAddUnique appends want, keeping fnSwitchSortKey's order.
+func fnSwitchAddUnique(list []string, want string) []string {
+	if fnSwitchContains(list, want) {
+		return list
+	}
+	out := append(append([]string(nil), list...), want)
+	for i := len(out) - 1; i > 0; i-- {
+		if fnSwitchSortKey(out[i-1]) > fnSwitchSortKey(out[i]) {
+			out[i-1], out[i] = out[i], out[i-1]
+		}
+	}
+	return out
+}
+
+func fnSwitchRemove(list []string, unwanted string) []string {
+	out := list[:0]
+	for _, v := range list {
+		if v != unwanted {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func fnSwitchSameSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, v := range a {
+		if !fnSwitchContains(b, v) {
+			return false
+		}
+	}
+	return true
+}
+
+// fnSwitchActionLabel names one function in the words the settings and the
+// notification use.
+func fnSwitchActionLabel(action string) string {
+	switch action {
+	case fnSwitchPerf:
+		return "CPU performance"
+	case fnSwitchMute:
+		return "Mute"
+	case fnSwitchLights:
+		return "Stick lights off"
+	case fnSwitchAirplane:
+		return "Airplane mode"
+	case fnSwitchTravel:
+		return "Travel lock"
+	}
+	return "Nothing"
+}
+
+// fnSwitchActionsLabel names a set: "Mute + Stick lights off".
+func fnSwitchActionsLabel(actions []string) string {
+	if len(actions) == 0 {
+		return "Nothing"
+	}
+	parts := make([]string, 0, len(actions))
+	for _, a := range actions {
+		parts = append(parts, fnSwitchActionLabel(a))
+	}
+	return strings.Join(parts, " + ")
+}
 
 // ── The setting ────────────────────────────────────────────────────────────
 
 // fnSwitchIsAction reports whether mode is one of this file's actions (not
 // Nothing, not Travel lock).
 func fnSwitchIsAction(mode string) bool {
-	return mode == fnSwitchMute || mode == fnSwitchLights || mode == fnSwitchAirplane
+	return mode == fnSwitchPerf || mode == fnSwitchMute || mode == fnSwitchLights || mode == fnSwitchAirplane
+}
+
+// fnSwitchIsActionSet reports a set with at least one action in it (Travel
+// lock is not one: travellock.go owns it).
+func fnSwitchIsActionSet(actions []string) bool {
+	for _, a := range actions {
+		if fnSwitchIsAction(a) {
+			return true
+		}
+	}
+	return false
 }
 
 // fnSwitchOnValue is the stored "on" reading; ok false when there is none.
@@ -168,70 +311,174 @@ func fnSwitchOnValue(c *Config) (int, bool) {
 	return 0, false
 }
 
-// fnSwitchModeOf is what the switch does under c. Travel lock on (with its
-// reading stored, i.e. turned on on this device) is "travel" whatever else is
-// stored; an action needs its own reading, or it is Nothing here.
-func fnSwitchModeOf(c *Config) string {
+// fnSwitchStoredActions is the multi-selection as stored, without the "is
+// there an 'on' reading yet" check: exactly what the user switched on.
+func fnSwitchStoredActions(c *Config) []string {
 	if c == nil {
-		return fnSwitchNothing
+		return nil
+	}
+	raw, _ := customString(c.Variables.Custom, fnSwitchModesKey)
+	var out []string
+	for _, p := range strings.Split(raw, ",") {
+		if m := strings.ToLower(strings.TrimSpace(p)); fnSwitchIsAction(m) {
+			out = fnSwitchAddUnique(out, m)
+		}
+	}
+	return out
+}
+
+// fnSwitchPickedActions is the multi-selection with the old single pick folded
+// in: what the user has switched on, whether or not the switch's "on" reading
+// exists yet. Travel lock (on, with its reading stored) is exclusive, because
+// it owns the boot hook.
+func fnSwitchPickedActions(c *Config) []string {
+	if c == nil {
+		return nil
 	}
 	if _, ok := travelLockLockedValue(c); ok && travelLockEnabled(c) {
-		return fnSwitchTravel
+		return []string{fnSwitchTravel}
+	}
+	if out := fnSwitchStoredActions(c); len(out) > 0 {
+		return out
 	}
 	raw, _ := customString(c.Variables.Custom, fnSwitchModeKey)
 	if m := strings.ToLower(strings.TrimSpace(raw)); fnSwitchIsAction(m) {
-		if _, ok := fnSwitchOnValue(c); ok {
-			return m
+		return []string{m}
+	}
+	return nil
+}
+
+// fnSwitchActionsOf is what the switch runs under c. A function needs the
+// switch's "on" reading, or it is Nothing here: a config carried from another
+// handheld must not mute this one.
+func fnSwitchActionsOf(c *Config) []string {
+	out := fnSwitchPickedActions(c)
+	if len(out) == 0 {
+		return nil
+	}
+	if !fnSwitchContains(out, fnSwitchTravel) {
+		if _, ok := fnSwitchOnValue(c); !ok {
+			return nil
 		}
+	}
+	return out
+}
+
+// fnSwitchModeOf is the first function, for the lines that name one;
+// fnSwitchActionsOf is the real answer.
+func fnSwitchModeOf(c *Config) string {
+	if actions := fnSwitchActionsOf(c); len(actions) > 0 {
+		return actions[0]
 	}
 	return fnSwitchNothing
 }
 
-// fnSwitchParseHeld reads fnSwitchHeldKey: the action held and, for Airplane
-// mode, the radios' snapshot. A bare "airplane" (stored before the snapshot was
-// taken) counts both radios as on. Pure.
-func fnSwitchParseHeld(raw string) (action string, radios fnSwitchRadios, have bool) {
-	raw = strings.ToLower(strings.TrimSpace(raw))
-	head, list, withList := strings.Cut(raw, ":")
-	switch head {
-	case fnSwitchMute, fnSwitchLights:
-		return head, fnSwitchRadios{}, false
-	case fnSwitchAirplane:
-		if !withList {
-			return head, fnSwitchRadios{wifi: true, bt: true}, true
+// fnSwitchHasAction reports one function being switched on.
+func fnSwitchHasAction(c *Config, action string) bool {
+	if action == fnSwitchTravel {
+		_, ok := travelLockLockedValue(c)
+		return ok && travelLockEnabled(c)
+	}
+	return fnSwitchContains(fnSwitchStoredActions(c), action)
+}
+
+// fnSwitchHeldState is what the switch holds now: one entry per function and
+// whatever that function needs to undo itself — the level Mute took the
+// speaker from, the radios Airplane mode blocked, the CPU boost mode CPU
+// performance replaced. actions keeps fnSwitchSortKey's order, so the stored
+// text reads the same every time.
+type fnSwitchHeldState struct {
+	actions    []string
+	muteFrom   int
+	radios     fnSwitchRadios
+	radiosHave bool
+	perfFrom   string
+}
+
+// String is the stored form: "mute:35;lights;airplane:wifi,bt;perf:auto".
+func (h fnSwitchHeldState) String() string {
+	parts := make([]string, 0, len(h.actions))
+	for _, a := range h.actions {
+		switch a {
+		case fnSwitchMute:
+			if h.muteFrom > 0 {
+				parts = append(parts, "mute:"+strconv.Itoa(h.muteFrom))
+			} else {
+				parts = append(parts, fnSwitchMute)
+			}
+		case fnSwitchAirplane:
+			if h.radiosHave {
+				parts = append(parts, "airplane:"+h.radios.String())
+			} else {
+				parts = append(parts, fnSwitchAirplane)
+			}
+		case fnSwitchPerf:
+			if h.perfFrom != "" {
+				parts = append(parts, "perf:"+h.perfFrom)
+			} else {
+				parts = append(parts, fnSwitchPerf)
+			}
+		default:
+			parts = append(parts, a)
 		}
-		for _, p := range strings.Split(list, ",") {
-			switch strings.TrimSpace(p) {
-			case "was":
-				radios.already = true
-			case "wifi":
-				radios.wifi = true
-			case "bt":
-				radios.bt = true
+	}
+	return strings.Join(parts, ";")
+}
+
+// fnSwitchParseHeld reads fnSwitchHeldKey: the functions held and what each
+// needs to undo itself. ';' separates the entries; a single entry with none is
+// an earlier build's value and parses the same way. A bare "airplane" (stored
+// before the snapshot was taken) counts both radios as on. Pure.
+func fnSwitchParseHeld(raw string) fnSwitchHeldState {
+	var h fnSwitchHeldState
+	for _, entry := range strings.Split(strings.ToLower(strings.TrimSpace(raw)), ";") {
+		head, rest, has := strings.Cut(strings.TrimSpace(entry), ":")
+		switch head {
+		case fnSwitchMute:
+			h.actions = fnSwitchAddUnique(h.actions, fnSwitchMute)
+			if has {
+				if n, err := strconv.Atoi(strings.TrimSpace(rest)); err == nil && n > 0 && n <= 100 {
+					h.muteFrom = n
+				}
+			}
+		case fnSwitchLights:
+			h.actions = fnSwitchAddUnique(h.actions, fnSwitchLights)
+		case fnSwitchAirplane:
+			h.actions = fnSwitchAddUnique(h.actions, fnSwitchAirplane)
+			h.radiosHave = true
+			if !has {
+				h.radios = fnSwitchRadios{wifi: true, bt: true}
+				continue
+			}
+			for _, p := range strings.Split(rest, ",") {
+				switch strings.TrimSpace(p) {
+				case "was":
+					h.radios.already = true
+				case "wifi":
+					h.radios.wifi = true
+				case "bt":
+					h.radios.bt = true
+				}
+			}
+		case fnSwitchPerf:
+			h.actions = fnSwitchAddUnique(h.actions, fnSwitchPerf)
+			if has {
+				switch m := strings.TrimSpace(rest); m {
+				case cpuBoostAuto, cpuBoostAlways, cpuBoostOff:
+					h.perfFrom = m
+				}
 			}
 		}
-		return head, radios, true
 	}
-	return "", fnSwitchRadios{}, false
+	return h
 }
 
 // fnSwitchPersistHeld stores what the switch holds. Main thread.
-func fnSwitchPersistHeld(c *Config, action string) {
+func fnSwitchPersistHeld(c *Config) {
 	if c == nil {
 		return
 	}
-	v := action
-	if action == fnSwitchMute && fnSwitch.muteLevel > 0 {
-		v += ":" + strconv.Itoa(fnSwitch.muteLevel)
-	}
-	if action == fnSwitchAirplane {
-		fnSwitchRadio.mu.Lock()
-		snap, have := fnSwitchRadio.snap, fnSwitchRadio.have
-		fnSwitchRadio.mu.Unlock()
-		if have {
-			v += ":" + snap.String()
-		}
-	}
+	v := fnSwitch.held.String()
 	if c.Variables.Custom == nil {
 		c.Variables.Custom = map[string]interface{}{}
 	}
@@ -242,14 +489,33 @@ func fnSwitchPersistHeld(c *Config, action string) {
 	saveUserConfigDebounced(userConfigFromVariables(c))
 }
 
-// fnSwitchRefresh reads the setting into fnSwitch's copy. Main thread.
+// fnSwitchRefresh reads the setting into fnSwitch's copy and makes sure the
+// switch has a calibration: a device that never had a function picked stores
+// the position it is in now (the device is in use, so that is the open one),
+// so the notification can say on from off. Main thread.
 func fnSwitchRefresh(c *Config, now time.Time) {
 	fnSwitch.configAt = now
-	fnSwitch.mode = fnSwitchModeOf(c)
+	fnSwitch.mode = fnSwitchActionsOf(c)
 	fnSwitch.onAt = -1
 	if on, ok := fnSwitchOnValue(c); ok {
 		fnSwitch.onAt = int32(on)
+		return
 	}
+	if fnSwitch.calibrated || c == nil {
+		return
+	}
+	pos, ok := fnSwitchReadSwitch()
+	if !ok {
+		return
+	}
+	fnSwitch.calibrated = true
+	if c.Variables.Custom == nil {
+		c.Variables.Custom = map[string]interface{}{}
+	}
+	c.Variables.Custom[fnSwitchAtKey] = strconv.Itoa(1 - pos)
+	saveUserConfigDebounced(userConfigFromVariables(c))
+	fnSwitch.onAt = int32(1 - pos)
+	logInfo("power", "FN switch: the position now is 'off' (%d); the other is 'on'", pos)
 }
 
 // ── The reader ─────────────────────────────────────────────────────────────
@@ -296,7 +562,8 @@ func fnSwitchTick(c *Config, parked bool) {
 		return
 	}
 	fnSwitch.tickAt = now
-	if c == nil || !travelLockHardware() {
+	if c == nil || !fnSwitchHardware() {
+		fnSwitch.armed.Store(false)
 		return
 	}
 	if !fnSwitch.loaded {
@@ -307,62 +574,74 @@ func fnSwitchTick(c *Config, parked bool) {
 		fnSwitchRefresh(c, now)
 	}
 	fnSwitchStoreRadios(c)
-	mode := fnSwitch.mode
-	action := fnSwitchIsAction(mode)
-	fnSwitch.armed.Store(action)
-	if action {
-		fnSwitch.start.Do(func() { go fnSwitchWatch() })
-	}
-	if fnSwitch.held == fnSwitchLights {
+	// The pin is read whenever the board has it, even with nothing picked: the
+	// notification has to be able to say what the switch is, and a device that
+	// never picked a function still gets a calibration (fnSwitchRefresh).
+	fnSwitch.armed.Store(true)
+	fnSwitch.start.Do(func() { go fnSwitchWatch() })
+	if fnSwitchContains(fnSwitch.held.actions, fnSwitchLights) {
 		ledSilkyKeepDark(c, now)
 	}
-	want := ""
-	if action {
-		pos := fnSwitch.pos.Load()
-		if pos < 0 {
-			return // no settled reading yet: nothing changes
+	pos := fnSwitch.pos.Load()
+	if pos < 0 {
+		return // no settled reading yet: nothing changes
+	}
+	// Every move of the switch is announced, whatever it is set to: this is
+	// the notification the stock OSD would draw, and the one that still shows
+	// when nothing is picked (fnhud.go).
+	if !parked && !gameScreenSuspended() && !powerSleepActive() &&
+		fnSwitch.shownPos >= 0 && pos != fnSwitch.shownPos {
+		on := fnSwitch.onAt >= 0 && pos == fnSwitch.onAt
+		label := ""
+		if on {
+			label = fnSwitchActionsLabel(fnSwitch.mode)
 		}
-		if fnSwitch.onAt >= 0 && pos == fnSwitch.onAt {
-			want = mode
-		}
+		fnHUDShow(on, label)
+	}
+	fnSwitch.shownPos = pos
+	// Travel lock has no action to apply (travellock.go owns it, and its own
+	// tick says when it locks); the notification above still ran.
+	if !fnSwitchIsActionSet(fnSwitch.mode) {
+		return
+	}
+	var want []string
+	if fnSwitch.onAt >= 0 && pos == fnSwitch.onAt {
+		want = fnSwitch.mode
 	}
 	first := !fnSwitch.decided
 	fnSwitch.decided = true
-	if want == fnSwitch.held {
-		if first && want != "" {
+	if fnSwitchSameSet(want, fnSwitch.held.actions) {
+		if first && len(want) > 0 {
 			// A start with the switch on: again, in case what the last run did
 			// did not last (a reboot brings the radios back).
-			fnSwitchEngage(c, want, false)
+			for _, a := range want {
+				fnSwitchEngage(c, a, false)
+			}
 		}
 		return
 	}
 	// Toasts only on JukaHub's own screen, and none for what a start finds.
 	say := !first && !parked && !gameScreenSuspended() && !powerSleepActive()
-	if fnSwitch.held != "" {
-		fnSwitchRelease(c, say && want == "")
+	held := append([]string(nil), fnSwitch.held.actions...)
+	for _, a := range held {
+		if !fnSwitchContains(want, a) {
+			fnSwitchRelease(c, a, say)
+		}
 	}
-	if want != "" {
-		fnSwitchEngage(c, want, say)
+	for _, a := range want {
+		if !fnSwitchContains(fnSwitch.held.actions, a) {
+			fnSwitchEngage(c, a, say)
+		}
 	}
 }
 
 // fnSwitchLoadHeld reads what an earlier run left held. Main thread.
 func fnSwitchLoadHeld(c *Config) {
 	raw, _ := customString(c.Variables.Custom, fnSwitchHeldKey)
-	action, radios, have := fnSwitchParseHeld(raw)
-	fnSwitch.held = action
-	fnSwitch.muteLevel = 0
-	if action == fnSwitchMute {
-		// "mute:<level>": the level to put back.
-		if _, lvl, ok := strings.Cut(strings.TrimSpace(raw), ":"); ok {
-			if n, err := strconv.Atoi(strings.TrimSpace(lvl)); err == nil && n > 0 && n <= 100 {
-				fnSwitch.muteLevel = n
-			}
-		}
-	}
-	if action == fnSwitchAirplane {
+	fnSwitch.held = fnSwitchParseHeld(raw)
+	if fnSwitchContains(fnSwitch.held.actions, fnSwitchAirplane) {
 		fnSwitchRadio.mu.Lock()
-		fnSwitchRadio.snap, fnSwitchRadio.have = radios, have
+		fnSwitchRadio.snap, fnSwitchRadio.have = fnSwitch.held.radios, fnSwitch.held.radiosHave
 		fnSwitchRadio.mu.Unlock()
 	}
 }
@@ -370,11 +649,14 @@ func fnSwitchLoadHeld(c *Config) {
 // fnSwitchStoreRadios stores a snapshot a radio worker took. Main thread.
 func fnSwitchStoreRadios(c *Config) {
 	fnSwitchRadio.mu.Lock()
-	save := fnSwitchRadio.save
+	save, snap, have := fnSwitchRadio.save, fnSwitchRadio.snap, fnSwitchRadio.have
 	fnSwitchRadio.save = false
 	fnSwitchRadio.mu.Unlock()
-	if save && fnSwitch.held == fnSwitchAirplane {
-		fnSwitchPersistHeld(c, fnSwitchAirplane)
+	if save && fnSwitchContains(fnSwitch.held.actions, fnSwitchAirplane) {
+		// The worker took the snapshot: what it blocked is what sliding back
+		// must put back, so it is stored with the held state.
+		fnSwitch.held.radios, fnSwitch.held.radiosHave = snap, have
+		fnSwitchPersistHeld(c)
 	}
 }
 
@@ -388,8 +670,8 @@ func fnSwitchEngage(c *Config, action string, say bool) {
 			if lvl := fnSwitchVolumeNow(); lvl > 0 {
 				// A level held from before (a restart re-applying the switch)
 				// stays the one to put back.
-				if fnSwitch.muteLevel <= 0 {
-					fnSwitch.muteLevel = lvl
+				if fnSwitch.held.muteFrom <= 0 {
+					fnSwitch.held.muteFrom = lvl
 				}
 				volumeSetLevel(c, 0)
 			}
@@ -401,29 +683,43 @@ func fnSwitchEngage(c *Config, action string, say bool) {
 	case fnSwitchAirplane:
 		fnSwitchRadiosRequest(true)
 		msg = "Airplane mode: Wi-Fi and Bluetooth off"
+	case fnSwitchPerf:
+		// The stock editor's "CPU Performance Mode": the game CPU boost set to
+		// always while the switch is slid, remembering what it was.
+		if fnSwitch.held.perfFrom == "" {
+			fnSwitch.held.perfFrom = cpuBoostMode(c)
+		}
+		if c != nil {
+			if c.Variables.Custom == nil {
+				c.Variables.Custom = map[string]interface{}{}
+			}
+			c.Variables.Custom[cpuBoostKey] = cpuBoostAlways
+			saveUserConfigDebounced(userConfigFromVariables(c))
+		}
+		msg = "CPU performance: boost on"
 	default:
 		return
 	}
 	logInfo("power", "FN switch: %s on", action)
-	fnSwitch.held = action
-	fnSwitchPersistHeld(c, action)
+	fnSwitch.held.actions = fnSwitchAddUnique(fnSwitch.held.actions, action)
+	fnSwitchPersistHeld(c)
 	if say {
 		ShowToast(msg, ToastKindInfo)
 	}
 }
 
-// fnSwitchRelease undoes what the switch holds. say: toast it. Main thread.
-func fnSwitchRelease(c *Config, say bool) {
-	action := fnSwitch.held
+// fnSwitchRelease undoes one function the switch holds. say: toast it. Main
+// thread.
+func fnSwitchRelease(c *Config, action string, say bool) {
 	msg := ""
 	switch action {
 	case fnSwitchMute:
 		// Only a mute the switch made, and only while it still holds: the
 		// level it took the speaker from, kept across a restart.
-		if lvl := fnSwitch.muteLevel; lvl > 0 && volumeControlAvailable() && fnSwitchVolumeNow() == 0 {
+		if lvl := fnSwitch.held.muteFrom; lvl > 0 && volumeControlAvailable() && fnSwitchVolumeNow() == 0 {
 			volumeSetLevel(c, lvl)
 		}
-		fnSwitch.muteLevel = 0
+		fnSwitch.held.muteFrom = 0
 		msg = "Sound on"
 	case fnSwitchLights:
 		ledSilkySetDark(c, false)
@@ -431,12 +727,26 @@ func fnSwitchRelease(c *Config, say bool) {
 	case fnSwitchAirplane:
 		fnSwitchRadiosRequest(false)
 		msg = "Airplane mode off: Wi-Fi and Bluetooth as they were"
+	case fnSwitchPerf:
+		prev := fnSwitch.held.perfFrom
+		if prev == "" {
+			prev = cpuBoostAuto
+		}
+		if c != nil {
+			if c.Variables.Custom == nil {
+				c.Variables.Custom = map[string]interface{}{}
+			}
+			c.Variables.Custom[cpuBoostKey] = prev
+			saveUserConfigDebounced(userConfigFromVariables(c))
+		}
+		fnSwitch.held.perfFrom = ""
+		msg = "CPU performance: boost back to " + prev
 	}
 	if action != "" {
 		logInfo("power", "FN switch: %s off", action)
 	}
-	fnSwitch.held = ""
-	fnSwitchPersistHeld(c, "")
+	fnSwitch.held.actions = fnSwitchRemove(fnSwitch.held.actions, action)
+	fnSwitchPersistHeld(c)
 	if say && msg != "" {
 		ShowToast(msg, ToastKindInfo)
 	}
@@ -583,128 +893,155 @@ func fnSwitchRadiosChanged() {
 
 // ── Settings → Power & battery ─────────────────────────────────────────────
 
-// fnSwitchOptions are the row's stops. Mute and Lights off only where there
-// is a mixer and lights to drive.
-func fnSwitchOptions(c *Config) []setOption {
-	out := []setOption{
-		{Value: fnSwitchNothing, Label: "Nothing", Note: "JukaHub leaves the switch alone"},
-		{Value: fnSwitchTravel, Label: "Travel lock", Note: "Slid, the power button can't turn the device on in a bag"},
-	}
-	if volumeControlAvailable() {
-		out = append(out, setOption{Value: fnSwitchMute, Label: "Mute", Note: "Slid, the speaker is muted; slid back, the sound returns"})
-	}
-	if ledSettingsAvailable(c) {
-		out = append(out, setOption{Value: fnSwitchLights, Label: "Lights off", Note: "Slid, the stick lights go dark, in games too"})
-	}
-	return append(out, setOption{Value: fnSwitchAirplane, Label: "Airplane mode", Note: "Slid, Wi-Fi and Bluetooth go off; slid back, as they were"})
-}
-
-// fnSwitchModeLabel names a mode for the row's value.
-func fnSwitchModeLabel(mode string) string {
-	switch mode {
-	case fnSwitchTravel:
-		return "Travel lock"
-	case fnSwitchMute:
-		return "Mute"
-	case fnSwitchLights:
-		return "Lights off"
-	case fnSwitchAirplane:
-		return "Airplane mode"
-	}
-	return "Nothing"
-}
-
-// fnSwitchSettingsRow is Settings → Power & battery → "FN switch does", in
-// Travel lock's old place; shown on the boards Travel lock supports.
+// fnSwitchSettingsRow is Settings → Power & battery → "Fn key setting":
+// TrimUI's own Fnkey setting, whose 1.0.3 editor selects several functions at
+// once, so A opens a list that stays open while options are checked
+// (setSheetOpenSet). It is shown on every TrimUI handheld; where the firmware
+// reads the switch itself (everything but the original Smart Pro) the row is
+// disabled and names the stock menu, because JukaHub has no pin to drive there.
 func fnSwitchSettingsRow() setRow {
 	return setRow{
-		ID: "fnSwitch", Label: "FN switch does", Kind: setKindChoice,
-		Visible:    func(*Config) bool { return travelLockHardware() },
-		Detail:     fnSwitchDetail,
-		Options:    fnSwitchOptions,
-		Sheet:      fnSwitchOptions,
-		SheetValue: fnSwitchModeOf,
-		SheetTitle: "FN switch does",
-		Current: func(c *Config) int {
-			return ledOptionIndex(fnSwitchOptions(c), fnSwitchModeOf(c))
+		ID: "fnSwitch", Label: "Fn key setting", Kind: setKindChoice,
+		Visible:  func(*Config) bool { return IsTrimuiDevice() },
+		Disabled: func(*Config) bool { return !fnSwitchHardware() },
+		Detail:   fnSwitchDetail,
+		Value: func(c *Config) string {
+			if !fnSwitchHardware() {
+				return "TrimUI"
+			}
+			return fnSwitchActionsLabel(fnSwitchPickedActions(c))
 		},
-		Value:  func(c *Config) string { return fnSwitchModeLabel(fnSwitchModeOf(c)) },
-		Choose: fnSwitchChoose,
+		Options:    func(*Config) []setOption { return nil },
+		Current:    func(*Config) int { return -1 },
+		Sheet:      fnSwitchSheetOptions,
+		SheetTitle: "Fn key setting",
+		SheetChecked: func(c *Config) map[string]bool {
+			out := make(map[string]bool, 4)
+			for _, a := range fnSwitchPickedActions(c) {
+				out[a] = true
+			}
+			return out
+		},
+		SheetToggle: func(c *Config, value string) {
+			fnSwitchSetAction(c, value, !fnSwitchHasAction(c, value))
+		},
+		SheetNote: "Pick one or more, as in TrimUI's Fnkey setting: each runs while FN is slid",
 	}
 }
 
-// fnSwitchDetail is the row's second line: what the switch does, and what it
-// holds now. Cheap: drawn every frame.
+// fnSwitchSheetOptions is the editor's list: the stock functions first, then
+// the ones JukaHub adds. Mute, Lights off and Travel lock only where the device
+// has something for them to drive.
+func fnSwitchSheetOptions(c *Config) []setOption {
+	out := []setOption{
+		{Value: fnSwitchPerf, Label: "CPU performance", Note: "The game CPU boost stays on while slid"},
+	}
+	if volumeControlAvailable() {
+		out = append(out, setOption{Value: fnSwitchMute, Label: "Mute", Note: "Speaker muted while slid; slid back, the level it had"})
+	}
+	if c == nil || ledSettingsAvailable(c) {
+		out = append(out, setOption{Value: fnSwitchLights, Label: "Stick lights off", Note: "The lights go dark while slid, in games too"})
+	}
+	out = append(out, setOption{Value: fnSwitchAirplane, Label: "Airplane mode", Note: "Wi-Fi and Bluetooth off while slid; slid back as they were"})
+	if travelLockHardware() {
+		out = append(out, setOption{Value: fnSwitchTravel, Label: "Travel lock", Note: "The power button can't turn the device on while slid"})
+	}
+	return out
+}
+
+// fnSwitchDetail is the summary row's second line: what the switch runs, and
+// what it holds now. Cheap: drawn every frame.
 func fnSwitchDetail(c *Config) string {
-	held := fnSwitch.held
-	switch fnSwitchModeOf(c) {
-	case fnSwitchTravel:
-		// Travel lock's own line (its old row, travellock.go).
-		return travelLockSettingsRow().Detail(c)
-	case fnSwitchMute:
-		if held == fnSwitchMute {
-			return "Muted by the FN switch: slide it back for sound"
-		}
-		return "Slide the FN switch to mute the speaker; slide it back for sound"
-	case fnSwitchLights:
-		if held == fnSwitchLights {
-			return "Dark by the FN switch: slide it back to light the sticks"
-		}
-		return "Slide the FN switch to turn the stick lights off; slide it back to light them"
-	case fnSwitchAirplane:
-		if held == fnSwitchAirplane {
-			return "Airplane mode by the FN switch: slide it back for Wi-Fi and Bluetooth"
-		}
-		return "Slide the FN switch for airplane mode; slide it back for Wi-Fi and Bluetooth as they were"
+	if !fnSwitchHardware() {
+		return "Set in TrimUI under App → Fnkey setting; this model's switch is the firmware's"
 	}
-	return "Travel lock, mute, stick lights off or airplane mode"
+	picked := fnSwitchPickedActions(c)
+	if len(picked) == 0 {
+		return "Slide FN for nothing yet: pick one or more functions in this list, as in TrimUI"
+	}
+	if fnSwitchContains(picked, fnSwitchTravel) {
+		return travelLockSettingsRow().Detail(c)
+	}
+	state := "the switch is back"
+	if pos := fnSwitch.pos.Load(); pos >= 0 && fnSwitch.onAt >= 0 && pos == fnSwitch.onAt {
+		state = "holding now"
+	}
+	return fnSwitchActionsLabel(picked) + " when slid · " + state
 }
 
-// fnSwitchChoose applies a pick. Whatever the switch holds is let go first:
-// the pick calls the switch's present position off. Main thread.
-func fnSwitchChoose(c *Config, value string) {
+// fnSwitchSetAction switches one function on or off, the stock editor's
+// multi-selection. The first pick on a device defines the switch's "on"
+// position (the position now is "off": the device is in use), and turning
+// Travel lock on clears the other functions, because it owns the boot hook.
+// Main thread.
+func fnSwitchSetAction(c *Config, action string, on bool) {
 	if c == nil {
 		return
 	}
 	if c.Variables.Custom == nil {
 		c.Variables.Custom = map[string]interface{}{}
 	}
-	value = strings.ToLower(strings.TrimSpace(value))
-	if fnSwitch.held != "" {
-		fnSwitchRelease(c, false)
-	}
-	fnSwitch.configAt = time.Time{} // the next tick reads the setting again
-	switch value {
-	case fnSwitchTravel:
-		// Travel lock's own switch: it reads the position, stores its
-		// calibration, writes the boot hook and says so.
+	if action == fnSwitchTravel {
+		if !on {
+			travelLockSet(c, false)
+			fnSwitch.configAt = time.Time{}
+			return
+		}
+		for _, a := range append([]string(nil), fnSwitchStoredActions(c)...) {
+			fnSwitchSetAction(c, a, false)
+		}
 		travelLockSet(c, true)
-		if !travelLockEnabled(c) {
-			return
+		if travelLockEnabled(c) {
+			c.Variables.Custom[fnSwitchModeKey] = fnSwitchTravel
+			saveUserConfigDebounced(userConfigFromVariables(c))
 		}
-		c.Variables.Custom[fnSwitchModeKey] = fnSwitchTravel
-		saveUserConfigDebounced(userConfigFromVariables(c))
-	case fnSwitchMute, fnSwitchLights, fnSwitchAirplane:
-		pos, ok := travelLockReadSwitch()
-		if !ok {
-			setToast("JukaHub cannot read the FN switch here")
-			return
+		fnSwitch.configAt = time.Time{}
+		return
+	}
+	if !fnSwitchIsAction(action) {
+		return
+	}
+	if on {
+		// A function needs the switch's "on" reading: the first pick stores
+		// the position the switch is in now as "off" (fnSwitchAtKey), the way
+		// Travel lock always has.
+		if _, ok := fnSwitchOnValue(c); !ok {
+			pos, ok := fnSwitchReadSwitch()
+			if !ok {
+				setToast("JukaHub cannot read the FN switch here")
+				return
+			}
+			c.Variables.Custom[fnSwitchAtKey] = strconv.Itoa(1 - pos)
+			fnSwitch.onAt = int32(1 - pos)
+			fnSwitch.pos.Store(int32(pos))
+			fnSwitch.shownPos = int32(pos)
 		}
-		fnSwitchTravelOff(c)
-		c.Variables.Custom[fnSwitchModeKey] = value
-		c.Variables.Custom[fnSwitchAtKey] = strconv.Itoa(1 - pos)
-		saveUserConfigDebounced(userConfigFromVariables(c))
-		// The position now is off: the reader starts from it.
-		fnSwitch.pos.Store(int32(pos))
+		if travelLockEnabled(c) {
+			fnSwitchTravelOff(c)
+		}
+		list := fnSwitchAddUnique(fnSwitchStoredActions(c), action)
+		c.Variables.Custom[fnSwitchModesKey] = strings.Join(list, ",")
+	} else {
+		list := fnSwitchRemove(fnSwitchStoredActions(c), action)
+		c.Variables.Custom[fnSwitchModesKey] = strings.Join(list, ",")
+		if fnSwitchContains(fnSwitch.held.actions, action) {
+			fnSwitchRelease(c, action, false)
+		}
+	}
+	// The old single-choice key follows the first function, so a build without
+	// the multi-selection still runs something sensible.
+	if list := fnSwitchStoredActions(c); len(list) > 0 {
+		c.Variables.Custom[fnSwitchModeKey] = list[0]
+	} else {
+		c.Variables.Custom[fnSwitchModeKey] = fnSwitchNothing
+	}
+	saveUserConfigDebounced(userConfigFromVariables(c))
+	fnSwitch.configAt = time.Time{} // read again on the next tick
+	if fnSwitchHardware() {
 		fnSwitch.armed.Store(true)
 		fnSwitch.start.Do(func() { go fnSwitchWatch() })
-		setToast("FN switch: " + strings.ToLower(fnSwitchModeLabel(value)) + " when slid, back to undo")
-	default:
-		fnSwitchTravelOff(c)
-		c.Variables.Custom[fnSwitchModeKey] = fnSwitchNothing
-		saveUserConfigDebounced(userConfigFromVariables(c))
-		setToast("FN switch: does nothing")
 	}
+	setToast(fnSwitchActionLabel(action) + ": " + setOnOff(on))
 }
 
 // fnSwitchTravelOff turns Travel lock off quietly (the pick says what the

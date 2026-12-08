@@ -208,6 +208,343 @@
     ]
    }
   },
+  "azahar": {
+   "citra_analog_deadzone": {
+    "default": "15",
+    "values": [
+     "0",
+     "5",
+     "10",
+     "15",
+     "20",
+     "25",
+     "30",
+     "35"
+    ]
+   },
+   "citra_analog_function": {
+    "default": "c_stick_and_touchscreen",
+    "values": [
+     "c_stick_and_touchscreen",
+     "touchscreen_pointer",
+     "c_stick"
+    ]
+   },
+   "citra_audio_emulation": {
+    "default": "hle",
+    "values": [
+     "hle",
+     "lle",
+     "lle_multithread"
+    ]
+   },
+   "citra_cpu_clock_percentage": {
+    "default": "100",
+    "values": [
+     "25",
+     "50",
+     "75",
+     "100",
+     "125",
+     "150",
+     "175",
+     "200",
+     "225",
+     "250",
+     "275",
+     "300",
+     "325",
+     "350",
+     "375",
+     "400"
+    ]
+   },
+   "citra_custom_textures": {
+    "default": "disabled",
+    "values": [
+     "enabled",
+     "disabled"
+    ]
+   },
+   "citra_dump_textures": {
+    "default": "disabled",
+    "values": [
+     "enabled",
+     "disabled"
+    ]
+   },
+   "citra_enable_motion": {
+    "default": "enabled",
+    "values": [
+     "enabled",
+     "disabled"
+    ]
+   },
+   "citra_enable_mouse_touchscreen": {
+    "default": "enabled",
+    "values": [
+     "enabled",
+     "disabled"
+    ]
+   },
+   "citra_enable_touch_pointer_timeout": {
+    "default": "enabled",
+    "values": [
+     "enabled",
+     "disabled"
+    ]
+   },
+   "citra_enable_touch_touchscreen": {
+    "default": "enabled",
+    "values": [
+     "enabled",
+     "disabled"
+    ]
+   },
+   "citra_factor_3d": {
+    "default": "0",
+    "values": [
+     "0",
+     "10",
+     "20",
+     "30",
+     "40",
+     "50",
+     "60",
+     "70",
+     "80",
+     "90",
+     "100"
+    ]
+   },
+   "citra_graphics_api": {
+    "default": "auto",
+    "values": [
+     "Auto",
+     "Vulkan",
+     "OpenGL",
+     "Software"
+    ]
+   },
+   "citra_input_type": {
+    "default": "auto",
+    "values": [
+     "auto",
+     "none",
+     "static_noise",
+     "frontend"
+    ]
+   },
+   "citra_is_new_3ds": {
+    "default": "New 3DS",
+    "values": [
+     "New 3DS",
+     "Old 3DS"
+    ]
+   },
+   "citra_language_value": {
+    "default": "english",
+    "values": [
+     "English",
+     "Japanese",
+     "French",
+     "Spanish",
+     "German",
+     "Italian",
+     "Dutch",
+     "Portuguese",
+     "Russian",
+     "Korean",
+     "Traditional Chinese",
+     "Simplified Chinese"
+    ]
+   },
+   "citra_large_screen_proportion": {
+    "default": "4.00",
+    "values": [
+     "1.00",
+     "1.25",
+     "1.50",
+     "1.75",
+     "2.00",
+     "2.25",
+     "2.50",
+     "2.75",
+     "3.00",
+     "3.25",
+     "3.50",
+     "3.75",
+     "4.00",
+     "4.25",
+     "4.50",
+     "4.75",
+     "5.00",
+     "5.25",
+     "5.50",
+     "5.75",
+     "6.00"
+    ]
+   },
+   "citra_layout_option": {
+    "default": "default",
+    "values": [
+     "default",
+     "single_screen",
+     "large_screen",
+     "side_by_side"
+    ]
+   },
+   "citra_motion_sensitivity": {
+    "default": "1.0",
+    "values": [
+     "0.1",
+     "0.25",
+     "0.5",
+     "0.75",
+     "1.0",
+     "1.25",
+     "1.5",
+     "2.0"
+    ]
+   },
+   "citra_region_value": {
+    "default": "Auto",
+    "values": [
+     "Auto",
+     "Japan",
+     "USA",
+     "Europe",
+     "Australia",
+     "China",
+     "Korea",
+     "Taiwan"
+    ]
+   },
+   "citra_render_3d": {
+    "default": "off",
+    "values": [
+     "off",
+     "side-by-side",
+     "side-by-side-full",
+     "anaglyph",
+     "interlaced",
+     "reverse-interlaced",
+     "cardboard"
+    ]
+   },
+   "citra_resolution_factor": {
+    "default": "1",
+    "values": [
+     "1",
+     "2",
+     "3",
+     "4",
+     "5",
+     "6",
+     "7",
+     "8",
+     "9",
+     "10",
+     "11",
+     "12",
+     "13",
+     "14",
+     "15",
+     "16",
+     "17",
+     "18"
+    ]
+   },
+   "citra_shaders_accurate_mul": {
+    "default": "enabled",
+    "values": [
+     "enabled",
+     "disabled"
+    ]
+   },
+   "citra_swap_screen": {
+    "default": "Top",
+    "values": [
+     "Top",
+     "Bottom"
+    ]
+   },
+   "citra_swap_screen_mode": {
+    "default": "Toggle",
+    "values": [
+     "Toggle",
+     "Hold"
+    ]
+   },
+   "citra_texture_filter": {
+    "default": "none",
+    "values": [
+     "none",
+     "Anime4K",
+     "Bicubic",
+     "ScaleForce",
+     "xBRZ",
+     "MMPX"
+    ]
+   },
+   "citra_texture_sampling": {
+    "default": "GameControlled",
+    "values": [
+     "GameControlled",
+     "NearestNeighbor",
+     "Linear"
+    ]
+   },
+   "citra_use_cpu_jit": {
+    "default": "enabled",
+    "values": [
+     "enabled",
+     "disabled"
+    ]
+   },
+   "citra_use_disk_shader_cache": {
+    "default": "enabled",
+    "values": [
+     "enabled",
+     "disabled"
+    ]
+   },
+   "citra_use_fastinterp": {
+    "default": "enabled",
+    "values": [
+     "enabled",
+     "disabled"
+    ]
+   },
+   "citra_use_hw_shader": {
+    "default": "enabled",
+    "values": [
+     "enabled",
+     "disabled"
+    ]
+   },
+   "citra_use_libretro_save_path": {
+    "default": "LibRetro Default",
+    "values": [
+     "LibRetro Default",
+     "Azahar Default"
+    ]
+   },
+   "citra_use_shader_jit": {
+    "default": "enabled",
+    "values": [
+     "enabled",
+     "disabled"
+    ]
+   },
+   "citra_use_virtual_sd": {
+    "default": "enabled",
+    "values": [
+     "enabled",
+     "disabled"
+    ]
+   }
+  },
   "dolphin": {
    "dolphin_alt_gc_ports_on_wii": {
     "default": "disabled",
@@ -1766,6 +2103,12 @@
    "file": "pcsx2-libretro/Main.cpp",
    "repo": "https://github.com/ARMSX2/ARMSX2",
    "table": "kCoreVariables (the legacy retro_variable list the core registers)"
+  },
+  "azahar": {
+   "commit": "1de79fa088ea986ee61227d4168fa8af777b7302",
+   "file": "src/citra_libretro/core_settings.cpp",
+   "repo": "https://github.com/azahar-emu/azahar",
+   "table": "option_definitions (retro_core_option_v2_definition, keys are \"citra_\" + BaseKeys::name)"
   },
   "dolphin": {
    "commit": "ef51acdf9160f57da0222c2f9a705b685b5690a5",

@@ -1146,7 +1146,9 @@ than its ISO.
   core, no run-ahead, preemptive frames or rewind. **Fastest** also skips the
   CPU's reads of the picture (screen-reading effects such as Sunshine's goop or
   a lens flare go), decodes textures on the GPU, samples them nearest (a
-  blurrier look), presents the picture the moment it is drawn, keeps EFB copies
+  blurrier look), presents the picture the moment it is drawn and to the
+  display the moment the GPU finishes it (Early Presentation: no wait for the
+  next presentation slot; the picture can tear or arrive a frame early), keeps EFB copies
   off VRAM, defers the EFB invalidations a read-back asks for, pushes audio
   asynchronously, reads the disc as fast as the game asks (a load stops waiting
   on the card), stops emulating the frame buffer's format changes (an effect
@@ -1276,7 +1278,12 @@ ISO. A stray `.bin` is not listed as a game.
   blending (`armsx2_blending_accuracy`), GS readbacks ignored
   (`armsx2_hw_download_mode` = Disabled: no frame-buffer copy for the EE at
   all) and deinterlacing off (`armsx2_deinterlacing`, no blend pass on a 480i
-  frame; a progressive game is unaffected). Fastest also runs the emulated EE
+  frame; a progressive game is unaffected). A supported game is also patched
+  to draw progressive instead of interlaced (`armsx2_no_interlacing_patches`),
+  VU1 runs to completion instead of interleaving with the EE
+  (`armsx2_instant_vu1`), the software renderer gets four worker threads
+  (`armsx2_sw_threads`) and VU1 runs on its own thread (`armsx2_mtvu`, which
+  Fast sets too — a thread of its own changes no picture). Fastest also runs the emulated EE
   at 75 % of its clock (`armsx2_ee_cycle_rate`), PCSX2's own middle
   underclock: a CPU-bound game runs a fifth faster, and a game that times
   itself can stutter or break (PCSX2 prints "Cycle rate/skip is not at
@@ -1323,13 +1330,19 @@ the page knows cannot run well here); the app builds it for this chip in
 games start through RetroArch like any other core's, and the library no longer
 says the console is desktop-only. The console has a speed row of its own on
 the **Emulation** page (it counts as a Heavy console there — no run-ahead or
-rewind, the fast audio resampler): on the A133P models (Smart Pro, Brick,
-Hammer, Brick Pro) **Automatic** is **Fastest**, which turns the shader unit's
-accurate multiply off (`citra_shaders_accurate_mul`) and runs the emulated CPU
-at 75 % (`citra_cpu_clock_percentage`) for that launch only; on the A523
-(Smart Pro S) Automatic is **Fast** and keeps the core's own timing, and
-**Emulators' own** never writes either. A 3DS times itself by its CPU clock, so
-lower the level for a game that misbehaves. A decrypted ROM is required
+rewind, the fast audio resampler). Every level that changes anything turns the
+game's code back onto the core's **recompiler**: `citra_use_cpu_jit`,
+`citra_use_shader_jit` and `citra_use_hw_shader` are written `enabled`
+whatever the options file holds, because a 3DS on the interpreter is not a slow
+console on four A53s but a stopped one. On the A133P models (Smart Pro, Brick,
+Hammer, Brick Pro) **Automatic** is **Fastest**, which adds the core's picture
+and clock trades — the shader unit's accurate multiply off
+(`citra_shaders_accurate_mul`), textures sampled nearest
+(`citra_texture_sampling`) and the emulated CPU at 75 %
+(`citra_cpu_clock_percentage`) — for that launch only; on the A523
+(Smart Pro S) Automatic is **Fast**, which recompiles and keeps the core's own
+timing, and **Emulators' own** writes nothing. A 3DS times itself by its CPU
+clock, so lower the level for a game that misbehaves. A decrypted ROM is required
 (encrypted `.3ds`/`.cia` files are not read by the core). There is no switch to
 turn on: the core's presence in the cores folder is the whole setting, and
 without it the shelf keeps saying how to add one.

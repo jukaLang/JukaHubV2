@@ -434,6 +434,9 @@ func shutdownReleaseTextures() {
 	clearAppIconCache()
 	clearChatImageCache()
 	clearChatAvatarCache()
+	// The pointer's artwork frames are textures of this renderer too
+	// (cursorpack.go).
+	cursorPackClearCache()
 	// An animated wallpaper's frames are textures too, the largest set there
 	// is (gifwall.go).
 	gifWallEvict()

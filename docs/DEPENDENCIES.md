@@ -42,7 +42,7 @@ update. These deliberately track upstream:
 | xemu and Xenia Canary on Windows (Xbox, Xbox 360) | `xemu-project/xemu` latest release, asset `xemu-<version>-windows-x86_64.zip` or `xemu-win-x86_64-release.zip` (the ARM64 build on Windows on ARM); `xenia-canary/xenia-canary` latest build, asset `xenia_canary_windows.7z`; the free HDD image `xbox_hdd.qcow2` from `xemu-project/xemu-dashboard` (`player/emuwininstall.go`, `player/emuxbox.go`) | the portable Emulators folder next to JukaHub; the HDD image in `BIOS\xbox` |
 | Windows runtime (Wine/Hangover, DXVK) | `AndreRH/hangover`, `doitsujin/dxvk` latest release | the Windows-apps runtime directory |
 | PortMaster | `PortsMaster/PortMaster-GUI` latest release, asset `trimui.portmaster.zip` (`player/ports.go`) | `Apps/PortMaster` on the SD card: installed from the Ports panel or Ports Store (by itself when they open online without it), or by the Emulator updates pass on a card with ports and no PortMaster; kept current by that daily pass (`player/portmaster_autoupdate.go`) |
-| Toolbox tools (`rclone`, `jq`, `ripgrep`, `fd`, `pandoc`, `age`, `naabu`, `httpx`, `dnsx`) | each project's latest release, from `player/toolbox.go` | the app's tools directory, only when the user installs one; the three scanners also need a one-time acknowledgement before their first run |
+| Toolbox tools (`rclone`, `jq`, `ripgrep`, `fd`, `pandoc`, `age`, `croc`, `qrcp`, `kopia`, `naabu`, `httpx`, `dnsx`) | each project's latest release, from `player/toolbox.go` | the app's tools directory, only when the user installs one; the three scanners also need a one-time acknowledgement before their first run |
 
 Two guardrails apply to all of them:
 

@@ -247,6 +247,92 @@ expect_rc "the PNG decoder" 0
 expect "every PNG check passed" "$WORK/apkpng.log" "SUCCESS"
 if grep -q '^FAIL: ' "$WORK/apkpng.log"; then grep '^FAIL: ' "$WORK/apkpng.log"; fi
 
+# ── 0e3. Drawables: a colour state list is a drawable ─────────────
+# A file under res/color is a <selector> whose items name android:color, and
+# AppCompat's windowBackground is usually one: a light theme's page colour.
+# The loader refused the whole shape ("no default item to draw"), so those
+# windows painted black behind the app's own tree. The test builds the
+# compiled XML aapt2 writes, asks the loader for it and reads the pixels back:
+# the default item's colour at the size the caller asked for, one pixel when
+# it asked for none, Android's last-item fallback, and a reason — not a blank
+# — when an item names neither a colour nor a drawable.
+echo "== Drawables: a colour state list is a drawable =="
+COLOURBIN="$WORK/apkdraw-colour"
+[ "$PLATFORM" = windows ] && COLOURBIN="$COLOURBIN.exe"
+$CC -O0 -g -std=gnu11 $WARN -Wno-unused-function -I"$SRC" -I"$HERE" "$HERE/apkdraw_colour_test.c" \
+    "$SRC/apkdraw.c" "$SRC/apkres.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" \
+    -o "$COLOURBIN" -lm
+run_to "$WORK/apkdraw-colour.log" "$COLOURBIN"
+expect_rc "the colour state list drawable" 0
+expect "a colour list draws the default item's colour" "$WORK/apkdraw-colour.log" \
+    "PASS: every pixel is the default item's colour, not the state-only item's"
+expect "a selector with nothing to draw is refused by name" "$WORK/apkdraw-colour.log" \
+    "PASS: a selector with neither a colour nor a drawable is refused by name"
+if grep -q '^FAIL: ' "$WORK/apkdraw-colour.log"; then grep '^FAIL: ' "$WORK/apkdraw-colour.log"; fi
+
+# ── 0e4. The window's theme background, end to end ────────────────
+# An activity's window is painted with its theme's android:windowBackground
+# before the app's views draw, and for an AppCompat app that value is a colour
+# state list reached through a style parent. The runtime used to resolve that
+# far and then paint black behind the app's tree. The fixture is shaped the
+# way AppCompat ships resources (manifest theme -> parent style ->
+# @color/page -> a res/color file), and the test reads the drawn frame back:
+# the whole bottom row and right-hand column are the page colour, it covers
+# more than 80% of the window, the state list's pressed item is never painted,
+# and the app's own views drew on top of it.
+echo "== Window background: the theme's page colour, end to end =="
+WBBIN="$WORK/windowbg-theme"
+[ "$PLATFORM" = windows ] && WBBIN="$WBBIN.exe"
+$CC -O0 -g -std=gnu11 $WARN -Wno-unused-function -I"$SRC" -I"$HERE" "$HERE/windowbg_theme_test.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" \
+    "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" \
+    "$SRC/apkdraw.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" \
+    "$SRC/dlport.c" "$SRC/logshim.c" \
+    -o "$WBBIN" $JNILIBS -pthread -lm
+run_to "$WORK/windowbg-theme.log" "$WBBIN" "$WORK/windowbg-theme.apk"
+expect_rc "the theme's window background" 0
+expect "the theme's chain resolved @color to the file that holds it" "$WORK/windowbg-theme.log" \
+    "the window background is res/color/page.xml"
+expect "the window's page colour is what the app's resources name" "$WORK/windowbg-theme.log" \
+    "PASS: the whole bottom row of the window is the theme's page colour"
+expect "and it covers the window, not a corner of it" "$WORK/windowbg-theme.log" \
+    "PASS: the page colour covers more than 80% of the window"
+expect "the state list's pressed item is not what gets painted" "$WORK/windowbg-theme.log" \
+    "PASS: the state list's pressed item is not what gets painted"
+if grep -q '^FAIL: ' "$WORK/windowbg-theme.log"; then grep '^FAIL: ' "$WORK/windowbg-theme.log"; fi
+
+# ── 0f0. DEFLATE: the streams a packer writes, and a corrupt entry ──
+# Nearly every entry of a real APK is DEFLATE, and src/inflate.c is the only
+# decoder this runtime has. The fixtures in apkzip_test.c cover the block
+# shapes RFC 1951 defines; these cover the shapes zlib actually writes (every
+# level, strategy and window size, plus multi-block streams from flush
+# points), and require a corrupt or truncated entry to be refused with a
+# reason instead of crashing or hanging the launch.
+echo "== DEFLATE: zlib's own streams, and malformed input =="
+if command -v python3 >/dev/null 2>&1; then
+    if python3 "$HERE/mkinflatevectors.py" "$WORK/inflate.vectors" > "$WORK/mkinflatevectors.log" 2>&1; then
+        INFBIN="$WORK/inflate-zlib"
+        [ "$PLATFORM" = windows ] && INFBIN="$INFBIN.exe"
+        $CC -O1 -g -std=gnu11 $WARN -I"$SRC" "$HERE/inflate_zlib_test.c" "$SRC/inflate.c" -o "$INFBIN" -lm
+        run_to "$WORK/inflate-zlib.log" "$INFBIN" "$WORK/inflate.vectors"
+        expect_rc "the DEFLATE decoder against zlib" 0
+        expect "every zlib stream decoded to its exact bytes" "$WORK/inflate-zlib.log" \
+            "decoded to their exact bytes"
+        if grep -q '^FAIL: ' "$WORK/inflate-zlib.log"; then grep '^FAIL: ' "$WORK/inflate-zlib.log"; fi
+    else
+        skip "the DEFLATE decoder against zlib (mkinflatevectors.py failed)"
+    fi
+else
+    skip "the DEFLATE decoder against zlib (no python3 to write the vectors)"
+fi
+MALBIN="$WORK/inflate-malformed"
+[ "$PLATFORM" = windows ] && MALBIN="$MALBIN.exe"
+$CC -O1 -g -std=gnu11 $WARN -I"$SRC" "$HERE/inflate_malformed_test.c" "$SRC/inflate.c" -o "$MALBIN" -lm
+run_to "$WORK/inflate-malformed.log" "$MALBIN"
+expect_rc "a corrupt APK entry is refused, never a crash" 0
+expect "every malformed stream was refused with a reason" "$WORK/inflate-malformed.log" \
+    "SUCCESS: every malformed stream was refused"
+
 # ── 0f. XML layouts: setContentView(R.layout.main) inflates and draws ─
 # An app whose screen comes from an XML layout used to get an empty window:
 # only a tree built in code was drawn. The test builds an APK with a compiled
@@ -442,6 +528,22 @@ expect "a string set round-trips through SharedPreferences" "$WORK/jniservices.l
     "PASS: getStringSet() answers the two strings that were stored"
 expect "and is written in Android's own <set> shape" "$WORK/jniservices.log" \
     "PASS: the set is on the card in Android's own <set> shape"
+# The four members a modern AppCompat app's own start-up asks for. Each used
+# to be a phantom answering null, and each null was an exception in the app's
+# code (androidx's JobIntentService job, its back-press deque walk, BuildCompat's
+# extension version, and a screen fading itself in).
+expect "ArrayDeque.descendingIterator walks the deque from its tail" "$WORK/jniservices.log" \
+    "PASS: and walks the deque from its tail, which is what Java's does"
+expect "SdkExtensions.getExtensionVersion has a real answer" "$WORK/jniservices.log" \
+    "PASS: SdkExtensions.getExtensionVersion answers 0 (a build without the extension pack), not a phantom"
+expect "getSystemService(\"jobscheduler\") is a real service" "$WORK/jniservices.log" \
+    "PASS: getSystemService(\"jobscheduler\") answers the handheld's JobScheduler, not null"
+expect "and JobIntentService's enqueue(JobInfo, JobWorkItem) is accepted" "$WORK/jniservices.log" \
+    "PASS: and enqueue(JobInfo, JobWorkItem) takes JobIntentService's job instead of faulting on null"
+expect "View.animate() answers a ViewPropertyAnimator" "$WORK/jniservices.log" \
+    "PASS: View.animate() answers a ViewPropertyAnimator, not null"
+expect "and the alpha the animation asks for is the view's alpha" "$WORK/jniservices.log" \
+    "PASS: and the view's alpha is the value the animation asked for"
 if grep -q '^FAIL: ' "$WORK/jniservices.log"; then grep '^FAIL: ' "$WORK/jniservices.log"; fi
 # The same binary in a second process: SharedPreferences is only worth having
 # if what one run committed is what the next run reads back from the card.
@@ -1734,6 +1836,141 @@ else
     # APK at tmp/apkstore-trial/net.asceai.meritous_4.apk (or point
     # ANDROIDRT_SDL1_APK at one) to run these assertions.
     optional_skip "the Meritous APK is not in tmp/apkstore-trial for the SDL 1.2 runner test"
+fi
+
+# ── 4f. a real Play-Store-shaped app: its own board, drawn ─────────
+# Privacy Friendly Sudoku is a real AppCompat app, not a fixture written here:
+# it inflates a DrawerLayout / CoordinatorLayout / AppBarLayout / NavigationView
+# tree from compiled XML, labels its buttons with android:onClick, presses them
+# through its own handler, and then plays the game. The tutorial's Skip starts
+# MainActivity, MainActivity starts GameActivity, GameController.loadLevel
+# builds its GameCell[][] through java.lang.reflect.Array, SudokuFieldLayout
+# gives each of its 36 SudokuCellView children a size and a place in its own
+# onLayout, and every cell paints itself in onDraw from the cell the app
+# computed. The game screen's own ConstraintLayout then puts the board square
+# in the middle of a row of three: the special-button column, the board (a
+# "h,1:1" match-constraint child, so square), and the keypad the app builds in
+# code — two columns of three keys, each a weight of its own. This check drives
+# that whole path from the real APK and pins what the app drew at the end of
+# it: a game screen whose frame carries the board's own colours over most of
+# its grid, not one flat colour and not just chrome, and a key on the app's own
+# keypad that a press reaches.
+#
+# The run starts from the settings a player leaves behind (lastChosenGameType
+# and lastChosenDifficulty in the app's own SharedPreferences), so the app opens
+# on the 6x6 easy game its generator fills first and the press on the menu's
+# 新しいゲーム goes straight to the game screen. docs/ANDROID.md (round sixteen)
+# has the root causes this check went red on while they were missing.
+echo "== the real Sudoku APK: its own board, drawn =="
+PPMBIN="$WORK/ppmcolours"
+[ "$PLATFORM" = windows ] && PPMBIN="$PPMBIN.exe"
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/ppmcolours.c" -o "$PPMBIN"
+SUDOKU="${ANDROIDRT_SUDOKU_APK:-}"
+if [ -z "$SUDOKU" ] && [ -n "${ANDROIDRT_APK:-}" ]; then
+    SUDOKU="$(dirname "$ANDROIDRT_APK")/org.secuso.privacyfriendlysudoku_101.apk"
+fi
+[ -n "$SUDOKU" ] || SUDOKU="$HERE/../../../../tmp/apkstore-trial/org.secuso.privacyfriendlysudoku_101.apk"
+if [ -f "$SUDOKU" ]; then
+    SUDSTAGE="$WORK/sudoku-stage"
+    mkdir -p "$SUDSTAGE"
+    rm -rf "$WORK/sudoku-data"
+    cp "$SUDOKU" "$SUDSTAGE/game.apk"
+    # The preferences a player leaves behind, in Android's own XML shape: the
+    # app reads the game type and difficulty it saved and its generator fills
+    # those levels first.
+    python3 "$HERE/manual/sudoku-prefs.py" "$WORK/sudoku-data" >"$WORK/sudoku-prefs.log" 2>&1 ||
+        echo "note: could not write the app's preferences ($WORK/sudoku-prefs.log); the run uses its defaults"
+    rm -f "$WORK/sudoku.ppm"
+    # 26 s of the app's own time: the tutorial's Skip at 2.5 s, the menu's
+    # 新しいゲーム at 8 s, and the board drawn from then until the bound.
+    run_to "$WORK/sudoku.log" env ANDROIDPAK_APK="$SUDSTAGE/game.apk" \
+        ANDROIDPAK_STAGED="$SUDSTAGE" ANDROIDPAK_DATA="$WORK/sudoku-data" \
+        ANDROIDPAK_JAVA_SECONDS=30 \
+        ANDROIDPAK_TAP_TEXT="Skip" ANDROIDPAK_TAP_MS=2500 \
+        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=8000 \
+        ANDROIDPAK_TAP3_TEXT="1" ANDROIDPAK_TAP3_MS=21000 \
+        ANDROIDPAK_DUMP_LAST="$WORK/sudoku.ppm" $TO "$LOADER"
+    expect_rc "the real Sudoku APK runs to the end of its launch" 0
+    expect "the app starts its own tutorial screen" "$WORK/sudoku.log" \
+        "the app started its screen org.secuso.privacyfriendlysudoku.ui.TutorialActivity"
+    expect "the app's own window is drawing at 1280x720" "$WORK/sudoku.log" \
+        "frames of the activity's window at 1280x720"
+    expect "the tutorial's own Skip control is pressed" "$WORK/sudoku.log" \
+        "input: pressing the view the app labels \"Skip\""
+    expect "the Skip handler starts MainActivity" "$WORK/sudoku.log" \
+        "the app started its screen org.secuso.privacyfriendlysudoku.ui.MainActivity"
+    # The menu button the compiled layout labels "新しいゲーム", at the rectangle
+    # the runtime gave it: 592 wide, 46 high. A layout pass that measures the
+    # menu's ConstraintLayout children to nothing takes the press away first.
+    expect "the menu's own 592x46 button is pressed" "$WORK/sudoku.log" \
+        "input: pressing the view the app labels \"新しいゲーム\" at (960,138), its 592x46 rectangle"
+    expect "the menu's onClick starts the app's own game screen" "$WORK/sudoku.log" \
+        "lifecycle: org/secuso/privacyfriendlysudoku/ui/GameActivity set its content view"
+    expect "GameActivity is the activity the app resumed" "$WORK/sudoku.log" \
+        "the app started its screen org.secuso.privacyfriendlysudoku.ui.GameActivity"
+    expect_not "the app found a level to play" "$WORK/sudoku.log" \
+        "There is no level"
+    expect_not "no drawable was used after its JNI reference was deleted" "$WORK/sudoku.log" \
+        "used a JNI reference after deleting it"
+    expect_not "no vector drawable raised an incorrect configuration" "$WORK/sudoku.log" \
+        "incorrect configuration"
+    expect_not "no NullPointerException from loadLevel or QQWing" "$WORK/sudoku.log" \
+        "NullPointerException"
+    # The keypad the app builds in code: two columns of three keys, each with a
+    # weight of its own, placed by the ConstraintLayout chain beside the board.
+    # A 0-wide keypad has no key to press, so this is the press that proves the
+    # game screen is one a player can play.
+    expect "the game screen's own keypad key is pressed" "$WORK/sudoku.log" \
+        "input: pressing the view the app labels \"1\" at (975,136), its 186x224 rectangle"
+    # The app's own background generator runs. MainActivity enqueues
+    # GeneratorService when it starts, and the runtime hands that job to its job
+    # worker instead of running it inline on the frame loop, so the service's
+    # onStartJob runs and the app writes levels through its own service. Taking
+    # that hand-off out of the frame loop (src/runner.c) takes both lines away.
+    expect "the app's own service is started through the job engine" "$WORK/sudoku.log" \
+        "onStartJob(1000)"
+    expect "the app's own generator writes levels while the board draws" "$WORK/sudoku.log" \
+        "Generated: "
+    if [ -f "$WORK/sudoku.ppm" ]; then
+        # The frame the run ended on is the game screen: the board the app
+        # computed, painted by its own cells. 6x6 regions of the frame, each
+        # counted for how many distinct colours it holds.
+        run_to "$WORK/sudoku-grid.log" "$PPMBIN" "$WORK/sudoku.ppm" --grid 6
+        expect_rc "the captured game-screen frame is a readable PPM" 0
+        SUDCOLOURS=$(sed -n 's/^colours: //p' "$WORK/sudoku-grid.log" | head -1)
+        SUDBUSY=$(sed -n 's/^busy cells: \([0-9]*\) of .*/\1/p' "$WORK/sudoku-grid.log" | head -1)
+        SUDCELLCOLOURS=$(sed -n 's/^colours across busy cells: //p' "$WORK/sudoku-grid.log" | head -1)
+        if [ -n "$SUDBUSY" ] && [ "$SUDBUSY" -ge 30 ] &&
+            [ -n "$SUDCELLCOLOURS" ] && [ "$SUDCELLCOLOURS" -ge 60 ]; then
+            pass "the game screen's frame is the app's own board: $SUDBUSY of 36 regions hold 2+ colours, $SUDCELLCOLOURS distinct colours across them, $SUDCOLOURS in the frame"
+        else
+            fail "the game screen's frame is not the app's board: busy regions ${SUDBUSY:-none} of 36, ${SUDCELLCOLOURS:-no} distinct colours across them, ${SUDCOLOURS:-no} in the frame (see $WORK/sudoku-grid.log and $WORK/sudoku.log)"
+        fi
+        run_to "$WORK/sudoku-palette.log" "$PPMBIN" "$WORK/sudoku.ppm"
+        # The board's own three colours and how much of the frame each covers:
+        # its grey field, the white face of each of its cells, and the black of
+        # its grid lines and digits. The screen's chrome paints white pixels of
+        # its own, so this counts area and not presence: a game screen whose
+        # board never got a size keeps the field and the lines and loses the
+        # 390 000-odd pixels of cell face. The board is the square its layout
+        # declares (672x672 at 112 px a cell), so its grey is the gutters and
+        # the 3 px inset of each cell — some 43 000 px — and not a strip down
+        # the whole window, which is why the field's floor is 25 000.
+        SUDFIELD=$(sed -n 's/^colour cccccc //p' "$WORK/sudoku-palette.log" | head -1)
+        SUDCELLS=$(sed -n 's/^colour ffffff //p' "$WORK/sudoku-palette.log" | head -1)
+        SUDLINES=$(sed -n 's/^colour 000000 //p' "$WORK/sudoku-palette.log" | head -1)
+        if [ -n "$SUDFIELD" ] && [ "$SUDFIELD" -ge 25000 ] &&
+            [ -n "$SUDCELLS" ] && [ "$SUDCELLS" -ge 100000 ] &&
+            [ -n "$SUDLINES" ] && [ "$SUDLINES" -ge 1000 ]; then
+            pass "the frame is the board: $SUDFIELD px of its grey field, $SUDCELLS px of cell face, $SUDLINES px of grid lines and digits"
+        else
+            fail "the frame is not the board: field ${SUDFIELD:-0} px, cell face ${SUDCELLS:-0} px, grid lines and digits ${SUDLINES:-0} px, so the game screen drew no board (see $WORK/sudoku-palette.log and $WORK/sudoku.log)"
+        fi
+    else
+        fail "the run captured no frame ($WORK/sudoku.ppm is missing)"
+    fi
+else
+    fail "REFUSED: the Sudoku APK fixture is missing at $SUDOKU — download it with: curl -fsSL -o $SUDOKU https://f-droid.org/repo/org.secuso.privacyfriendlysudoku_101.apk (or point ANDROIDRT_SUDOKU_APK at an APK) and run the suite again; this check never passes without it"
 fi
 
 # ── 5. NDK-shaped games ───────────────────────────────────────────────

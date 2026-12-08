@@ -6,6 +6,7 @@ package main
 // in tools.go. Downloads are then matched against the published checksums.
 
 import (
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -83,6 +84,69 @@ func looksLikeVersionToken(tok string) bool {
 		}
 	}
 	return digits > 0
+}
+
+// TestToolboxTransferToolsPickUpstreamAssets pins the file names the newest
+// releases of the transfer and backup tools actually publish, so a token that
+// stops matching is a test failure instead of a row that cannot install.
+// Names are from croc v11.5.4, qrcp v0.12.0 and kopia v0.23.1.
+func TestToolboxTransferToolsPickUpstreamAssets(t *testing.T) {
+	croc := []string{
+		"croc_v11.5.4_Linux-64bit.tar.gz",
+		"croc_v11.5.4_Linux-ARM.tar.gz",
+		"croc_v11.5.4_Linux-ARM64.tar.gz",
+		"croc_v11.5.4_Windows-64bit.zip",
+		"croc_v11.5.4_checksums.txt",
+	}
+	qrcp := []string{
+		"qrcp_0.12.0_linux_386.tar.gz",
+		"qrcp_0.12.0_linux_amd64.tar.gz",
+		"qrcp_0.12.0_linux_arm64.tar.gz",
+		"qrcp_0.12.0_linux_armv7.tar.gz",
+		"qrcp_0.12.0_windows_amd64.zip",
+		"qrcp_0.12.0_windows_arm64.zip",
+		"checksums.txt",
+	}
+	kopia := []string{
+		"kopia-0.23.1-linux-arm.tar.gz",
+		"kopia-0.23.1-linux-arm64.tar.gz",
+		"kopia-0.23.1-linux-x64.tar.gz",
+		"kopia-0.23.1-windows-x64.zip",
+		"KopiaUI-0.23.1-win.zip",
+		"checksums.txt",
+	}
+	cases := []struct {
+		id, goos, goarch, want string
+		assets                 []string
+	}{
+		{"croc", "linux", "arm64", "croc_v11.5.4_Linux-ARM64.tar.gz", croc},
+		{"croc", "linux", "amd64", "croc_v11.5.4_Linux-64bit.tar.gz", croc},
+		{"croc", "windows", "amd64", "croc_v11.5.4_Windows-64bit.zip", croc},
+		{"qrcp", "linux", "arm64", "qrcp_0.12.0_linux_arm64.tar.gz", qrcp},
+		{"qrcp", "linux", "amd64", "qrcp_0.12.0_linux_amd64.tar.gz", qrcp},
+		{"qrcp", "windows", "amd64", "qrcp_0.12.0_windows_amd64.zip", qrcp},
+		{"kopia", "linux", "arm64", "kopia-0.23.1-linux-arm64.tar.gz", kopia},
+		{"kopia", "linux", "amd64", "kopia-0.23.1-linux-x64.tar.gz", kopia},
+		{"kopia", "windows", "amd64", "kopia-0.23.1-windows-x64.zip", kopia},
+	}
+	for _, tc := range cases {
+		tool, ok := toolboxFind(tc.id)
+		if !ok {
+			t.Fatalf("%s is not in the catalog", tc.id)
+		}
+		groups, err := toolboxAssetPatterns(tool, tc.goos, tc.goarch)
+		if err != nil {
+			t.Fatalf("%s/%s/%s: %v", tc.id, tc.goos, tc.goarch, err)
+		}
+		assets := make([]releaseAsset, 0, len(tc.assets))
+		for _, name := range tc.assets {
+			assets = append(assets, releaseAsset{Name: name, URL: name, Size: 1 << 20})
+		}
+		picked, ok := pickToolAsset(assets, groups)
+		if !ok || picked.Name != tc.want {
+			t.Fatalf("%s/%s/%s picked %q (matched=%v), want %q", tc.id, tc.goos, tc.goarch, picked.Name, ok, tc.want)
+		}
+	}
 }
 
 func TestToolboxSkipsChecksumSidecars(t *testing.T) {
@@ -449,6 +513,139 @@ func TestToolboxYQInstallsAndRuns(t *testing.T) {
 		t.Fatalf("yq --version printed %q", out)
 	}
 	t.Logf("yq: %s", strings.TrimSpace(out))
+}
+
+// The transfer and backup entries are proven the same way: the real installer
+// resolves, downloads, checks, unpacks and places each upstream release, once
+// for the handheld target (linux/arm64) and once for the machine running the
+// test, and the host copy must then start. GitHub is the only outside
+// dependency; an offline or rate-limited checkout skips rather than fails.
+func TestToolboxTransferToolsInstallAndRun(t *testing.T) {
+	if testing.Short() {
+		t.Skip("network install test")
+	}
+	client := &http.Client{Timeout: 15 * time.Second}
+	req, err := http.NewRequest(http.MethodHead, "https://api.github.com/repos/schollz/croc/releases/latest", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Skipf("GitHub is unavailable: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+		t.Skipf("GitHub is rate-limiting: %s", resp.Status)
+	}
+
+	for _, id := range []string{"croc", "qrcp", "kopia"} {
+		tool, ok := toolboxFind(id)
+		if !ok {
+			t.Fatalf("%s left the catalog", id)
+		}
+		// ── handheld target: linux/arm64 ──
+		t.Run(id+"/linux-arm64", func(t *testing.T) {
+			withToolsDir(t)
+			if err := toolboxInstallTarget(id, "linux", "arm64", &Config{}, false); err != nil {
+				t.Fatalf("install for linux/arm64: %v", err)
+			}
+			checkInstalledTool(t, tool, "linux", "elf")
+		})
+		// ── the machine running this test ──
+		t.Run(id+"/host", func(t *testing.T) {
+			withToolsDir(t)
+			if err := toolboxInstall(id, &Config{}); err != nil {
+				t.Fatalf("install for %s/%s: %v", runtime.GOOS, runtime.GOARCH, err)
+			}
+			installed := checkInstalledTool(t, tool, runtime.GOOS, hostBinaryMagic())
+			rec, ok := toolboxRecordFor(id)
+			if !ok || rec.Asset == "" {
+				t.Fatalf("no install record: %+v", rec)
+			}
+			if rec.SHA256 == "" {
+				t.Fatalf("the install record has no hash: %+v", rec)
+			}
+			out, err := toolboxRun(id, strings.Join(tool.Example, " "), 60*time.Second)
+			if err != nil {
+				t.Fatalf("%s %q from %s: %v\n%s", id, strings.Join(tool.Example, " "), installed, err, out)
+			}
+			if strings.TrimSpace(out) == "" {
+				t.Fatalf("%s printed nothing for %q", id, strings.Join(tool.Example, " "))
+			}
+			t.Logf("%s %s (%s, verified=%v): %s", id, installed, rec.Tag, rec.Verified, strings.TrimSpace(firstLine(out)))
+		})
+	}
+}
+
+// withToolsDir points the installer at an empty tools folder for one subtest
+// and clears the manifest cache so the next tool reads its own folder.
+func withToolsDir(t *testing.T) {
+	t.Helper()
+	oldDir := toolboxToolsDirOverride
+	toolboxToolsDirOverride = t.TempDir()
+	toolboxManifest.mu.Lock()
+	toolboxManifest.loaded = false
+	toolboxManifest.dir = ""
+	toolboxManifest.mu.Unlock()
+	t.Cleanup(func() {
+		toolboxToolsDirOverride = oldDir
+		toolboxManifest.mu.Lock()
+		toolboxManifest.loaded = false
+		toolboxManifest.dir = ""
+		toolboxManifest.mu.Unlock()
+	})
+}
+
+// checkInstalledTool requires the binary at the catalog's name for goos, with
+// content of the right kind ("elf" or "pe"), and returns its path.
+func checkInstalledTool(t *testing.T, tool toolboxTool, goos, kind string) string {
+	t.Helper()
+	want := toolboxPathFor(tool, goos)
+	installed := toolboxInstalledAt(want)
+	if installed == "" {
+		t.Fatalf("%s is missing at %s", tool.Name, want)
+	}
+	if filepath.Base(installed) != toolboxExeName(tool, goos) {
+		t.Fatalf("%s was installed as %q, want %q", tool.Name, filepath.Base(installed), toolboxExeName(tool, goos))
+	}
+	info, err := os.Stat(installed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() < 1<<20 {
+		t.Fatalf("%s is only %d bytes", tool.Name, info.Size())
+	}
+	// The executable bit is a POSIX mode; on a Windows host Go cannot show
+	// it, and on a Windows target there is none to set.
+	if goos != "windows" && runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+		t.Fatalf("%s lost its executable bit: %v", tool.Name, info.Mode())
+	}
+	head := make([]byte, 4)
+	f, err := os.Open(installed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _ := io.ReadFull(f, head)
+	f.Close()
+	switch kind {
+	case "elf":
+		if n != 4 || head[0] != 0x7f || head[1] != 'E' || head[2] != 'L' || head[3] != 'F' {
+			t.Fatalf("%s is not an ELF binary: % x", tool.Name, head[:n])
+		}
+	case "pe":
+		if n < 2 || head[0] != 'M' || head[1] != 'Z' {
+			t.Fatalf("%s is not a PE binary: % x", tool.Name, head[:n])
+		}
+	}
+	return installed
+}
+
+// hostBinaryMagic is the executable format the running test expects.
+func hostBinaryMagic() string {
+	if runtime.GOOS == "windows" {
+		return "pe"
+	}
+	return "elf"
 }
 
 // yq publishes a bare "checksums" file with the file name first and several

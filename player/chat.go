@@ -1035,12 +1035,11 @@ func chatYouTubeID(u string) string {
 	if id == "" && strings.EqualFold(strings.TrimPrefix(parsed.Hostname(), "www."), "youtu.be") {
 		id = strings.Trim(parsed.Path, "/")
 	}
-	for _, r := range id {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
-			return ""
-		}
-	}
-	if len(id) < 6 {
+	// Only a real video id may leave here: exactly 11 characters of the
+	// URL-safe base64 alphabet. Anything else (a channel path, a query that
+	// broke out of its quoting) becomes "" instead of reaching a request or a
+	// helper's argument list.
+	if !brwYouTubeID(id) {
 		return ""
 	}
 	return id

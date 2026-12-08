@@ -338,7 +338,7 @@ func cursorSettingsRows() []setRow {
 	return []setRow{
 		{
 			ID: cursorPackKey, Label: "Cursor pack", Kind: setKindChoice,
-			Detail: setStatic("The pointer's artwork; Blossom ships the hand/grab set by Blossom"),
+			Detail: setStatic("The pointer's artwork: Blossom draws the hand sprites by Blossom, Default draws the arrow below"),
 			Options: func(*Config) []setOption {
 				return []setOption{
 					{Value: "default", Label: "Default"},

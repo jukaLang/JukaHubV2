@@ -23,9 +23,13 @@ package main
 //   - systemLauncherAliases gets the core's own name for the 3DS shelf
 //     (game_library.go), so findGameLaunchersFor answers "azahar" for a 3DS
 //     game instead of finding nothing;
-//   - emuSpeedTableFor has the core's Fastest trades (emuspeed.go): the CPU
-//     clock at 75% and the shader unit's accurate multiply off, written for
-//     one launch and put back when RetroArch exits;
+//   - emuSpeedTableFor has the core's trades (emuspeed.go): the recompiler
+//     switches — CPU JIT, shader JIT and hardware shaders at "enabled",
+//     written over whatever the options file holds at every level that
+//     changes anything, because the interpreter is not a slow 3DS but a
+//     stopped one — and, at Fastest, the CPU clock at 75%, the shader unit's
+//     accurate multiply off and textures sampled nearest; written for one
+//     launch and put back when RetroArch exits;
 //   - pocketNativeLauncherHint says how to add the core when a 3DS game has no
 //     launcher (pocketnative.go).
 //

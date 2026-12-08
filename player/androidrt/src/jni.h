@@ -203,6 +203,7 @@ ApakJClass *apak_jniAsClass(ApakJObject *obj);       /* a class object as its cl
 ApakJClass *apak_jniSuperclass(ApakJClass *cls);
 const char *apak_jniClassName(const ApakJClass *cls);
 int apak_jniIsInstance(ApakJObject *obj, const char *className);
+const char *apak_jniObjectClassName(ApakJObject *obj);
 /* Invoke a Java method of self by name (virtual dispatch, phantoms
  * included). 0 when a method was invoked. */
 /* One interface a class defined in the runtime's own tables implements
@@ -284,6 +285,10 @@ void apak_jniPost(void (*fn)(void *arg), void *arg);
  * entries are upgraded in place, so objects made before a late bind still
  * see the members. Returns the class object (a jclass) or NULL. */
 void *apak_jniVmDeclareClass(const char *name, const char *superName);
+/* PopLocalFrame that hands the frame's references to the enclosing frame
+ * instead of releasing them: the DEX interpreter keeps raw object pointers in
+ * its registers, so a value it holds must outlive the call that created it. */
+void *apak_jniPopFrameKeep(void *env, void *result);
 /* Add (or upgrade) one method. impl is the interpreter trampoline for a
  * method with bytecode; NULL for a native or abstract method, whose call is
  * resolved against RegisterNatives/exports and logged when absent. */

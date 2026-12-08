@@ -488,9 +488,11 @@ func siteVideosFetch(site videoSite, query string) ([]siteVideo, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
+	// "--" ends the option list: the search link is an operand, never an
+	// option of its own.
 	cmd := hiddenCommandContext(ctx, tool,
 		"--flat-playlist", "--dump-single-json", "--no-playlist", "--skip-download",
-		"--no-check-certificate", "--playlist-end", "20", link)
+		"--no-check-certificate", "--playlist-end", "20", "--", link)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, err

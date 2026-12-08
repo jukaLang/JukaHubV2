@@ -625,7 +625,9 @@ func resolveWithRunner(ctx context.Context, source string, maxHeight int, extraA
 		// Config-provided args come last so a user's cookies or API key win
 		// over the defaults above.
 		args = append(args, extraArgs...)
-		args = append(args, source)
+		// "--" ends the option list: the source is always an operand, even
+		// when it starts with a dash.
+		args = append(args, "--", source)
 
 		attemptCtx, cancel := context.WithTimeout(ctx, streamAttemptTimeout)
 		direct, err := run(attemptCtx, args)

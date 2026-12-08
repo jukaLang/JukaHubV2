@@ -480,13 +480,7 @@ func libraryAddOldBitsGames(lib *gameLibraryReport, seconds map[string]int64) {
 		}
 	}
 	oldBitsRemoveLaunchers()
-	hub := ""
-	for _, p := range scanPortLaunchers(portRoots(portMasterSDRoot)) {
-		if strings.EqualFold(filepath.Base(p.Launch), oldBitsHubScriptName) {
-			hub = p.Launch
-			break
-		}
-	}
+	hub := oldBitsPortScript()
 	// The games the Hub installed, read from its folder here, so one installed
 	// while JukaHub was not running is there on the next scan.
 	installed := oldBitsScanInstalled()

@@ -23,7 +23,11 @@ package main
 //	         audio-buffer frameskip, "auto" in PCSX-ReARMed, FBNeo, MAME 2003,
 //	         PicoDrive, Genesis Plus GX, Snes9x, gpSP, mGBA, Handy and Beetle
 //	         PCE Fast; PPSSPP's and Flycast's automatic skips; YabaSanshiro's),
-//	         the threaded renderers (Mupen64Plus-Next's, melonDS's) and the
+//	         the threaded renderers (Mupen64Plus-Next's, melonDS's), the PS2's
+//	         VU1 on a thread of its own (ARMSX2's MTVU), the 3DS's recompiler
+//	         (Azahar's CPU, shader and hardware-shader JITs, written whatever
+//	         the options file holds: interpreting an ARM11 and a PICA200 on four
+//	         A53s is not a slow game but a stopped one) and the
 //	         faster paths that cost nothing (DeSmuME's JIT, Virtual Jaguar's
 //	         fast blitter, Opera's DSP thread, N64 frame duping); and, on every
 //	         console above the 8/16-bit ones, RetroArch's run-ahead, preemptive
@@ -36,10 +40,14 @@ package main
 //	         skippable; the PlayStation's GPU on a thread of its own that the
 //	         CPU does not wait for; one DS frame in two skipped; the PS2's
 //	         GS on its cheapest path — no mipmaps, nearest textures, no
-//	         trilinear blends, minimum blending, GS readbacks ignored and deinterlacing off
-//	         (ARMSX2, which can break effects) — while the emulated CPU keeps
-//	         PCSX2's own timing, so the core's "Cycle rate/skip is not at
-//	         default, this may crash" notice never appears; and
+//	         trilinear blends, minimum blending, GS readbacks ignored, deinterlacing off and
+//	         supported games patched progressive (ARMSX2, which can break
+//	         effects), VU1 run to completion instead of interleaved with the EE,
+//	         the software renderer on four worker threads, and the emulated EE
+//	         at 75% (ps2CPUTradesPrepare) — the one cycle trade it takes, while
+//	         the cycle skip itself stays the measured governor's and the
+//	         player's; the 3DS's CPU clock at 75%, its accurate shader multiply
+//	         off and textures sampled nearest; and
 //	         N64's light picture (n64light.go).
 //	Emulators' own  nothing.
 //
@@ -117,6 +125,13 @@ type emuSpeedOpt struct {
 	// Fastest marks an option only Fastest writes. A Fastest option for a key
 	// Fast writes too replaces Fast's value.
 	Fastest bool
+	// Always writes the value whatever the file holds: a setting that is not
+	// a matter of taste on this device — the 3DS's recompiler, the PS2's two
+	// VU threads — the way Dolphin's JIT and dual core are written whatever
+	// an options file says (dolphinSpeedOpt.Always). A value in a game's own
+	// options file (RetroArch's "Save Game Options") still stands: a level
+	// never writes one.
+	Always bool
 }
 
 // emuSpeedCoreTables are the options per core, by core file stem. Every key
@@ -474,26 +489,61 @@ var emuSpeedCoreTables = map[string][]emuSpeedOpt{
 	// Nintendo 3DS (Azahar's libretro core: the Citra fork, libretro docs
 	// "Azahar"). It is a hand-installed, experimental core here (the Smart
 	// Pro's 1 GB of RAM is below the 2 GB the core expects, and its Vulkan
-	// renderer is the only hardware one aarch64 builds have), so only Fastest
-	// takes anything: the emulated CPU's clock and the shader unit's accurate
-	// multiply. Both are the core's own options, in its own words:
-	//	"citra_cpu_clock_percentage", "CPU Clock Percentage",
-	//	  "Changes the emulated CPU clock speed. Higher values may improve
-	//	   performance in demanding games, but might break games that expect
-	//	   a specific clock speed.", values "5"…"400", default "100"
+	// renderer is the only hardware one aarch64 builds have).
+	//
+	// The three switches that put a 3DS game on its recompiler are written at
+	// every level that changes anything, whatever the options file holds
+	// (Always): running one of them off is not a picture trade but the
+	// interpreter path, and an ARM11 plus a PICA200 interpreted on four A53
+	// cores is not a slow game, it is a stopped one. The core's own words
+	// (libretro docs, "Azahar"):
+	//	"citra_use_cpu_jit", "CPU JIT" — "Enable Just-In-Time compilation for
+	//	 ARM CPU emulation. Significantly improves performance but may reduce
+	//	 accuracy. Restart required.", Enabled|Disabled, default Enabled
+	//	"citra_use_shader_jit", "Shader JIT" — "Use Just-In-Time compilation
+	//	 for shaders. Improves performance but may cause graphical issues in
+	//	 some games.", Enabled|Disabled, default Enabled
+	//	"citra_use_hw_shader", "Hardware Shaders" — "Use GPU hardware to
+	//	 accelerate shader processing. Significantly improves performance but
+	//	 may reduce accuracy.", Enabled|Disabled, default Enabled
+	// A file holding one of them off is a stale build's or an experiment's
+	// (a game with its own "Save Game Options" file keeps its own values,
+	// because a level never writes one), and the next launch turns it back
+	// on: that is what "3DS games recompile" means here.
+	//
+	// Fastest adds the picture and clock trades the core has, in its own
+	// words:
+	//	"citra_cpu_clock_percentage", "CPU Clock Percentage", values "25"…
+	//	  "400", default "100" — "Higher values may improve performance in
+	//	  demanding games, but might break games that expect a specific clock
+	//	  speed."
 	//	"citra_shaders_accurate_mul", "Accurate Multiplication",
-	//	  "Enable accurate multiplication in PICA shaders.", enabled|disabled,
-	//	  default enabled
-	// A 3DS title's own timing is tied to its clock, so this is Fastest's
-	// trade only, the level that already spends the picture; the rate is
-	// written for one launch and put back when RetroArch exits. The value
-	// stays inside the core's range ("75"), and a file holding a rate of the
-	// player's own keeps it (emuSpeedValues). The picture is the core's own
-	// Native resolution already (citra_resolution_factor default "1"), so
-	// there is nothing cheaper to ask for there.
+	//	  enabled|disabled, default enabled — "Use accurate multiplication in
+	//	  shaders ... More accurate but can reduce performance. Only works with
+	//	  hardware shaders."
+	//	"citra_texture_sampling", "Texture Sampling", values GameControlled |
+	//	  NearestNeighbor | Linear, default GameControlled — the nearest fetch
+	//	  is the one a PowerVR GE8300 samples for free; a game's smoothed texels
+	//	  lose their blend. The values are the core's own spellings: the labels
+	//	  it shows are "Game Controlled" and "Nearest Neighbor", and RetroArch
+	//	  matches the value, so the label spelled as a value is the core's
+	//	  default again.
+	// A 3DS title's own timing is tied to its clock, so the rate is Fastest's
+	// trade only, the level that already spends the picture; it stays inside
+	// the core's range and a file holding a rate of the player's own keeps it
+	// (emuSpeedValues: only a core default is written over). The picture is
+	// the core's own Native resolution already (citra_resolution_factor
+	// default "1"), so there is nothing cheaper to ask for there, and the
+	// core registers no frame-skip option at all: a 3DS game that falls
+	// behind cannot drop a frame.
 	azaharCoreName: {
+		// The recompiler, at every level that changes anything.
+		{Key: "citra_use_cpu_jit", Value: "enabled", Defaults: []string{"enabled"}, Always: true},
+		{Key: "citra_use_shader_jit", Value: "enabled", Defaults: []string{"enabled"}, Always: true},
+		{Key: "citra_use_hw_shader", Value: "enabled", Defaults: []string{"enabled"}, Always: true},
 		{Key: "citra_cpu_clock_percentage", Value: "75", Defaults: []string{"100"}, Fastest: true},
 		{Key: "citra_shaders_accurate_mul", Value: "disabled", Defaults: []string{"enabled"}, Fastest: true},
+		{Key: "citra_texture_sampling", Value: "NearestNeighbor", Defaults: []string{"GameControlled"}, Fastest: true},
 	},
 	// PlayStation 2 (ARMSX2): the GS on its cheapest path. The PowerVR GE8300
 	// draws every GS frame here, so the picture's own work is what costs the
@@ -538,6 +588,31 @@ var emuSpeedCoreTables = map[string][]emuSpeedOpt{
 		// shows the field the game last drew, so an interlaced game loses half
 		// its lines and can flicker; a progressive game is unaffected.
 		{Key: "armsx2_deinterlacing", Value: "Off", Defaults: []string{"Automatic"}, Fastest: true},
+		// The two VUs on threads of their own: ARMSX2's own defaults (MTVU and
+		// Instant VU1 are both "enabled" out of the box), written whatever
+		// the file holds so a card where an experiment or a hand edit turned
+		// one off does not keep VU1 waiting on the EE: with four slow cores
+		// that thread is the largest single piece of work the core can hand
+		// away. MTVU changes no picture, so it is Fast's as well; Instant VU1
+		// runs a VU1 program to completion instead of interleaving it with the
+		// EE ("Fast and safe for most games"), which a VU-timed game can
+		// disagree with, so it is Fastest's. A game that hangs with either
+		// keeps its own setting in its "Save Game Options" file, which no
+		// level writes.
+		{Key: "armsx2_mtvu", Value: "enabled", Defaults: []string{"enabled"}, Always: true},
+		{Key: "armsx2_instant_vu1", Value: "enabled", Defaults: []string{"enabled"}, Always: true, Fastest: true},
+		// No-Interlacing Patches: a supported game is patched to draw
+		// progressive instead of interlaced, so the deinterlacer's work is
+		// gone rather than blended over — ARMSX2's own words are that it is
+		// "sharper than any deinterlacer". A patch that changes what a game
+		// draws gets its own options file.
+		{Key: "armsx2_no_interlacing_patches", Value: "enabled", Defaults: []string{"disabled"}, Fastest: true},
+		// Worker threads for the software renderer, at the core's maximum
+		// (its default is 2): no effect while the GS runs on Vulkan, and the
+		// Settings → PS2 renderer "Software" path — the card's last resort on
+		// a firmware whose Vulkan driver will not create a device — gets the
+		// other cores instead of one.
+		{Key: "armsx2_sw_threads", Value: "4", Defaults: []string{"2"}, Fastest: true},
 	},
 }
 
@@ -745,8 +820,10 @@ func emuSpeedTableFor(core, level string) []emuSpeedOpt {
 }
 
 // emuSpeedValues are the values an options file takes from table: options it
-// has a line for that hold one of the core's defaults. kept names the options
-// left at someone's own value, for the log. Pure.
+// has a line for that hold one of the core's defaults, or hold the value
+// already, and every Always option (whose value is written over whatever the
+// file holds). kept names the options left at someone's own value, for the
+// log. Pure.
 func emuSpeedValues(opt string, table []emuSpeedOpt) (values []raScopeValue, kept []string) {
 	for _, o := range table {
 		cur, had := raConfigGet(opt, o.Key)
@@ -761,7 +838,7 @@ func emuSpeedValues(opt string, table []emuSpeedOpt) (values []raScopeValue, kep
 		if raValueEqual(cur, value) {
 			continue
 		}
-		if !emuSpeedIsDefault(cur, o.Defaults) {
+		if !o.Always && !emuSpeedIsDefault(cur, o.Defaults) {
 			kept = append(kept, o.Key+" = "+cur)
 			continue
 		}
@@ -1078,7 +1155,7 @@ func emuSpeedAutoNote() string {
 // emuSpeedLevelOptions are the three levels' stops.
 func emuSpeedLevelOptions() []setOption {
 	return []setOption{
-		{Value: emuSpeedFastest, Label: "Fastest", Note: "Fast, plus lighter effects and detail: PSP, Dreamcast, PlayStation, DS, N64 and PS2 trade some looks or accuracy for frames"},
+		{Value: emuSpeedFastest, Label: "Fastest", Note: "Fast, plus lighter effects and detail: PSP, Dreamcast, PlayStation, DS, N64, PS2 and 3DS trade some looks or accuracy for frames"},
 		{Value: emuSpeedFast, Label: "Fast", Note: "Frames skipped only when the handheld falls behind, threaded renderers on, no run-ahead or rewind on the bigger consoles"},
 		{Value: emuSpeedOwn, Label: "Emulators' own", Note: "Only what you set in RetroArch's Core Options"},
 	}
@@ -1217,9 +1294,9 @@ func ps2SpeedSettingsRow() setRow {
 			switch emuSpeedLevelFor(c, ps2SystemName) {
 			case emuSpeedFastest:
 				if pinned {
-					return "Fastest · the GS at its cheapest (no mipmaps, nearest textures, minimum blending); the emulated EE at the clock you pinned"
+					return "Fastest · the GS at its cheapest (no mipmaps, nearest textures, minimum blending, progressive patches), both VUs threaded; the emulated EE at the clock you pinned"
 				}
-				return "Fastest · the GS at its cheapest (no mipmaps, nearest textures, minimum blending) and the emulated EE at 75%"
+				return "Fastest · the GS at its cheapest (no mipmaps, nearest textures, minimum blending, progressive patches), both VUs threaded and the emulated EE at 75%"
 			case emuSpeedFast:
 				if pinned {
 					return "Fast · no run-ahead or rewind; the PS2's own timing, with the CPU clock you pinned"

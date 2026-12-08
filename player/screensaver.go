@@ -374,11 +374,28 @@ func axisWakeFilter(axis uint8, value int16) bool {
 	if !deflected {
 		return true
 	}
-	if screensaverWakeOnPress() {
-		axisWakeLatched[axis] = true
+	asleep := screensaverWakeOnPress()
+	// A stick that drives the pointer never spends its push on the wake: the
+	// first move is what brings the marker up (virtualcursor.go). The screen is
+	// woken by the same event, so nothing is lost — and a held stick, which
+	// sends no second event, cannot stay latched here and leave the pointer
+	// invisible for as long as it is held.
+	if !axisSpendsOnWake(axis, deflected, asleep) {
+		return true
+	}
+	axisWakeLatched[axis] = true
+	return false
+}
+
+// axisSpendsOnWake reports a deflected axis whose push is spent on waking the
+// screen, so its handler must not also act on it (screensaverWakeOnPress). An
+// axis of the virtual cursor is never spent: its first push is what puts the
+// pointer on screen, and the same event woke the panel a moment before.
+func axisSpendsOnWake(axis uint8, deflected, asleep bool) bool {
+	if !deflected || !asleep {
 		return false
 	}
-	return true
+	return !axisDrivesPointer(axis)
 }
 
 // ──────────────────────────────────────────────────────────────────────

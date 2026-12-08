@@ -1363,7 +1363,8 @@ func downloadArgs(partDir string, job downloadJob, config *Config) []string {
 	}
 	args = append(args, downloadUserAgentArgs(job.URL)...)
 	args = append(args, downloadJobExtra(job, config)...)
-	return append(args, job.URL)
+	// "--" ends the option list, so the queued link is always the operand.
+	return append(args, "--", job.URL)
 }
 
 // downloadJobExtra is the user's extra yt-dlp arguments for a job: the copy
@@ -1440,7 +1441,8 @@ func videoDownloadArgs(partDir string, job downloadJob, config *Config) []string
 	}
 	args = append(args, downloadUserAgentArgs(job.URL)...)
 	args = append(args, downloadJobExtra(job, config)...)
-	return append(args, job.URL)
+	// "--" ends the option list, so the queued link is always the operand.
+	return append(args, "--", job.URL)
 }
 
 // videoDownloadFormat is the queue's format selector for a video. H.264 and

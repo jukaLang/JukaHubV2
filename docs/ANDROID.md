@@ -324,7 +324,10 @@ icon's transparent corners stay transparent).
 * `apkdraw.c` rasterises the XML drawables an app's buttons and backgrounds
   use: `<shape>` (a solid colour or a linear gradient, a rounded rectangle
   or an oval, its `<size>`), `<selector>` (the item with no state, which is
-  the default), `<layer-list>` and `<ripple>` (their items, composited),
+  the default; and a **colour state list** — a `res/color` file, whose items
+  name `android:color` instead of `android:drawable` — as a solid fill, which
+  is what nearly every AppCompat theme's `windowBackground` is),
+  `<layer-list>` and `<ripple>` (their items, composited),
   `<bitmap>`, `<inset>`, and `<vector>` — its `pathData` and `fillColor`
   (with `M L H V C S Q T A Z`, absolute and relative, `<group>` transforms
   and `evenOdd` fill) rasterised by a scanline fill. A drawable this module
@@ -353,8 +356,14 @@ default for the ones this runtime knows (`Theme`, `Theme.Light`, `Theme.Holo`,
 `Theme.Holo.Light`, `Theme.Material`, `Theme.Material.Light`,
 `Theme.DeviceDefault`, `Theme.DeviceDefault.Light`). A window background that
 is a drawable (a gradient, a texture) is rasterised and stretched over the
-panel. The Notes app's window was black until this: its theme inherits
+panel — including a colour state list, which is what an AppCompat theme's
+`windowBackground` usually resolves to, so a light theme's page is its own
+colour instead of the black the window fell back to when the list could not
+be read. The Notes app's window was black until this: its theme inherits
 `Theme.Material`, and the app draws its own page in code on top of it.
+`tests/smoke/windowbg_theme_test.c` proves that path from the manifest's theme
+to the pixels of the drawn frame, with a fixture built the way AppCompat lays
+its resources out (round six, below).
 
 ### WebView: the app's page, drawn by JukaHub's own Browser
 
@@ -2507,12 +2516,14 @@ three 64×56 `TextView`s, the white 1280×2 divider and the two `Button`s.
 how the missing geometry was found; the run also says what the window background
 resolved to (`the window background is the runtime's own` here).
 
-**Still open, stated plainly:** the app's later screens were not driven — the
-tutorial's *Skip* is not pressed, so the game screen itself is not run; nothing
-was tried on a handheld; the window's `windowBackground` comes from an AppCompat
-resource this runtime does not resolve, so the window paints black behind the
-app's tree (the tree itself paints in its own colours); and the frame count is
-this host's software canvas, not a presented surface.
+**Still open, stated plainly:** the app's later screens were not driven in this
+round (round seven pressed the tutorial's *Skip* and reached the game activity,
+which still stops before its board draws — see rounds seven and eight); nothing
+was tried on a handheld; the window's `windowBackground` came from an AppCompat
+resource this runtime did not resolve, so the window painted black behind the
+app's tree (the tree itself paints in its own colours — **closed in the round
+below**); and the frame count is this host's software canvas, not a presented
+surface.
 
 The suite pins the new behaviour with seven named checks in
 `tests/smoke/layoutinflate_test.c` (`Object.getClass on a framework object
@@ -2524,6 +2535,1212 @@ counts one frame per draw of the window`, `the drawn frame holds the view
 tree's own colours, not one cleared colour`), all named in
 `tests/smoke/run-smoke.sh`, whose clean-`tmp/` run is **822 passed, 0 failed,
 0 skipped**, exit 0.
+
+## Round six: the window's own page colour (2026-12-08)
+
+The stop round five named — "the window's `windowBackground` comes from an
+AppCompat resource this runtime does not resolve, so the window paints black
+behind the app's tree" — is closed, and the whole path is now proven with
+pixels rather than a claim.
+
+| what the run said | what it was | where it is fixed |
+|---|---|---|
+| the window is black behind the app's tree, and the log names a `res/color` file as its background | the theme resolved, the reference was followed to the file, and the drawable rasteriser refused the file: a colour state list is a `<selector>` whose items name `android:color`, and only items with `android:drawable` were read | `src/apkdraw.c` (`loadXmlDrawable`, the `<selector>` branch): a colour item is drawn as a solid fill, the item with no `state_*` wins, and Android's "the last item is the fallback" rule holds when there is no default one. A selector that names neither a colour nor a drawable is still refused by name, so a blank view is never silent |
+
+`windowBackgroundLoad` (`src/jnibase.c`) needed no change: it already resolved
+the manifest's theme, walked the style parent chain, followed `@color/...` to
+the `res/color` file, and handed that path to the drawable loader. What was
+missing was the last step.
+
+Proven end to end by `tests/smoke/windowbg_theme_test.c`, whose fixture is
+shaped the way AppCompat ships resources rather than the way a minimal test
+would: the manifest's `<application android:theme>` is `@style/PageTheme`,
+`PageTheme` has no item of its own and inherits from `Base.PageTheme` (the
+arrangement `Theme.AppCompat.Light` → `Base.Theme.AppCompat.Light` uses), that
+parent holds `android:windowBackground = @color/page`, and `res/color/page.xml`
+is a two-item colour state list (a pressed item and the default). The test
+drives `Activity.setContentView(R.layout.main)` and
+`androidrt_activity_drawFrame()`, then reads the framebuffer:
+
+```
+[androidrt] lifecycle: the window background is res/color/page.xml
+PASS: the whole bottom row of the window is the theme's page colour
+PASS: and so is the whole right-hand column
+PASS: the page colour covers more than 80% of the window
+PASS: the state list's pressed item is not what gets painted
+PASS: the activity's own views drew over the page
+```
+
+The negative is measured too: with the `<selector>` change reverted, the same
+fixture and the same run report the three pixel checks as failures — the
+window comes out black, exactly the way the device did — so the test cannot
+pass on the old behaviour.
+
+Still open, unchanged by this round: the app's later screens are not driven
+themselves (the tutorial's *Skip* is pressed from round seven on, but the game
+activity still stops before its board draws), nothing has been tried on a
+handheld, and the frame count is this host's software canvas rather than a
+presented surface. What the window paints behind an app's tree is no longer
+among them.
+
+## Round seven: the app's own Skip handler runs; its game screen still stops (2026-12-08)
+
+Same target (`org.secuso.privacyfriendlysudoku` 101, AppCompat), same command
+(`APK=... SECS=20 sh tests/smoke/manual/apk-run.sh`), clean `tmp/`, this host.
+This round set out to close round five's remaining stop — the tutorial's *Skip*
+is never pressed, so the game screen never runs — and it got further than the
+limitation says, without closing it. Both halves are recorded below, plainly.
+
+**What the run said first.** On the APK F-Droid serves today `SplashActivity`'s
+`onCreate` threw before any screen existed:
+
+```
+[androidrt][jni] called java/util/ArrayDeque.descendingIterator()Ljava/util/Iterator; — not implemented, returned null
+[androidrt][jni] exception in a Java activity: java/lang/NullPointerException: hasNext on a null receiver (java/util/Iterator.hasNext()Z, called from androidx/activity/OnBackPressedDispatcher.hasEnabledCallbacks)
+```
+
+| what the run said | what it was | where it is fixed |
+|---|---|---|
+| `hasNext on a null receiver`, from `OnBackPressedDispatcher.hasEnabledCallbacks` | `ArrayDeque.descendingIterator()` answered null; androidx walks the pending back-press callbacks backwards to ask whether any is enabled | `src/jnibase.c`: a real descending iterator over the deque's list payload (`start at the tail, one step down per next()`, `NoSuchElementException` when exhausted), registered as `java/util/ArrayDeque$DescendingIterator` |
+| `SdkExtensions.getExtensionVersion(I)I` was a phantom answering 0 | androidx's `BuildCompat` asks the build which extension package it has before deciding which API path to take | the class is real now and answers 0, which is what a build without the extension package answers |
+| `enqueue on a null receiver`, from androidx's `JobIntentService` | `getSystemService("jobscheduler")` answered null, so the app's own skip handler faulted building its background job | `getSystemService("jobscheduler")` answers a `JobScheduler`; `enqueue(JobInfo, JobWorkItem)`, `JobWorkItem` and `getAllPendingJobs()` exist (the runtime schedules nothing, so it accepts the job and holds none) |
+| `alpha on a null receiver`, from `BaseActivity.onResume` | `View.animate()` answered null, so a screen that fades itself in faulted in its own `onResume` | `ViewPropertyAnimator` exists: `start()` applies the alpha the app asked for, the geometric transforms are named once in the log as not drawn (this runtime has no animation clock) |
+
+With those four the app runs its start-up to the tutorial, and **the Skip is
+pressable**: `ANDROIDPAK_TAP_TEXT=Skip` makes the runner find the view the app
+labels "Skip" in the tree it drew and inject a finger down and up into the same
+input queue a device's touchscreen feeds, so the app's own click handler runs —
+it reaches `startActivity(MainActivity)`, the game screen:
+
+```
+[androidrt] input: pressing the view the app labels "Skip" at (16,13), its 32x26 rectangle
+[androidrt][dexvm] org/secuso/privacyfriendlysudoku/ui/MainActivity.onCreate(Landroid/os/Bundle;)V is declared by org/secuso/privacyfriendlysudoku/ui/MainActivity (with code)
+[androidrt] lifecycle: org/secuso/privacyfriendlysudoku/ui/MainActivity set its content view (androidx/appcompat/widget/ActionBarOverlayLayout) — the activity's own view tree is under android.R.id.content and the window draws it
+```
+
+**What still stops it, and why the limitation stands.** `MainActivity.onCreate`
+does not run to completion, so the game screen never becomes a drawn screen:
+
+* `IllegalStateException: This Activity already has an action bar supplied by the window decor` — androidx's `setSupportActionBar` reached its "the window already has one" branch, which means the `?attr/windowActionBar` it read through the app's theme chain came back `true` (the app's own theme is a NoActionBar descendant, so its chain sets `false`); app-defined attribute resolution is where to look, and it was not narrowed further this round.
+* `NullPointerException: getMenu on a null receiver` — `NavigationView.getMenu()` answers null, because a Material navigation view's menu is not inflated by this runtime.
+* the tutorial's own layout places its children at `0,0` with `wrap_content` sizes: `RelativeLayout`'s rules (`layout_alignParentBottom`, `layout_toEndOf`, margins) are not applied, which is why the Skip button is at `[0,0 32x26]` rather than where the app puts it.
+* the frame the run ends on is still two colours (the black the window starts as and the runtime's own `0x024265` container fill), not the game's board.
+
+So pressing Skip is done and measured; rendering the screen it opens needs the
+three stops above (app-attribute theme fidelity, `NavigationView`'s menu, and
+`RelativeLayout` placement) before the board itself can be judged. That is why
+the tutorial-only limitation stays in this document rather than being deleted:
+the app now transitions out of the tutorial, and the screen it transitions to is
+not yet the game.
+
+**What the suite pins.** Six new named checks in `tests/smoke/jniservices_test.c`,
+all asserted in `tests/smoke/run-smoke.sh`: `ArrayDeque.descendingIterator()
+answers a real Iterator, not null`, `and walks the deque from its tail, which is
+what Java's does` (the three elements come back `third second first`),
+`SdkExtensions.getExtensionVersion answers 0 (a build without the extension
+pack), not a phantom` and `and the member is really in the class table, so the
+answer is the runtime's, not a default`, `getSystemService("jobscheduler")
+answers the handheld's JobScheduler, not null` with `and enqueue(JobInfo,
+JobWorkItem) takes JobIntentService's job instead of faulting on null`, and
+`View.animate() answers a ViewPropertyAnimator, not null` with `and the view's
+alpha is the value the animation asked for`. The negative is measured: with the
+four additions reverted the same test reports **12 FAIL** and exit 1, each for
+its own reason, and the restored tree is back to `SUCCESS: every service check
+passed`.
+
+## Round eight: what still stands between the Skip press and a game-screen frame (2026-12-08)
+
+Same target and command as round seven. This round set out to render
+`MainActivity`'s own board; it did not get there, and this is the measurement of
+why, with the exact sites — no claim is made that the game screen draws.
+
+What the run does today, in order (the log lines are the run's own):
+
+```
+[androidrt] input: pressing the view the app labels "Skip" at (16,13), its 32x26 rectangle
+[androidrt][dexvm] org/secuso/privacyfriendlysudoku/ui/MainActivity.onCreate(Landroid/os/Bundle;)V is declared by org/secuso/privacyfriendlysudoku/ui/MainActivity (with code)
+[androidrt] lifecycle: org/secuso/privacyfriendlysudoku/ui/MainActivity set its content view (androidx/appcompat/widget/ActionBarOverlayLayout) — the activity's own view tree is under android.R.id.content and the window draws it
+[androidrt][jni] exception in a Java activity: java/lang/IllegalStateException: This Activity already has an action bar supplied by the window decor. Do not request Window.FEATURE_SUPPORT_ACTION_BAR and set windowActionBar to false in your theme to use a Toolbar instead.
+```
+
+So the app's own skip handler, its `startActivity`, its new activity and its
+`setContentView` all run; `onCreate` then dies in androidx before the board's
+view is laid out or drawn.
+
+**The first blocker, measured.** androidx builds a window-decor action bar and
+then rejects the app's Toolbar. The trace (`ANDROIDPAK_TRACE=requestWindowFeature`,
+which now prints the caller as well as the call) names the frame that decides it:
+
+```
+[androidrt][dexvm] call androidx/appcompat/app/AppCompatDelegateImpl.requestWindowFeature(I)Z (from androidx/appcompat/app/AppCompatDelegateImpl.createSubDecor)
+```
+
+and the theme instrument added this round pins the value to the app's own
+attributes (`ANDROIDPAK_THEME_DEBUG=1` now prints every `TypedArray.getBoolean`
+with its attribute id):
+
+```
+[androidrt][theme] getBoolean(1) attr 0x7f04015b has=0 data=0x00000000 default=0
+```
+
+In that run 1,819 app-attribute lookups resolve through the activity theme
+`0x7f110008` and 3,316 are asked, but the AppCompatTheme booleans that decide
+the action bar come back *absent*, so androidx falls back to its own defaults
+and builds the decor bar.
+The site to fix is the chain walk, not androidx: `src/jnibase.c`'s `taResolveId`
+→ `themeItem` and `src/apkres.c`'s `apak_styleValue`, which follow a style's
+parent chain for a fixed 8 hops. Either that walk is too short for this theme's
+chain, or the app's attributes have to be resolved through the framework theme
+the chain ends in; the diagnostic that would decide between the two — naming
+each hop and the style it lands in — is the next thing to add there.
+
+**The other two blockers, unchanged and confirmed this round:**
+
+* `androidx/material ... NavigationView.getMenu()` answers null:
+  `NullPointerException: getMenu on a null receiver
+  (com/google/android/material/navigation/NavigationView.getMenu()Landroid/view/Menu;,
+  called from org/secuso/privacyfriendlysudoku/ui/MainActivity.selectNavigationItem)`.
+  Needs the drawer's menu inflated from the `app:menu` resource an app names, and
+  a `Menu` whose items are the ones that resource declares.
+* `RelativeLayout`'s rules are not applied (`layout_alignParentBottom`,
+  `layout_toEndOf`, `layout_below`, margins), so the app's children are laid out
+  at `0,0` with their `wrap_content` sizes — the tutorial's Skip button sits at
+  `[0,0 32x26]` instead of where the app puts it.
+
+Neither is a missing single member; each is a subsystem (menu inflation; a rule
+engine), which is why this round landed diagnostics instead of a half-built
+version of either. The two additions that did land are small and complete:
+`ANDROIDPAK_THEME_DEBUG=1` now prints the attribute id, whether the theme set it
+and the value for every boolean read, and `ANDROIDPAK_TRACE=<text>` now names
+the caller frame, which is what turned "androidx won't use my Toolbar" into a
+named site. The suite is unchanged and green: **828 passed, 0 failed, 0 skipped**,
+1 optional fixture absent, exit 0.
+
+**The tutorial-only limitation therefore stays**, and it now says more than it
+did: the app's Skip handler runs and starts its game activity, whose `onCreate`
+reaches `setContentView` and stops on the action-bar decision above, with
+`NavigationView`'s menu and `RelativeLayout` placement behind it. What is *not*
+open any more is the claim that the runtime cannot press the tutorial's Skip —
+round seven closed that, and it stays closed.
+
+## Round nine: the action-bar stop is closed; a vector drawable is the next one (2026-12-08)
+
+Same target (`org.secuso.privacyfriendlysudoku` 101 from F-Droid, 5,192,839
+bytes), same host, same command (`APK=tests/smoke/tmp/apk/sudoku.apk SECS=35 sh
+tests/smoke/manual/apk-run.sh`, with `ANDROIDPAK_TAP_TEXT=Skip`). This round
+closed round eight's first stop — and it turned out not to be a hop limit at
+all, but *which screen's theme* was being read.
+
+**What was wrong, measured.** `activityTheme()` resolved the manifest's theme
+once, and `nameIsLaunched()` compared the manifest's dotted class name with the
+running activity's slashed DEX name without normalising both, so no activity
+ever matched its own `android:theme` and every screen fell back to the
+`<application>` theme. A one-off scan of every style that sets the attribute the
+action bar is decided by (`ANDROIDPAK_THEME_SCAN=7f0403f7`) shows the override
+the game screen was missing:
+
+```
+[androidrt][style-scan] style 0x7f11000b sets attr 0x7f0403f7 type 0x12 data 0x00000000 parent 0x7f110008
+[androidrt][style-scan] style 0x7f110099 sets attr 0x7f0403f7 type 0x12 data 0xffffffff parent 0x7f1100f7
+```
+
+`0x7f11000b` is the app's NoActionBar theme (`windowActionBar=false`), parented
+on `0x7f110008` — the application theme the run was using for every screen,
+whose own chain answers `true` at style `0x7f110099`. androidx therefore read
+`windowActionBar=true`, built a window-decor action bar, and refused the app's
+Toolbar.
+
+**What changed (`player/androidrt/src`).**
+
+| site | change | why it matters beyond this app |
+|---|---|---|
+| `jnibase.c` `activityTheme()` | the theme is cached *per activity class* instead of once per run; starting another activity resolves that activity's theme | a splash screen's theme no longer leaks into the screen it starts |
+| `jnibase.c` `nameIsLaunched()` | both sides compared with `/` read as `.`, and a manifest's relative `.Main` name resolved against the package | per-activity themes are actually found |
+| `apkres.c` `apak_styleValue()` | the parent walk runs to the end of the chain (64 hops, a self-parent ends it) instead of stopping at 8 | deep AppCompat chains answer their own attributes instead of "not set" |
+| `jnibase.c` `kWindow` | `requestFeature(int)` and `hasFeature(int)` are real: a feature bit is set once, refused when already set or after the decor exists | a window that answers nothing tells androidx nothing |
+| `jnibase.c` `kContext` | `getDrawable(int)` answers the drawable this runtime can read, not null | every app that asks its context for an icon |
+
+The run now says, in order:
+
+```
+[androidrt][theme] activity org/secuso/privacyfriendlysudoku/ui/SplashActivity is themed by 0x7f11014b
+[androidrt][theme] activity org/secuso/privacyfriendlysudoku/ui/TutorialActivity is themed by 0x7f11000b
+[androidrt] lifecycle: org/secuso/privacyfriendlysudoku/ui/TutorialActivity set its content view (androidx/appcompat/widget/FitWindowsLinearLayout) — the activity's view tree is under android.R.id.content and the window draws it
+[androidrt] dump: the first drawn frame is .../apk-frame.ppm (1280x720)
+[androidrt] input: pressing the view the app labels "Skip" at (16,13), its 32x26 rectangle
+[androidrt][theme] activity org/secuso/privacyfriendlysudoku/ui/MainActivity is themed by 0x7f11000b
+[androidrt] lifecycle: org/secuso/privacyfriendlysudoku/ui/MainActivity set its content view (androidx/appcompat/widget/FitWindowsLinearLayout) — the activity's view tree is under android.R.id.content and the window draws it
+[androidrt][jni] exception in a Java activity: java/lang/IllegalStateException: This app has been built with an incorrect configuration. Please configure your build for VectorDrawableCompat.
+```
+
+The tutorial frame is no longer one fill colour: it holds seven, read back from
+the saved PPM (`000000` ×916466, `808080` ×2320, `026499` ×1696, `448bb2` ×647,
+`ffffff` ×261, `80b1cc` ×160, and one more) — the NoActionBar theme the tutorial
+now gets is what those colours come from, and `FitWindowsLinearLayout` instead of
+`ActionBarOverlayLayout` is the same fact seen in the sub-decor. The last frame
+(`ANDROIDPAK_DUMP_LAST`) is still the window's own two colours (black and
+`0x024265`), not a board.
+
+**The stop that remains, exactly.** `MainActivity.onCreate` now gets past the
+action bar and dies in androidx's vector-drawable setup:
+`AppCompatResources.getDrawable` → `ResourceManagerInternal.getDrawable` →
+`ResourceManagerInternal.checkVectorDrawableSetup`, which throws when the
+drawable for `R.drawable.abc_vector_test` is not a
+`VectorDrawableCompat`/`VectorDrawable`. This runtime decodes a `<vector>`
+resource into a `Bitmap`, so the fidelity fix is a drawable object that *is* a
+vector drawable (bounds, intrinsic size, `draw(Canvas)`) rather than asking
+androidx to accept a pixel buffer. Behind it, unchanged from round eight:
+`NavigationView.getMenu()` (null receiver; no menu inflated from `app:menu`) and
+`RelativeLayout`'s rules (every child at `0,0`).
+
+No smoke check for the game screen was added: the behaviour it must assert does
+not exist yet, and a check that asserts today's failure would weaken the suite
+rather than pin the feature. The suite's own result with these changes is
+**828 passed, 0 failed, 0 skipped**, 1 optional fixture absent, exit 0.
+
+**The limitation, narrowed.** The action-bar stop is gone: the game activity is
+themed by its own declaration, sets its content view, and the Skip handler's
+`startActivity(MainActivity)` is measured end to end. What is still not true is
+that the game screen draws — the board sits behind the vector-drawable stop
+above, the drawer's menu and `RelativeLayout`'s rules.
+
+## Round ten: the vector drawable is the right type; the handle does not survive the call (2026-12-08)
+
+Same fixture (`org.secuso.privacyfriendlysudoku` 101, F-Droid), same command as
+round nine. Round nine's stop #1 was attacked with real runtime behaviour and did
+not land: the work was reverted rather than left half-applied, and this section
+records exactly where it stops so the next pass starts at the defect instead of
+at the symptom.
+
+**What was built and measured, before the revert.** `res_getDrawable` gained a
+`VectorDrawable`/`VectorDrawableCompat` object: the vector's own path data
+rasterised by `apkdraw.c`, its intrinsic size, bounds, alpha, and a `draw(Canvas)`
+that composites those pixels into the frame buffer (nearest-neighbour from
+intrinsic size to bounds, source-over with the drawable's alpha). `Contents.
+getDrawable` handed it out, and `ImageView.setImageDrawable` painted it. On the
+real run that object was the right type — the runtime printed, from inside the
+call:
+
+```
+[androidrt][drawable] getDrawable(0x7f080056), cached 0
+[androidrt][drawable] resource 0x7f080056: vector 1
+[androidrt][drawable] 0x7f080056 -> androidx/appcompat/graphics/drawable/VectorDrawableCompat (compat 1, framework 0, 44x44 alpha 255)
+```
+
+`compat 1` is `apak_jniIsInstance` saying the object *is* the class
+`ResourceManagerInternal.isVectorDrawable` asks about, at its real 44×44 size. Yet
+the app still threw, one line later:
+
+```
+[androidrt][jni] the game used a JNI reference after deleting it — treated as null
+[androidrt][jni] exception in a Java activity: java/lang/IllegalStateException: This app has been built with an incorrect configuration. Please configure your build for VectorDrawableCompat.
+```
+
+**The blocking site.** `player/androidrt/src/jnienv.c`, `obj()` (the function that
+validates a handle coming from interpreted code) finds `DEAD_MAGIC` on the
+drawable this native returned, nulls it, and
+`androidx/appcompat/widget/ResourceManagerInternal.checkVectorDrawableSetup` then
+sees a null drawable and raises the configuration error. It is a handle-lifetime
+defect, not a drawable-type defect: `apak_jniRetain` on the returned object before
+returning did not prevent it, and neither did two retains (measured, same
+message), so the release that kills it is not a simple refcount drop the caller
+can compensate for — it is the frame bookkeeping described in `jnienv.c` around
+`PopLocalFrame`. What it needs is a fix in that bookkeeping (a value returned by a
+native and stored by interpreted code must stay valid), after which the vector
+check passes on the object already proven acceptable.
+
+The attempt also exposed one genuine crash and fixed it while measuring: the first
+version closed the loaded draw twice (`apak_drawClose` after the pixels were
+handed off), which ASan reported as `heap-use-after-free ... in apak_drawClose
+(apkdraw.c:1141) from res_getDrawable (jnibase.c:7408)`. That version was reverted
+with the rest, so the tree carries no part of it.
+
+**State of the tree.** Round nine's fixes stand (per-activity themes, the deeper
+style walk, `Window.requestFeature`, `Context.getDrawable`); nothing from this
+round remains — `src/jnibase.c`, `src/apkdraw.c` and `src/apkdraw.h` were restored
+and the loader rebuilt from them. The real run therefore still ends at the vector
+check, and the limitation is unchanged: the tutorial renders with the app's own
+theme, the Skip press starts `MainActivity` and its `onCreate` reaches
+`setContentView`, and the board is behind the two stops below.
+
+Remaining stops, in the order the run hits them:
+
+1. `androidx/appcompat/widget/ResourceManagerInternal.checkVectorDrawableSetup`:
+   `IllegalStateException: This app has been built with an incorrect
+   configuration. Please configure your build for VectorDrawableCompat.` — the
+   handle-lifetime defect above (`player/androidrt/src/jnienv.c`, `obj()`).
+2. `com/google/android/material/navigation/NavigationView.getMenu()`:
+   `NullPointerException: getMenu on a null receiver` — no menu inflated from the
+   drawer's `app:menu`.
+3. `RelativeLayout` rules (`layout_alignParentBottom`, `layout_toEndOf`,
+   `layout_below`, `layout_centerHorizontal`, margins) are not applied: every child
+   sits at `0,0`.
+
+No smoke check was added: the game screen does not draw yet, so a check would have
+to assert today's failure, which weakens the suite instead of pinning the feature.
+The suite is unchanged and green.
+
+## Round eleven: the returned object survives, the vector drawable lands, the drawer's params do not (2026-12-08)
+
+Same fixture (`org.secuso.privacyfriendlysudoku` 101, F-Droid, 5,192,839 bytes), same
+harness. This round closed two of the three stops named in round ten and found the
+next two; it did not reach a game-screen frame, so nothing was added to the smoke
+suite and the tutorial-only limitation stays.
+
+### The JNI lifetime defect, and what it actually was
+
+Round ten reported that a drawable a native returned arrived dead. Measuring the
+object's whole life (a temporary trace on `retainLocked`/`releaseLocked`/
+`addLocalLocked`, and the class of the handle `obj()` rejected) showed something
+different from the guess: the object was a **Bitmap** that had never been a local
+reference at all, and the only reference it ever had was one the reader itself took
+and then gave back:
+
+```
+[androidrt][drawable] getDrawable(0x7f080056), cached 0
+[androidrt][jni] retain 0x...67f0 refs=1
+[androidrt][jni] release 0x...67f0 refs=1
+[androidrt][jni] free 0x...67f0 android/graphics/Bitmap refs 0
+[androidrt][jni] return android/content/Context.getDrawable -> 0x...67f0 android/graphics/Bitmap magic=dead refs=0
+```
+
+`allocObject` (`player/androidrt/src/jnienv.c`) created every object with
+`refs = 0`: the creator held nothing, and the value only became owned when the
+return path in `invoke()` made it a local of the calling frame. Anything the native
+did between creating the object and returning it — dropping a temporary, freeing a
+state object that outlived its use — destroyed the object it was about to return.
+
+The fix is at that contract, not at a call site: **an object this runtime creates for
+Java starts with one reference, held by its creator**, and the return path still
+makes it a local reference of the caller as well. A native that builds an object and
+returns it therefore hands over a live object whatever it cleans up on the way out,
+and the caller's frame holds its own reference.
+
+Measured after the fix, the same run no longer reports a dead handle for the
+returned drawable, and the `RETO` fall-through that had returned the Bitmap after
+logging the VectorDrawable was fixed too (`RETO` only assigns; the vector branch
+now returns).
+
+### The vector drawable, landed
+
+`res_getDrawable` hands a `<vector>` resource out as
+`android/graphics/drawable/VectorDrawable` — the platform drawable for a vector on
+API 21+, and the type `ResourceManagerInternal.isVectorDrawable` accepts by name —
+carrying the pixels `apkdraw.c` rasterised from the vector's own path data, its
+intrinsic size, its bounds, its alpha, and a `draw(Canvas)` that composites those
+pixels into the frame buffer source-over. `ImageView.setImageDrawable` paints it.
+The run now reports:
+
+```
+[androidrt][drawable] 0x7f080056 d=yes b=yes bmp=yes vector=1 size=44x44
+[androidrt][drawable] 0x7f080056 -> android/graphics/drawable/VectorDrawable (compat 0, framework 1)
+```
+
+and `checkVectorDrawableSetup` no longer throws: the
+`IllegalStateException: This app has been built with an incorrect configuration`
+line is gone from the run.
+
+### What else the run needed, and what still stops it
+
+`MainActivity.onCreate` now gets past the vector check, its level query and its
+theme reads, because this round added, in the runtime:
+
+- `android.database.sqlite` — `SQLiteOpenHelper.getWritableDatabase`/
+  `getReadableDatabase`, `SQLiteDatabase.query`/`rawQuery`/`execSQL`/`insert`/
+  `update`/`delete`/transactions, and a cursor. There is no writable filesystem to
+  put a database on, so it is an **empty** database: the queries answer no rows and
+  the app runs down its "no stored levels" path instead of calling `query` on null.
+- `Resources$Theme.obtainStyledAttributes(AttributeSet, int[], int, int)` (and the
+  three-argument form), which androidx's `ActionBarDrawerToggle` asks for and which
+  answered null, so `TypedArray.getColor` was called on a null receiver.
+- `Activity.getString(int)`, answered from the APK's resources.
+- `ViewGroup.addView` giving the added child its LayoutParams — the caller's when it
+  passed any, otherwise the parent's own `generateDefaultLayoutParams()` — and
+  `Gravity.getAbsoluteGravity`, so a drawer child's gravity resolves.
+
+With those in place the drawer's parameters arrive: the children the runtime's
+inflater attaches (`addChildView` in `player/androidrt/src/jnibase.c`, which calls
+`rt_viewgroup_add` directly rather than `ViewGroup.addView`) now get their
+LayoutParams from the width and height the layout attributes already put on them,
+so `View.getLayoutParams()` answers an object instead of null and
+`DrawerLayout.getDrawerViewAbsoluteGravity` reads `gravity` from it.
+
+### Where the run stands
+
+The fixture now goes create → tutorial frame → Skip → the game screen, and the game
+screen's own `onCreate` runs to completion with **no exception in the run at all**:
+
+```
+[androidrt] input: pressing the view the app labels "Skip" at (16,13), its 32x26 rectangle
+[androidrt][theme] activity org.secuso.privacyfriendlysudoku/ui/MainActivity is themed by 0x7f11000b
+[androidrt] lifecycle: org.secuso.privacyfriendlysudoku/ui/MainActivity set its content view (androidx/appcompat/widget/FitWindowsLinearLayout)
+[androidrt][lifecycle] the app started its screen org.secuso.privacyfriendlysudoku/ui/MainActivity
+[androidrt] lifecycle: the app's View tree is drawing at 1280x720 (60 fps)
+[androidrt] lifecycle: drew 920 frames of the activity's window at 1280x720
+```
+
+`androidx/drawerlayout/widget/DrawerLayout` inflates with two children,
+`CoordinatorLayout` and `AppBarLayout` under it, the `NavigationView` (id
+`0x7f090156`) among them — the app's own tree, not a substitute for it.
+
+What is still missing is that the frames it draws are **empty**: the frame the run
+ends on is 1280×720 of a single colour (`000000`, 921,600 pixels, one distinct
+colour). The window is up and drawing; its children paint nothing yet — the next
+piece is why (the drawer's children measure to zero, and the game board itself is a
+custom `View` whose `onDraw` the runtime has not been asked for). No board pixels
+have been captured, so no smoke check was added: a check now would have to assert
+today's black frame, which weakens the suite instead of pinning the feature. The
+suite is unchanged and green (828 passed, 0 failed, 0 skipped).
+
+
+## Round twelve: the inflated tree gets Android's stacking rule, the menu's own `android:onClick` runs, and a smoke check pins the frame (2026-12-08)
+
+Round eleven ended on one sentence: the app's window was up and drawing at
+1280x720, and the frame it drew was 921,600 pixels of a single colour. This round
+found the line that made that true, closed it, and landed the check that refuses
+to let it come back.
+
+### One colour because the tree never got geometry
+
+`jview_stacksChildren()` — the predicate `rtv_measure` and `rtv_layout_children`
+ask to decide whether a `ViewGroup` arranges its children in sequence (a
+`LinearLayout` does) or stacks them on top of each other (`FrameLayout` does) —
+answered from a **list of stacking containers by name**. A container whose class
+was not on that list fell into the linear row path. `DrawerLayout` and
+`CoordinatorLayout` are not on that list, so the app's whole screen was measured
+as a row: the drawer took the width, the content took none, every child was laid
+out at `0,0` with a zero size, and nothing painted.
+
+The fix is the platform's rule rather than a list
+(`player/androidrt/src/jnibase.c`, `jview_stacksChildren`): only `LinearLayout`,
+`TableLayout`, `TableRow`, `RadioGroup` and `AbsoluteLayout` lay children out in
+sequence; every other `ViewGroup` stacks them. The app's own inflated tree then
+gets real rectangles — `ANDROIDPAK_LAYOUT_DEBUG=1` on the screen the Skip press
+opens:
+
+```
+[androidrt][layout]         androidx/drawerlayout/widget/DrawerLayout id=7f0900b4 [0,0 1280x720]
+[androidrt][layout]           androidx/coordinatorlayout/widget/CoordinatorLayout id=00000000 [0,0 1280x720]
+[androidrt][layout]             com/google/android/material/appbar/AppBarLayout id=7f090053 [0,0 1280x0]
+[androidrt][layout]             android/widget/LinearLayout id=7f090121 [0,0 1280x720]
+```
+
+### The menu's buttons had no listener: `android:onClick`
+
+With real geometry the second tap found the button the app labels
+`新しいゲーム` at its 592x46 rectangle and pressed it — and nothing happened.
+The layout names its handler instead of setting a listener
+(`android:onClick="onClick"`, framework attribute `0x0101026f`), and the
+inflater ignored the attribute, so the view had no listener at all; `View` had
+no `performClick()` either. Both now exist: the inflater stores the method name
+on the view (`RtView.onClickName`), and `runViewClick` calls the listener the app
+set, or the method the layout named on the view's activity, from
+`onTouchEvent` (on the up event, exactly as Android orders it) and from
+`performClick()`.
+
+The app's handler then ran and **hit the next stop**: `Toast.makeText(...)`
+answered null, because `makeText` returned its receiver and a static call has
+none:
+
+```
+[androidrt][jni] exception in a Java activity: java/lang/NullPointerException: show on a null receiver (android/widget/Toast.show()V, called from ...)
+```
+
+`Toast` is now a real object carrying its text (`makeText` in both overloads:
+`CharSequence` and string resource id, split because the first version read a
+resource id as a pointer and crashed at fault address `0x7f100058`), and `show()`
+writes the text to the log once. The handler's toast is the run's proof that the
+app's own code was reached through its own view tree:
+
+```
+[androidrt][jni] toast: バックグラウンドで新しいレベルを生成中…
+```
+
+### The screen that started another screen died under its own callback
+
+Pressing Skip starts `MainActivity` and the tutorial's own posted callback then
+calls `finish()`. `apak_jniSetActivityClass` (`player/androidrt/src/jnienv.c`)
+cleared `F_PERMANENT` from the previous activity object and left nothing holding
+it, so the object was freed while the app still pointed at it:
+
+```
+[androidrt][jni] the game used a JNI reference after deleting it — treated as null
+[androidrt][dexvm] no method org/secuso/privacyfriendlysudoku/ui/TutorialActivity.finish()V (kind 0, receiver class )
+[androidrt][jni] exception in a posted callback: java/lang/NoSuchMethodError: org/secuso/privacyfriendlysudoku/ui/TutorialActivity.finish()V
+```
+
+The comment above that code already promised "the screen that started it keeps
+its own object"; the runtime now really does keep one (`retainLocked(g_activity)`
+when the screen changes), so the app's callback runs `finish()` on a live object
+and both lines are gone from the run.
+
+### The run, as it happens
+
+A fresh data directory, as on a new handheld — the app opens its tutorial, its
+own Skip handler closes it, and the menu button is pressed after that
+(`tests/smoke/manual/apk-run.sh` with `ANDROIDPAK_TAP_TEXT=Skip
+ANDROIDPAK_TAP2_TEXT=新しいゲーム`):
+
+```
+[androidrt][lifecycle] the app started its screen org.secuso.privacyfriendlysudoku.ui.TutorialActivity
+[androidrt] input: pressing the view the app labels "Skip" at (16,13), its 32x26 rectangle
+[androidrt][lifecycle] the app started its screen org.secuso.privacyfriendlysudoku.ui.MainActivity
+[androidrt] input: pressing the view the app labels "新しいゲーム" at (960,138), its 592x46 rectangle
+[androidrt][jni] toast: バックグラウンドで新しいレベルを生成中…
+[androidrt] lifecycle: drew 1504 frames of the activity's window at 1280x720
+```
+
+The frame the run ends on is 1280x720 with **three** distinct colours: `000000`
+(901,200 px, the window), `ffffff` (18,352 px, the app's own menu text) and
+`a14260` (2,048 px, its toolbar). No `used a JNI reference after deleting it`
+line, no `incorrect configuration` exception.
+
+### The check
+
+`tests/smoke/run-smoke.sh` section 4f ("the real Sudoku APK: an AppCompat
+activity's own tree, drawn") drives that same run and asserts, on the app's own
+output: the tutorial screen starts, the Skip control is pressed, the handler
+starts `MainActivity`, the menu layout's control is pressed, the
+`android:onClick` handler runs (its toast line), the window draws at 1280x720,
+no dead-reference line and no vector configuration exception appear, and the
+captured frame holds at least three distinct colours.
+`tests/smoke/ppmcolours.c` decodes the PPM the runner dumps and prints
+`colours: N`.
+
+The fixture lives at `tmp/apkstore-trial/org.secuso.privacyfriendlysudoku_101.apk`
+(the suite wipes `tests/smoke/tmp`, so a fixture there would not survive a run);
+`ANDROIDRT_SUDOKU_APK` points it elsewhere. When it is missing the check
+**fails** — it does not skip — naming the exact path and the `curl` line that
+fetches it, because a suite that stays green without the fixture would be
+claiming a screen it never saw. Run that way
+(`ANDROIDRT_SUDOKU_APK=/tmp/no-such-sudoku.apk sh tests/smoke/run-smoke.sh`):
+
+```
+FAIL: REFUSED: the Sudoku APK fixture is missing at /tmp/no-such-sudoku.apk — download it with: curl -fsSL -o /tmp/no-such-sudoku.apk https://f-droid.org/repo/org.secuso.privacyfriendlysudoku_101.apk (or point ANDROIDRT_SUDOKU_APK at an APK) and run the suite again; this check never passes without it
+== smoke: 828 passed, 1 failed, 0 skipped, 1 optional fixture(s) absent ==
+```
+
+### What the check says when the fix is gone
+
+Putting `DrawerLayout` and `CoordinatorLayout` back on the linear list in
+`jview_stacksChildren` (the pre-fix behaviour), rebuilding and re-running the
+suite:
+
+```
+FAIL: the second tap presses the control the menu layout labels (no "input: pressing the view the app labels "新しいゲーム"" in .../sudoku.log)
+FAIL: the layout's android:onClick reaches the app's own handler (no "toast: バックグラウンドで新しいレベルを生成中" in .../sudoku.log)
+FAIL: no drawable was used after its JNI reference was deleted (unexpected "used a JNI reference after deleting it" in .../sudoku.log)
+FAIL: the captured frame holds 1 distinct colour(s) (see .../sudoku-colours.log); the app's tree drew a flat window
+== smoke: 836 passed, 4 failed, 0 skipped, 1 optional fixture(s) absent ==
+```
+
+Restored, the same suite run is:
+
+```
+== smoke: 840 passed, 0 failed, 0 skipped, 1 optional fixture(s) absent ==
+```
+
+exit 0.
+
+### What still stands between this frame and a board
+
+The button this round made pressable is the app's *new game*, and it runs into
+the level store. `MainActivity.onClick` in the traced run:
+
+```
+[androidrt][dexvm] call org/secuso/privacyfriendlysudoku/controller/NewLevelManager.isLevelLoadable(Lorg/secuso/privacyfriendlysudoku/game/GameType;Lorg/secuso/privacyfriendlysudoku/game/GameDifficulty;)Z (from org/secuso/privacyfriendlysudoku/ui/MainActivity.onClick)
+[androidrt][dexvm] call org/secuso/privacyfriendlysudoku/controller/database/DatabaseHelper.getLevels(...)
+[androidrt][dexvm] call org/secuso/privacyfriendlysudoku/controller/NewLevelManager.checkAndRestock()V (from org/secuso/privacyfriendlysudoku/ui/MainActivity.onClick)
+[androidrt][dexvm] call org/secuso/privacyfriendlysudoku/controller/GeneratorService.enqueueWork(Landroid/content/Context;Landroid/content/Intent;)V (from org/secuso/privacyfriendlysudoku/controller/NewLevelManager.checkAndRestock)
+```
+
+`enqueueWork` is the last call the app's own code makes, and then the app shows
+its "generating a new level in the background" toast and waits. Two stops, in
+the order the run hits them:
+
+1. **The level store.** `android.database.sqlite` is, by design,
+   an empty database: `getLevels` answers no rows and there is no writable file
+   to put a generated level in. `NewLevelManager.isLevelLoadable` therefore
+   always answers false, so the app never has a puzzle to open — the game screen
+   exists only once the store can hold one.
+2. **The background service.** `GeneratorService` is a `JobIntentService`;
+   `enqueueWork(Context, Intent)` dispatches through androidx and the runtime has
+   no `Context.startService`/`JobScheduler` behind it, so the work never runs.
+
+The limitations this round *drops* are the ones it closed: the drawer geometry,
+the unpressable `android:onClick` button, the null `Toast`, and the dead
+reference under the app's own `finish()`. What remains is narrower than round
+eleven's "the board is a custom view nobody asked to draw": the tutorial and the
+main menu draw with real geometry and their own handlers run, and the board needs
+the level store and service execution above. Two smaller geometry gaps are still
+visible in the tree dump — `AppBarLayout` measures to `1280x0` (its
+`actionBarSize` dimension attribute) and the tutorial's `RelativeLayout` still
+places its children at `0,0` with `wrap_content` sizes, which is why Skip is
+pressed at `(16,13)` inside a 32x26 button rather than where the layout puts it.
+
+## Round thirteen: a writable level store and the service path behind `enqueueWork` (2026-12-08)
+
+Round twelve pinned the screen up to the game menu. The next stop was the level
+the app never had: `MainActivity.onClick` asks `NewLevelManager` for a level,
+`checkAndRestock` hands the request to `GeneratorService.enqueueWork(Context,
+Intent)`, and both halves of that — a writable `android.database.sqlite` and a
+service dispatch — were stubs. Both are real now, and this round records what
+that bought and what it does not.
+
+**The store.** `android.database.sqlite` is backed by an in-memory database that
+is *writable*, keyed by database name: `SQLiteOpenHelper.getWritableDatabase()`
+runs the app's own `onCreate(db)` (so the schema in the trace is
+`org.secuso.privacyfriendlysudoku.controller.database.DatabaseHelper.onCreate`,
+not one written here), `SQLiteDatabase.execSQL` parses CREATE/DROP/ALTER/INSERT/
+UPDATE/DELETE/SELECT, `ContentValues` (`put`/`getAsString`/`keySet`/...) carries
+the columns, `insert`/`update`/`delete`/`query`/`rawQuery` act on the table, and
+a `SQLiteCursor` walks the rows it selected with the column list the app asked
+for (`getColumnIndex`, `getString`, `getInt`, `moveToNext`, `getCount`, ...).
+`sqlite_master` is synthesised so the app's own `SELECT name FROM sqlite_master
+WHERE type = 'table'` loop sees its tables. A real run shows the app inserting
+into its own table:
+
+```
+[androidrt][db] insert into levels
+[game][GeneratorService][D] Generated: Default_6x6,	Easy
+[androidrt][db] query levels (columns given) where level_difficulty = ? AND level_gametype = ? -> rows
+```
+
+**The service path.** `JobScheduler.schedule`/`enqueue` now create the scheduled
+component, run its own `<init>`, `onCreate()` and `onStartCommand()`, and then do
+what the framework does on API 26+ — hand the job to the `JobServiceEngine` the
+service built in `onCreate` (`mJobImpl`) through `onStartJob(JobParameters)`.
+That is enough for androidx's own `JobIntentService` to start its processor
+(`CommandProcessor`, an `AsyncTask`), take the intent off the `JobWorkItem` and
+call the app's `onHandleWork`:
+
+```
+[androidrt][job] the app scheduled org.secuso.privacyfriendlysudoku.controller.GeneratorService (job 1000); running its work
+[androidrt][job] org.secuso.privacyfriendlysudoku.controller.GeneratorService.onStartJob(1000)
+[androidrt][dexvm] call org/secuso/privacyfriendlysudoku/controller/GeneratorService.onHandleWork(Landroid/content/Intent;)V (from androidx/core/app/JobIntentService$CommandProcessor.doInBackground)
+[androidrt][dexvm] call org/secuso/privacyfriendlysudoku/controller/GeneratorService.handleGenerationStart(Landroid/content/Intent;)V
+```
+
+Behind that path the app needed a handful of framework pieces that were answering
+null and stopping it: `android.util.Pair` (the generation list is a list of
+`Pair<GameType, GameDifficulty>`, and every pair held two nulls),
+`Enum.valueOf(Class, String)` (which is how the intent's extras name the type and
+the difficulty), `System.getProperties()` (`java.util.Properties` is real now, and
+the getters still answer the runtime's own `line.separator`/`os.name`/
+`http.agent` first, so the DEX fixture's checks keep passing), `Intent.setAction`
+(the action used to be dropped, so the generator compared against `MAIN` and took
+neither branch), `Notification.Builder` (the service's progress notification; an
+unimplemented overload answered null and the app's own work died with
+`NullPointerException: setContent on a null receiver`), and a `Handler`/
+`Message`/`Looper`/`HandlerThread` message loop, since a `Handler` message is how
+a service schedules work on its own looper.
+
+**What does not happen yet, and the measurement.** The runtime runs Java on one
+thread, and that thread is the frame loop: `androidrt_jobsPump()` (in
+`player/androidrt/src/jnibase.c`, called from the frame loop in
+`src/runner.c`) runs the queued job inline. The app's `onHandleWork` regenerates
+its *whole* level list — 42 (type, difficulty) pairs — before it returns, so the
+frame loop is blocked for the entire generation. Measured on the fixture: 264
+rows written to `levels` in 120 s of the app's own time, and the frame counter
+does not advance while it runs. Two consequences, both observed:
+
+* the scripted taps and the app's `finish()` never happen inside the window the
+  4f check gives the run — with the pump wired in, `the real Sudoku APK runs to
+  the end of its launch` fails with `exit 124` (the harness had to kill it);
+* `NewLevelManager.isLevelLoadable` only turns true once that run is over, so
+  `GameActivity` still never starts inside a run: the game screen's board is not
+  drawn, and section 4f still pins the tutorial and the game menu it pinned in
+  round twelve (`840 passed, 0 failed, 0 skipped, 1 optional fixture(s) absent`).
+
+The queued-job path is therefore implemented and proven up to the app's own
+`onHandleWork` and its own inserts, but the pump call is not wired into the frame
+loop — wiring it makes the app's generation outlast every run and takes the
+existing check red. What remains between this and a board is a way to run
+interpreted service work off the frame loop (a worker thread for the AsyncTask
+processor, or a job pump that yields), not more of the app's own code.
+
+## Round fourteen: the app's service work leaves the frame loop, its screens get their own intents, and the game screen runs its own `onCreate` (2026-12-08)
+
+Round thirteen left the queued-job pump out of the frame loop, because running
+`GeneratorService.onHandleWork` inline stalls the loop for the whole generation.
+This round moves that work to a worker thread instead:
+
+* `androidrt_jobsPump()` (`player/androidrt/src/jnibase.c`, called from the frame
+  loop in `src/runner.c`) now only *hands* the queue to `jobWorkerMain`, which
+  runs `jobRunNow` on its own thread with that thread's own JNI environment
+  (`apak_jniThreadEnv`), the way `JobScheduler` runs a service off the main
+  loop. The app keeps drawing and its taps keep arriving while the generator
+  fills the store: in one 220 s run the second and third presses both landed
+  *while* `Generated:` lines were still coming out, and the run drew 4375 frames
+  of its window.
+* `startedIntentNamesThisScreen` compared the intent component's **dotted** class
+  name (`org.secuso.privacyfriendlysudoku.ui.GameActivity`) with the running
+  screen's **JNI-form** name (`org/secuso/privacyfriendlysudoku/ui/GameActivity`),
+  so no screen ever matched the intent that started it and `Activity.getIntent()`
+  answered the launch's empty intent. `GameActivity` then read none of its
+  extras, fell back to its 9x9/Moderate defaults and died with
+  `java/lang/IllegalArgumentException: There is no level`. With the two names
+  normalised the same way, the screen receives its own intent: the exception is
+  gone and `GameActivity.onCreate` runs.
+* `tests/smoke/manual/sudoku-prefs.py` writes the app's own saved choice
+  (`lastChosenGameType`, `lastChosenDifficulty`, in Android's
+  `<data>/shared_prefs/<package>_preferences.xml` shape) into a run's data
+  directory. `MainActivity.onCreate` reads exactly those keys, and the
+  generator fills the combos it is asked for first, so a run starts as a player
+  who last chose 6x6/Easy instead of waiting for the 9x9 list to come round.
+* `tests/smoke/ppmcolours.c` takes `--grid N` and prints, per region of the
+  captured frame, how many distinct colours it holds plus `busy cells: B of N²`
+  — a frame can be "several colours" and still be chrome only, and this says
+  which regions actually carry content.
+
+What the run reaches now, and where it stops. With the settings above the menu's
+own `新しいゲーム` press finds a loadable level (the store has 6x6/Easy rows the
+app generated), and the app starts `GameActivity`: its `onCreate` runs,
+`GameController.loadLevel` is called with the level the app itself stored, and
+then the app's own `QQWing` code walks into a null array:
+
+```
+[androidrt][jni] exception in a Java activity: java/lang/NullPointerException: array read on a null array
+[androidrt][dexvm] the calls that led here:
+[androidrt][dexvm]     org/secuso/privacyfriendlysudoku/controller/GameController.loadLevel -> ...
+[androidrt][dexvm]     org/secuso/privacyfriendlysudoku/controller/qqwing/QQWing.mark -> ... QQWing.getPossibilityIndex(II)
+[androidrt][jni] exception in a Java activity: java/lang/NullPointerException: array-length of a null array
+[androidrt][dexvm] org.secuso.privacyfriendlysudoku.ui.GameActivity could not start: its onCreate did not run to completion
+```
+
+`QQWing`'s own arrays are allocated in its constructor, two of them through
+`randomBoardArray = fillIncrementing(new int[BOARD_SIZE])` /
+`randomPossibilityArray = fillIncrementing(new int[ROW_COL_SEC_SIZE])`; the
+interpreter is asked to read/length an array reference that is null there, so
+the screen's `onCreate` never completes inside a run and the frame the run ends
+on is still chrome only:
+
+```
+frame: board.ppm 1280x720
+colours: 3
+colour 000000 901200
+colour ffffff 18352
+colour a14260 2048
+grid: 6 x 6
+busy cells: 7 of 36
+```
+
+That is the exact stop, and it is narrower than round thirteen's: the store, the
+service, the worker thread, the level the app generated and the game screen's
+own `onCreate` all run; what is missing is an array reference the interpreter
+hands back null to `QQWing`.
+
+Section 4f of `tests/smoke/run-smoke.sh` gained the two assertions this round can
+honestly make on the same fixture run — the app's own service is started through
+the job engine (`onStartJob(1000)`) and its generator writes levels while the
+window draws (`Generated: `) — on top of the tutorial, the Skip handler, the
+menu's `android:onClick` toast, the 1280x720 frame with three or more colours, and
+the JNI/vector negatives it already pinning. Turning the enabling change off is
+what the two new assertions catch: with `androidrt_jobsPump()` removed from the
+frame loop (`src/runner.c`) and the loader rebuilt, the same fixture run printed
+**no** `[androidrt][job]` line, **no** `onStartJob(1000)` and **no** `Generated:`
+line at all (`onStartJob lines: 0`, `Generated lines: 0`, `job lines: 0`), so both
+fail; with the call back, the whole suite is `== smoke: 842 passed, 0 failed, 0
+skipped, 1 optional fixture(s) absent ==` and exits 0 — the same suite that was
+840 checks before these two were added, and the "1 optional fixture absent" is the
+optional fixture the suite has always reported (the Sudoku APK itself is found at
+`tmp/apkstore-trial/org.secuso.privacyfriendlysudoku_101.apk`).
+
+No board assertion was added: there is no board frame to pin yet, and a check
+for one would only be red.
+
+## Round fifteen: why the board was null — a missing `java.lang.reflect.Array` (2026-12-08)
+
+The stop round fourteen ended on was a `NullPointerException` in the app's own
+`QQWing`, and the guess then was a lost array reference. The reference was not
+lost: the app never got an array. Its `GameBoard.<init>(GameType)` builds the
+board through reflection:
+
+```
+[androidrt][dexvm]     org/secuso/privacyfriendlysudoku/game/GameBoard.<init> -> java/lang/reflect/Array.newInstance(Ljava/lang/Class;[I)...
+[androidrt][field] store org/secuso/privacyfriendlysudoku/game/GameBoard.field <- (nil) (null, declared [[Lorg/secuso/privacyfriendlysudoku/game/GameCell;) in org/secuso/privacyfriendlysudoku/game/GameBoard.<init>(Lorg/secuso/privacyfriendlysudoku/game/GameType;)V
+[androidrt][field] org/secuso/privacyfriendlysudoku/game/GameBoard.field reads back null (declared [[Lorg/…GameCell;) in org/secuso/privacyfriendlysudoku/game/GameBoard.initCells([I)V
+[androidrt][jni] exception in a Java activity: java/lang/NullPointerException: array read on a null array
+```
+
+`java.lang.reflect.Array` was not implemented in the runtime at all, so
+`Array.newInstance` resolved to a phantom method that answered `null`; the app
+stored that `null` into its own `GameCell[][] field`, and every later cell read
+in the app's code was a read on a null array. Two runtime gaps, both fixed in
+`src/jnibase.c` and both general rather than `QQWing`- or Sudoku-specific:
+
+* **`java.lang.reflect.Array` implemented**: `newInstance(Class, int)`,
+  `newInstance(Class, int[])` (a multi-dimension request is an array of arrays;
+  each level's class name is the component's descriptor with one `[` more, which
+  is what makes the app's own `(GameCell[][])` cast succeed), `getLength`,
+  `get`/`set`, `getInt`/`setInt`.
+* **`new-array` of an array type allocates**: a descriptor whose component is
+  itself an array (`[[L…;`, `[[I`) allocated nothing before, because the element
+  *class* of the outer level was looked up as a class name and the lookup failed
+  with an exception pending. The outer level is now an object array of the
+  component's array class, and an unknown element class falls back to
+  `java/lang/Object` instead of leaving an exception behind.
+
+After both, the game screen starts on its own and finishes its own `onCreate`
+with the level the app generated — no `There is no level`, no
+`NullPointerException` from `GameController.loadLevel` or `QQWing`:
+
+```
+[androidrt] input: pressing the view the app labels "新しいゲーム" at (960,138), its 592x46 rectangle
+[androidrt][dexvm] org/secuso/privacyfriendlysudoku/ui/GameActivity.onCreate(Landroid/os/Bundle;)V is declared by org/secuso/privacyfriendlysudoku/ui/GameActivity (with code)
+[androidrt] lifecycle: org/secuso/privacyfriendlysudoku/ui/GameActivity set its content view (androidx/appcompat/widget/FitWindowsLinearLayout) — the activity's own view tree is under android.R.id.content and the window draws it
+```
+
+**The board still does not reach the screen, and the reason is geometry, not
+code.** The app inflates its board and its 36 cells (a 6×6 level, from the saved
+`Default_6x6`/`Easy` choice) into the game screen's tree, but the runtime's
+layout pass gives the board and every cell a zero-sized rectangle:
+
+```
+[androidrt][layout]               org/secuso/privacyfriendlysudoku/ui/view/SudokuSpecialButtonLayout id=7f0901e1 [24,24 0x672] bg=00000000 kind=0
+[androidrt][layout]               org/secuso/privacyfriendlysudoku/ui/view/SudokuFieldLayout id=7f0901e0 [24,24 0x0] bg=ffcccccc kind=0
+[androidrt][layout]                 org/secuso/privacyfriendlysudoku/ui/view/SudokuCellView id=00000000 [24,24 0x0] bg=00000000 kind=0
+… 35 more cells, every one 0x0
+```
+
+and the captured game-screen frame is the empty window:
+
+```
+frame: tests/smoke/tmp/board.ppm 1280x720
+colours: 1
+colour ffffff 921600
+```
+
+The board's cells are placed by `SudokuCellView.setValues` →
+`RelativeLayout.LayoutParams(w, h)` with `leftMargin`/`topMargin`, and the
+`ConstraintLayout` the board sits in is `0dp`-sized (match-constraint), so the
+board's size and its cells' sizes both come from layout semantics the runtime
+approximates. Making the runtime honour `onMeasure`/`onLayout` and
+`LayoutParams` margins was attempted in this round and **reverted**: it put the
+main menu's buttons at 0 px tall, which is a regression in behaviour the suite
+already pins, and a half-working layout engine is worse than the honest gap. The
+menu was re-verified after the revert (`pressing the view the app labels
+"新しいゲーム" at (960,138), its 592x46 rectangle`).
+
+So the honest state is: the missing `Array` was the reason there was no board at
+all, and it is fixed; what remains is the layout of the app's own board views
+(`SudokuFieldLayout`/`SudokuCellView` inside a `ConstraintLayout`, sized from
+`LayoutParams` margins), which the runtime cannot lay out yet. No smoke check
+pins a board frame because there is still no board frame; section 4f keeps
+pinning the service dispatch and the generator that a real run does perform.
+(Round sixteen below closes this: the board renders, and section 4f pins it.)
+
+## Round sixteen: the board draws — four runtime gaps between `onLayout` and a pixel (2026-12-08)
+
+Round fifteen ended with the game screen's own `onCreate` complete and its
+inflated tree in place, but every node of the board at zero size:
+
+```
+[androidrt][layout]               org/secuso/privacyfriendlysudoku/ui/view/SudokuFieldLayout id=7f0901e0 [24,24 0x0] bg=ffcccccc kind=0
+[androidrt][layout]                 org/secuso/privacyfriendlysudoku/ui/view/SudokuCellView id=00000000 [24,24 0x0] bg=00000000 kind=0
+```
+
+and a captured frame of one colour. This round drove the same real run
+(`tests/smoke/manual/apk-run.sh`, `ANDROIDPAK_TAP_TEXT=Skip` at 2.5 s,
+`ANDROIDPAK_TAP2_TEXT=新しいゲーム` at 8–18 s, `ANDROIDPAK_LAYOUT_DEBUG=1`,
+`ANDROIDPAK_DUMP_LAST`) until the frame was the board the app computed, and
+each stop turned out to be a runtime gap, not the app's:
+
+1. **The LayoutParams table had 64 entries for the whole screen.**
+   `applyViewLayoutParams` kept a view's `LayoutParams` in a fixed array
+   (`#define VIEW_LPS 64`); `viewExtraSlot` answered `-1` once it was full, and
+   the function returned before reading anything. The cells do call
+   `setLayoutParams` — the call reached `IMPL(view_setLayoutParams)` — but by
+   then the game screen's chrome had taken the table, so a cell's width,
+   height and margins were dropped on the floor and the cell stayed 0×0. The
+   table now grows with the views on the screen (`realloc`, doubling), because
+   one view per board cell is an ordinary screen, not an edge case.
+
+2. **`View.onLayout(boolean, int, int, int, int)` was wired to
+   `layout(int, int, int, int)`.** The app's own `SudokuFieldLayout.onLayout`
+   starts with `super.onLayout(changed, l, t, r, b)`, and the runtime read that
+   as a four-argument layout: `changed` (1) became the left edge. Every pass
+   ended by re-laying the board out at `(1,24)-(24,1256)` — a 23 px strip —
+   so the board's own background and section lines painted a sliver:
+
+   ```
+   [androidrt][layout]               org/secuso/privacyfriendlysudoku/ui/view/SudokuFieldLayout id=7f0901e0 [1,24 23x1232] bg=ffcccccc kind=0
+   y=80: 0-0 a14260 | 1-2 cccccc | 3-3 000000 | 4-11 cccccc | 12-12 000000 | 13-21 cccccc | 22-22 000000 | 23-23 cccccc | 24-1279 a14260
+   ```
+
+   On Android `View.onLayout` is empty and only a `ViewGroup` overrides it, so
+   `onLayout(ZIIII)V` is now a no-op; `layout(IIII)V` keeps the four-argument
+   implementation.
+
+3. **A `RectF` did not keep its edges, and `drawRect(RectF, Paint)` did not
+   exist.** A cell paints its face with
+   `canvas.drawRect(new RectF(3, 3, mWidth - 3, mHeight - 3), p)`. `RectF`'s
+   `(FFFF)` constructor and `set(FFFF)` were `obj_noop`, `width()`/`height()`
+   answered 0, `drawRect(RectF, Paint)` was not registered at all and
+   `drawRect(Rect, Paint)` was a documented no-op — so `onDraw` ran, returned
+   success and painted nothing. A probe inside the call shows the two states:
+
+   ```
+   [androidrt][layout] drawRectF 0,0..0,0 color=ffffffff tx=24      (before: the rect kept no edges)
+   [androidrt][layout] drawRectF 3,3..109,109 color=ffffffff tx=24  (after: 112x112 cell, 3 px inset)
+   ```
+
+4. **A view's `onDraw` was handed a canvas with no translation.** Android
+   gives `onDraw` a canvas already translated to the view's position; the
+   runtime reset the translation to zero for every view, so a view painting at
+   `(0, 0, getWidth(), getHeight())` painted the window's corner instead of
+   itself. The translation is now the view's own `(left, top)`.
+
+Two pieces of the layout pass are what let the app's own geometry land, and
+both are narrower than the round-fifteen attempt that put the menu's buttons at
+0 px tall:
+
+* a child's `leftMargin`/`topMargin` are read off its `LayoutParams` and
+  applied **only in a `RelativeLayout` parent** — the container whose children
+  Android places by exactly those margins. In a `ConstraintLayout` a margin is
+  one term of a constraint and the runtime's own placement already models it,
+  so applying it twice is what shrank the menu;
+* `0dp` in a container that stacks its children is placed as *fill* in the
+  **layout** pass only. Filling on the **measure** side is what grew the menu's
+  `ConstraintLayout` and pushed its buttons off screen; it stays out.
+
+The app's own `onLayout` is called before the runtime places the children, so
+`SudokuFieldLayout.onLayout` → `SudokuCellView.setValues` →
+`RelativeLayout.LayoutParams(w, h)` + margins → `setLayoutParams` reaches the
+nodes in time for that same pass. Nothing in the runtime names
+`SudokuFieldLayout`, `SudokuCellView` or the app: it is
+`LayoutParams` → node, `0dp` → fill, `onLayout` → the app's own method, a table
+that grows, `RectF` that holds its edges, `drawRect(RectF, Paint)` that paints,
+and a canvas in the view's coordinates.
+
+**The same run, end to end.** One `tests/smoke/manual/apk-run.sh` run of the
+existing fixture (6×6 easy, the app's saved `lastChosenGameType`/
+`lastChosenDifficulty`) goes create → tutorial → Skip → menu → game screen:
+
+```
+[androidrt][lifecycle] the app started its screen org.secuso.privacyfriendlysudoku.ui.TutorialActivity
+[androidrt] input: pressing the view the app labels "Skip" at (16,13), its 32x26 rectangle
+[androidrt][lifecycle] the app started its screen org.secuso.privacyfriendlysudoku.ui.MainActivity
+[androidrt] input: pressing the view the app labels "新しいゲーム" at (960,138), its 592x46 rectangle
+[androidrt] lifecycle: org/secuso/privacyfriendlysudoku/ui/GameActivity set its content view (androidx/appcompat/widget/FitWindowsLinearLayout) — the activity's own view tree is under android.R.id.content and the window draws it
+[androidrt][lifecycle] the app started its screen org.secuso.privacyfriendlysudoku.ui.GameActivity
+```
+
+with no `There is no level`, no `NullPointerException` from
+`GameController.loadLevel` or `QQWing`, no `used a JNI reference after deleting
+it`, no `incorrect configuration` — and the frame the run ends on is the board:
+
+```
+frame: tests/smoke/tmp/suite.ppm 1280x720
+colours: 4
+colour cccccc 418341
+colour ffffff 404752
+colour a14260 93440
+colour 000000 5067
+grid: 6 x 6
+…
+busy cells: 34 of 36
+colours across busy cells: 105
+```
+
+`cccccc` is the board's field, `ffffff` the face of its cells, `000000` its
+grid lines and digits, `a14260` the app's own background around it. A scan
+line across the board says the same thing pixel by pixel — grey field, black
+section line, white cell, grey gutter, next cell:
+
+```
+y=80: 0-23 a14260 | 24-25 cccccc | 26-26 000000 | 27-132 ffffff | 133-138 cccccc | 139-244 ffffff | 245-250 cccccc | 251-356 ffffff | 357-362 cccccc | 363-468 ffffff
+```
+
+The main menu in the same run still lays out and presses its 592x46 buttons:
+`input: pressing the view the app labels "新しいゲーム" at (960,138), its 592x46
+rectangle`.
+
+**The smoke check now pins that board.** Section 4f of
+`tests/smoke/run-smoke.sh` writes the app's saved preferences, runs the same
+fixture for 26 s of the app's own time (Skip at 2.5 s, 新しいゲーム at 8 s),
+and asserts, from the real run's output: the tutorial and MainActivity screens,
+the Skip press, the menu's own 592x46 press, `GameActivity set its content
+view`, `GameActivity` started, the absence of `There is no level`, of a
+JNI-after-delete line, of `incorrect configuration` and of
+`NullPointerException`, the job-engine and generator lines round fourteen
+pins, and then the frame: `ppmcolours --grid 6` must report at least 30 of 36
+regions holding two or more colours and at least 60 distinct colours across
+them, and the frame must hold at least 100 000 px of the board's grey field, at
+least 100 000 px of its cell faces and at least 1 000 px of its grid lines and
+digits. The areas are what makes it a board and not chrome: the screen paints
+960 white pixels of its own whether or not the board has a size. With the APK
+absent the check still refuses with the fixture path it looked for.
+
+**The check catches the regression.** With `RectF`'s edges stored again as
+`obj_noop` (gap 3 above, and nothing else changed), the same run still reaches
+`GameActivity`, still presses the menu's 592x46 button and still passes the
+30-of-36 regions line — and the board's cell faces are gone, so the area
+assertion is what goes red, with the real text:
+
+```
+FAIL: the frame is not the board: field 821505 px, cell face 960 px, grid lines and digits 5695 px, so the game screen drew no board (see …/tests/smoke/tmp/sudoku-palette.log and …/tests/smoke/tmp/sudoku.log)
+== smoke: 844 passed, 1 failed, 0 skipped, 1 optional fixture(s) absent ==
+```
+
+Restoring those two entries puts the 404 752 px of cell face back and the suite
+reports `845 passed, 0 failed, 0 skipped` (`RC=0`). The region count alone would
+not have caught it: the board's field and lines are still drawn, so 30 of 36
+regions still hold two or more colours. The area is the part of the frame that
+only the app's own cells paint.
+
+Round seventeen then places that board: the app's screen is one horizontal
+chain of three — the special-button column, the board square by its own
+`"h,1:1"`, and the keypad — and the keypad's six keys become rectangles a press
+reaches.
+
+## Round seventeen: the game screen's own row of three — a ConstraintLayout chain, and a keypad built in code (2026-12-08)
+
+Round sixteen ended on the board: 404 752 px of cell face in the frame and 30 of
+36 regions busy. It was not yet the screen the app asks for. The board filled
+the whole window and the two views beside it measured nothing:
+
+```
+[androidrt][layout]   SudokuSpecialButtonLayout id=7f0901e1 [24,24 0x672]
+[androidrt][layout]   SudokuFieldLayout id=7f0901e0 [24,24 1232x672]
+[androidrt][layout]   SudokuKeyboardLayout id=7f0901df [24,24 0x672]
+```
+
+so the special buttons and the keypad had no rectangle a press could land in:
+the game could be looked at, not played. The APK's own compiled layout for
+`content_game_view` says what the screen is — one horizontal chain of three
+children (this is the 3.2.6 build the Play Store ships, not the vertical
+arrangement in the older source tree):
+
+```
+androidx.constraintlayout.widget.ConstraintLayout   (main_content)
+  CreateSudokuSpecialButtonLayout  0dp x match  constraintHorizontal_weight=1  start→parent       end→sudokuLayout
+  SudokuFieldLayout                0dp x 0dp    constraintHorizontal_weight=4  ratio "h,1:1"      start→special  end→keyboard
+  SudokuKeyboardLayout             0dp x match  constraintHorizontal_weight=2  start→sudokuLayout end→parent
+```
+
+Five gaps sat between that and a playable screen, and every one of them is the
+runtime's:
+
+1. **No constraint attribute was read at all.** Nothing in the runtime knew
+   `layout_constraintStart_toEndOf`, `layout_constraintHorizontal_weight` or
+   `layout_constraintDimensionRatio`, and a `ConstraintLayout` was treated as a
+   container that stacks its children. A `0dp` child was therefore given the
+   whole box (the board, 1232x672) — except the two children that also carry
+   `android:layout_weight`, which the stacking rule reads as a *LinearLayout*
+   weight and turns into a zero-width child, so the keypad and the special
+   buttons came out 0 px wide in the same box.
+
+2. **There was no chain to place them.** A container whose class chain reaches
+   a `ConstraintLayout` now lays its children out as the chain its anchors
+   describe (`rtvIsConstraintLayout`, `rtvChainOrder`, `rtvLayoutChain`): the
+   `0dp` children divide the row by their chain weights, a `0dp` height with a
+   dimension ratio follows the width (`"h,1:1"` is a square), and a ratio child
+   cannot grow past the row's height — an `"h,1:1"` board whose weight asked for
+   more width than the row is tall keeps its square and hands the surplus back
+   to the chain, which is how ConstraintLayout resolves a match-constraint child
+   with a ratio. A child shorter than the row is centred between its two parent
+   anchors, as Android's default vertical bias does. A group that is not one
+   chain over all of its visible children keeps the ordinary placement.
+
+3. **`LinearLayout$LayoutParams`'s constructors did not exist.** The keypad
+   builds its two rows and its six keys in code
+   (`new LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT, 1)`), and the run
+   said so once per signature:
+
+   ```
+   [androidrt][jni] GetMethodID android/widget/LinearLayout$LayoutParams.<init>(IIF)V -> not implemented; calls return nothing …
+   ```
+
+   so a container built in code had no width, height or weight at all: every row
+   measured to its text and every key to nothing. The `(II)`, `(IIF)` and copy
+   constructors now store the width and the height and keep the share
+   (`lpWeightSet`/`lpWeightGet`), and `setMargins(IIII)` and `getWeight()F`
+   answer.
+
+4. **`addView(view)` replaced the child's own params.** The keypad sets a key's
+   weight *before* adding it, and a bare `addView` built the group's default
+   params and copied those over the top, so the weight (and the key's size) went
+   with them. A bare `addView` now keeps the child's own `LayoutParams`, as
+   Android's does, and only a child that has none gets the group's default.
+
+5. **A subclass of a layout was treated as a stacking container.**
+   `jview_stacksChildren` read the *leaf* class name, so
+   `SudokuKeyboardLayout` and `CreateSudokuSpecialButtonLayout` — both
+   `LinearLayout`s, but neither named like one — were laid out by stacking every
+   child over the same box, and the keypad's two columns overlapped. The
+   arrangement now follows the class chain: a container that extends
+   `LinearLayout` arranges its children in a line, exactly as the framework's
+   does.
+
+That is the whole screen, end to end, from the real APK, with
+`ANDROIDPAK_LAYOUT_DEBUG=1` and the taps section 4f sends — the tutorial's Skip at
+2.5 s, the menu's `新しいゲーム` at 8 s, and the keypad's `1` at 21 s:
+
+```
+[androidrt][layout]   SudokuSpecialButtonLayout id=7f0901e1 [24,24 186x672]
+[androidrt][layout]     SudokuSpecialButton id=00000000 [24,24 186x134]
+…
+[androidrt][layout]     SudokuSpecialButton id=00000000 [24,560 186x134]
+[androidrt][layout]   SudokuFieldLayout id=7f0901e0 [210,24 672x672]
+[androidrt][layout]     SudokuCellView id=00000000 [210,24 112x112]
+…
+[androidrt][layout]   SudokuKeyboardLayout id=7f0901df [882,24 373x672]
+[androidrt][layout]     SudokuButton id=00000000 [882,24 186x224] text="1"
+[androidrt][layout]     SudokuButton id=00000000 [1068,24 186x224] text="4"
+…
+[androidrt] input: pressing the view the app labels "1" at (975,136), its 186x224 rectangle
+```
+
+The board is the square its own `"h,1:1"` asks for (672x672, 112 px a cell) and
+the keypad's six keys are real, pressable rectangles beside it. The frame the
+run ends on:
+
+```
+colours: 6
+colour a14260 447306
+colour ffffff 393754
+colour cccccc 43064
+colour ff0000 22244
+colour f6d126 11172
+colour 000000 4060
+busy cells: 33 of 36
+colours across busy cells: 112
+```
+
+`cccccc` is the board's field — the gutters and the 3 px inset of each cell, not
+a strip down the window — `ffffff` its cell faces and the keypad's keys,
+`000000` its lines and digits, `a14260` the app's background, and `ff0000` /
+`f6d126` the special-button column and the selected-key colours.
+
+**The smoke check pins the playable screen.** Section 4f now runs the fixture for
+30 s of the app's own time and presses the keypad's `1` at 21 s, asserting the
+press reaches `input: pressing the view the app labels "1" at (975,136), its
+186x224 rectangle`; the board's own area assertions stay, with the field's floor
+lowered from 100 000 px to 25 000 px for a reason the frame shows: the board is a
+square in a row now, so its grey is the 43 064 px of gutters and insets rather
+than the 418 341 px of a board stretched over the whole window. The cell face
+(393 754 px), the 33 of 36 busy regions, the 112 colours across them and the
+keypad press are what only a laid-out game screen produces.
+
+**The check catches the regression.** With the chain call removed (`if (0 &&
+rtvIsConstraintLayout(...))` — gap 2 above, and nothing else changed) the same
+run still reaches `GameActivity`, still presses the menu's 592x46 button, still
+draws the board stretched over the window — `cccccc 418341`, `ffffff 404752`,
+`a14260 93440`, `000000 5067`, 34 of 36 regions busy, 105 colours — and the
+keypad is 0 px wide again, so the keypad assertion is what goes red, with its
+real text:
+
+```
+FAIL: the game screen's own keypad key is pressed (no "input: pressing the view the app labels "1" at (975,136), its 186x224 rectangle" in …/tests/smoke/tmp/sudoku.log)
+== smoke: 845 passed, 1 failed, 0 skipped, 1 optional fixture(s) absent ==
+```
+
+Restoring the call puts the 672x672 board and the 186x224 key back and the suite
+reports `846 passed, 0 failed, 0 skipped` (`RC=0`). The board's own assertions
+alone would not have caught it: the stretched board still fills the frame's grey
+and its cells still paint 404 752 px of face. The keypad — the one part of the
+screen the app builds in code — is what only the chain produces.
 
 ## Related
 

@@ -57,8 +57,14 @@ Three more rows in Settings → About answer the questions a bug report usually 
 JukaHub runs on top of TrimUI's own system and never flashes it. Settings → About → **Stock
 firmware** tells you which version you have and walks you through TrimUI's own updater:
 
-1. Download the newest firmware for your model from TrimUI (the sheet shows a QR code for the
-   Smart Pro, Smart Pro S and Brick release pages) and unpack it.
+1. Press **Download** on the sheet. JukaHub knows your model, finds the newest release in
+   TrimUI's GitHub repository for it (the one in the sheet's QR code), downloads it with
+   progress on the card and unpacks the `.awimg` out of the `.zip`/`.7z` itself, then puts it at
+   the card's root under the name below. Nothing is downloaded until you press it, and
+   **Not now** closes the sheet. Offline, or you would rather do it on a computer: download it
+   from TrimUI yourself and unpack it — the sheet's QR code opens the Smart Pro, Smart Pro S and
+   Brick release pages. Recovery-card images (`sd_recovery…`) are a different procedure and are
+   never offered.
 2. Copy the `.awimg` file to the **root** of a **FAT32** card: `trimui_tg5040.awimg` (Smart Pro),
    `trimui_tg5050.awimg` (Smart Pro S), `trimui_tg3040.awimg` (Brick and Hammer),
    `trimui_tg4040.awimg` (Brick Pro).

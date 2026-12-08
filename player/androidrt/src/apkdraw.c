@@ -827,25 +827,58 @@ static ApakDraw *loadXmlDrawable(ApakRes *res, ApakZip *zip, uint32_t id, ApakXm
         return drawFromBitmap(b);
     }
     if (strcmp(n->tag, "selector") == 0) {
-        const ApakXmlNode *pick = NULL;
+        /* Two different drawables share this tag. A drawable selector's items
+         * name android:drawable; a colour state list (the res/color files — what
+         * AppCompat's windowBackground usually is, and what an app names with
+         * @color/…) names android:color. Android treats both as drawables, so
+         * both are drawn here: the colour one as a solid fill. Until this, a
+         * light theme's page colour was read as "a <selector> has no default
+         * item to draw" and the window painted black behind the app's tree. */
+        const ApakXmlNode *drawablePick = NULL;
+        uint32_t colour = 0;
+        int haveDrawable = 0, drawableDefault = 0, haveColour = 0, colourDefault = 0;
         int i;
         for (i = n->firstChild; i >= 0; i = apak_xmlAt(doc, i)->nextSibling) {
             const ApakXmlNode *c = apak_xmlAt(doc, i);
             const ApakXmlAttr *ref;
             int j, stateful = 0;
+            uint32_t v = 0;
             if (!c || strcmp(c->tag, "item") != 0) continue;
             for (j = 0; j < c->nattrs; j++)
                 if (strncmp(c->attrs[j].name, "state_", 6) == 0) stateful = 1;
+            /* The item with no state_* attribute is the default, and it wins
+             * over one that only applies in a state this runtime never sets. */
             ref = attrNamed(c, "drawable");
-            if (!ref || ref->type != 0x01) continue;
-            pick = c;
-            if (!stateful) break;   /* the item with no state is the default */
+            if (ref && ref->type == 0x01 && (!haveDrawable || (!stateful && !drawableDefault))) {
+                drawablePick = c;
+                drawableDefault = !stateful;
+                haveDrawable = 1;
+            }
+            if (colorOf(res, attrNamed(c, "color"), &v) && (!haveColour || (!stateful && !colourDefault))) {
+                colour = v;
+                colourDefault = !stateful;
+                haveColour = 1;
+            }
         }
-        if (!pick) {
-            if (err && cap) snprintf(err, cap, "a <selector> has no default item to draw");
-            return NULL;
+        if (haveDrawable && (!haveColour || drawableDefault == colourDefault))
+            return loadDrawable(res, zip, attrNamed(drawablePick, "drawable")->data, reqW, reqH, dpi, depth + 1, err,
+                                cap);
+        if (haveColour) {
+            /* A colour state list has no size of its own (Android's
+             * ColorDrawable is as big as the view it fills), so a caller that
+             * asked for none gets one pixel it can stretch. */
+            int w = reqW > 0 ? reqW : 1, h = reqH > 0 ? reqH : 1;
+            RBitmap *b = rbNew(w, h);
+            int k;
+            if (!b) {
+                if (err && cap) snprintf(err, cap, "no memory for a colour drawable");
+                return NULL;
+            }
+            for (k = 0; k < w * h; k++) b->px[k] = colour;
+            return drawFromBitmap(b);
         }
-        return loadDrawable(res, zip, attrNamed(pick, "drawable")->data, reqW, reqH, dpi, depth + 1, err, cap);
+        if (err && cap) snprintf(err, cap, "a <selector> has no default item to draw");
+        return NULL;
     }
     if (strcmp(n->tag, "layer-list") == 0 || strcmp(n->tag, "ripple") == 0) {
         int w = reqW > 0 ? reqW : 1, h = reqH > 0 ? reqH : 1, i, drawn = 0;
@@ -1038,6 +1071,36 @@ static ApakDraw *loadFromPath(ApakRes *res, ApakZip *zip, const char *path, int 
         apak_xmlClose(doc);
         return d;
     }
+}
+
+/* Is this resource a <vector>? The runtime hands a vector out as itself (a
+ * VectorDrawable the framework path accepts) rather than only as its pixels, so
+ * the reader has to be able to ask before it decides what to hand out. */
+int apak_drawIsVector(ApakRes *res, ApakZip *zip, uint32_t id) {
+    char path[512], readErr[128], xmlErr[128];
+    const ApakZipEntry *entry;
+    void *bytes;
+    size_t len = 0;
+    ApakXmlDoc *doc;
+    int root, isVector = 0;
+    if (!res || !zip) return 0;
+    if (apak_resPath(res, id, path, sizeof path) != 0) return 0;
+    entry = apak_zipFind(zip, path);
+    if (!entry) return 0;
+    readErr[0] = 0;
+    bytes = apak_zipReadAll(zip, entry, APAKDRAW_MAX_READ, &len, readErr, sizeof readErr);
+    if (!bytes) return 0;
+    xmlErr[0] = 0;
+    doc = apak_xmlParse(bytes, len, xmlErr, sizeof xmlErr);
+    free(bytes);
+    if (!doc) return 0;
+    root = apak_xmlRoot(doc);
+    if (root >= 0) {
+        const ApakXmlNode *n = apak_xmlAt(doc, root);
+        if (n && n->tag && strcmp(n->tag, "vector") == 0) isVector = 1;
+    }
+    apak_xmlClose(doc);
+    return isVector;
 }
 
 static ApakDraw *loadDrawable(ApakRes *res, ApakZip *zip, uint32_t id, int reqW, int reqH, int dpi, int depth,

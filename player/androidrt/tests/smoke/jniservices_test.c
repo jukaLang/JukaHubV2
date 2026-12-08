@@ -39,6 +39,7 @@ int android_surfaceProbe(int width, int height, int *works) {
 enum {
     S_GetVersion = 4,
     S_FindClass = 6,
+    S_PushLocalFrame = 19,
     S_GetStaticMethodID = 113,
     S_CallStaticObjectMethod = 114,
     S_GetStaticFieldID = 144,
@@ -52,6 +53,7 @@ typedef void *(*FnCallStaticObjectMethod)(void *env, void *clazz, void *mid, ...
 typedef void *(*FnGetStaticFieldID)(void *env, void *clazz, const char *name, const char *sig);
 typedef void *(*FnGetStaticObjectField)(void *env, void *clazz, void *fid);
 typedef void *(*FnNewStringUTF)(void *env, const char *utf);
+typedef int32_t (*FnPushLocalFrame)(void *env, int32_t capacity);
 typedef int32_t (*FnGetVersion)(void *env);
 
 static void *g_env;
@@ -392,6 +394,57 @@ int main(int argc, char **argv) {
     {
         const char *v = clazz ? staticString(clazz, "DIRECTORY_DOWNLOADS") : NULL;
         check(v != NULL && strcmp(v, "Download") == 0, "Environment.DIRECTORY_DOWNLOADS -> Download", v);
+    }
+    /* Android 11+'s all-files check and API 29's legacy flag: a file app asks
+     * these before it opens anything, and the runtime really does own the
+     * external folder the card gives (getExternalStorageDirectory is it). */
+    {
+        ApakJValue r;
+        memset(&r, 0, sizeof r);
+        check(staticCall("android/os/Environment", "isExternalStorageManager", "()Z", NULL, &r) == 0 &&
+                  r.z == 1,
+              "Environment.isExternalStorageManager() -> true", NULL);
+        memset(&r, 0, sizeof r);
+        check(staticCall("android/os/Environment", "isExternalStorageLegacy", "()Z", NULL, &r) == 0 &&
+                  r.z == 1,
+              "Environment.isExternalStorageLegacy() -> true", NULL);
+    }
+    /* Permissions, in the shapes an app asks them: checkSelfPermission, the
+     * pre-23 checkPermission(String,int,int) ContextCompat still calls, the
+     * API 33 READ_MEDIA_* split — and requestPermissions itself, which must
+     * resolve and run on an Activity instead of disappearing. */
+    {
+        ApakJObject *ctx = apak_jniNewInstance("android/content/Context");
+        ApakJObject *act = apak_jniNewInstance("android/app/Activity");
+        ApakJObject *arr;
+        ApakJValue one, three[3], r;
+        const char *perms[2];
+        memset(&r, 0, sizeof r);
+        one.l = newStr("android.permission.READ_MEDIA_IMAGES");
+        check(ctx && call(ctx, "checkSelfPermission", "(Ljava/lang/String;)I", &one, &r) == 0 &&
+                  r.i == 0,
+              "checkSelfPermission(READ_MEDIA_IMAGES) -> GRANTED", NULL);
+        memset(&r, 0, sizeof r);
+        one.l = newStr("android.permission.CAMERA");
+        check(ctx && call(ctx, "checkSelfPermission", "(Ljava/lang/String;)I", &one, &r) == 0 &&
+                  r.i == -1,
+              "checkSelfPermission(CAMERA) -> DENIED", NULL);
+        memset(&r, 0, sizeof r);
+        memset(three, 0, sizeof three);
+        three[0].l = newStr("android.permission.WRITE_EXTERNAL_STORAGE");
+        three[1].i = 1234;
+        three[2].i = 10000;
+        check(ctx && call(ctx, "checkPermission", "(Ljava/lang/String;II)I", three, &r) == 0 &&
+                  r.i == 0,
+              "Context.checkPermission(WRITE_EXTERNAL_STORAGE) -> GRANTED", NULL);
+        perms[0] = "android.permission.READ_MEDIA_VIDEO";
+        perms[1] = "android.permission.CAMERA";
+        arr = apak_jniNewStringArray(perms, 2);
+        memset(three, 0, sizeof three);
+        three[0].l = arr;
+        three[1].i = 7;
+        check(act && arr && call(act, "requestPermissions", "([Ljava/lang/String;I)V", three, NULL) == 0,
+              "Activity.requestPermissions resolves and runs", NULL);
     }
 
     /* 8. SharedPreferences: settings that outlive the run. The store is real
@@ -1369,7 +1422,322 @@ int main(int argc, char **argv) {
               "PorterDuff.Mode.SRC_IN is a real mode", NULL);
     }
 
-    /* 11. Nothing above may be left as a gap in the compatibility report: it
+    /* 11. The atomic field updaters and sun.misc.Unsafe's offset operations:
+     *     kotlinx.coroutines' state machine is built on ConstantState updates
+     *     through AtomicReferenceFieldUpdater and on Unsafe field offsets, and
+     *     before these existed the Fossify apps threw in their constructor. */
+    {
+        ApakJObject *intent = apak_jniNewInstance("android/content/Intent");
+        ApakJObject *icls = (ApakJObject *)FN(S_FindClass, FnFindClass)(g_env, "android/content/Intent");
+        ApakJObject *ccls =
+            (ApakJObject *)FN(S_FindClass, FnFindClass)(g_env, "android/content/ComponentName");
+        ApakJObject *cn1 = apak_jniNewInstance("android/content/ComponentName");
+        ApakJObject *cn2 = apak_jniNewInstance("android/content/ComponentName");
+        ApakJValue a[3], r;
+        ApakJObject *up;
+        memset(a, 0, sizeof a);
+        memset(&r, 0, sizeof r);
+        a[0].l = icls;
+        a[1].l = ccls;
+        a[2].l = apak_jniNewString("component");
+        up = (ApakJObject *)(staticCall("java/util/concurrent/atomic/AtomicReferenceFieldUpdater", "newUpdater",
+                                       "(Ljava/lang/Class;Ljava/lang/Class;Ljava/lang/String;)"
+                                       "Ljava/util/concurrent/atomic/AtomicReferenceFieldUpdater;",
+                                       a, &r) == 0
+                                   ? r.l
+                                   : NULL);
+        check(up != NULL, "AtomicReferenceFieldUpdater.newUpdater answers an updater", NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = intent;
+        a[1].l = cn1;
+        check(up && call(up, "set", "(Ljava/lang/Object;Ljava/lang/Object;)V", a, NULL) == 0, "updater.set writes the field", NULL);
+        memset(&r, 0, sizeof r);
+        check(up && call(up, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", a, &r) == 0 && r.l == (void *)cn1,
+              "updater.get reads back the value it stored", NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = intent;
+        a[1].l = cn1;
+        a[2].l = cn2;
+        memset(&r, 0, sizeof r);
+        check(up && call(up, "compareAndSet", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z", a, &r) == 0 &&
+                  r.z == 1,
+              "updater.compareAndSet(expect, value) swaps the expected value", NULL);
+        {
+            ApakJValue g;
+            memset(&g, 0, sizeof g);
+            check(up && call(up, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", a, &g) == 0 && g.l == (void *)cn2,
+                  "and the field holds the new value afterwards", NULL);
+        }
+        /* sun.misc.Unsafe: theUnsafe, an object field offset, then put/get. */
+        {
+            ApakJValue sv, off, gv;
+            ApakJObject *unsafe = NULL, *field = NULL;
+            memset(&sv, 0, sizeof sv);
+            apak_jniStaticGet("sun/misc/Unsafe", "theUnsafe", &sv);
+            unsafe = (ApakJObject *)sv.l;
+            check(unsafe != NULL, "sun.misc.Unsafe.theUnsafe is a static field that reads", NULL);
+            field = (ApakJObject *)(icls
+                                        ? (call(icls, "getDeclaredField", "(Ljava/lang/String;)Ljava/lang/reflect/Field;",
+                                                (memset(a, 0, sizeof a), a[0].l = apak_jniNewString("component"), a), &r) == 0
+                                               ? r.l
+                                               : NULL)
+                                        : NULL);
+            memset(&off, 0, sizeof off);
+            memset(a, 0, sizeof a);
+            a[0].l = field;
+            check(unsafe && field && call(unsafe, "objectFieldOffset", "(Ljava/lang/reflect/Field;)J", a, &off) == 0 &&
+                      off.j > 0,
+                  "Unsafe.objectFieldOffset answers an offset for the field", NULL);
+            memset(a, 0, sizeof a);
+            a[0].l = intent;
+            a[1].j = off.j;
+            a[2].l = cn1;
+            check(unsafe && call(unsafe, "putObject", "(Ljava/lang/Object;JLjava/lang/Object;)V", a, NULL) == 0,
+                  "Unsafe.putObject stores through the offset", NULL);
+            memset(a, 0, sizeof a);
+            a[0].l = intent;
+            a[1].j = off.j;
+            memset(&gv, 0, sizeof gv);
+            check(unsafe && call(unsafe, "getObject", "(Ljava/lang/Object;J)Ljava/lang/Object;", a, &gv) == 0 &&
+                      gv.l == (void *)cn1,
+                  "Unsafe.getObject reads the same offset back", NULL);
+        }
+        /* AtomicReference.getAndSet answers the value it replaced. */
+        {
+            ApakJObject *ar = apak_jniNewInstance("java/util/concurrent/atomic/AtomicReference");
+            ApakJObject *s1 = apak_jniNewString("one"), *s2 = apak_jniNewString("two");
+            ApakJValue ra[1], rr;
+            memset(ra, 0, sizeof ra);
+            ra[0].l = s1;
+            if (ar) call(ar, "<init>", "(Ljava/lang/Object;)V", ra, NULL);
+            ra[0].l = s2;
+            memset(&rr, 0, sizeof rr);
+            check(ar && call(ar, "getAndSet", "(Ljava/lang/Object;)Ljava/lang/Object;", ra, &rr) == 0 &&
+                      rr.l == (void *)s1,
+                  "AtomicReference.getAndSet answers the value it replaced", NULL);
+            memset(&rr, 0, sizeof rr);
+            check(ar && call(ar, "get", "()Ljava/lang/Object;", NULL, &rr) == 0 && rr.l == (void *)s2,
+                  "and the reference now holds the new value", NULL);
+        }
+        /* AbstractList.iterator(): a subclass that only implements size()/get()
+         * inherits it, and before this it answered null (hasNext on a null
+         * receiver, the exception that stopped both Fossify activities). */
+        {
+            ApakJObject *l = apak_jniNewInstance("java/util/AbstractSequentialList");
+            ApakJValue ir, hr;
+            ApakJObject *it;
+            memset(&ir, 0, sizeof ir);
+            check(l && call(l, "iterator", "()Ljava/util/Iterator;", NULL, &ir) == 0 && ir.l != NULL,
+                  "AbstractList.iterator() answers an Iterator", NULL);
+            it = (ApakJObject *)ir.l;
+            memset(&hr, 0, sizeof hr);
+            check(it && call(it, "hasNext", "()Z", NULL, &hr) == 0 && hr.z == 0,
+                  "and it reports an empty list as exhausted", NULL);
+        }
+    }
+
+    /* 12. An object the interpreter holds in a register survives a nested call's
+     *     local-frame pop, and a ViewGroup answers its own children. Both were
+     *     the Fossify apps' stop: a view inflated one call earlier was released
+     *     by the next call's PopLocalFrame ("used a JNI reference after deleting
+     *     it"), and getChildAt(0) answered the ViewGroup itself, so an app's
+     *     tree walk recursed until the interpreter's depth limit. */
+    {
+        FnPushLocalFrame push = FN(S_PushLocalFrame, FnPushLocalFrame);
+        ApakJObject *held = NULL;
+        if (push) push(g_env, 16);
+        held = apak_jniNewInstance("java/util/ArrayList");
+        if (push) apak_jniPopFrameKeep(g_env, NULL);
+        {
+            ApakJValue r;
+            memset(&r, 0, sizeof r);
+            check(held && call(held, "size", "()I", NULL, &r) == 0 && r.i == 0,
+                  "an object the interpreter holds survives a nested call's local-frame pop", NULL);
+        }
+    }
+    {
+        ApakJObject *group = apak_jniNewInstance("android/widget/FrameLayout");
+        ApakJObject *child = apak_jniNewInstance("android/widget/TextView");
+        ApakJValue a[1], r;
+        memset(a, 0, sizeof a);
+        a[0].l = child;
+        check(group && child && call(group, "addView", "(Landroid/view/View;)V", a, NULL) == 0,
+              "a ViewGroup takes a child through addView", NULL);
+        memset(&r, 0, sizeof r);
+        check(group && call(group, "getChildCount", "()I", NULL, &r) == 0 && r.i == 1,
+              "getChildCount() counts the child it was given", NULL);
+        memset(a, 0, sizeof a);
+        a[0].i = 0;
+        memset(&r, 0, sizeof r);
+        check(group && call(group, "getChildAt", "(I)Landroid/view/View;", a, &r) == 0 && r.l == (void *)child,
+              "and getChildAt(0) is that child, not the group itself", NULL);
+    }
+
+    /* 13. The class-library answers this pass added: a ContentResolver Uri's path
+     *     segments, a directory listing that is a real listing, a thread-local
+     *     that keeps the value it stored, and regionMatches. */
+    {
+        ApakJObject *uri = apak_jniNewInstance("android/net/Uri");
+        ApakJValue a[1], r;
+        if (uri) apak_jniSetPayload(uri, strdup("content://media/external/images/media"), free);
+        memset(a, 0, sizeof a);
+        memset(&r, 0, sizeof r);
+        check(uri && call(uri, "getPathSegments", "()Ljava/util/List;", NULL, &r) == 0 && r.l,
+              "Uri.getPathSegments() answers a list for content://media/external/images/media", NULL);
+    }
+    {
+        ApakJObject *dir = apak_jniNewInstance("java/io/File");
+        ApakJValue a[1], r;
+        if (dir) apak_jniSetPayload(dir, strdup("/tmp"), free);
+        memset(a, 0, sizeof a);
+        a[0].l = apak_jniNewString("/tmp");
+        memset(&r, 0, sizeof r);
+        check(dir && call(dir, "<init>", "(Ljava/lang/String;)V", a, NULL) == 0 &&
+                  call(dir, "listFiles", "()[Ljava/io/File;", NULL, &r) == 0 && r.l,
+              "File.listFiles() answers the entries of a real directory", NULL);
+    }
+    {
+        ApakJObject *tl = apak_jniNewInstance("java/lang/ThreadLocal");
+        ApakJObject *val = apak_jniNewInstance("java/lang/Object");
+        ApakJValue a[1], r;
+        memset(a, 0, sizeof a);
+        a[0].l = val;
+        check(tl && val && call(tl, "set", "(Ljava/lang/Object;)V", a, NULL) == 0, "ThreadLocal.set stores a value",
+              NULL);
+        memset(&r, 0, sizeof r);
+        check(tl && call(tl, "get", "()Ljava/lang/Object;", NULL, &r) == 0 && r.l == (void *)val,
+              "ThreadLocal.get answers the value that thread stored", NULL);
+    }
+    {
+        ApakJObject *s = apak_jniNewString("abcdef");
+        ApakJValue a[5], r;
+        memset(a, 0, sizeof a);
+        a[0].z = 1;
+        a[1].i = 1;
+        a[2].l = apak_jniNewString("BCDE");
+        a[3].i = 0;
+        a[4].i = 4;
+        memset(&r, 0, sizeof r);
+        check(s && call(s, "regionMatches", "(ZILjava/lang/String;II)Z", a, &r) == 0 && r.z == 1,
+              "String.regionMatches(ignoreCase, ...) matches a case-different range", NULL);
+    }
+
+    /* 13b. The framework members a modern app's start-up needs, each of which
+     *      used to answer null from a phantom and become an exception in the
+     *      app's own code: androidx's JobIntentService builds a JobScheduler
+     *      job on the way into an activity's onCreate, its
+     *      OnBackPressedDispatcher walks an ArrayDeque backwards, BuildCompat
+     *      asks the build for its extension package version, and a screen
+     *      fades itself in with View.animate(). */
+    {
+        ApakJObject *dq = apak_jniNewInstance("java/util/ArrayDeque");
+        const char *const words[3] = {"first", "second", "third"};
+        ApakJValue a[1], r;
+        ApakJObject *it = NULL;
+        char order[64];
+        int i;
+        order[0] = '\0';
+        for (i = 0; i < 3; i++) {
+            memset(a, 0, sizeof a);
+            a[0].l = apak_jniNewString(words[i]);
+            call(dq, "add", "(Ljava/lang/Object;)Z", a, NULL);
+        }
+        memset(&r, 0, sizeof r);
+        check(dq && call(dq, "descendingIterator", "()Ljava/util/Iterator;", NULL, &r) == 0 && r.l,
+              "ArrayDeque.descendingIterator() answers a real Iterator, not null", NULL);
+        it = (ApakJObject *)r.l;
+        for (i = 0; i < 3 && it; i++) {
+            ApakJValue br, nr;
+            const char *w;
+            memset(&br, 0, sizeof br);
+            if (call(it, "hasNext", "()Z", NULL, &br) != 0 || !br.z) break;
+            memset(&nr, 0, sizeof nr);
+            if (call(it, "next", "()Ljava/lang/Object;", NULL, &nr) != 0 || !nr.l) break;
+            w = apak_jniStringUtf((ApakJObject *)nr.l);
+            snprintf(order + strlen(order), sizeof order - strlen(order), "%s%s", order[0] ? " " : "",
+                     w ? w : "?");
+        }
+        check(strcmp(order, "third second first") == 0,
+              "and walks the deque from its tail, which is what Java's does", order);
+    }
+    {
+        ApakJValue a[1], r;
+        memset(a, 0, sizeof a);
+        a[0].i = 30;
+        memset(&r, 0, sizeof r);
+        check(staticCall("android/os/ext/SdkExtensions", "getExtensionVersion", "(I)I", a, &r) == 0 && r.i == 0,
+              "SdkExtensions.getExtensionVersion answers 0 (a build without the extension pack), not a phantom",
+              NULL);
+        /* A phantom class still answers 0, so the member has to exist for the
+         * check above to mean anything: this is the lookup an app does first. */
+        check(FN(S_GetStaticMethodID, FnGetStaticMethodID)(
+                  g_env, FN(S_FindClass, FnFindClass)(g_env, "android/os/ext/SdkExtensions"),
+                  "getExtensionVersion", "(I)I") != NULL,
+              "and the member is really in the class table, so the answer is the runtime's, not a default", NULL);
+    }
+    {
+        ApakJObject *ctx = apak_jniNewInstance("android/content/Context");
+        ApakJValue a[2], r, size;
+        ApakJObject *sched = NULL, *job = NULL, *item = NULL, *builder, *cn, *intent, *pending;
+        memset(a, 0, sizeof a);
+        a[0].l = apak_jniNewString("jobscheduler");
+        memset(&r, 0, sizeof r);
+        check(ctx && call(ctx, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", a, &r) == 0 && r.l,
+              "getSystemService(\"jobscheduler\") answers the handheld's JobScheduler, not null", NULL);
+        sched = (ApakJObject *)r.l;
+        check(sched && apak_jniIsInstance(sched, "android/app/job/JobScheduler"),
+              "and it is a JobScheduler object", NULL);
+        builder = apak_jniNewInstance("android/app/job/JobInfo$Builder");
+        cn = apak_jniNewInstance("android/content/ComponentName");
+        intent = apak_jniNewInstance("android/content/Intent");
+        memset(a, 0, sizeof a);
+        a[0].i = 1;
+        a[1].l = cn;
+        call(builder, "<init>", "(ILandroid/content/ComponentName;)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        if (builder && call(builder, "build", "()Landroid/app/job/JobInfo;", NULL, &r) == 0) job = (ApakJObject *)r.l;
+        item = apak_jniNewInstance("android/app/job/JobWorkItem");
+        memset(a, 0, sizeof a);
+        a[0].l = intent;
+        call(item, "<init>", "(Landroid/content/Intent;)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = job;
+        a[1].l = item;
+        memset(&r, 0, sizeof r);
+        check(sched && job && item &&
+                  call(sched, "enqueue", "(Landroid/app/job/JobInfo;Landroid/app/job/JobWorkItem;)I", a, &r) == 0,
+              "and enqueue(JobInfo, JobWorkItem) takes JobIntentService's job instead of faulting on null", NULL);
+        memset(&r, 0, sizeof r);
+        pending = (sched && call(sched, "getAllPendingJobs", "()Ljava/util/List;", NULL, &r) == 0) ?
+                      (ApakJObject *)r.l : NULL;
+        memset(&size, 0, sizeof size);
+        check(pending && call(pending, "size", "()I", NULL, &size) == 0 && size.i == 0,
+              "and holds no pending jobs, which is what it says", NULL);
+    }
+    {
+        ApakJObject *v = apak_jniNewInstance("android/widget/TextView");
+        ApakJObject *anim = NULL;
+        ApakJValue a[1], r;
+        memset(&r, 0, sizeof r);
+        check(v && call(v, "animate", "()Landroid/view/ViewPropertyAnimator;", NULL, &r) == 0 && r.l,
+              "View.animate() answers a ViewPropertyAnimator, not null", NULL);
+        anim = (ApakJObject *)r.l;
+        memset(a, 0, sizeof a);
+        a[0].f = 0.25f;
+        memset(&r, 0, sizeof r);
+        check(anim && call(anim, "alpha", "(F)Landroid/view/ViewPropertyAnimator;", a, &r) == 0 &&
+                  r.l == (void *)anim,
+              "and alpha() hands back the animator the app chains on", NULL);
+        memset(a, 0, sizeof a);
+        a[0].j = 120;
+        call(anim, "setDuration", "(J)Landroid/view/ViewPropertyAnimator;", a, NULL);
+        check(anim && call(anim, "start", "()V", NULL, NULL) == 0, "start() runs it", NULL);
+        memset(&r, 0, sizeof r);
+        check(v && call(v, "getAlpha", "()F", NULL, &r) == 0 && r.f > 0.24f && r.f < 0.26f,
+              "and the view's alpha is the value the animation asked for", NULL);
+    }
+
+    /* 14. Nothing above may be left as a gap in the compatibility report: it
      *     counts what the app asked for and did not get, and it must be 0. */
     apak_jniReport();
 

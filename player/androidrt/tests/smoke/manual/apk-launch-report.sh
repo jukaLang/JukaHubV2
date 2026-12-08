@@ -36,9 +36,9 @@ LIST=$(cd "$ROOT" && find . -name '*.apk' \
 note_for() {
     case "$(basename "$1")" in
     org.billthefarmer.editor_198.apk)
-        echo "real AlertDialog.Builder/Dialog.show window (was a phantom: getMethodID null, show() null); it asks for all-files access, which only the user can grant (Environment.isExternalStorageManager stays false)" ;;
+        echo "real AlertDialog.Builder/Dialog.show window (was a phantom: getMethodID null, show() null); its all-files gate now passes (Environment.isExternalStorageManager answers true and requestPermissions answers onRequestPermissionsResult)" ;;
     org.billthefarmer.notes_142.apk)
-        echo "real AlertDialog.Builder/Dialog.show window (first-run welcome dialog); it asks for all-files access, which only the user can grant (Environment.isExternalStorageManager stays false)" ;;
+        echo "real AlertDialog.Builder/Dialog.show window (first-run welcome dialog); its all-files gate now passes (Environment.isExternalStorageManager answers true and requestPermissions answers onRequestPermissionsResult)" ;;
     net.asceai.meritous_4.apk)
         echo "System.mapLibraryName implemented (was null, so loadLibrary(\"null\")); its sdl_native_helpers.so is not bundled in this trial build" ;;
     java-fixture.apk)

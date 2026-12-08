@@ -793,10 +793,19 @@ of the picture (`ps2AccurateOptionValues`, `ps2_video.go`).
 
 **The 3DS, when Azahar's libretro core is on the card.** The console counts as
 Heavy (no run-ahead or rewind, the fast audio resampler) and has a speed row of
-its own; its **Fastest** level writes the core's `citra_cpu_clock_percentage`
-at `75` and `citra_shaders_accurate_mul` `disabled`
-(`emuSpeedTableFor("azahar", …)`) for one launch, put back when RetroArch
-exits, and **Fast** and **Emulators' own** write nothing. JukaHub does not
+its own. Every level that changes anything writes the recompiler switches —
+`citra_use_cpu_jit`, `citra_use_shader_jit` and `citra_use_hw_shader` at
+`enabled`, over whatever the options file holds (`emuSpeedOpt.Always`), because
+interpreting an ARM11 and a PICA200 on four A53s is not a slow game but a
+stopped one; **Fast** writes those three and nothing else, **Emulators' own**
+writes nothing, and **Fastest** adds the core's picture and clock trades —
+`citra_cpu_clock_percentage` at `75`, `citra_shaders_accurate_mul` `disabled`
+and `citra_texture_sampling` `NearestNeighbor` — the core's own value, where its
+label says "Nearest Neighbor"; RetroArch matches the value, so the label spelled
+as a value left the game-controlled sampler in place (`emuSpeedTableFor("azahar",
+…)`) — for one launch, put back when RetroArch exits. The core registers no
+frame-skip option at all, so a 3DS game that falls behind cannot drop a frame.
+JukaHub does not
 install the core (it expects 2 GB of RAM and a Vulkan driver — see
 [GAME_LIBRARY.md](GAME_LIBRARY.md#nintendo-3ds-on-the-handheld)), so the row has
 a launch to act on only after a player copies `azahar_libretro.so` into
@@ -817,6 +826,16 @@ off, On turns stock VI Skip on under any level (including "Dolphin's own"), and
 Off pins it off even under a level for a game Dolphin warns it can freeze. The choice
 replaces the level's entry in the table rather than writing the key twice, and
 is written for one launch only.
+
+**The PS2's own threads and patches.** ARMSX2 ships MTVU (VU1 on a thread of
+its own) and Instant VU1 on, but a card where an old experiment or a hand edit
+turned one off would keep the VU waiting on the EE on a four-core chip, so the
+levels write both (`emuSpeedOpt.Always`): MTVU at Fast as well (it changes no
+pixel), Instant VU1, the progressive No-Interlacing Patches
+(`armsx2_no_interlacing_patches`) and the software renderer's four worker threads
+(`armsx2_sw_threads`) at Fastest. A game that hangs with one keeps its own
+setting in its own options file (RetroArch's "Save Game Options"), which no
+level writes.
 
 ARMSX2 has no frame-skip option at all — its table has none, and RetroArch skips
 frames only while fast-forwarding — so a PS2 game that falls behind cannot drop
@@ -1014,31 +1033,52 @@ networking over USB without a different kernel.
 ## The FN switch
 
 On the original Smart Pro the FN slide switch is a latching GPIO (gpio243,
-the pin Travel lock reads). Settings → Power & battery → **FN switch does**
-(`fnSwitchMode`) picks what sliding it does:
+the pin Travel lock reads). Settings → Power & battery → **Fn key setting**
+opens TrimUI's own Fnkey setting, in the stock screen's multi-selection shape
+(its 1.0.3 editor checks several functions at once). A opens a list that stays
+open while functions are checked:
 
-| Choice | Slid | Slid back |
-|--------|------|-----------|
-| Nothing (default) | — | — |
-| Travel lock | the power button cannot wake or start the device | it works again |
+| Function | Slid | Slid back |
+|----------|------|-----------|
+| CPU performance | the game CPU boost is *Always* (Settings → Performance) | the mode it had |
 | Mute | the speaker goes to 0 | the level it had comes back |
-| Lights off | the stick lights go dark, in games too | the lights show your mode again |
+| Stick lights off | the lights go dark, in games too | the lights show your mode again |
 | Airplane mode | Wi-Fi and Bluetooth off | exactly the radios that were on come back |
+| Travel lock | the power button cannot wake or start the device | it works again |
 
-Travel lock is the old **Travel lock** switch, unchanged (its boot hook
-included): a config with it on simply reads as this choice. Picking anything
-else turns it off and takes the hook off the card.
+Nothing checked is Nothing, the default. Mute, Stick lights off and Travel lock
+are offered only where the device has something for them to drive. Travel lock
+is the old **Travel lock** switch, unchanged (its boot hook included): checking
+it takes the hook and clears the other functions; checking anything else turns
+it off. A config with the old single choice (`fnSwitchMode`) still runs it, and
+the old key follows the first function, so a build without the list keeps
+working. The list itself is `fnSwitchModes`.
 
-Which position is which is not documented, so a pick stores the position the
-switch is in right then as "off" (`fnSwitchAt`, like `travelLockAt`). A pin
-that is not a switch never changes and so never does anything. The switch's
-position decides, nothing is toggled blindly: slid on, only what is not muted,
-dark or blocked yet changes; slid back, only what the switch did is undone.
-What it holds is kept in `fnSwitchHeld`, so a restart with the switch slid back
-unmutes and brings the radios back, and a restart with it slid on applies the
-action again. A goroutine reads the pin every 250 ms (two equal readings make
-a position), so the switch works while a game runs; toasts only show when
-JukaHub has the screen. The row is hidden on every other device.
+Which position is which is not documented, so the first function checked on a
+device stores the position the switch is in right then as "off" (`fnSwitchAt`,
+like `travelLockAt`), the reader's first refresh does the same when the setting
+is already there, and Travel lock does it for its own pin. A pin that is not a
+switch never changes and so never does anything. The switch's position decides,
+nothing is toggled blindly: slid on, only what is not muted, dark or blocked
+changed; slid back, only what the switch did is undone. What it holds is kept in
+`fnSwitchHeld`, so a restart with the switch slid back unmutes and brings the
+radios back, and a restart with it slid on applies the functions again. A
+goroutine reads the pin every 250 ms (two equal readings make a position), so
+the switch works while a game runs; toasts only show when JukaHub has the
+screen.
+
+**The switch's own notification.** Every settled move of the switch raises
+JukaHub's card at the top of the screen for 2.4 s — `FN on · Mute + Stick lights
+off`, or `FN off` — whatever the setting is, including with nothing checked
+(`player/fnhud.go`). It is drawn like the volume card rather than left to the
+stock OSD, whose pop-up belongs to the firmware's own layer and can linger; this
+one goes away by itself. It is not drawn while a game owns the screen.
+
+**The other TrimUI handhelds.** On the Smart Pro S, Brick, Brick Pro and Hammer
+the firmware reads this switch itself and runs its own Fnkey setting, so there
+JukaHub has no pin to drive: the row is shown but disabled, says so, and names
+**App → Fnkey setting** (the stock screen) instead. This is the same split as
+Travel lock, which only the original Smart Pro can lock.
 
 ## Stick lights: critical battery, screen brightness, achievements
 

@@ -261,7 +261,7 @@ no footer names may have no key.
 | Browser | Select menu (link mode, site info, …) · L1 / R1 scroll · L2 / R2 zoom · X links · Y search | M or the Menu key · PgUp / PgDn · - / + · X or L · Y or **/** · Tab; F find, N / P next / previous match, I site info, Backspace or Alt+← / Alt+→ back / forward, F5 reload |
 | Video player | X captions · Y settings · L1 / R1 seek · L2 / R2 previous / next | X or C · Y or S · Shift+← / → or J / L · P / N (or Shift+↑ / ↓); K play / pause, M mute, F full screen, Q end playback, 1–4 speed |
 | Chat | L1 / R1 tabs (Voice after Saved) · Start send · X attach files · Y tab action | Tab · Ctrl+Enter · X · Y; Enter types inline, 1–3 pick a tab, 4 Voice, R renames you, Del drops a waiting file |
-| On-screen keyboard | A type · Start send / submit · B close · X delete · Y submit (Ask AI in chat) · L1 / R1 shift / layer · R2 voice typing | type on the keyboard · Esc · Backspace · Enter · Shift; Ctrl+C / Ctrl+V · F4 voice typing |
+| On-screen keyboard | A type · Start send / submit · B close · X delete · Y space · L1 / R1 shift / layer (letters, numbers, emoji) · R2 voice typing | type on the keyboard · Esc · Backspace · Enter · Shift; Ctrl+C / Ctrl+V · F4 voice typing |
 | Settings | L1 / R1 sections · Y search settings · D-pad in an option sheet | Tab / Shift+Tab or PgUp / PgDn · Ctrl+F or type a letter on the rail to search · arrows (Left / Right page the sheet) |
 | Tools hub, Network tools | L1 / R1 section · Y search the hub · X pin a tool on the hub, copy in a result sheet | PgUp / PgDn · Y, / or Ctrl+F search · X pin (X or C copies in a sheet); R runs a tool, E edits its target |
 | Voice command | A or Menu speak / stop · X type · Y phone QR · B back (cancels while listening or during the pause) | Enter · X · Y · Esc; F4 speak / stop |
@@ -299,7 +299,7 @@ no footer names may have no key.
 | Ambient | Y sleep timer · X screen off | Y or S · X; N next photo |
 | Patch | Hold A to confirm a risky step | Hold Enter |
 | Controller test | Hold Select closes | Esc closes, Enter or R resets |
-| JukaLand | its own footer | A / D move, Space jump, F mine, E build, 1–0 block, P pause, Esc back |
+| JukaLand | its own footer | A / D move, Space jump, F mine, E build, 1–0 block, Z / C block, T chat, M session, P pause, Esc back |
 
 
 
@@ -388,7 +388,7 @@ save manager, a download list…) it does nothing until B closes it.
 | Select + R1 in a game (TrimUI) | Screenshot of the game's screen ([below](#screenshot-in-a-game-select--r1)) |
 | Power (short press, handheld) | Sleep — on Home, any screen or mid-game; the game carries on at wake (Settings → Power & battery → Power button: Sleep, Exit card or Nothing) |
 | Power (hold 1.5 s) on a JukaHub screen | The power card below — or, with Settings → Power & battery → **Ask before power off** off, power off at once |
-| FN switch (Smart Pro, with Settings → Power & battery → Travel lock on) | Locks the power button: no wake, and a power-on turns straight back off; slide it back to unlock |
+| FN switch (Smart Pro) | Runs what Settings → Power & battery → **Fn key setting** checks — CPU performance, Mute, Stick lights off, Airplane mode or Travel lock (which locks the power button: no wake, and a power-on turns straight back off) — and the top of the screen says **FN on**/**FN off** on every move |
 
 ### Virtual cursor
 
@@ -410,6 +410,23 @@ the pointer up so the paperclip, links and chips can be clicked with **A**;
 once the D-pad puts the pointer away, up / down scrolls again. The pointer also stays away in Quick Settings
 and the wallpaper picker. Turn it off in **Settings → Controls → Virtual
 cursor**.
+
+#### Cursor artwork
+
+Three rows under **Settings → Controls** decide how the pointer looks:
+
+| Row | Choices |
+|-----|---------|
+| Cursor pack | *Default* (the drawn arrow), *Blossom* (the hand artwork by Blossom) |
+| Cursor icon | *Arrow*, *Dot*, *Crosshair* — the shape over nothing, with the Default pack |
+| Cursor colour | *White*, *Black*, *Amber*, *Cyan*, *Green*, *Pink*, *Red*, *Violet* — the drawn icons' colour |
+
+A pack draws its own frames: the arrow over nothing, the pointing hand over
+anything a click would press, and the hand's click frame while **A** is held
+(that frame carries the click mark, so the pointer keeps its colour instead of
+turning blue). The artwork is vector, rasterised by JukaHub itself, so it stays
+smooth at any panel size; with **Default** the drawn icons above are used.
+Switching back to *Default* restores them at once.
 
 #### Mouse mode (hold Select + L1)
 
@@ -446,6 +463,28 @@ chord is read from the physical buttons, like the quit chord, so it is the same
 in every control profile and with any Accessibility remap; a control-profile
 line for `select+l1` only runs with Mouse mode turned off. Press Select first:
 an L1 pressed before Select still turns the page it always does.
+
+#### The pointer's look
+
+The pointer behaves like a desktop one: it is an arrow over the screen, turns
+into a **hand** over anything a click would press — a button, a home tile, a
+Settings row, a keyboard key, a browser toolbar chip or a link on a page — and
+turns back as it leaves. A real mouse gets the same hand from the system
+cursor, so a USB or Bluetooth mouse on the handheld and the pointer over the PC
+window do it too.
+
+While content is loading — a page, a package, a scan, anything JukaHub's busy
+indicator counts — a **small ring turns beside the pointer** (below and to the
+right of it, so its tip stays on what you are pointing at). It only appears
+while the pointer is visible: a dozing pointer or the real mouse's hidden
+cursor shows nothing, and work that finishes in less than a quarter second
+never flashes it.
+
+**Settings → Controls → Cursor icon** picks the pointer's shape when it is over
+nothing: **Arrow**, **Dot** or **Crosshair**. **Cursor colour** picks it from
+White (the default), Black, Amber, Cyan, Green, Pink, Red and Violet; the
+outline follows the colour so the pointer stays readable on light pages and in
+the browser. A press still tints it blue.
 
 #### Mouse in games and apps
 
@@ -539,6 +578,7 @@ stays on screen, dimmed, and a small menu opens over it:
 | Game switcher | Quits the game as Quit to JukaHub does (RetroArch writes its auto save), then opens the [Game switcher](#game-switcher) (only with Settings → Games & emulators → Game switcher on) |
 | Stopwatch / Timer | Once the [Stopwatch](#everyday-apps) or its countdown has been started: "Stopwatch 12:34.5" or "Timer 4:59 left", live; **A** starts or pauses it, **Right** takes a lap |
 | Quick settings | Brightness, volume, mute, Wi-Fi, Bluetooth, the stick lights, rumble and Power off without leaving the game, with CPU, temperature, memory and battery at the top (see below) |
+| Buttons | Swap A and B and X and Y for the port on screen: over a port the pair is saved for that port alone (its next start gets it in `SDL_GAMECONTROLLERCONFIG`); over an emulator it changes JukaHub's own switches. A port that reads the pad itself keeps its current buttons until it starts again |
 
 | Button | Action |
 |--------|--------|
@@ -1647,10 +1687,16 @@ Opens for search fields, the chat composer, the terminal and the unit converter.
 | D-pad | Move between keys; **hold** to keep moving (320 ms, then every 70 ms) |
 | A | Type the selected key |
 | L1 | Shift (upper/lower case), without losing the focused key |
-| R1 | Switch between the letters and the numbers/symbols layer |
-| Y | Submit (send in chat, search elsewhere) |
+| R1 | Next layer: letters → numbers/symbols → emoji → letters (with L1 held: next language) |
+| Y | Space (Ask AI in chat is the ASK_AI key on the bottom row) |
 | R2 | Voice typing: press to talk, press again to send (**F4** on a keyboard). With the pointer up over the page above the keyboard, R2 scrolls instead |
 | B / Back / Start | Close |
+
+R1's third layer is the emoji layer: emoticons (`:)`, `:D`, `<3`, `^_^`…) and
+the symbols the interface font can draw (`♥`, `★`, `☀`), each key typing exactly
+the text it shows. The bundled font has no emoji glyphs, so a real emoji would
+be drawn as "…"; the faces are text that always shows.
+The bottom **ABC** key goes straight back to the letters from either layer.
 
 It also closes with its own close button, by tapping outside the panel, or when
 you press **Done** / **Send**. A tapped key flashes as pressed, a moving mouse
@@ -1662,7 +1708,9 @@ The chips along the top of the sheet are the field's tools: **Copy**, **Paste**,
 **Translate** asks JukaHub's AI to put the field into another language — Groq
 with your key, or the built-in offline answers — and lists every language it
 takes; the translation replaces the field, and the keyboard's undo (Ctrl+Z, or
-the undo chord) brings the old text back. The language chip shows the layout in
+the undo chord) brings the old text back. Every press answers: an empty field
+says to type something first, a password field says it is not translated, and
+with no AI set up the message names where to add a key or the offline answers. The language chip shows the layout in
 use (**EN** for English): a press switches to the next enabled layout, a hold
 lists the enabled ones, and while only one is enabled a press lists every layout
 the keyboard has — picking one turns it on and switches to it, so the chip
@@ -3258,15 +3306,21 @@ keyboard, and the grid moves up so the line being typed stays visible.
 
 ## JukaLand
 
+The block game, shared with friends on the same Wi-Fi; see
+[JukaLand](JUKALAND.md) for the session and the chat.
+
 | Button | Action |
 |--------|--------|
-| D-pad | Move |
+| D-pad | Move; Up / Down aims at the block you mean |
 | A | Jump |
-| B | Break block |
-| X | Place block |
-| Y | Enter / exit the car |
-| Start | Craft menu |
-| Back / Select | Exit the game |
+| Y | Mine the aimed block |
+| X | Build with the selected block |
+| L1 / R1 | Previous / next block |
+| Left stick | Walk (click puts the aim dial back) |
+| Right stick | Move the aim cursor |
+| R3 | Session sheet: host, join, chat |
+| Start | Pause sheet: Resume, Multiplayer, New world, Leave |
+| B | Leave JukaLand |
 
 ## Smart Pro Compatibility
 

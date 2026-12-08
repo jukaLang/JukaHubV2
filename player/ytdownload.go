@@ -534,7 +534,9 @@ func ytdlArgs(config *Config, ytDlpPath, page, tempPath string, a ytdlAttempt) [
 	args = append(args, ytDlpJSRuntimeArgs(ytDlpPath)...)
 	args = append(args, a.args...)
 	args = append(args, ytDlpExtraArgsSlice(config)...)
-	return append(args, page)
+	// "--" ends the option list, so a page URL can never be read as an
+	// option of its own, whatever it starts with.
+	return append(args, "--", page)
 }
 
 // ytDlpJSRuntimeArgs names a QuickJS runtime that sits next to the helper.

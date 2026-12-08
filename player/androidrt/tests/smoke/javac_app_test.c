@@ -164,6 +164,16 @@ int main(int argc, char **argv) {
     check(ret.i == 3, "findViewById(R.id.label) and (R.id.tap) both hit", label);
     expectInt(ACT, "sequence", 1);
 
+    /* 3b. requestPermissions, called from onCreate the way a file app opens a
+     * first-run gate: the runtime answers through onRequestPermissionsResult
+     * with its own grant — storage allowed, the camera it cannot serve denied
+     * — instead of the request disappearing. */
+    expectInt(ACT, "permCalls", 1);
+    expectInt(ACT, "permCode", 7);
+    expectInt(ACT, "permCount", 2);
+    expectInt(ACT, "permGrant", 0);
+    expectInt(ACT, "permCamera", -1);
+
     apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_START);
     apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_RESUME);
     expectInt(ACT, "sequence", 3);

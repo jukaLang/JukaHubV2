@@ -74,43 +74,75 @@ func TestAzaharInstalledCoreMakesThe3DSShelfPlayable(t *testing.T) {
 }
 
 // TestAzaharSpeedTableIsTheCoresOwnOptions: the values are the core's own
-// spellings, inside its own ranges, and only Fastest takes them.
+// spellings, the recompiler switches are in every level that changes anything,
+// and only Fastest takes a picture or clock trade.
 func TestAzaharSpeedTableIsTheCoresOwnOptions(t *testing.T) {
-	fastest := emuSpeedTableFor(azaharCoreName, emuSpeedFastest)
-	if len(fastest) != 2 {
-		t.Fatalf("Fastest's Azahar table has %d entries, want the CPU clock and the shader multiply: %+v", len(fastest), fastest)
+	// A 3DS on the interpreter is not a slow game but a stopped one, so the
+	// CPU JIT, the shader JIT and hardware shaders are written at Fast too,
+	// whatever the options file holds.
+	if fast := emuSpeedTableFor(azaharCoreName, emuSpeedFast); len(fast) != 3 {
+		t.Fatalf("Fast's Azahar table has %d entries, want the CPU JIT, the shader JIT and hardware shaders: %+v", len(fast), fast)
 	}
-	want := map[string]string{
+	recompiler := map[string]bool{
+		"citra_use_cpu_jit":    true,
+		"citra_use_shader_jit": true,
+		"citra_use_hw_shader":  true,
+	}
+	fastestOnly := map[string]string{
 		"citra_cpu_clock_percentage": "75",
 		"citra_shaders_accurate_mul": "disabled",
+		"citra_texture_sampling":     "NearestNeighbor",
 	}
-	seen := map[string]bool{}
-	for _, o := range fastest {
-		seen[o.Key] = true
-		value, known := want[o.Key]
-		if !known {
-			t.Errorf("Fastest writes %s = %q, which this test does not know", o.Key, o.Value)
-			continue
+	for _, level := range []string{emuSpeedFast, emuSpeedFastest} {
+		seen := map[string]bool{}
+		for _, o := range emuSpeedTableFor(azaharCoreName, level) {
+			seen[o.Key] = true
+			switch {
+			case recompiler[o.Key]:
+				if o.Value != "enabled" || !o.Always {
+					t.Errorf("%s writes %s = %q (Always %v), want enabled, written whatever the file holds", level, o.Key, o.Value, o.Always)
+				}
+				if o.Fastest {
+					t.Errorf("%s is marked Fastest, but the recompiler is every level's", o.Key)
+				}
+			default:
+				value, known := fastestOnly[o.Key]
+				if !known {
+					t.Errorf("%s writes %s = %q, which this test does not know", level, o.Key, o.Value)
+					continue
+				}
+				if !o.Fastest {
+					t.Errorf("%s is in the Fastest table but is not marked Fastest", o.Key)
+				}
+				if level != emuSpeedFastest {
+					t.Errorf("%s reached %s; it is Fastest's trade", o.Key, level)
+					continue
+				}
+				if o.Value != value {
+					t.Errorf("Fastest writes %s = %q, want %q", o.Key, o.Value, value)
+				}
+			}
 		}
-		if o.Value != value {
-			t.Errorf("Fastest writes %s = %q, want %q", o.Key, o.Value, value)
-		}
-		if !o.Fastest {
-			t.Errorf("%s is in the Fastest table but is not marked Fastest", o.Key)
+		for key := range recompiler {
+			if !seen[key] {
+				t.Errorf("%s does not turn %s on", level, key)
+			}
 		}
 	}
-	for key := range want {
-		if !seen[key] {
+	for key := range fastestOnly {
+		found := false
+		for _, o := range emuSpeedTableFor(azaharCoreName, emuSpeedFastest) {
+			if o.Key == key {
+				found = true
+			}
+		}
+		if !found {
 			t.Errorf("Fastest does not write %s", key)
 		}
 	}
-	// Fast must not underclock a 3DS: the console's timing is its clock.
-	if table := emuSpeedTableFor(azaharCoreName, emuSpeedFast); len(table) != 0 {
-		t.Errorf("Fast writes %+v, want nothing", table)
-	}
 	// The older Citra core registers the same citra_* options, so a
-	// hand-installed Citra build gets the same Fastest trades.
-	if got := emuSpeedTableFor("citra", emuSpeedFastest); len(got) != len(fastest) {
+	// hand-installed Citra build gets the same table.
+	if got, want := emuSpeedTableFor("citra", emuSpeedFastest), emuSpeedTableFor(azaharCoreName, emuSpeedFastest); len(got) != len(want) {
 		t.Errorf("a Citra core got %+v, want the same table as Azahar", got)
 	}
 	// The core's options folder is known: that is where a launch finds (or
@@ -133,7 +165,11 @@ func TestAzaharFastestReachesTheOptionsFile(t *testing.T) {
 	raScopeWrite(t, launcher, azaharCoreFile+"\n")
 	raScopeWrite(t, filepath.Join(dir, "retroarch.cfg"), "global_core_options = \"false\"\n")
 	opt := filepath.Join(dir, "config", "Azahar", "Azahar.opt")
-	raScopeWrite(t, opt, "citra_cpu_clock_percentage = \"100\"\ncitra_shaders_accurate_mul = \"enabled\"\n")
+	// A stale file: the recompiler was left off (an old build's fallback, a
+	// hand edit) and the CPU clock is the core's own. The launch has to turn
+	// the JIT back on as well as take Fastest's trades.
+	raScopeWrite(t, opt, "citra_cpu_clock_percentage = \"100\"\ncitra_shaders_accurate_mul = \"enabled\"\n"+
+		"citra_use_cpu_jit = \"disabled\"\ncitra_use_shader_jit = \"disabled\"\ncitra_use_hw_shader = \"disabled\"\n")
 	prevCandidates := raTuneCandidates
 	raTuneCandidates = func() []string { return nil }
 	t.Cleanup(func() { raTuneCandidates = prevCandidates })
@@ -155,6 +191,11 @@ func TestAzaharFastestReachesTheOptionsFile(t *testing.T) {
 	for key, value := range map[string]string{
 		"citra_cpu_clock_percentage": "75",
 		"citra_shaders_accurate_mul": "disabled",
+		// The recompiler, over the stale off in the file: this is the setting
+		// the launch exists to repair.
+		"citra_use_cpu_jit":    "enabled",
+		"citra_use_shader_jit": "enabled",
+		"citra_use_hw_shader":  "enabled",
 	} {
 		if got, _ := raConfigGet(applied, key); !raValueEqual(got, value) {
 			t.Errorf("the launch left %s = %q, want %q", key, got, value)

@@ -47,6 +47,9 @@
 #if defined(__linux__)
 #include <signal.h>
 #include <ucontext.h>
+#if defined(__linux__)
+#include <execinfo.h>
+#endif
 #endif
 
 #include "actbridge.h"
@@ -72,6 +75,9 @@ extern int androidrt_canvas_frameDelta(int *l, int *t, int *r, int *b);
 extern void androidrt_canvas_frameMark(int l, int t, int r, int b);
 extern void androidrt_activity_pumpFrameNow(void);
 extern void androidrt_activity_pumpInput(void);
+extern void androidrt_jobsPump(void);
+extern int androidrt_activity_viewRectByText(const char *text, int *l, int *t, int *r, int *b);
+extern int androidrt_activity_viewRectByClass(const char *simple, int nth, int *l, int *t, int *r, int *b);
 extern uint32_t *androidrt_canvas_pixels(int *w, int *h);
 extern int androidrt_canvas_resize(int w, int h);
 #include "jni.h"
@@ -387,6 +393,15 @@ static void crashReport(int sig, siginfo_t *si, void *ucp) {
 #endif
     apak_ldDescribeAddr((const void *)pc, pcDesc, sizeof pcDesc);
     apak_ldDescribeAddr((const void *)lr, lrDesc, sizeof lrDesc);
+    /* ANDROIDPAK_BACKTRACE=1 asks for the C frames as well: a crash inside the
+     * runtime (a null field read in a shim) has no Java frame to show. */
+#if defined(__linux__)
+    if (getenv("ANDROIDPAK_BACKTRACE")) {
+        void *frames[40];
+        int nf = backtrace(frames, 40);
+        backtrace_symbols_fd(frames, nf, 2);
+    }
+#endif
     n = snprintf(line, sizeof line,
                  "[androidrt] crash: signal %d at pc 0x%llx (%s), lr 0x%llx (%s), fault address %p\n", sig,
                  (unsigned long long)pc, pcDesc, (unsigned long long)lr, lrDesc, si ? si->si_addr : NULL);
@@ -538,7 +553,7 @@ static int javaLoadLibrary(const char *name) {
 /* ANDROIDPAK_DUMP=frame.ppm writes the first drawn frame as a binary PPM,
  * which is how a host run shows what a Java app's window really contains
  * (the pixels, not only the log line that says it drew). */
-static void dumpFrame(const uint32_t *px, int w, int h, const char *path) {
+static void dumpFrame(const uint32_t *px, int w, int h, const char *path, const char *what) {
     FILE *f;
     int x, y;
     if (!px || w <= 0 || h <= 0) return;
@@ -558,7 +573,7 @@ static void dumpFrame(const uint32_t *px, int w, int h, const char *path) {
             fwrite(rgb, 1, 3, f);
         }
     fclose(f);
-    fprintf(stderr, "[androidrt] dump: the first drawn frame is %s (%dx%d)\n", path, w, h);
+    fprintf(stderr, "[androidrt] dump: the %s is %s (%dx%d)\n", what, path, w, h);
 }
 
 /* The Java tier's window: a View tree is drawn into the software framebuffer
@@ -575,6 +590,7 @@ static int runJavaActivity(ActivityRunner *runner) {
     int fps = javaFrameRate();
     long long framePeriod = fps > 0 ? 1000000 / fps : 0;
     long long startUs = frameNowUs();
+    int tapTried = 0, tap2Tried = 0, tap3Tried = 0, tap4Tried = 0;
     const ApakJniConfig *jcfg = apak_jniConfig();
     if (v && *v) {
         int n = atoi(v);
@@ -600,6 +616,7 @@ static int runJavaActivity(ActivityRunner *runner) {
     }
     while (!failed && !apak_jniFinished() && (limit < 0 || ticks < limit)) {
         apak_jniPump();
+        androidrt_jobsPump();
         /* Input first, then the Choreographer callbacks: a game's doFrame()
          * reads the input state the events just set, as Android's VSYNC
          * dispatch does. */
@@ -634,7 +651,7 @@ static int runJavaActivity(ActivityRunner *runner) {
                     const char *dumpTo = getenv("ANDROIDPAK_DUMP");
                     if (!dumped && dumpTo && *dumpTo && px) {
                         dumped = 1;
-                        dumpFrame(px, w, h, dumpTo);
+                        dumpFrame(px, w, h, dumpTo, "first drawn frame");
                     }
                 }
                 /* Present only what this frame changed. A screen the app drew
@@ -675,6 +692,79 @@ static int runJavaActivity(ActivityRunner *runner) {
                     }
                 }
             }
+            /* A scripted tap: ANDROIDPAK_TAP_TEXT=Skip presses the control the
+             * app labels "Skip" once its tree has been laid out, through the
+             * same input queue and dispatch a finger's tap takes. It is how a
+             * run drives an app past the screen its own code leaves with a
+             * button, and it presses the app's own handler, not a shortcut. */
+            {
+                /* Two scripted taps, in order: ANDROIDPAK_TAP_TEXT (with
+                 * ANDROIDPAK_TAP_MS) presses one control the app labels, and
+                 * ANDROIDPAK_TAP2_TEXT (with ANDROIDPAK_TAP2_MS) presses a
+                 * second one after the first screen has changed. Both go through
+                 * the same input queue and dispatch a finger's tap takes, and
+                 * both press the app's own handler, not a shortcut. */
+                /* A fourth scripted tap presses a view the app draws but does
+                 * not label: ANDROIDPAK_TAP4_CLASS names the view's class
+                 * (e.g. SudokuCellView), ANDROIDPAK_TAP4_NTH which one of them
+                 * (default the first) and ANDROIDPAK_TAP4_MS when. A sudoku
+                 * cell is a custom view with no text, so a text press cannot
+                 * reach it. */
+                int slot;
+                for (slot = 0; slot < 4; slot++) {
+                    const char *want = getenv(slot == 3 ? "ANDROIDPAK_TAP4_CLASS"
+                                                  : slot == 2 ? "ANDROIDPAK_TAP3_TEXT"
+                                                  : slot ? "ANDROIDPAK_TAP2_TEXT" : "ANDROIDPAK_TAP_TEXT");
+                    const char *msEnv = getenv(slot == 3 ? "ANDROIDPAK_TAP4_MS"
+                                                  : slot == 2 ? "ANDROIDPAK_TAP3_MS"
+                                                  : slot ? "ANDROIDPAK_TAP2_MS" : "ANDROIDPAK_TAP_MS");
+                    long long afterMs = msEnv && *msEnv ? atoll(msEnv) : (slot >= 2 ? 4000 : slot ? 2500 : 1500);
+                    long long elapsed = (frameNowUs() - startUs) / 1000;
+                    int *tried = slot == 3 ? &tap4Tried
+                               : slot == 2 ? &tap3Tried : slot ? &tap2Tried : &tapTried;
+                    int nth = 0;
+                    if (slot == 3) {
+                        const char *nEnv = getenv("ANDROIDPAK_TAP4_NTH");
+                        nth = nEnv && *nEnv ? atoi(nEnv) : 0;
+                        if (nth < 0) nth = 0;
+                    }
+                    if (*tried || !want || !*want) continue;
+                    if (elapsed < afterMs) continue;
+                    {
+                        int l = 0, t = 0, r = 0, b = 0;
+                        int found = slot == 3
+                            ? androidrt_activity_viewRectByClass(want, nth, &l, &t, &r, &b)
+                            : androidrt_activity_viewRectByText(want, &l, &t, &r, &b);
+                        if (found) {
+                            float x = (float)(l + r) / 2.0f, y = (float)(t + b) / 2.0f;
+                            if (slot == 3)
+                                fprintf(stderr,
+                                        "[androidrt] input: pressing the view of class \"%s\" #%d at "
+                                        "(%.0f,%.0f), its %dx%d rectangle\n",
+                                        want, nth, x, y, r - l, b - t);
+                            else
+                                fprintf(stderr,
+                                        "[androidrt] input: pressing the view the app labels \"%s\" at "
+                                        "(%.0f,%.0f), its %dx%d rectangle\n",
+                                        want, x, y, r - l, b - t);
+                            android_inputInjectTouch(0, AMOTION_EVENT_ACTION_DOWN, x, y,
+                                                     AMOTION_EVENT_TOOL_TYPE_FINGER);
+                            android_inputInjectTouch(0, AMOTION_EVENT_ACTION_UP, x, y,
+                                                     AMOTION_EVENT_TOOL_TYPE_FINGER);
+                            *tried = 1;
+                        } else if (elapsed >= afterMs + 5000) {
+                            fprintf(stderr,
+                                    slot == 3
+                                        ? "[androidrt] input: no drawn view of class \"%s\" was found in "
+                                          "%lld ms, so nothing was pressed\n"
+                                        : "[androidrt] input: no view labelled \"%s\" was drawn in %lld ms, "
+                                          "so nothing was pressed\n",
+                                    want, elapsed);
+                            *tried = 1;
+                        }
+                    }
+                }
+            }
             if (!drew) {
                 drew = 1;
                 if (!hasEnv) {
@@ -695,6 +785,16 @@ static int runJavaActivity(ActivityRunner *runner) {
         } else {
             usleep(10000);
             ticks++;
+        }
+    }
+    /* ANDROIDPAK_DUMP_LAST: the frame the run ended on, so a test can compare
+     * the screen an app started with the screen it moved to. */
+    if (androidrt_activity_hasContentView()) {
+        const char *last = getenv("ANDROIDPAK_DUMP_LAST");
+        if (last && *last) {
+            int w = 0, h = 0;
+            uint32_t *px = androidrt_canvas_pixels(&w, &h);
+            if (px) dumpFrame(px, w, h, last, "last drawn frame");
         }
     }
     if (androidrt_activity_hasContentView())
@@ -720,6 +820,18 @@ static int runJavaActivity(ActivityRunner *runner) {
     return failed ? 1 : 0;
 }
 #endif
+
+/* The Java activity, run with a stack big enough for the interpreter's own
+ * frames (see the call site). */
+typedef struct {
+    ActivityRunner *runner;
+    int status;
+} JavaRun;
+static void *javaRunMain(void *p) {
+    JavaRun *j = (JavaRun *)p;
+    j->status = runJavaActivity(j->runner);
+    return NULL;
+}
 
 int main(int argc, char **argv) {
     ActivityRunner runner;
@@ -1005,7 +1117,26 @@ int main(int argc, char **argv) {
             if (!inputOpt || strcmp(inputOpt, "off") != 0) android_inputStartEvdev(manifest.package);
         }
 #endif
-        status = runJavaActivity(&runner);
+        /* The DEX interpreter's frames are C frames, so an activity whose
+         * constructors nest thousands deep (Fossify's BaseConfig alone has
+         * ~200 property flows, each a dozen frames) needs a stack the main
+         * thread does not have. Android gives an app its own thread stack; this
+         * runs the Java activity on a thread with one. */
+        {
+            pthread_t jt;
+            pthread_attr_t attr;
+            JavaRun jr;
+            jr.runner = &runner;
+            jr.status = 1;
+            pthread_attr_init(&attr);
+            if (pthread_attr_setstacksize(&attr, (size_t)256 << 20) != 0 ||
+                pthread_create(&jt, &attr, javaRunMain, &jr) != 0)
+                jr.status = runJavaActivity(&runner);
+            else
+                pthread_join(jt, NULL);
+            pthread_attr_destroy(&attr);
+            status = jr.status;
+        }
         fprintf(stderr, "[androidrt] lifecycle: done, exit status %d\n", status);
         apak_dexvmReport();
         apak_jniReport();

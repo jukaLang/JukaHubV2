@@ -78,8 +78,29 @@ advertising more than it answered — `GL_VERSION` said `OpenGL ES 3.2` while
 returned NULL, so its mesh uploader wrote through the pointer and faulted at 0x8. The
 double now answers 3 and 2 and hands back writable storage of the mapped length, as
 GL ES 3.0 §2.10 requires.
-The JNI layer also answers a boolean permission probe (`checkPermission`), and
-bionic's `wcslcpy`/`wcslcat` and `setlocale` are in the libc shim.
+The JNI layer is also the permission system a file-oriented app asks: storage
+is granted in every shape it is asked for (`READ_EXTERNAL_STORAGE`,
+`WRITE_EXTERNAL_STORAGE`, Android 13's `READ_MEDIA_IMAGES`/`VIDEO`/`AUDIO`
+split and `ACCESS_MEDIA_LOCATION`), the network and the run's wake lock too,
+while a camera, microphone, contact or location permission is denied because
+the runtime has nothing to give for it; `checkSelfPermission`,
+`Context.checkPermission` and `PackageManager.checkPermission` all read that
+one answer. `Activity.requestPermissions` is answered the way Android answers
+it — `onRequestPermissionsResult(code, permissions, grantResults)` on the
+activity, with the same grants — so an app's first-run permission gate opens
+instead of waiting on a screen that never arrives (a plain `ret` there left
+`org.billthefarmer.editor` and `notes` on their all-files prompt). Android 11+'s
+all-files access answers true from `Environment.isExternalStorageManager()`,
+and so does `isExternalStorageLegacy()`, because the runtime really does own
+the external folder the card gives the app. Every one of those answers is
+logged once by name — `checkSelfPermission(android.permission.<name>) -> GRANTED`,
+`Environment.isExternalStorageManager() -> true: …`, `requestPermissions(code
+7): 2 permission(s), 1 granted` — so a launch log says which gate an app passed
+instead of moving on silently. The F-Droid **Editor** 1.98 and **Notes** 1.42
+APKs are the measured cases: both ask the all-files question on the host
+loader, get true, put their own view tree on screen and draw ~470 frames at
+1280x720 before the 8 s bound ends the launch with exit status 0. bionic's `wcslcpy`/`wcslcat` and
+`setlocale` are in the libc shim.
 
 **CI builds it; every TrimUI archive carries it at `Apps/JukaHub/androidrt`.**
 The release's helper job (`.github/workflows/remote-play-helpers.yml`) runs
@@ -200,6 +221,95 @@ bridge, so no present capability is claimed. That screen bridge (dma-buf export
 from Vulkan, `eglCreateImageKHR`, present through the EGL layer) is Part B3 and
 still needs the Smart Pro: this host's software EGL refused a dma-buf import.
 
+The **DEFLATE decoder** (`src/inflate.c`) — the only one this runtime has, and
+what turns a compressed APK entry into the bytes an app reads — has two checks
+of its own. `tests/smoke/mkinflatevectors.py` writes the streams zlib actually
+produces (every level, strategy and window size, plus multi-block streams from
+flush points) and `tests/smoke/inflate_zlib_test.c` decodes every one and
+requires the exact bytes back, whole and in reads of 1, 3, 7 and 8192 bytes;
+`tests/smoke/inflate_malformed_test.c` cuts a stream short at every length,
+flips its bits and hands it impossible block headers, and requires a refusal
+with a reason instead of a crash, a hang or a half-filled buffer (it is built
+with ASan, which is what checks the buffer part). A **colour state list** has
+its own check: `tests/smoke/apkdraw_colour_test.c` builds the compiled XML
+aapt2 writes for a `res/color` file, asks the drawable loader for it and reads
+the pixels back — the shape every AppCompat theme's `windowBackground` has,
+and the one that used to be refused as "no default item to draw".
+`tests/smoke/windowbg_theme_test.c` then proves the whole path a themed app
+takes, not just the drawable: its fixture is shaped the way AppCompat ships
+resources (the manifest's theme, a style whose parent holds
+`android:windowBackground = @color/page`, and a `res/color/page.xml` colour state
+list), the activity's frame is drawn by the runtime, and the pixels are read
+back — the window's page colour is the state list's default item, it covers the
+frame rather than a corner of it, and the app's own views draw on top of it.
+Reverting the drawable fix makes that test fail the way the device did: the
+window comes out black behind the app's tree.
+
+The **members a modern AppCompat app's own start-up asks for** are checked in
+`tests/smoke/jniservices_test.c`, each of which used to be a phantom answering
+null and each null an exception in the app's code:
+`ArrayDeque.descendingIterator()` walks a deque from its tail (the three
+elements come back `third second first`, so a wrong cursor cannot pass), 
+`SdkExtensions.getExtensionVersion` has a real answer and a real member (a
+phantom also answers 0, so the class table is checked as well),
+`getSystemService("jobscheduler")` answers a `JobScheduler` that accepts
+androidx's `enqueue(JobInfo, JobWorkItem)` and holds no pending jobs, and
+`View.animate()` answers a `ViewPropertyAnimator` whose `alpha().start()` is the
+view's alpha afterwards. Reverting those four makes the same test report 12
+failures. Driving a real app's own button is a manifest-time argument to the
+runner rather than a test: `ANDROIDPAK_TAP_TEXT="Skip"` finds the view the app
+labels "Skip" in the tree it drew and injects a finger down/up into the same
+input queue a touchscreen feeds, `ANDROIDPAK_DUMP_LAST` saves the frame the run
+ended on, and `ANDROIDPAK_LAYOUT_DEBUG=1` prints the tree with each view's
+rectangle — how the app's transition out of its tutorial is measured.
+`ANDROIDPAK_TRACE=<text>` prints every interpreted method whose class or name
+matches in call order *and the frame that called it*, which is what names the
+androidx method that decides a behaviour instead of only the one that throws;
+`ANDROIDPAK_THEME_DEBUG=1` adds every theme-attribute lookup and every
+`TypedArray.getBoolean` with its attribute id, whether the theme supplied it and
+the value it answered, `ANDROIDPAK_THEME_SCAN=<hex attr id>` prints every style
+in the table that sets one attribute (so a style the chain walks past can be
+told apart from one that is not there), and `ANDROIDPAK_THEME_DEBUG` also traces
+`apak_styleValue`'s hops. On the real privacy-friendly Sudoku APK that run goes
+create → tutorial frame → Skip → its game activity's `setContentView`, which is
+where theming became per-screen: `activityTheme()` is cached by the running
+activity class, so the game screen is themed by its own manifest declaration
+(`0x7f11000b`, a NoActionBar theme) instead of the splash screen's. It then gets past
+androidx's vector-drawable setup: a `<vector>` resource is handed out as
+`android/graphics/drawable/VectorDrawable` — the type androidx asks for by name —
+carrying the pixels its own path data rasterised, its intrinsic size, its bounds
+and a `draw(Canvas)` that composites them (`0x7f080056 ->
+android/graphics/drawable/VectorDrawable (compat 0, framework 1)`, 44×44), and no
+`used a JNI reference after deleting it` line follows it. That check answers
+because an object this runtime creates for Java is now owned from creation
+(`allocObject` in `src/jnienv.c` starts it with one reference), so a native that
+returns an object still holds a live one after its own cleanup, and the return
+path makes it a local of the caller as well. Past it the game screen's own `onCreate` runs to
+completion with no exception in the run: its `DrawerLayout`, `CoordinatorLayout`,
+`AppBarLayout` and `NavigationView` inflate from the app's layout (children the
+runtime's inflater attaches get LayoutParams built from the width and height the
+layout attributes gave them, which is what the drawer reads `gravity` from) and the
+window draws. Then the app plays: `MainActivity` starts `GameActivity`, its
+`GameController.loadLevel` builds the `GameCell[][]` it plays, and
+`SudokuFieldLayout.onLayout` gives each of its 36 `SudokuCellView` children a
+size and a place from `RelativeLayout.LayoutParams` margins, so every cell
+paints itself in `onDraw`. Four runtime gaps sat between that `onLayout` and a
+pixel — a `LayoutParams` table that held only 64 views for the whole screen,
+`View.onLayout(ZIIII)V` wired to the four-argument `layout()` (so the app's own
+`super.onLayout(changed, l, t, r, b)` re-laid its board with the `changed` flag
+as the left edge), a `RectF` that kept no edges with no
+`drawRect(RectF, Paint)` at all, and an `onDraw` canvas with no translation to
+the view's position. All four are general and all four are in `src/jnibase.c`;
+`docs/ANDROID.md` round sixteen has the log lines and the frame. A real run of
+the fixture now ends on the board the app computed — 6x6 regions with two or
+more colours each and the board's own grey field, white cells and black grid
+lines — and **section 4f of the smoke suite pins it**: the same fixture, the
+tutorial's Skip, the menu's own 592x46 button, `GameActivity`, the absence of
+`There is no level`/`NullPointerException`/JNI-after-delete/incorrect
+configuration, and the captured frame's `ppmcolours --grid 6` regions and the
+area of the board's grey field, cell faces and grid lines. Round sixteen also records the run with the `RectF` fix disabled and
+the failure text that check prints.
+
 The **SoundPool path** has its own check, `tests/smoke/wavmix_test.c`: it
 builds the WAV variants a title ships (16-bit mono at 48 kHz, 8-bit stereo at
 22.05 kHz, a 24-bit file, a non-WAV), decodes them, and mixes frames itself
@@ -221,6 +331,72 @@ declares and checks each against its declared size.
 
 The `dlport.c` shim (dlopen on Linux, LoadLibrary on Windows) is what lets
 the device sources run two smoke paths on this repo host.
+
+The **real APK** path (`tests/smoke/run-smoke.sh`, section 4f) is the one that
+leaves the synthetic fixtures behind: it runs Privacy Friendly Sudoku
+(`org.secuso.privacyfriendlysudoku`) through the real runner from a fresh data
+directory, and asserts on the app's own output that its tutorial screen starts,
+the Skip control is pressed, that handler starts `MainActivity`, the menu control
+the layout labels with `android:onClick` is pressed and its handler's toast
+appears, the window draws at 1280x720, no drawable is used after its JNI
+reference is deleted, and no vector configuration exception is raised. The frame
+the runner dumps (`ANDROIDPAK_DUMP_LAST`) is decoded by `ppmcolours.c`, which
+prints `colours: N`; the check requires at least three, so a window that
+collapses back to one flat colour fails loudly instead of passing as "drawn".
+
+The fixture is not in the repository: put
+`org.secuso.privacyfriendlysudoku_101.apk` at
+`tmp/apkstore-trial/org.secuso.privacyfriendlysudoku_101.apk` (the suite wipes
+`tests/smoke/tmp`, so that is the place for it) or point `ANDROIDRT_SUDOKU_APK`
+at it. Without the file the check **fails**, naming that path and the `curl`
+line that fetches it — it never skips, because a suite that stays green without
+the fixture would be claiming a screen it never saw. The board, the
+special-button column and the keypad are all laid out and drawn now (rounds
+sixteen and seventeen), and what stood in the way was never a store or a
+service but the runtime's own gaps. The board used to be out of reach, and the reason
+was never the store: the level store is writable (the app creates its own `levels` schema, inserts rows
+through `ContentValues` and reads them back through a cursor) and `enqueueWork`
+now runs the app's own path — `JobScheduler` → `JobIntentService` →
+`JobServiceEngine.onStartJob` → its `AsyncTask` processor →
+`GeneratorService.onHandleWork`, which measures 264 generated levels in 120 s of
+app time. That work now runs on a worker thread: `androidrt_jobsPump()` in
+`src/jnibase.c` (called from the frame loop in `src/runner.c`) only hands the
+queue to `jobWorkerMain`, so the activity keeps drawing and its taps keep
+arriving while the generator fills the store. The screens also get the intent
+that started them now (`startedIntentNamesThisScreen` compared a dotted class
+name with a JNI-form one and never matched), so `GameActivity` reads its own
+`gameType`/`gameDifficulty` extras instead of dying with
+`IllegalArgumentException: There is no level`. `tests/smoke/manual/sudoku-prefs.py`
+writes the app's own saved choice (`lastChosenGameType`, `lastChosenDifficulty`)
+into a run's data directory, which is how a run reaches the game screen quickly:
+the generator fills the combo the menu asks for first, the menu press finds a
+loadable level, and the app starts `GameActivity`. Its `onCreate` then builds the game screen the app's own layout declares
+(rounds fifteen to seventeen): the square board it computes from its
+`GameCell[][]`, the special-button column, and a keypad built in code whose keys
+are 186x224 rectangles. Section 4f therefore pins the tutorial, the menu, the
+board's own colours and the press on the keypad's `1`
+(`input: pressing the view the app labels "1" at (975,136), its 186x224
+rectangle`), plus the app's own service started through the job engine
+(`onStartJob(1000)`) and its generator writing levels while the window draws
+(`Generated: `). With the ConstraintLayout chain removed the keypad measures
+0 px wide and the keypad assertion goes red; with it back the suite is
+`846 passed, 0 failed, 0 skipped`. `ppmcolours --grid N` reports how many
+colours each region of a captured frame holds, which is how the board is checked
+region by region.
+
+The last three rounds closed what stood between the Skip press and a playable
+game screen: round fifteen implemented `java.lang.reflect.Array` and `new-array`
+of an array type (the app's `GameCell[][]`), round sixteen gave the board its
+geometry and its pixels (`RectF`, `drawRect(RectF, Paint)`, the app's own
+`onLayout`, and a LayoutParams table that grows with the screen), and round
+seventeen placed the screen's row of three — a ConstraintLayout chain with
+weights and a dimension ratio, the keypad's own `LinearLayout.LayoutParams`
+constructors, `addView` keeping a child's params, and a subclass of
+`LinearLayout` arranging its children like one. `docs/ANDROID.md` rounds fifteen
+to seventeen have the measurements and the root causes: there is no
+`There is no level` and no `NullPointerException` from
+`GameController.loadLevel`/`QQWing`, the captured frame ends on a 672x672 board
+with 112 px cells, and a press lands on the keypad's own `1`.
 
 ## Build
 
@@ -247,8 +423,21 @@ Host-side sanity (this is Windows here; `run-smoke.sh` above also cross-builds
 the runner natively with no cross toolchain):
 
 ```sh
-bash tests/smoke/run-smoke.sh   # host lifecycle check; exit 0 with no skips, 2 when a corpus APK is absent
+bash tests/smoke/fetch-toolchain.sh   # once: android.jar + aapt2 + dx into tmp/toolchain
+bash tests/smoke/run-smoke.sh         # host lifecycle check; exit 0 with no skips, 2 when a corpus APK is absent
 ```
+
+`fetch-toolchain.sh` downloads Google's own platform package (`platform-35_r02.zip`
+for `android.jar`), build-tools 34 (`aapt2/aapt2`) and build-tools 30.0.3
+(`lib/dx.jar`, the last package that still ships dx) into `tmp/toolchain/` —
+git-ignored, nothing installed system-wide — which is exactly where
+`run-smoke.sh` already probes (`$JUKAHUB_ROOT/tmp/toolchain/android.jar`,
+`aapt2/aapt2`, `dalvik-dx.jar`; `ANDROIDRT_ANDROID_JAR`, `ANDROIDRT_AAPT2` and
+`ANDROIDRT_DX_JAR` override each). With them in place the two compiled-app
+fixtures stop being absent optional fixtures and run: a javac + dx DEX probe,
+and the compiled app whose XML screen, permission callback and click are
+checked. Verified on this Windows host through WSL Ubuntu 24.04 (a JDK, gcc,
+readelf and python3, and a network to dl.google.com).
 
 ## What works vs. what is next
 

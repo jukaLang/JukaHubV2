@@ -471,7 +471,8 @@ PATCH_SIGN_KEY=<hex private key> go run ./tools/build-patch-repo --src ./patch-p
 JukaHub fetches two kinds of files itself: the helper tools it needs to play
 media (`yt-dlp`, `ffmpeg`, `ffprobe`) and the tools a user installs
 from **Tools → Toolbox** (`jq`, `rclone`, `ripgrep`, `fd`, `pandoc`, `age`,
-`yq`, `fzf`, `bat`, `zoxide`, and the scanners `naabu`, `httpx`, `dnsx`).
+`yq`, `fzf`, `bat`, `zoxide`, `croc`, `qrcp`, `kopia`, and the scanners
+`naabu`, `httpx`, `dnsx`).
 
 **What bounds a download**
 

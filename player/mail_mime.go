@@ -30,6 +30,8 @@ import (
 	"mime/quotedprintable"
 	"net/mail"
 	"net/textproto"
+	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"unicode"
@@ -43,6 +45,15 @@ const (
 	mailTextCap  = 512 << 10
 	mailMaxParts = 200
 	mailMaxDepth = 8
+
+	// mailEmbeddedMaxPart, mailEmbeddedMaxTotal and mailEmbeddedMaxParts bound
+	// what one message may inline into its HTML: an embedded logo, signature
+	// picture or chart is local content, so it is drawn from a data: URI, but a
+	// message with dozens of camera photographs must not multiply the body
+	// cache by more than the bytes it was fetched with.
+	mailEmbeddedMaxPart  = 1 << 20
+	mailEmbeddedMaxTotal = 2 << 20
+	mailEmbeddedMaxParts = 32
 )
 
 // ── Charsets ────────────────────────────────────────────────────────────
@@ -329,9 +340,25 @@ func mailAddrList(raw string) string {
 type mailAttachment struct {
 	Name    string
 	Type    string
+	Charset string
+	// CID is the part's Content-ID without the angle brackets, lower-cased:
+	// the HTML body refers to it as cid:CID.
+	CID string
+	// Inline marks a part the message embeds rather than attaches: an image
+	// with a Content-ID or Content-Disposition: inline. The reader draws it in
+	// an HTML body (mailEmbedded) and keeps it out of the attachment list.
+	Inline  bool
 	Size    int
 	Partial bool // the message was cut before this part ended
 	index   int
+}
+
+// mailEmbeddedPart is one inline resource that an HTML body may refer to by
+// Content-ID. Only pictures are kept: the browser engine draws data: images,
+// while a cid: URL in a stylesheet or a link has nowhere to go in Mail.
+type mailEmbeddedPart struct {
+	Type string
+	Data []byte
 }
 
 // mailBody is a message as the reader shows it.
@@ -354,6 +381,9 @@ type mailWalker struct {
 	want      int
 	got       []byte
 	truncated bool
+
+	embedded      map[string]mailEmbeddedPart
+	embeddedBytes int
 }
 
 // mailParseBody reads a fetched message (truncated: it was cut at
@@ -363,7 +393,10 @@ func mailParseBody(raw []byte, truncated bool) mailBody {
 	w.run(raw)
 	b := mailBody{Attachments: w.atts, Truncated: truncated}
 	if w.haveHTML {
-		b.HTML = w.html
+		// Pictures the message itself embeds (Content-ID parts) become data:
+		// URIs, so the browser engine can draw a signature logo or a chart
+		// without fetching anything from the network.
+		b.HTML = mailResolveEmbedded(w.html, w.embedded)
 		b.FromHTML = true
 	}
 	switch {
@@ -386,6 +419,62 @@ func mailExtractAttachment(raw []byte, index int) ([]byte, bool) {
 	w := mailWalker{want: index}
 	w.run(raw)
 	return w.got, w.got != nil
+}
+
+// mailCIDRef finds a cid: URL in markup. Quoted attributes, CSS url(...) and
+// srcset entries all end at whitespace, a quote, a bracket or a comma, so those
+// delimit the Content-ID without needing an HTML parser here.
+var mailCIDRef = regexp.MustCompile(`(?i)cid:([^"'\s<>()]+)`)
+
+// mailNormalizeCID turns a Content-ID header or a cid: reference into the key
+// both sides share: no angle brackets, no scheme, lower case, and a
+// percent-encoded ID decoded (some senders escape the @).
+func mailNormalizeCID(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.Trim(s, "<>")
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(strings.ToLower(s), "cid:") {
+		s = strings.TrimSpace(s[4:])
+	}
+	if dec, err := url.PathUnescape(s); err == nil {
+		s = dec
+	}
+	return strings.ToLower(s)
+}
+
+// mailResolveEmbedded replaces every cid: URL that names an embedded picture
+// with its data: URI. A missing or too-large part is left as written; the
+// browser engine then shows the image's alt text instead of loading anything.
+func mailResolveEmbedded(src string, parts map[string]mailEmbeddedPart) string {
+	if len(parts) == 0 || !strings.Contains(strings.ToLower(src), "cid:") {
+		return src
+	}
+	return mailCIDRef.ReplaceAllStringFunc(src, func(ref string) string {
+		part, ok := parts[mailNormalizeCID(ref[4:])]
+		if !ok {
+			return ref
+		}
+		if uri := mailDataURI(part.Type, part.Data); uri != "" {
+			return uri
+		}
+		return ref
+	})
+}
+
+// mailDataURI is a base64 data: URI for one embedded picture, or "" when the
+// type is not an image the engine draws or the value would need quoting.
+func mailDataURI(mediaType string, data []byte) string {
+	if len(data) == 0 {
+		return ""
+	}
+	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
+	if i := strings.IndexByte(mediaType, ';'); i >= 0 {
+		mediaType = mediaType[:i]
+	}
+	if !strings.HasPrefix(mediaType, "image/") || strings.ContainsAny(mediaType, "\"'<> \t\r\n") {
+		return ""
+	}
+	return "data:" + mediaType + ";base64," + base64.StdEncoding.EncodeToString(data)
 }
 
 func (w *mailWalker) run(raw []byte) {
@@ -427,15 +516,35 @@ func (w *mailWalker) walk(h textproto.MIMEHeader, body io.Reader, depth int) {
 		name = params["name"]
 	}
 	name = mailDecodeHeader(name)
+	cid := mailNormalizeCID(h.Get("Content-ID"))
 	attach := disp == "attachment" || (mt != "text/plain" && mt != "text/html")
 	data := mailDecodeTransfer(h.Get("Content-Transfer-Encoding"), body)
 	if attach {
 		idx := len(w.atts)
+		// A part the message embeds (a Content-ID picture, or an explicitly
+		// inline one) is still kept for saving, but the reader leaves it out
+		// of the attachment list: it is already drawn in the body.
+		inline := disp == "inline" || (disp != "attachment" && cid != "")
 		if idx < 100 {
-			w.atts = append(w.atts, mailAttachment{Name: setOr(name, "attachment"), Type: mt, Size: len(data), Partial: w.truncated, index: idx})
+			w.atts = append(w.atts, mailAttachment{
+				Name: setOr(name, "attachment"), Type: mt, Charset: params["charset"],
+				CID: cid, Inline: inline, Size: len(data), Partial: w.truncated, index: idx,
+			})
 		}
 		if idx == w.want {
 			w.got = data
+		}
+		// Keep the picture for a cid: reference in the HTML body. Anything
+		// else (a font, a stylesheet, a document) has no data: form the
+		// engine can draw here, so the reference is left alone.
+		if cid != "" && strings.HasPrefix(strings.ToLower(mt), "image/") &&
+			len(w.embedded) < mailEmbeddedMaxParts && len(data) > 0 &&
+			len(data) <= mailEmbeddedMaxPart && w.embeddedBytes+len(data) <= mailEmbeddedMaxTotal {
+			if w.embedded == nil {
+				w.embedded = make(map[string]mailEmbeddedPart)
+			}
+			w.embedded[cid] = mailEmbeddedPart{Type: mt, Data: data}
+			w.embeddedBytes += len(data)
 		}
 		return
 	}

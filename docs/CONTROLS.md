@@ -388,7 +388,7 @@ save manager, a download list…) it does nothing until B closes it.
 | Select + R1 in a game (TrimUI) | Screenshot of the game's screen ([below](#screenshot-in-a-game-select--r1)) |
 | Power (short press, handheld) | Sleep — on Home, any screen or mid-game; the game carries on at wake (Settings → Power & battery → Power button: Sleep, Exit card or Nothing) |
 | Power (hold 1.5 s) on a JukaHub screen | The power card below — or, with Settings → Power & battery → **Ask before power off** off, power off at once |
-| FN switch (Smart Pro, with Settings → Power & battery → Travel lock on) | Locks the power button: no wake, and a power-on turns straight back off; slide it back to unlock |
+| FN switch (Smart Pro) | Runs what Settings → Power & battery → **Fn key setting** checks — CPU performance, Mute, Stick lights off, Airplane mode or Travel lock (which locks the power button: no wake, and a power-on turns straight back off) — and the top of the screen says **FN on**/**FN off** on every move |
 
 ### Virtual cursor
 
@@ -410,6 +410,23 @@ the pointer up so the paperclip, links and chips can be clicked with **A**;
 once the D-pad puts the pointer away, up / down scrolls again. The pointer also stays away in Quick Settings
 and the wallpaper picker. Turn it off in **Settings → Controls → Virtual
 cursor**.
+
+#### Cursor artwork
+
+Three rows under **Settings → Controls** decide how the pointer looks:
+
+| Row | Choices |
+|-----|---------|
+| Cursor pack | *Default* (the drawn arrow), *Blossom* (the hand artwork by Blossom) |
+| Cursor icon | *Arrow*, *Dot*, *Crosshair* — the shape over nothing, with the Default pack |
+| Cursor colour | *White*, *Black*, *Amber*, *Cyan*, *Green*, *Pink*, *Red*, *Violet* — the drawn icons' colour |
+
+A pack draws its own frames: the arrow over nothing, the pointing hand over
+anything a click would press, and the hand's click frame while **A** is held
+(that frame carries the click mark, so the pointer keeps its colour instead of
+turning blue). The artwork is vector, rasterised by JukaHub itself, so it stays
+smooth at any panel size; with **Default** the drawn icons above are used.
+Switching back to *Default* restores them at once.
 
 #### Mouse mode (hold Select + L1)
 

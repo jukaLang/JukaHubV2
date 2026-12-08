@@ -75,10 +75,10 @@ func toolboxPlatformKey(goos, goarch string) string {
 	return goos + "/" + goarch
 }
 
-// toolboxCatalog is the whole catalog: thirteen tools, each with official
-// release binaries for the two targets JukaHub actually ships on. Ten work on
-// the card itself; the three at the end scan the local network and are marked
-// NetworkScan.
+// toolboxCatalog is the whole catalog: sixteen tools, each with official
+// release binaries for the two targets JukaHub actually ships on. Thirteen work
+// on the card itself; the three at the end scan the local network and are
+// marked NetworkScan.
 func toolboxCatalog() []toolboxTool {
 	// Windows assets publish the binary with the extension already in the name;
 	// the token groups still match without it, so the .exe suffix is only used
@@ -225,6 +225,58 @@ func toolboxCatalog() []toolboxTool {
 			},
 		},
 		{
+			// Moving a ROM, a save or a recorded clip between the card and a
+			// PC or phone is the thing a handheld user needs most and JukaHub
+			// has no cloud for: croc sends it directly with one short code.
+			ID:      "croc",
+			Name:    "croc",
+			Summary: "Send a ROM, a save or a clip to a PC or phone with a code",
+			Repo:    "schollz/croc",
+			Binary:  "croc",
+			Licence: "MIT",
+			Example: []string{"--version"},
+			Assets: map[string][][]string{
+				"linux/arm64":   {{"linux-arm64", ".tar.gz"}},
+				"linux/amd64":   {{"linux-64bit", ".tar.gz"}},
+				"windows/amd64": {{"windows-64bit", ".zip"}},
+			},
+		},
+		{
+			// The phone side of the same job, without typing anything on the
+			// handheld: qrcp prints a QR the phone's browser uploads to.
+			ID:      "qrcp",
+			Name:    "qrcp",
+			Summary: "Send or receive a file by scanning a QR code with a phone",
+			Repo:    "claudiodangelis/qrcp",
+			Binary:  "qrcp",
+			Licence: "MIT",
+			// qrcp takes a version subcommand, not a --version flag: the
+			// default run must be something the tool actually accepts.
+			Example: []string{"version"},
+			Assets: map[string][][]string{
+				"linux/arm64":   {{"linux_arm64", ".tar.gz"}},
+				"linux/amd64":   {{"linux_amd64", ".tar.gz"}},
+				"windows/amd64": {{"windows_amd64", ".zip"}},
+			},
+		},
+		{
+			// Saves are the one thing on the card that cannot be downloaded
+			// again. kopia keeps encrypted snapshots of them on a cloud, an
+			// SSH host or another folder, with deduplication for a small card.
+			ID:      "kopia",
+			Name:    "kopia",
+			Summary: "Snapshot saves and folders to a cloud, SSH or local repository",
+			Repo:    "kopia/kopia",
+			Binary:  "kopia",
+			Licence: "Apache-2.0",
+			Example: []string{"--version"},
+			Assets: map[string][][]string{
+				"linux/arm64":   {{"linux-arm64", ".tar.gz"}},
+				"linux/amd64":   {{"linux-x64", ".tar.gz"}},
+				"windows/amd64": {{"windows-x64", ".zip"}},
+			},
+		},
+		{
 			ID:      "naabu",
 			Name:    "naabu",
 			Summary: "Scan a host or a LAN range for open TCP ports",
@@ -357,20 +409,28 @@ func toolboxToolsDir() string {
 	return P().ToolsDir()
 }
 
-// toolboxPath is where a tool lives (or would live) on this machine.
-func toolboxPath(t toolboxTool) string {
+// toolboxPathFor is where a tool for goos lives (or would live) in the tools
+// folder. It is separate from toolboxPath so an install can be driven for
+// another build target — the catalog covers linux/arm64 as well as the machine
+// JukaHub is running on — through exactly the same resolve, download, extract
+// and place code.
+func toolboxPathFor(t toolboxTool, goos string) string {
 	dir := toolboxToolsDir()
 	if strings.TrimSpace(dir) == "" {
 		return ""
 	}
-	return filepath.Join(dir, toolboxExeName(t, runtime.GOOS))
+	return filepath.Join(dir, toolboxExeName(t, goos))
 }
 
-// toolboxInstalled reports the installed path for a tool, or "" when missing.
+// toolboxPath is where a tool lives (or would live) on this machine.
+func toolboxPath(t toolboxTool) string {
+	return toolboxPathFor(t, runtime.GOOS)
+}
+
+// toolboxInstalledAt reports p when it holds a non-empty regular file, or "".
 // Only presence and size are inspected: the toolbox never runs a binary to
 // decide whether it is installed.
-func toolboxInstalled(t toolboxTool) string {
-	p := toolboxPath(t)
+func toolboxInstalledAt(p string) string {
 	if p == "" {
 		return ""
 	}
@@ -379,6 +439,11 @@ func toolboxInstalled(t toolboxTool) string {
 		return ""
 	}
 	return p
+}
+
+// toolboxInstalled reports the installed path for a tool, or "" when missing.
+func toolboxInstalled(t toolboxTool) string {
+	return toolboxInstalledAt(toolboxPath(t))
 }
 
 // ── Releases and checksums ───────────────────────────────────────────────
@@ -715,12 +780,21 @@ func toolboxUpdate(id string, config *Config) error {
 	return toolboxInstallTool(id, config, true)
 }
 
-func toolboxInstallTool(id string, config *Config, replace bool) (err error) {
+func toolboxInstallTool(id string, config *Config, replace bool) error {
+	return toolboxInstallTarget(id, runtime.GOOS, runtime.GOARCH, config, replace)
+}
+
+// toolboxInstallTarget is the install pipeline for an explicit build target:
+// resolve the release's asset, download it, verify its published checksum,
+// unpack the binary and place it under the catalog's name. toolboxInstallTool
+// is this for the running platform, so the two can never drift apart.
+func toolboxInstallTarget(id, goos, goarch string, config *Config, replace bool) (err error) {
 	t, ok := toolboxFind(id)
 	if !ok {
 		return fmt.Errorf("unknown tool %q", id)
 	}
-	existing := toolboxInstalled(t)
+	target := toolboxPathFor(t, goos)
+	existing := toolboxInstalledAt(target)
 	if existing != "" && !replace {
 		return nil
 	}
@@ -731,7 +805,7 @@ func toolboxInstallTool(id string, config *Config, replace bool) (err error) {
 	if err := os.MkdirAll(dir, PermDir); err != nil {
 		return fmt.Errorf("cannot create tools directory %s: %w", dir, err)
 	}
-	groups, err := toolboxAssetPatterns(t, runtime.GOOS, runtime.GOARCH)
+	groups, err := toolboxAssetPatterns(t, goos, goarch)
 	if err != nil {
 		return err
 	}
@@ -755,7 +829,7 @@ func toolboxInstallTool(id string, config *Config, replace bool) (err error) {
 	}
 	asset, ok := pickToolAsset(rel.Assets, groups)
 	if !ok {
-		return fmt.Errorf("%s %s has no download for %s/%s", t.Name, rel.Tag, runtime.GOOS, runtime.GOARCH)
+		return fmt.Errorf("%s %s has no download for %s/%s", t.Name, rel.Tag, goos, goarch)
 	}
 	logPatch("[TOOLS] toolbox %s %s -> %s", t.ID, rel.Tag, asset.URL)
 
@@ -780,7 +854,6 @@ func toolboxInstallTool(id string, config *Config, replace bool) (err error) {
 		return fmt.Errorf("%s: %w", t.Name, err)
 	}
 
-	target := toolboxPath(t)
 	if target == "" {
 		return fmt.Errorf("tools directory unavailable (empty path)")
 	}
@@ -802,7 +875,7 @@ func toolboxInstallTool(id string, config *Config, replace bool) (err error) {
 		}
 		staged = filepath.Join(stage, strings.ToLower(base))
 	}
-	if runtime.GOOS != "windows" {
+	if goos != "windows" {
 		if err := os.Chmod(staged, PermExec); err != nil {
 			logPatch("[TOOLS] toolbox %s: chmod failed: %v", t.ID, err)
 		}
@@ -810,7 +883,7 @@ func toolboxInstallTool(id string, config *Config, replace bool) (err error) {
 	if err := toolboxPlace(staged, target, existing != ""); err != nil {
 		return fmt.Errorf("install %s: %w", t.Name, err)
 	}
-	if toolboxInstalled(t) == "" {
+	if toolboxInstalledAt(target) == "" {
 		return fmt.Errorf("%s reported success but %s is missing", t.Name, filepath.Base(target))
 	}
 	toolboxSaveRecord(t.ID, toolboxRecord{

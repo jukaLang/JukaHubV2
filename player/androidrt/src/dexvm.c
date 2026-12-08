@@ -54,7 +54,7 @@
 #define DEX_MAX_FILE  (48u << 20)
 #define DEX_MAX_TOTAL (96u << 20)
 #define DEX_MAX_FILES 32
-#define DEX_MAX_DEPTH 256
+#define DEX_MAX_DEPTH 8192
 
 #define ACC_STATIC       0x0008u
 #define ACC_NATIVE       0x0100u
@@ -167,6 +167,8 @@ static size_t g_execOps;
 /* Per-thread: a game's render thread and the runner's frame pump both enter
  * the interpreter, and the recursion guard must not be shared between them. */
 static __thread int g_depth;
+/* The name of the method running at each depth, for the overflow report. */
+static __thread const struct DexMethod *g_stackName[DEX_MAX_DEPTH];
 
 typedef struct NameEnt {
     char *s;
@@ -810,6 +812,11 @@ static void *localFramePush(void *env) {
     return (void *)(uintptr_t)JFF(env, J_PushLocalFrame, FnPush, env, 24);
 }
 static void *localFramePop(void *env, void *result) { return JFF(env, J_PopLocalFrame, FnPop, env, result); }
+/* The interpreter's own frames keep their references in the enclosing frame
+ * rather than releasing them: a bytecode register holds a raw pointer with no
+ * local reference of its own, so a value created and stored in one call was
+ * being released by the next nested call's PopLocalFrame. */
+static void *localFrameKeep(void *env, void *result) { return apak_jniPopFrameKeep(env, result); }
 static void *jniString(void *env, const char *s) {
     return s ? JFF(env, J_NewStringUTF, FnStr, env, s) : NULL;
 }
@@ -1160,9 +1167,25 @@ static void *newArrayFor(void *env, const char *desc, int32_t len) {
     if (elem == 'L') {
         const char *ec = classNameOf(desc + 1);
         void *cls = jcFind(env, ec);
+        /* A class this runtime does not know is a phantom everywhere else; the
+         * element class of an array carries no behaviour here, so a failed
+         * lookup must not leave its exception pending — that is what turned
+         * `new Foo[n]` into a null array and then into a NullPointerException
+         * on the first read. */
+        if (!cls && excCheck(env)) {
+            excClear(env);
+            cls = jcFind(env, "java/lang/Object");
+        }
         arr = JFF(env, J_NewObjectArray, FnNewObjArr, env, len, cls, NULL);
     } else if (elem == '[') {
-        void *cls = jcFind(env, desc + 1);
+        /* The component is itself an array type ("[[L…;", "[[I"): an array of
+         * arrays. This runtime's class table holds plain classes, so asking for
+         * the component's *class* failed and `new T[n][m]` (GameBoard's
+         * `field = new GameCell[size][size]`) allocated nothing at all — the
+         * app then stored null into its field and read it back as a null array.
+         * The outer level is an object array whose elements are arrays, which
+         * is all length/get/put on it need. */
+        void *cls = jcFind(env, "java/lang/Object");
         arr = JFF(env, J_NewObjectArray, FnNewObjArr, env, len, cls, NULL);
     } else {
         switch (elem) {
@@ -1177,6 +1200,9 @@ static void *newArrayFor(void *env, const char *desc, int32_t len) {
             default: break;
         }
     }
+    if (getenv("ANDROIDPAK_ARRAY_DEBUG") && desc && desc[1] == '[')
+        fprintf(stderr, "[androidrt][array] new %s[%d] -> %p%s\n", desc, len, arr,
+                excCheck(env) ? " (exception pending)" : "");
     return arr;
 }
 
@@ -1282,8 +1308,9 @@ static int invokeDex(Frame *f, void *env, int kind, uint32_t midx, const uint16_
                 /* Name the class and method whose receiver was null; the
                  * bare method name said nothing about the object. */
                 char why[320];
-                snprintf(why, sizeof why, "%s on a null receiver (%s.%s%s)", dm->name,
-                         dm->cls ? dm->cls : "?", dm->name, dm->sig);
+                snprintf(why, sizeof why, "%s on a null receiver (%s.%s%s, called from %s.%s)", dm->name,
+                         dm->cls ? dm->cls : "?", dm->name, dm->sig,
+                         f->m->cls ? f->m->cls : "?", f->m->name);
                 throwNew(env, "java/lang/NullPointerException", why);
             }
             return -1;
@@ -1325,7 +1352,8 @@ static int invokeDex(Frame *f, void *env, int kind, uint32_t midx, const uint16_
         char msg[512];
         snprintf(msg, sizeof msg, "%s.%s%s", dm->cls ? dm->cls : "?", dm->name ? dm->name : "?",
                  dm->sig ? dm->sig : "?");
-        fprintf(stderr, DEX_TAG "no method %s\n", msg);
+        fprintf(stderr, DEX_TAG "no method %s (kind %d, receiver class %s)\n", msg, kind,
+                obj ? apak_jniClassName((const ApakJClass *)jniClassOf(env, obj)) : "-");
         throwNew(env, "java/lang/NoSuchMethodError", msg);
         return -1;
     }
@@ -2301,10 +2329,27 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
         return -1;
     }
     if (g_depth >= DEX_MAX_DEPTH) {
+        /* Name the outer frames: the 16-entry call ring holds only the deepest
+         * calls, and whether a run is 200 sequential property chains or one
+         * chain that re-enters itself is the difference between "nesting is
+         * deep" and "this method recurses forever". */
+        char where[1400];
+        int k, shown = 0;
+        where[0] = '\0';
+        for (k = 0; k < g_depth && shown < 24; k++) {
+            size_t len = strlen(where);
+            if (len + 60 >= sizeof where) break;
+            snprintf(where + len, sizeof where - len, " %s.%s",
+                     g_stackName[k] && g_stackName[k]->owner ? g_stackName[k]->owner->name : "?",
+                     g_stackName[k] ? g_stackName[k]->name : "?");
+            shown++;
+        }
+        fprintf(stderr, DEX_TAG "bytecode recursion at depth %d, outermost frames:%s\n", g_depth, where);
         throwNew(env, "java/lang/StackOverflowError", "bytecode recursion");
         return -1;
     }
     g_depth++;
+    g_stackName[g_depth - 1] = m;
     g_execCalls++;
     /* ANDROIDPAK_TRACE=<substring>: every interpreted method whose class or name
      * contains it, in call order — the one log that shows the order a real APK's
@@ -2316,8 +2361,16 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
             traceTried = 1;
             trace = getenv("ANDROIDPAK_TRACE");
         }
-        if (trace && *trace && ((m->owner && strstr(m->owner->name, trace)) || strstr(m->name, trace)))
-            fprintf(stderr, DEX_TAG "call %s.%s%s\n", m->owner ? m->owner->name : "?", m->name, m->sig);
+        if (trace && *trace && ((m->owner && strstr(m->owner->name, trace)) || strstr(m->name, trace))) {
+            /* The caller is what makes a trace actionable: the method that
+             * ran matters less than the frame that decided to run it. */
+            const DexMethod *caller = g_depth > 1 ? g_stackName[g_depth - 2] : NULL;
+            if (caller)
+                fprintf(stderr, DEX_TAG "call %s.%s%s (from %s.%s)\n", m->owner ? m->owner->name : "?",
+                        m->name, m->sig, caller->owner ? caller->owner->name : "?", caller->name);
+            else
+                fprintf(stderr, DEX_TAG "call %s.%s%s\n", m->owner ? m->owner->name : "?", m->name, m->sig);
+        }
     }
     if (m->ins > m->registers || m->registers > 4096) {
         throwNew(env, "java/lang/VerifyError", "register count");
@@ -2624,6 +2677,9 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 const char *d = dexType(m->file, cu[pc0 + 1]);
                 int32_t len = (int32_t)I32(B);
                 void *a = newArrayFor(env, d, len);
+                if (getenv("ANDROIDPAK_ARRAY_DEBUG") && (!a || (d && d[0] == '[' && d[1] == '[')))
+                    fprintf(stderr, "[androidrt][array] new %s of %d in %s.%s%s -> %s\n",
+                            d ? d : "(no type)", len, m->cls, m->name, m->sig, a ? "a reference" : "null");
                 if (!a && !excCheck(env)) throwNew(env, "java/lang/IllegalArgumentException", "array type");
                 if (excCheck(env)) {
                     int h = handlePending(&f, env);
@@ -2958,6 +3014,10 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     char why[160];
                     snprintf(why, sizeof why, "read of field %s on null", fidx < m->file->nfields &&
                              m->file->fields[fidx].name ? m->file->fields[fidx].name : "?");
+                    if (getenv("ANDROIDPAK_FIELD_DEBUG") && fidx < m->file->nfields)
+                        fprintf(stderr, "[androidrt][field] null read %s.%s in %s.%s%s\n",
+                                m->file->fields[fidx].cls ? m->file->fields[fidx].cls : "?",
+                                m->file->fields[fidx].name, m->cls, m->name, m->sig);
                     throwNew(env, "java/lang/NullPointerException", why);
                     if (handlePending(&f, env) < 0) goto done;
                     break;
@@ -2965,6 +3025,26 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 if (fidx >= m->file->nfields) break;
                 fd = &m->file->fields[fidx];
                 fieldRead(env, o, fd, 0, &v);
+                {   /* PROBE */
+                    const char *pn = getenv("PROBE_FIELD");
+                    if (pn && *pn && fd->name && strcmp(fd->name, pn) == 0)
+                        fprintf(stderr, "PROBE get %s.%s o=%p v=%p (%s)\n", m->cls, fd->name, o,
+                                (void *)(uintptr_t)v.l, v.l ? "ref" : "null");
+                }
+                /* A field declared as an array that reads back null is how a
+                 * "read on a null array" further down starts: name it here,
+                 * once per field, rather than guess at the store. */
+                if (getenv("ANDROIDPAK_FIELD_DEBUG") && fd->type && fd->type[0] == '[' && v.l == NULL) {
+                    static const char *seen[32];
+                    static int nseen;
+                    int i, known = 0;
+                    for (i = 0; i < nseen; i++) if (seen[i] == fd->name) { known = 1; break; }
+                    if (!known && nseen < 32) seen[nseen++] = fd->name;
+                    if (!known)
+                        fprintf(stderr, "[androidrt][field] %s.%s reads back null (declared %s) in %s.%s%s\n",
+                                m->cls ? m->cls : "?", fd->name ? fd->name : "?", fd->type,
+                                m->cls, m->name, m->sig);
+                }
                 switch (op) {
                     case 0x53: SETW(a, (uint64_t)v.j); break;
                     case 0x54: R(a) = (uint64_t)(uintptr_t)v.l; break;
@@ -3004,6 +3084,17 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     default: v.i = (int32_t)R(a); break;
                 }
                 fieldWrite(env, o, fd, 0, &v);
+                {   /* PROBE */
+                    const char *pn = getenv("PROBE_FIELD");
+                    if (pn && *pn && fd->name && strcmp(fd->name, pn) == 0)
+                        fprintf(stderr, "PROBE put %s.%s o=%p v=%p (%s)\n", m->cls, fd->name, o,
+                                (void *)(uintptr_t)v.l, v.l ? "ref" : "null");
+                }
+                if (getenv("ANDROIDPAK_FIELD_DEBUG") && fd->type && fd->type[0] == '[')
+                    fprintf(stderr, "[androidrt][field] store %s.%s <- %p (%s, declared %s) in %s.%s%s\n",
+                            m->cls ? m->cls : "?", fd->name ? fd->name : "?",
+                            (void *)(uintptr_t)v.l, v.l ? "a reference" : "null", fd->type,
+                            m->cls, m->name, m->sig);
                 NEXT(2);
                 break;
             }
@@ -3442,7 +3533,24 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
 bad_register:
     rc = -1;
 done:
-    if (lf) localFramePop(env, (!excCheck(env) && m->ret == 'L') ? out->l : NULL);
+    /* ANDROIDPAK_DEX_TRACE_NAMES=<a,b,...>: the value each named method returned,
+     * which is what a loop that never makes progress hides. */
+    {
+        static const char *names;
+        static int tried;
+        if (!tried) {
+            tried = 1;
+            names = getenv("ANDROIDPAK_DEX_TRACE_NAMES");
+        }
+        if (names && *names && m->name) {
+            char buf[256];
+            snprintf(buf, sizeof buf, ",%s,", m->name);
+            if ((strstr(names, buf) || strncmp(names, m->name, strlen(m->name)) == 0) && !excCheck(env))
+                fprintf(stderr, DEX_TAG "value of %s.%s = %d/%lld%s", m->owner ? m->owner->name : "?", m->name,
+                        (int)out->i, (long long)out->j, "\n");
+        }
+    }
+    if (lf) localFrameKeep(env, (!excCheck(env) && m->ret == 'L') ? out->l : NULL);
     free(r);
     g_depth--;
     return rc;
@@ -3455,17 +3563,25 @@ static void dexTrampoline(ApakJCall *c) {
     void *env = c->env;
     ApakJValue out;
     if (!m) return;
+    /* A method the class table holds without a DEX behind it (a stub created
+     * for a name lookup, or a default method resolved through an interface)
+     * must not be executed: it has no code to run. */
+    if (!m->file || !m->owner) {
+        fprintf(stderr, DEX_TAG "refusing to run a method with no DEX behind it (%s)\n",
+                m->name ? m->name : "?");
+        return;
+    }
     memset(&out, 0, sizeof out);
     localFramePush(env);
     if (execMethod(env, m, c->self, c->args, &out) == 0) {
         if (m->ret == 'L' && out.l) {
-            c->ret.l = localFramePop(env, out.l);
+            c->ret.l = localFrameKeep(env, out.l);
         } else {
-            localFramePop(env, NULL);
+            localFrameKeep(env, NULL);
             c->ret = out;
         }
     } else {
-        localFramePop(env, NULL);
+        localFrameKeep(env, NULL);
     }
 }
 
@@ -3647,14 +3763,21 @@ int apak_dexvmRunCtor(void *jobj, const char *clsName) {
     if (!cls) return -1;
     for (i = 0; i < 3; i++) {
         void *mid;
-        ApakJValue a, r;
+        /* One value per parameter: the two-argument View constructor reads
+         * both (Context and AttributeSet), and a single-slot array made
+         * argsFromA read past its end — the garbage it passed as the
+         * AttributeSet is what corrupted the view tree later on. */
+        ApakJValue a[2], r;
         if (!findMethodOwner(c, "<init>", sigs[i])) continue;
         mid = jniMethod(env, cls, "<init>", sigs[i], 0);
         if (!mid) continue;
-        memset(&a, 0, sizeof a);
+        memset(a, 0, sizeof a);
         memset(&r, 0, sizeof r);
-        if (i < 2) a.l = apak_jniActivity();             /* Context */
-        callJava(env, 1, jobj, cls, mid, 'V', i < 2 ? &a : NULL, &r);
+        if (i < 2) a[0].l = apak_jniActivity();
+        /* A real AttributeSet, as the framework's inflater passes: a view whose
+         * constructor reads the tag it came from must not be handed null. */
+        if (i == 0) a[1].l = apak_jniNewInstance("android/util/AttributeSet");
+        callJava(env, 1, jobj, cls, mid, 'V', i < 2 ? a : NULL, &r);
         if (excCheck(env)) {
             reportPending(env, "a view's constructor");
             return -1;

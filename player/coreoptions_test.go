@@ -5,20 +5,24 @@ package main
 //
 // The ground truth is player/testdata/coreoptions.json, extracted mechanically
 // from the cores the app installs — ARMSX2's pcsx2-libretro/Main.cpp
-// (kCoreVariables, the retro_variable list the core registers) and the
-// Dolphin libretro core's DolphinLibretro/Common/Options.{h,cpp} (option_defs,
-// with the key strings from Options.h) — at the commits the JSON names. The
+// (kCoreVariables, the retro_variable list the core registers), the Dolphin
+// libretro core's DolphinLibretro/Common/Options.{h,cpp} (option_defs, with the
+// key strings from Options.h) and Azahar's citra_libretro/core_settings.cpp
+// (option_definitions, whose keys are "citra_" + the HKeys name) — at the
+// commits the JSON names. The
 // extractor is tools/core-options/extract.py; regenerate with the commands in
 // tools/core-options/README.md after a core update.
 //
 // Three things are checked:
 //
-//  1. Every option the app writes — the speed-level preset tables for both
-//     consoles, the CPU clock and frame-skipping rows, the PS2 cycle skip, the
-//     accurate-timing retry, the GameCube crash fallback and the boost
-//     options — names a key the core declares and a value in that key's own
-//     accepted set. A typo, a wrong case, a renamed value or a value from an
-//     older build fails here.
+//  1. Every option the app writes — the speed-level preset tables for all
+//     three consoles, the CPU clock and frame-skipping rows, the PS2 cycle
+//     skip, the accurate-timing retry, the GameCube crash fallback and the
+//     boost options — names a key the core declares and a value in that key's
+//     own accepted set. A typo, a wrong case, a renamed value or a value from
+//     an older build fails here (Azahar's texture sampling is the one this
+//     check has already caught: the core accepts NearestNeighbor, and its
+//     shown label "Nearest Neighbor" is not a value it matches).
 //  2. Every core-prefixed option literal anywhere in the package's sources is
 //     a declared option (a small, documented list of non-core identifiers is
 //     exempt), so a write path the test does not call cannot slip through.
@@ -55,6 +59,15 @@ type declaredCores struct {
 	Cores map[string]map[string]declaredCoreOption `json:"cores"`
 }
 
+// coreOptionPrefixes are each declared core's key prefix. Azahar is the Citra
+// fork: every option it registers is citra_*, so its table's keys carry that
+// prefix rather than the core's stem.
+var coreOptionPrefixes = map[string]string{
+	"armsx2":  "armsx2",
+	"azahar":  "citra",
+	"dolphin": "dolphin",
+}
+
 // coreDeclarations reads the cores' declarations, as extracted from their own
 // sources at the commits the file names.
 func coreDeclarations(t *testing.T) map[string]declaredCoreOption {
@@ -68,8 +81,8 @@ func coreDeclarations(t *testing.T) map[string]declaredCoreOption {
 		t.Fatalf("testdata/coreoptions.json is not the extractor's output: %v", err)
 	}
 	// The file is only ground truth if it was extracted from pinned sources and
-	// covers both cores' whole tables.
-	for _, core := range []string{"armsx2", "dolphin"} {
+	// covers every core's whole table.
+	for core := range coreOptionPrefixes {
 		src, ok := parsed.GeneratedFrom[core]
 		if !ok || len(src.Commit) != 40 {
 			t.Errorf("testdata/coreoptions.json does not name a pinned %s commit; regenerate it", core)
@@ -81,7 +94,7 @@ func coreDeclarations(t *testing.T) map[string]declaredCoreOption {
 	flat := map[string]declaredCoreOption{}
 	for core, opts := range parsed.Cores {
 		for key, opt := range opts {
-			if !strings.HasPrefix(key, core+"_") {
+			if prefix, ok := coreOptionPrefixes[core]; !ok || !strings.HasPrefix(key, prefix+"_") {
 				t.Errorf("declared %s option %q does not carry its core's prefix", core, key)
 			}
 			if len(opt.Values) == 0 {
@@ -119,8 +132,8 @@ func TestDolphinDeclarationsCarryTheAarch64JIT(t *testing.T) {
 }
 
 func coreOfOption(key string) string {
-	for _, core := range []string{"armsx2", "dolphin"} {
-		if strings.HasPrefix(key, core+"_") {
+	for core, prefix := range coreOptionPrefixes {
+		if strings.HasPrefix(key, prefix+"_") {
 			return core
 		}
 	}
@@ -328,7 +341,7 @@ var nonCoreLiterals = map[string]string{
 // writer this test does not call cannot write an unknown key.
 func TestEveryCoreOptionLiteralIsDeclared(t *testing.T) {
 	declared := coreDeclarations(t)
-	literal := regexp.MustCompile(`"(armsx2_[a-z0-9_]+|dolphin_[a-z0-9_]+)"`)
+	literal := regexp.MustCompile(`"(armsx2_[a-z0-9_]+|dolphin_[a-z0-9_]+|citra_[a-z0-9_]+)"`)
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatalf("cannot list the package: %v", err)
@@ -370,14 +383,9 @@ var perfOption = regexp.MustCompile(`cycle|skip|thread|vu|disc|scale|resolution|
 // alone on purpose, each with the reason. The check below fails on a lever that
 // is neither written nor here, so a new core option is a decision.
 var intentionallyNotWritten = map[string]string{
-	"armsx2_upscale":                "the internal resolution stays at the core's 1x: a picture choice, and 1x is already the cheapest",
-	"armsx2_anisotropic_filtering":  "0 by default; a texture-quality choice, not frames",
-	"armsx2_fxaa":                   "off by default; a picture choice",
-	"armsx2_sw_threads":             "software renderer only, and the app selects a hardware renderer",
-	"armsx2_no_interlacing_patches": "off by default; a sharpness patch that can change how a game draws",
-
-	"armsx2_mtvu":                        "on by default (the core's own), so leaving it alone is the fast answer",
-	"armsx2_instant_vu1":                 "on by default (the core's own), so leaving it alone is the fast answer",
+	"armsx2_upscale":                     "the internal resolution stays at the core's 1x: a picture choice, and 1x is already the cheapest",
+	"armsx2_anisotropic_filtering":       "0 by default; a texture-quality choice, not frames",
+	"armsx2_fxaa":                        "off by default; a picture choice",
 	"dolphin_emulation_speed":            "the core's 0.0 (unlimited) is its own default and the fastest answer",
 	"dolphin_main_load_game_into_memory": "needs the disc image to fit in RAM; on a 1 GB handheld it fails for the games this matters for",
 	"dolphin_widescreen_hack":            "a picture choice, not frames",
@@ -398,6 +406,17 @@ var intentionallyNotWritten = map[string]string{
 	// Not performance options at all.
 	"dolphin_log_memmap_enabled":      "a logging switch, not a performance option",
 	"dolphin_supports_copy_sub_image": "a frontend capability flag, not a setting the app can write",
+	// Azahar's picture options. Native resolution is already the core's
+	// default (citra_resolution_factor "1"), the texture filter is a
+	// preset's look, and custom/dumped textures and the disk shader cache
+	// are not frames levers on this chip: the shader cache is a start-up
+	// saving the app cannot rely on with a hand-installed core whose cache
+	// folder the card may not be able to write.
+	"citra_resolution_factor":     "1x (the core's Native default) is already the cheapest picture; the app does not raise it",
+	"citra_texture_filter":        "a filter preset changes the look and costs work; the app leaves the core's none",
+	"citra_custom_textures":       "off by default; custom textures would only add work",
+	"citra_dump_textures":         "off by default; dumping textures is a debugging job, not frames",
+	"citra_use_disk_shader_cache": "a start-up saving, not a frame lever, and a hand-installed core may not have a writable cache folder",
 }
 
 // TestPerformanceLeversAreDecided is the inverse check: every declared

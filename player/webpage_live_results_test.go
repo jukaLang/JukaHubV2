@@ -8,7 +8,10 @@ import (
 	"testing"
 )
 
-func TestZZProbeLiveResultLinks(t *testing.T) {
+// TestBrowserLiveResultLinks fetches two real search-result pages over the
+// network and checks the reader parses their links. It is an integration test:
+// a failed fetch is logged and skipped, so the suite does not fail offline.
+func TestBrowserLiveResultLinks(t *testing.T) {
 	legibleTestInitFonts(t)
 	addresses := []string{
 		"https://lite.duckduckgo.com/lite/?q=trimui+smart+pro",

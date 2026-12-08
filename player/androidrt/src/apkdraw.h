@@ -49,4 +49,9 @@ void apak_drawClose(ApakDraw *d);
  * or to report the attribute as not drawn. */
 int apak_drawPathSupported(const char *path);
 
+/* True when the drawable resource `id` is a <vector> (a compiled XML whose root
+ * is <vector>): the runtime hands those out as a drawable object rather than a
+ * flat Bitmap. */
+int apak_drawIsVector(ApakRes *res, ApakZip *zip, uint32_t id);
+
 #endif /* ANDROIDRT_APKDRAW_H */

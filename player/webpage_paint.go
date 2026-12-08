@@ -10,8 +10,11 @@ package main
 //     placeholders no longer hide the real shadow behind them;
 //   * transform: translate()/translateX()/translateY()/translate3d() is read
 //     for absolutely and fixed positioned boxes, whose `left: 50%;
-//     transform: translate(-50%, -50%)` centring otherwise lands half a box
-//     off. Rotation, scaling and skewing stay ignored so text stays upright.
+//     transform(-50%, -50%)` centring otherwise lands half a box off. The rest
+//     of a 2D transform list — rotate(), scale(), skew() and matrix() — is
+//     parsed into the matrix a layer is composited through (webTransformMatrix,
+//     drawWebAffineLayer), so a rotated or scaled box paints its true
+//     footprint while its flow geometry stays where layout put it.
 
 import (
 	"math"
@@ -584,4 +587,283 @@ func webInsetPercents(value string) [4]float64 {
 		out = [4]float64{webInsetPercent(fields[0]), webInsetPercent(fields[1]), webInsetPercent(fields[2]), webInsetPercent(fields[3])}
 	}
 	return out
+}
+
+// webMaxTransformTexPx bounds the side of the offscreen surface a rotated or
+// scaled layer is composited from: a transform that big covers the screen
+// anyway, and the reader has a fixed memory budget.
+const webMaxTransformTexPx = 2048
+
+// webTransformIdentity is the matrix a transform list starts from.
+var webTransformIdentity = [6]float64{1, 0, 0, 1, 0, 0}
+
+// webMatrixMul composes two 2D affine matrices the way CSS composes a
+// transform list: m·n means n is applied to the element first, then m.
+func webMatrixMul(m, n [6]float64) [6]float64 {
+	return [6]float64{
+		m[0]*n[0] + m[2]*n[1],
+		m[1]*n[0] + m[3]*n[1],
+		m[0]*n[2] + m[2]*n[3],
+		m[1]*n[2] + m[3]*n[3],
+		m[0]*n[4] + m[2]*n[5] + m[4],
+		m[1]*n[4] + m[3]*n[5] + m[5],
+	}
+}
+
+// webMatrixLinear reports whether a matrix does more than move a box: it
+// rotates, scales or skews it, which a translate() cannot express.
+func webMatrixLinear(m [6]float64) bool {
+	const eps = 1e-6
+	return math.Abs(m[0]-1) > eps || math.Abs(m[3]-1) > eps ||
+		math.Abs(m[1]) > eps || math.Abs(m[2]) > eps
+}
+
+// webTransformMatrix reads a CSS transform list — rotate(), scale(),
+// skew()/skewX()/skewY(), matrix(), and the translate() family, which layout
+// already moves the box by — into the 2D affine matrix of its linear part, in
+// list order. ok is false when the list holds no usable function at all.
+func webTransformMatrix(value string, fontPx float64) (m [6]float64, ok bool) {
+	v := strings.ToLower(strings.TrimSpace(value))
+	if v == "" || v == "none" {
+		return webTransformIdentity, false
+	}
+	m = webTransformIdentity
+	seen := false
+	for _, fn := range webCSSSpaceFields(v) {
+		open := strings.IndexByte(fn, '(')
+		if open <= 0 || !strings.HasSuffix(fn, ")") {
+			continue
+		}
+		name := strings.TrimSpace(fn[:open])
+		args := webSplitTopLevel(fn[open+1:len(fn)-1], ',')
+		num := func(i int) (float64, bool) {
+			if i >= len(args) {
+				return 0, false
+			}
+			return webTransformAngleOrNumber(args[i], fontPx)
+		}
+		var step [6]float64
+		valid := true
+		switch name {
+		case "translate", "translatex", "translatey", "translate3d", "translatez":
+			// Layout moves the box for these (HasTranslate); the matrix keeps
+			// only what a box cannot express. A translate written inside a
+			// matrix() still lands in e and f below.
+			continue
+		case "rotate", "rotatez":
+			ang, ok := num(0)
+			if !ok {
+				valid = false
+				break
+			}
+			cos, sin := math.Cos(ang), math.Sin(ang)
+			step = [6]float64{cos, sin, -sin, cos, 0, 0}
+		case "scale":
+			sx, okX := num(0)
+			sy, okY := num(1)
+			if !okX {
+				valid = false
+				break
+			}
+			if !okY {
+				sy = sx
+			}
+			step = [6]float64{sx, 0, 0, sy, 0, 0}
+		case "scalex", "scaley":
+			s, okS := num(0)
+			if !okS {
+				valid = false
+				break
+			}
+			step = [6]float64{s, 0, 0, 1, 0, 0}
+			if name == "scaley" {
+				step = [6]float64{1, 0, 0, s, 0, 0}
+			}
+		case "skew":
+			ax, okX := num(0)
+			ay, _ := num(1)
+			if !okX {
+				valid = false
+				break
+			}
+			step = [6]float64{1, math.Tan(ay), math.Tan(ax), 1, 0, 0}
+		case "skewx", "skewy":
+			a, okA := num(0)
+			if !okA {
+				valid = false
+				break
+			}
+			step = [6]float64{1, 0, math.Tan(a), 1, 0, 0}
+			if name == "skewy" {
+				step = [6]float64{1, math.Tan(a), 0, 1, 0, 0}
+			}
+		case "matrix":
+			if len(args) < 6 {
+				valid = false
+				break
+			}
+			for i := 0; i < 6; i++ {
+				f, okF := webTransformNumber(args[i])
+				if !okF {
+					valid = false
+					break
+				}
+				step[i] = f
+			}
+		default:
+			// perspective(), rotate3d(), translateZ() and the rest have no 2D
+			// footprint here.
+			continue
+		}
+		if !valid {
+			continue
+		}
+		m = webMatrixMul(m, step)
+		seen = true
+	}
+	return m, seen
+}
+
+// webTransformOriginValue reads transform-origin: one or two keywords, lengths
+// or percentages, or the three/four-value keyword-plus-offset form
+// (`left 10px top`, `right 20px bottom 5px`). It returns the origin as
+// fractions of the element's border box plus CSS px offsets, which
+// webLayerOrigin resolves against the box. ok is false for a value the reader
+// cannot place, which leaves CSS's 50% 50% in effect.
+func webTransformOriginValue(value string, fontPx float64) (xPct, yPct, xPx, yPx float64, ok bool) {
+	fields := webCSSSpaceFields(strings.ToLower(strings.TrimSpace(value)))
+	if len(fields) == 0 || len(fields) > 4 {
+		return 0, 0, 0, 0, false
+	}
+	switch fields[0] {
+	case "inherit", "initial", "unset", "revert", "revert-layer", "auto", "none":
+		return 0, 0, 0, 0, false
+	}
+	// axis is 1 for a horizontal keyword, 2 for a vertical one and 0 for a
+	// length, a percentage or `center`, which name either axis. sign is -1 for
+	// `right` and `bottom`: an offset after one of those is measured inward
+	// from that edge, so `right 20%` is 80%.
+	type originPart struct {
+		axis    int
+		sign    float64
+		pct, px float64
+	}
+	read := func(f string) (originPart, bool) {
+		switch f {
+		case "left":
+			return originPart{axis: 1, sign: 1, pct: 0}, true
+		case "right":
+			return originPart{axis: 1, sign: -1, pct: 1}, true
+		case "top":
+			return originPart{axis: 2, sign: 1, pct: 0}, true
+		case "bottom":
+			return originPart{axis: 2, sign: -1, pct: 1}, true
+		case "center":
+			return originPart{sign: 1, pct: 0.5}, true
+		}
+		px, pct, valid := webTranslateLength(f, fontPx)
+		if !valid {
+			return originPart{}, false
+		}
+		return originPart{sign: 1, pct: pct / 100, px: px}, true
+	}
+	if len(fields) <= 2 {
+		first, okFirst := read(fields[0])
+		if !okFirst {
+			return 0, 0, 0, 0, false
+		}
+		if len(fields) == 1 {
+			// One value names x, or y when it is a vertical keyword; the other
+			// axis stays at the middle.
+			if first.axis == 2 {
+				return 0.5, first.pct, 0, first.px, true
+			}
+			return first.pct, 0.5, first.px, 0, true
+		}
+		second, okSecond := read(fields[1])
+		if !okSecond {
+			return 0, 0, 0, 0, false
+		}
+		// A vertical keyword may come first (`top left`), and two keywords of
+		// one axis (`left right`) name no point.
+		if first.axis == 2 && second.axis != 2 {
+			first, second = second, first
+		}
+		if first.axis != 0 && first.axis == second.axis {
+			return 0, 0, 0, 0, false
+		}
+		return first.pct, second.pct, first.px, second.px, true
+	}
+	// Three or four values: a keyword and an offset per axis.
+	var xPart, yPart originPart
+	var haveX, haveY bool
+	for i := 0; i < len(fields); {
+		part, valid := read(fields[i])
+		if !valid {
+			return 0, 0, 0, 0, false
+		}
+		i++
+		if i < len(fields) && part.axis != 0 {
+			if offPct, offPx, valid := webTransformOriginOffset(fields[i], fontPx); valid {
+				part.pct, part.px = part.pct+part.sign*offPct, part.px+part.sign*offPx
+				i++
+			}
+		}
+		if part.axis == 2 {
+			if haveY {
+				return 0, 0, 0, 0, false
+			}
+			yPart, haveY = part, true
+			continue
+		}
+		if haveX {
+			return 0, 0, 0, 0, false
+		}
+		xPart, haveX = part, true
+	}
+	if !haveX || !haveY {
+		return 0, 0, 0, 0, false
+	}
+	return xPart.pct, yPart.pct, xPart.px, yPart.px, true
+}
+
+// webTransformOriginOffset reads one offset of the three/four-value
+// transform-origin grammar: a length or percentage added to the keyword before
+// it.
+func webTransformOriginOffset(value string, fontPx float64) (pct, px float64, ok bool) {
+	px, pct, valid := webTranslateLength(value, fontPx)
+	if !valid {
+		return 0, 0, false
+	}
+	return pct / 100, px, true
+}
+
+// webTransformNumber reads a bare number (a matrix() argument).
+func webTransformNumber(value string) (float64, bool) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return f, true
+}
+
+// webTransformAngleOrNumber reads a rotate()/skew() angle or a scale() factor:
+// `30deg`, `0.5turn`, `100grad`, `1.2rad`, or a plain number.
+func webTransformAngleOrNumber(value string, fontPx float64) (float64, bool) {
+	a := strings.TrimSpace(value)
+	lower := strings.ToLower(a)
+	switch {
+	case strings.HasSuffix(lower, "deg"):
+		f, ok := webTransformNumber(lower[:len(lower)-3])
+		return f * math.Pi / 180, ok
+	case strings.HasSuffix(lower, "grad"):
+		f, ok := webTransformNumber(lower[:len(lower)-4])
+		return f * math.Pi / 200, ok
+	case strings.HasSuffix(lower, "turn"):
+		f, ok := webTransformNumber(lower[:len(lower)-4])
+		return f * 2 * math.Pi, ok
+	case strings.HasSuffix(lower, "rad"):
+		return webTransformNumber(lower[:len(lower)-3])
+	}
+	return webTransformNumber(a)
 }

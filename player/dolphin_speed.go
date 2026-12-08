@@ -40,7 +40,10 @@ package main
 //	         reads fast-forwarded ("Speed Up Disc Transfer": a load or a
 //	         streamed texture no longer waits on the drive's real speed), the
 //	         finished frame handed over the moment it is drawn ("Rush Frame
-//	         Presentation": no wait for the presentation thread's slot), EFB
+//	         Presentation": no wait for the presentation thread's slot) and to
+//	         the display the moment the GPU finishes it ("Early Presentation":
+//	         no wait for the next presentation slot, which on a half-second
+//	         frame is a slot the next frame could already be using), EFB
 //	         format changes no longer emulated (one format check per draw
 //	         fewer; an effect that switches format mid-frame draws with the
 //	         last one), fog
@@ -400,6 +403,14 @@ var dolphinSpeedFastestOpts = []dolphinSpeedOpt{
 	// player's choice (format-change emulation for an effect that needs it)
 	// and stays; listing "enabled" as a default used to turn that off.
 	{Key: "dolphin_efb_emulate_format_changes", Value: "disabled", Defaults: []string{"disabled"}},
+	// Early Presentation: hand the finished frame to the display as soon as
+	// the GPU signals it instead of holding it for the video interface's next
+	// presentation slot. A frame this chip takes half a second over would
+	// otherwise wait for a slot, and the wait is time the next frame could
+	// already be drawing in. Dolphin's own default is off. The picture can
+	// tear or arrive a frame early; a game that reads its own output is what
+	// Immediate XFB above already trades, and nothing here can crash a game.
+	{Key: "dolphin_early_presentation", Value: "enabled", Defaults: []string{"disabled"}},
 	// Half-clock (0.50) was removed from Fastest: it breaks timing-sensitive
 	// games (Luigi's Mansion stalls at the Nintendo logo, boot sequences that
 	// count emulated CPU cycles never advance). A game with cycles to spare can

@@ -408,6 +408,20 @@ func fwUpdateDetail(*Config) string {
 	if len(images) > 0 {
 		return "Update file found, not ready yet · open to see why"
 	}
+	// Nothing on the card: a release this model can take is the useful second
+	// line, since fetching it is one press.
+	if rel, ok, checked := fwCachedRelease(d); checked {
+		if _, _, offered := fwOfferDownload(d, rel, ok, checked, fwStockVersion()); offered {
+			version := rel.Tag
+			if version == "" {
+				version = rel.Name
+			}
+			if version != "" && fwVersionNewer(rel.Tag, fwStockVersion()) {
+				return "TrimUI's " + version + " is newer · open to download it"
+			}
+			return "TrimUI's " + setOr(version, "newest release") + " can be downloaded here"
+		}
+	}
 	return "TrimUI's own system under JukaHub · how to update it"
 }
 
@@ -433,17 +447,34 @@ func fwUpdateOpen(c *Config) {
 		images := fwScanCard(root)
 		fwStoreScan(images)
 		fsType := fsTypeFor(readMounts(), root)
-		tbxPost(func() { fwOpenSheet(c, d, images, fsType) })
+		// The release lookup is cached and refreshed in the background, so
+		// opening the sheet never waits on GitHub.
+		rel, ok, checked := fwCachedRelease(d)
+		tbxPost(func() { fwOpenSheet(c, d, images, fsType, rel, ok, checked) })
 	}()
 }
 
 // fwOpenSheet shows the sheet for a fresh look at the card. Main thread.
-func fwOpenSheet(c *Config, d DeviceModel, images []fwImage, fsType string) {
+func fwOpenSheet(c *Config, d DeviceModel, images []fwImage, fsType string, rel fwRelease, relOK, relChecked bool) {
+	tbxOpenSheet(c, fwSheetSpecFor(c, d, images, fsType, rel, relOK, relChecked))
+}
+
+// fwSheetSpecFor builds the sheet the row opens. It is separate from the open
+// so a test can read the buttons and text without a renderer — the update's
+// offer, and "Not now" beside it, are what a user meets before anything is
+// downloaded. rel is the cached release lookup (ok when it answered, checked
+// once it has been asked at all).
+func fwSheetSpecFor(c *Config, d DeviceModel, images []fwImage, fsType string, rel fwRelease, relOK, relChecked bool) tbxSheetSpec {
+	label, offerNote, offered := fwOfferDownload(d, rel, relOK, relChecked, fwStockVersion())
+	body := fwSheetBody(d, images, fsType, getBatteryPercent(), getBatteryCharging())
+	if offerNote != "" {
+		body = strings.TrimRight(body, "\n") + "\n\n## JukaHub can fetch it\n• " + offerNote
+	}
 	spec := tbxSheetSpec{
 		title:    "Stock firmware",
 		subtitle: deviceDisplayName(d) + " · JukaHub never flashes anything itself",
 		icon:     "chip",
-		body:     fwSheetBody(d, images, fsType, getBatteryPercent(), getBatteryCharging()),
+		body:     body,
 		tall:     true,
 	}
 	if page := fwReleasePage(d); page != "" && len(images) == 0 {
@@ -451,12 +482,25 @@ func fwOpenSheet(c *Config, d DeviceModel, images []fwImage, fsType string) {
 		spec.qrLabel = "TrimUI's firmware downloads"
 	}
 	var atRoot []fwImage
+	ready := false
 	for _, img := range images {
 		if img.Place == fwAtRoot {
 			atRoot = append(atRoot, img)
 		}
 	}
-	spec.buttons = []tbxSheetButton{{label: "Close", primary: true}}
+	if _, ok := fwReady(images, d); ok {
+		ready = true
+	}
+	// The update is offered, never forced: the second button closes the sheet,
+	// and nothing is downloaded until the first one is pressed.
+	if offered && !ready {
+		spec.buttons = []tbxSheetButton{
+			{label: label, primary: true, run: func() { fwDownloadStart(c, d) }},
+			{label: "Not now"},
+		}
+	} else {
+		spec.buttons = []tbxSheetButton{{label: "Close", primary: true}}
+	}
 	if len(atRoot) > 0 {
 		label := "Delete the update file"
 		if len(atRoot) > 1 {
@@ -464,7 +508,7 @@ func fwOpenSheet(c *Config, d DeviceModel, images []fwImage, fsType string) {
 		}
 		spec.buttons = append(spec.buttons, tbxSheetButton{label: label, run: func() { fwConfirmDelete(c, atRoot) }})
 	}
-	tbxOpenSheet(c, spec)
+	return spec
 }
 
 // fwNativeBody explains why the JukaHub OS image has no stock update.
@@ -495,7 +539,7 @@ func fwSheetBody(d DeviceModel, images []fwImage, fsType string, battery int, ch
 		if fwReleasePage(d) != "" {
 			b.WriteString(" (the code below)")
 		}
-		b.WriteString(", unpack it and copy " + setOr(fwExpectedName(d), "its .awimg file") + " to the card's root, then open this again.\n")
+		b.WriteString(", unpack it and copy " + setOr(fwExpectedName(d), "its .awimg file") + " to the card's root, then open this again — or press Download and JukaHub does those steps for you.\n")
 	}
 	for _, img := range images {
 		b.WriteString("• " + fwImageLine(img, d) + "\n")

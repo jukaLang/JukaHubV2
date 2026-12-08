@@ -411,6 +411,17 @@ gap, not a silent promise.
   by its `top`/`bottom` (normalize.css and Bootstrap draw `<sup>` that way).
   Inline descendants move with the box, so the link inside a footnote
   `<sup>` is raised too.
+- `transform-origin`: the point a rotation, scale or skew turns about, as
+  `left`/`center`/`right`/`top`/`bottom`, percentages or lengths (one or two
+  values, and the three/four-value keyword-plus-offset form — `left 10px top`,
+  `right 20% bottom 5px`), with the `-webkit-` spelling. The individual
+  `rotate` and `scale` properties turn about the same point, and the offscreen
+  surface a transformed layer is composited from grows to cover that footprint.
+  Percentages resolve against the box's painted area — the union of its
+  background, gradient and image tiles and its border edges, so a tiled
+  background still measures the whole box — and fall back to the layer's
+  extent when the box paints nothing of its own. `transform-box` and
+  three-dimensional origins are not modelled.
 - `font-family` chooses between three faces: the UI face; a monospace face
   for `monospace`, `ui-monospace`, the common code families (Menlo, Consolas,
   Courier New, Fira Code, JetBrains Mono, …) and `<pre>`, `<code>`, `<kbd>`,
@@ -647,7 +658,7 @@ mistaken for working CSS.
 | `position: fixed` too big to pin, and boxes covering the screen | A fixed box taller than the view, or most of it across most of the width (a drawer, a consent panel), scrolls with the page (one on the bottom edge after its last line). A fixed box, or an absolute one with no positioned ancestor (a positioned `<html>`/`<body>` counts as none), that covers the whole screen (`inset: 0`, or most of the viewport both ways: a modal backdrop, a cookie wall) keeps its child blocks in the flow, since the reader cannot press its close button; only its own text is a layer. A positioned box inside another (a close button at a dialog's corner, a badge on a positioned card, a dropdown under a fixed header), up to four deep, is a layer of its own placed against the boxes of the layer it sits in and painted over it; a fixed box inside a layer moves with that layer. |
 | Effects of `isolation`, `filter`, `backdrop-filter`, `will-change`, `contain`, `mix-blend-mode`, `perspective`, `clip-path`, masks | They make stacking contexts (z-index nests inside them) and, for a transform or individual `translate`/`rotate`/`scale`, a filter, perspective, `contain` or `content-visibility`, the containing block of the positioned boxes inside them, but are not drawn: no blur, clip shape or mask. `mix-blend-mode: multiply` is drawn (MOD blend) on backgrounds, boxes, images and positioned layers; other blend modes are not. A relatively positioned element is painted over a layer only where it overlaps one; its floats and its play cards are painted with it, inside its own stacking context. |
 | `text-shadow` blur; `box-shadow` bands | Every visible box-shadow layer is painted, outer and inset, up to four of each, the first on top. An inset shadow is drawn as edge bands, so its corners follow the box radius rather than the hole's, and a layer offset or spread wider than the box fills it. A text shadow's blur only lowers its alpha. |
-| `transform` (except `translate`), the individual `rotate`/`scale`, `transition`, `animation`, `filter`, `clip-path` | Accepted or skipped; rotate, scale and skew are not drawn, so content stays upright (a transformed box is still a stacking context). A translated box in the flow is painted moved and keeps its place in the flow; the individual `translate` property is read like `translate()`. |
+| `transform` outside the 2D plane, `transform-box`, `transition`, `animation`, `filter`, `clip-path` | A 2D `translate`, `rotate`, `scale`, `skew` or `matrix` list, and the individual `translate`/`rotate`/`scale` properties, are drawn: translation moves the box and keeps its place in the flow, the other functions composite the layer's pixels about `transform-origin` without moving layout (a transformed box is a stacking context). `transform-box`, 3D origins, `transition`, `animation`, `filter` and `clip-path` are accepted but not drawn; an animation that holds its end state is drawn in that state. |
 | SVG `<text>`, `<image>`, filters, masks, clip paths, patterns, markers, dashes and `<foreignObject>`; external `<use href="sprite.svg#icon">` | Skipped; the rest of the drawing renders. |
 | non-rectangular `grid-template-areas` matrices | Accepted; named areas use the bounding box of their cells. |
 | Table row groups (`thead`/`tbody`/`tfoot`) as separate layout boxes; borders/backgrounds on `colgroup`/`col` | Rows share one table grid; column width and span are applied, but column-level borders/backgrounds are not painted. |

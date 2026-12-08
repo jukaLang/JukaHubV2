@@ -132,8 +132,25 @@ import (
 	"sort"
 	"strings"
 
+	"unsafe"
+
 	"github.com/veandco/go-sdl2/sdl"
 )
+
+// The mix-blend-mode values the layer compositor paints (webStyle.BlendMode).
+// Any other value parses as normal, which is how it composited before there was
+// a blend at all.
+const (
+	webBlendNormal = iota
+	webBlendMultiply
+	webBlendScreen
+	webBlendDifference
+)
+
+// webBlendSuppressed is set while a layer is painted into its own surface for a
+// mix-blend-mode: the fills inside it keep their own colour, and the blend is
+// applied once, to the whole layer, against the backdrop (webBlendLayerPaint).
+var webBlendSuppressed bool
 
 // Where a layer goes in the paint order (webFloat.Phase).
 
@@ -436,11 +453,69 @@ func (k webStackKey) hasPrefix(prefix webStackKey) bool {
 
 }
 
+// webLayerTranslate is the offset a layer's transform moves it by.
+
+func webLayerTranslate(st webStyle, scale float64, w, h int32) (int32, int32) {
+
+	if !st.HasTranslate {
+
+		return 0, 0
+
+	}
+
+	dx := int32(math.Round(st.TranslateX*scale + st.TranslatePctX*float64(w)/100))
+
+	dy := int32(math.Round(st.TranslateY*scale + st.TranslatePctY*float64(h)/100))
+
+	return dx, dy
+
+}
+
+// webShiftFlowGroupRoot moves the root box's own surface back by the transform
+
+// a flow group is painted with: its text rows are already in the layer's own
+
+// coordinates, and the surface has to start with them.
+
+func webShiftFlowGroupPaints(bgs []webBackgroundPaint, rects []webRect, rootBox int, dx, dy int32) {
+
+	if dx == 0 && dy == 0 {
+
+		return
+
+	}
+
+	for i := range bgs {
+
+		if bgs[i].BoxID == rootBox {
+
+			bgs[i].Rect.X -= dx
+
+			bgs[i].Rect.Y -= dy
+
+		}
+
+	}
+
+	for i := range rects {
+
+		if rects[i].BoxID == rootBox {
+
+			rects[i].Rect.X -= dx
+
+			rects[i].Rect.Y -= dy
+
+		}
+
+	}
+
+}
+
 // webLayerPhaseFor picks a positioned layer's paint pass from its key and its
 
 // own z-index.
 
-func webLayerPhaseFor(key webStackKey, z int) uint8 {
+func webLayerPhaseFor(key webStackKey, z int, flow bool) uint8 {
 
 	switch {
 
@@ -453,6 +528,16 @@ func webLayerPhaseFor(key webStackKey, z int) uint8 {
 		return webLayerUnderText
 
 	}
+
+	// A stacking context made by a property rather than positioning — a
+
+	// transform, a filter, isolation, will-change, contain, a translucent
+
+	// group — is painted whole, as CSS paints a z-index: 0 layer: after the
+
+	// flow's backgrounds, floats and every line of text, and before the
+
+	// positioned layers with a positive z-index.
 
 	return webLayerAbove
 
@@ -496,6 +581,97 @@ type webLayerInfo struct {
 	parent int
 
 	depth int
+
+	// flow marks a layer that is not positioned at all: a stacking context
+
+	// the page created with a transform, a filter, isolation, will-change,
+
+	// contain or opacity. It is laid out where the flow put it and painted
+
+	// whole in the flow's pass, as CSS paints a z-index: 0 layer.
+
+	flow bool
+
+	// inlineDetached marks a flow layer whose subtree held an absolutely or
+	// fixed positioned inline element (a badge written as a span). The
+	// group's own sub-layout lays such an element out as flow content, so the
+	// group is not made at all: webGroupFlowOnly puts its blocks back in the
+	// page's flow, which places them the way the page always did.
+
+	inlineDetached bool
+}
+
+// noteInlineInGroup marks a group layer that is about to lay out an absolutely
+// or fixed positioned inline element as an ordinary run: the group's own
+// sub-layout would turn it into flow content and drag the words after it down,
+// so webGroupFlowOnly leaves that subtree in the page's flow instead.
+
+func (p *webParser) noteInlineInGroup(st *webStyle) {
+
+	if p == nil || st == nil {
+
+		return
+
+	}
+
+	if st.Position != webPositionAbsolute && st.Position != webPositionFixed {
+
+		return
+
+	}
+
+	if open := p.openLayerIn(len(p.stack)); open > 0 && open <= len(p.doc.Layers) {
+
+		if info := &p.doc.Layers[open-1]; info.flow {
+
+			info.inlineDetached = true
+
+		}
+
+	}
+
+}
+
+// webGroupFlowOnly undoes a group layer whose subtree holds an absolutely or
+// fixed positioned inline element (webLayerInfo.inlineDetached). The layer's own
+// blocks go back to the page's flow, so that subtree keeps the layout it has
+// always had — the inline badge on its line, the text after it unmoved — instead
+// of the group's sub-layout turning the badge into flow content.
+
+func webGroupFlowOnly(doc *webDocument) {
+
+	if doc == nil {
+
+		return
+
+	}
+
+	for i := range doc.Layers {
+
+		info := &doc.Layers[i]
+
+		if !info.flow || !info.inlineDetached {
+
+			continue
+
+		}
+
+		info.flow = false
+
+		layer := i + 1
+
+		for bi := range doc.Blocks {
+
+			if doc.Blocks[bi].Layer == layer {
+
+				doc.Blocks[bi].Layer = 0
+
+			}
+
+		}
+
+	}
+
 }
 
 // webLayerGroup is the blocks of one layer, in document order. layer is 0 for
@@ -822,6 +998,130 @@ func (p *webParser) wantsLayer(style *webStyle) bool {
 
 }
 
+// wantsGroupLayer reports a flow element that starts a stacking context the
+
+// reader paints as one unit: a transform, a filter, isolation, will-change,
+
+// contain or a translucent group. Kind and depth are the frame being pushed.
+
+// The element keeps its place in the flow; what changes is that everything in
+
+// it — its own text, its negative layers, its badges — paints together.
+
+func (p *webParser) wantsGroupLayer(style *webStyle, kind string, depth int) bool {
+
+	if style == nil || kind != "block" && kind != "list" {
+
+		return false
+
+	}
+
+	if style.Position == webPositionAbsolute || style.Position == webPositionFixed || style.Sticky {
+
+		return false
+
+	}
+
+	// A relatively positioned element is lifted into the positioned pass by
+
+	// webLiftPositioned, which owns its words and pictures; taking it as a
+
+	// group as well would move its content out of the flow twice.
+
+	if style.Position != webPositionStatic {
+
+		return false
+
+	}
+
+	// Grouping needs the page's own surface behind it: a translucent group is
+	// faded element by element here, and a blended one takes the page's ink as
+	// its backdrop. Both keep their cuts (webFadeColor, the blend pass) —
+	// unless the element also carries a rotation or scale, which has to be
+	// composited on a surface anyway; that surface then fades as one group
+	// with its transform (drawWebAffineLayer), the way CSS paints it.
+	if style.HasOpacity && style.Opacity < 1 && !(style.HasTransform2D && webMatrixLinear(style.Transform2D)) {
+		return false
+	}
+
+	if style.BlendMode != 0 {
+
+		return false
+
+	}
+
+	if style.DisplayContents || style.FloatSide != 0 || style.Invisible {
+
+		return false
+
+	}
+
+	if !webStyleHasBox(*style) && !webStyleHasLayoutBox(*style) {
+
+		return false
+
+	}
+
+	// The group's blocks leave the flow for its layer, so the element's own
+
+	// height is what still holds its place on the page (a group without one
+
+	// would close the gap behind it, unlike CSS).
+
+	if style.Height <= 0 {
+
+		return false
+
+	}
+
+	if p.inHead || p.buttonCtrl != nil || p.textarea != nil || p.selectCtrl != nil {
+
+		return false
+
+	}
+
+	// A flex or grid item is laid out by its container's own pass, which a
+
+	// layer of its own would take it out of.
+
+	if len(p.flexStack) > 0 && p.flexDirectChild(&p.flexStack[len(p.flexStack)-1], depth) {
+
+		return false
+
+	}
+
+	var parent *webStyle
+
+	for i := len(p.stack) - 1; i >= 0; i-- {
+
+		if p.stack[i].kind != "skip" {
+
+			parent = &p.stack[i].style
+
+			break
+
+		}
+
+	}
+
+	if !webStackingContext(style, parent) {
+
+		return false
+
+	}
+
+	// A context as big as the screen is the page's own wrapper (a fade-in
+
+	// `opacity` on <main>, a transform on the scrolling column): the flow
+
+	// already paints it as one run of text, and moving a whole page into a
+
+	// layer would cost every scroll its tiles.
+
+	return !webLayerCoversScreen(style)
+
+}
+
 // openLayerIn returns the layer the first n open elements put new blocks in:
 
 // the innermost positioned subtree among them, or 0 for the flow.
@@ -885,6 +1185,32 @@ func (p *webParser) blockFrameSeq() int {
 func (p *webParser) newLayer(style webStyle, boxID, seq int) int {
 
 	info := webLayerInfo{style: style, outerBoxes: len(p.boxPath()), outerFlex: len(p.flexStack), rootBox: boxID}
+
+	info.key = p.stackKey(style, seq)
+
+	info.parent = p.openLayerIn(len(p.stack))
+
+	info.depth = p.layerDepthIn(len(p.stack)) + 1
+
+	p.doc.Layers = append(p.doc.Layers, info)
+
+	return len(p.doc.Layers)
+
+}
+
+// newGroupLayer records a stacking context that stays in the flow — a
+
+// transformed, filtered, isolated, contained, will-changed or translucent
+
+// block — as a layer of its own, so Chrome's "paint the context as one unit"
+
+// holds: its layers sort among themselves and nothing of the page slips
+
+// between them. Its place on the page is its static one (webLayerInfo.flow).
+
+func (p *webParser) newGroupLayer(style webStyle, boxID, seq int) int {
+
+	info := webLayerInfo{style: style, outerBoxes: len(p.boxPath()), outerFlex: len(p.flexStack), rootBox: boxID, flow: true}
 
 	info.key = p.stackKey(style, seq)
 
@@ -1037,11 +1363,18 @@ func (p *webParser) detachesInlineLayer(name string, st *webStyle) bool {
 	}
 
 	if p.buttonCtrl != nil || p.textarea != nil || p.selectCtrl != nil || p.inHead ||
-
-		len(p.doc.Layers) >= webMaxLayers || p.openLayerIn(len(p.stack)) != 0 || !p.wantsLayer(st) {
-
+		len(p.doc.Layers) >= webMaxLayers || !p.wantsLayer(st) {
 		return false
-
+	}
+	// A badge written as an inline element stays in the block of the layer it
+	// sits in — unless that layer is a group (a transform, a filter,
+	// isolation, contain). A group re-lays its whole subtree from the element
+	// stream, where the badge would become an ordinary run and drag the words
+	// after it down; keeping its own layer inside the group is both what CSS
+	// paints and what holds the card together.
+	if open := p.openLayerIn(len(p.stack)); open != 0 &&
+		!(open <= len(p.doc.Layers) && p.doc.Layers[open-1].flow) {
+		return false
 	}
 
 	if st.Position == webPositionAbsolute {
@@ -1369,6 +1702,16 @@ func webContainingBlockProperty(name, value string) bool {
 
 func (p *webParser) layerMarker(layer, seq int) {
 
+	p.layerMarkerSized(layer, seq, 0)
+
+}
+
+// layerMarkerSized leaves the marker a layer needs in the flow, and gives it
+// the height a group layer still occupies: a group's blocks move into its
+// layer, and CSS keeps the element's box in the flow, so without this the text
+// after a transformed section would close up behind it.
+func (p *webParser) layerMarkerSized(layer, seq int, height float64) {
+
 	if len(p.blocks) >= webMaxBlocks {
 
 		return
@@ -1390,6 +1733,12 @@ func (p *webParser) layerMarker(layer, seq int) {
 	st.Invisible = true
 
 	st.Href, st.Control = "", nil
+
+	if height > 0 {
+
+		st.Height = height
+
+	}
 
 	marker := webBlock{Style: st, LayerMarker: layer, TreeSeq: seq}
 
@@ -1656,7 +2005,7 @@ func (l *webLayouter) layoutLayers(blocks []webBlock, padX, contentW int32) {
 
 	}
 
-	if len(blocks) > 0 && l.rowH > 0 {
+	if l.rowH > 0 {
 
 		pageH := int32(len(l.layout.Rows)) * l.rowH
 
@@ -1688,12 +2037,24 @@ func (l *webLayouter) layoutLayers(blocks []webBlock, padX, contentW int32) {
 
 		}
 
+		// A layer whose box emits no paint blocks at all — an isolating ancestor
+		// whose only paint is its own background or border, with nothing inside
+		// it — forms no group above, so it was never laid out and painted
+		// nothing. It still owns a surface, so give it a group of its own;
+		// layoutLayer builds a root paint block for it (syntheticLayerBlocks).
+		if l.doc != nil {
+			for li := range l.doc.Layers {
+				idx := li + 1
+				if _, ok := index[idx]; ok {
+					continue
+				}
+				index[idx] = len(groups)
+				groups = append(groups, webLayerGroup{layer: idx})
+			}
+		}
 		bottom, parked := int32(0), pageH
-
 		for _, g := range l.nestLayerGroups(groups, index) {
-
 			bottom = max(bottom, l.layoutLayer(g, padX, contentW, pageH, &parked))
-
 		}
 
 		// The page grows by two screens at most: a dropdown or caption that
@@ -1720,19 +2081,21 @@ func (l *webLayouter) layoutLayers(blocks []webBlock, padX, contentW int32) {
 
 	}
 
+	// The pass first, then the stacking key: z-index at each level of the
+	// context chain, and — for entries that tie on z-index, which is where a
+	// positioned sibling meets a group — the pre-order document position of
+	// the element the layer was made from (webStackKey.less). Insertion order
+	// never decides a tie, so a group is never moved by where the flow
+	// happens to reach it.
 	sort.SliceStable(l.layout.Floats, func(i, j int) bool {
-
 		a, b := &l.layout.Floats[i], &l.layout.Floats[j]
-
 		if a.Phase != b.Phase {
-
 			return a.Phase < b.Phase
-
 		}
-
 		return a.Key.less(b.Key)
-
 	})
+
+	webLinkNestedLayers(l.layout)
 
 }
 
@@ -1742,11 +2105,13 @@ func (l *webLayouter) layoutLayers(blocks []webBlock, padX, contentW int32) {
 
 // one unit with everything in it, because its whole subtree moves with it. A
 
-// negative z-index layer inside a stacking context paints with it, over its
+// negative z-index layer inside a stacking context paints with it: the reader
 
-// surface: the reader paints a context as one unit — its surface and its text
+// paints a context as one unit — its surface and its text are one float — so
 
-// are one float — so lifting the child out would hide it behind the surface.
+// the child is painted inside that float (webFloat.Nested), over the surface
+
+// and under the text, which is where CSS stacks it.
 
 // A positive layer inside a negative one joins that pass too, but keeps its
 
@@ -1778,9 +2143,28 @@ func (f *webFloat) adoptChildKey(sf *webFloat) {
 
 	case sf.Phase != webLayerAbove:
 
-		// A negative child goes with the context, after its surface.
+		// A negative child is painted with its context: inside the context's
+		// own layer, after its background and before its content (CSS). Its
+		// key stays the child's, so two such children still order by their
+		// z-index. A pinned or sticky parent keeps the old way — the child
 
-		sf.Phase, sf.Key = f.Phase, f.Key
+		// goes with the context, after its surface.
+
+		sf.Phase = f.Phase
+
+		if f.Pin == webPinNone && f.StickyIndex == 0 {
+
+			// Checked once the list is sorted (webLinkNestedLayers): a
+
+			// context that paints nothing of its own has no layer to nest in.
+
+			sf.Nested = true
+
+		} else {
+
+			sf.Key = f.Key
+
+		}
 
 	case f.Phase != webLayerAbove:
 
@@ -1885,21 +2269,29 @@ func (l *webLayouter) nestLayerGroups(groups []webLayerGroup, index map[int]int)
 // the last line, one below the other, so a cookie bar covers no text.
 
 func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, parked *int32) int32 {
-
 	if len(g.blocks) == 0 {
-
-		return 0
-
+		// A layer whose box emitted no paint blocks of its own (an isolating
+		// ancestor whose only paint is its own background or border): build
+		// the one block that carries its root box, so it is placed and its own
+		// paint is built exactly as a non-isolating box's would be.
+		g.blocks = l.syntheticLayerBlocks(g.layer)
+		if len(g.blocks) == 0 {
+			return 0
+		}
 	}
-
 	scale := l.baseSize / 16
-
 	if scale <= 0 {
-
 		scale = 1
-
 	}
-
+	if len(g.blocks) == 0 {
+		// A layer that emitted no paint blocks of its own: build the one block
+		// that carries its root box, so the layer is placed and its own
+		// background/border paints exactly as a non-isolating box's would.
+		g.blocks = l.syntheticLayerBlocks(g.layer)
+		if len(g.blocks) == 0 {
+			return 0
+		}
+	}
 	first := g.blocks[0]
 
 	var info webLayerInfo
@@ -2114,6 +2506,30 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 
 		}
 
+		if info.flow {
+
+			// A flow group's transform moves the layer as a whole (below); its
+
+			// content must not be shifted a second time.
+
+			for _, id := range b.Boxes {
+
+				if id == info.rootBox {
+
+					b.Style.HasTranslate = false
+
+					b.Style.TranslateX, b.Style.TranslateY = 0, 0
+
+					b.Style.TranslatePctX, b.Style.TranslatePctY = 0, 0
+
+					break
+
+				}
+
+			}
+
+		}
+
 		b.Float = false
 
 		for k := 0; k < info.outerFlex; k++ {
@@ -2255,6 +2671,20 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 
 			root.style.MarginLeftAuto, root.style.MarginRightAuto = false, false
 
+			if info.flow {
+
+				// A flow group's transform moves the whole layer (below); the
+
+				// sub-layout must not move its content a second time.
+
+				root.style.HasTranslate = false
+
+				root.style.TranslateX, root.style.TranslateY = 0, 0
+
+				root.style.TranslatePctX, root.style.TranslatePctY = 0, 0
+
+			}
+
 			sl.boxOverride = map[int]webBoxInfo{info.rootBox: root}
 
 		}
@@ -2281,12 +2711,14 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 
 	l.absorbContainerRows(sl.containerRows)
 
+	if info.rootBox != 0 && l.doc != nil {
+		if b, ok := l.doc.Boxes[info.rootBox]; ok && (!webPaintHasBoxBackgrounds(sub, info.rootBox) || !webPaintHasBoxEdges(sub, info.rootBox)) {
+			webLayerOwnPaint(l.doc, b.style, l.layout, sub, info.rootBox)
+		}
+	}
 	if len(sub.Rows) == 0 && len(sub.Rects) == 0 && len(sub.Images) == 0 && len(sub.Backgrounds) == 0 && len(sub.Videos) == 0 &&
-
 		len(g.nested) == 0 {
-
 		return 0
-
 	}
 
 	webSortPaintOrder(sub)
@@ -2526,14 +2958,24 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 	}
 
 	f := webFloat{
-
-		Z: st.ZIndex, X: x, Y: y, H: h, W: w, Pin: pin, Bottom: bottom,
-
-		Phase: webLayerPhaseFor(info.key, st.ZIndex), Key: info.key, Root: info.rootBox,
+		Z: st.ZIndex, X: x, Y: y, H: h, W: w, Pin: pin, Bottom: bottom, Layer: g.layer,
+		Phase: webLayerPhaseFor(info.key, st.ZIndex, info.flow), Key: info.key, Root: info.rootBox, Group: info.flow,
 
 		Rows: sub.Rows, Rects: sub.Rects, Backgrounds: sub.Backgrounds,
 
 		Images: sub.Images, Videos: sub.Videos,
+	}
+
+	if info.flow && st.HasTranslate {
+
+		// The transform moves the layer as a whole (above); the root's own
+
+		// surface must not carry it a second time, or it lands off its words.
+
+		dx, dy := webLayerTranslate(st, scale, w, h)
+
+		webShiftFlowGroupPaints(f.Backgrounds, f.Rects, info.rootBox, dx, dy)
+
 	}
 
 	if hasClip && pin == webPinNone {
@@ -2589,10 +3031,11 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 		}
 
 		sf.X += x
-
 		sf.Y = local + y
-
 		sf.Pin, sf.Root = f.Pin, f.Root
+		if sf.Layer == 0 {
+			sf.Layer = f.Layer
+		}
 
 		f.adoptChildKey(&sf)
 
@@ -3396,7 +3839,7 @@ func webCollectStickies(d *webDocument, layout *webLayout, l *webLayouter) {
 
 			Z: s.style.ZIndex, Y: top, H: a.maxY - top, W: a.maxX - a.minX,
 
-			Phase: webLayerPhaseFor(s.key, s.style.ZIndex), Key: s.key, LimitBox: s.limitBox, Root: s.rootBox,
+			Phase: webLayerPhaseFor(s.key, s.style.ZIndex, false), Key: s.key, LimitBox: s.limitBox, Root: s.rootBox,
 		}
 
 		// Rows from the bar's layers came after its own: the painter walks
@@ -4194,6 +4637,70 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 
 	})
 
+	webLinkNestedLayers(layout)
+
+}
+
+// webLinkNestedLayers points each negative child layer at the layer of the
+
+// context that paints it (webFloat.Nested), now that the list is in paint
+
+// order: the child's key is its context's key with the child's own level last,
+
+// so the context is the layer whose key is that key one level shorter.
+
+// A child whose context paints nothing of its own stays where it was, in its
+
+// own pass.
+
+func webLinkNestedLayers(layout *webLayout) {
+
+	if layout == nil {
+
+		return
+
+	}
+
+	for i := range layout.Floats {
+
+		f := &layout.Floats[i]
+
+		if !f.Nested {
+
+			continue
+
+		}
+
+		f.Nested = false
+
+		if f.Key.n < 2 {
+
+			continue
+
+		}
+
+		for j := range layout.Floats {
+
+			p := &layout.Floats[j]
+
+			if j == i || p.Key.n != f.Key.n-1 || p.StickyIndex != 0 {
+
+				continue
+
+			}
+
+			if f.Key.hasPrefix(p.Key) {
+
+				f.Nested = true
+
+				break
+
+			}
+
+		}
+
+	}
+
 }
 
 // webIntsHave reports whether a short list of ints contains v.
@@ -4260,6 +4767,85 @@ func (f *webFloat) paintRuns(i int, strip bool) []webPaintRun {
 
 }
 
+// webPaintNestedLayers paints the layers a layer holds inside itself: the
+// negative z-index children of the context it paints for. CSS stacks them
+// after the context's background and borders and before its content, so a
+// `z-index: -1` glow behind a card's words shows over the card's colour and
+// under the words — not under the whole page's text, where a page-level
+// negative pass would put it.
+func webPaintNestedLayers(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, rect sdl.Rect, f *webFloat, top int32) {
+	if r == nil || f == nil || layout == nil || f.StickyIndex != 0 || f.Pin != webPinNone {
+		return
+	}
+	offset := rect.Y + f.Y - top
+	for i := range layout.Floats {
+		c := &layout.Floats[i]
+		if c == f || !c.Nested || c.GroupOf != 0 {
+			continue
+		}
+		// The direct children of this layer's context: one key level deeper.
+		if c.Key.n != f.Key.n+1 || !c.Key.hasPrefix(f.Key) {
+			continue
+		}
+		restore := webClipPaint(r, rect, c.Clip, c.HasClip, rect.X, rect.Y-offset)
+		// A nested layer with a mix-blend-mode blends with what its ancestor's
+		// surface already holds — that surface is the isolation boundary CSS
+		// gives the ancestor, so nothing painted outside it can be blended.
+		if mode := webLayerBlend(doc, c); mode != webBlendNormal {
+			cw, ch := c.W, c.H
+			if ch <= 0 {
+				ch = int32(len(c.Rows)) * layout.RowH
+			}
+			aff := webTransformIdentity
+			if m, ok := webLayerMatrix(doc, layout, c); ok {
+				ccx, ccy := webLayerOrigin(doc, layout, c, cw, ch)
+				aff = webAffineAbout(m, ccx, ccy)
+			}
+			px, py := f.X, f.Y
+			if pf := webFloatForLayer(layout, f.Layer); pf != nil {
+				px, py = pf.X, pf.Y
+			}
+			aff[4] += float64(c.X-px) + float64(rect.X)
+			aff[5] += float64(c.Y-py) + float64(top)
+			if webBlendLayerPaint(r, config, doc, layout, c, cw, ch, aff, mode, 255, c.Clip, c.HasClip, rect.X+c.X, top+(c.Y-f.Y)) {
+				restore()
+				continue
+			}
+		}
+		// A nested layer with its own rotation or scale is composited through
+		// that matrix inside this surface: the surface's composite already
+		// carries the ancestor's transform, so only the child's own is left to
+		// apply, about its own box's centre and in this surface's coordinates.
+		if m, ok := webLayerMatrix(doc, layout, c); ok {
+			cw, ch := c.W, c.H
+			if ch <= 0 {
+				ch = int32(len(c.Rows)) * layout.RowH
+			}
+			if surf, ok := webLayerSurface(r, config, doc, layout, c, cw, ch); ok {
+				ocx, ocy := webLayerOrigin(doc, layout, c, cw, ch)
+				aff := webAffineAbout(m, ocx, ocy)
+				// The surface's origin is the layer's own place on the page (the
+				// float being painted may be a local copy at 0,0, so take the page
+				// place from the layer's own float).
+				px, py := f.X, f.Y
+				if pf := webFloatForLayer(layout, f.Layer); pf != nil {
+					px, py = pf.X, pf.Y
+				}
+				aff[4] += float64(c.X-px) + float64(rect.X)
+				aff[5] += float64(c.Y-py) + float64(top)
+				// The surface starts a margin before the layer's own corner.
+				aff = webAffineShift(aff, -surf.pad[0], -surf.pad[1])
+				webDrawSurfaceQuad(r, surf.tex, surf.w, surf.h, aff, 255)
+				surf.tex.Destroy()
+				restore()
+				continue
+			}
+		}
+		drawWebLayer(r, config, doc, layout, rect, c, top+(c.Y-f.Y), false)
+		restore()
+	}
+}
+
 // drawWebLayerPhase paints the layers of one pass (negative z-index layers,
 
 // or the floats) at the page's current scroll.
@@ -4268,11 +4854,15 @@ func drawWebLayerPhase(r *sdl.Renderer, config *Config, doc *webDocument, layout
 
 	for i := range layout.Floats {
 
-		if layout.Floats[i].Phase == phase {
+		if layout.Floats[i].Phase != phase || layout.Floats[i].Nested {
 
-			drawWebFloatLayer(r, config, doc, layout, rect, &layout.Floats[i], offset)
+			// A nested layer is painted by the one that holds it.
+
+			continue
 
 		}
+
+		drawWebFloatLayer(r, config, doc, layout, rect, &layout.Floats[i], offset)
 
 	}
 
@@ -4334,6 +4924,13 @@ func drawWebTopLayers(r *sdl.Renderer, config *Config, doc *webDocument, layout 
 
 		}
 
+		if floats[i].Nested {
+			// A nested layer is painted by the layer that holds it (its own
+			// stacking context), including into a group surface, so painting it
+			// here as well would draw it twice.
+			i++
+			continue
+		}
 		drawWebFloatLayer(r, config, doc, layout, rect, &floats[i], offset)
 
 		i++
@@ -4420,11 +5017,76 @@ func drawWebFloatLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout
 
 	}
 
+	// An isolating group with a blended descendant paints into a surface of its
+	// own first (webLiftGroupBackgrounds put the element's own background in
+	// it), so its descendants blend with the group's ink and not with the page.
+	// A layer with a matrix or an opacity group already has such a surface.
+	if f.HasGroupSurface {
+		if _, hasMatrix := webLayerMatrix(doc, layout, f); !hasMatrix {
+			fade := uint8(255)
+			if f.HasGroupOpacity {
+				if f.GroupOpacity <= 0 {
+					return
+				}
+				if f.GroupOpacity < 0.999 {
+					fade = uint8(math.Round(255 * f.GroupOpacity))
+				}
+			}
+			if drawWebGroupSurface(r, config, doc, layout, rect, f, offset, fade) {
+				return
+			}
+		}
+	}
+	// A fade is composited once, by the outermost group: a layer painted inside a
+	// group that already composites the fade carries it at full alpha, so a
+	// nested child is not faded twice (the group's own target does the fading).
+	faded := f.HasGroupOpacity && f.GroupOpacity < 0.999 && !webGroupAncestorFades(doc, layout, f)
+	// A mix-blend-mode layer blends with the pixels already painted beneath it
+	// (webBlendLayerPaint): its own surface is composited through the same
+	// affine the transform path uses, then blended through the mode.
+	if mode := webLayerBlend(doc, f); mode != webBlendNormal {
+		w := f.W
+		h := f.H
+		if h <= 0 {
+			h = int32(len(f.Rows)) * layout.RowH
+		}
+		aff := webTransformIdentity
+		if m, ok := webLayerMatrix(doc, layout, f); ok {
+			ocx, ocy := webLayerOrigin(doc, layout, f, w, h)
+			aff = webAffineAbout(m, ocx, ocy)
+		}
+		aff[4] += float64(rect.X) + float64(f.X)
+		aff[5] += float64(top)
+		if composed, ok := webComposeAncestorTransforms(doc, layout, f, aff); ok {
+			aff = composed
+		}
+		alpha := uint8(255)
+		if faded {
+			if f.GroupOpacity <= 0 {
+				return
+			}
+			alpha = uint8(math.Round(255 * f.GroupOpacity))
+		}
+		if webBlendLayerPaint(r, config, doc, layout, f, w, h, aff, mode, alpha, f.Clip, f.HasClip, rect.X+f.X, top) {
+			return
+		}
+	}
+	// A rotation, scale or skew is composited through the element's 2D matrix:
+	// the layer paints into an offscreen surface the size of its box and that
+	// surface is drawn through the transform, so the element occupies the
+	// footprint a browser gives it while its flow geometry stays put. A
+	// translate-only or identity transform returns false here and keeps the
+	// axis-aligned pass below, byte for byte.
+	if m, ok := webLayerMatrix(doc, layout, f); ok {
+		if drawWebAffineLayer(r, config, doc, layout, rect, f, offset, m) {
+			return
+		}
+	}
 	// An `opacity` below 1 fades the element as one group: its whole subtree is
 	// painted at full opacity into a render target and that target composited
 	// once at the group's alpha, so two overlapping children do not fade twice
 	// (webpage.go unbakes the group alpha from their colours for this).
-	if f.HasGroupOpacity && f.GroupOpacity < 0.999 {
+	if faded {
 
 		self := 0
 
@@ -4450,6 +5112,250 @@ func drawWebFloatLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout
 	restore := webClipPaint(r, rect, f.Clip, f.HasClip, rect.X, rect.Y-offset)
 	drawWebLayer(r, config, doc, layout, rect, f, top, false)
 	restore()
+}
+
+// webLayerOwnPaint gives a layer the paint its own root box declares — its
+// background (a colour, a gradient or a background image) and its border edges —
+// in the layer's own coordinates, when the layer's paint list has none of it.
+//
+// The flow paint pass builds these for a box that lays out rows of its own, so a
+// positioned box whose only content is layers (or nothing at all) never gets a
+// record: its background and border were then dropped entirely — an isolating
+// ancestor like that had no own paint to put inside its group surface, and a
+// transformed empty box painted nothing at all. The records are the same shapes
+// the flow pass emits, from the same style fields, so colours, radii, gradients,
+// background images and border widths/styles match what a non-isolating box
+// paints.
+func webLayerOwnPaint(doc *webDocument, st webStyle, layout *webLayout, sub *webLayout, boxID int) {
+	if sub == nil || st.Invisible {
+		return
+	}
+	scale := webCssPixelScale(layout)
+	if scale <= 0 {
+		scale = 1
+	}
+	w := int32(0)
+	if st.Width > 0 {
+		w = int32(math.Round(st.Width * scale))
+	}
+	h := int32(0)
+	if st.Height > 0 {
+		h = int32(math.Round(webHeightContentTarget(st, st.Height) * scale))
+	}
+	if w <= 0 || h <= 0 {
+		return
+	}
+	box := sdl.Rect{X: 0, Y: 0, W: w, H: h}
+	radius := int32(math.Round(st.Radius * scale))
+	if half := min32(w, h) / 2; radius > half {
+		radius = half
+	}
+	// The surface the block paint built already carries the box's background
+	// layers with the flow pass's own tile geometry. Painting the fill again
+	// there would either cover those tiles (they go in behind a later lift) or
+	// duplicate every one of them, so the fill is only the surface's own when
+	// the box has no background layers at all.
+	done := false
+	for _, bg := range sub.Backgrounds {
+		if bg.HasGradient || bg.Image != "" {
+			done = true
+			break
+		}
+	}
+	if st.HasBg && !done && !webPaintHasBoxBackgrounds(sub, boxID) {
+		color := webOpacityColor(st.Background, st)
+		sub.Backgrounds = append(sub.Backgrounds, webBackgroundPaint{
+			BoxID: boxID, Rect: box, Color: color, Radius: radius,
+		})
+		sub.Rects = append(sub.Rects, webRect{
+			BoxID: boxID, Rect: box, Color: color, Radius: radius, BackgroundFill: true,
+		})
+		// Background layers (a gradient, an image) paint where their own size,
+		// position and repeat put them, through the same geometry the flow pass
+		// uses (webBackgroundLayerGeometry, webBackgroundTiles), so an isolating
+		// box and a plain one with the same style tile identically.
+		layers := make([]webBackgroundLayerStyle, 0, webMaxBackgroundLayers)
+		for i := 0; !done && i < st.BackgroundLayerCount && i < webMaxBackgroundLayers; i++ {
+			layers = append(layers, st.BackgroundLayers[i])
+		}
+		if !done && len(layers) == 0 && (st.HasGradient || st.BackgroundImage != "") {
+			layer := webBackgroundLayerStyle{
+				Image: st.BackgroundImage, Size: st.BackgroundSize,
+				Position: st.BackgroundPosition, Repeat: st.BackgroundRepeat,
+			}
+			if st.HasGradient && st.Gradient != nil {
+				layer.Gradient, layer.HasGradient = st.Gradient, true
+			}
+			layers = append(layers, layer)
+		}
+		remaining := webMaxBackgroundTiles
+		for i := len(layers) - 1; i >= 0 && remaining > 0; i-- {
+			layer := layers[i]
+			if layer.Image == "" && !layer.HasGradient {
+				continue
+			}
+			layerRect, fit := webBackgroundLayerGeometry(box, layer, doc, scale)
+			tiles := webBackgroundTiles(box, layerRect, layer.Repeat)
+			if len(tiles) > remaining {
+				tiles = tiles[:remaining]
+			}
+			remaining -= len(tiles)
+			if layer.HasGradient && layer.Gradient != nil {
+				layerColor := webGradientAverage(*layer.Gradient)
+				for _, tile := range tiles {
+					sub.Backgrounds = append(sub.Backgrounds, webBackgroundPaint{
+						BoxID: boxID, Rect: tile,
+						Color:       webFadeColor(layerColor, doc.Paper, st),
+						Gradient:    webFadeGradient(*layer.Gradient, doc.Paper, st),
+						HasGradient: true, Radius: radius,
+					})
+				}
+			}
+			if layer.Image != "" {
+				for _, tile := range tiles {
+					sub.Backgrounds = append(sub.Backgrounds, webBackgroundPaint{
+						BoxID: boxID, Rect: tile, Image: layer.Image,
+						ObjectFit: fit, ObjectPosition: layer.Position,
+						Opacity: webPaintOpacity(st),
+					})
+				}
+			}
+		}
+	}
+	if webPaintHasBoxEdges(sub, boxID) {
+		// The paint already carries this box's edges (the flow pass drew them
+		// with the box's own geometry); the surface does not draw them again.
+		return
+	}
+	if st.BorderStyle == webBorderNone || st.BorderStyle == webBorderHidden {
+		return
+	}
+	if !(st.BorderLeft || st.BorderRight || st.BorderTop || st.BorderBottom || st.BoxBorder) {
+		return
+	}
+	// An edge without a colour of its own is currentColor: the element's own
+	// computed colour, resolved the way the flow pass resolves it
+	// (webCurrentColor), not the colour of any text that happens to be in the
+	// layer.
+	color := webCurrentColor(st, doc)
+	if st.HasBorderColor {
+		color = st.BorderColor
+	}
+	color = webOpacityColor(color, st)
+	for side, want := range []bool{st.BorderLeft, st.BorderRight, st.BorderTop, st.BorderBottom} {
+		if !want && !st.BoxBorder {
+			continue
+		}
+		thickness := int32(math.Round(st.BorderSideWidth[side] * scale))
+		if thickness <= 0 {
+			thickness = int32(math.Round(st.BorderWidth * scale))
+		}
+		if thickness < 1 {
+			thickness = 1
+		}
+		style := st.BorderStyle
+		if st.BorderSideStyleSet[side] && st.BorderSideStyle[side] != webBorderNone && st.BorderSideStyle[side] != webBorderHidden {
+			style = st.BorderSideStyle[side]
+		}
+		edge := color
+		if st.BorderSideHasColor[side] {
+			edge = webOpacityColor(st.BorderSideColor[side], st)
+		}
+		var edgeRect sdl.Rect
+		switch side {
+		case 0: // left
+			edgeRect = sdl.Rect{X: 0, Y: 0, W: thickness, H: h}
+		case 1: // right
+			edgeRect = sdl.Rect{X: w - thickness, Y: 0, W: thickness, H: h}
+		case 2: // top
+			edgeRect = sdl.Rect{X: 0, Y: 0, W: w, H: thickness}
+		case 3: // bottom
+			edgeRect = sdl.Rect{X: 0, Y: h - thickness, W: w, H: thickness}
+		}
+		sub.Rects = append(sub.Rects, webRect{
+			BoxID: boxID, Rect: edgeRect, Color: edge, Thickness: thickness, BorderStyle: style,
+		})
+	}
+}
+
+// webGroupAncestorFades reports whether a layer above this one in its own layer
+// chain already composites an opacity group, which fades everything nested in
+// it once. The nested layer then paints at full alpha and the outer group's
+// composite carries the fade.
+func webGroupAncestorFades(doc *webDocument, layout *webLayout, f *webFloat) bool {
+	if doc == nil || layout == nil || f == nil || f.Layer <= 0 || f.Layer > len(doc.Layers) {
+		return false
+	}
+	idx := doc.Layers[f.Layer-1].parent
+	for depth := 0; depth < 32 && idx > 0 && idx <= len(doc.Layers) && idx != f.Layer; depth++ {
+		for i := range layout.Floats {
+			g := &layout.Floats[i]
+			if g.Layer == idx && g.Layer != f.Layer && g.HasGroupOpacity && g.GroupOpacity < 0.999 {
+				return true
+			}
+		}
+		idx = doc.Layers[idx-1].parent
+	}
+	return false
+}
+
+// drawWebGroupSurface paints an isolating layer — its own background and
+// borders, which webLiftGroupBackgrounds moved off the page, and the layers
+// nested in it — into a render target of its own, then composites that target
+// once, at full alpha, where the layer sits. That target is the group's
+// backdrop: a `mix-blend-mode` descendant painted inside it blends with the
+// element's own ink and with nothing painted behind the group on the page, which
+// is the isolation CSS gives a transform, a filter, `will-change` or
+// `isolation: isolate`. It reports whether it drew.
+func drawWebGroupSurface(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, rect sdl.Rect, f *webFloat, offset int32, alpha uint8) bool {
+	if r == nil || f == nil || layout == nil || !r.RenderTargetSupported() {
+		return false
+	}
+	w, h := f.W, f.H
+	if h <= 0 {
+		h = int32(len(f.Rows)) * layout.RowH
+	}
+	if w <= 0 || h <= 0 || w > webMaxTransformTexPx || h > webMaxTransformTexPx {
+		return false
+	}
+	tex, err := r.CreateTexture(sdl.PIXELFORMAT_ARGB8888, sdl.TEXTUREACCESS_TARGET, w, h)
+	if err != nil || tex == nil {
+		return false
+	}
+	defer tex.Destroy()
+	_ = tex.SetBlendMode(sdl.BLENDMODE_BLEND)
+	local := *f
+	local.X, local.Y = 0, 0
+	local.Clip, local.HasClip = sdl.Rect{}, false
+	local.HasGroupOpacity, local.GroupOpacity = false, 0
+	prev := r.GetRenderTarget()
+	hadClip := r.IsClipEnabled()
+	clip := r.GetClipRect()
+	if err := r.SetRenderTarget(tex); err != nil {
+		return false
+	}
+	_ = r.SetDrawColor(0, 0, 0, 0)
+	_ = r.Clear()
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+	view := sdl.Rect{X: 0, Y: 0, W: w, H: h}
+	renderWithClip(r, view.X, view.Y, view.W, view.H, func(rr *sdl.Renderer) {
+		drawWebLayer(rr, config, doc, layout, view, &local, 0, false)
+	})
+	_ = r.SetRenderTarget(prev)
+	if hadClip {
+		_ = r.SetClipRect(&clip)
+	} else {
+		_ = r.SetClipRect(nil)
+	}
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+	top := webLayerTop(f, rect, offset)
+	restore := webClipPaint(r, rect, f.Clip, f.HasClip, rect.X+f.X, top)
+	defer restore()
+	aff := webTransformIdentity
+	aff[4] += float64(rect.X + f.X)
+	aff[5] += float64(top)
+	webDrawSurfaceQuad(r, tex, w, h, aff, alpha)
+	return true
 }
 
 // drawWebLayerGroup paints a layer's subtree at full opacity into a render
@@ -4840,4 +5746,890 @@ func collectWebLayerHits(layout *webLayout, seen map[string]bool) []webLinkHit {
 
 	return hits
 
+}
+
+// webAffineIndices draws a quad as two triangles.
+var webAffineIndices = []int32{0, 1, 2, 0, 2, 3}
+
+// webLayerMatrix returns the 2D matrix the layer made from f must be
+// composited through: the parsed transform of the element the layer belongs to
+// (webStyle.Transform2D), scaled from CSS px to device pixels. It reports
+// false for a layer with no rotation, scale or skew, which keeps translate-only
+// and identity output byte for byte as it was.
+func webLayerMatrix(doc *webDocument, layout *webLayout, f *webFloat) ([6]float64, bool) {
+	if doc == nil || layout == nil || f == nil {
+		return webTransformIdentity, false
+	}
+	st := webLayerTransformStyle(doc, f)
+	if !st.HasTransform2D || !webMatrixLinear(st.Transform2D) {
+		return webTransformIdentity, false
+	}
+	scale := layout.BaseSize / 16
+	if scale <= 0 || math.IsNaN(scale) || math.IsInf(scale, 0) {
+		scale = 1
+	}
+	m := st.Transform2D
+	return [6]float64{m[0], m[1], m[2], m[3], m[4] * scale, m[5] * scale}, true
+}
+
+// webAffineAbout moves an affine's origin to (cx, cy): the same rotation,
+// scale or skew, applied around that point instead of the coordinate origin.
+// CSS turns an element about its transform-origin, so that is the point
+// webLayerOrigin resolves (the middle of the box unless the page sets one).
+func webAffineAbout(m [6]float64, cx, cy float64) [6]float64 {
+	return [6]float64{
+		m[0], m[1], m[2], m[3],
+		cx + m[4] - m[0]*cx - m[2]*cy,
+		cy + m[5] - m[1]*cx - m[3]*cy,
+	}
+}
+
+// webLayerRootBox is the box the layer is made of: the element whose transform
+// its surface carries. A float's own Root may name an ancestor's box (a
+// positioned child inside a group), so the layer's record wins.
+func webLayerRootBox(doc *webDocument, f *webFloat) int {
+	if doc != nil && f.Layer > 0 && f.Layer <= len(doc.Layers) {
+		if box := doc.Layers[f.Layer-1].rootBox; box != 0 {
+			return box
+		}
+	}
+	return f.Root
+}
+
+// webLayerTransformStyle is the computed style of the element a layer is made
+// of, for its transform and transform-origin: the float's own layer carries it,
+// and a float laid out from an opacity group or a sticky copy (which carries no
+// style) falls back to the box it came from.
+func webLayerTransformStyle(doc *webDocument, f *webFloat) webStyle {
+	var st webStyle
+	found := false
+	if doc == nil || f == nil {
+		return st
+	}
+	if f.Layer > 0 && f.Layer <= len(doc.Layers) {
+		st, found = doc.Layers[f.Layer-1].style, true
+	}
+	if (!found || !st.HasTransform2D) && f.Root != 0 {
+		if box, ok := doc.Boxes[f.Root]; ok {
+			st = box.style
+		}
+	}
+	return st
+}
+
+// webLayerBoxRect is the element's own painted box inside its layer, in layer
+// coordinates, and the whole layer when the box paints no surface of its own.
+//
+// It is the union of every background, gradient, image tile and border edge the
+// element's box emitted, not the first one: a box whose background is a sized
+// or repeated tile (a 40px pattern, an icon) has no single box-sized entry, and
+// reading the first tile made transform-origin resolve against the tile rather
+// than the box. Shadows are not part of the box's own surface.
+func webLayerBoxRect(f *webFloat, box int, w, h int32) sdl.Rect {
+	// The box's own paint is the paint tagged with its box id. A layer lifted
+	// for a shadow (or another beside-the-box effect) keeps its records but
+	// drops that id, so the records left untagged on a float are the same
+	// element's; look for them before giving up. Shadows and inset shadows are
+	// not part of the box's surface.
+	collect := func(want int) (sdl.Rect, bool) {
+		var out sdl.Rect
+		have := false
+		add := func(r sdl.Rect) {
+			if r.W <= 0 || r.H <= 0 {
+				return
+			}
+			if !have {
+				out, have = r, true
+				return
+			}
+			x0, y0 := min(out.X, r.X), min(out.Y, r.Y)
+			x1, y1 := max(out.X+out.W, r.X+r.W), max(out.Y+out.H, r.Y+r.H)
+			out = sdl.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+		}
+		for _, bg := range f.Backgrounds {
+			if bg.BoxID == want && !bg.Shadow && !bg.Inner {
+				add(bg.Rect)
+			}
+		}
+		for _, r := range f.Rects {
+			if r.BoxID == want && !r.Stroke && !r.Shadow && !r.Inner {
+				add(r.Rect)
+			}
+		}
+		return out, have
+	}
+	if out, ok := collect(box); ok {
+		return out
+	}
+	if box != 0 {
+		if out, ok := collect(0); ok {
+			return out
+		}
+	}
+	return sdl.Rect{X: 0, Y: 0, W: w, H: h}
+}
+
+// webLayerOrigin is the point a rotation, scale or skew turns about, in the
+// layer's own coordinates: CSS's transform-origin resolved against the
+// element's border box, and the box's middle (CSS's 50% 50%) when the page
+// sets none. The individual rotate and scale properties turn about the same
+// point, as they do in a browser.
+func webLayerOrigin(doc *webDocument, layout *webLayout, f *webFloat, w, h int32) (float64, float64) {
+	rect := webLayerBoxRect(f, webLayerRootBox(doc, f), w, h)
+	xPct, yPct := 0.5, 0.5
+	var xPx, yPx float64
+	st := webLayerTransformStyle(doc, f)
+	if st.TransformOriginSet {
+		xPct, yPct = st.TransformOriginXPct, st.TransformOriginYPct
+		xPx, yPx = st.TransformOriginX, st.TransformOriginY
+	}
+	scale := webCssPixelScale(layout)
+	return float64(rect.X) + xPct*float64(rect.W) + xPx*scale,
+		float64(rect.Y) + yPct*float64(rect.H) + yPx*scale
+}
+
+// webFloatForLayer returns the float that paints layer idx (1-based), skipping
+// the copies that live in another target or on the screen.
+func webFloatForLayer(layout *webLayout, idx int) *webFloat {
+	var fallback *webFloat
+	for i := range layout.Floats {
+		f := &layout.Floats[i]
+		if f.Layer != idx || f.GroupOf > 0 || f.Pin != webPinNone {
+			continue
+		}
+		if !f.Nested {
+			return f
+		}
+		fallback = f
+	}
+	return fallback
+}
+
+// webComposeAncestorTransforms maps a into the transformed space of every
+// ancestor layer that carries a 2D transform — CSS nests transforms, so a
+// rotated box's own matrix composes under its rotated ancestor's, each about
+// its own box's centre. a is the layer's own local-to-page affine when it is
+// called. It reports false when an ancestor is not painted as a layer of its
+// own (inside another target, or pinned), in which case the caller keeps the
+// own-matrix-only behaviour for that layer rather than guessing a chain.
+func webComposeAncestorTransforms(doc *webDocument, layout *webLayout, f *webFloat, a [6]float64) ([6]float64, bool) {
+	if doc == nil || layout == nil || f == nil || f.Layer <= 0 || f.Layer > len(doc.Layers) {
+		return a, true
+	}
+	// A layer painted inside another layer's surface is already in that
+	// surface's space; its transform is applied by the composite that draws
+	// the surface (webPaintNestedLayers), not a second time here.
+	if f.Nested || f.GroupOf > 0 || f.Pin != webPinNone {
+		return a, true
+	}
+	idx := f.Layer
+	for depth := 0; depth < 32; depth++ {
+		parent := doc.Layers[idx-1].parent
+		if parent <= 0 || parent > len(doc.Layers) {
+			break
+		}
+		info := &doc.Layers[parent-1]
+		idx = parent
+		if !info.style.HasTransform2D || !webMatrixLinear(info.style.Transform2D) {
+			continue
+		}
+		pf := webFloatForLayer(layout, parent)
+		if pf == nil {
+			return a, false
+		}
+		ph := pf.H
+		if ph <= 0 {
+			ph = int32(len(pf.Rows)) * layout.RowH
+		}
+		bcx, bcy := webLayerOrigin(doc, layout, pf, pf.W, ph)
+		px, py := float64(pf.X)+bcx, float64(pf.Y)+bcy
+		// The ancestor's own matrix is applied to its whole surface about the
+		// centre of its own box, so the child rides the same motion.
+		am := info.style.Transform2D
+		if s := webCssPixelScale(layout); s != 1 {
+			am[4], am[5] = am[4]*s, am[5]*s
+		}
+		a = webMatrixMul(webAffineAbout(am, float64(px), float64(py)), a)
+	}
+	return a, true
+}
+
+// webLiftGroupBackgrounds moves the paint of an isolating element that holds a
+// `mix-blend-mode` descendant off the page and into the element's own layer.
+//
+// CSS composites such a group as one: the element, its background and borders
+// included, is painted first inside the group, and the group's descendants blend
+// with that — never with what the page painted behind the group. The reader
+// paints an element's background with the flow, so the group's surface (the
+// transform surface, the opacity group's target, or the isolation surface below)
+// would start empty and a blended child would blend with nothing. Lifting the
+// element's own backgrounds, borders and images into its layer puts them inside
+// that surface (the page skips them, `Lifted`), so the group's own ink is the
+// backdrop its blended descendants see, at the layer's own coordinates.
+func webLiftGroupBackgrounds(doc *webDocument, layout *webLayout) {
+	if doc == nil || layout == nil || len(layout.Floats) == 0 || len(doc.Layers) == 0 {
+		return
+	}
+	// The layers that isolate a blended layer: every ancestor of a layer that
+	// carries a mix-blend-mode of its own.
+	isolated := make(map[int]bool, len(doc.Layers))
+	for i := range layout.Floats {
+		f := &layout.Floats[i]
+		if webLayerBlend(doc, f) == webBlendNormal {
+			continue
+		}
+		idx := f.Layer
+		for depth := 0; depth < 32 && idx > 0 && idx <= len(doc.Layers); depth++ {
+			parent := doc.Layers[idx-1].parent
+			if parent <= 0 || parent > len(doc.Layers) {
+				break
+			}
+			isolated[parent] = true
+			idx = parent
+		}
+	}
+	if len(isolated) == 0 {
+		return
+	}
+	for i := range layout.Floats {
+		f := &layout.Floats[i]
+		if f.Layer <= 0 || f.Pin != webPinNone || !isolated[f.Layer] {
+			continue
+		}
+		box := webLayerRootBox(doc, f)
+		if box == 0 {
+			continue
+		}
+		// Only the layer that owns the element's box paints it; a copy of the
+		// layer elsewhere must not paint it again.
+		own := true
+		for j := range layout.Floats {
+			g := &layout.Floats[j]
+			if g == f || g.Pin != webPinNone || g.Layer != f.Layer {
+				continue
+			}
+			if webLayerRootBox(doc, g) == box {
+				own = false
+				break
+			}
+		}
+		if !own {
+			continue
+		}
+		f.HasGroupSurface = true
+		var haveBg, haveRect map[int]bool
+		if len(f.Backgrounds) > 0 {
+			haveBg = make(map[int]bool, len(f.Backgrounds))
+			for _, bg := range f.Backgrounds {
+				haveBg[bg.BoxID] = true
+			}
+		}
+		if len(f.Rects) > 0 {
+			haveRect = make(map[int]bool, len(f.Rects))
+			for _, r := range f.Rects {
+				haveRect[r.BoxID] = true
+			}
+		}
+		for j := range layout.Backgrounds {
+			bg := &layout.Backgrounds[j]
+			if bg.BoxID != box || bg.Inner || bg.Shadow || bg.Lifted || haveBg[bg.BoxID] {
+				continue
+			}
+			cp := *bg
+			cp.Rect.X -= f.X
+			cp.Rect.Y -= f.Y
+			// The group fades once, at its own alpha, so the paint it holds is
+			// carried at full strength — the same unbake the group's other
+			// paints get.
+			if f.HasGroupOpacity && f.GroupOpacity < 0.999 {
+				cp.Color = webUnbakeOpacityColor(cp.Color, f.GroupOpacity)
+				if cp.HasGradient {
+					for k := range cp.Gradient.Stops {
+						cp.Gradient.Stops[k].Color = webUnbakeOpacityColor(cp.Gradient.Stops[k].Color, f.GroupOpacity)
+					}
+				}
+				if cp.Opacity > 0 && cp.Opacity < 1 {
+					cp.Opacity = math.Min(1, cp.Opacity/f.GroupOpacity)
+				}
+			}
+			f.Backgrounds = append(f.Backgrounds, cp)
+			bg.Lifted = true
+		}
+		for j := range layout.Rects {
+			r := &layout.Rects[j]
+			if r.BoxID != box || r.Inner || r.Shadow || r.Lifted || haveRect[r.BoxID] {
+				continue
+			}
+			cp := *r
+			cp.Rect.X -= f.X
+			cp.Rect.Y -= f.Y
+			if cp.HasClip {
+				cp.Clip.X -= f.X
+				cp.Clip.Y -= f.Y
+			}
+			if f.HasGroupOpacity && f.GroupOpacity < 0.999 {
+				cp.Color = webUnbakeOpacityColor(cp.Color, f.GroupOpacity)
+			}
+			f.Rects = append(f.Rects, cp)
+			r.Lifted = true
+		}
+		if len(haveBg) == 0 && len(haveRect) == 0 && len(f.Backgrounds) == 0 && len(f.Rects) == 0 {
+			// The element's own background may have no paint record at all: a
+			// positioned box with no content of its own that holds only layers
+			// never reaches the flow paint pass, so nothing was emitted to lift.
+			// The group still needs that background as its backdrop, so it is
+			// built here from the element's own box style, in the layer's
+			// coordinates, and the group surface paints it before any descendant.
+			if st := doc.Boxes[box].style; st.HasBg && !st.Invisible {
+				boxRect := sdl.Rect{X: 0, Y: 0, W: f.W, H: f.H}
+				scale := webCssPixelScale(layout)
+				if st.Width > 0 {
+					if w := int32(math.Round(st.Width * scale)); w > 0 {
+						boxRect.W = w
+					}
+				}
+				if st.Height > 0 {
+					if h := int32(math.Round(webHeightContentTarget(st, st.Height) * scale)); h > 0 {
+						boxRect.H = h
+					}
+				}
+				bg := webBackgroundPaint{
+					Rect:   boxRect,
+					Color:  webOpacityColor(st.Background, st),
+					Radius: int32(math.Round(st.Radius * scale)),
+				}
+				if f.HasGroupOpacity && f.GroupOpacity < 0.999 {
+					bg.Color = webUnbakeOpacityColor(bg.Color, f.GroupOpacity)
+				}
+				f.Backgrounds = append(f.Backgrounds, bg)
+			}
+		}
+	}
+}
+
+// webAffineShift moves an affine's origin by (dx, dy) in its own input space,
+// which is how a surface that carries a margin around its content maps back
+// onto the coordinates of the box it holds.
+func webAffineShift(aff [6]float64, dx, dy float64) [6]float64 {
+	aff[4] += aff[0]*dx + aff[2]*dy
+	aff[5] += aff[1]*dx + aff[3]*dy
+	return aff
+}
+
+// webMatrixBoxExtent maps a box through a matrix applied about (cx, cy) and
+// returns the enclosing axis-aligned box: what a browser's compositor allocates
+// for a transformed layer.
+func webMatrixBoxExtent(m [6]float64, cx, cy, x0, y0, x1, y1 float64) (float64, float64, float64, float64) {
+	corners := [4][2]float64{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}
+	nx0, ny0 := math.Inf(1), math.Inf(1)
+	nx1, ny1 := math.Inf(-1), math.Inf(-1)
+	for _, c := range corners {
+		x := cx + m[0]*(c[0]-cx) + m[2]*(c[1]-cy)
+		y := cy + m[1]*(c[0]-cx) + m[3]*(c[1]-cy)
+		nx0, ny0 = math.Min(nx0, x), math.Min(ny0, y)
+		nx1, ny1 = math.Max(nx1, x), math.Max(ny1, y)
+	}
+	return nx0, ny0, nx1, ny1
+}
+
+// webLayerSurfacePad is the room a layer's surface needs past its own box on
+// each side, in layer pixels: {left, top, right, bottom}. A transformed box that
+// lives inside a surface is unclipped unless something clips it, so a surface
+// exactly the box's size would cut a nested layer's rotated or scaled footprint
+// off at the ancestor's edge, where Chrome paints it whole. The pad covers the
+// box's own transformed extent plus the extents of the layers painted inside
+// it, each through its own matrix — the content that can land outside.
+func webLayerSurfacePad(doc *webDocument, layout *webLayout, f *webFloat, w, h int32) [4]float64 {
+	pad := [4]float64{}
+	if layout == nil || f == nil || w <= 0 || h <= 0 {
+		return pad
+	}
+	minX, minY := 0.0, 0.0
+	maxX, maxY := float64(w), float64(h)
+	union := func(x0, y0, x1, y1 float64) {
+		minX, minY = math.Min(minX, x0), math.Min(minY, y0)
+		maxX, maxY = math.Max(maxX, x1), math.Max(maxY, y1)
+	}
+	px, py := f.X, f.Y
+	if pf := webFloatForLayer(layout, f.Layer); pf != nil {
+		px, py = pf.X, pf.Y
+	}
+	for i := range layout.Floats {
+		c := &layout.Floats[i]
+		if c == f || !c.Nested || c.GroupOf != 0 {
+			continue
+		}
+		// Only the direct children of this layer's context are painted here.
+		if c.Key.n != f.Key.n+1 || !c.Key.hasPrefix(f.Key) {
+			continue
+		}
+		cw, ch := c.W, c.H
+		if ch <= 0 {
+			ch = int32(len(c.Rows)) * layout.RowH
+		}
+		if cw <= 0 || ch <= 0 {
+			continue
+		}
+		x0, y0 := float64(c.X-px), float64(c.Y-py)
+		x1, y1 := x0+float64(cw), y0+float64(ch)
+		if m, ok := webLayerMatrix(doc, layout, c); ok {
+			// The child's own matrix turns about its own box's centre, which in
+			// this surface's coordinates sits where the child's corner is.
+			ccx, ccy := webLayerOrigin(doc, layout, c, cw, ch)
+			union(webMatrixBoxExtent(m, ccx+x0, ccy+y0, x0, y0, x1, y1))
+			continue
+		}
+		union(x0, y0, x1, y1)
+	}
+	// The whole of it rides this layer's own matrix about its own centre.
+	if m, ok := webLayerMatrix(doc, layout, f); ok {
+		cx, cy := webLayerOrigin(doc, layout, f, w, h)
+		minX, minY, maxX, maxY = webMatrixBoxExtent(m, cx, cy, minX, minY, maxX, maxY)
+	}
+	pad[0] = math.Max(0, math.Ceil(-minX))
+	pad[1] = math.Max(0, math.Ceil(-minY))
+	pad[2] = math.Max(0, math.Ceil(maxX-float64(w)))
+	pad[3] = math.Max(0, math.Ceil(maxY-float64(h)))
+	// Keep the target inside the renderer's limit: shrink the margins together
+	// rather than give up the whole surface.
+	if float64(w)+pad[0]+pad[2] > webMaxTransformTexPx {
+		if k := (webMaxTransformTexPx - float64(w)) / (pad[0] + pad[2]); k > 0 {
+			pad[0], pad[2] = math.Floor(pad[0]*k), math.Floor(pad[2]*k)
+		}
+	}
+	if float64(h)+pad[1]+pad[3] > webMaxTransformTexPx {
+		if k := (webMaxTransformTexPx - float64(h)) / (pad[1] + pad[3]); k > 0 {
+			pad[1], pad[3] = math.Floor(pad[1]*k), math.Floor(pad[3]*k)
+		}
+	}
+	return pad
+}
+
+// webLayerBlend returns the mix-blend-mode the layer made from f asks for, read
+// the way webLayerMatrix reads the transform: from the float's own layer, and
+// from the box it was laid out from when the float is a copy.
+func webLayerBlend(doc *webDocument, f *webFloat) int {
+	if doc == nil || f == nil {
+		return webBlendNormal
+	}
+	if f.Layer > 0 && f.Layer <= len(doc.Layers) {
+		if m := doc.Layers[f.Layer-1].style.BlendMode; m != webBlendNormal {
+			return m
+		}
+	}
+	if f.Root != 0 {
+		if box, ok := doc.Boxes[f.Root]; ok && box.style.BlendMode != webBlendNormal {
+			return box.style.BlendMode
+		}
+	}
+	return webBlendNormal
+}
+
+// webBlendChannel is B(Cb, Cs), the blend colour of one channel of the CSS
+// compositing and blending spec: multiply is the product, screen is the
+// inverted product of the inverses, difference is the absolute difference, and
+// every other mode is normal, whose blend colour is the source.
+func webBlendChannel(mode int, cb, cs float64) float64 {
+	switch mode {
+	case webBlendMultiply:
+		return cb * cs
+	case webBlendScreen:
+		return cb + cs - cb*cs
+	case webBlendDifference:
+		return math.Abs(cb - cs)
+	}
+	return cs
+}
+
+// webBlendPixels composites src — a layer's own surface, ARGB8888 — onto dst,
+// the pixels already painted beneath it, with the spec's blend-then-source-over
+// formula for each channel:
+//
+//	Co = (1-αb)·Cs + αb·B(Cb,Cs)          weighted by αs
+//	Co = αs·((1-αb)·Cs + αb·B) + (1-αs)·αb·Cb,  αo = αs + αb·(1-αs)
+//
+// so a layer over transparent backdrop paints its own colour and a layer over
+// an opaque one blends with it. opacity scales the source's alpha, which is how
+// CSS `opacity` and `mix-blend-mode` combine on one element.
+func webBlendPixels(dst, src []byte, mode int, opacity float64) {
+	if opacity <= 0 || len(dst) < len(src) {
+		return
+	}
+	if opacity > 1 {
+		opacity = 1
+	}
+	for i := 0; i+3 < len(src); i += 4 {
+		// ARGB8888 in memory is B, G, R, A on a little-endian host, and both
+		// buffers come from the renderer in the same order.
+		as := float64(src[i+3]) / 255 * opacity
+		if as <= 0 {
+			continue
+		}
+		ab := float64(dst[i+3]) / 255
+		for c := 0; c < 3; c++ {
+			cs := float64(src[i+c]) / 255
+			cb := float64(dst[i+c]) / 255
+			b := webBlendChannel(mode, cb, cs)
+			co := as*((1-ab)*cs+ab*b) + (1-as)*ab*cb
+			dst[i+c] = webClampChannel(co)
+		}
+		ao := as + ab*(1-as)
+		dst[i+3] = webClampChannel(ao)
+	}
+}
+
+// webClampChannel turns a spec channel value in 0..1 into a byte.
+func webClampChannel(v float64) uint8 {
+	if v <= 0 {
+		return 0
+	}
+	if v >= 1 {
+		return 255
+	}
+	return uint8(math.Round(v * 255))
+}
+
+// webBlendLayerPaint paints a layer's own surface through aff into a staging
+// texture, blends those pixels with the pixels already in the current render
+// target through mode, and composites the result back where the layer lands.
+//
+// The backdrop is the current target, which is what makes the isolation rule
+// fall out of the paint path: a layer painted inside an ancestor's surface
+// (drawWebAffineLayer's target, or a transformed/translucent ancestor's group
+// surface) blends with that surface only, because the surface holds nothing
+// painted outside it — exactly the isolation CSS gives a transformed, faded,
+// filtered or `isolation: isolate` ancestor. A layer painted on the page blends
+// with the page that has been painted *before* it, never with anything a later
+// stacking context paints over it.
+func webBlendLayerPaint(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, f *webFloat, w, h int32, aff [6]float64, mode int, alpha uint8, clip sdl.Rect, hasClip bool, pageX, pageY int32) bool {
+	if r == nil || f == nil || layout == nil || mode == webBlendNormal || !r.RenderTargetSupported() {
+		return false
+	}
+	if w <= 0 || h <= 0 {
+		return false
+	}
+	// The layer's own surface, in its own coordinates and without the overflow
+	// margins: the quad below carries them for the affine paths.
+	tex, err := r.CreateTexture(sdl.PIXELFORMAT_ARGB8888, sdl.TEXTUREACCESS_TARGET, w, h)
+	if err != nil || tex == nil {
+		return false
+	}
+	defer tex.Destroy()
+	_ = tex.SetBlendMode(sdl.BLENDMODE_BLEND)
+	local := *f
+	local.X, local.Y = 0, 0
+	local.Clip, local.HasClip = sdl.Rect{}, false
+	prev := r.GetRenderTarget()
+	hadClip := r.IsClipEnabled()
+	clipRect := r.GetClipRect()
+	if err := r.SetRenderTarget(tex); err != nil {
+		return false
+	}
+	_ = r.SetDrawColor(0, 0, 0, 0)
+	_ = r.Clear()
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+	view := sdl.Rect{X: 0, Y: 0, W: w, H: h}
+	webBlendSuppressed = true
+	renderWithClip(r, 0, 0, w, h, func(rr *sdl.Renderer) {
+		drawWebLayer(rr, config, doc, layout, view, &local, 0, false)
+	})
+	webBlendSuppressed = false
+	if r.SetRenderTarget(prev) != nil {
+		_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+		return false
+	}
+	if hadClip {
+		_ = r.SetClipRect(&clipRect)
+	} else {
+		_ = r.SetClipRect(nil)
+	}
+	// Where the layer lands: the quad's enclosing box on the target.
+	minX, minY := math.Inf(1), math.Inf(1)
+	maxX, maxY := math.Inf(-1), math.Inf(-1)
+	for _, c := range [4][2]float64{{0, 0}, {float64(w), 0}, {float64(w), float64(h)}, {0, float64(h)}} {
+		px := aff[0]*c[0] + aff[2]*c[1] + aff[4]
+		py := aff[1]*c[0] + aff[3]*c[1] + aff[5]
+		minX, minY = math.Min(minX, px), math.Min(minY, py)
+		maxX, maxY = math.Max(maxX, px), math.Max(maxY, py)
+	}
+	dx, dy := int32(math.Floor(minX)), int32(math.Floor(minY))
+	dw, dh := int32(math.Ceil(maxX))-dx+1, int32(math.Ceil(maxY))-dy+1
+	if dw <= 0 || dh <= 0 || dw > webMaxTransformTexPx || dh > webMaxTransformTexPx {
+		return false
+	}
+	// The blended result, drawn through the quad into a staging target so the
+	// transform's coverage is the text-antialiased coverage the paint gives.
+	stage, err := r.CreateTexture(sdl.PIXELFORMAT_ARGB8888, sdl.TEXTUREACCESS_TARGET, dw, dh)
+	if err != nil || stage == nil {
+		return false
+	}
+	defer stage.Destroy()
+	_ = stage.SetBlendMode(sdl.BLENDMODE_BLEND)
+	if err := r.SetRenderTarget(stage); err != nil {
+		return false
+	}
+	_ = r.SetDrawColor(0, 0, 0, 0)
+	_ = r.Clear()
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+	shifted := aff
+	shifted[4] -= float64(dx)
+	shifted[5] -= float64(dy)
+	webDrawSurfaceQuad(r, tex, w, h, shifted, 255)
+	src := make([]byte, int(dw)*int(dh)*4)
+	if err := r.ReadPixels(&sdl.Rect{X: 0, Y: 0, W: dw, H: dh}, sdl.PIXELFORMAT_ARGB8888, unsafe.Pointer(&src[0]), int(dw*4)); err != nil {
+		_ = r.SetRenderTarget(prev)
+		return false
+	}
+	if err := r.SetRenderTarget(prev); err != nil {
+		return false
+	}
+	dst := make([]byte, len(src))
+	if err := r.ReadPixels(&sdl.Rect{X: dx, Y: dy, W: dw, H: dh}, sdl.PIXELFORMAT_ARGB8888, unsafe.Pointer(&dst[0]), int(dw*4)); err != nil {
+		return false
+	}
+	webBlendPixels(dst, src, mode, float64(alpha)/255)
+	out, err := r.CreateTexture(sdl.PIXELFORMAT_ARGB8888, sdl.TEXTUREACCESS_STATIC, dw, dh)
+	if err != nil || out == nil {
+		return false
+	}
+	defer out.Destroy()
+	if err := out.Update(nil, unsafe.Pointer(&dst[0]), int(dw*4)); err != nil {
+		return false
+	}
+	_ = out.SetBlendMode(sdl.BLENDMODE_BLEND)
+	restore := webClipPaint(r, sdl.Rect{X: pageX, Y: pageY, W: 1, H: 1}, clip, hasClip, pageX, pageY)
+	defer restore()
+	return r.Copy(out, nil, &sdl.Rect{X: dx, Y: dy, W: dw, H: dh}) == nil
+}
+
+// webLayerTex is a layer's offscreen surface: its target, the layer pixels it
+// covers (the box plus the margins that hold overflow), and where the box's own
+// corner sits inside it.
+type webLayerTex struct {
+	tex *sdl.Texture
+	pad [4]float64
+	w   int32
+	h   int32
+}
+
+// drawWebAffineLayer paints a layer into an offscreen surface of its box (plus
+// the margins that hold unclipped overflow) and composites that surface through
+// m, its element's 2D transform, so a rotated or scaled element occupies the
+// footprint a browser gives it. The
+// layer's place on the page, its flow geometry and its clip are untouched: the
+// matrix moves pixels only. It reports whether it drew; a renderer without
+// geometry support or a target that cannot be made leaves the layer to the
+// axis-aligned pass.
+func drawWebAffineLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, rect sdl.Rect, f *webFloat, offset int32, m [6]float64) bool {
+	if r == nil || f == nil || !r.RenderTargetSupported() {
+		return false
+	}
+	w, h := f.W, f.H
+	if h <= 0 {
+		h = int32(len(f.Rows)) * layout.RowH
+	}
+	surf, ok := webLayerSurface(r, config, doc, layout, f, w, h)
+	if !ok {
+		return false
+	}
+	defer surf.tex.Destroy()
+	top := webLayerTop(f, rect, offset)
+	// The quad's corners in the layer's own space, mapped through the matrix
+	// about the box's centre, then placed on the page where the layer sits.
+	// The layer's own local-to-page affine: its matrix about the centre of the
+	// element's own box, then its place on the page.
+	ocx, ocy := webLayerOrigin(doc, layout, f, w, h)
+	aff := webAffineAbout(m, ocx, ocy)
+	aff[4] += float64(rect.X) + float64(f.X)
+	aff[5] += float64(top)
+	// CSS nests transforms: every transformed ancestor moves this layer with
+	// it, in the order the chain applies them.
+	if composed, ok := webComposeAncestorTransforms(doc, layout, f, aff); ok {
+		aff = composed
+	}
+	// The surface carries a margin before the box's own corner: put the quad back
+	// on the box's coordinates so the paint lands where the layout put it.
+	aff = webAffineShift(aff, -surf.pad[0], -surf.pad[1])
+	// A group `opacity` fades the whole surface once, as the axis-aligned
+	// group path does: a rotated element with opacity keeps both properties.
+	alpha := uint8(255)
+	if f.HasGroupOpacity && f.GroupOpacity < 0.999 {
+		if f.GroupOpacity <= 0 {
+			return true
+		}
+		alpha = uint8(math.Round(255 * f.GroupOpacity))
+	}
+	restore := webClipPaint(r, rect, f.Clip, f.HasClip, rect.X, rect.Y-offset)
+	defer restore()
+	return webDrawSurfaceQuad(r, surf.tex, surf.w, surf.h, aff, alpha)
+}
+
+// webLayerSurface paints a layer into a render target of its own, in its own
+// coordinates: the texture's origin is the layer's top-left corner moved out by
+// the surface's margins, whatever its place on the page — the caller composites
+// it (webDrawSurfaceQuad) shifted by the same margins.
+func webLayerSurface(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, f *webFloat, w, h int32) (webLayerTex, bool) {
+	none := webLayerTex{}
+	if r == nil || f == nil || layout == nil || !r.RenderTargetSupported() {
+		return none, false
+	}
+	if w <= 0 || h <= 0 || w > webMaxTransformTexPx || h > webMaxTransformTexPx {
+		return none, false
+	}
+	pad := webLayerSurfacePad(doc, layout, f, w, h)
+	tw, th := w+int32(pad[0])+int32(pad[2]), h+int32(pad[1])+int32(pad[3])
+	if tw <= 0 || th <= 0 || tw > webMaxTransformTexPx || th > webMaxTransformTexPx {
+		return none, false
+	}
+	tex, err := r.CreateTexture(sdl.PIXELFORMAT_ARGB8888, sdl.TEXTUREACCESS_TARGET, tw, th)
+	if err != nil || tex == nil {
+		return none, false
+	}
+	_ = tex.SetBlendMode(sdl.BLENDMODE_BLEND)
+	local := *f
+	local.X, local.Y = 0, 0
+	local.Clip, local.HasClip = sdl.Rect{}, false
+	prev := r.GetRenderTarget()
+	hadClip := r.IsClipEnabled()
+	clip := r.GetClipRect()
+	if err := r.SetRenderTarget(tex); err != nil {
+		tex.Destroy()
+		return none, false
+	}
+	_ = r.SetDrawColor(0, 0, 0, 0)
+	_ = r.Clear()
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+	// The layer's own corner sits pad[0], pad[1] into the surface: a viewport
+	// moved out by the margins puts all of its painting — its own content and
+	// the layers it holds — there in its own coordinates, so the margins hold
+	// overflow instead of the box's edge cutting it.
+	view := sdl.Rect{X: int32(pad[0]), Y: 0, W: tw, H: th}
+	renderWithClip(r, 0, 0, tw, th, func(rr *sdl.Renderer) {
+		drawWebLayer(rr, config, doc, layout, view, &local, int32(pad[1]), false)
+	})
+	_ = r.SetRenderTarget(prev)
+	if hadClip {
+		_ = r.SetClipRect(&clip)
+	} else {
+		_ = r.SetClipRect(nil)
+	}
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+	return webLayerTex{tex: tex, pad: pad, w: tw, h: th}, true
+}
+
+// webDrawSurfaceQuad draws a w×h surface through the affine aff, the two
+// triangles a transformed layer is composited as.
+func webDrawSurfaceQuad(r *sdl.Renderer, tex *sdl.Texture, w, h int32, aff [6]float64, alpha uint8) bool {
+	if r == nil || tex == nil || w <= 0 || h <= 0 {
+		return false
+	}
+	corners := [4][2]float64{{0, 0}, {float64(w), 0}, {float64(w), float64(h)}, {0, float64(h)}}
+	verts := make([]sdl.Vertex, 4)
+	for i, c := range corners {
+		px := aff[0]*c[0] + aff[2]*c[1] + aff[4]
+		py := aff[1]*c[0] + aff[3]*c[1] + aff[5]
+		verts[i] = sdl.Vertex{
+			Position: sdl.FPoint{X: float32(px), Y: float32(py)},
+			Color:    sdl.Color{R: 255, G: 255, B: 255, A: alpha},
+			TexCoord: sdl.FPoint{X: float32(c[0] / float64(w)), Y: float32(c[1] / float64(h))},
+		}
+	}
+	return r.RenderGeometry(tex, verts, webAffineIndices) == nil
+}
+
+// webCssPixelScale is the factor a CSS length is drawn with: the page's body
+// font size over the 16 px it stands for.
+func webCssPixelScale(layout *webLayout) float64 {
+	if layout == nil || layout.BaseSize <= 0 || math.IsNaN(layout.BaseSize) || math.IsInf(layout.BaseSize, 0) {
+		return 1
+	}
+	return layout.BaseSize / 16
+}
+
+// webStyleHasOwnPaint reports whether an element declares paint of its own — a
+// background (colour, gradient or image) or a border edge — that a layer has to
+// carry even when the element, or everything in it, lays out no rows.
+func webStyleHasOwnPaint(st *webStyle) bool {
+	if st == nil || st.Invisible {
+		return false
+	}
+	if st.HasBg && (st.Background.A > 0 || st.HasGradient || st.BackgroundImage != "") {
+		return true
+	}
+	if st.BorderStyle == webBorderNone || st.BorderStyle == webBorderHidden {
+		return false
+	}
+	return st.BorderLeft || st.BorderRight || st.BorderTop || st.BorderBottom || st.BoxBorder
+}
+
+// syntheticLayerBlocks builds the paint block a layer needs when its own box
+// emits none — an isolating ancestor with no descendants, or one whose content
+// is only layers. It mirrors what the parser builds for a positioned element: the
+// box carries the element's own style, and its enclosing boxes (walked back
+// through webBoxInfo.parent, outermost first) give layerAnchor the containing
+// block to place it against.
+func (l *webLayouter) syntheticLayerBlocks(layer int) []webBlock {
+	if l == nil || l.doc == nil || layer <= 0 || layer > len(l.doc.Layers) {
+		return nil
+	}
+	info := &l.doc.Layers[layer-1]
+	root := info.rootBox
+	if root == 0 {
+		return nil
+	}
+	box, ok := l.doc.Boxes[root]
+	if !ok || !webStyleHasOwnPaint(&box.style) {
+		return nil
+	}
+	var parents []int
+	for id, depth := box.parent, 0; id != 0 && depth < 32; depth++ {
+		b, ok := l.doc.Boxes[id]
+		if !ok {
+			break
+		}
+		parents = append(parents, id)
+		id = b.parent
+	}
+	boxes := make([]int, 0, len(parents)+1)
+	for i := len(parents) - 1; i >= 0; i-- {
+		boxes = append(boxes, parents[i])
+	}
+	boxes = append(boxes, root)
+	return []webBlock{{Layer: layer, Boxes: boxes, Style: box.style, ZIndex: box.style.ZIndex}}
+}
+
+// webPaintHasBoxBackgrounds reports whether the paint already carries the
+// box's own backgrounds (its fill and its background layers), attributed by the
+// BoxID the emitter stamped, so the group surface adds none of its own.
+func webPaintHasBoxBackgrounds(layout *webLayout, boxID int) bool {
+	if layout == nil || boxID == 0 {
+		return false
+	}
+	for _, bg := range layout.Backgrounds {
+		if bg.BoxID == boxID && !bg.Inner {
+			return true
+		}
+	}
+	return false
+}
+
+// webPaintHasBoxEdges reports whether the paint already carries an edge the box
+// declared itself. The border of an isolating ancestor is not among them: the
+// flow paint leaves that edge to the surface (l.surfaceOwnsEdges).
+func webPaintHasBoxEdges(layout *webLayout, boxID int) bool {
+	if layout == nil || boxID == 0 {
+		return false
+	}
+	for _, r := range layout.Rects {
+		if r.BoxID == boxID && !r.Inner && !r.Shadow {
+			return true
+		}
+	}
+	return false
+}
+
+// webPaintHasBox reports whether a layer's paint already carries anything the
+// box declared itself.
+func webPaintHasBox(layout *webLayout, boxID int) bool {
+	return webPaintHasBoxBackgrounds(layout, boxID) || webPaintHasBoxEdges(layout, boxID)
 }

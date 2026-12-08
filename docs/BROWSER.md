@@ -144,9 +144,169 @@ they were, and Select still opens the menu. The choice is the
   is pinned whole (logo, menu and buttons) until its section ends (a sticky
   table header stays with its table). Layers, floats and sticky bars paint
   in `z-index` order inside their stacking contexts (each level of a nested
-  chain decides for the layers under it), a section's background stays under
+  chain decides for the layers under it). Two layers that tie on `z-index`
+  — a positioned card at `z-index: 0` and a transformed or isolated section
+  next to it, say — paint in the order their elements appear in the markup,
+  never in the order the flow happens to reach them, which is the rule CSS
+  states for equal `z-index` entries; a `z-index: -1` child paints inside
+  the context it belongs to — over that context's own surface and under its
+  words, the way CSS stacks a context as one unit — rather than under the
+  whole page's text, an element that creates a stacking context without being
+  positioned (a `transform` or `translate`, a `filter` or `backdrop-filter`,
+  `isolation: isolate`, `will-change` naming one of those,
+  `contain: paint`/`layout`/`strict`, or the `z-index` of a flex or grid item)
+  is painted as one piece where the flow reaches it — its surface, its negative
+  children and its own words together, after the page's text and floats and
+  before a positioned layer with a positive `z-index` — so a line of the
+  paragraph before it can never appear between its parts, and a `z-index: 5`
+  flex item inside it sorts among that group instead of over the page. Three
+  cases deliberately keep their older flow behaviour instead of becoming such a
+  group: an element with an `opacity` below 1 (the reader fades it element by
+  element), a box with `mix-blend-mode` (it takes the page's own ink as its
+  backdrop), and a context whose subtree holds an absolutely positioned inline
+  badge that has to stay in its line. An element without a height of its own is
+  left alone too, since a group's content leaves the flow and its box height is
+  what holds its place,
+  a section's background stays under
   the code block or note inside it,
-  and a card's surface reaches behind its photo. A news card whose cover is `picture img{position:absolute;
+  and a card's surface reaches behind its photo.   A rotation or a scale paints: the element's layer is rasterised into an
+  offscreen surface the size of its box and that surface is composited
+  through the element's 2D matrix (rotate, scale, skew, `matrix()`, and the
+  individual `rotate`/`scale` properties) about the element's
+  `transform-origin` — the box's centre unless the page names a corner, a
+  length or a percentage of the box — so a turned badge really is
+  turned and a scaled card really covers the room it covers — while the box's
+  place in the flow, its width and height and the text around it stay exactly
+  where they are, because a transform never changes layout. Two shapes are
+  nested: a transformed layer inside a transformed ancestor is composited
+  through the chain of matrices, each applied about its own `transform-origin`,
+  so a rotated badge inside a rotated card lands where the two rotations put it
+  rather than where its own alone would. Two nesting shapes are still
+  also painted inside their ancestor's surface — a negative `z-index` child,
+  and a box inside a group whose element is translucent *and* transformed — use
+  their own 2D transform there too: the surface already carries the ancestor's
+  rotation, so the child's matrix is applied inside it, about the child's own
+  box centre. That surface is larger than the ancestor's box by the margins
+  its own matrix and the layers inside it need, so a child that reaches past
+  the ancestor's bounds with the default `overflow` keeps its whole composed
+  footprint instead of being cut off at the ancestor's edge; an ancestor that
+  really clips (`overflow: hidden`, `scroll` or `clip`) still clips, at the
+  ancestor's padding box, because that clip is applied when the layer is
+  composited. A translucent element that also has a rotation or scale now
+  becomes one such group surface (faded once, then turned), instead of being
+  faded element by element with its transform dropped. A box inside an `opacity`
+  group whose element is not itself a layer (a plain translucent wrapper without
+  a height) keeps its old element-by-element painting.
+
+  `mix-blend-mode` blends: `multiply`, `screen` and `difference` are painted
+  through the CSS compositing and blending spec's blend-then-source-over formula
+  (`Co = αs·((1-αb)·Cs + αb·B(Cb,Cs)) + (1-αs)·αb·Cb`, with `αo = αs + αb·(1-αs)`),
+  the layer's own `opacity` scaling `αs`, and `normal` unchanged: a red backdrop
+  under a green `multiply` layer is black, `screen` lightens to yellow, and
+  `difference` is the absolute difference per channel. Every other blend-mode
+  value (`overlay`, `darken`, `hue`, …) composites as `normal`, which is the old
+  behaviour. The backdrop is **the pixels already in the render target when the
+  layer is composited**, which is what gives the isolation rule: a layer painted
+  inside an ancestor's surface (a transform, an `opacity` below 1, a filter or
+  `isolation: isolate` ancestor, and the page's own root) blends with that
+  surface only — content painted outside it, and anything a later stacking
+  context paints afterwards, can never be its backdrop. The group element's own
+  paint belongs *inside* that surface, so it is part of the backdrop and not
+  page ink behind the group: `webLiftGroupBackgrounds` moves an isolating
+  ancestor that holds a blended descendant — its backgrounds, borders and images,
+  marked `Lifted` so the page pass skips them — out of the flow paint and into
+  the ancestor's own float, so the transform surface, the `opacity` group's
+  target and `drawWebGroupSurface`'s target all contain it at the layer's own
+  coordinates; an ancestor that is only `isolation: isolate` (no transform, no
+  fade) gets such a surface from that pass. An ancestor whose only paint *is*
+  its own background — an empty positioned box holding nothing but layers —
+  never reaches the flow paint pass at all, so there is no record to lift; its
+  background is built from its own box style (size, colour, radius) and painted
+  into the group surface first, before any descendant. For a layer that does emit
+  paint records, `webLayerOwnPaint` fills in the box's own background (colour,
+  gradient or background image, with its radius) and its border edges — from the
+  same style fields the flow pass reads, so widths, styles and colours match what
+  a non-isolating box paints — and only for the parts of that box the paint does
+  not already carry, attributed by the `BoxID` the flow pass stamps on every
+  background and edge it emits (below). A partly transparent
+  ancestor background therefore blends only where that backdrop has alpha. One limit is
+  stated rather than hidden: a blend costs one read-back of the layer's own
+  drawing area, so it is paid only by layers that ask for it. A layer that emits no paint blocks *and* no
+  rows — an isolating box whose only paint is its own background or border, with
+  nothing inside it at all — is laid out too: `layoutLayers` gives every layer
+  without a paint group of its own a group, `syntheticLayerBlocks` builds the one
+  root paint block it needs (the box's own style, and its enclosing boxes walked
+  back through `webBoxInfo.parent` so `layerAnchor` can place it against its
+  containing block), and `webLayerOwnPaint` then paints that box's own
+  background and border exactly as a non-isolating box's are painted — so such an
+  ancestor composites its own paint into the page once and nothing else. A box's
+  own border also paints *before* the layers nested in it (`drawWebLayer` paints
+  backgrounds, then borders, then `webPaintNestedLayers`), which is CSS's order
+  and what lets a blended child blend against the border as part of the group
+  backdrop. An edge with no colour of its own is resolved as currentColor through
+  `webCurrentColor(st, doc)` — the element's computed `color`, not whatever text
+  sits in the layer — and a background image or gradient is emitted as the same
+  tiles the flow pass paints (`webBackgroundLayerGeometry`, `webBackgroundTiles`,
+  `webFadeColor`/`webFadeGradient`, `webPaintOpacity`), so size, position and
+  repeat are read from the style rather than stretched over the box. That agreement is
+  measured, not assumed: `TestBrowserHeadlessIsolatingOwnPaintMatchesFlowControl`
+  paints an isolating box and an identical non-isolating control with the same
+  repeating ramp and requires the same tile rects (same sizes, same offsets from
+  each box's own origin) and the same pixels at the same offsets. The surface does
+  not build those tiles a second time — the block paint that builds it already did,
+  with the flow pass's geometry — so `webLayerOwnPaint` only adds the box's own
+  background colour when the surface carries no background layers at all. Painting
+  both was a defect this closed: every tile was emitted twice, and the flat
+  average-colour fill landed after the tiles it sits beneath, covering them.
+
+  The flow paint stamps `BoxID` on every background and edge it emits, and
+  `webPaintHasBoxBackgrounds` / `webPaintHasBoxEdges` attribute by that stamp, so a
+  group surface paints exactly the parts of its own box the paint does not already
+  carry. An isolating ancestor's border is left to the surface: `l.surfaceOwnsEdges`
+  suppresses the block's edge emission when the block's box is the root of an
+  isolating layer with an explicit size, so that edge has one emission and one colour
+  source — `webCurrentColor(st, doc)` in `webLayerOwnPaint`.
+  
+  A rect's colour is the only source of an edge's colour: the rect loop paints
+  `bg.Color` and nothing else (`webpage.go`), so there is no draw-time
+  re-derivation from the style and no second colour path. That resolution is
+  load-bearing, and the reason it once was not is fixed at the root: the style resolver used to bake currentColor into `BorderColor` while parsing
+  (`if !st.HasBorderColor && st.HasColor { st.BorderColor, st.HasBorderColor = st.Color, true }`
+  in `applyDecls`), so every uncoloured edge arrived at the paint with a colour
+  already attached and no emitter ever asked `webCurrentColor`. That bake is gone;
+  an uncoloured border stays uncoloured in the style and each emitter resolves it, as
+  CSS does. Measured on the fixture (`border:12px solid`, `color:#0000ff`, a
+  `mix-blend-mode:multiply` child over it): the band's centre at `(44,177)` is
+  `{0,0,0}` — blue multiplied by the child's green — and the identical page without
+  the border is `{255,255,255}` at the same offset; the layer carries the box's four blue
+  edges (the test asserts the count and colour). Forcing `webCurrentColor(st, doc)` to a
+  transparent colour in `webLayerOwnPaint` makes both border tests fail
+  (`the surface's own border rects carry 0 blue edges`, `no blended pixel along the
+  currentColor border at y=177`), and restoring it makes them pass with those numbers.
+  
+  The tile path is load-bearing too, and proved from the isolating box alone:
+  `TestBrowserHeadlessIsolatingOwnPaintMatchesFlowControl` reads five tiles of period
+  60 px off the isolating surface, requires consecutive full tiles to paint the same
+  colour one period apart, and compares the whole set — sizes, offsets from each box's
+  own origin and 27 sampled pixels — with an identical non-isolating control.
+  Collapsing `webBackgroundTiles` to a single box-sized tile makes it fail (`the
+  isolating surface carries 1 background tiles: the ramp was not repeated`) and
+  restoring it makes it pass again.
+
+  Four stacking tests ride with this work but are not proof of it:
+  `TestBrowserHeadlessGroupKeepsPrecedingInlineTextOut`,
+  `…IsolateGroupPaintsOverPrecedingFloat`, `…FlexItemZIndexStaysInItsGroup` and
+  `…EqualZIndexKeepsTreeOrder` (all in `player/webpage_layers_stack_test.go`)
+  assert the flow-placement key — they read `layout.Floats` for the group's
+  `Phase`, `Z` and `Root` and check the pixel bands that placement produces.
+  Measured: bypassing `drawWebGroupSurface`, bypassing `drawWebLayerGroup`,
+  reversing the equal-`z-index` tree tie-break in `webPaintSortOrder`, and moving
+  the in-flow group float from `webLayerAbove` to `webLayerFloat` each left all
+  four PASS, so they do not depend on the group surface path or on the tie-break;
+  the own-paint and currentColor claims above rest on the border and tile tests
+  named there.
+
+  A news card whose cover is `picture img{position:absolute;
   inset:0}` in a 16:9 frame stays in that frame — it is clipped to the card's
   column and drawn under the card's own headline, not across the page. Screen-reader-only headings and skip links no longer
   appear over the page, carousel slides outside their frame are hidden, and

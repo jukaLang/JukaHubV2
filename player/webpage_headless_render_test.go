@@ -460,16 +460,37 @@ func (h *headlessBrowser) boxAround(layout *webLayout, text string) sdl.Rect {
 	run := h.textRect(layout, text)
 	best := sdl.Rect{}
 	bestArea := int32(1<<30 - 1)
+	consider := func(r sdl.Rect) {
+		if r.W <= 0 || r.H <= 0 {
+			return
+		}
+		if run.X < r.X || run.Y < r.Y || run.X+run.W > r.X+r.W || run.Y+run.H > r.Y+r.H {
+			return
+		}
+		if area := r.W * r.H; area < bestArea {
+			best, bestArea = r, area
+		}
+	}
 	for _, r := range layout.Rects {
-		if !r.BackgroundFill || r.Rect.W <= 0 || r.Rect.H <= 0 {
+		if r.BackgroundFill {
+			consider(r.Rect)
+		}
+	}
+	// A stacking context the page made without positioning paints its boxes in
+	// its own layer, in the layer's coordinates.
+	for _, f := range layout.Floats {
+		if !f.Group {
 			continue
 		}
-		if run.X < r.Rect.X || run.Y < r.Rect.Y ||
-			run.X+run.W > r.Rect.X+r.Rect.W || run.Y+run.H > r.Rect.Y+r.Rect.H {
-			continue
+		for _, r := range f.Rects {
+			if r.BackgroundFill {
+				consider(sdl.Rect{X: f.X + r.Rect.X, Y: f.Y + r.Rect.Y, W: r.Rect.W, H: r.Rect.H})
+			}
 		}
-		if area := r.Rect.W * r.Rect.H; area < bestArea {
-			best, bestArea = r.Rect, area
+		for _, bg := range f.Backgrounds {
+			if bg.Color.A != 0 {
+				consider(sdl.Rect{X: f.X + bg.Rect.X, Y: f.Y + bg.Rect.Y, W: bg.Rect.W, H: bg.Rect.H})
+			}
 		}
 	}
 	if bestArea == int32(1<<30-1) {
@@ -522,6 +543,26 @@ func headlessTextRect(layout *webLayout, text string) (sdl.Rect, bool) {
 				continue
 			}
 			return sdl.Rect{X: run.X, Y: row.Y, W: int32(w), H: int32(h)}, true
+		}
+	}
+	// A stacking context the page made without positioning (a transform, a
+	// filter, isolation, contain) holds its own words in its layer.
+	for i := range layout.Floats {
+		f := &layout.Floats[i]
+		if !f.Group {
+			continue
+		}
+		for _, row := range f.Rows {
+			for _, run := range row.Runs {
+				if run.Text != text || run.Font == nil {
+					continue
+				}
+				w, h, err := run.Font.SizeUTF8(run.Text)
+				if err != nil {
+					continue
+				}
+				return sdl.Rect{X: f.X + run.X, Y: f.Y + row.Y, W: int32(w), H: int32(h)}, true
+			}
 		}
 	}
 	return sdl.Rect{}, false

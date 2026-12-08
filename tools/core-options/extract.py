@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Extract the libretro core option declarations of ARMSX2 and Dolphin.
+"""Extract the libretro core option declarations of ARMSX2, Dolphin and Azahar.
 
-Reads the cores' own sources (pcsx2-libretro/Main.cpp for ARMSX2, and
-DolphinLibretro/Common/Options.{h,cpp} for Dolphin) and writes the option key ->
+Reads the cores' own sources (pcsx2-libretro/Main.cpp for ARMSX2,
+DolphinLibretro/Common/Options.{h,cpp} for Dolphin, and
+citra_libretro/core_settings.cpp for Azahar) and writes the option key ->
 accepted values map the app's writers are checked against.
 
-Usage: extract_core_options.py ARMSX2_Main.cpp dolphin_Options.h dolphin_Options.cpp ARMSX2_SHA DOLPHIN_SHA > coreoptions.json
+Usage: extract.py ARMSX2_Main.cpp dolphin_Options.h dolphin_Options.cpp azahar_core_settings.cpp ARMSX2_SHA DOLPHIN_SHA AZAHAR_SHA > coreoptions.json
 """
 import json
 import re
@@ -197,8 +198,64 @@ def dolphin(cpp_path, header_path):
     return {k: opts[k] for k in sorted(opts)}
 
 
+def azahar(src):
+    """Azahar's retro_core_option_v2_definition list (citra_libretro).
+
+    Every key is `"citra_" + the HKeys name` (core_settings.cpp's citra_setting),
+    and the option's own fields resolve to that through the config:: namespace
+    constants. The default is the definition's last bare field (enabled,
+    disabled, another config::sptr, or a quoted value).
+
+    The whole definition list is taken, including the ENABLE_VULKAN /
+    ENABLE_OPENGL branches: the libretro core is built with both, and a value
+    only one branch declares is still one the core accepts in a build that has
+    the other — the over-approximation the other cores' extractors also make.
+    """
+    cfg = src[src.index("namespace config {") : src.index("} // namespace config")]
+    flat, nested = {}, {}
+    for m in re.finditer(r"static constexpr const char\s*\*\s*(\w+)\s*=\s*\"([^\"]*)\";", cfg):
+        flat[m.group(1)] = m.group(2)
+    for ns in re.finditer(
+        r"namespace\s+(\w+)\s*\{(.*?)\n\}\s*//\s*namespace\s+\1", cfg, re.S
+    ):
+        compact = re.sub(r"\s+", " ", ns.group(2))
+        for c in re.finditer(
+            r"static constexpr const char\s*\*\s*(\w+)\s*=\s*citra_setting\(BaseKeys::(\w+)\);",
+            compact,
+        ):
+            nested[(ns.group(1), c.group(1))] = "citra_" + c.group(2)
+    start = src.index("static constexpr retro_core_option_v2_definition option_definitions[] = {")
+    end = src.index("\n};", start)
+    # Preprocessor guards only wrap whole definitions or single values here, and
+    # every branch is a build the core ships: keep all of their content.
+    body = "\n".join(
+        line for line in src[start:end].splitlines() if not line.strip().startswith("#")
+    )
+    starts = list(re.finditer(r"\n\s*\{\s*\n\s*config::(\w+)::(\w+),", body))
+    opts = {}
+    for i, m in enumerate(starts):
+        ns, name = m.group(1), m.group(2)
+        key = nested.get((ns, name))
+        if key is None:
+            raise SystemExit("no key for config::%s::%s" % (ns, name))
+        block = body[m.end() : starts[i + 1].start() if i + 1 < len(starts) else len(body)]
+        values = []
+        for v in re.finditer(r"\{\s*(?:\"([^\"]*)\"|config::(\w+))\s*,\s*\"[^\"]*\"\s*\}", block):
+            value = v.group(1) if v.group(1) is not None else flat.get(v.group(2), v.group(2))
+            if value not in values:
+                values.append(value)
+        default = ""
+        for d in re.finditer(r"^        (?:\"([^\"]*)\"|config::(\w+)),?$", block, re.M):
+            default = d.group(1) if d.group(1) is not None else flat.get(d.group(2), d.group(2))
+        if not values or not default:
+            raise SystemExit("incomplete definition for " + key)
+        opts[key] = {"values": values, "default": default}
+    return {k: opts[k] for k in sorted(opts)}
+
+
 def main():
-    armsx2_main, dolphin_h, dolphin_cpp, armsx2_sha, dolphin_sha = sys.argv[1:6]
+    armsx2_main, dolphin_h, dolphin_cpp, azahar_cpp = sys.argv[1:5]
+    armsx2_sha, dolphin_sha, azahar_sha = sys.argv[5:8]
     out = {
         "generated_from": {
             "armsx2": {
@@ -216,10 +273,17 @@ def main():
                 ],
                 "table": "option_defs (retro_core_option_v2_definition, keys from Options.h)",
             },
+            "azahar": {
+                "repo": "https://github.com/azahar-emu/azahar",
+                "commit": azahar_sha,
+                "file": "src/citra_libretro/core_settings.cpp",
+                "table": "option_definitions (retro_core_option_v2_definition, keys are \"citra_\" + BaseKeys::name)",
+            },
         },
         "cores": {
             "armsx2": armsx2(armsx2_main),
             "dolphin": dolphin(dolphin_cpp, dolphin_h),
+            "azahar": azahar(open(azahar_cpp, encoding="utf-8").read()),
         },
     }
     json.dump(out, sys.stdout, indent=1, sort_keys=True)

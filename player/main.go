@@ -4729,6 +4729,10 @@ func main() {
 			renderHTML5GameInApp(renderer, config)
 			renderToast(renderer, config)
 			renderVolumeHUD(renderer, config)
+			// The FN switch's own on/off card (fnhud.go), where the stock OSD's
+			// pop-up would be: the stock one is the firmware service's and can
+			// linger, so JukaHub draws its own and takes it away.
+			renderFNHUD(renderer, config)
 			renderInstallBar(renderer, config)
 			// The activity strip sits with the installer card so it is drawn over
 			// every scene the way the toasts are, and it can echo the card's own
