@@ -2966,6 +2966,10 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 		Images: sub.Images, Videos: sub.Videos,
 	}
 
+	// Record the element's own border box once, here, instead of re-inferring
+	// it from paint records every time transform-origin is resolved.
+	f.Box = webFloatBorderBox(&f, info.rootBox, w, h)
+
 	if info.flow && st.HasTranslate {
 
 		// The transform moves the layer as a whole (above); the root's own
@@ -4307,6 +4311,8 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 			Root: d.Positioned[root].rootBox,
 		}
 
+		f.Box = webFloatBorderBox(f, d.Positioned[root].rootBox, max(e.maxX, 1), max(e.maxY-e.minY, 1))
+
 		floats[root] = f
 
 		return f
@@ -5081,6 +5087,14 @@ func drawWebFloatLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout
 		if drawWebAffineLayer(r, config, doc, layout, rect, f, offset, m) {
 			return
 		}
+	} else if webFloatHasTransformedAncestor(doc, layout, f) {
+		// A layer with no transform of its own still rides every transformed
+		// ancestor: CSS applies the ancestor's transform to the whole subtree,
+		// so a positioned child inside a rotated card is rotated with it.
+		// Compose the ancestor matrices through an identity own matrix.
+		if drawWebAffineLayer(r, config, doc, layout, rect, f, offset, webTransformIdentity) {
+			return
+		}
 	}
 	// An `opacity` below 1 fades the element as one group: its whole subtree is
 	// painted at full opacity into a render target and that target composited
@@ -5354,6 +5368,10 @@ func drawWebGroupSurface(r *sdl.Renderer, config *Config, doc *webDocument, layo
 	aff := webTransformIdentity
 	aff[4] += float64(rect.X + f.X)
 	aff[5] += float64(top)
+	// A group surface also rides any transformed ancestor.
+	if composed, ok := webComposeAncestorTransforms(doc, layout, f, aff); ok {
+		aff = composed
+	}
 	webDrawSurfaceQuad(r, tex, w, h, aff, alpha)
 	return true
 }
@@ -5809,7 +5827,10 @@ func webLayerTransformStyle(doc *webDocument, f *webFloat) webStyle {
 	if f.Layer > 0 && f.Layer <= len(doc.Layers) {
 		st, found = doc.Layers[f.Layer-1].style, true
 	}
-	if (!found || !st.HasTransform2D) && f.Root != 0 {
+	// Only borrow the fallback style when the float's Root is the element its
+	// own layer describes, so a positioned child inside a transformed ancestor
+	// does not inherit that ancestor's transform through this path.
+	if (!found || !st.HasTransform2D) && f.Root != 0 && f.Root == webLayerRootBox(doc, f) {
 		if box, ok := doc.Boxes[f.Root]; ok {
 			st = box.style
 		}
@@ -5817,7 +5838,7 @@ func webLayerTransformStyle(doc *webDocument, f *webFloat) webStyle {
 	return st
 }
 
-// webLayerBoxRect is the element's own painted box inside its layer, in layer
+// webFloatBorderBox is the element's own painted box inside its layer, in layer
 // coordinates, and the whole layer when the box paints no surface of its own.
 //
 // It is the union of every background, gradient, image tile and border edge the
@@ -5825,7 +5846,7 @@ func webLayerTransformStyle(doc *webDocument, f *webFloat) webStyle {
 // or repeated tile (a 40px pattern, an icon) has no single box-sized entry, and
 // reading the first tile made transform-origin resolve against the tile rather
 // than the box. Shadows are not part of the box's own surface.
-func webLayerBoxRect(f *webFloat, box int, w, h int32) sdl.Rect {
+func webFloatBorderBox(f *webFloat, box int, w, h int32) sdl.Rect {
 	// The box's own paint is the paint tagged with its box id. A layer lifted
 	// for a shadow (or another beside-the-box effect) keeps its records but
 	// drops that id, so the records left untagged on a float are the same
@@ -5875,7 +5896,12 @@ func webLayerBoxRect(f *webFloat, box int, w, h int32) sdl.Rect {
 // sets none. The individual rotate and scale properties turn about the same
 // point, as they do in a browser.
 func webLayerOrigin(doc *webDocument, layout *webLayout, f *webFloat, w, h int32) (float64, float64) {
-	rect := webLayerBoxRect(f, webLayerRootBox(doc, f), w, h)
+	// The element's own border box was recorded when the layer was created; fall
+	// back to inferring it from the layer's paint only when that is missing.
+	rect := f.Box
+	if rect.W <= 0 || rect.H <= 0 {
+		rect = webFloatBorderBox(f, webLayerRootBox(doc, f), w, h)
+	}
 	xPct, yPct := 0.5, 0.5
 	var xPx, yPx float64
 	st := webLayerTransformStyle(doc, f)
@@ -5912,6 +5938,30 @@ func webFloatForLayer(layout *webLayout, idx int) *webFloat {
 // called. It reports false when an ancestor is not painted as a layer of its
 // own (inside another target, or pinned), in which case the caller keeps the
 // own-matrix-only behaviour for that layer rather than guessing a chain.
+// webMatrixEqual reports whether two 2D matrices are identical.
+func webMatrixEqual(a, b [6]float64) bool {
+	for i := 0; i < 6; i++ {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// webFloatHasTransformedAncestor reports whether composing this float's
+// transformed ancestors changes the identity, i.e. an ancestor applies a
+// rotation, scale or skew that must reach this layer.
+func webFloatHasTransformedAncestor(doc *webDocument, layout *webLayout, f *webFloat) bool {
+	if doc == nil || layout == nil || f == nil {
+		return false
+	}
+	composed, ok := webComposeAncestorTransforms(doc, layout, f, webTransformIdentity)
+	if !ok {
+		return false
+	}
+	return !webMatrixEqual(composed, webTransformIdentity)
+}
+
 func webComposeAncestorTransforms(doc *webDocument, layout *webLayout, f *webFloat, a [6]float64) ([6]float64, bool) {
 	if doc == nil || layout == nil || f == nil || f.Layer <= 0 || f.Layer > len(doc.Layers) {
 		return a, true

@@ -259,7 +259,9 @@ view's alpha afterwards. Reverting those four makes the same test report 12
 failures. Driving a real app's own button is a manifest-time argument to the
 runner rather than a test: `ANDROIDPAK_TAP_TEXT="Skip"` finds the view the app
 labels "Skip" in the tree it drew and injects a finger down/up into the same
-input queue a touchscreen feeds, `ANDROIDPAK_DUMP_LAST` saves the frame the run
+input queue a touchscreen feeds (`_TAP2_`/`_TAP3_` press a second and third,
+and `ANDROIDPAK_TAP4_CLASS="SudokuCellView"` with `_TAP4_NTH` presses a drawn
+view that carries no text of its own, by class), `ANDROIDPAK_DUMP_LAST` saves the frame the run
 ended on, and `ANDROIDPAK_LAYOUT_DEBUG=1` prints the tree with each view's
 rectangle — how the app's transition out of its tutorial is measured.
 `ANDROIDPAK_TRACE=<text>` prints every interpreted method whose class or name
@@ -373,14 +375,20 @@ the generator fills the combo the menu asks for first, the menu press finds a
 loadable level, and the app starts `GameActivity`. Its `onCreate` then builds the game screen the app's own layout declares
 (rounds fifteen to seventeen): the square board it computes from its
 `GameCell[][]`, the special-button column, and a keypad built in code whose keys
-are 186x224 rectangles. Section 4f therefore pins the tutorial, the menu, the
-board's own colours and the press on the keypad's `1`
-(`input: pressing the view the app labels "1" at (975,136), its 186x224
-rectangle`), plus the app's own service started through the job engine
+are 186x224 rectangles and whose numbers it draws with `Canvas.drawText` at
+84 px. Section 4f therefore pins the tutorial, the menu, the board's own colours,
+the numbers on it (at least 18 000 px of the app's text colour inside the board,
+which is the grid lines plus the digits; the grid lines alone are about 4 700),
+the press on one of the board's cells (`input: pressing the view of class
+"SudokuCellView" #0 at (266,80), its 112x112 rectangle`) and the press on the
+keypad's `1` (`input: pressing the view the app labels "1" at (975,136), its
+186x224 rectangle`), plus the app's own service started through the job engine
 (`onStartJob(1000)`) and its generator writing levels while the window draws
 (`Generated: `). With the ConstraintLayout chain removed the keypad measures
-0 px wide and the keypad assertion goes red; with it back the suite is
-`846 passed, 0 failed, 0 skipped`. `ppmcolours --grid N` reports how many
+0 px wide and the keypad assertion goes red; with the canvas font switched off
+the board's numbers go back to the 8x8 white blocks the canvas used to paint and
+the digits assertion goes red; with both back the suite is
+`847 passed, 0 failed, 0 skipped`. `ppmcolours --grid N` reports how many
 colours each region of a captured frame holds, which is how the board is checked
 region by region.
 
@@ -396,7 +404,12 @@ constructors, `addView` keeping a child's params, and a subclass of
 to seventeen have the measurements and the root causes: there is no
 `There is no level` and no `NullPointerException` from
 `GameController.loadLevel`/`QQWing`, the captured frame ends on a 672x672 board
-with 112 px cells, and a press lands on the keypad's own `1`.
+with 112 px cells and its own numbers painted in its cells' text colour, and a
+press lands on one of those cells and on the keypad's own `1`. Round eighteen
+gave `Canvas.drawText` a real glyph: the runtime's framebuffer has no font
+library, so text on an app's own canvas used to be one fixed 8x8 white cell per
+character — a sudoku board's givens were white blocks on white cells, which is
+exactly the blank grid the earlier rounds' frames showed.
 
 ## Build
 

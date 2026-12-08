@@ -90,6 +90,44 @@ func webClampLineHeight(px float64) (float64, bool) {
 // webSpacingPx resolves letter-spacing/word-spacing. Negative values pull
 // glyphs together, so they are kept, but bounded to one em so a hostile page
 // cannot make a word's measured width negative. `normal` is zero.
+func webTabSize(value string, fontPx float64) int {
+	value = strings.TrimSpace(value)
+	switch strings.ToLower(value) {
+	case "", "normal", "initial", "unset", "revert":
+		return 0
+	}
+	fields := strings.Fields(value)
+	if len(fields) == 1 {
+		// Bare number: tab-size is that many spaces.
+		if n, err := strconv.Atoi(fields[0]); err == nil {
+			if n < 0 {
+				n = 0
+			}
+			if n > 100 {
+				n = 100
+			}
+			return n
+		}
+	}
+	// Length form: approximate as spaces.
+	if fontPx <= 0 {
+		fontPx = 16
+	}
+	px := webLength(value, fontPx)
+	spaceW := fontPx * 0.5
+	if spaceW <= 0 {
+		spaceW = 8
+	}
+	n := int(math.Round(px / spaceW))
+	if n < 0 {
+		n = 0
+	}
+	if n > 100 {
+		n = 100
+	}
+	return n
+}
+
 func webSpacingPx(value string, fontPx float64) float64 {
 	value = strings.TrimSpace(value)
 	switch strings.ToLower(value) {

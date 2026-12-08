@@ -3594,6 +3594,10 @@ chain of three — the special-button column, the board square by its own
 `"h,1:1"`, and the keypad — and the keypad's six keys become rectangles a press
 reaches.
 
+Round eighteen then paints what the board is for: `Canvas.drawText` gets a real
+5×7 glyph font at the paint's size and colour, so the puzzle's givens and the
+player's entries are visible numbers instead of 8×8 white blocks on a white cell.
+
 ## Round seventeen: the game screen's own row of three — a ConstraintLayout chain, and a keypad built in code (2026-12-08)
 
 Round sixteen ended on the board: 404 752 px of cell face in the frame and 30 of
@@ -3741,6 +3745,109 @@ reports `846 passed, 0 failed, 0 skipped` (`RC=0`). The board's own assertions
 alone would not have caught it: the stretched board still fills the frame's grey
 and its cells still paint 404 752 px of face. The keypad — the one part of the
 screen the app builds in code — is what only the chain produces.
+
+## Round eighteen: the board's numbers — `Canvas.drawText` paints a real glyph, at the paint's size and colour (2026-12-08)
+
+Round seventeen pinned the game screen's geometry: the board square, the
+special-button column beside it, and a keypad a press reaches. Run it and look
+at the frame, and the screen is still empty in the one way that matters: 36
+white cells and **no numbers at all**. The puzzle is there — `GameController`
+loaded it, the cells hold their `GameCell`s, the frame's own region report says
+33 of 36 cells are busy — but every number is invisible, and so is the player's
+own entry. A sudoku board with no digits is a blank grid and nothing else.
+
+The reason is the runtime's canvas text. `Canvas.drawText` painted one fixed 8×8
+**white** block per character, at 8 px, at the character position, whatever the
+paint said:
+
+```c
+IMPL(canvas_drawText) { … for (int i=0; s[i]; i++) { for (int by=0;by<8;by++) for (int bx=0;bx<8;bx++)
+    { … g_fb[py*g_fb_w+px]=0xFFFFFFFFu; } } }
+```
+
+The app draws its numbers with exactly this call — `SudokuCellView.drawValue`:
+
+```java
+p.setColor(textColor);
+p.setTextSize(Math.min(mHeight * 3 / 4, mHeight * 3 / 4));   // 84 px on a 112 px cell
+p.setTextAlign(Paint.Align.CENTER);
+canvas.drawText(Symbol.getSymbol(symbolsToUse, mGameCell.getValue()-1), mHeight / 2, mHeight / 2 + mHeight / 4, p);
+```
+
+so a given's "6" was an 8×8 white square in the top-left corner of a white cell,
+and the notes path (`setTextSize(mWidth / 4)`, `Align.RIGHT`) painted the same.
+Two gaps sat behind it, and both are the runtime's:
+
+1. **`Canvas.drawText` ignored the paint completely.** No size, no colour, no
+   anchor: a fixed white block per character. The framebuffer has no font
+   library, so the block *was* the font — which is why an inflated layout's
+   `TextView` text (round thirteen) is a row of cells and why an app that draws
+   its own text had nothing legible to show.
+
+2. **`Paint.Align` had no constants, and `Paint.setTextAlign` did not exist.**
+   `Paint$Align` was registered with no fields, so `Paint.Align.CENTER` read back
+   null and `setTextAlign` was an unimplemented member; nothing anywhere kept the
+   anchor an app asks for, which is the one piece of a measurement the app needs
+   to place a number in the middle of its cell.
+
+Both are fixed in `player/androidrt/src/jnibase.c`:
+
+- `Paint.Align`'s `LEFT`/`CENTER`/`RIGHT` exist as soon as the class does (like
+  `Paint.Style`'s), `Paint.setTextAlign` stores the anchor and `getTextAlign`
+  answers it, so the app's `p.setTextAlign(Paint.Align.CENTER)` is a real call.
+- A built-in 5×7 bitmap font (`kGlyphDigits`, `kGlyphLetters` and the
+  punctuation a board, a clock or a scoreboard uses) is what `drawText` now
+  paints: each glyph is scaled by the paint's text size (`round(textSize / 7)`,
+  so the app's 84 px digit is twelve times the font), painted in the paint's
+  colour and alpha, anchored by its align (`LEFT` at the position, `CENTER` and
+  `RIGHT` measured from the whole string's width), inside the canvas's current
+  transform and clip. A character the font has no glyph for keeps the filled
+  cell the canvas painted before, so nothing that used to paint something paints
+  nothing. Lowercase letters use the uppercase glyph, the way a tiny bitmap font
+  does.
+
+The same frame, from the same run of the real APK (`tests/smoke/run-smoke.sh`
+section 4f: Skip at 2.5 s, `新しいゲーム` at 8 s, the board's own cell at 19 s, the
+keypad's `1` at 21 s):
+
+```
+before   colour 000000 4732      colour ffffff 393290   colour cccccc 42832
+after    colour 000000 26752     colour ffffff 373566   colour cccccc 41900
+```
+
+and the digits are the app's own numbers, at the size it asked for, in the
+colour it set: 3 6 5 / 3 / 2 5 / 6 2 3 6 on the 6x6 easy board, with the `1` the
+run pressed visible in the value-highlighted (yellow) cell that holds it. The
+board's regions are unchanged in count — 33 of 36 busy, 114 distinct colours
+across them — and the cell face is 20 000 px smaller because the numbers now
+cover it.
+
+**What this round did *not* find broken**, because it was measured before it was
+assumed: the board's selection and value highlighting already worked. The tapped
+cell paints its `Connected` background (its 3 px inset disappears, 965 px of
+gutter against 1 148 px in a cell beside it) and pressing the keypad's `1` paints
+`CellHighlightTypes.Value_Highlighted` on the cell that holds a given 1, because
+`SudokuCellView.setHighlightType` really stores the enum (`0x78d0a4cfeb30`, not
+the `Default` every other cell holds) and `drawInfo`'s switch really selects the
+branch. The defect was only the text.
+
+**The check pins it.** Section 4f now also presses the board's own cell — a
+custom view with no text of its own, pressed by class and index, its
+`112x112` rectangle at `(266,80)` from the board's own `onLayout` — and it
+asserts the frame carries at least 18 000 px of the app's text colour, which is
+the grid lines (`~4 700` px) plus the numbers. With the font switched off at its
+lookup (`glyph5x7` returning NULL, and nothing else changed) the same run still
+draws the board, still presses the cell and the keypad, still paints the
+highlighted cell — and the numbers go back to white blocks, so the assertion is
+what goes red, with its real text:
+
+```
+FAIL: the frame is not the board with its numbers: field 42832 px, cell face 393290 px, text colour 4732 px (the grid lines alone are about 4 060, so the board's own digits are not painted), see …/tests/smoke/tmp/sudoku-palette.log and …/sudoku.log
+== smoke: 846 passed, 1 failed, 0 skipped, 1 optional fixture(s) absent ==
+```
+
+Restoring the lookup puts the numbers back and the suite reports
+`847 passed, 0 failed, 0 skipped` (`RC=0`).
 
 ## Related
 

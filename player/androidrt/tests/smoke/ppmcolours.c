@@ -6,7 +6,10 @@
  * and toolbar paints several. Prints "colours: N" and then the most common
  * colours, so a failure message can quote them.
  *
- * usage: ppmcolours frame.ppm
+ * usage: ppmcolours frame.ppm [--grid N] [--rect x,y,w,h]
+ *
+ * --rect counts only the pixels of one rectangle, which is how a check says
+ * what one widget of a frame holds without the rest of the screen's chrome.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -79,13 +82,23 @@ int main(int argc, char **argv) {
     unsigned char *px;
     long i, want, got;
 
-    int grid = 0;
-    if (argc == 4 && strcmp(argv[2], "--grid") == 0) {
-        grid = atoi(argv[3]);
-        if (grid < 1 || grid > 32) grid = 0;
+    int grid = 0, rx = -1, ry = -1, rw = 0, rh = 0, arg;
+    for (arg = 2; arg + 1 < argc; arg += 2) {
+        if (strcmp(argv[arg], "--grid") == 0) {
+            grid = atoi(argv[arg + 1]);
+            if (grid < 1 || grid > 32) grid = 0;
+        } else if (strcmp(argv[arg], "--rect") == 0) {
+            if (sscanf(argv[arg + 1], "%d,%d,%d,%d", &rx, &ry, &rw, &rh) != 4 || rw <= 0 || rh <= 0) {
+                fprintf(stderr, "%s: --rect wants x,y,w,h\n", argv[0]);
+                return 2;
+            }
+        } else {
+            fprintf(stderr, "usage: %s frame.ppm [--grid N] [--rect x,y,w,h]\n", argv[0]);
+            return 2;
+        }
     }
-    if (argc != 2 && !grid) {
-        fprintf(stderr, "usage: %s frame.ppm [--grid N]\n", argv[0]);
+    if (argc != 2 && !grid && rx < 0) {
+        fprintf(stderr, "usage: %s frame.ppm [--grid N] [--rect x,y,w,h]\n", argv[0]);
         return 2;
     }
     f = fopen(argv[1], "rb");
@@ -123,7 +136,26 @@ int main(int argc, char **argv) {
         free(px);
         return 2;
     }
-    for (i = 0; i < want; i += 3) addColour(((unsigned int)px[i] << 16) | ((unsigned int)px[i + 1] << 8) | px[i + 2]);
+    if (rx < 0) {
+        for (i = 0; i < want; i += 3)
+            addColour(((unsigned int)px[i] << 16) | ((unsigned int)px[i + 1] << 8) | px[i + 2]);
+    } else {
+        int x, y;
+        if (rx + rw > w) rw = w - rx;
+        if (ry + rh > h) rh = h - ry;
+        if (rx < 0 || ry < 0 || rw <= 0 || rh <= 0) {
+            fprintf(stderr, "%s: --rect %d,%d,%d,%d is outside the %dx%d frame\n", argv[0], rx, ry, rw, rh, w, h);
+            free(px);
+            return 2;
+        }
+        printf("rect: %d,%d %dx%d\n", rx, ry, rw, rh);
+        for (y = ry; y < ry + rh; y++) {
+            for (x = rx; x < rx + rw; x++) {
+                long o = ((long)y * w + x) * 3;
+                addColour(((unsigned int)px[o] << 16) | ((unsigned int)px[o + 1] << 8) | px[o + 2]);
+            }
+        }
+    }
     /* --grid N: what each region of the frame holds, not just the frame. A
      * board is many cells with their own content; a window that never drew one
      * is a handful of colours spread over a few large areas. */

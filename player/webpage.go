@@ -297,7 +297,7 @@ func webClipWordToWidth(word string, width int32, measure func(string) int32) st
 // spaces is attached to the word after it, so a wrapped line keeps the
 // author's indentation instead of losing it at the break. A line made only of
 // spaces stays one token and remains visible.
-func webPreWrapTokens(s string) []string {
+func webPreWrapTokens(s string, tabSize int) []string {
 	var tokens []string
 	var word, spaces strings.Builder
 	flushWord := func() {
@@ -311,7 +311,10 @@ func webPreWrapTokens(s string) []string {
 		if r == ' ' || r == '\t' {
 			flushWord()
 			if r == '\t' {
-				spaces.WriteString("    ")
+				if tabSize <= 0 {
+					tabSize = 8
+				}
+				spaces.WriteString(strings.Repeat(" ", tabSize))
 			} else {
 				spaces.WriteRune(r)
 			}
@@ -549,6 +552,9 @@ type webStyle struct {
 	// same amount that drawing advances by.
 	LetterSpacing float64
 	WordSpacing   float64
+	// TabSize is tab-size: the number of spaces a tab advances to. 0 means
+	// the CSS default (8). It inherits.
+	TabSize int
 	// Radius is border-radius in CSS px; 0 keeps the reader's crisp corners.
 	// A percentage (or a large value) is clamped to half the box at draw time.
 	Radius float64
@@ -1625,6 +1631,10 @@ type webFloat struct {
 	// pictures past them; W is how wide it is (a sticky bar's extent).
 	H int32
 	W int32
+	// Box is the element's own border box in this layer's coordinates, recorded
+	// when the layer is created so transform-origin resolves against one field
+	// instead of re-scanning the layer's paint. A zero value means "not set".
+	Box sdl.Rect
 	// Pin holds a position: fixed layer to the screen (webPinTop, …): it is
 	// painted at the same place in the view whatever the scroll, Y (or
 	// Bottom) measured from the view's edge instead of the page's top.
@@ -9681,6 +9691,11 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 	}
 	if v, ok := decls["word-spacing"]; ok {
 		st.WordSpacing = webSpacingPx(v, st.FontPx)
+	}
+	if v, ok := decls["tab-size"]; ok {
+		if lower := strings.ToLower(strings.TrimSpace(v)); lower != "inherit" {
+			st.TabSize = webTabSize(v, st.FontPx)
+		}
 	}
 	if v, ok := decls["border-radius"]; ok {
 		st.Radius = webFirstLength(v, st.FontPx)
@@ -17834,12 +17849,18 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				switch {
 				case whiteSpace == webWhiteSpacePre:
 					// A pre line is one measured run: its spaces and tabs are
-					// content, and the line clips instead of re-flowing.
-					words = []string{strings.TrimRight(segment, " ")}
+					// content, and the line clips instead of re-flowing. Tabs
+					// advance to the next tab stop (tab-size spaces).
+					tabSize := run.Style.TabSize
+					if tabSize <= 0 {
+						tabSize = 8
+					}
+					expanded := strings.ReplaceAll(segment, "\t", strings.Repeat(" ", tabSize))
+					words = []string{strings.TrimRight(expanded, " ")}
 				case whiteSpace == webWhiteSpacePreWrap || whiteSpace == webWhiteSpaceBreakSpaces:
 					// Preserve authored spaces and attach each space run to the
 					// word that follows, so wrapped lines keep their indentation.
-					words = webPreWrapTokens(segment)
+					words = webPreWrapTokens(segment, run.Style.TabSize)
 				default:
 					words = strings.Fields(segment)
 				}

@@ -1853,7 +1853,8 @@ fi
 # code — two columns of three keys, each a weight of its own. This check drives
 # that whole path from the real APK and pins what the app drew at the end of
 # it: a game screen whose frame carries the board's own colours over most of
-# its grid, not one flat colour and not just chrome, and a key on the app's own
+# its grid, not one flat colour and not just chrome, the numbers the app draws
+# in its cells with its own Canvas.drawText, and a cell and a key on its own
 # keypad that a press reaches.
 #
 # The run starts from the settings a player leaves behind (lastChosenGameType
@@ -1889,6 +1890,7 @@ if [ -f "$SUDOKU" ]; then
         ANDROIDPAK_TAP_TEXT="Skip" ANDROIDPAK_TAP_MS=2500 \
         ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=8000 \
         ANDROIDPAK_TAP3_TEXT="1" ANDROIDPAK_TAP3_MS=21000 \
+        ANDROIDPAK_TAP4_CLASS="SudokuCellView" ANDROIDPAK_TAP4_NTH=0 ANDROIDPAK_TAP4_MS=19000 \
         ANDROIDPAK_DUMP_LAST="$WORK/sudoku.ppm" $TO "$LOADER"
     expect_rc "the real Sudoku APK runs to the end of its launch" 0
     expect "the app starts its own tutorial screen" "$WORK/sudoku.log" \
@@ -1920,6 +1922,11 @@ if [ -f "$SUDOKU" ]; then
     # weight of its own, placed by the ConstraintLayout chain beside the board.
     # A 0-wide keypad has no key to press, so this is the press that proves the
     # game screen is one a player can play.
+    # A cell is a custom view with no text of its own — its rectangle comes
+    # from the board's own onLayout — so it is pressed by class and index, and
+    # the press reaches the app's own selectCell through the field's listener.
+    expect "the board's own cell is pressed" "$WORK/sudoku.log" \
+        "input: pressing the view of class \"SudokuCellView\" #0 at (266,80), its 112x112 rectangle"
     expect "the game screen's own keypad key is pressed" "$WORK/sudoku.log" \
         "input: pressing the view the app labels \"1\" at (975,136), its 186x224 rectangle"
     # The app's own background generator runs. MainActivity enqueues
@@ -1949,22 +1956,32 @@ if [ -f "$SUDOKU" ]; then
         run_to "$WORK/sudoku-palette.log" "$PPMBIN" "$WORK/sudoku.ppm"
         # The board's own three colours and how much of the frame each covers:
         # its grey field, the white face of each of its cells, and the black of
-        # its grid lines and digits. The screen's chrome paints white pixels of
-        # its own, so this counts area and not presence: a game screen whose
-        # board never got a size keeps the field and the lines and loses the
-        # 390 000-odd pixels of cell face. The board is the square its layout
-        # declares (672x672 at 112 px a cell), so its grey is the gutters and
-        # the 3 px inset of each cell — some 43 000 px — and not a strip down
-        # the whole window, which is why the field's floor is 25 000.
+        # its grid lines and of the digits the app draws in its cells' own
+        # Canvas.drawText. The screen's chrome paints white pixels of its own,
+        # so this counts area and not presence: a game screen whose board never
+        # got a size keeps the field and the lines and loses the 370 000-odd
+        # pixels of cell face. The board is the square its layout declares
+        # (672x672 at 112 px a cell), so its grey is the gutters and the 3 px
+        # inset of each cell — some 42 000 px — and not a strip down the whole
+        # window, which is why the field's floor is 25 000.
+        #
+        # The last one is the puzzle itself. The app draws a cell's number with
+        # p.setTextSize(84) and p.setTextAlign(CENTER) on the cell's canvas, so
+        # the digits are ~2 000 black pixels each: 26 000-odd for the givens of
+        # the 6x6 easy game this run loads, against the 4 060 the grid lines
+        # alone cover. A canvas text path that ignores the paint (one fixed 8x8
+        # white cell per character, as the runtime used to draw) leaves the
+        # board blank — every number white on a white cell — and this is the
+        # count that says so.
         SUDFIELD=$(sed -n 's/^colour cccccc //p' "$WORK/sudoku-palette.log" | head -1)
         SUDCELLS=$(sed -n 's/^colour ffffff //p' "$WORK/sudoku-palette.log" | head -1)
-        SUDLINES=$(sed -n 's/^colour 000000 //p' "$WORK/sudoku-palette.log" | head -1)
+        SUDINK=$(sed -n 's/^colour 000000 //p' "$WORK/sudoku-palette.log" | head -1)
         if [ -n "$SUDFIELD" ] && [ "$SUDFIELD" -ge 25000 ] &&
             [ -n "$SUDCELLS" ] && [ "$SUDCELLS" -ge 100000 ] &&
-            [ -n "$SUDLINES" ] && [ "$SUDLINES" -ge 1000 ]; then
-            pass "the frame is the board: $SUDFIELD px of its grey field, $SUDCELLS px of cell face, $SUDLINES px of grid lines and digits"
+            [ -n "$SUDINK" ] && [ "$SUDINK" -ge 18000 ]; then
+            pass "the frame is the board and its own digits: $SUDFIELD px of grey field, $SUDCELLS px of cell face, $SUDINK px of the app's text colour (grid lines and the numbers its cells drew)"
         else
-            fail "the frame is not the board: field ${SUDFIELD:-0} px, cell face ${SUDCELLS:-0} px, grid lines and digits ${SUDLINES:-0} px, so the game screen drew no board (see $WORK/sudoku-palette.log and $WORK/sudoku.log)"
+            fail "the frame is not the board with its numbers: field ${SUDFIELD:-0} px, cell face ${SUDCELLS:-0} px, text colour ${SUDINK:-0} px (the grid lines alone are about 4 060, so the board's own digits are not painted), see $WORK/sudoku-palette.log and $WORK/sudoku.log"
         fi
     else
         fail "the run captured no frame ($WORK/sudoku.ppm is missing)"

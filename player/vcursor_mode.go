@@ -56,7 +56,7 @@ const (
 	// vcursorModeKey is the Custom setting that lets the chord (and F6) turn
 	// mouse mode on: on unless turned off.
 	vcursorModeKey = "mouseMode"
-	// vcursorGamesKey is "Mouse in games and apps": off unless turned on.
+	// vcursorGamesKey is "Mouse in games and apps": on unless turned off.
 	vcursorGamesKey = "mouseInGames"
 	// vcursorChordHold is how long Select + L1 have to be held together.
 	vcursorChordHold = 700 * time.Millisecond
@@ -189,9 +189,9 @@ func vcursorModeEnabled(config *Config) bool {
 // vcursorGamesEnabled reports Settings → Controls → Mouse in games and apps.
 func vcursorGamesEnabled(config *Config) bool {
 	if config == nil {
-		return false
+		return true
 	}
-	return customBool(config.Variables.Custom, vcursorGamesKey, false)
+	return customBool(config.Variables.Custom, vcursorGamesKey, true)
 }
 
 // vcursorStoreBool saves one of the two switches.

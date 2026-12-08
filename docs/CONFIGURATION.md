@@ -194,7 +194,7 @@ D-pad and both sticks move
 ([Controls](CONTROLS.md#mouse-mode-hold-select--l1)). Off, the chord does
 nothing and L1 is always the shoulder.
 
-`mouseInGames` (Settings → Controls → **Mouse in games and apps**, off by
+`mouseInGames` (Settings → Controls → **Mouse in games and apps**, on by
 default; the row is shown on TrimUI handhelds only) carries the chord into
 games, emulators and ports: the pad becomes a uinput mouse ("JukaHub Mouse")
 for the running program until the chord again or Menu. Only programs that

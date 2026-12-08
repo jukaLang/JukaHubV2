@@ -590,7 +590,7 @@ static int runJavaActivity(ActivityRunner *runner) {
     int fps = javaFrameRate();
     long long framePeriod = fps > 0 ? 1000000 / fps : 0;
     long long startUs = frameNowUs();
-    int tapTried = 0, tap2Tried = 0, tap3Tried = 0, tap4Tried = 0;
+    int tapTried = 0, tap2Tried = 0, tap3Tried = 0, tap4Tried = 0, tap5Tried = 0;
     const ApakJniConfig *jcfg = apak_jniConfig();
     if (v && *v) {
         int n = atoi(v);
@@ -711,20 +711,30 @@ static int runJavaActivity(ActivityRunner *runner) {
                  * cell is a custom view with no text, so a text press cannot
                  * reach it. */
                 int slot;
-                for (slot = 0; slot < 4; slot++) {
-                    const char *want = getenv(slot == 3 ? "ANDROIDPAK_TAP4_CLASS"
-                                                  : slot == 2 ? "ANDROIDPAK_TAP3_TEXT"
-                                                  : slot ? "ANDROIDPAK_TAP2_TEXT" : "ANDROIDPAK_TAP_TEXT");
-                    const char *msEnv = getenv(slot == 3 ? "ANDROIDPAK_TAP4_MS"
+                for (slot = 0; slot < 5; slot++) {
+                    /* Slots 4 and 5 press a drawn view by class (a board cell, a
+                     * special button); a text name still works for them, so a
+                     * run can press either kind of control in either slot. */
+                    const char *clsEnv = slot == 3 ? getenv("ANDROIDPAK_TAP4_CLASS")
+                                       : slot == 4 ? getenv("ANDROIDPAK_TAP5_CLASS") : NULL;
+                    const char *txtEnv = slot == 3 ? NULL
+                                       : slot == 4 ? getenv("ANDROIDPAK_TAP5_TEXT")
+                                       : slot == 2 ? getenv("ANDROIDPAK_TAP3_TEXT")
+                                       : slot ? getenv("ANDROIDPAK_TAP2_TEXT") : getenv("ANDROIDPAK_TAP_TEXT");
+                    const char *want = clsEnv && *clsEnv ? clsEnv : txtEnv;
+                    int byClass = clsEnv && *clsEnv;
+                    const char *msEnv = getenv(slot == 4 ? "ANDROIDPAK_TAP5_MS"
+                                                  : slot == 3 ? "ANDROIDPAK_TAP4_MS"
                                                   : slot == 2 ? "ANDROIDPAK_TAP3_MS"
                                                   : slot ? "ANDROIDPAK_TAP2_MS" : "ANDROIDPAK_TAP_MS");
                     long long afterMs = msEnv && *msEnv ? atoll(msEnv) : (slot >= 2 ? 4000 : slot ? 2500 : 1500);
                     long long elapsed = (frameNowUs() - startUs) / 1000;
-                    int *tried = slot == 3 ? &tap4Tried
+                    int *tried = slot == 4 ? &tap5Tried
+                               : slot == 3 ? &tap4Tried
                                : slot == 2 ? &tap3Tried : slot ? &tap2Tried : &tapTried;
                     int nth = 0;
-                    if (slot == 3) {
-                        const char *nEnv = getenv("ANDROIDPAK_TAP4_NTH");
+                    if (slot >= 3) {
+                        const char *nEnv = getenv(slot == 4 ? "ANDROIDPAK_TAP5_NTH" : "ANDROIDPAK_TAP4_NTH");
                         nth = nEnv && *nEnv ? atoi(nEnv) : 0;
                         if (nth < 0) nth = 0;
                     }
@@ -732,12 +742,12 @@ static int runJavaActivity(ActivityRunner *runner) {
                     if (elapsed < afterMs) continue;
                     {
                         int l = 0, t = 0, r = 0, b = 0;
-                        int found = slot == 3
+                        int found = byClass
                             ? androidrt_activity_viewRectByClass(want, nth, &l, &t, &r, &b)
                             : androidrt_activity_viewRectByText(want, &l, &t, &r, &b);
                         if (found) {
                             float x = (float)(l + r) / 2.0f, y = (float)(t + b) / 2.0f;
-                            if (slot == 3)
+                            if (byClass)
                                 fprintf(stderr,
                                         "[androidrt] input: pressing the view of class \"%s\" #%d at "
                                         "(%.0f,%.0f), its %dx%d rectangle\n",
@@ -754,7 +764,7 @@ static int runJavaActivity(ActivityRunner *runner) {
                             *tried = 1;
                         } else if (elapsed >= afterMs + 5000) {
                             fprintf(stderr,
-                                    slot == 3
+                                    byClass
                                         ? "[androidrt] input: no drawn view of class \"%s\" was found in "
                                           "%lld ms, so nothing was pressed\n"
                                         : "[androidrt] input: no view labelled \"%s\" was drawn in %lld ms, "

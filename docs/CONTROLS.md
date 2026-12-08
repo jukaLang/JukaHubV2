@@ -488,8 +488,7 @@ the browser. A press still tints it blue.
 
 #### Mouse in games and apps
 
-**Settings → Controls → Mouse in games and apps** (TrimUI handhelds; off until
-you turn it on) carries the same chord into games, emulators and ports. While
+**Settings → Controls → Mouse in games and apps** (TrimUI handhelds; on by default) carries the same chord into games, emulators and ports. While
 one is running, hold **Select + L1** and the pad becomes a mouse for it: JukaHub
 first lets go of every button the game saw pressed and puts the sticks back at
 rest, then takes the pad for itself (the game stops seeing it) and adds a

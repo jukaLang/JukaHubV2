@@ -2616,6 +2616,9 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 void *o = OBJ(B);
                 void *c = n ? jcFind(env, n) : NULL;
                 R(A) = (o && c && jniIsA(env, o, c)) ? 1 : 0;
+                if (getenv("PROBE_IOF"))
+                    fprintf(stderr, "PROBE iof type=%s found=%d obj=%s -> %d\n", n ? n : "?", c != NULL,
+                            o ? apak_jniClassName(apak_jniClassOf((ApakJObject *)o)) : "null", (int)R(A));
                 NEXT(2);
                 break;
             }
@@ -3025,12 +3028,6 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 if (fidx >= m->file->nfields) break;
                 fd = &m->file->fields[fidx];
                 fieldRead(env, o, fd, 0, &v);
-                {   /* PROBE */
-                    const char *pn = getenv("PROBE_FIELD");
-                    if (pn && *pn && fd->name && strcmp(fd->name, pn) == 0)
-                        fprintf(stderr, "PROBE get %s.%s o=%p v=%p (%s)\n", m->cls, fd->name, o,
-                                (void *)(uintptr_t)v.l, v.l ? "ref" : "null");
-                }
                 /* A field declared as an array that reads back null is how a
                  * "read on a null array" further down starts: name it here,
                  * once per field, rather than guess at the store. */
@@ -3084,12 +3081,6 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     default: v.i = (int32_t)R(a); break;
                 }
                 fieldWrite(env, o, fd, 0, &v);
-                {   /* PROBE */
-                    const char *pn = getenv("PROBE_FIELD");
-                    if (pn && *pn && fd->name && strcmp(fd->name, pn) == 0)
-                        fprintf(stderr, "PROBE put %s.%s o=%p v=%p (%s)\n", m->cls, fd->name, o,
-                                (void *)(uintptr_t)v.l, v.l ? "ref" : "null");
-                }
                 if (getenv("ANDROIDPAK_FIELD_DEBUG") && fd->type && fd->type[0] == '[')
                     fprintf(stderr, "[androidrt][field] store %s.%s <- %p (%s, declared %s) in %s.%s%s\n",
                             m->cls ? m->cls : "?", fd->name ? fd->name : "?",

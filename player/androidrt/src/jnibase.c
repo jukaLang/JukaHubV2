@@ -3007,7 +3007,8 @@ static uint32_t g_bmp[64*64];
  static int g_bmp_w = 0, g_bmp_h = 0;
  typedef struct { int w, h; uint32_t *px; int recycled; } BmpState;
 typedef struct { int color; int alpha; float textSize; int style; int antiAlias;
-                float strokeWidth; int dither; int strokeCap; int strokeJoin; int strokeMiter; } PaintState;
+                float strokeWidth; int dither; int strokeCap; int strokeJoin; int strokeMiter;
+                int textAlign; } PaintState;   /* 0 left, 1 centre, 2 right */
 static void paint_free(void *p) { free(p); }
 static PaintState *paint_of(ApakJObject *o) {
     if (!o) return NULL;
@@ -3044,6 +3045,7 @@ static void path_add(PathState *ps, int type, float x, float y, float cx, float 
 static ApakJObject *g_paintStyleFill = NULL;
 static ApakJObject *g_paintStyleStroke = NULL;
 static ApakJObject *g_paintStyleFillAndStroke = NULL;
+static ApakJObject *g_paintAlignLeft = NULL, *g_paintAlignCenter = NULL, *g_paintAlignRight = NULL;
 /* --- Resources backing --- */
 #define RES_CAP 2048
 typedef struct { int id; char *name; char *str; int intval; int boolval; float dim; int color; uint8_t *raw; int rawlen; ApakJObject *drawable; int used; } ResEntry;
@@ -3616,6 +3618,17 @@ IMPL(paint_setAlpha) { PaintState *p = paint_of(c->self); if (p) p->alpha = (int
 IMPL(paint_setTextSize) { PaintState *p = paint_of(c->self); if (p) p->textSize = (float)c->args[0].f; }
 IMPL(paint_setAntiAlias) { PaintState *p = paint_of(c->self); if (p) p->antiAlias = (int)c->args[0].i; }
 IMPL(paint_setStyle) { PaintState *p = paint_of(c->self); if (!p) return; ApakJObject *arg = (ApakJObject*)c->args[0].l; if (arg == g_paintStyleStroke || arg == g_paintStyleFillAndStroke) p->style = 1; else p->style = 0; }
+IMPL(paint_setTextAlign) {
+    PaintState *p = paint_of(c->self);
+    ApakJObject *arg = (ApakJObject *)c->args[0].l;
+    if (!p) return;
+    p->textAlign = arg == g_paintAlignCenter ? 1 : arg == g_paintAlignRight ? 2 : 0;
+}
+IMPL(paint_getTextAlign) {
+    PaintState *p = paint_of(c->self);
+    RETO(!p || p->textAlign == 0 ? g_paintAlignLeft
+         : p->textAlign == 1 ? g_paintAlignCenter : g_paintAlignRight);
+}
 IMPL(paint_setStrokeWidth) { PaintState *p = paint_of(c->self); if (p) p->strokeWidth = (float)c->args[0].f; }
 IMPL(paint_getStrokeWidth) { PaintState *p = paint_of(c->self); RETF(p ? p->strokeWidth : 0.0f); }
 IMPL(paint_setDither) { PaintState *p = paint_of(c->self); if (p) p->dither = (int)c->args[0].i; }
@@ -3985,7 +3998,153 @@ IMPL(canvas_drawBitmap) {
     }
     for (int by=0;by<b->h;by++) for (int bx=0;bx<b->w;bx++) { int px=tx+bx, py=ty+by; if (px>=0 && py>=0 && px<g_fb_w && py<g_fb_h && cvs_inclip(px,py)) g_fb[py*g_fb_w+px]=b->px[by*b->w+bx]; }
 }
-IMPL(canvas_drawText) { const char *s = c->args[0].l ? apak_jniStringUtf((ApakJObject*)c->args[0].l) : NULL; int tx, ty; cvs_transform(c->args[1].f, c->args[2].f, &tx, &ty); int x=tx, y=ty; if (!s) return; for (int i=0; s[i]; i++) { for (int by=0;by<8;by++) for (int bx=0;bx<8;bx++) { int px=x+i*8+bx, py=y+by; if (px>=0 && py>=0 && px<g_fb_w && py<g_fb_h && cvs_inclip(px,py)) g_fb[py*g_fb_w+px]=0xFFFFFFFFu; } } }
+static const unsigned char kGlyphDigits[10][7] = {
+    /* 0 */ {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E},
+    /* 1 */ {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E},
+    /* 2 */ {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F},
+    /* 3 */ {0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E},
+    /* 4 */ {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02},
+    /* 5 */ {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E},
+    /* 6 */ {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E},
+    /* 7 */ {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08},
+    /* 8 */ {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E},
+    /* 9 */ {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C},
+};
+static const unsigned char kGlyphLetters[26][7] = {
+    /* A */ {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11},
+    /* B */ {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E},
+    /* C */ {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E},
+    /* D */ {0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E},
+    /* E */ {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F},
+    /* F */ {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10},
+    /* G */ {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F},
+    /* H */ {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11},
+    /* I */ {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E},
+    /* J */ {0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C},
+    /* K */ {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11},
+    /* L */ {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F},
+    /* M */ {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11},
+    /* N */ {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11},
+    /* O */ {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E},
+    /* P */ {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10},
+    /* Q */ {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D},
+    /* R */ {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11},
+    /* S */ {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E},
+    /* T */ {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04},
+    /* U */ {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E},
+    /* V */ {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04},
+    /* W */ {0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11},
+    /* X */ {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11},
+    /* Y */ {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04},
+    /* Z */ {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F},
+};
+static const unsigned char kGlyphSpace[7] = {0, 0, 0, 0, 0, 0, 0};
+static const unsigned char kGlyphDot[7] = {0, 0, 0, 0, 0, 0x0C, 0x0C};
+static const unsigned char kGlyphComma[7] = {0, 0, 0, 0, 0x0C, 0x04, 0x08};
+static const unsigned char kGlyphColon[7] = {0, 0x0C, 0x0C, 0, 0x0C, 0x0C, 0};
+static const unsigned char kGlyphDash[7] = {0, 0, 0, 0x1F, 0, 0, 0};
+static const unsigned char kGlyphPlus[7] = {0, 0x04, 0x04, 0x1F, 0x04, 0x04, 0};
+static const unsigned char kGlyphSlash[7] = {0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10};
+static const unsigned char kGlyphBang[7] = {0x04, 0x04, 0x04, 0x04, 0x04, 0, 0x04};
+static const unsigned char kGlyphQuestion[7] = {0x0E, 0x11, 0x01, 0x02, 0x04, 0, 0x04};
+static const unsigned char kGlyphParenOpen[7] = {0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02};
+static const unsigned char kGlyphParenClose[7] = {0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08};
+static const unsigned char kGlyphPercent[7] = {0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03};
+/* The glyph a character has in the built-in font, or NULL when the font has
+ * none (then the canvas keeps the filled cell it has always drawn). */
+static const unsigned char *glyph5x7(char ch) {
+    if (ch >= '0' && ch <= '9') return kGlyphDigits[ch - '0'];
+    if (ch >= 'A' && ch <= 'Z') return kGlyphLetters[ch - 'A'];
+    if (ch >= 'a' && ch <= 'z') return kGlyphLetters[ch - 'a'];
+    switch (ch) {
+    case ' ': return kGlyphSpace;
+    case '.': return kGlyphDot;
+    case ',': return kGlyphComma;
+    case ':': return kGlyphColon;
+    case '-': return kGlyphDash;
+    case '+': return kGlyphPlus;
+    case '/': return kGlyphSlash;
+    case '!': return kGlyphBang;
+    case '?': return kGlyphQuestion;
+    case '(': return kGlyphParenOpen;
+    case ')': return kGlyphParenClose;
+    case '%': return kGlyphPercent;
+    default: return NULL;
+    }
+}
+/* One canvas pixel of the glyph, in the paint's colour and alpha, at the
+ * canvas's current position and inside its clip. */
+static void cvsTextPixel(int x, int y, uint32_t color, unsigned alpha) {
+    int px, py;
+    uint32_t *row;
+    cvs_transform((float)x + 0.5f, (float)y + 0.5f, &px, &py);
+    if (px < 0 || py < 0 || px >= g_fb_w || py >= g_fb_h || !cvs_inclip(px, py)) return;
+    row = g_fb + (size_t)py * g_fb_w;
+    if (alpha >= 250) {
+        row[px] = color;
+        return;
+    }
+    {
+        uint32_t d = row[px];
+        unsigned dr = (d >> 16) & 0xffu, dg = (d >> 8) & 0xffu, db = d & 0xffu;
+        unsigned sr = (color >> 16) & 0xffu, sg = (color >> 8) & 0xffu, sb = color & 0xffu;
+        unsigned r = (sr * alpha + dr * (255u - alpha)) / 255u;
+        unsigned g = (sg * alpha + dg * (255u - alpha)) / 255u;
+        unsigned b = (sb * alpha + db * (255u - alpha)) / 255u;
+        row[px] = 0xFF000000u | (r << 16) | (g << 8) | b;
+    }
+}
+/* Canvas.drawText: the framebuffer has no font library, so text is drawn from
+ * the built-in 5x7 font above — a board's numbers, a scoreboard's digits, a
+ * label's letters — at the size the paint's text size asks for, in the paint's
+ * colour, and from the anchor the paint's align names. It used to paint one
+ * fixed 8x8 white cell per character whatever the paint said, which is why an
+ * app that draws its numbers on its own canvas showed none of them: a sudoku
+ * board's givens and the player's entries were white blocks, 8 px wide, on a
+ * white cell. */
+static void cvsDrawText(const char *str, float x, float y, ApakJObject *paint) {
+    PaintState *ps = paint_of(paint);
+    uint32_t color = (uint32_t)(ps ? ps->color : 0xFF000000);
+    unsigned alpha = (unsigned)(ps ? ps->alpha : 255);
+    float size = ps && ps->textSize > 0 ? ps->textSize : 12.0f;
+    int align = ps ? ps->textAlign : 0;
+    int scale, n, i, total, top;
+    if (!str || !*str) return;
+    scale = (int)(size / 7.0f + 0.5f);
+    if (scale < 1) scale = 1;
+    if (scale > 64) scale = 64;
+    n = (int)strlen(str);
+    if (n > 4096) n = 4096;
+    total = n * 6 * scale - scale;
+    if (align == 1) x -= total / 2.0f;
+    else if (align == 2) x -= (float)total;
+    if (((color >> 24) & 0xffu) < 255) alpha = alpha * ((color >> 24) & 0xffu) / 255u;
+    if (alpha == 0) return;
+    color |= 0xFF000000u;
+    top = (int)(y + 0.5f) - 7 * scale;   /* y is the baseline, as in Android */
+    for (i = 0; i < n; i++) {
+        const unsigned char *g = glyph5x7(str[i]);
+        int gx = (int)(x + 0.5f) + i * 6 * scale;
+        if (g) {
+            int row, col, sy, sx;
+            for (row = 0; row < 7; row++)
+                for (col = 0; col < 5; col++) {
+                    if (!(g[row] & (0x10u >> col))) continue;
+                    for (sy = 0; sy < scale; sy++)
+                        for (sx = 0; sx < scale; sx++)
+                            cvsTextPixel(gx + col * scale + sx, top + row * scale + sy, color, alpha);
+                }
+        } else {
+            int sy, sx;
+            for (sy = 0; sy < 8; sy++)
+                for (sx = 0; sx < 8; sx++) cvsTextPixel(gx + sx, top + sy, color, alpha);
+        }
+    }
+}
+IMPL(canvas_drawText) {
+    const char *text = c->args[0].l ? apak_jniStringUtf((ApakJObject *)c->args[0].l) : NULL;
+    cvsDrawText(text, c->args[1].f, c->args[2].f, (ApakJObject *)c->args[3].l);
+}
 /* The alpha of the view being drawn: a view's own alpha multiplies down the
  * tree, as Android's does, so a faded container fades everything in it. */
 static float g_viewAlpha = 1.0f;
@@ -7143,6 +7302,7 @@ static int hasDexOverride(ApakJObject *o, const char *name, const char *sig) {
     cn = apak_jniClassName(apak_jniClassOf(o));
     return cn && apak_dexvmHasMethod(cn, name, sig);
 }
+static int viewExtraClickable(ApakJObject *self); /* with the view extra table below */
 static ApakJObject *viewHitOwner(RtViewGroup *g, float x, float y) {
     if (!g || g->base.visible == 8) return NULL;
     for (int i = g->childCount - 1; i >= 0; i--) {
@@ -7161,8 +7321,12 @@ static ApakJObject *contentHit(float x, float y) {
     ApakJObject *hit = viewHitOwner(cg, x, y);
     return hit ? hit : g_contentView;
 }
+/* The view that consumed the ACTION_DOWN of the gesture in flight, the way a
+ * ViewGroup keeps mFirstTouchTarget: only that view is sent the MOVE and UP
+ * events that follow. Cleared on UP/CANCEL. */
+static ApakJObject *g_touchTarget;
 static int dispatchMotionToViews(ApakJObject *ev, const char *actName, const char *viewName,
-                                 const char *sig, int isTouch) {
+                                 const char *sig, int isTouch, ApakJObject **consumedBy) {
     if (isTouch && layoutDebugOn()) {
         const ApakMotionEventData *dd = (const ApakMotionEventData *)apak_jniPayload(ev);
         if (dd) {
@@ -7188,13 +7352,22 @@ static int dispatchMotionToViews(ApakJObject *ev, const char *actName, const cha
             const ApakMotionEventData *d = (const ApakMotionEventData *)apak_jniPayload(ev);
             if (d) hit = contentHit(d->axes[0], d->axes[1]);
         }
-        fprintf(stderr, "PROBE hit %s dexTouch=%d dexIntercept=%d cg=%d\n",
-                apak_jniClassName(apak_jniClassOf(hit)),
-                hasDexOverride(hit, "onTouchEvent", "(Landroid/view/MotionEvent;)Z"),
-                hasDexOverride(hit, "onInterceptTouchEvent", "(Landroid/view/MotionEvent;)Z"),
-                hit == g_contentView);
-        if (hit && callViewBool(hit, viewName, sig, a)) return 1;
-        if (hit != g_contentView && callViewBool(g_contentView, viewName, sig, a)) return 1;
+        if (getenv("PROBE_TOUCH") && isTouch) {
+            RtView *hv = hit ? &jview_get(hit)->base : NULL;
+            fprintf(stderr,
+                    "PROBE hit=%s onClick=%d name=\"%s\" clickable=%d self=%s\n",
+                    hit ? apak_jniClassName(apak_jniClassOf(hit)) : "(none)", hv && hv->onClick != NULL,
+                    hv ? hv->onClickName : "", hv ? viewExtraClickable(hit) : -1,
+                    hit == g_contentView ? "content" : "child");
+        }
+        if (hit && callViewBool(hit, viewName, sig, a)) {
+            if (consumedBy) *consumedBy = hit;
+            return 1;
+        }
+        if (hit != g_contentView && callViewBool(g_contentView, viewName, sig, a)) {
+            if (consumedBy) *consumedBy = g_contentView;
+            return 1;
+        }
     }
     /* Activity.dispatchTouchEvent gives the window first chance; only an
      * unhandled event reaches Activity.onTouchEvent. */
@@ -7209,11 +7382,55 @@ static int dispatchMotionToViews(ApakJObject *ev, const char *actName, const cha
 ANDROIDRT_EXPORT int androidrt_activity_dispatchMotion(ApakJObject *ev) {
     const ApakMotionEventData *d = (const ApakMotionEventData *)apak_jniPayload(ev);
     int touch = d && ((d->source & AINPUT_SOURCE_TOUCHSCREEN) || (d->source & AINPUT_SOURCE_MOUSE));
-    if (touch)
+    ApakJObject *act;
+    int action;
+    ApakJObject *by = NULL;
+    int handled;
+    if (!touch)
+        return dispatchMotionToViews(ev, "dispatchGenericMotionEvent", "dispatchGenericMotionEvent",
+                                     "(Landroid/view/MotionEvent;)Z", 0, NULL);
+    /* A ViewGroup gives the ACTION_DOWN to the view under the finger and sends
+     * the rest of the gesture to that view only if it consumed the DOWN; a view
+     * that answered "no" — a custom view whose OnTouchListener returns false,
+     * as Sudoku's cell listener does — is never sent the ACTION_UP. Without
+     * that rule one injected tap reached such a view twice, and a listener that
+     * acts on every event it is given (Sudoku's selectCell) undid on the UP
+     * what it had just done on the DOWN: no cell on the board could stay
+     * selected, so the app's own Delete/Undo/Hint controls all reported "no
+     * cell selected" and a key press could not fill the cell a player tapped. */
+    act = apak_jniActivity();
+    if (getenv("PROBE_TOUCH"))
+        fprintf(stderr, "PROBE touch action=%d actOverride=%d target=%p\n", d ? d->action : -1,
+                act && hasDexOverride(act, "dispatchTouchEvent", "(Landroid/view/MotionEvent;)Z"),
+                (void *)g_touchTarget);
+    if (act && hasDexOverride(act, "dispatchTouchEvent", "(Landroid/view/MotionEvent;)Z"))
         return dispatchMotionToViews(ev, "dispatchTouchEvent", "dispatchTouchEvent",
-                                     "(Landroid/view/MotionEvent;)Z", 1);
-    return dispatchMotionToViews(ev, "dispatchGenericMotionEvent", "dispatchGenericMotionEvent",
-                                 "(Landroid/view/MotionEvent;)Z", 0);
+                                     "(Landroid/view/MotionEvent;)Z", 1, NULL);
+    action = d ? d->action : AMOTION_EVENT_ACTION_DOWN;
+    if (action == AMOTION_EVENT_ACTION_DOWN) {
+        handled = dispatchMotionToViews(ev, "dispatchTouchEvent", "dispatchTouchEvent",
+                                        "(Landroid/view/MotionEvent;)Z", 1, &by);
+        if (by != g_touchTarget) {
+            if (by) apak_jniRetain(by);
+            if (g_touchTarget) apak_jniRelease(g_touchTarget);
+            g_touchTarget = by;
+        }
+        return handled;
+    }
+    if (g_touchTarget) {
+        ApakJValue a[1];
+        ApakJObject *target = g_touchTarget;
+        memset(a, 0, sizeof a);
+        a[0].l = ev;
+        handled = callViewBool(target, "dispatchTouchEvent", "(Landroid/view/MotionEvent;)Z", a);
+        if (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL) {
+            g_touchTarget = NULL;
+            apak_jniRelease(target);
+        }
+        return handled;
+    }
+    /* No view took the DOWN, so no view can be waiting for the UP. */
+    return 0;
 }
 ANDROIDRT_EXPORT int androidrt_activity_dispatchKey(ApakJObject *ev) {
     ApakJValue a[1];
@@ -7240,10 +7457,9 @@ ANDROIDRT_EXPORT int androidrt_activity_dispatchKey(ApakJObject *ev) {
  * override, else the native fallback), exactly as Android orders them. */
 IMPL(view_dispatchTouch) {
     RtView *rv = &jview_get(c->self)->base;
+    if (getenv("PROBE_TOUCH"))
+        fprintf(stderr, "PROBE dispatchTouch %s\n", apak_jniClassName(apak_jniClassOf(c->self)));
     ApakJValue a[2];
-    fprintf(stderr, "PROBE dispatchTouch %s hasListener=%d dexOnTouch=%d\n",
-            apak_jniClassName(apak_jniClassOf(c->self)), rv->onTouch != NULL,
-            hasDexOverride(c->self, "onTouchEvent", "(Landroid/view/MotionEvent;)Z"));
     if (rv->onTouch) {
         memset(a, 0, sizeof a);
         a[0].l = c->self; a[1].l = ARG(0);
@@ -7273,10 +7489,31 @@ static int runViewClick(ApakJObject *self, RtView *rv) {
     }
     return 0;
 }
+/* Android's View reports true from onTouchEvent for a DOWN when it is clickable,
+ * and setOnClickListener makes the view clickable; that answer is what marks it
+ * as the touch target. */
+static int viewConsumesDown(ApakJObject *self, RtView *rv) {
+    if (!rv) return 0;
+    if (rv->onClick || rv->onClickName[0]) return 1;
+    return viewExtraClickable(self);
+}
 IMPL(view_onTouchEvent) {
     RtView *rv = &jview_get(c->self)->base;
     const ApakMotionEventData *d = (const ApakMotionEventData *)apak_jniPayload(ARG(0));
-    if (d && d->action == AMOTION_EVENT_ACTION_UP && runViewClick(c->self, rv)) RETZ(1);
+    if (getenv("PROBE_TOUCH"))
+        fprintf(stderr, "PROBE onTouchEvent %s action=%d payload=%d onClick=%d -> consumesDown=%d\n",
+                apak_jniClassName(apak_jniClassOf(c->self)), d ? d->action : -1, d != NULL,
+                rv->onClick != NULL, viewConsumesDown(c->self, rv));
+    /* RETZ only stores the answer, so each branch returns: a view that says
+     * "yes" to the DOWN must not fall through and report "no" afterwards. */
+    if (d && d->action == AMOTION_EVENT_ACTION_DOWN && viewConsumesDown(c->self, rv)) {
+        RETZ(1);
+        return;
+    }
+    if (d && d->action == AMOTION_EVENT_ACTION_UP && runViewClick(c->self, rv)) {
+        RETZ(1);
+        return;
+    }
     RETZ(0);
 }
 IMPL(view_performClick) { RETZ(runViewClick(c->self, &jview_get(c->self)->base)); }
@@ -18437,10 +18674,11 @@ IMPL(view_setClickable) {
     int i = viewExtraSlot(c->self);
     if (i >= 0) g_viewExtra[i].clickable = c->args[0].z != 0;
 }
-IMPL(view_isClickable) {
-    int i = viewExtraSlot(c->self);
-    RETZ(i >= 0 && g_viewExtra[i].clickable);
+static int viewExtraClickable(ApakJObject *self) {
+    int i = viewExtraSlot(self);
+    return i >= 0 && g_viewExtra[i].clickable;
 }
+IMPL(view_isClickable) { RETZ(viewExtraClickable(c->self)); }
 IMPL(view_setLongClickable) {
     int i = viewExtraSlot(c->self);
     if (i >= 0) g_viewExtra[i].longClickable = c->args[0].z != 0;
@@ -18643,6 +18881,13 @@ static const ApakJFieldDef kPaintStyleFields[] = {
     FS("STROKE", "Landroid/graphics/Paint$Style;"), FS("FILL", "Landroid/graphics/Paint$Style;"),
     FS("FILL_AND_STROKE", "Landroid/graphics/Paint$Style;"), FEND,
 };
+/* Paint.Align: the anchor a canvas draws its text from. An app reads one with a
+ * field read (`p.setTextAlign(Paint.Align.CENTER)`), so the three constants are
+ * alive as soon as the class is, as a loaded enum's are. */
+static const ApakJFieldDef kPaintAlignFields[] = {
+    FS("LEFT", "Landroid/graphics/Paint$Align;"), FS("CENTER", "Landroid/graphics/Paint$Align;"),
+    FS("RIGHT", "Landroid/graphics/Paint$Align;"), FEND,
+};
 static const ApakJMethodDef kPaint[] = {
     M("<init>", "()V", obj_noop), M("<init>", "(I)V", obj_noop),
     M("setColor", "(I)V", paint_setColor), M("setAlpha", "(I)V", paint_setAlpha),
@@ -18652,6 +18897,8 @@ static const ApakJMethodDef kPaint[] = {
     M("setStrokeWidth", "(F)V", paint_setStrokeWidth), M("getStrokeWidth", "()F", paint_getStrokeWidth),
     M("setDither", "(Z)V", paint_setDither), M("getAlpha", "()I", paint_getAlpha),
     M("getStyle", "()Landroid/graphics/Paint$Style;", paint_getStyle),
+    M("setTextAlign", "(Landroid/graphics/Paint$Align;)V", paint_setTextAlign),
+    M("getTextAlign", "()Landroid/graphics/Paint$Align;", paint_getTextAlign),
     M("setStrokeCap", "(Landroid/graphics/Paint$Cap;)V", paint_setStrokeCap),
     M("setStrokeJoin", "(Landroid/graphics/Paint$Join;)V", paint_setStrokeJoin),
     M("setStrokeMiter", "(F)V", paint_setStrokeMiter),
@@ -25478,7 +25725,7 @@ static const ApakJClassDef kBase[] = {
     { "android/graphics/PorterDuff$Mode", "java/lang/Enum", kObject, NULL },
     { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, NULL },
     { "android/graphics/Paint$Style", "java/lang/Enum", kObject, kPaintStyleFields },
-    { "android/graphics/Paint$Align", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Paint$Align", "java/lang/Enum", kObject, kPaintAlignFields },
     { "android/graphics/Path$Direction", "java/lang/Enum", kObject, NULL },
     { "android/graphics/Region$Op", "java/lang/Enum", kObject, NULL },
     { "android/graphics/Matrix$ScaleToFit", "java/lang/Enum", kObject, NULL },
@@ -25920,7 +26167,7 @@ static const ApakJClassDef kBase[] = {
     { "android/opengl/GLES32", "java/lang/Object", kObject, NULL },
     { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, NULL },
     { "android/graphics/Paint$Style", "java/lang/Enum", kObject, kPaintStyleFields },
-    { "android/graphics/Paint$Align", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Paint$Align", "java/lang/Enum", kObject, kPaintAlignFields },
     { "android/graphics/PorterDuff$Mode", "java/lang/Enum", kObject, NULL },
     { "android/graphics/Region$Op", "java/lang/Enum", kObject, NULL },
     { "android/graphics/Matrix$ScaleToFit", "java/lang/Enum", kObject, NULL },
@@ -26248,7 +26495,7 @@ static const ApakJClassDef kBase[] = {
     { "android/graphics/Paint$FontMetricsInt", "java/lang/Object", kObject, NULL },
     { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, NULL },
     { "android/graphics/Paint$Style", "java/lang/Enum", kObject, kPaintStyleFields },
-    { "android/graphics/Paint$Align", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Paint$Align", "java/lang/Enum", kObject, kPaintAlignFields },
     { "android/graphics/Paint$Cap", "java/lang/Enum", kObject, NULL },
     { "android/graphics/Paint$Join", "java/lang/Enum", kObject, NULL },
     { "android/graphics/PorterDuff$Mode", "java/lang/Enum", kObject, NULL },
@@ -26886,6 +27133,13 @@ static void definePaintStyles(void) {
     v.l = g_paintStyleFill; apak_jniStaticSet("android/graphics/Paint$Style", "FILL", v);
     v.l = g_paintStyleStroke; apak_jniStaticSet("android/graphics/Paint$Style", "STROKE", v);
     v.l = g_paintStyleFillAndStroke; apak_jniStaticSet("android/graphics/Paint$Style", "FILL_AND_STROKE", v);
+    g_paintAlignLeft = apak_jniNewInstance("android/graphics/Paint$Align");
+    g_paintAlignCenter = apak_jniNewInstance("android/graphics/Paint$Align");
+    g_paintAlignRight = apak_jniNewInstance("android/graphics/Paint$Align");
+    v.j = 0;
+    v.l = g_paintAlignLeft; apak_jniStaticSet("android/graphics/Paint$Align", "LEFT", v);
+    v.l = g_paintAlignCenter; apak_jniStaticSet("android/graphics/Paint$Align", "CENTER", v);
+    v.l = g_paintAlignRight; apak_jniStaticSet("android/graphics/Paint$Align", "RIGHT", v);
 }
 /* ImageView.ScaleType's eight constants exist as soon as the class does, the
  * way a loaded enum's do: an app reads one with a field read before it ever

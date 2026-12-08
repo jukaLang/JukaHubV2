@@ -593,7 +593,7 @@ func TestWebCSSAcceptedPropertiesHaveCoverage(t *testing.T) {
 		"position", "right", "row-gap", "text-align", "text-decoration", "text-decoration-color", "text-decoration-thickness",
 		"text-decoration-line", "text-decoration-style", "text-indent", "text-shadow", "text-transform", "top",
 		"overflow", "overflow-x", "overflow-y", "overflow-wrap", "word-wrap", "word-break", "text-overflow",
-		"vertical-align", "visibility", "white-space", "width", "word-spacing", "z-index",
+		"vertical-align", "visibility", "white-space", "width", "word-spacing", "tab-size", "z-index",
 		// Rendered since 2026-11-21: an inline <svg>'s root paint
 		// (webpage_svg.go) and translate() on positioned boxes.
 		// transform-origin places the point rotate/scale/skew turn about

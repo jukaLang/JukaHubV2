@@ -206,6 +206,15 @@ func ppssppTileStart(e emuEntry, launcher string) (start string, args []string, 
 		return launcher, nil, true
 	}
 	if !ppssppTileOpensCard(e) {
+		// A firmware PPSSPP launched from the tile with no managed build and
+		// no card still needs a non-empty game argument: PPSSPP takes any
+		// argument that does not start with "-" for the game to boot, and an
+		// empty one (its "$*" with nothing given) makes it quit with
+		// "File not found:". Hand it the menu argument so it opens its own
+		// menu instead (JH-NH3ZCD).
+		if launcherShellScript(launcher) && !retroArchLauncher(launcher) {
+			return launcher, []string{ppssppMenuArg}, false
+		}
 		return launcher, nil, false
 	}
 	st := ppssppSnapshot()
