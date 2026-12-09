@@ -587,7 +587,7 @@ func TestWebCSSAcceptedPropertiesHaveCoverage(t *testing.T) {
 		"margin-block-end", "margin-block-start", "margin-bottom", "margin-inline",
 		"margin-inline-end", "margin-inline-start", "margin-left", "margin-right", "margin-top",
 		"max-height", "max-width", "min-height", "min-width", "object-fit", "object-position", "opacity", "order", "outline",
-		"outline-color", "outline-offset", "outline-width", "padding", "padding-block", "padding-block-end",
+		"outline-color", "outline-offset", "outline-style", "outline-width", "padding", "padding-block", "padding-block-end",
 		"padding-block-start", "padding-bottom", "padding-inline", "padding-inline-end",
 		"padding-inline-start", "padding-left", "padding-right", "padding-top", "place-items",
 		"position", "right", "row-gap", "text-align", "text-decoration", "text-decoration-color", "text-decoration-thickness",

@@ -500,6 +500,140 @@ test("the Inspector fits a 360px phone without clipping its controls", async ({ 
   expect(result.scrollsSideways).toBe(false);
 });
 
+// At 320 px the five scene controls wrap onto two rows. They used to be spread
+// with space-between, leaving Delete scene at the far left and Duplicate scene
+// at the far right; the wrapped actions stay together now.
+test("a 320px phone keeps the wrapped scene actions together", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.waitForFunction(() => innerWidth === 320);
+  const result = await page.evaluate(() => {
+    const rect = (name) => document.querySelector(`.scene-controls [aria-label="${name}"]`).getBoundingClientRect();
+    const del = rect("Delete scene");
+    const dup = rect("Duplicate scene");
+    return {
+      del: { left: del.left, right: del.right, top: del.top },
+      dup: { left: dup.left, right: dup.right, top: dup.top },
+      width: innerWidth,
+      scrollWidth: document.scrollingElement.scrollWidth,
+    };
+  });
+  expect(result.del.right).toBeLessThanOrEqual(result.width);
+  expect(result.dup.right).toBeLessThanOrEqual(result.width);
+  expect(Math.abs(result.del.top - result.dup.top)).toBeLessThan(2);
+  expect(result.dup.left - result.del.right).toBeLessThan(16);
+  expect(result.scrollWidth).toBeLessThanOrEqual(result.width);
+});
+
+// The gallery miniature must show the whole layout, not a fixed-size crop. Every
+// element has to sit inside its thumb and every label has to fit its own tile at
+// desktop and phone card widths; the old fixed-role font sizes clipped both.
+async function assertGalleryFraming(page, expectedCards, label) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForFunction(() => innerWidth === 1440);
+  await page.waitForTimeout(100);
+  const sample = () => page.evaluate(() => {
+    const problems = [];
+    const cards = [...document.querySelectorAll(".gallery-card")];
+    for (const card of cards) {
+      const thumb = card.querySelector(".gallery-thumb");
+      const tr = thumb.getBoundingClientRect();
+      const name = card.querySelector("h3")?.textContent || "layout";
+      for (const el of card.querySelectorAll(".gallery-thumb-el")) {
+        if (!el.textContent.trim()) continue;
+        const r = el.getBoundingClientRect();
+        if (r.left < tr.left - 1 || r.right > tr.right + 1 || r.top < tr.top - 1 || r.bottom > tr.bottom + 1) {
+          problems.push(`${name}: "${el.textContent}" is outside its thumbnail`);
+        }
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const textWidth = range.getBoundingClientRect().width;
+        const style = getComputedStyle(el);
+        const room = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        if (textWidth > room + 1) {
+          problems.push(`${name}: "${el.textContent}" needs ${Math.ceil(textWidth)}px in ${Math.floor(room)}px`);
+        }
+      }
+    }
+    return { problems, cards: cards.length, scrollWidth: document.scrollingElement.scrollWidth, width: innerWidth };
+  });
+
+  const desktop = await sample();
+  expect(desktop.cards, `${label}: desktop card count`).toBe(expectedCards);
+  expect(desktop.problems, `${label}: desktop framing`).toEqual([]);
+  expect(desktop.scrollWidth).toBeLessThanOrEqual(desktop.width + 1);
+
+  // A fitted label must also be the whole label, not a character slice. The
+  // expected text is the layout's own element text, never a shortened copy.
+  const textMismatch = await page.evaluate(() => {
+    const layouts = window.JukaGallery.layouts();
+    const cards = [...document.querySelectorAll(".gallery-card")];
+    const problems = [];
+    cards.forEach((card, index) => {
+      const scene = layouts[index]?.config?.scenes?.[0];
+      if (!scene) return;
+      const expected = (scene.elements || [])
+        .filter((element) => String(element.type || "").toLowerCase() !== "menu")
+        .map((element) => String(element.text || element.placeholder || ""));
+      const actual = [...card.querySelectorAll(".gallery-thumb-el")].map((element) => element.textContent);
+      if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        problems.push((card.querySelector("h3")?.textContent || "layout") + ": thumbnail text does not match the layout");
+      }
+    });
+    return problems;
+  });
+  expect(textMismatch, `${label}: thumbnail text`).toEqual([]);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForFunction(() => innerWidth === 390);
+  await page.waitForTimeout(150);
+  const phone = await sample();
+  expect(phone.problems, `${label}: phone framing`).toEqual([]);
+  expect(phone.scrollWidth).toBeLessThanOrEqual(phone.width + 1);
+
+  // At 320 px the tag cloud is one row, so the first thumbnail must fit inside
+  // the scrolled gallery body rather than start and end behind the footer.
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.waitForFunction(() => innerWidth === 320);
+  await page.waitForTimeout(150);
+  const narrow = await sample();
+  expect(narrow.problems, `${label}: narrow framing`).toEqual([]);
+  const firstThumb = await page.evaluate(() => {
+    const body = document.querySelector(".gallery-body").getBoundingClientRect();
+    const thumb = document.querySelector(".gallery-thumb").getBoundingClientRect();
+    return { bodyTop: body.top, bodyBottom: body.bottom, thumbTop: thumb.top, thumbBottom: thumb.bottom };
+  });
+  expect(firstThumb.thumbTop).toBeGreaterThanOrEqual(firstThumb.bodyTop - 1);
+  expect(firstThumb.thumbBottom).toBeLessThanOrEqual(firstThumb.bodyBottom + 1);
+}
+
+test("every gallery thumbnail shows the whole layout without clipping a label", async ({ page }) => {
+  await page.evaluate(() => document.getElementById("galleryBtn").click());
+  // Let the community index settle. If it is slow or absent, the same
+  // assertion runs on the bundled cards; the blocked case below proves that
+  // branch on purpose.
+  await page.waitForTimeout(600);
+  const expectedCards = await page.evaluate(() => window.JukaGallery.layouts().length);
+  await assertGalleryFraming(page, expectedCards, "community gallery");
+});
+
+test("the gallery frames only the bundled layouts when the community index is blocked", async ({ page }) => {
+  // A service worker can serve the index from its cache, so block the page's
+  // own fetch instead of intercepting the network request.
+  await page.evaluate(() => {
+    const originalFetch = window.fetch;
+    window.fetch = (input, init) => {
+      if (String(input).includes("gallery/community.json")) {
+        return Promise.reject(new Error("community index blocked"));
+      }
+      return originalFetch.call(window, input, init);
+    };
+  });
+  await page.evaluate(() => document.getElementById("galleryBtn").click());
+  await page.waitForFunction(() => /could not be loaded/i.test(document.getElementById("galleryStatus")?.textContent || ""));
+  const expectedCards = await page.evaluate(() => window.JukaGallery.layouts().length);
+  await assertGalleryFraming(page, expectedCards, "bundled gallery");
+});
+
 // The variable panel replaces window.prompt with the app's own dialog, so it has
 // to behave like the other modals in a real browser: focus inside, Tab trapped,
 // Escape cancels, and the focus comes back to the button that opened it.

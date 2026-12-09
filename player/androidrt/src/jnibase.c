@@ -1817,6 +1817,41 @@ static void rtvDumpTree(const RtView *v, int depth) {
     fprintf(stderr, "\n");
     for (i = 0; i < g->childCount; i++) rtvDumpTree(g->children[i], depth + 1);
 }
+/* The dialog window's own view records: the panel, the title, the message
+ * and the buttons. They are not in the content view's tree, so the rect
+ * helpers search them first. */
+typedef struct {
+    int l, t, r, b;
+    char text[192];
+    const char *cls;   /* class simple name, or NULL */
+    int clsIdx;        /* which index within cls (buttons: 0=positive, 1=negative) */
+    ApakJObject *listener; /* for a button: the DialogInterface.OnClickListener */
+} DlgView;
+static DlgView g_dlgViews[8];
+static int g_dlgViewsN;
+static void dlgRegisterView(int l, int t, int r, int b, const char *text, const char *cls, int clsIdx, ApakJObject *listener) {
+    DlgView *v;
+    if (g_dlgViewsN >= 8) return;
+    v = &g_dlgViews[g_dlgViewsN++];
+    v->l = l; v->t = t; v->r = r; v->b = b;
+    if (text) snprintf(v->text, sizeof v->text, "%s", text); else v->text[0] = '\0';
+    v->cls = cls; v->clsIdx = clsIdx; v->listener = listener;
+}
+static void dlgRegisterViews(const char *title, const char *message,
+                             const char *positive, const char *negative,
+                             ApakJObject *positiveListener, ApakJObject *negativeListener) {
+    int w = g_fb_w > 0 ? g_fb_w : 1280;
+    int h = g_fb_h > 0 ? g_fb_h : 720;
+    int l = w / 8, t = h / 6, r = w - w / 8, b = h / 6 + h / 2;
+    dlgRegisterView(l, t, r, b, NULL, NULL, 0, NULL);
+    dlgRegisterView(l, t, r, t + 16, title, NULL, 0, NULL);
+    dlgRegisterView(l, t + 24, r, t + 64, message, NULL, 0, NULL);
+    if (positive && positive[0])
+        dlgRegisterView(l, b - 48, l + 120, b - 8, positive, "AlertDialogButton", 0, positiveListener);
+    if (negative && negative[0])
+        dlgRegisterView(l + 128, b - 48, l + 248, b - 8, negative, "AlertDialogButton", 1, negativeListener);
+}
+
 /* The rectangle of the first visible view whose text is exactly `text`. A
  * scripted run presses the control an app labels (a tutorial's "Skip") by
  * finding it in the tree it drew, rather than by a guessed pixel. */
@@ -1835,7 +1870,14 @@ static int viewRectByText(const RtView *v, const char *text, int depth, int *l, 
     return 0;
 }
 ANDROIDRT_EXPORT int androidrt_activity_viewRectByText(const char *text, int *l, int *t, int *r, int *b) {
-    if (!text || !*text || !g_contentView) return 0;
+    int i;
+    if (!text || !*text || (!g_contentView && g_dlgViewsN == 0)) return 0;
+    for (i = 0; i < g_dlgViewsN; i++)
+        if (g_dlgViews[i].text[0] && strcmp(g_dlgViews[i].text, text) == 0) {
+            *l = g_dlgViews[i].l; *t = g_dlgViews[i].t; *r = g_dlgViews[i].r; *b = g_dlgViews[i].b;
+            return 1;
+        }
+    if (!g_contentView) return 0;
     return viewRectByText((const RtView *)jview_get(g_contentView), text, 0, l, t, r, b);
 }
 /* The rectangle of the `*nth` drawn view whose class's simple name is
@@ -1864,7 +1906,14 @@ static int viewRectByClass(const RtView *v, const char *simple, int *nth, int de
 ANDROIDRT_EXPORT int androidrt_activity_viewRectByClass(const char *simple, int nth,
                                                         int *l, int *t, int *r, int *b) {
     int want = nth;
-    if (!simple || !*simple || !g_contentView) return 0;
+    int i;
+    if (!simple || !*simple || (!g_contentView && g_dlgViewsN == 0)) return 0;
+    for (i = 0; i < g_dlgViewsN; i++)
+        if (g_dlgViews[i].cls && strcmp(g_dlgViews[i].cls, simple) == 0 && want-- == 0) {
+            *l = g_dlgViews[i].l; *t = g_dlgViews[i].t; *r = g_dlgViews[i].r; *b = g_dlgViews[i].b;
+            return 1;
+        }
+    if (!g_contentView) return 0;
     return viewRectByClass((const RtView *)jview_get(g_contentView), simple, &want, 0, l, t, r, b);
 }
 static void windowBackgroundPaint(void) {
@@ -2989,6 +3038,10 @@ ANDROIDRT_EXPORT void androidrt_activity_drawFrame(void) {
          * it are what the frame shows */
         if (g_decor) jview_draw_tree(jview_get(g_decor), 0);
         else if (g_contentView) jview_draw_tree(jview_get(g_contentView), 0);
+        if (g_dlgViewsN > 0) {
+            uint32_t black = 0xFF000000u;
+            fbBlendPixelsA(&black, 1, 1, 0, 0, g_fb_w, g_fb_h, 102);
+        }
     }
     if (g_mpVideoFramePixels(&vw, &vh, &vpx)) fbBlitPixels(vpx, vw, vh, 0, 0, g_fb_w, g_fb_h);
 }
@@ -7325,6 +7378,7 @@ static ApakJObject *contentHit(float x, float y) {
  * ViewGroup keeps mFirstTouchTarget: only that view is sent the MOVE and UP
  * events that follow. Cleared on UP/CANCEL. */
 static ApakJObject *g_touchTarget;
+static void dialogWindowHide(void);
 static int dispatchMotionToViews(ApakJObject *ev, const char *actName, const char *viewName,
                                  const char *sig, int isTouch, ApakJObject **consumedBy) {
     if (isTouch && layoutDebugOn()) {
@@ -7351,14 +7405,6 @@ static int dispatchMotionToViews(ApakJObject *ev, const char *actName, const cha
         if (isTouch) {
             const ApakMotionEventData *d = (const ApakMotionEventData *)apak_jniPayload(ev);
             if (d) hit = contentHit(d->axes[0], d->axes[1]);
-        }
-        if (getenv("PROBE_TOUCH") && isTouch) {
-            RtView *hv = hit ? &jview_get(hit)->base : NULL;
-            fprintf(stderr,
-                    "PROBE hit=%s onClick=%d name=\"%s\" clickable=%d self=%s\n",
-                    hit ? apak_jniClassName(apak_jniClassOf(hit)) : "(none)", hv && hv->onClick != NULL,
-                    hv ? hv->onClickName : "", hv ? viewExtraClickable(hit) : -1,
-                    hit == g_contentView ? "content" : "child");
         }
         if (hit && callViewBool(hit, viewName, sig, a)) {
             if (consumedBy) *consumedBy = hit;
@@ -7389,6 +7435,40 @@ ANDROIDRT_EXPORT int androidrt_activity_dispatchMotion(ApakJObject *ev) {
     if (!touch)
         return dispatchMotionToViews(ev, "dispatchGenericMotionEvent", "dispatchGenericMotionEvent",
                                      "(Landroid/view/MotionEvent;)Z", 0, NULL);
+    if (touch && d) {
+        float x = d->axes[0], y = d->axes[1];
+        int i;
+        for (i = 0; i < g_dlgViewsN; i++) {
+            DlgView *v = &g_dlgViews[i];
+            if (v->cls && strcmp(v->cls, "AlertDialogButton") == 0 &&
+                x >= v->l && x < v->r && y >= v->t && y < v->b) {
+                if (v->listener) {
+                    ApakJObject *di = apak_jniNewInstance("android/content/DialogInterface");
+                    ApakJValue a[2], r;
+                    memset(&a, 0, sizeof a);
+                    memset(&r, 0, sizeof r);
+                    if (di) {
+                        apak_jniRetain(di);
+                        a[0].l = di;
+                        /* DialogInterface.OnClickListener.onClick takes the
+                         * dialog *and* the button that was pressed; a call with
+                         * the dialog alone matched no method at all, so a
+                         * dialog's button did nothing but close the window
+                         * (the sudoku hint dialog's confirm ran the app's own
+                         * onHintDialogPositiveClick — and never did). */
+                        a[1].i = v->clsIdx == 1 ? -2 : -1;
+                        if (apak_jniCallMethod(apak_jniMainEnv(), v->listener, "onClick",
+                                               "(Landroid/content/DialogInterface;I)V", a, &r) != 0)
+                            (void)apak_jniCallMethod(apak_jniMainEnv(), v->listener, "onClick",
+                                                      "(Landroid/content/DialogInterface;)V", a, &r);
+                        apak_jniRelease(di);
+                    }
+                }
+                dialogWindowHide();
+                return 1;
+            }
+        }
+    }
     /* A ViewGroup gives the ACTION_DOWN to the view under the finger and sends
      * the rest of the gesture to that view only if it consumed the DOWN; a view
      * that answered "no" — a custom view whose OnTouchListener returns false,
@@ -7399,10 +7479,6 @@ ANDROIDRT_EXPORT int androidrt_activity_dispatchMotion(ApakJObject *ev) {
      * selected, so the app's own Delete/Undo/Hint controls all reported "no
      * cell selected" and a key press could not fill the cell a player tapped. */
     act = apak_jniActivity();
-    if (getenv("PROBE_TOUCH"))
-        fprintf(stderr, "PROBE touch action=%d actOverride=%d target=%p\n", d ? d->action : -1,
-                act && hasDexOverride(act, "dispatchTouchEvent", "(Landroid/view/MotionEvent;)Z"),
-                (void *)g_touchTarget);
     if (act && hasDexOverride(act, "dispatchTouchEvent", "(Landroid/view/MotionEvent;)Z"))
         return dispatchMotionToViews(ev, "dispatchTouchEvent", "dispatchTouchEvent",
                                      "(Landroid/view/MotionEvent;)Z", 1, NULL);
@@ -7457,8 +7533,6 @@ ANDROIDRT_EXPORT int androidrt_activity_dispatchKey(ApakJObject *ev) {
  * override, else the native fallback), exactly as Android orders them. */
 IMPL(view_dispatchTouch) {
     RtView *rv = &jview_get(c->self)->base;
-    if (getenv("PROBE_TOUCH"))
-        fprintf(stderr, "PROBE dispatchTouch %s\n", apak_jniClassName(apak_jniClassOf(c->self)));
     ApakJValue a[2];
     if (rv->onTouch) {
         memset(a, 0, sizeof a);
@@ -7500,10 +7574,6 @@ static int viewConsumesDown(ApakJObject *self, RtView *rv) {
 IMPL(view_onTouchEvent) {
     RtView *rv = &jview_get(c->self)->base;
     const ApakMotionEventData *d = (const ApakMotionEventData *)apak_jniPayload(ARG(0));
-    if (getenv("PROBE_TOUCH"))
-        fprintf(stderr, "PROBE onTouchEvent %s action=%d payload=%d onClick=%d -> consumesDown=%d\n",
-                apak_jniClassName(apak_jniClassOf(c->self)), d ? d->action : -1, d != NULL,
-                rv->onClick != NULL, viewConsumesDown(c->self, rv));
     /* RETZ only stores the answer, so each branch returns: a view that says
      * "yes" to the DOWN must not fall through and report "no" afterwards. */
     if (d && d->action == AMOTION_EVENT_ACTION_DOWN && viewConsumesDown(c->self, rv)) {
@@ -8489,6 +8559,32 @@ IMPL(log_d) { logImpl(c, 3); }
 IMPL(log_i) { logImpl(c, 4); }
 IMPL(log_w) { logImpl(c, 5); }
 IMPL(log_e) { logImpl(c, 6); }
+/* Log.e(tag, msg, Throwable) — the shape every app's own catch block uses.
+ * The three-argument overload used to be a phantom, so an app that caught an
+ * exception "logged" it into nothing: the launch log showed the runtime's
+ * call-site line and no cause. The throwable's own message is now written
+ * after the app's message, which is what makes a caught failure name itself. */
+static void logThrowable(ApakJCall *c, int prio) {
+    ApakJObject *t = (ApakJObject *)c->args[2].l;
+    const char *msg = ARGS(1) ? ARGS(1) : "";
+    const char *cls = t ? apak_jniClassName(apak_jniClassOf(t)) : NULL;
+    const char *tm = t ? (const char *)apak_jniPayload(t) : NULL;
+    char buf[1024];
+    if (!t) {
+        __android_log_write(prio, ARGS(0) ? ARGS(0) : "java", msg);
+        RETI(0);
+        return;
+    }
+    snprintf(buf, sizeof buf, "%s%s%s%s%s", msg, *msg ? " — " : "", cls ? cls : "throwable",
+             tm ? ": " : "", tm ? tm : "");
+    __android_log_write(prio, ARGS(0) ? ARGS(0) : "java", buf);
+    RETI(0);
+}
+IMPL(log_vt) { logThrowable(c, 2); }
+IMPL(log_dt) { logThrowable(c, 3); }
+IMPL(log_it) { logThrowable(c, 4); }
+IMPL(log_wt) { logThrowable(c, 5); }
+IMPL(log_et) { logThrowable(c, 6); }
 /* ── input events ─────────────────────────────────────────────────── */
 ApakJObject *apak_jniNewKeyEvent(const ApakKeyEventData *d) {
     ApakJObject *o = apak_jniNewInstance("android/view/KeyEvent");
@@ -20746,7 +20842,12 @@ static const ApakJMethodDef kClock[] = {
 static const ApakJMethodDef kLog[] = {
     S("v", "(Ljava/lang/String;Ljava/lang/String;)I", log_v), S("d", "(Ljava/lang/String;Ljava/lang/String;)I", log_d),
     S("i", "(Ljava/lang/String;Ljava/lang/String;)I", log_i), S("w", "(Ljava/lang/String;Ljava/lang/String;)I", log_w),
-    S("e", "(Ljava/lang/String;Ljava/lang/String;)I", log_e), END,
+    S("e", "(Ljava/lang/String;Ljava/lang/String;)I", log_e),
+    S("v", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I", log_vt),
+    S("d", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I", log_dt),
+    S("i", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I", log_it),
+    S("w", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I", log_wt),
+    S("e", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I", log_et), END,
 };
 static const ApakJMethodDef kInputEvent[] = {
     M("getDeviceId", "()I", key_device), M("getSource", "()I", key_source), M("getEventTime", "()J", key_eventTime),
@@ -25026,8 +25127,17 @@ static const ApakJMethodDef kJsonArray[] = {
 typedef struct {
     char title[192], message[384], positive[64], negative[64];
     int cancelable;
+    ApakJObject *positiveListener;
+    ApakJObject *negativeListener;
 } DlgState;
-static void dlg_stateFree(void *p) { free(p); }
+static void dlg_stateFree(void *p) {
+    DlgState *d = (DlgState *)p;
+    if (d) {
+        if (d->positiveListener) apak_jniRelease(d->positiveListener);
+        if (d->negativeListener) apak_jniRelease(d->negativeListener);
+        free(d);
+    }
+}
 static DlgState *dlg_state(ApakJObject *o) {
     DlgState *d;
     if (!o) return NULL;
@@ -25055,7 +25165,7 @@ static void dlg_buttonLine(DlgState *d, char *buf, size_t cap) {
 static ApakJObject *g_dialogWindow;
 static RtView *g_dialogWindowNode;
 static int g_dialogWindowShowing;
-static void dialogWindowShow(const char *title, const char *message) {
+static void dialogWindowShow(const DlgState *d) {
     RtView *v;
     int w, h;
     if (!g_decor) decorBuild();
@@ -25081,19 +25191,27 @@ static void dialogWindowShow(const char *title, const char *message) {
     v->textSizePx = 16;
     v->visible = 0;
     v->needsLayout = 0;
-    if (title && *title)
-        snprintf(v->text, sizeof v->text, "%s\n\n%s", title, message ? message : "");
-    else
-        snprintf(v->text, sizeof v->text, "%s", message ? message : "");
+    {
+        char line[160], msg[512];
+        dlg_buttonLine(d, line, sizeof line);
+        snprintf(msg, sizeof msg, "%s%s%s", d ? d->message : "", line[0] ? "\n\n" : "", line);
+        if (d && d->title && *d->title)
+            snprintf(v->text, sizeof v->text, "%s\n\n%s", d->title, msg);
+        else
+            snprintf(v->text, sizeof v->text, "%s", msg);
+    }
     g_dialogWindowShowing = 1;
     fprintf(stderr, "[androidrt] lifecycle: a dialog window was shown and is drawn over the activity (%s%s)\n",
-            (title && *title) ? title : "", (title && *title) ? "" : (message ? message : ""));
+            (d && d->title && *d->title) ? d->title : "", (d && d->title && *d->title) ? "" : (d ? d->message : ""));
+    if (d) dlgRegisterViews(d->title, d->message, d->positive, d->negative,
+                            d->positiveListener, d->negativeListener);
 }
 static void dialogWindowHide(void) {
     if (g_dialogWindowShowing)
         fprintf(stderr, "[androidrt] lifecycle: the dialog window was dismissed\n");
     if (g_dialogWindow) jview_get(g_dialogWindow)->base.visible = 8;
     g_dialogWindowShowing = 0;
+    g_dlgViewsN = 0;
 }
 
 IMPL(dlg_init) { (void)c; dlg_state(c->self); }
@@ -25103,7 +25221,7 @@ IMPL(dlg_show) {
     char line[160], msg[512];
     dlg_buttonLine(d, line, sizeof line);
     snprintf(msg, sizeof msg, "%s%s%s", d ? d->message : "", line[0] ? "\n\n" : "", line);
-    dialogWindowShow(d ? d->title : NULL, msg);
+    dialogWindowShow(d);
 }
 IMPL(dlg_dismiss) { (void)c; dialogWindowHide(); }
 IMPL(dlg_isShowing) { RETZ(g_dialogWindowShowing); }
@@ -25122,9 +25240,9 @@ IMPL(dlg_builder_setTitleRes) { DlgState *d = dlg_state(c->self); if (d) dlg_res
 IMPL(dlg_builder_setTitleCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) snprintf(d->title, sizeof d->title, "%s", s ? s : ""); c->ret.l = c->self; }
 IMPL(dlg_builder_setMessageRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString((int)ARG(0), d->message, sizeof d->message); c->ret.l = c->self; }
 IMPL(dlg_builder_setMessageCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) snprintf(d->message, sizeof d->message, "%s", s ? s : ""); c->ret.l = c->self; }
-IMPL(dlg_builder_setPositiveRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString((int)ARG(0), d->positive, sizeof d->positive); c->ret.l = c->self; }
+IMPL(dlg_builder_setPositiveRes) { DlgState *d = dlg_state(c->self); if (d) { dlg_resString((int)ARG(0), d->positive, sizeof d->positive); d->positiveListener = (ApakJObject *)c->args[1].l; } c->ret.l = c->self; }
 IMPL(dlg_builder_setPositiveCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) snprintf(d->positive, sizeof d->positive, "%s", s ? s : ""); c->ret.l = c->self; }
-IMPL(dlg_builder_setNegativeRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString((int)ARG(0), d->negative, sizeof d->negative); c->ret.l = c->self; }
+IMPL(dlg_builder_setNegativeRes) { DlgState *d = dlg_state(c->self); if (d) { dlg_resString((int)ARG(0), d->negative, sizeof d->negative); d->negativeListener = (ApakJObject *)c->args[1].l; } c->ret.l = c->self; }
 IMPL(dlg_builder_setNegativeCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) snprintf(d->negative, sizeof d->negative, "%s", s ? s : ""); c->ret.l = c->self; }
 IMPL(dlg_builder_setCancelable) { DlgState *d = dlg_state(c->self); if (d) d->cancelable = c->args[0].z ? 1 : 0; c->ret.l = c->self; }
 IMPL(dlg_builder_setIconRes) { c->ret.l = c->self; }
@@ -25137,6 +25255,8 @@ IMPL(dlg_builder_create) {
         snprintf(dd->message, sizeof dd->message, "%s", s->message);
         snprintf(dd->positive, sizeof dd->positive, "%s", s->positive);
         snprintf(dd->negative, sizeof dd->negative, "%s", s->negative);
+        dd->positiveListener = s->positiveListener;
+        dd->negativeListener = s->negativeListener;
         dd->cancelable = s->cancelable;
     }
     c->ret.l = dlg;
@@ -25147,7 +25267,7 @@ IMPL(dlg_builderShow) {
     dlg_builder_create(c);   /* builds the AlertDialog and copies its state */
     dlg_buttonLine(s, line, sizeof line);
     snprintf(msg, sizeof msg, "%s%s%s", s ? s->message : "", line[0] ? "\n\n" : "", line);
-    dialogWindowShow(s ? s->title : NULL, msg);
+    dialogWindowShow(s);
 }
 IMPL(prog_init) { (void)c; dlg_state(c->self); }
 IMPL(prog_init_int) { (void)c; dlg_state(c->self); }
@@ -25241,6 +25361,10 @@ static const ApakJMethodDef kProgressDialog[] = {
 };
 static const ApakJMethodDef kAlertDialogBuilder[] = {
     M("<init>", "(Landroid/content/Context;)V", dlg_builderInit),
+    /* AlertDialog.Builder(Context, int themeResId) — the shape an app uses when
+     * its dialog has its own theme, which is what the sudoku APK's hint dialog
+     * asks for. Missing, the builder had no state and the call was a no-op. */
+    M("<init>", "(Landroid/content/Context;I)V", dlg_builderInit),
     M("setTitle", "(I)Landroid/app/AlertDialog$Builder;", dlg_builder_setTitleRes),
     M("setTitle", "(Ljava/lang/CharSequence;)Landroid/app/AlertDialog$Builder;", dlg_builder_setTitleCs),
     M("setMessage", "(I)Landroid/app/AlertDialog$Builder;", dlg_builder_setMessageRes),
@@ -25259,6 +25383,146 @@ static const ApakJMethodDef kAlertDialogBuilder[] = {
     M("show", "()Landroid/app/AlertDialog;", dlg_builderShow),
     END,
 };
+/* ── DialogFragment (android.app/DialogFragment) ─────────────────────
+ * A fragment-based dialog: the app's SudokuSpecialButtonLayout$HintConfirmationDialog
+ * extends DialogFragment and is shown by its inherited static
+ * show(FragmentManager, String). The runtime models that static on
+ * android/app/DialogFragment: the impl creates an instance of the class
+ * the lookup started from (recorded by invoke in jnienv.c), adds it to
+ * the FragmentManager, and the fragment's own lifecycle (onAttach and
+ * onCreateDialog, which the app's dex code runs) builds the AlertDialog. */
+
+extern const char *apak_jniInvokeReceiverName;
+
+/* Drive a fragment the runtime created: onAttach(host), then onCreateDialog,
+ * and the dialog the fragment returns is shown. The app's own dex code for
+ * those methods runs here. */
+static void dlg_fragDrive(ApakJObject *frag) {
+    ApakJObject *host = apak_jniActivity();
+    ApakJObject *ctx = host;
+    ApakJValue r;
+    ApakJValue a[1];
+    if (!frag) return;
+    if (host) {
+        memset(&a, 0, sizeof a);
+        memset(&r, 0, sizeof r);
+        a[0].l = host;
+        (void)apak_jniCallMethod(apak_jniMainEnv(), frag, "onAttach", "(Landroid/app/Activity;)V", a, &r);
+    }
+    if (ctx) {
+        int rc;
+        memset(&a, 0, sizeof a);
+        memset(&r, 0, sizeof r);
+        rc = apak_jniCallMethod(apak_jniMainEnv(), frag, "onCreateDialog", "(Landroid/os/Bundle;)Landroid/app/Dialog;", a, &r);
+        if (rc == 0 && r.l) {
+            ApakJObject *dlg = (ApakJObject *)r.l;
+            memset(&a, 0, sizeof a);
+            memset(&r, 0, sizeof r);
+            (void)apak_jniCallMethod(apak_jniMainEnv(), dlg, "show", "()V", a, &r);
+        } else {
+            fprintf(stderr, "[androidrt] lifecycle: the dialog fragment %s produced no dialog "
+                            "(onCreateDialog rc=%d, dialog %s) — the app's own onCreateDialog is what builds it\n",
+                    apak_jniClassName(apak_jniClassOf(frag)), rc, r.l ? "non-null" : "null");
+        }
+    }
+}
+
+static void dlg_fragShow(ApakJCall *c) {
+    const char *rname = apak_jniInvokeReceiverName ? apak_jniInvokeReceiverName
+                                                    : "android/app/DialogFragment";
+    ApakJObject *fm = (ApakJObject *)c->args[0].l;
+    ApakJObject *frag, *ft = NULL;
+    ApakJValue r;
+    ApakJValue a[2];
+    /* DialogFragment.show(FragmentManager, String) is an *instance* method:
+     * the app already ran its own constructor (`new HintConfirmationDialog()`),
+     * and that constructor is where its field initializers run. Creating a
+     * second, unconstructed instance here left the app's own fields null — its
+     * `listeners = new LinkedList<>()` stayed null and onAttach threw from
+     * listeners.add. The receiver is the fragment the app made. */
+    frag = c->self ? c->self : apak_jniNewInstance(rname);
+    if (!frag || !fm) return;
+    if (apak_jniCallMethod(apak_jniMainEnv(), fm, "beginTransaction", "()Landroid/app/FragmentTransaction;", NULL, &r) == 0) {
+        ft = (ApakJObject *)r.l;
+        if (ft) {
+            memset(a, 0, sizeof a);
+            a[0].l = frag;
+            if (c->nargs > 1 && c->args[1].l) a[1].l = c->args[1].l;
+            (void)apak_jniCallMethod(apak_jniMainEnv(), ft, "add",
+                                     c->nargs > 1 ? "(Landroid/app/Fragment;Ljava/lang/String;)Landroid/app/FragmentTransaction;" : "(Landroid/app/Fragment;)Landroid/app/FragmentTransaction;", a, &r);
+            (void)apak_jniCallMethod(apak_jniMainEnv(), ft, "commit", "()I", NULL, &r);
+        }
+    }
+    dlg_fragDrive(frag);
+}
+
+static void dlg_frag_noop(ApakJCall *c) { (void)c; }
+static void dlg_frag_retNull(ApakJCall *c) { (void)c; }
+/* A dialog fragment's own onCreateDialog asks its host for strings, resources
+ * and the context to build its builder: a null getActivity() made the app's
+ * HintConfirmationDialog throw inside onCreateDialog, which it caught and
+ * logged — so the hint dialog never appeared. The runtime has one host
+ * activity, so that is the fragment's. */
+static void dlg_frag_getActivity(ApakJCall *c) { RETO(apak_jniActivity()); }
+static void dlg_frag_true(ApakJCall *c) { (void)c; RETZ(1); }
+/* android.app.Fragment itself. It was registered with java.lang.Object's table,
+ * which has no constructor — so a fragment subclass's <init> stopped at its
+ * `invoke-direct {p0}, Landroid/app/Fragment;-><init>()V` and the rest of the
+ * constructor never ran: the sudoku APK's HintConfirmationDialog left its
+ * `listeners = new LinkedList<>()` field initializer unexecuted, then threw a
+ * NullPointerException from listeners.add in onAttach. A real table with a
+ * constructor and the host answers fixes that for every fragment subclass. */
+static const ApakJMethodDef kFragment[] = {
+    M("<init>", "()V", obj_init),
+    M("getActivity", "()Landroid/app/Activity;", dlg_frag_getActivity),
+    M("getContext", "()Landroid/content/Context;", dlg_frag_getActivity),
+    M("requireActivity", "()Landroid/app/Activity;", dlg_frag_getActivity),
+    M("getResources", "()Landroid/content/res/Resources;", ctx_resources),
+    M("setArguments", "(Landroid/os/Bundle;)V", obj_noop),
+    M("setRetainInstance", "(Z)V", obj_noop),
+    M("getTag", "()Ljava/lang/String;", ret_null),
+    M("isAdded", "()Z", dlg_frag_true),
+    M("isVisible", "()Z", dlg_frag_true),
+    M("onAttach", "(Landroid/app/Activity;)V", dlg_frag_noop),
+    M("onCreateDialog", "(Landroid/os/Bundle;)Landroid/app/Dialog;", dlg_frag_retNull),
+    M("onCreate", "(Landroid/os/Bundle;)V", dlg_frag_noop),
+    M("onStart", "()V", dlg_frag_noop), M("onResume", "()V", dlg_frag_noop),
+    M("onPause", "()V", dlg_frag_noop), M("onStop", "()V", dlg_frag_noop),
+    M("onDestroy", "()V", dlg_frag_noop), M("onDestroyView", "()V", dlg_frag_noop),
+    END,
+};
+static const ApakJMethodDef kDialogFragment[] = {
+    M("<init>", "()V", obj_init),
+    { "show", "(Landroid/app/FragmentManager;Ljava/lang/String;)V", 0, dlg_fragShow },
+    { "show", "(Landroid/app/FragmentManager;)V", 0, dlg_fragShow },
+    M("onAttach", "(Landroid/app/Activity;)V", dlg_frag_noop),
+    M("onCreateDialog", "(Landroid/os/Bundle;)Landroid/app/Dialog;", dlg_frag_retNull),
+    M("getActivity", "()Landroid/app/Activity;", dlg_frag_getActivity),
+    M("getContext", "()Landroid/content/Context;", dlg_frag_getActivity),
+    M("requireActivity", "()Landroid/app/Activity;", dlg_frag_getActivity),
+    M("requireContext", "()Landroid/content/Context;", dlg_frag_getActivity),
+    M("dismiss", "()V", dlg_frag_noop),
+    M("isAdded", "()Z", dlg_frag_true),
+    M("onCreateView", "(Landroid/view/LayoutInflater;Landroid/view/ViewGroup;Landroid/os/Bundle;)Landroid/view/View;", dlg_frag_retNull),
+    END,
+};
+
+static const ApakJFieldDef kDialogInterfaceFields[] = {
+    { "BUTTON_POSITIVE", "I", 1 }, { "BUTTON_NEGATIVE", "I", 1 }, { "BUTTON_NEUTRAL", "I", 1 }, { NULL, NULL, 0 },
+};
+
+static void defineDialogConstants(void) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    v.i = -1;
+    apak_jniStaticSet("android/content/DialogInterface", "BUTTON_POSITIVE", v);
+    memset(&v, 0, sizeof v);
+    v.i = -2;
+    apak_jniStaticSet("android/content/DialogInterface", "BUTTON_NEGATIVE", v);
+    memset(&v, 0, sizeof v);
+    v.i = -3;
+    apak_jniStaticSet("android/content/DialogInterface", "BUTTON_NEUTRAL", v);
+}
 /* ── java.util.AbstractList / AbstractCollection ──────────────────────
  * An app's own List subclass inherits iterator() from AbstractList, whose
  * Java body just walks the subclass's get(int)/size(). This runtime had
@@ -29062,7 +29326,9 @@ static const ApakJClassDef kLate[] = {
     { "java/lang/Enum", "java/lang/Object", kEnum, kEnumFields },
     { "java/util/ArrayDeque", "java/util/Deque", kDequeLate, NULL },
     { "java/util/ArrayDeque$DescendingIterator", "java/util/Iterator", kDequeDescIter, NULL },
-    { "android/app/Fragment", "java/lang/Object", kObject, NULL },
+    { "android/app/Fragment", "java/lang/Object", kFragment, NULL },
+    { "android/app/DialogFragment", "android/app/Fragment", kDialogFragment, NULL },
+    { "android/content/DialogInterface", "java/lang/Object", NULL, kDialogInterfaceFields },
     { "android/app/FragmentManager", "java/lang/Object", kFragmentManager, NULL },
     { "android/app/FragmentTransaction", "java/lang/Object", kFragmentTransaction, NULL },
     { "java/util/concurrent/CopyOnWriteArrayList", "java/util/List", kCopyOnWriteArrayList, NULL },
@@ -29369,6 +29635,7 @@ void apak_jniDefineBase(void) {
     defineTypefaces();
     defineExtras();
     defineUnsafe();
+    defineDialogConstants();
 }
 static time_t cal_mktime(struct tm *tm) {
 #if defined(_WIN32)

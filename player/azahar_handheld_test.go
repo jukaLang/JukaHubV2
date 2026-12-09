@@ -79,15 +79,20 @@ func TestAzaharInstalledCoreMakesThe3DSShelfPlayable(t *testing.T) {
 func TestAzaharSpeedTableIsTheCoresOwnOptions(t *testing.T) {
 	// A 3DS on the interpreter is not a slow game but a stopped one, so the
 	// CPU JIT, the shader JIT and hardware shaders are written at Fast too,
-	// whatever the options file holds.
-	if fast := emuSpeedTableFor(azaharCoreName, emuSpeedFast); len(fast) != 3 {
-		t.Fatalf("Fast's Azahar table has %d entries, want the CPU JIT, the shader JIT and hardware shaders: %+v", len(fast), fast)
+	// whatever the options file holds, with the core's fallback interpreter
+	// beside them.
+	if fast := emuSpeedTableFor(azaharCoreName, emuSpeedFast); len(fast) != 4 {
+		t.Fatalf("Fast's Azahar table has %d entries, want the CPU JIT, the shader JIT, hardware shaders and the fallback interpreter: %+v", len(fast), fast)
 	}
 	recompiler := map[string]bool{
 		"citra_use_cpu_jit":    true,
 		"citra_use_shader_jit": true,
 		"citra_use_hw_shader":  true,
 	}
+	// The interpreter the core falls back to when the JIT cannot run: the
+	// core's own default, so it is written where the file holds the default
+	// (and into a fresh file) and a player's choice stays.
+	fallback := map[string]bool{"citra_use_fastinterp": true}
 	fastestOnly := map[string]string{
 		"citra_cpu_clock_percentage": "75",
 		"citra_shaders_accurate_mul": "disabled",
@@ -104,6 +109,10 @@ func TestAzaharSpeedTableIsTheCoresOwnOptions(t *testing.T) {
 				}
 				if o.Fastest {
 					t.Errorf("%s is marked Fastest, but the recompiler is every level's", o.Key)
+				}
+			case fallback[o.Key]:
+				if o.Value != "enabled" || o.Always || o.Fastest {
+					t.Errorf("%s writes %s = %q (Always %v, Fastest %v), want the core's default enabled, not forced", level, o.Key, o.Value, o.Always, o.Fastest)
 				}
 			default:
 				value, known := fastestOnly[o.Key]
@@ -126,6 +135,11 @@ func TestAzaharSpeedTableIsTheCoresOwnOptions(t *testing.T) {
 		for key := range recompiler {
 			if !seen[key] {
 				t.Errorf("%s does not turn %s on", level, key)
+			}
+		}
+		for key := range fallback {
+			if !seen[key] {
+				t.Errorf("%s does not write %s", level, key)
 			}
 		}
 	}

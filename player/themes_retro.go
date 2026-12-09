@@ -241,11 +241,11 @@ type themeRetroConversion struct {
 // themeRetroConversions are the console conversions, grouped within Styles.
 var themeRetroConversions = []themeRetroConversion{
 	{key: "convert-ps1", name: "PS1 Style", palette: "ps1", arrangement: homeArrangementCarousel,
-		summary: "System menu · grey bevels and blue focus", carousel: homeCarouselPS1, radius: 6, ring: "#2f5fc4", ring2: "#c8407a"},
+		summary: "System menu · grey bevels and blue focus", carousel: homeCarouselPS1, radius: 4, ring: "#2f5fc4", ring2: "#c8407a"},
 	{key: "convert-ps2", name: "PS2 Style", palette: "ps2", arrangement: homeArrangementCarousel,
-		summary: "Browser · indigo list and blue orbit", carousel: homeCarouselPS2, radius: 10, ring: "#6f9bff"},
+		summary: "Browser · indigo list and blue orbit", carousel: homeCarouselPS2, radius: 8, ring: "#4f7dff"},
 	{key: "convert-ps3", name: "PS3 Style", palette: "ps3", arrangement: homeArrangementCarousel,
-		summary: "Cross media bar · icons on the line, blue waves", carousel: homeCarouselPS3, radius: 8, ring: "#ffffff", ring2: "#7fb2ff"},
+		summary: "Cross media bar · icons on the line, blue waves", carousel: homeCarouselPS3, radius: 6, ring: "#ffffff", ring2: "#4a90e2"},
 	{key: "convert-psp", name: "PSP Style", palette: "psp", arrangement: homeArrangementCarousel,
 		summary: "Crossbar · floating icons and blue waves", carousel: homeCarouselPSP, radius: 12, ring: "#ffffff"},
 	{key: "convert-snes", name: "Super Nintendo Style", palette: "snes", arrangement: homeArrangementGrid,
@@ -264,6 +264,7 @@ var themeRetroConversions = []themeRetroConversion{
 // UI last. New conversion styles appear after these in catalogue order.
 var themeStyleTabOrder = []string{
 	"convert-ps5", "convert-ps4", "convert-ps1", "convert-ps2", "convert-ps3", "convert-psp",
+	"convert-ios", "convert-android",
 	"convert-switch", "convert-switch-dark", "convert-snes", "convert-n64",
 	"convert-gamecube",
 	"convert-xbox", "convert-xboxone",

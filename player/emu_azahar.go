@@ -83,12 +83,16 @@ var emuAzaharWinSpec = emuWinSpec{
 // same names emuDesktopSystems lists for it).
 var emu3DSFolders = []string{"3ds", "n3ds", "nintendo 3ds", "nintendo - nintendo 3ds"}
 
-// emu3DSExtensions are the files Azahar opens directly.
+// emu3DSExtensions are the files Azahar opens directly, plus the two archives
+// the shelf lists because the launch unpacks the one game inside them first
+// (rompacked.go): Azahar, like Dolphin and ARMSX2, reads a real file path and
+// RetroArch does not unpack a .zip or .7z for it.
 var emu3DSExtensions = map[string]bool{
 	".3ds": true, ".cci": true, ".zcci": true,
 	".cxi": true, ".app": true, ".zcxi": true,
 	".3dsx": true, ".z3dsx": true,
 	".elf": true, ".axf": true,
+	".zip": true, ".7z": true,
 }
 
 func init() {

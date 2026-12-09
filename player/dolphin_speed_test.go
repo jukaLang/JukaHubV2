@@ -33,7 +33,7 @@ func dolphinSpeedOptValue(values []raScopeValue, key string) string {
 // #if defined(_M_ARM_64)); a file left at "5" by an older build, a 32-bit core
 // or a hand edit must not pin the cached interpreter on this chip.
 func TestDolphinLevelsForceTheJIT(t *testing.T) {
-	for _, level := range []string{dolphinSpeedFast, dolphinSpeedFastest, dolphinSpeedExtreme} {
+	for _, level := range []string{dolphinSpeedFast, dolphinSpeedFastest, dolphinSpeedExtreme, dolphinSpeedAggressive} {
 		table := dolphinSpeedTable(level)
 		if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "", table), "dolphin_cpu_core"); got != "4" {
 			t.Errorf("%s wrote the CPU core = %q, want 4 (JITARM64)", dolphinSpeedLabel(level), got)
@@ -247,7 +247,7 @@ func TestDolphinLevelsClearSlowJITModes(t *testing.T) {
 		"dolphin_dsp_jit":                 "enabled",
 		"dolphin_wait_for_shaders":        "disabled",
 	}
-	for _, level := range []string{dolphinSpeedFast, dolphinSpeedFastest, dolphinSpeedExtreme} {
+	for _, level := range []string{dolphinSpeedFast, dolphinSpeedFastest, dolphinSpeedExtreme, dolphinSpeedAggressive} {
 		var text strings.Builder
 		for key, value := range bad {
 			text.WriteString(key + " = \"" + value + "\"\n")
@@ -378,8 +378,8 @@ func TestDolphinSpeedExtremeTakesTheLastCPUTrade(t *testing.T) {
 // play a GameCube game at any setting, and Fastest on the A523, where Dolphin's
 // full clock is affordable.
 func TestDolphinSpeedAutomaticFollowsTheChip(t *testing.T) {
-	if got := dolphinSpeedAutoLevel(socA133P); got != dolphinSpeedExtreme {
-		t.Errorf("Automatic on the A133P = %q, want extreme", got)
+	if got := dolphinSpeedAutoLevel(socA133P); got != dolphinSpeedAggressive {
+		t.Errorf("Automatic on the A133P = %q, want aggressive", got)
 	}
 	for _, soc := range []string{socA523, ""} {
 		if got := dolphinSpeedAutoLevel(soc); got != dolphinSpeedFastest {
@@ -445,15 +445,16 @@ func mustDolphinSpeedConfigValue(level, key string) string {
 // That is the intro-screen stop this profile must not ship; if someone puts the
 // option back, this test fails.
 func TestDolphinShippedLevelsNeverSkipVI(t *testing.T) {
+	// Fast, Fastest and Extreme never ship VI Skip on: it can freeze a game at
+	// its intro. Aggressive is the one level that does turn it on, by request.
 	shipped := map[string][]dolphinSpeedOpt{
 		"Fast":    dolphinSpeedTable(dolphinSpeedFast),
 		"Fastest": dolphinSpeedTable(dolphinSpeedFastest),
 		"Extreme": dolphinSpeedTable(dolphinSpeedExtreme),
 	}
-	for _, soc := range []string{socA133P, socA523} {
-		level := dolphinSpeedAutoLevel(soc)
-		shipped["Automatic on "+soc] = dolphinSpeedTable(level)
-	}
+	// Automatic on the A523 resolves to Fastest, which is in the list above.
+	level := dolphinSpeedAutoLevel(socA523)
+	shipped["Automatic on "+socA523] = dolphinSpeedTable(level)
 	for name, table := range shipped {
 		if len(table) == 0 {
 			t.Fatalf("%s writes no options; the table was not resolved", name)
@@ -464,10 +465,17 @@ func TestDolphinShippedLevelsNeverSkipVI(t *testing.T) {
 			}
 		}
 	}
-	// Automatic is Extreme on this chip, not Dolphin's own: the CPU trade is
-	// still there.
-	if got := dolphinSpeedTable(dolphinSpeedAutoLevel(socA133P)); dolphinSpeedOptValue(mustDolphinSpeedValues(t, "", got), "dolphin_cpu_clock_rate") != "0.80" {
-		t.Error("Automatic on the A133P no longer carries Extreme's 80% clock")
+	// Aggressive does turn VI Skip on and runs the CPU at half clock.
+	agg := dolphinSpeedTable(dolphinSpeedAggressive)
+	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "", agg), "dolphin_vi_skip"); got != "enabled" {
+		t.Errorf("Aggressive wrote VI Skip = %q, want enabled", got)
+	}
+	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "", agg), "dolphin_cpu_clock_rate"); got != "0.50" {
+		t.Errorf("Aggressive wrote the CPU clock = %q, want 0.50", got)
+	}
+	// Automatic on the A133P is now Aggressive, not Extreme.
+	if got := dolphinSpeedAutoLevel(socA133P); got != dolphinSpeedAggressive {
+		t.Errorf("Automatic on the A133P = %q, want aggressive", got)
 	}
 }
 
@@ -485,11 +493,11 @@ func TestDolphinAutomaticOnA133PLeavesVISkipAloneAtLaunch(t *testing.T) {
 	dolphinSpeedPrepare(launcher, game)
 
 	applied := raScopeRead(t, opt)
-	if strings.Contains(applied, `dolphin_vi_skip = "enabled"`) {
-		t.Fatalf("the automatic GameCube launch turned VI Skip on:\n%s", applied)
+	if !strings.Contains(applied, `dolphin_vi_skip = "enabled"`) {
+		t.Fatalf("the automatic GameCube launch did not turn VI Skip on:\n%s", applied)
 	}
-	if !strings.Contains(applied, `dolphin_cpu_clock_rate = "0.80"`) {
-		t.Fatalf("the automatic GameCube launch lost Extreme's CPU trade:\n%s", applied)
+	if !strings.Contains(applied, `dolphin_cpu_clock_rate = "0.50"`) {
+		t.Fatalf("the automatic GameCube launch lost Aggressive's CPU trade:\n%s", applied)
 	}
 	if !strings.Contains(applied, `dolphin_main_cpu_thread = "enabled"`) {
 		t.Fatalf("the automatic GameCube launch lost dual core:\n%s", applied)
@@ -524,8 +532,8 @@ func TestDolphinSpeedClearsOldIntroSettingsAtLaunch(t *testing.T) {
 
 	applied := raScopeRead(t, opt)
 	for key, want := range map[string]string{
-		"dolphin_vi_skip":        "disabled",
-		"dolphin_cpu_clock_rate": "0.80",
+		"dolphin_vi_skip":        "enabled",
+		"dolphin_cpu_clock_rate": "0.50",
 		"dolphin_renderer":       "Hardware",
 	} {
 		if got, _ := raConfigGet(applied, key); !raValueEqual(got, want) {

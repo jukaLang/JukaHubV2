@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -80,9 +81,9 @@ func TestOtherVideosQueuesAVideoNotAnAudioTrack(t *testing.T) {
 	netMon.mu.Lock()
 	netMon.checked = false
 	netMon.mu.Unlock()
-	called := 0
+	var called atomic.Int32
 	downloadRunner = func(ctx context.Context, job downloadJob, progress func(downloadProgress)) (downloadResult, error) {
-		called++
+		called.Add(1)
 		if job.Kind != downloadKindVideo {
 			t.Errorf("job kind = %v, want video", job.Kind)
 		}
@@ -91,9 +92,9 @@ func TestOtherVideosQueuesAVideoNotAnAudioTrack(t *testing.T) {
 	}
 	otherVideosSite = videoSite{Name: "Vimeo", Host: "vimeo.com"}
 	otherVideosLinkSubmit("https://vimeo.com/12345")
-	waitForDownload(t, "the video runner", func() bool { return called == 1 })
+	waitForDownload(t, "the video runner", func() bool { return called.Load() == 1 })
 	otherVideosLinkSubmit("   ")
-	if called != 1 {
+	if called.Load() != 1 {
 		t.Fatal("an empty link queued a download")
 	}
 }

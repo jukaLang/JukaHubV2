@@ -42,6 +42,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1123,7 +1124,30 @@ type coreBackup struct {
 	Path   string
 	Target string
 	Stamp  time.Time
-	Size   int64
+	// Seq is the collision counter of two builds saved inside one second
+	// (the -2, -3 … in the name); 0 for the first of that second. It orders
+	// builds the stamp cannot, so "the newest five" is the five newest saved
+	// and not five names that happen to sort late.
+	Seq  int
+	Size int64
+}
+
+// coreBackupSeq reads the collision counter out of a backup's name.
+func coreBackupSeq(name string) int {
+	body := strings.TrimSuffix(name, ".bak")
+	i := strings.LastIndex(body, coreBackupMark)
+	if i < 0 {
+		return 0
+	}
+	stampText := body[i+len(coreBackupMark):]
+	if len(stampText) <= len(coreBackupStampLayout)+1 || stampText[len(coreBackupStampLayout)] != '-' {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(stampText[len(coreBackupStampLayout)+1:]))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
 }
 
 // coreBackupMark is the infix that separates an active file's name from the
@@ -1192,12 +1216,16 @@ func coreBackupsIn(dir, core string) []coreBackup {
 			Path:   path,
 			Target: filepath.Join(dir, targetName),
 			Stamp:  stamp,
+			Seq:    coreBackupSeq(entry.Name()),
 			Size:   info.Size(),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].Stamp.Equal(out[j].Stamp) {
 			return out[i].Stamp.After(out[j].Stamp)
+		}
+		if out[i].Seq != out[j].Seq {
+			return out[i].Seq > out[j].Seq
 		}
 		return out[i].Path > out[j].Path
 	})

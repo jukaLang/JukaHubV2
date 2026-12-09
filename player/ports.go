@@ -975,6 +975,10 @@ func startPortScript(name, path string) error {
 	// start could not read set aside (greenovercast_store.go). Before
 	// portLogOpen, which empties that start's log.
 	goPrepareSettings(&plan, name, path)
+	// A Pocket Native game on a TrimUI starts its engine on the PowerVR
+	// framebuffer driver, which takes no window for the screen
+	// (pocketnative.go).
+	pocketNativePreparePlan(&plan, path)
 	if master && shadow == "" && plan.Mode == portLaunchDirect && len(plan.Args) == 2 && plan.Args[1] == path {
 		// PortMaster's launch.sh without TRIMUI_EX runs as a patched copy.
 		run, copyPath, notes := pmMasterLauncher(path)

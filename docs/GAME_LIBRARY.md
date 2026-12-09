@@ -1071,8 +1071,11 @@ them too since 2026-11-21, most games well below full speed (GameCube speed
 is Fastest there); **Settings → Games & emulators → GameCube & Wii** (`gamecube`
 in [CONFIGURATION.md](CONFIGURATION.md)) turns them off. Put games in `Roms/GC`
 (or `GAMECUBE`, `NGC`) and `Roms/WII` as `.iso`, `.gcm`, `.rvz`, `.gcz`,
-`.ciso`, `.wia`, `.wbfs` (Wii) or `.m3u` for a two-disc game; Dolphin cannot
-open a `.zip` or `.7z`, so those are not listed. RVZ, Dolphin's own
+`.ciso`, `.wia`, `.wbfs` (Wii) or `.m3u` for a two-disc game. A game you still
+have packed as a `.zip` or `.7z` is listed too: Dolphin reads a real image and
+RetroArch does not unpack an archive for it, so the first launch unpacks the
+one image the archive holds into JukaHub's cache (about as much free space as
+the image) and starts that; every later launch reuses it. RVZ, Dolphin's own
 compressed format (Dolphin on a PC converts to it), keeps a game much smaller
 than its ISO.
 
@@ -1215,7 +1218,10 @@ not in, then opens your PS2 games; X looks for a newer build. Put games in
 `Roms/PS2` as `.iso`, `.chd`, `.cso`, `.zso`, `.cue` (with its `.bin` tracks:
 the core is given the first track, which it reads as the disc), `.m3u` for a
 multi-disc game, or `.elf` homebrew; CHD keeps a game much smaller than its
-ISO. A stray `.bin` is not listed as a game.
+ISO. A stray `.bin` is not listed as a game. A `.zip` or `.7z` holding one of
+those images is listed, and the first launch unpacks it into JukaHub's cache
+and starts the image: ARMSX2 reads a real file, and RetroArch does not unpack
+an archive for it.
 
 - **The BIOS is yours to add.** PS2 games need a BIOS dumped from your own
   console (a 4 MB file such as `SCPH-70012.bin`). Put it in `Bios/PS2` (or
@@ -1316,8 +1322,19 @@ ISO. A stray `.bin` is not listed as a game.
 
 A 3DS game plays here one of two ways. The smooth route is **Pocket Native**
 (`pocketnative.go`): its kit on a PC rebuilds your own game dump into a native
-program for this chip, and the folder it leaves in `Roms/Nintendo 3DS` (or
-`Roms/3DS`) is what the shelf starts. The other is Azahar's libretro core —
+program for this chip — the game's code is recompiled once, ahead of time, so
+nothing is translated while it plays. The kit leaves one folder; copy it into
+`Roms/Ports`, and its games appear in **Ports → Pocket Native**. Starting the
+game's own file in this library (`Roms/3DS`) starts its build when one is on
+the card: the match is the ROM header's title ID against the ID the build's
+launcher carries, with the game name as the fallback. A build starts like any
+other port, with the heavy-game boost, and on a Smart Pro it carries
+`ZAKURO_FBDEV_NULL_WINDOW=1`: the PowerVR GE8300's framebuffer driver takes no
+window for the screen, which upstream added for this chip. Tick the kit's
+**Precache shaders** box when it offers one, so the game's shaders are built
+on the PC and its first start here is faster. The Emulators page's
+**Pocket Native (3DS)** tile fetches the kit to the card and lists the 3DS
+files ready to drop on it. The other is Azahar's libretro core —
 the Citra fork (`github.com/azahar-emu/azahar`) — and it is **experimental**:
 the core expects 2 GB of RAM and a Vulkan driver, and a Smart Pro has 1 GB,
 so only the lightest games reach playable speed. JukaHub does not install it
@@ -1342,7 +1359,12 @@ and clock trades — the shader unit's accurate multiply off
 (`citra_cpu_clock_percentage`) — for that launch only; on the A523
 (Smart Pro S) Automatic is **Fast**, which recompiles and keeps the core's own
 timing, and **Emulators' own** writes nothing. A 3DS times itself by its CPU
-clock, so lower the level for a game that misbehaves. A decrypted ROM is required
+clock, so lower the level for a game that misbehaves. The core's own fallback
+interpreter is written on beside the recompiler (`citra_use_fastinterp`), so a
+device where the JIT cannot get executable memory still runs the game in the
+fast interpreter instead of the legacy one. A `.zip` or `.7z` holding one
+`.3ds` file is listed and unpacked once into JukaHub's cache at the first
+launch, as the GameCube's packed games are. A decrypted ROM is required
 (encrypted `.3ds`/`.cia` files are not read by the core). There is no switch to
 turn on: the core's presence in the cores folder is the whole setting, and
 without it the shelf keeps saying how to add one.

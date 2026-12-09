@@ -7,15 +7,15 @@
  * web/builder/main.js imports. Leaving the modules out was the reason a
  * returning visitor could open the builder offline and get an empty page: the
  * HTML came from this cache and each module it then asked for failed. */
-const CACHE = 'jukahub-builder-v2';
+const CACHE = 'jukahub-builder-v3';
 const FILES = [
   './',
   './index.html',
+  './normalize.css',
   './style.css',
   './fonts/inter.css',
   './fonts/inter-latin-wght-normal.woff2',
   './script.js',
-  './normalize-loader.js',
   './builder-icons.js',
   './builder-device.js',
   './builder-gallery.js',

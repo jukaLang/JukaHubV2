@@ -590,7 +590,7 @@ static int runJavaActivity(ActivityRunner *runner) {
     int fps = javaFrameRate();
     long long framePeriod = fps > 0 ? 1000000 / fps : 0;
     long long startUs = frameNowUs();
-    int tapTried = 0, tap2Tried = 0, tap3Tried = 0, tap4Tried = 0, tap5Tried = 0;
+    int tapTried = 0, tap2Tried = 0, tap3Tried = 0, tap4Tried = 0, tap5Tried = 0, tap6Tried = 0;
     const ApakJniConfig *jcfg = apak_jniConfig();
     if (v && *v) {
         int n = atoi(v);
@@ -615,6 +615,12 @@ static int runJavaActivity(ActivityRunner *runner) {
         apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_RESUME);
     }
     while (!failed && !apak_jniFinished() && (limit < 0 || ticks < limit)) {
+        /* The frame boundary is where the interpreter's references end: every
+         * call and field read interpreted code made in the previous frame got
+         * one reference in the zone (jnienv.c), and the frame it was serving is
+         * over. See "the interpreter's zone" for why releasing those cannot
+         * free anything the app still holds. */
+        apak_jniZoneDrain();
         apak_jniPump();
         androidrt_jobsPump();
         /* Input first, then the Choreographer callbacks: a game's doFrame()
@@ -652,6 +658,26 @@ static int runJavaActivity(ActivityRunner *runner) {
                     if (!dumped && dumpTo && *dumpTo && px) {
                         dumped = 1;
                         dumpFrame(px, w, h, dumpTo, "first drawn frame");
+                    }
+                }
+                /* ANDROIDPAK_DUMP_AT (path) with ANDROIDPAK_DUMP_AT_MS (ms)
+                 * writes the frame once the run reaches that offset, so a
+                 * test can capture the dialog frame without waiting for
+                 * the end of the run. ANDROIDPAK_DUMP_LAST still writes
+                 * the final frame. */
+                {
+                    static int dumpedAt;
+                    const char *dumpAtTo = getenv("ANDROIDPAK_DUMP_AT");
+                    if (!dumpedAt && dumpAtTo && *dumpAtTo && px) {
+                        const char *dumpAtMsEnv = getenv("ANDROIDPAK_DUMP_AT_MS");
+                        long long dumpAtMs = dumpAtMsEnv && *dumpAtMsEnv ? atoll(dumpAtMsEnv) : 2000;
+                        long long elapsedMs = (frameNowUs() - startUs) / 1000;
+                        if (elapsedMs >= dumpAtMs) {
+                            char what[64];
+                            dumpedAt = 1;
+                            snprintf(what, sizeof what, "frame at %lld ms", elapsedMs);
+                            dumpFrame(px, w, h, dumpAtTo, what);
+                        }
                     }
                 }
                 /* Present only what this frame changed. A screen the app drew
@@ -711,14 +737,16 @@ static int runJavaActivity(ActivityRunner *runner) {
                  * cell is a custom view with no text, so a text press cannot
                  * reach it. */
                 int slot;
-                for (slot = 0; slot < 5; slot++) {
+                for (slot = 0; slot < 6; slot++) {
                     /* Slots 4 and 5 press a drawn view by class (a board cell, a
                      * special button); a text name still works for them, so a
                      * run can press either kind of control in either slot. */
                     const char *clsEnv = slot == 3 ? getenv("ANDROIDPAK_TAP4_CLASS")
-                                       : slot == 4 ? getenv("ANDROIDPAK_TAP5_CLASS") : NULL;
+                                       : slot == 4 ? getenv("ANDROIDPAK_TAP5_CLASS")
+                                       : slot == 5 ? getenv("ANDROIDPAK_TAP6_CLASS") : NULL;
                     const char *txtEnv = slot == 3 ? NULL
                                        : slot == 4 ? getenv("ANDROIDPAK_TAP5_TEXT")
+                                       : slot == 5 ? getenv("ANDROIDPAK_TAP6_TEXT")
                                        : slot == 2 ? getenv("ANDROIDPAK_TAP3_TEXT")
                                        : slot ? getenv("ANDROIDPAK_TAP2_TEXT") : getenv("ANDROIDPAK_TAP_TEXT");
                     const char *want = clsEnv && *clsEnv ? clsEnv : txtEnv;
@@ -726,15 +754,16 @@ static int runJavaActivity(ActivityRunner *runner) {
                     const char *msEnv = getenv(slot == 4 ? "ANDROIDPAK_TAP5_MS"
                                                   : slot == 3 ? "ANDROIDPAK_TAP4_MS"
                                                   : slot == 2 ? "ANDROIDPAK_TAP3_MS"
+                                                  : slot == 5 ? "ANDROIDPAK_TAP6_MS"
                                                   : slot ? "ANDROIDPAK_TAP2_MS" : "ANDROIDPAK_TAP_MS");
                     long long afterMs = msEnv && *msEnv ? atoll(msEnv) : (slot >= 2 ? 4000 : slot ? 2500 : 1500);
                     long long elapsed = (frameNowUs() - startUs) / 1000;
                     int *tried = slot == 4 ? &tap5Tried
                                : slot == 3 ? &tap4Tried
-                               : slot == 2 ? &tap3Tried : slot ? &tap2Tried : &tapTried;
+                               : slot == 2 ? &tap3Tried : slot == 5 ? &tap6Tried : slot ? &tap2Tried : &tapTried;
                     int nth = 0;
                     if (slot >= 3) {
-                        const char *nEnv = getenv(slot == 4 ? "ANDROIDPAK_TAP5_NTH" : "ANDROIDPAK_TAP4_NTH");
+                        const char *nEnv = getenv(slot == 4 ? "ANDROIDPAK_TAP5_NTH" : slot == 5 ? "ANDROIDPAK_TAP6_NTH" : "ANDROIDPAK_TAP4_NTH");
                         nth = nEnv && *nEnv ? atoi(nEnv) : 0;
                         if (nth < 0) nth = 0;
                     }
@@ -827,6 +856,14 @@ static int runJavaActivity(ActivityRunner *runner) {
     apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_PAUSE);
     apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_STOP);
     apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_DESTROY);
+    apak_jniZoneDrain();
+    /* The measured lifetime: the most references the interpreter ever held at
+     * once (a frame's worth), how many were released, and what the native
+     * frames still hold — the number a game's own leaked locals show up in. */
+    fprintf(stderr,
+            "[androidrt] lifecycle: interpreter references peaked at %zu and were released at frame "
+            "boundaries (%zu released in all); %zu native-frame local(s) still held\n",
+            apak_jniZonePeak(), apak_jniZoneReleased(), apak_jniLocalCount());
     return failed ? 1 : 0;
 }
 #endif

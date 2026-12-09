@@ -1659,6 +1659,9 @@ func (h *HomeLayout) drawGreeting(renderer *sdl.Renderer, fonts HomeFonts, data 
 	if h.hubDrawTabs(renderer, fonts) {
 		return
 	}
+	if h.platformDrawHeading(renderer, fonts, data) {
+		return
+	}
 	if h.retroDrawHeading(renderer, fonts) {
 		return
 	}

@@ -535,6 +535,20 @@ func raLaunchCandidates(launcher string, candidates []string) []string {
 	return candidates
 }
 
+// raLaunchTargets is raScopeTargets over the configs a launch writes, with the
+// install the launcher's own script names first (HOME= and -c/--config). A card
+// can hold more than one RetroArch, and the device scan's first hit is not
+// always the one the launch starts: a setting written to the other install is
+// one the game never reads. A launcher that is no script (a binary, a core
+// file) adds nothing and the scan's answer stands.
+func raLaunchTargets(launcher string) []string {
+	candidates := raLaunchCandidates(launcher, raTuneCandidates())
+	if own := raScriptConfigCandidates(launcher); len(own) > 0 {
+		candidates = append(own, candidates...)
+	}
+	return raScopeTargets(candidates)
+}
+
 // raScopeExistingConfigs is every existing candidate, each file once.
 func raScopeExistingConfigs(candidates []string) []string {
 	var out []string
@@ -875,10 +889,22 @@ func raScopeArmFailsafeLocked() {
 	if raScope.timer != nil {
 		raScope.timer.Stop()
 	}
-	raScope.timer = time.AfterFunc(raScopeFailsafe, raScopeFailsafeCheck)
+	// The journal is named here, when the check is scheduled. The check runs
+	// later on another goroutine, and by then this launch's journal may no
+	// longer be the one in force (a new launch, or a test that points the
+	// journal somewhere else). Restoring whatever file is current at that
+	// moment would undo someone else's edit, so the check only acts on the
+	// journal it was armed for.
+	journalPath := raScopeJournalPath()
+	raScope.timer = time.AfterFunc(raScopeFailsafe, func() { raScopeFailsafeCheckFor(journalPath) })
 }
 
-func raScopeFailsafeCheck() {
+func raScopeFailsafeCheck() { raScopeFailsafeCheckFor(raScopeJournalPath()) }
+
+// raScopeFailsafeCheckFor is the failsafe for one journal: it restores that
+// journal when it is still the one in force, and does nothing when another one
+// has taken over (see raScopeArmFailsafeLocked).
+func raScopeFailsafeCheckFor(journalPath string) {
 	if raScopeChildRunning() || raScopeRetroArchRunning() {
 		return // the child's exit restores
 	}
@@ -886,6 +912,9 @@ func raScopeFailsafeCheck() {
 	defer raScope.mu.Unlock()
 	// A launch preparing its edits: its batch's end arms the failsafe again.
 	if raScopeChildRunning() || raScopeBatch.depth > 0 {
+		return
+	}
+	if journalPath != "" && raScopeJournalPath() != journalPath {
 		return
 	}
 	if n, err := raScopeRestoreLocked(); err != nil {
@@ -905,7 +934,7 @@ func raScopeScreenFree() {
 	if path == "" || !fileExists(path) {
 		return
 	}
-	go raScopeRestoreAfterExit()
+	go raScopeRestoreAfterExitFor(path)
 }
 
 // raScopeRestoreAfterExit waits for RetroArch itself to be gone — a launcher
@@ -913,7 +942,14 @@ func raScopeScreenFree() {
 // under a live emulator, which writes its own on exit — then restores, unless
 // a new launch has started meanwhile, or is preparing (its batch is open):
 // that launch's exit restores everything.
-func raScopeRestoreAfterExit() {
+func raScopeRestoreAfterExit() { raScopeRestoreAfterExitFor(raScopeJournalPath()) }
+
+// raScopeRestoreAfterExitFor is that restore for one journal, named when the
+// screen was freed. It waits seconds for RetroArch, and by the time it runs the
+// journal in force can be another launch's (or, in a test, another test's):
+// restoring that file would undo an edit made after this one, so a restore only
+// touches the journal it was scheduled for.
+func raScopeRestoreAfterExitFor(journalPath string) {
 	deadline := time.Now().Add(raScopeWaitMax)
 	for raScopeRetroArchRunning() && time.Now().Before(deadline) {
 		time.Sleep(raScopeWaitPoll)
@@ -921,6 +957,9 @@ func raScopeRestoreAfterExit() {
 	raScope.mu.Lock()
 	defer raScope.mu.Unlock()
 	if raScopeChildRunning() || raScopeBatch.depth > 0 {
+		return
+	}
+	if journalPath != "" && raScopeJournalPath() != journalPath {
 		return
 	}
 	if n, err := raScopeRestoreLocked(); err != nil {

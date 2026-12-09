@@ -1223,14 +1223,16 @@ Styles:
  "background": "#f6f1e7", "buttonColor": "#e8dfcd", "...": "the rest of the colours"}
 ```
 
-The console-inspired looks (**PS5 Style**, **PS4 Style**, **Switch 2 Style**,
-**Switch 2 Style Dark**, **Xbox Style** and the classic consoles) appear under
-Styles. They also set the tile corners and the focus ring; PS5 Style
-turns the Carousel into the console's welcome hub (a row of icon tiles over
-trophy pills and a board of info cards), PS4 Style reshapes the row as a
-top-left *shelf* and the Switch 2 looks as the console's home screen (an
-edge-scrolling *strip* of square tiles led by your recent games, over a line
-of round buttons). **Library** (`convert-library`) dresses the Tabs Home as a
+The console- and phone-inspired looks (**PS5 Style**, **PS4 Style**, **iOS
+Style**, **Android Style**, **Switch 2 Style**, **Switch 2 Style Dark**,
+**Xbox Style** and the classic consoles) appear under Styles. They also set
+the tile corners and the focus ring; PS5 Style turns the Carousel into the
+console's welcome hub (a row of icon tiles over trophy pills and a board of
+info cards), PS4 Style reshapes the row as a top-left *shelf* over the
+console's information strip, **iOS Style** and **Android Style** turn it into
+a phone home screen (a paged app grid over a dock, with page dots), and the
+Switch 2 looks as the console's home screen (an edge-scrolling *strip* of
+square tiles led by your recent games, over a line of round buttons). **Library** (`convert-library`) dresses the Tabs Home as a
 media library: every page in the Library view (a featured banner over a row of
 posters, `homeTabViewsLibrary`), a big clock in the wordmark's place and the
 tabs in one capsule (`"carouselStyle": "library"` with `"arrangement": "tabs"`).

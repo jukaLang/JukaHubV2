@@ -354,13 +354,17 @@ func ps2LaunchPrepare(launcher string, game libraryGame) {
 			logWarn("emulators", "PS2: preparing the launch failed: %v", r)
 		}
 	}()
-	if appConfig == nil || ps2SoC() == "" || !retroArchLauncher(launcher) || nextuiIsPakLauncher(launcher) {
+	// The script the firmware runs, not the stub the card's package hands the
+	// launch: only the script names RetroArch and ARMSX2, and its own config
+	// is the one the game reads (raLaunchTargets).
+	script := scriptForLaunch(launcher, game.Path)
+	if appConfig == nil || ps2SoC() == "" || !retroArchLauncher(script) || nextuiIsPakLauncher(script) {
 		return
 	}
-	if !ps2LauncherPlays(launcher, game.System) {
+	if !ps2LauncherPlays(script, game.System) {
 		return
 	}
-	targets := raScopeTargets(raLaunchCandidates(launcher, raTuneCandidates()))
+	targets := raLaunchTargets(script)
 	// On TrimUI handhelds, show FPS + framecount + memory stats so the player
 	// can see how fast the game is running (especially on Trimui Smart Pro).
 	// This scopes the "stats" preset's display switches for this launch only;
@@ -378,7 +382,7 @@ func ps2LaunchPrepare(launcher string, game libraryGame) {
 			logWarn("emulators", "PS2: cannot set RetroArch's video settings in %s: %v", path, err)
 		}
 	}
-	if override := ps2OverridePath(launcher); override != "" {
+	if override := ps2OverridePath(script); override != "" {
 		if raw, err := os.ReadFile(override); err == nil {
 			var held []raScopeValue
 			for _, v := range ps2LaunchConfigValues {
@@ -393,7 +397,7 @@ func ps2LaunchPrepare(launcher string, game libraryGame) {
 			}
 		}
 	}
-	core := ps2CoreFor(launcher)
+	core := ps2CoreFor(script)
 	// RetroArch must have the core's system id before the game starts: its
 	// GET_STATUS answer copies one that is missing and takes RetroArch down,
 	// and the in-game menu asks for the status as it opens (coreinfo.go). A
@@ -406,12 +410,12 @@ func ps2LaunchPrepare(launcher string, game libraryGame) {
 	// minute with the EE hacks on gets one accurate-timing retry before the
 	// renderer is blamed (ps2AfterGame).
 	ps2HacksForLaunch.Store(emuSpeedLevelFor(appConfig, ps2SystemName) == emuSpeedFastest)
-	want, why := ps2RendererWanted(ps2RendererFrom(appConfig), ps2RetroArchFor(launcher), core)
-	ps2RendererWrite(launcher, game.Path, want, why)
-	ps2ShowFPSWrite(launcher, game.Path)
+	want, why := ps2RendererWanted(ps2RendererFrom(appConfig), ps2RetroArchFor(script), core)
+	ps2RendererWrite(script, game.Path, want, why)
+	ps2ShowFPSWrite(script, game.Path)
 	// A game whose last start crashed with those hacks on runs this once with
 	// the core's own timing.
-	ps2AccuratePrepare(launcher, game.Path)
+	ps2AccuratePrepare(script, game.Path)
 }
 
 // ps2HacksForLaunch is what the last PS2 launch's speed level asked ARMSX2
@@ -527,15 +531,11 @@ func ps2AccurateOptionValues() []raScopeValue {
 // ps2OverridePath is ARMSX2's RetroArch override (config/ARMSX2/ARMSX2.cfg)
 // beside the config the launch reads; "" when no config is readable.
 func ps2OverridePath(launcher string) string {
-	targets := raScopeTargets(raLaunchCandidates(launcher, raTuneCandidates()))
+	targets := raLaunchTargets(launcher)
 	if len(targets) == 0 {
 		return ""
 	}
-	raw, err := os.ReadFile(targets[0])
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(raTuneMenuConfigDir(string(raw), targets[0]), ps2CoreConfigName, ps2CoreConfigName+".cfg")
+	return raCoreOverridePath(targets[0], ps2CoreName)
 }
 
 // ps2RendererWrite puts want into the options file RetroArch reads for the
@@ -627,7 +627,7 @@ func ps2ShowFPSWrite(launcher, romPath string) {
 // core's .opt to create when none is there yet. "" when no RetroArch config is
 // readable.
 func ps2OptionsPath(launcher, romPath string) string {
-	targets := raScopeTargets(raLaunchCandidates(launcher, raTuneCandidates()))
+	targets := raLaunchTargets(launcher)
 	if len(targets) == 0 {
 		return ""
 	}

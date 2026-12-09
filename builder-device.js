@@ -589,7 +589,8 @@
     if (!panel) return;
     panel.setAttribute('hidden', '');
     panel.setAttribute('aria-hidden', 'true');
-    el('deviceBtn')?.focus();
+    // The phone More menu opens this panel through the hidden Device button.
+    focusToolbarTrigger('deviceBtn');
   }
 
   function init() {

@@ -190,17 +190,15 @@ func dolphinAfterGame(game libraryGame, launcher, logPath string) (issue launchI
 // dolphinOverridePaths is the RetroArch config the launch reads and Dolphin's
 // override beside it; "" when no config is readable.
 func dolphinOverridePaths(launcher string) (cfgPath, override string) {
-	targets := raScopeTargets(raLaunchCandidates(launcher, raTuneCandidates()))
+	targets := raLaunchTargets(launcher)
 	if len(targets) == 0 {
 		return "", ""
 	}
 	cfgPath = targets[0]
-	raw, err := os.ReadFile(cfgPath)
-	if err != nil {
+	if override = raCoreOverridePath(cfgPath, dolphinCoreName); override == "" {
 		return "", ""
 	}
-	dir := filepath.Join(raTuneMenuConfigDir(string(raw), cfgPath), dolphinCoreConfigName)
-	return cfgPath, filepath.Join(dir, dolphinCoreConfigName+".cfg")
+	return cfgPath, override
 }
 
 // dolphinOverrideWrite sets video_driver in the override (current is its text,

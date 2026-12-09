@@ -160,13 +160,20 @@ func plugxTestWrite(t *testing.T, dir string, files map[string]string) {
 
 // clearToastAfterTest drops any toast a test raised. A toast lives in a package
 // global for a few seconds, so without this it would leak into a later test.
+// clearToastAfterTest empties the toast now and again after the test: a toast
+// an earlier test left on screen is not this test's, and one of its own must
+// not reach the next. Clearing only at the end was not enough — the order of
+// the suite decided which test saw the leftover (quietmode_test.go read the
+// previous test's "Translating into …" whenever it ran second).
 func clearToastAfterTest(t *testing.T) {
 	t.Helper()
-	t.Cleanup(func() {
+	clear := func() {
 		currentToastMu.Lock()
 		currentToast = ToastState{}
 		currentToastMu.Unlock()
-	})
+	}
+	clear()
+	t.Cleanup(clear)
 }
 
 // subtitlesIsolateForTests keeps the whole test binary (TestMain) away from the
@@ -192,4 +199,52 @@ func subtitlesIsolateForTests() func() {
 			os.RemoveAll(dir)
 		}
 	}
+}
+
+// clearMeasuredChromeForTest zeroes the top-bar and overlay rects the screen
+// measures while it renders, and puts them back afterwards. A graph built in a
+// test should hold the scene's own controls only: a render test that ran
+// earlier leaves its rects behind, BuildGraph then adds chrome nodes measured
+// for another screen, and TestShippedConfigsAreDpadReachable reports them
+// unreachable under -shuffle.
+func clearMeasuredChromeForTest(t *testing.T) {
+	t.Helper()
+	rects := []*sdl.Rect{
+		&sceneTitleBackRect, &tb.startRect, &statusClockRect, &weatherStatusRect,
+		&statusBrightnessRect, &statusVolumeRect, &statusBluetoothRect, &statusWiFiRect,
+		&nc.bellRect, &headerBugRect, &headerTrophyRect, &statusMediaRect,
+		&updatePrompt.badge,
+	}
+	saved := make([]sdl.Rect, len(rects))
+	for i, r := range rects {
+		saved[i] = *r
+		*r = sdl.Rect{}
+	}
+	t.Cleanup(func() {
+		for i, r := range rects {
+			*r = saved[i]
+		}
+	})
+}
+
+// tempRunDir makes a scratch folder for a test that starts the player binary.
+// t.TempDir's cleanup fails the whole test when a just-exited child still holds
+// a DLL or a log file for a moment, which happened on Windows under -count.
+func tempRunDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "jukahub-run-")
+	if err != nil {
+		t.Fatalf("temp dir: %v", err)
+	}
+	t.Cleanup(func() {
+		for i := 0; i < 20; i++ {
+			if os.RemoveAll(dir) == nil {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		// A handle the system still holds is not a test failure; the temp
+		// folder goes away later.
+	})
+	return dir
 }

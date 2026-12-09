@@ -176,22 +176,37 @@ import (
 
 const (
 	// dolphinSpeedSetting stores the choice.
-	dolphinSpeedSetting = "gamecubeSpeed"
-	dolphinSpeedAuto    = "auto"
-	dolphinSpeedExtreme = "extreme"
-	dolphinSpeedFastest = "fastest"
-	dolphinSpeedFast    = "fast"
-	dolphinSpeedOwn     = "own"
+	dolphinSpeedSetting    = "gamecubeSpeed"
+	dolphinSpeedAuto       = "auto"
+	dolphinSpeedAggressive = "aggressive"
+	dolphinSpeedExtreme    = "extreme"
+	dolphinSpeedFastest    = "fastest"
+	dolphinSpeedFast       = "fast"
+	dolphinSpeedOwn        = "own"
+)
+
+// Aliases for the aggressive level, so a stored or referenced spelling still
+// resolves to it. They all name the same level.
+const (
+	dolphinSpeedUltra       = dolphinSpeedAggressive
+	dolphinSpeedMaximum     = dolphinSpeedAggressive
+	dolphinSpeedInsane      = dolphinSpeedAggressive
+	dolphinSpeedExtremePlus = dolphinSpeedAggressive
 )
 
 // dolphinSpeedModes is the Settings row's order.
-var dolphinSpeedModes = []string{dolphinSpeedAuto, dolphinSpeedExtreme, dolphinSpeedFastest, dolphinSpeedFast, dolphinSpeedOwn}
+var dolphinSpeedModes = []string{dolphinSpeedAuto, dolphinSpeedAggressive, dolphinSpeedExtreme, dolphinSpeedFastest, dolphinSpeedFast, dolphinSpeedOwn}
 
 // dolphinSpeedFrom reads the setting: Automatic when unset or unknown.
 func dolphinSpeedFrom(c *Config) string {
 	if c != nil {
 		if v, ok := customString(c.Variables.Custom, dolphinSpeedSetting); ok {
 			v = strings.ToLower(strings.TrimSpace(v))
+			// Aliases for the aggressive level resolve to the canonical name.
+			switch v {
+			case "ultra", "maximum", "insane", "extreme+", "extreme_plus":
+				v = dolphinSpeedAggressive
+			}
 			if slices.Contains(dolphinSpeedModes, v) {
 				return v
 			}
@@ -206,7 +221,7 @@ func dolphinSpeedFrom(c *Config) string {
 // other chip Fastest, where the extra cores pay for the full clock. Pure.
 func dolphinSpeedAutoLevel(soc string) string {
 	if soc == socA133P {
-		return dolphinSpeedExtreme
+		return dolphinSpeedAggressive
 	}
 	return dolphinSpeedFastest
 }
@@ -221,6 +236,8 @@ func dolphinSpeedLevel(c *Config) string {
 
 func dolphinSpeedLabel(level string) string {
 	switch level {
+	case dolphinSpeedAggressive:
+		return "Aggressive"
 	case dolphinSpeedExtreme:
 		return "Extreme"
 	case dolphinSpeedFastest:
@@ -434,6 +451,14 @@ var dolphinSpeedExtremeHardwareOpts = []dolphinSpeedOpt{
 	{Key: "dolphin_dsp_hle", Value: "enabled", Defaults: []string{"enabled"}},
 }
 
+// dolphinSpeedAggressiveClockCleanup keeps Aggressive's half clock in a game's
+// own options file: an Extreme 80% clock is cleared to the half clock, and the
+// half clock itself stays.
+var dolphinSpeedAggressiveClockCleanup = dolphinSpeedOpt{
+	Key: "dolphin_cpu_clock_rate", Value: "0.50", Old: "50%",
+	Stale: []string{"0.80", "80%"}, OnlyIfStale: true,
+}
+
 // dolphinSpeedOldClockCleanup clears the old half clock from a game's own
 // options file. 1.00 is written only where the file still holds one; an absent
 // value stays absent and the game's other choices stay. Extreme's 0.80 is a
@@ -461,8 +486,17 @@ var dolphinSpeedLevelClockCleanup = dolphinSpeedOpt{
 // Extreme itself keeps 0.80 because that is the level's current trade.
 func dolphinSpeedSafetyTable(level string) []dolphinSpeedOpt {
 	out := slices.Clone(dolphinSpeedSafetyOpts)
+	if level == dolphinSpeedAggressive {
+		// Aggressive turns VI Skip on; do not clear an old enabled value here,
+		// and keep its own half clock in a game's options file.
+		out = withoutVISkip(out)
+		return append(out, dolphinSpeedAggressiveClockCleanup)
+	}
 	if level == dolphinSpeedFast || level == dolphinSpeedFastest {
 		return append(out, dolphinSpeedLevelClockCleanup)
+	}
+	if level == dolphinSpeedExtreme {
+		return append(out, dolphinSpeedOldClockCleanup)
 	}
 	return append(out, dolphinSpeedOldClockCleanup)
 }
@@ -491,6 +525,38 @@ var dolphinSpeedExtremeOpts = []dolphinSpeedOpt{
 	{Key: "dolphin_osd_enabled", Value: "disabled", Defaults: []string{"enabled"}},
 }
 
+// dolphinSpeedAggressiveOpts are what Aggressive adds to Extreme: Dolphin's own
+// frame skipping (VI Skip) turned on, the emulated CPU at half clock, and the
+// core's own on-screen messages off. This is the level Automatic is on the
+// A133P when the player asks for the most frames possible; it can freeze a game
+// at its intro, and the safer levels stay selectable.
+var dolphinSpeedAggressiveOpts = []dolphinSpeedOpt{
+	// VI Skip on: Dolphin skips VI updates when it falls behind. On this chip
+	// every frame is behind, so frames are dropped instead of the game slowing
+	// down; a boot sequence that waits on its VI update can stop. The player's
+	// frame-skipping row still wins when merged after this table.
+	{Key: "dolphin_vi_skip", Value: "enabled", Always: true},
+	// Half the emulated CPU cycles: the biggest clock gain, and the games that
+	// count cycles stall at once (Luigi's Mansion stops at the logo). The CPU
+	// clock row still wins when the player chooses one.
+	{Key: "dolphin_cpu_clock_rate", Value: "0.50", Defaults: []string{"1.00", "100%"}, Stale: []string{"0.80", "80%", "0.50", "50%"}},
+	// The core's own on-screen messages off.
+	{Key: "dolphin_osd_enabled", Value: "disabled", Defaults: []string{"enabled"}},
+}
+
+// withoutVISkip drops the safety table's VI Skip entry, so a level that turns
+// VI Skip on does not write it twice.
+func withoutVISkip(opts []dolphinSpeedOpt) []dolphinSpeedOpt {
+	out := make([]dolphinSpeedOpt, 0, len(opts))
+	for _, o := range opts {
+		if o.Key == "dolphin_vi_skip" {
+			continue
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
 // dolphinSpeedBaseTable is the safety settings plus Fast's own options. Pure.
 func dolphinSpeedBaseTable() []dolphinSpeedOpt {
 	out := slices.Clone(dolphinSpeedSafetyOpts)
@@ -500,6 +566,10 @@ func dolphinSpeedBaseTable() []dolphinSpeedOpt {
 // dolphinSpeedTable is a level's core options. Pure.
 func dolphinSpeedTable(level string) []dolphinSpeedOpt {
 	switch level {
+	case dolphinSpeedAggressive:
+		out := append(withoutVISkip(dolphinSpeedBaseTable()), dolphinSpeedFastestOpts...)
+		out = append(out, dolphinSpeedExtremeHardwareOpts...)
+		return append(out, dolphinSpeedAggressiveOpts...)
 	case dolphinSpeedExtreme:
 		out := append(dolphinSpeedBaseTable(), dolphinSpeedFastestOpts...)
 		out = append(out, dolphinSpeedExtremeHardwareOpts...)
@@ -559,7 +629,7 @@ func dolphinSpeedStaleCore(launcher string) bool {
 
 // dolphinSpeedConfigValues are a level's RetroArch settings. Pure.
 func dolphinSpeedConfigValues(level string) []raScopeValue {
-	if level != dolphinSpeedFast && level != dolphinSpeedFastest && level != dolphinSpeedExtreme {
+	if level != dolphinSpeedFast && level != dolphinSpeedFastest && level != dolphinSpeedExtreme && level != dolphinSpeedAggressive {
 		return nil
 	}
 	values := []raScopeValue{
@@ -567,10 +637,10 @@ func dolphinSpeedConfigValues(level string) []raScopeValue {
 		{Key: "preemptive_frames_enable", Value: "false"},
 		{Key: "rewind_enable", Value: "false"},
 	}
-	if level == dolphinSpeedFastest || level == dolphinSpeedExtreme {
+	if level == dolphinSpeedFastest || level == dolphinSpeedExtreme || level == dolphinSpeedAggressive {
 		values = append(values, raScopeValue{Key: "video_vsync", Value: "false"})
 	}
-	if level == dolphinSpeedExtreme {
+	if level == dolphinSpeedExtreme || level == dolphinSpeedAggressive {
 		// RetroArch no longer throttles the core to the audio clock: at 2 fps a
 		// game is nowhere near the rate audio would hold it to, but a burst
 		// (a menu, a logo) is no longer slowed to real time either. Dolphin
@@ -690,12 +760,8 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 	// copy beside the one the loader runs) its first hit is not this launch's:
 	// the profile would land in the install the game never reads, which is a
 	// profile the core never sees. The script names its install with HOME= and
-	// -c, so that install is the one to write (dolphinScriptConfigCandidates).
-	candidates := raLaunchCandidates(script, raTuneCandidates())
-	if own := dolphinScriptConfigCandidates(script); len(own) > 0 {
-		candidates = append(own, candidates...)
-	}
-	targets := raScopeTargets(candidates)
+	// -c, so that install is the one to write (raScriptConfigCandidates).
+	targets := raLaunchTargets(script)
 	// The player's OSD preset is not touched here. The old launch forced the
 	// "stats" preset (FPS, frame count and memory) over it on every TrimUI;
 	// that is one more text overlay drawn over a 1.9 FPS frame, and it took
@@ -873,13 +939,14 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 	dolphinSpeedNote(dolphinSpeedLabel(level) + " written for this launch (" + strings.Join(names, ", ") + "): " + strconv.Itoa(len(set)) + " settings")
 }
 
-// dolphinScriptConfigCandidates are the config files of the RetroArch install a
+// raScriptConfigCandidates are the config files of the RetroArch install a
 // launch script starts, named by the script itself: HOME= (its config folder,
 // as RetroArch keeps it, or retroarch.cfg beside the binary) or -c/--config
 // (the file it was told to read). Only files that are there are returned, so a
 // script that names an install the card does not have gives nothing and the
-// device's own scan stays the answer. Pure.
-func dolphinScriptConfigCandidates(script string) []string {
+// device's own scan stays the answer. Every RetroArch launch uses it to find
+// the install the game really reads (raLaunchTargets). Pure.
+func raScriptConfigCandidates(script string) []string {
 	head, err := gameDiagReadHead(script)
 	if err != nil {
 		return nil
@@ -965,11 +1032,12 @@ func dolphinSpeedSettingsRow() setRow {
 		Options: func(*Config) []setOption {
 			auto := "Automatic · " + dolphinSpeedLabel(dolphinSpeedAutoLevel(dolphinSoC()))
 			notes := map[string]string{
-				dolphinSpeedAuto:    "Extreme on the Smart Pro, Brick and Brick Pro (Fastest on the Smart Pro S): the most frames this chip can give a game",
-				dolphinSpeedExtreme: "Fastest, plus the last CPU trade that still lets a game boot: the emulated GameCube CPU at 80% of its clock (a fifth fewer emulated cycles), frames handed over as early as Dolphin can time them, and the core's own on-screen messages off. A game that counts its CPU cycles can misbehave; the CPU clock row still overrides it",
-				dolphinSpeedFastest: "Fast, plus: Dolphin skips the CPU's reads of the picture (some effects vanish), textures are decoded on the GPU and sampled nearest, disc reads run at full speed, pictures are presented the moment they are drawn and EFB copies stay off VRAM, EFB format changes are not emulated (an effect that switches format mid-frame shows the last one), fog is off (distant scenery loses its haze), and vsync is off (the picture may tear). VI Skip stays off even here (a boot sequence can freeze); the GameCube frame skipping row can turn it on for a game that needs it",
-				dolphinSpeedFast:    "Dual core, shaders in the background, native resolution, no duplicate frames, no EFB copy upscale at native resolution, no run-ahead or rewind: every game still looks as it should",
-				dolphinSpeedOwn:     "Only what you set in RetroArch's Core Options",
+				dolphinSpeedAuto:       "Aggressive on the Smart Pro, Brick and Brick Pro (Fastest on the Smart Pro S): the most frames this chip can give a game, with aggressive frame skipping",
+				dolphinSpeedAggressive: "Fastest, plus aggressive frame skipping: Dolphin's VI Skip on (frames are dropped instead of the game slowing down, and a boot sequence can freeze), the emulated GameCube CPU at half clock, early presentation, and the core's own on-screen messages off. A game that counts its CPU cycles can misbehave; the CPU clock and frame-skipping rows still override it",
+				dolphinSpeedExtreme:    "Fastest, plus the last CPU trade that still lets a game boot: the emulated GameCube CPU at 80% of its clock (a fifth fewer emulated cycles), frames handed over as early as Dolphin can time them, and the core's own on-screen messages off. A game that counts its CPU cycles can misbehave; the CPU clock row still overrides it",
+				dolphinSpeedFastest:    "Fast, plus: Dolphin skips the CPU's reads of the picture (some effects vanish), textures are decoded on the GPU and sampled nearest, disc reads run at full speed, pictures are presented the moment they are drawn and EFB copies stay off VRAM, EFB format changes are not emulated (an effect that switches format mid-frame shows the last one), fog is off (distant scenery loses its haze), and vsync is off (the picture may tear). VI Skip stays off even here (a boot sequence can freeze); the GameCube frame skipping row can turn it on for a game that needs it",
+				dolphinSpeedFast:       "Dual core, shaders in the background, native resolution, no duplicate frames, no EFB copy upscale at native resolution, no run-ahead or rewind: every game still looks as it should",
+				dolphinSpeedOwn:        "Only what you set in RetroArch's Core Options",
 			}
 			out := make([]setOption, 0, len(dolphinSpeedModes))
 			for _, m := range dolphinSpeedModes {
@@ -995,6 +1063,8 @@ func dolphinSpeedSettingsRow() setRow {
 // dolphinSpeedDetail is the row's second line. Cheap: drawn every frame.
 func dolphinSpeedDetail(c *Config) string {
 	switch dolphinSpeedLevel(c) {
+	case dolphinSpeedAggressive:
+		return "Aggressive · Fastest plus aggressive frame skipping (VI Skip on) and the emulated CPU at 50% of its clock: the most speed this chip can give; a cycle-counting game can misbehave"
 	case dolphinSpeedExtreme:
 		return "Extreme · Fastest plus the emulated CPU at 80% of its clock (the most speed this chip can give); a cycle-counting game can misbehave"
 	case dolphinSpeedFastest:

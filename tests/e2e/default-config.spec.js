@@ -106,3 +106,82 @@ test("exporting the shipped jukaconfig.json keeps every meaningful value", async
   }
   expect(problems).toEqual([]);
 });
+
+// The shipped design is the page's first impression: every label has to show in
+// full in the editor and in preview, not ellipsized. The old feature tiles used
+// the 24px medium role in a 138px tile, so "Favorites" and "From image" ended in
+// an ellipsis at every viewport. Each width is its own test so all 35 scenes can
+// be checked in both surfaces without approaching the 30s test limit.
+async function cutLabels(page) {
+  return page.evaluate(() => {
+    const problems = [...document.querySelectorAll("#canvas .text-content")]
+      .map((span) => {
+        const text = (span.textContent || "").trim();
+        if (!text) return null;
+        const element = span.closest(".element");
+        const er = element?.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(span);
+        const tr = range.getBoundingClientRect();
+        return {
+          text,
+          type: element?.dataset.type || "?",
+          room: span.clientWidth,
+          needed: span.scrollWidth,
+          overflowY: Boolean(er && (tr.top < er.top - 1 || tr.bottom > er.bottom + 1)),
+        };
+      })
+      .filter((item) => item && (item.needed > item.room + 1 || item.overflowY));
+
+    // Inputs draw their placeholder separately from .text-content; measure it
+    // with the input's own font so a clipped placeholder cannot pass unseen.
+    const measure = document.createElement("canvas").getContext("2d");
+    for (const input of document.querySelectorAll("#canvas input[placeholder]")) {
+      const text = (input.placeholder || "").trim();
+      if (!text) continue;
+      const style = getComputedStyle(input);
+      measure.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const needed = measure.measureText(text).width;
+      const room = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      if (needed > room + 1) {
+        problems.push({ text, type: "input placeholder", room, needed, overflowY: false });
+      }
+    }
+    return problems;
+  });
+}
+
+async function showScene(page, name) {
+  await page.evaluate((sceneName) => {
+    const select = document.getElementById("sceneSelector");
+    if (select.value === sceneName) return;
+    select.value = sceneName;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  }, name);
+  await page.waitForTimeout(40);
+}
+
+for (const [width, height] of [[1440, 900], [810, 900], [390, 844], [320, 640]]) {
+  test(`every label in the shipped design fits in the editor and preview at ${width}px`, async ({ page }) => {
+    page.on("pageerror", (error) => {
+      throw new Error(`uncaught page error: ${error.message}`);
+    });
+    const config = JSON.parse(await readFile(new URL("../../player/jukaconfig.json", import.meta.url), "utf8"));
+
+    await page.goto("/index.html");
+    await page.waitForFunction(() => typeof loadJukaApp === "function");
+    await page.evaluate((c) => loadJukaApp(c), config);
+    await page.setViewportSize({ width, height });
+    await page.waitForFunction((w) => innerWidth === w, width);
+    await page.waitForTimeout(150);
+
+    for (const scene of config.scenes) {
+      await showScene(page, scene.name);
+      expect(await cutLabels(page), `${scene.name} editor at ${width}px`).toEqual([]);
+      await page.evaluate(() => enterPreviewMode());
+      await page.waitForTimeout(40);
+      expect(await cutLabels(page), `${scene.name} preview at ${width}px`).toEqual([]);
+      await page.evaluate(() => exitPreviewMode());
+    }
+  });
+}

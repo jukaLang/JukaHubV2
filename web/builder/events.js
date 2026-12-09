@@ -359,6 +359,12 @@ globalThis.setupEventListeners = function setupEventListeners() {
       t.classList.toggle('active', on);
       t.setAttribute('aria-selected', String(on));
     });
+    // The floating add button belongs to the canvas. Over an open drawer it
+    // covered the Inspector's fields and the Variables panel's row actions.
+    document.body.classList.toggle('drawer-open', open !== 'canvas');
+    if (open !== 'canvas' && typeof setMobileElementMenuOpen === 'function') {
+      setMobileElementMenuOpen(false);
+    }
     // A closed off-canvas drawer is only translated outside the viewport, so
     // its controls would otherwise stay in the tab order and the accessibility
     // tree on phones. inert keeps both out until the drawer is opened; desktop
@@ -481,6 +487,22 @@ globalThis.setupEventListeners = function setupEventListeners() {
     });
   }
 
+  // On phones the Load and Import theme labels are hidden (the More menu
+  // carries their actions), so their visually hidden inputs must leave the
+  // tab order too. Without this, Tab landed on two invisible stops.
+  function syncMobileFileInputs() {
+    const coarse = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+    const compact = window.innerWidth <= 768 || (coarse && window.innerWidth <= 992);
+    ['loadFile', 'loadThemeFile'].forEach((id) => {
+      const input = document.getElementById(id);
+      if (!input) return;
+      if (compact) input.setAttribute('tabindex', '-1');
+      else input.removeAttribute('tabindex');
+    });
+  }
+  syncMobileFileInputs();
+  window.addEventListener('resize', syncMobileFileInputs);
+
   // Clear button
   clearButton.addEventListener('click', clearAll);
 
@@ -520,11 +542,26 @@ globalThis.openGuide = function openGuide() {
   guidePanel.setAttribute('aria-hidden', 'false');
   guidePanel.querySelector('.close-button')?.focus();
 };
+// Put the keyboard back on a control that is really on screen. A dialog opened
+// from the phone More menu was opened by a hidden button, and focusing that
+// button does nothing, so focus used to land on <body>.
+globalThis.focusToolbarTrigger = function focusToolbarTrigger(primaryId) {
+  // getClientRects is authoritative in a browser; the computed-style fallback
+  // keeps jsdom (which has no layout) on the old primary-button behaviour.
+  const shown = (el) => !!el && (el.getClientRects().length > 0 || getComputedStyle(el).display !== 'none');
+  const primary = document.getElementById(primaryId);
+  if (shown(primary)) {
+    primary.focus();
+    return;
+  }
+  const more = document.getElementById('mobileMoreBtn');
+  if (shown(more)) more.focus();
+};
 globalThis.closeGuideFn = function closeGuideFn() {
   if (!guidePanel) return;
   guidePanel.setAttribute('hidden', '');
   guidePanel.setAttribute('aria-hidden', 'true');
-  toggleGuide?.focus();
+  focusToolbarTrigger('toggleGuide');
 };
 globalThis.updateCanvasReadout = function updateCanvasReadout() {
   const readout = document.getElementById('canvasSizeReadout');

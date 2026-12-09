@@ -839,6 +839,11 @@ func (h *HomeLayout) dynStepFrom(cur HomeFocusID, direction FocusDirection) (Hom
 		if homeRetroStyle(homeConsoleLook.carousel) {
 			return h.retroStepFrom(cur, i, direction)
 		}
+		if homeMobileStyle(homeConsoleLook.carousel) {
+			// The phone home screens page and reach their dock
+			// (themeplatformhome.go).
+			return h.mobileStepFrom(cur, i, direction)
+		}
 		n := len(h.dyn.tiles)
 		switch direction {
 		case FocusLeft:

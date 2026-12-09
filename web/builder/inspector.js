@@ -91,6 +91,119 @@ globalThis.moveFocusOrder = function moveFocusOrder(index, move) {
     document.querySelector(selector)?.focus();
   }
 };
+// Every conditional Trigger field renders through this one map, from both the
+// first selection and a later trigger change. The map is the field set; the one
+// renderer below fills every value and handler.
+const TRIGGER_FIELDS = {
+  change_scene: ['sceneChangeSelector'],
+  external_app: ['externalAppPath', 'externalAppReturnVar'],
+  set_variable: ['variableChangeSelector', 'variableChangeValue'],
+  play_video: ['mediaVariableSelector'],
+  play_image: ['mediaVariableSelector'],
+  youtube_search: ['ytSearchCommand', 'ytSearchResultVar'],
+  youtube_smart: ['ytSearchCommand', 'ytSearchResultVar'],
+  play_video_from_var: ['playFromVarSelector'],
+};
+// The jsdom label test reads this map rather than carrying a second copy.
+globalThis.TRIGGER_FIELDS = TRIGGER_FIELDS;
+
+function renderTriggerFields(el, kind) {
+  const options = document.getElementById('triggerOptions');
+  if (!options) return;
+  Array.from(options.children).forEach((node) => { node.style.display = 'none'; });
+  (TRIGGER_FIELDS[kind] || []).forEach((name) => {
+    options.querySelectorAll(`[data-trigger-field="${name}"]`).forEach((node) => {
+      node.style.display = 'block';
+    });
+  });
+
+  const triggerSelector = document.getElementById('triggerSelector');
+  const byId = (id) => document.getElementById(id);
+
+  if (kind === 'change_scene') {
+    const scene = byId('sceneChangeSelector');
+    scene.value = (el.getAttribute('data-scene-change') || '').trim();
+    scene.onchange = () => {
+      const target = scene.value;
+      el.setAttribute('data-scene-change', target);
+      if (triggerSelector.value === 'change_scene') {
+        el.setAttribute('data-trigger', target ? `change_scene:${target}` : 'change_scene');
+      }
+    };
+  } else if (kind === 'external_app') {
+    const path = byId('externalAppPath');
+    path.value = el.getAttribute('data-external-app-path') || '';
+    path.onchange = () => el.setAttribute('data-external-app-path', path.value);
+    const returnVar = byId('externalAppReturnVar');
+    returnVar.value = el.getAttribute('data-external-app-return') || '';
+    returnVar.onchange = () => el.setAttribute('data-external-app-return', returnVar.value);
+  } else if (kind === 'set_variable') {
+    const variable = byId('variableChangeSelector');
+    updateVariableSelector(variable, el.getAttribute('data-variable-change') || '');
+    variable.onchange = () => el.setAttribute('data-variable-change', variable.value);
+    const value = byId('variableChangeValue');
+    value.value = el.getAttribute('data-variable-change-value') || '';
+    value.onchange = () => el.setAttribute('data-variable-change-value', value.value);
+  } else if (kind === 'play_video' || kind === 'play_image') {
+    const media = byId('mediaVariableSelector');
+    updateVariableSelector(media, el.getAttribute('data-media-variable') || '');
+    media.onchange = () => el.setAttribute('data-media-variable', media.value);
+  } else if (kind === 'youtube_search' || kind === 'youtube_smart') {
+    const command = byId('ytSearchCommand');
+    command.value = el.getAttribute('data-trigger-target') || '';
+    command.onchange = () => {
+      const value = command.value.trim();
+      if (value) el.setAttribute('data-trigger-target', value);
+      else el.removeAttribute('data-trigger-target');
+    };
+    const result = byId('ytSearchResultVar');
+    result.value = el.getAttribute('data-trigger-value') || '';
+    result.onchange = () => {
+      const value = result.value.trim();
+      if (value) el.setAttribute('data-trigger-value', value);
+      else el.removeAttribute('data-trigger-value');
+    };
+  } else if (kind === 'play_video_from_var') {
+    const variable = byId('playFromVarSelector');
+    updateVariableSelector(variable, el.getAttribute('data-trigger-target') || '');
+    variable.onchange = () => {
+      const value = variable.value.trim();
+      if (value) el.setAttribute('data-trigger-target', value);
+      else el.removeAttribute('data-trigger-target');
+    };
+  }
+}
+
+// One owner for the trigger selector, its per-element imported fallback and the
+// shorthand target. Opening an element and changing the trigger both call this,
+// so a fallback cannot outlive the element that carried it.
+function syncTriggerSelection(el) {
+  const triggerSelector = document.getElementById('triggerSelector');
+  if (!triggerSelector) return;
+  const raw = (el.getAttribute('data-trigger') || '').trim();
+  const sceneLink = raw.startsWith('change_scene:');
+  const value = sceneLink ? 'change_scene' : raw;
+  if (sceneLink) {
+    const target = raw.slice('change_scene:'.length).trim();
+    if (target) el.setAttribute('data-scene-change', target);
+  }
+
+  triggerSelector.querySelectorAll('option[data-imported-trigger]').forEach(option => option.remove());
+  triggerSelector.value = value;
+  // An imported config can carry a trigger this build does not list. Never
+  // leave the field blank: show the raw value and let the user pick another.
+  if (value && triggerSelector.value !== value) {
+    const imported = document.createElement('option');
+    imported.value = value;
+    imported.textContent = value.replace(/_/g, ' ');
+    imported.setAttribute('data-imported-trigger', '');
+    triggerSelector.appendChild(imported);
+    triggerSelector.value = value;
+  }
+
+  renderTriggerFields(el, value);
+}
+
 globalThis.showElementProperties = function showElementProperties(el) {
   const noSelection = document.getElementById('noSelection');
   if (noSelection) noSelection.style.display = 'none';
@@ -282,13 +395,6 @@ globalThis.showElementProperties = function showElementProperties(el) {
   }
 
 
-  // Hide all trigger options first
-  document.querySelectorAll('#triggerOptions > *').forEach(el => {
-    el.style.display = 'none';
-  });
-
-
-
   elementProperties.classList.add('visible');
 
   // Add null checks for all DOM elements
@@ -422,100 +528,12 @@ globalThis.showElementProperties = function showElementProperties(el) {
   }
 
   // Trigger controls
+  syncTriggerSelection(el);
+
   const triggerSelector = document.getElementById('triggerSelector');
-  triggerSelector.value = el.getAttribute('data-trigger') || '';
-
-  // Show relevant options based on selected trigger
-  if (triggerSelector.value === 'change_scene') {
-    document.getElementById('sceneChangeSelector').style.display = 'block';
-    document.getElementById('sceneChangeSelector').value = el.getAttribute('data-scene-change') || '';
-  } else if (triggerSelector.value === 'external_app') {
-    document.getElementById('externalAppPath').style.display = 'block';
-    document.getElementById('externalAppPath').value = el.getAttribute('data-external-app-path') || '';
-    document.getElementById('externalAppReturnVar').style.display = 'block';
-    document.getElementById('externalAppReturnVar').value = el.getAttribute('data-external-app-return') || '';
-  } else if (triggerSelector.value === 'set_variable') {
-    document.getElementById('variableChangeSelector').style.display = 'block';
-    document.getElementById('variableChangeSelector').value = el.getAttribute('data-variable-change') || '';
-    document.getElementById('variableChangeValue').style.display = 'block';
-    document.getElementById('variableChangeValue').value = el.getAttribute('data-variable-change-value') || '';
-  } else if (triggerSelector.value === 'play_video' || triggerSelector.value === 'play_image') {
-    document.getElementById('mediaVariableSelector').style.display = 'block';
-
-    // Set up media variable selector
-    const mediaVariableSelector = document.getElementById('mediaVariableSelector');
-    updateVariableSelector(mediaVariableSelector, el.getAttribute('data-media-variable') || '');
-    mediaVariableSelector.onchange = () => {
-      el.setAttribute('data-media-variable', mediaVariableSelector.value);
-    };
-  } else if (triggerSelector.value === 'youtube_search') {
-    // The player reads the command override and result variable from the
-    // element's TriggerTarget/TriggerValue (core.go planMediaSearchTrigger),
-    // so both fields map onto those attributes.
-    const ytSearchCommand = document.getElementById('ytSearchCommand');
-    const ytSearchResultVar = document.getElementById('ytSearchResultVar');
-    ytSearchCommand.style.display = 'block';
-    ytSearchCommand.value = el.getAttribute('data-trigger-target') || '';
-    ytSearchResultVar.style.display = 'block';
-    ytSearchResultVar.value = el.getAttribute('data-trigger-value') || '';
-  } else if (triggerSelector.value === 'play_video_from_var') {
-    const playFromVarSelector = document.getElementById('playFromVarSelector');
-    playFromVarSelector.style.display = 'block';
-    updateVariableSelector(playFromVarSelector, el.getAttribute('data-trigger-target') || '');
-  }
-
-
-  // Add this change handler to the existing ones in showElementProperties function
-  const mediaVariableSelectorEl = document.getElementById('mediaVariableSelector');
-  if (mediaVariableSelectorEl) {
-    mediaVariableSelectorEl.onchange = () => {
-      el.setAttribute('data-media-variable', mediaVariableSelectorEl.value);
-    };
-  }
-
-  // Update trigger change handler
   triggerSelector.onchange = () => {
-    const value = triggerSelector.value;
-    el.setAttribute('data-trigger', value);
-
-    // Hide all options first
-    document.querySelectorAll('#triggerOptions > *').forEach(el => {
-      el.style.display = 'none';
-    });
-
-    // Show relevant options
-    if (value === 'change_scene') {
-      document.getElementById('sceneChangeSelector').style.display = 'block';
-    } else if (value === 'external_app') {
-      document.getElementById('externalAppPath').style.display = 'block';
-      document.getElementById('externalAppReturnVar').style.display = 'block';
-    } else if (value === 'set_variable') {
-      document.getElementById('variableChangeSelector').style.display = 'block';
-      document.getElementById('variableChangeValue').style.display = 'block';
-      // In triggerSelector.onchange, update the play_video/play_image section:
-    } else if (value === 'play_video' || value === 'play_image') {
-      document.getElementById('mediaVariableSelector').style.display = 'block';
-
-      // Set up media variable selector
-      const mediaVariableSelector = document.getElementById('mediaVariableSelector');
-      updateVariableSelector(mediaVariableSelector, el.getAttribute('data-media-variable') || '');
-      mediaVariableSelector.onchange = () => {
-        el.setAttribute('data-media-variable', mediaVariableSelector.value);
-      };
-    } else if (value === 'youtube_search') {
-      const ytSearchCommand = document.getElementById('ytSearchCommand');
-      const ytSearchResultVar = document.getElementById('ytSearchResultVar');
-      ytSearchCommand.style.display = 'block';
-      ytSearchCommand.value = el.getAttribute('data-trigger-target') || '';
-      ytSearchResultVar.style.display = 'block';
-      ytSearchResultVar.value = el.getAttribute('data-trigger-value') || '';
-    } else if (value === 'play_video_from_var') {
-      const playFromVarSelector = document.getElementById('playFromVarSelector');
-      playFromVarSelector.style.display = 'block';
-      updateVariableSelector(playFromVarSelector, el.getAttribute('data-trigger-target') || '');
-    }
-    // youtube_play / youtube_trending / play_focused carry no options.
-
+    el.setAttribute('data-trigger', triggerSelector.value);
+    syncTriggerSelection(el);
     scheduleAutoSave();
   };
 
@@ -530,71 +548,6 @@ globalThis.showElementProperties = function showElementProperties(el) {
   if (imageVariableEl) {
     imageVariableEl.onchange = () => {
       el.setAttribute('data-image-variable', imageVariableEl.value);
-    };
-  }
-
-  // Set up change handlers for trigger options
-  const sceneChangeSelectorEl = document.getElementById('sceneChangeSelector');
-  if (sceneChangeSelectorEl) {
-    sceneChangeSelectorEl.value = el.getAttribute('data-scene-change') || '';
-    sceneChangeSelectorEl.onchange = () => {
-      el.setAttribute('data-scene-change', sceneChangeSelectorEl.value);
-    };
-  }
-
-  const externalAppPathEl = document.getElementById('externalAppPath');
-  if (externalAppPathEl) {
-    externalAppPathEl.value = el.getAttribute('data-external-app-path') || '';
-    externalAppPathEl.onchange = () => {
-      el.setAttribute('data-external-app-path', externalAppPathEl.value);
-    };
-  }
-
-  const externalAppReturnVarEl = document.getElementById('externalAppReturnVar');
-  if (externalAppReturnVarEl) {
-    externalAppReturnVarEl.onchange = () => {
-      el.setAttribute('data-external-app-return', externalAppReturnVarEl.value);
-    };
-  }
-
-  const variableChangeSelectorEl = document.getElementById('variableChangeSelector');
-  if (variableChangeSelectorEl) {
-    variableChangeSelectorEl.onchange = () => {
-      el.setAttribute('data-variable-change', variableChangeSelectorEl.value);
-    };
-  }
-
-  const variableChangeValueEl = document.getElementById('variableChangeValue');
-  if (variableChangeValueEl) {
-    variableChangeValueEl.onchange = () => {
-      el.setAttribute('data-variable-change-value', variableChangeValueEl.value);
-    };
-  }
-
-  const ytSearchCommandEl = document.getElementById('ytSearchCommand');
-  if (ytSearchCommandEl) {
-    ytSearchCommandEl.onchange = () => {
-      const value = ytSearchCommandEl.value.trim();
-      if (value) el.setAttribute('data-trigger-target', value);
-      else el.removeAttribute('data-trigger-target');
-    };
-  }
-
-  const ytSearchResultVarEl = document.getElementById('ytSearchResultVar');
-  if (ytSearchResultVarEl) {
-    ytSearchResultVarEl.onchange = () => {
-      const value = ytSearchResultVarEl.value.trim();
-      if (value) el.setAttribute('data-trigger-value', value);
-      else el.removeAttribute('data-trigger-value');
-    };
-  }
-
-  const playFromVarSelectorEl = document.getElementById('playFromVarSelector');
-  if (playFromVarSelectorEl) {
-    playFromVarSelectorEl.onchange = () => {
-      const value = playFromVarSelectorEl.value.trim();
-      if (value) el.setAttribute('data-trigger-target', value);
-      else el.removeAttribute('data-trigger-target');
     };
   }
 
@@ -776,6 +729,13 @@ globalThis.updateVariableChangeSelector = function updateVariableChangeSelector(
 globalThis.updateSceneChangeSelector = function updateSceneChangeSelector() {
   const selector = document.getElementById('sceneChangeSelector');
   selector.innerHTML = '';
+
+  // A Change Scene trigger can exist without a target (a new element, or one
+  // whose target scene was removed). Show that state instead of a blank select.
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = 'Choose a scene';
+  selector.appendChild(placeholder);
 
   Object.keys(scenes).forEach(sceneName => {
     const option = document.createElement('option');

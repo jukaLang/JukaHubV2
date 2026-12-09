@@ -12,6 +12,7 @@ package main
 import (
 	"os"
 	"runtime"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -30,7 +31,7 @@ var homeStill struct {
 
 // homeStillFrameCopy presents the last quiet frame, if it still applies.
 func homeStillFrameCopy(renderer *sdl.Renderer, config *Config) bool {
-	if renderer == nil || config == nil || !homeStill.valid || screenshotRequested ||
+	if renderer == nil || config == nil || !homeStill.valid || homeStillDirty.Load() || screenshotRequested ||
 		frameDirtyFlag.Load() || volumeHUDVisible() || !stillQuiet(config, time.Now()) {
 		homeStill.valid = false
 		homeStill.miss++
@@ -95,6 +96,7 @@ func homeStillFrameCapture(renderer *sdl.Renderer, config *Config) {
 		homeStill.tex = tex
 		homeStill.texW, homeStill.texH = w, h
 	}
+	homeStillDirty.Store(false)
 	if err := homeStill.tex.Update(nil, unsafe.Pointer(&homeStill.pix[0]), pitch); err != nil {
 		homeStill.valid = false
 		return
@@ -111,9 +113,14 @@ func homeStillFrameReset() {
 	homeStill.pix = nil
 }
 
+// homeStillDirty is set by any goroutine that must force a redraw (a toast
+// from a worker, a settings change). It exists because homeStill.valid belongs
+// to the frame loop: a worker writing it directly was a data race under -race.
+var homeStillDirty atomic.Bool
+
 // homeStillFrameInvalidate drops the cached frame without touching its
 // texture: something changed, the next frame must be drawn.
-func homeStillFrameInvalidate() { homeStill.valid = false }
+func homeStillFrameInvalidate() { homeStillDirty.Store(true) }
 
 // homeStillFrameFast is the loop's quiet branch: present the cached frame and
 // run the ticks that must not wait for a draw.
@@ -285,7 +292,7 @@ func homeFrameCheckMeasure(renderer *sdl.Renderer, config *Config) (minCopy, min
 
 // homeStillFrameCopyQuiet is the copy without the check recursion.
 func homeStillFrameCopyQuiet(renderer *sdl.Renderer, config *Config) bool {
-	if renderer == nil || config == nil || !homeStill.valid || !stillQuiet(config, time.Now()) {
+	if renderer == nil || config == nil || !homeStill.valid || homeStillDirty.Load() || !stillQuiet(config, time.Now()) {
 		return false
 	}
 	if homeStill.tex == nil {

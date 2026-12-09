@@ -224,6 +224,7 @@ func (h *HomeLayout) retroRender(renderer *sdl.Renderer, fonts HomeFonts, data H
 }
 
 func (h *HomeLayout) retroDrawPS1(renderer *sdl.Renderer, fonts HomeFonts, data HomeViewData, focused HomeFocusID) {
+	h.ps1Backdrop(renderer)
 	panel := ScaleHomeRect(sdl.Rect{X: 70, Y: 164, W: 1140, H: 411}, h.Width, h.Height)
 	fillRoundedRect(renderer, panel.X, panel.Y, panel.W, panel.H, scaleX(8, h.Width), WithAlpha(ColorSurface, 224))
 	strokeRoundedRect(renderer, panel.X, panel.Y, panel.W, panel.H, scaleX(8, h.Width), 1, ColorBorderDefault)
@@ -258,14 +259,15 @@ func (h *HomeLayout) retroDrawPS1(renderer *sdl.Renderer, fonts HomeFonts, data 
 		}
 		fillRoundedRectAt(renderer, item.Rect, r, homeTileRadius, face)
 		strokeRoundedRectAt(renderer, item.Rect, r, homeTileRadius, 1, ColorBorderDefault)
-		bevel := sdl.Rect{X: r.X + scaleX(3, h.Width), Y: r.Y + scaleY(3, h.Height), W: r.W - scaleX(6, h.Width), H: r.H - scaleY(6, h.Height)}
-		strokeRoundedRect(renderer, bevel.X, bevel.Y, bevel.W, bevel.H, max32(2, homeTileRadius-2), 1, WithAlpha(ColorSurface, 245))
+		retroBevelFace(renderer, insetRect(r, scaleX(2, h.Width)), max32(2, homeTileRadius-1),
+			WithAlpha(ColorTextPrimary(), 70), WithAlpha(sdl.Color{A: 255}, 90))
 		accent := homeFocusRingColor()
 		if selected {
 			bar := sdl.Rect{X: r.X + scaleX(17, h.Width), Y: r.Y + scaleY(14, h.Height), W: r.W - scaleX(34, h.Width), H: max32(2, scaleY(3, h.Height))}
 			renderer.SetDrawColor(accent.R, accent.G, accent.B, 255)
 			_ = renderer.FillRect(&bar)
 			drawHomeFocusRing(renderer, item.Rect, r, homeTileRadius)
+			retroCornerBrackets(renderer, insetRect(r, scaleX(4, h.Width)), accent)
 		}
 		pad := scaleX(20, h.Width)
 		iconSide := min32(scaleX(49, h.Width), scaleY(49, h.Height))
@@ -292,12 +294,14 @@ func (h *HomeLayout) retroDrawPS1(renderer *sdl.Renderer, fonts HomeFonts, data 
 			h.drawEditBadges(renderer, fonts, t, r, false)
 		}
 	}
+	h.ps1PageChrome(renderer)
 }
 
 func (h *HomeLayout) retroDrawPS2(renderer *sdl.Renderer, fonts HomeFonts, data HomeViewData, focused HomeFocusID) {
 	// The blue orbital light gives the browser a focal point while the actual
 	// list remains plain text and quick to scan.
 	orb := ScaleHomeRect(sdl.Rect{X: 838, Y: 219, W: 344, H: 344}, h.Width, h.Height)
+	h.ps2Tower(renderer, orb)
 	homeGlowBlob(renderer, orb, ColorAccent, 92)
 	cx, cy := orb.X+orb.W/2, orb.Y+orb.H/2
 	rad := min32(orb.W, orb.H) / 2

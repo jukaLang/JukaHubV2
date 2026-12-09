@@ -145,6 +145,16 @@ int apak_jniCallOnLoad(void *onLoad, const char *libName);
 void apak_jniEvent(int event);
 void apak_jniPump(void);                              /* main loop tick */
 void apak_jniReport(void);                            /* at exit        */
+
+/* The interpreter's zone (jnienv.c). A call or field read the DEX interpreter
+ * makes adds its object reference here instead of to a JNI frame that never
+ * ends; runner.c drains the zone at each drawn frame. */
+void apak_jniInterpEnter(void);
+void apak_jniInterpLeave(void);
+size_t apak_jniZoneDrain(void);                       /* release, return how many */
+size_t apak_jniZonePeak(void);
+size_t apak_jniZoneReleased(void);
+size_t apak_jniLocalCount(void);                      /* native-frame locals     */
 void apak_prefsFlush(void);                           /* queued apply() writes; at exit */
 
 /* ── definitions (class packs) ───────────────────────────────────────── */

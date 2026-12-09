@@ -1990,6 +1990,156 @@ else
     fail "REFUSED: the Sudoku APK fixture is missing at $SUDOKU — download it with: curl -fsSL -o $SUDOKU https://f-droid.org/repo/org.secuso.privacyfriendlysudoku_101.apk (or point ANDROIDRT_SUDOKU_APK at an APK) and run the suite again; this check never passes without it"
 fi
 
+# ── 4g. the Sudoku game screen: a press selects its cell ─────────────
+# A cell of this board is a custom view whose field layout answers every touch
+# event it is given: SudokuFieldLayout's OnTouchListener calls
+# GameController.selectCell(normal) on the DOWN and on the UP alike. Android
+# sends that listener one event per tap — the ACTION_DOWN — because the cell's
+# listener answers false and the view's onTouchEvent answers false too, so the
+# cell never becomes the gesture's touch target and the UP goes to the parents
+# that did handle the DOWN. A dispatcher that hit-tests each event by position
+# instead, as this runtime did, delivers the UP to the cell as well: selectCell
+# runs twice, the second call finds the cell already selected and deselects it,
+# and no cell of the board can stay selected. The whole game then reads "no
+# cell selected": the hint button toasts that a valid field must be selected,
+# the delete and undo buttons do nothing, and pressing a key only chooses a
+# value instead of filling the cell the player tapped.
+#
+# This check plays that turn and pins what a player sees at the end of it: the
+# cell the press selected is painted in the app's own selected colour and
+# carries the number the key press wrote into it, and the hint button no longer
+# answers that no field is selected. docs/ANDROID.md (round nineteen) has the
+# root cause this check went red on. The hint button now reaches the app's own
+# confirmation dialog (round twenty, section 4h), which dims the screen behind
+# it, so this turn presses that dialog's cancel button at 25 s: the frame the
+# run ends on is the board again, which is what the pixel checks below read.
+echo "== the real Sudoku APK: a press selects its cell =="
+if [ -f "$SUDOKU" ]; then
+    SUD2STAGE="$WORK/sudoku-select-stage"
+    mkdir -p "$SUD2STAGE"
+    rm -rf "$WORK/sudoku-select-data"
+    cp "$SUDOKU" "$SUD2STAGE/game.apk"
+    python3 "$HERE/manual/sudoku-prefs.py" "$WORK/sudoku-select-data" >"$WORK/sudoku-select-prefs.log" 2>&1 ||
+        echo "note: could not write the app's preferences ($WORK/sudoku-select-prefs.log); the run uses its defaults"
+    rm -f "$WORK/sudoku-select.ppm"
+    run_to "$WORK/sudoku-select.log" env ANDROIDPAK_APK="$SUD2STAGE/game.apk" \
+        ANDROIDPAK_STAGED="$SUD2STAGE" ANDROIDPAK_DATA="$WORK/sudoku-select-data" \
+        ANDROIDPAK_JAVA_SECONDS=30 \
+        ANDROIDPAK_TAP_TEXT="Skip" ANDROIDPAK_TAP_MS=2500 \
+        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=8000 \
+        ANDROIDPAK_TAP4_CLASS="SudokuCellView" ANDROIDPAK_TAP4_NTH=2 ANDROIDPAK_TAP4_MS=19000 \
+        ANDROIDPAK_TAP3_TEXT="4" ANDROIDPAK_TAP3_MS=21000 \
+        ANDROIDPAK_TAP5_CLASS="SudokuSpecialButton" ANDROIDPAK_TAP5_NTH=2 ANDROIDPAK_TAP5_MS=23000 \
+        ANDROIDPAK_TAP6_CLASS="AlertDialogButton" ANDROIDPAK_TAP6_NTH=1 ANDROIDPAK_TAP6_MS=25000 \
+        ANDROIDPAK_DUMP_LAST="$WORK/sudoku-select.ppm" $TO "$LOADER"
+    expect_rc "the Sudoku APK plays a turn to the end" 0
+    expect "the board's own empty cell is pressed" "$WORK/sudoku-select.log" \
+        "input: pressing the view of class \"SudokuCellView\" #2 at (490,80), its 112x112 rectangle"
+    expect "the keypad's own 4 key is pressed" "$WORK/sudoku-select.log" \
+        "input: pressing the view the app labels \"4\" at (1161,136), its 186x224 rectangle"
+    expect "the game screen's own hint button is pressed" "$WORK/sudoku-select.log" \
+        "input: pressing the view of class \"SudokuSpecialButton\" #2 at (117,359), its 186x134 rectangle"
+    # The hint button's own answer to a tap: with no cell selected the app
+    # toasts "select a valid field and press the hint button to see the
+    # solution" (hint_usage) instead of asking for its hint confirmation.
+    expect_not "the hint button no longer answers that no field is selected" "$WORK/sudoku-select.log" \
+        "有効なフィールドを選択して"
+    if [ -f "$WORK/sudoku-select.ppm" ]; then
+        # The cell the press selected, at the rectangle the field layout gave
+        # it: board [210,24 672x672], 112 px a cell, so row 0 column 2 is
+        # [434,24 112x112]. An unselected empty cell is white with its 3 px
+        # inset; the app paints a selected one in its own selected colour and
+        # draws the number the key press put there with Canvas.drawText.
+        run_to "$WORK/sudoku-select-cell.log" "$PPMBIN" "$WORK/sudoku-select.ppm" --rect 434,24,112,112
+        expect_rc "the captured game-screen frame is a readable PPM" 0
+        SUDSELBG=$(sed -n 's/^colour 00ff00 //p' "$WORK/sudoku-select-cell.log" | head -1)
+        SUDSELINK=$(sed -n 's/^colour 000000 //p' "$WORK/sudoku-select-cell.log" | head -1)
+        if [ -n "$SUDSELBG" ] && [ "$SUDSELBG" -ge 5000 ] &&
+            [ -n "$SUDSELINK" ] && [ "$SUDSELINK" -ge 800 ]; then
+            pass "the cell the press selected is the app's own: $SUDSELBG px of its selected colour and $SUDSELINK px of the digit the key press wrote, inside the cell's own 112x112 rectangle"
+        else
+            fail "the board never selected the cell it was pressed on: ${SUDSELBG:-0} px of the app's selected colour and ${SUDSELINK:-0} px of text inside the cell's 112x112 rectangle (an unselected empty cell is white, so a press that selected it is what puts a colour there), see $WORK/sudoku-select-cell.log and $WORK/sudoku-select.log"
+        fi
+    else
+        fail "the run captured no frame ($WORK/sudoku-select.ppm is missing)"
+    fi
+    # The reference lifetime (docs/ANDROID.md round twenty-one): every object
+    # an interpreted call or field read receives is held once by the runtime and
+    # released at the drawn frame's end, so a run holds a bounded number of
+    # them. Before that, each call added a JNI local to a frame that never
+    # ended: this same launch held 12,000,000+ locals and the growth was linear
+    # in run time. The peak and the released total are printed at exit; the
+    # peak is a frame's worth of references (under a million even on a busy
+    # screen), and the released total is many times the peak, which is what
+    # says the draining happens frame after frame rather than once at exit.
+    expect "the run releases the interpreter's references at frame boundaries" "$WORK/sudoku-select.log" \
+        "interpreter references peaked at "
+    expect_not "no thread runs away with JNI local references" "$WORK/sudoku-select.log" \
+        "a thread holds "
+    SUDPEAK=$(sed -n 's/.*interpreter references peaked at \([0-9][0-9]*\) .*/\1/p' "$WORK/sudoku-select.log" | tail -1)
+    SUDRELEASED=$(sed -n 's/.*frame boundaries (\([0-9][0-9]*\) released in all).*/\1/p' "$WORK/sudoku-select.log" | tail -1)
+    if [ -n "$SUDPEAK" ] && [ "$SUDPEAK" -lt 1000000 ] &&
+        [ -n "$SUDRELEASED" ] && [ "$SUDRELEASED" -gt $((SUDPEAK * 5)) ]; then
+        pass "the interpreter's references are bounded and drained: peak $SUDPEAK at once, $SUDRELEASED released over the run"
+    else
+        fail "the interpreter's references are not bounded and drained: peak ${SUDPEAK:-missing} at once, ${SUDRELEASED:-missing} released (before the fix this launch held 12,000,000+ JNI locals and grew linearly), see $WORK/sudoku-select.log"
+    fi
+else
+    fail "REFUSED: the Sudoku APK fixture is missing at $SUDOKU — download it with: curl -fsSL -o $SUDOKU https://f-droid.org/repo/org.secuso.privacyfriendlysudoku_101.apk (or point ANDROIDRT_SUDOKU_APK at an APK) and run the suite again; this check never passes without it"
+fi
+
+# ── 4h. the Sudoku hint dialog: a DialogFragment the app shows ───────
+# A dialogue the app builds itself — `class HintConfirmationDialog extends
+# DialogFragment` with its own `onAttach` and `onCreateDialog` — is the shape
+# every Android 13-era app uses for a confirmation. Three pieces of the runtime
+# had to answer for it (docs/ANDROID.md round twenty): `android/app/Fragment`
+# had no constructor, so the app's field initialisers never ran; the runtime
+# created a *second*, unconstructed fragment for `show()` instead of driving
+# the one the app made; and a dialog button called
+# `onClick(DialogInterface)` instead of Android's
+# `onClick(DialogInterface, int)`, so confirming did nothing but close the
+# window. This check plays the turn again, presses the hint button and then the
+# dialog's own confirm button, and pins what a player sees and what the app
+# runs.
+echo "== the real Sudoku APK: the hint dialog is shown and answered =="
+if [ -f "$SUDOKU" ]; then
+    SUD3STAGE="$WORK/sudoku-dialog-stage"
+    mkdir -p "$SUD3STAGE"
+    rm -rf "$WORK/sudoku-dialog-data"
+    cp "$SUDOKU" "$SUD3STAGE/game.apk"
+    python3 "$HERE/manual/sudoku-prefs.py" "$WORK/sudoku-dialog-data" >"$WORK/sudoku-dialog-prefs.log" 2>&1 ||
+        echo "note: could not write the app's preferences ($WORK/sudoku-dialog-prefs.log); the run uses its defaults"
+    run_to "$WORK/sudoku-dialog.log" env ANDROIDPAK_APK="$SUD3STAGE/game.apk" \
+        ANDROIDPAK_STAGED="$SUD3STAGE" ANDROIDPAK_DATA="$WORK/sudoku-dialog-data" \
+        ANDROIDPAK_JAVA_SECONDS=29 ANDROIDPAK_TRACE=onHintDialogPositiveClick \
+        ANDROIDPAK_TAP_TEXT="Skip" ANDROIDPAK_TAP_MS=2500 \
+        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=8000 \
+        ANDROIDPAK_TAP4_CLASS="SudokuCellView" ANDROIDPAK_TAP4_NTH=2 ANDROIDPAK_TAP4_MS=19000 \
+        ANDROIDPAK_TAP3_TEXT="4" ANDROIDPAK_TAP3_MS=21000 \
+        ANDROIDPAK_TAP5_CLASS="SudokuSpecialButton" ANDROIDPAK_TAP5_NTH=2 ANDROIDPAK_TAP5_MS=23000 \
+        ANDROIDPAK_TAP6_CLASS="AlertDialogButton" ANDROIDPAK_TAP6_NTH=0 ANDROIDPAK_TAP6_MS=25000 \
+        $TO "$LOADER"
+    expect_rc "the Sudoku APK shows its hint dialog" 0
+    expect "the fragment's own onCreateDialog builds a window" "$WORK/sudoku-dialog.log" \
+        "dialog window was shown and is drawn over the activity"
+    # The message is the app's own resource: its Japanese hint_confirmation
+    # string reaches the window, so the dialog is the app's and not a placeholder.
+    expect "the dialog carries the app's own message" "$WORK/sudoku-dialog.log" \
+        "このヒントを使用してもよろしいですか"
+    expect "the dialog's own confirm button is pressed" "$WORK/sudoku-dialog.log" \
+        "input: pressing the view of class \"AlertDialogButton\" #0 at (220,452), its 120x40 rectangle"
+    expect "the confirm press runs the app's own handler" "$WORK/sudoku-dialog.log" \
+        "GameActivity.onHintDialogPositiveClick()V"
+    expect "the dialog window is dismissed" "$WORK/sudoku-dialog.log" \
+        "lifecycle: the dialog window was dismissed"
+    expect_not "the fragment's own onAttach no longer throws" "$WORK/sudoku-dialog.log" \
+        "add on a null receiver"
+    expect_not "the dialog is never refused as an unknown class" "$WORK/sudoku-dialog.log" \
+        "android/app/DialogFragment is unknown"
+else
+    fail "REFUSED: the Sudoku APK fixture is missing at $SUDOKU — download it with: curl -fsSL -o $SUDOKU https://f-droid.org/repo/org.secuso.privacyfriendlysudoku_101.apk (or point ANDROIDRT_SUDOKU_APK at an APK) and run the suite again; this check never passes without it"
+fi
+
 # ── 5. NDK-shaped games ───────────────────────────────────────────────
 echo "== NDK-shaped games (versioned stub libc.so etc.) =="
 GFL="-O1 -g -fPIC -fno-builtin -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 $WARN"

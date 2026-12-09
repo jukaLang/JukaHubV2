@@ -31,12 +31,12 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <!-- Inter is the only font and it ships in fonts/; the icons are drawn as
-         inline SVG by builder-icons.js. Nothing is fetched from a third party,
-         so the builder also works on a handheld's own hotspot. -->
+         inline SVG by builder-icons.js. Normalize.css is vendored too, so the
+         builder also works on a handheld's own hotspot without a network. -->
     <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="normalize.css">
     <link rel="stylesheet" href="fonts/inter.css">
     <link rel="stylesheet" href="style.css">
-    <script type="module" src="normalize-loader.js"></script>
 </head>
 <body class="theme-dark">
     <noscript>
@@ -107,6 +107,24 @@
                     <button id="shareDesignBtn" class="app-bar-button share-button" type="button" title="Share this theme and layout as a link" aria-label="Share this design">
                         <svg class="ico" data-icon="share" aria-hidden="true"></svg> <span class="btn-label">Share</span>
                     </button>
+                </div>
+                <!-- A phone cannot hold the wide desktop tools, so the ones the
+                     bar hides at 768px stay one tap away here. Each item clicks
+                     the real control, so its handler is the only copy. -->
+                <div class="export-dropdown-wrapper mobile-more-wrapper">
+                    <button id="mobileMoreBtn" class="app-bar-button icon-button" type="button" aria-label="More tools" aria-haspopup="true" aria-expanded="false" aria-controls="mobileMoreMenu" title="More tools">
+                        <svg class="ico" data-icon="menu" aria-hidden="true"></svg>
+                        <span id="mobileMoreBadge" class="validate-count mobile-more-badge" aria-hidden="true" hidden>0</span>
+                    </button>
+                    <div class="export-dropdown mobile-more-menu" id="mobileMoreMenu">
+                        <button type="button" data-click="mobileCheck"><svg class="ico" data-icon="check-circle" aria-hidden="true"></svg> Check design</button>
+                        <button type="button" data-click="mobileLoad"><svg class="ico" data-icon="upload" aria-hidden="true"></svg> Load config</button>
+                        <button type="button" data-click="mobileTheme"><svg class="ico" data-icon="palette" aria-hidden="true"></svg> Import theme</button>
+                        <button type="button" data-click="mobileShare"><svg class="ico" data-icon="share" aria-hidden="true"></svg> Share design</button>
+                        <button type="button" data-click="mobileDevice"><svg class="ico" data-icon="wifi" aria-hidden="true"></svg> Live builder</button>
+                        <button type="button" data-click="mobileGallery"><svg class="ico" data-icon="grid" aria-hidden="true"></svg> Community layouts</button>
+                        <button type="button" data-click="mobileHelp"><svg class="ico" data-icon="help" aria-hidden="true"></svg> Getting started</button>
+                    </div>
                 </div>
                 <div class="export-dropdown-wrapper">
                     <button class="app-bar-button export-button" type="button" id="headerExportBtn" aria-label="Export design" title="Export as JSON or XML" aria-haspopup="true" aria-expanded="false" aria-controls="headerExportDropdown">
@@ -481,9 +499,12 @@
                                         <option value="external_app">External App</option>
                                         <option value="set_variable">Set Variable</option>
                                         <option value="youtube_search">YouTube Search</option>
+                                        <option value="youtube_smart">YouTube Search (smart)</option>
                                         <option value="youtube_play">YouTube Play (focused)</option>
                                         <option value="youtube_trending">YouTube Trending</option>
                                         <option value="play_focused">Play Focused Video</option>
+                                        <option value="play_video">Play Video</option>
+                                        <option value="play_image">Play Image</option>
                                         <option value="play_video_from_var">Play Video From Variable</option>
                                         <option value="fe_list">File Explorer: List</option>
                                         <option value="fe_up">File Explorer: Up</option>
@@ -519,15 +540,32 @@
                                 </div>
 
                                 <div id="triggerOptions">
-                                    <select id="sceneChangeSelector" class="scene-change-selector" aria-label="Target scene"></select>
-                                    <input type="text" id="externalAppPath" aria-label="External app path" class="external-app-path" placeholder="App path">
-                                    <input type="text" id="externalAppReturnVar" aria-label="Variable that receives the return value" class="external-app-return-var" placeholder="Return variable">
-                                    <select id="variableChangeSelector" aria-label="Variable to change" class="variable-change-selector"></select>
-                                    <input type="text" id="variableChangeValue" aria-label="New value for the variable" class="variable-change-value" placeholder="New value">
-                                    <select id="mediaVariableSelector" aria-label="Variable holding the media to play" class="media-variable-selector"></select>
-                                    <input type="text" id="ytSearchCommand" aria-label="yt-dlp search command" class="yt-search-command" placeholder="yt-dlp command (use $search_query)">
-                                    <input type="text" id="ytSearchResultVar" aria-label="Variable that receives the search results" class="yt-search-result-var" placeholder="Result variable (e.g. search_results)">
-                                    <select id="playFromVarSelector" aria-label="Variable to play from" class="play-from-var-selector"></select>
+                                    <label class="trigger-option-label" data-trigger-field="sceneChangeSelector" for="sceneChangeSelector">Target scene</label>
+                                    <select id="sceneChangeSelector" data-trigger-field="sceneChangeSelector" class="scene-change-selector" aria-label="Target scene"></select>
+
+                                    <label class="trigger-option-label" data-trigger-field="externalAppPath" for="externalAppPath">App path</label>
+                                    <input type="text" id="externalAppPath" data-trigger-field="externalAppPath" aria-label="External app path" class="external-app-path" placeholder="App path">
+
+                                    <label class="trigger-option-label" data-trigger-field="externalAppReturnVar" for="externalAppReturnVar">Return variable</label>
+                                    <input type="text" id="externalAppReturnVar" data-trigger-field="externalAppReturnVar" aria-label="Variable that receives the return value" class="external-app-return-var" placeholder="Return variable">
+
+                                    <label class="trigger-option-label" data-trigger-field="variableChangeSelector" for="variableChangeSelector">Variable to change</label>
+                                    <select id="variableChangeSelector" data-trigger-field="variableChangeSelector" aria-label="Variable to change" class="variable-change-selector"></select>
+
+                                    <label class="trigger-option-label" data-trigger-field="variableChangeValue" for="variableChangeValue">New value</label>
+                                    <input type="text" id="variableChangeValue" data-trigger-field="variableChangeValue" aria-label="New value for the variable" class="variable-change-value" placeholder="New value">
+
+                                    <label class="trigger-option-label" data-trigger-field="mediaVariableSelector" for="mediaVariableSelector">Media variable</label>
+                                    <select id="mediaVariableSelector" data-trigger-field="mediaVariableSelector" aria-label="Variable holding the media to play" class="media-variable-selector"></select>
+
+                                    <label class="trigger-option-label" data-trigger-field="ytSearchCommand" for="ytSearchCommand">Search command</label>
+                                    <input type="text" id="ytSearchCommand" data-trigger-field="ytSearchCommand" aria-label="yt-dlp search command" class="yt-search-command" placeholder="yt-dlp command (use $search_query)">
+
+                                    <label class="trigger-option-label" data-trigger-field="ytSearchResultVar" for="ytSearchResultVar">Result variable</label>
+                                    <input type="text" id="ytSearchResultVar" data-trigger-field="ytSearchResultVar" aria-label="Variable that receives the search results" class="yt-search-result-var" placeholder="Result variable (e.g. search_results)">
+
+                                    <label class="trigger-option-label" data-trigger-field="playFromVarSelector" for="playFromVarSelector">Media variable</label>
+                                    <select id="playFromVarSelector" data-trigger-field="playFromVarSelector" aria-label="Variable to play from" class="play-from-var-selector"></select>
                                 </div>
                             </div>
 
@@ -839,9 +877,9 @@
                     <button id="aiGenerateBtn" class="action-button primary" type="button">
                         <svg class="ico" data-icon="file-code" aria-hidden="true"></svg> Generate
                     </button>
-                    <button id="aiCopyBtn" class="action-button small" type="button" title="Copy the last reply"><svg class="ico" data-icon="copy" aria-hidden="true"></svg></button>
-                    <button id="aiApplyBtn" class="action-button small primary" type="button" title="Apply the last suggestion"><svg class="ico" data-icon="click" aria-hidden="true"></svg></button>
-                    <button id="aiClearBtn" class="action-button small" type="button" title="Clear the conversation"><svg class="ico" data-icon="eraser" aria-hidden="true"></svg></button>
+                    <button id="aiCopyBtn" class="action-button small" type="button" title="Copy the last reply" aria-label="Copy the last reply"><svg class="ico" data-icon="copy" aria-hidden="true"></svg></button>
+                    <button id="aiApplyBtn" class="action-button small primary" type="button" title="Apply the last suggestion" aria-label="Apply the last suggestion"><svg class="ico" data-icon="click" aria-hidden="true"></svg></button>
+                    <button id="aiClearBtn" class="action-button small" type="button" title="Clear the conversation" aria-label="Clear the conversation"><svg class="ico" data-icon="eraser" aria-hidden="true"></svg></button>
                 </div>
             </div>
         </div>

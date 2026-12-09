@@ -833,8 +833,13 @@ static void *jniField(void *env, void *cls, const char *name, const char *sig, i
                     : JFF(env, J_GetFieldID, FnField, env, cls, name, sig);
 }
 
-static int callJava(void *env, int kind, void *obj, void *cls, void *mid, char ret, const ApakJValue *args,
-                    ApakJValue *out) {
+/* The interpreter's gateway into JNI: every `Call*Method` and `Get*Field` it
+ * makes goes through here or fieldRead below, so both bracket the JNI call with
+ * apak_jniInterpEnter/Leave. That is what tells jnienv the asker is interpreted
+ * Java code and its object reference belongs in the interpreter's zone (drained
+ * at each drawn frame) rather than a native frame (which nobody here owns). */
+static int callJavaBody(void *env, int kind, void *obj, void *cls, void *mid, char ret,
+                        const ApakJValue *args, ApakJValue *out) {
     const void *const *t = jt(env);
     memset(out, 0, sizeof *out);
     if (!mid) return -1;
@@ -881,7 +886,16 @@ static int callJava(void *env, int kind, void *obj, void *cls, void *mid, char r
     return 0;
 }
 
-static void fieldRead(void *env, void *obj, DexField *fd, int isStatic, ApakJValue *out) {
+static int callJava(void *env, int kind, void *obj, void *cls, void *mid, char ret, const ApakJValue *args,
+                    ApakJValue *out) {
+    int rc;
+    apak_jniInterpEnter();
+    rc = callJavaBody(env, kind, obj, cls, mid, ret, args, out);
+    apak_jniInterpLeave();
+    return rc;
+}
+
+static void fieldReadBody(void *env, void *obj, DexField *fd, int isStatic, ApakJValue *out) {
     const void *const *t = jt(env);
     void *cls = isStatic ? jcFind(env, fd->cls) : jniClassOf(env, obj);
     void *fid;
@@ -916,6 +930,12 @@ static void fieldRead(void *env, void *obj, DexField *fd, int isStatic, ApakJVal
             default: out->i = ((GetIntF)t[100])(env, obj, fid); break;
         }
     }
+}
+
+static void fieldRead(void *env, void *obj, DexField *fd, int isStatic, ApakJValue *out) {
+    apak_jniInterpEnter();
+    fieldReadBody(env, obj, fd, isStatic, out);
+    apak_jniInterpLeave();
 }
 
 static void fieldWrite(void *env, void *obj, DexField *fd, int isStatic, const ApakJValue *v) {
@@ -2616,9 +2636,6 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 void *o = OBJ(B);
                 void *c = n ? jcFind(env, n) : NULL;
                 R(A) = (o && c && jniIsA(env, o, c)) ? 1 : 0;
-                if (getenv("PROBE_IOF"))
-                    fprintf(stderr, "PROBE iof type=%s found=%d obj=%s -> %d\n", n ? n : "?", c != NULL,
-                            o ? apak_jniClassName(apak_jniClassOf((ApakJObject *)o)) : "null", (int)R(A));
                 NEXT(2);
                 break;
             }

@@ -451,13 +451,13 @@ func TestDolphinClockAppliesAndRevertsAroundALaunch(t *testing.T) {
 		t.Fatalf("the launch did not write the chosen clock:\n%s", applied)
 	}
 	// The level's own trades are still written beside it (Automatic is
-	// Extreme on this chip), so the clock is added to the launch, not instead
-	// of it — and the level still writes VI Skip off.
+	// Aggressive on this chip), so the clock is added to the launch, not instead
+	// of it — and Aggressive turns VI Skip on.
 	if !strings.Contains(applied, `dolphin_main_cpu_thread = "enabled"`) {
 		t.Fatalf("the GameCube speed level did not reach the launch:\n%s", applied)
 	}
-	if strings.Contains(applied, `dolphin_vi_skip = "enabled"`) {
-		t.Fatalf("the GameCube speed level turned VI Skip on:\n%s", applied)
+	if !strings.Contains(applied, `dolphin_vi_skip = "enabled"`) {
+		t.Fatalf("Aggressive did not turn VI Skip on:\n%s", applied)
 	}
 	if n := raScopeRestoreNow(t); n == 0 {
 		t.Fatalf("the launch wrote settings but the restore restored nothing")
@@ -505,14 +505,14 @@ func TestDolphinClockAtStockIsExtremesUnderclockOnTheSlowChip(t *testing.T) {
 	dolphinSpeedPrepare(launcher, game)
 
 	applied := raScopeRead(t, opt)
-	if !strings.Contains(applied, `dolphin_cpu_clock_rate = "0.80"`) {
-		t.Fatalf("Automatic on the A133P did not write Extreme's clock:\n%s", applied)
+	if !strings.Contains(applied, `dolphin_cpu_clock_rate = "0.50"`) {
+		t.Fatalf("Automatic on the A133P did not write Aggressive's clock:\n%s", applied)
 	}
 	if !strings.Contains(applied, `dolphin_main_cpu_thread = "enabled"`) {
-		t.Fatalf("Extreme did not reach the launch:\n%s", applied)
+		t.Fatalf("Aggressive did not reach the launch:\n%s", applied)
 	}
-	if strings.Contains(applied, `dolphin_vi_skip = "enabled"`) {
-		t.Fatalf("Automatic on the A133P turned VI Skip on; the intro-stop option must stay out of every level:\n%s", applied)
+	if !strings.Contains(applied, `dolphin_vi_skip = "enabled"`) {
+		t.Fatalf("Automatic on the A133P did not turn VI Skip on:\n%s", applied)
 	}
 	raScopeRestoreNow(t)
 }

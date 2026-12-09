@@ -16,6 +16,7 @@ func switchProbeScene(name string) SceneConfig {
 }
 
 func TestScanStepReadsTheFocusGraphInOrder(t *testing.T) {
+	clearMeasuredChromeForTest(t)
 	fe := NewFocusEngine()
 	scene := switchProbeScene("ScanProbe")
 	fe.SetGraph(scene.Name, fe.BuildGraph(scene))
@@ -132,13 +133,18 @@ func TestSwitchScanTickHonoursTheDwell(t *testing.T) {
 func TestSwitchAccessRowsAndPadPress(t *testing.T) {
 	old := a11y
 	oldScene, oldPending := currentSceneIndex, pendingSceneIndex
+	// A fade left running by another test makes switchScene drop the press
+	// before it stages the target, which read as "staged scene 0".
+	oldPhase := transitionPhase
 	defer func() {
 		a11y = old
 		currentSceneIndex, pendingSceneIndex = oldScene, oldPending
+		transitionPhase = oldPhase
 		switchScanReset()
 		focusEngine.Clear()
 	}()
 	resetA11yForTest()
+	transitionPhase = "none"
 
 	target := SceneConfig{Name: "ScanTarget"}
 	cfg := &Config{Scenes: []SceneConfig{{Name: "ScanPadProbe"}, target}}

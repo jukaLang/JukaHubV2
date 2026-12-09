@@ -6,6 +6,7 @@ package main
 // start skips PortMaster's files (pocketnative.go).
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,6 +92,87 @@ func TestPocketNativeLauncherSkipsPortMasterGates(t *testing.T) {
 	}
 	if !pocketNativeLauncher(moved) {
 		t.Fatal("a launcher moved into Ports was not recognised")
+	}
+}
+
+// pocketNativeRomWithID writes a dump whose header carries titleID at the
+// NCCH offset a build reads it from (264), in a file of any name.
+func pocketNativeRomWithID(t *testing.T, path string, titleID uint64) {
+	t.Helper()
+	data := make([]byte, 512)
+	binary.LittleEndian.PutUint64(data[264:], titleID)
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPocketNativeBuildForRomMatchesByTitleID(t *testing.T) {
+	root, game, _ := pocketNativeTestCard(t)
+	// The build's launcher hands its game's title ID to run.sh.
+	body := "#!/bin/bash\nexec \"$(dirname \"$0\")/pocket-native/run.sh\" 000400000011E000\n"
+	if err := os.WriteFile(game, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rom := filepath.Join(t.TempDir(), "Dump Copy.3ds")
+	pocketNativeRomWithID(t, rom, 0x000400000011E000)
+	ids := pocketNativeRomTitleIDs(rom)
+	if len(ids) != 2 || ids[0] != "000400000011E000" || ids[1] != "00E0110000000400" {
+		t.Fatalf("title IDs = %v, want the kit's spelling and the header bytes in file order", ids)
+	}
+	if got := pocketNativeBuildForRomIn(rom, []string{root}); got != game {
+		t.Fatalf("build for the dump = %q, want its Pocket Native launcher %q", got, game)
+	}
+}
+
+func TestPocketNativeBuildForRomFallsBackToTheName(t *testing.T) {
+	root, game, _ := pocketNativeTestCard(t)
+	// No readable header (a .cia, a short copy): the name decides, region
+	// tags and all.
+	rom := filepath.Join(t.TempDir(), "Pokémon Omega Ruby (Europe).3ds")
+	if err := os.WriteFile(rom, []byte("short"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := pocketNativeBuildForRomIn(rom, []string{root}); got != game {
+		t.Fatalf("build for %q = %q, want %q", filepath.Base(rom), got, game)
+	}
+	other := filepath.Join(t.TempDir(), "Mario Kart 7 (USA).3ds")
+	if err := os.WriteFile(other, []byte("short"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := pocketNativeBuildForRomIn(other, []string{root}); got != "" {
+		t.Fatalf("build for an unbuilt game = %q, want none", got)
+	}
+}
+
+func TestPocketNativePreparePlanSetsThePowerVRSurface(t *testing.T) {
+	_, game, plain := pocketNativeTestCard(t)
+	old := pocketNativeTrimui
+	defer func() { pocketNativeTrimui = old }()
+
+	pocketNativeTrimui = func() bool { return true }
+	plan := &portLaunchPlan{Env: []string{"PATH=/bin"}}
+	pocketNativePreparePlan(plan, game)
+	found := false
+	for _, kv := range plan.Env {
+		if kv == "ZAKURO_FBDEV_NULL_WINDOW=1" {
+			found = true
+		}
+	}
+	if !found || len(plan.Notes) != 1 {
+		t.Fatalf("TrimUI Pocket Native plan = env %v notes %v, want the PowerVR setting and its note", plan.Env, plan.Notes)
+	}
+	// Another port on the same handheld is untouched.
+	plan = &portLaunchPlan{Env: []string{"PATH=/bin"}}
+	pocketNativePreparePlan(plan, plain)
+	if len(plan.Env) != 1 || len(plan.Notes) != 0 {
+		t.Fatalf("ordinary port's plan changed: env %v notes %v", plan.Env, plan.Notes)
+	}
+	// Off a TrimUI the setting is not added.
+	pocketNativeTrimui = func() bool { return false }
+	plan = &portLaunchPlan{Env: []string{"PATH=/bin"}}
+	pocketNativePreparePlan(plan, game)
+	if len(plan.Env) != 1 || len(plan.Notes) != 0 {
+		t.Fatalf("non-TrimUI plan changed: env %v notes %v", plan.Env, plan.Notes)
 	}
 }
 

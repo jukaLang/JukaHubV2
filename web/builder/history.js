@@ -585,7 +585,10 @@ Object.defineProperty(globalThis, "MAX_UNDO", {
 
 const EXPORT_DROPDOWNS = [
   { btn: 'headerExportBtn', dd: 'headerExportDropdown' },
-  { btn: 'canvasExportBtn', dd: 'canvasExportDropdown' }
+  { btn: 'canvasExportBtn', dd: 'canvasExportDropdown' },
+  // The phone overflow menu shares the same open/close, outside-click and
+  // aria-expanded behaviour as the two Export menus.
+  { btn: 'mobileMoreBtn', dd: 'mobileMoreMenu' }
 ];
 
 // Keep the original global binding live for the other concerns and tests.

@@ -24,7 +24,7 @@ func TestHomeIdleFrameAllocations(t *testing.T) {
 		t.Skipf("go tool not found: %v", err)
 	}
 
-	runDir := t.TempDir()
+	runDir := tempRunDir(t)
 	bin := filepath.Join(runDir, "JukaHub-alloc-check")
 	if runtime.GOOS == "windows" {
 		bin += ".exe"

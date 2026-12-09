@@ -539,6 +539,14 @@ var emuSpeedCoreTables = map[string][]emuSpeedOpt{
 	azaharCoreName: {
 		// The recompiler, at every level that changes anything.
 		{Key: "citra_use_cpu_jit", Value: "enabled", Defaults: []string{"enabled"}, Always: true},
+		// The interpreter the core falls back to when its JIT cannot run here:
+		// "When the CPU JIT is disabled or unavailable, use the fast interpreter
+		// instead of the legacy interpreter" (the core's own words). A device
+		// whose executable-memory policy dynarmic cannot use would otherwise
+		// interpret the ARM11 in the slowest form there is. The core's own
+		// default, so a fresh options file gets it and a player who turned it
+		// off keeps that choice.
+		{Key: "citra_use_fastinterp", Value: "enabled", Defaults: []string{"enabled"}},
 		{Key: "citra_use_shader_jit", Value: "enabled", Defaults: []string{"enabled"}, Always: true},
 		{Key: "citra_use_hw_shader", Value: "enabled", Defaults: []string{"enabled"}, Always: true},
 		{Key: "citra_cpu_clock_percentage", Value: "75", Defaults: []string{"100"}, Fastest: true},
@@ -970,22 +978,28 @@ func emuSpeedPrepare(launcher string, game libraryGame) {
 	if appConfig == nil || !emuSpeedSupported() {
 		return
 	}
-	if ppssppIsManagedLauncher(launcher) {
+	// The script the firmware will really run. A CrossMix or stock launch
+	// script is a stub that names no emulator; the emulator, the core and
+	// RetroArch's config are the ones its loader script names, resolved here as
+	// dolphinSpeedPrepare does. Without this a launch handed the stub kept
+	// RetroArch's own settings, because nothing looked like a RetroArch start.
+	script := scriptForLaunch(launcher, game.Path)
+	if ppssppIsManagedLauncher(script) {
 		emuSpeedPPSSPPPrepare(game)
 		return
 	}
-	if !retroArchLauncher(launcher) || nextuiIsPakLauncher(launcher) || dolphinLauncherPlays(launcher, game.System) {
+	if !retroArchLauncher(script) || nextuiIsPakLauncher(script) || dolphinLauncherPlays(script, game.System) {
 		return // GameCube and Wii: dolphin_speed.go
 	}
 	level := emuSpeedLevelFor(appConfig, game.System)
 	if level == emuSpeedOwn {
 		return
 	}
-	targets := raScopeTargets(raLaunchCandidates(launcher, raTuneCandidates()))
+	targets := raLaunchTargets(script)
 	if len(targets) == 0 {
 		return
 	}
-	core := gameCoreFromLauncher(launcher, game.System)
+	core := gameCoreFromLauncher(script, game.System)
 	var set []string
 	if values := emuSpeedConfigValues(appConfig, game.System, level); len(values) > 0 {
 		applied := false
@@ -1010,6 +1024,28 @@ func emuSpeedPrepare(launcher string, game libraryGame) {
 			}
 			if floored {
 				set = append(set, "audio_latency ≥ "+strconv.Itoa(emuSpeedAudioFloorMs))
+			}
+			// RetroArch reads a core's override config after retroarch.cfg, so
+			// a run-ahead, rewind or threaded-video switch it holds is the one
+			// that counts; the level's value in retroarch.cfg would never be
+			// read. The keys it already has are written there too, through the
+			// same journal, as the GameCube and PS2 hooks do with their own.
+			if len(targets) > 0 {
+				if override := raCoreOverridePath(targets[0], core); override != "" {
+					if raw, err := os.ReadFile(override); err == nil {
+						var held []raScopeValue
+						for _, v := range values {
+							if _, has := raConfigGet(string(raw), v.Key); has {
+								held = append(held, v)
+							}
+						}
+						if len(held) > 0 {
+							if _, err := raScopeApply(override, held); err != nil {
+								logWarn("emulation", "emulator speed: cannot set RetroArch's settings in %s: %v", override, err)
+							}
+						}
+					}
+				}
 			}
 		}
 	}
@@ -1470,10 +1506,13 @@ func ps2CPUTradesPrepare(launcher string, game libraryGame) {
 			logWarn("emulation", "PS2 CPU underclock: preparing the launch failed: %v", r)
 		}
 	}()
-	if appConfig == nil || ps2SoC() == "" || !retroArchLauncher(launcher) || nextuiIsPakLauncher(launcher) {
+	// The script the firmware runs, not the stub it was handed (see
+	// emuSpeedPrepare): only the script names ARMSX2 and its options file.
+	script := scriptForLaunch(launcher, game.Path)
+	if appConfig == nil || ps2SoC() == "" || !retroArchLauncher(script) || nextuiIsPakLauncher(script) {
 		return
 	}
-	if !ps2LauncherPlays(launcher, game.System) {
+	if !ps2LauncherPlays(script, game.System) {
 		return
 	}
 	level := emuSpeedLevelFor(appConfig, ps2SystemName)
@@ -1507,7 +1546,7 @@ func ps2CPUTradesPrepare(launcher string, game libraryGame) {
 	if len(values) == 0 {
 		return
 	}
-	optPath := ps2OptionsPath(launcher, game.Path)
+	optPath := ps2OptionsPath(script, game.Path)
 	if optPath == "" {
 		logInfo("emulation", "PS2 CPU trades: no options file to set them in; ARMSX2's own settings this launch")
 		return

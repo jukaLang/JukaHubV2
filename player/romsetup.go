@@ -215,16 +215,20 @@ var romSystemExtensions = map[string]map[string]bool{
 
 	// Dolphin opens disc images in its own formats (RVZ, WIA, GCZ, CISO,
 	// WBFS), homebrew (.dol, .elf), WiiWare (.wad) and a multi-disc .m3u — not
-	// a .zip or .7z, which RetroArch does not unpack for it (dolphin.go).
-	"GameCube": {".iso": true, ".gcm": true, ".gcz": true, ".rvz": true, ".ciso": true, ".wia": true, ".tgc": true, ".dol": true, ".elf": true, ".m3u": true},
-	"Wii":      {".iso": true, ".wbfs": true, ".rvz": true, ".wia": true, ".gcz": true, ".ciso": true, ".wad": true, ".dol": true, ".elf": true, ".m3u": true},
+	// a .zip or .7z, which RetroArch does not unpack for it (dolphin.go). A
+	// packed game is still listed: the launch unpacks its one image into
+	// JukaHub's cache first and starts that image (rompacked.go).
+	"GameCube": {".iso": true, ".gcm": true, ".gcz": true, ".rvz": true, ".ciso": true, ".wia": true, ".tgc": true, ".dol": true, ".elf": true, ".m3u": true, ".zip": true, ".7z": true},
+	"Wii":      {".iso": true, ".wbfs": true, ".rvz": true, ".wia": true, ".gcz": true, ".ciso": true, ".wad": true, ".dol": true, ".elf": true, ".m3u": true, ".zip": true, ".7z": true},
 
 	// On the handheld, ARMSX2 (ps2.go) opens disc images (ISO, CHD, CSO, ZSO,
 	// a .cue with its tracks), homebrew (.elf) and a multi-disc .m3u. A .bin
 	// is left out: a CD game's .bin is a track its .cue lists, and a 4 MB .bin
 	// here is usually the BIOS, which the setup copies where the core reads
-	// it. A PC's PCSX2 keeps the general list (romListsFile).
-	"PlayStation 2": {".iso": true, ".chd": true, ".cso": true, ".zso": true, ".cue": true, ".m3u": true, ".elf": true},
+	// it. A PC's PCSX2 keeps the general list (romListsFile). A .zip or .7z
+	// holding one of those images is listed: the launch unpacks it into
+	// JukaHub's cache and starts the image (rompacked.go).
+	"PlayStation 2": {".iso": true, ".chd": true, ".cso": true, ".zso": true, ".cue": true, ".m3u": true, ".elf": true, ".zip": true, ".7z": true},
 
 	// A Godot game is its .pck; the .runtime, .gptk and .png beside it are
 	// the port's side files (godot.go).

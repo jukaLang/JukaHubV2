@@ -11,7 +11,11 @@ package main
 //     trophies, storage…) on a near-black page.
 //   - PS4 Style: near-black navy under a deep-blue glow. The Carousel becomes
 //     a shelf: small rounded tiles along the top-left, the focused one larger
-//     with its name beside it, a white focus ring.
+//     with a white focus ring, and an information strip under the row
+//     (themeplatformhome.go).
+//   - iOS Style and Android Style: the Carousel becomes a phone home screen,
+//     a paged app grid over a dock with page dots and a home indicator
+//     (themeplatformhome.go).
 //   - Switch 2 Style and Switch 2 Style Dark: the console's home screen
 //     (themeswitch.go) on flat light (or charcoal) grey. The Carousel becomes
 //     a strip of square tiles, recent games first, that the focus walks along
@@ -92,7 +96,9 @@ type themeConsoleSpec struct {
 // "PS5 Night" in the Colour tab never reshapes a card.
 var themeConsoleSpecs = map[string]themeConsoleSpec{
 	"convert-ps5":         {carousel: homeCarouselHub, radius: 10, ring: "#ffffff"},
-	"convert-ps4":         {carousel: homeCarouselShelf, radius: 14, ring: "#ffffff"},
+	"convert-ps4":         {carousel: homeCarouselPS4, radius: 10, ring: "#ffffff"},
+	"convert-ios":         {carousel: homeCarouselIOS, radius: 22, ring: "#007aff", ring2: "#5ac8fa"},
+	"convert-android":     {carousel: homeCarouselAndroid, radius: 32, ring: "#1a73e8", ring2: "#34a853"},
 	"convert-switch":      {carousel: homeCarouselSwitchHome, radius: 6, ring: "#00a3d9", ring2: "#3c64ff"},
 	"convert-switch-dark": {carousel: homeCarouselSwitchHome, radius: 6, ring: "#00c3e3", ring2: "#8ef0ff"},
 	"convert-xbox":        {radius: 8, ring: "#ffffff"},
@@ -114,8 +120,12 @@ func (s themeConsoleSpec) applyTo(p *ThemePreset) {
 // console names are accepted as aliases.
 func normalizeCarouselStyle(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
-	case homeCarouselShelf, "ps4":
-		return homeCarouselShelf
+	case homeCarouselShelf, homeCarouselPS4:
+		return homeCarouselPS4
+	case homeCarouselIOS, "apple", "iphone":
+		return homeCarouselIOS
+	case homeCarouselAndroid, "material", "pixel":
+		return homeCarouselAndroid
 	case homeCarouselStrip, "switch":
 		return homeCarouselStrip
 	case homeCarouselHub, "ps5", "welcome":
@@ -175,6 +185,7 @@ func applyThemeConsoleLook(p ThemePreset) {
 	homeStrip.first, homeStrip.placed, homeStrip.anim = 0, false, false
 	homeHub.placed, homeHub.anim = false, false
 	homeText.first, homeText.placed, homeText.anim = 0, false, false
+	homeMobile.page = 0
 }
 
 // homeFocusRingColor is the ring around a focused Home tile: the accent, or
@@ -263,6 +274,28 @@ func homeShelfGeom(o float64) (x, y, w, h float64) {
 	return x, homeShelfTop, size, size
 }
 
+// homePS4Geom is the PS4 row's rect in design units at offset o: the focused
+// tile big at the anchor and the small tiles right beside it. It is the shelf
+// without the title gap, because the console puts the selected tile's name in
+// the information strip under the row instead of beside it.
+func homePS4Geom(o float64) (x, y, w, h float64) {
+	size := homeShelfBig - (homeShelfBig-homeShelfSmall)*math.Min(math.Abs(o), 1)
+	switch {
+	case o >= 1:
+		x = homeShelfX + homeShelfBig + homeShelfGap + (o-1)*(homeShelfSmall+homeShelfGap)
+	case o >= 0:
+		x = homeShelfX + o*(homeShelfBig+homeShelfGap)
+	default:
+		x = homeShelfX + o*(homeShelfSmall+homeShelfGap)
+	}
+	return x, homeShelfTop, size, size
+}
+
+// homePS4ReachR is how far right of the focus the PS4 row draws. The shelf's
+// 4.7 leaves room for its title gap; with the name moved to the information
+// strip, two more small tiles fit before the row reaches the right margin.
+const homePS4ReachR = 5.7
+
 // carDesignRect scales a design-unit rect onto the canvas.
 func (h *HomeLayout) carDesignRect(x, y, w, hh float64) sdl.Rect {
 	sx := float64(h.Width) / float64(HomeBaseWidth)
@@ -284,6 +317,13 @@ func (h *HomeLayout) carStyleRect(i int, o float64) (sdl.Rect, bool) {
 			return sdl.Rect{}, false
 		}
 		return h.carDesignRect(homeShelfGeom(o)), true
+	case homeCarouselPS4:
+		if o < homeShelfReachL || o > homePS4ReachR {
+			return sdl.Rect{}, false
+		}
+		return h.carDesignRect(homePS4Geom(o)), true
+	case homeCarouselIOS, homeCarouselAndroid:
+		return h.mobileTileRect(i)
 	case homeCarouselStrip:
 		if homeConsoleLook.switchHome {
 			return h.switchRowRect(i)
@@ -310,8 +350,11 @@ func (h *HomeLayout) carStyleRect(i int, o float64) (sdl.Rect, bool) {
 // style is painted from (carBase): its focused card's.
 func homeCarBaseSize() (float64, float64) {
 	switch homeConsoleLook.carousel {
-	case homeCarouselShelf:
+	case homeCarouselShelf, homeCarouselPS4:
 		return homeShelfBig, homeShelfBig
+	case homeCarouselIOS, homeCarouselAndroid:
+		spec := homeMobileSpecFor(homeConsoleLook.carousel)
+		return spec.icon, spec.icon
 	case homeCarouselStrip:
 		return homeStripSize, homeStripSize
 	case homeCarouselHub:
@@ -326,6 +369,9 @@ func homeCarBaseSize() (float64, float64) {
 // place: the middle of the centred carousel and the shelf's anchor, or on the
 // strip simply the focused tile, wherever along the row it is.
 func (h *HomeLayout) carIsCentre(i int, o float64) bool {
+	if homeMobileStyle(homeConsoleLook.carousel) {
+		return i == h.dyn.carIdx
+	}
 	if homeConsoleLook.carousel == homeCarouselStrip {
 		return i == h.dyn.carIdx
 	}
@@ -339,11 +385,13 @@ func (h *HomeLayout) carIsCentre(i int, o float64) bool {
 func carVeil(o float64) uint8 {
 	a := math.Min(math.Abs(o), 1)
 	switch homeConsoleLook.carousel {
-	case homeCarouselShelf:
+	case homeCarouselShelf, homeCarouselPS4:
 		if o < 0 {
 			return uint8(230 * a)
 		}
 		return uint8(40 * a)
+	case homeCarouselIOS, homeCarouselAndroid:
+		return 0
 	case homeCarouselStrip:
 		return 0
 	}
@@ -387,8 +435,16 @@ func (h *HomeLayout) carDrawConsoleLabels(renderer *sdl.Renderer, fonts HomeFont
 	if style == homeCarouselCentred {
 		return false
 	}
+	if homeMobileStyle(style) {
+		// The phone styles draw their icons, labels and page dots themselves.
+		return true
+	}
 	if homeConsoleLook.switchHome && style == homeCarouselStrip {
 		return h.switchDrawTitle(renderer, fonts)
+	}
+	if style == homeCarouselPS4 {
+		h.ps4DrawInfo(renderer, fonts)
+		return true
 	}
 	i := h.dyn.carIdx
 	if i < 0 || i >= len(h.dyn.tiles) {
@@ -452,6 +508,9 @@ func drawThemeSketchFor(renderer *sdl.Renderer, p ThemePreset, x, y, w, h int32,
 	style := homeCarouselCentred
 	if normalizeHomeArrangement(p.Arrangement) == homeArrangementCarousel {
 		style = normalizeCarouselStyle(p.CarouselStyle)
+	}
+	if drawPlatformHomeSketch(renderer, style, x, y, w, h, ink, accent) {
+		return
 	}
 	if drawSwitchHomeSketch(renderer, p, style, x, y, w, h, ink, accent) {
 		return

@@ -21,6 +21,9 @@ func TestCastReceiverPictureFromPhone(t *testing.T) {
 		castReceiverDir = old
 		castReceiverReset()
 	}()
+	// A card another test left open would pass the rejected-POST check below
+	// for the wrong reason.
+	castReceiverReset()
 
 	var buf bytes.Buffer
 	pic := image.NewNRGBA(image.Rect(0, 0, 2, 2))

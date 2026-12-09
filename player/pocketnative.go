@@ -42,14 +42,31 @@ package main
 // audio and input hand-over, the heavy-game boost (xboxboost.go — on a 1 GB
 // device that is what a 3DS game's memory needs), the in-game menu, the log,
 // the diagnosis and the return to the library.
+//
+// Two TrimUI Smart Pro details sit on top of that (this file's end):
+//
+//   - The PowerVR GE8300's framebuffer driver takes no window for the screen
+//     and faults on the size a Mali driver takes, so on a TrimUI a Pocket
+//     Native start carries ZAKURO_FBDEV_NULL_WINDOW=1, which upstream added
+//     for exactly this chip: its engine then creates the fbdev surface with
+//     no window instead of offering the panel's size first.
+//   - Starting the game's own .3ds file in the library starts its Pocket
+//     Native build when one is on the card (pocketNativeBuildForRom): the
+//     match is the ROM header's title ID against the ID the build's launcher
+//     passes to run.sh, with the normalized game name as the fallback. The
+//     build is the fast route — the game's code is already ARM64 — so the
+//     shelf runs it instead of refusing the file.
 
 import (
+	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 const (
@@ -254,4 +271,122 @@ func pocketNativeLauncherHint(system string) string {
 		" (github.com/whovian64/pocket-native): its kit on a PC rebuilds your own game dump into a program for this " +
 		"chip, and the " + pocketNativeAppName + " folder it leaves in Ports shows up here once copied to the card. " +
 		azaharInstallHint()
+}
+
+// pocketNativeTrimui is IsTrimuiDevice behind a seam, for the plan test: the
+// PowerVR framebuffer setting below is TrimUI-only, and a development machine
+// is not one.
+var pocketNativeTrimui = IsTrimuiDevice
+
+// pocketNativePreparePlan gives a Pocket Native start on a TrimUI the one
+// setting its PowerVR driver needs: ZAKURO_FBDEV_NULL_WINDOW=1. Upstream's
+// fbdev path offers the panel's size as the EGL native window, which the
+// Smart Pro's PowerVR driver faults on; with the setting it creates the
+// surface with no window, as the driver wants. The setting is read only on
+// that fbdev path (the KMS path is tried first and falls through to fbdev
+// where there is no GBM, as on TrimUI's firmware), so it is harmless
+// anywhere else, and it is set only for a Pocket Native launcher on a
+// TrimUI, never for another port. Main thread or any: it reads the launcher.
+func pocketNativePreparePlan(plan *portLaunchPlan, path string) {
+	if plan == nil || !pocketNativeTrimui() || !pocketNativeLauncher(path) {
+		return
+	}
+	plan.Env = mergeGameProfileEnv(plan.Env, map[string]string{"ZAKURO_FBDEV_NULL_WINDOW": "1"})
+	plan.Notes = append(plan.Notes, "Pocket Native on this TrimUI's PowerVR screen: ZAKURO_FBDEV_NULL_WINDOW=1 (its fbdev driver takes no window for the screen)")
+}
+
+// pocketNativeRomTitleIDs are the ROM header's title ID in the two spellings
+// a build's launcher may carry: the ID as the kit formats it (%016X of the
+// little-endian value at offset 264) and the header bytes in file order, as
+// upstream's own 3ds.sh prints them with od. "" entries are dropped by the
+// caller. A file too short to hold the header, or unreadable, gives none.
+func pocketNativeRomTitleIDs(romPath string) []string {
+	f, err := os.Open(romPath)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	var raw [8]byte
+	if _, err := f.ReadAt(raw[:], 264); err != nil {
+		return nil
+	}
+	value := binary.LittleEndian.Uint64(raw[:])
+	return []string{
+		fmt.Sprintf("%016X", value),
+		strings.ToUpper(fmt.Sprintf("%x", raw)),
+	}
+}
+
+// pocketNativeNameKey reduces a game file or launcher name to the words a
+// match is made on: lower case, no extension, no "(region)" or "[tag]"
+// groups, punctuation gone. "Pokémon Omega Ruby (USA).3ds" and the build's
+// "Pokémon Omega Ruby.sh" give the same key.
+func pocketNativeNameKey(name string) string {
+	name = strings.TrimSpace(name)
+	if ext := filepath.Ext(name); ext != "" {
+		name = strings.TrimSuffix(name, ext)
+	}
+	var b strings.Builder
+	depth := 0
+	for _, r := range name {
+		switch {
+		case r == '(' || r == '[':
+			depth++
+		case r == ')' || r == ']':
+			if depth > 0 {
+				depth--
+			}
+		case depth == 0 && (unicode.IsLetter(r) || unicode.IsDigit(r)):
+			b.WriteRune(unicode.ToLower(r))
+		case depth == 0 && unicode.IsSpace(r):
+			b.WriteRune(' ')
+		}
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
+}
+
+// pocketNativeBuildForRomIn finds the Pocket Native build of romPath among
+// the launchers in roots, or "". The title ID decides first — the build's
+// launcher hands its game's ID to run.sh as its argument, and the ROM
+// header carries the same ID — because two dumps of one game share a name
+// part but never an ID with another game. A ROM whose header cannot be read
+// (a .cia, a truncated copy) falls back to the normalized name. A launcher
+// whose program folder is missing still matches: the caller names that
+// problem rather than starting it. Any goroutine: it reads the card.
+func pocketNativeBuildForRomIn(romPath string, roots []string) string {
+	rows := pocketNativeLaunchers(roots)
+	if len(rows) == 0 {
+		return ""
+	}
+	ids := pocketNativeRomTitleIDs(romPath)
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		for _, row := range rows {
+			data, err := os.ReadFile(row.Launch)
+			if err != nil || len(data) > 64<<10 {
+				continue
+			}
+			if strings.Contains(strings.ToUpper(string(data)), id) {
+				return row.Launch
+			}
+		}
+	}
+	key := pocketNativeNameKey(filepath.Base(romPath))
+	if key == "" {
+		return ""
+	}
+	for _, row := range rows {
+		if pocketNativeNameKey(row.Name) == key {
+			return row.Launch
+		}
+	}
+	return ""
+}
+
+// pocketNativeBuildForRom is pocketNativeBuildForRomIn over this card's
+// Ports roots, for a 3DS file the library is about to start.
+func pocketNativeBuildForRom(romPath string) string {
+	return pocketNativeBuildForRomIn(romPath, portRoots(portMasterSDRoot))
 }

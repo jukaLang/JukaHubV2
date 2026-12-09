@@ -1338,7 +1338,11 @@ func (l *webLayouter) paintContainerBoxes() {
 			if y2 := y + int32(h); y2 > span.maxY {
 				span.maxY = y2
 			}
-			if run.BoxWidth > span.width {
+			// A run's BoxWidth is the width of the block that laid it, not of
+			// this box. Only a run this box laid itself may lend its width;
+			// otherwise a card's surface took the width of a deep descendant
+			// laid at a wider measure and painted over its neighbour.
+			if id == run.Boxes[len(run.Boxes)-1] && run.BoxWidth > span.width {
 				span.width = run.BoxWidth
 			}
 		}
@@ -1462,7 +1466,19 @@ func (l *webLayouter) paintContainerBoxes() {
 		// box (applyBoxConstraints). Its runs' union is only as wide as its
 		// text: a padded card or sidebar lost its right padding that way, and
 		// its lines ran over its right edge.
-		if g, ok := l.layout.boxGeom[id]; ok && g.W > 0 {
+		// The recorded geometry is the used rect, but a record wider than the
+		// box's own max-width is not one: a container that owns no block only
+		// has measure passes behind it, and one of them ran at a wider row
+		// measure. CNN's hero card recorded 902 px against a 327 px max-width
+		// and painted over its neighbour; the descendant extent above is its
+		// real width.
+		usable := true
+		if maxW := info.style.MaxWidth; maxW > 0 {
+			if limit := int32(math.Round(maxW * scale)); limit > 0 && l.layout.boxGeom[id].W > limit {
+				usable = false
+			}
+		}
+		if g, ok := l.layout.boxGeom[id]; ok && g.W > 0 && usable {
 			x, w = g.X, g.W
 		}
 		h := span.maxY - span.minY + top + bottom
@@ -1854,7 +1870,7 @@ func (l *webLayouter) paintWebBoxEdges(info webBoxInfo, rect sdl.Rect, edges *[4
 	box.BorderSideStyleSet, box.BorderSideColor = style.BorderSideStyleSet, style.BorderSideColor
 	box.BorderSideHasColor = style.BorderSideHasColor
 	box.BorderColor, box.HasBorderColor = style.BorderColor, style.HasBorderColor
-	box.Outline, box.OutlineOffset = style.Outline, style.OutlineOffset
+	box.Outline, box.OutlineOffset, box.OutlineStyle = style.Outline, style.OutlineOffset, style.OutlineStyle
 	if style.HasGradient && style.Gradient != nil {
 		box.Gradient, box.HasGradient = *style.Gradient, true
 	}
@@ -3816,6 +3832,51 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 		// painting text past the right edge.
 		l.layoutBlocksFlat(webFlattenFlexItems(grouped), padX, contentW)
 		return
+	}
+
+	// A fixed-height row (a header bar, a shelf of cards in a capped container)
+	// keeps its single line: stacking it would turn a bar into a column, and the
+	// cards kept the width and height measured for the row, so stacked cards
+	// overlapped each other. Take the excess out of every item in proportion to
+	// its width instead, the way a browser shrinks `minmax(0,1fr)` tracks below
+	// their content minimum: the row ends at the page edge, and each item is
+	// laid out again at its narrowed width so its own text wraps. The reader has
+	// no horizontal scroll, so a row that ran past the page lost its last card
+	// off the screen.
+	if !tableRow && keepRow && totalW > contentW {
+		{
+			excess := totalW - contentW
+			for excess > 0 {
+				totalCap := int32(0)
+				for i := range widths {
+					if widths[i] > 1 {
+						totalCap += widths[i] - 1
+					}
+				}
+				if totalCap <= 0 {
+					break
+				}
+				moved := int32(0)
+				for i := range widths {
+					cap := widths[i] - 1
+					if cap <= 0 {
+						continue
+					}
+					cut := int32(math.Round(float64(excess-moved) * float64(cap) / float64(totalCap)))
+					cut = min(cut, cap)
+					widths[i] -= cut
+					moved += cut
+					if moved >= excess {
+						break
+					}
+				}
+				if moved <= 0 {
+					break
+				}
+				excess -= moved
+				totalW -= moved
+			}
+		}
 	}
 
 	// justify-content distributes the room the columns did not use.

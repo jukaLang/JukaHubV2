@@ -191,11 +191,23 @@ func TestRunInstalledCoreUpdatesReportsAnUnreachableIndex(t *testing.T) {
 	}
 }
 
-// TestCoreBackupsStayAtFive drives seven updates of the same core and counts
-// what is left beside it: the newest five builds, and nothing else.
+// TestCoreBackupsStayAtFiveAndKeepTheCardOriginal drives seven updates of the
+// same core and counts what is left beside it: the newest five builds, and the
+// build the card came with, which the prune never removes (it is the one known
+// to work here). The count used to depend on whether the writer had finished
+// recording that original when the prune ran — five one run, six the next — so
+// installCoreFile settles the history first and this test uses its own history
+// file. Seven builds end in six files: the original plus the newest five.
 func TestCoreBackupsStayAtFive(t *testing.T) {
 	withCoreInstallsAllowed(t, true)
 	coresDir, poolDir := installHistoryFixture(t, map[string]string{"mgba_libretro.so": "build 0"})
+	hist := filepath.Join(t.TempDir(), "core-history.json")
+	prevHistory := coreHistoryPathFn
+	coreHistoryPathFn = func() string { return hist }
+	t.Cleanup(func() {
+		coreHistoryFlush()
+		coreHistoryPathFn = prevHistory
+	})
 	for i := 1; i <= 7; i++ {
 		body := fmt.Sprintf("build %d", i)
 		archive := zestCoreZip(t, "mgba_libretro.so", body)
@@ -208,12 +220,28 @@ func TestCoreBackupsStayAtFive(t *testing.T) {
 		// directories are what matter here.
 	}
 
+	coreHistoryFlush()
 	backups, err := filepath.Glob(filepath.Join(coresDir, "mgba_libretro.so.jukahub-*.bak"))
 	if err != nil {
 		t.Fatalf("glob: %v", err)
 	}
-	if len(backups) != maxCoreBackups {
-		t.Fatalf("kept %d backups (%v), want %d", len(backups), backups, maxCoreBackups)
+	got := map[string]bool{}
+	for _, path := range backups {
+		if data, err := os.ReadFile(path); err == nil {
+			got[string(data)] = true
+		}
+	}
+	want := map[string]bool{"build 0": true} // the build the card came with
+	for i := 7 - maxCoreBackups; i <= 6; i++ {
+		want[fmt.Sprintf("build %d", i)] = true
+	}
+	if len(got) != len(want) {
+		t.Fatalf("kept %d backups %v, want the original and the newest %d: %v", len(got), backups, maxCoreBackups, want)
+	}
+	for body := range want {
+		if !got[body] {
+			t.Errorf("the %q backup is gone; it is the original or one of the newest %d", body, maxCoreBackups)
+		}
 	}
 	if data, err := os.ReadFile(filepath.Join(coresDir, "mgba_libretro.so")); err != nil || string(data) != "build 7" {
 		t.Fatalf("active core = %q, %v; want the last update", data, err)

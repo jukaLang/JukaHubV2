@@ -198,8 +198,8 @@ func TestSmartProResolvesTheLevelsTheTablesWereTunedAt(t *testing.T) {
 		},
 		{
 			system: "GameCube",
-			level:  dolphinSpeedExtreme,
-			tuned:  []string{"dolphin_early_presentation"},
+			level:  dolphinSpeedAggressive,
+			tuned:  []string{"dolphin_early_presentation", "dolphin_vi_skip", "dolphin_cpu_clock_rate"},
 		},
 		{
 			system: emu3DSSystem,
@@ -340,8 +340,8 @@ func TestSmartProLaunchLeavesTheTunedOptionsOnDisk(t *testing.T) {
 		smartProSeed(t, ps2Opt, speedTestOptionText(t, "armsx2_"), nil)
 		smartProSeed(t, dsOpt, speedTestOptionText(t, "citra_"), nil)
 		ps2Pre, dsPre := raScopeRead(t, ps2Opt), raScopeRead(t, dsOpt)
-		if level := emuSpeedLevelFor(appConfig, "GameCube"); level != dolphinSpeedExtreme {
-			t.Fatalf("Auto picked %q for the GameCube on a Smart Pro, want Extreme", level)
+		if level := emuSpeedLevelFor(appConfig, "GameCube"); level != dolphinSpeedAggressive {
+			t.Fatalf("Auto picked %q for the GameCube on a Smart Pro, want Aggressive", level)
 		}
 		game := libraryGame{Title: "A GameCube game", System: "GameCube", Path: filepath.Join(dir, "game.iso")}
 
@@ -351,12 +351,12 @@ func TestSmartProLaunchLeavesTheTunedOptionsOnDisk(t *testing.T) {
 			t.Fatalf("the launch writes %q, but RetroArch reads Dolphin's options from %q", got, gcOpt)
 		}
 		text := raScopeRead(t, gcOpt)
-		rows := smartProDolphinRows(dolphinSpeedTable(dolphinSpeedExtreme))
+		rows := smartProDolphinRows(dolphinSpeedTable(dolphinSpeedAggressive))
 		smartProCheckTuned(t, text, rows)
 		smartProCheckUntouched(t, seed, text, rows, nil)
 		for key, want := range map[string]string{
 			"dolphin_early_presentation": "enabled",
-			"dolphin_vi_skip":            "disabled",
+			"dolphin_vi_skip":            "enabled",
 			"dolphin_cpu_core":           "4",
 			"dolphin_renderer":           "Hardware",
 			"dolphin_widescreen_hack":    "enabled", // the player's, untouched

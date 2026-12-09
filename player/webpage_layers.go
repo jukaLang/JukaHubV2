@@ -144,7 +144,19 @@ const (
 	webBlendNormal = iota
 	webBlendMultiply
 	webBlendScreen
+	webBlendOverlay
+	webBlendDarken
+	webBlendLighten
+	webBlendColorDodge
+	webBlendColorBurn
+	webBlendHardLight
+	webBlendSoftLight
 	webBlendDifference
+	webBlendExclusion
+	webBlendHue
+	webBlendSaturation
+	webBlendColor
+	webBlendLuminosity
 )
 
 // webBlendSuppressed is set while a layer is painted into its own surface for a
@@ -1034,15 +1046,14 @@ func (p *webParser) wantsGroupLayer(style *webStyle, kind string, depth int) boo
 
 	}
 
-	// Grouping needs the page's own surface behind it: a translucent group is
-	// faded element by element here, and a blended one takes the page's ink as
-	// its backdrop. Both keep their cuts (webFadeColor, the blend pass) —
-	// unless the element also carries a rotation or scale, which has to be
-	// composited on a surface anyway; that surface then fades as one group
-	// with its transform (drawWebAffineLayer), the way CSS paints it.
-	if style.HasOpacity && style.Opacity < 1 && !(style.HasTransform2D && webMatrixLinear(style.Transform2D)) {
-		return false
-	}
+	// An element with opacity < 1 is now a compositing group: its background,
+	// border, text and whole subtree paint at full opacity into one offscreen
+	// surface, which is then composited once with the element's alpha (the way
+	// CSS/Chrome paint an opacity group). Previously it was faded element by
+	// element, which double-fades overlapping descendants. A transform already
+	// forced a surface, so an opacity+transform element reuses that path.
+	// (No early return here: opacity alone qualifies, provided the other
+	// conditions below hold.)
 
 	if style.BlendMode != 0 {
 
@@ -3231,7 +3242,7 @@ func (l *webLayouter) layerClip(boxes []int, anchor int, anchorRect sdl.Rect) (s
 
 		box, ok := l.doc.Boxes[id]
 
-		if !ok || (box.style.OverflowX == 0 && box.style.OverflowY == 0) {
+		if !ok || (box.style.OverflowX == 0 && box.style.OverflowY == 0 && !box.style.ContainPaint) {
 
 			continue
 
@@ -3251,13 +3262,13 @@ func (l *webLayouter) layerClip(boxes []int, anchor int, anchorRect sdl.Rect) (s
 
 		}
 
-		if box.style.OverflowX != 0 {
+		if box.style.OverflowX != 0 || box.style.ContainPaint {
 
 			left, right = max(left, rect.X), min(right, rect.X+rect.W)
 
 		}
 
-		if box.style.OverflowY != 0 {
+		if box.style.OverflowY != 0 || box.style.ContainPaint {
 
 			top, bottom = max(top, rect.Y), min(bottom, rect.Y+rect.H)
 
@@ -5023,6 +5034,14 @@ func drawWebFloatLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout
 
 	}
 
+	// CSS `backdrop-filter` filters the pixels behind this element's box
+	// before the element paints, the way a browser does. It runs on the
+	// current render target (the page, or an ancestor group surface), so an
+	// element painted inside a group filters that group's ink.
+	if bf := webFloatBackdropFilter(doc, f); bf != "" && bf != "none" {
+		webApplyBackdropFilter(r, sdl.Rect{X: rect.X + f.X, Y: top, W: f.W, H: h}, bf)
+	}
+
 	// An isolating group with a blended descendant paints into a surface of its
 	// own first (webLiftGroupBackgrounds put the element's own background in
 	// it), so its descendants blend with the group's ink and not with the page.
@@ -5355,6 +5374,14 @@ func drawWebGroupSurface(r *sdl.Renderer, config *Config, doc *webDocument, layo
 	renderWithClip(r, view.X, view.Y, view.W, view.H, func(rr *sdl.Renderer) {
 		drawWebLayer(rr, config, doc, layout, view, &local, 0, false)
 	})
+	// CSS `filter` applies to the whole group surface, as opacity does.
+	if fi := webFloatFilter(doc, f); fi != "" {
+		webApplyFilterToTexture(r, tex, w, h, fi)
+	}
+	// CSS `clip-path` clips the whole group surface.
+	if cp := webFloatClipPath(doc, f); cp != "" {
+		webApplyClipPathToTexture(r, tex, w, h, cp)
+	}
 	_ = r.SetRenderTarget(prev)
 	if hadClip {
 		_ = r.SetClipRect(&clip)
@@ -5444,11 +5471,33 @@ func drawWebLayerGroup(r *sdl.Renderer, config *Config, doc *webDocument, layout
 				child.Clip.X -= f.X + x0
 				child.Clip.Y -= f.Y + y0
 			}
+			// CSS `backdrop-filter` on a child painted inside this opacity group
+			// filters the pixels already in the group target behind that child
+			// (the group's own background and any sibling painted before it),
+			// before the child paints, as it does on the page.
+			if bf := webFloatBackdropFilter(doc, &child); bf != "" && bf != "none" {
+				ch := child.H
+				if ch <= 0 {
+					ch = int32(len(child.Rows)) * layout.RowH
+				}
+				if ch <= 0 {
+					ch = 1
+				}
+				webApplyBackdropFilter(rr, sdl.Rect{X: child.X, Y: c.Y - f.Y - y0, W: child.W, H: ch}, bf)
+			}
 			restore := webClipPaint(rr, view, child.Clip, child.HasClip, 0, 0)
 			drawWebLayer(rr, config, doc, layout, view, &child, c.Y-f.Y-y0, false)
 			restore()
 		}
 	})
+	// CSS `filter` applies to the whole group surface, as opacity does.
+	if fi := webFloatFilter(doc, f); fi != "" {
+		webApplyFilterToTexture(r, tex, w, h, fi)
+	}
+	// CSS `clip-path` clips the whole group surface.
+	if cp := webFloatClipPath(doc, f); cp != "" {
+		webApplyClipPathToTexture(r, tex, w, h, cp)
+	}
 	// The screen gets the renderer back whatever happened while it painted.
 	_ = r.SetRenderTarget(prev)
 	if hadClip {
@@ -5812,6 +5861,35 @@ func webLayerRootBox(doc *webDocument, f *webFloat) int {
 		}
 	}
 	return f.Root
+}
+
+// webFloatJoinsGroup reports whether a float inside an opacity group can be
+// painted by the group's own child pass: flat, in the group surface's
+// coordinates. A float that carries a rotation, scale or skew, a mix-blend-mode
+// or a group surface of its own (a filter, a clip-path) is drawn by its own
+// float pass at its page place, through its composed ancestor matrices, and
+// collecting it into the group painted it flat and lost that matrix (a rotated
+// badge inside a translucent card landed unturned). A float that is an opacity
+// group itself composites at its own alpha, as it did before groups nested.
+func webFloatJoinsGroup(doc *webDocument, layout *webLayout, f *webFloat) bool {
+	if f == nil || f.HasGroupSurface {
+		return false
+	}
+	// A float whose own element is the translucent one is the group itself and
+	// composites at its own alpha. HasGroupOpacity is no test here: the group
+	// pass sets it on a child too, from the Root the child adopted.
+	if box := webLayerRootBox(doc, f); doc != nil && box != 0 {
+		if b, ok := doc.Boxes[box]; ok && b.group == 0 && b.style.HasOpacity && b.style.Opacity < 0.999 {
+			return false
+		}
+	}
+	if webLayerBlend(doc, f) != webBlendNormal {
+		return false
+	}
+	if _, ok := webLayerMatrix(doc, layout, f); ok {
+		return false
+	}
+	return true
 }
 
 // webLayerTransformStyle is the computed style of the element a layer is made
@@ -6258,6 +6336,57 @@ func webLayerSurfacePad(doc *webDocument, layout *webLayout, f *webFloat, w, h i
 // webLayerBlend returns the mix-blend-mode the layer made from f asks for, read
 // the way webLayerMatrix reads the transform: from the float's own layer, and
 // from the box it was laid out from when the float is a copy.
+func webFloatFilter(doc *webDocument, f *webFloat) string {
+	if doc == nil || f == nil {
+		return ""
+	}
+	if f.Layer > 0 && f.Layer <= len(doc.Layers) {
+		if fi := doc.Layers[f.Layer-1].style.Filter; fi != "" {
+			return fi
+		}
+	}
+	if f.Root != 0 {
+		if box, ok := doc.Boxes[f.Root]; ok && box.style.Filter != "" {
+			return box.style.Filter
+		}
+	}
+	return ""
+}
+
+func webFloatClipPath(doc *webDocument, f *webFloat) string {
+	if doc == nil || f == nil {
+		return ""
+	}
+	if f.Layer > 0 && f.Layer <= len(doc.Layers) {
+		if cp := doc.Layers[f.Layer-1].style.ClipPath; cp != "" {
+			return cp
+		}
+	}
+	if f.Root != 0 {
+		if box, ok := doc.Boxes[f.Root]; ok && box.style.ClipPath != "" {
+			return box.style.ClipPath
+		}
+	}
+	return ""
+}
+
+func webFloatBackdropFilter(doc *webDocument, f *webFloat) string {
+	if doc == nil || f == nil {
+		return ""
+	}
+	if f.Layer > 0 && f.Layer <= len(doc.Layers) {
+		if bf := doc.Layers[f.Layer-1].style.BackdropFilter; bf != "" {
+			return bf
+		}
+	}
+	if f.Root != 0 {
+		if box, ok := doc.Boxes[f.Root]; ok && box.style.BackdropFilter != "" {
+			return box.style.BackdropFilter
+		}
+	}
+	return ""
+}
+
 func webLayerBlend(doc *webDocument, f *webFloat) int {
 	if doc == nil || f == nil {
 		return webBlendNormal
@@ -6285,8 +6414,24 @@ func webBlendChannel(mode int, cb, cs float64) float64 {
 		return cb * cs
 	case webBlendScreen:
 		return cb + cs - cb*cs
+	case webBlendOverlay:
+		return webOverlayChannel(cs, cb)
+	case webBlendDarken:
+		return webMin(cs, cb)
+	case webBlendLighten:
+		return webMax(cs, cb)
+	case webBlendColorDodge:
+		return webColorDodge(cs, cb)
+	case webBlendColorBurn:
+		return webColorBurn(cs, cb)
+	case webBlendHardLight:
+		return webOverlayChannel(cb, cs)
+	case webBlendSoftLight:
+		return webSoftLight(cs, cb)
 	case webBlendDifference:
 		return math.Abs(cb - cs)
+	case webBlendExclusion:
+		return cs + cb - 2*cs*cb
 	}
 	return cs
 }
@@ -6316,11 +6461,34 @@ func webBlendPixels(dst, src []byte, mode int, opacity float64) {
 			continue
 		}
 		ab := float64(dst[i+3]) / 255
+		// source channels (B,G,R)
+		cs := [3]float64{float64(src[i]) / 255, float64(src[i+1]) / 255, float64(src[i+2]) / 255}
+		cb := [3]float64{float64(dst[i]) / 255, float64(dst[i+1]) / 255, float64(dst[i+2]) / 255}
+		var b [3]float64
+		switch mode {
+		case webBlendHue:
+			b[0], b[1], b[2] = webHueBlend(cs[2], cs[1], cs[0], cb[2], cb[1], cb[0])
+			// webHueBlend returns r,g,b; reorder below
+		case webBlendSaturation:
+			b[0], b[1], b[2] = webSaturationBlend(cs[2], cs[1], cs[0], cb[2], cb[1], cb[0])
+		case webBlendColor:
+			b[0], b[1], b[2] = webColorBlend(cs[2], cs[1], cs[0], cb[2], cb[1], cb[0])
+		case webBlendLuminosity:
+			b[0], b[1], b[2] = webLuminosityBlend(cs[2], cs[1], cs[0], cb[2], cb[1], cb[0])
+		default:
+			for c := 0; c < 3; c++ {
+				b[c] = webBlendChannel(mode, cb[c], cs[c])
+			}
+		}
+		// HSL helpers return r,g,b order; store into b as r,g,b then map to B,G,R.
+		if mode == webBlendHue || mode == webBlendSaturation || mode == webBlendColor || mode == webBlendLuminosity {
+			// b currently holds r,g,b in b[0],b[1],b[2]? We assigned b[0],b[1],b[2] from helper's r,g,b.
+			// Need map r,g,b -> B,G,R: dst[i]=B, dst[i+1]=G, dst[i+2]=R.
+			rr, gg, bb := b[0], b[1], b[2]
+			b[2], b[1], b[0] = rr, gg, bb
+		}
 		for c := 0; c < 3; c++ {
-			cs := float64(src[i+c]) / 255
-			cb := float64(dst[i+c]) / 255
-			b := webBlendChannel(mode, cb, cs)
-			co := as*((1-ab)*cs+ab*b) + (1-as)*ab*cb
+			co := as*((1-ab)*cs[c]+ab*b[c]) + (1-as)*ab*cb[c]
 			dst[i+c] = webClampChannel(co)
 		}
 		ao := as + ab*(1-as)
@@ -6384,6 +6552,14 @@ func webBlendLayerPaint(r *sdl.Renderer, config *Config, doc *webDocument, layou
 		drawWebLayer(rr, config, doc, layout, view, &local, 0, false)
 	})
 	webBlendSuppressed = false
+	// CSS `filter` applies to the blended layer's own surface.
+	if fi := webFloatFilter(doc, f); fi != "" {
+		webApplyFilterToTexture(r, tex, w, h, fi)
+	}
+	// CSS `clip-path` clips the blended layer's own surface.
+	if cp := webFloatClipPath(doc, f); cp != "" {
+		webApplyClipPathToTexture(r, tex, w, h, cp)
+	}
 	if r.SetRenderTarget(prev) != nil {
 		_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 		return false
@@ -6508,6 +6684,20 @@ func drawWebAffineLayer(r *sdl.Renderer, config *Config, doc *webDocument, layou
 			return true
 		}
 		alpha = uint8(math.Round(255 * f.GroupOpacity))
+	}
+	// CSS `filter` applies to the whole transformed surface.
+	if fi := webFloatFilter(doc, f); fi != "" {
+		prev := r.GetRenderTarget()
+		_ = r.SetRenderTarget(surf.tex)
+		webApplyFilterToTexture(r, surf.tex, surf.w, surf.h, fi)
+		_ = r.SetRenderTarget(prev)
+	}
+	// CSS `clip-path` clips the whole transformed surface.
+	if cp := webFloatClipPath(doc, f); cp != "" {
+		prev := r.GetRenderTarget()
+		_ = r.SetRenderTarget(surf.tex)
+		webApplyClipPathToTexture(r, surf.tex, surf.w, surf.h, cp)
+		_ = r.SetRenderTarget(prev)
 	}
 	restore := webClipPaint(r, rect, f.Clip, f.HasClip, rect.X, rect.Y-offset)
 	defer restore()

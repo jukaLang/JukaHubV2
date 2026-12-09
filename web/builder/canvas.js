@@ -390,8 +390,12 @@ globalThis.enterPreviewMode = function enterPreviewMode() {
   if (autoSaveTimer) clearTimeout(autoSaveTimer);
   persistAutoSave();
 
-  showToast('Preview mode — click the scene menu, arrow keys, or Esc to exit', 'info');
-  announce('Preview mode. Variables are resolved like the player. Press Escape to return to the editor.\nTip: the button turns into “Exit preview” while preview is active — click it to leave.');
+  // A phone has no arrow keys or Esc; name the control that is on screen.
+  const touchPreview = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  showToast(touchPreview
+    ? 'Preview mode — use Back to editor to exit'
+    : 'Preview mode — click the scene menu, arrow keys, or Esc to exit', 'info');
+  announce('Preview mode. Variables are resolved like the player. Press Escape on a keyboard, or use the Back to editor button, to leave.');
 };
 globalThis.onPreviewToggleButton = function onPreviewToggleButton() {
   if (previewMode) {

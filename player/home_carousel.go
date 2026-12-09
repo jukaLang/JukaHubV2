@@ -17,7 +17,8 @@ package main
 // A console-look theme reshapes the row (themeconsole.go): the PS4 shelf and
 // the Switch strip place, veil and label the cards their own way through
 // carStyleRect, carIsCentre, carVeil and carDrawConsoleLabels; PS5 Style's
-// welcome hub draws the whole body itself (themeps5hub.go).
+// welcome hub draws the whole body itself (themeps5hub.go). The phone
+// launchers and the PS4 information strip live in themeplatformhome.go.
 
 import (
 	"math"
@@ -103,7 +104,7 @@ func (h *HomeLayout) carBase(r sdl.Rect) sdl.Rect {
 // welcome hub's row (themeps5hub.go) does not turn round.
 func (h *HomeLayout) carOffset(i int) float64 {
 	switch homeConsoleLook.carousel {
-	case homeCarouselShelf:
+	case homeCarouselShelf, homeCarouselPS4:
 		return homeShelfOffset(float64(i)-h.dyn.carPos, len(h.dyn.tiles))
 	case homeCarouselHub:
 		return float64(i) - homeHub.pos
@@ -115,6 +116,9 @@ func (h *HomeLayout) carOffset(i int) float64 {
 
 // carSettled reports whether the row has stopped on the focused card.
 func (h *HomeLayout) carSettled() bool {
+	if homeMobileStyle(homeConsoleLook.carousel) {
+		return true
+	}
 	if homeRetroStyle(homeConsoleLook.carousel) {
 		return true
 	}
@@ -205,6 +209,15 @@ func (h *HomeLayout) carRender(renderer *sdl.Renderer, fonts HomeFonts, data Hom
 	if homeRetroStyle(homeConsoleLook.carousel) {
 		h.retroRender(renderer, fonts, data, focused)
 		return
+	}
+	if homeMobileStyle(homeConsoleLook.carousel) {
+		// iOS and Android: the paged app grid and dock (themeplatformhome.go).
+		h.mobileRender(renderer, fonts, data, focused, lift)
+		return
+	}
+	if homeConsoleLook.carousel == homeCarouselPS4 {
+		// The PS4 shelf's own bloom and information strip.
+		h.ps4Backdrop(renderer)
 	}
 	if n == 0 {
 		return

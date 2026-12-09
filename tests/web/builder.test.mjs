@@ -187,6 +187,7 @@ test('the builder is installable offline with a versioned service worker', () =>
   // graph out opened the builder offline to an empty page.
   const precached = new Set([...worker.matchAll(/'\.\/([^']+)'/g)].map(m => m[1]));
   assert.ok(precached.has('index.html'));
+  assert.ok(precached.has('normalize.css'), 'the vendored reset is not precached');
   assert.ok(precached.has('fonts/inter.css'), 'the stylesheet carrying the font face is not precached');
   const html = read('index.html');
   const scripts = [...html.matchAll(/<script[^>]*\bsrc="([^"]+)"/g)].map(m => m[1]);
@@ -382,6 +383,170 @@ test('youtube trigger options are visible, prefilled and round-trip to triggerTa
   assert.equal(exported.triggerValue, 'search_results');
 
   [search, play].forEach(el => el.remove());
+});
+
+test('a change_scene:Target trigger shows its scene and keeps the shorthand in step', () => {
+  const { window } = dom;
+  const doc = window.document;
+
+  const link = doc.createElement('button');
+  link.className = 'element';
+  link.setAttribute('data-type', 'button');
+  link.setAttribute('data-trigger', 'change_scene:Tube');
+  doc.body.appendChild(link);
+  window.showElementProperties(link);
+
+  const kind = doc.getElementById('triggerSelector');
+  const target = doc.getElementById('sceneChangeSelector');
+  assert.equal(kind.value, 'change_scene', 'the shorthand selects the Change Scene option');
+  assert.equal(target.style.display, 'block', 'the target scene selector is shown');
+
+  // The test document may not ship a Tube scene; use a real option and check
+  // the target survives a reopen. Option 0 is the "Choose a scene" placeholder.
+  const option = [...target.options].find(o => o.value === 'Tube') || [...target.options].find(o => o.value);
+  if (option) {
+    link.setAttribute('data-trigger', `change_scene:${option.value}`);
+    window.showElementProperties(link);
+    assert.equal(kind.value, 'change_scene');
+    assert.equal(target.value, option.value, 'the target is read from the shorthand');
+
+    const next = [...target.options].find(o => o.value && o.value !== option.value);
+    if (next) {
+      target.value = next.value;
+      target.onchange();
+      assert.equal(link.getAttribute('data-scene-change'), next.value);
+      assert.equal(link.getAttribute('data-trigger'), `change_scene:${next.value}`);
+
+      // Exit then Change Scene must not drop the target that was shown.
+      kind.value = 'exit';
+      kind.onchange();
+      kind.value = 'change_scene';
+      kind.onchange();
+      assert.equal(link.getAttribute('data-scene-change'), next.value, 'the target survives the trigger change');
+      assert.equal(window.elementToConfig(link).sceneChange, next.value, 'the export keeps the target');
+    }
+  }
+
+  // A Change Scene with no target is a visible choice, not a blank select.
+  const empty = doc.createElement('button');
+  empty.className = 'element';
+  empty.setAttribute('data-type', 'button');
+  empty.setAttribute('data-trigger', 'change_scene');
+  doc.body.appendChild(empty);
+  window.showElementProperties(empty);
+  assert.equal(kind.value, 'change_scene');
+  assert.equal(target.value, '');
+  assert.equal(target.selectedOptions[0].textContent, 'Choose a scene', 'the target field shows a choice');
+  assert.equal(target.style.display, 'block', 'the target field stays visible');
+  empty.remove();
+  link.remove();
+});
+
+test('supported and imported triggers never leave the Inspector dropdown blank', () => {
+  const { window } = dom;
+  const doc = window.document;
+  const select = doc.getElementById('triggerSelector');
+  const values = [...select.options].map(o => o.value);
+  ['youtube_smart', 'play_video', 'play_image'].forEach(v => assert.ok(values.includes(v), `${v} is offered`));
+
+  const smart = doc.createElement('button');
+  smart.className = 'element';
+  smart.setAttribute('data-type', 'button');
+  smart.setAttribute('data-trigger', 'youtube_smart');
+  smart.setAttribute('data-trigger-target', 'yt-dlp ytsearch20:$search_query');
+  doc.body.appendChild(smart);
+  window.showElementProperties(smart);
+  assert.equal(select.value, 'youtube_smart');
+  assert.equal(doc.getElementById('ytSearchCommand').style.display, 'block', 'smart search uses the search fields');
+
+  const imported = doc.createElement('button');
+  imported.className = 'element';
+  imported.setAttribute('data-type', 'button');
+  imported.setAttribute('data-trigger', 'legacy_trigger');
+  doc.body.appendChild(imported);
+  window.showElementProperties(imported);
+  assert.equal(select.value, 'legacy_trigger', 'an imported value stays selected');
+  assert.ok([...select.options].some(o => o.value === 'legacy_trigger'), 'the imported value is visible in the list');
+
+  // Changing the dropdown to None goes through the same sync as opening the
+  // element: the fallback leaves the list and the element stores None.
+  select.value = '';
+  select.onchange();
+  assert.equal(imported.getAttribute('data-trigger'), '', 'the change path stores None');
+  assert.equal([...select.options].some(o => o.value === 'legacy_trigger'), false, 'the change path drops the imported option');
+  // The dropdown change really did store None on that element. Restore the
+  // imported value it would still carry in an imported design, then reopen it.
+  imported.setAttribute('data-trigger', 'legacy_trigger');
+  window.showElementProperties(imported);
+  assert.equal(select.value, 'legacy_trigger');
+  assert.ok([...select.options].some(o => o.value === 'legacy_trigger'), 'reopening restores the imported option');
+
+  // The fallback belongs to that element; the next element with a listed
+  // trigger must not inherit it.
+  const exit = doc.createElement('button');
+  exit.className = 'element';
+  exit.setAttribute('data-type', 'button');
+  exit.setAttribute('data-trigger', 'exit');
+  doc.body.appendChild(exit);
+  window.showElementProperties(exit);
+  assert.equal(select.value, 'exit');
+  assert.equal([...select.options].some(o => o.value === 'legacy_trigger'), false, 'the imported option does not leak');
+
+  // Imported -> None -> imported: None must not keep the fallback, and coming
+  // back must show it again for the element that carries it.
+  const none = doc.createElement('button');
+  none.className = 'element';
+  none.setAttribute('data-type', 'button');
+  doc.body.appendChild(none);
+  window.showElementProperties(none);
+  assert.equal(select.value, '', 'None is selected');
+  assert.equal([...select.options].some(o => o.value === 'legacy_trigger'), false, 'None drops the imported option');
+  window.showElementProperties(imported);
+  assert.equal(select.value, 'legacy_trigger');
+  assert.ok([...select.options].some(o => o.value === 'legacy_trigger'), 'coming back restores the imported option');
+
+  window.showElementProperties(none);
+  [smart, imported, exit, none].forEach(el => el.remove());
+});
+
+test('every conditional trigger field has a visible label and renders from one path', () => {
+  const { window } = dom;
+  const doc = window.document;
+  // Read the page's own map: a second copy here could drift from the one the
+  // panel actually renders.
+  const groups = window.eval('TRIGGER_FIELDS');
+
+  Object.entries(groups).forEach(([kind, fields]) => {
+    const el = doc.createElement('button');
+    el.className = 'element';
+    el.setAttribute('data-type', 'button');
+    el.setAttribute('data-trigger', kind);
+    doc.body.appendChild(el);
+    window.showElementProperties(el);
+
+    fields.forEach((name) => {
+      const field = doc.getElementById(name);
+      const label = doc.querySelector(`label[data-trigger-field="${name}"]`);
+      assert.ok(label, `${kind}: ${name} has a label`);
+      assert.equal(label.getAttribute('for'), name, `${kind}: the label points at ${name}`);
+      assert.ok(label.textContent.trim(), `${kind}: the label has text`);
+      assert.equal(label.style.display, 'block', `${kind}: ${name} label is shown`);
+      assert.equal(field.style.display, 'block', `${kind}: ${name} field is shown`);
+    });
+
+    const none = doc.createElement('button');
+    none.className = 'element';
+    none.setAttribute('data-type', 'button');
+    doc.body.appendChild(none);
+    window.showElementProperties(none);
+    fields.forEach((name) => {
+      assert.equal(doc.getElementById(name).style.display, 'none', `${name} hides for None`);
+      assert.equal(doc.querySelector(`label[data-trigger-field="${name}"]`).style.display, 'none', `${name} label hides for None`);
+    });
+
+    el.remove();
+    none.remove();
+  });
 });
 
 test('typed setting fallback reads the real camelCase key, not a lowercased one', () => {
@@ -663,6 +828,38 @@ test('preview never writes resolved $variables back into the design', async () =
   const texts = window.eval('buildEditorConfig().scenes.find(s => s.name === currentScene).elements.map(e => e.text)');
   assert.ok(texts.includes('$greeting'), 'the design keeps the reference: ' + JSON.stringify(texts));
   assert.ok(!texts.includes('Hello'), 'the resolved value never reaches the export');
+});
+
+// A phone has no arrow keys or Esc, but the preview bar always has a Back to
+// editor button. The toast used to tell a touch user to press keys that are not
+// on the device.
+test('preview tells a touch user how to leave without naming keyboard keys', () => {
+  const { window } = dom;
+  const originalMedia = window.matchMedia;
+  const originalToast = window.showToast;
+  const original = window.eval('captureWorkspace("preview-toast-test")');
+  const messages = [];
+  try {
+    window.showToast = message => messages.push(message);
+    window.matchMedia = query => ({ matches: /pointer:\s*coarse/.test(query), addEventListener() {}, removeEventListener() {} });
+    window.eval('enterPreviewMode()');
+    const touchToast = messages.find(message => message.includes('Preview mode')) || '';
+    assert.match(touchToast, /Back to editor/, 'the toast names the on-screen control');
+    assert.doesNotMatch(touchToast, /arrow keys|Esc/, 'the toast names no keyboard key');
+    window.eval('exitPreviewMode()');
+
+    messages.length = 0;
+    window.matchMedia = query => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    window.eval('enterPreviewMode()');
+    const desktopToast = messages.find(message => message.includes('Preview mode')) || '';
+    assert.match(desktopToast, /arrow keys/, 'a keyboard still gets the key hints');
+    assert.match(desktopToast, /Esc/);
+  } finally {
+    window.showToast = originalToast;
+    window.matchMedia = originalMedia;
+    if (window.eval('previewMode')) window.exitPreviewMode();
+    window.restoreSnapshot(original);
+  }
 });
 
 test('one Undo after Clear All brings the whole project back', async () => {

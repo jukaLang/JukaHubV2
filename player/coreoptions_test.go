@@ -173,7 +173,7 @@ func appCoreWrites() []coreWrite {
 	}
 	// GameCube speed levels carry their own table (Dolphin's VI Skip, GPU and
 	// disc trades), separate from the console tables above.
-	for _, level := range []string{dolphinSpeedFast, dolphinSpeedFastest, dolphinSpeedExtreme} {
+	for _, level := range []string{dolphinSpeedFast, dolphinSpeedFastest, dolphinSpeedExtreme, dolphinSpeedAggressive} {
 		for _, o := range dolphinSpeedTable(level) {
 			push("GameCube speed "+level, o.Key, o.Value)
 		}
@@ -298,7 +298,7 @@ func TestCoreOptionDefaultsAndLegacySpellingsAreDeclared(t *testing.T) {
 			}
 		}
 	}
-	for _, level := range []string{dolphinSpeedFast, dolphinSpeedFastest, dolphinSpeedExtreme} {
+	for _, level := range []string{dolphinSpeedFast, dolphinSpeedFastest, dolphinSpeedExtreme, dolphinSpeedAggressive} {
 		for _, o := range dolphinSpeedTable(level) {
 			for _, d := range o.Defaults {
 				check("GameCube speed "+level, o.Key, d, "a default")

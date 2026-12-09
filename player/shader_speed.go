@@ -189,6 +189,14 @@ var (
 	shaderSpeedProbeEvery = 10 * time.Second
 )
 
+// shaderSpeedProbeTiming reads the probe delays under the store's lock: a test
+// may change them while a probe goroutine is still alive.
+func shaderSpeedProbeTiming() (time.Duration, time.Duration) {
+	shaderSpeedStore.Lock()
+	defer shaderSpeedStore.Unlock()
+	return shaderSpeedProbeStart, shaderSpeedProbeEvery
+}
+
 // shaderSpeedWriteMu keeps the file writes in order, outside the store's lock.
 var shaderSpeedWriteMu sync.Mutex
 
@@ -691,7 +699,8 @@ func shaderSpeedWatchProbe(run *shaderSpeedRun) {
 	}
 	guess := shaderSpeedTarget(run.rom)
 	failed := false
-	next := run.launchAt.Add(shaderSpeedProbeStart)
+	first, _ := shaderSpeedProbeTiming()
+	next := run.launchAt.Add(first)
 	ticker := time.NewTicker(shaderSpeedTick)
 	defer ticker.Stop()
 	for {
@@ -743,7 +752,8 @@ func shaderSpeedWatchProbe(run *shaderSpeedRun) {
 				r := shaderSpeedResult{Mode: run.mode, FPS: fps, Target: target, At: time.Now(), Available: true, Method: "ping"}
 				shaderSpeedSave(run.key, r)
 				failed = false
-				next = time.Now().Add(shaderSpeedProbeEvery)
+				_, every := shaderSpeedProbeTiming()
+				next = time.Now().Add(every)
 				logInfo("shader", "%s with %s: %.1f of %.0f FPS (command port)", filepath.Base(run.rom), run.mode, fps, target)
 			}
 		}

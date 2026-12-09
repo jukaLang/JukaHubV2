@@ -171,7 +171,7 @@ func TestDolphinSpeedReachesTheOptionsFileTheCoreReads(t *testing.T) {
 		t.Fatalf("the launch writes %q, but RetroArch reads the core's options from %q", dolphinOpt, got)
 	}
 	text := raScopeRead(t, dolphinOpt)
-	for _, o := range dolphinSpeedTable(dolphinSpeedFastest) {
+	for _, o := range dolphinSpeedTable(dolphinSpeedAggressive) {
 		if o.OnlyIfStale {
 			continue // written only where the options file still holds an old value
 		}
@@ -179,8 +179,8 @@ func TestDolphinSpeedReachesTheOptionsFileTheCoreReads(t *testing.T) {
 			t.Errorf("the core's options hold %s = %q, want the level's %q", o.Key, got, o.Value)
 		}
 	}
-	if got, _ := raConfigGet(text, "dolphin_vi_skip"); raValueEqual(got, "enabled") {
-		t.Errorf("VI Skip reached the core as enabled under Fastest; no shipped level may skip VI updates")
+	if got, _ := raConfigGet(text, "dolphin_vi_skip"); !raValueEqual(got, "enabled") {
+		t.Errorf("VI Skip did not reach the core as enabled under Aggressive")
 	}
 	if got, _ := raConfigGet(raScopeRead(t, raCfg), "video_vsync"); got != "false" {
 		t.Errorf("RetroArch's vsync is %q, want the Fastest level's false", got)
@@ -365,7 +365,7 @@ func TestDolphinFirstLaunchMakesItsOptionsFile(t *testing.T) {
 		t.Fatalf("the first launch did not make %s", opt)
 	}
 	text := raScopeRead(t, opt)
-	for _, o := range dolphinSpeedTable(dolphinSpeedFastest) {
+	for _, o := range dolphinSpeedTable(dolphinSpeedAggressive) {
 		if o.OnlyIfStale {
 			continue // written only where the options file still holds an old value
 		}
@@ -373,8 +373,8 @@ func TestDolphinFirstLaunchMakesItsOptionsFile(t *testing.T) {
 			t.Errorf("the first launch left %s = %q, want the level's %q", o.Key, got, o.Value)
 		}
 	}
-	if got, _ := raConfigGet(text, "dolphin_vi_skip"); raValueEqual(got, "enabled") {
-		t.Errorf("the first launch left VI Skip on; no shipped level may skip VI updates")
+	if got, _ := raConfigGet(text, "dolphin_vi_skip"); !raValueEqual(got, "enabled") {
+		t.Errorf("the first launch did not leave VI Skip on")
 	}
 	if n := raScopeRestoreNow(t); n == 0 {
 		t.Fatal("the first launch wrote settings but the restore restored nothing")

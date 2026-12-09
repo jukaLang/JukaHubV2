@@ -278,7 +278,10 @@ textarea {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-lg);
-  z-index: var(--z-sticky);
+  /* Above the fixed mobile tab strip (z 31): the Export and More menus drop
+     below the bar and were painted behind those tabs on a phone. Modal
+     backdrops (z 45) still cover the bar. */
+  z-index: calc(var(--z-sidebar) + 2);
   position: relative;
 }
 
@@ -515,6 +518,19 @@ textarea {
   display: inline-flex;
 }
 
+/* Hidden on every width that can show the individual app-bar tools. */
+.mobile-more-wrapper {
+  display: none;
+}
+
+.export-dropdown.mobile-more-menu {
+  min-width: 200px;
+  /* Seven items on a short landscape phone must scroll, not run past the
+     bottom of the screen. */
+  max-height: calc(100dvh - var(--header-height) - var(--space-sm));
+  overflow-y: auto;
+}
+
 .export-dropdown {
   display: none;
   position: absolute;
@@ -555,6 +571,12 @@ textarea {
   background: var(--surface-tertiary);
 }
 
+/* The bar's dropdowns clear the bar's own bottom edge rather than starting
+   inside it (the button is shorter than the 60px header). */
+.app-bar .export-dropdown {
+  top: calc(100% + 17px);
+}
+
 /* Format icons in the Export menus (were inline colours fixed for the dark
    theme; these follow the active palette). */
 .export-icon-json { color: var(--warning); }
@@ -567,7 +589,8 @@ textarea {
 
 /* The Load button is a <label> for a visually hidden file input, so keyboard
    focus lands on the input and showed no ring anywhere. Draw it on the label. */
-.load-button:has(+ input:focus-visible) {
+.load-button:has(+ input:focus-visible),
+.theme-import-button:has(+ input:focus-visible) {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -968,6 +991,12 @@ textarea {
   flex-wrap: wrap;
 }
 
+/* When the two groups wrap, the file actions stay at the right edge of their
+   row instead of starting under Add Scene with the row's right half empty. */
+.file-controls {
+  margin-left: auto;
+}
+
 .scene-controls select {
   min-width: 150px;
   max-width: 220px;
@@ -1343,6 +1372,15 @@ body.preview-mode .element:hover {
   border: 1px solid var(--border-subtle);
 }
 
+/* The canvas column is about 500px wide at a 1024px window. Without the size
+   readout (the app-bar subtitle names the same device) the three guides and the
+   zoom controls fit instead of the last guide being cut in half. */
+@media (min-width: 993px) and (max-width: 1080px) {
+  .workspace-status .status-device {
+    display: none;
+  }
+}
+
 .workspace-guides .zoom-button[aria-pressed="true"] {
   background: color-mix(in srgb, var(--primary) 18%, var(--surface-raised));
   border-color: var(--primary);
@@ -1496,14 +1534,25 @@ body.preview-mode .element:hover {
 .properties-tab {
   flex: 1;
   height: 36px;
+  padding: 0 4px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   font-size: var(--text-sm);
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+/* At 300px the sidebar fits three tabs only with the smaller face; without
+   this, "D-pad order" wrapped onto two lines and made that tab taller than
+   its neighbours. */
+@media (min-width: 993px) and (max-width: 1200px) {
+  .properties-tab {
+    font-size: var(--text-xs);
+  }
 }
 
 .properties-tab:hover {
@@ -1890,6 +1939,13 @@ textarea:focus {
   display: none;
   width: 100%;
   margin-bottom: var(--space-sm);
+}
+
+#triggerOptions > .trigger-option-label {
+  margin: 4px 0;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--text-muted);
 }
 
 /* Toggle switch */
@@ -2500,6 +2556,18 @@ body.is-resizing * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: 1.2;
+}
+
+/* A label is a paragraph, not a caption. The shipped design uses labels for
+   descriptions, and one line of 24px type cannot hold them; forcing nowrap
+   turned the rest into an ellipsis. The box keeps its authored position, width
+   and height, and the copy wraps inside it. */
+.element[data-type="label"] .text-content {
+  overflow: visible;
+  overflow-wrap: break-word;
+  text-overflow: clip;
+  white-space: normal;
 }
 
 .element-input {
@@ -3048,6 +3116,16 @@ body.is-resizing * {
   transform: scale(1.05);
 }
 
+/* The add button is a canvas tool. Hide it while a drawer covers the canvas so
+   it cannot sit on the Inspector's fields or a Variables row, and in preview
+   where there is nothing to add. */
+body.drawer-open .mobile-add-button,
+body.drawer-open .mobile-element-menu,
+body.preview-mode .mobile-add-button,
+body.preview-mode .mobile-element-menu {
+  display: none;
+}
+
 .mobile-element-menu {
   position: fixed;
   bottom: 144px;
@@ -3202,7 +3280,10 @@ body.is-resizing * {
   }
 }
 
-@media (max-width: 768px) {
+/* The bar switches to its compact form on phones, and on touch tablets too:
+   the drawer/tab layout already runs to 992px, but the full 13-button bar at
+   40px touch targets crushed the brand there ("J" / "T.." at 810px). */
+@media (max-width: 768px), (pointer: coarse) and (max-width: 992px) {
   /* Keep the bar one row: the brand stays put and the tools become a
      horizontally scrollable strip instead of pushing the title off-screen. */
   .app-bar {
@@ -3212,8 +3293,12 @@ body.is-resizing * {
     flex-wrap: nowrap;
   }
 
+  /* Let the brand give the actions their room; the subtitle is already gone
+     and the wordmark ellipsizes. Without this, touch-sized buttons overflowed
+     their strip to the left and painted over the logo and title. */
   .app-bar-brand {
-    flex: 0 0 auto;
+    flex: 1 1 auto;
+    min-width: 0;
   }
 
   .app-bar-actions {
@@ -3231,13 +3316,19 @@ body.is-resizing * {
   #deviceBtn,
   #galleryBtn,
   .load-button,
+  .theme-import-button,
   #reloadConfigBtn,
   #shareDesignBtn {
     display: none;
   }
 
+  /* Their one-tap replacement. Desktop keeps the individual buttons. */
+  .mobile-more-wrapper {
+    display: inline-flex;
+  }
+
   /* Hide labels, not icon wrappers: the AI glyph lives in a span. */
-  .app-bar-actions .app-bar-button span:not(.ai-toggle-icon),
+  .app-bar-actions .app-bar-button span:not(.ai-toggle-icon):not(.mobile-more-badge),
   .app-bar-actions .load-button span,
   .app-bar-actions .export-button span {
     display: none;
@@ -3267,7 +3358,9 @@ body.is-resizing * {
   .app-bar-subtitle {
     display: none;
   }
+}
 
+@media (max-width: 768px) {
   /* Clear the two floating controls (preview eye bottom-left, add button
      bottom-right) so neither sits on top of the help links. */
   .app-footer {
@@ -3309,6 +3402,15 @@ body.is-resizing * {
 
   .size-inputs {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 360px) {
+  /* At 320 px the scene row wraps. space-between then pushed Delete scene to
+     the far left and Duplicate scene to the far right; keep the wrapped scene
+     actions together instead. */
+  .scene-controls {
+    justify-content: flex-start;
   }
 }
 
@@ -3662,6 +3764,15 @@ body.element-selected #elementPropertiesPanel {
   display: none;
 }
 
+/* The phone bar hides the Check button, so the same count sits on More. */
+.mobile-more-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  margin: 0;
+  pointer-events: none;
+}
+
 .validate-content {
   width: min(640px, 94vw);
   max-height: min(78vh, 780px);
@@ -3805,7 +3916,9 @@ body.element-selected #elementPropertiesPanel {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-lg);
-  width: min(760px, calc(100vw - 2 * var(--space-lg)));
+  /* Wide enough that "Back to editor" stays on one line; at 760 its label
+     wrapped onto two and made the pill look broken. */
+  width: min(900px, calc(100vw - 2 * var(--space-lg)));
   padding: var(--space-sm) var(--space-md);
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -3837,10 +3950,15 @@ body.element-selected #elementPropertiesPanel {
 }
 
 .preview-scene-label {
+  flex: 0 0 auto;
   font-weight: 600;
   font-size: var(--text-sm);
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-bar-actions .action-button {
   white-space: nowrap;
 }
 
@@ -3870,6 +3988,23 @@ body.preview-mode .canvas {
 
 body.preview-mode .preview-toggle {
   display: none !important;
+}
+
+/* Preview keeps the bar and the canvas only. The fixed mobile tab strip was
+   still drawn over the preview bar, which covered its "Back to editor" button
+   on a phone (where there is no Esc key). The toast explaining preview sat on
+   the same corner of the bar, so it moves below it. */
+body.preview-mode .mobile-toolbar {
+  display: none !important;
+}
+
+body.preview-mode .canvas-area {
+  padding-top: 0;
+}
+
+body.preview-mode .toast-container {
+  /* Below the preview bar, including its 40px touch buttons on a phone. */
+  top: calc(var(--header-height) + 72px);
 }
 
 /* Elements act as buttons in preview, but only those the runtime would react
@@ -3907,14 +4042,25 @@ body:not(.element-selected) .element:focus {
   box-shadow: none;
 }
 
+/* The full bar (device chip, gamepad chip and scale) needs about 900px. Below
+   that, drop the two wide chips; the scene label, scene buttons and Back to
+   editor still fit in a tablet's bar. */
+@media (max-width: 920px) {
+  .preview-chip,
+  .preview-scale {
+    display: none;
+  }
+}
+
 @media (max-width: 720px) {
   .preview-bar {
     width: calc(100vw - 2 * var(--space-sm));
     gap: var(--space-sm);
   }
 
-  .preview-chip,
-  .preview-scale {
+  /* Keyboard hints mean nothing on a touch screen, and their two labels were
+     what pushed "Back to editor" past the right edge of a phone. */
+  .preview-hint {
     display: none;
   }
 }
@@ -4176,7 +4322,8 @@ body:not(.element-selected) .element:focus {
 
 .gallery-thumb {
   position: relative;
-  aspect-ratio: 16 / 9;
+  /* makeCard sets the ratio from the layout's own Width/Height. */
+  container-type: inline-size;
   overflow: hidden;
   background: #0b0f17;
   border-bottom: 1px solid var(--border);
@@ -4252,6 +4399,21 @@ body:not(.element-selected) .element:focus {
   font-size: var(--text-xs);
 }
 
+@media (max-width: 480px) {
+  /* The wrapped tag cloud left the gallery body shorter than one thumbnail on
+     a 320 px phone. One swipeable row keeps all filters and the preview room. */
+  .gallery-tags {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: thin;
+  }
+
+  .gallery-tag {
+    flex: 0 0 auto;
+  }
+}
+
 @media (max-width: 720px) {
   .gallery-grid {
     grid-template-columns: 1fr;
@@ -4278,6 +4440,27 @@ body:not(.element-selected) .element:focus {
   .action-button.small {
     min-width: 40px;
     min-height: 40px;
+  }
+}
+
+/* With 40px touch targets, seven bar actions do not fit beside the brand; the
+   Guide moves into the More menu. A very narrow phone keeps the logo only. */
+@media (pointer: coarse) and (max-width: 768px) {
+  .app-bar-actions #toggleGuide {
+    display: none;
+  }
+
+  /* Reclaim the few pixels the 40px targets took: the wordmark fits again
+     instead of reading "JukaH...". */
+  .app-bar {
+    padding: 0 8px;
+    gap: 4px;
+  }
+}
+
+@media (pointer: coarse) and (max-width: 380px) {
+  .app-bar-titles {
+    display: none;
   }
 }
 

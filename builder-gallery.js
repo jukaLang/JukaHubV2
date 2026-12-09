@@ -35,7 +35,13 @@
     container.style.background = thumbColour(scene.background, '#0B0F17');
     const width = Number(config.Width) || 1280;
     const height = Number(config.Height) || 720;
-    const roleSize = { title: 15, big: 11, medium: 8, small: 6.5 };
+    const configured = config.variables && config.variables.fontSizes;
+    const fontSizes = {
+      title: Number(configured && configured.title) || 48,
+      big: Number(configured && configured.big) || 34,
+      medium: Number(configured && configured.medium) || 24,
+      small: Number(configured && configured.small) || 18,
+    };
     (scene.elements || []).forEach(element => {
       const node = document.createElement('div');
       node.className = 'gallery-thumb-el';
@@ -61,12 +67,15 @@
         node.style.borderRadius = '2px';
       }
       const role = String(element.font || 'medium').toLowerCase();
-      const scaled = roleSize[role] || 8;
-      // Scale the thumbnail's type with the element's share of the canvas so a
-      // giant tile does not get microscopic text.
-      node.style.fontSize = (scaled * Math.min(1.5, Math.max(0.7, w / 280))) + 'px';
+      const size = fontSizes[role] || fontSizes.medium;
+      // Size the type against the thumb's own width, not with fixed card-size
+      // pixels: the label must shrink with the layout or a long tile label is
+      // clipped at the miniature's edge.
+      node.style.fontSize = ((size / width) * 100) + 'cqw';
+      // Keep the whole label. The cqw type and the e2e width check fit it; a
+      // character slice here would hide a long label before anything measures it.
       const text = element.text || element.placeholder || '';
-      if (text) node.textContent = String(text).slice(0, 48);
+      if (text) node.textContent = String(text);
       container.appendChild(node);
     });
   }
@@ -95,6 +104,11 @@
     const thumb = document.createElement('div');
     thumb.className = 'gallery-thumb';
     thumb.setAttribute('aria-hidden', 'true');
+    // Frame the thumbnail on the layout's own canvas, not a fixed 16:9 box, so
+    // a differently shaped design is not cropped before the user forks it.
+    const width = Number(layout.config && layout.config.Width) || 1280;
+    const height = Number(layout.config && layout.config.Height) || 720;
+    thumb.style.aspectRatio = width + ' / ' + height;
     const inner = document.createElement('div');
     inner.className = 'gallery-thumb-inner';
     try {
@@ -292,7 +306,8 @@
     if (!panel) return;
     panel.setAttribute('hidden', '');
     panel.setAttribute('aria-hidden', 'true');
-    el('galleryBtn')?.focus();
+    // The phone More menu opens this panel through the hidden Gallery button.
+    focusToolbarTrigger('galleryBtn');
   }
 
   function init() {

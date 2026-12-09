@@ -15,6 +15,15 @@
     deleteScene: () => deleteScene(),
     duplicateScene: () => duplicateScene(),
     changeScene: () => changeScene(),
+    // Phone overflow menu: click the real, hidden control so its own handler
+    // and state (loading, disabled, focus return) stay in one place.
+    mobileCheck: () => document.getElementById('validateBtn')?.click(),
+    mobileLoad: () => document.getElementById('loadFile')?.click(),
+    mobileTheme: () => document.getElementById('loadThemeFile')?.click(),
+    mobileShare: () => document.getElementById('shareDesignBtn')?.click(),
+    mobileDevice: () => document.getElementById('deviceBtn')?.click(),
+    mobileGallery: () => document.getElementById('galleryBtn')?.click(),
+    mobileHelp: () => document.getElementById('toggleGuide')?.click(),
   };
   const bind = () => {
     document.querySelectorAll('[data-click]').forEach(el => {

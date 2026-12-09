@@ -20,6 +20,7 @@ package main
 // the way sevenzip_test.go embeds its own), and the extracted image cache.
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/base64"
 	"errors"
@@ -150,7 +151,7 @@ func TestGameCubeHandheldLaunchWritesTheProfile(t *testing.T) {
 	raCfg, opt := handheldRetroArch(t)
 	clockTestHandheld(t, socA133P) // the Smart Pro (TG5040): A133P
 	clockTestLaunch(t)
-	appConfig = &Config{} // Automatic → Extreme on this chip
+	appConfig = &Config{} // Automatic → Aggressive on this chip
 
 	card := newHandheldCard(t)
 	game := card.gameCube()
@@ -165,7 +166,7 @@ func TestGameCubeHandheldLaunchWritesTheProfile(t *testing.T) {
 		t.Fatalf("the launch writes %q, but RetroArch reads the core's options from %q", opt, got)
 	}
 	text := raScopeRead(t, opt)
-	for _, o := range dolphinSpeedTable(dolphinSpeedExtreme) {
+	for _, o := range dolphinSpeedTable(dolphinSpeedAggressive) {
 		if got, _ := raConfigGet(text, o.Key); !raValueEqual(got, o.Value) {
 			t.Errorf("the core's options hold %s = %q, want the level's %q", o.Key, got, o.Value)
 		}
@@ -184,19 +185,18 @@ func TestGameCubeHandheldLaunchWritesTheProfile(t *testing.T) {
 		"dolphin_sync_gpu":               "disabled", // GPU sync off
 		"dolphin_dsp_hle":                "enabled",  // fast (HLE) DSP
 		"dolphin_call_back_audio_method": "2",        // async audio
-		"dolphin_cpu_clock_rate":         "0.80",
+		"dolphin_cpu_clock_rate":         "0.50",
 		"dolphin_cpu_core":               "4", // JITARM64
 		"dolphin_renderer":               "Hardware",
-		"dolphin_vi_skip":                "disabled", // no intro-screen VI drop
+		"dolphin_vi_skip":                "enabled", // aggressive frame skipping
 	} {
 		if got, _ := raConfigGet(text, key); got != want {
 			t.Errorf("the core's options hold %s = %q, want the profile's %q", key, got, want)
 		}
 	}
-	// VI Skip is written off, not merely omitted: an old enabled value is
-	// what stopped the reported game at its intro.
-	if got, _ := raConfigGet(text, "dolphin_vi_skip"); !raValueEqual(got, "disabled") {
-		t.Errorf("VI Skip reached the core as %q, want disabled", got)
+	// Aggressive turns VI Skip on.
+	if got, _ := raConfigGet(text, "dolphin_vi_skip"); !raValueEqual(got, "enabled") {
+		t.Errorf("VI Skip reached the core as %q, want enabled", got)
 	}
 	raText := raScopeRead(t, raCfg)
 	for key, want := range map[string]string{"audio_sync": "false", "video_vsync": "false"} {
@@ -205,7 +205,7 @@ func TestGameCubeHandheldLaunchWritesTheProfile(t *testing.T) {
 		}
 	}
 	// The record names the profile, its level and the file it landed in.
-	if !notesHave(rec.Notes, "GameCube speed profile", "Extreme", filepath.Base(opt)) {
+	if !notesHave(rec.Notes, "GameCube speed profile", "Aggressive", filepath.Base(opt)) {
 		t.Fatalf("the launch record does not name the profile it applied: %v", rec.Notes)
 	}
 
@@ -346,7 +346,7 @@ func TestGameCubeLaunchReportNamesProfileAndExtraction(t *testing.T) {
 		t.Fatal("the quick exit posted no card")
 	}
 
-	if !notesHave(pending.Notes, "GameCube speed profile", "Extreme") {
+	if !notesHave(pending.Notes, "GameCube speed profile", "Aggressive") {
 		t.Fatalf("the report does not name the profile: %v", pending.Notes)
 	}
 	if !notesHave(pending.Notes, "unpacked", filepath.Base(archive)) {
@@ -503,7 +503,7 @@ func TestGameCubeLaunchChildCarriesTheProfileItsScriptReads(t *testing.T) {
 	card := newRetroCard(t)
 	clockTestHandheld(t, socA133P) // the Smart Pro (TG5040): A133P
 	clockTestLaunch(t)
-	appConfig = &Config{} // Automatic → Extreme on this chip
+	appConfig = &Config{} // Automatic → Aggressive on this chip
 	// The device scan finds the stale install first: the launch must still write
 	// into the one its own script starts.
 	prevCand := raTuneCandidates
@@ -530,7 +530,7 @@ func TestGameCubeLaunchChildCarriesTheProfileItsScriptReads(t *testing.T) {
 	}
 	// That script names the install it starts: HOME= and -c. The profile must be
 	// in that install's Dolphin options file, which is the file the core reads.
-	if own := dolphinScriptConfigCandidates(script); !slices.Contains(own, card.raCfg) {
+	if own := raScriptConfigCandidates(script); !slices.Contains(own, card.raCfg) {
 		t.Fatalf("the launched script's own config is not among %v", own)
 	}
 	if opt := raTuneCoreOptionFile(card.raCfg, dolphinCoreName, game.Path); opt != card.raOpt {
@@ -545,7 +545,7 @@ func TestGameCubeLaunchChildCarriesTheProfileItsScriptReads(t *testing.T) {
 		"dolphin_efb_scale":         "1",        // native internal resolution
 		"dolphin_sync_gpu":          "disabled", // GPU thread not synchronised
 		"dolphin_dsp_hle":           "enabled",  // HLE DSP instead of LLE
-		"dolphin_cpu_clock_rate":    "0.80",     // Extreme's emulated clock
+		"dolphin_cpu_clock_rate":    "0.50",     // Aggressive's emulated clock
 		"dolphin_cpu_core":          "4",        // JITARM64
 		"dolphin_efb_access_enable": "disabled",
 	} {
@@ -557,7 +557,7 @@ func TestGameCubeLaunchChildCarriesTheProfileItsScriptReads(t *testing.T) {
 	if got := raScopeRead(t, card.decoyOpt); got != card.decoyText {
 		t.Errorf("the install the launch does not start was changed:\n%s", got)
 	}
-	if !notesHave(rec.Notes, "GameCube speed profile", "Extreme", filepath.Base(card.raOpt)) {
+	if !notesHave(rec.Notes, "GameCube speed profile", "Aggressive", filepath.Base(card.raOpt)) {
 		t.Fatalf("the launch record does not name the file the profile landed in: %v", rec.Notes)
 	}
 
@@ -573,4 +573,112 @@ func TestGameCubeLaunchChildCarriesTheProfileItsScriptReads(t *testing.T) {
 		t.Errorf("an N64 launch added GameCube notes: %v", rec.Notes[notesBefore:])
 	}
 	raScopeRestoreNow(t)
+}
+
+// writeGameCubeZip puts the same GameCube image in a .zip, the archive shape a
+// game copied down from a computer usually has.
+func writeGameCubeZip(t *testing.T, path string) {
+	t.Helper()
+	iso := make([]byte, 65536)
+	copy(iso[0:4], "GAFE")
+	copy(iso[0x1C:0x20], []byte{0xC2, 0x33, 0x9F, 0x3D})
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.Create(gameCubeISOName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(iso); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestGameCubeZipIsUnpackedForTheLaunch: the consoles whose cores refuse an
+// archive list .zip and .7z, and a zipped game starts from the image the
+// launch unpacks — once, from the cache after that.
+func TestGameCubeZipIsUnpackedForTheLaunch(t *testing.T) {
+	prev := romPackedCacheDir
+	cache := t.TempDir()
+	romPackedCacheDir = func() string { return cache }
+	t.Cleanup(func() { romPackedCacheDir = prev })
+
+	root := t.TempDir()
+	archive := filepath.Join(root, "Roms", "GC", strings.TrimSuffix(gameCubeISOName, ".iso")+".zip")
+	writeGameCubeZip(t, archive)
+	// A fixed time: the cache folder follows name, size and time, so the second
+	// launch below is the same cache entry as the first.
+	stamp := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(archive, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+
+	// The shelves a packed game is listed on now: Dolphin's and Azahar's. The
+	// PS2's is the same map entry, and its own test covers the general list.
+	for _, tc := range []struct{ system, base string }{
+		{"GameCube", filepath.Join(root, "Roms", "GC", "A Game (USA)")},
+		{"Nintendo 3DS", filepath.Join(root, "Roms", "3DS", "A Game (USA)")},
+	} {
+		for _, ext := range []string{".zip", ".7z"} {
+			path := tc.base + ext
+			if !romListsFile(tc.system, filepath.Dir(path), path, ext) {
+				t.Errorf("%s does not list a game in a %s", tc.system, ext)
+			}
+		}
+	}
+
+	game := libraryGame{System: "GameCube", Path: archive, Title: "Animal Crossing - City Folk"}
+	rec := launchRecordForGame(game, filepath.Join(root, "Emus", "GC", "default.sh"))
+	image, cleanup := romArgForLaunch(archive, game.System, rec)
+	defer cleanup()
+	if image == archive || image == "" {
+		t.Fatalf("the zipped game was handed to the launcher as %q; nothing was unpacked", image)
+	}
+	info, err := os.Stat(image)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != 65536 {
+		t.Fatalf("the unpacked image is not the zip's 65536-byte disc: %v", err)
+	}
+	body, err := os.ReadFile(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body[0:4]) != "GAFE" || !bytes.Equal(body[0x1C:0x20], []byte{0xC2, 0x33, 0x9F, 0x3D}) {
+		t.Fatalf("the unpacked image is not the GameCube disc the zip holds: %x %x", body[0:4], body[0x1C:0x20])
+	}
+	if rec.ROM != image {
+		t.Errorf("the launch record names %q, want the image it starts (%q)", rec.ROM, image)
+	}
+	if !notesHave(rec.Notes, "unpacked", filepath.Base(archive), image) {
+		t.Fatalf("the launch record does not say the archive was unpacked: %v", rec.Notes)
+	}
+
+	// Second launch: the zip is replaced with bytes no reader could unpack, at
+	// the same size and time. A re-extraction would fail and hand the archive
+	// back; the cache answers the image.
+	raw, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(archive, bytes.Repeat([]byte{0x5A}, len(raw)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(archive, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	again, cleanup2 := romArgForLaunch(archive, game.System, rec)
+	defer cleanup2()
+	if again != image {
+		t.Fatalf("the second launch resolved %q, want the cached image %q", again, image)
+	}
+	if !notesHave(rec.Notes, "unpacked earlier", image) {
+		t.Errorf("the second launch does not say it reused the image: %v", rec.Notes)
+	}
 }

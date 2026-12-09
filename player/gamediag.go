@@ -1299,6 +1299,9 @@ var gameDiagSystemExtTable = []struct {
 	{[]string{"neo geo pocket color", "ngpc", "ngc"}, []string{".ngc", ".ngp", ".ngpc", ".npc"}},
 	{[]string{"nintendo 64", "n64"}, []string{".n64", ".v64", ".z64", ".ndd", ".bin", ".u1"}},
 	{[]string{"nintendo ds", "nds"}, []string{".nds", ".dsi", ".ids", ".srl"}},
+	// The 3DS shelf (emu_azahar.go): the files Azahar opens, so a packed
+	// game's image is recognised and a stray file in the folder is named.
+	{[]string{"nintendo 3ds", "3ds", "n3ds"}, []string{".3ds", ".cci", ".cxi", ".app", ".3dsx", ".elf", ".axf", ".zcci", ".zcxi", ".z3dsx"}},
 	{[]string{"pc engine", "pce", "tg16"}, []string{".pce", ".sgx", ".cue", ".chd", ".ccd", ".m3u", ".toc", ".iso"}},
 	{[]string{"sega cd", "segacd", "mega cd", "megacd"}, []string{".cue", ".chd", ".iso", ".m3u", ".bin", ".img", ".ccd"}},
 	{[]string{"playstation 2", "ps2", "sony - playstation 2"}, []string{".iso", ".chd", ".cso", ".zso", ".cue", ".bin", ".m3u", ".elf", ".gz", ".mdf", ".img"}},

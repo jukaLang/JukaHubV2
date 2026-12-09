@@ -275,6 +275,14 @@ globalThis.scheduleValidationRefresh = function scheduleValidationRefresh() {
         ? 'No problems found (Ctrl+Shift+K)'
         : `${result.errors} error${result.errors === 1 ? '' : 's'}, ${result.warnings} warning${result.warnings === 1 ? '' : 's'} (Ctrl+Shift+K)`;
     }
+    // The Check button is hidden on phones; the More button carries the count
+    // so a design with problems still says so in the bar.
+    const moreBadge = document.getElementById('mobileMoreBadge');
+    if (moreBadge) {
+      moreBadge.hidden = badge.hidden;
+      moreBadge.textContent = badge.textContent;
+      moreBadge.classList.toggle('has-errors', result.errors > 0);
+    }
   }, 700);
 };
 globalThis.renderValidationPanel = function renderValidationPanel(result, report) {
@@ -395,7 +403,9 @@ globalThis.closeValidationPanel = function closeValidationPanel() {
   if (!panel || panel.hasAttribute('hidden')) return;
   panel.setAttribute('hidden', '');
   panel.setAttribute('aria-hidden', 'true');
-  document.getElementById('validateBtn')?.focus();
+  // On a phone the Check button is display:none; focusing it would leave the
+  // keyboard on <body>. The More button is the visible opener there.
+  focusToolbarTrigger('validateBtn');
 };
 globalThis.exportWithValidation = function exportWithValidation(kind) {
   const result = validateProject(buildEditorConfig());

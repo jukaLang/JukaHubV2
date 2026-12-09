@@ -1613,7 +1613,11 @@ func installCoreFile(source, target string) (string, error) {
 	// The replacement succeeded, so the older backups beside this core are now
 	// one deeper in the pile. Keeping the newest five is what bounds the card:
 	// the newest is the rollback the Emulators page offers, and the rest are
-	// history nobody can pick between.
+	// history nobody can pick between. The history is settled first: the prune
+	// protects the build the card came with, and a note for an earlier
+	// replacement still in the writer's queue would make that decision depend
+	// on timing (six kept one run, five the next).
+	coreHistoryFlush()
 	pruneCoreBackups(target, maxCoreBackups)
 	// Which build was active when lets a game's page flag save states made
 	// with the build this one replaced (corebuilds_history.go). The checksums

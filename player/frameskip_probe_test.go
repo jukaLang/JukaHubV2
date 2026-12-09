@@ -118,8 +118,10 @@ func TestFrameskipProbeMeasuresTheCommandPort(t *testing.T) {
 	// waited for before those knobs go back.
 	runningGameChildren.Store(1)
 	t.Cleanup(func() { runningGameChildren.Store(0) })
+	shaderSpeedStore.Lock()
 	prevStart, prevEvery := shaderSpeedProbeStart, shaderSpeedProbeEvery
 	shaderSpeedProbeStart, shaderSpeedProbeEvery = 0, time.Hour
+	shaderSpeedStore.Unlock()
 	var runs []*shaderSpeedRun
 	t.Cleanup(func() {
 		shaderSpeedCancel()
@@ -132,7 +134,9 @@ func TestFrameskipProbeMeasuresTheCommandPort(t *testing.T) {
 			case <-time.After(6 * time.Second):
 			}
 		}
+		shaderSpeedStore.Lock()
 		shaderSpeedProbeStart, shaderSpeedProbeEvery = prevStart, prevEvery
+		shaderSpeedStore.Unlock()
 	})
 	toastBefore := currentToastMessage()
 

@@ -9,7 +9,15 @@ package main
 // status 1 and nothing in RetroArch's log but its own menu — the shape of
 // JH-29TKQ4 (Animal Crossing - City Folk, a 53.3 MB .7z in Roms/N64). The
 // archive was never the game's fault: it holds the image, and the image is what
-// the emulator wants.
+// the emulator wants. A .zip is the same story for the consoles whose cores
+// take a real image path and nothing else — Dolphin (GameCube, Wii), ARMSX2
+// (PS2) and Azahar (3DS): RetroArch does not unpack a zip for them, so the
+// shelves list an archive only because this file unpacks it. For every other
+// console a .zip is left alone, because RetroArch opens it and a second copy
+// in the cache would only cost card space.
+//
+// Both readers are in-process: .7z through sevenzip.go and .zip through Go's
+// archive/zip, so nothing here starts a program on the handheld.
 //
 // So the launch path resolves a packed game once (romArgForLaunch): the archive
 // is unpacked into <data>/romcache/<archive key>/ with the in-process 7-Zip
@@ -28,8 +36,10 @@ package main
 // reason, and the reason is not allowed to pretend extraction was tried.
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"hash/crc32"
 	"io"
 	"os"
@@ -71,9 +81,15 @@ var romPackedCacheDir = func() string {
 // caller then leaves the game as it is (and the launch card's packed-archive
 // finding explains it). note is what the launch report and card say.
 func romPackedImage(gamePath, system string) (image, note string, ok bool) {
-	if gamePath == "" || !strings.EqualFold(filepath.Ext(gamePath), ".7z") {
-		// Only .7z has an in-process reader. A .rar, .tar or .xz archive is
-		// left to the packed-archive finding, which says so.
+	ext := strings.ToLower(filepath.Ext(gamePath))
+	if gamePath == "" || (ext != ".7z" && ext != ".zip") {
+		// Only .7z and .zip have an in-process reader. A .rar, .tar or .xz
+		// archive is left to the packed-archive finding, which says so.
+		return "", "", false
+	}
+	if ext == ".zip" && !romPackedArchiveSystem(system) {
+		// RetroArch unpacks a zip for the cores that need a file on disk, so
+		// only the consoles whose cores refuse an archive are done here.
 		return "", "", false
 	}
 	if info, err := os.Stat(gamePath); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
@@ -91,7 +107,22 @@ func romPackedImage(gamePath, system string) (image, note string, ok bool) {
 	if dst, ok := romPackedCached(dir, exts); ok {
 		return dst, "Game unpacked earlier from " + filepath.Base(gamePath) + ": launched " + dst + " (the archive is unchanged, nothing was unpacked again)", true
 	}
-	entry, err := romPackedSingleEntry(gamePath, exts)
+	var entry *sevenZipEntry
+	var unpack func(dir string) error
+	var err error
+	if ext == ".zip" {
+		entry, err = romZipSingleEntry(gamePath, exts)
+		if entry != nil {
+			name := entry.Name
+			unpack = func(dir string) error { return romZipExtractEntry(gamePath, name, dir) }
+		}
+	} else {
+		entry, err = romPackedSingleEntry(gamePath, exts)
+		unpack = func(dir string) error {
+			var st feExtractStats
+			return feExtract7z(context.Background(), gamePath, dir, &st, nil)
+		}
+	}
 	if err != nil || entry == nil {
 		if err != nil {
 			logInfo("library", "packed game %s: %v; leaving it packed", filepath.Base(gamePath), err)
@@ -121,8 +152,7 @@ func romPackedImage(gamePath, system string) (image, note string, ok bool) {
 		os.RemoveAll(dir)
 		return "", "", false
 	}
-	var st feExtractStats
-	if err := feExtract7z(context.Background(), gamePath, dir, &st, nil); err != nil {
+	if err := unpack(dir); err != nil {
 		logWarn("library", "packed game %s: cannot unpack it (%v); leaving it packed", filepath.Base(gamePath), err)
 		os.RemoveAll(dir)
 		return "", "", false
@@ -246,6 +276,91 @@ func romPackedSingleEntry(gamePath string, exts []string) (*sevenZipEntry, error
 		return nil, nil
 	}
 	return &e, nil
+}
+
+// romPackedArchiveSystem reports a console whose shelf lists .zip and .7z
+// because its core reads a real image path and refuses an archive: Dolphin
+// (GameCube, Wii), ARMSX2 (PS2) and Azahar (3DS). For those, a zip is unpacked
+// like a .7z; for every other console RetroArch's own zip support is the
+// answer and nothing is copied. Pure.
+func romPackedArchiveSystem(system string) bool {
+	if azaharIsSystem(system) {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(system)) {
+	case "gamecube", "gc", "wii", "playstation 2", "ps2":
+		return true
+	}
+	return false
+}
+
+// romZipSingleEntry is romPackedSingleEntry for a .zip: the one image the
+// archive holds that this system's cores read, with the CRC its directory
+// carries. nil (and no error) when it holds none, more than one (a multi-disc
+// game), or a bare .bin for a system that needs its sheet beside it.
+func romZipSingleEntry(archive string, exts []string) (*sevenZipEntry, error) {
+	zr, err := zip.OpenReader(archive)
+	if err != nil {
+		return nil, err
+	}
+	defer zr.Close()
+	var found []*zip.File
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() || f.UncompressedSize64 == 0 {
+			continue
+		}
+		name := strings.ReplaceAll(f.Name, "\\", "/")
+		if !gameDiagHasExt(exts, strings.ToLower(filepath.Ext(name))) {
+			continue
+		}
+		if f.UncompressedSize64 > romPackedMaxBytes {
+			return nil, nil
+		}
+		found = append(found, f)
+	}
+	if len(found) != 1 {
+		return nil, nil
+	}
+	f := found[0]
+	name := strings.ReplaceAll(f.Name, "\\", "/")
+	if strings.EqualFold(filepath.Ext(name), ".bin") && gameDiagHasExt(exts, ".cue") {
+		// A PlayStation or Saturn .bin with no .cue beside it is a disc no
+		// core can start: the sheet is what names the track layout.
+		return nil, nil
+	}
+	return &sevenZipEntry{Name: name, Size: f.UncompressedSize64, CRC: f.CRC32, HasCRC: true}, nil
+}
+
+// romZipExtractEntry writes the one entry called name from archive into dir,
+// under its base name. The entry's declared size bounds the write: a stream
+// that runs past it is a damaged archive, not a bigger file.
+func romZipExtractEntry(archive, name, dir string) error {
+	zr, err := zip.OpenReader(archive)
+	if err != nil {
+		return err
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		if f.Name != name {
+			continue
+		}
+		dst := filepath.Join(dir, filepath.Base(strings.ReplaceAll(f.Name, "\\", "/")))
+		rc, err := f.Open()
+		if err != nil {
+			return err
+		}
+		defer rc.Close()
+		out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(out, io.LimitReader(rc, int64(f.UncompressedSize64)+1)); err != nil {
+			out.Close()
+			return err
+		}
+		return out.Close()
+	}
+	return fmt.Errorf("%s has no entry %q", filepath.Base(archive), name)
 }
 
 // romPackedImageUsable reports an unpacked image that is the one the archive

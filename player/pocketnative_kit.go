@@ -230,6 +230,7 @@ func pocketNativeSheetText(kit string, roms []string, installed int) string {
 	sb.WriteString("\n## Converting a game\n")
 	sb.WriteString("• Run the kit on your PC, from this card.\n")
 	sb.WriteString("• Drag a decrypted .3ds or .cci onto \"Build a game\" (a .cia needs your console's aes_keys.txt).\n")
+	sb.WriteString("• Tick Precache shaders if the kit offers it, so shaders build on the PC and the first start here is faster.\n")
 	sb.WriteString("• Copy the \"" + pocketNativeAppName + "\" folder the kit leaves into the card's Roms/Ports.\n")
 	sb.WriteString("• Its launchers appear in Ports → " + pocketNativeAppName + " and in this library.\n")
 	sb.WriteString("\n## 3DS files on the card\n")

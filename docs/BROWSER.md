@@ -198,14 +198,25 @@ they were, and Select still opens the menu. The choice is the
   group whose element is not itself a layer (a plain translucent wrapper without
   a height) keeps its old element-by-element painting.
 
+  A child of a translucent element that becomes a layer of its own — an
+  absolutely or relatively positioned badge, a translated card or badge — is
+  painted inside the group's surface and fades with the group, instead of
+  painting at full opacity over the page. A child that carries its own
+  rotation, scale or skew, blend mode, `filter` or `clip-path` keeps its own
+  paint pass, through its composed ancestor matrices, as before. A group too
+  large for an offscreen surface collects no child, so its content is drawn
+  element by element rather than disappearing.
+
   `mix-blend-mode` blends: `multiply`, `screen` and `difference` are painted
   through the CSS compositing and blending spec's blend-then-source-over formula
   (`Co = αs·((1-αb)·Cs + αb·B(Cb,Cs)) + (1-αs)·αb·Cb`, with `αo = αs + αb·(1-αs)`),
   the layer's own `opacity` scaling `αs`, and `normal` unchanged: a red backdrop
   under a green `multiply` layer is black, `screen` lightens to yellow, and
-  `difference` is the absolute difference per channel. Every other blend-mode
-  value (`overlay`, `darken`, `hue`, …) composites as `normal`, which is the old
-  behaviour. The backdrop is **the pixels already in the render target when the
+  `difference` is the absolute difference per channel. All sixteen standard
+  keywords (`overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`,
+  `hard-light`, `soft-light`, `exclusion`, `hue`, `saturation`, `color`,
+  `luminosity`) now composite through the same formula, with `normal`
+  unchanged. The backdrop is **the pixels already in the render target when the
   layer is composited**, which is what gives the isolation rule: a layer painted
   inside an ancestor's surface (a transform, an `opacity` below 1, a filter or
   `isolation: isolate` ancestor, and the page's own root) blends with that
@@ -345,6 +356,16 @@ they were, and Select still opens the menu. The choice is the
   empty `<button>` with a background icon stays a button with no label (a
   `<input type="submit">` with no value keeps its HTML default, "Submit"), so a
   header or Yahoo-style search pill adds no stray "Submit" to its line.
+* Generate a box only where the page does: an element that names no box of its
+  own and has nothing to lay out (no text, picture, float, spacer or height) —
+  the `<hr>` between a header's two bars, a `display: contents` wrapper, a
+  hidden element the parser gave neither a box nor text — sits inside the boxes
+  already open and does not end them. Closing the chain there padded the flow
+  out to an ancestor's `min-height` in the middle of the page: CNN's
+  `html { min-height: 480px }` floor ended at the header's rule and put 13 blank
+  rows (468 px) above the first story. A block that does name boxes still ends
+  them where it leaves them, so a wrapper's bottom padding and a `min-height`
+  section still hold the space they declare.
 * Size boxes as the page's CSS says: a padded button, badge, tag or inline
   `<code>` takes the room its padding and border take, with its background,
   rounded corners and border drawn round the text, and moves to the next line
@@ -369,7 +390,15 @@ they were, and Select still opens the menu. The choice is the
   order. Flex rows wrap at each card's stated
   width, basis or min-content floor, share spare space according to `flex-grow`,
   shrink down only to the longest unbreakable word unless `min-width: 0`
-  removes that floor, and keep nested rows inside their parent cards. CSS grids keep their empty trailing columns
+  removes that floor, and keep nested rows inside their parent cards. A row
+  whose items still do not fit the column ends at the page edge: a row inside a
+  fixed-height box (a header bar, a shelf of cards in a capped container) takes
+  the excess out of every item in proportion to its width, the way a browser
+  shrinks `minmax(0,1fr)` tracks below their content minimum, and lays each
+  item out again at its narrowed width so its text wraps; a row that is not
+  height-capped stacks into the column, as before. The reader has no horizontal
+  scroll, and the cards kept the width and height measured for the row, so both
+  kinds of row used to paint their last card past the right edge or overlap it. CSS grids keep their empty trailing columns
   and rows, reserve explicit `grid-template-rows` heights, and let items span
   or be placed across either axis (`grid-column: span 2`, `grid-row: 1 / 3`,
   `grid-row: 2`). Named `grid-template-areas` place cards by name
@@ -389,6 +418,14 @@ they were, and Select still opens the menu. The choice is the
   pinned items. Adjacent
   images directly under a flex row occupy separate cells. A card with several
   paragraphs stays one item.
+* Paint a container at its own width, not at a descendant's. A card whose box
+  owns no block has no laid rect of its own, so its surface comes from the
+  union of its descendant text and pictures. A run may lend its box width only
+  to the box that laid it (the innermost box it names): card 1 of CNN's hero
+  took a deep descendant block's 491 px width — measured at the hero row's
+  wider pass — and painted through card 2. A recorded box width also counts
+  only when it fits the box's own `max-width`; a wider record is a measure pass,
+  not a placement, and the descendant extent is used instead.
 * Read the typography and box properties real sheets actually use: `font-size`,
   the `font` shorthand (`font: italic 700 18px/1.8 Georgia, serif` sets the
   size, weight, style and leading in one declaration; the family is the one part

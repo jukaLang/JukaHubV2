@@ -862,6 +862,23 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 		}
 		return fmt.Errorf("ROM is missing: %s", filepath.Base(game.Path))
 	}
+	// A 3DS file whose Pocket Native build is on the card starts that build:
+	// the game's code is already recompiled for this chip, which is the fast
+	// route, and the port start gives it the handheld, the boost and the
+	// return to the library (pocketnative.go). Before the ROM gates and the
+	// emulator machinery, as a Ports row's own start bypasses them, and
+	// before the advice this start would otherwise end in.
+	if !IsWindows() && strings.EqualFold(strings.TrimSpace(game.System), emu3DSSystem) {
+		if build := pocketNativeBuildForRom(game.Path); build != "" {
+			if problem := pocketNativeLaunchProblem(build); problem != "" {
+				return launchRefusal(errors.New(problem))
+			}
+			title := strings.TrimSuffix(filepath.Base(build), filepath.Ext(build))
+			logInfo("pocketnative", "starting %s through its Pocket Native build %s", filepath.Base(game.Path), build)
+			launchPortScript(title, build)
+			return nil
+		}
+	}
 	// A check that may hold the launch with a card of its own, such as Game
 	// Ready (gamelaunch_hooks.go). launcher may still be "" here.
 	if held, err := gameLaunchRunGates(game, launcher); held || err != nil {

@@ -11,6 +11,7 @@ import (
 // screen with the pad" checklist: a control placed off the grid, or covered by
 // another, shows up here with its scene and label.
 func TestShippedConfigsAreDpadReachable(t *testing.T) {
+	clearMeasuredChromeForTest(t)
 	paths := []string{
 		"jukaconfig.json",
 		filepath.Join("trimui", "jukaconfig.device.json"),

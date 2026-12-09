@@ -1364,6 +1364,54 @@ var themePresets = map[string]ThemePreset{
 		Info:          "#52b043",
 		Overlay:       "#000000cc",
 	},
+	// ioslight and androidlight: the phone launchers' light palettes. Their
+	// Style conversions add the app grid and dock (themeplatformhome.go).
+	"ioslight": {
+		Name:          "iOS Light",
+		Bloom:         "#007aff",
+		Bloom2:        "#5ac8fa",
+		Background:    "#f2f2f7",
+		ButtonColor:   "#ffffff",
+		LabelColor:    "#1c1c1e",
+		InputColor:    "#e5e5ea",
+		Surface:       "#ffffff",
+		SurfaceAlt:    "#f2f2f7",
+		SurfaceRaised: "#ffffff",
+		TextPrimary:   "#1c1c1e",
+		TextSecondary: "#3a3a3c",
+		TextTertiary:  "#8e8e93",
+		BorderSubtle:  "#00000012",
+		BorderDefault: "#00000026",
+		BorderFocus:   "#007aff",
+		Success:       "#34c759",
+		Warning:       "#ff9500",
+		Danger:        "#ff3b30",
+		Info:          "#007aff",
+		Overlay:       "#f2f2f7cc",
+	},
+	"androidlight": {
+		Name:          "Android Light",
+		Bloom:         "#1a73e8",
+		Bloom2:        "#34a853",
+		Background:    "#f8fafd",
+		ButtonColor:   "#ffffff",
+		LabelColor:    "#1f1f1f",
+		InputColor:    "#eef0f4",
+		Surface:       "#ffffff",
+		SurfaceAlt:    "#f1f3f4",
+		SurfaceRaised: "#ffffff",
+		TextPrimary:   "#1f1f1f",
+		TextSecondary: "#444746",
+		TextTertiary:  "#747775",
+		BorderSubtle:  "#00000012",
+		BorderDefault: "#00000026",
+		BorderFocus:   "#1a73e8",
+		Success:       "#34a853",
+		Warning:       "#fbbc04",
+		Danger:        "#ea4335",
+		Info:          "#1a73e8",
+		Overlay:       "#f8fafdcc",
+	},
 	// minimal: black page, white words, one grey; no glows.
 	"minimal": {
 		Name:          "Minimal",
@@ -1466,7 +1514,9 @@ var themeConversionSpecs = []struct {
 	// The console styles: their row, corners and ring come from
 	// themeConsoleSpecs (themeconsole.go).
 	{"convert-ps5", "PS5 Style", "ps5", homeArrangementCarousel, "Welcome hub · icon row and cards", "", ""},
-	{"convert-ps4", "PS4 Style", "ps4", homeArrangementCarousel, "Game shelf · deep-blue night", "", ""},
+	{"convert-ps4", "PS4 Style", "ps4", homeArrangementCarousel, "Home shelf · blue light and info strip", "", ""},
+	{"convert-ios", "iOS Style", "ioslight", homeArrangementCarousel, "Home screen · app grid, dock and page dots", "", ""},
+	{"convert-android", "Android Style", "androidlight", homeArrangementCarousel, "Launcher · app grid, dock and gesture pill", "", ""},
 	{"convert-switch", "Switch 2 Style", "switch", homeArrangementCarousel, "Console home · light grey and cyan", "", ""},
 	{"convert-switch-dark", "Switch 2 Style Dark", "switch-dark", homeArrangementCarousel, "Console home · charcoal and cyan", "", ""},
 	{"convert-xbox", "Xbox Style", "xbox", homeArrangementWidgets, "Tile grid · charcoal and green", "", ""},
@@ -1795,12 +1845,16 @@ var themePresetOrder = []string{
 	"arctic", "ruby", "cobalt", "tangerine", "orchid", "terminal",
 	// The console palettes (their Style conversions lead that tab).
 	"ps3", "ps5", "ps4", "switch", "switch-dark", "xbox", "xboxone", "minimal",
+	// The phone launchers' light palettes (their Style conversions are the
+	// iOS and Android home screens, themeplatformhome.go).
+	"ioslight", "androidlight",
 	// The media library's palette (the Library style, themelibrary.go).
 	"library",
 	// Legacy palette-plus-layout combinations are filtered from the gallery;
 	// distinctive styles remain visible under Styles.
 	"convert-dashboard", "convert-grid",
 	"convert-ps5", "convert-ps4", "convert-switch", "convert-switch-dark", "convert-xbox",
+	"convert-ios", "convert-android",
 	"convert-xboxone", "convert-minimal", "convert-library",
 	"convert-aurora", "convert-segablue", "convert-dmg", "convert-synthwave",
 	"convert-nord", "convert-solarized", "convert-paper", "convert-forest",

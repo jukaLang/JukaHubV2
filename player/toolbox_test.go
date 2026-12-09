@@ -6,6 +6,7 @@ package main
 // in tools.go. Downloads are then matched against the published checksums.
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -492,6 +493,11 @@ func TestToolboxYQInstallsAndRuns(t *testing.T) {
 	})
 	toolsDir := toolboxToolsDirOverride
 	if err := toolboxInstall("yq", &Config{}); err != nil {
+		// The HEAD probe above can pass and a later API call still be
+		// throttled; that is the offline case, not a broken installer.
+		if errors.Is(err, errToolboxRateLimited) {
+			t.Skipf("GitHub is rate-limiting: %v", err)
+		}
 		t.Fatalf("install yq: %v", err)
 	}
 	installed := toolboxInstalled(tool)
@@ -547,6 +553,9 @@ func TestToolboxTransferToolsInstallAndRun(t *testing.T) {
 		t.Run(id+"/linux-arm64", func(t *testing.T) {
 			withToolsDir(t)
 			if err := toolboxInstallTarget(id, "linux", "arm64", &Config{}, false); err != nil {
+				if errors.Is(err, errToolboxRateLimited) {
+					t.Skipf("GitHub is rate-limiting: %v", err)
+				}
 				t.Fatalf("install for linux/arm64: %v", err)
 			}
 			checkInstalledTool(t, tool, "linux", "elf")
@@ -555,6 +564,9 @@ func TestToolboxTransferToolsInstallAndRun(t *testing.T) {
 		t.Run(id+"/host", func(t *testing.T) {
 			withToolsDir(t)
 			if err := toolboxInstall(id, &Config{}); err != nil {
+				if errors.Is(err, errToolboxRateLimited) {
+					t.Skipf("GitHub is rate-limiting: %v", err)
+				}
 				t.Fatalf("install for %s/%s: %v", runtime.GOOS, runtime.GOARCH, err)
 			}
 			installed := checkInstalledTool(t, tool, runtime.GOOS, hostBinaryMagic())

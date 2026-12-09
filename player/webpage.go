@@ -420,6 +420,10 @@ type webStyle struct {
 	// (webpage_floats.go).
 	OverflowBFC bool
 	FlowRoot    bool
+	// ContainPaint is CSS `contain: paint` (or strict/content, which include
+	// it, and `content-visibility: auto/hidden`): the element clips its
+	// descendants to its padding box and establishes a stacking context.
+	ContainPaint bool
 	// TextOverflow: 0 reader fallback, 1 clip, 2 ellipsis. Unlike word
 	// breaking it belongs to the box and does not inherit.
 	TextOverflow int
@@ -462,6 +466,9 @@ type webStyle struct {
 	// move it without moving a border that shares the same element.
 	Outline       bool
 	OutlineOffset float64
+	// OutlineStyle is the outline's line style (solid, dashed, dotted, ...).
+	// It defaults to solid, as CSS does.
+	OutlineStyle int
 	// DecorationColor paints underlines and strikethroughs when the sheet
 	// sets text-decoration-color. HasDecorationColor keeps the text colour as
 	// the default, which is what a browser does.
@@ -878,6 +885,17 @@ type webStyle struct {
 	// webBlendDifference (mix-blend-mode; webpage_layers.go). Only
 	// multiply is drawn; other modes keep normal blending.
 	BlendMode int
+	// Filter is the raw CSS `filter` value (or -webkit-filter). The layer
+	// compositor applies it to the element's group surface. Empty or "none"
+	// means no filter.
+	Filter string
+	// ClipPath is the raw CSS `clip-path` value (or -webkit-clip-path).
+	// The layer compositor clips the element's group surface to it.
+	ClipPath string
+	// BackdropFilter is the raw CSS `backdrop-filter` value (or
+	// -webkit-backdrop-filter). The layer compositor filters the pixels
+	// behind the element's box before painting the element.
+	BackdropFilter string
 	// ContainsBlock marks an element that is the containing block of the
 	// absolutely and fixed positioned boxes inside it through a containment
 	// property — a transform or the individual translate/rotate/scale, a
@@ -1059,6 +1077,7 @@ type webBlock struct {
 	BorderStyle        int
 	Outline            bool
 	OutlineOffset      float64
+	OutlineStyle       int
 	Rule               bool
 	// FlexGroup/FlexItem tie a block to its flex container and direct child.
 	// Zero means "not in a flex container". The container's own row settings
@@ -8559,13 +8578,19 @@ func webPaintOpacity(style webStyle) float64 {
 }
 
 // webBlendModeForBoxID returns the SDL blend mode an element's box asks for
-// (mix-blend-mode: multiply -> MOD), or normal blending otherwise.
+// (mix-blend-mode: multiply -> MOD, screen -> a custom screen blend), or
+// normal blending otherwise.
 func webBlendModeForBoxID(doc *webDocument, boxID int) sdl.BlendMode {
 	if doc == nil || boxID == 0 || webBlendSuppressed {
 		return sdl.BLENDMODE_BLEND
 	}
-	if b, ok := doc.Boxes[boxID]; ok && b.style.BlendMode == webBlendMultiply {
-		return sdl.BLENDMODE_MOD
+	if b, ok := doc.Boxes[boxID]; ok {
+		switch b.style.BlendMode {
+		case webBlendMultiply:
+			return sdl.BLENDMODE_MOD
+		case webBlendScreen:
+			return sdl.ComposeCustomBlendMode(sdl.BLENDFACTOR_ONE_MINUS_DST_COLOR, sdl.BLENDFACTOR_ONE, sdl.BLENDOPERATION_ADD, sdl.BLENDFACTOR_ONE, sdl.BLENDFACTOR_ONE_MINUS_SRC_ALPHA, sdl.BLENDOPERATION_ADD)
+		}
 	}
 	return sdl.BLENDMODE_BLEND
 }
@@ -8578,8 +8603,13 @@ func webBlendModeForBoxes(doc *webDocument, boxes []int) sdl.BlendMode {
 	}
 	for i := len(boxes) - 1; i >= 0; i-- {
 		if id := boxes[i]; id != 0 {
-			if b, ok := doc.Boxes[id]; ok && b.style.BlendMode == webBlendMultiply {
-				return sdl.BLENDMODE_MOD
+			if b, ok := doc.Boxes[id]; ok {
+				switch b.style.BlendMode {
+				case webBlendMultiply:
+					return sdl.BLENDMODE_MOD
+				case webBlendScreen:
+					return sdl.ComposeCustomBlendMode(sdl.BLENDFACTOR_ONE_MINUS_DST_COLOR, sdl.BLENDFACTOR_ONE, sdl.BLENDOPERATION_ADD, sdl.BLENDFACTOR_ONE, sdl.BLENDFACTOR_ONE_MINUS_SRC_ALPHA, sdl.BLENDOPERATION_ADD)
+				}
 			}
 		}
 	}
@@ -9412,8 +9442,32 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 			st.BlendMode = webBlendMultiply
 		case "screen":
 			st.BlendMode = webBlendScreen
+		case "overlay":
+			st.BlendMode = webBlendOverlay
+		case "darken":
+			st.BlendMode = webBlendDarken
+		case "lighten":
+			st.BlendMode = webBlendLighten
+		case "color-dodge":
+			st.BlendMode = webBlendColorDodge
+		case "color-burn":
+			st.BlendMode = webBlendColorBurn
+		case "hard-light":
+			st.BlendMode = webBlendHardLight
+		case "soft-light":
+			st.BlendMode = webBlendSoftLight
 		case "difference":
 			st.BlendMode = webBlendDifference
+		case "exclusion":
+			st.BlendMode = webBlendExclusion
+		case "hue":
+			st.BlendMode = webBlendHue
+		case "saturation":
+			st.BlendMode = webBlendSaturation
+		case "color":
+			st.BlendMode = webBlendColor
+		case "luminosity":
+			st.BlendMode = webBlendLuminosity
 		}
 	}
 	// The individual `translate` property (CSS Transforms Level 2) is what
@@ -9480,6 +9534,20 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 	if v, ok := decls["overflow-y"]; ok {
 		st.OverflowY = webOverflowValue(v)
 		st.OverflowBFC = st.OverflowBFC || webOverflowHoldsFloats(v)
+	}
+	if v, ok := decls["contain"]; ok {
+		for _, part := range webCSSSpaceFields(v) {
+			switch part {
+			case "paint", "strict", "content":
+				st.ContainPaint = true
+			}
+		}
+	}
+	if v, ok := decls["content-visibility"]; ok {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "auto", "hidden":
+			st.ContainPaint = true
+		}
 	}
 	if v, ok := decls["text-overflow"]; ok {
 		switch strings.ToLower(strings.TrimSpace(v)) {
@@ -9719,6 +9787,27 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 			st.HasOpacity, st.Opacity = true, webClampOpacity(alpha*group)
 		}
 	}
+	// `filter` (and the prefixed spelling) is stored raw; the layer compositor
+	// parses and applies it to the element's group surface. `none` means no
+	// filter, matching CSS.
+	if v, ok := decls["filter"]; ok {
+		st.Filter = strings.TrimSpace(v)
+	}
+	if v, ok := decls["-webkit-filter"]; ok && st.Filter == "" {
+		st.Filter = strings.TrimSpace(v)
+	}
+	if v, ok := decls["clip-path"]; ok {
+		st.ClipPath = strings.TrimSpace(v)
+	}
+	if v, ok := decls["-webkit-clip-path"]; ok && st.ClipPath == "" {
+		st.ClipPath = strings.TrimSpace(v)
+	}
+	if v, ok := decls["backdrop-filter"]; ok {
+		st.BackdropFilter = strings.TrimSpace(v)
+	}
+	if v, ok := decls["-webkit-backdrop-filter"]; ok && st.BackdropFilter == "" {
+		st.BackdropFilter = strings.TrimSpace(v)
+	}
 	if v, ok := decls["border-color"]; ok {
 		if c, valid := webColorInValue(v); valid {
 			st.BorderColor, st.HasBorderColor = c, true
@@ -9854,6 +9943,9 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 	if v, ok := decls["outline"]; ok && webBorderPaints(v) {
 		st.Outline = true
 		st.BorderWidth = webMaxAbs(st.BorderWidth, webBorderWidthInValue(v, st.FontPx))
+		if s := webBorderStyleInValue(v); s >= 0 {
+			st.OutlineStyle = s
+		}
 	}
 	if v, ok := decls["outline-width"]; ok {
 		if px := webLength(v, st.FontPx); px > 0 {
@@ -9863,6 +9955,12 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 	}
 	if v, ok := decls["outline-offset"]; ok {
 		st.OutlineOffset = webLength(v, st.FontPx)
+	}
+	if v, ok := decls["outline-style"]; ok {
+		if s := webBorderStyleInValue(v); s >= 0 {
+			st.Outline = true
+			st.OutlineStyle = s
+		}
 	}
 	if v, ok := decls["outline-color"]; ok && webTransparentInValue(v) {
 		// Tailwind's outline-none: a transparent outline draws nothing.
@@ -13810,7 +13908,7 @@ func webResetElementStyle(st *webStyle) {
 	st.PadTop, st.PadBot, st.PadLeft, st.PadRight = 0, 0, 0, 0
 	st.BoxBorder, st.BorderTop, st.BorderBottom = false, false, false
 	st.BorderColor, st.HasBorderColor = sdl.Color{}, false
-	st.BorderStyle, st.Outline, st.OutlineOffset = webBorderSolid, false, 0
+	st.BorderStyle, st.Outline, st.OutlineOffset, st.OutlineStyle = webBorderSolid, false, 0, webBorderSolid
 	// Layout properties are per element too: a child of a flex container is
 	// not itself a container, and an item's grow factor belongs to it alone.
 	st.Display, st.DisplayBlock, st.DisplayContents, st.DisplayInline, st.FlexDir = webDisplayBlock, false, false, false, webFlexRow
@@ -14981,6 +15079,7 @@ func (p *webParser) ensureBlock() *webBlock {
 		BorderStyle:        st.BorderStyle,
 		Outline:            st.Outline,
 		OutlineOffset:      st.OutlineOffset,
+		OutlineStyle:       st.OutlineStyle,
 		BorderColor:        st.BorderColor,
 		HasBorderColor:     st.HasBorderColor,
 		Bullet:             p.pendingB,
@@ -16028,6 +16127,13 @@ func (d *webDocument) computeLayout(config *Config, elem Element, width int32) *
 	// (webUnbakeOpacityColor takes the baked group alpha back out of their
 	// colours). A layer inside the group is painted into the group's target
 	// (webFloat.GroupOf), not on its own.
+	// The element a float is made of is its layer's root box, not its Root: a
+	// nested layer adopts the parent float's Root so hit-testing and pinning
+	// follow the card it belongs to (layoutLayer), and looking a group up by
+	// that Root found the card's own box instead of the child's — so a
+	// transformed, positioned or absolutely placed child of a translucent
+	// element was never collected into the group and painted at full opacity
+	// over the page, outside the group's fade.
 	roots := make(map[int]int, 4)
 	for i := range layout.Floats {
 		f := &layout.Floats[i]
@@ -16047,15 +16153,25 @@ func (d *webDocument) computeLayout(config *Config, elem Element, width int32) *
 	}
 	for i := range layout.Floats {
 		f := &layout.Floats[i]
-		if f.Root == 0 {
+		box := webLayerRootBox(d, f)
+		if box == 0 {
 			continue
 		}
-		info, ok := d.Boxes[f.Root]
+		info, ok := d.Boxes[box]
 		if !ok || info.group == 0 {
+			continue
+		}
+		if !webFloatJoinsGroup(d, layout, f) {
 			continue
 		}
 		owner, ok := roots[info.group]
 		if !ok || owner == i {
+			continue
+		}
+		if of := &layout.Floats[owner]; of.W > webMaxTransformTexPx || of.H > webMaxTransformTexPx {
+			// The group is too big for a render target, so it paints its own
+			// content element by element; a child collected into it would not
+			// be painted at all.
 			continue
 		}
 		f.GroupOf = owner + 1
@@ -16066,6 +16182,33 @@ func (d *webDocument) computeLayout(config *Config, elem Element, width int32) *
 	// group's ink and not with what the page painted behind the group
 	// (webLiftGroupBackgrounds).
 	webLiftGroupBackgrounds(d, layout)
+	// A CSS `filter` is composited over the element's whole subtree, so a
+	// filtered element gets the same group surface an opacity or transformed
+	// one does (drawWebGroupSurface applies it to that target).
+	for i := range layout.Floats {
+		f := &layout.Floats[i]
+		if f.Root == 0 {
+			continue
+		}
+		info, ok := d.Boxes[f.Root]
+		if !ok || info.style.Filter == "" || strings.EqualFold(strings.TrimSpace(info.style.Filter), "none") {
+			continue
+		}
+		f.HasGroupSurface = true
+	}
+	// A CSS `clip-path` is composited over the element's whole subtree, so a
+	// clipped element gets the same group surface a filtered one does.
+	for i := range layout.Floats {
+		f := &layout.Floats[i]
+		if f.Root == 0 {
+			continue
+		}
+		info, ok := d.Boxes[f.Root]
+		if !ok || info.style.ClipPath == "" || strings.EqualFold(strings.TrimSpace(info.style.ClipPath), "none") {
+			continue
+		}
+		f.HasGroupSurface = true
+	}
 	layout.Links = collectWebLinks(layout)
 	// Play cards and form controls are cursor stops too: the same hit shape as
 	// a link, with the video or the control attached instead of a destination.
@@ -16728,6 +16871,25 @@ func ownBoxOf(block webBlock) int {
 // layoutBlocks lays out a column of blocks into l.layout. Positions are
 // relative to the column's own width, with padX as its left edge, so a flex
 // item can be laid out at 0 and moved later.
+// blockIsNull reports a block that has nothing to lay out and names no box of
+// its own: the element it came from generates no box at all (display: contents,
+// a hidden wrapper, an element the parser gave neither a box nor text). Such a
+// block sits inside whatever boxes are open and cannot end one.
+func blockIsNull(b webBlock) bool {
+	if len(b.Boxes) > 0 || len(b.Runs) > 0 || len(b.FloatBlocks) > 0 {
+		return false
+	}
+	if b.Float || b.ClearMarker || b.LayerMarker != 0 || b.Image || b.Video ||
+		b.Placeholder || b.Spacer || b.TableEmptyRow {
+		return false
+	}
+	if b.Style.Height > 0 || b.Style.MinHeight > 0 || b.Style.MaxHeight > 0 ||
+		b.Style.PadTop != 0 || b.Style.PadBot != 0 || b.MarginTop != 0 || b.MarginBot != 0 {
+		return false
+	}
+	return b.Style.FloatSide == 0 && b.FlexGroup == 0
+}
+
 func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 	// A paragraph the parser split around inline images is one paragraph
 	// again before anything measures it (webpage_inline.go). A floated
@@ -16824,6 +16986,9 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		}
 	}
 	var openBoxes []int
+	// curBlock is the block the loop is laying out now, so the box chain
+	// helpers can tell a block that generates no box from one that does.
+	var curBlock webBlock
 	openStart := map[int]int32{}
 	closeBox := func(id int) {
 		start, ok := openStart[id]
@@ -16857,6 +17022,18 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 	// time. A child block that only inherits an ancestor's box (a heading in a
 	// padded section) passes 0: the section's inset is not the heading's.
 	syncBoxes := func(boxes []int, ownBox int) {
+		if blockIsNull(curBlock) {
+			// A block with nothing to lay out and no box of its own is an element
+			// that generates no box at all (`display: contents`, a hidden wrapper,
+			// an element the parser gave neither a box nor text). It sits inside
+			// whatever boxes are open, so it cannot end one: the next block that
+			// has content closes them where they really end. Closing the chain at
+			// such a block padded the flow out to the root's `min-height` in the
+			// middle of the page — CNN's `html { min-height: 480px }` floor closed
+			// at its third block and reserved 13 blank rows before the first
+			// story — and the next block reopened the same chain.
+			return
+		}
 		local := make([]int, 0, len(boxes))
 		for _, id := range boxes {
 			// A positioned element's anchor box is only a containing block
@@ -16937,6 +17114,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 	}
 	for i := 0; i < len(blocks); i++ {
 		block := blocks[i]
+		curBlock = block
 		if len(layout.Rows) >= webMaxRows {
 			break
 		}
@@ -18600,16 +18778,17 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			if block.Outline {
 				off := int32(math.Round(block.OutlineOffset * baseSize / 16))
 				layout.Rects = append(layout.Rects, webRect{
-					Rect:      sdl.Rect{X: box.X - 3 - off, Y: box.Y - off, W: box.W + 6 + off*2, H: box.H + off*2},
-					Color:     color,
-					Stroke:    true,
-					Thickness: barW,
-					Z:         block.ZIndex,
-					Radius:    radius + off,
+					Rect:        sdl.Rect{X: box.X - 3 - off, Y: box.Y - off, W: box.W + 6 + off*2, H: box.H + off*2},
+					Color:       color,
+					Stroke:      true,
+					Thickness:   barW,
+					BorderStyle: block.OutlineStyle,
+					Z:           block.ZIndex,
+					Radius:      radius + off,
 				})
 			}
 		}
-		if block.Style.OverflowX != 0 || block.Style.OverflowY != 0 {
+		if block.Style.OverflowX != 0 || block.Style.OverflowY != 0 || block.Style.ContainPaint {
 			clip := sdl.Rect{X: 0, Y: 0, W: contentW, H: 1 << 30}
 			if block.Style.OverflowX != 0 {
 				clip.X, clip.W = padX+indent, blockW+indentRight
@@ -19408,6 +19587,19 @@ func drawWebPageContent(r *sdl.Renderer, config *Config, doc *webDocument, layou
 		}
 		if bg.HasGradient {
 			drawWebGradient(r, sdl.Rect{X: rect.X + bg.Rect.X, Y: y, W: bg.Rect.W, H: bg.Rect.H}, bg.Radius, bg.Gradient)
+			continue
+		}
+		boxBlend := webBlendNormal
+		if bg.BoxID != 0 {
+			if b, ok := doc.Boxes[bg.BoxID]; ok {
+				boxBlend = b.style.BlendMode
+			}
+		}
+		if boxBlend != webBlendNormal && boxBlend != webBlendMultiply && boxBlend != webBlendScreen {
+			backdrop := webReadBackdropColor(r, rect.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H)
+			blended := webSoftwareBlendColor(boxBlend, bg.Color, backdrop)
+			_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+			webPaintFill(r, rect.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, bg.Radius, blended)
 			continue
 		}
 		webPaintFill(r, rect.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, bg.Radius, bg.Color)

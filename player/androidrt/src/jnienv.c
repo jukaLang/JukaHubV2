@@ -160,6 +160,14 @@ typedef struct ApakJEnv {
     size_t nlocals, capLocals;
     size_t *frames;
     size_t nframes, capFrames;
+    /* The interpreter's zone (see "the interpreter's zone" below): objects the
+     * runtime returned to interpreted Java code, each held by one reference
+     * the runtime owns until the enclosing drawn frame ends. */
+    ApakJObject **zone;
+    size_t nzone, capZone;
+    size_t zonePeak, zoneReleased;
+    int interpDepth; /* >0 while the DEX interpreter is running on this thread */
+    int nativeDepth; /* >0 inside a native method (a game's own JNI code)   */
     int isMain;
 } ApakJEnv;
 
@@ -962,11 +970,22 @@ static void keyInit(void) {
 }
 static pthread_once_t g_keyOnce = PTHREAD_ONCE_INIT;
 
+/* Every env this thread table created, so a frame can drain the zones of the
+ * threads that are not the one drawing — the job generator's worker, for one.
+ * Zone entries are only references the runtime added itself, and a release can
+ * never destroy an object (see the zone's rule), so draining another thread's
+ * zone is safe under the lock. */
+static ApakJEnv *g_envs[16];
+static int g_nenvs;
+
 static ApakJEnv *newEnv(void) {
     ApakJEnv *e = (ApakJEnv *)calloc(1, sizeof *e);
     if (!e) return NULL;
     e->functions = g_table;
     e->magic = ENV_MAGIC;
+    lock();
+    if (g_nenvs < (int)(sizeof g_envs / sizeof g_envs[0])) g_envs[g_nenvs++] = e;
+    unlock();
     return e;
 }
 
@@ -974,6 +993,8 @@ static void envClearLocked(ApakJEnv *e) {
     size_t i;
     for (i = e->nlocals; i > 0; i--) releaseLocked(e->locals[i - 1]);
     e->nlocals = 0;
+    for (i = e->nzone; i > 0; i--) releaseLocked(e->zone[i - 1]);
+    e->nzone = 0;
     e->nframes = 0;
     if (e->pending) releaseLocked(e->pending);
     e->pending = NULL;
@@ -981,13 +1002,21 @@ static void envClearLocked(ApakJEnv *e) {
 
 static void envDestroy(void *p) {
     ApakJEnv *e = (ApakJEnv *)p;
+    int i;
     if (!e || e == g_mainEnv) return;
     lock();
     envClearLocked(e);
+    for (i = 0; i < g_nenvs; i++)
+        if (g_envs[i] == e) {
+            memmove(&g_envs[i], &g_envs[i + 1], (size_t)(g_nenvs - i - 1) * sizeof *g_envs);
+            g_nenvs--;
+            break;
+        }
     unlock();
     e->magic = 0;
     free(e->locals);
     free(e->frames);
+    free(e->zone);
     free(e);
 }
 
@@ -1024,12 +1053,129 @@ static void addLocalLocked(ApakJEnv *e, ApakJObject *o) {
                 e->nlocals);
 }
 
+static void zoneAddLocked(ApakJEnv *e, ApakJObject *o);
+
+/* A reference for whoever asked. Every JNI function that hands an object back
+ * goes through here (`NewObject`, `AllocObject`, `NewStringUTF`, the field
+ * getters, `ToReflectedMethod`, ...), so this one place decides the owner:
+ * a native method's JNI local, or the runtime's zone. See "the interpreter's
+ * zone" below for the rule and why a zone drain is safe. */
 static void *localRef(ApakJEnv *e, ApakJObject *o) {
     if (!o) return NULL;
     lock();
-    addLocalLocked(e, o);
+    if (e && !(o->flags & F_PERMANENT) && (e->interpDepth > 0 || e->nativeDepth == 0))
+        zoneAddLocked(e, o);
+    else
+        addLocalLocked(e, o);
     unlock();
     return o;
+}
+
+/* ── the interpreter's zone ───────────────────────────────────────────
+ *
+ * OWNERSHIP RULE. A reference this runtime adds to an object it returns has
+ * exactly one owner, and who that is depends on who asked:
+ *
+ *   * a NATIVE method (`nativeDepth > 0`: a game's or a helper library's own
+ *     JNI code, running inside the `ffiCall` that entered it) gets a JNI local
+ *     reference in its thread's list. The native owns it: DeleteLocalRef,
+ *     PopLocalFrame and thread exit are what release it, exactly as JNI says,
+ *     and nothing here ever drains that list behind the native's back.
+ *   * the RUNTIME'S own code — the DEX interpreter (`interpDepth > 0`: a
+ *     `Call*Method` or `Get*Field` made by interpreted Java bytecode) and this
+ *     runtime's C method implementations — gets a reference in this zone. The
+ *     zone is owned by the runtime and released at the enclosing drawn frame's
+ *     end, which is the point where the work that asked is over.
+ *
+ * Why the zone is safe to drain, and why it cannot free something that is
+ * still needed: every object starts with the reference its creator holds
+ * (`allocObject` sets refs = 1) and every field, static field and object-array
+ * slot that stores it takes a reference of its own (`fieldSet`, `staticSet`,
+ * `apak_jniArraySet`). The zone adds one more. Draining releases *only that
+ * one*: an object the app stored anywhere keeps at least one reference and
+ * stays alive, and an object nothing else holds keeps the creator's reference,
+ * exactly as it does today for a native caller that forgets DeleteLocalRef.
+ * So a drain can never destroy an object, and no reference the app or a Java
+ * caller owns is touched. What it does stop is the unbounded growth: before
+ * this, every interpreted call and field read added a local to a frame that
+ * never ended, and the Sudoku launch held 12,000,000+ of them.
+ */
+static void zoneAddLocked(ApakJEnv *e, ApakJObject *o) {
+    if (!e || !o || o->magic != OBJ_MAGIC || (o->flags & F_PERMANENT)) return;
+    if (e->nzone == e->capZone) {
+        size_t cap = e->capZone ? e->capZone * 2 : 256;
+        ApakJObject **grown = (ApakJObject **)realloc(e->zone, cap * sizeof *grown);
+        if (!grown) return; /* stays alive on its creator's reference */
+        e->zone = grown;
+        e->capZone = cap;
+    }
+    e->zone[e->nzone++] = o;
+    o->refs++;
+    if (e->nzone > e->zonePeak) e->zonePeak = e->nzone;
+}
+
+void apak_jniInterpEnter(void) {
+    ApakJEnv *e = threadEnv(1);
+    if (e) e->interpDepth++;
+}
+
+void apak_jniInterpLeave(void) {
+    ApakJEnv *e = threadEnv(0);
+    if (e && e->interpDepth > 0) e->interpDepth--;
+}
+
+/* Release every reference a zone holds, and say how many. A frame drains every
+ * env this runtime created: the work of one drawn frame can leave references in
+ * more than one (the drawing thread's and a job worker's), and a drain only
+ * ever drops the reference the runtime added, so no object can die of it. */
+static size_t zoneDrainLocked(ApakJEnv *e) {
+    size_t n = 0;
+    if (!e) return 0;
+    n = e->nzone;
+    while (e->nzone > 0) releaseLocked(e->zone[--e->nzone]);
+    e->zoneReleased += n;
+    return n;
+}
+
+size_t apak_jniZoneDrain(void) {
+    ApakJEnv *own = threadEnv(0);
+    size_t n = 0;
+    int i;
+    lock();
+    n += zoneDrainLocked(own);
+    for (i = 0; i < g_nenvs; i++)
+        if (g_envs[i] != own) n += zoneDrainLocked(g_envs[i]);
+    unlock();
+    return n;
+}
+
+/* The measured peak: the most references any thread's zone ever held at once,
+ * and how many were released in all. */
+size_t apak_jniZonePeak(void) {
+    size_t peak = 0;
+    int i;
+    lock();
+    for (i = 0; i < g_nenvs; i++)
+        if (g_envs[i]->zonePeak > peak) peak = g_envs[i]->zonePeak;
+    unlock();
+    return peak;
+}
+
+size_t apak_jniZoneReleased(void) {
+    size_t n = 0;
+    int i;
+    lock();
+    for (i = 0; i < g_nenvs; i++) n += g_envs[i]->zoneReleased;
+    unlock();
+    return n;
+}
+
+/* The references a native caller's frames hold on this thread. Nothing drains
+ * these — their owner is the native code — so this is the number a game that
+ * never calls DeleteLocalRef makes visible. */
+size_t apak_jniLocalCount(void) {
+    ApakJEnv *e = threadEnv(0);
+    return e ? e->nlocals : 0;
 }
 
 static int pushFrame(ApakJEnv *e) {
@@ -1498,12 +1644,18 @@ static ApakJMethod *resolveVirtualLocked(ApakJObject *self, ApakJMethod *m) {
     return m;
 }
 
+const char *apak_jniInvokeReceiverName;
+
 static void invoke(ApakJEnv *e, int mode, ApakJObject *self, ApakJClass *c, ApakJMethod *m, const ApakJValue *args,
                    ApakJValue *ret) {
     ApakJMethod *target = m;
     void *native = NULL;
     ApakJClass *owner = NULL;
+    size_t startLocals = 0;
     memset(ret, 0, sizeof *ret);
+    apak_jniInvokeReceiverName = NULL;
+    if (self && self->cls) apak_jniInvokeReceiverName = self->cls->name;
+    else if (c) apak_jniInvokeReceiverName = c->name;
     if (!m) return;
     lock();
     if (mode == CALL_VIRTUAL) target = resolveVirtualLocked(self, m);
@@ -1545,8 +1697,22 @@ static void invoke(ApakJEnv *e, int mode, ApakJObject *self, ApakJClass *c, Apak
         return;
     }
     if (native) {
+        /* The native's own frame starts here: references it takes while it runs
+         * are JNI locals it owns, not the runtime's, so the frame drain leaves
+         * them alone. */
+        lock();
+        e->nativeDepth++;
+        startLocals = e->nlocals;
+        unlock();
         ffiCall(native, e, mode == CALL_STATIC ? (void *)(c ? c : owner) : (void *)self, target->args, target->nargs,
                 args, target->ret, ret);
+        lock();
+        if (e->nativeDepth > 0) e->nativeDepth--;
+        /* ANDROIDPAK_JNI_DEBUG: which native keeps its locals, and how many. */
+        if (jniDebugOn() && e->nlocals > startLocals)
+            fprintf(stderr, JNI_TAG "native %s.%s%s took %zu local reference(s) (%zu held)\n",
+                    target->cls->name, target->name, target->sig, e->nlocals - startLocals, e->nlocals);
+        unlock();
         return;
     }
     /* A builder method answers the builder itself so calls chain. An overload
@@ -1885,7 +2051,13 @@ void *apak_jniPopFrameKeep(void *env, void *result) {
             while (e->nlocals > start) releaseLocked(e->locals[--e->nlocals]);
     }
     if (r) {
-        addLocalLocked(e, r);
+        /* The kept value follows the same ownership rule as any returned
+         * object: interpreted callers and the runtime's own C get a zone
+         * reference, a native method gets a JNI local. Keeping it in the
+         * *enclosing* frame, as this did, meant the outermost interpreted call
+         * (onCreate, or one drawn frame) never ended and its references were
+         * never released — the 12,000,000 the Sudoku launch held. */
+        localRef(e, r);
         releaseLocked(r);
     }
     unlock();
@@ -1927,6 +2099,17 @@ static void jni_DeleteLocalRef(void *env, void *ref) {
         if (e->locals[i - 1] == o) {
             memmove(&e->locals[i - 1], &e->locals[i], (e->nlocals - i) * sizeof *e->locals);
             e->nlocals--;
+            releaseLocked(o);
+            unlock();
+            return;
+        }
+    }
+    /* A reference in the runtime's zone: deleting it releases exactly the one
+     * reference the runtime took for it, so the frame drain has one less. */
+    for (i = e->nzone; i > 0; i--) {
+        if (e->zone[i - 1] == o) {
+            memmove(&e->zone[i - 1], &e->zone[i], (e->nzone - i) * sizeof *e->zone);
+            e->nzone--;
             releaseLocked(o);
             unlock();
             return;
@@ -2182,7 +2365,9 @@ static ApakJValue fieldGet(ApakJEnv *e, void *o, void *fid) {
     {
         ApakJValue *slot = slotFor(p, f, 0);
         if (slot) v = *slot;
-        if (f->type == 'L' && v.l) addLocalLocked(e, (ApakJObject *)v.l);
+        /* A field read hands the value to whoever asked: a local for a native
+         * caller, a zone entry for interpreted code (see the zone's rule). */
+        if (f->type == 'L' && v.l) localRef(e, (ApakJObject *)v.l);
     }
     unlock();
     return v;
@@ -2233,7 +2418,7 @@ static ApakJValue staticGet(ApakJEnv *e, void *fid) {
     if (!f) return v;
     lock();
     v = f->value;
-    if (f->type == 'L' && v.l) addLocalLocked(e, (ApakJObject *)v.l);
+    if (f->type == 'L' && v.l) localRef(e, (ApakJObject *)v.l);
     unlock();
     return v;
 }
@@ -3151,6 +3336,13 @@ void apak_jniPump(void) {
             popFrameLocked(g_mainEnv);
             unlock();
             apak_jniExceptionReport(g_mainEnv, "a posted callback");
+            /* A posted callback is a boundary of its own: a native title that
+             * posts work but has no drawn-frame loop of its own still gets its
+             * runtime references released here (a drain only ever drops the one
+             * reference the runtime added, so nothing it holds can die). */
+            lock();
+            zoneDrainLocked(g_mainEnv);
+            unlock();
         }
         free(t);
     }
@@ -3183,6 +3375,10 @@ void apak_jniReport(void) {
             g_nUnknownClasses, g_nApkClasses, g_nPhantomMembers - g_nPhantomCalls, g_nPhantomCalls);
     printList("FindClass returned null for", g_unknownClasses, g_nUnknownClasses);
     printList("unimplemented members (\"call ...\" = the game called it)", g_phantomMembers, g_nPhantomMembers);
+    fprintf(stderr, JNI_TAG "report: the interpreter's zone held at most %zu reference(s), %zu released at "
+                    "frame boundaries, %zu still held; %zu native-frame local(s)\n",
+            g_mainEnv ? g_mainEnv->zonePeak : 0, g_mainEnv ? g_mainEnv->zoneReleased : 0,
+            g_mainEnv ? g_mainEnv->nzone : 0, g_mainEnv ? g_mainEnv->nlocals : 0);
     unlock();
 }
 

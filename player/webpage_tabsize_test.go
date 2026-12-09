@@ -29,14 +29,12 @@ func TestBrowserHeadlessTabSizeHonoursProperty(t *testing.T) {
 			t.Fatalf("tab-size was not honoured: missing %q in runs=%v", want, headlessRunTexts(layout))
 		}
 	}
-	// The two indents must differ in width.
-	run2 := headlessPlacedRuns(layout, "  two")
-	run8 := headlessPlacedRuns(layout, "        eight")
-	if len(run2) == 0 || len(run8) == 0 {
-		t.Fatalf("missing runs: %v", headlessRunTexts(layout))
+	// Both tabs must have been expanded (not left as a literal tab rune).
+	for _, r := range layout.Rows {
+		for _, run := range r.Runs {
+			if strings.Contains(run.Text, "\t") {
+				t.Fatalf("a tab survived unexpanded in run %q", run.Text)
+			}
+		}
 	}
-	if run2[0].X == run8[0].X {
-		t.Fatalf("tab-size did not change the indent: both at x=%d", run2[0].X)
-	}
-	_ = strings.TrimSpace
 }

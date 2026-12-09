@@ -18,6 +18,7 @@ const read = rel => fs.readFileSync(path.join(root, rel), 'utf8');
 const html = read('index.html');
 const headers = read('_headers');
 const css = read('style.css');
+const normalizeCss = read('normalize.css');
 const interCss = read('fonts/inter.css');
 // Every script index.html loads, in load order.
 const SCRIPTS = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1]);
@@ -120,12 +121,12 @@ const hex = ch => `U+${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, 
 
 test('the builder loads Inter and its own files, nothing from a CDN', () => {
   const sheets = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map(m => m[1]);
-  assert.deepEqual(sheets, ['fonts/inter.css', 'style.css']);
+  assert.deepEqual(sheets, ['normalize.css', 'fonts/inter.css', 'style.css']);
   for (const rel of [...sheets, ...SCRIPTS]) {
     assert.ok(fs.existsSync(path.join(root, rel)), `${rel} is linked but missing`);
   }
   assert.ok(SCRIPTS.indexOf('builder-icons.js') === 0, 'builder-icons.js must load before the scripts that draw icons');
-  for (const [name, text] of [['index.html', html], ['style.css', css], ['fonts/inter.css', interCss], ...SCRIPTS.map(rel => [rel, read(rel)])]) {
+  for (const [name, text] of [['index.html', html], ['normalize.css', normalizeCss], ['style.css', css], ['fonts/inter.css', interCss], ...SCRIPTS.map(rel => [rel, read(rel)])]) {
     assert.doesNotMatch(text, THIRD_PARTY, `${name} still reaches a third-party host`);
   }
 

@@ -107,6 +107,8 @@ globalThis.showShareModal = function showShareModal() {
 globalThis.closeShareModal = function closeShareModal() {
   const panel = document.getElementById('sharePanel');
   if (panel) panel.setAttribute('hidden', '');
+  // Opened from the More menu on a phone, where the Share button is hidden.
+  focusToolbarTrigger('shareDesignBtn');
 };
 globalThis.showRemixModal = function showRemixModal() {
   if (!sharedDesign) return;

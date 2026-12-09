@@ -789,6 +789,24 @@ func raTuneEnsureCoreOptionFile(cfgPath, core, romPath string) (path string, cre
 	return raTuneEnsureOptionFileAt(filepath.Join(dir, folders[0]+".opt"))
 }
 
+// raCoreOverridePath is the core override config for core beside the RetroArch
+// config at cfgPath (config/<core folder>/<core folder>.cfg). RetroArch reads
+// it after retroarch.cfg, so a Motive setting it holds (run-ahead, rewind,
+// threaded video) is the one that counts; a launch that wants its own value to
+// win must write it there too. "" when the core's folder is unknown or the
+// config cannot be read.
+func raCoreOverridePath(cfgPath, core string) string {
+	folders := raTuneCoreFolders[normalizeCoreName(core)]
+	if len(folders) == 0 || strings.TrimSpace(cfgPath) == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(raTuneMenuConfigDir(string(raw), cfgPath), folders[0], folders[0]+".cfg")
+}
+
 // raTuneGlobalOptionFile is the one options file an old or global_core_options
 // config reads for every core (core_options_path, else the file beside the
 // config). "" when the config names a path JukaHub cannot resolve.

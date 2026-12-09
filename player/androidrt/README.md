@@ -261,7 +261,8 @@ runner rather than a test: `ANDROIDPAK_TAP_TEXT="Skip"` finds the view the app
 labels "Skip" in the tree it drew and injects a finger down/up into the same
 input queue a touchscreen feeds (`_TAP2_`/`_TAP3_` press a second and third,
 and `ANDROIDPAK_TAP4_CLASS="SudokuCellView"` with `_TAP4_NTH` presses a drawn
-view that carries no text of its own, by class), `ANDROIDPAK_DUMP_LAST` saves the frame the run
+view that carries no text of its own, by class; `_TAP5_CLASS`/`_TAP5_NTH` (or
+`_TAP5_TEXT`) is a fifth press, for a flow that needs one), `ANDROIDPAK_DUMP_LAST` saves the frame the run
 ended on, and `ANDROIDPAK_LAYOUT_DEBUG=1` prints the tree with each view's
 rectangle — how the app's transition out of its tutorial is measured.
 `ANDROIDPAK_TRACE=<text>` prints every interpreted method whose class or name
@@ -388,9 +389,23 @@ keypad's `1` (`input: pressing the view the app labels "1" at (975,136), its
 0 px wide and the keypad assertion goes red; with the canvas font switched off
 the board's numbers go back to the 8x8 white blocks the canvas used to paint and
 the digits assertion goes red; with both back the suite is
-`847 passed, 0 failed, 0 skipped`. `ppmcolours --grid N` reports how many
+`854 passed, 0 failed, 0 skipped`. `ppmcolours --grid N` reports how many
 colours each region of a captured frame holds, which is how the board is checked
-region by region.
+region by region, and `ppmcolours --rect x,y,w,h` reports the same for one
+rectangle — how the check below says what the cell a press selected holds.
+
+Section 4g plays one turn of that game and pins the result: the board's own
+empty cell is pressed (class and index, `at (490,80), its 112x112 rectangle`),
+the keypad's `4` (`at (1161,136), its 186x224 rectangle`), and then the game
+screen's hint button (`at (117,359), its 186x134 rectangle`). The frame it ends
+on has the cell the press selected painted in the app's own selected colour with
+the number the key press wrote inside it (`9256 px` of `00ff00` and `2116 px` of
+the text colour inside `[434,24 112x112]`), and the run no longer logs the hint
+button's "select a valid field" toast. A dispatcher that sends each touch event
+to the view under the finger, instead of only the events of a gesture to the view
+that took its DOWN, delivers the tap's UP to the cell as well: the app's
+`selectCell` runs twice, deselects on the second call, and both assertions go
+red with the frame showing an unselected white cell.
 
 The last three rounds closed what stood between the Skip press and a playable
 game screen: round fifteen implemented `java.lang.reflect.Array` and `new-array`
@@ -410,6 +425,45 @@ gave `Canvas.drawText` a real glyph: the runtime's framebuffer has no font
 library, so text on an app's own canvas used to be one fixed 8x8 white cell per
 character — a sudoku board's givens were white blocks on white cells, which is
 exactly the blank grid the earlier rounds' frames showed.
+
+A dialog an Android 13-era app builds itself now opens and answers. The Sudoku
+title's own `HintConfirmationDialog` — a subclass of `android.app.DialogFragment`
+with its own `onAttach` and `onCreateDialog` — used to throw in `onAttach` and be
+caught by the app, and the launch log could not say why, because the three-argument
+`Log.e(tag, message, Throwable)` was a phantom. `Log`'s `v`/`d`/`i`/`w`/`e` now
+write the throwable's class and message after the app's own line, so a caught
+failure names itself; and the five runtime gaps behind the dialog are closed —
+`android.app.Fragment` has a constructor (a fragment subclass's field initialisers
+run), `DialogFragment.show` drives the receiver the app built instead of a second,
+unconstructed instance, `getActivity`/`getContext` answer the host, an
+`AlertDialog.Builder` with a theme constructs, and a dialog button's click calls
+`onClick(DialogInterface, int)` with the button code, so confirming runs the app's
+own handler. Section 4h of the smoke suite pins the window, the app's own message,
+the confirm press, `onHintDialogPositiveClick` and the dismissal. **Not checked:
+no handheld run** — this was measured with the real APK on the host loader.
+
+A Java app's object references now have one owner each, and the owner releases
+them. Every object a call or a field read hands back gets a JNI local only when
+a *native method* asked for it (a game's own JNI code owns that local, exactly as
+JNI says); when the DEX interpreter or the runtime's own C asked, the reference
+goes into the interpreter's zone, which the runner drains at every drawn frame,
+once before exit, and after each posted callback (`apak_jniPump`), in every env
+the runtime created. Both decisions live in `localRef` in `src/jnienv.c`; the
+interpreter marks itself with `apak_jniInterpEnter`/`Leave` around its only two
+JNI gateways (`callJava`, `fieldRead` in `src/dexvm.c`), and `ffiCall` marks a
+native's frame. A drain releases only the one reference the runtime added, so an
+object the app stored in a field, a static or an array keeps its own reference
+and stays alive — the drain can never destroy an object. Measured on the Sudoku
+launch, which used to hold 12 000 000+ locals at 30 s and grow linearly: its
+reference peak is now 62 043 at 15 s, 47 348 at 30 s and 141 942 at 60 s, with
+0 native-frame locals, and the run ends with
+`interpreter references peaked at … and were released at frame boundaries (… released in all)`.
+The peak follows one frame's work (47 000-190 000 across runs), not the run
+length, while the released total grows with run time (3.9M at 15 s, 16.3M at
+60 s). The suite's own 30 s turn (board, keypad, hint, dialog) peaks at 187 702
+with 10 127 393 released. Section 4g of the smoke suite requires that peak line, no
+`a thread holds … local references` warning, a peak below 1 000 000 and more
+than five times the peak released over the run.
 
 ## Build
 

@@ -66,7 +66,8 @@ type themeFile struct {
 	Bloom  string `json:"bloom,omitempty"`
 	Bloom2 string `json:"bloom2,omitempty"`
 	// The console look (themeconsole.go), all optional: carouselStyle
-	// "shelf", "strip" or "hub" (unknown is ignored), tileRadius 0..32
+	// "ps4" (alias "shelf"), "ios", "android", "strip", "ps1".."psp",
+	// "switch", "hub" or "text" (unknown is ignored), tileRadius 0..32
 	// design px, focusRing and focusRing2 #rrggbb.
 	CarouselStyle string `json:"carouselStyle,omitempty"`
 	TileRadius    int32  `json:"tileRadius,omitempty"`

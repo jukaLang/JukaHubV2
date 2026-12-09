@@ -3849,6 +3849,339 @@ FAIL: the frame is not the board with its numbers: field 42832 px, cell face 393
 Restoring the lookup puts the numbers back and the suite reports
 `847 passed, 0 failed, 0 skipped` (`RC=0`).
 
+Round nineteen then makes the board answer: the tap a player makes keeps its
+cell selected, because a view is sent the rest of a gesture only when it consumed
+the gesture's ACTION_DOWN — and a clickable view answers its own DOWN, which is
+what keeps every button in the tree working under that rule.
+
+## Round nineteen: a tap keeps its cell — the touch target, and the answer a view gives its own DOWN (2026-12-08)
+
+Round eighteen made the board legible. Play it and the board still does not
+answer: press a cell and nothing stays selected. The cell flashes, no row and
+column highlight appears, and every control that needs a selection behaves as if
+the player had chosen nothing at all.
+
+The evidence, from one run of the real APK (`ANDROIDPAK_TRACE=GameController`,
+`ANDROIDPAK_DEX_TRACE_NAMES=getSelectedRow,getSelectedCol,isValidCellSelected`,
+a press on the board's cell `(0,2)` at `(490,80)`):
+
+```
+input: pressing the view of class "SudokuCellView" #2 at (490,80), its 112x112 rectangle
+call GameController.selectCell(II)V (from SudokuFieldLayout$1.onTouch)
+call GameController.selectCell(II)V (from SudokuFieldLayout$1.onTouch)
+value of GameController.getSelectedRow = 0/0
+value of GameController.getSelectedCol = 2/2
+value of GameController.isValidCellSelected = 1/1
+value of GameController.getSelectedRow = -1/4294967295
+value of GameController.getSelectedCol = -1/4294967295
+value of GameController.isValidCellSelected = 0/0
+```
+
+One tap, two `selectCell` calls. `SudokuFieldLayout`'s listener acts on every
+event it is given:
+
+```java
+public boolean onTouch(View v, MotionEvent event) {
+    if(v instanceof SudokuCellView) { … gameController.selectCell(row, col); }
+    return false;
+}
+```
+
+and `GameController.selectCell` deselects when the same cell is chosen twice
+(`else if(selectedRow == row && selectedCol == col) { selectedRow = -1; … }`).
+So the press selects the cell and the release, delivered to the same listener,
+takes it away again. With no cell selected, the game screen's own hint button
+answers its `hint_usage` toast instead of asking for its hint confirmation:
+
+```
+call GameController.isValidCellSelected()Z (from SudokuSpecialButtonLayout$1.onClick)
+toast: 有効なフィールドを選択して、ヒントボタンを押すと、解決策を表示します。
+```
+
+and the frame carries no selection colour at all — 5 colours, no green, the
+tapped cell still white.
+
+Android sends that listener **one** event per tap. A `ViewGroup` keeps the child
+that consumed the ACTION_DOWN (`mFirstTouchTarget`) and sends the MOVE and UP of
+that gesture to that child and to no one else; a child that answered `false` for
+the DOWN — this listener returns `false`, and `SudokuCellView.onTouchEvent` has
+nothing to answer either — is never the target, and the UP goes to the parents
+that did handle the DOWN. This runtime instead hit-tested **every** event by
+position and handed each one to the deepest view under the point:
+
+```c
+if (hit && callViewBool(hit, viewName, sig, a)) return 1;   /* for the DOWN *and* the UP */
+```
+
+Two more pieces held the rule out of reach, and the second is why nothing
+noticed:
+
+1. **`View.onTouchEvent` never answered `true` for anything.** Its branches ended
+   with `RETZ(1)`, and `RETZ` only stores the answer — there is no `return` in
+   it — so the last line `RETZ(0)` overwrote every "yes" with "no". A view that
+   reported `false` for its DOWN could not become a touch target under the new
+   rule, and every button in the tree would have stopped clicking.
+2. Because the old dispatcher re-hit-tested each event, a click worked anyway:
+   the UP found the button by position and ran `onClick`. The wrong answer was
+   invisible until a dispatcher started trusting it.
+
+All three are fixed in `player/androidrt/src/jnibase.c`:
+
+- `androidrt_activity_dispatchMotion` keeps `g_touchTarget`, the view that
+  consumed the gesture's ACTION_DOWN (from a new out-parameter on
+  `dispatchMotionToViews`), sends the MOVE to that view only, sends it the UP and
+  clears it there; with no target the UP is not delivered to the child at all.
+  An Activity that overrides `dispatchTouchEvent` still gets every event, as
+  before.
+- `View.onTouchEvent` answers `true` for an ACTION_DOWN when the view is
+  clickable — it has a click listener, an `android:onClick`, or was told
+  `setClickable(true)` — and each branch returns after storing its answer, the
+  way Android's `View` consumes its own DOWN and performs its click on the UP.
+
+The same turn, from section 4g of `tests/smoke/run-smoke.sh` (Skip at 2.5 s,
+`新しいゲーム` at 8 s, the board's cell `(0,2)` at 19 s, the keypad's `4` at 21 s,
+the hint button at 23 s):
+
+```
+before   colours: 5   colour 000000 26752   colour 00ff00 (none)
+         cell [434,24 112x112]: no 00ff00, 112 px of text (the cell's own border)
+after    colours: 6   colour 000000 28756   colour 00ff00 9256
+         cell [434,24 112x112]: 00ff00 9256, 000000 2116, cccccc 1172
+```
+
+The cell the press selected is painted in the app's own selected colour, and the
+number the key press wrote is inside it: 2 116 px of the app's text colour where
+an empty cell had none (the board's own text went from 26 752 px to 28 756 px,
+which is that digit). The hint button no longer logs its "select a valid field"
+toast; it now reaches its own dialog — `HintConfirmationDialog.show` — which this
+runtime reports as unimplemented (`android/app/DialogFragment is unknown —
+phantom`), and that is the next genuine gap.
+
+**The check pins it.** Section 4g presses the board's own empty cell by class and
+index, the keypad's `4`, and the hint button, and asserts three things about the
+result: the press lines with their exact rectangles (`(490,80) 112x112`,
+`(1161,136) 186x224`, `(117,359) 186x134`), at least 5 000 px of the app's
+selected colour and 800 px of its text colour inside that cell's own
+`[434,24 112x112]` rectangle (a new `ppmcolours --rect x,y,w,h` mode reports one
+rectangle's palette), and the absence of the hint button's "no field selected"
+toast. With the dispatcher's new rule disabled — the old
+`return dispatchMotionToViews(…)` for every touch event, nothing else changed —
+the cell is pressed, the key is pressed, the hint button is pressed, and both new
+assertions fail with their real text:
+
+```
+FAIL: the hint button no longer answers that no field is selected (unexpected "有効なフィールドを選択して" in …/tests/smoke/tmp/sudoku-select.log)
+FAIL: the board never selected the cell it was pressed on: 0 px of the app's selected colour and 112 px of text inside the cell's 112x112 rectangle (an unselected empty cell is white, so a press that selected it is what puts a colour there), see …/sudoku-select-cell.log and …/sudoku-select.log
+== smoke: 852 passed, 2 failed, 0 skipped, 1 optional fixture(s) absent ==
+```
+
+Restoring the rule puts the selection back and the suite reports
+`854 passed, 0 failed, 0 skipped` (`RC=0`).
+
+## Round twenty: a dialog the app builds — DialogFragment, and the constructor a fragment needs (2026-12-09)
+
+Round nineteen gave the board a selected cell. The game screen's own hint button
+then asks the player to confirm, and nothing happens: no window, no message, and
+the next press behaves as if no hint was requested.
+
+The cause was invisible at first, because the app *catches* the failure: its own
+`HintConfirmationDialog` threw inside `onCreateDialog` and the app logged it with
+`Log.e(tag, message, throwable)` — a three-argument overload this runtime did not
+have. It answered nothing, so the launch log showed the runtime's call-site line
+and no cause at all. With that overload implemented (`android/util/Log`'s
+`v`/`d`/`i`/`w`/`e`, each writing the throwable's class and message after the
+app's own), the same press says what it caught:
+
+```
+[game][QQWing][E] Exception Occured — java/lang/NullPointerException: add on a null receiver (java/util/LinkedList.add(Ljava/lang/Object;)Z, called from …SudokuSpecialButtonLayout$HintConfirmationDialog.onAttach)
+```
+
+The app's own class is small and its source is public:
+
+```java
+public static class HintConfirmationDialog extends DialogFragment {
+    LinkedList<IHintDialogFragmentListener> listeners = new LinkedList<>();
+    @Override public void onAttach(Activity activity) {
+        super.onAttach(activity);
+        if (activity instanceof IHintDialogFragmentListener) listeners.add((IHintDialogFragmentListener) activity);
+    }
+    @Override public Dialog onCreateDialog(Bundle savedInstanceState) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(getActivity(), R.style.AppTheme_Dialog);
+        builder.setMessage(R.string.hint_confirmation)
+               .setPositiveButton(R.string.hint_confirmation_confirm, …)
+               .setNegativeButton(R.string.cancel, …);
+        return builder.create();
+    }
+}
+```
+
+`listeners` is null, so the field initialiser never ran. Five runtime gaps stood
+between that press and a window, and each one alone was enough to lose it:
+
+1. **`android/app/Fragment` had no constructor.** The class was registered with
+   `java.lang.Object`'s method table, which has no `Fragment()`, so a fragment
+   subclass's `<init>` stopped at its `invoke-direct {p0}, Landroid/app/Fragment;-><init>()V`
+   line: the `LinkedList` was never created and `listeners` stayed null. The class
+   now has its own table — a constructor plus the host answers a fragment asks for
+   (`getActivity`, `getContext`, `requireActivity`, `getResources`, `setArguments`,
+   `getTag`, `isAdded`, `isVisible`, and the no-op lifecycle a fragment without a
+   view needs).
+2. **`DialogFragment.show(FragmentManager, String)` is an instance method, and the
+   runtime created a fresh object for it.** It called `apak_jniNewInstance` for the
+   class the lookup started from, so the fragment it drove had never run its own
+   constructor and every field the app had set was null. It now drives the receiver
+   the app already built (`new HintConfirmationDialog()` in the click handler), and
+   only creates one when `show` is genuinely static.
+3. **`DialogFragment.getActivity()` answered null.** Its own `onCreateDialog` asks
+   the host for a context to build the builder with. The runtime has one host
+   activity, so that is the fragment's; `getContext`/`requireActivity`/`requireContext`
+   answer the same object.
+4. **`AlertDialog.Builder(Context, int)` did not exist**, so an app whose dialog has
+   its own theme (`R.style.AppTheme_Dialog` here) built a builder with no state.
+   Both constructors now create it.
+5. **A dialog button's click used the wrong signature.** The dispatcher called
+   `onClick(DialogInterface)` on the app's listener; Android's method is
+   `onClick(DialogInterface, int)` and the `int` is the button
+   (`BUTTON_POSITIVE` −1, `BUTTON_NEGATIVE` −2). The call matched no method, so
+   confirming did nothing but close the window. It now passes both, and falls back
+   to the one-argument shape for listeners that only have that.
+
+The same turn now ends on the app's own window and runs the app's own handler
+(section 4h of `tests/smoke/run-smoke.sh`, which presses the hint button at 23 s
+and the dialog's confirm button at 25 s):
+
+```
+[androidrt] lifecycle: a dialog window was shown and is drawn over the activity (このヒントを使用してもよろしいですか? ヒントを使用すると、個人のベストタイムを達成することができなくなります。)
+[androidrt] input: pressing the view of class "AlertDialogButton" #0 at (220,452), its 120x40 rectangle
+[androidrt][dexvm] call …ui/GameActivity.onHintDialogPositiveClick()V (from …HintConfirmationDialog$2.onClick)
+[androidrt][dexvm] call …controller/SaveLoadStatistics.onHintUsed()V (from …GameController.notifyHintListener)
+[androidrt] lifecycle: the dialog window was dismissed
+```
+
+The confirm press reaches the app's own statistics path, which is what a hint
+touches on a real device. **The check pins it.** Section 4h asserts the window, the
+app's own Japanese `hint_confirmation` message, the confirm press with its
+exact rectangle, `onHintDialogPositiveClick`, the dismissal, and the absence of
+both the old NPE and `android/app/DialogFragment is unknown — phantom`.
+
+What this does not cover: a fragment *manager* that keeps a back stack and restores
+fragments across a recreation (`androidx.fragment.app.*` is still a phantom, and
+this app uses the framework's `android.app.FragmentManager`), a dialog that is
+built in XML (`onCreateView`) rather than in code, and a dialog with a list or a
+custom view. The next measured gap in this run is the runtime's local-reference
+bookkeeping: the same launch prints `a thread holds 12 000 000+ local references`,
+because every interpreted call that returns an object adds a JNI local that
+nothing frees — on a 1 GB handheld that is the memory an app runs out of.
+
+## Round twenty-one: who owns a returned object — the interpreter's reference zone (2026-12-09)
+
+Every launch of a Java app grew its main thread's JNI local references without
+limit. The Sudoku run printed its progress as a warning, one line per 16 384
+references:
+
+```
+[androidrt][jni] warning: a thread holds 12091392 local references (the game never deletes them)
+[androidrt][jni] warning: a thread holds 12337152 local references (the game never deletes them)
+...
+[androidrt][jni] report: … 12369920 … (at exit, after 30 s)
+```
+
+That is 12 million references at 30 s, still growing linearly, on a handheld
+with 1 GB of memory. Two paths fed it, and both are the same mistake in
+different clothes:
+
+1. `invoke` (jnienv.c) gave every object-returning call a JNI local reference,
+   and `localRef` did the same for `AllocObject`, `NewObject`, `NewStringUTF`,
+   `ToReflectedMethod` and the field getters. That is right for a native
+   caller — JNI says the local belongs to the native's frame — but the DEX
+   interpreter also calls those functions, and its frames never end. Each
+   interpreted call and each interpreted field read left one more reference
+   behind.
+2. `apak_jniPopFrameKeep` popped each interpreted call's local frame but moved
+   the frame's remaining references into the *enclosing* frame, so the
+   outermost interpreted call — the activity's `onCreate`, or one drawn frame —
+   held everything it had ever touched and nothing released it.
+
+**The ownership rule now.** A reference the runtime adds to an object it hands
+back has exactly one owner, and who that is depends on who asked:
+
+| Asker | The reference | Who releases it |
+|---|---|---|
+| A native method (`nativeDepth > 0`: a game's, or a helper library's, own JNI code running inside `ffiCall`) | a JNI local in that thread's list | the native: `DeleteLocalRef`, `PopLocalFrame`, or thread exit, as JNI specifies. Nothing here touches it behind the native's back. |
+| The DEX interpreter (`interpDepth > 0`) and this runtime's own C method implementations | one entry in the **interpreter's zone** | the runtime, at the enclosing drawn frame's end |
+
+All of it lives in one place: `localRef` in `src/jnienv.c` decides, so every
+JNI function that returns an object follows the rule without its own copy of
+it. `src/dexvm.c` marks when the interpreter is the asker: `callJava` and
+`fieldRead` — the interpreter's only two gateways into JNI — bracket their
+calls with `apak_jniInterpEnter`/`Leave`, and `src/jnienv.c` marks a native's
+frame around `ffiCall`. `apak_jniPopFrameKeep` keeps the value it returns
+through the same `localRef`, so the value a nested call hands back is owned the
+same way as any other.
+
+**Why a drain cannot free something that is still needed.** Every object starts
+with the reference its creator holds (`allocObject` sets `refs = 1`), and every
+object field, static field and object-array slot that stores it takes a
+reference of its own (`fieldSet`, `staticSet`, `apak_jniArraySet`). The zone's
+entry is one more reference on top. Draining releases *only that one*:
+
+* an object the app stored in a field, a static or an array keeps at least one
+  reference and stays alive;
+* an object nothing else holds keeps the creator's reference, exactly as it does
+  today for a native caller that forgets `DeleteLocalRef`;
+* a reference a native owns is never in the zone, so the drain cannot reach it.
+
+So the drain cannot destroy an object and cannot touch a reference the app or a
+Java caller owns. It only removes the count the runtime itself added.
+
+**Where it drains.** `runJavaActivity` (`src/runner.c`) drains at the top of
+every drawn frame and once more before the run exits — the frame boundary is
+where the native work that started the interpreted code is over. A posted
+callback is a boundary too: `apak_jniPump` drains after each task it runs, so a
+title that posts work but has no drawn-frame loop of its own still releases its
+runtime references. A drain drains every env the runtime created, not only the
+drawing thread's, because one frame of work can leave references in a job
+worker's env as well. The run now ends with its own measurement, which is what
+the smoke test reads:
+
+```
+[androidrt] lifecycle: interpreter references peaked at 187702 and were released at frame boundaries (10127393 released in all); 0 native-frame local(s) still held
+[androidrt][jni] report: the interpreter's zone held at most 187702 reference(s), 10127328 released at frame boundaries, 653 still held; 0 native-frame local(s)
+```
+
+Measured on the same Privacy Friendly Sudoku sequence (Skip, new game, a cell,
+the keypad, the hint button), with the same host loader:
+
+| Run | Before | After |
+|---|---|---|
+| 15 s (Skip, new game) | 2 700 000-odd held, rising | peak 62 043, 3 911 595 released |
+| 30 s (Skip, new game) | 12 091 392-12 369 920 held, rising | peak 47 348, 12 698 138 released |
+| 60 s (Skip, new game) | (not run; linear) | peak 141 942, 16 293 782 released |
+| the suite's own 30 s turn (4g: board, key, hint, dialog) | 12 091 392 at 30 s | peak 187 702, 10 127 393 released |
+
+No warning line appears in any of these runs, and the `native-frame local(s)`
+count is 0. The peak follows one frame's work, not the length of the run: it
+sits between 47 000 and 190 000 across these runs, and a frame that inflates the
+game screen, draws the hint dialog and keeps the level generator running holds
+more than a quiet one. The released total is the half that grows with run time
+(3.9M at 15 s, 12.7M at 30 s, 16.3M at 60 s), which is what a frame drain looks
+like: everything a frame added is released at its end. A leak of the old kind
+would show the opposite, a peak that climbs 12M and beyond in step with the run.
+
+**The check pins it:** section 4g of `tests/smoke/run-smoke.sh` now also
+requires the peak line in the log, the absence of any
+`a thread holds … local references` line, a peak below 1 000 000, and more than
+five times the peak released over the run (which is what says the drain runs
+frame after frame). The frame it captures is unchanged (the selected cell still
+reads `00ff00 9256` and `000000 2116`), so the UI the earlier rounds pinned is
+the same.
+
+What this does **not** change: a native game's own locals (its JNI contract is
+untouched), and the reference an object is *created* with — a C shim that builds
+an object and never gives it to a field still leaves that one reference behind,
+as before. The zone bounds the references the runtime adds when it answers Java;
+it does not turn the runtime into a tracing collector.
+
 ## Related
 
 * [Windows apps](WINDOWS_APPS.md) — the same integration pattern for Wine.
