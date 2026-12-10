@@ -50,8 +50,13 @@ package main
 // child before a probe has proven it on this device: the system's libasound
 // must hold the ladspa PCM, and a child copy of JukaHub (--spatial-alsa-probe)
 // must open SDL audio through the whole chain by name, ending in ALSA's "null"
-// PCM so no device is needed and none is held. The probe runs once per run, in
-// the background, after the switch and a mode are on. Until it answers,
+// PCM so no device is needed and none is held. That chain proves the plugin and
+// the system's ALSA, not the output: so the probe then opens a second chain with
+// the very files a launch gets, ending in the PCM the launch would use, and runs
+// it with silence. An output that does not open this way is no route for a game
+// (JH-TCCM73: a port was handed the SDL pair and stopped), and games then play
+// through the firmware's own default as they did before. The probe runs once per
+// run, in the background, after the switch and a mode are on. Until it answers,
 // launches play as before.
 //
 // The plugin is a 64-bit library. A 32-bit program (early firmware ran a 32-bit
@@ -305,7 +310,40 @@ func spatialALSAProbeCheck() (ok bool, why string, passing bool) {
 		}
 		return false, "a test program could not open its sound through the plugin (" + err.Error() + ")", false
 	}
+	// The chain to "null" proves the plugin and the system's ALSA run it; it
+	// says nothing about the output a launch ends in. Open that too, with the
+	// files a launch gets, so a card whose own output does not open through the
+	// chain never hands a game a device it will fail on (JH-TCCM73: a port was
+	// given the SDL pair and stopped after its window opened). A headset or the
+	// music mix comes and goes with the run, so those are left to the launch.
+	if slave, takeDefault, how, musicFile := spatialALSASlave(base); musicFile == "" && audioRouteChildPCM() == "" {
+		outConf, err := spatialALSAWriteFiles(spatialALSAProbeConfName, spatialALSAProbeDefaultName, dir, slave, takeDefault,
+			spatialDSPHeadphones, spatialDSPRoomMedium, spatialDefaultStrength/100.0)
+		if err != nil {
+			return false, "could not write the output check's ALSA file: " + err.Error(), true
+		}
+		if err := spatialALSARunProbe(base + ":" + outConf); err != nil {
+			return spatialALSASinkAnswer(err, how)
+		}
+	}
 	return true, "", false
+}
+
+// spatialALSASinkAnswer is the route's answer from the output probe: how names
+// the PCM the launch would end in. A device that is busy right now is worth
+// another try later; anything else stands for this run.
+func spatialALSASinkAnswer(err error, how string) (ok bool, why string, passing bool) {
+	if err == nil {
+		return true, "", false
+	}
+	why = "the output a launch ends in (" + how + ") did not open through the plugin: " + err.Error()
+	lower := strings.ToLower(err.Error())
+	for _, word := range []string{"busy", "in use", "unavailable", "try again"} {
+		if strings.Contains(lower, word) {
+			return false, why, true
+		}
+	}
+	return false, why, false
 }
 
 // spatialProbePassingError is a probe child that could not be started or did
@@ -859,6 +897,31 @@ func spatialChildEnv(cmd *exec.Cmd, env []string) []string {
 	return env
 }
 
+// spatialALSASlave is the PCM a launch's chain ends in, and whether the launch
+// takes ALSA's "default" over. base is the system's alsa.conf. It is the one
+// choice the launch files and the output probe share.
+func spatialALSASlave(base string) (slave string, takeDefault bool, how, musicFile string) {
+	slave, takeDefault, how = "sysdefault", true, "the speakers"
+	if !spatialALSAHasSysdefault(base) {
+		// No name for the card's own default: the chain can only end in
+		// "default", which it then must not take over.
+		slave, takeDefault, how = "default", false, "the system default (no sysdefault here; SDL programs only)"
+	}
+	if pcm := audioRouteChildPCM(); pcm != "" {
+		return pcm, true, "the Bluetooth headset", ""
+	} else if file := spatialALSACustomDefault(); file != "" {
+		// "default" is the system's own here and cannot be wrapped: only
+		// SDL programs (AUDIODEV) get the chain, which ends in it.
+		slave, takeDefault, how = "default", false, "the system default (defined in "+file+"; SDL programs only)"
+	}
+	// Music that keeps playing under the game (musicgame.go): the chain ends in
+	// the mix the music shares, whose definition goes on the path first.
+	if s, file, ok := musicGameSpatialSlave(); ok {
+		slave, takeDefault, how, musicFile = s, true, "the mix JukaHub's music shares", ":"+file
+	}
+	return slave, takeDefault, how, musicFile
+}
+
 // spatialALSALaunchConf stages the plugin, writes the launch's files and
 // returns the ALSA_CONFIG_PATH value.
 func spatialALSALaunchConf(mode, room int, strength float64) (string, error) {
@@ -878,28 +941,9 @@ func spatialALSALaunchConf(mode, room int, strength float64) (string, error) {
 	if !spatialALSAQuotable(dir) || strings.Contains(dir, ":") {
 		return "", fmt.Errorf("the plugin folder %q cannot be named in an ALSA file", dir)
 	}
-	slave, takeDefault, how := "sysdefault", true, "the speakers"
-	if !spatialALSAHasSysdefault(base) {
-		// No name for the card's own default: the chain can only end in
-		// "default", which it then must not take over.
-		slave, takeDefault, how = "default", false, "the system default (no sysdefault here; SDL programs only)"
-	}
-	if pcm := audioRouteChildPCM(); pcm != "" {
-		takeDefault = true
-		if !spatialALSAQuotable(pcm) {
-			return "", fmt.Errorf("odd headset PCM %q", pcm)
-		}
-		slave, how = pcm, "the Bluetooth headset"
-	} else if file := spatialALSACustomDefault(); file != "" {
-		// "default" is the system's own here and cannot be wrapped: only
-		// SDL programs (AUDIODEV) get the chain, which ends in it.
-		slave, takeDefault, how = "default", false, "the system default (defined in "+file+"; SDL programs only)"
-	}
-	// Music that keeps playing under the game (musicgame.go): the chain ends in
-	// the mix the music shares, whose definition goes on the path first.
-	musicFile := ""
-	if s, file, ok := musicGameSpatialSlave(); ok {
-		slave, takeDefault, how, musicFile = s, true, "the mix JukaHub's music shares", ":"+file
+	slave, takeDefault, how, musicFile := spatialALSASlave(base)
+	if pcm := audioRouteChildPCM(); pcm != "" && !spatialALSAQuotable(pcm) {
+		return "", fmt.Errorf("odd headset PCM %q", pcm)
 	}
 	conf, err := spatialALSAWriteFiles(spatialALSAConfName, spatialALSADefaultName, dir, slave, takeDefault, mode, room, strength)
 	if err != nil {

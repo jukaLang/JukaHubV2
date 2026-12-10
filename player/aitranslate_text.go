@@ -166,7 +166,7 @@ func aiTranslateAvailable() bool {
 // ones this device could actually take. It is what the person is told when a
 // translation is asked for with neither.
 func aiTranslateUnavailable() string {
-	key := aiProviderName() + " API key"
+	key := aiKeyLabelNow()
 	if offlineAISupported() {
 		return "Translation needs JukaHub's AI: add a " + key + " in Settings → General, or install Offline answers under Settings → Voice & AI."
 	}

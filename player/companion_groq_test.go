@@ -173,7 +173,11 @@ func TestCompanionGroqStatusNeverSendsTheKey(t *testing.T) {
 }
 
 // TestCompanionQueueSavesGroqKey: the key from the phone is saved on the main
-// loop like the Keyboard settings field saves it.
+// loop like the Keyboard settings field saves it, which seals a key with the
+// device key before it reaches the config (vksettings.go vkSaveProviderKey).
+// The config therefore never holds the key in plain text, and every reader
+// opens it (chat.go groqAPIKey, aiproviders.go aiKeyFrom, and the status copy
+// below).
 func TestCompanionQueueSavesGroqKey(t *testing.T) {
 	origConfig := appConfig
 	cfg := &Config{Variables: Variables{Custom: map[string]interface{}{}}}
@@ -187,8 +191,18 @@ func TestCompanionQueueSavesGroqKey(t *testing.T) {
 	})
 	enqueueCompanion(companionEvent{Kind: companionEventGroqKey, Text: testGroqKey})
 	drainCompanionQueue(cfg)
-	if got, _ := cfg.Variables.Custom["groq_api_key"].(string); got != testGroqKey {
-		t.Fatalf("groq_api_key after the queue = %q", got)
+	stored, _ := cfg.Variables.Custom["groq_api_key"].(string)
+	if !strings.HasPrefix(stored, "ENC:") {
+		t.Fatalf("groq_api_key after the queue = %q, want it sealed with the device key", stored)
+	}
+	if strings.Contains(stored, testGroqKey) {
+		t.Fatalf("groq_api_key after the queue carries the key itself: %q", stored)
+	}
+	if got := groqAPIKey(); got != testGroqKey {
+		t.Fatalf("groq_api_key after the queue reads back as %q, want the key that was sent", got)
+	}
+	if got := aiKeyFrom(cfg, groqProvider()); got != testGroqKey {
+		t.Fatalf("the AI provider reads the queued key as %q, want the key that was sent", got)
 	}
 	if st, _ := companionGroqStatus.Load().(companionGroqStatusInfo); !st.Set || st.Tail != "WXYZ" {
 		t.Errorf("status copy after saving = %+v", st)

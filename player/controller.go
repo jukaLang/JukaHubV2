@@ -134,6 +134,10 @@ func handleControllerEvent(e *sdl.ControllerButtonEvent, config *Config) bool {
 	if castReceiverController(e, config) {
 		return true
 	}
+	// A watched Screen Share takes the pad too: nothing behind it should move.
+	if castWatchController(e, config) {
+		return true
+	}
 	// Community hub is the topmost modal when open.
 	if communityPanel.open {
 		return ctrlCommunity(e, config)

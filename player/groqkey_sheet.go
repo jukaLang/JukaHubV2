@@ -104,6 +104,16 @@ func aiProviderChoose(c *Config, value string) {
 		p = groqProvider()
 	}
 	setStoreString(c, aiProviderSetting, p.ID)
+	if p.ID == aiPerchanceID {
+		// Perchance has no key page of its own: the key is the browser's
+		// verified userKey, and it expires, so say where it comes from.
+		if hint := aiKeyHintFor(p); hint != "" {
+			setToast("AI provider: Perchance · user key saved " + hint)
+		} else {
+			setToast("AI provider: Perchance · open perchance.org/ai-text-generator, generate once, copy its user key below")
+		}
+		return
+	}
 	if hint := aiKeyHintFor(p); hint != "" {
 		setToast("AI provider: " + p.Name + " · key saved " + hint)
 		return
@@ -126,22 +136,31 @@ func groqKeyRow() setRow {
 
 // groqKeyRowValue is the row's read-out: the key's last four characters,
 // never the key.
-func groqKeyRowValue(*Config) string {
+func groqKeyRowValue(c *Config) string {
 	if hint := aiKeyHintFor(aiProviderNow()); hint != "" {
 		return "Saved · " + hint
+	}
+	if problem := aiKeyProblem(c, aiProviderNow()); problem != "" {
+		return "Needs entering again"
 	}
 	return "Not set"
 }
 
 // groqKeyRowDetail is the line under the label. Search reads it too, so it
 // names what the key is for ("Juka AI", "voice typing").
-func groqKeyRowDetail(*Config) string {
+func groqKeyRowDetail(c *Config) string {
 	p := aiProviderNow()
 	if aiKeyHintFor(p) != "" {
 		return p.Name + " · Juka AI in Chat, voice answers, translation and the device tools use it"
 	}
+	if problem := aiKeyProblem(c, p); problem != "" {
+		return p.Name + " · " + problem
+	}
 	if p.ID == aiGroqID {
 		return "Groq · for Juka AI and voice typing: paste it from your phone or type it"
+	}
+	if p.ID == aiPerchanceID {
+		return "Perchance · free AI: open perchance.org/ai-text-generator, generate once, then copy the browser's user key here"
 	}
 	return p.Name + " · for Juka AI and voice answers: type or paste it; voice typing keeps the Groq key"
 }
@@ -167,6 +186,9 @@ func groqKeyOpenSheet(c *Config) {
 		opts = append(opts, setOption{Value: "get", Label: "Get a key", Note: p.KeyNote})
 	}
 	note := p.KeyNote + " · answers Juka AI in Chat, voice answers and translation"
+	if p.ID == aiPerchanceID {
+		note = p.KeyNote + " · free, but the user key expires: copy a fresh one when Perchance asks"
+	}
 	if p.ID != aiGroqID {
 		opts = append(opts, setOption{Value: "groq", Label: "Set the Groq key (voice typing)",
 			Note: "Listening, spoken replies and the wake word use Groq's key, whichever provider answers"})
@@ -203,6 +225,10 @@ func groqKeyAction(c *Config, value string) {
 	case "get":
 		if err := openExternalURL(p.KeyURL); err != nil {
 			setToast("Open " + p.KeyURL + " in a browser")
+			return
+		}
+		if p.ID == aiPerchanceID {
+			setToast("Generate once on that page, then copy its user key from the browser's site data into Settings")
 			return
 		}
 		setToast("Create a key on " + p.Name + "'s page, copy it, then paste it here")

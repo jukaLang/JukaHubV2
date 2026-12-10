@@ -24,12 +24,19 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	mathrand "math/rand"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
+	"sync"
 )
 
 const (
@@ -41,8 +48,15 @@ const (
 	// Settings → Voice & AI.
 	aiGroqID = "groq"
 
-	aiFamilyOpenAI    = "openai"
-	aiFamilyAnthropic = "anthropic"
+	aiFamilyOpenAI     = "openai"
+	aiFamilyAnthropic  = "anthropic"
+	aiFamilyPerchance  = "perchance"
+	aiPerchanceID      = "perchance"
+	aiPerchanceModel   = "ai-text-generator"
+	aiPerchanceEmbed   = "https://text-generation.perchance.org/embed?thread=0"
+	aiPerchanceOrigin  = "https://text-generation.perchance.org"
+	aiPerchanceUA      = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	aiPerchanceMaxText = 26000 // characters; the generator's context is about 8600 tokens
 
 	// aiAnthropicVersion is the Messages API version Claude is asked for.
 	aiAnthropicVersion = "2023-06-01"
@@ -59,7 +73,10 @@ type aiProvider struct {
 	Endpoint     string // the chat completions URL
 	DefaultModel string // what is asked when the config names no model
 	VisionModel  string // what reads pictures; "" when the provider cannot
-	Family       string // aiFamilyOpenAI or aiFamilyAnthropic
+	Family       string // aiFamilyOpenAI, aiFamilyAnthropic or aiFamilyPerchance
+	// NoTools marks a provider whose API cannot take Juka's device tools:
+	// Perchance's text generator is a plain continuation API.
+	NoTools bool
 }
 
 // aiProviderList is every provider the General page offers, Groq first (the
@@ -144,7 +161,25 @@ var aiProviderList = []aiProvider{
 		VisionModel:  "mistral-small-latest",
 		Family:       aiFamilyOpenAI,
 	},
+	{
+		// Perchance has no public API key: its free text generator hands a
+		// browser-verified userKey to the page's own JavaScript. The user
+		// copies that key from the browser into Settings (see
+		// docs/AI_TOOLS.md); aiproviders_perchance.go translates the chat
+		// request and its stream into the OpenAI shape the rest of the app
+		// reads. The generator takes no tools and sees no pictures.
+		ID: aiPerchanceID, Name: "Perchance", KeyLabel: "Perchance user key", KeySetting: "perchance_api_key",
+		KeyURL:       "https://perchance.org/ai-text-generator",
+		KeyNote:      "Open it in a browser, generate once, then copy its user key",
+		Endpoint:     "https://text-generation.perchance.org/api/generate",
+		DefaultModel: aiPerchanceModel,
+		Family:       aiFamilyPerchance,
+		NoTools:      true,
+	},
 }
+
+// aiProviderTools reports whether a provider can take Juka's tool definitions.
+func aiProviderTools(p aiProvider) bool { return !p.NoTools }
 
 // aiProviderFor looks a provider up by id.
 func aiProviderFor(id string) (aiProvider, bool) {
@@ -179,6 +214,15 @@ func aiProviderNow() aiProvider {
 
 // aiProviderName is the answering provider's name as the cards say it.
 func aiProviderName() string { return aiProviderNow().Name }
+
+// aiKeyLabelNow is what the answering provider calls its key ("Groq API key",
+// "Perchance user key"), for sentences that ask for one.
+func aiKeyLabelNow() string {
+	if label := strings.TrimSpace(aiProviderNow().KeyLabel); label != "" {
+		return label
+	}
+	return aiProviderName() + " API key"
+}
 
 // aiModelSetting is where a provider's model id is stored: Groq keeps its own
 // name, so configs written before this setting keep their model.
@@ -289,6 +333,58 @@ func aiKeySettingNames(p aiProvider) []string {
 // aiKeyNow is the answering provider's key.
 func aiKeyNow() string { return aiKeyFrom(appConfig, aiProviderNow()) }
 
+// aiKeyProblem says why a saved key is unusable when one is stored but this
+// device cannot open it (sealed on another device, corrupt, or the wrong key
+// material). "" when there is no stored key or it opens. The settings row
+// shows this instead of the misleading "Not set", so a key that was entered
+// is not silently forgotten after a move or a restore.
+func aiKeyProblem(c *Config, p aiProvider) string {
+	if c == nil || c.Variables.Custom == nil {
+		return ""
+	}
+	for _, name := range aiKeySettingNames(p) {
+		v, ok := c.Variables.Custom[name].(string)
+		if !ok || strings.TrimSpace(v) == "" {
+			continue
+		}
+		if !strings.HasPrefix(strings.TrimSpace(v), "ENC:") {
+			return ""
+		}
+		if _, err := DecryptAPIToken(v, name); err != nil {
+			return "The saved key can't be read on this device - enter it again"
+		}
+		return ""
+	}
+	return ""
+}
+
+// aiCleanKey trims what a keyboard or clipboard pastes (spaces, a line break,
+// quotes copied along) and refuses what cannot be a key. Every key goes into
+// an HTTP header, so a control character must never reach one; this is also
+// what keeps a paste of a whole web page from crashing a request later.
+func aiCleanKey(p aiProvider, raw string) (string, error) {
+	key := strings.TrimSpace(strings.Trim(strings.TrimSpace(raw), "\"'`"))
+	label := strings.TrimSpace(p.KeyLabel)
+	if label == "" {
+		label = "API key"
+	}
+	if key == "" {
+		return "", fmt.Errorf("paste your %s first", label)
+	}
+	if len(key) > 8192 {
+		return "", fmt.Errorf("that is too long to be a %s - copy just the key", label)
+	}
+	for _, r := range key {
+		if r == 0x7f || r < 0x20 {
+			return "", fmt.Errorf("the %s has a line break or a control character in it - copy it again", label)
+		}
+		if r == ' ' || r == '\t' {
+			return "", fmt.Errorf("the %s has spaces in it - copy it again", label)
+		}
+	}
+	return key, nil
+}
+
 // aiKeyStoredValue is a provider's stored key as the config holds it (still
 // encrypted): enough to notice that it changed, never used as a key.
 func aiKeyStoredValue(c *Config, p aiProvider) string {
@@ -357,7 +453,21 @@ func aiChatPost(ctx context.Context, client *http.Client, key string, p aiProvid
 	endpoint := aiEndpointFor(p)
 	body := openAIJSON
 	headers := map[string]string{"Content-Type": "application/json"}
-	if p.Family == aiFamilyAnthropic {
+	switch p.Family {
+	case aiFamilyPerchance:
+		converted, err := aiPerchanceRequest(openAIJSON, p)
+		if err != nil {
+			return nil, err
+		}
+		body = converted
+		endpoint = aiPerchanceURL(p, key)
+		// Perchance's endpoint sits behind Cloudflare and wants the headers
+		// its own embed sends; there is no Authorization header.
+		headers["Accept"] = "*/*"
+		headers["Origin"] = aiPerchanceOrigin
+		headers["Referer"] = aiPerchanceEmbed
+		headers["User-Agent"] = aiPerchanceUA
+	case aiFamilyAnthropic:
 		var payload map[string]any
 		if err := json.Unmarshal(openAIJSON, &payload); err != nil {
 			return nil, fmt.Errorf("%s request: %w", p.Name, err)
@@ -372,7 +482,7 @@ func aiChatPost(ctx context.Context, client *http.Client, key string, p aiProvid
 		}
 		headers["x-api-key"] = strings.TrimSpace(key)
 		headers["anthropic-version"] = aiAnthropicVersion
-	} else {
+	default:
 		headers["Authorization"] = "Bearer " + strings.TrimSpace(key)
 		if p.ID == "openrouter" {
 			// OpenRouter asks for these to name the app on its dashboard; it
@@ -388,22 +498,374 @@ func aiChatPost(ctx context.Context, client *http.Client, key string, p aiProvid
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	if stream, _ := aiPayloadStream(openAIJSON); stream {
-		req.Header.Set("Accept", "text/event-stream")
+	if p.Family != aiFamilyPerchance {
+		if stream, _ := aiPayloadStream(openAIJSON); stream {
+			req.Header.Set("Accept", "text/event-stream")
+		}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%s request failed: %w", p.Name, err)
 	}
-	if resp.StatusCode == http.StatusOK && p.Family == aiFamilyAnthropic {
-		if stream, _ := aiPayloadStream(openAIJSON); stream {
-			body := resp.Body
-			resp.Body = &aiAnthropicStreamReader{body: body, src: bufio.NewReaderSize(body, 16<<10)}
-		} else {
-			resp.Body = &aiAnthropicBody{src: resp.Body}
+	if resp.StatusCode == http.StatusOK {
+		switch p.Family {
+		case aiFamilyAnthropic:
+			if stream, _ := aiPayloadStream(openAIJSON); stream {
+				body := resp.Body
+				resp.Body = &aiAnthropicStreamReader{body: body, src: bufio.NewReaderSize(body, 16<<10)}
+			} else {
+				resp.Body = &aiAnthropicBody{src: resp.Body}
+			}
+		case aiFamilyPerchance:
+			if stream, _ := aiPayloadStream(openAIJSON); stream {
+				resp.Body = &aiPerchanceStreamReader{body: resp.Body, src: bufio.NewReaderSize(resp.Body, 16<<10)}
+			} else {
+				resp.Body = &aiPerchanceWholeBody{src: resp.Body}
+			}
 		}
 	}
 	return resp, nil
+}
+
+// ── Perchance's text generator, in JukaHub's OpenAI shape ────────────────
+
+// aiPerchanceBrowserID is the id the endpoint calls a browser: 32 hex
+// characters, made once per run as Perchance's own client makes it.
+var (
+	aiPerchanceBrowserOnce sync.Once
+	aiPerchanceBrowserID   string
+)
+
+func aiPerchanceBrowserIDNow() string {
+	aiPerchanceBrowserOnce.Do(func() {
+		buf := make([]byte, 16)
+		if _, err := rand.Read(buf); err == nil {
+			aiPerchanceBrowserID = hex.EncodeToString(buf)
+		} else {
+			aiPerchanceBrowserID = fmt.Sprintf("%032x", mathrand.Uint64())
+		}
+	})
+	return aiPerchanceBrowserID
+}
+
+// aiPerchanceURL is the generate request's URL: the provider's endpoint plus
+// the query its embed sends. The key is the browser-verified userKey.
+func aiPerchanceURL(p aiProvider, key string) string {
+	base := aiEndpointFor(p)
+	u, err := url.Parse(base)
+	if err != nil {
+		return base
+	}
+	q := u.Query()
+	q.Set("browserId", aiPerchanceBrowserIDNow())
+	q.Set("userKey", strings.TrimSpace(key))
+	q.Set("thread", "0")
+	q.Set("requestId", "aiTextCompletion"+strconv.FormatInt(mathrand.Int63n(1<<30), 10))
+	q.Set("__cacheBust", strconv.FormatFloat(mathrand.Float64(), 'f', 16, 64))
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// aiPerchanceRequest turns an OpenAI chat payload into the generator's body:
+// one instruction, made from the system prompt and the conversation so far,
+// ending in the assistant's turn.
+func aiPerchanceRequest(openAIJSON []byte, p aiProvider) ([]byte, error) {
+	var payload map[string]any
+	if err := json.Unmarshal(openAIJSON, &payload); err != nil {
+		return nil, fmt.Errorf("%s request: %w", p.Name, err)
+	}
+	instruction := aiPerchanceInstruction(payload)
+	body := map[string]any{
+		"instruction":            instruction,
+		"instructionTokenCount":  aiPerchanceTokens(instruction),
+		"startWith":              "",
+		"startWithTokenCount":    1,
+		"stopSequences":          []string{"\nUser:", "\n\nUser:", "\nSystem:", "\n\nSystem:"},
+		"didMiddleOut":           false,
+		"middleOutSizeAnalytics": map[string]any{},
+	}
+	return json.Marshal(body)
+}
+
+// aiPerchanceInstruction flattens the OpenAI messages into the transcript a
+// completion model continues: system text first, then the speakers.
+func aiPerchanceInstruction(payload map[string]any) string {
+	var system, turns []string
+	for _, raw := range aiStrings(payload["messages"]) {
+		m, _ := raw.(map[string]any)
+		if m == nil {
+			continue
+		}
+		role, _ := m["role"].(string)
+		text := strings.TrimSpace(aiPlainText(m["content"]))
+		if text == "" {
+			continue
+		}
+		switch role {
+		case "system", "developer":
+			system = append(system, text)
+		case "assistant":
+			turns = append(turns, "Assistant: "+text)
+		case "tool":
+			turns = append(turns, "Tool result: "+text)
+		default:
+			turns = append(turns, "User: "+text)
+		}
+	}
+	var b strings.Builder
+	if len(system) > 0 {
+		b.WriteString(strings.Join(system, "\n\n"))
+		b.WriteString("\n\n")
+	}
+	b.WriteString("Continue this conversation as the assistant. Reply with the assistant's next message only.\n\n")
+	b.WriteString(strings.Join(turns, "\n\n"))
+	if b.Len() == 0 {
+		b.WriteString("Hello")
+	}
+	b.WriteString("\n\nAssistant:")
+	return aiPerchanceClip(b.String())
+}
+
+// aiStrings is a JSON array as its elements; a single value is one element.
+func aiStrings(v any) []any {
+	if list, ok := v.([]any); ok {
+		return list
+	}
+	if v == nil {
+		return nil
+	}
+	return []any{v}
+}
+
+// aiPerchanceTokens estimates a prompt's token count the way the endpoint's
+// own client does when its tokenizer cannot load.
+func aiPerchanceTokens(s string) int {
+	n := int(math.Ceil(float64(len(s)) / 4))
+	if n < 1 {
+		n = 1
+	}
+	return n
+}
+
+// aiPerchanceClip keeps the start and the most recent end of a prompt that is
+// longer than the generator's context, with a visible marker where the middle
+// went.
+func aiPerchanceClip(s string) string {
+	if len(s) <= aiPerchanceMaxText {
+		return s
+	}
+	const marker = "\n\n[...]\n\n"
+	keep := aiPerchanceMaxText - len(marker)
+	head := keep / 3
+	tail := keep - head
+	return s[:head] + marker + s[len(s)-tail:]
+}
+
+// aiPerchanceEvent reads one line of the generator's stream. text is a chunk
+// of the answer, errMsg is a failure the stream reported, and done says the
+// server ended it.
+func aiPerchanceEvent(line string) (text, errMsg string, done bool) {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return "", "", false
+	}
+	if rest, ok := strings.CutPrefix(line, "t:"); ok {
+		var chunk string
+		if json.Unmarshal([]byte(strings.TrimSpace(rest)), &chunk) == nil {
+			return chunk, "", false
+		}
+		return "", "", false
+	}
+	if rest, ok := strings.CutPrefix(line, "data:"); ok {
+		data := strings.TrimSpace(rest)
+		if data == "" {
+			return "", "", false
+		}
+		if data == "[DONE]" {
+			return "", "", true
+		}
+		var event struct {
+			Text    string          `json:"text"`
+			Status  string          `json:"status"`
+			Message string          `json:"message"`
+			Error   json.RawMessage `json:"error"`
+		}
+		if json.Unmarshal([]byte(data), &event) != nil {
+			return "", "", false
+		}
+		if event.Text != "" {
+			return event.Text, "", false
+		}
+		if event.Status != "" && event.Status != "success" {
+			return "", aiPerchanceStatusMessage(event.Status, event.Message), false
+		}
+		if len(event.Error) > 0 && string(event.Error) != "null" {
+			var msg string
+			if json.Unmarshal(event.Error, &msg) == nil && msg != "" {
+				return "", msg, true
+			}
+			var object struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(event.Error, &object) == nil && object.Message != "" {
+				return "", object.Message, true
+			}
+		}
+	}
+	return "", "", false
+}
+
+// aiPerchanceStatusMessage words the generator's short statuses for the chat
+// bubble. An expired key is the common one: the userKey lasts only as long as
+// Perchance's verification does.
+func aiPerchanceStatusMessage(status, message string) string {
+	if strings.TrimSpace(message) != "" {
+		return "Perchance: " + strings.TrimSpace(message)
+	}
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "invalid_key", "failed_verification", "not_verified":
+		return "Perchance needs a fresh user key: open perchance.org/ai-text-generator, generate once, then copy its user key into Settings → General"
+	case "client_update_required", "invalid_browser_id":
+		return "Perchance wants its page reloaded: open perchance.org/ai-text-generator again and copy a fresh user key"
+	case "too_many_requests", "rate_limited":
+		return "Perchance is busy right now - wait a moment and try again"
+	case "waiting_room":
+		return "Perchance is busy right now - wait a moment and try again"
+	}
+	return "Perchance error: " + status
+}
+
+// aiPerchanceStreamReader turns the generator's "t:" lines into the OpenAI
+// "data:" events chatReadGroqStream already reads.
+type aiPerchanceStreamReader struct {
+	body    io.ReadCloser
+	src     *bufio.Reader
+	out     bytes.Buffer
+	end     bool
+	sawText bool
+}
+
+func (s *aiPerchanceStreamReader) Close() error { return s.body.Close() }
+
+func (s *aiPerchanceStreamReader) Read(p []byte) (int, error) {
+	for s.out.Len() == 0 && !s.end {
+		line, err := s.src.ReadString('\n')
+		if text, errMsg, done := aiPerchanceEvent(line); errMsg != "" {
+			s.writeError(errMsg)
+		} else if done {
+			s.end = true
+		} else if text != "" {
+			s.writeText(text)
+		}
+		if err != nil {
+			if !s.end {
+				s.end = true
+				s.out.WriteString("data: [DONE]\n\n")
+			}
+			break
+		}
+	}
+	if s.out.Len() == 0 {
+		return 0, io.EOF
+	}
+	return s.out.Read(p)
+}
+
+func (s *aiPerchanceStreamReader) writeText(text string) {
+	if !s.sawText {
+		s.sawText = true
+		text = strings.TrimLeft(text, " \t\r\n")
+		for _, prefix := range []string{"Assistant:", "assistant:"} {
+			if strings.HasPrefix(text, prefix) {
+				text = strings.TrimLeft(text[len(prefix):], " \t\r\n")
+				break
+			}
+		}
+	}
+	if text == "" {
+		return
+	}
+	encoded, err := json.Marshal(map[string]any{
+		"choices": []any{map[string]any{"delta": map[string]any{"content": text}}},
+	})
+	if err != nil {
+		return
+	}
+	s.out.WriteString("data: ")
+	s.out.Write(encoded)
+	s.out.WriteString("\n\n")
+}
+
+func (s *aiPerchanceStreamReader) writeError(msg string) {
+	encoded, err := json.Marshal(map[string]any{"error": map[string]any{"message": msg}})
+	if err == nil {
+		s.out.WriteString("data: ")
+		s.out.Write(encoded)
+		s.out.WriteString("\n\n")
+	}
+	s.end = true
+}
+
+// aiPerchanceWholeBody turns a non-streamed request's generator stream into
+// one OpenAI completion object, so a caller that reads a whole body works.
+type aiPerchanceWholeBody struct {
+	src  io.ReadCloser
+	done bool
+	buf  bytes.Buffer
+}
+
+func (b *aiPerchanceWholeBody) Close() error { return b.src.Close() }
+
+func (b *aiPerchanceWholeBody) Read(p []byte) (int, error) {
+	if !b.done {
+		raw, err := io.ReadAll(b.src)
+		if err != nil {
+			return 0, err
+		}
+		text, perr := aiPerchanceText(raw)
+		if perr != nil {
+			return 0, perr
+		}
+		encoded, err := json.Marshal(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{"content": text}}},
+		})
+		if err != nil {
+			return 0, err
+		}
+		b.buf.Write(encoded)
+		b.done = true
+	}
+	if b.buf.Len() == 0 {
+		return 0, io.EOF
+	}
+	return b.buf.Read(p)
+}
+
+// aiPerchanceText reads a whole generator stream into its answer.
+func aiPerchanceText(raw []byte) (string, error) {
+	var b strings.Builder
+	sawText := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		text, errMsg, _ := aiPerchanceEvent(line)
+		if errMsg != "" {
+			return b.String(), errors.New(errMsg)
+		}
+		if text == "" {
+			continue
+		}
+		if !sawText {
+			sawText = true
+			text = strings.TrimLeft(text, " \t\r\n")
+			text = strings.TrimPrefix(text, "Assistant:")
+			text = strings.TrimPrefix(text, "assistant:")
+			text = strings.TrimLeft(text, " \t\r\n")
+		}
+		b.WriteString(text)
+	}
+	if strings.TrimSpace(b.String()) == "" {
+		return "", errors.New("Perchance sent no answer")
+	}
+	return b.String(), nil
 }
 
 // aiPayloadStream reports whether an OpenAI-shaped payload asks for a stream.
@@ -417,10 +879,64 @@ func aiPayloadStream(openAIJSON []byte) (bool, error) {
 	return head.Stream, nil
 }
 
-// aiChatBodyRead reads a completed response into an AI failure the callers
+// aiChatError reads a completed response into an AI failure the callers
 // already word (groqError), whatever the provider's error shape.
 func aiChatError(p aiProvider, status int, body []byte) *groqError {
+	if p.Family == aiFamilyPerchance {
+		return aiPerchanceError(p, status, body)
+	}
 	return aiErrorNamed(p.Name, status, body)
+}
+
+// aiPerchanceError words the generator's refusals. Its bodies are a short
+// JSON status, not the OpenAI error object, and an expired user key is the
+// one people meet: Perchance's verification does not last forever.
+func aiPerchanceError(p aiProvider, status int, body []byte) *groqError {
+	var payload struct {
+		Status  string          `json:"status"`
+		Message string          `json:"message"`
+		Error   json.RawMessage `json:"error"`
+	}
+	_ = json.Unmarshal(body, &payload)
+	msg := strings.TrimSpace(payload.Message)
+	switch {
+	case strings.EqualFold(payload.Status, "invalid_key"),
+		strings.EqualFold(payload.Status, "failed_verification"),
+		strings.EqualFold(payload.Status, "not_verified"),
+		status == http.StatusUnauthorized || status == http.StatusForbidden:
+		msg = "Perchance needs a fresh user key: open perchance.org/ai-text-generator, generate once, then copy its user key into Settings → General"
+	case strings.EqualFold(payload.Status, "client_update_required"),
+		strings.EqualFold(payload.Status, "invalid_browser_id"):
+		msg = "Perchance wants its page reloaded: open perchance.org/ai-text-generator again and copy a fresh user key"
+	case strings.EqualFold(payload.Status, "too_many_requests"),
+		strings.EqualFold(payload.Status, "rate_limited"),
+		strings.EqualFold(payload.Status, "waiting_room"),
+		status == http.StatusTooManyRequests:
+		msg = "Perchance is busy right now - wait a moment and try again"
+	case strings.EqualFold(payload.Status, "content_policy_violation"):
+		msg = "Perchance refused that request - try asking it another way"
+	case msg != "":
+		// The status object already said why.
+	case payload.Status != "" && !strings.EqualFold(payload.Status, "success"):
+		msg = aiPerchanceStatusMessage(payload.Status, "")
+	case len(payload.Error) > 0 && string(payload.Error) != "null":
+		var text string
+		if json.Unmarshal(payload.Error, &text) == nil && strings.TrimSpace(text) != "" {
+			msg = "Perchance error: " + strings.TrimSpace(text)
+		} else {
+			var object struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(payload.Error, &object) == nil && object.Message != "" {
+				msg = "Perchance error: " + object.Message
+			}
+		}
+	case status >= 500:
+		msg = fmt.Sprintf("Perchance is unavailable right now (HTTP %d).", status)
+	default:
+		msg = fmt.Sprintf("Perchance error: HTTP %d", status)
+	}
+	return &groqError{status: status, msg: msg}
 }
 
 // ── Claude's Messages API, in JukaHub's OpenAI shape ─────────────────────

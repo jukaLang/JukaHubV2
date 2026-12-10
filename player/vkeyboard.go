@@ -1606,6 +1606,9 @@ func vkPlaceholder() string {
 		}
 		return "user@192.168.1.7:2222/roms"
 	case vkTargetGroqKey:
+		if p := vkKeyProviderNow(); p.ID == aiPerchanceID {
+			return "The 64-character user key from perchance.org (not a password)"
+		}
 		return "Paste your key from " + aiKeyHost(vkKeyProviderNow())
 	case homebrewKeyVKTarget:
 		return "Your key from itch.io/user/settings/api-keys"

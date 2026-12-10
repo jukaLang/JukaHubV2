@@ -470,6 +470,10 @@ func TestPortQuickExitLogFindings(t *testing.T) {
 		// stopping the game (which segfaulted).
 		{"/mnt/SDCARD/Apps/PortMaster/PortMaster/funcs.txt: line 140:  4478 Killed                  $GPTOKEYB \"BillyFrontier.aarch64\" -c \"./billyfrontier.gptk\"", ""},
 		{"line 140:  4478 Killed                  /mnt/SDCARD/Apps/PortMaster/PortMaster/gptokeyb game.aarch64", ""},
+		// JH-V4AXSJ (Nazi Zombies): a newer PortMaster starts its key mapper as
+		// $GPTOKEYB2, and the same cleanup line was read as the system stopping
+		// the game, while the port had started and ended with status 0.
+		{`/mnt/SDCARD/Apps/PortMaster/PortMaster/funcs.txt: line 140: 17973 Killed                  $GPTOKEYB2 "$BINARY" -c "$GAMEDIR/nzp.ini" > /dev/null`, ""},
 		// A script that runs with set -u and reads a variable nothing gave it
 		// (JH-ZBPUTA: a port gone after 700 ms with "line 5: $1: unbound
 		// variable", and a card that said JukaHub found nothing).
@@ -485,6 +489,10 @@ func TestPortQuickExitLogFindings(t *testing.T) {
 		// card path that holds a space.
 		{`/mnt/SDCARD/Roms/Ports/OldBits Hub.sh: export: line 75: illegal option -f`, "It ran under BusyBox's sh, not bash"},
 		{"sh: set: line 9: illegal option -o pipefail", "It ran under BusyBox's sh, not bash"},
+		// JH-TCCM73 (OpenMRac): PulseAudio's refused /tmp link is what every
+		// launch of an ALSA port prints, and the card named it as the error the
+		// port stopped on while its sound was fine.
+		{"Failed to symlink /mnt/SDCARD/Data/ports/openmrac/conf//pulse/cbb31434178643835507cffa6b1908eb-runtime to /tmp/pulse-2L9K88eMlGn7: Operation not permitted", ""},
 	} {
 		if got := titles(c.line); got != c.want {
 			t.Errorf("%q: got %q, want %q", c.line, got, c.want)
@@ -581,6 +589,45 @@ func TestPortSelfEndFinding(t *testing.T) {
 	if got := gameDiagPortOwnLine(lines); got != "picked controller: 'Xbox 360 Controller'" {
 		t.Fatalf("own line = %q", got)
 	}
+	// The numbered key mapper is PortMaster's cleanup too, and no cause of its
+	// own (JH-V4AXSJ: Nazi Zombies started, lost its controller and ended with
+	// status 0, and the card blamed memory).
+	nz := []string{
+		"------- Nazi Zombies Portable Initialized -------",
+		"Found new controller (0): Xbox 360 Controller",
+		"Controller unplugged(0): Xbox 360 Controller",
+		`/mnt/SDCARD/Apps/PortMaster/PortMaster/funcs.txt: line 140: 17973 Killed                  $GPTOKEYB2 "$BINARY" -c "$GAMEDIR/nzp.ini" > /dev/null`,
+	}
+	if got := gameDiagPortOwnLine(nz); got != "Controller unplugged(0): Xbox 360 Controller" {
+		t.Fatalf("own line with the numbered key mapper = %q", got)
+	}
+	// The numbered mapper's notice is no cause. The controller this game lost
+	// in the same log is (JH-D8RETD), so that is the only finding allowed.
+	if issues, _, _ := gameDiagPortLogFindings(nil, nz, "/mnt/SDCARD/Roms/PORTS/Nazi Zombies.sh"); len(issues) != 1 || issues[0].Title != gameDiagPortPadGoneTitle {
+		t.Fatalf("the numbered key mapper's notice became a cause: %+v", issues)
+	}
+	// JH-TCCM73 (OpenMRac): the game opened its window twice and ended with
+	// status 0 after 5.7 s. The only line that read as an error was
+	// PulseAudio's refused /tmp link, which every ALSA port prints and which
+	// says nothing about the game. The report shows the window line instead.
+	open := []string{
+		"current_mode 1280x720",
+		"MALI_CreateWindow:0x5597a5f140 done.",
+		"[GPTK]: Running in UINPUT output mode.",
+		"Failed to symlink /mnt/SDCARD/Data/ports/openmrac/conf//pulse/cbb31434178643835507cffa6b1908eb-runtime to /tmp/pulse-2L9K88eMlGn7: Operation not permitted",
+		"current_mode 1280x720",
+		"MALI_CreateWindow:0x5585b64f40 done.",
+		`/mnt/SDCARD/Apps/PortMaster/PortMaster/funcs.txt: line 140: 14222 Killed                  $GPTOKEYB "openmrac-es2.${DEVICE_ARCH}" -c "./openmrac.gptk"`,
+	}
+	if got := gameDiagPortErrorLine(open); got != "" {
+		t.Fatalf("PulseAudio's refused link is the card's error line: %q", got)
+	}
+	if got := gameDiagPortOwnLine(open); got != "MALI_CreateWindow:0x5585b64f40 done." {
+		t.Fatalf("own line = %q", got)
+	}
+	if is := gameDiagPortSelfEndIssue(6*time.Second, false, false, nil, open); is == nil || is.Title != gameDiagPortSelfEndTitle {
+		t.Fatalf("a port that opened its window and closed itself got %+v", is)
+	}
 	// Nothing to say when JukaHub stopped it, when it ran past the quick-exit
 	// window, when its output names a cause, when a finding is already there,
 	// or when the log holds only the shell's own noise.
@@ -601,6 +648,98 @@ func TestPortSelfEndFinding(t *testing.T) {
 		if got := gameDiagPortSelfEndIssue(c.ran, c.stopped, c.failed, c.issues, c.lines); got != nil {
 			t.Errorf("%s: got %+v, want no finding", c.name, got)
 		}
+	}
+}
+
+// JH-D8RETD: Nazi Zombies was started again from the Games list nine minutes
+// after a two-minute run of the same port, opened its window twice, printed
+// its banner, then lost its controller and ended with status 0 after 6.8 s.
+// Its only "Killed" line is PortMaster's cleanup of the numbered key mapper
+// ("$GPTOKEYB2"), which the old pattern missed because of the "2" after the
+// name; the card then said "The system stopped it, likely for memory". The
+// whole log of that start must now yield no cause at all, so the card says the
+// game started and closed itself, with the game's own last line as evidence.
+func TestPortNaziZombiesKeyMapperKillIsNoCause(t *testing.T) {
+	lines := []string{
+		"jukahub: /bin/bash is a real bash (/mnt/SDCARD/Apps/JukaHub-Trimui/data/private-glibc/bin/bash) for this launch (its own mount namespace)",
+		"/mnt/SDCARD/Apps/PortMaster/PortMaster/device_info.txt: line 268: lscpu: command not found",
+		"# TrimUI Smart Pro - TrimUI",
+		"DEVICE_INFO_VERSION=0.1.15",
+		"PM_VERSION=2026.06.23-0015",
+		"CFW_NAME=TrimUI",
+		"CFW_VERSION=1.0.4",
+		"DEVICE_ARCH=aarch64",
+		"DEVICE_RAM=1",
+		"DISPLAY_WIDTH=1280",
+		"DISPLAY_HEIGHT=720",
+		"ANALOG_STICKS=2",
+		"[?25l[?1cDevice name is ",
+		"Device architecture is aarch64",
+		"Screen resolution 1280 x 720",
+		"Number of analog sticks is 2",
+		"Updating resolution in /mnt/SDCARD/Data/ports/nazizombies/game/nzp/user_settings.cfg",
+		"[?25h[?0ccurrent_mode 1280x720",
+		"MALI_CreateWindow:0x55c0e6c140 done.",
+		`Binary is located at "/mnt/SDCARD/Data/ports/nazizombies/game/"`,
+		"[?25l[?1cFailed to symlink /mnt/SDCARD/Data~/pulse/28744cb2607dbdb226ac05f96b1976b7-runtime to /tmp/pulse-bFFkU1916xKA: Operation not permitted",
+		"current_mode 1280x720",
+		"couldn't exec config.cfg",
+		"couldn't exec autoexec.cfg",
+		"",
+		"Engine Version: NZ:P git-6610-1d0b3976d-dirty",
+		"Setting windowed mode 1280*720 SRGB OpenGL",
+		"MALI_CreateWindow:0x559dd1f490 done.",
+		"GL_VENDOR: Imagination Technologies",
+		"GL_RENDERER: PowerVR Rogue GE8300",
+		"GL_VERSION: OpenGL ES 3.2 build 1.19@6345021",
+		"Initiating OpenAL: OpenAL Soft.",
+		"AL_HRTF_STATUS: DISABLED.",
+		"OpenGL renderer initialized",
+		"------- Nazi Zombies Portable Initialized -------",
+		"Found new controller (0): Xbox 360 Controller",
+		"Controller unplugged(0): Xbox 360 Controller",
+		"[?25h[?0c/mnt/SDCARD/Apps/PortMaster/PortMaster/funcs.txt: line 140: 12538 Killed                  $GPTOKEYB2 \"$BINARY\" -c \"$GAMEDIR/nzp.ini\" > /dev/null",
+	}
+	issues, evidence, _ := gameDiagPortLogFindings(nil, lines, "/mnt/SDCARD/Roms/PORTS/Nazi Zombies.sh")
+	if len(issues) != 1 {
+		t.Fatalf("the log yielded %d findings, want the controller loss alone: %+v", len(issues), issues)
+	}
+	is := issues[0]
+	if is.Title != gameDiagPortPadGoneTitle || is.Level != int(gameDiagLikely) {
+		t.Fatalf("finding = %+v, want %q at likely", is, gameDiagPortPadGoneTitle)
+	}
+	// The two claims the report carried for this log must not come back.
+	for _, bad := range []string{"memory", "couldn't exec", "Commands this firmware"} {
+		if strings.Contains(is.Title, bad) || strings.Contains(is.Detail, bad) {
+			t.Fatalf("the finding repeats the old claim %q: %+v", bad, is)
+		}
+	}
+	for _, want := range []string{"Select + R1", "Ports menu", "#port-help"} {
+		if !strings.Contains(is.Detail, want) {
+			t.Errorf("detail does not say %q: %q", want, is.Detail)
+		}
+	}
+	if len(evidence) != 1 || !strings.Contains(evidence[0], "Controller unplugged") {
+		t.Fatalf("evidence = %q, want the game's own controller line", evidence)
+	}
+	if got := gameDiagPortErrorLine(lines); got != "" {
+		t.Fatalf("a failure line was chosen from a log with none: %q", got)
+	}
+	if got := gameDiagPortOwnLine(lines); got != "Controller unplugged(0): Xbox 360 Controller" {
+		t.Fatalf("the card's evidence line = %q, want the game's own last line", got)
+	}
+	// The controller finding replaces the generic self-end one: two findings
+	// would say the same thing twice.
+	if is := gameDiagPortSelfEndIssue(6800*time.Millisecond, false, false, issues, lines); is != nil {
+		t.Fatalf("a second self-end finding was added over the controller loss: %+v", is)
+	}
+	// A log that only shows the removal (no controller found first) says
+	// nothing: the line could belong to another program on the card.
+	if pad := gameDiagPortPadGone([]string{"Controller unplugged(0): Xbox 360 Controller"}); pad != "" {
+		t.Fatalf("a removal with no controller found before it became a cause: %q", pad)
+	}
+	if pad := gameDiagPortPadGone(lines); pad != "Controller unplugged(0): Xbox 360 Controller" {
+		t.Fatalf("the pad loss was not read from the reported log: %q", pad)
 	}
 }
 

@@ -133,7 +133,7 @@ func aiTrToggleDetail(c *Config) string {
 		return "A picture of the game screen goes to " + host + " when you ask; JukaHub keeps nothing. " + how
 	}
 	if !aiTrHaveKey(c) {
-		return "Needs your " + aiProviderName() + " API key (Settings → General)"
+		return "Needs your " + aiKeyLabelNow() + " (Settings → General)"
 	}
 	return "A picture of the game screen goes to " + aiProviderName() + " with your key when you ask; nothing is stored. " + how
 }

@@ -166,7 +166,27 @@ var (
 	// command as written: "$GPTOKEYB \"game.aarch64\" -c ./game.gptk"). A
 	// port that crashed still cleans up, so that line says nothing about why
 	// the game stopped (JH-7RKB39: a segfault, and the card chose memory).
-	gameDiagPortKilledKeyMapperRe = regexp.MustCompile(`(?i)\bKilled\b.*gptokeyb\b`)
+	// The command may be a numbered copy of the mapper, as a newer PortMaster
+	// calls it ("$GPTOKEYB2 \"$BINARY\" -c ./game.ini", JH-V4AXSJ: the card
+	// blamed memory for a port that started and ended with status 0), so the
+	// name is matched with any suffix and no word boundary after it.
+	gameDiagPortKilledKeyMapperRe = regexp.MustCompile(`(?i)\bKilled\b\s+\S*gptokeyb\S*`)
+	// gameDiagPortEngineConfigRe is a Quake-lineage engine saying that a config
+	// it writes itself is not there yet ("couldn't exec config.cfg"). The
+	// engine uses its built-in defaults and writes the file, so a first run
+	// prints it; it is no error (JH-D8RETD: the card offered it as the failure
+	// line of a port that had started).
+	gameDiagPortEngineConfigRe = regexp.MustCompile(`(?i)^couldn['’]?t exec \S+\.cfg$`)
+	// gameDiagPortPadFoundRe / gameDiagPortPadGoneRe are a Quake-lineage
+	// engine's own report of the controller it opened and then lost:
+	// "Found new controller (0): Xbox 360 Controller" and
+	// "Controller unplugged(0): Xbox 360 Controller" (FTE's and vril's
+	// in_sdl.c; vril
+	// is NZ:P's engine, source/platform/sdl/{in_sdl,sys_sdl}.c). Both handlers
+	// only open or close the SDL handle — the engine's main loop goes on — so
+	// the line says the pad went away, not why the game ended (JH-D8RETD).
+	gameDiagPortPadFoundRe = regexp.MustCompile(`(?i)\bfound new (?:controller|joystick)\b`)
+	gameDiagPortPadGoneRe  = regexp.MustCompile(`(?i)\b(?:controller|joystick) unplugged\b`)
 	// gameDiagPortNoProgRe is bash failing to start a program the script runs
 	// from its folder ("line 38: ./game: No such file or directory"): the
 	// file, or its loader (a 32-bit one), is not there.
@@ -780,6 +800,9 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 		add(gameDiagLikely, "The game crashed",
 			"The game's program stopped with an error of its own. A newer build of the port may fix it; PortMaster's Discord (#port-help) can read the log.", crash, nil)
 	}
+	if pad := gameDiagPortPadGone(lines); pad != "" {
+		add(gameDiagLikely, gameDiagPortPadGoneTitle, gameDiagPortPadGoneDetail, pad, nil)
+	}
 	if mem != "" {
 		add(gameDiagLikely, "The system stopped it, likely for memory",
 			"The game asked for more memory than was free. Close what else is running (a video, downloads) or turn on Settings → Games & emulators → Extra memory (swap), then try again.", mem, nil)
@@ -1004,12 +1027,34 @@ func gameDiagPortControlLine(line, lower string) (missing, broken bool) {
 	return false, strings.HasPrefix(obj, m[1][:i+1])
 }
 
+// gameDiagPortPulseSymlink reports PulseAudio's client library failing to
+// link its per-user runtime folder into /tmp:
+//
+//	Failed to symlink …/conf//pulse/<id>-runtime to /tmp/pulse-…: Operation not permitted
+//
+// A port's launch gives SDL the ALSA driver (SDL_AUDIODRIVER=alsa) and the
+// game's sound comes through ALSA, so PulseAudio is not in play; the line
+// appears in launches whose sound works. It is not a cause and not the game's
+// own account of what happened (JH-V4AXSJ, JH-TCCM73: the card named this line
+// as the error a port stopped on).
+func gameDiagPortPulseSymlink(line string) bool {
+	lower := strings.ToLower(line)
+	return strings.Contains(lower, "symlink") && strings.Contains(lower, "pulse")
+}
+
 // gameDiagPortHarmless reports a line that changes nothing for the game: on
 // a card without TRIMUI_EX, under a working bash, PortMaster's TrimUI
-// control.txt cannot source ex_config and goes on; and commands no port
-// needs (gameDiagPortHarmlessCmds: its splash tool, setterm). Such a line is
-// no cause, no missing file and nothing the card shows.
+// control.txt cannot source ex_config and goes on; PulseAudio's refused /tmp
+// link; and commands no port needs (gameDiagPortHarmlessCmds: its splash tool,
+// setterm). Such a line is no cause, no missing file and nothing the card
+// shows.
 func gameDiagPortHarmless(line string) bool {
+	if gameDiagPortPulseSymlink(line) {
+		return true
+	}
+	if gameDiagPortEngineConfigRe.MatchString(strings.TrimSpace(line)) {
+		return true
+	}
 	if strings.Contains(strings.ToLower(line), "ex_config") &&
 		strings.EqualFold(filepath.Base(gameDiagPortLineFile(line)), "control.txt") {
 		return true
@@ -1087,6 +1132,42 @@ func gameDiagPortSelfEndIssue(ran time.Duration, stopped, failed bool, issues []
 			"PortMaster's Discord (#port-help) can read it.",
 	}
 	return &is
+}
+
+// gameDiagPortPadGoneTitle is the card's finding for a game that opened a
+// controller and then reported it gone before it ended by itself (JH-D8RETD).
+const gameDiagPortPadGoneTitle = "It lost its controller, then closed itself"
+
+// gameDiagPortPadGoneDetail says what the loss means and what to try. It must
+// not say the loss stopped the game: the engine only closes the handle, and the
+// log shows no reason for the exit that came after it.
+const gameDiagPortPadGoneDetail = "The game opened its window, found its controller, and reported it gone a second later. " +
+	"It then ended with nothing in its output about why. A controller is removed by whatever created it: the port's " +
+	"own key mapper (its script starts PortMaster's gptokeyb, which makes an Xbox 360 pad) or the firmware's own " +
+	"virtual pad. JukaHub does not touch the pad during a run — it takes it only while Select + R1, R2, L1 or L2, or " +
+	"Select + Start, is held, and a take does not remove it. Start the port again. If the pad goes again, start it " +
+	"once from the firmware's Ports menu: if that log says the same, the pad is being removed below JukaHub, and " +
+	"that port log is for PortMaster's Discord (#port-help)."
+
+// gameDiagPortPadGone is the game's own line saying a controller it had opened
+// went away, when the same log shows it found one first (an "unplugged" line
+// with no "found" before it belongs to something else). "" when there is none.
+func gameDiagPortPadGone(lines []string) string {
+	found, gone := false, ""
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		if gameDiagPortPadFoundRe.MatchString(line) {
+			found = true
+			continue
+		}
+		if found && gameDiagPortPadGoneRe.MatchString(line) {
+			gone = line
+		}
+	}
+	return gone
 }
 
 // gameDiagPortErrorLine is the first line of a port's output that reads as a

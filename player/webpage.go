@@ -11436,6 +11436,15 @@ type webParser struct {
 	// its ID, row counter and inherited table settings.
 	tables   []webTableParse
 	tableSeq int
+	// reactChunks is set by newWebParser when the page carries React's
+	// streaming-SSR chunk swap, $RC("B:n","S:n"). reactSlots maps each chunk
+	// number to the block index its placeholder sits at, reactMoves holds the
+	// chunks read so far, and reactOpen is the chunk being read now; the blocks
+	// are put back at their placeholders once the page has been read.
+	reactChunks bool
+	reactSlots  map[string]int
+	reactMoves  []webReactMove
+	reactOpen   *webReactOpen
 	// form is the <form> the parser is inside, so a control knows where its
 	// value goes. Nested forms are invalid HTML, so one is enough. formSeq
 	// numbers them, so a later <form> never inherits an earlier one's ID.
@@ -11551,6 +11560,13 @@ func parseWebPageWithLinkedSheets(source, extraCSS, baseURL string, sheets []web
 		FlexScrollX:      make(map[int]bool),
 	}
 	p := &webParser{doc: doc}
+	// React's streaming renderer parks each finished chunk in a hidden div and
+	// ships a $RC("B:n","S:n") call that moves it into its placeholder on
+	// load. The reader does not run that script, so it shows the chunk where
+	// it stands instead of dropping the page's whole main column (Yahoo's
+	// top stories live in one). Pages without the swap keep [hidden] as
+	// display:none.
+	p.reactChunks = strings.Contains(source, "$RC(")
 	p.css.WriteString(extraCSS)
 	if len(sheets) > 0 {
 		webCollectOrderedCSS(source, sheets, &p.css)
@@ -11582,6 +11598,7 @@ func parseWebPageWithLinkedSheets(source, extraCSS, baseURL string, sheets []web
 	if p.buttonCtrl != nil {
 		p.endButton()
 	}
+	p.reactChunkSwap()
 	// A detached layer left open at the end of the page ends there, and the
 	// line it set aside with it.
 	p.resumeDetachedAbove(-1)
@@ -12610,6 +12627,23 @@ func (p *webParser) walk(source string) {
 			p.endTag(name)
 			continue
 		}
+		// React's streaming render leaves `<template id="B:n">` where the
+		// chunk S:n belongs. A template draws nothing, so it never reaches
+		// startTag: its place in the block order is all the swap needs.
+		if p.reactChunks && name == "template" {
+			if n, ok := webReactIDNumber(htmlTagAttribute(attrs, "id"), 'B'); ok {
+				if p.reactSlots == nil {
+					p.reactSlots = make(map[string]int, 2)
+				}
+				if _, seen := p.reactSlots[n]; !seen {
+					// The slot is a block index, so the text read so far must be a
+					// block of its own first; a suspense boundary sits between
+					// blocks on the page, as React renders it.
+					p.flush()
+					p.reactSlots[n] = len(p.blocks)
+				}
+			}
+		}
 		// An inline <svg> is captured whole and drawn as an image
 		// (webpage_svg.go). It is seen even under a hidden parent: a sprite
 		// sheet parked in a display:none wrapper still defines the icons.
@@ -12681,6 +12715,20 @@ func (p *webParser) walk(source string) {
 }
 
 func (p *webParser) startTag(name, attrs string, selfClose bool) {
+	// React parks a finished chunk with `<template id="B:n">` as its slot: a
+	// template draws nothing, so it is not read as content, but the chunk's
+	// blocks belong here (reactChunkSwap). This is noted before the head and
+	// template paths, which return early.
+	if p.reactChunks {
+		if n, ok := webReactIDNumber(htmlTagAttribute(attrs, "id"), 'B'); ok {
+			if p.reactSlots == nil {
+				p.reactSlots = make(map[string]int, 2)
+			}
+			if _, seen := p.reactSlots[n]; !seen {
+				p.reactSlots[n] = len(p.blocks)
+			}
+		}
+	}
 	if name == "head" {
 		p.inHead = true
 		el := webNewElement(name, attrs)
@@ -12715,6 +12763,27 @@ func (p *webParser) startTag(name, attrs string, selfClose bool) {
 	}
 	el.target = p.target != "" && el.id == p.target
 	style := p.computeStyle(el, attrs)
+	// React's streaming render parks a finished chunk away from the page and
+	// a $RC("B:n","S:n") call moves it to its B:n placeholder on load. Note
+	// where each placeholder sits and which blocks the chunk's content makes,
+	// so the swap can be replayed where the page would have made it.
+	if p.reactChunks {
+		if id := htmlTagAttribute(attrs, "id"); id != "" {
+			if n, ok := webReactIDNumber(id, 'B'); ok {
+				if p.reactSlots == nil {
+					p.reactSlots = make(map[string]int, 2)
+				}
+				if _, seen := p.reactSlots[n]; !seen {
+					p.reactSlots[n] = len(p.blocks)
+				}
+			} else if n, ok := webReactIDNumber(id, 'S'); ok && p.reactOpen == nil {
+				if slot, seen := p.reactSlots[n]; seen {
+					p.flush()
+					p.reactOpen = &webReactOpen{slot: slot, start: len(p.blocks), frame: len(p.stack)}
+				}
+			}
+		}
+	}
 	// A screen-reader-only or fully transparent positioned block shows nothing
 	// in a browser; the reader painted it over the page (webpage_layers.go).
 	if !style.Hidden && webLayerHiddenBlock(name, &style) {
@@ -13533,6 +13602,11 @@ func (p *webParser) endTag(name string) {
 			// A detached layer is finished (flushed above): the line it
 			// interrupted goes on.
 			p.resumeLine(s)
+		}
+		if p.reactOpen != nil && p.reactOpen.frame == i {
+			// The chunk's own blocks are complete: they end where it ends.
+			p.reactMoves = append(p.reactMoves, webReactMove{slot: p.reactOpen.slot, start: p.reactOpen.start, end: len(p.blocks)})
+			p.reactOpen = nil
 		}
 		p.stack = p.stack[:i]
 		if p.firstLetter != nil && p.firstLetter.depth >= i {
@@ -14539,7 +14613,7 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 	// script pass (webdom_runtime.go) removes it from whatever a script reveals,
 	// so only content the page itself keeps hidden is skipped. "until-found" is
 	// content a browser's find-in-page would open, so it stays readable.
-	if htmlTagAttributeHas(attrs, "hidden") && !strings.EqualFold(strings.TrimSpace(htmlTagAttribute(attrs, "hidden")), "until-found") {
+	if htmlTagAttributeHas(attrs, "hidden") && !strings.EqualFold(strings.TrimSpace(htmlTagAttribute(attrs, "hidden")), "until-found") && !(p.reactChunks && webReactChunkID(htmlTagAttribute(attrs, "id"))) {
 		st.Hidden = true
 	}
 	for _, class := range el.classes {
@@ -14556,7 +14630,61 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 	if st.Invisible && (st.Position == webPositionFixed || st.Position == webPositionAbsolute) {
 		st.Hidden = true
 	}
+	// The page's own sheet hides a parked chunk too: Tailwind's preflight
+	// carries `[hidden] { display: none }`, which matches the boundary's
+	// attribute as well. The chunk is content the page shows once its own
+	// script runs, so the reader keeps it visible.
+	if p.reactChunks && webReactChunkID(htmlTagAttribute(attrs, "id")) {
+		st.Hidden = false
+		st.Invisible = false
+		if st.Display == 0 {
+			st.Display = webDisplayBlock
+		}
+	}
 	return st
+}
+
+// webReactMove is one streaming-SSR chunk waiting to be put back where the
+// page's own swap script would put it: blocks [start,end) belong at slot.
+type webReactMove struct {
+	slot, start, end int
+}
+
+// webReactOpen is the chunk the parser is inside now: its placeholder's block
+// slot, the block index its content starts at, and the stack frame it opened.
+type webReactOpen struct {
+	slot, start, frame int
+}
+
+// webReactIDNumber reads a React streaming id ("B:3", "S:3") and returns its
+// number, for the side letter asked for.
+func webReactIDNumber(id string, side byte) (string, bool) {
+	id = strings.TrimSpace(htmlAttrValue(id))
+	if len(id) < 3 || id[0] != side || id[1] != ':' {
+		return "", false
+	}
+	for i := 2; i < len(id); i++ {
+		if id[i] < '0' || id[i] > '9' {
+			return "", false
+		}
+	}
+	return id[2:], true
+}
+
+// webReactChunkID reports whether id names a React streaming-SSR chunk: a div
+// with id "S:n" whose content the page's $RC("B:n","S:n") script moves into the
+// "B:n" placeholder when it loads.
+func webReactChunkID(id string) bool {
+	id = strings.TrimSpace(htmlAttrValue(id))
+	if len(id) < 3 || id[0] != 'S' || id[1] != ':' {
+		return false
+	}
+	for i := 2; i < len(id); i++ {
+		if id[i] < '0' || id[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // webPseudoResult is the resolved style and generated text of one pseudo
@@ -15518,6 +15646,43 @@ func (p *webParser) startButton(attrs string, style webStyle) {
 	p.noteControlID(htmlAttrValue(htmlTagAttribute(attrs, "id")), p.buttonCtrl)
 	p.buttonStyle = style
 	p.buttonText.Reset()
+}
+
+// reactChunkSwap puts each streaming-SSR chunk's blocks at its placeholder, in
+// document order, the place the page's own $RC call moves the chunk to. The
+// blocks keep every ID they were parsed with, so boxes, layers and flex groups
+// are untouched; only their reading order changes. Moves run from the last
+// chunk to the first, so an earlier move never moves a later one's indexes.
+func (p *webParser) reactChunkSwap() {
+	if len(p.reactMoves) == 0 {
+		return
+	}
+	bySlot := make(map[int][]webBlock, len(p.reactMoves))
+	inside := make([]bool, len(p.blocks))
+	for _, m := range p.reactMoves {
+		if m.end <= m.start || m.slot < 0 || m.start < 0 || m.end > len(p.blocks) || m.slot > len(p.blocks) {
+			continue
+		}
+		bySlot[m.slot] = append(bySlot[m.slot], p.blocks[m.start:m.end]...)
+		for i := m.start; i < m.end; i++ {
+			inside[i] = true
+		}
+	}
+	// One pass in reading order: a slot emits its chunk's blocks where the
+	// placeholder is, and the chunk's own place is skipped. Moving each range
+	// one at a time is not enough once one chunk's slot sits before another
+	// chunk's blocks; that shift moved the wrong text.
+	out := make([]webBlock, 0, len(p.blocks))
+	for i := 0; i < len(p.blocks); i++ {
+		out = append(out, bySlot[i]...)
+		if inside[i] {
+			continue
+		}
+		out = append(out, p.blocks[i])
+	}
+	out = append(out, bySlot[len(p.blocks)]...)
+	p.blocks = out
+	p.reactMoves = nil
 }
 
 func (p *webParser) endButton() {
@@ -16875,6 +17040,40 @@ func ownBoxOf(block webBlock) int {
 // its own: the element it came from generates no box at all (display: contents,
 // a hidden wrapper, an element the parser gave neither a box nor text). Such a
 // block sits inside whatever boxes are open and cannot end one.
+// webBoxIsOpacityGroup reports whether box id is an element that composites its
+// subtree at one opacity: its layer surface is the box, so a declared height
+// describes what the group paints and its children are laid inside it.
+func webBoxIsOpacityGroup(d *webDocument, id int) bool {
+	if d == nil || id == 0 {
+		return false
+	}
+	info, ok := d.Boxes[id]
+	return ok && info.style.HasOpacity && info.style.Opacity < 0.999
+}
+
+// webBoxContinuesAfter reports whether block i is not the last content of box
+// id: a later block still names that box, so its children are laid inside it.
+// A block with a different box chain ends it; a block that names no box at all
+// (a layer marker, a `display: contents` wrapper) cannot end a box, so the scan
+// looks past it.
+func webBoxContinuesAfter(blocks []webBlock, i int, id int) bool {
+	if id == 0 {
+		return false
+	}
+	for j := i + 1; j < len(blocks) && j <= i+64; j++ {
+		if len(blocks[j].Boxes) == 0 {
+			continue
+		}
+		for _, box := range blocks[j].Boxes {
+			if box == id {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
 func blockIsNull(b webBlock) bool {
 	if len(b.Boxes) > 0 || len(b.Runs) > 0 || len(b.FloatBlocks) > 0 {
 		return false
@@ -18501,7 +18700,15 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		contentEnd := endGrid
 		// A pixel height is a floor for the flow box: short content pads out,
 		// taller content keeps its rows (CSS overflow is not clipped).
-		if minBoxH := webHeightContentTarget(block.Style, block.Style.Height) * baseSize / 16; minBoxH > 0 {
+		// A box that still holds content of its own must not reserve its
+		// declared height here: CSS lays that content inside the box and the
+		// height takes effect at the box's end. Reserving it under the first
+		// child pushed the rest of the element's children below its painted
+		// surface — an opacity group's child landed on the white page instead
+		// of on the group's background. closeBox pads the same height once the
+		// box really ends.
+		heightHolds := !(webBoxContinuesAfter(blocks, i, ownBoxOf(block)) && webBoxIsOpacityGroup(d, ownBoxOf(block)))
+		if minBoxH := webHeightContentTarget(block.Style, block.Style.Height) * baseSize / 16; minBoxH > 0 && heightHolds {
 			rows := int32(math.Ceil(minBoxH / float64(rowH)))
 			if endGrid-startGrid < rows {
 				skipRows(rows - (endGrid - startGrid))
@@ -18538,7 +18745,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				}
 			}
 		}
-		if minH := webHeightContentTarget(block.Style, block.Style.MinHeight) * baseSize / 16; minH > 0 {
+		if minH := webHeightContentTarget(block.Style, block.Style.MinHeight) * baseSize / 16; minH > 0 && heightHolds {
 			rows := int32(math.Ceil(minH / float64(rowH)))
 			if endGrid-startGrid < rows {
 				skipRows(rows - (endGrid - startGrid))

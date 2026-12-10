@@ -18,6 +18,7 @@ package main
 // split across two lines.
 
 import (
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -28,10 +29,12 @@ import (
 
 // chatSeg is one run of a wrapped line drawn in one style.
 type chatSeg struct {
-	text string
-	x    int32  // offset from the start of the line
-	w    int32  // measured width
-	url  string // the link this run belongs to; "" for plain text
+	text    string
+	x       int32  // offset from the start of the line
+	w       int32  // measured width
+	url     string // the link this run belongs to; "" for plain text
+	mention bool   // this run is an @name
+	token   string // the whole @name when it had to be split across lines
 }
 
 // chatLine is one wrapped line of a bubble.
@@ -52,11 +55,13 @@ type chatTextLayout struct {
 const chatMaxLines = 60
 
 // chatPiece is part of a word with one style: a whole plain word, or the part
-// of a word that is a link ("(https://x.y)," is three pieces).
+// of a word that is a link or an @name ("(https://x.y)," is three pieces).
 type chatPiece struct {
-	text string
-	url  string
-	w    int32
+	text    string
+	url     string
+	mention bool
+	token   string
+	w       int32
 }
 
 // chatTextReplacer normalises line endings and tabs before wrapping.
@@ -137,6 +142,7 @@ func chatWrapText(font *ttf.Font, text string, maxW int32, maxLines int) chatTex
 // paragraph lays out one paragraph (a line of the source text).
 func (w *chatWrapper) paragraph(para string) {
 	spans := chatURLSpans(para)
+	mentions := chatMentionSpans(para)
 	i := 0
 	for i < len(para) && !w.full {
 		for i < len(para) && para[i] == ' ' {
@@ -149,7 +155,7 @@ func (w *chatWrapper) paragraph(para string) {
 		for i < len(para) && para[i] != ' ' {
 			i++
 		}
-		w.word(chatWordPieces(para, start, i, spans))
+		w.word(chatWordPieces(para, start, i, spans, mentions))
 	}
 }
 
@@ -167,9 +173,9 @@ func (w *chatWrapper) word(pieces []chatPiece) {
 	}
 	if w.curW > 0 {
 		if w.curW+w.spaceW+wordW <= w.maxW {
-			w.add(" ", "", w.spaceW)
+			w.add(" ", "", false, "", w.spaceW)
 			for _, p := range pieces {
-				w.add(p.text, p.url, p.w)
+				w.add(p.text, p.url, p.mention, p.token, p.w)
 			}
 			return
 		}
@@ -180,7 +186,7 @@ func (w *chatWrapper) word(pieces []chatPiece) {
 	}
 	if wordW <= w.maxW {
 		for _, p := range pieces {
-			w.add(p.text, p.url, p.w)
+			w.add(p.text, p.url, p.mention, p.token, p.w)
 		}
 		return
 	}
@@ -199,7 +205,7 @@ func (w *chatWrapper) split(p chatPiece) {
 		room := w.maxW - w.curW
 		restW, _ := measureTextRaw(w.font, rest)
 		if restW <= room {
-			w.add(rest, p.url, restW)
+			w.add(rest, p.url, p.mention, p.token, restW)
 			return
 		}
 		cut := chatFitPrefix(w.font, rest, room)
@@ -213,7 +219,7 @@ func (w *chatWrapper) split(p chatPiece) {
 			cut = chatFirstBreak(rest)
 		}
 		partW, _ := measureTextRaw(w.font, rest[:cut])
-		w.add(rest[:cut], p.url, partW)
+		w.add(rest[:cut], p.url, p.mention, p.token, partW)
 		rest = rest[cut:]
 		w.endLine(false)
 	}
@@ -221,12 +227,12 @@ func (w *chatWrapper) split(p chatPiece) {
 
 // add appends text to the current line, joining the previous run when the
 // style matches so a line of plain words is one texture, not one per word.
-func (w *chatWrapper) add(text, url string, width int32) {
-	if n := len(w.cur); n > 0 && w.cur[n-1].url == url {
+func (w *chatWrapper) add(text, url string, mention bool, token string, width int32) {
+	if n := len(w.cur); n > 0 && w.cur[n-1].url == url && w.cur[n-1].mention == mention && w.cur[n-1].token == token {
 		w.cur[n-1].text += text
 		w.cur[n-1].w += width
 	} else {
-		w.cur = append(w.cur, chatSeg{text: text, url: url, w: width})
+		w.cur = append(w.cur, chatSeg{text: text, url: url, mention: mention, token: token, w: width})
 	}
 	w.curW += width
 }
@@ -289,23 +295,79 @@ func chatURLSpans(s string) [][2]int {
 	return spans
 }
 
-// chatWordPieces splits the word para[start:end] where links begin and end.
-func chatWordPieces(para string, start, end int, spans [][2]int) []chatPiece {
+// chatWordPieces splits the word para[start:end] where links and @names begin
+// and end. A link wins over a mention inside it, so a URL that happens to
+// contain an @ is still drawn and opened as one link.
+func chatWordPieces(para string, start, end int, spans, mentions [][2]int) []chatPiece {
 	pieces := make([]chatPiece, 0, 1)
-	pos := start
+	if start >= end {
+		return pieces
+	}
+	// Most words carry no style at all: return them without building a cut
+	// list, which keeps a long message with one link from allocating for
+	// every other word.
+	touched := false
 	for _, sp := range spans {
-		if sp[1] <= pos || sp[0] >= end {
+		if sp[0] < end && sp[1] > start {
+			touched = true
+			break
+		}
+	}
+	if !touched {
+		for _, sp := range mentions {
+			if sp[0] < end && sp[1] > start {
+				touched = true
+				break
+			}
+		}
+	}
+	if !touched {
+		pieces = append(pieces, chatPiece{text: para[start:end]})
+		return pieces
+	}
+	cuts := make([]int, 0, 2+2*(len(spans)+len(mentions)))
+	cuts = append(cuts, start)
+	for _, sp := range spans {
+		if sp[0] > start && sp[0] < end {
+			cuts = append(cuts, sp[0])
+		}
+		if sp[1] > start && sp[1] < end {
+			cuts = append(cuts, sp[1])
+		}
+	}
+	for _, sp := range mentions {
+		if sp[0] > start && sp[0] < end {
+			cuts = append(cuts, sp[0])
+		}
+		if sp[1] > start && sp[1] < end {
+			cuts = append(cuts, sp[1])
+		}
+	}
+	cuts = append(cuts, end)
+	sort.Ints(cuts)
+	pos := start
+	for _, next := range cuts {
+		if next <= pos {
 			continue
 		}
-		s, e := max(sp[0], pos), min(sp[1], end)
-		if s > pos {
-			pieces = append(pieces, chatPiece{text: para[pos:s]})
+		p := chatPiece{text: para[pos:next]}
+		for _, sp := range spans {
+			if sp[0] <= pos && next <= sp[1] {
+				p.url = para[sp[0]:sp[1]]
+				break
+			}
 		}
-		pieces = append(pieces, chatPiece{text: para[s:e], url: para[sp[0]:sp[1]]})
-		pos = e
-	}
-	if pos < end {
-		pieces = append(pieces, chatPiece{text: para[pos:end]})
+		if p.url == "" {
+			for _, sp := range mentions {
+				if sp[0] <= pos && next <= sp[1] {
+					p.mention = true
+					p.token = para[sp[0]:sp[1]]
+					break
+				}
+			}
+		}
+		pieces = append(pieces, p)
+		pos = next
 	}
 	return pieces
 }

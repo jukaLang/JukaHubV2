@@ -234,7 +234,7 @@ func (s *aiTrServer) translate(ctx context.Context, frame image.Image, label str
 		return aiTrReply{Error: "For JukaHub's translation set RetroArch's AI Service Output to Text Mode"}
 	}
 	if s.setup.key == "" {
-		return aiTrReply{Error: "No AI key - add your " + aiProviderName() + " API key in JukaHub: Settings > General"}
+		return aiTrReply{Error: "No AI key - add your " + aiKeyLabelNow() + " in JukaHub: Settings > General"}
 	}
 	if !IsOnline() {
 		return aiTrReply{Error: "No internet - translating needs Wi-Fi"}

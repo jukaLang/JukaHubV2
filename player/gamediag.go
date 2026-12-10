@@ -373,7 +373,12 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 		if portGone {
 			if is := gameDiagPortSelfEndIssue(ran, d.stopped, failed, report.Issues, report.LogLines); is != nil {
 				report.Issues = append(report.Issues, *is)
-				// Its title said "didn't start", yet the port ran: it stopped.
+			}
+			// A port that printed its own line did start, so the title must
+			// not say "didn't start" whatever the finding is (JH-D8RETD: Nazi
+			// Zombies lost its controller and closed itself 6.8 s in, and its
+			// card still opened as "didn't start").
+			if gameDiagPortOwnLine(report.LogLines) != "" {
 				report.Title = d.portName + " stopped"
 			}
 		}

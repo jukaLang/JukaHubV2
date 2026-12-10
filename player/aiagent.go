@@ -517,7 +517,7 @@ func aiDecorate(run *aiRun, answer string) string {
 }
 
 // aiAgentWanted reports whether chat questions go through the agent.
-func aiAgentWanted() bool { return aiToolsOn() }
+func aiAgentWanted() bool { return aiToolsOn() && aiProviderTools(aiProviderNow()) }
 
 // aiAgentAnswer answers a Juka AI question with tools (chatRunAI calls it on
 // the sender's goroutine). The answer comes back for chatRunAI to file; the
@@ -696,7 +696,7 @@ func aiLiteReplyText(body string) string { return body }
 // no tool fits the question and the offline model is not installed. It names
 // both ways to get one, and only the ones this device could actually take.
 func aiOfflineNothingText() string {
-	key := aiProviderName() + " API key"
+	key := aiKeyLabelNow()
 	if offlineAISupported() {
 		return "Offline answers aren't installed yet. Install them in Settings → Voice & AI → Offline answers and ask again, or add a " + key + " for full answers."
 	}

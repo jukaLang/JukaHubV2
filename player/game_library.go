@@ -737,6 +737,32 @@ func gameLaunchCommandArgs(launcher, romPath string, extra []string) (string, []
 	return name, append(args, extra...)
 }
 
+// gameLaunchArgv is the program and the arguments a game's start runs for
+// launcher, from the ROM path as the library holds it (gameLaunchExec turns it
+// into the exec argv). A firmware launcher, a CrossMix stub included, gets the
+// path in MainUI's form, <card>/Emus/<system>/../../Roms/…, as one argument:
+// the stub passes it on to the script its loader runs, which hands it to
+// RetroArch as the content. The path is never joined into a command line or
+// split on its spaces, so a game in a folder with spaces still arrives whole.
+func gameLaunchArgv(launcher, romArg string, game libraryGame, extra []string) (string, []string) {
+	if !IsWindows() {
+		// Keep the ASCII-extracted path (when the archive's entry names were
+		// non-ASCII) instead of reverting to the original non-ASCII path, which
+		// RetroArch cannot open.
+		romArg = firmwareROMArg(launcher, romArg)
+		// A PS2 CD game's .cue goes to the ARMSX2 core as its data track,
+		// which the core reads as the disc (ps2.go).
+		romArg = ps2ContentArg(launcher, game, romArg)
+	}
+	name, args := gameLaunchCommandArgs(launcher, romArg, extra)
+	if !IsWindows() {
+		// And with the interpreter its "#!" line names, as MainUI's queued
+		// command runs it: bash for a bash script (gamelaunch_firmware.go).
+		name, args = firmwareScriptCommand(launcher, name, args)
+	}
+	return name, args
+}
+
 // gameLauncherIsBatch reports whether launcher is a Windows batch file.
 func gameLauncherIsBatch(launcher string) bool {
 	switch strings.ToLower(filepath.Ext(launcher)) {
@@ -1040,21 +1066,9 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 			rec.ROMCleanup = nil
 		}
 	}
-	if !IsWindows() {
-		// Keep the ASCII-extracted path (when the archive's entry names were
-		// non-ASCII) instead of reverting to the original non-ASCII path, which
-		// RetroArch cannot open.
-		romArg = firmwareROMArg(launcher, romArg)
-		// A PS2 CD game's .cue goes to the ARMSX2 core as its data track,
-		// which the core reads as the disc (ps2.go).
-		romArg = ps2ContentArg(launcher, game, romArg)
-	}
-	name, args := gameLaunchCommandArgs(launcher, romArg, extra)
-	if !IsWindows() {
-		// And with the interpreter its "#!" line names, as MainUI's queued
-		// command runs it: bash for a bash script (gamelaunch_firmware.go).
-		name, args = firmwareScriptCommand(launcher, name, args)
-	}
+	// The program and its arguments: the ROM path in MainUI's form, as one
+	// argument, then the interpreter the script's "#!" line names.
+	name, args := gameLaunchArgv(launcher, romArg, game, extra)
 	cmd, err := gameLaunchExec(launcher, name, args)
 	if err != nil {
 		if rec != nil {

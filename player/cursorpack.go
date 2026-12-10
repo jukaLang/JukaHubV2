@@ -18,7 +18,7 @@ package main
 //
 //	cursor.svg     the arrow, over nothing
 //	point.svg      the pointing hand, over a control
-//	pointClick.svg the hand with its click mark, while A is held
+//	pointClick.svg the hand with its click mark, while A is held over a control
 //
 // The click mark is part of the artwork, so the pointer does not change colour
 // when it is pressed (it used to turn blue, which hid the sprite's own mark).
@@ -89,14 +89,18 @@ func cursorPackName(c *Config) string {
 }
 
 // cursorPackFrame is the frame a pack draws for the pointer's state: the click
-// frame while A is held, the hand over a control, the arrow otherwise. A dot
-// or crosshair picked in Settings is not part of any pack, so it keeps its own
-// icon (ok is false and the caller draws the bitmap).
+// frame while A is held over a control, the hand over a control, the arrow
+// otherwise. The click mark belongs to the hand that is over something: over
+// empty page A presses nothing, so the pointer keeps its arrow (the desktop
+// pointer does the same, and a mark that appears wherever A lands reads as if
+// the page were being clicked). A dot or crosshair picked in Settings is not
+// part of any pack, so it keeps its own icon (ok is false and the caller draws
+// the bitmap).
 func cursorPackFrame(art cursorPackArt, shape cursorShape, pressed bool) (string, bool) {
 	switch {
 	case shape != cursorArrow && shape != cursorHand:
 		return "", false
-	case pressed:
+	case shape == cursorHand && pressed:
 		return art.Press, true
 	case shape == cursorHand:
 		return art.Hover, true
@@ -266,6 +270,9 @@ func cursorPackClearCache() {
 // pack's to draw (a dot or crosshair icon, no pack, or no artwork yet), and the
 // caller draws its bitmap icon instead.
 func cursorPackDraw(renderer *sdl.Renderer, c *Config, shape cursorShape) bool {
+	// shape is the shape over the element under the pointer (cursorShownShape);
+	// vcursor.pressed is A, wherever it is held, and cursorPackFrame keeps the
+	// click mark for the hand alone.
 	name := cursorPackName(c)
 	if name == "" {
 		return false

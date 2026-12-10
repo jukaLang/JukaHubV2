@@ -31,14 +31,17 @@ func TestAIProviderTable(t *testing.T) {
 		if !strings.HasPrefix(p.KeyURL, "https://") {
 			t.Fatalf("provider %q's key URL %q", p.ID, p.KeyURL)
 		}
-		if p.Family != aiFamilyOpenAI && p.Family != aiFamilyAnthropic {
+		if p.Family != aiFamilyOpenAI && p.Family != aiFamilyAnthropic && p.Family != aiFamilyPerchance {
 			t.Fatalf("provider %q has family %q", p.ID, p.Family)
 		}
 	}
-	for _, id := range []string{aiGroqID, "openai", "anthropic", "google", "qwen", "openrouter", "deepseek", "mistral"} {
+	for _, id := range []string{aiGroqID, "openai", "anthropic", "google", "qwen", "openrouter", "deepseek", "mistral", aiPerchanceID} {
 		if _, ok := aiProviderFor(id); !ok {
 			t.Fatalf("provider %q missing", id)
 		}
+	}
+	if p, _ := aiProviderFor(aiPerchanceID); !p.NoTools || p.VisionModel != "" {
+		t.Fatalf("Perchance can take tools or see pictures: %+v", p)
 	}
 	if p, _ := aiProviderFor(aiGroqID); p.DefaultModel != groqDefaultModel {
 		t.Fatalf("Groq's default model is %q, want %q", p.DefaultModel, groqDefaultModel)

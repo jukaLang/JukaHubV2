@@ -207,6 +207,27 @@ they were, and Select still opens the menu. The choice is the
   large for an offscreen surface collects no child, so its content is drawn
   element by element rather than disappearing.
 
+  A positioned box that holds only positioned children paints its own surface
+  again: a `position:relative` container with a background and one absolutely
+  positioned child draws the child and the container's colour behind it. The
+  container's only block was a layer marker, which paints nothing, so before
+  this the container had no box on the page and its background never reached
+  `layout.Backgrounds` — the page showed through the card. `layerSpacer`
+  (`player/webpage_layers.go`) now keeps the container's line in that shape: a
+  frame whose only blocks are markers, whose content therefore all left the
+  flow, and which has a size and a surface of its own (a `height`, `min-height`
+  or `aspect-ratio`, plus a background or border) gets one line that carries
+  its box, with the character itself clear. The line is a line of the flow, so
+  the container's surface paints where CSS puts it: before its negative
+  `z-index` children in the page's context, and under its in-flow and positioned
+  content. A box with no size of its own stays out of the list: in CSS it is
+  only its padding, and a line would move the page. Measured by
+  `player/webpage_layers_container_test.go` (pixels from the headless render):
+  the red container with only a positioned child, the same box with one word of
+  text (the control), a negative child of a plain container (red stays above
+  it), a negative child of an absolute container, a negative child of a
+  `z-index: 0` context (blue over the context) and an isolated box.
+
   `mix-blend-mode` blends: `multiply`, `screen` and `difference` are painted
   through the CSS compositing and blending spec's blend-then-source-over formula
   (`Co = αs·((1-αb)·Cs + αb·B(Cb,Cs)) + (1-αs)·αb·Cb`, with `αo = αs + αb·(1-αs)`),
@@ -426,6 +447,26 @@ they were, and Select still opens the menu. The choice is the
   wider pass — and painted through card 2. A recorded box width also counts
   only when it fits the box's own `max-width`; a wider record is a measure pass,
   not a placement, and the descendant extent is used instead.
+* Read streamed content where it stands. A React streaming-SSR page parks each
+  finished part in `<div hidden id="S:n">` and ships a `$RC("B:n","S:n")`
+  call that moves it into its `B:n` placeholder on load. The reader does not run
+  that call, so a chunk would stay `[hidden]` and the page would lose its main
+  column — Yahoo's homepage parks its top stories that way and rendered as a
+  shell. When the page carries the swap call, an `S:`+digits element is shown
+  with its `hidden` attribute and the sheet's own `[hidden]` rule ignored; a
+  page without the call keeps `[hidden]` hidden. The chunk's blocks move to
+  the block index of its `<template id="B:n">` slot, so it paints where the
+  page's script would put it, not at the end of the document.
+* A raised element's own background stays under the text that follows it. A
+  positioned element that overlaps a later layer is lifted into that layer so
+  it is not hidden under it. Its own background would then paint above content
+  that comes later in the document and is not inside it — Yahoo's page-wide
+  wrapper, raised for a later layer, covered every story card below it in its
+  own beige surface. The background now stays in the flow pass when later text
+  lies in its rectangle and the text's ink meets it sideways; content that
+  comes before it still lifts, so a card or a menu still covers what is behind
+  it. On the Yahoo capture this moves one background of the raised layer and
+  keeps the layer itself, so the page still counts 4 layers, widest 980 px.
 * Read the typography and box properties real sheets actually use: `font-size`,
   the `font` shorthand (`font: italic 700 18px/1.8 Georgia, serif` sets the
   size, weight, style and leading in one declaration; the family is the one part

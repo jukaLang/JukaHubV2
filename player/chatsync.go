@@ -699,7 +699,7 @@ func chatSyncAI(now time.Time) {
 	if creds.groqKey == "" {
 		chatUpdateMessage(chatTabAI, prompt.ID, func(m *ChatMessage) {
 			m.Pending = false
-			m.Error = "Add a " + aiProviderName() + " API key in Settings → General to ask Juka"
+			m.Error = "Add a " + aiKeyLabelNow() + " in Settings → General to ask Juka"
 		})
 		return
 	}
@@ -854,6 +854,11 @@ func chatFriendlyAIError(err error) string {
 	}
 	var apiErr *groqError
 	if errors.As(err, &apiErr) {
+		if aiProviderNow().ID == aiPerchanceID {
+			// Its refusals already say what to do: an expired user key is
+			// the common one, and "rejected the API key" would not.
+			return apiErr.msg
+		}
 		switch {
 		case apiErr.status == http.StatusUnauthorized || apiErr.status == http.StatusForbidden:
 			return aiProviderName() + " rejected the API key — check it in Settings → General"
@@ -991,7 +996,7 @@ func chatReadGroqStream(r io.Reader, onDelta func(string)) (string, error) {
 					break
 				}
 				if chunk.Error != nil && chunk.Error.Message != "" {
-					return answer.String(), errors.New("Groq error: " + chunk.Error.Message)
+					return answer.String(), errors.New(aiProviderName() + " error: " + chunk.Error.Message)
 				}
 				grew := false
 				for _, c := range chunk.Choices {
@@ -1018,19 +1023,19 @@ func chatReadGroqStream(r io.Reader, onDelta func(string)) (string, error) {
 			if answer.Len() > 0 {
 				return answer.String(), nil
 			}
-			return "", fmt.Errorf("Groq stream interrupted: %w", err)
+			return "", fmt.Errorf("%s stream interrupted: %w", aiProviderName(), err)
 		}
 	}
 	if !sawEvent && plain.Len() > 0 {
 		var chunk chatGroqChunk
 		if err := json.Unmarshal(plain.Bytes(), &chunk); err != nil {
-			return "", fmt.Errorf("Groq returned an unreadable response: %w", err)
+			return "", fmt.Errorf("%s returned an unreadable response: %w", aiProviderName(), err)
 		}
 		if chunk.Error != nil && chunk.Error.Message != "" {
-			return "", errors.New("Groq error: " + chunk.Error.Message)
+			return "", errors.New(aiProviderName() + " error: " + chunk.Error.Message)
 		}
 		if len(chunk.Choices) == 0 {
-			return "", errors.New("Groq returned no response")
+			return "", errors.New(aiProviderName() + " returned no response")
 		}
 		text := strings.TrimSpace(chunk.Choices[0].Message.Content)
 		if onDelta != nil && text != "" {

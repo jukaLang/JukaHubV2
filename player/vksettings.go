@@ -113,14 +113,27 @@ func vkSaveGroqKey(config *Config, key string) {
 	vkSaveProviderKey(config, aiProviderNow(), key)
 }
 
-// vkSaveProviderKey stores one provider's key. The startup migration seals a
-// plaintext *_api_key in the config with the device key (secretstore.go).
+// vkSaveProviderKey stores one provider's key, sealed with the device key
+// before it reaches the config. A key is never written in plain text, and a
+// paste that cannot be a key (empty, a line break, control characters) or
+// cannot be sealed is reported instead of stored or crashing anything that
+// later puts it in a request header (aiproviders.go aiCleanKey).
 func vkSaveProviderKey(config *Config, p aiProvider, key string) bool {
-	key = strings.TrimSpace(key)
-	if key == "" || config == nil {
+	if config == nil {
 		return false
 	}
-	vkSetCustom(config, aiKeySetting(p), key)
+	clean, err := aiCleanKey(p, key)
+	if err != nil {
+		ShowToast(err.Error(), ToastKindWarning)
+		return false
+	}
+	sealed, err := EncryptAPIToken(clean, aiKeySetting(p))
+	if err != nil {
+		logWarn("crypto", "Cannot seal %s: %v", aiKeySetting(p), err)
+		ShowToast("Could not save the key safely - try again", ToastKindError)
+		return false
+	}
+	vkSetCustom(config, aiKeySetting(p), sealed)
 	if p.ID == aiGroqID {
 		ShowToast("Groq key saved — voice typing is ready", ToastKindSuccess)
 	} else {

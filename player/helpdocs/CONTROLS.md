@@ -1666,6 +1666,15 @@ does the same. The **N people** chip in
 the header (or **Y**) opens the list of everyone in the history, so a name that has
 scrolled away is still one press away.
 
+**Type `@` to mention someone**: a short list of the people in the history
+opens above the composer, filtered as you keep typing. The local user comes
+first, then the most recent speakers; **Up/Down** chooses, and **Enter**,
+**Tab**, **A** or a click finishes the name. A TrimUI user who posts through
+the relay has no Discord account, but their name is in that same list, so
+`@name` works for them too. In the history an `@name` is drawn in the accent
+colour with a soft pill and can be clicked to open that person's profile; an
+email address or an `@` inside a link is left as ordinary text.
+
 A selected message turns the composer into its action bar: **Reply** (a quote
 header in the bubble, sent as a real Discord reply), **Copy**, **Ask Juka**,
 **Save**, **Profile**, and **Delete** for your own messages; when they do not

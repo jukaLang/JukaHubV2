@@ -515,6 +515,7 @@ func chatResetHits() {
 	chatJumpRect = sdl.Rect{}
 	chatReplyCancelRect = sdl.Rect{}
 	chatReplyStrip = sdl.Rect{}
+	clearChatMentionHits()
 	chatView.tabs = [chatTabCount]sdl.Rect{}
 	chatView.bannerBtn = sdl.Rect{}
 	chatView.bannerAction = chatBannerNoAction
@@ -583,6 +584,7 @@ func chatRenderArea(renderer *sdl.Renderer, config *Config, area sdl.Rect) {
 	tab := chatActiveTabID()
 	chatView.area = area
 	chatView.drawn = true
+	chatMentionRefresh()
 
 	banner := chatCurrentBanner(tab)
 	replyH := int32(0)
@@ -606,6 +608,14 @@ func chatRenderArea(renderer *sdl.Renderer, config *Config, area sdl.Rect) {
 	compH := chatPx(52)
 	composer := sdl.Rect{X: area.X, Y: area.Y + area.H - compH, W: area.W, H: compH}
 	bottom := composer.Y - gap
+	// The @ list floats right above the composer, so it takes the space the
+	// history would otherwise use: no message is hidden behind it.
+	mentionRect := sdl.Rect{}
+	if mentionH := chatMentionPopupHeight(); mentionH > 0 {
+		w := min32(area.W, chatPx(420))
+		mentionRect = sdl.Rect{X: area.X, Y: bottom - mentionH, W: w, H: mentionH}
+		bottom = mentionRect.Y - chatPx(6)
+	}
 	// Juka AI's chips, or the card a change waits on (aiagent_view.go).
 	aiStripHits.visible = false
 	aiRect := sdl.Rect{}
@@ -643,6 +653,9 @@ func chatRenderArea(renderer *sdl.Renderer, config *Config, area sdl.Rect) {
 	}
 	if aiRect.H > 0 {
 		aiDrawStrip(renderer, config, fonts, aiRect)
+	}
+	if mentionRect.H > 0 {
+		chatDrawMentionPopup(renderer, config, fonts, mentionRect)
 	}
 	if chatSelectionBar.open {
 		drawChatSelectionBar(renderer, config, fonts.meta, composer)
@@ -904,7 +917,14 @@ func chatCurrentBanner(tab chatTab) chatBanner {
 		}
 	case chatTabAI:
 		if !chatHasGroqKey() {
-			return chatBanner{show: true, icon: "key", text: "Add a " + aiProviderName() + " API key to talk to Juka", button: "Add key", action: chatBannerAddKey}
+			if problem := aiKeyProblem(appConfig, aiProviderNow()); problem != "" {
+				return chatBanner{show: true, icon: "key", text: problem, button: "Enter key", action: chatBannerAddKey}
+			}
+			text := "Add a " + aiProviderName() + " API key to talk to Juka"
+			if aiProviderNow().ID == aiPerchanceID {
+				text = "Add a Perchance user key: open perchance.org/ai-text-generator, generate once, then copy its user key"
+			}
+			return chatBanner{show: true, icon: "key", text: text, button: "Add key", action: chatBannerAddKey}
 		}
 		if !online {
 			n := chatPendingCount(chatTabAI)
@@ -1518,6 +1538,7 @@ func chatDrawMessage(renderer *sdl.Renderer, config *Config, fonts chatFonts, m 
 	}
 	textCol := ColorTextPrimary()
 	linkCol := InfoInk()
+	mentionCol := glassAccent()
 	if own {
 		linkCol = ColorTextPrimary()
 	}
@@ -1535,14 +1556,34 @@ func chatDrawMessage(renderer *sdl.Renderer, config *Config, fonts chatFonts, m 
 			if seg.url != "" {
 				col = linkCol
 			}
-			drawTextRun(renderer, config, fonts.body, seg.text, col, bubble.X+m.padX+seg.x, lineY)
+			tx := bubble.X + m.padX + seg.x
+			if seg.mention {
+				// A soft pill behind the name marks an @ reference even when
+				// the person has no Discord account and the text is just plain
+				// words to the server.
+				bg := sdl.Rect{X: tx - chatPx(2), Y: lineY, W: seg.w + chatPx(4), H: m.lineH}
+				chatFillRound(renderer, bg, m.lineH/3, WithAlpha(mentionCol, 34))
+				col = mentionCol
+			}
+			drawTextRun(renderer, config, fonts.body, seg.text, col, tx, lineY)
+			if seg.mention {
+				token := seg.token
+				if token == "" {
+					token = seg.text
+				}
+				hit := chatClipRect(sdl.Rect{X: tx, Y: lineY, W: seg.w, H: m.lineH}, list)
+				if hit.W > 0 && hit.H > 0 {
+					chatMentionHits = append(chatMentionHits, chatMentionHit{rect: hit, token: token})
+				}
+				continue
+			}
 			if seg.url == "" {
 				continue
 			}
 			setDrawColor(renderer, WithAlpha(col, 200))
-			chatDstRect = sdl.Rect{X: bubble.X + m.padX + seg.x, Y: lineY + ascent + chatPx(2), W: seg.w, H: 1}
+			chatDstRect = sdl.Rect{X: tx, Y: lineY + ascent + chatPx(2), W: seg.w, H: 1}
 			_ = renderer.FillRect(&chatDstRect)
-			hit := chatClipRect(sdl.Rect{X: bubble.X + m.padX + seg.x, Y: lineY, W: seg.w, H: m.lineH}, list)
+			hit := chatClipRect(sdl.Rect{X: tx, Y: lineY, W: seg.w, H: m.lineH}, list)
 			if hit.W > 0 && hit.H > 0 {
 				chatTextLinkRects = append(chatTextLinkRects, chatLinkHit{rect: hit, url: seg.url, play: chatLinkLabelFor(seg.url).play})
 			}

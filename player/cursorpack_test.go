@@ -84,7 +84,9 @@ func TestCursorPackFrame(t *testing.T) {
 		{"idle", cursorArrow, false, art.Idle, true},
 		{"hover", cursorHand, false, art.Hover, true},
 		{"click", cursorHand, true, art.Press, true},
-		{"click over nothing is still the click frame", cursorArrow, true, art.Press, true},
+		// A over empty page presses nothing: the click mark belongs to the hand
+		// that is over something, and the pointer keeps its arrow.
+		{"click over nothing is not the click frame", cursorArrow, true, art.Idle, true},
 		// A dot or crosshair is not part of a pack: its bitmap icon stays.
 		{"dot", cursorDot, false, "", false},
 		{"crosshair", cursorCross, false, "", false},
@@ -96,7 +98,7 @@ func TestCursorPackFrame(t *testing.T) {
 		}
 	}
 	// The click frame is a different drawing from the hover one, or pressing
-	// would look like nothing happened.
+	// over a control would look like nothing happened.
 	if art.Press == art.Hover || art.Press == art.Idle {
 		t.Fatalf("the pack's frames are not distinct: %+v", art)
 	}
@@ -268,6 +270,47 @@ func cursorDrawnPixels(img *image.NRGBA) (count, topY, topX int) {
 	return count, topY, topX
 }
 
+// TestCursorPackFrameFollowsHoverNotA locks the rule at the state level: the
+// frame is chosen from what the pointer is over, never from A alone. A held
+// over empty page is the idle arrow; A held over a control is the click mark;
+// letting go there returns to the hover hand, not to the arrow.
+func TestCursorPackFrameFollowsHoverNotA(t *testing.T) {
+	art := cursorPacks[cursorPackBlossom]
+	prevHover, prevX, prevY := cursorHoverShape, mouseX, mouseY
+	t.Cleanup(func() { cursorHoverShape, mouseX, mouseY = prevHover, prevX, prevY })
+
+	// Nothing under the pointer: the hover mark is the arrow, so even a held A
+	// draws the idle frame.
+	mouseX, mouseY, cursorHoverShape = -100, -100, cursorArrow
+	if shape := cursorShownShape(&Config{}); shape != cursorArrow {
+		t.Fatalf("nothing under the pointer showed shape %v, want the arrow", shape)
+	}
+	if got, ok := cursorPackFrame(art, cursorShownShape(&Config{}), true); !ok || got != art.Idle {
+		t.Fatalf("A held over nothing drew %q (ok=%v), want the idle frame %q", got, ok, art.Idle)
+	}
+
+	// A control claims the pointer: press draws the click mark, release the
+	// hover hand.
+	mouseX, mouseY = 100, 100
+	cursorNoteHover(cursorHand, sdl.Rect{X: 90, Y: 90, W: 20, H: 20})
+	shape := cursorShownShape(&Config{})
+	if shape != cursorHand {
+		t.Fatalf("the control under the pointer showed shape %v, want the hand", shape)
+	}
+	if got, ok := cursorPackFrame(art, shape, true); !ok || got != art.Press {
+		t.Fatalf("A held over a control drew %q (ok=%v), want the click frame %q", got, ok, art.Press)
+	}
+	if got, ok := cursorPackFrame(art, shape, false); !ok || got != art.Hover {
+		t.Fatalf("A released over a control drew %q (ok=%v), want the hover frame %q", got, ok, art.Hover)
+	}
+	// Leaving the control while A is still held puts the arrow back at once:
+	// the frame follows the hover, not the key.
+	cursorHoverShape = cursorArrow
+	if got, ok := cursorPackFrame(art, cursorShownShape(&Config{}), true); !ok || got != art.Idle {
+		t.Fatalf("A held after leaving the control drew %q (ok=%v), want the idle frame %q", got, ok, art.Idle)
+	}
+}
+
 // TestCursorPackDrawsAtThePointer is the user's complaint, drawn: with the
 // Blossom pack chosen the pointer really is the artwork, its tip sits on the
 // pointer position, pressing shows the pack's click frame instead of turning
@@ -308,6 +351,14 @@ func TestCursorPackDrawsAtThePointer(t *testing.T) {
 				t.Fatalf("the pressed pointer drew the old blue at %d,%d", x, y)
 			}
 		}
+	}
+
+	// A over empty page draws no click mark: the pointer keeps its arrow, so
+	// the sprite cannot pop up wherever A is pushed (the reported complaint).
+	idle := s.draw(t, blossom, px, py, cursorArrow, false)
+	emptyPress := s.draw(t, blossom, px, py, cursorArrow, true)
+	if !bytes.Equal(idle.Pix, emptyPress.Pix) {
+		t.Fatal("pressing A over nothing changed the pointer: the pack's click frame is for a control only")
 	}
 
 	// Default draws the bitmap arrow, and a press keeps the chosen colour.

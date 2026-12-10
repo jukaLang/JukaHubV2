@@ -120,7 +120,7 @@ func groqVisionChat(ctx context.Context, key string, prefix []map[string]string,
 		ctx = context.Background()
 	}
 	if strings.TrimSpace(key) == "" {
-		return "", visionSay("Add your " + aiProviderNow().Name + " API key in Settings → General to ask Juka")
+		return "", visionSay("Add your " + aiKeyLabelNow() + " in Settings → General to ask Juka")
 	}
 	images = visionUsable(images)
 	if len(images) == 0 {

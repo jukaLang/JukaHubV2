@@ -1658,6 +1658,10 @@ func main() {
 					if castReceiverHandleKey(e, config) {
 						continue
 					}
+					// A watched Screen Share fills the screen until B.
+					if castWatchHandleKey(e, config) {
+						continue
+					}
 					// Community hub is above the other overlays.
 					if communityPanel.open && handleCommunityKey(e, config) {
 						continue
@@ -4459,6 +4463,9 @@ func main() {
 
 			// A picture from the phone, above every scene and overlay.
 			renderCastReceiver(renderer, config)
+
+			// A watched Screen Share, above everything while it is open.
+			renderCastWatch(renderer, config)
 
 			// Community hub (changelog, bug report, telemetry consent).
 			if communityPanel.open {

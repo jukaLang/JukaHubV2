@@ -250,6 +250,12 @@ func chatSceneKey(e *sdl.KeyboardEvent, config *Config) bool {
 		clearChatSelection()
 		chatJumpToLatest()
 	case sdl.K_RETURN, sdl.K_KP_ENTER, sdl.K_SPACE:
+		if sym != sdl.K_SPACE {
+			chatMentionRefresh()
+			if chatMentionInsertFocused() {
+				break
+			}
+		}
 		if chatSuggestFocus >= 0 || chatTrayFocus >= 0 || chatAttachFocused() || chatVoiceFocused() {
 			chatActivate(config)
 			break
@@ -303,6 +309,29 @@ func chatTabStep(shift bool) int {
 // consumed — its character arrives as a text event — so letter shortcuts can
 // never fire in the middle of a word.
 func chatInlineKey(sym sdl.Keycode, ctrl, alt, shift bool) bool {
+	chatMentionRefresh()
+	if chatMention.Active && !ctrl && !alt {
+		switch sym {
+		case sdl.K_UP:
+			chatMentionMove(-1)
+			return true
+		case sdl.K_DOWN:
+			chatMentionMove(1)
+			return true
+		case sdl.K_TAB:
+			chatMentionInsertFocused()
+			return true
+		case sdl.K_RETURN, sdl.K_KP_ENTER:
+			if !shift && chatMentionInsertFocused() {
+				return true
+			}
+		case sdl.K_ESCAPE:
+			// The first Esc only puts the list away, so the half-typed name
+			// can still be finished by hand.
+			chatMentionSuppress()
+			return true
+		}
+	}
 	switch sym {
 	case sdl.K_RETURN, sdl.K_KP_ENTER:
 		if alt {
@@ -388,6 +417,7 @@ func chatStopInlineTyping() {
 	chatComposerInline = false
 	chatInputActive = false
 	chatSkipSpace = false
+	chatMentionSuppress()
 }
 
 // chatComposerTakesText reports whether typed text belongs to the composer:
@@ -453,6 +483,12 @@ func chatHasDraft() bool {
 
 // chatActivate is A on the Chat scene.
 func chatActivate(config *Config) {
+	chatMentionRefresh()
+	if chatMentionInsertFocused() {
+		// A on the open @ list finishes the highlighted name instead of
+		// opening the keyboard again.
+		return
+	}
 	if chatTrayFocus >= 0 {
 		chatTrayRemoveFocused()
 		return
@@ -704,6 +740,11 @@ func chatFocusComposer() {
 // chatFocusUp moves the pad from the composer onto the history and up through
 // it. It returns false at the very top, where Up belongs to the top bar.
 func chatFocusUp() bool {
+	chatMentionRefresh()
+	if chatMention.Active {
+		chatMentionMove(-1)
+		return true
+	}
 	tab := chatActiveTabID()
 	msgs := chatTabMessages(tab)
 	view := &chatViews[tab]
@@ -762,6 +803,11 @@ func chatFocusUp() bool {
 
 // chatFocusDown moves the pad down the history and back to the composer.
 func chatFocusDown() bool {
+	chatMentionRefresh()
+	if chatMention.Active {
+		chatMentionMove(1)
+		return true
+	}
 	tab := chatActiveTabID()
 	msgs := chatTabMessages(tab)
 	if aiStripDown() {
@@ -931,6 +977,14 @@ func chatSceneClick(mx, my int32, config *Config) bool {
 	if handleChatLinkClick(mx, my, config) {
 		return true
 	}
+	// An @name is a reference to a person: clicking it opens their card, the
+	// same card a click on the sender name does.
+	if token, ok := chatMentionTextAt(mx, my); ok {
+		if p, found := chatMentionProfile(token); found {
+			openChatProfile(p.Name, p.UserID)
+		}
+		return true
+	}
 	if chatMessageClick(mx, my, config) {
 		return true
 	}
@@ -962,6 +1016,14 @@ func handleChatComposerMouse(mx, my int32, config *Config) bool {
 	}
 	if r := chatView.bannerBtn; r.W > 0 && pointInRect(mx, my, r) {
 		chatBannerActivate(config, chatView.bannerAction)
+		return true
+	}
+	if i := chatMentionRowAt(mx, my); i >= 0 {
+		chatMention.Focus = i
+		chatMentionInsertFocused()
+		return true
+	}
+	if chatMention.Active && chatMention.Rect.W > 0 && pointInRect(mx, my, chatMention.Rect) {
 		return true
 	}
 	for k := 0; k < chatSuggestionCount; k++ {

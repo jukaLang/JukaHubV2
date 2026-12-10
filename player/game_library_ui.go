@@ -424,16 +424,21 @@ var gameLibraryShelfWant struct {
 // scan at once when it has the console, and again when the new scan lands
 // (gameLibraryShelfAfterScan): a first open after boot, or games just copied
 // in, are only in the new one. empty is the toast when there are none.
-func openGameLibraryOnSystem(system, empty string) {
+//
+// It reports whether the library is on the console's games: false, after the
+// empty toast, when the last scan has none. While a scan is running it reports
+// true, and the shelf (or the empty toast) follows the scan.
+func openGameLibraryOnSystem(system, empty string) bool {
 	openGameLibraryPanel()
 	found := gameLibrarySelectSystem(system)
 	if !gameLib.scanning {
 		if !found && empty != "" {
 			ShowToast(empty, ToastKindInfo)
 		}
-		return
+		return found
 	}
 	gameLibraryShelfWant.system, gameLibraryShelfWant.gen, gameLibraryShelfWant.empty = system, gameLib.scanGen, empty
+	return true
 }
 
 // gameLibrarySelectSystem opens system's games when the current list has

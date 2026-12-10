@@ -733,6 +733,38 @@ func bigSiteStickyZs(doc *webDocument) []int {
 	return out
 }
 
+// bigSiteText is every block's text, joined, for a parse-level assertion.
+func bigSiteText(doc *webDocument) string {
+	var b strings.Builder
+	for _, block := range doc.Blocks {
+		for _, run := range block.Runs {
+			b.WriteString(run.Text)
+		}
+		b.WriteByte(' ')
+	}
+	return b.String()
+}
+
+// TestWebReactStreamingChunkStaysReadable checks that a page which parks a
+// finished React streaming-SSR chunk in `<div hidden id="S:1">` and ships the
+// `$RC("B:1","S:1")` call that moves it into view is read with that chunk in
+// it. The reader does not run the swap script, so the chunk used to be dropped
+// as [hidden] { display: none } content — and with it the whole main column of
+// a page like Yahoo's homepage, which parks its top stories that way. A page
+// with no swap call keeps [hidden] as display:none.
+func TestWebReactStreamingChunkStaysReadable(t *testing.T) {
+	page := `<!doctype html><html><head><style>[hidden]{display:none}</style></head><body>` +
+		`<div id="B:1"></div><div hidden id="S:1"><p>Chunk story headline</p></div>` +
+		`<script>$RC("B:1","S:1")</script></body></html>`
+	if text := bigSiteText(parseWebPage(page, "", "https://example.com/")); !strings.Contains(text, "Chunk story headline") {
+		t.Errorf("the streamed chunk was dropped: page text is %q", strings.TrimSpace(text))
+	}
+	noSwap := strings.Replace(page, `<script>$RC("B:1","S:1")</script>`, "", 1)
+	if text := bigSiteText(parseWebPage(noSwap, "", "https://example.com/")); strings.Contains(text, "Chunk story headline") {
+		t.Errorf("a page with no chunk swap showed its hidden content: %q", strings.TrimSpace(text))
+	}
+}
+
 func bigSiteStickyKeys(list []webStickyInfo) []string {
 	out := make([]string, 0, len(list))
 	for _, s := range list {

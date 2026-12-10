@@ -1834,6 +1834,27 @@ func (p *webParser) newStickyRoot(style webStyle, boxID, seq int) int {
 
 }
 
+// layerRootIsFrameBox reports whether a layer's paint belongs to the frame at
+// stack depth i, which is the case layerSpacer leaves alone. A layer whose root
+// is another box (the frame's content all left the flow) needs the frame's own
+// line, so its surface reaches the page.
+func (p *webParser) layerRootIsFrameBox(layer, i int) bool {
+	if p == nil || layer <= 0 || layer > len(p.doc.Layers) || i < 0 || i >= len(p.stack) {
+		return true
+	}
+	root := p.doc.Layers[layer-1].rootBox
+	own := p.stack[i].boxID
+	if root == 0 {
+		return true
+	}
+	// Without a box of its own the frame is not the box the layer paints, and
+	// it needs the line: its surface has no other block to ride on.
+	if own == 0 {
+		return false
+	}
+	return root == own
+}
+
 // layerSpacer gives a positioned container whose every child left the flow a
 
 // line of its own. CSS still sizes it (its height and min-height) and it is
@@ -1847,22 +1868,34 @@ func (p *webParser) newStickyRoot(style webStyle, boxID, seq int) int {
 // paints nothing — the box's own surface comes from the container pass.
 
 func (p *webParser) layerSpacer(i int) {
-
 	if i < 0 || i >= len(p.stack) || len(p.blocks) >= webMaxBlocks {
-
 		return
-
 	}
-
 	frame := &p.stack[i]
-
-	if (frame.style.Position != webPositionRelative && !frame.style.Sticky) || p.openLayerIn(i+1) != 0 {
-
+	if frame.style.Position != webPositionRelative && !frame.style.Sticky {
 		return
-
+	}
+	// A layer opened under this frame is normally the frame's own, and the
+	// frame's block paints its box. A layer rooted in a descendant's box is the
+	// other shape: the frame's content all left the flow, so it emitted no
+	// block and its own background or border would never be painted (a
+	// `position:relative` card that holds only an absolutely positioned child).
+	// The line below is what gives that box back to the flow.
+	if layer := p.openLayerIn(i + 1); layer != 0 && p.layerRootIsFrameBox(layer, i) {
+		return
 	}
 
-	if frame.blockStart < 0 || frame.blockStart >= len(p.blocks) {
+	// A frame that emitted no block at all starts at the end of the list: its
+	// content all left the flow, which is the shape this line exists for. Only
+	// a frame with its own paint needs it then (a plain wrapper draws nothing).
+	start := frame.blockStart
+	if start < 0 {
+		start = 0
+	}
+	if start > len(p.blocks) {
+		start = len(p.blocks)
+	}
+	if start == len(p.blocks) && !webStyleHasOwnPaint(&frame.style) {
 
 		return
 
@@ -1870,7 +1903,7 @@ func (p *webParser) layerSpacer(i int) {
 
 	layers := 0
 
-	for k := frame.blockStart; k < len(p.blocks); k++ {
+	for k := start; k < len(p.blocks); k++ {
 
 		b := &p.blocks[k]
 
@@ -1886,7 +1919,12 @@ func (p *webParser) layerSpacer(i int) {
 
 			}
 
-		case b.Layer == 0 && b.LayerMarker == 0:
+		case b.LayerMarker != 0:
+
+			// A marker reserves the place a layer would have had; it paints
+			// nothing and it is not content either.
+
+		case b.Layer == 0:
 
 			// A lone positioned block that opened no layer of its own — an
 
@@ -1916,18 +1954,28 @@ func (p *webParser) layerSpacer(i int) {
 
 	}
 
+	// No block below the frame at all is the shape this line exists for: its
+	// content left the flow, so nothing else paints its box. Only a box that is
+	// sized on its own gets the line then: with no height of its own an empty
+	// container is nothing but its padding in CSS, and a line would move the
+	// page it sits in.
 	if layers == 0 {
+		st := frame.style
+		sized := st.Height > 0 || st.MinHeight > 0 || st.AspectRatio > 0
+		if !sized || !webStyleHasOwnPaint(&st) {
 
-		return
+			return
 
+		}
 	}
 
-	st := frame.style
-
+		st := frame.style
 	webResetElementStyle(&st)
-
-	st.Invisible = true
-
+	// The line carries the container's own surface, so its paint fields stay:
+	// only the character is invisible. Before this, a positioned box whose
+	// content all left the flow had no block of its own, so it never painted
+	// its background or border - the page showed through it.
+	st.Invisible = false
 	st.Href, st.Control = "", nil
 
 	// The container's own ratio still sizes the line: a frame that holds
@@ -1942,7 +1990,22 @@ func (p *webParser) layerSpacer(i int) {
 
 	}
 
-	spacer := webBlock{Style: st, Runs: []webRun{{Text: ".", Style: st}}, TreeSeq: frame.seq}
+	textStyle := frame.style
+	webResetElementStyle(&textStyle)
+	textStyle.Invisible = true
+	textStyle.Color = sdl.Color{}
+	spacer := webBlock{Style: st, Runs: []webRun{{Text: ".", Style: textStyle}}, TreeSeq: frame.seq}
+	spacer.HasBg, spacer.Background = st.HasBg, st.Background
+	if frame.style.HasGradient && frame.style.Gradient != nil {
+		spacer.HasGradient, spacer.Gradient = true, *frame.style.Gradient
+	}
+	spacer.BorderLeft, spacer.BorderRight = st.BorderLeft, st.BorderRight
+	spacer.BorderTop, spacer.BorderBottom = st.BorderTop, st.BorderBottom
+	spacer.BoxBorder, spacer.BorderStyle = st.BoxBorder, st.BorderStyle
+	spacer.BorderWidth, spacer.BorderSideWidth = st.BorderWidth, st.BorderSideWidth
+	spacer.BorderSideStyle, spacer.BorderSideStyleSet = st.BorderSideStyle, st.BorderSideStyleSet
+	spacer.BorderColor, spacer.HasBorderColor = st.BorderColor, st.HasBorderColor
+	spacer.BorderSideColor, spacer.BorderSideHasColor = st.BorderSideColor, st.BorderSideHasColor
 
 	for k := 0; k <= i; k++ {
 
@@ -1971,7 +2034,6 @@ func (p *webParser) layerSpacer(i int) {
 	spacer.Details, spacer.DetailsShown = p.detailsTag()
 
 	spacer.FloatGroup = p.openFloatIn(i + 1)
-
 	p.blocks = append(p.blocks, spacer)
 
 }
@@ -4286,11 +4348,8 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 	}
 
 	if lifted == 0 {
-
 		return
-
 	}
-
 	floats := make(map[int]*webFloat, lifted)
 
 	floatOf := func(o int) *webFloat {
@@ -4339,11 +4398,8 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 			run := &row.Runs[k]
 
 			f := floatOf(ownerOfChain(run.Boxes))
-
 			if f == nil {
-
 				continue
-
 			}
 
 			if len(f.Rows) == 0 || f.Rows[len(f.Rows)-1].Y != row.Y-f.Y {
@@ -4394,22 +4450,54 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 
 	}
 
-	for i := range layout.Backgrounds {
-
-		bg := &layout.Backgrounds[i]
-
-		if f := floatOf(ownerOfBox(bg.BoxID)); f != nil {
-
-			cp := *bg
-
-			cp.Rect.Y -= f.Y
-
-			f.Backgrounds = append(f.Backgrounds, cp)
-
-			bg.Lifted = true
-
+	// Text that stays in the flow and comes after the element in document
+	// order paints after the element's own subtree in Chrome's order, so the
+	// element's background must not be raised above it. Lifting is what makes
+	// a Yahoo story card's page-wide surface cover its own feed: the wrapper
+	// is raised for a later layer, and its surface lands on top of the cards
+	// that follow it.
+	shadesLater := func(r sdl.Rect, lastBox int) bool {
+		for ri := range layout.Rows {
+			row := &layout.Rows[ri]
+			if row.Y+layout.RowH <= r.Y || row.Y >= r.Y+r.H {
+				continue
+			}
+			for k := range row.Runs {
+				run := &row.Runs[k]
+				if run.Lifted || len(strings.TrimSpace(run.Text)) == 0 {
+					continue
+				}
+				if len(run.Boxes) == 0 || run.Boxes[len(run.Boxes)-1] <= lastBox {
+					continue
+				}
+				// Only text the surface would really cover counts: the
+				// run's own ink has to meet the background sideways.
+				tw := int32(0)
+				if run.Font != nil {
+					tw, _ = measureText(run.Font, run.Text)
+				}
+				if tw > 0 && (run.X >= r.X+r.W || r.X >= run.X+tw) {
+					continue
+				}
+				return true
+			}
 		}
-
+		return false
+	}
+	for i := range layout.Backgrounds {
+		bg := &layout.Backgrounds[i]
+		o := ownerOfBox(bg.BoxID)
+		f := floatOf(o)
+		if f == nil {
+			continue
+		}
+		if shadesLater(bg.Rect, d.Positioned[o].lastBox) {
+			continue
+		}
+		cp := *bg
+		cp.Rect.Y -= f.Y
+		f.Backgrounds = append(f.Backgrounds, cp)
+		bg.Lifted = true
 	}
 
 	for i := range layout.Images {

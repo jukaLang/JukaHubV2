@@ -711,7 +711,7 @@ func chatAskAIWith(text string, files []ChatFile) bool {
 	if aiKeyNow() == "" {
 		groqStatus = aiProviderName() + ": no API key"
 		if len(files) > 0 {
-			showToast("Pictures and files need a "+aiProviderName()+" API key in Settings → General", ToastWarn())
+			showToast("Pictures and files need a "+aiKeyLabelNow()+" in Settings → General", ToastWarn())
 			return false
 		}
 	}

@@ -1516,8 +1516,10 @@ func launchEmulatorEntry(e emuEntry) {
 	// content, but nothing was provided"), so A on the ARCADE tile ended in a
 	// launch-failure card (2026-11-26, JH-DMFR6X). The tile opens the console's
 	// games in the Games library instead, where a start gives the script the
-	// game it needs; RetroArch's own tile opens its menu.
-	if !IsWindows() && !ppssppMenu && launcherShellScript(path) && retroArchLauncher(path) {
+	// game it needs; RetroArch's own tile opens its menu. A CrossMix stub that
+	// only sources load_launcher.sh is such a script too, though its own text
+	// names no RetroArch (JH-6799WY, the N64 tile).
+	if !ppssppMenu && emuTileOpensGames(path) {
 		emuSystemGames(e, path)
 		return
 	}
@@ -1623,26 +1625,75 @@ func launchEmulatorEntry(e emuEntry) {
 	ShowToast("Launching "+e.Name, ToastKindSuccess)
 }
 
+// emuTileOpensGames is launchEmulatorEntry's redirect branch: a press on a
+// console whose launch script is written for a game, and starts RetroArch,
+// opens the console's games instead of starting the script with no game.
+func emuTileOpensGames(launcher string) bool {
+	return !IsWindows() && launcherShellScript(launcher) && emuTileStartsRetroArch(launcher)
+}
+
+// emuTileStartsRetroArch reports whether starting launcher from the Emulators
+// page would start RetroArch with no game: the script names RetroArch itself
+// (retroArchLauncher), or it is a CrossMix stub that only sources
+// load_launcher.sh and the script the loader will run names it. The stub's own
+// text has no emulator in it, so only the resolved script can tell.
+func emuTileStartsRetroArch(launcher string) bool {
+	if retroArchLauncher(launcher) {
+		return true
+	}
+	resolved, _, stub := firmwareLoaderResolve(launcher, "")
+	return stub && resolved != "" && retroArchLauncher(resolved)
+}
+
 // emuSystemGames is A on a system whose launch script is a RetroArch script:
 // its games in the Games library, because the script starts RetroArch with a
 // game and has no menu of its own to open (JH-DMFR6X). The core the script
 // names says which console that is; the tile's own name is the fallback.
+//
+// The tile never starts the script: with no game it ends in RetroArch's "I
+// need content" error (JH-6799WY). When the console has no games the library
+// says so, with the folder to put them in, instead of leaving an empty list.
 func emuSystemGames(e emuEntry, launcher string) {
-	core := gameCoreFromLauncher(launcher, e.Name)
+	system := emuSystemGamesTarget(e, launcher)
+	if openGameLibraryOnSystem(system, emuSystemGamesNoGames(e, launcher, system)) {
+		ShowToast(emuSystemGamesToast(system), ToastKindInfo)
+	}
+}
+
+// emuSystemGamesToast is why the tile opened the games instead of starting the
+// script: a launch script written for a game has nothing to start on its own.
+func emuSystemGamesToast(system string) string {
+	return system + " games · the launch script starts RetroArch with the game you pick"
+}
+
+// emuSystemGamesTarget is the console whose games a RetroArch console tile
+// opens: the one the core the script starts plays, else the tile's own name.
+func emuSystemGamesTarget(e emuEntry, launcher string) string {
 	system := canonicalCompatSystem(e.Name)
-	if name, _ := emuCoreInfo(core); name != "" {
+	if name, _ := emuCoreInfo(gameCoreFromLauncher(launcher, e.Name)); name != "" {
 		system = canonicalCompatSystem(name)
 	}
 	if strings.TrimSpace(system) == "" {
 		system = e.Name
 	}
-	engine := e.Name
-	if core != "" {
-		engine = core
+	return system
+}
+
+// emuSystemGamesNoGames is what the library says when the console has no
+// games: why the tile did not start the script, and where the games go.
+func emuSystemGamesNoGames(e emuEntry, launcher, system string) string {
+	where := deviceRomsRoot
+	if folder := filepath.Base(strings.TrimSpace(e.Folder)); folder != "" && folder != "." && folder != string(filepath.Separator) {
+		where = filepath.Join(where, folder)
+	} else if folders := gameLauncherFolders(system); len(folders) > 0 {
+		where = filepath.Join(where, folders[0])
 	}
-	openGameLibraryPanel()
-	setGameLibraryQuery(system)
-	ShowToast(system+" games · "+engine+" runs them in RetroArch", ToastKindInfo)
+	name := strings.TrimSpace(e.Name)
+	if name == "" {
+		name = system
+	}
+	return "No " + system + " games yet — " + filepath.Base(strings.TrimSpace(launcher)) +
+		" starts RetroArch with a game: put " + name + " games in " + filepath.ToSlash(where) + ", then press Y to rescan"
 }
 
 // emuSelectedEntry is the highlighted tile.

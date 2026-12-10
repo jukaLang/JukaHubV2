@@ -570,7 +570,6 @@ func apkStoreActivate(config *Config, id string) {
 	case id == "rt-device":
 		apkStoreOpenDeviceSheet(config)
 		return
-		return
 	case id == "rt-profiles":
 		PlayActivateSound()
 		openGameProfilePanel(false)

@@ -380,6 +380,17 @@ const browserPendingMaxAge = 5000
 
 // browserOpenURL loads a URL into the current browser element.
 func browserOpenURL(config *Config, rawURL string) bool {
+	// A Screen Share link from another JukaHub is watched full screen: its
+	// page is an MJPEG viewer, which this browser does not play, and the link
+	// is how a share is handed over (cast_watch.go).
+	if castWatchIsShareLink(rawURL) {
+		if err := castWatchStart(rawURL); err != nil {
+			ShowToast(err.Error(), ToastKindWarning)
+			return true
+		}
+		ShowToast("Watching the share · B closes it", ToastKindInfo)
+		return true
+	}
 	elem, ok := findBrowserElement(config)
 	if !ok {
 		showToast("Browser is not available on this screen", ToastError())
@@ -390,6 +401,10 @@ func browserOpenURL(config *Config, rawURL string) bool {
 }
 
 func browserBack(config *Config) {
+	if open, _, _, _ := castWatchSnapshot(); open {
+		castWatchStop()
+		return
+	}
 	// Look for the page to load into before stepping the history: the step
 	// commits the cursor, so doing it first meant a press with no browser on
 	// screen consumed an entry and the next press skipped a page.
