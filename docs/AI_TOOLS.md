@@ -70,10 +70,10 @@ of at most 160 characters, so the card shows all of it.
 
 ## Privacy: what leaves the device
 
-With a Groq key, your question, the conversation so far and **the results of
-the tools Juka used** go to Groq (api.groq.com) to write the answer — e.g.
+With an AI key, your question, the conversation so far and **the results of
+the tools Juka used** go to that provider to write the answer — e.g.
 file names and sizes, log lines, setting values. Before anything is sent,
-results are scrubbed: stored keys and tokens (the Groq key, the RomM and
+results are scrubbed: stored keys and tokens (the AI keys, the RomM and
 Discord tokens, saved passwords), `key=value` credentials, bearer tokens,
 Wi-Fi `psk` lines, URL passwords and your home folder's account name. The
 status and network checks leave out the Wi-Fi network's name and the device's
@@ -95,9 +95,26 @@ With no key at all, **every** typed question is taken: no tool fits it, so
 the installed offline model writes the answer (LOCAL_AI.md). Where neither is
 available the reply names both ways to get one — install **Offline answers**
 or add an AI key (Groq, OpenAI, Claude, Google Gemini, Qwen, OpenRouter,
-DeepSeek or Mistral, in Settings → General) — instead of refusing the question,
+DeepSeek, Mistral or Perchance, in Settings → General) — instead of refusing the question,
 and the tab's "Add a … API key" banner stays. The three tool switches no longer decide whether
 a typed question is accepted.
+
+## Perchance (free, no API account)
+
+Settings → General → AI provider → **Perchance** uses Perchance's free
+[AI text generator](https://perchance.org/ai-text-generator). It has no API
+keys: the page hands a browser-verified `userKey` to its own JavaScript, and
+that key is what the "Perchance user key" field takes. On a computer:
+
+1. Open perchance.org/ai-text-generator and press **F12**.
+2. Open **Network**, then generate once on the page.
+3. Open the `verifyUser` request and copy the `userKey` from its reply — or
+   copy the whole reply: the field finds the key in it. A generate URL with
+   `userKey=` works too.
+
+The key expires: when Perchance says it needs a fresh one, repeat these steps.
+Perchance answers text only. It cannot take Juka's device tools or look at
+pictures; choose Groq, OpenAI, Claude or Google Gemini for those.
 
 ## Using it without typing
 

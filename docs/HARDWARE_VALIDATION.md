@@ -387,6 +387,56 @@ game while playing is checked by VERIFY-HW-1 and SAVELOG-HW-1. See
 
 ### Regression checks without separate task IDs
 
+- **PS2: ARMSX2's Vulkan loader; Vulkan pictures under JukaHub's frame; hakuX after the hand-off** (CHANGELOG
+  Fixed, 2026-12-10). Written without a handheld or a Go toolchain: `player\build.bat nolaunch` and
+  `go test -count=1 -run "Ps2Vulkan|HakuxHandoff" .` in `player/` first. Firmware facts to write down once, on a
+  Smart Pro and a Brick: `ls -l /usr/lib/libvulkan* /usr/lib/libVK_IMG*`, and whether JukaHub's log at start has
+  `PS2: ARMSX2 uses the firmware's Vulkan loader as it is: …` (then the loader is not fetched, and the reason is
+  the line's end). **PS2**, ARMSX2 set up, Wi-Fi on: start a game. (1) The install card reads "Getting a newer
+  Vulkan loader", then the game starts by itself (or the loader was already fetched ahead: the log's
+  `PS2: Vulkan loader for ARMSX2 staged in …`). `data/ps2-vulkan-probe/` holds `libvulkan.so.1`, `libvulkan.so`,
+  `img_icd.json` — its `library_path` must be a file that exists — and `.jukahub-vulkan.json`. (2) At each start the
+  log has `PS2: app-local Vulkan loader, IMG ICD, and RetroArch launch settings prepared: … (Ubuntu's libvulkan1 …)`,
+  and `data/gamediag/retroarch.log` asks for a Vulkan context and has no `Null host device`. (3) The picture is on
+  the panel within about ten seconds, and the log says which way the panel works: `PS2: … the framebuffer (…) is
+  transparent now, so a picture drawn under it shows. Display layers: …` or `PS2: … draws into the framebuffer
+  itself`. Open and close Select + L2: the game's picture is back within two seconds. (4) Quit: JukaHub's screen is
+  whole. (5) A card that had **PS2 renderer** on Software: it is Automatic again after the first start with the
+  loader. Still black: submit the card — "What the launcher printed" now carries the loader's own errors, and
+  "RetroArch's lines about the graphics context" the request and its answer. Offline with no loader: the start
+  says "ARMSX2 needs a newer Vulkan loader first" and does not run. **Xbox**, hand-off on: a hakuX game shows
+  its picture; back in JukaHub the log has `xbox: back from …` with `framebuffer cleared for the game` among the
+  steps and `xbox: the screen while … ran: 8 s in, held by …; layers: …`. Hand-off off (Settings → Controls):
+  the picture appears a few seconds after the start, with the log's `xbox: … transparent now` line.
+- **JukaLinux: windows, the new apps, JukaHub in a window** (CHANGELOG Added and Changed, 2026-12-10).
+  First: `player\build.bat nolaunch` and `go test -count=1 -run JukaLinux .` in `player/` — this pass was written
+  without a Go toolchain, so a compile error or a failing test is the first thing to look for. Then on a Smart Pro, a
+  Brick and Windows: open Start → Tools → JukaLinux and finish setup with an `@JukaLang.com` address. Settings → Add
+  another user: a second `@JukaLang.com` address is taken, and any other domain is refused with "Use an email ending
+  in @JukaLang.com." Open Files, Terminal and Calculator: three windows, the last
+  one in front, marks under their shelf icons. Hold L2 on a title bar and move the left stick: the window follows; let
+  go on the left edge: it takes the left half, with the outline shown before. L2 twice on a title bar maximizes; the
+  corner grip resizes down to the app's minimum and no further. L1/R1 walk the windows; D-pad moves only inside the
+  one in front; X opens its menu; B closes nothing. In one terminal run `ping -c 20 127.0.0.1` (Windows: `ping -n 20
+  127.0.0.1`), in a second `ls`: both print, the first goes on while the second is in front and while minimized; Tasks
+  lists the command and Stop ends it; closing the window ends it too. A on the terminal's field opens the keyboard
+  docked above the shelf with `#+=` and Enter, and the typed text shows on it. Text Editor: type, Ctrl+S, reopen from
+  Files — same text; close with unsaved text asks once. Open Browser from the shelf: JukaHub appears live in a window;
+  D-pad, A and B drive it; a click (L2) on a link lands on that link, not beside it; Menu opens JukaLinux's Start, not
+  JukaHub's; the full screen button gives JukaHub the panel and Start → Tools → JukaLinux returns to the same windows.
+  Shelf on each edge and hidden: windows use the room that is left. Watch for: a window's content drawn outside its
+  frame, a click reaching a window underneath, the pointer offset inside the JukaHub window, frame rate with the
+  JukaHub window open, and the left stick moving both the pointer and a game.
+
+- **Settings: clusters on the rail, headings on every page, the new Performance page** (CHANGELOG Changed, 2026-12-10).
+  On a Brick (1024×768) and a Smart Pro (1280×720), open Settings. The rail shows four hairlines (after Power &
+  battery, Stick lights, Performance and Voice & AI) and scrolls to About with the focus ring on it. On General the
+  headings ABOUT YOU, JUKA AI, DATE & TIME, WEATHER, NOTIFICATIONS, STARTUP stand over their rows with no overlap at
+  100 % and at 145 % text size; Down from the last row of a group brings the next heading into view with its first
+  row. Turning Weather off removes the two rows under it, turning it on brings them back, and the focus stays on the
+  switch. Performance lists Automatic CPU speed first and Heat limit / Fan last; Games & emulators ends with
+  RetroAchievements; Emulation ends with GameCube & Wii, PlayStation 2, Xbox. In Kid mode the one locked page has no
+  headings. Y, "weather" lists the Weather group's rows; a result still lands on its row.
 - **The ffmpeg install downloads the bundle once, unpacks FFmpeg-Builds' wide-window archive and does not start
   over by itself** (CHANGELOG Fixed, 2026-12-06). On a Smart Pro, delete `required/ffmpeg`,
   `required/ffprobe` and any `required/.ffmpeg-bundle.tar.xz`, then restart JukaHub (the boot check starts the

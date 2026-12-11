@@ -121,7 +121,9 @@ they were, and Select still opens the menu. The choice is the
   `<center>` and `align` (a centred table sits in the middle), numbered lists
   that start where the page says, footnote markers set small and raised,
   headings sized from the text around them, `rem` sizes that follow the page's
-  root size, gradient headings in their colour, and card titles cut with "…"
+  root size, gradient headings swept across their letters (a horizontal
+  `background-clip: text` ramp colours each glyph at its place in the
+  element's box), and card titles cut with "…"
   after the lines the page allows (`line-clamp`).
 * Set tables like a browser: every cell of a row reaches the row's bottom
   (backgrounds and borders included), and a cell's content sits in the middle
@@ -227,6 +229,37 @@ they were, and Select still opens the menu. The choice is the
   text (the control), a negative child of a plain container (red stays above
   it), a negative child of an absolute container, a negative child of a
   `z-index: 0` context (blue over the context) and an isolated box.
+
+  The same rule covers the empty box the page sized: a spacer div, a skeleton
+  bar, a coloured plate, a media frame whose only content did not load. In flow
+  these elements generated no block at all, so a `height:100px` reached neither
+  the flow nor the paint — the paragraph after it began at its top and its
+  background was never laid. `boxSpacer` (`player/webpage.go`) now gives a block
+  element that laid nothing out one line of its own when the page sized it
+  (`height`, `min-height` or a ratio) and it is not positioned, floated, a flex
+  item, a table part or an inline box; the character is clear, and the block
+  keeps the element's own width, margins, padding, background, gradient,
+  image, border, radius and shadow. The block is the element's direct block
+  (`OwnsBox`), so the container pass does not paint a second copy over it. An
+  empty element with no size of its own is still left alone: the old clearfix
+  `<div style="clear:both"></div>` opens no line.
+
+  `aspect-ratio` on a block now sizes its box and the flow under it. A box with
+  the ratio and no height of its own is as tall as its width over the ratio —
+  its declared `width` (capped by `max-width`), else its column, with the
+  horizontal padding taken out for content-box sizing and put back
+  (`webBoxUsedWidth`, `webBoxRatioHeight`) — whether its children fill it or
+  not: `closeBox` pads the flow's rows to that height, `paintContainerBoxes`
+  paints the wrapper at its declared width and ratio height (a 200 px wrapper
+  around a paragraph used to paint the whole column), and `webBoxRect` keeps
+  the layer pass in step. Ratio heights land on the text-row grid, so a 300 px
+  box can be one row taller. Measured on the bundled fixtures: the boxes these
+  rules size paint 4.1 M px² on CNN (was 150 k) and 173 k px² on Tailwind (was
+  11 k); rows 1561 → 1603 on CNN and 854 → 870 on Tailwind, and per-frame
+  layout and paint on CNN are not slower (40-run minima: layout 94 ms after vs
+  113 ms before, paint 88 ms vs 104 ms). Pinned by
+  `player/webpage_aspect_ratio_test.go`, whose three box tests fail when the
+  change is switched off.
 
   `mix-blend-mode` blends: `multiply`, `screen` and `difference` are painted
   through the CSS compositing and blending spec's blend-then-source-over formula
@@ -558,8 +591,37 @@ pass considers up to 600 page images and 64 video thumbnails and keeps 16 to
 64 MiB of encoded image data, chosen from available memory, with an 8 MiB limit
 for one image. It and the web-font pass beside it have 45 seconds of their own
 from when the page is shown, not what is left of the load's budget, so the
-pictures far down a long page arrive too; leaving the page stops both. A page
-keeps up to 1.5 MiB of text, 8 000 blocks and 30 000 lines; past that it stops.
+pictures near the top arrive without waiting on the load's deadline; pictures
+below the first screen arrive as the reader scrolls to them. Leaving the page
+stops both. A page keeps up to 1.5 MiB of text, 8 000 blocks and 30 000 lines;
+past that it stops.
+
+### Pictures, hints and caching
+
+* **Pictures below the first screen wait.** The first image pass fetches the
+  pictures near the top of the page, plus any marked `loading="eager"` or
+  `fetchpriority="high"`. Every other `<img>` — with or without
+  `loading="lazy"` — is fetched the first time its box is painted, so a long
+  front page does not download the story thumbnails below the fold. The fetch
+  runs in the background with a few downloads at once and the page's own byte
+  allowance; the placeholder is drawn until the bytes arrive. Scrolling back
+  to a picture that already loaded draws it from memory.
+* **Preconnect, dns-prefetch and preload hints start with the page.** A `<link
+  rel="preconnect">` opens a connection to the host and keeps it in the
+  browser's pooled transport; `rel="dns-prefetch"` resolves the name; a `rel="preload"`
+  of an image, style sheet or font fetches that file before the parse or the
+  first paint needs it. A preloaded image is also recorded on the page, so it
+  is fetched even when its box is below the fold. Hints for blocked ad and
+  tracker hosts are skipped, and a hint that fails never fails the page.
+* **Subresources have an HTTP cache.** Pictures and web font files keep their
+  `ETag`, `Last-Modified` and `Cache-Control` with the bytes; linked style
+  sheets use it too once their 15-minute memory entry has expired. A fresh
+  entry (`max-age`, `Expires`) is served without a request. A stale one sends
+  `If-None-Match` or `If-Modified-Since`, and a `304 Not Modified` reuses the
+  stored copy; a `no-store` response is never kept. The cache is bounded to
+  16 MiB on a PC and 8 MiB on a handheld, with 4 MiB / 1 MiB for one file, and
+  it is emptied when the Browser lets its memory go. **Reload** skips it and
+  fetches everything again.
 
 ### Redirects
 
@@ -1449,10 +1511,11 @@ reader where they are:
 * **What is on screen comes first.** The picture downloads follow the boxes the
   screen is drawing, then the page's order.
 * **Recent pages' files are remembered.** A site's style sheets (8 MB in all)
-  and its small pictures — logos, icons, thumbnails up to 512 KB, 8 MB in all —
   are kept for 15 minutes, so the next page of the same site does not fetch
-  them again. A blocked address is never served from memory, Reload fetches
-  everything again, and leaving the Browser lets it all go.
+  them again. Pictures and web font files live in the HTTP cache, which keeps
+  their validators and revalidates a stale file with the site instead of
+  downloading it again. A blocked address is never served from either, Reload
+  fetches everything again, and leaving the Browser lets both go.
 * **A picture arriving does not stop the screen.** Laying out a long page is a
   pause a handheld can show, and a front page's pictures land one after another
   for seconds; the page is laid out again at most every 250 ms (Smart Pro S) or

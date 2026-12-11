@@ -49,6 +49,10 @@ var browserCache = struct {
 
 // browserPageWeight approximates what one page costs in memory: its reader
 // text, its fetched images and a per-block allowance for the parsed runs.
+// Pictures below the first screen arrive after the page is cached, and a
+// preload hint's bytes wait in the load's picture cache until the image pass
+// takes them, so both maps are counted. The weight is measured again whenever
+// the cache is rebalanced, never trusted as a number frozen at insert time.
 func browserPageWeight(page browserPage) int {
 	weight := len(page.Text)
 	if page.Doc != nil {
@@ -56,6 +60,16 @@ func browserPageWeight(page browserPage) int {
 		page.Doc.imageMu.Lock()
 		for _, data := range page.Doc.Images {
 			weight += len(data)
+		}
+		if lc := page.Doc.loadCaches; lc != nil {
+			lc.mu.Lock()
+			for src, data := range lc.images {
+				if _, inDoc := page.Doc.Images[src]; inDoc {
+					continue
+				}
+				weight += len(data)
+			}
+			lc.mu.Unlock()
 		}
 		page.Doc.imageMu.Unlock()
 	}
@@ -70,8 +84,12 @@ func browserCachedPage(address string) (browserPage, bool) {
 	if !ok {
 		return browserPage{}, false
 	}
+	page := el.Value.(*browserCacheEntry).page
 	browserCache.order.MoveToBack(el)
-	return el.Value.(*browserCacheEntry).page, true
+	// Pictures that arrived since the page was cached may have made the cache
+	// heavier than its promise; trim now, before the next page adds more.
+	browserCacheRebalanceLocked()
+	return page, true
 }
 
 // browserCachePage remembers one successfully loaded page, evicting the least
@@ -104,7 +122,32 @@ func browserCachePage(address string, page browserPage) {
 		delete(browserCache.items, address)
 	}
 	browserCache.items[address] = browserCache.order.PushBack(entry)
-	browserCache.bytes += entry.weight
+	browserCacheRebalanceLocked()
+}
+
+// browserCacheRebalance measures every cached page again and evicts the least
+// recently used until both limits hold. Page pictures keep arriving after the
+// page was cached (lazy loading), so the weight recorded at insert time is not
+// the page's present cost.
+func browserCacheRebalance() {
+	browserCache.mu.Lock()
+	browserCacheRebalanceLocked()
+	browserCache.mu.Unlock()
+}
+
+// browserCacheRebalanceLocked is browserCacheRebalance with the cache's lock
+// already held. It touches each page's image mutex, never the other way round.
+func browserCacheRebalanceLocked() {
+	if browserCache.order == nil {
+		return
+	}
+	total := 0
+	for el := browserCache.order.Front(); el != nil; el = el.Next() {
+		entry := el.Value.(*browserCacheEntry)
+		entry.weight = browserPageWeight(entry.page)
+		total += entry.weight
+	}
+	browserCache.bytes = total
 	for len(browserCache.items) > browserCacheMaxEntries ||
 		browserCache.bytes > browserCacheMaxBytes {
 		front := browserCache.order.Front()

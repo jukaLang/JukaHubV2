@@ -529,7 +529,6 @@ func TestWebCSSUnsupportedConstructsAreDocumented(t *testing.T) {
 	doc := string(data)
 	for _, construct := range []string{
 		"font-family", "Percentage heights",
-		"aspect-ratio on a wrapper with no direct block",
 		"block/inline conversion", "Width/min-width/max-width on a flex/grid container",
 		"position: sticky",
 		"text-overflow", "transform",

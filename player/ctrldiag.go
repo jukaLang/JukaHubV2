@@ -283,10 +283,11 @@ func ctrldiagReset() {
 	PlayNavSound()
 }
 
-// diagBackHold is how long SELECT has to be held to close the panel. The panel
-// swallows every pad event on purpose so a press can be observed, which means
-// the way out cannot be a normal button press: it would register as a press and
-// nothing else. A hold is never something a test asks for.
+// diagBackHold is how long SELECT has to be held to close the standalone
+// panel. The panel swallows every pad event on purpose so a press can be
+// observed, which means a normal button press would register as a press and
+// nothing else. In the guided check B leaves the whole check; standalone, a
+// hold is never something a test asks for.
 const diagBackHold = 1200 * time.Millisecond
 
 // ctrldiagBackHeld reports whether SELECT has been held long enough to close.
@@ -453,6 +454,12 @@ func handleCtrldiagKey(e *sdl.KeyboardEvent, config *Config) bool {
 	case sdl.K_r, sdl.K_RETURN, sdl.K_SPACE:
 		ctrldiagReset()
 	case sdl.K_ESCAPE, sdl.K_b, sdl.K_BACKSPACE:
+		if devCheckScreen.ctrlOpen {
+			closeCtrldiag()
+			devCheckScreen.ctrlOpen = false
+			devCheckLeave(config)
+			return true
+		}
 		closeCtrldiag()
 	}
 	return true

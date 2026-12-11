@@ -6,6 +6,11 @@
 APK=${APK:?set APK to the .apk file}
 SECS=${SECS:-6}
 HERE=$(cd "$(dirname "$0")/.." && pwd)
+. "$HERE/workpath.sh"
+if ! smoke_work_check "$HERE/tmp"; then
+    echo "the smoke work path has a control or invisible character: $HERE/tmp" >&2
+    exit 2
+fi
 NAME=$(basename "$APK" .apk)
 STAGED="$HERE/tmp/stage-$NAME"
 rm -rf "$STAGED"

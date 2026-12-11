@@ -1,9 +1,16 @@
 package main
 
-// A staged Vulkan loader is an opt-in way for ARMSX2 to use the Smart Pro's
-// PowerVR ICD. The firmware's libvulkan.so.1 lacks vkEnumerateInstanceVersion,
-// while the app-local loader and ICD manifest in data/ps2-vulkan-probe pass a
-// Vulkan 1.1 instance and display check. Only direct PS2 core launches get it.
+// ps2_vulkan_env.go — a PS2 start is given the Vulkan loader in
+// <data>/ps2-vulkan-probe.
+//
+// The firmware's libvulkan.so.1 on the PowerVR handhelds lacks
+// vkEnumerateInstanceVersion, and ARMSX2 then finds no graphics API it can use
+// (ps2_vulkan_stage.go has the whole story). A loader that has it, with a
+// manifest naming the firmware's PowerVR driver, passes ARMSX2's Vulkan 1.1
+// instance and display check: this file puts that folder first on RetroArch's
+// library path and points the loader at the manifest. JukaHub stages the
+// folder itself since 2026-12-10 (ps2_vulkan_stage.go); one put there by hand
+// before that is used the same way. Only direct PS2 core launches get it.
 
 import (
 	"os"
@@ -14,23 +21,47 @@ import (
 const ps2VulkanProbeFolder = "ps2-vulkan-probe"
 
 // ps2VulkanPrepareLaunch runs after screenChildEnv restored the firmware's
-// environment, and before raGlibcApply wraps RetroArch in its private runtime.
-// The wrapper keeps cmd.Env and appends its LD_LIBRARY_PATH after the runtime.
-func ps2VulkanPrepareLaunch(launcher string, cmd *exec.Cmd) {
+// environment and once the launch knows whether RetroArch starts on JukaHub's
+// C library (onRuntime: raGlibcApply's answer, which changes the command and
+// leaves the environment alone — the wrapper it starts keeps cmd.Env and puts
+// its LD_LIBRARY_PATH after the runtime's own folder). It returns a line for
+// the launch card and its report saying which Vulkan loader the start was
+// given, "" for a start that is not ARMSX2's or has nothing to say. Main
+// thread.
+func ps2VulkanPrepareLaunch(launcher string, cmd *exec.Cmd, onRuntime bool) string {
+	ps2VulkanApplied.Store(false)
 	if cmd == nil || ps2SoC() == "" || !ps2IsCore(launcher) {
-		return
+		return ""
 	}
-	dataDir, err := P().DataDir()
-	if err != nil || !filepath.IsAbs(dataDir) {
-		logWarn("library", "PS2: cannot find the private data folder for Vulkan: %v", err)
-		return
+	dir := ps2VulkanDir()
+	if dir == "" {
+		logWarn("library", "PS2: cannot find the private data folder for Vulkan")
+		return ""
 	}
-	dir := filepath.Join(dataDir, ps2VulkanProbeFolder)
-	manifest := filepath.Join(dir, "img_icd.json")
-	if !regularFile(filepath.Join(dir, "libvulkan.so.1")) ||
-		!regularFile(filepath.Join(dir, "libvulkan.so")) || !regularFile(manifest) {
+	manifest := filepath.Join(dir, ps2VulkanManifestName)
+	if !ps2VulkanComplete(dir) {
+		if want, why := ps2VulkanWanted(); want {
+			logWarn("library", "PS2: private Vulkan loader is not staged; using the firmware's library, which ARMSX2 cannot draw with (%s)", why)
+			return "Vulkan: the firmware's own loader, which ARMSX2 cannot use (" + why + "); JukaHub's newer one is not on the card yet"
+		}
 		logInfo("library", "PS2: private Vulkan loader is not staged; using the firmware's library")
-		return
+		return ""
+	}
+	what := "a Vulkan loader put in " + dir + " by hand"
+	if m, ours := ps2VulkanReadMarker(dir); ours {
+		// Ubuntu's build of the loader needs Ubuntu's glibc: on the firmware's
+		// own it would not load, and RetroArch would be left with no Vulkan at
+		// all instead of the firmware's.
+		if !onRuntime {
+			logWarn("library", "PS2: JukaHub's Vulkan loader is on the card, but this start's RetroArch runs on the firmware's C library, which cannot load it; using the firmware's library")
+			return "Vulkan: the firmware's own loader (JukaHub's needs RetroArch on JukaHub's C library, and this start runs on the firmware's)"
+		}
+		icd, err := ps2VulkanRefreshManifest(dir, m)
+		if err != nil {
+			logWarn("library", "PS2: JukaHub's Vulkan loader is not used: %v", err)
+			return "Vulkan: the firmware's own loader (JukaHub's is not used: " + err.Error() + ")"
+		}
+		what = "Ubuntu's " + m.Package + " " + m.Version + " with the firmware's driver " + icd
 	}
 	env := cmd.Env
 	if env == nil {
@@ -47,6 +78,12 @@ func ps2VulkanPrepareLaunch(launcher string, cmd *exec.Cmd) {
 	// manifest so an inherited VK_DRIVER_FILES cannot override this ICD.
 	env = childEnvWithout(childEnvWithout(env, "VK_ICD_FILENAMES"), "VK_DRIVER_FILES")
 	env = append(env, "VK_ICD_FILENAMES="+manifest, "VK_DRIVER_FILES="+manifest)
+	// What the loader itself cannot do — a manifest it will not read, a driver
+	// it cannot open — goes to RetroArch's output, which the launch card's
+	// report carries ("What the launcher printed"). Errors and warnings only.
+	if _, set := childEnvLookup(env, "VK_LOADER_DEBUG"); !set {
+		env = append(env, "VK_LOADER_DEBUG=error,warn")
+	}
 	cmd.Env = env
 
 	// RetroArch must let the core switch to Vulkan and present on the launch
@@ -85,5 +122,7 @@ func ps2VulkanPrepareLaunch(launcher string, cmd *exec.Cmd) {
 			}
 		}
 	}
-	logInfo("library", "PS2: app-local Vulkan loader, IMG ICD, and RetroArch launch settings prepared: %s", dir)
+	ps2VulkanApplied.Store(true)
+	logInfo("library", "PS2: app-local Vulkan loader, IMG ICD, and RetroArch launch settings prepared: %s (%s)", dir, what)
+	return "Vulkan: JukaHub's loader folder is first on RetroArch's library path (" + what + ")"
 }

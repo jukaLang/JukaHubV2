@@ -52,6 +52,10 @@ type setRow struct {
 	ID    string
 	Label string
 	Kind  setRowKind
+	// Group is the heading the row sits under on its page ("Weather",
+	// "Low battery"). The rail's plan sets it (setplan.go); a row never names
+	// its own group, so the page's order and headings live in one place.
+	Group string
 	// Detail is the line under the label: what the setting does, or why it is
 	// unavailable.
 	Detail func(c *Config) string
@@ -60,6 +64,10 @@ type setRow struct {
 	Visible func(c *Config) bool
 	// Disabled greys a row out; Detail says why. nil is enabled.
 	Disabled func(c *Config) bool
+	// WhenUsable takes a disabled row off the page instead of greying it: the
+	// rows that only wait for the switch above them (setRowsHiddenWhenOff sets
+	// it). Voice and Juka still read Disabled and Detail, so they can say why.
+	WhenUsable bool
 
 	// Toggle.
 	Get func(c *Config) bool
@@ -117,14 +125,19 @@ type setSection struct {
 	// Dynamic builds the rows from live data (the installed plugins). It is
 	// called when the section is refreshed, not every frame.
 	Dynamic func(c *Config) []setRow
+	// Cluster is the run of related sections this one belongs to on the rail
+	// (the device, look and input, play, apps, the system): the rail leaves a
+	// little air and a hairline between two clusters (setplan.go).
+	Cluster int
 }
 
 // setSectionsCache is built once: rows hold functions, not values, so the
 // catalogue itself never changes.
 var setSectionsCache []setSection
 
-// setSections is the Settings catalogue in rail order, with the small
-// sections folded into their neighbours (setessentials.go).
+// setSections is the Settings catalogue as the rail shows it: the sections in
+// the plan's order, each page's rows under their headings (setessentials.go,
+// setplan.go). setBuildSections below is only where the rows are made.
 func setSections() []setSection {
 	if setSectionsCache == nil {
 		setSectionsCache = jukaosFilterSections(setArrangeSections(setBuildSections()))

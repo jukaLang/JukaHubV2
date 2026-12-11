@@ -1429,7 +1429,7 @@ func emulatorTLSHint(err error) error {
 	case errors.As(err, &unknown), errors.As(err, &roots):
 		return fmt.Errorf("%w — this device has no certificate list that trusts GitHub (its firmware ships no CA bundle); update the firmware, or put cacert.pem beside JukaHub and restart it", err)
 	case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
-		return fmt.Errorf("%w — the device's clock is wrong, so GitHub's certificate looks expired; set the date and time in Settings → Date & time, then try again", err)
+		return fmt.Errorf("%w — the device's clock is wrong, so GitHub's certificate looks expired; set the date and time in Settings → General → Date & time, then try again", err)
 	case errors.As(err, &host):
 		return fmt.Errorf("%w — the certificate is for another name; a Wi-Fi sign-in page or a proxy may be intercepting the connection", err)
 	}

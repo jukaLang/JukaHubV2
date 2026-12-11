@@ -284,8 +284,16 @@ func updateWindowScale(physicalW, physicalH int32) {
 }
 
 // physicalToLogical converts physical (window-pixel) mouse coordinates into
-// the logical 1280x720 canvas, accounting for letterboxing on resize.
+// the logical 1280x720 canvas, accounting for letterboxing on resize. While
+// JukaHub is shown in a window of the JukaLinux desktop, the canvas is that
+// window's picture, so the point is carried into it (jukalinux_view.go).
 func physicalToLogical(px, py int32) (int32, int32) {
+	return jlxViewPoint(physicalToScreen(px, py))
+}
+
+// physicalToScreen is the same conversion onto the panel itself, whatever is
+// drawn on it. The JukaLinux desktop reads its pointer with this one.
+func physicalToScreen(px, py int32) (int32, int32) {
 	sx := int32(float64(px-windowOffsetX) / windowScaleFactor)
 	sy := int32(float64(py-windowOffsetY) / windowScaleFactor)
 	return sx, sy
@@ -8053,7 +8061,12 @@ func handleVirtualKeyboardInput(e *sdl.KeyboardEvent, config *Config) {
 	case sdl.K_BACKSPACE, sdl.K_DELETE:
 		vkBackspace(config)
 	case sdl.K_ESCAPE:
-		vkCloseKeyboard()
+		if cancel := osPromptCancel(); cancel != nil {
+			vkCloseKeyboard()
+			cancel()
+		} else {
+			vkCloseKeyboard()
+		}
 	case sdl.K_RETURN, sdl.K_KP_ENTER:
 		// Physical keyboards expect Enter to commit the text; the controller
 		// uses A to activate the highlighted key (Xbox-style).

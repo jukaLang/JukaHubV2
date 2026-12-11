@@ -181,6 +181,6 @@ snippets, calendar events).
 - **A calendar link stops working**: Google's secret address changes if you
   reset it; add the new one and remove the old one on **Email & calendar**
   (only the same link again replaces a calendar).
-- **Times look shifted**: check **Settings → Date & time**, the time zone in
+- **Times look shifted**: check **Settings → General → Date & time**, the time zone in
   particular. Reminders wait until the handheld's clock has been set from the
   network.

@@ -17,9 +17,7 @@ package main
 import (
 	"context"
 	htmlstd "html"
-	"io"
 	"math"
-	"net/http"
 	"net/url"
 	"path/filepath"
 	"reflect"
@@ -384,14 +382,21 @@ type webStyle struct {
 	// and so a hundred runs can share one parsed ramp.
 	Gradient    *webGradient
 	HasGradient bool
-	FontPx      float64
-	Bold        bool
-	Italic      bool
-	Underline   bool
-	Strike      bool
-	Link        bool
-	Align       int
-	WhiteSpace  int
+	// TextClip is `background-clip: text`: the element's own ramp fills its
+	// glyphs instead of a box behind them (webpage_textclip.go).
+	// TextClipGradient is that ramp; the background fields above stay clear,
+	// because a clipped element paints no slab behind its words. A pointer
+	// keeps the style comparable, so runs still merge on style equality.
+	TextClip         bool
+	TextClipGradient *webGradient
+	FontPx           float64
+	Bold             bool
+	Italic           bool
+	Underline        bool
+	Strike           bool
+	Link             bool
+	Align            int
+	WhiteSpace       int
 	// OverflowWrap and WordBreak are inherited CSS text break controls.
 	// OverflowWrap: 0 normal, 1 anywhere, 2 break-word. WordBreak: 0 normal,
 	// 1 break-all. Long runs use them before the reader's ellipsis fallback.
@@ -1201,6 +1206,10 @@ type webBlock struct {
 	// page's initial image pass and is fetched on demand when it scrolls into
 	// view, so a long page does not download pictures the reader never sees.
 	ImageLazy bool
+	// ImageEager marks loading="eager" or fetchpriority="high": the author
+	// asked for the picture before the reader reaches it, so the first pass
+	// fetches it even when it sits below the fold.
+	ImageEager bool
 	// Placeholder marks a replaced element the reader cannot rasterize (svg,
 	// canvas, object, embed, a media element with no playable source). It keeps
 	// the element's box, background and border in the flow instead of dropping
@@ -1392,6 +1401,10 @@ type webDocument struct {
 	// layout needs. Set imageMu (the field below) guards these two maps.
 	Images    map[string][]byte
 	ImageMeta map[string]webImageMeta
+	// PreloadImages holds image addresses named by <link rel="preload"
+	// as="image">: the author asked for them up front, so the image pass
+	// fetches them even when they sit below the fold (browser_hints.go).
+	PreloadImages map[string]bool
 
 	// FormHidden holds each form's hidden inputs by form ID. They are
 	// submitted with the form but never drawn, so they live beside the blocks
@@ -1421,9 +1434,21 @@ type webDocument struct {
 
 	// lazyFetchMu guards lazyFetching: keys of lazy images (<img loading="lazy">)
 	// that a background fetch has already been started for, so a picture that
-	// scrolls into view does not start the same download twice.
+	// scrolls into view does not start the same download twice. lazyFetchSem
+	// bounds how many paint-time downloads run at once.
 	lazyFetchMu  sync.Mutex
 	lazyFetching map[string]bool
+	lazyFetchSem chan struct{}
+	// lazyBudget and lazyBytes are the page's byte allowance for paint-time
+	// downloads and what they have spent, under imageMu. The initial pass has
+	// its own allowance; this one keeps a page the reader scrolls through
+	// bounded too.
+	lazyBudget int64
+	lazyBytes  int64
+	// loadCaches is the picture cache of the load that built this page, kept
+	// for paint-time lazy fetches: a picture a preload hint already fetched
+	// is handed over instead of downloaded again. Guarded by imageMu.
+	loadCaches *webLoadCaches
 
 	// WebFonts are the page's @font-face rules the reader can load and
 	// WebFamilies their family names (webStyle.WebFont is 1 + an index into
@@ -1575,6 +1600,15 @@ type webRunPos struct {
 	// (webLiftPositioned): the flow's paint skips it, everything else that
 	// reads the page's rows does not.
 	Lifted bool
+	// TextClip and TextClipGradient carry `background-clip: text`: the ramp
+	// paints the glyphs, each glyph taking the colour of its own place in the
+	// element's box (webpage_textclip.go). TextClipX and TextClipW are that
+	// box in layout pixels — the block's content box, which the ramp fills —
+	// measured on the same axis as X.
+	TextClip         bool
+	TextClipGradient *webGradient
+	TextClipX        int32
+	TextClipW        int32
 }
 
 // webRow is one line slot in the uniform layout grid. Tall lines (headings)
@@ -11938,40 +11972,25 @@ func fetchWebStylesheetDepth(parent context.Context, pageURL, address string, se
 	seen[address] = true
 	ctx, cancel := context.WithTimeout(parent, 6*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
-		return ""
-	}
-	browserChromeResource(req.Header, "style", browserAcceptStyle, browserURL(pageURL), req.URL)
-	webFontsSheetRequest(req)
-	// Same jar as the page: a sheet served only to a session (a CDN that
-	// hands out a token with the HTML) has to see the page's cookie.
-	client := browserHTTPClient(6 * time.Second)
-	resp, err := client.Do(req)
-	if err != nil {
-		return ""
-	}
-	defer resp.Body.Close()
-	browserClientHintsNote(resp.Header, resp.Request.URL)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return ""
-	}
-	if ct := strings.ToLower(resp.Header.Get("Content-Type")); ct != "" && !strings.Contains(ct, "css") {
-		return ""
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, webSheetByteCap+1))
-	if err != nil {
+	// The HTTP cache keeps the sheet with its validators and asks the site
+	// whether a stale copy changed before downloading it again
+	// (browser_httpcache.go). Same jar as the page: a sheet served only to a
+	// session (a CDN that hands out a token with the HTML) has to see the
+	// page's cookie.
+	res, ok := browserHTTPGetCached(ctx, pageURL, address, "style", browserAcceptStyle, webSheetByteCap,
+		func(ct string) bool { return ct == "" || strings.Contains(ct, "css") })
+	if !ok {
 		return ""
 	}
 	// A sheet past the cap used to be dropped whole, and a site's main sheet
 	// is the one most likely to be that large: the page then drew unstyled.
 	// Its complete rules up to the cap are kept instead.
-	css := webCSSBudgetPrefix(string(body), webSheetByteCap)
+	css := webCSSBudgetPrefix(string(res.Body), webSheetByteCap)
 	if css == "" {
 		return ""
 	}
-	css = webRebaseCSSURLs(css, resp.Request.URL)
-	return webExpandCSSImports(parent, css, resp.Request.URL, pageURL, seen, depth)
+	css = webRebaseCSSURLs(css, res.URL)
+	return webExpandCSSImports(parent, css, res.URL, pageURL, seen, depth)
 }
 
 // webExpandCSSImports prepends the sheets imported by css. It is shared by
@@ -12991,7 +13010,10 @@ func (p *webParser) startTag(name, attrs string, selfClose bool) {
 		attrW, attrH := webImageAttrSize(&style, attrs)
 		p.addImageElement(style, resolved, htmlAttrValue(alt), attrW, attrH)
 		if n := len(p.blocks); n > 0 && p.blocks[n-1].Image {
-			p.blocks[n-1].ImageLazy = strings.EqualFold(strings.TrimSpace(htmlAttrValue(htmlTagAttribute(attrs, "loading"))), "lazy")
+			loading := strings.ToLower(strings.TrimSpace(htmlAttrValue(htmlTagAttribute(attrs, "loading"))))
+			priority := strings.ToLower(strings.TrimSpace(htmlAttrValue(htmlTagAttribute(attrs, "fetchpriority"))))
+			p.blocks[n-1].ImageLazy = loading == "lazy"
+			p.blocks[n-1].ImageEager = loading == "eager" || priority == "high"
 		}
 		return
 	case "input":
@@ -13551,6 +13573,8 @@ func (p *webParser) endTag(name string) {
 			// A positioned container whose children all became layers keeps a
 			// line of its own (webpage_layers.go).
 			p.layerSpacer(i)
+			// An empty in-flow box the page sized keeps one too (boxSpacer).
+			p.boxSpacer(i)
 		}
 		if p.stack[i].kind == "inline" {
 			// The element's right padding, border and margin are room after its
@@ -17074,6 +17098,216 @@ func webBoxContinuesAfter(blocks []webBlock, i int, id int) bool {
 	return false
 }
 
+// boxSpacer gives an in-flow block element that ended with nothing inside it
+// one line of its own when the page sized the box in CSS: an empty spacer div,
+// a skeleton bar, a coloured plate, a media wrapper whose only content was a
+// picture that did not load. Without the line such an element generated no
+// block at all, so the height it declared never reached the flow — the block
+// after it began at its top — and its background and border were never painted,
+// because a box is painted from the runs that carry it. Chrome draws the box and
+// pushes what follows below it, and this line does the same: an invisible
+// character reserves the row, and the box's own style sizes it, so
+// `height: 40px` is 40 px and `aspect-ratio: 16/9` is the box's width over its
+// ratio (the layout's own height and ratio reservations do the measuring).
+//
+// Only a box the page sized on its own gets the line. In CSS an empty element
+// with no height of its own is nothing but its padding, and a line would move
+// the page (the old clearfix `<div style="clear:both">&nbsp;</div>` must stay a
+// gap-free no-op). A wrapper whose content is child blocks takes no line here:
+// its box already exists, and closeBox pads the flow to its ratio (webLayouter).
+func (p *webParser) boxSpacer(i int) {
+	if p == nil || i < 0 || i >= len(p.stack) || len(p.blocks) >= webMaxBlocks {
+		return
+	}
+	frame := &p.stack[i]
+	if frame.kind != "block" || frame.blockStart != len(p.blocks) {
+		// Only an element that laid nothing out: one that emitted a block of
+		// its own (a sentence, a picture, a `&nbsp;` line) already reserves
+		// its place in the flow.
+		return
+	}
+	fs := frame.style
+	if fs.Position != webPositionStatic || fs.Sticky || fs.FloatSide != 0 ||
+		frame.flexItem || frame.positioned != 0 || frame.floatRoot != 0 {
+		// Positioned and floated boxes take their place elsewhere, and a flex
+		// or grid item is sized by its container.
+		return
+	}
+	if fs.TableRole != webTableRoleNone || fs.CellOwn || fs.InlineChip ||
+		fs.DisplayInline || fs.DisplayInlineBlock || fs.DisplayContents {
+		return
+	}
+	if p.current != nil && webBlockKept(p.current) {
+		return
+	}
+	sized := fs.Height > 0 || fs.MinHeight > 0
+	ratio := fs.AspectRatio > 0 && !sized
+	if !sized && !ratio {
+		return
+	}
+	if ratio && fs.Width <= 0 && fs.WidthPct <= 0 {
+		// A ratio needs a width to size a block box from; without one the
+		// box is as wide as its column, which the layout measures itself.
+		if fs.WidthFit == 0 {
+			return
+		}
+	}
+
+	// The line carries the box's own size, its place in the column and the
+	// surface the page gave it: only the character is invisible. The block is
+	// the element's own direct block, so its paint is the box (OwnsBox below),
+	// and the container pass must not lay a second copy.
+	st := fs
+	webResetElementStyle(&st)
+	st.Invisible = false
+	st.Href, st.Control = "", nil
+	webCopyBoxPaint(&st, &fs)
+	st.Height, st.MinHeight = fs.Height, fs.MinHeight
+	st.MaxHeight = fs.MaxHeight
+	if ratio {
+		st.AspectRatio = fs.AspectRatio
+	}
+	st.Width, st.WidthPct, st.WidthFit = fs.Width, fs.WidthPct, fs.WidthFit
+	st.MinWidth, st.MaxWidth = fs.MinWidth, fs.MaxWidth
+	st.MinWidthPct, st.MaxWidthPct = fs.MinWidthPct, fs.MaxWidthPct
+	st.MarginTop, st.MarginBot = fs.MarginTop, fs.MarginBot
+	st.MarginLeftAuto, st.MarginRightAuto = fs.MarginLeftAuto, fs.MarginRightAuto
+	st.BoxSizing = fs.BoxSizing
+	textStyle := fs
+	webResetElementStyle(&textStyle)
+	textStyle.Invisible = true
+	textStyle.Color = sdl.Color{}
+	spacer := webBlock{Style: st, Runs: []webRun{{Text: ".", Style: textStyle}}, TreeSeq: frame.seq}
+	spacer.HasBg, spacer.Background = st.HasBg, st.Background
+	if st.HasGradient && st.Gradient != nil {
+		spacer.HasGradient, spacer.Gradient = true, *st.Gradient
+	}
+	spacer.BorderLeft, spacer.BorderRight = st.BorderLeft, st.BorderRight
+	spacer.BorderTop, spacer.BorderBottom = st.BorderTop, st.BorderBottom
+	spacer.BoxBorder, spacer.BorderStyle = st.BoxBorder, st.BorderStyle
+	spacer.BorderWidth, spacer.BorderSideWidth = st.BorderWidth, st.BorderSideWidth
+	spacer.BorderSideStyle, spacer.BorderSideStyleSet = st.BorderSideStyle, st.BorderSideStyleSet
+	spacer.BorderColor, spacer.HasBorderColor = st.BorderColor, st.HasBorderColor
+	spacer.BorderSideColor, spacer.BorderSideHasColor = st.BorderSideColor, st.BorderSideHasColor
+	for k := 0; k <= i; k++ {
+		if id := p.stack[k].containerID; id != 0 {
+			spacer.ContainerIDs = append(spacer.ContainerIDs, id)
+		}
+		if id := p.stack[k].boxID; id != 0 {
+			spacer.Boxes = append(spacer.Boxes, id)
+		}
+	}
+	if n := len(spacer.Boxes); n > 0 {
+		spacer.BoxOwner = spacer.Boxes[n-1]
+		// The spacer is the frame's own block: it owns the box, so the block's
+		// own paint is the box's paint and the container pass skips its copy
+		// (webpage_flow.go).
+		spacer.OwnsBox = true
+		if info, ok := p.doc.Boxes[spacer.BoxOwner]; ok {
+			info.direct = true
+			p.doc.Boxes[spacer.BoxOwner] = info
+		}
+	}
+	p.tagFlexBlock(&spacer, st)
+	spacer.Details, spacer.DetailsShown = p.detailsTag()
+	p.blocks = append(p.blocks, spacer)
+}
+
+// webCopyBoxPaint copies the surface a block paints — background colour,
+// image and gradient, radius, borders, outline and shadow, and the horizontal
+// padding and indent that place it — from src to dst. It is what lets a spacer
+// line carry a box the page dressed, instead of resetting the element's look.
+func webCopyBoxPaint(dst, src *webStyle) {
+	dst.HasBg, dst.Background = src.HasBg, src.Background
+	dst.BackgroundImage, dst.BackgroundSize = src.BackgroundImage, src.BackgroundSize
+	dst.BackgroundPosition, dst.BackgroundRepeat = src.BackgroundPosition, src.BackgroundRepeat
+	dst.BackgroundLayers, dst.BackgroundLayerCount = src.BackgroundLayers, src.BackgroundLayerCount
+	dst.HasGradient = src.HasGradient
+	if src.Gradient != nil {
+		g := *src.Gradient
+		dst.Gradient = &g
+	}
+	dst.Radius = src.Radius
+	dst.BorderLeft, dst.BorderRight = src.BorderLeft, src.BorderRight
+	dst.BorderTop, dst.BorderBottom, dst.BoxBorder = src.BorderTop, src.BorderBottom, src.BoxBorder
+	dst.BorderStyle, dst.BorderWidth = src.BorderStyle, src.BorderWidth
+	dst.BorderSideWidth, dst.BorderSideStyle = src.BorderSideWidth, src.BorderSideStyle
+	dst.BorderSideStyleSet, dst.BorderSideColor = src.BorderSideStyleSet, src.BorderSideColor
+	dst.BorderSideHasColor = src.BorderSideHasColor
+	dst.BorderColor, dst.HasBorderColor = src.BorderColor, src.HasBorderColor
+	dst.Outline, dst.OutlineOffset, dst.OutlineStyle = src.Outline, src.OutlineOffset, src.OutlineStyle
+	dst.HasBoxShadow, dst.BoxShadowX, dst.BoxShadowY = src.HasBoxShadow, src.BoxShadowX, src.BoxShadowY
+	dst.BoxShadowColor, dst.HasBoxShadowColor = src.BoxShadowColor, src.HasBoxShadowColor
+	dst.BoxShadowBlur, dst.BoxShadowSpread = src.BoxShadowBlur, src.BoxShadowSpread
+	dst.Indent, dst.IndentRight = src.Indent, src.IndentRight
+	dst.PadTop, dst.PadBot = src.PadTop, src.PadBot
+	dst.PadLeft, dst.PadRight = src.PadLeft, src.PadRight
+}
+
+// webBoxPaddingX is a style's left and right padding in device pixels.
+func webBoxPaddingX(st webStyle, baseSize float64) int32 {
+	if baseSize <= 0 {
+		return 0
+	}
+	return int32(math.Round((st.PadLeft + st.PadRight) * baseSize / 16))
+}
+
+// webBoxUsedWidth is the border-box width a box is sized to: its own width when
+// the page sets one, else the column it sits in, capped by its `max-width`, with
+// the horizontal padding added back for content-box sizing (CSS's default), which
+// measures the declared width inside the padding.
+func webBoxUsedWidth(st webStyle, column int32, baseSize float64) int32 {
+	w := column
+	switch {
+	case st.Width > 0:
+		w = int32(math.Round(st.Width * baseSize / 16))
+	case st.WidthPct > 0:
+		w = int32(math.Round(float64(column) * st.WidthPct / 100))
+	}
+	pad := webBoxPaddingX(st, baseSize)
+	if st.BoxSizing != 1 {
+		w += pad
+	}
+	if st.MaxWidthPct > 0 {
+		if m := int32(math.Round(float64(column) * st.MaxWidthPct / 100)); m > 0 && w > m {
+			w = m
+		}
+	}
+	if st.MaxWidth > 0 {
+		if m := int32(math.Round(st.MaxWidth * baseSize / 16)); m > 0 {
+			if st.BoxSizing != 1 {
+				m += pad
+			}
+			if w > m {
+				w = m
+			}
+		}
+	}
+	return max(w, 0)
+}
+
+// webBoxRatioHeight is the height a border box with `aspect-ratio` gets from a
+// border-box width: the ratio measures the content box, so the padding comes out
+// and goes back on, and a box with no padding is simply its width over the ratio.
+func webBoxRatioHeight(st webStyle, borderW int32, baseSize float64) int32 {
+	if st.AspectRatio <= 0 {
+		return 0
+	}
+	pad := webBoxPaddingX(st, baseSize)
+	content := borderW
+	if st.BoxSizing != 1 {
+		content -= pad
+	}
+	if content <= 0 {
+		return 0
+	}
+	h := int32(math.Round(float64(content) / st.AspectRatio))
+	if st.BoxSizing != 1 {
+		h += int32(math.Round((st.PadTop + st.PadBot) * baseSize / 16))
+	}
+	return max(h, 0)
+}
+
 func blockIsNull(b webBlock) bool {
 	if len(b.Boxes) > 0 || len(b.Runs) > 0 || len(b.FloatBlocks) > 0 {
 		return false
@@ -17206,11 +17440,26 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		if bottom := info.style.MarginBot; bottom > previousMarginBot && id != lastOwnBox {
 			previousMarginBot = bottom
 		}
-		px := max(info.style.Height, info.style.MinHeight)
-		if px <= 0 || baseSize <= 0 || rowH <= 0 {
+		if baseSize <= 0 || rowH <= 0 {
 			return
 		}
-		rows := int32(math.Ceil(px * baseSize / 16 / float64(rowH)))
+		rows := int32(0)
+		if px := max(info.style.Height, info.style.MinHeight); px > 0 {
+			rows = int32(math.Ceil(px * baseSize / 16 / float64(rowH)))
+		}
+		// A box with `aspect-ratio` and no height of its own is as tall as its
+		// width over the ratio, whether or not its children fill it. The paint
+		// pass grows the box the same way (webpage_flow.go); the flow must
+		// advance past that box too, or the block after it lands on the box's
+		// lower half — a 16:9 media frame holding one line of text painted
+		// 300 px tall with the next card on top of it.
+		if ratio := info.style.AspectRatio; ratio > 0 && info.style.Height <= 0 && info.style.MinHeight <= 0 {
+			if w := webBoxUsedWidth(info.style, contentW, baseSize); w > 0 {
+				if target := int32(math.Ceil(float64(webBoxRatioHeight(info.style, w, baseSize)) / float64(rowH))); target > rows {
+					rows = target
+				}
+			}
+		}
 		if rows > int32(len(layout.Rows))-start {
 			skipRows(rows - (int32(len(layout.Rows)) - start))
 		}
@@ -18601,6 +18850,10 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 						ShadowY:             int32(math.Round(run.Style.TextShadowY * baseSize / 16)),
 						ShadowColor:         run.Style.TextShadowColor,
 						HasShadowColor:      run.Style.HasTextShadowColor,
+						TextClip:            run.Style.TextClip,
+						TextClipGradient:    run.Style.TextClipGradient,
+						TextClipX:           padX + indent,
+						TextClipW:           blockW,
 						Href:                run.Style.Href,
 						HasBg:               run.Style.HasBg && (!block.HasBg || boxW > 0 || run.Style.Background != block.Background),
 						Bg:                  run.Style.Background,

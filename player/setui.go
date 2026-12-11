@@ -10,10 +10,11 @@ package main
 // from anywhere. Rows are the declarative ones in setmodel.go: switches,
 // carousels, links to other screens, text fields and read-outs.
 //
-// Each section opens on its most-used rows with "More settings (N)" under
-// them (setessentials.go), and Search sits above the sections: Y (Ctrl+F, or
-// a letter typed on the rail) opens the keyboard and the pane lists matching
-// rows from every section as you type (setsearch.go).
+// The rail runs in clusters of related sections with a hairline between them,
+// and a page shows all its rows under short headings ("Weather", "Low
+// battery"); both come from the plan in setplan.go. Search sits above the
+// sections: Y (Ctrl+F, or a letter typed on the rail) opens the keyboard and
+// the pane lists matching rows from every section as you type (setsearch.go).
 //
 // The scene answers to "Settings" and to the pages it replaced
 // (SettingsGeneral, SettingsAppearance, SettingsSmart), which open it on their
@@ -92,11 +93,13 @@ type setHubState struct {
 	searchRect  sdl.Rect // the Search entry, for the mouse
 	sheet       setSheetState
 	railRects   []sdl.Rect
+	railY       []int32  // each section's top in the rail's content, clusters apart
 	railRect    sdl.Rect // the scrolling section list, for its scrollbar and tests
 	railBar     sdl.Rect
 	rowRects    []sdl.Rect
 	rowParts    []setCarouselParts
 	rowClip     []uint8
+	rowHeads    []int32 // the height of the group heading drawn above a row, 0 for none
 	listRect    sdl.Rect
 	// The focused row grows to show its whole description when one line
 	// cuts it (setHubDetailLines): expandRow is that row (-1 for none),
@@ -268,7 +271,7 @@ func setHubReadRow(c *Config, row setRow) setRowView {
 	if c == nil {
 		return v
 	}
-	v.visible = row.Visible == nil || row.Visible(c)
+	v.visible = setRowShown(c, row)
 	if !v.visible {
 		return v
 	}
@@ -806,9 +809,31 @@ func setHubDrawRail(renderer *sdl.Renderer, c *Config, f setHubFonts, rail sdl.R
 		setHub.railRects = setHub.railRects[:0]
 		return
 	}
+	// Sections of one cluster sit a few pixels apart; the next cluster starts
+	// after a wider gap with a hairline in it (setSection.Cluster), so the
+	// rail reads as five short lists instead of one long one.
 	const gap = int32(4)
-	total := int32(len(sections))*(itemH+gap) - gap
-	selY := int32(setHub.section) * (itemH + gap)
+	const clusterGap = int32(17)
+	if cap(setHub.railY) < len(sections) {
+		setHub.railY = make([]int32, len(sections))
+	}
+	setHub.railY = setHub.railY[:len(sections)]
+	total := int32(0)
+	for i := range sections {
+		switch {
+		case i == 0:
+		case sections[i].Cluster != sections[i-1].Cluster:
+			total += clusterGap
+		default:
+			total += gap
+		}
+		setHub.railY[i] = total
+		total += itemH
+	}
+	selY := int32(0)
+	if setHub.section >= 0 && setHub.section < len(sections) {
+		selY = setHub.railY[setHub.section]
+	}
 	if selY < setHub.railScroll {
 		setHub.railScroll = selY
 	}
@@ -840,7 +865,12 @@ func setHubDrawRail(renderer *sdl.Renderer, c *Config, f setHubFonts, rail sdl.R
 	_ = renderer.SetClipRect(&clip)
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	for i, s := range sections {
-		r := sdl.Rect{X: rail.X, Y: rail.Y + int32(i)*(itemH+gap) - setHub.railScroll, W: rail.W, H: itemH}
+		r := sdl.Rect{X: rail.X, Y: rail.Y + setHub.railY[i] - setHub.railScroll, W: rail.W, H: itemH}
+		if i > 0 && s.Cluster != sections[i-1].Cluster {
+			// The hairline between two clusters, in the middle of their gap.
+			setDrawColor(renderer, glassHairline())
+			_ = renderer.FillRect(&sdl.Rect{X: rail.X + 18, Y: r.Y - clusterGap/2 - 1, W: rail.W - 36, H: 1})
+		}
 		if r.Y+r.H < rail.Y || r.Y > rail.Y+rail.H {
 			setHub.railRects[i] = sdl.Rect{}
 			continue
@@ -923,10 +953,23 @@ func setHubDrawPane(renderer *sdl.Renderer, c *Config, f setHubFonts, pane sdl.R
 	setHub.rowRects = setHub.rowRects[:n]
 	setHub.rowParts = setHub.rowParts[:n]
 	setHub.rowClip = setHub.rowClip[:n]
+	if cap(setHub.rowHeads) < n {
+		setHub.rowHeads = make([]int32, n)
+	}
+	setHub.rowHeads = setHub.rowHeads[:n]
 
 	// Rows in content space first, so the scroll can keep the focus in view.
 	// The focused row is laid out tall enough for its whole description; it
 	// stays open under a sheet so the page does not shift behind the scrim.
+	//
+	// A page's rows sit under their group's heading (setRow.Group): the first
+	// shown row of each group gets the heading above it, with a little more
+	// air over it than between two rows, so a long page reads as a few short
+	// lists. A group with nothing to show here gets no heading, and search
+	// results are one flat list.
+	const groupGap = int32(10)
+	headH := dh + 16
+	group, shown := "", false
 	y := int32(0)
 	focusTop, focusBottom := int32(-1), int32(-1)
 	rowW := list.W - 12
@@ -935,10 +978,21 @@ func setHubDrawPane(renderer *sdl.Renderer, c *Config, f setHubFonts, pane sdl.R
 	for i := 0; i < n; i++ {
 		setHub.rowParts[i] = setCarouselParts{}
 		setHub.rowClip[i] = 0
+		setHub.rowHeads[i] = 0
 		if !setHub.views[i].visible {
 			setHub.rowRects[i] = sdl.Rect{}
 			continue
 		}
+		top := y
+		if g := setHub.rows[i].Group; g != "" && !setHub.viewSearch && (!shown || g != group) {
+			if shown {
+				y += groupGap
+				top = y
+			}
+			setHub.rowHeads[i] = headH
+			y += headH
+		}
+		group, shown = setHub.rows[i].Group, true
 		h := rowH
 		if i == setHub.row && setHub.inPane && !chrome {
 			r := sdl.Rect{X: list.X, W: rowW, H: rowH}
@@ -959,9 +1013,14 @@ func setHubDrawPane(renderer *sdl.Renderer, c *Config, f setHubFonts, pane sdl.R
 		}
 		setHub.rowRects[i] = sdl.Rect{X: list.X, Y: y, W: rowW, H: h}
 		if i == setHub.row {
-			focusTop, focusBottom = y, y+h
+			// A group's first row brings its heading into view with it.
+			focusTop, focusBottom = top, y+h
 		}
 		y += h + gap
+	}
+	if !shown && !setHub.viewSearch {
+		// Every row of the page is for hardware this device lacks.
+		drawText(renderer, f.detail, "Nothing on this page applies to this device", list.X+4, list.Y+6, ColorTextMuted(), textAlignLeft)
 	}
 	content := y - gap
 	if content < 0 {
@@ -1010,6 +1069,11 @@ func setHubDrawPane(renderer *sdl.Renderer, c *Config, f setHubFonts, pane sdl.R
 		}
 		r.Y += list.Y - scroll
 		setHub.rowRects[i] = r
+		if hh := setHub.rowHeads[i]; hh > 0 && r.Y > list.Y && r.Y-hh < list.Y+list.H {
+			// The group's heading: the shared section label, an uppercase
+			// caption with a hairline running to the edge (components.go).
+			UISectionLabel(renderer, c, setHub.rows[i].Group, r.X+4, r.Y-hh, r.W-8, nil)
+		}
 		if r.Y+r.H < list.Y || r.Y > list.Y+list.H {
 			continue
 		}
@@ -1030,10 +1094,13 @@ func setHubDrawPane(renderer *sdl.Renderer, c *Config, f setHubFonts, pane sdl.R
 // other kinds) for the mouse.
 func setHubDrawRow(renderer *sdl.Renderer, f setHubFonts, i int, r sdl.Rect, focused bool) setCarouselParts {
 	row, v := setHub.rows[i], setHub.views[i]
-	hovered := !focused && pointInRect(mouseX, mouseY, r) && pointInRect(mouseX, mouseY, setHub.listRect)
+	// The row follows the point the user sees: the pad's pointer while it is
+	// up, otherwise the real mouse (cursoricons.go).
+	hx, hy := cursorHoverPoint()
+	hovered := !focused && pointInRect(hx, hy, r) && pointInRect(hx, hy, setHub.listRect)
 	// A row under the pointer wears the hand, unless it is greyed out
 	// (cursoricons.go).
-	if !v.disabled && pointInRect(mouseX, mouseY, setHub.listRect) {
+	if !v.disabled && pointInRect(hx, hy, setHub.listRect) {
 		cursorNoteHover(cursorHand, r)
 	}
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)

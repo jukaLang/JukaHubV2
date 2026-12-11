@@ -256,7 +256,42 @@ phantom also answers 0, so the class table is checked as well),
 androidx's `enqueue(JobInfo, JobWorkItem)` and holds no pending jobs, and
 `View.animate()` answers a `ViewPropertyAnimator` whose `alpha().start()` is the
 view's alpha afterwards. Reverting those four makes the same test report 12
-failures. Driving a real app's own button is a manifest-time argument to the
+failures. The **View members a modern AppCompat screen sets** are pinned in the
+same test, with the framework's defaults, because the same Sudoku launch asked
+for them and got phantoms: `onFinishInflate()` (empty, as the framework's is),
+MotionEvent splitting (on), touchscreen focus blocking, the scroll-container
+flag and `OVER_SCROLL_ALWAYS`, `setOutlineProvider` with real
+`ViewOutlineProvider.BACKGROUND`/`BOUNDS` objects (a view answers BACKGROUND
+until it is set), a state list animator, `Activity.overridePendingTransition`
+and `TypedArray.getIndexCount()`. The same run's compatibility report fell from
+166 entries to 133. **The round after that closed the gap**: a `DrawerLayout`
+now keeps a closed drawer off screen (`-width..0` for a start drawer), so the
+tap meant for the app's 592x46 menu button arrives, and
+`ViewGroup.generateDefaultLayoutParams()` is shipped with Android's answers
+(FrameLayout `-1x-1`, LinearLayout `-1x-2`, RelativeLayout `-2x-2`, in the
+container's own params class). The drawer moved from `[0,0 1280x720]` to
+`[-1280,0 1280x720]`, `GameActivity` starts, its RecyclerView board draws, and
+the report fell from 133 entries to 42 with no logged exception — the run now
+also has `MotionEvent.obtain`/`offsetLocation`, a real `VelocityTracker`, a real
+`SparseArray` and `BitSet`, `Paint$Cap`/`Paint$Join` constants, `Notification`'s
+fields and builder setters, `Service`'s lifecycle hooks, `java.util.Timer`,
+`Context.getString`, the primitive `TYPE` classes and `read(byte[])` reading the
+whole array. **Round twenty-four closed the rest**: the same 30 s turn now reports
+`0 unimplemented members`, logs no exception, and pins the last 22 members by
+value — `View.setLayoutDirection/isLayoutRtl`, `setMinimumHeight`/`Width` and
+`getSuggestedMinimum*`, `TextView.setMinHeight`/`getMinHeight` (-1 until set),
+`ImageView.setAdjustViewBounds`, a real `setElevation`/`getElevation`,
+`LinearLayout.setWeightSum`, `RatingBar`'s rating/count/step/listener,
+`CheckBox.setButtonDrawable` and a stored checked flag,
+`Drawable.setLevel/getLevel/setState/getState`, `Bitmap.Config.ARGB_8888` and the
+other five constants, `StringBuilder.lastIndexOf`, `Paint.setTypeface` answering
+the typeface it replaced, `LinkedList.addAll`, `ViewConfiguration`'s 64 dp scroll
+factors, `AsyncTask`'s two executors, `PendingIntent.getActivity` with a `send()`
+that starts the screen, and an `AnimatorInflater.loadStateListAnimator` that
+parses the APK's animator XML. The suite now also fails if that run ever prints a
+member list or an exception again. `docs/ANDROID.md` round twenty-two has the two
+drawer trees, round twenty-three the rule, round twenty-four the members and the
+remaining risks. Driving a real app's own button is a manifest-time argument to the
 runner rather than a test: `ANDROIDPAK_TAP_TEXT="Skip"` finds the view the app
 labels "Skip" in the tree it drew and injects a finger down/up into the same
 input queue a touchscreen feeds (`_TAP2_`/`_TAP3_` press a second and third,
@@ -389,7 +424,7 @@ keypad's `1` (`input: pressing the view the app labels "1" at (975,136), its
 0 px wide and the keypad assertion goes red; with the canvas font switched off
 the board's numbers go back to the 8x8 white blocks the canvas used to paint and
 the digits assertion goes red; with both back the suite is
-`854 passed, 0 failed, 0 skipped`. `ppmcolours --grid N` reports how many
+`939 passed, 0 failed, 0 skipped`. `ppmcolours --grid N` reports how many
 colours each region of a captured frame holds, which is how the board is checked
 region by region, and `ppmcolours --rect x,y,w,h` reports the same for one
 rectangle — how the check below says what the cell a press selected holds.

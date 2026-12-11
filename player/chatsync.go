@@ -854,6 +854,11 @@ func chatFriendlyAIError(err error) string {
 	}
 	var apiErr *groqError
 	if errors.As(err, &apiErr) {
+		if apiErr.msg != "" && apiErr.status == 0 {
+			// A key that never left the device (missing, or with a line
+			// break in it): its sentence already says what to do.
+			return apiErr.msg
+		}
 		if aiProviderNow().ID == aiPerchanceID {
 			// Its refusals already say what to do: an expired user key is
 			// the common one, and "rejected the API key" would not.

@@ -52,6 +52,8 @@ tests/e2e/design.json
 player/jukauser.json*
 *.bak
 /test-results/
+# Output of the AndroidRT RandomAccessFile proof (mkdex.py)
+raf-roundtrip.bin
 
 # make os-package output (player/trimui/make-os-package.sh)
 /JukaHub-OS-Trimui.zip

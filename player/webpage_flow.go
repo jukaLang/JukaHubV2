@@ -1480,6 +1480,14 @@ func (l *webLayouter) paintContainerBoxes() {
 		}
 		if g, ok := l.layout.boxGeom[id]; ok && g.W > 0 && usable {
 			x, w = g.X, g.W
+		} else if !info.direct && (info.style.Width > 0 || info.style.WidthPct > 0) {
+			// A wrapper that owns no block was never given its width by layout:
+			// its children's runs are measured at the column, so a 200 px
+			// sidebar around a paragraph painted 974 px wide over its neighbour.
+			// The width the page declared is the box's used width.
+			if dw := webBoxUsedWidth(info.style, w, l.baseSize); dw > 0 && dw < w {
+				w = dw
+			}
 		}
 		h := span.maxY - span.minY + top + bottom
 		// A definite height sizes the wrapper's painted box even when its
@@ -1496,6 +1504,15 @@ func (l *webLayouter) paintContainerBoxes() {
 		// the line or track a stretched flex or grid item fills (boxStretch).
 		if minH := int32(math.Round(info.style.MinHeight * scale)); minH > h {
 			h = minH
+		}
+		// A box with an aspect ratio and no height of its own is as tall as its
+		// width over the ratio, whatever its children fill: a 16:9 frame holding
+		// one line of text is still 16:9, and a cover picture placed in it sits
+		// on that box (webBoxRect grows the same box in the layer pass).
+		if info.style.AspectRatio > 0 && info.style.Height <= 0 && info.style.MinHeight <= 0 {
+			if ratioH := webBoxRatioHeight(info.style, w, l.baseSize); ratioH > h {
+				h = ratioH
+			}
 		}
 		if s := l.layout.boxStretch[id]; s > h && info.style.Height <= 0 {
 			h = s

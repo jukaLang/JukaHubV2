@@ -575,6 +575,60 @@ static int rtvIsConstraintLayout(void *owner) {
     }
     return 0;
 }
+/* ── DrawerLayout: a closed drawer is off screen ─────────────────────
+ * DrawerLayout's own contract is that its first child is the content view and
+ * every later child is a drawer. A drawer that is closed sits off screen on the
+ * side its gravity names — at -width for a start drawer, at the parent's right
+ * edge for an end drawer — which is what Android's closed state is, and what
+ * keeps a closed drawer out of the way of a tap aimed at the screen. A run that
+ * laid the closed drawer over the content (the Sudoku app's NavigationView at
+ * 0,0 1280x720) swallowed every touch: the menu's own 592x46 button never saw
+ * its own tap. openDrawer() slides the drawer to its edge, closeDrawer() puts
+ * it back, and a lock mode is honoured (LOCKED_CLOSED keeps it shut, LOCKED_OPEN
+ * keeps it out). */
+typedef struct {
+    void *layout;
+    int openStart, openEnd; /* 1 while that side's drawer is open */
+    int lockStart, lockEnd; /* the side's lock mode, 0 = UNLOCKED */
+} DrawerState;
+static DrawerState *g_drawers;
+static int g_drawerN, g_drawerCap;
+static DrawerState *drawerStateFor(void *layout, int create) {
+    int i;
+    if (!layout) return NULL;
+    for (i = 0; i < g_drawerN; i++)
+        if (g_drawers[i].layout == layout) return &g_drawers[i];
+    if (!create) return NULL;
+    if (g_drawerN == g_drawerCap) {
+        int cap = g_drawerCap ? g_drawerCap * 2 : 8;
+        DrawerState *grown = realloc(g_drawers, (size_t)cap * sizeof *grown);
+        if (!grown) return NULL;
+        g_drawers = grown;
+        g_drawerCap = cap;
+    }
+    memset(&g_drawers[g_drawerN], 0, sizeof g_drawers[0]);
+    g_drawers[g_drawerN].layout = layout;
+    return &g_drawers[g_drawerN++];
+}
+static int rtvIsDrawerLayout(void *owner) {
+    ApakJClass *c = owner ? apak_jniClassOf((ApakJObject *)owner) : NULL;
+    int guard = 0;
+    while (c && guard++ < 32) {
+        const char *n = apak_jniClassName(c);
+        if (n && strstr(n, "DrawerLayout")) return 1;
+        c = apak_jniSuperclass(c);
+    }
+    return 0;
+}
+/* START/LEFT is side 1, END/RIGHT is side 2 — the order DrawerLayout's own
+ * gravity constants have. A layout_gravity that names neither is a start
+ * drawer, which is what DrawerLayout treats as the default. */
+static int rtvDrawerSide(int layoutGravity) { return (layoutGravity & 0x07) == 0x05 ? 2 : 1; }
+static int rtvDrawerOpen(void *owner, int side) {
+    DrawerState *d = drawerStateFor(owner, 0);
+    if (!d) return 0;
+    return side == 2 ? d->openEnd : d->openStart;
+}
 /* A dimension ratio ("h,1:1", "1:1", "w,16:9") as its two terms: which way
  * round they go is what the "h,"/"w," prefix says, and with no prefix the
  * first term is the width, as ConstraintLayout documents it. */
@@ -708,6 +762,7 @@ static void rtv_layout_children(RtView *v, int boxL, int boxT, int boxR, int box
          * row: then the row is the layout, not a stack. */
         if (rtvIsConstraintLayout(g->owner) && rtvLayoutChain(g, boxL, boxT, boxR, boxB)) return;
         int relParent = rtvIsRelative(g->owner);
+        int drawerParent = rtvIsDrawerLayout(g->owner);
         for (i = 0; i < shown; i++) {
             RtView *c = g->children[i];
             int cl, ct, cr, cb, cw, ch, dx = 0, dy = 0;
@@ -722,6 +777,16 @@ static void rtv_layout_children(RtView *v, int boxL, int boxT, int boxR, int box
                  : (c->hSpec == -2 ? c->measuredH : c->hSpec);
             if (cw > boxW) cw = boxW;
             if (ch > boxH) ch = boxH;
+            /* The DrawerLayout rule above: the first child is the content and
+             * every later one is a drawer, which is off screen unless the app
+             * opened it. */
+            if (drawerParent && i > 0) {
+                int side = rtvDrawerSide(c->layoutGravity);
+                int openOn = rtvDrawerOpen(g->owner, side);
+                int cl = side == 1 ? (openOn ? boxL : boxL - cw) : (openOn ? boxR - cw : boxR);
+                rtv_layout(c, cl, boxT, cl + cw, boxT + ch);
+                continue;
+            }
             /* A child with margins of its own sits where they put it — in a
              * RelativeLayout, whose children are placed by exactly those
              * margins. In a ConstraintLayout a margin is one term of a
@@ -3061,7 +3126,7 @@ static uint32_t g_bmp[64*64];
  typedef struct { int w, h; uint32_t *px; int recycled; } BmpState;
 typedef struct { int color; int alpha; float textSize; int style; int antiAlias;
                 float strokeWidth; int dither; int strokeCap; int strokeJoin; int strokeMiter;
-                int textAlign; } PaintState;   /* 0 left, 1 centre, 2 right */
+                int textAlign; ApakJObject *typeface; } PaintState;   /* 0 left, 1 centre, 2 right */
 static void paint_free(void *p) { free(p); }
 static PaintState *paint_of(ApakJObject *o) {
     if (!o) return NULL;
@@ -3667,6 +3732,20 @@ IMPL(bitmap_copyPixelsFromBuffer) {
     }
 }
 IMPL(paint_setColor) { PaintState *p = paint_of(c->self); if (p) p->color = (int)c->args[0].i; }
+/* Paint.setTypeface(Typeface) answers the typeface it replaced, which is what
+ * an app that swaps a font and restores it keeps. */
+IMPL(paint_setTypeface) {
+    PaintState *p = paint_of(c->self);
+    ApakJObject *old;
+    if (!p) { RETO(NULL); return; }
+    old = p->typeface;
+    p->typeface = ARG(0) ? apak_jniRetain(ARG(0)) : NULL;
+    RETO(old);
+}
+IMPL(paint_getTypeface) {
+    PaintState *p = paint_of(c->self);
+    RETO(p ? p->typeface : NULL);
+}
 IMPL(paint_setAlpha) { PaintState *p = paint_of(c->self); if (p) p->alpha = (int)c->args[0].i; }
 IMPL(paint_setTextSize) { PaintState *p = paint_of(c->self); if (p) p->textSize = (float)c->args[0].f; }
 IMPL(paint_setAntiAlias) { PaintState *p = paint_of(c->self); if (p) p->antiAlias = (int)c->args[0].i; }
@@ -5761,12 +5840,26 @@ typedef struct { FILE *f; } Fis;
 IMPL(fis_init_str) { Fis *s = calloc(1, sizeof *s); const char *p = ARGS(0); if (p) s->f = fopen(p, "rb"); apak_jniSetPayload(c->self, s, free); }
 IMPL(fis_init_file) { Fis *s = calloc(1, sizeof *s); const char *p = filePath(ARG(0)); if (p) s->f = fopen(p, "rb"); apak_jniSetPayload(c->self, s, free); }
 IMPL(fis_read) { Fis *s = apak_jniPayload(c->self); if (!s || !s->f) { RETI(-1); return; } int c2 = fgetc(s->f); RETI(c2); }
+/* A stream read whose window does not fit the array it was handed: name the
+ * stream, the window and the array, so the log says which read it was instead
+ * of a bare "read". */
+static void ioReadBoundsNote(ApakJCall *c, int32_t off, int32_t len, int total) {
+    const char *cn = c->self ? apak_jniClassName(apak_jniClassOf(c->self)) : NULL;
+    fprintf(stderr, "[androidrt][io] %s.read(off %d, len %d) does not fit the %d-element array\n",
+            cn ? cn : "?", (int)off, (int)len, (int)total);
+}
 IMPL(fis_read_bytes) {
     Fis *s = apak_jniPayload(c->self);
     if (!s || !s->f) { RETI(-1); return; }
-    int32_t off = c->args[1].i, len = c->args[2].i, total; char type;
+    /* read(byte[]) is read(byte[], 0, b.length) in Java, and it arrives here
+     * with one argument: taking offsets out of the two arguments it did not get
+     * read whatever was on the stack — the app's own level load did exactly
+     * that and caught an IndexOutOfBoundsException out of "read". */
+    int32_t off = c->nargs >= 3 ? c->args[1].i : 0, len, total;
+    char type;
     unsigned char *dst = (unsigned char *)apak_jniArrayData(ARG(0), &total, &type);
-    if (!dst || off < 0 || len < 0 || off + len > total) { apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "read"); RETI(-1); return; }
+    if (c->nargs < 3) len = total;
+    if (!dst || off < 0 || len < 0 || off + len > total) { ioReadBoundsNote(c, off, len, dst ? total : 0); apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "read"); RETI(-1); return; }
     size_t n = fread(dst + off, 1, (size_t)len, s->f);
     RETI((int32_t)n);
 }
@@ -5810,9 +5903,12 @@ IMPL(isr_read) {
 }
 IMPL(isr_read_chars) {
     Isr *s = apak_jniPayload(c->self); if (!s || !s->in) { RETI(-1); return; }
-    int32_t off = c->args[1].i, len = c->args[2].i, total; char type;
+    /* read(char[]) is read(char[], 0, c.length), as above. */
+    int32_t off = c->nargs >= 3 ? c->args[1].i : 0, len, total;
+    char type;
     uint16_t *dst = (uint16_t *)apak_jniArrayData(ARG(0), &total, &type);
-    if (!dst || off < 0 || len < 0 || off + len > total) { apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "read"); RETI(-1); return; }
+    if (c->nargs < 3) len = total;
+    if (!dst || off < 0 || len < 0 || off + len > total) { ioReadBoundsNote(c, off, len, dst ? total : 0); apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "read"); RETI(-1); return; }
     int n = 0;
     while (n < len) {
         ApakJValue ret;
@@ -6085,7 +6181,7 @@ IMPL(bais_read_bytes) {
     char type;
     unsigned char *dst = (unsigned char *)apak_jniArrayData(ARG(0), &total, &type);
     if (!dst) { apak_jniThrow(c->env, "java/lang/NullPointerException", "read"); RETI(-1); return; }
-    if (off < 0 || len < 0 || off > total - len) { apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "read"); RETI(-1); return; }
+    if (off < 0 || len < 0 || off > total - len) { ioReadBoundsNote(c, off, len, total); apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "read"); RETI(-1); return; }
     if (s->pos >= s->len) { RETI(-1); return; }
     size_t avail = s->len - s->pos;
     size_t n = (size_t)len < avail ? (size_t)len : avail;
@@ -6126,7 +6222,7 @@ IMPL(sr_read_chars) {
     char type;
     uint16_t *dst = (uint16_t *)apak_jniArrayData(ARG(0), &total, &type);
     if (!dst) { apak_jniThrow(c->env, "java/lang/NullPointerException", "read"); RETI(-1); return; }
-    if (off < 0 || len < 0 || off > total - len) { apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "read"); RETI(-1); return; }
+    if (off < 0 || len < 0 || off > total - len) { ioReadBoundsNote(c, off, len, total); apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "read"); RETI(-1); return; }
     size_t avail = s->len - s->pos;
     size_t n = (size_t)len < avail ? (size_t)len : avail;
     for (size_t i = 0; i < n; i++) dst[off + i] = (unsigned char)s->str[s->pos + i];
@@ -6256,7 +6352,7 @@ IMPL(br_read_chars) {
     int32_t off = c->args[1].i, len = c->args[2].i, total;
     char type;
     uint16_t *dst = (uint16_t *)apak_jniArrayData(ARG(0), &total, &type);
-    if (!dst || off < 0 || len < 0 || off + len > total) { apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "read"); RETI(-1); return; }
+    if (!dst || off < 0 || len < 0 || off + len > total) { ioReadBoundsNote(c, off, len, dst ? total : 0); apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "read"); RETI(-1); return; }
     int n = 0;
     while (n < len) {
         if (b->bufPos >= b->bufLen) {
@@ -8657,6 +8753,193 @@ IMPL(mot_downTime) { RETJ(motionData(c)->downTimeNs / 1000000); }
 IMPL(mot_flags) { RETI(motionData(c)->flags); }
 IMPL(mot_meta) { RETI(motionData(c)->metaState); }
 IMPL(mot_buttons) { RETI(motionData(c)->buttonState); }
+/* MotionEvent.obtain(...): a real copy of a real event. RecyclerView asks for
+ * one at the top of its own onTouchEvent and offsets it, so an obtain() that
+ * answered null was a NullPointerException in the app's scroll path — the
+ * throw that kept the Sudoku menu's button tap from reaching its handler once a
+ * DrawerLayout's drawer stopped covering the screen. */
+IMPL(mot_obtainCopy) {
+    const ApakMotionEventData *d = (const ApakMotionEventData *)apak_jniPayload(ARG(0));
+    RETO(d ? apak_jniNewMotionEvent(d) : NULL);
+}
+/* obtain(downTime, eventTime, action, x, y, metaState) — the shape a test or a
+ * view synthesises an event with. */
+IMPL(mot_obtainHex) {
+    ApakMotionEventData m;
+    memset(&m, 0, sizeof m);
+    m.downTimeNs = (int64_t)c->args[0].j * 1000000LL;
+    m.eventTimeNs = (int64_t)c->args[1].j * 1000000LL;
+    m.action = (int32_t)c->args[2].i;
+    m.axes[0] = c->args[3].f;
+    m.axes[1] = c->args[4].f;
+    m.metaState = (int32_t)c->args[5].i;
+    m.toolType = 1; /* TOOL_TYPE_FINGER */
+    RETO(apak_jniNewMotionEvent(&m));
+}
+/* offsetLocation(dx, dy) moves the event's own coordinates, as Android's does,
+ * and answers the event so a caller can chain on it. */
+IMPL(mot_offsetLocation) {
+    ApakMotionEventData *d = (ApakMotionEventData *)apak_jniPayload(c->self);
+    if (d) {
+        d->axes[0] += c->args[0].f;
+        d->axes[1] += c->args[1].f;
+    }
+    RETO(c->self);
+}
+/* The runtime's events carry one pointer, so the first pointer id is index 0
+ * and nothing else is in the event. */
+IMPL(mot_findPointerIndex) { RETI(c->args[0].i == 0 ? 0 : -1); }
+IMPL(mot_recycle) { (void)c; }
+/* ── VelocityTracker ─────────────────────────────────────────────────
+ * RecyclerView keeps one and reads the fling velocity off it in its touch path,
+ * so `VelocityTracker.obtain()` answering null was the next null in that path.
+ * The tracker keeps the last two positions of the event stream and computes
+ * px/ms between them; computeCurrentVelocity(units) scales to units per second,
+ * which is what getXVelocity()/getYVelocity() answer. */
+typedef struct {
+    float lastX, lastY; /* the previous sample */
+    long long lastMs;   /* its event time */
+    float vx, vy;       /* px per ms, between the last two samples */
+    int have, units;
+} VelocityState;
+static VelocityState *velocityOf(ApakJObject *o, int create) {
+    VelocityState *s;
+    if (!o) return NULL;
+    s = (VelocityState *)apak_jniPayload(o);
+    if (!s && create) {
+        s = (VelocityState *)calloc(1, sizeof *s);
+        if (s) {
+            s->units = 1000;
+            apak_jniSetPayload(o, s, free);
+        }
+    }
+    return s;
+}
+IMPL(vt_obtain) { RETO(apak_jniNewInstance("android/view/VelocityTracker")); }
+IMPL(vt_addMovement) {
+    VelocityState *s = velocityOf(c->self, 1);
+    const ApakMotionEventData *d = (const ApakMotionEventData *)apak_jniPayload(ARG(0));
+    float x, y;
+    long long t;
+    if (!s || !d) return;
+    x = d->axes[0];
+    y = d->axes[1];
+    t = d->eventTimeNs / 1000000LL;
+    /* A DOWN starts a new gesture, so no velocity is carried across it: the
+     * tracker holds the samples of the gesture it was handed. */
+    if ((d->action & 0xff) == 0) {
+        s->vx = s->vy = 0.0f;
+        s->have = 0;
+    } else if (s->have) {
+        long long dt = t - s->lastMs;
+        if (dt > 0) {
+            s->vx = (x - s->lastX) / (float)dt;
+            s->vy = (y - s->lastY) / (float)dt;
+        }
+    }
+    s->lastX = x;
+    s->lastY = y;
+    s->lastMs = t;
+    s->have = 1;
+}
+IMPL(vt_computeCurrentVelocity) {
+    VelocityState *s = velocityOf(c->self, 1);
+    if (s) s->units = c->nargs > 0 && c->args[0].i > 0 ? (int)c->args[0].i : 1000;
+}
+IMPL(vt_getXVelocity) {
+    VelocityState *s = velocityOf(c->self, 0);
+    RETF(s ? s->vx * (float)(s->units ? s->units : 1000) : 0.0f);
+}
+IMPL(vt_getYVelocity) {
+    VelocityState *s = velocityOf(c->self, 0);
+    RETF(s ? s->vy * (float)(s->units ? s->units : 1000) : 0.0f);
+}
+IMPL(vt_clear) {
+    VelocityState *s = velocityOf(c->self, 0);
+    if (s) memset(s, 0, sizeof *s);
+}
+/* DrawerLayout's own members, over the layout rule above: opening a drawer
+ * moves it to its edge on the next layout pass, closing puts it back off
+ * screen, and isDrawerOpen answers what this runtime really did. */
+static void drawerSetOpen(void *layout, int side, int open) {
+    DrawerState *d = drawerStateFor(layout, 1);
+    if (!d) return;
+    if (side == 2) d->openEnd = open;
+    else d->openStart = open;
+}
+/* The side of a drawer the app named by view: the child it is in the layout. */
+static int drawerSideOfView(void *layout, ApakJObject *v) {
+    RtViewGroup *g = jview_get(layout);
+    int i;
+    if (g && v)
+        for (i = 0; i < g->childCount; i++) {
+            RtViewGroup *c = (RtViewGroup *)g->children[i];
+            if (c->owner == v) return rtvDrawerSide(c->base.layoutGravity);
+        }
+    return 1;
+}
+IMPL(drawer_openView) {
+    int side = drawerSideOfView(c->self, ARG(0));
+    DrawerState *d = drawerStateFor(c->self, 1);
+    if (d && (side == 2 ? d->lockEnd : d->lockStart) == 1) return; /* LOCKED_CLOSED */
+    drawerSetOpen(c->self, side, 1);
+}
+IMPL(drawer_openGravity) {
+    int side = rtvDrawerSide((int)c->args[0].i);
+    DrawerState *d = drawerStateFor(c->self, 1);
+    if (d && (side == 2 ? d->lockEnd : d->lockStart) == 1) return;
+    drawerSetOpen(c->self, side, 1);
+}
+IMPL(drawer_closeView) { drawerSetOpen(c->self, drawerSideOfView(c->self, ARG(0)), 0); }
+IMPL(drawer_closeGravity) { drawerSetOpen(c->self, rtvDrawerSide((int)c->args[0].i), 0); }
+IMPL(drawer_isOpenView) { RETZ(rtvDrawerOpen(c->self, drawerSideOfView(c->self, ARG(0)))); }
+IMPL(drawer_isOpenGravity) { RETZ(rtvDrawerOpen(c->self, rtvDrawerSide((int)c->args[0].i))); }
+/* LOCK_MODE_UNLOCKED 0, LOCK_MODE_LOCKED_CLOSED 1, LOCK_MODE_LOCKED_OPEN 2. */
+IMPL(drawer_setLockGravityOne) {
+    int mode = (int)c->args[0].i;
+    DrawerState *d = drawerStateFor(c->self, 1);
+    if (!d) return;
+    d->lockStart = d->lockEnd = mode;
+    if (mode == 1) d->openStart = d->openEnd = 0;
+    else if (mode == 2) d->openStart = d->openEnd = 1;
+}
+IMPL(drawer_setLockGravityTwo) {
+    int mode = (int)c->args[0].i, side = rtvDrawerSide((int)c->args[1].i);
+    DrawerState *d = drawerStateFor(c->self, 1);
+    if (!d) return;
+    if (side == 2) {
+        d->lockEnd = mode;
+        if (mode == 1) d->openEnd = 0;
+        else if (mode == 2) d->openEnd = 1;
+    } else {
+        d->lockStart = mode;
+        if (mode == 1) d->openStart = 0;
+        else if (mode == 2) d->openStart = 1;
+    }
+}
+IMPL(drawer_setLockView) {
+    int mode = (int)c->args[0].i, side = drawerSideOfView(c->self, ARG(1));
+    DrawerState *d = drawerStateFor(c->self, 1);
+    if (!d) return;
+    if (side == 2) {
+        d->lockEnd = mode;
+        if (mode == 1) d->openEnd = 0;
+        else if (mode == 2) d->openEnd = 1;
+    } else {
+        d->lockStart = mode;
+        if (mode == 1) d->openStart = 0;
+        else if (mode == 2) d->openStart = 1;
+    }
+}
+IMPL(drawer_lockGravity) {
+    DrawerState *d = drawerStateFor(c->self, 0);
+    RETI(d ? (rtvDrawerSide((int)c->args[0].i) == 2 ? d->lockEnd : d->lockStart) : 0);
+}
+IMPL(drawer_lockView) {
+    DrawerState *d = drawerStateFor(c->self, 0);
+    RETI(d ? (drawerSideOfView(c->self, ARG(0)) == 2 ? d->lockEnd : d->lockStart) : 0);
+}
+
 /* InputDevice: every evdev node the runtime reads is a gamepad */
 #define SRC_GAMEPAD_ALL 0x01000611 /* SOURCE_GAMEPAD | SOURCE_JOYSTICK | SOURCE_DPAD */
 static ApakJObject *newDevice(int32_t id) {
@@ -11154,6 +11437,29 @@ IMPL(sb_substring2) {
     }
     RETO(apak_jniNewStringUtf16(s->buf ? s->buf + from : &kSbEmpty, to - from));
 }
+IMPL(sb_lastIndexOf) {
+    jsb *s = jsbOf(c->self);
+    ApakJObject *needle = ARG(0);
+    if (!s || !needle) {
+        RETI(-1);
+        return;
+    }
+    RETI(strFind(s->buf, s->len, apak_jniStringChars(needle),
+                 (size_t)apak_jniStringLength(needle), 0, 1));
+}
+IMPL(sb_lastIndexOfFrom) {
+    jsb *s = jsbOf(c->self);
+    ApakJObject *needle = ARG(0);
+    int32_t from = c->args[1].i;
+    if (!s || !needle) {
+        RETI(-1);
+        return;
+    }
+    if (from < 0 || (size_t)from > s->len) RETI(-1);
+    else
+        RETI(strFind(s->buf, s->len, apak_jniStringChars(needle),
+                     (size_t)apak_jniStringLength(needle), (size_t)from, 1));
+}
 IMPL(sb_indexOf) {
     jsb *s = jsbOf(c->self);
     ApakJObject *needle = ARG(0);
@@ -11506,6 +11812,8 @@ IMPL(listiter_set) {
     M("substring", "(II)Ljava/lang/String;", sb_substring2),                                           \
     M("indexOf", "(Ljava/lang/String;)I", sb_indexOf),                                                 \
     M("indexOf", "(Ljava/lang/String;I)I", sb_indexOfFrom),                                            \
+    M("lastIndexOf", "(Ljava/lang/String;)I", sb_lastIndexOf),                                         \
+    M("lastIndexOf", "(Ljava/lang/String;I)I", sb_lastIndexOfFrom),                                    \
     M("toString", "()Ljava/lang/String;", sb_toString), END
 static const ApakJMethodDef kStringBuilder[] = { SB_MEMBERS("java/lang/StringBuilder") };
 static const ApakJMethodDef kStringBuffer[] = { SB_MEMBERS("java/lang/StringBuffer") };
@@ -12815,6 +13123,12 @@ static int taIsInt(const TaItem *it) {
 IMPL(ta_length) {
     TaData *d = apak_jniPayload(c->self);
     RETI(d ? d->n : 0);
+}
+/* TypedArray.getIndex(i): the attribute id the caller asked about at that
+ * index, which is what an app reads to walk the array it obtained. */
+IMPL(ta_getIndex) {
+    TaItem *it = taAt(c->self, c->args[0].i);
+    RETI(it ? (int32_t)it->id : 0);
 }
 IMPL(ta_hasValue) {
     TaItem *it = taAt(c->self, c->args[0].i);
@@ -14653,8 +14967,14 @@ static const ApakJMethodDef kJobParameters[] = {
 };
 static const ApakJMethodDef kJobServiceEngine[] = {
     M("<init>", "(Landroid/app/job/JobService;)V", obj_noop),
+    /* A JobService's own engine is built from the Service it belongs to, and it
+     * answers the binder the scheduler would talk to (none here). */
+    M("<init>", "(Landroid/app/Service;)V", obj_noop),
+    M("getBinder", "()Landroid/os/IBinder;", ret_null),
     M("getJobParameters", "()Landroid/app/job/JobParameters;", ret_null),
-    M("jobFinished", "(Landroid/app/job/JobParameters;Z)V", obj_noop), END,
+    M("jobFinished", "(Landroid/app/job/JobParameters;Z)V", obj_noop),
+    M("onStartJob", "(Landroid/app/job/JobParameters;)Z", disp_zero),
+    M("onStopJob", "(Landroid/app/job/JobParameters;)Z", disp_zero), END,
 };
 static const ApakJMethodDef kJobService[] = {
     M("<init>", "()V", obj_noop),
@@ -17548,8 +17868,16 @@ static const ApakJMethodDef kThrowable[] = {
  * Math.abs(Integer.MIN_VALUE) is the overflow case Java pins down. */
 static const ApakJFieldDef kIntegerFields[] = {
     { "value", "I", 0 }, { "MIN_VALUE", "I", 1 }, { "MAX_VALUE", "I", 1 },
+    /* Integer.TYPE is int.class, a static field like MIN_VALUE. */
+    { "TYPE", "Ljava/lang/Class;", 1 },
     { NULL, NULL, 0 },
 };
+/* The other primitives' TYPE constants, each on its own wrapper's table. */
+static const ApakJFieldDef kLongFields[] = { F("value", "J"), FS("TYPE", "Ljava/lang/Class;"), FEND };
+static const ApakJFieldDef kBooleanFields[] = { F("value", "Z"), FS("TYPE", "Ljava/lang/Class;"), FEND };
+static const ApakJFieldDef kFloatFields[] = { F("value", "F"), FS("TYPE", "Ljava/lang/Class;"), FEND };
+static const ApakJFieldDef kDoubleFields[] = { F("value", "D"), FS("TYPE", "Ljava/lang/Class;"), FEND };
+static const ApakJFieldDef kCharacterFields[] = { F("value", "C"), FS("TYPE", "Ljava/lang/Class;"), FEND };
 static const ApakJFieldDef kValueJ[] = { F("value", "J"), FEND };
 static const ApakJFieldDef kValueC[] = { F("value", "I"), FEND };
 static const ApakJFieldDef kValueZ[] = { F("value", "Z"), FEND };
@@ -17833,6 +18161,8 @@ static const ApakJMethodDef kContext[] = {
     M("getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;", ctx_appInfo),
     M("getAssets", "()Landroid/content/res/AssetManager;", ctx_assets),
     M("getResources", "()Landroid/content/res/Resources;", ctx_resources),
+    /* Context.getString(id) is Resources.getString(id), inherited. */
+    M("getString", "(I)Ljava/lang/String;", res_getString),
     M("getClassLoader", "()Ljava/lang/ClassLoader;", ctx_classLoader),
     M("getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", ctx_systemService),
     M("getSystemService", "(Ljava/lang/Class;)Ljava/lang/Object;", ctx_systemServiceClass),
@@ -18028,6 +18358,10 @@ static const ApakJMethodDef kActivity[] = {
     M("isFinishing", "()Z", act_false), M("isDestroyed", "()Z", act_false), M("hasWindowFocus", "()Z", act_true),
     M("getIntent", "()Landroid/content/Intent;", act_intent), M("setIntent", "(Landroid/content/Intent;)V", obj_noop),
     M("setRequestedOrientation", "(I)V", obj_noop), M("getRequestedOrientation", "()I", act_orientation),
+    /* Activity.overridePendingTransition: there is no activity transition on
+     * the handheld — the window is the screen — so the framework member exists
+     * and answers void instead of being reported as one the runtime lacks. */
+    M("overridePendingTransition", "(II)V", obj_noop),
     M("runOnUiThread", "(Ljava/lang/Runnable;)V", act_runOnUiThread),
     M("getApplication", "()Landroid/app/Application;", ctx_application),
     M("getPackageManager", "()Landroid/content/pm/PackageManager;", ctx_packageManager),
@@ -18112,6 +18446,28 @@ static const ApakJMethodDef kAssets[] = {
     M("open", "(Ljava/lang/String;)Ljava/io/InputStream;", ret_null),
     M("open", "(Ljava/lang/String;I)Ljava/io/InputStream;", ret_null), END,
 };
+/* Resources.getValue(id, TypedValue out, boolean resolveRefs): the resource's
+ * own value into the caller's TypedValue — its type, data and string — which is
+ * what androidx reads when it resolves a complex resource itself. */
+IMPL(res_getValue) {
+    ApakRes *res = layoutTable();
+    ApakResValue v;
+    ApakJObject *tv = ARG(1);
+    if (!res || !tv) return;
+    memset(&v, 0, sizeof v);
+    if (apak_resValue(res, (uint32_t)c->args[0].i, &v) != 0) return;
+    setInt(tv, "type", (int32_t)v.type);
+    setInt(tv, "data", (int32_t)v.data);
+    setInt(tv, "resourceId", (int32_t)c->args[0].i);
+    setInt(tv, "density", 0);
+    setInt(tv, "changing", 0);
+    if (v.str[0]) {
+        ApakJValue sv;
+        memset(&sv, 0, sizeof sv);
+        sv.l = apak_jniNewString(v.str);
+        apak_jniFieldSet(tv, "string", sv);
+    }
+}
 static const ApakJMethodDef kResources[] = {
     M("newTheme", "()Landroid/content/res/Resources$Theme;", res_newTheme),
     M("getTheme", "()Landroid/content/res/Resources$Theme;", res_getTheme),
@@ -18124,6 +18480,7 @@ static const ApakJMethodDef kResources[] = {
     M("getBoolean", "(I)Z", res_getBoolean),
     M("getText", "(I)Ljava/lang/CharSequence;", res_getText),
     M("getInteger", "(II)I", res_getInteger), M("getBoolean", "(IZ)Z", res_getBoolean),
+    M("getValue", "(ILandroid/util/TypedValue;Z)V", res_getValue),
     M("getDimension", "(I)F", res_getDimension), M("getDimensionPixelSize", "(I)I", res_getDimensionPixelSize),
     M("getDimensionPixelOffset", "(I)I", res_getDimensionPixelOffset),
     M("getColor", "(I)I", res_getColor), M("getDrawable", "(I)Landroid/graphics/drawable/Drawable;", res_getDrawable),
@@ -18443,6 +18800,37 @@ typedef struct ViewExtra {
     ApakJObject *accessibilityDelegate;
     int enabled;         /* -1 until set: a view is enabled by default */
     ApakJObject *attachListener;
+    /* The View state a modern AppCompat screen sets and reads back: androidx's
+     * DrawerLayout and ViewPager turn MotionEvent splitting off on their own
+     * children, Material's AppBarLayout blocks touchscreen focus and installs
+     * an outline provider and a state list animator, and a scrolling view says
+     * it is a scroll container. Each keeps what it was given. */
+    int motionSplittingOff;      /* 0 until set: splitting is on from API 11 */
+    int touchscreenBlocksFocus;
+    int scrollContainer;
+    int overScrollMode;          /* -1 until set: OVER_SCROLL_ALWAYS */
+    ApakJObject *outlineProvider;
+    ApakJObject *stateListAnimator;
+    int importantForAutofill; /* 0 = IMPORTANT_FOR_AUTOFILL_AUTO */
+    int checked;           /* setChecked on a checkbox or a radio button */
+    /* TextView.setMinHeight/setMinWidth: the pixel floor, -1 until it is set,
+     * which is what getMinHeight answers when the minimum was never given in
+     * pixels (Android answers -1 for a minimum set in lines or ems). */
+    int tvMinHeight, tvMinWidth;
+    /* The members a widget sets on itself and reads back: the direction it
+     * resolves to, the minimum size it wants, the elevation it draws at, the
+     * weight sum a LinearLayout divides by, a RatingBar's own stars and a
+     * CheckBox's check mark (an ImageView's adjustViewBounds too). */
+    int layoutDirection;   /* 0 LTR, 1 RTL */
+    int minHeight, minWidth;
+    int adjustViewBounds;
+    float weightSum;       /* 0 until set: the children's own weights */
+    float rating;          /* the stars a RatingBar shows */
+    int numStars;          /* 5 until set, Android's own default */
+    float stepSize;
+    ApakJObject *ratingListener;
+    ApakJObject *buttonDrawable;
+    float elevation;       /* setElevation, in px */
 } ViewExtra;
 static ViewExtra *g_viewExtra;
 static int g_viewExtraCap;
@@ -18467,6 +18855,8 @@ static int viewExtraSlot(ApakJObject *self) {
         g_viewExtraCap = cap;
     }
     g_viewExtra[slot].view = self;
+    g_viewExtra[slot].tvMinHeight = -1;
+    g_viewExtra[slot].tvMinWidth = -1;
     return slot;
 }
 /* A view's LayoutParams are its own: the width and height it was given, and the
@@ -18828,12 +19218,378 @@ IMPL(view_isLaidOut) {
     RtViewGroup *g = jview_get(c->self);
     RETZ(g && g->base.right > g->base.left && g->base.bottom > g->base.top);
 }
+/* The View flags a modern AppCompat screen sets on the views it builds and
+ * reads back, each with the framework's own default: MotionEvent splitting is
+ * on (DrawerLayout and ViewPager turn it off on their own children), touchscreen
+ * focus blocking and the scroll-container flag are off, over-scroll is
+ * OVER_SCROLL_ALWAYS (0), and the outline provider is BACKGROUND. The runtime
+ * has no focus or scroll machinery of its own for the flags to drive, so the
+ * observable part is what the app reads back. */
+IMPL(view_setMotionEventSplitting) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].motionSplittingOff = c->args[0].z == 0;
+}
+IMPL(view_isMotionEventSplitting) {
+    int i = viewExtraSlot(c->self);
+    RETZ(i < 0 || !g_viewExtra[i].motionSplittingOff);
+}
+IMPL(view_setTouchscreenBlocksFocus) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].touchscreenBlocksFocus = c->args[0].z != 0;
+}
+IMPL(view_getTouchscreenBlocksFocus) {
+    int i = viewExtraSlot(c->self);
+    RETZ(i >= 0 && g_viewExtra[i].touchscreenBlocksFocus);
+}
+IMPL(view_setScrollContainer) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].scrollContainer = c->args[0].z != 0;
+}
+IMPL(view_isScrollContainer) {
+    int i = viewExtraSlot(c->self);
+    RETZ(i >= 0 && g_viewExtra[i].scrollContainer);
+}
+IMPL(view_setOverScrollMode) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].overScrollMode = (int)c->args[0].i;
+}
+IMPL(view_getOverScrollMode) {
+    int i = viewExtraSlot(c->self);
+    RETI(i >= 0 && g_viewExtra[i].overScrollMode >= 0 ? g_viewExtra[i].overScrollMode : 0);
+}
+IMPL(view_setOutlineProvider) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) viewSetObj(c->self, &g_viewExtra[i].outlineProvider, ARG(0));
+}
+/* View.getOutlineProvider(): the object setOutlineProvider stored, or Android's
+ * own default — ViewOutlineProvider.BACKGROUND, the class's constant, which is
+ * the same object an app compares against. */
+IMPL(view_getOutlineProvider) {
+    int i = viewExtraSlot(c->self);
+    ApakJValue v;
+    if (i >= 0 && g_viewExtra[i].outlineProvider) {
+        RETO(g_viewExtra[i].outlineProvider);
+        return;
+    }
+    memset(&v, 0, sizeof v);
+    if (apak_jniStaticGet("android/view/ViewOutlineProvider", "BACKGROUND", &v) == 0 && v.l) {
+        RETO((ApakJObject *)v.l);
+        return;
+    }
+    RETO(NULL);
+}
+/* StateListAnimator: an (state, animator) list that applies one item's value
+ * when the view it is attached to changes state. This runtime draws whole
+ * frames and runs no property animation, so an item's final value is applied at
+ * once: the state a view ends up in is the same, only the tween between two
+ * values is absent. */
+typedef struct {
+    ApakJObject *target;   /* the view it was attached to */
+    ApakJObject *animator; /* the animator of the last item added */
+    float elevation;       /* the elevation that item asks for */
+    int hasItem;
+} SlaState;
+static void slaFree(void *p) {
+    SlaState *st = p;
+    if (!st) return;
+    if (st->animator) apak_jniRelease(st->animator);
+    free(st);
+}
+static SlaState *slaOf(ApakJObject *o, int create) {
+    SlaState *st;
+    if (!o) return NULL;
+    st = (SlaState *)apak_jniPayload(o);
+    if (!st && create) {
+        st = (SlaState *)calloc(1, sizeof *st);
+        if (st) apak_jniSetPayload(o, st, slaFree);
+    }
+    return st;
+}
+static void slaApply(SlaState *st) {
+    int slot;
+    if (!st || !st->target || !st->hasItem) return;
+    slot = viewExtraSlot(st->target);
+    if (slot >= 0) g_viewExtra[slot].elevation = st->elevation;
+}
+IMPL(sla_addState) {
+    SlaState *st = slaOf(c->self, 1);
+    ApakJObject *a = ARG(1);
+    if (!st) return;
+    if (a) apak_jniRetain(a);
+    if (st->animator) apak_jniRelease(st->animator);
+    st->animator = a;
+}
+IMPL(sla_setState) {
+    (void)c->args[0];
+    slaApply(slaOf(c->self, 1));
+}
+IMPL(sla_jump) { slaApply(slaOf(c->self, 1)); }
+IMPL(executor_execute) {
+    ApakJObject *r = ARG(0);
+    if (!r) return;
+    apak_jniCallMethod(apak_jniMainEnv(), r, "run", "()V", NULL, NULL);
+}
+static void piFreeIntent(void *v) {
+    if (v) apak_jniRelease((ApakJObject *)v);
+}
+/* PendingIntent.getActivity: the framework's factory keeps the intent it was
+ * given, and send() performs it — for this runtime that is starting the screen
+ * the intent names, the same path Context.startActivity takes. */
+IMPL(pi_make) {
+    ApakJObject *pi = apak_jniNewInstance("android/app/PendingIntent");
+    ApakJObject *in = ARG(2);
+    if (!pi) RETO(NULL);
+    if (in) {
+        apak_jniRetain(in);
+        apak_jniSetPayload(pi, in, piFreeIntent);
+    }
+    RETO(pi);
+}
+IMPL(pi_send) {
+    ApakJObject *in = (ApakJObject *)apak_jniPayload(c->self);
+    ApakJValue v;
+    ApakJObject *cn;
+    const char *flat, *slash, *cls = NULL;
+    char name[320];
+    if (!in) return;
+    memset(&v, 0, sizeof v);
+    apak_jniFieldGet(in, "component", &v);
+    cn = (ApakJObject *)v.l;
+    flat = cn ? (const char *)apak_jniPayload(cn) : NULL;
+    slash = flat ? strchr(flat, '/') : NULL;
+    if (slash && slash[1]) cls = slash + 1;
+    if (!cls || !*cls) return;
+    snprintf(name, sizeof name, "%s", cls);
+    if (apak_dexvmStartActivityClass(name) == 0) {
+        apak_jniUnfinish();
+        fprintf(stderr, "[androidrt][lifecycle] the app started its screen %s (from a PendingIntent)\n", name);
+    }
+}
+IMPL(view_setStateListAnimator) {
+    int i = viewExtraSlot(c->self);
+    SlaState *st = slaOf(ARG(0), 1);
+    if (i >= 0) viewSetObj(c->self, &g_viewExtra[i].stateListAnimator, ARG(0));
+    /* Attaching is what makes the animator able to act on the view: the
+     * framework does the same inside setStateListAnimator, and the current
+     * item's value is applied at once. */
+    if (st) {
+        st->target = c->self;
+        slaApply(st);
+    }
+}
+IMPL(view_getStateListAnimator) { RETO(VIEW_SLOT(stateListAnimator)); }
+/* View.setImportantForAutofill: Material's NavigationMenuView sets it on itself
+ * and reads it back; the runtime has no autofill service, so the flag is
+ * stored and answered, with Android's own default (AUTO, 0). */
+IMPL(view_setImportantForAutofill) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].importantForAutofill = (int)c->args[0].i;
+}
+IMPL(view_getImportantForAutofill) {
+    int i = viewExtraSlot(c->self);
+    RETI(i >= 0 ? g_viewExtra[i].importantForAutofill : 0);
+}
+/* View.setLayoutDirection(int): this runtime resolves LTR (0) and RTL (1) from
+ * the value it was given, and getLayoutDirection answers that; a view that was
+ * never told stays LTR, which is the framework's default on a left-to-right
+ * configuration. */
+IMPL(view_setLayoutDirection) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].layoutDirection = (int)c->args[0].i == 1 ? 1 : 0;
+}
+IMPL(view_getLayoutDirection) {
+    int i = viewExtraSlot(c->self);
+    RETI(i >= 0 ? g_viewExtra[i].layoutDirection : 0);
+}
+IMPL(view_isLayoutRtl) {
+    int i = viewExtraSlot(c->self);
+    RETZ(i >= 0 && g_viewExtra[i].layoutDirection == 1);
+}
+/* View.setMinimumWidth/Height and the suggested size built from them: a widget
+ * sets its floor and the framework measures at least that. */
+IMPL(view_setMinHeight) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].minHeight = (int)c->args[0].i;
+}
+IMPL(view_getMinHeight) {
+    int i = viewExtraSlot(c->self);
+    RETI(i >= 0 ? g_viewExtra[i].minHeight : 0);
+}
+IMPL(view_setMinWidth) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].minWidth = (int)c->args[0].i;
+}
+IMPL(view_getMinWidth) {
+    int i = viewExtraSlot(c->self);
+    RETI(i >= 0 ? g_viewExtra[i].minWidth : 0);
+}
+IMPL(view_getSuggestedMinimumHeight) {
+    int i = viewExtraSlot(c->self);
+    RETI(i >= 0 ? g_viewExtra[i].minHeight : 0);
+}
+IMPL(view_getSuggestedMinimumWidth) {
+    int i = viewExtraSlot(c->self);
+    RETI(i >= 0 ? g_viewExtra[i].minWidth : 0);
+}
+/* ImageView.setAdjustViewBounds: whether the view keeps the picture's aspect
+ * ratio when it is measured. The flag is what androidx reads back. */
+IMPL(view_setAdjustViewBounds) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].adjustViewBounds = c->args[0].z != 0;
+}
+IMPL(view_getAdjustViewBounds) {
+    int i = viewExtraSlot(c->self);
+    RETZ(i >= 0 && g_viewExtra[i].adjustViewBounds);
+}
+/* View.setElevation: the z this view draws at, answered by getElevation. */
+IMPL(view_setElevation) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].elevation = (float)c->args[0].f;
+}
+IMPL(view_getElevation) {
+    int i = viewExtraSlot(c->self);
+    RETF(i >= 0 ? g_viewExtra[i].elevation : 0.0f);
+}
+/* LinearLayout.setWeightSum: the divisor a weighted child divides against. A
+ * widget row uses it to give two buttons the same share whatever their
+ * weights. */
+IMPL(ll_setWeightSum) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].weightSum = (float)c->args[0].f;
+}
+IMPL(ll_getWeightSum) {
+    int i = viewExtraSlot(c->self);
+    RETF(i >= 0 ? g_viewExtra[i].weightSum : 0.0f);
+}
+/* RatingBar: setRating stores the stars, getRating answers them, setNumStars
+ * stores the number of stars (5 until it is told, Android's own default) and a
+ * change listener is kept. */
+IMPL(rb_setRating) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].rating = (float)c->args[0].f;
+}
+IMPL(rb_getRating) {
+    int i = viewExtraSlot(c->self);
+    RETF(i >= 0 ? g_viewExtra[i].rating : 0.0f);
+}
+IMPL(rb_setNumStars) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].numStars = (int)c->args[0].i;
+}
+IMPL(rb_getNumStars) {
+    int i = viewExtraSlot(c->self);
+    RETI(i >= 0 && g_viewExtra[i].numStars > 0 ? g_viewExtra[i].numStars : 5);
+}
+IMPL(rb_setStepSize) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].stepSize = (float)c->args[0].f;
+}
+IMPL(rb_getStepSize) {
+    int i = viewExtraSlot(c->self);
+    RETF(i >= 0 ? g_viewExtra[i].stepSize : 0.0f);
+}
+IMPL(rb_setListener) {
+    int i = viewExtraSlot(c->self);
+    ApakJObject *l = ARG(0);
+    if (i < 0) return;
+    if (l) apak_jniRetain(l);
+    if (g_viewExtra[i].ratingListener) apak_jniRelease(g_viewExtra[i].ratingListener);
+    g_viewExtra[i].ratingListener = l;
+}
+IMPL(rb_getListener) {
+    int i = viewExtraSlot(c->self);
+    RETO(i >= 0 ? g_viewExtra[i].ratingListener : NULL);
+}
+/* CompoundButton.setButtonDrawable: the check mark a checkbox or a radio
+ * button draws. getButtonDrawable answers the object it was given. */
+/* TextView.setMinHeight/setMinWidth store the pixel floor and also raise the
+ * view's own minimum, so a view that asks its suggested size sees it; the
+ * getters answer the pixel value, and -1 when none was ever given, as
+ * Android's do. */
+IMPL(tv_setMinHeight) {
+    int i = viewExtraSlot(c->self);
+    int px = (int)c->args[0].i;
+    if (i < 0) return;
+    g_viewExtra[i].tvMinHeight = px;
+    if (px > g_viewExtra[i].minHeight) g_viewExtra[i].minHeight = px;
+}
+IMPL(tv_getMinHeight) {
+    int i = viewExtraSlot(c->self);
+    RETI(i >= 0 ? g_viewExtra[i].tvMinHeight : -1);
+}
+IMPL(tv_setMinWidth) {
+    int i = viewExtraSlot(c->self);
+    int px = (int)c->args[0].i;
+    if (i < 0) return;
+    g_viewExtra[i].tvMinWidth = px;
+    if (px > g_viewExtra[i].minWidth) g_viewExtra[i].minWidth = px;
+}
+IMPL(tv_getMinWidth) {
+    int i = viewExtraSlot(c->self);
+    RETI(i >= 0 ? g_viewExtra[i].tvMinWidth : -1);
+}
+IMPL(cb_setChecked) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].checked = c->args[0].z != 0;
+}
+IMPL(cb_getChecked) {
+    int i = viewExtraSlot(c->self);
+    RETZ(i >= 0 && g_viewExtra[i].checked);
+}
+IMPL(cb_setButtonDrawable) {
+    int i = viewExtraSlot(c->self);
+    ApakJObject *d = ARG(0);
+    if (i < 0) return;
+    if (d) apak_jniRetain(d);
+    if (g_viewExtra[i].buttonDrawable) apak_jniRelease(g_viewExtra[i].buttonDrawable);
+    g_viewExtra[i].buttonDrawable = d;
+}
+IMPL(cb_getButtonDrawable) {
+    int i = viewExtraSlot(c->self);
+    RETO(i >= 0 ? g_viewExtra[i].buttonDrawable : NULL);
+}
+/* ViewGroup.generateDefaultLayoutParams(): the params addView(child) with no
+ * params gives a child, in the class Android's own container returns — a
+ * RelativeLayout child is a RelativeLayout$LayoutParams, so an app that casts
+ * getLayoutParams() back reads the object it built the screen with instead of
+ * a ClassCastException. The sizes are the framework's: FrameLayout fills its
+ * parent, LinearLayout fills the crossing axis and wraps the other, and
+ * RelativeLayout wraps its content (ViewGroup itself wraps both). */
+IMPL(viewGroup_generateDefaultLayoutParams) {
+    const char *cls = "android/view/ViewGroup$LayoutParams";
+    int w = -2, h = -2; /* WRAP_CONTENT */
+    ApakJObject *lp;
+    ApakJValue v;
+    if (apak_jniIsInstance(c->self, "android/widget/RelativeLayout")) {
+        cls = "android/widget/RelativeLayout$LayoutParams";
+    } else if (apak_jniIsInstance(c->self, "android/widget/LinearLayout")) {
+        cls = "android/widget/LinearLayout$LayoutParams";
+        w = -1; /* MATCH_PARENT across the axis */
+    } else if (apak_jniIsInstance(c->self, "android/widget/FrameLayout")) {
+        cls = "android/widget/FrameLayout$LayoutParams";
+        w = -1;
+        h = -1;
+    }
+    lp = apak_jniNewInstance(cls);
+    if (!lp) lp = apak_jniNewInstance("android/view/ViewGroup$LayoutParams");
+    if (!lp) {
+        RETO(NULL);
+        return;
+    }
+    memset(&v, 0, sizeof v);
+    v.i = w;
+    apak_jniFieldSet(lp, "width", v);
+    memset(&v, 0, sizeof v);
+    v.i = h;
+    apak_jniFieldSet(lp, "height", v);
+    RETO(lp);
+}
 static const ApakJMethodDef kView[] = {
     M("setTag", "(ILjava/lang/Object;)V", view_setTagKey),
     M("getTag", "(I)Ljava/lang/Object;", view_getTagKey),
     M("makeOptionalFitsSystemWindows", "()V", view_makeOptionalFitsSystemWindows),
     M("setFitsSystemWindows", "(Z)V", obj_noop), M("getFitsSystemWindows", "()Z", act_false),
-    M("getElevation", "()F", disp_zeroF), M("setElevation", "(F)V", obj_noop),
+    M("getElevation", "()F", view_getElevation), M("setElevation", "(F)V", view_setElevation),
     M("getTranslationZ", "()F", disp_zeroF), M("setTranslationZ", "(F)V", obj_noop),
     M("getResources", "()Landroid/content/res/Resources;", ctx_resources),
     S("saveAttributeDataForStyleable",
@@ -18872,6 +19628,43 @@ static const ApakJMethodDef kView[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
     M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;)V", obj_noop),
     M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;I)V", obj_noop),
+    /* The framework's own onFinishInflate is empty, for a View and a ViewGroup
+     * alike: the inflater calls it on every root it finishes, and a compound
+     * view binds the children it looks after there. It is a declared member so
+     * an app's super.onFinishInflate() resolves to it instead of being reported
+     * as a member the runtime could not provide. */
+    M("onFinishInflate", "()V", obj_noop),
+    M("setMotionEventSplittingEnabled", "(Z)V", view_setMotionEventSplitting),
+    M("isMotionEventSplittingEnabled", "()Z", view_isMotionEventSplitting),
+    M("setTouchscreenBlocksFocus", "(Z)V", view_setTouchscreenBlocksFocus),
+    M("getTouchscreenBlocksFocus", "()Z", view_getTouchscreenBlocksFocus),
+    M("setScrollContainer", "(Z)V", view_setScrollContainer),
+    M("isScrollContainer", "()Z", view_isScrollContainer),
+    M("setOverScrollMode", "(I)V", view_setOverScrollMode),
+    M("getOverScrollMode", "()I", view_getOverScrollMode),
+    M("setOutlineProvider", "(Landroid/view/ViewOutlineProvider;)V", view_setOutlineProvider),
+    M("getOutlineProvider", "()Landroid/view/ViewOutlineProvider;", view_getOutlineProvider),
+    M("setStateListAnimator", "(Landroid/animation/StateListAnimator;)V", view_setStateListAnimator),
+    M("getStateListAnimator", "()Landroid/animation/StateListAnimator;", view_getStateListAnimator),
+    M("setImportantForAutofill", "(I)V", view_setImportantForAutofill),
+    M("getImportantForAutofill", "()I", view_getImportantForAutofill),
+    /* The framework's saveAttributeDataForStyleable is static, and androidx
+     * reaches it through an instance (super.saveAttributeDataForStyleable(...)),
+     * which is the shape a virtual lookup needs. */
+    M("saveAttributeDataForStyleable",
+      "(Landroid/content/Context;[ILandroid/util/AttributeSet;Landroid/content/res/TypedArray;II)V", obj_noop),
+    /* Layout direction: this window is left-to-right, which is what LTR (0)
+     * says, and the dispatcher an API 33 app asks for does not exist on an
+     * SDK 28 build (Android answers null there too). */
+    M("getLayoutDirection", "()I", view_getLayoutDirection), M("setLayoutDirection", "(I)V", view_setLayoutDirection),
+    M("isLayoutRtl", "()Z", view_isLayoutRtl),
+    M("setMinimumHeight", "(I)V", view_setMinHeight), M("getMinimumHeight", "()I", view_getMinHeight),
+    M("setMinimumWidth", "(I)V", view_setMinWidth), M("getMinimumWidth", "()I", view_getMinWidth),
+    M("getSuggestedMinimumHeight", "()I", view_getSuggestedMinimumHeight),
+    M("getSuggestedMinimumWidth", "()I", view_getSuggestedMinimumWidth),
+    M("setAdjustViewBounds", "(Z)V", view_setAdjustViewBounds),
+    M("getAdjustViewBounds", "()Z", view_getAdjustViewBounds),
+    M("findOnBackInvokedDispatcher", "()Landroid/window/OnBackInvokedDispatcher;", ret_null),
     M("draw", "(Landroid/graphics/Canvas;)V", view_draw),
     M("onDraw", "(Landroid/graphics/Canvas;)V", view_onDraw),
     M("measure", "(II)V", view_measure), M("onMeasure", "(II)V", view_measure),
@@ -18973,6 +19766,88 @@ static const ApakJFieldDef kTruncateAtFields[] = {
     FS("START", "Landroid/text/TextUtils$TruncateAt;"), FS("MIDDLE", "Landroid/text/TextUtils$TruncateAt;"),
     FS("END", "Landroid/text/TextUtils$TruncateAt;"), FEND,
 };
+/* ViewOutlineProvider's two constants: Android's view carries BACKGROUND by
+ * default and BOUNDS describes the view's own rectangle. They are real objects
+ * so getOutlineProvider() answers one and an app's comparison works. */
+static const ApakJFieldDef kViewOutlineProviderFields[] = {
+    FS("BACKGROUND", "Landroid/view/ViewOutlineProvider;"),
+    FS("BOUNDS", "Landroid/view/ViewOutlineProvider;"), FEND,
+};
+/* Paint.Cap and Paint.Join: the stroke ends and corners a canvas draws with.
+ * They are the class's constants, alive as soon as the class is, because an
+ * app reads one with a field read before it calls anything. */
+/* Notification's public fields: the Builder fills them and a NotificationManager
+ * may read them back, so each is a real field with Android's own default (0 or
+ * null). A field read of one before anything set it answers that default, which
+ * is what the framework does. */
+static const ApakJFieldDef kNotificationFields[] = {
+    F("when", "J"), F("icon", "I"), F("iconLevel", "I"), F("number", "I"),
+    F("color", "I"), F("flags", "I"), F("defaults", "I"), F("priority", "I"),
+    F("audioStreamType", "I"), F("ledARGB", "I"), F("ledOnMS", "I"), F("ledOffMS", "I"),
+    F("tickerText", "Ljava/lang/CharSequence;"), F("contentView", "Landroid/widget/RemoteViews;"),
+    F("bigContentView", "Landroid/widget/RemoteViews;"),
+    F("sound", "Landroid/net/Uri;"), F("audioAttributes", "Landroid/media/AudioAttributes;"),
+    F("vibrate", "[J"), F("deleteIntent", "Landroid/app/PendingIntent;"),
+    F("contentIntent", "Landroid/app/PendingIntent;"), F("fullScreenIntent", "Landroid/app/PendingIntent;"),
+    F("category", "Ljava/lang/String;"), F("group", "Ljava/lang/String;"),
+    F("extras", "Landroid/os/Bundle;"), FEND,
+};
+/* java.util.Timer: the puzzle generator's own job timer. It has no thread here,
+ * so cancel() stops it and purge() has nothing left to answer; the schedule
+ * calls are accepted, which is what makes the app's own timer usable rather
+ * than a null it then calls into. */
+static const ApakJMethodDef kTimer[] = {
+    M("<init>", "()V", obj_noop), M("<init>", "(Ljava/lang/String;)V", obj_noop),
+    M("<init>", "(Z)V", obj_noop),
+    M("cancel", "()V", obj_noop), M("purge", "()I", disp_zero),
+    M("schedule", "(Ljava/util/TimerTask;J)V", obj_noop),
+    M("schedule", "(Ljava/util/TimerTask;JJ)V", obj_noop),
+    M("scheduleAtFixedRate", "(Ljava/util/TimerTask;JJ)V", obj_noop),
+    M("scheduleAtFixedRate", "(Ljava/util/TimerTask;Ljava/util/Date;J)V", obj_noop), END,
+};
+/* Bitmap.Config: the six formats, each a real constant built through
+ * Enum.<init>(String,int) so name() answers ALPHA_8, RGB_565, ARGB_4444,
+ * ARGB_8888, RGBA_F16 or HARDWARE — ARGB_8888 is the one an app passes to
+ * createBitmap. */
+static const ApakJFieldDef kBitmapConfigFields[] = {
+    FS("ALPHA_8", "Landroid/graphics/Bitmap$Config;"), FS("RGB_565", "Landroid/graphics/Bitmap$Config;"),
+    FS("ARGB_4444", "Landroid/graphics/Bitmap$Config;"), FS("ARGB_8888", "Landroid/graphics/Bitmap$Config;"),
+    FS("RGBA_F16", "Landroid/graphics/Bitmap$Config;"), FS("HARDWARE", "Landroid/graphics/Bitmap$Config;"), FEND,
+};
+static void defineBitmapConfigs(void) {
+    static const char *const names[6] = {"ALPHA_8", "RGB_565", "ARGB_4444", "ARGB_8888", "RGBA_F16", "HARDWARE"};
+    int i;
+    for (i = 0; i < 6; i++) {
+        ApakJValue a[2], r, v;
+        ApakJObject *c = apak_jniNewInstance("android/graphics/Bitmap$Config");
+        if (!c) continue;
+        memset(a, 0, sizeof a);
+        memset(&r, 0, sizeof r);
+        a[0].l = apak_jniNewString(names[i]);
+        a[1].i = i;
+        apak_jniCallMethod(apak_jniMainEnv(), c, "<init>", "(Ljava/lang/String;I)V", a, &r);
+        memset(&v, 0, sizeof v);
+        v.l = c;
+        apak_jniStaticSet("android/graphics/Bitmap$Config", names[i], v);
+    }
+}
+static const ApakJFieldDef kPaintCapFields[] = {
+    FS("BUTT", "Landroid/graphics/Paint$Cap;"), FS("ROUND", "Landroid/graphics/Paint$Cap;"),
+    FS("SQUARE", "Landroid/graphics/Paint$Cap;"), FEND,
+};
+static const ApakJFieldDef kPaintJoinFields[] = {
+    FS("MITER", "Landroid/graphics/Paint$Join;"), FS("ROUND", "Landroid/graphics/Paint$Join;"),
+    FS("BEVEL", "Landroid/graphics/Paint$Join;"), FEND,
+};
+/* Service's own lifecycle hooks: the framework's are empty, and the runtime
+ * calls the app's own overrides, so a service that does not override them
+ * resolves to these instead of being reported as a missing member. */
+static const ApakJMethodDef kService[] = {
+    M("onCreate", "()V", obj_noop), M("onDestroy", "()V", obj_noop),
+    M("onStartCommand", "(Landroid/content/Intent;II)I", disp_zero),
+    M("onBind", "(Landroid/content/Intent;)Landroid/os/IBinder;", ret_null),
+    M("startForeground", "(ILandroid/app/Notification;)V", obj_noop), END,
+};
 static const ApakJFieldDef kPaintStyleFields[] = {
     FS("STROKE", "Landroid/graphics/Paint$Style;"), FS("FILL", "Landroid/graphics/Paint$Style;"),
     FS("FILL_AND_STROKE", "Landroid/graphics/Paint$Style;"), FEND,
@@ -18999,6 +19874,8 @@ static const ApakJMethodDef kPaint[] = {
     M("setStrokeJoin", "(Landroid/graphics/Paint$Join;)V", paint_setStrokeJoin),
     M("setStrokeMiter", "(F)V", paint_setStrokeMiter),
     M("getColor", "()I", paint_getColor), M("setXfermode", "(Landroid/graphics/Xfermode;)Landroid/graphics/Xfermode;", paint_setXfermode),
+    M("setTypeface", "(Landroid/graphics/Typeface;)Landroid/graphics/Typeface;", paint_setTypeface),
+    M("getTypeface", "()Landroid/graphics/Typeface;", paint_getTypeface),
     END,
 };
 static const ApakJMethodDef kSurfaceHolder[] = {
@@ -19041,6 +19918,8 @@ static const ApakJMethodDef kViewGroup[] = {
     M("removeAllViews", "()V", view_removeAllViews), M("getChildCount", "()I", view_realChildCount),
     M("getChildAt", "(I)Landroid/view/View;", viewGroup_getChildAt),
     M("checkLayoutParams", "(Landroid/view/ViewGroup$LayoutParams;)Z", view_checkLayoutParams),
+    M("generateDefaultLayoutParams", "()Landroid/view/ViewGroup$LayoutParams;",
+      viewGroup_generateDefaultLayoutParams),
     M("addView", "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V", view_addView),
     M("setOnHierarchyChangeListener", "(Landroid/view/ViewGroup$OnHierarchyChangeListener;)V", obj_noop),
     END,
@@ -19048,6 +19927,10 @@ static const ApakJMethodDef kViewGroup[] = {
 /* ViewConfiguration.get(Context) and the slop/timeout values androidx's paging
  * and gesture code reads from it: a real object, in density-independent pixels. */
 IMPL(vc_get) { RETO(apak_jniNewInstance("android/view/ViewConfiguration")); }
+IMPL(vc_scrollFactor) {
+    float density = cfg()->dpi > 0 ? (float)cfg()->dpi / 160.0f : 1.0f;
+    RETF(64.0f * density);
+}
 IMPL(vc_slop) {
     int dpi = apak_jniConfig()->dpi;
     int dp = dpi > 0 ? dpi / 160 : 1;
@@ -19481,7 +20364,11 @@ static const ApakJMethodDef kViewConfiguration[] = {
     /* Android's own constants, in milliseconds: static, as they are on Android */
     S("getTapTimeout", "()I", vc_tapTimeout), S("getLongPressTimeout", "()I", vc_longPressTimeout),
     S("getDoubleTapTimeout", "()I", vc_doubleTapTimeout),
-    S("getScrollBarSize", "()I", vc_slop), END,
+    S("getScrollBarSize", "()I", vc_slop),
+    /* AOSP's HORIZONTAL_SCROLL_FACTOR and VERTICAL_SCROLL_FACTOR are 64 dp an
+     * axis value, scaled by the display's density. */
+    M("getScaledHorizontalScrollFactor", "()F", vc_scrollFactor),
+    M("getScaledVerticalScrollFactor", "()F", vc_scrollFactor), END,
 };
 /* View.MeasureSpec: the 32-bit word a parent hands a child — a mode in the top
  * two bits and a size in the rest — with make/getMode/getSize over it. */
@@ -19679,13 +20566,63 @@ static const ApakJMethodDef kVectorDrawable[] = {
     M("setTint", "(I)V", obj_noop), M("setTintList", "(Landroid/content/res/ColorStateList;)V", obj_noop),
     M("isStateful", "()Z", disp_zero), M("invalidateSelf", "()V", obj_noop), END,
 };
+/* A drawable's level and its state: `setLevel(level)` is what makes an
+ * AnimatedVectorDrawable or a DrawerArrowDrawable pick a frame, and
+ * `getState()` is what Material's shape drawable asks before it draws. Both are
+ * kept per drawable and answered back; a drawable that was never given a state
+ * answers the empty array the framework's own getState returns. */
+typedef struct {
+    ApakJObject *d;
+    ApakJObject *state;
+    int level;
+} DrawExtra;
+#define DRAW_SLOTS 128
+static DrawExtra g_drawExtra[DRAW_SLOTS];
+static DrawExtra *drawExtraOf(ApakJObject *d, int create) {
+    int i, slot = -1;
+    if (!d) return NULL;
+    for (i = 0; i < DRAW_SLOTS; i++) {
+        if (g_drawExtra[i].d == d) return &g_drawExtra[i];
+        if (!g_drawExtra[i].d && slot < 0) slot = i;
+    }
+    if (!create || slot < 0) return NULL;
+    g_drawExtra[slot].d = d;
+    return &g_drawExtra[slot];
+}
+IMPL(draw_setLevel) {
+    DrawExtra *e = drawExtraOf(c->self, 1);
+    if (e) e->level = (int)c->args[0].i;
+    RETZ(1);
+}
+IMPL(draw_getLevel) {
+    DrawExtra *e = drawExtraOf(c->self, 0);
+    RETI(e ? e->level : 0);
+}
+IMPL(draw_setState) {
+    DrawExtra *e = drawExtraOf(c->self, 1);
+    ApakJObject *st = ARG(0);
+    if (!e) { RETZ(0); return; }
+    if (st) apak_jniRetain(st);
+    if (e->state) apak_jniRelease(e->state);
+    e->state = st;
+    RETZ(1);
+}
+IMPL(draw_getState) {
+    DrawExtra *e = drawExtraOf(c->self, 1);
+    if (!e) RETO(NULL);
+    if (!e->state) e->state = apak_jniNewArray('I', 0, NULL);
+    RETO(e->state);
+}
 static const ApakJMethodDef kDrawable[] = {
     M("<init>", "()V", obj_noop), M("draw", "(Landroid/graphics/Canvas;)V", obj_noop),
     M("setBounds", "(IIII)V", obj_noop), M("getIntrinsicWidth", "()I", disp_zero),
     M("getIntrinsicHeight", "()I", disp_zero), M("mutate", "()Landroid/graphics/drawable/Drawable;", obj_ret_self),
     M("invalidateSelf", "()V", obj_noop), M("getBounds", "()Landroid/graphics/Rect;", disp_rect),
     M("setTintList", "(Landroid/content/res/ColorStateList;)V", obj_noop),
-    M("setTint", "(I)V", obj_noop), M("setAlpha", "(I)V", obj_noop), END,
+    M("setTint", "(I)V", obj_noop), M("setAlpha", "(I)V", obj_noop),
+    M("setLevel", "(I)Z", draw_setLevel), M("getLevel", "()I", draw_getLevel),
+    M("setState", "([I)Z", draw_setState), M("getState", "()[I", draw_getState),
+    M("jumpToCurrentState", "()V", obj_noop), END,
 };
 static const ApakJMethodDef kBitmapDrawable[] = {
     M("<init>", "()V", obj_noop), M("<init>", "(Landroid/graphics/Bitmap;)V", obj_noop),
@@ -19877,6 +20814,10 @@ static const ApakJMethodDef kTypedArray[] = {
     M("getDimension", "(IF)F", ta_getDimension), M("getDimensionPixelSize", "(II)I", ta_getDimensionPx),
     M("getDimensionPixelOffset", "(II)I", ta_getDimensionPx),
     M("hasValue", "(I)Z", ta_hasValue), M("length", "()I", ta_length),
+    /* getIndexCount() is the count androidx's saveAttributeDataForStyleable
+     * copies. This runtime's array holds one item for every id the caller
+     * asked about, so the index count and length() agree. */
+    M("getIndexCount", "()I", ta_length), M("getIndex", "(I)I", ta_getIndex),
     M("recycle", "()V", obj_noop), END,
 };
 static const ApakJMethodDef kMatrix[] = {
@@ -20329,7 +21270,8 @@ static const ApakJMethodDef kTextView[] = {
     M("setSelection", "(I)V", obj_noop), M("setSelection", "(II)V", obj_noop),
     M("getSelectionStart", "()I", disp_zero), M("getSelectionEnd", "()I", disp_zero),
     M("setEditableFactory", "(Landroid/text/Editable$Factory;)V", obj_noop),
-    END,
+    M("setMinHeight", "(I)V", tv_setMinHeight), M("getMinHeight", "()I", tv_getMinHeight),
+    M("setMinWidth", "(I)V", tv_setMinWidth), M("getMinWidth", "()I", tv_getMinWidth), END,
 };
 static const ApakJMethodDef kButton[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
@@ -20337,7 +21279,7 @@ static const ApakJMethodDef kButton[] = {
 };
 static const ApakJMethodDef kCompoundButton[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
-    M("setChecked", "(Z)V", obj_noop), M("isChecked", "()Z", disp_zero),
+    M("setChecked", "(Z)V", cb_setChecked), M("isChecked", "()Z", cb_getChecked),
     M("setOnCheckedChangeListener", "(Landroid/widget/CompoundButton$OnCheckedChangeListener;)V", obj_noop), END,
 };
 static const ApakJMethodDef kEditText[] = {
@@ -20516,9 +21458,124 @@ static const ApakJMethodDef kProgressBar[] = {
 static const ApakJMethodDef kScrollView[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop), END,
 };
+/* RatingBar and CheckBox: the two widgets the Sudoku APK's settings screen
+ * builds and reads back. Each keeps what it was given (stars, the number of
+ * stars, the step, a change listener, a check mark) and answers it. */
+static const ApakJMethodDef kRatingBar[] = {
+    M("<init>", "(Landroid/content/Context;)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;I)V", obj_noop),
+    M("setRating", "(F)V", rb_setRating), M("getRating", "()F", rb_getRating),
+    M("setNumStars", "(I)V", rb_setNumStars), M("getNumStars", "()I", rb_getNumStars),
+    M("setStepSize", "(F)V", rb_setStepSize), M("getStepSize", "()F", rb_getStepSize),
+    M("setOnRatingBarChangeListener",
+      "(Landroid/widget/RatingBar$OnRatingBarChangeListener;)V", rb_setListener),
+    M("getOnRatingBarChangeListener", "()Landroid/widget/RatingBar$OnRatingBarChangeListener;", rb_getListener),
+    M("isIndicator", "()Z", disp_zero), M("setIsIndicator", "(Z)V", obj_noop), END,
+};
+static const ApakJMethodDef kCheckBox[] = {
+    M("<init>", "(Landroid/content/Context;)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;I)V", obj_noop),
+    M("setButtonDrawable", "(Landroid/graphics/drawable/Drawable;)V", cb_setButtonDrawable),
+    M("getButtonDrawable", "()Landroid/graphics/drawable/Drawable;", cb_getButtonDrawable),
+    M("setChecked", "(Z)V", cb_setChecked), M("isChecked", "()Z", cb_getChecked), END,
+};
+/* AnimatorInflater.loadStateListAnimator(Context, id): reads the animator
+ * resource from the APK's own table, and for every <item> keeps the elevation
+ * or translationZ its objectAnimator asks for. An <item> that names another
+ * property is counted but not applied: this runtime has no property animators
+ * to drive it. */
+static float slaDim(const char *value) {
+    float density = cfg()->dpi > 0 ? (float)cfg()->dpi / 160.0f : 1.0f;
+    if (!value) return 0.0f;
+    if (strstr(value, "dp") || strstr(value, "dip")) return (float)atof(value) * density;
+    return (float)atof(value);
+}
+IMPL(anim_loadStateListAnimator) {
+    ApakRes *res = layoutTable();
+    char path[512];
+    ApakJObject *sla = apak_jniNewInstance("android/animation/StateListAnimator");
+    SlaState *st;
+    int id = (int)c->args[1].i;
+    if (!sla) RETO(NULL);
+    st = slaOf(sla, 1);
+    if (!st || !res || apak_resPath(res, (uint32_t)id, path, sizeof path) != 0) RETO(sla);
+    {
+        size_t len = 0;
+        void *bytes = layoutBytes(path, &len);
+        ApakXmlDoc *doc = bytes ? apak_xmlParse(bytes, len, NULL, 0) : NULL;
+        if (doc) {
+            int i, n = apak_xmlCount(doc), items = 0;
+            for (i = 0; i < n; i++) {
+                const ApakXmlNode *node = apak_xmlAt(doc, i);
+                const ApakXmlAttr *prop, *to;
+                if (!node) continue;
+                if (strcmp(node->tag, "item") == 0) items++;
+                prop = apak_xmlAttr(node, 0, "propertyName");
+                to = apak_xmlAttr(node, 0, "valueTo");
+                if (!prop || !to || !prop->str[0] || !to->str[0]) continue;
+                if (strcmp(prop->str, "elevation") == 0 || strcmp(prop->str, "translationZ") == 0) {
+                    st->elevation = slaDim(to->str);
+                    st->hasItem = 1;
+                }
+            }
+            fprintf(stderr, "[androidrt][anim] %s: %d item(s), elevation %s\n", path, items,
+                    st->hasItem ? "kept" : "none");
+            apak_xmlClose(doc);
+        }
+        free(bytes);
+    }
+    RETO(sla);
+}
+static const ApakJMethodDef kAnimatorInflater[] = {
+    S("loadStateListAnimator", "(Landroid/content/Context;I)Landroid/animation/StateListAnimator;",
+      anim_loadStateListAnimator),
+    END,
+};
+static const ApakJMethodDef kStateListAnimator[] = {
+    M("<init>", "()V", obj_noop),
+    M("addState", "([ILandroid/animation/Animator;)V", sla_addState),
+    M("setState", "([I)V", sla_setState),
+    M("jumpToCurrentState", "()V", sla_jump), END,
+};
+static const ApakJMethodDef kPendingIntent[] = {
+    S("getActivity", "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;", pi_make),
+    S("getBroadcast", "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;", pi_make),
+    S("getService", "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;", pi_make),
+    M("send", "()V", pi_send), M("send", "(I)V", pi_send),
+    M("cancel", "()V", obj_noop), END,
+};
+/* java.util.concurrent.Executor: THREAD_POOL_EXECUTOR and SERIAL_EXECUTOR are
+ * real executors here. There is one thread of Java, so execute(runnable) runs
+ * the runnable now — which is what AsyncTask.executeOnExecutor expects of any
+ * executor it is handed. */
+static const ApakJMethodDef kExecutor[] = {
+    M("execute", "(Ljava/lang/Runnable;)V", executor_execute), END,
+};
+static const ApakJFieldDef kAsyncTaskFields[] = {
+    FS("THREAD_POOL_EXECUTOR", "Ljava/util/concurrent/Executor;"),
+    FS("SERIAL_EXECUTOR", "Ljava/util/concurrent/Executor;"), FEND,
+};
+static void defineExecutors(void) {
+    ApakJValue v;
+    ApakJObject *tp = apak_jniNewInstance("java/util/concurrent/Executor");
+    ApakJObject *se = apak_jniNewInstance("java/util/concurrent/Executor");
+    if (tp) {
+        memset(&v, 0, sizeof v);
+        v.l = tp;
+        apak_jniStaticSet("android/os/AsyncTask", "THREAD_POOL_EXECUTOR", v);
+    }
+    if (se) {
+        memset(&v, 0, sizeof v);
+        v.l = se;
+        apak_jniStaticSet("android/os/AsyncTask", "SERIAL_EXECUTOR", v);
+    }
+}
 static const ApakJMethodDef kLinearLayout[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
-    M("setOrientation", "(I)V", ll_setOrientation), M("setGravity", "(I)V", tv_setGravity), END,
+    M("setOrientation", "(I)V", ll_setOrientation), M("setGravity", "(I)V", tv_setGravity),
+    M("setWeightSum", "(F)V", ll_setWeightSum), M("getWeightSum", "()F", ll_getWeightSum), END,
 };
 static const ApakJMethodDef kFrameLayout[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop), END,
@@ -20785,6 +21842,7 @@ IMPL(intent_className) {
     RETS(sl + 1);
 }
 static const ApakJMethodDef kIntent[] = {
+    M("setExtrasClassLoader", "(Ljava/lang/ClassLoader;)V", obj_noop),
     M("<init>", "()V", intent_init), M("<init>", "(Ljava/lang/String;)V", intent_init),
     M("<init>", "(Ljava/lang/String;Landroid/net/Uri;)V", intent_init),
     M("<init>", "(Landroid/content/Context;Ljava/lang/Class;)V", intent_initCtxClass),
@@ -20862,6 +21920,307 @@ static const ApakJMethodDef kKeyEvent[] = {
     M("isShiftPressed", "()Z", key_false), M("isAltPressed", "()Z", key_false), M("isCtrlPressed", "()Z", key_false),
     M("isSystem", "()Z", key_false), M("getCharacters", "()Ljava/lang/String;", ret_null), END,
 };
+/* ── android.util.SparseArray and java.util.BitSet ────────────────────
+ * Two containers a modern app's start-up reaches: androidx keeps view ids in a
+ * SparseArray and Material's state code keeps flags in a BitSet. Both are real
+ * containers here. A SparseArray holds its values (they are retained, so a
+ * value outlives the call that stored it) in key order, which is what keyAt()
+ * and indexOfKey() walk. */
+typedef struct {
+    int key;
+    ApakJObject *val;
+} SparseSlot;
+typedef struct {
+    SparseSlot *slots;
+    int n, cap;
+} SparseState;
+static void sparseFree(void *p) {
+    SparseState *s = p;
+    int i;
+    if (!s) return;
+    for (i = 0; i < s->n; i++)
+        if (s->slots[i].val) apak_jniRelease(s->slots[i].val);
+    free(s->slots);
+    free(s);
+}
+static SparseState *sparseOf(ApakJObject *o, int create) {
+    SparseState *s;
+    if (!o) return NULL;
+    s = (SparseState *)apak_jniPayload(o);
+    if (!s && create) {
+        s = (SparseState *)calloc(1, sizeof *s);
+        if (s) apak_jniSetPayload(o, s, sparseFree);
+    }
+    return s;
+}
+static int sparseFind(SparseState *s, int key) {
+    int i;
+    if (!s) return -1;
+    for (i = 0; i < s->n; i++)
+        if (s->slots[i].key == key) return i;
+    return -1;
+}
+IMPL(sparse_init) { sparseOf(c->self, 1); }
+IMPL(sparse_put) {
+    SparseState *s = sparseOf(c->self, 1);
+    ApakJObject *v = ARG(1);
+    int key = (int)c->args[0].i, i;
+    if (!s) return;
+    if ((i = sparseFind(s, key)) >= 0) {
+        if (v) apak_jniRetain(v);
+        if (s->slots[i].val) apak_jniRelease(s->slots[i].val);
+        s->slots[i].val = v;
+        return;
+    }
+    if (s->n == s->cap) {
+        int cap = s->cap ? s->cap * 2 : 8;
+        SparseSlot *grown = realloc(s->slots, (size_t)cap * sizeof *grown);
+        if (!grown) return;
+        s->slots = grown;
+        s->cap = cap;
+    }
+    /* Android keeps a SparseArray's keys ascending. */
+    for (i = 0; i < s->n && s->slots[i].key < key; i++) ;
+    memmove(&s->slots[i + 1], &s->slots[i], (size_t)(s->n - i) * sizeof s->slots[0]);
+    s->slots[i].key = key;
+    s->slots[i].val = v;
+    if (v) apak_jniRetain(v);
+    s->n++;
+}
+IMPL(sparse_get) {
+    SparseState *s = sparseOf(c->self, 0);
+    int i = sparseFind(s, (int)c->args[0].i);
+    RETO(i >= 0 ? s->slots[i].val : NULL);
+}
+IMPL(sparse_getDefault) {
+    SparseState *s = sparseOf(c->self, 0);
+    int i = sparseFind(s, (int)c->args[0].i);
+    RETO(i >= 0 ? s->slots[i].val : ARG(1));
+}
+IMPL(sparse_size) {
+    SparseState *s = sparseOf(c->self, 0);
+    RETI(s ? s->n : 0);
+}
+IMPL(sparse_keyAt) {
+    SparseState *s = sparseOf(c->self, 0);
+    int i = (int)c->args[0].i;
+    RETI(s && i >= 0 && i < s->n ? s->slots[i].key : 0);
+}
+IMPL(sparse_valueAt) {
+    SparseState *s = sparseOf(c->self, 0);
+    int i = (int)c->args[0].i;
+    RETO(s && i >= 0 && i < s->n ? s->slots[i].val : NULL);
+}
+IMPL(sparse_indexOfKey) {
+    SparseState *s = sparseOf(c->self, 0);
+    RETI(sparseFind(s, (int)c->args[0].i));
+}
+IMPL(sparse_remove) {
+    SparseState *s = sparseOf(c->self, 0);
+    int i = sparseFind(s, (int)c->args[0].i);
+    if (i < 0) return;
+    if (s->slots[i].val) apak_jniRelease(s->slots[i].val);
+    memmove(&s->slots[i], &s->slots[i + 1], (size_t)(s->n - i - 1) * sizeof s->slots[0]);
+    s->n--;
+}
+IMPL(sparse_clear) {
+    SparseState *s = sparseOf(c->self, 0);
+    int i;
+    if (!s) return;
+    for (i = 0; i < s->n; i++)
+        if (s->slots[i].val) apak_jniRelease(s->slots[i].val);
+    s->n = 0;
+}
+typedef struct {
+    uint64_t *words;
+    int n;
+} BitState;
+static void bitFree(void *p) {
+    BitState *b = p;
+    if (!b) return;
+    free(b->words);
+    free(b);
+}
+static BitState *bitOf(ApakJObject *o, int create) {
+    BitState *b;
+    if (!o) return NULL;
+    b = (BitState *)apak_jniPayload(o);
+    if (!b && create) {
+        b = (BitState *)calloc(1, sizeof *b);
+        if (b) apak_jniSetPayload(o, b, bitFree);
+    }
+    return b;
+}
+static void bitEnsure(BitState *b, int bit) {
+    int want = bit / 64 + 1;
+    if (!b || bit < 0) return;
+    if (want > b->n) {
+        uint64_t *grown = realloc(b->words, (size_t)want * sizeof *grown);
+        if (!grown) return;
+        memset(grown + b->n, 0, (size_t)(want - b->n) * sizeof *grown);
+        b->words = grown;
+        b->n = want;
+    }
+}
+static void bitSetOne(ApakJCall *c) {
+    BitState *b = bitOf(c->self, 1);
+    int i = (int)c->args[0].i;
+    if (!b || i < 0) return;
+    bitEnsure(b, i);
+    if (i / 64 < b->n) b->words[i / 64] |= 1ULL << (i % 64);
+}
+IMPL(bitset_new) {
+    BitState *b = bitOf(c->self, 1);
+    if (b && c->nargs > 0) bitEnsure(b, (int)c->args[0].i > 0 ? (int)c->args[0].i - 1 : 0);
+}
+IMPL(bitset_set) { bitSetOne(c); }
+IMPL(bitset_setValue) {
+    BitState *b = bitOf(c->self, 1);
+    int i = (int)c->args[0].i;
+    if (!b) return;
+    if (c->args[1].z) {
+        bitSetOne(c);
+    } else if (i >= 0 && i / 64 < b->n) {
+        b->words[i / 64] &= ~(1ULL << (i % 64));
+    }
+}
+IMPL(bitset_get) {
+    BitState *b = bitOf(c->self, 0);
+    int i = (int)c->args[0].i;
+    RETZ(b && i >= 0 && i / 64 < b->n && (b->words[i / 64] & (1ULL << (i % 64))) != 0);
+}
+IMPL(bitset_clearBit) {
+    BitState *b = bitOf(c->self, 0);
+    int i = (int)c->args[0].i;
+    if (b && i >= 0 && i / 64 < b->n) b->words[i / 64] &= ~(1ULL << (i % 64));
+}
+IMPL(bitset_clearAll) {
+    BitState *b = bitOf(c->self, 0);
+    if (b) {
+        memset(b->words, 0, (size_t)b->n * sizeof *b->words);
+        b->n = 0;
+    }
+}
+IMPL(bitset_length) {
+    BitState *b = bitOf(c->self, 0);
+    int i;
+    if (!b) {
+        RETI(0);
+        return;
+    }
+    for (i = b->n - 1; i >= 0; i--)
+        if (b->words[i]) {
+            int bit = 63;
+            while (bit > 0 && !(b->words[i] & (1ULL << bit))) bit--;
+            RETI(i * 64 + bit + 1);
+            return;
+        }
+    RETI(0);
+}
+IMPL(bitset_size) {
+    BitState *b = bitOf(c->self, 0);
+    RETI(b ? b->n * 64 : 0);
+}
+IMPL(bitset_cardinality) {
+    BitState *b = bitOf(c->self, 0);
+    int i, count = 0;
+    if (!b) {
+        RETI(0);
+        return;
+    }
+    for (i = 0; i < b->n; i++) {
+        uint64_t w = b->words[i];
+        while (w) {
+            count += (int)(w & 1u);
+            w >>= 1;
+        }
+    }
+    RETI(count);
+}
+IMPL(bitset_nextSetBit) {
+    BitState *b = bitOf(c->self, 0);
+    int i = (int)c->args[0].i, bit;
+    if (!b || i < 0) {
+        RETI(-1);
+        return;
+    }
+    for (; i / 64 < b->n; i++) {
+        if (i % 64 == 0 && !b->words[i / 64]) {
+            i += 63;
+            continue;
+        }
+        bit = i % 64;
+        if (b->words[i / 64] & (1ULL << bit)) {
+            RETI(i);
+            return;
+        }
+    }
+    RETI(-1);
+}
+IMPL(bitset_isEmpty) {
+    BitState *b = bitOf(c->self, 0);
+    int i;
+    for (i = 0; b && i < b->n; i++)
+        if (b->words[i]) {
+            RETZ(0);
+            return;
+        }
+    RETZ(1);
+}
+static const ApakJMethodDef kSparseArray[] = {
+    M("<init>", "()V", sparse_init), M("<init>", "(I)V", sparse_init),
+    M("put", "(ILjava/lang/Object;)V", sparse_put), M("get", "(I)Ljava/lang/Object;", sparse_get),
+    M("get", "(ILjava/lang/Object;)Ljava/lang/Object;", sparse_getDefault),
+    M("size", "()I", sparse_size), M("keyAt", "(I)I", sparse_keyAt),
+    M("valueAt", "(I)Ljava/lang/Object;", sparse_valueAt),
+    M("indexOfKey", "(I)I", sparse_indexOfKey), M("indexOfValue", "(Ljava/lang/Object;)I", sparse_indexOfKey),
+    M("remove", "(I)V", sparse_remove), M("delete", "(I)V", sparse_remove), M("clear", "()V", sparse_clear),
+    END,
+};
+static const ApakJMethodDef kBitSet[] = {
+    M("<init>", "()V", bitset_new), M("<init>", "(I)V", bitset_new),
+    M("set", "(I)V", bitset_set), M("set", "(IZ)V", bitset_setValue),
+    M("get", "(I)Z", bitset_get), M("clear", "(I)V", bitset_clearBit),
+    M("clear", "()V", bitset_clearAll), M("length", "()I", bitset_length),
+    M("size", "()I", bitset_size), M("cardinality", "()I", bitset_cardinality),
+    M("nextSetBit", "(I)I", bitset_nextSetBit), M("isEmpty", "()Z", bitset_isEmpty),
+    END,
+};
+static const ApakJMethodDef kVelocityTracker[] = {
+    S("obtain", "()Landroid/view/VelocityTracker;", vt_obtain),
+    M("addMovement", "(Landroid/view/MotionEvent;)V", vt_addMovement),
+    M("computeCurrentVelocity", "(I)V", vt_computeCurrentVelocity),
+    M("computeCurrentVelocity", "(IF)V", vt_computeCurrentVelocity),
+    M("getXVelocity", "()F", vt_getXVelocity), M("getYVelocity", "()F", vt_getYVelocity),
+    M("getXVelocity", "(I)F", vt_getXVelocity), M("getYVelocity", "(I)F", vt_getYVelocity),
+    M("clear", "()V", vt_clear), M("recycle", "()V", vt_clear), END,
+};
+/* DrawerLayout's own members, over the layout rule in rtv_layout_children:
+ * opening a drawer moves it to its edge on the next layout pass, closing puts
+ * it back off screen, and isDrawerOpen answers what this runtime really did. A
+ * lock mode is kept and honoured (LOCKED_CLOSED holds it shut, LOCKED_OPEN keeps
+ * it out). */
+static const ApakJMethodDef kDrawerLayout[] = {
+    M("openDrawer", "(I)V", drawer_openGravity), M("openDrawer", "(IZ)V", drawer_openGravity),
+    M("openDrawer", "(Landroid/view/View;)V", drawer_openView),
+    M("openDrawer", "(Landroid/view/View;Z)V", drawer_openView),
+    M("closeDrawer", "(I)V", drawer_closeGravity), M("closeDrawer", "(IZ)V", drawer_closeGravity),
+    M("closeDrawer", "(Landroid/view/View;)V", drawer_closeView),
+    M("closeDrawer", "(Landroid/view/View;Z)V", drawer_closeView),
+    M("isDrawerOpen", "(I)Z", drawer_isOpenGravity), M("isDrawerOpen", "(Landroid/view/View;)Z", drawer_isOpenView),
+    M("isDrawerVisible", "(I)Z", drawer_isOpenGravity),
+    M("isDrawerVisible", "(Landroid/view/View;)Z", drawer_isOpenView),
+    M("getDrawerLockMode", "(I)I", drawer_lockGravity),
+    M("getDrawerLockMode", "(Landroid/view/View;)I", drawer_lockView),
+    M("setDrawerLockMode", "(I)V", drawer_setLockGravityOne),
+    M("setDrawerLockMode", "(II)V", drawer_setLockGravityTwo),
+    M("setDrawerLockMode", "(ILandroid/view/View;)V", drawer_setLockView),
+    M("addDrawerListener", "(Landroidx/drawerlayout/widget/DrawerLayout$DrawerListener;)V", obj_noop),
+    M("removeDrawerListener", "(Landroidx/drawerlayout/widget/DrawerLayout$DrawerListener;)V", obj_noop),
+    M("setScrimColor", "(I)V", obj_noop), M("setDrawerElevation", "(F)V", obj_noop),
+    M("setStatusBarBackgroundColor", "(I)V", obj_noop),
+    M("setDrawerTitle", "(ILjava/lang/CharSequence;)V", obj_noop), END,
+};
 static const ApakJMethodDef kMotionEvent[] = {
     M("getAction", "()I", mot_action), M("getActionMasked", "()I", mot_actionMasked),
     M("getActionIndex", "()I", mot_actionIndex), M("getPointerCount", "()I", mot_one),
@@ -20877,7 +22236,11 @@ static const ApakJMethodDef kMotionEvent[] = {
     M("getXPrecision", "()F", mot_oneF), M("getYPrecision", "()F", mot_oneF), M("getPressure", "(I)F", mot_oneF),
     M("getSize", "(I)F", mot_zeroF), M("getTouchMajor", "(I)F", mot_zeroF), M("getTouchMinor", "(I)F", mot_zeroF),
     M("getToolMajor", "(I)F", mot_zeroF), M("getToolMinor", "(I)F", mot_zeroF),
-    M("getOrientation", "(I)F", mot_zeroF), END,
+    M("getOrientation", "(I)F", mot_zeroF),
+    S("obtain", "(Landroid/view/MotionEvent;)Landroid/view/MotionEvent;", mot_obtainCopy),
+    S("obtain", "(JJIFFI)Landroid/view/MotionEvent;", mot_obtainHex),
+    M("offsetLocation", "(FF)Landroid/view/MotionEvent;", mot_offsetLocation),
+    M("findPointerIndex", "(I)I", mot_findPointerIndex), M("recycle", "()V", mot_recycle), END,
 };
 static const ApakJMethodDef kInputDevice[] = {
     S("getDevice", "(I)Landroid/view/InputDevice;", dev_get), S("getDeviceIds", "()[I", dev_ids),
@@ -21995,6 +23358,8 @@ static void list_peek(ApakJCall *c); static void list_poll(ApakJCall *c);
 static const ApakJMethodDef kLinkedList[] = {
     M("<init>", "()V", list_init), M("<init>", "(I)V", list_initCap),
     M("add", "(Ljava/lang/Object;)Z", list_add),
+    M("addAll", "(Ljava/util/Collection;)Z", list_addAll),
+    M("addAll", "(ILjava/util/Collection;)Z", list_addAllAt),
     M("add", "(ILjava/lang/Object;)V", list_addAt),
     M("get", "(I)Ljava/lang/Object;", list_get),
     M("set", "(ILjava/lang/Object;)Ljava/lang/Object;", list_set),
@@ -25748,14 +27113,15 @@ static const ApakJClassDef kBase[] = {
     { "java/lang/StackTraceElement", "java/lang/Object", NULL, NULL },
     { "java/lang/Number", "java/lang/Object", NULL, NULL },
     { "java/lang/Integer", "java/lang/Number", kInteger, kIntegerFields },
-    { "java/lang/Long", "java/lang/Number", kLong, kValueJ },
-    { "java/lang/Boolean", "java/lang/Object", kBoolean, kValueZ },
-    { "java/lang/Float", "java/lang/Number", kFloat, kValueF },
+    { "java/lang/Long", "java/lang/Number", kLong, kLongFields },
+    { "java/lang/Boolean", "java/lang/Object", kBoolean, kBooleanFields },
+    { "java/lang/Float", "java/lang/Number", kFloat, kFloatFields },
     { "java/lang/Math", "java/lang/Object", kMath, kMathFields },
     { "java/lang/reflect/Array", "java/lang/Object", kReflectArray, NULL },
     { "java/util/Random", "java/lang/Object", kRandom, NULL },
     { "java/util/concurrent/Executors", "java/lang/Object", kExecutors, NULL },
     { "java/util/concurrent/ExecutorService", "java/lang/Object", kExecutorService, NULL },
+    { "java/util/concurrent/Executor", "java/lang/Object", kExecutor, NULL },
     { "java/util/concurrent/Future", "java/lang/Object", kFuture, NULL },
     { "java/util/concurrent/Callable", "java/lang/Object", kCallable, NULL },
     { "java/util/concurrent/CountDownLatch", "java/lang/Object", kCountDownLatch, NULL },
@@ -25770,7 +27136,7 @@ static const ApakJClassDef kBase[] = {
     { "android/os/Looper", "java/lang/Object", kLooper, NULL },
     { "android/os/Message", "java/lang/Object", kMessage, NULL },
     { "android/os/HandlerThread", "java/lang/Thread", kHandlerThread, NULL },
-    { "java/lang/Double", "java/lang/Number", kDouble, kValueD },
+    { "java/lang/Double", "java/lang/Number", kDouble, kDoubleFields },
     { "java/lang/Thread", "java/lang/Object", kThread, NULL },
     { "java/lang/StringBuilder", "java/lang/Object", kStringBuilder, NULL },
     { "java/lang/StringBuffer", "java/lang/Object", kStringBuffer, NULL },
@@ -25808,7 +27174,7 @@ static const ApakJClassDef kBase[] = {
     { "java/io/InputStreamReader", "java/io/Reader", kInputStreamReader, NULL },
     { "java/io/OutputStreamWriter", "java/io/Writer", kOutputStreamWriter, NULL },
     { "java/io/PrintWriter", "java/io/Writer", kPrintWriter, NULL },
-    { "java/lang/Character", "java/lang/Object", kCharacter, kValueC },
+    { "java/lang/Character", "java/lang/Object", kCharacter, kCharacterFields },
     { "java/util/Arrays", "java/lang/Object", kArrays, NULL },
     { "java/util/Objects", "java/lang/Object", kObjects, NULL },
     { "java/util/Collections", "java/lang/Object", kCollections, kCollectionsFields },
@@ -25895,10 +27261,10 @@ static const ApakJClassDef kBase[] = {
     { "android/widget/Spinner", "android/widget/AbsSpinner", kObject, NULL },
     { "android/widget/AbsSpinner", "android/widget/AdapterView", kObject, NULL },
     { "android/widget/SeekBar", "android/widget/ProgressBar", kObject, NULL },
-    { "android/widget/RatingBar", "android/widget/AbsSeekBar", kObject, NULL },
+    { "android/widget/RatingBar", "android/widget/AbsSeekBar", kRatingBar, NULL },
     { "android/widget/AbsSeekBar", "android/widget/ProgressBar", kObject, NULL },
     { "android/widget/CompoundButton", "android/widget/Button", kObject, NULL },
-    { "android/widget/CheckBox", "android/widget/CompoundButton", kObject, NULL },
+    { "android/widget/CheckBox", "android/widget/CompoundButton", kCheckBox, NULL },
     { "android/widget/RadioButton", "android/widget/CompoundButton", kObject, NULL },
     { "android/widget/ToggleButton", "android/widget/CompoundButton", kObject, NULL },
     { "android/widget/Switch", "android/widget/CompoundButton", kObject, NULL },
@@ -25987,9 +27353,11 @@ static const ApakJClassDef kBase[] = {
     { "android/animation/AnimatorSet", "android/animation/Animator", kObject, NULL },
     { "android/graphics/PorterDuff", "java/lang/Object", kObject, NULL },
     { "android/graphics/PorterDuff$Mode", "java/lang/Enum", kObject, NULL },
-    { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, kBitmapConfigFields },
     { "android/graphics/Paint$Style", "java/lang/Enum", kObject, kPaintStyleFields },
     { "android/graphics/Paint$Align", "java/lang/Enum", kObject, kPaintAlignFields },
+    { "android/graphics/Paint$Cap", "java/lang/Enum", kObject, kPaintCapFields },
+    { "android/graphics/Paint$Join", "java/lang/Enum", kObject, kPaintJoinFields },
     { "android/graphics/Path$Direction", "java/lang/Enum", kObject, NULL },
     { "android/graphics/Region$Op", "java/lang/Enum", kObject, NULL },
     { "android/graphics/Matrix$ScaleToFit", "java/lang/Enum", kObject, NULL },
@@ -26051,6 +27419,21 @@ static const ApakJClassDef kBase[] = {
     { "android/view/View$OnTouchListener", "java/lang/Object", kObject, NULL },
     { "android/view/ViewGroup$LayoutParams", "java/lang/Object", kObject, NULL },
     { "android/view/ViewGroup$MarginLayoutParams", "android/view/ViewGroup$LayoutParams", kObject, NULL },
+    { "android/view/ViewOutlineProvider", "java/lang/Object", kObject, kViewOutlineProviderFields },
+    { "android/view/VelocityTracker", "java/lang/Object", kVelocityTracker, NULL },
+    { "android/util/SparseArray", "java/lang/Object", kSparseArray, NULL },
+    { "android/graphics/drawable/VectorDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
+    { "androidx/appcompat/graphics/drawable/DrawerArrowDrawable", "android/graphics/drawable/Drawable",
+      kObject, NULL },
+    { "com/google/android/material/shape/MaterialShapeDrawable", "android/graphics/drawable/Drawable",
+      kObject, NULL },
+    { "java/util/Timer", "java/lang/Object", kTimer, NULL },
+    { "boolean", "java/lang/Object", kObject, NULL }, { "byte", "java/lang/Object", kObject, NULL },
+    { "char", "java/lang/Object", kObject, NULL }, { "short", "java/lang/Object", kObject, NULL },
+    { "int", "java/lang/Object", kObject, NULL }, { "long", "java/lang/Object", kObject, NULL },
+    { "float", "java/lang/Object", kObject, NULL }, { "double", "java/lang/Object", kObject, NULL },
+    { "void", "java/lang/Object", kObject, NULL },
+    { "java/util/BitSet", "java/lang/Object", kBitSet, NULL },
     { "android/widget/LinearLayout$LayoutParams", "android/view/ViewGroup$MarginLayoutParams", kLinearLayoutParams, kLinearLayoutParamsFields },
     { "android/widget/FrameLayout$LayoutParams", "android/view/ViewGroup$MarginLayoutParams", kObject, NULL },
     { "android/widget/RelativeLayout$LayoutParams", "android/view/ViewGroup$MarginLayoutParams", kObject, NULL },
@@ -26060,7 +27443,7 @@ static const ApakJClassDef kBase[] = {
     { "android/app/Activity", "android/content/ContextThemeWrapper", kObject, NULL },
     { "android/app/ActionBar", "java/lang/Object", kActionBar, NULL },
     { "android/app/Application", "android/content/Context", kObject, NULL },
-    { "android/app/Service", "android/content/ContextWrapper", kObject, NULL },
+    { "android/app/Service", "android/content/ContextWrapper", kService, NULL },
     { "android/content/Intent", "java/lang/Object", kObject, NULL },
     { "android/content/ComponentName", "java/lang/Object", kComponentName, NULL },
     { "android/os/Bundle", "java/lang/Object", kObject, NULL },
@@ -26074,7 +27457,8 @@ static const ApakJClassDef kBase[] = {
     { "android/content/SharedPreferences", "java/lang/Object", kObject, NULL },
     { "android/content/SharedPreferences$Editor", "java/lang/Object", kObject, NULL },
     { "android/content/SharedPreferences$OnSharedPreferenceChangeListener", "java/lang/Object", kObject, NULL },
-    { "android/app/Notification", "java/lang/Object", kObject, NULL },
+    { "android/app/Notification", "java/lang/Object", kObject, kNotificationFields },
+    { "android/app/PendingIntent", "java/lang/Object", kPendingIntent, NULL },
     { "android/app/NotificationManager", "java/lang/Object", kObject, NULL },
     { "android/app/AlarmManager", "java/lang/Object", kObject, NULL },
     { "android/app/DownloadManager", "java/lang/Object", kObject, NULL },
@@ -26124,7 +27508,7 @@ static const ApakJClassDef kBase[] = {
     { "android/graphics/LightingColorFilter", "android/graphics/ColorFilter", kObject, NULL },
     { "android/graphics/PorterDuffColorFilter", "android/graphics/ColorFilter", kObject, NULL },
     { "android/graphics/Typeface", "java/lang/Object", kObject, NULL },
-    { "android/graphics/drawable/Drawable", "java/lang/Object", kObject, NULL },
+    { "android/graphics/drawable/Drawable", "java/lang/Object", kDrawable, NULL },
     { "android/graphics/drawable/BitmapDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
     { "android/graphics/drawable/ColorDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
     { "android/graphics/drawable/ShapeDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
@@ -26148,7 +27532,7 @@ static const ApakJClassDef kBase[] = {
     { "android/widget/ImageView", "android/view/View", kObject, NULL },
     { "android/widget/ProgressBar", "android/view/View", kObject, NULL },
     { "android/widget/SeekBar", "android/widget/ProgressBar", kObject, NULL },
-    { "android/widget/LinearLayout", "android/view/ViewGroup", kObject, NULL },
+    { "android/widget/LinearLayout", "android/view/ViewGroup", kLinearLayout, NULL },
     { "android/widget/FrameLayout", "android/view/ViewGroup", kObject, NULL },
     { "android/widget/RelativeLayout", "android/view/ViewGroup", kObject, NULL },
     { "android/widget/ConstraintLayout", "android/view/ViewGroup", kObject, NULL },
@@ -26158,11 +27542,11 @@ static const ApakJClassDef kBase[] = {
     { "android/widget/GridView", "android/widget/AbsListView", kObject, NULL },
     { "android/widget/Spinner", "android/widget/AbsSpinner", kObject, NULL },
     { "android/widget/EditText", "android/widget/TextView", kObject, NULL },
-    { "android/widget/CheckBox", "android/widget/CompoundButton", kObject, NULL },
+    { "android/widget/CheckBox", "android/widget/CompoundButton", kCheckBox, NULL },
     { "android/widget/RadioButton", "android/widget/CompoundButton", kObject, NULL },
     { "android/widget/Switch", "android/widget/CompoundButton", kObject, NULL },
     { "android/widget/ToggleButton", "android/widget/CompoundButton", kObject, NULL },
-    { "android/widget/RatingBar", "android/widget/AbsSeekBar", kObject, NULL },
+    { "android/widget/RatingBar", "android/widget/AbsSeekBar", kRatingBar, NULL },
     { "android/widget/DatePicker", "android/widget/FrameLayout", kObject, NULL },
     { "android/widget/TimePicker", "android/widget/FrameLayout", kObject, NULL },
     { "android/widget/NumberPicker", "android/widget/LinearLayout", kObject, NULL },
@@ -26190,7 +27574,7 @@ static const ApakJClassDef kBase[] = {
     { "android/app/ProgressDialog", "android/app/AlertDialog", kProgressDialog, NULL },
     { "android/app/Activity", "android/content/ContextThemeWrapper", kObject, NULL },
     { "android/app/Application", "android/content/Context", kObject, NULL },
-    { "android/app/Service", "android/content/ContextWrapper", kObject, NULL },
+    { "android/app/Service", "android/content/ContextWrapper", kService, NULL },
     { "android/app/IntentService", "android/app/Service", kObject, NULL },
     { "android/app/JobIntentService", "android/app/Service", kObject, NULL },
     { "android/content/BroadcastReceiver", "java/lang/Object", kObject, NULL },
@@ -26429,14 +27813,16 @@ static const ApakJClassDef kBase[] = {
     { "android/opengl/GLES30", "java/lang/Object", kObject, NULL },
     { "android/opengl/GLES31", "java/lang/Object", kObject, NULL },
     { "android/opengl/GLES32", "java/lang/Object", kObject, NULL },
-    { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, kBitmapConfigFields },
     { "android/graphics/Paint$Style", "java/lang/Enum", kObject, kPaintStyleFields },
     { "android/graphics/Paint$Align", "java/lang/Enum", kObject, kPaintAlignFields },
+    { "android/graphics/Paint$Cap", "java/lang/Enum", kObject, kPaintCapFields },
+    { "android/graphics/Paint$Join", "java/lang/Enum", kObject, kPaintJoinFields },
     { "android/graphics/PorterDuff$Mode", "java/lang/Enum", kObject, NULL },
     { "android/graphics/Region$Op", "java/lang/Enum", kObject, NULL },
     { "android/graphics/Matrix$ScaleToFit", "java/lang/Enum", kObject, NULL },
     { "android/graphics/Shader$TileMode", "java/lang/Enum", kObject, NULL },
-    { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, kBitmapConfigFields },
     { "android/view/View$MeasureSpec", "java/lang/Object", kMeasureSpec, NULL },
     { "android/view/ViewGroup$LayoutParams", "java/lang/Object", kObject, NULL },
     { "android/view/ViewGroup$MarginLayoutParams", "android/view/ViewGroup$LayoutParams", kObject, NULL },
@@ -26655,7 +28041,7 @@ static const ApakJClassDef kBase[] = {
     { "androidx/appcompat/widget/SwitchCompat", "android/widget/Switch", kObject, NULL },
     { "androidx/appcompat/widget/Toolbar", "android/view/ViewGroup", kObject, NULL },
     { "androidx/appcompat/widget/SearchView", "android/widget/LinearLayout", kObject, NULL },
-    { "androidx/drawerlayout/widget/DrawerLayout", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/drawerlayout/widget/DrawerLayout", "android/view/ViewGroup", kDrawerLayout, NULL },
     { "androidx/swiperefreshlayout/widget/SwipeRefreshLayout", "android/view/ViewGroup", kObject, NULL },
     { "androidx/coordinatorlayout/widget/CoordinatorLayout", "android/view/ViewGroup", kObject, NULL },
     { "androidx/constraintlayout/widget/ConstraintLayout", "android/view/ViewGroup", kObject, NULL },
@@ -26687,8 +28073,8 @@ static const ApakJClassDef kBase[] = {
     { "android/transition/Explode", "android/transition/Visibility", kObject, NULL },
     { "android/transition/AutoTransition", "android/transition/TransitionSet", kObject, NULL },
     { "android/animation/LayoutTransition", "java/lang/Object", kObject, NULL },
-    { "android/animation/StateListAnimator", "java/lang/Object", kObject, NULL },
-    { "android/animation/AnimatorInflater", "java/lang/Object", kObject, NULL },
+    { "android/animation/StateListAnimator", "java/lang/Object", kStateListAnimator, NULL },
+    { "android/animation/AnimatorInflater", "java/lang/Object", kAnimatorInflater, NULL },
     { "android/animation/PropertyValuesHolder", "java/lang/Object", kObject, NULL },
     { "android/animation/Keyframe", "java/lang/Object", kObject, NULL },
     { "android/animation/TypeEvaluator", "java/lang/Object", kObject, NULL },
@@ -26712,7 +28098,7 @@ static const ApakJClassDef kBase[] = {
     { "android/view/animation/ScaleAnimation", "android/view/animation/Animation", kObject, NULL },
     { "android/view/animation/TranslateAnimation", "android/view/animation/Animation", kObject, NULL },
     { "android/view/animation/RotateAnimation", "android/view/animation/Animation", kObject, NULL },
-    { "android/graphics/drawable/Drawable", "java/lang/Object", kObject, NULL },
+    { "android/graphics/drawable/Drawable", "java/lang/Object", kDrawable, NULL },
     { "android/graphics/drawable/BitmapDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
     { "android/graphics/drawable/ColorDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
     { "android/graphics/drawable/ShapeDrawable", "android/graphics/drawable/Drawable", kObject, NULL },
@@ -26757,16 +28143,18 @@ static const ApakJClassDef kBase[] = {
     { "android/graphics/Color", "java/lang/Object", kObject, NULL },
     { "android/graphics/Paint$FontMetrics", "java/lang/Object", kObject, NULL },
     { "android/graphics/Paint$FontMetricsInt", "java/lang/Object", kObject, NULL },
-    { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, kBitmapConfigFields },
     { "android/graphics/Paint$Style", "java/lang/Enum", kObject, kPaintStyleFields },
     { "android/graphics/Paint$Align", "java/lang/Enum", kObject, kPaintAlignFields },
+    { "android/graphics/Paint$Cap", "java/lang/Enum", kObject, kPaintCapFields },
+    { "android/graphics/Paint$Join", "java/lang/Enum", kObject, kPaintJoinFields },
     { "android/graphics/Paint$Cap", "java/lang/Enum", kObject, NULL },
     { "android/graphics/Paint$Join", "java/lang/Enum", kObject, NULL },
     { "android/graphics/PorterDuff$Mode", "java/lang/Enum", kObject, NULL },
     { "android/graphics/Region$Op", "java/lang/Enum", kObject, NULL },
     { "android/graphics/Matrix$ScaleToFit", "java/lang/Enum", kObject, NULL },
     { "android/graphics/Shader$TileMode", "java/lang/Enum", kObject, NULL },
-    { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, kBitmapConfigFields },
     { "android/view/ViewConfiguration", "java/lang/Object", kViewConfiguration, NULL },
     { "android/view/WindowInsets", "java/lang/Object", kWindowInsets, kWindowInsetsFields },
     { "android/graphics/Insets", "java/lang/Object", kInsets, kInsetsFields },
@@ -26788,7 +28176,7 @@ static const ApakJClassDef kBase[] = {
     { "android/widget/Button", "android/widget/TextView", kObject, NULL },
     { "android/widget/ImageView", "android/view/View", kObject, NULL },
     { "android/widget/ProgressBar", "android/view/View", kObject, NULL },
-    { "android/widget/LinearLayout", "android/view/ViewGroup", kObject, NULL },
+    { "android/widget/LinearLayout", "android/view/ViewGroup", kLinearLayout, NULL },
     { "android/widget/FrameLayout", "android/view/ViewGroup", kObject, NULL },
     { "android/widget/RelativeLayout", "android/view/ViewGroup", kObject, NULL },
     { "android/widget/ScrollView", "android/widget/FrameLayout", kObject, NULL },
@@ -26797,11 +28185,11 @@ static const ApakJClassDef kBase[] = {
     { "android/widget/GridView", "android/widget/AbsListView", kObject, NULL },
     { "android/widget/Spinner", "android/widget/AbsSpinner", kObject, NULL },
     { "android/widget/EditText", "android/widget/TextView", kObject, NULL },
-    { "android/widget/CheckBox", "android/widget/CompoundButton", kObject, NULL },
+    { "android/widget/CheckBox", "android/widget/CompoundButton", kCheckBox, NULL },
     { "android/widget/RadioButton", "android/widget/CompoundButton", kObject, NULL },
     { "android/widget/Switch", "android/widget/CompoundButton", kObject, NULL },
     { "android/widget/ToggleButton", "android/widget/CompoundButton", kObject, NULL },
-    { "android/widget/RatingBar", "android/widget/AbsSeekBar", kObject, NULL },
+    { "android/widget/RatingBar", "android/widget/AbsSeekBar", kRatingBar, NULL },
     { "android/widget/DatePicker", "android/widget/FrameLayout", kObject, NULL },
     { "android/widget/TimePicker", "android/widget/FrameLayout", kObject, NULL },
     { "android/widget/NumberPicker", "android/widget/LinearLayout", kObject, NULL },
@@ -26908,7 +28296,7 @@ static const ApakJClassDef kBase[] = {
     { "android/os/Bundle", "java/lang/Object", kObject, NULL },
     { "android/app/Activity", "android/content/ContextThemeWrapper", kObject, NULL },
     { "android/app/Application", "android/content/Context", kObject, NULL },
-    { "android/app/Service", "android/content/ContextWrapper", kObject, NULL },
+    { "android/app/Service", "android/content/ContextWrapper", kService, NULL },
     { "android/app/ActivityManager", "java/lang/Object", kObject, NULL },
     { "android/content/Context", "java/lang/Object", kObject, NULL },
     { "android/content/ContextWrapper", "android/content/Context", kObject, NULL },
@@ -26939,7 +28327,7 @@ static const ApakJClassDef kBase[] = {
     { "android/content/pm/ApplicationInfo", "java/lang/Object", kObject, NULL },
     { "android/content/pm/ActivityInfo", "java/lang/Object", kObject, kActivityInfoFields },
     { "android/content/pm/ResolveInfo", "java/lang/Object", kObject, NULL },
-    { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, NULL },
+    { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, kBitmapConfigFields },
     { "android/graphics/PorterDuff$Mode", "java/lang/Enum", kObject, NULL },
     { "android/view/View", "java/lang/Object", kObject, NULL },
     { "android/view/ViewGroup", "android/view/View", kObject, NULL },
@@ -27011,7 +28399,7 @@ static const ApakJClassDef kBase[] = {
     { "android/graphics/Matrix", "java/lang/Object", kObject, NULL },
     { "android/graphics/Path", "java/lang/Object", kObject, NULL },
     { "android/graphics/Typeface", "java/lang/Object", kObject, NULL },
-    { "android/graphics/drawable/Drawable", "java/lang/Object", kObject, NULL },
+    { "android/graphics/drawable/Drawable", "java/lang/Object", kDrawable, NULL },
     { "android/content/Context", "java/lang/Object", kObject, NULL },
     { "android/content/Intent", "java/lang/Object", kObject, NULL },
     { "android/content/ComponentName", "java/lang/Object", kComponentName, NULL },
@@ -27030,10 +28418,10 @@ static const ApakJClassDef kBase[] = {
     { "android/widget/EditText", "android/widget/TextView", kObject, NULL },
     { "android/widget/ImageView", "android/view/View", kObject, NULL },
     { "android/widget/ProgressBar", "android/view/View", kObject, NULL },
-    { "android/widget/CheckBox", "android/widget/CompoundButton", kObject, NULL },
+    { "android/widget/CheckBox", "android/widget/CompoundButton", kCheckBox, NULL },
     { "android/widget/CompoundButton", "android/widget/Button", kObject, NULL },
     { "android/widget/ScrollView", "android/view/ViewGroup", kObject, NULL },
-    { "android/widget/LinearLayout", "android/view/ViewGroup", kObject, NULL },
+    { "android/widget/LinearLayout", "android/view/ViewGroup", kLinearLayout, NULL },
     { "android/widget/FrameLayout", "android/view/ViewGroup", kObject, NULL },
     { "android/widget/RelativeLayout", "android/view/ViewGroup", kObject, NULL },
     { "java/nio/DirectByteBuffer", "java/nio/ByteBuffer", NULL, NULL },
@@ -27389,6 +28777,25 @@ static void defineTruncateAts(void) {
         apak_jniStaticSet("android/text/TextUtils$TruncateAt", names[i], v);
     }
 }
+/* The nine primitive TYPE constants: Integer.TYPE is int.class, and its name is
+ * what reflection answers, so Array.newInstance(Boolean.TYPE, n, n) makes a
+ * boolean[n][n] and the app's own cast of it succeeds. */
+static void definePrimitiveTypes(void) {
+    static const char *const prims[9] = {"boolean", "byte", "char", "short", "int",
+                                         "long", "float", "double", "void"};
+    static const char *const owners[9] = {"java/lang/Boolean", "java/lang/Byte", "java/lang/Character",
+                                          "java/lang/Short", "java/lang/Integer", "java/lang/Long",
+                                          "java/lang/Float", "java/lang/Double", "java/lang/Void"};
+    int i;
+    for (i = 0; i < 9; i++) {
+        ApakJClass *k = apak_jniFindClass(prims[i]);
+        ApakJValue v;
+        if (!k) continue;
+        memset(&v, 0, sizeof v);
+        v.l = (ApakJObject *)k;
+        apak_jniStaticSet(owners[i], "TYPE", v);
+    }
+}
 static void definePaintStyles(void) {
     g_paintStyleFill = apak_jniNewInstance("android/graphics/Paint$Style");
     g_paintStyleStroke = apak_jniNewInstance("android/graphics/Paint$Style");
@@ -27404,6 +28811,30 @@ static void definePaintStyles(void) {
     v.l = g_paintAlignLeft; apak_jniStaticSet("android/graphics/Paint$Align", "LEFT", v);
     v.l = g_paintAlignCenter; apak_jniStaticSet("android/graphics/Paint$Align", "CENTER", v);
     v.l = g_paintAlignRight; apak_jniStaticSet("android/graphics/Paint$Align", "RIGHT", v);
+    /* Paint.Cap and Paint.Join, the same way: three singletons each. */
+    {
+        static const char *const caps[3] = {"BUTT", "ROUND", "SQUARE"};
+        static const char *const joins[3] = {"MITER", "ROUND", "BEVEL"};
+        int i;
+        for (i = 0; i < 3; i++) {
+            const char *names[2] = {caps[i], joins[i]};
+            const char *classes[2] = {"android/graphics/Paint$Cap", "android/graphics/Paint$Join"};
+            int k;
+            for (k = 0; k < 2; k++) {
+                ApakJValue a[2], r;
+                ApakJObject *c = apak_jniNewInstance(classes[k]);
+                if (!c) continue;
+                memset(a, 0, sizeof a);
+                memset(&r, 0, sizeof r);
+                a[0].l = apak_jniNewString(names[k]);
+                a[1].i = i;
+                apak_jniCallMethod(apak_jniMainEnv(), c, "<init>", "(Ljava/lang/String;I)V", a, &r);
+                v.j = 0;
+                v.l = c;
+                apak_jniStaticSet(classes[k], names[k], v);
+            }
+        }
+    }
 }
 /* ImageView.ScaleType's eight constants exist as soon as the class does, the
  * way a loaded enum's do: an app reads one with a field read before it ever
@@ -28276,6 +29707,22 @@ static const ApakJMethodDef kNotificationBuilderLate[] = {
     M("setRemoteInputHistory", "([Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;", notifBuilder_self),
     M("addExtras", "(Landroid/os/Bundle;)Landroid/app/Notification$Builder;", notifBuilder_self),
     M("setExtras", "(Landroid/os/Bundle;)Landroid/app/Notification$Builder;", notifBuilder_self),
+    M("setTicker", "(Ljava/lang/CharSequence;Landroid/widget/RemoteViews;)Landroid/app/Notification$Builder;",
+      notifBuilder_self),
+    M("setContentInfo", "(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;", notifBuilder_self),
+    M("setLargeIcon", "(Landroid/graphics/drawable/Icon;)Landroid/app/Notification$Builder;", notifBuilder_self),
+    M("setSortKey", "(Ljava/lang/String;)Landroid/app/Notification$Builder;", notifBuilder_self),
+    M("setPublicVersion", "(Landroid/app/Notification;)Landroid/app/Notification$Builder;", notifBuilder_self),
+    M("setSound", "(Landroid/net/Uri;Landroid/media/AudioAttributes;)Landroid/app/Notification$Builder;",
+      notifBuilder_self),
+    M("setSettingsText", "(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;", notifBuilder_self),
+    M("setShortcutId", "(Ljava/lang/String;)Landroid/app/Notification$Builder;", notifBuilder_self),
+    M("setGroupAlertBehavior", "(I)Landroid/app/Notification$Builder;", notifBuilder_self),
+    M("setAllowSystemGeneratedContextualActions", "(Z)Landroid/app/Notification$Builder;",
+      notifBuilder_self),
+    M("setBubbleMetadata", "(Landroid/app/Notification$BubbleMetadata;)Landroid/app/Notification$Builder;",
+      notifBuilder_self),
+    M("setForegroundServiceBehavior", "(I)Landroid/app/Notification$Builder;", notifBuilder_self),
     M("build", "()Landroid/app/Notification;", notifBuilder_build), END,
 };
 static const ApakJMethodDef kNotificationManagerLate[] = {
@@ -29360,7 +30807,7 @@ static const ApakJClassDef kLate[] = {
     { "android/os/HandlerThread", "java/lang/Thread", kHandlerThreadLate, NULL },
     { "android/app/job/JobParameters", "java/lang/Object", kJobParametersLate, NULL },
     { "android/app/job/JobWorkItem", "java/lang/Object", kJobWorkItemLate, NULL },
-    { "android/os/AsyncTask", "java/lang/Object", kAsyncTaskLate, NULL },
+    { "android/os/AsyncTask", "java/lang/Object", kAsyncTaskLate, kAsyncTaskFields },
     { "android/os/AsyncTask$Status", "java/lang/Enum", kAsyncStatusLate, NULL },
     { "android/content/Intent", "java/lang/Object", kIntentLate, NULL },
     { "android/util/Pair", "java/lang/Object", kPairLate, kPairFields },
@@ -29607,6 +31054,24 @@ static const ApakJIfaceDef kXmlIfaces[] = {
     { NULL, NULL },
 };
 
+/* ViewOutlineProvider's two constants. A view's outline provider starts as
+ * BACKGROUND and BOUNDS describes the view's own rectangle, so both are real
+ * objects: getOutlineProvider() answers one, and an app that compares a view's
+ * provider against the constant gets the same object back. */
+static ApakJObject *g_outlineBackground;
+static ApakJObject *g_outlineBounds;
+static void defineOutlineProviders(void) {
+    ApakJValue v;
+    g_outlineBackground = apak_jniNewInstance("android/view/ViewOutlineProvider");
+    g_outlineBounds = apak_jniNewInstance("android/view/ViewOutlineProvider");
+    if (!g_outlineBackground || !g_outlineBounds) return;
+    memset(&v, 0, sizeof v);
+    v.l = g_outlineBackground;
+    apak_jniStaticSet("android/view/ViewOutlineProvider", "BACKGROUND", v);
+    v.l = g_outlineBounds;
+    apak_jniStaticSet("android/view/ViewOutlineProvider", "BOUNDS", v);
+}
+
 void apak_jniDefineBase(void) {
     apak_jniDefineAll(kBase);
     apak_jniDefineAll(kLate);
@@ -29619,11 +31084,15 @@ void apak_jniDefineBase(void) {
     apak_jniDefineAll(kXmlClasses);
     apak_jniDefineBaseIfaces(kXmlIfaces);
     definePaintStyles();
+    definePrimitiveTypes();
+    defineBitmapConfigs();
+    defineExecutors();
     defineTruncateAts();
     defineScaleTypes();
     definePathFillTypes();
     defineBuild();
     definePorterDuff();
+    defineOutlineProviders();
     defineTypedValue();
     defineServices();
     defineMath();

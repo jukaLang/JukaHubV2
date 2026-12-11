@@ -223,7 +223,7 @@ firmware reports button positions the Xbox way. JukaHub turns both pairs back
 where every press enters the app, so the button printed X does what every X
 hint says, and the same for A, B and Y; the phone remote, control profiles and
 JukaLand follow the same rule, and the Controller test lights the letter you
-pressed. **Settings → Games & emulators** has the two switches, **Swap A and
+pressed. **Settings → Controls** has the two switches, **Swap A and
 B** and **Swap X and Y**: both are on by default on the handheld and off on
 Windows; turn one off for a pad that already reports that pair the way it is
 printed. If you remapped X and Y in Accessibility to work around the old
@@ -997,7 +997,7 @@ Recent games side by side, each with a screenshot of where you left it (its save
 
 **Settings → Controls → Hold Menu in a game → Game switcher** makes holding
 Menu for 0.7 s in a game (then letting go) quit it the way the in-game menu's
-row does and open the switcher. **Settings → Power & battery → Start in →
+row does and open the switcher. **Settings → General → Start in →
 Game switcher** opens it when the handheld is switched on.
 
 | Button | Action |
@@ -1592,7 +1592,8 @@ handle, roles and last message.
 Open link, Play…), then **Copy**, **Translate**, **Ask Juka**, **Save** and
 **Delete**. **Translate** asks JukaHub's AI for the message in JukaHub's own
 language — the AI provider chosen in Settings → General with its key (Groq,
-OpenAI, Claude, Google Gemini, Qwen, OpenRouter, DeepSeek or Mistral), the built-in offline
+OpenAI, Claude, Google Gemini, Qwen, OpenRouter, DeepSeek, Mistral or
+Perchance), the built-in offline
 model with Offline answers installed — and shows it in a card over the history
 with **Copy** and **Close**; the D-pad scrolls a long translation.
 
@@ -1611,6 +1612,26 @@ the community conversation; select it and choose **Join Voice** to join from
 another JukaHub. The call stays active when you return to Chat. See
 [Voice](VOICE_CHANNEL.md) for call controls, the free voice server and joining
 from a phone.
+
+### Screen Share in chat
+
+The **Share** chip beside People in the community tab (or **S** on a keyboard)
+starts JukaHub's **Screen Share** if it is off, posts its watch link in the
+conversation, and opens the Screen Share panel so **Sound**, **Games too** and
+the stop switch are in reach. A message with a JukaHub Screen Share link shows
+**Watch** in its actions; a share link drawn as a card says **WATCH**, and a
+click on the link opens the full-screen viewer too. **B** closes the viewer.
+The link is the same secret the Screen Share panel shows: anyone who can read
+the message and reach the network can watch until sharing is turned off or its
+token is replaced (the panel's **Y** replaces it).
+
+This is JukaHub's own Screen Share, not Discord's screenshare. It sends the
+picture over the local network, so it works for another JukaHub or a browser on
+the same Wi-Fi. Discord keeps a screenshare inside its voice channel and does
+not give bots a video stream; only a user-account self-bot can receive one, and
+those break Discord's rules. JukaHub supports bot and OAuth tokens only, so it
+cannot join a Discord screenshare. The message says "same Wi-Fi" for that
+reason.
 
 ### Sending files
 

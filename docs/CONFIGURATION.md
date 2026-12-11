@@ -91,7 +91,7 @@ settings such as `search_query` or `stream_url`.
 | `travelLock` | bool | Settings → Power & battery → **Travel lock** (TrimUI Smart Pro only; default off): the FN switch locks the power button. Turning it on stores the switch's current position as unlocked (`travelLockAt`, bookkeeping: the reading `"0"`/`"1"` that means locked). Locked, a press does not wake the device (each wake but an alarm's goes back to sleep) and a power-on is turned straight back off by the boot hook `<SD>/System/starts/00-jukahub-travel-lock.sh`, which the setting writes and removes (it logs to `travel-lock.log` in the JukaHub folder). Slide the switch back, or delete the hook, to undo. |
 | `sleepPowerOff` | text: whole hours (`"1"`…`"48"`) or minutes with an `m` (`"15m"`, `"30m"`); `"0"` is Off | Settings → Power & battery → **Power off after sleeping**, and Quick Settings → **Auto power off** (handheld only; stops Off, 15 min, 30 min, 1, 2, 4, 6, 8, 12, 24 and 48 h; missing = `"6"`, or `"1"` on a kernel that only light-sleeps; a hand-edited delay over a week is held at a week): after that long asleep the handheld wakes itself on the RTC alarm with the screen off, saves the RetroArch game the sleep was holding (save state + quit through RetroArch's network commands; only RetroArch's exit counts as proof) and powers off. On a charger, or with a game it cannot save that way (a standalone emulator, a port, network commands off, the in-game menu open), it goes back to sleep instead. Time asleep is the longer of BOOTTIME's and the RTC's count (a kernel that leaves the suspend out of BOOTTIME no longer hides the sleep). A NextUI pak game sleeping in minarch gets the same deadline: when minarch saves the game for its sleep (NextUI's `auto_resume.txt` naming the running game, written with its slot-9 state) the RTC alarm is set for the delay, and a wake on that alarm (no power press, no JukaHub alarm due) powers the device off, on a charger too; the marker the wake removed is put back so the next power-on resumes the game. A core without save states, or a marker JukaHub did not see before the suspend, gets no deadline. In Quick Settings, A turns it Off or back on at the last delay (kept in the bookkeeping key `sleepPowerOffLast`) and Left/Right step it. Needs an RTC wake alarm; the row says when there is none |
 | `resumeAtPowerOn` | bool | Settings → Power & battery → **Resume game at power on** (default on): the game that power off saved starts again at the next power-on, boot animation skipped, back at its state through RetroArch's auto-load (needs `savestateResume`). Hold **B** at power-on to skip. The one-shot marker `data/resume-at-power-on.json` is deleted as soon as it is read |
-| `startIn` | `"home"`/`"switcher"`/`"random"`/`"last"`/`"quickmenu"` | Settings → Power & battery → **Start in** (default `"home"`): where JukaHub opens on the first start of a boot (the power-on with autostart, or the first launch from the stock menu; never a relaunch in the same boot, the first-run tour or a screenshot session) — the game switcher, a random game from the whole library, the last game played (resumed in the emulator it last ran in), or the [Quick menu](QUICK_MENU.md). A game that `resumeAtPowerOn` starts comes first. Hold **B** (Esc on a keyboard) as Home comes up to stay on Home. With the game switcher off, `"switcher"` stays on Home |
+| `startIn` | `"home"`/`"switcher"`/`"random"`/`"last"`/`"quickmenu"` | Settings → General → **Start in** (default `"home"`): where JukaHub opens on the first start of a boot (the power-on with autostart, or the first launch from the stock menu; never a relaunch in the same boot, the first-run tour or a screenshot session) — the game switcher, a random game from the whole library, the last game played (resumed in the emulator it last ran in), or the [Quick menu](QUICK_MENU.md). A game that `resumeAtPowerOn` starts comes first. Hold **B** (Esc on a keyboard) as Home comes up to stay on Home. With the game switcher off, `"switcher"` stays on Home |
 | `saveFlushSeconds` | number | Seconds between RetroArch's writes of a changed in-game (battery) save during games started from JukaHub (default `10`, at most `3600`; `0` leaves RetroArch's own setting alone). Sets `autosave_interval` for that launch only, and only when your own `retroarch.cfg` value is missing or 0; your value comes back when the game ends. RetroArch writes only when the save changed. See [Pick up and play](PICK_UP_AND_PLAY.md#your-progress-is-safe) |
 | `powerKeyMusic` | `"screen-off"`/`"sleep"` | Settings → Power & battery → **Power button while music plays** (handheld only; default `"screen-off"`): with music playing and no game, the power button only turns the screen off and the music keeps playing ([MUSIC_PLAYER.md](MUSIC_PLAYER.md#screen-off)); `"sleep"` sleeps and pauses it |
 | `powerOffConfirm` | bool | Settings → Power & battery → **Ask before power off** (handheld only; default `true`). `false`: the Power quick tile on Home and holding the power button on a JukaHub screen power off at once instead of opening the power card (a running RetroArch game is still saved first, and the clean teardown still runs). The card itself — Home's power pill, Quick Settings → **Power**, the power button's Exit-card mode, the lock screen's power menu — stays as it is: it is where Sleep, Restart and Exit are chosen. Holding the key does nothing different while a game owns the screen |
@@ -111,8 +111,8 @@ settings such as `search_query` or `stream_url`.
 | `a11y_audio_channels` | `"stereo"`/`"mono"`/`"mono-left"`/`"mono-right"` | Accessibility → **Audio channels** (default `stereo`): mono left/right = one ear on headphones, Bluetooth or a USB DAC (Mono on the speaker). Video and music at once, games from their next launch (an ALSA `route` downmix). Replaces `a11y_mono_audio`, which is still written beside it; an old `a11y_mono_audio: true` reads as `mono` |
 | `cardTidyAtStart` | bool | Settings → About → **Tidy the card at start** (handheld only; default on): once per boot, after the first frame, removes AppleDouble `._` files (with the AppleDouble header, ≤ 64 KB), `.DS_Store`, `Thumbs.db` and `desktop.ini` from Roms, Music, Audiobooks, Videos, Pictures, Screenshots, Saves, BIOS and Overlays, and `.Trashes`, `.Spotlight-V100`, `.fseventsd`, `.TemporaryItems` at the card's top. Never System Volume Information; skipped on a read-only card |
 | `gameControls.leftStick`, `gameControls.<console>.leftStick` | `"auto"`/`"on"`/`"off"`/`"own"` | Settings → Controls → **Left stick as D-pad** (handhelds with sticks): for all consoles (default `auto`: on for consoles whose pads had no stick, off for N64, PSP, Dreamcast, PS2, GameCube and Wii; PlayStation follows the pad type) or one console (unset follows the all-consoles choice). Written per launch as `input_player1_analog_dpad_mode` and put back after |
-| `clock12`, `dateFormat` | bool, `""`/`"dmy"`/`"mdy"`/`"ymd"`/`"dots"` | Settings → Date & time: the 12-hour clock, and the order dates are written in (`9 Nov 2026`, `Nov 9, 2026`, `2026-11-09`, `09.11.2026`); empty follows the country your connection is in |
-| `netTimeSync` | bool | Settings → Date & time → **Set time automatically** (on by default; shown only where JukaHub may set the clock — the handheld, running as root): SNTP when Wi-Fi connects and hourly (after a failure: again in 1, 2, 5, 10, 30 minutes until one works), the HTTPS date as a fallback; a correction of more than 10 minutes is made only when the HTTPS date confirms it. On Windows, macOS and Linux PCs JukaHub never asks a time server by itself; there the row shows the system's own switch (read from the Windows Time service on Windows) and opens the system's date & time page. **Set date & time** sets the clock by hand on the handheld (and turns this switch off, so the next sync does not undo it); elsewhere it opens the system's page. The time zone chosen on the device is not a config key: it lives in `jukatimezone` next to the binary, which `launch.sh` exports as `TZ` (programs JukaHub starts get a newly chosen zone after JukaHub restarts) |
+| `clock12`, `dateFormat` | bool, `""`/`"dmy"`/`"mdy"`/`"ymd"`/`"dots"` | Settings → General → Date & time: the 12-hour clock, and the order dates are written in (`9 Nov 2026`, `Nov 9, 2026`, `2026-11-09`, `09.11.2026`); empty follows the country your connection is in |
+| `netTimeSync` | bool | Settings → General → Date & time → **Set time automatically** (on by default; shown only where JukaHub may set the clock — the handheld, running as root): SNTP when Wi-Fi connects and hourly (after a failure: again in 1, 2, 5, 10, 30 minutes until one works), the HTTPS date as a fallback; a correction of more than 10 minutes is made only when the HTTPS date confirms it. On Windows, macOS and Linux PCs JukaHub never asks a time server by itself; there the row shows the system's own switch (read from the Windows Time service on Windows) and opens the system's date & time page. **Set date & time** sets the clock by hand on the handheld (and turns this switch off, so the next sync does not undo it); elsewhere it opens the system's page. The time zone chosen on the device is not a config key: it lives in `jukatimezone` next to the binary, which `launch.sh` exports as `TZ` (programs JukaHub starts get a newly chosen zone after JukaHub restarts) |
 | `liveBuilder`, `liveBuilderLAN` | bool | Settings → Network → **Live Builder**: whether the web builder's receiver starts with JukaHub (default off on the handheld, on on a PC; either way it switches itself off after 30 minutes without use), and whether a PC listens on the network instead of that computer only. `JUKAHUB_LIVE_BUILDER` and `JUKAHUB_LIVE_LAN` win over both, and the older `liveBuilderDisabled: true` still keeps it off; see [SECURITY.md](../SECURITY.md#live-builder-the-web-builders-receiver) |
 | `usbFileTransfer` | bool | Settings → Network → **USB file transfer** (default on, handheld only): a USB cable to a computer opens the SD card there over MTP; off, the cable only charges. See [USB_FILE_TRANSFER.md](USB_FILE_TRANSFER.md) |
 | `usbBrowserLink` | bool | Settings → Network → **Browser over USB** (default on, handheld only, shown while USB file transfer is on): the cable also carries a small network, so the computer's browser opens the Phone Companion page at `http://10.73.73.1`; needs RNDIS, ECM or NCM in the firmware's kernel. Switching it re-connects the port. See [USB_FILE_TRANSFER.md](USB_FILE_TRANSFER.md#open-jukahub-in-your-browser-over-the-cable) |
@@ -125,7 +125,7 @@ settings such as `search_query` or `stream_url`.
 | `coreUpdateMode` | `"off"`/`"notify"`/`"install"` | Settings → Games & emulators → **Emulator updates** (on the handheld the libretro cores, JukaHub's PPSSPP, hakuX, PortMaster's files and the downloaded runtimes; on a PC the emulators JukaHub installed and its RetroArch's cores; default `install`: once a day, while charging or idle — on a PC once JukaHub sits idle, not on a laptop's battery — and never during a game or a video, builds that differ are installed after a check that they can load here, and the replaced one is kept for a one-press roll back; each updater's last check is kept in `emu-autoupdate.json` beside the patch state; a card with no RetroArch at all gets TrimUI's newest one at start unless this is `off` ([PRIVATE_GLIBC](PRIVATE_GLIBC.md#retroarch-on-a-card-without-one)), and the pass keeps it current; on a Smart Pro whose card never had an Xbox launcher, `install` also installs hakuX once, and `data/hakux/auto-install.json` then records that the card had one, so a deleted hakuX is not put back). Written once at start-up with the legacy `emuAutoUpdate` bool beside it (`true` only for `install`), so an older build never installs where this one would not; a stored `emuAutoUpdate` without a mode migrates (explicit off → Off, explicit on → Install automatically). A pick in Settings, on the Core builds page or in an imported settings file also writes `coreUpdateModeChosen: true`; a `"notify"` without it (what earlier builds stored by themselves) becomes `install` once, with a toast |
 | `retroArchGlibc` | `"auto"`/`"always"`/`"off"` | Settings → Games & emulators → **RetroArch's C library** (64-bit TrimUI handhelds): which glibc RetroArch starts on when JukaHub launches a game — `auto` (default, **Automatic**: only a game whose core cannot load on the firmware's glibc 2.33 and can on JukaHub's private glibc 2.39, plus RetroArch's own menu once that runtime is installed; so the core updater installs the newest buildbot nightlies), `always` (**JukaHub's glibc 2.39**: every RetroArch launch), `off` (**Firmware's only**: never; builds that need a newer glibc are refused and put back). The runtime is the one in [`PRIVATE_GLIBC.md`](PRIVATE_GLIBC.md), downloaded the first time a core needs it; RetroArch runs on it inside the game's own mount namespace, the card's RetroArch is not changed, and a RetroArch that fails the start-up probe stays on the firmware's (`data/private-glibc/ra/probe.json`). Games started from the firmware's own menu still use the firmware's glibc |
 | `emuPickAsk` | `"first"`/`"always"`/`"never"` | Settings → Games & emulators → **Ask which emulator**: how often a game whose console has more than one emulator or core (its own launchers, the other scripts its `Emus` folder lists, installed RetroArch cores that play it) asks **Which emulator?** — `first` (default: once per game; A plays and remembers it for that game, Y plays just once), `always` (every launch; Y always uses the one picked), `never` (the one used last, else the recommended one). A game's or console's pin always wins. Settings → Games & emulators → **Get more cores** sits beside it (handheld; which consoles were done is kept in `emu-morecores.json` beside the patch state, not in the config) |
-| `raOfflineAchievements`, `raOfflineWaitWifi` | bool, bool | Settings → RetroAchievements → **Offline achievements** (default on) and **Wait for Wi-Fi before achievement games** (default on). On, a RetroArch game started from JukaHub sends its RetroAchievements requests through a small server JukaHub runs on `127.0.0.1` while games play (`cheevos_custom_host` for that launch only): online it passes them on and keeps what a later offline game needs, offline it answers from that copy and keeps unlocks (Casual only) to send when the internet is back. Hardcore with internet always goes straight to the server. The wait holds an achievement game up to 8 s while Wi-Fi reconnects (right after a wake); Play again starts it at once. The cache, the sign-in and the queue are in `data/ra-offline/`. See [`RETROACHIEVEMENTS.md`](RETROACHIEVEMENTS.md#offline-achievements) |
+| `raOfflineAchievements`, `raOfflineWaitWifi` | bool, bool | Settings → Games & emulators → RetroAchievements → **Offline achievements** (default on) and **Wait for Wi-Fi before achievement games** (default on). On, a RetroArch game started from JukaHub sends its RetroAchievements requests through a small server JukaHub runs on `127.0.0.1` while games play (`cheevos_custom_host` for that launch only): online it passes them on and keeps what a later offline game needs, offline it answers from that copy and keeps unlocks (Casual only) to send when the internet is back. Hardcore with internet always goes straight to the server. The wait holds an achievement game up to 8 s while Wi-Fi reconnects (right after a wake); Play again starts it at once. The cache, the sign-in and the queue are in `data/ra-offline/`. See [`RETROACHIEVEMENTS.md`](RETROACHIEVEMENTS.md#offline-achievements) |
 | `google_client_id`, `google_client_secret` | string, string (`ENC:`…) | Your own Google OAuth client ("TVs and Limited Input devices") for Drive save sync, set from the phone (Tools → Save sync → **Set up Google sign-in**); used when `JUKAHUB_GOOGLE_CLIENT_ID` is not in the environment, before the client stamped into the build. The secret is encrypted with the device's key; neither is exported with settings. WebDAV keeps its sign-in in `data/webdav.json`, not the config. See [Cloud save sync](CLOUD_SYNC.md) |
 | `artAutoFetch` | bool | Settings → Games & emulators → **Find box art automatically** (default on): background box-art passes from the libretro thumbnail set — about 100 s after start on a card that never had one (on a handheld where JukaHub keeps the time, once network time has set the clock or after half an hour), at most daily, and early when the ROM folders gain games; online only, never during a game, on battery only at 20 % or more and after 90 s without input. Only game titles are sent (GET requests to thumbnails.libretro.com). Off leaves the library's Fill gaps (**L1** / **F**). The pass stamp is `data/game-art/.auto-art.json` ([Games Library → Found automatically](GAME_LIBRARY.md#found-automatically)) |
 | `gameplayCovers` | bool | Settings → Games & emulators → **Covers from gameplay** (default on): a library game with no cover at all gets a picture of itself read from the screen two minutes into play (handheld framebuffer; on Windows the game's window while it is in front), black bars trimmed, saved as `data/game-art/.gameplay/<System>/<rom stem>.png`. Black, white or flat frames, those within 30 s of Menu or while a library RetroArch reports PAUSED, and (before minute 4) still or mostly dark ones are skipped and retried every 20 s of play up to 8 minutes. Any real cover found later replaces it; the box-art fetch keeps looking. Off stops new pictures; taken ones stay. Nothing leaves the device. |
@@ -347,7 +347,7 @@ when RetroArch exits, like `videoFilter`:
 | `raTuningRotate` | `upright` | `upright`, `tate` (FBNeo / MAME 2003-Plus vertical mode), `own` |
 | `raTuningPAL` | `false` | the PAL region core option where the core has one |
 | `raTuningCrop` | `own` | Crop overscan: `on` (`video_crop_overscan = true` for the launch), `off` (`false`: the whole picture), `own` (RetroArch's own value, which crops by default) |
-| `videoFilter` | `auto` | the look (also Games & emulators → Video filter): `auto` (by console), `unmanaged` (RetroArch's own), `sharp`, `smooth`, `pixel`, `scanlines`, `lcd`, `crt`, `pt` ([Looks](LOOKS.md)) |
+| `videoFilter` | `auto` | the look (also Emulation → Video filter): `auto` (by console), `unmanaged` (RetroArch's own), `sharp`, `smooth`, `pixel`, `scanlines`, `lcd`, `crt`, `pt` ([Looks](LOOKS.md)) |
 | `raTuning.<console>.audio` / `.latency` / `.overlay` / `.look` / `.crop` | "" | one console's own choice ("Adjust for"); "" follows the all-consoles value; `.crop` is `on` or `off` |
 | `raTuningFFSpeed` | `own` | **Fast-forward speed**: `own` (RetroArch's own; nothing written), `0` (Unlimited), `1.5`, `2`, `3`, `4`, `5`, `6`, `8`, `10`, or another ratio above 1 (up to 30, one decimal) kept from RetroArch's menu — written as `fastforward_ratio` (`"2.000000"`) for the launch; a speed changed in RetroArch's menu during a library game replaces the key the launch read; `raTuning.<console>.ffspeed` is one console's own (`""` follows) |
 | `raTuningN64Graphics` | `auto` | **N64 graphics**: `auto` (Light on the Brick family and wherever the N64's Speed is `fastest`, Full elsewhere), `full` (nothing written), `light` — ParaLLEl N64 `parallel-n64-gfxplugin = rice` + `-gfxplugin-accuracy = low`; Mupen64Plus-Next (GLideN64) `mupen64plus-43screensize = 320x240`, `-EnableFBEmulation = False`, `-EnableCopyColorToRDRAM = Off`. Only keys still at the core's default are set; a widescreen launch keeps Full |
@@ -656,9 +656,9 @@ how busy the CPU is and remembers each app's level in `auto-performance.json`.
 A game's own CPU profile or limit wins; with `powerProfiles` (Full speed while
 playing) off it only ever lowers the clock.
 
-`cpuFrequency` (`"auto"` or a clock, default `"auto"`) is Settings → Power &
-battery → **CPU frequency** on TrimUI handhelds (the same rows sit under
-Automatic CPU speed in Games & emulators). The row writes one of the chip's
+`cpuFrequency` (`"auto"` or a clock, default `"auto"`) is Settings →
+Performance → **CPU frequency** on TrimUI handhelds, under Automatic CPU
+speed. The row writes one of the chip's
 own clocks as `"1416 MHz"`; a hand-written value is read like
 `powerProfileMaxFreq` (`"1.4 GHz"`, `1416`, `1416000` kHz) and means the
 nearest clock the chip has. A clock holds `scaling_max_freq` there and, unless
@@ -673,7 +673,7 @@ and the idle screens still lower it. `powerProfileMaxFreq` and `powerProfiles`
 do not cap it. See
 [DEVICE_TUNING.md](DEVICE_TUNING.md#cpu-frequency-set-by-hand).
 
-`menuBoost` (bool, default `true`) is Settings → Games & emulators → **Faster
+`menuBoost` (bool, default `true`) is Settings → Performance → **Faster
 menus** on TrimUI handhelds, part of Automatic CPU speed: a press (and a held
 button's repeats) lifts the hub's clock ceiling to the top the heat guard
 allows and its floor to the first operating point at 75% of the top or above,
@@ -686,7 +686,7 @@ see [DEVICE_TUNING.md](DEVICE_TUNING.md#faster-menus).
 `JUKAHUB_UI_PRIORITY=0` in the environment keeps the screen's thread at the
 normal priority for one run.
 
-`gameStartBoost` (bool, default `true`) is Settings → Games & emulators →
+`gameStartBoost` (bool, default `true`) is Settings → Performance →
 **Faster game starts** on TrimUI handhelds. A game's Automatic CPU speed
 session begins at the top the heat guard allows, with the floor at 75% of it,
 for 8 s before the game's learned level. Those seconds are not learned. For
@@ -702,7 +702,7 @@ the game starts, whatever this row says. See
 the 10-second window and the single sync, each for one run.
 
 `cpuBoostGames` (`"auto"`/`"always"`/`"off"`, default `"auto"`) is Settings →
-Games & emulators → **CPU boost in games** on TrimUI handhelds: three seconds
+Performance → **CPU boost in games** on TrimUI handhelds: three seconds
 after a boosted game starts (once its launch script has set its own clock),
 parked cores come online and the CPU clock is held at the top of what the
 launch may use, the floor too under a dynamic governor, with only the heat
@@ -718,7 +718,7 @@ Warmer, always under the kernel's own critical trip; see
 `JUKAHUB_HEAT_GUARD=0` in the environment turns the guard off for one run.
 
 `memorySwap` (bool, default `true` on TrimUI handhelds with 1.5 GB of RAM or
-less, `false` with more) is Settings → Games & emulators → **Extra memory
+less, `false` with more) is Settings → Performance → **Extra memory
 (swap)**: two minutes after start, with no game on screen, JukaHub turns on
 compressed swap in RAM (zram, three quarters of the RAM up to 768 MB) when the
 kernel has it, then a `jukahub.swap` file on the card below it as overflow: 256
@@ -758,7 +758,7 @@ its idle helpers stopped. See
 [DEVICE_TUNING.md](DEVICE_TUNING.md#video-memory-vram).
 
 `launchFreeMemory` (bool, default `true` on TrimUI handhelds with 1.5 GB of RAM
-or less) is Settings → Games & emulators → **Free memory for apps & games**:
+or less) is Settings → Performance → **Free memory for apps & games**:
 while an app, port or game JukaHub started runs, apps and games left running
 from an earlier run end, the firmware's idle SSH, FTP, Telnet, Samba, SFTPGo,
 File Browser and Syncthing servers stop (one with a connection open stays),
@@ -771,7 +771,7 @@ and environments and the values go back (through
 killed). `JUKAHUB_LAUNCH_ROOM=0` in the environment turns it off for one run.
 See [DEVICE_TUNING.md](DEVICE_TUNING.md#free-memory-for-apps--games).
 
-`xboxBoost` (bool, default `true`) is Settings → Games & emulators →
+`xboxBoost` (bool, default `true`) is Settings → Performance →
 **Heavy-game boost** (called Xbox boost until 2026-11-21; the key kept the
 name) on TrimUI handhelds: for an Xbox game (hakuX) or a GreenOvercast stream,
 the launch runs at full CPU speed even with `powerProfiles` off (a
@@ -807,7 +807,7 @@ the setting on again). See
 
 `gamecubeSpeed` (`"auto"`/`"extreme"`/`"fastest"`/`"fast"`/`"own"`, default
 `"auto"`) is
-Settings → Games & emulators → **GameCube speed**: the Dolphin settings each
+Settings → Emulation → **GameCube speed**: the Dolphin settings each
 launch gets, written for that launch and put back when RetroArch exits.
 `fast` sets dual core, background shaders, native resolution, the Hardware
 renderer (Dolphin's Software rasterizer is not a playable choice on this chip),
@@ -865,7 +865,7 @@ GameCube start times RetroArch's command port (one answer per emulated frame)
 and leaves the result in `data/shader-speed.json` and a `shader: <rom> with
 frameskip: N of 60 FPS (command port)` line in the log — on the card,
 `grep 'with frameskip:' /mnt/SDCARD/Apps/JukaHub/errors.txt | tail -n 3`, or the
-title's row in Settings → Games & emulators after the session. Dolphin's own defaults already skip the CPU's
+title's row in Settings → Emulation after the session. Dolphin's own defaults already skip the CPU's
 frame-buffer reads (`dolphin_efb_access_enable` off) and format-change
 emulation (`dolphin_efb_emulate_format_changes` off), so Fastest only writes
 the fast value where a file holds another one, and an `enabled` you set for a
@@ -886,7 +886,7 @@ emit is checked against the cores' own declarations by
 [GAME_LIBRARY.md](GAME_LIBRARY.md#gamecube-and-wii-on-the-handheld).
 
 `xboxSpeed` (`"auto"`/`"fastest"`/`"own"`, default `"auto"`) is
-Settings → Games & emulators → **Xbox speed**: hakuX's own display-only frame
+Settings → Emulation → **Xbox speed**: hakuX's own display-only frame
 skip, written into the installation's `menu-settings`
 (`Data/ports/hakux/menu-settings`) for that launch and put back when the game
 ends. `fastest` writes the five integers the port's `menu.c` reads — aspect,
@@ -902,7 +902,7 @@ JukaHub wrote. The render scale is not written: its override is keyed by the
 disc's certificate. See
 [GAME_LIBRARY.md](GAME_LIBRARY.md#xbox-on-the-handheld).
 
-`ps2` (bool, default `true`) is Settings → Games & emulators → **PlayStation
+`ps2` (bool, default `true`) is Settings → Emulation → **PlayStation
 2** on TrimUI handhelds (every model: Smart Pro, Smart Pro S, Brick, Hammer,
 Brick Pro): whether PS2 games play here, in RetroArch's ARMSX2 core. On,
 JukaHub makes `Roms/PS2` on the card and lists a PlayStation 2 tile on the
@@ -926,7 +926,7 @@ ARMSX2's core options with the renderers this core build failed with. See
 [GAME_LIBRARY.md](GAME_LIBRARY.md#playstation-2-on-the-handheld).
 
 `ps2Renderer` (`"auto"`/`"Vulkan"`/`"OpenGL"`/`"Software"`, default `"auto"`)
-is Settings → Games & emulators → **PS2 renderer**: the `armsx2_renderer` core
+is Settings → Emulation → **PS2 renderer**: the `armsx2_renderer` core
 option every PS2 start writes into the options file RetroArch reads for ARMSX2.
 `auto` (**Automatic**) picks Vulkan where the firmware has a Vulkan driver and
 the RetroArch binary was built with Vulkan and its `khr_display` context, else
@@ -941,7 +941,7 @@ gets `driver_switch_enable = "true"` and `video_threaded = "false"` for that
 start only.
 
 `ps2EEClockRate` (`"auto"`/`"100%"`/`"75%"`/`"50%"`, default `"auto"`) is
-Settings → Games & emulators → **PS2 CPU underclock**: the emulated EE's clock
+Settings → Emulation → **PS2 CPU underclock**: the emulated EE's clock
 (`armsx2_ee_cycle_rate`, ARMSX2's own option). `auto` (**Automatic**) follows
 **PS2 speed**: **Fastest** runs the EE at 75%, **Fast** and **Emulators' own**
 keep the PS2's clock. A rate pins that clock at every level — `100%` is how a
@@ -1039,7 +1039,7 @@ The relay used by **Host online** is the custom key `netplay_relay` (`nyc`,
 
 These user settings came on 2026-11-20 (all in the custom map):
 
-- **RetroAchievements in games** (Settings → RetroAchievements): `raachEnable`,
+- **RetroAchievements in games** (Settings → Games & emulators → RetroAchievements): `raachEnable`,
   `raachHardcore`, `raachChallenge`, `raachUnlockSound`, `raachScreenshot`,
   `raachEncore`, `raachRichPresence`, `raachBadges` and `raachVerbose` are
   `own` (default: write nothing), `on` or `off`; `raachLeaderboards` is `own`,
@@ -1063,7 +1063,8 @@ These user settings came on 2026-11-20 (all in the custom map):
   true) plays the rainbow when an achievement unlocks; `gpuBoost` is `auto`
   (default: heavy consoles and ports), `always` or `off`. `fnSwitchAt` and
   `fnSwitchHeld` are bookkeeping ([DEVICE_TUNING.md](DEVICE_TUNING.md)).
-- **Idle in games and Battery in games** (Settings → Power & battery):
+- **Idle in games** (Settings → Power & battery) and **Battery in games**
+  (Settings → Games & emulators):
   `gameIdleDim` (`"0"` off, `"5"`, `"10"`, `"15"`, `"30"` minutes),
   `gameIdleAfter` (`"0"` off, `"5"`, `"10"`, `"30"`, `"60"` minutes after the
   dim), `gameIdleAction` (`sleep` or `poweroff`), `gameHudBattery` (`off`,
@@ -1197,7 +1198,7 @@ drawn darker and greyer; `false` shows them all in full colour) and
 `listEdgeFade` (`true` by default: a long list or grid fades into the page at
 an edge with more past it; `false` cuts it off at the edge). Both switches
 read `on`, `off`, `1` and `0` too. Its Games
-tab reads `homeTabsEmuClean` (Settings → Games & emulators → **Hide emulators
+tab reads `homeTabsEmuClean` (Settings → Theme & look → **Hide emulators
 without games**): `auto` (the default) hides consoles with no games and dims a
 console whose games have no emulator with an Install badge; `all` lists every
 console this device has an emulator for, empty ones as "0 games" (`on`, `off`,
@@ -1397,7 +1398,7 @@ never downloaded for this) and otherwise play `calm`.
 
 ### Notifications during videos (`notifyDuringVideo`)
 
-Settings → Media writes `notifyDuringVideo` (`"true"` / `"false"`; missing is
+Settings → General → **Notifications during videos** writes `notifyDuringVideo` (`"true"` / `"false"`; missing is
 off). Off, a full-screen video that is playing is not interrupted: toasts that
 do not answer a button press (pressed at most 1.5 s before) wait out their time
 unseen, still filed in the bell, and when the video pauses, stops or leaves full
@@ -1437,9 +1438,16 @@ the next package.
 
 Every Settings section shows every row it has: there is no "More settings"
 fold and no "Show all settings" switch, and an older config's
-`settingsShowAll` key is ignored. The Date & time rows are at the end of
-General and the Keyboard rows at the end of Controls; the section ids
-`datetime` and `keyboard` still resolve.
+`settingsShowAll` key is ignored. Where a row is shown is decided by one
+table, `setPlan` in `player/setplan.go`: the rail's order (in five clusters
+with a hairline between them), the headings on each page and the rows under
+them. Date & time is a group of General, the on-screen keyboard's row and
+RetroAchievements are groups of Controls and of Games & emulators, Kid &
+Kiosk mode is a group of Privacy & data, and the processor, memory and heat
+rows have their own page, Performance, on a handheld. A row that only works
+while a switch above it is on (the temperature unit under Weather, the sound
+levels under Interface sounds) is shown only while that switch is on. None of
+this changes a key: the plan moves rows, not settings.
 
 - `glassStyle` (`"classic"` default, or `"realistic"`): Settings → Display &
   theme → Glass. See [THEMES.md](THEMES.md#glass-style).

@@ -211,6 +211,10 @@ func stillQuiet(config *Config, now time.Time) bool {
 		return false
 	case onboarding.active, tbxSheet.open, virtualKeyboardActive, recoveryCard.open:
 		return false
+	case jlx.active:
+		// The JukaLinux desktop is over Home: its windows, its clock and a
+		// terminal's output are not Home's still picture (jukalinux.go).
+		return false
 	case quickMusicPlaying(), castIsEnabled(), vncSrv.Running():
 		return false
 	}

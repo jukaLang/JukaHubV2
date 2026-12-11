@@ -40,7 +40,7 @@ button opens the power card (Cancel / Exit) instead.
   talks to Juka while **Menu button: voice** is on.
 - The Brick's **F1 key** / **F2 key** and the Smart Pro S's **Home key** (Settings
   → Controls) can be set to *Quick menu*.
-- Settings → Power & battery → **Start in** → *Quick menu* opens it when the
+- Settings → General → **Start in** → *Quick menu* opens it when the
   handheld is switched on.
 - A control profile can map any button or chord to `action:quick_menu`.
 

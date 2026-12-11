@@ -174,7 +174,7 @@ Stored in `jukauser.json` (the `Custom` variables):
 | `homeTabsRemember` | `"true"` | Open on the last tab (default on). Off, Home opens on the `homeTabsStart` tab, else Main. |
 | `homeTabsStart` | `"games"` | Settings → Theme & look → Start on: the tab Home opens on while `homeTabsRemember` is off. Choosing "Last used tab" there turns `homeTabsRemember` on; choosing a tab turns it off. Unset means Main (the old behaviour). |
 | `homeTabLast` | `"games"` | The tab to come back to (bookkeeping, not exported as a setting). |
-| `homeTabsEmuClean` | `"auto"` | Games tab: `auto` (default) hides consoles with no games and badges the ones without an emulator; `all` lists every console with an emulator. Settings → Games & emulators → Hide emulators without games. |
+| `homeTabsEmuClean` | `"auto"` | Games tab: `auto` (default) hides consoles with no games and badges the ones without an emulator; `all` lists every console with an emulator. Settings → Theme & look → Hide emulators without games. |
 
 Tab IDs: `recent`, `main`, `games`, `entertainment`, `favourites`,
 `collections`, `tools`.

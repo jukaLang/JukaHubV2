@@ -291,6 +291,13 @@ func chatSceneKey(e *sdl.KeyboardEvent, config *Config) bool {
 	case sdl.K_r:
 		PlayActivateSound()
 		vkOpenName()
+	case sdl.K_s:
+		// Share the screen in the community tab. A bar or card over the chat
+		// owns its keys, and another tab has no community to post to.
+		if chatActiveTabID() != chatTabCommunity || chatSelectionBar.open || chatOverlayOpen() {
+			return false
+		}
+		chatShareScreen(config)
 	default:
 		return false
 	}
@@ -1050,6 +1057,10 @@ func handleChatComposerMouse(mx, my int32, config *Config) bool {
 		}
 		return true
 	}
+	if chatHeaderShareRect.W > 0 && pointInRect(mx, my, chatHeaderShareRect) {
+		chatShareScreen(config)
+		return true
+	}
 	if handleChatTrayClick(mx, my) {
 		return true
 	}
@@ -1166,6 +1177,9 @@ func chatFooterHints() []FooterHint {
 	switch chatActiveTabID() {
 	case chatTabCommunity:
 		hints = append(hints, FooterHint{Button: "Y", Label: "People"})
+		if hintsUseKeyboard() {
+			hints = append(hints, FooterHint{Button: "S", Label: "Share screen"})
+		}
 	case chatTabAI:
 		hints = append(hints, FooterHint{Button: "R2 / M", Label: "Speak"})
 		if chatHasGroqKey() {

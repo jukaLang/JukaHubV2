@@ -165,6 +165,18 @@ func cursorPaletteFor(c *Config) cursorPalette {
 // pointer falls back to the idle icon.
 var cursorHoverShape = cursorArrow
 
+// cursorHoverPoint is where the pointer that is actually drawn sits: the
+// virtual cursor while it is up, otherwise the real mouse. A control must
+// contain this point to claim the hover, so the hand (and its click frame)
+// follows the pointer the user sees, not mouseX/mouseY, which can still hold
+// the last real-mouse position while the pad moves the pointer elsewhere.
+func cursorHoverPoint() (int32, int32) {
+	if vcursor.active && !vcursor.dozing {
+		return int32(math.Round(vcursor.x)), int32(math.Round(vcursor.y))
+	}
+	return mouseX, mouseY
+}
+
 // cursorNoteHover marks the pointer as over a control when it lies inside r.
 // Text never wins over a hand and a hand never over text: the first control
 // with a stronger claim keeps it, and a plain hand is the common case.
@@ -172,7 +184,7 @@ func cursorNoteHover(shape cursorShape, r sdl.Rect) {
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}
-	if !pointInRect(mouseX, mouseY, r) {
+	if x, y := cursorHoverPoint(); !pointInRect(x, y, r) {
 		return
 	}
 	if cursorHoverShape == shape {

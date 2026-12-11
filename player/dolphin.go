@@ -193,7 +193,7 @@ func dolphinFetchSupported() bool {
 // handheld that does not play them now.
 func dolphinNotHereHint(system string) string {
 	name := canonicalCompatSystem(system)
-	return name + " games are off · Settings → Games & emulators → GameCube & Wii turns them on"
+	return name + " games are off · Settings → Emulation → GameCube & Wii turns them on"
 }
 
 // ── A game's start ───────────────────────────────────────────────────────
@@ -450,7 +450,7 @@ func dolphinStartInstall() {
 	dolphinSyncMode(appConfig)
 	if dolphinMode() == dolphinModeOff {
 		PlayNavSound()
-		ShowToast("GameCube & Wii are off on this handheld · Settings → Games & emulators → GameCube & Wii turns them on", ToastKindInfo)
+		ShowToast("GameCube & Wii are off on this handheld · Settings → Emulation → GameCube & Wii turns them on", ToastKindInfo)
 		return
 	}
 	if !IsOnline() {

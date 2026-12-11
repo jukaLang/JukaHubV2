@@ -247,7 +247,7 @@ Stored as `"mainColourOpacity": "10"` … `"100"`.
 
 ## Animations
 
-**Animations** (under Reduce motion) is *Comfy* (the default, today's
+**Animations** (Settings → Theme & look → Glass & motion) is *Comfy* (the default, today's
 timings), *Snappy* (the same motions in 60 % of the time: the fade between
 screens, menus, panels and sheets arriving, and the focus ring's glide) or
 *Off*. Off is Reduce motion itself: choosing it turns the Reduce motion switch

@@ -1,13 +1,13 @@
 package main
 
-// devcheck_ui.go — the Device check page (devcheck.go): one check at a time,
-// what to do, what JukaHub measured, and the answer; all nine checks below
-// it; the report at the end.
+// devcheck_ui.go — the Check this handheld page (devcheck.go): one check at a
+// time, what to do, what JukaHub measured, and the answer; all eight checks
+// below it; the report at the end, reviewed before it can be sent.
 //
-// Reached from Settings → About → Device check and Tools → System. It is a
+// Reached from Start → Device, Settings → About and Tools → System. It is a
 // tool screen (tbxui.go): Home's glass, the shared header and footer, D-pad
-// focus that a click and the wheel follow too, B back through the scene
-// history. L1/R1 turn to the previous or next check, X writes a note for the
+// focus that a click and the wheel follow too, B leaves the check from any
+// page, L1/R1 turn to the previous or next check, X writes a note for the
 // check on screen and Y saves the report.
 //
 // The page answers from memory: the probes run on goroutines
@@ -61,10 +61,25 @@ type devCheckScreenState struct {
 	visit tbxVisit
 	nav   tbxNav
 	model devCheckModel
-	// step is the check on screen; -1 is the overview.
+	// step is the check on screen; -1 is the overview. open is true while
+	// the page is the scene on screen, so loading the store at startup does
+	// not take back the "B left it" mark.
 	step     int
+	open     bool
 	wrapTodo tbxWrapCache
 	wrapEv   tbxWrapCache
+	// preview is the finished report, shown before anything can be sent. The
+	// report is saved on the card when it opens; Send is a separate press.
+	preview       bool
+	previewText   string
+	previewScroll int32
+	previewNote   string
+	previewSaved  bool
+	sending       bool
+	sent          bool
+	previewWrap   tbxWrapCache
+	previewSend   sdl.Rect
+	previewSave   sdl.Rect
 	// busy names the probes in flight, by step id.
 	busy map[string]bool
 	// ctrlOpen is set while the Controller test this page opened is up.
@@ -83,6 +98,9 @@ type devCheckScreenState struct {
 	gameBack  bool
 }
 
+// devCheckEntryName is the row in Start → Device and the page's title.
+const devCheckEntryName = "Check this handheld"
+
 var devCheckScreen = devCheckScreenState{step: -1}
 
 // devCheckOpenScreen opens the page. Cross-area contract: Settings → About
@@ -90,7 +108,7 @@ var devCheckScreen = devCheckScreenState{step: -1}
 func devCheckOpenScreen(config *Config) {
 	devCheckEnsureLoaded()
 	if !tbxOpenScene(config, devCheckSceneName) {
-		ShowToast("Device check is not part of this build", ToastKindInfo)
+		ShowToast(devCheckEntryName+" is not part of this build", ToastKindInfo)
 	}
 }
 
@@ -98,6 +116,7 @@ type devCheckScene struct{ sceneBase }
 
 func (devCheckScene) render(r *sdl.Renderer, c *Config) bool {
 	if devCheckScreen.visit.begin() {
+		devCheckScreen.open = true
 		devCheckEnsureLoaded()
 		if devCheck.loaded {
 			devCheckEnterStep(devCheckScreen.step)
@@ -108,21 +127,47 @@ func (devCheckScene) render(r *sdl.Renderer, c *Config) bool {
 }
 
 func (devCheckScene) handleKey(e *sdl.KeyboardEvent, c *Config) bool {
+	if tbxKeyAction(e) == tbxActBack {
+		return devCheckLeave(c)
+	}
 	return tbxDispatch(c, tbxKeyAction(e), devCheckSceneAction)
 }
 
 func (devCheckScene) handleController(e *sdl.ControllerButtonEvent, c *Config) bool {
+	if tbxPadAction(e) == tbxActBack {
+		return devCheckLeave(c)
+	}
 	return tbxDispatch(c, tbxPadAction(e), devCheckSceneAction)
 }
 
-func init() { registerScene(devCheckScene{sceneBase{name: devCheckSceneName}}) }
+// devCheckLeave is B on any page of the check, including the report preview
+// and its sheets: it leaves at once, without answering anything.
+func devCheckLeave(config *Config) bool {
+	devCheckScreen.open = false
+	if run := devCheckRunNow(); run != nil {
+		run.Left = true
+		devCheckSave()
+	}
+	tbxCloseSheet()
+	if config != nil {
+		goBackScene(config)
+	}
+	return true
+}
+
+func init() {
+	registerScene(devCheckScene{sceneBase{name: devCheckSceneName}})
+	// Load the store after the first frame; an unfinished run then brings the
+	// page back by itself, unless B left it.
+	deferStartupTask("devcheck-resume", devCheckEnsureLoaded)
+}
 
 // ── Entry points ──────────────────────────────────────────────────────────
 
 // devCheckSettingsRow is Settings → About → Device check (setmodel.go).
 func devCheckSettingsRow() setRow {
 	return setRow{
-		ID: "devcheck", Label: "Device check", Kind: setKindAction,
+		ID: "devcheck", Label: devCheckEntryName, Kind: setKindAction,
 		Detail: devCheckSettingsDetail,
 		Open:   devCheckOpenScreen,
 	}
@@ -138,7 +183,7 @@ func devCheckSettingsDetail(*Config) string {
 
 // devCheckHubTile is the Tools hub's System tile.
 func devCheckHubTile() toolsHubTile {
-	t := toolsHubTile{id: "devcheck", label: "Device check", icon: "checklist", value: "Hands-on checks with a report"}
+	t := toolsHubTile{id: "devcheck", label: devCheckEntryName, icon: "checklist", value: "A five-minute guided check with a report"}
 	if run := devCheckRunNow(); run != nil && !run.Finished {
 		t.value = fmt.Sprintf("Check %d of %d · unfinished", run.Step+1, len(devCheckSteps))
 		t.tone = toolsHubToneWarn
@@ -168,7 +213,19 @@ func devCheckEnterStep(i int) {
 	if i < -1 || i >= len(devCheckSteps) {
 		i = -1
 	}
+	ui.preview = false
 	ui.step = i
+	if run := devCheckRunNow(); run != nil && i >= 0 {
+		// Every entrance to a step starts its timeout clock, including coming
+		// back to it from the overview. Opening the page by hand also takes
+		// back the "B left it" mark.
+		run.Step = i
+		run.StepStarted = time.Now()
+		if ui.open {
+			run.Left = false
+		}
+		devCheckSave()
+	}
 	ui.jackKnown, ui.jackOut = false, false
 	ui.nav.scroll = 0
 	ui.nav.focus = devCheckDefaultFocus()
@@ -196,12 +253,12 @@ func devCheckDefaultFocus() string {
 	}
 	if ui.step < 0 {
 		if run.Finished {
-			return "act:save"
+			return "act:preview"
 		}
 		return "act:continue"
 	}
 	id := devCheckSteps[ui.step].id
-	if run.Steps[id].State == dcNotHere {
+	if run.Steps[id].State == dcNotHere || run.Steps[id].Locked {
 		return "next"
 	}
 	// The last action is "Add a note": the step's own come first.
@@ -242,17 +299,23 @@ func devCheckActions(run *devCheckRun, i int) []devCheckButton {
 		var out []devCheckButton
 		if !run.Finished {
 			out = append(out, devCheckButton{id: "act:continue", label: "Continue", primary: true})
+		} else {
+			out = append(out, devCheckButton{id: "act:preview", label: "Review and send", primary: true})
 		}
 		out = append(out,
-			devCheckButton{id: "act:save", label: "Save report", primary: run.Finished},
+			devCheckButton{id: "act:save", label: "Save report"},
 			devCheckButton{id: "act:new", label: "Start a new check"})
 		return out
 	}
 	id := devCheckSteps[i].id
 	var out []devCheckButton
-	if run.Steps[id].State != dcNotHere {
+	if run.Steps[id].State != dcNotHere && !run.Steps[id].Locked {
 		busy := devCheckBusy(id)
 		switch id {
+		case dcStepScreen, dcStepUpdate:
+			if run.Steps[id].State != "" {
+				out = append(out, devCheckButton{id: "next", label: "Next check", primary: true})
+			}
 		case dcStepButtons:
 			out = append(out, devCheckButton{id: "act:controller", label: "Open the controller test", primary: true})
 		case dcStepSpeaker, dcStepHeadphones, dcStepUSBDAC:
@@ -269,9 +332,9 @@ func devCheckActions(run *devCheckRun, i int) []devCheckButton {
 			out = append(out, devCheckButton{id: "act:btscan", label: label, primary: true, disabled: busy},
 				devCheckButton{id: "act:btpage", label: "Open Bluetooth"})
 		case dcStepWiFi:
-			label := "Check Wi-Fi"
+			label := "Reconnect Wi-Fi"
 			if busy {
-				label = "Checking…"
+				label = "Reconnecting…"
 			}
 			out = append(out, devCheckButton{id: "act:wifi", label: label, primary: true, disabled: busy},
 				devCheckButton{id: "act:wifipage", label: "Open Wi-Fi"})
@@ -295,7 +358,7 @@ func devCheckVerdict(run *devCheckRun, i int) []devCheckButton {
 		return nil
 	}
 	s := devCheckSteps[i]
-	if run.Steps[s.id].State == dcNotHere {
+	if run.Steps[s.id].State == dcNotHere || run.Steps[s.id].Locked {
 		return []devCheckButton{{id: "next", label: "Next check", primary: true}}
 	}
 	return []devCheckButton{
@@ -308,6 +371,19 @@ func devCheckVerdict(run *devCheckRun, i int) []devCheckButton {
 // ── Model ─────────────────────────────────────────────────────────────────
 
 // devCheckPill is a result's pill.
+func devCheckResultPill(run *devCheckRun) (string, tbxTone) {
+	switch {
+	case devCheckRunPassed(run):
+		return "Passed", tbxToneGood
+	case run != nil && run.Finished && len(run.Steps) > 0:
+		if _, _, skip, notHere, _ := devCheckCounts(run); skip > 0 || notHere > 0 {
+			return "Not a pass", tbxToneWarn
+		}
+		return "Failed", tbxToneBad
+	}
+	return "Unfinished", tbxToneAccent
+}
+
 func devCheckPill(res devCheckResult) (string, tbxTone) {
 	switch res.State {
 	case dcPass:
@@ -327,15 +403,15 @@ func devCheckPill(res devCheckResult) (string, tbxTone) {
 func devCheckLive(run *devCheckRun, i int) string {
 	ui := &devCheckScreen
 	id := devCheckSteps[i].id
-	if run.Steps[id].State == dcNotHere {
+	if run.Steps[id].State == dcNotHere || run.Steps[id].Locked {
 		return ""
 	}
 	switch id {
 	case dcStepButtons:
 		if hintVocabNow() == hintVocabKeyboard {
-			return "Esc closes the controller test."
+			return "Esc leaves the check; the test closes with it."
 		}
-		return "Hold Select to close the controller test."
+		return "B leaves the check. Select closes only this test."
 	case dcStepHeadphones:
 		switch {
 		case !ui.jackKnown:
@@ -393,17 +469,20 @@ func devCheckBuildModel(run *devCheckRun, now time.Time) devCheckModel {
 	case run.Finished:
 		status, color = "Finished", ToastSuccessInk()
 	}
-	m.header = tbxHeader("Device check", sub, "checklist", status, color)
+	m.header = tbxHeader(devCheckEntryName, sub, "checklist", status, color)
 
 	if ui.step < 0 {
 		m.icon = "checklist"
-		m.headline = "Device check"
+		m.headline = "Check this handheld"
 		if run.Finished {
-			m.headline = "All checks done"
+			m.headline = "Check finished"
 		}
-		m.todo = devCheckSummary(run) + ". The report is a section for the hardware log: save it, then copy it from the SD card's \"" +
+		m.todo = devCheckSummary(run) + ". " + devCheckResultLine(run) + ". The report is a section for the hardware log: review it before you send it, or save it to the SD card's \"" +
 			devCheckReportDir + "\" folder."
 		m.pill, m.pillTone = "", tbxToneNeutral
+		if run.Finished {
+			m.pill, m.pillTone = devCheckResultPill(run)
+		}
 	} else {
 		s := devCheckSteps[ui.step]
 		res := run.Steps[s.id]
@@ -414,7 +493,10 @@ func devCheckBuildModel(run *devCheckRun, now time.Time) devCheckModel {
 			m.pill += " · measured"
 		}
 		m.todo = s.todo
-		if res.State == dcNotHere {
+		if run.ResumedFrom == s.title {
+			m.todo = "Picked up here after the app or device stopped. " + m.todo
+		}
+		if res.State == dcNotHere || res.Locked {
 			m.todo = "This check cannot run here."
 		}
 		m.live = devCheckLive(run, ui.step)
@@ -467,6 +549,24 @@ func devCheckTick(run *devCheckRun) {
 	if ui.step < 0 {
 		return
 	}
+	// A game owns the screen while it runs. Read its exit before the timeout
+	// so a game played for longer than the step's limit is not failed on the
+	// way back; the timer restarts when the game is back.
+	if devCheckSteps[ui.step].id == dcStepGame {
+		devCheckGameTick(run)
+	}
+	if devCheckTimeoutRun(run, time.Now(), powerSleepActive() || devCheckSleepMeasuring || gameScreenSuspended() ||
+		ctrldiag.open || ui.ctrlOpen || osPromptActive()) {
+		devCheckSave()
+		if run.Finished {
+			ShowToast("Check timed out · the report is ready to review", ToastKindWarning)
+			devCheckEnterPreview()
+		} else {
+			ShowToast("Check timed out · it is recorded as a fail", ToastKindWarning)
+			devCheckEnterStep(run.Step)
+		}
+		return
+	}
 	id := devCheckSteps[ui.step].id
 	if run.Steps[id].State == dcNotHere {
 		return
@@ -497,23 +597,124 @@ func devCheckTick(run *devCheckRun) {
 		}
 	case dcStepSleep:
 		devCheckSleepArm(run.ID)
-	case dcStepGame:
-		devCheckGameTick(run)
 	}
 }
 
-// devCheckButtonsDone reads the controller test that just closed.
-func devCheckButtonsDone(run *devCheckRun) {
+// devCheckButtonKnown limits the saved button progress to buttons the panel
+// knows, so a hand-edited store cannot grow it without bound.
+func devCheckButtonKnown(b uint8) bool {
+	for _, known := range diagButtons {
+		if b == known {
+			return true
+		}
+	}
+	return false
+}
+
+// devCheckRememberButtons merges the controller test's presses into the run.
+// It keeps B when the test closes, and lets a later opening count it again.
+func devCheckRememberButtons(run *devCheckRun) {
+	if run == nil {
+		return
+	}
+	seen := make(map[uint8]bool, len(run.ButtonsSeen)+len(ctrldiag.buttons))
+	for _, b := range run.ButtonsSeen {
+		seen[b] = true
+	}
+	for b, st := range ctrldiag.buttons {
+		if st != nil && st.Presses > 0 && devCheckButtonKnown(b) {
+			seen[b] = true
+		}
+	}
+	run.ButtonsSeen = run.ButtonsSeen[:0]
+	for _, b := range diagButtons {
+		if seen[b] {
+			run.ButtonsSeen = append(run.ButtonsSeen, b)
+		}
+	}
+}
+
+// devCheckSeedControllerTest puts the buttons already verified back into a
+// newly opened controller test, so B tested before leaving is still lit and
+// only the remaining buttons have to be pressed.
+func devCheckSeedControllerTest(run *devCheckRun) {
+	if run == nil || len(run.ButtonsSeen) == 0 {
+		return
+	}
+	if ctrldiag.buttons == nil {
+		ctrldiag.buttons = make(map[uint8]*diagButtonState, len(diagButtons))
+	}
+	for _, b := range run.ButtonsSeen {
+		if st := ctrldiag.buttons[b]; st == nil || st.Presses == 0 {
+			ctrldiag.buttons[b] = &diagButtonState{Presses: 1}
+		}
+	}
+}
+
+// devCheckControllerTestEvent is the main loop's whole pad branch while the
+// controller test is open. Every press reaches the test; B takes the guided
+// check's exit path first, so it both records itself and leaves at once.
+func devCheckControllerTestEvent(e *sdl.ControllerButtonEvent, config *Config) bool {
+	if !ctrldiag.open {
+		return false
+	}
+	if (devCheckScene{}).handleControllerTestButton(e, config) {
+		return true
+	}
+	ctrldiagButtonEvent(e)
+	return true
+}
+
+// handleControllerTestButton is the page's pad path while its Controller
+// test is open: B records itself as tested, closes the overlay, saves the run
+// as left, and leaves the guided check at once. The main loop reaches it
+// through devCheckControllerTestEvent before ctrldiagButtonEvent sees the
+// press.
+func (devCheckScene) handleControllerTestButton(e *sdl.ControllerButtonEvent, config *Config) bool {
+	ui := &devCheckScreen
+	if e == nil || e.Type != sdl.CONTROLLERBUTTONDOWN || e.Button != sdl.CONTROLLER_BUTTON_B ||
+		!ctrldiag.open || !ui.ctrlOpen {
+		return false
+	}
+	run := devCheckRunNow()
+	ctrldiagButtonEvent(e)
+	if run == nil {
+		closeCtrldiag()
+		ui.ctrlOpen = false
+		return true
+	}
+	devCheckRecordButtons(run)
+	ui.nav.focus = "pass"
+	closeCtrldiag()
+	ui.ctrlOpen = false
+	// devCheckLeave marks Left, saves the run, closes the page and goes back.
+	return devCheckLeave(config)
+}
+
+// devCheckRecordButtons reads the controller test, remembers its presses and
+// stores the step's evidence and automatic verdict, if any. Both the normal
+// close and the B exit use it, so the two cannot disagree.
+func devCheckRecordButtons(run *devCheckRun) (complete, touched bool) {
+	devCheckRememberButtons(run)
 	lines, complete, touched := devCheckButtonsResult(devCheck.facts.trimui, deviceHardwareCurrent().HasSticks)
 	if !touched {
-		ShowToast("Nothing was pressed in the controller test", ToastKindInfo)
-		return
+		return complete, touched
 	}
 	auto := ""
 	if complete {
 		auto = dcPass
 	}
 	devCheckSetEvidence(run.ID, dcStepButtons, lines, auto)
+	return complete, touched
+}
+
+// devCheckButtonsDone reads the controller test that just closed.
+func devCheckButtonsDone(run *devCheckRun) {
+	complete, touched := devCheckRecordButtons(run)
+	if !touched {
+		ShowToast("Nothing was pressed in the controller test", ToastKindInfo)
+		return
+	}
 	devCheckScreen.nav.focus = "pass"
 	if complete {
 		ShowToast("Every button and both sticks were seen", ToastKindSuccess)
@@ -651,6 +852,9 @@ func devCheckGameTick(run *devCheckRun) {
 	devCheckSetEvidence(run.ID, dcStepGame, devCheckGameLines(ui.game, st, ui.gameBase), "")
 	if st.exited && !ui.gameBack {
 		ui.gameBack = true
+		// The time spent in the game is not time the check waited for an
+		// answer; the step gets its full limit again from the return.
+		run.StepStarted = time.Now()
 		ui.nav.focus = "pass"
 		ShowToast("Back from "+ui.game.Label()+" · did it come back cleanly?", ToastKindInfo)
 	}
@@ -673,11 +877,35 @@ func devCheckNoteGameReturn(state string) {
 // ── Input ─────────────────────────────────────────────────────────────────
 
 func devCheckSceneAction(config *Config, act tbxAction) bool {
+	ui := &devCheckScreen
+	if ui.preview {
+		switch act {
+		case tbxActConfirm:
+			devCheckSendReport(config)
+		case tbxActX, tbxActY:
+			devCheckSaveReport()
+		case tbxActUp:
+			ui.previewScroll -= 3
+		case tbxActDown:
+			ui.previewScroll += 3
+		case tbxActPageUp:
+			ui.previewScroll -= 12
+		case tbxActPageDown:
+			ui.previewScroll += 12
+		case tbxActHome:
+			ui.previewScroll = 0
+		case tbxActEnd:
+			ui.previewScroll = 1 << 30
+		case tbxActBack:
+			return false
+		}
+		return true
+	}
 	if devCheckRunNow() == nil {
 		// Still reading the store: only the way out and the top bar.
 		return act != tbxActBack && act != tbxActUp
 	}
-	nav := &devCheckScreen.nav
+	nav := &ui.nav
 	switch act {
 	case tbxActConfirm:
 		devCheckActivate(config, nav.focus)
@@ -702,7 +930,17 @@ func devCheckSceneAction(config *Config, act tbxAction) bool {
 }
 
 func devCheckSceneClick(mx, my int32, config *Config) bool {
-	it, ok := devCheckScreen.nav.hit(mx, my)
+	ui := &devCheckScreen
+	if ui.preview {
+		switch {
+		case pointInRect(mx, my, ui.previewSend):
+			devCheckSendReport(config)
+		case pointInRect(mx, my, ui.previewSave):
+			devCheckSaveReport()
+		}
+		return true
+	}
+	it, ok := ui.nav.hit(mx, my)
 	if !ok || it.disabled {
 		return ok
 	}
@@ -712,6 +950,14 @@ func devCheckSceneClick(mx, my int32, config *Config) bool {
 }
 
 func devCheckSceneHints() []FooterHint {
+	if devCheckScreen.preview {
+		return []FooterHint{
+			{Button: "D-Pad", Label: "Scroll"},
+			{Button: "A", Label: "Send report"},
+			{Button: "X", Label: "Save again"},
+			{Button: "B", Label: "Exit"},
+		}
+	}
 	label := "Select"
 	switch f := devCheckScreen.nav.focus; {
 	case strings.HasPrefix(f, "step:"):
@@ -747,6 +993,7 @@ func devCheckActivate(config *Config, id string) {
 	case id == "act:controller":
 		ui.ctrlOpen = true
 		openCtrldiag()
+		devCheckSeedControllerTest(run)
 	case id == "act:tone":
 		PlayActivateSound()
 		if ui.step >= 0 {
@@ -770,6 +1017,9 @@ func devCheckActivate(config *Config, id string) {
 	case id == "act:continue":
 		PlayActivateSound()
 		devCheckEnterStep(run.Step)
+	case id == "act:preview":
+		PlayActivateSound()
+		devCheckEnterPreview()
 	case id == "act:save", id == "save":
 		PlayActivateSound()
 		devCheckSaveReport()
@@ -790,6 +1040,12 @@ func devCheckActivate(config *Config, id string) {
 	case id == "next":
 		PlayNavSound()
 		next := devCheckNextOpen(run, ui.step)
+		if next < 0 {
+			run.Finished = true
+			devCheckSave()
+			devCheckEnterPreview()
+			return
+		}
 		devCheckEnterStep(next)
 	case strings.HasPrefix(id, "step:"):
 		if n, err := strconv.Atoi(strings.TrimPrefix(id, "step:")); err == nil {
@@ -801,7 +1057,7 @@ func devCheckActivate(config *Config, id string) {
 }
 
 // devCheckAnswerStep records the answer for the check on screen and turns to
-// the next one without an answer, or to the overview when none is left.
+// the next one without an answer, or to the report preview when none is left.
 func devCheckAnswerStep(state string) {
 	ui := &devCheckScreen
 	i := ui.step
@@ -817,13 +1073,89 @@ func devCheckAnswerStep(state string) {
 		PlayActivateSound()
 	}
 	if devCheckAnswer(i, state) {
-		devCheckEnterStep(-1)
-		ShowToast(hintSentence("All checks done · %s saves the report", "Y", "Save report"), ToastKindSuccess)
+		devCheckEnterPreview()
+		if devCheckRunPassed(devCheckRunNow()) {
+			ShowToast("Every check passed · review the report before sending", ToastKindSuccess)
+		} else {
+			ShowToast("Check finished — not a pass · review the report before sending", ToastKindWarning)
+		}
 		return
 	}
 	if run := devCheckRunNow(); run != nil {
 		devCheckEnterStep(run.Step)
 	}
+}
+
+// devCheckEnterPreview shows the finished report. It is saved on the card
+// first; nothing is sent until the player presses Send on this page.
+func devCheckEnterPreview() {
+	ui := &devCheckScreen
+	run := devCheckRunNow()
+	if run == nil {
+		return
+	}
+	ui.preview = true
+	ui.step = -1
+	ui.previewText = devCheckReport(*run, devCheck.facts)
+	ui.previewScroll = 0
+	ui.previewSaved = false
+	ui.sending = false
+	ui.previewNote = "Nothing is sent until you press Send. The report is saved on this card."
+	ui.model.builtAt = time.Time{}
+	// Save the text on screen, also when an earlier save exists: a note added
+	// after that save must reach the card before the player can send it.
+	devCheckSaveReport()
+}
+
+// devCheckSendReport sends the reviewed report through the bug report's own
+// upload path. Only an explicit Send reaches this function; a failed send is
+// left on the card, never queued for an automatic send.
+func devCheckSendReport(config *Config) {
+	ui := &devCheckScreen
+	run := devCheckRunNow()
+	if run == nil || !ui.preview || ui.sending || ui.sent {
+		return
+	}
+	if !ui.previewSaved {
+		if strings.HasPrefix(ui.previewNote, "Could not save") {
+			ui.previewNote = "The report must be saved before it can be sent."
+		} else {
+			ui.previewNote = "The report is still being saved. Try again in a moment."
+		}
+		return
+	}
+	endpoint := bugrepEndpointURL()
+	if endpoint == "" {
+		ui.previewNote = "This build has no report service. The report is saved on this card."
+		return
+	}
+	payload := devCheckPayload(config, *run, devCheck.facts, time.Now())
+	runID := run.ID
+	ui.sending = true
+	ui.previewNote = "Sending…"
+	PlayActivateSound()
+	go func() {
+		sent, _, err := bugrepPostFunc(endpoint, payload)
+		tbxPost(func() {
+			cur := devCheckRunNow()
+			if cur == nil || cur.ID != runID || !devCheckScreen.preview {
+				return
+			}
+			ui.sending = false
+			if err != nil {
+				ui.previewNote = "Not sent: " + devCheckScrub(firstLine(err.Error())) + ". The report is saved on this card."
+				PlayErrorSound()
+				return
+			}
+			ui.sent = true
+			if sent.Issue > 0 {
+				ui.previewNote = "Sent · issue #" + strconv.Itoa(sent.Issue) + " · reference " + sent.Ref
+			} else {
+				ui.previewNote = "Sent · reference " + sent.Ref
+			}
+			PlaySuccessSound()
+		})
+	}()
 }
 
 // devCheckEditNote opens the keyboard for the note of the check on screen.
@@ -836,7 +1168,7 @@ func devCheckEditNote() {
 	i, runID := ui.step, run.ID
 	s := devCheckSteps[i]
 	PlayActivateSound()
-	osPromptOpen("Note: "+s.title, "What did you notice?", "Save", run.Steps[s.id].Note, devCheckNoteMax, func(text string) {
+	osPromptOpenCancelable("Note: "+s.title, "What did you notice?", "Save", run.Steps[s.id].Note, devCheckNoteMax, func(text string) {
 		if cur := devCheckRunNow(); cur == nil || cur.ID != runID {
 			return
 		}
@@ -847,6 +1179,9 @@ func devCheckEditNote() {
 		} else {
 			ShowToast("Note saved", ToastKindSuccess)
 		}
+	}, func() {
+		// B on the note keyboard leaves the check, not just the keyboard.
+		devCheckLeave(appConfig)
 	})
 }
 
@@ -856,8 +1191,11 @@ func devCheckAskNewRun(config *Config) {
 	start := func() {
 		devCheckNewRun()
 		devCheckScreen.gameState = 0
+		devCheckScreen.preview = false
+		devCheckScreen.sent = false
 		devCheckScreenAfterLoad()
-		ShowToast("New device check started", ToastKindInfo)
+
+		ShowToast("New check started", ToastKindInfo)
 	}
 	run := devCheckRunNow()
 	if run == nil || run.Finished {
@@ -903,6 +1241,57 @@ func devCheckOpenHistory(config *Config) {
 
 // ── Drawing ───────────────────────────────────────────────────────────────
 
+// devCheckRenderPreview draws the finished report and the two explicit
+// actions: Send and Save again. Up/Down scroll the report; B leaves the check.
+func devCheckRenderPreview(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
+	ui := &devCheckScreen
+	status := "Review"
+	switch {
+	case ui.sent:
+		status = "Sent"
+	case ui.sending:
+		status = "Sending…"
+	}
+	header := tbxHeader(devCheckEntryName, "Read the report before you send it", "document", status, glassAccent())
+	frame := tbxBeginFrame(renderer, config, header)
+	body := frame.bodyRect()
+	lineH := fonts.smallH + 2
+	buttonTop := body.Y + body.H - 52
+	textBottom := buttonTop - 30
+	wrap := ui.previewWrap.get(fonts.small, ui.previewText, body.W-12)
+	visible := int((textBottom - body.Y) / lineH)
+	if visible < 1 {
+		visible = 1
+	}
+	maxScroll := len(wrap) - visible
+	if maxScroll < 0 {
+		maxScroll = 0
+	}
+	if ui.previewScroll > int32(maxScroll) {
+		ui.previewScroll = int32(maxScroll)
+	}
+	if ui.previewScroll < 0 {
+		ui.previewScroll = 0
+	}
+	ui.previewSend = sdl.Rect{X: frame.x, Y: buttonTop, W: 220, H: 48}
+	ui.previewSave = sdl.Rect{X: frame.x + 232, Y: buttonTop, W: 180, H: 48}
+	tbxClip(renderer, sdl.Rect{X: body.X, Y: body.Y, W: body.W, H: textBottom - body.Y})
+	y := body.Y
+	for i := int(ui.previewScroll); i < len(wrap) && y+lineH <= textBottom; i++ {
+		renderText(renderer, config, fonts.small, wrap[i], ColorTextPrimary(), body.X, y)
+		y += lineH
+	}
+	tbxUnclip(renderer)
+	note := ui.previewNote
+	if note == "" {
+		note = "Nothing is sent until you press Send. The report is saved on this card."
+	}
+	renderText(renderer, config, fonts.tiny, ellipsize(fonts.tiny, note, body.W), ColorTextMuted(), body.X, buttonTop-22)
+	tbxDrawButton(renderer, config, fonts.body, ui.previewSend, "Send report", true, false, ui.sending || ui.sent)
+	tbxDrawButton(renderer, config, fonts.body, ui.previewSave, "Save again", false, false, false)
+	tbxEndFrame(renderer, config)
+}
+
 func devCheckRenderScreen(renderer *sdl.Renderer, config *Config) {
 	ui := &devCheckScreen
 	fonts, ok := tbxLoadFonts(config)
@@ -918,6 +1307,10 @@ func devCheckRenderScreen(renderer *sdl.Renderer, config *Config) {
 		nav.end()
 		tbxDrawEmpty(renderer, config, body, "checklist", "Getting ready…", "")
 		tbxEndFrame(renderer, config)
+		return
+	}
+	if ui.preview {
+		devCheckRenderPreview(renderer, config, fonts)
 		return
 	}
 	devCheckTick(run)

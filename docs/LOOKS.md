@@ -17,7 +17,7 @@ console:
   and each look whose files are on the card: *Scanlines*, *LCD grid*, *CRT*,
   *Pixel transparency*. For one console the first choice is *Default*, which
   follows the All consoles choice and says what that is. The All consoles
-  choice is also **Settings → Games & emulators → Video filter**.
+  choice is also **Settings → Emulation → Video filter**.
 - **Tune look** / **Value** / **Reset look** — the settings of the look this
   console uses (below).
 - **Crop overscan** — *On* cuts the edge of the picture a TV hid (NES, SNES

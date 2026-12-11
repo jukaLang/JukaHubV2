@@ -440,6 +440,10 @@ var osPrompt struct {
 	buffer      string
 	max         int
 	submit      func(string)
+	// onCancel runs when B (or Esc) closes this prompt. It lets a page that
+	// owns the prompt treat that press as leaving the page, not just the
+	// keyboard. Done takes the callback first, so it never runs there.
+	onCancel func()
 	// secret masks the text and keeps it out of the suggestion strip and
 	// the learned words (vkSecretTarget): a password.
 	secret bool
@@ -476,6 +480,7 @@ func osPromptOpenAs(secret, keepSpaces bool, title, placeholder, action, seed st
 	if maxRunes <= 0 {
 		maxRunes = 200
 	}
+	osPrompt.onCancel = nil
 	osPrompt.secret = secret
 	osPrompt.keepSpaces = keepSpaces
 	osPrompt.title = strings.ToUpper(strings.TrimSpace(title))
@@ -508,6 +513,14 @@ func osPromptSetText(text string) {
 	osPrompt.buffer = text
 }
 
+// osPromptOpenCancelable is osPromptOpen with a callback for B/Esc closing
+// the keyboard. The caller decides what that press means; Done takes the
+// submit callback and never runs onCancel.
+func osPromptOpenCancelable(title, placeholder, action, seed string, maxRunes int, submit func(string), cancel func()) {
+	osPromptOpenAs(false, false, title, placeholder, action, seed, maxRunes, submit)
+	osPrompt.onCancel = cancel
+}
+
 // osPromptActionLabel is the Done key's word.
 func osPromptActionLabel() string {
 	if osPrompt.action != "" {
@@ -521,6 +534,18 @@ func osPromptActionLabel() string {
 func osPromptTake() func(string) {
 	fn := osPrompt.submit
 	osPrompt.submit = nil
+	osPrompt.onCancel = nil
+	return fn
+}
+
+// osPromptCancel takes the B/Esc callback, once. It returns nil when the
+// keyboard is not on an app prompt or the prompt has no cancel action.
+func osPromptCancel() func() {
+	if vkTarget != osPromptVKTarget {
+		return nil
+	}
+	fn := osPrompt.onCancel
+	osPrompt.onCancel = nil
 	return fn
 }
 

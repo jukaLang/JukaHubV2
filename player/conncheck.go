@@ -687,7 +687,7 @@ func connProbeSecure(ctx context.Context) connStep {
 	switch bugrepClassifyError(err) {
 	case bugrepErrClock:
 		st.summary = "The device clock is wrong (it says " + time.Now().Format("2 Jan 2006") + ")"
-		st.fix = "Secure sites check the date. Set the date and time (Settings → Date & time), or turn on network time, then run the check again."
+		st.fix = "Secure sites check the date. Set the date and time (Settings → General → Date & time), or turn on network time, then run the check again."
 	case bugrepErrTrust:
 		st.summary = "Secure sites are not trusted on this network"
 		st.fix = "This network intercepts secure connections, or this device is missing its certificate list. Try another network; if it happens everywhere, update JukaHub."

@@ -1118,12 +1118,18 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 		abortROM()
 		return err
 	}
-	// A staged Vulkan loader and IMG ICD apply only to direct PS2 core starts.
-	ps2VulkanPrepareLaunch(launcher, cmd)
 	// Last before the start: the game in a mount namespace of its own whose
 	// RetroArch runs on JukaHub's C library, when the plan above said so.
-	if raGlibcApply(cmd, ragPlan) && rec != nil {
+	onRuntime := raGlibcApply(cmd, ragPlan)
+	if onRuntime && rec != nil {
 		rec.Glibc = "JukaHub's glibc " + privateGlibcVersion + ", in a mount namespace of its own (" + ragPlan.why + ")"
+	}
+	// JukaHub's Vulkan loader and the firmware's PowerVR driver, for a direct
+	// PS2 core start that runs on that C library (ps2_vulkan_env.go): only the
+	// environment changes, which the step above leaves alone. Which loader the
+	// start got goes on the card and into its report.
+	if note := ps2VulkanPrepareLaunch(launcher, cmd, onRuntime); note != "" && rec != nil {
+		rec.Notes = append(rec.Notes, note)
 	}
 	// The child's PWD names the folder it starts in, not JukaHub's: a firmware
 	// launch script that builds a path from "$PWD" otherwise looks in

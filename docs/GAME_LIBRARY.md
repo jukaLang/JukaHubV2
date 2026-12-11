@@ -618,9 +618,16 @@ resolves the emulator in this order:
    comes back, on the game, when it ends (the screen hand-off in
    [CONTROLS.md](CONTROLS.md#hakux-on-the-smart-pro)), with
    [Heavy-game boost](DEVICE_TUNING.md#heavy-game-boost) for its CPU, GPU and
-   memory.
+   memory. hakuX draws with Vulkan, on a display layer under the framebuffer
+   JukaHub draws on, so the hand-off clears that framebuffer before the game
+   starts (and once more a few seconds in): JukaHub's last frame, left there
+   as it closed, was a black or frozen panel over a game whose sound played.
+   With the hand-off off (Settings → Controls) JukaHub clears its own frame
+   the same way once the game runs (`player/vulkan_picture.go`). After a
+   hand-off, the log of JukaHub's next start says who held the screen while
+   the game ran.
 
-**Xbox speed.** Settings → Games & emulators → **Xbox speed** (`xboxSpeed`)
+**Xbox speed.** Settings → Emulation → **Xbox speed** (`xboxSpeed`)
 is hakuX's speed level, the way GameCube and PS2 have one. **Fastest** (what
 Automatic means) turns on hakuX's own display-only **frame skip** (Skip 1) for
 this launch, in the settings file hakuX's menu writes
@@ -1068,7 +1075,7 @@ The Smart Pro S plays GameCube games in RetroArch's Dolphin core: the lighter
 ones at full speed or close, the heavy 3D ones well below it, and few Wii games
 reach full speed. The A133P models (Smart Pro, Brick, Brick Pro, Hammer) play
 them too since 2026-11-21, most games well below full speed (GameCube speed
-is Fastest there); **Settings → Games & emulators → GameCube & Wii** (`gamecube`
+is Fastest there); **Settings → Emulation → GameCube & Wii** (`gamecube`
 in [CONFIGURATION.md](CONFIGURATION.md)) turns them off. Put games in `Roms/GC`
 (or `GAMECUBE`, `NGC`) and `Roms/WII` as `.iso`, `.gcm`, `.rvz`, `.gcz`,
 `.ciso`, `.wia`, `.wbfs` (Wii) or `.m3u` for a two-disc game. A game you still
@@ -1139,7 +1146,7 @@ than its ISO.
   instead of a pause at every new effect. Change it in RetroArch's core options
   (Quick Menu → Core Options → Graphics); JukaHub never writes over options the
   core already has.
-- **GameCube speed.** **Settings → Games & emulators → GameCube speed** sets
+- **GameCube speed.** **Settings → Emulation → GameCube speed** sets
   how much of Dolphin's accuracy each launch trades for frames (`gamecubeSpeed`
   in [CONFIGURATION.md](CONFIGURATION.md)), for that launch only. **Fast**
   changes no game's picture: dual core, shaders in the background, native
@@ -1209,7 +1216,7 @@ Every TrimUI model — the Smart Pro, Smart Pro S, Brick, Hammer and Brick Pro �
 plays PS2 games in RetroArch's ARMSX2 core, a PCSX2 fork with ARM64
 recompilers. Expect the light games (2D, menu-heavy, simple 3D) at or near full
 speed on the Smart Pro, Brick, Hammer and Brick Pro, and most 3D games well
-below it; the Smart Pro S does a little better. **Settings → Games & emulators
+below it; the Smart Pro S does a little better. **Settings → Emulation
 → PlayStation 2** turns it off (`ps2` in [CONFIGURATION.md](CONFIGURATION.md)).
 While it is on, JukaHub makes `Roms/PS2` on the card (a folder you delete stays
 deleted until you press the tile or turn the setting on again) and the
@@ -1245,10 +1252,30 @@ an archive for it.
   is left alone. Then the game starts. The libretro buildbot's ARMSX2 core is
   not used: it needs libraries the TrimUI firmware does not have; a start in
   such a core installs ARMSX2's own build first.
-- **Updates.** **Settings → Games & emulators → PS2 emulator**, or X on the
+- **Updates.** **Settings → Emulation → PS2 emulator**, or X on the
   PlayStation 2 tile of the Emulators page, installs the newest release over
   the one there (the old core kept as a backup, the first game watched like any
   core update).
+- **The Vulkan loader.** ARMSX2 draws with Vulkan 1.1, and the PowerVR
+  handhelds' own `libvulkan.so.1` is the driver package's small loader from
+  before it (it has no `vkEnumerateInstanceVersion`; the driver itself is
+  `libVK_IMG.so`). With that loader alone the core finds no graphics API and
+  the game runs on a black screen, whatever the renderer. So a PS2 start first
+  fetches Khronos's loader as Ubuntu builds it for arm64 (noble's `libvulkan1`,
+  about half a megabyte, once) through the same signed chain as
+  [JukaHub's C library](PRIVATE_GLIBC.md), into `data/ps2-vulkan-probe` with a
+  manifest naming the firmware's driver; a while after JukaHub starts it is
+  also fetched ahead of a game, online, on a card where ARMSX2 is set up.
+  Offline with no loader yet, the start says what it needs instead of running
+  without a picture; when Ubuntu cannot be reached, it says so once and the
+  games start anyway for ten minutes. The loader is built for Ubuntu's glibc,
+  so a start gets it only when RetroArch runs on JukaHub's C library (ARMSX2
+  needs that anyway). A folder staged there by hand is used as it is. The
+  launch card and its report say which loader a start was given. RetroArch's
+  Vulkan driver draws on a display layer under the framebuffer JukaHub draws
+  on, so JukaHub clears its own last frame from that framebuffer once the
+  game runs, and again after its in-game menu closes
+  (`player/vulkan_picture.go`).
 - **The renderer.** Every start writes ARMSX2's GS Renderer into the options
   RetroArch reads for it (`config/ARMSX2/ARMSX2.opt`, or the game's own):
   Vulkan, ARMSX2's own, where the firmware has a Vulkan driver (TrimUI's since
@@ -1271,11 +1298,11 @@ an archive for it.
   own frame buffer is the other thing that can die on those trades; a crash
   after that says the game or the ARMSX2 build is what failed rather than
   switching to a renderer that cannot draw here.
-  **Settings → Games & emulators → PS2 renderer** picks one by hand
+  **Settings → Emulation → PS2 renderer** picks one by hand
   (`ps2Renderer`); while it is Automatic, a renderer you set in RetroArch
   (Quick Menu → Core Options → GS Renderer) stays.
 - **Speed.** Native resolution, multi-threaded VU1 and Instant VU1 are the
-  core's defaults and stay. Settings → Games & emulators → **PS2 speed** (the
+  core's defaults and stay. Settings → Emulation → **PS2 speed** (the
   PS2's own [Emulator speed](DEVICE_TUNING.md#emulator-speed) level) is
   **Fastest** on the A133P models by default: the GS on its cheapest path for
   that launch only — hardware mipmaps off (`armsx2_mipmapping`), textures
@@ -1294,7 +1321,7 @@ an archive for it.
   underclock: a CPU-bound game runs a fifth faster, and a game that times
   itself can stutter or break (PCSX2 prints "Cycle rate/skip is not at
   default, this may crash or make games run too slow" over any non-default
-  rate). **Settings → Games & emulators → PS2 CPU underclock** is
+  rate). **Settings → Emulation → PS2 CPU underclock** is
   **Automatic** by default — 75 % at Fastest, the PS2's own clock at Fast and
   Emulators' own — and pins 100 %, 75 % or 50 % for every level when you pick
   one; 100 % is how a game that needs its clock keeps it at Fastest. The
@@ -2017,7 +2044,7 @@ the row and the cube move without animating.
 the highlight step: it opens the library, waits for the card to be read, rolls
 the whole library the same way R does (the game you played last is avoided),
 and starts the pick. When it ends you are back in the library on that game.
-**Settings → Power & battery → Start in → Random game** does the same each time
+**Settings → General → Start in → Random game** does the same each time
 the handheld is switched on.
 
 ### Letter scrubbing

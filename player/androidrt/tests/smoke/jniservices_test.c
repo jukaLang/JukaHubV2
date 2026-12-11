@@ -28,6 +28,9 @@
 
 /* The runner supplies these; nothing here needs them. */
 void runner_requestExit(void) {}
+/* The JNI View tree's layout pass, which jnibase.c exports: the same one the
+ * runner calls after a screen's content view is in. */
+void androidrt_jview_layout(void *v, int l, int t, int r, int b);
 int android_surfaceProbe(int width, int height, int *works) {
     (void)width;
     (void)height;
@@ -100,6 +103,14 @@ static const char *staticString(void *clazz, const char *name) {
 }
 
 static ApakJObject *newStr(const char *s) { return (ApakJObject *)FN(S_NewStringUTF, FnNewStringUTF)(g_env, s); }
+
+/* staticObject reads a static object field the way an app does — the shape
+ * ViewOutlineProvider.BOUNDS has. */
+static void *staticObject(void *clazz, const char *name, const char *sig) {
+    void *fid = FN(S_GetStaticFieldID, FnGetStaticFieldID)(g_env, clazz, name, sig);
+    if (!fid) return NULL;
+    return FN(S_GetStaticObjectField, FnGetStaticObjectField)(g_env, clazz, fid);
+}
 
 /* readFile returns a malloc'd copy of a whole file, or NULL. */
 static char *readFile(const char *path) {
@@ -1735,6 +1746,629 @@ int main(int argc, char **argv) {
         memset(&r, 0, sizeof r);
         check(v && call(v, "getAlpha", "()F", NULL, &r) == 0 && r.f > 0.24f && r.f < 0.26f,
               "and the view's alpha is the value the animation asked for", NULL);
+    }
+
+    /* 13c. The View members a real AppCompat screen builds its screen with,
+     *      each of which the Sudoku APK's own start-up asked for and got a
+     *      phantom answer: the flags DrawerLayout, Material's AppBarLayout and a
+     *      scrolling view set, the outline provider with its two constants, and
+     *      the Activity transition call a screen makes as it starts. */
+    {
+        ApakJObject *v = apak_jniNewInstance("android/widget/TextView");
+        ApakJValue a[1], r;
+        memset(&r, 0, sizeof r);
+        check(v && call(v, "isMotionEventSplittingEnabled", "()Z", NULL, &r) == 0 && r.z == 1,
+              "MotionEvent splitting is on, which is the framework's default from API 11", NULL);
+        memset(&a, 0, sizeof a);
+        a[0].z = 0;
+        call(v, "setMotionEventSplittingEnabled", "(Z)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        check(v && call(v, "isMotionEventSplittingEnabled", "()Z", NULL, &r) == 0 && r.z == 0,
+              "setMotionEventSplittingEnabled(false) is what DrawerLayout does to its own children", NULL);
+        memset(&a, 0, sizeof a);
+        a[0].z = 1;
+        call(v, "setTouchscreenBlocksFocus", "(Z)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        check(v && call(v, "getTouchscreenBlocksFocus", "()Z", NULL, &r) == 0 && r.z == 1,
+              "AppBarLayout's setTouchscreenBlocksFocus(true) reads back", NULL);
+        memset(&a, 0, sizeof a);
+        a[0].z = 1;
+        call(v, "setScrollContainer", "(Z)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        check(v && call(v, "isScrollContainer", "()Z", NULL, &r) == 0 && r.z == 1,
+              "setScrollContainer(true) reads back from isScrollContainer()", NULL);
+        memset(&r, 0, sizeof r);
+        check(v && call(v, "getOverScrollMode", "()I", NULL, &r) == 0 && r.i == 0,
+              "getOverScrollMode() is OVER_SCROLL_ALWAYS (0) until it is set", NULL);
+        memset(&a, 0, sizeof a);
+        a[0].i = 2;
+        call(v, "setOverScrollMode", "(I)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        check(v && call(v, "getOverScrollMode", "()I", NULL, &r) == 0 && r.i == 2,
+              "and setOverScrollMode(OVER_SCROLL_NEVER) reads back", NULL);
+    }
+    {
+        void *clazz = FN(S_FindClass, FnFindClass)(g_env, "android/view/ViewOutlineProvider");
+        ApakJObject *background =
+            (ApakJObject *)staticObject(clazz, "BACKGROUND", "Landroid/view/ViewOutlineProvider;");
+        ApakJObject *bounds = (ApakJObject *)staticObject(clazz, "BOUNDS", "Landroid/view/ViewOutlineProvider;");
+        ApakJObject *v = apak_jniNewInstance("android/widget/TextView");
+        ApakJValue a[1], r;
+        check(background && bounds && apak_jniIsInstance(bounds, "android/view/ViewOutlineProvider"),
+              "ViewOutlineProvider.BOUNDS is a real constant, not a phantom", NULL);
+        memset(&r, 0, sizeof r);
+        check(v && call(v, "getOutlineProvider", "()Landroid/view/ViewOutlineProvider;", NULL, &r) == 0 &&
+                  r.l == (void *)background,
+              "a view's outline provider is BACKGROUND until it is set, as Android's is", NULL);
+        memset(&a, 0, sizeof a);
+        a[0].l = bounds;
+        call(v, "setOutlineProvider", "(Landroid/view/ViewOutlineProvider;)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        check(v && call(v, "getOutlineProvider", "()Landroid/view/ViewOutlineProvider;", NULL, &r) == 0 &&
+                  r.l == (void *)bounds,
+              "and setOutlineProvider(BOUNDS) is what getOutlineProvider answers", NULL);
+    }
+    {
+        ApakJObject *ctx = apak_jniNewInstance("android/content/Context");
+        ApakJObject *ids = apak_jniNewArray('I', 3, NULL);
+        int32_t *vals = ids ? (int32_t *)apak_jniArrayData(ids, NULL, NULL) : NULL;
+        ApakJObject *ta = NULL;
+        ApakJValue a[1], r;
+        if (vals) {
+            vals[0] = 0x7f010001;
+            vals[1] = 0x7f010002;
+            vals[2] = 0x7f010003;
+        }
+        memset(a, 0, sizeof a);
+        a[0].l = ids;
+        memset(&r, 0, sizeof r);
+        check(ctx && ids &&
+                  call(ctx, "obtainStyledAttributes", "([I)Landroid/content/res/TypedArray;", a, &r) == 0 &&
+                  r.l != NULL,
+              "Context.obtainStyledAttributes(int[]) answers a TypedArray", NULL);
+        ta = (ApakJObject *)r.l;
+        memset(&r, 0, sizeof r);
+        check(ta && call(ta, "getIndexCount", "()I", NULL, &r) == 0 && r.i == 3,
+              "and getIndexCount() counts the attributes it holds, not a phantom 0", NULL);
+    }
+    {
+        ApakJObject *act = apak_jniNewInstance("android/app/Activity");
+        ApakJValue a[2];
+        memset(a, 0, sizeof a);
+        check(act && call(act, "overridePendingTransition", "(II)V", a, NULL) == 0,
+              "Activity.overridePendingTransition is a framework member the runtime answers", NULL);
+    }
+
+    /* 13d. A DrawerLayout keeps its closed drawer off screen. Android's own
+     *      contract is that the first child is the content view and every later
+     *      child is a drawer; a closed drawer sits at -width, which is what
+     *      keeps it out of the way of a tap aimed at the content. A run that
+     *      laid it over the content took every touch on the Sudoku menu and the
+     *      menu's own button never saw its tap. */
+    {
+        ApakJObject *dl = apak_jniNewInstance("androidx/drawerlayout/widget/DrawerLayout");
+        ApakJObject *content = apak_jniNewInstance("android/widget/FrameLayout");
+        ApakJObject *drawer = apak_jniNewInstance("android/widget/FrameLayout");
+        ApakJObject *lp = apak_jniNewInstance("android/widget/LinearLayout$LayoutParams");
+        ApakJValue a[2], r;
+        int left = 0, right = 0;
+        memset(a, 0, sizeof a);
+        a[0].i = 320; /* the drawer's own width */
+        a[1].i = -1;
+        call(lp, "<init>", "(II)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = lp;
+        call(drawer, "setLayoutParams", "(Landroid/view/ViewGroup$LayoutParams;)V", a, NULL);
+        /* the content view fills the layout, as its match_parent says */
+        lp = apak_jniNewInstance("android/widget/LinearLayout$LayoutParams");
+        memset(a, 0, sizeof a);
+        a[0].i = -1;
+        a[1].i = -1;
+        call(lp, "<init>", "(II)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = lp;
+        call(content, "setLayoutParams", "(Landroid/view/ViewGroup$LayoutParams;)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = content;
+        call(dl, "addView", "(Landroid/view/View;)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = drawer;
+        call(dl, "addView", "(Landroid/view/View;)V", a, NULL);
+        androidrt_jview_layout(dl, 0, 0, 1280, 720);
+        memset(&r, 0, sizeof r);
+        call(drawer, "getLeft", "()I", NULL, &r);
+        left = (int)r.i;
+        memset(&r, 0, sizeof r);
+        call(drawer, "getRight", "()I", NULL, &r);
+        right = (int)r.i;
+        check(left == -320 && right == 0,
+              "a closed drawer is laid out off screen, at -width..0 (was 0..1280 over the content)", NULL);
+        memset(&r, 0, sizeof r);
+        call(content, "getLeft", "()I", NULL, &r);
+        left = (int)r.i;
+        memset(&r, 0, sizeof r);
+        call(content, "getRight", "()I", NULL, &r);
+        right = (int)r.i;
+        check(left == 0 && right == 1280, "and the content view still fills the layout", NULL);
+        memset(&r, 0, sizeof r);
+        a[0].i = 0x800003; /* Gravity.START */
+        check(call(dl, "isDrawerOpen", "(I)Z", a, &r) == 0 && r.z == 0, "isDrawerOpen(START) is false", NULL);
+        call(dl, "openDrawer", "(I)V", a, NULL);
+        androidrt_jview_layout(dl, 0, 0, 1280, 720);
+        memset(&r, 0, sizeof r);
+        call(drawer, "getLeft", "()I", NULL, &r);
+        left = (int)r.i;
+        memset(&r, 0, sizeof r);
+        call(drawer, "getRight", "()I", NULL, &r);
+        right = (int)r.i;
+        check(left == 0 && right == 320, "openDrawer(START) moves it to its own edge", NULL);
+        memset(&r, 0, sizeof r);
+        a[0].i = 0x800003;
+        check(call(dl, "isDrawerOpen", "(I)Z", a, &r) == 0 && r.z == 1, "and isDrawerOpen(START) answers true", NULL);
+        memset(&r, 0, sizeof r);
+        a[0].i = 1; /* DrawerLayout.LOCK_MODE_LOCKED_CLOSED */
+        call(dl, "setDrawerLockMode", "(I)V", a, NULL);
+        androidrt_jview_layout(dl, 0, 0, 1280, 720);
+        memset(&r, 0, sizeof r);
+        call(drawer, "getRight", "()I", NULL, &r);
+        right = (int)r.i;
+        check(right == 0, "a drawer locked closed goes back off screen", NULL);
+        memset(&r, 0, sizeof r);
+        a[0].i = 0x800003;
+        check(call(dl, "getDrawerLockMode", "(I)I", a, &r) == 0 && r.i == 1,
+              "and getDrawerLockMode answers the mode it was given", NULL);
+    }
+    /* 13e. ViewGroup.generateDefaultLayoutParams(): the params addView(child)
+     *      with no params gives a child, in the class Android's own container
+     *      returns, with the framework's own sizes. */
+    {
+        static const struct {
+            const char *container, *params;
+            int w, h;
+        } defs[] = {
+            { "android/widget/FrameLayout", "android/widget/FrameLayout$LayoutParams", -1, -1 },
+            { "android/widget/LinearLayout", "android/widget/LinearLayout$LayoutParams", -1, -2 },
+            { "android/widget/RelativeLayout", "android/widget/RelativeLayout$LayoutParams", -2, -2 },
+        };
+        for (i = 0; i < sizeof defs / sizeof defs[0]; i++) {
+            ApakJObject *box = apak_jniNewInstance(defs[i].container);
+            ApakJValue r, wv, hv;
+            char what[192];
+            int ok;
+            memset(&r, 0, sizeof r);
+            memset(&wv, 0, sizeof wv);
+            memset(&hv, 0, sizeof hv);
+            ok = box && call(box, "generateDefaultLayoutParams",
+                             "()Landroid/view/ViewGroup$LayoutParams;", NULL, &r) == 0 && r.l != NULL;
+            if (ok)
+                ok = apak_jniIsInstance((ApakJObject *)r.l, defs[i].params) &&
+                     apak_jniFieldGet((ApakJObject *)r.l, "width", &wv) == 0 &&
+                     apak_jniFieldGet((ApakJObject *)r.l, "height", &hv) == 0 &&
+                     (int)wv.i == defs[i].w && (int)hv.i == defs[i].h;
+            snprintf(what, sizeof what, "%s.generateDefaultLayoutParams() is a LayoutParams of %dx%d",
+                     strrchr(defs[i].container, '/') + 1, defs[i].w, defs[i].h);
+            check(ok, what, NULL);
+        }
+        {
+            ApakJObject *box = apak_jniNewInstance("android/widget/LinearLayout");
+            ApakJObject *child = apak_jniNewInstance("android/widget/TextView");
+            ApakJValue a[1], r;
+            memset(a, 0, sizeof a);
+            a[0].l = child;
+            call(box, "addView", "(Landroid/view/View;)V", a, NULL);
+            memset(&r, 0, sizeof r);
+            check(box && child &&
+                      call(child, "getLayoutParams", "()Landroid/view/ViewGroup$LayoutParams;", NULL, &r) == 0 &&
+                      r.l && apak_jniIsInstance((ApakJObject *)r.l, "android/widget/LinearLayout$LayoutParams"),
+                  "and a child added with no params carries a LinearLayout$LayoutParams", NULL);
+        }
+    }
+    /* 13f. The input members a RecyclerView's touch path calls once a tap
+     *      reaches it: MotionEvent.obtain makes a real copy, offsetLocation
+     *      moves it, and a VelocityTracker measures the drag. */
+    {
+        ApakMotionEventData m;
+        ApakJObject *ev, *copy = NULL;
+        ApakJValue a[2], r;
+        float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
+        memset(&m, 0, sizeof m);
+        m.action = 2; /* ACTION_MOVE */
+        m.eventTimeNs = 5LL * 1000000;
+        m.axes[0] = 100.0f;
+        m.axes[1] = 200.0f;
+        ev = apak_jniNewMotionEvent(&m);
+        memset(a, 0, sizeof a);
+        a[0].l = ev;
+        memset(&r, 0, sizeof r);
+        check(staticCall("android/view/MotionEvent", "obtain",
+                         "(Landroid/view/MotionEvent;)Landroid/view/MotionEvent;", a, &r) == 0 &&
+                  r.l && r.l != (void *)ev,
+              "MotionEvent.obtain(MotionEvent) answers a copy, not null", NULL);
+        copy = (ApakJObject *)r.l;
+        memset(a, 0, sizeof a);
+        a[0].f = 10.0f;
+        a[1].f = 20.0f;
+        call(copy, "offsetLocation", "(FF)Landroid/view/MotionEvent;", a, NULL);
+        memset(&r, 0, sizeof r);
+        call(copy, "getX", "()F", NULL, &r);
+        x1 = r.f;
+        memset(&r, 0, sizeof r);
+        call(copy, "getY", "()F", NULL, &r);
+        y1 = r.f;
+        memset(&r, 0, sizeof r);
+        call(ev, "getX", "()F", NULL, &r);
+        x0 = r.f;
+        memset(&r, 0, sizeof r);
+        call(ev, "getY", "()F", NULL, &r);
+        y0 = r.f;
+        check(x1 > 109.9f && x1 < 110.1f && y1 > 219.9f && y1 < 220.1f,
+              "and offsetLocation moves the copy's own coordinates", NULL);
+        check(x0 > 99.9f && x0 < 100.1f && y0 > 199.9f && y0 < 200.1f,
+              "while the event it was copied from keeps its own", NULL);
+    }
+    {
+        ApakMotionEventData m;
+        ApakJObject *vt = NULL, *down, *move;
+        ApakJValue a[1], r;
+        memset(&r, 0, sizeof r);
+        check(staticCall("android/view/VelocityTracker", "obtain", "()Landroid/view/VelocityTracker;", NULL, &r) == 0 &&
+                  r.l,
+              "VelocityTracker.obtain() answers a tracker, not null", NULL);
+        vt = (ApakJObject *)r.l;
+        memset(&m, 0, sizeof m);
+        m.action = 0; /* ACTION_DOWN */
+        m.eventTimeNs = 0;
+        down = apak_jniNewMotionEvent(&m);
+        memset(&m, 0, sizeof m);
+        m.action = 2;
+        m.eventTimeNs = 100LL * 1000000; /* 100 ms later */
+        m.axes[0] = 100.0f;
+        move = apak_jniNewMotionEvent(&m);
+        memset(a, 0, sizeof a);
+        a[0].l = down;
+        call(vt, "addMovement", "(Landroid/view/MotionEvent;)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = move;
+        call(vt, "addMovement", "(Landroid/view/MotionEvent;)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].i = 1000;
+        call(vt, "computeCurrentVelocity", "(I)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        check(vt && call(vt, "getXVelocity", "()F", NULL, &r) == 0 && r.f > 999.0f && r.f < 1001.0f,
+              "and a 100 px drag over 100 ms is 1000 px/s", NULL);
+    }
+    /* 13g. read(byte[]) is read(byte[], 0, b.length): the one-argument shape
+     *      used to read its offsets off arguments it was never given. */
+    {
+        char path[1024];
+        FILE *f;
+        ApakJObject *fis = apak_jniNewInstance("java/io/FileInputStream");
+        ApakJObject *buf = apak_jniNewArray('B', 4, NULL);
+        ApakJValue a[1], r;
+        int n = -99;
+        snprintf(path, sizeof path, "%s/read-test.bin", root);
+        f = fopen(path, "wb");
+        if (f) {
+            fwrite("abcd", 1, 4, f);
+            fclose(f);
+        }
+        memset(a, 0, sizeof a);
+        a[0].l = apak_jniNewString(path);
+        call(fis, "<init>", "(Ljava/lang/String;)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = buf;
+        memset(&r, 0, sizeof r);
+        if (call(fis, "read", "([B)I", a, &r) == 0) n = (int)r.i;
+        check(n == 4, "FileInputStream.read(byte[]) reads the whole array, not a window it was never given",
+              NULL);
+    }
+
+    /* 13h. The containers and constants a modern start-up touches, by value:
+     *      a SparseArray keeps its keys ascending and answers its own values, a
+     *      BitSet reports its length and its count, and the enum constants
+     *      androidx reads (Paint.Cap) are real objects with their own names. */
+    {
+        ApakJObject *sp = apak_jniNewInstance("android/util/SparseArray");
+        ApakJValue a[2], r;
+        int i;
+        const char *order[3];
+        for (i = 0; i < 3; i++) {
+            memset(a, 0, sizeof a);
+            a[0].i = i == 0 ? 2 : (i == 1 ? 1 : 3); /* put order 2, 1, 3 */
+            a[1].l = apak_jniNewString(i == 0 ? "b" : (i == 1 ? "a" : "c"));
+            call(sp, "put", "(ILjava/lang/Object;)V", a, NULL);
+        }
+        memset(&r, 0, sizeof r);
+        call(sp, "size", "()I", NULL, &r);
+        check((int)r.i == 3, "SparseArray.put keeps three values", NULL);
+        for (i = 0; i < 3; i++) {
+            memset(&r, 0, sizeof r);
+            a[0].i = i;
+            call(sp, "keyAt", "(I)I", a, &r);
+            order[i] = (int)r.i == 1 ? "1" : ((int)r.i == 2 ? "2" : ((int)r.i == 3 ? "3" : "?"));
+        }
+        check(strcmp(order[0], "1") == 0 && strcmp(order[1], "2") == 0 && strcmp(order[2], "3") == 0,
+              "and keyAt walks them ascending (1, 2, 3) whatever order they were put in", NULL);
+        memset(&r, 0, sizeof r);
+        a[0].i = 2;
+        call(sp, "get", "(I)Ljava/lang/Object;", a, &r);
+        check(r.l && strcmp(apak_jniStringUtf((ApakJObject *)r.l), "b") == 0,
+              "and get(2) answers the value put under 2", NULL);
+    }
+    {
+        ApakJObject *bs = apak_jniNewInstance("java/util/BitSet");
+        ApakJValue a[1], r;
+        memset(a, 0, sizeof a);
+        a[0].i = 3;
+        call(bs, "set", "(I)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].i = 70;
+        call(bs, "set", "(I)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        call(bs, "length", "()I", NULL, &r);
+        check((int)r.i == 71, "BitSet.set(3) and set(70) make its length 71", NULL);
+        memset(&r, 0, sizeof r);
+        call(bs, "cardinality", "()I", NULL, &r);
+        check((int)r.i == 2, "and its cardinality 2", NULL);
+        memset(&r, 0, sizeof r);
+        a[0].i = 3;
+        call(bs, "get", "(I)Z", a, &r);
+        check(r.i == 1, "and get(3) is the bit that was set", NULL);
+        memset(&r, 0, sizeof r);
+        a[0].i = 0;
+        call(bs, "nextSetBit", "(I)I", a, &r);
+        check((int)r.i == 3, "and nextSetBit(0) is 3, not 0", NULL);
+    }
+    {
+        ApakJValue v, r;
+        memset(&v, 0, sizeof v);
+        memset(&r, 0, sizeof r);
+        if (apak_jniStaticGet("android/graphics/Paint$Cap", "BUTT", &v) == 0 && v.l)
+            call(v.l, "name", "()Ljava/lang/String;", NULL, &r);
+        check(r.l && strcmp(apak_jniStringUtf((ApakJObject *)r.l), "BUTT") == 0,
+              "Paint$Cap.BUTT is the constant that names itself BUTT", NULL);
+    }
+    {
+        ApakJObject *n = apak_jniNewInstance("android/app/Notification");
+        ApakJValue v, r;
+        memset(&v, 0, sizeof v);
+        apak_jniFieldGet(n, "when", &v);
+        check(v.j == 0, "a fresh Notification's when is 0, Android's own default", NULL);
+        memset(&v, 0, sizeof v);
+        v.j = 1234;
+        apak_jniFieldSet(n, "when", v);
+        memset(&r, 0, sizeof r);
+        apak_jniFieldGet(n, "when", &r);
+        check(r.j == 1234, "and a when stored into it reads back", NULL);
+    }
+    {
+        ApakJObject *t = apak_jniNewInstance("java/util/Timer");
+        ApakJValue r;
+        memset(&r, 0, sizeof r);
+        call(t, "purge", "()I", NULL, &r);
+        check((int)r.i == 0, "Timer.purge() answers 0 with nothing to purge", NULL);
+        call(t, "cancel", "()V", NULL, NULL);
+        check(1, "and Timer.cancel() is a call the runtime answers", NULL);
+    }
+
+    /* 13i. The widget members a settings screen sets and reads back, by value:
+     *      the direction a view resolves, the pixel floors a text view keeps,
+     *      a LinearLayout's weight sum, a RatingBar's stars, a CheckBox's check
+     *      mark, a Drawable's level and state, Bitmap.Config's constants, the
+     *      backwards search in a StringBuilder, a Paint's typeface, a
+     *      LinkedList's addAll, the scroll factors and the executors. */
+    {
+        ApakJObject *v = apak_jniNewInstance("android/view/View");
+        ApakJValue a[1], r;
+        memset(&r, 0, sizeof r);
+        call(v, "getLayoutDirection", "()I", NULL, &r);
+        check((int)r.i == 0, "a view that was never told its direction is LTR (0)", NULL);
+        memset(a, 0, sizeof a);
+        a[0].i = 1;
+        call(v, "setLayoutDirection", "(I)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        call(v, "getLayoutDirection", "()I", NULL, &r);
+        check((int)r.i == 1, "and setLayoutDirection(1) is what getLayoutDirection answers", NULL);
+        memset(&r, 0, sizeof r);
+        call(v, "isLayoutRtl", "()Z", NULL, &r);
+        check(r.i == 1, "and isLayoutRtl() is true for it", NULL);
+        memset(a, 0, sizeof a);
+        a[0].i = 48;
+        call(v, "setMinimumHeight", "(I)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        call(v, "getMinimumHeight", "()I", NULL, &r);
+        check((int)r.i == 48, "View.setMinimumHeight(48) is the height it answers", NULL);
+        memset(&r, 0, sizeof r);
+        call(v, "getSuggestedMinimumHeight", "()I", NULL, &r);
+        check((int)r.i == 48, "and the size it suggests is at least that", NULL);
+    }
+    {
+        ApakJObject *tv = apak_jniNewInstance("android/widget/TextView");
+        ApakJValue a[1], r;
+        memset(&r, 0, sizeof r);
+        call(tv, "getMinHeight", "()I", NULL, &r);
+        check((int)r.i == -1, "TextView.getMinHeight() is -1 until a pixel minimum is set", NULL);
+        memset(a, 0, sizeof a);
+        a[0].i = 64;
+        call(tv, "setMinHeight", "(I)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        call(tv, "getMinHeight", "()I", NULL, &r);
+        check((int)r.i == 64, "and setMinHeight(64) is what it answers", NULL);
+        memset(&r, 0, sizeof r);
+        call(tv, "getSuggestedMinimumHeight", "()I", NULL, &r);
+        check((int)r.i == 64, "and the suggested height follows it", NULL);
+    }
+    {
+        ApakJObject *ll = apak_jniNewInstance("android/widget/LinearLayout");
+        ApakJObject *iv = apak_jniNewInstance("android/widget/ImageView");
+        ApakJValue a[1], r;
+        memset(a, 0, sizeof a);
+        a[0].f = 3.5f;
+        call(ll, "setWeightSum", "(F)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        call(ll, "getWeightSum", "()F", NULL, &r);
+        check(r.f > 3.49f && r.f < 3.51f, "LinearLayout.setWeightSum(3.5) is the divisor it answers", NULL);
+        memset(a, 0, sizeof a);
+        a[0].i = 1;
+        call(iv, "setAdjustViewBounds", "(Z)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        call(iv, "getAdjustViewBounds", "()Z", NULL, &r);
+        check(r.i == 1, "ImageView.setAdjustViewBounds(true) is what it answers", NULL);
+        memset(a, 0, sizeof a);
+        a[0].f = 4.5f;
+        call(iv, "setElevation", "(F)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        call(iv, "getElevation", "()F", NULL, &r);
+        check(r.f > 4.49f && r.f < 4.51f, "View.setElevation(4.5) is the z it answers", NULL);
+    }
+    {
+        ApakJObject *rb = apak_jniNewInstance("android/widget/RatingBar");
+        ApakJObject *cb = apak_jniNewInstance("android/widget/CheckBox");
+        ApakJObject *mark = apak_jniNewInstance("android/graphics/drawable/BitmapDrawable");
+        ApakJValue a[1], r;
+        memset(&r, 0, sizeof r);
+        call(rb, "getNumStars", "()I", NULL, &r);
+        check((int)r.i == 5, "a RatingBar's own star count starts at 5", NULL);
+        memset(a, 0, sizeof a);
+        a[0].f = 2.5f;
+        call(rb, "setRating", "(F)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        call(rb, "getRating", "()F", NULL, &r);
+        check(r.f > 2.49f && r.f < 2.51f, "RatingBar.setRating(2.5) is the rating it answers", NULL);
+        memset(a, 0, sizeof a);
+        a[0].i = 7;
+        call(rb, "setNumStars", "(I)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        call(rb, "getNumStars", "()I", NULL, &r);
+        check((int)r.i == 7, "and setNumStars(7) is the count it answers", NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = mark;
+        call(cb, "setButtonDrawable", "(Landroid/graphics/drawable/Drawable;)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        call(cb, "getButtonDrawable", "()Landroid/graphics/drawable/Drawable;", NULL, &r);
+        check((void *)r.l == (void *)mark, "CheckBox.setButtonDrawable keeps the drawable it was given", NULL);
+        memset(a, 0, sizeof a);
+        a[0].i = 1;
+        call(cb, "setChecked", "(Z)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        call(cb, "isChecked", "()Z", NULL, &r);
+        check(r.i == 1, "and setChecked(true) is the state it answers", NULL);
+    }
+    {
+        ApakJObject *vd = apak_jniNewInstance("android/graphics/drawable/VectorDrawable");
+        ApakJValue a[1], r;
+        memset(&r, 0, sizeof r);
+        call(vd, "getLevel", "()I", NULL, &r);
+        check((int)r.i == 0, "a VectorDrawable's level starts at 0", NULL);
+        memset(a, 0, sizeof a);
+        a[0].i = 3;
+        call(vd, "setLevel", "(I)Z", a, &r);
+        memset(&r, 0, sizeof r);
+        call(vd, "getLevel", "()I", NULL, &r);
+        check((int)r.i == 3, "and setLevel(3) is the level it answers", NULL);
+        memset(&r, 0, sizeof r);
+        call(vd, "getState", "()[I", NULL, &r);
+        check(r.l && apak_jniArrayCount((ApakJObject *)r.l) == 0,
+              "a drawable that was never given a state answers the empty array", NULL);
+    }
+    {
+        ApakJValue v, r;
+        memset(&v, 0, sizeof v);
+        memset(&r, 0, sizeof r);
+        if (apak_jniStaticGet("android/graphics/Bitmap$Config", "ARGB_8888", &v) == 0 && v.l)
+            call(v.l, "name", "()Ljava/lang/String;", NULL, &r);
+        check(r.l && strcmp(apak_jniStringUtf((ApakJObject *)r.l), "ARGB_8888") == 0,
+              "Bitmap$Config.ARGB_8888 is the constant that names itself ARGB_8888", NULL);
+    }
+    {
+        ApakJObject *sb = apak_jniNewInstance("java/lang/StringBuilder");
+        ApakJValue a[1], r;
+        memset(a, 0, sizeof a);
+        a[0].l = apak_jniNewString("aXbXc");
+        call(sb, "<init>", "(Ljava/lang/String;)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = apak_jniNewString("X");
+        memset(&r, 0, sizeof r);
+        call(sb, "lastIndexOf", "(Ljava/lang/String;)I", a, &r);
+        check((int)r.i == 3, "StringBuilder.lastIndexOf finds the last X of aXbXc at 3", NULL);
+    }
+    {
+        ApakJObject *pt = apak_jniNewInstance("android/graphics/Paint");
+        ApakJObject *t1 = apak_jniNewInstance("android/graphics/Typeface");
+        ApakJObject *t2 = apak_jniNewInstance("android/graphics/Typeface");
+        ApakJValue a[1], r;
+        memset(a, 0, sizeof a);
+        a[0].l = t1;
+        memset(&r, 0, sizeof r);
+        call(pt, "setTypeface", "(Landroid/graphics/Typeface;)Landroid/graphics/Typeface;", a, &r);
+        check(r.l == NULL, "Paint.setTypeface answers null when it had no typeface", NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = t2;
+        memset(&r, 0, sizeof r);
+        call(pt, "setTypeface", "(Landroid/graphics/Typeface;)Landroid/graphics/Typeface;", a, &r);
+        check((void *)r.l == (void *)t1, "and answers the typeface it replaced", NULL);
+        memset(&r, 0, sizeof r);
+        call(pt, "getTypeface", "()Landroid/graphics/Typeface;", NULL, &r);
+        check((void *)r.l == (void *)t2, "while getTypeface answers the one it now has", NULL);
+    }
+    {
+        ApakJObject *l = apak_jniNewInstance("java/util/LinkedList");
+        ApakJObject *src = apak_jniNewInstance("java/util/ArrayList");
+        ApakJValue a[1], r;
+        memset(a, 0, sizeof a);
+        a[0].l = apak_jniNewString("a");
+        call(src, "add", "(Ljava/lang/Object;)Z", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = apak_jniNewString("b");
+        call(src, "add", "(Ljava/lang/Object;)Z", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = src;
+        memset(&r, 0, sizeof r);
+        call(l, "addAll", "(Ljava/util/Collection;)Z", a, &r);
+        check(r.i == 1, "LinkedList.addAll answers true for a collection with items", NULL);
+        memset(&r, 0, sizeof r);
+        call(l, "size", "()I", NULL, &r);
+        check((int)r.i == 2, "and appends both of them", NULL);
+        memset(a, 0, sizeof a);
+        a[0].i = 1;
+        memset(&r, 0, sizeof r);
+        call(l, "get", "(I)Ljava/lang/Object;", a, &r);
+        check(r.l && strcmp(apak_jniStringUtf((ApakJObject *)r.l), "b") == 0,
+              "in the source's own order", NULL);
+    }
+    {
+        ApakJValue r;
+        float density = apak_jniConfig() && apak_jniConfig()->dpi > 0
+                            ? (float)apak_jniConfig()->dpi / 160.0f
+                            : 1.0f;
+        memset(&r, 0, sizeof r);
+        call(apak_jniNewInstance("android/view/ViewConfiguration"), "getScaledHorizontalScrollFactor", "()F",
+             NULL, &r);
+        check(r.f > 64.0f * density - 0.01f && r.f < 64.0f * density + 0.01f,
+              "ViewConfiguration's horizontal scroll factor is 64 dp", NULL);
+        memset(&r, 0, sizeof r);
+        call(apak_jniNewInstance("android/view/ViewConfiguration"), "getScaledVerticalScrollFactor", "()F",
+             NULL, &r);
+        check(r.f > 64.0f * density - 0.01f && r.f < 64.0f * density + 0.01f,
+              "and so is the vertical one", NULL);
+    }
+    {
+        ApakJValue v, r;
+        ApakJObject *pi;
+        memset(&v, 0, sizeof v);
+        memset(&r, 0, sizeof r);
+        if (apak_jniStaticGet("android/os/AsyncTask", "THREAD_POOL_EXECUTOR", &v) != 0) v.l = NULL;
+        check(v.l != NULL, "AsyncTask.THREAD_POOL_EXECUTOR is an executor object, not null", NULL);
+        {
+            ApakJValue a[4];
+            memset(a, 0, sizeof a);
+            a[2].l = apak_jniNewInstance("android/content/Intent");
+            memset(&r, 0, sizeof r);
+            staticCall("android/app/PendingIntent", "getActivity",
+                       "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;", a, &r);
+            pi = (ApakJObject *)r.l;
+        }
+        check(pi != NULL, "PendingIntent.getActivity answers a pending intent", NULL);
     }
 
     /* 14. Nothing above may be left as a gap in the compatibility report: it

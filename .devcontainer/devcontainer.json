@@ -1,9 +1,9 @@
 {
   // The image and feature versions are pinned so every container is identical.
   // mise.toml records the same pins for people who use mise/asdf instead of
-  // containers; go.mod's toolchain directive is the code-level source of truth.
+  // containers; go.mod's go directive is the code-level source of truth.
   "name": "JukaHub",
-  "image": "mcr.microsoft.com/devcontainers/go:1.26-bookworm",
+  "image": "mcr.microsoft.com/devcontainers/go:1.27-bookworm",
   "features": {
     "ghcr.io/devcontainers/features/node:1": {
       "version": "22"

@@ -124,11 +124,14 @@ func ps2EnsureRomsFolder(asked bool) string {
 func init() {
 	// After the first frame, off the main thread: bootEnqueueChecks synced
 	// the setting first. RetroArch's build is read then too, so a game's
-	// start does not read the whole binary (ps2_video.go).
+	// start does not read the whole binary (ps2_video.go), and the firmware's
+	// Vulkan loader: where ARMSX2 cannot use it, JukaHub's is fetched a while
+	// later, ahead of a game (ps2_vulkan_stage.go; it waits, so it goes last).
 	deferStartupTask("ps2-folder", func() {
 		go func() {
 			ps2EnsureRomsFolder(false)
 			ps2RAVulkanWarm()
+			ps2VulkanWarm()
 		}()
 	})
 }

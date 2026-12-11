@@ -1435,6 +1435,23 @@ func feActions(config *Config) []feAction {
 		{Kind: feActHidden, Label: "Show hidden files", Detail: hiddenDetail, Enabled: true},
 		{Kind: feActLocations, Label: "All locations", Detail: "card, Home, system, drives", Enabled: true},
 	}
+	// WAV → MP3/OGG and MP3 → OGG/WAV (files_audio_convert.go). Keep them
+	// beside Create ZIP rather than after every file operation: the sheet
+	// scrolls, but a feature nobody scrolls to is not there.
+	if audio := feAudioConvertActions(targets); len(audio) > 0 {
+		at := len(actions)
+		for i, a := range actions {
+			if a.Kind == feActZip {
+				at = i + 1
+				break
+			}
+		}
+		merged := make([]feAction, 0, len(actions)+len(audio))
+		merged = append(merged, actions[:at]...)
+		merged = append(merged, audio...)
+		merged = append(merged, actions[at:]...)
+		actions = merged
+	}
 	// Two panes: Copy / Move to other pane after Paste, the switch after Show
 	// hidden files (files_dualpane.go).
 	actions = filesDualSheetRows(config, actions, targets)
@@ -1710,6 +1727,21 @@ func feSheetActivate(config *Config) {
 		feArchiveSheetActivate(config, action)
 	case feActZip:
 		feZipActivate(config)
+	case feActAudioMP3, feActAudioOGG, feActAudioWAV:
+		targets := feSelectionTargets(config)
+		if len(targets) != 1 {
+			showToast("Convert one audio file at a time", ToastInfo())
+			return
+		}
+		format, ok := feAudioFormatForAction(action.Kind)
+		if !ok {
+			return
+		}
+		if !filesSystemConfirm(action.Label) {
+			return
+		}
+		closeFeSheet()
+		feAudioConvertStart(targets[0].Path, format)
 	case feActShelfDOS:
 		targets := feSelectionTargets(config)
 		closeFeSheet()

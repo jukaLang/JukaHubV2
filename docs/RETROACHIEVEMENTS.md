@@ -5,7 +5,7 @@ JukaHub has two RetroAchievements parts:
 - **Your RetroAchievements** (the trophy page) shows your profile from the
   website: recent unlocks and progress. It needs your username and your Web
   API key, and it never changes RetroArch.
-- **Settings → RetroAchievements** sets RetroArch's own achievements, the ones
+- **Settings → Games & emulators → RetroAchievements** sets RetroArch's own achievements, the ones
   that unlock while a game plays: sign-in, hardcore, leaderboards, the unlock sound and the rest.
 
 Achievements in games work in RetroArch games only (the cores JukaHub starts
@@ -18,7 +18,7 @@ RetroArch logs people have shared.
 ## Sign in for games
 
 RetroArch needs its own login to unlock achievements; the Web API key the
-trophy page uses cannot sign it in. **Settings → RetroAchievements → Sign in
+trophy page uses cannot sign it in. **Settings → Games & emulators → RetroAchievements → Sign in
 for games** asks for your username and then your password (the keyboard hides
 it). JukaHub writes them once into RetroArch's `retroarch.cfg`, empties any old
 `cheevos_token` and switches `cheevos_enable` on.
@@ -119,7 +119,7 @@ starts.
 
 Achievements keep unlocking in RetroArch games with no internet — on a plane,
 on a bus — and reach retroachievements.org when you are back online.
-**Settings → RetroAchievements →
+**Settings → Games & emulators → RetroAchievements →
 Offline achievements** is On by default.
 
 How it works. When a RetroArch game starts from JukaHub, RetroArch's
@@ -160,7 +160,7 @@ RetroArch games use it; PPSSPP's own achievements still need the internet.
 
 ## Wait for Wi-Fi
 
-**Settings → RetroAchievements → Wait for Wi-Fi before achievement games** (On
+**Settings → Games & emulators → RetroAchievements → Wait for Wi-Fi before achievement games** (On
 by default): right after the handheld wakes, Wi-Fi takes a few
 seconds to come back. A RetroArch game with achievements started then waits up
 to 8 seconds for it — a message says so; press Play again to start at once —

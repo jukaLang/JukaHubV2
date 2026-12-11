@@ -82,6 +82,13 @@ const (
 	// launchReportLogBefore is how many of JukaHub's log lines from just
 	// before the launch began are kept, for what led up to it.
 	launchReportLogBefore = 15
+	// launchReportGfxLines and launchReportGfxMax bound the lines about the
+	// graphics context taken from the start of RetroArch's log (their bytes
+	// come out of launchReportRAMax, so the whole still fits), and
+	// launchReportGfxRead is how much of the log is read for them.
+	launchReportGfxLines = 24
+	launchReportGfxMax   = 2 << 10
+	launchReportGfxRead  = 1 << 20
 	// launchReportFolderMax bounds the listing of the emulator's folder.
 	launchReportFolderMax = 30
 	// launchReportArgsMax bounds the arguments listed one by one.
@@ -511,8 +518,78 @@ func launchReportFiles(b *strings.Builder, rec *launchRecord, line func(key, val
 		b.WriteString(script)
 	}
 	launchReportLog(b, section, "What the launcher printed", rec.OutPath, launchReportOutputLines, launchReportOutputMax)
-	launchReportLog(b, section, "RetroArch's log for this launch", rec.RALog, launchReportRALines, launchReportRAMax)
+	// What the core asked RetroArch for and what it was given is written once,
+	// as the game starts: after minutes of play the log's last lines no longer
+	// hold it (JH-MBBAHY, JH-YHRPUJ: a core with no graphics API, and a report
+	// that could not say why).
+	raMax := launchReportRAMax
+	if gfx := launchReportGraphicsLines(rec.RALog); len(gfx) > 0 {
+		text := bugrepClip(strings.Join(gfx, "\n"), launchReportGfxMax)
+		section("RetroArch's lines about the graphics context (from the start of its log)")
+		b.WriteString(text + "\n")
+		raMax -= len(text)
+	}
+	launchReportLog(b, section, "RetroArch's log for this launch", rec.RALog, launchReportRALines, raMax)
 	launchReportLog(b, section, "Log "+filepath.Base(rec.LogPath), rec.LogPath, launchReportOutputLines, launchReportOutputMax)
+}
+
+// launchReportGfxWords mark a RetroArch log line about the graphics context: a
+// core's request for one and RetroArch's answer, the video driver that
+// started, Vulkan's own lines, and a core left with none.
+var launchReportGfxWords = []string{
+	"hw context", "hardware context", "hw_render", "hw render", "vulkan", "null gs", "null host device",
+	"graphics driver info", "khr_display", "driver switching", "found display driver", "video driver",
+	"gles version", "[gl]: version",
+}
+
+// launchReportGraphicsLine reports whether a RetroArch log line is one of
+// those. Pure.
+func launchReportGraphicsLine(line string) bool {
+	l := strings.ToLower(line)
+	for _, w := range launchReportGfxWords {
+		if strings.Contains(l, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// launchReportGraphicsLines picks those lines from the start of the log at
+// path, each once and at most launchReportGfxLines of them; none for a log
+// short enough that its end, which the report carries anyway, is all of it.
+func launchReportGraphicsLines(path string) []string {
+	if strings.TrimSpace(path) == "" {
+		return nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || st.Size() <= int64(launchReportRAMax) {
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(f, launchReportGfxRead))
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r", ""), "\n") {
+		line = strings.TrimSpace(line)
+		if seen[line] || !launchReportGraphicsLine(line) {
+			continue
+		}
+		seen[line] = true
+		if r := []rune(line); len(r) > 200 {
+			line = string(r[:200]) + "…"
+		}
+		out = append(out, line)
+		if len(out) >= launchReportGfxLines {
+			break
+		}
+	}
+	return out
 }
 
 // launchReportLevel names a finding's certainty (gameDiagLevel).

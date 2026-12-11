@@ -563,6 +563,12 @@ default), hold **Select + L2** for half a second in any game, emulator
 (RetroArch, PPSSPP, …) or port JukaHub started. The game pauses, its picture
 stays on screen, dimmed, and a small menu opens over it:
 
+An Xbox game in hakuX is the one exception while **Settings → Controls →
+hakuX screen hand-off** is on: JukaHub is closed for the game, so these chords
+cannot open over it; use hakuX's **Menu** instead. Turn the switch off to keep
+JukaHub with the game and bring the chords back, at the cost of hakuX's picture
+and memory (see below).
+
 | Row | What it does |
 |-----|--------------|
 | Resume game | The game carries on where it was |
@@ -1592,7 +1598,8 @@ handle, roles and last message.
 Open link, Play…), then **Copy**, **Translate**, **Ask Juka**, **Save** and
 **Delete**. **Translate** asks JukaHub's AI for the message in JukaHub's own
 language — the AI provider chosen in Settings → General with its key (Groq,
-OpenAI, Claude, Google Gemini, Qwen, OpenRouter, DeepSeek or Mistral), the built-in offline
+OpenAI, Claude, Google Gemini, Qwen, OpenRouter, DeepSeek, Mistral or
+Perchance), the built-in offline
 model with Offline answers installed — and shows it in a card over the history
 with **Copy** and **Close**; the D-pad scrolls a long translation.
 
@@ -1611,6 +1618,26 @@ the community conversation; select it and choose **Join Voice** to join from
 another JukaHub. The call stays active when you return to Chat. See
 [Voice](VOICE_CHANNEL.md) for call controls, the free voice server and joining
 from a phone.
+
+### Screen Share in chat
+
+The **Share** chip beside People in the community tab (or **S** on a keyboard)
+starts JukaHub's **Screen Share** if it is off, posts its watch link in the
+conversation, and opens the Screen Share panel so **Sound**, **Games too** and
+the stop switch are in reach. A message with a JukaHub Screen Share link shows
+**Watch** in its actions; a share link drawn as a card says **WATCH**, and a
+click on the link opens the full-screen viewer too. **B** closes the viewer.
+The link is the same secret the Screen Share panel shows: anyone who can read
+the message and reach the network can watch until sharing is turned off or its
+token is replaced (the panel's **Y** replaces it).
+
+This is JukaHub's own Screen Share, not Discord's screenshare. It sends the
+picture over the local network, so it works for another JukaHub or a browser on
+the same Wi-Fi. Discord keeps a screenshare inside its voice channel and does
+not give bots a video stream; only a user-account self-bot can receive one, and
+those break Discord's rules. JukaHub supports bot and OAuth tokens only, so it
+cannot join a Discord screenshare. The message says "same Wi-Fi" for that
+reason.
 
 ### Sending files
 
@@ -1891,7 +1918,11 @@ to JukaHub its picture could stay hidden behind JukaHub's last screen and
 Menu could reach the firmware's quick menu instead. In a game, **Menu**
 opens hakuX's settings (per-game settings, LAN, screenshots to
 `Screenshots/XBOX`), and holding **Start + Select** for about 1.2 seconds
-exits; JukaHub's own in-game chords are not there while it is closed. The
+exits; JukaHub's own in-game chords are not there while it is closed. Turn
+off **Settings → Controls → hakuX screen hand-off** to keep JukaHub with an
+Xbox game: **Select + L2** (In-game menu on) and **Select + R2** (Game
+assistant on) then work, but hakuX's picture can stay hidden behind JukaHub's
+last screen and it has less memory. The
 time played counts in the game's playtime, and a game that stops within
 seconds opens the launch card with the launcher's last lines
 (`Apps/JukaHub/data/gamediag/launcher.log`). A JukaHub started by hand (over

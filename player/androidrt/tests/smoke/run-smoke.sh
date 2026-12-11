@@ -36,7 +36,13 @@ set -eu
 
 HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 SRC="$HERE/../../src"
+. "$HERE/workpath.sh"
 WORK="${SMOKE_WORK:-$HERE/tmp}"
+if ! smoke_work_check "$WORK"; then
+    echo "SMOKE_WORK contains a control or invisible character: $WORK" >&2
+    echo "Set SMOKE_WORK to a plain path, for example /tmp/androidrt-smoke." >&2
+    exit 2
+fi
 STAGED="$WORK/staged"
 LIBDIR="$STAGED/lib/arm64-v8a"
 CC="${CC:-gcc}"
@@ -544,6 +550,166 @@ expect "View.animate() answers a ViewPropertyAnimator" "$WORK/jniservices.log" \
     "PASS: View.animate() answers a ViewPropertyAnimator, not null"
 expect "and the alpha the animation asks for is the view's alpha" "$WORK/jniservices.log" \
     "PASS: and the view's alpha is the value the animation asked for"
+# The View members a modern AppCompat screen's start-up sets, each of which the
+# Privacy Friendly Sudoku APK asked for and got a phantom answer: the View flags
+# DrawerLayout, Material's AppBarLayout and a scrolling view set, the outline
+# provider constants, and the transition call a screen makes as it starts.
+expect "MotionEvent splitting is on by default" "$WORK/jniservices.log" \
+    "PASS: MotionEvent splitting is on, which is the framework's default from API 11"
+expect "and setMotionEventSplittingEnabled(false) reads back" "$WORK/jniservices.log" \
+    "PASS: setMotionEventSplittingEnabled(false) is what DrawerLayout does to its own children"
+expect "setTouchscreenBlocksFocus(true) reads back" "$WORK/jniservices.log" \
+    "PASS: AppBarLayout's setTouchscreenBlocksFocus(true) reads back"
+expect "setScrollContainer(true) reads back" "$WORK/jniservices.log" \
+    "PASS: setScrollContainer(true) reads back from isScrollContainer()"
+expect "getOverScrollMode() is OVER_SCROLL_ALWAYS until it is set" "$WORK/jniservices.log" \
+    'PASS: getOverScrollMode() is OVER_SCROLL_ALWAYS (0) until it is set'
+expect "and setOverScrollMode(2) reads back" "$WORK/jniservices.log" \
+    "PASS: and setOverScrollMode(OVER_SCROLL_NEVER) reads back"
+expect "ViewOutlineProvider.BOUNDS is a real constant" "$WORK/jniservices.log" \
+    "PASS: ViewOutlineProvider.BOUNDS is a real constant, not a phantom"
+expect "a view's outline provider starts as BACKGROUND" "$WORK/jniservices.log" \
+    "PASS: a view's outline provider is BACKGROUND until it is set, as Android's is"
+expect "and setOutlineProvider is what getOutlineProvider answers" "$WORK/jniservices.log" \
+    "PASS: and setOutlineProvider(BOUNDS) is what getOutlineProvider answers"
+expect "TypedArray.getIndexCount counts the attributes" "$WORK/jniservices.log" \
+    "PASS: and getIndexCount() counts the attributes it holds, not a phantom 0"
+expect "overridePendingTransition is a member the runtime answers" "$WORK/jniservices.log" \
+    "PASS: Activity.overridePendingTransition is a framework member the runtime answers"
+# A DrawerLayout's closed drawer stays off screen, which is what keeps it out of
+# a tap's way: the Sudoku menu's own 592x46 button is only reachable because the
+# closed NavigationView is at -width. Reverting the rule puts it back over the
+# content and takes the tap. The parameter list of this check also pins that a
+# closed drawer is not merely transparent: its rectangle is -width..0.
+expect "a closed drawer is laid out off screen" "$WORK/jniservices.log" \
+    'PASS: a closed drawer is laid out off screen, at -width..0 (was 0..1280 over the content)'
+expect "and the content view still fills the layout" "$WORK/jniservices.log" \
+    "PASS: and the content view still fills the layout"
+expect "isDrawerOpen(START) is false while it is closed" "$WORK/jniservices.log" \
+    "PASS: isDrawerOpen(START) is false"
+expect "openDrawer(START) moves the drawer to its own edge" "$WORK/jniservices.log" \
+    "PASS: openDrawer(START) moves it to its own edge"
+expect "and isDrawerOpen(START) answers true" "$WORK/jniservices.log" \
+    "PASS: and isDrawerOpen(START) answers true"
+expect "a drawer locked closed goes back off screen" "$WORK/jniservices.log" \
+    "PASS: a drawer locked closed goes back off screen"
+expect "and getDrawerLockMode answers the mode it was given" "$WORK/jniservices.log" \
+    "PASS: and getDrawerLockMode answers the mode it was given"
+# The container and View members a modern AppCompat screen's start-up sets:
+# the default LayoutParams each container hands a child added without params (in
+# the class the app casts it back to), the flags DrawerLayout and Material set,
+# and the input members a RecyclerView's touch path calls.
+expect "FrameLayout's default LayoutParams fills its parent" "$WORK/jniservices.log" \
+    'PASS: FrameLayout.generateDefaultLayoutParams() is a LayoutParams of -1x-1'
+expect "LinearLayout's fills the axis and wraps the other" "$WORK/jniservices.log" \
+    'PASS: LinearLayout.generateDefaultLayoutParams() is a LayoutParams of -1x-2'
+expect "RelativeLayout's wraps its content" "$WORK/jniservices.log" \
+    'PASS: RelativeLayout.generateDefaultLayoutParams() is a LayoutParams of -2x-2'
+expect "and a child added with no params carries that object" "$WORK/jniservices.log" \
+    'PASS: and a child added with no params carries a LinearLayout$LayoutParams'
+expect "MotionEvent.obtain(MotionEvent) answers a copy" "$WORK/jniservices.log" \
+    "PASS: MotionEvent.obtain(MotionEvent) answers a copy, not null"
+expect "and offsetLocation moves the copy's own coordinates" "$WORK/jniservices.log" \
+    "PASS: and offsetLocation moves the copy's own coordinates"
+expect "while the event it came from keeps its own" "$WORK/jniservices.log" \
+    "PASS: while the event it was copied from keeps its own"
+expect "VelocityTracker.obtain() answers a tracker" "$WORK/jniservices.log" \
+    "PASS: VelocityTracker.obtain() answers a tracker, not null"
+expect "and a 100 px drag over 100 ms is 1000 px/s" "$WORK/jniservices.log" \
+    "PASS: and a 100 px drag over 100 ms is 1000 px/s"
+expect "FileInputStream.read(byte[]) reads the whole array" "$WORK/jniservices.log" \
+    "PASS: FileInputStream.read(byte[]) reads the whole array, not a window it was never given"
+# The containers a start-up keeps its state in, and the constants it compares
+# against: each is pinned by the value it answers, not by existing.
+expect "SparseArray keeps three values" "$WORK/jniservices.log" \
+    "PASS: SparseArray.put keeps three values"
+expect "and walks its keys ascending" "$WORK/jniservices.log" \
+    "PASS: and keyAt walks them ascending (1, 2, 3) whatever order they were put in"
+expect "and answers a value by its key" "$WORK/jniservices.log" \
+    "PASS: and get(2) answers the value put under 2"
+expect "BitSet reports the length of its highest bit" "$WORK/jniservices.log" \
+    "PASS: BitSet.set(3) and set(70) make its length 71"
+expect "and counts the bits it holds" "$WORK/jniservices.log" \
+    "PASS: and its cardinality 2"
+expect "and answers the bit it was given" "$WORK/jniservices.log" \
+    "PASS: and get(3) is the bit that was set"
+expect "and finds the next set bit" "$WORK/jniservices.log" \
+    "PASS: and nextSetBit(0) is 3, not 0"
+expect 'Paint$Cap.BUTT names itself' "$WORK/jniservices.log" \
+    'PASS: Paint$Cap.BUTT is the constant that names itself BUTT'
+expect "a Notification's when starts at 0" "$WORK/jniservices.log" \
+    "PASS: a fresh Notification's when is 0, Android's own default"
+expect "and a stored when reads back" "$WORK/jniservices.log" \
+    "PASS: and a when stored into it reads back"
+expect "Timer.purge() answers 0" "$WORK/jniservices.log" \
+    "PASS: Timer.purge() answers 0 with nothing to purge"
+expect "and Timer.cancel() is answered" "$WORK/jniservices.log" \
+    "PASS: and Timer.cancel() is a call the runtime answers"
+# The widget members a settings screen sets and reads back, and the constants
+# it compares against: each is pinned by the value it answers, so a member
+# that answers 0 (or null) for a value the test set fails here.
+expect "a view that was never told its direction is LTR" "$WORK/jniservices.log" \
+    "PASS: a view that was never told its direction is LTR (0)"
+expect "setLayoutDirection(1) is what it answers" "$WORK/jniservices.log" \
+    "PASS: and setLayoutDirection(1) is what getLayoutDirection answers"
+expect "and isLayoutRtl() is true for it" "$WORK/jniservices.log" \
+    "PASS: and isLayoutRtl() is true for it"
+expect "View.setMinimumHeight(48) is answered" "$WORK/jniservices.log" \
+    "PASS: View.setMinimumHeight(48) is the height it answers"
+expect "and the suggested size is at least that" "$WORK/jniservices.log" \
+    "PASS: and the size it suggests is at least that"
+expect "TextView.getMinHeight() is -1 until set" "$WORK/jniservices.log" \
+    "PASS: TextView.getMinHeight() is -1 until a pixel minimum is set"
+expect "and setMinHeight(64) is what it answers" "$WORK/jniservices.log" \
+    "PASS: and setMinHeight(64) is what it answers"
+expect "and the suggested height follows it" "$WORK/jniservices.log" \
+    "PASS: and the suggested height follows it"
+expect "LinearLayout.setWeightSum(3.5) is answered" "$WORK/jniservices.log" \
+    "PASS: LinearLayout.setWeightSum(3.5) is the divisor it answers"
+expect "ImageView.setAdjustViewBounds(true) is answered" "$WORK/jniservices.log" \
+    "PASS: ImageView.setAdjustViewBounds(true) is what it answers"
+expect "View.setElevation(4.5) is the z it answers" "$WORK/jniservices.log" \
+    "PASS: View.setElevation(4.5) is the z it answers"
+expect "a RatingBar's star count starts at 5" "$WORK/jniservices.log" \
+    "PASS: a RatingBar's own star count starts at 5"
+expect "RatingBar.setRating(2.5) is answered" "$WORK/jniservices.log" \
+    "PASS: RatingBar.setRating(2.5) is the rating it answers"
+expect "and setNumStars(7) is the count it answers" "$WORK/jniservices.log" \
+    "PASS: and setNumStars(7) is the count it answers"
+expect "CheckBox keeps the button drawable it was given" "$WORK/jniservices.log" \
+    "PASS: CheckBox.setButtonDrawable keeps the drawable it was given"
+expect "and setChecked(true) is the state it answers" "$WORK/jniservices.log" \
+    "PASS: and setChecked(true) is the state it answers"
+expect "a VectorDrawable's level starts at 0" "$WORK/jniservices.log" \
+    "PASS: a VectorDrawable's level starts at 0"
+expect "and setLevel(3) is the level it answers" "$WORK/jniservices.log" \
+    "PASS: and setLevel(3) is the level it answers"
+expect "a drawable with no state answers the empty array" "$WORK/jniservices.log" \
+    "PASS: a drawable that was never given a state answers the empty array"
+expect 'Bitmap$Config.ARGB_8888 names itself' "$WORK/jniservices.log" \
+    'PASS: Bitmap$Config.ARGB_8888 is the constant that names itself ARGB_8888'
+expect "StringBuilder.lastIndexOf finds the last X at 3" "$WORK/jniservices.log" \
+    "PASS: StringBuilder.lastIndexOf finds the last X of aXbXc at 3"
+expect "Paint.setTypeface answers null when it had none" "$WORK/jniservices.log" \
+    "PASS: Paint.setTypeface answers null when it had no typeface"
+expect "and answers the typeface it replaced" "$WORK/jniservices.log" \
+    "PASS: and answers the typeface it replaced"
+expect "while getTypeface answers the one it has" "$WORK/jniservices.log" \
+    "PASS: while getTypeface answers the one it now has"
+expect "LinkedList.addAll answers true for items" "$WORK/jniservices.log" \
+    "PASS: LinkedList.addAll answers true for a collection with items"
+expect "and appends both of them" "$WORK/jniservices.log" \
+    "PASS: and appends both of them"
+expect "in the source's own order" "$WORK/jniservices.log" \
+    "PASS: in the source's own order"
+expect "the horizontal scroll factor is 64 dp" "$WORK/jniservices.log" \
+    "PASS: ViewConfiguration's horizontal scroll factor is 64 dp"
+expect "and so is the vertical one" "$WORK/jniservices.log" \
+    "PASS: and so is the vertical one"
+expect "AsyncTask.THREAD_POOL_EXECUTOR is not null" "$WORK/jniservices.log" \
+    "PASS: AsyncTask.THREAD_POOL_EXECUTOR is an executor object, not null"
+expect "PendingIntent.getActivity answers a pending intent" "$WORK/jniservices.log" \
+    "PASS: PendingIntent.getActivity answers a pending intent"
 if grep -q '^FAIL: ' "$WORK/jniservices.log"; then grep '^FAIL: ' "$WORK/jniservices.log"; fi
 # The same binary in a second process: SharedPreferences is only worth having
 # if what one run committed is what the next run reads back from the card.
@@ -2076,6 +2242,16 @@ if [ -f "$SUDOKU" ]; then
         "interpreter references peaked at "
     expect_not "no thread runs away with JNI local references" "$WORK/sudoku-select.log" \
         "a thread holds "
+    # Round twenty-four's end state, and the reason it is asserted here: the
+    # 30 s turn of the real app now asks for nothing the runtime does not have.
+    # A member that regresses puts its name back in this list and fails this
+    # pair of expectations — the count line and the list header both say zero.
+    expect "the real app's own 30 s turn leaves no unimplemented member" "$WORK/sudoku-select.log" \
+        "report: 0 unknown classes, 0 APK classes without implementation, 0 unimplemented members (0 called)"
+    expect_not "and prints no unimplemented-member list at all" "$WORK/sudoku-select.log" \
+        "report: unimplemented members"
+    expect_not "and logs no exception" "$WORK/sudoku-select.log" \
+        "exception in a Java activity"
     SUDPEAK=$(sed -n 's/.*interpreter references peaked at \([0-9][0-9]*\) .*/\1/p' "$WORK/sudoku-select.log" | tail -1)
     SUDRELEASED=$(sed -n 's/.*frame boundaries (\([0-9][0-9]*\) released in all).*/\1/p' "$WORK/sudoku-select.log" | tail -1)
     if [ -n "$SUDPEAK" ] && [ "$SUDPEAK" -lt 1000000 ] &&

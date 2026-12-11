@@ -54,7 +54,7 @@ After the startup work, the beats take under three seconds and Home's arrival
 about one more. Any button skips straight to step 3, at the quick pace. The
 handheld comes with **Reduce motion** on for its menus, but the boot moves all
 the same; it follows **Reduce motion** once you switch it yourself (Settings →
-Theme & look, or Quick Settings). Switched on by hand, and always in battery
+Accessibility, or Quick Settings). Switched on by hand, and always in battery
 saver, the beats are the same but every change is a fade: nothing travels,
 scales or slides.
 

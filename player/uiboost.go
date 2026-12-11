@@ -28,7 +28,12 @@ package main
 // marker and every hand-over Automatic CPU speed already does cover them, and
 // a launch ends the boost with the session.
 //
-// It stands aside with Settings → Faster menus off; Automatic CPU speed off or
+// The FN switch's CPU performance (fnswitch.go) asks for the same pinned boost
+// while it is slid, whether or not Faster menus is on: the stock Fnkey
+// setting's CPU mode is a live boost, not only a setting for the next game.
+//
+// It stands aside for a press with Settings → Faster menus off (the FN boost is
+// independent); Automatic CPU speed off or
 // refused; a CPU frequency set by hand for the menus (cpufreq_manual.go); the
 // Battery Saver power mode or the low-battery saver; a warm chip or battery
 // (the heat guard steps nothing up then) or the kernel's own thermal limit;
@@ -85,9 +90,11 @@ const (
 
 var (
 	// uiBoostOn is what the row, Automatic CPU speed and the power mode allow
-	// (uiBoostPublish); uiBoostPinned is the Performance power mode.
-	uiBoostOn     atomic.Bool
-	uiBoostPinned atomic.Bool
+	// (uiBoostPublish); uiBoostPinned is the Performance power mode, and
+	// uiBoostFnPinned the FN switch's CPU performance (fnswitch.go).
+	uiBoostOn       atomic.Bool
+	uiBoostPinned   atomic.Bool
+	uiBoostFnPinned atomic.Bool
 	// uiBoostUntil is when the newest request's hold ends (Unix nanoseconds).
 	uiBoostUntil atomic.Int64
 	// uiBoostLive is the boost in force: the frame controller's 60 fps step
@@ -128,7 +135,13 @@ func uiBoostPublish(c *Config) {
 	if !on {
 		uiBoostUntil.Store(0)
 	}
-	if wasOn != on || wasPinned != pinned {
+	// The FN switch's CPU performance is a boost of its own, as the stock
+	// Fnkey setting's CPU mode is: it holds while the switch is slid even with
+	// Faster menus off, and goes back the moment the switch is slid back.
+	fnPinned := autoPerfSupported() && autoPerfEnabled(c) &&
+		mode != PowerModeBatterySaver && !batterySaverActive && fnSwitchBoostHeld()
+	wasFnPinned := uiBoostFnPinned.Swap(fnPinned)
+	if wasOn != on || wasPinned != pinned || wasFnPinned != fnPinned {
 		uiBoostWake()
 	}
 }
@@ -194,8 +207,11 @@ func uiBoostReconcile(now time.Time) time.Duration {
 	// Read under the lock: a press that lands while the tick holds it is seen.
 	// A CPU frequency set by hand for the menus is theirs (cpufreq_manual.go).
 	until := uiBoostUntil.Load()
-	pinned := uiBoostPinned.Load()
-	want := uiBoostOn.Load() && (pinned || now.UnixNano() < until) && cpuFreqFixedFor(false).khz <= 0
+	fnPinned := uiBoostFnPinned.Load()
+	pinned := uiBoostPinned.Load() || fnPinned
+	// A press or a return needs Faster menus on; the FN switch's own boost
+	// does not, the same way the stock CPU mode does not ask the menu boost.
+	want := (uiBoostOn.Load() || pinned) && (pinned || now.UnixNano() < until) && cpuFreqFixedFor(false).khz <= 0
 	if autoPerf.stopped {
 		uiBoost.on = false
 		uiBoostLive.Store(false)
@@ -261,6 +277,9 @@ func uiBoostReconcile(now time.Time) time.Duration {
 // uiBoostWhy names a boost's request for the debug line.
 func uiBoostWhy(pinned bool, until int64, now time.Time) string {
 	if pinned {
+		if uiBoostFnPinned.Load() {
+			return "FN switch"
+		}
 		return "Performance mode"
 	}
 	return "for " + time.Duration(until-now.UnixNano()).Round(10*time.Millisecond).String()
@@ -364,6 +383,9 @@ func uiBoostSettingDetail(c *Config) string {
 	case reason != "":
 		return "Not available: " + reason
 	case !uiBoostEnabled(c):
+		if uiBoostFnPinned.Load() {
+			return "FN switch: menus keep the fast clock"
+		}
 		return "Off: menus run at the Automatic CPU speed level"
 	case cpuFreqHolds(c, false):
 		// Settings → CPU frequency holds the menus (cpufreq_manual.go).
@@ -374,6 +396,8 @@ func uiBoostSettingDetail(c *Config) string {
 		return "Resting while Battery Saver is on"
 	case mode == PowerModePerformance:
 		return "Performance mode: menus keep the fast clock"
+	case uiBoostFnPinned.Load():
+		return "FN switch: menus keep the fast clock"
 	}
 	// The clocks themselves are on the Automatic CPU speed row's line.
 	return "A press speeds the CPU up for a moment and menus draw up to 60 fps"

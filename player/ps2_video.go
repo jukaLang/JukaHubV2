@@ -24,6 +24,11 @@ package main
 //     for Vulkan, RetroArch switches its video driver to Vulkan by itself —
 //     when driver switching is allowed. Its OpenGL driver is OpenGL ES only:
 //     it refuses desktop OpenGL.
+//   - The PowerVR driver's own loader (libvulkan.so.1) is from before Vulkan
+//     1.1, which ARMSX2 asks for before it requests any context: with that
+//     loader alone the core finds no graphics API, whatever the renderer, and
+//     ends on its Null GS. JukaHub puts Khronos's loader on the card and gives
+//     every start that one (ps2_vulkan_stage.go, ps2_vulkan_env.go).
 //
 // So every start says the renderer (ps2LaunchPrepare): Vulkan where the
 // firmware has a Vulkan driver and the RetroArch that starts the game was
@@ -410,6 +415,10 @@ func ps2LaunchPrepare(launcher string, game libraryGame) {
 	// minute with the EE hacks on gets one accurate-timing retry before the
 	// renderer is blamed (ps2AfterGame).
 	ps2HacksForLaunch.Store(emuSpeedLevelFor(appConfig, ps2SystemName) == emuSpeedFastest)
+	// A renderer picked by hand while ARMSX2 had no Vulkan loader it could use
+	// goes back to Automatic, once, when the loader is there
+	// (ps2_vulkan_stage.go).
+	ps2VulkanRendererCheck(appConfig)
 	want, why := ps2RendererWanted(ps2RendererFrom(appConfig), ps2RetroArchFor(script), core)
 	ps2RendererWrite(script, game.Path, want, why)
 	ps2ShowFPSWrite(script, game.Path)
@@ -753,6 +762,14 @@ func ps2AfterGame(game libraryGame, launcher, logPath string, crashSig, takenSig
 	default:
 		return launchIssue{}, false
 	}
+	// A core with no graphics API at all, on a handheld whose own Vulkan
+	// loader is older than ARMSX2 can use and whose start was not given
+	// JukaHub's: no renderer failed, so none is marked or switched, and the
+	// card says what is fetched next (ps2_vulkan_stage.go). JH-MBBAHY and
+	// JH-YHRPUJ blamed the software renderer and "this RetroArch" for it.
+	if issue, ok := ps2VulkanLoaderIssue(rendererLine, quoted); ok {
+		return issue, true
+	}
 	// A crash in the start's first half minute while JukaHub's Fastest PS2
 	// speed hacks were on gets one retry with the core's own picture before the
 	// renderer is suspected: the cheapest blending and the readbacks that skip
@@ -783,7 +800,7 @@ func ps2AfterGame(game libraryGame, launcher, logPath string, crashSig, takenSig
 		return launchIssue{
 			Level:  int(gameDiagLikely),
 			Title:  "ARMSX2 could not draw with " + ps2RendererLabel(mode),
-			Detail: "RetroArch stopped before the game drew, or never showed a picture (" + quoted + "). " + ps2RendererLabel(mode) + " is chosen in Settings → Games & emulators → PS2 renderer: Automatic uses Vulkan where this RetroArch has it, and Software and OpenGL are a choice by hand there.",
+			Detail: "RetroArch stopped before the game drew, or never showed a picture (" + quoted + "). " + ps2RendererLabel(mode) + " is chosen in Settings → Emulation → PS2 renderer: Automatic uses Vulkan where this RetroArch has it, and Software and OpenGL are a choice by hand there.",
 		}, true
 	}
 	optPath := ps2OptionsPath(launcher, game.Path)
@@ -839,14 +856,14 @@ func ps2AfterGame(game libraryGame, launcher, logPath string, crashSig, takenSig
 				Title: "ARMSX2 crashed while it started this game",
 				Detail: "The core ended on signal " + strconv.Itoa(crashSig) + " (" + gameDiagSignalName(crashSig) + ") while it started." +
 					" Its log names no renderer failure, and " + tried + " is the only renderer this RetroArch gives ARMSX2, so the game or this ARMSX2 build is what failed: " +
-					"Settings → Games & emulators → PS2 emulator installs a newer ARMSX2, and another game tells you whether it is the build or this game. Settings → PS2 renderer can force Software for a test, but it is slow and may not draw at all here.",
+					"Settings → Emulation → PS2 emulator installs a newer ARMSX2, and another game tells you whether it is the build or this game. Settings → Emulation → PS2 renderer can force Software for a test, but it is slow and may not draw at all here.",
 			}, true
 		}
 		logWarn("emulators", "PS2: RetroArch could not draw for ARMSX2 with %s (%s)", tried, line)
 		return launchIssue{
 			Level:  int(gameDiagLikely),
 			Title:  "This RetroArch could not draw for ARMSX2",
-			Detail: "RetroArch stopped before the game drew with " + tried + " (" + quoted + "). A newer ARMSX2 (Settings → Games & emulators → PS2 emulator) or a newer RetroArch for this device may draw.",
+			Detail: "RetroArch stopped before the game drew with " + tried + " (" + quoted + ")." + ps2RAContextSuffix(logPath) + ps2RAVersionAdvice() + " A newer ARMSX2 (Settings → Emulation → PS2 emulator) or a newer RetroArch for this device may draw.",
 		}, true
 	}
 	updated, _ := raConfigSet(text, ps2RendererKey, next)
@@ -868,6 +885,63 @@ func ps2AfterGame(game libraryGame, launcher, logPath string, crashSig, takenSig
 		Title:  "ARMSX2 will draw with " + ps2RendererLabel(next) + " next time",
 		Detail: "ARMSX2 could not draw with " + ps2RendererLabel(current) + " here (" + quoted + "). JukaHub set its GS Renderer to " + next + " (" + optPath + "): start the game again.",
 	}, true
+}
+
+// ps2RAVersionAdvice is the concrete newer build for an older Brick firmware:
+// TrimUI's 1.1.0 SD base patch carries RetroArch 1.21.0 (the Brick's SD
+// package is still 1.19.1 from 2024-11-05). "" on another model or a firmware
+// that already has it. Pure; ps2RAVersionAdvice reads this device.
+func ps2RAVersionAdviceFor(model DeviceModel, firmware string) string {
+	if model != DeviceTrimuiBrick || firmware == "" || !fwVersionNewer("1.1.0", firmware) {
+		return ""
+	}
+	return " TrimUI's Brick SD package is still RetroArch 1.19.1; firmware 1.1.0's SD base patch includes 1.21.0 (Settings → About → Stock firmware)."
+}
+
+// ps2RAVersionAdvice is ps2RAVersionAdviceFor for this handheld and firmware.
+func ps2RAVersionAdvice() string {
+	return ps2RAVersionAdviceFor(DetectDevice(), fwStockVersion())
+}
+
+// ps2RAContextSuffix is ps2RAContextNote with a leading space, for a card
+// detail; "" when the log says nothing about the context.
+func ps2RAContextSuffix(logPath string) string {
+	if note := ps2RAContextNote(logPath); note != "" {
+		return " " + note
+	}
+	return ""
+}
+
+// ps2RAContextNote explains, from RetroArch's own log, why a core that asked
+// for Vulkan did not get it: this build was made without Vulkan, driver
+// switching was off, the Vulkan driver failed and fell back to OpenGL, or the
+// display driver that ran is OpenGL. "" when the log names none of these.
+func ps2RAContextNote(logPath string) string {
+	lines := ps2LogTailLines(logPath)
+	driver := ""
+	for _, line := range lines {
+		lower := strings.ToLower(line)
+		switch {
+		case strings.Contains(lower, "not compiled against vulkan"):
+			return "This RetroArch was built without Vulkan."
+		case strings.Contains(lower, "driver switching disabled"):
+			return "RetroArch's driver switching is off, so it did not switch to Vulkan for ARMSX2."
+		case strings.Contains(lower, "vulkan driver failed to start"):
+			return "RetroArch's Vulkan driver failed to start, so it fell back to OpenGL."
+		}
+		const marker = `Found display driver: "`
+		if i := strings.Index(line, marker); i >= 0 {
+			rest := line[i+len(marker):]
+			if j := strings.IndexByte(rest, '"'); j > 0 {
+				driver = rest[:j]
+			}
+		}
+	}
+	switch strings.ToLower(driver) {
+	case "gl", "glcore", "gles":
+		return `RetroArch's log names its display driver: "` + driver + `". ARMSX2 needs a Vulkan context, which this OpenGL driver cannot give it.`
+	}
+	return ""
 }
 
 // ps2AfterGameLine is the log line ps2AfterGame reads for a start that never

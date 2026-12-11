@@ -10,9 +10,12 @@ package main
 // diagnostics report (DiagnosticsText) now carries a PortMaster section on a
 // handheld that has PortMaster or has launched a port: what PortMaster gets
 // (bash, /bin/bash, python3), the last launch's end and the last lines of its
-// launch log and of PortMaster's own log.txt, where PortMaster's launcher
-// sends its output (a Python traceback from pugwash lands there). The reporter
-// still sees all of it before sending, and it is scrubbed like the rest.
+// launch log, of PortMaster's own log.txt, where PortMaster's launcher sends
+// its output (a Python traceback from pugwash lands there), and of the port
+// folder's own log.txt, the file PortMaster's FAQ names when a port closes at
+// once (JH-XTAFXJ: Grimvalor ended after 700 ms with only the bash-cover note,
+// and the report had nothing from the game). The reporter still sees all of it
+// before sending, and it is scrubbed like the rest.
 //
 // None of it starts a program: what was not checked this session is read from
 // the files alone, so building a report never waits on the card.
@@ -45,6 +48,44 @@ func pmOwnLogPath() string {
 		return ""
 	}
 	p := filepath.Join(control, "log.txt")
+	if !regularFile(p) {
+		return ""
+	}
+	return p
+}
+
+// pmLaunchScriptPath is the "# script:" path the launch header records, or
+// "". It reads only the header, which portLogOpen writes first, so a log that
+// grew past the report's tail still names its script.
+func pmLaunchScriptPath(launchLog string) string {
+	f, err := os.Open(launchLog)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 4<<10))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r", ""), "\n") {
+		if script, ok := strings.CutPrefix(line, "# script: "); ok {
+			return strings.TrimSpace(script)
+		}
+	}
+	return ""
+}
+
+// pmPortOwnLogPath is the port folder's own log.txt for the launch log, or "".
+// Every port writes one beside its launcher (PortMaster's FAQ), and it is the
+// file that says why a port closed before it printed anything to the launch
+// log. The launcher may be a link or in a subfolder; log.txt is looked for
+// beside the path the launch recorded, as a player would open it.
+func pmPortOwnLogPath(launchLog string) string {
+	script := pmLaunchScriptPath(launchLog)
+	if script == "" {
+		return ""
+	}
+	p := filepath.Join(filepath.Dir(script), "log.txt")
 	if !regularFile(p) {
 		return ""
 	}
@@ -289,9 +330,15 @@ func portMasterDiagnosticsRaw(config *Config) string {
 		}
 	}
 	quote("JukaHub's launch log (last lines)", keep)
-	if own := pmOwnLogPath(); own != "" {
+	own := pmOwnLogPath()
+	if own != "" {
 		if info, err := os.Stat(own); err == nil && time.Since(info.ModTime()) <= pmReportRecent {
 			quote("PortMaster's log.txt, "+timeAgo(info.ModTime())+" (last lines)", pmTailLines(own, pmReportLines))
+		}
+	}
+	if portLog := pmPortOwnLogPath(newest); portLog != "" && filepath.Clean(portLog) != filepath.Clean(own) {
+		if info, err := os.Stat(portLog); err == nil && time.Since(info.ModTime()) <= pmReportRecent {
+			quote("Port's own log.txt, "+timeAgo(info.ModTime())+" (last lines)", pmTailLines(portLog, pmReportLines))
 		}
 	}
 	return sb.String()

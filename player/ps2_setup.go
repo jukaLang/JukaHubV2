@@ -474,12 +474,16 @@ type ps2Needs struct {
 	BIOS     string // a valid image the core reads, "" when there is none
 	// BIOSFound is a valid image elsewhere, which the setup copies in.
 	BIOSFound string
-	Why       string // what stops the start that no download fixes
+	// Vulkan: this handheld's own Vulkan loader is older than ARMSX2 can use,
+	// and the one JukaHub fetches for it is not on the card yet
+	// (ps2_vulkan_stage.go). Without it the core draws nothing.
+	Vulkan bool
+	Why    string // what stops the start that no download fixes
 }
 
 // ps2NeedsDownload reports whether what n lacks takes a download.
 func (n ps2Needs) ps2NeedsDownload() bool {
-	return n.CoreMissing || n.CoreBroken != "" || n.ResMissing || n.ResStale
+	return n.CoreMissing || n.CoreBroken != "" || n.ResMissing || n.ResStale || n.Vulkan
 }
 
 // ps2NeedsAnything reports whether a setup has anything to do for n.
@@ -496,6 +500,8 @@ func ps2NeedLabel(n ps2Needs) string {
 		return "an ARMSX2 core that runs here"
 	case n.ResMissing || n.ResStale:
 		return "ARMSX2's resources folder"
+	case n.Vulkan:
+		return "a newer Vulkan loader"
 	}
 	return "your BIOS in ARMSX2's folder"
 }
@@ -553,6 +559,9 @@ func ps2Inspect(launcher, romPath string) ps2Needs {
 	case ours && rec.ResPath == filepath.Clean(resDir) && rec.ResRelease != rec.Release:
 		n.ResStale = true
 	}
+	// A core started directly is the start JukaHub gives its Vulkan loader to
+	// (ps2_vulkan_env.go): a script sets its own library path.
+	n.Vulkan = !script && ps2VulkanMissing()
 	n.BIOS = ps2BIOSIn(ps2BIOSDir(n.SysDir))
 	if n.BIOS == "" {
 		n.BIOSFound = ps2FindBIOS(n.SysDir, romPath)
@@ -953,6 +962,13 @@ func ps2Setup(ctx context.Context, launcher, romPath string, update, stale bool,
 	}
 	if need.ResDrop {
 		ps2DropResources(need.SysDir)
+	}
+	// The Vulkan loader ARMSX2 draws with where the firmware's own is too old
+	// (ps2_vulkan_stage.go). It never fails the setup: what could not be
+	// fetched is said, and the game still starts.
+	if need.Vulkan {
+		ps2VulkanStageStep(ctx, phase, progress)
+		need.Vulkan = false
 	}
 	rec := ps2RecordGet()
 	ours := core != "" && ps2CoreIsOurs(core, rec)

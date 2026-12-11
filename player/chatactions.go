@@ -56,6 +56,7 @@ var (
 	// Hit targets owned by the chat screen.
 	chatHeaderMembersRect sdl.Rect
 	chatHeaderVoiceRect   sdl.Rect
+	chatHeaderShareRect   sdl.Rect
 	chatJumpRect          sdl.Rect
 	chatReplyCancelRect   sdl.Rect
 	chatReplyStrip        sdl.Rect
@@ -124,14 +125,24 @@ func selectChatMessage(index int) {
 	PlayNavSound()
 }
 
-// chatFirstLink is the first link of a message, and whether it plays in the
-// media player rather than opening in the browser.
-func chatFirstLink(msg ChatMessage) (string, bool) {
-	links := chatMessageLinks(msg.Text)
-	if len(links) == 0 {
-		return "", false
+// chatActionLinks returns the first JukaHub Screen Share link in a message and
+// the first other link, with whether that other link plays in the media
+// player. One scan owns both answers, so the action bar and the action it runs
+// agree; allChatLinks is used because a link after the third still gets its
+// Watch action even when its preview card is not drawn.
+func chatActionLinks(msg ChatMessage) (cast, open string, plays bool) {
+	for _, link := range allChatLinks(msg.Text) {
+		if castWatchIsShareLink(link) {
+			if cast == "" {
+				cast = link
+			}
+			continue
+		}
+		if open == "" {
+			open, plays = link, chatLinkOpensInPlayer(link)
+		}
 	}
-	return links[0], chatLinkOpensInPlayer(links[0])
+	return cast, open, plays
 }
 
 // chatSelectionActions lists the action bar buttons for a message of the tab
@@ -144,10 +155,16 @@ func chatSelectionActions(index int) []chatProfileAction {
 	msg := msgs[index]
 	tab := chatActiveTabID()
 	own := chatIsOwn(msg)
+	castLink, openLink, openPlays := chatActionLinks(msg)
 	actions := make([]chatProfileAction, 0, 10)
 	// A picture is the one part of a message that cannot be read at bubble
 	// size, and a file or a link is the part that does nothing until it is
 	// opened, so those lead; every other entry is about the message as a whole.
+	// A Screen Share link is live: Watch is the first thing the bar offers,
+	// so one press on the message's actions opens the viewer.
+	if castLink != "" {
+		actions = append(actions, chatProfileAction{label: "Watch", kind: "watch_cast"})
+	}
 	if chatMessageImageURL(msg) != "" {
 		actions = append(actions, chatProfileAction{label: "Enlarge", kind: "image"})
 	}
@@ -175,8 +192,8 @@ func chatSelectionActions(index int) []chatProfileAction {
 	if _, ok := chatVoiceInviteFromMessage(msg.Text); ok {
 		actions = append(actions, chatProfileAction{label: "Join Voice", kind: "join_voice"})
 	}
-	if link, plays := chatFirstLink(msg); link != "" {
-		if plays {
+	if openLink != "" {
+		if openPlays {
 			label := "Play"
 			if fileVerb == "Play" {
 				label = "Play link" // the file's Play is already there
@@ -425,16 +442,25 @@ func activateChatSelectionAction(kind string, config *Config) {
 			return
 		}
 		openImageViewerURL(url)
-	case "open", "play":
-		link, plays := chatFirstLink(msg)
+	case "watch_cast", "open", "play":
+		castLink, openLink, openPlays := chatActionLinks(msg)
+		link, plays := openLink, openPlays
+		if kind == "watch_cast" {
+			link = castLink
+		}
 		clearChatSelection()
 		if link == "" {
 			return
 		}
 		PlayActivateSound()
-		if plays {
+		switch {
+		case kind == "watch_cast":
+			if err := castWatchStart(link); err != nil {
+				showToast(err.Error(), ToastWarn())
+			}
+		case plays:
 			playSmartURL(config, link)
-		} else {
+		default:
 			openBrowserAtURL(config, link)
 		}
 	case "file_open":

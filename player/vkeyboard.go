@@ -2515,8 +2515,13 @@ func vkHandleControllerButton(button uint8, config *Config) bool {
 		vkCloseKeyboard()
 		vkPlay(PlayBackSound)
 	case sdl.CONTROLLER_BUTTON_B:
+		cancel := osPromptCancel()
 		vkCloseKeyboard()
-		vkPlay(PlayBackSound)
+		if cancel != nil {
+			cancel()
+		} else {
+			vkPlay(PlayBackSound)
+		}
 	case sdl.CONTROLLER_BUTTON_START:
 		// Start is the send button (Juka 2026-11-13): the message goes to the
 		// chat tab on screen, and every other field runs its action key

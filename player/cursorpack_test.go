@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/veandco/go-sdl2/sdl"
 )
@@ -270,6 +271,72 @@ func cursorDrawnPixels(img *image.NRGBA) (count, topY, topX int) {
 	return count, topY, topX
 }
 
+// cursorDrawnBounds is the box around what differs from the test background.
+// The click-frame test uses it to compare where the hand's body sits, not just
+// that some pixels were drawn.
+func cursorDrawnBounds(img *image.NRGBA) (minX, minY, maxX, maxY int) {
+	minX, minY, maxX, maxY = -1, -1, -1, -1
+	b := img.Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			c := img.NRGBAAt(x, y)
+			if c.R == 0 && c.G == 160 && c.B == 0 && c.A == 255 {
+				continue
+			}
+			if minX < 0 || x < minX {
+				minX = x
+			}
+			if minY < 0 || y < minY {
+				minY = y
+			}
+			if x > maxX {
+				maxX = x
+			}
+			if y > maxY {
+				maxY = y
+			}
+		}
+	}
+	return minX, minY, maxX, maxY
+}
+
+// TestCursorPackClickFrameKeepsTheHoverAnchor pins the hand in place when A is
+// pressed. The click artwork bends the finger, so its topmost pixel is the
+// knuckle 12 raster pixels down, not the fingertip; anchoring that pixel moved
+// the whole hand up under the pointer (the reported click-sprite shift). The
+// click frame now uses the hover tip's anchor, and the hand's body stays put.
+func TestCursorPackClickFrameKeepsTheHoverAnchor(t *testing.T) {
+	s := newCursorTestSurface(t, 120, 120)
+	blossom := &Config{}
+	blossom.Variables.Custom = map[string]interface{}{cursorPackKey: cursorPackBlossom}
+	art := cursorPacks[cursorPackBlossom]
+	hoverTex, ok := cursorPackTexture(s.renderer, art.Hover)
+	if !ok {
+		t.Fatal("the hover frame did not rasterise")
+	}
+	pressTex, ok := cursorPackTexture(s.renderer, art.Press)
+	if !ok {
+		t.Fatal("the click frame did not rasterise")
+	}
+	ax, ay := cursorPackAnchor(s.renderer, art, art.Press, pressTex)
+	if ax != hoverTex.hotX || ay != hoverTex.hotY {
+		t.Fatalf("the click frame is anchored at %d,%d, want the hover tip %d,%d", ax, ay, hoverTex.hotX, hoverTex.hotY)
+	}
+
+	hover := s.draw(t, blossom, 60, 60, cursorHand, false)
+	press := s.draw(t, blossom, 60, 60, cursorHand, true)
+	hMinX, _, hMaxX, hMaxY := cursorDrawnBounds(hover)
+	pMinX, _, pMaxX, pMaxY := cursorDrawnBounds(press)
+	near := func(a, b int) bool {
+		d := a - b
+		return d >= -1 && d <= 1
+	}
+	if !near(hMinX, pMinX) || !near(hMaxX, pMaxX) || !near(hMaxY, pMaxY) {
+		t.Fatalf("the click frame moved the hand: hover x %d..%d bottom %d, press x %d..%d bottom %d",
+			hMinX, hMaxX, hMaxY, pMinX, pMaxX, pMaxY)
+	}
+}
+
 // TestCursorPackFrameFollowsHoverNotA locks the rule at the state level: the
 // frame is chosen from what the pointer is over, never from A alone. A held
 // over empty page is the idle arrow; A held over a control is the click mark;
@@ -375,6 +442,68 @@ func TestCursorPackDrawsAtThePointer(t *testing.T) {
 				t.Fatalf("Default's pressed pointer turned blue at %d,%d", x, y)
 			}
 		}
+	}
+}
+
+// TestCursorButtonClickFrameEndsOnReleaseAndHide follows A through the input
+// path: down selects the click frame over a control, up returns to the hover
+// hand, and hiding the pointer drops a held click. A stuck pressed flag would
+// leave the click sprite up after the user let go (the reported complaint).
+func TestCursorButtonClickFrameEndsOnReleaseAndHide(t *testing.T) {
+	recordSyntheticEvents(t)
+	prevVC, prevShape := vcursor, cursorHoverShape
+	t.Cleanup(func() { vcursor, cursorHoverShape = prevVC, prevShape })
+	vcursor = vcursorState{active: true, x: 60, y: 60}
+	cursorHoverShape = cursorHand
+	cfg := &Config{}
+	cfg.Variables.Custom = map[string]interface{}{cursorPackKey: cursorPackBlossom}
+	art := cursorPacks[cursorPackBlossom]
+	down := &sdl.ControllerButtonEvent{Type: sdl.CONTROLLERBUTTONDOWN, Button: sdl.CONTROLLER_BUTTON_A}
+	up := &sdl.ControllerButtonEvent{Type: sdl.CONTROLLERBUTTONUP, Button: sdl.CONTROLLER_BUTTON_A}
+
+	if !vcursorButton(down, cfg) {
+		t.Fatal("A down was not taken by the pointer")
+	}
+	if !vcursor.pressed {
+		t.Fatal("A down did not press the pointer")
+	}
+	if frame, ok := cursorPackFrame(art, cursorShownShape(cfg), vcursor.pressed); !ok || frame != art.Press {
+		t.Fatalf("A down over a control draws %q (ok=%v), want the click frame %q", frame, ok, art.Press)
+	}
+	if !vcursorButton(up, cfg) {
+		t.Fatal("A up was not taken by the pointer")
+	}
+	if vcursor.pressed {
+		t.Fatal("A up left the pointer pressed: the click sprite would stay up")
+	}
+	if frame, ok := cursorPackFrame(art, cursorShownShape(cfg), vcursor.pressed); !ok || frame != art.Hover {
+		t.Fatalf("A up over a control draws %q (ok=%v), want the hover hand %q", frame, ok, art.Hover)
+	}
+
+	// A held click must also end when the pointer is put away.
+	vcursorButton(down, cfg)
+	vcursorHide()
+	if vcursor.pressed {
+		t.Fatal("hiding the pointer left a held click down")
+	}
+}
+
+// TestCursorPressedClearsAfterAStaleGap pins the recovery rule: a release that
+// happened while a modal loop or a launched game held the main loop can be
+// missed, so the next tick after a long gap drops the click.
+func TestCursorPressedClearsAfterAStaleGap(t *testing.T) {
+	recordSyntheticEvents(t)
+	prevVC, prevChord, prevShape := vcursor, vcursorChord, cursorHoverShape
+	t.Cleanup(func() { vcursor, vcursorChord, cursorHoverShape = prevVC, prevChord, prevShape })
+	vcursor = vcursorState{active: true, x: 60, y: 60, pressed: true, last: time.Now().Add(-3 * time.Second), used: time.Now()}
+	vcursorChord = vcursorChordState{}
+	cursorHoverShape = cursorHand
+	cfg := &Config{}
+	cfg.Variables.Custom = map[string]interface{}{cursorPackKey: cursorPackBlossom}
+
+	vcursorTick(cfg)
+	if vcursor.pressed {
+		t.Fatal("the click survived a stale gap: the click sprite would stay up")
 	}
 }
 

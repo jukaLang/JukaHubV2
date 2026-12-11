@@ -265,6 +265,26 @@ func cursorPackClearCache() {
 	}
 }
 
+// cursorPackAnchor is the hot spot a frame is drawn at. The click frame uses
+// the hover frame's tip, scaled to its own drawn size: the click pose bends the
+// finger, so its topmost pixel is the knuckle, not the fingertip. Anchoring
+// that knuckle would move the whole hand when A is pressed; the hand stays
+// where it was and only the finger's pose changes.
+func cursorPackAnchor(renderer *sdl.Renderer, art cursorPackArt, frame string, tex cursorPackTex) (int32, int32) {
+	if frame != art.Press || tex.w <= 0 || tex.h <= 0 {
+		return tex.hotX, tex.hotY
+	}
+	hover, ok := cursorPackTexture(renderer, art.Hover)
+	if !ok || hover.w <= 0 || hover.h <= 0 {
+		return tex.hotX, tex.hotY
+	}
+	if hover.w == tex.w && hover.h == tex.h {
+		return hover.hotX, hover.hotY
+	}
+	return int32(math.Round(float64(hover.hotX) * float64(tex.w) / float64(hover.w))),
+		int32(math.Round(float64(hover.hotY) * float64(tex.h) / float64(hover.h)))
+}
+
 // cursorPackDraw draws the pack's frame for this state at the pointer, with its
 // hot spot on the pointer's position. ok is false when the state is not a
 // pack's to draw (a dot or crosshair icon, no pack, or no artwork yet), and the
@@ -289,8 +309,9 @@ func cursorPackDraw(renderer *sdl.Renderer, c *Config, shape cursorShape) bool {
 	if !ok {
 		return false
 	}
-	x := int32(math.Round(vcursor.x)) - tex.hotX
-	y := int32(math.Round(vcursor.y)) - tex.hotY
+	hotX, hotY := cursorPackAnchor(renderer, art, frame, tex)
+	x := int32(math.Round(vcursor.x)) - hotX
+	y := int32(math.Round(vcursor.y)) - hotY
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	_ = renderer.Copy(tex.tex, nil, &sdl.Rect{X: x, Y: y, W: tex.w, H: tex.h})
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_NONE)

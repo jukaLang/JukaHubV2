@@ -360,14 +360,24 @@ func devCheckBluetoothProbe(ctx context.Context, runID int64, done func()) {
 
 // ── Wi-Fi ─────────────────────────────────────────────────────────────────
 
-// devCheckWiFiProbe reads the link, asks the internet once more and reads
-// the signal, then posts them. A connected link that reaches the internet
-// passes. A scene task.
+// devCheckWiFiProbe drops the current association, joins the saved network
+// again, waits for the link and the internet, and reads the signal. The link
+// and its recovery time only are kept: no network name or address. A scene
+// task.
 func devCheckWiFiProbe(ctx context.Context, runID int64, done func()) {
 	link := wifiLinkIsUp()
+	preOnline := link && IsOnline()
 	online := false
+	reconnected := false
+	recover := time.Duration(0)
 	if link {
-		online = devCheckProbeInternet(ctx, 8*time.Second)
+		start := time.Now()
+		_, err := wifiReconnect()
+		reconnected = err == nil
+		recover = time.Since(start)
+		if reconnected {
+			online = devCheckProbeInternet(ctx, 20*time.Second)
+		}
 	}
 	if ctx.Err() != nil {
 		tbxPost(done)
@@ -375,18 +385,26 @@ func devCheckWiFiProbe(ctx context.Context, runID int64, done func()) {
 	}
 	lines := []string{}
 	auto := ""
-	if !link {
-		lines = append(lines, "Wi-Fi: not connected")
-	} else {
-		lines = append(lines, "Wi-Fi: connected")
+	switch {
+	case !link:
+		lines = append(lines, "Wi-Fi: not connected before the check")
+	case !reconnected:
+		lines = append(lines, "Wi-Fi: the link did not come back")
+		auto = dcFail
+	default:
+		lines = append(lines, "Wi-Fi: reconnected after "+devCheckDur(recover))
 		switch status := NetworkStatus(); {
 		case online:
 			lines = append(lines, "Internet: reachable")
 			auto = dcPass
 		case status == "sign-in required":
 			lines = append(lines, "Internet: a sign-in page is in the way")
+			auto = dcFail
 		default:
 			lines = append(lines, "Internet: not reachable")
+			if preOnline {
+				auto = dcFail
+			}
 		}
 		lines = append(lines, devCheckSignalLine())
 	}

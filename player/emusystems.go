@@ -182,7 +182,7 @@ var emuDesktopSystems = []emuDesktopSystem{
 		System:   "PlayStation 2",
 		Folders:  []string{"ps2", "playstation 2", "playstation2", "sony - playstation 2"},
 		Emulator: "PCSX2",
-		Reason:   "On a TrimUI handheld PS2 games play in RetroArch's ARMSX2 core while Settings → Games & emulators → PlayStation 2 is on (light games at full speed); elsewhere PCSX2 on a PC plays them.",
+		Reason:   "On a TrimUI handheld PS2 games play in RetroArch's ARMSX2 core while Settings → Emulation → PlayStation 2 is on (light games at full speed); elsewhere PCSX2 on a PC plays them.",
 	},
 	{
 		System:   "PlayStation 3",
@@ -206,13 +206,13 @@ var emuDesktopSystems = []emuDesktopSystem{
 		System:   "GameCube",
 		Folders:  []string{"gc", "gamecube", "ngc", "nintendo - gamecube"},
 		Emulator: "Dolphin",
-		Reason:   "On the A133P (Smart Pro, Brick, Brick Pro) most GameCube games run at half speed or less; the Smart Pro S plays the lighter ones. Settings → Games & emulators → GameCube & Wii turns them on.",
+		Reason:   "On the A133P (Smart Pro, Brick, Brick Pro) most GameCube games run at half speed or less; the Smart Pro S plays the lighter ones. Settings → Emulation → GameCube & Wii turns them on.",
 	},
 	{
 		System:   "Wii",
 		Folders:  []string{"wii", "nintendo - wii"},
 		Emulator: "Dolphin",
-		Reason:   "Wii games are heavier than GameCube ones: on the A133P (Smart Pro, Brick, Brick Pro) they do not reach playable speed, and on the Smart Pro S only a few do. Settings → Games & emulators → GameCube & Wii turns them on.",
+		Reason:   "Wii games are heavier than GameCube ones: on the A133P (Smart Pro, Brick, Brick Pro) they do not reach playable speed, and on the Smart Pro S only a few do. Settings → Emulation → GameCube & Wii turns them on.",
 	},
 	{
 		System:  "Switch",

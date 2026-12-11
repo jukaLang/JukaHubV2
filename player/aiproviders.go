@@ -165,12 +165,12 @@ var aiProviderList = []aiProvider{
 		// Perchance has no public API key: its free text generator hands a
 		// browser-verified userKey to the page's own JavaScript. The user
 		// copies that key from the browser into Settings (see
-		// docs/AI_TOOLS.md); aiproviders_perchance.go translates the chat
+		// docs/AI_TOOLS.md); the Perchance section below translates the chat
 		// request and its stream into the OpenAI shape the rest of the app
 		// reads. The generator takes no tools and sees no pictures.
 		ID: aiPerchanceID, Name: "Perchance", KeyLabel: "Perchance user key", KeySetting: "perchance_api_key",
 		KeyURL:       "https://perchance.org/ai-text-generator",
-		KeyNote:      "Open it in a browser, generate once, then copy its user key",
+		KeyNote:      "On a PC: press F12 → Network → verifyUser and copy its userKey",
 		Endpoint:     "https://text-generation.perchance.org/api/generate",
 		DefaultModel: aiPerchanceModel,
 		Family:       aiFamilyPerchance,
@@ -348,10 +348,17 @@ func aiKeyProblem(c *Config, p aiProvider) string {
 			continue
 		}
 		if !strings.HasPrefix(strings.TrimSpace(v), "ENC:") {
+			if aiKeyHasControl(v) {
+				return "The saved key has a line break or a control character - enter it again"
+			}
 			return ""
 		}
-		if _, err := DecryptAPIToken(v, name); err != nil {
+		plain, err := DecryptAPIToken(v, name)
+		if err != nil {
 			return "The saved key can't be read on this device - enter it again"
+		}
+		if aiKeyHasControl(plain) {
+			return "The saved key has a line break or a control character - enter it again"
 		}
 		return ""
 	}
@@ -364,6 +371,11 @@ func aiKeyProblem(c *Config, p aiProvider) string {
 // what keeps a paste of a whole web page from crashing a request later.
 func aiCleanKey(p aiProvider, raw string) (string, error) {
 	key := strings.TrimSpace(strings.Trim(strings.TrimSpace(raw), "\"'`"))
+	if p.Family == aiFamilyPerchance {
+		// People copy whatever Perchance shows them: the key, the whole
+		// verifyUser reply, or a generate URL. Take the key out of it.
+		key = aiPerchanceUserKey(key)
+	}
 	label := strings.TrimSpace(p.KeyLabel)
 	if label == "" {
 		label = "API key"
@@ -409,10 +421,11 @@ func aiKeyHint(key string) string {
 	if key == "" {
 		return ""
 	}
-	if len(key) <= 4 {
+	runes := []rune(key)
+	if len(runes) <= 4 {
 		return "••••"
 	}
-	return "••••" + key[len(key)-4:]
+	return "••••" + string(runes[len(runes)-4:])
 }
 
 // aiAllKeys is every provider key stored right now, for the log redaction and
@@ -444,12 +457,52 @@ func aiEndpointFor(p aiProvider) string {
 	return p.Endpoint
 }
 
+// aiKeyHasControl reports whether a key carries a character that cannot go in
+// an HTTP header: a line break, a tab or another control character.
+func aiKeyHasControl(key string) bool {
+	for _, r := range key {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+// aiChatKeyProblem checks a key before it goes into a request: a missing key,
+// or one carrying a line break (a config edited by hand, a value that cannot
+// be read on this device), would otherwise become a request the provider
+// rejects or a vague net/http header error. The sentence it returns is one the
+// chat bubble can show.
+func aiChatKeyProblem(p aiProvider, key string) error {
+	label := strings.TrimSpace(p.KeyLabel)
+	if label == "" {
+		label = p.Name + " API key"
+	}
+	if strings.TrimSpace(key) == "" {
+		return &groqError{msg: "Add your " + label + " in Settings → General first."}
+	}
+	if aiKeyHasControl(key) {
+		return &groqError{msg: "The saved " + label + " has a line break or a control character - enter it again in Settings → General."}
+	}
+	return nil
+}
+
 // aiChatPost sends one OpenAI-shaped chat request to the provider p with key.
 // openAIJSON is the payload as every caller in this app builds it. For a
 // provider that speaks another API the request is translated here, and the
 // response body is handed back as the OpenAI shape the readers expect — a
 // stream of "data:" events when streaming, one completion object when not.
 func aiChatPost(ctx context.Context, client *http.Client, key string, p aiProvider, openAIJSON []byte) (*http.Response, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := aiChatKeyProblem(p, key); err != nil {
+		return nil, err
+	}
+	key = strings.TrimSpace(key)
+	if p.Family == aiFamilyPerchance {
+		key = aiPerchanceFreshKeyFor(key)
+	}
 	endpoint := aiEndpointFor(p)
 	body := openAIJSON
 	headers := map[string]string{"Content-Type": "application/json"}
@@ -507,6 +560,15 @@ func aiChatPost(ctx context.Context, client *http.Client, key string, p aiProvid
 	if err != nil {
 		return nil, fmt.Errorf("%s request failed: %w", p.Name, err)
 	}
+	if p.Family == aiFamilyPerchance {
+		// The generator hands back a fresher userKey on the answer; the next
+		// request uses it, so a key that rotates does not need another copy
+		// from the browser.
+		aiPerchanceRememberFreshKey(key, resp.Header.Get("x-new-user-key"))
+		if strings.TrimSpace(resp.Header.Get("x-should-reverify")) != "" {
+			logDebug("perchance", "the server asks for reverification: a fresh user key may be needed later")
+		}
+	}
 	if resp.StatusCode == http.StatusOK {
 		switch p.Family {
 		case aiFamilyAnthropic:
@@ -548,6 +610,56 @@ func aiPerchanceBrowserIDNow() string {
 	return aiPerchanceBrowserID
 }
 
+// The generator's answer carries x-new-user-key when it refreshes the key.
+// Keep it in memory for the next request; a key the user pastes later wins.
+var (
+	aiPerchanceFreshMu   sync.Mutex
+	aiPerchanceFreshKey  string
+	aiPerchanceFreshRoot string
+)
+
+// aiPerchanceFreshKeyFor is the key a request should use: the freshest one the
+// server sent for the stored key, or the key itself. A key the user pasted
+// since the last request starts a new chain.
+func aiPerchanceFreshKeyFor(key string) string {
+	key = strings.TrimSpace(key)
+	aiPerchanceFreshMu.Lock()
+	defer aiPerchanceFreshMu.Unlock()
+	if aiPerchanceFreshKey != "" && (key == "" || key == aiPerchanceFreshRoot || key == aiPerchanceFreshKey) {
+		return aiPerchanceFreshKey
+	}
+	if key != "" {
+		// Neither the stored key nor the server's newer one: the user typed a
+		// new key, so the old chain no longer applies.
+		aiPerchanceFreshKey, aiPerchanceFreshRoot = "", key
+	}
+	return key
+}
+
+// aiPerchanceForgetFreshKey drops the server's newer key when the user removes
+// the stored one: a removed key must not keep answering from memory.
+func aiPerchanceForgetFreshKey() {
+	aiPerchanceFreshMu.Lock()
+	aiPerchanceFreshKey, aiPerchanceFreshRoot = "", ""
+	aiPerchanceFreshMu.Unlock()
+}
+
+// aiPerchanceRememberFreshKey stores the server's newer key for used. The
+// chain keeps the key it started from, so the stored key keeps finding it
+// after the server refreshes more than once.
+func aiPerchanceRememberFreshKey(used, next string) {
+	used, next = strings.TrimSpace(used), strings.TrimSpace(next)
+	if next == "" || next == used || aiKeyHasControl(next) {
+		return
+	}
+	aiPerchanceFreshMu.Lock()
+	if aiPerchanceFreshKey == "" {
+		aiPerchanceFreshRoot = used
+	}
+	aiPerchanceFreshKey = next
+	aiPerchanceFreshMu.Unlock()
+}
+
 // aiPerchanceURL is the generate request's URL: the provider's endpoint plus
 // the query its embed sends. The key is the browser-verified userKey.
 func aiPerchanceURL(p aiProvider, key string) string {
@@ -576,6 +688,7 @@ func aiPerchanceRequest(openAIJSON []byte, p aiProvider) ([]byte, error) {
 	}
 	instruction := aiPerchanceInstruction(payload)
 	body := map[string]any{
+		"generatorName":          aiPerchanceModel,
 		"instruction":            instruction,
 		"instructionTokenCount":  aiPerchanceTokens(instruction),
 		"startWith":              "",
@@ -647,18 +760,56 @@ func aiPerchanceTokens(s string) int {
 	return n
 }
 
+// aiPerchanceUserKey finds the user key in what people copy from Perchance:
+// the key itself, the verifyUser reply ({"status":"success","userKey":"…"}),
+// or a generate URL that carries ?userKey=…. Every other input is returned
+// as it came, so a missing key still reads as missing.
+func aiPerchanceUserKey(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.HasPrefix(raw, "{") {
+		var reply struct {
+			UserKey string `json:"userKey"`
+		}
+		if json.Unmarshal([]byte(raw), &reply) == nil {
+			// A reply without a key is an error page, not a key.
+			return strings.TrimSpace(reply.UserKey)
+		}
+	}
+	if strings.Contains(raw, "userKey=") {
+		query := raw
+		if i := strings.Index(query, "?"); i >= 0 {
+			query = query[i+1:]
+		}
+		if values, err := url.ParseQuery(query); err == nil {
+			if key := strings.TrimSpace(values.Get("userKey")); key != "" {
+				return key
+			}
+		}
+	}
+	return raw
+}
+
 // aiPerchanceClip keeps the start and the most recent end of a prompt that is
 // longer than the generator's context, with a visible marker where the middle
 // went.
 func aiPerchanceClip(s string) string {
+	const marker = "\n\n[...]\n\n"
 	if len(s) <= aiPerchanceMaxText {
 		return s
 	}
-	const marker = "\n\n[...]\n\n"
+	// Count characters, not bytes: slicing a UTF-8 string by a byte budget
+	// could cut a rune in half and send invalid text to the generator.
+	runes := []rune(s)
+	if len(runes) <= aiPerchanceMaxText {
+		return s
+	}
 	keep := aiPerchanceMaxText - len(marker)
 	head := keep / 3
 	tail := keep - head
-	return s[:head] + marker + s[len(s)-tail:]
+	return string(runes[:head]) + marker + string(runes[len(runes)-tail:])
 }
 
 // aiPerchanceEvent reads one line of the generator's stream. text is a chunk
@@ -902,8 +1053,7 @@ func aiPerchanceError(p aiProvider, status int, body []byte) *groqError {
 	switch {
 	case strings.EqualFold(payload.Status, "invalid_key"),
 		strings.EqualFold(payload.Status, "failed_verification"),
-		strings.EqualFold(payload.Status, "not_verified"),
-		status == http.StatusUnauthorized || status == http.StatusForbidden:
+		strings.EqualFold(payload.Status, "not_verified"):
 		msg = "Perchance needs a fresh user key: open perchance.org/ai-text-generator, generate once, then copy its user key into Settings → General"
 	case strings.EqualFold(payload.Status, "client_update_required"),
 		strings.EqualFold(payload.Status, "invalid_browser_id"):
@@ -930,6 +1080,14 @@ func aiPerchanceError(p aiProvider, status int, body []byte) *groqError {
 			if json.Unmarshal(payload.Error, &object) == nil && object.Message != "" {
 				msg = "Perchance error: " + object.Message
 			}
+		}
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		// A Cloudflare challenge is an HTML page, not a refused key: telling
+		// the user to find a new key would not help.
+		if strings.HasPrefix(strings.TrimSpace(string(body)), "<") {
+			msg = fmt.Sprintf("Perchance is blocking this network right now (Cloudflare answered HTTP %d) - try again later", status)
+		} else {
+			msg = fmt.Sprintf("Perchance refused the request (HTTP %d) - try again later; if it repeats, enter a fresh user key in Settings → General", status)
 		}
 	case status >= 500:
 		msg = fmt.Sprintf("Perchance is unavailable right now (HTTP %d).", status)

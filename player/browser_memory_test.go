@@ -105,6 +105,43 @@ func TestBrowserTextureEvictionLeavesOtherScenesAlone(t *testing.T) {
 	}
 }
 
+// TestBrowserPageWeightTracksLateAndPreloadedImages proves the Back/Forward
+// cache measures a page again after lazy images arrive and counts pictures a
+// preload hint put in the load's cache. The weight frozen at insert time used
+// to miss both, letting the 32 MiB cache grow without bound.
+func TestBrowserPageWeightTracksLateAndPreloadedImages(t *testing.T) {
+	browserClearPageCache()
+	defer browserClearPageCache()
+	const address = "https://weight.test/article"
+	doc := &webDocument{
+		URL:    address,
+		Images: map[string][]byte{address + "/eager.png": make([]byte, 1000)},
+	}
+	doc.loadCaches = &webLoadCaches{images: map[string][]byte{
+		address + "/preload.png": make([]byte, 2000),
+		address + "/eager.png":   make([]byte, 1000), // already in Images, not counted twice
+	}}
+	page := browserPage{FinalURL: address, Text: "article", Doc: doc}
+	browserCachePage(address, page)
+	browserCache.mu.Lock()
+	before := browserCache.bytes
+	browserCache.mu.Unlock()
+	if before < 3000 {
+		t.Fatalf("cache weights the page at %d bytes, want at least 3000", before)
+	}
+
+	doc.imageMu.Lock()
+	doc.Images[address+"/lazy.png"] = make([]byte, 5000)
+	doc.imageMu.Unlock()
+	browserCacheRebalance()
+	browserCache.mu.Lock()
+	after := browserCache.bytes
+	browserCache.mu.Unlock()
+	if after < before+5000 {
+		t.Fatalf("cache did not count the late 5000-byte picture: before=%d after=%d", before, after)
+	}
+}
+
 func TestBrowserPageFetchCancelsOnExit(t *testing.T) {
 	started := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

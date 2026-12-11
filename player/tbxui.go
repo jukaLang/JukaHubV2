@@ -172,7 +172,7 @@ func tbxDisplayName(name string) string {
 	case verifiedSceneName:
 		return "Tested on this device"
 	case devCheckSceneName:
-		return "Device check"
+		return devCheckEntryName
 	case cardCheckSceneName:
 		return "Card check"
 	case davShareSceneName:

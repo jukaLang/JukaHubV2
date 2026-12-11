@@ -4182,6 +4182,230 @@ an object and never gives it to a field still leaves that one reference behind,
 as before. The zone bounds the references the runtime adds when it answers Java;
 it does not turn the runtime into a tracing collector.
 
+## Round twenty-two: the View members a screen's start-up sets (2026-12-10)
+
+The runtime's own compatibility report is the measurement this round started
+from: the 30 s Privacy Friendly Sudoku turn (the board, a cell, the keypad, the
+hint dialog) ended with a list of 166 unimplemented-member entries. Read by
+name, the biggest family was not a Java class an app uses badly but **the View
+members a modern AppCompat screen sets on the views it builds**, plus four
+framework members that are one line each:
+
+| Member | What the app uses it for |
+|---|---|
+| `View.onFinishInflate()` | Every compound view binds the children it looks after there, and its `super.onFinishInflate()` found nothing. The framework's own is empty, for a View and a ViewGroup alike (the inflater calls it per root), so the runtime's is empty too — but declared. |
+| `setMotionEventSplittingEnabled` / `is…` | androidx's DrawerLayout and ViewPager turn it off on their own children. On from API 11, off is what is stored. |
+| `setTouchscreenBlocksFocus` / `get…` | Material's AppBarLayout. Off by default. |
+| `setScrollContainer` / `is…` | A view that scrolls. Off by default. |
+| `setOverScrollMode` / `get…` | `OVER_SCROLL_ALWAYS` (0) until it is set, as the framework answers. |
+| `setOutlineProvider` / `get…`, `ViewOutlineProvider.BACKGROUND`/`BOUNDS` | Material's shape drawable asks a view for its outline. The two constants are real objects, so a view answers BACKGROUND before it is set and an app's comparison is the same object. |
+| `setStateListAnimator` / `get…` | AppBarLayout's elevation animation. Stored and answered. |
+| `Activity.overridePendingTransition(int, int)` | A screen calls it as it starts. The handheld has no activity transition to run, so the member answers void. |
+| `TypedArray.getIndexCount()` | androidx's `saveAttributeDataForStyleable` copies that many items. This runtime's array holds one item per id the caller asked about, so it answers `length()`. |
+
+Each one is stored where it belongs (the per-view state table in `jnibase.c`,
+including two object slots and four flags) and answered back with the
+framework's default, so an app that sets a flag and reads it gets its own value
+and one that never sets it gets Android's answer.
+
+**Measured on the same 30 s turn:** the count the report header prints fell from
+**166 to 133** (a member the app both asked for and called is two lines there),
+and `tests/smoke/run-smoke.sh` section 0 (`jniservices_test.c`) pins every new
+answer by its value, not by its existence — FrameLayout/LinearLayout/… are gone
+from the list, `onFinishInflate`, the six flags, the two constants, the
+animator, the transition and `getIndexCount` are all answered. The suite is
+`876 passed, 0 failed, 0 skipped` (865 before this round), with the Meritous APK
+still the one absent optional fixture, and the Sudoku frames of sections 4f/4g
+unchanged (the selected cell still reads `00ff00 9256` and `000000 2116`).
+
+**One member was measured and deliberately not shipped:**
+`ViewGroup.generateDefaultLayoutParams()`. Its Android answer is a params object
+of the container's own class — FrameLayout fills its parent, LinearLayout fills
+the crossing axis, RelativeLayout wraps — so an app that casts a child's
+`getLayoutParams()` back gets the type it built the screen with. Implemented
+that way, the decor tree the runtime builds changed shape:
+
+```
+before: com/google/android/material/navigation/NavigationView id=7f090156 [0,0 0x720]
+          com/google/android/material/internal/NavigationMenuView id=7f0900a1 [0,0 0x15]
+after:  com/google/android/material/navigation/NavigationView id=7f090156 [0,0 1280x720]
+          com/google/android/material/internal/NavigationMenuView id=7f0900a1 [0,0 1280x720]
+```
+
+The app's drawer is closed, and a closed drawer is off screen in Android. This
+runtime lays DrawerLayout out as its superclass (a FrameLayout), so a closed
+drawer only stayed out of the way because its menu view measured to nothing.
+With MATCH_PARENT defaults it filled the window, took the tap at (960,138)
+meant for the menu's own 592x46 button, and its `RecyclerView.onTouchEvent` then
+called `MotionEvent.obtain(MotionEvent)` — answered null by a phantom — and
+threw. `GameActivity` never started and section 4f's board assertions went red.
+The fix is not a different default: it is DrawerLayout child placement (a closed
+drawer at `-width`, and a hit test that respects it). The round therefore keeps
+the runtime's existing params and leaves that member, its three container
+answers and `MotionEvent.obtain`/`VelocityTracker` on the next round's list —
+written down here because the measurement, not the guess, is what says why.
+
+The rest of the remaining 133 entries are the same kind of small, named gap:
+`android.util.SparseArray`, `java.util.BitSet(int)`, `Integer.TYPE`,
+`TypedArray.getIndex(int)`, `MaterialShapeDrawable.getState()`, `CheckBox.setButtonDrawable`,
+`RatingBar`'s setters and `Toolbar.findOnBackInvokedDispatcher()`.
+
+## Round twenty-three: the closed drawer off screen, and the members that path needed (2026-12-10)
+
+Round twenty-two ended with a measurement and a list. This round closes both: the
+closed navigation drawer is now laid out where Android puts it, so the tap meant
+for the app's menu button arrives, and every member that path then reached is
+implemented with the framework's own answer.
+
+**The drawer rule.** A `DrawerLayout` is a FrameLayout that stacks its children:
+the first child is the content, every later child is a drawer. Android keeps a
+closed drawer off screen — a start drawer at `-width`, an end drawer at the
+parent's right edge — and `openDrawer`/`closeDrawer`/`getDrawerLockMode`/
+`setDrawerLockMode` move it. The runtime now lays a DrawerLayout out that way
+(`rtv_layout_children`, `jnibase.c`): a later child that is not open is placed at
+`boxL - width` for `layout_gravity` start (or at the right edge for end), the
+content child keeps the parent's box, and the hit test only sees a drawer that
+is inside the parent. With that in place, a MATCH_PARENT default from
+`ViewGroup.generateDefaultLayoutParams()` no longer moves the drawer over the
+content — which is why the member could be shipped this round:
+
+```
+round twenty-two (before):  com/google/android/material/navigation/NavigationView id=7f090156 [0,0 1280x720]
+                              com/google/android/material/internal/NavigationMenuView id=7f0900a1 [0,0 1280x720]
+round twenty-three (after): com/google/android/material/navigation/NavigationView id=7f090156 [-1280,0 1280x720]
+                              com/google/android/material/internal/NavigationMenuView id=7f0900a1 [-1280,0 1280x720]
+```
+
+The tap at (960,138) now reaches the app's own 592x46 menu button, its handler
+runs, `GameActivity` starts and its `RecyclerView` board draws. The 30 s run ends
+on the board with the cell the press selected in the app's own colour.
+
+**Shipped this round**, each with Android's semantics:
+
+| Member | What it does here |
+|---|---|
+| `DrawerLayout` placement, `openDrawer`/`closeDrawer`/`isDrawerOpen`/`getDrawerLockMode`/`setDrawerLockMode` | The rule above. The lock modes are stored per drawer and `isDrawerOpen` answers what the placement says. |
+| `ViewGroup.generateDefaultLayoutParams()` | FrameLayout `-1x-1`, LinearLayout `-1x-2` (horizontal) or `-2x-1` (vertical), RelativeLayout `-2x-2`, and the base container `-2x-2`; the object is of the container's own `LayoutParams` subclass, so an app's cast back succeeds. `addView(child)` now carries it. |
+| `MotionEvent.obtain(MotionEvent)`, `offsetLocation`, `findPointerIndex`, `recycle` | A copy of the event (its action, time, pointers and axes), the copy's own offsets moved by `offsetLocation` while the original keeps its own, and recycles that leave the event usable. |
+| `VelocityTracker` (`obtain`, `addMovement`, `computeCurrentVelocity`, `getXVelocity`/`getYVelocity`, `recycle`, `clear`) | The last two movements' distance over their time, in px/s, scaled by the unit the caller passes. |
+| `android.util.SparseArray` | A real container: `put` keeps values in key order and holds them, `get`/`get(default)`/`size`/`keyAt`/`valueAt`/`indexOfKey`/`remove`/`clear` answer from it. |
+| `java.util.BitSet` | A real bit set: `set`/`get`/`clear`/`length`/`size`/`cardinality`/`nextSetBit`/`isEmpty`. |
+| `Paint$Cap` / `Paint$Join` | `BUTT`/`ROUND`/`SQUARE` and `MITER`/`ROUND`/`BEVEL`, built through `Enum.<init>(String,int)` so `name()` answers the constant's own name. |
+| `TypedArray.getIndex(int)` | The attribute id at that index, which is what an app reads back from the array it obtained. |
+| `Notification`'s public fields, its `Builder` setters | Instance fields with Android's defaults (`when` 0, `icon` 0, `sound` null …), and the setters Material's foreground service uses (`setTicker(CharSequence, RemoteViews)`, `setContentInfo`, `setLargeIcon(Icon)`, `setSortKey`, `setPublicVersion`, `setSound(Uri, AudioAttributes)`, `setSettingsText`, `setShortcutId`, `setGroupAlertBehavior`, `setAllowSystemGeneratedContextualActions`, `setBubbleMetadata`, `setForegroundServiceBehavior`) answer the builder. |
+| `Service.onCreate`/`onDestroy`/`onStartCommand`/`onBind`/`startForeground` | The framework's own: empty for the first two, `START_STICKY` (0) for the third, null binder for `onBind` — so a service that does not override them is not a reported gap. |
+| `JobServiceEngine.<init>(Service)`, `getBinder`, `onStartJob`/`onStopJob` | An engine whose binder is null (there is no scheduler) and whose callbacks answer false. |
+| `java.util.Timer` | `cancel` stops it, `purge` answers 0 with nothing left, and the `schedule`/`scheduleAtFixedRate` shapes are accepted so the app's own timer is usable rather than null. |
+| `Context.getString(int)` | `Resources.getString(id)`: the app's string from its own `resources.arsc`. |
+| `Intent.setExtrasClassLoader`, `View.saveAttributeDataForStyleable` (instance), `getLayoutDirection` (LTR, 0), `findOnBackInvokedDispatcher` (null on an SDK 28 build), `set/getImportantForAutofill` (AUTO, 0), `Resources.getValue` | One member each; each is the framework's answer for a build without that service. |
+| `Integer.TYPE` … `Void.TYPE` | `int.class` and the rest: nine class objects whose name is the primitive's own word, so `Array.newInstance(Boolean.TYPE, n, n)` is a `boolean[n][n]`. |
+
+**Two bugs the measurement found, both fixed:**
+
+* `FileInputStream.read(byte[])`/`InputStreamReader.read(char[])` bound the
+  one-argument shape to the three-argument implementation, so
+  `read(b)` read its offsets off arguments that were never passed. It reads the
+  whole array now (`off = 0`, `len = b.length`).
+* `Array.newInstance(Boolean.TYPE, n, n)` returned `Object[][]` because
+  `Boolean.TYPE` was null, and the app's own `(boolean[][])` cast of it threw
+  `ClassCastException: [[Z` out of `MainActivity.onCreate` — the screen the run
+  was supposed to start. With the primitive `TYPE` fields in place the cast
+  succeeds, `MainActivity.onCreate` runs to completion, and the run logs **no
+  exception at all** (before: `MainActivity could not start` and
+  `NullPointerException: getMenu on a null receiver` in `selectNavigationItem`).
+
+**Measured on the same 30 s turn:** the report header went from **133 entries to
+42** (24 unimplemented members, 20 of them called) and the run is clean — the
+board, the cell, the keypad, the hint dialog and its cancel all happen, with no
+logged exception. The suite pins the new answers by value: a closed drawer's
+rectangle is `-width..0` (were it `0..1280` the cell-colour assertions of
+section 4f change), `openDrawer`/lock modes move it, the three
+`generateDefaultLayoutParams` shapes and the child params `addView` carries,
+`MotionEvent.obtain`/`offsetLocation` with the original unchanged, a 100 px drag
+in 100 ms reading 1000 px/s, `read(byte[])` reading four bytes, a SparseArray's
+`(2, 1, 3)` coming back `1, 2, 3`, a BitSet's length/cardinality/`nextSetBit`,
+`Paint$Cap.BUTT.name()`, a `Notification.when` default and store, and
+`Timer.purge()`. The suite is `905 passed, 0 failed, 0 skipped` (876 before this
+round), with the Meritous APK still the one absent optional fixture.
+
+**Still open** (the 22 remaining members, all one-liners): `AnimatorInflater.loadStateListAnimator`,
+`MaterialShapeDrawable.getState()`, `ViewConfiguration.getScaledScrollFactor()`
+(both axes), AppCompat's `RatingBar` setters and `CheckBox`'s button drawable,
+`AsyncTask.THREAD_POOL_EXECUTOR`, `PendingIntent.getActivity`, the app's own
+`setWeightSum`/`setLayoutDirection`/`setMinHeight`/`setAdjustViewBounds`
+(the View members behind them), `VectorDrawable.getLevel`/`DrawerArrowDrawable.getLevel`,
+`Bitmap$Config.ARGB_8888`, `StringBuilder.lastIndexOf`, `Paint.setTypeface` and
+`LinkedList.addAll`. Not measured this round: a real device, and any run other
+than the host loader.
+
+## Round twenty-four: the last twenty-two members, and a report at zero (2026-12-10)
+
+Round twenty-three ended with 22 unimplemented members (20 of them called) on the
+same 30 s turn of the real Privacy Friendly Sudoku. All 22 are implemented this
+round, each with the framework's own answer rather than a value that only
+silences the report, and the report now prints:
+
+```
+report: 0 unknown classes, 0 APK classes without implementation, 0 unimplemented members (0 called)
+```
+
+The turn itself is unchanged in what it does — the drawer stays at
+`[-1280,0 1280x720]`, the menu tap reaches the app's handler, `GameActivity`
+starts, its RecyclerView board draws, the cell press selects the cell, the keypad
+writes the digit and the hint dialog opens and closes — and it logs **no
+exception** (round twenty-three already fixed the two that used to appear).
+
+**What was added, with Android's semantics:**
+
+| Member | What it does here |
+|---|---|
+| `View.setLayoutDirection(int)`, `isLayoutRtl()` | The direction is stored (LTR 0, RTL 1) and `getLayoutDirection` answers it; a view that was never told stays LTR, as an LTR configuration resolves. |
+| `View.setMinimumHeight/Width`, `getMinimumHeight/Width`, `getSuggestedMinimumHeight/Width` | The floor is stored and the suggested size follows it. |
+| `TextView.setMinHeight/setMinWidth`, `getMinHeight/getMinWidth` | The pixel minimum is stored; the getters answer it, and `-1` before it is ever set (Android's own answer for a minimum given in lines or ems). The setter also raises the view's minimum, so the suggested size sees it. |
+| `ImageView.setAdjustViewBounds` / `getAdjustViewBounds` | Stored and answered. |
+| `View.setElevation` / `getElevation` | The z is stored and answered (it used to answer 0 whatever was set). |
+| `LinearLayout.setWeightSum` / `getWeightSum` | The divisor is stored and answered. |
+| `RatingBar.setRating/getRating`, `setNumStars/getNumStars`, `setStepSize/getStepSize`, `setOnRatingBarChangeListener` | Stars, count (5 until told, Android's default for the style), step and listener are stored; the getters answer them. |
+| `CheckBox.setButtonDrawable` / `getButtonDrawable`, `CompoundButton.setChecked` / `isChecked` | The check mark object is kept (retained) and answered; the checked flag is stored and answered. |
+| `Drawable.setLevel` / `getLevel`, `setState` / `getState` | Kept per drawable. `getLevel` answers 0 until set — what `VectorDrawable` and `DrawerArrowDrawable` read to pick a frame — and `getState` answers the empty array before a state is given, as the framework's does. |
+| `Bitmap.Config.ARGB_8888` and the other five | Six real constants built through `Enum.<init>(String,int)`, so `name()` answers `ARGB_8888`, `RGB_565`, … and a comparison is the same object. |
+| `StringBuilder.lastIndexOf(String)`, `lastIndexOf(String,int)` | The backwards search in the builder's own buffer, `-1` when it is not there. |
+| `Paint.setTypeface(Typeface)` / `getTypeface` | The typeface is stored; the setter answers the one it replaced (null the first time), and the getter answers the current one. |
+| `LinkedList.addAll(Collection)`, `addAll(int, Collection)` | Appends the source's elements in the source's order and answers whether the list grew. |
+| `ViewConfiguration.getScaledHorizontalScrollFactor()` / `getScaledVerticalScrollFactor()` | AOSP's `HORIZONTAL_SCROLL_FACTOR`/`VERTICAL_SCROLL_FACTOR`, 64 dp an axis value, scaled by the display's density. |
+| `AsyncTask.THREAD_POOL_EXECUTOR`, `SERIAL_EXECUTOR` | Real `java.util.concurrent.Executor` objects; `execute(runnable)` runs the runnable now, because this runtime has one Java thread — which is what `executeOnExecutor` expects of an executor it is handed. |
+| `PendingIntent.getActivity/getBroadcast/getService` | The factory keeps the intent it was given, and `send()` starts the screen that intent names, the same path `Context.startActivity` takes. |
+| `AnimatorInflater.loadStateListAnimator(Context,int)` | Reads the animator resource from the APK's own table and keeps the elevation (or `translationZ`) each `<item>`'s `objectAnimator` asks for; attaching it to a view applies the current item's value. |
+| `StateListAnimator.addState/setState/jumpToCurrentState` | The animator list is kept, and `setState`/`jumpToCurrentState` apply the selected item's value to the target view. |
+
+Each of these is pinned by value in `tests/smoke/jniservices_test.c` section 13i
+and in `tests/smoke/run-smoke.sh` section 0: 31 checks that set a value and read
+it back (48 for a minimum height, 3.5 for a weight sum, 2.5 stars of 7, level 3,
+`lastIndexOf` 3 in `aXbXc`, the typeface that was replaced, `b` in second place
+after `addAll`, 64 dp, a non-null executor and pending intent). Section 4f of the
+suite now also asserts the zero-count line, the absence of the member list and
+the absence of any logged exception on the real app's own 30 s turn, so a
+regression in any one of them fails a test: a deliberately broken
+`RatingBar.getRating` (always 0) makes exactly that check fail, and the restored
+build passes. The suite is `939 passed, 0 failed, 0 skipped` (905 before this
+round), with the Meritous APK the one absent optional fixture.
+
+**Remaining risk, written down rather than hidden:**
+
+* `loadStateListAnimator` applies an item's final value at once; this runtime
+  draws whole frames and runs no property animation, so there is no tween. Only
+  `elevation`/`translationZ` items are applied — an animator that names another
+  property is parsed and counted but does not drive that property.
+* `Drawable.getState` answers the state the drawable was given, not one resolved
+  from a view's own state, because no view drives it here.
+* `TextView.setMinHeight` raises the suggested minimum but the measure pass does
+  not clamp a measured size to it, so a text view can still measure smaller than
+  the floor it was given.
+* A `RatingBar`'s stars are stored; the widget's own drawing of them goes through
+  the ProgressBar path, not a redraw of star icons.
+* Not measured: a real device, a real GPU renderer, and any visual inspection of
+  the frames (the frames are checked as colour counts, not by eye).
+
 ## Related
 
 * [Windows apps](WINDOWS_APPS.md) — the same integration pattern for Wine.

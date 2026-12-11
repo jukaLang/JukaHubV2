@@ -227,7 +227,7 @@ func launchMemorySuggestion(swapOn bool) string {
 	if swapOn {
 		return "Free memory and try again by closing other apps and games — Extra memory (swap) is already on, so there is nothing more to switch on." + risk
 	}
-	return "Free memory and try again: close other apps and games, or turn on Settings → Games & emulators → Extra memory (swap)." + risk
+	return "Free memory and try again: close other apps and games, or turn on Settings → Performance → Extra memory (swap)." + risk
 }
 
 // launchFailureFixButton is the card's leftmost button: "Try it directly" for

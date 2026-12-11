@@ -156,7 +156,7 @@ func TestCardPressStartsTheRefusedGame(t *testing.T) {
 func TestMemorySuggestionNamesSwapOnlyWhenItIsOff(t *testing.T) {
 	const risk = "can stutter or end suddenly"
 	off := launchMemorySuggestion(false)
-	if !strings.Contains(off, "turn on Settings → Games & emulators → Extra memory (swap)") {
+	if !strings.Contains(off, "turn on Settings → Performance → Extra memory (swap)") {
 		t.Fatalf("swap-off advice does not offer the setting: %q", off)
 	}
 	on := launchMemorySuggestion(true)

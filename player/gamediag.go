@@ -301,7 +301,12 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 	// return at once.
 	_, sig := gameLaunchExitStatus(waitErr)
 	ownGame := d.port == "" && !d.stopped
-	killed := ownGame && sig > 0
+	// A core can abort in its own teardown after RetroArch has already
+	// unloaded the game and the core. That is not the crash that stopped the
+	// game, and the card must not say nothing JukaHub checks is the cause
+	// (JH-FEA989: ARMSX2 printed its normal unload lines, then SIGABRT).
+	cleanShutdown := d.port == "" && retroArchCleanShutdown(d.logPath)
+	killed := ownGame && sig > 0 && !cleanShutdown
 	brief := ownGame && !IsWindows() && ran <= gameDiagBriefRun+screenSettleDelay
 	var report gameDiagReport
 	var failed bool
@@ -309,6 +314,12 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 		report, failed = gameDiagPortLaunchReport(d.portName, d.port, d.started)
 	} else {
 		report, failed = diagnoseLibraryGame(d.game, d.launcher, d.logPath)
+		// The core ran, but never drew a picture (its Null GS), and the
+		// player left it after a long black screen. "Didn't start" is wrong:
+		// the game booted and ran; it had no picture (JH-FEA989).
+		if ps2Quiet && ran > quick+screenSettleDelay {
+			report.Title = d.game.Label() + " stopped"
+		}
 		// What the launch script itself said: "ra64.trimui: not found".
 		d.addLauncherOutput(&report)
 		// A game still packed in an archive JukaHub cannot look inside: the
@@ -525,6 +536,27 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 	}
 	logInfoDiag(report)
 	gameDiagPost(report)
+}
+
+// retroArchCleanShutdown reports whether the end of RetroArch's log is its own
+// unload sequence: the content timer stopped, then the game and the core were
+// unloaded. A core that aborts during that teardown did not stop the game; the
+// card must not offer another emulator for it (JH-FEA989).
+func retroArchCleanShutdown(logPath string) bool {
+	lines := gameDiagReadTail(logPath, time.Time{})
+	content, game, core := -1, -1, -1
+	for i, line := range lines {
+		lower := strings.ToLower(strings.TrimSpace(line))
+		switch {
+		case strings.Contains(lower, "[core]: content ran for a total of:"):
+			content = i
+		case strings.Contains(lower, "[core]: unloading game.."):
+			game = i
+		case strings.Contains(lower, "[core]: unloading core.."):
+			core = i
+		}
+	}
+	return content >= 0 && game > content && core > game
 }
 
 // gameDiagStartupNote explains a quick exit nothing else explains: the launch

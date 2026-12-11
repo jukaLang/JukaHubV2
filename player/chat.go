@@ -1116,6 +1116,13 @@ func handleChatLinkClick(mx, my int32, config *Config) bool {
 		if !pointInRect(mx, my, hit.rect) {
 			return false
 		}
+		if castWatchIsShareLink(hit.url) {
+			PlayActivateSound()
+			if err := castWatchStart(hit.url); err != nil {
+				showToast(err.Error(), ToastWarn())
+			}
+			return true
+		}
 		if hit.play {
 			playSmartURL(config, hit.url)
 		} else {
@@ -2229,6 +2236,7 @@ type chatLinkLabel struct {
 	initial string
 	preview string
 	play    bool
+	watch   bool
 }
 
 // chatLinkLabels caches chatLinkLabel by link; it is dropped whole when full.
@@ -2241,6 +2249,11 @@ func chatLinkLabelFor(link string) chatLinkLabel {
 	}
 	if len(chatLinkLabels) >= 256 {
 		chatLinkLabels = make(map[string]chatLinkLabel, 32)
+	}
+	if castWatchIsShareLink(link) {
+		l := chatLinkLabel{host: "JukaHub Screen Share", path: "Live from another handheld", initial: "J", watch: true}
+		chatLinkLabels[link] = l
+		return l
 	}
 	host, path := chatLinkHostLabel(link)
 	l := chatLinkLabel{host: host, path: path, preview: chatLinkPreviewURL(link), play: chatLinkOpensInPlayer(link)}
@@ -2298,7 +2311,11 @@ func drawChatLinkCard(renderer *sdl.Renderer, config *Config, font, small *ttf.F
 
 	action := "OPEN"
 	actionCol := InfoInk()
-	if label.play {
+	switch {
+	case label.watch:
+		action = "WATCH"
+		actionCol = SuccessInk()
+	case label.play:
 		action = "PLAY"
 		actionCol = glassAccent()
 	}

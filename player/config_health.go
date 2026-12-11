@@ -108,6 +108,11 @@ func (cv *ConfigValidator) SecurityCheck(config *Config) []string {
 		"google_api_key",
 		"openai_api_key",
 		"anthropic_api_key",
+		"qwen_api_key",
+		"openrouter_api_key",
+		"deepseek_api_key",
+		"mistral_api_key",
+		"perchance_api_key",
 		"aws_access_key",
 		"aws_secret_key",
 	}

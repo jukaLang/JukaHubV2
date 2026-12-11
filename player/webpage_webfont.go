@@ -562,29 +562,21 @@ func webFontLoad(ctx context.Context, pageURL string, srcs []string, fileCap, to
 }
 
 // webFontDownload fetches one font file with the page's browser identity, nil
-// past limit bytes or on any failure.
+// past limit bytes or on any failure. It goes through the HTTP cache, so a
+// font a recent page used is served without a request, and a stale one is
+// revalidated with its ETag or Last-Modified (browser_httpcache.go).
 func webFontDownload(ctx context.Context, pageURL, address string, limit int64) []byte {
-	if browserRequestBlocked(pageURL, address) {
+	if limit <= 0 {
 		return nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
+	ctx, cancel := context.WithTimeout(ctx, webFontFetchTimeout)
+	defer cancel()
+	res, ok := browserHTTPGetCached(ctx, pageURL, address, "font", "*/*", limit,
+		func(ct string) bool { return !strings.Contains(ct, "text/html") })
+	if !ok {
 		return nil
 	}
-	browserChromeResource(req.Header, "font", "*/*", browserURL(pageURL), req.URL)
-	resp, err := browserHTTPClient(webFontFetchTimeout).Do(req)
-	if err != nil {
-		return nil
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil || int64(len(body)) > limit {
-		return nil
-	}
-	return body
+	return res.Body
 }
 
 // webFontDataURI decodes a base64 data: URI.

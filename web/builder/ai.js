@@ -109,10 +109,23 @@ const AI = (() => {
     return val;
   }
 
+  // cleanKey trims a pasted key and refuses text that cannot go into an HTTP
+  // header (a line break, a control character, a whole page). Without this a
+  // bad paste reached fetch as a TypeError instead of a readable sentence.
+  function cleanKey(raw) {
+    const key = String(raw == null ? '' : raw).trim();
+    if (!key) return '';
+    if (key.length > 8192) kil('That is too long to be an API key - paste just the key.');
+    if (/[\u0000-\u001f\u007f]/.test(key)) {
+      kil('The API key has a line break or a control character in it - paste just the key.');
+    }
+    return key;
+  }
+
   function apiKey() {
     const p = provider();
     if (p === FREE_PROVIDER || p === CHROME_PROVIDER) return null;
-    return (keyEl && keyEl.value.trim()) || null;
+    return cleanKey(keyEl && keyEl.value) || null;
   }
 
   // Earlier versions saved credentials in localStorage. Remove the old entry
@@ -445,7 +458,13 @@ const AI = (() => {
       } catch (e) { /* fallback to status text */ }
       kil('Provider error: ' + detail);
     }
-    const data = await res.json();
+    let data;
+    try {
+      data = await res.json();
+    } catch (e) {
+      // A provider (or a proxy in front of it) answered with HTML, not JSON.
+      kil('Provider sent an unreadable reply (HTTP ' + res.status + '). Check the key and try again.');
+    }
     const answer =
       isAnthropicEndpoint(req.url)
         ? (data.content && Array.isArray(data.content) && data.content[0] && data.content[0].text) || ''
@@ -752,6 +771,9 @@ const AI = (() => {
       showOutput(answer);
       status('Got a text response \u2014 I tried to extract JSON, but it may need a manual copy.', 'warning');
     } catch (err) {
+      // A missing or bad key must not throw the request away: put it back so
+      // the user can fix the key and press Suggest again.
+      if (promptEl && !promptEl.value.trim()) setPromptText(promptText);
       status('AI error: ' + err.message, 'error');
       showOutput('// Error\n' + err.message);
       throw err;

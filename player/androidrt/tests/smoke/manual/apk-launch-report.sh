@@ -11,6 +11,11 @@
 #   SECS=6 sh .../apk-launch-report.sh        # shorter bound per app
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd)        # .../androidrt/tests/smoke
+. "$HERE/workpath.sh"
+if ! smoke_work_check "$HERE/tmp"; then
+    echo "the smoke work path has a control or invisible character: $HERE/tmp" >&2
+    exit 2
+fi
 ROOT=$(cd "$HERE/../../../.." && pwd)          # repository root
 LOADER="$HERE/tmp/loader"
 OUT="$HERE/tmp/launch-report"

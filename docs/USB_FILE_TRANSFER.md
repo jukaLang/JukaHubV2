@@ -219,7 +219,7 @@ The sheet says why. The usual reasons:
 - **"JukaHub was started straight from the boot hook this time"** — open
   JukaHub from the stock menu once, then try again.
 - **"The swap file on the SD card holds more than fits in free memory"** —
-  close a game, or turn off Settings → Games & emulators → Extra memory.
+  close a game, or turn off Settings → Performance → Extra memory.
 - **Not shown at all** — the mode is for the Smart Pro, the Brick and the
   Hammer on their stock firmware (with or without JukaHub OS mode). The Smart
   Pro S and Brick Pro firmware treat the card as removed when its USB drive

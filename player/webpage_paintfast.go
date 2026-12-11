@@ -43,6 +43,10 @@ type webPaintRun struct {
 	run webRunPos
 	w   int32
 	h   int32
+	// clip is a `background-clip: text` run split into ramp colours, built
+	// with the row so later frames draw it without measuring again
+	// (webpage_textclip.go).
+	clip *webTextClipPaint
 }
 
 // webPaintRow is one layout row's paint runs, built on its first draw.
@@ -123,7 +127,7 @@ func webBuildPaintRuns(runs []webRunPos) []webPaintRun {
 		closeRun()
 		text.Reset()
 		text.WriteString(run.Text)
-		out = append(out, webPaintRun{run: run, w: w, h: h})
+		out = append(out, webPaintRun{run: run, w: w, h: h, clip: webTextClipSpans(&run)})
 	}
 	closeRun()
 	return out
@@ -140,6 +144,11 @@ func webPaintJoinGap(prev *webPaintRun, run *webRunPos, spaceW int32) (int32, bo
 		return 0, false
 	}
 	if a.Control != nil || run.Control != nil || a.BoxW != 0 || a.BoxH != 0 || run.BoxW != 0 || run.BoxH != 0 {
+		return 0, false
+	}
+	if a.TextClip || run.TextClip {
+		// A gradient run's glyphs each carry their own ramp colour, so it is
+		// never one string on the line (webpage_textclip.go).
 		return 0, false
 	}
 	if a.Color != run.Color || a.Bold != run.Bold || a.Underline != run.Underline || a.Strike != run.Strike ||
@@ -244,12 +253,12 @@ func drawWebPaintRowAt(r *sdl.Renderer, config *Config, runs []webPaintRun, x0, 
 			}
 			drawTextRun(r, config, run.Font, run.Text, shadow, x+run.ShadowX, textY+run.ShadowY)
 		}
-		drawTextRun(r, config, run.Font, run.Text, run.Color, x, textY)
+		drawWebPaintRunText(r, config, pr, x, textY)
 		if run.Bold && !webFontIsBold(run.Font) {
 			// A bold run is laid out in a bold face (webpage_fonts.go).
 			// Only when none would open is it the regular face, and a
 			// second copy a pixel over is the weight it can have.
-			drawTextRun(r, config, run.Font, run.Text, run.Color, x+1, textY)
+			drawWebPaintRunText(r, config, pr, x+1, textY)
 		}
 		if (run.Underline || run.Strike) && run.Font != nil && pr.w > 0 {
 			decoration := run.Color

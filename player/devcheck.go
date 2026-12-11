@@ -1,6 +1,6 @@
 package main
 
-// devcheck.go — the guided Device check: nine hands-on checks of this
+// devcheck.go — the guided Check this handheld: eight hands-on checks of this
 // handheld, each with what JukaHub measured itself, the player's verdict and
 // an optional note, saved as a Markdown section for the hardware log
 // (docs/HARDWARE_VALIDATION.md).
@@ -22,7 +22,9 @@ package main
 // The store is <data>/verified/device-check.json with the last devCheckMaxRuns
 // runs, ordered by a counter: a TrimUI often boots before its clock is set, so
 // a date is written only through vfDateNow and nothing is ordered by it. An
-// unfinished run is taken up again at its step the next time the page opens.
+// unfinished run is taken up again at its step the next time the page opens,
+// and the step it stopped at is recorded in the report. A step that gets no
+// answer times out and fails; skipped is never a pass.
 //
 // Privacy: nothing here records a Wi-Fi network's name, an IP or MAC address,
 // a Bluetooth device's name or address, or a time of day. Bluetooth devices
@@ -35,10 +37,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -63,6 +67,7 @@ const (
 
 // The steps, by their stored ids.
 const (
+	dcStepScreen     = "screen"
 	dcStepButtons    = "buttons"
 	dcStepSpeaker    = "speaker"
 	dcStepHeadphones = "headphones"
@@ -93,29 +98,29 @@ type devCheckStepSpec struct {
 	fail  string
 }
 
-// devCheckSteps are the steps in the order they are walked.
+// devCheckSteps are the steps in the order they are walked. The screen check
+// measures itself; the button and stick test is the controller test; the rest
+// ask the player to do one thing and answer. Eight steps keep the walk near
+// five minutes.
 var devCheckSteps = [...]devCheckStepSpec{
+	{id: dcStepScreen, title: "Screen and resolution", icon: "display",
+		todo: "Look at this page: no lines, spots, flicker or missing edges. JukaHub reports the panel's resolution below.",
+		pass: "Looks right", fail: "Something is wrong"},
+	{id: dcStepSpeaker, title: "Sound", icon: "volume",
+		todo: "Unplug any headphones, then play the test sound at your usual volume.",
+		pass: "I heard it", fail: "Silent or broken"},
 	{id: dcStepButtons, title: "Buttons and sticks", icon: "gamepad",
 		todo: "Open the controller test, press every button once and push both sticks all the way round. Then come back here.",
 		pass: "All worked", fail: "Something didn't"},
-	{id: dcStepSpeaker, title: "Speaker", icon: "volume",
-		todo: "Unplug any headphones, then play the test sound at your usual volume.",
-		pass: "I heard it", fail: "Silent or broken"},
-	{id: dcStepHeadphones, title: "Headphones", icon: "headphones",
-		todo: "Plug headphones into the jack. Once JukaHub sees them, play the test sound.",
-		pass: "I heard it", fail: "Not in the headphones"},
 	{id: dcStepSleep, title: "Sleep and wake", icon: "moon",
 		todo: "Stop any music, press the power key, wait ten seconds, then press it again. JukaHub measures the sleep and what comes back after it.",
 		pass: "It woke up fine", fail: "Something was wrong"},
+	{id: dcStepWiFi, title: "Wi-Fi reconnect", icon: "wifi",
+		todo: "Stay connected to your network. JukaHub drops the link, joins it again and checks the internet.",
+		pass: "Reconnected", fail: "Didn't come back"},
 	{id: dcStepBluetooth, title: "Bluetooth", icon: "bluetooth",
 		todo: "Search for nearby devices. Bluetooth is switched on for it, and off again after if it was off. Pairing a pad or a headset is up to you, on the Bluetooth page.",
 		pass: "Works", fail: "Doesn't work"},
-	{id: dcStepWiFi, title: "Wi-Fi", icon: "wifi",
-		todo: "Connect to Wi-Fi if you haven't, then check the link and the internet.",
-		pass: "Works", fail: "Doesn't work"},
-	{id: dcStepUSBDAC, title: "USB DAC", icon: "plug",
-		todo: "Optional: plug a USB audio adapter or DAC into the USB-C port, then play the test sound. Skip this if you have none.",
-		pass: "I heard it", fail: "Not through the DAC"},
 	{id: dcStepGame, title: "Game launch and return", icon: "game",
 		todo: "Play the game below for a minute, then quit it the usual way. JukaHub watches it start and come back.",
 		pass: "Came back cleanly", fail: "It didn't"},
@@ -139,6 +144,7 @@ func devCheckStepIndex(id string) int {
 type devCheckResult struct {
 	State    string   `json:"state,omitempty"`
 	Auto     bool     `json:"auto,omitempty"`
+	Locked   bool     `json:"locked,omitempty"`
 	Evidence []string `json:"evidence,omitempty"`
 	Note     string   `json:"note,omitempty"`
 }
@@ -155,6 +161,21 @@ type devCheckRun struct {
 	Finished bool                      `json:"finished,omitempty"`
 	Report   string                    `json:"report,omitempty"`
 	Steps    map[string]devCheckResult `json:"steps,omitempty"`
+	// StepStarted is when the step on screen began, for the timeout. Zero
+	// after a restart: the resumed step gets its full time again.
+	StepStarted time.Time `json:"step_started,omitempty"`
+	// ResumedFrom and ResumeCount record that the app or device stopped
+	// during this run and the run continued at that step. They are part of
+	// the report, so a restart during a check cannot look like a clean run.
+	ResumedFrom string `json:"resumed_from,omitempty"`
+	ResumeCount int    `json:"resume_count,omitempty"`
+	// Left is set when B leaves an unfinished check. It keeps the next start
+	// from reopening the page over the player; opening it by hand clears it.
+	Left bool `json:"left,omitempty"`
+	// ButtonsSeen keeps the buttons the controller test has verified, so
+	// pressing B to leave the check during that test still counts as testing
+	// B. The next opening of the test seeds the panel from this list.
+	ButtonsSeen []uint8 `json:"buttons_seen,omitempty"`
 }
 
 // devCheckFile is device-check.json. Runs are oldest first.
@@ -254,10 +275,25 @@ func devCheckEnsureLoaded() {
 					break
 				}
 			}
+			resumed := devCheck.cur >= 0
 			if devCheck.cur < 0 {
 				devCheckNewRun()
 			}
+			resumeOpen := false
+			if resumed {
+				if run := devCheckRunNow(); run != nil && !run.Left {
+					devCheckResumeMark(run)
+					resumeOpen = !run.Finished
+					devCheckSave()
+				}
+			}
 			devCheckScreenAfterLoad()
+			// A restart in the middle of a check brings the page back at the
+			// step it stopped at. B leaves the run with Left set, so a check
+			// the player closed does not reopen over them.
+			if resumeOpen && appConfig != nil && transitionPhase == "none" && currentSceneIndex == homeSceneIndex(appConfig) && !gameScreenSuspended() {
+				devCheckOpenScreen(appConfig)
+			}
 		})
 	}()
 }
@@ -309,10 +345,32 @@ func devCheckSanitize(f *devCheckFile) {
 			default:
 				res.State = ""
 			}
+			// An auto-skip is the machine saying the check cannot run here.
+			// Older stores wrote it without the lock; migrate it on read so an
+			// answer cannot turn it into a pass.
+			if res.Auto && res.State == dcSkip {
+				res.Locked = true
+			}
+			if res.Locked && res.State != dcSkip {
+				res.Locked = false
+			}
 			res.Evidence = devCheckCleanLines(res.Evidence)
 			res.Note = devCheckClip(devCheckScrub(res.Note), devCheckNoteMax)
 			steps[id] = res
 		}
+		r.ResumedFrom = devCheckClip(r.ResumedFrom, 80)
+		if r.ResumeCount < 0 || r.ResumeCount > 1000 {
+			r.ResumeCount = 0
+		}
+		seen := r.ButtonsSeen[:0]
+		known := make(map[uint8]bool, len(r.ButtonsSeen))
+		for _, b := range r.ButtonsSeen {
+			if !known[b] && devCheckButtonKnown(b) {
+				known[b] = true
+				seen = append(seen, b)
+			}
+		}
+		r.ButtonsSeen = seen
 		r.Steps = steps
 		runs = append(runs, r)
 		if r.ID > f.Seq {
@@ -356,14 +414,25 @@ func devCheckCleanDate(s string) string {
 // page and the report never carry an address (devCheckScrub).
 var devCheckAddrRE = regexp.MustCompile(`(?i)\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b[0-9a-f]{1,4}(?::[0-9a-f]{0,4}){2,7}\b`)
 
+// devCheckFileRE finds a file name with a game, emulator or support-file
+// extension. Absolute paths are removed by bugrepScrub; this catches a bare
+// name in a probe's error text or a note, because the report must carry no
+// file name from the device.
+var devCheckFileRE = regexp.MustCompile(`(?i)\b[^\s/\\|<>]+\.(?:zip|7z|rar|tar|gz|xz|bz2|nes|sfc|smc|gba|gbc|gb|nds|3ds|cia|iso|cso|chd|bin|cue|gdi|pbp|apk|ipa|deb|rpm|sh|elf|exe|dll|wad|rom|n64|z64|v64|gg|sms|pce|lnx|col|a26|a78|j64|jag|ws|wsc|ngp|ngc|dsk|tap|tzx|d64|prg|d81|m3u|json|txt|log|cfg|ini|conf|sav|srm|state|pak|pk3|rvz|wbfs|wia|gcm|dol|nkit|3dsx|md|mjs|html|css|js|ts|go|c|h|cpp|hpp|py|rs|java|kt|png|jpg|jpeg|gif|webp|bmp|svg|mp4|mkv|avi|mov|webm|mp3|flac|ogg|wav|m4a|opus|pdf|doc|docx|csv|yaml|yml|toml|db|sqlite|bak|tmp|part|old|new|lock|img|raw|dat)\b`)
+
 // devCheckTimeRE finds a time of day ("21:42", "9:05:30 pm"), which a typed
 // note may carry. The character before it is kept (${1}), so the "T21:42:07Z"
 // of a timestamp counts too. It runs after devCheckAddrRE, which takes an
 // IPv6 address whole (and "21:42:07" as an address: scrubbed all the same).
 var devCheckTimeRE = regexp.MustCompile(`(?i)(^|[^0-9:])(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:\s*[ap]\.?m\.?|z)?\b`)
 
-// devCheckScrub replaces anything address-like or clock-like in s.
+// devCheckScrub removes what must not leave the device from a note or an
+// evidence line: the bug report's redaction (credentials, account names, URL
+// paths, e-mail, Wi-Fi names, IP and MAC addresses, absolute paths), bare file
+// names, then anything address-like or clock-like.
 func devCheckScrub(s string) string {
+	s = bugrepScrub(s)
+	s = devCheckFileRE.ReplaceAllString(s, "[file]")
 	s = devCheckAddrRE.ReplaceAllString(s, "[address]")
 	return devCheckTimeRE.ReplaceAllString(s, "${1}[time]")
 }
@@ -501,31 +570,56 @@ func devCheckNewRun() {
 	f := &devCheck.file
 	f.Seq++
 	run := devCheckRun{
-		ID:       f.Seq,
-		Model:    string(DetectDevice()),
-		Firmware: devCheck.facts.firmware,
-		Release:  devCheck.facts.release,
-		Date:     vfDateNow(),
-		Steps:    make(map[string]devCheckResult, len(devCheckSteps)),
+		ID:          f.Seq,
+		Model:       string(DetectDevice()),
+		Firmware:    devCheck.facts.firmware,
+		Release:     devCheck.facts.release,
+		Date:        vfDateNow(),
+		Steps:       make(map[string]devCheckResult, len(devCheckSteps)),
+		StepStarted: time.Now(),
 	}
-	first := -1
-	for i, s := range devCheckSteps {
+	for _, s := range devCheckSteps {
 		if ok, why := devCheckSupported(s.id, devCheck.facts); !ok {
-			run.Steps[s.id] = devCheckResult{State: dcNotHere, Auto: true, Evidence: []string{why}}
-			continue
-		}
-		if first < 0 {
-			first = i
+			// Every step has one of the three answers the report promises.
+			// A check this model cannot run is skipped, never passed, and is
+			// locked so an answer or a late probe cannot turn it into one.
+			run.Steps[s.id] = devCheckResult{State: dcSkip, Auto: true, Locked: true, Evidence: []string{"Not on this device: " + why}}
 		}
 	}
+	run.Steps[dcStepScreen] = devCheckScreenResult(int(screenWidth), int(screenHeight))
 	run.Steps[dcStepUpdate] = devCheckUpdateResult(devCheck.facts)
-	run.Step = max(first, 0)
+	run.Step = 0
 	f.Runs = append(f.Runs, run)
 	if len(f.Runs) > devCheckMaxRuns {
 		f.Runs = append([]devCheckRun(nil), f.Runs[len(f.Runs)-devCheckMaxRuns:]...)
 	}
 	devCheck.cur = len(f.Runs) - 1
 	devCheckSave()
+}
+
+// devCheckScreenResult is the screen step's measured result for a panel of
+// w x h. A panel below 480x320, or one the window did not report, fails: the
+// player can still answer either way.
+func devCheckScreenResult(w, h int) devCheckResult {
+	if w < 480 || h < 320 {
+		return devCheckResult{Auto: true, State: dcFail, Evidence: []string{
+			fmt.Sprintf("Panel: %d x %d", w, h),
+			"The window did not report a usable screen size",
+		}}
+	}
+	ev := []string{fmt.Sprintf("Panel: %d x %d", w, h)}
+	if g := gcdInt(w, h); g > 1 {
+		ev = append(ev, fmt.Sprintf("Aspect: %d:%d", w/g, h/g))
+	}
+	return devCheckResult{Auto: true, State: dcPass, Evidence: ev}
+}
+
+// gcdInt is the greatest common divisor of a and b.
+func gcdInt(a, b int) int {
+	for b != 0 {
+		a, b = b, a%b
+	}
+	return a
 }
 
 // devCheckUpdateResult is the update step's evidence: the release and, when
@@ -550,7 +644,9 @@ func devCheckUpdateResult(f devCheckFacts) devCheckResult {
 	case f.update.Known:
 		res.State = dcFail
 	default:
-		res.State = dcSkip
+		// No post-update record is not a pass. Lock the skip so an answer
+		// cannot turn an unmeasured step into one.
+		res.State, res.Locked = dcSkip, true
 	}
 	return res
 }
@@ -572,10 +668,24 @@ func devCheckSetEvidence(runID int64, id string, lines []string, auto string) {
 		return
 	}
 	res := run.Steps[id]
-	if res.State == dcNotHere {
+	if res.State == dcNotHere || res.Locked {
 		return
 	}
+	// A probe that answers after its step timed out must not erase the
+	// timeout: the fail stays, and its line stays first in the evidence.
+	timeoutLine := ""
+	if res.State == dcFail && !res.Auto {
+		for _, line := range res.Evidence {
+			if strings.Contains(line, "Timed out after") {
+				timeoutLine = line
+				break
+			}
+		}
+	}
 	res.Evidence = devCheckCleanLines(lines)
+	if timeoutLine != "" {
+		res.Evidence = devCheckCleanLines(append([]string{timeoutLine}, res.Evidence...))
+	}
 	switch {
 	case auto != "" && (res.State == "" || res.Auto):
 		res.State, res.Auto = auto, true
@@ -599,7 +709,7 @@ func devCheckAnswer(i int, state string) bool {
 	}
 	id := devCheckSteps[i].id
 	res := run.Steps[id]
-	if res.State != dcNotHere {
+	if res.State != dcNotHere && !res.Locked {
 		res.State, res.Auto = state, false
 		run.Steps[id] = res
 	}
@@ -608,6 +718,7 @@ func devCheckAnswer(i int, state string) bool {
 		run.Finished = true
 	} else {
 		run.Step = next
+		run.StepStarted = time.Now()
 	}
 	devCheckSave()
 	return next < 0
@@ -637,14 +748,88 @@ func devCheckSetNote(i int, note string) {
 	devCheckSave()
 }
 
-// devCheckSetStep remembers the step on screen, so the run resumes there.
+// devCheckSetStep remembers the step on screen, so the run resumes there, and
+// starts its timeout clock.
 func devCheckSetStep(i int) {
 	run := devCheckRunNow()
 	if run == nil || i < 0 || i >= len(devCheckSteps) || run.Step == i {
 		return
 	}
 	run.Step = i
+	run.StepStarted = time.Now()
 	devCheckSave()
+}
+
+// devCheckStepTimeout is how long a step may wait for its answer before it
+// fails. A measured step that needs the player still gets enough time to read
+// the screen.
+func devCheckStepTimeout(id string) time.Duration {
+	switch id {
+	case dcStepScreen, dcStepUpdate:
+		return 30 * time.Second
+	case dcStepSpeaker:
+		return 45 * time.Second
+	case dcStepButtons:
+		return 90 * time.Second
+	case dcStepSleep:
+		return 120 * time.Second
+	case dcStepWiFi, dcStepBluetooth:
+		return 60 * time.Second
+	case dcStepGame:
+		return 240 * time.Second
+	}
+	return 60 * time.Second
+}
+
+// devCheckTimeoutRun applies one step's timeout. It returns true when the step
+// on screen timed out and failed, and the run moved to the next open step (or
+// finished). paused stops the clock: a device asleep cannot answer, and a wake
+// measurement is still running. Pure, so the timeout path can be tested
+// without a screen.
+func devCheckTimeoutRun(run *devCheckRun, now time.Time, paused bool) bool {
+	if run == nil || run.Finished || run.Step < 0 || run.Step >= len(devCheckSteps) {
+		return false
+	}
+	id := devCheckSteps[run.Step].id
+	res := run.Steps[id]
+	if res.State != "" {
+		return false
+	}
+	if paused {
+		run.StepStarted = now
+		return false
+	}
+	if run.StepStarted.IsZero() {
+		run.StepStarted = now
+		return false
+	}
+	timeout := devCheckStepTimeout(id)
+	if now.Sub(run.StepStarted) < timeout {
+		return false
+	}
+	res.State, res.Auto = dcFail, false
+	res.Evidence = devCheckCleanLines(append([]string{"Timed out after " + devCheckDur(timeout) + " with no answer"}, res.Evidence...))
+	run.Steps[id] = res
+	next := devCheckNextOpen(run, run.Step)
+	if next < 0 {
+		run.Finished = true
+	} else {
+		run.Step = next
+		run.StepStarted = now
+	}
+	return true
+}
+
+// devCheckResumeMark records that an unfinished run is being taken up after
+// the app or device stopped. The step it stopped at is kept in the report.
+// Pure.
+func devCheckResumeMark(run *devCheckRun) {
+	if run == nil || run.Finished || run.Left || run.Step < 0 || run.Step >= len(devCheckSteps) {
+		return
+	}
+	run.ResumedFrom = devCheckSteps[run.Step].title
+	run.ResumeCount++
+	run.StepStarted = time.Time{}
 }
 
 // devCheckCounts tallies a run's states.
@@ -681,6 +866,36 @@ func devCheckSummary(run *devCheckRun) string {
 	add(notHere, "not on this device")
 	add(open, "to do")
 	return strings.Join(parts, " · ")
+}
+
+// devCheckRunPassed reports whether every step passed. A skipped step, a step
+// this model cannot run, an unanswered step or a failure is not a pass.
+func devCheckRunPassed(run *devCheckRun) bool {
+	if run == nil || !run.Finished {
+		return false
+	}
+	pass, fail, skip, notHere, open := devCheckCounts(run)
+	return pass == len(devCheckSteps) && fail == 0 && skip == 0 && notHere == 0 && open == 0
+}
+
+// devCheckResultLine is the run's overall result in one sentence. It never
+// counts a skipped or unsupported step as a pass.
+func devCheckResultLine(run *devCheckRun) string {
+	if run == nil {
+		return "No check"
+	}
+	pass, fail, skip, notHere, open := devCheckCounts(run)
+	switch {
+	case open > 0:
+		return "Unfinished — " + strconv.Itoa(open) + " still to check"
+	case devCheckRunPassed(run):
+		return "Pass — every check passed"
+	case fail > 0:
+		return "Fail — " + pluralizeCount(fail, "check failed", "checks failed")
+	case skip > 0 || notHere > 0:
+		return "Not a pass — " + pluralizeCount(skip+notHere, "check was skipped", "checks were skipped")
+	}
+	return "Finished — " + strconv.Itoa(pass) + " passed"
 }
 
 // ── Saving ────────────────────────────────────────────────────────────────
@@ -724,7 +939,7 @@ func devCheckStateWord(res devCheckResult) string {
 	case dcNotHere:
 		return "Not on this device"
 	}
-	if res.Auto && res.State != "" {
+	if res.Auto && (res.State == dcPass || res.State == dcFail) {
 		word += " (measured)"
 	}
 	return word
@@ -772,8 +987,6 @@ func devCheckUpperFirst(s string) string {
 	return string(unicode.ToUpper(r)) + s[n:]
 }
 
-// devCheckReport is run as a section of docs/HARDWARE_VALIDATION.md: the
-// heading, two sentences, the table and the notes. Pure.
 // devCheckHardwareLines are the fan's and the motor's lines as the report
 // prints them: what the nodes are and what was driving them when the page
 // opened. Empty on a build or a board without either part.
@@ -784,6 +997,8 @@ func devCheckHardwareLines(f devCheckFacts) []string {
 	return out
 }
 
+// devCheckReport is run as a section of docs/HARDWARE_VALIDATION.md: the
+// heading, two sentences, the table and the notes. Pure.
 func devCheckReport(run devCheckRun, facts devCheckFacts) string {
 	var b strings.Builder
 	date := setOr(run.Date, "Undated")
@@ -807,9 +1022,17 @@ func devCheckReport(run devCheckRun, facts devCheckFacts) string {
 	last := tally[len(tally)-1]
 	head := strings.Join(tally[:len(tally)-1], ", ")
 	fmt.Fprintf(&b, "Of the %d checks, %s and %s. ", len(devCheckSteps), head, last)
+	b.WriteString("Result: " + devCheckResultLine(&run) + ". A skipped check is never a pass. ")
 	b.WriteString("Evidence is what JukaHub measured itself; \"measured\" marks a result it decided from that alone, " +
 		"the others are the tester's verdict. Quitting JukaHub back to one MainUI cannot be seen from inside JukaHub " +
 		"and is not part of this check.\n\n")
+	if run.ResumedFrom != "" {
+		fmt.Fprintf(&b, "Resumed after the app or device stopped: this run continued at \"%s\"", devCheckClip(run.ResumedFrom, 80))
+		if run.ResumeCount > 1 {
+			fmt.Fprintf(&b, " (%d resumes)", run.ResumeCount)
+		}
+		b.WriteString(".\n\n")
+	}
 	b.WriteString("| Check | Result | Evidence |\n|---|---|---|\n")
 	for _, s := range devCheckSteps {
 		res := run.Steps[s.id]
@@ -832,7 +1055,37 @@ func devCheckReport(run devCheckRun, facts devCheckFacts) string {
 		b.WriteString(strings.Join(notes, "\n"))
 		b.WriteString("\n")
 	}
-	return b.String()
+	return devCheckScrub(b.String())
+}
+
+// devCheckPayload is the report as the bug-report service receives it. It
+// reuses bugrepPostFunc and the bug report's wire format, so the check has one
+// upload path and one redaction path. The description is the same text the
+// player reviewed; no diagnostics, log, user or device ID are added.
+func devCheckPayload(config *Config, run devCheckRun, facts devCheckFacts, now time.Time) bugrepReport {
+	device := deviceDisplayName(DetectDevice())
+	title := "Check this handheld"
+	if device != "" && device != "Unknown" {
+		title += " from " + device
+	}
+	description := bugrepClip(devCheckScrub(devCheckReport(run, facts)), bugrepDescriptionMax)
+	return bugrepReport{
+		Schema:      1,
+		Kind:        "bug_report",
+		App:         "JukaHub",
+		ID:          bugrepNewRef(),
+		Category:    "other",
+		Title:       bugrepClip(title, bugrepTitleMax),
+		Description: description,
+		Version:     versionString(config),
+		Release:     installedReleaseTag(),
+		Channel:     updateChannelNow(),
+		Device:      device,
+		Platform:    P().Name(),
+		OS:          runtime.GOOS,
+		Arch:        runtime.GOARCH,
+		Created:     now.UTC().Format(time.RFC3339),
+	}
 }
 
 // devCheckReportName is the report's file name: device-check-smart-pro-
@@ -898,6 +1151,10 @@ func devCheckSaveReport() {
 		return
 	}
 	devCheck.reporting = true
+	if devCheckScreen.preview {
+		// Send waits for this write; the text on screen is what gets saved.
+		devCheckScreen.previewSaved = false
+	}
 	snap := *run
 	text := devCheckReport(snap, devCheck.facts)
 	dir := osAppsUserDir(devCheckReportDir)
@@ -911,17 +1168,28 @@ func devCheckSaveReport() {
 			devCheck.reporting = false
 			if err != nil {
 				logWarn("devcheck", "could not save the report: %v", err)
+				if devCheckScreen.preview {
+					devCheckScreen.previewSaved = false
+					devCheckScreen.previewNote = "Could not save the report: " + devCheckScrub(firstLine(err.Error())) + ". It cannot be sent yet."
+				}
 				ShowToast("Could not save the report: "+firstLine(err.Error()), ToastKindError)
 				return
 			}
 			logInfo("devcheck", "report saved as %s", used)
 			ShowToast("Report saved: "+devCheckReportDir+"/"+used, ToastKindSuccess)
+			if cur := devCheckRunNow(); devCheckScreen.preview && cur != nil && cur.ID == id {
+				devCheckScreen.previewSaved = true
+				if !devCheckScreen.sent {
+					devCheckScreen.previewNote = "Saved on this card. Nothing is sent until you press Send."
+				}
+			}
 			for i := range devCheck.file.Runs {
 				if devCheck.file.Runs[i].ID == id && devCheck.file.Runs[i].Report != used {
 					devCheck.file.Runs[i].Report = used
 					devCheckSave()
 				}
 			}
+			devCheckScreen.model.builtAt = time.Time{}
 		})
 	}()
 }

@@ -590,6 +590,10 @@ func voiceOrbMenuOwnsGuide(config *Config, which sdl.JoystickID) bool {
 	if !voiceOrbGuideAvailable() || !voiceOrbMenuEnabled(config) || brwGameActive() {
 		return false
 	}
+	// On the JukaLinux desktop Menu is its Start key (jukalinux_input.go).
+	if jlx.active {
+		return false
+	}
 	switch tbxCurrentScene(config) {
 	case "Games", "JukaLand":
 		return false

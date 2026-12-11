@@ -219,7 +219,7 @@ func setSearchBuildIndex(c *Config) []setSearchEntry {
 		where := setOr(s.Title, s.ID)
 		sec := setSearchFold(s.Title + " " + s.Subtitle)
 		for _, row := range setSectionRows(c, s) {
-			if strings.TrimSpace(row.Label) == "" || (c != nil && row.Visible != nil && !row.Visible(c)) {
+			if strings.TrimSpace(row.Label) == "" || (c != nil && !setRowShown(c, row)) {
 				continue
 			}
 			detail := ""
@@ -227,6 +227,12 @@ func setSearchBuildIndex(c *Config) []setSearchEntry {
 				detail = row.Detail(c)
 			}
 			label := setSearchFold(row.Label)
+			// The heading a row sits under finds it too: "weather" lists the
+			// Weather group, "startup" the rows under Startup (setplan.go).
+			rowSec := sec
+			if row.Group != "" {
+				rowSec = sec + " " + setSearchFold(row.Group)
+			}
 			out = append(out, setSearchEntry{
 				section: si,
 				where:   where,
@@ -235,7 +241,7 @@ func setSearchBuildIndex(c *Config) []setSearchEntry {
 				squash:  strings.ReplaceAll(label, " ", ""),
 				id:      setSearchSplitID(row.ID),
 				detail:  setSearchFold(detail),
-				sec:     sec,
+				sec:     rowSec,
 				order:   order,
 			})
 			order++

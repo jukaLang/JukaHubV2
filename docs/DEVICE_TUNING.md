@@ -180,7 +180,7 @@ Background on the TSP's shared policy, the stock `cpufreq.sh` defaults and the
 
 ### Faster menus
 
-**Faster menus** (Settings → Games & emulators, under Automatic CPU speed;
+**Faster menus** (Settings → Performance, under Automatic CPU speed;
 `menuBoost`, on by default) is the hub's own share of the clock. Automatic CPU
 speed runs Home and the menus low — 1.2 GHz to start, 816 MHz once quiet —
 under the firmware's `ondemand` governor, which idles the clock between frames
@@ -306,8 +306,8 @@ at the start in 40ms (batch open 210ms)`.
 **The clock.** Automatic CPU speed starts a game where it settled last time
 (1.0 GHz for a GBA game, say), and it used to move there about two seconds
 after the start, while RetroArch was still loading the core, the ROM and the
-auto state. With **Faster game starts** (Settings → Games & emulators, under
-Faster menus; `gameStartBoost`, on by default), a game's session begins at the
+auto state. With **Faster game starts** (Settings → Performance, under
+Game boosts; `gameStartBoost`, on by default), a game's session begins at the
 top of Automatic CPU speed's table under the heat guard's dial, with
 `scaling_min_freq` at 75% of that top, the values Faster menus uses. It holds
 there for 8 s before taking the game's own level. Those seconds are not learned
@@ -378,7 +378,7 @@ Two things keep a game's clock where it belongs: **CPU boost in games** raises
 it, and the **heat guard** lowers it whenever the handheld gets too hot,
 whoever set the clock.
 
-**CPU boost in games** (Settings → Games & emulators, `cpuBoostGames`: `auto`
+**CPU boost in games** (Settings → Performance, `cpuBoostGames`: `auto`
 by default, `always` or `off`). The launch profile above lifts the governor and
 the ceiling before the game starts, but the firmware's own launch scripts run
 after it: TrimUI's `cpufreq.sh` files put an emulator back on `ondemand`,
@@ -452,7 +452,7 @@ full speed; JukaHub's in-game menu adds "(cooling)" to its temperature
 meanwhile, and the hub gets a toast. The log's `heat` lines name the model's
 limits and the kernel's trip points at start, every step (`84 °C (hot, limit
 80 °C): CPU limit none → 1.8 GHz`) and each warm game's peak when it ends.
-Settings → Games & emulators → **Heat limit** shows the temperature and what
+Settings → Performance → **Heat limit** shows the temperature and what
 the dial does now, and Drivers & hardware's Thermal line says where it starts.
 `JUKAHUB_HEAT_GUARD=0` in the environment turns the guard off for one run, for
 comparing.
@@ -515,7 +515,7 @@ the library's Ports row) and — on the A133P models (Smart Pro, Brick, Brick
 Pro, Hammer) — a PSP, Dreamcast (NAOMI, Atomiswave), Saturn, Jaguar, N64 or DS
 game get more than the launch profile: on 1 GB of RAM and four A53 cores none
 of them has a frame to spare. The Smart Pro S plays the second group without
-it. Settings → Games & emulators → **Heavy-game boost** (`xboxBoost`, on by
+it. Settings → Performance → **Heavy-game boost** (`xboxBoost`, on by
 default; it was called Xbox boost until 2026-11-21 and the key kept that name)
 does this for that launch only:
 
@@ -895,7 +895,7 @@ handhelds keep their emulators' own settings; PlayStation, N64, DS, arcade and
 the CD consoles get Fast; PSP, Dreamcast, Saturn, Jaguar and PS2 get Fastest on
 the A133P models and Fast on the Smart Pro S. GameCube and Wii follow
 **GameCube speed** (the Speed row with GameCube or Wii picked is that setting);
-**PS2 speed** under Games & emulators is the PS2's own Speed.
+**PS2 speed** under Emulation is the PS2's own Speed.
 
 A setting someone made wins: an option is written only where the core's
 options file holds the core's own default for it, a key the file lacks is not
@@ -1040,11 +1040,17 @@ open while functions are checked:
 
 | Function | Slid | Slid back |
 |----------|------|-----------|
-| CPU performance | the game CPU boost is *Always* (Settings → Performance) | the mode it had |
+| CPU performance | the menus keep the fast clock (the Faster menus boost, held) and the game CPU boost is *Always* (Settings → Performance) | both go back to what they had |
 | Mute | the speaker goes to 0 | the level it had comes back |
 | Stick lights off | the lights go dark, in games too | the lights show your mode again |
 | Airplane mode | Wi-Fi and Bluetooth off | exactly the radios that were on come back |
 | Travel lock | the power button cannot wake or start the device | it works again |
+
+CPU performance is a live boost, as the stock Fnkey setting's CPU mode is:
+while the switch is slid, JukaHub's own menus hold the fast clock through the
+Faster menus boost (`player/uiboost.go`), and games started then get the game
+CPU boost. It works with Faster menus off, and the heat guard still lowers the
+clock when the chip or battery is warm.
 
 Nothing checked is Nothing, the default. Mute, Stick lights off and Travel lock
 are offered only where the device has something for them to drive. Travel lock
@@ -1061,8 +1067,9 @@ is already there, and Travel lock does it for its own pin. A pin that is not a
 switch never changes and so never does anything. The switch's position decides,
 nothing is toggled blindly: slid on, only what is not muted, dark or blocked
 changed; slid back, only what the switch did is undone. What it holds is kept in
-`fnSwitchHeld`, so a restart with the switch slid back unmutes and brings the
-radios back, and a restart with it slid on applies the functions again. A
+`fnSwitchHeld`, so a restart with the switch slid back unmutes, brings the
+radios back and lets the menus' clock down, and a restart with it slid on
+applies the functions again. A
 goroutine reads the pin every 250 ms (two equal readings make a position), so
 the switch works while a game runs; toasts only show when JukaHub has the
 screen.
@@ -1100,7 +1107,7 @@ Three additions to Settings → Stick lights:
 
 ## GPU boost in games
 
-Settings → Power & battery → **GPU boost in games** (`gpuBoost`) does for
+Settings → Performance → **GPU boost in games** (`gpuBoost`) does for
 other games what Heavy-game boost does for the GPU: the GPU's devfreq node —
 by the name its driver registered, `gpu`, an address, or a Mali, Vivante,
 Panfrost, Lima, galcore or Adreno name under `/sys/class/devfreq` — runs its
@@ -1130,7 +1137,7 @@ Winlator asks for a Video Memory Size for Windows games. The TrimUI handhelds
 have nothing to set aside: the A133P's PowerVR GE8300 and the A523's Mali-G57
 take their textures and buffers from the same 1 GB as everything else, when a
 game asks, so its graphics get whatever is free at that moment. Settings →
-Games & emulators → **Video memory (VRAM)** (`videoMemory`) assigns a size
+Performance → **Video memory (VRAM)** (`videoMemory`) assigns a size
 anyway and makes it true where it can be:
 
 - **Room at every start.** When a game, emulator, port or app takes the screen
@@ -1167,7 +1174,7 @@ memory`). For more memory overall there is **Extra memory (swap)**
 ## Free memory for apps & games
 
 A 1 GB handheld has room for JukaHub or for a big app, not always for both.
-Settings → Games & emulators → **Free memory for apps & games**
+Settings → Performance → **Free memory for apps & games**
 (`launchFreeMemory`, on by default on the TrimUI handhelds) hands whatever
 JukaHub starts — an app from Apps or the App Center, a port, a Windows program,
 an Android game, an emulator, a game from the library — the handheld's memory,

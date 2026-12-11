@@ -46,6 +46,11 @@ The following configuration fields should be encrypted:
 | `google_api_key` | Google YouTube API key | Yes |
 | `openai_api_key` | OpenAI API key | Yes |
 | `anthropic_api_key` | Anthropic API key | Yes |
+| `qwen_api_key` | Qwen (DashScope) API key | Yes |
+| `openrouter_api_key` | OpenRouter API key | Yes |
+| `deepseek_api_key` | DeepSeek API key | Yes |
+| `mistral_api_key` | Mistral API key | Yes |
+| `perchance_api_key` | Perchance browser user key | Yes |
 | `retroachievements.apiKey` | RetroAchievements Web API key | Yes |
 | Mail/calendar passwords and tokens | `mailcal.json` | Yes |
 | Steam, Plex, Navidrome, NAS, WebDAV, Home Assistant and itch.io credentials | their JSON stores | Yes |

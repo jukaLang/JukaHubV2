@@ -9,8 +9,9 @@ package main
 // editor selects several functions at once; A opens a set sheet in which the
 // functions are checked, and each checked one runs while the switch is slid:
 //
-//   - CPU performance: the game CPU boost set to always while slid, the mode
-//     it had put back when slid back (cpuboost.go).
+//   - CPU performance: the game CPU boost set to always while slid, and
+//     JukaHub's menus held at the fast clock (uiboost.go); the game mode it
+//     had is put back when slid back (cpuboost.go).
 //   - Mute: slid, the speaker goes to 0 through the header speaker's own path
 //     (volumectl.go); slid back, the level it had comes back.
 //   - Stick lights off: the lights go dark, over games too, and come back to
@@ -179,6 +180,13 @@ var fnSwitchReadSwitch = func() (int, bool) { return travelLockReadSwitch() }
 // other TrimUI handhelds the firmware reads the switch and runs TrimUI's own
 // Fnkey setting, so JukaHub shows that setting's name instead of driving it.
 func fnSwitchHardware() bool { return fnSwitchHardwareProbe() }
+
+// fnSwitchBoostHeld reports the CPU performance function held by the switch
+// now: the menus' pinned boost follows it (uiboost.go). Main thread, like the
+// held state it reads.
+func fnSwitchBoostHeld() bool {
+	return fnSwitchHardware() && fnSwitchContains(fnSwitch.held.actions, fnSwitchPerf)
+}
 
 // fnSwitchActionOrder is the order the functions are listed and stored in:
 // the stock editor's own order (CPU mode, LED, Silent), then the two JukaHub
@@ -639,6 +647,11 @@ func fnSwitchTick(c *Config, parked bool) {
 func fnSwitchLoadHeld(c *Config) {
 	raw, _ := customString(c.Variables.Custom, fnSwitchHeldKey)
 	fnSwitch.held = fnSwitchParseHeld(raw)
+	if fnSwitchContains(fnSwitch.held.actions, fnSwitchPerf) {
+		// A start with the switch already slid: the menus' boost comes up with
+		// the first tick instead of waiting for a press.
+		uiBoostPublish(c)
+	}
 	if fnSwitchContains(fnSwitch.held.actions, fnSwitchAirplane) {
 		fnSwitchRadio.mu.Lock()
 		fnSwitchRadio.snap, fnSwitchRadio.have = fnSwitch.held.radios, fnSwitch.held.radiosHave
@@ -685,7 +698,8 @@ func fnSwitchEngage(c *Config, action string, say bool) {
 		msg = "Airplane mode: Wi-Fi and Bluetooth off"
 	case fnSwitchPerf:
 		// The stock editor's "CPU Performance Mode": the game CPU boost set to
-		// always while the switch is slid, remembering what it was.
+		// always while the switch is slid, and the menus held fast too
+		// (uiboost.go), remembering what the boost was.
 		if fnSwitch.held.perfFrom == "" {
 			fnSwitch.held.perfFrom = cpuBoostMode(c)
 		}
@@ -703,6 +717,9 @@ func fnSwitchEngage(c *Config, action string, say bool) {
 	logInfo("power", "FN switch: %s on", action)
 	fnSwitch.held.actions = fnSwitchAddUnique(fnSwitch.held.actions, action)
 	fnSwitchPersistHeld(c)
+	if action == fnSwitchPerf {
+		uiBoostPublish(c)
+	}
 	if say {
 		ShowToast(msg, ToastKindInfo)
 	}
@@ -747,6 +764,9 @@ func fnSwitchRelease(c *Config, action string, say bool) {
 	}
 	fnSwitch.held.actions = fnSwitchRemove(fnSwitch.held.actions, action)
 	fnSwitchPersistHeld(c)
+	if action == fnSwitchPerf {
+		uiBoostPublish(c)
+	}
 	if say && msg != "" {
 		ShowToast(msg, ToastKindInfo)
 	}
@@ -934,7 +954,7 @@ func fnSwitchSettingsRow() setRow {
 // has something for them to drive.
 func fnSwitchSheetOptions(c *Config) []setOption {
 	out := []setOption{
-		{Value: fnSwitchPerf, Label: "CPU performance", Note: "The game CPU boost stays on while slid"},
+		{Value: fnSwitchPerf, Label: "CPU performance", Note: "The menus stay fast and the game CPU boost stays on while slid"},
 	}
 	if volumeControlAvailable() {
 		out = append(out, setOption{Value: fnSwitchMute, Label: "Mute", Note: "Speaker muted while slid; slid back, the level it had"})

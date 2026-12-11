@@ -32,7 +32,7 @@ too.
 
 ## Turning it on
 
-1. **Settings → Kid & Kiosk mode → Interface mode**, and choose **Kiosk** or
+1. **Settings → Privacy & data → Kid & Kiosk mode → Interface mode**, and choose **Kiosk** or
    **Kid**.
 2. Choose a **parent code**: 4 to 8 presses of the D-pad, A, B, X, Y, L1 and
    R1 (the same kind of code as the startup lock), then **Start**. Enter it
@@ -61,7 +61,7 @@ the random game show only:
 
 The mark follows the game, not its file name: it is kept with the game's
 details (console and title), so renaming or moving the file keeps it.
-**Settings → Kid & Kiosk mode → Games for kids** says how many are marked and
+**Settings → Privacy & data → Kid & Kiosk mode → Games for kids** says how many are marked and
 opens the library. A game that is not for kids does not start in Kid mode
 from anywhere — a favourite, a collection or a shortcut included.
 
@@ -71,7 +71,7 @@ choice yet.
 ## Time limits
 
 The **daily game limit** and the **break reminder** are in **Settings → Games
-& emulators**. **Settings → Kid & Kiosk mode → Time limits** goes straight to
+& emulators**. **Settings → Privacy & data → Kid & Kiosk mode → Time limits** goes straight to
 them. They work in every mode; Kid mode cannot change them, because its
 Settings page does not have them.
 

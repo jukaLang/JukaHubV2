@@ -693,12 +693,20 @@ func privateRuntimeSaveDates(base string, dates map[string]time.Time) error {
 // privateRuntimeResolve reads the three suites' signed Releases and their main
 // Packages indexes and returns the newest entry of every runtime package.
 func privateRuntimeResolve(ctx context.Context, base string) (map[string]linuxPkgEntry, error) {
+	return privateRuntimeResolveNames(ctx, base, privateRuntimePackages)
+}
+
+// privateRuntimeResolveNames is privateRuntimeResolve for any packages of
+// noble's main component: the same signed chain, lists folder and accepted
+// Release dates, so a caller holds privateRuntimeInstallMu as an install of
+// the runtime does (the Vulkan loader ARMSX2 needs, ps2_vulkan_stage.go).
+func privateRuntimeResolveNames(ctx context.Context, base string, names []string) (map[string]linuxPkgEntry, error) {
 	lists := filepath.Join(base, "lists")
 	if err := os.MkdirAll(lists, 0o755); err != nil {
 		return nil, err
 	}
 	want := map[string]bool{}
-	for _, p := range privateRuntimePackages {
+	for _, p := range names {
 		want[p] = true
 	}
 	seen := privateRuntimeLoadDates(base)
@@ -767,7 +775,7 @@ func privateRuntimeResolve(ctx context.Context, base string) (map[string]linuxPk
 			return nil, fmt.Errorf("%s: the signed Release lists no main package index for %s", suite, linuxPkgArch)
 		}
 	}
-	for _, p := range privateRuntimePackages {
+	for _, p := range names {
 		if _, ok := best[p]; !ok {
 			return nil, fmt.Errorf("Ubuntu's noble index has no %s for %s", p, linuxPkgArch)
 		}

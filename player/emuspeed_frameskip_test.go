@@ -189,8 +189,8 @@ func TestFrameskipRowsAreRegisteredAndVisible(t *testing.T) {
 		if !ok {
 			t.Fatalf("the settings model has no row %q", id)
 		}
-		if f.section != "games" {
-			t.Errorf("row %q sits in section %q, want the Games & emulators page", id, f.section)
+		if f.section != raTuneSettingsSection {
+			t.Errorf("row %q sits in section %q, want the Emulation page", id, f.section)
 		}
 		if f.row.Label != w.label {
 			t.Errorf("row %q is labelled %q, want %q", id, f.row.Label, w.label)

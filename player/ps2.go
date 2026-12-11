@@ -186,7 +186,7 @@ func ps2FetchSupported() bool {
 
 // ps2NotHereHint is what a start of a PS2 game says while PS2 is off.
 func ps2NotHereHint() string {
-	return "PlayStation 2 is off · Settings → Games & emulators → PlayStation 2 turns it on"
+	return "PlayStation 2 is off · Settings → Emulation → PlayStation 2 turns it on"
 }
 
 // ps2LauncherHint is the library's answer for a PS2 game while no emulator
@@ -349,7 +349,7 @@ func ps2PrepareLibraryLaunch(game libraryGame, launcher string) (deferred bool, 
 	if need.ps2NeedsDownload() && (hakuxUnasked || !IsOnline()) {
 		return false, errors.New("ARMSX2 needs " + ps2NeedLabel(need) + " first (once) — connect to the internet and start it again")
 	}
-	staleOnly := stale && !need.CoreMissing && need.CoreBroken == "" && !need.ResMissing
+	staleOnly := stale && !need.CoreMissing && need.CoreBroken == "" && !need.ResMissing && !need.Vulkan
 	if staleOnly && installBarActive() {
 		// Another download has the card: the game plays with the resources
 		// there.

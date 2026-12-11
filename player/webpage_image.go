@@ -30,9 +30,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"image"
-	"io"
 	"math"
-	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -60,6 +58,15 @@ const (
 	// drawn as a placeholder and the next visit can try again.
 	webImagePassTimeout = 45 * time.Second
 	webMinImagePx       = 16 // smallest drawable image
+	// webImageFirstScreenPx is how much of the page's content the initial
+	// pass treats as "on screen": pictures past it wait until the reader
+	// scrolls them into view. It is the layout's CSS pixels, estimated from
+	// the parsed blocks because the image pass runs before the first layout.
+	webImageFirstScreenPx = 1600.0
+	// webImageEagerMax bounds the pictures the first pass starts before a
+	// paint can ask for the ones actually in view.
+	webImageEagerMax    = 12
+	webLazyImageWorkers = 4 // paint-time downloads at once per page
 )
 
 func webImagePageBudgetFor(availableMB uint64) int64 {
@@ -75,6 +82,90 @@ func webImagePageBudgetFor(availableMB uint64) int64 {
 
 func webImagePageBudgetBytes() int64 {
 	return webImagePageBudgetFor(freeMemoryMB())
+}
+
+// webImageFetchPlan splits the page's <img> sources into the ones the initial
+// pass fetches and the ones it leaves to the painter. The first screen is
+// estimated from the parsed blocks: the image pass runs before the page has a
+// layout, so it cannot measure real image boxes. Explicit loading="lazy"
+// always waits for paint; loading="eager", fetchpriority="high" and a
+// <link rel="preload" as="image"> hint fetch even below the fold.
+func webImageFetchPlan(doc *webDocument) (eager, lazy map[string]bool) {
+	eager = make(map[string]bool, webImageEagerMax)
+	lazy = make(map[string]bool, 16)
+	if doc == nil {
+		return eager, lazy
+	}
+	height := 0.0
+	for i := range doc.Blocks {
+		b := &doc.Blocks[i]
+		if b.Image {
+			if b.ImageSrc == "" {
+				continue
+			}
+			if height < webImageFirstScreenPx && len(eager) < webImageEagerMax {
+				eager[b.ImageSrc] = true
+			}
+			h := b.ImageH
+			if h <= 0 {
+				// No height attribute: a card or hero picture is the usual
+				// shape, and overestimating one keeps the pass conservative.
+				h = 320
+			}
+			height += h + 12
+			continue
+		}
+		if b.Video {
+			height += 280
+			continue
+		}
+		if b.Rule {
+			height += 24
+			continue
+		}
+		chars, font := 0, 0.0
+		for _, r := range b.Runs {
+			chars += len(r.Text)
+			if r.Style.FontPx > font {
+				font = r.Style.FontPx
+			}
+		}
+		if chars == 0 {
+			height += 10
+			continue
+		}
+		if font <= 0 {
+			font = 16
+		}
+		line := font * 1.35
+		if line < 18 {
+			line = 18
+		}
+		lines := float64((chars + 39) / 40)
+		height += b.MarginTop + b.MarginBot + lines*line
+	}
+	// The author's own priority wins over the position estimate.
+	for i := range doc.Blocks {
+		b := &doc.Blocks[i]
+		if b.Image && b.ImageSrc != "" && b.ImageEager {
+			eager[b.ImageSrc] = true
+		}
+	}
+	for src := range doc.PreloadImages {
+		if src != "" {
+			eager[src] = true
+		}
+	}
+	// loading="lazy" is a promise to the author, even beside a high
+	// fetch priority.
+	for i := range doc.Blocks {
+		b := &doc.Blocks[i]
+		if b.Image && b.ImageSrc != "" && b.ImageLazy {
+			lazy[b.ImageSrc] = true
+			delete(eager, b.ImageSrc)
+		}
+	}
+	return eager, lazy
 }
 
 // webImageMeta is one image's decoded-at-fetch natural size. No HasSize means
@@ -577,11 +668,12 @@ const (
 	webImageKeyMemoMaxLen = 4096
 )
 
-// fetchLazyImage fetches one lazy image (<img loading="lazy">) on demand, the
-// first time it scrolls into view. It is a no-op if the image was already
-// fetched or a fetch for it is already running. The bytes land in the
-// document under imageMu and a repaint is requested, so the picture appears
-// without re-laying-out the page.
+// fetchLazyImage fetches one below-screen image on demand, the first time it
+// scrolls into view. It is a no-op if the image was already fetched or a fetch
+// for it is already running. The bytes land in the document under imageMu and
+// a repaint is requested, so the picture appears without re-laying-out the
+// page. A handful fetch at once, under the page's byte allowance; the rest
+// wait for a free slot instead of starting a download per visible card.
 func (d *webDocument) fetchLazyImage(key string) {
 	if d == nil || key == "" {
 		return
@@ -595,6 +687,10 @@ func (d *webDocument) fetchLazyImage(key string) {
 		return
 	}
 	d.lazyFetching[key] = true
+	if d.lazyFetchSem == nil {
+		d.lazyFetchSem = make(chan struct{}, webLazyImageWorkers)
+	}
+	sem := d.lazyFetchSem
 	d.lazyFetchMu.Unlock()
 	go func() {
 		defer func() {
@@ -602,7 +698,51 @@ func (d *webDocument) fetchLazyImage(key string) {
 			delete(d.lazyFetching, key)
 			d.lazyFetchMu.Unlock()
 		}()
-		body := fetchWebImageBytes(context.Background(), d.URL, key, webMaxImageBytes)
+		select {
+		case sem <- struct{}{}:
+		case <-time.After(webImagePassTimeout):
+			// No slot arrived before the page's own picture deadline. Settle
+			// the key like a failed download, or the painter would start a
+			// fresh goroutine and timer for it every frame.
+			d.imageMu.Lock()
+			if d.ImageMeta == nil {
+				d.ImageMeta = make(map[string]webImageMeta)
+			}
+			d.ImageMeta[key] = webImageMeta{}
+			d.imageMu.Unlock()
+			return
+		}
+		defer func() { <-sem }()
+		// Reserve from the page's picture allowance before downloading. A
+		// page that spent it keeps placeholders rather than grow without
+		// bound as the reader scrolls.
+		d.imageMu.Lock()
+		if d.lazyBudget <= 0 {
+			d.lazyBudget = webImagePageBudgetBytes()
+		}
+		reserve := int64(webMaxImageBytes)
+		if remaining := d.lazyBudget - d.lazyBytes; remaining < reserve {
+			reserve = remaining
+		}
+		if reserve <= 0 {
+			// Settle it so the painter does not ask every frame.
+			if d.ImageMeta == nil {
+				d.ImageMeta = make(map[string]webImageMeta)
+			}
+			d.ImageMeta[key] = webImageMeta{}
+			d.imageMu.Unlock()
+			return
+		}
+		d.lazyBytes += reserve
+		loads := d.loadCaches
+		d.imageMu.Unlock()
+		ctx := context.Background()
+		if loads != nil {
+			// Use the load's picture cache, so a preload hint's download is
+			// handed over instead of fetched a second time.
+			ctx = context.WithValue(ctx, webLoadCachesKey{}, loads)
+		}
+		body := webLoadImageBytes(ctx, d.URL, key, reserve)
 		var m webImageMeta
 		if len(body) > 0 && webSVGLooksLike(body) {
 			if raster, sm, ok := webRasterizeSVG(body, webSVGOptions{}); ok {
@@ -614,6 +754,7 @@ func (d *webDocument) fetchLazyImage(key string) {
 			m = decodeWebImageMeta(body)
 		}
 		d.imageMu.Lock()
+		d.lazyBytes -= reserve - int64(len(body))
 		if d.Images == nil {
 			d.Images = make(map[string][]byte)
 		}
@@ -627,6 +768,11 @@ func (d *webDocument) fetchLazyImage(key string) {
 		d.ImageMeta[key] = m
 		d.imageMu.Unlock()
 		webPaintGen.Add(1)
+		if len(body) > 0 {
+			// The page may already be in the Back/Forward cache; its weight
+			// just grew. Keep the cache's byte promise honest.
+			browserCacheRebalance()
+		}
 		if m.HasSize {
 			d.noteSizesArrived()
 		}
@@ -1050,6 +1196,11 @@ func fetchWebImagesPass(parent context.Context, doc *webDocument, preview bool) 
 	// for it first (webDocument.awaitImage).
 	doc.imageMu.Lock()
 	doc.imagePasses++
+	if loads != nil {
+		// Paint-time lazy fetches use the same picture cache: a preload hint
+		// already fetched this load's pictures, and one download serves both.
+		doc.loadCaches = loads
+	}
 	doc.imageMu.Unlock()
 	defer func() {
 		doc.imageMu.Lock()
@@ -1057,19 +1208,18 @@ func fetchWebImagesPass(parent context.Context, doc *webDocument, preview bool) 
 		doc.imageMu.Unlock()
 		webPaintGen.Add(1)
 	}()
-	// Lazy images (<img loading="lazy">) are not fetched in this pass: they
-	// are fetched on demand when they scroll into view (webDocument.fetchLazyImage),
-	// so a long page does not download pictures the reader never sees.
-	lazySrc := make(map[string]bool)
-	for _, b := range doc.Blocks {
-		if b.Image && b.ImageSrc != "" && b.ImageLazy {
-			lazySrc[b.ImageSrc] = true
-		}
-	}
+	// Pictures below the first screen, and every <img loading="lazy">, wait
+	// for the painter: drawWebImage starts the download when the box first
+	// scrolls into view (webDocument.fetchLazyImage). This pass fetches only
+	// the first screen plus the pictures the author marked eager or preloaded
+	// (webImageFetchPlan), so a long page does not download what the reader
+	// never sees. Their boxes stay without a size entry, which is exactly the
+	// signal drawWebImage uses to start the lazy download.
+	eagerSrc, lazySrc := webImageFetchPlan(doc)
 	seen := make(map[string]bool)
 	srcs := make([]string, 0, webMaxImagesPerPage)
 	for _, b := range doc.Blocks {
-		if b.Image && b.ImageSrc != "" && lazySrc[b.ImageSrc] {
+		if b.Image && b.ImageSrc != "" && (lazySrc[b.ImageSrc] || !eagerSrc[b.ImageSrc]) {
 			continue
 		}
 		if !b.Image || b.ImageSrc == "" || seen[b.ImageSrc] {
@@ -1310,9 +1460,21 @@ func fetchWebImagesPass(parent context.Context, doc *webDocument, preview bool) 
 	}
 	mu.Unlock()
 
+	// Merge, not replace: a paint-time lazy fetch may have landed while this
+	// pass ran, and replacing the maps would throw those bytes away.
 	doc.imageMu.Lock()
-	doc.Images = images
-	doc.ImageMeta = fetched
+	if doc.Images == nil {
+		doc.Images = make(map[string][]byte, len(images))
+	}
+	if doc.ImageMeta == nil {
+		doc.ImageMeta = make(map[string]webImageMeta, len(fetched))
+	}
+	for src, body := range images {
+		doc.Images[src] = body
+	}
+	for src, m := range fetched {
+		doc.ImageMeta[src] = m
+	}
 	doc.imageMu.Unlock()
 }
 
@@ -1335,34 +1497,14 @@ func fetchWebImageBytes(parent context.Context, pageURL, address string, maxByte
 	}
 	ctx, cancel := context.WithTimeout(parent, webImageFetchTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
+	// The HTTP cache revalidates a stale picture with its ETag or
+	// Last-Modified instead of downloading it again (browser_httpcache.go).
+	res, ok := browserHTTPGetCached(ctx, pageURL, address, "image", browserImageAccept(), maxBytes,
+		func(ct string) bool { return ct == "" || strings.Contains(ct, "image") })
+	if !ok || len(res.Body) == 0 {
 		return nil
 	}
-	browserChromeResource(req.Header, "image", browserImageAccept(), browserURL(pageURL), req.URL)
-	// Images share the page's jar: a picture behind a session cookie (a
-	// private avatar, a captcha-free gallery) otherwise drew as a placeholder.
-	client := browserHTTPClient(webImageFetchTimeout)
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil
-	}
-	defer resp.Body.Close()
-	browserClientHintsNote(resp.Header, resp.Request.URL)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil
-	}
-	if ct := strings.ToLower(resp.Header.Get("Content-Type")); ct != "" && !strings.Contains(ct, "image") {
-		return nil
-	}
-	buf := &bytes.Buffer{}
-	if _, err := io.Copy(buf, io.LimitReader(resp.Body, maxBytes+1)); err != nil {
-		return nil
-	}
-	if buf.Len() == 0 || int64(buf.Len()) > maxBytes {
-		return nil
-	}
-	return buf.Bytes()
+	return res.Body
 }
 
 // layoutImage reserves a page layout's rows for one image block and records

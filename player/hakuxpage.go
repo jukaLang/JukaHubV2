@@ -40,6 +40,11 @@ const (
 	// hakuxHandoffSheetNote says what a start does where the screen hand-off
 	// runs (hakux_handoff.go).
 	hakuxHandoffSheetNote = "JukaHub closes while an Xbox game plays, so hakuX has the screen, the buttons and all the memory, and comes back when the game ends."
+	// hakuxHandoffChordNote is the part players look for: with JukaHub closed,
+	// its two in-game chords cannot open over hakuX.
+	hakuxHandoffChordNote = "JukaHub's Select + L2 and Select + R2 cannot open over it: the buttons are hakuX's. Turn off Settings → Controls → hakuX screen hand-off to keep JukaHub with the game and bring them back."
+	// hakuxBesideHubNote says what a start does with the hand-off off.
+	hakuxBesideHubNote = "Starts beside JukaHub: Select + L2 (In-game menu on) and Select + R2 (Game assistant on) work over the game, but hakuX may stay behind JukaHub's last picture and has less memory."
 )
 
 // xboxLibraryLauncherHintFor is the Games Library's answer to an Xbox game with
@@ -722,7 +727,11 @@ func hakuxSheetReport() emuXboxReport {
 	}
 	report.Notes = append(report.Notes, hakuxControls)
 	if psLauncherWaitsForHandoff() {
-		report.Notes = append(report.Notes, hakuxHandoffSheetNote)
+		if xboxHandoffEnabled(appConfig) {
+			report.Notes = append(report.Notes, hakuxHandoffSheetNote, hakuxHandoffChordNote)
+		} else {
+			report.Notes = append(report.Notes, hakuxBesideHubNote)
+		}
 	}
 	report.Notes = append(report.Notes, hakuxCaveat)
 	if support.Untested != "" {

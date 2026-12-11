@@ -1,0 +1,491 @@
+package main
+
+// Tests for the guided check's headless parts: its eight steps, the timeout
+// fail, B leaving without an answer, the rule that a skipped step is never a
+// pass, the restart-resume record, the saved report, and the redaction of a
+// report that carries a filename, a Wi-Fi name and an address.
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/veandco/go-sdl2/sdl"
+)
+
+func devCheckTestRun() devCheckRun {
+	run := devCheckRun{ID: 1, Model: "trimui-smart-pro", Finished: true, Steps: map[string]devCheckResult{}}
+	for _, s := range devCheckSteps {
+		run.Steps[s.id] = devCheckResult{State: dcPass, Auto: true}
+	}
+	return run
+}
+
+func TestDevCheckHasEightSteps(t *testing.T) {
+	if len(devCheckSteps) != 8 {
+		t.Fatalf("the guided check has %d steps, want 8", len(devCheckSteps))
+	}
+	want := []string{dcStepScreen, dcStepSpeaker, dcStepButtons, dcStepSleep, dcStepWiFi, dcStepBluetooth, dcStepGame, dcStepUpdate}
+	for i, id := range want {
+		if devCheckSteps[i].id != id {
+			t.Fatalf("step %d is %q, want %q", i+1, devCheckSteps[i].id, id)
+		}
+	}
+}
+
+func TestDevCheckScreenResult(t *testing.T) {
+	pass := devCheckScreenResult(1280, 720)
+	if pass.State != dcPass || !strings.Contains(strings.Join(pass.Evidence, " "), "1280 x 720") {
+		t.Fatalf("a 1280x720 panel = %+v", pass)
+	}
+	if fail := devCheckScreenResult(0, 0); fail.State != dcFail {
+		t.Fatalf("an unreported panel = %+v", fail)
+	}
+}
+
+func TestDevCheckTimeoutIsAFail(t *testing.T) {
+	run := devCheckRun{ID: 2, Step: devCheckStepIndex(dcStepSpeaker), StepStarted: time.Now().Add(-2 * time.Minute), Steps: map[string]devCheckResult{}}
+	run.Steps[dcStepSpeaker] = devCheckResult{}
+
+	if !devCheckTimeoutRun(&run, time.Now(), false) {
+		t.Fatal("a step two minutes over its timeout did not time out")
+	}
+	res := run.Steps[dcStepSpeaker]
+	if res.State != dcFail || res.Auto {
+		t.Fatalf("timed-out step = %+v, want a non-measured fail", res)
+	}
+	if !strings.Contains(strings.Join(res.Evidence, " "), "Timed out") {
+		t.Fatalf("timed-out evidence = %v", res.Evidence)
+	}
+	if run.Step == devCheckStepIndex(dcStepSpeaker) {
+		t.Fatal("the run stayed on the timed-out step")
+	}
+	if devCheckRunPassed(&run) {
+		t.Fatal("a timed-out run counted as a pass")
+	}
+}
+
+func TestDevCheckPausedTimeoutDoesNotFailSleep(t *testing.T) {
+	run := devCheckTestRun()
+	run.Finished = false
+	run.Step = devCheckStepIndex(dcStepSleep)
+	run.StepStarted = time.Now().Add(-2 * time.Minute)
+	run.Steps[dcStepSleep] = devCheckResult{}
+	if devCheckTimeoutRun(&run, time.Now(), true) {
+		t.Fatal("a paused sleep step timed out")
+	}
+	if run.Steps[dcStepSleep].State != "" || run.Step != devCheckStepIndex(dcStepSleep) {
+		t.Fatal("a paused sleep step changed state")
+	}
+}
+
+func TestDevCheckBackLeavesWithoutAnswering(t *testing.T) {
+	old := devCheck
+	oldScreen := devCheckScreen
+	oldVF := vfDirOverride
+	vfDirOverride = t.TempDir()
+	t.Cleanup(func() {
+		devCheck = old
+		devCheckScreen = oldScreen
+		vfDirOverride = oldVF
+	})
+	run := devCheckTestRun()
+	run.Finished = false
+	run.Step = devCheckStepIndex(dcStepSpeaker)
+	run.Steps[dcStepSpeaker] = devCheckResult{}
+	devCheck = struct {
+		loaded    bool
+		loading   bool
+		file      devCheckFile
+		cur       int
+		facts     devCheckFacts
+		saveGen   uint64
+		reporting bool
+	}{loaded: true, file: devCheckFile{SchemaVersion: devCheckSchema, Runs: []devCheckRun{run}}, cur: 0}
+	devCheckScreen = devCheckScreenState{step: devCheckStepIndex(dcStepSpeaker), open: true}
+
+	if !devCheckLeave(&Config{}) {
+		t.Fatal("B did not leave the check")
+	}
+	cur := devCheckRunNow()
+	if cur == nil || !cur.Left || devCheckScreen.step != devCheckStepIndex(dcStepSpeaker) || cur.Steps[dcStepSpeaker].State != "" {
+		t.Fatal("B answered the step, changed the step, or did not mark the run left")
+	}
+	if devCheckScreen.open {
+		t.Fatal("B left the page marked open")
+	}
+}
+
+// devCheckTestInstall puts one run in a store in a temporary folder and
+// restores every global the page and the controller test touch.
+func devCheckTestInstall(t *testing.T, run devCheckRun) {
+	t.Helper()
+	old := devCheck
+	oldScreen := devCheckScreen
+	oldCtrldiag := ctrldiag
+	oldVF := vfDirOverride
+	oldApp := appConfig
+	oldKeyboard, oldTarget, oldPrompt := virtualKeyboardActive, vkTarget, osPrompt
+	vfDirOverride = t.TempDir()
+	appConfig = &Config{}
+	devCheck = struct {
+		loaded    bool
+		loading   bool
+		file      devCheckFile
+		cur       int
+		facts     devCheckFacts
+		saveGen   uint64
+		reporting bool
+	}{loaded: true, file: devCheckFile{SchemaVersion: devCheckSchema, Runs: []devCheckRun{run}}, cur: 0}
+	ctrldiag = ctrldiagPanelState{}
+	t.Cleanup(func() {
+		devCheck = old
+		devCheckScreen = oldScreen
+		ctrldiag = oldCtrldiag
+		vfDirOverride = oldVF
+		appConfig = oldApp
+		virtualKeyboardActive, vkTarget, osPrompt = oldKeyboard, oldTarget, oldPrompt
+	})
+}
+
+func devCheckTestButtonsRun(t *testing.T) devCheckRun {
+	t.Helper()
+	run := devCheckTestRun()
+	run.Finished = false
+	run.Step = devCheckStepIndex(dcStepButtons)
+	run.Steps[dcStepButtons] = devCheckResult{}
+	devCheckTestInstall(t, run)
+	devCheckScreen = devCheckScreenState{step: devCheckStepIndex(dcStepButtons), open: true}
+	return run
+}
+
+func devCheckWaitForStore(t *testing.T, want ...string) []byte {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		data, err := os.ReadFile(devCheckPath())
+		if err == nil {
+			all := true
+			for _, w := range want {
+				if !strings.Contains(string(data), w) {
+					all = false
+					break
+				}
+			}
+			if all {
+				return data
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the run was not saved with %v; last data: %s", want, data)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestDevCheckControllerTestBExitsAndResumes(t *testing.T) {
+	devCheckTestButtonsRun(t)
+	devCheckActivate(&Config{}, "act:controller")
+	if !ctrldiag.open || !devCheckScreen.ctrlOpen {
+		t.Fatal("the controller test did not open on the buttons step")
+	}
+	ev := &sdl.ControllerButtonEvent{Type: sdl.CONTROLLERBUTTONDOWN, Button: sdl.CONTROLLER_BUTTON_B}
+	if !devCheckControllerTestEvent(ev, &Config{}) {
+		t.Fatal("B did not take the main loop's controller-test path")
+	}
+	cur := devCheckRunNow()
+	if cur == nil || !cur.Left {
+		t.Fatal("B did not save the run as left")
+	}
+	if cur.Step != devCheckStepIndex(dcStepButtons) || cur.Steps[dcStepButtons].State != "" {
+		t.Fatal("B answered the buttons step or moved away from it")
+	}
+	seenB := false
+	for _, b := range cur.ButtonsSeen {
+		if b == sdl.CONTROLLER_BUTTON_B {
+			seenB = true
+		}
+	}
+	if !seenB {
+		t.Fatalf("B was not recorded in the run: %v", cur.ButtonsSeen)
+	}
+	if !strings.Contains(strings.Join(cur.Steps[dcStepButtons].Evidence, " "), "1 of 12") {
+		t.Fatalf("the saved evidence does not show B as seen: %v", cur.Steps[dcStepButtons].Evidence)
+	}
+	if ctrldiag.open || devCheckScreen.open || devCheckScreen.ctrlOpen {
+		t.Fatal("B left the controller test or the page open")
+	}
+	// The progress must be on the card before the page is gone.
+	devCheckWaitForStore(t, `"left": true`, `"buttons_seen"`, "1 of 12")
+
+	// Reload the store the way a restart does. This proves the saved run,
+	// not the in-memory copy, still has Left and B after sanitize.
+	saved := devCheckRead(devCheckPath())
+	if len(saved.Runs) != 1 {
+		t.Fatalf("the saved store has %d runs, want 1", len(saved.Runs))
+	}
+	if !saved.Runs[0].Left || saved.Runs[0].Step != devCheckStepIndex(dcStepButtons) {
+		t.Fatalf("the reloaded run lost Left or its step: %+v", saved.Runs[0])
+	}
+	seenB = false
+	for _, b := range saved.Runs[0].ButtonsSeen {
+		if b == sdl.CONTROLLER_BUTTON_B {
+			seenB = true
+		}
+	}
+	if !seenB {
+		t.Fatalf("the reloaded run lost B: %v", saved.Runs[0].ButtonsSeen)
+	}
+	devCheck.file, devCheck.cur, devCheck.loaded = saved, 0, true
+
+	// A later entry at the buttons step shows B already recorded and still
+	// asks for the remaining buttons.
+	devCheckScreen = devCheckScreenState{step: devCheckStepIndex(dcStepButtons), open: true}
+	devCheckActivate(&Config{}, "act:controller")
+	if st := ctrldiag.buttons[sdl.CONTROLLER_BUTTON_B]; st == nil || st.Presses == 0 {
+		t.Fatal("the reopened controller test forgot B")
+	}
+	devCheckButtonsDone(devCheckRunNow())
+	if got := devCheckRunNow().Steps[dcStepButtons]; got.State != "" {
+		t.Fatalf("B alone made the buttons step %+v; the remaining buttons were not still to test", got)
+	}
+	if !strings.Contains(strings.Join(devCheckRunNow().Steps[dcStepButtons].Evidence, " "), "1 of 12") {
+		t.Fatalf("the reopened evidence lost B: %v", devCheckRunNow().Steps[dcStepButtons].Evidence)
+	}
+	closeCtrldiag()
+}
+
+func TestDevCheckReportPreviewBExitsViaController(t *testing.T) {
+	run := devCheckTestRun()
+	run.Finished = true
+	devCheckTestInstall(t, run)
+	devCheckScreen = devCheckScreenState{step: -1, open: true, preview: true, previewSaved: true}
+	ev := &sdl.ControllerButtonEvent{Type: sdl.CONTROLLERBUTTONDOWN, Button: sdl.CONTROLLER_BUTTON_B}
+	if !(devCheckScene{}).handleController(ev, &Config{}) {
+		t.Fatal("the report preview did not consume B")
+	}
+	if cur := devCheckRunNow(); cur == nil || !cur.Left {
+		t.Fatal("B on the report preview did not mark the run left")
+	}
+	if devCheckScreen.open {
+		t.Fatal("B on the report preview left the page open")
+	}
+}
+
+func TestDevCheckNoteKeyboardBExitsViaPad(t *testing.T) {
+	run := devCheckTestRun()
+	run.Finished = false
+	run.Step = devCheckStepIndex(dcStepSpeaker)
+	run.Steps[dcStepSpeaker] = devCheckResult{}
+	devCheckTestInstall(t, run)
+	devCheckScreen = devCheckScreenState{step: devCheckStepIndex(dcStepSpeaker), open: true}
+	devCheckEditNote()
+	if !virtualKeyboardActive || !osPromptActive() || osPrompt.onCancel == nil {
+		t.Fatal("the note keyboard did not open with a cancel action")
+	}
+	if !vkHandleControllerButton(sdl.CONTROLLER_BUTTON_B, &Config{}) {
+		t.Fatal("B was not consumed by the note keyboard")
+	}
+	if virtualKeyboardActive {
+		t.Fatal("B left the note keyboard open")
+	}
+	if cur := devCheckRunNow(); cur == nil || !cur.Left {
+		t.Fatal("B on the note keyboard did not mark the run left")
+	}
+	if devCheckScreen.open {
+		t.Fatal("B on the note keyboard left the page open")
+	}
+}
+
+func TestDevCheckSkippedIsNotAPass(t *testing.T) {
+	run := devCheckTestRun()
+	run.Steps[dcStepSpeaker] = devCheckResult{State: dcSkip, Auto: true, Evidence: []string{"Silent"}}
+	if devCheckRunPassed(&run) {
+		t.Fatal("a skipped step counted as a pass")
+	}
+	if line := devCheckResultLine(&run); !strings.Contains(line, "Not a pass") {
+		t.Fatalf("the run's result = %q, want Not a pass", line)
+	}
+	text := devCheckReport(run, devCheckFacts{})
+	if !strings.Contains(text, "A skipped check is never a pass") || !strings.Contains(text, "Result: Not a pass") {
+		t.Fatalf("the report did not call a skip not a pass:\n%s", text)
+	}
+}
+
+func TestDevCheckResumeRecordsTheRunningStep(t *testing.T) {
+	run := devCheckTestRun()
+	run.Finished = false
+	run.Step = devCheckStepIndex(dcStepButtons)
+	run.StepStarted = time.Now()
+	devCheckResumeMark(&run)
+	if run.ResumedFrom != "Buttons and sticks" || run.ResumeCount != 1 {
+		t.Fatalf("resume = %q x%d, want Buttons and sticks x1", run.ResumedFrom, run.ResumeCount)
+	}
+	if !run.StepStarted.IsZero() {
+		t.Fatal("the resumed step kept the old timeout clock")
+	}
+	text := devCheckReport(run, devCheckFacts{})
+	if !strings.Contains(text, "Resumed after the app or device stopped") || !strings.Contains(text, "Buttons and sticks") {
+		t.Fatalf("the report lost the restart record:\n%s", text)
+	}
+}
+
+func TestDevCheckLeftRunIsNotResumed(t *testing.T) {
+	run := devCheckTestRun()
+	run.Finished = false
+	run.Step = devCheckStepIndex(dcStepSleep)
+	run.StepStarted = time.Now()
+	run.Left = true
+	devCheckResumeMark(&run)
+	if run.ResumeCount != 0 || run.ResumedFrom != "" {
+		t.Fatalf("a run B left was marked as resumed: %q x%d", run.ResumedFrom, run.ResumeCount)
+	}
+	run.Left = false
+	devCheckResumeMark(&run)
+	if run.ResumeCount != 1 || run.ResumedFrom != "Sleep and wake" {
+		t.Fatalf("a run stopped mid-test was not marked: %q x%d", run.ResumedFrom, run.ResumeCount)
+	}
+}
+
+func TestDevCheckLockedSkipCannotBecomeAPass(t *testing.T) {
+	old := devCheck
+	oldScreen := devCheckScreen
+	oldVF := vfDirOverride
+	vfDirOverride = t.TempDir()
+	t.Cleanup(func() {
+		devCheck = old
+		devCheckScreen = oldScreen
+		vfDirOverride = oldVF
+	})
+	run := devCheckTestRun()
+	run.Finished = false
+	run.Step = devCheckStepIndex(dcStepButtons)
+	run.Steps[dcStepButtons] = devCheckResult{State: dcSkip, Auto: true, Locked: true}
+	devCheck = struct {
+		loaded    bool
+		loading   bool
+		file      devCheckFile
+		cur       int
+		facts     devCheckFacts
+		saveGen   uint64
+		reporting bool
+	}{loaded: true, file: devCheckFile{SchemaVersion: devCheckSchema, Runs: []devCheckRun{run}}, cur: 0}
+	devCheckScreen = devCheckScreenState{step: devCheckStepIndex(dcStepButtons), preview: true, previewSaved: false}
+
+	devCheckAnswer(devCheckStepIndex(dcStepButtons), dcPass)
+	if got := devCheckRunNow().Steps[dcStepButtons]; got.State != dcSkip || !got.Locked {
+		t.Fatalf("a locked skip answered pass became %+v", got)
+	}
+	devCheckSetEvidence(run.ID, dcStepButtons, []string{"late measurement"}, dcPass)
+	if got := devCheckRunNow().Steps[dcStepButtons]; got.State != dcSkip || !got.Locked {
+		t.Fatalf("a late probe changed a locked skip to %+v", got)
+	}
+	if devCheckRunPassed(devCheckRunNow()) {
+		t.Fatal("a run with a skipped step counted as a pass")
+	}
+	if upd := devCheckUpdateResult(devCheckFacts{}); upd.State != dcSkip || !upd.Locked {
+		t.Fatalf("an unrecorded update check = %+v, want a locked skip", upd)
+	}
+
+	// Send is refused until the report on screen has been saved.
+	devCheckScreen.previewNote = ""
+	devCheckSendReport(&Config{})
+	if !strings.Contains(devCheckScreen.previewNote, "still being saved") {
+		t.Fatalf("send before save said %q", devCheckScreen.previewNote)
+	}
+}
+
+func TestOSPromptCancelHook(t *testing.T) {
+	oldTarget, oldPrompt := vkTarget, osPrompt
+	t.Cleanup(func() { vkTarget, osPrompt = oldTarget, oldPrompt })
+	vkTarget = osPromptVKTarget
+	called := 0
+	osPrompt.onCancel = func() { called++ }
+	cancel := osPromptCancel()
+	if cancel == nil {
+		t.Fatal("the note keyboard had no cancel hook")
+	}
+	cancel()
+	if called != 1 {
+		t.Fatalf("cancel hook ran %d times, want 1", called)
+	}
+	if osPromptCancel() != nil {
+		t.Fatal("the cancel hook ran twice")
+	}
+	// Done takes the submit callback and drops the cancel hook: saving a
+	// note must not leave the check.
+	osPrompt.onCancel = func() { t.Fatal("Done ran the cancel hook") }
+	osPromptTake()
+	if osPrompt.onCancel != nil {
+		t.Fatal("Done kept the cancel hook")
+	}
+}
+
+func TestDevCheckReportAndPayloadRedact(t *testing.T) {
+	run := devCheckTestRun()
+	run.Steps[dcStepWiFi] = devCheckResult{State: dcPass, Evidence: []string{
+		`wifi: online on "HomeNet" with 192.168.1.50`,
+		"missing /mnt/SDCARD/roms/Game.zip",
+	}, Note: `C:\Users\Bob\game.zip`}
+	text := devCheckReport(run, devCheckFacts{})
+	for _, leak := range []string{"HomeNet", "192.168.1.50", "Game.zip", "Bob", "/mnt/SDCARD", `C:\Users`} {
+		if strings.Contains(text, leak) {
+			t.Fatalf("the report leaked %q:\n%s", leak, text)
+		}
+	}
+	if !strings.Contains(text, "[wifi]") || !strings.Contains(text, "[ip]") {
+		t.Fatalf("the report did not mark the Wi-Fi name and address:\n%s", text)
+	}
+	// A bare name with no path and an extension the first list did not know.
+	for _, leak := range []string{"MySave.srm", "notes.txt", "kernel.log"} {
+		if scrubbed := devCheckScrub("missing " + leak + " on the card"); strings.Contains(scrubbed, leak) {
+			t.Fatalf("the scrub kept %q: %q", leak, scrubbed)
+		}
+	}
+	payload := devCheckPayload(&Config{Version: "1.2.3"}, run, devCheckFacts{}, time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC))
+	if payload.Kind != "bug_report" || payload.ID == "" || payload.Description == "" {
+		t.Fatalf("payload = %+v", payload)
+	}
+	for _, leak := range []string{"HomeNet", "192.168.1.50", "Game.zip", "Bob"} {
+		if strings.Contains(payload.Description, leak) {
+			t.Fatalf("the payload leaked %q:\n%s", leak, payload.Description)
+		}
+	}
+}
+
+func TestDevCheckReportFileIsReadable(t *testing.T) {
+	run := devCheckTestRun()
+	run.Finished = true
+	text := devCheckReport(run, devCheckFacts{})
+	dir := t.TempDir()
+	used, err := devCheckWriteReport(dir, "check-1.md", "", text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if used != "check-1.md" {
+		t.Fatalf("report name = %q", used)
+	}
+	data, err := os.ReadFile(dir + "/" + used)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "Check this handheld") && !strings.Contains(string(data), "guided device check") {
+		t.Fatalf("saved report is not readable:\n%s", data)
+	}
+	// Saving again must replace the earlier file, not fail on it.
+	used2, err := devCheckWriteReport(dir, "check-1.md", used, text+"\n\nUpdated.\n")
+	if err != nil {
+		t.Fatalf("saving again: %v", err)
+	}
+	if used2 != used {
+		t.Fatalf("saving again used %q, want %q", used2, used)
+	}
+	data, err = os.ReadFile(dir + "/" + used2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "Updated.") {
+		t.Fatalf("saving again did not replace the report:\n%s", data)
+	}
+}

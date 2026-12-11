@@ -57,6 +57,49 @@ func TestFNSwitchHeldStateRoundTrip(t *testing.T) {
 	}
 }
 
+// TestFNSwitchPerfPinsTheHubBoost pins the stock CPU mode's live effect: while
+// the switch holds CPU performance the menus' boost stays pinned (uiboost.go),
+// not only the next game's CPU boost.
+func TestFNSwitchPerfPinsTheHubBoost(t *testing.T) {
+	fnSwitchTestHardware(t, 0)
+	cfg := cursorTestConfig(map[string]interface{}{
+		fnSwitchModesKey: fnSwitchPerf,
+		fnSwitchAtKey:    "1",
+	})
+	prevHeld, prevLoaded := fnSwitch.held, fnSwitch.loaded
+	prevFnPinned := uiBoostFnPinned.Load()
+	t.Cleanup(func() {
+		fnSwitch.held, fnSwitch.loaded = prevHeld, prevLoaded
+		uiBoostFnPinned.Store(prevFnPinned)
+	})
+	fnSwitch.held = fnSwitchHeldState{}
+	fnSwitch.loaded = true
+
+	if fnSwitchBoostHeld() {
+		t.Fatal("the hub boost is pinned before the switch is slid")
+	}
+	fnSwitchEngage(cfg, fnSwitchPerf, false)
+	if !fnSwitchBoostHeld() {
+		t.Fatal("sliding CPU performance on did not pin the hub boost")
+	}
+	if got := cpuBoostMode(cfg); got != cpuBoostAlways {
+		t.Fatalf("the game CPU boost is %q, want always", got)
+	}
+
+	fnSwitchRelease(cfg, fnSwitchPerf, false)
+	if fnSwitchBoostHeld() {
+		t.Fatal("sliding CPU performance back left the hub boost pinned")
+	}
+	if got := cpuBoostMode(cfg); got != cpuBoostAuto {
+		t.Fatalf("the game CPU boost is %q after release, want auto", got)
+	}
+
+	fnSwitchHardwareProbe = func() bool { return false }
+	if fnSwitchBoostHeld() {
+		t.Fatal("a board without the switch claimed the hub boost")
+	}
+}
+
 // TestFNSwitchPickedActionsReadsBothForms is the migration: the old single
 // pick still runs, a newer list wins over it, and a function with no "on"
 // reading is not run (a config from another handheld must not mute this one).

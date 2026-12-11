@@ -73,6 +73,39 @@ func TestCursorHandOverControl(t *testing.T) {
 	}
 }
 
+// TestCursorHoverFollowsTheShownPointer pins the hover to the pointer on
+// screen: a real mouse left resting over a button cannot claim the hand (and
+// so the click frame) for the pad's pointer somewhere else.
+func TestCursorHoverFollowsTheShownPointer(t *testing.T) {
+	oldX, oldY := mouseX, mouseY
+	oldActive, oldDozing, oldVX, oldVY := vcursor.active, vcursor.dozing, vcursor.x, vcursor.y
+	t.Cleanup(func() {
+		mouseX, mouseY = oldX, oldY
+		vcursor.active, vcursor.dozing, vcursor.x, vcursor.y = oldActive, oldDozing, oldVX, oldVY
+		cursorHoverShape = cursorArrow
+	})
+	c := cursorTestConfig(nil)
+	r := sdl.Rect{X: 100, Y: 100, W: 100, H: 100}
+
+	// The real mouse rests over the button, but the pad's pointer is up and
+	// elsewhere: nothing under that pointer, so no hand under A.
+	mouseX, mouseY = 150, 150
+	vcursor.active, vcursor.dozing, vcursor.x, vcursor.y = true, false, 20, 20
+	cursorHoverShape = cursorArrow
+	cursorNoteHover(cursorHand, r)
+	if got := cursorShownShape(c); got != cursorArrow {
+		t.Fatalf("the pointer away from the button showed %v because the real mouse was over it", got)
+	}
+
+	// The pad's pointer moves over the button while the real mouse stays: the
+	// hand follows the pointer on screen.
+	vcursor.x, vcursor.y = 150, 150
+	cursorNoteHover(cursorHand, r)
+	if got := cursorShownShape(c); got != cursorHand {
+		t.Fatalf("the pointer over the button showed %v, want the hand", got)
+	}
+}
+
 // TestCursorIdleIcon checks Settings → Cursor icon: the icon the pointer wears
 // when nothing claims it, and that the hover hand still wins over it.
 func TestCursorIdleIcon(t *testing.T) {

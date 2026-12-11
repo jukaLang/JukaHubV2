@@ -409,6 +409,11 @@ func TestHakuxHandoffScriptAndStatus(t *testing.T) {
 	if run.ran() != 59750*time.Millisecond || run.RC != 0 || !run.HasRC || run.lastStep() != "Halo ended" || len(run.Steps) != 2 {
 		t.Fatalf("status = %+v (ran %s)", run, run.ran())
 	}
+	// What the script saw of the screen is kept whole, its own "=" included.
+	seen := hakuxHandoffParseStatus([]byte("started=1\ndisplay=8 s in, held by hakux(321); layers: screen 0: de_rate=297000000\n"))
+	if seen.Display != "8 s in, held by hakux(321); layers: screen 0: de_rate=297000000" {
+		t.Errorf("the script's note about the screen reads %q", seen.Display)
+	}
 	for _, c := range []struct {
 		status string
 		failed bool

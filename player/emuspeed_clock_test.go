@@ -202,7 +202,7 @@ func clockTestHandheld(t *testing.T, soc string) {
 }
 
 // TestClockRowsAreRegisteredAndVisible is the settings model itself: both rows
-// are in Settings → Games & emulators (the real setSections), carry the labels
+// are in Settings → Emulation (the real setSections), carry the labels
 // the model shows, offer their rates in order, and are visible exactly where
 // their console plays — and hidden on a PC, where neither emulator is offered.
 func TestClockRowsAreRegisteredAndVisible(t *testing.T) {
@@ -234,8 +234,8 @@ func TestClockRowsAreRegisteredAndVisible(t *testing.T) {
 		if !ok {
 			t.Fatalf("the settings model has no row %q", id)
 		}
-		if f.section != "games" {
-			t.Errorf("row %q sits in section %q, want the Games & emulators page", id, f.section)
+		if f.section != raTuneSettingsSection {
+			t.Errorf("row %q sits in section %q, want the Emulation page", id, f.section)
 		}
 		if f.row.Label != label {
 			t.Errorf("row %q is labelled %q, want %q", id, f.row.Label, label)

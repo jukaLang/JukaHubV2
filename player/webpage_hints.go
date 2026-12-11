@@ -597,9 +597,11 @@ func webClampEllipsis(runs []webRunPos, right int32) {
 
 // webApplyTextClip handles the gradient-heading idiom and the text fill colour.
 // With `background-clip: text` the background shows only through the glyphs,
-// so the text takes the ramp's average colour (an image fill keeps the text
-// colour) and no background box is painted. Otherwise a visible
-// -webkit-text-fill-color is the colour the glyphs are filled with.
+// so the ramp paints the letters (webpage_textclip.go samples it across them;
+// the run keeps the ramp's average colour for the ramps it cannot sweep), an
+// image fill keeps the text colour, and no background box is painted.
+// Otherwise a visible -webkit-text-fill-color is the colour the glyphs are
+// filled with.
 func webApplyTextClip(st *webStyle, decls map[string]string) {
 	clip := false
 	for _, key := range [...]string{"background-clip", "-webkit-background-clip"} {
@@ -621,6 +623,11 @@ func webApplyTextClip(st *webStyle, decls map[string]string) {
 	}
 	if st.HasGradient && st.Gradient != nil {
 		st.Color, st.HasColor = webGradientAverage(*st.Gradient), true
+		// Keep the ramp: the painter colours every glyph from its own place
+		// across the box, so a heading shows the sweep Chrome draws instead
+		// of its one average colour (webpage_textclip.go). The average stays
+		// as the run's colour for a ramp that does not run across the line.
+		st.TextClip, st.TextClipGradient = true, st.Gradient
 	} else if st.HasColor && st.Color.A == 0 {
 		// A transparent fill over an image: keep the text readable in the
 		// page's own colour.

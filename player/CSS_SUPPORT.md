@@ -123,6 +123,27 @@ gap, not a silent promise.
   margins on width-constrained blocks and on flex/grid items (main and cross
   axes), text indent, border radius. A margin or padding takes at most eight
   text rows (about 180 CSS px at the reader's size).
+- `aspect-ratio` on a block in the flow: a box with no height of its own is as
+  tall as its width over its ratio — its own `width`/`min-width`/`max-width`,
+  else the column it sits in, with padding taken out and put back for
+  content-box sizing — whether its children fill it or not. The height reaches
+  both the box's paint (a 16:9 frame holding one line of text paints 16:9) and
+  the flow after it: the next block starts under the ratio box, not under the
+  line inside it (`webBoxUsedWidth`, `webBoxRatioHeight` and `closeBox` in
+  `player/webpage.go`, the container pass in `player/webpage_flow.go`). Ratio
+  heights land on the reader's text-row grid, so a 300 px box can be one row
+  taller (324 px at a 36 px row). A ratio on a flex item or a positioned layer
+  keeps its own rule (the item is sized by its container).
+- An empty element the page sized keeps its place: a spacer div, a skeleton
+  bar, a coloured plate, a media frame whose only content did not load, with
+  `height`, `min-height` or a ratio, gets one line of its own whose character
+  is clear (`boxSpacer` in `player/webpage.go`). Without it the element
+  generated no block at all — its background and border were never painted and
+  the block after it started at its top. An empty element with no size of its
+  own stays out of the flow, so a clearfix `<div style="clear:both"></div>`
+  still adds no gap. Measured on the bundled fixtures: the boxes these two
+  rules size paint 4.1 M px² on CNN (was 150 k) and 173 k px² on Tailwind (was
+  11 k). Pinned by `player/webpage_aspect_ratio_test.go`.
 - The children of a flex or grid container are blockified, as in CSS: a link,
   a span or a label straight inside a flex row is an item with its own
   padding, background, border and radius (the buttons, pills and badges of
@@ -404,8 +425,15 @@ gap, not a silent promise.
   `inherit`/`unset` on font-size, font-weight, font-style and text-align take
   the parent's value even on a heading or `<th>`.
 - Gradient text: with `background-clip: text` (or the `-webkit-` spelling)
-  the glyphs take the background ramp's average colour and no background box
-  is painted. A visible `-webkit-text-fill-color` is the glyph colour.
+  the background ramp paints the glyphs and no background box is painted. A
+  horizontal ramp — `to right`, `90deg`, the form these headings are written
+  in — colours every glyph at its own place across the element's own content
+  box (`webpage_textclip.go`), so line two of a wrapped heading continues the
+  sweep; the run is split into colour spans once, when its row's paint runs
+  are built, and one stretch of one colour stays one draw call. A ramp down,
+  off the axes, radial or conic keeps the average colour, because one glyph is
+  one solid colour and those ramps need a mask of the glyph shapes. A visible
+  `-webkit-text-fill-color` is the glyph colour.
 - `vertical-align: super` and `sub` raise and drop the baseline by a third and
   a fifth of the parent's size, and a relatively positioned inline box moves
   by its `top`/`bottom` (normalize.css and Bootstrap draw `<sup>` that way).
@@ -653,7 +681,6 @@ mistaken for working CSS.
 | `display: inline-block` on inline elements (`a`, `span`, `button`) and other block/inline conversion | They are inline boxes kept whole on their line, with their padding, border, radius and background, and their own `width`/`min-width`/`max-width` and `height` are the box's size (see above). A label wider than the declared width stays on the box's one line and overflows or is trimmed by the box's `overflow`, so it never widens the box or moves the text after it; it does not wrap onto a second line inside the box, and a label wider than the whole line still breaks like text. A label spanning more than 16 runs keeps its box's declared width but the box is no longer kept whole on the line, and one spanning more than 64 runs leaves the box sized by its content. Nested boxes with different backgrounds that end together paint the outer box's right padding in the inner one's colour. A block-level element containing block children inside an inline row is one item; text between inline-block siblings joins the box before it. |
 | Width/min-width/max-width on a flex/grid container | Accepted; item widths use the page measure because the container itself has no separate box in this engine. |
 | Percentage heights (`height: 50%`, `min-height`, `max-height`) | Resolved when the containing block has a definite height, including `calc()`, `min()`, `max()` and `clamp()` with percentages. An auto-height ancestor leaves them content-sized. |
-| aspect-ratio on a wrapper with no direct block | Accepted for ordinary blocks; a wrapper that only colours its children reserves its ratio through its box, not through a text row. |
 | `position: sticky` | Kept in normal flow and pinned as a copy of the element's whole subtree (a header's logo, menu and buttons, its floats and positioned children) once it scrolls past its inset, until its containing block (a table for a header cell) scrolls away; `bottom` alone sticks to the bottom edge. A bar taller than the view, or taller than two fifths of it across most of the width, scrolls; links in the pinned copy are reached at the bar's place in the page, and nested scroll containers are not modelled. |
 | A negative z-index layer inside a stacking context | Painted with its context, over that context's surface: the reader draws a context as one float, so it cannot put the layer between the surface and the context's text the way Chrome does. A positive layer inside a negative one joins that pass too, and layers there still order among themselves by their z-index. Under a positioned box that starts no stacking context a negative layer paints before the box's own surface, as CSS stacks it. |
 | `position: fixed` too big to pin, and boxes covering the screen | A fixed box taller than the view, or most of it across most of the width (a drawer, a consent panel), scrolls with the page (one on the bottom edge after its last line). A fixed box, or an absolute one with no positioned ancestor (a positioned `<html>`/`<body>` counts as none), that covers the whole screen (`inset: 0`, or most of the viewport both ways: a modal backdrop, a cookie wall) keeps its child blocks in the flow, since the reader cannot press its close button; only its own text is a layer. A positioned box inside another (a close button at a dialog's corner, a badge on a positioned card, a dropdown under a fixed header), up to four deep, is a layer of its own placed against the boxes of the layer it sits in and painted over it; a fixed box inside a layer moves with that layer. |
@@ -665,7 +692,7 @@ mistaken for working CSS.
 | Table row groups (`thead`/`tbody`/`tfoot`) as separate layout boxes; borders/backgrounds on `colgroup`/`col` | Rows share one table grid; column width and span are applied, but column-level borders/backgrounds are not painted. |
 | `column-fill: auto` | Read but not modelled: columns are always balanced, so an `auto` container still balances its content rather than filling each column to the band's height in turn. |
 | `list-style-image`, `list-style-position` | Markers are text only (an image marker draws the list's text marker). `list-style-position: outside` hangs the marker left of the text when the page sets the list's own start padding (Wikipedia's `ul { margin-left: 1.6em; padding: 0 }`); a list on the browser's default padding keeps the marker before the text inside its 40px gutter. A list styled `display: inline` stays in its line (Wikipedia's `.hlist.inline`). |
-| `background-clip: text` | The glyphs take the gradient's average colour; the ramp is not clipped to the letter shapes. |
+| `background-clip: text` | A horizontal ramp sweeps the glyphs across the element's content box (`webpage_textclip.go`); a ramp down, off the axes, radial or conic uses the average colour, and a background *image* keeps the text colour. No mask of the letter shapes is made, so a ramp past 512 glyphs on one run also keeps the average. |
 | `line-clamp` on a wrapper whose text sits in child blocks | Only the element's own lines are clamped; a clamp on a wrapper of paragraphs does not count their lines. |
 | `vertical-align: baseline` and lengths in table cells | Read as top. |
 | Presentation attributes not listed above (`frame`/`rules`, a table's `align="left"/"right"`) | Ignored; CSS for the same properties works. |

@@ -86,7 +86,7 @@ already waiting is replaced only after the new download has arrived.
 - **Heavy-game boost.** While GreenOvercast runs, JukaHub gives it full CPU
   speed, every core, a full-speed GPU and memory clock where the firmware
   allows it, its own memory and priority, and switches Wi-Fi power saving off;
-  all of it comes back when the stream ends. Settings → Games & emulators →
+  all of it comes back when the stream ends. Settings → Performance →
   **Heavy-game boost** (it was called Xbox boost) turns it off. See
   [Device tuning](DEVICE_TUNING.md#heavy-game-boost).
 - Its authors have tested streaming on Anbernic H700 devices (muOS, Knulli,

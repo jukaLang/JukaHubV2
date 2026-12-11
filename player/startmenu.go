@@ -313,6 +313,9 @@ func startMenuGroups(config *Config) []startMenuGroup {
 	}
 
 	tools := []startMenuEntry{
+		// The JukaLinux desktop. It has its own setup and sign-in; once those
+		// are done it can start at boot instead of JukaHub's Home.
+		{name: "JukaLinux", icon: "J", glyph: "hardware", action: func(c *Config) { jlxOpen(c, false) }},
 		{name: "Network tools", icon: "N", action: func(c *Config) { netToolsOpen(c) }},
 		{name: "Downloads", icon: "D", action: func(*Config) { openDownloadsPanel() }},
 		// Mail, with its unread count, and the page that sets up mail and
@@ -361,6 +364,9 @@ func startMenuGroups(config *Config) []startMenuGroup {
 		{name: phoneCompanionEntryName, icon: "C", action: func(*Config) { openCompanionOverlay() }},
 		// Report a bug (bugrep.go): its Submit sends with no typing at all.
 		{name: bugrepEntryName, icon: "B", action: func(c *Config) { bugrepOpenScreen(c) }},
+		// The five-minute guided check (devcheck.go), with a report that is
+		// reviewed before it can be sent.
+		{name: devCheckEntryName, icon: "H", action: func(c *Config) { devCheckOpenScreen(c) }},
 		{name: "About", icon: "i", scene: "About"},
 		{name: "Quit JukaHub", icon: "X", action: func(*Config) { requestAppExit() }},
 	}

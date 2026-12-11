@@ -108,7 +108,7 @@ screenshot memory after the screen closes. Those pictures reload when needed.
 Leaving Chat releases its decoded pictures, avatars and message layouts too;
 an open picture stays visible until its viewer closes.
 
-On a handheld with 1.5 GB of RAM or less, **Settings → Games & emulators →
+On a handheld with 1.5 GB of RAM or less, **Settings → Performance →
 Extra memory (swap)** (on by default) adds a safety net a couple of minutes
 after start: compressed memory in RAM (zram) when the kernel has it, then a
 `jukahub.swap` file on the card below it: 256 MB, or 3.8 GB when a 1 GB

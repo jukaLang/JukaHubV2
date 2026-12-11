@@ -444,6 +444,10 @@ func main() {
 	// so it is started once here and rendered above every other screen.
 	ensureOnboardingEntry(config)
 	onboardingStartIfNeeded(config)
+	// The JukaLinux desktop opens after its own setup, not before JukaHub's
+	// first-run tour. This is a no-op until a user has completed setup and
+	// left "Start JukaLinux at boot" on.
+	jlxBootIfNeeded(config)
 	// Make the music player and game collection reachable from the Start menu
 	// even on configs created before those scenes existed.
 	ensureMusicScene(config)
@@ -1451,6 +1455,9 @@ func main() {
 					browserTextOpenerRepeat(e)
 					// F4 let go after a long hold sends the voice orb's clip.
 					voiceOrbKeyUp(e, config)
+					// A Super key let go on its own opens JukaLinux's Start menu
+					// (jukalinux_input.go); a no-op while the desktop is down.
+					jlxKeyUp(e, config)
 					continue
 				}
 				if e.Type == sdl.KEYDOWN {
@@ -1494,6 +1501,14 @@ func main() {
 					// would have typed is dropped with it).
 					if wakeSwallowPress(wakeInputKey, int32(e.Keysym.Scancode), e.Repeat != 0) {
 						wakeSwallowedText = true
+						continue
+					}
+					// JukaLinux owns the keyboard while its setup, sign-in,
+					// desktop or a window of its own is up. Text arrives
+					// separately and reaches the focused field there
+					// (handleTextInputEvent). A key it does not take belongs to
+					// the JukaHub window, which has the focus (jukalinux_view.go).
+					if jlx.active && jlxKey(e, config) {
 						continue
 					}
 					// An interactive Terminal session gets every key before the
@@ -1646,7 +1661,8 @@ func main() {
 					if fileEditor.open && handleFileEditorKey(e, config) {
 						continue
 					}
-					// Controller test is modal; the pad closes it by holding SELECT.
+					// Controller test is modal; B leaves the guided check from it,
+					// and Select only closes the test.
 					if ctrldiag.open && handleCtrldiagKey(e, config) {
 						continue
 					}
@@ -2289,7 +2305,21 @@ func main() {
 				mouseX, mouseY = physicalToLogical(int32(e.X), int32(e.Y))
 				// A ringing alarm is modal: the pointer moves, hovers and drags
 				// nothing behind its takeover. So is the recovery card.
-				if alarmFiringActive() || recoveryCard.open || emuPickOpen() || homeTabsItemSheetActive() {
+				if alarmFiringActive() {
+					continue
+				}
+				// JukaLinux keeps the pointer unless it is over the JukaHub
+				// window, where mouseX/mouseY are already that window's own
+				// coordinates (physicalToLogical, jukalinux_view.go). Before
+				// the cards below: one of those open in the JukaHub window
+				// must not freeze the desktop's pointer or a window drag.
+				if jlx.active {
+					sx, sy := physicalToScreen(int32(e.X), int32(e.Y))
+					if jlxMouseMotion(sx, sy) {
+						continue
+					}
+				}
+				if recoveryCard.open || emuPickOpen() || homeTabsItemSheetActive() {
 					continue
 				}
 				// The wallpaper picker covers the screen: the pointer hovers its
@@ -2372,6 +2402,9 @@ func main() {
 					continue
 				}
 				if screensaverWakeOnPress() {
+					continue
+				}
+				if jlx.active && jlxWheel(e.Y, config) {
 					continue
 				}
 				// Nor does anything behind the recovery card.
@@ -2624,6 +2657,9 @@ func main() {
 						mx, my := physicalToLogical(int32(e.X), int32(e.Y))
 						ambientHandleClick(mx, my)
 					}
+					continue
+				}
+				if jlx.active && jlxMouseButton(e, config) {
 					continue
 				}
 				// The recovery card is modal: a left press reaches its rows
@@ -3563,16 +3599,21 @@ func main() {
 					requestAppExit()
 					continue
 				}
+				// A press JukaLinux does not take belongs to the JukaHub window,
+				// which has the focus (jukalinux_view.go).
+				if jlx.active && jlxPad(e, config) {
+					continue
+				}
 				// L1 + R1 held 3 s switches narration; only noted, never taken (narrate.go).
 				narrateChordButton(e)
 				// The controller test owns every pad event, releases included: a
 				// held button is only visible if its release is seen. It reads the
 				// physical buttons, before accessibility remapping — it is a
-				// hardware test, and with SELECT remapped or used as the chord
-				// modifier the hold-SELECT close never arrived, leaving a handheld
-				// with no way out of the panel.
+				// hardware test. With SELECT remapped or used as the chord
+				// modifier the hold-SELECT close never arrived; B still leaves the
+				// guided check from this panel.
 				if ctrldiag.open {
-					ctrldiagButtonEvent(e)
+					devCheckControllerTestEvent(e, config)
 					continue
 				}
 				// Hold Select + L1: mouse mode on / off (vcursor_mode.go). Read
@@ -3595,7 +3636,10 @@ func main() {
 				// mouse press at the pointer); a D-pad press puts it away, or in
 				// mouse mode moves it. After the remap, so a one-handed chord or a
 				// remapped confirm clicks too.
-				if vcursorButton(e, config) {
+				// Not under the JukaLinux desktop, whose pointer is always up:
+				// a press that reaches here belongs to the JukaHub window, and
+				// A there is A, not a click wherever the pointer happens to be.
+				if !jlx.active && vcursorButton(e, config) {
 					continue
 				}
 				// Control profiles see every release here, before anything below
@@ -4017,6 +4061,10 @@ func main() {
 				if alarmFiringActive() || gameAssistOverlayActive() {
 					continue
 				}
+				if jlx.active {
+					jlxAxis(e)
+					continue
+				}
 				// Only a deliberate deflection is input (axisDeflected): a
 				// drifting stick kept the screen awake and the frame rate up.
 				// The controller test still sees every value.
@@ -4071,8 +4119,13 @@ func main() {
 			continue
 		}
 		// A held right stick moves the virtual cursor every frame, and a held
-		// L2/R2 keeps scrolling under it.
-		vcursorTick(config)
+		// L2/R2 keeps scrolling under it. JukaLinux reads its own sticks: left
+		// moves the pointer, right scrolls the window (jukalinux.go).
+		if jlx.active {
+			jlxTick(config)
+		} else {
+			vcursorTick(config)
+		}
 		// A hot-reloaded config is installed here, on the main thread and
 		// between frames, never under a frame that is still drawing.
 		if next := takePendingConfigReload(); next != nil {
@@ -4251,6 +4304,8 @@ func main() {
 		feExtractDrain(config)
 		// And a finished ZIP (files_zip.go).
 		feZipDrain(config)
+		// And a finished audio conversion (files_audio_convert.go).
+		feAudioConvertDrain(config)
 		// And a two-pane Copy / Move to other pane (files_dualpane_xfer.go).
 		filesDualDrain(config)
 		// Every focus ring drawn from here to Present bounces when a press moves
@@ -4300,7 +4355,11 @@ func main() {
 		}
 		// The dock/ambient screen takes the whole panel when it is up, then the
 		// screensaver, then the scene.
-		if !homeStillFrameFast(renderer, config) {
+		// With a JukaHub window open on the JukaLinux desktop, everything from
+		// here to jlxViewEnd is drawn into that window's picture instead of
+		// the panel; the still-frame copy targets the panel, so it is skipped
+		// (jukalinux_view.go).
+		if jlxViewBegin(renderer) || !homeStillFrameFast(renderer, config) {
 			if ambientIsActive() {
 				renderAmbient(renderer, config)
 			} else if ss.active {
@@ -4764,6 +4823,11 @@ func main() {
 			// USB storage mode's full-screen card, from Start until JukaHub quits
 			// for the helper: its picture is what the panel keeps (usbstorage_ui.go).
 			usbStorageRender(renderer, config)
+			// The JukaLinux desktop: setup, sign-in, the shelf and its windows.
+			// It sits above every JukaHub panel; a JukaHub window on it shows
+			// the frame drawn above (jukalinux.go, jukalinux_view.go).
+			jlxViewEnd(renderer)
+			jlxRender(renderer, config)
 
 			// Companion screen view: capture on the render thread only when the
 			// phone asked for a frame (see companion_screen.go).
@@ -4929,7 +4993,9 @@ func main() {
 	// state, put the CPU back the way the firmware had it, close the files and
 	// caches — each row is the real step, not decoration over a sleep. Every
 	// graceful exit lands here (window close, Exit button, scene trigger, stop
-	// signal).
+	// signal). JukaLinux first: its terminals' commands stop with the app,
+	// and the card below must draw on the panel (jukalinux.go).
+	jlxShutdown(renderer)
 	ShowShutdown(renderer, config)
 	// The fonts the card itself used close after its last frame, so a glyph
 	// texture is never freed under a frame that is about to draw with it.
@@ -4961,6 +5027,9 @@ func handleTextInputEvent(e *sdl.TextInputEvent, config *Config) {
 	// A ringing alarm owns the keyboard: its S/D/Space keys also arrive as
 	// text, which a note or a terminal behind it would otherwise receive.
 	if alarmFiringActive() {
+		return
+	}
+	if jlx.active && jlxTextInput(e, config) {
 		return
 	}
 	// SDL fills Text with a NUL-terminated C string padded with zero bytes.

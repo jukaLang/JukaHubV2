@@ -21,12 +21,16 @@ package main
 //     what the early one fetched — or is still fetching — instead of fetching
 //     it again, and the early page stops starting new pictures the moment the
 //     finished page's own pass begins.
-//   - What a page fetched is remembered for the next pages for 15 minutes:
-//     its style sheets (up to 8 MB) and its small pictures — logos, icons,
-//     thumbnails up to 512 KB, 8 MB in all. A blocked address is never served
-//     from memory, a page whose site has ad filtering off keeps sheets of its
-//     own, Reload fetches everything again, and leaving the Browser lets it
-//     all go (browserReleaseMemory).
+//   - The head's preconnect, dns-prefetch and preload hints start beside the
+//     sheet prefetch (browser_hints.go), so a font or hero picture is already
+//     on the wire while the scripts run.
+//   - What a page fetched is kept for the next pages: its style sheets in a
+//     15-minute memory of up to 8 MB, and its pictures and fonts in the HTTP
+//     cache (browser_httpcache.go), which obeys Cache-Control and revalidates
+//     with ETag / Last-Modified instead of fetching a file again. A blocked
+//     address is never served from either, a page whose site has ad filtering
+//     off keeps sheets of its own, Reload fetches everything again, and
+//     leaving the Browser lets it all go (browserReleaseMemory).
 
 import (
 	"context"
@@ -37,35 +41,32 @@ import (
 )
 
 const (
-	// browserSubresTTL is how long a remembered sheet or picture is served.
+	// browserSubresTTL is how long a remembered sheet is served before the
+	// HTTP cache revalidates it with the site.
 	browserSubresTTL = 15 * time.Minute
-	// The memory budgets: all sheets, one sheet, all pictures, one picture.
+	// The memory budgets: all sheets, one sheet. Pictures live in the HTTP
+	// cache (browser_httpcache.go), which keeps their validators too.
 	browserSheetMemoryCap      = 8 << 20
 	browserSheetMemoryMaxEntry = 2 << 20
-	browserImageMemoryCap      = 8 << 20
-	browserImageMemoryMaxEntry = 512 << 10
 	// browserPrefetchSheetsMax bounds the sheets started before the parse,
 	// six at a time.
 	browserPrefetchSheetsMax = 24
 )
 
-// browserMemEntry is one remembered sheet or picture.
+// browserMemEntry is one remembered sheet.
 type browserMemEntry struct {
 	css  string
-	body []byte
 	size int
 	at   time.Time
 	used uint64
 }
 
-// browserSubresMemory is the reader's memory of recent pages' sheets and
-// pictures, by address. Any thread.
+// browserSubresMemory is the reader's memory of recent pages' sheets, by
+// address. Any thread. Pictures are kept by the HTTP cache instead.
 var browserSubresMemory struct {
 	mu         sync.Mutex
 	sheets     map[string]*browserMemEntry
-	images     map[string]*browserMemEntry
 	sheetBytes int
-	imageBytes int
 	tick       uint64
 }
 
@@ -212,52 +213,6 @@ func browserSheetKeep(pageURL, address, css string) {
 	m.sheetBytes = browserMemTrim(m.sheets, m.sheetBytes, browserSheetMemoryCap)
 }
 
-// browserImageRecall returns a picture the reader fetched for a recent page,
-// when it fits in maxBytes.
-func browserImageRecall(ctx context.Context, pageURL, address string, maxBytes int64) ([]byte, bool) {
-	if webLoadFresh(ctx) || browserRequestBlocked(pageURL, address) {
-		return nil, false
-	}
-	m := &browserSubresMemory
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	e := m.images[address]
-	if e == nil {
-		return nil, false
-	}
-	if time.Since(e.at) > browserSubresTTL {
-		delete(m.images, address)
-		m.imageBytes -= e.size
-		return nil, false
-	}
-	if int64(len(e.body)) > maxBytes {
-		return nil, false
-	}
-	m.tick++
-	e.used = m.tick
-	return e.body, true
-}
-
-// browserImageKeep remembers a small fetched picture for the next pages.
-func browserImageKeep(address string, body []byte) {
-	if len(body) == 0 || len(body) > browserImageMemoryMaxEntry {
-		return
-	}
-	m := &browserSubresMemory
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.images == nil {
-		m.images = make(map[string]*browserMemEntry, 64)
-	}
-	if old := m.images[address]; old != nil {
-		m.imageBytes -= old.size
-	}
-	m.tick++
-	m.images[address] = &browserMemEntry{body: body, size: len(body), at: time.Now(), used: m.tick}
-	m.imageBytes += len(body)
-	m.imageBytes = browserMemTrim(m.images, m.imageBytes, browserImageMemoryCap)
-}
-
 // browserMemTrim drops the least recently used entries until total fits in
 // limit, and returns the new total. The caller holds the memory's lock.
 func browserMemTrim(entries map[string]*browserMemEntry, total, limit int) int {
@@ -274,27 +229,28 @@ func browserMemTrim(entries map[string]*browserMemEntry, total, limit int) int {
 	return total
 }
 
-// browserSheetMemoryClear forgets every remembered sheet and picture: the
-// Browser is letting its memory go (browserReleaseMemory).
+// browserSheetMemoryClear forgets every remembered sheet: the Browser is
+// letting its memory go (browserReleaseMemory). The HTTP cache goes too.
 func browserSheetMemoryClear() {
 	m := &browserSubresMemory
 	m.mu.Lock()
-	m.sheets, m.images = nil, nil
-	m.sheetBytes, m.imageBytes = 0, 0
+	m.sheets = nil
+	m.sheetBytes = 0
 	m.mu.Unlock()
+	browserHTTPCacheClear()
 }
 
 // webLoadImageBytes is fetchWebImageBytes through the load's picture cache and
-// the reader's memory: a picture the load already fetched is handed over, one
-// being fetched is waited for, and a small one a recent page fetched is not
-// fetched again.
+// the HTTP cache: a picture the load already fetched is handed over, one being
+// fetched is waited for, and a picture a recent page fetched is served or
+// revalidated instead of downloaded again.
 func webLoadImageBytes(ctx context.Context, pageURL, address string, maxBytes int64) []byte {
 	if maxBytes <= 0 {
 		return nil
 	}
 	lc := webLoadCachesFrom(ctx)
 	if lc == nil {
-		return browserFetchImageRemembered(ctx, pageURL, address, maxBytes)
+		return fetchWebImageBytes(ctx, pageURL, address, maxBytes)
 	}
 	lc.mu.Lock()
 	body, have := lc.images[address]
@@ -306,7 +262,7 @@ func webLoadImageBytes(ctx context.Context, pageURL, address string, maxBytes in
 		done := make(chan struct{})
 		lc.pending[address] = done
 		lc.mu.Unlock()
-		body = browserFetchImageRemembered(ctx, pageURL, address, maxBytes)
+		body = fetchWebImageBytes(ctx, pageURL, address, maxBytes)
 		lc.mu.Lock()
 		if len(body) > 0 {
 			lc.images[address] = body
@@ -335,16 +291,5 @@ func webLoadImageBytes(ctx context.Context, pageURL, address string, maxBytes in
 	if int64(len(body)) > maxBytes {
 		return nil
 	}
-	return body
-}
-
-// browserFetchImageRemembered fetches a picture, serving a small one a recent
-// page fetched from memory and remembering what it fetches.
-func browserFetchImageRemembered(ctx context.Context, pageURL, address string, maxBytes int64) []byte {
-	if body, ok := browserImageRecall(ctx, pageURL, address, maxBytes); ok {
-		return body
-	}
-	body := fetchWebImageBytes(ctx, pageURL, address, maxBytes)
-	browserImageKeep(address, body)
 	return body
 }

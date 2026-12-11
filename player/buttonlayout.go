@@ -203,7 +203,7 @@ func buttonLayoutDetail(c *Config) string {
 	case !abButtonsSwapped(c) || !xyButtonsSwapped(c):
 		// The hardware switches are on by default here; one turned off swaps
 		// the menus once more, on top of this layout.
-		return "Swap A and B or Swap X and Y (Games & emulators) is off and turns the menus round again"
+		return "Swap A and B or Swap X and Y (Controls) is off and turns the menus round again"
 	case menus == buttonLayoutCustom:
 		return "Accessibility remaps some buttons; picking a layout clears those remaps"
 	case menus == buttonLayoutXbox && !games:

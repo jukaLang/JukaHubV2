@@ -1667,6 +1667,55 @@ test('AI keys are session-only, legacy keys are removed and providers do not sha
   }
 });
 
+test('a missing or malformed AI key reports a sentence and keeps the request', async () => {
+  const { window } = dom;
+  const doc = window.document;
+  const provider = doc.getElementById('aiProvider');
+  const key = doc.getElementById('aiApiKey');
+  const prompt = doc.getElementById('aiPrompt');
+  const status = doc.getElementById('aiStatus');
+  const originalFetch = window.fetch;
+  let calls = 0;
+  window.fetch = async () => { calls++; throw new Error('fetch must not run with a bad key'); };
+  try {
+    provider.value = 'openai';
+    provider.dispatchEvent(new window.Event('change'));
+    key.value = '';
+    prompt.value = 'add a tile';
+    prompt.dispatchEvent(new window.Event('input', { bubbles: true }));
+    doc.getElementById('aiSuggestBtn').click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(calls, 0, 'an empty key must not reach the provider');
+    assert.match(status.textContent, /required/i);
+    assert.equal(prompt.value, 'add a tile', 'the request is kept for another try');
+
+    key.value = 'bad\tkey';
+    doc.getElementById('aiSuggestBtn').click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(calls, 0, 'a key with a line break must not reach the provider');
+    assert.match(status.textContent, /line break|control character/i);
+    assert.equal(prompt.value, 'add a tile');
+
+    key.value = 'sk-test';
+    window.fetch = async () => {
+      calls++;
+      return { ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token <'); } };
+    };
+    doc.getElementById('aiSuggestBtn').click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(calls, 1);
+    assert.match(status.textContent, /unreadable reply/i);
+    assert.equal(prompt.value, 'add a tile', 'an HTML error page keeps the request');
+  } finally {
+    window.fetch = originalFetch;
+    key.value = '';
+    provider.value = 'free';
+    provider.dispatchEvent(new window.Event('change'));
+    prompt.value = '';
+    prompt.dispatchEvent(new window.Event('input', { bubbles: true }));
+  }
+});
+
 test('design check lints for the handheld panel, not the desktop canvas', () => {
   const result = dom.window.validateProject({
     scenes: [{

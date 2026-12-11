@@ -68,7 +68,7 @@ func uiModeSettingsSection() setSection {
 			},
 			{
 				ID: "uiModeTimeLimits", Label: "Time limits", Kind: setKindAction,
-				Detail: setStatic("The daily game limit and break reminder, in Games & emulators"),
+				Detail: setStatic("The daily game limit and break reminder, in Games & emulators → Saves & play time"),
 				Value: func(c *Config) string {
 					if n := playtimeDailyLimitMinutes(c); n > 0 {
 						return playtimeDurationLabel(n) + " a day"
@@ -124,6 +124,9 @@ func uiModeLockedSection(all []setSection, mode string) setSection {
 	var rows []setRow
 	for _, id := range []string{"volume", "brightness"} {
 		if r, ok := find(id); ok {
+			// The locked page is one short list: no heading from the row's
+			// own page (setplan.go).
+			r.Group = ""
 			rows = append(rows, r)
 		}
 	}

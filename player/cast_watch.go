@@ -102,20 +102,30 @@ func castWatchParseLink(link string) (base, token string, err error) {
 }
 
 // castWatchIsShareLink reports whether a link is a Screen Share link this
-// build can watch: the /watch?c=<token> address a share hands out. The browser
-// checks it before loading a page, so a share link is watched full screen and
-// never opened as an MJPEG page the browser cannot play.
+// build can watch: the /watch?c=<token> address a share hands out, with the
+// port the share uses. The browser checks it before loading a page, so a share
+// link is watched full screen and never opened as an MJPEG page the browser
+// cannot play. It uses the viewer's own parser, so the chat never offers Watch
+// for a link the viewer would refuse (a link without its port).
 func castWatchIsShareLink(link string) bool {
 	link = strings.TrimSpace(link)
-	if !strings.Contains(link, "://") {
-		link = "http://" + link
+	if link == "" {
+		return false
 	}
-	u, err := url.Parse(link)
+	raw := link
+	if !strings.Contains(raw, "://") {
+		raw = "http://" + raw
+	}
+	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return false
 	}
-	return (u.Scheme == "http" || u.Scheme == "https") &&
-		(u.Path == "/watch" || strings.HasSuffix(u.Path, "/watch")) && u.Query().Get("c") != ""
+	if (u.Scheme != "http" && u.Scheme != "https") ||
+		(u.Path != "/watch" && !strings.HasSuffix(u.Path, "/watch")) || u.Query().Get("c") == "" {
+		return false
+	}
+	_, _, err = castWatchParseLink(link)
+	return err == nil
 }
 
 // castWatchFrameURL is the address of one picture from a share.

@@ -569,7 +569,7 @@ func gmetaPlayWith(game libraryGame, st *gmetaState, launcher string) {
 		}
 		if raachHardcoreAhead(launcher) {
 			// RetroArch would refuse the state (raach_settings.go).
-			ShowToast("Hardcore mode is on: RetroArch loads no states. Settings → RetroAchievements", ToastKindWarning)
+			ShowToast("Hardcore mode is on: RetroArch loads no states. Settings → Games & emulators → RetroAchievements", ToastKindWarning)
 			return
 		}
 		if err := gmetaStageState(*st); err != nil {

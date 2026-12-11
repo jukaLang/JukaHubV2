@@ -217,6 +217,14 @@ device test, so plain HTTP is used after a transport failure — no byte is used
 before it matched the signed chain. A build is installed only after its loader
 printed its version and its bash ran a bash array on this device.
 
+The same chain fetches one package that is not part of the runtime: noble's
+`libvulkan1`, the Vulkan loader ARMSX2 needs on the PowerVR handhelds, whose
+own loader is older than Vulkan 1.1. Its library goes into
+`data/ps2-vulkan-probe`, not into the runtime's folder, and only a PS2 start
+on this runtime is given it
+([GAME_LIBRARY](GAME_LIBRARY.md#playstation-2-on-the-handheld),
+`player/ps2_vulkan_stage.go`).
+
 ## Updates
 
 When the **Ports** panel opens online and a runtime is installed, or a core

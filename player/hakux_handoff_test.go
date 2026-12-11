@@ -245,3 +245,35 @@ func TestHakuxHandoffScriptKeepsSSHOffForTheLauncher(t *testing.T) {
 		t.Fatalf("a hand-off without an SSH check got the SSH watch:\n%s", hakuxHandoffScript(spec))
 	}
 }
+
+// A player who wants JukaHub's in-game menu and Juka over an Xbox game can
+// turn the screen hand-off off: the start then goes beside JukaHub, as a
+// launcher that cannot take the hand-off already does. On is the default, so
+// nothing changes for a card that never touched the switch.
+func TestXboxHandoffSetting(t *testing.T) {
+	prev := appConfig
+	t.Cleanup(func() { appConfig = prev })
+	appConfig = &Config{}
+	row := xboxHandoffSettingsRow()
+	if !xboxHandoffEnabled(appConfig) || !row.Get(appConfig) {
+		t.Fatal("hakuX screen hand-off is not on by default")
+	}
+	launcher := filepath.Join(t.TempDir(), "XBOX", "launch.sh")
+	if err := os.MkdirAll(filepath.Dir(launcher), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	game := libraryGame{System: emuXboxEntryName}
+	if !xboxHandoffWantedFor(game, launcher, appConfig, false, true) {
+		t.Fatal("an Xbox game did not take the hand-off with the switch on")
+	}
+	setStoreBool(appConfig, xboxHandoffKey, false)
+	if xboxHandoffEnabled(appConfig) || row.Get(appConfig) {
+		t.Fatal("the switch did not stay off")
+	}
+	if xboxHandoffWantedFor(game, launcher, appConfig, false, true) {
+		t.Fatal("an Xbox game still takes the hand-off with the switch off")
+	}
+}

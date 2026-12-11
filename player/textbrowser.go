@@ -1569,6 +1569,12 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 	// pass, as a browser's preload scanner starts them (browser_subres.go).
 	ctx = webWithLoadCaches(ctx, nav.Fresh)
 	browserPrefetchSheets(ctx, html, pageURL)
+	// The head's preconnect, dns-prefetch and preload hints start now too,
+	// beside the script pass, as a browser's preload scanner reads them
+	// (browser_hints.go). The image preloads are recorded for the document
+	// below, so its image pass fetches them even below the fold.
+	linkHints := browserScanLinkHints(html, pageURL)
+	browserStartLinkHints(ctx, pageURL, linkHints)
 	// The page's scripts read those sheets too: getComputedStyle answers from
 	// the site's own stylesheet (nLinkedSheets, webdom_runtime.go).
 	webJSSetSheetSource(gen, func(page, address string) string {
@@ -1645,6 +1651,8 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 		seen[landed] = true
 		html = stripBlockedWebScripts(string(body), pageURL)
 		browserPrefetchSheets(ctx, html, pageURL)
+		linkHints = browserScanLinkHints(html, pageURL)
+		browserStartLinkHints(ctx, pageURL, linkHints)
 		if challenge != "" {
 			scripted = challengeScriptsResult(html)
 		} else {
@@ -1719,6 +1727,7 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 	}
 	doc := parseWebPageWithLinkedSheets(source, webReaderCleanCSS(pageURL.String()), pageURL.String(), pageSheets)
 	doc.Favicon = browserFaviconURL(source, pageURL)
+	doc.PreloadImages = browserPreloadImageSet(linkHints)
 	if doc.Title == "" {
 		doc.Title = title
 	}
@@ -3087,6 +3096,7 @@ func browserPreview(ctx context.Context, html string, pageURL *url.URL, truncate
 		return
 	}
 	doc := parseWebPageWithLinkedSheets(source, webReaderCleanCSS(address), address, sheets)
+	doc.PreloadImages = browserPreloadImageSet(browserScanLinkHints(source, pageURL))
 	if len(doc.Blocks) == 0 || finished() {
 		return
 	}

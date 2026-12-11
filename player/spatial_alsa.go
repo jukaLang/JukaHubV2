@@ -146,6 +146,23 @@ var (
 // defaults.pcm.* do not match.
 var spatialALSADefaultRE = regexp.MustCompile(`(^|[^.\w])pcm\s*\.\s*!?\s*"?default\b`)
 
+// spatialSystemRouteAnswer is the route decision once the environment switch
+// has been read. A known TrimUI model answers yes from the device cache, with
+// no filesystem call: on a port launch this runs on the UI thread, and a stat
+// of /usr/trimui there once held the screen for 1.71 s after the launch's
+// page-cache drop (JH-XTAFXJ). The folder check stays for a firmware that has
+// the route but a model JukaHub does not name. A model answer can be true from
+// the card's .system folder with no /usr/trimui; the ALSA probe still decides
+// whether a child gets the route, so no launch is handed files that are not
+// there.
+func spatialSystemRouteAnswer(device func() bool, stat func(string) (os.FileInfo, error)) bool {
+	if device() {
+		return true
+	}
+	fi, err := stat("/usr/trimui")
+	return err == nil && fi.IsDir()
+}
+
 // spatialSystemRouteOnce caches spatialSystemRouteApplies: the answer cannot
 // change while JukaHub runs.
 var spatialSystemRouteOnce = sync.OnceValue(func() bool {
@@ -158,8 +175,7 @@ var spatialSystemRouteOnce = sync.OnceValue(func() bool {
 	case "1", "on", "true", "yes":
 		return true
 	}
-	fi, err := os.Stat("/usr/trimui")
-	return err == nil && fi.IsDir()
+	return spatialSystemRouteAnswer(IsTrimuiDevice, os.Stat)
 })
 
 // spatialSystemRouteApplies reports whether this device uses the ALSA route.
@@ -819,11 +835,24 @@ var (
 )
 
 func spatialChildEnv(cmd *exec.Cmd, env []string) []string {
+	// Consume a mark left for an armed RetroArch launch before the settings
+	// check, as this did when the route check came first: with the feature off
+	// the mark would otherwise survive until it expires, and a later switch-on
+	// would let that child skip the route it should now take.
+	armed := spatialDSPArmedFor(cmd)
+	// The settings next: with spatial audio off in games, nothing below is
+	// needed. The route's first answer may read the filesystem, and a port
+	// launch asks this on the UI thread; checking it with the feature off put a
+	// 1.71 s stat of /usr/trimui in the middle of the launch (JH-XTAFXJ).
+	sp := spatialSettingsLive.Load()
+	if sp == nil || !sp.Games {
+		return env
+	}
 	if !spatialRouteAppliesFor() {
 		return env
 	}
 	// RetroArch's filter carries this launch (spatial_games.go).
-	if spatialDSPArmedFor(cmd) {
+	if armed {
 		return env
 	}
 	// RetroArch does not get the ALSA route. Its filter is the only spatial path
@@ -838,10 +867,6 @@ func spatialChildEnv(cmd *exec.Cmd, env []string) []string {
 	if spatialLaunchRunsRetroArch(cmd) {
 		spatialLogOnce("alsa-retroarch:"+spatialChildName(cmd),
 			"spatial audio: %s starts RetroArch, whose own filter carries it; the SDL-only ALSA override is not handed to it", spatialChildName(cmd))
-		return env
-	}
-	sp := spatialSettingsLive.Load()
-	if sp == nil || !sp.Games {
 		return env
 	}
 	s := *sp

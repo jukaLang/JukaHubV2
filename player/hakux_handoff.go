@@ -106,6 +106,12 @@ const (
 	// for the playtime ledger and the start-up questions (the lock, "Who is
 	// playing?") before it lets go.
 	hakuxHandoffWaitFrames = 600
+	// hakuxHandoffDisplayMax bounds the script's note about the screen.
+	hakuxHandoffDisplayMax = 1400
+	// xboxHandoffKey is Settings → Controls → "hakuX screen hand-off" (on
+	// unless it is false). Off keeps JukaHub with an Xbox game, so Select + L2
+	// and Select + R2 work over it; on gives hakuX the screen and memory.
+	xboxHandoffKey = "xboxHandoff"
 )
 
 // The kinds of game a hand-off is for: an Xbox game in hakuX, a PSP game whose
@@ -200,6 +206,9 @@ type hakuxHandoffRun struct {
 	LowBattery    bool
 	LowBatteryPct int
 	Resume        string
+	// Display is what the script saw of the screen a few seconds into the
+	// game: who held it and the display engine's layers ("" when not noted).
+	Display string
 }
 
 // ran is how long the game ran, 0 when that is not known.
@@ -256,6 +265,11 @@ func hakuxHandoffParseStatus(data []byte) hakuxHandoffRun {
 			if filepath.IsAbs(value) {
 				r.Resume = filepath.Clean(value)
 			}
+		case "display":
+			if len(value) > hakuxHandoffDisplayMax {
+				value = value[:hakuxHandoffDisplayMax]
+			}
+			r.Display = value
 		}
 	}
 	return r
@@ -282,12 +296,45 @@ func hakuxHandoffFailed(r hakuxHandoffRun) bool {
 
 // ── The hand-off ────────────────────────────────────────────────────────────
 
+// xboxHandoffEnabled reports Settings → Controls → "hakuX screen hand-off".
+func xboxHandoffEnabled(c *Config) bool {
+	if c == nil {
+		return true
+	}
+	return customBool(c.Variables.Custom, xboxHandoffKey, true)
+}
+
+// xboxHandoffSettingsRow is the switch beside "In-game menu" (stickcal.go).
+// It is the one emulator whose games start with JukaHub closed, so its two
+// chords need the hand-off off; the detail states the price.
+func xboxHandoffSettingsRow() setRow {
+	return setRow{
+		ID: xboxHandoffKey, Label: "hakuX screen hand-off", Kind: setKindToggle,
+		Detail:  setStatic("On: JukaHub closes for an Xbox game so hakuX gets the screen and memory. Off: JukaHub stays, so Select + L2 (In-game menu on) and Select + R2 (Game assistant on) work over it, but hakuX may stay behind JukaHub's last picture and has less memory."),
+		Visible: func(*Config) bool { return gameAssistSupported() && hakuxOffered() },
+		Get:     xboxHandoffEnabled,
+		Set: func(c *Config, on bool) {
+			setStoreBool(c, xboxHandoffKey, on)
+			setToast("hakuX screen hand-off: " + setOnOff(on))
+		},
+	}
+}
+
 // hakuxHandoffWanted reports whether game, started with launcher, is an Xbox
 // game for the hand-off: the Xbox row's game, started by the shell launcher of
 // an Xbox launcher folder (hakuxIsXboxFolder), on a TrimUI. Whether this
 // launch.sh can take it is asked separately.
 func hakuxHandoffWanted(game libraryGame, launcher string) bool {
-	if IsWindows() || !IsTrimuiDevice() || !strings.EqualFold(strings.TrimSpace(game.System), emuXboxEntryName) {
+	return xboxHandoffWantedFor(game, launcher, appConfig, IsWindows(), IsTrimuiDevice())
+}
+
+// xboxHandoffWantedFor is hakuxHandoffWanted with the device and the config
+// passed in, so the switch can be tested without a handheld.
+func xboxHandoffWantedFor(game libraryGame, launcher string, c *Config, windows, trimui bool) bool {
+	if !xboxHandoffEnabled(c) {
+		return false
+	}
+	if windows || !trimui || !strings.EqualFold(strings.TrimSpace(game.System), emuXboxEntryName) {
 		return false
 	}
 	launcher = strings.TrimSpace(launcher)
@@ -411,6 +458,13 @@ func hakuxHandoffStart(game libraryGame, launcher string, menu *hakuxHandoffMenu
 		FreeCaches: boost,
 		KernelTune: boost && handoffKernelTune(),
 	}
+	// JukaHub's last frame is not left on the framebuffer over the game, and
+	// hakuX, which draws with Vulkan, gets it cleared once more as it starts
+	// (vulkan_picture.go has the why); every hand-off on a TrimUI notes who
+	// held the screen, for the log of the next start.
+	spec.ClearScreen = handoffClearsScreen()
+	spec.ClearAgain = spec.ClearScreen && kind == handoffKindXbox
+	spec.DisplayNote = IsTrimuiDevice()
 	if kind == handoffKindOldBits {
 		// The hand-off passes the Hub's folders and prepares a ticket only
 		// when neither the wrapper nor the vendor launcher already does.
@@ -524,6 +578,18 @@ func handoffKernelTune() bool {
 	return IsTrimuiDevice() && os.Getenv("JUKAHUB_KERNEL_TUNE") != "0"
 }
 
+// handoffClearsScreen reports whether a hand-off clears the framebuffer for
+// its game: on the PowerVR handhelds, whose /dev/fb0 is an ARGB layer on top
+// of the display's others (vulkan_picture.go). The Smart Pro S shows its
+// picture through DRM/KMS and is left alone.
+func handoffClearsScreen() bool {
+	if !IsTrimuiDevice() || deviceHardware(DetectDevice()).SoC != socA133P {
+		return false
+	}
+	_, err := os.Stat(castFBDevice)
+	return err == nil
+}
+
 // hakuxHandoffBoost is Heavy-game boost's hardware half for a game JukaHub
 // quits for, made before it quits: parked cores online, the GPU's and the
 // memory controller's clocks up, the card's read-ahead raised
@@ -609,6 +675,16 @@ type hakuxHandoffSpec struct {
 	// its services starts one again right after JukaHub stopped it (JH-A2YAWX).
 	// The restore script (Restore) starts it again with the game's end.
 	SSHOff bool
+	// ClearScreen: once JukaHub has gone, the framebuffer it drew on is
+	// written with zeros before the game starts, so its last frame is not
+	// left over a game that draws on a layer under it (clear_fb in the
+	// script; vulkan_picture.go has the why). ClearAgain: once more a few
+	// seconds into the game, for one that draws with Vulkan.
+	ClearScreen bool
+	ClearAgain  bool
+	// DisplayNote: a few seconds into the game the script notes who holds the
+	// screen and the display engine's layers, for the log of the next start.
+	DisplayNote bool
 }
 
 // hakuxHandoffScript writes the hand-off script: the values, quoted for sh,
@@ -663,6 +739,9 @@ func hakuxHandoffScript(spec hakuxHandoffSpec) string {
 	flag("KERNEL_TUNE", spec.KernelTune)
 	fmt.Fprintf(&b, "RESTORE=%s\n", psShellQuote(spec.Restore))
 	flag("SSH_OFF", spec.SSHOff)
+	flag("CLEAR_FB", spec.ClearScreen)
+	flag("CLEAR_AGAIN", spec.ClearAgain)
+	flag("DISPLAY_NOTE", spec.DisplayNote)
 	fmt.Fprintf(&b, "TICKET=%s\n", psShellQuote(spec.Ticket))
 	fmt.Fprintf(&b, "TICKET_GAME=%s\n", psShellQuote(spec.TicketGame))
 	if spec.Ticket != "" {
@@ -1034,13 +1113,60 @@ battery_watch_end() {
     rm -f "$BATT_BUSY" 2>/dev/null
     return 0
 }
+# Nothing JukaHub drew stays on the framebuffer over the game. On the PowerVR
+# handhelds the framebuffer is an ARGB layer on top of the display's others: a
+# program that draws with Vulkan (hakuX) shows on a layer under it, and only
+# where the framebuffer is transparent, so JukaHub's last frame, left there as
+# it closed, would keep the panel while the game's sound played. Zeros are
+# transparent black, and a game that draws into the framebuffer itself just
+# draws over them. Bounded: the write ends at the framebuffer's own end.
+clear_fb() {
+    [ -c /dev/fb0 ] || return 1
+    dd if=/dev/zero of=/dev/fb0 bs=65536 count=1024 2>/dev/null
+    return 0
+}
+# Who holds the screen: every process with the framebuffer or one of the GPU's
+# nodes open (the list launch.sh reads), by name and pid.
+display_holders() {
+    DH_OUT=""
+    for DH_D in /proc/[0-9]*; do
+        DH_P="${DH_D#/proc/}"
+        if ls -l "$DH_D/fd" 2>/dev/null | grep -q -e ' -> /dev/fb0$' -e ' -> /dev/dri/' -e ' -> /dev/pvr_sync$' -e ' -> /dev/mali'; then
+            DH_C=""
+            { read -r DH_C < "$DH_D/comm"; } 2>/dev/null
+            DH_OUT="$DH_OUT ${DH_C:-?}($DH_P)"
+        fi
+    done
+    echo "${DH_OUT# }"
+}
+# A few seconds into the game, for the log of JukaHub's next start: who holds
+# the screen then, and the display engine's own list of its layers — what a
+# report of "sound but no picture" needs, and nothing can tell afterwards. A
+# game that draws with Vulkan gets the framebuffer cleared once more first:
+# whatever was drawn there after the first clear goes too.
+display_watch() {
+    sleep 4
+    kill -0 "$$" 2>/dev/null || return 0
+    [ "$CLEAR_AGAIN" = 1 ] && clear_fb
+    [ "$DISPLAY_NOTE" = 1 ] || return 0
+    sleep 4
+    kill -0 "$$" 2>/dev/null || return 0
+    DW_H="$(display_holders)"
+    DW_L=""
+    [ -r /sys/class/disp/disp/attr/sys ] && DW_L="$(tr -s ' \t\n' ' ' < /sys/class/disp/disp/attr/sys 2>/dev/null | cut -c1-900)"
+    echo "display=8 s in, held by ${DW_H:-nobody}; layers: ${DW_L:-not listed}" >> "$STATUS" 2>/dev/null
+    return 0
+}
 WATCH_PID=""
 SSH_PID=""
+NOTE_PID=""
 finish() {
     [ -n "$WATCH_PID" ] && kill "$WATCH_PID" 2>/dev/null
     WATCH_PID=""
     [ -n "$SSH_PID" ] && kill "$SSH_PID" 2>/dev/null
     SSH_PID=""
+    [ -n "$NOTE_PID" ] && kill "$NOTE_PID" 2>/dev/null
+    NOTE_PID=""
     battery_watch_end
     tune_restore
     kernel_untune
@@ -1102,8 +1228,16 @@ if [ "$SSH_OFF" = 1 ]; then
     ssh_guard </dev/null >/dev/null 2>&1 &
     SSH_PID=$!
 fi
+# JukaHub's last frame is not left on the panel over the game (clear_fb).
+if [ "$CLEAR_FB" = 1 ] && clear_fb; then
+    step "framebuffer cleared for the game"
+fi
 step "starting $TITLE"
 echo "started=$(uptime_now)" >> "$STATUS" 2>/dev/null
+if [ "$CLEAR_AGAIN" = 1 ] || [ "$DISPLAY_NOTE" = 1 ]; then
+    display_watch </dev/null >/dev/null 2>&1 &
+    NOTE_PID=$!
+fi
 # The launcher's output stays under LOG_CAP; the watch ends with this script.
 if [ "$LOG" != /dev/null ]; then
     (
@@ -1221,6 +1355,12 @@ func hakuxHandoffReturn() {
 		logWarn(tag, "%s started, but its end was not recorded: %s", title, steps)
 	default:
 		logInfo(tag, "back from %s after %s (exit code %d): %s", title, ran.Round(time.Second), run.RC, steps)
+	}
+	// What the script saw of the screen while the game ran: the evidence a
+	// report of "sound but no picture" needs (Juka, 2026-12-10, about hakuX,
+	// with nothing on the card to say why).
+	if run.Display != "" {
+		logInfo(tag, "the screen while %s ran: %s", title, run.Display)
 	}
 	if note.Kind == handoffKindPSP {
 		// The PSP's one-launch PPSSPP settings go back, as the Exited hook
@@ -1367,6 +1507,9 @@ func hakuxHandoffDiagnose(note hakuxHandoffNote, run hakuxHandoffRun) {
 	}
 	if len(run.Steps) > 0 {
 		rec.Notes = append(rec.Notes, "hand-off steps: "+strings.Join(run.Steps, " → "))
+	}
+	if run.Display != "" {
+		rec.Notes = append(rec.Notes, "the screen while it ran: "+run.Display)
 	}
 	if !run.HasStart {
 		why := run.lastStep()

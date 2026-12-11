@@ -114,7 +114,7 @@ an Android game — is held asleep exactly where it is instead of being closed:
 plug in and press power to carry on. PSP games resume exactly in JukaHub's own
 PPSSPP build. See [Never lose a session](SESSION_SAFETY.md#universal-instant-resume).
 
-**Start in.** Settings → Power & battery → **Start in** picks where JukaHub
+**Start in.** Settings → General → **Start in** picks where JukaHub
 opens when you switch the handheld on: Home (the default), the Game switcher,
 a random game, or the last game you played (resumed in the emulator it last
 ran in). It acts on the first start of each boot only — not when JukaHub comes

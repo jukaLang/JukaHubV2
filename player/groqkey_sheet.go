@@ -160,7 +160,7 @@ func groqKeyRowDetail(c *Config) string {
 		return "Groq · for Juka AI and voice typing: paste it from your phone or type it"
 	}
 	if p.ID == aiPerchanceID {
-		return "Perchance · free AI: open perchance.org/ai-text-generator, generate once, then copy the browser's user key here"
+		return "Perchance · free AI: on a PC, open perchance.org/ai-text-generator and copy userKey from F12 → Network → verifyUser"
 	}
 	return p.Name + " · for Juka AI and voice answers: type or paste it; voice typing keeps the Groq key"
 }
@@ -265,6 +265,11 @@ func groqKeyRemove(c *Config) {
 	if !removed {
 		setToast("No " + p.Name + " key was saved")
 		return
+	}
+	if p.ID == aiPerchanceID {
+		// The generator may have handed back a fresher key; a removed key
+		// must not keep answering from memory.
+		aiPerchanceForgetFreshKey()
 	}
 	setToast(p.Name + " key removed")
 }

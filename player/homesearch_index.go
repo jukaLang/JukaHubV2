@@ -242,6 +242,7 @@ func homeSearchCatalog() []homeSearchEntry {
 		{title: "Audit toolkit", where: "Tools", icon: "audit", keys: "audit security scan pentest nmap tls ssl ssh testssl sslscan tcpdump secrets gitleaks dependencies osv yara binwalk firmware", open: auditOpenScreen},
 		{title: "Security & trust", where: "Tools", icon: "shield", keys: "security trust privacy signatures permissions safety", open: sectrustOpenScreen},
 		{title: "Report a bug", where: "Tools", icon: "bug", keys: "report bug feedback issue crash problem", open: bugrepOpenScreen},
+		{title: devCheckEntryName, where: "Tools", icon: "checklist", keys: "check handheld device test hardware screen sound buttons sticks sleep wake wifi bluetooth game", open: devCheckOpenScreen},
 		{title: "Weather", where: "Tools", icon: "sun", keys: "weather forecast temperature rain", scene: "Weather"},
 		{title: "Alarm", where: "Clock", icon: "alarm", keys: "alarm alarms clock timer wake up", open: func(c *Config) { openAlarmScene(c) }},
 		{title: "Converter", where: "Tools", icon: "calculator", keys: "unit converter convert units calculator math length weight mass temperature volume speed time data area metric imperial", scene: "UnitConverter"},

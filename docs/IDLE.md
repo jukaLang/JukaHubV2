@@ -109,7 +109,7 @@ Hooks run on the handheld only (Linux); on Windows the folders are ignored.
 
 ## Battery in games
 
-Settings → Power & battery → **Battery in games**:
+Settings → Games & emulators → **Battery in games**:
 
 | Stop | What RetroArch shows |
 | --- | --- |

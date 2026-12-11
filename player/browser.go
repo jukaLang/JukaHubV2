@@ -2743,11 +2743,14 @@ func browserNotePageHover(config *Config, elem Element, layout *webLayout) {
 		return
 	}
 	left, top, width, height := browserPageContentBox(elem)
-	if mouseX < left || mouseX >= left+width || mouseY < top || mouseY >= top+height {
+	// The drawn pointer can be the pad's, not the real mouse: judge the page
+	// box and the link rects by the point the user sees (cursoricons.go).
+	hx, hy := cursorHoverPoint()
+	if hx < left || hx >= left+width || hy < top || hy >= top+height {
 		return
 	}
 	for _, r := range browserPageLinkRects(config, elem, layout) {
-		if r.W > 0 && r.H > 0 && pointInRect(mouseX, mouseY, r) {
+		if r.W > 0 && r.H > 0 && pointInRect(hx, hy, r) {
 			cursorNoteHover(cursorHand, r)
 			return
 		}

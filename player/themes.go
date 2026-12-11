@@ -1019,7 +1019,7 @@ var themePresets = map[string]ThemePreset{
 		Info:          "#82c4d2",
 		Overlay:       "#17100ecc",
 	},
-	// moss: a calm sage interface with deep evergreen text and warm brass focus.
+	// moss: a calm sage interface with deep green text and warm brass focus.
 	"moss": {
 		Name:          "Moss",
 		Bloom:         "#91b887",

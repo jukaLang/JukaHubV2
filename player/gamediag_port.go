@@ -756,7 +756,7 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 				// player can put it aside in JukaHub itself, without OldBits Hub,
 				// so the card says how (JH-R7FADN).
 				detail += " This launch closed JukaHub while the game ran (the hand-off note above):" +
-					" start it once more with Settings → Games & emulators → Heavy-game boost" +
+					" start it once more with Settings → Performance → Heavy-game boost" +
 					" off, which starts it beside JukaHub. If it starts there, the hand-off is" +
 					" what it refuses; if it refuses there too, OldBits Hub's own menu is the" +
 					" next check."
@@ -805,7 +805,7 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 	}
 	if mem != "" {
 		add(gameDiagLikely, "The system stopped it, likely for memory",
-			"The game asked for more memory than was free. Close what else is running (a video, downloads) or turn on Settings → Games & emulators → Extra memory (swap), then try again.", mem, nil)
+			"The game asked for more memory than was free. Close what else is running (a video, downloads) or turn on Settings → Performance → Extra memory (swap), then try again.", mem, nil)
 	}
 	if rt != "" && !portRuntimeRenamesExplained(script) {
 		add(gameDiagLikely, "A runtime it needs is missing or did not mount",

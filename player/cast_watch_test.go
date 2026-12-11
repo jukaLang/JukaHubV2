@@ -61,6 +61,7 @@ func TestCastWatchShareLinkIsRecognized(t *testing.T) {
 		"http://10.0.0.5:8317/",
 		"http://10.0.0.5:8317/watch",
 		"https://example.com/watch?c=",
+		"http://10.0.0.5/watch?c=x", // no port: the viewer would refuse it
 		"not a link",
 	} {
 		if castWatchIsShareLink(link) {
