@@ -80,18 +80,21 @@ func jlxOpenView(config *Config, scene string) {
 	if screenHeight > 0 {
 		bodyW = bodyH * screenWidth / screenHeight
 	}
-	if bodyW > area.W-40 && screenWidth > 0 {
-		bodyW = area.W - 40
+	if margin := jlxS(40); bodyW > area.W-margin && screenWidth > 0 {
+		bodyW = area.W - margin
 		bodyH = bodyW * screenHeight / screenWidth
 	}
-	jlxWinOpen(jlxWinView, "view", "JukaHub", "juka", bodyW+2*jlxWinBorder, bodyH+jlxTitleH+jlxWinBorder, 360, 240)
+	// jlxWinOpen scales a size given for the reference panel; this one is
+	// already in this panel's pixels, so it is given back unscaled.
+	m := jlxM()
+	jlxWinOpen(jlxWinView, "view", "JukaHub", "juka", jlxUnscale(bodyW+2*m.border), jlxUnscale(bodyH+m.titleH+m.border), 360, 240)
 }
 
 // jlxViewFullScreen gives JukaHub the whole panel back. The desktop is only
 // hidden: its windows are there again from Start → Tools → JukaLinux.
 func jlxViewFullScreen(config *Config) {
 	jlxClose(config)
-	showToast("JukaLinux is still running · Start → Tools → JukaLinux to return", sdl.Color{R: 84, G: 227, B: 154, A: 255})
+	showToast("JukaLinux is still running · Start → Tools → JukaLinux to return", sdl.Color{R: 85, G: 214, B: 255, A: 255})
 }
 
 // ── The picture ──────────────────────────────────────────────────────────
@@ -132,7 +135,9 @@ func jlxViewBegin(r *sdl.Renderer) bool {
 	if r == nil || !jlx.active || jlx.screen != jlxScreenDesktop || jlxStoodDown() {
 		return false
 	}
-	if v := jlxViewWindow(); v == nil || v.minimized {
+	// A JukaHub window nobody can see takes no frame: JukaHub is not drawn
+	// into a picture that is behind a maximized window.
+	if v := jlxViewWindow(); v == nil || v.minimized || jlxWinCovered(v) {
 		return false
 	}
 	if !jlxViewEnsureTexture(r) {
@@ -199,15 +204,16 @@ func jlxDrawView(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, bo
 		}
 	}
 	jlx.view.dst = dst
-	pale := sdl.Color{R: 200, G: 222, B: 210, A: 255}
+	pale := sdl.Color{R: 180, G: 193, B: 212, A: 255}
 	switch {
 	case jlx.view.tex != nil && jlx.view.fresh:
 		_ = r.Copy(jlx.view.tex, nil, &dst)
 	case jlx.view.failed:
-		jlxCenterText(r, config, "body", "This screen cannot draw JukaHub in a window.", pale, body.X+body.W/2, body.Y+body.H/2-24)
-		jlxCenterText(r, config, "label", "Use the full screen button in the title bar.", pale, body.X+body.W/2, body.Y+body.H/2+6)
+		room := body.W - 2*jlxM().pad
+		jlxCenterText(r, config, "body", jlxTruncate(config, "body", "This screen cannot draw JukaHub in a window.", room), pale, body.X+body.W/2, body.Y+body.H/2-jlxLineH(config, "body"))
+		jlxCenterText(r, config, "label", jlxTruncate(config, "label", "Use the full screen button in the title bar.", room), pale, body.X+body.W/2, body.Y+body.H/2+jlxM().gap)
 	default:
-		jlxCenterText(r, config, "body", "Starting JukaHub…", pale, body.X+body.W/2, body.Y+body.H/2-10)
+		jlxCenterText(r, config, "body", "Starting JukaHub…", pale, body.X+body.W/2, jlxMidY(body.Y, body.H, "body"))
 	}
 	jlxAddHit(jlxWinID(w, "jukaview"), dst, false, nil)
 	if jlx.activeWin != w.id {

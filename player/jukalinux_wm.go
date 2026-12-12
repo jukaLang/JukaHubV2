@@ -9,11 +9,13 @@ package main
 // running behind it: a terminal's command goes on printing, the JukaHub
 // window goes on playing.
 //
-// A window is moved by its title bar and resized by its lower right corner,
-// with the mouse or with L2 held on the pad's pointer. Dropping it on the top
-// edge maximizes it, on the left or right edge snaps it to that half. The
-// shelf shows what is open (jukalinux_shelf.go); L1/R1 and Alt+Tab walk the
-// stack.
+// On a handheld's own panel a new window opens maximized: a 5" screen has
+// room for one thing at a time, and L1/R1 switch between them
+// (jukalinux_pad.go). Windows still float on a PC and on a TV, and any window
+// can be given its own size from its menu: Restore size, then Move and Resize
+// with the D-pad, or the title bar and the lower right corner with a pointer.
+// Dropping a window on the top edge maximizes it, on the left or right edge
+// snaps it to that half. The shelf shows what is open (jukalinux_shelf.go).
 
 import (
 	"fmt"
@@ -36,6 +38,12 @@ const (
 	jlxWinCalc
 	jlxWinTasks
 	jlxWinView
+	// jlxWinLibrary is the All apps window (jukalinux_library.go): every app
+	// the desktop knows, in one searchable list.
+	jlxWinLibrary
+	// jlxWinThemes is the Themes window (jukalinux_themes.go): every look the
+	// shell knows, each with a miniature of its palette.
+	jlxWinThemes
 )
 
 // Where a window sits: where the user put it, over the whole work area, or
@@ -47,13 +55,8 @@ const (
 	jlxPlaceRight
 )
 
-const (
-	jlxTitleH    = 36
-	jlxWinBorder = 2
-	jlxGripSize  = 20
-	// jlxMaxWindows keeps the stack, and the shelf, readable on a 5" panel.
-	jlxMaxWindows = 12
-)
+// jlxMaxWindows keeps the stack, and the shelf, readable on a 5" panel.
+const jlxMaxWindows = 12
 
 type jlxWindow struct {
 	id    int
@@ -77,11 +80,18 @@ type jlxWindow struct {
 	// closeAsk: a window with unsaved work asked once; a second close before
 	// this time discards the work.
 	closeAsk time.Time
+	// note is a few words its app puts in the title bar for this frame (a
+	// terminal: what the D-pad does in the scrollback). It is drawn as
+	// written: the app has it in the interface language already.
+	note string
 
 	files *jlxFiles
 	term  *jlxTerm
 	edit  *jlxEdit
 	calc  *jlxCalc
+	// library is the All apps window's list and its search
+	// (jukalinux_library.go); nil on every other kind.
+	library *jlxLibrary
 }
 
 // jlxDrag is a title bar or a corner being pulled.
@@ -98,7 +108,10 @@ type jlxDrag struct {
 type jlxMenuItem struct {
 	label string
 	icon  string
-	act   func(*Config)
+	// raw: the label is content (a command from the history), not interface
+	// text, and is drawn as written.
+	raw bool
+	act func(*Config)
 }
 
 // jlxMenu is the one pop-up menu: a window's, a shelf app's, a desktop
@@ -119,17 +132,18 @@ func jlxWorkArea() sdl.Rect {
 	if jlx.state.Collapsed {
 		return area
 	}
+	bar := jlxM().bar
 	switch jlx.state.Taskbar {
 	case "top":
-		area.Y += jlxBarSize
-		area.H -= jlxBarSize
+		area.Y += bar
+		area.H -= bar
 	case "left":
-		area.X += jlxBarSize
-		area.W -= jlxBarSize
+		area.X += bar
+		area.W -= bar
 	case "right":
-		area.W -= jlxBarSize
+		area.W -= bar
 	default:
-		area.H -= jlxBarSize
+		area.H -= bar
 	}
 	return area
 }
@@ -150,28 +164,33 @@ func jlxWinClamp(r sdl.Rect, w *jlxWindow, area sdl.Rect) sdl.Rect {
 	if r.H > area.H {
 		r.H = area.H
 	}
-	r.X = jlxClamp(r.X, area.X-r.W+96, area.X+area.W-96)
-	r.Y = jlxClamp(r.Y, area.Y, area.Y+area.H-jlxTitleH)
+	keep := jlxS(96)
+	r.X = jlxClamp(r.X, area.X-r.W+keep, area.X+area.W-keep)
+	r.Y = jlxClamp(r.Y, area.Y, area.Y+area.H-jlxM().titleH)
 	return r
 }
 
 // jlxWinFrame is where the window is drawn this frame.
 func jlxWinFrame(w *jlxWindow) sdl.Rect {
-	area := jlxWorkArea()
+	if w.place == jlxPlaceNormal {
+		return jlxWinClamp(w.rect, w, jlxWorkArea())
+	}
+	// A window that fills an edge ends where the docked keyboard begins, so
+	// what is typed stays in view (jukalinux_keys.go).
+	area := jlxWinArea()
 	switch w.place {
-	case jlxPlaceMax:
-		return area
 	case jlxPlaceLeft:
 		return sdl.Rect{X: area.X, Y: area.Y, W: area.W / 2, H: area.H}
 	case jlxPlaceRight:
 		return sdl.Rect{X: area.X + area.W/2, Y: area.Y, W: area.W - area.W/2, H: area.H}
 	}
-	return jlxWinClamp(w.rect, w, area)
+	return area
 }
 
 // jlxWinBody is the part of a frame its app draws into.
 func jlxWinBody(frame sdl.Rect) sdl.Rect {
-	return sdl.Rect{X: frame.X + jlxWinBorder, Y: frame.Y + jlxTitleH, W: frame.W - 2*jlxWinBorder, H: frame.H - jlxTitleH - jlxWinBorder}
+	m := jlxM()
+	return sdl.Rect{X: frame.X + m.border, Y: frame.Y + m.titleH, W: frame.W - 2*m.border, H: frame.H - m.titleH - m.border}
 }
 
 // ── The stack ────────────────────────────────────────────────────────────
@@ -267,6 +286,7 @@ func jlxWinDropKeyboard() {
 	if jlx.kb.active && jlx.kb.target == "win" {
 		jlx.kb.active = false
 		jlx.kb.target = ""
+		jlx.hold = jlxHold{}
 	}
 }
 
@@ -304,14 +324,17 @@ func jlxDesktopFocus() {
 	frameMarkDirty()
 }
 
-// jlxWinOpen makes a window of the given size, a step down and right of the
-// last one so a second window never hides the first exactly.
+// jlxWinOpen makes a window. Its size is given for the reference panel and
+// scaled to this one; it is a step down and right of the last window so a
+// second one never hides the first exactly. On a handheld it opens maximized
+// and keeps that size for Restore.
 func jlxWinOpen(kind jlxWinKind, app, title, icon string, width, height, minW, minH int32) *jlxWindow {
 	if len(jlx.wins) >= jlxMaxWindows {
 		jlxNotice("Too many windows are open. Close one first.", true)
 		return nil
 	}
 	area := jlxWorkArea()
+	width, height, minW, minH = jlxS(width), jlxS(height), jlxS(minW), jlxS(minH)
 	jlx.nextWinID++
 	w := &jlxWindow{id: jlx.nextWinID, kind: kind, app: app, title: title, icon: icon, minW: minW, minH: minH}
 	if width > area.W {
@@ -321,15 +344,20 @@ func jlxWinOpen(kind jlxWinKind, app, title, icon string, width, height, minW, m
 		height = area.H
 	}
 	step := int32(len(jlx.wins)%5) - 2
-	x := area.X + (area.W-width)/2 + step*30
-	y := area.Y + (area.H-height)/2 + step*22
+	x := area.X + (area.W-width)/2 + step*jlxS(30)
+	y := area.Y + (area.H-height)/2 + step*jlxS(22)
 	x = jlxClamp(x, area.X, area.X+area.W-width)
 	y = jlxClamp(y, area.Y, area.Y+area.H-height)
 	w.rect = jlxWinClamp(sdl.Rect{X: x, Y: y, W: width, H: height}, w, area)
+	if jlxMaxDefault() {
+		w.place = jlxPlaceMax
+	}
 	jlx.wins = append(jlx.wins, w)
 	jlx.startOpen = false
 	jlx.taskbarMenu = false
 	jlx.menu.open = false
+	jlx.switcher.open = false
+	jlxAdjustEnd(true)
 	jlxWinActivate(w.id)
 	return w
 }
@@ -341,6 +369,7 @@ func jlxWinOpenSingle(kind jlxWinKind, app, title, icon string, width, height, m
 		jlx.startOpen = false
 		jlx.taskbarMenu = false
 		jlx.menu.open = false
+		jlx.switcher.open = false
 		jlxWinActivate(wins[0].id)
 		return wins[0]
 	}
@@ -361,6 +390,9 @@ func jlxWinRemove(w *jlxWindow) {
 	}
 	if jlx.drag.win == w.id {
 		jlx.drag = jlxDrag{}
+	}
+	if jlx.adjust.win == w.id {
+		jlx.adjust = jlxAdjust{}
 	}
 	if jlx.activeWin == w.id {
 		jlxWinDropKeyboard()
@@ -385,6 +417,10 @@ func jlxWinClose(w *jlxWindow, config *Config) {
 		jlxNotice("Unsaved changes in "+w.title+". Close again to discard them.", true)
 		return
 	}
+	if w.kind == jlxWinEdit && w.edit != nil {
+		// Closed for good, by the user's own choice: its draft goes too.
+		jlxDraftDrop(w.edit)
+	}
 	if w.kind == jlxWinTerm && w.term != nil {
 		jlxTermStop(w.term)
 	}
@@ -396,8 +432,10 @@ func jlxWinClose(w *jlxWindow, config *Config) {
 }
 
 // jlxWinCloseAll empties the desktop: another user signed in. Nobody is
-// there to answer "discard?", so text an editor had not saved is written to
-// a file of its own in its owner's Documents instead of being lost.
+// there to answer "discard?". Unsaved text is normally kept as a draft with
+// the session it belongs to (jlxSessionPark, before this); text that is still
+// unsaved here — the draft could not be written — goes to a file of its own
+// in its owner's Documents instead of being lost.
 func jlxWinCloseAll() {
 	for _, w := range jlx.wins {
 		if w.kind == jlxWinTerm && w.term != nil {
@@ -412,6 +450,8 @@ func jlxWinCloseAll() {
 	jlx.wins = nil
 	jlx.activeWin = 0
 	jlx.drag = jlxDrag{}
+	jlx.adjust = jlxAdjust{}
+	jlx.switcher.open = false
 	jlx.menu.open = false
 	jlx.focusID = ""
 	frameMarkDirty()
@@ -422,6 +462,9 @@ func jlxWinMinimize(w *jlxWindow) {
 		return
 	}
 	w.minimized = true
+	if jlx.adjust.win == w.id {
+		jlx.adjust = jlxAdjust{}
+	}
 	if jlx.activeWin == w.id {
 		jlxWinKeepFocus()
 		jlxWinDropKeyboard()
@@ -496,14 +539,7 @@ func jlxShowDesktop() {
 		}
 		return
 	}
-	jlxWinKeepFocus()
-	jlxWinDropKeyboard()
-	for _, w := range jlx.wins {
-		w.minimized = true
-	}
-	jlx.activeWin = 0
-	jlx.focusID = ""
-	frameMarkDirty()
+	jlxShowDesktopOnly()
 }
 
 // ── Moving and resizing ──────────────────────────────────────────────────
@@ -557,8 +593,8 @@ func jlxWinDragTo(x, y int32) {
 		}
 		w.place = jlxPlaceNormal
 		jlx.drag.offX = int32(share * float64(w.rect.W))
-		if jlx.drag.offY > jlxTitleH {
-			jlx.drag.offY = jlxTitleH / 2
+		if titleH := jlxM().titleH; jlx.drag.offY > titleH {
+			jlx.drag.offY = titleH / 2
 		}
 	}
 	w.rect.X, w.rect.Y = x-jlx.drag.offX, y-jlx.drag.offY
@@ -604,26 +640,72 @@ func jlxMenuOpen(title string, x, y int32, items []jlxMenuItem) {
 	jlx.menu = jlxMenu{open: true, title: title, x: x, y: y, items: items}
 	jlx.startOpen = false
 	jlx.taskbarMenu = false
+	jlx.switcher.open = false
 	jlxWinKeepFocus()
 	jlxWinDropKeyboard()
 	jlx.focusID = "menu:0"
+	jlx.navFocus = true
 	PlayToggleSound()
 	frameMarkDirty()
 }
 
 // jlxWinMenu is a window's own menu: X on the pad, a right click on its
-// title bar.
+// title bar. What its app can do comes first (a terminal's Stop and history,
+// an editor's Save), then where the window sits, then Close.
 func jlxWinMenu(w *jlxWindow, x, y int32) {
 	if w == nil {
 		return
 	}
 	var items []jlxMenuItem
+	switch {
+	case w.kind == jlxWinTerm && w.term != nil:
+		if w.term.running() {
+			items = append(items, jlxMenuItem{label: "Stop the command", icon: "close", act: func(*Config) { jlxTermStop(w.term) }})
+		}
+		if len(w.term.history) > 0 {
+			items = append(items, jlxMenuItem{label: "Command history", icon: "list", act: func(*Config) { jlxTermHistoryMenu(w) }})
+		}
+	case w.kind == jlxWinEdit && w.edit != nil:
+		items = append(items, jlxMenuItem{label: "Save", icon: "check", act: func(*Config) { jlxEditSave(w) }})
+	case w.kind == jlxWinLibrary && w.library != nil:
+		items = append(items, jlxMenuItem{label: "Refresh the list", icon: "refresh", act: func(c *Config) {
+			jlxRefreshApps(c)
+			frameMarkDirty()
+		}})
+		if w.library.query != "" {
+			items = append(items, jlxMenuItem{label: "Clear the search", icon: "close", act: func(*Config) {
+				w.library.query = ""
+				w.scroll = 0
+				frameMarkDirty()
+			}})
+		}
+	case w.kind == jlxWinThemes:
+		items = append(items,
+			jlxMenuItem{label: "Next theme", icon: "palette", act: func(c *Config) {
+				jlxThemeCycle(c)
+			}},
+			jlxMenuItem{label: "Next accent", icon: "colours", act: func(c *Config) {
+				jlxAccentCycle(c)
+			}})
+		if jlxAccentName() != "theme" {
+			items = append(items, jlxMenuItem{label: "Default accent", icon: "check", act: func(c *Config) {
+				jlxAccentApply(c, "theme")
+			}})
+		}
+		if jlxThemeName() != "dark" {
+			items = append(items, jlxMenuItem{label: "Back to Dark", icon: "check", act: func(c *Config) {
+				jlxThemeApply(c, "dark")
+			}})
+		}
+	}
 	if w.place == jlxPlaceNormal {
 		items = append(items, jlxMenuItem{label: "Maximize", icon: "fullscreen", act: func(*Config) { jlxWinSetPlace(w, jlxPlaceMax) }})
 	} else {
 		items = append(items, jlxMenuItem{label: "Restore size", icon: "fullscreen-exit", act: func(*Config) { jlxWinSetPlace(w, jlxPlaceNormal) }})
 	}
 	items = append(items,
+		jlxMenuItem{label: "Move", icon: "grid", act: func(*Config) { jlxAdjustBegin(w, false) }},
+		jlxMenuItem{label: "Resize", icon: "fullscreen", act: func(*Config) { jlxAdjustBegin(w, true) }},
 		jlxMenuItem{label: "Minimize", icon: "minus", act: func(*Config) { jlxWinMinimize(w) }},
 		jlxMenuItem{label: "Snap left", icon: "back", act: func(*Config) { jlxWinSetPlace(w, jlxPlaceLeft) }},
 		jlxMenuItem{label: "Snap right", icon: "forward", act: func(*Config) { jlxWinSetPlace(w, jlxPlaceRight) }},
@@ -636,26 +718,62 @@ func jlxWinMenu(w *jlxWindow, x, y int32) {
 }
 
 func jlxDrawMenu(r *sdl.Renderer, config *Config, L jlxPalette) {
+	m := jlxM()
 	jlxAddHit("menu:bg", sdl.Rect{X: 0, Y: 0, W: screenWidth, H: screenHeight}, false, func(*Config) {
 		jlx.menu.open = false
 	})
-	const rowH, width = 36, 264
-	height := int32(46 + len(jlx.menu.items)*rowH + 8)
-	x := jlxClamp(jlx.menu.x, 8, screenWidth-width-8)
-	y := jlxClamp(jlx.menu.y, 8, screenHeight-height-8)
-	card := sdl.Rect{X: x, Y: y, W: width, H: height}
-	jlxPanel(r, sdl.Rect{X: x + 4, Y: y + 6, W: width, H: height}, 14, sdl.Color{R: 0, G: 0, B: 0, A: 110}, sdl.Color{})
-	jlxPanel(r, card, 14, L.surface, L.border)
-	jlxAddHit("menu:card", card, false, nil)
-	jlxTextRaw(r, config, "label", jlxTruncateRaw(config, "label", jlx.menu.title, width-32), L.muted, x+16, y+12)
-	for i, item := range jlx.menu.items {
-		id := fmt.Sprintf("menu:%d", i)
-		rect := sdl.Rect{X: x + 8, Y: y + 42 + int32(i)*rowH, W: width - 16, H: rowH - 4}
-		if jlx.focusID == id {
-			jlxPanel(r, rect, 8, L.raised, L.accent)
+	rowH := m.menuRowH
+	headH := m.lineH[jlxRoleLabel] + 2*m.pad
+	// As wide as its longest row needs, as tall as the screen allows: a row
+	// that does not fit is left out rather than drawn off the panel.
+	width := jlxS(264)
+	for _, item := range jlx.menu.items {
+		var tw int32
+		if item.raw {
+			tw = jlxTextWidthRaw(config, "body", item.label)
+		} else {
+			tw = jlxTextWidth(config, "body", item.label)
 		}
-		iconDraw(r, item.icon, sdl.Rect{X: rect.X + 8, Y: rect.Y + (rect.H-18)/2, W: 18, H: 18}, L.muted)
-		jlxText(r, config, "body", jlxTruncate(config, "body", item.label, rect.W-48), L.ink, rect.X+36, rect.Y+(rect.H-jlxLineH(config, "body"))/2)
+		if need := tw + m.icon + m.gap + 4*m.pad; need > width {
+			width = need
+		}
+	}
+	if width > screenWidth-2*m.pad {
+		width = screenWidth - 2*m.pad
+	}
+	count := len(jlx.menu.items)
+	if fit := int((screenHeight - 2*m.pad - headH - m.pad) / rowH); count > fit {
+		count = fit
+	}
+	height := headH + int32(count)*rowH + m.pad
+	// Inside the work area where it fits there, so a menu opened at the
+	// bottom of a window does not lie over the shelf.
+	bounds := sdl.Rect{X: 0, Y: 0, W: screenWidth, H: screenHeight}
+	if area := jlxWorkArea(); width+2*m.pad <= area.W && height+2*m.pad <= area.H {
+		bounds = area
+	}
+	x := jlxClamp(jlx.menu.x, bounds.X+m.pad, bounds.X+bounds.W-width-m.pad)
+	y := jlxClamp(jlx.menu.y, bounds.Y+m.pad, bounds.Y+bounds.H-height-m.pad)
+	card := sdl.Rect{X: x, Y: y, W: width, H: height}
+	jlxPanel(r, sdl.Rect{X: x + jlxS(4), Y: y + jlxS(6), W: width, H: height}, jlxS(14), sdl.Color{R: 0, G: 0, B: 0, A: 110}, sdl.Color{})
+	jlxPanel(r, card, jlxS(14), L.surface, L.border)
+	jlxAddHit("menu:card", card, false, nil)
+	jlxTextRaw(r, config, "label", jlxTruncateRaw(config, "label", jlx.menu.title, width-4*m.pad), L.muted, x+2*m.pad, y+m.pad)
+	for i := 0; i < count; i++ {
+		item := jlx.menu.items[i]
+		id := fmt.Sprintf("menu:%d", i)
+		rect := sdl.Rect{X: x + m.pad, Y: y + headH + int32(i)*rowH, W: width - 2*m.pad, H: rowH - jlxS(4)}
+		if jlx.focusID == id {
+			jlxPanel(r, rect, jlxS(8), L.raised, L.accent)
+		}
+		iconDraw(r, item.icon, sdl.Rect{X: rect.X + m.pad, Y: rect.Y + (rect.H-m.icon)/2, W: m.icon, H: m.icon}, L.muted)
+		textX := rect.X + m.pad + m.icon + m.gap
+		room := rect.X + rect.W - m.pad - textX
+		if item.raw {
+			jlxTextRaw(r, config, "body", jlxTruncateRaw(config, "body", item.label, room), L.ink, textX, jlxMidY(rect.Y, rect.H, "body"))
+		} else {
+			jlxText(r, config, "body", jlxTruncate(config, "body", item.label, room), L.ink, textX, jlxMidY(rect.Y, rect.H, "body"))
+		}
 		act := item.act
 		jlxAddHit(id, rect, true, func(c *Config) {
 			jlx.menu.open = false
@@ -669,10 +787,18 @@ func jlxDrawMenu(r *sdl.Renderer, config *Config, L jlxPalette) {
 // ── Drawing ──────────────────────────────────────────────────────────────
 
 // jlxDrawWindows paints the stack bottom first, so a hit added later is the
-// one on top, and then the outline of where a moved window would snap.
+// one on top, and then the outline of where a moved window would snap. A
+// window wholly under a maximized one is not painted at all.
 func jlxDrawWindows(r *sdl.Renderer, config *Config, L jlxPalette) {
-	for _, w := range jlx.wins {
-		if !w.minimized {
+	first := 0
+	for i := len(jlx.wins) - 1; i >= 0; i-- {
+		if w := jlx.wins[i]; !w.minimized && w.place == jlxPlaceMax {
+			first = i
+			break
+		}
+	}
+	for i := first; i < len(jlx.wins); i++ {
+		if w := jlx.wins[i]; !w.minimized {
 			jlxDrawWindow(r, config, L, w)
 		}
 	}
@@ -690,14 +816,31 @@ func jlxDrawWindows(r *sdl.Renderer, config *Config, L jlxPalette) {
 		sdl.Color{R: L.accent.R, G: L.accent.G, B: L.accent.B, A: 46}, L.accent)
 }
 
+// jlxWinCovered reports whether a window is wholly behind a maximized one:
+// nothing it draws can be seen.
+func jlxWinCovered(w *jlxWindow) bool {
+	seen := false
+	for _, other := range jlx.wins {
+		if other == w {
+			seen = true
+			continue
+		}
+		if seen && !other.minimized && other.place == jlxPlaceMax {
+			return true
+		}
+	}
+	return false
+}
+
 func jlxDrawWindow(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow) {
+	m := jlxM()
 	frame := jlxWinFrame(w)
 	active := jlx.activeWin == w.id
-	radius := int32(10)
+	radius := m.radius
 	if w.place != jlxPlaceNormal {
 		radius = 0
 	} else {
-		jlxPanel(r, sdl.Rect{X: frame.X + 4, Y: frame.Y + 6, W: frame.W, H: frame.H}, radius, sdl.Color{R: 0, G: 0, B: 0, A: 90}, sdl.Color{})
+		jlxPanel(r, sdl.Rect{X: frame.X + jlxS(4), Y: frame.Y + jlxS(6), W: frame.W, H: frame.H}, radius, sdl.Color{R: 0, G: 0, B: 0, A: 90}, sdl.Color{})
 	}
 	fill := L.surface
 	fill.A = 255
@@ -708,22 +851,34 @@ func jlxDrawWindow(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow) 
 	jlxPanel(r, frame, radius, fill, border)
 	jlxAddHit(jlxWinID(w, "frame"), frame, false, nil)
 
-	bar := sdl.Rect{X: frame.X + jlxWinBorder, Y: frame.Y + jlxWinBorder, W: frame.W - 2*jlxWinBorder, H: jlxTitleH - jlxWinBorder}
+	bar := sdl.Rect{X: frame.X + m.border, Y: frame.Y + m.border, W: frame.W - 2*m.border, H: m.titleH - m.border}
 	barFill := L.surface2
 	if active {
 		barFill = L.raised
 	}
 	if radius > 0 {
-		fillRoundedRect(r, bar.X, bar.Y, bar.W, bar.H, radius-jlxWinBorder, barFill)
+		fillRoundedRect(r, bar.X, bar.Y, bar.W, bar.H, radius-m.border, barFill)
 		jlxSetColor(r, barFill)
 		_ = r.FillRect(&sdl.Rect{X: bar.X, Y: bar.Y + bar.H/2, W: bar.W, H: bar.H - bar.H/2})
 	} else {
 		jlxSetColor(r, barFill)
 		_ = r.FillRect(&bar)
 	}
+	// The window in front wears Juka's two-colour rule along its title bar:
+	// the same line as the shelf, so focus is the brand, not a second accent.
+	if active {
+		inset := jlxS(12)
+		if w.place != jlxPlaceNormal {
+			inset = 0
+		}
+		if bar.W > 2*inset {
+			jlxBrandRule(r, sdl.Rect{X: bar.X + inset, Y: bar.Y, W: bar.W - 2*inset, H: jlxS(3)}, L)
+		}
+	}
 	jlxAddHit(jlxWinID(w, "title"), bar, false, nil)
 
 	body := jlxWinBody(frame)
+	w.note = ""
 	if body.W > 0 && body.H > 0 {
 		_ = r.SetClipRect(&body)
 		jlx.clip, jlx.clipOn = body, true
@@ -738,15 +893,16 @@ func jlxDrawWindow(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow) 
 	if active {
 		ink = L.ink
 	}
-	bx := bar.X + bar.W - 2
+	bx := bar.X + bar.W
+	glyph := m.icon * 9 / 10
 	button := func(name, icon string, act func(*Config)) {
-		bx -= 36
-		rect := sdl.Rect{X: bx, Y: bar.Y + 3, W: 34, H: bar.H - 6}
+		bx -= m.titleBtn
+		rect := sdl.Rect{X: bx + 1, Y: bar.Y + jlxS(3), W: m.titleBtn - 2, H: bar.H - jlxS(6)}
 		id := jlxWinID(w, name)
 		if jlx.focusID == id {
-			jlxPanel(r, rect, 7, fill, L.accent)
+			jlxPanel(r, rect, jlxS(7), fill, L.accent)
 		}
-		iconDraw(r, icon, sdl.Rect{X: rect.X + 9, Y: rect.Y + (rect.H-16)/2, W: 16, H: 16}, ink)
+		iconDraw(r, icon, sdl.Rect{X: rect.X + (rect.W-glyph)/2, Y: rect.Y + (rect.H-glyph)/2, W: glyph, H: glyph}, ink)
 		jlxAddHit(id, rect, true, act)
 	}
 	button("close", "close", func(c *Config) { jlxWinClose(w, c) })
@@ -759,15 +915,26 @@ func jlxDrawWindow(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow) 
 	if w.kind == jlxWinView {
 		button("full", "tv", func(c *Config) { jlxViewFullScreen(c) })
 	}
-	iconDraw(r, w.icon, sdl.Rect{X: bar.X + 10, Y: bar.Y + (bar.H-18)/2, W: 18, H: 18}, ink)
-	title := jlxTruncateRaw(config, "label", w.title, bx-bar.X-48)
-	jlxTextRaw(r, config, "label", title, ink, bar.X+36, bar.Y+(bar.H-jlxLineH(config, "label"))/2)
+	iconDraw(r, w.icon, sdl.Rect{X: bar.X + m.pad, Y: bar.Y + (bar.H-m.icon)/2, W: m.icon, H: m.icon}, ink)
+	titleX := bar.X + m.pad + m.icon + m.gap
+	room := bx - m.gap - titleX
+	// The app's note sits at the right end of the bar, before the buttons;
+	// the title keeps at least half of the room.
+	if note := w.note; note != "" && room > jlxS(160) {
+		note = jlxTruncateRaw(config, "caption", note, room/2)
+		nw := jlxTextWidthRaw(config, "caption", note)
+		jlxTextRaw(r, config, "caption", note, L.muted, bx-m.gap-nw, jlxMidY(bar.Y, bar.H, "caption"))
+		room -= nw + 2*m.gap
+	}
+	title := jlxTruncateRaw(config, "label", w.title, room)
+	jlxTextRaw(r, config, "label", title, ink, titleX, jlxMidY(bar.Y, bar.H, "label"))
 
 	if w.place == jlxPlaceNormal {
-		grip := sdl.Rect{X: frame.X + frame.W - jlxGripSize, Y: frame.Y + frame.H - jlxGripSize, W: jlxGripSize, H: jlxGripSize}
+		grip := sdl.Rect{X: frame.X + frame.W - m.grip, Y: frame.Y + frame.H - m.grip, W: m.grip, H: m.grip}
 		jlxSetColor(r, L.muted)
 		for i := int32(0); i < 3; i++ {
-			_ = r.DrawLine(grip.X+6+i*4, grip.Y+grip.H-5, grip.X+grip.W-5, grip.Y+6+i*4)
+			off := (m.grip - 8) * (i + 1) / 4
+			_ = r.DrawLine(grip.X+off, grip.Y+grip.H-5, grip.X+grip.W-5, grip.Y+off)
 		}
 		jlxAddHit(jlxWinID(w, "grip"), grip, false, nil)
 	}
@@ -793,6 +960,10 @@ func jlxDrawWinContent(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWind
 		jlxDrawTasks(r, config, L, w, body)
 	case jlxWinView:
 		jlxDrawView(r, config, L, w, body)
+	case jlxWinLibrary:
+		jlxDrawLibrary(r, config, L, w, body)
+	case jlxWinThemes:
+		jlxDrawThemes(r, config, L, w, body)
 	}
 }
 
@@ -811,12 +982,18 @@ func jlxWinKey(w *jlxWindow, e *sdl.KeyboardEvent, config *Config) bool {
 		return jlxFilesKey(w, e, config)
 	case jlxWinCalc:
 		return jlxCalcKey(w, e)
-	case jlxWinSettings, jlxWinStore, jlxWinTasks:
+	case jlxWinLibrary:
+		return jlxLibraryKey(w, e, config)
+	case jlxWinSettings, jlxWinStore, jlxWinTasks, jlxWinThemes:
 		switch e.Keysym.Sym {
 		case sdl.K_UP:
 			return jlxListStep(w, -1)
 		case sdl.K_DOWN:
 			return jlxListStep(w, 1)
+		case sdl.K_PAGEUP:
+			return jlxListPage(w, -1)
+		case sdl.K_PAGEDOWN:
+			return jlxListPage(w, 1)
 		}
 	}
 	return false
@@ -824,12 +1001,14 @@ func jlxWinKey(w *jlxWindow, e *sdl.KeyboardEvent, config *Config) bool {
 
 // jlxWinPad gives a pad button to the focused window, for the few that mean
 // something inside one: the D-pad on a list scrolls it, on text moves the
-// caret.
+// caret, in a terminal's output scrolls back.
 func jlxWinPad(w *jlxWindow, button uint8, config *Config) bool {
 	switch w.kind {
 	case jlxWinEdit:
 		return jlxEditPad(w, button)
-	case jlxWinFiles, jlxWinSettings, jlxWinStore, jlxWinTasks:
+	case jlxWinTerm:
+		return jlxTermPad(w, button)
+	case jlxWinFiles, jlxWinSettings, jlxWinStore, jlxWinTasks, jlxWinLibrary, jlxWinThemes:
 		switch button {
 		case sdl.CONTROLLER_BUTTON_DPAD_UP:
 			return jlxListStep(w, -1)
@@ -838,6 +1017,24 @@ func jlxWinPad(w *jlxWindow, button uint8, config *Config) bool {
 		}
 	}
 	return false
+}
+
+// jlxWinPage scrolls a window by a page: L2 and R2 with no pointer on screen,
+// the job a right stick does where there is one. dir is -1 for up.
+func jlxWinPage(w *jlxWindow, dir int) {
+	switch w.kind {
+	case jlxWinTerm:
+		jlxTermScroll(w.term, -dir*jlxTermPageRows(w.term))
+	case jlxWinEdit:
+		page := w.edit.shown - 1
+		if page < 1 {
+			page = 1
+		}
+		jlxEditMove(w, 0, dir*page)
+	case jlxWinFiles, jlxWinSettings, jlxWinStore, jlxWinTasks, jlxWinLibrary, jlxWinThemes:
+		jlxListPage(w, dir)
+	}
+	frameMarkDirty()
 }
 
 // jlxWinText types into the focused window.
@@ -849,6 +1046,8 @@ func jlxWinText(w *jlxWindow, text string) {
 		jlxEditInsert(w, text)
 	case jlxWinCalc:
 		jlxCalcText(w, text)
+	case jlxWinLibrary:
+		jlxLibraryText(w, text)
 	}
 	frameMarkDirty()
 }
@@ -861,6 +1060,8 @@ func jlxWinBackspace(w *jlxWindow) {
 		jlxEditBackspace(w)
 	case jlxWinCalc:
 		jlxCalcPress(w.calc, "Del")
+	case jlxWinLibrary:
+		jlxLibraryBackspace(w)
 	}
 	frameMarkDirty()
 }
@@ -874,6 +1075,8 @@ func jlxWinEnter(w *jlxWindow, config *Config) {
 		jlxEditNewline(w)
 	case jlxWinCalc:
 		jlxCalcPress(w.calc, "=")
+	case jlxWinLibrary:
+		jlxLibraryEnter(w, config)
 	}
 	frameMarkDirty()
 }
@@ -888,20 +1091,19 @@ func jlxWinTyping(w *jlxWindow) string {
 		return jlxEditLineText(w)
 	case jlxWinCalc:
 		return w.calc.display
+	case jlxWinLibrary:
+		if w.library != nil {
+			return w.library.query
+		}
 	}
 	return ""
-}
-
-// jlxWinTakesText reports whether the window has somewhere for typed text.
-func jlxWinTakesText(w *jlxWindow) bool {
-	return w.kind == jlxWinTerm || w.kind == jlxWinEdit || w.kind == jlxWinCalc
 }
 
 // jlxWinScroll scrolls a window's content by rows (positive is down).
 func jlxWinScroll(w *jlxWindow, rows int32) {
 	switch w.kind {
 	case jlxWinTerm:
-		w.term.scroll -= int(rows)
+		jlxTermScroll(w.term, -int(rows))
 	case jlxWinEdit:
 		w.edit.top += int(rows)
 	default:
@@ -913,8 +1115,17 @@ func jlxWinScroll(w *jlxWindow, rows int32) {
 // jlxWinBack is B (or a right click) inside a window. It reports whether the
 // window had somewhere to go back to; B never closes a window by itself.
 func jlxWinBack(w *jlxWindow, config *Config) bool {
-	if w.kind == jlxWinFiles {
+	switch w.kind {
+	case jlxWinFiles:
 		return jlxFilesUp(w)
+	case jlxWinTerm:
+		// From the scrollback, back to the line being typed.
+		if jlxHitName(jlx.focusID) == "out" {
+			w.term.scroll = 0
+			jlx.focusID = jlxWinID(w, "in")
+			frameMarkDirty()
+			return true
+		}
 	}
 	return false
 }
@@ -936,16 +1147,49 @@ func jlxListStep(w *jlxWindow, delta int) bool {
 	if next < 0 || next >= jlxListCount(w) {
 		return false
 	}
-	if next < int(w.scroll) {
-		w.scroll = int32(next)
+	jlxListFocus(w, next)
+	return true
+}
+
+// jlxListFocus puts the focus on a row and scrolls it into view.
+func jlxListFocus(w *jlxWindow, row int) {
+	if row < int(w.scroll) {
+		w.scroll = int32(row)
 	}
-	if w.rows > 0 && next >= int(w.scroll)+w.rows {
-		w.scroll = int32(next - w.rows + 1)
+	if w.rows > 0 && row >= int(w.scroll)+w.rows {
+		w.scroll = int32(row - w.rows + 1)
 	}
-	jlx.focusID = prefix + strconv.Itoa(next)
+	jlx.focusID = jlxWinID(w, "row:"+strconv.Itoa(row))
 	jlx.navFocus = true
 	PlayNavSound()
 	frameMarkDirty()
+}
+
+// jlxListPage moves the focus a page of rows, stopping at the list's ends.
+// With the focus elsewhere in the window (a toolbar) it lands on the list.
+func jlxListPage(w *jlxWindow, dir int) bool {
+	count := jlxListCount(w)
+	if count == 0 {
+		return false
+	}
+	page := w.rows - 1
+	if page < 1 {
+		page = 1
+	}
+	row := int(w.scroll)
+	prefix := jlxWinID(w, "row:")
+	if strings.HasPrefix(jlx.focusID, prefix) {
+		if idx, err := strconv.Atoi(strings.TrimPrefix(jlx.focusID, prefix)); err == nil {
+			row = idx + dir*page
+		}
+	}
+	if row < 0 {
+		row = 0
+	}
+	if row >= count {
+		row = count - 1
+	}
+	jlxListFocus(w, row)
 	return true
 }
 
@@ -962,6 +1206,12 @@ func jlxListCount(w *jlxWindow) int {
 		return len(jlx.store)
 	case jlxWinTasks:
 		return len(jlxTaskRows())
+	case jlxWinLibrary:
+		if w.library != nil {
+			return len(jlxLibraryRows(w, appConfig))
+		}
+	case jlxWinThemes:
+		return len(jlxThemeOrder)
 	}
 	return 0
 }

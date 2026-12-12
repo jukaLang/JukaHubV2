@@ -5,12 +5,61 @@ open in windows, several at a time. It is a full-screen overlay, not a JukaHub
 scene: while it is up, setup, sign-in, the desktop and its windows own the
 pad, keyboard and pointer. Open it from **Start → Tools → JukaLinux**.
 
+Its look is JukaHub's own: the navy backdrop with a cyan bloom upper left and
+the logo's violet lower right, cyan focus, and the two colours running together
+as the rule on the shelf, an active window's title bar and the cards. The Start
+button and the setup rail carry the JukaHub logo, and the terminal is the
+logo's navy with cyan-white output. Dark is the default; **F2** flips quickly
+between dark and light, and Settings → Theme, the **Themes** app or Start's
+**Theme** button opens the full picker: Dark, Light, Midnight, OLED, Sunset
+and High Contrast, each shown as a miniature of its own palette and applied
+the moment it is pressed.
+
+It is driven by a pad first. Every control is reached with the D-pad and
+pressed with **A**; nothing needs a stick, so a Brick and a Hammer can do
+everything a Smart Pro can. A stick or a mouse adds a pointer, and a keyboard
+its usual shortcuts.
+
 After the first setup, **Start JukaLinux at boot** is on. The next JukaHub
 start opens JukaLinux's account picker first, even when the device has one
 account; choose **Use JukaHub instead** on the sign-in screen to get JukaHub
 back and stop that auto-start. Turn it on again from the JukaLinux Start menu
 or **Settings → Start JukaLinux at boot**. JukaLinux stays available from
 Start → Tools even when auto-start is off.
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| D-pad | Move the focus: inside the focused window, or on the desktop and shelf. Held, it repeats. |
+| A | Press the focused control |
+| B | Back: close a menu, leave the keyboard, go up a folder in Files. It never closes a window. |
+| X | The menu of what has the focus: a window's, an icon's, the shelf's. In Start, the menu of the highlighted app or window. |
+| Y | Maximize or restore the focused window; with none focused, open Settings |
+| L1 / R1 | The window switcher. With nothing open they turn the shelf's belt; in Start they turn its pages. |
+| L2 / R2 | Page up / down in what the focused window shows: a terminal's output, a list, the editor. With the pointer on screen they are its left and right button instead. |
+| Menu | Start, everywhere, including over the JukaHub window. While the desktop is up, Menu is not the voice orb's button. |
+| Start | Also opens Start (not while the JukaHub window has the focus). On the keyboard it is Enter. |
+| Left stick | Brings the pointer out and moves it |
+| Right stick | Scrolls the window under the pointer, or the focused one; turns Start's pages |
+| Mouse | Point, click, right-click for menus, wheel to scroll, drag title bars and corners |
+| Keyboard | Text into the focused window, arrows/Tab to move, Enter to press, Esc to go back |
+| Super | Start; with an arrow or D: window shortcuts (below) |
+| Ctrl+Alt+T | A new terminal |
+| F2 | Quick switch dark/light |
+
+The buttons are the ones Settings → Accessibility gives you: a remapped
+button does on the desktop what it does everywhere else in JukaHub, and a
+button that is switched off stays off. Menu is the exception: it is read from
+the button itself, because it is the one way out of the JukaHub window.
+
+**The pointer** is drawn only while something moves it. Push the left stick,
+or move a mouse, and it appears; press the D-pad, or leave it alone for ten
+seconds, and it goes. A handheld without sticks never shows one. A stick that
+drifts does not bring it out.
+
+**The hints** on screen name the controls the device has. A Brick's legend
+does not mention a stick; someone typing on a keyboard is shown keys.
 
 ## Windows
 
@@ -19,28 +68,83 @@ maximize and close. Several windows are open at once and keep working behind
 each other: a terminal's command goes on printing, the JukaHub window goes on
 playing. Up to twelve can be open.
 
+On a handheld's own screen a new window opens **maximized**: a five-inch panel
+has room for one thing at a time, and the switcher moves between them. In a PC
+window and on a TV new windows float, as before. **Settings → New windows**
+chooses for you: Auto, Maximized or Floating. A maximized window still has a
+size of its own: **Restore size** in its menu (or **Y**) gives it back.
+
 | To do this | Pad | Mouse | Keyboard |
 | --- | --- | --- | --- |
-| Give a window the focus | Point at it, **L2** | Click it | **Alt+Tab** |
-| Next / previous window | **R1** / **L1** | Click its shelf icon | **Alt+Tab** / **Shift+Alt+Tab** |
-| Move a window | Hold **L2** on its title bar, move the left stick | Drag the title bar | — |
-| Resize | Hold **L2** on the lower right corner | Drag the corner | — |
-| Maximize / restore | **Y**, or **L2** twice on the title bar | Double-click the title bar | **Super+Up** / **Super+Down** |
-| Snap to a half | Drop it on the left or right edge | Same | **Super+Left** / **Super+Right** |
-| Minimize | The **–** button, or its shelf icon | Same | **Super+Down** |
-| Close | The **×** button | Same | **Alt+F4** |
+| Switch windows | **L1** / **R1**, then **A** | Click the window or its shelf icon | **Alt+Tab** / **Shift+Alt+Tab** |
 | Window menu | **X** | Right-click the title bar | — |
-| Show the desktop | Start → **Show desktop** | Same | **Super+D** |
+| Move a window | Window menu → **Move**, D-pad, **A** | Drag the title bar | In Move: arrows, **Enter** |
+| Resize | Window menu → **Resize**, D-pad, **A** | Drag the lower right corner | In Resize: arrows, **Enter** |
+| Maximize / restore | **Y** | Double-click the title bar | **Super+Up** / **Super+Down** |
+| Snap to a half | Window menu → **Snap left** / **Snap right** | Drop it on the left or right edge | **Super+Left** / **Super+Right** |
+| Minimize | Window menu → **Minimize** | The **–** button, or its shelf icon | **Super+Down** |
+| Close | Window menu → **Close**, or **X** in the switcher | The **×** button | **Alt+F4** |
+| Show the desktop | The switcher's **Desktop** card, or Start → **Show desktop** | Same | **Super+D** |
 
-Dropping a window on the top edge maximizes it; an outline shows where it will
-land before you let go. Pulling a maximized or snapped window off its edge
-gives it its own size back. **B** never closes a window.
+**The window switcher.** L1 or R1 opens it: one large card per window, the one
+used last first, and a card for the desktop. L1/R1 and the D-pad move the
+highlight, **A** opens the card, **X** closes the highlighted window and stays
+for the next, **B** leaves everything as it was. R1 opens it on the window
+used before this one, so R1 then A flips between two windows. A card says when
+its window is running a command or has unsaved changes.
+
+**Move and Resize.** Both are in the window menu. The window gets an outline
+and a strip that says what the buttons do; the D-pad moves it (or its lower
+right corner) a step at a time, **A** keeps the result, **B** puts it back. A
+maximized window first takes a size it can be moved in. A window never gets
+smaller than its app allows, and never leaves the screen.
+
+With a pointer, dropping a window on the top edge maximizes it and an outline
+shows where it will land; pulling a maximized or snapped window off its edge
+gives it its own size back.
 
 The shelf shows what is open. An app with a window has a mark under its icon,
 a longer one while its window is in front. Pressing the icon brings the window
 forward, or minimizes it when it is already in front. The Start menu lists the
-open windows under the app grid, so a pad can reach any of them: **Menu**,
-then **Down**.
+open windows under the app grid.
+
+**All apps** sits at the right of the Start menu's Apps heading, with the apps
+icon. It opens the All apps window: one searchable list of every app the
+desktop knows — its own windows, the `.jlx` apps the Store installed, JukaHub's
+screens, and the programs JukaHub's app scanner found on the device. Type in
+the field to narrow the list, **A** on a row opens that app, **Enter** opens the
+first match, and **Refresh** scans again. A program found on the device starts
+detached and is listed in Tasks. The window is one per desktop: pressing the
+entry again brings it forward.
+
+## Typing
+
+**A** on a text field opens the on-screen keyboard. In a window it docks at
+the bottom of the screen and the window ends above it, so the line being typed
+stays in view. During setup and sign-in the screen shows the field and the
+keyboard and nothing else.
+
+| Button | On the keyboard |
+| --- | --- |
+| D-pad | Move over the keys; every edge wraps round to the other side. Held, it repeats. |
+| A | Press the key |
+| X | Backspace; held, it goes on deleting |
+| Y | Space |
+| Start | Enter: run the line, start a new line, go to the next field |
+| L1 | Shift |
+| R1 | Letters / symbols |
+| L2 | In a terminal: Tab, which completes the path |
+| B | Put the keyboard away |
+
+These are the same buttons as on JukaHub's own keyboard. A terminal's keyboard
+has a row of its own on top: **Tab**, the history (**↑ ↓**), and `~ / - . |
+_`, one press each; while a command runs the last key is **Stop**. Setup's
+email field has `@jukalang.com` as one key. A keyboard plugged into the device
+types into the same field whether the on-screen one is open or not.
+
+Keys, rows, buttons and bars are sized from the panel and from JukaHub's text
+size (Settings → Accessibility → Text size), so a key is never smaller than
+its label and a Brick's controls are the same physical size as a Smart Pro's.
 
 ## Apps
 
@@ -48,13 +152,37 @@ then **Down**.
 | --- | --- |
 | **Files** | A folder browser. Opens text files in the Text Editor and starts `.jlx` apps. **Terminal here** opens a terminal in the folder shown. Each Files window is its own. |
 | **Terminal** | Runs commands through the system shell (`sh`, or `cmd.exe` on Windows) and shows their output as it arrives. One command per window; open more terminals to run more at once. |
-| **Text Editor** | A plain text editor with a caret, line numbers and **Ctrl+S**. Files up to 512 KB. |
+| **Text Editor** | A plain text editor with a caret, line numbers and Save. Files up to 512 KB. |
 | **Calculator** | Four operations, percent, sign. Types from the keyboard too. |
 | **Tasks** | Every open window, every command running in a terminal and every program started from the desktop, each with a button to close or stop it. |
 | **Store** | Installs local `.jlx` apps (below). |
-| **Settings** | Theme, shelf edge, boot, account, lock. |
+| **Settings** | Theme, how new windows open, shelf edge, boot, account, lock. **About** shows what the desktop cost the last time it was left alone for a minute. |
+| **Themes** | The look of the desktop, its shelf and every window. Six palettes, each with a live miniature; **A** applies one at once. |
 | **Camera** | Lists camera devices. Live preview is not connected. |
+| **All apps** | Every app the desktop knows, in one searchable list; opened from the Start menu's **All apps** entry. Each row says where the app comes from (This device, Installed, JukaHub, Built-in). **Refresh** scans again. |
 | **Browser**, **Notes**, **Music**, **Games**, **JukaHub** | JukaHub's own screens, in the JukaHub window. |
+
+### Themes
+
+The **Themes** window lists the six looks with a miniature of each: its
+backdrop, a window's raised surface and the accent rule that runs through the
+shelf and title bars. **A** applies the theme to the whole desktop at once,
+and the choice is saved on the signed-in account; the window stays open so
+the next look can be tried straight away.
+
+| Theme | What it changes |
+| --- | --- |
+| **Dark** | The default: JukaHub's navy, cyan focus and violet bloom. |
+| **Light** | Cool daylight paper, with a deeper cyan and the same violet. |
+| **Midnight** | A deeper blue-violet night, quieter in a dim room. |
+| **OLED** | True black for an OLED panel; the focus stays bright cyan. |
+| **Sunset** | Warm plum and coral, a softer dark for a lamp-lit room. |
+| **High Contrast** | Pure black and white with a yellow focus, for the sharpest edge and easier reading. Its wallpaper drops the blooms and diagonals. |
+
+**F2** keeps the quick dark/light flip for a keyboard. Setup's **Look** step
+shows the same miniature and walks all six with **Next theme**. Every theme
+keeps the same layout, controls and text sizes; only the colours change, so a
+theme can be changed while windows are open.
 
 ### The JukaHub window
 
@@ -62,23 +190,41 @@ JukaHub shows one screen at a time, so all of its screens share one window.
 The window shows JukaHub live, scaled to fit. While it has the focus, the
 D-pad, the buttons, keys and typing go to JukaHub exactly as they do full
 screen; a click inside the picture lands on what is drawn there. **Menu**
-still opens JukaLinux's Start menu, and the pointer (left stick, L2, R2) stays
-the desktop's, which is how you leave the window with a pad. Music and
-downloads keep running whatever the window shows. The **full screen** button
-in its title bar hides the desktop and gives JukaHub the whole panel;
-Start → Tools → JukaLinux brings the desktop back with its windows as they
-were.
+still opens JukaLinux's Start menu, which is how you leave the window with a
+pad. Music and downloads keep running whatever the window shows. The **full
+screen** button in its title bar (and **Full screen** in its menu) hides the
+desktop and gives JukaHub the whole panel; Start → Tools → JukaLinux brings
+the desktop back with its windows as they were.
 
 ### Terminal
 
 The terminal is a line terminal: type a command, press Enter, read the output.
-`cd`, `pwd`, `clear` and `exit` are its own; everything else goes to the
-shell. **Ctrl+C** or **Stop** ends the running command, **Up**/**Down** walk
-the history, **PgUp**/**PgDn** or the right stick scroll back. A command keeps
-running while its window is behind another, minimized, or while JukaLinux
-itself is hidden; closing the window stops it, and so does quitting JukaHub.
-A program that needs a real tty (`vi`, `top`) belongs in JukaHub's own
-Terminal.
+`cd`, `pwd`, `clear`, `help` and `exit` are its own; everything else goes to
+the shell. A command keeps running while its window is behind another,
+minimized, or while JukaLinux itself is hidden; closing the window stops it,
+and so does quitting JukaHub. A program that needs a real tty (`vi`, `top`)
+belongs in JukaHub's own Terminal.
+
+| To do this | Pad | Keyboard |
+| --- | --- | --- |
+| Type a command | **A** on the line, then the keyboard | Just type |
+| Run it | **Start** while the keyboard is up, or the **Run** button | **Enter** |
+| Stop it | The **Stop** button beside the line, the window menu, or the keyboard's **Stop** key | **Ctrl+C** |
+| An earlier command | **History** beside the line (the last ten, newest first), or the keyboard's **↑ ↓** | **Up** / **Down** |
+| Finish a path | The keyboard's **Tab** key, or **L2** | **Tab** |
+| Read back | **Up** from the line walks into the output: Up/Down scroll a line, Left/Right a page, **B** comes back. **L2** / **R2** page from anywhere. | **PgUp** / **PgDn** |
+| Clear | **Clear** beside the line | **Ctrl+L** |
+
+Picking a command from History puts it on the line to be changed or run; the
+pick does not run it. Tab finishes the word being typed as a path: one match
+is completed (a folder keeps its `/` for the next Tab), several are completed
+as far as they agree, and when that adds nothing they are listed in the
+output. A space in a name is written `\ `. The first word of a line also
+completes to the terminal's own commands. Paths are completed as written with
+`/`, on Windows too.
+
+Output is drawn at most ten times a second however fast it arrives, and not at
+all while its window is minimized or behind a maximized one; nothing is lost.
 
 Enter always runs the line (in the editor: starts a new line), wherever the
 pointer happens to be resting. It presses a button instead only when the focus
@@ -94,53 +240,85 @@ folder with more than 3 000 entries shows the first 3 000 and says so.
 A new document is saved to `Documents` as `note-<date>-<time>.txt`, or into
 the folder Files was showing when **New file** made it. Saving writes beside
 the file and renames, and keeps the file's line endings and permissions.
-Closing an editor with unsaved text asks once; closing again discards it.
-Saving through a link writes the file the link points at. A file that is not
-UTF-8 text is not opened, because saving it would damage it. A very long line
-is drawn as a window of 320 characters around the caret.
+**Save** is a button, a row of the window menu and **Ctrl+S**. Closing an
+editor with unsaved text asks once; closing again discards it. Saving through
+a link writes the file the link points at. A file that is not UTF-8 text is
+not opened, because saving it would damage it. A very long line is drawn as a
+window of 320 characters around the caret.
 
-## Controls
+## Picking up where you left off
 
-| Input | Action |
-| --- | --- |
-| Left stick | Move the pointer |
-| L2 | Left click; hold to drag |
-| R2 | Right click: the menu of what is under the pointer |
-| Right stick | Scroll the window under the pointer; turn Start's pages |
-| D-pad | Move focus inside the focused window (or on the desktop and shelf) |
-| A | Press the focused control / the focused key |
-| B | Back inside a window (Files: up a folder), close a menu |
-| X | The menu of the focused window, icon or shelf |
-| Y | Maximize or restore the focused window |
-| L1 / R1 | Previous / next window; with none open, turn the shelf's belt |
-| Menu | Start, everywhere, including over the JukaHub window. While the desktop is up, Menu is not the voice orb's button. |
-| Start | Also opens Start (not while the JukaHub window has the focus) |
-| Keyboard | Text into the focused window, arrows/Tab to move, Enter to press, Esc to go back |
-| Super | Start; with an arrow, D: window shortcuts (table above) |
-| Ctrl+Alt+T | A new terminal |
-| F2 | Switch dark/light |
+A handheld is put down mid-thought, and its battery runs flat without asking.
+So what is open is kept:
 
-The on-screen keyboard opens with A on a text field. In a window it docks at
-the bottom of the screen, shows the text being typed (it may be covering the
-field), and has a symbols page (**#+=**) and **Enter**. Its **Done** key
-closes it; a physical keyboard types into the same field whether the
-on-screen one is open or not.
+- **Windows.** Which are open, where they sit and which had the focus, per
+  user. Files comes back in its folder; a terminal in its folder, with its
+  history and the line that was being typed; an editor with its file and its
+  caret.
+- **Unsaved text.** An editor's unsaved text is written to a draft two
+  seconds after typing stops, and every ten seconds while it does not. It
+  comes back as unsaved text over the same file. The file on the card is only
+  ever changed by **Save**; the status line says `changed, draft kept` once
+  the draft has it.
+- **Nothing is run again.** A restored terminal says so: `Restored after a
+  restart. Nothing was run again.` A command that was running when the device
+  went off is gone; its line is in the history.
+
+Everything is written when the desktop is closed, when another user signs in,
+when JukaHub quits, and when the battery gets low. Another user signing in
+finds their own windows, and yours are back when you sign in again.
+
+**Low battery.** When JukaHub's header would turn red (below 15 % unless you
+picked a level in Settings → Power & battery), the desktop says so once and
+writes everything down at once; at the "plug in now" level it does both again.
+
+**Sleep.** After a sleep, or after a game had the screen, nothing is held: a
+trigger, a drag or a repeating key that was down when the device went to sleep
+is let go, and the pointer is where it was.
 
 ## Shelf and desktop
 
 The shelf holds the Start button, the pinned apps, anything else that is open,
-and the clock. Right-click an icon (or **X** on it) for **Open** / **New
-window**, **Close**, and **Pin to the shelf** / **Unpin**. The pins are saved
-per device in `state.txt`. Left-click an empty part of the shelf (or its
-chevron) for **Bottom**, **Top**, **Left**, **Right**, **Hide taskbar** and
-**Taskbar settings**. A hidden shelf leaves a small tab on its edge; click it
-or press Menu to bring it back. Windows use the room the shelf leaves.
+and the tray: the Wi-Fi meter (on a handheld), the battery, the clock and the
+date, in the clock format and language JukaHub uses. The battery turns red
+when it is low and green on the charger.
+
+**X** on an icon (or a right-click) opens **Open** / **New window**,
+**Close**, and **Pin to the shelf** / **Unpin**. The pins are saved per device
+in `state.txt`. The shelf's own menu has **Bottom**, **Top**, **Left**,
+**Right**, **Hide taskbar** and **Taskbar settings**: **A** on its chevron,
+**X** on the chevron or the Start button, or a click on an empty part of it.
+A hidden shelf leaves a small tab on its edge; press the tab to bring the
+shelf back. Menu shows it for as long as Start is open. Windows use the room
+the shelf leaves.
 
 Up to eight icons sit side by side. More than that become a rotating belt:
 the centre icon is largest and the ones beside it step back, and it wraps.
 D-pad Left/Right turns the belt while a shelf icon has focus.
 
 Desktop icons fill columns from the top left. Everything is also in Start.
+Under a maximized window the desktop's icons are not drawn at all.
+
+## Battery and speed
+
+A desktop left alone is still. Its picture is drawn again only when something
+on it changes: a press, a line of output, a notice coming or going, the
+clock's minute. In between, JukaHub's still-frame gate (the one that keeps an
+idle Home cheap) puts the kept picture back on the panel once a second and
+lets the main loop sleep, whatever JukaHub screen is under the desktop. What
+keeps the frames coming is what moves by itself: a command printing or
+counting its seconds, a window being dragged, a held key, the Tasks and Camera
+lists, and JukaHub live in its window. A terminal that cannot be seen costs no
+frames. Whatever keeps an idle Home awake keeps the desktop awake too: music
+playing, a video, a screen being shared.
+
+JukaHub's own screen is not drawn under the desktop, which covers it. A window
+wholly behind a maximized one is not drawn either.
+
+**Settings → About** shows the last measurement: how many frames were put on
+the panel in a minute the desktop was left alone, how many of them had to be
+drawn, and on the handheld JukaHub's share of the CPU. The same line goes to
+the log as `desktop left alone: …`.
 
 ## Setup
 
@@ -153,32 +331,47 @@ Setup is a short wizard:
    address is checked only when the account is created.
 3. **Your name** — the name shown on the sign-in screen and in Start.
 4. **Sign-in** — choose one method:
-   - **PIN** — 4 to 8 digits
-   - **Pattern** — connect at least 4 dots
-   - **Button combo** — press at least 3 of A, B, X, Y, L1, R1; Start finishes
+   - **PIN** — 4 to 8 digits; **X** deletes the last one
+   - **Pattern** — connect at least 4 dots; **A** adds, **X** takes one back
+   - **Button combo** — press at least 3 of A, B, X, Y, L1, R1 while the
+     highlight is on the row of buttons; the D-pad leaves the row, and off it
+     the buttons are the buttons they always are
    - **Password** — at least 4 characters
    - **None** — no sign-in secret
-5. **Look** — dark by default. **F2** switches the preview to light.
+5. **Look** — dark by default. **Next theme** walks the six looks and the
+   miniature shows each one; the choice can be changed later in Themes.
+
+**Start** goes on from the PIN, the pattern and the combo.
 
 The account password and the sign-in secret are separate. The account password
 is stored as a salted hash and is not used to sign in. The windows on the
 desktop belong to the user who opened them: when someone else signs in, they
-are closed, and text an editor had not saved is kept as
-`Documents/unsaved-<date>-<time>.txt` in its owner's folder.
+are put away with their session and come back when their owner signs in again.
+Text an editor had not saved is kept in its draft; only if the draft cannot be
+written is it saved as `Documents/unsaved-<date>-<time>.txt` in its owner's
+folder instead.
 
 A ringing alarm, the startup lock, the screensaver and the dock take the whole
 panel over the desktop, as they do over any JukaHub screen; the desktop is
-back when they go.
+back when they go. JukaHub's own toasts (a finished download, a keyboard
+plugged in) are shown over the desktop.
 
 ## Where the data is
 
 Everything is under the app's data folder, in `jukalinux/`:
 
 - `data/jukalinux/state.txt` — setup state, current user, boot choice, shelf
-  edge, whether it is hidden, and the pinned apps.
+  edge, whether it is hidden, the pinned apps, and how new windows open
+  (`maximize=on` or `off`; absent for Auto).
 - `data/jukalinux/users.txt` — one JSON user record per line. Secrets are
   salted, iterated SHA-256 hashes; the file never carries a plaintext password,
   PIN, pattern or button combo.
+- `data/jukalinux/sessions/<user>.json` — that user's open windows. It is
+  written for JukaHub's own user only (0600) where the file system keeps
+  permissions; an SD card's FAT does not. A terminal's history can hold what
+  was typed into it.
+- `data/jukalinux/sessions/<user>/` — one draft per editor with unsaved text.
+  A draft goes when its text is saved or thrown away.
 - `data/jukalinux/apps.txt` — installed app files, one path per line.
 - `data/jukalinux/apps/` — installed app files.
 - `data/jukalinux/store/` — app files the Store offers.
@@ -186,7 +379,8 @@ Everything is under the app's data folder, in `jukalinux/`:
 - `data/jukalinux/sounds/` — reserved for the user's own boot sound.
 
 On the handheld the data folder is beside the JukaHub binary (`Apps/JukaHub/data`);
-on Windows it is the app's `%APPDATA%\JukaHub\data` folder.
+on Windows it is the app's `%APPDATA%\JukaHub\data` folder. JukaLinux is part
+of JukaHub: a folder on the SD card. It does not touch the firmware.
 
 ## `.jlx` apps and the Store
 
@@ -233,11 +427,57 @@ a program:
   from Files.
 - The Store is local in this build; it does not download from a catalogue.
 
+## For developers
+
+The desktop is `player/jukalinux*.go`:
+
+| File | What is in it |
+| --- | --- |
+| `jukalinux.go` | The shell's state, text and hit helpers, Start, the frame |
+| `jukalinux_metrics.go` | Every size, from the panel and the text size; what the device has |
+| `jukalinux_wm.go` | Windows: the stack, moving, resizing, snapping, menus |
+| `jukalinux_pad.go` | The window switcher, Move and Resize, when the pointer shows |
+| `jukalinux_input.go` | Pad, keyboard, mouse and stick routing; the tick |
+| `jukalinux_keys.go` | The on-screen keyboard |
+| `jukalinux_session.go` | Sessions and drafts, the still-frame answer, the idle meter, the battery notice |
+| `jukalinux_shelf.go` | The shelf, the tray, desktop icons, the app list |
+| `jukalinux_term.go`, `_files.go`, `_apps.go`, `_view.go` | The apps |
+| `jukalinux_setup.go`, `_store.go` | Setup and sign-in; users, state and app files on disk |
+
+**Sizes.** No screen draws at a fixed pixel. A size is written for the
+reference panel (the Smart Pro: 1280×720 on 4.96", 296 pixels per inch) and
+scaled by the panel's density with `jlxS`, so it is the same number of
+millimetres on a Brick (400 pixels per inch). A box that holds text takes its
+height from the font's own line height, after the legibility floor and the
+accessibility text size (`jlxM()`: `titleH`, `rowH`, `btnH`, `keyH`, `bar`, …).
+Text is drawn in the design scale's five roles through `jlxFont`; on a panel
+so dense that a role would be less than 0.7 of its size on the reference
+panel, the next role up is drawn instead. A PC window, a TV and a panel
+nobody has measured are density 1.
+
+**Tests.** `player/jukalinux_test.go`. `TestJukaLinuxWholeShellWithAPadOnly`
+drives the desktop from first run to an empty desktop with pad buttons only,
+on a Brick's and a Smart Pro's layout. `TestJukaLinuxEveryScreenFitsEveryPanel`
+draws every screen at 1280×720 and 1024×768, at the default and the largest
+text size, and checks that nothing is off the panel and no two controls of a
+window overlap. With `JLX_SHOTS` set to a folder it also writes each frame
+there as a PNG:
+
+```sh
+cd player
+JLX_SHOTS=/tmp/jukalinux-shots go test -count=1 -run TestJukaLinuxEveryScreenFitsEveryPanel .
+```
+
+A test pins the device with `jlxTestPanel` (canvas, diagonal, handheld,
+sticks); without it the layout would be the test machine's.
+
 ## Limits in this build
 
-- **Not run on a handheld or a Windows desktop yet.** The window manager and
-  the apps compile, and their host tests pass; they have not run on a TrimUI or
-  a Windows desktop. Expect a first device build to need fixes.
+- **The handheld pass (2026-12-11) has not been compiled or run.** It was
+  written without a Go toolchain and without a device. Its tests were run in
+  an interpreter for the subset of Go these files use, which is not the
+  compiler, not SDL and not a handheld. Expect a first build to need fixes,
+  and see [Hardware validation](HARDWARE_VALIDATION.md) for the device check.
 - JukaHub's screens share one window; two of them cannot be side by side.
 - A scene that reads the sticks itself (a game) also sees the left stick while
   it moves the JukaLinux pointer.
@@ -245,3 +485,7 @@ a program:
   cannot, the window says so and the full screen button still works.
 - Camera has no live preview; the custom boot sound is not connected.
 - The Terminal has no tty: full-screen programs do not work in it.
+- First-run setup is five steps on every device. A shorter flow for handhelds
+  has been proposed and is not built.
+- JukaLinux's own words are not in the translation catalogues yet; they go
+  through the translation layer and show in English until they are.

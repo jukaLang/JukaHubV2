@@ -323,6 +323,10 @@ int apak_jniVmCallStatic(void *env, void *clsObj, const char *name, const char *
 /* Activity.finish() was called: a Java-only activity has no native loop to
  * stop, so its runner checks this the way a native one checks exitCode. */
 int apak_jniFinished(void);
+/* The screen's teardown has started: Activity.isDestroyed() answers true from
+ * this point on (Android sets the flag before onDestroy runs). */
+void apak_jniMarkDestroyed(void);
+int apak_jniDestroyed(void);
 
 /* One [androidrt][jni] line per key for the whole run. */
 void apak_jniLogOnce(const char *key, const char *fmt, ...) __attribute__((format(printf, 2, 3)));

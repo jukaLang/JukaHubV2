@@ -336,13 +336,13 @@ type webSuspendedLine struct {
 }
 
 // webStackLevel is one participant in a stacking order: a z-index and a
-
-// place in the document (the element's parser sequence).
-
+// place in the document (the element's parser sequence). box names the
+// element's box when it has one, so a negative child layer can find the flow
+// surface of the context that paints it (webLinkNestedLayers).
 type webStackLevel struct {
-	z int
-
+	z     int
 	order int
+	box   int
 }
 
 // webMaxStackLevels bounds the context chain a stacking key records: the
@@ -452,13 +452,11 @@ func (k webStackKey) hasPrefix(prefix webStackKey) bool {
 	}
 
 	for i := 0; i < prefix.n; i++ {
-
-		if k.levels[i] != prefix.levels[i] {
-
+		// The box names the context for painting; the order it is stacked
+		// in is the key itself.
+		if k.levels[i].z != prefix.levels[i].z || k.levels[i].order != prefix.levels[i].order {
 			return false
-
 		}
-
 	}
 
 	return true
@@ -1262,9 +1260,7 @@ func (p *webParser) stackKey(style webStyle, seq int) webStackKey {
 		}
 
 		if f.kind != "skip" && (webStackingContext(&f.style, parent) || (f.flexItem && f.style.ZSet)) {
-
-			ctx = append(ctx, webStackLevel{z: f.style.ZIndex, order: f.seq})
-
+			ctx = append(ctx, webStackLevel{z: f.style.ZIndex, order: f.seq, box: f.boxID})
 		}
 
 	}
@@ -1969,7 +1965,7 @@ func (p *webParser) layerSpacer(i int) {
 		}
 	}
 
-		st := frame.style
+	st := frame.style
 	webResetElementStyle(&st)
 	// The line carries the container's own surface, so its paint fields stay:
 	// only the character is invisible. Before this, a positioned box whose
@@ -2167,16 +2163,14 @@ func (l *webLayouter) layoutLayers(blocks []webBlock, padX, contentW int32) {
 		}
 		return a.Key.less(b.Key)
 	})
-
-	webLinkNestedLayers(l.layout)
-
 }
 
 // adoptChildKey puts a float inside the layer into the layer's paint pass. A
 
 // CSS float is part of the layer's stacking context. A pinned bar paints as
 
-// one unit with everything in it, because its whole subtree moves with it. A
+// one unit with everything in it, because its whole subtree moves with it, and
+// each child keeps its own key, so its z-index still orders it inside the bar. A
 
 // negative z-index layer inside a stacking context paints with it: the reader
 
@@ -2198,7 +2192,43 @@ func (l *webLayouter) layoutLayers(blocks []webBlock, padX, contentW int32) {
 
 func (f *webFloat) adoptChildKey(sf *webFloat) {
 
-	if sf.Phase == webLayerFloat || f.Pin != webPinNone {
+	if sf.Phase == webLayerFloat {
+
+		sf.Phase, sf.Key = f.Phase, f.Key
+
+		return
+
+	}
+
+	if f.Pin != webPinNone {
+
+		// A pinned bar paints as one unit with everything in it, but a child
+
+		// that names the bar in its key keeps that key: the bar's own float is
+
+		// its shortest prefix, so webStackKey.less still paints the child after
+
+		// the bar, and its z-index orders it inside the bar. A negative child
+
+		// keeps it too, and the link pass finds the bar from that key and
+
+		// paints the child in its surface pass. Flattening the key onto the
+
+		// bar's gave a z-index:2 badge inside a z-index:-1 layer the bar's own
+
+		// place, so it painted over the bar's words whatever its z-index said
+
+		// (TestBrowserHeadlessPositiveLayerKeepsTheBarsTextOnTop). The child
+
+		// keeps its place on screen as well: its insets were resolved against
+
+		// the pinned bar above.
+
+		if sf.Key.hasPrefix(f.Key) {
+
+			return
+
+		}
 
 		sf.Phase, sf.Key = f.Phase, f.Key
 
@@ -2217,27 +2247,14 @@ func (f *webFloat) adoptChildKey(sf *webFloat) {
 	case sf.Phase != webLayerAbove:
 
 		// A negative child is painted with its context: inside the context's
-		// own layer, after its background and before its content (CSS). Its
-		// key stays the child's, so two such children still order by their
-		// z-index. A pinned or sticky parent keeps the old way — the child
 
-		// goes with the context, after its surface.
+		// own layer, after its background and before its content (CSS). Its
+
+		// key stays the child's, so the link pass finds the layer and two
+
+		// such children still order by their z-index.
 
 		sf.Phase = f.Phase
-
-		if f.Pin == webPinNone && f.StickyIndex == 0 {
-
-			// Checked once the list is sorted (webLinkNestedLayers): a
-
-			// context that paints nothing of its own has no layer to nest in.
-
-			sf.Nested = true
-
-		} else {
-
-			sf.Key = f.Key
-
-		}
 
 	case f.Phase != webLayerAbove:
 
@@ -3032,7 +3049,8 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 
 	f := webFloat{
 		Z: st.ZIndex, X: x, Y: y, H: h, W: w, Pin: pin, Bottom: bottom, Layer: g.layer,
-		Phase: webLayerPhaseFor(info.key, st.ZIndex, info.flow), Key: info.key, Root: info.rootBox, Group: info.flow,
+		ParentLayer: info.parent,
+		Phase:       webLayerPhaseFor(info.key, st.ZIndex, info.flow), Key: info.key, Root: info.rootBox, Group: info.flow,
 
 		Rows: sub.Rows, Rects: sub.Rects, Backgrounds: sub.Backgrounds,
 
@@ -3546,6 +3564,37 @@ func webPaintTree(box int, inner bool) int {
 
 }
 
+// webBoxInNegativeLayer reports whether box is painted by a negative layer's
+// own surface pass. A sticky copy must not also collect that box flat: the
+// page background then paints again below the bar when the copy pins.
+func webBoxInNegativeLayer(layout *webLayout, box int) bool {
+	if layout == nil || box == 0 {
+		return false
+	}
+	for i := range layout.Floats {
+		f := &layout.Floats[i]
+		if f.Z >= 0 {
+			continue
+		}
+		for _, bg := range f.Backgrounds {
+			if bg.BoxID == box {
+				return true
+			}
+		}
+		for _, r := range f.Rects {
+			if r.BoxID == box {
+				return true
+			}
+		}
+		for _, im := range f.Images {
+			if webIntsHave(im.Boxes, box) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // webCollectStickies builds the pinned copy of every sticky element once the
 
 // page is laid out and its boxes are painted: the runs, surfaces and pictures
@@ -3734,6 +3783,16 @@ func webCollectStickies(d *webDocument, layout *webLayout, l *webLayouter) {
 
 	for _, r := range layout.Rects {
 
+		if webBoxInNegativeLayer(layout, r.BoxID) {
+
+			// The copy paints this box from its negative layer's surface
+
+			// pass; a flat page copy would paint it twice, below the bar.
+
+			continue
+
+		}
+
 		if owner := ownerOfBox(r.BoxID); owner >= 0 {
 
 			accs[owner].rects = append(accs[owner].rects, r)
@@ -3750,6 +3809,12 @@ func webCollectStickies(d *webDocument, layout *webLayout, l *webLayouter) {
 
 	for _, bg := range layout.Backgrounds {
 
+		if webBoxInNegativeLayer(layout, bg.BoxID) {
+
+			continue
+
+		}
+
 		if owner := ownerOfBox(bg.BoxID); owner >= 0 {
 
 			accs[owner].bgs = append(accs[owner].bgs, bg)
@@ -3765,6 +3830,12 @@ func webCollectStickies(d *webDocument, layout *webLayout, l *webLayouter) {
 	}
 
 	for _, im := range layout.Images {
+
+		if len(im.Boxes) > 0 && webBoxInNegativeLayer(layout, im.Boxes[len(im.Boxes)-1]) {
+
+			continue
+
+		}
 
 		if owner := ownerOfChain(im.Boxes); owner >= 0 {
 
@@ -3818,45 +3889,83 @@ func webCollectStickies(d *webDocument, layout *webLayout, l *webLayouter) {
 
 		a := &accs[owner]
 
-		for _, row := range lf.Rows {
+		// A negative layer paints from the bar's surface pass once the link
 
-			copied := webRow{Y: lf.Y + row.Y, Runs: make([]webRunPos, len(row.Runs))}
+		// pass runs, so its paints must not be copied flat: the bar's border
 
-			for k, run := range row.Runs {
+		// and words would then order around a second copy of it. A positive
 
-				run.X += lf.X
+		// child of a negative layer goes with that layer.
 
-				copied.Runs[k] = run
+		negative := lf.Z < 0
+
+		p := webDirectParentLayer(layout, lf, fi)
+
+		if p == nil && lf.Z >= 0 {
+
+			// A positive descendant through a flow context inside a negative
+
+			// layer is painted by that layer; copying it flat would paint a
+
+			// second one at the bar's place.
+
+			if q := webNearestLayerAncestor(layout, lf, fi); q != nil && q.Z < 0 {
+
+				p = q
 
 			}
 
-			a.rows = append(a.rows, copied)
+		}
+
+		if p != nil && p.Z < 0 {
+
+			negative = true
 
 		}
 
-		for _, r := range lf.Rects {
+		if !negative {
 
-			r.Rect.X, r.Rect.Y = r.Rect.X+lf.X, r.Rect.Y+lf.Y
+			for _, row := range lf.Rows {
 
-			a.rects = append(a.rects, r)
+				copied := webRow{Y: lf.Y + row.Y, Runs: make([]webRunPos, len(row.Runs))}
 
-		}
+				for k, run := range row.Runs {
 
-		for _, bg := range lf.Backgrounds {
+					run.X += lf.X
 
-			bg.Rect.X, bg.Rect.Y = bg.Rect.X+lf.X, bg.Rect.Y+lf.Y
+					copied.Runs[k] = run
 
-			a.bgs = append(a.bgs, bg)
+				}
 
-		}
+				a.rows = append(a.rows, copied)
 
-		for _, im := range lf.Images {
+			}
 
-			im.Rect.X, im.Rect.Y = im.Rect.X+lf.X, im.Rect.Y+lf.Y
+			for _, r := range lf.Rects {
 
-			im.HasClip = false
+				r.Rect.X, r.Rect.Y = r.Rect.X+lf.X, r.Rect.Y+lf.Y
 
-			a.images = append(a.images, im)
+				a.rects = append(a.rects, r)
+
+			}
+
+			for _, bg := range lf.Backgrounds {
+
+				bg.Rect.X, bg.Rect.Y = bg.Rect.X+lf.X, bg.Rect.Y+lf.Y
+
+				a.bgs = append(a.bgs, bg)
+
+			}
+
+			for _, im := range lf.Images {
+
+				im.Rect.X, im.Rect.Y = im.Rect.X+lf.X, im.Rect.Y+lf.Y
+
+				im.HasClip = false
+
+				a.images = append(a.images, im)
+
+			}
 
 		}
 
@@ -4739,11 +4848,7 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 		}
 
 		return a.Key.less(b.Key)
-
 	})
-
-	webLinkNestedLayers(layout)
-
 }
 
 // webLinkNestedLayers points each negative child layer at the layer of the
@@ -4752,53 +4857,217 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 
 // order: the child's key is its context's key with the child's own level last,
 
-// so the context is the layer whose key is that key one level shorter.
+// so the context is the float whose key is that key one level shorter. No
+
+// earlier pass marks a child: the key finds its parent, whether that parent is
+
+// a plain layer, a fixed bar or a sticky copy. A child of a sticky copy is
+
+// also attached to the copy's own surface pass, so its border paints before
+
+// the child and its words after it.
 
 // A child whose context paints nothing of its own stays where it was, in its
 
-// own pass.
-
+// own pass. A context that stays in the flow has no layer to nest in, so its
+// negative child is marked FlowNegative and placed in the flow's surface pass
+// (layout.FlowBefore, FlowAfter and FlowEnd): after the context's own
+// background and border when it has them, otherwise before the next surface
+// that follows it. The context's border joins the same insertion and paints
+// before the child, so one context never splits around another. CSS 2.1
+// Appendix E paints negative contexts and their context's background and
+// border before in-flow block backgrounds, not after them.
 func webLinkNestedLayers(layout *webLayout) {
-
 	if layout == nil {
-
 		return
+	}
+	layout.FlowBefore, layout.FlowAfter, layout.FlowEnd = nil, nil, nil
+	for i := range layout.Rects {
+		layout.Rects[i].FlowBorder = false
+	}
+	for i := range layout.Floats {
+
+		f := &layout.Floats[i]
+
+		f.FlowBefore, f.FlowAfter, f.FlowEnd = nil, nil, nil
+
+		f.Nested, f.FlowNegative, f.ContextBox = false, false, 0
 
 	}
+
+	for i := range layout.Stickies {
+
+		layout.Stickies[i].FlowBefore, layout.Stickies[i].FlowAfter, layout.Stickies[i].FlowEnd = nil, nil, nil
+
+	}
+
+	// The negative children of each sticky copy, by the box of the context
+
+	// that paints them: the copy's own surface pass is built from this, so
+
+	// its border paints before the child and its words after it.
+
+	stickyOrder := map[int][]int{}
+
+	stickyContexts := map[int]map[int][]int{}
+
+	addSticky := func(i, box int) {
+		f := &layout.Floats[i]
+
+		if box == 0 || f.StickyIndex <= 0 || f.StickyIndex > len(layout.Stickies) {
+
+			return
+
+		}
+
+		if stickyContexts[f.StickyIndex] == nil {
+
+			stickyContexts[f.StickyIndex] = map[int][]int{}
+
+		}
+
+		if _, seen := stickyContexts[f.StickyIndex][box]; !seen {
+
+			stickyOrder[f.StickyIndex] = append(stickyOrder[f.StickyIndex], box)
+
+		}
+
+		stickyContexts[f.StickyIndex][box] = append(stickyContexts[f.StickyIndex][box], i)
+
+	}
+
+	// Resolve every child from its key alone: the parent layer is the float
+
+	// one key level shorter, and a context without a layer places the child
+
+	// in the flow's surface pass. No earlier pass marks the child.
 
 	for i := range layout.Floats {
 
 		f := &layout.Floats[i]
 
-		if !f.Nested {
+		if f.GroupOf != 0 || f.Key.n < 2 {
 
 			continue
 
 		}
 
-		f.Nested = false
+		p := webDirectParentLayer(layout, f, i)
 
-		if f.Key.n < 2 {
+		if p == nil && f.Z >= 0 {
 
-			continue
+			// A flow context without a float of its own can sit between a
 
-		}
+			// positive layer and the negative layer that owns its unit. Its
 
-		for j := range layout.Floats {
+			// key still names that layer, so nest it there. A negative child
 
-			p := &layout.Floats[j]
+			// keeps its flow-context path below.
 
-			if j == i || p.Key.n != f.Key.n-1 || p.StickyIndex != 0 {
+			if q := webNearestLayerAncestor(layout, f, i); q != nil && q.Z < 0 {
 
-				continue
+				p = q
 
 			}
 
-			if f.Key.hasPrefix(p.Key) {
+		}
 
-				f.Nested = true
+		box := f.Key.levels[f.Key.n-2].box
 
-				break
+		switch {
+
+		case p != nil && (f.Z < 0 || p.Z < 0 || p.Phase != webLayerAbove):
+
+			f.Nested = true
+
+		case p == nil && f.Z < 0 && box != 0:
+
+			f.FlowNegative, f.ContextBox = true, box
+
+		default:
+
+			continue
+
+		}
+
+		if f.Nested {
+
+			// A child whose parent is a negative layer is painted by that
+
+			// layer's own nested pass; only a child of a flat-copied layer
+
+			// (or of the bar's context) needs its own sticky insertion.
+
+			if p != nil && p.StickyIndex > 0 && p.Z >= 0 && !p.Nested {
+
+				addSticky(i, box)
+
+			}
+
+			continue
+
+		}
+
+		addSticky(i, box)
+
+	}
+	// Insert the marked layers in paint order. A page context with its own
+	// surface takes them right after it; one without a surface takes them
+	// before the next flow surface that follows its box, or after every
+	// surface. A context inside a positioned layer is placed in that layer's
+	// own paint lists, so its surface and border are the ones just above it.
+	var order []int
+	byContext := map[int][]int{}
+	var layerOwners []int
+	layerOrder := map[int][]int{}
+	layerContexts := map[int]map[int][]int{}
+	for i := range layout.Floats {
+		f := &layout.Floats[i]
+		if !f.FlowNegative {
+			continue
+		}
+		if owner := webFlowNegativeOwner(layout, i); owner >= 0 {
+			if _, seen := layerContexts[owner]; !seen {
+				layerOwners = append(layerOwners, owner)
+				layerContexts[owner] = map[int][]int{}
+			}
+			if _, seen := layerContexts[owner][f.ContextBox]; !seen {
+				layerOrder[owner] = append(layerOrder[owner], f.ContextBox)
+			}
+			layerContexts[owner][f.ContextBox] = append(layerContexts[owner][f.ContextBox], i)
+			continue
+		}
+		if _, seen := byContext[f.ContextBox]; !seen {
+			order = append(order, f.ContextBox)
+		}
+		byContext[f.ContextBox] = append(byContext[f.ContextBox], i)
+	}
+	layout.FlowBefore, layout.FlowAfter, layout.FlowEnd = webFlowInsertions(layout.Backgrounds, layout.Rects, order, byContext)
+	for _, owner := range layerOwners {
+		f := &layout.Floats[owner]
+		f.FlowBefore, f.FlowAfter, f.FlowEnd = webFlowInsertions(f.Backgrounds, f.Rects, layerOrder[owner], layerContexts[owner])
+
+		webMoveHostRootBorder(f)
+
+		// The layer paints these boxes itself. Their page copies must not
+		// paint again under it (a transparent layer would show a ghost
+		// border and background at the flow's coordinates).
+		boxes := map[int]bool{}
+		for i := range f.Backgrounds {
+			if f.Backgrounds[i].BoxID != 0 {
+				boxes[f.Backgrounds[i].BoxID] = true
+			}
+		}
+		for i := range layout.Backgrounds {
+			if boxes[layout.Backgrounds[i].BoxID] {
+				layout.Backgrounds[i].InLayer = true
+			}
+		}
+		for i := range layout.Rects {
+
+			if boxes[layout.Rects[i].BoxID] && layout.Rects[i].IsBorder {
+
+				layout.Rects[i].FlowBorder = true
 
 			}
 
@@ -4806,6 +5075,265 @@ func webLinkNestedLayers(layout *webLayout) {
 
 	}
 
+	for si, order := range stickyOrder {
+
+		if si <= 0 || si > len(layout.Stickies) {
+
+			continue
+
+		}
+
+		f := &layout.Stickies[si-1]
+
+		f.FlowBefore, f.FlowAfter, f.FlowEnd = webFlowInsertions(f.Backgrounds, f.Rects, order, stickyContexts[si])
+
+		webMoveHostRootBorder(f)
+
+	}
+}
+
+// webNearestLayerAncestor is the float whose key is the longest prefix of f's:
+// the closest layer ancestor, even when a flow context without a float sits
+// between them. A direct parent layer is the one-level case. The link pass uses
+// it for a positive layer under a negative one through such a context.
+func webNearestLayerAncestor(layout *webLayout, f *webFloat, self int) *webFloat {
+
+	if layout == nil || f == nil || f.Key.n < 2 {
+
+		return nil
+
+	}
+
+	var best *webFloat
+
+	for j := range layout.Floats {
+
+		if j == self {
+
+			continue
+
+		}
+
+		p := &layout.Floats[j]
+
+		if p.Key.n >= f.Key.n || !f.Key.hasPrefix(p.Key) {
+
+			continue
+
+		}
+
+		if best == nil || p.Key.n > best.Key.n {
+
+			best = p
+
+		}
+
+	}
+
+	return best
+
+}
+
+// webDirectParentLayer is the float one stacking-key level above f: its key is
+
+// a prefix of f's key and exactly one level shorter. That float is the layer
+
+// whose surface paints f, so the link pass can find it from the key alone.
+
+func webDirectParentLayer(layout *webLayout, f *webFloat, self int) *webFloat {
+
+	if layout == nil || f == nil || f.Key.n < 2 {
+
+		return nil
+
+	}
+
+	for j := range layout.Floats {
+
+		if j == self {
+
+			continue
+
+		}
+
+		p := &layout.Floats[j]
+
+		if p.Key.n == f.Key.n-1 && f.Key.hasPrefix(p.Key) {
+
+			return p
+
+		}
+
+	}
+
+	return nil
+
+}
+
+// webMoveHostRootBorder paints the host's own border with its background,
+
+// before any negative child and before the content that follows (CSS 2.1
+
+// Appendix E, step 2). A child whose context is not the host itself would
+
+// otherwise leave the border in the later rect pass, which then covered it.
+
+func webMoveHostRootBorder(f *webFloat) {
+	if f == nil || f.Root == 0 {
+		return
+	}
+
+	var borders []int
+
+	for i := range f.Rects {
+
+		r := &f.Rects[i]
+
+		if r.BoxID == f.Root && r.IsBorder && !r.FlowBorder {
+
+			r.FlowBorder = true
+
+			borders = append(borders, i)
+
+		}
+
+	}
+
+	if len(borders) == 0 {
+
+		return
+
+	}
+
+	at := -1
+
+	for i := range f.Backgrounds {
+
+		bg := &f.Backgrounds[i]
+
+		if bg.BoxID == f.Root && !bg.Lifted && !bg.Inner {
+
+			at = i
+
+		}
+
+	}
+
+	if at < 0 {
+
+		if len(f.Backgrounds) == 0 {
+
+			f.FlowEnd = append([]webFlowInsertion{{Borders: borders}}, f.FlowEnd...)
+
+			return
+
+		}
+
+		if f.FlowBefore == nil {
+
+			f.FlowBefore = map[int][]webFlowInsertion{}
+
+		}
+
+		f.FlowBefore[0] = append(f.FlowBefore[0], webFlowInsertion{Borders: borders})
+
+		return
+
+	}
+
+	if f.FlowAfter == nil {
+
+		f.FlowAfter = map[int][]webFlowInsertion{}
+
+	}
+
+	f.FlowAfter[at] = append(f.FlowAfter[at], webFlowInsertion{Borders: borders})
+
+}
+
+// webFlowInsertions builds the surface pass for the given contexts: each
+// context's border and negative layers sit after its own last background, or
+// before the next flow surface when it has no background, or at the end. The
+// page pass and a layer's own pass share this rule; only the lists differ.
+func webFlowInsertions(bgs []webBackgroundPaint, rects []webRect, order []int, byContext map[int][]int) (map[int][]webFlowInsertion, map[int][]webFlowInsertion, []webFlowInsertion) {
+	lastOwn := map[int]int{}
+	for i := range bgs {
+		if bgs[i].Lifted || bgs[i].Inner || bgs[i].BoxID == 0 {
+			continue
+		}
+		lastOwn[bgs[i].BoxID] = i
+	}
+	var before, after map[int][]webFlowInsertion
+	var end []webFlowInsertion
+	for _, box := range order {
+		// The context's own border is painted with its surface, after the
+		// background and before the negative child (CSS 2.1 Appendix E,
+		// step 4). The main rect pass skips it once FlowBorder is set.
+		ins := webFlowInsertion{Layers: byContext[box]}
+		for i := range rects {
+			if rects[i].IsBorder && rects[i].BoxID == box {
+				rects[i].FlowBorder = true
+				ins.Borders = append(ins.Borders, i)
+			}
+		}
+		if at, ok := lastOwn[box]; ok {
+			after = webAddFlowInsertion(after, at, ins)
+			continue
+		}
+		at := webFirstSurfaceAfter(bgs, box)
+		if at >= len(bgs) {
+			end = append(end, ins)
+			continue
+		}
+		before = webAddFlowInsertion(before, at, ins)
+	}
+	return before, after, end
+}
+
+// webFlowNegativeOwner is the float of the positioned layer around a flow
+// context's negative child, when that context lives inside one. Its paint
+// lists, not the page's, hold the context's background and border. A page-level
+// context has no such float and returns -1.
+func webFlowNegativeOwner(layout *webLayout, i int) int {
+	if layout == nil || i < 0 || i >= len(layout.Floats) {
+		return -1
+	}
+	f := &layout.Floats[i]
+	if f.ParentLayer <= 0 {
+		return -1
+	}
+	for j := range layout.Floats {
+		p := &layout.Floats[j]
+		if j != i && p.Layer == f.ParentLayer && p.StickyIndex == 0 {
+			return j
+		}
+	}
+	return -1
+}
+
+// webAddFlowInsertion adds one context's border and negative layers at a
+// surface point, keeping the map lazy.
+func webAddFlowInsertion(m map[int][]webFlowInsertion, at int, ins webFlowInsertion) map[int][]webFlowInsertion {
+	if m == nil {
+		m = map[int][]webFlowInsertion{}
+	}
+	m[at] = append(m[at], ins)
+	return m
+}
+
+// webFirstFlowSurfaceAfter is the first background in paint order that comes
+// after the context box in tree order, or the list's length when none does.
+// A context with no surface of its own paints its negative child before that
+// surface, as CSS paints the context's content.
+func webFirstSurfaceAfter(bgs []webBackgroundPaint, box int) int {
+	key := webPaintTree(box, false)
+	for i := range bgs {
+		bg := &bgs[i]
+		if bg.BoxID != 0 && webPaintTree(bg.BoxID, bg.Inner) > key {
+			return i
+		}
+	}
+	return len(bgs)
 }
 
 // webIntsHave reports whether a short list of ints contains v.
@@ -4879,76 +5407,285 @@ func (f *webFloat) paintRuns(i int, strip bool) []webPaintRun {
 // under the words — not under the whole page's text, where a page-level
 // negative pass would put it.
 func webPaintNestedLayers(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, rect sdl.Rect, f *webFloat, top int32) {
-	if r == nil || f == nil || layout == nil || f.StickyIndex != 0 || f.Pin != webPinNone {
+
+	webPaintNestedLayersSelect(r, config, doc, layout, rect, f, top, false)
+
+}
+
+// webPaintNestedLayersAfter paints the positive children of a negative layer
+
+// after its content, where CSS puts a stacking context's positive children.
+
+// They are nested so they stay inside the unit the layer paints (a pinned
+
+// bar's surface), not in the page's own layers pass.
+
+func webPaintNestedLayersAfter(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, rect sdl.Rect, f *webFloat, top int32) {
+
+	webPaintNestedLayersSelect(r, config, doc, layout, rect, f, top, true)
+
+}
+
+// webPaintNestedLayersSelect paints the nested children on one side of the
+
+// layer's content: above=false before it (negative layers), above=true after
+
+// it (positive layers).
+
+func webPaintNestedLayersSelect(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, rect sdl.Rect, f *webFloat, top int32, above bool) {
+
+	if r == nil || f == nil || layout == nil {
+
 		return
+
 	}
-	offset := rect.Y + f.Y - top
+
 	for i := range layout.Floats {
+
 		c := &layout.Floats[i]
+
 		if c == f || !c.Nested || c.GroupOf != 0 {
+
 			continue
+
 		}
-		// The direct children of this layer's context: one key level deeper.
-		if c.Key.n != f.Key.n+1 || !c.Key.hasPrefix(f.Key) {
+
+		if above == (c.Z < 0) {
+
 			continue
+
 		}
-		restore := webClipPaint(r, rect, c.Clip, c.HasClip, rect.X, rect.Y-offset)
-		// A nested layer with a mix-blend-mode blends with what its ancestor's
-		// surface already holds — that surface is the isolation boundary CSS
-		// gives the ancestor, so nothing painted outside it can be blended.
-		if mode := webLayerBlend(doc, c); mode != webBlendNormal {
-			cw, ch := c.W, c.H
-			if ch <= 0 {
-				ch = int32(len(c.Rows)) * layout.RowH
+
+		// This layer's children: a flow context without a float can sit
+
+		// between them, so a deep child belongs to its nearest float, not
+
+		// to the layer group. ParentLayer names the group, which is also
+
+		// the bar's, so it cannot pick the painter for a deep child.
+
+		if c.Key.n <= f.Key.n || !c.Key.hasPrefix(f.Key) {
+
+			continue
+
+		}
+
+		if c.Key.n == f.Key.n+1 {
+
+			if c.ParentLayer != f.Layer {
+
+				continue
+
 			}
-			aff := webTransformIdentity
-			if m, ok := webLayerMatrix(doc, layout, c); ok {
-				ccx, ccy := webLayerOrigin(doc, layout, c, cw, ch)
-				aff = webAffineAbout(m, ccx, ccy)
-			}
+
+		} else if webNearestLayerAncestor(layout, c, i) != f {
+
+			continue
+
+		}
+
+		webPaintNestedLayer(r, config, doc, layout, rect, f, c, top)
+
+	}
+
+}
+
+// webPaintNestedLayer paints one child layer inside its parent's surface, with
+// its clip, blend or transform. The nested pass and a flow context's negative
+// child in a layer share it, so both kinds of child paint the same way.
+func webPaintNestedLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, rect sdl.Rect, f, c *webFloat, top int32) {
+	offset := rect.Y + f.Y - top
+	restore := webClipPaint(r, rect, c.Clip, c.HasClip, rect.X, rect.Y-offset)
+	// A nested layer with a mix-blend-mode blends with what its ancestor's
+	// surface already holds — that surface is the isolation boundary CSS
+	// gives the ancestor, so nothing painted outside it can be blended.
+	if mode := webLayerBlend(doc, c); mode != webBlendNormal {
+		cw, ch := c.W, c.H
+		if ch <= 0 {
+			ch = int32(len(c.Rows)) * layout.RowH
+		}
+		aff := webTransformIdentity
+		if m, ok := webLayerMatrix(doc, layout, c); ok {
+			ccx, ccy := webLayerOrigin(doc, layout, c, cw, ch)
+			aff = webAffineAbout(m, ccx, ccy)
+		}
+		px, py := f.X, f.Y
+		if pf := webFloatForLayer(layout, f.Layer); pf != nil {
+			px, py = pf.X, pf.Y
+		}
+		aff[4] += float64(c.X-px) + float64(rect.X)
+		aff[5] += float64(c.Y-py) + float64(top)
+		if webBlendLayerPaint(r, config, doc, layout, c, cw, ch, aff, mode, 255, c.Clip, c.HasClip, rect.X+c.X, top+(c.Y-f.Y)) {
+			restore()
+			return
+		}
+	}
+	// A nested layer with its own rotation or scale is composited through
+	// that matrix inside this surface: the surface's composite already
+	// carries the ancestor's transform, so only the child's own is left to
+	// apply, about its own box's centre and in this surface's coordinates.
+	if m, ok := webLayerMatrix(doc, layout, c); ok {
+		cw, ch := c.W, c.H
+		if ch <= 0 {
+			ch = int32(len(c.Rows)) * layout.RowH
+		}
+		if surf, ok := webLayerSurface(r, config, doc, layout, c, cw, ch); ok {
+			ocx, ocy := webLayerOrigin(doc, layout, c, cw, ch)
+			aff := webAffineAbout(m, ocx, ocy)
+			// The surface's origin is the layer's own place on the page (the
+			// float being painted may be a local copy at 0,0, so take the page
+			// place from the layer's own float).
 			px, py := f.X, f.Y
 			if pf := webFloatForLayer(layout, f.Layer); pf != nil {
 				px, py = pf.X, pf.Y
 			}
 			aff[4] += float64(c.X-px) + float64(rect.X)
 			aff[5] += float64(c.Y-py) + float64(top)
-			if webBlendLayerPaint(r, config, doc, layout, c, cw, ch, aff, mode, 255, c.Clip, c.HasClip, rect.X+c.X, top+(c.Y-f.Y)) {
-				restore()
-				continue
-			}
+			// The surface starts a margin before the layer's own corner.
+			aff = webAffineShift(aff, -surf.pad[0], -surf.pad[1])
+			webDrawSurfaceQuad(r, surf.tex, surf.w, surf.h, aff, 255)
+			surf.tex.Destroy()
+			restore()
+			return
 		}
-		// A nested layer with its own rotation or scale is composited through
-		// that matrix inside this surface: the surface's composite already
-		// carries the ancestor's transform, so only the child's own is left to
-		// apply, about its own box's centre and in this surface's coordinates.
-		if m, ok := webLayerMatrix(doc, layout, c); ok {
-			cw, ch := c.W, c.H
-			if ch <= 0 {
-				ch = int32(len(c.Rows)) * layout.RowH
-			}
-			if surf, ok := webLayerSurface(r, config, doc, layout, c, cw, ch); ok {
-				ocx, ocy := webLayerOrigin(doc, layout, c, cw, ch)
-				aff := webAffineAbout(m, ocx, ocy)
-				// The surface's origin is the layer's own place on the page (the
-				// float being painted may be a local copy at 0,0, so take the page
-				// place from the layer's own float).
-				px, py := f.X, f.Y
-				if pf := webFloatForLayer(layout, f.Layer); pf != nil {
-					px, py = pf.X, pf.Y
-				}
-				aff[4] += float64(c.X-px) + float64(rect.X)
-				aff[5] += float64(c.Y-py) + float64(top)
-				// The surface starts a margin before the layer's own corner.
-				aff = webAffineShift(aff, -surf.pad[0], -surf.pad[1])
-				webDrawSurfaceQuad(r, surf.tex, surf.w, surf.h, aff, 255)
-				surf.tex.Destroy()
-				restore()
-				continue
-			}
-		}
-		drawWebLayer(r, config, doc, layout, rect, c, top+(c.Y-f.Y), false)
-		restore()
 	}
+	drawWebLayer(r, config, doc, layout, rect, c, top+(c.Y-f.Y), false)
+	restore()
+}
+
+// drawWebFlowSurfaces paints the flow's backgrounds in paint order, with each
+// flow stacking context's border and negative layers at the place its context
+// gives them (layout.FlowBefore, FlowAfter and FlowEnd). CSS 2.1 Appendix E
+// paints those negative contexts after the context's own surface and before
+// the in-flow surfaces that follow it. One insertion holds the whole context,
+// so its border and layers never split around another context.
+func drawWebFlowSurfaces(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, rect sdl.Rect, offset int32) {
+	if layout == nil {
+		return
+	}
+	drawLayer := func(i int) {
+		if i >= 0 && i < len(layout.Floats) {
+			drawWebFloatLayer(r, config, doc, layout, rect, &layout.Floats[i], offset)
+		}
+	}
+	drawBorder := func(i int) {
+		if i >= 0 && i < len(layout.Rects) {
+			drawWebFlowBorder(r, doc, &layout.Rects[i], rect, offset)
+		}
+	}
+	drawInsertion := func(in webFlowInsertion) {
+		for _, n := range in.Borders {
+			drawBorder(n)
+		}
+		for _, n := range in.Layers {
+			drawLayer(n)
+		}
+	}
+	for i := range layout.Backgrounds {
+		for _, in := range layout.FlowBefore[i] {
+			drawInsertion(in)
+		}
+		drawWebFlowBackground(r, config, doc, layout, &layout.Backgrounds[i], rect, offset)
+		for _, in := range layout.FlowAfter[i] {
+			drawInsertion(in)
+		}
+	}
+	for _, in := range layout.FlowEnd {
+		drawInsertion(in)
+	}
+}
+
+// drawWebFlowBorder paints one border that webLinkNestedLayers moved into the
+// flow's surface pass, so its stacking context paints the border before the
+// context's negative child. It shares the main rect painter's geometry.
+func drawWebFlowBorder(r *sdl.Renderer, doc *webDocument, bg *webRect, rect sdl.Rect, offset int32) {
+	if r == nil || bg == nil || !bg.FlowBorder {
+		return
+	}
+	drawWebRectPaint(r, doc, bg, rect, offset)
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+}
+
+// webBoxInPinnedSticky reports whether box belongs to a sticky bar that is
+// pinned at this scroll. Its page surface must not paint then: the pinned copy
+// paints the bar's whole subtree, so a page background left a second block at
+// the bar's flow place.
+func webBoxInPinnedSticky(doc *webDocument, layout *webLayout, rect sdl.Rect, offset int32, box int) bool {
+	if doc == nil || layout == nil || box == 0 {
+		return false
+	}
+	for i := range layout.Stickies {
+		f := &layout.Stickies[i]
+		if f.Root == 0 {
+			continue
+		}
+		if _, pinned := webStickyPinnedTop(f, rect, offset); !pinned {
+			continue
+		}
+		for j := range doc.Stickies {
+			s := &doc.Stickies[j]
+			if s.rootBox == f.Root && box >= s.rootBox && box <= s.lastBox {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// drawWebFlowBackground paints one background of the flow: a shadow, a picture,
+// a gradient or a colour, with the blend mode of the box that owns it.
+func drawWebFlowBackground(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, bg *webBackgroundPaint, rect sdl.Rect, offset int32) {
+	if bg.BoxID != 0 && webBoxInPinnedSticky(doc, layout, rect, offset, bg.BoxID) {
+		// The pinned copy paints the whole bar; its page background would be
+		// a second block at the bar's flow place.
+		return
+	}
+	if bg.Lifted {
+		// Painted with its positioned element (webLiftPositioned).
+		return
+	}
+	if bg.InLayer {
+		// Its box is inside a positioned layer, which paints it in that
+		// layer's own surface pass (drawWebLayer).
+		return
+	}
+	_ = r.SetDrawBlendMode(webBlendModeForBoxID(doc, bg.BoxID))
+	y := rect.Y + bg.Rect.Y - offset
+	if bg.Shadow {
+		// A soft shadow reaches past its box by the blur, so it has
+		// its own visibility test.
+		drawWebShadowPaint(r, *bg, rect.X+bg.Rect.X, y, rect)
+		return
+	}
+	if y+bg.Rect.H <= rect.Y || y >= rect.Y+rect.H || bg.Rect.W <= 0 || bg.Rect.H <= 0 {
+		return
+	}
+	if bg.Image != "" {
+		drawWebImage(r, config, doc, webImagePos{
+			Key: bg.Image, Rect: bg.Rect, ObjectFit: bg.ObjectFit,
+			ObjectPosition: bg.ObjectPosition, Opacity: bg.Opacity,
+			Radius: bg.Radius,
+		}, rect.X+bg.Rect.X, y)
+		return
+	}
+	if bg.HasGradient {
+		drawWebGradient(r, sdl.Rect{X: rect.X + bg.Rect.X, Y: y, W: bg.Rect.W, H: bg.Rect.H}, bg.Radius, bg.Gradient)
+		return
+	}
+	boxBlend := webBlendNormal
+	if bg.BoxID != 0 {
+		if b, ok := doc.Boxes[bg.BoxID]; ok {
+			boxBlend = b.style.BlendMode
+		}
+	}
+	if boxBlend != webBlendNormal && boxBlend != webBlendMultiply && boxBlend != webBlendScreen {
+		backdrop := webReadBackdropColor(r, rect.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H)
+		blended := webSoftwareBlendColor(boxBlend, bg.Color, backdrop)
+		_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+		webPaintFill(r, rect.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, bg.Radius, blended)
+		return
+	}
+	webPaintFill(r, rect.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, bg.Radius, bg.Color)
 }
 
 // drawWebLayerPhase paints the layers of one pass (negative z-index layers,
@@ -4959,12 +5696,11 @@ func drawWebLayerPhase(r *sdl.Renderer, config *Config, doc *webDocument, layout
 
 	for i := range layout.Floats {
 
-		if layout.Floats[i].Phase != phase || layout.Floats[i].Nested {
-
-			// A nested layer is painted by the one that holds it.
-
+		if layout.Floats[i].Phase != phase || layout.Floats[i].Nested || layout.Floats[i].FlowNegative {
+			// A nested layer is painted by the one that holds it, and a flow
+			// context's negative child by the surface pass that owns its
+			// place in the flow (drawWebPageContent).
 			continue
-
 		}
 
 		drawWebFloatLayer(r, config, doc, layout, rect, &layout.Floats[i], offset)

@@ -1,13 +1,18 @@
 package main
 
-// jukalinux_setup.go — first-run setup, the on-screen keyboard, and the
-// sign-in screen. The account email/password is asked once; the login secret
-// is a separate choice (PIN, pattern, button combo, password or none).
+// jukalinux_setup.go — first-run setup and the sign-in screen. The account
+// email/password is asked once; the login secret is a separate choice (PIN,
+// pattern, button combo, password or none).
+//
+// Both screens are laid out from the panel and the text size
+// (jukalinux_metrics.go) and flow downwards: nothing sits at a fixed pixel.
+// While a field is being typed, the screen shows that field and the keyboard
+// and nothing else, which is what fits a 720-line panel at the largest text.
+// Every hint names the buttons of what is in hand (ADR 0003).
 
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/veandco/go-sdl2/sdl"
 )
@@ -50,23 +55,6 @@ type jlxLogin struct {
 	err       string
 }
 
-type jlxKeyboard struct {
-	active bool
-	target string
-	shift  bool
-	// sym is the symbols page, and back the control that had the focus when
-	// the keyboard opened for a window (target "win").
-	sym  bool
-	back string
-}
-
-type jlxKbKey struct {
-	label  string
-	insert string
-	kind   string // text, shift, back, done, space
-	w      int32
-}
-
 // ── Setup ────────────────────────────────────────────────────────────────
 
 func jlxSetupStart(config *Config, addUser bool) {
@@ -86,6 +74,8 @@ func jlxSetupStart(config *Config, addUser bool) {
 	jlx.taskbarMenu = false
 	jlx.pendingApp = nil
 	jlx.menu.open = false
+	jlx.switcher.open = false
+	jlx.adjust = jlxAdjust{}
 	jlx.drag = jlxDrag{}
 	jlx.kb.active = false
 
@@ -126,16 +116,18 @@ func jlxSetupBack(config *Config) {
 		} else if jlx.setup.step == jlxSetupLogin {
 			jlx.focusID = "setup:method:" + jlxNormalizeLoginKind(jlx.setup.loginKind)
 		} else {
-			jlx.focusID = "setup:theme:toggle"
+			jlx.focusID = "setup:next"
 		}
 		PlayBackSound()
+		frameMarkDirty()
 		return
 	}
 	if jlx.setup.addUser {
 		jlx.screen = jlxScreenDesktop
 		jlx.setup = jlxSetup{}
-		jlx.focusID = "dapp:0"
+		jlx.focusID = ""
 		PlayBackSound()
+		frameMarkDirty()
 		return
 	}
 	jlxClose(config)
@@ -185,7 +177,7 @@ func jlxSetupNext(config *Config) {
 		}
 		jlxKeyboardClose()
 		jlx.setup.step = jlxSetupTheme
-		jlx.focusID = "setup:theme:toggle"
+		jlx.focusID = "setup:next"
 	case jlxSetupTheme:
 		jlxFinishSetup(config)
 	}
@@ -218,6 +210,7 @@ func jlxSetupLoginError() string {
 func jlxSetupError(msg string) {
 	jlx.setup.err = msg
 	PlayErrorSound()
+	frameMarkDirty()
 }
 
 func jlxFinishSetup(config *Config) {
@@ -338,6 +331,7 @@ func jlxSetupKey(e *sdl.KeyboardEvent, config *Config) bool {
 			jlx.setup.loginPass = jlxDropLastRune(jlx.setup.loginPass)
 		}
 		jlx.setup.err = ""
+		frameMarkDirty()
 		return true
 	}
 	switch e.Keysym.Sym {
@@ -360,65 +354,86 @@ func jlxSetupKey(e *sdl.KeyboardEvent, config *Config) bool {
 	default:
 		return true
 	}
+	frameMarkDirty()
 	return true
+}
+
+// jlxComboFocus reports whether the highlight is on the combo's own row of
+// button caps. Only there are A, B, X, Y, L1 and R1 the combo's: on any other
+// control they are the buttons they always are, so a pad can walk off the row
+// and press Undo, Clear, Back or another method. (They used to be combo input
+// everywhere on the step, and a pad that picked this method could not leave.)
+func jlxComboFocus(prefix string) bool {
+	rest, ok := strings.CutPrefix(jlx.focusID, prefix)
+	return ok && rest != "undo" && rest != "clear"
+}
+
+// jlxComboButton names a pad button for a combo, or "".
+func jlxComboButton(button uint8) string {
+	switch button {
+	case sdl.CONTROLLER_BUTTON_A:
+		return "A"
+	case sdl.CONTROLLER_BUTTON_B:
+		return "B"
+	case sdl.CONTROLLER_BUTTON_X:
+		return "X"
+	case sdl.CONTROLLER_BUTTON_Y:
+		return "Y"
+	case sdl.CONTROLLER_BUTTON_LEFTSHOULDER:
+		return "L1"
+	case sdl.CONTROLLER_BUTTON_RIGHTSHOULDER:
+		return "R1"
+	}
+	return ""
 }
 
 func jlxSetupPad(e *sdl.ControllerButtonEvent, config *Config) bool {
 	if e == nil || e.Type != sdl.CONTROLLERBUTTONDOWN {
 		return false
 	}
-	kind := jlxNormalizeLoginKind(jlx.setup.loginKind)
-	switch jlx.setup.step {
-	case jlxSetupLogin:
-		if kind == "buttons" && jlx.setup.step == jlxSetupLogin {
-			switch e.Button {
-			case sdl.CONTROLLER_BUTTON_A:
-				jlxSetupButtonAdd("A", config)
-				return true
-			case sdl.CONTROLLER_BUTTON_B:
-				jlxSetupButtonAdd("B", config)
-				return true
-			case sdl.CONTROLLER_BUTTON_X:
-				jlxSetupButtonAdd("X", config)
-				return true
-			case sdl.CONTROLLER_BUTTON_Y:
-				jlxSetupButtonAdd("Y", config)
-				return true
-			case sdl.CONTROLLER_BUTTON_LEFTSHOULDER:
-				jlxSetupButtonAdd("L1", config)
-				return true
-			case sdl.CONTROLLER_BUTTON_RIGHTSHOULDER:
-				jlxSetupButtonAdd("R1", config)
-				return true
-			case sdl.CONTROLLER_BUTTON_START:
-				jlxSetupNext(config)
-				return true
-			}
+	if jlx.setup.step != jlxSetupLogin {
+		return false
+	}
+	switch jlxNormalizeLoginKind(jlx.setup.loginKind) {
+	case "buttons":
+		if !jlxComboFocus("setup:btn:") {
+			return false
 		}
-		if kind == "pattern" {
-			switch e.Button {
-			case sdl.CONTROLLER_BUTTON_A:
-				if idx, ok := jlxPatternFocusIndex(jlx.focusID, "setup:dot:"); ok {
-					jlxSetupPatternAdd(idx, config)
-				} else if jlx.focusID == "setup:next" {
-					jlxSetupNext(config)
-				}
-				return true
-			case sdl.CONTROLLER_BUTTON_X:
-				jlxSetupPatternUndo()
-				return true
-			case sdl.CONTROLLER_BUTTON_START:
-				jlxSetupNext(config)
-				return true
-			}
+		if name := jlxComboButton(uint8(e.Button)); name != "" {
+			jlxSetupButtonAdd(name, config)
+			return true
 		}
-		if kind == "pin" && e.Button == sdl.CONTROLLER_BUTTON_START {
+		if e.Button == sdl.CONTROLLER_BUTTON_START {
 			jlxSetupNext(config)
 			return true
 		}
+	case "pattern":
+		switch e.Button {
+		case sdl.CONTROLLER_BUTTON_A:
+			if idx, ok := jlxPatternFocusIndex(jlx.focusID, "setup:dot:"); ok {
+				jlxSetupPatternAdd(idx, config)
+				return true
+			}
+		case sdl.CONTROLLER_BUTTON_X:
+			jlxSetupPatternUndo()
+			return true
+		case sdl.CONTROLLER_BUTTON_START:
+			jlxSetupNext(config)
+			return true
+		}
+	case "pin":
+		switch e.Button {
+		case sdl.CONTROLLER_BUTTON_START:
+			jlxSetupNext(config)
+			return true
+		case sdl.CONTROLLER_BUTTON_X:
+			// X is Backspace here as it is on the keyboard.
+			if strings.HasPrefix(jlx.focusID, "setup:pin:") {
+				jlxSetupPinBack()
+				return true
+			}
+		}
 	}
-	// The on-screen keyboard consumes A itself in jlxPad; leave other
-	// buttons to the common router.
 	return false
 }
 
@@ -442,6 +457,7 @@ func jlxSetupPatternUndo() {
 	if n := len(jlx.setup.pattern); n > 0 {
 		jlx.setup.pattern = jlx.setup.pattern[:n-1]
 		PlayBackSound()
+		frameMarkDirty()
 	}
 }
 
@@ -459,6 +475,7 @@ func jlxSetupButtonUndo() {
 	if n := len(jlx.setup.buttons); n > 0 {
 		jlx.setup.buttons = jlx.setup.buttons[:n-1]
 		PlayBackSound()
+		frameMarkDirty()
 	}
 }
 
@@ -469,12 +486,14 @@ func jlxSetupPinAdd(digit string) {
 	jlx.setup.pin += digit
 	jlx.setup.err = ""
 	PlayActivateSound()
+	frameMarkDirty()
 }
 
 func jlxSetupPinBack() {
 	jlx.setup.pin = jlxDropLastRune(jlx.setup.pin)
 	jlx.setup.err = ""
 	PlayBackSound()
+	frameMarkDirty()
 }
 
 func jlxDropLastRune(s string) string {
@@ -526,6 +545,8 @@ func jlxLoginStart(config *Config, pick bool) {
 	jlx.taskbarMenu = false
 	jlx.kb.active = false
 	jlx.pendingApp = nil
+	jlx.switcher.open = false
+	jlx.adjust = jlxAdjust{}
 	jlx.login = jlxLogin{
 		pick:      pick,
 		userIndex: jlx.current,
@@ -549,11 +570,13 @@ func jlxLoginFocus() string {
 	case "none":
 		return "login:go"
 	case "pin":
-		return "login:key:1"
+		return "login:pin:1"
 	case "pattern":
 		return "login:dot:0"
 	case "password":
 		return "login:field"
+	case "buttons":
+		return "login:btn:A"
 	default:
 		return "login:go"
 	}
@@ -595,14 +618,17 @@ func jlxLoginKey(e *sdl.KeyboardEvent, config *Config) bool {
 	if jlx.login.pick {
 		switch e.Keysym.Sym {
 		case sdl.K_UP, sdl.K_LEFT:
-			jlxMoveFocus(-1, 0, "login:user:")
+			jlxMoveFocus(-1, 0, "login:")
 		case sdl.K_DOWN, sdl.K_RIGHT, sdl.K_TAB:
-			jlxMoveFocus(1, 0, "login:user:")
+			jlxMoveFocus(1, 0, "login:")
 		case sdl.K_RETURN, sdl.K_KP_ENTER:
 			if idx, ok := jlxLoginFocusIndex(jlx.focusID); ok {
 				jlxPickLoginUser(idx)
+			} else {
+				jlxActivateFocused(config)
 			}
 		}
+		frameMarkDirty()
 		return true
 	}
 	u := jlxLoginUser()
@@ -616,6 +642,7 @@ func jlxLoginKey(e *sdl.KeyboardEvent, config *Config) bool {
 			jlx.login.entry = jlxDropLastRune(jlx.login.entry)
 			jlx.login.err = ""
 		}
+		frameMarkDirty()
 		return true
 	}
 	switch e.Keysym.Sym {
@@ -634,6 +661,7 @@ func jlxLoginKey(e *sdl.KeyboardEvent, config *Config) bool {
 	default:
 		return true
 	}
+	frameMarkDirty()
 	return true
 }
 
@@ -647,42 +675,28 @@ func jlxLoginPad(e *sdl.ControllerButtonEvent, config *Config) bool {
 	}
 	if jlx.login.pick {
 		switch e.Button {
-		case sdl.CONTROLLER_BUTTON_A:
+		case sdl.CONTROLLER_BUTTON_A, sdl.CONTROLLER_BUTTON_START:
 			if idx, ok := jlxLoginFocusIndex(jlx.focusID); ok {
 				jlxPickLoginUser(idx)
+				return true
 			}
-			return true
-		case sdl.CONTROLLER_BUTTON_START:
-			if idx, ok := jlxLoginFocusIndex(jlx.focusID); ok {
-				jlxPickLoginUser(idx)
-			}
-			return true
 		}
 		return false
 	}
-	kind := jlxNormalizeLoginKind(u.LoginKind)
-	switch kind {
+	switch jlxNormalizeLoginKind(u.LoginKind) {
 	case "buttons":
-		switch e.Button {
-		case sdl.CONTROLLER_BUTTON_A:
-			jlxLoginButtonAdd("A", config)
+		if !jlxComboFocus("login:btn:") {
+			if e.Button == sdl.CONTROLLER_BUTTON_START {
+				jlxLoginSubmit(config)
+				return true
+			}
+			return false
+		}
+		if name := jlxComboButton(uint8(e.Button)); name != "" {
+			jlxLoginButtonAdd(name, config)
 			return true
-		case sdl.CONTROLLER_BUTTON_B:
-			jlxLoginButtonAdd("B", config)
-			return true
-		case sdl.CONTROLLER_BUTTON_X:
-			jlxLoginButtonAdd("X", config)
-			return true
-		case sdl.CONTROLLER_BUTTON_Y:
-			jlxLoginButtonAdd("Y", config)
-			return true
-		case sdl.CONTROLLER_BUTTON_LEFTSHOULDER:
-			jlxLoginButtonAdd("L1", config)
-			return true
-		case sdl.CONTROLLER_BUTTON_RIGHTSHOULDER:
-			jlxLoginButtonAdd("R1", config)
-			return true
-		case sdl.CONTROLLER_BUTTON_START:
+		}
+		if e.Button == sdl.CONTROLLER_BUTTON_START {
 			jlxLoginSubmit(config)
 			return true
 		}
@@ -691,14 +705,13 @@ func jlxLoginPad(e *sdl.ControllerButtonEvent, config *Config) bool {
 		case sdl.CONTROLLER_BUTTON_A:
 			if idx, ok := jlxPatternFocusIndex(jlx.focusID, "login:dot:"); ok {
 				jlxLoginPatternAdd(idx, config)
-			} else {
-				jlxActivateFocused(config)
+				return true
 			}
-			return true
 		case sdl.CONTROLLER_BUTTON_X:
 			if n := len(jlx.login.pattern); n > 0 {
 				jlx.login.pattern = jlx.login.pattern[:n-1]
 				PlayBackSound()
+				frameMarkDirty()
 			}
 			return true
 		case sdl.CONTROLLER_BUTTON_START:
@@ -706,6 +719,17 @@ func jlxLoginPad(e *sdl.ControllerButtonEvent, config *Config) bool {
 			return true
 		}
 	case "pin":
+		switch e.Button {
+		case sdl.CONTROLLER_BUTTON_START:
+			jlxLoginSubmit(config)
+			return true
+		case sdl.CONTROLLER_BUTTON_X:
+			if strings.HasPrefix(jlx.focusID, "login:pin:") {
+				jlxLoginPinBack()
+				return true
+			}
+		}
+	case "none", "password":
 		if e.Button == sdl.CONTROLLER_BUTTON_START {
 			jlxLoginSubmit(config)
 			return true
@@ -747,12 +771,14 @@ func jlxLoginPinAdd(digit string) {
 	jlx.login.entry += digit
 	jlx.login.err = ""
 	PlayActivateSound()
+	frameMarkDirty()
 }
 
 func jlxLoginPinBack() {
 	jlx.login.entry = jlxDropLastRune(jlx.login.entry)
 	jlx.login.err = ""
 	PlayBackSound()
+	frameMarkDirty()
 }
 
 func jlxLoginText(text string, config *Config) {
@@ -779,6 +805,7 @@ func jlxLoginText(text string, config *Config) {
 			jlx.login.err = ""
 		}
 	}
+	frameMarkDirty()
 }
 
 func jlxLoginSubmit(config *Config) {
@@ -786,6 +813,7 @@ func jlxLoginSubmit(config *Config) {
 	if u == nil {
 		return
 	}
+	frameMarkDirty()
 	kind := jlxNormalizeLoginKind(u.LoginKind)
 	value := ""
 	switch kind {
@@ -818,6 +846,7 @@ func jlxLoginSubmit(config *Config) {
 		PlayErrorSound()
 		return
 	}
+	jlx.kb.active = false
 	jlx.current = jlx.login.userIndex
 	jlx.state.Current = u.ID
 	jlx.state.SetupDone = true
@@ -831,7 +860,7 @@ func jlxLoginUseJuka(config *Config) {
 	jlx.state.Boot = false
 	jlxSaveState()
 	jlxClose(config)
-	showToast("JukaLinux auto-start is off; it is still in Start → Tools → JukaLinux", sdl.Color{R: 84, G: 227, B: 154, A: 255})
+	showToast("JukaLinux auto-start is off; it is still in Start → Tools → JukaLinux", sdl.Color{R: 85, G: 214, B: 255, A: 255})
 }
 
 func jlxLoginFocusIndex(id string) (int, bool) {
@@ -864,269 +893,38 @@ func jlxLoginKindLabel(kind string) string {
 	}
 }
 
-// ── Keyboard ─────────────────────────────────────────────────────────────
-
-// jlxKbRows is the on-screen keyboard's layout. Setup and sign-in use the
-// narrow one; a window gets the wide one, with a symbols page and Enter,
-// because a terminal needs the characters a name never does.
-func jlxKbRows(shift, sym, wide bool) [][]jlxKbKey {
-	key := func(s string) jlxKbKey {
-		return jlxKbKey{label: s, insert: s, kind: "text", w: 48}
-	}
-	letter := func(s string) jlxKbKey {
-		if shift {
-			s = strings.ToUpper(s)
-		}
-		return key(s)
-	}
-	row := func(keys string, one func(string) jlxKbKey) []jlxKbKey {
-		var out []jlxKbKey
-		for _, r := range keys {
-			out = append(out, one(string(r)))
-		}
-		return out
-	}
-	rows := [][]jlxKbKey{row("1234567890", key)}
-	if sym && wide {
-		rows = append(rows, row("!@#$%^&*()", key), row("-_=+[]{}\\|", key), row(";:'\",<>?~`", key))
-	} else {
-		rows = append(rows, row("qwertyuiop", letter), row("asdfghjkl", letter), row("zxcvbnm", letter))
-	}
-	if wide {
-		symLabel := "#+="
-		if sym {
-			symLabel = "abc"
-		}
-		return append(rows, []jlxKbKey{
-			{label: "Shift", kind: "shift", w: 70},
-			{label: symLabel, kind: "sym", w: 60},
-			key("/"),
-			key("."),
-			key("-"),
-			{label: "Space", insert: " ", kind: "space", w: 116},
-			{label: "Back", kind: "back", w: 60},
-			{label: "Enter", kind: "enter", w: 66},
-			{label: "Done", kind: "done", w: 60},
-		})
-	}
-	return append(rows, []jlxKbKey{
-		{label: "Shift", kind: "shift", w: 86},
-		key("@"),
-		key("."),
-		key("_"),
-		key("-"),
-		{label: "Space", insert: " ", kind: "space", w: 148},
-		{label: "Back", kind: "back", w: 66},
-		{label: "Done", kind: "done", w: 66},
-	})
-}
-
-func jlxKeyboardOpen(target string) {
-	if target == "" {
-		return
-	}
-	if target == "win" && !(jlx.kb.active && jlx.kb.target == "win") {
-		jlx.kb.back = jlx.focusID
-	}
-	jlx.kb.active = true
-	jlx.kb.target = target
-	jlx.kb.shift = false
-	jlx.kb.sym = false
-	jlx.focusID = "kbk:0:0"
-	frameMarkDirty()
-}
-
-func jlxKeyboardClose() {
-	if !jlx.kb.active {
-		return
-	}
-	jlx.kb.active = false
-	target := jlx.kb.target
-	jlx.kb.target = ""
-	switch target {
-	case "email":
-		jlx.focusID = "setup:field:email"
-	case "accountPass":
-		jlx.focusID = "setup:field:pass"
-	case "name":
-		jlx.focusID = "setup:field:name"
-	case "loginPass":
-		jlx.focusID = "setup:field:loginpass"
-	case "loginEntry":
-		jlx.focusID = "login:field"
-	case "win":
-		jlx.focusID = jlx.kb.back
-	default:
-		jlxSetFocusDefault()
-	}
-	frameMarkDirty()
-}
-
-func jlxKeyboardKey(e *sdl.KeyboardEvent, config *Config) bool {
-	if e == nil {
-		return true
-	}
-	// A real keyboard beside the on-screen one types into the window as if
-	// the on-screen one were not there: Enter runs the line, arrows move the
-	// caret. Only the pad walks the on-screen keys.
-	if jlx.kb.target == "win" {
-		if w := jlxActiveWindow(); w != nil && jlxWinKey(w, e, config) {
-			return true
-		}
-	}
-	switch e.Keysym.Sym {
-	case sdl.K_BACKSPACE:
-		jlxKbBackspace()
-	case sdl.K_UP:
-		jlxMoveFocus(0, -1, "kbk:")
-	case sdl.K_DOWN:
-		jlxMoveFocus(0, 1, "kbk:")
-	case sdl.K_LEFT:
-		jlxMoveFocus(-1, 0, "kbk:")
-	case sdl.K_RIGHT:
-		jlxMoveFocus(1, 0, "kbk:")
-	case sdl.K_TAB:
-		jlxMoveFocus(0, 1, "kbk:")
-	case sdl.K_RETURN, sdl.K_KP_ENTER:
-		if strings.HasPrefix(jlx.focusID, "kbk:") {
-			jlxActivateFocused(config)
-		} else {
-			jlxKeyboardClose()
-		}
-	default:
-		return true
-	}
-	return true
-}
-
-func jlxKbInsert(text string, config *Config) {
-	jlxKbTargetInsert(jlx.kb.target, text)
-}
-
-func jlxKbTargetInsert(target, text string) {
-	if target == "" || text == "" {
-		return
-	}
-	if target == "win" {
-		if w := jlxActiveWindow(); w != nil {
-			jlxWinText(w, text)
-		}
-		return
-	}
-	p := (*string)(nil)
-	limit := 80
-	switch target {
-	case "email":
-		p = &jlx.setup.email
-		limit = 120
-	case "accountPass":
-		p = &jlx.setup.accountPass
-		limit = 80
-	case "name":
-		p = &jlx.setup.name
-		limit = 32
-	case "loginPass":
-		p = &jlx.setup.loginPass
-		limit = 80
-	case "loginEntry":
-		p = &jlx.login.entry
-		limit = 80
-	}
-	if p == nil {
-		return
-	}
-	if len([]rune(*p))+len([]rune(text)) > limit {
-		return
-	}
-	*p += text
-	jlx.setup.err = ""
-	jlx.login.err = ""
-	frameMarkDirty()
-}
-
-func jlxKbBackspace() {
-	switch jlx.kb.target {
-	case "win":
-		if w := jlxActiveWindow(); w != nil {
-			jlxWinBackspace(w)
-		}
-	case "email":
-		jlx.setup.email = jlxDropLastRune(jlx.setup.email)
-	case "accountPass":
-		jlx.setup.accountPass = jlxDropLastRune(jlx.setup.accountPass)
-	case "name":
-		jlx.setup.name = jlxDropLastRune(jlx.setup.name)
-	case "loginPass":
-		jlx.setup.loginPass = jlxDropLastRune(jlx.setup.loginPass)
-	case "loginEntry":
-		jlx.login.entry = jlxDropLastRune(jlx.login.entry)
-	}
-	jlx.setup.err = ""
-	jlx.login.err = ""
-	frameMarkDirty()
-}
-
-func jlxKeyboardActivate(key jlxKbKey) {
-	switch key.kind {
-	case "shift":
-		jlx.kb.shift = !jlx.kb.shift
-		PlayToggleSound()
-	case "sym":
-		jlx.kb.sym = !jlx.kb.sym
-		PlayToggleSound()
-	case "enter":
-		if w := jlxActiveWindow(); w != nil && jlx.kb.target == "win" {
-			jlxWinEnter(w, appConfig)
-		} else {
-			jlxKeyboardClose()
-		}
-		PlayActivateSound()
-	case "back":
-		jlxKbBackspace()
-	case "done":
-		jlxKeyboardClose()
-		PlayActivateSound()
-	case "space":
-		jlxKbInsert(" ", appConfig)
-		PlayActivateSound()
-	case "text":
-		jlxKbInsert(key.insert, appConfig)
-		PlayActivateSound()
-	}
-}
-
 // ── Shared UI pieces ─────────────────────────────────────────────────────
 
-func jlxTextField(r *sdl.Renderer, config *Config, L jlxPalette, id, label, value string, secret bool, rect sdl.Rect, target string) {
-	jlxText(r, config, "small", label, L.muted, rect.X, rect.Y-22)
-	focused := jlx.focusID == id
-	fill := L.surface2
+// jlxTextField draws a labelled field with its top at y and returns the y
+// under it. The label is over the field; the value is content and drawn as
+// typed.
+func jlxTextField(r *sdl.Renderer, config *Config, L jlxPalette, id, label, value string, secret bool, x, y, width int32, target string) int32 {
+	m := jlxM()
+	jlxText(r, config, "caption", jlxTruncate(config, "caption", label, width), L.muted, x, y)
+	rect := sdl.Rect{X: x, Y: y + m.lineH[jlxRoleCaption] + jlxS(4), W: width, H: m.fieldH}
+	focused := jlx.focusID == id || (jlx.kb.active && jlx.kb.target == target)
+	fill, border := L.surface2, L.border
 	if focused {
-		fill = L.raised
+		fill, border = L.raised, L.accent
 	}
-	border := L.border
-	if focused {
-		border = L.accent
-	}
-	jlxPanel(r, rect, 10, fill, border)
+	jlxPanel(r, rect, m.radius, fill, border)
 	display := value
 	if secret {
 		display = strings.Repeat("*", len([]rune(value)))
 	}
-	color := L.ink
+	textX, textY := rect.X+m.pad+m.gap, jlxMidY(rect.Y, rect.H, "body")
+	room := rect.W - 2*(m.pad+m.gap)
 	if display == "" {
-		display = "Click to type"
-		color = L.muted
+		// What opens the keyboard, in the words of what is in hand.
+		hint := hintSentence("Press %s to type", "A", "Type")
+		jlxText(r, config, "body", jlxTruncate(config, "body", hint, room), L.muted, textX, textY)
+	} else {
+		display = jlxTailRaw(config, "body", display, room-jlxS(4))
+		jlxTextRaw(r, config, "body", display, L.ink, textX, textY)
 	}
-	display = jlxTruncate(config, "small", display, rect.W-24)
-	jlxText(r, config, "small", display, color, rect.X+12, rect.Y+12)
-	if focused && time.Now().UnixMilli()/530%2 == 0 {
-		x := rect.X + 12 + jlxTextWidth(config, "small", display)
-		if display == "Click to type" {
-			x = rect.X + 12
-		}
+	if focused {
 		jlxSetColor(r, L.accent)
-		_ = r.FillRect(&sdl.Rect{X: x + 2, Y: rect.Y + 10, W: 2, H: rect.H - 20})
+		_ = r.FillRect(&sdl.Rect{X: textX + 2 + jlxTextWidthRaw(config, "body", display)*jlxBoolInt(value != ""), Y: rect.Y + rect.H/5, W: 2, H: rect.H * 3 / 5})
 	}
 	jlxAddHit(id, rect, true, func(c *Config) {
 		jlx.focusID = id
@@ -1135,12 +933,22 @@ func jlxTextField(r *sdl.Renderer, config *Config, L jlxPalette, id, label, valu
 		}
 		PlayActivateSound()
 	})
+	return rect.Y + rect.H
 }
 
-func jlxPinDots(r *sdl.Renderer, config *Config, L jlxPalette, current string, cx, y int32) {
-	count := 8
-	dot := int32(12)
-	gap := int32(12)
+func jlxBoolInt(on bool) int32 {
+	if on {
+		return 1
+	}
+	return 0
+}
+
+// jlxPinDots draws the eight PIN places centred on cx and returns the y
+// under them.
+func jlxPinDots(r *sdl.Renderer, config *Config, L jlxPalette, current string, cx, y int32) int32 {
+	const count = 8
+	dot := jlxS(12)
+	gap := jlxS(12)
 	total := int32(count)*dot + int32(count-1)*gap
 	x := cx - total/2
 	for i := 0; i < count; i++ {
@@ -1151,13 +959,32 @@ func jlxPinDots(r *sdl.Renderer, config *Config, L jlxPalette, current string, c
 		rect := sdl.Rect{X: x + int32(i)*(dot+gap), Y: y, W: dot, H: dot}
 		jlxPanel(r, rect, dot/2, c, sdl.Color{})
 	}
-	jlxCenterText(r, config, "small", fmt.Sprintf("%d/8 digits", len(current)), L.muted, cx, y+22)
+	return y + dot
 }
 
-func jlxPinPad(r *sdl.Renderer, config *Config, L jlxPalette, x, y int32, setup bool) {
+// jlxPinPadSize is the size of the PIN pad: three keys across, four down.
+func jlxPinPadSize() (cellW, cellH, gap int32) {
+	m := jlxM()
+	cellW = jlxS(72)
+	if min := m.lineH[jlxRoleHeading] * 2; cellW < min {
+		cellW = min
+	}
+	return cellW, m.keyH, m.gap
+}
+
+// jlxPinPad draws the PIN pad with its top centre at (cx, y) and returns the
+// y under it. maxH bounds its height: on a short panel the keys get lower.
+func jlxPinPad(r *sdl.Renderer, config *Config, L jlxPalette, cx, y, maxH int32, setup bool) int32 {
 	keys := []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "back", "0", "clear"}
-	cellW, cellH := int32(64), int32(42)
-	gap := int32(8)
+	cellW, cellH, gap := jlxPinPadSize()
+	if need := 4*cellH + 3*gap; need > maxH && maxH > 0 {
+		cellH = (maxH - 3*gap) / 4
+	}
+	font := "heading"
+	if jlxLineH(config, font) > cellH {
+		font = "label"
+	}
+	x := cx - (3*cellW+2*gap)/2
 	for i, key := range keys {
 		col := int32(i % 3)
 		row := int32(i / 3)
@@ -1167,19 +994,19 @@ func jlxPinPad(r *sdl.Renderer, config *Config, L jlxPalette, x, y int32, setup 
 			idPrefix = "setup:pin:"
 		}
 		id := idPrefix + key
-		jlxPanel(r, rect, 9, L.surface2, func() sdl.Color {
-			if jlx.focusID == id {
-				return L.accent
-			}
-			return L.border
-		}())
+		border := L.border
+		if jlx.focusID == id {
+			border = L.accent
+		}
+		jlxPanel(r, rect, jlxS(9), L.surface2, border)
 		label := key
 		if key == "back" {
 			label = "←"
 		} else if key == "clear" {
 			label = "C"
 		}
-		jlxCenterText(r, config, "medium", label, L.ink, rect.X+rect.W/2, rect.Y+8)
+		lw := jlxTextWidthRaw(config, font, label)
+		jlxTextRaw(r, config, font, label, L.ink, rect.X+(rect.W-lw)/2, jlxMidY(rect.Y, rect.H, font))
 		jlxAddHit(id, rect, true, func(c *Config) {
 			switch key {
 			case "back":
@@ -1204,6 +1031,7 @@ func jlxPinPad(r *sdl.Renderer, config *Config, L jlxPalette, x, y int32, setup 
 			}
 		})
 	}
+	return y + 4*cellH + 3*gap
 }
 
 func jlxPatternFocusIndex(id, prefix string) (int, bool) {
@@ -1217,13 +1045,14 @@ func jlxPatternFocusIndex(id, prefix string) (int, bool) {
 	return idx, true
 }
 
-func jlxPatternGrid(r *sdl.Renderer, config *Config, L jlxPalette, points []int, idPrefix string, x, y int32, setup bool) {
-	cell := int32(64)
-	gap := int32(12)
-	originX, originY := x, y
+// jlxPatternGrid draws the nine dots in a square of the given side with its
+// top left at (x, y).
+func jlxPatternGrid(r *sdl.Renderer, config *Config, L jlxPalette, points []int, idPrefix string, x, y, side int32, setup bool) {
+	gap := jlxS(12)
+	cell := (side - 2*gap) / 3
 	center := func(i int) (int32, int32) {
 		col, row := int32(i%3), int32(i/3)
-		return originX + col*(cell+gap) + cell/2, originY + row*(cell+gap) + cell/2
+		return x + col*(cell+gap) + cell/2, y + row*(cell+gap) + cell/2
 	}
 	// Lines first, dots after.
 	jlxSetColor(r, L.accent)
@@ -1232,30 +1061,32 @@ func jlxPatternGrid(r *sdl.Renderer, config *Config, L jlxPalette, points []int,
 		x2, y2 := center(points[i])
 		_ = r.DrawLine(x1, y1, x2, y2)
 	}
+	font := "label"
+	if jlxLineH(config, font) > cell/2 {
+		font = "caption"
+	}
 	for i := 0; i < 9; i++ {
 		col, row := int32(i%3), int32(i/3)
-		dot := sdl.Rect{X: originX + col*(cell+gap), Y: originY + row*(cell+gap), W: cell, H: cell}
+		dot := sdl.Rect{X: x + col*(cell+gap), Y: y + row*(cell+gap), W: cell, H: cell}
 		id := fmt.Sprintf("%s%d", idPrefix, i)
 		focused := jlx.focusID == id
-		fill := L.surface2
+		fill, border := L.surface2, L.border
 		if focused {
-			fill = L.raised
+			fill, border = L.raised, L.accent
 		}
-		jlxPanel(r, dot, cell/2, fill, func() sdl.Color {
-			if focused {
-				return L.accent
-			}
-			return L.border
-		}())
+		jlxPanel(r, dot, cell/2, fill, border)
 		// The dot and its order number.
-		inner := sdl.Rect{X: dot.X + 22, Y: dot.Y + 22, W: 20, H: 20}
+		in := cell / 2
+		inner := sdl.Rect{X: dot.X + (cell-in)/2, Y: dot.Y + (cell-in)/2, W: in, H: in}
 		c := L.border
-		if indexOfInt(points, i) >= 0 {
+		n := indexOfInt(points, i)
+		if n >= 0 {
 			c = L.accent
 		}
-		jlxPanel(r, inner, 10, c, sdl.Color{})
-		if n := indexOfInt(points, i); n >= 0 {
-			jlxCenterText(r, config, "small", fmt.Sprintf("%d", n+1), sdl.Color{R: 4, G: 29, B: 18, A: 255}, inner.X+inner.W/2, inner.Y+2)
+		jlxPanel(r, inner, in/2, c, sdl.Color{})
+		if n >= 0 && jlxLineH(config, font) <= in {
+			num := fmt.Sprintf("%d", n+1)
+			jlxTextRaw(r, config, font, num, jlxDarkInk, inner.X+(inner.W-jlxTextWidthRaw(config, font, num))/2, jlxMidY(inner.Y, inner.H, font))
 		}
 		jlxAddHit(id, dot, true, func(c *Config) {
 			if setup {
@@ -1276,18 +1107,52 @@ func indexOfInt(list []int, want int) int {
 	return -1
 }
 
-func jlxButtonCombo(r *sdl.Renderer, config *Config, L jlxPalette, buttons []string, idPrefix string, x, y int32, setup bool) {
+// jlxPatternHint says how the dots are joined, in the words of what is in
+// hand.
+func jlxPatternHint(points int) string {
+	count := fmt.Sprintf(uiT("%d points"), points)
+	if hintsUseKeyboard() {
+		return count + "  ·  " + uiT("Click the dots in order.")
+	}
+	return count + "  ·  " + jlxHintLine(FooterHint{"A", "Add"}, FooterHint{"X", "Undo"}, FooterHint{"Start", "Done"})
+}
+
+// jlxComboHint says how a button combo is entered.
+func jlxComboHint() string {
+	if hintsUseKeyboard() {
+		return uiT("Click the buttons in order.")
+	}
+	return hintSentence2("Press your combo, then %s. The %s leaves this row.", "Start", "Done", "D-pad", "Move")
+}
+
+// jlxButtonCombo draws the combo's row of button caps, the combo so far, and
+// Undo and Clear, in a column width wide with its top left at (x, y). It
+// returns the y under it.
+func jlxButtonCombo(r *sdl.Renderer, config *Config, L jlxPalette, buttons []string, idPrefix string, x, y, width int32, setup bool) int32 {
+	m := jlxM()
 	labels := []string{"A", "B", "X", "Y", "L1", "R1"}
+	capW := (width - 5*m.gap) / 6
+	if max := jlxS(72); capW > max {
+		capW = max
+	}
+	font := "heading"
+	if jlxTextWidthRaw(config, font, "R1") > capW-4 {
+		font = "label"
+	}
+	// The row with the combo's focus is marked: here every button is input.
+	if jlxComboFocus(idPrefix) {
+		jlxPanel(r, sdl.Rect{X: x - m.gap, Y: y - m.gap, W: 6*capW + 5*m.gap + 2*m.gap, H: m.keyH + 2*m.gap}, m.radius, sdl.Color{R: L.accent.R, G: L.accent.G, B: L.accent.B, A: 36}, L.accent)
+	}
 	for i, label := range labels {
-		rect := sdl.Rect{X: x + int32(i)*66, Y: y, W: 56, H: 40}
+		rect := sdl.Rect{X: x + int32(i)*(capW+m.gap), Y: y, W: capW, H: m.keyH}
 		id := idPrefix + label
-		jlxPanel(r, rect, 9, L.surface2, func() sdl.Color {
-			if jlx.focusID == id {
-				return L.accent
-			}
-			return L.border
-		}())
-		jlxCenterText(r, config, "medium", label, L.ink, rect.X+rect.W/2, rect.Y+7)
+		border := L.border
+		if jlx.focusID == id {
+			border = L.accent
+		}
+		jlxPanel(r, rect, jlxS(9), L.surface2, border)
+		lw := jlxTextWidthRaw(config, font, label)
+		jlxTextRaw(r, config, font, label, L.ink, rect.X+(rect.W-lw)/2, jlxMidY(rect.Y, rect.H, font))
 		jlxAddHit(id, rect, true, func(c *Config) {
 			if setup {
 				jlxSetupButtonAdd(label, c)
@@ -1296,173 +1161,171 @@ func jlxButtonCombo(r *sdl.Renderer, config *Config, L jlxPalette, buttons []str
 			}
 		})
 	}
+	y += m.keyH + 2*m.gap
+	// The combo itself is never shown at sign-in: only how long it is.
 	seq := strings.Join(buttons, "  ›  ")
-	if seq == "" {
-		seq = "Press any button"
+	if !setup {
+		seq = strings.Repeat("●  ", len(buttons))
 	}
-	jlxText(r, config, "small", jlxTruncate(config, "small", seq, 440), L.muted, x, y+54)
-	undoID := idPrefix + "undo"
-	clearID := idPrefix + "clear"
-	undo := sdl.Rect{X: x + 330, Y: y + 82, W: 70, H: 30}
-	jlxButton(r, config, L, undoID, undo, "Undo", false, func(*Config) {
+	if seq == "" {
+		jlxText(r, config, "body", jlxTruncate(config, "body", "Nothing pressed yet", width), L.muted, x, y)
+	} else {
+		jlxTextRaw(r, config, "body", jlxTruncateRaw(config, "body", seq, width), L.ink, x, y)
+	}
+	y += m.lineH[jlxRoleBody] + m.gap
+	undoW, clearW := jlxButtonW(config, "Undo"), jlxButtonW(config, "Clear")
+	jlxButton(r, config, L, idPrefix+"undo", sdl.Rect{X: x, Y: y, W: undoW, H: m.btnH}, "Undo", false, func(*Config) {
 		if setup {
 			jlxSetupButtonUndo()
 		} else if n := len(jlx.login.buttons); n > 0 {
 			jlx.login.buttons = jlx.login.buttons[:n-1]
 		}
 	})
-	clear := sdl.Rect{X: x + 408, Y: y + 82, W: 70, H: 30}
-	jlxButton(r, config, L, clearID, clear, "Clear", false, func(*Config) {
+	jlxButton(r, config, L, idPrefix+"clear", sdl.Rect{X: x + undoW + m.gap, Y: y, W: clearW, H: m.btnH}, "Clear", false, func(*Config) {
 		if setup {
 			jlx.setup.buttons = nil
 		} else {
 			jlx.login.buttons = nil
 		}
 	})
+	return y + m.btnH
+}
+
+// jlxDrawTyping is a screen while one of its fields is being typed: the field
+// at the top of area and the keyboard filling the rest.
+func jlxDrawTyping(r *sdl.Renderer, config *Config, L jlxPalette, area sdl.Rect, id, label, value string, secret bool) {
+	m := jlxM()
+	width := area.W
+	if max := jlxS(620); width > max {
+		width = max
+	}
+	y := jlxTextField(r, config, L, id, label, value, secret, area.X, area.Y, width, jlx.kb.target)
+	y += 2 * m.gap
+	rows := len(jlxKbRowsNow())
+	h := jlxKbHeight(rows, false)
+	if room := area.Y + area.H - y; h > room {
+		h = room
+	}
+	jlxDrawKeyboard(r, config, L, sdl.Rect{X: area.X, Y: y, W: area.W, H: h}, false)
+}
+
+// jlxTypingField is the field the keyboard is typing into on setup or
+// sign-in: its id, label and value.
+func jlxTypingField() (id, label, value string, secret bool) {
+	switch jlx.kb.target {
+	case "email":
+		return "setup:field:email", "Email", jlx.setup.email, false
+	case "accountPass":
+		return "setup:field:pass", "Account password", jlx.setup.accountPass, true
+	case "name":
+		return "setup:field:name", "Your name", jlx.setup.name, false
+	case "loginPass":
+		return "setup:field:loginpass", "Login password", jlx.setup.loginPass, true
+	case "loginEntry":
+		return "login:field", "Password", jlx.login.entry, true
+	}
+	return "", "", "", false
 }
 
 // ── Setup render ─────────────────────────────────────────────────────────
 
 func jlxDrawSetup(r *sdl.Renderer, config *Config, L jlxPalette) {
+	m := jlxM()
 	jlxDrawWallpaper(r, config, L)
-	w := int32(1000)
-	if w > screenWidth-60 {
-		w = screenWidth - 60
+	margin := 2 * m.pad
+	w := jlxS(1000)
+	if w > screenWidth-2*margin {
+		w = screenWidth - 2*margin
 	}
-	h := int32(650)
-	if h > screenHeight-40 {
-		h = screenHeight - 40
+	h := jlxS(650)
+	if h > screenHeight-2*margin {
+		h = screenHeight - 2*margin
 	}
 	x, y := (screenWidth-w)/2, (screenHeight-h)/2
 	card := sdl.Rect{X: x, Y: y, W: w, H: h}
-	jlxPanel(r, sdl.Rect{X: x + 7, Y: y + 9, W: w, H: h}, 26, sdl.Color{R: 0, G: 0, B: 0, A: 140}, sdl.Color{})
-	jlxPanel(r, card, 26, L.surface, L.border)
+	radius := jlxS(26)
+	jlxPanel(r, sdl.Rect{X: x + jlxS(7), Y: y + jlxS(9), W: w, H: h}, radius, sdl.Color{R: 0, G: 0, B: 0, A: 140}, sdl.Color{})
+	jlxPanel(r, card, radius, L.surface, L.border)
 
-	railW := w * 30 / 100
-	if railW < 260 {
-		railW = 260
-	}
+	inset := 3 * m.pad
+	lhTitle, lhBody, lhCap := m.lineH[jlxRoleTitle], m.lineH[jlxRoleBody], m.lineH[jlxRoleCaption]
+	railW := w * 28 / 100
 	rail := sdl.Rect{X: x, Y: y, W: railW, H: h}
-	jlxPanel(r, rail, 26, sdl.Color{R: L.accent2.R, G: L.accent2.G, B: L.accent2.B, A: 220}, sdl.Color{})
-	// Soft vertical bands inside the brand rail.
-	for i := int32(0); i < 10; i++ {
-		a := uint8(18 + i*2)
-		jlxSetColor(r, sdl.Color{R: L.accent.R, G: L.accent.G, B: L.accent.B, A: a})
-		_ = r.FillRect(&sdl.Rect{X: rail.X, Y: rail.Y + i*rail.H/10, W: rail.W, H: rail.H/10 + 1})
+	jlxPanel(r, rail, radius, jlxMix(L.surface2, L.accent2, 0.18), sdl.Color{})
+	// Soft vertical bands inside the brand rail, running cyan to violet. They
+	// start and end inside the rounded corners, so the rail keeps its shape.
+	innerH := rail.H - 2*radius
+	if innerH < 10 {
+		innerH = 10
 	}
-	mark := sdl.Rect{X: rail.X + 28, Y: rail.Y + 34, W: 48, H: 48}
-	jlxPanel(r, mark, 15, sdl.Color{R: 5, G: 30, B: 19, A: 255}, L.accent)
-	jlxCenterText(r, config, "large", "E", L.accent, mark.X+mark.W/2, mark.Y+6)
-	jlxText(r, config, "large", "JukaLinux", L.ink, rail.X+28, rail.Y+102)
-	jlxText(r, config, "small", "A JukaHub shell", sdl.Color{R: 220, G: 245, B: 232, A: 220}, rail.X+30, rail.Y+144)
-
-	stepY := rail.Y + 216
+	for i := int32(0); i < 10; i++ {
+		a := uint8(10 + i*2)
+		c := jlxMix(L.accent, L.accent2, float64(i)/9)
+		jlxSetColor(r, sdl.Color{R: c.R, G: c.G, B: c.B, A: a})
+		_ = r.FillRect(&sdl.Rect{X: rail.X, Y: rail.Y + radius + i*innerH/10, W: rail.W, H: innerH/10 + 1})
+	}
+	// The brand rule down the rail's inner edge, clear of its rounded corners.
+	jlxBrandRule(r, sdl.Rect{X: rail.X + rail.W - 3, Y: rail.Y + radius, W: 3, H: rail.H - 2*radius}, L)
+	rx, rw := rail.X+inset, railW-2*inset
+	ry := rail.Y + inset
+	mark := sdl.Rect{X: rx, Y: ry, W: jlxS(52), H: jlxS(52)}
+	jlxBrandMark(r, mark, L)
+	ry += mark.H + m.gap
+	pale := L.muted
+	jlxText(r, config, "title", jlxTruncate(config, "title", "JukaLinux", rw), L.ink, rx, ry)
+	ry += lhTitle
+	jlxText(r, config, "caption", jlxTruncate(config, "caption", "A JukaHub shell", rw), pale, rx, ry)
+	ry += lhCap + 2*m.pad
+	useY := rail.Y + rail.H - inset - m.btnH
+	stepH := lhBody + m.gap
 	for i, name := range jlxSetupStepNames {
+		top := ry + int32(i)*stepH
+		if top+stepH > useY-m.gap {
+			break
+		}
 		active := i == jlx.setup.step
 		done := i < jlx.setup.step
-		c := sdl.Color{R: 200, G: 228, B: 214, A: 170}
+		c := jlxMix(L.muted, L.ink, 0.25)
 		if active {
 			c = L.ink
 		} else if done {
 			c = L.accent
 		}
-		dot := sdl.Rect{X: rail.X + 30, Y: stepY + int32(i)*34 + 7, W: 12, H: 12}
-		jlxPanel(r, dot, 6, c, sdl.Color{})
+		dot := jlxS(12)
+		dotRect := sdl.Rect{X: rx, Y: top + (lhBody-dot)/2, W: dot, H: dot}
 		if active {
-			jlxPanel(r, sdl.Rect{X: dot.X - 5, Y: dot.Y - 5, W: 22, H: 22}, 11, sdl.Color{}, L.accent)
+			jlxPanel(r, sdl.Rect{X: dotRect.X - jlxS(4), Y: dotRect.Y - jlxS(4), W: dot + jlxS(8), H: dot + jlxS(8)}, dot, sdl.Color{}, L.accent)
 		}
-		jlxText(r, config, "small", name, c, rail.X+54, stepY+int32(i)*34)
+		jlxPanel(r, dotRect, dot/2, c, sdl.Color{})
+		jlxText(r, config, "body", jlxTruncate(config, "body", name, rw-dot-m.pad), c, rx+dot+m.pad, top)
 	}
-	jlxText(r, config, "small", "Your device, your account,", sdl.Color{R: 220, G: 245, B: 232, A: 200}, rail.X+30, rail.Y+h-132)
-	jlxText(r, config, "small", "your desktop.", sdl.Color{R: 220, G: 245, B: 232, A: 200}, rail.X+30, rail.Y+h-104)
-	use := sdl.Rect{X: rail.X + 24, Y: rail.Y + h - 62, W: rail.W - 48, H: 34}
-	jlxPanel(r, use, 9, L.raised, sdl.Color{R: 200, G: 235, B: 218, A: 120})
-	jlxCenterText(r, config, "small", "Use JukaHub", L.ink, use.X+use.W/2, use.Y+8)
+	use := sdl.Rect{X: rail.X + 2*m.pad, Y: useY, W: railW - 4*m.pad, H: m.btnH}
+	useBorder := jlxMix(L.border, L.ink, 0.35)
+	if jlx.focusID == "setup:juka" {
+		useBorder = L.accent
+	}
+	jlxPanel(r, use, m.radius, L.raised, useBorder)
+	jlxCenterText(r, config, "label", jlxTruncate(config, "label", "Use JukaHub", use.W-2*m.pad), L.ink, use.X+use.W/2, jlxMidY(use.Y, use.H, "label"))
 	jlxAddHit("setup:juka", use, true, func(c *Config) { jlxSwitchToJukaHub(c) })
 
-	contentX := x + railW + 34
-	contentW := w - railW - 68
-	contentY := y + 36
-	switch jlx.setup.step {
-	case jlxSetupWelcome:
-		jlxText(r, config, "large", "Welcome to JukaLinux", L.ink, contentX, contentY+10)
-		jlxText(r, config, "medium", "Set up this device in a few steps.", L.muted, contentX, contentY+58)
-		body := "Give JukaLinux its own account, choose how you sign in, and land on a desktop built for the pad as much as the mouse."
-		bodyEnd := jlxWrappedText(r, config, "small", body, L.muted, contentX, contentY+104, contentW, 3)
-		bullets := []string{"A separate account email and password", "A PIN, pattern, button combo, password or no login", "Dark by default; F2 switches to light"}
-		bulletY := bodyEnd + 14
-		for i, b := range bullets {
-			jlxPanel(r, sdl.Rect{X: contentX, Y: bulletY + 6 + int32(i)*38, W: 10, H: 10}, 5, L.accent, sdl.Color{})
-			jlxText(r, config, "small", b, L.ink, contentX+22, bulletY+int32(i)*38)
+	cx := x + railW + inset
+	cw := w - railW - 2*inset
+	top := y + inset
+	bottom := y + h - inset
+
+	// While a field is typed, the field and the keyboard have the card.
+	if jlx.kb.active {
+		id, label, value, secret := jlxTypingField()
+		area := sdl.Rect{X: cx, Y: top, W: cw, H: bottom - top}
+		if jlx.setup.err != "" {
+			jlxText(r, config, "body", jlxTruncate(config, "body", jlx.setup.err, cw), L.bad, cx, bottom-lhBody)
+			area.H -= lhBody + m.gap
 		}
-	case jlxSetupAccount:
-		jlxText(r, config, "large", "Create your account", L.ink, contentX, contentY+6)
-		jlxText(r, config, "small", "The device account, not the login secret.", L.muted, contentX, contentY+50)
-		fieldW := contentW
-		if fieldW > 560 {
-			fieldW = 560
-		}
-		jlxTextField(r, config, L, "setup:field:email", "Email", jlx.setup.email, false,
-			sdl.Rect{X: contentX, Y: contentY + 118, W: fieldW, H: 44}, "email")
-		jlxTextField(r, config, L, "setup:field:pass", "Account password", jlx.setup.accountPass, true,
-			sdl.Rect{X: contentX, Y: contentY + 194, W: fieldW, H: 44}, "accountPass")
-		jlxText(r, config, "small", "Use an address ending in @"+jlxEmailDomainDisplay+".", L.muted, contentX, contentY+246)
-		if jlx.kb.active {
-			jlxDrawKeyboard(r, config, L, sdl.Rect{X: contentX, Y: contentY + 288, W: contentW, H: 212})
-		} else {
-			jlxText(r, config, "small", hintSentence("Press %s on a field to open the keyboard.", "A", "Open"), L.muted, contentX, contentY+292)
-		}
-	case jlxSetupName:
-		jlxText(r, config, "large", "What should we call you?", L.ink, contentX, contentY+6)
-		jlxText(r, config, "small", "The name appears on the login screen, the desktop and the Start menu.", L.muted, contentX, contentY+50)
-		fieldW := contentW
-		if fieldW > 520 {
-			fieldW = 520
-		}
-		jlxTextField(r, config, L, "setup:field:name", "Your name", jlx.setup.name, false,
-			sdl.Rect{X: contentX, Y: contentY + 118, W: fieldW, H: 44}, "name")
-		if jlx.kb.active {
-			jlxDrawKeyboard(r, config, L, sdl.Rect{X: contentX, Y: contentY + 278, W: contentW, H: 212})
-		}
-	case jlxSetupLogin:
-		jlxText(r, config, "large", "How will you sign in?", L.ink, contentX, contentY+6)
-		jlxText(r, config, "small", "This is the login secret, separate from the account password.", L.muted, contentX, contentY+50)
-		jlxDrawMethodCards(r, config, L, contentX, contentY+94, contentW, true)
-		kind := jlxNormalizeLoginKind(jlx.setup.loginKind)
-		secretY := contentY + 190
-		switch kind {
-		case "pin":
-			jlxPinDots(r, config, L, jlx.setup.pin, contentX+contentW/2, secretY)
-			jlxPinPad(r, config, L, contentX+contentW/2-106, secretY+54, true)
-		case "pattern":
-			jlxPatternGrid(r, config, L, jlx.setup.pattern, "setup:dot:", contentX, secretY, true)
-			jlxText(r, config, "small", fmt.Sprintf("%d points · A add · X undo", len(jlx.setup.pattern)), L.muted, contentX+230, secretY+18)
-			jlxText(r, config, "small", "Connect at least 4 dots.", L.muted, contentX+230, secretY+46)
-		case "buttons":
-			jlxButtonCombo(r, config, L, jlx.setup.buttons, "setup:btn:", contentX, secretY, true)
-			jlxText(r, config, "small", "Press buttons, then Start when the combo is done.", L.muted, contentX, secretY+126)
-		case "password":
-			fieldW := contentW
-			if fieldW > 520 {
-				fieldW = 520
-			}
-			jlxTextField(r, config, L, "setup:field:loginpass", "Login password", jlx.setup.loginPass, true,
-				sdl.Rect{X: contentX, Y: secretY, W: fieldW, H: 44}, "loginPass")
-			if jlx.kb.active {
-				jlxDrawKeyboard(r, config, L, sdl.Rect{X: contentX, Y: secretY + 66, W: contentW, H: 212})
-			}
-		case "none":
-			jlxPanel(r, sdl.Rect{X: contentX, Y: secretY, W: contentW, H: 76}, 12, L.surface2, L.border)
-			jlxText(r, config, "medium", "No login secret", L.ink, contentX+16, secretY+12)
-			jlxText(r, config, "small", "Anyone who picks this user gets in. Choose this only on a trusted device.", L.muted, contentX+16, secretY+42)
-		}
+		jlxDrawTyping(r, config, L, area, id, label, value, secret)
+		return
 	}
 
-	// Error line, above the footer.
-	if jlx.setup.err != "" {
-		jlxText(r, config, "small", jlxTruncate(config, "small", jlx.setup.err, contentW), L.bad, contentX, y+h-105)
-	}
-	enabled := true
+	// The footer: Back, the next step, and between them what the buttons do.
 	label := "Continue"
 	if jlx.setup.step == jlxSetupWelcome {
 		label = "Get started"
@@ -1470,287 +1333,405 @@ func jlxDrawSetup(r *sdl.Renderer, config *Config, L jlxPalette) {
 	if jlx.setup.step == jlxSetupTheme {
 		label = "Finish setup"
 	}
-	back := sdl.Rect{X: contentX, Y: y + h - 62, W: 110, H: 34}
-	jlxButton(r, config, L, "setup:back", back, "Back", false, func(c *Config) { jlxSetupBack(c) })
-	next := sdl.Rect{X: contentX + contentW - 170, Y: y + h - 62, W: 170, H: 34}
-	jlxButton(r, config, L, "setup:next", next, label, enabled, func(c *Config) { jlxSetupNext(c) })
-	hintX := contentX + 130
-	hintW := next.X - hintX - 16
-	jlxText(r, config, "small", jlxTruncate(config, "small", "A select · B back", hintW), L.muted, hintX, y+h-52)
+	footY := bottom - m.btnH
+	backW, nextW := jlxButtonW(config, "Back"), jlxButtonW(config, label)
+	jlxButton(r, config, L, "setup:back", sdl.Rect{X: cx, Y: footY, W: backW, H: m.btnH}, "Back", false, func(c *Config) { jlxSetupBack(c) })
+	jlxButton(r, config, L, "setup:next", sdl.Rect{X: cx + cw - nextW, Y: footY, W: nextW, H: m.btnH}, label, true, func(c *Config) { jlxSetupNext(c) })
+	if hintW := cw - backW - nextW - 2*m.pad; hintW > jlxS(120) {
+		jlxDrawHint(r, config, L, sdl.Rect{X: cx + backW + m.pad, Y: footY, W: hintW, H: m.btnH}, FooterHint{"A", "Select"}, FooterHint{"B", "Back"})
+	}
+	// The error line sits over the footer.
+	errY := footY - m.gap - lhBody
+	if jlx.setup.err != "" {
+		jlxText(r, config, "body", jlxTruncate(config, "body", jlx.setup.err, cw), L.bad, cx, errY)
+	}
+	limit := errY - m.gap
 
-	if jlx.setup.step == jlxSetupTheme {
-		// A look, not a preference question: dark is already selected.
-		dark := jlxNormalizeTheme(jlx.setup.theme) == "dark"
-		preview := sdl.Rect{X: contentX, Y: contentY + 92, W: contentW, H: 250}
-		jlxPanel(r, preview, 16, L.surface2, L.border)
-		inner := sdl.Rect{X: preview.X + 14, Y: preview.Y + 14, W: preview.W - 28, H: preview.H - 28}
-		wall, wallBorder := sdl.Color{R: 7, G: 18, B: 14, A: 255}, sdl.Color{R: 44, G: 92, B: 74, A: 255}
-		if !dark {
-			wall, wallBorder = sdl.Color{R: 240, G: 249, B: 244, A: 255}, sdl.Color{R: 190, G: 217, B: 201, A: 255}
+	// The step: a title, a line under it, then its own content, flowing down.
+	title, sub := "", ""
+	switch jlx.setup.step {
+	case jlxSetupWelcome:
+		title, sub = "Welcome to JukaLinux", "Set up this device in a few steps."
+	case jlxSetupAccount:
+		title, sub = "Create your account", "The device account, not the login secret."
+	case jlxSetupName:
+		title, sub = "What should we call you?", "The name appears on the login screen, the desktop and the Start menu."
+	case jlxSetupLogin:
+		title, sub = "How will you sign in?", "This is the login secret, separate from the account password."
+	case jlxSetupTheme:
+		title, sub = "Choose a look", "Six themes, one brand. Dark is the default."
+	}
+	cy := top
+	jlxText(r, config, "title", jlxTruncate(config, "title", title, cw), L.ink, cx, cy)
+	cy += lhTitle + jlxS(4)
+	cy = jlxWrappedText(r, config, "body", sub, L.muted, cx, cy, cw, 2) + m.pad
+
+	switch jlx.setup.step {
+	case jlxSetupWelcome:
+		body := "Give JukaLinux its own account, choose how you sign in, and land on a desktop built for the pad as much as the mouse."
+		cy = jlxWrappedText(r, config, "body", body, L.muted, cx, cy, cw, 4) + m.pad
+		bullets := []string{"A separate account email and password", "A PIN, pattern, button combo, password or no login", "Dark, light and four more looks, changeable any time"}
+		for _, b := range bullets {
+			if cy+lhBody > limit {
+				break
+			}
+			dot := jlxS(10)
+			jlxPanel(r, sdl.Rect{X: cx, Y: cy + (lhBody-dot)/2, W: dot, H: dot}, dot/2, L.accent, sdl.Color{})
+			cy = jlxWrappedText(r, config, "body", b, L.ink, cx+dot+m.pad, cy, cw-dot-m.pad, 2) + jlxS(4)
 		}
-		jlxPanel(r, inner, 10, wall, wallBorder)
-		// A miniature desktop: top bar, three app tiles, and a shelf.
-		jlxSetColor(r, L.accent)
-		_ = r.FillRect(&sdl.Rect{X: inner.X + 14, Y: inner.Y + 12, W: 10, H: 10})
-		jlxText(r, config, "small", "JukaLinux", L.ink, inner.X+32, inner.Y+6)
-		jlxRightText(r, config, "small", "12:00", L.muted, inner.X+inner.W-14, inner.Y+6)
-		for i := 0; i < 3; i++ {
-			tile := sdl.Rect{X: inner.X + 20 + int32(i)*48, Y: inner.Y + 54, W: 36, H: 36}
-			jlxPanel(r, tile, 9, L.accent2, sdl.Color{})
-			iconDraw(r, []string{"store", "settings", "camera"}[i], sdl.Rect{X: tile.X + 8, Y: tile.Y + 8, W: 20, H: 20}, L.ink)
+	case jlxSetupAccount:
+		fieldW := cw
+		if max := jlxS(560); fieldW > max {
+			fieldW = max
 		}
-		shelf := sdl.Rect{X: inner.X + 12, Y: inner.Y + inner.H - 34, W: inner.W - 24, H: 22}
-		jlxPanel(r, shelf, 7, L.raised, sdl.Color{})
+		cy = jlxTextField(r, config, L, "setup:field:email", "Email", jlx.setup.email, false, cx, cy, fieldW, "email") + m.pad
+		cy = jlxTextField(r, config, L, "setup:field:pass", "Account password", jlx.setup.accountPass, true, cx, cy, fieldW, "accountPass") + m.pad
+		if cy+lhBody <= limit {
+			cy = jlxWrappedText(r, config, "body", "Use an address ending in @"+jlxEmailDomainDisplay+".", L.muted, cx, cy, cw, 2)
+		}
+		if cy+lhBody <= limit {
+			jlxWrappedText(r, config, "body", hintSentence("Press %s on a field to open the keyboard.", "A", "Open"), L.muted, cx, cy, cw, 2)
+		}
+	case jlxSetupName:
+		fieldW := cw
+		if max := jlxS(520); fieldW > max {
+			fieldW = max
+		}
+		jlxTextField(r, config, L, "setup:field:name", "Your name", jlx.setup.name, false, cx, cy, fieldW, "name")
+	case jlxSetupLogin:
+		cy = jlxDrawMethodCards(r, config, L, cx, cy, cw) + 2*m.pad
+		jlxDrawSecret(r, config, L, cx, cy, cw, limit-cy)
+	case jlxSetupTheme:
+		jlxDrawThemeStep(r, config, L, sdl.Rect{X: cx, Y: cy, W: cw, H: limit - cy})
+	}
+}
+
+// jlxDrawSecret draws the entry of the sign-in secret being set up, in the
+// room it is given.
+func jlxDrawSecret(r *sdl.Renderer, config *Config, L jlxPalette, x, y, width, room int32) {
+	m := jlxM()
+	lhBody := m.lineH[jlxRoleBody]
+	switch jlxNormalizeLoginKind(jlx.setup.loginKind) {
+	case "pin":
+		py := jlxPinDots(r, config, L, jlx.setup.pin, x+width/2, y) + m.pad
+		jlxPinPad(r, config, L, x+width/2, py, room-(py-y), true)
+	case "pattern":
+		side := room - lhBody - m.gap
+		if max := jlxS(232); side > max {
+			side = max
+		}
+		if side > width {
+			side = width
+		}
+		jlxPatternGrid(r, config, L, jlx.setup.pattern, "setup:dot:", x, y, side, true)
+		// The hint goes beside the dots where there is room, under them
+		// otherwise.
+		if tw := width - side - 2*m.pad; tw > jlxS(180) {
+			ty := jlxWrappedText(r, config, "body", jlxPatternHint(len(jlx.setup.pattern)), L.muted, x+side+2*m.pad, y, tw, 3)
+			jlxWrappedText(r, config, "body", "Connect at least 4 dots.", L.muted, x+side+2*m.pad, ty+m.gap, tw, 2)
+		} else {
+			jlxText(r, config, "body", jlxTruncate(config, "body", jlxPatternHint(len(jlx.setup.pattern)), width), L.muted, x, y+side+m.gap)
+		}
+	case "buttons":
+		cy := jlxButtonCombo(r, config, L, jlx.setup.buttons, "setup:btn:", x, y+m.gap, width, true) + m.pad
+		if cy+lhBody <= y+room {
+			jlxWrappedText(r, config, "body", jlxComboHint(), L.muted, x, cy, width, 2)
+		}
+	case "password":
+		fieldW := width
+		if max := jlxS(520); fieldW > max {
+			fieldW = max
+		}
+		jlxTextField(r, config, L, "setup:field:loginpass", "Login password", jlx.setup.loginPass, true, x, y, fieldW, "loginPass")
+	case "none":
+		h := 2*m.pad + m.lineH[jlxRoleHeading] + 2*(lhBody+jlxS(4))
+		if h > room {
+			h = room
+		}
+		box := sdl.Rect{X: x, Y: y, W: width, H: h}
+		jlxPanel(r, box, jlxS(12), L.surface2, L.border)
+		jlxText(r, config, "heading", jlxTruncate(config, "heading", "No login secret", width-4*m.pad), L.ink, x+2*m.pad, y+m.pad)
+		jlxWrappedText(r, config, "body", "Anyone who picks this user gets in. Choose this only on a trusted device.", L.muted, x+2*m.pad, y+m.pad+m.lineH[jlxRoleHeading], width-4*m.pad, 2)
+	}
+}
+
+// jlxDrawThemeStep is setup's last step: a miniature desktop in the look
+// being chosen, and the button that switches it.
+func jlxDrawThemeStep(r *sdl.Renderer, config *Config, L jlxPalette, area sdl.Rect) {
+	m := jlxM()
+	key := jlxNormalizeTheme(jlx.setup.theme)
+	rowH := m.btnH
+	preview := sdl.Rect{X: area.X, Y: area.Y, W: area.W, H: area.H - rowH - m.pad}
+	if max := jlxS(250); preview.H > max {
+		preview.H = max
+	}
+	if preview.H > jlxS(60) {
+		jlxPanel(r, preview, jlxS(16), L.surface2, L.border)
+		inner := sdl.Rect{X: preview.X + m.pad, Y: preview.Y + m.pad, W: preview.W - 2*m.pad, H: preview.H - 2*m.pad}
+		// L already is the chosen theme's palette: jlxThemeName reads the
+		// setup's own theme while setup is on screen.
+		jlxPanel(r, inner, m.radius, L.bg, L.border)
+		// The look's own light: the cyan and violet blooms, so the miniature
+		// reads as the desktop rather than a flat swatch. High Contrast has
+		// none, matching its wallpaper.
+		if key != "highcontrast" {
+			blob := inner.H * 2
+			homeGlowBlob(r, sdl.Rect{X: inner.X - blob/3, Y: inner.Y - blob/2, W: blob, H: blob}, L.accent, 34)
+			homeGlowBlob(r, sdl.Rect{X: inner.X + inner.W - blob*2/3, Y: inner.Y + inner.H - blob/2, W: blob, H: blob}, L.accent2, 30)
+		}
+		// A miniature desktop: three app tiles and a shelf.
+		tile := inner.H / 4
+		for i := int32(0); i < 3; i++ {
+			rect := sdl.Rect{X: inner.X + m.pad + i*(tile+m.gap), Y: inner.Y + m.pad, W: tile, H: tile}
+			jlxPanel(r, rect, tile/4, L.raised, L.border)
+			iconDraw(r, []string{"store", "settings", "camera"}[i], sdl.Rect{X: rect.X + tile/4, Y: rect.Y + tile/4, W: tile / 2, H: tile / 2}, L.accent)
+		}
+		shelfH := inner.H / 6
+		shelf := sdl.Rect{X: inner.X + m.pad, Y: inner.Y + inner.H - m.pad - shelfH, W: inner.W - 2*m.pad, H: shelfH}
+		jlxPanel(r, shelf, shelfH/3, L.surface, L.border)
+		jlxBrandRule(r, sdl.Rect{X: shelf.X + shelfH/3, Y: shelf.Y, W: shelf.W - 2*(shelfH/3), H: 2}, L)
 		jlxSetColor(r, L.muted)
-		for i := 0; i < 3; i++ {
-			_ = r.FillRect(&sdl.Rect{X: shelf.X + 10 + int32(i)*22, Y: shelf.Y + 7, W: 10, H: 8})
+		for i := int32(0); i < 3; i++ {
+			_ = r.FillRect(&sdl.Rect{X: shelf.X + m.pad + i*(shelfH+m.gap), Y: shelf.Y + shelfH/4, W: shelfH / 2, H: shelfH / 2})
 		}
-		labelY := preview.Y + preview.H + 14
-		jlxText(r, config, "medium", map[bool]string{true: "Dark", false: "Light"}[dark], L.ink, contentX, labelY)
-		jlxText(r, config, "small", "Dark is the default. F2 switches the preview.", L.muted, contentX, labelY+40)
-		toggle := sdl.Rect{X: contentX + contentW - 190, Y: labelY, W: 190, H: 34}
-		label := "Switch to light"
-		if !dark {
-			label = "Switch to dark"
-		}
-		jlxButton(r, config, L, "setup:theme:toggle", toggle, label, false, func(*Config) { jlxToggleTheme(config) })
 	}
+	rowY := preview.Y + preview.H + m.pad
+	toggleLabel := "Next theme"
+	toggleW := jlxButtonW(config, toggleLabel)
+	// The name, and which of the looks this is, so the button's next press
+	// is not a guess.
+	name := jlxThemeLabel(key)
+	count := fmt.Sprintf("%d of %d", jlxThemeIndex(key)+1, len(jlxThemeOrder))
+	room := area.W - toggleW - 2*m.pad
+	countW := jlxTextWidth(config, "caption", count)
+	nameRoom, showCount := room, false
+	if countW+m.gap < room {
+		nameRoom, showCount = room-countW-m.gap, true
+	}
+	jlxText(r, config, "heading", jlxTruncate(config, "heading", name, nameRoom), L.ink, area.X, jlxMidY(rowY, rowH, "heading"))
+	if showCount {
+		jlxRightText(r, config, "caption", count, L.muted, area.X+room, jlxMidY(rowY, rowH, "caption"))
+	}
+	jlxButton(r, config, L, "setup:theme:toggle", sdl.Rect{X: area.X + area.W - toggleW, Y: rowY, W: toggleW, H: rowH}, toggleLabel, false, func(*Config) { jlxThemeCycle(config) })
 }
 
-func jlxDrawMethodCards(r *sdl.Renderer, config *Config, L jlxPalette, x, y, width int32, setup bool) {
+// jlxDrawMethodCards draws the five sign-in methods as one row of chips (two
+// rows when the words do not fit one) and returns the y under them.
+func jlxDrawMethodCards(r *sdl.Renderer, config *Config, L jlxPalette, x, y, width int32) int32 {
+	m := jlxM()
 	kinds := []struct {
-		kind, label, glyph string
+		kind, label string
 	}{
-		{"pin", "PIN", "lock"},
-		{"pattern", "Pattern", "grid"},
-		{"buttons", "Buttons", "gamepad"},
-		{"password", "Password", "edit"},
-		{"none", "None", "user"},
+		{"pin", "PIN"},
+		{"pattern", "Pattern"},
+		{"buttons", "Buttons"},
+		{"password", "Password"},
+		{"none", "None"},
 	}
-	gap := int32(8)
-	cw := (width - gap*4) / 5
-	if cw < 86 {
-		cw = 86
-	}
-	selected := jlx.setup.loginKind
-	if !setup {
-		if u := jlxLoginUser(); u != nil {
-			selected = u.LoginKind
+	need := int32(0)
+	for _, k := range kinds {
+		if tw := jlxTextWidth(config, "label", k.label) + 2*m.pad; tw > need {
+			need = tw
 		}
 	}
+	cols := int32(5)
+	if (width-4*m.gap)/5 < need {
+		cols = 3
+	}
+	cw := (width - (cols-1)*m.gap) / cols
+	selected := jlxNormalizeLoginKind(jlx.setup.loginKind)
+	rows := (int32(len(kinds)) + cols - 1) / cols
 	for i, k := range kinds {
-		rect := sdl.Rect{X: x + int32(i)*(cw+gap), Y: y, W: cw, H: 72}
+		col, row := int32(i)%cols, int32(i)/cols
+		rect := sdl.Rect{X: x + col*(cw+m.gap), Y: y + row*(m.btnH+m.gap), W: cw, H: m.btnH}
 		id := "setup:method:" + k.kind
-		if !setup {
-			id = "login:method:" + k.kind
+		on := selected == k.kind
+		fill, border, ink := L.surface2, L.border, L.ink
+		if on {
+			fill, border, ink = L.accent, L.accent, jlxDarkInk
 		}
-		on := jlxNormalizeLoginKind(selected) == k.kind
-		jlxPanel(r, rect, 11, func() sdl.Color {
-			if on || jlx.focusID == id {
-				return L.raised
-			}
-			return L.surface2
-		}(), func() sdl.Color {
-			if on || jlx.focusID == id {
-				return L.accent
-			}
-			return L.border
-		}())
-		iconDraw(r, k.glyph, sdl.Rect{X: rect.X + cw/2 - 11, Y: rect.Y + 8, W: 22, H: 22}, L.muted)
-		jlxCenterText(r, config, "small", jlxTruncate(config, "small", k.label, cw-8), L.ink, rect.X+cw/2, rect.Y+38)
-		if setup {
-			kind := k.kind
-			jlxAddHit(id, rect, true, func(*Config) { jlxSetupSetKind(kind) })
+		if jlx.focusID == id {
+			border = L.ink
 		}
+		jlxPanel(r, rect, m.radius, fill, border)
+		jlxCenterText(r, config, "label", jlxTruncate(config, "label", k.label, cw-m.pad), ink, rect.X+cw/2, jlxMidY(rect.Y, rect.H, "label"))
+		kind := k.kind
+		jlxAddHit(id, rect, true, func(*Config) { jlxSetupSetKind(kind) })
 	}
-}
-
-// ── Keyboard render ──────────────────────────────────────────────────────
-
-func jlxDrawKeyboard(r *sdl.Renderer, config *Config, L jlxPalette, rect sdl.Rect) {
-	if !jlx.kb.active {
-		return
-	}
-	// A light plate around the keys separates typing from the card content.
-	jlxPanel(r, rect, 12, sdl.Color{R: L.bg.R, G: L.bg.G, B: L.bg.B, A: 90}, L.border)
-	wide := jlx.kb.target == "win"
-	if wide {
-		// The keyboard may be covering the field it types into, so it shows
-		// the end of the text itself.
-		typed := ""
-		if w := jlxActiveWindow(); w != nil {
-			typed = jlxWinTyping(w)
-		}
-		runes := []rune(typed)
-		if len(runes) > 60 {
-			typed = "…" + string(runes[len(runes)-60:])
-		}
-		jlxText(r, config, "caption", "B hides", L.muted, rect.X+rect.W-70, rect.Y+10)
-		jlxTextRaw(r, config, "label", jlxTruncateRaw(config, "label", typed+"|", rect.W-100), L.ink, rect.X+14, rect.Y+8)
-	} else {
-		target := map[string]string{
-			"email": "Email", "accountPass": "Account password", "name": "Your name",
-			"loginPass": "Login password", "loginEntry": "Login password",
-		}[jlx.kb.target]
-		jlxText(r, config, "small", "Typing: "+target+" · B hides", L.muted, rect.X+12, rect.Y+8)
-	}
-	rows := jlxKbRows(jlx.kb.shift, jlx.kb.sym, wide)
-	y := rect.Y + 34
-	keyH := int32(32)
-	gap := int32(4)
-	for ri, row := range rows {
-		total := int32(0)
-		for _, k := range row {
-			total += k.w
-		}
-		total += int32(len(row)-1) * gap
-		x := rect.X + (rect.W-total)/2
-		for ci, k := range row {
-			id := fmt.Sprintf("kbk:%d:%d", ri, ci)
-			keyRect := sdl.Rect{X: x, Y: y, W: k.w, H: keyH}
-			focused := jlx.focusID == id
-			jlxPanel(r, keyRect, 7, func() sdl.Color {
-				if focused {
-					return L.accent
-				}
-				return L.surface2
-			}(), func() sdl.Color {
-				if focused {
-					return L.accent
-				}
-				return L.border
-			}())
-			ink := L.ink
-			if focused {
-				ink = sdl.Color{R: 4, G: 29, B: 18, A: 255}
-			}
-			jlxCenterText(r, config, "small", k.label, ink, keyRect.X+keyRect.W/2, keyRect.Y+7)
-			key := k
-			jlxAddHit(id, keyRect, true, func(*Config) { jlxKeyboardActivate(key) })
-			x += k.w + gap
-		}
-		y += keyH + gap
-	}
+	return y + rows*m.btnH + (rows-1)*m.gap
 }
 
 // ── Login render ─────────────────────────────────────────────────────────
 
 func jlxDrawLogin(r *sdl.Renderer, config *Config, L jlxPalette) {
+	m := jlxM()
 	jlxDrawWallpaper(r, config, L)
-	w, h := int32(660), int32(650)
+	margin := 2 * m.pad
+	inset := 3 * m.pad
+	lhTitle, lhBody, lhCap := m.lineH[jlxRoleTitle], m.lineH[jlxRoleBody], m.lineH[jlxRoleCaption]
+	w := jlxS(660)
 	if jlx.login.pick {
-		w, h = 780, 470
-		if rows := (len(jlx.users) + 3) / 4; rows > 1 {
-			h += int32(rows-1) * 136
-		}
+		w = jlxS(780)
 	}
-	if w > screenWidth-50 {
-		w = screenWidth - 50
+	if w > screenWidth-2*margin {
+		w = screenWidth - 2*margin
 	}
-	if h > screenHeight-40 {
-		h = screenHeight - 40
+	h := jlxS(650)
+	if h > screenHeight-2*margin {
+		h = screenHeight - 2*margin
 	}
 	x, y := (screenWidth-w)/2, (screenHeight-h)/2
 	card := sdl.Rect{X: x, Y: y, W: w, H: h}
-	jlxPanel(r, sdl.Rect{X: x + 6, Y: y + 8, W: w, H: h}, 24, sdl.Color{R: 0, G: 0, B: 0, A: 140}, sdl.Color{})
-	jlxPanel(r, card, 24, L.surface, L.border)
-	jlxText(r, config, "large", "JukaLinux", L.ink, x+30, y+22)
-	jlxText(r, config, "small", "Sign in to continue", L.muted, x+w-30-jlxTextWidth(config, "small", "Sign in to continue"), y+32)
+	radius := jlxS(24)
+	jlxPanel(r, sdl.Rect{X: x + jlxS(6), Y: y + jlxS(8), W: w, H: h}, radius, sdl.Color{R: 0, G: 0, B: 0, A: 140}, sdl.Color{})
+	jlxPanel(r, card, radius, L.surface, L.border)
+	// The brand on the sign-in card: the same rule an active window wears, and
+	// a faint J in the lower corner so the card is Juka's even before a user is
+	// picked. Both are behind the card's own words.
+	jlxBrandRule(r, sdl.Rect{X: x + radius, Y: y, W: w - 2*radius, H: 3}, L)
+	watermark := L.accent
+	watermark.A = 16
+	markSize := jlxS(150)
+	iconDraw(r, "juka", sdl.Rect{X: x + w - markSize - jlxS(18), Y: y + h - markSize - jlxS(18), W: markSize, H: markSize}, watermark)
+	cx, cw := x+inset, w-2*inset
+	top, bottom := y+inset, y+h-inset
 
-	if jlx.login.pick {
-		jlxText(r, config, "large", "Who's signing in?", L.ink, x+30, y+86)
-		jlxText(r, config, "small", "Choose a user, then enter their login secret.", L.muted, x+30, y+124)
-		cols := int32(4)
-		cw := (w - 60 - (cols-1)*12) / cols
-		for i, u := range jlx.users {
-			col, row := int32(i)%cols, int32(i)/cols
-			tile := sdl.Rect{X: x + 30 + col*(cw+12), Y: y + 170 + row*136, W: cw, H: 124}
-			id := fmt.Sprintf("login:user:%d", i)
-			focused := jlx.focusID == id
-			jlxPanel(r, tile, 14, func() sdl.Color {
-				if focused {
-					return L.raised
-				}
-				return L.surface2
-			}(), func() sdl.Color {
-				if focused {
-					return L.accent
-				}
-				return L.border
-			}())
-			jlxDrawAvatar(r, config, L, sdl.Rect{X: tile.X + 14, Y: tile.Y + 14, W: 46, H: 46}, u.Name)
-			jlxText(r, config, "medium", jlxTruncate(config, "medium", u.Name, cw-70), L.ink, tile.X+70, tile.Y+18)
-			jlxText(r, config, "small", jlxTruncate(config, "small", u.Email, cw-24), L.muted, tile.X+14, tile.Y+74)
-			jlxAddHit(id, tile, true, func(*Config) { jlxPickLoginUser(i) })
+	// While the password is typed, the field and the keyboard have the card.
+	if jlx.kb.active {
+		id, label, value, secret := jlxTypingField()
+		area := sdl.Rect{X: cx, Y: top, W: cw, H: bottom - top}
+		if jlx.login.err != "" {
+			jlxText(r, config, "body", jlxTruncate(config, "body", jlx.login.err, cw), L.bad, cx, bottom-lhBody)
+			area.H -= lhBody + m.gap
 		}
-	} else {
-		u := jlxLoginUser()
-		if u != nil {
-			jlxDrawAvatar(r, config, L, sdl.Rect{X: x + 30, Y: y + 78, W: 58, H: 58}, u.Name)
-			jlxText(r, config, "large", jlxTruncate(config, "large", u.Name, w-180), L.ink, x+104, y+78)
-			jlxText(r, config, "small", jlxTruncate(config, "small", u.Email, w-180), L.muted, x+104, y+116)
-			jlxText(r, config, "small", "Login method: "+jlxLoginKindLabel(u.LoginKind), L.muted, x+104, y+140)
-			jlxDrawLoginMethod(r, config, L, u, x, y, w, h)
-		}
+		jlxDrawTyping(r, config, L, area, id, label, value, secret)
+		return
 	}
 
 	// Links along the bottom.
-	useW := int32(380)
-	if jlx.login.pick || len(jlx.users) <= 1 {
-		useW = w - 60
+	footY := bottom - m.btnH
+	switchable := !jlx.login.pick && len(jlx.users) > 1
+	useLabel := "Use JukaHub instead"
+	useW := jlxButtonW(config, useLabel)
+	if useW > cw {
+		useW = cw
 	}
-	use := sdl.Rect{X: x + 30, Y: y + h - 54, W: useW, H: 32}
-	jlxPanel(r, use, 8, L.raised, L.border)
-	jlxText(r, config, "small", jlxTruncate(config, "small", "Use JukaHub instead", use.W-24), L.ink, use.X+12, use.Y+8)
-	jlxAddHit("login:juka", use, true, func(c *Config) { jlxLoginUseJuka(c) })
-	if !jlx.login.pick && len(jlx.users) > 1 {
-		switchUser := sdl.Rect{X: x + w - 160, Y: y + h - 54, W: 130, H: 32}
-		jlxPanel(r, switchUser, 8, L.surface2, L.border)
-		jlxCenterText(r, config, "small", "Switch user", L.ink, switchUser.X+switchUser.W/2, switchUser.Y+8)
-		jlxAddHit("login:switch", switchUser, true, func(c *Config) {
+	jlxButton(r, config, L, "login:juka", sdl.Rect{X: cx, Y: footY, W: useW, H: m.btnH}, useLabel, false, func(c *Config) { jlxLoginUseJuka(c) })
+	if switchable {
+		swW := jlxButtonW(config, "Switch user")
+		if swW > cw-useW-m.gap {
+			swW = cw - useW - m.gap
+		}
+		jlxButton(r, config, L, "login:switch", sdl.Rect{X: cx + cw - swW, Y: footY, W: swW, H: m.btnH}, "Switch user", false, func(c *Config) {
 			jlx.login.pick = true
 			jlx.focusID = fmt.Sprintf("login:user:%d", jlx.login.userIndex)
 			PlayBackSound()
 		})
 	}
+	errY := footY - m.gap - lhBody
+	if jlx.login.err != "" {
+		jlxText(r, config, "body", jlxTruncate(config, "body", jlx.login.err, cw), L.bad, cx, errY)
+	}
+	limit := errY - m.gap
+
+	cy := top
+	if jlx.login.pick {
+		jlxText(r, config, "title", jlxTruncate(config, "title", "Who's signing in?", cw), L.ink, cx, cy)
+		cy += lhTitle + jlxS(4)
+		cy = jlxWrappedText(r, config, "body", "Choose a user, then enter their login secret.", L.muted, cx, cy, cw, 2) + m.pad
+		avatar := jlxS(46)
+		tileH := 2*m.pad + avatar
+		if min := 2*m.pad + lhBody + lhCap; tileH < min {
+			tileH = min
+		}
+		cols := cw / jlxS(300)
+		if cols < 1 {
+			cols = 1
+		}
+		tw := (cw - (cols-1)*m.gap) / cols
+		for i, u := range jlx.users {
+			col, row := int32(i)%cols, int32(i)/cols
+			tile := sdl.Rect{X: cx + col*(tw+m.gap), Y: cy + row*(tileH+m.gap), W: tw, H: tileH}
+			if tile.Y+tile.H > limit {
+				break
+			}
+			id := fmt.Sprintf("login:user:%d", i)
+			fill, border := L.surface2, L.border
+			if jlx.focusID == id {
+				fill, border = L.raised, L.accent
+			}
+			jlxPanel(r, tile, jlxS(14), fill, border)
+			jlxDrawAvatar(r, config, L, sdl.Rect{X: tile.X + m.pad, Y: tile.Y + (tileH-avatar)/2, W: avatar, H: avatar}, u.Name)
+			tx := tile.X + 2*m.pad + avatar
+			room := tile.X + tile.W - m.pad - tx
+			ty := tile.Y + (tileH-lhBody-lhCap)/2
+			jlxTextRaw(r, config, "body", jlxTruncateRaw(config, "body", u.Name, room), L.ink, tx, ty)
+			jlxTextRaw(r, config, "caption", jlxTruncateRaw(config, "caption", u.Email, room), L.muted, tx, ty+lhBody)
+			jlxAddHit(id, tile, true, func(*Config) { jlxPickLoginUser(i) })
+		}
+		return
+	}
+	u := jlxLoginUser()
+	if u == nil {
+		return
+	}
+	// Who is signing in, and how.
+	avatar := jlxS(58)
+	headH := lhTitle + lhCap
+	if headH < avatar {
+		headH = avatar
+	}
+	jlxDrawAvatar(r, config, L, sdl.Rect{X: cx, Y: cy + (headH-avatar)/2, W: avatar, H: avatar}, u.Name)
+	tx := cx + avatar + 2*m.pad
+	room := cx + cw - tx
+	ty := cy + (headH-lhTitle-lhCap)/2
+	jlxTextRaw(r, config, "title", jlxTruncateRaw(config, "title", u.Name, room), L.ink, tx, ty)
+	jlxText(r, config, "caption", jlxTruncate(config, "caption", "Login method: "+jlxLoginKindLabel(u.LoginKind), room), L.muted, tx, ty+lhTitle)
+	cy += headH + 2*m.pad
+	jlxDrawLoginMethod(r, config, L, u, cx, cy, cw, limit-cy)
 }
 
-func jlxDrawLoginMethod(r *sdl.Renderer, config *Config, L jlxPalette, u *jlxUser, x, y, w, h int32) {
+// jlxDrawLoginMethod draws the entry of one user's sign-in secret in the room
+// it is given: width wide, room high, its top left at (x, y).
+func jlxDrawLoginMethod(r *sdl.Renderer, config *Config, L jlxPalette, u *jlxUser, x, y, width, room int32) {
+	m := jlxM()
+	lhBody := m.lineH[jlxRoleBody]
+	goW := jlxButtonW(config, "Sign in")
 	kind := jlxNormalizeLoginKind(u.LoginKind)
-	contentX := x + 30
-	contentW := w - 60
 	switch kind {
 	case "none":
-		jlxText(r, config, "medium", "This user has no login secret.", L.ink, contentX, y+206)
-		jlxText(r, config, "small", "Choose Sign in to open the desktop.", L.muted, contentX, y+240)
-		btn := sdl.Rect{X: contentX, Y: y + 282, W: 180, H: 40}
-		jlxButton(r, config, L, "login:go", btn, "Sign in", true, func(c *Config) { jlxLoginSubmit(c) })
+		cy := jlxWrappedText(r, config, "body", "This user has no login secret.", L.ink, x, y, width, 2) + 2*m.pad
+		jlxButton(r, config, L, "login:go", sdl.Rect{X: x, Y: cy, W: goW, H: m.btnH}, "Sign in", true, func(c *Config) { jlxLoginSubmit(c) })
 	case "pin":
-		jlxPinDots(r, config, L, jlx.login.entry, x+w/2, y+202)
-		jlxPinPad(r, config, L, x+w/2-106, y+250, false)
-		btn := sdl.Rect{X: x + w/2 - 90, Y: y + 454, W: 180, H: 40}
-		jlxButton(r, config, L, "login:go", btn, "Sign in", true, func(c *Config) { jlxLoginSubmit(c) })
+		// The pad, and Sign in under it; Start signs in from anywhere.
+		py := jlxPinDots(r, config, L, jlx.login.entry, x+width/2, y) + m.pad
+		by := jlxPinPad(r, config, L, x+width/2, py, room-(py-y)-m.btnH-m.pad, false) + m.pad
+		jlxButton(r, config, L, "login:go", sdl.Rect{X: x + (width-goW)/2, Y: by, W: goW, H: m.btnH}, "Sign in", true, func(c *Config) { jlxLoginSubmit(c) })
 	case "pattern":
-		jlxPatternGrid(r, config, L, jlx.login.pattern, "login:dot:", contentX+14, y+186, false)
-		jlxText(r, config, "small", fmt.Sprintf("%d points · A add · X undo · Start sign in", len(jlx.login.pattern)), L.muted, contentX+250, y+206)
-		btn := sdl.Rect{X: contentX + 250, Y: y + 250, W: 180, H: 40}
-		jlxButton(r, config, L, "login:go", btn, "Sign in", true, func(c *Config) { jlxLoginSubmit(c) })
-	case "buttons":
-		jlxButtonCombo(r, config, L, jlx.login.buttons, "login:btn:", contentX, y+196, false)
-		jlxText(r, config, "small", "Press the combo on the pad, then Start. The screen buttons work with L2.", L.muted, contentX, y+344)
-		btn := sdl.Rect{X: contentX, Y: y + 386, W: 180, H: 40}
-		jlxButton(r, config, L, "login:go", btn, "Sign in", true, func(c *Config) { jlxLoginSubmit(c) })
-	case "password":
-		jlxTextField(r, config, L, "login:field", "Password", jlx.login.entry, true,
-			sdl.Rect{X: contentX, Y: y + 190, W: contentW, H: 44}, "loginEntry")
-		if jlx.kb.active {
-			jlxDrawKeyboard(r, config, L, sdl.Rect{X: contentX, Y: y + 258, W: contentW, H: 212})
+		side := room - m.btnH - m.pad
+		if max := jlxS(232); side > max {
+			side = max
 		}
-		btn := sdl.Rect{X: contentX, Y: y + 494, W: 180, H: 40}
-		jlxButton(r, config, L, "login:go", btn, "Sign in", true, func(c *Config) { jlxLoginSubmit(c) })
-	}
-	if jlx.login.err != "" {
-		jlxText(r, config, "small", jlxTruncate(config, "small", jlx.login.err, contentW), L.bad, contentX, y+h-92)
+		if side > width {
+			side = width
+		}
+		jlxPatternGrid(r, config, L, jlx.login.pattern, "login:dot:", x, y, side, false)
+		tx := x + side + 2*m.pad
+		if tw := width - side - 2*m.pad; tw > jlxS(180) {
+			ty := jlxWrappedText(r, config, "body", jlxPatternHint(len(jlx.login.pattern)), L.muted, tx, y, tw, 3) + m.pad
+			jlxButton(r, config, L, "login:go", sdl.Rect{X: tx, Y: ty, W: goW, H: m.btnH}, "Sign in", true, func(c *Config) { jlxLoginSubmit(c) })
+		} else {
+			jlxButton(r, config, L, "login:go", sdl.Rect{X: x, Y: y + side + m.pad, W: goW, H: m.btnH}, "Sign in", true, func(c *Config) { jlxLoginSubmit(c) })
+		}
+	case "buttons":
+		cy := jlxButtonCombo(r, config, L, jlx.login.buttons, "login:btn:", x, y+m.gap, width, false) + m.pad
+		if cy+lhBody <= y+room-m.btnH {
+			cy = jlxWrappedText(r, config, "body", jlxComboHint(), L.muted, x, cy, width, 2) + m.pad
+		}
+		jlxButton(r, config, L, "login:go", sdl.Rect{X: x, Y: cy, W: goW, H: m.btnH}, "Sign in", true, func(c *Config) { jlxLoginSubmit(c) })
+	case "password":
+		cy := jlxTextField(r, config, L, "login:field", "Password", jlx.login.entry, true, x, y, width, "loginEntry") + 2*m.pad
+		jlxButton(r, config, L, "login:go", sdl.Rect{X: x, Y: cy, W: goW, H: m.btnH}, "Sign in", true, func(c *Config) { jlxLoginSubmit(c) })
 	}
 }
 
@@ -1760,23 +1741,4 @@ func jlxSetupStepLabel(step int) string {
 		return ""
 	}
 	return jlxSetupStepNames[step]
-}
-
-// jlxDrawWinKeyboard is the on-screen keyboard for a window: a panel docked
-// at the bottom of the work area, above every window.
-func jlxDrawWinKeyboard(r *sdl.Renderer, config *Config, L jlxPalette) {
-	area := jlxWorkArea()
-	w, h := int32(640), int32(222)
-	if w > area.W-16 {
-		w = area.W - 16
-	}
-	rect := sdl.Rect{X: area.X + (area.W-w)/2, Y: area.Y + area.H - h - 8, W: w, H: h}
-	fill := L.surface
-	fill.A = 255
-	jlxPanel(r, sdl.Rect{X: rect.X + 4, Y: rect.Y + 6, W: rect.W, H: rect.H}, 12, sdl.Color{R: 0, G: 0, B: 0, A: 110}, sdl.Color{})
-	jlxPanel(r, rect, 12, fill, L.border)
-	// The panel swallows clicks between its keys, so one that misses a key
-	// does not land on the window underneath.
-	jlxAddHit("kbk:panel", rect, false, nil)
-	jlxDrawKeyboard(r, config, L, rect)
 }

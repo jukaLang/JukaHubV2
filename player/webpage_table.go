@@ -1506,7 +1506,7 @@ func (l *webLayouter) layoutPlaceholder(b webBlock, padX, contentW int32) {
 			}
 			layout.Rects = append(layout.Rects, webRect{
 				Rect: sdl.Rect{X: x, Y: y, W: w, H: h}, Color: color, Stroke: true,
-				Thickness: thickness, Z: b.ZIndex, BorderStyle: b.BorderStyle,
+				Thickness: thickness, Z: b.ZIndex, BorderStyle: b.BorderStyle, IsBorder: true,
 			})
 		}
 	}

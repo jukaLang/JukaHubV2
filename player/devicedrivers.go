@@ -121,12 +121,13 @@ var deviceHWTable = []deviceHW{
 		HasLEDs: true, RumbleMaxUV: 3300000,
 	},
 	{
-		// The Hammer is a Brick variant on the same TG3040 board.
+		// The Hammer is a Brick variant on the same TG3040 board, with the
+		// Brick's 3.2" panel.
 		Model: DeviceTrimuiHammer, Code: "TG3040", Platform: "tg5040",
 		SoC: socA133P, SoCTree: "sun50iw10",
 		Clusters: []deviceCPUCluster{{Policy: "policy0", Cores: 4, Core: "Cortex-A53", MaxMHz: 1800}},
 		GPU:      "PowerVR GE8300", GPUStack: gpuStackPowerVRFbdev, GPUNode: "/dev/dri/renderD128", DisplayNode: "/dev/fb0",
-		Kernel: "4.9", PanelW: 1024, PanelH: 768,
+		Kernel: "4.9", PanelW: 1024, PanelH: 768, PanelInch: 3.2,
 		Backlight: brightnessBackendDisp, PMIC: "AXP",
 		WiFiChip: "XR829", BTChip: "XR829", BTUART: "ttyS1",
 		HasLEDs: true, RumbleMaxUV: 3300000,

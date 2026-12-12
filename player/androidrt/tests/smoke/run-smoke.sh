@@ -526,6 +526,28 @@ expect "every service check passed" "$WORK/jniservices.log" "SUCCESS: every serv
         "PASS: and still names the screen it starts"
     expect "PorterDuff.Mode.SRC_IN is a real mode" "$WORK/jniservices.log" \
         "PASS: PorterDuff.Mode.SRC_IN is a real mode"
+# The permission answer is logged with the permission's own name. The format
+# used to carry a %s with no argument, so the line named whatever the stack
+# held; this fixes the text as well as proving the answer.
+expect "the permission answer logs the permission it was asked about" "$WORK/jniservices.log" \
+    "checkSelfPermission(android.permission.CAMERA) -> DENIED (the runtime has nothing for it)"
+# An id nothing declares answers its own name, from a buffer that lives for
+# the whole call, and a Class[] whose element is not a class is not read as one.
+expect "Resources.getString names an id the runtime never saw" "$WORK/jniservices.log" \
+    "PASS: Resources.getString for an id the runtime never saw names that id"
+expect "and names it on the next call too" "$WORK/jniservices.log" \
+    "PASS: and answers the same name on the next call"
+expect "Class.getDeclaredMethod builds a Method from a Class[]" "$WORK/jniservices.log" \
+    "PASS: Class.getDeclaredMethod builds a Method from a Class[]"
+expect "and the Method it answers carries that name" "$WORK/jniservices.log" \
+    "PASS: and the Method it answers carries that name"
+expect "a Class[] element that is not a class is skipped, not read" "$WORK/jniservices.log" \
+    "PASS: and a Class[] holding something that is not a class is skipped, not read"
+# A dialog is its own window: Back closes it only when it is cancelable.
+expect "Back leaves a non-cancelable dialog up" "$WORK/jniservices.log" \
+    "PASS: Back leaves a non-cancelable dialog up"
+expect "Back dismisses a cancelable dialog" "$WORK/jniservices.log" \
+    "PASS: Back dismisses a cancelable dialog"
 expect "getAll() answers every stored type, staged in process" "$WORK/jniservices.log" \
     "PASS: staged by apply(): getAll()[n] is a boxed Integer, not a String or a Long"
 expect "getAll() answers the string set too" "$WORK/jniservices.log" \
@@ -619,6 +641,8 @@ expect "and a 100 px drag over 100 ms is 1000 px/s" "$WORK/jniservices.log" \
     "PASS: and a 100 px drag over 100 ms is 1000 px/s"
 expect "FileInputStream.read(byte[]) reads the whole array" "$WORK/jniservices.log" \
     "PASS: FileInputStream.read(byte[]) reads the whole array, not a window it was never given"
+expect "FileInputStream.read(byte[], off, len) reads only that window" "$WORK/jniservices.log" \
+    "PASS: FileInputStream.read(byte[], off, len) reads only that window and leaves the rest"
 # The containers a start-up keeps its state in, and the constants it compares
 # against: each is pinned by the value it answers, not by existing.
 expect "SparseArray keeps three values" "$WORK/jniservices.log" \
@@ -1327,6 +1351,19 @@ PY
         "PASS: the widget default style's textAppearance textSize"
     expect "a styled-by-nothing EditText is the platform default" "$WORK/javac-app.log" \
         "PASS: the platform default text colour"
+    # The dialog the app builds from AlertDialog.Builder with its own
+    # OnShow/OnCancel/OnDismiss listeners: every callback runs, with the
+    # window up for OnShow and the order show -> cancel -> dismiss (123).
+    expect "a dialog built from the Builder ran its OnShowListener" "$WORK/javac-app.log" \
+        "PASS: com.example.app.MainActivity.dlgShow = 1, want 1"
+    expect "and its OnCancelListener" "$WORK/javac-app.log" \
+        "PASS: com.example.app.MainActivity.dlgCancel = 1, want 1"
+    expect "and its OnDismissListener" "$WORK/javac-app.log" \
+        "PASS: com.example.app.MainActivity.dlgDismiss = 1, want 1"
+    expect "show, then cancel, then dismiss" "$WORK/javac-app.log" \
+        "PASS: com.example.app.MainActivity.dlgOrder = 123, want 123"
+    expect "a string-labelled positive button keeps its listener" "$WORK/javac-app.log" \
+        "PASS: com.example.app.MainActivity.dlgButton = 1, want 1"
     expect "a real touch ran the inflated Button's OnClickListener" "$WORK/javac-app.log" \
         "PASS: com.example.app.MainActivity.clicks = 1, want 1"
     expect "the click handler rewrote the XML TextView" "$WORK/javac-app.log" \
@@ -2048,13 +2085,15 @@ if [ -f "$SUDOKU" ]; then
     python3 "$HERE/manual/sudoku-prefs.py" "$WORK/sudoku-data" >"$WORK/sudoku-prefs.log" 2>&1 ||
         echo "note: could not write the app's preferences ($WORK/sudoku-prefs.log); the run uses its defaults"
     rm -f "$WORK/sudoku.ppm"
-    # 26 s of the app's own time: the tutorial's Skip at 2.5 s, the menu's
-    # 新しいゲーム at 8 s, and the board drawn from then until the bound.
+    # 30 s of the app's own time: the tutorial's Skip at 2.5 s, the menu's
+    # 新しいゲーム at 12 s (the app generates a level in the background; 8 s hit
+    # its "generating" toast on a loaded host), and the board drawn until the
+    # bound.
     run_to "$WORK/sudoku.log" env ANDROIDPAK_APK="$SUDSTAGE/game.apk" \
         ANDROIDPAK_STAGED="$SUDSTAGE" ANDROIDPAK_DATA="$WORK/sudoku-data" \
         ANDROIDPAK_JAVA_SECONDS=30 \
         ANDROIDPAK_TAP_TEXT="Skip" ANDROIDPAK_TAP_MS=2500 \
-        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=8000 \
+        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=12000 \
         ANDROIDPAK_TAP3_TEXT="1" ANDROIDPAK_TAP3_MS=21000 \
         ANDROIDPAK_TAP4_CLASS="SudokuCellView" ANDROIDPAK_TAP4_NTH=0 ANDROIDPAK_TAP4_MS=19000 \
         ANDROIDPAK_DUMP_LAST="$WORK/sudoku.ppm" $TO "$LOADER"
@@ -2192,7 +2231,7 @@ if [ -f "$SUDOKU" ]; then
         ANDROIDPAK_STAGED="$SUD2STAGE" ANDROIDPAK_DATA="$WORK/sudoku-select-data" \
         ANDROIDPAK_JAVA_SECONDS=30 \
         ANDROIDPAK_TAP_TEXT="Skip" ANDROIDPAK_TAP_MS=2500 \
-        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=8000 \
+        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=12000 \
         ANDROIDPAK_TAP4_CLASS="SudokuCellView" ANDROIDPAK_TAP4_NTH=2 ANDROIDPAK_TAP4_MS=19000 \
         ANDROIDPAK_TAP3_TEXT="4" ANDROIDPAK_TAP3_MS=21000 \
         ANDROIDPAK_TAP5_CLASS="SudokuSpecialButton" ANDROIDPAK_TAP5_NTH=2 ANDROIDPAK_TAP5_MS=23000 \
@@ -2289,7 +2328,7 @@ if [ -f "$SUDOKU" ]; then
         ANDROIDPAK_STAGED="$SUD3STAGE" ANDROIDPAK_DATA="$WORK/sudoku-dialog-data" \
         ANDROIDPAK_JAVA_SECONDS=29 ANDROIDPAK_TRACE=onHintDialogPositiveClick \
         ANDROIDPAK_TAP_TEXT="Skip" ANDROIDPAK_TAP_MS=2500 \
-        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=8000 \
+        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=12000 \
         ANDROIDPAK_TAP4_CLASS="SudokuCellView" ANDROIDPAK_TAP4_NTH=2 ANDROIDPAK_TAP4_MS=19000 \
         ANDROIDPAK_TAP3_TEXT="4" ANDROIDPAK_TAP3_MS=21000 \
         ANDROIDPAK_TAP5_CLASS="SudokuSpecialButton" ANDROIDPAK_TAP5_NTH=2 ANDROIDPAK_TAP5_MS=23000 \
@@ -2312,6 +2351,131 @@ if [ -f "$SUDOKU" ]; then
         "add on a null receiver"
     expect_not "the dialog is never refused as an unknown class" "$WORK/sudoku-dialog.log" \
         "android/app/DialogFragment is unknown"
+else
+    fail "REFUSED: the Sudoku APK fixture is missing at $SUDOKU — download it with: curl -fsSL -o $SUDOKU https://f-droid.org/repo/org.secuso.privacyfriendlysudoku_101.apk (or point ANDROIDRT_SUDOKU_APK at an APK) and run the suite again; this check never passes without it"
+fi
+
+# ── 4i. the Sudoku game screen: Back finishes it ───────────────────────
+# Android's window turns KEYCODE_BACK into Activity.onBackPressed(): the app's
+# own override runs first (GameActivity is an androidx ComponentActivity, so
+# its override reaches androidx's OnBackPressedDispatcher), and the framework's
+# default finishes the screen. The runtime used to give BACK to onKeyDown only
+# and answer onBackPressed() with a no-op, so the control the README documents
+# as "B to Back" did nothing in a Java app and the screen stayed open. The run
+# below has no seconds bound (ANDROIDPAK_JAVA_SECONDS=0): exit 0 is reachable
+# only when the Back press finishes the screen by itself. The trace names the
+# app's own method, so the check shows the app's code ran, not a runtime
+# shortcut. The same chain is then driven from a pad's B (what a controller
+# sends) and from Back while the hint dialog is up, and the teardown's
+# Activity.isDestroyed() answers are pinned on the way out. docs/ANDROID.md
+# round twenty-nine has the measured chain.
+echo "== the real Sudoku APK: Back finishes the game screen =="
+if [ -f "$SUDOKU" ]; then
+    SUD5STAGE="$WORK/sudoku-back-stage"
+    mkdir -p "$SUD5STAGE"
+    rm -rf "$WORK/sudoku-back-data"
+    cp "$SUDOKU" "$SUD5STAGE/game.apk"
+    python3 "$HERE/manual/sudoku-prefs.py" "$WORK/sudoku-back-data" >"$WORK/sudoku-back-prefs.log" 2>&1 ||
+        echo "note: could not write the app's preferences ($WORK/sudoku-back-prefs.log); the run uses its defaults"
+    run_to "$WORK/sudoku-back.log" env ANDROIDPAK_APK="$SUD5STAGE/game.apk" \
+        ANDROIDPAK_STAGED="$SUD5STAGE" ANDROIDPAK_DATA="$WORK/sudoku-back-data" \
+        ANDROIDPAK_JAVA_SECONDS=0 ANDROIDPAK_TRACE=onBackPressed \
+        ANDROIDPAK_TAP_TEXT="Skip" ANDROIDPAK_TAP_MS=2500 \
+        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=12000 \
+        ANDROIDPAK_KEY_BACK_MS=18000 $TO "$LOADER"
+    expect_rc "the Back press ends the game screen instead of running on" 0
+    expect "the game screen is up before Back is pressed" "$WORK/sudoku-back.log" \
+        "lifecycle: org/secuso/privacyfriendlysudoku/ui/GameActivity set its content view"
+    expect "a Back press is injected through the input queue" "$WORK/sudoku-back.log" \
+        "input: pressing Back (KEYCODE_BACK) at "
+    expect "the Back key reaches the activity's own onBackPressed" "$WORK/sudoku-back.log" \
+        "input: Back reaches Activity.onBackPressed()"
+    expect "the app's own onBackPressed runs" "$WORK/sudoku-back.log" \
+        "call org/secuso/privacyfriendlysudoku/ui/GameActivity.onBackPressed()V"
+    expect "androidx's own dispatcher runs inside it" "$WORK/sudoku-back.log" \
+        "call androidx/activity/OnBackPressedDispatcher.onBackPressed()V"
+    expect "the framework default finishes the screen" "$WORK/sudoku-back.log" \
+        "Activity.onBackPressed(): the framework default, so the screen finishes"
+    expect "the activity is destroyed after its own finish" "$WORK/sudoku-back.log" \
+        "org/secuso/privacyfriendlysudoku/ui/GameActivity.onDestroy()V is declared by androidx/appcompat/app/AppCompatActivity (with code)"
+    expect "the run ends by itself" "$WORK/sudoku-back.log" \
+        "lifecycle: done, exit status 0"
+    # Android acts on the DOWN and consumes the UP as part of the same press.
+    # The first version of this path ran the whole chain on each half, which
+    # finished the screen twice; one reaching line is what says it is one press.
+    expect_count "one Back press reaches onBackPressed once, not once per half" "$WORK/sudoku-back.log" 1 \
+        "input: Back reaches Activity.onBackPressed()"
+
+    # The pad a player holds presses B, and the native gamepad map sends that as
+    # KEYCODE_BUTTON_B (the keyboard map and the Penguin preset send
+    # KEYCODE_BACK). The window turns the gamepad's B into the same Back key, so
+    # this run injects what a controller sends and expects the app's own back
+    # chain to run and finish the screen by itself. No seconds bound: exit 0 is
+    # only reachable when the press finishes the screen.
+    run_to "$WORK/sudoku-pad-b.log" env ANDROIDPAK_APK="$SUD5STAGE/game.apk" \
+        ANDROIDPAK_STAGED="$SUD5STAGE" ANDROIDPAK_DATA="$WORK/sudoku-back-data" \
+        ANDROIDPAK_JAVA_SECONDS=0 ANDROIDPAK_TRACE=onBackPressed \
+        ANDROIDPAK_TAP_TEXT="Skip" ANDROIDPAK_TAP_MS=2500 \
+        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=12000 \
+        ANDROIDPAK_KEY_PAD_B_MS=18000 $TO "$LOADER"
+    expect_rc "a pad B press ends the game screen instead of running on" 0
+    expect "the game screen is up before the pad's B is pressed" "$WORK/sudoku-pad-b.log" \
+        "lifecycle: org/secuso/privacyfriendlysudoku/ui/GameActivity set its content view"
+    expect "the pad's B is injected through the input queue" "$WORK/sudoku-pad-b.log" \
+        "input: pressing the pad's B (KEYCODE_BUTTON_B) at "
+    expect "the gamepad's B becomes Android's Back" "$WORK/sudoku-pad-b.log" \
+        "input: the pad's B is Android's Back (KEYCODE_BUTTON_B -> KEYCODE_BACK)"
+    expect "the pad's B reaches the activity's own onBackPressed" "$WORK/sudoku-pad-b.log" \
+        "input: Back reaches Activity.onBackPressed()"
+    expect "the app's own onBackPressed runs for the pad's B" "$WORK/sudoku-pad-b.log" \
+        "call org/secuso/privacyfriendlysudoku/ui/GameActivity.onBackPressed()V"
+    expect "androidx's own dispatcher runs for the pad's B" "$WORK/sudoku-pad-b.log" \
+        "call androidx/activity/OnBackPressedDispatcher.onBackPressed()V"
+    expect "the framework default finishes the screen for the pad's B" "$WORK/sudoku-pad-b.log" \
+        "Activity.onBackPressed(): the framework default, so the screen finishes"
+    expect "the activity is destroyed after the pad's B" "$WORK/sudoku-pad-b.log" \
+        "org/secuso/privacyfriendlysudoku/ui/GameActivity.onDestroy()V is declared by androidx/appcompat/app/AppCompatActivity (with code)"
+    expect "the run ends by itself after the pad's B" "$WORK/sudoku-pad-b.log" \
+        "lifecycle: done, exit status 0"
+    expect_count "one pad B press finishes the screen once, not once per half" "$WORK/sudoku-pad-b.log" 1 \
+        "input: Back reaches Activity.onBackPressed()"
+    # Android's Activity.performDestroy() sets mDestroyed before onDestroy runs,
+    # so isDestroyed() is false while the screen is alive and true from the
+    # destroy on — the answer is read back through the runtime's own method, so
+    # this is the value the app's code would get.
+    expect "isDestroyed() answers false before onDestroy" "$WORK/sudoku-pad-b.log" \
+        "lifecycle: Activity.isDestroyed() answers false before onDestroy"
+    expect "isDestroyed() answers true after onDestroy" "$WORK/sudoku-pad-b.log" \
+        "lifecycle: Activity.isDestroyed() answers true after onDestroy"
+
+    # A dialog still owns Back: with the app's hint confirmation up, the pad's B
+    # is the key that arrives, and the dialog dismisses it without the activity's
+    # own handler ever seeing it. This is the request's exact intersection — a
+    # controller's B and a dialog window — driven through the same gamepad event
+    # a physical pad sends.
+    rm -rf "$WORK/sudoku-dialog-back-data"
+    python3 "$HERE/manual/sudoku-prefs.py" "$WORK/sudoku-dialog-back-data" >"$WORK/sudoku-dialog-back-prefs.log" 2>&1 ||
+        echo "note: could not write the app's preferences ($WORK/sudoku-dialog-back-prefs.log); the run uses its defaults"
+    run_to "$WORK/sudoku-dialog-back.log" env ANDROIDPAK_APK="$SUD5STAGE/game.apk" \
+        ANDROIDPAK_STAGED="$SUD5STAGE" ANDROIDPAK_DATA="$WORK/sudoku-dialog-back-data" \
+        ANDROIDPAK_JAVA_SECONDS=29 \
+        ANDROIDPAK_TAP_TEXT="Skip" ANDROIDPAK_TAP_MS=2500 \
+        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=12000 \
+        ANDROIDPAK_TAP4_CLASS="SudokuCellView" ANDROIDPAK_TAP4_NTH=2 ANDROIDPAK_TAP4_MS=20000 \
+        ANDROIDPAK_TAP3_TEXT="4" ANDROIDPAK_TAP3_MS=21500 \
+        ANDROIDPAK_TAP5_CLASS="SudokuSpecialButton" ANDROIDPAK_TAP5_NTH=2 ANDROIDPAK_TAP5_MS=23000 \
+        ANDROIDPAK_KEY_PAD_B_MS=25000 $TO "$LOADER"
+    expect_rc "the dialog pad-B run reaches its bound" 0
+    expect "the hint dialog is up before the pad's B is pressed" "$WORK/sudoku-dialog-back.log" \
+        "a dialog window was shown and is drawn over the activity"
+    expect "the pad's B reaches the dialog as Android's Back" "$WORK/sudoku-dialog-back.log" \
+        "input: the pad's B is Android's Back (KEYCODE_BUTTON_B -> KEYCODE_BACK)"
+    expect "the dialog takes the pad's B, not the activity" "$WORK/sudoku-dialog-back.log" \
+        "input: Back dismissed the dialog window"
+    expect "the dialog window is dismissed" "$WORK/sudoku-dialog-back.log" \
+        "lifecycle: the dialog window was dismissed"
+    expect_not "the pad's B on the dialog never reaches the activity's handler" "$WORK/sudoku-dialog-back.log" \
+        "input: Back reaches Activity.onBackPressed()"
 else
     fail "REFUSED: the Sudoku APK fixture is missing at $SUDOKU — download it with: curl -fsSL -o $SUDOKU https://f-droid.org/repo/org.secuso.privacyfriendlysudoku_101.apk (or point ANDROIDRT_SUDOKU_APK at an APK) and run the suite again; this check never passes without it"
 fi

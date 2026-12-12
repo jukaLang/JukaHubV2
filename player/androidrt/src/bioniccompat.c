@@ -50,7 +50,9 @@ typedef void (*apak_sighandler_t)(int);
 static int bw_sigaction(int sig, const struct sigaction *act, struct sigaction *old);
 static apak_sighandler_t bw_signal(int sig, apak_sighandler_t handler);
 
+#if !defined(__ANDROID__)
 extern int __xpg_strerror_r(int errnum, char *buf, size_t len);
+#endif
 extern int __register_atfork(void (*prepare)(void), void (*parent)(void), void (*child)(void), void *dso);
 extern int __cxa_atexit(void (*fn)(void *), void *arg, void *dso);
 
@@ -91,7 +93,18 @@ static int bw___set_errno(int n) {
     return -1;
 }
 
-static int *bw___get_h_errno(void) { return __h_errno_location(); }
+static int *bw___get_h_errno(void) {
+#if defined(__ANDROID__)
+    /* This table gives a game the bionic ABI while the runtime itself runs on
+     * glibc. A build against bionic has no __h_errno_location to call, and it
+     * never installs this table (the runtime does not load its own shims), so
+     * a plain thread-local cell keeps the entry point real and safe. */
+    static _Thread_local int h_errno_cell;
+    return &h_errno_cell;
+#else
+    return __h_errno_location();
+#endif
+}
 
 /* ── stdio: bionic's __sF[3] ──────────────────────────────────────────
  * Games built against pre-API-23 headers say `stdout` and get &__sF[1]
@@ -239,7 +252,10 @@ static size_t bw___fwrite_chk(const void *buf, size_t size, size_t count, FILE *
 }
 
 /* funopen / funopen64: BSD cookie streams, bionic-only. The classic NDK
- * "android_fopen" wraps an AAsset in one of these. */
+ * "android_fopen" wraps an AAsset in one of these. The cookie-record helpers
+ * below are the glibc half (fopencookie callbacks); a build against bionic
+ * forwards to bionic's own funopen and does not carry them. */
+#if !defined(__ANDROID__)
 typedef struct {
     void *cookie;
     int (*rd)(void *, char *, int);
@@ -282,8 +298,15 @@ static int funClose(void *c) {
     free(f);
     return r;
 }
+#endif /* !__ANDROID__ */
 static FILE *bw_funopen(const void *cookie, int (*rd)(void *, char *, int), int (*wr)(void *, const char *, int),
                         long (*sk)(void *, long, int), int (*cl)(void *)) {
+#if defined(__ANDROID__)
+    /* bionic has funopen itself (API 24+); this shim exists only to give that
+     * entry point to a game running on glibc. fpos_t is off64_t there, the same
+     * 64-bit width as the shim's long, so the seek callback keeps its frame. */
+    return funopen(cookie, rd, wr, (fpos_t (*)(void *, fpos_t, int))sk, cl);
+#else
     cookie_io_functions_t io;
     ApakFunCookie *f;
     FILE *fp;
@@ -305,6 +328,7 @@ static FILE *bw_funopen(const void *cookie, int (*rd)(void *, char *, int), int 
     fp = fopencookie(f, rd && wr ? "r+" : rd ? "r" : "w", io);
     if (!fp) free(f);
     return fp;
+#endif
 }
 
 /* ── ctype: bionic's (OpenBSD) table-driven macros ──────────────────── */
@@ -654,8 +678,19 @@ static char *bw___gnu_basename(const char *path) {
     const char *slash = strrchr(path, '/');
     return (char *)(slash ? slash + 1 : path);
 }
-/* bionic's strerror_r is the POSIX (int-returning) one. */
-static int bw_strerror_r(int err, char *buf, size_t len) { return __xpg_strerror_r(err, buf, len); }
+/* bionic's strerror_r is the POSIX (int-returning) one: glibc spells that
+ * __xpg_strerror_r, bionic spells it strerror_r and it is the same call. */
+static int bw_strerror_r(int err, char *buf, size_t len) {
+#if defined(__ANDROID__)
+    /* Under _GNU_SOURCE bionic's <string.h> renames strerror_r to
+     * __gnu_strerror_r, which returns char*. The int-returning XSI entry is
+     * still the exported strerror_r in libc, so bind that symbol by name. */
+    extern int apak_xsi_strerror_r(int, char *, size_t) __asm__("strerror_r");
+    return apak_xsi_strerror_r(err, buf, len);
+#else
+    return __xpg_strerror_r(err, buf, len);
+#endif
+}
 static char *bw___gnu_strerror_r(int err, char *buf, size_t len) { return strerror_r(err, buf, len); }
 
 /* ── randomness, ids, small bionic-only calls ───────────────────────── */
@@ -727,7 +762,15 @@ static int bw_getentropy(void *buf, size_t n) {
 static pid_t bw_gettid(void) { return (pid_t)syscall(SYS_gettid); }
 static int bw_tgkill(int tgid, int tid, int sig) { return (int)syscall(SYS_tgkill, tgid, tid, sig); }
 static int bw_tkill(int tid, int sig) { return (int)syscall(SYS_tkill, tid, sig); }
-static const char *bw_getprogname(void) { return program_invocation_short_name; }
+static const char *bw_getprogname(void) {
+#if defined(__ANDROID__)
+    /* glibc's program_invocation_short_name has no bionic equivalent; bionic
+     * answers the same question with getprogname(). */
+    return getprogname();
+#else
+    return program_invocation_short_name;
+#endif
+}
 static void *bw_reallocarray(void *p, size_t n, size_t size) {
     size_t total;
     if (__builtin_mul_overflow(n, size, &total)) {
@@ -1253,7 +1296,17 @@ static apak_sighandler_t bw_signal(int sig, apak_sighandler_t handler) {
     sa.sa_handler = handler;
     sigemptyset(&sa.sa_mask);
     if (bw_sigaction(sig, &sa, &old) != 0) return (apak_sighandler_t)SIG_ERR;
-    return (old.sa_flags & SA_SIGINFO) ? (apak_sighandler_t)old.sa_sigaction : old.sa_handler;
+    /* signal() answers the handler it replaced. A handler installed with
+     * SA_SIGINFO has the three-argument shape, and C defines no conversion
+     * between the two function types — the union says plainly that this is the
+     * one pointer read as the other shape, which is the answer signal() has
+     * always given. */
+    if (old.sa_flags & SA_SIGINFO) {
+        union { apak_sighandler_t one; void (*three)(int, siginfo_t *, void *); } h;
+        h.three = old.sa_sigaction;
+        return h.one;
+    }
+    return old.sa_handler;
 }
 
 void apak_compatInit(void) {

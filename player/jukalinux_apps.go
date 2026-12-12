@@ -4,7 +4,7 @@ package main
 // Calculator and Tasks. Each is a function that draws into its window's body
 // and adds its controls to the hit map under the window's prefix; a list's
 // rows are named "row:<n>" so the window manager can scroll them with the
-// D-pad (jlxListStep).
+// D-pad (jlxListStep). Every size comes from jukalinux_metrics.go.
 
 import (
 	"fmt"
@@ -17,8 +17,9 @@ import (
 	"github.com/veandco/go-sdl2/sdl"
 )
 
-// jlxDarkInk is the text colour on an accent-filled control, in both themes.
-var jlxDarkInk = sdl.Color{R: 4, G: 29, B: 18, A: 255}
+// jlxDarkInk is the text colour on an accent-filled control, in both themes:
+// the navy of the logo's tile, so a cyan button carries the brand's dark side.
+var jlxDarkInk = sdl.Color{R: 6, G: 16, B: 31, A: 255}
 
 // jlxWinButton is a button sized for a window: the label font, centred.
 func jlxWinButton(r *sdl.Renderer, config *Config, L jlxPalette, id string, rect sdl.Rect, label string, primary bool, act func(*Config)) {
@@ -32,10 +33,19 @@ func jlxWinButton(r *sdl.Renderer, config *Config, L jlxPalette, id string, rect
 			border = L.ink
 		}
 	}
-	jlxPanel(r, rect, 8, fill, border)
-	label = jlxTruncate(config, "label", label, rect.W-12)
-	jlxCenterText(r, config, "label", label, ink, rect.X+rect.W/2, rect.Y+(rect.H-jlxLineH(config, "label"))/2)
+	jlxPanel(r, rect, jlxS(8), fill, border)
+	label = jlxTruncate(config, "label", label, rect.W-jlxM().pad)
+	jlxCenterText(r, config, "label", label, ink, rect.X+rect.W/2, jlxMidY(rect.Y, rect.H, "label"))
 	jlxAddHit(id, rect, true, act)
+}
+
+// jlxWinButtonW is the width a window button needs for its label.
+func jlxWinButtonW(config *Config, label string) int32 {
+	w := jlxTextWidth(config, "label", label) + 3*jlxM().pad
+	if min := jlxS(56); w < min {
+		w = min
+	}
+	return w
 }
 
 // jlxScrollMark draws a thin scroll thumb at a list's right edge when the
@@ -45,12 +55,12 @@ func jlxScrollMark(r *sdl.Renderer, L jlxPalette, area sdl.Rect, first, shown, c
 		return
 	}
 	h := area.H * int32(shown) / int32(count)
-	if h < 18 {
-		h = 18
+	if min := jlxS(18); h < min {
+		h = min
 	}
 	y := area.Y + (area.H-h)*int32(first)/int32(count-shown)
 	jlxSetColor(r, L.border)
-	_ = r.FillRect(&sdl.Rect{X: area.X + area.W - 5, Y: y, W: 3, H: h})
+	_ = r.FillRect(&sdl.Rect{X: area.X + area.W - jlxS(5), Y: y, W: jlxS(3), H: h})
 }
 
 // ── Settings ─────────────────────────────────────────────────────────────
@@ -68,9 +78,36 @@ type jlxSettingsRow struct {
 	act   func(*Config)
 }
 
+// jlxMaximizeWord says how new windows open, for the Settings row.
+func jlxMaximizeWord() string {
+	switch jlx.state.Maximize {
+	case "on":
+		return "Maximized"
+	case "off":
+		return "Floating"
+	}
+	if jlxM().compact {
+		return "Auto (maximized)"
+	}
+	return "Auto (floating)"
+}
+
 func jlxSettingsRows(config *Config) []jlxSettingsRow {
 	rows := []jlxSettingsRow{
-		{label: "Theme", value: strings.Title(jlxThemeName()), act: func(c *Config) { jlxToggleTheme(c) }},
+		{label: "Theme", value: jlxThemeLabel(jlxThemeName()), act: func(c *Config) { jlxOpenThemes(c) }},
+		{label: "Accent", value: jlxAccentLabel(jlxAccentName()), act: func(c *Config) { jlxOpenThemesAccent(c) }},
+		{label: "New windows", value: jlxMaximizeWord(), act: func(*Config) {
+			switch jlx.state.Maximize {
+			case "":
+				jlx.state.Maximize = "on"
+			case "on":
+				jlx.state.Maximize = "off"
+			default:
+				jlx.state.Maximize = ""
+			}
+			jlxSaveState()
+			PlayToggleSound()
+		}},
 		{label: "Shelf edge", value: strings.Title(jlx.state.Taskbar), act: func(*Config) {
 			jlx.state.Taskbar = jlxNextTaskbar(jlx.state.Taskbar)
 			jlxSaveState()
@@ -87,7 +124,9 @@ func jlxSettingsRows(config *Config) []jlxSettingsRow {
 			PlayToggleSound()
 		}},
 		{label: "Pinned apps", value: fmt.Sprintf("%d on the shelf", len(jlxPins())), act: func(*Config) {
-			jlxNotice("R2 (right click) or X on an app's icon pins or unpins it.", false)
+			// The button that opens an icon's menu, in the words of what is
+			// in hand: X on a pad, a right click with a mouse.
+			jlxNotice(hintSentence("%s on an app's icon pins or unpins it.", "X / Right-click", "Menu"), false)
 		}},
 	}
 	if u := jlxCurrentUser(config); u != nil {
@@ -112,30 +151,40 @@ func jlxSettingsRows(config *Config) []jlxSettingsRow {
 		jlxSettingsRow{label: "Lock", value: "Sign-in screen", act: func(c *Config) { jlxLock(c) }},
 		jlxSettingsRow{label: "Switch to JukaHub", value: "Hide the desktop", act: func(c *Config) { jlxSwitchToJukaHub(c) }},
 		jlxSettingsRow{label: "About", value: "JukaLinux " + jlxVersion, act: func(*Config) {
+			// The last minute the desktop was left alone, when one has been
+			// measured (jukalinux_session.go): what it costs to leave it on.
+			if last := jlx.idle.last; last != "" {
+				jlxNotice(uiT("Left alone")+": "+last, false)
+				return
+			}
 			jlxNotice("JukaLinux "+jlxVersion+", the desktop of JukaHub. Its files are in data/jukalinux.", false)
 		}},
 	)
 }
 
 func jlxDrawSettings(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, body sdl.Rect) {
+	m := jlxM()
 	rows := jlxSettingsRows(config)
 	jlxSettingsCount = len(rows)
-	const rowH = 38
-	list := sdl.Rect{X: body.X + 12, Y: body.Y + 12, W: body.W - 24, H: body.H - 24}
+	rowH := m.rowH + jlxS(4)
+	list := sdl.Rect{X: body.X + m.pad, Y: body.Y + m.pad, W: body.W - 2*m.pad, H: body.H - 2*m.pad}
 	first, last := jlxListWindow(w, len(rows), int(list.H/rowH))
-	lineBody := jlxLineH(config, "body")
-	lineLabel := jlxLineH(config, "label")
 	for i := first; i < last; i++ {
-		rect := sdl.Rect{X: list.X, Y: list.Y + int32(i-first)*rowH, W: list.W - 8, H: rowH - 4}
+		rect := sdl.Rect{X: list.X, Y: list.Y + int32(i-first)*rowH, W: list.W - m.pad, H: m.rowH}
 		id := jlxWinID(w, "row:"+strconv.Itoa(i))
 		border := sdl.Color{}
 		if jlx.focusID == id {
 			border = L.accent
 		}
-		jlxPanel(r, rect, 8, L.raised, border)
-		jlxText(r, config, "body", jlxTruncate(config, "body", rows[i].label, rect.W/2), L.ink, rect.X+12, rect.Y+(rect.H-lineBody)/2)
-		value := jlxTruncate(config, "label", rows[i].value, rect.W/2-24)
-		jlxRightText(r, config, "label", value, L.muted, rect.X+rect.W-12, rect.Y+(rect.H-lineLabel)/2)
+		jlxPanel(r, rect, jlxS(8), L.raised, border)
+		// The label keeps what it needs, up to three fifths of the row; the
+		// value has the rest.
+		labelRoom := rect.W * 3 / 5
+		label := jlxTruncate(config, "body", rows[i].label, labelRoom)
+		labelW := jlxTextWidth(config, "body", label)
+		jlxText(r, config, "body", label, L.ink, rect.X+m.pad+m.gap, jlxMidY(rect.Y, rect.H, "body"))
+		value := jlxTruncate(config, "label", rows[i].value, rect.W-labelW-4*m.pad)
+		jlxRightText(r, config, "label", value, L.muted, rect.X+rect.W-m.pad-m.gap, jlxMidY(rect.Y, rect.H, "label"))
 		jlxAddHit(id, rect, true, rows[i].act)
 	}
 	jlxScrollMark(r, L, list, first, last-first, len(rows))
@@ -144,7 +193,7 @@ func jlxDrawSettings(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow
 // ── Store ────────────────────────────────────────────────────────────────
 
 func jlxOpenStore(config *Config) {
-	jlxRefreshApps()
+	jlxRefreshApps(config)
 	jlxWinOpenSingle(jlxWinStore, "store", "Store", "store", 720, 460, 460, 240)
 }
 
@@ -158,45 +207,59 @@ func jlxInstalledByName(name string) jlxApp {
 }
 
 func jlxDrawStore(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, body sdl.Rect) {
+	m := jlxM()
 	// Toolbar: Rescan, then where the apps come from.
-	jlxWinButton(r, config, L, jlxWinID(w, "rescan"), sdl.Rect{X: body.X + 12, Y: body.Y + 10, W: 96, H: 30}, "Rescan", false, func(*Config) {
-		jlxRefreshApps()
+	scanW := jlxWinButtonW(config, "Rescan")
+	jlxWinButton(r, config, L, jlxWinID(w, "rescan"), sdl.Rect{X: body.X + m.pad, Y: body.Y + m.pad, W: scanW, H: m.btnH}, "Rescan", false, func(*Config) {
+		jlxRefreshApps(config)
 		jlxNotice(fmt.Sprintf("%d app file(s) in the store folder", len(jlx.store)), false)
 	})
+	noteX := body.X + m.pad + scanW + m.pad
 	note := fmt.Sprintf("Local apps from data/jukalinux/store  ·  %d installed", len(jlx.installed))
-	jlxText(r, config, "caption", jlxTruncate(config, "caption", note, body.W-136), L.muted, body.X+120, body.Y+10+(30-jlxLineH(config, "caption"))/2)
+	jlxText(r, config, "caption", jlxTruncate(config, "caption", note, body.X+body.W-m.pad-noteX), L.muted, noteX, jlxMidY(body.Y+m.pad, m.btnH, "caption"))
 
-	list := sdl.Rect{X: body.X + 12, Y: body.Y + 50, W: body.W - 24, H: body.H - 60}
+	top := body.Y + 2*m.pad + m.btnH
+	list := sdl.Rect{X: body.X + m.pad, Y: top, W: body.W - 2*m.pad, H: body.Y + body.H - m.pad - top}
 	if len(jlx.store) == 0 {
 		w.rows = 0
-		iconDraw(r, "store", sdl.Rect{X: list.X + 8, Y: list.Y + 14, W: 40, H: 40}, L.muted)
-		jlxText(r, config, "body", "No app files in the store yet", L.ink, list.X+62, list.Y+12)
-		jlxWrappedText(r, config, "label", "Put a .jlx file in data/jukalinux/store and press Rescan. README.txt in that folder has the format.", L.muted, list.X+62, list.Y+40, list.W-74, 3)
+		big := jlxS(40)
+		iconDraw(r, "store", sdl.Rect{X: list.X + m.pad, Y: list.Y + m.pad, W: big, H: big}, L.muted)
+		tx := list.X + 2*m.pad + big
+		jlxText(r, config, "body", jlxTruncate(config, "body", "No app files in the store yet", list.X+list.W-tx), L.ink, tx, list.Y+m.pad)
+		jlxWrappedText(r, config, "label", "Put a .jlx file in data/jukalinux/store and press Rescan. README.txt in that folder has the format.", L.muted, tx, list.Y+m.pad+m.lineH[jlxRoleBody]+m.gap, list.X+list.W-tx, 4)
 		return
 	}
-	const rowH = 64
+	rowH := m.row2H + m.gap
 	first, last := jlxListWindow(w, len(jlx.store), int(list.H/rowH))
+	icon := jlxS(32)
 	for i := first; i < last; i++ {
 		app := jlx.store[i]
-		rect := sdl.Rect{X: list.X, Y: list.Y + int32(i-first)*rowH, W: list.W - 8, H: rowH - 6}
-		jlxPanel(r, rect, 10, L.raised, L.border)
-		iconDraw(r, jlxAppIcon(app), sdl.Rect{X: rect.X + 12, Y: rect.Y + (rect.H-32)/2, W: 32, H: 32}, L.ink)
-		jlxTextRaw(r, config, "body", jlxTruncateRaw(config, "body", app.Name, rect.W-180), L.ink, rect.X+56, rect.Y+8)
-		sub := app.Description
-		if sub == "" {
-			sub = "JukaLinux app"
-		}
-		if app.Version != "" {
-			sub = "v" + app.Version + " · " + sub
-		}
-		jlxTextRaw(r, config, "caption", jlxTruncateRaw(config, "caption", sub, rect.W-180), L.muted, rect.X+56, rect.Y+33)
-
+		rect := sdl.Rect{X: list.X, Y: list.Y + int32(i-first)*rowH, W: list.W - m.pad, H: m.row2H}
+		jlxPanel(r, rect, m.radius, L.raised, L.border)
+		iconDraw(r, jlxAppIcon(app), sdl.Rect{X: rect.X + m.pad, Y: rect.Y + (rect.H-icon)/2, W: icon, H: icon}, L.ink)
 		installed := jlxInstalledByName(app.Name)
 		label := "Install"
 		if installed.Path != "" {
 			label = "Open"
 		}
-		btn := sdl.Rect{X: rect.X + rect.W - 100, Y: rect.Y + (rect.H-32)/2, W: 88, H: 32}
+		btnW := jlxWinButtonW(config, label)
+		if wide := jlxWinButtonW(config, "Install"); btnW < wide {
+			btnW = wide
+		}
+		tx := rect.X + 2*m.pad + icon
+		room := rect.X + rect.W - 2*m.pad - btnW - tx
+		ty := rect.Y + (rect.H-m.lineH[jlxRoleBody]-m.lineH[jlxRoleCaption])/2
+		jlxTextRaw(r, config, "body", jlxTruncateRaw(config, "body", app.Name, room), L.ink, tx, ty)
+		sub := app.Description
+		if sub == "" {
+			sub = uiT("JukaLinux app")
+		}
+		if app.Version != "" {
+			sub = "v" + app.Version + " · " + sub
+		}
+		jlxTextRaw(r, config, "caption", jlxTruncateRaw(config, "caption", sub, room), L.muted, tx, ty+m.lineH[jlxRoleBody])
+
+		btn := sdl.Rect{X: rect.X + rect.W - m.pad - btnW, Y: rect.Y + (rect.H-m.btnH)/2, W: btnW, H: m.btnH}
 		jlxWinButton(r, config, L, jlxWinID(w, "row:"+strconv.Itoa(i)), btn, label, installed.Path == "", func(c *Config) {
 			if installed.Path != "" {
 				jlxLaunchApp(c, installed)
@@ -207,7 +270,7 @@ func jlxDrawStore(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 				jlxNotice("Install failed: "+err.Error(), true)
 				return
 			}
-			jlxRefreshApps()
+			jlxRefreshApps(c)
 			jlxNotice(got.Name+" installed. It is on the desktop and in Start.", false)
 			PlaySuccessSound()
 		})
@@ -228,24 +291,36 @@ func jlxCameraDevices() []string {
 }
 
 func jlxDrawCamera(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, body sdl.Rect) {
+	m := jlxM()
 	devices := jlxCameraDevices()
-	preview := sdl.Rect{X: body.X + 12, Y: body.Y + 12, W: body.W - 24, H: body.H - 66}
-	jlxPanel(r, preview, 12, sdl.Color{R: 0, G: 0, B: 0, A: 255}, L.border)
+	footH := m.btnH + 2*m.pad
+	preview := sdl.Rect{X: body.X + m.pad, Y: body.Y + m.pad, W: body.W - 2*m.pad, H: body.H - footH - m.pad}
+	jlxPanel(r, preview, jlxS(12), sdl.Color{R: 0, G: 0, B: 0, A: 255}, L.border)
 	cx := preview.X + preview.W/2
-	cy := preview.Y + preview.H/2
-	pale := sdl.Color{R: 200, G: 222, B: 210, A: 255}
-	iconDraw(r, "camera", sdl.Rect{X: cx - 28, Y: cy - 66, W: 56, H: 56}, pale)
-	if len(devices) == 0 {
-		jlxCenterText(r, config, "body", "No camera found", pale, cx, cy+2)
-		jlxCenterText(r, config, "caption", "Connect a USB camera or pair a Bluetooth one, then Rescan.", pale, cx, cy+30)
-	} else {
-		jlxCenterText(r, config, "body", fmt.Sprintf("%d camera device(s) found", len(devices)), pale, cx, cy+2)
-		jlxCenterText(r, config, "caption", jlxTruncate(config, "caption", strings.Join(devices, "  ·  "), preview.W-32), pale, cx, cy+30)
+	pale := L.muted
+	big := jlxS(56)
+	lhBody, lhCap := m.lineH[jlxRoleBody], m.lineH[jlxRoleCaption]
+	top := preview.Y + (preview.H-big-m.gap-lhBody-lhCap)/2
+	if top < preview.Y+m.gap {
+		top = preview.Y + m.gap
 	}
-	jlxWinButton(r, config, L, jlxWinID(w, "rescan"), sdl.Rect{X: body.X + 12, Y: body.Y + body.H - 42, W: 96, H: 30}, "Rescan", true, func(*Config) {
+	iconDraw(r, "camera", sdl.Rect{X: cx - big/2, Y: top, W: big, H: big}, pale)
+	room := preview.W - 4*m.pad
+	if len(devices) == 0 {
+		jlxCenterText(r, config, "body", jlxTruncate(config, "body", "No camera found", room), pale, cx, top+big+m.gap)
+		jlxCenterText(r, config, "caption", jlxTruncate(config, "caption", "Connect a USB camera or pair a Bluetooth one, then Rescan.", room), pale, cx, top+big+m.gap+lhBody)
+	} else {
+		jlxCenterText(r, config, "body", jlxTruncate(config, "body", fmt.Sprintf("%d camera device(s) found", len(devices)), room), pale, cx, top+big+m.gap)
+		list := jlxTruncateRaw(config, "caption", strings.Join(devices, "  ·  "), room)
+		jlxTextRaw(r, config, "caption", list, pale, cx-jlxTextWidthRaw(config, "caption", list)/2, top+big+m.gap+lhBody)
+	}
+	scanW := jlxWinButtonW(config, "Rescan")
+	by := body.Y + body.H - m.pad - m.btnH
+	jlxWinButton(r, config, L, jlxWinID(w, "rescan"), sdl.Rect{X: body.X + m.pad, Y: by, W: scanW, H: m.btnH}, "Rescan", true, func(*Config) {
 		jlxNotice(fmt.Sprintf("%d camera device(s) found", len(jlxCameraDevices())), false)
 	})
-	jlxText(r, config, "caption", jlxTruncate(config, "caption", "Live preview is not connected yet; the device list is live.", body.W-136), L.muted, body.X+120, body.Y+body.H-42+(30-jlxLineH(config, "caption"))/2)
+	noteX := body.X + 2*m.pad + scanW
+	jlxText(r, config, "caption", jlxTruncate(config, "caption", "Live preview is not connected yet; the device list is live.", body.X+body.W-m.pad-noteX), L.muted, noteX, jlxMidY(by, m.btnH, "caption"))
 }
 
 // ── Calculator ───────────────────────────────────────────────────────────
@@ -411,26 +486,39 @@ func jlxCalcKey(w *jlxWindow, e *sdl.KeyboardEvent) bool {
 }
 
 func jlxDrawCalc(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, body sdl.Rect) {
+	m := jlxM()
 	c := w.calc
-	screen := sdl.Rect{X: body.X + 12, Y: body.Y + 12, W: body.W - 24, H: 64}
-	jlxPanel(r, screen, 10, L.surface2, L.border)
-	if c.op != "" {
-		jlxText(r, config, "caption", jlxCalcFormat(c.acc)+" "+c.op, L.muted, screen.X+12, screen.Y+6)
+	// A calculator in a maximized window keeps a calculator's shape: its
+	// keys do not stretch across a whole panel.
+	if max := jlxS(460); body.W > max {
+		body.X += (body.W - max) / 2
+		body.W = max
 	}
-	shown := jlxTruncate(config, "title", c.display, screen.W-24)
-	jlxRightText(r, config, "title", shown, L.ink, screen.X+screen.W-12, screen.Y+screen.H-jlxLineH(config, "title")-6)
+	lhTitle, lhCap := m.lineH[jlxRoleTitle], m.lineH[jlxRoleCaption]
+	screen := sdl.Rect{X: body.X + m.pad, Y: body.Y + m.pad, W: body.W - 2*m.pad, H: lhCap + lhTitle + m.pad}
+	jlxPanel(r, screen, m.radius, L.surface2, L.border)
+	if c.op != "" {
+		jlxTextRaw(r, config, "caption", jlxCalcFormat(c.acc)+" "+c.op, L.muted, screen.X+m.pad, screen.Y+m.gap/2)
+	}
+	shown := jlxTruncateRaw(config, "title", c.display, screen.W-2*m.pad)
+	jlxTextRaw(r, config, "title", shown, L.ink, screen.X+screen.W-m.pad-jlxTextWidthRaw(config, "title", shown), screen.Y+screen.H-lhTitle-m.gap/2)
 
-	const gap = 6
-	gridY := screen.Y + screen.H + 10
-	keyW := (body.W - 24 - 3*gap) / 4
-	keyH := (body.Y + body.H - 12 - gridY - 4*gap) / 5
+	gap := m.gap
+	gridY := screen.Y + screen.H + m.pad
+	keyW := (body.W - 2*m.pad - 3*gap) / 4
+	keyH := (body.Y + body.H - m.pad - gridY - 4*gap) / 5
 	if keyW < 20 || keyH < 20 {
 		return
+	}
+	// The largest role a key's label fits in.
+	font := "heading"
+	if m.lineH[jlxRoleHeading] > keyH-4 {
+		font = "label"
 	}
 	for row := 0; row < 5; row++ {
 		for col := 0; col < 4; col++ {
 			key := jlxCalcKeys[row][col]
-			rect := sdl.Rect{X: body.X + 12 + int32(col)*(keyW+gap), Y: gridY + int32(row)*(keyH+gap), W: keyW, H: keyH}
+			rect := sdl.Rect{X: body.X + m.pad + int32(col)*(keyW+gap), Y: gridY + int32(row)*(keyH+gap), W: keyW, H: keyH}
 			id := jlxWinID(w, fmt.Sprintf("k:%d:%d", row, col))
 			fill, ink, border := L.raised, L.ink, L.border
 			switch {
@@ -445,8 +533,9 @@ func jlxDrawCalc(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, bo
 					border = L.ink
 				}
 			}
-			jlxPanel(r, rect, 9, fill, border)
-			jlxCenterText(r, config, "heading", key, ink, rect.X+rect.W/2, rect.Y+(rect.H-jlxLineH(config, "heading"))/2)
+			jlxPanel(r, rect, jlxS(9), fill, border)
+			kw := jlxTextWidthRaw(config, font, key)
+			jlxTextRaw(r, config, font, key, ink, rect.X+(rect.W-kw)/2, jlxMidY(rect.Y, rect.H, font))
 			jlxAddHit(id, rect, true, func(*Config) { jlxCalcPress(c, key) })
 		}
 	}
@@ -455,7 +544,8 @@ func jlxDrawCalc(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, bo
 // ── Tasks ────────────────────────────────────────────────────────────────
 
 // jlxTaskRow is one thing Tasks can act on: an open window, a command
-// running in a terminal, or a program started from the desktop.
+// running in a terminal, or a program started from the desktop. label is
+// content (a title, a command); detail is the interface's own words.
 type jlxTaskRow struct {
 	label  string
 	detail string
@@ -491,7 +581,7 @@ func jlxTaskRows() []jlxTaskRow {
 		})
 		if w.kind == jlxWinTerm && w.term != nil {
 			if job := w.term.job; job != nil && !job.done.Load() {
-				rows = append(rows, jlxTaskRow{label: job.label, detail: "Command in " + w.title + " · " + jlxElapsed(job.started), icon: "play", button: "Stop",
+				rows = append(rows, jlxTaskRow{label: job.label, detail: uiT("Command") + " · " + jlxElapsed(job.started), icon: "play", button: "Stop",
 					open: func(*Config) { jlxWinActivate(w.id) },
 					act:  func(*Config) { jlxTermStop(w.term) },
 				})
@@ -503,7 +593,7 @@ func jlxTaskRows() []jlxTaskRow {
 		if p.done.Load() {
 			continue
 		}
-		rows = append(rows, jlxTaskRow{label: p.name, detail: "Program on its own · " + jlxElapsed(p.started), icon: "play", button: "End",
+		rows = append(rows, jlxTaskRow{label: p.name, detail: uiT("Program on its own") + " · " + jlxElapsed(p.started), icon: "play", button: "End",
 			act: func(*Config) { jlxProcStop(p) },
 		})
 	}
@@ -523,7 +613,7 @@ func jlxSystemLine() string {
 	}
 	parts := []string{}
 	if mem := termMemoryText(); mem != "" {
-		parts = append(parts, "Memory "+mem)
+		parts = append(parts, uiT("Memory")+" "+mem)
 	}
 	if up := termUptimeText(); up != "" {
 		parts = append(parts, up)
@@ -537,24 +627,33 @@ func jlxSystemLine() string {
 }
 
 func jlxDrawTasks(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, body sdl.Rect) {
+	m := jlxM()
 	rows := jlxTaskRows()
-	head := fmt.Sprintf("%d open  ·  %s", len(rows), jlxSystemLine())
-	jlxTextRaw(r, config, "caption", jlxTruncateRaw(config, "caption", head, body.W-24), L.muted, body.X+14, body.Y+10)
+	head := fmt.Sprintf(uiT("%d open"), len(rows)) + "  ·  " + jlxSystemLine()
+	lhCap := m.lineH[jlxRoleCaption]
+	jlxTextRaw(r, config, "caption", jlxTruncateRaw(config, "caption", head, body.W-2*m.pad), L.muted, body.X+m.pad+m.gap, body.Y+m.pad)
 
-	const rowH = 52
-	list := sdl.Rect{X: body.X + 12, Y: body.Y + 36, W: body.W - 24, H: body.H - 46}
+	rowH := m.row2H + m.gap
+	top := body.Y + 2*m.pad + lhCap
+	list := sdl.Rect{X: body.X + m.pad, Y: top, W: body.W - 2*m.pad, H: body.Y + body.H - m.pad - top}
 	first, last := jlxListWindow(w, len(rows), int(list.H/rowH))
+	icon := jlxS(24)
+	lhBody := m.lineH[jlxRoleBody]
 	for i := first; i < last; i++ {
 		row := rows[i]
-		rect := sdl.Rect{X: list.X, Y: list.Y + int32(i-first)*rowH, W: list.W - 8, H: rowH - 6}
-		jlxPanel(r, rect, 10, L.raised, L.border)
+		rect := sdl.Rect{X: list.X, Y: list.Y + int32(i-first)*rowH, W: list.W - m.pad, H: m.row2H}
+		jlxPanel(r, rect, m.radius, L.raised, L.border)
 		if row.open != nil {
 			jlxAddHit(jlxWinID(w, "open:"+strconv.Itoa(i)), rect, false, row.open)
 		}
-		iconDraw(r, row.icon, sdl.Rect{X: rect.X + 12, Y: rect.Y + (rect.H-24)/2, W: 24, H: 24}, L.ink)
-		jlxTextRaw(r, config, "body", jlxTruncateRaw(config, "body", row.label, rect.W-160), L.ink, rect.X+48, rect.Y+5)
-		jlxTextRaw(r, config, "caption", jlxTruncateRaw(config, "caption", row.detail, rect.W-160), L.muted, rect.X+48, rect.Y+27)
-		btn := sdl.Rect{X: rect.X + rect.W - 92, Y: rect.Y + (rect.H-30)/2, W: 80, H: 30}
+		iconDraw(r, row.icon, sdl.Rect{X: rect.X + m.pad, Y: rect.Y + (rect.H-icon)/2, W: icon, H: icon}, L.ink)
+		btnW := jlxWinButtonW(config, row.button)
+		tx := rect.X + 2*m.pad + icon
+		room := rect.X + rect.W - 2*m.pad - btnW - tx
+		ty := rect.Y + (rect.H-lhBody-lhCap)/2
+		jlxTextRaw(r, config, "body", jlxTruncateRaw(config, "body", row.label, room), L.ink, tx, ty)
+		jlxText(r, config, "caption", jlxTruncate(config, "caption", row.detail, room), L.muted, tx, ty+lhBody)
+		btn := sdl.Rect{X: rect.X + rect.W - m.pad - btnW, Y: rect.Y + (rect.H-m.btnH)/2, W: btnW, H: m.btnH}
 		jlxWinButton(r, config, L, jlxWinID(w, "row:"+strconv.Itoa(i)), btn, row.button, false, row.act)
 	}
 	jlxScrollMark(r, L, list, first, last-first, len(rows))

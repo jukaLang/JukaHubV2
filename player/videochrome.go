@@ -596,6 +596,9 @@ func vcDrawSeek(renderer *sdl.Renderer, font *ttf.Font, g vcGeom, ox, oy int32, 
 	if fw > 0 {
 		vcFillBar(renderer, t.X, t.Y, max32(fw, t.H), t.H, acc)
 	}
+	// SponsorBlock's segments are ticked on the track, so a sponsor read is
+	// visible before it arrives (videosponsor.go).
+	videoSponsorDrawMarks(renderer, t, videoCurrentPageURL(), state.duration, progress)
 	r := vcHandleR
 	if grab {
 		r += 2
@@ -611,7 +614,9 @@ func vcDrawSeek(renderer *sdl.Renderer, font *ttf.Font, g vcGeom, ox, oy int32, 
 	elapsed := vcFormatClock(current)
 	left := "−" + vcFormatClock(state.duration-current)
 	_, th := measureText(font, elapsed)
-	ink := vcInk2
+	// The elapsed time is the reading the user came for; the time left is the
+	// quieter half of the pair.
+	ink := vcInk
 	if seeking {
 		ink = acc
 	}
@@ -936,6 +941,13 @@ func vcDrawSettingsSheet(renderer *sdl.Renderer, config *Config, g vcGeom, ox, o
 	selY := vcSheetSelectionY(selTop, videoSettingsPage)
 	fillRoundedRect(renderer, sheet.X+10, selY, sheet.W-20, rowH-6, 10, WithAlpha(acc, 46))
 	strokeRoundedRect(renderer, sheet.X+10, selY, sheet.W-20, rowH-6, 10, 1, WithAlpha(acc, 120))
+	// A bar on the pill's left edge: the selected row reads as the active one
+	// even where the tint over a bright frame is subtle.
+	markH := rowH - 22
+	if markH < 12 {
+		markH = 12
+	}
+	fillRoundedRect(renderer, sheet.X+14, selY+(rowH-6-markH)/2, 3, markH, 1, acc)
 	for i, id := range ids {
 		text := videoSheetRowLabel(id, ctx)
 		rowY := sheet.Y + videoSettingsTopPad + int32(i)*rowH
@@ -958,23 +970,30 @@ func vcDrawSettingsSheet(renderer *sdl.Renderer, config *Config, g vcGeom, ox, o
 			nameInk = vcHandle
 		}
 		if value != "" {
+			meaning := value
 			value = ellipsize(font, value, row.W-28-nameW-16)
 			valueInk := vcInk3
-			if selected {
+			switch {
+			case selected:
 				valueInk = acc
+			case videoSheetRowIsSet(id, meaning):
+				// A setting that is not at its default keeps a quiet accent, so
+				// the rows that differ from the defaults read at a glance and
+				// the untouched ones stay quiet.
+				valueInk = WithAlpha(acc, 200)
 			}
 			drawText(renderer, font, value, row.X+row.W-14, ty, valueInk, textAlignRight)
 		}
 		drawText(renderer, font, name, row.X+14, ty, nameInk, textAlignLeft)
 	}
 	if small := vcFont(config, 13); small != nil {
-		line := subtitleStatusLine()
-		if videoSettingsPage == videoSheetSave {
-			line = "Saved videos and tracks are in Media → Downloads"
-		}
-		status := ellipsize(small, line, sheet.W-28)
-		statusY := sheet.Y + videoSettingsTopPad + int32(len(ids))*rowH + 8
-		drawText(renderer, small, status, sheet.X+14, statusY, vcInk3, textAlignLeft)
+		ruleY := sheet.Y + videoSettingsTopPad + int32(len(ids))*rowH
+		// A hairline gives the status line its own band, so it reads as a note
+		// under the list rather than a stray row beside it.
+		setDrawColor(renderer, sdl.Color{R: 255, G: 255, B: 255, A: 24})
+		_ = renderer.FillRect(&sdl.Rect{X: sheet.X + 14, Y: ruleY, W: sheet.W - 28, H: 1})
+		status := ellipsize(small, videoSheetStatusLine(ids, videoSettingsItem), sheet.W-28)
+		drawText(renderer, small, status, sheet.X+14, ruleY+9, vcInk3, textAlignLeft)
 	}
 }
 

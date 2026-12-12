@@ -202,8 +202,9 @@ func TestHakuxHandoffScriptIsShellSyntax(t *testing.T) {
 		Battery: "/sys/class/power_supply/battery", Supplies: "/sys/class/power_supply",
 		SavePct: 20, SaveTo: "/mnt/SDCARD/Roms/oldbits/futurama/state",
 		Boost: true, LogKeep: true, FreeCaches: true, KernelTune: true,
-		Restore: "/mnt/SDCARD/System/start.sh",
-		SSHOff:  true,
+		Restore:     "/mnt/SDCARD/System/start.sh",
+		SSHOff:      true,
+		ClearScreen: true, ClearAgain: true, DisplayNote: true,
 	}
 	path := filepath.Join(t.TempDir(), "handoff.sh")
 	if err := os.WriteFile(path, []byte(hakuxHandoffScript(spec)), 0o755); err != nil {
@@ -243,6 +244,140 @@ func TestHakuxHandoffScriptKeepsSSHOffForTheLauncher(t *testing.T) {
 	spec.SSHOff = false
 	if !strings.Contains(hakuxHandoffScript(spec), "SSH_OFF=0\n") {
 		t.Fatalf("a hand-off without an SSH check got the SSH watch:\n%s", hakuxHandoffScript(spec))
+	}
+}
+
+// The hand-off's clear of the framebuffer was written once JukaHub had gone and
+// once more four seconds in, and nothing after that: a frame something else
+// drew into the framebuffer later — hakuX's launcher shows a splash, the
+// firmware may start the OSD again — hid the game's Vulkan picture for the rest
+// of its run (sound, no picture, again). The clear is now kept true while the
+// game starts, and it never wipes a picture that changes under it (such a game
+// draws into the framebuffer itself).
+func TestHakuxHandoffKeepsTheFramebufferClear(t *testing.T) {
+	spec := hakuxHandoffSpec{
+		PID: 1, Dir: "/mnt/SDCARD/Emus/XBOX", Status: "/tmp/jukahub-xbox-handoff.status",
+		Title: "Halo", Command: []string{"/bin/sh", "/mnt/SDCARD/Emus/XBOX/launch.sh"},
+		ClearScreen: true, ClearAgain: true, DisplayNote: true,
+	}
+	script := hakuxHandoffScript(spec)
+	// The look's bounds come from the Go constants, so a change here reaches
+	// the script.
+	for _, want := range []string{
+		"FB_LOOK_KB=8192\n",
+		"FB_LOOK_EVERY=5\n",
+		"FB_NOW=$STATUS.fb.now\n",
+		"CLEAR_FB=1\n",
+		"CLEAR_AGAIN=1\n",
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("the hand-off script does not hold %q:\n%s", want, script)
+		}
+	}
+	// The watch runs for the game, not for a fixed number of looks: a splash
+	// or an OSD can take the panel long after the boot.
+	if strings.Contains(script, "FB_LOOKS") {
+		t.Fatalf("the framebuffer watch still stops after a fixed number of looks:\n%s", script)
+	}
+	if !strings.Contains(script, "while kill -0 \"$$\" 2>/dev/null; do\n        if fb_nonzero") {
+		t.Fatalf("the framebuffer watch does not run until the game ends:\n%s", script)
+	}
+	// One rule: a page that is not zero is a picture over the game and is
+	// cleared, unless the game itself holds the framebuffer, which is the one
+	// picture never wiped.
+	seen := strings.Index(script, "if fb_nonzero \"$FB_NOW\"; then")
+	holder := strings.Index(script, "if fb_held; then")
+	clear := strings.Index(script, "framebuffer cleared again")
+	stop := strings.Index(script, "the framebuffer itself is being drawn into")
+	if seen < 0 || holder < 0 || clear < 0 || stop < 0 || holder < seen || clear < holder || stop < holder {
+		t.Fatalf("the framebuffer watch does not clear a picture and stop only for the game that holds the framebuffer:\n%s", script)
+	}
+	// The holder test is one line of evidence the kernel keeps: a descendant
+	// with no shell's name and /dev/fb0 open. No program names are listed,
+	// because a list of names is out of date as soon as a helper changes.
+	for _, want := range []string{
+		"fb_held() {",
+		"is_shell \"$FB_P\" && continue",
+		`[ "$(readlink "$FB_F" 2>/dev/null)" = /dev/fb0 ] && return 0`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("the framebuffer watch's holder test does not hold %q:\n%s", want, script)
+		}
+	}
+	for _, unwanted := range []string{"*/dd |", "FB_LOOK_BOOT", "FB_LOOK_LATER", "FB_PREV", "FB_ZERO", "cp \"$FB_NOW\""} {
+		if strings.Contains(script, unwanted) {
+			t.Fatalf("the framebuffer watch still holds %q:\n%s", unwanted, script)
+		}
+	}
+	// One look is one read of the page and one count of what is not zero.
+	for _, want := range []string{
+		`dd if=/dev/fb0 of="$1" bs=1024 count="$FB_LOOK_KB"`,
+		`FN_N="$(tr -d '\000' < "$1" | wc -c)"`,
+		`[ "$FN_N" -gt 0 ]`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("a look does not hold %q:\n%s", want, script)
+		}
+	}
+	// The watch runs beside the launcher and ends with the hand-off.
+	start := strings.Index(script, "fb_hold </dev/null")
+	launch := strings.Index(script, `step "starting $TITLE"`)
+	kill := strings.Index(script, `[ -n "$FB_PID" ] && kill "$FB_PID"`)
+	if start < 0 || launch < 0 || start < launch || kill < 0 {
+		t.Fatalf("the framebuffer watch does not start after the launcher and end with the hand-off:\n%s", script)
+	}
+	// The display note no longer clears blind before it looks.
+	if strings.Contains(script, "[ \"$CLEAR_AGAIN\" = 1 ] && clear_fb") {
+		t.Fatalf("the display note still clears the framebuffer blind:\n%s", script)
+	}
+	// A hand-off that does not clear the screen gets neither the look's bounds
+	// nor the watch's own files, and its watch stays off.
+	spec.ClearScreen, spec.ClearAgain = false, false
+	script = hakuxHandoffScript(spec)
+	for _, unwanted := range []string{"FB_LOOK_KB=", "FB_NOW=", "CLEAR_FB=1\n", "CLEAR_AGAIN=1\n"} {
+		if strings.Contains(script, unwanted) {
+			t.Fatalf("a hand-off that does not clear the screen holds %q:\n%s", unwanted, script)
+		}
+	}
+	if !strings.Contains(script, "CLEAR_AGAIN=0\n") || !strings.Contains(script, "[ \"$CLEAR_AGAIN\" = 1 ]; then\n    fb_hold") {
+		t.Fatalf("the framebuffer watch is not off for a hand-off that does not clear the screen:\n%s", script)
+	}
+}
+
+// The clear runs where the panel really is the framebuffer, and it used to ask
+// the hardware table for the chip instead: a SoC that came back as another one
+// (or as none) switched the clear off on a Smart Pro whose panel is /dev/fb0,
+// and JukaHub's last opaque frame stayed over hakuX's Vulkan layer for the
+// whole game — sound, no picture. The framebuffer is asked now, and only a
+// character device counts; a handheld without one (the Smart Pro S's DRM/KMS)
+// is left alone.
+func TestHandoffClearAsksTheFramebuffer(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "fb0")
+	if err := os.WriteFile(file, []byte("not a framebuffer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if handoffFBUsable(file) {
+		t.Fatal("a regular file was taken for the panel's framebuffer")
+	}
+	if handoffFBUsable(filepath.Join(dir, "missing")) {
+		t.Fatal("a framebuffer that is not there was taken for one")
+	}
+	if handoffClearsScreenFor(true, file) {
+		t.Fatal("a hand-off would clear a file that is not the panel")
+	}
+	if handoffClearsScreenFor(false, os.DevNull) {
+		t.Fatal("a hand-off on a device that is not a handheld clears the screen")
+	}
+	// The OS's null device is a character device: the same check the panel
+	// passes. A host whose null device is not one says nothing about a panel.
+	if info, err := os.Stat(os.DevNull); err == nil && info.Mode()&os.ModeCharDevice != 0 {
+		if !handoffFBUsable(os.DevNull) {
+			t.Fatalf("%s is a character device but not taken for a framebuffer", os.DevNull)
+		}
+		if !handoffClearsScreenFor(true, os.DevNull) {
+			t.Fatalf("a handheld with a framebuffer character device does not clear the screen")
+		}
 	}
 }
 

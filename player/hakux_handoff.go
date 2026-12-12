@@ -37,6 +37,15 @@ package main
 // controls are the only ones: Menu opens hakuX's settings, and holding Start
 // + Select about 1.2 s quits back to JukaHub.
 //
+// On the PowerVR handhelds the script also clears the framebuffer JukaHub drew
+// on, and keeps it clear for the whole game (clear_fb, fb_hold): hakuX presents
+// through Vulkan on a layer under that framebuffer, so an opaque frame left
+// there — JukaHub's last, a launcher's splash, an OSD the firmware started
+// again — is the panel while the game's sound plays (vulkan_picture.go has the
+// why). A look every five seconds reads the page and clears it when any of it
+// is not zero; the one picture never wiped is a game's own, which shows by its
+// holding the framebuffer open (fb_held).
+//
 // Heavy-game boost (xboxboost.go) still applies, in two halves: before JukaHub
 // quits it brings parked cores online and raises the GPU and memory clocks and
 // the card's read-ahead — values that outlive it, and the crash marker it
@@ -108,6 +117,17 @@ const (
 	hakuxHandoffWaitFrames = 600
 	// hakuxHandoffDisplayMax bounds the script's note about the screen.
 	hakuxHandoffDisplayMax = 1400
+	// hakuxHandoffFBLookKB and hakuxHandoffFBLookEvery are the framebuffer
+	// watch of a hand-off that clears the screen (fb_hold): how much of the
+	// page a look reads (KB) and the gap between looks (s). The look reads the
+	// whole page — 8 MB holds 1280x720 at 32 bpp and double buffered, 1024x768
+	// under 7 MB — because an overlay that covers only part of the panel (the
+	// OSD's volume bar, a launcher's footer) is not at the top. One look every
+	// five seconds for the whole game: the OSD the firmware starts again and a
+	// launcher's splash can take the panel at any point, and one look of the
+	// page costs a read and a pass that drops its zeros.
+	hakuxHandoffFBLookKB    = 8192
+	hakuxHandoffFBLookEvery = 5
 	// xboxHandoffKey is Settings → Controls → "hakuX screen hand-off" (on
 	// unless it is false). Off keeps JukaHub with an Xbox game, so Select + L2
 	// and Select + R2 work over it; on gives hakuX the screen and memory.
@@ -579,15 +599,35 @@ func handoffKernelTune() bool {
 }
 
 // handoffClearsScreen reports whether a hand-off clears the framebuffer for
-// its game: on the PowerVR handhelds, whose /dev/fb0 is an ARGB layer on top
-// of the display's others (vulkan_picture.go). The Smart Pro S shows its
-// picture through DRM/KMS and is left alone.
+// its game. It asks the framebuffer, not the chip: the display node in the
+// hardware table is a guess read from the device tree and /proc/cpuinfo, and a
+// guess that comes back as another chip (or as none) used to switch the clear
+// off on a device whose panel is /dev/fb0 — the hand-off then left JukaHub's
+// last opaque frame over hakuX's Vulkan layer, and the game played its sound
+// behind it. A handheld without /dev/fb0 (the Smart Pro S shows its picture
+// through DRM/KMS) has no framebuffer to clear and is left alone.
 func handoffClearsScreen() bool {
-	if !IsTrimuiDevice() || deviceHardware(DetectDevice()).SoC != socA133P {
+	return handoffClearsScreenFor(IsTrimuiDevice(), castFBDevice)
+}
+
+// handoffClearsScreenFor is handoffClearsScreen with the device and the
+// framebuffer path passed in, so the rule can be tested without a handheld.
+func handoffClearsScreenFor(trimui bool, device string) bool {
+	if !trimui {
 		return false
 	}
-	_, err := os.Stat(castFBDevice)
-	return err == nil
+	return handoffFBUsable(device)
+}
+
+// handoffFBUsable reports a framebuffer the clear can write: a character
+// device that is there. A path that is missing, or one that is not a device
+// (a file a test named, a mount that is gone), is not the panel.
+func handoffFBUsable(device string) bool {
+	if strings.TrimSpace(device) == "" {
+		return false
+	}
+	info, err := os.Stat(device)
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
 // hakuxHandoffBoost is Heavy-game boost's hardware half for a game JukaHub
@@ -678,8 +718,12 @@ type hakuxHandoffSpec struct {
 	// ClearScreen: once JukaHub has gone, the framebuffer it drew on is
 	// written with zeros before the game starts, so its last frame is not
 	// left over a game that draws on a layer under it (clear_fb in the
-	// script; vulkan_picture.go has the why). ClearAgain: once more a few
-	// seconds into the game, for one that draws with Vulkan.
+	// script; vulkan_picture.go has the why). ClearAgain: the framebuffer is
+	// watched for the whole game (fb_hold), and any picture that is not zero is
+	// cleared too — a launcher's splash, an OSD the firmware started again, or
+	// any other program can draw an opaque frame into the framebuffer at any
+	// point, over the game. A game that holds the framebuffer itself is never
+	// wiped.
 	ClearScreen bool
 	ClearAgain  bool
 	// DisplayNote: a few seconds into the game the script notes who holds the
@@ -742,6 +786,11 @@ func hakuxHandoffScript(spec hakuxHandoffSpec) string {
 	flag("CLEAR_FB", spec.ClearScreen)
 	flag("CLEAR_AGAIN", spec.ClearAgain)
 	flag("DISPLAY_NOTE", spec.DisplayNote)
+	if spec.ClearScreen {
+		fmt.Fprintf(&b, "FB_LOOK_KB=%d\n", hakuxHandoffFBLookKB)
+		fmt.Fprintf(&b, "FB_LOOK_EVERY=%d\n", hakuxHandoffFBLookEvery)
+		b.WriteString("FB_NOW=$STATUS.fb.now\n")
+	}
 	fmt.Fprintf(&b, "TICKET=%s\n", psShellQuote(spec.Ticket))
 	fmt.Fprintf(&b, "TICKET_GAME=%s\n", psShellQuote(spec.TicketGame))
 	if spec.Ticket != "" {
@@ -1125,6 +1174,56 @@ clear_fb() {
     dd if=/dev/zero of=/dev/fb0 bs=65536 count=1024 2>/dev/null
     return 0
 }
+# A look at the page the panel shows: FB_LOOK_KB of the framebuffer's first
+# part into $1, then how many of those bytes are not zero — 0 while the page is
+# transparent. Nothing is printed, and the look fails, when the framebuffer
+# cannot be read.
+fb_nonzero() {
+    dd if=/dev/fb0 of="$1" bs=1024 count="$FB_LOOK_KB" 2>/dev/null || return 1
+    FN_N="$(tr -d '\000' < "$1" | wc -c)"
+    case "$FN_N" in "" | *[!0-9]*) FN_N=0 ;; esac
+    [ "$FN_N" -gt 0 ]
+}
+# Whether something under the launcher draws into the framebuffer itself: a
+# descendant of this script that is not a shell and has /dev/fb0 open. hakuX
+# presents through Vulkan and never opens it, and its launcher's shells are
+# skipped; a game that draws into the framebuffer keeps it open.
+fb_held() {
+    for FB_P in $(game_pids); do
+        is_shell "$FB_P" && continue
+        for FB_F in "/proc/$FB_P/fd/"*; do
+            [ "$(readlink "$FB_F" 2>/dev/null)" = /dev/fb0 ] && return 0
+        done
+    done
+    return 1
+}
+# The clear is kept true for the whole game. A game that draws with Vulkan
+# shows on a layer under the panel's framebuffer, and only where that
+# framebuffer is transparent (vulkan_picture.go has the why), so any picture
+# there that is not zero — a launcher's splash, an OSD the firmware starts
+# again, a frame left by anything else — hides the game for as long as it
+# stays, and is cleared. The one picture never wiped is the game's own: a
+# game that draws into the framebuffer holds it open (fb_held) and the watch
+# stops. Every clear and the stop are steps, so the next start's log says what
+# happened over the game.
+fb_hold() {
+    sleep 4
+    # For the whole game: the OSD the firmware starts again or a splash a
+    # launcher shows can take the panel at any point, not only at boot.
+    while kill -0 "$$" 2>/dev/null; do
+        if fb_nonzero "$FB_NOW"; then
+            if fb_held; then
+                				step "the framebuffer itself is being drawn into; it is left alone from here on"
+				rm -f "$FB_NOW" 2>/dev/null
+                return 0
+            fi
+            clear_fb && step "framebuffer cleared again: a picture over the game was cleared"
+        fi
+        sleep "$FB_LOOK_EVERY"
+    done
+    rm -f "$FB_NOW" 2>/dev/null
+    return 0
+}
 # Who holds the screen: every process with the framebuffer or one of the GPU's
 # nodes open (the list launch.sh reads), by name and pid.
 display_holders() {
@@ -1141,16 +1240,11 @@ display_holders() {
 }
 # A few seconds into the game, for the log of JukaHub's next start: who holds
 # the screen then, and the display engine's own list of its layers — what a
-# report of "sound but no picture" needs, and nothing can tell afterwards. A
-# game that draws with Vulkan gets the framebuffer cleared once more first:
-# whatever was drawn there after the first clear goes too.
+# report of "sound but no picture" needs, and nothing can tell afterwards.
 display_watch() {
-    sleep 4
+    sleep 8
     kill -0 "$$" 2>/dev/null || return 0
-    [ "$CLEAR_AGAIN" = 1 ] && clear_fb
     [ "$DISPLAY_NOTE" = 1 ] || return 0
-    sleep 4
-    kill -0 "$$" 2>/dev/null || return 0
     DW_H="$(display_holders)"
     DW_L=""
     [ -r /sys/class/disp/disp/attr/sys ] && DW_L="$(tr -s ' \t\n' ' ' < /sys/class/disp/disp/attr/sys 2>/dev/null | cut -c1-900)"
@@ -1160,6 +1254,7 @@ display_watch() {
 WATCH_PID=""
 SSH_PID=""
 NOTE_PID=""
+FB_PID=""
 finish() {
     [ -n "$WATCH_PID" ] && kill "$WATCH_PID" 2>/dev/null
     WATCH_PID=""
@@ -1167,6 +1262,9 @@ finish() {
     SSH_PID=""
     [ -n "$NOTE_PID" ] && kill "$NOTE_PID" 2>/dev/null
     NOTE_PID=""
+    [ -n "$FB_PID" ] && kill "$FB_PID" 2>/dev/null
+    FB_PID=""
+    rm -f "$FB_NOW" 2>/dev/null
     battery_watch_end
     tune_restore
     kernel_untune
@@ -1237,6 +1335,12 @@ echo "started=$(uptime_now)" >> "$STATUS" 2>/dev/null
 if [ "$CLEAR_AGAIN" = 1 ] || [ "$DISPLAY_NOTE" = 1 ]; then
     display_watch </dev/null >/dev/null 2>&1 &
     NOTE_PID=$!
+fi
+# The clear stays true while the game starts, for a picture something else
+# draws over it later (fb_hold).
+if [ "$CLEAR_AGAIN" = 1 ]; then
+    fb_hold </dev/null >/dev/null 2>&1 &
+    FB_PID=$!
 fi
 # The launcher's output stays under LOG_CAP; the watch ends with this script.
 if [ "$LOG" != /dev/null ]; then

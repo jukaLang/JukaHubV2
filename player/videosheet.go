@@ -33,6 +33,10 @@ const (
 	vsRowFullscreen
 	vsRowSpeed
 	vsRowQuality
+	vsRowPicture
+	vsRowRepeat
+	vsRowSponsor
+	vsRowContinue
 	vsRowUpNext
 	vsRowSave
 	vsRowClose
@@ -83,6 +87,10 @@ type videoSheetContext struct {
 	local bool
 	live  bool
 	subs  videoSheetSubs
+	// page is the video on screen and resume its saved place, read once per
+	// row list: Continue watching's row and its hint both come from it.
+	page   string
+	resume float64
 }
 
 // videoSheetRowIDsFor lists a page's rows. They depend only on whether the
@@ -92,9 +100,9 @@ func videoSheetRowIDsFor(page int, c videoSheetContext) []videoSheetRowID {
 	if page != videoSheetSave {
 		if c.local {
 			// A file on the card also picks its audio track (videotracks.go).
-			return []videoSheetRowID{vsRowSubtitles, vsRowAudioTrack, vsRowFullscreen, vsRowSpeed, vsRowQuality, vsRowUpNext, vsRowSave, vsRowClose}
+			return []videoSheetRowID{vsRowSubtitles, vsRowAudioTrack, vsRowFullscreen, vsRowSpeed, vsRowQuality, vsRowPicture, vsRowRepeat, vsRowSponsor, vsRowContinue, vsRowUpNext, vsRowSave, vsRowClose}
 		}
-		return []videoSheetRowID{vsRowSubtitles, vsRowFullscreen, vsRowSpeed, vsRowQuality, vsRowUpNext, vsRowSave, vsRowClose}
+		return []videoSheetRowID{vsRowSubtitles, vsRowFullscreen, vsRowSpeed, vsRowQuality, vsRowPicture, vsRowRepeat, vsRowSponsor, vsRowContinue, vsRowUpNext, vsRowSave, vsRowClose}
 	}
 	if c.local {
 		return []videoSheetRowID{vsRowExtractAudio, vsRowGetSubtitles, vsRowBack}
@@ -109,6 +117,10 @@ func videoSheetContextNow() videoSheetContext {
 	c := videoSheetContext{
 		local: sess != nil && sess.local,
 		live:  snapshotVideoState().duration <= 0,
+		page:  videoCurrentPageURL(),
+	}
+	if c.page != "" && videoSettingsPage != videoSheetSave {
+		c.resume = recentResumePositionFor(c.page)
 	}
 	if c.local && videoSettingsPage == videoSheetSave {
 		c.subs = videoSheetSubsFor(sess)
@@ -232,6 +244,14 @@ func videoSheetRowLabel(id videoSheetRowID, c videoSheetContext) string {
 			return "Quality: Auto"
 		}
 		return "Quality: " + videoQualityRowLabel(appConfig)
+	case vsRowPicture:
+		return videoPictureRowLabel()
+	case vsRowRepeat:
+		return videoRepeatRowLabel()
+	case vsRowSponsor:
+		return "Skip sponsors: " + vsOnOff(videoSponsorEnabled())
+	case vsRowContinue:
+		return videoContinueRowLabel(c.resume)
 	case vsRowUpNext:
 		return upNextSheetRowLabel()
 	case vsRowSave:
@@ -259,6 +279,61 @@ func videoSheetRowLabel(id videoSheetRowID, c videoSheetContext) string {
 		return "Back"
 	}
 	return ""
+}
+
+// videoSheetRowDefaultValue is a row's value when its setting is untouched,
+// and whether the row has one. The sheet draws a value that is not this one in
+// a quiet accent (vcDrawSettingsSheet), so a setting that was changed stands
+// out from the defaults.
+func videoSheetRowDefaultValue(id videoSheetRowID) (string, bool) {
+	switch id {
+	case vsRowSubtitles:
+		return "Off", true
+	case vsRowFullscreen:
+		return "Off", true
+	case vsRowSpeed:
+		return "1×", true
+	case vsRowQuality:
+		return "Auto", true
+	case vsRowPicture:
+		return "Fit", true
+	case vsRowRepeat:
+		return "Off", true
+	case vsRowSponsor:
+		return "On", true
+	case vsRowContinue:
+		return "Not in list", true
+	}
+	return "", false
+}
+
+// videoSheetRowIsSet reports a row whose value differs from its default.
+func videoSheetRowIsSet(id videoSheetRowID, value string) bool {
+	def, ok := videoSheetRowDefaultValue(id)
+	return ok && value != "" && value != def
+}
+
+// videoSheetStatusLine is the quiet line under the sheet's rows: what the
+// selected row does, or the subtitle source when that row says nothing of its
+// own. One function, so the line can never disagree with the row above it.
+func videoSheetStatusLine(ids []videoSheetRowID, item int) string {
+	if videoSettingsPage == videoSheetSave {
+		return "Saved videos and tracks are in Media → Downloads"
+	}
+	if item < 0 || item >= len(ids) {
+		return subtitleStatusLine()
+	}
+	switch ids[item] {
+	case vsRowSponsor:
+		return "SponsorBlock is the crowd's list of sponsor, intro and outro segments"
+	case vsRowRepeat:
+		return "Repeat plays this video again from the beginning when it ends"
+	case vsRowPicture:
+		return videoPictureSummary()
+	case vsRowContinue:
+		return videoContinueRowSummary(recentResumePositionFor(videoCurrentPageURL()))
+	}
+	return subtitleStatusLine()
 }
 
 // videoSaveRowValue is a stream download row's value: what pressing it would
@@ -356,6 +431,36 @@ func videoSettingsActivate(idx int) {
 		cyclePlaybackSpeed()
 	case vsRowQuality:
 		cycleVideoQuality(appConfig)
+	case vsRowPicture:
+		videoPictureToggle()
+	case vsRowRepeat:
+		next := videoRepeatOne
+		if videoRepeatModeNow() == videoRepeatOne {
+			next = videoRepeatOff
+		}
+		videoRepeatSet(next)
+		if next == videoRepeatOne {
+			ShowToast("This video repeats when it ends", ToastKindInfo)
+			return
+		}
+		ShowToast("Repeat off", ToastKindInfo)
+	case vsRowContinue:
+		if videoClearContinueWatching() {
+			ShowToast("Removed from Continue watching", ToastKindSuccess)
+			return
+		}
+		ShowToast("This video is not in Continue watching", ToastKindInfo)
+	case vsRowSponsor:
+		on := !videoSponsorEnabled()
+		videoSponsorSetEnabled(on)
+		if on {
+			// A page that was never asked (the switch was off, or nothing an
+			// earlier play asked for is left) asks again now.
+			videoSponsorForgetPage(videoCurrentPageURL())
+			ShowToast("Sponsor segments are skipped (SponsorBlock)", ToastKindInfo)
+			return
+		}
+		ShowToast("Sponsor skipping off", ToastKindInfo)
 	case vsRowUpNext:
 		// The queue outlives the results screen it was filled from, so this is
 		// the one place it can be emptied once those rows are gone.

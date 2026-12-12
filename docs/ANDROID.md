@@ -621,7 +621,10 @@ profile runtime](GAME_PROFILES.md) is the hub's side of exactly this path:
   standard layout. In **Your APKs → game → Controls**, Automatic picks the
   Penguin Dash preset or standard Android gamepad input; Keyboard converts
   the D-pad and left stick to arrow keys, A to Enter, B to Back and X to Space
-  for native games with keyboard-only controls. A profile may also set
+  for native games with keyboard-only controls. A pad's B is Back for a Java
+  app in every map: the runtime turns `KEYCODE_BUTTON_B` into the Back key, so
+  it runs the activity's own `onBackPressed` (round twenty-nine). A profile may
+  also set
   `ANDROIDPAK_GAMEPAD_MAP` to `native`, `keyboard` or `penguin-dash`.
   See [player/androidrt/README.md](../player/androidrt/README.md).
 
@@ -4405,6 +4408,457 @@ round), with the Meritous APK the one absent optional fixture.
   the ProgressBar path, not a redraw of star icons.
 * Not measured: a real device, a real GPU renderer, and any visual inspection of
   the frames (the frames are checked as colour counts, not by eye).
+
+## Round twenty-five: three defects the compiler named, and the crash behind one of them (2026-12-11)
+
+Mission: "improve JukaHub Android engine". This round started from the host
+suite's own compiler output (`-Wall -Wextra`) instead of an app's log, and every
+warning that turned out to be a real defect was closed with a check that fails
+without the fix.
+
+| What the compiler said | What it was | Where it is fixed |
+|---|---|---|
+| `jnibase.c:7995`: `dangling pointer 's' to 'buf' may be used` | `Resources.getString(int)` built the fallback name of an id nothing declares in a `char buf[64]` that ended with its `if` block, then gave that pointer to `apak_jniNewString` after the block had ended — a stack use after scope, so the id answered whatever the stack held by then | `src/jnibase.c` `res_getString`: the fallback buffer lives in the function's own frame |
+| `jnibase.c:6653`: `format '%s' expects a matching 'char *' argument` | the permission answer — the line the README documents as naming the permission — passed no argument to its own `%s`, so it named whatever the register held: `checkSelfPermission(checkSelfPermission android.permission.CAMERA) -> DENIED …` | the permission's own name is the argument |
+| `apak_jniClassName(c->self)` from an `ApakJObject *` (`jnibase.c:15538`, `15591`, `28958`) | `Class.getDeclaredMethod(String, Class[])` read **every** element of the parameter array as a class record, so an element that was not a class object was read through the wrong layout; and an array that is not an array of references had its integers read as object pointers | the element goes through `apak_jniAsClass`, which answers NULL for anything that is not a class object; an array of non-references is answered as no parameters; the two `c->self` sites cast the Class object the static method runs on |
+
+Measured, not assumed: with the committed `jnibase.c` the same test ends with
+**exit 139 (SIGSEGV)** at the Class[] element that is not a class, and its
+permission line reads
+`checkSelfPermission(checkSelfPermission android.permission.CAMERA) -> DENIED`;
+an ASan build (`-fsanitize=address -fsanitize-address-use-after-scope`) reports
+`stack-use-after-scope … in strlen` for the resource fallback. With this round's
+code the same three runs pass, the permission line names
+`android.permission.CAMERA`, and no report of that kind appears — the only ASan
+exit left is the runtime's usual LeakSanitizer summary for the objects that live
+for the whole run.
+
+What the suite pins (`tests/smoke/jniservices_test.c` section 13b, asserted in
+`tests/smoke/run-smoke.sh` section 0):
+
+* `Resources.getString` of an id the runtime never saw answers
+  `resource_700001`, and the next call answers the same name — the second call
+  reads the entry the first one filled, which is where a name taken from a gone
+  buffer differs.
+* `Class.getDeclaredMethod("setVisibility", new Class[]{View.class})` answers a
+  `Method` whose `getName()` is `setVisibility`, and a parameter array holding an
+  object that is not a class is skipped instead of read through a class pointer.
+* The permission log line names the permission it was asked about.
+
+The suite is `945 passed, 0 failed, 0 skipped` (939 before this round), run in
+WSL Ubuntu 24.04 on this host, with the Meritous APK the one absent optional
+fixture.
+
+**Remaining risk, written down rather than hidden:**
+
+* The rest of what `-Wall -Wextra` prints is unchanged: unused static helpers, a
+  `%s` that may truncate into its own message buffer, and `if (a) b; if (c) d;`
+  pairs the compiler calls misleadingly indented. None of them was shown to
+  change a launch's behaviour, and none is claimed fixed here.
+* No handheld run: all three answers were measured on the host loader.
+* The fallback name for an id nothing declares is still invented by the runtime
+  (`resource_<id>`); the fix is that it is now a stable copy of that name, not
+  that Android would answer the same text.
+
+## Round twenty-six: the rest of the compiler's diagnostics, down to none (2026-12-11)
+
+Mission: "improve JukaHub Android engine". Round twenty-five closed the three
+defects a first look at `-Wall -Wextra` found and left the other 84 diagnostics
+unread. This round read all of them, separated the real defects from the noise,
+and ended with no diagnostic at all from the runtime sources the host suite
+compiles.
+
+The compiler, with the suite's own flags (`-Wall -Wextra
+-Wno-unused-parameter -std=gnu11 -O1 -pthread`), said 87; it now says 0.
+
+| What the compiler said | What it was | Where it is fixed |
+|---|---|---|
+| `jnibase.c`: `'len' may be used uninitialized` in `fis_read_bytes` and `isr_read_chars` | `read(byte[], off, len)` and `read(char[], off, len)` declared `len` but set it only on the one-argument shape, so the three-argument call asked `fread()` for whatever the stack held, or threw out of the bounds test | `src/jnibase.c`: the length comes from `c->args[2].i` when the call has three arguments |
+| `runner.c`: five implicit declarations of `pthread_mutex_init`, `pthread_mutex_lock`, `pthread_mutex_unlock`, `pthread_create`, `pthread_join` | the loader called them without `<pthread.h>`, so each call was compiled against an invented `int` return and `int` arguments while the real ones take pointers | `src/runner.c`: `<pthread.h>` is included |
+| `jnibase.c`: `'t' is used uninitialized`, in `DEEPSTR len=%d t=%c` | a leftover debug print in `arr_deepToString` named a `char` that was never set, so the log line held stack garbage | the print is gone (the function does the same work) |
+| `jnibase.c`: `(int)ARG(0)` at seven dialog `*Res` setters | the int member of the argument union was read where the call passes a `String` object, so the resource id came from an object pointer's low half | `c->args[0].i`, which is the id the runtime passes |
+| `jnibase.c`: `apak_jniClassName(c->self)`, and a non-const `DlgState *` | the class-name helper was given an object, not the class it belongs to; one dialog helper took a mutable state it never writes | the class of `c->self`, and a `const DlgState *` |
+| `jnibase.c`: the message built by `dlg_show` and `dlg_builderShow` | both built a `char msg[512]` and then never read it | the text is built once, where it is stored |
+
+Measured, not assumed: `tests/smoke/jniservices_test.c` section 13g now reads a
+four-byte file through `read(byte[], 2, 3)` into a six-byte array and checks the
+answer (3), the four bytes it wrote (`abc` at 2..4), the two it left alone, and
+that the next single-byte read is `d`. Built against a copy of `jnibase.c` with
+the length line put back to `int32_t len;`, the same test prints
+`FAIL: FileInputStream.read(byte[], off, len) reads only that window and leaves the rest`
+and exits 1; against this round's source it passes.
+
+What was left as it was, and why:
+
+* **Misleading indentation** (10 lines, `if (a) x; if (b) y;` on one line): each
+  was already two independent statements; the lines are split, nothing else
+  changes.
+* **Pointer to int** (7 casts): the values are Java object ids kept in an
+  `int32_t`, not host addresses; the cast is explicit now, so a build where a
+  pointer does not fit is not silently truncated.
+* **`-Waddress`** (2): the tests read the address of an array member of a
+  non-null struct, so they were always true; the test is removed and the guarded
+  code is the one path left.
+* **`-Wcast-function-type`** (1): the old `signal()` handler is installed through
+  a union, which is the layout it had. A cast would hide the same thing.
+* **`-Wrestrict`** (2, webview history `GoBack`/`GoForward`): the two objects are
+  distinct, but the compiler could not see it; a local copy breaks the alias it
+  feared and keeps the same result.
+* **`-Wformat-truncation`** (22): each site now states its bound (`%.*s` or a
+  precision), or has a buffer that holds the whole message. The loader no longer
+  writes a truncated directory path: it skips an entry that does not fit, the
+  same rule the file entries already followed. `bionicld.c` falls back to
+  `o->name[0]` when a soname is empty and bounds the host name it prints.
+
+Dead code, removed only after a check: 21 `IMPL(...)` bodies, six unused class
+tables and the two variables `g_bitmap` and `g_supportActionBar` were named by no
+class table. A script confirmed that each name appeared exactly once, at its own
+definition, before the lines were removed. The bodies were earlier copies of
+members the tables answer from elsewhere — `Class.newInstance` comes from
+`class_newInstanceLate`, for example — so no member and no JNI signature changes.
+The public JNI surface is the same as before the round.
+
+The suite is `946 passed, 0 failed, 0 skipped` (945 before this round; section
+13g gained one check), run in WSL Ubuntu 24.04 on this host, with the Meritous
+APK the one absent optional fixture.
+
+**Remaining risk, written down rather than hidden:**
+
+* No handheld run: every answer was measured on the host loader, not on a
+  device.
+* `-Wall -Wextra` was run with the host gcc on the sources the suite compiles,
+  not with the NDK toolchain, and the final APK link was not built.
+* The removed bodies were unreachable in the committed source, but several of
+  them name capabilities the runtime still does not offer through any table
+  (SQLite's `open`, for one). This round deletes the dead body; it does not add
+  the member.
+
+## Round twenty-seven: the native target through the NDK's own clang, and a clean full build (2026-12-11)
+
+Mission: "improve JukaHub Android engine" — make the engine build, link and
+package through its real Android toolchain, not only the host gcc.
+
+**There is no Android packaging to build, and none was invented.** AndroidRT is
+a glibc aarch64 program: `build-tsp.sh` links the runner and its probes with a
+Linux cross compiler, and the release ships that folder in the TrimUI archive.
+It loads *bionic-linked* games, it is not itself an Android library, and the
+repository has no Gradle project, no CMake Android target and no manifest except
+the smoke suite's test fixture. An APK would therefore be a new app the product
+does not have, so this round did not fabricate one.
+
+What *was* built instead is the closest equivalent the mission names — the real
+Android toolchain, at both ends:
+
+1. **The project's own build, from a clean output directory.**
+   `CROSS=aarch64-linux-gnu- ./build-tsp.sh` builds `loader`, `surface-probe` and
+   `vulkan-probe`, passes the TLS check (`apak_tls at offset 0`), exits 0 and
+   prints **no diagnostic** (it was four before this round).
+2. **The native target with the NDK's real clang and sysroot.** NDK r27c's
+   clang 18, `--target=aarch64-linux-android28` (the Smart Pro's API level) and
+   the NDK sysroot compile all 45 C sources and `bionicjmp.S` with
+   `-O2 -Wall -Wextra`, and
+   the whole target links with the NDK's lld against bionic's stub libraries:
+   **0 warnings, 0 errors**, an ELF64 AArch64 executable of 2,321,408 bytes with
+   `NEEDED libdl.so, libm.so, libc.so`. The same check for
+   `x86_64-linux-android28` gives 0 diagnostics and a 2,322,984-byte x86-64
+   executable. New `ndk-check.sh` reproduces both and fails on any diagnostic;
+   it needs only `ANDROID_NDK_HOME`.
+
+What the Android toolchain found, and what was fixed at the source:
+
+| Diagnostic | What it was | Fix |
+|---|---|---|
+| `backtrace`, `backtrace_symbols_fd` undeclared | bionic's `<execinfo.h>` declares them only from API 33; the runtime targets API 28 | the `ANDROIDPAK_BACKTRACE` frame dump is compiled when the C library has it (glibc, or bionic API 33+) |
+| `__h_errno_location` undeclared | glibc's accessor for `h_errno`; bionic has none | the bionic build answers a thread-local cell, and a comment says why the shim table is never installed there |
+| `cookie_io_functions_t`, `fopencookie` undeclared | glibc's cookie streams; bionic has BSD `funopen` instead | the bionic build forwards to bionic's `funopen`; the four `fopencookie` callbacks are not compiled there |
+| `program_invocation_short_name` undeclared | glibc's program name | bionic answers the same question with `getprogname()` |
+| `__xpg_strerror_r` undefined at link | glibc's name for the XSI `strerror_r`; `_GNU_SOURCE` renames bionic's to `__gnu_strerror_r` (which returns `char *`) | the int-returning entry is bound by its own symbol name, `strerror_r` |
+| `apak_setjmp`, `apak_longjmp`, … undefined at link | `bionicjmp.S` was not in the check's source list, though `bionicpthread.c` names its six entry points | the check compiles the assembly file |
+| `jnibase.c:5232: writing 1 byte into a region of size 0` (cross build, `-O2`) | `javaParseDoubleText` tested `s` for NULL *after* two loops that read `s`; the guard could not do its job, and the compiler could not prove the length positive | the null and length tests come before the trims, and `len` is derived from the trimmed window |
+| `jnibase.c:2213/2215`, `jregex.c:119` truncation (cross build, `-O2`) | fixed 512-byte attribute text copied into a 256-byte buffer, and a 200-byte message into a 120-byte one | `%.*s` with the destination's own bound |
+
+The glibc build's behaviour is unchanged by the portability guards: the
+aarch64-linux-gnu preprocessor output contains none of the bionic-only names
+(`h_errno_cell`, `apak_xsi_strerror_r`) and still contains every glibc one
+(`__h_errno_location`, `fopencookie`, `cookie_io_functions_t`,
+`program_invocation_short_name`, `backtrace_symbols_fd`). The cross build is
+still 0 diagnostics.
+
+The smoke suite is unchanged and green: **946 passed, 0 failed, 0 skipped**
+(exit 0, the Meritous APK the one absent optional fixture), run in WSL Ubuntu
+24.04. Last round's 3-argument `FileInputStream.read(byte[], 2, 3)` check passes
+in that run, and the standalone replay still fails on a copy of `jnibase.c` with
+the length line put back to `int32_t len;` and passes on this source.
+
+**Remaining risk, written down rather than hidden:**
+
+* No APK and no Gradle: the repository has no Android application, so there is
+  no package to produce and none was invented. The artifact the project builds
+  is still the aarch64 glibc `loader`.
+* The NDK-linked executables were not run: they need Android's linker, and this
+  host has neither a device nor `qemu-aarch64`. Their compile and link are
+  proven, their runtime behaviour is not.
+* No handheld run of this build; every number above was measured on the host.
+
+## Round twenty-eight: the runtime as an Android shared library, audited (2026-12-11)
+
+Mission: "improve JukaHub Android engine" — finish the Android packaging proof.
+An APK ships native code in `jniLibs` as a shared object, and shared-mode
+linking is where PIC, visibility and unresolved symbols show up. Last round
+proved the program as an executable; this round proves the same sources as
+`libandroidrt.so` for both ABIs, with the NDK's own clang, sysroot and lld.
+
+`ndk-check.sh` now builds **two** targets from one PIC object set per ABI:
+
+* the executable `loader` (the target of last round's check), and
+* `libandroidrt.so`, linked with `-shared -Wl,-soname,libandroidrt.so
+  -Wl,--no-undefined`.
+
+A clean run (`OUT` empty, the script removes it first) reports, per ABI:
+`compile: 0 warning(s), 0 error(s); exe link: ok; so link: ok`, and exits 0.
+
+| ABI | artifact | ELF | size | soname | NEEDED | undefined | exports |
+|---|---|---|---|---|---|---|---|
+| aarch64 | `libandroidrt.so` | ELF64 DYN AArch64 | 2,323,784 B | `libandroidrt.so` | `libdl.so libm.so libc.so` | 290: 289 strong (`LIBC`, `LIBC_N`, `LIBC_P`), 1 weak | 403 |
+| x86_64 | `libandroidrt.so` | ELF64 DYN x86-64 | 2,325,472 B | `libandroidrt.so` | `libdl.so libm.so libc.so` | 288, all strong | 403 |
+
+The undefined-symbol audit is part of the script, and it fails the run when it
+is not satisfied:
+
+* `NEEDED` may name only the libraries an Android app process has: `libc.so`,
+  `libm.so`, `libdl.so`, `liblog.so`, `libandroid.so`, `libOpenSLES.so`,
+  `libEGL.so`, `libGLESv1_CM.so`, `libGLESv2.so`, `libvulkan.so`, `libaaudio.so`.
+* Every **strong** undefined symbol must be a versioned bionic symbol (`LIBC*`,
+  `LIBM*`, `LIBDL*`). A strong reference with no version at all fails the run.
+* Every **weak** undefined symbol must still be an export of bionic's libc, libm
+  or libdl at *some* API level, so a missing function cannot hide in that class.
+
+The one weak symbol is on aarch64: `memfd_create`. It is not called by the
+runtime's own code. It comes from the NDK's compiler runtime,
+`libclang_rt.builtins-aarch64-android.a(aarch64.c.o)`, which the link pulls for
+`__eqtf2`, `__lttf2`, `__unordtf2` (aarch64 `long double` compares) and the
+atomic helpers; that object carries a weak reference to libc's API-30
+`memfd_create`, which bionic's headers make weak exactly so an API-28 build can
+take it. A weak undefined symbol does not have to resolve at load, so it is 0
+there, and an app process on Android 11 or later supplies it. Nothing was
+stubbed, aliased or declared to remove it: the only ways to lose the reference
+would be to drop the compiler runtime or fake a definition, and both would be
+worse than the truth. The x86_64 link does not pull that object and has no weak
+symbol at all.
+
+Nothing else was added or changed for the shared link: same sources, same
+signatures, same 403 default-visibility exports (the Android ABI the games bind
+to, which the executable exports with `--export-dynamic`), and the glibc
+`loader` from `build-tsp.sh` is byte-for-byte the same program. The first run of
+the extended audit is what named the weak `memfd_create`; the script then grew
+the strong/weak split described above instead of a blanket exemption.
+
+The rest of the round's numbers:
+
+* The project's own host cross build, from a clean output directory:
+  `CROSS=aarch64-linux-gnu- ./build-tsp.sh` exits 0 with **0 diagnostics**,
+  builds `loader` (2,384,256 B) and both probes, and prints
+  `TLS: apak_tls at offset 0 of the TLS block`.
+* The smoke suite is `946 passed, 0 failed, 0 skipped` (exit 0, the Meritous APK
+  the one absent optional fixture). Last round's 3-argument
+  `FileInputStream.read(byte[], 2, 3)` check passes in that run, and the
+  standalone replay still fails on a copy of `jnibase.c` with the length line
+  put back to `int32_t len;` and passes on this source.
+
+**Remaining risk, written down rather than hidden:**
+
+* No APK is produced: the repository still has no Gradle project, no CMake
+  Android target and no application beyond the smoke suite's fixture, and none
+  was invented. The `.so` is what such a project would put in `jniLibs`; the
+  project itself is not there.
+* The shared objects were not loaded or run: that needs Android's linker and a
+  device or emulator, and this host has neither (no `qemu-aarch64`). Their
+  compile, link, ELF type, soname, `NEEDED` set and undefined surface are
+  verified; their runtime behaviour on Android is not.
+* The weak `memfd_create` reference resolves to 0 on API 28 by bionic's rules;
+  that resolution was read from the stubs, not exercised on a device.
+
+## Round twenty-nine: Back reaches the app's own code (2026-12-11)
+
+Mission: "improve Android engine". Round twenty-four closed the last member the
+Sudoku start-up asked for, and this round read the members around a key the
+runtime had never delivered: Android's Back.
+
+Six framework answers were wrong:
+
+| What the runtime did | What Android does |
+|---|---|
+| `KEYCODE_BACK` went to `onKeyDown` only | the window turns it into `Activity.onBackPressed()` |
+| `Activity.onBackPressed()` was a no-op | fragments and the app's own handler first, then `finish()` |
+| `Activity.isFinishing()` always answered false | it answers whether `finish()` has been asked for |
+| `Activity.isDestroyed()` always answered false | false while alive, true from `onDestroy` on |
+| a dialog on top ignored Back | Back dismisses a cancelable dialog |
+| a pad's B stayed `BUTTON_B`, which Back ignored | the pad's B is the same Back key |
+
+The docs already promised "Keyboard ... B to Back" (`docs/ANDROID.md`, the
+AndroidPak controls), and the real Sudoku APK's own DEX carries `onBackPressed`
+and `isFinishing`; with the old runtime both mapped to nothing, so a Java app
+could only be left with JukaHub's own Select + L2 chord.
+
+`player/androidrt/src/jnibase.c` now routes the key the way the window does.
+A shown dialog is its own focused window and sees Back before anything behind
+it: its `onBackPressed()` cancels a cancelable dialog — `cancel()` runs the
+app's `OnCancelListener` first, then the dismissal runs its `OnDismissListener`
+— and a dialog that called `setCancelable(false)` keeps the key and stays up.
+Otherwise the app's own `dispatchKeyEvent` gets it first (androidx's
+`ComponentActivity` routes Back from there), the content view and the app's
+`onKeyDown` get their chance, and then `Activity.onBackPressed()` is called on
+the running activity. An activity that overrides it runs its own code; one that
+calls `super` — or does not override it at all — reaches the framework default,
+which finishes the screen. The key is one press: the DOWN acts and the UP is
+consumed with it, because the first version ran the whole chain on each half
+and the real title finished twice. `Activity.isFinishing()` answers
+`apak_jniFinished()`, so a double-Back guard or a save reads the truth.
+
+**The pad's B.** A controller's B is the Back a player actually has. The
+native gamepad map sends it as `KEYCODE_BUTTON_B` (the keyboard map and the
+Penguin preset already send `KEYCODE_BACK`), and Android's Back chain is keyed
+on `KEYCODE_BACK`, so the window turns a gamepad's B into that key before the
+app sees it. From there nothing differs from a Back press: the app's own
+`dispatchKeyEvent`/`onBackPressed`/androidx chain runs, a dialog on top takes
+the key first, and one press is one action (the DOWN acts, the UP is consumed).
+
+**A destroyed screen says so.** `Activity.isDestroyed()` answered false for the
+whole run. Android's `performDestroy()` sets the flag before it calls
+`onDestroy`, so the Java teardown now does the same and clears it when the next
+screen starts: false while the screen is alive, true inside `onDestroy` and
+after it.
+
+Measured on `org.secuso.privacyfriendlysudoku_101.apk` with the app driven to
+its game screen and `ANDROIDPAK_JAVA_SECONDS=0` (no bound), a Back press at
+14 s ends the run by itself, and the log is the chain, not a shortcut:
+
+```text
+[androidrt] input: pressing Back (KEYCODE_BACK) at 14004 ms
+[androidrt] input: Back reaches Activity.onBackPressed()
+[androidrt][dexvm] call org/secuso/privacyfriendlysudoku/ui/GameActivity.onBackPressed()V (from androidx/core/app/ComponentActivity.superDispatchKeyEvent)
+[androidrt][dexvm] call androidx/activity/ComponentActivity.onBackPressed()V (from org/secuso/privacyfriendlysudoku/ui/GameActivity.onBackPressed)
+[androidrt][dexvm] call androidx/activity/OnBackPressedDispatcher.onBackPressed()V (from androidx/activity/ComponentActivity.onBackPressed)
+[androidrt][jni] Activity.onBackPressed(): the framework default, so the screen finishes
+[androidrt][jni] Activity.finish() called by the game
+[androidrt] lifecycle: done, exit status 0
+```
+
+After it, the app's own teardown runs (`GameActivity.onPause`, `onStop`,
+`onDestroy`, each from the class that declares it), and the `onDestroy` line is
+one of the check's expectations. The dialog case was measured the same way:
+with the app's hint confirmation up, the log reads
+`input: Back dismissed the dialog window` / `lifecycle: the dialog window was
+dismissed`, the game screen keeps running to its bound, and
+`Back reaches Activity.onBackPressed()` is absent — the dialog took the key.
+The pad's B was measured the same way, with no seconds bound and a
+`KEYCODE_BUTTON_B` event from a gamepad source: `input: the pad's B is
+Android's Back (KEYCODE_BUTTON_B -> KEYCODE_BACK)`, one `Back reaches`, the
+same `GameActivity.onBackPressed` → androidx dispatcher → framework finish
+chain, `GameActivity.onDestroy`, `lifecycle: done, exit status 0`. That event
+is what the native map emits for a pad's B, which `fake_gamepadmap.c` pins.
+Every Java run also logs the teardown's own answers:
+`Activity.isDestroyed() answers false before onDestroy` / `answers true after
+onDestroy`, each read back through the runtime's method.
+The cancelable rule is also pinned without an app: `jniservices_test.c` builds
+a real `AlertDialog` through the JNI table, and its checks show a
+`setCancelable(false)` dialog staying up on Back (`input: Back: the dialog is
+not cancelable, so it stays`) and a cancelable one dismissing.
+
+New scripted input for the device-shaped path: `ANDROIDPAK_KEY_BACK_MS=<ms>`
+injects Android's `KEYCODE_BACK` Down and Up through the same `AInputQueue` a
+controller feeds, which is how the checks above press it;
+`ANDROIDPAK_KEY_PAD_B_MS=<ms>` does the same with a gamepad's
+`KEYCODE_BUTTON_B`.
+
+`tests/smoke/run-smoke.sh` section 4i pins the measured chain: the game screen
+is up, the press is injected, Back reaches `onBackPressed`, the app's own
+`GameActivity.onBackPressed` and androidx's `OnBackPressedDispatcher` run, the
+framework default finishes, the activity is destroyed, the run ends by itself
+with exit 0, and the "Back reaches" line appears exactly once for one press.
+The section then does the same from a pad's B, pins `isDestroyed()`'s
+false→true transition at the teardown, and presses the pad's B while the app's
+hint dialog is up: the dialog is dismissed, the activity's handler never runs,
+and the run reaches its bound. All 29 checks of the section pass in the suite
+run, and so do the services pack's dialog checks that pin the cancelable rule.
+
+That run is `977 passed, 0 failed, 0 skipped` (946 before this round: section
+4i's 29 checks and the services pack's 2 dialog checks are new). One earlier run
+of the final tests failed section 4h because its scripted 新しいゲーム tap at 8 s
+landed on the app's "generating a level in the background" toast; the taps now
+start at 12 s, the timing the dialog run already used, and the next run was
+green. An earlier run before the dialog work, under heavier host load, had
+section 4g's pre-existing reference check fail on its 5× ratio: its 30 s Sudoku
+turn drew 570 frames and released 2,280,684 references with a peak of 559,887
+(4.07×), where the same launch alone on the idle host drew 959 frames, peaked
+at 17,376 and released 1,646,232 (95×). The final run passed that check;
+nothing in this round changes reference handling, and its threshold was left as
+it was rather than lowered to make a run green.
+
+**Remaining risk, written down rather than hidden:**
+
+* No handheld run: the chain was measured on the host loader, with the same
+  `KEYCODE_BUTTON_B` event the native gamepad map emits for a pad's B.
+* B is Back for a Java app in every gamepad map, so an app that wants a pad's B
+  as a face button does not get it. That is the documented "B to Back"
+  contract for the Java tier; the native tier keeps its own map.
+* Android 13's `OnBackInvokedDispatcher` is still a phantom class: an app that
+  registers its back handler only through Android 13's predictive-back API and
+  none through `OnBackPressedDispatcher` would not be reached. Every app
+  measured so far registers through androidx, which is why the chain above
+  works.
+* The runner exits as soon as the teardown ends, so `isDestroyed()` is seen
+true at `onDestroy` and just after it; Android keeps the same answer while a
+  destroyed activity object stays alive, which this runtime does not do.
+
+## Round thirty: a dialog's own listeners run (2026-12-12)
+
+Mission: "improve Android engine". Round twenty-nine gave the dialog window its
+Back key; this round gives the dialog its callbacks.
+
+Two parts were missing or false:
+
+| What the runtime did | What Android does |
+|---|---|
+| `Dialog.setOnShowListener` was a no-op | `onShow` runs once the window is up |
+| `AlertDialog.Builder.setOnCancelListener` / `setOnDismissListener` did not exist | each returns the builder, and `create()` hands the listener to the dialog |
+| `setPositiveButton("OK", listener)` kept the label and dropped the listener | the button runs the listener's `onClick` |
+
+`player/androidrt/src/jnibase.c` now keeps the show listener with the cancel
+and dismiss ones and fires it once the dialog window is up — from
+`Dialog.show()` and from `AlertDialog.Builder.show()` as well. The builder's
+cancel and dismiss setters store their listeners and `create()` copies them
+into the dialog it builds, with a reference of their own that is released with
+the dialog. Android's Builder has no OnShow setter, so OnShow remains the
+dialog's own; the runtime does not invent one.
+
+Measured on the compiled app the suite builds from
+`tests/smoke/javac/app/MainActivity.java`, run by `javac_app_test.c`: it builds
+an `AlertDialog.Builder`, sets OnCancel and OnDismiss on it, sets OnShow on the
+dialog `create()` returned, shows it, and its OnShow calls `cancel()`. The log
+reads `a dialog window was shown and is drawn over the activity (Engine
+dialog)`, then `the dialog window was dismissed`, and the app's own counters
+come back `dlgShow = 1`, `dlgCancel = 1`, `dlgDismiss = 1`, `dlgOrder = 123` —
+show, then cancel, then dismiss, each callback exactly once. The same app then
+opens a second dialog whose positive button is labelled with a string —
+`setPositiveButton("OK", listener)`, the most common wiring there is — and a
+real touch on the button the runtime laid out runs the app's `onClick`
+(`dlgButton = 1`). That form used to drop the listener, and the resource-id
+form stored it without a reference; both keep it now, in the same one-reference
+rule the other listeners follow. `tests/smoke/run-smoke.sh` pins all five with
+the compiled-app section's asserts. A second `show()` on a dialog that is
+already up no longer runs `onShow` again, as Android returns early too. The real
+Sudoku APK's hint dialog still opens, answers its confirm button and dismisses,
+so the listener wiring did not disturb it.
+
+The full suite is `982 passed, 0 failed, 0 skipped`.
+
+**Remaining risk, written down rather than hidden:**
+
+* An OnShow listener set while the dialog is already up does not run, as on
+  Android; the callback belongs to the show that follows it.
+* A dialog whose window could not be built (no decor, no framebuffer) does not
+  run OnShow: there is no shown window to tell the app about.
 
 ## Related
 

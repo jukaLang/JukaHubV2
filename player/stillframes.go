@@ -28,6 +28,11 @@ package main
 // music playing, a screen shared over VNC or the companion, an open panel,
 // sheet or keyboard, the first-run tour, and the start-up's own work.
 //
+// The JukaLinux desktop left alone is still in the same way, over whatever
+// screen JukaHub is on: it covers that screen, so what the panel holds is the
+// desktop's own picture, and jlxQuiet (jukalinux_session.go) says when nothing
+// on it moves by itself.
+//
 // Settings → Power & battery → "Still frames" (stillFramesKey, on by default)
 // and JUKAHUB_STILL_FRAMES=0 turn it off. powercheck.go measures what it saves.
 //
@@ -192,7 +197,12 @@ func stillFrameGate(config *Config, ready bool) bool {
 
 // stillQuiet reports Home left alone with nothing on it moving. Main thread.
 func stillQuiet(config *Config, now time.Time) bool {
-	if config == nil || currentSceneIndex < 0 || currentSceneIndex != homeSceneIndex(config) {
+	if config == nil || currentSceneIndex < 0 {
+		return false
+	}
+	// Home, or the JukaLinux desktop over any screen: the desktop covers the
+	// screen under it, so that screen does not have to be Home.
+	if currentSceneIndex != homeSceneIndex(config) && !(jlx.active && !jlxStoodDown()) {
 		return false
 	}
 	sig := stillSignature{scene: currentSceneIndex, tab: homeTabs.cur, minute: now.Minute(), phase: transitionPhase}
@@ -211,9 +221,10 @@ func stillQuiet(config *Config, now time.Time) bool {
 		return false
 	case onboarding.active, tbxSheet.open, virtualKeyboardActive, recoveryCard.open:
 		return false
-	case jlx.active:
-		// The JukaLinux desktop is over Home: its windows, its clock and a
-		// terminal's output are not Home's still picture (jukalinux.go).
+	case jlx.active && !jlxQuiet(now):
+		// The JukaLinux desktop has something that moves by itself: a command
+		// printing, a notice, a drag, JukaHub live in its window
+		// (jukalinux_session.go). Left alone it is as still as Home.
 		return false
 	case quickMusicPlaying(), castIsEnabled(), vncSrv.Running():
 		return false
@@ -238,8 +249,10 @@ func stillWakeNow() bool {
 			return true
 		}
 	}
-	if !P().IsHandheld() && sdl.HasEvent(sdl.MOUSEMOTION) {
-		return true // a pointer over a desktop window: hover states
+	if (!P().IsHandheld() || jlx.active) && sdl.HasEvent(sdl.MOUSEMOTION) {
+		// A pointer over a desktop window: hover states. And a mouse on a
+		// handheld while the JukaLinux desktop is up, which follows it.
+		return true
 	}
 	if stillStickPushed() {
 		return true

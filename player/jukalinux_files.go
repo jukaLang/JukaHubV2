@@ -7,6 +7,10 @@ package main
 // JukaHub's own Files, which has the confirmations and the undo for them.
 // Every Files window and every editor is its own window, so two folders, or
 // a folder and the file being edited, sit side by side.
+//
+// What an editor holds that is not saved yet is kept as a draft beside the
+// session (jukalinux_session.go): a flat battery loses a couple of seconds of
+// typing, not the document.
 
 import (
 	"bytes"
@@ -252,6 +256,10 @@ func jlxFilesKey(w *jlxWindow, e *sdl.KeyboardEvent, config *Config) bool {
 		return jlxListStep(w, -1)
 	case sdl.K_DOWN:
 		return jlxListStep(w, 1)
+	case sdl.K_PAGEUP:
+		return jlxListPage(w, -1)
+	case sdl.K_PAGEDOWN:
+		return jlxListPage(w, 1)
 	case sdl.K_BACKSPACE:
 		jlxFilesUp(w)
 		return true
@@ -282,65 +290,81 @@ func jlxTailRaw(config *Config, font, text string, maxW int32) string {
 }
 
 func jlxDrawFiles(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, body sdl.Rect) {
+	m := jlxM()
 	f := w.files
-	// Toolbar.
-	bx := body.X + 12
-	button := func(name, label string, width int32, act func(*Config)) {
-		jlxWinButton(r, config, L, jlxWinID(w, name), sdl.Rect{X: bx, Y: body.Y + 8, W: width, H: 30}, label, false, act)
-		bx += width + 6
+	// Toolbar. Its buttons are as wide as their words, and take a second row
+	// when the window is too narrow for one.
+	bx, by := body.X+m.pad, body.Y+m.pad
+	button := func(name, label string, act func(*Config)) {
+		width := jlxWinButtonW(config, label)
+		if bx+width > body.X+body.W-m.pad && bx > body.X+m.pad {
+			bx = body.X + m.pad
+			by += m.btnH + m.gap
+		}
+		jlxWinButton(r, config, L, jlxWinID(w, name), sdl.Rect{X: bx, Y: by, W: width, H: m.btnH}, label, false, act)
+		bx += width + m.gap
 	}
-	button("up", "Up", 52, func(*Config) { jlxFilesUp(w) })
-	button("home", "Home", 64, func(*Config) { jlxFilesGo(w, jlxUserHome(jlx.paths, jlxCurrentID())) })
-	button("root", "Device", 74, func(*Config) { jlxFilesGo(w, jlxFilesRoot(f.dir)) })
-	button("term", "Terminal here", 122, func(c *Config) { jlxOpenTerminal(c, f.dir) })
-	button("new", "New file", 86, func(c *Config) { jlxOpenEditorIn(c, f.dir) })
+	button("up", "Up", func(*Config) { jlxFilesUp(w) })
+	button("home", "Home", func(*Config) { jlxFilesGo(w, jlxUserHome(jlx.paths, jlxCurrentID())) })
+	button("root", "Device", func(*Config) { jlxFilesGo(w, jlxFilesRoot(f.dir)) })
+	button("term", "Terminal here", func(c *Config) { jlxOpenTerminal(c, f.dir) })
+	button("new", "New file", func(c *Config) { jlxOpenEditorIn(c, f.dir) })
 
 	// Where we are.
-	bar := sdl.Rect{X: body.X + 12, Y: body.Y + 44, W: body.W - 24, H: 26}
-	jlxPanel(r, bar, 7, L.surface2, sdl.Color{})
+	lhCap := m.lineH[jlxRoleCaption]
+	bar := sdl.Rect{X: body.X + m.pad, Y: by + m.btnH + m.gap, W: body.W - 2*m.pad, H: lhCap + m.pad}
+	jlxPanel(r, bar, jlxS(7), L.surface2, sdl.Color{})
 	where := f.dir
 	if f.more {
 		// A cut list says so: a missing file must not look deleted.
-		where += "   (the first " + strconv.Itoa(jlxFilesMaxEntries) + " entries)"
+		where += "   (" + uiT("the first") + " " + strconv.Itoa(jlxFilesMaxEntries) + ")"
 	}
-	jlxTextRaw(r, config, "caption", jlxTailRaw(config, "caption", where, bar.W-20), L.muted, bar.X+10, bar.Y+(bar.H-jlxLineH(config, "caption"))/2)
+	jlxTextRaw(r, config, "caption", jlxTailRaw(config, "caption", where, bar.W-2*m.pad), L.muted, bar.X+m.pad, jlxMidY(bar.Y, bar.H, "caption"))
 
-	list := sdl.Rect{X: body.X + 12, Y: body.Y + 76, W: body.W - 24, H: body.H - 84}
+	top := bar.Y + bar.H + m.gap
+	list := sdl.Rect{X: body.X + m.pad, Y: top, W: body.W - 2*m.pad, H: body.Y + body.H - m.pad - top}
 	if f.err != "" || len(f.entries) == 0 {
 		w.rows = 0
-		msg := "This folder is empty."
 		if f.err != "" {
-			msg = f.err
+			jlxTextRaw(r, config, "label", jlxTruncateRaw(config, "label", f.err, list.W-2*m.pad), L.muted, list.X+m.pad, list.Y+m.pad)
+		} else {
+			jlxText(r, config, "label", jlxTruncate(config, "label", "This folder is empty.", list.W-2*m.pad), L.muted, list.X+m.pad, list.Y+m.pad)
 		}
-		jlxTextRaw(r, config, "label", jlxTruncateRaw(config, "label", msg, list.W-16), L.muted, list.X+8, list.Y+10)
 		return
 	}
-	const rowH = 30
+	rowH := m.rowH
 	first, last := jlxListWindow(w, len(f.entries), int(list.H/rowH))
-	lineLabel := jlxLineH(config, "label")
-	lineCaption := jlxLineH(config, "caption")
+	folderWord := uiT("Folder")
 	for i := first; i < last; i++ {
 		entry := f.entries[i]
-		rect := sdl.Rect{X: list.X, Y: list.Y + int32(i-first)*rowH, W: list.W - 8, H: rowH - 2}
+		rect := sdl.Rect{X: list.X, Y: list.Y + int32(i-first)*rowH, W: list.W - m.pad, H: rowH - jlxS(2)}
 		id := jlxWinID(w, "row:"+strconv.Itoa(i))
 		if jlx.focusID == id {
-			jlxPanel(r, rect, 7, L.raised, L.accent)
+			jlxPanel(r, rect, jlxS(7), L.raised, L.accent)
 		}
 		ink := L.ink
 		if strings.HasPrefix(entry.name, ".") {
 			ink = L.muted
 		}
-		iconDraw(r, jlxFileIcon(entry), sdl.Rect{X: rect.X + 8, Y: rect.Y + (rect.H-18)/2, W: 18, H: 18}, ink)
-		detail := "Folder"
+		iconDraw(r, jlxFileIcon(entry), sdl.Rect{X: rect.X + m.pad, Y: rect.Y + (rect.H-m.icon)/2, W: m.icon, H: m.icon}, ink)
+		detail := folderWord
 		if !entry.dir {
 			detail = formatBytes(uint64(entry.size))
 		}
-		if !entry.mod.IsZero() {
-			detail += "  ·  " + entry.mod.Format("2 Jan 2006")
+		// The date goes first when the row is too narrow for both.
+		if !entry.mod.IsZero() && rect.W > jlxS(520) {
+			detail += "  ·  " + formatDate(config, entry.mod)
 		}
 		detailW := jlxTextWidthRaw(config, "caption", detail)
-		jlxTextRaw(r, config, "caption", detail, L.muted, rect.X+rect.W-10-detailW, rect.Y+(rect.H-lineCaption)/2)
-		jlxTextRaw(r, config, "label", jlxTruncateRaw(config, "label", entry.name, rect.W-56-detailW), ink, rect.X+34, rect.Y+(rect.H-lineLabel)/2)
+		nameX := rect.X + m.pad + m.icon + m.gap
+		// A name keeps at least half the row.
+		if detailW > (rect.W-(nameX-rect.X))/2 {
+			detail, detailW = "", 0
+		}
+		if detail != "" {
+			jlxTextRaw(r, config, "caption", detail, L.muted, rect.X+rect.W-m.pad-detailW, jlxMidY(rect.Y, rect.H, "caption"))
+		}
+		jlxTextRaw(r, config, "label", jlxTruncateRaw(config, "label", entry.name, rect.X+rect.W-2*m.pad-detailW-nameX), ink, nameX, jlxMidY(rect.Y, rect.H, "label"))
 		n := i
 		jlxAddHit(id, rect, true, func(c *Config) { jlxFilesOpenEntry(w, c, n) })
 	}
@@ -363,6 +387,25 @@ type jlxEdit struct {
 	shown int
 	dirty bool
 	crlf  bool
+	// The unsaved text on disk (jukalinux_session.go): draft is its file's
+	// name, drafted whether the draft holds the text as it is now, changed
+	// when the text last changed and since when it first changed after it was
+	// last safe (saved, or in its draft).
+	draft   string
+	drafted bool
+	changed time.Time
+	since   time.Time
+}
+
+// jlxEditTouch marks the text changed: unsaved, and newer than its draft.
+func jlxEditTouch(ed *jlxEdit) {
+	now := time.Now()
+	if !ed.dirty || ed.drafted {
+		ed.since = now
+	}
+	ed.dirty = true
+	ed.drafted = false
+	ed.changed = now
 }
 
 // jlxOpenEditor opens a file in the Text Editor, or an empty document when
@@ -392,13 +435,7 @@ func jlxOpenEditor(config *Config, path string) {
 			jlxNotice(filepath.Base(path)+" is not UTF-8 text; the Text Editor would damage it.", true)
 			return
 		}
-		text := string(data)
-		ed.crlf = strings.Contains(text, "\r\n")
-		text = strings.ReplaceAll(text, "\r\n", "\n")
-		ed.lines = ed.lines[:0]
-		for _, line := range strings.Split(text, "\n") {
-			ed.lines = append(ed.lines, []rune(line))
-		}
+		jlxEditSetText(ed, string(data))
 		ed.path = path
 		title = filepath.Base(path)
 	}
@@ -407,6 +444,20 @@ func jlxOpenEditor(config *Config, path string) {
 		return
 	}
 	w.edit = ed
+}
+
+// jlxEditSetText replaces the document with text, keeping its line ends'
+// kind for the next save.
+func jlxEditSetText(ed *jlxEdit, text string) {
+	ed.crlf = strings.Contains(text, "\r\n")
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	ed.lines = ed.lines[:0]
+	for _, line := range strings.Split(text, "\n") {
+		ed.lines = append(ed.lines, []rune(line))
+	}
+	if len(ed.lines) == 0 {
+		ed.lines = [][]rune{{}}
+	}
 }
 
 // jlxOpenEditorIn opens an empty document that will be saved into dir.
@@ -419,7 +470,7 @@ func jlxOpenEditorIn(config *Config, dir string) {
 	if w := jlxActiveWindow(); w != nil && w.kind == jlxWinEdit && w.edit != nil && w.edit.path == "" && dir != "" {
 		w.edit.path = jlxFreshNote(dir, "note")
 		w.title = filepath.Base(w.edit.path)
-		w.edit.dirty = true
+		jlxEditTouch(w.edit)
 	}
 }
 
@@ -462,9 +513,10 @@ func jlxEditText(ed *jlxEdit) []byte {
 	return []byte(strings.Join(parts, sep))
 }
 
-// jlxEditRescue keeps text nobody can be asked about: its window is being
-// closed because another user signed in. It goes to a file of its own in the
-// owner's Documents; the file it came from is left as it was.
+// jlxEditRescue keeps text nobody can be asked about and no draft holds: its
+// window is being closed because another user signed in and the draft could
+// not be written. It goes to a file of its own in the owner's Documents; the
+// file it came from is left as it was.
 func jlxEditRescue(w *jlxWindow, owner string) {
 	dir := filepath.Join(jlxUserHome(jlx.paths, owner), "Documents")
 	path := jlxFreshNote(dir, "unsaved")
@@ -508,6 +560,8 @@ func jlxEditSave(w *jlxWindow) {
 		return
 	}
 	ed.dirty = false
+	// The file has the text now: its draft has nothing left to keep.
+	jlxDraftDrop(ed)
 	jlxFilesRefresh(filepath.Dir(ed.path))
 	jlxNotice("Saved "+ed.path, false)
 	PlaySuccessSound()
@@ -559,7 +613,7 @@ func jlxEditInsert(w *jlxWindow, text string) {
 		ed.lines[ed.row] = line
 		ed.col++
 	}
-	ed.dirty = true
+	jlxEditTouch(ed)
 	jlxEditFollow(ed)
 }
 
@@ -575,7 +629,7 @@ func jlxEditNewline(w *jlxWindow) {
 	ed.lines[ed.row+1] = tail
 	ed.row++
 	ed.col = 0
-	ed.dirty = true
+	jlxEditTouch(ed)
 	jlxEditFollow(ed)
 }
 
@@ -597,7 +651,7 @@ func jlxEditBackspace(w *jlxWindow) {
 	default:
 		return
 	}
-	ed.dirty = true
+	jlxEditTouch(ed)
 	jlxEditFollow(ed)
 }
 
@@ -614,7 +668,7 @@ func jlxEditDelete(w *jlxWindow) {
 	default:
 		return
 	}
-	ed.dirty = true
+	jlxEditTouch(ed)
 }
 
 // jlxEditMove moves the caret by characters (dx) and lines (dy). Left at the
@@ -746,15 +800,27 @@ func jlxEditPad(w *jlxWindow, button uint8) bool {
 	return true
 }
 
+// jlxEditState is the status line's word for the document: saved, or changed
+// and whether the change is already in its draft.
+func jlxEditState(ed *jlxEdit) string {
+	switch {
+	case !ed.dirty:
+		return "saved"
+	case ed.drafted:
+		return "changed, draft kept"
+	}
+	return "changed"
+}
+
 func jlxDrawEdit(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, body sdl.Rect) {
+	m := jlxM()
 	ed := w.edit
 	jlxEditClamp(ed)
 	const font = "label"
-	lineH := jlxLineH(config, font) + 4
-	if lineH < 8 {
-		lineH = 8
-	}
-	const toolH, statusH, gutter = 44, 24, 48
+	lineH := m.lineH[jlxRoleLabel] + jlxS(4)
+	toolH := m.btnH + 2*m.pad
+	statusH := m.lineH[jlxRoleCaption] + m.pad
+	gutter := jlxTextWidthRaw(config, "caption", "9999") + m.pad
 	area := sdl.Rect{X: body.X, Y: body.Y + toolH, W: body.W, H: body.H - toolH - statusH}
 	if area.H < lineH {
 		area.H = lineH
@@ -764,7 +830,7 @@ func jlxDrawEdit(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, bo
 	_ = r.FillRect(&area)
 	if jlx.focusID == textID {
 		jlxSetColor(r, L.accent)
-		_ = r.FillRect(&sdl.Rect{X: area.X, Y: area.Y, W: 3, H: area.H})
+		_ = r.FillRect(&sdl.Rect{X: area.X, Y: area.Y, W: jlxS(3), H: area.H})
 	}
 	// The text is the first control the window adds, so it is where the
 	// D-pad starts.
@@ -784,28 +850,31 @@ func jlxDrawEdit(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, bo
 	if ed.top < 0 {
 		ed.top = 0
 	}
-	textX := area.X + gutter + 6
-	textW := area.W - gutter - 16
+	textX := area.X + gutter + m.gap
+	textW := area.W - gutter - 2*m.pad
+	margin := jlxS(60)
 	caretX := jlxTextWidthRaw(config, font, jlxEditExpand(ed.lines[ed.row][:ed.col]))
-	if caretX-ed.left > textW-12 {
-		ed.left = caretX - textW + 60
+	if caretX-ed.left > textW-m.pad {
+		ed.left = caretX - textW + margin
 	}
 	if caretX < ed.left {
-		ed.left = caretX - 60
+		ed.left = caretX - margin
 	}
 	if ed.left < 0 {
 		ed.left = 0
 	}
+	lhCap := m.lineH[jlxRoleCaption]
 	for i := 0; i < rows && ed.top+i < len(ed.lines); i++ {
-		y := area.Y + 3 + int32(i)*lineH
-		jlxRightText(r, config, "caption", strconv.Itoa(ed.top+i+1), L.muted, area.X+gutter-6, y+1)
+		y := area.Y + jlxS(3) + int32(i)*lineH
+		num := strconv.Itoa(ed.top + i + 1)
+		jlxTextRaw(r, config, "caption", num, L.muted, area.X+gutter-m.gap-jlxTextWidthRaw(config, "caption", num), y+(lineH-lhCap)/2)
 	}
 	column := sdl.Rect{X: textX, Y: area.Y, W: textW, H: area.H}
 	if clip, ok := column.Intersect(&body); ok {
 		_ = r.SetClipRect(&clip)
 		for i := 0; i < rows && ed.top+i < len(ed.lines); i++ {
 			n := ed.top + i
-			y := area.Y + 3 + int32(i)*lineH
+			y := area.Y + jlxS(3) + int32(i)*lineH
 			col := 0
 			if n == ed.row {
 				col = ed.col
@@ -816,7 +885,8 @@ func jlxDrawEdit(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, bo
 				x += jlxTextWidthRaw(config, font, jlxEditExpand(ed.lines[n][:from]))
 			}
 			jlxTextRaw(r, config, font, text, L.ink, x, y)
-			if n == ed.row && jlx.activeWin == w.id && time.Now().UnixMilli()/530%2 == 0 {
+			if n == ed.row && jlx.activeWin == w.id {
+				// A caret that stands still: see the terminal's.
 				jlxSetColor(r, L.accent)
 				_ = r.FillRect(&sdl.Rect{X: textX - ed.left + caretX, Y: y, W: 2, H: lineH - 2})
 			}
@@ -825,26 +895,30 @@ func jlxDrawEdit(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, bo
 	}
 
 	// Toolbar: Save, then the file's path.
-	jlxWinButton(r, config, L, jlxWinID(w, "save"), sdl.Rect{X: body.X + 12, Y: body.Y + 7, W: 76, H: 30}, "Save", ed.dirty, func(*Config) {
+	saveW := jlxWinButtonW(config, "Save")
+	jlxWinButton(r, config, L, jlxWinID(w, "save"), sdl.Rect{X: body.X + m.pad, Y: body.Y + m.pad, W: saveW, H: m.btnH}, "Save", ed.dirty, func(*Config) {
 		jlxEditSave(w)
 		jlx.focusID = textID
 	})
-	where := ed.path
-	if where == "" {
-		where = "Not saved yet. Save puts it in your Documents folder."
+	pathX := body.X + 2*m.pad + saveW
+	pathW := body.X + body.W - m.pad - pathX
+	if ed.path == "" {
+		jlxText(r, config, "caption", jlxTruncate(config, "caption", "Not saved yet. Save puts it in your Documents folder.", pathW), L.muted, pathX, jlxMidY(body.Y+m.pad, m.btnH, "caption"))
+	} else {
+		jlxTextRaw(r, config, "caption", jlxTailRaw(config, "caption", ed.path, pathW), L.muted, pathX, jlxMidY(body.Y+m.pad, m.btnH, "caption"))
 	}
-	jlxTextRaw(r, config, "caption", jlxTailRaw(config, "caption", where, body.W-116), L.muted, body.X+100, body.Y+7+(30-jlxLineH(config, "caption"))/2)
 
-	// Status line.
+	// Status line: where the caret is, and whether the text is safe. The
+	// save key is named only to someone who has that key.
 	status := sdl.Rect{X: body.X, Y: body.Y + body.H - statusH, W: body.W, H: statusH}
 	fill := L.surface
 	fill.A = 255
 	jlxSetColor(r, fill)
 	_ = r.FillRect(&status)
-	state := "saved"
-	if ed.dirty {
-		state = "changed"
+	line := uiT("Line") + " " + strconv.Itoa(ed.row+1) + ", " + uiT("column") + " " + strconv.Itoa(ed.col+1) +
+		"  ·  " + strconv.Itoa(len(ed.lines)) + " " + uiT("lines") + "  ·  " + uiT(jlxEditState(ed))
+	if hintsUseKeyboard() {
+		line += "  ·  " + jlxHintLine(FooterHint{"Ctrl+S", "Save"})
 	}
-	line := "Line " + strconv.Itoa(ed.row+1) + ", column " + strconv.Itoa(ed.col+1) + "  ·  " + strconv.Itoa(len(ed.lines)) + " lines  ·  " + state + "  ·  Ctrl+S saves"
-	jlxTextRaw(r, config, "caption", jlxTruncateRaw(config, "caption", line, status.W-24), L.muted, status.X+12, status.Y+(statusH-jlxLineH(config, "caption"))/2)
+	jlxTextRaw(r, config, "caption", jlxTruncateRaw(config, "caption", line, status.W-2*m.pad), L.muted, status.X+m.pad, jlxMidY(status.Y, status.H, "caption"))
 }

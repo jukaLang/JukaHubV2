@@ -174,6 +174,16 @@ int main(int argc, char **argv) {
     expectInt(ACT, "permGrant", 0);
     expectInt(ACT, "permCamera", -1);
 
+    /* 3c. The dialog listeners the app wired through AlertDialog.Builder: the
+     * builder's own OnShow/OnCancel/OnDismiss setters exist, create() hands
+     * them to the dialog, show() runs OnShow with the window up, and the
+     * app's cancel inside it runs OnCancel before OnDismiss. The order is
+     * 123, so a listener that never fires or fires out of order shows here. */
+    expectInt(ACT, "dlgShow", 1);
+    expectInt(ACT, "dlgCancel", 1);
+    expectInt(ACT, "dlgDismiss", 1);
+    expectInt(ACT, "dlgOrder", 123);
+
     apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_START);
     apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_RESUME);
     expectInt(ACT, "sequence", 3);
@@ -351,7 +361,19 @@ int main(int argc, char **argv) {
     check(text && strcmp(text, "clicked 1") == 0,
           "the click handler rewrote the XML TextView", label);
 
-    /* 6. A second frame: the inflated ViewGroup drew again through the XML's
+    /* 6. A string-labelled positive button keeps its listener: the app opens
+     * its dialog, a real touch lands on the button the runtime laid out at
+     * (w/8, h/6+h/2-48)-(w/8+120, h/6+h/2-8) — (40,272)-(160,312) on this
+     * 320x480 screen — and the app's own onClick runs for that press. */
+    memset(&ret, 0, sizeof ret);
+    check(apak_jniCallMethod(apak_jniMainEnv(), apak_jniActivity(), "openButtonDialog", "()V", NULL, &ret) == 0,
+          "the app opened the dialog with a string-labelled positive button", NULL);
+    android_inputInjectTouch(1, AMOTION_EVENT_ACTION_DOWN, 100.0f, 292.0f, 1);
+    android_inputInjectTouch(1, AMOTION_EVENT_ACTION_UP, 100.0f, 292.0f, 1);
+    androidrt_activity_pumpInput();
+    expectInt(ACT, "dlgButton", 1);
+
+    /* 7. A second frame: the inflated ViewGroup drew again through the XML's
      * custom View, so the counter is the frames, not a one-off. */
     androidrt_activity_drawFrame();
     expectInt("com.example.app.CounterView", "draws", 2);

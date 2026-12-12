@@ -477,6 +477,33 @@ own handler. Section 4h of the smoke suite pins the window, the app's own messag
 the confirm press, `onHintDialogPositiveClick` and the dismissal. **Not checked:
 no handheld run** — this was measured with the real APK on the host loader.
 
+**Back is Android's now.** A `KEYCODE_BACK` key reaches the activity the way
+the window delivers it: the app's own `dispatchKeyEvent` first, then
+`Activity.onBackPressed()`, whose default used to be a no-op and now finishes
+the screen; a dialog window on top takes Back first — a cancelable one is
+cancelled (the app's `OnCancelListener`/`OnDismissListener` run) and
+`setCancelable(false)` keeps it — and `isFinishing()` answers whether
+`finish()` was asked for. The real Sudoku APK's game screen
+runs its own `GameActivity.onBackPressed` → androidx's `OnBackPressedDispatcher`
+→ the framework default → a clean `onPause`/`onStop`/`onDestroy`, and with no
+seconds bound the run ends by itself at the press. The key is one press (the
+DOWN acts, the UP is consumed), `ANDROIDPAK_KEY_BACK_MS` injects it for a
+scripted run, `tests/smoke/run-smoke.sh` section 4i pins the chain, and the
+services pack's dialog checks pin the cancelable rule. A controller's B is Back
+in every map: the native map's `KEYCODE_BUTTON_B` becomes the Back key before
+the app sees it (`ANDROIDPAK_KEY_PAD_B_MS` injects it for a scripted run), and
+a dialog still takes the key first. `Activity.isDestroyed()` answers false
+while the screen is alive and true from `onDestroy` on, as Android does.
+Android 13's `OnBackInvokedDispatcher` is still a phantom, so an app that
+registers a back handler only through that API is not reached.
+
+**A dialog's listeners run.** `Dialog.setOnShowListener` fires once the window
+is up (from `Dialog.show()` and `AlertDialog.Builder.show()`), and
+`AlertDialog.Builder.setOnCancelListener`/`setOnDismissListener` exist and reach
+the dialog `create()` builds; `setPositiveButton("OK", listener)` keeps its
+listener too. The compiled app in the smoke suite proves the order — show, then
+cancel, then dismiss — and presses the string-labelled OK.
+
 A Java app's object references now have one owner each, and the owner releases
 them. Every object a call or a field read hands back gets a JNI local only when
 a *native method* asked for it (a game's own JNI code owns that local, exactly as
@@ -528,6 +555,16 @@ the runner natively with no cross toolchain):
 bash tests/smoke/fetch-toolchain.sh   # once: android.jar + aapt2 + dx into tmp/toolchain
 bash tests/smoke/run-smoke.sh         # host lifecycle check; exit 0 with no skips, 2 when a corpus APK is absent
 ```
+
+`ndk-check.sh` is the Android-toolchain proof for the same target: with
+`ANDROID_NDK_HOME` set, it compiles every runtime source with the NDK's own
+clang and sysroot and links `aarch64` and `x86_64` (API 28) twice — as the
+executable, and as `libandroidrt.so` the way an APK's `jniLibs` carries native
+code — then audits the shared object's type, soname, `NEEDED` set and
+undefined symbols. It exits non-zero on any diagnostic or on an undefined
+symbol outside bionic's app-process libraries. The shipped artifact is still
+the glibc `loader` above: AndroidRT is a glibc program, and the repository has
+no Gradle project or APK.
 
 `fetch-toolchain.sh` downloads Google's own platform package (`platform-35_r02.zip`
 for `android.jar`), build-tools 34 (`aapt2/aapt2`) and build-tools 30.0.3

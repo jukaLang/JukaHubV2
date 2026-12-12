@@ -1653,6 +1653,13 @@ type webRect struct {
 	// every rect, so z-index decides which background or border wins where
 	// two elements overlap.
 	Z int
+	// IsBorder marks a painted border edge, not an outline. webLinkNestedLayers
+	// uses it to find the border of a flow stacking context, so the border can
+	// paint with that context's surface and before its negative child.
+	IsBorder bool
+	// FlowBorder marks a border that layout.FlowBefore, FlowAfter or FlowEnd
+	// paints in the flow's surface pass. The main rect pass skips it.
+	FlowBorder bool
 	// Shadow marks a box-shadow. Like BackgroundFill it stays in Rects for
 	// geometry consumers while the painter draws its twin entry in
 	// layout.Backgrounds, under the element's own background. Rect is the box
@@ -1731,6 +1738,25 @@ type webFloat struct {
 	// not as a layer of its own in the page's negative pass, where the whole
 	// page's text would cover it (webPaintNestedLayers).
 	Nested bool
+	// FlowNegative marks a negative z-index child whose stacking context has
+	// no layer, because it is a positioned box that stays in the flow. The
+	// child paints after that box's own surface and before the flow content
+	// that follows it, as CSS paints a negative context (CSS 2.1 Appendix E,
+	// step 4). ContextBox is the box of that context (webLinkNestedLayers).
+	FlowNegative bool
+	ContextBox   int
+	// ParentLayer is the layer this one sits in (0 in the page's flow), from
+	// its webLayerInfo. A flow context's negative child uses it to find the
+	// positioned layer whose paint lists hold that context.
+	ParentLayer int
+	// FlowBefore, FlowAfter and FlowEnd hold the negative children of a flow
+	// stacking context that lives inside this layer, with the context border,
+	// at points in this layer's own Backgrounds. Layer indices name floats in
+	// the page's Floats list; border indices name this float's Rects.
+	// webLinkNestedLayers builds them once per layout.
+	FlowBefore map[int][]webFlowInsertion
+	FlowAfter  map[int][]webFlowInsertion
+	FlowEnd    []webFlowInsertion
 	// Clip is the overflow: hidden containing block the layer is cut to, in
 	// page coordinates, when HasClip is set.
 	Clip    sdl.Rect
@@ -1798,6 +1824,15 @@ type webLayout struct {
 	// Floats are the layers: positioned subtrees and CSS floats, sorted by
 	// paint pass and stacking key (webpage_layers.go).
 	Floats []webFloat
+	// FlowBefore and FlowAfter hold the negative children of a flow stacking
+	// context at an exact point of the flow's surface pass, before or after
+	// Backgrounds[i]; FlowEnd paints after every surface. A context's border
+	// and its negative layers share one insertion, so the border paints first
+	// and one context never splits around another. webLinkNestedLayers builds
+	// them once per layout.
+	FlowBefore map[int][]webFlowInsertion
+	FlowAfter  map[int][]webFlowInsertion
+	FlowEnd    []webFlowInsertion
 	// Stickies are pinned copies of position:sticky blocks, in stacking-key
 	// order. Their normal rows remain in Rows for flow and for the
 	// top-of-page rendering.
@@ -1827,6 +1862,13 @@ type webLayout struct {
 	// painted as a box around several blocks: the container pass draws these
 	// instead of the cell's own four borders (webpage_table.go).
 	boxEdges map[int][4]webTableBorderEdge
+}
+
+// webFlowInsertion is the paint one flow stacking context adds at a point of
+// the surface pass: its own border, then its negative layers in z order.
+type webFlowInsertion struct {
+	Borders []int
+	Layers  []int
 }
 
 type webBackgroundPaint struct {
@@ -1862,6 +1904,9 @@ type webBackgroundPaint struct {
 	cellPart uint8
 	// Lifted marks a paint a lifted layer draws instead, as on webRect.
 	Lifted bool
+	// InLayer marks a page entry whose box a positioned layer paints itself
+	// (webLinkNestedLayers); the page surface pass skips it.
+	InLayer bool
 }
 
 // webLinkHit is one link on a laid-out page: the row it starts on and its
@@ -16398,6 +16443,12 @@ func (d *webDocument) computeLayout(config *Config, elem Element, width int32) *
 		}
 		f.HasGroupSurface = true
 	}
+	// The layers and their surfaces are final: point each negative child at
+	// the layer of its stacking context, and give each negative child of a
+	// context that stays in the flow its place in the surface pass
+	// (webLinkNestedLayers). This runs after the group pass, so a layer
+	// collected into an opacity group is not moved out of it.
+	webLinkNestedLayers(layout)
 	layout.Links = collectWebLinks(layout)
 	// Play cards and form controls are cursor stops too: the same hit shape as
 	// a link, with the video or the control attached instead of a destination.
@@ -19165,7 +19216,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				}
 				layout.Rects = append(layout.Rects, webRect{
 					Rect: edgeRect, Color: color, Z: block.ZIndex,
-					Thickness: thickness, BorderStyle: edge.style,
+					Thickness: thickness, BorderStyle: edge.style, IsBorder: true,
 				})
 			}
 		}
@@ -19194,6 +19245,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 					Rect:        sdl.Rect{X: box.X, Y: box.Y, W: max(bLeft, 1), H: box.H},
 					Color:       color,
 					Z:           block.ZIndex,
+					IsBorder:    true,
 					BorderStyle: block.BorderStyle,
 				})
 			}
@@ -19203,6 +19255,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 					Rect:        sdl.Rect{X: box.X + box.W - w, Y: box.Y, W: w, H: box.H},
 					Color:       color,
 					Z:           block.ZIndex,
+					IsBorder:    true,
 					BorderStyle: block.BorderStyle,
 				})
 			}
@@ -19214,6 +19267,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 					Thickness:   barW,
 					Z:           block.ZIndex,
 					Radius:      radius,
+					IsBorder:    true,
 					BorderStyle: block.BorderStyle,
 				})
 			} else {
@@ -19222,6 +19276,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 						Rect:        sdl.Rect{X: box.X, Y: box.Y, W: box.W, H: max(bTop, 1)},
 						Color:       color,
 						Z:           block.ZIndex,
+						IsBorder:    true,
 						BorderStyle: block.BorderStyle,
 					})
 				}
@@ -19231,6 +19286,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 						Rect:        sdl.Rect{X: box.X, Y: box.Y + box.H - h, W: box.W, H: h},
 						Color:       color,
 						Z:           block.ZIndex,
+						IsBorder:    true,
 						BorderStyle: block.BorderStyle,
 					})
 				}
@@ -20003,6 +20059,45 @@ const (
 	webPaintScrolling
 )
 
+// drawWebRectPaint paints one non-background rect: a border, an outline, a
+// gradient or a flat fill. The flow's surface pass and the main rect pass both
+// use it, so a moved border keeps the same geometry and blend mode.
+func drawWebRectPaint(r *sdl.Renderer, doc *webDocument, bg *webRect, rect sdl.Rect, offset int32) {
+	if r == nil || bg == nil {
+		return
+	}
+	y := rect.Y + bg.Rect.Y - offset
+	if y+bg.Rect.H <= rect.Y || y >= rect.Y+rect.H {
+		return
+	}
+	_ = r.SetDrawBlendMode(webBlendModeForBoxID(doc, bg.BoxID))
+	if bg.Stroke {
+		thickness := bg.Thickness
+		if thickness < 1 {
+			thickness = 1
+		}
+		if segs := webBorderPaintRects(bg.Rect, thickness, bg.BorderStyle, true); len(segs) > 0 {
+			for _, seg := range segs {
+				webPaintFill(r, rect.X+seg.X, y+seg.Y, seg.W, seg.H, 0, bg.Color)
+			}
+			return
+		}
+		webPaintStroke(r, rect.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, webRectCorner(*bg, 3), thickness, bg.Color)
+		return
+	}
+	if segs := webBorderPaintRects(bg.Rect, bg.Thickness, bg.BorderStyle, false); len(segs) > 0 {
+		for _, seg := range segs {
+			webPaintFill(r, rect.X+seg.X, y+seg.Y, seg.W, seg.H, 0, bg.Color)
+		}
+		return
+	}
+	if bg.HasGradient {
+		drawWebGradient(r, sdl.Rect{X: rect.X + bg.Rect.X, Y: y, W: bg.Rect.W, H: bg.Rect.H}, webRectCorner(*bg, 2), bg.Gradient)
+		return
+	}
+	webPaintFill(r, rect.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, webRectCorner(*bg, 2), bg.Color)
+}
+
 // drawWebPageContent paints the page's paper and everything on it into rect,
 // the page scrolled offset layout pixels down. The caller sets the clip.
 // Render thread.
@@ -20021,49 +20116,7 @@ func drawWebPageContent(r *sdl.Renderer, config *Config, doc *webDocument, layou
 	// stacking context, floats, the flow's pictures and text, then the
 	// positioned layers and pinned sticky bars in z order.
 	drawWebLayerPhase(r, config, doc, layout, rect, offset, webLayerUnder)
-	for _, bg := range layout.Backgrounds {
-		if bg.Lifted {
-			// Painted with its positioned element (webLiftPositioned).
-			continue
-		}
-		_ = r.SetDrawBlendMode(webBlendModeForBoxID(doc, bg.BoxID))
-		y := rect.Y + bg.Rect.Y - offset
-		if bg.Shadow {
-			// A soft shadow reaches past its box by the blur, so it has
-			// its own visibility test.
-			drawWebShadowPaint(r, bg, rect.X+bg.Rect.X, y, rect)
-			continue
-		}
-		if y+bg.Rect.H <= rect.Y || y >= rect.Y+rect.H || bg.Rect.W <= 0 || bg.Rect.H <= 0 {
-			continue
-		}
-		if bg.Image != "" {
-			drawWebImage(r, config, doc, webImagePos{
-				Key: bg.Image, Rect: bg.Rect, ObjectFit: bg.ObjectFit,
-				ObjectPosition: bg.ObjectPosition, Opacity: bg.Opacity,
-				Radius: bg.Radius,
-			}, rect.X+bg.Rect.X, y)
-			continue
-		}
-		if bg.HasGradient {
-			drawWebGradient(r, sdl.Rect{X: rect.X + bg.Rect.X, Y: y, W: bg.Rect.W, H: bg.Rect.H}, bg.Radius, bg.Gradient)
-			continue
-		}
-		boxBlend := webBlendNormal
-		if bg.BoxID != 0 {
-			if b, ok := doc.Boxes[bg.BoxID]; ok {
-				boxBlend = b.style.BlendMode
-			}
-		}
-		if boxBlend != webBlendNormal && boxBlend != webBlendMultiply && boxBlend != webBlendScreen {
-			backdrop := webReadBackdropColor(r, rect.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H)
-			blended := webSoftwareBlendColor(boxBlend, bg.Color, backdrop)
-			_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-			webPaintFill(r, rect.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, bg.Radius, blended)
-			continue
-		}
-		webPaintFill(r, rect.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, bg.Radius, bg.Color)
-	}
+	drawWebFlowSurfaces(r, config, doc, layout, rect, offset)
 	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	for _, bg := range layout.Rects {
 		if bg.BackgroundFill || bg.Shadow || bg.Lifted {
@@ -20071,36 +20124,12 @@ func drawWebPageContent(r *sdl.Renderer, config *Config, doc *webDocument, layou
 			// lifted one with its positioned element.
 			continue
 		}
-		_ = r.SetDrawBlendMode(webBlendModeForBoxID(doc, bg.BoxID))
-		y := rect.Y + bg.Rect.Y - offset
-		if y+bg.Rect.H <= rect.Y || y >= rect.Y+rect.H {
+		if bg.FlowBorder {
+			// Painted with its context's surface, before the context's
+			// negative child (drawWebFlowSurfaces).
 			continue
 		}
-		if bg.Stroke {
-			thickness := bg.Thickness
-			if thickness < 1 {
-				thickness = 1
-			}
-			if segs := webBorderPaintRects(bg.Rect, thickness, bg.BorderStyle, true); len(segs) > 0 {
-				for _, seg := range segs {
-					webPaintFill(r, rect.X+seg.X, y+seg.Y, seg.W, seg.H, 0, bg.Color)
-				}
-				continue
-			}
-			webPaintStroke(r, rect.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, webRectCorner(bg, 3), thickness, bg.Color)
-			continue
-		}
-		if segs := webBorderPaintRects(bg.Rect, bg.Thickness, bg.BorderStyle, false); len(segs) > 0 {
-			for _, seg := range segs {
-				webPaintFill(r, rect.X+seg.X, y+seg.Y, seg.W, seg.H, 0, bg.Color)
-			}
-			continue
-		}
-		if bg.HasGradient {
-			drawWebGradient(r, sdl.Rect{X: rect.X + bg.Rect.X, Y: y, W: bg.Rect.W, H: bg.Rect.H}, webRectCorner(bg, 2), bg.Gradient)
-			continue
-		}
-		webPaintFill(r, rect.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, webRectCorner(bg, 2), bg.Color)
+		drawWebRectPaint(r, doc, &bg, rect, offset)
 	}
 	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	drawWebLayerPhase(r, config, doc, layout, rect, offset, webLayerUnderText)

@@ -3636,9 +3636,9 @@ func main() {
 				// mouse press at the pointer); a D-pad press puts it away, or in
 				// mouse mode moves it. After the remap, so a one-handed chord or a
 				// remapped confirm clicks too.
-				// Not under the JukaLinux desktop, whose pointer is always up:
-				// a press that reaches here belongs to the JukaHub window, and
-				// A there is A, not a click wherever the pointer happens to be.
+				// Not under the JukaLinux desktop, which has a pointer of its
+				// own: a press that reaches here belongs to the JukaHub window,
+				// and A there is A, not a click wherever the pointer happens to be.
 				if !jlx.active && vcursorButton(e, config) {
 					continue
 				}
@@ -4120,7 +4120,9 @@ func main() {
 		}
 		// A held right stick moves the virtual cursor every frame, and a held
 		// L2/R2 keeps scrolling under it. JukaLinux reads its own sticks: left
-		// moves the pointer, right scrolls the window (jukalinux.go).
+		// moves the pointer, right scrolls the window; its held D-pad, its
+		// session and its drafts are followed from the same tick
+		// (jukalinux_input.go).
 		if jlx.active {
 			jlxTick(config)
 		} else {
@@ -4364,10 +4366,13 @@ func main() {
 				renderAmbient(renderer, config)
 			} else if ss.active {
 				renderScreensaver(renderer, config, sdl.GetTicks64())
-			} else if !html5GameActive() {
+			} else if !html5GameActive() && !jlxCoversScene() {
 				// An open HTML5 game paints the whole panel (html5_inapp_render.go),
 				// so the scene under it is not drawn: on the handheld that was
-				// most of each game frame's cost.
+				// most of each game frame's cost. Nor is it drawn under the
+				// JukaLinux desktop, which covers it the same way (jukalinux.go);
+				// with a JukaHub window open there, this frame is that window's
+				// picture and the scene is drawn into it.
 				renderScene(renderer, config, config.Scenes[currentSceneIndex])
 			} // Full screen video covers the scene and its chrome entirely.
 			if videoFullscreen && playerPhase() != "idle" {

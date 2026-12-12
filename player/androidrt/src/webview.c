@@ -219,7 +219,13 @@ void apak_wvGoBack(ApakWebView *wv) {
     wv->hasHtml = 0;
     wv->html[0] = '\0';
     wv->scroll = 0;
-    snprintf(wv->url, sizeof wv->url, "%s", wv->histUrl[wv->histAt]);
+    /* Two different arrays of the same WebView, so they cannot overlap;
+     * copying through a local says that where -Wrestrict asks. */
+    {
+        char next[sizeof wv->url];
+        snprintf(next, sizeof next, "%s", wv->histUrl[wv->histAt]);
+        memcpy(wv->url, next, sizeof wv->url);
+    }
     wv->fresh = 1;
     wv->dirty = 1;
     wvFireStarted(wv, wv->url);
@@ -231,7 +237,13 @@ void apak_wvGoForward(ApakWebView *wv) {
     wv->hasHtml = 0;
     wv->html[0] = '\0';
     wv->scroll = 0;
-    snprintf(wv->url, sizeof wv->url, "%s", wv->histUrl[wv->histAt]);
+    /* Two different arrays of the same WebView, so they cannot overlap;
+     * copying through a local says that where -Wrestrict asks. */
+    {
+        char next[sizeof wv->url];
+        snprintf(next, sizeof next, "%s", wv->histUrl[wv->histAt]);
+        memcpy(wv->url, next, sizeof wv->url);
+    }
     wv->fresh = 1;
     wv->dirty = 1;
     wvFireStarted(wv, wv->url);

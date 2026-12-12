@@ -1,6 +1,8 @@
 package com.example.app;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.Button;
@@ -57,6 +59,11 @@ public class MainActivity extends Activity implements View.OnClickListener {
     public static int permCount;     /* how many permissions came back        */
     public static int permGrant;     /* grantResults[0]: 0 = GRANTED          */
     public static int permCamera;    /* grantResults[1]: -1 = DENIED          */
+    public static int dlgShow;       /* the builder's OnShowListener ran      */
+    public static int dlgCancel;     /* its OnCancelListener ran              */
+    public static int dlgDismiss;    /* its OnDismissListener ran             */
+    public static int dlgOrder;      /* 123: show, then cancel, then dismiss  */
+    public static int dlgButton;     /* a string-labelled OK ran its listener */
 
     private static TextView label;
     private static Button button;
@@ -115,6 +122,37 @@ public class MainActivity extends Activity implements View.OnClickListener {
          * app waiting on a screen that never comes back. */
         requestPermissions(new String[] { "android.permission.READ_MEDIA_IMAGES",
                                           "android.permission.CAMERA" }, 7);
+        /* The dialog-listener contract: AlertDialog.Builder's own listener
+         * setters exist, create() hands them to the dialog, show() runs
+         * OnShow after the window is up, and cancel() runs OnCancel before the
+         * dismissal's OnDismiss. The show listener cancels, so the window is
+         * gone before onCreate returns. */
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this);
+        dialog.setTitle("Engine dialog");
+        dialog.setMessage("dialog listeners");
+        dialog.setOnCancelListener(new DialogInterface.OnCancelListener() {
+            public void onCancel(DialogInterface d) {
+                dlgCancel = 1;
+                dlgOrder = dlgOrder * 10 + 2;
+            }
+        });
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            public void onDismiss(DialogInterface d) {
+                dlgDismiss = 1;
+                dlgOrder = dlgOrder * 10 + 3;
+            }
+        });
+        AlertDialog shown = dialog.create();
+        /* OnShow is the dialog's own setter (API 1); the builder has no
+         * setOnShowListener, so an app that wants it sets it after create(). */
+        shown.setOnShowListener(new DialogInterface.OnShowListener() {
+            public void onShow(DialogInterface d) {
+                dlgShow = 1;
+                dlgOrder = dlgOrder * 10 + 1;
+                ((AlertDialog) d).cancel();
+            }
+        });
+        shown.show();
     }
 
     @Override
@@ -175,6 +213,21 @@ public class MainActivity extends Activity implements View.OnClickListener {
         frameworkOverrideColor = frameworkOverride.getCurrentTextColor();
         frameworkStyledColor = frameworkStyled.getCurrentTextColor();
         tapColor = button.getCurrentTextColor();
+    }
+
+    /* The driver calls this after layout: the most common wiring there is,
+     * setPositiveButton(CharSequence, listener), must keep its listener and
+     * run it when the dialog's own button is pressed. */
+    public void openButtonDialog() {
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this);
+        dialog.setTitle("Engine dialog button");
+        dialog.setMessage("press OK");
+        dialog.setPositiveButton("OK", new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface d, int which) {
+                dlgButton = 1;
+            }
+        });
+        dialog.create().show();
     }
 
     /* Whether the XML's ids found both views: 1 + 2 when each lookup hit. */

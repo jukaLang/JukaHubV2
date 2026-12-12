@@ -1535,6 +1535,31 @@ like starting a video: the loading card names the source, the scene underneath
 stops taking input, and **B** aborts it — the video that was already playing
 keeps playing, because nothing is torn down until the new stream is ready.
 
+**Skip sponsors** is the sheet's SponsorBlock row: on by default, it asks the
+crowd's SponsorBlock list for the video once and jumps past the segments marked
+sponsor, self-promotion, interaction reminder, intro, outro, preview, recap or
+filler, with a toast naming what it skipped ("Skipped sponsor"). The seek bar
+ticks each segment it has not played yet, so a sponsor read is visible before it
+arrives. A segment is skipped once: seeking back into it stays where you put it,
+and a paused or live video is not moved. The row turns it off, and the choice is
+saved with your settings; nothing is asked from SponsorBlock while it is off.
+
+**Picture** is Fit or Fill. Fit keeps the whole picture, with bars beside it when
+its shape is not the player's (a 4:3 clip, a Short); Fill zooms it to the screen
+and crops the edges that fall outside, which is what a film with wide black bars
+or an old square recording wants on a handheld. The choice is saved and applies
+to the windowed player, the floating window and full screen.
+
+**Repeat** — **Repeat: This video** starts the video again from its beginning
+when it ends, at the speed and with the tracks it had, instead of closing the
+player or moving on to the next Short or the first item of Up Next. Repeat wins
+over both: a video set to repeat is not handed to the feed or the queue.
+
+**Continue watching** — the row shows **Remove** while the video has a saved
+place and **Not in list** when it does not. **A** forgets the saved place, so the
+video leaves the Media screen's Continue watching row; the file, the download
+and its place in History stay.
+
 When a video will not stream and has to be downloaded first, the loading card
 shows the download's progress and a second button: **Y** (the Y key, or a tap
 on the pill) *Download in background*. The card closes, everything works again,

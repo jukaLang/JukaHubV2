@@ -165,6 +165,7 @@ int apak_jniNetworkUp(void) {
 #endif
 }
 static volatile int g_finishRequested;
+static volatile int g_activityDestroyed;
 void apak_jniFinish(void) {
     g_finishRequested = 1;
     ANativeActivity_finish(NULL);
@@ -172,7 +173,16 @@ void apak_jniFinish(void) {
 /* A Java-only activity has no native loop that stops when finish() arrives;
  * its runner reads this instead. */
 int apak_jniFinished(void) { return g_finishRequested != 0; }
-void apak_jniUnfinish(void) { g_finishRequested = 0; }
+void apak_jniUnfinish(void) {
+    g_finishRequested = 0;
+    g_activityDestroyed = 0; /* the next screen is alive */
+}
+/* Activity.isDestroyed(): Android's performDestroy() sets mDestroyed before it
+ * calls onDestroy, so the answer is false while the screen is alive and true
+ * from the destroy on — inside onDestroy too. The Java runner marks it before
+ * the onDestroy event and never clears it while that screen is up. */
+void apak_jniMarkDestroyed(void) { g_activityDestroyed = 1; }
+int apak_jniDestroyed(void) { return g_activityDestroyed != 0; }
 static int64_t monoMs(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -2052,11 +2062,13 @@ static const char *applicationClassName(void) {
     /* `.App` and a bare class name are relative to the manifest's package */
     if (g_appClass[0] && pkg[0]) {
         if (g_appClass[0] == '.') {
-            char rel[256];
+            /* the buffer holds the package, the class and a terminator: both
+             * sources are g_appClass-sized, so it is twice that plus the dot */
+            char rel[2 * sizeof g_appClass + 2];
             snprintf(rel, sizeof rel, "%s%s", pkg, g_appClass);
             memcpy(g_appClass, rel, sizeof g_appClass);
         } else if (!strchr(g_appClass, '.')) {
-            char rel[256];
+            char rel[2 * sizeof g_appClass + 2];
             snprintf(rel, sizeof rel, "%s.%s", pkg, g_appClass);
             memcpy(g_appClass, rel, sizeof g_appClass);
         }
@@ -2207,10 +2219,13 @@ static int resolveAttr(const ApakXmlAttr *a, ApakResValue *v) {
 
 static int attrText(const ApakXmlAttr *a, char *out, size_t cap) {
     ApakResValue v;
+    /* The text is a fixed 512-byte field and out is the caller's 256 at one
+     * site, so the copy stops at the buffer's own last byte. */
+    int keep = cap ? (int)cap - 1 : 0;
     if (!a) return 0;
-    if (a->type == 0x03 && a->str[0]) { snprintf(out, cap, "%s", a->str); return 1; }
+    if (a->type == 0x03 && a->str[0]) { snprintf(out, cap, "%.*s", keep, a->str); return 1; }
     if (resolveAttr(a, &v) == 0 && (v.type == 0x03 || v.fromString)) {
-        snprintf(out, cap, "%s", v.str);
+        snprintf(out, cap, "%.*s", keep, v.str);
         return 1;
     }
     return 0;
@@ -2410,7 +2425,7 @@ static int declaredViewClass(const char *tag, char *out, size_t cap) {
         if (strcmp(tag, "ViewGroup") == 0) { snprintf(out, cap, "android/view/ViewGroup"); return 1; }
         if (strcmp(tag, "WebView") == 0) { snprintf(out, cap, "android/webkit/WebView"); return 1; }
         if (strcmp(tag, "SurfaceView") == 0 || strcmp(tag, "TextureView") == 0) {
-            snprintf(out, cap, "android/view/%s", tag);
+            snprintf(out, cap, "android/view/%.*s", (int)(cap > 14 ? cap - 14 : 0), tag);
             return 1;
         }
         /* AppCompatViewInflater rewrites a bare framework widget tag to its
@@ -2418,12 +2433,12 @@ static int declaredViewClass(const char *tag, char *out, size_t cap) {
          * AppCompatImageView, and app code casts it to one. The rewrite is
          * taken only for the widgets this runtime really has, so a tag it has
          * no AppCompat counterpart for stays the framework class. */
-        snprintf(appcompat, sizeof appcompat, "androidx/appcompat/widget/AppCompat%s", tag);
+        snprintf(appcompat, sizeof appcompat, "androidx/appcompat/widget/AppCompat%.120s", tag);
         if (apak_jniFindClass(appcompat)) {
-            snprintf(out, cap, "%s", appcompat);
+            snprintf(out, cap, "%.*s", (int)(cap ? cap - 1 : 0), appcompat);
             return 1;
         }
-        snprintf(out, cap, "android/widget/%s", tag);
+        snprintf(out, cap, "android/widget/%.*s", (int)(cap > 16 ? cap - 16 : 0), tag);
         return 1;
     }
     while (tag[n] && n + 1 < cap) {
@@ -2441,17 +2456,17 @@ static int viewClassForTag(const char *tag, char *out, size_t cap) {
     if (!tag || !*tag) return 0;
     if (strchr(tag, '.')) {
         if (viewAliasClass(tag, out, cap)) return 1;
-        snprintf(out, cap, "%s", tag);
+        snprintf(out, cap, "%.*s", (int)(cap ? cap - 1 : 0), tag);
         return 1;
     }
     if (strcmp(tag, "View") == 0) { snprintf(out, cap, "android/view/View"); return 1; }
     if (strcmp(tag, "ViewGroup") == 0) { snprintf(out, cap, "android/view/ViewGroup"); return 1; }
     if (strcmp(tag, "WebView") == 0) { snprintf(out, cap, "android/webkit/WebView"); return 1; }
     if (strcmp(tag, "SurfaceView") == 0 || strcmp(tag, "TextureView") == 0) {
-        snprintf(out, cap, "android/view/%s", tag);
+        snprintf(out, cap, "android/view/%.*s", (int)(cap > 14 ? cap - 14 : 0), tag);
         return 1;
     }
-    snprintf(out, cap, "android/widget/%s", tag);
+    snprintf(out, cap, "android/widget/%.*s", (int)(cap > 16 ? cap - 16 : 0), tag);
     return 1;
 }
 
@@ -2735,7 +2750,6 @@ static int frameworkIdOf(const char *type, const char *name) {
 }
 
 static int layoutDebugOn(void);
-static ApakJObject *inflateNode(ApakXmlDoc *doc, int idx, int depth);
 
 static ApakJObject *inflateElement(ApakXmlDoc *doc, int idx, int depth, const char *tagOverride,
                                    ApakJObject *mergeRoot);
@@ -2797,7 +2811,8 @@ static ApakJObject *inflateElement(ApakXmlDoc *doc, int idx, int depth, const ch
          * field initialiser Android's widgets rely on lives there */
         runViewCtor(o, declared);
     if (!o) {
-        char why[192];
+        /* the tag alone can be up to 159 bytes, and the sentence is 64 */
+        char why[320];
         snprintf(why, sizeof why, "%s is not a view this runtime has — a real View stands in for it",
                  tagOverride ? tagOverride : n->tag);
         layoutNote(why);
@@ -2805,7 +2820,7 @@ static ApakJObject *inflateElement(ApakXmlDoc *doc, int idx, int depth, const ch
         if (!o) return NULL;
         rv = &jview_get(o)->base;
         rv->kind = APAK_KIND_UNAVAILABLE;
-        snprintf(rv->unavailableTag, sizeof rv->unavailableTag, "%s", tagOverride ? tagOverride : n->tag);
+        snprintf(rv->unavailableTag, sizeof rv->unavailableTag, "%.95s", tagOverride ? tagOverride : n->tag);
         if (!rv->bgColor) rv->bgColor = 0xFF402020u;
         if (!rv->text[0]) snprintf(rv->text, sizeof rv->text, "%s", rv->unavailableTag);
         if (!rv->textSizePx) rv->textSizePx = 8;
@@ -2939,7 +2954,9 @@ static ApakJObject *inflateLayoutId(int layoutId, ApakJObject *root) {
     }
     bytes = layoutBytes(path, &len);
     if (!bytes) {
-        char why[192];
+        /* paths run to a few hundred bytes and the sentence is fixed, so the
+         * note's own buffer holds the whole message */
+        char why[640];
         snprintf(why, sizeof why, "the layout %s is not in the APK", path);
         layoutNote(why);
         return NULL;
@@ -2947,7 +2964,7 @@ static ApakJObject *inflateLayoutId(int layoutId, ApakJObject *root) {
     doc = apak_xmlParse(bytes, len, err, sizeof err);
     free(bytes);
     if (!doc) {
-        char why[192];
+        char why[640];
         snprintf(why, sizeof why, "the layout %s did not parse as compiled XML (%s)", path, err);
         layoutNote(why);
         return NULL;
@@ -3134,7 +3151,7 @@ static PaintState *paint_of(ApakJObject *o) {
     if (!p) { p = calloc(1, sizeof *p); if (p) { p->color = 0xFF000000; p->alpha = 255; p->textSize = 12.0f; p->style = 0; p->antiAlias = 0; apak_jniSetPayload(o, p, paint_free); } }
     return p;
 }
-static int paint_color(ApakJObject *o) { PaintState *p = paint_of(o); return p ? p->color : 0xFF000000; }
+static int paint_color(ApakJObject *o) { PaintState *p = paint_of(o); return p ? p->color : (int)0xFF000000u; }
 static int paint_stroke(ApakJObject *o) { PaintState *p = paint_of(o); return p ? p->style : 0; }
 static int g_strokeMode = 0;
 typedef struct { int type; float x, y, cx, cy, cx2, cy2; } PathCmd;
@@ -3154,7 +3171,6 @@ static PathState *path_of(ApakJObject *o) {
     if (!ps) { ps = calloc(1, sizeof *ps); if (ps) apak_jniSetPayload(o, ps, path_free); }
     return ps;
 }
-static PathState *path_new(void) { PathState *ps = calloc(1, sizeof *ps); return ps; }
 static void path_add(PathState *ps, int type, float x, float y, float cx, float cy) {
     if (!ps) return;
     if (ps->n == ps->cap) { ps->cap = ps->cap ? ps->cap*2 : 16; ps->cmds = realloc(ps->cmds, ps->cap*sizeof(PathCmd)); }
@@ -3169,7 +3185,6 @@ static ApakJObject *g_paintAlignLeft = NULL, *g_paintAlignCenter = NULL, *g_pain
 typedef struct { int id; char *name; char *str; int intval; int boolval; float dim; int color; uint8_t *raw; int rawlen; ApakJObject *drawable; int used; } ResEntry;
 static ResEntry g_res[RES_CAP];
 static int g_res_next = 0x7f010000;
-static char *g_res_names[RES_CAP];
 static int res_hash(int id) { return (int)((unsigned)id * 2654435761u % RES_CAP); }
 static ResEntry *res_get(int id, int create) {
     int h = res_hash(id);
@@ -3198,8 +3213,6 @@ static char *jstr_to_ascii(ApakJObject *o) {
     if (!b) { b = calloc(1, sizeof *b); if (b) { b->w = g_bmp_w > 0 ? g_bmp_w : 1; b->h = g_bmp_h > 0 ? g_bmp_h : 1; b->px = calloc((size_t)b->w*b->h, sizeof(uint32_t)); for (int i=0;i<b->w*b->h;i++) if (b->px) b->px[i]=0xFFFF0000u; apak_jniSetPayload(o, b, bmp_free); } }
     return b;
  }
-static ApakJObject *g_bitmap = NULL;
-static ApakJObject *keep_bitmap(void) { return keep(&g_bitmap, "android/graphics/Bitmap"); }
 typedef void (*surf_created_fn)(void);
 typedef void (*surf_changed_fn)(int,int);
 typedef void (*surf_destroyed_fn)(void);
@@ -3380,8 +3393,10 @@ ANDROIDRT_EXPORT void androidrt_canvas_drawRect(int l, int t, int r, int b, uint
     }
 }
 ANDROIDRT_EXPORT void androidrt_bitmap_create(int w, int h) {
-    if (w < 1) w = 1; if (h < 1) h = 1;
-    if (w > 64) w = 64; if (h > 64) h = 64;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (w > 64) w = 64;
+    if (h > 64) h = 64;
     g_bmp_w = w; g_bmp_h = h;
     for (int i = 0; i < w*h; i++) g_bmp[i] = 0xFFFF0000u;
 }
@@ -3433,7 +3448,8 @@ ANDROIDRT_EXPORT void androidrt_canvas_drawRoundRect(int l, int t, int r, int b,
     if (r <= l || b <= t) return;
     if (rx > (r-l)/2.0f) rx = (r-l)/2.0f;
     if (ry > (b-t)/2.0f) ry = (b-t)/2.0f;
-    if (rx < 0) rx = 0; if (ry < 0) ry = 0;
+    if (rx < 0) rx = 0;
+    if (ry < 0) ry = 0;
     int prevStroke = g_strokeMode;
     g_strokeMode = stroke ? 1 : 0;
     for (int y=t; y<b; y++) for (int x=l; x<r; x++) {
@@ -3588,7 +3604,8 @@ ANDROIDRT_EXPORT void androidrt_canvas_setStroke(int on) { g_strokeMode = on ? 1
 ANDROIDRT_EXPORT int androidrt_canvas_save(void) { if (g_cvsTop < CVS_STACK) g_cvsStack[g_cvsTop++] = g_cvs; return g_cvsTop; }
 ANDROIDRT_EXPORT void androidrt_canvas_restore(void) { if (g_cvsTop > 0) g_cvs = g_cvsStack[--g_cvsTop]; }
 ANDROIDRT_EXPORT int androidrt_res_getIdentifier(const char *name, const char *type) {
-    if (!name) name = ""; if (!type) type = "";
+    if (!name) name = "";
+    if (!type) type = "";
     char key[512]; snprintf(key, sizeof key, "%s:%s", type, name);
     for (int i = 0; i < RES_CAP; i++) if (g_res[i].used && g_res[i].name && strcmp(g_res[i].name, key) == 0) return g_res[i].id;
     int id = g_res_next++;
@@ -3677,8 +3694,10 @@ IMPL(bitmap_createBitmap) {
     }
     if (w < 1) { w = (c->nargs >= 2) ? (int)c->args[0].i : 1; }
     if (h < 1) { h = (c->nargs >= 3 && !srcArr) ? (int)c->args[1].i : (h < 1 ? 1 : h); }
-    if (w < 1) w = 1; if (h < 1) h = 1;
-    if (w > 256) w = 256; if (h > 256) h = 256;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (w > 256) w = 256;
+    if (h > 256) h = 256;
     ApakJObject *o = apak_jniNewInstance("android/graphics/Bitmap");
     if (!o) { RETO(NULL); return; }
     BmpState *b = calloc(1, sizeof *b);
@@ -3781,11 +3800,6 @@ IMPL(paint_setStrokeCap) { PaintState *p = paint_of(c->self); if (p) p->strokeCa
 IMPL(paint_setStrokeJoin) { PaintState *p = paint_of(c->self); if (p) p->strokeJoin = (int)(uintptr_t)c->args[0].l; }
 IMPL(paint_setStrokeMiter) { PaintState *p = paint_of(c->self); if (p) p->strokeMiter = (int)c->args[0].f; }
 
-static int rectf_field(ApakJObject *o, const char *name) {
-    ApakJValue v; v.j = 0;
-    if (apak_jniFieldGet(o, name, &v) == 0) return 1;
-    return 0;
-}
 static float rectf_get(ApakJObject *o, const char *name, float defv) {
     ApakJValue v; v.f = defv;
     if (o && apak_jniFieldGet(o, name, &v) == 0) return v.f;
@@ -3849,7 +3863,8 @@ IMPL(canvas_drawRoundRectFloats) {
     if (r <= l || b <= t) return;
     if (rx > (r-l)/2.0f) rx = (r-l)/2.0f;
     if (ry > (b-t)/2.0f) ry = (b-t)/2.0f;
-    if (rx < 0) rx = 0; if (ry < 0) ry = 0;
+    if (rx < 0) rx = 0;
+    if (ry < 0) ry = 0;
     for (int y=t; y<b; y++) for (int x=l; x<r; x++) {
         float px = x + 0.5f, py = y + 0.5f;
         /* inside outer? */
@@ -3898,7 +3913,10 @@ IMPL(canvas_drawOvalRectF) {
     float cx=(l+r)*0.5f, cy=(t+b)*0.5f, rx=(r-l)*0.5f, ry=(b-t)*0.5f;
     if (rx<=0 || ry<=0) return;
     int il=(int)l, it=(int)t, ir=(int)r, ib=(int)b;
-    if (il<0) il=0; if (it<0) it=0; if (ir>g_fb_w) ir=g_fb_w; if (ib>g_fb_h) ib=g_fb_h;
+    if (il<0) il=0;
+    if (it<0) it=0;
+    if (ir>g_fb_w) ir=g_fb_w;
+    if (ib>g_fb_h) ib=g_fb_h;
     for (int y=it; y<ib; y++) for (int x=il; x<ir; x++) {
         float dx=(x-cx)/rx, dy=(y-cy)/ry;
         if (dx*dx+dy*dy <= 1.0f) {
@@ -3997,7 +4015,6 @@ IMPL(path_quadTo) { PathState *ps = path_of(c->self); if (!ps) return; float cx 
 IMPL(path_cubicTo) { PathState *ps = path_of(c->self); if (!ps) return; float cx1=(float)c->args[0].f, cy1=(float)c->args[1].f, cx2=(float)c->args[2].f, cy2=(float)c->args[3].f, x=(float)c->args[4].f, y=(float)c->args[5].f; path_add(ps, 4, x, y, cx1, cy1); ps->cmds[ps->n-1].cx2 = cx2; ps->cmds[ps->n-1].cy2 = cy2; ps->curX = x; ps->curY = y; }
 IMPL(path_close) { PathState *ps = path_of(c->self); if (!ps) return; path_add(ps, 3, ps->startX, ps->startY, 0, 0); ps->curX = ps->startX; ps->curY = ps->startY; }
 IMPL(path_reset) { PathState *ps = path_of(c->self); if (!ps) return; ps->n = 0; ps->curX = ps->curY = 0; ps->startX = ps->startY = 0; }
-IMPL(path_rewind) { PathState *ps = path_of(c->self); if (!ps) return; ps->n = 0; ps->curX = ps->curY = 0; ps->startX = ps->startY = 0; }
 IMPL(path_setFillType) { PathState *ps = path_of(c->self); if (!ps) return; ApakJObject *ft = (ApakJObject*)c->args[0].l; ps->fillType = (ft == g_pathFillTypeEvenOdd || ft == g_pathFillTypeInverseEvenOdd) ? 1 : 0; }
 IMPL(path_getFillType) { PathState *ps = path_of(c->self); ApakJObject *ft = (ps && ps->fillType) ? g_pathFillTypeEvenOdd : g_pathFillTypeWinding; ApakJValue v; v.l = ft; RETO(v.l); }
 /* flatten path to screen points */
@@ -4236,7 +4253,7 @@ static void cvsTextPixel(int x, int y, uint32_t color, unsigned alpha) {
  * white cell. */
 static void cvsDrawText(const char *str, float x, float y, ApakJObject *paint) {
     PaintState *ps = paint_of(paint);
-    uint32_t color = (uint32_t)(ps ? ps->color : 0xFF000000);
+    uint32_t color = ps ? (uint32_t)ps->color : 0xFF000000u;
     unsigned alpha = (unsigned)(ps ? ps->alpha : 255);
     float size = ps && ps->textSize > 0 ? ps->textSize : 12.0f;
     int align = ps ? ps->textAlign : 0;
@@ -4633,14 +4650,16 @@ IMPL(view_measure) {
     RtViewGroup *g = jview_get(c->self);
     int w = c->nargs>0 ? (int)c->args[0].i : 320;
     int h = c->nargs>1 ? (int)c->args[1].i : 240;
-    if (w<=0) w=320; if (h<=0) h=240;
+    if (w<=0) w=320;
+    if (h<=0) h=240;
     rt_viewgroup_measure(g, w, h);
 }
 IMPL(view_layout) {
     RtViewGroup *g = jview_get(c->self);
     int l=0,t=0,r=320,b=240;
     if (c->nargs>=4) { l=(int)c->args[0].i; t=(int)c->args[1].i; r=(int)c->args[2].i; b=(int)c->args[3].i; }
-    if (r<=l) r=l+320; if (b<=t) b=t+240;
+    if (r<=l) r=l+320;
+    if (b<=t) b=t+240;
     rt_viewgroup_layout(g, l, t, r, b);
 }
 IMPL(view_requestLayout) { RtViewGroup *g = jview_get(c->self); rt_view_requestLayout(&g->base); }
@@ -4700,19 +4719,6 @@ IMPL(class_forName) {
         return;
     }
     RETO((ApakJObject *)k);
-}
-/* Class.newInstance(): the class's own no-argument constructor, as Java
- * runs it (kotlin.internal.PlatformImplementations is reached this way).
- * A class without one is InstantiationException, not a null object. */
-IMPL(class_newInstance) {
-    const char *name = apak_jniClassName(apak_jniAsClass(c->self));
-    ApakJObject *o = name && *name ? apak_jniNewInstance(name) : NULL;
-    if (!o) {
-        apak_jniThrow(c->env, "java/lang/InstantiationException", name && *name ? name : "(null)");
-        RETO(NULL);
-        return;
-    }
-    RETO(o);
 }
 IMPL(class_isInstance) { RETZ(apak_jniIsInstance(ARG(0), apak_jniClassName(apak_jniAsClass(c->self)))); }
 IMPL(class_isArray) { RETZ(apak_jniClassName(apak_jniAsClass(c->self))[0] == '['); }
@@ -5175,6 +5181,74 @@ IMPL(double_shortValue) { RETI((short)unbox(c->self).d); }
 IMPL(bool_hash) { RETI(unbox(c->self).z ? 1231 : 1237); }
 IMPL(bool_toStringSelf) { RETS(unbox(c->self).z ? "true" : "false"); }
 IMPL(bool_valueOf) { RETO(box("java/lang/Boolean", c->args[0])); }
+IMPL(ac_doPrivileged) {
+    ApakJObject *action = ARG(0);
+    ApakJValue r;
+    memset(&r, 0, sizeof r);
+    if (action)
+        (void)apak_jniCallMethod(apak_jniMainEnv(), action, "run", "()Ljava/lang/Object;", NULL, &r);
+    RETO(r.l);
+}
+IMPL(osf_init) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    v.l = ARG(0); apak_jniFieldSet(c->self, "name", v);
+    v.l = ARG(1); apak_jniFieldSet(c->self, "type", v);
+}
+IMPL(osf_init2) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    v.l = ARG(0); apak_jniFieldSet(c->self, "name", v);
+    v.l = ARG(1); apak_jniFieldSet(c->self, "type", v);
+    v.z = c->args[2].z; apak_jniFieldSet(c->self, "unshared", v);
+}
+IMPL(osf_getName) { ApakJValue v; memset(&v, 0, sizeof v); apak_jniFieldGet(c->self, "name", &v); RETO(v.l); }
+IMPL(osf_getType) { ApakJValue v; memset(&v, 0, sizeof v); apak_jniFieldGet(c->self, "type", &v); RETO(v.l); }
+IMPL(ara_init) {
+    int n = c->args[0].i;
+    ApakJObject *arr;
+    ApakJValue v;
+    if (n < 0) { apak_jniThrow(c->env, "java/lang/NegativeArraySizeException", ""); return; }
+    arr = apak_jniNewArray('L', n, "java/lang/Object");
+    memset(&v, 0, sizeof v); v.l = arr; apak_jniFieldSet(c->self, "array", v);
+}
+IMPL(ara_initArr) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v); v.l = ARG(0); apak_jniFieldSet(c->self, "array", v);
+}
+IMPL(ara_length) {
+    ApakJValue v; memset(&v, 0, sizeof v); apak_jniFieldGet(c->self, "array", &v);
+    RETI(v.l ? apak_jniArrayCount(v.l) : 0);
+}
+IMPL(ara_get) {
+    int i = c->args[0].i;
+    ApakJValue v; memset(&v, 0, sizeof v); apak_jniFieldGet(c->self, "array", &v);
+    if (!v.l) { RETO(NULL); return; }
+    RETO(apak_jniArrayGet(v.l, i));
+}
+IMPL(ara_set) {
+    int i = c->args[0].i;
+    ApakJObject *val = ARG(1);
+    ApakJValue v; memset(&v, 0, sizeof v); apak_jniFieldGet(c->self, "array", &v);
+    if (v.l) apak_jniArraySet(v.l, i, val);
+}
+IMPL(ara_getAndSet) {
+    int i = c->args[0].i;
+    ApakJObject *val = ARG(1);
+    ApakJValue v; memset(&v, 0, sizeof v); apak_jniFieldGet(c->self, "array", &v);
+    ApakJObject *old = (v.l) ? apak_jniArrayGet(v.l, i) : NULL;
+    if (v.l) apak_jniArraySet(v.l, i, val);
+    RETO(old);
+}
+IMPL(ara_compareAndSet) {
+    int i = c->args[0].i;
+    ApakJObject *exp = ARG(1), *upd = ARG(2);
+    ApakJValue v; memset(&v, 0, sizeof v); apak_jniFieldGet(c->self, "array", &v);
+    if (!v.l) { RETZ(0); return; }
+    ApakJObject *cur = apak_jniArrayGet(v.l, i);
+    if (cur == exp) { apak_jniArraySet(v.l, i, upd); RETZ(1); }
+    else RETZ(0);
+}
 IMPL(bool_value) { RETZ(unbox(c->self).z); }
 IMPL(bool_parse) {
     const char *s = ARGS(0);
@@ -5221,10 +5295,12 @@ static int javaParseDoubleText(const uint16_t *s, int32_t n, double *out) {
     size_t len;
     char *end;
     double v;
+    /* The trims below read s, so the null check comes before them. */
+    if (!s || n <= 0) return -1;
     while (a < b && s[a] <= ' ') a++;
     while (b > a && s[b - 1] <= ' ') b--;
+    if (b <= a) return -1;
     len = (size_t)(b - a);
-    if (!s || len == 0) return -1;
     if (len + 1 > sizeof stack) {
         buf = (char *)malloc(len + 1);
         if (!buf) return -1;
@@ -5597,6 +5673,11 @@ static const char *sysProp(const char *k, char *buf, size_t cap) {
     }
     return NULL;
 }
+IMPL(bool_getBoolean) {
+    char buf[256];
+    const char *v = sysProp(ARGS(0), buf, sizeof buf);
+    RETZ(v && strcasecmp(v, "true") == 0);
+}
 IMPL(sys_getProperty) {
     char buf[256];
     const char *v = sysProp(ARGS(0), buf, sizeof buf);
@@ -5708,23 +5789,6 @@ static void localePart(ApakJCall *c, int country, char sep) {
         snprintf(buf, sizeof buf, "%s", u ? u + 1 : "");
     } else {
         snprintf(buf, sizeof buf, "%.*s", u ? (int)(u - tag) : (int)strlen(tag), tag);
-    }
-    RETS(buf);
-}
-/* toLanguageTags() is Java 19's list form (API 33 on Android): the locale's
- * own tag, then its language, comma-separated, so code that asks for it gets
- * a real list instead of a null it would dereference. */
-IMPL(loc_tags) {
-    const char *tag = (const char *)apak_jniPayload(c->self);
-    const char *u;
-    char buf[128];
-    if (!tag) tag = "en_US";
-    u = strchr(tag, '_');
-    if (u) {
-        int l = (int)(u - tag);
-        snprintf(buf, sizeof buf, "%.*s-%s,%.*s", l, tag, u + 1, l, tag);
-    } else {
-        snprintf(buf, sizeof buf, "%s,%s", tag, tag);
     }
     RETS(buf);
 }
@@ -5854,8 +5918,12 @@ IMPL(fis_read_bytes) {
     /* read(byte[]) is read(byte[], 0, b.length) in Java, and it arrives here
      * with one argument: taking offsets out of the two arguments it did not get
      * read whatever was on the stack — the app's own level load did exactly
-     * that and caught an IndexOutOfBoundsException out of "read". */
-    int32_t off = c->nargs >= 3 ? c->args[1].i : 0, len, total;
+     * that and caught an IndexOutOfBoundsException out of "read". The
+     * three-argument form reads both of its own; `len` used to be left unset
+     * on that shape, so fread() was asked for whatever the stack held. */
+    int32_t off = c->nargs >= 3 ? c->args[1].i : 0;
+    int32_t len = c->nargs >= 3 ? c->args[2].i : 0;
+    int32_t total;
     char type;
     unsigned char *dst = (unsigned char *)apak_jniArrayData(ARG(0), &total, &type);
     if (c->nargs < 3) len = total;
@@ -5903,8 +5971,11 @@ IMPL(isr_read) {
 }
 IMPL(isr_read_chars) {
     Isr *s = apak_jniPayload(c->self); if (!s || !s->in) { RETI(-1); return; }
-    /* read(char[]) is read(char[], 0, c.length), as above. */
-    int32_t off = c->nargs >= 3 ? c->args[1].i : 0, len, total;
+    /* read(char[]) is read(char[], 0, c.length), as above, and the
+     * three-argument form takes its own length as well. */
+    int32_t off = c->nargs >= 3 ? c->args[1].i : 0;
+    int32_t len = c->nargs >= 3 ? c->args[2].i : 0;
+    int32_t total;
     char type;
     uint16_t *dst = (uint16_t *)apak_jniArrayData(ARG(0), &total, &type);
     if (c->nargs < 3) len = total;
@@ -6651,7 +6722,8 @@ IMPL(ctx_checkPermission) {
     char key[220];
     snprintf(key, sizeof key, "checkSelfPermission %s", p ? p : "");
     apak_jniLogOnce(key, granted ? "checkSelfPermission(%s) -> GRANTED (the runtime gives it)"
-                                 : "checkSelfPermission(%s) -> DENIED (the runtime has nothing for it)");
+                                 : "checkSelfPermission(%s) -> DENIED (the runtime has nothing for it)",
+                    p ? p : "?");
     RETI(granted ? 0 : -1);
 }
 /* PackageManager.checkPermission(permission, package): the same answer, so the
@@ -7240,7 +7312,7 @@ IMPL(mp_prepare) {
     }
     bytes = soundBytes(st->path, &len, why, sizeof why);
     if (!bytes) {
-        snprintf(key, sizeof key, "MediaPlayer.prepare %s", st->path);
+        snprintf(key, sizeof key, "MediaPlayer.prepare %.150s", st->path);
         apak_jniLogOnce(key, "MediaPlayer.prepare(\"%.150s\") -> nothing to play: %s", st->path,
                         why[0] ? why : "unreadable");
         return;
@@ -7248,7 +7320,7 @@ IMPL(mp_prepare) {
     st->sample = apak_wavmixLoadMemory(bytes, len);
     free(bytes);
     if (!st->sample) {
-        snprintf(key, sizeof key, "MediaPlayer.decode %s", st->path);
+        snprintf(key, sizeof key, "MediaPlayer.decode %.150s", st->path);
         apak_jniLogOnce(key,
                         "MediaPlayer.prepare(\"%.150s\") -> nothing to play: not a WAV or an Ogg Vorbis stream "
                         "this decoder reads (MP3 is not decoded)",
@@ -7308,10 +7380,6 @@ IMPL(mp_stop) {
 IMPL(mp_setDisplay) {
     mediaPlayer *st = mpState(c->self);
     if (st) st->hasDisplay = 1;
-}
-IMPL(mp_noDisplay) {
-    mediaPlayer *st = mpState(c->self);
-    if (st) st->hasDisplay = 0;
 }
 IMPL(mp_reset) {
     mediaPlayer *st = mpState(c->self);
@@ -7475,6 +7543,7 @@ static ApakJObject *contentHit(float x, float y) {
  * events that follow. Cleared on UP/CANCEL. */
 static ApakJObject *g_touchTarget;
 static void dialogWindowHide(void);
+static int dialogWindowIsShowing(void);
 static int dispatchMotionToViews(ApakJObject *ev, const char *actName, const char *viewName,
                                  const char *sig, int isTouch, ApakJObject **consumedBy) {
     if (isTouch && layoutDebugOn()) {
@@ -7604,24 +7673,84 @@ ANDROIDRT_EXPORT int androidrt_activity_dispatchMotion(ApakJObject *ev) {
     /* No view took the DOWN, so no view can be waiting for the UP. */
     return 0;
 }
+/* Android's Back. The system sends KEYCODE_BACK to the focused window, and
+ * the window turns it into Activity.onBackPressed() — the dialog on top takes
+ * it first (Back dismisses an alert), then the app's own onBackPressed (which
+ * on a modern app is androidx's OnBackPressedDispatcher), and the framework's
+ * default finishes the screen. This runtime used to hand BACK to onKeyDown
+ * only, so a Java app's documented "B to Back" did nothing, and even a call to
+ * onBackPressed() that the app made itself reached a no-op default. */
+static int g_backHandled;   /* the Back key being dispatched already ran its action */
+static int dialogWindowBack(void);   /* with the dialog window, below */
+static int activityBackPressed(ApakJObject *act) {
+    if (g_backHandled) return 1;
+    g_backHandled = 1;
+    if (!act) return 0;
+    fprintf(stderr, "[androidrt] input: Back reaches Activity.onBackPressed()\n");
+    apak_jniCallMethod(apak_jniMainEnv(), act, "onBackPressed", "()V", NULL, NULL);
+    return 1;
+}
 ANDROIDRT_EXPORT int androidrt_activity_dispatchKey(ApakJObject *ev) {
     ApakJValue a[1];
     ApakJObject *act = apak_jniActivity();
+    const ApakKeyEventData *d = (const ApakKeyEventData *)apak_jniPayload(ev);
+    int back;
+    int handled;
+    /* A controller's B is the player's Back. A pad's B reaches the runtime as
+     * KEYCODE_BUTTON_B from the native gamepad map (the keyboard map and the
+     * Penguin preset already send KEYCODE_BACK), but Android's Back chain is
+     * keyed on KEYCODE_BACK, so the window turns a gamepad's B into that key
+     * before the app sees it: the app's own dispatchKeyEvent / onBackPressed
+     * chain runs exactly as it does for a Back press, and a shown dialog
+     * still takes the key first. One press stays one action: the DOWN acts
+     * and the UP is consumed with it. */
+    if (d && d->keyCode == AKEYCODE_BUTTON_B && (d->source & AINPUT_SOURCE_GAMEPAD)) {
+        ApakKeyEventData *rekey = (ApakKeyEventData *)apak_jniPayload(ev);
+        if (d->action != AKEY_EVENT_ACTION_UP)
+            fprintf(stderr,
+                    "[androidrt] input: the pad's B is Android's Back (KEYCODE_BUTTON_B -> KEYCODE_BACK)\n");
+        rekey->keyCode = AKEYCODE_BACK;
+        d = rekey;
+    }
+    back = d && d->keyCode == AKEYCODE_BACK;
+    /* Back is a one-shot key: Android's window acts on the DOWN and consumes
+     * the UP as part of the same press, so an app's handler — androidx's above
+     * all — is not given the pair twice. Without this the real Sudoku title
+     * finished its screen on each half of one press. */
+    if (back && d->action == AKEY_EVENT_ACTION_UP) return 1;
+    /* A dialog is its own window and holds the focus: Back belongs to it, not
+     * to the activity behind it. Its cancel() decides whether it closes (a
+     * dialog that setCancelable(false) stays), and the app's own
+     * OnCancel/OnDismiss listeners run. */
+    if (back && dialogWindowIsShowing()) return dialogWindowBack();
+    g_backHandled = 0;
     memset(a, 0, sizeof a);
     a[0].l = ev;
-    if (act && hasDexOverride(act, "dispatchKeyEvent", "(Landroid/view/KeyEvent;)Z"))
-        return callViewBool(act, "dispatchKeyEvent", "(Landroid/view/KeyEvent;)Z", a);
+    if (act && hasDexOverride(act, "dispatchKeyEvent", "(Landroid/view/KeyEvent;)Z")) {
+        /* An app's own dispatchKeyEvent is Android's first chance, and its
+         * chain can already route Back (androidx's ComponentActivity does,
+         * through the window's superDispatchKeyEvent). When that chain ran the
+         * action and still answered false, the window had still consumed the
+         * key: the Down must not reach Back a second time. */
+        handled = callViewBool(act, "dispatchKeyEvent", "(Landroid/view/KeyEvent;)Z", a);
+        return handled || (back && g_backHandled);
+    }
     if (g_contentView && callViewBool(g_contentView, "dispatchKeyEvent", "(Landroid/view/KeyEvent;)Z", a))
         return 1;
     if (act) {
-        const ApakKeyEventData *d = (const ApakKeyEventData *)apak_jniPayload(ev);
         const char *name = d && d->action == AKEY_EVENT_ACTION_UP ? "onKeyUp" : "onKeyDown";
         ApakJValue ka[2];
         if (hasDexOverride(act, name, "(ILandroid/view/KeyEvent;)Z")) {
             memset(ka, 0, sizeof ka);
             ka[0].i = d ? d->keyCode : 0; ka[1].l = ev;
-            return callViewBool(act, name, "(ILandroid/view/KeyEvent;)Z", ka);
+            if (callViewBool(act, name, "(ILandroid/view/KeyEvent;)Z", ka)) return 1;
         }
+    }
+    if (back) {
+        /* The DOWN is the press; its UP is part of the same press, not a
+         * second Back. Both are reported handled, as the window does. */
+        if (d->action == AKEY_EVENT_ACTION_UP) return 1;
+        return activityBackPressed(act);
     }
     return 0;
 }
@@ -7737,7 +7866,16 @@ IMPL(act_superGeneric) {
     RETZ(callViewBool(g_contentView, "dispatchGenericMotionEvent", "(Landroid/view/MotionEvent;)Z", c->args));
 }
 IMPL(act_superKey) {
-    RETZ(callViewBool(g_contentView, "dispatchKeyEvent", "(Landroid/view/KeyEvent;)Z", c->args));
+    /* An app that overrides dispatchKeyEvent and calls super reaches the
+     * framework's own default here; Back must still become onBackPressed(),
+     * because the view tree is not the window that wins that key. */
+    const ApakKeyEventData *d = (const ApakKeyEventData *)apak_jniPayload((ApakJObject *)c->args[0].l);
+    if (callViewBool(g_contentView, "dispatchKeyEvent", "(Landroid/view/KeyEvent;)Z", c->args)) RETZ(1);
+    if (d && d->keyCode == AKEYCODE_BACK) {
+        if (d->action == AKEY_EVENT_ACTION_UP) RETZ(1);
+        RETZ(activityBackPressed(apak_jniActivity()));
+    }
+    RETZ(0);
 }
 IMPL(act_superOnTouch) {
     RETZ(callViewBool(g_contentView, "onTouchEvent", "(Landroid/view/MotionEvent;)Z", c->args));
@@ -7804,10 +7942,6 @@ IMPL(act_actionbar) { RETO(keep(&g_actionbar, "android/app/ActionBar")); }
  * object of androidx's class, so the title, subtitle and navigation icon an app
  * sets on it are no-ops of the bar's own. A null there was the Notes app's next
  * NullPointerException in onCreate, right after it had built its whole screen. */
-static ApakJObject *g_supportActionBar = NULL;
-IMPL(act_supportActionBar) {
-    RETO(keep(&g_supportActionBar, "androidx/appcompat/app/ActionBar"));
-}
 /* The bar's custom view: the app inflates a layout into it and then asks for it
  * back (the Editor builds its title row that way, so returning null here was the
  * next NullPointerException in its onCreate). */
@@ -7833,6 +7967,21 @@ IMPL(act_finish) {
     fprintf(stderr, "[androidrt][jni] Activity.finish() called by the game\n");
     apak_jniFinish();
 }
+/* Android's Activity.onBackPressed() default: the screen finishes. An app's own
+ * handler runs instead of this when it overrides the method, and androidx's
+ * ComponentActivity routes the key through its OnBackPressedDispatcher (which
+ * pops fragments and runs registered callbacks) before its fallback reaches
+ * here. It used to be a no-op, which made an app that calls
+ * super.onBackPressed() — or does not override the method at all — stay open
+ * after the user pressed Back. */
+IMPL(act_onBackPressed) {
+    fprintf(stderr, "[androidrt][jni] Activity.onBackPressed(): the framework default, so the screen finishes\n");
+    act_finish(c);
+}
+/* isFinishing(): true once finish() has been asked for, as on Android. An app
+ * that guards a double Back ("press again to exit") or a save reads it. */
+IMPL(act_isFinishing) { RETZ(apak_jniFinished()); }
+IMPL(act_isDestroyed) { RETZ(apak_jniDestroyed()); }
 IMPL(act_intent) {
     /* The screen's own intent: the one that started it, or — when the app
      * started a screen of its own naming this same class — that intent, with
@@ -7960,7 +8109,8 @@ IMPL(res_identifier) {
         if (found) { RETI((int32_t)found); return; }
     }
     {
-        char why[512];
+        /* three names of up to 255 bytes each, plus the sentence */
+        char why[1024];
         snprintf(why, sizeof why, "getIdentifier(\"%s\", \"%s\", \"%s\") is not in this"
                  " APK's resource table, so the id it answers is the runtime's own",
                  namebuf, typebuf,
@@ -7979,11 +8129,14 @@ IMPL(res_identifier) {
     if (e) { free(e->name); e->name = strdup(key); free(e->str); e->str = strdup(namebuf); e->intval = 0; e->boolval = 0; e->dim = 0; e->color = 0; }
     RETI(id);
 }
-static int res_id_from_arg(void) { return 0; }
 IMPL(res_getString) {
     int id = (int)c->args[0].i;
     ApakRes *table = layoutTable();
     char app[512];
+    /* The fallback name lives in this frame, not in the block that builds it:
+     * it is read after that block ends, so a buffer declared there had already
+     * gone out of scope and the id answered whatever the stack held by then. */
+    char fallback[64];
     ResEntry *e;
     const char *s;
     /* An app's R.string id is in its own resources.arsc, which the layout
@@ -7992,7 +8145,11 @@ IMPL(res_getString) {
     if (table && apak_resString(table, (uint32_t)id, app, sizeof app) == 0) RETS(app);
     e = res_get(id, 1);
     s = (e && e->str) ? e->str : NULL;
-    if (!s) { char buf[64]; snprintf(buf, sizeof buf, "resource_%d", id); s = buf; if (e) { free(e->str); e->str = strdup(buf); } }
+    if (!s) {
+        snprintf(fallback, sizeof fallback, "resource_%d", id);
+        s = fallback;
+        if (e) { free(e->str); e->str = strdup(fallback); }
+    }
     RETS(s);
 }
 IMPL(res_getStringFmt) {
@@ -8215,11 +8372,6 @@ IMPL(sqlite_count) { RETI(0); }
 IMPL(sqlite_true) { RETI(1); }
 IMPL(sqlite_false) { RETI(0); }
 IMPL(sqlite_zero_long) { RETJ(0); }
-IMPL(sqlite_zero_double) { c->ret.d = 0; }
-IMPL(sqlite_colidx) {
-    (void)c;
-    RETI(-1);
-}
 IMPL(sqlite_emptystr) { RETS(""); }
 /* android.view.Gravity: the absolute gravity of a child, which DrawerLayout
  * uses to decide whether a drawer is on the left or the right. Relative
@@ -14615,7 +14767,6 @@ IMPL(sqlite_insert) {
                 (int)t->nrows - 1, (int)t->nrows, d->name, t->name, d->name);
     { c->ret.j = (int64_t)(id); return; }
 }
-IMPL(sqlite_insertOrThrow) { sqlite_insert(c); }
 IMPL(sqlite_delete) {
     SqlDb *d = dbOf(c->self);
     const char *table = ARGS(0);
@@ -14688,7 +14839,6 @@ static ApakJObject *sqlOpenDb(ApakJObject *helper, const char *name) {
     }
     return db;
 }
-IMPL(sqlite_open) { { c->ret.l = sqlOpenDb(c->self, ARG(0) ? apak_jniStringUtf(ARG(0)) : NULL); return; } }
 /* SQLiteOpenHelper: the name the app gave it is what makes two helpers one
  * database, so the constructor keeps it. */
 typedef struct {
@@ -15094,8 +15244,6 @@ static void class_getConstructor(ApakJCall *c);
  */
 IMPL(disp_zeroF) { RETF(0); }
 IMPL(disp_rect) { RETO(apak_jniNewInstance("android/graphics/Rect")); }
-IMPL(inset_init) { (void)c; }
-IMPL(ctx_noopInt) { (void)c; }
 IMPL(proc_myUid) { RETI(10000); }
 IMPL(um_isUnlocked) { RETZ(1); }
 IMPL(cfg_layoutDirection) { RETI(0); }
@@ -15142,9 +15290,6 @@ IMPL(str_regionMatches) {
         RETZ(strncasecmp(self + toff, other + ooff, (size_t)len) == 0);
     else
         RETZ(strncmp(self + toff, other + ooff, (size_t)len) == 0);
-}
-IMPL(bitset_init) {
-    (void)c;
 }
 /* ThreadLocal: the runtime's threads each get their own slot, so a lazy or a
  * formatting helper that keeps its state per thread sees the value it stored
@@ -15363,9 +15508,10 @@ static const ApakJMethodDef kThreadLocal[] = {
 };
 /* The classes this pass added that the big tables above have no row for: each
  * one is a real Android class with the members the Fossify apps asked for. */
+static const ApakJFieldDef kThreadLocalFields[] = { F("threadLocalHashCode", "I"), FEND };
 static const ApakJClassDef kExtras[] = {
     { "java/lang/Package", "java/lang/Object", kPackage, NULL },
-    { "java/lang/ThreadLocal", "java/lang/Object", kThreadLocal, NULL },
+    { "java/lang/ThreadLocal", "java/lang/Object", kThreadLocal, kThreadLocalFields },
     { "android/os/UserManager", "java/lang/Object", kUserManager, NULL },
     { "android/app/job/JobScheduler", "java/lang/Object", kJobScheduler, NULL },
     { "android/app/job/JobInfo", "java/lang/Object", kJobInfo, NULL },
@@ -15532,10 +15678,15 @@ IMPL(class_getDeclaredMethod) {
         return;
     }
     if (pt) data = apak_jniArrayData(pt, &len, &t);
+    /* The parameter list is a Class[]: an array of anything else is answered
+     * as no parameters instead of having its elements read as object pointers,
+     * and an element that is not a class object is skipped by the class-name
+     * call below (apak_jniAsClass checks the object's kind). */
+    if (t != 'L') { data = NULL; len = 0; }
     sig[at++] = '(';
     for (i = 0; i < len && at + 4 < sizeof sig; i++) {
         ApakJObject *k = ((ApakJObject **)data)[i];
-        const char *cn = k ? apak_jniClassName(k) : NULL;
+        const char *cn = apak_jniClassName(apak_jniAsClass(k));
         if (!classDescriptor(cn, d, sizeof d)) continue;
         snprintf(sig + at, sizeof sig - at, "%s", d);
         at += strlen(sig + at);
@@ -15588,7 +15739,9 @@ static void fieldDataFree(void *p) {
 }
 IMPL(class_getDeclaredField) {
     const char *name = ARG(0) ? apak_jniStringUtf(ARG(0)) : NULL;
-    const char *owner = apak_jniClassName(c->self);
+    /* self is the Class object this static method runs on, so its name is the
+     * class's own (a jclass is a jobject with the class record first). */
+    const char *owner = apak_jniClassName((const ApakJClass *)c->self);
     ApakJObject *fo;
     FieldData *fd;
     if (!name || !*name || !owner) RETO(NULL);
@@ -17416,6 +17569,32 @@ IMPL(str_lastIndexOfChar) {
         }
     RETI(-1);
 }
+IMPL(str_lastIndexOfCharFrom) {
+    const uint16_t *s = apak_jniStringChars(c->self);
+    int32_t n = apak_jniStringLength(c->self);
+    int32_t cp = c->args[0].i;
+    int32_t from = c->args[1].i;
+    int32_t i;
+    if (cp < 0 || cp > 0xffff) {
+        RETI(-1);
+        return;
+    }
+    if (n <= 0) {
+        RETI(-1);
+        return;
+    }
+    if (from >= n) from = n - 1;
+    if (from < 0) {
+        RETI(-1);
+        return;
+    }
+    for (i = from; i >= 0; i--)
+        if (s[i] == (uint16_t)cp) {
+            RETI(i);
+            return;
+        }
+    RETI(-1);
+}
 /* ── java.util.Arrays ────────────────────────────────────────────────────
  * Every array kind gets Java's text, fill, copy, equality and a real sort on
  * the element type. An Object[] is sorted only when every element is a
@@ -17835,7 +18014,7 @@ static const ApakJMethodDef kString[] = {
     M("equalsIgnoreCase", "(Ljava/lang/String;)Z", str_equalsIgnoreCase),
     M("repeat", "(I)Ljava/lang/String;", str_repeat),
     M("indexOf", "(I)I", str_indexOfChar), M("indexOf", "(II)I", str_indexOfCharFrom),
-    M("lastIndexOf", "(I)I", str_lastIndexOfChar),
+    M("lastIndexOf", "(I)I", str_lastIndexOfChar), M("lastIndexOf", "(II)I", str_lastIndexOfCharFrom),
     M("startsWith", "(Ljava/lang/String;I)Z", str_startsWithFrom),
     M("lastIndexOf", "(Ljava/lang/String;)I", str_lastIndexOf),
     M("indexOf", "(Ljava/lang/String;I)I", str_indexOfFrom),
@@ -17874,15 +18053,14 @@ static const ApakJFieldDef kIntegerFields[] = {
 };
 /* The other primitives' TYPE constants, each on its own wrapper's table. */
 static const ApakJFieldDef kLongFields[] = { F("value", "J"), FS("TYPE", "Ljava/lang/Class;"), FEND };
-static const ApakJFieldDef kBooleanFields[] = { F("value", "Z"), FS("TYPE", "Ljava/lang/Class;"), FEND };
+static const ApakJFieldDef kBooleanFields[] = { F("value", "Z"), FS("TYPE", "Ljava/lang/Class;"), FS("TRUE", "Ljava/lang/Boolean;"), FS("FALSE", "Ljava/lang/Boolean;"), FEND };
+static const ApakJFieldDef kThreadFields[] = { F("threadLocals", "Ljava/lang/Object;"), FEND };
+
+static const ApakJFieldDef kObjectStreamFields[] = { F("name", "Ljava/lang/String;"), F("type", "Ljava/lang/Class;"), F("unshared", "Z"), FEND };
+static const ApakJFieldDef kAtomicRefArrayFields[] = { F("array", "[Ljava/lang/Object;"), FEND };
 static const ApakJFieldDef kFloatFields[] = { F("value", "F"), FS("TYPE", "Ljava/lang/Class;"), FEND };
 static const ApakJFieldDef kDoubleFields[] = { F("value", "D"), FS("TYPE", "Ljava/lang/Class;"), FEND };
 static const ApakJFieldDef kCharacterFields[] = { F("value", "C"), FS("TYPE", "Ljava/lang/Class;"), FEND };
-static const ApakJFieldDef kValueJ[] = { F("value", "J"), FEND };
-static const ApakJFieldDef kValueC[] = { F("value", "I"), FEND };
-static const ApakJFieldDef kValueZ[] = { F("value", "Z"), FEND };
-static const ApakJFieldDef kValueF[] = { F("value", "F"), FEND };
-static const ApakJFieldDef kValueD[] = { F("value", "D"), FEND };
 static const ApakJMethodDef kInteger[] = {
     S("valueOf", "(I)Ljava/lang/Integer;", int_valueOf), M("<init>", "(I)V", int_init),
     M("intValue", "()I", int_intValue), M("longValue", "()J", int_longValue),
@@ -17919,7 +18097,30 @@ static const ApakJMethodDef kBoolean[] = {
     M("equals", "(Ljava/lang/Object;)Z", bool_equals), M("hashCode", "()I", bool_hash),
     M("toString", "()Ljava/lang/String;", bool_toStringSelf),
     S("parseBoolean", "(Ljava/lang/String;)Z", bool_parse),
+    S("getBoolean", "(Ljava/lang/String;)Z", bool_getBoolean),
     S("toString", "(Z)Ljava/lang/String;", bool_toString), END,
+};
+static const ApakJMethodDef kAccessController[] = {
+    S("doPrivileged", "(Ljava/security/PrivilegedAction;)Ljava/lang/Object;", ac_doPrivileged),
+    S("doPrivileged", "(Ljava/security/PrivilegedAction;Ljava/security/AccessControlContext;)Ljava/lang/Object;", ac_doPrivileged),
+    S("doPrivileged", "(Ljava/security/PrivilegedExceptionAction;)Ljava/lang/Object;", ac_doPrivileged),
+    END,
+};
+static const ApakJMethodDef kObjectStreamField[] = {
+    M("<init>", "(Ljava/lang/String;Ljava/lang/Class;)V", osf_init),
+    M("<init>", "(Ljava/lang/String;Ljava/lang/Class;Z)V", osf_init2),
+    M("getName", "()Ljava/lang/String;", osf_getName),
+    M("getType", "()Ljava/lang/Class;", osf_getType),
+    END,
+};
+static const ApakJMethodDef kAtomicRefArray[] = {
+    M("<init>", "(I)V", ara_init), M("<init>", "([Ljava/lang/Object;)V", ara_initArr),
+    M("length", "()I", ara_length), M("get", "(I)Ljava/lang/Object;", ara_get),
+    M("set", "(ILjava/lang/Object;)V", ara_set),
+    M("lazySet", "(ILjava/lang/Object;)V", ara_set),
+    M("getAndSet", "(Ljava/lang/Object;)Ljava/lang/Object;", ara_getAndSet),
+    M("compareAndSet", "(Ljava/lang/Object;Ljava/lang/Object;)Z", ara_compareAndSet),
+    END,
 };
 static const ApakJMethodDef kFloat[] = {
     S("valueOf", "(F)Ljava/lang/Float;", float_valueOf), M("<init>", "(F)V", int_init),
@@ -18128,9 +18329,6 @@ IMPL(tv_getDimension) {
         default: RETF((float)data); return;            /* already pixels  */
     }
 }
-/* TypedArray.peekValue: the value at that index, as a TypedValue. A null here
- * was androidx reading a style attribute it could not resolve. */
-IMPL(ta_peekValue) { RETO(apak_jniNewInstance("android/util/TypedValue")); }
 static const ApakJMethodDef kContext[] = {
     M("getFilesDir", "()Ljava/io/File;", ctx_filesDir), M("getCacheDir", "()Ljava/io/File;", ctx_cacheDir),
     M("getSharedPreferences", "(Ljava/lang/String;I)Landroid/content/SharedPreferences;", ctx_sharedPrefs),
@@ -18355,7 +18553,7 @@ static const ApakJMethodDef kActivity[] = {
     M("onRequestPermissionsResult", "(I[Ljava/lang/String;[I)V", obj_noop),
     M("getWindowManager", "()Landroid/view/WindowManager;", act_windowManager), M("finish", "()V", act_finish),
     M("finishAffinity", "()V", act_finish), M("finishAndRemoveTask", "()V", act_finish),
-    M("isFinishing", "()Z", act_false), M("isDestroyed", "()Z", act_false), M("hasWindowFocus", "()Z", act_true),
+    M("isFinishing", "()Z", act_isFinishing), M("isDestroyed", "()Z", act_isDestroyed), M("hasWindowFocus", "()Z", act_true),
     M("getIntent", "()Landroid/content/Intent;", act_intent), M("setIntent", "(Landroid/content/Intent;)V", obj_noop),
     M("setRequestedOrientation", "(I)V", obj_noop), M("getRequestedOrientation", "()I", act_orientation),
     /* Activity.overridePendingTransition: there is no activity transition on
@@ -18390,7 +18588,7 @@ static const ApakJMethodDef kActivity[] = {
     M("getLayoutInflater", "()Landroid/view/LayoutInflater;", ctx_layoutInflater),
     M("onResume", "()V", obj_noop), M("onPause", "()V", obj_noop),
     M("onStart", "()V", obj_noop), M("onStop", "()V", obj_noop),
-    M("onDestroy", "()V", obj_noop), M("onBackPressed", "()V", obj_noop),
+    M("onDestroy", "()V", obj_noop), M("onBackPressed", "()V", act_onBackPressed),
     /* A retained instance is not carried across a configuration change here,
      * so both sides answer null the way an activity that keeps nothing does. */
     M("getLastNonConfigurationInstance", "()Ljava/lang/Object;", ret_null),
@@ -18670,13 +18868,6 @@ IMPL(window_getStatusBarColor) { RETI(getInt(c->self, "mStatusBarColor")); }
  * back, and a null answer was an NPE inside Fossify's onCreate before any view
  * existed. One instance per run, the way the framework has one per window. */
 static ApakJObject *g_windowAttrs;
-IMPL(window_setAttrs) {
-    ApakJObject *p = ARG(0);
-    if (!p || g_windowAttrs == p) return;
-    apak_jniRetain(p);
-    if (g_windowAttrs) apak_jniRelease(g_windowAttrs);
-    g_windowAttrs = p;
-}
 IMPL(window_getAttributes) {
     if (!g_windowAttrs) {
         g_windowAttrs = apak_jniNewInstance("android/view/WindowManager$LayoutParams");
@@ -20857,7 +21048,6 @@ static const ApakJFieldDef kPathFillTypeFields[] = {
     FS("INVERSE_WINDING", "Landroid/graphics/Path$FillType;"),
     FS("INVERSE_EVEN_ODD", "Landroid/graphics/Path$FillType;"), FEND,
 };
-static const ApakJMethodDef kPathFillType[] = { END };
 static const ApakJMethodDef kPath[] = {
     M("<init>", "()V", obj_noop), M("moveTo", "(FF)V", path_moveTo), M("lineTo", "(FF)V", path_lineTo),
     M("quadTo", "(FFFF)V", path_quadTo), M("cubicTo", "(FFFFFF)V", path_cubicTo),
@@ -22303,11 +22493,6 @@ static MenuItemState *menuItem_of(ApakJObject *o) {
     }
     return s;
 }
-static const char *menuText(ApakJObject *o) {
-    MenuItemState *s = menuItem_of(o);
-    if (!s) return NULL;
-    return s->title[0] ? s->title : NULL;
-}
 static ApakJObject *menuNewItem(ApakJObject *menu, int groupId, int itemId, int order, const char *title) {
     MenuState *m = menu_of(menu);
     ApakJObject *it;
@@ -23009,9 +23194,10 @@ IMPL(arr_deepToString) {
     /* For simplicity, handle one level of nesting */
     {
         ApakJObject *a = ARG(0);
-        int len=0; char t; void *d;
-        d = a ? apak_jniArrayData(a,&len,&t):NULL;
-        fprintf(stderr, "DEEPSTR len=%d t=%c d=%p\n", len, t, (void*)d); fflush(stderr);
+        int len = 0; char t = 0; void *d;
+        d = a ? apak_jniArrayData(a, &len, &t) : NULL;
+        /* no debug print here: it read `t` unset when the array was null, and
+         * it wrote one line to every launch's log for every deepToString. */
         jsbPutUtf8(&s,"[");
         if (d && t=='L') {
             ApakJObject **p = d; int i;
@@ -26494,12 +26680,18 @@ typedef struct {
     int cancelable;
     ApakJObject *positiveListener;
     ApakJObject *negativeListener;
+    ApakJObject *cancelListener;    /* DialogInterface.OnCancelListener */
+    ApakJObject *dismissListener;   /* DialogInterface.OnDismissListener */
+    ApakJObject *showListener;      /* DialogInterface.OnShowListener   */
 } DlgState;
 static void dlg_stateFree(void *p) {
     DlgState *d = (DlgState *)p;
     if (d) {
         if (d->positiveListener) apak_jniRelease(d->positiveListener);
         if (d->negativeListener) apak_jniRelease(d->negativeListener);
+        if (d->cancelListener) apak_jniRelease(d->cancelListener);
+        if (d->dismissListener) apak_jniRelease(d->dismissListener);
+        if (d->showListener) apak_jniRelease(d->showListener);
         free(d);
     }
 }
@@ -26519,13 +26711,32 @@ static void dlg_resString(int id, char *buf, size_t cap) {
     if (!res || apak_resString(res, (uint32_t)id, buf, cap) != 0)
         snprintf(buf, cap, "resource_%d", id);
 }
-static void dlg_buttonLine(DlgState *d, char *buf, size_t cap) {
+static void dlg_buttonLine(const DlgState *d, char *buf, size_t cap) {
     size_t n = 0;
     buf[0] = '\0';
     if (!d) return;
     if (d->positive[0]) { snprintf(buf, cap, "%s", d->positive); n = strlen(buf); }
     if (d->negative[0])
         snprintf(buf + n, cap > n ? cap - n : 0, "%s%s", n ? " / " : "", d->negative);
+}
+/* A bounded copy and append for a message made of parts: this is exactly the
+ * cut snprintf's "%s" makes when the text does not fit, written so the cut is
+ * the visible intent instead of an accident of two fixed buffers. */
+static void cutCopy(char *dst, size_t cap, const char *s) {
+    size_t n;
+    if (!dst || cap == 0) return;
+    if (!s) s = "";
+    n = strlen(s);
+    if (n >= cap) n = cap - 1;
+    memcpy(dst, s, n);
+    dst[n] = '\0';
+}
+static void cutCat(char *dst, size_t cap, const char *s) {
+    size_t n;
+    if (!dst || cap == 0) return;
+    n = strlen(dst);
+    if (n + 1 >= cap) return;
+    cutCopy(dst + n, cap - n, s);
 }
 static ApakJObject *g_dialogWindow;
 static RtView *g_dialogWindowNode;
@@ -26559,18 +26770,24 @@ static void dialogWindowShow(const DlgState *d) {
     {
         char line[160], msg[512];
         dlg_buttonLine(d, line, sizeof line);
-        snprintf(msg, sizeof msg, "%s%s%s", d ? d->message : "", line[0] ? "\n\n" : "", line);
-        if (d && d->title && *d->title)
-            snprintf(v->text, sizeof v->text, "%s\n\n%s", d->title, msg);
-        else
-            snprintf(v->text, sizeof v->text, "%s", msg);
+        cutCopy(msg, sizeof msg, d ? d->message : "");
+        if (line[0]) { cutCat(msg, sizeof msg, "\n\n"); cutCat(msg, sizeof msg, line); }
+        /* d->title is the dialog's own array, never NULL: "has a title" is
+         * "its first character is not the terminator". */
+        v->text[0] = '\0';
+        if (d && *d->title) {
+            cutCat(v->text, sizeof v->text, d->title);
+            cutCat(v->text, sizeof v->text, "\n\n");
+        }
+        cutCat(v->text, sizeof v->text, msg);
     }
     g_dialogWindowShowing = 1;
     fprintf(stderr, "[androidrt] lifecycle: a dialog window was shown and is drawn over the activity (%s%s)\n",
-            (d && d->title && *d->title) ? d->title : "", (d && d->title && *d->title) ? "" : (d ? d->message : ""));
+            (d && *d->title) ? d->title : "", (d && *d->title) ? "" : (d ? d->message : ""));
     if (d) dlgRegisterViews(d->title, d->message, d->positive, d->negative,
                             d->positiveListener, d->negativeListener);
 }
+static int dialogWindowIsShowing(void) { return g_dialogWindowShowing; }
 static void dialogWindowHide(void) {
     if (g_dialogWindowShowing)
         fprintf(stderr, "[androidrt] lifecycle: the dialog window was dismissed\n");
@@ -26578,21 +26795,122 @@ static void dialogWindowHide(void) {
     g_dialogWindowShowing = 0;
     g_dlgViewsN = 0;
 }
+/* Which dialog object owns the window: its state says whether Back may close
+ * it, and its listeners are the app's own handlers. */
+static ApakJObject *g_dialogShown;
+static void dialogWindowOwner(ApakJObject *dlg) {
+    if (dlg) apak_jniRetain(dlg);
+    if (g_dialogShown) apak_jniRelease(g_dialogShown);
+    g_dialogShown = dlg;
+}
+/* One place for a listener hand-off: take a reference on the new listener and
+ * give the old one back. Every setter below stores the app's object this way,
+ * so the state owns exactly one reference and its free releases one. */
+static void dlgHoldListener(ApakJObject **slot, ApakJObject *l) {
+    if (l) apak_jniRetain(l);
+    if (*slot) apak_jniRelease(*slot);
+    *slot = l;
+}
+static void dialogFireListener(ApakJObject *dlg, ApakJObject *listener, const char *method) {
+    ApakJValue a[1];
+    if (!listener) return;
+    memset(a, 0, sizeof a);
+    a[0].l = dlg;
+    apak_jniCallMethod(apak_jniMainEnv(), listener, method, "(Landroid/content/DialogInterface;)V", a, NULL);
+}
+/* Android's Dialog.dismiss(): the window goes and OnDismissListener runs. */
+static void dialogDismissWindow(ApakJObject *dlg) {
+    DlgState *d = dlg ? dlg_state(dlg) : NULL;
+    ApakJObject *l = d ? apak_jniRetain(d->dismissListener) : NULL;
+    dialogWindowHide();
+    if (l) {
+        dialogFireListener(dlg, l, "onDismiss");
+        apak_jniRelease(l);
+    }
+}
+/* Android's Dialog.onBackPressed(): cancel(). A dialog that is not cancelable
+ * keeps the key (and with it, the screen); a cancelable one runs the app's
+ * OnCancelListener, then dismisses with OnDismissListener. */
+static int dialogWindowBack(void) {
+    ApakJObject *dlg = g_dialogShown;
+    DlgState *d = dlg ? dlg_state(dlg) : NULL;
+    ApakJObject *cancel = d ? apak_jniRetain(d->cancelListener) : NULL;
+    if (d && !d->cancelable) {
+        if (cancel) apak_jniRelease(cancel);
+        fprintf(stderr, "[androidrt] input: Back: the dialog is not cancelable, so it stays\n");
+        return 1;
+    }
+    fprintf(stderr, "[androidrt] input: Back dismissed the dialog window\n");
+    dialogFireListener(dlg, cancel, "onCancel");
+    dialogDismissWindow(dlg);
+    if (cancel) apak_jniRelease(cancel);
+    return 1;
+}
 
 IMPL(dlg_init) { (void)c; dlg_state(c->self); }
 IMPL(dlg_init_int) { (void)c; dlg_state(c->self); }
+/* The window builds its own text from the dialog's state (dialogWindowShow),
+ * so the message a show() assembled here had no reader: the call passes the
+ * state along and the window does the one copy. */
+/* Android's Dialog.OnShowListener runs after the window is up. An app that
+ * builds its dialog from the Builder (AlertDialog.Builder.setOnShowListener)
+ * or sets it on the dialog keeps the same callback. */
+static void dialogFireShow(ApakJObject *dlg) {
+    DlgState *d = dlg ? dlg_state(dlg) : NULL;
+    ApakJObject *l;
+    if (!dlg || !g_dialogWindowShowing) return;
+    l = d ? apak_jniRetain(d->showListener) : NULL;
+    dialogFireListener(dlg, l, "onShow");
+    if (l) apak_jniRelease(l);
+}
 IMPL(dlg_show) {
     DlgState *d = dlg_state(c->self);
-    char line[160], msg[512];
-    dlg_buttonLine(d, line, sizeof line);
-    snprintf(msg, sizeof msg, "%s%s%s", d ? d->message : "", line[0] ? "\n\n" : "", line);
+    /* Android's Dialog.show() returns early while the dialog is up, so a
+     * second show() does not run OnShow a second time. */
+    int again = g_dialogWindowShowing && g_dialogShown == c->self;
     dialogWindowShow(d);
+    dialogWindowOwner(c->self);
+    if (!again) dialogFireShow(c->self);
 }
-IMPL(dlg_dismiss) { (void)c; dialogWindowHide(); }
+/* The runtime has one dialog window, so a dialog that is not the shown one
+ * cannot close it; a call on a dialog that is not up does nothing, as on
+ * Android. */
+static int dialogIsOwner(const ApakJObject *self) {
+    if (!g_dialogWindowShowing) return 0;
+    if (g_dialogShown == self) return 1;
+    apak_jniLogOnce("dismissNotShown",
+                    "Dialog.dismiss() from a dialog that is not the shown one: the shown window is left alone");
+    return 0;
+}
+IMPL(dlg_dismiss) {
+    if (!dialogIsOwner(c->self)) return;
+    dialogDismissWindow(c->self);
+}
+IMPL(dlg_cancel) {
+    DlgState *d;
+    ApakJObject *l;
+    if (!dialogIsOwner(c->self)) return;
+    d = dlg_state(c->self);
+    l = d ? apak_jniRetain(d->cancelListener) : NULL;
+    /* cancel() always cancels; setCancelable(false) only refuses Back. */
+    dialogFireListener(c->self, l, "onCancel");
+    if (l) apak_jniRelease(l);
+    dialogDismissWindow(c->self);
+}
+/* Dialog.onBackPressed(): a cancelable dialog cancels, a non-cancelable one
+ * keeps the key, which is Android's one line. */
+IMPL(dlg_backPressed) {
+    DlgState *d = dlg_state(c->self);
+    if (!d || !d->cancelable) return;
+    dlg_cancel(c);
+}
+IMPL(dlg_setOnCancel) { DlgState *d = dlg_state(c->self); if (d) dlgHoldListener(&d->cancelListener, ARG(0)); }
+IMPL(dlg_setOnDismiss) { DlgState *d = dlg_state(c->self); if (d) dlgHoldListener(&d->dismissListener, ARG(0)); }
+IMPL(dlg_setOnShow) { DlgState *d = dlg_state(c->self); if (d) dlgHoldListener(&d->showListener, ARG(0)); }
 IMPL(dlg_isShowing) { RETZ(g_dialogWindowShowing); }
-IMPL(dlg_setTitleRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString((int)ARG(0), d->title, sizeof d->title); }
+IMPL(dlg_setTitleRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString(c->args[0].i, d->title, sizeof d->title); }
 IMPL(dlg_setTitleCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) snprintf(d->title, sizeof d->title, "%s", s ? s : ""); }
-IMPL(dlg_setMessageRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString((int)ARG(0), d->message, sizeof d->message); }
+IMPL(dlg_setMessageRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString(c->args[0].i, d->message, sizeof d->message); }
 IMPL(dlg_setMessageCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) snprintf(d->message, sizeof d->message, "%s", s ? s : ""); }
 IMPL(dlg_setCancelable) { DlgState *d = dlg_state(c->self); if (d) d->cancelable = c->args[0].z ? 1 : 0; }
 IMPL(dlg_setIconRes) { (void)c; }
@@ -26601,15 +26919,24 @@ IMPL(dlg_getButton) { c->ret.l = g_dialogWindow; }
 IMPL(dlg_getContext) { c->ret.l = apak_jniActivity(); }
 
 IMPL(dlg_builderInit) { (void)c; dlg_state(c->self); }
-IMPL(dlg_builder_setTitleRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString((int)ARG(0), d->title, sizeof d->title); c->ret.l = c->self; }
+IMPL(dlg_builder_setTitleRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString(c->args[0].i, d->title, sizeof d->title); c->ret.l = c->self; }
 IMPL(dlg_builder_setTitleCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) snprintf(d->title, sizeof d->title, "%s", s ? s : ""); c->ret.l = c->self; }
-IMPL(dlg_builder_setMessageRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString((int)ARG(0), d->message, sizeof d->message); c->ret.l = c->self; }
+IMPL(dlg_builder_setMessageRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString(c->args[0].i, d->message, sizeof d->message); c->ret.l = c->self; }
 IMPL(dlg_builder_setMessageCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) snprintf(d->message, sizeof d->message, "%s", s ? s : ""); c->ret.l = c->self; }
-IMPL(dlg_builder_setPositiveRes) { DlgState *d = dlg_state(c->self); if (d) { dlg_resString((int)ARG(0), d->positive, sizeof d->positive); d->positiveListener = (ApakJObject *)c->args[1].l; } c->ret.l = c->self; }
-IMPL(dlg_builder_setPositiveCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) snprintf(d->positive, sizeof d->positive, "%s", s ? s : ""); c->ret.l = c->self; }
-IMPL(dlg_builder_setNegativeRes) { DlgState *d = dlg_state(c->self); if (d) { dlg_resString((int)ARG(0), d->negative, sizeof d->negative); d->negativeListener = (ApakJObject *)c->args[1].l; } c->ret.l = c->self; }
-IMPL(dlg_builder_setNegativeCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) snprintf(d->negative, sizeof d->negative, "%s", s ? s : ""); c->ret.l = c->self; }
+/* Both shapes keep the listener: the resource-id form used to store it
+ * without a reference, and the string-label form used to drop it entirely, so
+ * the common setPositiveButton("OK", listener) wiring had no callback. */
+IMPL(dlg_builder_setPositiveRes) { DlgState *d = dlg_state(c->self); if (d) { dlg_resString(c->args[0].i, d->positive, sizeof d->positive); dlgHoldListener(&d->positiveListener, (ApakJObject *)c->args[1].l); } c->ret.l = c->self; }
+IMPL(dlg_builder_setPositiveCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) { snprintf(d->positive, sizeof d->positive, "%s", s ? s : ""); dlgHoldListener(&d->positiveListener, ARG(1)); } c->ret.l = c->self; }
+IMPL(dlg_builder_setNegativeRes) { DlgState *d = dlg_state(c->self); if (d) { dlg_resString(c->args[0].i, d->negative, sizeof d->negative); dlgHoldListener(&d->negativeListener, (ApakJObject *)c->args[1].l); } c->ret.l = c->self; }
+IMPL(dlg_builder_setNegativeCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) { snprintf(d->negative, sizeof d->negative, "%s", s ? s : ""); dlgHoldListener(&d->negativeListener, ARG(1)); } c->ret.l = c->self; }
 IMPL(dlg_builder_setCancelable) { DlgState *d = dlg_state(c->self); if (d) d->cancelable = c->args[0].z ? 1 : 0; c->ret.l = c->self; }
+/* AlertDialog.Builder's own listener setters (Android 17+): the builder
+ * accumulates them and create() hands them to the dialog it builds. They used
+ * to be missing, so an app that wired its dialog this way got no callback.
+ * Android's Builder has no OnShow setter; that one lives on the dialog. */
+IMPL(dlg_builder_setCancel) { DlgState *d = dlg_state(c->self); if (d) dlgHoldListener(&d->cancelListener, ARG(0)); c->ret.l = c->self; }
+IMPL(dlg_builder_setDismiss) { DlgState *d = dlg_state(c->self); if (d) dlgHoldListener(&d->dismissListener, ARG(0)); c->ret.l = c->self; }
 IMPL(dlg_builder_setIconRes) { c->ret.l = c->self; }
 IMPL(dlg_builder_setView) { c->ret.l = c->self; }
 IMPL(dlg_builder_create) {
@@ -26620,24 +26947,33 @@ IMPL(dlg_builder_create) {
         snprintf(dd->message, sizeof dd->message, "%s", s->message);
         snprintf(dd->positive, sizeof dd->positive, "%s", s->positive);
         snprintf(dd->negative, sizeof dd->negative, "%s", s->negative);
+        if (s->positiveListener) apak_jniRetain(s->positiveListener);
+        if (dd->positiveListener) apak_jniRelease(dd->positiveListener);
         dd->positiveListener = s->positiveListener;
+        if (s->negativeListener) apak_jniRetain(s->negativeListener);
+        if (dd->negativeListener) apak_jniRelease(dd->negativeListener);
         dd->negativeListener = s->negativeListener;
+        if (s->cancelListener) apak_jniRetain(s->cancelListener);
+        dd->cancelListener = s->cancelListener;
+        if (s->dismissListener) apak_jniRetain(s->dismissListener);
+        dd->dismissListener = s->dismissListener;
+        if (s->showListener) apak_jniRetain(s->showListener);
+        dd->showListener = s->showListener;
         dd->cancelable = s->cancelable;
     }
     c->ret.l = dlg;
 }
 IMPL(dlg_builderShow) {
     DlgState *s = dlg_state(c->self);
-    char line[160], msg[512];
     dlg_builder_create(c);   /* builds the AlertDialog and copies its state */
-    dlg_buttonLine(s, line, sizeof line);
-    snprintf(msg, sizeof msg, "%s%s%s", s ? s->message : "", line[0] ? "\n\n" : "", line);
     dialogWindowShow(s);
+    dialogWindowOwner((ApakJObject *)c->ret.l);
+    dialogFireShow((ApakJObject *)c->ret.l);
 }
 IMPL(prog_init) { (void)c; dlg_state(c->self); }
 IMPL(prog_init_int) { (void)c; dlg_state(c->self); }
 IMPL(prog_setMessageCs) { DlgState *d = dlg_state(c->self); const char *s = ARGS(0); if (d) snprintf(d->message, sizeof d->message, "%s", s ? s : ""); }
-IMPL(prog_setMessageRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString((int)ARG(0), d->message, sizeof d->message); }
+IMPL(prog_setMessageRes) { DlgState *d = dlg_state(c->self); if (d) dlg_resString(c->args[0].i, d->message, sizeof d->message); }
 IMPL(prog_noop) { (void)c; }
 
 /* A dialog owns a Window, and androidx's AppCompatDialog subclasses answer
@@ -26679,37 +27015,37 @@ static const ApakJMethodDef kDialog[] = {
     M("getContext", "()Landroid/content/Context;", dlg_getContext),
     M("<init>", "(Landroid/content/Context;I)V", dlg_init_int),
     M("show", "()V", dlg_show),
-    M("dismiss", "()V", dlg_dismiss), M("hide", "()V", dlg_dismiss), M("cancel", "()V", dlg_dismiss),
+    M("dismiss", "()V", dlg_dismiss), M("hide", "()V", dlg_dismiss), M("cancel", "()V", dlg_cancel),
     M("isShowing", "()Z", dlg_isShowing),
     M("setTitle", "(I)V", dlg_setTitleRes), M("setTitle", "(Ljava/lang/CharSequence;)V", dlg_setTitleCs),
     M("setMessage", "(I)V", dlg_setMessageRes), M("setMessage", "(Ljava/lang/CharSequence;)V", dlg_setMessageCs),
     M("setCancelable", "(Z)V", dlg_setCancelable), M("setCanceledOnTouchOutside", "(Z)V", obj_noop),
     M("setIcon", "(I)V", dlg_setIconRes),
-    M("setOnDismissListener", "(Landroid/content/DialogInterface$OnDismissListener;)V", obj_noop),
-    M("setOnCancelListener", "(Landroid/content/DialogInterface$OnCancelListener;)V", obj_noop),
-    M("setOnShowListener", "(Landroid/content/DialogInterface$OnShowListener;)V", obj_noop),
+    M("setOnDismissListener", "(Landroid/content/DialogInterface$OnDismissListener;)V", dlg_setOnDismiss),
+    M("setOnCancelListener", "(Landroid/content/DialogInterface$OnCancelListener;)V", dlg_setOnCancel),
+    M("setOnShowListener", "(Landroid/content/DialogInterface$OnShowListener;)V", dlg_setOnShow),
     M("findViewById", "(I)Landroid/view/View;", dlg_findViewById),
     M("getContext", "()Landroid/content/Context;", dlg_getContext),
-    M("onBackPressed", "()V", dlg_dismiss), M("setContentView", "(Landroid/view/View;)V", obj_noop),
+    M("onBackPressed", "()V", dlg_backPressed), M("setContentView", "(Landroid/view/View;)V", obj_noop),
     END,
 };
 static const ApakJMethodDef kAlertDialog[] = {
     M("<init>", "(Landroid/content/Context;)V", dlg_init),
     M("<init>", "(Landroid/content/Context;I)V", dlg_init_int),
     M("show", "()V", dlg_show),
-    M("dismiss", "()V", dlg_dismiss), M("hide", "()V", dlg_dismiss), M("cancel", "()V", dlg_dismiss),
+    M("dismiss", "()V", dlg_dismiss), M("hide", "()V", dlg_dismiss), M("cancel", "()V", dlg_cancel),
     M("isShowing", "()Z", dlg_isShowing),
     M("setTitle", "(I)V", dlg_setTitleRes), M("setTitle", "(Ljava/lang/CharSequence;)V", dlg_setTitleCs),
     M("setMessage", "(I)V", dlg_setMessageRes), M("setMessage", "(Ljava/lang/CharSequence;)V", dlg_setMessageCs),
     M("setCancelable", "(Z)V", dlg_setCancelable), M("setCanceledOnTouchOutside", "(Z)V", obj_noop),
     M("setIcon", "(I)V", dlg_setIconRes),
-    M("setOnDismissListener", "(Landroid/content/DialogInterface$OnDismissListener;)V", obj_noop),
-    M("setOnCancelListener", "(Landroid/content/DialogInterface$OnCancelListener;)V", obj_noop),
-    M("setOnShowListener", "(Landroid/content/DialogInterface$OnShowListener;)V", obj_noop),
+    M("setOnDismissListener", "(Landroid/content/DialogInterface$OnDismissListener;)V", dlg_setOnDismiss),
+    M("setOnCancelListener", "(Landroid/content/DialogInterface$OnCancelListener;)V", dlg_setOnCancel),
+    M("setOnShowListener", "(Landroid/content/DialogInterface$OnShowListener;)V", dlg_setOnShow),
     M("findViewById", "(I)Landroid/view/View;", dlg_findViewById),
     M("getButton", "(I)Landroid/widget/Button;", dlg_getButton),
     M("getContext", "()Landroid/content/Context;", dlg_getContext),
-    M("onBackPressed", "()V", dlg_dismiss), M("setContentView", "(Landroid/view/View;)V", obj_noop),
+    M("onBackPressed", "()V", dlg_backPressed), M("setContentView", "(Landroid/view/View;)V", obj_noop),
     END,
 };
 static const ApakJMethodDef kProgressDialog[] = {
@@ -26722,6 +27058,7 @@ static const ApakJMethodDef kProgressDialog[] = {
     M("setTitle", "(I)V", dlg_setTitleRes), M("setTitle", "(Ljava/lang/CharSequence;)V", dlg_setTitleCs),
     M("setProgress", "(I)V", prog_noop), M("setProgress", "(II)V", prog_noop),
     M("setIndeterminate", "(Z)V", prog_noop), M("setCancelable", "(Z)V", dlg_setCancelable),
+    M("setOnShowListener", "(Landroid/content/DialogInterface$OnShowListener;)V", dlg_setOnShow),
     END,
 };
 static const ApakJMethodDef kAlertDialogBuilder[] = {
@@ -26742,6 +27079,8 @@ static const ApakJMethodDef kAlertDialogBuilder[] = {
     M("setNeutralButton", "(Ljava/lang/CharSequence;Landroid/content/DialogInterface$OnClickListener;)Landroid/app/AlertDialog$Builder;", dlg_builder_setPositiveCs),
     M("setCancelable", "(Z)Landroid/app/AlertDialog$Builder;", dlg_builder_setCancelable),
     M("setCanceledOnTouchOutside", "(Z)Landroid/app/AlertDialog$Builder;", dlg_builder_setCancelable),
+    M("setOnCancelListener", "(Landroid/content/DialogInterface$OnCancelListener;)Landroid/app/AlertDialog$Builder;", dlg_builder_setCancel),
+    M("setOnDismissListener", "(Landroid/content/DialogInterface$OnDismissListener;)Landroid/app/AlertDialog$Builder;", dlg_builder_setDismiss),
     M("setIcon", "(I)Landroid/app/AlertDialog$Builder;", dlg_builder_setIconRes),
     M("setView", "(Landroid/view/View;)Landroid/app/AlertDialog$Builder;", dlg_builder_setView),
     M("create", "()Landroid/app/AlertDialog;", dlg_builder_create),
@@ -27137,7 +27476,7 @@ static const ApakJClassDef kBase[] = {
     { "android/os/Message", "java/lang/Object", kMessage, NULL },
     { "android/os/HandlerThread", "java/lang/Thread", kHandlerThread, NULL },
     { "java/lang/Double", "java/lang/Number", kDouble, kDoubleFields },
-    { "java/lang/Thread", "java/lang/Object", kThread, NULL },
+    { "java/lang/Thread", "java/lang/Object", kThread, kThreadFields },
     { "java/lang/StringBuilder", "java/lang/Object", kStringBuilder, NULL },
     { "java/lang/StringBuffer", "java/lang/Object", kStringBuffer, NULL },
     { "java/lang/System", "java/lang/Object", kSystem, kSystemFields },
@@ -27333,6 +27672,12 @@ static const ApakJClassDef kBase[] = {
     { "java/util/zip/DeflaterOutputStream", "java/io/FilterOutputStream", kObject, NULL },
     { "java/security/MessageDigest", "java/lang/Object", kObject, NULL },
     { "java/security/DigestInputStream", "java/io/FilterInputStream", kObject, NULL },
+    { "java/security/AccessController", "java/lang/Object", kAccessController, NULL },
+    { "java/io/ObjectStreamField", "java/lang/Object", kObjectStreamField, kObjectStreamFields },
+    { "java/util/concurrent/atomic/AtomicReferenceArray", "java/lang/Object", kAtomicRefArray, kAtomicRefArrayFields },
+    { "java/security/PrivilegedAction", "java/lang/Object", kObject, NULL },
+    { "java/security/PrivilegedExceptionAction", "java/lang/Object", kObject, NULL },
+    { "java/security/AccessControlContext", "java/lang/Object", kObject, NULL },
     { "javax/crypto/Cipher", "java/lang/Object", kObject, NULL },
     { "javax/crypto/Mac", "java/lang/Object", kObject, NULL },
     { "javax/crypto/spec/SecretKeySpec", "java/lang/Object", kObject, NULL },
@@ -28626,6 +28971,16 @@ static void staticInt(const char *cls, const char *name, int32_t v) {
  * constants an app reads instead of writing the string itself. */
 /* Math's constants are static doubles, and Integer's bounds are the two
  * static ints an app compares against; the DEX reads them with sget. */
+static void defineBooleanConstants(void) {
+    ApakJValue v;
+    ApakJObject *t = box("java/lang/Boolean", (ApakJValue){ .z = 1 });
+    ApakJObject *f = box("java/lang/Boolean", (ApakJValue){ .z = 0 });
+    memset(&v, 0, sizeof v);
+    v.l = t;
+    apak_jniStaticSet("java/lang/Boolean", "TRUE", v);
+    v.l = f;
+    apak_jniStaticSet("java/lang/Boolean", "FALSE", v);
+}
 static void defineMath(void) {
     ApakJValue v;
     memset(&v, 0, sizeof v);
@@ -28955,7 +29310,8 @@ IMPL(handler_getLooper) {
 }
 /* Class.newInstance(): a real instance, or InstantiationException. */
 IMPL(class_newInstanceLate) {
-    const char *n = apak_jniClassName(c->self);
+    /* self is the Class object; the class record is its first member. */
+    const char *n = apak_jniClassName((const ApakJClass *)c->self);
     ApakJObject *o = n ? apak_jniNewInstance(n) : NULL;
     if (!o) {
         apak_jniThrow(c->env, "java/lang/InstantiationException", n ? n : "?");
@@ -30802,6 +31158,7 @@ static const ApakJClassDef kLate[] = {
     { "java/util/WeakHashMap", "java/util/Map", kHashMap, NULL },
     { "java/util/concurrent/ConcurrentHashMap", "java/util/Map", kHashMap, NULL },
     { "java/util/concurrent/ThreadLocalRandom", "java/util/Random", kThreadLocalRandom, NULL },
+    { "j$/util/concurrent/ThreadLocalRandom", "java/util/Random", kThreadLocalRandom, NULL },
     { "android/os/Handler", "java/lang/Object", kHandlerLate, NULL },
     { "android/os/Message", "java/lang/Object", kMessageLate, kMessageFields },
     { "android/os/HandlerThread", "java/lang/Thread", kHandlerThreadLate, NULL },
@@ -31096,6 +31453,7 @@ void apak_jniDefineBase(void) {
     defineTypedValue();
     defineServices();
     defineMath();
+    defineBooleanConstants();
     defineSystemStreams();
     defineCalendar();
     defineText();

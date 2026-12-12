@@ -152,6 +152,13 @@ func (h *headlessBrowser) pageBounds() sdl.Rect {
 	return sdl.Rect{X: 0, Y: 0, W: h.width - 14, H: headlessBrowserHeight}
 }
 
+// pageRect is the rectangle paintPage draws the document into: the same 7px
+// gutter drawWebDocument leaves for the page, on the real screen.
+func (h *headlessBrowser) pageRect() sdl.Rect {
+	page := h.pageBounds()
+	return sdl.Rect{X: 7, Y: 0, W: page.W, H: page.H}
+}
+
 // load parses html, runs the image pass, stores it exactly where a page load
 // stores it, asks the browser for the laid-out page, and paints that page.
 func (h *headlessBrowser) load(name, html string) (*webDocument, *webLayout) {
@@ -186,8 +193,7 @@ func (h *headlessBrowser) paintPage(doc *webDocument, layout *webLayout, startRo
 	h.t.Helper()
 	h.renderer.SetDrawColor(255, 255, 255, 255)
 	h.renderer.Clear()
-	page := h.pageBounds()
-	drawWebDocument(h.renderer, h.config, doc, layout, sdl.Rect{X: 7, Y: 0, W: page.W, H: page.H}, startRow)
+	drawWebDocument(h.renderer, h.config, doc, layout, h.pageRect(), startRow)
 	h.renderer.Present()
 }
 

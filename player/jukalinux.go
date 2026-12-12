@@ -11,19 +11,29 @@ package main
 // This file holds the shell's state, its text and hit helpers, the Start
 // menu and the frame. The rest is split by job:
 //
-//	jukalinux_wm.go     windows: the stack, moving, resizing, snapping
-//	jukalinux_shelf.go  the shelf (taskbar), the desktop icons, the app list
-//	jukalinux_input.go  pad, keyboard, mouse and stick routing
-//	jukalinux_apps.go   Settings, Store, Camera, Calculator, Tasks
-//	jukalinux_files.go  Files and the Text Editor
-//	jukalinux_term.go   Terminal, and programs running in the background
-//	jukalinux_view.go   JukaHub itself in a window
-//	jukalinux_setup.go  first-run setup, sign-in, the on-screen keyboard
-//	jukalinux_store.go  users, state and app files on disk
+//	jukalinux_metrics.go  every size, from the panel and the text size
+//	jukalinux_wm.go       windows: the stack, moving, resizing, snapping
+//	jukalinux_pad.go      what only a pad needs: the window switcher, Move and
+//	                      Resize, when the pointer shows
+//	jukalinux_shelf.go    the shelf (taskbar), the desktop icons, the app list
+//	jukalinux_input.go    pad, keyboard, mouse and stick routing
+//	jukalinux_apps.go     Settings, Store, Camera, Calculator, Tasks
+//	jukalinux_files.go    Files and the Text Editor
+//	jukalinux_term.go     Terminal, and programs running in the background
+//	jukalinux_view.go     JukaHub itself in a window
+//	jukalinux_setup.go    first-run setup, sign-in
+//	jukalinux_keys.go     the on-screen keyboard
+//	jukalinux_session.go  what is open, kept across a restart; editor drafts
+//	jukalinux_store.go    users, state and app files on disk
 //
-// The look is one step away from JukaHub: a dark green desktop, a Windows-like
-// shelf and Start menu that can sit on any edge, and windows that are moved
-// by their title bar. Blossom is set as the cursor pack when setup finishes.
+// It is driven by a pad first: every control is reached with the D-pad and
+// pressed with A, and nothing needs a stick. The pointer is an extra for the
+// handhelds that have sticks, for a mouse and for a TV.
+//
+// The look is JukaHub's own: the navy backdrop, the cyan and violet of the
+// logo, glass panels and a Windows-like shelf and Start menu that can sit on
+// any edge, with windows moved by their title bar. Blossom is set as the
+// cursor pack when setup finishes.
 
 import (
 	"fmt"
@@ -32,7 +42,6 @@ import (
 	"time"
 
 	"github.com/veandco/go-sdl2/sdl"
-	"github.com/veandco/go-sdl2/ttf"
 )
 
 type jlxScreen int
@@ -76,6 +85,7 @@ type jlxUI struct {
 
 	startOpen  bool
 	startPage  int
+	startPer   int
 	beltCenter int
 	beltOn     bool
 
@@ -85,6 +95,10 @@ type jlxUI struct {
 
 	installed []jlxApp
 	store     []jlxApp
+	// external is what JukaHub's own app scanner found: portable programs,
+	// Start Menu shortcuts, package apps and JukaHub's applets. It is read
+	// when the desktop starts or the library is refreshed, never per frame.
+	external []jlxApp
 
 	notice      string
 	noticeBad   bool
@@ -103,18 +117,34 @@ type jlxUI struct {
 	titleWin  int
 	titleAt   time.Time
 
+	// What a pad drives without a pointer (jukalinux_pad.go).
+	switcher jlxSwitcher
+	adjust   jlxAdjust
+	pointer  jlxPointerState
+	hold     jlxHold
+
 	// Programs started from the desktop that are still running.
 	procs []*jlxProc
 
 	// The JukaHub window's picture and where it is on screen.
 	view jlxView
 
+	// What is open, as it was last written to disk (jukalinux_session.go),
+	// and what the desktop costs while nobody touches it. renders counts the
+	// frames the desktop itself drew.
+	session jlxSessionState
+	idle    jlxIdleMeter
+	renders uint64
+
 	lastTick       time.Time
 	triggerHeld    [2]bool
 	startPageUntil time.Time
 	scrollNext     time.Time
+	pageNext       time.Time
 	hoverX         int32
 	hoverY         int32
+	// lowBattery is the charge the last low-battery notice was shown at.
+	lowBattery int
 	// padPassed: the press of this button went to the JukaHub window, so its
 	// release does too. guiDown/guiChord tell a lone Super tap from Super+key.
 	padPassed [32]bool
@@ -125,7 +155,7 @@ type jlxUI struct {
 }
 
 // jlxVersion is the desktop's own version, shown in Start and Settings.
-const jlxVersion = "0.2"
+const jlxVersion = "0.5"
 
 // jlx is the shell's main-thread state, like tb for the JukaHub Start menu.
 var jlx jlxUI
@@ -137,26 +167,213 @@ type jlxPalette struct {
 	ink, muted, accent, accent2, good, bad     sdl.Color
 }
 
+// jlxDarkPalette is JukaHub's own glass look: the navy backdrop, cyan focus
+// and the violet of the logo's lower bloom. The desktop used to be green — a
+// step away from JukaHub — and now it carries the same colours as the app
+// around it.
 func jlxDarkPalette() jlxPalette {
 	return jlxPalette{
-		bg: sdl.Color{R: 5, G: 14, B: 11, A: 255}, bg2: sdl.Color{R: 9, G: 30, B: 22, A: 255},
-		surface: sdl.Color{R: 14, G: 35, B: 27, A: 248}, surface2: sdl.Color{R: 20, G: 48, B: 37, A: 255},
-		raised: sdl.Color{R: 27, G: 67, B: 51, A: 255}, border: sdl.Color{R: 44, G: 92, B: 74, A: 255},
-		ink: sdl.Color{R: 235, G: 248, B: 240, A: 255}, muted: sdl.Color{R: 154, G: 185, B: 171, A: 255},
-		accent: sdl.Color{R: 84, G: 227, B: 154, A: 255}, accent2: sdl.Color{R: 44, G: 179, B: 119, A: 255},
-		good: sdl.Color{R: 99, G: 230, B: 164, A: 255}, bad: sdl.Color{R: 255, G: 123, B: 114, A: 255},
+		bg: sdl.Color{R: 7, G: 11, B: 18, A: 255}, bg2: sdl.Color{R: 11, G: 20, B: 38, A: 255},
+		surface: sdl.Color{R: 18, G: 26, B: 41, A: 250}, surface2: sdl.Color{R: 27, G: 32, B: 41, A: 255},
+		raised: sdl.Color{R: 36, G: 43, B: 55, A: 255}, border: sdl.Color{R: 58, G: 75, B: 107, A: 255},
+		ink: sdl.Color{R: 246, G: 248, B: 252, A: 255}, muted: sdl.Color{R: 180, G: 193, B: 212, A: 255},
+		accent: sdl.Color{R: 85, G: 214, B: 255, A: 255}, accent2: sdl.Color{R: 139, G: 124, B: 255, A: 255},
+		good: sdl.Color{R: 87, G: 214, B: 141, A: 255}, bad: sdl.Color{R: 255, G: 122, B: 136, A: 255},
 	}
 }
 
+// jlxLightPalette is the same brand in daylight: a cool paper sky, a deep
+// cyan that still reads as the focus ring, and the logo's violet.
 func jlxLightPalette() jlxPalette {
 	return jlxPalette{
-		bg: sdl.Color{R: 237, G: 246, B: 240, A: 255}, bg2: sdl.Color{R: 218, G: 236, B: 225, A: 255},
-		surface: sdl.Color{R: 255, G: 255, B: 255, A: 248}, surface2: sdl.Color{R: 242, G: 249, B: 245, A: 255},
-		raised: sdl.Color{R: 225, G: 241, B: 232, A: 255}, border: sdl.Color{R: 190, G: 217, B: 201, A: 255},
-		ink: sdl.Color{R: 16, G: 37, B: 27, A: 255}, muted: sdl.Color{R: 83, G: 112, B: 98, A: 255},
-		accent: sdl.Color{R: 20, G: 143, B: 91, A: 255}, accent2: sdl.Color{R: 13, G: 106, B: 67, A: 255},
+		bg: sdl.Color{R: 238, G: 243, B: 250, A: 255}, bg2: sdl.Color{R: 220, G: 231, B: 247, A: 255},
+		surface: sdl.Color{R: 255, G: 255, B: 255, A: 250}, surface2: sdl.Color{R: 244, G: 247, B: 252, A: 255},
+		raised: sdl.Color{R: 230, G: 237, B: 248, A: 255}, border: sdl.Color{R: 196, G: 211, B: 231, A: 255},
+		ink: sdl.Color{R: 16, G: 27, B: 45, A: 255}, muted: sdl.Color{R: 91, G: 111, B: 141, A: 255},
+		accent: sdl.Color{R: 14, G: 156, B: 201, A: 255}, accent2: sdl.Color{R: 109, G: 92, B: 231, A: 255},
 		good: sdl.Color{R: 26, G: 143, B: 88, A: 255}, bad: sdl.Color{R: 196, G: 57, B: 47, A: 255},
 	}
+}
+
+// jlxMidnightPalette is the same desktop later at night: a deeper blue-black,
+// with the logo's violet in the border and a brighter cyan for the focus.
+func jlxMidnightPalette() jlxPalette {
+	return jlxPalette{
+		bg: sdl.Color{R: 9, G: 11, B: 20, A: 255}, bg2: sdl.Color{R: 21, G: 25, B: 39, A: 255},
+		surface: sdl.Color{R: 13, G: 16, B: 24, A: 250}, surface2: sdl.Color{R: 21, G: 25, B: 39, A: 255},
+		raised: sdl.Color{R: 28, G: 33, B: 48, A: 255}, border: sdl.Color{R: 46, G: 58, B: 84, A: 255},
+		ink: sdl.Color{R: 245, G: 247, B: 255, A: 255}, muted: sdl.Color{R: 154, G: 164, B: 184, A: 255},
+		accent: sdl.Color{R: 110, G: 231, B: 255, A: 255}, accent2: sdl.Color{R: 139, G: 124, B: 255, A: 255},
+		good: sdl.Color{R: 72, G: 213, B: 151, A: 255}, bad: sdl.Color{R: 255, G: 100, B: 124, A: 255},
+	}
+}
+
+// jlxOLEDPalette is true black for an OLED panel: the pixels that are not
+// the picture are off, and the cyan focus stays bright enough to find.
+func jlxOLEDPalette() jlxPalette {
+	return jlxPalette{
+		bg: sdl.Color{R: 0, G: 0, B: 0, A: 255}, bg2: sdl.Color{R: 5, G: 7, B: 10, A: 255},
+		surface: sdl.Color{R: 0, G: 0, B: 0, A: 250}, surface2: sdl.Color{R: 10, G: 13, B: 18, A: 255},
+		raised: sdl.Color{R: 18, G: 22, B: 31, A: 255}, border: sdl.Color{R: 42, G: 49, B: 64, A: 255},
+		ink: sdl.Color{R: 255, G: 255, B: 255, A: 255}, muted: sdl.Color{R: 184, G: 192, B: 206, A: 255},
+		accent: sdl.Color{R: 85, G: 214, B: 255, A: 255}, accent2: sdl.Color{R: 167, G: 139, B: 255, A: 255},
+		good: sdl.Color{R: 87, G: 214, B: 141, A: 255}, bad: sdl.Color{R: 255, G: 122, B: 136, A: 255},
+	}
+}
+
+// jlxSunsetPalette is the warm one: plum and coral instead of the navy, for a
+// desk that reads softer in a lamp-lit room. It keeps the same contrast steps.
+func jlxSunsetPalette() jlxPalette {
+	return jlxPalette{
+		bg: sdl.Color{R: 26, G: 15, B: 20, A: 255}, bg2: sdl.Color{R: 43, G: 26, B: 36, A: 255},
+		surface: sdl.Color{R: 32, G: 18, B: 25, A: 250}, surface2: sdl.Color{R: 43, G: 26, B: 36, A: 255},
+		raised: sdl.Color{R: 58, G: 37, B: 49, A: 255}, border: sdl.Color{R: 90, G: 58, B: 73, A: 255},
+		ink: sdl.Color{R: 255, G: 245, B: 247, A: 255}, muted: sdl.Color{R: 224, G: 184, B: 194, A: 255},
+		accent: sdl.Color{R: 255, G: 158, B: 125, A: 255}, accent2: sdl.Color{R: 255, G: 198, B: 110, A: 255},
+		good: sdl.Color{R: 110, G: 231, B: 168, A: 255}, bad: sdl.Color{R: 255, G: 107, B: 122, A: 255},
+	}
+}
+
+// jlxHighContrastPalette is the accessibility look: pure black, pure white
+// text and a yellow focus that clears WCAG AAA at handheld distance. The
+// wallpaper drops its decoration (jlxDrawWallpaper) so nothing softens it.
+func jlxHighContrastPalette() jlxPalette {
+	return jlxPalette{
+		bg: sdl.Color{R: 0, G: 0, B: 0, A: 255}, bg2: sdl.Color{R: 0, G: 0, B: 0, A: 255},
+		surface: sdl.Color{R: 0, G: 0, B: 0, A: 255}, surface2: sdl.Color{R: 10, G: 10, B: 10, A: 255},
+		raised: sdl.Color{R: 20, G: 20, B: 20, A: 255}, border: sdl.Color{R: 255, G: 255, B: 255, A: 255},
+		ink: sdl.Color{R: 255, G: 255, B: 255, A: 255}, muted: sdl.Color{R: 230, G: 230, B: 230, A: 255},
+		accent: sdl.Color{R: 255, G: 221, B: 0, A: 255}, accent2: sdl.Color{R: 255, G: 255, B: 255, A: 255},
+		good: sdl.Color{R: 0, G: 255, B: 136, A: 255}, bad: sdl.Color{R: 255, G: 85, B: 85, A: 255},
+	}
+}
+
+// jlxThemeOrder is the order the Themes window lists and the order F2's
+// neighbour, the menu's Next theme, walks. Dark stays first because it is
+// the default and the value an unreadable record falls back to.
+var jlxThemeOrder = []string{"dark", "light", "midnight", "oled", "sunset", "highcontrast"}
+
+// jlxThemeLabel is the word the desktop shows for a theme key.
+func jlxThemeLabel(theme string) string {
+	switch jlxNormalizeTheme(theme) {
+	case "light":
+		return "Light"
+	case "midnight":
+		return "Midnight"
+	case "oled":
+		return "OLED"
+	case "sunset":
+		return "Sunset"
+	case "highcontrast":
+		return "High Contrast"
+	}
+	return "Dark"
+}
+
+// jlxThemeDescription is the one line under a theme's name.
+func jlxThemeDescription(theme string) string {
+	switch jlxNormalizeTheme(theme) {
+	case "light":
+		return uiT("Cool daylight paper, still JukaHub's own")
+	case "midnight":
+		return uiT("A deeper blue-violet night for a dim room")
+	case "oled":
+		return uiT("True black for OLED panels, with a bright focus")
+	case "sunset":
+		return uiT("Warm plum for a softer dark, easy in a lamp-lit room")
+	case "highcontrast":
+		return uiT("Black and white with a bright focus, for easier reading")
+	}
+	return uiT("JukaHub's navy backdrop and the logo's bloom")
+}
+
+// jlxPaletteFor is the palette of one theme key.
+func jlxPaletteFor(theme string) jlxPalette {
+	switch jlxNormalizeTheme(theme) {
+	case "light":
+		return jlxLightPalette()
+	case "midnight":
+		return jlxMidnightPalette()
+	case "oled":
+		return jlxOLEDPalette()
+	case "sunset":
+		return jlxSunsetPalette()
+	case "highcontrast":
+		return jlxHighContrastPalette()
+	}
+	return jlxDarkPalette()
+}
+
+// jlxThemeIndex is a theme's place in jlxThemeOrder, or -1.
+func jlxThemeIndex(theme string) int {
+	theme = jlxNormalizeTheme(theme)
+	for i, key := range jlxThemeOrder {
+		if key == theme {
+			return i
+		}
+	}
+	return -1
+}
+
+// jlxMix blends a toward b by t and returns an opaque colour. It is used for
+// the glass edges, the brand rule and the dimmed step labels.
+func jlxMix(a, b sdl.Color, t float64) sdl.Color {
+	if t < 0 {
+		t = 0
+	}
+	if t > 1 {
+		t = 1
+	}
+	mix := func(x, y uint8) uint8 {
+		return uint8(math.Round(float64(x) + (float64(y)-float64(x))*t))
+	}
+	return sdl.Color{R: mix(a.R, b.R), G: mix(a.G, b.G), B: mix(a.B, b.B), A: 255}
+}
+
+// jlxBrandRule paints the JukaHub brand line: cyan running into violet, along
+// a horizontal or vertical strip. It is the one repeated piece of the logo in
+// the desktop — the shelf edge, an active window's title bar and the card
+// headers — so the shell reads as Juka's without a wordmark on every screen.
+func jlxBrandRule(r *sdl.Renderer, rect sdl.Rect, L jlxPalette) {
+	if r == nil || rect.W <= 0 || rect.H <= 0 {
+		return
+	}
+	const steps = 32
+	jlxSetColor(r, L.accent)
+	_ = r.FillRect(&rect)
+	if rect.W >= rect.H {
+		for i := int32(0); i < steps; i++ {
+			c := jlxMix(L.accent, L.accent2, float64(i)/float64(steps-1))
+			jlxSetColor(r, c)
+			x := rect.X + i*rect.W/steps
+			next := rect.X + (i+1)*rect.W/steps
+			_ = r.FillRect(&sdl.Rect{X: x, Y: rect.Y, W: next - x, H: rect.H})
+		}
+		return
+	}
+	for i := int32(0); i < steps; i++ {
+		c := jlxMix(L.accent, L.accent2, float64(i)/float64(steps-1))
+		jlxSetColor(r, c)
+		y := rect.Y + i*rect.H/steps
+		next := rect.Y + (i+1)*rect.H/steps
+		_ = r.FillRect(&sdl.Rect{X: rect.X, Y: y, W: rect.W, H: next - y})
+	}
+}
+
+// jlxBrandMark draws JukaHub's actual mark (branding/mklogo.py) when the
+// renderer can take the embedded artwork, and a drawn stand-in when it
+// cannot. The mark is used small — the Start button, the setup rail — and
+// keeps its own tile so it reads on both themes.
+func jlxBrandMark(r *sdl.Renderer, rect sdl.Rect, L jlxPalette) {
+	if drawBrandLogo(r, rect) {
+		return
+	}
+	tile := sdl.Color{R: 7, G: 11, B: 20, A: 255}
+	jlxPanel(r, rect, rect.W/4, tile, L.accent2)
+	inset := rect.W / 4
+	jlxPanel(r, sdl.Rect{X: rect.X + inset/2, Y: rect.Y + inset/2, W: rect.W - inset, H: rect.H - inset}, (rect.W-inset)/4,
+		sdl.Color{R: 11, G: 20, B: 38, A: 255}, sdl.Color{R: L.accent.R, G: L.accent.G, B: L.accent.B, A: 90})
+	iconDraw(r, "juka", sdl.Rect{X: rect.X + inset, Y: rect.Y + inset, W: rect.W - 2*inset, H: rect.H - 2*inset}, L.ink)
 }
 
 func jlxThemeName() string {
@@ -173,10 +390,8 @@ func jlxThemeName() string {
 }
 
 func jlxPaletteNow() jlxPalette {
-	if jlxThemeName() == "light" {
-		return jlxLightPalette()
-	}
-	return jlxDarkPalette()
+	theme := jlxThemeName()
+	return jlxPaletteWithAccent(jlxPaletteFor(theme), theme, jlxAccentName())
 }
 
 func jlxSetColor(r *sdl.Renderer, c sdl.Color) {
@@ -207,39 +422,6 @@ func jlxPanel(r *sdl.Renderer, rect sdl.Rect, radius int32, fill, border sdl.Col
 	fillRoundedRect(r, rect.X, rect.Y, rect.W, rect.H, radius, fill)
 }
 
-// jlxFont resolves a font by name. "small", "medium" and "large" are the
-// config's logical fonts, which setup and sign-in are laid out in; the rest
-// are the design scale's roles (design.go), which windows use because a
-// window has far less room than a full-screen card.
-func jlxFont(config *Config, name string) *ttf.Font {
-	if config == nil {
-		return nil
-	}
-	switch name {
-	case "title":
-		return FontForRole(config, TypeTitle)
-	case "heading":
-		return FontForRole(config, TypeHeading)
-	case "body":
-		return FontForRole(config, TypeBody)
-	case "label":
-		return FontForRole(config, TypeLabel)
-	case "caption":
-		return FontForRole(config, TypeCaption)
-	}
-	f, _ := getCachedFont(config, name)
-	return f
-}
-
-// jlxLineH is the height of one line of the named font.
-func jlxLineH(config *Config, name string) int32 {
-	f := jlxFont(config, name)
-	if f == nil {
-		return 0
-	}
-	return int32(f.Height())
-}
-
 // jlxTextWidthRaw, jlxTextRaw and jlxTruncateRaw are for text that is not
 // the interface's own — a file name, a command's output, what the user typed
 // — which must be drawn as written and never looked up in the translations.
@@ -257,9 +439,17 @@ func jlxTextRaw(r *sdl.Renderer, config *Config, name, text string, color sdl.Co
 	if f == nil || text == "" {
 		return 0
 	}
-	_, h := renderTextRaw(r, config, f, text, color, x, y)
+	w, h := renderTextRaw(r, config, f, text, color, x, y)
+	if jlxTextSeen != nil {
+		jlxTextSeen(text, sdl.Rect{X: x, Y: y, W: w, H: h})
+	}
 	return h
 }
+
+// jlxTextSeen, when a test sets it, is told every piece of text the desktop
+// draws and where it lands: the layout tests check that none of it is off
+// the panel. Nil in the app.
+var jlxTextSeen func(text string, at sdl.Rect)
 
 func jlxTruncateRaw(config *Config, name, text string, maxW int32) string {
 	if maxW <= 0 {
@@ -300,7 +490,10 @@ func jlxText(r *sdl.Renderer, config *Config, name, text string, color sdl.Color
 	if f == nil || text == "" {
 		return 0
 	}
-	_, h := renderText(r, config, f, text, color, x, y)
+	w, h := renderText(r, config, f, text, color, x, y)
+	if jlxTextSeen != nil {
+		jlxTextSeen(text, sdl.Rect{X: x, Y: y, W: w, H: h})
+	}
 	return h
 }
 
@@ -314,8 +507,11 @@ func jlxWrappedText(r *sdl.Renderer, config *Config, name, text string, color sd
 	}
 	lines := wrapTextLines(f, text, width, maxLines)
 	for _, line := range lines {
-		_, h := renderText(r, config, f, line, color, x, y)
-		y += h + 4
+		w, h := renderText(r, config, f, line, color, x, y)
+		if jlxTextSeen != nil {
+			jlxTextSeen(line, sdl.Rect{X: x, Y: y, W: w, H: h})
+		}
+		y += h + jlxS(4)
 	}
 	return y
 }
@@ -330,19 +526,17 @@ func jlxRightText(r *sdl.Renderer, config *Config, name, text string, color sdl.
 	return jlxText(r, config, name, text, color, right-w, y)
 }
 
+// jlxTruncate cuts interface text to a width. The text is cut in the
+// interface language, the one it is drawn in: an English prefix would be
+// measured at one width and drawn, untranslated, at another.
 func jlxTruncate(config *Config, name, text string, maxW int32) string {
-	if maxW <= 0 || jlxTextWidth(config, name, text) <= maxW {
+	if maxW <= 0 {
+		return ""
+	}
+	if jlxTextWidth(config, name, text) <= maxW {
 		return text
 	}
-	r := []rune(text)
-	for len(r) > 1 {
-		r = r[:len(r)-1]
-		candidate := string(r) + "…"
-		if jlxTextWidth(config, name, candidate) <= maxW {
-			return candidate
-		}
-	}
-	return "…"
+	return jlxTruncateRaw(config, name, uiT(text), maxW)
 }
 
 func jlxClamp(v, lo, hi int32) int32 {
@@ -449,9 +643,15 @@ func jlxNavScope() func(string) bool {
 	prefix := ""
 	switch {
 	case jlx.screen != jlxScreenDesktop:
+		if jlx.kb.active {
+			prefix = "kbk:"
+			break
+		}
 		return func(string) bool { return true }
 	case jlx.pendingApp != nil:
 		prefix = "confirm:"
+	case jlx.switcher.open:
+		prefix = "sw:"
 	case jlx.menu.open:
 		prefix = "menu:"
 	case jlx.taskbarMenu:
@@ -486,6 +686,7 @@ func jlxMoveFocusIn(dx, dy int32, allowed func(string) bool) bool {
 		for _, h := range jlx.nav {
 			if allowed(h.id) {
 				jlx.focusID = h.id
+				jlx.navFocus = true
 				PlayNavSound()
 				return true
 			}
@@ -571,10 +772,9 @@ func jlxPointer() (int32, int32) {
 }
 
 func jlxSetCursor(x, y float64) {
-	vcursor.active = true
-	vcursor.dozing = false
 	vcursor.x = math.Max(0, math.Min(float64(screenWidth-1), x))
 	vcursor.y = math.Max(0, math.Min(float64(screenHeight-1), y))
+	vcursor.placed = true
 }
 
 // ── Open, close and boot ─────────────────────────────────────────────────
@@ -641,21 +841,26 @@ func jlxOpen(config *Config, boot bool) {
 	jlx.menu.open = false
 	jlx.pendingApp = nil
 	jlx.notice = ""
-	jlx.drag = jlxDrag{}
+	jlxInputReset()
 	// A button held while the desktop opens was pressed in JukaHub: its
 	// release is JukaHub's too.
 	for i := range jlx.padPassed {
 		jlx.padPassed[i] = true
 	}
+	// The panel may have changed since the desktop was last up (a TV plugged
+	// in): the sizes are worked out again.
+	jlxMetricsReset()
 	jlx.savedCursor = vcursor
-	vcursor.active = true
-	vcursor.dozing = false
 	vcursor.pressed = false
 	if vcursor.placed {
 		jlxSetCursor(vcursor.x, vcursor.y)
 	} else {
 		jlxSetCursor(float64(screenWidth)/2, float64(screenHeight)/2)
 	}
+	// The pointer is not drawn until a stick or a mouse moves it: a pad
+	// drives the desktop by its focus, and a Brick has nothing to move a
+	// pointer with (jukalinux_pad.go).
+	jlxPointerHide()
 	vcursor.last = time.Now()
 	jlx.lastTick = time.Now()
 	jlx.startPage = 0
@@ -685,14 +890,16 @@ func jlxClose(config *Config) {
 	if !jlx.active {
 		return
 	}
+	// What is open is written now: the next thing that happens may be a game,
+	// or a battery that runs flat inside one.
+	jlxSessionSave(true)
 	jlx.active = false
 	jlx.startOpen = false
 	jlx.taskbarMenu = false
 	jlx.menu.open = false
 	jlx.pendingApp = nil
 	jlx.kb.active = false
-	jlx.drag = jlxDrag{}
-	jlx.triggerHeld = [2]bool{}
+	jlxInputReset()
 	jlxViewForget()
 	// SDL text input stays on: JukaHub keeps it on for its whole session
 	// (main.go), and its fields would go deaf to a keyboard without it.
@@ -707,7 +914,7 @@ func jlxClose(config *Config) {
 
 func jlxSwitchToJukaHub(config *Config) {
 	jlxClose(config)
-	showToast("JukaLinux is still in Start → Tools → JukaLinux", sdl.Color{R: 84, G: 227, B: 154, A: 255})
+	showToast("JukaLinux is still in Start → Tools → JukaLinux", sdl.Color{R: 85, G: 214, B: 255, A: 255})
 }
 
 func jlxDesktopStart(config *Config) {
@@ -717,6 +924,8 @@ func jlxDesktopStart(config *Config) {
 	jlx.menu.open = false
 	jlx.kb.active = false
 	jlx.pendingApp = nil
+	jlx.switcher.open = false
+	jlx.adjust = jlxAdjust{}
 	jlx.startPage = 0
 	jlx.beltCenter = 0
 	jlx.triggerHeld = [2]bool{}
@@ -727,12 +936,18 @@ func jlxDesktopStart(config *Config) {
 		}
 	}
 	// The windows on the desktop are their user's: someone else signing in
-	// starts with an empty one.
+	// starts with their own, as they left them. The ones that were open are
+	// written down first, unsaved text included, so their owner finds them
+	// again (jukalinux_session.go).
 	if id := jlxCurrentID(); id != jlx.winUser {
+		if jlx.winUser != "" {
+			jlxSessionPark()
+		}
 		jlxWinCloseAll()
 		jlx.winUser = id
+		jlxSessionRestore(config)
 	}
-	jlxRefreshApps()
+	jlxRefreshApps(config)
 	jlxSetFocusDefault()
 }
 
@@ -752,7 +967,7 @@ func jlxSetFocusDefault() {
 func jlxOpenAgain(config *Config) {
 	jlx.startOpen = false
 	jlx.screen = jlxScreenDesktop
-	jlxRefreshApps()
+	jlxRefreshApps(config)
 	jlxSetFocusDefault()
 	jlxNotice("JukaLinux shell restarted", false)
 	PlaySuccessSound()
@@ -768,6 +983,7 @@ func jlxNotice(text string, bad bool) {
 	jlx.notice = text
 	jlx.noticeBad = bad
 	jlx.noticeUntil = time.Now().Add(4 * time.Second)
+	frameMarkDirty()
 }
 
 func jlxCurrentUser(config *Config) *jlxUser {
@@ -789,6 +1005,8 @@ func jlxSignOut(config *Config) {
 	jlx.startOpen = false
 	jlx.taskbarMenu = false
 	jlx.kb.active = false
+	jlx.switcher.open = false
+	jlx.adjust = jlxAdjust{}
 	jlx.login = jlxLogin{}
 	jlxLoginStart(config, false)
 }
@@ -805,6 +1023,29 @@ func jlxDesktopApps(config *Config) []jlxApp {
 	return apps
 }
 
+// jlxAllApps is every app the desktop can open: its own, the .jlx files the
+// Store installed, and what JukaHub's scanner found on this device. The shelf
+// uses it so a pinned program still has its icon; Start and the desktop grid
+// keep to jlxDesktopApps so hundreds of Start Menu entries do not bury them.
+func jlxAllApps(config *Config) []jlxApp {
+	apps := jlxDesktopApps(config)
+	seen := make(map[string]bool, len(apps)+len(jlx.external))
+	for _, app := range apps {
+		seen[jlxAppKey(app)] = true
+		seen["name:"+strings.ToLower(app.Name)] = true
+	}
+	for _, app := range jlx.external {
+		key := jlxAppKey(app)
+		name := "name:" + strings.ToLower(app.Name)
+		if seen[key] || seen[name] {
+			continue
+		}
+		seen[key], seen[name] = true, true
+		apps = append(apps, app)
+	}
+	return apps
+}
+
 func jlxAppIcon(app jlxApp) string {
 	if strings.TrimSpace(app.Icon) != "" {
 		return app.Icon
@@ -812,9 +1053,10 @@ func jlxAppIcon(app jlxApp) string {
 	return "apps"
 }
 
-func jlxRefreshApps() {
+func jlxRefreshApps(config *Config) {
 	jlx.installed = jlxInstalledApps(jlx.paths)
 	jlx.store = jlxStoreApps(jlx.paths)
+	jlx.external = jlxExternalApps(config)
 }
 
 // ── Frame input ──────────────────────────────────────────────────────────
@@ -826,11 +1068,14 @@ func jlxToggleStart(config *Config) {
 	if jlx.startOpen {
 		jlx.startOpen = false
 		PlayBackSound()
+		frameMarkDirty()
 		return
 	}
 	jlx.taskbarMenu = false
 	jlx.startOpen = true
 	jlx.menu.open = false
+	jlx.switcher.open = false
+	jlxAdjustEnd(false)
 	jlx.startPage = 0
 	jlxWinKeepFocus()
 	jlxWinDropKeyboard()
@@ -839,9 +1084,19 @@ func jlxToggleStart(config *Config) {
 	frameMarkDirty()
 }
 
+// jlxStartPerPage is how many apps one page of Start shows: two rows of four
+// where they fit, one row on a short panel with large text.
+func jlxStartPerPage() int {
+	if jlx.startPer > 0 {
+		return jlx.startPer
+	}
+	return 8
+}
+
 func jlxStartPage(next bool) {
 	apps := jlxDesktopApps(appConfig)
-	pages := (len(apps) + jlxStartPerPage - 1) / jlxStartPerPage
+	per := jlxStartPerPage()
+	pages := (len(apps) + per - 1) / per
 	if pages <= 1 {
 		return
 	}
@@ -850,7 +1105,7 @@ func jlxStartPage(next bool) {
 	} else {
 		jlx.startPage = (jlx.startPage + pages - 1) % pages
 	}
-	jlx.focusID = fmt.Sprintf("start:app:%d", jlx.startPage*jlxStartPerPage)
+	jlx.focusID = fmt.Sprintf("start:app:%d", jlx.startPage*per)
 	PlayNavSound()
 	frameMarkDirty()
 }
@@ -894,107 +1149,162 @@ func jlxAbsInt(v int) int {
 
 // ── Start ────────────────────────────────────────────────────────────────
 
-const jlxStartPerPage = 8
-
 func jlxDrawStart(r *sdl.Renderer, config *Config, L jlxPalette) {
+	m := jlxM()
 	// Dismiss target under the sheet.
 	jlxAddHit("start:bg", sdl.Rect{X: 0, Y: 0, W: screenWidth, H: screenHeight}, false, func(*Config) {
 		jlx.startOpen = false
 		PlayBackSound()
 	})
-	w, h := int32(860), int32(560)
-	if w > screenWidth-24 {
-		w = screenWidth - 24
+	area := jlxWorkArea()
+	lhCap, lhLabel, lhHead := m.lineH[jlxRoleCaption], m.lineH[jlxRoleLabel], m.lineH[jlxRoleHeading]
+	inset := 2 * m.pad
+	iconSize := jlxS(36)
+	tileH := m.pad + iconSize + jlxS(4) + lhLabel + m.pad
+	chipH := m.btnH
+	rowH := m.menuRowH
+	// Everything under the app grid: the open windows, the system rows.
+	below := m.gap + lhCap + jlxS(4) + chipH + m.gap + lhCap + jlxS(4) + 2*rowH + m.gap
+	head := lhHead + m.gap
+	// The heading row also carries the All apps chip, so it is at least as
+	// tall as a button.
+	if m.btnH > lhHead {
+		head = m.btnH + m.gap
 	}
-	x := (screenWidth - w) / 2
-	y := (screenHeight - h) / 2
-	if jlx.state.Taskbar == "bottom" {
-		y -= 18
+	maxH := area.H - 2*m.pad
+	rows := int32(2)
+	if 2*inset+head+2*tileH+m.gap+below > maxH {
+		rows = 1
 	}
-	if y < 8 {
-		y = 8
+	jlx.startPer = int(rows) * 4
+	h := 2*inset + head + rows*tileH + (rows-1)*m.gap + below
+	if h > maxH {
+		h = maxH
 	}
+	w := jlxS(860)
+	if w > area.W-2*m.pad {
+		w = area.W - 2*m.pad
+	}
+	x := area.X + (area.W-w)/2
+	y := area.Y + (area.H-h)/2
 	card := sdl.Rect{X: x, Y: y, W: w, H: h}
-	shadow := sdl.Rect{X: x + 6, Y: y + 8, W: w, H: h}
-	jlxPanel(r, shadow, 24, sdl.Color{R: 0, G: 0, B: 0, A: 100}, sdl.Color{})
-	jlxPanel(r, card, 24, L.surface, L.border)
+	shadow := sdl.Rect{X: x + jlxS(6), Y: y + jlxS(8), W: w, H: h}
+	radius := jlxS(24)
+	jlxPanel(r, shadow, radius, sdl.Color{R: 0, G: 0, B: 0, A: 100}, sdl.Color{})
+	jlxPanel(r, card, radius, L.surface, L.border)
 	// A click between the sheet's controls is not a click outside it.
 	jlxAddHit("start:card", card, false, nil)
 
-	railW := int32(238)
-	rail := sdl.Rect{X: card.X, Y: card.Y, W: railW, H: card.H}
-	jlxPanel(r, rail, 24, sdl.Color{R: L.accent2.R, G: L.accent2.G, B: L.accent2.B, A: 80}, sdl.Color{})
-	jlxDrawAvatar(r, config, L, sdl.Rect{X: rail.X + 24, Y: rail.Y + 30, W: 64, H: 64}, jlxCurrentName(config))
-	name := jlxTruncateRaw(config, "medium", jlxCurrentName(config), railW-40)
-	jlxTextRaw(r, config, "medium", name, L.ink, rail.X+24, rail.Y+110)
-	if u := jlxCurrentUser(config); u != nil {
-		jlxTextRaw(r, config, "label", jlxTruncateRaw(config, "label", u.Email, railW-40), L.muted, rail.X+24, rail.Y+144)
+	// The rail: who is signed in, and the ways out.
+	railW := jlxS(238)
+	if railW > w*32/100 {
+		railW = w * 32 / 100
 	}
-	jlxAddHit("start:adduser", sdl.Rect{X: rail.X + 18, Y: rail.Y + 180, W: railW - 36, H: 36}, true, func(c *Config) {
-		jlxSetupStart(c, true)
-	})
-	jlxStartRailRow(r, config, L, "start:adduser", "+ Add user", rail.X+18, rail.Y+180, railW-36)
-
-	railY := rail.Y + card.H - 172
-	jlxAddHit("start:desktop", sdl.Rect{X: rail.X + 18, Y: railY, W: railW - 36, H: 36}, true, func(*Config) {
-		jlx.startOpen = false
-		jlxShowDesktop()
-	})
-	jlxStartRailRow(r, config, L, "start:desktop", "Show desktop", rail.X+18, railY, railW-36)
-	jlxAddHit("start:lock", sdl.Rect{X: rail.X + 18, Y: railY + 40, W: railW - 36, H: 36}, true, func(c *Config) {
+	rail := sdl.Rect{X: card.X, Y: card.Y, W: railW, H: card.H}
+	jlxPanel(r, rail, radius, sdl.Color{R: L.accent2.R, G: L.accent2.G, B: L.accent2.B, A: 80}, sdl.Color{})
+	jlxBrandRule(r, sdl.Rect{X: x + radius, Y: y, W: w - 2*radius, H: 3}, L)
+	rx, rw := rail.X+inset, railW-2*inset
+	avatar := jlxS(56)
+	ry := rail.Y + inset
+	jlxDrawAvatar(r, config, L, sdl.Rect{X: rx, Y: ry, W: avatar, H: avatar}, jlxCurrentName(config))
+	ry += avatar + m.gap
+	jlxTextRaw(r, config, "heading", jlxTruncateRaw(config, "heading", jlxCurrentName(config), rw), L.ink, rx, ry)
+	ry += lhHead
+	if u := jlxCurrentUser(config); u != nil {
+		jlxTextRaw(r, config, "caption", jlxTruncateRaw(config, "caption", u.Email, rw), L.muted, rx, ry)
+	}
+	ry += lhCap + m.gap
+	railRow := func(id, label string, top int32, act func(*Config)) {
+		rect := sdl.Rect{X: rail.X + m.pad, Y: top, W: railW - 2*m.pad, H: rowH}
+		if rect.Y < ry || rect.Y+rect.H > rail.Y+rail.H-m.pad {
+			return
+		}
+		jlxAddHit(id, rect, true, act)
+		jlxStartRailRow(r, config, L, id, label, rect)
+	}
+	// The ways out sit at the bottom; Add user fills the gap when there is one.
+	bottom := rail.Y + rail.H - inset - lhCap - m.gap
+	railRow("start:juka", "To JukaHub", bottom-rowH, func(c *Config) { jlxSwitchToJukaHub(c) })
+	railRow("start:lock", "Lock", bottom-2*rowH, func(c *Config) {
 		jlx.startOpen = false
 		jlxLock(c)
 	})
-	jlxStartRailRow(r, config, L, "start:lock", "Lock", rail.X+18, railY+40, railW-36)
-	jlxAddHit("start:juka", sdl.Rect{X: rail.X + 18, Y: railY + 80, W: railW - 36, H: 36}, true, func(c *Config) {
-		jlxSwitchToJukaHub(c)
+	railRow("start:desktop", "Show desktop", bottom-3*rowH, func(*Config) {
+		jlx.startOpen = false
+		jlxShowDesktop()
 	})
-	jlxStartRailRow(r, config, L, "start:juka", "To JukaHub", rail.X+18, railY+80, railW-36)
-	jlxText(r, config, "caption", "JukaLinux "+jlxVersion, L.muted, rail.X+24, rail.Y+card.H-30)
+	if ry+rowH <= bottom-3*rowH {
+		railRow("start:adduser", "+ Add user", ry, func(c *Config) { jlxSetupStart(c, true) })
+	}
+	footY := rail.Y + rail.H - inset - lhCap
+	dot := jlxS(7)
+	jlxPanel(r, sdl.Rect{X: rx, Y: jlxMidY(footY, lhCap, "caption") + lhCap/2 - dot/2, W: dot, H: dot}, dot/2, L.accent, sdl.Color{})
+	jlxText(r, config, "caption", jlxTruncate(config, "caption", "JukaLinux "+jlxVersion, rw-dot-m.gap), L.muted, rx+dot+m.gap, footY)
 
 	// App grid on the right.
-	gridX := card.X + railW + 28
-	gridY := card.Y + 28
-	jlxText(r, config, "large", "Apps", L.ink, gridX, gridY)
+	gridX := card.X + railW + inset
+	gridW := card.X + card.W - inset - gridX
+	gridY := card.Y + inset
+	jlxText(r, config, "heading", "Apps", L.ink, gridX, gridY)
+	// All apps is at the right of the heading: every app on the device is one
+	// press away, whatever page the Start grid is on.
+	allLabel := "All apps"
+	allW := 2*m.pad + m.icon + m.gap + jlxTextWidth(config, "label", allLabel)
+	if allW > gridW/2 {
+		allW = gridW / 2
+	}
+	allRect := sdl.Rect{X: gridX + gridW - allW, Y: gridY, W: allW, H: head - m.gap}
+	jlxStartChip(r, config, L, "start:library", allRect, "apps", allLabel, func(c *Config) {
+		jlx.startOpen = false
+		jlxOpenLibrary(c)
+	})
 	apps := jlxDesktopApps(config)
-	pages := (len(apps) + jlxStartPerPage - 1) / jlxStartPerPage
+	per := jlxStartPerPage()
+	pages := (len(apps) + per - 1) / per
 	if pages < 1 {
 		pages = 1
 	}
 	jlx.startPage = jlxWrapIndex(jlx.startPage, pages)
-	first := jlx.startPage * jlxStartPerPage
-	tileW, tileH := int32(136), int32(104)
-	gapX, gapY := int32(10), int32(10)
+	first := jlx.startPage * per
+	tileW := (gridW - 3*m.gap) / 4
 	if pages > 1 {
-		jlxRightText(r, config, "label", fmt.Sprintf("Page %d of %d  ·  L1 R1", jlx.startPage+1, pages), L.muted, gridX+4*tileW+3*gapX, gridY+10)
+		turn := fmt.Sprintf("%d / %d", jlx.startPage+1, pages)
+		tw := jlxTextWidthRaw(config, "caption", turn)
+		jlxTextRaw(r, config, "caption", turn, L.muted, allRect.X-m.gap-tw, jlxMidY(gridY, head-m.gap, "caption"))
 	}
-	for i := first; i < len(apps) && i < first+jlxStartPerPage; i++ {
+	ty := gridY + head
+	for i := first; i < len(apps) && i < first+per; i++ {
 		n := int32(i - first)
-		col := n % 4
-		row := n / 4
-		tx := gridX + col*(tileW+gapX)
-		ty := gridY + 46 + row*(tileH+gapY)
-		jlxDrawStartApp(r, config, L, apps[i], fmt.Sprintf("start:app:%d", i), sdl.Rect{X: tx, Y: ty, W: tileW, H: tileH})
+		col, row := n%4, n/4
+		rect := sdl.Rect{X: gridX + col*(tileW+m.gap), Y: ty + row*(tileH+m.gap), W: tileW, H: tileH}
+		jlxDrawStartApp(r, config, L, apps[i], fmt.Sprintf("start:app:%d", i), rect, iconSize)
 	}
 
 	// What is open, so a pad can reach any window from here: Menu, then Down.
-	winY := gridY + 46 + 2*(tileH+gapY) + 4
+	winY := ty + rows*tileH + (rows-1)*m.gap + m.gap
 	jlxText(r, config, "caption", "OPEN WINDOWS", L.muted, gridX, winY)
+	chipY := winY + lhCap + jlxS(4)
 	if len(jlx.wins) == 0 {
-		jlxText(r, config, "label", "Nothing is open. Pick an app above.", L.muted, gridX, winY+26)
+		jlxText(r, config, "label", jlxTruncate(config, "label", "Nothing is open. Pick an app above.", gridW), L.muted, gridX, jlxMidY(chipY, chipH, "label"))
 	}
 	shown := 0
 	for i := len(jlx.wins) - 1; i >= 0 && shown < 4; i-- {
 		win := jlx.wins[i]
-		rect := sdl.Rect{X: gridX + int32(shown)*(tileW+gapX), Y: winY + 22, W: tileW, H: 36}
+		rect := sdl.Rect{X: gridX + int32(shown)*(tileW+m.gap), Y: chipY, W: tileW, H: chipH}
 		id := fmt.Sprintf("start:win:%d", shown)
-		label := win.title
 		if shown == 3 && len(jlx.wins) > 4 {
-			// The last chip stands for the rest: Tasks lists them all.
-			label = fmt.Sprintf("+%d more", len(jlx.wins)-3)
-			jlxStartChip(r, config, L, id, rect, "list", label, func(c *Config) { jlxOpenTasks(c) })
+			// The last chip stands for the rest: the switcher shows them all.
+			// Its words are dropped before they are cut short.
+			more := fmt.Sprintf(uiT("+%d more"), len(jlx.wins)-3)
+			if jlxTextWidthRaw(config, "label", more) > tileW-2*m.pad-m.icon-m.gap {
+				more = fmt.Sprintf("+%d", len(jlx.wins)-3)
+			}
+			jlxStartChip(r, config, L, id, rect, "list", more, func(*Config) {
+				jlx.startOpen = false
+				jlxSwitcherOpen(0)
+			})
 		} else {
-			jlxStartChip(r, config, L, id, rect, win.icon, label, func(*Config) {
+			jlxStartChip(r, config, L, id, rect, win.icon, win.title, func(*Config) {
 				jlx.startOpen = false
 				jlxWinActivate(win.id)
 			})
@@ -1002,43 +1312,64 @@ func jlxDrawStart(r *sdl.Renderer, config *Config, L jlxPalette) {
 		shown++
 	}
 
-	actionsY := card.Y + card.H - 148
+	actionsY := chipY + chipH + m.gap
 	jlxText(r, config, "caption", "SYSTEM", L.muted, gridX, actionsY)
-	jlxStartAction(r, config, L, "start:settings", "Settings", "settings", gridX, actionsY+22)
-	jlxStartAction(r, config, L, "start:boot", "Start at boot: "+jlxBoolWord(jlx.state.Boot), "power", gridX, actionsY+64)
-	jlxStartAction(r, config, L, "start:theme", "Theme: "+strings.Title(jlxThemeName()), "palette", gridX+292, actionsY+22)
-	jlxStartAction(r, config, L, "start:tasks", "Tasks", "cpu", gridX+292, actionsY+64)
+	actionsY += lhCap + jlxS(4)
+	half := (gridW - m.gap) / 2
+	jlxStartAction(r, config, L, "start:settings", "Settings", "settings", sdl.Rect{X: gridX, Y: actionsY, W: half, H: rowH})
+	jlxStartAction(r, config, L, "start:theme", "Theme: "+jlxThemeLabel(jlxThemeName()), "palette", sdl.Rect{X: gridX + half + m.gap, Y: actionsY, W: half, H: rowH})
+	jlxStartAction(r, config, L, "start:boot", "Start at boot: "+jlxBoolWord(jlx.state.Boot), "power", sdl.Rect{X: gridX, Y: actionsY + rowH + jlxS(4), W: half, H: rowH})
+	jlxStartAction(r, config, L, "start:tasks", "Tasks", "cpu", sdl.Rect{X: gridX + half + m.gap, Y: actionsY + rowH + jlxS(4), W: half, H: rowH})
+}
+
+// jlxStartWindowAt is the window a "start:win:<n>" chip stands for.
+func jlxStartWindowAt(id string) *jlxWindow {
+	var n int
+	if _, err := fmt.Sscanf(strings.TrimPrefix(id, "start:win:"), "%d", &n); err != nil || !strings.HasPrefix(id, "start:win:") {
+		return nil
+	}
+	i := len(jlx.wins) - 1 - n
+	if i < 0 || i >= len(jlx.wins) || (n == 3 && len(jlx.wins) > 4) {
+		return nil
+	}
+	return jlx.wins[i]
 }
 
 // jlxStartRailRow draws one of the Start rail's text rows, with a frame
 // while it has the focus. Its hit is added by the caller.
-func jlxStartRailRow(r *sdl.Renderer, config *Config, L jlxPalette, id, label string, x, y, w int32) {
+func jlxStartRailRow(r *sdl.Renderer, config *Config, L jlxPalette, id, label string, rect sdl.Rect) {
 	if jlx.focusID == id {
-		jlxPanel(r, sdl.Rect{X: x, Y: y, W: w, H: 36}, 9, sdl.Color{R: L.raised.R, G: L.raised.G, B: L.raised.B, A: 200}, L.accent)
+		jlxPanel(r, rect, jlxS(9), sdl.Color{R: L.raised.R, G: L.raised.G, B: L.raised.B, A: 200}, L.accent)
 	}
-	jlxText(r, config, "body", label, L.ink, x+10, y+(36-jlxLineH(config, "body"))/2)
+	jlxText(r, config, "body", jlxTruncate(config, "body", label, rect.W-2*jlxM().pad), L.ink, rect.X+jlxM().pad, jlxMidY(rect.Y, rect.H, "body"))
 }
 
+// jlxStartChip is a chip of the Start menu's row of open windows. Its label
+// is content (a window's title, a count) and is drawn as written.
 func jlxStartChip(r *sdl.Renderer, config *Config, L jlxPalette, id string, rect sdl.Rect, icon, label string, act func(*Config)) {
+	m := jlxM()
 	border := L.border
 	if jlx.focusID == id {
 		border = L.accent
 	}
-	jlxPanel(r, rect, 10, L.raised, border)
-	iconDraw(r, icon, sdl.Rect{X: rect.X + 8, Y: rect.Y + (rect.H-18)/2, W: 18, H: 18}, L.ink)
-	jlxTextRaw(r, config, "label", jlxTruncateRaw(config, "label", label, rect.W-40), L.ink, rect.X+32, rect.Y+(rect.H-jlxLineH(config, "label"))/2)
+	jlxPanel(r, rect, m.radius, L.raised, border)
+	iconDraw(r, icon, sdl.Rect{X: rect.X + m.pad, Y: rect.Y + (rect.H-m.icon)/2, W: m.icon, H: m.icon}, L.ink)
+	textX := rect.X + m.pad + m.icon + m.gap
+	room := rect.X + rect.W - m.pad - textX
+	jlxTextRaw(r, config, "label", jlxTruncateRaw(config, "label", label, room), L.ink, textX, jlxMidY(rect.Y, rect.H, "label"))
 	jlxAddHit(id, rect, true, act)
 }
 
-func jlxStartAction(r *sdl.Renderer, config *Config, L jlxPalette, id, label, icon string, x, y int32) {
-	rect := sdl.Rect{X: x, Y: y, W: 282, H: 36}
+func jlxStartAction(r *sdl.Renderer, config *Config, L jlxPalette, id, label, icon string, rect sdl.Rect) {
+	m := jlxM()
 	border := L.border
 	if jlx.focusID == id {
 		border = L.accent
 	}
-	jlxPanel(r, rect, 10, L.raised, border)
-	iconDraw(r, icon, sdl.Rect{X: rect.X + 8, Y: rect.Y + 8, W: 20, H: 20}, L.muted)
-	jlxText(r, config, "body", jlxTruncate(config, "body", label, rect.W-46), L.ink, rect.X+36, rect.Y+(rect.H-jlxLineH(config, "body"))/2)
+	jlxPanel(r, rect, m.radius, L.raised, border)
+	iconDraw(r, icon, sdl.Rect{X: rect.X + m.pad, Y: rect.Y + (rect.H-m.icon)/2, W: m.icon, H: m.icon}, L.muted)
+	textX := rect.X + m.pad + m.icon + m.gap
+	jlxText(r, config, "body", jlxTruncate(config, "body", label, rect.X+rect.W-m.pad-textX), L.ink, textX, jlxMidY(rect.Y, rect.H, "body"))
 	jlxAddHit(id, rect, true, func(c *Config) {
 		switch id {
 		case "start:settings":
@@ -1052,7 +1383,8 @@ func jlxStartAction(r *sdl.Renderer, config *Config, L jlxPalette, id, label, ic
 			jlxSaveState()
 			jlxNotice("JukaLinux will open at boot: "+jlxBoolWord(jlx.state.Boot), false)
 		case "start:theme":
-			jlxToggleTheme(c)
+			jlx.startOpen = false
+			jlxOpenThemes(c)
 		}
 	})
 }
@@ -1064,18 +1396,20 @@ func jlxCurrentName(config *Config) string {
 	return "JukaLinux"
 }
 
-func jlxDrawStartApp(r *sdl.Renderer, config *Config, L jlxPalette, app jlxApp, id string, rect sdl.Rect) {
-	focused := jlx.focusID == id
-	fill := L.raised
-	jlxPanel(r, rect, 14, fill, func() sdl.Color {
-		if focused {
-			return L.accent
-		}
-		return L.border
-	}())
-	iconSize := int32(36)
-	iconDraw(r, jlxAppIcon(app), sdl.Rect{X: rect.X + 14, Y: rect.Y + 14, W: iconSize, H: iconSize}, L.ink)
-	jlxText(r, config, "small", jlxTruncate(config, "small", app.Name, rect.W-24), L.ink, rect.X+14, rect.Y+60)
+func jlxDrawStartApp(r *sdl.Renderer, config *Config, L jlxPalette, app jlxApp, id string, rect sdl.Rect, iconSize int32) {
+	m := jlxM()
+	border := L.border
+	if jlx.focusID == id {
+		border = L.accent
+	}
+	jlxPanel(r, rect, jlxS(14), jlxMix(L.raised, L.accent, 0.06), border)
+	iconDraw(r, jlxAppIcon(app), sdl.Rect{X: rect.X + m.pad, Y: rect.Y + m.pad, W: iconSize, H: iconSize}, L.ink)
+	// A name too long for the tile is drawn a size smaller before it is cut.
+	font, room := "label", rect.W-2*m.pad
+	if jlxTextWidth(config, font, app.Name) > room {
+		font = "caption"
+	}
+	jlxText(r, config, font, jlxTruncate(config, font, app.Name, room), L.ink, rect.X+m.pad, rect.Y+m.pad+iconSize+jlxS(4))
 	jlxAddHit(id, rect, true, func(c *Config) {
 		jlxLaunchApp(c, app)
 	})
@@ -1084,68 +1418,64 @@ func jlxDrawStartApp(r *sdl.Renderer, config *Config, L jlxPalette, app jlxApp, 
 // ── Shelf menu ───────────────────────────────────────────────────────────
 
 func jlxDrawTaskbarMenu(r *sdl.Renderer, config *Config, L jlxPalette) {
+	m := jlxM()
 	jlxAddHit("tbm:bg", sdl.Rect{X: 0, Y: 0, W: screenWidth, H: screenHeight}, false, func(*Config) {
 		jlx.taskbarMenu = false
 	})
-	w, h := int32(292), int32(328)
+	rowH := m.menuRowH
+	w := jlxS(292)
+	h := 2*m.pad + m.lineH[jlxRoleHeading] + m.gap + 6*rowH
 	x := jlx.menuX - w/2
-	y := jlx.menuY - h - 12
-	if jlx.state.Taskbar == "bottom" {
-		y = screenHeight - jlxTaskbarInset() - h - 12
+	y := jlx.menuY - h - m.pad
+	inset := jlxTaskbarInset() + m.pad
+	switch jlx.state.Taskbar {
+	case "top":
+		y = inset
+	case "left":
+		x = inset
+	case "right":
+		x = screenWidth - inset - w
+	default:
+		y = screenHeight - inset - h
 	}
-	if jlx.state.Taskbar == "top" {
-		y = jlxTaskbarInset() + 12
-	}
-	if jlx.state.Taskbar == "left" {
-		x = jlxTaskbarInset() + 12
-	}
-	if jlx.state.Taskbar == "right" {
-		x = screenWidth - jlxTaskbarInset() - w - 12
-	}
-	x = jlxClamp(x, 12, screenWidth-w-12)
-	y = jlxClamp(y, 12, screenHeight-h-12)
+	x = jlxClamp(x, m.pad, screenWidth-w-m.pad)
+	y = jlxClamp(y, m.pad, screenHeight-h-m.pad)
 	card := sdl.Rect{X: x, Y: y, W: w, H: h}
-	jlxPanel(r, sdl.Rect{X: x + 5, Y: y + 7, W: w, H: h}, 18, sdl.Color{R: 0, G: 0, B: 0, A: 110}, sdl.Color{})
-	jlxPanel(r, card, 18, L.surface, L.border)
+	jlxPanel(r, sdl.Rect{X: x + jlxS(5), Y: y + jlxS(7), W: w, H: h}, jlxS(18), sdl.Color{R: 0, G: 0, B: 0, A: 110}, sdl.Color{})
+	jlxPanel(r, card, jlxS(18), L.surface, L.border)
 	jlxAddHit("tbm:card", card, false, nil)
-	jlxText(r, config, "medium", "Taskbar", L.ink, x+18, y+14)
-	jlxText(r, config, "small", "Left-click the shelf", L.muted, x+18, y+44)
+	jlxText(r, config, "heading", "Taskbar", L.ink, x+2*m.pad, y+m.pad)
 
-	rowY := y + 90
+	rowY := y + m.pad + m.lineH[jlxRoleHeading] + m.gap
 	for _, pos := range []string{"bottom", "top", "left", "right"} {
 		p := pos
 		id := "tbm:pos:" + p
-		jlxTaskbarMenuRow(r, config, L, id, strings.Title(p), jlx.state.Taskbar == p, x+12, rowY)
-		rowY += 38
+		jlxTaskbarMenuRow(r, config, L, id, strings.Title(p), jlx.state.Taskbar == p, sdl.Rect{X: x + m.pad, Y: rowY, W: w - 2*m.pad, H: rowH})
+		rowY += rowH
 	}
-	jlxTaskbarMenuRow(r, config, L, "tbm:hide", func() string {
-		if jlx.state.Collapsed {
-			return "Show taskbar"
-		}
-		return "Hide taskbar"
-	}(), false, x+12, rowY)
-	rowY += 38
-	jlxTaskbarMenuRow(r, config, L, "tbm:settings", "Taskbar settings…", false, x+12, rowY)
+	hide := "Hide taskbar"
+	if jlx.state.Collapsed {
+		hide = "Show taskbar"
+	}
+	jlxTaskbarMenuRow(r, config, L, "tbm:hide", hide, false, sdl.Rect{X: x + m.pad, Y: rowY, W: w - 2*m.pad, H: rowH})
+	rowY += rowH
+	jlxTaskbarMenuRow(r, config, L, "tbm:settings", "Taskbar settings…", false, sdl.Rect{X: x + m.pad, Y: rowY, W: w - 2*m.pad, H: rowH})
 }
 
-func jlxTaskbarMenuRow(r *sdl.Renderer, config *Config, L jlxPalette, id, label string, checked bool, x, y int32) {
-	rect := sdl.Rect{X: x, Y: y, W: 268, H: 32}
+func jlxTaskbarMenuRow(r *sdl.Renderer, config *Config, L jlxPalette, id, label string, checked bool, row sdl.Rect) {
+	m := jlxM()
+	rect := sdl.Rect{X: row.X, Y: row.Y + jlxS(2), W: row.W, H: row.H - jlxS(4)}
 	focused := jlx.focusID == id
-	jlxPanel(r, rect, 8, func() sdl.Color {
-		if focused {
-			return L.raised
-		}
-		return L.surface2
-	}(), func() sdl.Color {
-		if focused {
-			return L.accent
-		}
-		return sdl.Color{}
-	}())
-	if checked {
-		iconDraw(r, "check", sdl.Rect{X: rect.X + 8, Y: rect.Y + 7, W: 18, H: 18}, L.accent)
+	fill, border := L.surface2, sdl.Color{}
+	if focused {
+		fill, border = L.raised, L.accent
 	}
-	jlxText(r, config, "small", label, L.ink, rect.X+34, rect.Y+6)
+	jlxPanel(r, rect, jlxS(8), fill, border)
+	if checked {
+		iconDraw(r, "check", sdl.Rect{X: rect.X + m.pad, Y: rect.Y + (rect.H-m.icon)/2, W: m.icon, H: m.icon}, L.accent)
+	}
+	textX := rect.X + m.pad + m.icon + m.gap
+	jlxText(r, config, "body", jlxTruncate(config, "body", label, rect.X+rect.W-m.pad-textX), L.ink, textX, jlxMidY(rect.Y, rect.H, "body"))
 	jlxAddHit(id, rect, true, func(c *Config) {
 		switch {
 		case strings.HasPrefix(id, "tbm:pos:"):
@@ -1169,6 +1499,7 @@ func jlxTaskbarMenuRow(r *sdl.Renderer, config *Config, L jlxPalette, id, label 
 
 // ── Settings ─────────────────────────────────────────────────────────────
 
+// jlxButton is a button of setup and sign-in: the label role, centred.
 func jlxButton(r *sdl.Renderer, config *Config, L jlxPalette, id string, rect sdl.Rect, label string, primary bool, act func(*Config)) {
 	focused := jlx.focusID == id
 	fill := L.raised
@@ -1176,21 +1507,25 @@ func jlxButton(r *sdl.Renderer, config *Config, L jlxPalette, id string, rect sd
 	border := L.border
 	if primary {
 		fill = L.accent
-		ink = sdl.Color{R: 4, G: 29, B: 18, A: 255}
+		ink = jlxDarkInk
 		border = L.accent
 	}
 	if focused {
 		border = L.ink
 	}
-	jlxPanel(r, rect, 10, fill, border)
-	label = jlxTruncate(config, "small", label, rect.W-20)
-	labelW := jlxTextWidth(config, "small", label)
-	labelX := rect.X + (rect.W-labelW)/2
-	if labelX < rect.X+12 {
-		labelX = rect.X + 12
-	}
-	jlxText(r, config, "small", label, ink, labelX, rect.Y+8)
+	jlxPanel(r, rect, jlxM().radius, fill, border)
+	label = jlxTruncate(config, "label", label, rect.W-2*jlxM().pad)
+	jlxCenterText(r, config, "label", label, ink, rect.X+rect.W/2, jlxMidY(rect.Y, rect.H, "label"))
 	jlxAddHit(id, rect, true, act)
+}
+
+// jlxButtonW is the width a button needs for its label.
+func jlxButtonW(config *Config, label string) int32 {
+	w := jlxTextWidth(config, "label", label) + 4*jlxM().pad
+	if min := jlxS(96); w < min {
+		w = min
+	}
+	return w
 }
 
 func jlxNextTaskbar(pos string) string {
@@ -1206,14 +1541,15 @@ func jlxNextTaskbar(pos string) string {
 	}
 }
 
-func jlxToggleTheme(config *Config) {
+// jlxThemeApply makes a theme the look of the desktop. Setup keeps it on the
+// account being made; everywhere else it goes on the current (or signing-in)
+// user's record, so the choice survives a lock and a restart.
+func jlxThemeApply(config *Config, theme string) {
+	theme = jlxNormalizeTheme(theme)
 	if jlx.screen == jlxScreenSetup {
-		if jlxNormalizeTheme(jlx.setup.theme) == "dark" {
-			jlx.setup.theme = "light"
-		} else {
-			jlx.setup.theme = "dark"
-		}
+		jlx.setup.theme = theme
 		PlayToggleSound()
+		frameMarkDirty()
 		return
 	}
 	u := jlxCurrentUser(config)
@@ -1223,15 +1559,36 @@ func jlxToggleTheme(config *Config) {
 	if u == nil {
 		return
 	}
-	if jlxNormalizeTheme(u.Theme) == "dark" {
-		u.Theme = "light"
-	} else {
-		u.Theme = "dark"
+	if jlxNormalizeTheme(u.Theme) == theme {
+		return
 	}
+	u.Theme = theme
 	if err := jlxWriteUsers(jlx.paths, jlx.users); err != nil {
 		jlxNotice("Could not save the theme: "+err.Error(), true)
 	}
 	PlayToggleSound()
+	frameMarkDirty()
+}
+
+// jlxToggleTheme is the quick switch: F2, and the setup step's own button
+// before a user has a record. It flips the two daytime looks and leaves a
+// richer theme for the Themes window.
+func jlxToggleTheme(config *Config) {
+	next := "light"
+	if jlxThemeName() == "light" {
+		next = "dark"
+	}
+	jlxThemeApply(config, next)
+}
+
+// jlxThemeCycle walks jlxThemeOrder from the current look: the Themes
+// window's menu item, and setup's Next theme button.
+func jlxThemeCycle(config *Config) {
+	idx := jlxThemeIndex(jlxThemeName())
+	if idx < 0 {
+		idx = 0
+	}
+	jlxThemeApply(config, jlxThemeOrder[(idx+1)%len(jlxThemeOrder)])
 }
 
 func jlxSetBlossomCursor(config *Config) {
@@ -1249,48 +1606,68 @@ func jlxSetBlossomCursor(config *Config) {
 // ── Confirm and notice ───────────────────────────────────────────────────
 
 func jlxDrawConfirm(r *sdl.Renderer, config *Config, L jlxPalette) {
+	m := jlxM()
 	jlxSetColor(r, sdl.Color{R: 0, G: 0, B: 0, A: 175})
 	_ = r.FillRect(&sdl.Rect{X: 0, Y: 0, W: screenWidth, H: screenHeight})
 	jlxAddHit("confirm:cancel", sdl.Rect{X: 0, Y: 0, W: screenWidth, H: screenHeight}, false, func(*Config) {
 		jlx.pendingApp = nil
 	})
-	w, h := int32(600), int32(250)
-	x, y := (screenWidth-w)/2, (screenHeight-h)/2
-	jlxPanel(r, sdl.Rect{X: x, Y: y, W: w, H: h}, 20, L.surface, L.border)
-	jlxAddHit("confirm:card", sdl.Rect{X: x, Y: y, W: w, H: h}, false, nil)
 	app := jlx.pendingApp
 	if app == nil {
 		return
 	}
-	jlxText(r, config, "large", "Run "+jlxTruncate(config, "large", app.Name, w-56)+"?", L.ink, x+28, y+24)
+	inset := 3 * m.pad
+	lhBody := m.lineH[jlxRoleBody]
+	w := jlxS(600)
+	if w > screenWidth-2*m.pad {
+		w = screenWidth - 2*m.pad
+	}
+	h := 2*inset + m.lineH[jlxRoleTitle] + m.gap + 3*(lhBody+jlxS(4)) + 2*m.gap + m.btnH
+	x, y := (screenWidth-w)/2, (screenHeight-h)/2
+	if y < m.pad {
+		y = m.pad
+	}
+	jlxPanel(r, sdl.Rect{X: x, Y: y, W: w, H: h}, jlxS(20), L.surface, L.border)
+	jlxAddHit("confirm:card", sdl.Rect{X: x, Y: y, W: w, H: h}, false, nil)
+	tx, tw := x+inset, w-2*inset
+	ty := y + inset
+	// The app's name is content: the sentence around it is the interface's.
+	jlxTextRaw(r, config, "title", jlxTruncateRaw(config, "title", uiT("Run")+" "+app.Name+"?", tw), L.ink, tx, ty)
+	ty += m.lineH[jlxRoleTitle] + m.gap
 	how := "This starts a program of its own, outside the desktop:"
 	if app.Console {
 		how = "This runs a program in a terminal window:"
 	}
-	jlxText(r, config, "small", how, L.muted, x+28, y+74)
-	jlxTextRaw(r, config, "small", jlxTruncateRaw(config, "small", app.Exec, w-56), L.ink, x+28, y+100)
-	jlxText(r, config, "small", "Only run apps you trust.", L.muted, x+28, y+130)
-	jlxButton(r, config, L, "confirm:run", sdl.Rect{X: x + w - 238, Y: y + h - 60, W: 100, H: 36}, "Run", true, func(c *Config) {
+	jlxText(r, config, "body", jlxTruncate(config, "body", how, tw), L.muted, tx, ty)
+	ty += lhBody + jlxS(4)
+	jlxTextRaw(r, config, "body", jlxTruncateRaw(config, "body", app.Exec, tw), L.ink, tx, ty)
+	ty += lhBody + jlxS(4)
+	jlxText(r, config, "body", jlxTruncate(config, "body", "Only run apps you trust.", tw), L.muted, tx, ty)
+	by := y + h - inset - m.btnH
+	cancelW := jlxButtonW(config, "Cancel")
+	runW := jlxButtonW(config, "Run")
+	jlxButton(r, config, L, "confirm:run", sdl.Rect{X: x + w - inset - cancelW - m.gap - runW, Y: by, W: runW, H: m.btnH}, "Run", true, func(c *Config) {
 		jlxRunPendingApp(c)
 	})
-	jlxButton(r, config, L, "confirm:cancel2", sdl.Rect{X: x + w - 128, Y: y + h - 60, W: 100, H: 36}, "Cancel", false, func(*Config) {
+	jlxButton(r, config, L, "confirm:cancel2", sdl.Rect{X: x + w - inset - cancelW, Y: by, W: cancelW, H: m.btnH}, "Cancel", false, func(*Config) {
 		jlx.pendingApp = nil
 	})
 }
 
 func jlxDrawAvatar(r *sdl.Renderer, config *Config, L jlxPalette, rect sdl.Rect, name string) {
-	jlxPanel(r, rect, rect.H/2, L.accent, L.accent)
+	jlxPanel(r, rect, rect.H/2, L.accent, L.accent2)
 	initial := "J"
 	for _, r := range name {
 		initial = strings.ToUpper(string(r))
 		break
 	}
-	font := jlxFont(config, "large")
-	yText := rect.Y + rect.H/2
-	if font != nil {
-		yText -= int32(font.Height()) / 2
+	// The letter in the largest role that fits the circle.
+	role := "title"
+	if jlxLineH(config, role) > rect.H {
+		role = "body"
 	}
-	jlxCenterText(r, config, "large", initial, sdl.Color{R: 4, G: 29, B: 18, A: 255}, rect.X+rect.W/2, yText)
+	w := jlxTextWidthRaw(config, role, initial)
+	jlxTextRaw(r, config, role, initial, jlxDarkInk, rect.X+(rect.W-w)/2, jlxMidY(rect.Y, rect.H, role))
 }
 
 // ── Wallpaper and notice ─────────────────────────────────────────────────
@@ -1309,44 +1686,62 @@ func jlxDrawWallpaper(r *sdl.Renderer, config *Config, L jlxPalette) {
 		h := screenHeight/24 + 1
 		_ = r.FillRect(&sdl.Rect{X: 0, Y: i * h, W: screenWidth, H: h})
 	}
-	// A very faint mark in the corner, like a desktop watermark.
-	glow := L.accent
-	glow.A = 18
-	iconDraw(r, "juka", sdl.Rect{X: screenWidth - 460, Y: 110, W: 420, H: 420}, glow)
-	// Diagonals keep the dark field from looking flat on an OLED.
-	for i := int32(-2); i < 8; i++ {
-		jlxSetColor(r, sdl.Color{R: L.accent.R, G: L.accent.G, B: L.accent.B, A: 10})
-		_ = r.DrawLine(i*220, 0, i*220+360, screenHeight)
+	// Home's two blooms: cyan behind the upper left, the logo's violet in the
+	// lower right. The same glow texture as Home, so the desktop sits in the
+	// app's light instead of on a flat slab. High Contrast leaves them out:
+	// its job is the sharpest possible edge, not atmosphere.
+	if jlxThemeName() != "highcontrast" {
+		blob := screenHeight * 9 / 8
+		if blob < screenWidth/2 {
+			blob = screenWidth / 2
+		}
+		homeGlowBlob(r, sdl.Rect{X: -blob / 3, Y: -blob / 2, W: blob, H: blob}, L.accent, 42)
+		homeGlowBlob(r, sdl.Rect{X: screenWidth - blob*2/3, Y: screenHeight - blob/2, W: blob, H: blob}, L.accent2, 36)
+		// A very faint J in the corner, the logo's mark without its tile.
+		glow := L.accent
+		glow.A = 18
+		mark := screenHeight * 58 / 100
+		iconDraw(r, "juka", sdl.Rect{X: screenWidth - mark - screenWidth/32, Y: (screenHeight - mark) / 2, W: mark, H: mark}, glow)
+		// Hairline diagonals keep the dark field from looking flat on an OLED.
+		for i := int32(-2); i < 8; i++ {
+			jlxSetColor(r, sdl.Color{R: L.accent.R, G: L.accent.G, B: L.accent.B, A: 7})
+			_ = r.DrawLine(i*220, 0, i*220+360, screenHeight)
+		}
 	}
+	// A brand rule the width of the panel at the very top, the same one the
+	// shelf and an active window wear.
+	jlxBrandRule(r, sdl.Rect{X: 0, Y: 0, W: screenWidth, H: 2}, L)
 }
 
 func jlxDrawNotice(r *sdl.Renderer, config *Config, L jlxPalette) {
 	if jlx.notice == "" || time.Now().After(jlx.noticeUntil) {
 		return
 	}
+	m := jlxM()
 	c := L.ink
 	if jlx.noticeBad {
 		c = L.bad
 	}
-	font := "small"
-	if jlx.screen == jlxScreenDesktop {
-		font = "body"
+	const font = "body"
+	h := m.lineH[jlxRoleBody] + 2*m.pad
+	text := jlxTruncate(config, font, jlx.notice, screenWidth-8*m.pad)
+	w := jlxTextWidth(config, font, text) + 4*m.pad
+	if min := jlxS(260); w < min {
+		w = min
 	}
-	text := jlxTruncate(config, font, jlx.notice, screenWidth-160)
-	w := jlxTextWidth(config, font, text) + 36
-	if w < 260 {
-		w = 260
+	if w > screenWidth-2*m.pad {
+		w = screenWidth - 2*m.pad
 	}
 	x := (screenWidth - w) / 2
-	y := screenHeight - 60
+	y := screenHeight - h - 2*m.pad
 	if jlx.screen == jlxScreenDesktop {
 		area := jlxWorkArea()
-		y = area.Y + area.H - 52
+		y = area.Y + area.H - h - m.pad
 	}
 	fill := L.surface
 	fill.A = 255
-	jlxPanel(r, sdl.Rect{X: x, Y: y, W: w, H: 38}, 12, fill, L.border)
-	jlxCenterText(r, config, font, text, c, screenWidth/2, y+(38-jlxLineH(config, font))/2)
+	jlxPanel(r, sdl.Rect{X: x, Y: y, W: w, H: h}, jlxS(12), fill, L.border)
+	jlxCenterText(r, config, font, text, c, screenWidth/2, jlxMidY(y, h, font))
 }
 
 // ── Render ───────────────────────────────────────────────────────────────
@@ -1359,9 +1754,18 @@ func jlxStoodDown() bool {
 	return alarmFiringActive() || bootLockOverlayUp() || ss.active || ambientIsActive()
 }
 
-// jlxShutdown is the app quitting: the terminals' commands are stopped, and
-// the panel is the render target again for the goodbye card.
+// jlxCoversScene reports whether the desktop hides the whole JukaHub screen
+// this frame: it is up, it is opaque, and no JukaHub window is taking the
+// frame for its picture. The main loop does not paint the scene under it.
+func jlxCoversScene() bool {
+	return jlx.active && !jlx.view.capturing && !jlxStoodDown()
+}
+
+// jlxShutdown is the app quitting: what is open is written down, the
+// terminals' commands are stopped, and the panel is the render target again
+// for the goodbye card.
 func jlxShutdown(r *sdl.Renderer) {
+	jlxSessionSave(true)
 	for _, w := range jlx.wins {
 		if w.kind == jlxWinTerm && w.term != nil {
 			jlxTermStop(w.term)
@@ -1375,6 +1779,8 @@ func jlxRender(r *sdl.Renderer, config *Config) {
 	if !jlx.active || r == nil || jlxStoodDown() {
 		return
 	}
+	jlx.renders++
+	jlxMetricsRefresh(config)
 	jlxResetHits()
 	jlx.clipOn = false
 	L := jlxPaletteNow()
@@ -1392,6 +1798,9 @@ func jlxRender(r *sdl.Renderer, config *Config) {
 		jlxDrawDesktop(r, config, L)
 		jlxDrawWindows(r, config, L)
 		jlxDrawShelf(r, config, L)
+		if jlx.adjust.win != 0 {
+			jlxDrawAdjust(r, config, L)
+		}
 		if jlx.kb.active && jlx.kb.target == "win" {
 			jlxDrawWinKeyboard(r, config, L)
 		}
@@ -1400,6 +1809,9 @@ func jlxRender(r *sdl.Renderer, config *Config) {
 		}
 		if jlx.taskbarMenu {
 			jlxDrawTaskbarMenu(r, config, L)
+		}
+		if jlx.switcher.open {
+			jlxDrawSwitcher(r, config, L)
 		}
 		if jlx.menu.open {
 			jlxDrawMenu(r, config, L)
@@ -1410,4 +1822,8 @@ func jlxRender(r *sdl.Renderer, config *Config) {
 	}
 	jlxDrawNotice(r, config, L)
 	jlxFocusRepair()
+	// JukaHub's own toasts — the battery, a finished download, a keyboard
+	// plugged in — were drawn with its frame, which is under the desktop.
+	// They are drawn again here, where they can be read.
+	renderToast(r, config)
 }

@@ -2246,6 +2246,9 @@ func videoAdvanceProgress(state *videoStateSnapshot) {
 	embeddedPlayer.progress = fraction
 	embeddedPlayer.mu.Unlock()
 	state.progress = fraction
+	// A sponsor segment the clock has just entered is skipped here, from the
+	// position written above (videosponsor.go).
+	videoSponsorTick(*state)
 
 	// Throttled resume-position safety net.
 	if now := sdl.GetTicks64(); now-lastResumeSaveTicks > 5000 {
@@ -2292,7 +2295,15 @@ func videoSyncPlaybackEnd() {
 		return
 	}
 	logDebug("video", "Playback finished; returning to the scene")
-	if shortsAutoplay {
+	switch videoEndPlan(appConfig) {
+	case videoEndRepeat:
+		// Repeat: the same video starts again from its beginning, at the
+		// speed and with the tracks it played at. A restart that cannot
+		// start (a session already replaced) falls through to closing.
+		if videoRepeatRestart() {
+			return
+		}
+	case videoEndShortsNext:
 		// A short reached its natural end: the main loop starts the next one
 		// instead of dropping the user back on the grid.
 		shortsAutoAdvance = true
@@ -2302,7 +2313,7 @@ func videoSyncPlaybackEnd() {
 				videoSpeedCarryTo(vids[next].GetURL())
 			}
 		}
-	} else if upNextAfterPlayback(shortsAutoplay) {
+	case videoEndUpNext:
 		// Up Next holds the hand-off. It is taken on the main loop, once the
 		// player this video is releasing is idle again.
 		upNextAdvancePending = true
@@ -2419,14 +2430,15 @@ func drawVideoFrameAreaSized(renderer *sdl.Renderer, currentTex *sdl.Texture, vw
 	if currentTex != nil {
 		// The picture keeps its own shape: a Short (9:16) or a 4:3 clip used
 		// to be stretched to the width of the player, which on the Media
-		// screen's wide element squashed every face.
-		dst := sdl.Rect{X: x, Y: y, W: w, H: h}
-		if fit := mediaFitRect(dst, vw, vh); fit != dst {
+		// screen's wide element squashed every face. Picture: Fill crops its
+		// middle to the frame instead (videopicture.go).
+		box := sdl.Rect{X: x, Y: y, W: w, H: h}
+		dst, src := videoFrameRects(box, vw, vh, videoPictureFill())
+		if dst != box {
 			renderer.SetDrawColor(0, 0, 0, 255)
-			renderer.FillRect(&dst)
-			dst = fit
+			renderer.FillRect(&box)
 		}
-		renderer.Copy(currentTex, nil, &dst)
+		renderer.Copy(currentTex, src, &dst)
 		return
 	}
 	renderer.SetDrawColor(8, 10, 16, 220)

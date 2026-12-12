@@ -1097,7 +1097,9 @@ int apak_drawIsVector(ApakRes *res, ApakZip *zip, uint32_t id) {
     root = apak_xmlRoot(doc);
     if (root >= 0) {
         const ApakXmlNode *n = apak_xmlAt(doc, root);
-        if (n && n->tag && strcmp(n->tag, "vector") == 0) isVector = 1;
+        /* n->tag is the node's own array, so it is never NULL: the test is
+         * "the root element is a <vector>", nothing about a null tag. */
+        if (n && strcmp(n->tag, "vector") == 0) isVector = 1;
     }
     apak_xmlClose(doc);
     return isVector;

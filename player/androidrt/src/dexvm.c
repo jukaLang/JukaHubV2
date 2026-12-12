@@ -811,7 +811,6 @@ static void excClear(void *env) { JFF(env, J_ExceptionClear, FnClear, env); }
 static void *localFramePush(void *env) {
     return (void *)(uintptr_t)JFF(env, J_PushLocalFrame, FnPush, env, 24);
 }
-static void *localFramePop(void *env, void *result) { return JFF(env, J_PopLocalFrame, FnPop, env, result); }
 /* The interpreter's own frames keep their references in the enclosing frame
  * rather than releasing them: a bytecode register holds a raw pointer with no
  * local reference of its own, so a value created and stored in one call was
@@ -3580,6 +3579,19 @@ static void dexTrampoline(ApakJCall *c) {
         return;
     }
     memset(&out, 0, sizeof out);
+    /* j$/util/concurrent/ThreadLocalRandom.current() crashes in its bytecode
+     * (reads a field on a null ThreadLocal result); return a fresh instance. */
+    if (m->owner && m->owner->name &&
+        strcmp(m->owner->name, "j$/util/concurrent/ThreadLocalRandom") == 0 &&
+        m->name && strcmp(m->name, "current") == 0) {
+        void *cc = jcFind(env, "j$/util/concurrent/ThreadLocalRandom");
+        if (cc) {
+            out.l = (ApakJObject *)JFF(env, J_AllocObject, FnAlloc, env, cc);
+            localFramePush(env);
+            c->ret.l = localFrameKeep(env, out.l);
+            return;
+        }
+    }
     localFramePush(env);
     if (execMethod(env, m, c->self, c->args, &out) == 0) {
         if (m->ret == 'L' && out.l) {
@@ -3808,6 +3820,18 @@ int apak_dexvmStartActivityClass(const char *clsName) {
     return r;
 }
 
+/* Activity.isDestroyed() as the runtime answers it, through the class table
+ * the app's own code reaches: -1 when no activity object exists. */
+static int activityIsDestroyed(void *env) {
+    ApakJObject *act = apak_jniActivity();
+    ApakJValue r;
+    if (!env || !act) return -1;
+    memset(&r, 0, sizeof r);
+    if (apak_jniCallMethod(env, act, "isDestroyed", "()Z", NULL, &r) != 0) return -1;
+    return r.z ? 1 : 0;
+}
+static const char *destroyedText(int v) { return v < 0 ? "unknown" : v ? "true" : "false"; }
+
 void apak_dexvmActivityEvent(int event) {
     const char *name = NULL, *sig = "()V";
     void *env = apak_jniMainEnv();
@@ -3823,6 +3847,19 @@ void apak_dexvmActivityEvent(int event) {
         case APAK_DEX_LIFECYCLE_STOP: name = "onStop"; break;
         case APAK_DEX_LIFECYCLE_DESTROY: name = "onDestroy"; break;
         default: return;
+    }
+    if (event == APAK_DEX_LIFECYCLE_DESTROY) {
+        /* Android's Activity.performDestroy() sets mDestroyed before onDestroy
+         * runs, so isDestroyed() answers false while the screen is alive and
+         * true inside onDestroy and after it. The runtime answered false
+         * everywhere before this round. */
+        fprintf(stderr, "[androidrt] lifecycle: Activity.isDestroyed() answers %s before onDestroy\n",
+                destroyedText(activityIsDestroyed(env)));
+        apak_jniMarkDestroyed();
+        callActivityMethod(env, clsName, name, sig);
+        fprintf(stderr, "[androidrt] lifecycle: Activity.isDestroyed() answers %s after onDestroy\n",
+                destroyedText(activityIsDestroyed(env)));
+        return;
     }
     callActivityMethod(env, clsName, name, sig);
 }

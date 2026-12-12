@@ -43,7 +43,10 @@ package main
 // is written to be right either way and to say in the log which way it was.
 // JukaHub draws its whole screen again the moment the game ends
 // (gamesuspend.go), and the hand-off's script clears the framebuffer the same
-// way before the game it starts (hakux_handoff.go).
+// way before the game it starts and keeps it clear while the game boots
+// (hakux_handoff.go: clear_fb and fb_hold, which watches for the whole game,
+// clears a picture two looks find unchanged, and stops as soon as one
+// changes).
 
 import (
 	"fmt"

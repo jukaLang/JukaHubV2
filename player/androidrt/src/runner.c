@@ -42,6 +42,7 @@
 #include <time.h>
 #include <sys/stat.h>
 #if !defined(_WIN32)
+#include <pthread.h>
 #include <unistd.h>
 #endif
 #if defined(__linux__)
@@ -184,7 +185,7 @@ static int installAssetTree(const char *apkPath, const char *dest) {
         len = strlen(rel);
         if (rel[len - 1] == '/' || snprintf(path, sizeof path, "%s/%s", dest, rel) >= (int)sizeof path)
             continue;
-        snprintf(dir, sizeof dir, "%s", path);
+        snprintf(dir, sizeof dir, "%.*s", (int)sizeof dir - 1, path);
         slash = strrchr(dir, '/');
         if (slash) {
             *slash = '\0';
@@ -229,12 +230,14 @@ static int extractZipTo(ApakZip *z, const char *dest) {
         if (!e || !e->name || !e->name[0]) continue;
         len = strlen(e->name);
         if (e->name[len - 1] == '/') {
-            snprintf(path, sizeof path, "%s/%s", dest, e->name);
+            /* A path that does not fit is skipped, the same rule the file entry
+             * below follows: mkdirs must never create a truncated directory. */
+            if (snprintf(path, sizeof path, "%s/%s", dest, e->name) >= (int)sizeof path) continue;
             if (mkdirs(path) != 0) return -1;
             continue;
         }
         if (snprintf(path, sizeof path, "%s/%s", dest, e->name) >= (int)sizeof path) continue;
-        snprintf(dir, sizeof dir, "%s", path);
+        snprintf(dir, sizeof dir, "%.*s", (int)sizeof dir - 1, path);
         slash = strrchr(dir, '/');
         if (slash) {
             *slash = '\0';
@@ -394,8 +397,11 @@ static void crashReport(int sig, siginfo_t *si, void *ucp) {
     apak_ldDescribeAddr((const void *)pc, pcDesc, sizeof pcDesc);
     apak_ldDescribeAddr((const void *)lr, lrDesc, sizeof lrDesc);
     /* ANDROIDPAK_BACKTRACE=1 asks for the C frames as well: a crash inside the
-     * runtime (a null field read in a shim) has no Java frame to show. */
-#if defined(__linux__)
+     * runtime (a null field read in a shim) has no Java frame to show. bionic's
+     * <execinfo.h> declares backtrace() only from API 33 and this runtime
+     * targets API 28, so an Android build has no frames to ask for; the shipped
+     * build is the glibc one, where the call stays. */
+#if defined(__linux__) && (!defined(__ANDROID__) || (__ANDROID_API__ + 0) >= 33)
     if (getenv("ANDROIDPAK_BACKTRACE")) {
         void *frames[40];
         int nf = backtrace(frames, 40);
@@ -802,6 +808,41 @@ static int runJavaActivity(ActivityRunner *runner) {
                             *tried = 1;
                         }
                     }
+                }
+            }
+            /* A scripted Back press: ANDROIDPAK_KEY_BACK_MS=<ms> injects
+             * Android's KEYCODE_BACK through the same input queue a
+             * controller's B reaches (gamepad map "keyboard" sends it), so a
+             * test can drive the app's own back path — androidx's
+             * OnBackPressedDispatcher included — and see what the screen does.
+             * One press: Down then Up, exactly as a pad sends one. */
+            {
+                static int backTried;
+                const char *backMsEnv = getenv("ANDROIDPAK_KEY_BACK_MS");
+                long long elapsed = (frameNowUs() - startUs) / 1000;
+                if (!backTried && backMsEnv && *backMsEnv && elapsed >= atoll(backMsEnv)) {
+                    backTried = 1;
+                    fprintf(stderr, "[androidrt] input: pressing Back (KEYCODE_BACK) at %lld ms\n", elapsed);
+                    android_inputInjectKey(0, AINPUT_SOURCE_GAMEPAD, AKEY_EVENT_ACTION_DOWN, AKEYCODE_BACK, 0);
+                    android_inputInjectKey(0, AINPUT_SOURCE_GAMEPAD, AKEY_EVENT_ACTION_UP, AKEYCODE_BACK, 0);
+                }
+            }
+            /* A scripted pad-B press: ANDROIDPAK_KEY_PAD_B_MS=<ms> injects
+             * KEYCODE_BUTTON_B from a gamepad, which is exactly what the
+             * native gamepad map emits for a pad's B (gamepadmap.c), so a
+             * test drives the input path a physical controller uses and can
+             * check that it becomes the same Back chain as KEYCODE_BACK. One
+             * press: Down then Up, as a pad sends one. */
+            {
+                static int padBTried;
+                const char *padBMsEnv = getenv("ANDROIDPAK_KEY_PAD_B_MS");
+                long long elapsed = (frameNowUs() - startUs) / 1000;
+                if (!padBTried && padBMsEnv && *padBMsEnv && elapsed >= atoll(padBMsEnv)) {
+                    padBTried = 1;
+                    fprintf(stderr, "[androidrt] input: pressing the pad's B (KEYCODE_BUTTON_B) at %lld ms\n",
+                            elapsed);
+                    android_inputInjectKey(0, AINPUT_SOURCE_GAMEPAD, AKEY_EVENT_ACTION_DOWN, AKEYCODE_BUTTON_B, 0);
+                    android_inputInjectKey(0, AINPUT_SOURCE_GAMEPAD, AKEY_EVENT_ACTION_UP, AKEYCODE_BUTTON_B, 0);
                 }
             }
             if (!drew) {

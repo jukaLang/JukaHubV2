@@ -4,10 +4,10 @@ package main
 // apps behind both.
 //
 // The shelf holds the Start button, the pinned apps, whatever else is open,
-// and the clock. An app with a window has a mark under its icon, a longer
-// one while its window has the focus; pressing the icon brings the window
-// forward, or minimizes it when it is already in front. Past eight icons the
-// shelf turns into its rotating belt.
+// and the tray: Wi-Fi, the battery and the clock. An app with a window has a
+// mark under its icon, a longer one while its window has the focus; pressing
+// the icon brings the window forward, or minimizes it when it is already in
+// front. Past eight icons the shelf turns into its rotating belt.
 
 import (
 	"fmt"
@@ -22,17 +22,12 @@ import (
 )
 
 const (
-	// jlxBarSize is the shelf's thickness on whichever edge it sits.
-	jlxBarSize = 60
 	// jlxDefaultPins is the shelf of a user who has pinned nothing yet.
 	jlxDefaultPins = "files,terminal,scene:Browser,store,settings"
 	// The shelf shows its icons side by side up to jlxShelfRowMax; more than
 	// that turn into a belt of jlxBeltSlots.
 	jlxShelfRowMax = 8
 	jlxBeltSlots   = 7
-	// Room the clock and battery take from the icons, along the shelf.
-	jlxTrayW = 136
-	jlxTrayH = 40
 )
 
 // jlxProc is a program started from the desktop that runs on its own, with
@@ -72,6 +67,7 @@ func jlxBuiltinApps(config *Config) []jlxApp {
 		{Name: "Tasks", Icon: "cpu", Internal: "tasks", Builtin: true, Description: "What is open and running"},
 		{Name: "Store", Icon: "store", Internal: "store", Builtin: true, Description: "Install local apps"},
 		{Name: "Settings", Icon: "settings", Internal: "settings", Builtin: true, Description: "JukaLinux settings"},
+		{Name: "Themes", Icon: "palette", Internal: "themes", Builtin: true, Description: "Pick the look of the desktop"},
 		{Name: "Camera", Icon: "camera", Internal: "camera", Builtin: true, Description: "Camera devices"},
 	}
 	addScene := func(name, icon, scene, desc string) {
@@ -195,7 +191,7 @@ func jlxSetPinned(key string, on bool) {
 // that is open or running.
 func jlxShelfItems(config *Config) []jlxShelfItem {
 	byKey := map[string]jlxApp{}
-	for _, app := range jlxDesktopApps(config) {
+	for _, app := range jlxAllApps(config) {
 		byKey[jlxAppKey(app)] = app
 	}
 	seen := map[string]bool{}
@@ -324,10 +320,14 @@ func jlxLaunchApp(config *Config, app jlxApp) {
 		jlxOpenStore(config)
 	case "settings":
 		jlxOpenSettings(config)
+	case "themes":
+		jlxOpenThemes(config)
 	case "camera":
 		jlxOpenCamera(config)
 	case "juka":
 		jlxOpenView(config, "")
+	case "library":
+		jlxOpenLibrary(config)
 	}
 	if app.Internal != "" {
 		return
@@ -336,9 +336,14 @@ func jlxLaunchApp(config *Config, app jlxApp) {
 		jlxOpenView(config, app.Scene)
 		return
 	}
+	if app.External {
+		jlxLaunchExternal(config, app)
+		return
+	}
 	if app.Exec != "" {
 		picked := app
 		jlx.pendingApp = &picked
+		jlx.focusID = "confirm:run"
 		return
 	}
 	jlxNotice("That app has no screen or program to open.", true)
@@ -368,20 +373,7 @@ func jlxRunPendingApp(config *Config) {
 		jlxNotice("Could not start "+app.Name+": "+err.Error(), true)
 		return
 	}
-	p := &jlxProc{key: jlxAppKey(*app), name: app.Name, cmd: cmd, started: time.Now()}
-	// Finished programs leave the list when the next one starts.
-	live := jlx.procs[:0]
-	for _, old := range jlx.procs {
-		if !old.done.Load() {
-			live = append(live, old)
-		}
-	}
-	jlx.procs = append(live, p)
-	go func() {
-		_ = cmd.Wait()
-		p.done.Store(true)
-		frameMarkDirty()
-	}()
+	jlxAddProc(*app, cmd)
 	jlxNotice(app.Name+" is running. Tasks lists it and can stop it.", false)
 }
 
@@ -403,25 +395,30 @@ func jlxExecCommand(path string, args ...string) *exec.Cmd {
 // ── Shelf ────────────────────────────────────────────────────────────────
 
 func jlxShelfLayout() jlxShelfGeom {
+	m := jlxM()
+	bar := m.bar
 	g := jlxShelfGeom{horizontal: true}
 	switch jlx.state.Taskbar {
 	case "top":
-		g.bar = sdl.Rect{X: 0, Y: 0, W: screenWidth, H: jlxBarSize}
+		g.bar = sdl.Rect{X: 0, Y: 0, W: screenWidth, H: bar}
 	case "left":
 		g.horizontal = false
-		g.bar = sdl.Rect{X: 0, Y: 0, W: jlxBarSize, H: screenHeight}
+		g.bar = sdl.Rect{X: 0, Y: 0, W: bar, H: screenHeight}
 	case "right":
 		g.horizontal = false
-		g.bar = sdl.Rect{X: screenWidth - jlxBarSize, Y: 0, W: jlxBarSize, H: screenHeight}
+		g.bar = sdl.Rect{X: screenWidth - bar, Y: 0, W: bar, H: screenHeight}
 	default:
-		g.bar = sdl.Rect{X: 0, Y: screenHeight - jlxBarSize, W: screenWidth, H: jlxBarSize}
+		g.bar = sdl.Rect{X: 0, Y: screenHeight - bar, W: screenWidth, H: bar}
 	}
+	btn := m.shelfBtn
+	chev := btn * 4 / 5
+	edge := (bar - btn) / 2
 	if g.horizontal {
-		g.start = sdl.Rect{X: g.bar.X + 10, Y: g.bar.Y + 8, W: 44, H: 44}
-		g.menu = sdl.Rect{X: g.bar.X + g.bar.W - 44, Y: g.bar.Y + 12, W: 36, H: 36}
+		g.start = sdl.Rect{X: g.bar.X + m.pad, Y: g.bar.Y + edge, W: btn, H: btn}
+		g.menu = sdl.Rect{X: g.bar.X + g.bar.W - m.pad - chev, Y: g.bar.Y + (bar-chev)/2, W: chev, H: chev}
 	} else {
-		g.start = sdl.Rect{X: g.bar.X + 8, Y: g.bar.Y + 10, W: 44, H: 44}
-		g.menu = sdl.Rect{X: g.bar.X + 12, Y: g.bar.Y + g.bar.H - 44, W: 36, H: 36}
+		g.start = sdl.Rect{X: g.bar.X + edge, Y: g.bar.Y + m.pad, W: btn, H: btn}
+		g.menu = sdl.Rect{X: g.bar.X + (bar-chev)/2, Y: g.bar.Y + g.bar.H - m.pad - chev, W: chev, H: chev}
 	}
 	return g
 }
@@ -429,9 +426,9 @@ func jlxShelfLayout() jlxShelfGeom {
 // jlxTaskbarInset is the room the shelf takes from its edge of the screen.
 func jlxTaskbarInset() int32 {
 	if jlx.state.Collapsed {
-		return 10
+		return jlxS(10)
 	}
-	return jlxBarSize
+	return jlxM().bar
 }
 
 func jlxOpenTaskbarMenu(x, y int32) {
@@ -440,10 +437,12 @@ func jlxOpenTaskbarMenu(x, y int32) {
 	}
 	jlx.taskbarMenu = true
 	jlx.menu.open = false
+	jlx.switcher.open = false
 	jlx.menuX, jlx.menuY = x, y
 	jlxWinKeepFocus()
 	jlxWinDropKeyboard()
 	jlx.focusID = "tbm:pos:bottom"
+	jlx.navFocus = true
 	PlayToggleSound()
 	frameMarkDirty()
 }
@@ -473,7 +472,62 @@ func jlxShelfItemAt(config *Config, id string) (jlxShelfItem, bool) {
 	return items[n], true
 }
 
+// jlxTray is what the shelf's tray shows, read once a frame.
+type jlxTray struct {
+	clock, date string
+	battery     string
+	low, charge bool
+	// wifi is the meter's state (statusbar_status.go): 1..4 bars, 0 for no
+	// link, -1 for a link nobody can measure; wifiOn says the device has one.
+	wifi   int
+	wifiOn bool
+}
+
+// jlxTrayHasWiFi reports whether the tray shows the Wi-Fi meter: on a
+// handheld. A PC's network is its own system's to show.
+var jlxTrayHasWiFi = func() bool { return P().IsHandheld() }
+
+// jlxBatteryNow is the charge in percent (below zero: no battery) and
+// whether it is charging, as JukaHub's own header reads them. A variable, so
+// a test can run the battery down.
+var jlxBatteryNow = func() (pct int, charging bool) { return getBatteryPercent(), getBatteryCharging() }
+
+// jlxTrayNow reads the tray. The clock and the date are JukaHub's own
+// (clockformat.go): the 12- or 24-hour clock the user chose, the date in
+// their order and language, and 9:41 in a screenshot tour.
+func jlxTrayNow(config *Config) jlxTray {
+	now := shotClock(time.Now())
+	t := jlxTray{clock: clockDigits(config, now), date: formatDateBrief(config, now)}
+	if pct, charging := jlxBatteryNow(); pct >= 0 {
+		t.battery = strconv.Itoa(pct) + "%"
+		t.charge = charging
+		t.low = !charging && batteryWarnHeaderRed(pct)
+	}
+	if jlxTrayHasWiFi() {
+		t.wifiOn = true
+		t.wifi = readWiFiSignalLevel()
+	}
+	return t
+}
+
+// jlxTrayWidth is the room the tray takes along a horizontal shelf.
+func jlxTrayWidth(config *Config, t jlxTray) int32 {
+	m := jlxM()
+	w := jlxTextWidthRaw(config, "label", t.clock)
+	if dw := jlxTextWidthRaw(config, "caption", t.date); dw > w {
+		w = dw
+	}
+	if t.battery != "" {
+		w += m.gap + jlxTextWidthRaw(config, "label", "100%")
+	}
+	if t.wifiOn {
+		w += m.gap + m.icon*3/2
+	}
+	return w
+}
+
 func jlxDrawShelf(r *sdl.Renderer, config *Config, L jlxPalette) {
+	m := jlxM()
 	g := jlxShelfLayout()
 	jlx.beltOn = false
 	if jlx.state.Collapsed && !jlx.startOpen {
@@ -483,7 +537,7 @@ func jlxDrawShelf(r *sdl.Renderer, config *Config, L jlxPalette) {
 	fill := L.surface
 	fill.A = 255
 	jlxPanel(r, g.bar, 0, fill, L.border)
-	// A thin accent line on the inner edge, so the shelf reads as a shelf
+	// A two-colour brand line on the inner edge, so the shelf reads as Juka's
 	// even with a window right against it.
 	var edge sdl.Rect
 	switch jlx.state.Taskbar {
@@ -496,48 +550,86 @@ func jlxDrawShelf(r *sdl.Renderer, config *Config, L jlxPalette) {
 	default:
 		edge = sdl.Rect{X: 0, Y: g.bar.Y, W: screenWidth, H: 2}
 	}
-	jlxSetColor(r, L.accent2)
-	_ = r.FillRect(&edge)
+	jlxBrandRule(r, edge, L)
 
 	// The empty shelf is a click target for its own menu.
 	jlxAddHit("tb:bg", g.bar, false, func(*Config) {
 		jlxOpenTaskbarMenu(jlxPointer())
 	})
 
-	// Start button.
+	// Start is JukaHub's own mark: the button opens the shell, and the logo is
+	// the one piece of the app that is the same everywhere.
 	if jlx.focusID == "tb:start" {
 		ring := sdl.Rect{X: g.start.X - 3, Y: g.start.Y - 3, W: g.start.W + 6, H: g.start.H + 6}
 		jlxPanel(r, ring, ring.W/2, L.ink, sdl.Color{})
 	}
-	jlxPanel(r, g.start, g.start.W/2, L.accent, L.accent)
-	iconDraw(r, "grid", sdl.Rect{X: g.start.X + 11, Y: g.start.Y + 11, W: g.start.W - 22, H: g.start.H - 22}, sdl.Color{R: 6, G: 31, B: 20, A: 255})
+	jlxBrandMark(r, g.start, L)
 	jlxAddHit("tb:start", g.start, true, func(c *Config) { jlxToggleStart(c) })
 
-	jlxDrawShelfItems(r, config, L, g, jlxShelfItems(config))
-
-	// Clock and battery in the tray.
-	now := time.Now()
+	// The tray: Wi-Fi, the battery, the clock.
+	tray := jlxTrayNow(config)
+	var trayRoom int32
+	battInk := L.muted
+	if tray.low {
+		battInk = L.bad
+	} else if tray.charge {
+		battInk = L.good
+	}
+	lhLabel, lhCap := m.lineH[jlxRoleLabel], m.lineH[jlxRoleCaption]
 	if g.horizontal {
-		right := g.menu.X - 10
-		jlxRightText(r, config, "label", now.Format("15:04"), L.ink, right, g.bar.Y+9)
-		jlxRightText(r, config, "caption", now.Format("Mon 2 Jan"), L.muted, right, g.bar.Y+32)
-		if pct := getBatteryPercent(); pct >= 0 {
-			jlxRightText(r, config, "label", fmt.Sprintf("%d%%", pct), L.muted, right-78, g.bar.Y+20)
+		trayRoom = jlxTrayWidth(config, tray)
+		right := g.menu.X - m.pad
+		top := g.bar.Y + (g.bar.H-lhLabel-lhCap)/2
+		cw := jlxTextWidthRaw(config, "label", tray.clock)
+		dw := jlxTextWidthRaw(config, "caption", tray.date)
+		jlxTextRaw(r, config, "label", tray.clock, L.ink, right-cw, top)
+		jlxTextRaw(r, config, "caption", tray.date, L.muted, right-dw, top+lhLabel)
+		x := right - cw
+		if dw > cw {
+			x = right - dw
+		}
+		if tray.battery != "" {
+			bw := jlxTextWidthRaw(config, "label", tray.battery)
+			x -= m.gap + bw
+			jlxTextRaw(r, config, "label", tray.battery, battInk, x, jlxMidY(g.bar.Y, g.bar.H, "label"))
+		}
+		if tray.wifiOn {
+			ww, wh := m.icon*3/2, m.icon
+			x -= m.gap + ww
+			drawStatusSignalBars(r, x, g.bar.Y+(g.bar.H-wh)/2, ww, wh, tray.wifi, L.bad)
 		}
 	} else {
-		jlxCenterText(r, config, "label", now.Format("15:04"), L.ink, g.bar.X+g.bar.W/2, g.menu.Y-32)
+		// A shelf on a side has room for the clock and, under it, the battery.
+		trayRoom = lhLabel + lhCap + m.gap
+		cx := g.bar.X + g.bar.W/2
+		top := g.menu.Y - m.gap - trayRoom
+		// A 12-hour clock is wider than the bar: a size smaller, then cut.
+		font := "label"
+		if jlxTextWidthRaw(config, font, tray.clock) > g.bar.W-4 {
+			font = "caption"
+		}
+		tray.clock = jlxTruncateRaw(config, font, tray.clock, g.bar.W-4)
+		cw := jlxTextWidthRaw(config, font, tray.clock)
+		jlxTextRaw(r, config, font, tray.clock, L.ink, cx-cw/2, jlxMidY(top, lhLabel, font))
+		if tray.battery != "" {
+			bw := jlxTextWidthRaw(config, "caption", tray.battery)
+			jlxTextRaw(r, config, "caption", tray.battery, battInk, cx-bw/2, top+lhLabel)
+		}
 	}
+
+	jlxDrawShelfItems(r, config, L, g, jlxShelfItems(config), trayRoom)
 
 	// Shelf menu button.
 	border := L.border
 	if jlx.focusID == "tb:menu" {
 		border = L.accent
 	}
-	jlxPanel(r, g.menu, 9, L.raised, border)
+	jlxPanel(r, g.menu, jlxS(9), L.raised, border)
 	cx, cy := g.menu.X+g.menu.W/2, g.menu.Y+g.menu.H/2
+	arm := g.menu.W / 5
 	jlxSetColor(r, L.muted)
-	_ = r.DrawLine(cx-7, cy-2, cx, cy+5)
-	_ = r.DrawLine(cx, cy+5, cx+7, cy-2)
+	_ = r.DrawLine(cx-arm, cy-arm/3, cx, cy+arm*2/3)
+	_ = r.DrawLine(cx, cy+arm*2/3, cx+arm, cy-arm/3)
 	jlxAddHit("tb:menu", g.menu, true, func(*Config) {
 		if jlx.taskbarMenu {
 			jlx.taskbarMenu = false
@@ -547,34 +639,66 @@ func jlxDrawShelf(r *sdl.Renderer, config *Config, L jlxPalette) {
 	})
 }
 
+// jlxCollapsedSize is the hidden shelf: the line along its edge, and how far
+// its handle stands out from that line on a horizontal and on a vertical edge.
+func jlxCollapsedSize() (strip, thick, side int32) {
+	m := jlxM()
+	return jlxS(6), m.lineH[jlxRoleCaption] + m.pad, jlxS(18)
+}
+
+// jlxDesktopArea is the room the desktop's icons and legend have: the work
+// area, less the hidden shelf's handle, which still sits on the shelf's edge.
+func jlxDesktopArea() sdl.Rect {
+	area := jlxWorkArea()
+	if !jlx.state.Collapsed {
+		return area
+	}
+	strip, thick, side := jlxCollapsedSize()
+	switch jlx.state.Taskbar {
+	case "top":
+		area.Y += strip + thick
+		area.H -= strip + thick
+	case "left":
+		area.X += strip + side
+		area.W -= strip + side
+	case "right":
+		area.W -= strip + side
+	default:
+		area.H -= strip + thick
+	}
+	return area
+}
+
 func jlxDrawCollapsedShelf(r *sdl.Renderer, config *Config, L jlxPalette) {
+	m := jlxM()
+	strip6, thick, side := jlxCollapsedSize()
+	long := jlxTextWidth(config, "caption", "JukaLinux") + 4*m.pad
 	var strip, handle sdl.Rect
 	horizontal := true
 	switch jlx.state.Taskbar {
 	case "top":
-		strip = sdl.Rect{X: 0, Y: 0, W: screenWidth, H: 6}
-		handle = sdl.Rect{X: screenWidth/2 - 60, Y: 6, W: 120, H: 26}
+		strip = sdl.Rect{X: 0, Y: 0, W: screenWidth, H: strip6}
+		handle = sdl.Rect{X: screenWidth/2 - long/2, Y: strip6, W: long, H: thick}
 	case "left":
 		horizontal = false
-		strip = sdl.Rect{X: 0, Y: 0, W: 6, H: screenHeight}
-		handle = sdl.Rect{X: 6, Y: screenHeight/2 - 36, W: 18, H: 72}
+		strip = sdl.Rect{X: 0, Y: 0, W: strip6, H: screenHeight}
+		handle = sdl.Rect{X: strip6, Y: screenHeight/2 - jlxS(36), W: side, H: jlxS(72)}
 	case "right":
 		horizontal = false
-		strip = sdl.Rect{X: screenWidth - 6, Y: 0, W: 6, H: screenHeight}
-		handle = sdl.Rect{X: screenWidth - 24, Y: screenHeight/2 - 36, W: 18, H: 72}
+		strip = sdl.Rect{X: screenWidth - strip6, Y: 0, W: strip6, H: screenHeight}
+		handle = sdl.Rect{X: screenWidth - strip6 - side, Y: screenHeight/2 - jlxS(36), W: side, H: jlxS(72)}
 	default:
-		strip = sdl.Rect{X: 0, Y: screenHeight - 6, W: screenWidth, H: 6}
-		handle = sdl.Rect{X: screenWidth/2 - 60, Y: screenHeight - 32, W: 120, H: 26}
+		strip = sdl.Rect{X: 0, Y: screenHeight - strip6, W: screenWidth, H: strip6}
+		handle = sdl.Rect{X: screenWidth/2 - long/2, Y: screenHeight - strip6 - thick, W: long, H: thick}
 	}
-	jlxSetColor(r, L.accent)
-	_ = r.FillRect(&strip)
+	jlxBrandRule(r, strip, L)
 	border := L.border
 	if jlx.focusID == "tb:handle" {
 		border = L.accent
 	}
-	jlxPanel(r, handle, 9, L.raised, border)
+	jlxPanel(r, handle, jlxS(9), L.raised, border)
 	if horizontal {
-		jlxCenterText(r, config, "caption", "JukaLinux", L.muted, handle.X+handle.W/2, handle.Y+(handle.H-jlxLineH(config, "caption"))/2)
+		jlxCenterText(r, config, "caption", "JukaLinux", L.muted, handle.X+handle.W/2, jlxMidY(handle.Y, handle.H, "caption"))
 	}
 	jlxAddHit("tb:handle", handle, true, func(*Config) {
 		jlx.state.Collapsed = false
@@ -587,18 +711,19 @@ func jlxDrawCollapsedShelf(r *sdl.Renderer, config *Config, L jlxPalette) {
 // and the tray: side by side while they fit, as a rotating belt once there
 // are too many. The belt's centre icon is the largest and the ones beside it
 // step back; it wraps, so the first and last app sit next to each other.
-func jlxDrawShelfItems(r *sdl.Renderer, config *Config, L jlxPalette, g jlxShelfGeom, items []jlxShelfItem) {
+func jlxDrawShelfItems(r *sdl.Renderer, config *Config, L jlxPalette, g jlxShelfGeom, items []jlxShelfItem, trayRoom int32) {
 	if len(items) == 0 {
 		return
 	}
-	const size, gap = 44, 6
+	m := jlxM()
+	size, gap := m.shelfBtn, m.gap
 	var from, to int32
 	if g.horizontal {
-		from = g.start.X + g.start.W + 12
-		to = g.menu.X - jlxTrayW - 8
+		from = g.start.X + g.start.W + 2*gap
+		to = g.menu.X - m.pad - trayRoom - 2*gap
 	} else {
-		from = g.start.Y + g.start.H + 12
-		to = g.menu.Y - jlxTrayH - 8
+		from = g.start.Y + g.start.H + 2*gap
+		to = g.menu.Y - m.gap - trayRoom - 2*gap
 	}
 	if to-from < size {
 		return
@@ -617,19 +742,20 @@ func jlxDrawShelfItems(r *sdl.Renderer, config *Config, L jlxPalette, g jlxShelf
 		return
 	}
 	jlx.beltOn = true
+	pitch := size + gap + jlxS(10)
 	slots := jlxBeltSlots
-	for slots > 1 && int32(slots)*60 > to-from {
+	for slots > 1 && int32(slots)*pitch > to-from {
 		slots -= 2
 	}
 	indices, offsets := jlxBeltWindow(len(items), jlx.beltCenter, slots)
 	mid := from + (to-from)/2
 	for i, idx := range indices {
 		off := offsets[i]
-		side := int32(size) - int32(jlxAbsInt(off))*5
-		if side < 28 {
-			side = 28
+		side := size - int32(jlxAbsInt(off))*jlxS(5)
+		if min := size * 5 / 8; side < min {
+			side = min
 		}
-		jlxDrawShelfItem(r, L, items[idx], fmt.Sprintf("tb:%d", idx), place(mid+int32(off)*60-side/2, side), g.horizontal)
+		jlxDrawShelfItem(r, L, items[idx], fmt.Sprintf("tb:%d", idx), place(mid+int32(off)*pitch-side/2, side), g.horizontal)
 	}
 	// A hint that the belt turns: a short row of dots, not another control.
 	jlxSetColor(r, L.border)
@@ -643,21 +769,21 @@ func jlxDrawShelfItems(r *sdl.Renderer, config *Config, L jlxPalette, g jlxShelf
 }
 
 func jlxDrawShelfItem(r *sdl.Renderer, L jlxPalette, it jlxShelfItem, id string, rect sdl.Rect, horizontal bool) {
-	fill, border := L.surface2, L.border
+	fill, border := jlxMix(L.surface2, L.accent, 0.05), L.border
 	if it.active {
-		fill, border = L.raised, L.accent2
+		fill, border = jlxMix(L.raised, L.accent2, 0.09), L.accent2
 	}
 	if jlx.focusID == id {
 		border = L.accent
 	}
-	jlxPanel(r, rect, 11, fill, border)
+	jlxPanel(r, rect, rect.W/4, fill, border)
 	pad := rect.W / 4
 	iconDraw(r, jlxAppIcon(it.app), sdl.Rect{X: rect.X + pad, Y: rect.Y + pad, W: rect.W - 2*pad, H: rect.H - 2*pad}, L.ink)
 	if it.running {
 		// The mark of an open app; longer under the one in front.
-		n := int32(10)
+		n := rect.W / 4
 		if it.active {
-			n = 22
+			n = rect.W / 2
 		}
 		jlxSetColor(r, L.accent)
 		if horizontal {
@@ -673,20 +799,45 @@ func jlxDrawShelfItem(r *sdl.Renderer, L jlxPalette, it jlxShelfItem, id string,
 
 // ── Desktop ──────────────────────────────────────────────────────────────
 
+// jlxDesktopHints is the desktop's legend: the controls this device has, in
+// the words of what is in hand (ADR 0003). A stick and its click are named
+// only where there is a stick.
+func jlxDesktopHints() []FooterHint {
+	hints := []FooterHint{{"A", "Open"}, {"X / Right-click", "Menu"}, {"Menu / Super", "Start"}}
+	if len(jlx.wins) > 0 {
+		hints = append(hints, FooterHint{"L1/R1 / Alt+Tab", "Windows"})
+	}
+	return append(hints, jlxPointerHints()...)
+}
+
 func jlxDrawDesktop(r *sdl.Renderer, config *Config, L jlxPalette) {
+	m := jlxM()
 	jlxDrawWallpaper(r, config, L)
-	area := jlxWorkArea()
 	// A click on the bare desktop takes the focus from the windows.
-	jlxAddHit("desk:bg", area, false, func(*Config) { jlxDesktopFocus() })
+	jlxAddHit("desk:bg", jlxWorkArea(), false, func(*Config) { jlxDesktopFocus() })
+	area := jlxDesktopArea()
+	// Under a maximized window nothing of the desktop shows: its icons are
+	// not drawn, and not offered to a click.
+	for _, w := range jlx.wins {
+		if !w.minimized && w.place == jlxPlaceMax {
+			return
+		}
+	}
 
 	// Icons fill columns from the left edge, top to bottom, the way a
 	// desktop does; what does not fit is still in Start.
-	const cellW, cellH = 104, 102
-	rows := int((area.H - 28) / cellH)
+	hintH := m.lineH[jlxRoleCaption] + m.pad
+	lhLabel := m.lineH[jlxRoleLabel]
+	cellW := m.tile + jlxS(44)
+	if min := lhLabel * 5; cellW < min {
+		cellW = min
+	}
+	cellH := m.tile + jlxS(6) + lhLabel + 2*m.gap
+	rows := int((area.H - 2*m.pad - hintH) / cellH)
 	if rows < 1 {
 		rows = 1
 	}
-	cols := int((area.W - 28) / cellW)
+	cols := int((area.W - 2*m.pad) / cellW)
 	if cols < 1 {
 		cols = 1
 	}
@@ -695,25 +846,26 @@ func jlxDrawDesktop(r *sdl.Renderer, config *Config, L jlxPalette) {
 		if col >= cols {
 			break
 		}
-		rect := sdl.Rect{X: area.X + 16 + int32(col)*cellW, Y: area.Y + 14 + int32(row)*cellH, W: cellW - 8, H: cellH - 6}
+		rect := sdl.Rect{X: area.X + m.pad + int32(col)*cellW, Y: area.Y + m.pad + int32(row)*cellH, W: cellW - m.gap, H: cellH - m.gap}
 		jlxDrawDesktopApp(r, config, L, app, fmt.Sprintf("dapp:%d", i), rect)
 	}
-	if len(jlx.wins) == 0 && !jlx.startOpen && !jlx.taskbarMenu && !jlx.menu.open {
-		hint := "A open  ·  L2 click, hold to drag  ·  R2 menu  ·  Menu start  ·  L1 R1 switch windows"
-		jlxCenterText(r, config, "caption", jlxTruncate(config, "caption", hint, area.W-40), L.muted, area.X+area.W/2, area.Y+area.H-28)
+	if jlxWinTop() == nil && !jlx.startOpen && !jlx.taskbarMenu && !jlx.menu.open && !jlx.switcher.open {
+		jlxDrawHint(r, config, L, sdl.Rect{X: area.X, Y: area.Y + area.H - hintH - m.gap, W: area.W, H: hintH}, jlxDesktopHints()...)
 	}
 }
 
 func jlxDrawDesktopApp(r *sdl.Renderer, config *Config, L jlxPalette, app jlxApp, id string, rect sdl.Rect) {
-	tile := sdl.Rect{X: rect.X + (rect.W-60)/2, Y: rect.Y + 2, W: 60, H: 60}
+	m := jlxM()
+	tile := sdl.Rect{X: rect.X + (rect.W-m.tile)/2, Y: rect.Y + 2, W: m.tile, H: m.tile}
 	border := L.border
 	if jlx.focusID == id {
 		border = L.accent
 	}
-	jlxPanel(r, tile, 16, L.raised, border)
-	iconDraw(r, jlxAppIcon(app), sdl.Rect{X: tile.X + 14, Y: tile.Y + 14, W: 32, H: 32}, L.ink)
+	jlxPanel(r, tile, m.tile/4, jlxMix(L.raised, L.accent, 0.07), border)
+	inset := m.tile / 4
+	iconDraw(r, jlxAppIcon(app), sdl.Rect{X: tile.X + inset, Y: tile.Y + inset, W: m.tile - 2*inset, H: m.tile - 2*inset}, L.ink)
 	label := jlxTruncate(config, "label", app.Name, rect.W)
-	jlxCenterText(r, config, "label", label, L.ink, rect.X+rect.W/2, rect.Y+68)
+	jlxCenterText(r, config, "label", label, L.ink, rect.X+rect.W/2, tile.Y+m.tile+jlxS(6))
 	jlxAddHit(id, rect, true, func(c *Config) {
 		jlxLaunchApp(c, app)
 	})

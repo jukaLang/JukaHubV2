@@ -407,7 +407,58 @@ game while playing is checked by VERIFY-HW-1 and SAVELOG-HW-1. See
   says "ARMSX2 needs a newer Vulkan loader first" and does not run. **Xbox**, hand-off on: a hakuX game shows
   its picture; back in JukaHub the log has `xbox: back from …` with `framebuffer cleared for the game` among the
   steps and `xbox: the screen while … ran: 8 s in, held by …; layers: …`. Hand-off off (Settings → Controls):
-  the picture appears a few seconds after the start, with the log's `xbox: … transparent now` line.
+  the picture appears a few seconds after the start, with the log's `xbox: … transparent now` line. What the
+  2026-12-11 pass after "sound, no picture, again" changed, on a Smart Pro with the hand-off on: (1) the clear
+  now runs on any handheld whose `/dev/fb0` is a character device, whatever the chip detection says, so a
+  card logging `framebuffer cleared for the game` at a game's start is the pass and no such line names the old
+  gate; (2) the hand-off keeps that framebuffer clear for the whole game. One rule: a look reads the whole
+  page (8 MB) every 5 s, and if any of it is not zero — a launcher's splash, an OSD the firmware started again,
+  a frame left by anything else — it is cleared and the log says `framebuffer cleared again: a picture over the
+  game was cleared`. A page of zeros is left alone. The one picture never wiped is a game's own: a process
+  under the launcher that is not a shell and holds `/dev/fb0` open is the game drawing there, so the watch
+  stops and the log says `the framebuffer itself is being drawn into`. hakuX presents through Vulkan, so a card
+  whose log says that during Xbox games names a process to look at. Turn the volume up and down with the OSD
+  mid-game and the picture must come back once the OSD's frame goes, at most 5 s later. If hakuX is still hidden while its
+  sound runs, and the steps hold neither line, the panel stays zero for the whole game (nothing drew over it),
+  so the layer order is the cause: send that log and the `display=` line from the same status file
+  (`/tmp/jukahub-xbox-handoff.status`), which names who held the screen at 8 s and the display engine's own
+  layer list.
+- **JukaLinux on a handheld: the pad alone, sizes from the panel, typing, sessions, still frames** (CHANGELOG
+  Added, Changed and Fixed, 2026-12-11). Written without a Go toolchain and without a device: the tests
+  ran in an interpreter, which is not the compiler, not SDL and not a handheld. First `player\build.bat nolaunch` and
+  `go test -count=1 -run JukaLinux .` in `player/`; a compile error or a failing test is the first thing to look for.
+  `JLX_SHOTS=<folder> go test -count=1 -run TestJukaLinuxEveryScreenFitsEveryPanel .` writes every screen as a PNG.
+  Ten minutes, a Brick first (no sticks), then a Smart Pro.
+  **Brick.** (1) Start → Tools → JukaLinux, sign in or set up with the pad only. Hold a D-pad direction on the
+  keyboard: the highlight repeats and wraps round every edge. **X** deletes and repeats when held; **Y** is a space;
+  **L1** shifts; **R1** turns to symbols; **Start** goes on. On the email field `@jukalang.com` is one key. No
+  pointer arrow is on screen at any point. (2) Desktop: the legend names **A**, **X** and **Menu** and no stick. The
+  tray has the Wi-Fi meter, the battery and the clock, none over another. (3) **A** on Terminal: the window fills the
+  panel. **A** on the line: the keyboard docks and the line stays in view above it. Type `ls /mnt/SD`, press the
+  keyboard's **Tab**: the path completes. **Start** runs it. Run `ping -c 30 127.0.0.1`: lines arrive steadily, the
+  keyboard's last top-row key is **Stop**. **B**, then **Up**: the output has the focus, the title bar says what the
+  D-pad does, Up/Down scroll, **L2**/**R2** page, **B** returns to the line. **History** lists the commands and
+  picking one runs nothing. (4) **Menu** → Files. **X** → **Move**: the D-pad carries the window, **A** keeps it.
+  **X** → **Resize**: the D-pad sizes it, **B** puts it back. (5) **R1**: the switcher's cards can be read at arm's
+  length; **R1**/**L1** move, **A** opens, **X** closes the highlighted window. (6) Text Editor: type a line and do
+  not save. When the status line says `changed, draft kept`, tap the power button, wake the device: nothing scrolls,
+  drags or types by itself. Quit JukaHub and start it again: after sign-in the windows are back, the terminal says
+  `Restored after a restart. Nothing was run again.` and has run nothing, and the editor has the unsaved line, still
+  unsaved. (7) Leave the desktop alone for 70 seconds, then Settings → **About**: write down the line (`Left alone:
+  N frames shown in 60 s, M of them drawn; JukaHub x % of one core`). M should be 1 or 2. Do it once more with a
+  terminal running `ping` in view: the frames come back, as they should.
+  **Smart Pro.** (8) Push the left stick: the pointer appears and moves; **L2** clicks; with a window on **Restore
+  size**, holding **L2** on its title bar drags it; the right stick scrolls. A D-pad press takes the pointer away, and
+  so do ten seconds without touching it. The legend names the left stick and **L2**. (9) JukaHub Settings →
+  Accessibility → Text size 145 %, back into JukaLinux: the keyboard, Start, the switcher, Settings and the sign-in
+  screen have nothing cut off or overlapping; set it back. (10) Open Browser from the shelf: JukaHub is live in its
+  window, **Menu** opens JukaLinux's Start. Battery under JukaHub's low level (or wait for it): one notice, once, and
+  `data/jukalinux/sessions/` has the user's file with the current time.
+  Watch for: a key's label larger than its key; text cut at 145 %; an arrow on a Brick's screen; a held D-pad that
+  stops repeating when nothing else on screen moves; stutter while a terminal prints fast; a menu drawn over the
+  shelf; a remapped button (Accessibility) that does its old job on the desktop; the desktop not coming back after
+  the screensaver. What only a device can say: the sizes in millimetres, the frame and CPU figures of step 7, the
+  Wi-Fi meter, the battery levels, and what a sleep does to held buttons.
 - **JukaLinux: windows, the new apps, JukaHub in a window** (CHANGELOG Added and Changed, 2026-12-10).
   First: `player\build.bat nolaunch` and `go test -count=1 -run JukaLinux .` in `player/` — this pass was written
   without a Go toolchain, so a compile error or a failing test is the first thing to look for. Then on a Smart Pro, a

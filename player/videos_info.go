@@ -25,6 +25,16 @@ type VideoInfo struct {
 	// Position is the last watched offset in seconds (0 = not started). It is
 	// persisted with favorites so the Continue card can resume playback.
 	Position float64 `json:"position,omitempty"`
+	// ChannelID is the channel that uploaded the video ("UC…"), when the
+	// source said: it is what Open channel and Subscribe work from. yt-dlp's
+	// entries name it the same way.
+	ChannelID string `json:"channel_id,omitempty"`
+	// PublishedAt is when the video was published, in Unix seconds (0 =
+	// unknown). A list that only says "3 days ago" is turned into the time it
+	// names when it is read, so a saved card's age stays true as it gets older.
+	PublishedAt int64 `json:"published_at,omitempty"`
+	// Live marks a stream that is on air now: it has no length to show.
+	Live bool `json:"is_live,omitempty"`
 }
 
 func (v *VideoInfo) UnmarshalJSON(data []byte) error {

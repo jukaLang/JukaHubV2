@@ -26,8 +26,13 @@
 
 #include "jni.h"
 
-/* The runner supplies these; nothing here needs them. */
-void runner_requestExit(void) {}
+/* The activity's key dispatcher lives in jnibase.c with no public header (the
+ * runner calls it by name), and a dialog window's Back rule is checked here
+ * too: neither needs a runner. */
+#include "actbridge.h"
+int androidrt_activity_dispatchKey(ApakJObject *ev);
+/* The runner supplies this; nothing here needs it. */
+void runner_requestExit(ActivityRunner *runner, int code) { (void)runner; (void)code; }
 /* The JNI View tree's layout pass, which jnibase.c exports: the same one the
  * runner calls after a screen's content view is in. */
 void androidrt_jview_layout(void *v, int l, int t, int r, int b);
@@ -2061,6 +2066,37 @@ int main(int argc, char **argv) {
         if (call(fis, "read", "([B)I", a, &r) == 0) n = (int)r.i;
         check(n == 4, "FileInputStream.read(byte[]) reads the whole array, not a window it was never given",
               NULL);
+        /* The three-argument shape takes its own window: off 2, len 3 of a
+         * six-byte array holding "abcd" keeps the first two bytes untouched,
+         * reads "abc" into 2..4, and leaves "d" for the next read. Its length
+         * used to be left unset on this shape, so fread() was asked for
+         * whatever the stack held instead of the caller's three. */
+        {
+            ApakJObject *win = apak_jniNewArray('B', 6, NULL);
+            ApakJObject *fis2 = apak_jniNewInstance("java/io/FileInputStream");
+            ApakJValue w[3];
+            unsigned char *bytes;
+            int32_t total = 0;
+            int got = -99, after = -99;
+            memset(w, 0, sizeof w);
+            w[0].l = apak_jniNewString(path);
+            call(fis2, "<init>", "(Ljava/lang/String;)V", w, NULL);
+            memset(w, 0, sizeof w);
+            w[0].l = win;
+            w[1].i = 2;
+            w[2].i = 3;
+            memset(&r, 0, sizeof r);
+            if (call(fis2, "read", "([BII)I", w, &r) == 0) got = (int)r.i;
+            memset(&r, 0, sizeof r);
+            if (call(fis2, "read", "()I", NULL, &r) == 0) after = (int)r.i;
+            bytes = (unsigned char *)apak_jniArrayData(win, &total, NULL);
+            check(got == 3 && after == 'd' && bytes && total == 6 &&
+                  bytes[0] == 0 && bytes[1] == 0 &&
+                  bytes[2] == 'a' && bytes[3] == 'b' && bytes[4] == 'c' &&
+                  bytes[5] == 0,
+                  "FileInputStream.read(byte[], off, len) reads only that window and leaves the rest",
+                  NULL);
+        }
     }
 
     /* 13h. The containers and constants a modern start-up touches, by value:
@@ -2369,6 +2405,90 @@ int main(int argc, char **argv) {
             pi = (ApakJObject *)r.l;
         }
         check(pi != NULL, "PendingIntent.getActivity answers a pending intent", NULL);
+    }
+
+    /* 13b. Two answers an app builds from memory the runtime must still own:
+     *      the name Resources.getString invents for an id nothing declares,
+     *      and the parameter list Class.getDeclaredMethod builds out of a
+     *      Class[]. The first used to be read out of a buffer that had already
+     *      gone out of scope (so the id answered whatever the stack held), and
+     *      the second read every element of the array as a class record. */
+    {
+        ApakJObject *res = apak_jniNewInstance("android/content/res/Resources");
+        ApakJValue one, r;
+        const char *s;
+        memset(&one, 0, sizeof one);
+        one.i = 700001;
+        memset(&r, 0, sizeof r);
+        call(res, "getString", "(I)Ljava/lang/String;", &one, &r);
+        s = apak_jniStringUtf((ApakJObject *)r.l);
+        check(s != NULL && strcmp(s, "resource_700001") == 0,
+              "Resources.getString for an id the runtime never saw names that id", s);
+        /* The same id again: now the answer comes out of the entry the first
+         * call filled, which is where a name read from a gone buffer differs. */
+        memset(&r, 0, sizeof r);
+        call(res, "getString", "(I)Ljava/lang/String;", &one, &r);
+        s = apak_jniStringUtf((ApakJObject *)r.l);
+        check(s != NULL && strcmp(s, "resource_700001") == 0,
+              "and answers the same name on the next call", s);
+    }
+    {
+        ApakJObject *cls = (ApakJObject *)FN(S_FindClass, FnFindClass)(g_env, "android/view/View");
+        ApakJObject *params = apak_jniNewArray('L', 1, "java/lang/Class");
+        ApakJObject *notAClass = apak_jniNewInstance("android/content/Intent");
+        ApakJValue a[2], r, name;
+        const char *n;
+        check(cls && params && notAClass, "View's class, a Class[] and an object that is not one exist", NULL);
+        memset(a, 0, sizeof a);
+        memset(&r, 0, sizeof r);
+        if (params) apak_jniArraySet(params, 0, cls);
+        a[0].l = newStr("setVisibility");
+        a[1].l = params;
+        call(cls, "getDeclaredMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", a, &r);
+        check(r.l != NULL, "Class.getDeclaredMethod builds a Method from a Class[]", NULL);
+        memset(&name, 0, sizeof name);
+        if (r.l) call((ApakJObject *)r.l, "getName", "()Ljava/lang/String;", NULL, &name);
+        n = apak_jniStringUtf((ApakJObject *)name.l);
+        check(n != NULL && strcmp(n, "setVisibility") == 0, "and the Method it answers carries that name", n);
+        /* An element that is not a class object is skipped, not read through a
+         * class pointer (which is what a stale name pointer did). */
+        if (params) apak_jniArraySet(params, 0, notAClass);
+        memset(&r, 0, sizeof r);
+        call(cls, "getDeclaredMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", a, &r);
+        check(r.l != NULL, "and a Class[] holding something that is not a class is skipped, not read", NULL);
+    }
+
+    /* 13h. A dialog window holds Back, as Android's Dialog does: a dialog that
+     *      called setCancelable(false) keeps it up, and a cancelable one is
+     *      dismissed. There is no activity in this test, so a chain that fell
+     *      through the dialog would be visible as a dialog that never closes. */
+    {
+        ApakJObject *dlg = apak_jniNewInstance("android/app/AlertDialog");
+        ApakKeyEventData k;
+        ApakJObject *ev;
+        ApakJValue z, r;
+        memset(&k, 0, sizeof k);
+        k.action = AKEY_EVENT_ACTION_DOWN;
+        k.keyCode = AKEYCODE_BACK;
+        ev = apak_jniNewKeyEvent(&k);
+        check(dlg != NULL && ev != NULL, "an AlertDialog and a Back KeyEvent exist", NULL);
+        memset(&z, 0, sizeof z);
+        z.z = 0;
+        call(dlg, "setCancelable", "(Z)V", &z, NULL);
+        call(dlg, "show", "()V", NULL, NULL);
+        memset(&r, 0, sizeof r);
+        call(dlg, "isShowing", "()Z", NULL, &r);
+        check(r.z, "a dialog that setCancelable(false) is showing", NULL);
+        androidrt_activity_dispatchKey(ev);
+        memset(&r, 0, sizeof r);
+        call(dlg, "isShowing", "()Z", NULL, &r);
+        check(r.z, "Back leaves a non-cancelable dialog up", NULL);
+        z.z = 1;
+        call(dlg, "setCancelable", "(Z)V", &z, NULL);
+        androidrt_activity_dispatchKey(ev);
+        memset(&r, 0, sizeof r);
+        call(dlg, "isShowing", "()Z", NULL, &r);
+        check(!r.z, "Back dismisses a cancelable dialog", NULL);
     }
 
     /* 14. Nothing above may be left as a gap in the compatibility report: it

@@ -4169,32 +4169,66 @@ func webFlexCellExtent(sub *webLayout) int32 {
 // from the scroll offset. A sticky copy's run clips were measured at its flow
 // place, so they are dropped (sticky).
 func drawWebLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, rect sdl.Rect, f *webFloat, top int32, sticky bool) {
+	// Negative children of a flow context inside this layer paint in the
+	// layer's own surface pass: its background, then the context border, then
+	// the child, then the next background (layout.FlowBefore/After/End).
+	drawLayerFloat := func(i int) {
+		if i < 0 || i >= len(layout.Floats) {
+			return
+		}
+		webPaintNestedLayer(r, config, doc, layout, rect, f, &layout.Floats[i], top)
+	}
+	drawLayerBorder := func(i int) {
+		if i < 0 || i >= len(f.Rects) || !f.Rects[i].FlowBorder {
+			return
+		}
+		// The rect's own coordinates are layer-local; the page-space rect
+		// used by the shared painter starts at the layer's screen corner.
+		view := sdl.Rect{X: rect.X + f.X, Y: top, W: rect.W, H: rect.H}
+		drawWebRectPaint(r, doc, &f.Rects[i], view, 0)
+		_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+	}
+	drawInsertion := func(in webFlowInsertion) {
+		for _, n := range in.Borders {
+			drawLayerBorder(n)
+		}
+		for _, n := range in.Layers {
+			drawLayerFloat(n)
+		}
+	}
 	// Background layers sit under the box borders and content, exactly as
 	// they do on an in-flow card. A fixed or sticky header usually carries
 	// its only colour here, so dropping these left it transparent.
-	for _, bg := range f.Backgrounds {
+	for i := range f.Backgrounds {
+		bg := f.Backgrounds[i]
+		for _, in := range f.FlowBefore[i] {
+			drawInsertion(in)
+		}
 		_ = r.SetDrawBlendMode(webBlendModeForBoxID(doc, bg.BoxID))
 		y := top + bg.Rect.Y
 		if bg.Shadow {
 			drawWebShadowPaint(r, bg, rect.X+f.X+bg.Rect.X, y, rect)
-			continue
+		} else if y+bg.Rect.H > rect.Y && y < rect.Y+rect.H && bg.Rect.W > 0 && bg.Rect.H > 0 {
+			if bg.Image != "" {
+				drawWebImage(r, config, doc, webImagePos{
+					Key: bg.Image, Rect: bg.Rect, ObjectFit: bg.ObjectFit,
+					ObjectPosition: bg.ObjectPosition, Opacity: bg.Opacity,
+					Radius: bg.Radius,
+				}, rect.X+f.X+bg.Rect.X, y)
+			} else if bg.HasGradient {
+				drawWebGradient(r, sdl.Rect{X: rect.X + f.X + bg.Rect.X, Y: y, W: bg.Rect.W, H: bg.Rect.H}, bg.Radius, bg.Gradient)
+			} else {
+				webPaintFill(r, rect.X+f.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, bg.Radius, bg.Color)
+			}
 		}
-		if y+bg.Rect.H <= rect.Y || y >= rect.Y+rect.H || bg.Rect.W <= 0 || bg.Rect.H <= 0 {
-			continue
+		// A context's insertion follows its background even when that
+		// background is a picture, a gradient or a shadow.
+		for _, in := range f.FlowAfter[i] {
+			drawInsertion(in)
 		}
-		if bg.Image != "" {
-			drawWebImage(r, config, doc, webImagePos{
-				Key: bg.Image, Rect: bg.Rect, ObjectFit: bg.ObjectFit,
-				ObjectPosition: bg.ObjectPosition, Opacity: bg.Opacity,
-				Radius: bg.Radius,
-			}, rect.X+f.X+bg.Rect.X, y)
-			continue
-		}
-		if bg.HasGradient {
-			drawWebGradient(r, sdl.Rect{X: rect.X + f.X + bg.Rect.X, Y: y, W: bg.Rect.W, H: bg.Rect.H}, bg.Radius, bg.Gradient)
-			continue
-		}
-		webPaintFill(r, rect.X+f.X+bg.Rect.X, y, bg.Rect.W, bg.Rect.H, bg.Radius, bg.Color)
+	}
+	for _, in := range f.FlowEnd {
+		drawInsertion(in)
 	}
 	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	// The element's own border and outline paint next: CSS paints a box's
@@ -4206,6 +4240,11 @@ func drawWebLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout *web
 			// The block colour and the box shadow are already in
 			// f.Backgrounds, where layers stack in CSS order; painting them
 			// here again would double a translucent fill.
+			continue
+		}
+		if bg.FlowBorder {
+			// Painted with the context's surface before its negative child
+			// (layout.FlowBefore/After/End).
 			continue
 		}
 		_ = r.SetDrawBlendMode(webBlendModeForBoxID(doc, bg.BoxID))
@@ -4274,5 +4313,8 @@ func drawWebLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout *web
 			continue
 		}
 		drawWebPaintRowAt(r, config, f.paintRuns(i, sticky), rect.X+f.X, y, rect, rect.X+f.X, top)
+	}
+	if !sticky {
+		webPaintNestedLayersAfter(r, config, doc, layout, rect, f, top)
 	}
 }

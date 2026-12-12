@@ -116,7 +116,8 @@ static void fail(Parser *p, const char *what) {
     if (p->failed) return;
     p->failed = 1;
     p->at = p->pos;
-    snprintf(p->err, sizeof p->err, "%s", what);
+    /* what is a caller's 200-byte message and err holds 120. */
+    snprintf(p->err, sizeof p->err, "%.*s", (int)sizeof p->err - 1, what);
 }
 
 

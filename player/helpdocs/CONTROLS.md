@@ -223,7 +223,7 @@ firmware reports button positions the Xbox way. JukaHub turns both pairs back
 where every press enters the app, so the button printed X does what every X
 hint says, and the same for A, B and Y; the phone remote, control profiles and
 JukaLand follow the same rule, and the Controller test lights the letter you
-pressed. **Settings → Games & emulators** has the two switches, **Swap A and
+pressed. **Settings → Controls** has the two switches, **Swap A and
 B** and **Swap X and Y**: both are on by default on the handheld and off on
 Windows; turn one off for a pad that already reports that pair the way it is
 printed. If you remapped X and Y in Accessibility to work around the old
@@ -562,12 +562,6 @@ With **Settings → Controls → In-game menu** on (TrimUI handhelds; on by
 default), hold **Select + L2** for half a second in any game, emulator
 (RetroArch, PPSSPP, …) or port JukaHub started. The game pauses, its picture
 stays on screen, dimmed, and a small menu opens over it:
-
-An Xbox game in hakuX is the one exception while **Settings → Controls →
-hakuX screen hand-off** is on: JukaHub is closed for the game, so these chords
-cannot open over it; use hakuX's **Menu** instead. Turn the switch off to keep
-JukaHub with the game and bring the chords back, at the cost of hakuX's picture
-and memory (see below).
 
 | Row | What it does |
 |-----|--------------|
@@ -1003,7 +997,7 @@ Recent games side by side, each with a screenshot of where you left it (its save
 
 **Settings → Controls → Hold Menu in a game → Game switcher** makes holding
 Menu for 0.7 s in a game (then letting go) quit it the way the in-game menu's
-row does and open the switcher. **Settings → Power & battery → Start in →
+row does and open the switcher. **Settings → General → Start in →
 Game switcher** opens it when the handheld is switched on.
 
 | Button | Action |
@@ -1541,6 +1535,31 @@ like starting a video: the loading card names the source, the scene underneath
 stops taking input, and **B** aborts it — the video that was already playing
 keeps playing, because nothing is torn down until the new stream is ready.
 
+**Skip sponsors** is the sheet's SponsorBlock row: on by default, it asks the
+crowd's SponsorBlock list for the video once and jumps past the segments marked
+sponsor, self-promotion, interaction reminder, intro, outro, preview, recap or
+filler, with a toast naming what it skipped ("Skipped sponsor"). The seek bar
+ticks each segment it has not played yet, so a sponsor read is visible before it
+arrives. A segment is skipped once: seeking back into it stays where you put it,
+and a paused or live video is not moved. The row turns it off, and the choice is
+saved with your settings; nothing is asked from SponsorBlock while it is off.
+
+**Picture** is Fit or Fill. Fit keeps the whole picture, with bars beside it when
+its shape is not the player's (a 4:3 clip, a Short); Fill zooms it to the screen
+and crops the edges that fall outside, which is what a film with wide black bars
+or an old square recording wants on a handheld. The choice is saved and applies
+to the windowed player, the floating window and full screen.
+
+**Repeat** — **Repeat: This video** starts the video again from its beginning
+when it ends, at the speed and with the tracks it had, instead of closing the
+player or moving on to the next Short or the first item of Up Next. Repeat wins
+over both: a video set to repeat is not handed to the feed or the queue.
+
+**Continue watching** — the row shows **Remove** while the video has a saved
+place and **Not in list** when it does not. **A** forgets the saved place, so the
+video leaves the Media screen's Continue watching row; the file, the download
+and its place in History stay.
+
 When a video will not stream and has to be downloaded first, the loading card
 shows the download's progress and a second button: **Y** (the Y key, or a tap
 on the pill) *Download in background*. The card closes, everything works again,
@@ -1692,15 +1711,6 @@ and **Picture** (open the full image in the viewer); tapping the card's picture
 does the same. The **N people** chip in
 the header (or **Y**) opens the list of everyone in the history, so a name that has
 scrolled away is still one press away.
-
-**Type `@` to mention someone**: a short list of the people in the history
-opens above the composer, filtered as you keep typing. The local user comes
-first, then the most recent speakers; **Up/Down** chooses, and **Enter**,
-**Tab**, **A** or a click finishes the name. A TrimUI user who posts through
-the relay has no Discord account, but their name is in that same list, so
-`@name` works for them too. In the history an `@name` is drawn in the accent
-colour with a soft pill and can be clicked to open that person's profile; an
-email address or an `@` inside a link is left as ordinary text.
 
 A selected message turns the composer into its action bar: **Reply** (a quote
 header in the bubble, sent as a real Discord reply), **Copy**, **Ask Juka**,
@@ -1918,11 +1928,7 @@ to JukaHub its picture could stay hidden behind JukaHub's last screen and
 Menu could reach the firmware's quick menu instead. In a game, **Menu**
 opens hakuX's settings (per-game settings, LAN, screenshots to
 `Screenshots/XBOX`), and holding **Start + Select** for about 1.2 seconds
-exits; JukaHub's own in-game chords are not there while it is closed. Turn
-off **Settings → Controls → hakuX screen hand-off** to keep JukaHub with an
-Xbox game: **Select + L2** (In-game menu on) and **Select + R2** (Game
-assistant on) then work, but hakuX's picture can stay hidden behind JukaHub's
-last screen and it has less memory. The
+exits; JukaHub's own in-game chords are not there while it is closed. The
 time played counts in the game's playtime, and a game that stops within
 seconds opens the launch card with the launcher's last lines
 (`Apps/JukaHub/data/gamediag/launcher.log`). A JukaHub started by hand (over

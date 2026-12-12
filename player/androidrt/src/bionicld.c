@@ -456,7 +456,7 @@ static ApakObj *newVirtual(const char *name, const VirtualLib *v) {
                 /* An override that failed to load is final: the default soname
                  * does not stand in for the file the caller named. */
                 o->vkind = VK_MISSING;
-                snprintf(o->path, sizeof o->path, "host %s unavailable",
+                snprintf(o->path, sizeof o->path, "host %.4000s unavailable",
                          o->hostName[0] ? o->hostName : v->name);
             } else {
                 const char *host = v->hostEnv ? getenv(v->hostEnv) : NULL;
@@ -973,8 +973,10 @@ static void runInit(ApakObj *o) {
      * each one is announced, so a hang inside a C++ static initialiser (libgdx's
      * is one) is a named line in the log rather than a silent idle. */
     if (getenv("ANDROIDPAK_DEBUG") && (o->elf.init || o->elf.initArrayCount))
+        /* o->name is an array in this record, so it is never NULL; the
+         * fallback is for a library that has an empty name. */
         fprintf(stderr, "[androidrt] init: %s (%d constructor(s) listed)\n",
-                o->name ? o->name : "library", (int)o->elf.initArrayCount);
+                o->name[0] ? o->name : "library", (int)o->elf.initArrayCount);
     if (o->elf.init) ((InitFn)(o->bias + (uintptr_t)o->elf.init))(g_argc, g_argv, environ);
     if (o->elf.initArray) {
         const uintptr_t *arr = (const uintptr_t *)(o->bias + (uintptr_t)o->elf.initArray);
@@ -983,7 +985,7 @@ static void runInit(ApakObj *o) {
             if (fn == 0 || fn == (uintptr_t)-1) continue;
             if (getenv("ANDROIDPAK_DEBUG"))
                 fprintf(stderr, "[androidrt] init: %s constructor %d of %d\n",
-                        o->name ? o->name : "library", (int)i + 1, (int)o->elf.initArrayCount);
+                        o->name[0] ? o->name : "library", (int)i + 1, (int)o->elf.initArrayCount);
             ((InitFn)fn)(g_argc, g_argv, environ);
         }
     }

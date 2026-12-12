@@ -3,12 +3,15 @@ package main
 // JukaLinux's account and app data, kept in plain-text files under the app's
 // data folder (data/jukalinux):
 //
-//	state.txt     boot, current user, shelf edge and pinned apps, key=value lines
+//	state.txt     boot, current user, shelf edge, pinned apps and how windows
+//	              open, key=value lines
 //	users.txt     one JSON user record a line; secrets are salted hashes only
 //	apps.txt      the installed app files, one path a line
 //	store/        app files (.jlx) offered by the Store
 //	apps/         app files the user installed
 //	home/         one folder per user: where Files starts and the editor saves
+//	sessions/     what each user had open, and their unsaved text
+//	              (jukalinux_session.go)
 //	sounds/       optional own boot sound (untitled*.wav/.ogg), left untouched
 //
 // Nothing here touches SDL, so the storage rules can be tested on their own.
@@ -39,6 +42,7 @@ const (
 	jlxAppsDir   = "apps"
 	jlxSoundsDir = "sounds"
 	jlxHomeDir   = "home"
+	jlxSessDir   = "sessions"
 	// jlxAppExt is the one extension of a JukaLinux app file.
 	jlxAppExt = ".jlx"
 
@@ -59,6 +63,7 @@ type jlxPaths struct {
 	Apps        string
 	Sounds      string
 	Home        string
+	Sessions    string
 	StoreReadme string
 }
 
@@ -72,6 +77,7 @@ func jlxPathsFor(base string) jlxPaths {
 		Apps:        filepath.Join(base, jlxAppsDir),
 		Sounds:      filepath.Join(base, jlxSoundsDir),
 		Home:        filepath.Join(base, jlxHomeDir),
+		Sessions:    filepath.Join(base, jlxSessDir),
 		StoreReadme: filepath.Join(base, jlxStoreDir, "README.txt"),
 	}
 }
@@ -86,7 +92,7 @@ func jlxDefaultPaths() jlxPaths {
 }
 
 func (p jlxPaths) ensure() error {
-	for _, dir := range []string{p.Dir, p.Store, p.Apps, p.Sounds, p.Home} {
+	for _, dir := range []string{p.Dir, p.Store, p.Apps, p.Sounds, p.Home, p.Sessions} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}
@@ -125,6 +131,9 @@ type jlxState struct {
 	// the default set and "-" none at all (jlxPins). A string, not a list, so
 	// the state stays comparable.
 	Pins string
+	// Maximize is how a new window opens: "on" maximized, "off" floating,
+	// empty for the device's own default (maximized on a handheld's panel).
+	Maximize string
 }
 
 func jlxDefaultState() jlxState {
@@ -168,6 +177,11 @@ func jlxLoadState(p jlxPaths) (jlxState, error) {
 			st.SeenStore = value == "1" || strings.EqualFold(value, "true")
 		case "pins":
 			st.Pins = value
+		case "maximize":
+			switch value {
+			case "on", "off":
+				st.Maximize = value
+			}
 		}
 	}
 	return st, nil
@@ -187,6 +201,9 @@ func jlxWriteState(p jlxPaths, st jlxState) error {
 	b.WriteString("store_seen=" + jlxBoolValue(st.SeenStore) + "\n")
 	if pins := strings.TrimSpace(st.Pins); pins != "" && !strings.ContainsAny(pins, "\r\n") {
 		b.WriteString("pins=" + pins + "\n")
+	}
+	if st.Maximize == "on" || st.Maximize == "off" {
+		b.WriteString("maximize=" + st.Maximize + "\n")
 	}
 	return AtomicWrite(p.State, []byte(b.String()), 0o600)
 }
@@ -212,7 +229,10 @@ type jlxUser struct {
 	LoginHash   string `json:"loginHash"`
 	LoginIter   int    `json:"loginIter"`
 	Theme       string `json:"theme"`
-	Created     int64  `json:"created"`
+	// Accent is the colour pair laid over the theme (jukalinux_accents.go).
+	// Empty means the theme's own pair, so old records need no migration.
+	Accent  string `json:"accent,omitempty"`
+	Created int64  `json:"created"`
 }
 
 func jlxLoadUsers(p jlxPaths) ([]jlxUser, error) {
@@ -241,6 +261,10 @@ func jlxLoadUsers(p jlxPaths) ([]jlxUser, error) {
 		}
 		u.LoginKind = jlxNormalizeLoginKind(u.LoginKind)
 		u.Theme = jlxNormalizeTheme(u.Theme)
+		u.Accent = jlxNormalizeAccent(u.Accent)
+		if u.Accent == "theme" {
+			u.Accent = ""
+		}
 		users = append(users, u)
 	}
 	if err := sc.Err(); err != nil {
@@ -285,11 +309,42 @@ func jlxNormalizeLoginKind(kind string) string {
 	return "pin"
 }
 
+// jlxNormalizeTheme maps a saved theme to one the shell knows. Old records
+// hold "dark" or "light"; the newer looks have short aliases so a hand-edited
+// file still lands on a sensible palette, and anything unreadable is Dark.
 func jlxNormalizeTheme(theme string) string {
-	if strings.EqualFold(strings.TrimSpace(theme), "light") {
+	switch strings.ToLower(strings.TrimSpace(theme)) {
+	case "light", "paper", "day":
 		return "light"
+	case "midnight", "night":
+		return "midnight"
+	case "oled", "black":
+		return "oled"
+	case "sunset", "warm":
+		return "sunset"
+	case "highcontrast", "high-contrast", "contrast", "accessible":
+		return "highcontrast"
 	}
 	return "dark"
+}
+
+// jlxNormalizeAccent maps a saved accent to one the Themes window offers.
+// Empty, "theme" and "default" all mean the palette's own pair; anything
+// unreadable falls back to it too.
+func jlxNormalizeAccent(accent string) string {
+	switch strings.ToLower(strings.TrimSpace(accent)) {
+	case "violet", "purple":
+		return "violet"
+	case "emerald", "green":
+		return "emerald"
+	case "amber", "gold", "orange":
+		return "amber"
+	case "rose", "pink", "red":
+		return "rose"
+	case "sky", "blue", "azure":
+		return "sky"
+	}
+	return "theme"
 }
 
 func jlxBoolWord(on bool) string {
@@ -474,6 +529,11 @@ type jlxApp struct {
 	Internal     string `json:"-"`
 	Source       string `json:"-"`
 	RelativeExec bool   `json:"-"`
+	// External: JukaHub's app scanner found this program on the device (the
+	// portable folder, a system folder, a package). It is started detached
+	// from its path, never as a scene or a built-in window, and the All apps
+	// window says so (jukalinux_library.go).
+	External bool `json:"-"`
 }
 
 func jlxParseAppFile(path string) (jlxApp, error) {
