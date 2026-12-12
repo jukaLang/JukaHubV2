@@ -7,9 +7,11 @@ package main
 // available, launch needs ~333 MiB (staged 45 MiB + runtime 192 MiB, keeping
 // 96 MiB for the hub itself)". The pre-flight has since measured headroom
 // (MemAvailable plus the swap credit, memswap.go) and asked memFree for the
-// room before refusing (androidpak.go); these tests execute that decision at
-// the reported numbers, through the seams the /proc reads and the free-up
-// hide behind (androidPakHeadroomMB, androidPakFreeRoom).
+// room before refusing (androidpak.go); a launch within androidPakPreflightSlack
+// of the floor now starts, the way the 2026-12-11 FlappyBird card did when the
+// player chose Launch anyway. These tests execute that decision at the reported
+// numbers, through the seams the /proc reads and the free-up hide behind
+// (androidPakHeadroomMB, androidPakFreeRoom).
 
 import (
 	"archive/zip"
@@ -67,6 +69,38 @@ func writeMemTestAPK(t *testing.T, size int64) string {
 // so a test can compare against the report's own numbers.
 func memTestMiB(n int64) string {
 	return fmt.Sprintf("%d MiB", n>>20)
+}
+
+// writeMemTestJavaAPK writes a Java-only APK with a classes.dex and no native
+// library, so the pre-flight stages only its manifest — the FlappyBird card's
+// "staged 0 MiB".
+func writeMemTestJavaAPK(t *testing.T) string {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	mw, err := zw.Create("AndroidManifest.xml")
+	if err != nil {
+		t.Fatalf("create manifest entry: %v", err)
+	}
+	manifest := buildAXML(axTestManifest("com.example.flappybird", "FlappyBird", true, ""), false, false)
+	if _, err := mw.Write(manifest); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	dex, err := zw.Create("classes.dex")
+	if err != nil {
+		t.Fatalf("create dex entry: %v", err)
+	}
+	if _, err := dex.Write([]byte("dex\n035\x00")); err != nil {
+		t.Fatalf("write dex: %v", err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close APK zip: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "FlappyBird.apk")
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		t.Fatalf("write APK: %v", err)
+	}
+	return path
 }
 
 // withAndroidPakMemSeams swaps the pre-flight's side effects for one test:
@@ -136,6 +170,9 @@ func TestAndroidPakPreflightReportedBoundary(t *testing.T) {
 	prevMeminfo := androidPakMemInfoPath
 	androidPakMemInfoPath = meminfo
 	t.Cleanup(func() { androidPakMemInfoPath = prevMeminfo })
+	// The reported floors are the default reserve; a developer's environment
+	// must not change what these cases measure.
+	t.Setenv("JUKAHUB_ANDROIDPAK_MEM_RESERVE_MB", "")
 
 	t.Run("328 MiB free, and the free-up finds the room: the launch is admitted", func(t *testing.T) {
 		asks := withAndroidPakMemSeams(t, []uint64{328, 512}, true)
@@ -147,7 +184,55 @@ func TestAndroidPakPreflightReportedBoundary(t *testing.T) {
 		}
 	})
 
-	t.Run("short before and after: refused only once the free-up ran, reporting what it found", func(t *testing.T) {
+	t.Run("the FlappyBird cards: 263 MiB and 269 MiB against the 289 MiB need start", func(t *testing.T) {
+		java := writeMemTestJavaAPK(t)
+		javaLibs, err := inspectAndroidPak(java, "")
+		if err != nil {
+			t.Fatalf("triage the Java-only test APK: %v", err)
+		}
+		if !javaLibs.Java {
+			t.Fatalf("the test APK was not read as Java-only: %+v", javaLibs)
+		}
+		javaFootprint, err := androidPakStageFootprint(java, javaLibs)
+		if err != nil {
+			t.Fatalf("measure the Java-only footprint: %v", err)
+		}
+		if javaFootprint >= 1<<20 {
+			t.Fatalf("the Java-only stage = %d bytes, want under the report's 1 MiB", javaFootprint)
+		}
+		javaNeed := androidPakPreflightMB(androidPakPreflightFloor(javaFootprint, androidPakHubReserveBytes()))
+		if javaNeed != 289 {
+			t.Fatalf("the FlappyBird need = %d MiB, want the report's 289", javaNeed)
+		}
+		for _, tc := range []struct {
+			name string
+			free uint64
+		}{
+			{"the forced start: 263 MiB", 263},
+			{"the filed card: 269 MiB", 269},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				asks := withAndroidPakMemSeams(t, []uint64{tc.free, tc.free}, false)
+				if err := androidPakPreflight(java, javaLibs, false); err != nil {
+					t.Fatalf("%s was refused: %v", tc.name, err)
+				}
+				if got := asks(); len(got) != 1 || got[0] != javaNeed {
+					t.Fatalf("free-up asks = %v, want exactly one ask of %d MiB", got, javaNeed)
+				}
+			})
+		}
+		t.Run("one MiB under the measured start: 262 MiB is refused", func(t *testing.T) {
+			asks := withAndroidPakMemSeams(t, []uint64{262, 262}, false)
+			if err := androidPakPreflight(java, javaLibs, false); err == nil {
+				t.Fatal("262 MiB, one MiB under the measured start, was admitted")
+			}
+			if got := asks(); len(got) != 1 {
+				t.Fatalf("free-up asks = %v, want one ask before the refusal", got)
+			}
+		})
+	})
+
+	t.Run("a native game 34 MiB short: refused only once the free-up ran, reporting what it found", func(t *testing.T) {
 		asks := withAndroidPakMemSeams(t, []uint64{328, 300}, false)
 		err := androidPakPreflight(apk, libs, false)
 		if err == nil {

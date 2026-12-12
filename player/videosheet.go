@@ -35,7 +35,9 @@ const (
 	vsRowQuality
 	vsRowPicture
 	vsRowRepeat
+	vsRowChapter
 	vsRowSponsor
+	vsRowBlockChannel
 	vsRowContinue
 	vsRowUpNext
 	vsRowSave
@@ -86,7 +88,10 @@ const (
 type videoSheetContext struct {
 	local bool
 	live  bool
-	subs  videoSheetSubs
+	// youtube says the page on screen is a YouTube video, so its channel can
+	// be blocked from here (contentblock.go).
+	youtube bool
+	subs    videoSheetSubs
 	// page is the video on screen and resume its saved place, read once per
 	// row list: Continue watching's row and its hint both come from it.
 	page   string
@@ -98,9 +103,15 @@ type videoSheetContext struct {
 // every file the same two actions, whatever they can do at the moment.
 func videoSheetRowIDsFor(page int, c videoSheetContext) []videoSheetRowID {
 	if page != videoSheetSave {
-		if c.local {
-			// A file on the card also picks its audio track (videotracks.go).
+		// A YouTube video offers Block channel after Skip sponsors; a file on
+		// the card also picks its audio track (videotracks.go).
+		switch {
+		case c.local && c.youtube:
+			return []videoSheetRowID{vsRowSubtitles, vsRowAudioTrack, vsRowFullscreen, vsRowSpeed, vsRowQuality, vsRowPicture, vsRowRepeat, vsRowChapter, vsRowSponsor, vsRowBlockChannel, vsRowContinue, vsRowUpNext, vsRowSave, vsRowClose}
+		case c.local:
 			return []videoSheetRowID{vsRowSubtitles, vsRowAudioTrack, vsRowFullscreen, vsRowSpeed, vsRowQuality, vsRowPicture, vsRowRepeat, vsRowSponsor, vsRowContinue, vsRowUpNext, vsRowSave, vsRowClose}
+		case c.youtube:
+			return []videoSheetRowID{vsRowSubtitles, vsRowFullscreen, vsRowSpeed, vsRowQuality, vsRowPicture, vsRowRepeat, vsRowChapter, vsRowSponsor, vsRowBlockChannel, vsRowContinue, vsRowUpNext, vsRowSave, vsRowClose}
 		}
 		return []videoSheetRowID{vsRowSubtitles, vsRowFullscreen, vsRowSpeed, vsRowQuality, vsRowPicture, vsRowRepeat, vsRowSponsor, vsRowContinue, vsRowUpNext, vsRowSave, vsRowClose}
 	}
@@ -114,10 +125,12 @@ func videoSheetRowIDsFor(page int, c videoSheetContext) []videoSheetRowID {
 // subtitle state is only looked up for the page that shows it.
 func videoSheetContextNow() videoSheetContext {
 	sess := playbackCurrentSession()
+	page := videoCurrentPageURL()
 	c := videoSheetContext{
-		local: sess != nil && sess.local,
-		live:  snapshotVideoState().duration <= 0,
-		page:  videoCurrentPageURL(),
+		local:   sess != nil && sess.local,
+		live:    snapshotVideoState().duration <= 0,
+		page:    page,
+		youtube: youtubeVideoID(page) != "",
 	}
 	if c.page != "" && videoSettingsPage != videoSheetSave {
 		c.resume = recentResumePositionFor(c.page)
@@ -163,6 +176,19 @@ func videoSheetSubsState() (loaded, busy bool) {
 // videoSettingsRowIDs is the rows of the page on screen.
 func videoSettingsRowIDs() []videoSheetRowID {
 	return videoSheetRowIDsFor(videoSettingsPage, videoSheetContextNow())
+}
+
+// videoChapterRowSelected reports the Chapter row holding the selection on a
+// page, so Left/Right can step chapters there and keep their usual job
+// elsewhere.
+func videoChapterRowSelected(page, item int, rows []videoSheetRowID) bool {
+	return page == videoSheetMain && item >= 0 && item < len(rows) && rows[item] == vsRowChapter
+}
+
+// videoSettingsChapterSelected is videoChapterRowSelected for the page and
+// selection on screen.
+func videoSettingsChapterSelected() bool {
+	return videoChapterRowSelected(videoSettingsPage, videoSettingsItem, videoSettingsRowIDs())
 }
 
 // videoSettingsToggle opens the sheet on its first page and first row, or
@@ -248,8 +274,12 @@ func videoSheetRowLabel(id videoSheetRowID, c videoSheetContext) string {
 		return videoPictureRowLabel()
 	case vsRowRepeat:
 		return videoRepeatRowLabel()
+	case vsRowChapter:
+		return videoChapterRowLabel()
 	case vsRowSponsor:
 		return "Skip sponsors: " + vsOnOff(videoSponsorEnabled())
+	case vsRowBlockChannel:
+		return videoBlockChannelRowLabel()
 	case vsRowContinue:
 		return videoContinueRowLabel(c.resume)
 	case vsRowUpNext:
@@ -326,8 +356,12 @@ func videoSheetStatusLine(ids []videoSheetRowID, item int) string {
 	switch ids[item] {
 	case vsRowSponsor:
 		return "SponsorBlock is the crowd's list of sponsor, intro and outro segments"
+	case vsRowBlockChannel:
+		return videoBlockChannelRowSummary()
 	case vsRowRepeat:
 		return "Repeat plays this video again from the beginning when it ends"
+	case vsRowChapter:
+		return videoChapterStatusLine()
 	case vsRowPicture:
 		return videoPictureSummary()
 	case vsRowContinue:
@@ -444,6 +478,8 @@ func videoSettingsActivate(idx int) {
 			return
 		}
 		ShowToast("Repeat off", ToastKindInfo)
+	case vsRowChapter:
+		videoChapterNext()
 	case vsRowContinue:
 		if videoClearContinueWatching() {
 			ShowToast("Removed from Continue watching", ToastKindSuccess)
@@ -461,6 +497,8 @@ func videoSettingsActivate(idx int) {
 			return
 		}
 		ShowToast("Sponsor skipping off", ToastKindInfo)
+	case vsRowBlockChannel:
+		videoBlockChannelToggle()
 	case vsRowUpNext:
 		// The queue outlives the results screen it was filled from, so this is
 		// the one place it can be emptied once those rows are gone.

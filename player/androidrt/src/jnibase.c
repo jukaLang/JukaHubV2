@@ -8359,16 +8359,12 @@ IMPL(vec_draw) {
     }
 }
 /* ── android.database.sqlite ──────────────────────────────────────────
- * The app keeps its levels in SQLite: MainActivity asks the helper for a
- * database, the helper runs a query, the cursor walks the rows. This runtime has
- * no writable filesystem to put a database on, so the database it hands out is
- * an empty one: the file it would open is not there, nothing has been inserted,
- * and the queries it runs answer no rows. That is a database with no levels in
- * it — the type, the methods and the call shapes the app uses are real, and the
- * app's own code runs down its "no stored levels" path instead of dereferencing
- * a null handle. */
+ * The app keeps its notes and its levels in SQLite: MainActivity asks the
+ * helper for a database, the helper runs its schema statements, the cursor
+ * walks the rows. The store itself is below (SQLiteDatabase, the cursor and the
+ * parser); its file lives in the app's own data folder, so what one run writes
+ * is what the next run reads — see sqlDbLoad/sqlDbSave. */
 IMPL(sqlite_noop) { (void)c; }
-IMPL(sqlite_count) { RETI(0); }
 IMPL(sqlite_true) { RETI(1); }
 IMPL(sqlite_false) { RETI(0); }
 IMPL(sqlite_zero_long) { RETJ(0); }
@@ -13858,7 +13854,8 @@ IMPL(cv_size) {
  * generator produced was never stored and the app's own level manager could
  * never hand the game screen a puzzle. What follows is a small, real store: it
  * parses the app's own CREATE TABLE / INSERT / SELECT / UPDATE / DELETE
- * statements, keeps the rows, and answers a cursor the app's own DatabaseHelper
+ * statements, keeps the rows (and, below, in a file under the app's data folder
+ * so a later run opens them again), and answers a cursor the app's own DatabaseHelper
  * walks. It is per database name, so the two helpers the app creates (its
  * activities each make one) see the same levels. */
 typedef struct {
@@ -13868,15 +13865,27 @@ typedef struct {
     char **cols;
     int nrows, crows;
     char ***rows;
+    int pk; /* the one-column PRIMARY KEY's index, or -1 */
 } SqlTable;
 typedef struct SqlDb {
     char *name;
     SqlTable *t;
     int nt, ct;
     int created;
+    int loaded;  /* the file under the data folder was read (or there is none) */
+    int fromFile; /* the file held tables, so the helper's onCreate must not run */
+    int version;    /* the schema version the store is at now */
+    int oldVersion; /* the version the file was written with, before the helper ran */
+    int dirty;      /* a row or the schema changed since the last write */
+    time_t lastWrite;
     struct SqlDb *next;
 } SqlDb;
 static SqlDb *g_sqlDbs;
+/* The store's file under the data folder (defined below, once the table
+ * helpers it fills are in scope). */
+static void sqlDbLoad(SqlDb *d);
+static void sqlDbSave(SqlDb *d);
+void apak_dbFlush(void); /* atexit() and the runner's exit path */
 static int dbgDb(void) {
     static int v = -1;
     if (v < 0) v = getenv("ANDROIDPAK_DB_DEBUG") ? 1 : 0;
@@ -13894,6 +13903,9 @@ static SqlDb *sqlDbFind(const char *name, int create) {
     d->name = strdup(name);
     d->next = g_sqlDbs;
     g_sqlDbs = d;
+    /* First open of this name in this run: the rows an earlier run wrote are
+     * what the app expects to find, so they are read before any query. */
+    sqlDbLoad(d);
     return d;
 }
 static SqlTable *sqlTableFind(SqlDb *d, const char *name, int create) {
@@ -13911,6 +13923,7 @@ static SqlTable *sqlTableFind(SqlDb *d, const char *name, int create) {
     }
     memset(&d->t[d->nt], 0, sizeof d->t[d->nt]);
     d->t[d->nt].name = strdup(name);
+    d->t[d->nt].pk = -1;
     return &d->t[d->nt++];
 }
 static int sqlColIndex(SqlTable *t, const char *name) {
@@ -13967,6 +13980,262 @@ static long sqlNextId(SqlTable *t) {
     }
     return next;
 }
+/* ── the database on the card ─────────────────────────────────────────
+ * Android keeps an app's database in its data folder, and that file is what
+ * makes the app usable twice: the note it wrote, the level it generated, the
+ * high score. The store above lives in memory for the run; this part gives it
+ * a file of its own at <data>/databases/<name> — Android's own place — so a
+ * second run opens the rows the first one wrote and the app's helper finds
+ * them instead of an empty schema. The file is this runtime's own shape (a
+ * real SQLite file would need SQLite's engine): a header, the schema version,
+ * then each table's columns and cells, escaped so a newline, a tab, a
+ * backslash or a pipe inside the app's text comes back byte for byte. A NULL
+ * cell is written as a NULL, because the app's own isNull() reads it. */
+#define SQL_FILE_MAX (64 * 1024 * 1024)
+static int sqlDbPath(SqlDb *d, char *out, size_t cap) {
+    const char *root = cfg()->dataRoot, *p;
+    size_t rl;
+    if (!d || !d->name) return 0;
+    for (p = d->name; *p; p++)
+        if (*p == '/' || *p == '\\' || *p == ':' || (unsigned char)*p < 0x20 || (unsigned char)*p == 0x7f) {
+            apak_jniLogOnce("db.badname",
+                            "SQLite: the database name \"%s\" is not a file name; its rows are kept for this "
+                            "run only",
+                            d->name);
+            return 0;
+        }
+    if (!root || !*root) {
+        apak_jniLogOnce("db.nodata", "SQLite: the runtime was given no data folder, so a database cannot "
+                                      "outlive this run");
+        return 0;
+    }
+    rl = strlen(root);
+    if (rl + 11 + strlen(d->name) + 1 > cap) {
+        apak_jniLogOnce("db.pathlen", "SQLite: the data folder path is too long to hold a database");
+        return 0;
+    }
+    memcpy(out, root, rl);
+    memcpy(out + rl, "/databases/", 11);
+    strcpy(out + rl + 11, d->name);
+    return 1;
+}
+/* One cell of a loaded row, by its index: the columns are the file's own order. */
+static void sqlSetCellAt(SqlTable *t, char **row, int i, const char *val) {
+    if (!t || !row || i < 0 || i >= t->cap) return;
+    free(row[i]);
+    row[i] = val ? strdup(val) : NULL;
+}
+static void sqlWriteEscaped(FILE *f, const char *s) {
+    for (; s && *s; s++) {
+        switch (*s) {
+        case '\\': fputs("\\\\", f); break;
+        case '\n': fputs("\\n", f); break;
+        case '\r': fputs("\\r", f); break;
+        case '\t': fputs("\\t", f); break;
+        default: fputc(*s, f); break;
+        }
+    }
+}
+static char *sqlUnescapeDup(const char *s) {
+    char *out = (char *)calloc(strlen(s) + 1, 1), *o = out;
+    if (!out) return NULL;
+    while (*s) {
+        if (*s == '\\' && s[1]) {
+            s++;
+            switch (*s) {
+            case 'n': *o++ = '\n'; break;
+            case 'r': *o++ = '\r'; break;
+            case 't': *o++ = '\t'; break;
+            case '\\': *o++ = '\\'; break;
+            default: *o++ = '\\'; *o++ = *s; break;
+            }
+            s++;
+        } else {
+            *o++ = *s++;
+        }
+    }
+    return out;
+}
+static void sqlDbLoad(SqlDb *d) {
+    char path[2100];
+    FILE *f;
+    char *buf, *line, *next, *nl;
+    long size;
+    int haveHeader = 0, ntables = 0;
+    SqlTable *t = NULL;
+    char **row = NULL;
+    int ci = 0;
+    if (!d) return;
+    d->loaded = 1; /* one look per database per run, whether or not there is one */
+    if (!sqlDbPath(d, path, sizeof path)) return;
+    {
+        static int registered;
+        if (!registered && atexit(apak_dbFlush) == 0) registered = 1;
+    }
+    f = fopen(path, "rb");
+    if (!f) return;
+    if (fseek(f, 0, SEEK_END) != 0 || (size = ftell(f)) < 0 || size > SQL_FILE_MAX) {
+        fclose(f);
+        return;
+    }
+    rewind(f);
+    buf = (char *)malloc((size_t)size + 1);
+    if (!buf) {
+        fclose(f);
+        return;
+    }
+    if (fread(buf, 1, (size_t)size, f) != (size_t)size) {
+        free(buf);
+        fclose(f);
+        return;
+    }
+    fclose(f);
+    buf[size] = '\0';
+    line = buf;
+    while (line && *line) {
+        next = strchr(line, '\n');
+        if (next) *next++ = '\0';
+        nl = line + strlen(line);
+        while (nl > line && nl[-1] == '\r') *--nl = '\0';
+        if (!haveHeader) {
+            if (strncmp(line, "androidrt-db 1", 14) != 0) break; /* not this shape: leave the store empty */
+            haveHeader = 1;
+            line = next;
+            continue;
+        }
+        if (line[0] == 'V' && line[1] == ' ') {
+            d->version = atoi(line + 2);
+            d->oldVersion = d->version;
+        } else if (line[0] == 'T' && line[1] == ' ') {
+            char *name = sqlUnescapeDup(line + 2);
+            t = name ? sqlTableFind(d, name, 1) : NULL;
+            free(name);
+            if (t) ntables++;
+            row = NULL;
+            ci = 0;
+        } else if ((line[0] == 'C' && line[1] == ' ') && t) {
+            char *col = sqlUnescapeDup(line + 2);
+            if (col) sqlAddColumn(t, col);
+            free(col);
+        } else if (line[0] == 'K' && line[1] == ' ' && t) {
+            t->pk = atoi(line + 2);
+        } else if (line[0] == 'R' && !line[1] && t) {
+            t->rows = (char ***)realloc(t->rows, (size_t)(t->nrows + 1) * sizeof *t->rows);
+            if (!t->rows) break;
+            row = sqlNewRow(t);
+            t->rows[t->nrows++] = row;
+            ci = 0;
+        } else if (row && t && line[0] == 'S' && line[1] == ' ') {
+            char *val = sqlUnescapeDup(line + 2);
+            sqlSetCellAt(t, row, ci++, val);
+            free(val);
+        } else if (row && t && line[0] == 'N' && !line[1]) {
+            sqlSetCellAt(t, row, ci++, NULL);
+        }
+        line = next;
+    }
+    free(buf);
+    if (ntables > 0) {
+        /* The schema is the file's own, so the helper must not create it again;
+         * sqlOpenDb still runs here so a newer version can reach onUpgrade. */
+        d->fromFile = 1;
+        fprintf(stderr, "[androidrt][db] %s: loaded %d table(s), version %d, from the card\n", d->name, ntables,
+                d->version);
+    }
+}
+/* A whole store written to a temp file in the same folder, flushed and synced,
+ * then renamed over the old one: a cut halfway leaves the previous rows, never
+ * half a database. */
+static void sqlDbFlush(SqlDb *d) {
+    char path[2100], tmp[2200], dir[2100];
+    FILE *f;
+    char *slash;
+    int i, r, c, ok = 1;
+    if (!d || !d->loaded) return;
+    if (!sqlDbPath(d, path, sizeof path)) return;
+    snprintf(dir, sizeof dir, "%s", path);
+    slash = strrchr(dir, '/');
+    if (!slash) return;
+    *slash = '\0';
+    mkdirs(dir);
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    f = fopen(tmp, "wb");
+    if (!f) {
+        apak_jniLogOnce("db.nowrite", "SQLite: the database file could not be written; its rows are kept for this "
+                                       "run only");
+        return;
+    }
+    fputs("androidrt-db 1\n", f);
+    fprintf(f, "V %d\n", d->version);
+    for (i = 0; i < d->nt; i++) {
+        SqlTable *t = &d->t[i];
+        fputs("T ", f);
+        sqlWriteEscaped(f, t->name);
+        fputc('\n', f);
+        for (c = 0; c < t->ncols; c++) {
+            fputs("C ", f);
+            sqlWriteEscaped(f, t->cols[c]);
+            fputc('\n', f);
+        }
+        /* The key INSERT OR REPLACE reads; a file written before this line is
+         * still read, and a table it holds has no key, as it had none then. */
+        if (t->pk >= 0) fprintf(f, "K %d\n", t->pk);
+        for (r = 0; r < t->nrows; r++) {
+            fputs("R\n", f);
+            for (c = 0; c < t->ncols; c++) {
+                const char *v = t->rows[r] ? t->rows[r][c] : NULL;
+                if (!v) {
+                    fputs("N\n", f);
+                    continue;
+                }
+                fputs("S ", f);
+                sqlWriteEscaped(f, v);
+                fputc('\n', f);
+            }
+        }
+    }
+    if (fflush(f) != 0) ok = 0;
+#if !defined(_WIN32)
+    if (ok && fsync(fileno(f)) != 0) ok = 0;
+#endif
+    if (fclose(f) != 0) ok = 0;
+    if (!ok) {
+        remove(tmp);
+        return;
+    }
+#if defined(_WIN32)
+    remove(path); /* rename() does not replace on Windows */
+#endif
+    if (rename(tmp, path) == 0) {
+        d->dirty = 0;
+        d->lastWrite = time(NULL);
+    } else {
+        remove(tmp);
+    }
+}
+/* A change marks the store dirty and writes it out at most once a second. The
+ * app's own level generator inserts in a loop, and a whole-file write with an
+ * fsync after every row made that loop minutes long; a second's worth of rows
+ * in one write keeps the card current without that cost. The paths that end a
+ * batch or give the database up — close(), endTransaction(), setVersion(), the
+ * helper's onCreate/onUpgrade, and the runtime's own exit — flush at once. */
+static void sqlDbSave(SqlDb *d) {
+    time_t now;
+    if (!d || !d->loaded) return;
+    d->dirty = 1;
+    now = time(NULL);
+    /* An unset clock reads as 0 on both sides, and then every change writes. */
+    if (now <= d->lastWrite || now - d->lastWrite >= 1) sqlDbFlush(d);
+}
+/* apak_dbFlush writes every database that still holds unwritten rows. The
+ * runner calls it before _exit (which skips atexit) and atexit() calls it for
+ * a host that returns from main. */
+void apak_dbFlush(void);
+void apak_dbFlush(void) {
+    SqlDb *d;
+    for (d = g_sqlDbs; d; d = d->next)
+        if (d->dirty) sqlDbFlush(d);
+}
 static char *sqlTrimDup(const char *s, size_t n) {
     char *out;
     while (n && (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r' || *s == '\'' || *s == '"' || *s == '`')) {
@@ -13991,137 +14260,99 @@ static int sqlWordAt(const char *p, const char *word) {
     size_t n = strlen(word);
     return strncasecmp(p, word, n) == 0;
 }
-/* A comparison, an AND chain, an OR chain or a LIKE pattern — the shapes the
- * app's own helper and sqlite_master queries use. ? consumes the next bound
- * argument, exactly as the platform passes it. */
-static int sqlLikeMatch(const char *text, const char *pat) {
-    const char *t = text ? text : "", *p = pat;
-    if (!pat) return 0;
-    while (*p) {
-        if (*p == '%') {
-            p++;
-            if (!*p) return 1;
-            for (; *t; t++)
-                if (sqlLikeMatch(t, p)) return 1;
-            return 0;
-        }
-        if (*p == '_') {
-            if (!*t) return 0;
-            p++;
-            t++;
-            continue;
-        }
-        if (tolower((unsigned char)*p) != tolower((unsigned char)*t)) return 0;
-        p++;
-        t++;
-    }
-    return *t == '\0';
+/* A row and every cell it holds, given back to the store */
+static void sqlFreeRow(SqlTable *t, char **row) {
+    int k;
+    if (!row) return;
+    for (k = 0; k < t->cap; k++) free(row[k]);
+    free(row);
 }
-static int sqlMatchExpr(const char *e, const char *end, const char **args, int nargs, int *argi, SqlTable *t,
-                        char **row) {
-    const char *cut = NULL;
-    int isOr = 0, depth = 0;
-    const char *p;
-    /* split on the first top-level OR, else the first top-level AND */
-    for (p = e; p < end; p++) {
-        if (*p == '(') depth++;
-        else if (*p == ')') depth--;
-        else if (depth == 0 && sqlWordAt(p, " OR ") && (p == e || p[-1] == ' ' || p[-1] == ')')) {
-            cut = p;
-            isOr = 1;
-            break;
-        }
-    }
-    if (!cut) {
-        for (p = e; p < end; p++) {
-            if (*p == '(') depth++;
-            else if (*p == ')') depth--;
-            else if (depth == 0 && sqlWordAt(p, " AND ")) {
-                cut = p;
-                break;
+/* The row a PRIMARY KEY already names, or -1. INSERT OR REPLACE overwrites that
+ * row and INSERT OR IGNORE keeps it; a table with no one-column key answers -1,
+ * so both words fall back to INSERT, which is what this store always did. */
+static int sqlPkRow(SqlTable *t, char **row) {
+    int r;
+    if (!t || !row || t->pk < 0 || t->pk >= t->ncols || !row[t->pk]) return -1;
+    for (r = 0; r < t->nrows; r++)
+        if (t->rows[r][t->pk] && strcmp(t->rows[r][t->pk], row[t->pk]) == 0) return r;
+    return -1;
+}
+/* A value the engine answered NULL for: SQL NULL stays a NULL cell, a bound ?
+ * passes its own NULL through, and a shape the engine does not read keeps the
+ * text the app wrote, which is what this store stored before the engine. */
+static char *sqlValueFallback(const char *expr, char *value) {
+    const char *b = expr, *e;
+    if (value) return value;
+    if (strchr(expr, '?')) return NULL;
+    while (*b == ' ' || *b == '\t' || *b == '(') b++;
+    e = b + strlen(b);
+    while (e > b && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == ')' || e[-1] == ';')) e--;
+    if ((size_t)(e - b) == 4 && strncasecmp(b, "NULL", 4) == 0) return NULL;
+    if (e <= b) return NULL;
+    return sqlTrimDup(b, (size_t)(e - b));
+}
+/* The engine's statement readers, defined with it below: an INSERT and an
+ * UPDATE read their own text with them before the engine's code is reached. */
+#define SQLITEM_MAX 64
+static const char *sqlqParen(const char *p, const char *end);
+static int sqlqSplit(const char *p, const char *end, char **out, int max, char sep);
+static int sqlqCountQ(const char *b, const char *e);
+/* The one WHERE a write and a plain read use: the engine's own condition
+ * evaluator over a single table's row, so `<`, `<=`, `>`, `>=`, IS [NOT] NULL,
+ * [NOT] IN, [NOT] BETWEEN and a bind in any position mean what they mean on
+ * Android. The matcher this replaced answered "matches" for a shape it did not
+ * read, so `DELETE FROM t WHERE _id < 2` removed every row; a shape the engine
+ * cannot read now matches none, which is the safe way to be wrong. Defined with
+ * the engine below, after its types. */
+static int sqlWhereRow(SqlTable *t, char **row, const char *where, const char *stmt, const char **args, int nargs);
+/* A value written by UPDATE or INSERT: the engine's expression evaluator over
+ * the row as it was, so `n = n + 1` and a bound `?` both land. */
+static char *sqlEvalValue(SqlTable *t, char **row, const char *expr, const char **args, int nargs, int *argi);
+/* A CREATE TABLE item is a column definition (`_id INTEGER PRIMARY KEY`) or a
+ * table constraint (`PRIMARY KEY (a, b)`, `FOREIGN KEY …`, `UNIQUE (…)`). The
+ * column is the item's own name, so `_id` is a column an insert can fill and a
+ * query can name — the definition's type words are not part of it. A table
+ * constraint adds no column, as on SQLite. */
+static void sqlAddColumnDef(SqlTable *t, const char *def) {
+    const char *p = def;
+    char name[96];
+    size_t n = 0;
+    while (*p == ' ' || *p == '\t') p++;
+    while (*p && *p != ' ' && *p != '\t' && *p != '(' && *p != ',' && n < sizeof name - 1) name[n++] = *p++;
+    name[n] = '\0';
+    if (!n) return;
+    if (sqlWordAt(name, "PRIMARY")) {
+        /* PRIMARY KEY (id): a one-column key is the one INSERT OR REPLACE reads.
+         * A two-column key is kept as no key at all, as this store has no index
+         * to check it with. */
+        const char *open = strchr(def, '('), *close = open ? strchr(open, ')') : NULL;
+        if (open && close && !memchr(open, ',', (size_t)(close - open))) {
+            const char *c = open + 1;
+            char key[96];
+            size_t m = 0;
+            while (c < close && (*c == ' ' || *c == '\t')) c++;
+            while (c < close && (isalnum((unsigned char)*c) || *c == '_' || *c == '$') && m < sizeof key - 1)
+                key[m++] = *c++;
+            key[m] = '\0';
+            if (m > 0) {
+                int i = sqlColIndex(t, key);
+                if (i < 0) {
+                    sqlAddColumn(t, key);
+                    i = sqlColIndex(t, key);
+                }
+                if (i >= 0) t->pk = i;
             }
         }
+        return;
     }
-    if (cut) {
-        int left = sqlMatchExpr(e, cut, args, nargs, argi, t, row);
-        int right = sqlMatchExpr(cut + 5, end, args, nargs, argi, t, row);
-        return isOr ? (left || right) : (left && right);
+    if (sqlWordAt(name, "FOREIGN") || sqlWordAt(name, "UNIQUE") || sqlWordAt(name, "CHECK") ||
+        sqlWordAt(name, "CONSTRAINT"))
+        return;
+    sqlAddColumn(t, name);
+    if (strcasestr(def, "PRIMARY KEY")) {
+        int i = sqlColIndex(t, name);
+        if (i >= 0) t->pk = i;
     }
-    /* a parenthesised group */
-    while (e < end && (*e == ' ' || *e == '(')) e++;
-    while (end > e && (end[-1] == ' ' || end[-1] == ')')) end--;
-    {
-        char col[96], op[16] = "", lit[512];
-        const char *p2 = e;
-        int n = 0, neg = 0, i;
-        /* column name */
-        while (p2 < end && (isalnum((unsigned char)*p2) || *p2 == '_' || *p2 == '.' || *p2 == '`' || *p2 == '"')) {
-            if (*p2 != '`' && *p2 != '"' && n < (int)sizeof col - 1) col[n++] = *p2;
-            p2++;
-        }
-        col[n] = '\0';
-        p2 = sqlSkipWs(p2);
-        if (sqlWordAt(p2, "NOT LIKE")) {
-            neg = 1;
-            p2 += 8;
-        } else if (sqlWordAt(p2, "LIKE")) {
-            p2 += 4;
-        } else if (sqlWordAt(p2, "NOT IN")) {
-            neg = 1;
-            p2 += 6;
-        } else if (sqlWordAt(p2, "IN")) {
-            p2 += 2;
-        } else if (sqlWordAt(p2, "!=") || sqlWordAt(p2, "<>")) {
-            snprintf(op, sizeof op, "!=");
-            p2 += 2;
-        } else if (*p2 == '=') {
-            snprintf(op, sizeof op, "=");
-            p2 += 1;
-        } else if (*p2 == '<' && p2[1] == '>') {
-            snprintf(op, sizeof op, "!=");
-            p2 += 2;
-        } else {
-            return 1; /* a shape this store does not interpret matches */
-        }
-        p2 = sqlSkipWs(p2);
-        lit[0] = '\0';
-        if (*p2 == '?') {
-            if (args && argi && *argi < nargs && args[*argi]) snprintf(lit, sizeof lit, "%s", args[*argi]);
-            if (argi) (*argi)++;
-        } else if (*p2 == '\'') {
-            size_t m = 0;
-            p2++;
-            while (p2 < end && *p2 != '\'') {
-                if (*p2 == '\'' && p2 + 1 < end && p2[1] == '\'') p2++;
-                if (m < sizeof lit - 1) lit[m++] = *p2;
-                p2++;
-            }
-            lit[m] = '\0';
-        } else {
-            size_t m = 0;
-            while (p2 < end && *p2 != ')' && *p2 != ' ' && *p2 != '\'' && *p2 != ',' && m < sizeof lit - 1) lit[m++] = *p2++;
-            lit[m] = '\0';
-        }
-        if (!t) return 1;
-        i = sqlColIndex(t, col);
-        {
-            const char *cell = (i >= 0 && row) ? row[i] : NULL;
-            int hit;
-            if (dbgDb())
-                fprintf(stderr, "[androidrt][db] compare %s (index %d): cell=%s lit=%s\n", col, i,
-                        cell ? cell : "(null)", lit[0] ? lit : "(empty)");
-            if (op[0] == '=') hit = cell && strcmp(cell, lit) == 0;
-            else if (op[0] == '!' && op[1] == '=') hit = !(cell && strcmp(cell, lit) == 0);
-            else hit = sqlLikeMatch(cell ? cell : "", lit);
-            return neg ? !hit : hit;
-        }
-    }
-}
-static int sqlWhereMatch(const char *where, const char **args, int nargs, SqlTable *t, char **row) {
-    int argi = 0;
-    if (!where) return 1;
-    if (!*sqlSkipWs(where)) return 1;
-    return sqlMatchExpr(where, where + strlen(where), args, nargs, &argi, t, row);
 }
 /* a statement, straight from execSQL */
 static void sqlExec(SqlDb *d, const char *sql, const char **args, int nargs) {
@@ -14151,7 +14382,7 @@ static void sqlExec(SqlDb *d, const char *sql, const char **args, int nargs) {
                     if (depth == 0) {
                         /* end of the column list */
                         char *def = sqlTrimDup(part, (size_t)(q - part));
-                        sqlAddColumn(t, def);
+                        sqlAddColumnDef(t, def);
                         free(def);
                         break;
                     }
@@ -14159,13 +14390,14 @@ static void sqlExec(SqlDb *d, const char *sql, const char **args, int nargs) {
                 }
                 if (*q == ',' && depth == 0) {
                     char *def = sqlTrimDup(part, (size_t)(q - part));
-                    sqlAddColumn(t, def);
+                    sqlAddColumnDef(t, def);
                     free(def);
                     part = q + 1;
                 }
                 if (!*q) break;
             }
         }
+        sqlDbSave(d);
         return;
     }
     if (sqlWordAt(p, "DROP TABLE")) {
@@ -14193,6 +14425,7 @@ static void sqlExec(SqlDb *d, const char *sql, const char **args, int nargs) {
             }
         }
         free(name);
+        sqlDbSave(d);
         return;
     }
     if (sqlWordAt(p, "ALTER TABLE")) {
@@ -14206,50 +14439,105 @@ static void sqlExec(SqlDb *d, const char *sql, const char **args, int nargs) {
             sqlAddColumn(t, col);
             free(col);
         }
+        sqlDbSave(d);
         return;
     }
     if (sqlWordAt(p, "INSERT")) {
-        const char *q = strcasestr(p, "INTO");
-        char *name;
+        const char *q = p + 6;
+        const char *vals;
+        char *name, *cols[SQLITEM_MAX];
         SqlTable *t;
-        char **row;
-        if (!q) return;
+        int ncols = 0, mode = 0, argi, i;
+        q = sqlSkipWs(q);
+        /* INSERT OR REPLACE / INSERT OR IGNORE: the conflict rule the app asked
+         * for. OR ABORT, OR FAIL and OR ROLLBACK keep INSERT's own behaviour,
+         * which is what this store has always had. */
+        if (sqlWordAt(q, "OR ")) {
+            q = sqlSkipWs(q + 3);
+            if (sqlWordAt(q, "REPLACE")) {
+                mode = 1;
+                q += 7;
+            } else if (sqlWordAt(q, "IGNORE")) {
+                mode = 2;
+                q += 6;
+            } else {
+                while (*q && *q != ' ' && *q != '\t') q++;
+            }
+            q = sqlSkipWs(q);
+        }
+        if (!sqlWordAt(q, "INTO")) return;
         q = sqlSkipWs(q + 4);
-        name = sqlTrimDup(q, strcspn(q, " (;\n"));
+        name = sqlTrimDup(q, strcspn(q, " (;\n\t"));
         t = sqlTableFind(d, name, 1);
         free(name);
         if (!t) return;
-        t->rows = (char ***)realloc(t->rows, (size_t)(t->nrows + 1) * sizeof *t->rows);
-        if (!t->rows) return;
-        row = sqlNewRow(t);
-        t->rows[t->nrows++] = row;
+        vals = strcasestr(q, "VALUES");
+        if (!vals) return;
         {
-            const char *open = strchr(q, '('), *vals = strcasestr(p, "VALUES");
-            if (open && vals) {
-                const char *np = open + 1, *vp = strchr(vals, '(');
-                while (np && vp && *np && *vp) {
-                    char *cname = sqlTrimDup(np, strcspn(np, ",)"));
-                    char *value;
-                    vp = sqlSkipWs(vp + 1);
-                    if (*vp == '?') {
-                        value = (args && nargs > 0 && args[0]) ? strdup(args[0]) : NULL;
-                        vp++;
-                    } else {
-                        const char *endv = vp;
-                        while (*endv && *endv != ',' && *endv != ')') endv++;
-                        value = sqlTrimDup(vp, (size_t)(endv - vp));
-                        vp = endv;
-                    }
-                    sqlSetCell(t, row, cname, value);
-                    free(value);
-                    free(cname);
-                    np = strchr(np, ',');
-                    if (np) np++;
-                    vp = strchr(vp, ',');
-                    if (vp) vp++;
-                }
+            const char *open = strchr(q, '(');
+            if (open && open < vals) {
+                const char *close = sqlqParen(open + 1, vals);
+                ncols = sqlqSplit(open + 1, close, cols, SQLITEM_MAX, ',');
             }
         }
+        /* Every tuple after VALUES, each cell read as a value: a literal keeps
+         * its text, a quoted comma stays, NULL is a NULL cell, and each ? takes
+         * its own argument — the store used to hand every ? the first one. */
+        argi = sqlqCountQ(sql, vals);
+        {
+            const char *v = vals + 6;
+            for (;;) {
+                const char *close;
+                char *items[SQLITEM_MAX];
+                int n, k;
+                char **row;
+                /* whitespace only: sqlSkipWs also steps over a '(' */
+                while (*v == ' ' || *v == '\t' || *v == '\n' || *v == '\r') v++;
+                if (*v != '(') break;
+                close = sqlqParen(v + 1, v + strlen(v));
+                n = sqlqSplit(v + 1, close, items, SQLITEM_MAX, ',');
+                row = sqlNewRow(t);
+                if (!row) break;
+                for (k = 0; k < n; k++) {
+                    const char *cname = k < ncols ? cols[k] : (k < t->ncols ? t->cols[k] : NULL);
+                    char *value = sqlValueFallback(items[k], sqlEvalValue(t, NULL, items[k], args, nargs, &argi));
+                    sqlSetCell(t, row, cname, value);
+                    free(value);
+                    free(items[k]);
+                }
+                if (sqlColIndex(t, "_id") >= 0 && !row[sqlColIndex(t, "_id")]) {
+                    char buf[32];
+                    snprintf(buf, sizeof buf, "%ld", sqlNextId(t));
+                    sqlSetCell(t, row, "_id", buf);
+                }
+                if (mode) {
+                    int at = sqlPkRow(t, row);
+                    if (at >= 0 && mode == 2) {
+                        sqlFreeRow(t, row);
+                        row = NULL;
+                    } else if (at >= 0) {
+                        sqlFreeRow(t, t->rows[at]);
+                        t->rows[at] = row;
+                        row = NULL;
+                    }
+                }
+                if (row) {
+                    char ***nr = (char ***)realloc(t->rows, (size_t)(t->nrows + 1) * sizeof *nr);
+                    if (!nr) {
+                        sqlFreeRow(t, row);
+                        break;
+                    }
+                    t->rows = nr;
+                    t->rows[t->nrows++] = row;
+                }
+                v = close < v + strlen(v) ? close + 1 : v + strlen(v);
+                while (*v == ' ' || *v == '\t' || *v == '\n' || *v == '\r') v++;
+                if (*v != ',') break;
+                v++;
+            }
+        }
+        for (i = 0; i < ncols; i++) free(cols[i]);
+        sqlDbSave(d);
         return;
     }
     if (sqlWordAt(p, "DELETE")) {
@@ -14266,7 +14554,8 @@ static void sqlExec(SqlDb *d, const char *sql, const char **args, int nargs) {
         if (!t) return;
         where = strcasestr(q, "WHERE");
         for (r = 0; r < t->nrows; r++) {
-            if (where && sqlWhereMatch(where + 5, args, nargs, t, t->rows[r])) {
+            /* the statement's own WHERE, with its binds in their own places */
+            if (where && sqlWhereRow(t, t->rows[r], where + 5, sql, args, nargs)) {
                 int k;
                 for (k = 0; k < t->ncols; k++) free(t->rows[r][k]);
                 free(t->rows[r]);
@@ -14275,48 +14564,77 @@ static void sqlExec(SqlDb *d, const char *sql, const char **args, int nargs) {
             t->rows[keep++] = t->rows[r];
         }
         t->nrows = keep;
+        sqlDbSave(d);
         return;
     }
     if (sqlWordAt(p, "UPDATE")) {
-        const char *set = strcasestr(p, "SET");
-        const char *where = strcasestr(p, "WHERE");
+        const char *set = strcasestr(p, " SET ");
+        const char *where;
         char *name;
         SqlTable *t;
         int r;
         if (!set) return;
+        where = strcasestr(set, " WHERE ");
         name = sqlTrimDup(p + 6, (size_t)(set - (p + 6)));
         t = sqlTableFind(d, name, 0);
         free(name);
         if (!t) return;
         for (r = 0; r < t->nrows; r++) {
-            const char *a = set + 3;
-            int argi = 0;
-            if (where && !sqlWhereMatch(where + 5, args, nargs, t, t->rows[r])) continue;
-            for (;;) {
-                const char *eq = strchr(a, '=');
-                char *cname;
-                if (!eq || (where && eq > where)) break;
-                cname = sqlTrimDup(a, (size_t)(eq - a));
-                a = sqlSkipWs(eq + 1);
-                if (*a == '?') {
-                    sqlSetCell(t, t->rows[r], cname, args && nargs ? args[argi] : NULL);
-                    argi++;
-                    a++;
-                } else {
-                    const char *endv = a;
-                    while (*endv && *endv != ',' && (!where || endv < where)) endv++;
-                    {
-                        char *value = sqlTrimDup(a, (size_t)(endv - a));
-                        sqlSetCell(t, t->rows[r], cname, value);
-                        free(value);
+            char *cname[32], *value[32];
+            int nset = 0, k;
+            const char *a;
+            int argi;
+            if (where && !sqlWhereRow(t, t->rows[r], where + 7, sql, args, nargs)) continue;
+            /* Every value is read from the row as it was and written after, so
+             * two SET items in one statement do not see each other's work. */
+            argi = sqlqCountQ(sql, set);
+            for (a = set + 5; *a && nset < 32;) {
+                const char *eq, *vb, *ve, *q;
+                int depth = 0;
+                char quote = 0;
+                a = sqlSkipWs(a);
+                eq = strchr(a, '=');
+                if (!eq || (where && eq >= where)) break;
+                vb = sqlSkipWs(eq + 1);
+                for (q = vb; *q; q++) {
+                    if (quote) {
+                        if (*q == quote) quote = 0;
+                        continue;
                     }
-                    a = endv;
+                    if (*q == '\'') {
+                        quote = *q;
+                        continue;
+                    }
+                    if (*q == '(') {
+                        depth++;
+                        continue;
+                    }
+                    if (*q == ')') {
+                        if (depth) depth--;
+                        continue;
+                    }
+                    if (depth) continue;
+                    if (*q == ',' || (where && q >= where)) break;
                 }
-                free(cname);
-                if (*a != ',') break;
-                a++;
+                ve = q;
+                while (ve > vb && (ve[-1] == ' ' || ve[-1] == '\t')) ve--;
+                {
+                    char *expr = sqlTrimDup(vb, (size_t)(ve - vb));
+                    cname[nset] = sqlTrimDup(a, (size_t)(eq - a));
+                    value[nset] = sqlValueFallback(expr, sqlEvalValue(t, t->rows[r], expr, args, nargs, &argi));
+                    nset++;
+                    free(expr);
+                }
+                if (*q != ',') break;
+                a = q + 1;
+            }
+            for (k = 0; k < nset; k++) {
+                sqlSetCell(t, t->rows[r], cname[k], value[k]);
+                free(cname[k]);
+                free(value[k]);
             }
         }
+        sqlDbSave(d);
         return;
     }
     /* PRAGMA, CREATE INDEX and anything else this store does not keep */
@@ -14546,8 +14864,40 @@ static SqlTable *sqlSchemaTable(SqlDb *d, SqlTable *scratch) {
     }
     return scratch;
 }
+/* The select list of a statement this path answers itself: a plain list of
+ * column names (`n`, `t.n`, `n AS total`) is projected, exactly as the app
+ * asked, and an expression or a `*` leaves every column in place, which is what
+ * this path always answered. The engine handles the expression shapes. */
+static int sqlSelectList(const char *b, const char *e, char **out, int max) {
+    char *items[SQLITEM_MAX];
+    int n = sqlqSplit(b, e, items, SQLITEM_MAX, ','), i, k = 0, ok = 1;
+    for (i = 0; i < n; i++) {
+        char *t = items[i], *p = t;
+        char name[96];
+        int m = 0;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '*') ok = 0;
+        while (ok && *p && *p != ' ' && *p != '\t' && m < (int)sizeof name - 1) {
+            if (*p == '.') m = 0; /* t.name: the column's own name */
+            else if (*p == '(' || *p == '\'' || *p == '+' || *p == '|' || *p == '*') ok = 0;
+            else name[m++] = *p;
+            if (ok) p++;
+        }
+        name[m] = '\0';
+        if (ok && m > 0 && k < max) out[k++] = strdup(name);
+        free(t);
+        if (!ok) break;
+    }
+    for (; i < n; i++) free(items[i]);
+    if (!ok) {
+        while (k > 0) free(out[--k]);
+        return 0;
+    }
+    return k;
+}
 static ApakJObject *sqlQueryRows(SqlDb *d, SqlTable *t, ApakJObject *colsArr, const char *where,
-                                 ApakJObject *selArgs, const char *orderBy) {
+                                 ApakJObject *selArgs, const char *orderBy, const char *stmt,
+                                 char **selOnly, int nselOnly) {
     const char **args = NULL;
     int nargs = 0, i;
     char **only = NULL;
@@ -14576,9 +14926,13 @@ static ApakJObject *sqlQueryRows(SqlDb *d, SqlTable *t, ApakJObject *colsArr, co
                     only = NULL;
                     break;
                 }
-                only[nonly++] = (char *)n;
+                only[nonly++] = strdup(n);
             }
         }
+    } else if (selOnly && nselOnly > 0) {
+        only = (char **)calloc((size_t)nselOnly, sizeof *only);
+        for (i = 0; i < nselOnly; i++) only[i] = strdup(selOnly[i]);
+        nonly = only ? nselOnly : 0;
     }
     /* the rows this query keeps, in place, then the ordering the caller asked for */
     {
@@ -14590,7 +14944,7 @@ static ApakJObject *sqlQueryRows(SqlDb *d, SqlTable *t, ApakJObject *colsArr, co
         filtered.cols = t->cols;
         filtered.rows = (char ***)calloc((size_t)(t->nrows ? t->nrows : 1), sizeof *filtered.rows);
         for (r = 0; r < t->nrows; r++) {
-            if (!sqlWhereMatch(where, args, nargs, t, t->rows[r])) continue;
+            if (!sqlWhereRow(t, t->rows[r], where, stmt, args, nargs)) continue;
             filtered.rows[keep++] = t->rows[r];
         }
         filtered.nrows = keep;
@@ -14646,8 +15000,1461 @@ static ApakJObject *sqlQueryRows(SqlDb *d, SqlTable *t, ApakJObject *colsArr, co
         free(filtered.rows);
     }
     free(args);
+    for (i = 0; i < nonly && only; i++) free(only[i]);
     free(only);
     return out;
+}
+/* ── SELECT with JOIN, GROUP BY, DISTINCT, ORDER BY and LIMIT ──────────
+ * An app's report screen asks for far more than one table: a list with each
+ * row's owner name (a JOIN), a count per owner (GROUP BY with COUNT/SUM), a
+ * HAVING filter, DISTINCT, an ORDER BY on two columns, and a LIMIT. The store
+ * used to answer a query by filtering one table and ignoring everything else,
+ * so those statements came back with the wrong rows, in the wrong order, or
+ * with a column the parser had invented. This engine reads the whole statement
+ * the way SQLite does, over the same rows the persistence path holds, so what a
+ * second process reads back is what the first one wrote.
+ *
+ * A `?` is filled from the position it holds in the statement text: each clause
+ * starts at the count of `?` before it, so one clause's binds cannot be eaten by
+ * a row loop in another. Shapes this engine does not read (a subquery, a CASE)
+ * fall back to the single-table path, which is what ran before it existed.
+ */
+#define SQLQ_MAX_SRC 8
+#define SQLQ_MAX_ROWS 20000
+#define SQLQ_MAX_ITEMS 64
+
+typedef struct SqlQ {
+    SqlDb *d;
+    int nsrc;
+    SqlTable *t[SQLQ_MAX_SRC];
+    char alias[SQLQ_MAX_SRC][64];
+    int left[SQLQ_MAX_SRC]; /* 1 = a LEFT JOIN's right side */
+    char *on[SQLQ_MAX_SRC];
+    int onBase[SQLQ_MAX_SRC]; /* the `?` count before the ON text */
+    int base[SQLQ_MAX_SRC];   /* the slot of this source's first column */
+    int total;                /* slots in a joined row */
+    SqlTable schema;
+    int usedSchema;
+} SqlQ;
+
+typedef struct {
+    SqlQ *q;
+    const char **row;
+    const char ***group;
+    int ng;
+    const char **args;
+    int nargs;
+    int argi;
+} SqlCtx;
+
+typedef struct {
+    char *text;
+    char name[128];
+} SqlSel;
+
+typedef struct {
+    char *text;
+    int desc;
+    int nulls;      /* an explicit NULLS FIRST/LAST */
+    int nullsFirst;
+    int ordinal;    /* a 1-based select-list position, or 0 */
+} SqlOrd;
+
+typedef struct {
+    char **cell;        /* the select list's values */
+    const char **row;   /* the joined row, for a plain query */
+    const char ***grows;
+    int ngrows;
+    char **ord;         /* one key per ORDER BY item */
+} SqlOut;
+
+typedef struct {
+    const char ***v;
+    int n, cap;
+} SqlRows;
+
+typedef struct {
+    char *key;
+    const char ***rows;
+    int n, cap;
+} SqlGroup;
+
+static const char *sqlqSkip(const char *p, const char *end) {
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+    return p;
+}
+static const char *sqlqTrimEnd(const char *b, const char *e) {
+    while (e > b && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\n' || e[-1] == '\r')) e--;
+    return e;
+}
+static const char *sqlqMin(const char *a, const char *b) {
+    if (!a) return b;
+    if (!b) return a;
+    return a < b ? a : b;
+}
+static char *sqlqDup(const char *s, size_t n) {
+    char *o = (char *)malloc(n + 1);
+    if (!o) return NULL;
+    if (n) memcpy(o, s, n);
+    o[n] = '\0';
+    return o;
+}
+static int sqlqIdent(int ch) { return isalnum((unsigned char)ch) || ch == '_' || ch == '$'; }
+static int sqlqWordIs(const char *p, const char *end, const char *w) {
+    size_t n = strlen(w);
+    return (size_t)(end - p) >= n && strncasecmp(p, w, n) == 0 &&
+           ((size_t)(end - p) == n || !sqlqIdent((unsigned char)p[n]));
+}
+/* the ')' that closes the '(' just before p */
+static const char *sqlqParen(const char *p, const char *end) {
+    int depth = 1;
+    char quote = 0;
+    for (; p < end; p++) {
+        char ch = *p;
+        if (quote) {
+            if (ch == quote) quote = 0;
+            continue;
+        }
+        if (ch == '\'') { quote = ch; continue; }
+        if (ch == '(') depth++;
+        else if (ch == ')') { if (--depth == 0) return p; }
+    }
+    return end;
+}
+/* the first kw at depth 0 outside a quoted string (kws carry their own spaces) */
+static const char *sqlqFind(const char *p, const char *end, const char *kw) {
+    size_t n = strlen(kw);
+    int depth = 0;
+    char quote = 0;
+    for (; p + n <= end; p++) {
+        char ch = *p;
+        if (quote) {
+            if (ch == quote) quote = 0;
+            continue;
+        }
+        if (ch == '\'') { quote = ch; continue; }
+        if (ch == '(') { depth++; continue; }
+        if (ch == ')') { if (depth) depth--; continue; }
+        if (!depth && strncasecmp(p, kw, n) == 0) return p;
+    }
+    return NULL;
+}
+static int sqlqCountQ(const char *b, const char *e) {
+    int n = 0;
+    char quote = 0;
+    for (; b < e; b++) {
+        if (quote) {
+            if (*b == quote) quote = 0;
+            continue;
+        }
+        if (*b == '\'') quote = *b;
+        else if (*b == '?') n++;
+    }
+    return n;
+}
+/* every top-level sep splits one item: trimmed, malloc'd, in out[] */
+static int sqlqSplit(const char *p, const char *end, char **out, int max, char sep) {
+    int depth = 0, n = 0;
+    char quote = 0;
+    const char *start = p;
+    for (; p <= end; p++) {
+        char ch = p < end ? *p : sep;
+        if (p < end) {
+            if (quote) {
+                if (ch == quote) quote = 0;
+                continue;
+            }
+            if (ch == '\'') { quote = ch; continue; }
+            if (ch == '(') { depth++; continue; }
+            if (ch == ')') { if (depth) depth--; continue; }
+            if (depth || ch != sep) continue;
+        }
+        {
+            const char *b = sqlqSkip(start, p), *e = sqlqTrimEnd(b, p);
+            if (e > b && n < max) out[n++] = sqlqDup(b, (size_t)(e - b));
+        }
+        start = p + 1;
+    }
+    return n;
+}
+static int sqlqNum(const char *s) {
+    char *e = NULL;
+    if (!s || !*s) return 0;
+    (void)strtod(s, &e);
+    return e && *e == '\0';
+}
+static int sqlqCmp(const char *a, const char *b) {
+    if (sqlqNum(a) && sqlqNum(b)) {
+        double x = strtod(a, NULL), y = strtod(b, NULL);
+        return x < y ? -1 : x > y ? 1 : 0;
+    }
+    return strcmp(a, b);
+}
+static char *sqlqInt(long long v) {
+    char b[32];
+    snprintf(b, sizeof b, "%lld", v);
+    return strdup(b);
+}
+/* AVG answers a real even when it is whole (SQLite prints 5.0), the way an app
+ * that calls getDouble expects; every other sum stays an integer when it can */
+static char *sqlqDbl(double v, int asAvg) {
+    char b[64];
+    if (v == (double)(long long)v) {
+        if (asAvg) snprintf(b, sizeof b, "%.1f", v);
+        else snprintf(b, sizeof b, "%lld", (long long)v);
+    } else snprintf(b, sizeof b, "%.15g", v);
+    return strdup(b);
+}
+static int sqlqTrue(const char *v) {
+    if (!v) return 0;
+    if (sqlqNum(v)) return strtod(v, NULL) != 0;
+    return *v != '\0';
+}
+static size_t sqlqUtfLen(const char *s) {
+    size_t n = 0;
+    for (; *s; s++) if (((unsigned char)*s & 0xC0) != 0x80) n++;
+    return n;
+}
+/* case-insensitive match of a value against a LIKE pattern: % any run, _ one */
+static int sqlqLike(const char *s, const char *pat) {
+    while (*pat) {
+        if (*pat == '%') {
+            while (*pat == '%') pat++;
+            if (!*pat) return 1;
+            for (; *s; s++) if (sqlqLike(s, pat)) return 1;
+            return sqlqLike(s, pat);
+        }
+        if (*pat == '_') {
+            if (!*s) return 0;
+            s++;
+            pat++;
+            continue;
+        }
+        if (tolower((unsigned char)*s) != tolower((unsigned char)*pat)) return 0;
+        if (!*s) return 0;
+        s++;
+        pat++;
+    }
+    return *s == '\0';
+}
+static int sqlqColumn(SqlQ *q, const char *qual, const char *name) {
+    int s;
+    for (s = 0; s < q->nsrc; s++) {
+        int c;
+        if (qual && strcasecmp(qual, q->alias[s]) != 0 && strcasecmp(qual, q->t[s]->name) != 0) continue;
+        c = sqlColIndex(q->t[s], name);
+        if (c >= 0) return q->base[s] + c;
+    }
+    return -1;
+}
+static int sqlqReadIdent(const char **pp, const char *end, char *out, size_t cap) {
+    const char *p = sqlqSkip(*pp, end);
+    size_t n = 0;
+    if (p < end && (*p == '"' || *p == '`' || *p == '[')) {
+        char qc = *p == '[' ? ']' : *p;
+        p++;
+        while (p < end && *p != qc) {
+            if (n + 1 < cap) out[n++] = *p;
+            p++;
+        }
+        if (p < end) p++;
+    } else {
+        while (p < end && sqlqIdent((unsigned char)*p)) {
+            if (n + 1 < cap) out[n++] = *p;
+            p++;
+        }
+    }
+    out[n] = '\0';
+    *pp = p;
+    return (int)n;
+}
+
+static char *sqlqEval(SqlCtx *c, const char *p, const char *end);
+static int sqlqCond(SqlCtx *c, const char *p, const char *end);
+static char *sqlqFunc(SqlCtx *c, const char *name, const char *a, const char *ae);
+
+static char *sqlqAtom(SqlCtx *c, const char **pp, const char *end) {
+    const char *p = sqlqSkip(*pp, end);
+    if (p >= end) {
+        *pp = p;
+        return NULL;
+    }
+    if (*p == '(') {
+        const char *close = sqlqParen(p + 1, end);
+        char *v = sqlqEval(c, p + 1, close);
+        *pp = close < end ? close + 1 : end;
+        return v;
+    }
+    if (*p == '\'') {
+        char *out = (char *)malloc((size_t)(end - p) + 1);
+        size_t n = 0;
+        const char *q = p + 1;
+        if (!out) {
+            *pp = end;
+            return NULL;
+        }
+        while (q < end) {
+            if (*q == '\'') {
+                if (q + 1 < end && q[1] == '\'') {
+                    out[n++] = '\'';
+                    q += 2;
+                    continue;
+                }
+                q++;
+                break;
+            }
+            out[n++] = *q++;
+        }
+        out[n] = '\0';
+        *pp = q;
+        return out;
+    }
+    if (*p == '?') {
+        *pp = p + 1;
+        if (c->args && c->argi < c->nargs) {
+            const char *a = c->args[c->argi++];
+            return a ? strdup(a) : NULL;
+        }
+        return NULL;
+    }
+    if (isdigit((unsigned char)*p) || (*p == '-' && p + 1 < end && isdigit((unsigned char)p[1])) ||
+        (*p == '.' && p + 1 < end && isdigit((unsigned char)p[1]))) {
+        const char *q = p;
+        char *v;
+        if (*q == '-') q++;
+        while (q < end && (isdigit((unsigned char)*q) || *q == '.')) q++;
+        if (q < end && (*q == 'e' || *q == 'E')) {
+            q++;
+            if (q < end && (*q == '+' || *q == '-')) q++;
+            while (q < end && isdigit((unsigned char)*q)) q++;
+        }
+        v = sqlqDup(p, (size_t)(q - p));
+        *pp = q;
+        return v;
+    }
+    {
+        char name[160];
+        char *dot;
+        const char *t;
+        if (sqlqReadIdent(&p, end, name, sizeof name) == 0) {
+            *pp = p + 1;
+            return NULL;
+        }
+        t = sqlqSkip(p, end);
+        if (t < end && *t == '(') {
+            const char *close = sqlqParen(t + 1, end);
+            char *v = sqlqFunc(c, name, t + 1, close);
+            *pp = close < end ? close + 1 : end;
+            return v;
+        }
+        if (t < end && *t == '.') {
+            /* a qualified column: the table or alias, then the column */
+            char qual[160];
+            char col[160];
+            size_t l = strlen(name);
+            memcpy(qual, name, l + 1);
+            p = t + 1;
+            if (sqlqReadIdent(&p, end, col, sizeof col) > 0) {
+                int slot = sqlqColumn(c->q, qual, col);
+                *pp = p;
+                if (slot < 0 || !c->row) return NULL;
+                return c->row[slot] ? strdup(c->row[slot]) : NULL;
+            }
+            *pp = p;
+            return NULL;
+        }
+        *pp = p;
+        if (strcasecmp(name, "NULL") == 0) return NULL;
+        if (strcasecmp(name, "TRUE") == 0) return strdup("1");
+        if (strcasecmp(name, "FALSE") == 0) return strdup("0");
+        dot = strchr(name, '.');
+        if (dot) {
+            *dot = '\0';
+            {
+                int slot = sqlqColumn(c->q, name, dot + 1);
+                if (slot < 0 || !c->row) return NULL;
+                return c->row[slot] ? strdup(c->row[slot]) : NULL;
+            }
+        }
+        {
+            int slot = sqlqColumn(c->q, NULL, name);
+            if (slot < 0 || !c->row) return NULL;
+            return c->row[slot] ? strdup(c->row[slot]) : NULL;
+        }
+    }
+}
+static char *sqlqMul(SqlCtx *c, const char **pp, const char *end) {
+    char *v = sqlqAtom(c, pp, end);
+    for (;;) {
+        const char *p = sqlqSkip(*pp, end);
+        char op;
+        char *r;
+        if (p >= end || (*p != '*' && *p != '/' && *p != '%')) break;
+        op = *p;
+        *pp = p + 1;
+        r = sqlqAtom(c, pp, end);
+        if (v && r) {
+            double x = strtod(v, NULL), y = strtod(r, NULL), z = x;
+            if (op == '*') z = x * y;
+            else if (y != 0) z = op == '/' ? x / y : (double)((long long)x % (long long)y);
+            else z = 0;
+            free(v);
+            free(r);
+            v = sqlqDbl(z, 0);
+        } else {
+            free(v);
+            free(r);
+            v = NULL;
+        }
+    }
+    return v;
+}
+static char *sqlqEval(SqlCtx *c, const char *p, const char *end) {
+    const char *q = p;
+    char *v = sqlqMul(c, &q, end);
+    for (;;) {
+        const char *t = sqlqSkip(q, end);
+        char op;
+        char *r;
+        if (t >= end || (*t != '+' && *t != '-')) break;
+        op = *t;
+        q = t + 1;
+        r = sqlqMul(c, &q, end);
+        if (v && r) {
+            double x = strtod(v, NULL), y = strtod(r, NULL);
+            free(v);
+            free(r);
+            v = sqlqDbl(op == '+' ? x + y : x - y, 0);
+        } else {
+            free(v);
+            free(r);
+            v = NULL;
+        }
+    }
+    return v;
+}
+/* the comparison in a condition: its operator at depth 0, outside a string */
+static const char *sqlqFindOp(const char *p, const char *end, int *kind) {
+    int depth = 0;
+    char quote = 0;
+    for (; p < end; p++) {
+        char ch = *p;
+        if (quote) {
+            if (ch == quote) quote = 0;
+            continue;
+        }
+        if (ch == '\'') { quote = ch; continue; }
+        if (ch == '(') { depth++; continue; }
+        if (ch == ')') { if (depth) depth--; continue; }
+        if (depth) continue;
+        if (ch == '=') { *kind = 1; return p; }
+        if (ch == '!' && p + 1 < end && p[1] == '=') { *kind = 2; return p; }
+        if (ch == '<' || ch == '>') {
+            if (p + 1 < end && p[1] == '=') { *kind = ch == '<' ? 4 : 6; return p; }
+            if (ch == '<' && p + 1 < end && p[1] == '>') { *kind = 2; return p; }
+            *kind = ch == '<' ? 3 : 5;
+            return p;
+        }
+        if (sqlqWordIs(p, end, "IS")) { *kind = 10; return p; }
+        if (sqlqWordIs(p, end, "LIKE")) { *kind = 11; return p; }
+        if (sqlqWordIs(p, end, "IN")) { *kind = 12; return p; }
+        if (sqlqWordIs(p, end, "BETWEEN")) { *kind = 13; return p; }
+        if (sqlqWordIs(p, end, "NOT")) {
+            const char *t = sqlqSkip(p + 3, end);
+            if (sqlqWordIs(t, end, "LIKE")) { *kind = 21; return p; }
+            if (sqlqWordIs(t, end, "IN")) { *kind = 22; return p; }
+            if (sqlqWordIs(t, end, "BETWEEN")) { *kind = 23; return p; }
+        }
+    }
+    return NULL;
+}
+static int sqlqCondOr(SqlCtx *c, const char *p, const char *end);
+static int sqlqCondAnd(SqlCtx *c, const char *p, const char *end) {
+    for (;;) {
+        const char *hit = sqlqFind(p, end, " AND ");
+        if (!hit) return sqlqCond(c, p, end);
+        if (!sqlqCond(c, p, hit)) return 0;
+        p = hit + 5;
+    }
+}
+static int sqlqCondOr(SqlCtx *c, const char *p, const char *end) {
+    for (;;) {
+        const char *hit = sqlqFind(p, end, " OR ");
+        if (!hit) return sqlqCondAnd(c, p, end);
+        if (sqlqCondAnd(c, p, hit)) return 1;
+        p = hit + 4;
+    }
+}
+static int sqlqCond(SqlCtx *c, const char *p, const char *end) {
+    const char *b = sqlqSkip(p, end), *e = sqlqTrimEnd(b, end);
+    const char *op;
+    int kind = 0;
+    char *left;
+    if (e <= b) return 0;
+    if (sqlqWordIs(b, e, "NOT")) return !sqlqCond(c, b + 3, e);
+    if (*b == '(') {
+        const char *close = sqlqParen(b + 1, e);
+        if (close == e - 1) return sqlqCondOr(c, b + 1, e - 1);
+    }
+    op = sqlqFindOp(b, e, &kind);
+    if (!op) return sqlqTrue(sqlqEval(c, b, e));
+    left = sqlqEval(c, b, sqlqTrimEnd(b, op));
+    if (kind == 10) {
+        const char *t = sqlqSkip(op + 2, e);
+        int neg = 0;
+        if (sqlqWordIs(t, e, "NOT")) {
+            neg = 1;
+            t = sqlqSkip(t + 3, e);
+        }
+        if (sqlqWordIs(t, e, "NULL")) {
+            int isnull = (left == NULL);
+            free(left);
+            return neg ? !isnull : isnull;
+        }
+        {
+            char *right = sqlqEval(c, op + 2, e);
+            int eq = (!left && !right) || (left && right && sqlqCmp(left, right) == 0);
+            free(left);
+            free(right);
+            return neg ? !eq : eq;
+        }
+    }
+    if (kind == 13 || kind == 23) {
+        const char *bb = sqlqSkip(op + (kind == 13 ? 7 : 11), e);
+        const char *andp = sqlqFind(bb, e, " AND ");
+        char *lo = andp ? sqlqEval(c, bb, andp) : NULL;
+        char *hi = andp ? sqlqEval(c, andp + 5, e) : NULL;
+        int within = left && lo && hi && sqlqCmp(left, lo) >= 0 && sqlqCmp(left, hi) <= 0;
+        free(left);
+        free(lo);
+        free(hi);
+        return kind == 23 ? !within : within;
+    }
+    if (kind == 12 || kind == 22) {
+        const char *t = sqlqSkip(kind == 12 ? op + 2 : op + 6, e);
+        int found = 0;
+        if (t < e && *t == '(') {
+            const char *close = sqlqParen(t + 1, e);
+            char *items[SQLQ_MAX_ITEMS];
+            int n = sqlqSplit(t + 1, close, items, SQLQ_MAX_ITEMS, ',');
+            int i;
+            for (i = 0; i < n; i++) {
+                char *v = sqlqEval(c, items[i], items[i] + strlen(items[i]));
+                if (left && v && sqlqCmp(left, v) == 0) found = 1;
+                free(v);
+                free(items[i]);
+            }
+        }
+        free(left);
+        return kind == 22 ? !found : found;
+    }
+    {
+        char *right;
+        const char *rb = sqlqSkip(op + (kind == 1 ? 1 : kind == 11 ? 4 : kind <= 6 ? 2 : 2), e);
+        if (kind == 1 && op + 1 < e && op[1] == '=') rb = sqlqSkip(op + 2, e);
+        right = sqlqEval(c, rb, e);
+        if (kind == 11 || kind == 21) {
+            const char *pb = sqlqSkip(op + (kind == 11 ? 4 : 8), e);
+            char *pat = sqlqEval(c, pb, e);
+            int m = left && pat && sqlqLike(left, pat);
+            free(left);
+            free(right);
+            free(pat);
+            return kind == 21 ? !m : m;
+        }
+        {
+            int res = 0;
+            if (left && right) {
+                int cv = sqlqCmp(left, right);
+                if (kind == 1) res = cv == 0;
+                else if (kind == 2) res = cv != 0;
+                else if (kind == 3) res = cv < 0;
+                else if (kind == 4) res = cv <= 0;
+                else if (kind == 5) res = cv > 0;
+                else res = cv >= 0;
+            }
+            free(left);
+            free(right);
+            return res;
+        }
+    }
+}
+/* SUM/AVG/MIN/MAX over a group; COUNT(*) counts rows, COUNT(x) skips NULL */
+static char *sqlqAgg(SqlCtx *c, const char *fn, const char *a, const char *ae) {
+    const char *b = sqlqSkip(a, ae), *e = sqlqTrimEnd(b, ae);
+    int nrows = c->group ? c->ng : (c->row ? 1 : 0);
+    int distinct = 0;
+    if (e > b && *b == '*' && e - b == 1) {
+        if (strcasecmp(fn, "COUNT") == 0) return sqlqInt((long long)nrows);
+        return NULL;
+    }
+    if (e - b > 9 && strncasecmp(b, "DISTINCT ", 9) == 0) {
+        distinct = 1;
+        b = sqlqSkip(b + 9, e);
+    }
+    if (strcasecmp(fn, "COUNT") == 0) {
+        int n = 0, r;
+        char **seen = NULL;
+        int nseen = 0, i;
+        for (r = 0; r < nrows; r++) {
+            SqlCtx sub = *c;
+            char *v;
+            int dup = 0;
+            sub.row = c->group ? c->group[r] : c->row;
+            sub.group = NULL;
+            v = sqlqEval(&sub, b, e);
+            if (!v) continue;
+            if (distinct) {
+                for (i = 0; i < nseen; i++)
+                    if (strcmp(seen[i], v) == 0) { dup = 1; break; }
+                if (dup) { free(v); continue; }
+                {
+                    char **nv = (char **)realloc(seen, (size_t)(nseen + 1) * sizeof *nv);
+                    if (!nv) { free(v); break; }
+                    seen = nv;
+                    seen[nseen++] = v;
+                }
+            } else free(v);
+            n++;
+        }
+        for (i = 0; i < nseen; i++) free(seen[i]);
+        free(seen);
+        return sqlqInt((long long)n);
+    }
+    {
+        double sum = 0;
+        int cnt = 0, ints = 1, r;
+        char *best = NULL;
+        for (r = 0; r < nrows; r++) {
+            SqlCtx sub = *c;
+            char *v;
+            sub.row = c->group ? c->group[r] : c->row;
+            sub.group = NULL;
+            v = sqlqEval(&sub, b, e);
+            if (!v) continue;
+            if (!sqlqNum(v) || strpbrk(v, ".eE")) ints = 0;
+            sum += strtod(v, NULL);
+            cnt++;
+            if (strcasecmp(fn, "MIN") == 0) {
+                if (!best || sqlqCmp(v, best) < 0) { free(best); best = strdup(v); }
+            } else if (strcasecmp(fn, "MAX") == 0) {
+                if (!best || sqlqCmp(v, best) > 0) { free(best); best = strdup(v); }
+            }
+            free(v);
+        }
+        if (strcasecmp(fn, "MIN") == 0 || strcasecmp(fn, "MAX") == 0) return best;
+        free(best);
+        if (!cnt) return NULL;
+        if (strcasecmp(fn, "AVG") == 0) return sqlqDbl(sum / (double)cnt, 1);
+        if (strcasecmp(fn, "TOTAL") == 0) return sqlqDbl(sum, 0);
+        if (ints) return sqlqInt((long long)sum);
+        return sqlqDbl(sum, 0);
+    }
+}
+static char *sqlqFunc(SqlCtx *c, const char *fn, const char *a, const char *ae) {
+    char *items[SQLQ_MAX_ITEMS];
+    const char *b;
+    const char *e;
+    int n, i;
+    char *v = NULL, *v0;
+    if (strcasecmp(fn, "COUNT") == 0 || strcasecmp(fn, "SUM") == 0 || strcasecmp(fn, "AVG") == 0 ||
+        strcasecmp(fn, "MIN") == 0 || strcasecmp(fn, "MAX") == 0 || strcasecmp(fn, "TOTAL") == 0)
+        return sqlqAgg(c, fn, a, ae);
+    b = sqlqSkip(a, ae);
+    e = sqlqTrimEnd(b, ae);
+    n = sqlqSplit(b, e, items, SQLQ_MAX_ITEMS, ',');
+    v0 = n > 0 ? sqlqEval(c, items[0], items[0] + strlen(items[0])) : NULL;
+    if (strcasecmp(fn, "COALESCE") == 0 || strcasecmp(fn, "IFNULL") == 0) {
+        if (v0) v = v0;
+        else
+            for (i = 1; i < n && !v; i++) v = sqlqEval(c, items[i], items[i] + strlen(items[i]));
+    } else if (strcasecmp(fn, "LENGTH") == 0) {
+        v = sqlqInt(v0 ? (long long)sqlqUtfLen(v0) : 0);
+    } else if (strcasecmp(fn, "UPPER") == 0 || strcasecmp(fn, "LOWER") == 0) {
+        size_t k;
+        int up = strcasecmp(fn, "UPPER") == 0;
+        if (v0)
+            for (k = 0; v0[k]; k++) v0[k] = (char)(up ? toupper((unsigned char)v0[k]) : tolower((unsigned char)v0[k]));
+        v = v0;
+        v0 = NULL;
+    } else if (strcasecmp(fn, "ABS") == 0) {
+        v = v0 ? sqlqDbl(fabs(strtod(v0, NULL)), 0) : NULL;
+    } else if (strcasecmp(fn, "ROUND") == 0) {
+        char b2[64];
+        char *v1 = n > 1 ? sqlqEval(c, items[1], items[1] + strlen(items[1])) : NULL;
+        int dp = v1 ? atoi(v1) : 0;
+        if (dp < 0) dp = 0;
+        if (dp > 15) dp = 15;
+        snprintf(b2, sizeof b2, "%.*f", dp, v0 ? strtod(v0, NULL) : 0.0);
+        if (v0) v = strdup(b2);
+        free(v1);
+    } else if (strcasecmp(fn, "TRIM") == 0) {
+        if (v0) {
+            char *s2 = v0;
+            char *t2;
+            while (*s2 == ' ' || *s2 == '\t' || *s2 == '\n' || *s2 == '\r') s2++;
+            t2 = s2 + strlen(s2);
+            while (t2 > s2 && (t2[-1] == ' ' || t2[-1] == '\t' || t2[-1] == '\n' || t2[-1] == '\r')) t2--;
+            *t2 = '\0';
+            v = strdup(s2);
+        }
+    } else {
+        v = v0; /* a function this engine does not know: its first argument */
+        v0 = NULL;
+    }
+    free(v0);
+    for (i = 0; i < n; i++) free(items[i]);
+    return v;
+}
+static int sqlqHasAgg(const char *p, const char *end) {
+    for (; p < end; p++) {
+        int hit = sqlqWordIs(p, end, "COUNT") || sqlqWordIs(p, end, "SUM") || sqlqWordIs(p, end, "AVG") ||
+                  sqlqWordIs(p, end, "MIN") || sqlqWordIs(p, end, "MAX") || sqlqWordIs(p, end, "TOTAL");
+        if (hit) {
+            const char *t = sqlqSkip(p + 1, end);
+            while (t < end && sqlqIdent((unsigned char)*t)) t++;
+            t = sqlqSkip(t, end);
+            if (t < end && *t == '(') return 1;
+        }
+    }
+    return 0;
+}
+static int sqlqRowsAdd(SqlRows *rs, const char **row) {
+    if (rs->n == rs->cap) {
+        int cap = rs->cap ? rs->cap * 2 : 16;
+        const char ***nv = (const char ***)realloc(rs->v, (size_t)cap * sizeof *nv);
+        if (!nv) return 0;
+        rs->v = nv;
+        rs->cap = cap;
+    }
+    rs->v[rs->n++] = row;
+    return 1;
+}
+/* the next top-level JOIN keyword or comma after an ON condition */
+static const char *sqlqJoinEnd(const char *p, const char *end) {
+    int depth = 0;
+    char quote = 0;
+    const char *q;
+    for (q = p; q < end; q++) {
+        char ch = *q;
+        if (quote) {
+            if (ch == quote) quote = 0;
+            continue;
+        }
+        if (ch == '\'') { quote = ch; continue; }
+        if (ch == '(') { depth++; continue; }
+        if (ch == ')') { if (depth) depth--; continue; }
+        if (depth) continue;
+        if (ch == ',' || sqlqWordIs(q, end, "JOIN") || sqlqWordIs(q, end, "INNER") ||
+            sqlqWordIs(q, end, "LEFT") || sqlqWordIs(q, end, "CROSS"))
+            return q;
+    }
+    return end;
+}
+static int sqlqFrom(SqlQ *q, const char *p, const char *end, const char *sqlStart) {
+    while (p < end) {
+        char name[128], alias[64];
+        int isLeft = 0, s;
+        const char *onPos = NULL;
+        p = sqlqSkip(p, end);
+        if (p >= end) break;
+        if (*p == ',') {
+            p = sqlqSkip(p + 1, end);
+            continue;
+        }
+        if (sqlqWordIs(p, end, "INNER")) p = sqlqSkip(p + 5, end);
+        else if (sqlqWordIs(p, end, "CROSS")) p = sqlqSkip(p + 5, end);
+        else if (sqlqWordIs(p, end, "LEFT")) {
+            isLeft = 1;
+            p = sqlqSkip(p + 4, end);
+            if (sqlqWordIs(p, end, "OUTER")) p = sqlqSkip(p + 5, end);
+        }
+        if (sqlqWordIs(p, end, "JOIN")) p = sqlqSkip(p + 4, end);
+        {
+            size_t n = 0;
+            while (p < end && (sqlqIdent((unsigned char)*p) || *p == '.')) {
+                if (*p == '.') { n = 0; p++; continue; }
+                if (n + 1 < sizeof name) name[n++] = *p;
+                p++;
+            }
+            name[n] = '\0';
+            if (!n) return 0;
+        }
+        alias[0] = '\0';
+        p = sqlqSkip(p, end);
+        if (sqlqWordIs(p, end, "AS")) {
+            p = sqlqSkip(p + 2, end);
+            sqlqReadIdent(&p, end, alias, sizeof alias);
+        } else if (p < end && (sqlqIdent((unsigned char)*p) || *p == '"' || *p == '`')) {
+            sqlqReadIdent(&p, end, alias, sizeof alias);
+        }
+        if (q->nsrc >= SQLQ_MAX_SRC) return 0;
+        {
+            SqlTable *t;
+            if (strcasecmp(name, "sqlite_master") == 0 || strcasecmp(name, "sqlite_schema") == 0) {
+                if (q->usedSchema && strcasecmp(name, "sqlite_master") != 0) return 0;
+                if (!q->usedSchema) {
+                    t = sqlSchemaTable(q->d, &q->schema);
+                    q->usedSchema = 1;
+                } else t = &q->schema;
+            } else t = sqlTableFind(q->d, name, 0);
+            if (!t) return 0;
+            s = q->nsrc;
+            q->t[s] = t;
+            snprintf(q->alias[s], sizeof q->alias[s], "%.63s", alias[0] ? alias : name);
+            q->left[s] = s == 0 ? 0 : isLeft;
+            q->base[s] = s == 0 ? 0 : q->base[s - 1] + q->t[s - 1]->ncols;
+            q->total = q->base[s] + t->ncols;
+            q->nsrc++;
+        }
+        p = sqlqSkip(p, end);
+        if (sqlqWordIs(p, end, "ON")) {
+            const char *cb = sqlqSkip(p + 2, end);
+            const char *ce = sqlqJoinEnd(cb, end);
+            if (q->nsrc > 1) {
+                q->on[q->nsrc - 1] = sqlqDup(cb, (size_t)(ce - cb));
+                q->onBase[q->nsrc - 1] = sqlqCountQ(sqlStart, cb);
+            }
+            onPos = ce;
+            p = onPos;
+        }
+    }
+    return q->nsrc > 0;
+}
+/* every joined row: the first source's rows crossed with the others under ON,
+ * a LEFT JOIN keeping the left row with NULLs when nothing matches */
+static int sqlqJoin(SqlQ *q, SqlRows *out, const char **args, int nargs) {
+    SqlRows cur;
+    int s;
+    memset(&cur, 0, sizeof cur);
+    memset(out, 0, sizeof *out);
+    {
+        SqlTable *t = q->t[0];
+        int r, c;
+        for (r = 0; r < t->nrows && cur.n < SQLQ_MAX_ROWS; r++) {
+            const char **row = (const char **)calloc((size_t)q->total, sizeof *row);
+            if (!row) return 0;
+            for (c = 0; c < t->ncols; c++) row[q->base[0] + c] = t->rows[r][c];
+            if (!sqlqRowsAdd(&cur, row)) { free(row); return 0; }
+        }
+    }
+    for (s = 1; s < q->nsrc; s++) {
+        SqlTable *t = q->t[s];
+        SqlRows next;
+        int i;
+        memset(&next, 0, sizeof next);
+        for (i = 0; i < cur.n; i++) {
+            int r, matched = 0;
+            for (r = 0; r < t->nrows && next.n < SQLQ_MAX_ROWS; r++) {
+                const char **row = (const char **)calloc((size_t)q->total, sizeof *row);
+                SqlCtx ctx;
+                int c, keep;
+                if (!row) break;
+                memcpy(row, cur.v[i], (size_t)q->total * sizeof *row);
+                for (c = 0; c < t->ncols; c++) row[q->base[s] + c] = t->rows[r][c];
+                memset(&ctx, 0, sizeof ctx);
+                ctx.q = q;
+                ctx.row = row;
+                ctx.args = args;
+                ctx.nargs = nargs;
+                ctx.argi = q->onBase[s];
+                keep = q->on[s] ? sqlqCondOr(&ctx, q->on[s], q->on[s] + strlen(q->on[s])) : 1;
+                if (keep) {
+                    matched = 1;
+                    if (!sqlqRowsAdd(&next, row)) free(row);
+                } else free(row);
+            }
+            if (!matched && q->left[s]) {
+                const char **row = (const char **)calloc((size_t)q->total, sizeof *row);
+                if (!row) break;
+                memcpy(row, cur.v[i], (size_t)q->total * sizeof *row);
+                if (!sqlqRowsAdd(&next, row)) free(row);
+            }
+        }
+        {
+            int k;
+            for (k = 0; k < cur.n; k++) free(cur.v[k]);
+            free(cur.v);
+        }
+        cur = next;
+    }
+    *out = cur;
+    return 1;
+}
+static void sqlqItemName(const char *t, char *out, size_t cap) {
+    size_t l = strlen(t);
+    const char *dot = NULL, *p;
+    int simple = l > 0;
+    for (p = t; *p; p++) {
+        if (*p == '(' || *p == '\'' || *p == ' ') { simple = 0; break; }
+        if (*p == '.') dot = p;
+    }
+    if (simple && dot && dot[1]) t = dot + 1;
+    snprintf(out, cap, "%s", t);
+}
+static int sqlqSelect(SqlQ *q, const char *b, const char *e, SqlSel *sel, int max, int *nsel) {
+    char *items[SQLQ_MAX_ITEMS];
+    int n = sqlqSplit(b, e, items, SQLQ_MAX_ITEMS, ','), i, k = 0;
+    for (i = 0; i < n; i++) {
+        char *t = items[i];
+        size_t len = strlen(t);
+        if (strcmp(t, "*") == 0 || (len > 1 && t[len - 1] == '*' && t[len - 2] == '.')) {
+            const char *only = NULL;
+            int s, c;
+            if (len > 1) {
+                t[len - 2] = '\0';
+                only = t;
+            }
+            for (s = 0; s < q->nsrc; s++) {
+                if (only && strcasecmp(only, q->alias[s]) != 0 && strcasecmp(only, q->t[s]->name) != 0) continue;
+                for (c = 0; c < q->t[s]->ncols && k < max; c++) {
+                    char full[192];
+                    snprintf(full, sizeof full, "%s.%s", q->alias[s], q->t[s]->cols[c]);
+                    sel[k].text = strdup(full);
+                    snprintf(sel[k].name, sizeof sel[k].name, "%s", q->t[s]->cols[c]);
+                    k++;
+                }
+            }
+            free(t);
+            continue;
+        }
+        {
+            char name[128];
+            const char *tp = t, *te = t + len;
+            const char *as = sqlqFind(tp, te, " AS ");
+            name[0] = '\0';
+            if (as) {
+                const char *nm = sqlqSkip(as + 4, te);
+                size_t l = (size_t)(sqlqTrimEnd(nm, te) - nm);
+                if (l >= sizeof name) l = sizeof name - 1;
+                memcpy(name, nm, l);
+                name[l] = '\0';
+                t[as - tp] = '\0';
+            }
+            {
+                const char *tb = sqlqSkip(t, t + strlen(t)), *tx = sqlqTrimEnd(tb, t + strlen(t));
+                if (!name[0]) sqlqItemName(tb, name, sizeof name);
+                if (k < max) {
+                    sel[k].text = sqlqDup(tb, (size_t)(tx - tb));
+                    snprintf(sel[k].name, sizeof sel[k].name, "%s", name);
+                    k++;
+                }
+            }
+        }
+        free(t);
+    }
+    *nsel = k;
+    return k > 0;
+}
+static void sqlqOrdParse(SqlOrd *o) {
+    char *t = o->text;
+    size_t n = strlen(t);
+    for (;;) {
+        if (n > 12 && strcasecmp(t + n - 12, " NULLS FIRST") == 0) {
+            o->nulls = 1; o->nullsFirst = 1; t[n - 12] = '\0'; n -= 12; continue;
+        }
+        if (n > 11 && strcasecmp(t + n - 11, " NULLS LAST") == 0) {
+            o->nulls = 1; o->nullsFirst = 0; t[n - 11] = '\0'; n -= 11; continue;
+        }
+        if (n > 5 && strcasecmp(t + n - 5, " DESC") == 0) {
+            o->desc = 1; t[n - 5] = '\0'; n -= 5; continue;
+        }
+        if (n > 4 && strcasecmp(t + n - 4, " ASC") == 0) {
+            t[n - 4] = '\0'; n -= 4; continue;
+        }
+        break;
+    }
+    while (n && (t[n - 1] == ' ' || t[n - 1] == '\t')) t[--n] = '\0';
+    if (n) {
+        size_t i;
+        int digits = 1;
+        for (i = 0; i < n; i++)
+            if (!isdigit((unsigned char)t[i])) { digits = 0; break; }
+        if (digits) o->ordinal = atoi(t);
+    }
+}
+static char *sqlqKey(SqlCtx *c, char **exprs, int n) {
+    size_t cap = 64, len = 0;
+    char *k = (char *)malloc(cap);
+    int i;
+    if (!k) return NULL;
+    k[0] = '\0';
+    for (i = 0; i < n; i++) {
+        char *v = sqlqEval(c, exprs[i], exprs[i] + strlen(exprs[i]));
+        char piece[32];
+        int pl = snprintf(piece, sizeof piece, "%d:", v ? (int)strlen(v) : -1);
+        size_t need = (size_t)pl + (v ? strlen(v) : 0) + 2;
+        if (len + need > cap) {
+            char *nk;
+            while (len + need > cap) cap *= 2;
+            nk = (char *)realloc(k, cap);
+            if (!nk) { free(v); free(k); return NULL; }
+            k = nk;
+        }
+        memcpy(k + len, piece, (size_t)pl);
+        len += (size_t)pl;
+        if (v) { memcpy(k + len, v, strlen(v)); len += strlen(v); }
+        k[len++] = '|';
+        k[len] = '\0';
+        free(v);
+    }
+    return k;
+}
+static int sqlqSameRow(char **a, char **b, int n) {
+    int i;
+    for (i = 0; i < n; i++) {
+        if (!a[i] && !b[i]) continue;
+        if (!a[i] || !b[i]) return 0;
+        if (strcmp(a[i], b[i]) != 0) return 0;
+    }
+    return 1;
+}
+static ApakJObject *sqlqCursor(int ncols, const char **names, int nrows, char ***rows) {
+    ApakJObject *o = apak_jniNewInstance("android/database/sqlite/SQLiteCursor");
+    SqlCur *cur;
+    int r, i;
+    if (!o) return NULL;
+    cur = curOf(o, 1);
+    if (!cur) return o;
+    cur->ncols = ncols;
+    cur->cols = (char **)calloc((size_t)(ncols ? ncols : 1), sizeof *cur->cols);
+    for (i = 0; i < ncols; i++) cur->cols[i] = strdup(names[i] ? names[i] : "");
+    cur->nrows = nrows;
+    cur->rows = (char ***)calloc((size_t)(nrows ? nrows : 1), sizeof *cur->rows);
+    for (r = 0; r < nrows; r++) {
+        cur->rows[r] = (char **)calloc((size_t)(ncols ? ncols : 1), sizeof *cur->rows[r]);
+        for (i = 0; i < ncols; i++) cur->rows[r][i] = rows[r][i] ? strdup(rows[r][i]) : NULL;
+    }
+    cur->row = -1;
+    return o;
+}
+/* NULL is smaller than every value, so ASC puts it first and DESC last unless
+ * the statement says NULLS FIRST/LAST */
+static int sqlqOutCmp(SqlOut *a, SqlOut *b, SqlOrd *ord, int nord) {
+    int i;
+    for (i = 0; i < nord; i++) {
+        const char *x = a->ord ? a->ord[i] : NULL;
+        const char *y = b->ord ? b->ord[i] : NULL;
+        int c;
+        if (!x && !y) continue;
+        if (!x || !y) {
+            int nullFirst = ord[i].nulls ? ord[i].nullsFirst : !ord[i].desc;
+            c = !x ? -1 : 1;
+            return nullFirst ? c : -c;
+        }
+        c = sqlqCmp(x, y);
+        if (ord[i].desc) c = -c;
+        if (c) return c;
+    }
+    return 0;
+}
+static ApakJObject *sqlqRun(SqlDb *d, const char *sql, ApakJObject *selArgs, int *handled) {
+    const char *e = sql + strlen(sql);
+    const char *p = sqlqSkip(sql, e);
+    const char *cFrom, *cWhere, *cGroup, *cHaving, *cOrder, *cLimit;
+    const char *selB, *selE, *fromB, *fromE, *whereB = NULL, *whereE = NULL;
+    const char *groupB = NULL, *groupE = NULL, *havingB = NULL, *havingE = NULL;
+    const char *orderB = NULL, *orderE = NULL, *limitB = NULL;
+    const char **args = NULL;
+    int nargs = 0, i;
+    int distinct = 0;
+    SqlQ q;
+    SqlSel sel[SQLQ_MAX_ITEMS];
+    int nsel = 0;
+    SqlOrd ord[SQLQ_MAX_ITEMS];
+    int nord = 0;
+    char *gkeys[SQLQ_MAX_ITEMS];
+    int nkeys = 0;
+    SqlRows rows;
+    SqlOut *outs = NULL;
+    int nout = 0, skip = 0, take = 0;
+    ApakJObject *cur = NULL;
+    *handled = 0;
+    if (!sqlqWordIs(p, e, "SELECT")) return NULL;
+    p = sqlqSkip(p + 6, e);
+    if (sqlqWordIs(p, e, "DISTINCT")) {
+        distinct = 1;
+        p = sqlqSkip(p + 8, e);
+    }
+    cFrom = sqlqFind(p, e, " FROM ");
+    if (!cFrom) return NULL;
+    selB = p;
+    selE = sqlqTrimEnd(p, cFrom);
+    cWhere = sqlqFind(cFrom, e, " WHERE ");
+    cGroup = sqlqFind(cFrom, e, " GROUP BY ");
+    cHaving = sqlqFind(cFrom, e, " HAVING ");
+    cOrder = sqlqFind(cFrom, e, " ORDER BY ");
+    cLimit = sqlqFind(cFrom, e, " LIMIT ");
+    fromB = sqlqSkip(cFrom + 6, e);
+    fromE = sqlqTrimEnd(fromB, sqlqMin(sqlqMin(cWhere, cGroup), sqlqMin(sqlqMin(cHaving, cOrder), cLimit)) ?
+                                 sqlqMin(sqlqMin(cWhere, cGroup), sqlqMin(sqlqMin(cHaving, cOrder), cLimit))
+                                                         : e);
+    if (cWhere) {
+        whereB = sqlqSkip(cWhere + 7, e);
+        whereE = sqlqTrimEnd(whereB, sqlqMin(sqlqMin(cGroup, cHaving), sqlqMin(cOrder, cLimit)) ?
+                                         sqlqMin(sqlqMin(cGroup, cHaving), sqlqMin(cOrder, cLimit))
+                                 : e);
+    }
+    if (cGroup) {
+        groupB = sqlqSkip(cGroup + 10, e);
+        groupE = sqlqTrimEnd(groupB, sqlqMin(sqlqMin(cHaving, cOrder), cLimit) ? sqlqMin(sqlqMin(cHaving, cOrder), cLimit) : e);
+    }
+    if (cHaving) {
+        havingB = sqlqSkip(cHaving + 8, e);
+        havingE = sqlqTrimEnd(havingB, sqlqMin(cOrder, cLimit) ? sqlqMin(cOrder, cLimit) : e);
+    }
+    if (cOrder) {
+        orderB = sqlqSkip(cOrder + 9, e);
+        orderE = sqlqTrimEnd(orderB, cLimit ? cLimit : e);
+    }
+    if (cLimit) limitB = sqlqSkip(cLimit + 7, e);
+    if (selArgs) {
+        int n = (int)apak_jniArrayCount(selArgs);
+        if (n > 0) {
+            args = (const char **)calloc((size_t)n, sizeof *args);
+            for (i = 0; i < n; i++) args[i] = apak_jniStringUtf(apak_jniArrayGet(selArgs, i));
+            nargs = n;
+        }
+    }
+    memset(&q, 0, sizeof q);
+    q.d = d;
+    memset(sel, 0, sizeof sel);
+    memset(ord, 0, sizeof ord);
+    memset(&rows, 0, sizeof rows);
+    *handled = 1; /* the statement is read here; a failure below is its answer */
+    if (!sqlqFrom(&q, fromB, fromE, sql)) {
+        if (dbgDb()) fprintf(stderr, "[androidrt][db] engine: cannot read FROM [%.*s]%s", (int)(fromE - fromB), fromB, "\n");
+        goto done;
+    }
+    if (!sqlqSelect(&q, selB, selE, sel, SQLQ_MAX_ITEMS, &nsel)) {
+        if (dbgDb()) fprintf(stderr, "[androidrt][db] engine: cannot read the select list [%.*s]%s", (int)(selE - selB), selB, "\n");
+        goto done;
+    }
+    {
+        int grouped = sqlqHasAgg(selB, selE) || (havingB && sqlqHasAgg(havingB, havingE));
+        SqlGroup *gs = NULL;
+        int ngroups = 0, gcap = 0;
+        if (!sqlqJoin(&q, &rows, args, nargs)) {
+            if (dbgDb()) fprintf(stderr, "[androidrt][db] engine: cannot build the joined rows%s", "\n");
+            goto done;
+        }
+        if (whereB) {
+            int keep = 0, r;
+            for (r = 0; r < rows.n; r++) {
+                SqlCtx ctx;
+                memset(&ctx, 0, sizeof ctx);
+                ctx.q = &q;
+                ctx.row = rows.v[r];
+                ctx.args = args;
+                ctx.nargs = nargs;
+                ctx.argi = sqlqCountQ(sql, whereB);
+                if (sqlqCondOr(&ctx, whereB, whereE)) rows.v[keep++] = rows.v[r];
+                else free(rows.v[r]);
+            }
+            rows.n = keep;
+        }
+        if (groupB && groupE > groupB) nkeys = sqlqSplit(groupB, groupE, gkeys, SQLQ_MAX_ITEMS, ',');
+        if (nkeys > 0 || (grouped && !groupB)) {
+            int gbase = groupB ? sqlqCountQ(sql, groupB) : 0;
+            int r;
+            for (r = 0; r < rows.n; r++) {
+                SqlCtx ctx;
+                char *key;
+                int g;
+                memset(&ctx, 0, sizeof ctx);
+                ctx.q = &q;
+                ctx.row = rows.v[r];
+                ctx.args = args;
+                ctx.nargs = nargs;
+                ctx.argi = gbase;
+                key = nkeys ? sqlqKey(&ctx, gkeys, nkeys) : strdup("");
+                if (!key) break;
+                for (g = 0; g < ngroups; g++)
+                    if (strcmp(gs[g].key, key) == 0) break;
+                if (g == ngroups) {
+                    if (ngroups == gcap) {
+                        int nc = gcap ? gcap * 2 : 16;
+                        SqlGroup *ng = (SqlGroup *)realloc(gs, (size_t)nc * sizeof *ng);
+                        if (!ng) { free(key); break; }
+                        gs = ng;
+                        gcap = nc;
+                    }
+                    memset(&gs[g], 0, sizeof gs[g]);
+                    gs[g].key = key;
+                    ngroups++;
+                } else free(key);
+                if (gs[g].n == gs[g].cap) {
+                    int nc = gs[g].cap ? gs[g].cap * 2 : 8;
+                    const char ***nv = (const char ***)realloc(gs[g].rows, (size_t)nc * sizeof *nv);
+                    if (!nv) break;
+                    gs[g].rows = nv;
+                    gs[g].cap = nc;
+                }
+                gs[g].rows[gs[g].n++] = rows.v[r];
+            }
+            nout = ngroups;
+            outs = (SqlOut *)calloc((size_t)(nout ? nout : 1), sizeof *outs);
+            if (!outs) {
+                for (i = 0; i < ngroups; i++) { free(gs[i].key); free(gs[i].rows); }
+                free(gs);
+                goto done;
+            }
+            for (i = 0; i < ngroups; i++) {
+                SqlCtx ctx;
+                int c;
+                memset(&ctx, 0, sizeof ctx);
+                ctx.q = &q;
+                ctx.row = gs[i].n ? gs[i].rows[0] : NULL;
+                ctx.group = gs[i].rows;
+                ctx.ng = gs[i].n;
+                ctx.args = args;
+                ctx.nargs = nargs;
+                ctx.argi = sqlqCountQ(sql, selB);
+                outs[i].cell = (char **)calloc((size_t)nsel, sizeof *outs[i].cell);
+                for (c = 0; c < nsel; c++)
+                    outs[i].cell[c] = sqlqEval(&ctx, sel[c].text, sel[c].text + strlen(sel[c].text));
+                outs[i].grows = gs[i].rows;
+                outs[i].ngrows = gs[i].n;
+                outs[i].row = ctx.row;
+            }
+            for (i = 0; i < ngroups; i++) free(gs[i].key);
+            for (i = 0; i < ngroups; i++) free(gs[i].rows);
+            free(gs);
+        } else {
+            int r;
+            nout = rows.n;
+            outs = (SqlOut *)calloc((size_t)(nout ? nout : 1), sizeof *outs);
+            if (!outs) goto done;
+            for (r = 0; r < nout; r++) {
+                SqlCtx ctx;
+                int c;
+                memset(&ctx, 0, sizeof ctx);
+                ctx.q = &q;
+                ctx.row = rows.v[r];
+                ctx.args = args;
+                ctx.nargs = nargs;
+                ctx.argi = sqlqCountQ(sql, selB);
+                outs[r].cell = (char **)calloc((size_t)nsel, sizeof *outs[r].cell);
+                for (c = 0; c < nsel; c++)
+                    outs[r].cell[c] = sqlqEval(&ctx, sel[c].text, sel[c].text + strlen(sel[c].text));
+                outs[r].row = rows.v[r];
+            }
+        }
+        /* HAVING runs over each group (or each row when there is no group) */
+        if (havingB) {
+            int keep = 0, r;
+            for (r = 0; r < nout; r++) {
+                SqlCtx ctx;
+                int ok;
+                memset(&ctx, 0, sizeof ctx);
+                ctx.q = &q;
+                ctx.row = outs[r].row;
+                ctx.group = outs[r].grows;
+                ctx.ng = outs[r].ngrows;
+                ctx.args = args;
+                ctx.nargs = nargs;
+                ctx.argi = sqlqCountQ(sql, havingB);
+                ok = sqlqCondOr(&ctx, havingB, havingE);
+                if (ok) outs[keep++] = outs[r];
+                else {
+                    int c;
+                    for (c = 0; c < nsel; c++) free(outs[r].cell[c]);
+                    free(outs[r].cell);
+                }
+            }
+            nout = keep;
+        }
+        if (distinct) {
+            int keep = 0, r, j;
+            for (r = 0; r < nout; r++) {
+                int dup = 0;
+                for (j = 0; j < keep; j++)
+                    if (sqlqSameRow(outs[j].cell, outs[r].cell, nsel)) { dup = 1; break; }
+                if (dup) {
+                    int c;
+                    for (c = 0; c < nsel; c++) free(outs[r].cell[c]);
+                    free(outs[r].cell);
+                } else outs[keep++] = outs[r];
+            }
+            nout = keep;
+        }
+        take = nout;
+        if (orderB && orderE > orderB) {
+            char *items[SQLQ_MAX_ITEMS];
+            int n = sqlqSplit(orderB, orderE, items, SQLQ_MAX_ITEMS, ',');
+            int r, c;nord = 0;
+            for (i = 0; i < n; i++) {
+                ord[nord].text = items[i];
+                sqlqOrdParse(&ord[nord]);
+                nord++;
+            }
+            for (r = 0; r < nout; r++) {
+                outs[r].ord = (char **)calloc((size_t)(nord ? nord : 1), sizeof *outs[r].ord);
+                for (c = 0; c < nord; c++) {
+                    SqlCtx ctx;
+                    int idx = -1, k;
+                    memset(&ctx, 0, sizeof ctx);
+                    ctx.q = &q;
+                    ctx.row = outs[r].row;
+                    ctx.group = outs[r].grows;
+                    ctx.ng = outs[r].ngrows;
+                    ctx.args = args;
+                    ctx.nargs = nargs;
+                    ctx.argi = sqlqCountQ(sql, orderB);
+                    if (ord[c].ordinal > 0 && ord[c].ordinal <= nsel) {
+                        idx = ord[c].ordinal - 1;
+                    } else {
+                        for (k = 0; k < nsel; k++)
+                            if (strcasecmp(sel[k].name, ord[c].text) == 0) { idx = k; break; }
+                    }
+                    outs[r].ord[c] = idx >= 0 ? (outs[r].cell[idx] ? strdup(outs[r].cell[idx]) : NULL)
+                                              : sqlqEval(&ctx, ord[c].text, ord[c].text + strlen(ord[c].text));
+                }
+            }
+            for (r = 1; r < nout; r++) {
+                SqlOut v = outs[r];
+                int j = r - 1;
+                while (j >= 0 && sqlqOutCmp(&outs[j], &v, ord, nord) > 0) {
+                    outs[j + 1] = outs[j];
+                    j--;
+                }
+                outs[j + 1] = v;
+            }
+        }
+        /* LIMIT n [OFFSET m] and LIMIT m, n */
+        if (limitB) {
+            char tmp[128];
+            size_t l = (size_t)(sqlqTrimEnd(limitB, e) - limitB);
+            long lim = -1, off = 0;
+            char *comma;
+            if (l >= sizeof tmp) l = sizeof tmp - 1;
+            memcpy(tmp, limitB, l);
+            tmp[l] = '\0';
+            comma = strchr(tmp, ',');
+            if (comma) {
+                *comma = '\0';
+                off = atol(tmp);
+                lim = atol(comma + 1);
+            } else {
+                char *offp = NULL;
+                lim = atol(tmp);
+                offp = strcasestr(tmp, " OFFSET ");
+                if (offp) off = atol(offp + 8);
+            }
+            if (off < 0) off = 0;
+            if (lim < 0) lim = 0;
+            if (off > nout) off = nout;
+            if (lim > nout - off) lim = nout - off;
+            skip = (int)off;
+            take = (int)lim;
+        }
+        {
+            const char **names = (const char **)calloc((size_t)(nsel ? nsel : 1), sizeof *names);
+            char ***cells = (char ***)calloc((size_t)(take ? take : 1), sizeof *cells);
+            if (names && cells) {
+                for (i = 0; i < nsel; i++) names[i] = sel[i].name;
+                for (i = 0; i < take; i++) cells[i] = outs[skip + i].cell;
+                cur = sqlqCursor(nsel, names, take, cells);
+            }
+            free(names);
+            free(cells);
+        }
+    }
+done:
+    if (outs) {
+        for (i = 0; i < nout; i++) {
+            int c;
+            for (c = 0; c < nsel; c++) free(outs[i].cell[c]);
+            free(outs[i].cell);
+            if (outs[i].ord) {
+                for (c = 0; c < nord; c++) free(outs[i].ord[c]);
+                free(outs[i].ord);
+            }
+        }
+        free(outs);
+    }
+    for (i = 0; i < rows.n; i++) free(rows.v[i]);
+    free(rows.v);
+    for (i = 0; i < q.nsrc; i++) free(q.on[i]);
+    if (q.usedSchema) {
+        int r;
+        for (r = 0; r < q.schema.nrows; r++) free(q.schema.rows[r]);
+        free(q.schema.rows);
+        free(q.schema.cols);
+    }
+    if (dbgDb())
+        fprintf(stderr, "[androidrt][db] engine: %d source(s), %d row(s), %d column(s), %d out, take %d, cursor %s%s",
+                q.nsrc, rows.n, nsel, nout, take, cur ? "built" : "none", "\n");
+    for (i = 0; i < nsel; i++) free(sel[i].text);
+    for (i = 0; i < nord; i++) free(ord[i].text);
+    for (i = 0; i < nkeys; i++) free(gkeys[i]);
+    free(args);
+    return cur;
+}
+/* a statement that uses one of these shapes goes to the engine above */
+static int sqlqNeeded(const char *sql) {
+    return strcasestr(sql, " JOIN ") || strcasestr(sql, "GROUP BY") || strcasestr(sql, "HAVING") ||
+           strcasestr(sql, "DISTINCT") || strcasestr(sql, "LIMIT") || strcasestr(sql, "ORDER BY") ||
+           strcasestr(sql, "COUNT(") || strcasestr(sql, "SUM(") || strcasestr(sql, "AVG(") ||
+           strcasestr(sql, "MIN(") || strcasestr(sql, "MAX(");
+}
+/* The condition evaluator the whole store shares: an app's WHERE, whoever asks
+ * it. `stmt` is the statement the text came from, so a ? keeps the position it
+ * has in that text; a WHERE the app passed on its own (delete(), update()) has
+ * no statement, and its binds count from 0. A shape the engine cannot read
+ * answers false, so a DELETE it cannot read removes nothing, never everything. */
+static int sqlWhereRow(SqlTable *t, char **row, const char *where, const char *stmt, const char **args, int nargs) {
+    SqlQ q;
+    SqlCtx ctx;
+    const char *b = where, *e;
+    if (!t) return 0;
+    if (!where) return 1;
+    while (*b == ' ' || *b == '\t' || *b == '\n' || *b == '\r') b++;
+    e = b + strlen(b);
+    while (e > b && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\n' || e[-1] == '\r' || e[-1] == ';')) e--;
+    if (e <= b) return 1;
+    memset(&q, 0, sizeof q);
+    q.nsrc = 1;
+    q.t[0] = t;
+    q.total = t->ncols;
+    snprintf(q.alias[0], sizeof q.alias[0], "%s", t->name ? t->name : "t");
+    memset(&ctx, 0, sizeof ctx);
+    ctx.q = &q;
+    ctx.row = (const char **)row;
+    ctx.args = args;
+    ctx.nargs = nargs;
+    ctx.argi = stmt ? sqlqCountQ(stmt, where) : 0;
+    return sqlqCondOr(&ctx, b, e);
+}
+/* A value an INSERT or an UPDATE writes, read as SQLite reads it: `?` from the
+ * app's bind list, `n + 1` from the row as it was, and a literal as itself. */
+static char *sqlEvalValue(SqlTable *t, char **row, const char *expr, const char **args, int nargs, int *argi) {
+    SqlQ q;
+    SqlCtx ctx;
+    const char *b = expr, *e;
+    char *v;
+    if (!expr) return NULL;
+    while (*b == ' ' || *b == '\t') b++;
+    e = b + strlen(b);
+    while (e > b && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\n' || e[-1] == '\r' || e[-1] == ';')) e--;
+    if (e <= b) return NULL;
+    if ((size_t)(e - b) == 4 && strncasecmp(b, "NULL", 4) == 0) return NULL;
+    memset(&q, 0, sizeof q);
+    if (t) {
+        q.nsrc = 1;
+        q.t[0] = t;
+        q.total = t->ncols;
+        snprintf(q.alias[0], sizeof q.alias[0], "%s", t->name ? t->name : "t");
+    }
+    memset(&ctx, 0, sizeof ctx);
+    ctx.q = &q;
+    ctx.row = (const char **)row;
+    ctx.args = args;
+    ctx.nargs = nargs;
+    ctx.argi = argi ? *argi : 0;
+    v = sqlqEval(&ctx, b, e);
+    if (argi) *argi = ctx.argi;
+    return v;
 }
 IMPL(sqlite_query) {
     /* query(table, columns[], selection, selectionArgs[], groupBy, having, orderBy[, limit]) */
@@ -14662,7 +16469,7 @@ IMPL(sqlite_query) {
     if (!d) { c->ret.l = NULL; return; }
     if (table && strcasecmp(table, "sqlite_master") == 0) {
         t = sqlSchemaTable(d, &scratch);
-        { c->ret.l = sqlQueryRows(d, t, colsArr, sel, selArgs, order); return; }
+        { c->ret.l = sqlQueryRows(d, t, colsArr, sel, selArgs, order, NULL, NULL, 0); return; }
     }
     t = sqlTableFind(d, table, 0);
     if (dbgDb())
@@ -14670,7 +16477,7 @@ IMPL(sqlite_query) {
                 colsArr ? "given" : "all", sel ? sel : "-", t ? "" : " (no such table)", t ? "rows" : "null",
                 "\n");
     if (!t) { c->ret.l = NULL; return; }
-    { c->ret.l = sqlQueryRows(d, t, colsArr, sel, selArgs, order); return; }
+    { c->ret.l = sqlQueryRows(d, t, colsArr, sel, selArgs, order, NULL, NULL, 0); return; }
 }
 IMPL(sqlite_rawQuery) {
     SqlDb *d = dbOf(c->self);
@@ -14681,6 +16488,13 @@ IMPL(sqlite_rawQuery) {
     char table[128];
     const char *from, *where;
     if (!d || !sql) { c->ret.l = NULL; return; }
+    /* a query with a JOIN, a group, an aggregate, DISTINCT, an ORDER BY or a
+     * LIMIT is answered by the engine; a plain filter keeps the old path */
+    if (sqlqNeeded(sql)) {
+        int handled = 0;
+        ApakJObject *cur = sqlqRun(d, sql, selArgs, &handled);
+        if (handled) { c->ret.l = cur; return; }
+    }
     from = strcasestr(sql, " FROM ");
     if (!from) { c->ret.l = NULL; return; }
     from = sqlSkipWs(from + 6);
@@ -14694,7 +16508,16 @@ IMPL(sqlite_rawQuery) {
     if (strcasecmp(table, "sqlite_master") == 0) t = sqlSchemaTable(d, &scratch);
     else t = sqlTableFind(d, table, 0);
     if (!t) { c->ret.l = NULL; return; }
-    { c->ret.l = sqlQueryRows(d, t, NULL, where ? where + 7 : NULL, selArgs, NULL); return; }
+    {
+        /* the app's own select list, so `SELECT title` answers one column */
+        const char *sb = sqlSkipWs(sql + 6);
+        char *only[SQLITEM_MAX];
+        int nonly;
+        if (sqlWordAt(sb, "DISTINCT")) sb = sqlSkipWs(sb + 8);
+        nonly = sqlSelectList(sb, sqlqTrimEnd(sb, from), only, SQLITEM_MAX);
+        c->ret.l = sqlQueryRows(d, t, NULL, where ? where + 7 : NULL, selArgs, NULL, sql, only, nonly);
+        return;
+    }
 }
 IMPL(sqlite_exec) {
     SqlDb *d = dbOf(c->self);
@@ -14765,6 +16588,7 @@ IMPL(sqlite_insert) {
     if (dbgDb())
         fprintf(stderr, "[androidrt][db] inserted row %d of %d into %s.%s (db %s)\n",
                 (int)t->nrows - 1, (int)t->nrows, d->name, t->name, d->name);
+    sqlDbSave(d);
     { c->ret.j = (int64_t)(id); return; }
 }
 IMPL(sqlite_delete) {
@@ -14783,7 +16607,7 @@ IMPL(sqlite_delete) {
         }
     }
     for (r = 0; r < t->nrows; r++) {
-        if (sqlWhereMatch(where, args, nargs, t, t->rows[r])) {
+        if (sqlWhereRow(t, t->rows[r], where, NULL, args, nargs)) {
             int k;
             for (k = 0; k < t->ncols; k++) free(t->rows[r][k]);
             free(t->rows[r]);
@@ -14794,6 +16618,7 @@ IMPL(sqlite_delete) {
     }
     t->nrows = keep;
     free(args);
+    sqlDbSave(d);
     { c->ret.i = (int32_t)(removed); return; }
 }
 IMPL(sqlite_update) {
@@ -14813,16 +16638,45 @@ IMPL(sqlite_update) {
         }
     }
     for (r = 0; r < t->nrows; r++) {
-        if (!sqlWhereMatch(where, args, nargs, t, t->rows[r])) continue;
+        if (!sqlWhereRow(t, t->rows[r], where, NULL, args, nargs)) continue;
         for (i = 0; cv && i < cv->n; i++) sqlSetCell(t, t->rows[r], cv->p[i].key, cv->p[i].val);
         changed++;
     }
     free(args);
+    sqlDbSave(d);
     { c->ret.i = (int32_t)(changed); return; }
 }
+/* close() writes the rows out before the app lets go of the database: a run
+ * that ends through its own close() has the same file the next run reads. */
+IMPL(sqlite_close) { sqlDbFlush(dbOf(c->self)); }
+IMPL(sqlite_getVersion) {
+    SqlDb *d = dbOf(c->self);
+    RETI(d ? d->version : 0);
+}
+IMPL(sqlite_setVersion) {
+    SqlDb *d = dbOf(c->self);
+    if (!d) return;
+    d->version = (int)c->args[0].i;
+    sqlDbFlush(d);
+}
+IMPL(sqlite_endTransaction) { sqlDbFlush(dbOf(c->self)); }
 /* The database a helper names: created once, and the helper's own onCreate runs
- * then, so the schema is the app's own CREATE TABLE statements. */
-static ApakJObject *sqlOpenDb(ApakJObject *helper, const char *name) {
+ * then, so the schema is the app's own CREATE TABLE statements. A database the
+ * card already holds skips onCreate — its schema and rows are in the file — and
+ * a version the app has moved past runs onUpgrade, exactly as Android's helper
+ * does. */
+static void sqlCallUpgrade(ApakJObject *helper, ApakJObject *db, SqlDb *d, int from, int to) {
+    ApakJValue a[3];
+    fprintf(stderr, "[androidrt][db] %s: the card holds version %d, the app asks for %d; calling onUpgrade\n",
+            d->name, from, to);
+    memset(a, 0, sizeof a);
+    a[0].l = db;
+    a[1].i = from;
+    a[2].i = to;
+    apak_jniCallMethod(apak_jniMainEnv(), helper, "onUpgrade",
+                       "(Landroid/database/sqlite/SQLiteDatabase;II)V", a, NULL);
+}
+static ApakJObject *sqlOpenDb(ApakJObject *helper, const char *name, int version) {
     SqlDb *d = sqlDbFind(name, 1);
     ApakJObject *db;
     if (!d) return NULL;
@@ -14830,12 +16684,32 @@ static ApakJObject *sqlOpenDb(ApakJObject *helper, const char *name) {
     if (!db) return NULL;
     apak_jniSetPayload(db, d, NULL);
     if (!d->created) {
-        ApakJValue a[1];
         d->created = 1;
-        memset(a, 0, sizeof a);
-        a[0].l = db;
-        apak_jniCallMethod(apak_jniMainEnv(), helper, "onCreate",
-                           "(Landroid/database/sqlite/SQLiteDatabase;)V", a, NULL);
+        if (d->fromFile) {
+            /* nothing to create: the file holds the schema. An older file the
+             * app has a newer version for is handed to its own onUpgrade. */
+            if (version > 0) {
+                if (d->oldVersion > 0 && d->oldVersion < version)
+                    sqlCallUpgrade(helper, db, d, d->oldVersion, version);
+                d->version = version;
+                sqlDbFlush(d);
+            }
+        } else {
+            ApakJValue a[1];
+            memset(a, 0, sizeof a);
+            a[0].l = db;
+            apak_jniCallMethod(apak_jniMainEnv(), helper, "onCreate",
+                               "(Landroid/database/sqlite/SQLiteDatabase;)V", a, NULL);
+            if (version > 0) d->version = version;
+            sqlDbFlush(d);
+        }
+    } else if (version > 0 && version > d->version) {
+        /* A second helper (its own version) opens a database this run already
+         * has: Android's helper checks its own version on its own open too, so
+         * a newer one runs the app's onUpgrade here as well. */
+        sqlCallUpgrade(helper, db, d, d->version, version);
+        d->version = version;
+        sqlDbFlush(d);
     }
     return db;
 }
@@ -14876,7 +16750,7 @@ IMPL(sqlite_helper_name) {
 }
 IMPL(sqlite_helper_db) {
     HelperState *h = helperOf(c->self, 1);
-    { c->ret.l = sqlOpenDb(c->self, h && h->name ? h->name : "default"); return; }
+    { c->ret.l = sqlOpenDb(c->self, h && h->name ? h->name : "default", h ? h->version : 0); return; }
 }
 IMPL(cursor_getFloat) {
     SqlCur *cur = curOf(c->self, 0);
@@ -15196,10 +17070,11 @@ static const ApakJMethodDef kSQLiteDatabase[] = {
     M("update", "(Ljava/lang/String;Landroid/content/ContentValues;Ljava/lang/String;[Ljava/lang/String;)I",
       sqlite_update),
     M("delete", "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;)I", sqlite_delete),
-    M("close", "()V", sqlite_noop), M("isOpen", "()Z", sqlite_true), M("isReadOnly", "()Z", sqlite_false),
-    M("getVersion", "()I", sqlite_count), M("setVersion", "(I)V", sqlite_noop),
+    M("close", "()V", sqlite_close), M("isOpen", "()Z", sqlite_true),
+    M("isReadOnly", "()Z", sqlite_false),
+    M("getVersion", "()I", sqlite_getVersion), M("setVersion", "(I)V", sqlite_setVersion),
     M("beginTransaction", "()V", sqlite_noop), M("beginTransactionNonExclusive", "()V", sqlite_noop),
-    M("endTransaction", "()V", sqlite_noop),
+    M("endTransaction", "()V", sqlite_endTransaction),
     M("setTransactionSuccessful", "()V", sqlite_noop), M("isDbLockedByCurrentThread", "()Z", sqlite_false),
     M("yieldIfContendedSafely", "()Z", sqlite_false), M("getPath", "()Ljava/lang/String;", sqlite_emptystr),
     M("getMaximumSize", "()J", sqlite_zero_long), END,

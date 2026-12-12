@@ -2372,6 +2372,10 @@
   "working…": "procesando…",
   "your desktop": "tu escritorio",
   "yt-dlp installed — restart JukaHub to use it": "yt-dlp instalado: reinicia JukaHub para usarlo",
-  "yt-dlp updated — loading the videos again": "yt-dlp actualizado: cargando los vídeos de nuevo"
+  "yt-dlp updated — loading the videos again": "yt-dlp actualizado: cargando los vídeos de nuevo",
+  "Errors": "Errores",
+  "SSH failed: %s": "Error de SSH: %s",
+  "start SSH server on %s: %s": "iniciar el servidor SSH en %s: %s",
+  "listen tcp %s: bind: address already in use": "escuchar TCP %s: enlazar: la dirección ya está en uso"
  }
 }

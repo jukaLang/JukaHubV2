@@ -597,8 +597,10 @@ func vcDrawSeek(renderer *sdl.Renderer, font *ttf.Font, g vcGeom, ox, oy int32, 
 		vcFillBar(renderer, t.X, t.Y, max32(fw, t.H), t.H, acc)
 	}
 	// SponsorBlock's segments are ticked on the track, so a sponsor read is
-	// visible before it arrives (videosponsor.go).
+	// visible before it arrives (videosponsor.go); the chapters get quieter
+	// notches above it (videochapters.go).
 	videoSponsorDrawMarks(renderer, t, videoCurrentPageURL(), state.duration, progress)
+	videoChapterDrawMarks(renderer, t, state.duration, progress)
 	r := vcHandleR
 	if grab {
 		r += 2
@@ -714,6 +716,7 @@ func vcDrawChrome(renderer *sdl.Renderer, config *Config, state videoStateSnapsh
 	if bottom, drawn := vcDrawChip(renderer, vcFont(config, 12), x+20, ty+18, state); drawn {
 		titleY = bottom + 10
 	}
+	titleBottom := titleY
 	if titleFont := vcFont(config, 19); titleFont != nil {
 		if title, ok := currentMediaTitle(); ok && strings.TrimSpace(title) != "" {
 			maxW := vcOffset(g.minimize, x, ty).X - 24 - (x + 20)
@@ -722,6 +725,21 @@ func vcDrawChrome(renderer *sdl.Renderer, config *Config, state videoStateSnapsh
 			}
 			if maxW > 40 {
 				vcText(renderer, titleFont, ellipsize(titleFont, strings.TrimSpace(title), maxW), x+20, titleY, vcInk, textAlignLeft)
+				titleBottom = titleY + int32(titleFont.Height()) + 3
+			}
+		}
+	}
+	// The crowd's like and dislike counts sit under the title, as SmartTube
+	// shows them. They are left out until the service answers, so the title
+	// never carries a "Loading…" line (videodislikes.go).
+	if votes := videoVotesLine(); votes != "" {
+		if f := vcFont(config, 12); f != nil {
+			maxW := vcOffset(g.minimize, x, ty).X - 24 - (x + 20)
+			if g.minimize.W <= 0 {
+				maxW = w - 40
+			}
+			if maxW > 40 {
+				vcText(renderer, f, ellipsize(f, votes, maxW), x+20, titleBottom+2, vcInk3, textAlignLeft)
 			}
 		}
 	}

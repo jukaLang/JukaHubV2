@@ -156,6 +156,7 @@ size_t apak_jniZonePeak(void);
 size_t apak_jniZoneReleased(void);
 size_t apak_jniLocalCount(void);                      /* native-frame locals     */
 void apak_prefsFlush(void);                           /* queued apply() writes; at exit */
+void apak_dbFlush(void);                              /* a database's unwritten rows; at exit */
 
 /* ── definitions (class packs) ───────────────────────────────────────── */
 void apak_jniDefine(const ApakJClassDef *def);

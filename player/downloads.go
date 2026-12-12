@@ -98,6 +98,10 @@ type downloadItem struct {
 	Err  string // failure detail for a failed row
 	Path string // file on the card once the row is done
 
+	// libraryID is set on a row made from the Downloads library rather than
+	// the queue: a file saved in an earlier run. A plays it, X removes it.
+	libraryID string
+
 	added    time.Time
 	finished time.Time
 
@@ -499,6 +503,49 @@ func downloadsSnapshot() []downloadItem {
 	return items
 }
 
+// downloadMergeLibrary adds the saved files of the Downloads library to the
+// transfer list. The queue forgets its rows when the app exits, while the
+// files stay on the card; without this merge the Downloads panel's Saved tab
+// was empty after every restart even though Media → Downloads still had them. A
+// queue row for the same file wins, so one file is never listed twice.
+func downloadMergeLibrary(items []downloadItem, lib []dlLibraryEntry) []downloadItem {
+	if len(lib) == 0 {
+		return items
+	}
+	have := make(map[string]bool, len(items))
+	for _, it := range items {
+		if strings.TrimSpace(it.Path) != "" {
+			have[dlPathKey(it.Path)] = true
+		}
+	}
+	out := append([]downloadItem(nil), items...)
+	for _, e := range lib {
+		path := strings.TrimSpace(e.Path)
+		if path == "" || have[dlPathKey(path)] {
+			continue
+		}
+		have[dlPathKey(path)] = true
+		kind := downloadKindAudio
+		if e.Video {
+			kind = downloadKindVideo
+		}
+		out = append(out, downloadItem{
+			URL:       strings.TrimSpace(e.Source),
+			Kind:      kind,
+			Title:     dlFirstNonEmpty(e.Title, dlTitleFromFile(path)),
+			Source:    e.Channel,
+			Status:    downloadDone,
+			Done:      e.Size,
+			Total:     e.Size,
+			Path:      path,
+			added:     e.Added,
+			finished:  e.Added,
+			libraryID: e.ID,
+		})
+	}
+	return out
+}
+
 // downloadSortRank orders the sections the way the panel lists them.
 func downloadSortRank(s downloadStatus) int {
 	switch s {
@@ -626,6 +673,9 @@ func downloadRemove(id int64) bool {
 	if path != "" && isPathWithin(path, downloadsRoot()) {
 		if err := os.Remove(path); err == nil || os.IsNotExist(err) {
 			removeSubtitleSidecars(path)
+			// The library filed this file when it landed. X must drop that
+			// row too, or the next redraw puts it back with no file.
+			dlLibraryForgetPath(path)
 		}
 	}
 	return true

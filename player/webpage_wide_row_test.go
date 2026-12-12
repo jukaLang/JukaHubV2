@@ -179,8 +179,34 @@ func TestWebRealSiteHeroCardsStayInTheirCells(t *testing.T) {
 			row = line
 		}
 	}
-	if len(row) < 3 {
-		t.Fatalf("cnn: hero row has %d card surfaces, want 3", len(row))
+	if len(row) < 1 {
+		t.Fatalf("cnn: no hero row found")
+	}
+	// The wrapped hero band: every card from the row's top down to about three
+	// card heights. The band must still show three cards, whether they share a
+	// row or wrap into the next.
+	band := make([]heroSurface, 0, len(cards))
+	for _, c := range cards {
+		if c.r.Y < 900 {
+			band = append(band, c)
+		}
+	}
+	if len(band) < 3 {
+		t.Fatalf("cnn: hero band has %d card surfaces, want at least 3", len(band))
+	}
+	// The row may wrap into two columns: a 400px card on a 1000px page would
+	// leave 80px for the headline beside its 99px thumbnail, so the row is
+	// capped at two columns and every card keeps a readable measure. None may
+	// shrink back to a fragment.
+	// Only the hero band is checked: a logo or badge on the page can be smaller
+	// than a card by design.
+	for _, c := range cards {
+		if c.r.Y < row[0].r.Y-8 || c.r.Y > row[0].r.Y+row[0].r.H+8 {
+			continue
+		}
+		if c.r.W < 250 {
+			t.Errorf("cnn: card box %d is squeezed to %d px wide", c.id, c.r.W)
+		}
 	}
 	// A surface that covers all the hero text is the row's own background: it
 	// lies behind every card by design. Only the cards disagreeing with each
@@ -220,15 +246,19 @@ func TestWebRealSiteHeroCardsStayInTheirCells(t *testing.T) {
 		}
 		return false
 	}
-	for i := 0; i < len(row); i++ {
-		for j := i + 1; j < len(row); j++ {
-			a, b := row[i], row[j]
-			if a.id == 0 || b.id == 0 || ancestor(a.id, b.id) || ancestor(b.id, a.id) ||
+	for i := 0; i < len(band); i++ {
+		for j := i + 1; j < len(band); j++ {
+			a, b := band[i], band[j]
+			if a.id == 0 || a.id == b.id || ancestor(a.id, b.id) || ancestor(b.id, a.id) ||
 				spanning(a) || spanning(b) {
 				// One card can hold another: that is nesting, not a spill.
 				continue
 			}
 			if a.r.X+a.r.W <= b.r.X || b.r.X+b.r.W <= a.r.X {
+				continue
+			}
+			if a.r.Y+a.r.H <= b.r.Y || b.r.Y+b.r.H <= a.r.Y {
+				// Stacked cards in the wrapped band: different rows, no spill.
 				continue
 			}
 			t.Errorf("cnn: hero card box %d paints x=%d w=%d and box %d paints x=%d w=%d: they overlap",

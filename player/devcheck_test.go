@@ -66,6 +66,116 @@ func TestDevCheckTimeoutIsAFail(t *testing.T) {
 	}
 }
 
+func TestDevCheckPlayerAnswerRewordsTimeout(t *testing.T) {
+	res := devCheckResult{State: dcFail, Evidence: []string{
+		"Timed out after 45 s with no answer",
+		"Output: Speaker · volume 90%",
+		"The output played the whole tone in 1.0 s",
+	}}
+	got := devCheckPlayerAnswer(res, dcPass)
+	if got.State != dcPass || got.Auto {
+		t.Fatalf("the player's pass = %+v, want a pass that is not measured", got)
+	}
+	joined := strings.Join(got.Evidence, "; ")
+	if !strings.Contains(joined, "Timed out after 45 s; the tester answered afterwards") {
+		t.Fatalf("a pass did not reword the timeout: %q", joined)
+	}
+	if strings.Contains(joined, "with no answer") {
+		t.Fatalf("an answered pass still says there was no answer: %q", joined)
+	}
+	if !strings.Contains(joined, "played the whole tone") {
+		t.Fatalf("a pass lost the measurement: %q", joined)
+	}
+	if len(res.Evidence) != 3 || res.Evidence[0] != "Timed out after 45 s with no answer" {
+		t.Fatalf("the answer changed its input: %v", res.Evidence)
+	}
+}
+
+func TestDevCheckPlayerAnswerWithoutMeasurementSaysSo(t *testing.T) {
+	for _, tc := range []struct {
+		state string
+		want  string
+	}{
+		{dcPass, "No measurement: the tester marked it working"},
+		{dcFail, "No measurement: the tester marked it broken"},
+	} {
+		got := devCheckPlayerAnswer(devCheckResult{}, tc.state)
+		if got.State != tc.state || len(got.Evidence) != 1 || got.Evidence[0] != tc.want {
+			t.Fatalf("%s with no measurement = %+v, want %q", tc.state, got, tc.want)
+		}
+	}
+	if got := devCheckPlayerAnswer(devCheckResult{}, dcSkip); len(got.Evidence) != 0 {
+		t.Fatalf("a skip with no measurement grew evidence: %v", got.Evidence)
+	}
+}
+
+func TestDevCheckResultNamesTheSkipBesideAFail(t *testing.T) {
+	run := devCheckTestRun()
+	run.Steps[dcStepBluetooth] = devCheckResult{State: dcFail}
+	run.Steps[dcStepUpdate] = devCheckResult{State: dcSkip, Auto: true, Locked: true}
+	run.Steps[dcStepWiFi] = devCheckResult{State: dcNotHere, Auto: true}
+	line := devCheckResultLine(&run)
+	for _, want := range []string{"1 check failed", "1 check skipped", "1 check cannot run here"} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("the run's result = %q, want %q", line, want)
+		}
+	}
+}
+
+func TestDevCheckStoredVerdictWithoutMeasurementSaysSo(t *testing.T) {
+	f := devCheckFile{SchemaVersion: devCheckSchema, Runs: []devCheckRun{{
+		ID:    1,
+		Model: "trimui-smart-pro",
+		Steps: map[string]devCheckResult{
+			dcStepSleep:     {State: dcPass},
+			dcStepBluetooth: {State: dcFail},
+			dcStepUpdate:    {State: dcSkip, Auto: true, Locked: true},
+		},
+	}}}
+	devCheckSanitize(&f)
+	steps := f.Runs[0].Steps
+	if got := steps[dcStepSleep].Evidence; len(got) != 1 || !strings.Contains(got[0], "marked it working") {
+		t.Fatalf("a stored Pass with no evidence = %v", got)
+	}
+	if got := steps[dcStepBluetooth].Evidence; len(got) != 1 || !strings.Contains(got[0], "marked it broken") {
+		t.Fatalf("a stored Fail with no evidence = %v", got)
+	}
+	if got := steps[dcStepUpdate].Evidence; len(got) != 0 {
+		t.Fatalf("a stored skip grew evidence: %v", got)
+	}
+}
+
+func TestDevCheckReportShowsThePlayerAnswer(t *testing.T) {
+	run := devCheckTestRun()
+	run.Model = "trimui-smart-pro"
+	run.Release = "JukaHub-20261211024713"
+	run.Date = "2026-12-11"
+	run.Steps[dcStepSpeaker] = devCheckPlayerAnswer(devCheckResult{State: dcFail, Evidence: []string{
+		"Timed out after 45 s with no answer",
+		"Output: Speaker · volume 90%",
+		"The output played the whole tone in 1.0 s",
+	}}, dcPass)
+	run.Steps[dcStepBluetooth] = devCheckPlayerAnswer(devCheckResult{}, dcFail)
+	run.Steps[dcStepUpdate] = devCheckResult{State: dcSkip, Auto: true, Locked: true, Evidence: []string{
+		"Release: JukaHub-20261211024713",
+		"No post-update start check is recorded for this release",
+	}}
+	text := devCheckReport(run, devCheckFacts{})
+	for _, want := range []string{
+		"| Sound | Pass | Timed out after 45 s; the tester answered afterwards; Output: Speaker",
+		"| Bluetooth | Fail | No measurement: the tester marked it broken |",
+		"Fail — 1 check failed, 1 check skipped",
+		"the tester's answer when JukaHub measured nothing",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the report lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "Fail | —") {
+		t.Fatalf("a failed row has no evidence:\n%s", text)
+	}
+}
+
 func TestDevCheckPausedTimeoutDoesNotFailSleep(t *testing.T) {
 	run := devCheckTestRun()
 	run.Finished = false

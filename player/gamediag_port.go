@@ -270,6 +270,13 @@ var (
 	gameDiagPortStoreWords = []string{"could not", "couldn't", "cannot", "can't", "unable", "failed", "unreadable", "corrupt"}
 )
 
+// gameDiagPortJukaNote reports a line JukaHub wrote itself (the bash or the
+// mount namespace it gave the launch). It is not the port's output: the card
+// once read it as proof that the game ran (JH-6V9CXX).
+func gameDiagPortJukaNote(line string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "jukahub:")
+}
+
 // gameDiagPortJukaLog splits JukaHub's log of a port launch into its notes
 // ("# note:" lines) and the script's output. A log older than since (when
 // set) is an earlier launch's. When the header was cut off (the log grew), the
@@ -285,6 +292,9 @@ func gameDiagPortJukaLog(path string, since time.Time) (notes, output []string) 
 			continue // JukaHub's own end line (portLogNoteEnd)
 		}
 		if in {
+			if gameDiagPortJukaNote(line) {
+				continue
+			}
 			output = append(output, line)
 			continue
 		}
@@ -297,7 +307,7 @@ func gameDiagPortJukaLog(path string, since time.Time) (notes, output []string) 
 	}
 	if !in {
 		for _, line := range lines {
-			if !strings.HasPrefix(line, "# ") {
+			if !strings.HasPrefix(line, "# ") && !gameDiagPortJukaNote(line) {
 				output = append(output, line)
 			}
 		}
@@ -1096,7 +1106,8 @@ const gameDiagPortSelfEndTitle = "It started, then closed itself"
 func gameDiagPortOwnLine(lines []string) string {
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimSpace(lines[i])
-		if line == "" || gameDiagPortHarmless(line) || gameDiagPortKilledRe.MatchString(line) {
+		if line == "" || gameDiagPortJukaNote(line) ||
+			gameDiagPortHarmless(line) || gameDiagPortKilledRe.MatchString(line) {
 			continue
 		}
 		return line

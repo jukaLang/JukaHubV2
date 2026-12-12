@@ -26,6 +26,7 @@ package main
 // remove exactly those.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -405,6 +406,21 @@ func dlLibraryRefresh() {
 	go dlLibraryLoad()
 }
 
+// dlLibraryLoadForPlay waits for the first load, or until ctx is done, so a
+// playback starts from a saved file on a cold start and B still cancels
+// promptly. The load itself is not cancelled: its result is wanted anyway.
+func dlLibraryLoadForPlay(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		dlLibraryLoadNow()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
 // dlLibraryLoadNow loads the index on the calling goroutine when no load has
 // run yet, so a background add never races the first load into duplicate rows.
 func dlLibraryLoadNow() {
@@ -773,6 +789,69 @@ func dlLibraryFindID(id string) (dlLibraryEntry, bool) {
 	return dlLibraryEntry{}, false
 }
 
+// dlSavedVideoPath returns the saved file of a downloaded video for pageURL
+// when it is still on the card, else "". Play uses it instead of the stream:
+// it works offline, and YouTube can cut a stream that already started even
+// when the whole file is on the card. A newer entry whose file was deleted does
+// not hide an older copy that is still there, and a download that just landed
+// is found in the queue before its library row is filed.
+func dlSavedVideoPath(pageURL string) string {
+	pageURL = strings.TrimSpace(pageURL)
+	if !isNetworkSource(pageURL) {
+		return ""
+	}
+	key := dlLibraryKey(pageURL)
+	if key == "" {
+		return ""
+	}
+	lib, _, _ := dlLibrarySnapshot()
+	for _, e := range lib {
+		if !e.Video || e.Source == "" || dlLibraryKey(e.Source) != key {
+			continue
+		}
+		if path := dlSavedFilePath(e.Path); path != "" {
+			return path
+		}
+	}
+	// A download that just finished may be in the queue before the library
+	// filing lands; its done row names the same file.
+	for _, it := range downloadsSnapshot() {
+		if it.Status != downloadDone || it.Kind != downloadKindVideo {
+			continue
+		}
+		if dlLibraryKey(it.URL) != key {
+			continue
+		}
+		if path := dlSavedFilePath(it.Path); path != "" {
+			return path
+		}
+	}
+	return ""
+}
+
+// dlSavedFilePath checks that a saved file is still on the card and returns it
+// cleaned, else "".
+func dlSavedFilePath(path string) string {
+	path, err := safeAbsolutePath(path)
+	if err != nil {
+		return ""
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
+		return ""
+	}
+	return path
+}
+
+// dlVideoStartURL is where a page's Play starts: its saved file when the
+// Downloads library has one, else the page itself.
+func dlVideoStartURL(pageURL string) string {
+	if local := dlSavedVideoPath(pageURL); local != "" {
+		return local
+	}
+	return pageURL
+}
+
 // dlLibraryFindPath returns the entry for a file, if the library lists it.
 func dlLibraryFindPath(path string) (dlLibraryEntry, bool) {
 	if strings.TrimSpace(path) == "" {
@@ -820,6 +899,12 @@ func dlLibraryAdd(e dlLibraryEntry) {
 	}
 	key := dlPathKey(e.Path)
 	dlLibrary.mu.Lock()
+	// A file deleted between a download's finish and this add (X on a
+	// just-finished row) is not listed: the row would point at nothing.
+	if info, err := os.Stat(e.Path); err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
+		dlLibrary.mu.Unlock()
+		return
+	}
 	out := make([]dlLibraryEntry, 0, len(dlLibrary.entries)+1)
 	out = append(out, e)
 	for _, cur := range dlLibrary.entries {
@@ -855,6 +940,19 @@ func dlLibraryUpdate(id string, edit func(*dlLibraryEntry)) bool {
 		dlLibrarySave()
 	}
 	return found
+}
+
+// dlLibraryForgetPath drops the entry for a file that was just deleted, without
+// deleting it again. The transfer queue's X calls it: the queue's done row
+// hid the library row, and without this the lasting list re-added the file on
+// the next redraw (downloadMergeLibrary) with nothing behind it.
+func dlLibraryForgetPath(path string) bool {
+	e, ok := dlLibraryFindPath(path)
+	if !ok {
+		return false
+	}
+	_, ok = dlLibraryRemove(e.ID)
+	return ok
 }
 
 // dlLibraryRemove drops an entry and deletes its file and poster in the

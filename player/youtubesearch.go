@@ -671,6 +671,13 @@ type nativeText struct {
 	SimpleText string `json:"simpleText"`
 	Runs       []struct {
 		Text string `json:"text"`
+		// A run can link somewhere; the owner's run names the channel page,
+		// which is how a card carries the channel id its name alone lacks.
+		NavigationEndpoint struct {
+			BrowseEndpoint struct {
+				BrowseID string `json:"browseId"`
+			} `json:"browseEndpoint"`
+		} `json:"navigationEndpoint"`
 	} `json:"runs"`
 }
 
@@ -694,7 +701,22 @@ type nativeVideoRenderer struct {
 	OwnerText         nativeText `json:"ownerText"`
 	PublishedTimeText nativeText `json:"publishedTimeText"`
 	IsLiveNow         bool       `json:"isLiveNow"`
-	Thumbnail         struct {
+	// Badges carry the site's own labels: a stream on the air says
+	// BADGE_STYLE_TYPE_LIVE_NOW, a premiere says PREMIERE.
+	Badges []struct {
+		MetadataBadgeRenderer struct {
+			Style string `json:"style"`
+		} `json:"metadataBadgeRenderer"`
+	} `json:"badges"`
+	// ThumbnailOverlays carry the label drawn over the picture: a Short's
+	// clock is styled SHORTS, which is the only reliable way to tell one from
+	// a short ordinary video.
+	ThumbnailOverlays []struct {
+		ThumbnailOverlayTimeStatusRenderer struct {
+			Style string `json:"style"`
+		} `json:"thumbnailOverlayTimeStatusRenderer"`
+	} `json:"thumbnailOverlays"`
+	Thumbnail struct {
 		Thumbnails []struct {
 			URL    string `json:"url"`
 			Width  int    `json:"width"`
@@ -797,12 +819,52 @@ func (r *nativeVideoRenderer) videoInfo() (VideoInfo, bool) {
 		Title:      title,
 		Uploader:   r.OwnerText.String(),
 		Channel:    r.OwnerText.String(),
+		ChannelID:  r.channelID(),
 		Duration:   nativeDurationSeconds(r.LengthText.String()),
 		Thumbnail:  r.bestThumbnail(),
 		ViewCount:  nativeViewCount(r.ViewCountText.String(), r.ShortViewCount.String()),
 		WebpageURL: address,
 		URL:        address,
+		Live:       r.isLive(),
+		Short:      r.isShort(),
 	}, true
+}
+
+// isLive reports a stream on the air now: the client's own flag, or the badge
+// the site draws on the card.
+func (r *nativeVideoRenderer) isLive() bool {
+	if r.IsLiveNow {
+		return true
+	}
+	for _, badge := range r.Badges {
+		if strings.Contains(strings.ToUpper(badge.MetadataBadgeRenderer.Style), "LIVE_NOW") {
+			return true
+		}
+	}
+	return false
+}
+
+// channelID is the channel page the owner text links to, when the card links
+// one. A blocked channel is stored by this id, so a rename cannot bring the
+// channel back.
+func (r *nativeVideoRenderer) channelID() string {
+	for _, run := range r.OwnerText.Runs {
+		id := strings.TrimSpace(run.NavigationEndpoint.BrowseEndpoint.BrowseID)
+		if ytChannelIDValid(id) {
+			return id
+		}
+	}
+	return ""
+}
+
+// isShort reports the site's SHORTS label on the card's picture.
+func (r *nativeVideoRenderer) isShort() bool {
+	for _, overlay := range r.ThumbnailOverlays {
+		if strings.EqualFold(strings.TrimSpace(overlay.ThumbnailOverlayTimeStatusRenderer.Style), "SHORTS") {
+			return true
+		}
+	}
+	return false
 }
 
 // bestThumbnail picks the widest image the entry offered, which is the one a

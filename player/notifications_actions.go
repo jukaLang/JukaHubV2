@@ -289,6 +289,40 @@ func notifKey(c *Config, e *sdl.KeyboardEvent) {
 	}
 }
 
+// notifFooterLines splits the button hint into one or two lines at its
+// three-space group marks, so the actions keep their spacing when translated
+// labels need a second line. A group wider than the card is ellipsized.
+func notifFooterLines(font *ttf.Font, hint string, maxW int32) []string {
+	groups := strings.Split(hint, "   ")
+	lines := make([]string, 0, 2)
+	cur := ""
+	for _, g := range groups {
+		if cur == "" {
+			cur = g
+			continue
+		}
+		w, _, _ := measureUIText(font, cur+"   "+g)
+		if int32(w) <= maxW {
+			cur += "   " + g
+			continue
+		}
+		lines = append(lines, cur)
+		cur = g
+	}
+	if cur != "" {
+		lines = append(lines, cur)
+	}
+	if len(lines) > 2 {
+		lines = lines[:2]
+		// Say that an action did not fit, instead of dropping it silently.
+		lines[1] = ellipsize(font, lines[1]+" "+notifEllipsis, maxW)
+	}
+	for i := range lines {
+		lines[i] = ellipsize(font, lines[i], maxW)
+	}
+	return lines
+}
+
 // notifFooterHint is the button line under the rows.
 func notifFooterHint(history []notification, cursor int) string {
 	a := "Close"

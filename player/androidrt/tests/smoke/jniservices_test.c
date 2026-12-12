@@ -239,6 +239,136 @@ static void checkGetAll(ApakJObject *map, const char *when) {
     }
 }
 
+/* cvPut stores a string in a ContentValues the way an app does. */
+static void cvPut(ApakJObject *cv, const char *key, const char *val) {
+    ApakJValue a[2];
+    memset(a, 0, sizeof a);
+    a[0].l = newStr(key);
+    a[1].l = val ? newStr(val) : NULL;
+    call(cv, "put", "(Ljava/lang/String;Ljava/lang/String;)V", a, NULL);
+}
+/* dbInsert is SQLiteDatabase.insert(table, null, values), answering the row id. */
+static int64_t dbInsert(ApakJObject *db, const char *table, ApakJObject *cv) {
+    ApakJValue a[3], r;
+    memset(a, 0, sizeof a);
+    memset(&r, 0, sizeof r);
+    a[0].l = newStr(table);
+    a[1].l = NULL;
+    a[2].l = cv;
+    if (call(db, "insert", "(Ljava/lang/String;Ljava/lang/String;Landroid/content/ContentValues;)J", a, &r) != 0)
+        return -1;
+    return r.j;
+}
+/* execSQL(sql, Object[]) as an app's own writer calls it: every ? takes the
+ * argument in its own place. */
+static int dbExecArgs(ApakJObject *db, const char *sql, const char *const *vals, int n) {
+    ApakJValue a[2];
+    memset(a, 0, sizeof a);
+    a[0].l = newStr(sql);
+    a[1].l = n > 0 ? apak_jniNewStringArray(vals, (size_t)n) : NULL;
+    return call(db, "execSQL", "(Ljava/lang/String;[Ljava/lang/Object;)V", a, NULL);
+}
+/* delete(table, where, args) as an app calls it; the answer is the row count. */
+static int dbDelete(ApakJObject *db, const char *table, const char *where, const char *const *vals, int n) {
+    ApakJValue a[3], r;
+    memset(a, 0, sizeof a);
+    memset(&r, 0, sizeof r);
+    a[0].l = newStr(table);
+    a[1].l = where ? newStr(where) : NULL;
+    a[2].l = n > 0 ? apak_jniNewStringArray(vals, (size_t)n) : NULL;
+    if (call(db, "delete", "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;)I", a, &r) != 0) return -1;
+    return r.i;
+}
+/* curCol / curStr read a cursor by column name, as an app does. */
+static int curCol(ApakJObject *cur, const char *name) {
+    ApakJValue a[1], r;
+    memset(a, 0, sizeof a);
+    memset(&r, 0, sizeof r);
+    a[0].l = newStr(name);
+    if (call(cur, "getColumnIndex", "(Ljava/lang/String;)I", a, &r) != 0) return -1;
+    return r.i;
+}
+static const char *curStr(ApakJObject *cur, int col) {
+    ApakJValue a[1], r;
+    memset(a, 0, sizeof a);
+    memset(&r, 0, sizeof r);
+    a[0].i = col;
+    if (call(cur, "getString", "(I)Ljava/lang/String;", a, &r) != 0 || !r.l) return NULL;
+    return apak_jniStringUtf((ApakJObject *)r.l);
+}
+
+/* runQuery is SQLiteDatabase.rawQuery(sql, args) as an app's own screen calls it. */
+static ApakJObject *runQueryArgs(ApakJObject *db, const char *sql, ApakJObject *args) {
+    ApakJValue a[2], r;
+    memset(a, 0, sizeof a);
+    memset(&r, 0, sizeof r);
+    a[0].l = newStr(sql);
+    a[1].l = args;
+    if (call(db, "rawQuery", "(Ljava/lang/String;[Ljava/lang/String;)Landroid/database/Cursor;", a, &r) != 0)
+        return NULL;
+    if (r.l) apak_jniRetain((ApakJObject *)r.l);
+    return (ApakJObject *)r.l;
+}
+static ApakJObject *runQuery(ApakJObject *db, const char *sql) { return runQueryArgs(db, sql, NULL); }
+/* cursorText writes "rows:cell|cell;cell|cell" for every row, NULL as <null>,
+ * so one string states the rows and the order a query answered. */
+static void cursorText(ApakJObject *cur, char *buf, size_t cap) {
+    ApakJValue r;
+    int n, cols, row, c;
+    size_t len = 0;
+    if (!cur) {
+        snprintf(buf, cap, "no cursor");
+        return;
+    }
+    memset(&r, 0, sizeof r);
+    call(cur, "getCount", "()I", NULL, &r);
+    n = r.i;
+    memset(&r, 0, sizeof r);
+    call(cur, "getColumnCount", "()I", NULL, &r);
+    cols = r.i;
+    len += (size_t)snprintf(buf + len, cap - len, "%d:", n);
+    for (row = 0; row < n && len + 1 < cap; row++) {
+        ApakJValue m;
+        memset(&m, 0, sizeof m);
+        call(cur, row == 0 ? "moveToFirst" : "moveToNext", "()Z", NULL, &m);
+        if (row) len += (size_t)snprintf(buf + len, cap - len, ";");
+        for (c = 0; c < cols && len + 1 < cap; c++) {
+            const char *v = curStr(cur, c);
+            len += (size_t)snprintf(buf + len, cap - len, c ? "|%s" : "%s", v ? v : "<null>");
+        }
+    }
+}
+static void expectCursor(ApakJObject *cur, const char *want, const char *what) {
+    char got[2048];
+    cursorText(cur, got, sizeof got);
+    check(strcmp(got, want) == 0, what, got);
+}
+static void expectCols(ApakJObject *cur, const char *want, const char *what) {
+    char got[512];
+    size_t len = 0;
+    int cols = 0, i;
+    ApakJValue r;
+    got[0] = '\0';
+    if (!cur) {
+        snprintf(got, sizeof got, "no cursor");
+    } else {
+        memset(&r, 0, sizeof r);
+        call(cur, "getColumnCount", "()I", NULL, &r);
+        cols = r.i;
+        for (i = 0; i < cols && len + 1 < sizeof got; i++) {
+            ApakJValue n;
+            ApakJValue ia;
+            memset(&ia, 0, sizeof ia);
+            memset(&n, 0, sizeof n);
+            ia.i = i;
+            call(cur, "getColumnName", "(I)Ljava/lang/String;", &ia, &n);
+            len += (size_t)snprintf(got + len, sizeof got - len, i ? "|%s" : "%s",
+                                    n.l ? apak_jniStringUtf((ApakJObject *)n.l) : "<null>");
+        }
+    }
+    check(strcmp(got, want) == 0, what, got);
+}
+
 int main(int argc, char **argv) {
     static ApakJniConfig cfg;
     ApakJValue ret, arg;
@@ -1245,6 +1375,464 @@ int main(int argc, char **argv) {
         }
     }
 
+    /* 8c. SQLiteDatabase: the rows an app writes are still there when it runs
+     *     again. The store used to live in memory for one run, so a note an app
+     *     saved was gone the next time it started. The file now sits in
+     *     <data>/databases, in Android's own place. This phase writes through
+     *     the runtime's own SQLiteOpenHelper and SQLiteDatabase calls; the
+     *     --db-reload phase opens the same database name with a new helper and
+     *     reads every row back — text with a newline, a tab, a backslash and a
+     *     pipe, a NULL cell, an updated cell, a deleted row and a
+     *     2,000-character body included. */
+    {
+        ApakJObject *ctx = apak_jniNewInstance("android/content/Context");
+        ApakJObject *helper = apak_jniNewInstance("android/database/sqlite/SQLiteOpenHelper");
+        ApakJObject *db = NULL, *cv = NULL, *cur = NULL;
+        const int reload = (argc > 1 && strcmp(argv[1], "--db-reload") == 0) ||
+                           (argc > 2 && strcmp(argv[2], "--db-reload") == 0);
+        ApakJValue a[4];
+        char file[1200];
+        char *big = (char *)malloc(2001);
+        int i;
+
+        snprintf(file, sizeof file, "%s/databases/notes.db", root);
+        check(helper != NULL, "a SQLiteOpenHelper exists", NULL);
+        if (helper) {
+            memset(a, 0, sizeof a);
+            a[0].l = ctx;
+            a[1].l = newStr("notes.db");
+            a[2].l = NULL;
+            a[3].i = 3;
+            check(call(helper, "<init>",
+                       "(Landroid/content/Context;Ljava/lang/String;Landroid/database/sqlite/SQLiteDatabase$CursorFactory;I)V",
+                       a, NULL) == 0,
+                  "SQLiteOpenHelper(Context, notes.db, null, 3) constructs", NULL);
+            ret.l = NULL;
+            check(call(helper, "getWritableDatabase", "()Landroid/database/sqlite/SQLiteDatabase;", NULL, &ret) ==
+                          0 &&
+                      ret.l && apak_jniIsInstance((ApakJObject *)ret.l, "android/database/sqlite/SQLiteDatabase"),
+                  "getWritableDatabase() -> a SQLiteDatabase", NULL);
+            db = (ApakJObject *)ret.l;
+            if (db) apak_jniRetain(db);
+        }
+        if (db) {
+            /* the app's own schema statement: on a second run the file already
+             * holds this table, so CREATE TABLE IF NOT EXISTS changes nothing */
+            memset(a, 0, sizeof a);
+            a[0].l = newStr("CREATE TABLE IF NOT EXISTS notes (_id INTEGER PRIMARY KEY, title TEXT, body TEXT)");
+            check(call(db, "execSQL", "(Ljava/lang/String;)V", a, NULL) == 0,
+                  "execSQL(CREATE TABLE ...) runs", NULL);
+            memset(&ret, 0, sizeof ret);
+            check(call(db, "getVersion", "()I", NULL, &ret) == 0 && ret.i == 3,
+                  "getVersion() is the version the helper was built with", NULL);
+        }
+        /* The rows are written by the plain run only: a run with a flag is a
+         * second phase (--prefs-reload, --prefs-flush) or the reload below, and
+         * writing again would leave the next run reading them twice. */
+        if (db && !reload && argc == 1) {
+            int64_t id;
+
+            cv = apak_jniNewInstance("android/content/ContentValues");
+            cvPut(cv, "title", "Zo\xc3\xab & <Co>");
+            cvPut(cv, "body", "line one\nline two\ttabbed \\ backslash | pipe");
+            check(cv != NULL && dbInsert(db, "notes", cv) == 1,
+                  "insert() answers the new row's id", NULL);
+
+            cv = apak_jniNewInstance("android/content/ContentValues");
+            cvPut(cv, "title", "no body");
+            check(dbInsert(db, "notes", cv) == 2, "a second row is inserted", NULL);
+
+            if (big) {
+                for (i = 0; i < 2000; i++) big[i] = (char)('a' + i % 26);
+                big[1000] = '\n';
+                big[2000] = '\0';
+                cv = apak_jniNewInstance("android/content/ContentValues");
+                cvPut(cv, "title", "long body");
+                cvPut(cv, "body", big);
+                check(dbInsert(db, "notes", cv) == 3, "a 2,000-character body is inserted", NULL);
+            }
+            free(big);
+            big = NULL;
+
+            /* a NULL cell is a cell the app never put, and it must stay NULL */
+            {
+                ApakJValue ci;
+                const char *v;
+                memset(a, 0, sizeof a);
+                a[0].l = newStr("SELECT _id, title, body FROM notes ORDER BY _id");
+                a[1].l = NULL;
+                ret.l = NULL;
+                call(db, "rawQuery", "(Ljava/lang/String;[Ljava/lang/String;)Landroid/database/Cursor;", a, &ret);
+                cur = (ApakJObject *)ret.l;
+                if (cur) apak_jniRetain(cur);
+                memset(&ret, 0, sizeof ret);
+                call(cur, "moveToFirst", "()Z", NULL, &ret);
+                call(cur, "moveToNext", "()Z", NULL, &ret);
+                memset(&ci, 0, sizeof ci);
+                ci.i = curCol(cur, "body");
+                v = curStr(cur, curCol(cur, "title"));
+                memset(&ret, 0, sizeof ret);
+                call(cur, "isNull", "(I)Z", &ci, &ret);
+                check(v && strcmp(v, "no body") == 0 && ret.z == 1,
+                      "a column the app never put reads back as NULL", NULL);
+            }
+
+            /* an update and a delete are what a second edit and a removal do */
+            cv = apak_jniNewInstance("android/content/ContentValues");
+            cvPut(cv, "body", "updated body");
+            memset(a, 0, sizeof a);
+            a[0].l = newStr("notes");
+            a[1].l = cv;
+            a[2].l = newStr("_id = ?");
+            a[3].l = apak_jniNewStringArray((const char *const[]){ "2" }, 1);
+            memset(&ret, 0, sizeof ret);
+            check(call(db, "update",
+                       "(Ljava/lang/String;Landroid/content/ContentValues;Ljava/lang/String;[Ljava/lang/String;)I", a,
+                       &ret) == 0 &&
+                      ret.i == 1,
+                  "update() changes the one row its selection names", NULL);
+
+            cv = apak_jniNewInstance("android/content/ContentValues");
+            cvPut(cv, "title", "gone");
+            id = dbInsert(db, "notes", cv);
+            memset(a, 0, sizeof a);
+            a[0].l = newStr("notes");
+            a[1].l = newStr("_id = ?");
+            a[2].l = apak_jniNewStringArray((const char *const[]){ "4" }, 1);
+            memset(&ret, 0, sizeof ret);
+            check(id == 4 && call(db, "delete", "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;)I", a,
+                                  &ret) == 0 &&
+                      ret.i == 1,
+                  "delete() removes the row it names", NULL);
+
+            /* close() is the app giving the database up: it writes the rows out
+             * at once (a change otherwise reaches the card within a second), so
+             * the file read here is the one a later run opens. */
+            check(call(db, "close", "()V", NULL, NULL) == 0,
+                  "close() writes the database out before it returns", NULL);
+            {
+                char *txt = readFile(file);
+                check(txt && strncmp(txt, "androidrt-db 1\n", 15) == 0,
+                      "the database is a file in the app's own data folder",
+                      txt ? NULL : "no file was written");
+                check(txt && strstr(txt, "Zo\xc3\xab & <Co>") != NULL,
+                      "and it holds the text the app stored", NULL);
+                free(txt);
+            }
+        } else if (db && reload) {
+            ApakJValue ci;
+            const char *v;
+            int titleCol, bodyCol;
+
+            memset(a, 0, sizeof a);
+            a[0].l = newStr("SELECT _id, title, body FROM notes ORDER BY _id");
+            a[1].l = NULL;
+            ret.l = NULL;
+            check(call(db, "rawQuery", "(Ljava/lang/String;[Ljava/lang/String;)Landroid/database/Cursor;", a, &ret) ==
+                          0 &&
+                      ret.l != NULL,
+                  "a new process opens the app's table with rawQuery()", NULL);
+            cur = (ApakJObject *)ret.l;
+            if (cur) apak_jniRetain(cur);
+            titleCol = cur ? curCol(cur, "title") : -1;
+            bodyCol = cur ? curCol(cur, "body") : -1;
+            memset(&ret, 0, sizeof ret);
+            call(cur, "getCount", "()I", NULL, &ret);
+            check(ret.i == 3, "the three rows the earlier process left are there (the deleted one is not)",
+                  NULL);
+
+            memset(&ret, 0, sizeof ret);
+            check(call(cur, "moveToFirst", "()Z", NULL, &ret) == 0 && ret.z == 1,
+                  "and the cursor walks them", NULL);
+            v = curStr(cur, titleCol);
+            check(v && strcmp(v, "Zo\xc3\xab & <Co>") == 0,
+                  "a UTF-8 title and its XML-looking characters come back byte for byte", NULL);
+            v = curStr(cur, bodyCol);
+            check(v && strcmp(v, "line one\nline two\ttabbed \\ backslash | pipe") == 0,
+                  "a newline, a tab, a backslash and a pipe inside the text survive the file",
+                  v ? "the text changed" : "the cell is null");
+
+            memset(&ret, 0, sizeof ret);
+            call(cur, "moveToNext", "()Z", NULL, &ret);
+            v = curStr(cur, bodyCol);
+            check(v && strcmp(v, "updated body") == 0, "the row that was updated reads back updated", NULL);
+
+            memset(&ret, 0, sizeof ret);
+            call(cur, "moveToNext", "()Z", NULL, &ret);
+            v = curStr(cur, bodyCol);
+            check(v && strlen(v) == 2000 && v[0] == 'a' && v[1000] == '\n',
+                  "a 2,000-character body is stored whole, its newline included", NULL);
+
+            memset(&ci, 0, sizeof ci);
+            ci.i = 0;
+            memset(&ret, 0, sizeof ret);
+            call(helper, "getDatabaseName", "()Ljava/lang/String;", NULL, &ret);
+            check(ret.l && strcmp(apak_jniStringUtf((ApakJObject *)ret.l), "notes.db") == 0,
+                  "the helper still names the database it was built with", NULL);
+            memset(&ret, 0, sizeof ret);
+            call(db, "getVersion", "()I", NULL, &ret);
+            check(ret.i == 3, "and the file's schema version is the one the helper asked for", NULL);
+
+            /* A helper that asks for a newer version than the file holds takes
+             * the file to it after onUpgrade, as Android's helper does. */
+            {
+                ApakJObject *h2 = apak_jniNewInstance("android/database/sqlite/SQLiteOpenHelper");
+                ApakJObject *db2 = NULL;
+                memset(a, 0, sizeof a);
+                a[0].l = ctx;
+                a[1].l = newStr("notes.db");
+                a[2].l = NULL;
+                a[3].i = 4;
+                call(h2, "<init>",
+                     "(Landroid/content/Context;Ljava/lang/String;Landroid/database/sqlite/SQLiteDatabase$CursorFactory;I)V",
+                     a, NULL);
+                ret.l = NULL;
+                call(h2, "getWritableDatabase", "()Landroid/database/sqlite/SQLiteDatabase;", NULL, &ret);
+                db2 = (ApakJObject *)ret.l;
+                memset(&ret, 0, sizeof ret);
+                call(db2, "getVersion", "()I", NULL, &ret);
+                check(db2 != NULL && ret.i == 4,
+                      "a newer helper takes the old file to its version (onUpgrade ran first)", NULL);
+            }
+        }
+        free(big);
+    }
+
+    /* 8d. The queries an app's own screen asks, over the same file: a JOIN with
+     *     aliases and qualified columns, a LEFT JOIN that keeps the row no
+     *     album matches, GROUP BY with COUNT/SUM and a HAVING filter, DISTINCT,
+     *     an ORDER BY on two columns with mixed directions and a NULL, and
+     *     LIMIT/OFFSET. Each answer is compared row for row, in order, so a
+     *     wrong row, a wrong order or a column the parser invented fails here.
+     *     The plain run writes the rows through the helper; the --db-reload run
+     *     opens the same database with a new helper and asks the same questions,
+     *     which is only possible when the persistence path kept every table. */
+    {
+        ApakJObject *ctx = apak_jniNewInstance("android/content/Context");
+        ApakJObject *helper = apak_jniNewInstance("android/database/sqlite/SQLiteOpenHelper");
+        ApakJObject *db = NULL, *cv;
+        const int reload = (argc > 1 && strcmp(argv[1], "--db-reload") == 0) ||
+                           (argc > 2 && strcmp(argv[2], "--db-reload") == 0);
+        ApakJValue a[4];
+
+        check(helper != NULL, "a second helper for the app's music database exists", NULL);
+        if (helper) {
+            memset(a, 0, sizeof a);
+            a[0].l = ctx;
+            a[1].l = newStr("music.db");
+            a[2].l = NULL;
+            a[3].i = 1;
+            check(call(helper, "<init>",
+                       "(Landroid/content/Context;Ljava/lang/String;Landroid/database/sqlite/SQLiteDatabase$CursorFactory;I)V",
+                       a, NULL) == 0,
+                  "SQLiteOpenHelper(Context, music.db, null, 1) constructs", NULL);
+            ret.l = NULL;
+            call(helper, "getWritableDatabase", "()Landroid/database/sqlite/SQLiteDatabase;", NULL, &ret);
+            db = (ApakJObject *)ret.l;
+            if (db) apak_jniRetain(db);
+        }
+        if (db && !reload && argc == 1) {
+            const struct {
+                const char *name;
+                const char *country;
+            } artists[] = { { "Pink Floyd", "UK" }, { "Radiohead", "UK" }, { "Bj\xc3\xb6rk", "IS" },
+                            { "Sigur R\xc3\xb3s", NULL } };
+            const struct {
+                const char *artist;
+                const char *title;
+                const char *year;
+                const char *rating;
+            } albums[] = { { "1", "The Wall", "1979", "4.8" }, { "1", "Animals", "1977", "4.2" },
+                           { "2", "OK Computer", "1997", "4.9" }, { "2", "Kid A", "2000", NULL },
+                           { "3", "Homogenic", "1997", "4.6" } };
+            size_t i;
+
+            memset(a, 0, sizeof a);
+            a[0].l = newStr("CREATE TABLE IF NOT EXISTS artists (_id INTEGER PRIMARY KEY, name TEXT, country TEXT)");
+            check(call(db, "execSQL", "(Ljava/lang/String;)V", a, NULL) == 0,
+                  "the app creates its artists table", NULL);
+            memset(a, 0, sizeof a);
+            a[0].l = newStr("CREATE TABLE IF NOT EXISTS albums (_id INTEGER PRIMARY KEY, artist_id INTEGER, title TEXT, "
+                            "year INTEGER, rating TEXT)");
+            check(call(db, "execSQL", "(Ljava/lang/String;)V", a, NULL) == 0,
+                  "and its albums table, with the owner's id in a column", NULL);
+            for (i = 0; i < sizeof artists / sizeof artists[0]; i++) {
+                cv = apak_jniNewInstance("android/content/ContentValues");
+                cvPut(cv, "name", artists[i].name);
+                if (artists[i].country) cvPut(cv, "country", artists[i].country);
+                check(cv != NULL && dbInsert(db, "artists", cv) == (int64_t)i + 1,
+                      "each artist is one row", NULL);
+            }
+            for (i = 0; i < sizeof albums / sizeof albums[0]; i++) {
+                cv = apak_jniNewInstance("android/content/ContentValues");
+                cvPut(cv, "artist_id", albums[i].artist);
+                cvPut(cv, "title", albums[i].title);
+                cvPut(cv, "year", albums[i].year);
+                if (albums[i].rating) cvPut(cv, "rating", albums[i].rating);
+                check(cv != NULL && dbInsert(db, "albums", cv) == (int64_t)i + 1,
+                      "each album is one row", NULL);
+            }
+        }
+        if (db && (reload || argc == 1)) {
+            const char *when = reload ? "after a restart" : "one run";
+            char label[220];
+            ApakJObject *cur;
+
+            snprintf(label, sizeof label, "%s: a JOIN keeps the seats its ON names, in the row's own order", when);
+            expectCursor(runQuery(db, "SELECT a.name AS artist, b.title AS album FROM artists AS a "
+                                      "INNER JOIN albums b ON b.artist_id = a._id WHERE a.country = 'UK' "
+                                      "ORDER BY b.year ASC"),
+                         "4:Pink Floyd|Animals;Pink Floyd|The Wall;Radiohead|OK Computer;Radiohead|Kid A", label);
+
+            snprintf(label, sizeof label, "%s: a LEFT JOIN keeps the artist no album matches", when);
+            expectCursor(runQuery(db, "SELECT a.name FROM artists a LEFT JOIN albums b ON b.artist_id = a._id "
+                                      "WHERE b._id IS NULL ORDER BY a.name ASC"),
+                         "1:Sigur R\xc3\xb3s", label);
+
+            snprintf(label, sizeof label, "%s: GROUP BY with COUNT and SUM, filtered by HAVING", when);
+            cur = runQuery(db, "SELECT artist_id, COUNT(*) AS n, SUM(year) AS total FROM albums "
+                               "GROUP BY artist_id HAVING COUNT(*) >= 2 ORDER BY artist_id ASC");
+            expectCursor(cur, "2:1|2|3956;2|2|3997", label);
+            snprintf(label, sizeof label, "%s: and the group's columns keep the names the app reads", when);
+            expectCols(cur, "artist_id|n|total", label);
+
+            snprintf(label, sizeof label, "%s: DISTINCT answers one row per country, the NULL first", when);
+            expectCursor(runQuery(db, "SELECT DISTINCT country FROM artists ORDER BY country ASC"),
+                         "3:<null>;IS;UK", label);
+
+            snprintf(label, sizeof label, "%s: two ORDER BY columns, one down, and a NULL rating last", when);
+            expectCursor(runQuery(db, "SELECT title, rating FROM albums ORDER BY rating DESC, title ASC"),
+                         "5:OK Computer|4.9;The Wall|4.8;Homogenic|4.6;Animals|4.2;Kid A|<null>", label);
+
+            snprintf(label, sizeof label, "%s: LIMIT 2 OFFSET 1 skips the newest album", when);
+            expectCursor(runQuery(db, "SELECT title FROM albums ORDER BY year DESC, title ASC LIMIT 2 OFFSET 1"),
+                         "2:Homogenic;OK Computer", label);
+
+            snprintf(label, sizeof label, "%s: MIN, MAX and AVG over the rows that have a rating", when);
+            expectCursor(runQuery(db, "SELECT MIN(year) AS lo, MAX(year) AS hi, AVG(rating) AS avg FROM albums "
+                                      "WHERE rating IS NOT NULL"),
+                         "1:1977|1997|4.625", label);
+
+            snprintf(label, sizeof label, "%s: a bound ? in a JOIN's WHERE reads the same value for every row", when);
+            expectCursor(runQueryArgs(db, "SELECT a.name, COUNT(b._id) AS n FROM artists a "
+                                          "LEFT JOIN albums b ON b.artist_id = a._id "
+                                          "WHERE a.country = ? GROUP BY a._id ORDER BY a.name ASC",
+                                      apak_jniNewStringArray((const char *const[]){ "UK" }, 1)),
+                         "2:Pink Floyd|2;Radiohead|2", label);
+
+            snprintf(label, sizeof label, "%s: DISTINCT and a filter and a descending order together", when);
+            expectCursor(runQuery(db, "SELECT DISTINCT country FROM artists WHERE country IS NOT NULL "
+                                      "ORDER BY country DESC"),
+                         "2:UK;IS", label);
+
+            if (!reload) {
+                check(call(db, "close", "()V", NULL, NULL) == 0,
+                      "close() puts both music tables on the card", NULL);
+            }
+        }
+    }
+
+    /* 8e. What the app writes is what it reads back: every ? of an execSQL
+     *     INSERT takes its own argument, a quoted comma stays in the text and a
+     *     literal NULL is a NULL cell, INSERT OR REPLACE replaces the row its
+     *     PRIMARY KEY names while INSERT OR IGNORE keeps the row it has, UPDATE
+     *     can read the column it sets (n = n + 1), and a WHERE with < or > keeps
+     *     its meaning in a write — that filter used to match every row, so
+     *     `DELETE ... WHERE _id < 2` emptied the table. The plain run writes
+     *     journal.db; the --db-reload run opens it with a new helper, reads the
+     *     rows back and replaces one by the key the file kept. */
+    {
+        ApakJObject *ctx = apak_jniNewInstance("android/content/Context");
+        ApakJObject *helper = apak_jniNewInstance("android/database/sqlite/SQLiteOpenHelper");
+        ApakJObject *db = NULL;
+        const int reload = (argc > 1 && strcmp(argv[1], "--db-reload") == 0) ||
+                           (argc > 2 && strcmp(argv[2], "--db-reload") == 0);
+        ApakJValue a[4];
+
+        check(helper != NULL, "a helper for the app's journal database exists", NULL);
+        if (helper) {
+            memset(a, 0, sizeof a);
+            a[0].l = ctx;
+            a[1].l = newStr("journal.db");
+            a[2].l = NULL;
+            a[3].i = 1;
+            check(call(helper, "<init>",
+                       "(Landroid/content/Context;Ljava/lang/String;Landroid/database/sqlite/SQLiteDatabase$CursorFactory;I)V",
+                       a, NULL) == 0,
+                  "SQLiteOpenHelper(Context, journal.db, null, 1) constructs", NULL);
+            ret.l = NULL;
+            call(helper, "getWritableDatabase", "()Landroid/database/sqlite/SQLiteDatabase;", NULL, &ret);
+            db = (ApakJObject *)ret.l;
+            if (db) apak_jniRetain(db);
+        }
+        if (db && !reload && argc == 1) {
+            check(dbExecArgs(db, "CREATE TABLE IF NOT EXISTS entries (_id INTEGER PRIMARY KEY, title TEXT, n INTEGER, "
+                                 "note TEXT)", NULL, 0) == 0,
+                  "the app creates its journal table", NULL);
+            check(dbExecArgs(db, "INSERT INTO entries (title, n) VALUES (?, ?)",
+                             (const char *const[]){ "alpha", "1" }, 2) == 0,
+                  "execSQL takes one value per bind", NULL);
+            check(dbExecArgs(db, "INSERT INTO entries (title, n) VALUES (?, ?)",
+                             (const char *const[]){ "beta", "2" }, 2) == 0,
+                  "and a second row", NULL);
+            expectCursor(runQuery(db, "SELECT _id, title, n FROM entries ORDER BY _id ASC"),
+                         "2:1|alpha|1;2|beta|2",
+                         "each ? of an execSQL insert keeps its own argument");
+            check(dbExecArgs(db, "INSERT OR REPLACE INTO entries (_id, title, n) VALUES (2, 'beta 2', 20)", NULL, 0) == 0,
+                  "INSERT OR REPLACE runs", NULL);
+            expectCursor(runQuery(db, "SELECT _id, title, n FROM entries ORDER BY _id ASC"),
+                         "2:1|alpha|1;2|beta 2|20",
+                         "INSERT OR REPLACE replaces the row its key names, and adds none");
+            check(dbExecArgs(db, "INSERT OR IGNORE INTO entries (_id, title, n) VALUES (2, 'ignored', 99)", NULL, 0) == 0,
+                  "INSERT OR IGNORE runs", NULL);
+            expectCursor(runQuery(db, "SELECT _id, title, n FROM entries ORDER BY _id ASC"),
+                         "2:1|alpha|1;2|beta 2|20",
+                         "INSERT OR IGNORE keeps the row it has");
+            check(dbExecArgs(db, "UPDATE entries SET n = n + 1 WHERE _id = ?", (const char *const[]){ "2" }, 1) == 0,
+                  "UPDATE runs with a bound key", NULL);
+            expectCursor(runQuery(db, "SELECT n FROM entries WHERE _id = 2"), "1:21",
+                         "UPDATE ... SET n = n + 1 adds one to the row's own value");
+            check(dbExecArgs(db, "INSERT INTO entries (title, n, note) VALUES ('a, b', 5, NULL)", NULL, 0) == 0,
+                  "a quoted comma and a literal NULL go in", NULL);
+            expectCursor(runQuery(db, "SELECT title, note FROM entries WHERE n = 5"), "1:a, b|<null>",
+                         "the quoted comma stays in the text and NULL is a NULL cell");
+            check(dbExecArgs(db, "UPDATE entries SET title = ?, note = ? WHERE _id >= ?",
+                             (const char *const[]){ "zeta", "kept", "3" }, 3) == 0,
+                  "an UPDATE with three binds runs", NULL);
+            expectCursor(runQuery(db, "SELECT _id, title, n, note FROM entries ORDER BY _id ASC"),
+                         "3:1|alpha|1|<null>;2|beta 2|21|<null>;3|zeta|5|kept",
+                         "each bind of an UPDATE lands in its own column");
+            check(dbExecArgs(db, "DELETE FROM entries WHERE _id < 2", NULL, 0) == 0,
+                  "DELETE with a less-than filter runs", NULL);
+            expectCursor(runQuery(db, "SELECT _id FROM entries ORDER BY _id ASC"), "2:2;3",
+                         "DELETE ... WHERE _id < 2 removes one row, not the table");
+            check(dbDelete(db, "entries", "n > ?", (const char *const[]){ "20" }, 1) == 1,
+                  "delete() with a greater-than filter removes the one row it names", NULL);
+            expectCursor(runQuery(db, "SELECT _id, title, n FROM entries ORDER BY _id ASC"), "1:3|zeta|5",
+                         "and the row under the filter is still there");
+            check(dbExecArgs(db, "INSERT INTO entries (title, n) VALUES ('kept', 7)", NULL, 0) == 0,
+                  "a last row is written before close", NULL);
+            expectCursor(runQuery(db, "SELECT _id, title, n, note FROM entries ORDER BY _id ASC"),
+                         "2:3|zeta|5|kept;4|kept|7|<null>",
+                         "the rows the app wrote before close");
+            check(call(db, "close", "()V", NULL, NULL) == 0,
+                  "close() puts the journal on the card", NULL);
+        }
+        if (db && reload) {
+            expectCursor(runQuery(db, "SELECT _id, title, n, note FROM entries ORDER BY _id ASC"),
+                         "2:3|zeta|5|kept;4|kept|7|<null>",
+                         "after a restart: the rows a previous run wrote come back");
+            check(dbExecArgs(db, "INSERT OR REPLACE INTO entries (_id, title, n) VALUES (3, 'zeta 2', 50)", NULL, 0) == 0,
+                  "after a restart: INSERT OR REPLACE runs", NULL);
+            expectCursor(runQuery(db, "SELECT _id, title, n FROM entries ORDER BY _id ASC"),
+                         "2:3|zeta 2|50;4|kept|7",
+                         "after a restart: the primary key it replaces came back from the file");
+            check(dbDelete(db, "entries", "n > 20", NULL, 0) == 1,
+                  "after a restart: delete() with a greater-than filter removes one row", NULL);
+            expectCursor(runQuery(db, "SELECT _id, title, n FROM entries ORDER BY _id ASC"), "1:4|kept|7",
+                         "after a restart: and the replaced row is the one it removed");
+        }
+    }
 
     /* 9. The members a real APK's start-up asked for and did not get: a Locale
      *    from a language tag, a LocaleList from Locale[], a singleton set, a

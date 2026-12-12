@@ -2721,6 +2721,13 @@ func executeYouTubeSearchContext(parent context.Context, config *Config, command
 		}
 	}
 
+	// The content-block rules are read once from the snapshot this search was
+	// handed. A change made while it runs takes effect on the list already on
+	// screen (contentBlockApplyNow) and on the next fetch, never halfway
+	// through one list.
+	cbRules := contentBlockRulesFromVars(vars)
+	cbShortsFeed := resultVar == mediaShortsVar
+
 	// publish replaces the grid with a first page: the list, a cleared error
 	// line, no focus ring and the first card warmed so Play is immediate.
 	publish := func(videos []VideoInfo) {
@@ -2739,6 +2746,23 @@ func executeYouTubeSearchContext(parent context.Context, config *Config, command
 		if stale() {
 			return
 		}
+		if unfiltered := len(videos); unfiltered > 0 {
+			videos = contentBlockFilterVideos(videos, cbRules, cbShortsFeed)
+			switch {
+			case len(videos) == 0:
+				// Every entry was blocked. The list says so instead of looking
+				// like a search that found nothing. A page that lost only some
+				// cards says nothing: a toast for every filtered page would
+				// repeat through a whole paging run.
+				ShowToast("Content blocking hid every result here — Settings → Media & playback", ToastKindInfo)
+			}
+			if appendMode && len(videos) == 0 {
+				// A whole page of blocked videos is not "no more results":
+				// page again and the rest of the list can still arrive.
+				markMediaPageSettled(resultVar, false)
+				return
+			}
+		}
 		// An answer, even an empty follow-up page, ends whatever failure the
 		// list showed. Failures never come through here (fail below), so this
 		// clear cannot wipe the note a failure has just written.
@@ -2751,6 +2775,10 @@ func executeYouTubeSearchContext(parent context.Context, config *Config, command
 		stalePainted = false
 		if appendMode {
 			current, _ := config.Variables.Custom[resultVar].([]VideoInfo)
+			// The list on screen may predate a rule change: filter it with the
+			// same rules as the page so a blocked card cannot come back through
+			// the merge.
+			current = contentBlockFilterVideos(current, cbRules, cbShortsFeed)
 			merged, added := mergeMediaResults(current, videos)
 			if added == 0 {
 				markMediaPageSettled(resultVar, true)
@@ -2902,6 +2930,7 @@ func executeYouTubeSearchContext(parent context.Context, config *Config, command
 		if !appendMode {
 			if cached, ok := cacheGetStale(db, cacheKey); ok {
 				if json.Unmarshal(cached, &staleResults) == nil && len(staleResults) > 0 {
+					staleResults = contentBlockFilterVideos(staleResults, cbRules, cbShortsFeed)
 					publish(staleResults)
 					stalePainted = true
 				}
@@ -3978,9 +4007,21 @@ func playVideoInfo(config *Config, v VideoInfo) {
 	// aborts on the handheld ("libX11.so.6: cannot open shared object file"),
 	// which left every video stuck on a black screen.
 	go func() {
+		// Read the Downloads library on this goroutine, not the press thread:
+		// the first read can take a moment on a cold start, and the loading
+		// card is already up. A saved video then starts from the card even if
+		// Media has not been opened this run. The page URL below stays the
+		// video's page for Continue, favorites, subtitles and Watch Party.
+		dlLibraryLoadForPlay(prepareCtx)
+		if prepareCtx.Err() != nil {
+			finishVideoPrepare(prepareSeq)
+			logDebug("stream", "playVideoInfo: load cancelled before playback")
+			return
+		}
+		playURL := dlVideoStartURL(url)
 		// A cancelled load played nothing, so it must not count as a play in the
 		// recently-played list or the playtime figures.
-		outcome := resolveAndStartPlayback(prepareSeq, prepareCtx, config, url, v.Position, "playVideoInfo")
+		outcome := resolveAndStartPlayback(prepareSeq, prepareCtx, config, playURL, v.Position, "playVideoInfo")
 		if outcome.Played() {
 			tbxPost(func() { recordPlayed(config, url) }) // config and its save are the main thread's
 		}

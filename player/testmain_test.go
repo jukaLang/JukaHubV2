@@ -24,6 +24,10 @@ func TestMain(m *testing.M) {
 	if err == nil {
 		browserAdBlockSitesPath = func() string { return filepath.Join(dir, "browser-block.json") }
 		resetBrowserAdBlockSitesForTest()
+		// Videos played to the end are remembered for the content block's
+		// Hide watched switch; the suite's playback must not reach the real
+		// list on the developer's card.
+		contentBlockWatchedPath = func() string { return filepath.Join(dir, "watched-videos.json") }
 	}
 	// Same reason for the cookie jar: it is written to the data directory now,
 	// and a page load in the suite must not touch the real card.

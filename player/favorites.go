@@ -334,6 +334,10 @@ func updateRecentPosition(url string, positionSec float64) {
 		}
 		if v.Duration > 0 && positionSec >= v.Duration*0.95 {
 			v.Position = 0
+			// The offset alone cannot tell a finished video from one that
+			// never started, and this list forgets after twenty entries. The
+			// content block's Hide watched switch reads this mark.
+			contentBlockNoteWatched(url)
 		} else {
 			v.Position = positionSec
 		}

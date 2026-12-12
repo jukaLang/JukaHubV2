@@ -654,6 +654,11 @@ func main() {
 	deferStartupTask("cache-sweep", func() { sweepSharedCacheLater(2 * time.Minute) })
 	// Temp video downloads a crash or power cut left on the card.
 	deferStartupTask("temp-videos", func() { go sweepTempVideos() })
+	// The Downloads library is read before a video page asks whether it is
+	// saved (videosheet.go, core.go): Play of a saved video and the sheet's
+	// "In Downloads" ask it directly, and an unread library made a restart
+	// look as if nothing had been saved.
+	deferStartupTask("downloads-library", dlLibraryEnsureLoaded)
 	// RetroArch settings a launch changed and a crash or power cut left in
 	// retroarch.cfg go back to the user's (racfgscope.go; its own goroutine).
 	deferStartupTask("retroarch-scope", raScopeStartupRecover)

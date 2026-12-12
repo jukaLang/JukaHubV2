@@ -555,9 +555,9 @@ func ytDlpJSRuntimeArgs(ytDlpPath string) []string {
 }
 
 // ytDlpJSRuntimePath is the QuickJS binary beside the helper, or "" when there
-// is none. QuickJS-NG is the runtime JukaHub pins and installs on Windows
-// (ytdlp_jsruntime.go); a qjs the user dropped beside yt-dlp on the handheld is
-// found here too.
+// is none. QuickJS-NG is the runtime JukaHub pins and installs on Windows and
+// the Linux handhelds (ytdlp_jsruntime.go); a qjs the user dropped beside
+// yt-dlp is found here too.
 func ytDlpJSRuntimePath(ytDlpPath string) string {
 	if ytDlpPath == "" || !filepath.IsAbs(ytDlpPath) {
 		return ""

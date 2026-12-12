@@ -355,6 +355,9 @@ func devCheckSanitize(f *devCheckFile) {
 				res.Locked = false
 			}
 			res.Evidence = devCheckCleanLines(res.Evidence)
+			if (res.State == dcPass || res.State == dcFail) && !res.Auto && len(res.Evidence) == 0 {
+				res.Evidence = []string{devCheckNoMeasurementLine(res.State)}
+			}
 			res.Note = devCheckClip(devCheckScrub(res.Note), devCheckNoteMax)
 			steps[id] = res
 		}
@@ -699,6 +702,38 @@ func devCheckSetEvidence(runID int64, id string, lines []string, auto string) {
 	devCheckSave()
 }
 
+// devCheckNoMeasurementLine names a Pass or Fail the player decided without a
+// measurement, in a new answer and in a stored run. Pure.
+func devCheckNoMeasurementLine(state string) string {
+	if state == dcFail {
+		return "No measurement: the tester marked it broken"
+	}
+	return "No measurement: the tester marked it working"
+}
+
+// devCheckPlayerAnswer is res after the player's own answer. A timeout line no
+// longer says "with no answer" — the tester answered afterwards — and a step
+// with no measurement says the tester decided it, so a report never shows a
+// Pass or Fail with an empty Evidence cell. Pure.
+func devCheckPlayerAnswer(res devCheckResult, state string) devCheckResult {
+	if state == dcPass || state == dcFail {
+		const noAnswer = " with no answer"
+		kept := make([]string, 0, len(res.Evidence))
+		for _, line := range res.Evidence {
+			if strings.HasPrefix(line, "Timed out after ") && strings.HasSuffix(line, noAnswer) {
+				line = strings.TrimSuffix(line, noAnswer) + "; the tester answered afterwards"
+			}
+			kept = append(kept, line)
+		}
+		res.Evidence = kept
+		if len(res.Evidence) == 0 {
+			res.Evidence = []string{devCheckNoMeasurementLine(state)}
+		}
+	}
+	res.State, res.Auto = state, false
+	return res
+}
+
 // devCheckAnswer records the player's answer for step i and moves on to the
 // next step without one. It reports whether every step is answered now. Main
 // thread.
@@ -710,7 +745,7 @@ func devCheckAnswer(i int, state string) bool {
 	id := devCheckSteps[i].id
 	res := run.Steps[id]
 	if res.State != dcNotHere && !res.Locked {
-		res.State, res.Auto = state, false
+		res = devCheckPlayerAnswer(res, state)
 		run.Steps[id] = res
 	}
 	next := devCheckNextOpen(run, i)
@@ -891,9 +926,23 @@ func devCheckResultLine(run *devCheckRun) string {
 	case devCheckRunPassed(run):
 		return "Pass — every check passed"
 	case fail > 0:
-		return "Fail — " + pluralizeCount(fail, "check failed", "checks failed")
+		line := "Fail — " + pluralizeCount(fail, "check failed", "checks failed")
+		if skip > 0 {
+			line += ", " + pluralizeCount(skip, "check skipped", "checks skipped")
+		}
+		if notHere > 0 {
+			line += ", " + pluralizeCount(notHere, "check cannot run here", "checks cannot run here")
+		}
+		return line
 	case skip > 0 || notHere > 0:
-		return "Not a pass — " + pluralizeCount(skip+notHere, "check was skipped", "checks were skipped")
+		var parts []string
+		if skip > 0 {
+			parts = append(parts, pluralizeCount(skip, "check was skipped", "checks were skipped"))
+		}
+		if notHere > 0 {
+			parts = append(parts, pluralizeCount(notHere, "check cannot run here", "checks cannot run here"))
+		}
+		return "Not a pass — " + strings.Join(parts, ", ")
 	}
 	return "Finished — " + strconv.Itoa(pass) + " passed"
 }
@@ -1023,7 +1072,8 @@ func devCheckReport(run devCheckRun, facts devCheckFacts) string {
 	head := strings.Join(tally[:len(tally)-1], ", ")
 	fmt.Fprintf(&b, "Of the %d checks, %s and %s. ", len(devCheckSteps), head, last)
 	b.WriteString("Result: " + devCheckResultLine(&run) + ". A skipped check is never a pass. ")
-	b.WriteString("Evidence is what JukaHub measured itself; \"measured\" marks a result it decided from that alone, " +
+	b.WriteString("Evidence is what JukaHub measured itself, or the tester's answer when JukaHub measured nothing; " +
+		"\"measured\" marks a result it decided from that alone, " +
 		"the others are the tester's verdict. Quitting JukaHub back to one MainUI cannot be seen from inside JukaHub " +
 		"and is not part of this check.\n\n")
 	if run.ResumedFrom != "" {

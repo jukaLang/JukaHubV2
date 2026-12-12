@@ -91,6 +91,13 @@ type ytExtras struct {
 	segDone  []bool
 	segState ytLoadState
 	segAt    time.Time
+
+	// votes is Return YouTube Dislike's count for the video (videodislikes.go),
+	// kept beside the watch page's facts so the player shows both from one
+	// table.
+	votes      videoVotes
+	votesState ytLoadState
+	votesAt    time.Time
 }
 
 // ytTube is the table of videos' facts. Main thread only.

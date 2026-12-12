@@ -1039,7 +1039,11 @@ type webRun struct {
 // webBlock is one laid-out unit: a paragraph, heading, list item, quote, code
 // block or horizontal rule.
 type webBlock struct {
-	Runs  []webRun
+	Runs []webRun
+	// Blank marks the invisible character boxSpacer writes for a box the page
+	// sized in CSS but laid nothing out in. It holds no content: a box left
+	// empty by the ad pass collapses even though this run names it.
+	Blank bool
 	Style webStyle
 	// ContainerIDs lists the CSS containment containers enclosing this block,
 	// outermost first. It is the parse-time element ancestry, kept separately
@@ -1511,6 +1515,11 @@ type webBoxInfo struct {
 	// only declares padding/width/height still needs a box ID so its children
 	// inherit the right measure, but it has nothing to paint itself.
 	visual bool
+	// slot marks an element whose class or id names an ad slot or a loading
+	// skeleton. An empty box with a background collapses only when it is one of
+	// these (webBoxEmptied): a grey slot's fill is a hole, a coloured plate is
+	// not.
+	slot bool
 	// anchor marks a box that exists only because its element is positioned:
 	// it is a containing block for absolutely positioned descendants
 	// (webpage_layers.go) and takes no part in flow, measure or paint.
@@ -2152,6 +2161,25 @@ func newWebRuleIndex(rules []webRule) *webRuleIndex {
 		byClass: make(map[string][]int32),
 		byTag:   make(map[string][]int32),
 	}
+	// A rule is keyed by the class of its subject compound that the fewest
+	// other selectors use, not the first one. CNN's sheet names 1282 rules
+	// with `container__video-duration`, and an element that carries it pulled
+	// all of them; the same rules also carry a rarer modifier class, and that
+	// key cuts the test list to a handful. Any class of the subject must be on
+	// the element, so keying by the rarest one is as sound as the first.
+	freq := make(map[string]int, len(ix.byID)*4)
+	for i := range rules {
+		sel := rules[i].sel
+		if sel == nil || sel.never || len(sel.compounds) == 0 {
+			continue
+		}
+		subject := &sel.compounds[len(sel.compounds)-1]
+		for j := range subject.simples {
+			if s := &subject.simples[j]; s.kind == webSelClass && webASCIIName(s.name) {
+				freq[strings.ToLower(s.name)]++
+			}
+		}
+	}
 	for i := range rules {
 		sel := rules[i].sel
 		if sel == nil || sel.never || len(sel.compounds) == 0 {
@@ -2162,6 +2190,7 @@ func newWebRuleIndex(rules []webRule) *webRuleIndex {
 		// pair strings.EqualFold matches (ſ and s, ς and σ), so a non-ASCII
 		// name is left to the next key, or to rest.
 		var id, class string
+		least := 0
 		for j := range subject.simples {
 			switch s := &subject.simples[j]; s.kind {
 			case webSelID:
@@ -2169,8 +2198,12 @@ func newWebRuleIndex(rules []webRule) *webRuleIndex {
 					id = strings.ToLower(s.name)
 				}
 			case webSelClass:
-				if class == "" && webASCIIName(s.name) {
-					class = strings.ToLower(s.name)
+				if !webASCIIName(s.name) {
+					continue
+				}
+				name := strings.ToLower(s.name)
+				if class == "" || freq[name] < least {
+					class, least = name, freq[name]
 				}
 			}
 		}
@@ -2198,7 +2231,11 @@ func webASCIIName(name string) bool {
 	return true
 }
 
-// candidates lists, in sheet order, the rules that may match el.
+// candidates lists the rules that may match el. The list need not be in sheet
+// order: every caller sorts its matches by cascade order (webSortCascade),
+// which orders fully by layer, specificity and the rule's unique source
+// order. A class attribute that repeats a name can append one bucket twice,
+// and those additions are adjacent, so Compact removes them without a sort.
 func (ix *webRuleIndex) candidates(el *webElement) []int32 {
 	if ix == nil {
 		return nil
@@ -2212,7 +2249,6 @@ func (ix *webRuleIndex) candidates(el *webElement) []int32 {
 		out = append(out, ix.byClass[strings.ToLower(c)]...)
 	}
 	out = append(out, ix.byTag[el.tag]...)
-	slices.Sort(out)
 	return slices.Compact(out)
 }
 
@@ -6954,15 +6990,20 @@ func webSelCompoundTest(c *webSelCompound, chain []webElement, idx int, mode web
 }
 
 // test answers one simple selector for chain[idx]. Ids and classes compare
-// case-insensitively, as the reader always has.
+// case-insensitively, as the reader always has. The exact compare runs first:
+// a sheet and a page almost always agree on case, and this is the hottest
+// loop of the style pass (11% of a CNN parse in strings.EqualFold alone).
 func (s *webSelSimple) test(chain []webElement, idx int, mode webSelMode) webSelTri {
 	el := &chain[idx]
 	switch s.kind {
 	case webSelID:
-		return webSelBool(strings.EqualFold(el.id, s.name))
+		if el.id == s.name || len(el.id) == len(s.name) && strings.EqualFold(el.id, s.name) {
+			return webSelYes
+		}
+		return webSelNo
 	case webSelClass:
 		for _, have := range el.classes {
-			if strings.EqualFold(have, s.name) {
+			if have == s.name || len(have) == len(s.name) && strings.EqualFold(have, s.name) {
 				return webSelYes
 			}
 		}
@@ -11522,8 +11563,11 @@ type webParser struct {
 	// are put back at their placeholders once the page has been read.
 	reactChunks bool
 	reactSlots  map[string]int
-	reactMoves  []webReactMove
-	reactOpen   *webReactOpen
+	// reactSlotPath holds the box chain open at each chunk's <template B:n>
+	// placeholder, which is where the chunk belongs (reactRebaseChunk).
+	reactSlotPath map[string][]int
+	reactMoves    []webReactMove
+	reactOpen     *webReactOpen
 	// form is the <form> the parser is inside, so a control knows where its
 	// value goes. Nested forms are invalid HTML, so one is enough. formSeq
 	// numbers them, so a later <form> never inherits an earlier one's ID.
@@ -11644,8 +11688,12 @@ func parseWebPageWithLinkedSheets(source, extraCSS, baseURL string, sheets []web
 	// load. The reader does not run that script, so it shows the chunk where
 	// it stands instead of dropping the page's whole main column (Yahoo's
 	// top stories live in one). Pages without the swap keep [hidden] as
-	// display:none.
-	p.reactChunks = strings.Contains(source, "$RC(")
+	// display:none. The paired `<template id="B:n">` placeholder is proof of
+	// the same swap when the script text never reaches the reader's parser:
+	// the DOM pass that closes the page's tags writes script bodies out (they
+	// are never drawn), so a rebuilt Yahoo loses `$RC(`, and the stories went
+	// with it until the templates were read too.
+	p.reactChunks = strings.Contains(source, "$RC(") || webReactTemplatesPresent(source)
 	p.css.WriteString(extraCSS)
 	if len(sheets) > 0 {
 		webCollectOrderedCSS(source, sheets, &p.css)
@@ -11678,6 +11726,7 @@ func parseWebPageWithLinkedSheets(source, extraCSS, baseURL string, sheets []web
 		p.endButton()
 	}
 	p.reactChunkSwap()
+	webCollapseEmptyBoxes(doc)
 	// A detached layer left open at the end of the page ends there, and the
 	// line it set aside with it.
 	p.resumeDetachedAbove(-1)
@@ -12790,6 +12839,10 @@ func (p *webParser) startTag(name, attrs string, selfClose bool) {
 			}
 			if _, seen := p.reactSlots[n]; !seen {
 				p.reactSlots[n] = len(p.blocks)
+				if p.reactSlotPath == nil {
+					p.reactSlotPath = make(map[string][]int, 2)
+				}
+				p.reactSlotPath[n] = p.boxPath()
 			}
 		}
 	}
@@ -12843,7 +12896,7 @@ func (p *webParser) startTag(name, attrs string, selfClose bool) {
 			} else if n, ok := webReactIDNumber(id, 'S'); ok && p.reactOpen == nil {
 				if slot, seen := p.reactSlots[n]; seen {
 					p.flush()
-					p.reactOpen = &webReactOpen{slot: slot, start: len(p.blocks), frame: len(p.stack)}
+					p.reactOpen = &webReactOpen{slot: slot, start: len(p.blocks), frame: len(p.stack), path: p.reactSlotPath[n]}
 				}
 			}
 		}
@@ -13674,7 +13727,7 @@ func (p *webParser) endTag(name string) {
 		}
 		if p.reactOpen != nil && p.reactOpen.frame == i {
 			// The chunk's own blocks are complete: they end where it ends.
-			p.reactMoves = append(p.reactMoves, webReactMove{slot: p.reactOpen.slot, start: p.reactOpen.start, end: len(p.blocks)})
+			p.reactMoves = append(p.reactMoves, webReactMove{slot: p.reactOpen.slot, start: p.reactOpen.start, end: len(p.blocks), path: p.reactOpen.path})
 			p.reactOpen = nil
 		}
 		p.stack = p.stack[:i]
@@ -13757,9 +13810,11 @@ func (p *webParser) push(el webElement, style webStyle, kind string, attrs strin
 		}
 		p.doc.Boxes[boxID] = webBoxInfo{
 			style: style, visual: webStyleHasBox(style),
+			slot:   webBoxSlotNamed(attrs),
 			anchor: !webStyleHasBox(style) && !webStyleHasLayoutBox(style),
 			group:  group, parent: inner,
 		}
+
 	}
 	// An absolutely positioned block opens a layer for its whole subtree,
 	// unless it sits inside one already (webpage_layers.go).
@@ -14367,6 +14422,19 @@ func webCascadedSupportedWidth(name string, matched []*webRule, inlineDecls, inl
 	return "", false
 }
 
+// webValueUsesContainerUnit reports whether a declaration value or custom
+// property carries the `cq` unit (`10cqw`, `calc(100cqh - 2rem)`). It scans
+// instead of lower-casing the value: this runs for every declaration of every
+// element, and the allocation showed up in the style pass on a large page.
+func webValueUsesContainerUnit(value string) bool {
+	for i := 0; i+1 < len(value); i++ {
+		if value[i]|0x20 == 'c' && value[i+1]|0x20 == 'q' {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 	st := p.topStyle()
 	// Non-inherited properties start clean for every element.
@@ -14404,7 +14472,6 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 		chain = append(chain, frame.el)
 	}
 	chain = append(chain, el)
-
 	// A rule that would hide the element is matched strictly, so a selector
 	// the reader cannot fully decide never blanks the page, and one that would
 	// reveal it also reaches what a page opens on :hover (webSelMode). The
@@ -14440,24 +14507,46 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 	// from, so a shorthand and a longhand for the same side resolve by which
 	// comes later (webResolveBoxSides).
 	rank := make(map[string]int, 16+len(hints))
+	inlineDecls, inlineImportant := parseWebDeclsSplit(htmlTagAttribute(attrs, "style"))
+	// The cascade blocks in increasing priority: presentation hints, the
+	// sheet's normal declarations in cascade order, the inline style, the
+	// sheet's !important rules, then the inline !important style. Reading them
+	// back to front writes each property once, with the value that wins,
+	// instead of copying every matched declaration into the map and
+	// overwriting most of them. On CNN's front page an element matches dozens
+	// of rules, so this is most of the winning-value work of the style pass.
+	type webCascadeBlock struct {
+		decls map[string]string
+		rank  int
+	}
+	blocks := make([]webCascadeBlock, 0, len(matched)+len(matched)/4+3)
 	seq := 0
-	cascade := func(decls map[string]string) {
+	addBlock := func(decls map[string]string) {
+		if len(decls) == 0 {
+			return
+		}
 		seq++
-		for name, value := range decls {
+		blocks = append(blocks, webCascadeBlock{decls: decls, rank: seq})
+	}
+	addBlock(hints)
+	for _, rule := range matched {
+		addBlock(rule.decls)
+	}
+	addBlock(inlineDecls)
+	for _, rule := range webImportantCascade(matched) {
+		addBlock(rule.important)
+	}
+	addBlock(inlineImportant)
+	for i := len(blocks) - 1; i >= 0; i-- {
+		block := blocks[i]
+		for name, value := range block.decls {
+			if _, seen := merged[name]; seen {
+				continue
+			}
 			merged[name] = value
-			rank[name] = seq
+			rank[name] = block.rank
 		}
 	}
-	cascade(hints)
-	for _, rule := range matched {
-		cascade(rule.decls)
-	}
-	inlineDecls, inlineImportant := parseWebDeclsSplit(htmlTagAttribute(attrs, "style"))
-	cascade(inlineDecls)
-	for _, rule := range webImportantCascade(matched) {
-		cascade(rule.important)
-	}
-	cascade(inlineImportant)
 	// An animation that holds its end state (fill-mode forwards or both) shows
 	// that state once it has run: a fade-in's opacity 1, a preloader's 0.
 	p.applyAnimationEnd(merged)
@@ -14467,20 +14556,29 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 	// Keep the cascade before cq* substitution. A declaration can hide a cq
 	// unit behind var(), so the custom properties are inspected too even though
 	// applyWebDecls will ignore them.
-	rawDecls := make(map[string]string, len(merged))
 	needsCQ := false
-	for name, value := range merged {
-		rawDecls[name] = value
-		if strings.Contains(strings.ToLower(value), "cq") {
+	for _, value := range merged {
+		if webValueUsesContainerUnit(value) {
 			needsCQ = true
+			break
 		}
 	}
 	if !needsCQ && st.Vars != nil {
 		for _, value := range st.Vars.props {
-			if strings.Contains(strings.ToLower(value), "cq") {
+			if webValueUsesContainerUnit(value) {
 				needsCQ = true
 				break
 			}
+		}
+	}
+	// rawDecls is the cascade before container units resolve, which only the
+	// container-query context reads: a page without `cq` units (nearly every
+	// page) does not pay for the copy.
+	var rawDecls map[string]string
+	if needsCQ {
+		rawDecls = make(map[string]string, len(merged))
+		for name, value := range merged {
+			rawDecls[name] = value
 		}
 	}
 	for name := range merged {
@@ -14546,7 +14644,10 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 			}
 		}
 		if ok {
-			merged[name], rawDecls[name] = value, value
+			merged[name] = value
+			if rawDecls != nil {
+				rawDecls[name] = value
+			}
 		} else {
 			delete(merged, name)
 			delete(rawDecls, name)
@@ -14717,12 +14818,18 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 // page's own swap script would put it: blocks [start,end) belong at slot.
 type webReactMove struct {
 	slot, start, end int
+	// path is the box chain open where the placeholder sits. The chunk is read
+	// at the end of the document, so its blocks carry the body's chain and
+	// miss the elements the placeholder sits in; reactRebaseChunk puts them
+	// under this path instead.
+	path []int
 }
 
 // webReactOpen is the chunk the parser is inside now: its placeholder's block
 // slot, the block index its content starts at, and the stack frame it opened.
 type webReactOpen struct {
 	slot, start, frame int
+	path               []int
 }
 
 // webReactIDNumber reads a React streaming id ("B:3", "S:3") and returns its
@@ -14738,6 +14845,41 @@ func webReactIDNumber(id string, side byte) (string, bool) {
 		}
 	}
 	return id[2:], true
+}
+
+// webReactTemplatesPresent reports a page with a React streaming placeholder:
+// a `<template id="B:n">` that the page's own chunk script moves a parked
+// `S:n` chunk into. The template is the half of the swap the reader can always
+// see — a page rebuilt by the DOM pass keeps its elements and loses the
+// script body that named $RC — so a page whose script text never arrived still
+// gets its chunks placed. A plain `<div id="B:n">` placeholder is not the
+// streaming form and does not count.
+func webReactTemplatesPresent(source string) bool {
+	for i := 0; i < len(source); {
+		j := strings.Index(source[i:], "<template")
+		if j < 0 {
+			return false
+		}
+		j += i
+		k := j + len("<template")
+		if k < len(source) {
+			switch c := source[k]; c {
+			case '>', '/', ' ', '\t', '\r', '\n', '\f':
+			default:
+				i = k
+				continue
+			}
+		}
+		end := findTextBrowserTagEnd(source, j+1)
+		if end < 0 {
+			return false
+		}
+		if n, ok := webReactIDNumber(htmlTagAttribute(source[j+1:end], "id"), 'B'); ok && n != "" {
+			return true
+		}
+		i = end + 1
+	}
+	return false
 }
 
 // webReactChunkID reports whether id names a React streaming-SSR chunk: a div
@@ -15732,6 +15874,7 @@ func (p *webParser) reactChunkSwap() {
 		if m.end <= m.start || m.slot < 0 || m.start < 0 || m.end > len(p.blocks) || m.slot > len(p.blocks) {
 			continue
 		}
+		p.reactRebaseChunk(m)
 		bySlot[m.slot] = append(bySlot[m.slot], p.blocks[m.start:m.end]...)
 		for i := m.start; i < m.end; i++ {
 			inside[i] = true
@@ -17126,6 +17269,252 @@ func webBoxIsOpacityGroup(d *webDocument, id int) bool {
 	return ok && info.style.HasOpacity && info.style.Opacity < 0.999
 }
 
+// reactRebaseChunk puts a streamed chunk's blocks under the box chain open at
+// its placeholder. The chunk is read at the end of the document, after the
+// placeholder's ancestors have closed, so its blocks carry the body's chain and
+// are laid out beside <main> instead of inside it. Yahoo's hero is such a
+// chunk: beside main it left main's min-height floor to fill the band under the
+// header. The chain shared by the chunk's blocks is replaced by the
+// placeholder's path, and each chunk box that pointed at the body is re-parented
+// to the path's deepest box.
+func (p *webParser) reactRebaseChunk(m webReactMove) {
+	if len(m.path) == 0 || p.doc == nil || m.start < 0 || m.end > len(p.blocks) {
+		return
+	}
+	// The shared prefix of the chunk's box chains.
+	var prefix []int
+	for _, b := range p.blocks[m.start:m.end] {
+		if len(b.Boxes) == 0 {
+			continue
+		}
+		if prefix == nil {
+			prefix = b.Boxes
+			continue
+		}
+		n := 0
+		for n < len(prefix) && n < len(b.Boxes) && prefix[n] == b.Boxes[n] {
+			n++
+		}
+		prefix = prefix[:n]
+	}
+	if len(prefix) == 0 || len(m.path) <= len(prefix) {
+		return
+	}
+	for k := range prefix {
+		if m.path[k] != prefix[k] {
+			return // the chunk did not sit inside the placeholder's chain
+		}
+	}
+	tail := append([]int(nil), m.path[len(prefix):]...)
+	for j := m.start; j < m.end && j < len(p.blocks); j++ {
+		b := &p.blocks[j]
+		if len(b.Boxes) < len(prefix) {
+			continue
+		}
+		if len(b.Boxes) > len(prefix) {
+			if id := b.Boxes[len(prefix)]; id != 0 {
+				if info, ok := p.doc.Boxes[id]; ok && info.parent == prefix[len(prefix)-1] {
+					info.parent = m.path[len(m.path)-1]
+					p.doc.Boxes[id] = info
+				}
+			}
+		}
+		rebuilt := make([]int, 0, len(b.Boxes)+len(tail))
+		rebuilt = append(rebuilt, b.Boxes[:len(prefix)]...)
+		rebuilt = append(rebuilt, tail...)
+		rebuilt = append(rebuilt, b.Boxes[len(prefix):]...)
+		b.Boxes = rebuilt
+	}
+}
+
+// webBoxEmptied reports a box that holds no text or picture and is not a real
+// divider of its own: an ad slot whose ad was cut, a skeleton wrapper that held
+// only the placeholders. Such a box reserves no height of its own, even when the
+// page gave it a height, min-height or aspect-ratio. A gradient, rule, border,
+// outline or shadow paints a surface the page chose and keeps the box; so does a
+// compositing group (isolation, a transform, a blend mode, an opacity below
+// one), whose box is the surface its children paint on. A plain background colour
+// keeps the box too — a coloured plate or rule is drawn on purpose — unless the
+// element names itself an ad slot or a skeleton (webBoxSlotNamed), whose fill is
+// the grey of a hole.
+func webBoxEmptied(filled map[int]bool, id int, info webBoxInfo) bool {
+	if filled[id] {
+		return false
+	}
+	st := info.style
+	if st.HasBg && !info.slot {
+		return false
+	}
+	if st.BackgroundImage != "" {
+		return false
+	}
+	if st.HasGradient || st.HasBoxShadow ||
+		st.BorderTop || st.BorderBottom || st.BorderLeft || st.BorderRight || st.Outline {
+		return false
+	}
+	if (st.Isolate || st.BlendMode != webBlendNormal || (st.HasOpacity && st.Opacity < 0.999)) && !info.slot {
+		return false
+	}
+	// A positioned or clipping box is a media frame, not a slot, unless the
+	// element names itself an ad slot or a skeleton: `position:relative` is the
+	// ordinary shape of a real ad placeholder too. A frame that holds a
+	// picture keeps it through the background/filled guards.
+	if st.Position != webPositionStatic && !info.slot {
+		return false
+	}
+	if (st.OverflowX != 0 || st.OverflowY != 0) && !info.slot {
+		return false
+	}
+	return true
+}
+
+// webCollapseEmptyBoxes takes every size the page gave a box that holds no text
+// and no picture: height, min-height, max-height, aspect-ratio, width,
+// min-width, max-width and the flex basis. An emptied ad slot is not content, so
+// it must not push its neighbours in either direction — a 300px-wide flex item
+// kept its column even when its ad was cut. The guards are webBoxEmptied's: a
+// gradient, rule, border, outline, shadow or compositing group keeps its box,
+// and so does any box with content.
+func webCollapseEmptyBoxes(doc *webDocument) {
+	if webSlotCollapseDisabled || doc == nil || len(doc.Boxes) == 0 {
+		return
+	}
+	filled := make(map[int]bool, len(doc.Boxes))
+	for _, b := range doc.Blocks {
+		if b.Blank || (!webBlockHasVisibleText(b) && b.LayerMarker == 0) {
+			continue
+		}
+		for _, id := range b.Boxes {
+			// A layer marker proves the box holds a positioned child, and that
+			// keeps a media frame alive; an ad-named slot is emptied even when
+			// its own placeholder layer is there.
+			if b.LayerMarker != 0 && id == ownBoxOf(b) && !doc.Boxes[id].slot {
+				continue
+			}
+			filled[id] = true
+		}
+		if b.OwnsBox && b.BoxOwner != 0 {
+			filled[b.BoxOwner] = true
+		}
+	}
+	// A box that still holds child boxes is not empty even when no text run
+	// names it: an absolutely positioned picture lives in a layer, and its
+	// parent frame's ratio is what gives it its size (a 16:9 card image).
+	hasChild := make(map[int]bool, len(doc.Boxes))
+	for _, info := range doc.Boxes {
+		if info.parent != 0 {
+			hasChild[info.parent] = true
+		}
+	}
+	emptied := make(map[int]bool, len(doc.Boxes))
+	for id, info := range doc.Boxes {
+		if hasChild[id] || !webBoxEmptied(filled, id, info) {
+			continue
+		}
+		emptied[id] = true
+		st := info.style
+		st.Height, st.MinHeight, st.MaxHeight, st.AspectRatio = 0, 0, 0, 0
+		st.Width, st.WidthPct, st.WidthFit = 0, 0, 0
+		st.MinWidth, st.MinWidthPct, st.MaxWidth, st.MaxWidthPct = 0, 0, 0, 0
+		if st.FlexBasis > 0 {
+			st.FlexBasis = 0
+		}
+		// The space around the content is content-sized too: a slot with
+		// padding:20px still reserved 40 px after its own sizes went. The
+		// horizontal inset (Indent/IndentRight) is only cut on an element the
+		// page itself names an ad slot or skeleton: on any other empty wrapper
+		// it can carry a list's indent, and descendants need it.
+		st.PadTop, st.PadBot, st.PadLeft, st.PadRight = 0, 0, 0, 0
+		st.MarginTop, st.MarginBot = 0, 0
+		if info.slot {
+			st.Indent, st.IndentRight = 0, 0
+		}
+		info.style = st
+		doc.Boxes[id] = info
+	}
+	// The blocks carry their own copy of the element's style: the box the page
+	// paints is drawn from it, so the sizes, the insets and the fill must go
+	// there too, or the emptied slot still paints its grey rectangle.
+	for i := range doc.Blocks {
+		b := &doc.Blocks[i]
+		hit := b.OwnsBox && emptied[b.BoxOwner]
+		if !hit {
+			for _, id := range b.Boxes {
+				if emptied[id] {
+					hit = true
+					break
+				}
+			}
+		}
+		if !hit {
+			continue
+		}
+		b.Style.Height, b.Style.MinHeight, b.Style.MaxHeight, b.Style.AspectRatio = 0, 0, 0, 0
+		b.Style.Width, b.Style.WidthPct, b.Style.WidthFit = 0, 0, 0
+		b.Style.MinWidth, b.Style.MinWidthPct, b.Style.MaxWidth, b.Style.MaxWidthPct = 0, 0, 0, 0
+		b.Style.FlexBasis = 0
+		b.Style.PadTop, b.Style.PadBot, b.Style.PadLeft, b.Style.PadRight = 0, 0, 0, 0
+		b.Style.MarginTop, b.Style.MarginBot = 0, 0
+		if info, ok := doc.Boxes[b.BoxOwner]; ok && info.slot {
+			b.Style.Indent, b.Style.IndentRight = 0, 0
+		}
+		b.HasBg, b.HasGradient = false, false
+		b.Style.HasBg, b.Style.HasGradient, b.Style.BackgroundImage = false, false, ""
+	}
+}
+
+// webSlotCollapseDisabled switches the ad-space collapse off. It exists so a
+// test can show the collapse is what keeps the space: no build ships it set.
+var webSlotCollapseDisabled bool
+
+// webBlockHasVisibleText reports a block with a run the reader can see. A
+// spacer's invisible dot and an empty element's placeholder text are not
+// content: a box that holds only them is an emptied slot.
+func webBlockHasVisibleText(b webBlock) bool {
+	for _, r := range b.Runs {
+		if r.Image != nil {
+			return true // a picture is content
+		}
+		if r.Style.Invisible || strings.TrimSpace(r.Text) == "" {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// webBlockIsSlotPlaceholder reports the invisible dot an empty element gets:
+// its only runs are invisible and carry that placeholder text. A picture or a
+// control is never such a block.
+func webBlockIsSlotPlaceholder(b webBlock) bool {
+	if len(b.Runs) == 0 {
+		return false
+	}
+	for _, r := range b.Runs {
+		if r.Image != nil || r.TapControl != nil || !r.Style.Invisible {
+			return false
+		}
+		switch strings.TrimSpace(r.Text) {
+		case ".", "", "\u00a0":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// webBoxSlotNamed reports an element whose own class or id names an ad slot or a
+// loading skeleton: the one empty box whose background is a hole rather than a
+// surface the page draws.
+func webBoxSlotNamed(attrs string) bool {
+	for _, class := range strings.Fields(htmlTagAttribute(attrs, "class")) {
+		if webLoadingPlaceholderClass(class) || webAdNameSignal(class) != webAdNone {
+			return true
+		}
+	}
+	return webAdNameSignal(strings.TrimSpace(htmlTagAttribute(attrs, "id"))) != webAdNone
+}
+
 // webBoxContinuesAfter reports whether block i is not the last content of box
 // id: a later block still names that box, so its children are laid inside it.
 // A block with a different box chain ends it; a block that names no box at all
@@ -17228,7 +17617,7 @@ func (p *webParser) boxSpacer(i int) {
 	webResetElementStyle(&textStyle)
 	textStyle.Invisible = true
 	textStyle.Color = sdl.Color{}
-	spacer := webBlock{Style: st, Runs: []webRun{{Text: ".", Style: textStyle}}, TreeSeq: frame.seq}
+	spacer := webBlock{Style: st, Blank: true, Runs: []webRun{{Text: ".", Style: textStyle}}, TreeSeq: frame.seq}
 	spacer.HasBg, spacer.Background = st.HasBg, st.Background
 	if st.HasGradient && st.Gradient != nil {
 		spacer.HasGradient, spacer.Gradient = true, *st.Gradient
@@ -17469,6 +17858,38 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			ownedBoxes[b.Boxes[k]] = true
 		}
 	}
+	// filled marks every box that carries a block with text or a picture. A
+	// box with nothing in it — an ad slot whose ad was cut, a skeleton
+	// wrapper, a placeholder that moved its content away — reserves no height
+	// of its own, even when the page sized it with a height, min-height or
+	// aspect-ratio. A box that paints a surface or composites a group keeps
+	// its size (webBoxEmptied).
+	filled := make(map[int]bool, len(blocks))
+	for _, b := range blocks {
+		if b.Blank || (!webBlockHasVisibleText(b) && b.LayerMarker == 0) {
+			continue
+		}
+		for _, id := range b.Boxes {
+			// A layer marker proves the box holds a positioned child, and that
+			// keeps a media frame alive; an ad-named slot is emptied even when
+			// its own placeholder layer is there.
+			if b.LayerMarker != 0 && id == ownBoxOf(b) && !d.Boxes[id].slot {
+				continue
+			}
+			filled[id] = true
+		}
+		if b.OwnsBox && b.BoxOwner != 0 {
+			filled[b.BoxOwner] = true
+		}
+	}
+	emptiedBox := make(map[int]bool, 8)
+	if d != nil && !webSlotCollapseDisabled {
+		for id := range d.Boxes {
+			if !filled[id] && webBoxEmptied(filled, id, d.Boxes[id]) {
+				emptiedBox[id] = true
+			}
+		}
+	}
 	var openBoxes []int
 	// curBlock is the block the loop is laying out now, so the box chain
 	// helpers can tell a block that generates no box from one that does.
@@ -17494,8 +17915,9 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		if baseSize <= 0 || rowH <= 0 {
 			return
 		}
+		emptied := webBoxEmptied(filled, id, info)
 		rows := int32(0)
-		if px := max(info.style.Height, info.style.MinHeight); px > 0 {
+		if px := max(info.style.Height, info.style.MinHeight); px > 0 && !emptied {
 			rows = int32(math.Ceil(px * baseSize / 16 / float64(rowH)))
 		}
 		// A box with `aspect-ratio` and no height of its own is as tall as its
@@ -17504,7 +17926,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		// advance past that box too, or the block after it lands on the box's
 		// lower half — a 16:9 media frame holding one line of text painted
 		// 300 px tall with the next card on top of it.
-		if ratio := info.style.AspectRatio; ratio > 0 && info.style.Height <= 0 && info.style.MinHeight <= 0 {
+		if ratio := info.style.AspectRatio; ratio > 0 && info.style.Height <= 0 && info.style.MinHeight <= 0 && !emptied {
 			if w := webBoxUsedWidth(info.style, contentW, baseSize); w > 0 {
 				if target := int32(math.Ceil(float64(webBoxRatioHeight(info.style, w, baseSize)) / float64(rowH))); target > rows {
 					rows = target
@@ -17622,7 +18044,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			// static position (webpage_layers.go). It takes no room and does
 			// not take part in margin collapsing.
 			syncBoxes(block.Boxes, ownBoxOf(block))
-			markX, _ := l.applyBoxConstraints(block, flowPadX, flowContentW)
+			markX, _ := l.applyBoxConstraintsAfter(block, flowPadX, flowContentW, i > 0)
 			if layout.statics == nil {
 				layout.statics = make(map[int]webStaticPos, 4)
 			}
@@ -17631,13 +18053,25 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			// A group layer (a transform, a filter, isolation, contain) keeps its
 			// element's box in the flow: its blocks moved into the layer, and CSS
 			// does not let the text after them close up behind the box.
-			if h := block.Style.Height; h > 0 && l.baseSize > 0 {
+			markerEmpty := d != nil && ownBoxOf(block) != 0 && webBoxEmptied(filled, ownBoxOf(block), d.Boxes[ownBoxOf(block)])
+			if h := block.Style.Height; h > 0 && l.baseSize > 0 && !markerEmpty {
 				for int32(len(layout.Rows))*rowH-rowH < start+int32(math.Round(h*l.baseSize/16)) {
 					layout.Rows = append(layout.Rows, webRow{Y: int32(len(layout.Rows)) * rowH})
 				}
 				layout.Height = int32(len(layout.Rows)) * rowH
 			}
 			continue
+		}
+		// A block with no visible text that names an emptied box is the ad
+		// pass's hole: it paints nothing and takes no row, whatever size the
+		// page gave the box or its own placeholder line.
+		if webBlockIsSlotPlaceholder(block) {
+			// Only the block's deepest box decides: a layer marker inside a
+			// card names the whole chain, and a parent wrapper that holds
+			// nothing but that layer is not a reason to drop the layer.
+			if n := len(block.Boxes); n > 0 && emptiedBox[block.Boxes[n-1]] {
+				continue
+			}
 		}
 		if block.ClearMarker {
 			// A clearfix, or the end of an element that holds its floats: what
@@ -17661,7 +18095,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		// A float only narrows the rows it overlaps. Start each block with the
 		// full column and subtract the reserves that are active at its top row.
 		padX, contentW = flowPadX, flowContentW
-		padX, contentW = l.applyBoxConstraints(block, padX, contentW)
+		padX, contentW = l.applyBoxConstraintsAfter(block, padX, contentW, i > 0)
 		blockStart := int32(len(layout.Rows))
 		rectStart, imageStart := len(layout.Rects), len(layout.Images)
 		bgStart := len(layout.Backgrounds)
@@ -19012,7 +19446,9 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		// of on the group's background. closeBox pads the same height once the
 		// box really ends.
 		heightHolds := !(webBoxContinuesAfter(blocks, i, ownBoxOf(block)) && webBoxIsOpacityGroup(d, ownBoxOf(block)))
-		if minBoxH := webHeightContentTarget(block.Style, block.Style.Height) * baseSize / 16; minBoxH > 0 && heightHolds {
+
+		slotEmpty := ownBoxOf(block) != 0 && d != nil && webBoxEmptied(filled, ownBoxOf(block), d.Boxes[ownBoxOf(block)])
+		if minBoxH := webHeightContentTarget(block.Style, block.Style.Height) * baseSize / 16; minBoxH > 0 && heightHolds && !slotEmpty {
 			rows := int32(math.Ceil(minBoxH / float64(rowH)))
 			if endGrid-startGrid < rows {
 				skipRows(rows - (endGrid - startGrid))
@@ -19023,7 +19459,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		// element has little text: the modern `aspect-video`/skeleton card
 		// reserves its ratio. Padding belongs to the border box, so subtract
 		// it from the target height. An explicit height wins over the ratio.
-		if ratio := block.Style.AspectRatio; ratio > 0 && block.Style.Height <= 0 && block.Style.MinHeight <= 0 && paintW > 0 {
+		if ratio := block.Style.AspectRatio; ratio > 0 && block.Style.Height <= 0 && block.Style.MinHeight <= 0 && paintW > 0 && !slotEmpty {
 			target := float64(paintW)/ratio - float64(padTop+padBot)
 			if target > 0 {
 				rows := int32(math.Ceil(target / float64(rowH)))
@@ -19049,7 +19485,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				}
 			}
 		}
-		if minH := webHeightContentTarget(block.Style, block.Style.MinHeight) * baseSize / 16; minH > 0 && heightHolds {
+		if minH := webHeightContentTarget(block.Style, block.Style.MinHeight) * baseSize / 16; minH > 0 && heightHolds && !slotEmpty {
 			rows := int32(math.Ceil(minH / float64(rowH)))
 			if endGrid-startGrid < rows {
 				skipRows(rows - (endGrid - startGrid))

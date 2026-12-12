@@ -1535,6 +1535,26 @@ like starting a video: the loading card names the source, the scene underneath
 stops taking input, and **B** aborts it — the video that was already playing
 keeps playing, because nothing is torn down until the new stream is ready.
 
+**Chapter** is the sheet's row for a YouTube video: it names the chapter playing
+("Chapter: Intro") and **A** jumps to the start of the next one, with a toast
+naming it. While this row is selected, **Left/Right** step to the previous or
+next chapter — from the first chapter, Left goes to the video's start — and
+every other row keeps Left/Right as the volume keys. The seek bar gets a quiet
+notch above the track at each chapter it
+has not played yet, so a long video's parts are visible before they arrive. The
+chapters are the site's own list (its markers, or the time list in the
+description), read once with the video's watch page; a video with none says
+**Chapters: None**, an offline card says the list is unavailable, and a live
+stream has none. The row is left out of a file on the card that is not a YouTube
+video.
+
+The crowd's dislike count sits under the title while the controls are up:
+"1.2K likes · 340 dislikes", from the Return YouTube Dislike service, which keeps
+the count YouTube stopped publishing. It is asked for once per video, cached for
+six hours, and left out when the service has nothing or the card is offline, so
+it never holds up the picture. Settings → Media & playback → **Show dislike
+counts** turns it off; off, nothing is sent to Return YouTube Dislike.
+
 **Skip sponsors** is the sheet's SponsorBlock row: on by default, it asks the
 crowd's SponsorBlock list for the video once and jumps past the segments marked
 sponsor, self-promotion, interaction reminder, intro, outro, preview, recap or
@@ -1543,6 +1563,17 @@ ticks each segment it has not played yet, so a sponsor read is visible before it
 arrives. A segment is skipped once: seeking back into it stays where you put it,
 and a paused or live video is not moved. The row turns it off, and the choice is
 saved with your settings; nothing is asked from SponsorBlock while it is off.
+
+**Block channel** is the sheet's row for the video playing: **A** blocks the
+channel that uploaded it, so every video from that channel leaves the lists
+(search, Trending, Shorts and the feeds) at once and stays out. The row then
+reads **Allow channel: <name>** and **A** puts the channel back; the videos
+return with the next list. The same switch is in Settings → Media & playback →
+Content blocking, with the whole list of blocked channels, plus **Hide Shorts**,
+**Hide live streams**, **Hide watched videos** and **Block a word** (a word that
+matches the title or channel name). Blocking needs the channel's name, which
+the row reads from the video's own list, the recent list or its watch page; a
+video that just started may say *Reading the channel…* for a moment.
 
 **Picture** is Fit or Fill. Fit keeps the whole picture, with bars beside it when
 its shape is not the player's (a 4:3 clip, a Short); Fill zooms it to the screen

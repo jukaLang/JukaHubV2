@@ -1229,6 +1229,7 @@ int main(int argc, char **argv) {
         apak_dexvmReport();
         apak_jniReport();
         apak_prefsFlush();
+        apak_dbFlush();
         apak_vkBridgeReport();
         apak_presentShutdown();
         fflush(stdout);
@@ -1271,6 +1272,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[androidrt] lifecycle: done, exit status %d\n", status);
         apak_jniReport();
         apak_prefsFlush();
+        apak_dbFlush();
         apak_vkBridgeReport();
         apak_presentShutdown();
         fflush(stdout);
@@ -1332,6 +1334,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[androidrt] lifecycle: done, exit status %d\n", status);
         apak_jniReport();
         apak_prefsFlush();
+        apak_dbFlush();
         apak_vkBridgeReport();
         apak_presentShutdown();
         fflush(stdout);
@@ -1427,6 +1430,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[androidrt] lifecycle: done, exit status %d\n", status);
         apak_jniReport();
         apak_prefsFlush();
+        apak_dbFlush();
         apak_vkBridgeReport();
         apak_presentShutdown();
         fflush(stdout);
@@ -1460,6 +1464,7 @@ int main(int argc, char **argv) {
 #if ANDROIDRT_BIONIC_LOADER
     apak_jniReport();
     apak_prefsFlush();
+    apak_dbFlush();
     apak_vkBridgeReport();
     apak_presentShutdown();
     fflush(stdout);

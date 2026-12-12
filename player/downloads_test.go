@@ -660,6 +660,170 @@ func TestDownloadRetryDoesNotFetchAPageTwice(t *testing.T) {
 	}
 }
 
+// The transfer queue forgets its rows when JukaHub exits, while the files stay
+// on the card. The Downloads panel's Saved tab must list those files from the
+// Downloads library, or a restart looks as if nothing was saved.
+func TestDownloadMergeLibraryAddsSavedFiles(t *testing.T) {
+	lib := []dlLibraryEntry{
+		{ID: "v", Path: "/card/downloads/video/Clip.mp4", Video: true, Title: "Clip", Size: 1234, Source: "https://youtu.be/abc"},
+		{ID: "a", Path: "/card/downloads/music/Song.m4a", Title: "Song", Size: 99, Source: "https://youtu.be/def"},
+	}
+	got := downloadMergeLibrary(nil, lib)
+	if len(got) != 2 {
+		t.Fatalf("library rows = %+v, want both saved files", got)
+	}
+	byID := make(map[string]downloadItem, len(got))
+	for _, it := range got {
+		byID[it.libraryID] = it
+	}
+	v := byID["v"]
+	if v.Kind != downloadKindVideo || v.Status != downloadDone || v.Title != "Clip" ||
+		v.Path != lib[0].Path || v.URL != lib[0].Source || v.Done != 1234 {
+		t.Fatalf("video row = %+v", v)
+	}
+	a := byID["a"]
+	if a.Kind != downloadKindAudio || a.Status != downloadDone || a.Title != "Song" {
+		t.Fatalf("audio row = %+v", a)
+	}
+	// A queue row for the same file is not listed twice.
+	same := []downloadItem{{Path: lib[0].Path, Status: downloadDone}}
+	if got := downloadMergeLibrary(same, lib); len(got) != 2 {
+		t.Fatalf("a saved file appears twice: %+v", got)
+	}
+}
+
+// Play of a page whose video is saved uses the file, offline too. The page is
+// still a page: only the stream is replaced.
+func TestSavedVideoPathUsesTheLibrary(t *testing.T) {
+	downloadsTestReset(t)
+	dir := t.TempDir()
+	video := filepath.Join(dir, "Clip.mp4")
+	queued := filepath.Join(dir, "Queued.mp4")
+	for _, p := range []string{video, queued} {
+		if err := os.WriteFile(p, []byte("video"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const pageA = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+	const pageB = "https://www.youtube.com/watch?v=BBBBBBBBBBB"
+	dlLibrary.mu.Lock()
+	prevEntries, prevLoaded, prevGen := dlLibrary.entries, dlLibrary.loaded, dlLibrary.gen
+	dlLibrary.entries = []dlLibraryEntry{
+		// Newest first: a newer entry whose file was deleted must not hide
+		// an older copy that is still there.
+		{ID: "gone", Path: video + ".gone", Video: true, Title: "Clip", Source: pageA},
+		{ID: "v", Path: video, Video: true, Title: "Clip", Source: pageA},
+		{ID: "a", Path: video + ".m4a", Video: false, Title: "Clip audio", Source: pageA},
+	}
+	dlLibrary.loaded = true
+	dlLibrary.gen++
+	dlLibrary.mu.Unlock()
+	t.Cleanup(func() {
+		dlLibrary.mu.Lock()
+		dlLibrary.entries, dlLibrary.loaded, dlLibrary.gen = prevEntries, prevLoaded, prevGen
+		dlLibrary.mu.Unlock()
+	})
+
+	downloads.mu.Lock()
+	downloads.items = []*downloadItem{{ID: 1, URL: pageB, Kind: downloadKindVideo, Status: downloadDone, Path: queued}}
+	downloads.mu.Unlock()
+
+	if got := dlVideoStartURL("https://youtu.be/dQw4w9WgXcQ"); got != video {
+		t.Fatalf("saved video starts %q, want %q", got, video)
+	}
+	if got := dlVideoStartURL("https://youtu.be/BBBBBBBBBBB"); got != queued {
+		t.Fatalf("a just-finished download starts %q, want %q", got, queued)
+	}
+	if got := dlVideoStartURL("https://www.youtube.com/watch?v=CCCCCCCCCCC"); got != "https://www.youtube.com/watch?v=CCCCCCCCCCC" {
+		t.Fatalf("a page without a download changed to %q", got)
+	}
+	if got := dlVideoStartURL(video); got != video {
+		t.Fatalf("a local file changed to %q", got)
+	}
+	if err := os.Remove(video); err != nil {
+		t.Fatal(err)
+	}
+	if got := dlVideoStartURL("https://youtu.be/dQw4w9WgXcQ"); got != "https://youtu.be/dQw4w9WgXcQ" {
+		t.Fatalf("a deleted download still replaced the stream: %q", got)
+	}
+}
+
+// After a restart the queue is empty; the Downloads panel must still list the
+// files the library kept, or the user sees no saved videos at all.
+func TestDownloadPanelListsSavedFilesAfterARestart(t *testing.T) {
+	downloadsTestReset(t)
+	video := filepath.Join(t.TempDir(), "Saved.mp4")
+	if err := os.WriteFile(video, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dlLibrary.mu.Lock()
+	prevEntries, prevLoaded, prevGen := dlLibrary.entries, dlLibrary.loaded, dlLibrary.gen
+	dlLibrary.entries = []dlLibraryEntry{{ID: "v", Path: video, Video: true, Title: "Saved", Size: 5, Source: "https://youtu.be/dQw4w9WgXcQ"}}
+	dlLibrary.loaded = true
+	dlLibrary.gen++
+	dlLibrary.mu.Unlock()
+	t.Cleanup(func() {
+		dlLibrary.mu.Lock()
+		dlLibrary.entries, dlLibrary.loaded, dlLibrary.gen = prevEntries, prevLoaded, prevGen
+		dlLibrary.mu.Unlock()
+	})
+
+	found := false
+	for _, it := range downloadPanelItems() {
+		if it.Path == video && it.libraryID == "v" && it.Status == downloadDone {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the Saved tab does not list a file the library kept")
+	}
+	if rows := downloadRowsForItems(downloadTabSaved, downloadPanelItems()); len(rows) == 0 {
+		t.Fatal("the Saved section is empty after a restart")
+	}
+}
+
+// X on a done queue row deletes the file. The library filed that file when it
+// landed, so X must drop that row too, or the panel re-adds the file with
+// nothing behind it.
+func TestDownloadRemoveForgetsTheLibraryEntry(t *testing.T) {
+	downloadsTestReset(t)
+	video := filepath.Join(downloadsVideoDir(), "kept.mp4")
+	if err := os.MkdirAll(filepath.Dir(video), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(video, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dlLibrary.mu.Lock()
+	prevEntries, prevLoaded, prevGen := dlLibrary.entries, dlLibrary.loaded, dlLibrary.gen
+	dlLibrary.entries = []dlLibraryEntry{{ID: "v", Path: video, Video: true, Title: "Kept", Source: "https://youtu.be/dQw4w9WgXcQ"}}
+	dlLibrary.loaded = true
+	dlLibrary.gen++
+	dlLibrary.mu.Unlock()
+	t.Cleanup(func() {
+		dlLibrary.mu.Lock()
+		dlLibrary.entries, dlLibrary.loaded, dlLibrary.gen = prevEntries, prevLoaded, prevGen
+		dlLibrary.mu.Unlock()
+	})
+	downloads.mu.Lock()
+	downloads.items = []*downloadItem{{ID: 1, URL: "https://youtu.be/dQw4w9WgXcQ", Kind: downloadKindVideo, Status: downloadDone, Path: video, Done: 5}}
+	downloads.mu.Unlock()
+
+	if !downloadRemove(1) {
+		t.Fatal("X did not remove the done row")
+	}
+	if _, err := os.Stat(video); !os.IsNotExist(err) {
+		t.Fatalf("the file is still there: %v", err)
+	}
+	if _, ok := dlLibraryFindPath(video); ok {
+		t.Fatal("the library still lists the removed file; the panel would show it again")
+	}
+	lib, _, _ := dlLibrarySnapshot()
+	if rows := downloadMergeLibrary(downloadsSnapshot(), lib); len(rows) != 0 {
+		t.Fatalf("panel rows after X = %+v", rows)
+	}
+}
+
 func TestForgetQueuePathDropsAWaitingStepOfATrimmedRow(t *testing.T) {
 	downloadsTestReset(t)
 	video := filepath.Join(downloadsVideoDir(), "trimmed.mp4")

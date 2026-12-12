@@ -422,7 +422,7 @@ func TestJukaLinuxUsersRoundTripWithoutPlaintext(t *testing.T) {
 
 func TestJukaLinuxStateRoundTrip(t *testing.T) {
 	p := jlxPathsFor(t.TempDir())
-	st := jlxState{SetupDone: true, Current: "u2", Boot: true, Taskbar: "left", Collapsed: true, SeenStore: true, Pins: "files,scene:Browser", Maximize: "off"}
+	st := jlxState{SetupDone: true, Current: "u2", Boot: true, Taskbar: "left", Collapsed: true, SeenStore: true, Pins: "files,scene:Browser", Maximize: "half"}
 	if err := jlxWriteState(p, st); err != nil {
 		t.Fatal(err)
 	}
@@ -774,39 +774,490 @@ func TestJukaLinuxWindowMoveSnapAndClamp(t *testing.T) {
 	}
 }
 
-func TestJukaLinuxNewWindowsFillAHandheldPanel(t *testing.T) {
+func TestJukaLinuxNewWindowsOpenInHalfOnAHandheld(t *testing.T) {
 	jlxTestDesktop(t)
 	if got := jlxMaximizeWord(); got != "Auto (floating)" {
 		t.Fatalf("in a PC window Settings says %q", got)
 	}
-	// A Brick: a 3.2" panel has room for one thing at a time.
-	jlxTestPanel(t, 1024, 768, 3.2, true, false)
+	// A Smart Pro: the first window takes the left half, the next the right.
+	jlxTestPanel(t, 1280, 720, 4.96, true, true)
 	jlxOpenSettings(nil)
 	w := jlxWinTop()
-	if w == nil || w.place != jlxPlaceMax || jlxWinFrame(w) != jlxWorkArea() {
-		t.Fatalf("a new window on a handheld did not fill the work area: %+v", w)
+	area := jlxWorkArea()
+	frame := jlxWinFrame(w)
+	if w == nil || w.place != jlxPlaceNormal || frame.W != area.W/2 || frame.H != area.H || frame.X != area.X || frame.Y != area.Y {
+		t.Fatalf("a new window on a handheld = place %d, frame %+v in a work area of %+v", w.place, frame, area)
 	}
-	if got := jlxMaximizeWord(); got != "Auto (maximized)" {
+	// A Smart Pro's half is wider than every app's own smallest width, so
+	// its windows keep that width and nothing about them changes.
+	if got := jlxWinMinW(w, area); got != w.minW {
+		t.Fatalf("on a Smart Pro Settings may shrink to %d, not its own %d", got, w.minW)
+	}
+	if got := jlxMaximizeWord(); got != "Auto (half screen)" {
 		t.Fatalf("on a handheld Settings says %q", got)
 	}
-	// It keeps a size of its own, for Restore and for Move and Resize.
-	jlxWinToggleMax(w)
-	area := jlxWorkArea()
-	if got := jlxWinFrame(w); w.place != jlxPlaceNormal || got.W >= area.W || got.W < w.minW || got.H > area.H {
-		t.Fatalf("restored to %+v in a work area of %+v", got, area)
-	}
-	// Floating stays available: the setting says so for every new window.
-	jlx.state.Maximize = "off"
 	jlxOpenTasks(nil)
-	if top := jlxWinTop(); top.place != jlxPlaceNormal || jlxMaximizeWord() != "Floating" {
-		t.Fatalf("with new windows set to floating one opened at place %d", top.place)
+	second := jlxWinTop()
+	secondFrame := jlxWinFrame(second)
+	if second == w || second.place != jlxPlaceNormal || secondFrame.X != area.X+area.W/2 || secondFrame.W != area.W-area.W/2 || secondFrame.H != area.H {
+		t.Fatalf("the second half window = place %d, frame %+v", second.place, secondFrame)
 	}
-	// And a PC can ask for maximized windows.
+	if frame.X+frame.W > secondFrame.X {
+		t.Fatalf("the two halves overlap: %+v and %+v", frame, secondFrame)
+	}
+	// Y maximizes it and gives back the half it opened at.
+	jlxWinToggleMax(w)
+	if w.place != jlxPlaceMax || jlxWinFrame(w) != area {
+		t.Fatalf("Y did not maximize: place %d, frame %+v", w.place, jlxWinFrame(w))
+	}
+	jlxWinToggleMax(w)
+	if w.place != jlxPlaceNormal || jlxWinFrame(w) != frame {
+		t.Fatalf("restore = place %d, frame %+v, want %+v", w.place, jlxWinFrame(w), frame)
+	}
+	// Half screen is a choice on a PC too; Maximized and Floating stay.
 	jlxTestPanel(t, 1280, 720, 0, false, true)
+	jlx.state.Maximize = "half"
+	jlxOpenCalc(nil)
+	top := jlxWinTop()
+	area = jlxWorkArea()
+	if top == nil || top.place != jlxPlaceNormal || jlxWinFrame(top).W != area.W/2 || jlxMaximizeWord() != "Half screen" {
+		t.Fatalf("Half screen on a PC = %+v, word %q", top, jlxMaximizeWord())
+	}
 	jlx.state.Maximize = "on"
 	jlxOpenCalc(nil)
 	if top := jlxWinTop(); top.place != jlxPlaceMax || jlxMaximizeWord() != "Maximized" {
 		t.Fatalf("with new windows set to maximized one opened at place %d", top.place)
+	}
+	jlx.state.Maximize = "off"
+	jlxOpenCalc(nil)
+	if top := jlxWinTop(); top.place != jlxPlaceNormal || jlxMaximizeWord() != "Floating" {
+		t.Fatalf("with new windows set to floating one opened at place %d", top.place)
+	}
+	// The Settings row walks the four choices in order.
+	jlx.state.Maximize = ""
+	var cycle func(*Config)
+	for _, row := range jlxSettingsRows(nil) {
+		if row.label == "New windows" {
+			cycle = row.act
+			break
+		}
+	}
+	if cycle == nil {
+		t.Fatal("Settings has no New windows row")
+	}
+	for _, want := range []string{"half", "on", "off", ""} {
+		cycle(nil)
+		if jlx.state.Maximize != want {
+			t.Fatalf("New windows cycled to %q, want %q", jlx.state.Maximize, want)
+		}
+	}
+}
+
+// jlxTestControlsInside fails when a control of w is drawn outside frame: a
+// layout that spills over its half would cover its neighbour.
+func jlxTestControlsInside(t *testing.T, w *jlxWindow, frame sdl.Rect) {
+	t.Helper()
+	seen := 0
+	for _, h := range jlx.hits {
+		if !strings.HasPrefix(h.id, jlxWinPrefix(w)) {
+			continue
+		}
+		seen++
+		if h.rect.X < frame.X || h.rect.Y < frame.Y || h.rect.X+h.rect.W > frame.X+frame.W || h.rect.Y+h.rect.H > frame.Y+frame.H {
+			t.Errorf("%q is drawn at %+v, outside the window's half %+v", h.id, h.rect, frame)
+		}
+	}
+	if seen == 0 {
+		t.Errorf("%q drew no controls at the Brick's half", w.title)
+	}
+}
+
+// TestJukaLinuxBrickHalfWindowsSitSideBySide is the narrow half: on the
+// Brick's 1024x768 panel, where a reference size is 1.35 times its pixels,
+// Settings, Files and the Terminal open on a true half and draw every control
+// inside it, so two windows sit side by side with no overlap.
+func TestJukaLinuxBrickHalfWindowsSitSideBySide(t *testing.T) {
+	g := newJlxTestRig(t, 1024, 768, 3.2, true, false)
+	area := jlxWorkArea()
+	half := area.W / 2
+	if half != 512 {
+		t.Fatalf("the Brick's work area is %+v, so its half is %d", area, half)
+	}
+	left := sdl.Rect{X: area.X, Y: area.Y, W: half, H: area.H}
+	right := sdl.Rect{X: area.X + half, Y: area.Y, W: area.W - half, H: area.H}
+
+	// The control of a window with a name.
+	control := func(w *jlxWindow, name string) (sdl.Rect, bool) {
+		for _, h := range jlx.hits {
+			if h.id == jlxWinID(w, name) {
+				return h.rect, true
+			}
+		}
+		return sdl.Rect{}, false
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"notes.txt", "photo.png", "music.mp3"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Settings on the left half, Files on the right.
+	jlxOpenSettings(g.cfg)
+	settings := jlxWinTop()
+	jlxOpenFiles(g.cfg, dir)
+	files := jlxWinTop()
+	if got := jlxWinFrame(settings); got != left {
+		t.Fatalf("Settings at the Brick's half = %+v, want %+v", got, left)
+	}
+	if got := jlxWinFrame(files); got != right {
+		t.Fatalf("Files at the Brick's half = %+v, want %+v", got, right)
+	}
+	if settings.minW <= half || files.minW <= half {
+		t.Fatalf("the apps' own smallest widths are %d and %d; the test needs them wider than %d", settings.minW, files.minW, half)
+	}
+	for _, w := range []*jlxWindow{settings, files} {
+		if got := jlxWinMinW(w, area); got != half {
+			t.Fatalf("%q may shrink to %d, not to the Brick's half %d", w.title, got, half)
+		}
+	}
+	g.frame()
+	jlxTestControlsInside(t, settings, left)
+	jlxTestControlsInside(t, files, right)
+	if row, ok := control(settings, "row:0"); !ok || row.H < jlxM().row2H {
+		t.Fatalf("a Settings row at the Brick's half is %+v, not the two-line row", row)
+	}
+	for _, name := range []string{"row:0", "term", "up"} {
+		if _, ok := control(files, name); !ok {
+			t.Fatalf("Files drew no %q at the Brick's half", name)
+		}
+	}
+
+	// Pulling Settings' right edge left stops at the middle: the two halves
+	// still meet without one covering the other.
+	title := jlxM().titleH / 2
+	jlxWinBeginResize(settings, left.X+left.W-1, left.Y+title, 1, 0)
+	jlxWinDragTo(left.X+40, left.Y+title)
+	jlxWinEndDrag(left.X+40, left.Y+title)
+	if got := jlxWinFrame(settings); got != left {
+		t.Fatalf("Settings was pulled to %+v, want to stop at its half %+v", got, left)
+	}
+
+	// The Terminal: the line keeps its room, the buttons take a second row,
+	// and again two windows sit beside each other.
+	jlxWinCloseAll()
+	jlxOpenTerminal(g.cfg, dir)
+	term := jlxWinTop()
+	jlxOpenFiles(g.cfg, dir)
+	neighbour := jlxWinTop()
+	if got := jlxWinFrame(term); got != left {
+		t.Fatalf("Terminal at the Brick's half = %+v, want %+v", got, left)
+	}
+	if got := jlxWinFrame(neighbour); got != right {
+		t.Fatalf("Files beside the Terminal = %+v, want %+v", got, right)
+	}
+	g.frame()
+	jlxTestControlsInside(t, term, left)
+	jlxTestControlsInside(t, neighbour, right)
+	field, ok := control(term, "in")
+	if !ok || field.W < jlxS(200) {
+		t.Fatalf("the Terminal's line is %+v, too narrow to type in", field)
+	}
+	buttonW := func(label string) int32 {
+		w := jlxTextWidth(g.cfg, "label", label) + 3*jlxM().pad
+		if min := jlxS(56); w < min {
+			w = min
+		}
+		return w
+	}
+	for _, b := range []struct{ name, label string }{{"run", "Run"}, {"hist", "History"}, {"clear", "Clear"}} {
+		rect, ok := control(term, b.name)
+		if !ok {
+			t.Fatalf("the Terminal hid its %q button at the Brick's half", b.name)
+		}
+		if rect.W != buttonW(b.label) {
+			t.Fatalf("the Terminal's %q button is cut to %dx%d, want its whole %d", b.name, rect.W, rect.H, buttonW(b.label))
+		}
+		if rect.Y < field.Y+field.H {
+			t.Fatalf("the Terminal's %q button is at %+v, not under the line %+v", b.name, rect, field)
+		}
+	}
+}
+
+// TestJukaLinuxTerminalBarAtItsSmallestWindow checks the bar at the window's
+// own smallest width and the largest text: every button that is drawn is
+// whole, and when one does not fit, Clear waits in the window menu.
+func TestJukaLinuxTerminalBarAtItsSmallestWindow(t *testing.T) {
+	g := newJlxTestRig(t, 800, 600, 0, false, true)
+	jlxTestTextSize(t, 1.45)
+	jlxOpenTerminal(g.cfg, t.TempDir())
+	term := jlxWinTop()
+	area := jlxWorkArea()
+	term.rect = jlxWinClamp(sdl.Rect{X: area.X, Y: area.Y, W: jlxWinMinW(term, area), H: 320}, term, area)
+	g.frame()
+	labels := map[string]string{"run": "Run", "hist": "History", "clear": "Clear"}
+	clearShown := false
+	for _, name := range []string{"run", "hist", "clear"} {
+		var rect sdl.Rect
+		found := false
+		for _, h := range jlx.hits {
+			if h.id == jlxWinID(term, name) {
+				rect, found = h.rect, true
+			}
+		}
+		if !found {
+			if name != "clear" {
+				t.Fatalf("the %q button is missing from the smallest bar", name)
+			}
+			continue
+		}
+		if name == "clear" {
+			clearShown = true
+		}
+		want := jlxTextWidth(g.cfg, "label", labels[name]) + 3*jlxM().pad
+		if min := jlxS(56); want < min {
+			want = min
+		}
+		if rect.W != want {
+			t.Fatalf("the %q button is cut to %dx%d, want its whole %d", name, rect.W, rect.H, want)
+		}
+	}
+	if !clearShown {
+		jlxWinMenu(term, 20, 20)
+		found := false
+		for _, item := range jlx.menu.items {
+			if item.label == "Clear the output" {
+				found = true
+			}
+		}
+		jlx.menu.open = false
+		if !found {
+			t.Fatal("Clear is neither on the smallest bar nor in the window menu")
+		}
+	}
+}
+
+// TestJukaLinuxMoreAppsFitTheBrickHalf opens Store, Tasks, Themes, Camera and
+// All apps on the Brick's 512-pixel half and checks that each window and every
+// control in it stay inside that half. With JLX_SHOTS set it writes one frame
+// per app there, to be looked at.
+func TestJukaLinuxMoreAppsFitTheBrickHalf(t *testing.T) {
+	g := newJlxTestRig(t, 1024, 768, 3.2, true, false)
+	area := jlxWorkArea()
+	half := area.W / 2
+	if half != 512 {
+		t.Fatalf("the Brick's work area is %+v, so its half is %d", area, half)
+	}
+	left := sdl.Rect{X: area.X, Y: area.Y, W: half, H: area.H}
+	sample := []jlxApp{
+		{Name: "Notes", Version: "1.0", Description: "A notepad app", Path: "notes.jlx"},
+		{Name: "Weather", Version: "2.1", Description: "The forecast on the desktop", Path: "weather.jlx"},
+	}
+	apps := []struct {
+		name string
+		open func(*Config) *jlxWindow
+	}{
+		{"Store", func(c *Config) *jlxWindow {
+			jlxOpenStore(c)
+			jlx.store = sample
+			return jlxWinTop()
+		}},
+		{"Tasks", func(c *Config) *jlxWindow {
+			jlxOpenTasks(c)
+			tasks := jlxWinTop()
+			jlxOpenTerminal(c, t.TempDir())
+			jlxWinActivate(tasks.id)
+			return tasks
+		}},
+		{"Themes", func(c *Config) *jlxWindow { jlxOpenThemes(c); return jlxWinTop() }},
+		{"Camera", func(c *Config) *jlxWindow { jlxOpenCamera(c); return jlxWinTop() }},
+		{"All apps", func(c *Config) *jlxWindow { jlxOpenLibrary(c); return jlxWinTop() }},
+	}
+	shots := os.Getenv("JLX_SHOTS")
+	for _, scale := range []float64{1, 1.45} {
+		tag := fmt.Sprintf("text%d", int(scale*100+0.5))
+		t.Run(tag, func(t *testing.T) {
+			jlxTestTextSize(t, scale)
+			for _, app := range apps {
+				t.Run(app.name, func(t *testing.T) {
+					jlxWinCloseAll()
+					w := app.open(g.cfg)
+					if w == nil {
+						t.Fatalf("%s opened no window", app.name)
+					}
+					if got := jlxWinFrame(w); got != left {
+						t.Fatalf("%s at the Brick's half = %+v, want %+v", app.name, got, left)
+					}
+					var seen []string
+					jlxTextSeen = func(text string, at sdl.Rect) { seen = append(seen, text) }
+					g.frame()
+					jlxTextSeen = nil
+					jlxTestControlsInside(t, w, left)
+					switch app.name {
+					case "Store":
+						note := fmt.Sprintf("Local apps from data/jukalinux/store  ·  %d installed", len(jlx.installed))
+						if !jlxTestSawWhole(seen, note) {
+							t.Errorf("Store cut its note: %q is not drawn whole", note)
+						}
+					case "Tasks":
+						open := fmt.Sprintf(uiT("%d open"), len(jlxTaskRows()))
+						sys := jlxSystemLine()
+						head := open + "  ·  " + sys
+						if !jlxTestSawWhole(seen, head) && !(jlxTestSawWhole(seen, open) && jlxTestSawWhole(seen, sys)) {
+							t.Errorf("Tasks cut its header: %q", head)
+						}
+					case "Themes":
+						shown := 0
+						for _, key := range jlxThemeOrder {
+							if !jlxTestSawWhole(seen, jlxThemeLabel(key)) {
+								continue
+							}
+							shown++
+							if !jlxTestSawWhole(seen, jlxThemeDescription(key)) {
+								t.Errorf("Themes cut the description of %q: %q", key, jlxThemeDescription(key))
+							}
+						}
+						if shown == 0 {
+							t.Error("Themes drew no theme rows")
+						}
+						var row sdl.Rect
+						found := false
+						for _, h := range jlx.hits {
+							if h.id == jlxWinID(w, "row:0") {
+								row, found = h.rect, true
+							}
+						}
+						if !found || row.H < jlxM().row2H+jlxM().lineH[jlxRoleCaption]+jlxS(4) {
+							t.Errorf("Themes' first row is %+v, not tall enough for two description lines", row)
+						}
+					case "Camera":
+						if !jlxTestSawWhole(seen, "Live preview is not connected yet; the device list is live.") {
+							t.Error("Camera cut its note under the preview")
+						}
+					case "All apps":
+						if !jlxTestSawWhole(seen, uiT("Search every app")) {
+							t.Error("All apps cut the search field's words")
+						}
+						count := fmt.Sprintf(uiT("%d apps"), len(jlxLibraryRows(w, g.cfg)))
+						if !jlxTestSawWhole(seen, count) {
+							t.Errorf("All apps cut its count: %q", count)
+						}
+					}
+					if shots != "" {
+						name := strings.ReplaceAll(strings.ToLower(app.name), " ", "-")
+						g.png(filepath.Join(shots, "brick-half-"+name+"-"+tag+".png"))
+					}
+				})
+			}
+		})
+	}
+}
+
+// jlxTestSawWhole reports whether a frame drew want, as one piece or as the
+// lines of a wrapped paragraph (the pieces in order, joining with spaces).
+func jlxTestSawWhole(seen []string, want string) bool {
+	var parts []string
+	for _, s := range seen {
+		if s == want {
+			return true
+		}
+		if s != "" && strings.Contains(want, s) {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, " ") == want
+}
+
+func TestJukaLinuxResizeFromEveryEdgeAndCorner(t *testing.T) {
+	area := sdl.Rect{X: 0, Y: 0, W: 1280, H: 720}
+	base := sdl.Rect{X: 300, Y: 200, W: 400, H: 300}
+	for _, tc := range []struct {
+		name   string
+		ex, ey int32
+		x, y   int32
+		want   sdl.Rect
+	}{
+		{"east", 1, 0, 800, 350, sdl.Rect{X: 300, Y: 200, W: 500, H: 300}},
+		{"west", -1, 0, 200, 350, sdl.Rect{X: 200, Y: 200, W: 500, H: 300}},
+		{"south", 0, 1, 500, 600, sdl.Rect{X: 300, Y: 200, W: 400, H: 400}},
+		{"north", 0, -1, 500, 100, sdl.Rect{X: 300, Y: 100, W: 400, H: 400}},
+		{"south-east", 1, 1, 800, 600, sdl.Rect{X: 300, Y: 200, W: 500, H: 400}},
+		{"south-west", -1, 1, 200, 600, sdl.Rect{X: 200, Y: 200, W: 500, H: 400}},
+		{"north-east", 1, -1, 800, 100, sdl.Rect{X: 300, Y: 100, W: 500, H: 400}},
+		{"north-west", -1, -1, 200, 100, sdl.Rect{X: 200, Y: 100, W: 500, H: 400}},
+	} {
+		if got := jlxResizeRect(base, tc.x, tc.y, tc.ex, tc.ey, 200, 150, area); got != tc.want {
+			t.Errorf("%s edge = %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+	// The opposite edge stays put when a drag crosses its smallest size.
+	if got := jlxResizeRect(base, 900, 560, -1, -1, 200, 150, area); got != (sdl.Rect{X: 500, Y: 350, W: 200, H: 150}) {
+		t.Fatalf("minimum = %+v", got)
+	}
+	// And the moving edge stops at the work area.
+	if got := jlxResizeRect(base, 5000, 5000, 1, 1, 200, 150, area); got != (sdl.Rect{X: 300, Y: 200, W: 980, H: 520}) {
+		t.Fatalf("area edge = %+v", got)
+	}
+	for _, tc := range []struct {
+		name   string
+		ex, ey int32
+	}{
+		{"resize-n", 0, -1}, {"resize-s", 0, 1}, {"resize-e", 1, 0}, {"resize-w", -1, 0},
+		{"resize-ne", 1, -1}, {"resize-nw", -1, -1}, {"resize-se", 1, 1}, {"resize-sw", -1, 1},
+	} {
+		if ex, ey, ok := jlxResizeEdge(tc.name); !ok || ex != tc.ex || ey != tc.ey {
+			t.Errorf("%s = %d,%d,%v", tc.name, ex, ey, ok)
+		}
+	}
+	if _, _, ok := jlxResizeEdge("grip"); ok {
+		t.Error("the grip is read as a new resize edge")
+	}
+
+	// The pointer pulls the right edge through the same hit the draw adds.
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	jlxOpenSettings(g.cfg)
+	w := jlxWinTop()
+	g.frame()
+	frame := jlxWinFrame(w)
+	start := w.rect
+	px, py := frame.X+frame.W-2, frame.Y+frame.H/2
+	jlxMouseMotion(px, py)
+	jlxPointerDown(px, py, false, g.cfg)
+	jlxMouseMotion(px+40, py+30)
+	jlxPointerUp(px+40, py+30)
+	if w.rect.W != start.W+40 || w.rect.H != start.H || w.rect.X != start.X {
+		t.Fatalf("dragging the right edge resized %+v to %+v", start, w.rect)
+	}
+	// A grab inside a corner keeps its offset too; the edge follows the drag.
+	g.frame()
+	frame = jlxWinFrame(w)
+	afterEdge := w.rect
+	px, py = frame.X+frame.W-10, frame.Y+frame.H-10
+	jlxMouseMotion(px, py)
+	jlxPointerDown(px, py, false, g.cfg)
+	jlxMouseMotion(px+30, py+20)
+	jlxPointerUp(px+30, py+20)
+	if w.rect.W != afterEdge.W+30 || w.rect.H != afterEdge.H+20 || w.rect.X != afterEdge.X || w.rect.Y != afterEdge.Y {
+		t.Fatalf("dragging the corner resized %+v to %+v", afterEdge, w.rect)
+	}
+	// The title buttons own their whole square, even the top rim of Close.
+	g.frame()
+	var closeRect sdl.Rect
+	found := false
+	for _, h := range jlx.hits {
+		if h.id == jlxWinID(w, "close") {
+			closeRect, found = h.rect, true
+		}
+	}
+	if !found {
+		t.Fatal("the Settings window drew no close button")
+	}
+	cx, cy := closeRect.X+closeRect.W/2, closeRect.Y+1
+	jlxMouseMotion(cx, cy)
+	jlxPointerDown(cx, cy, false, g.cfg)
+	jlxPointerUp(cx, cy)
+	if jlxWinTop() != nil {
+		t.Fatal("a click at the top of Close did not close the window")
 	}
 }
 
@@ -2561,9 +3012,19 @@ func TestJukaLinuxMouseAndKeyboardStillDriveIt(t *testing.T) {
 	}
 	// A click presses the row under it; the wheel scrolls the list.
 	g.frame()
-	row, found := jlxNavByID(jlxWinID(w, "row:3"))
+	rowIndex := -1
+	for i, r := range jlxSettingsRows(cfg) {
+		if r.label == "Hide the shelf" {
+			rowIndex = i
+			break
+		}
+	}
+	if rowIndex < 0 {
+		t.Fatal("Settings drew no \"Hide the shelf\" row")
+	}
+	row, found := jlxNavByID(jlxWinID(w, "row:"+fmt.Sprintf("%d", rowIndex)))
 	if !found {
-		t.Fatal("Settings drew no fourth row")
+		t.Fatalf("Settings drew no row %d", rowIndex)
 	}
 	hidden := jlx.state.Collapsed
 	cx, cy := row.center()
@@ -2628,7 +3089,7 @@ func TestJukaLinuxWholeShellWithAPadOnly(t *testing.T) {
 		a, b, x     = sdl.CONTROLLER_BUTTON_A, sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_X
 		start, menu = sdl.CONTROLLER_BUTTON_START, sdl.CONTROLLER_BUTTON_GUIDE
 		l1, r1      = sdl.CONTROLLER_BUTTON_LEFTSHOULDER, sdl.CONTROLLER_BUTTON_RIGHTSHOULDER
-		up, down    = sdl.CONTROLLER_BUTTON_DPAD_UP, sdl.CONTROLLER_BUTTON_DPAD_DOWN
+		up          = sdl.CONTROLLER_BUTTON_DPAD_UP
 		left, right = sdl.CONTROLLER_BUTTON_DPAD_LEFT, sdl.CONTROLLER_BUTTON_DPAD_RIGHT
 	)
 	panels := []struct {
@@ -2708,8 +3169,13 @@ func TestJukaLinuxWholeShellWithAPadOnly(t *testing.T) {
 			g.walk("dapp:1")
 			g.press(a)
 			shell := jlxActiveWindow()
-			if shell == nil || shell.kind != jlxWinTerm || shell.place != jlxPlaceMax {
+			if shell == nil || shell.kind != jlxWinTerm || shell.place != jlxPlaceNormal {
 				t.Fatalf("the Terminal icon opened %+v", shell)
+			}
+			area := jlxWorkArea()
+			half := area.W / 2
+			if frame := jlxWinFrame(shell); frame != (sdl.Rect{X: area.X, Y: area.Y, W: half, H: area.H}) {
+				t.Fatalf("the Terminal icon opened at %+v, want the left half %+v", frame, sdl.Rect{X: area.X, Y: area.Y, W: half, H: area.H})
 			}
 			g.press(menu)
 			g.walk("start:app:0")
@@ -2728,16 +3194,16 @@ func TestJukaLinuxWholeShellWithAPadOnly(t *testing.T) {
 				t.Fatalf("Move did not start: %+v, place %d", jlx.adjust, files.place)
 			}
 			from := files.rect
-			g.press(right, right, down, a)
-			if jlx.adjust.win != 0 || files.rect.X != from.X+2*step || files.rect.Y != from.Y+step {
+			g.press(left, left, a)
+			if jlx.adjust.win != 0 || files.rect.X != from.X-2*step || files.rect.Y != from.Y {
 				t.Fatalf("moved from %+v to %+v", from, files.rect)
 			}
 			g.press(x)
 			g.walk(g.menuRow("Resize"))
 			g.press(a)
 			from = files.rect
-			g.press(left, left, up, a)
-			if jlx.adjust.win != 0 || files.rect.W != from.W-2*step || files.rect.H != from.H-step || files.rect.X != from.X {
+			g.press(right, right, up, a)
+			if jlx.adjust.win != 0 || files.rect.W != from.W+2*step || files.rect.H != from.H-step || files.rect.X != from.X {
 				t.Fatalf("resized from %+v to %+v", from, files.rect)
 			}
 

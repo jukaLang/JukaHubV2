@@ -9,13 +9,13 @@ package main
 // running behind it: a terminal's command goes on printing, the JukaHub
 // window goes on playing.
 //
-// On a handheld's own panel a new window opens maximized: a 5" screen has
-// room for one thing at a time, and L1/R1 switch between them
-// (jukalinux_pad.go). Windows still float on a PC and on a TV, and any window
-// can be given its own size from its menu: Restore size, then Move and Resize
-// with the D-pad, or the title bar and the lower right corner with a pointer.
-// Dropping a window on the top edge maximizes it, on the left or right edge
-// snaps it to that half. The shelf shows what is open (jukalinux_shelf.go).
+// On a handheld's own panel a new window opens on half of the work area, so
+// two apps can sit side by side; Y maximizes it. Windows float at their own
+// size on a PC and a TV. Any window can be given its own size from its menu:
+// Restore size, then Move and Resize with the D-pad, or the title bar and any
+// edge or corner with a pointer. Dropping a window on the top edge maximizes
+// it, on the left or right edge snaps it to that half. The shelf shows what is
+// open (jukalinux_shelf.go).
 
 import (
 	"fmt"
@@ -69,8 +69,10 @@ type jlxWindow struct {
 	rect      sdl.Rect
 	place     int
 	minimized bool
-	minW      int32
-	minH      int32
+	// minW is the app's own smallest width; the width the desktop enforces
+	// also stops at half the work area on a handheld (jlxWinMinW).
+	minW int32
+	minH int32
 	// scroll is the first row of the window's list and rows how many of them
 	// the last frame showed; focus is the control that had the focus when the
 	// window last gave it up.
@@ -94,15 +96,19 @@ type jlxWindow struct {
 	library *jlxLibrary
 }
 
-// jlxDrag is a title bar or a corner being pulled.
+// jlxDrag is a title bar, an edge or a corner being pulled.
 type jlxDrag struct {
 	win    int
 	resize bool
 	moved  bool
-	offX   int32
-	offY   int32
-	fromX  int32
-	fromY  int32
+	// edgeX/edgeY are the edges a resize pulls: -1 the left or top, +1 the
+	// right or bottom, 0 neither. The opposite edge stays where it is.
+	edgeX int32
+	edgeY int32
+	offX  int32
+	offY  int32
+	fromX int32
+	fromY int32
 }
 
 type jlxMenuItem struct {
@@ -149,11 +155,11 @@ func jlxWorkArea() sdl.Rect {
 }
 
 // jlxWinClamp keeps a normally placed window usable: no larger than the work
-// area, no smaller than its app allows, its title bar never under the shelf
-// and never so far off a side that it cannot be grabbed again.
+// area, no smaller than its app allows (jlxWinMinW), its title bar never under
+// the shelf and never so far off a side that it cannot be grabbed again.
 func jlxWinClamp(r sdl.Rect, w *jlxWindow, area sdl.Rect) sdl.Rect {
-	if r.W < w.minW {
-		r.W = w.minW
+	if minW := jlxWinMinW(w, area); r.W < minW {
+		r.W = minW
 	}
 	if r.H < w.minH {
 		r.H = w.minH
@@ -168,6 +174,22 @@ func jlxWinClamp(r sdl.Rect, w *jlxWindow, area sdl.Rect) sdl.Rect {
 	r.X = jlxClamp(r.X, area.X-r.W+keep, area.X+area.W-keep)
 	r.Y = jlxClamp(r.Y, area.Y, area.Y+area.H-jlxM().titleH)
 	return r
+}
+
+// jlxWinMinW is the narrowest a normal window may be. On a handheld it is no
+// more than half the work area: a window must be able to take a true half so
+// that two of them sit side by side, and an app whose layout is wider draws at
+// half and reflows there instead of covering its neighbour. Elsewhere, and on
+// a handheld whose half is wider than the app asks for, it is the app's own
+// smallest width.
+func jlxWinMinW(w *jlxWindow, area sdl.Rect) int32 {
+	if w == nil {
+		return 0
+	}
+	if half := area.W / 2; jlxM().compact && half > 0 && w.minW > half {
+		return half
+	}
+	return w.minW
 }
 
 // jlxWinFrame is where the window is drawn this frame.
@@ -185,6 +207,41 @@ func jlxWinFrame(w *jlxWindow) sdl.Rect {
 		return sdl.Rect{X: area.X + area.W/2, Y: area.Y, W: area.W - area.W/2, H: area.H}
 	}
 	return area
+}
+
+// jlxHalfSlot is the side a new half window takes: the left when it is free,
+// else the right, else the side with fewer windows. It makes the desktop's
+// first window open on the left half and the next one on the right.
+func jlxHalfSlot(area sdl.Rect) int32 {
+	left, right := 0, 0
+	for _, w := range jlx.wins {
+		if w.minimized {
+			continue
+		}
+		f := jlxWinFrame(w)
+		if f.X+f.W/2 <= area.X+area.W/2 {
+			left++
+		} else {
+			right++
+		}
+	}
+	if left <= right {
+		return area.X
+	}
+	return area.X + area.W/2
+}
+
+// jlxHalfRect is the half a new window takes: the left one when it is free,
+// else the right one, and exactly half the work area either way, so the next
+// window sits beside it with no overlap. An app whose own smallest width is
+// wider draws at half (jlxWinMinW) and lays its controls out there.
+func jlxHalfRect(area sdl.Rect) sdl.Rect {
+	width := area.W / 2
+	x := jlxHalfSlot(area)
+	if x > area.X {
+		width = area.W - width
+	}
+	return sdl.Rect{X: x, Y: area.Y, W: width, H: area.H}
 }
 
 // jlxWinBody is the part of a frame its app draws into.
@@ -326,8 +383,9 @@ func jlxDesktopFocus() {
 
 // jlxWinOpen makes a window. Its size is given for the reference panel and
 // scaled to this one; it is a step down and right of the last window so a
-// second one never hides the first exactly. On a handheld it opens maximized
-// and keeps that size for Restore.
+// second one never hides the first exactly. On a handheld Auto opens it on
+// exactly half of the work area, where its layout reflows if the app's own
+// smallest width is wider, and keeps that half for Restore.
 func jlxWinOpen(kind jlxWinKind, app, title, icon string, width, height, minW, minH int32) *jlxWindow {
 	if len(jlx.wins) >= jlxMaxWindows {
 		jlxNotice("Too many windows are open. Close one first.", true)
@@ -349,7 +407,9 @@ func jlxWinOpen(kind jlxWinKind, app, title, icon string, width, height, minW, m
 	x = jlxClamp(x, area.X, area.X+area.W-width)
 	y = jlxClamp(y, area.Y, area.Y+area.H-height)
 	w.rect = jlxWinClamp(sdl.Rect{X: x, Y: y, W: width, H: height}, w, area)
-	if jlxMaxDefault() {
+	if jlxHalfDefault() {
+		w.rect = jlxWinClamp(jlxHalfRect(area), w, area)
+	} else if jlxMaxDefault() {
 		w.place = jlxPlaceMax
 	}
 	jlx.wins = append(jlx.wins, w)
@@ -545,14 +605,36 @@ func jlxShowDesktop() {
 // ── Moving and resizing ──────────────────────────────────────────────────
 
 func jlxWinBeginDrag(w *jlxWindow, x, y int32, resize bool) {
-	frame := jlxWinFrame(w)
-	d := jlxDrag{win: w.id, resize: resize, fromX: x, fromY: y}
 	if resize {
-		d.offX, d.offY = frame.X+frame.W-x, frame.Y+frame.H-y
-	} else {
-		d.offX, d.offY = x-frame.X, y-frame.Y
+		jlxWinBeginResize(w, x, y, 1, 1)
+		return
 	}
-	jlx.drag = d
+	frame := jlxWinFrame(w)
+	jlx.drag = jlxDrag{win: w.id, fromX: x, fromY: y, offX: x - frame.X, offY: y - frame.Y}
+}
+
+// jlxWinBeginResize starts pulling one edge or corner of a normal window.
+func jlxWinBeginResize(w *jlxWindow, x, y int32, ex, ey int32) {
+	if w == nil {
+		return
+	}
+	// Keep the pointer where it took the edge: a grab 2px inside the right
+	// edge must not jump the edge 2px when the drag starts.
+	frame := jlxWinFrame(w)
+	var offX, offY int32
+	switch {
+	case ex > 0:
+		offX = frame.X + frame.W - x
+	case ex < 0:
+		offX = frame.X - x
+	}
+	switch {
+	case ey > 0:
+		offY = frame.Y + frame.H - y
+	case ey < 0:
+		offY = frame.Y - y
+	}
+	jlx.drag = jlxDrag{win: w.id, resize: true, edgeX: ex, edgeY: ey, fromX: x, fromY: y, offX: offX, offY: offY}
 }
 
 // jlxWinDragTo follows the pointer with the window being moved or resized.
@@ -576,10 +658,7 @@ func jlxWinDragTo(x, y int32) {
 		if w.place != jlxPlaceNormal {
 			return
 		}
-		w.rect = jlxWinClamp(w.rect, w, area)
-		w.rect.W = x + jlx.drag.offX - w.rect.X
-		w.rect.H = y + jlx.drag.offY - w.rect.Y
-		w.rect = jlxWinClamp(w.rect, w, area)
+		w.rect = jlxResizeRect(w.rect, x+jlx.drag.offX, y+jlx.drag.offY, jlx.drag.edgeX, jlx.drag.edgeY, jlxWinMinW(w, area), w.minH, area)
 		frameMarkDirty()
 		return
 	}
@@ -600,6 +679,52 @@ func jlxWinDragTo(x, y int32) {
 	w.rect.X, w.rect.Y = x-jlx.drag.offX, y-jlx.drag.offY
 	w.rect = jlxWinClamp(w.rect, w, area)
 	frameMarkDirty()
+}
+
+// jlxResizeRect is a normal window's rect with one edge or corner pulled to
+// (x, y). The opposite edge stays put; the moving edge stops at the app's
+// smallest size and at the work area. A corner pulls both of its edges.
+func jlxResizeRect(rect sdl.Rect, x, y, ex, ey, minW, minH int32, area sdl.Rect) sdl.Rect {
+	r := rect
+	if ex < 0 {
+		right := rect.X + rect.W
+		r.X = jlxClamp(x, area.X, right-minW)
+		r.W = right - r.X
+	} else if ex > 0 {
+		r.W = jlxClamp(x, rect.X+minW, area.X+area.W) - rect.X
+	}
+	if ey < 0 {
+		bottom := rect.Y + rect.H
+		r.Y = jlxClamp(y, area.Y, bottom-minH)
+		r.H = bottom - r.Y
+	} else if ey > 0 {
+		r.H = jlxClamp(y, rect.Y+minH, area.Y+area.H) - rect.Y
+	}
+	return r
+}
+
+// jlxResizeEdge reads a resize control's name: the edges the pointer pulls.
+// ok is false for every other name.
+func jlxResizeEdge(name string) (ex, ey int32, ok bool) {
+	switch name {
+	case "resize-n":
+		return 0, -1, true
+	case "resize-s":
+		return 0, 1, true
+	case "resize-e":
+		return 1, 0, true
+	case "resize-w":
+		return -1, 0, true
+	case "resize-ne":
+		return 1, -1, true
+	case "resize-nw":
+		return -1, -1, true
+	case "resize-se":
+		return 1, 1, true
+	case "resize-sw":
+		return -1, 1, true
+	}
+	return 0, 0, false
 }
 
 // jlxSnapZone is the placement a moved window takes when it is let go with
@@ -664,6 +789,14 @@ func jlxWinMenu(w *jlxWindow, x, y int32) {
 		}
 		if len(w.term.history) > 0 {
 			items = append(items, jlxMenuItem{label: "Command history", icon: "list", act: func(*Config) { jlxTermHistoryMenu(w) }})
+		}
+		// Clear is on the bar unless the bar was too narrow to hold it; then
+		// this is where it stays reachable.
+		if w.term.clearHidden {
+			items = append(items, jlxMenuItem{label: "Clear the output", icon: "close", act: func(*Config) {
+				jlxTermClear(w.term)
+				jlx.focusID = jlxWinID(w, "in")
+			}})
 		}
 	case w.kind == jlxWinEdit && w.edit != nil:
 		items = append(items, jlxMenuItem{label: "Save", icon: "check", act: func(*Config) { jlxEditSave(w) }})
@@ -895,6 +1028,14 @@ func jlxDrawWindow(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow) 
 	}
 	bx := bar.X + bar.W
 	glyph := m.icon * 9 / 10
+	// The title buttons are added after the resize rim, so their whole square
+	// stays a button: the top of Close closes, as it did before the rim came.
+	type titleButton struct {
+		id   string
+		rect sdl.Rect
+		act  func(*Config)
+	}
+	var titleButtons []titleButton
 	button := func(name, icon string, act func(*Config)) {
 		bx -= m.titleBtn
 		rect := sdl.Rect{X: bx + 1, Y: bar.Y + jlxS(3), W: m.titleBtn - 2, H: bar.H - jlxS(6)}
@@ -903,7 +1044,7 @@ func jlxDrawWindow(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow) 
 			jlxPanel(r, rect, jlxS(7), fill, L.accent)
 		}
 		iconDraw(r, icon, sdl.Rect{X: rect.X + (rect.W-glyph)/2, Y: rect.Y + (rect.H-glyph)/2, W: glyph, H: glyph}, ink)
-		jlxAddHit(id, rect, true, act)
+		titleButtons = append(titleButtons, titleButton{id: id, rect: rect, act: act})
 	}
 	button("close", "close", func(c *Config) { jlxWinClose(w, c) })
 	if w.place == jlxPlaceNormal {
@@ -936,7 +1077,25 @@ func jlxDrawWindow(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow) 
 			off := (m.grip - 8) * (i + 1) / 4
 			_ = r.DrawLine(grip.X+off, grip.Y+grip.H-5, grip.X+grip.W-5, grip.Y+off)
 		}
+		// Every edge and corner pulls its side. They come after the title bar
+		// and the body, so the rim resizes over them; the title buttons and
+		// the grip are added after the rim and keep their own area.
+		edge, corner := jlxS(9), jlxS(22)
+		resize := func(name string, rect sdl.Rect) {
+			jlxAddHit(jlxWinID(w, name), rect, false, nil)
+		}
+		resize("resize-n", sdl.Rect{X: frame.X + corner, Y: frame.Y, W: frame.W - 2*corner, H: edge})
+		resize("resize-s", sdl.Rect{X: frame.X + corner, Y: frame.Y + frame.H - edge, W: frame.W - 2*corner, H: edge})
+		resize("resize-w", sdl.Rect{X: frame.X, Y: frame.Y + corner, W: edge, H: frame.H - 2*corner})
+		resize("resize-e", sdl.Rect{X: frame.X + frame.W - edge, Y: frame.Y + corner, W: edge, H: frame.H - 2*corner})
+		resize("resize-nw", sdl.Rect{X: frame.X, Y: frame.Y, W: corner, H: corner})
+		resize("resize-ne", sdl.Rect{X: frame.X + frame.W - corner, Y: frame.Y, W: corner, H: corner})
+		resize("resize-sw", sdl.Rect{X: frame.X, Y: frame.Y + frame.H - corner, W: corner, H: corner})
+		resize("resize-se", sdl.Rect{X: frame.X + frame.W - corner, Y: frame.Y + frame.H - corner, W: corner, H: corner})
 		jlxAddHit(jlxWinID(w, "grip"), grip, false, nil)
+	}
+	for _, b := range titleButtons {
+		jlxAddHit(b.id, b.rect, true, b.act)
 	}
 }
 

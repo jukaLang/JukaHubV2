@@ -415,6 +415,7 @@ func ytdlpRunUpdate(target string, trigger ytdlpTrigger) {
 		outcome = ytdlpOutcomeCurrent
 		ytdlpNoteChecked()
 		logInfo("tools", "yt-dlp %s is current (latest release %s)", ytdlpVersionLabel(installed), rel.tag)
+		ytdlpEnsureJSRuntimeAfterCheck(checkCtx, target)
 		if trigger == ytdlpTriggerFailure || trigger == ytdlpTriggerManual {
 			// The failure's message said a check had started; it says how
 			// that ended, or the user waits for an update that is not coming.
@@ -428,6 +429,7 @@ func ytdlpRunUpdate(target string, trigger ytdlpTrigger) {
 		outcome = ytdlpOutcomeCurrent
 		ytdlpNoteChecked()
 		logInfo("tools", "yt-dlp %s did not run on this device before; staying on %s", rel.tag, ytdlpVersionLabel(installed))
+		ytdlpEnsureJSRuntimeAfterCheck(checkCtx, target)
 		if trigger == ytdlpTriggerFailure || trigger == ytdlpTriggerManual {
 			ShowToast("The newest yt-dlp ("+rel.tag+") does not run on this device — keeping the current one", ToastKindWarning)
 		}
@@ -461,11 +463,27 @@ func ytdlpRunUpdate(target string, trigger ytdlpTrigger) {
 	outcome = ytdlpOutcomeUpdated
 	ytdlpNoteChecked()
 	logInfo("tools", "yt-dlp updated to %s at %s", rel.tag, target)
+	ytdlpEnsureJSRuntimeAfterCheck(checkCtx, target)
 	if trigger == ytdlpTriggerFailure {
 		ShowToast("yt-dlp updated to "+rel.tag+" — try the video again", ToastKindSuccess)
 		return
 	}
 	ShowToast("yt-dlp updated to "+rel.tag, ToastKindSuccess)
+}
+
+// ytdlpEnsureJSRuntimeAfterCheck installs the pinned runtime beside the
+// managed helper after a check found that helper current or updated. It is
+// where a card that already has the latest yt-dlp picks up the QuickJS-NG a
+// newer build added: the default YouTube clients need it (JH-5KHFBS). It waits
+// for the player, so the download never competes with a stream; best effort,
+// because the helper keeps working without the full format list.
+func ytdlpEnsureJSRuntimeAfterCheck(ctx context.Context, target string) {
+	if playerPhase() != "idle" || videoPrepareActive() {
+		return
+	}
+	if err := ytdlpJSRuntimeEnsure(ctx, filepath.Dir(target)); err != nil && !errors.Is(err, errToolsOffline) {
+		logWarn("tools", "QuickJS-NG for yt-dlp was not installed: %v", err)
+	}
 }
 
 // ytdlpVersionLabel names an installed version in a log line.

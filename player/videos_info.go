@@ -35,6 +35,9 @@ type VideoInfo struct {
 	PublishedAt int64 `json:"published_at,omitempty"`
 	// Live marks a stream that is on air now: it has no length to show.
 	Live bool `json:"is_live,omitempty"`
+	// Short marks a Short: the vertical clip the site labels SHORTS, or one
+	// whose address is a /shorts/ link. Content blocking hides these.
+	Short bool `json:"is_short,omitempty"`
 }
 
 func (v *VideoInfo) UnmarshalJSON(data []byte) error {

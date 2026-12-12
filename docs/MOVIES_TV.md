@@ -149,6 +149,17 @@ opens a youtube.com link from the Browser); running SmartTube itself needs a
 full Android firmware — gammaOS Core on a Smart Pro, gammaOS Nano on a Brick —
 or the Android Translation Layer on a Linux machine with Wayland or X11.
 
+YouTube's full format list comes from the JavaScript runtime yt-dlp runs. JukaHub
+installs the pinned QuickJS-NG next to its own yt-dlp: before the first YouTube
+play after an update (a one-time 2.5 MB download), when a yt-dlp check finds the
+player idle, and from **Patch → Install JavaScript runtime**. Without it the
+android client is tried first for its 360p muxed file — the default clients
+cannot offer the full list — and YouTube no longer serves a matching format
+there for every video. A card that sets file modes from its mount options (vfat)
+runs the runtime like it runs yt-dlp; on another filesystem the install marks it
+executable. The Linux binary is static (musl), so it does not depend on the
+firmware's glibc.
+
 ## Streaming from the Browser
 
 The Browser plays what a web page offers, as a phone's browser would (see

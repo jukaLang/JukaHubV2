@@ -426,7 +426,11 @@ func browserURLIsAd(rawURL string) bool {
 // front means the JavaScript engine is never asked to run the inline fallback
 // some ad snippets ship, and the page source stays smaller.
 func stripBlockedWebScripts(source string, base *url.URL) string {
-	if base == nil || !strings.Contains(strings.ToLower(source), "<script") {
+	if base == nil {
+		return source
+	}
+	lower := asciiLower(source)
+	if !strings.Contains(lower, "<script") {
 		return source
 	}
 	if browserAdBlockOff(base.String()) {
@@ -434,19 +438,63 @@ func stripBlockedWebScripts(source string, base *url.URL) string {
 		// would normally be stripped.
 		return source
 	}
-	return webScriptTagRe().ReplaceAllStringFunc(source, func(tag string) string {
-		src := webScriptSrcRe().FindStringSubmatch(tag)
+	// A manual scan rather than webScriptTagRe: its `.*?` over a 7 MB front
+	// page cost 270 ms of CNN's load, most of a picture pass, and this needs
+	// only the start tag's src to decide.
+	var out strings.Builder
+	out.Grow(len(source))
+	last, removed := 0, false
+	for from := 0; from < len(lower); {
+		i := strings.Index(lower[from:], "<script")
+		if i < 0 {
+			break
+		}
+		i += from
+		if i+len("<script") >= len(lower) {
+			break
+		}
+		switch lower[i+len("<script")] {
+		case ' ', '\t', '\n', '\r', '\f', '>', '/':
+		default:
+			from = i + len("<script")
+			continue
+		}
+		tagEnd := findTextBrowserTagEnd(source, i+len("<script"))
+		if tagEnd < 0 {
+			break
+		}
+		attrs := source[i:tagEnd]
+		src := webScriptSrcRe().FindStringSubmatch(attrs)
 		if src == nil {
-			return tag
+			from = tagEnd + 1
+			continue
 		}
 		target, err := base.Parse(strings.TrimSpace(src[1]))
-		if err != nil {
-			return tag
+		if err != nil || !brwAdBlocks(base.String(), target.String()) {
+			from = tagEnd + 1
+			continue
 		}
-		if brwAdBlocks(base.String(), target.String()) {
-			noteBrowserBlocked()
-			return ""
+		// Drop the element, body included. A script with no closing tag runs to
+		// the end of the page, as in HTML, so the rest goes with it.
+		closing := strings.Index(lower[tagEnd+1:], "</script")
+		if closing < 0 {
+			out.WriteString(source[last:i])
+			return out.String()
 		}
-		return tag
-	})
+		closeEnd := findTextBrowserTagEnd(source, tagEnd+1+closing+len("</script"))
+		if closeEnd < 0 {
+			out.WriteString(source[last:i])
+			return out.String()
+		}
+		out.WriteString(source[last:i])
+		last = closeEnd + 1
+		removed = true
+		from = last
+		noteBrowserBlocked()
+	}
+	if !removed {
+		return source
+	}
+	out.WriteString(source[last:])
+	return out.String()
 }

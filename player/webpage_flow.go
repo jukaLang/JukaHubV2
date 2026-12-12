@@ -1543,18 +1543,94 @@ func (l *webLayouter) paintContainerBoxes() {
 		}
 		l.tagPaints(id, false, rectStart, bgStart)
 	}
+	// A wrapper's surface reaches the boxes nested in it: a card's strip can
+	// paint below the card's last text line, and the card's height in CSS
+	// counts it. Grow each painted wrapper over its descendants' painted
+	// rects, but never wider than the wrapper itself.
+	rectIdx := make(map[int][]int, 8)
+	for i := range l.layout.Rects {
+		if id := l.layout.Rects[i].BoxID; id != 0 {
+			rectIdx[id] = append(rectIdx[id], i)
+		}
+	}
+	bgIdx := make(map[int][]int, 8)
+	for i := range l.layout.Backgrounds {
+		if id := l.layout.Backgrounds[i].BoxID; id != 0 {
+			bgIdx[id] = append(bgIdx[id], i)
+		}
+	}
+	grow := func(parent sdl.Rect, child sdl.Rect) sdl.Rect {
+		if child.W <= 0 || child.H <= 0 || child.X < parent.X || child.X+child.W > parent.X+parent.W {
+			return parent
+		}
+		if child.Y+child.H > parent.Y+parent.H && child.H <= parent.H*4 {
+			parent.H = child.Y + child.H - parent.Y
+		}
+		return parent
+	}
+	growIDs := make([]int, 0, len(rectIdx)+len(bgIdx))
+	for id := range rectIdx {
+		growIDs = append(growIDs, id)
+	}
+	for id := range bgIdx {
+		if _, ok := rectIdx[id]; !ok {
+			growIDs = append(growIDs, id)
+		}
+	}
+	for _, id := range growIDs {
+		child := sdl.Rect{}
+		if list := rectIdx[id]; len(list) > 0 {
+			child = l.layout.Rects[list[0]].Rect
+		} else if list := bgIdx[id]; len(list) > 0 {
+			child = l.layout.Backgrounds[list[0]].Rect
+		}
+		for parent := l.doc.Boxes[id].parent; parent != 0; parent = l.doc.Boxes[parent].parent {
+			// A box the page sized or clipped keeps its own box: CSS does not
+			// grow a `height:40px; overflow:hidden` card over its content, it
+			// clips the content. Only an auto-height, unclipped wrapper follows
+			// its children.
+			if info, ok := l.doc.Boxes[parent]; ok {
+				st := info.style
+				if st.Height > 0 || st.MaxHeight > 0 || st.OverflowX != 0 || st.OverflowY != 0 {
+					continue
+				}
+			}
+			for _, i := range rectIdx[parent] {
+				l.layout.Rects[i].Rect = grow(l.layout.Rects[i].Rect, child)
+			}
+			for _, i := range bgIdx[parent] {
+				l.layout.Backgrounds[i].Rect = grow(l.layout.Backgrounds[i].Rect, child)
+			}
+		}
+	}
 }
 
 // applyBoxConstraints narrows a block's measure to the layout boxes that
 // enclose it. Wrappers that only declared a width, max-width, height or
 // padding used to be invisible to layout: their child paragraphs ran to the
 // page edge, so an inset article's image and list did not line up with its copy.
-func (l *webLayouter) applyBoxConstraints(block webBlock, padX, contentW int32) (int32, int32) {
+// applyBoxConstraintsAfter is applyBoxConstraints with the flex-item case: the
+// blocks after an item's root are laid out inside that root's content box, so
+// the root's own padding comes off their measure. The root's own block passes
+// afterRoot false and keeps the width the track gave it.
+func (l *webLayouter) applyBoxConstraintsAfter(block webBlock, padX, contentW int32, afterRoot bool) (int32, int32) {
 	if l == nil || l.doc == nil || len(block.Boxes) == 0 || l.baseSize <= 0 {
 		return padX, contentW
 	}
 	scale := l.baseSize / 16
 	start := min(l.constraintSkip, len(block.Boxes))
+	if afterRoot && start > 0 && len(block.Boxes) > start {
+		if info, ok := l.doc.Boxes[block.Boxes[start-1]]; ok {
+			scale := l.baseSize / 16
+			padL := int32(math.Round(info.style.PadLeft * scale))
+			padR := int32(math.Round(info.style.PadRight * scale))
+			if padL+padR > 0 && contentW-padL-padR >= 32 {
+				// The cell already places the item at its own padded left edge;
+				// only the measure is narrowed here.
+				contentW -= padL + padR
+			}
+		}
+	}
 	end := len(block.Boxes)
 	nestedItemPadding := false
 	if depth, ok := l.doc.FlexBoxDepth[block.FlexGroup]; ok && depth < end {
@@ -3661,7 +3737,13 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 		}
 	}
 
-	if fixed > avail {
+	// A horizontally scrolling row is a carousel: its cards keep the width
+	// their sheet gave them (CNN's 400px) and wrap into columns below, because
+	// this reader scrolls vertically. Shrinking them to the viewport squeezed
+	// CNN's top row to cards 61px and 48px wide, with every headline cut to
+	// "Sebast…". The wrap below (layoutFlexRowItems) does the column flow.
+	carousel := !gridMode && !tableRow && len(grouped) > 1 && l.doc != nil && l.doc.FlexScrollX[first.FlexGroup]
+	if fixed > avail && !carousel {
 		// Subtract the overflow in proportion to each item's shrink factor and
 		// basis, which is the visible participation flex-shrink describes. If
 		// every item refuses to shrink (shrink: 0), the later overflow check
@@ -3754,6 +3836,29 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 		}
 	}
 
+	// A row of cards that the sheet meant to be equal can come out mixed: one
+	// item sized by its content, a neighbour by a class the cascade lost, and
+	// the title of the narrow one cut to a fragment (CNN's top row: cards 61px,
+	// 48px, 193px, 218px and 261px wide, headlines shown as "Sebast…"). A row
+	// with one unreadably narrow item beside a wide one is stacked instead, so
+	// every card gets the page's whole measure. Uniform rows (a tag cloud, a
+	// toolbar of buttons) have no wide neighbour and keep their single line.
+	if !tableRow && !gridMode && !keepRow && !inlineRow && !first.FlexWrap && n >= 3 {
+		narrow, wide := false, false
+		for i := range widths {
+			switch {
+			case widths[i] > 0 && widths[i] < 120:
+				narrow = true
+			case widths[i] > 180:
+				wide = true
+			}
+		}
+		if narrow && wide {
+			l.layoutBlocksFlat(webFlattenFlexItems(grouped), padX, contentW)
+			return
+		}
+	}
+
 	if left := avail - fixed; left > 0 {
 		if totalGrow > 0 {
 			// Every grow factor participates, including an item whose explicit
@@ -3796,25 +3901,28 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 	for _, w := range widths {
 		totalW += w
 	}
-	if !tableRow && !keepRow && totalW > contentW {
+	narrowCards := false
+	for i := range widths {
+		if widths[i] > 0 && widths[i] < 340 {
+			narrowCards = true
+		}
+	}
+	// A carousel in a fixed-height wrapper is wrapped only when its cards
+	// would be too narrow to read (CNN's top row gives five cards 212px each,
+	// and the 99px thumbnail leaves 80px for the headline). A three-card row
+	// of 491px cards fits as one line and keeps it.
+	if !tableRow && totalW > contentW && (!keepRow || carousel && narrowCards) {
 		// A no-shrink carousel can be wider than the reader viewport. The
 		// reader scrolls vertically, so flow its fixed-width cards into as
 		// many columns as fit instead of shrinking every headline to dots or
 		// stretching each card to a full-page row.
-		fixedCards := !gridMode && len(grouped) > 1 && l.doc != nil && l.doc.FlexScrollX[first.FlexGroup]
-		for i, item := range grouped {
-			if item.blocks[0].FlexShrink != 0 || widths[i] <= 0 {
-				fixedCards = false
-				break
-			}
-		}
+		fixedCards := carousel
 		if fixedCards {
-			// At reading zoom a 400 CSS-px carousel card can consume most of
-			// the panel. Keep two columns when each remains at least 280px wide.
+			// A narrow carousel card gets the whole column, one card per row: two
+			// cards side by side left CNN's headlines cut to "Sebastian…" and a
+			// card's inner strip wider than its own box, painted under the
+			// neighbour. The row walk below therefore emits one card per line.
 			cardCap := contentW
-			if len(grouped) >= 3 && contentW >= 560+gap {
-				cardCap = (contentW - gap) / 2
-			}
 			start, rowW := 0, int32(0)
 			addRow := func(end int) {
 				if start == end {
@@ -3830,9 +3938,10 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 				start = end
 			}
 			for i, w := range widths {
-				if w > cardCap {
-					w = cardCap
-				}
+				// Every card takes the whole column: a narrow fixed width left
+				// the first two cards side by side while the rest were full
+				// width, so their strips still met a neighbour.
+				w = cardCap
 				if rowW > 0 && rowW+gap+w > contentW {
 					addRow(i)
 					rowW = 0

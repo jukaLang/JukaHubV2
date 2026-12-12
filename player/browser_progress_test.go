@@ -48,17 +48,27 @@ func TestBrowsePublishesPageBeforeImages(t *testing.T) {
 	if !strings.Contains(partial.Text, "Body copy") {
 		t.Fatalf("partial page text lost its content: %q", partial.Text)
 	}
-	if imageRequests.Load() != 1 {
-		t.Fatalf("image pass ran %d times, want one", imageRequests.Load())
-	}
 	if page.Doc == nil || page.Doc != partial.Doc {
 		t.Fatalf("final page did not keep the document the partial paint used")
 	}
-	page.Doc.imageMu.Lock()
-	_, haveImage := page.Doc.Images[srv.URL+"/pic.png"]
-	page.Doc.imageMu.Unlock()
-	if !haveImage {
-		t.Fatal("final document did not receive the fetched image")
+	// The page load returns once the page is on screen; its picture pass keeps
+	// running on the load's own context, so the image arrives on the same
+	// document a moment later.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		page.Doc.imageMu.Lock()
+		_, haveImage := page.Doc.Images[srv.URL+"/pic.png"]
+		page.Doc.imageMu.Unlock()
+		if haveImage {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("final document did not receive the fetched image")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := imageRequests.Load(); got != 1 {
+		t.Fatalf("image pass ran %d times, want one", got)
 	}
 }
 

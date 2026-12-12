@@ -384,6 +384,7 @@ func setPlan() []setPlanSection {
 			ID: "media", Cluster: setClusterApps,
 			Groups: []setPlanGroup{
 				{"Playback", []string{"resolution", "subtitles", "audioLanguage"}},
+				{"Content blocking", []string{"cbShorts", "cbLive", "cbWatched", "cbChannels", "cbWords", "cbWordAdd"}},
 				{"Downloads", []string{"downloads", "keepWatched"}},
 				{"Video sites", []string{"videoSiteAdd", "videoDomain", "videoSiteRemove"}},
 				{"Books", []string{"openBooksWith"}},

@@ -1187,6 +1187,10 @@
   "stop talking or press %s": "말을 멈추거나 %s 누르기",
   "the system": "시스템",
   "working…": "작업 중…",
-  "your desktop": "데스크톱"
+  "your desktop": "데스크톱",
+  "Errors": "오류",
+  "SSH failed: %s": "SSH 실패: %s",
+  "start SSH server on %s: %s": "%s에서 SSH 서버를 시작할 수 없습니다: %s",
+  "listen tcp %s: bind: address already in use": "TCP %s 수신: 바인딩: 주소가 이미 사용 중입니다"
  }
 }

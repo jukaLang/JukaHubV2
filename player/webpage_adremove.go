@@ -174,9 +174,17 @@ type webAdFrame struct {
 	// them (webAdEmptyRubble) — near is how many levels down the nearest is
 	// (0 for none) and elems how many elements are inside. labels counts the
 	// label lines cut from inside as their own elements, and cuts the ads
-	// those cuts are counted as.
+	// those cuts are counted as. skeleton marks a loading placeholder (a
+	// shimmer box) and skeletons counts the placeholder children cut: they
+	// close up like an ad's rubble but are not counted in the reader's tally.
 	ads, near, elems int
 	labels, cuts     int
+	skeleton         bool
+	skeletons        int
+	// gradient marks a skeleton-styled box whose class or style paints a real
+	// gradient: the page chose that surface, so the box is not an empty
+	// placeholder and webAdVerdict keeps it.
+	gradient bool
 	// pending are label lines — an inline element or a text run holding only
 	// a label — whose fate is this element's: they go unless it has running
 	// text for them to be part of.
@@ -391,8 +399,15 @@ func (r *webAdRemover) settle(f *webAdFrame, end int, explicit bool) {
 			// which the cut now hides, are what it is counted as.
 			tally = f.cuts
 		}
+		if f.skeleton && !rubble {
+			tally = 0 // a loading placeholder, not an ad
+		}
 		r.cuts = append(r.cuts, webAdSpan{start: f.start, end: end, element: true, ads: tally})
-		parent.ads++
+		if tally > 0 {
+			parent.ads++
+		} else {
+			parent.skeletons++
+		}
 		parent.near = 1
 		parent.elems++
 		parent.cuts += tally
@@ -459,11 +474,20 @@ func webAdVerdict(f *webAdFrame, explicit bool) (cut, label bool) {
 	if f.content > 0 || f.img || f.media || f.heavy {
 		return false, false
 	}
+	if f.skeleton && !f.gradient {
+		// A loading placeholder: a shimmer box the page's scripts would have
+		// filled. With the server's page on screen it is a grey strip and the
+		// hole under it, so it goes whether or not its name says ad. A shimmer
+		// banner the page paints with a real gradient is a visible surface of
+		// its own and stays.
+		return true, false
+	}
 	switch {
 	case f.signal != webAdNone:
 		return true, false
 	case f.ads > 0:
-		// A wrapper of ads and their labels: the frame round an ad.
+		// A wrapper of ads and their labels: the frame round an ad. A wrapper
+		// of skeletons is not an ad: webAdEmptyRubble closes it up instead.
 		return f.near <= webAdWrapDepth && f.elems <= webAdWrapElems, false
 	case !f.label || (!f.long && !webAdShortLabelTag(f.tag)):
 		return false, false
@@ -479,7 +503,7 @@ func webAdVerdict(f *webAdFrame, explicit bool) (cut, label bool) {
 // box every one of whose elements was cut qualifies, so one that still holds
 // text, a picture, a control or an element this pass kept stays as it is.
 func webAdEmptyRubble(f *webAdFrame, explicit bool) bool {
-	if !explicit || f.keep || f.hold || f.ads == 0 || f.ads+f.labels != f.elems {
+	if !explicit || f.keep || f.hold || f.ads+f.skeletons == 0 || f.ads+f.skeletons+f.labels != f.elems {
 		return false
 	}
 	return f.content == 0 && !f.img && !f.media && !f.heavy && !webAdRubbleKeep[f.tag]
@@ -552,6 +576,12 @@ func (r *webAdRemover) open(name, attrs string, start int, inner string) webAdFr
 		case "class":
 			for _, class := range strings.Fields(value) {
 				signal = max(signal, webAdNameSignal(class))
+				if webLoadingPlaceholderClass(class) {
+					f.skeleton = true
+					if strings.Contains(asciiLower(class), "gradient") {
+						f.gradient = true
+					}
+				}
 			}
 		case "id":
 			id = value
@@ -569,6 +599,9 @@ func (r *webAdRemover) open(name, attrs string, start int, inner string) webAdFr
 			// A picture painted as a background is content like an <img>.
 			if strings.Contains(asciiLower(value), "url(") {
 				f.img = true
+			}
+			if strings.Contains(asciiLower(value), "gradient") {
+				f.gradient = true
 			}
 		case "src":
 			src = value
@@ -883,6 +916,19 @@ func webAdDataSignal(key, value string) uint8 {
 		return webAdNone
 	}
 	return webAdNameSignal(rest)
+}
+
+// webLoadingPlaceholderClass reports a class that marks a loading skeleton:
+// the shimmer and skeleton boxes a page shows while its scripts fetch the real
+// cards. Yahoo's front page ships a row of them above its hero
+// (shimmer_shimmer__GgM0s), styled with a grey fill and a fixed height: with
+// the server's page on screen they are the grey strip and the hole where its
+// stories would be. A placeholder that holds running text, a picture, a video
+// or a control is kept (webAdVerdict), so a class name alone cannot cut real
+// content.
+func webLoadingPlaceholderClass(name string) bool {
+	lower := asciiLower(name)
+	return strings.Contains(lower, "shimmer") || strings.Contains(lower, "skeleton")
 }
 
 // webAdNameSignal reads one class name, id or test name. A name is split into

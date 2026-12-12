@@ -2257,6 +2257,10 @@
     "yt-dlp updated — loading the videos again": "yt-dlp оновлено — відео завантажуються заново",
     "Juka AI": "Juka-KI",
     "Hex": "Esadecimale",
-    "Flash ROM (BIOS)": "Flash-ROM (BIOS)"
+    "Flash ROM (BIOS)": "Flash-ROM (BIOS)",
+    "Errors": "Помилки",
+    "SSH failed: %s": "Помилка SSH: %s",
+    "start SSH server on %s: %s": "не вдалося запустити SSH-сервер на %s: %s",
+    "listen tcp %s: bind: address already in use": "прослуховування TCP %s: прив'язка: адреса вже використовується"
   }
 }

@@ -10,25 +10,30 @@ package main
 // played only the clients that still serve a muxed format, and the full format
 // list stayed out of reach.
 //
-// This file pins QuickJS-NG v0.18.0 for Windows — the asset name, its SHA-256
-// and its exact size, all taken from the release's published digest. The
-// download goes through the same resumable transfer as the helper tools, is
-// checked against the pin before anything is renamed into place, and lands as
-// qjs.exe next to JukaHub's own yt-dlp, where ytDlpJSRuntimePath finds it. The
-// previous copy is moved aside first (Windows lets a running .exe be renamed,
-// not overwritten) and put back if the swap fails.
+// This file pins QuickJS-NG v0.18.0 for Windows and Linux — the asset name,
+// its SHA-256 and its exact size, all taken from the release's published
+// digest. The download goes through the same resumable transfer as the helper
+// tools, is checked against the pin before anything is renamed into place, and
+// lands as qjs.exe (qjs on Linux) next to JukaHub's own yt-dlp, where
+// ytDlpJSRuntimePath finds it. The previous copy is moved aside first (Windows
+// lets a running .exe be renamed, not overwritten) and put back if the swap
+// fails. On Linux the installed file gets the executable bit; a card whose
+// filesystem sets modes itself (vfat) already presents every file the same
+// way, and a chmod it refuses is not fatal.
 //
 // Only the copy JukaHub installed itself is managed: a yt-dlp the user put
 // elsewhere is theirs, just as with the helper updates.
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -54,23 +59,29 @@ type ytdlpJSRuntimeAsset struct {
 }
 
 // ytdlpJSRuntimePinnedAsset returns the pinned QuickJS-NG asset for a target.
-// Windows is the platform this installer covers (the handheld builds can drop
-// a qjs beside yt-dlp themselves, and ytDlpJSRuntimeArgs uses it there).
+// The handhelds are linux/arm64 (TrimUI, Brick and the other A133 boxes), the
+// desktops windows or linux; a target with no published asset has no pin, so
+// nothing is downloaded there.
 func ytdlpJSRuntimePinnedAsset(goos, goarch string) (ytdlpJSRuntimeAsset, bool) {
-	if goos != "windows" {
-		return ytdlpJSRuntimeAsset{}, false
-	}
 	var name, sum string
 	var size int64
-	switch goarch {
-	case "amd64":
+	switch goos + "/" + goarch {
+	case "windows/amd64":
 		name = "qjs-windows-x86_64.exe"
 		sum = "ff03398d74ea6e6bd3a8e58058f7003225abcac229d7d57775b7aaae812a49c7"
 		size = 1873152
-	case "386":
+	case "windows/386":
 		name = "qjs-windows-x86.exe"
 		sum = "79aa85a8208596dc04333e99726c254d43b9e814803f2100ea593341f2c95b0e"
 		size = 1576340
+	case "linux/arm64":
+		name = "qjs-linux-aarch64"
+		sum = "2c005c7171424a598d31c53c8dc4a0ae2e4958eb6fbb37908c885a307c78187c"
+		size = 2546640
+	case "linux/amd64":
+		name = "qjs-linux-x86_64"
+		sum = "85ded23b9fabe8c1644fc40a8d2bbdd71157affcbd807359c618cc717ee24d7d"
+		size = 2534024
 	default:
 		return ytdlpJSRuntimeAsset{}, false
 	}
@@ -243,6 +254,13 @@ func ytdlpInstallJSRuntime(ctx context.Context, dir string, asset ytdlpJSRuntime
 	if !strings.EqualFold(got, asset.SHA256) {
 		return "", fmt.Errorf("QuickJS-NG %s SHA-256 is %s, want %s", ytdlpJSRuntimePinnedVersion, got, asset.SHA256)
 	}
+	// The Linux handhelds execute the runtime beside yt-dlp. A vfat card sets
+	// file modes from its mount options, so chmod can report a mode it did not
+	// store (harmless there); on every other filesystem this is what makes qjs
+	// runnable, and yt-dlp's own child needs it too.
+	if err := os.Chmod(staged, 0o755); err != nil {
+		logDebug("tools", "QuickJS-NG installed without the executable bit: %v", err)
+	}
 	target := filepath.Join(dir, ytdlpJSRuntimeName())
 	backup := target + ".bak"
 	_ = os.Remove(backup)
@@ -265,9 +283,38 @@ func ytdlpInstallJSRuntime(ctx context.Context, dir string, asset ytdlpJSRuntime
 	return target, nil
 }
 
+// ytdlpJSRuntimeInstallMu serializes installs: a prefetch window can start two
+// YouTube resolutions at once, and both would otherwise write the same staged
+// download and rename over each other.
+var ytdlpJSRuntimeInstallMu sync.Mutex
+
+// errYtDlpJSRuntimeBusy means another install holds the runtime's lock. A
+// caller that must not wait for it (a stream resolution) skips this attempt.
+var errYtDlpJSRuntimeBusy = errors.New("another QuickJS-NG install is running")
+
 // ytdlpJSRuntimeEnsure installs the pinned runtime into dir when it is missing
-// or not the pinned file. It does nothing on a platform it has no pin for.
+// or not the pinned file, waiting for an install already under way. It does
+// nothing on a platform it has no pin for.
 func ytdlpJSRuntimeEnsure(ctx context.Context, dir string) error {
+	ytdlpJSRuntimeInstallMu.Lock()
+	defer ytdlpJSRuntimeInstallMu.Unlock()
+	return ytdlpJSRuntimeEnsureLocked(ctx, dir)
+}
+
+// ytdlpJSRuntimeTryEnsure is ytdlpJSRuntimeEnsure for a caller with a stream
+// budget to keep: it reports errYtDlpJSRuntimeBusy instead of waiting for the
+// lock, so a Patch or updater download cannot spend a play's 40 s.
+func ytdlpJSRuntimeTryEnsure(ctx context.Context, dir string) error {
+	if !ytdlpJSRuntimeInstallMu.TryLock() {
+		return errYtDlpJSRuntimeBusy
+	}
+	defer ytdlpJSRuntimeInstallMu.Unlock()
+	return ytdlpJSRuntimeEnsureLocked(ctx, dir)
+}
+
+// ytdlpJSRuntimeEnsureLocked is the install with the lock held. The needed
+// check is repeated under the lock: another caller may just have installed it.
+func ytdlpJSRuntimeEnsureLocked(ctx context.Context, dir string) error {
 	asset, ok := ytdlpJSRuntimePinnedAsset(runtime.GOOS, runtime.GOARCH)
 	if !ok || !ytdlpJSRuntimeNeeded(dir) {
 		return nil
@@ -293,10 +340,77 @@ func ytdlpJSRuntimeEnsureManaged(config *Config) error {
 	return ytdlpJSRuntimeEnsure(context.Background(), filepath.Dir(path))
 }
 
-// ytdlpJSRuntimeOffer describes the Patch row for the runtime, when Windows
-// has a managed yt-dlp whose qjs is missing or not the pinned file.
+// ytdlpJSRuntimeRetryAfter holds a failed prepare back. Without it every
+// YouTube resolution would spend its 20 s install budget on a GitHub that is
+// blocked or too slow, delaying the android attempt the old build would have
+// used. The value is a Unix time in nanoseconds, 0 when no failure is recent.
+const ytdlpJSRuntimeRetryAfter = 10 * time.Minute
+
+var ytdlpJSRuntimeFailedAt atomic.Int64
+
+// ytdlpJSRuntimePrepareApplies reports whether a resolution on source should
+// install the runtime beside ytDlpPath: a YouTube source, the helper JukaHub
+// manages, a platform with a pin, and no pinned qjs there yet. Pure apart from
+// the file size check, so the eligibility can be tested without a download.
+func ytdlpJSRuntimePrepareApplies(ytDlpPath, managed string, managedOK bool, source string) bool {
+	if ytDlpPath == "" || !sourceIsYouTube(source) {
+		return false
+	}
+	if !managedOK || filepath.Clean(managed) != filepath.Clean(ytDlpPath) {
+		return false
+	}
+	if _, pinned := ytdlpJSRuntimePinnedAsset(runtime.GOOS, runtime.GOARCH); !pinned {
+		return false
+	}
+	return ytdlpJSRuntimeNeeded(filepath.Dir(ytDlpPath))
+}
+
+// ytdlpJSRuntimePrepare installs the pinned runtime before a YouTube
+// resolution when the helper is the copy JukaHub manages and no qjs (or only
+// an old one) is beside it. The default clients need the runtime for the full
+// format list; without one the first attempt is the android client, which a
+// growing share of videos answers with "Requested format is not available"
+// (JH-5KHFBS). One small pinned download, bounded so a slow link still leaves
+// the attempts a chance; a failure is logged and the old order runs for ten
+// minutes before another try. An install already in flight is not waited for.
+func ytdlpJSRuntimePrepare(ctx context.Context, config *Config, ytDlpPath, source string) {
+	if config == nil {
+		return
+	}
+	managed, managedOK := ytdlpManagedPath(config)
+	if !ytdlpJSRuntimePrepareApplies(ytDlpPath, managed, managedOK, source) {
+		return
+	}
+	if at := ytdlpJSRuntimeFailedAt.Load(); at != 0 && time.Since(time.Unix(0, at)) < ytdlpJSRuntimeRetryAfter {
+		return
+	}
+	if !IsOnline() {
+		return
+	}
+	if videoPrepareActive() {
+		ShowToast("Getting the YouTube runtime…", ToastKindInfo)
+	}
+	installCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	err := ytdlpJSRuntimeTryEnsure(installCtx, filepath.Dir(ytDlpPath))
+	switch {
+	case err == nil:
+		ytdlpJSRuntimeFailedAt.Store(0)
+		logInfo("tools", "QuickJS-NG %s installed beside yt-dlp: the default clients can use the full format list", ytdlpJSRuntimePinnedVersion)
+	case errors.Is(err, errYtDlpJSRuntimeBusy), errors.Is(err, errToolsOffline), errors.Is(err, context.Canceled):
+		// Another install finishes on its own, the next online play tries, or
+		// the player left. None of these is a reason to hold the next one back.
+	default:
+		ytdlpJSRuntimeFailedAt.Store(time.Now().UnixNano())
+		logWarn("tools", "QuickJS-NG for yt-dlp was not installed: %v", err)
+	}
+}
+
+// ytdlpJSRuntimeOffer describes the Patch row for the runtime, when this
+// platform has a pin and a managed yt-dlp whose qjs is missing or not the
+// pinned file.
 func ytdlpJSRuntimeOffer(ytDlpPath string) (label, sub string, ok bool) {
-	if runtime.GOOS != "windows" || ytDlpPath == "" {
+	if ytDlpPath == "" {
 		return "", "", false
 	}
 	asset, pinned := ytdlpJSRuntimePinnedAsset(runtime.GOOS, runtime.GOARCH)

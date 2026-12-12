@@ -748,6 +748,86 @@ expect "the string set survives a restart" "$WORK/jniservices-reload.log" \
     "PASS: a committed string set survives a restart"
 if grep -q '^FAIL: ' "$WORK/jniservices-reload.log"; then grep '^FAIL: ' "$WORK/jniservices-reload.log"; fi
 
+# The app's database is on the card too: the run above wrote notes.db through
+# the runtime's own SQLiteOpenHelper and SQLiteDatabase, and this run opens the
+# same database name with a new helper and reads its rows back.
+expect "close() writes the app's database out" "$WORK/jniservices.log" \
+    "PASS: close() writes the database out before it returns"
+expect "the app's rows are written to a database file" "$WORK/jniservices.log" \
+    "PASS: the database is a file in the app's own data folder"
+expect "and the text the app stored is in it" "$WORK/jniservices.log" \
+    "PASS: and it holds the text the app stored"
+run_to "$WORK/jniservices-db.log" env JNISERVICES_ROOT="$WORK/jnisvc" "$WORK/jniservices" --prefs-reload --db-reload
+expect_rc "the app's database opens in a new process" 0
+expect "and every check passed after the restart" "$WORK/jniservices-db.log" \
+    "SUCCESS: every service check passed"
+expect "the rows an app wrote survive the run" "$WORK/jniservices-db.log" \
+    "PASS: the three rows the earlier process left are there (the deleted one is not)"
+expect "a UTF-8 title survives the file" "$WORK/jniservices-db.log" \
+    "PASS: a UTF-8 title and its XML-looking characters come back byte for byte"
+expect "and so does a newline, a tab, a backslash and a pipe in the text" "$WORK/jniservices-db.log" \
+    "PASS: a newline, a tab, a backslash and a pipe inside the text survive the file"
+expect "an updated row survives the run" "$WORK/jniservices-db.log" \
+    "PASS: the row that was updated reads back updated"
+expect "and a 2,000-character body is stored whole" "$WORK/jniservices-db.log" \
+    "PASS: a 2,000-character body is stored whole, its newline included"
+expect "a newer helper version runs the app's own onUpgrade" "$WORK/jniservices-db.log" \
+    "notes.db: the card holds version 3, the app asks for 4; calling onUpgrade"
+expect "and the file keeps the version it was taken to" "$WORK/jniservices-db.log" \
+    "PASS: a newer helper takes the old file to its version (onUpgrade ran first)"
+
+# 8d: the queries an app's own screen asks. Each answer is compared row for
+# row, in order; the second process asks the same questions of the same file.
+expect "the app's own JOIN answers its rows in the order it named" "$WORK/jniservices.log" \
+    "PASS: one run: a JOIN keeps the seats its ON names, in the row's own order"
+expect "a LEFT JOIN keeps the artist no album matches" "$WORK/jniservices.log" \
+    "PASS: one run: a LEFT JOIN keeps the artist no album matches"
+expect "a GROUP BY with COUNT/SUM and a HAVING filter answers the groups" "$WORK/jniservices.log" \
+    "PASS: one run: GROUP BY with COUNT and SUM, filtered by HAVING"
+expect "DISTINCT answers the NULL country first" "$WORK/jniservices.log" \
+    "PASS: one run: DISTINCT answers one row per country, the NULL first"
+expect "two ORDER BY columns with mixed directions and a NULL last" "$WORK/jniservices.log" \
+    "PASS: one run: two ORDER BY columns, one down, and a NULL rating last"
+expect "LIMIT and OFFSET skip the rows they name" "$WORK/jniservices.log" \
+    "PASS: one run: LIMIT 2 OFFSET 1 skips the newest album"
+expect "MIN, MAX and AVG answer over the rows that have a value" "$WORK/jniservices.log" \
+    "PASS: one run: MIN, MAX and AVG over the rows that have a rating"
+expect "a second process answers the same JOIN from the file" "$WORK/jniservices-db.log" \
+    "PASS: after a restart: a JOIN keeps the seats its ON names, in the row's own order"
+expect "and the same two-column ORDER BY with its NULL last" "$WORK/jniservices-db.log" \
+    "PASS: after a restart: two ORDER BY columns, one down, and a NULL rating last"
+expect "and the same GROUP BY, DISTINCT and LIMIT answers" "$WORK/jniservices-db.log" \
+    "PASS: after a restart: LIMIT 2 OFFSET 1 skips the newest album"
+
+# 8e: what the app writes. Each ? of an execSQL insert takes its own argument, a
+# quoted comma stays in the text and a literal NULL is a NULL cell, INSERT OR
+# REPLACE replaces the row its PRIMARY KEY names, UPDATE reads the column it
+# sets, and a WHERE with < or > keeps its meaning in a write — that filter used
+# to match every row, so `DELETE ... WHERE _id < 2` emptied the table.
+expect "an execSQL insert gives each ? its own argument" "$WORK/jniservices.log" \
+    "PASS: each ? of an execSQL insert keeps its own argument"
+expect "INSERT OR REPLACE replaces the row its key names" "$WORK/jniservices.log" \
+    "PASS: INSERT OR REPLACE replaces the row its key names, and adds none"
+expect "INSERT OR IGNORE keeps the row it has" "$WORK/jniservices.log" \
+    "PASS: INSERT OR IGNORE keeps the row it has"
+expect "UPDATE can read the column it sets" "$WORK/jniservices.log" \
+    "PASS: UPDATE ... SET n = n + 1 adds one to the row's own value"
+expect "a quoted comma and a NULL cell go in" "$WORK/jniservices.log" \
+    "PASS: the quoted comma stays in the text and NULL is a NULL cell"
+expect "each bind of an UPDATE lands in its own column" "$WORK/jniservices.log" \
+    "PASS: each bind of an UPDATE lands in its own column"
+expect "a DELETE with a less-than filter removes one row, not the table" "$WORK/jniservices.log" \
+    "PASS: DELETE ... WHERE _id < 2 removes one row, not the table"
+expect "delete() with a greater-than filter keeps the row under it" "$WORK/jniservices.log" \
+    "PASS: and the row under the filter is still there"
+expect "a second process reads the rows a write left" "$WORK/jniservices-db.log" \
+    "PASS: after a restart: the rows a previous run wrote come back"
+expect "and replaces one by the key the file kept" "$WORK/jniservices-db.log" \
+    "PASS: after a restart: the primary key it replaces came back from the file"
+expect "and removes the row it replaced with a greater-than filter" "$WORK/jniservices-db.log" \
+    "PASS: after a restart: and the replaced row is the one it removed"
+if grep -q '^FAIL: ' "$WORK/jniservices-db.log"; then grep '^FAIL: ' "$WORK/jniservices-db.log"; fi
+
 # The runner calls apak_prefsFlush() before _exit() (which skips atexit), so
 # drive that function directly: it must write a queued apply(), and the
 # fallback it leaves behind must still write with the writer stopped.

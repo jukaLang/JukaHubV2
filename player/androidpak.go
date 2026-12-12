@@ -174,6 +174,15 @@ const (
 	// Room the hub itself needs to keep running while the game plays.
 	androidPakHubReserve = 96 << 20
 
+	// androidPakPreflightSlack is how far short of the floor a Java-only game
+	// may be and still start without asking. Its runtime budget is the most
+	// conservative (staged 0 + runtime 192), and the screen hand-over
+	// (launchroom.go) stops idle servers and enables swap a second later. The
+	// 2026-12-11 FlappyBird report started at 263 MiB against a 289 MiB need
+	// (26 short) after Launch anyway, and the card it filed at 269 MiB was 20
+	// short; a native game keeps the full floor.
+	androidPakPreflightSlack = 26 << 20
+
 	// androidPakPreflightWait bounds the free-up a launch that is short gets
 	// before it is refused. The launch is already on a goroutine of its own
 	// (the Games Library, the APK Store and the Game Profiles panel all start
@@ -278,9 +287,10 @@ func androidPakPreflightMB(floor int64) uint64 {
 // asks memFree for the room first (memfree.go), the way the AI and speech
 // starts do, because on a 1 GB handheld the page cache the APK and the hub's
 // own reading just filled is usually most of what a launch is short of. Only
-// what is still missing afterwards is a refusal, with the exact numbers; an
-// unreadable or unparseable meminfo lets the launch proceed — this check must
-// never block a launch it cannot actually know about.
+// what is still missing afterwards is a refusal — unless a Java-only game is
+// within androidPakPreflightSlack, which the screen hand-over's own freeing
+// covers — with the exact numbers; an unreadable or unparseable meminfo lets
+// the launch proceed: this check must never block a launch it cannot know.
 //
 // anyway is the player's own answer to that refusal: the failure card's
 // "Launch anyway" (launchMemoryRetry, launch_errors.go) — carried as a
@@ -330,6 +340,18 @@ func androidPakPreflight(apk string, libs androidPakLibs, anyway bool) error {
 	androidPakFreeRoom(ctx, need)
 	have := androidPakHeadroomMB(need)
 	if have >= need {
+		return nil
+	}
+	// Close enough to start: the screen hand-over frees more before the game's
+	// own first frame. The report's Java-only game started at 263 MiB against
+	// a 289 MiB need (26 short) after Launch anyway.
+	slack := uint64(0)
+	if libs.Java {
+		slack = uint64(androidPakPreflightSlack >> 20)
+	}
+	if have+slack >= need {
+		logInfo("mem", "launching a Java-only Android game %d MiB short of its floor: %d MiB free, %d MiB wanted; the hand-over frees more",
+			need-have, have, need)
 		return nil
 	}
 	mib := func(n int64) string { return fmt.Sprintf("%d MiB", n>>20) }

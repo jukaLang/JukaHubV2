@@ -42,7 +42,7 @@ Start → Tools even when auto-start is off.
 | Start | Also opens Start (not while the JukaHub window has the focus). On the keyboard it is Enter. |
 | Left stick | Brings the pointer out and moves it |
 | Right stick | Scrolls the window under the pointer, or the focused one; turns Start's pages |
-| Mouse | Point, click, right-click for menus, wheel to scroll, drag title bars and corners |
+| Mouse | Point, click, right-click for menus, wheel to scroll, drag title bars and any edge or corner |
 | Keyboard | Text into the focused window, arrows/Tab to move, Enter to press, Esc to go back |
 | Super | Start; with an arrow or D: window shortcuts (below) |
 | Ctrl+Alt+T | A new terminal |
@@ -68,18 +68,26 @@ maximize and close. Several windows are open at once and keep working behind
 each other: a terminal's command goes on printing, the JukaHub window goes on
 playing. Up to twelve can be open.
 
-On a handheld's own screen a new window opens **maximized**: a five-inch panel
-has room for one thing at a time, and the switcher moves between them. In a PC
-window and on a TV new windows float, as before. **Settings → New windows**
-chooses for you: Auto, Maximized or Floating. A maximized window still has a
-size of its own: **Restore size** in its menu (or **Y**) gives it back.
+On a handheld's own screen a new window opens on **exactly half of the work
+area**, on the left when that half is free and on the right after it, so two
+apps sit side by side without overlapping. There a window can always be made
+this narrow: an app whose own smallest width is more than half draws at half
+and lays its controls out there. On the Brick (1024×768) that half is 512
+pixels:
+Settings puts each value under its setting, Files takes a second row of
+buttons, and the Terminal puts its buttons under the line. In a PC window and
+on a TV new windows float, as before.
+**Settings → New windows** chooses for you: Auto, Half screen, Maximized or
+Floating (Auto is half on a handheld and floating on a PC or TV). A maximized
+window still has a size of its own: **Restore size** in its menu (or **Y**)
+gives it back.
 
 | To do this | Pad | Mouse | Keyboard |
 | --- | --- | --- | --- |
 | Switch windows | **L1** / **R1**, then **A** | Click the window or its shelf icon | **Alt+Tab** / **Shift+Alt+Tab** |
 | Window menu | **X** | Right-click the title bar | — |
 | Move a window | Window menu → **Move**, D-pad, **A** | Drag the title bar | In Move: arrows, **Enter** |
-| Resize | Window menu → **Resize**, D-pad, **A** | Drag the lower right corner | In Resize: arrows, **Enter** |
+| Resize | Window menu → **Resize**, D-pad, **A** | Drag any edge or corner | In Resize: arrows, **Enter** |
 | Maximize / restore | **Y** | Double-click the title bar | **Super+Up** / **Super+Down** |
 | Snap to a half | Window menu → **Snap left** / **Snap right** | Drop it on the left or right edge | **Super+Left** / **Super+Right** |
 | Minimize | Window menu → **Minimize** | The **–** button, or its shelf icon | **Super+Down** |
@@ -362,7 +370,7 @@ Everything is under the app's data folder, in `jukalinux/`:
 
 - `data/jukalinux/state.txt` — setup state, current user, boot choice, shelf
   edge, whether it is hidden, the pinned apps, and how new windows open
-  (`maximize=on` or `off`; absent for Auto).
+  (`maximize=half`, `on` or `off`; absent for Auto).
 - `data/jukalinux/users.txt` — one JSON user record per line. Secrets are
   salted, iterated SHA-256 hashes; the file never carries a plaintext password,
   PIN, pattern or button combo.
@@ -468,8 +476,12 @@ cd player
 JLX_SHOTS=/tmp/jukalinux-shots go test -count=1 -run TestJukaLinuxEveryScreenFitsEveryPanel .
 ```
 
-A test pins the device with `jlxTestPanel` (canvas, diagonal, handheld,
-sticks); without it the layout would be the test machine's.
+`TestJukaLinuxBrickHalfWindowsSitSideBySide` opens Settings, Files and the
+Terminal on the Brick's 512-pixel half and checks that every control stays
+inside its own window, that the Terminal keeps its line and all three of its
+buttons, and that a resize stops at the middle. A test pins the device with
+`jlxTestPanel` (canvas, diagonal, handheld, sticks); without it the layout
+would be the test machine's.
 
 ## Limits in this build
 

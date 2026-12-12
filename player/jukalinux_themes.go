@@ -65,7 +65,13 @@ func jlxDrawThemes(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, 
 	top = jlxDrawAccentBar(r, config, L, w, sdl.Rect{X: body.X + m.pad, Y: top, W: body.W - 2*m.pad}) + m.gap
 
 	list := sdl.Rect{X: body.X + m.pad, Y: top, W: body.W - 2*m.pad, H: body.Y + body.H - m.pad - top}
+	// On a narrow window the description has a second line under the name:
+	// one line cuts most of the themes short at half of a Brick's panel.
+	narrow := list.W < jlxS(430)
 	rowH := m.row2H + m.gap
+	if narrow {
+		rowH += m.lineH[jlxRoleCaption] + jlxS(4)
+	}
 	// Six looks do not fill a tall window. Let the rows grow into it, up to a
 	// size where the miniature still reads, instead of leaving a dead half.
 	if fit := list.H / int32(len(jlxThemeOrder)); fit > rowH {
@@ -80,6 +86,11 @@ func jlxDrawThemes(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, 
 		swW = list.W / 3
 	}
 	current := jlxThemeName()
+	lhBody, lhCap := m.lineH[jlxRoleBody], m.lineH[jlxRoleCaption]
+	descH := lhCap
+	if narrow {
+		descH = 2*lhCap + jlxS(4)
+	}
 	for i := first; i < last; i++ {
 		key := jlxThemeOrder[i]
 		// The miniature is what choosing this row gives, so it carries the
@@ -107,9 +118,14 @@ func jlxDrawThemes(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, 
 		}
 		tx := sw.X + sw.W + m.pad
 		room := rect.X + rect.W - m.pad - checkW - tx
-		ty := rect.Y + (rect.H-m.lineH[jlxRoleBody]-m.lineH[jlxRoleCaption])/2
+		ty := rect.Y + (rect.H-lhBody-descH)/2
 		jlxTextRaw(r, config, "body", jlxTruncateRaw(config, "body", jlxThemeLabel(key), room), L.ink, tx, ty)
-		jlxTextRaw(r, config, "caption", jlxTruncateRaw(config, "caption", jlxThemeDescription(key), room), L.muted, tx, ty+m.lineH[jlxRoleBody])
+		desc := jlxThemeDescription(key)
+		if narrow {
+			jlxWrappedText(r, config, "caption", desc, L.muted, tx, ty+lhBody, room, 2)
+		} else {
+			jlxTextRaw(r, config, "caption", jlxTruncateRaw(config, "caption", desc, room), L.muted, tx, ty+lhBody)
+		}
 		if selected {
 			iconDraw(r, "check", sdl.Rect{X: rect.X + rect.W - m.pad - m.icon, Y: rect.Y + (rect.H-m.icon)/2, W: m.icon, H: m.icon}, L.accent)
 		}

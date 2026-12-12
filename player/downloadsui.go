@@ -101,6 +101,10 @@ func openDownloadsPanel() {
 	toolsPanel.open = false
 	gameLib.open = false
 	dlPanel.open = true
+	// The Saved tab lists files from earlier runs too (dl_library.go), not
+	// just this run's queue: without its list a restart left the tab empty
+	// while the videos were still on the card.
+	dlLibraryRefresh()
 	dlPanel.tab = downloadTabAll
 	dlPanel.cursor = 0
 	dlPanel.scroll = 0
@@ -187,6 +191,10 @@ func downloadRowsForItems(tab downloadTab, items []downloadItem) []downloadRow {
 // one place both kinds share; Media and the activity strip stay media-only.
 func downloadPanelItems() []downloadItem {
 	items := downloadsSnapshot()
+	lib, _, loaded := dlLibrarySnapshot()
+	if loaded {
+		items = downloadMergeLibrary(items, lib)
+	}
 	return append(items, browserDownloadsSnapshot()...)
 }
 
@@ -296,6 +304,20 @@ func downloadPanelActivate(config *Config) {
 		}
 		return
 	}
+	if row.item.libraryID != "" {
+		if info, err := os.Stat(row.item.Path); err != nil || info.Size() == 0 {
+			ShowToast("That file is no longer on the card", ToastKindWarning)
+			dlLibraryRefresh()
+			return
+		}
+		closeDownloadsPanel()
+		if row.item.Kind == downloadKindVideo {
+			playStream(config, row.item.Path)
+			return
+		}
+		openAudioPlayer(config, row.item.Path)
+		return
+	}
 	it, ok := downloadFocused(row.item.ID)
 	if !ok {
 		return
@@ -343,6 +365,14 @@ func downloadPanelRemove() {
 	}
 	row := rows[dlPanel.cursor]
 	if row.add {
+		return
+	}
+	if row.item.libraryID != "" {
+		if e, ok := dlLibraryRemove(row.item.libraryID); ok {
+			PlayBackSound()
+			ShowToast("Removed "+dlShortTitle(e.Title, 40)+" · freed "+humanBytes(e.Size), ToastKindInfo)
+			downloadCursorRows()
+		}
 		return
 	}
 	if row.browser {

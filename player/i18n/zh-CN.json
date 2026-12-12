@@ -1187,6 +1187,10 @@
   "stop talking or press %s": "停止说话或按 %s",
   "the system": "系统",
   "working…": "处理中…",
-  "your desktop": "你的桌面"
+  "your desktop": "你的桌面",
+  "Errors": "错误",
+  "SSH failed: %s": "SSH 失败：%s",
+  "start SSH server on %s: %s": "在 %s 上启动 SSH 服务器失败：%s",
+  "listen tcp %s: bind: address already in use": "监听 TCP %s：绑定：地址已在使用中"
  }
 }

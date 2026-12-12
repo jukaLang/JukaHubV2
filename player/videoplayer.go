@@ -2249,6 +2249,9 @@ func videoAdvanceProgress(state *videoStateSnapshot) {
 	// A sponsor segment the clock has just entered is skipped here, from the
 	// position written above (videosponsor.go).
 	videoSponsorTick(*state)
+	// The watch page's chapters and the crowd's dislike count are asked for
+	// once per video while it really plays (videochapters.go, videodislikes.go).
+	videoFactsTick()
 
 	// Throttled resume-position safety net.
 	if now := sdl.GetTicks64(); now-lastResumeSaveTicks > 5000 {
@@ -2482,8 +2485,10 @@ func drawVideoOverlayStatic(renderer *sdl.Renderer, ox, oy, w, h int32) {
 // videoSettingsRowMinH, before the sheet would cover the bar), and the click
 // hit test reads them back, so a tap always lands on the row it is drawn over.
 const (
-	videoSettingsRowH    = int32(48)
-	videoSettingsRowMinH = int32(34)
+	videoSettingsRowH = int32(48)
+	// videoSettingsRowMinH is low enough for the longest page (14 rows) to
+	// still end above the bar on a 360×640 player, where the sheet is tallest.
+	videoSettingsRowMinH = int32(31)
 	videoSettingsTopPad  = int32(20)
 )
 
@@ -2830,6 +2835,20 @@ func HandleVideoKeyInput(e *sdl.KeyboardEvent) bool {
 			videoSettingsActivate(videoSettingsItem)
 			PlayActivateSound()
 			return true
+		case sdl.K_LEFT:
+			// On the Chapters row, Left steps back a chapter; the volume keys
+			// keep their job on every other row.
+			if videoSettingsChapterSelected() {
+				videoChapterJump(-1)
+				PlayNavSound()
+				return true
+			}
+		case sdl.K_RIGHT:
+			if videoSettingsChapterSelected() {
+				videoChapterJump(1)
+				PlayNavSound()
+				return true
+			}
 		case sdl.K_ESCAPE, sdl.K_b, sdl.K_s, sdl.K_y:
 			// Not on a repeat: the held S or Y that opened the sheet would
 			// close it again. Escape and B step back from the Save offline
@@ -2991,6 +3010,18 @@ func HandleVideoControllerInput(e *sdl.ControllerButtonEvent) bool {
 			videoSettingsActivate(videoSettingsItem)
 			PlayActivateSound()
 			return true
+		case sdl.CONTROLLER_BUTTON_DPAD_LEFT:
+			if videoSettingsChapterSelected() {
+				videoChapterJump(-1)
+				PlayNavSound()
+				return true
+			}
+		case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
+			if videoSettingsChapterSelected() {
+				videoChapterJump(1)
+				PlayNavSound()
+				return true
+			}
 		case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_BACK:
 			// B steps back from the Save offline page, then closes.
 			videoSettingsBack()

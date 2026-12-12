@@ -1631,8 +1631,8 @@ func setBuildSections() []setSection {
 		},
 		{
 			ID: "media", Title: "Media & playback", Glyph: "video",
-			Subtitle: "Video quality, subtitles and downloads",
-			Rows: []setRow{
+			Subtitle: "Video quality, content blocking and downloads",
+			Rows: append([]setRow{
 				{
 					ID: "resolution", Label: "Playback resolution", Kind: setKindChoice,
 					Detail:  setStatic("The highest quality a stream starts at"),
@@ -1750,6 +1750,23 @@ func setBuildSections() []setSection {
 						setToast("Notifications during videos: " + setOnOff(on))
 					},
 				},
+				{
+					// The crowd's dislike count under a YouTube player's title,
+					// from Return YouTube Dislike (videodislikes.go). On by
+					// default; off also stops the video id being sent there.
+					ID: "showDislikes", Label: "Show dislike counts", Kind: setKindToggle,
+					Detail: func(c *Config) string {
+						if videoDislikesEnabledIn(c.Variables.Custom) {
+							return "The crowd's dislike count appears under a YouTube video's title (Return YouTube Dislike)"
+						}
+						return "Off: nothing is sent to Return YouTube Dislike"
+					},
+					Get: func(c *Config) bool { return videoDislikesEnabledIn(c.Variables.Custom) },
+					Set: func(c *Config, on bool) {
+						videoDislikesSetEnabled(c, on)
+						setToast("Show dislike counts: " + setOnOff(on))
+					},
+				},
 				// "Open books with": shown while KOReader is on the card
 				// (koreader.go).
 				koreaderSettingsRow(),
@@ -1758,7 +1775,7 @@ func setBuildSections() []setSection {
 					Detail: setStatic("Built into JukaHub; nothing to install"),
 					Value:  setStatic("ffmpeg"),
 				},
-			},
+			}, contentBlockSettingsRows()...),
 		},
 		{
 			ID: "games", Title: "Games & emulators", Glyph: "rom",

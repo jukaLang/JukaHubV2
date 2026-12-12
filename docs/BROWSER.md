@@ -487,9 +487,96 @@ they were, and Select still opens the menu. The choice is the
   column — Yahoo's homepage parks its top stories that way and rendered as a
   shell. When the page carries the swap call, an `S:`+digits element is shown
   with its `hidden` attribute and the sheet's own `[hidden]` rule ignored; a
-  page without the call keeps `[hidden]` hidden. The chunk's blocks move to
+  page without the call keeps `[hidden]` hidden. The paired
+  `<template id="B:n">` placeholder is the same evidence, and it is the half
+  the reader can always see: the pass that closes a page's tags writes script
+  bodies out, so a rebuilt Yahoo arrives without the `$RC(` text and its
+  stories used to be dropped again. A plain `<div id="B:n">` placeholder is
+  not the streaming form and does not count. The chunk's blocks move to
   the block index of its `<template id="B:n">` slot, so it paints where the
   page's script would put it, not at the end of the document.
+* Paint the page before its scripts. A load no longer holds the first paint
+  until the script pass ends: the page as sent is published at once, its
+  pictures and fonts start, and the pass runs beside it with a hard cap
+  (`browserScriptWait`, 3 s), stopped by `webJSStopGeneration` when the cap is
+  reached. The pass's result replaces the page only when the visible text or
+  the number of pictures changed; a page whose scripts arrive at the same page
+  (CNN) is never laid out twice. The legacy pass that re-parses
+  `document.write` output is skipped when the page has no `document.write`
+  literal.
+* An ad leaves no space behind. The ad pass cuts the ad, its placeholder and a
+  wrapper that held only ads and their labels, or only loading skeletons
+  (a shimmer box is closed up like an ad's rubble but is not counted in the
+  reader's tally). Layout also takes away every size of a box left with no
+  text and no picture — height, min-height, max-height, aspect-ratio, width,
+  min-width, max-width, the flex basis, the fill, the vertical padding and the
+  vertical margins — even when the page set them inline or with a class: an
+  emptied slot takes no row and no column. A box whose class or id names an ad
+  slot or a skeleton also loses its own horizontal padding (the indent) and its
+  horizontal margins, so those cannot shift its neighbours either; a box with
+  any other name keeps them, because a list's indent is carried there. The
+  placeholder line such a box leaves behind (the tiny invisible dot an empty
+  element gets) is dropped in layout, so it paints nothing.
+  A gradient, rule, border, outline or shadow still keeps its box, a background
+  picture keeps it, a contentless shimmer banner the page paints with a real
+  gradient keeps it, and so does a positioned or clipping frame with a layer
+  inside it (the 16:9 media frame), or any box with a child box. An emptied
+  wrapper that names itself an ad slot in its class or id collapses even when
+  it is `position:relative` or `overflow:hidden`.
+  The rendered proof is `TestWebEmptiedAdSlotLeavesNoRect`: an empty ad slot
+  with inline width, min-width, max-width, height, min-height, flex basis,
+  padding and margins sits between two paragraphs, the next line sits at the
+  same X and Y and the page paints the same surfaces and rows as a control page
+  without the slot. `TestWebEmptiedAdSlotCollapseIsWhyTheSpaceGoes` reruns the
+  same page with `webSlotCollapseDisabled` (a test hook, never set in a build)
+  and needs the slot page to take rows again: it measured 10 rows against the
+  control's 3, so the collapse is what keeps the space. The flex-row test also
+  fails with the collapse off, but for a different reason: the slot's box keeps
+  its own size (`w=300 h=200 min-width=300 basis=300`), so the failure comes
+  from the box measure, while the paragraph's left edge stays put because a
+  flex row drops a child that paints nothing anyway. The block-flow test above
+  is therefore the one that proves the row space is the collapse's doing.
+* A narrow card holds its children inside its own box. CNN's top carousel
+  shipped five 212px cards; two per row cut the headlines and a card's inner
+  strip met its neighbour, so a card below 340px is laid out full width, one per
+  row, and wide cards keep their single line. The cause is fixed as well: a flex
+  item's blocks after the item's root are measured against the root's content
+  box (its width minus its left and right padding), not the row's measure, and a
+  wrapper's painted surface now grows to cover the rects of the boxes nested in
+  it, so a card's height counts a strip below its text. A wrapper the page
+  sized or clipped (`height`, `max-height`, `overflow` other than visible)
+  keeps its own box and clips its content instead of growing over it
+  (`TestWebFixedHeightCardKeepsItsBox`). Measured in a two-card
+  wrapped row (`width:300px` each, 450px at the reader's 1.5 text scale): before
+  the fix the card was `{18 41 450 181}` and its strip `{30 180 450 90}` — 12px
+  past the card's right edge and 48px below its bottom; after it the strip is
+  `{30 180 426 90}` and the card `{18 41 450 229}`, so the strip sits inside its
+  card on all four sides while both cards stay side by side. `TestWebNarrowCards`
+  `KeepTheirChildrenInside` (`player/webpage_carouselrow_test.go`) asserts both
+  cards' widths, no overlap, every inner strip inside its own card, and every
+  headline word inside a card; it fails without the two changes and passes with
+  them.
+* What a live load measures (normal scripts-enabled load, app width 986 px,
+  first screen painted and saved as a PNG; run of 2026-12-12, fifth pass):
+  Yahoo loaded in 9.674 s, 144 rows, page height 5184. Its first screen has a
+  blank band of 540 px. The box dump names box 68, in block 0, as the only box
+  over that band: it is **`position:fixed`** (the reader's `webPositionFixed`),
+  CSS `width:320`, `height:480` (720 device px at the page's 1.5 scale),
+  `display:flex`, column direction, `gap:24`, 8 child boxes, no text run and no
+  image block. Its box rect reads `{24 36 438 720}` and the hero picture starts
+  at `{30 756 926 520}`, while the Mail bar ends at y=216. Its grid span is
+  `startGrid 1` to `endGrid 20`, 19 rows (684 px), and `Float` is false. That is
+  a candidate, not a proof: the dump prints the box 68 line from the fixed
+  layer's own sublayout (only a footer line reported the page pass), so
+  `{24 36 438 720}` is that pass's local rect. A guard that cut the fixed
+  block's rows out of the flow changed nothing: the page still laid out 144
+  rows and the hero still started at y=756, so the fixed block is not what
+  reserves the band. The next measurement is one render that splits the two
+  passes by pointer and prints each main-pass block's `startGrid`, `endGrid`
+  and box, to name the block or host placeholder that holds rows 6..21. No flow
+  fix ships this pass and the band is still in the first screen; the earlier
+  first-screen media prefetch bought no pixel and was reverted, CNN was not
+  re-rendered, and the web suite was not run to an exit code.
 * A raised element's own background stays under the text that follows it. A
   positioned element that overlaps a later layer is lifted into that layer so
   it is not hidden under it. Its own background would then paint above content
@@ -721,7 +808,7 @@ Everything is bounded for the handheld's 1 GB and four slow cores:
 
 | Limit | Value | Past it |
 |-------|-------|---------|
-| The whole script pass | 10 s, network waits included | the page is drawn as the scripts left it; most pages go idle much sooner and stop there |
+| The whole script pass | 3 s (`browserScriptWait`), network waits included | the pass stops and the page stays as it was already painted |
 | One script or task | 6 s | that script is stopped and the page goes on |
 | A slow request | 5 s | the pass stops waiting for it, so a long-poll that never answers cannot hold the page (script downloads are waited for until the pass ends) |
 | One regular-expression match | 2 s | the match throws a `RangeError` instead of freezing the load |

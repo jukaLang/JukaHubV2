@@ -734,8 +734,8 @@ func jlxMouseButton(e *sdl.MouseButtonEvent, config *Config) bool {
 
 // jlxPointerDown is a press of the pointer's button at (x, y), from a mouse
 // or from L2/R2. The topmost thing there gets it: its window comes forward,
-// a title bar starts a move (twice quickly: maximize), a corner a resize,
-// anything else is pressed.
+// a title bar starts a move (twice quickly: maximize), an edge or corner a
+// resize, anything else is pressed.
 func jlxPointerDown(x, y int32, right bool, config *Config) {
 	h := jlxHitAt(x, y)
 	w := jlxHitWindow(h)
@@ -762,9 +762,13 @@ func jlxPointerDown(x, y int32, right bool, config *Config) {
 			jlxWinBeginDrag(w, x, y, false)
 			return
 		case "grip":
-			jlxWinBeginDrag(w, x, y, true)
+			jlxWinBeginResize(w, x, y, 1, 1)
 			return
 		case "frame":
+			return
+		}
+		if ex, ey, ok := jlxResizeEdge(jlxHitName(h.id)); ok {
+			jlxWinBeginResize(w, x, y, ex, ey)
 			return
 		}
 	}
@@ -798,6 +802,10 @@ func jlxRightClick(x, y int32, h *jlxHit, config *Config) {
 		case "title", "frame", "grip", "min", "max", "close", "full":
 			jlxWinMenu(w, x, y)
 		default:
+			if _, _, ok := jlxResizeEdge(jlxHitName(id)); ok {
+				jlxWinMenu(w, x, y)
+				return
+			}
 			jlxWinBack(w, config)
 		}
 		return

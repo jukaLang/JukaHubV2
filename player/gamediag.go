@@ -1975,6 +1975,43 @@ func gameDiagLogFindings(lines []string, romPath, sysDir string) (issues []launc
 
 var gameDiagGameDirRe = regexp.MustCompile(`(?m)^\s*(?:export\s+)?GAMEDIR\s*=\s*["']?([^"'\s]+)`)
 
+// gameDiagPortSelfDirRe finds the folder a port's script looks for beside
+// itself: `for p in "$SELF_DIR/grimvalor" …`. Such a script builds GAMEDIR in
+// a loop and has no literal GAMEDIR= assignment (Grimvalor, JH-6V9CXX).
+var gameDiagPortSelfDirRe = regexp.MustCompile(`(?m)^\s*for\s+\w+\s+in\b[^\n]*["']?\$SELF_DIR/([A-Za-z0-9][A-Za-z0-9._-]*)`)
+
+// gameDiagPortSelfDirFolder is that folder's name, or "".
+func gameDiagPortSelfDirFolder(head []byte) string {
+	m := gameDiagPortSelfDirRe.FindSubmatch(head)
+	if m == nil {
+		return ""
+	}
+	rel := strings.TrimSpace(string(m[1]))
+	if rel == "" || rel == "." || rel == ".." || strings.ContainsAny(rel, "$\\") {
+		return ""
+	}
+	return rel
+}
+
+// gameDiagPortSelfDir is the folder a loop-built GAMEDIR names beside the
+// script (for p in "$SELF_DIR/grimvalor" …), or the relative name when no
+// folder is there (the failed launch may have made an empty one).
+func gameDiagPortSelfDir(script string, head []byte) (dir, rel string) {
+	rel = gameDiagPortSelfDirFolder(head)
+	if rel == "" {
+		return "", ""
+	}
+	roots := append([]string{filepath.Dir(script)}, portRoots(portMasterSDRoot)...)
+	for _, root := range roots {
+		if found, ok := gameDiagFileIn(root, filepath.FromSlash(rel)); ok {
+			if info, err := os.Stat(found); err == nil && info.IsDir() {
+				return found, rel
+			}
+		}
+	}
+	return "", rel
+}
+
 // gameDiagPortDir is the folder a port's script keeps its files in
 // (GAMEDIR="/$directory/ports/<name>"): the part after "ports/" is looked
 // up under every ports folder PortMaster uses. rel is that part, for the
@@ -1986,7 +2023,7 @@ func gameDiagPortDir(script string) (dir, rel string) {
 	}
 	m := gameDiagGameDirRe.FindSubmatch(head)
 	if m == nil {
-		return "", ""
+		return gameDiagPortSelfDir(script, head)
 	}
 	value := filepath.ToSlash(string(m[1]))
 	// A port that builds GAMEDIR from another variable names its folder only
@@ -2008,11 +2045,13 @@ func gameDiagPortDir(script string) (dir, rel string) {
 		}
 		return "", filepath.Base(value)
 	default:
-		return "", ""
+		// Grimvalor sets GAMEDIR="" and then GAMEDIR="$p" in a loop over
+		// "$SELF_DIR/grimvalor": no literal folder is left (JH-6V9CXX).
+		return gameDiagPortSelfDir(script, head)
 	}
 	rel = strings.Trim(rel, "/")
 	if rel == "" || strings.Contains(rel, "$") || strings.Contains(rel, "..") {
-		return "", ""
+		return gameDiagPortSelfDir(script, head)
 	}
 	roots := append([]string{filepath.Dir(script)}, portRoots(portMasterSDRoot)...)
 	for _, root := range roots {
@@ -2220,7 +2259,123 @@ func diagnosePort(name, script string, started time.Time) (gameDiagReport, bool)
 			}
 		}
 	}
+	// A port may redirect its own output to a log it names: Grimvalor writes
+	// .grimvalor-running.log and archives a failed run as logs/last-error.log.
+	// JukaHub's capture of the script's stdout/stderr is then empty, and the
+	// real cause is only in that file (JH-6V9CXX).
+	for _, logPath := range gameDiagPortOwnLogs(dir) {
+		if logPath == jukaLog {
+			continue
+		}
+		if lines := gameDiagReadTail(logPath, started); len(lines) > 0 {
+			output = gameDiagPortMergeOutput(output, lines)
+			if report.LogPath == "" {
+				report.LogPath = logPath
+			}
+		}
+	}
+	// The port's own log names a file it needs and its folder does not have
+	// ("ERROR: ua_host64 is missing"): a certain cause, not a silent end.
+	if missing := gameDiagPortLogMissingFile(script, dir, output); missing != "" {
+		report.Issues = append(report.Issues, launchIssue{
+			Level:  int(gameDiagSure),
+			Title:  "The port is missing a file it needs",
+			Files:  []string{missing},
+			Where:  dir,
+			Detail: "The port's own log says " + missing + " is missing from this folder. Reinstall the port from PortMaster. If " + missing + " is one of the original game's files, copy it into this folder.",
+		})
+	}
 	return finish(dir)
+}
+
+// gameDiagPortOwnLogs lists a port's own logs, newest first: *.log in its
+// folder (a script may redirect its output to .<name>-running.log) and in its
+// logs/ folder (the same script archives a failed run as last-error.log).
+// PortMaster's log.txt is read by name already; this finds the names a port
+// chooses for itself. At most four are read.
+func gameDiagPortOwnLogs(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	type portLogFile struct {
+		path string
+		mod  time.Time
+	}
+	var found []portLogFile
+	addDir := func(folder string) {
+		entries, err := os.ReadDir(folder)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			name := strings.ToLower(e.Name())
+			if e.IsDir() || !strings.HasSuffix(name, ".log") || name == "log.txt" {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			found = append(found, portLogFile{filepath.Join(folder, e.Name()), info.ModTime()})
+		}
+	}
+	addDir(dir)
+	addDir(filepath.Join(dir, "logs"))
+	sort.Slice(found, func(i, j int) bool { return found[i].mod.After(found[j].mod) })
+	out := make([]string, 0, min(len(found), 4))
+	for _, f := range found {
+		if len(out) == 4 {
+			break
+		}
+		out = append(out, f.path)
+	}
+	return out
+}
+
+// gameDiagPortMissingNameRe finds a file a port's log says is missing:
+// "ERROR: ua_host64 is missing" or "ua_host64 not found".
+var gameDiagPortMissingNameRe = regexp.MustCompile(`(?i)\b([A-Za-z0-9][A-Za-z0-9._-]*)\s+(?:(?:is|are)\s+)?(?:missing|not found)\b`)
+
+// gameDiagPortScriptStopsOn reports whether the script tests name at the port
+// root and stops when it is not there: `[ -f "$GAMEDIR/ua_host64" ] || … exit 1`
+// or a `[ ! -f … ]` line that exits. A warning (an if without exit) does not
+// count: the card only calls the file certain when the port itself stops.
+func gameDiagPortScriptStopsOn(scriptText, name string) bool {
+	q := regexp.QuoteMeta(name)
+	re := regexp.MustCompile(`(?m)(?:!\s*-\s*[efrx]\s+["']?\$\{?GAMEDIR\}?/` + q + `["']?[^\n]*\bexit\b|-\s*[efrx]\s+["']?\$\{?GAMEDIR\}?/` + q + `["']?\s*\]\s*\|\|)`)
+	return re.MatchString(scriptText)
+}
+
+// gameDiagPortLogMissingFile is a file the port's own log says is missing, its
+// folder does not have, and the script tests at the root and stops on. The
+// file mark (. _ or -) keeps a game's sentence ("the save is missing") out; a
+// file under lib/ or a name in a warning is not a certain cause.
+func gameDiagPortLogMissingFile(script, dir string, lines []string) string {
+	if dir == "" || script == "" {
+		return ""
+	}
+	head, err := gameDiagReadHead(script)
+	if err != nil {
+		return ""
+	}
+	scriptText := string(head)
+	for _, raw := range lines {
+		m := gameDiagPortMissingNameRe.FindStringSubmatch(raw)
+		if m == nil {
+			continue
+		}
+		name := m[1]
+		if !strings.ContainsAny(name, "._-") || !gameDiagPortScriptStopsOn(scriptText, name) {
+			continue
+		}
+		if found, ok := gameDiagFileIn(dir, name); ok {
+			if info, err := os.Stat(found); err == nil && !info.IsDir() {
+				continue
+			}
+		}
+		return name
+	}
+	return ""
 }
 
 // gameDiagPortDataTitle is the finding about game files that are not there

@@ -763,6 +763,106 @@ func TestWebReactStreamingChunkStaysReadable(t *testing.T) {
 	if text := bigSiteText(parseWebPage(noSwap, "", "https://example.com/")); strings.Contains(text, "Chunk story headline") {
 		t.Errorf("a page with no chunk swap showed its hidden content: %q", strings.TrimSpace(text))
 	}
+	// The DOM pass closes the page's tags and writes script bodies out, so the
+	// rebuilt Yahoo loses the `$RC(` call. The paired B placeholder template
+	// still proves the swap: the chunk is read, and a plain div placeholder is
+	// not mistaken for it.
+	templated := `<div class="chunk"><template id="B:1"></template>` +
+		`<div hidden id="S:1"><p>Chunk story headline</p></div></div>`
+	if text := bigSiteText(parseWebPage(templated, "", "https://example.com/")); !strings.Contains(text, "Chunk story headline") {
+		t.Errorf("a chunk beside its B placeholder template was dropped: %q", strings.TrimSpace(text))
+	}
+	plainSlot := strings.Replace(templated, `<template id="B:1"></template>`, `<div id="B:1"></div>`, 1)
+	if text := bigSiteText(parseWebPage(plainSlot, "", "https://example.com/")); strings.Contains(text, "Chunk story headline") {
+		t.Errorf("a page with a plain div placeholder showed its hidden chunk: %q", strings.TrimSpace(text))
+	}
+}
+
+// bigSiteSheetsForMarkup re-anchors the fixture's linked sheets at the
+// `<link rel="stylesheet">` elements of markup, which may be the page rebuilt
+// by the DOM pass: the manifest's offsets index the original source, and a
+// sheet placed at the wrong offset would cascade at the end of the page
+// instead of where the page links it.
+func bigSiteSheetsForMarkup(t *testing.T, site, markup string, sheets []webFetchedSheet) []webFetchedSheet {
+	t.Helper()
+	starts := bigSiteStylesheetStarts(markup)
+	if len(starts) != len(sheets) {
+		t.Fatalf("%s: markup has %d stylesheet links, fixture has %d sheets", site, len(starts), len(sheets))
+	}
+	out := make([]webFetchedSheet, len(sheets))
+	for i := range sheets {
+		out[i] = webFetchedSheet{start: starts[i], css: sheets[i].css}
+	}
+	return out
+}
+
+// bigSiteStylesheetStarts is the source offset of every linked stylesheet, in
+// document order.
+func bigSiteStylesheetStarts(markup string) []int {
+	lower := strings.ToLower(markup)
+	var starts []int
+	for i := 0; i < len(markup); {
+		j := strings.Index(lower[i:], "<link")
+		if j < 0 {
+			break
+		}
+		j += i
+		end := findTextBrowserTagEnd(markup, j+1)
+		if end < 0 {
+			break
+		}
+		if strings.Contains(strings.ToLower(htmlTagAttribute(markup[j:end], "rel")), "stylesheet") {
+			starts = append(starts, j)
+		}
+		i = end + 1
+	}
+	return starts
+}
+
+// TestWebRebuiltYahooKeepsStories drives the captured Yahoo homepage through
+// the markup rebuild the real load performs when the script pass keeps the
+// server's page (webDOMRendererMarkup), then parses it with the page's linked
+// sheets. The rebuild writes script bodies out, so the `$RC("B:n","S:n")`
+// chunk swap is gone; the paired `<template id="B:n">` placeholders are what
+// prove the swap, and the stories parked in the hidden `S:n` chunks must stay
+// in the document. Before that rule the rebuilt page parsed to 27 blocks and
+// one picture — the shell the mission set out to fix.
+func TestWebRebuiltYahooKeepsStories(t *testing.T) {
+	html, baseURL, sheets := loadBigSiteFixtures(t, "yahoo")
+	rebuilt := webDOMRendererMarkup(html)
+	if strings.Contains(rebuilt, "$RC(") {
+		t.Fatal("the DOM pass kept the chunk script: this test no longer covers the template rule")
+	}
+	t.Logf("yahoo rebuilt: %d bytes of %d, $RC=%d, templates=%d",
+		len(rebuilt), len(html), strings.Count(rebuilt, "$RC("), strings.Count(rebuilt, "<template"))
+	sheets = bigSiteSheetsForMarkup(t, "yahoo", rebuilt, sheets)
+	doc := parseWebPageWithLinkedSheets(rebuilt, "", baseURL, sheets)
+	if doc == nil {
+		t.Fatal("parseWebPageWithLinkedSheets returned nil")
+	}
+	text := bigSiteText(doc)
+	for _, headline := range []string{
+		"Iran's top security official threatens",
+		"Cyber Monday’s standout deals",
+		"Vanessa Bryant addresses LeBron James's absence",
+		"Adding injury to insult: Deshaun Watson",
+	} {
+		if !strings.Contains(text, headline) {
+			t.Errorf("rebuilt Yahoo lost the story %q", headline)
+		}
+	}
+	if len(doc.Blocks) < 60 {
+		t.Errorf("rebuilt Yahoo parsed only %d blocks", len(doc.Blocks))
+	}
+	images := 0
+	for _, b := range doc.Blocks {
+		if b.Image {
+			images++
+		}
+	}
+	if images < 10 {
+		t.Errorf("rebuilt Yahoo kept only %d pictures", images)
+	}
 }
 
 func bigSiteStickyKeys(list []webStickyInfo) []string {

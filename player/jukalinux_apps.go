@@ -81,13 +81,15 @@ type jlxSettingsRow struct {
 // jlxMaximizeWord says how new windows open, for the Settings row.
 func jlxMaximizeWord() string {
 	switch jlx.state.Maximize {
+	case "half":
+		return "Half screen"
 	case "on":
 		return "Maximized"
 	case "off":
 		return "Floating"
 	}
 	if jlxM().compact {
-		return "Auto (maximized)"
+		return "Auto (half screen)"
 	}
 	return "Auto (floating)"
 }
@@ -99,6 +101,8 @@ func jlxSettingsRows(config *Config) []jlxSettingsRow {
 		{label: "New windows", value: jlxMaximizeWord(), act: func(*Config) {
 			switch jlx.state.Maximize {
 			case "":
+				jlx.state.Maximize = "half"
+			case "half":
 				jlx.state.Maximize = "on"
 			case "on":
 				jlx.state.Maximize = "off"
@@ -166,25 +170,41 @@ func jlxDrawSettings(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow
 	m := jlxM()
 	rows := jlxSettingsRows(config)
 	jlxSettingsCount = len(rows)
-	rowH := m.rowH + jlxS(4)
 	list := sdl.Rect{X: body.X + m.pad, Y: body.Y + m.pad, W: body.W - 2*m.pad, H: body.H - 2*m.pad}
+	// On a narrow window each row has two lines, the setting and its value
+	// under it: at half of a Brick's panel there is no room to put them beside
+	// each other without cutting both to a few words.
+	narrow := list.W < jlxS(430)
+	rowH, rowContentH := m.rowH, m.rowH
+	if narrow {
+		rowH, rowContentH = m.row2H, m.row2H
+	}
+	rowH += jlxS(4)
 	first, last := jlxListWindow(w, len(rows), int(list.H/rowH))
 	for i := first; i < last; i++ {
-		rect := sdl.Rect{X: list.X, Y: list.Y + int32(i-first)*rowH, W: list.W - m.pad, H: m.rowH}
+		rect := sdl.Rect{X: list.X, Y: list.Y + int32(i-first)*rowH, W: list.W - m.pad, H: rowContentH}
 		id := jlxWinID(w, "row:"+strconv.Itoa(i))
 		border := sdl.Color{}
 		if jlx.focusID == id {
 			border = L.accent
 		}
 		jlxPanel(r, rect, jlxS(8), L.raised, border)
-		// The label keeps what it needs, up to three fifths of the row; the
-		// value has the rest.
-		labelRoom := rect.W * 3 / 5
-		label := jlxTruncate(config, "body", rows[i].label, labelRoom)
-		labelW := jlxTextWidth(config, "body", label)
-		jlxText(r, config, "body", label, L.ink, rect.X+m.pad+m.gap, jlxMidY(rect.Y, rect.H, "body"))
-		value := jlxTruncate(config, "label", rows[i].value, rect.W-labelW-4*m.pad)
-		jlxRightText(r, config, "label", value, L.muted, rect.X+rect.W-m.pad-m.gap, jlxMidY(rect.Y, rect.H, "label"))
+		if narrow {
+			label := jlxTruncate(config, "body", rows[i].label, rect.W-3*m.pad)
+			value := jlxTruncate(config, "label", rows[i].value, rect.W-3*m.pad)
+			top := rect.Y + (rect.H-m.lineH[jlxRoleBody]-m.lineH[jlxRoleLabel])/2
+			jlxTextRaw(r, config, "body", label, L.ink, rect.X+m.pad+m.gap, top)
+			jlxTextRaw(r, config, "label", value, L.muted, rect.X+m.pad+m.gap, top+m.lineH[jlxRoleBody])
+		} else {
+			// The label keeps what it needs, up to three fifths of the row;
+			// the value has the rest.
+			labelRoom := rect.W * 3 / 5
+			label := jlxTruncate(config, "body", rows[i].label, labelRoom)
+			labelW := jlxTextWidth(config, "body", label)
+			jlxText(r, config, "body", label, L.ink, rect.X+m.pad+m.gap, jlxMidY(rect.Y, rect.H, "body"))
+			value := jlxTruncate(config, "label", rows[i].value, rect.W-labelW-4*m.pad)
+			jlxRightText(r, config, "label", value, L.muted, rect.X+rect.W-m.pad-m.gap, jlxMidY(rect.Y, rect.H, "label"))
+		}
 		jlxAddHit(id, rect, true, rows[i].act)
 	}
 	jlxScrollMark(r, L, list, first, last-first, len(rows))
@@ -214,11 +234,22 @@ func jlxDrawStore(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 		jlxRefreshApps(config)
 		jlxNotice(fmt.Sprintf("%d app file(s) in the store folder", len(jlx.store)), false)
 	})
-	noteX := body.X + m.pad + scanW + m.pad
 	note := fmt.Sprintf("Local apps from data/jukalinux/store  ·  %d installed", len(jlx.installed))
-	jlxText(r, config, "caption", jlxTruncate(config, "caption", note, body.X+body.W-m.pad-noteX), L.muted, noteX, jlxMidY(body.Y+m.pad, m.btnH, "caption"))
+	noteX, noteY := body.X+m.pad+scanW+m.pad, jlxMidY(body.Y+m.pad, m.btnH, "caption")
+	room := body.X + body.W - m.pad - noteX
+	stacked := room < jlxTextWidth(config, "caption", note)
+	if stacked {
+		// The note takes a row of its own under the button rather than being
+		// cut: beside the button a large text size has no room for it.
+		noteX, noteY = body.X+m.pad, body.Y+2*m.pad+m.btnH
+		room = body.W - 2*m.pad
+	}
+	jlxText(r, config, "caption", jlxTruncate(config, "caption", note, room), L.muted, noteX, noteY)
 
 	top := body.Y + 2*m.pad + m.btnH
+	if stacked {
+		top = noteY + m.lineH[jlxRoleCaption] + m.gap
+	}
 	list := sdl.Rect{X: body.X + m.pad, Y: top, W: body.W - 2*m.pad, H: body.Y + body.H - m.pad - top}
 	if len(jlx.store) == 0 {
 		w.rows = 0
@@ -293,7 +324,14 @@ func jlxCameraDevices() []string {
 func jlxDrawCamera(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, body sdl.Rect) {
 	m := jlxM()
 	devices := jlxCameraDevices()
+	scanW := jlxWinButtonW(config, "Rescan")
+	const footNote = "Live preview is not connected yet; the device list is live."
+	noteX := body.X + 2*m.pad + scanW
+	stackNote := body.X+body.W-m.pad-noteX < jlxTextWidth(config, "caption", footNote)
 	footH := m.btnH + 2*m.pad
+	if stackNote {
+		footH += 2*m.lineH[jlxRoleCaption] + jlxS(4) + m.gap
+	}
 	preview := sdl.Rect{X: body.X + m.pad, Y: body.Y + m.pad, W: body.W - 2*m.pad, H: body.H - footH - m.pad}
 	jlxPanel(r, preview, jlxS(12), sdl.Color{R: 0, G: 0, B: 0, A: 255}, L.border)
 	cx := preview.X + preview.W/2
@@ -314,13 +352,16 @@ func jlxDrawCamera(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, 
 		list := jlxTruncateRaw(config, "caption", strings.Join(devices, "  ·  "), room)
 		jlxTextRaw(r, config, "caption", list, pale, cx-jlxTextWidthRaw(config, "caption", list)/2, top+big+m.gap+lhBody)
 	}
-	scanW := jlxWinButtonW(config, "Rescan")
 	by := body.Y + body.H - m.pad - m.btnH
 	jlxWinButton(r, config, L, jlxWinID(w, "rescan"), sdl.Rect{X: body.X + m.pad, Y: by, W: scanW, H: m.btnH}, "Rescan", true, func(*Config) {
 		jlxNotice(fmt.Sprintf("%d camera device(s) found", len(jlxCameraDevices())), false)
 	})
-	noteX := body.X + 2*m.pad + scanW
-	jlxText(r, config, "caption", jlxTruncate(config, "caption", "Live preview is not connected yet; the device list is live.", body.X+body.W-m.pad-noteX), L.muted, noteX, jlxMidY(by, m.btnH, "caption"))
+	if stackNote {
+		// Above the button, on the two lines it has room for.
+		jlxWrappedText(r, config, "caption", footNote, L.muted, body.X+m.pad, by-m.gap-2*m.lineH[jlxRoleCaption]-jlxS(4), body.W-2*m.pad, 2)
+	} else {
+		jlxText(r, config, "caption", jlxTruncate(config, "caption", footNote, body.X+body.W-m.pad-noteX), L.muted, noteX, jlxMidY(by, m.btnH, "caption"))
+	}
 }
 
 // ── Calculator ───────────────────────────────────────────────────────────
@@ -629,12 +670,23 @@ func jlxSystemLine() string {
 func jlxDrawTasks(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, body sdl.Rect) {
 	m := jlxM()
 	rows := jlxTaskRows()
-	head := fmt.Sprintf(uiT("%d open"), len(rows)) + "  ·  " + jlxSystemLine()
+	open := fmt.Sprintf(uiT("%d open"), len(rows))
+	sys := jlxSystemLine()
+	head := open + "  ·  " + sys
 	lhCap := m.lineH[jlxRoleCaption]
-	jlxTextRaw(r, config, "caption", jlxTruncateRaw(config, "caption", head, body.W-2*m.pad), L.muted, body.X+m.pad+m.gap, body.Y+m.pad)
+	headLines := int32(1)
+	if jlxTextWidthRaw(config, "caption", head) > body.W-2*m.pad {
+		// The count and what the system is doing take a line each when they
+		// do not share one: the count must not be the part that is cut.
+		headLines = 2
+		jlxTextRaw(r, config, "caption", open, L.muted, body.X+m.pad+m.gap, body.Y+m.pad)
+		jlxTextRaw(r, config, "caption", jlxTruncateRaw(config, "caption", sys, body.W-2*m.pad), L.muted, body.X+m.pad+m.gap, body.Y+m.pad+lhCap)
+	} else {
+		jlxTextRaw(r, config, "caption", head, L.muted, body.X+m.pad+m.gap, body.Y+m.pad)
+	}
 
 	rowH := m.row2H + m.gap
-	top := body.Y + 2*m.pad + lhCap
+	top := body.Y + 2*m.pad + headLines*lhCap
 	list := sdl.Rect{X: body.X + m.pad, Y: top, W: body.W - 2*m.pad, H: body.Y + body.H - m.pad - top}
 	first, last := jlxListWindow(w, len(rows), int(list.H/rowH))
 	icon := jlxS(24)

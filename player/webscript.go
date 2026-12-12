@@ -58,6 +58,15 @@ var (
 // order against a stub document and returns the source with each script tag
 // replaced by whatever it wrote. It is the DOM pass's fallback.
 func runWebPageScriptsLegacy(source string, base *url.URL) string {
+	// The pass exists for document.write (and writeln, which starts with the
+	// same text). A page without that call has nothing this pass can add, and
+	// the tag regex over CNN's 7 MB front page cost 280 ms of the load before
+	// the page the reader waits for. Computed access (document["write"]) is
+	// not caught here; the DOM pass, which every page it can take runs through,
+	// still handles it.
+	if !strings.Contains(asciiLower(source), "document.write") {
+		return source
+	}
 	matches := webScriptTagRe().FindAllStringSubmatchIndex(source, -1)
 	if len(matches) == 0 {
 		return source

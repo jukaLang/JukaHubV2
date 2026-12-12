@@ -63,7 +63,7 @@ var jlxRoleTypes = [jlxRoleCount]TypeRole{TypeCaption, TypeLabel, TypeBody, Type
 type jlxMetrics struct {
 	w, h    int32
 	density float64
-	// compact: a handheld's own small panel. New windows open maximized there.
+	// compact: a handheld's own small panel. New windows open on half there.
 	compact bool
 	// lift[r] is the role that role r is drawn in on this panel.
 	lift  [jlxRoleCount]int
@@ -297,13 +297,21 @@ func jlxMidY(top, height int32, name string) int32 {
 	return top + (height-jlxM().lineH[jlxRoleIndex(name)])/2
 }
 
-// jlxMaxDefault reports whether a new window opens maximized: always on a
-// handheld's own panel, never on a PC or a TV, unless Settings says otherwise.
+// jlxMaxDefault reports whether a new window opens maximized: the explicit
+// Maximized setting. Auto no longer fills a handheld's panel; see
+// jlxHalfDefault.
 func jlxMaxDefault() bool {
+	return jlx.state.Maximize == "on"
+}
+
+// jlxHalfDefault reports whether a new window opens on half of the work area:
+// the explicit Half screen setting, or Auto on a handheld's own panel. Auto
+// floats on a PC or a TV.
+func jlxHalfDefault() bool {
 	switch jlx.state.Maximize {
-	case "on":
+	case "half":
 		return true
-	case "off":
+	case "on", "off":
 		return false
 	}
 	return jlxM().compact

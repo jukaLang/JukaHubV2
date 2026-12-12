@@ -737,6 +737,11 @@ func mediaHubTabs() []mediaTab {
 		n++
 	}
 	for _, t := range mediaTabOrder {
+		// A hidden Shorts feed has no tab: the one screen whose whole point is
+		// Shorts would open on nothing (contentblock.go).
+		if t == mediaTabShorts && contentBlockShortsHidden() {
+			continue
+		}
 		mediaHub.tabs[n] = t
 		n++
 	}
@@ -758,6 +763,9 @@ func mediaHubTabIndex(t mediaTab) int {
 // on the user's behalf (offline landing, a search starting).
 func mediaHubSelectTab(config *Config, t mediaTab, sound bool) {
 	if t == mediaTabSearch && !mediaHub.hasSearch {
+		t = mediaTabForYou
+	}
+	if t == mediaTabShorts && contentBlockShortsHidden() {
 		t = mediaTabForYou
 	}
 	changed := mediaHub.tab != t
@@ -906,7 +914,7 @@ func mediaHubLoadTrending(config *Config, force bool) {
 
 // mediaHubLoadShorts fetches the Shorts feed the Shorts scene also plays from.
 func mediaHubLoadShorts(config *Config) {
-	if config == nil || !IsOnline() {
+	if config == nil || !IsOnline() || contentBlockShortsHidden() {
 		return
 	}
 	fetchYouTubeShorts(config, mediaShortsVar, snapshotVars(config))

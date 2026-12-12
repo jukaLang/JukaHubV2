@@ -1593,10 +1593,19 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 	// the check from this engine and would only spend the page's script budget
 	// trying (see challengeScriptsResult).
 	var scripted webJSPageResult
+	var preview *browserPage
 	if challenge != "" {
 		scripted = challengeScriptsResult(html)
 	} else {
-		scripted = browserRunScripts(ctx, html, pageURL, gen, truncated, pageLimit, publishProgress)
+		scripted, preview = browserRunScripts(ctx, parent, html, pageURL, gen, truncated, pageLimit, publishProgress)
+	}
+	if preview != nil && scripted.Navigate == "" && webJSLoadGeneration() == gen && browserVisibleSame(html, scripted) {
+		// The reader already has the page as its server sent it, and the
+		// scripts changed nothing the reader would see (or did not finish in
+		// time): draw no second time. A page whose scripts do change its text
+		// or its pictures goes on to the full pass below and replaces this one.
+		logDebug("browser", "scripts changed nothing visible on %s: keeping the page already shown", webJSLogURL(pageURL))
+		return *preview
 	}
 	// A script that sends the page elsewhere — a stub whose only job is
 	// location.replace(…), a consent or locale bounce — is followed like a meta
@@ -1782,6 +1791,27 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 		Doc:      doc,
 		Blocked:  browserBlockedRequests(),
 	}
+}
+
+// browserVisibleSame reports whether a script pass left the page the reader
+// would see unchanged: the same running text and the same number of pictures.
+// The DOM pass always serialises its tree, so its markup never compares equal
+// byte for byte even when the page looks identical; the text is what a reader
+// notices. A pass that kept the server's markup (a text wipe, the time limit,
+// nothing to run) is the same page by definition.
+func browserVisibleSame(original string, scripted webJSPageResult) bool {
+	if scripted.HTML == original {
+		return true
+	}
+	if !scripted.Serialized {
+		return false
+	}
+	_, before := extractTextBrowserHTML(original)
+	_, after := extractTextBrowserHTML(scripted.HTML)
+	if before != after {
+		return false
+	}
+	return strings.Count(original, "<img") == strings.Count(scripted.HTML, "<img")
 }
 
 // textBrowserRedirectLimit is how many HTTP hops one request may walk: enough
@@ -3025,15 +3055,22 @@ func refreshSceneTextBrowsers(config *Config) {
 // style sheets, the parse and the pictures.
 const browserScriptReserve = 7 * time.Second
 
-// browserRunScripts runs the page's scripts (webJSRunPageFor) with the load's
-// time less browserScriptReserve. When they are still running after the
-// tune's PreviewAfter (0.8 s on the A133P handhelds, 0.9 s on the Smart Pro S,
-// 1.5 s on a PC: webpage_tune.go), the page as its server sent it is drawn
-// meanwhile (browserPreview): a news front page's scripts can take the
-// handheld ten seconds, and the reader used to show "Loading" for all of them.
-// The preview is published before this returns, so the page that follows
-// always replaces it, never the other way round.
-func browserRunScripts(ctx context.Context, html string, pageURL *url.URL, gen uint64, truncated bool, pageLimit int, publish browserPageProgress) webJSPageResult {
+// browserScriptWait bounds the page's scripts once the page as its server sent
+// it is on screen. A news front page's scripts can take the handheld ten
+// seconds, and Yahoo's took 4.4–8.1 s on a PC; a pass that runs longer than
+// this is stopped and the page already shown stays. The wait is a hard cap:
+// a page can never delay its own first paint, and a pass that hangs inside a
+// single call (the 4-minute stall seen once in the harness) is cut here
+// instead of holding the load to the network deadline.
+var browserScriptWait = 3 * time.Second
+
+// browserRunScripts publishes the page as its server sent it, then runs the
+// page's scripts (webJSRunPageFor) beside it. The preview is published before
+// the scripts are waited for, so the first paint is the fetch and the parse,
+// never the script pass. The result is the pass's markup and the preview page:
+// a load whose scripts change nothing keeps the preview instead of drawing a
+// second page.
+func browserRunScripts(ctx, assets context.Context, html string, pageURL *url.URL, gen uint64, truncated bool, pageLimit int, publish browserPageProgress) (webJSPageResult, *browserPage) {
 	var deadline time.Time
 	if d, ok := ctx.Deadline(); ok {
 		deadline = d.Add(-browserScriptReserve)
@@ -3047,39 +3084,33 @@ func browserRunScripts(ctx context.Context, html string, pageURL *url.URL, gen u
 		done <- webJSRunPageFor(html, pageURL, gen, deadline)
 	}()
 	if publish == nil {
-		return <-done
+		return <-done, nil
 	}
-	wait := time.NewTimer(webTuneNow().PreviewAfter)
+	preview := browserPreview(ctx, assets, html, pageURL, truncated, pageLimit, publish)
+	wait := time.NewTimer(browserScriptWait)
 	defer wait.Stop()
 	select {
 	case res := <-done:
-		return res
+		return res, preview
 	case <-wait.C:
+		webJSStopGeneration(gen)
+		logDebug("browser", "scripts on %s still running after %v; keeping the server's page", webJSLogURL(pageURL), browserScriptWait)
+		return webJSPageResult{HTML: html, Reason: "stopped: time limit"}, preview
 	}
-	browserPreview(ctx, html, pageURL, truncated, pageLimit, publish, done)
-	return <-done
 }
 
 // browserPreview publishes the page as its server sent it — style sheets
-// applied, pictures not yet fetched — unless its scripts finish first (done
-// receives their result, which is then handed back through done again).
-func browserPreview(ctx context.Context, html string, pageURL *url.URL, truncated bool, pageLimit int, publish browserPageProgress, done chan webJSPageResult) {
-	finished := func() bool {
-		select {
-		case res := <-done:
-			done <- res
-			return true
-		default:
-			return ctx.Err() != nil
-		}
+// applied, pictures not yet fetched — and returns it, so a load whose scripts
+// change nothing can keep the page already on screen instead of parsing and
+// drawing a second one.
+func browserPreview(ctx, assets context.Context, html string, pageURL *url.URL, truncated bool, pageLimit int, publish browserPageProgress) *browserPage {
+	if ctx.Err() != nil {
+		return nil
 	}
 	address := pageURL.String()
 	source := webDOMRendererMarkup(html)
 	if !browserAdBlockOff(address) {
 		source, _ = webRemoveAds(source, address)
-	}
-	if finished() {
-		return
 	}
 	title, pageText := extractTextBrowserHTML(source)
 	if title == "" {
@@ -3088,31 +3119,37 @@ func browserPreview(ctx context.Context, html string, pageURL *url.URL, truncate
 	if pageText == "" {
 		pageText = "This page has no readable text content."
 	}
+	if truncated {
+		source = withTextBrowserTruncationNote(source, pageLimit)
+	}
 	pageText = capTextBrowserText(pageText)
 	links := extractBrowserLinks(source, pageURL)
 	source = webExpandInlineCSSImportsContext(ctx, source, pageURL)
 	sheets := fetchWebStylesheetBlocksContext(ctx, source, pageURL)
-	if finished() {
-		return
+	if ctx.Err() != nil {
+		return nil
 	}
 	doc := parseWebPageWithLinkedSheets(source, webReaderCleanCSS(address), address, sheets)
 	doc.PreloadImages = browserPreloadImageSet(browserScanLinkHints(source, pageURL))
-	if len(doc.Blocks) == 0 || finished() {
-		return
+	if len(doc.Blocks) == 0 || ctx.Err() != nil {
+		return nil
 	}
 	doc.Favicon = browserFaviconURL(source, pageURL)
 	if doc.Title == "" {
 		doc.Title = title
 	}
 	logDebug("browser", "showing %s as sent while its scripts run", webJSLogURL(pageURL))
-	publish(browserPage{
+	page := browserPage{
 		Text: browserReaderText(title, address, len(links), pageText,
 			browserBlockedRequests(), browserAdBlockOff(address), truncated, pageLimit),
 		Links:    links,
 		FinalURL: address,
 		Doc:      doc,
 		Blocked:  browserBlockedRequests(),
-	})
+	}
+	if publish != nil {
+		publish(page)
+	}
 	// Its pictures and web fonts come now too, the ones on screen first. The
 	// finished page takes over what this pass fetched (webLoadImageBytes), and
 	// the pass starts no new picture once that page's own pass begins.
@@ -3130,9 +3167,10 @@ func browserPreview(ctx context.Context, html string, pageURL *url.URL, truncate
 		go func() {
 			defer close(fontsDone)
 			defer recovered("web font")
-			fetchWebFontsContext(ctx, doc)
+			fetchWebFontsContext(assets, doc)
 		}()
-		fetchWebImagesPass(ctx, doc, true)
+		fetchWebImagesPass(assets, doc, true)
 		<-fontsDone
 	}()
+	return &page
 }

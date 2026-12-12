@@ -651,6 +651,168 @@ func TestPortSelfEndFinding(t *testing.T) {
 	}
 }
 
+// JH-6V9CXX: Grimvalor's script sends its own output to .grimvalor-running.log
+// and archives a failed run as logs/last-error.log, so JukaHub's launch log
+// held only its own jukahub: wrapper note. The card read that note as the
+// port's output and said the game "started, then closed itself". The note is
+// JukaHub's, the folder is found from the script's `for p in "$SELF_DIR/…"`
+// line, and the port's own log names the file that is missing.
+func TestPortOwnLogRevealsMissingFile(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "Grimvalor.sh")
+	scriptBody := `#!/bin/bash
+SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
+GAMEDIR=""
+for p in "$SELF_DIR/grimvalor" /mnt/SDCARD/Roms/Ports/grimvalor; do
+  if [ -d "$p" ] && [ -f "$p/ua_host64" ]; then GAMEDIR=$(CDPATH= cd -- "$p" && pwd -P); break; fi
+done
+[ -f "$GAMEDIR/ua_host64" ] || { echo 'ERROR: ua_host64 is missing'; exit 1; }
+`
+	if err := os.WriteFile(script, []byte(scriptBody), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gameDir := filepath.Join(dir, "grimvalor")
+	logsDir := filepath.Join(gameDir, "logs")
+	if err := os.MkdirAll(logsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ownLog := filepath.Join(logsDir, "last-error.log")
+	ownBody := "Grimvalor - 2026-12-10\nLauncher: " + script +
+		"\nGame directory: " + gameDir + "\nERROR: ua_host64 is missing\nDiagnostic: Runtime error or abnormal exit (1)\n"
+	if err := os.WriteFile(ownLog, []byte(ownBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := os.Chtimes(ownLog, now, now); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, rel := gameDiagPortDir(script); got != gameDir || rel != "grimvalor" {
+		t.Fatalf("port folder = %q (%q), want %q", got, rel, gameDir)
+	}
+	logs := gameDiagPortOwnLogs(gameDir)
+	if len(logs) != 1 || logs[0] != ownLog {
+		t.Fatalf("port logs = %q, want %q", logs, ownLog)
+	}
+	lines := gameDiagReadTail(ownLog, now.Add(-time.Minute))
+	if missing := gameDiagPortLogMissingFile(script, gameDir, lines); missing != "ua_host64" {
+		t.Fatalf("missing file = %q, want ua_host64", missing)
+	}
+	// A line that is not about a file ("the save is missing") stays out, and
+	// so does the script's other branch, which names the file after "or".
+	if missing := gameDiagPortLogMissingFile(script, gameDir, []string{"ERROR: the save is missing"}); missing != "" {
+		t.Fatalf("a game sentence gave missing file %q", missing)
+	}
+	if missing := gameDiagPortLogMissingFile(script, gameDir, []string{"ERROR: Grimvalor folder or ua_host64 not found alongside launcher or in known Ports directories."}); missing != "ua_host64" {
+		t.Fatalf("the folder-missing line gave %q, want ua_host64", missing)
+	}
+	// A file that is there is not missing.
+	if err := os.WriteFile(filepath.Join(gameDir, "ua_host64"), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if missing := gameDiagPortLogMissingFile(script, gameDir, []string{"ERROR: ua_host64 is missing"}); missing != "" {
+		t.Fatalf("a present file gave %q", missing)
+	}
+	if err := os.Remove(filepath.Join(gameDir, "ua_host64")); err != nil {
+		t.Fatal(err)
+	}
+	// A warning (an if without exit) and a file under lib/ are not certain
+	// causes: the port does not stop on them at its root.
+	warn := filepath.Join(dir, "Warn.sh")
+	warnBody := "#!/bin/bash\nGAMEDIR=x\nif [ ! -f \"$GAMEDIR/notes.txt\" ]; then echo 'notes.txt is missing'; fi\n" +
+		"if [ ! -f \"$GAMEDIR/lib/libfoo.so\" ]; then exit 1; fi\n"
+	if err := os.WriteFile(warn, []byte(warnBody), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if missing := gameDiagPortLogMissingFile(warn, gameDir, []string{"ERROR: notes.txt is missing"}); missing != "" {
+		t.Fatalf("a warning gave %q, want none", missing)
+	}
+	if missing := gameDiagPortLogMissingFile(warn, gameDir, []string{"ERROR: libfoo.so is missing"}); missing != "" {
+		t.Fatalf("a lib/ file gave %q, want none", missing)
+	}
+	// A glob in an unquoted loop is not a folder name.
+	glob := filepath.Join(dir, "Glob.sh")
+	if err := os.WriteFile(glob, []byte("#!/bin/bash\nGAMEDIR=\"\"\nfor p in $SELF_DIR/*.sh; do :; done\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, rel := gameDiagPortDir(glob); got != "" || rel != "" {
+		t.Fatalf("a glob became the port folder: %q (%q)", got, rel)
+	}
+
+	// JukaHub's launch log: only its own wrapper note after the marker.
+	jukaLog := filepath.Join(dir, "Grimvalor.log")
+	jukaBody := "# JukaHub port launch x\n" + portLogOutputMarker + "\n" +
+		"jukahub: /bin/bash is a real bash (/x/bash) for this launch (its own mount namespace)\n"
+	if err := os.WriteFile(jukaLog, []byte(jukaBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, output := gameDiagPortJukaLog(jukaLog, time.Time{})
+	if got := strings.TrimSpace(strings.Join(output, "\n")); got != "" {
+		t.Fatalf("JukaHub's own note counted as the port's output: %q", got)
+	}
+	if is := gameDiagPortSelfEndIssue(700*time.Millisecond, false, false, nil, output); is != nil {
+		t.Fatalf("the wrapper note made the self-end finding: %+v", is)
+	}
+
+	// A FAT card ignores case: the script says grimvalor, the folder may be
+	// spelled Grimvalor. A folder the failed launch made is still read.
+	if err := os.Rename(gameDir, filepath.Join(dir, "Grimvalor")); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := gameDiagPortDir(script); !strings.EqualFold(got, filepath.Join(dir, "Grimvalor")) {
+		t.Fatalf("port folder with another capitalisation = %q", got)
+	}
+	// No folder at all: the card can still name it.
+	if err := os.RemoveAll(filepath.Join(dir, "Grimvalor")); err != nil {
+		t.Fatal(err)
+	}
+	if got, rel := gameDiagPortDir(script); got != "" || rel != "grimvalor" {
+		t.Fatalf("missing port folder = %q (%q), want the name grimvalor", got, rel)
+	}
+}
+
+// The whole card for JH-6V9CXX: the port's own log gives the cause, and the
+// launch's own note in JukaHub's log is not read as the game's last line.
+func TestPortOwnLogDiagnosisIsNotASelfEnd(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "Grimvalor.sh")
+	scriptBody := `#!/bin/bash
+SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
+GAMEDIR=""
+for p in "$SELF_DIR/grimvalor" /mnt/SDCARD/Roms/Ports/grimvalor; do
+  if [ -d "$p" ] && [ -f "$p/ua_host64" ]; then GAMEDIR=$(CDPATH= cd -- "$p" && pwd -P); break; fi
+done
+[ -f "$GAMEDIR/ua_host64" ] || { echo 'ERROR: ua_host64 is missing'; exit 1; }
+`
+	if err := os.WriteFile(script, []byte(scriptBody), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gameDir := filepath.Join(dir, "grimvalor")
+	if err := os.MkdirAll(filepath.Join(gameDir, "logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ownLog := filepath.Join(gameDir, "logs", "last-error.log")
+	if err := os.WriteFile(ownLog, []byte("Grimvalor - 2026-12-10\nGame directory: "+gameDir+"\nERROR: ua_host64 is missing\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report, _ := diagnosePort("Grimvalor", script, time.Now().Add(-time.Minute))
+	found := false
+	for _, is := range report.Issues {
+		if is.Title == gameDiagPortSelfEndTitle {
+			t.Fatalf("the port's own log still gives the self-end finding: %+v", is)
+		}
+		if is.Title == "The port is missing a file it needs" && len(is.Files) == 1 && is.Files[0] == "ua_host64" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no ua_host64 finding; issues = %+v", report.Issues)
+	}
+	if log := strings.Join(report.LogLines, "\n"); !strings.Contains(log, "ua_host64 is missing") {
+		t.Fatalf("the card's log lines do not name the cause: %q", log)
+	}
+}
+
 // JH-D8RETD: Nazi Zombies was started again from the Games list nine minutes
 // after a two-minute run of the same port, opened its window twice, printed
 // its banner, then lost its controller and ended with status 0 after 6.8 s.

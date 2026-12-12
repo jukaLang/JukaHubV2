@@ -1187,6 +1187,10 @@
   "stop talking or press %s": "話し終えるか %s を押してください",
   "the system": "システム",
   "working…": "処理中…",
-  "your desktop": "デスクトップ"
+  "your desktop": "デスクトップ",
+  "Errors": "エラー",
+  "SSH failed: %s": "SSH に失敗しました: %s",
+  "start SSH server on %s: %s": "%s で SSH サーバーを開始できません: %s",
+  "listen tcp %s: bind: address already in use": "TCP %s を待ち受け: バインド: アドレスは既に使用中です"
  }
 }

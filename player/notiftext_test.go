@@ -233,6 +233,29 @@ func TestFitEllipsisMeasured(t *testing.T) {
 	}
 }
 
+// The header grows with the text, so a 145% title (a 43 px line) ends above
+// the filter row and its 51 px pill instead of drawing over it.
+func TestNotifHeaderGrowsWithTheText(t *testing.T) {
+	for _, c := range []struct {
+		lineH, wantTabsY, wantTabH, wantHead int32
+	}{
+		{22, 48, 30, 78},
+		{43, 69, 51, 120},
+	} {
+		head, tabH, tabsY := notifHeaderMetricsFor(c.lineH)
+		if tabsY != c.wantTabsY || tabH != c.wantTabH || head != c.wantHead {
+			t.Errorf("line %d: head=%d tabH=%d tabsY=%d, want %d/%d/%d",
+				c.lineH, head, tabH, tabsY, c.wantHead, c.wantTabH, c.wantTabsY)
+		}
+		if tabsY <= 12+c.lineH {
+			t.Errorf("line %d: the tabs start at %d, on the title (ends %d)", c.lineH, tabsY, 12+c.lineH)
+		}
+		if tabH < c.lineH+4 {
+			t.Errorf("line %d: a %d px pill cannot hold the label", c.lineH, tabH)
+		}
+	}
+}
+
 func TestNotifRowGeometry(t *testing.T) {
 	if got := notifRowHeight(2, 30); got != notifRowPad*2+2*30+2+30 {
 		t.Errorf("two-line row: %d", got)

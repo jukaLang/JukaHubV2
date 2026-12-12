@@ -56,7 +56,7 @@ func TestVideoSheetRowDefaults(t *testing.T) {
 			t.Errorf("row %v default = %q, %v; want %q", id, got, ok, value)
 		}
 	}
-	for _, id := range []videoSheetRowID{vsRowClose, vsRowSave, vsRowUpNext, vsRowBack} {
+	for _, id := range []videoSheetRowID{vsRowClose, vsRowSave, vsRowUpNext, vsRowBack, vsRowBlockChannel, vsRowChapter} {
 		if _, ok := videoSheetRowDefaultValue(id); ok {
 			t.Errorf("row %v has no value but reports a default", id)
 		}
@@ -95,7 +95,7 @@ func TestVideoSheetFitsANarrowPlayer(t *testing.T) {
 	if g.bar.W <= 0 {
 		t.Fatal("the layout dropped the bar")
 	}
-	rows := 12 // a file on the card: every settings row, the most the sheet holds
+	rows := 14 // a YouTube file on the card: every settings row, the most the sheet holds
 	sheet, rowH := vcSheetRect(g, 0, 0, rows)
 	if sheet.W > w-32 {
 		t.Errorf("the sheet is wider than the player's inset: %d > %d", sheet.W, w-32)

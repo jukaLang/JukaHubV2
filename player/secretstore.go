@@ -570,6 +570,14 @@ func migrateSecretJSONFile(path string) (bool, error) {
 		return false, err
 	}
 	out = append(out, '\n')
+	// The sweep now runs beside the app instead of on its frame loop, so a
+	// save can land between the read above and this write. Putting the copy
+	// read a moment ago back would lose that save: a file whose size or
+	// modification time changed is left for its own save path, since the app
+	// only writes values with the key it holds now.
+	if now, err := os.Stat(path); err != nil || now.Size() != info.Size() || !now.ModTime().Equal(info.ModTime()) {
+		return false, nil
+	}
 	if err := AtomicWrite(path, out, info.Mode().Perm()); err != nil {
 		return false, err
 	}
@@ -609,7 +617,10 @@ func migrateSecretJSONTrees(roots []string, skipPath string) (changed int, compl
 			}
 			if d.IsDir() {
 				name := d.Name()
-				if name == ".git" || name == "node_modules" || name == "required" {
+				// The root itself is always walked: a card can install the hub in a
+				// folder whose name is in the skip list.
+				skip := path != abs && secretStoreSweepSkip[strings.ToLower(name)]
+				if name == ".git" || name == "node_modules" || name == "required" || skip {
 					return filepath.SkipDir
 				}
 				return nil
@@ -793,8 +804,50 @@ func migrateStoredSecretsAtStartup(config *Config, configPath string) {
 		return
 	}
 	deferStartupTask("secret-store-migration", func() {
-		runSecretStoreMigration(configPath, keyID, treeRoots, directRoots)
+		queueSecretStoreMigration(configPath, keyID, treeRoots, directRoots)
 	})
+}
+
+// secretStoreMigrationRuns counts the queued sweep, so its test can wait for
+// the goroutine before it restores the platform and the working folder.
+var secretStoreMigrationRuns sync.WaitGroup
+
+// secretStoreSweepSkip names folders under the data folder that hold no live
+// secret store: the Android runtime, caches, downloaded archives and save
+// snapshots. They can be the bulk of the card (the first sweep spent 26 s
+// inside one, JH-33ZQVN), and a save snapshot's manifest is metadata, not a
+// store: a damaged one used to stop the sweep with a "damaged JSON" mark,
+// which is why the log said the sweep stopped on a manifest.json.
+var secretStoreSweepSkip = map[string]bool{
+	"androidrt":        true,
+	"backups":          true,
+	"downloads":        true,
+	"medialibrary":     true,
+	"music-cache":      true,
+	"narrate-cache":    true,
+	"ports-shots":      true,
+	"ps2-vulkan-probe": true,
+	"save-manager":     true,
+	"update-cache":     true,
+	"voice-cache":      true,
+}
+
+// secretStoreSweep is the sweep the queued task starts. A test replaces it to
+// hold the sweep open and show that the frame loop keeps running.
+var secretStoreSweep = runSecretStoreMigration
+
+// queueSecretStoreMigration starts the sweep on its own goroutine. The walk
+// covers the whole data folder, which can hold an Android app's package tree
+// and the card's backups: on a real card it took 26 s, and run on the frame
+// loop it held the screen for all of it (report JH-33ZQVN). The sweep reads
+// only JSON stores and the marker, and the typed config was already checked on
+// the main thread, so nothing it does needs that thread.
+func queueSecretStoreMigration(configPath, keyID string, treeRoots, directRoots []string) {
+	secretStoreMigrationRuns.Add(1)
+	go func() {
+		defer secretStoreMigrationRuns.Done()
+		secretStoreSweep(configPath, keyID, treeRoots, directRoots)
+	}()
 }
 
 // runSecretStoreMigration is the queued half. It records both a complete and a

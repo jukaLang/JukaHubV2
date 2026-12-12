@@ -11,11 +11,13 @@ package main
 // highlighted card so pressing Play is instant.
 //
 // YouTube serves a different format list to each extractor client, and a client
-// that works for one video can return nothing for the next (the standalone
-// yt-dlp on the device has no JavaScript runtime, so it only sees a subset of
-// formats). A single attempt therefore failed often enough that playback fell
-// back to downloading the whole file; the attempts below are tried in order
-// until one yields a muxed stream.
+// that works for one video can return nothing for the next. A standalone
+// yt-dlp without a JavaScript runtime only sees a subset of formats; JukaHub
+// now installs a pinned QuickJS-NG beside its own helper (ytdlp_jsruntime.go),
+// and the attempts below lead with the default clients when one is there. A
+// single attempt failed often enough that playback fell back to downloading the
+// whole file; the attempts below are tried in order until one yields a muxed
+// stream.
 
 import (
 	"bytes"
@@ -580,6 +582,10 @@ func resolveDirectStreamWithRunner(ctx context.Context, config *Config, ytDlpPat
 	if ytDlpPath == "" || source == "" {
 		return "", false
 	}
+	// The default YouTube clients need a JavaScript runtime; a managed helper
+	// without one gets the pinned QuickJS-NG before the first attempt, so the
+	// order below can put those clients first (JH-5KHFBS).
+	ytdlpJSRuntimePrepare(ctx, config, ytDlpPath, source)
 	// A QuickJS runtime next to the helper is named first (ytdownload.go);
 	// the user's own arguments still come last and win.
 	extra := append(ytDlpJSRuntimeArgs(ytDlpPath), ytDlpExtraArgsSlice(config)...)

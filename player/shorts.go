@@ -83,6 +83,9 @@ func shortsGridCellRect(element Element, layout shortsGridLayout, index int, scr
 }
 
 func fetchYouTubeShorts(config *Config, resultVar string, vars map[string]interface{}) {
+	if contentBlockShortsHidden() {
+		return
+	}
 	cmd := `yt-dlp --flat-playlist --dump-single-json --no-playlist --no-check-certificate --geo-bypass --skip-download --quiet --ignore-errors "ytsearch10:shorts"` + " " + ytDlpExtraArgs(config)
 	executeYouTubeSearch(config, cmd, resultVar, vars)
 }
@@ -115,6 +118,10 @@ func nextShortIndex(current, total int) (int, bool) {
 // openShortsFeed is the Media shortcut: jump to the Shorts feed, pre-load it
 // and start playing the first short. Playback then continues on its own.
 func openShortsFeed(config *Config) bool {
+	if contentBlockShortsHidden() {
+		ShowToast("Shorts are hidden — Settings → Media & playback → Hide Shorts", ToastKindInfo)
+		return false
+	}
 	idx := sceneIndexExact(config, "Shorts")
 	if idx < 0 {
 		ShowToast("This build has no Shorts feed", ToastKindWarning)
@@ -326,8 +333,14 @@ func renderShortsGrid(renderer *sdl.Renderer, config *Config, element Element) {
 	// An empty feed used to paint the bare panel: the page looked broken rather
 	// than empty, with no hint that a search has to run first.
 	if len(videos) == 0 {
+		title, body := "No shorts yet", "Run a Media search, then open Shorts to see the vertical picks."
+		if config != nil && coerceBool(config.Variables.Custom[contentBlockShortsKey]) {
+			// The scene is reachable through change_scene even while the tab
+			// is gone; its empty state names the switch that emptied it.
+			title, body = "Shorts are hidden", "Turn off Hide Shorts in Settings → Media & playback to see them again."
+		}
 		UIEmptyState(renderer, config, sdl.Rect{X: element.X, Y: element.Y, W: elemW, H: elemH},
-			"@media", "No shorts yet", "Run a Media search, then open Shorts to see the vertical picks.")
+			"@media", title, body)
 		return
 	}
 

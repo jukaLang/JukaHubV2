@@ -80,28 +80,25 @@ type webTune struct {
 	// arriving pictures and web fonts ask for (layoutFor); 0 lays it out again
 	// on the next frame.
 	RelayoutEvery time.Duration
-	// PreviewAfter is how long a page's scripts run before the page as its
-	// server sent it is drawn meanwhile (browserRunScripts).
-	PreviewAfter time.Duration
 }
 
 // The profiles. Named so the docs and the log agree on the numbers.
 var webTuneSmartProS = webTune{
 	Name: "Smart Pro S", DecodeWorkers: 4, AheadScreens: 2, BehindScreens: 1,
 	UploadBytes: 8 << 20, DecodeBytes: 96 << 20, MaxPixels: 24 << 20, MaxSide: 4096,
-	FetchWorkers: 10, Tiles: 12, RelayoutEvery: 250 * time.Millisecond, PreviewAfter: 900 * time.Millisecond,
+	FetchWorkers: 10, Tiles: 12, RelayoutEvery: 250 * time.Millisecond,
 }
 
 var webTuneA133P = webTune{
 	Name: "A133P handheld", DecodeWorkers: 2, AheadScreens: 1, BehindScreens: 0.5,
 	UploadBytes: 4 << 20, DecodeBytes: 48 << 20, MaxPixels: 24 << 20, MaxSide: 4096,
-	FetchWorkers: 8, Tiles: 10, RelayoutEvery: 400 * time.Millisecond, PreviewAfter: 800 * time.Millisecond,
+	FetchWorkers: 8, Tiles: 10, RelayoutEvery: 400 * time.Millisecond,
 }
 
 var webTuneDesktop = webTune{
 	Name: "desktop", DecodeWorkers: 0, AheadScreens: 0, BehindScreens: 0,
 	UploadBytes: 0, DecodeBytes: 0, MaxPixels: 100 << 20, MaxSide: 16384,
-	FetchWorkers: 8, Tiles: 0, RelayoutEvery: 0, PreviewAfter: 1500 * time.Millisecond,
+	FetchWorkers: 8, Tiles: 0, RelayoutEvery: 0,
 }
 
 // webTuneFor picks the profile for a machine: trimui says it is a TrimUI

@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // useTestSecretKey points the process at a fresh key file under the test's temp
@@ -224,6 +226,97 @@ func TestJSONStoreMigrationReencryptsLegacyValues(t *testing.T) {
 	}
 }
 
+// A save that lands between the sweep's read and its write must win: writing
+// the copy from a moment ago back would lose a player action.
+func TestJSONStoreMigrationLeavesAConcurrentSaveAlone(t *testing.T) {
+	useTestSecretKey(t)
+	legacy, err := EncryptStringWithKey("old-password", legacySecretKeyForTest(), "default-v3-enhanced")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	path := filepath.Join(root, "mailcal.json")
+	orig, _ := json.Marshal(map[string]interface{}{"password": legacy})
+	if err := os.WriteFile(path, orig, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newer := []byte(`{"password":"a-newer-value-written-during-the-sweep","note":"longer than the copy the sweep read"}`)
+	prev := secretStoreReadFile
+	secretStoreReadFile = func(p string) ([]byte, error) {
+		data, err := os.ReadFile(p)
+		if err == nil {
+			// The player saves while the sweep is between its read and write.
+			if werr := os.WriteFile(p, newer, 0o600); werr != nil {
+				t.Fatal(werr)
+			}
+		}
+		return data, err
+	}
+	t.Cleanup(func() { secretStoreReadFile = prev })
+
+	changed, err := migrateSecretJSONFile(path)
+	if changed || err != nil {
+		t.Fatalf("migration changed %v, err %v; want a skip with no error", changed, err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(newer) {
+		t.Fatalf("the concurrent save was overwritten: %s", got)
+	}
+}
+
+// The card's runtime, caches and save snapshots are not secret stores: the
+// sweep leaves them alone, so their size does not decide how long it takes and
+// a damaged save manifest cannot end it as partial.
+func TestSecretStoreSweepSkipsRuntimesCachesAndSaveSnapshots(t *testing.T) {
+	useTestSecretKey(t)
+	legacy, err := EncryptStringWithKey("legacy-secret", legacySecretKeyForTest(), "default-v3-enhanced")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]interface{}{"token": legacy})
+	root := t.TempDir()
+	snapshot := filepath.Join(root, "save-manager", "snapshots", "game")
+	if err := os.MkdirAll(snapshot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(snapshot, "manifest.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runtimeDir := filepath.Join(root, "androidrt", "runtime")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runtimeDir, "settings.json"), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	live := filepath.Join(root, "mailcal.json")
+	if err := os.WriteFile(live, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	changed, complete, reason := migrateSecretJSONTrees([]string{root}, "")
+	if changed != 1 || !complete || reason != "" {
+		t.Fatalf("changed %d, complete %v, reason %q; want 1, true, \"\"", changed, complete, reason)
+	}
+	raw, err := os.ReadFile(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "ENC:device-") {
+		t.Fatalf("the live store was not resealed: %s", raw)
+	}
+	skipped, err := os.ReadFile(filepath.Join(runtimeDir, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(skipped), legacy) {
+		t.Fatalf("a runtime cache was swept: %s", skipped)
+	}
+}
+
 func TestSecretStoreMigrationMarkerIsPerKey(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), secretStoreMigrationMarker)
 	if secretStoreMigrationDoneAt(marker, "device-one") {
@@ -372,6 +465,9 @@ func TestStartupSecretMigrationIsOneTimeAndStillChecksConfig(t *testing.T) {
 		t.Fatal("the first start did not queue the secret-store sweep")
 	}
 	task()
+	// The task starts the walk on its own goroutine; wait for it before the
+	// test reads the files it rewrites.
+	secretStoreMigrationRuns.Wait()
 	for _, path := range []string{filepath.Join(root, "jukauser.json"), filepath.Join(data, "mail.json")} {
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -403,6 +499,63 @@ func TestStartupSecretMigrationIsOneTimeAndStillChecksConfig(t *testing.T) {
 	if !strings.Contains(string(raw), legacy) {
 		t.Fatal("the second startup swept a store after the marker was written")
 	}
+}
+
+// The sweep walks a card folder that can hold a whole Android package tree.
+// On a real card it took 26 s, and run on the frame loop it held the screen
+// for all of it (report JH-33ZQVN). The queued task must start the walk and
+// return, so the next frame is drawn while the walk goes on.
+func TestQueuedSecretStoreSweepKeepsTheFrameFree(t *testing.T) {
+	useTestSecretKey(t)
+	root := t.TempDir()
+	data := filepath.Join(root, "data")
+	if err := os.MkdirAll(data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prevPlatform := platform
+	platform = secretStoreTestPlatform{dir: data}
+	t.Cleanup(func() { platform = prevPlatform })
+	t.Chdir(root)
+
+	for takeDeferredStartupTask("secret-store-migration") != nil {
+	}
+	prevSweep := secretStoreSweep
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	secretStoreSweep = func(string, string, []string, []string) {
+		close(started)
+		<-release
+	}
+	t.Cleanup(func() {
+		unblock()
+		secretStoreMigrationRuns.Wait()
+		secretStoreSweep = prevSweep
+	})
+
+	migrateStoredSecretsAtStartup(nil, filepath.Join(root, "jukaconfig.json"))
+	task := takeDeferredStartupTask("secret-store-migration")
+	if task == nil {
+		t.Fatal("the first start did not queue the secret-store sweep")
+	}
+	done := make(chan struct{})
+	go func() {
+		task()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the queued sweep held the caller while it walked")
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the queued sweep never started")
+	}
+	unblock()
+	secretStoreMigrationRuns.Wait()
 }
 
 func TestSecretStoreMigrationIncompleteStateIsTerminal(t *testing.T) {

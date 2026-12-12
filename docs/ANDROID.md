@@ -604,7 +604,12 @@ profile runtime](GAME_PROFILES.md) is the hub's side of exactly this path:
   cache it holds (as `memFreeLaunch`: the screen hand-over that would clear
   them runs after this check), its idle helpers and the kernel's page cache,
   which the APK and the hub's own reading have just filled — and only a launch
-  still short after that is refused, with the numbers. A launch that is
+  still short after that is refused, with the numbers. A Java-only game within
+  26 MiB of the floor is not refused: the screen hand-over stops the idle
+  servers and enables swap a second later, and the 2026-12-11 FlappyBird
+  report started at 263 MiB free against a 289 MiB need (26 short) when
+  **Launch anyway** was chosen; the card it filed at 269 MiB was 20 short. A
+  native game keeps the full floor. A launch that is
   refused has given its textures up for nothing, so the menu behind the card
   redraws them, once. The card that refusal opens offers **Launch anyway**,
   which starts that same profile with the check skipped for that one start and
@@ -2950,9 +2955,9 @@ theme reads, because this round added, in the runtime:
 
 - `android.database.sqlite` — `SQLiteOpenHelper.getWritableDatabase`/
   `getReadableDatabase`, `SQLiteDatabase.query`/`rawQuery`/`execSQL`/`insert`/
-  `update`/`delete`/transactions, and a cursor. There is no writable filesystem to
-  put a database on, so it is an **empty** database: the queries answer no rows and
-  the app runs down its "no stored levels" path instead of calling `query` on null.
+  `update`/`delete`/transactions, and a cursor. (This round's store was an empty
+  one; round thirty-one gave it a file under the app's data folder, so its rows
+  outlive a run — see [round thirty-one](#round-thirty-one-the-apps-database-outlives-the-run-2026-12-12).)
 - `Resources$Theme.obtainStyledAttributes(AttributeSet, int[], int, int)` (and the
   three-argument form), which androidx's `ActionBarDrawerToggle` asks for and which
   answered null, so `TypedArray.getColor` was called on a null receiver.
@@ -3161,9 +3166,10 @@ the level store. `MainActivity.onClick` in the traced run:
 its "generating a new level in the background" toast and waits. Two stops, in
 the order the run hits them:
 
-1. **The level store.** `android.database.sqlite` is, by design,
-   an empty database: `getLevels` answers no rows and there is no writable file
-   to put a generated level in. `NewLevelManager.isLevelLoadable` therefore
+1. **The level store.** `android.database.sqlite` was, at this point, an empty
+   database: `getLevels` answers no rows and there was no file to put a
+   generated level in (round thirty-one gave the store one — see [round
+   thirty-one](#round-thirty-one-the-apps-database-outlives-the-run-2026-12-12)). `NewLevelManager.isLevelLoadable` therefore
    always answers false, so the app never has a puzzle to open — the game screen
    exists only once the store can hold one.
 2. **The background service.** `GeneratorService` is a `JobIntentService`;
@@ -3190,8 +3196,9 @@ Intent)`, and both halves of that — a writable `android.database.sqlite` and a
 service dispatch — were stubs. Both are real now, and this round records what
 that bought and what it does not.
 
-**The store.** `android.database.sqlite` is backed by an in-memory database that
-is *writable*, keyed by database name: `SQLiteOpenHelper.getWritableDatabase()`
+**The store.** `android.database.sqlite` is backed by a database that
+is *writable*, keyed by database name (it was in memory only in this round;
+round thirty-one keeps it in a file under the app's data folder): `SQLiteOpenHelper.getWritableDatabase()`
 runs the app's own `onCreate(db)` (so the schema in the trace is
 `org.secuso.privacyfriendlysudoku.controller.database.DatabaseHelper.onCreate`,
 not one written here), `SQLiteDatabase.execSQL` parses CREATE/DROP/ALTER/INSERT/
@@ -4859,6 +4866,314 @@ The full suite is `982 passed, 0 failed, 0 skipped`.
   Android; the callback belongs to the show that follows it.
 * A dialog whose window could not be built (no decor, no framebuffer) does not
   run OnShow: there is no shown window to tell the app about.
+
+## Round thirty-one: the app's database outlives the run (2026-12-12)
+
+Mission: "improve android...make sure we can run any android app". The store of
+round thirteen is real but lives in memory: `SqlDb` is a C structure keyed by
+database name, and the run that wrote it throws it away. The file above it said
+so in its own comment — "this runtime has no writable filesystem to put a
+database on" — which stopped being true when SharedPreferences began writing
+`<data>/shared_prefs/<name>.xml` and when the app's external folder became a
+real directory. An app that saves a note or generates a level is the case this
+hurts: it reopens its database, finds an empty schema, and either loses the
+work or builds it again from nothing. That is not a framework member; it is the
+reason a working app is not usable twice.
+
+**The file.** `src/jnibase.c` now reads and writes the store at
+`<data>/databases/<name>` — Android's own place for it — through
+`sqlDbLoad`/`sqlDbSave`:
+
+* **Read once per name per run**, on the first open of that database
+  (`sqlDbFind`), before any query can see it. The format is the runtime's own
+  (`androidrt-db 1`): a `V` line for the schema version, then per table a `T`
+  line, its `C` column names, and per row an `R` line with one `S` (a string) or
+  `N` (a NULL cell) line per column. A newline, a carriage return, a tab and a
+  backslash are escaped, so text comes back byte for byte, and a NULL cell is
+  written as one because the app's own `isNull()` reads it.
+* **Written at most once a second for a run of changing statements** —
+  `execSQL` (CREATE/DROP/ALTER TABLE, INSERT, DELETE, UPDATE), `insert`,
+  `update` and `delete` mark the store dirty and write it out when a second has
+  passed — and at once on `SQLiteDatabase.close()`, on `endTransaction()`, on
+  `setVersion(int)`, on the helper's own `onCreate`/`onUpgrade`, and when the
+  runtime exits (`apak_dbFlush`, beside the SharedPreferences flush). The write
+  goes to a temp file in the same folder, is flushed and fsynced, and is renamed
+  over the old one, so a card pulled mid-write leaves the previous rows, never
+  half a database. The once-a-second rule is not an optimisation for its own
+  sake: the Sudoku APK's own level generator inserts its puzzle rows in a loop,
+  and a whole-file write with an fsync after every row made that loop outlast
+  the smoke suite's scripted tap — the app was still behind its
+  "generating a level" toast when the tap arrived.
+* **`onCreate` does not run again for a database the card already holds**, which
+  is Android's rule: the helper knows the database exists, so its schema is what
+  the file says. A file written at an older version runs the app's own
+  `onUpgrade(db, oldVersion, newVersion)` when the helper asks for a newer one —
+  including a second helper in the same run that asks for a higher version, as
+  each Android helper checks its own version on its own open — and
+  `getVersion()`/`setVersion(int)` read and write the version the file keeps.
+* **A database the runtime cannot put on the card stays what it was**: a name
+  that is not a file name (a separator, a colon or a control character) or a run
+  with no data folder logs one line and keeps the rows for that run, exactly as
+  before, rather than failing the app.
+
+**A second defect the new test found, fixed here.** The CREATE TABLE parser
+stored each item's whole definition as the column's name, so the store's columns
+were `"_id INTEGER PRIMARY KEY"`, `"title TEXT"`, …: `_id` was never a column,
+so `insert()` could not fill it and answered **0** instead of the row id, and
+`update(... "_id = ?" ...)`/`delete(... "_id = ?" ...)` matched nothing (0 rows).
+`sqlAddColumnDef` now takes the item's own name and adds no column for a
+table-level constraint (`PRIMARY KEY (a, b)`, `FOREIGN KEY …`, `UNIQUE (…)`,
+`CHECK`, `CONSTRAINT`), the way SQLite reads the same statement. The app's own
+`sqlSetCell` already added a clean column when it looked one up and did not find
+it, which is why a query by `title` had worked while the row id had not.
+
+**Measured on the host, in two processes.** `tests/smoke/jniservices_test.c`
+section 8c writes through the runtime's own `SQLiteOpenHelper` and
+`SQLiteDatabase` calls on the first run, and `--db-reload` opens the same
+database name with a new helper in a second process and reads every row back:
+
+```text
+androidrt-db 1
+V 3
+T notes
+C _id
+C title
+C body
+R
+S 1
+S Zoë & <Co>
+S line one\nline two\ttabbed \\ backslash | pipe
+R
+S 2
+```
+
+The first run inserts three rows (the second with no `body`, so the cell is
+NULL; the third a 2,000-character body with a newline in it), updates the second
+row's body and inserts then deletes a fourth row. The second run reads
+`getCount() == 3`, `Zoë & <Co>` unchanged, `line one⏎line two⇥tabbed \\ backslash
+| pipe` unchanged, the updated body, the 2,000-character body whole (its
+newline at 1,000), `getDatabaseName() == "notes.db"` and `getVersion() == 3`; the
+deleted row is absent. The writes are also read straight off the card in the
+first process, so the file itself is checked, not only the round trip. A second
+helper built for version 4 then runs the app's own `onUpgrade(notes.db, 3, 4)`
+and the file reads back at version 4.
+`run-smoke.sh` pins both runs: section 0's service test, the `--prefs-reload
+--db-reload` second process, and every check above by name.
+
+**Remaining risk, written down rather than hidden:**
+
+* The file is not a SQLite file: it is this runtime's own shape. A desktop
+  `sqlite3` cannot open it, and neither can an app that reads the database by
+  path (`SQLiteDatabase.openDatabase`); the store answers through its own API.
+* SQL was still the subset the parser knew this round (no JOIN, no GROUP BY,
+  one ORDER BY column); a query it could not interpret answered its rows
+  unfiltered, as before. Round thirty-two below adds them.
+* The whole database is written on each flush, so a large table edited row by
+  row pays for a full write once a second. Real apps measured so far keep tens
+  of rows; a `beginTransaction`/`endTransaction` batch is written once, at its
+  end.
+* A change less than a second old is lost if the process is killed outright
+  (`SIGKILL`, a crash) or the power goes before the next flush; `close()` and
+  `endTransaction()` are the forms that write before they return.
+* A file over 64 MiB is not read (the store starts empty for that name) rather
+  than loaded into RAM the handheld does not have.
+* No handheld run, and no real APK run this round: the two processes above are
+  the host loader with the suite's own calls.
+
+## Round thirty-two: the app's own queries — JOIN, grouping, DISTINCT, ORDER BY, LIMIT (2026-12-12)
+
+The store answered a query by filtering one table and ignoring the rest of the
+statement. `rawQuery("SELECT a.name, b.title FROM artists a JOIN albums b ON …")`
+found the first table, returned its rows unfiltered, and reported `a.name` as a
+column nobody could read; `GROUP BY`, `HAVING` and COUNT/SUM were dropped, so a
+report screen showed every row where it asked for one per owner; `DISTINCT` was
+ignored; only the first `ORDER BY` column was read, so a second key was silently
+lost; and `LIMIT`/`OFFSET` did nothing, so a paged list asked for ten rows and
+was handed all of them. Those are ordinary app queries, not exotic ones. This
+round makes them answer correctly, over the same rows the persistence path now
+keeps on the card.
+
+**The engine** (`jnibase.c`, `sqlqRun` and the `sqlq*` helpers, ~1,300 lines)
+reads the whole statement:
+
+* **FROM**: `t`, `t [AS] a`, `INNER JOIN`, `LEFT [OUTER] JOIN`, `CROSS JOIN`, a
+  comma join, each with its own `ON`. A table or alias resolves a qualified
+  `alias.column`, and a bare column resolves in the first source that has it.
+  A LEFT JOIN with no match keeps the left row and gives the right side NULLs.
+* **SELECT**: `*`, `alias.*` (expanded to the source's columns in order), column
+  references, literals, `AS name`, aggregate calls, arithmetic and the scalar
+  helpers `LENGTH`, `UPPER`, `LOWER`, `ABS`, `ROUND`, `COALESCE`/`IFNULL` and
+  `TRIM`. A cursor reports the alias, the column's own name, or the expression
+  text the way SQLite does (`COUNT(*)`).
+* **WHERE, ON, HAVING**: `=`, `==`, `<>`, `!=`, `<`, `<=`, `>`, `>=`,
+  `IS [NOT] NULL`, `[NOT] LIKE`, `[NOT] IN (…)`, `[NOT] BETWEEN a AND b`,
+  `AND`, `OR`, `NOT` and parentheses.
+* **GROUP BY** on one or several columns, and with an aggregate but no GROUP BY
+  the whole result is one group (as SQLite does), so `SELECT COUNT(*) FROM t`
+  answers one row.
+* **Aggregates**: `COUNT(*)`, `COUNT(expr)`, `COUNT(DISTINCT expr)`, `SUM`,
+  `AVG`, `MIN`, `MAX`, `TOTAL`. `COUNT` and `SUM` answer 0/NULL over no rows the
+  way SQLite does, `SUM` stays an integer when every value was one, and `AVG`
+  answers a real (`4.625`, and `5.0` for a whole one) so `getDouble()` reads it.
+* **DISTINCT** over the select list, compared cell by cell with NULLs equal.
+* **ORDER BY** on several items, each `ASC`/`DESC`, each with an optional
+  `NULLS FIRST`/`NULLS LAST`, a 1-based position, or a select alias. With no
+  explicit rule NULL sorts as the smallest value, so ASC puts it first and DESC
+  last — SQLite's own order. Two cells compare as numbers when both look
+  numeric and as text otherwise.
+* **LIMIT n [OFFSET m]** and `LIMIT m, n`. It is applied after the ordering and
+  after DISTINCT, and no row is copied out of range.
+
+A `?` is filled from the position it holds in the statement text: each clause
+starts at the count of `?` before it. Without that, a bind inside a JOIN's
+`WHERE` was read once by the first joined row and answered NULL for every later
+one — the row loop ate the bind list. Now the same `?` answers the same value on
+every row.
+
+`sqlite_rawQuery` sends a statement with a JOIN, `GROUP BY`, `HAVING`,
+`DISTINCT`, `LIMIT`, `ORDER BY` or an aggregate to this engine and keeps the old
+single-table filter for a plain `SELECT … FROM t WHERE …`, which is what most
+apps and the Sudoku APK's own reads use. A shape the engine does not read (a
+subquery, `UNION`, `CASE`) is not routed, so nothing that worked before changes.
+
+**Found and fixed while testing:** the engine's first version answered NULL for
+every query, because the store pointer was never set on its query context after
+`memset` — so every `sqlTableFind` looked in no store at all. The smoke test
+caught it on the first run (`no cursor` for all ten checks).
+
+**Test (section 8d of `jniservices_test.c`)**: a second helper builds
+`music.db` — `artists(_id, name, country)` with four rows (one country NULL) and
+`albums(_id, artist_id, title, year, rating)` with five (one rating NULL) — and
+asks nine realistic queries, each compared row for row and in order:
+
+| query | expected rows |
+| --- | --- |
+| `INNER JOIN` with aliases, qualified columns, `WHERE a.country = 'UK'`, `ORDER BY b.year` | `Pink Floyd\|Animals; Pink Floyd\|The Wall; Radiohead\|OK Computer; Radiohead\|Kid A` |
+| `LEFT JOIN … WHERE b._id IS NULL` | `Sigur Rós` |
+| `GROUP BY artist_id`, `COUNT(*)`, `SUM(year)`, `HAVING COUNT(*) >= 2` | `1\|2\|3956; 2\|2\|3997`, columns `artist_id\|n\|total` |
+| `SELECT DISTINCT country … ORDER BY country ASC` | `<null>; IS; UK` |
+| `ORDER BY rating DESC, title ASC` | `OK Computer\|4.9; The Wall\|4.8; Homogenic\|4.6; Animals\|4.2; Kid A\|<null>` |
+| `LIMIT 2 OFFSET 1` over that ordering by year | `Homogenic; OK Computer` |
+| `MIN(year), MAX(year), AVG(rating)` where a rating exists | `1977\|1997\|4.625` |
+| a bound `?` inside a JOIN's WHERE | `Pink Floyd\|2; Radiohead\|2` |
+| `DISTINCT` with a filter and a descending order | `UK; IS` |
+
+The plain run closes the database, and the `--prefs-reload --db-reload` process
+opens `music.db` with a new helper and asks all nine again, so the answers are
+proved to come from the card, not from memory. `run-smoke.sh` pins nine of them
+by name in both runs.
+
+**Remaining risk, written down rather than hidden:**
+
+* No subquery, `UNION`, `CASE`, window function, index or `WITH`: a statement
+  with one falls back to the old single-table path, which answers what it always
+  did — usually the wrong rows for such a query.
+* A bare column in a grouped query answers the first row of the group (SQLite's
+  own liberty); a JOIN builds at most 20,000 joined rows and then stops, rather
+  than filling the handheld's memory.
+* The rows are still read whole into memory, and the file is still this
+  runtime's own shape, not a SQLite file; `ORDER BY` compares two numeric-looking
+  cells as numbers, where SQLite compares by storage class (our store is text).
+* `LIKE` folds case for ASCII only, as the store's text is stored as written.
+* No handheld run and no real APK run this round: the second process above is
+  the host loader with the suite's own calls.
+
+## Round thirty-three: the app's own writes land (2026-12-12)
+
+Mission: "improve android...make sure we can run any android app". Round
+two made the app's reads exact; this round reads what the app writes, and the
+same defect was on both sides of the store.
+
+| What the runtime did | What Android does |
+|---|---|
+| a WHERE with `<`, `<=`, `>`, `>=` or `IS NULL` answered "matches" | the row that satisfies the comparison, and no other |
+| `execSQL("INSERT … VALUES (?, ?)", {a, b})` stored `a` in **both** cells | each `?` takes its own argument |
+| `VALUES (…, NULL)` stored the four letters `NULL` | a NULL cell |
+| `VALUES ('a, b', …)` split the value at the comma | one value, comma and all |
+| `INSERT OR REPLACE` was read as `INSERT` and added a duplicate | the row the PRIMARY KEY names is replaced |
+| `INSERT OR IGNORE` was read as `INSERT` and added a duplicate | the row it has is kept, and nothing is added |
+| `UPDATE … SET n = n + 1` stored the text `n + 1` | the row's own value plus one |
+| `rawQuery("SELECT title FROM t WHERE …")` answered every column | one column, named `title` |
+
+The first line is the one that loses work: `DELETE FROM notes WHERE _id < 2`
+removed every row, because the store's matcher returned "matches" for any shape
+it did not read. The same matcher answered a plain `SELECT … WHERE rating > 4`
+with every row.
+
+**One WHERE** (`jnibase.c`, `sqlWhereRow`). The engine's condition evaluator —
+the one round thirty-two wrote — is now the store's only filter. It reads a
+row's `=`/`==`/`<>`/`!=`/`<`/`<=`/`>`/`>=`, `IS [NOT] NULL`, `[NOT] LIKE`,
+`[NOT] IN (…)`, `[NOT] BETWEEN … AND …`, `AND`/`OR`/`NOT` and parentheses, and
+is used by `execSQL`'s DELETE and UPDATE, by `delete()`, by `update()` and by
+the plain single-table read. Each `?` is taken from the position it holds in
+the statement text, so a bind before the WHERE cannot move it. A condition the
+engine cannot read now matches **none**: a write it does not understand does
+nothing, which is the safe way to be wrong, where the old matcher did
+everything.
+
+**INSERT** (`sqlExec`). The branch reads `INSERT [OR REPLACE|OR IGNORE] INTO
+t [(columns)] VALUES (tuple)[, (tuple)]` and every cell as a value through the
+engine (`sqlEvalValue`): a literal keeps its text, a quoted value keeps its
+comma and its quotes' content, `NULL` is a NULL cell, a function runs, and each
+`?` takes the next bound argument. A table's one-column `PRIMARY KEY` is
+remembered (`SqlTable.pk`, set from the column definition or from
+`PRIMARY KEY (col)`), written into the database file as a `K` line, and read
+back, so a second process still knows it. `INSERT OR REPLACE` overwrites the
+row whose key value it repeats; `INSERT OR IGNORE` drops the new row and keeps
+the old one. `OR ABORT`, `OR FAIL` and `OR ROLLBACK` keep plain INSERT's
+behaviour, as this store has always had.
+
+**UPDATE** (`sqlExec`). Each `SET` item is evaluated against the row as it was
+— `n = n + 1`, `title = ?`, `note = NULL`, a function call — and all of them are
+written after every value is read, so two items in one statement do not see
+each other's work. A shape the engine cannot read keeps the text the app wrote,
+which is what the store stored before the engine existed.
+
+**The select list** (`sqlSelectList`). `rawQuery`'s plain path never read the
+select list, so `SELECT title FROM notes` answered every column of the row; an
+app that reads `getColumnIndex("title")` still worked, and one that reads by
+position did not. A plain list of column names (`n`, `t.n`, `n AS total`) is now
+projected; an expression or a `*` leaves every column in place, and the engine
+answers the expression shapes.
+
+**Measured, in two processes.** Section 8e of `tests/smoke/jniservices_test.c`
+builds `journal.db` (`entries(_id INTEGER PRIMARY KEY, title TEXT, n INTEGER,
+note TEXT)`) through the runtime's own calls and compares every answer row for
+row:
+
+| what the app does | what it reads back |
+|---|---|
+| `INSERT INTO entries (title, n) VALUES (?, ?)` with `alpha`, `1` | `1\|alpha\|1` (before: `1\|alpha\|alpha`) |
+| `INSERT OR REPLACE INTO entries (_id, title, n) VALUES (2, 'beta 2', 20)` | two rows; id 2 is `beta 2\|20` (before: three rows) |
+| `INSERT OR IGNORE INTO entries (_id, title, n) VALUES (2, 'ignored', 99)` | the same two rows |
+| `UPDATE entries SET n = n + 1 WHERE _id = ?` with `2` | `21` |
+| `INSERT INTO entries (title, n, note) VALUES ('a, b', 5, NULL)` | `a, b\|<null>` |
+| `UPDATE entries SET title = ?, note = ? WHERE _id >= ?` with `zeta`, `kept`, `3` | each bind in its own column, and only the row the filter names |
+| `DELETE FROM entries WHERE _id < 2` | the other rows stand (before: none) |
+| `delete("entries", "n > ?", {"20"})` | one row removed, the row under the filter still there |
+
+The plain run closes the database; the `--prefs-reload --db-reload` process
+opens `journal.db` with a new helper, reads the rows back, replaces one by the
+key the file kept and deletes one by a greater-than filter. `run-smoke.sh` pins
+11 of those lines by name.
+
+**Remaining risk, written down rather than hidden:**
+
+* A database file written before this round has no `K` line, so its tables
+  have no known key: `INSERT OR REPLACE` behaves as plain INSERT (a duplicate
+  row) until the table is created again. The schema is read from the file, so
+  that file is not rewritten with the key by itself.
+* A plain `INSERT` that repeats a PRIMARY KEY still adds a row instead of
+  raising the exception SQLite raises, and a two-column PRIMARY KEY is not kept.
+* A WHERE that uses a function, a subquery, `CASE` or `UNION` matches no row on
+  this path: a read answers nothing and a write changes nothing, where SQLite
+  would answer the rows. The engine still does not read those shapes.
+* `UPDATE … SET a = b || c` stores the text of a shape the engine does not read
+  (`b || c`), not the joined value.
+* The rows are still read whole into memory and the file is still this
+  runtime's own shape, not a SQLite file.
+* No handheld run and no real APK run this round: the second process above is
+  the host loader with the suite's own calls.
 
 ## Related
 

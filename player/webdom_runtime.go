@@ -263,6 +263,20 @@ func webJSStopRunning() {
 	}
 }
 
+// webJSStopGeneration ends the passes of one page load and leaves newer ones
+// alone. A load calls it when its script pass runs past browserScriptWait
+// (textbrowser.go): the page is already on screen, and a pass still working
+// would only hold the load's result.
+func webJSStopGeneration(gen uint64) {
+	webJSRunning.Lock()
+	defer webJSRunning.Unlock()
+	for s := range webJSRunning.sessions {
+		if s.gen == gen {
+			s.stop("time limit")
+		}
+	}
+}
+
 // stop aborts the pass from any goroutine: the running call is interrupted,
 // network waits end, and the phases that follow see stopping().
 func (s *webJSSession) stop(reason string) {

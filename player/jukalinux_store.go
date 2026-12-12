@@ -131,8 +131,9 @@ type jlxState struct {
 	// the default set and "-" none at all (jlxPins). A string, not a list, so
 	// the state stays comparable.
 	Pins string
-	// Maximize is how a new window opens: "on" maximized, "off" floating,
-	// empty for the device's own default (maximized on a handheld's panel).
+	// Maximize is how a new window opens: "half" on half of the work area,
+	// "on" maximized, "off" floating, empty for the device's own default
+	// (half on a handheld's panel, floating on a PC or a TV).
 	Maximize string
 }
 
@@ -179,7 +180,7 @@ func jlxLoadState(p jlxPaths) (jlxState, error) {
 			st.Pins = value
 		case "maximize":
 			switch value {
-			case "on", "off":
+			case "half", "on", "off":
 				st.Maximize = value
 			}
 		}
@@ -202,7 +203,7 @@ func jlxWriteState(p jlxPaths, st jlxState) error {
 	if pins := strings.TrimSpace(st.Pins); pins != "" && !strings.ContainsAny(pins, "\r\n") {
 		b.WriteString("pins=" + pins + "\n")
 	}
-	if st.Maximize == "on" || st.Maximize == "off" {
+	if st.Maximize == "half" || st.Maximize == "on" || st.Maximize == "off" {
 		b.WriteString("maximize=" + st.Maximize + "\n")
 	}
 	return AtomicWrite(p.State, []byte(b.String()), 0o600)

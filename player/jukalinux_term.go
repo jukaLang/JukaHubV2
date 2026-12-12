@@ -15,8 +15,9 @@ package main
 // With a pad: A on the line opens the keyboard, whose top row has Tab (path
 // completion), the history and the characters a command line is made of; Up
 // from the line walks into the output, where the D-pad scrolls back; History
-// lists the last commands to pick from; Stop is beside the line, in the
-// window's menu (X) and on the keyboard while a command runs.
+// lists the last commands to pick from; Stop is beside the line (under it on
+// a narrow window), in the window's menu (X) and on the keyboard while a
+// command runs.
 
 import (
 	"context"
@@ -73,6 +74,9 @@ type jlxTerm struct {
 	scroll int
 	rows   int
 	job    *jlxTermJob
+	// clearHidden: the bar could not hold the Clear button, so the window
+	// menu offers it instead (jlxWinMenu).
+	clearHidden bool
 }
 
 // jlxOutputPending says some terminal has output no frame has shown; the
@@ -717,17 +721,6 @@ func jlxDrawTerm(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, bo
 
 	const font = "label"
 	lineH := m.lineH[jlxRoleLabel] + jlxS(2)
-	barH := m.btnH + 2*m.pad
-	out := sdl.Rect{X: body.X + m.pad, Y: body.Y + m.gap, W: body.W - 2*m.pad, H: body.H - barH - m.gap}
-	rows := int(out.H / lineH)
-	if rows < 1 {
-		rows = 1
-	}
-	t.rows = rows
-
-	// The line being typed is the window's first control: it is where the
-	// D-pad starts. Its row of buttons is laid out before anything is drawn.
-	bar := sdl.Rect{X: body.X, Y: body.Y + body.H - barH, W: body.W, H: barH}
 	running := t.running()
 	btnW := func(label string) int32 {
 		bw := jlxTextWidth(config, "label", label) + 3*m.pad
@@ -744,8 +737,6 @@ func jlxDrawTerm(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, bo
 		name, label string
 	}
 	buttons := []termButton{{strings.ToLower(primary), primary}, {"hist", "History"}, {"clear", "Clear"}}
-	// On a narrow window the line keeps its room: Clear goes first, then
-	// History. Both are in the window's menu as well.
 	total := func() int32 {
 		sum := int32(0)
 		for _, b := range buttons {
@@ -753,10 +744,40 @@ func jlxDrawTerm(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, bo
 		}
 		return sum
 	}
-	for len(buttons) > 1 && bar.W-2*m.pad-total() < jlxS(200) {
+	// The line and its buttons share one row while the line keeps jlxS(200)
+	// beside them; on a narrower window the buttons take a second row under
+	// it, so every button stays on screen and the line keeps its room.
+	barRows := int32(1)
+	if body.W-2*m.pad-total() < jlxS(200) {
+		barRows = 2
+	}
+	// At the largest text even a row of its own may be too short for all of
+	// them: Clear goes first, then History, and the menu says where Clear went.
+	for len(buttons) > 1 && total()-m.gap > body.W-2*m.pad {
 		buttons = buttons[:len(buttons)-1]
 	}
-	field := sdl.Rect{X: bar.X + m.pad, Y: bar.Y + m.pad, W: bar.W - 2*m.pad - total(), H: m.btnH}
+	t.clearHidden = true
+	for _, b := range buttons {
+		if b.name == "clear" {
+			t.clearHidden = false
+		}
+	}
+	barH := barRows*m.btnH + (barRows+1)*m.pad
+	out := sdl.Rect{X: body.X + m.pad, Y: body.Y + m.gap, W: body.W - 2*m.pad, H: body.H - barH - m.gap}
+	rows := int(out.H / lineH)
+	if rows < 1 {
+		rows = 1
+	}
+	t.rows = rows
+
+	// The line being typed is the window's first control: it is where the
+	// D-pad starts. Its bar is laid out before anything is drawn.
+	bar := sdl.Rect{X: body.X, Y: body.Y + body.H - barH, W: body.W, H: barH}
+	fieldW := bar.W - 2*m.pad
+	if barRows == 1 {
+		fieldW -= total()
+	}
+	field := sdl.Rect{X: bar.X + m.pad, Y: bar.Y + m.pad, W: fieldW, H: m.btnH}
 	fieldID := jlxWinID(w, "in")
 	jlxAddHit(fieldID, field, true, func(*Config) {
 		jlx.focusID = fieldID
@@ -867,10 +888,13 @@ func jlxDrawTerm(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, bo
 		_ = r.FillRect(&sdl.Rect{X: field.X + m.pad + 2 + promptW + jlxTextWidthRaw(config, font, typed), Y: field.Y + field.H/5, W: 2, H: field.H * 3 / 5})
 	}
 
-	bx := field.X + field.W + m.gap
+	bx, buttonY := field.X+field.W+m.gap, field.Y
+	if barRows > 1 {
+		bx, buttonY = bar.X+m.pad, bar.Y+2*m.pad+m.btnH
+	}
 	for _, b := range buttons {
 		bw := btnW(b.label)
-		rect := sdl.Rect{X: bx, Y: field.Y, W: bw, H: field.H}
+		rect := sdl.Rect{X: bx, Y: buttonY, W: bw, H: field.H}
 		switch b.name {
 		case "stop":
 			jlxWinButton(r, config, L, jlxWinID(w, "stop"), rect, "Stop", true, func(*Config) {

@@ -592,11 +592,6 @@ func renderNotifBell(renderer *sdl.Renderer, config *Config, x, y int32) sdl.Rec
 }
 
 const (
-	// notifDropW is the card's width on a narrow canvas; a wide one gives it
-	// three eighths of the screen, up to notifDropMaxW (notifDropWidth).
-	notifDropW    = int32(400)
-	notifDropMaxW = int32(520)
-	notifHeaderH  = int32(40)
 	// notifListPadB is the space under the last row.
 	notifListPadB = int32(12)
 	// notifRowMinH is the shortest row (one line plus its timestamp); taller
@@ -605,9 +600,8 @@ const (
 	notifMaxRows = 8
 	// notifMsgLines is how many lines a row's message may use while it is not
 	// highlighted; the highlighted row shows the whole message, up to as many
-	// lines as the card holds (notifExpandedLines: 18 under the Smart Pro's
-	// bell at the default text size, some 650 characters). Every row used to
-	// stop at two lines, so the end of a long error could not be read anywhere.
+	// lines as the card holds (notifExpandedLines). Every row used to stop at
+	// two lines, so the end of a long error could not be read anywhere.
 	notifMsgLines = 2
 	notifRowPad   = int32(8)
 	// notifBarH is the progress rail drawn inside a live download row.
@@ -621,15 +615,72 @@ type notifRowLayout struct {
 	height int32
 }
 
-// notifDropWidth is the card width: 400 px, or three eighths of a wide canvas
-// (480 on the 1280 one) so a long message takes fewer lines, clamped so it
-// never runs off the panel.
+// notifDropWidth is the card width: half the screen (640 on the 1280 canvas),
+// never more, so a long error takes fewer lines and the footer fits. The card
+// still leaves the 12 px panel margin on a tiny canvas.
 func notifDropWidth() int32 {
-	w := min(max(notifDropW, screenWidth*3/8), notifDropMaxW)
+	w := screenWidth / 2
 	if maxW := screenWidth - 24; w > maxW {
 		w = maxW
 	}
 	return w
+}
+
+// notifHeaderMetricsFor is the dropdown header's height for a line of lineH
+// pixels: the title row (12 px above, the line, 10 px below), a 4 px gap and
+// the filter row. The pill grows with the line, so a 145% label stays inside
+// it and off the title; the rows and footer are measured after this height.
+func notifHeaderMetricsFor(lineH int32) (headH, tabH, tabsY int32) {
+	if lineH < 22 {
+		lineH = 22
+	}
+	tabsY = 12 + lineH + 10 + 4
+	tabH = max(int32(26), lineH+8)
+	return tabsY + tabH, tabH, tabsY
+}
+
+// notifHeaderMetrics is notifHeaderMetricsFor for the centre's font.
+func notifHeaderMetrics(font *ttf.Font) (headH, tabH, tabsY int32) {
+	lineH := int32(22)
+	if font != nil {
+		lineH = int32(font.Height())
+	}
+	return notifHeaderMetricsFor(lineH)
+}
+
+// notifTabsLayout measures the four filter tabs for a card of width cardW.
+// The labels keep their natural widths while they fit; when they do not,
+// every pill takes an equal share of the row and its label is ellipsized, so
+// the last tab is never cut at the card's edge.
+func notifTabsLayout(font *ttf.Font, cardW int32) (labels [4]string, widths [4]int32) {
+	names := [4]string{"All", "Errors", "Updates", "Downloads"}
+	labels = names
+	const gap, padX = int32(6), int32(20)
+	avail := cardW - 32
+	total := int32(0)
+	for i, name := range names {
+		tw, _, _ := measureUIText(font, name)
+		widths[i] = int32(tw) + padX
+		total += widths[i]
+		if i > 0 {
+			total += gap
+		}
+	}
+	if total <= avail {
+		return
+	}
+	share := (avail - gap*3) / 4
+	pad := padX
+	if share < 90 {
+		pad = 12
+	}
+	for i, name := range names {
+		label := ellipsize(font, name, share-pad)
+		tw, _, _ := measureUIText(font, label)
+		labels[i] = label
+		widths[i] = min(int32(tw)+pad, share)
+	}
+	return
 }
 
 // notifMessageWidth is the inner width a message may occupy: the card minus
@@ -642,14 +693,18 @@ func notifMessageWidth(w int32) int32 {
 	return m
 }
 
-// notifRowMessage is the text a row shows: the message plus the fold count when
-// identical events were merged. ASCII on purpose, since the handheld's bundled
-// fonts are not guaranteed to carry U+00D7.
+// notifRowMessage is the text a row shows: the message, translated, plus the
+// fold count when identical events were merged. The count is added after the
+// translation, or the patterns' last literal would no longer end the message
+// ("… already in use  x4" does not match "… already in use"). ASCII on
+// purpose, since the handheld's bundled fonts are not guaranteed to carry
+// U+00D7.
 func notifRowMessage(n notification) string {
+	msg := uiT(n.Message)
 	if n.Repeat > 1 {
-		return fmt.Sprintf("%s  x%d", n.Message, n.Repeat)
+		return fmt.Sprintf("%s  x%d", msg, n.Repeat)
 	}
-	return n.Message
+	return msg
 }
 
 // notifWrapKey identifies one wrapped row. The open centre lays out every row
@@ -686,6 +741,11 @@ func notifWrapLines(font *ttf.Font, text string, maxW int32, maxLines int) []str
 	if font == nil || maxLines <= 0 || maxW <= 0 {
 		return nil
 	}
+	// The text is already in the language it is drawn in (notifRowMessage): a
+	// translated error can be longer than its English original. The finished
+	// lines are marked, so renderText draws them as measured instead of
+	// translating a line a second time, and the marks live in the cache with
+	// the lines (no per-frame copy).
 	key := notifWrapKey{font: font, text: text, maxW: maxW, maxLines: maxLines}
 	notifWrapMu.Lock()
 	lines, ok := notifWrapCur[key]
@@ -699,9 +759,15 @@ func notifWrapLines(font *ttf.Font, text string, maxW int32, maxLines int) []str
 		return lines
 	}
 	lines, _ = wrapWordsMeasured(text, maxW, maxLines, func(s string) int32 {
-		w, _, _ := measureUIText(font, s)
+		// Measure the translated text as written: without the mark, a word that
+		// is also an English key (Spanish "Red") would be translated again and
+		// measured at the wrong width.
+		w, _, _ := measureUIText(font, uiMarkTranslated(s))
 		return int32(w)
 	})
+	for i := range lines {
+		lines[i] = uiMarkTranslated(lines[i])
+	}
 	notifWrapMu.Lock()
 	notifWrapKeepLocked(key, lines)
 	notifWrapMu.Unlock()
@@ -757,9 +823,10 @@ func notifEmptyContentH(config *Config) int32 {
 }
 
 // notifDropMaxH is the tallest the card may be when it hangs from by: down to
-// 12 px above the bottom edge, and never less than a header and one row.
-func notifDropMaxH(by int32) int32 {
-	return max(screenHeight-by-12, notifHeaderH+notifRowMinH+notifListPadB)
+// 12 px above the bottom edge, and never less than a header, one row and the
+// button line.
+func notifDropMaxH(by, headH, footH int32) int32 {
+	return max(screenHeight-by-12, headH+notifRowMinH+notifListPadB+footH)
 }
 
 // notifDropdownLayout sizes the dropdown so it always fits on screen: the
@@ -770,14 +837,14 @@ func notifDropMaxH(by int32) int32 {
 // instead of a guessed row count.
 //
 // footH is the button line under the rows (notifFooterHint), 0 for none.
-func notifDropdownLayout(config *Config, by int32, heights []int32, cursor, scroll int, footH int32) (w, h int32, first, count int) {
+func notifDropdownLayout(config *Config, by, headH int32, heights []int32, cursor, scroll int, footH int32) (w, h int32, first, count int) {
 	w = notifDropWidth()
-	maxH := notifDropMaxH(by)
+	maxH := notifDropMaxH(by, headH, footH)
 	if len(heights) == 0 {
-		return w, min(notifHeaderH+notifEmptyContentH(config), maxH), 0, 0
+		return w, min(headH+notifEmptyContentH(config), maxH), 0, 0
 	}
-	first, count = notifListWindow(heights, maxH-notifHeaderH-notifListPadB-footH, notifMaxRows, cursor, scroll)
-	h = notifHeaderH + notifSumHeights(heights[first:first+count]) + notifListPadB + footH
+	first, count = notifListWindow(heights, maxH-headH-notifListPadB-footH, notifMaxRows, cursor, scroll)
+	h = headH + notifSumHeights(heights[first:first+count]) + notifListPadB + footH
 	return w, h, first, count
 }
 
@@ -894,14 +961,20 @@ func renderNotifDropdown(renderer *sdl.Renderer, config *Config) {
 	notifSyncCursorID()
 	lineH := int32(font.Height())
 	// The first row of each source carries the source's name above its
-	// message, and the card ends in the line of buttons (A, X, Y).
+	// message, and the card ends in the line of buttons (A, X, Y). The hint
+	// wraps to a second line when the translated labels are too wide for the
+	// card (a 145% font on the compact canvas), so no action is cut off.
 	kickerH := lineH + 2
+	headH, tabH, tabsY := notifHeaderMetrics(font)
+	dropW := notifDropWidth()
 	footH := int32(0)
+	var footLines []string
 	if len(history) > 0 {
-		footH = lineH + 10
+		footLines = notifFooterLines(font, notifFooterHint(history, nc.cursor), dropW-32)
+		footH = int32(len(footLines))*lineH + 10
 	}
-	expanded := notifExpandedLines(notifDropMaxH(by)-notifHeaderH-notifListPadB-footH-kickerH, lineH)
-	rowLayouts := notifMeasureRows(font, history, notifMessageWidth(notifDropWidth()), nc.cursor, expanded)
+	expanded := notifExpandedLines(notifDropMaxH(by, headH, footH)-headH-notifListPadB-footH-kickerH, lineH)
+	rowLayouts := notifMeasureRows(font, history, notifMessageWidth(dropW), nc.cursor, expanded)
 	heights := make([]int32, len(rowLayouts))
 	for i, r := range rowLayouts {
 		heights[i] = r.height
@@ -909,7 +982,7 @@ func renderNotifDropdown(renderer *sdl.Renderer, config *Config) {
 			heights[i] += kickerH
 		}
 	}
-	dropW, dropH, first, numRows := notifDropdownLayout(config, by, heights, nc.cursor, nc.scroll, footH)
+	dropW, dropH, first, numRows := notifDropdownLayout(config, by, headH, heights, nc.cursor, nc.scroll, footH)
 	nc.scroll = first
 	bx := nc.bellRect.X
 	if bx+dropW > screenWidth {
@@ -923,7 +996,7 @@ func renderNotifDropdown(renderer *sdl.Renderer, config *Config) {
 	nc.visibleRows = numRows
 	nc.rowFirst = first
 	nc.rowRects = nc.rowRects[:0]
-	headerH := notifHeaderH
+	headerH := headH
 
 	// Entrance keyframes: the scrim fades while the card drops out from under
 	// the bell, so the panel arrives as one layer instead of popping.
@@ -944,34 +1017,37 @@ func renderNotifDropdown(renderer *sdl.Renderer, config *Config) {
 		nc.dropRect = sdl.Rect{X: bx, Y: by, W: dropW, H: dropH}
 		drawOverlayCard(renderer, nc.dropRect)
 
-		// Header: "Notifications" + Clear All.
-		title := "Notifications"
-		renderText(renderer, config, font, title, ColorTextPrimary(), bx+16, by+12)
-
+		// Header: "Notifications" + Clear All. The title is fitted to the room
+		// the button leaves, so the two never draw over each other on a narrow
+		// canvas or at the largest text size.
 		nc.clearRect = sdl.Rect{}
+		titleRight := bx + dropW - 16
 		if len(history) > 0 {
 			clearStr := "Clear All"
 			cw, ch, _ := measureUIText(font, clearStr)
 			clearX := bx + dropW - int32(cw) - 16
 			nc.clearRect = sdl.Rect{X: clearX - 8, Y: by + 6, W: int32(cw) + 16, H: int32(ch) + 12}
+			titleRight = clearX - 12
 			renderText(renderer, config, font, clearStr,
 				sdl.Color{R: 220, G: 100, B: 100, A: 200},
 				clearX, by+12)
 		}
+		title := ellipsize(font, "Notifications", titleRight-(bx+16))
+		renderText(renderer, config, font, title, ColorTextPrimary(), bx+16, by+12)
 
 		// Notification rows: the window notifListWindow picked. Each row is as
 		// tall as its wrapped message needs, the highlighted one showing the
 		// whole message, so its timestamp stays inside the row instead of
 		// overlapping clipped text.
-		// Filter tabs: All / Errors / Updates / Downloads.
-		tabH := int32(26)
-		headerH += tabH
-		tabNames := [4]string{"All", "Errors", "Updates", "Downloads"}
+		// Filter tabs: All / Errors / Updates / Downloads. Their widths are
+		// measured for this card, so the longest label is ellipsized instead
+		// of being cut at the card's edge.
+		tabLabels, tabWidths := notifTabsLayout(font, dropW)
 		tx := bx + 16
-		ty := by + notifHeaderH + 4
-		for i, name := range tabNames {
+		ty := by + tabsY
+		for i, name := range tabLabels {
 			tw, th, _ := measureUIText(font, name)
-			r := sdl.Rect{X: tx, Y: ty, W: int32(tw) + 20, H: tabH}
+			r := sdl.Rect{X: tx, Y: ty, W: tabWidths[i], H: tabH}
 			nc.filterRects[i] = r
 			active := nc.filter == i
 			if active {
@@ -985,7 +1061,8 @@ func renderNotifDropdown(renderer *sdl.Renderer, config *Config) {
 			if active {
 				ink = ColorTextPrimary()
 			}
-			renderText(renderer, config, font, name, ink, r.X+10, r.Y+(r.H-int32(th))/2)
+			renderText(renderer, config, font, name, ink,
+				r.X+(r.W-int32(tw))/2, r.Y+(r.H-int32(th))/2)
 			tx += r.W + 6
 		}
 		listY := by + headerH
@@ -1103,9 +1180,12 @@ func renderNotifDropdown(renderer *sdl.Renderer, config *Config) {
 				"@bell", "No notifications", "You're all caught up.")
 			return
 		}
-		// The buttons, in this frame's vocabulary (keyboard keys without a pad).
-		hint := ellipsize(font, notifFooterHint(history, nc.cursor), dropW-32)
-		renderText(renderer, config, font, hint, WithAlpha(ColorTextTertiary(), 200), bx+16, by+dropH-footH)
+		// The buttons, in this frame's vocabulary (keyboard keys without a pad),
+		// on one line or the two the card was measured for.
+		for i, line := range footLines {
+			renderText(renderer, config, font, line, WithAlpha(ColorTextTertiary(), 200),
+				bx+16, by+dropH-footH+int32(i)*lineH)
+		}
 	})
 }
 
