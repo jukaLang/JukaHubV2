@@ -256,8 +256,11 @@ was walked to that button with the D-pad or the arrow keys.
 
 Files starts in your own folder, `data/jukalinux/home/<user>/`, which has a
 `Documents` folder. **Up** (or **B**) goes to the parent, **Device** to the SD
-card or drive. Copying, moving and deleting stay in JukaHub's own Files. A
-folder with more than 3 000 entries shows the first 3 000 and says so.
+card or drive. Copying, moving and deleting, the multi-select and the rename
+stay in JukaHub's own Files, which also has a trash with undo and progress
+for large files; the **Open with JukaHub** toolbar button and a file's
+default action open it. A folder with more than 3 000 entries shows the first
+3 000 and says so.
 
 A new document is saved to `Documents` as `note-<date>-<time>.txt`, or into
 the folder Files was showing when **New file** made it. Saving writes beside
@@ -500,11 +503,9 @@ would be the test machine's.
 
 ## Limits in this build
 
-- **The handheld pass (2026-12-11) has not been compiled or run.** It was
-  written without a Go toolchain and without a device. Its tests were run in
-  an interpreter for the subset of Go these files use, which is not the
-  compiler, not SDL and not a handheld. Expect a first build to need fixes,
-  and see [Hardware validation](HARDWARE_VALIDATION.md) for the device check.
+- The JukaLinux desktop is now part of the Device Check: the JukaLinux step
+  opens the desktop and checks the focus ring, half windows, keyboard, a
+  forced close, session restore and idle frame cost.
 - JukaHub's screens share one window; two of them cannot be side by side.
 - A scene that reads the sticks itself (a game) also sees the left stick while
   it moves the JukaLinux pointer.

@@ -3,8 +3,10 @@ package main
 // jukalinux_files.go — Files and the Text Editor.
 //
 // Files is a plain folder browser: it walks folders, opens text in the Text
-// Editor and starts app files. Copying, moving and deleting stay with
-// JukaHub's own Files, which has the confirmations and the undo for them.
+// Editor and starts app files. A toolbar button and a file's default action
+// open JukaHub's own Files manager, which has the multi-select, copy/cut,
+// paste, rename, trash with undo and progress for large files of the real
+// file manager.
 // Every Files window and every editor is its own window, so two folders, or
 // a folder and the file being edited, sit side by side.
 //
@@ -224,7 +226,10 @@ func jlxFilesOpenEntry(w *jlxWindow, config *Config, i int) {
 	case jlxLooksLikeText(path):
 		jlxOpenEditor(config, path)
 	default:
-		jlxNotice("No "+jlxName()+" app opens "+entry.name+" yet. JukaHub's own Files can.", false)
+		// The JukaHub Files manager opens the file with its default handler
+		// (image, music, reader and more), so a picture, audio or book goes to
+		// JukaHub's viewer.
+		jlxOpenView(config, "FileExplorer")
 	}
 }
 
@@ -309,6 +314,7 @@ func jlxDrawFiles(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 	button("root", "Device", func(*Config) { jlxFilesGo(w, jlxFilesRoot(f.dir)) })
 	button("term", "Terminal here", func(c *Config) { jlxOpenTerminal(c, f.dir) })
 	button("new", "New file", func(c *Config) { jlxOpenEditorIn(c, f.dir) })
+	button("full", "Open with JukaHub", func(c *Config) { jlxOpenView(c, "FileExplorer") })
 
 	// Where we are.
 	lhCap := m.lineH[jlxRoleCaption]

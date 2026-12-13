@@ -1,6 +1,6 @@
 package main
 
-// Tests for the guided check's headless parts: its eight steps, the timeout
+// Tests for the guided check's headless parts: its nine steps, the timeout
 // fail, B leaving without an answer, the rule that a skipped step is never a
 // pass, the restart-resume record, the saved report, and the redaction of a
 // report that carries a filename, a Wi-Fi name and an address.
@@ -22,11 +22,11 @@ func devCheckTestRun() devCheckRun {
 	return run
 }
 
-func TestDevCheckHasEightSteps(t *testing.T) {
-	if len(devCheckSteps) != 8 {
-		t.Fatalf("the guided check has %d steps, want 8", len(devCheckSteps))
+func TestDevCheckHasNineSteps(t *testing.T) {
+	if len(devCheckSteps) != 9 {
+		t.Fatalf("the guided check has %d steps, want 9", len(devCheckSteps))
 	}
-	want := []string{dcStepScreen, dcStepSpeaker, dcStepButtons, dcStepSleep, dcStepWiFi, dcStepBluetooth, dcStepGame, dcStepUpdate}
+	want := []string{dcStepScreen, dcStepSpeaker, dcStepButtons, dcStepSleep, dcStepWiFi, dcStepBluetooth, dcStepGame, dcStepUpdate, dcStepJlx}
 	for i, id := range want {
 		if devCheckSteps[i].id != id {
 			t.Fatalf("step %d is %q, want %q", i+1, devCheckSteps[i].id, id)

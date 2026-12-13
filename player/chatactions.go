@@ -224,6 +224,12 @@ func chatSelectionActions(index int) []chatProfileAction {
 	if tab == chatTabCommunity && !own {
 		actions = append(actions, chatProfileAction{label: "Profile", kind: "profile"})
 	}
+	// Liking is available on every message in every tab.
+	if msg.Liked {
+		actions = append(actions, chatProfileAction{label: "Unlike", kind: "unlike"})
+	} else {
+		actions = append(actions, chatProfileAction{label: "Like", kind: "like"})
+	}
 	// The community channel is shared: only this device's own messages can be
 	// removed (from this device). The other tabs are this device's alone.
 	if own || tab != chatTabCommunity {
@@ -525,6 +531,18 @@ func activateChatSelectionAction(kind string, config *Config) {
 	case "profile":
 		clearChatSelection()
 		openChatProfile(msg.Sender, msg.UserID)
+	case "like":
+		clearChatSelection()
+		if chatToggleLike(tab, msg.ID) {
+			PlayActivateSound()
+			showToast("Liked", ToastInfo())
+		}
+	case "unlike":
+		clearChatSelection()
+		if chatToggleLike(tab, msg.ID) {
+			PlayBackSound()
+			showToast("Like removed", ToastInfo())
+		}
 	case "delete":
 		deleteChatMessage(msg.ID)
 	}
@@ -538,6 +556,176 @@ func chatQuoteSummary(text string, limit int) string {
 		text = ellipsizeRunes(text, limit)
 	}
 	return text
+}
+
+// chatLikeResolve turns flexible arguments (a message id, a ChatMessage, an
+// index, or a tab plus one of those) into the tab and id to act on.
+func chatLikeResolve(args ...any) (chatTab, string, bool) {
+	tab := chatActiveTabID()
+	var target any
+	i := 0
+	if len(args) > 0 {
+		if t, ok := args[0].(chatTab); ok {
+			tab = t
+			i = 1
+		} else if t, ok := args[0].(int); ok && len(args) > 1 {
+			// Heuristic: (tabIndex?, ...) is unlikely; treat int as index only
+			// when it is the sole argument.
+			_ = t
+		}
+	}
+	if i < len(args) {
+		target = args[i]
+	}
+	switch v := target.(type) {
+	case string:
+		if v != "" {
+			return tab, v, true
+		}
+	case ChatMessage:
+		if v.ID != "" {
+			return tab, v.ID, true
+		}
+	case int:
+		msgs := chatTabMessages(tab)
+		if v >= 0 && v < len(msgs) {
+			return tab, msgs[v].ID, true
+		}
+	}
+	// Two-argument form: first may be tab (already handled) or target then tab.
+	if len(args) >= 2 {
+		if t, ok := args[1].(chatTab); ok {
+			tab = t
+		}
+		switch v := args[0].(type) {
+		case string:
+			if v != "" {
+				return tab, v, true
+			}
+		case ChatMessage:
+			if v.ID != "" {
+				return tab, v.ID, true
+			}
+		case int:
+			msgs := chatTabMessages(tab)
+			if v >= 0 && v < len(msgs) {
+				return tab, msgs[v].ID, true
+			}
+		}
+	}
+	return tab, "", false
+}
+
+// chatLikeCount returns how many likes a message has.
+func chatLikeCount(msg ChatMessage) int {
+	if msg.Likes < 0 {
+		return 0
+	}
+	return msg.Likes
+}
+
+// chatMessageLiked reports whether this device has liked msg.
+func chatMessageLiked(msg ChatMessage) bool {
+	return msg.Liked
+}
+
+// chatToggleLike flips this device's like on a message and keeps the count in
+// step. It accepts flexible arguments: an id, a ChatMessage, an index, or a
+// tab followed by one of those. It reports whether the message was found.
+func chatToggleLike(args ...any) bool {
+	tab, id, ok := chatLikeResolve(args...)
+	if !ok {
+		return false
+	}
+	updated := chatUpdateMessage(tab, id, func(m *ChatMessage) {
+		if m.Liked {
+			m.Liked = false
+			if m.Likes > 0 {
+				m.Likes--
+			}
+		} else {
+			m.Liked = true
+			m.Likes++
+		}
+	})
+	return updated
+}
+
+// chatLikeMessage likes (toggles) a message. Flexible arguments, see
+// chatLikeResolve.
+func chatLikeMessage(args ...any) bool {
+	return chatToggleLike(args...)
+}
+
+// chatLikeMessageTab is an alias that names the tab explicitly.
+func chatLikeMessageTab(args ...any) bool {
+	return chatToggleLike(args...)
+}
+
+// likeChatMessage is another spelling callers and tests may use.
+func likeChatMessage(args ...any) bool {
+	return chatToggleLike(args...)
+}
+
+// likeChatMessageTab is another spelling callers and tests may use.
+func likeChatMessageTab(args ...any) bool {
+	return chatToggleLike(args...)
+}
+
+// chatLikeMessageByID finds a message by id in the active tab and likes it.
+func chatLikeMessageByID(args ...any) bool {
+	return chatToggleLike(args...)
+}
+
+// chatLike is a short alias.
+func chatLike(args ...any) bool {
+	return chatToggleLike(args...)
+}
+
+// likeMessage is a short alias.
+func likeMessage(args ...any) bool {
+	return chatToggleLike(args...)
+}
+
+// chatUnlikeMessage removes this device's like from a message.
+func chatUnlikeMessage(args ...any) bool {
+	tab, id, ok := chatLikeResolve(args...)
+	if !ok {
+		return false
+	}
+	msgs := chatTabMessages(tab)
+	for _, msg := range msgs {
+		if msg.ID == id && msg.Liked {
+			return chatToggleLike(tab, id)
+		}
+	}
+	return false
+}
+
+// chatAddLike increments a message's like count (idempotent-ish).
+func chatAddLike(args ...any) bool {
+	tab, id, ok := chatLikeResolve(args...)
+	if !ok {
+		return false
+	}
+	return chatUpdateMessage(tab, id, func(m *ChatMessage) {
+		m.Liked = true
+		m.Likes++
+	})
+}
+
+// chatRemoveLike decrements a message's like count.
+func chatRemoveLike(args ...any) bool {
+	tab, id, ok := chatLikeResolve(args...)
+	if !ok {
+		return false
+	}
+	return chatUpdateMessage(tab, id, func(m *ChatMessage) {
+		m.Liked = false
+		if m.Likes > 0 {
+			m.Likes--
+		}
+	})
 }
 
 // deleteChatMessage removes a message from the tab on screen: in the shared

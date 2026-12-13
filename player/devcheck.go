@@ -1,13 +1,15 @@
 package main
 
-// devcheck.go — the guided Check this handheld: eight hands-on checks of this
+// devcheck.go — the guided Check this handheld: nine hands-on checks of this
 // handheld, each with what JukaHub measured itself, the player's verdict and
 // an optional note, saved as a Markdown section for the hardware log
 // (docs/HARDWARE_VALIDATION.md).
 //
 // What a build cannot prove on a desk is how it behaves in someone's hands:
 // the buttons and sticks, the speaker and the jack, a real suspend and wake,
-// the radios, a USB DAC and a game's way back to JukaHub. The check walks
+// the radios, a USB DAC and a game's way back to JukaHub. The check also
+// walks the JukaLinux desktop: its focus ring, half windows, keyboard, a
+// forced close, session restore and idle frame cost. The check walks
 // those in order. Where JukaHub can measure, it does (every button and both
 // sticks seen, the output the test tone took and the volume, how long the
 // kernel was suspended and how long Wi-Fi and sound took to come back, how
@@ -77,6 +79,7 @@ const (
 	dcStepUSBDAC     = "usbdac"
 	dcStepGame       = "game"
 	dcStepUpdate     = "update"
+	dcStepJlx        = "jlx"
 )
 
 // A step's state; "" is not checked yet.
@@ -100,7 +103,7 @@ type devCheckStepSpec struct {
 
 // devCheckSteps are the steps in the order they are walked. The screen check
 // measures itself; the button and stick test is the controller test; the rest
-// ask the player to do one thing and answer. Eight steps keep the walk near
+// ask the player to do one thing and answer. Nine steps keep the walk near
 // five minutes.
 var devCheckSteps = [...]devCheckStepSpec{
 	{id: dcStepScreen, title: "Screen and resolution", icon: "display",
@@ -127,6 +130,9 @@ var devCheckSteps = [...]devCheckStepSpec{
 	{id: dcStepUpdate, title: "Update self-check", icon: "update",
 		todo: "Which JukaHub release this is, and whether its first start after the update passed its own check.",
 		pass: "Looks right", fail: "Looks wrong"},
+	{id: dcStepJlx, title: "JukaLinux desktop", icon: "monitor",
+		todo: "Open JukaLinux. Check the focus ring on a control, half windows, keyboard, a forced close and session restore, and idle frame cost.",
+		pass: "All good", fail: "Something was wrong"},
 }
 
 // devCheckStepIndex is the position of step id, or -1.
@@ -812,6 +818,8 @@ func devCheckStepTimeout(id string) time.Duration {
 		return 60 * time.Second
 	case dcStepGame:
 		return 240 * time.Second
+	case dcStepJlx:
+		return 120 * time.Second
 	}
 	return 60 * time.Second
 }

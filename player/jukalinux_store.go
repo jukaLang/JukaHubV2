@@ -138,10 +138,14 @@ type jlxState struct {
 	// "on" maximized, "off" floating, empty for the device's own default
 	// (half on a handheld's panel, floating on a PC or a TV).
 	Maximize string
+	// Droplets adds a water-droplet effect to the desktop background.
+	Droplets bool
+	// SyncWallpaper makes the desktop follow JukaHub's wallpaper.
+	SyncWallpaper bool
 }
 
 func jlxDefaultState() jlxState {
-	return jlxState{Taskbar: "bottom"}
+	return jlxState{Taskbar: "bottom", SyncWallpaper: true}
 }
 
 func jlxLoadState(p jlxPaths) (jlxState, error) {
@@ -188,6 +192,10 @@ func jlxLoadState(p jlxPaths) (jlxState, error) {
 			case "half", "on", "off":
 				st.Maximize = value
 			}
+		case "droplets":
+			st.Droplets = value == "1" || strings.EqualFold(value, "true")
+		case "sync_wallpaper":
+			st.SyncWallpaper = value == "1" || strings.EqualFold(value, "true")
 		}
 	}
 	return st, nil
@@ -211,6 +219,12 @@ func jlxWriteState(p jlxPaths, st jlxState) error {
 	}
 	if st.Maximize == "half" || st.Maximize == "on" || st.Maximize == "off" {
 		b.WriteString("maximize=" + st.Maximize + "\n")
+	}
+	if st.Droplets {
+		b.WriteString("droplets=1\n")
+	}
+	if st.SyncWallpaper {
+		b.WriteString("sync_wallpaper=1\n")
 	}
 	return AtomicWrite(p.State, []byte(b.String()), 0o600)
 }

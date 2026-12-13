@@ -40,6 +40,10 @@ type jlxSetup struct {
 	step int
 	// addUser means this is the "Add another user" flow, not first-run setup.
 	addUser bool
+	// quickStart means this setup is the Quick start variant: the account
+	// email is generated, the sign-in is a 4-digit PIN, and the Name and
+	// Look steps are skipped.
+	quickStart bool
 
 	email       string
 	accountPass string
@@ -110,6 +114,26 @@ func jlxSetupStart(config *Config, addUser bool) {
 	frameMarkDirty()
 }
 
+// jlxSetupQuick starts the Quick start variant from the Welcome step. The
+// account email is generated as you@<mode domain>, the name comes from it,
+// and the sign-in is a 4-digit PIN, so the Name and Look steps are skipped.
+func jlxSetupQuick(config *Config) {
+	if config == nil {
+		return
+	}
+	email := "you@" + jlxEmailDomainForMode()
+	jlx.setup.quickStart = true
+	jlx.setup.email = email
+	jlx.setup.name = jlxEmailName(email)
+	jlx.setup.loginKind = "pin"
+	jlx.setup.step = jlxSetupAccount
+	jlx.setup.field = 0
+	jlx.focusID = "setup:field:email"
+	jlxKeyboardOpen("email")
+	PlayActivateSound()
+	frameMarkDirty()
+}
+
 func jlxSetupBack(config *Config) {
 	if jlx.kb.active {
 		jlxKeyboardClose()
@@ -117,6 +141,9 @@ func jlxSetupBack(config *Config) {
 	}
 	if jlx.setup.step > jlxSetupWelcome {
 		jlx.setup.step--
+		if jlx.setup.step == jlxSetupWelcome {
+			jlx.setup.quickStart = false
+		}
 		jlx.setup.err = ""
 		if jlx.setup.step == jlxSetupAccount {
 			jlx.focusID = "setup:field:email"
@@ -147,12 +174,17 @@ func jlxSetupNext(config *Config) {
 	jlx.setup.err = ""
 	switch jlx.setup.step {
 	case jlxSetupWelcome:
+		jlx.setup.quickStart = false
 		jlx.setup.step = jlxSetupAccount
 		jlx.setup.field = 0
 		jlx.focusID = "setup:field:email"
 		jlxKeyboardOpen("email")
 	case jlxSetupAccount:
 		email := strings.ToLower(strings.TrimSpace(jlx.setup.email))
+		if jlx.setup.quickStart && email != "you@"+jlxEmailDomainForMode() {
+			jlxSetupError("Quick start uses the generated account email.")
+			return
+		}
 		if !jlxEmailOK(email) {
 			jlxSetupError("Use an email ending in @" + jlxEmailDomainDisplayForMode() + ".")
 			return
@@ -166,9 +198,16 @@ func jlxSetupNext(config *Config) {
 			jlx.setup.name = jlxEmailName(email)
 		}
 		jlxKeyboardClose()
-		jlx.setup.step = jlxSetupName
-		jlx.setup.field = 2
-		jlx.focusID = "setup:field:name"
+		if jlx.setup.quickStart {
+			// Quick start skips the Name step: the email names the user.
+			jlx.setup.step = jlxSetupLogin
+			jlx.setup.field = 3
+			jlx.focusID = jlxSetupSecretFocus()
+		} else {
+			jlx.setup.step = jlxSetupName
+			jlx.setup.field = 2
+			jlx.focusID = "setup:field:name"
+		}
 	case jlxSetupName:
 		jlx.setup.name = jlxLimitRunes(strings.TrimSpace(jlx.setup.name), 32)
 		if strings.TrimSpace(jlx.setup.name) == "" {
@@ -185,8 +224,9 @@ func jlxSetupNext(config *Config) {
 			return
 		}
 		jlxKeyboardClose()
-		if jlxFixedSkin() {
+		if jlxFixedSkin() || jlx.setup.quickStart {
 			// Evergreen is a fixed skin: there is no look to pick.
+			// Quick start also skips the Look step.
 			jlxFinishSetup(config)
 		} else {
 			jlx.setup.step = jlxSetupTheme
@@ -204,6 +244,9 @@ func jlxSetupLoginError() string {
 	case "pin":
 		if !jlxValidPIN(jlx.setup.pin) {
 			return "Use a PIN of 4 to 8 digits."
+		}
+		if jlx.setup.quickStart && len(jlx.setup.pin) != 4 {
+			return "Quick start uses a 4-digit PIN."
 		}
 	case "pattern":
 		if !jlxValidPattern(jlx.setup.pattern) {
@@ -525,6 +568,10 @@ func jlxDropLastRune(s string) string {
 }
 
 func jlxSetupSetKind(kind string) {
+	if jlx.setup.quickStart && jlxNormalizeLoginKind(kind) != "pin" {
+		// Quick start signs in with a 4-digit PIN.
+		kind = "pin"
+	}
 	jlx.setup.loginKind = jlxNormalizeLoginKind(kind)
 	jlx.setup.pin = ""
 	jlx.setup.pattern = nil
@@ -1298,7 +1345,19 @@ func jlxDrawSetup(r *sdl.Renderer, config *Config, L jlxPalette) {
 	ry += lhCap + 2*m.pad
 	useY := rail.Y + rail.H - inset - m.btnH
 	stepH := lhBody + m.gap
-	for i, name := range jlxSetupStepNamesForMode() {
+	stepNames := jlxSetupStepNamesForMode()
+	if jlx.setup.quickStart {
+		// Quick start skips the Name step, so its rail row is left out.
+		kept := make([]string, 0, len(stepNames))
+		for i, n := range stepNames {
+			if i == int(jlxSetupName) {
+				continue
+			}
+			kept = append(kept, n)
+		}
+		stepNames = kept
+	}
+	for i, name := range stepNames {
 		top := ry + int32(i)*stepH
 		if top+stepH > useY-m.gap {
 			break
@@ -1401,6 +1460,16 @@ func jlxDrawSetup(r *sdl.Renderer, config *Config, L jlxPalette) {
 			dot := jlxS(10)
 			jlxPanel(r, sdl.Rect{X: cx, Y: cy + (lhBody-dot)/2, W: dot, H: dot}, dot/2, L.accent, sdl.Color{})
 			cy = jlxWrappedText(r, config, "body", b, L.ink, cx+dot+m.pad, cy, cw-dot-m.pad, 2) + jlxS(4)
+		}
+		// The Quick start variant: the account email is generated, the
+		// sign-in is a 4-digit PIN, and the Name and Look steps are
+		// skipped.
+		if cy+m.btnH <= limit {
+			btnW := jlxButtonW(config, "Quick start")
+			if btnW <= cw-2*m.pad {
+				rect := sdl.Rect{X: cx, Y: cy, W: btnW, H: m.btnH}
+				jlxButton(r, config, L, "setup:quick", rect, "Quick start", false, func(c *Config) { jlxSetupQuick(c) })
+			}
 		}
 	case jlxSetupAccount:
 		fieldW := cw

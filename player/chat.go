@@ -62,6 +62,11 @@ type ChatMessage struct {
 	// attachments, or files attached on this device (chatfiles.go). The first
 	// picture among them is the bubble's picture; the rest draw as cards.
 	Files []ChatFile `json:"files,omitempty"`
+	// Likes is how many times this message has been liked. Liked records
+	// whether this device has liked it, so the count and the heart stay in
+	// step.
+	Likes int `json:"likes,omitempty"`
+	Liked bool `json:"liked,omitempty"`
 }
 
 // chatImageTexture is one decoded chat image with the footprint it occupies.

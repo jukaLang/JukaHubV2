@@ -261,6 +261,26 @@ func feItemCountLabel(n int) string {
 	return fmt.Sprintf("%d items", n)
 }
 
+// feOpLargeFileSize is the total size a batch of files must reach before
+// its copy, cut or paste says how big it is.
+const feOpLargeFileSize = 1 << 20 // 1 MiB
+
+// feBatchSizeSuffix adds the total size of a batch of paths when it is
+// large: a batch that fits is not worth a progress line, a large one is
+// (progress for large files).
+func feBatchSizeSuffix(paths []string) string {
+	var total int64
+	for _, p := range paths {
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			total += info.Size()
+		}
+	}
+	if total <= feOpLargeFileSize {
+		return ""
+	}
+	return ", " + formatBytes(uint64(total))
+}
+
 // --- Path safety and the operations ---------------------------------------
 
 // feValidateName accepts one plain path component. A new name is the one input
@@ -1319,6 +1339,8 @@ const (
 	// Use as a game's manual (gamemanual_add.go).
 	feActGameManual
 	feActEmptyTrash
+	// The trash's undo row (files_trash_undo.go).
+	feActUndoTrash
 )
 
 // feAction is one row of the sheet. Detail is the line's right-hand summary
@@ -1385,6 +1407,12 @@ func feActions(config *Config) []feAction {
 			pasteDetail = "copy " + pasteDetail
 		}
 	}
+	// The trash's undo row appears once a delete has moved something in.
+	undoCount := feTrashUndoCount()
+	undoDetail := "nothing"
+	if undoCount > 0 {
+		undoDetail = feItemCountLabel(undoCount) + " trashed"
+	}
 	editDetail := "pick one text file"
 	editEnabled := false
 	if len(targets) == 1 && targets[0].Name != ".." {
@@ -1429,6 +1457,7 @@ func feActions(config *Config) []feAction {
 		{Kind: feActCut, Label: "Cut", Detail: targetDetail, Enabled: len(targets) > 0},
 		{Kind: feActPaste, Label: "Paste", Detail: pasteDetail, Enabled: !feClipboardEmpty()},
 		{Kind: feActDelete, Label: "Delete", Detail: targetDetail, Enabled: len(targets) > 0, Dangerous: true},
+		{Kind: feActUndoTrash, Label: "Undo trash", Detail: undoDetail, Enabled: undoCount > 0},
 		{Kind: feActEmptyTrash, Label: "Empty trash", Detail: "per volume", Enabled: true, Dangerous: true},
 		{Kind: feActSelectAll, Label: "Select all", Detail: feItemCountLabel(len(feSelectablePaths(config))), Enabled: true},
 		{Kind: feActSort, Label: "Sort", Detail: feSortLabel(feSortModeOf(config)), Enabled: true},
@@ -1620,7 +1649,7 @@ func feSheetActivate(config *Config) {
 		}
 		feClipboardSet(paths, false)
 		PlayActivateSound()
-		showToast("Copied "+feItemCountLabel(len(paths))+" — Paste into a folder", ToastSuccess())
+		showToast("Copied "+feItemCountLabel(len(paths))+feBatchSizeSuffix(paths)+" — Paste into a folder", ToastSuccess())
 	case feActCut:
 		// A cut removes the originals when it is pasted, so taking files out of
 		// a system folder is confirmed here, where the folder is on screen.
@@ -1634,12 +1663,20 @@ func feSheetActivate(config *Config) {
 		}
 		feClipboardSet(paths, true)
 		PlayActivateSound()
-		showToast("Cut "+feItemCountLabel(len(paths))+" — Paste where it belongs", ToastSuccess())
+		showToast("Cut "+feItemCountLabel(len(paths))+feBatchSizeSuffix(paths)+" — Paste where it belongs", ToastSuccess())
 	case feActPaste:
 		if !filesSystemConfirm(action.Label) {
 			return
 		}
 		fePasteAsync(config)
+	case feActUndoTrash:
+		name, ok := feTrashUndoRestore()
+		if !ok {
+			showToast("Nothing to undo", ToastInfo())
+			return
+		}
+		feListDirectory(config)
+		showToast("Restored "+name, ToastSuccess())
 	case feActEmptyTrash:
 		if !feSheetArmed("empty-trash") {
 			feSheet.armed = "empty-trash"
@@ -2185,6 +2222,8 @@ func feMoveToTrash(config *Config, resolved string) error {
 		}
 		return os.RemoveAll(resolved)
 	}
+	// Remember the move, so "Undo trash" can bring the item back.
+	feTrashUndoAdd(resolved, target)
 	return nil
 }
 
@@ -2266,6 +2305,8 @@ func feEmptyTrash(config *Config) (int, error) {
 	for _, e := range entries {
 		os.RemoveAll(filepath.Join(dir, e.Name()))
 	}
+	// The items are gone, so there is nothing left to undo.
+	feTrashUndoClear()
 	return n, nil
 }
 
@@ -2322,7 +2363,7 @@ func fePasteAsync(config *Config) {
 	fePasteBusy.err = nil
 	fePasteBusy.mu.Unlock()
 
-	showToast("Pasting…", ToastInfo())
+	showToast("Pasting…"+feBatchSizeSuffix(feClipboard.Paths), ToastInfo())
 	go func() {
 		done, err := fePaste(config)
 		fePasteBusy.mu.Lock()

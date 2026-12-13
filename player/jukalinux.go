@@ -1781,6 +1781,21 @@ func jlxDrawAvatar(r *sdl.Renderer, config *Config, L jlxPalette, rect sdl.Rect,
 // ── Wallpaper and notice ─────────────────────────────────────────────────
 
 func jlxDrawWallpaper(r *sdl.Renderer, config *Config, L jlxPalette) {
+	// Honour a wallpaper chosen in the main app (or via the new Background
+	// row in Settings): draw it instead of the theme gradient.
+	ensureBackgroundTexture(r, config)
+	path := ""
+	if config != nil && jlx.state.SyncWallpaper {
+		path = config.Variables.BackgroundImage
+	}
+	if path != "" && !appWallpaperIsShippedDefault(path) && !gifWallpaperPath(path) && bgTexture != nil {
+		_ = r.Copy(bgTexture, nil, &sdl.Rect{X: 0, Y: 0, W: screenWidth, H: screenHeight})
+		jlxBrandRule(r, sdl.Rect{X: 0, Y: 0, W: screenWidth, H: 2}, L)
+		if jlx.state.Droplets {
+			jlxDrawDroplets(r, L)
+		}
+		return
+	}
 	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	for i := int32(0); i < 24; i++ {
 		f := float64(i) / 23.0
@@ -1819,6 +1834,29 @@ func jlxDrawWallpaper(r *sdl.Renderer, config *Config, L jlxPalette) {
 	// A brand rule the width of the panel at the very top, the same one the
 	// shelf and an active window wear.
 	jlxBrandRule(r, sdl.Rect{X: 0, Y: 0, W: screenWidth, H: 2}, L)
+	if jlx.state.Droplets {
+		jlxDrawDroplets(r, L)
+	}
+}
+
+// jlxDrawDroplets paints a few translucent water droplets on the desktop.
+func jlxDrawDroplets(r *sdl.Renderer, L jlxPalette) {
+	if r == nil {
+		return
+	}
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+	for i := 0; i < 18; i++ {
+		x := int32((i*137 + 41) % int(screenWidth))
+		y := int32((i*211 + 97) % int(screenHeight))
+		rad := jlxS(6 + int32(i%5))
+		c := L.accent
+		c.A = 34
+		jlxPanel(r, sdl.Rect{X: x, Y: y, W: rad, H: rad}, rad/2, c, sdl.Color{})
+		hi := c
+		hi.A = 80
+		jlxSetColor(r, hi)
+		_ = r.FillRect(&sdl.Rect{X: x + rad/3, Y: y + rad/3, W: rad/3, H: rad/3})
+	}
 }
 
 func jlxDrawNotice(r *sdl.Renderer, config *Config, L jlxPalette) {

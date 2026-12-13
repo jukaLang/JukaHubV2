@@ -422,7 +422,7 @@ func TestJukaLinuxUsersRoundTripWithoutPlaintext(t *testing.T) {
 
 func TestJukaLinuxStateRoundTrip(t *testing.T) {
 	p := jlxPathsFor(t.TempDir())
-	st := jlxState{SetupDone: true, Current: "u2", Boot: true, Mode: jlxModeEvergreen, Taskbar: "left", Collapsed: true, SeenStore: true, Pins: "files,scene:Browser", Maximize: "half"}
+	st := jlxState{SetupDone: true, Current: "u2", Boot: true, Mode: jlxModeEvergreen, Taskbar: "left", Collapsed: true, SeenStore: true, Pins: "files,scene:Browser", Maximize: "half", SyncWallpaper: true}
 	if err := jlxWriteState(p, st); err != nil {
 		t.Fatal(err)
 	}

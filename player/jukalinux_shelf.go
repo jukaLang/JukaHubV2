@@ -83,7 +83,14 @@ func jlxBuiltinApps(config *Config) []jlxApp {
 	addScene("Notes", "text", "Notes", "Write on this device")
 	addScene("Music", "music", "MusicPlayer", "Play your music")
 	addScene("Games", "games", "Games", "Your game library")
+	addScene("Alarm", "alarm", "Alarm", "Alarms and timers")
+	addScene("Podcasts", "podcasts", "Podcasts", "Listen to podcasts")
+	addScene("Live TV", "livetv", "LiveTV", "Watch live TV")
+	addScene("Shorts", "youtube", "Shorts", "Short videos")
+	addScene("Tube", "youtube", "Tube", "Videos")
+	addScene("Packages", "packages", "Packages", "Installed packages")
 	apps = append(apps, jlxApp{Name: "JukaHub", Icon: "juka", Internal: "juka", Builtin: true, Description: "JukaHub in a window"})
+	apps = append(apps, jlxApp{Name: "Search", Icon: "search", Internal: "search", Builtin: true, Description: "Search apps, files, chats and games"})
 	return apps
 }
 
@@ -351,6 +358,11 @@ func jlxLaunchApp(config *Config, app jlxApp) {
 		jlxOpenCamera(config)
 	case "juka":
 		jlxOpenView(config, "")
+	case "search":
+		jlxOpenView(config, "")
+		if config != nil {
+			homeSearchBegin(config)
+		}
 	case "library":
 		jlxOpenLibrary(config)
 	}

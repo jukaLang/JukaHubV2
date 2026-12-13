@@ -1,7 +1,7 @@
 package main
 
 // devcheck_ui.go — the Check this handheld page (devcheck.go): one check at a
-// time, what to do, what JukaHub measured, and the answer; all eight checks
+// time, what to do, what JukaHub measured, and the answer; all nine checks
 // below it; the report at the end, reviewed before it can be sent.
 //
 // Reached from Start → Device, Settings → About and Tools → System. It is a
@@ -347,6 +347,10 @@ func devCheckActions(run *devCheckRun, i int) []devCheckButton {
 				label = "No game to play"
 			}
 			out = append(out, devCheckButton{id: "act:game", label: label, primary: true, disabled: off})
+		case dcStepJlx:
+			out = append(out,
+				devCheckButton{id: "act:jlxopen", label: "Open JukaLinux", primary: true},
+				devCheckButton{id: "act:jlxclose", label: "Close JukaLinux"})
 		}
 	}
 	return append(out, devCheckButton{id: "note", label: "Add a note"})
@@ -1014,6 +1018,12 @@ func devCheckActivate(config *Config, id string) {
 	case id == "act:game":
 		PlayActivateSound()
 		devCheckLaunchGame()
+	case id == "act:jlxopen":
+		PlayActivateSound()
+		jlxOpen(config, false)
+	case id == "act:jlxclose":
+		PlayActivateSound()
+		jlxClose(config)
 	case id == "act:continue":
 		PlayActivateSound()
 		devCheckEnterStep(run.Step)
