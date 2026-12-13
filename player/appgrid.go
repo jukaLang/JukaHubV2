@@ -431,6 +431,24 @@ func appTileIconRect(cell sdl.Rect) sdl.Rect {
 	return sdl.Rect{X: cell.X + pad, Y: cell.Y + pad, W: appIconBox, H: appIconBox}
 }
 
+// appFitArtwork fits a launcher picture inside box without stretching it,
+// centred. A wide or tall icon stays in the same square as every other tile.
+func appFitArtwork(box sdl.Rect, tw, th int32) sdl.Rect {
+	w, h := box.W, box.H
+	if tw >= th {
+		h = max32(1, box.W*th/tw)
+	} else {
+		w = max32(1, box.H*tw/th)
+	}
+	if w > box.W {
+		w = box.W
+	}
+	if h > box.H {
+		h = box.H
+	}
+	return sdl.Rect{X: box.X + (box.W-w)/2, Y: box.Y + (box.H-h)/2, W: w, H: h}
+}
+
 // drawAppTileIcon draws the app's own artwork when it has some, and otherwise
 // Home's glass icon badge holding the app's initial.
 func drawAppTileIcon(r *sdl.Renderer, config *Config, cell sdl.Rect, entry FileEntry, name string, focused bool, medium *ttf.Font) {
@@ -440,15 +458,7 @@ func drawAppTileIcon(r *sdl.Renderer, config *Config, cell sdl.Rect, entry FileE
 
 	if tex := appIconTexture(r, appEntryIconPath(entry)); tex != nil {
 		if _, _, tw, th, err := tex.Query(); err == nil && tw > 0 && th > 0 {
-			// Fit inside the box without distorting the artwork; a wide or tall
-			// icon stays centred in the same square as every other tile.
-			dw, dh := box, box
-			if tw >= th {
-				dh = max32(1, box*th/tw)
-			} else {
-				dw = max32(1, box*tw/th)
-			}
-			dst := sdl.Rect{X: x + (box-dw)/2, Y: y + (box-dh)/2, W: dw, H: dh}
+			dst := appFitArtwork(sdl.Rect{X: x, Y: y, W: box, H: box}, tw, th)
 			_ = tex.SetBlendMode(sdl.BLENDMODE_BLEND)
 			_ = r.Copy(tex, nil, &dst)
 			return

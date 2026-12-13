@@ -48,6 +48,34 @@ func jlxOpenLibrary(config *Config) {
 	frameMarkDirty()
 }
 
+// jlxOpenSearch opens All apps with its search ready: the field has the
+// focus, and on a pad the on-screen keyboard is up, so a name can be typed at
+// once. typed, when it is not empty, is what the user already typed.
+func jlxOpenSearch(config *Config, typed string) {
+	jlx.startOpen = false
+	jlxOpenLibrary(config)
+	w := jlxActiveWindow()
+	if w == nil || w.kind != jlxWinLibrary || w.library == nil {
+		return
+	}
+	if typed != "" {
+		// The field takes at most a typed line (jlxLibraryText); a Start
+		// search follows the same rule.
+		if r := []rune(typed); len(r) > 64 {
+			typed = string(r[:64])
+		}
+		w.library.query = typed
+		w.scroll = 0
+	}
+	jlx.focusID = jlxWinID(w, "search")
+	// A real keyboard types into the field; only a pad needs the on-screen
+	// keys, and only the Search entry asks for them.
+	if typed == "" && !hintsUseKeyboard() {
+		jlxKeyboardOpen("win")
+	}
+	frameMarkDirty()
+}
+
 // jlxExternalApps turns JukaHub's launcher entries into JukaLinux apps. It
 // keeps the scanner's order (portable folder, system folders, packages,
 // applets) and then sorts by name; the built-in and installed apps the desktop
@@ -96,7 +124,8 @@ func jlxExternalApps(config *Config) []jlxApp {
 			seen[key] = true
 			out = append(out, jlxApp{
 				Name: name, Exec: e.Path, Path: e.Path, External: true,
-				Icon: jlxGlyphForName(name), Description: uiT("A program on this device"),
+				Icon: jlxGlyphForName(name), Logo: appEntryIconPath(e),
+				Description: uiT("A program on this device"),
 			})
 		}
 	}
@@ -198,6 +227,34 @@ func jlxLibraryRows(w *jlxWindow, config *Config) []jlxApp {
 	return out
 }
 
+// jlxClearSearch empties a library's search and puts the focus back on its
+// field, so the next letter types and the whole list is back.
+func jlxClearSearch(w *jlxWindow) {
+	if w == nil || w.library == nil {
+		return
+	}
+	w.library.query = ""
+	w.scroll = 0
+	jlx.focusID = jlxWinID(w, "search")
+	frameMarkDirty()
+}
+
+// jlxLibraryAppAt is the app a "row:<n>" hit stands for in a library window.
+func jlxLibraryAppAt(w *jlxWindow, config *Config, name string) (jlxApp, bool) {
+	if w == nil || w.library == nil || !strings.HasPrefix(name, "row:") {
+		return jlxApp{}, false
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(name, "row:"))
+	if err != nil {
+		return jlxApp{}, false
+	}
+	apps := jlxLibraryRows(w, config)
+	if n < 0 || n >= len(apps) {
+		return jlxApp{}, false
+	}
+	return apps[n], true
+}
+
 func jlxDrawLibrary(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, body sdl.Rect) {
 	m := jlxM()
 	if w.library == nil {
@@ -240,17 +297,14 @@ func jlxDrawLibrary(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow,
 		clear := sdl.Rect{X: field.X + field.W - m.pad - icon, Y: field.Y + (field.H-icon)/2, W: icon, H: icon}
 		iconDraw(r, "close", clear, L.muted)
 		jlxAddHit(jlxWinID(w, "search:clear"), sdl.Rect{X: clear.X - m.gap/2, Y: field.Y, W: clear.W + m.gap, H: field.H}, true, func(*Config) {
-			w.library.query = ""
-			w.scroll = 0
-			jlx.focusID = searchID
-			frameMarkDirty()
+			jlxClearSearch(w)
 		})
 	}
 	if refreshW > 0 {
 		btn := sdl.Rect{X: field.X + field.W + m.gap, Y: field.Y, W: refreshW, H: m.btnH}
 		jlxWinButton(r, config, L, jlxWinID(w, "refresh"), btn, "Refresh", false, func(c *Config) {
 			jlxRefreshApps(c)
-			jlxNotice(fmt.Sprintf("%d app(s) found", len(jlxAllApps(c))), false)
+			jlxNotice(pluralizeCount(len(jlxAllApps(c)), "app", "apps")+" found", false)
 		})
 	}
 
@@ -270,6 +324,21 @@ func jlxDrawLibrary(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow,
 		iconDraw(r, "search", sdl.Rect{X: body.X + body.W/2 - big/2, Y: list.Y + m.pad + m.lineH[jlxRoleBody] + m.gap, W: big, H: big}, L.border)
 		note := uiT("Try another word, or clear the search.")
 		jlxCenterText(r, config, "caption", jlxTruncate(config, "caption", note, body.W-2*m.pad), L.muted, body.X+body.W/2, list.Y+m.pad+m.lineH[jlxRoleBody]+m.gap+big+m.gap)
+		// A pad should not have to reach the field, then the keyboard's delete
+		// key, to get its list back: one button clears the search.
+		if strings.TrimSpace(w.library.query) != "" {
+			label := "Clear the search"
+			btnW := jlxWinButtonW(config, label)
+			if btnW > body.W-2*m.pad {
+				btnW = body.W - 2*m.pad
+			}
+			by := list.Y + m.pad + m.lineH[jlxRoleBody] + m.gap + big + m.gap + m.lineH[jlxRoleCaption] + m.gap
+			if by+m.btnH <= list.Y+list.H {
+				jlxWinButton(r, config, L, jlxWinID(w, "search:none"), sdl.Rect{X: body.X + (body.W-btnW)/2, Y: by, W: btnW, H: m.btnH}, label, true, func(*Config) {
+					jlxClearSearch(w)
+				})
+			}
+		}
 		return
 	}
 
@@ -286,7 +355,7 @@ func jlxDrawLibrary(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow,
 			fill, border = jlxMix(L.raised, L.accent, 0.08), L.accent
 		}
 		jlxPanel(r, rect, m.radius, fill, border)
-		iconDraw(r, jlxAppIcon(app), sdl.Rect{X: rect.X + m.pad, Y: rect.Y + (rect.H-iconSize)/2, W: iconSize, H: iconSize}, L.ink)
+		jlxDrawAppIcon(r, app, sdl.Rect{X: rect.X + m.pad, Y: rect.Y + (rect.H-iconSize)/2, W: iconSize, H: iconSize}, jlxIconInk(L))
 
 		source, sourceInk := jlxAppSource(app), L.muted
 		if running, _ := jlxAppState(config, app); running {
@@ -309,7 +378,7 @@ func jlxDrawLibrary(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow,
 		}
 		jlxTextRaw(r, config, "caption", jlxTruncateRaw(config, "caption", detail, textRoom), L.muted, textX, ty+lhBody)
 		jlxAddHit(id, rect, true, func(c *Config) {
-			jlxLaunchApp(c, app)
+			jlxOpenApp(c, app)
 		})
 	}
 	jlxScrollMark(r, L, list, first, last-first, len(apps))
@@ -370,7 +439,9 @@ func jlxLibraryEnter(w *jlxWindow, config *Config) {
 		return
 	}
 	if apps := jlxLibraryRows(w, config); len(apps) > 0 {
-		jlxLaunchApp(config, apps[0])
+		// The list says Open, and Enter takes the same road a row press does:
+		// a running app comes forward instead of leaving a second window.
+		jlxOpenApp(config, apps[0])
 	}
 }
 
@@ -385,7 +456,7 @@ func jlxLaunchExternal(config *Config, app jlxApp) {
 	}
 	clean, err := cleanUserPath(path)
 	if err != nil || !isLaunchableAppPath(clean) || !appLaunchPathRE.MatchString(clean) {
-		jlxNotice("That app is outside the folders JukaLinux may start programs from.", true)
+		jlxNotice("That app is outside the folders "+jlxName()+" may start programs from.", true)
 		return
 	}
 	info, err := os.Stat(clean)
@@ -401,7 +472,7 @@ func jlxLaunchExternal(config *Config, app jlxApp) {
 	case runtime.GOOS == "windows" && (ext == ".bat" || ext == ".cmd"):
 		cmd, err = winBatchCommand(clean)
 		if err != nil {
-			jlxNotice("JukaLinux cannot start "+filepath.Base(clean)+": "+err.Error(), true)
+			jlxNotice(jlxName()+" cannot start "+filepath.Base(clean)+": "+err.Error(), true)
 			return
 		}
 	case ext == ".sh":
@@ -409,7 +480,7 @@ func jlxLaunchExternal(config *Config, app jlxApp) {
 	case ext == ".exe":
 		cmd = jlxExecCommand(clean)
 	default:
-		jlxNotice("JukaLinux cannot start "+filepath.Base(clean)+" yet.", true)
+		jlxNotice(jlxName()+" cannot start "+filepath.Base(clean)+" yet.", true)
 		return
 	}
 	if cmd == nil {

@@ -1,0 +1,161 @@
+package main
+
+// audiohotplug.go — following the system's default output on Windows.
+//
+// SDL opens the default WASAPI endpoint when an output opens, and keeps it:
+// moving the system's default output does not move a device that is already
+// open. So when Bluetooth headphones connected, Windows sent every other app's
+// sound to them while JukaHub's video, music and interface sounds stayed on the
+// speakers. The handheld (audioroute.go) routes a BlueALSA headset itself; on
+// Windows the default output is the system's to choose, so JukaHub now listens
+// for SDL's playback-device changes, waits for the new endpoints to settle and
+// reopens every open output on the new default.
+//
+// The virtual device ids audioroute.go hands out never change: callers keep
+// queueing to the same id, and the output behind it is the fresh device. A
+// device that will not open is left on its old endpoint and tried again at the
+// next change. The event handler runs on the main loop and only starts a short
+// settle timer; the reopen runs on its own goroutine, serialised against a
+// game's handoff by outRouteMu. Other systems are untouched: PulseAudio and
+// PipeWire move their clients' streams themselves.
+
+import (
+	"runtime"
+	"sync"
+	"time"
+
+	"github.com/veandco/go-sdl2/sdl"
+)
+
+// audioHotplugSettle lets a headset's several endpoints (A2DP, hands-free, the
+// LE audio pair) finish arriving before the outputs are moved: the first event
+// of a connect would otherwise reopen them on an endpoint that is about to be
+// replaced.
+const audioHotplugSettle = 700 * time.Millisecond
+
+// audioHotplugRelevant reports whether an SDL event is a playback device that
+// came or went on a system whose default output JukaHub must follow.
+func audioHotplugRelevant(goos string, ev *sdl.AudioDeviceEvent) bool {
+	if goos != "windows" || ev == nil || ev.IsCapture != 0 {
+		return false
+	}
+	return ev.Type == sdl.AUDIODEVICEADDED || ev.Type == sdl.AUDIODEVICEREMOVED
+}
+
+// audioHotplugEvent is the main loop's event case for SDL's audio hotplug.
+func audioHotplugEvent(ev *sdl.AudioDeviceEvent) {
+	if !audioHotplugRelevant(runtime.GOOS, ev) {
+		return
+	}
+	audioHotplugFollowSoon()
+}
+
+// audioHotplugFollow is the settle timer's generation: a later event replaces
+// the pending move, so one connect produces one reopen.
+var audioHotplugFollow struct {
+	mu  sync.Mutex
+	gen uint64
+}
+
+func audioHotplugFollowSoon() {
+	audioHotplugFollow.mu.Lock()
+	audioHotplugFollow.gen++
+	gen := audioHotplugFollow.gen
+	audioHotplugFollow.mu.Unlock()
+	go func() {
+		time.Sleep(audioHotplugSettle)
+		audioHotplugFollow.mu.Lock()
+		latest := audioHotplugFollow.gen
+		audioHotplugFollow.mu.Unlock()
+		if latest != gen {
+			return
+		}
+		audioFollowSystemDefault()
+	}()
+}
+
+// audioFollowSystemDefault reopens every open output on the system's default
+// playback device. A new device opens before its old one closes, so a caller
+// queueing during the move still has a device to write to; the few frames the
+// old device had left are lost, which is shorter than the gap of closing
+// first. The caller holds outRouteMu: a game's handoff and this must not cross.
+func audioFollowSystemDefault() {
+	outRouteMu.Lock()
+	defer outRouteMu.Unlock()
+
+	type move struct {
+		id   sdl.AudioDeviceID
+		d    *outDev
+		old  sdl.AudioDeviceID
+		spec sdl.AudioSpec
+	}
+	outAudio.mu.Lock()
+	if outAudio.suspended || outAudio.exclusive || outAudio.mixDev != 0 {
+		outAudio.mu.Unlock()
+		return
+	}
+	moves := make([]move, 0, len(outAudio.devs))
+	for id, d := range outAudio.devs {
+		if d.real == 0 {
+			continue
+		}
+		moves = append(moves, move{
+			id:  id,
+			d:   d,
+			old: d.real,
+			spec: sdl.AudioSpec{
+				Freq:     d.freq,
+				Format:   d.format,
+				Channels: uint8(d.channels),
+				Samples:  d.samples,
+			},
+		})
+	}
+	outAudio.mu.Unlock()
+	if len(moves) == 0 {
+		return
+	}
+
+	moved := 0
+	var firstErr error
+	for _, m := range moves {
+		var got sdl.AudioSpec
+		// A headset may not take the speaker's rate; SDL resamples to one it
+		// does. The channels stay as the caller made them, because the queue
+		// framing is in them.
+		id, err := outOpenReal(&m.spec, &got, sdl.AUDIO_ALLOW_FREQUENCY_CHANGE, "")
+		if err != nil || id == 0 {
+			// The old endpoint still plays; the next change tries again.
+			if err != nil && firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		outAudio.mu.Lock()
+		still := outAudio.devs[m.id] == m.d && m.d.real == m.old
+		if still {
+			m.d.real = id
+			if got.Freq > 0 {
+				m.d.freq = got.Freq
+			}
+			m.d.dead = false
+			// The current pause state, not the one read before the open: a
+			// pause or resume may have happened meanwhile, and it paused the
+			// old device.
+			sdl.PauseAudioDevice(id, m.d.paused)
+		}
+		outAudio.mu.Unlock()
+		if !still {
+			sdl.CloseAudioDevice(id)
+			continue
+		}
+		sdl.CloseAudioDevice(m.old)
+		moved++
+	}
+	if firstErr != nil {
+		logWarn("audio", "system output change: the new default would not open: %v", firstErr)
+	}
+	if moved > 0 {
+		logInfo("audio", "system output changed; moved %d JukaHub outputs to the new default", moved)
+	}
+}

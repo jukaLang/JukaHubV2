@@ -66,10 +66,14 @@ func jlxBuiltinApps(config *Config) []jlxApp {
 		{Name: "Calculator", Icon: "calculator", Internal: "calc", Builtin: true, Description: "Quick sums"},
 		{Name: "Tasks", Icon: "cpu", Internal: "tasks", Builtin: true, Description: "What is open and running"},
 		{Name: "Store", Icon: "store", Internal: "store", Builtin: true, Description: "Install local apps"},
-		{Name: "Settings", Icon: "settings", Internal: "settings", Builtin: true, Description: "JukaLinux settings"},
-		{Name: "Themes", Icon: "palette", Internal: "themes", Builtin: true, Description: "Pick the look of the desktop"},
-		{Name: "Camera", Icon: "camera", Internal: "camera", Builtin: true, Description: "Camera devices"},
+		{Name: "Settings", Icon: "settings", Internal: "settings", Builtin: true, Description: "Desktop settings"},
 	}
+	// Evergreen is a fixed green skin: a theme picker there could only
+	// promise a look the mode does not keep, so it is left out.
+	if !jlxFixedSkin() {
+		apps = append(apps, jlxApp{Name: "Themes", Icon: "palette", Internal: "themes", Builtin: true, Description: "Pick the look of the desktop"})
+	}
+	apps = append(apps, jlxApp{Name: "Camera", Icon: "camera", Internal: "camera", Builtin: true, Description: "Camera devices"})
 	addScene := func(name, icon, scene, desc string) {
 		if config != nil && sceneIndexExact(config, scene) >= 0 {
 			apps = append(apps, jlxApp{Name: name, Icon: icon, Scene: scene, Builtin: true, Description: desc})
@@ -262,6 +266,27 @@ func jlxShelfActivate(config *Config, it jlxShelfItem) {
 	default:
 		jlxWinActivate(wins[len(wins)-1].id)
 	}
+}
+
+// jlxOpenApp is what a list's "Open" does: a running app's window comes
+// forward, and only an app with nothing open starts. A list must not leave a
+// second copy of a window the user already has.
+func jlxOpenApp(config *Config, app jlxApp) {
+	if running, _ := jlxAppState(config, app); running {
+		if jlxAppInView(app) {
+			if v := jlxViewWindow(); v != nil {
+				jlxWinActivate(v.id)
+				return
+			}
+		} else if wins := jlxWinsOfApp(jlxAppKey(app)); len(wins) > 0 {
+			jlxWinActivate(wins[len(wins)-1].id)
+			return
+		}
+		// A program running on its own has no window to show.
+		jlxOpenTasks(config)
+		return
+	}
+	jlxLaunchApp(config, app)
 }
 
 // jlxAppMenu is the menu of an app's icon, on the shelf or on the desktop.
@@ -672,7 +697,7 @@ func jlxDesktopArea() sdl.Rect {
 func jlxDrawCollapsedShelf(r *sdl.Renderer, config *Config, L jlxPalette) {
 	m := jlxM()
 	strip6, thick, side := jlxCollapsedSize()
-	long := jlxTextWidth(config, "caption", "JukaLinux") + 4*m.pad
+	long := jlxTextWidth(config, "caption", jlxName()) + 4*m.pad
 	var strip, handle sdl.Rect
 	horizontal := true
 	switch jlx.state.Taskbar {
@@ -698,7 +723,7 @@ func jlxDrawCollapsedShelf(r *sdl.Renderer, config *Config, L jlxPalette) {
 	}
 	jlxPanel(r, handle, jlxS(9), L.raised, border)
 	if horizontal {
-		jlxCenterText(r, config, "caption", "JukaLinux", L.muted, handle.X+handle.W/2, jlxMidY(handle.Y, handle.H, "caption"))
+		jlxCenterText(r, config, "caption", jlxName(), L.muted, handle.X+handle.W/2, jlxMidY(handle.Y, handle.H, "caption"))
 	}
 	jlxAddHit("tb:handle", handle, true, func(*Config) {
 		jlx.state.Collapsed = false
@@ -778,7 +803,7 @@ func jlxDrawShelfItem(r *sdl.Renderer, L jlxPalette, it jlxShelfItem, id string,
 	}
 	jlxPanel(r, rect, rect.W/4, fill, border)
 	pad := rect.W / 4
-	iconDraw(r, jlxAppIcon(it.app), sdl.Rect{X: rect.X + pad, Y: rect.Y + pad, W: rect.W - 2*pad, H: rect.H - 2*pad}, L.ink)
+	jlxDrawAppIcon(r, it.app, sdl.Rect{X: rect.X + pad, Y: rect.Y + pad, W: rect.W - 2*pad, H: rect.H - 2*pad}, jlxIconInk(L))
 	if it.running {
 		// The mark of an open app; longer under the one in front.
 		n := rect.W / 4
@@ -863,7 +888,7 @@ func jlxDrawDesktopApp(r *sdl.Renderer, config *Config, L jlxPalette, app jlxApp
 	}
 	jlxPanel(r, tile, m.tile/4, jlxMix(L.raised, L.accent, 0.07), border)
 	inset := m.tile / 4
-	iconDraw(r, jlxAppIcon(app), sdl.Rect{X: tile.X + inset, Y: tile.Y + inset, W: m.tile - 2*inset, H: m.tile - 2*inset}, L.ink)
+	jlxDrawAppIcon(r, app, sdl.Rect{X: tile.X + inset, Y: tile.Y + inset, W: m.tile - 2*inset, H: m.tile - 2*inset}, jlxIconInk(L))
 	label := jlxTruncate(config, "label", app.Name, rect.W)
 	jlxCenterText(r, config, "label", label, L.ink, rect.X+rect.W/2, tile.Y+m.tile+jlxS(6))
 	jlxAddHit(id, rect, true, func(c *Config) {

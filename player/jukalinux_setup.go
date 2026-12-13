@@ -27,6 +27,15 @@ const (
 
 var jlxSetupStepNames = []string{"Welcome", "Account", "Your name", "Sign-in", "Look"}
 
+// jlxSetupStepNamesForMode leaves the Look step out in Evergreen, whose green
+// skin is the mode, not a choice.
+func jlxSetupStepNamesForMode() []string {
+	if jlxFixedSkin() {
+		return jlxSetupStepNames[:jlxSetupTheme]
+	}
+	return jlxSetupStepNames
+}
+
 type jlxSetup struct {
 	step int
 	// addUser means this is the "Add another user" flow, not first-run setup.
@@ -79,7 +88,7 @@ func jlxSetupStart(config *Config, addUser bool) {
 	jlx.drag = jlxDrag{}
 	jlx.kb.active = false
 
-	theme := "dark"
+	theme := jlxModeTheme()
 	if addUser {
 		theme = jlxThemeName()
 	}
@@ -145,7 +154,7 @@ func jlxSetupNext(config *Config) {
 	case jlxSetupAccount:
 		email := strings.ToLower(strings.TrimSpace(jlx.setup.email))
 		if !jlxEmailOK(email) {
-			jlxSetupError("Use an email ending in @" + jlxEmailDomainDisplay + ".")
+			jlxSetupError("Use an email ending in @" + jlxEmailDomainDisplayForMode() + ".")
 			return
 		}
 		if len([]rune(jlx.setup.accountPass)) < 8 {
@@ -176,8 +185,13 @@ func jlxSetupNext(config *Config) {
 			return
 		}
 		jlxKeyboardClose()
-		jlx.setup.step = jlxSetupTheme
-		jlx.focusID = "setup:next"
+		if jlxFixedSkin() {
+			// Evergreen is a fixed skin: there is no look to pick.
+			jlxFinishSetup(config)
+		} else {
+			jlx.setup.step = jlxSetupTheme
+			jlx.focusID = "setup:next"
+		}
 	case jlxSetupTheme:
 		jlxFinishSetup(config)
 	}
@@ -249,6 +263,12 @@ func jlxFinishSetup(config *Config) {
 		jlxSetupError("Could not make the login secure: " + err.Error())
 		return
 	}
+	userTheme := jlxNormalizeTheme(jlx.setup.theme)
+	if jlxFixedSkin() {
+		// Evergreen keeps its own green. The account keeps a normal theme for
+		// when the same user opens JukaLinux.
+		userTheme = "dark"
+	}
 	user := jlxUser{
 		ID:          fmt.Sprintf("u%d", len(jlx.users)+1),
 		Name:        jlxLimitRunes(strings.TrimSpace(jlx.setup.name), 32),
@@ -259,7 +279,7 @@ func jlxFinishSetup(config *Config) {
 		LoginKind:   kind,
 		LoginSalt:   loginSalt,
 		LoginIter:   jlxHashIterations,
-		Theme:       jlxNormalizeTheme(jlx.setup.theme),
+		Theme:       userTheme,
 		Created:     jlxNowSeconds(),
 	}
 	if kind != "none" {
@@ -277,7 +297,7 @@ func jlxFinishSetup(config *Config) {
 		return
 	}
 	if err := jlxWriteState(jlx.paths, jlx.state); err != nil {
-		jlxSetupError("Could not save JukaLinux state: " + err.Error())
+		jlxSetupError("Could not save " + jlxName() + " state: " + err.Error())
 		return
 	}
 	// The new shell's pointer is Blossom, as requested. This is a normal
@@ -285,7 +305,7 @@ func jlxFinishSetup(config *Config) {
 	jlxSetBlossomCursor(config)
 	PlaySuccessSound()
 	jlxDesktopStart(config)
-	jlxNotice("Welcome to JukaLinux, "+user.Name+".", false)
+	jlxNotice("Welcome to "+jlxName()+", "+user.Name+".", false)
 }
 
 // ── Setup text and pad ───────────────────────────────────────────────────
@@ -860,7 +880,7 @@ func jlxLoginUseJuka(config *Config) {
 	jlx.state.Boot = false
 	jlxSaveState()
 	jlxClose(config)
-	showToast("JukaLinux auto-start is off; it is still in Start → Tools → JukaLinux", sdl.Color{R: 85, G: 214, B: 255, A: 255})
+	showToast(jlxName()+" auto-start is off; it is still in Start → Tools → "+jlxName(), sdl.Color{R: 85, G: 214, B: 255, A: 255})
 }
 
 func jlxLoginFocusIndex(id string) (int, bool) {
@@ -1272,13 +1292,13 @@ func jlxDrawSetup(r *sdl.Renderer, config *Config, L jlxPalette) {
 	jlxBrandMark(r, mark, L)
 	ry += mark.H + m.gap
 	pale := L.muted
-	jlxText(r, config, "title", jlxTruncate(config, "title", "JukaLinux", rw), L.ink, rx, ry)
+	jlxText(r, config, "title", jlxTruncate(config, "title", jlxName(), rw), L.ink, rx, ry)
 	ry += lhTitle
 	jlxText(r, config, "caption", jlxTruncate(config, "caption", "A JukaHub shell", rw), pale, rx, ry)
 	ry += lhCap + 2*m.pad
 	useY := rail.Y + rail.H - inset - m.btnH
 	stepH := lhBody + m.gap
-	for i, name := range jlxSetupStepNames {
+	for i, name := range jlxSetupStepNamesForMode() {
 		top := ry + int32(i)*stepH
 		if top+stepH > useY-m.gap {
 			break
@@ -1351,7 +1371,7 @@ func jlxDrawSetup(r *sdl.Renderer, config *Config, L jlxPalette) {
 	title, sub := "", ""
 	switch jlx.setup.step {
 	case jlxSetupWelcome:
-		title, sub = "Welcome to JukaLinux", "Set up this device in a few steps."
+		title, sub = "Welcome to "+jlxName(), "Set up this device in a few steps."
 	case jlxSetupAccount:
 		title, sub = "Create your account", "The device account, not the login secret."
 	case jlxSetupName:
@@ -1359,7 +1379,7 @@ func jlxDrawSetup(r *sdl.Renderer, config *Config, L jlxPalette) {
 	case jlxSetupLogin:
 		title, sub = "How will you sign in?", "This is the login secret, separate from the account password."
 	case jlxSetupTheme:
-		title, sub = "Choose a look", "Six themes, one brand. Dark is the default."
+		title, sub = "Choose a look", fmt.Sprintf("%d themes, one brand. %s is the default.", len(jlxThemeOrder), jlxThemeLabel(jlxModeTheme()))
 	}
 	cy := top
 	jlxText(r, config, "title", jlxTruncate(config, "title", title, cw), L.ink, cx, cy)
@@ -1368,9 +1388,12 @@ func jlxDrawSetup(r *sdl.Renderer, config *Config, L jlxPalette) {
 
 	switch jlx.setup.step {
 	case jlxSetupWelcome:
-		body := "Give JukaLinux its own account, choose how you sign in, and land on a desktop built for the pad as much as the mouse."
+		body := "Give " + jlxName() + " its own account, choose how you sign in, and land on a desktop built for the pad as much as the mouse."
 		cy = jlxWrappedText(r, config, "body", body, L.muted, cx, cy, cw, 4) + m.pad
-		bullets := []string{"A separate account email and password", "A PIN, pattern, button combo, password or no login", "Dark, light and four more looks, changeable any time"}
+		bullets := []string{"A separate account email and password", "A PIN, pattern, button combo, password or no login"}
+		if !jlxFixedSkin() {
+			bullets = append(bullets, fmt.Sprintf("%d looks, changeable any time", len(jlxThemeOrder)))
+		}
 		for _, b := range bullets {
 			if cy+lhBody > limit {
 				break
@@ -1387,7 +1410,7 @@ func jlxDrawSetup(r *sdl.Renderer, config *Config, L jlxPalette) {
 		cy = jlxTextField(r, config, L, "setup:field:email", "Email", jlx.setup.email, false, cx, cy, fieldW, "email") + m.pad
 		cy = jlxTextField(r, config, L, "setup:field:pass", "Account password", jlx.setup.accountPass, true, cx, cy, fieldW, "accountPass") + m.pad
 		if cy+lhBody <= limit {
-			cy = jlxWrappedText(r, config, "body", "Use an address ending in @"+jlxEmailDomainDisplay+".", L.muted, cx, cy, cw, 2)
+			cy = jlxWrappedText(r, config, "body", "Use an address ending in @"+jlxEmailDomainDisplayForMode()+".", L.muted, cx, cy, cw, 2)
 		}
 		if cy+lhBody <= limit {
 			jlxWrappedText(r, config, "body", hintSentence("Press %s on a field to open the keyboard.", "A", "Open"), L.muted, cx, cy, cw, 2)

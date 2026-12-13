@@ -683,22 +683,41 @@ func jlxWinDragTo(x, y int32) {
 
 // jlxResizeRect is a normal window's rect with one edge or corner pulled to
 // (x, y). The opposite edge stays put; the moving edge stops at the app's
-// smallest size and at the work area. A corner pulls both of its edges.
+// smallest size and at the work area. A corner pulls both of its edges. An
+// edge let go near the middle of the work area takes that middle exactly, so
+// two windows can meet there instead of leaving a thin gap.
 func jlxResizeRect(rect sdl.Rect, x, y, ex, ey, minW, minH int32, area sdl.Rect) sdl.Rect {
+	const snap = 6
 	r := rect
+	midX := area.X + area.W/2
+	midY := area.Y + area.H/2
 	if ex < 0 {
 		right := rect.X + rect.W
 		r.X = jlxClamp(x, area.X, right-minW)
+		if right-minW >= midX && jlxAbsInt(int(r.X-midX)) <= snap {
+			r.X = midX
+		}
 		r.W = right - r.X
 	} else if ex > 0 {
-		r.W = jlxClamp(x, rect.X+minW, area.X+area.W) - rect.X
+		right := jlxClamp(x, rect.X+minW, area.X+area.W)
+		if rect.X+minW <= midX && jlxAbsInt(int(right-midX)) <= snap {
+			right = midX
+		}
+		r.W = right - rect.X
 	}
 	if ey < 0 {
 		bottom := rect.Y + rect.H
 		r.Y = jlxClamp(y, area.Y, bottom-minH)
+		if bottom-minH >= midY && jlxAbsInt(int(r.Y-midY)) <= snap {
+			r.Y = midY
+		}
 		r.H = bottom - r.Y
 	} else if ey > 0 {
-		r.H = jlxClamp(y, rect.Y+minH, area.Y+area.H) - rect.Y
+		bottom := jlxClamp(y, rect.Y+minH, area.Y+area.H)
+		if rect.Y+minH <= midY && jlxAbsInt(int(bottom-midY)) <= snap {
+			bottom = midY
+		}
+		r.H = bottom - rect.Y
 	}
 	return r
 }
@@ -807,9 +826,7 @@ func jlxWinMenu(w *jlxWindow, x, y int32) {
 		}})
 		if w.library.query != "" {
 			items = append(items, jlxMenuItem{label: "Clear the search", icon: "close", act: func(*Config) {
-				w.library.query = ""
-				w.scroll = 0
-				frameMarkDirty()
+				jlxClearSearch(w)
 			}})
 		}
 	case w.kind == jlxWinThemes:

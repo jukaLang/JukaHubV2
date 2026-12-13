@@ -270,7 +270,14 @@ func jlxTextInput(e *sdl.TextInputEvent, config *Config) bool {
 	case jlxScreenLogin:
 		jlxLoginText(text, config)
 	default:
-		if w := jlxInputWindow(); w != nil && !jlx.guiDown {
+		if jlx.startOpen {
+			// Typing in Start searches: the All apps window opens with the
+			// letters already in its field, so a keyboard user never has to
+			// find the field first. A lone space is not a search.
+			if strings.TrimSpace(text) != "" {
+				jlxOpenSearch(config, text)
+			}
+		} else if w := jlxInputWindow(); w != nil && !jlx.guiDown {
 			jlxWinText(w, text)
 		}
 	}
@@ -559,6 +566,12 @@ func jlxPadMenuButton(config *Config, w *jlxWindow) {
 	}
 	switch {
 	case w != nil:
+		if w.kind == jlxWinLibrary && jlxHitWinID(jlx.focusID) == w.id {
+			if app, ok := jlxLibraryAppAt(w, config, jlxHitName(jlx.focusID)); ok {
+				jlxAppMenu(config, app, x, y)
+				return
+			}
+		}
 		frame := jlxWinFrame(w)
 		jlxWinMenu(w, frame.X+2*jlxM().pad, frame.Y+jlxM().titleH)
 	case strings.HasPrefix(jlx.focusID, "dapp:"):
@@ -805,6 +818,14 @@ func jlxRightClick(x, y int32, h *jlxHit, config *Config) {
 			if _, _, ok := jlxResizeEdge(jlxHitName(id)); ok {
 				jlxWinMenu(w, x, y)
 				return
+			}
+			// A row of All apps has the app's own menu, as its shelf icon
+			// does: Open or New window, pin it, close it.
+			if w.kind == jlxWinLibrary {
+				if app, ok := jlxLibraryAppAt(w, config, jlxHitName(id)); ok {
+					jlxAppMenu(config, app, x, y)
+					return
+				}
 			}
 			jlxWinBack(w, config)
 		}

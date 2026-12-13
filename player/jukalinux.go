@@ -60,8 +60,11 @@ type jlxHit struct {
 }
 
 type jlxUI struct {
-	active  bool
-	screen  jlxScreen
+	active bool
+	screen jlxScreen
+	// mode is JukaLinux or Evergreen (jukalinux_modes.go). It is loaded from
+	// the state on open and saved with it, so boot opens the last one used.
+	mode    string
 	paths   jlxPaths
 	state   jlxState
 	users   []jlxUser
@@ -251,7 +254,7 @@ func jlxHighContrastPalette() jlxPalette {
 // jlxThemeOrder is the order the Themes window lists and the order F2's
 // neighbour, the menu's Next theme, walks. Dark stays first because it is
 // the default and the value an unreadable record falls back to.
-var jlxThemeOrder = []string{"dark", "light", "midnight", "oled", "sunset", "highcontrast"}
+var jlxThemeOrder = []string{"dark", "light", "midnight", "oled", "sunset", "evergreen", "highcontrast"}
 
 // jlxThemeLabel is the word the desktop shows for a theme key.
 func jlxThemeLabel(theme string) string {
@@ -264,6 +267,8 @@ func jlxThemeLabel(theme string) string {
 		return "OLED"
 	case "sunset":
 		return "Sunset"
+	case "evergreen":
+		return "Evergreen"
 	case "highcontrast":
 		return "High Contrast"
 	}
@@ -281,6 +286,8 @@ func jlxThemeDescription(theme string) string {
 		return uiT("True black for OLED panels, with a bright focus")
 	case "sunset":
 		return uiT("Warm plum for a softer dark, easy in a lamp-lit room")
+	case "evergreen":
+		return uiT("Deep forest green with leaf-green icons, for Evergreen")
 	case "highcontrast":
 		return uiT("Black and white with a bright focus, for easier reading")
 	}
@@ -298,6 +305,8 @@ func jlxPaletteFor(theme string) jlxPalette {
 		return jlxOLEDPalette()
 	case "sunset":
 		return jlxSunsetPalette()
+	case "evergreen":
+		return jlxEvergreenPalette()
 	case "highcontrast":
 		return jlxHighContrastPalette()
 	}
@@ -365,6 +374,16 @@ func jlxBrandRule(r *sdl.Renderer, rect sdl.Rect, L jlxPalette) {
 // cannot. The mark is used small — the Start button, the setup rail — and
 // keeps its own tile so it reads on both themes.
 func jlxBrandMark(r *sdl.Renderer, rect sdl.Rect, L jlxPalette) {
+	if jlxIsEvergreen() {
+		// The same mark in the mode's own green, on a forest tile: the real
+		// artwork is JukaHub's blue and would sit oddly on an evergreen desk.
+		jlxPanel(r, rect, rect.W/4, sdl.Color{R: 5, G: 18, B: 10, A: 255}, L.accent2)
+		inset := rect.W / 4
+		jlxPanel(r, sdl.Rect{X: rect.X + inset/2, Y: rect.Y + inset/2, W: rect.W - inset, H: rect.H - inset}, (rect.W-inset)/4,
+			sdl.Color{R: 10, G: 34, B: 20, A: 255}, sdl.Color{R: L.accent.R, G: L.accent.G, B: L.accent.B, A: 90})
+		iconDraw(r, "juka", sdl.Rect{X: rect.X + inset, Y: rect.Y + inset, W: rect.W - 2*inset, H: rect.H - 2*inset}, L.accent)
+		return
+	}
 	if drawBrandLogo(r, rect) {
 		return
 	}
@@ -377,6 +396,11 @@ func jlxBrandMark(r *sdl.Renderer, rect sdl.Rect, L jlxPalette) {
 }
 
 func jlxThemeName() string {
+	// Evergreen owns its palette on every screen, so the user's JukaLinux
+	// theme is never overwritten and is waiting when JukaLinux opens again.
+	if jlxIsEvergreen() {
+		return jlxThemeEvergreen
+	}
 	if jlx.screen == jlxScreenSetup {
 		return jlxNormalizeTheme(jlx.setup.theme)
 	}
@@ -390,6 +414,11 @@ func jlxThemeName() string {
 }
 
 func jlxPaletteNow() jlxPalette {
+	if jlxIsEvergreen() {
+		// The mode's green, with its own leaf accent: a JukaLinux accent or
+		// theme must not leak into the Evergreen skin.
+		return jlxEvergreenPalette()
+	}
 	theme := jlxThemeName()
 	return jlxPaletteWithAccent(jlxPaletteFor(theme), theme, jlxAccentName())
 }
@@ -805,7 +834,14 @@ func jlxBootIfNeeded(config *Config) {
 	}
 }
 
+// jlxOpen opens the desktop in the mode it was last used in.
 func jlxOpen(config *Config, boot bool) {
+	jlxOpenMode(config, "", boot)
+}
+
+// jlxOpenMode opens the desktop in a mode; "" keeps the mode saved with the
+// state. The Start menu's JukaLinux and Evergreen entries call it.
+func jlxOpenMode(config *Config, mode string, boot bool) {
 	if config == nil {
 		return
 	}
@@ -815,6 +851,15 @@ func jlxOpen(config *Config, boot bool) {
 	tb.startOpen = false
 	p := jlxDefaultPaths()
 	st, stErr := jlxLoadState(p)
+	savedMode := st.Mode
+	if strings.TrimSpace(mode) == "" {
+		mode = savedMode
+	}
+	mode = jlxNormalizeMode(mode)
+	st.Mode = mode
+	// The mode is known before the store's README is written: a fresh
+	// Evergreen install must not write a JukaLinux title into it.
+	jlx.mode = mode
 	users, userErr := jlxLoadUsers(p)
 	_ = p.ensure()
 	jlxEnsureStoreReadme(p)
@@ -836,6 +881,9 @@ func jlxOpen(config *Config, boot bool) {
 	jlx.store = jlxStoreApps(p)
 
 	jlx.active = true
+	if jlxNormalizeMode(savedMode) != mode {
+		jlxSaveState()
+	}
 	jlx.startOpen = false
 	jlx.taskbarMenu = false
 	jlx.menu.open = false
@@ -878,7 +926,7 @@ func jlxOpen(config *Config, boot bool) {
 		jlxDesktopStart(config)
 	}
 	if stErr != nil || userErr != nil {
-		jlxNotice("Some JukaLinux data could not be read; defaults were used.", true)
+		jlxNotice("Some "+jlxName()+" data could not be read; defaults were used.", true)
 	}
 	frameMarkDirty()
 }
@@ -913,8 +961,9 @@ func jlxClose(config *Config) {
 }
 
 func jlxSwitchToJukaHub(config *Config) {
+	name := jlxName()
 	jlxClose(config)
-	showToast("JukaLinux is still in Start → Tools → JukaLinux", sdl.Color{R: 85, G: 214, B: 255, A: 255})
+	showToast(name+" is still in Start → Tools → "+name, sdl.Color{R: 85, G: 214, B: 255, A: 255})
 }
 
 func jlxDesktopStart(config *Config) {
@@ -969,13 +1018,13 @@ func jlxOpenAgain(config *Config) {
 	jlx.screen = jlxScreenDesktop
 	jlxRefreshApps(config)
 	jlxSetFocusDefault()
-	jlxNotice("JukaLinux shell restarted", false)
+	jlxNotice(jlxName()+" shell restarted", false)
 	PlaySuccessSound()
 }
 
 func jlxSaveState() {
 	if err := jlxWriteState(jlx.paths, jlx.state); err != nil {
-		jlxNotice("Could not save JukaLinux settings: "+err.Error(), true)
+		jlxNotice("Could not save "+jlxName()+" settings: "+err.Error(), true)
 	}
 }
 
@@ -1053,9 +1102,32 @@ func jlxAppIcon(app jlxApp) string {
 	return "apps"
 }
 
+// jlxDrawAppIcon paints an app's own logo when the device has one, and the
+// shared glyph otherwise, so a scanned program keeps its real icon instead of
+// a guessed one, and a missing picture never leaves a blank tile.
+func jlxDrawAppIcon(r *sdl.Renderer, app jlxApp, rect sdl.Rect, ink sdl.Color) {
+	if r == nil || rect.W <= 0 || rect.H <= 0 {
+		return
+	}
+	if path := strings.TrimSpace(app.Logo); path != "" {
+		if tex := appIconTexture(r, path); tex != nil {
+			if _, _, tw, th, err := tex.Query(); err == nil && tw > 0 && th > 0 {
+				dst := appFitArtwork(rect, tw, th)
+				_ = tex.SetBlendMode(sdl.BLENDMODE_BLEND)
+				_ = r.Copy(tex, nil, &dst)
+				return
+			}
+		}
+	}
+	iconDraw(r, jlxAppIcon(app), rect, ink)
+}
+
 func jlxRefreshApps(config *Config) {
 	jlx.installed = jlxInstalledApps(jlx.paths)
 	jlx.store = jlxStoreApps(jlx.paths)
+	// A program's extracted icon may have appeared since the last scan (the
+	// Windows helper runs in the background); resolve the paths again.
+	dropAppIconPathCache()
 	jlx.external = jlxExternalApps(config)
 }
 
@@ -1239,17 +1311,18 @@ func jlxDrawStart(r *sdl.Renderer, config *Config, L jlxPalette) {
 	footY := rail.Y + rail.H - inset - lhCap
 	dot := jlxS(7)
 	jlxPanel(r, sdl.Rect{X: rx, Y: jlxMidY(footY, lhCap, "caption") + lhCap/2 - dot/2, W: dot, H: dot}, dot/2, L.accent, sdl.Color{})
-	jlxText(r, config, "caption", jlxTruncate(config, "caption", "JukaLinux "+jlxVersion, rw-dot-m.gap), L.muted, rx+dot+m.gap, footY)
+	jlxText(r, config, "caption", jlxTruncate(config, "caption", jlxName()+" "+jlxVersion, rw-dot-m.gap), L.muted, rx+dot+m.gap, footY)
 
 	// App grid on the right.
 	gridX := card.X + railW + inset
 	gridW := card.X + card.W - inset - gridX
 	gridY := card.Y + inset
+	headingW := jlxTextWidth(config, "heading", "Apps")
 	jlxText(r, config, "heading", "Apps", L.ink, gridX, gridY)
-	// All apps is at the right of the heading: every app on the device is one
-	// press away, whatever page the Start grid is on.
-	allLabel := "All apps"
-	allW := 2*m.pad + m.icon + m.gap + jlxTextWidth(config, "label", allLabel)
+	// Search and All apps sit at the right of the heading: every app on the
+	// device is one press away, whatever page the Start grid is on.
+	allLabel := uiT("All apps")
+	allW := 2*m.pad + m.icon + m.gap + jlxTextWidthRaw(config, "label", allLabel)
 	if allW > gridW/2 {
 		allW = gridW / 2
 	}
@@ -1267,10 +1340,35 @@ func jlxDrawStart(r *sdl.Renderer, config *Config, L jlxPalette) {
 	jlx.startPage = jlxWrapIndex(jlx.startPage, pages)
 	first := jlx.startPage * per
 	tileW := (gridW - 3*m.gap) / 4
+	turn := ""
+	turnW := int32(0)
 	if pages > 1 {
-		turn := fmt.Sprintf("%d / %d", jlx.startPage+1, pages)
-		tw := jlxTextWidthRaw(config, "caption", turn)
-		jlxTextRaw(r, config, "caption", turn, L.muted, allRect.X-m.gap-tw, jlxMidY(gridY, head-m.gap, "caption"))
+		turn = fmt.Sprintf("%d / %d", jlx.startPage+1, pages)
+		turnW = jlxTextWidthRaw(config, "caption", turn)
+	}
+	// Search opens the same list with the keyboard ready. It takes the room
+	// between the heading, the page turn and All apps; a panel too narrow for
+	// all three keeps All apps and the window's own search field.
+	searchLabel := uiT("Search")
+	searchW := 2*m.pad + m.icon + m.gap + jlxTextWidthRaw(config, "label", searchLabel)
+	if searchW > gridW/2 {
+		searchW = gridW / 2
+	}
+	searchX := allRect.X - m.gap - searchW
+	showSearch := searchX >= gridX+headingW+m.gap+turnW
+	if showSearch {
+		jlxStartChip(r, config, L, "start:search", sdl.Rect{X: searchX, Y: gridY, W: searchW, H: head - m.gap}, "search", searchLabel, func(c *Config) {
+			jlxOpenSearch(c, "")
+		})
+	}
+	if turn != "" {
+		right := allRect.X - m.gap
+		if showSearch {
+			right = searchX - m.gap
+		}
+		if right-turnW >= gridX+headingW+m.gap/2 {
+			jlxTextRaw(r, config, "caption", turn, L.muted, right-turnW, jlxMidY(gridY, head-m.gap, "caption"))
+		}
 	}
 	ty := gridY + head
 	for i := first; i < len(apps) && i < first+per; i++ {
@@ -1381,10 +1479,14 @@ func jlxStartAction(r *sdl.Renderer, config *Config, L jlxPalette, id, label, ic
 		case "start:boot":
 			jlx.state.Boot = !jlx.state.Boot
 			jlxSaveState()
-			jlxNotice("JukaLinux will open at boot: "+jlxBoolWord(jlx.state.Boot), false)
+			jlxNotice(jlxName()+" will open at boot: "+jlxBoolWord(jlx.state.Boot), false)
 		case "start:theme":
 			jlx.startOpen = false
-			jlxOpenThemes(c)
+			if jlxFixedSkin() {
+				jlxNotice("Evergreen stays green. Open JukaLinux for other themes.", false)
+			} else {
+				jlxOpenThemes(c)
+			}
 		}
 	})
 }
@@ -1393,7 +1495,7 @@ func jlxCurrentName(config *Config) string {
 	if u := jlxCurrentUser(config); u != nil {
 		return u.Name
 	}
-	return "JukaLinux"
+	return jlxName()
 }
 
 func jlxDrawStartApp(r *sdl.Renderer, config *Config, L jlxPalette, app jlxApp, id string, rect sdl.Rect, iconSize int32) {
@@ -1403,7 +1505,7 @@ func jlxDrawStartApp(r *sdl.Renderer, config *Config, L jlxPalette, app jlxApp, 
 		border = L.accent
 	}
 	jlxPanel(r, rect, jlxS(14), jlxMix(L.raised, L.accent, 0.06), border)
-	iconDraw(r, jlxAppIcon(app), sdl.Rect{X: rect.X + m.pad, Y: rect.Y + m.pad, W: iconSize, H: iconSize}, L.ink)
+	jlxDrawAppIcon(r, app, sdl.Rect{X: rect.X + m.pad, Y: rect.Y + m.pad, W: iconSize, H: iconSize}, jlxIconInk(L))
 	// A name too long for the tile is drawn a size smaller before it is cut.
 	font, room := "label", rect.W-2*m.pad
 	if jlxTextWidth(config, font, app.Name) > room {
@@ -1545,6 +1647,12 @@ func jlxNextTaskbar(pos string) string {
 // account being made; everywhere else it goes on the current (or signing-in)
 // user's record, so the choice survives a lock and a restart.
 func jlxThemeApply(config *Config, theme string) {
+	if jlxFixedSkin() {
+		if jlx.screen != jlxScreenSetup {
+			jlxNotice("Evergreen stays green. Open JukaLinux for other themes.", false)
+		}
+		return
+	}
 	theme = jlxNormalizeTheme(theme)
 	if jlx.screen == jlxScreenSetup {
 		jlx.setup.theme = theme

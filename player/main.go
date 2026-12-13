@@ -1419,6 +1419,10 @@ func main() {
 				// A file dragged onto the window (desktop build). The handheld has
 				// no pointer, so this never fires there.
 				pollDropEvent(config, e)
+			case *sdl.AudioDeviceEvent:
+				// Windows: the default output moved (Bluetooth headphones
+				// connected or left). Open outputs follow it (audiohotplug.go).
+				audioHotplugEvent(e)
 			case *sdl.WindowEvent:
 				switch e.Event {
 				case sdl.WINDOWEVENT_SIZE_CHANGED:

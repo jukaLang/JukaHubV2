@@ -83,6 +83,72 @@ func TestJlxStartEntryOpensTheAllAppsWindow(t *testing.T) {
 	}
 }
 
+// TestJlxStartSearchOpensTheSearchField presses Start's Search entry the way a
+// pad does: the All apps window opens with its field ready and, on a pad, the
+// on-screen keyboard up. Typing a letter in Start is the keyboard's way to the
+// same place.
+func TestJlxStartSearchOpensTheSearchField(t *testing.T) {
+	jlxTestDesktop(t)
+	legibleTestInitFonts(t)
+	renderer := menuContainmentRenderer(t, 1280, 720)
+	config := &Config{}
+
+	jlx.startOpen = true
+	jlxRender(renderer, config)
+	hit, ok := jlxNavByID("start:search")
+	if !ok {
+		t.Fatalf("the Start menu has no Search entry a pad can reach; its controls are %v", jlxNavIDs())
+	}
+	if hit.rect.W <= 0 || hit.rect.H <= 0 {
+		t.Fatalf("the Search entry has no room on screen: %+v", hit.rect)
+	}
+
+	jlxSetFocus("start:search")
+	if !jlxActivateFocused(config) {
+		t.Fatal("the Search entry answered no press")
+	}
+	w := jlxActiveWindow()
+	if w == nil || w.kind != jlxWinLibrary || w.library == nil {
+		t.Fatal("the Search entry did not open the All apps window")
+	}
+	if jlx.startOpen {
+		t.Fatal("the Start menu stayed open over the search")
+	}
+	field := jlxWinID(w, "search")
+	if !jlx.kb.active || jlx.kb.target != "win" {
+		t.Fatal("a pad's Search entry did not open the on-screen keyboard")
+	}
+	if jlx.kb.back != field {
+		t.Fatalf("the keyboard types into %q, want the search field %q", jlx.kb.back, field)
+	}
+	// A letter on the on-screen keyboard reaches the field: this is the path
+	// a pad's A press on a key takes.
+	jlxKbInsert("p", config)
+	if w.library.query != "p" {
+		t.Fatalf("an on-screen key typed %q into the search, want p", w.library.query)
+	}
+	jlxKeyboardClose()
+	if jlx.focusID != field {
+		t.Fatalf("closing the keyboard left the focus on %q, want %q", jlx.focusID, field)
+	}
+
+	// A letter typed in Start is the search: the window opens with it inside.
+	jlx.startOpen = true
+	jlxTextInput(companionTextEvent("pl"), config)
+	if jlx.startOpen {
+		t.Fatal("typing in Start left the menu open")
+	}
+	if w.library.query != "pl" {
+		t.Fatalf("typing in Start searched for %q, want pl", w.library.query)
+	}
+	if jlx.focusID != field || jlx.kb.active {
+		t.Fatalf("typing in Start left focus %q (keyboard %v), want the field without the keyboard", jlx.focusID, jlx.kb.active)
+	}
+	if n := len(jlx.wins); n != 1 {
+		t.Fatalf("typing in Start opened %d windows, want the one library", n)
+	}
+}
+
 // TestJlxStartEntryFitsAHandheld is the same entry on the smallest shipped
 // canvas: the chip is drawn from the heading row, so a Brick must still hold
 // it, on screen and inside the menu card.
@@ -104,19 +170,21 @@ func TestJlxStartEntryFitsAHandheld(t *testing.T) {
 
 	jlx.startOpen = true
 	jlxRender(renderer, config)
-	hit, ok := jlxNavByID("start:library")
-	if !ok {
-		t.Fatalf("the Start menu has no All apps entry on a %dx%d screen; its controls are %v",
-			profile.CanvasW, profile.CanvasH, jlxNavIDs())
-	}
-	if hit.rect.X < 0 || hit.rect.Y < 0 ||
-		hit.rect.X+hit.rect.W > profile.CanvasW || hit.rect.Y+hit.rect.H > profile.CanvasH {
-		t.Fatalf("the All apps entry is off the %dx%d screen: %+v", profile.CanvasW, profile.CanvasH, hit.rect)
-	}
-	if card, ok := jlxNavByID("start:card"); ok {
-		c, r := card.rect, hit.rect
-		if r.X < c.X || r.Y < c.Y || r.X+r.W > c.X+c.W || r.Y+r.H > c.Y+c.H {
-			t.Fatalf("the All apps entry %+v is outside the Start menu's card %+v", r, c)
+	for _, id := range []string{"start:library", "start:search"} {
+		hit, ok := jlxNavByID(id)
+		if !ok {
+			t.Fatalf("the Start menu has no %s entry on a %dx%d screen; its controls are %v",
+				id, profile.CanvasW, profile.CanvasH, jlxNavIDs())
+		}
+		if hit.rect.X < 0 || hit.rect.Y < 0 ||
+			hit.rect.X+hit.rect.W > profile.CanvasW || hit.rect.Y+hit.rect.H > profile.CanvasH {
+			t.Fatalf("the %s entry is off the %dx%d screen: %+v", id, profile.CanvasW, profile.CanvasH, hit.rect)
+		}
+		if card, ok := jlxNavByID("start:card"); ok {
+			c, r := card.rect, hit.rect
+			if r.X < c.X || r.Y < c.Y || r.X+r.W > c.X+c.W || r.Y+r.H > c.Y+c.H {
+				t.Fatalf("the %s entry %+v is outside the Start menu's card %+v", id, r, c)
+			}
 		}
 	}
 

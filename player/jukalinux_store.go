@@ -127,6 +127,9 @@ type jlxState struct {
 	Taskbar   string // bottom, top, left, right
 	Collapsed bool
 	SeenStore bool
+	// Mode is the desktop's skin: jukalinux or evergreen (jukalinux_modes.go).
+	// Empty in an old file, which opens as JukaLinux.
+	Mode string
 	// Pins is the shelf's pinned apps, comma-separated app keys. Empty means
 	// the default set and "-" none at all (jlxPins). A string, not a list, so
 	// the state stays comparable.
@@ -176,6 +179,8 @@ func jlxLoadState(p jlxPaths) (jlxState, error) {
 			st.Collapsed = value == "1" || strings.EqualFold(value, "true")
 		case "store_seen":
 			st.SeenStore = value == "1" || strings.EqualFold(value, "true")
+		case "mode":
+			st.Mode = jlxNormalizeMode(value)
 		case "pins":
 			st.Pins = value
 		case "maximize":
@@ -197,6 +202,7 @@ func jlxWriteState(p jlxPaths, st jlxState) error {
 	b.WriteString("setup=" + jlxBoolValue(st.SetupDone) + "\n")
 	b.WriteString("current=" + st.Current + "\n")
 	b.WriteString("boot=" + jlxBoolValue(st.Boot) + "\n")
+	b.WriteString("mode=" + jlxNormalizeMode(st.Mode) + "\n")
 	b.WriteString("taskbar=" + st.Taskbar + "\n")
 	b.WriteString("collapsed=" + jlxBoolValue(st.Collapsed) + "\n")
 	b.WriteString("store_seen=" + jlxBoolValue(st.SeenStore) + "\n")
@@ -323,6 +329,8 @@ func jlxNormalizeTheme(theme string) string {
 		return "oled"
 	case "sunset", "warm":
 		return "sunset"
+	case "evergreen", "green", "forest":
+		return "evergreen"
 	case "highcontrast", "high-contrast", "contrast", "accessible":
 		return "highcontrast"
 	}
@@ -455,7 +463,7 @@ func jlxEmailOK(email string) bool {
 	if strings.ContainsAny(email, " \t\r\n") || strings.Contains(local, "@") {
 		return false
 	}
-	return domain == jlxEmailDomain
+	return domain == jlxEmailDomainForMode()
 }
 
 func jlxEmailName(email string) string {
@@ -473,7 +481,7 @@ func jlxEmailName(email string) string {
 	}
 	name := strings.TrimSpace(strings.Join(parts, " "))
 	if name == "" {
-		name = "JukaLinux user"
+		name = jlxName() + " user"
 	}
 	return jlxLimitRunes(name, 32)
 }
@@ -535,6 +543,10 @@ type jlxApp struct {
 	// from its path, never as a scene or a built-in window, and the All apps
 	// window says so (jukalinux_library.go).
 	External bool `json:"-"`
+	// Logo is the program's own icon when the device has one: a TrimUI app
+	// folder's icon.png, a picture beside the program, or Windows' extracted
+	// icon. Empty draws the Icon glyph instead.
+	Logo string `json:"-"`
 }
 
 func jlxParseAppFile(path string) (jlxApp, error) {
@@ -552,7 +564,7 @@ func jlxParseAppFile(path string) (jlxApp, error) {
 	}
 	var app jlxApp
 	if err := json.Unmarshal(data, &app); err != nil {
-		return jlxApp{}, fmt.Errorf("not a JukaLinux app file: %w", err)
+		return jlxApp{}, fmt.Errorf("not a %s app file: %w", jlxName(), err)
 	}
 	app.Path = path
 	if err := jlxValidateApp(&app); err != nil {
@@ -821,9 +833,9 @@ func jlxEnsureStoreReadme(p jlxPaths) {
 	if regularFile(p.StoreReadme) {
 		return // a player's own notes stay as they are
 	}
-	text := `JukaLinux Store
+	text := jlxName() + ` Store
 
-Put JukaLinux app files (.jlx) in this folder. The Store lists them on the
+Put app files (.jlx) in this folder. The Store lists them on the
 next visit. Install copies one to data/jukalinux/apps and adds it to
 apps.txt; nothing is run until you open it from the desktop or Start.
 

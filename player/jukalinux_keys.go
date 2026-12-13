@@ -112,7 +112,7 @@ func jlxKbRows(shift, sym bool, target string, term, running bool) [][]jlxKbKey 
 		rows = append(rows, quick)
 	case target == "email":
 		// The whole domain in one press: every new account's address ends in it.
-		rows = append(rows, []jlxKbKey{wide("@"+jlxEmailDomain, 40), wide("@", 15), wide(".", 15), wide("_", 15), wide("-", 15)})
+		rows = append(rows, []jlxKbKey{wide("@"+jlxEmailDomainForMode(), 40), wide("@", 15), wide(".", 15), wide("_", 15), wide("-", 15)})
 	}
 	rows = append(rows, row("1234567890", key))
 	symLabel := "#+="

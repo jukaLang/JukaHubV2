@@ -315,7 +315,10 @@ func startMenuGroups(config *Config) []startMenuGroup {
 	tools := []startMenuEntry{
 		// The JukaLinux desktop. It has its own setup and sign-in; once those
 		// are done it can start at boot instead of JukaHub's Home.
-		{name: "JukaLinux", icon: "J", glyph: "hardware", action: func(c *Config) { jlxOpen(c, false) }},
+		{name: "JukaLinux", icon: "J", glyph: "hardware", action: func(c *Config) { jlxOpenMode(c, jlxModeJukaLinux, false) }},
+		// The same desktop in its green Evergreen skin, with @evergreen.com
+		// accounts and green icons (jukalinux_modes.go).
+		{name: "Evergreen", icon: "E", glyph: "hardware", action: func(c *Config) { jlxOpenMode(c, jlxModeEvergreen, false) }},
 		{name: "Network tools", icon: "N", action: func(c *Config) { netToolsOpen(c) }},
 		{name: "Downloads", icon: "D", action: func(*Config) { openDownloadsPanel() }},
 		// Mail, with its unread count, and the page that sets up mail and

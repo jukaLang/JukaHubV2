@@ -1345,6 +1345,10 @@ func startFFmpegDecoder(sess *playbackSession, ffmpegPath, path string, width, h
 				// Streaming works here: the run of streams that would not
 				// open starts again (videorecover.go).
 				mediaNoteStreamOpened(sess.pageURL)
+			} else if sess.tempFile {
+				// A downloaded video plays: the hold that sent every video
+				// to the download is over (videorecover.go).
+				mediaNoteDownloadOpened(sess.pageURL)
 			}
 			// Trophies: a Live TV channel showed its first picture (every channel
 			// in the library has a group). A quality switch restarts a live

@@ -493,6 +493,9 @@ func dlLibraryLoad() {
 	dlLibrary.loading = false
 	dlLibrary.gen++
 	dlLibrary.mu.Unlock()
+	// A view opened on a cold start drew its loading state before this
+	// finished: ask for the frame that shows the saved files now.
+	frameMarkDirty()
 
 	if changed {
 		dlLibrarySave()
@@ -915,6 +918,7 @@ func dlLibraryAdd(e dlLibraryEntry) {
 	dlLibrary.entries = out
 	dlLibrary.gen++
 	dlLibrary.mu.Unlock()
+	frameMarkDirty()
 	dlLibrarySave()
 }
 
@@ -937,6 +941,7 @@ func dlLibraryUpdate(id string, edit func(*dlLibraryEntry)) bool {
 	}
 	dlLibrary.mu.Unlock()
 	if found {
+		frameMarkDirty()
 		dlLibrarySave()
 	}
 	return found
@@ -980,6 +985,7 @@ func dlLibraryRemove(id string) (dlLibraryEntry, bool) {
 		dlLibrary.removedPaths[dlPathKey(e.Path)] = true
 	}
 	dlLibrary.mu.Unlock()
+	frameMarkDirty()
 
 	dlForgetQueuePath(e.Path)
 	dlLibrarySave()

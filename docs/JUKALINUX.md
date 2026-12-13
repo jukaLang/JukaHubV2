@@ -5,27 +5,37 @@ open in windows, several at a time. It is a full-screen overlay, not a JukaHub
 scene: while it is up, setup, sign-in, the desktop and its windows own the
 pad, keyboard and pointer. Open it from **Start → Tools → JukaLinux**.
 
+It has two modes: **JukaLinux** and **Evergreen**. Evergreen is the same
+desktop in a green skin: a deep forest backdrop, leaf-green icons and brand
+mark, its own **Evergreen** theme, and an `@evergreen.com` account domain. It
+shares the users, windows and files under `data/jukalinux`, so it is one
+desktop in two colours rather than a second install. Open either from
+**Start → Tools**: **JukaLinux** or **Evergreen**. The mode used last is saved,
+so the boot switch opens the same one next time.
+
 Its look is JukaHub's own: the navy backdrop with a cyan bloom upper left and
 the logo's violet lower right, cyan focus, and the two colours running together
 as the rule on the shelf, an active window's title bar and the cards. The Start
 button and the setup rail carry the JukaHub logo, and the terminal is the
-logo's navy with cyan-white output. Dark is the default; **F2** flips quickly
-between dark and light, and Settings → Theme, the **Themes** app or Start's
-**Theme** button opens the full picker: Dark, Light, Midnight, OLED, Sunset
-and High Contrast, each shown as a miniature of its own palette and applied
-the moment it is pressed.
+logo's navy with cyan-white output. In JukaLinux, Dark is the default; **F2**
+flips quickly between dark and light, and Settings → Theme, the **Themes** app
+or Start's **Theme** button opens the full picker: Dark, Light, Midnight, OLED,
+Sunset, Evergreen and High Contrast, each shown as a miniature of its own
+palette and applied the moment it is pressed. Evergreen is a fixed green skin:
+it has no theme picker, and it never changes the theme its user has in
+JukaLinux.
 
 It is driven by a pad first. Every control is reached with the D-pad and
 pressed with **A**; nothing needs a stick, so a Brick and a Hammer can do
 everything a Smart Pro can. A stick or a mouse adds a pointer, and a keyboard
 its usual shortcuts.
 
-After the first setup, **Start JukaLinux at boot** is on. The next JukaHub
-start opens JukaLinux's account picker first, even when the device has one
-account; choose **Use JukaHub instead** on the sign-in screen to get JukaHub
-back and stop that auto-start. Turn it on again from the JukaLinux Start menu
-or **Settings → Start JukaLinux at boot**. JukaLinux stays available from
-Start → Tools even when auto-start is off.
+After the first setup, **Start at boot** is on. The next JukaHub start opens
+the account picker of the mode used last — JukaLinux or Evergreen — even when
+the device has one account; choose **Use JukaHub instead** on the sign-in
+screen to get JukaHub back and stop that auto-start. Turn it on again from the
+desktop's Start menu or **Settings → Start at boot**. Either mode stays
+available from Start → Tools even when auto-start is off.
 
 ## Controls
 
@@ -147,7 +157,8 @@ keyboard and nothing else.
 These are the same buttons as on JukaHub's own keyboard. A terminal's keyboard
 has a row of its own on top: **Tab**, the history (**↑ ↓**), and `~ / - . |
 _`, one press each; while a command runs the last key is **Stop**. Setup's
-email field has `@jukalang.com` as one key. A keyboard plugged into the device
+email field has the mode's domain as one key: `@jukalang.com` in JukaLinux,
+`@evergreen.com` in Evergreen. A keyboard plugged into the device
 types into the same field whether the on-screen one is open or not.
 
 Keys, rows, buttons and bars are sized from the panel and from JukaHub's text
@@ -164,15 +175,15 @@ its label and a Brick's controls are the same physical size as a Smart Pro's.
 | **Calculator** | Four operations, percent, sign. Types from the keyboard too. |
 | **Tasks** | Every open window, every command running in a terminal and every program started from the desktop, each with a button to close or stop it. |
 | **Store** | Installs local `.jlx` apps (below). |
-| **Settings** | Theme, how new windows open, shelf edge, boot, account, lock. **About** shows what the desktop cost the last time it was left alone for a minute. |
-| **Themes** | The look of the desktop, its shelf and every window. Six palettes, each with a live miniature; **A** applies one at once. |
+| **Settings** | Theme and Accent (JukaLinux only), how new windows open, shelf edge, boot, account, lock. **About** shows what the desktop cost the last time it was left alone for a minute. |
+| **Themes** | The look of the desktop, its shelf and every window. Seven palettes, each with a live miniature; **A** applies one at once. JukaLinux only: Evergreen is a fixed green skin. |
 | **Camera** | Lists camera devices. Live preview is not connected. |
 | **All apps** | Every app the desktop knows, in one searchable list; opened from the Start menu's **All apps** entry. Each row says where the app comes from (This device, Installed, JukaHub, Built-in). **Refresh** scans again. |
 | **Browser**, **Notes**, **Music**, **Games**, **JukaHub** | JukaHub's own screens, in the JukaHub window. |
 
 ### Themes
 
-The **Themes** window lists the six looks with a miniature of each: its
+The **Themes** window lists the seven looks with a miniature of each: its
 backdrop, a window's raised surface and the accent rule that runs through the
 shelf and title bars. **A** applies the theme to the whole desktop at once,
 and the choice is saved on the signed-in account; the window stays open so
@@ -185,12 +196,15 @@ the next look can be tried straight away.
 | **Midnight** | A deeper blue-violet night, quieter in a dim room. |
 | **OLED** | True black for an OLED panel; the focus stays bright cyan. |
 | **Sunset** | Warm plum and coral, a softer dark for a lamp-lit room. |
+| **Evergreen** | Deep forest green with leaf-green icons, the Evergreen mode's own look. |
 | **High Contrast** | Pure black and white with a yellow focus, for the sharpest edge and easier reading. Its wallpaper drops the blooms and diagonals. |
 
-**F2** keeps the quick dark/light flip for a keyboard. Setup's **Look** step
-shows the same miniature and walks all six with **Next theme**. Every theme
-keeps the same layout, controls and text sizes; only the colours change, so a
-theme can be changed while windows are open.
+**F2** keeps the quick dark/light flip for a keyboard in JukaLinux. Setup's
+**Look** step shows the same miniature and walks all seven with **Next theme**;
+Evergreen's setup skips that step. Every theme keeps the same layout, controls
+and text sizes; only the colours change, so a theme can be changed while
+windows are open. In Evergreen, F2 and Start's theme row say that the skin
+stays green instead.
 
 ### The JukaHub window
 
@@ -333,7 +347,7 @@ the log as `desktop left alone: …`.
 Setup is a short wizard:
 
 1. **Welcome** — start, or leave for JukaHub.
-2. **Account** — an email ending in `@JukaLang.com` and an account password
+2. **Account** — an email ending in `@JukaLang.com` (or `@Evergreen.com` in Evergreen) and an account password
    of at least 8 characters. The address only names the account on this
    device; no mail is sent to it. A new account must use this domain, and the
    address is checked only when the account is created.
@@ -346,8 +360,9 @@ Setup is a short wizard:
      the buttons are the buttons they always are
    - **Password** — at least 4 characters
    - **None** — no sign-in secret
-5. **Look** — dark by default. **Next theme** walks the six looks and the
-   miniature shows each one; the choice can be changed later in Themes.
+5. **Look** (JukaLinux only) — dark by default. **Next theme** walks the seven
+   looks and the miniature shows each one; the choice can be changed later in
+   Themes. Evergreen's setup skips this step: its green skin is the mode.
 
 **Start** goes on from the PIN, the pattern and the combo.
 

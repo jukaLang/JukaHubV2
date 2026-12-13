@@ -422,7 +422,7 @@ func TestJukaLinuxUsersRoundTripWithoutPlaintext(t *testing.T) {
 
 func TestJukaLinuxStateRoundTrip(t *testing.T) {
 	p := jlxPathsFor(t.TempDir())
-	st := jlxState{SetupDone: true, Current: "u2", Boot: true, Taskbar: "left", Collapsed: true, SeenStore: true, Pins: "files,scene:Browser", Maximize: "half"}
+	st := jlxState{SetupDone: true, Current: "u2", Boot: true, Mode: jlxModeEvergreen, Taskbar: "left", Collapsed: true, SeenStore: true, Pins: "files,scene:Browser", Maximize: "half"}
 	if err := jlxWriteState(p, st); err != nil {
 		t.Fatal(err)
 	}
@@ -1156,16 +1156,34 @@ func TestJukaLinuxMoreAppsFitTheBrickHalf(t *testing.T) {
 // jlxTestSawWhole reports whether a frame drew want, as one piece or as the
 // lines of a wrapped paragraph (the pieces in order, joining with spaces).
 func jlxTestSawWhole(seen []string, want string) bool {
-	var parts []string
-	for _, s := range seen {
-		if s == want {
-			return true
-		}
-		if s != "" && strings.Contains(want, s) {
-			parts = append(parts, s)
+	// A wrapped line is drawn on its own, so the whole text is a run of
+	// consecutive lines. Looking at every matching string instead let an
+	// unrelated word that happens to be inside want join the run: the app tile
+	// "JukaHub" sat before "JukaHub's navy backdrop…" and broke the check.
+	for i := range seen {
+		joined := ""
+		for j := i; j < len(seen); j++ {
+			s := seen[j]
+			if s == want {
+				return true
+			}
+			if s == "" {
+				continue
+			}
+			if joined == "" {
+				joined = s
+			} else {
+				joined += " " + s
+			}
+			if joined == want {
+				return true
+			}
+			if !strings.HasPrefix(want, joined) {
+				break
+			}
 		}
 	}
-	return strings.Join(parts, " ") == want
+	return false
 }
 
 func TestJukaLinuxResizeFromEveryEdgeAndCorner(t *testing.T) {
@@ -1197,6 +1215,32 @@ func TestJukaLinuxResizeFromEveryEdgeAndCorner(t *testing.T) {
 	// And the moving edge stops at the work area.
 	if got := jlxResizeRect(base, 5000, 5000, 1, 1, 200, 150, area); got != (sdl.Rect{X: 300, Y: 200, W: 980, H: 520}) {
 		t.Fatalf("area edge = %+v", got)
+	}
+	// A pulled edge near the middle of the screen takes it exactly, so two
+	// windows meet there instead of leaving a gap.
+	if got := jlxResizeRect(base, 642, 350, 1, 0, 200, 150, area); got != (sdl.Rect{X: 300, Y: 200, W: 340, H: 300}) {
+		t.Fatalf("snapped right edge = %+v", got)
+	}
+	if got := jlxResizeRect(base, 500, 362, 0, 1, 200, 150, area); got != (sdl.Rect{X: 300, Y: 200, W: 400, H: 160}) {
+		t.Fatalf("snapped bottom edge = %+v", got)
+	}
+	if got := jlxResizeRect(base, 648, 350, 1, 0, 200, 150, area); got.W != 348 {
+		t.Fatalf("an edge away from the middle snapped: %+v", got)
+	}
+	// The same on a work area with a non-zero origin and an odd width.
+	odd := sdl.Rect{X: 10, Y: 20, W: 1279, H: 719}
+	oddMidX := odd.X + odd.W/2
+	if got := jlxResizeRect(base, oddMidX+2, 350, 1, 0, 200, 150, odd); got != (sdl.Rect{X: 300, Y: 200, W: oddMidX - 300, H: 300}) {
+		t.Fatalf("an odd-origin right edge snapped to %+v", got)
+	}
+	if got := jlxResizeRect(base, 500, 381, 0, 1, 200, 150, odd); got.H != 179 {
+		t.Fatalf("an odd-origin bottom edge snapped to %+v", got)
+	}
+	// A fixed edge too close to the middle cannot snap without going below
+	// the app's smallest width.
+	tooSmall := sdl.Rect{X: 400, Y: 200, W: 200, H: 300}
+	if got := jlxResizeRect(tooSmall, 647, 350, -1, 0, 200, 150, area); got != tooSmall {
+		t.Fatalf("a minimum-width window snapped across the middle: %+v", got)
 	}
 	for _, tc := range []struct {
 		name   string

@@ -200,7 +200,7 @@ func jlxOpenTerminal(config *Config, dir string) {
 		return
 	}
 	w.term = jlxNewTerm(dir)
-	w.term.print("JukaLinux terminal. Type a command and press Enter; help lists what it knows itself.")
+	w.term.print(jlxName() + " terminal. Type a command and press Enter; help lists what it knows itself.")
 }
 
 // jlxOpenTerminalFor runs an installed console app in a terminal window of

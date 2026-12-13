@@ -930,6 +930,26 @@ func beginVideoPrepare(title string) (uint64, context.Context) {
 	return seq, ctx
 }
 
+// beginVideoPrepareIfIdle starts the loading state only when no other load is
+// running, so a background recovery (videorecover.go) cannot cancel a press
+// the user just made. ok is false when a load is already active.
+func beginVideoPrepareIfIdle(title string) (seq uint64, ctx context.Context, ok bool) {
+	cancelPrefetchWork()
+	videoPrepareMu.Lock()
+	if videoPrepare.active {
+		videoPrepareMu.Unlock()
+		return 0, nil, false
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	videoPrepare.seq++
+	videoPrepare.active = true
+	videoPrepare.title = strings.TrimSpace(title)
+	videoPrepare.cancel = cancel
+	seq = videoPrepare.seq
+	videoPrepareMu.Unlock()
+	return seq, ctx, true
+}
+
 // finishVideoPrepare clears the loading state for this attempt. An older
 // attempt finishing late must not clear a newer one's spinner.
 func finishVideoPrepare(seq uint64) {

@@ -782,6 +782,61 @@ func TestDownloadPanelListsSavedFilesAfterARestart(t *testing.T) {
 	}
 }
 
+// The user's report: a downloaded video must still be in Downloads after the
+// app is closed and started again. This is the whole road — add, write the
+// index, a cold process's empty live list, load, merge — not just the merge.
+func TestDownloadLibrarySurvivesARestart(t *testing.T) {
+	downloadsTestReset(t)
+	video := filepath.Join(downloadsVideoDir(), "Saved.mp4")
+	if err := os.MkdirAll(filepath.Dir(video), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(video, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dlLibrary.mu.Lock()
+	prevEntries, prevLoaded, prevLoading, prevGen := dlLibrary.entries, dlLibrary.loaded, dlLibrary.loading, dlLibrary.gen
+	dlLibrary.entries, dlLibrary.loaded, dlLibrary.loading = nil, false, false
+	dlLibrary.mu.Unlock()
+	t.Cleanup(func() {
+		dlLibrary.mu.Lock()
+		dlLibrary.entries, dlLibrary.loaded, dlLibrary.loading, dlLibrary.gen = prevEntries, prevLoaded, prevLoading, prevGen
+		dlLibrary.mu.Unlock()
+	})
+
+	const page = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+	dlLibraryAdd(dlLibraryEntry{Path: video, Video: true, Title: "Saved", Source: page})
+	waitForDownload(t, "the library index to be written", func() bool {
+		dlLibrary.mu.Lock()
+		saving := dlLibrary.saving
+		dlLibrary.mu.Unlock()
+		if saving {
+			return false
+		}
+		_, err := os.Stat(dlLibraryPath())
+		return err == nil
+	})
+
+	// A restart: the live list is empty, the index on disk is the only memory.
+	dlLibrary.mu.Lock()
+	dlLibrary.entries, dlLibrary.loaded, dlLibrary.loading = nil, false, false
+	dlLibrary.mu.Unlock()
+	dlLibraryLoadNow()
+
+	if _, ok := dlLibraryFindSource(page, true); !ok {
+		t.Fatal("the saved video was not in the library after a restart")
+	}
+	found := false
+	for _, it := range downloadPanelItems() {
+		if it.Path == video && it.Status == downloadDone && it.libraryID != "" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the Downloads panel does not list the video after a restart")
+	}
+}
+
 // X on a done queue row deletes the file. The library filed that file when it
 // landed, so X must drop that row too, or the panel re-adds the file with
 // nothing behind it.

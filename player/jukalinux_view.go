@@ -94,7 +94,7 @@ func jlxOpenView(config *Config, scene string) {
 // hidden: its windows are there again from Start → Tools → JukaLinux.
 func jlxViewFullScreen(config *Config) {
 	jlxClose(config)
-	showToast("JukaLinux is still running · Start → Tools → JukaLinux to return", sdl.Color{R: 85, G: 214, B: 255, A: 255})
+	showToast(jlxName()+" is still running · Start → Tools → "+jlxName()+" to return", sdl.Color{R: 85, G: 214, B: 255, A: 255})
 }
 
 // ── The picture ──────────────────────────────────────────────────────────

@@ -95,10 +95,15 @@ func jlxMaximizeWord() string {
 }
 
 func jlxSettingsRows(config *Config) []jlxSettingsRow {
-	rows := []jlxSettingsRow{
-		{label: "Theme", value: jlxThemeLabel(jlxThemeName()), act: func(c *Config) { jlxOpenThemes(c) }},
-		{label: "Accent", value: jlxAccentLabel(jlxAccentName()), act: func(c *Config) { jlxOpenThemesAccent(c) }},
-		{label: "New windows", value: jlxMaximizeWord(), act: func(*Config) {
+	rows := []jlxSettingsRow{}
+	if !jlxFixedSkin() {
+		rows = append(rows,
+			jlxSettingsRow{label: "Theme", value: jlxThemeLabel(jlxThemeName()), act: func(c *Config) { jlxOpenThemes(c) }},
+			jlxSettingsRow{label: "Accent", value: jlxAccentLabel(jlxAccentName()), act: func(c *Config) { jlxOpenThemesAccent(c) }},
+		)
+	}
+	rows = append(rows,
+		jlxSettingsRow{label: "New windows", value: jlxMaximizeWord(), act: func(*Config) {
 			switch jlx.state.Maximize {
 			case "":
 				jlx.state.Maximize = "half"
@@ -112,27 +117,27 @@ func jlxSettingsRows(config *Config) []jlxSettingsRow {
 			jlxSaveState()
 			PlayToggleSound()
 		}},
-		{label: "Shelf edge", value: strings.Title(jlx.state.Taskbar), act: func(*Config) {
+		jlxSettingsRow{label: "Shelf edge", value: strings.Title(jlx.state.Taskbar), act: func(*Config) {
 			jlx.state.Taskbar = jlxNextTaskbar(jlx.state.Taskbar)
 			jlxSaveState()
 			PlayToggleSound()
 		}},
-		{label: "Hide the shelf", value: jlxBoolWord(jlx.state.Collapsed), act: func(*Config) {
+		jlxSettingsRow{label: "Hide the shelf", value: jlxBoolWord(jlx.state.Collapsed), act: func(*Config) {
 			jlx.state.Collapsed = !jlx.state.Collapsed
 			jlxSaveState()
 			PlayToggleSound()
 		}},
-		{label: "Start JukaLinux at boot", value: jlxBoolWord(jlx.state.Boot), act: func(*Config) {
+		jlxSettingsRow{label: "Start " + jlxName() + " at boot", value: jlxBoolWord(jlx.state.Boot), act: func(*Config) {
 			jlx.state.Boot = !jlx.state.Boot
 			jlxSaveState()
 			PlayToggleSound()
 		}},
-		{label: "Pinned apps", value: fmt.Sprintf("%d on the shelf", len(jlxPins())), act: func(*Config) {
+		jlxSettingsRow{label: "Pinned apps", value: fmt.Sprintf("%d on the shelf", len(jlxPins())), act: func(*Config) {
 			// The button that opens an icon's menu, in the words of what is
 			// in hand: X on a pad, a right click with a mouse.
 			jlxNotice(hintSentence("%s on an app's icon pins or unpins it.", "X / Right-click", "Menu"), false)
 		}},
-	}
+	)
 	if u := jlxCurrentUser(config); u != nil {
 		rows = append(rows,
 			jlxSettingsRow{label: "Account", value: u.Email, act: func(*Config) {
@@ -147,21 +152,21 @@ func jlxSettingsRows(config *Config) []jlxSettingsRow {
 		jlxSettingsRow{label: "Add another user", value: "Open setup", act: func(c *Config) { jlxSetupStart(c, true) }},
 		jlxSettingsRow{label: "Cursor pack", value: "Blossom", act: func(c *Config) {
 			jlxSetBlossomCursor(c)
-			jlxNotice("Blossom is the JukaLinux cursor.", false)
+			jlxNotice("Blossom is the "+jlxName()+" cursor.", false)
 		}},
 		jlxSettingsRow{label: "Startup sound", value: "JukaHub chime", act: func(*Config) {
 			jlxNotice("Put your own sound in data/jukalinux/sounds; playback comes next.", false)
 		}},
 		jlxSettingsRow{label: "Lock", value: "Sign-in screen", act: func(c *Config) { jlxLock(c) }},
 		jlxSettingsRow{label: "Switch to JukaHub", value: "Hide the desktop", act: func(c *Config) { jlxSwitchToJukaHub(c) }},
-		jlxSettingsRow{label: "About", value: "JukaLinux " + jlxVersion, act: func(*Config) {
+		jlxSettingsRow{label: "About", value: jlxName() + " " + jlxVersion, act: func(*Config) {
 			// The last minute the desktop was left alone, when one has been
 			// measured (jukalinux_session.go): what it costs to leave it on.
 			if last := jlx.idle.last; last != "" {
 				jlxNotice(uiT("Left alone")+": "+last, false)
 				return
 			}
-			jlxNotice("JukaLinux "+jlxVersion+", the desktop of JukaHub. Its files are in data/jukalinux.", false)
+			jlxNotice(jlxName()+" "+jlxVersion+", the desktop of JukaHub. Its files are in data/jukalinux.", false)
 		}},
 	)
 }
@@ -232,7 +237,7 @@ func jlxDrawStore(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 	scanW := jlxWinButtonW(config, "Rescan")
 	jlxWinButton(r, config, L, jlxWinID(w, "rescan"), sdl.Rect{X: body.X + m.pad, Y: body.Y + m.pad, W: scanW, H: m.btnH}, "Rescan", false, func(*Config) {
 		jlxRefreshApps(config)
-		jlxNotice(fmt.Sprintf("%d app file(s) in the store folder", len(jlx.store)), false)
+		jlxNotice(pluralizeCount(len(jlx.store), "app file", "app files")+" in the store folder", false)
 	})
 	note := fmt.Sprintf("Local apps from data/jukalinux/store  ·  %d installed", len(jlx.installed))
 	noteX, noteY := body.X+m.pad+scanW+m.pad, jlxMidY(body.Y+m.pad, m.btnH, "caption")
@@ -283,7 +288,7 @@ func jlxDrawStore(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 		jlxTextRaw(r, config, "body", jlxTruncateRaw(config, "body", app.Name, room), L.ink, tx, ty)
 		sub := app.Description
 		if sub == "" {
-			sub = uiT("JukaLinux app")
+			sub = jlxName() + " app"
 		}
 		if app.Version != "" {
 			sub = "v" + app.Version + " · " + sub
@@ -293,7 +298,7 @@ func jlxDrawStore(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 		btn := sdl.Rect{X: rect.X + rect.W - m.pad - btnW, Y: rect.Y + (rect.H-m.btnH)/2, W: btnW, H: m.btnH}
 		jlxWinButton(r, config, L, jlxWinID(w, "row:"+strconv.Itoa(i)), btn, label, installed.Path == "", func(c *Config) {
 			if installed.Path != "" {
-				jlxLaunchApp(c, installed)
+				jlxOpenApp(c, installed)
 				return
 			}
 			got, err := jlxInstallApp(jlx.paths, app.Path)
@@ -660,7 +665,7 @@ func jlxSystemLine() string {
 		parts = append(parts, up)
 	}
 	if len(parts) == 0 {
-		parts = append(parts, "JukaLinux "+jlxVersion)
+		parts = append(parts, jlxName()+" "+jlxVersion)
 	}
 	jlxSysLine.at = time.Now()
 	jlxSysLine.text = strings.Join(parts, "  ·  ")

@@ -65,12 +65,31 @@ func jlxDrawThemes(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, 
 	top = jlxDrawAccentBar(r, config, L, w, sdl.Rect{X: body.X + m.pad, Y: top, W: body.W - 2*m.pad}) + m.gap
 
 	list := sdl.Rect{X: body.X + m.pad, Y: top, W: body.W - 2*m.pad, H: body.Y + body.H - m.pad - top}
-	// On a narrow window the description has a second line under the name:
-	// one line cuts most of the themes short at half of a Brick's panel.
-	narrow := list.W < jlxS(430)
+	swW := jlxS(84)
+	if swW > list.W/3 {
+		swW = list.W / 3
+	}
+	// The description takes as many lines as it needs under the name, up to
+	// four. The number is measured, not a fixed width: at half of a Brick's
+	// panel with large text, one or two lines cut the longer descriptions.
+	checkW := m.icon + m.gap
+	textRoom := list.W - m.pad - (m.pad + swW + m.pad) - m.pad - checkW
+	descLines := 1
+	if captionFont := jlxFont(config, "caption"); captionFont != nil {
+		for _, key := range jlxThemeOrder {
+			n := len(wrapTextLinesRaw(captionFont, jlxThemeDescription(key), textRoom, 99))
+			if n > descLines {
+				descLines = n
+			}
+		}
+	}
+	if descLines > 4 {
+		descLines = 4
+	}
+	narrow := descLines > 1
 	rowH := m.row2H + m.gap
 	if narrow {
-		rowH += m.lineH[jlxRoleCaption] + jlxS(4)
+		rowH += int32(descLines-1) * (m.lineH[jlxRoleCaption] + jlxS(4))
 	}
 	// Six looks do not fill a tall window. Let the rows grow into it, up to a
 	// size where the miniature still reads, instead of leaving a dead half.
@@ -81,15 +100,11 @@ func jlxDrawThemes(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, 
 		}
 	}
 	first, last := jlxListWindow(w, len(jlxThemeOrder), int(list.H/rowH))
-	swW := jlxS(84)
-	if swW > list.W/3 {
-		swW = list.W / 3
-	}
 	current := jlxThemeName()
 	lhBody, lhCap := m.lineH[jlxRoleBody], m.lineH[jlxRoleCaption]
 	descH := lhCap
 	if narrow {
-		descH = 2*lhCap + jlxS(4)
+		descH = int32(descLines)*lhCap + int32(descLines-1)*jlxS(4)
 	}
 	for i := first; i < last; i++ {
 		key := jlxThemeOrder[i]
@@ -122,7 +137,7 @@ func jlxDrawThemes(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, 
 		jlxTextRaw(r, config, "body", jlxTruncateRaw(config, "body", jlxThemeLabel(key), room), L.ink, tx, ty)
 		desc := jlxThemeDescription(key)
 		if narrow {
-			jlxWrappedText(r, config, "caption", desc, L.muted, tx, ty+lhBody, room, 2)
+			jlxWrappedText(r, config, "caption", desc, L.muted, tx, ty+lhBody, room, descLines)
 		} else {
 			jlxTextRaw(r, config, "caption", jlxTruncateRaw(config, "caption", desc, room), L.muted, tx, ty+lhBody)
 		}

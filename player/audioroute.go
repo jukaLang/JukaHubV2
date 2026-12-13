@@ -29,8 +29,9 @@ package main
 // JukaHub closes every real output so the game can open the speaker or headset
 // itself; the child gets AUDIODEV pointing at a connected headset. When the
 // game exits, the speaker outputs reopen and the monitor can take the headset
-// back. Windows never leaves the speaker route: there SDL's default device
-// already follows the system's default output.
+// back. Windows never leaves the speaker route: the system owns the default
+// output there, and audiohotplug.go reopens the outputs on a new one (Bluetooth
+// headphones included).
 //
 // audioroute_bluealsa.go gets BlueALSA and the headset's A2DP stream ready
 // first (the stock TrimUI firmware starts neither), hands the headset to games
@@ -854,7 +855,7 @@ func audioRouteKick() {
 func audioRouteUpdate(addr string) {
 	// Only the handhelds: a desktop Linux has PipeWire or PulseAudio for its
 	// headsets, and starting bluealsa there would take the headset from them.
-	// Windows' default device already follows the system's output.
+	// Windows follows the system's own default output (audiohotplug.go).
 	if runtime.GOOS != "linux" || !IsTrimuiDevice() {
 		return
 	}

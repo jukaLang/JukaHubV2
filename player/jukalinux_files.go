@@ -215,7 +215,7 @@ func jlxFilesOpenEntry(w *jlxWindow, config *Config, i int) {
 	case jlxIsAppFile(entry.name):
 		app, err := jlxParseAppFile(path)
 		if err != nil {
-			jlxNotice("Not a JukaLinux app: "+err.Error(), true)
+			jlxNotice("Not a "+jlxName()+" app: "+err.Error(), true)
 			return
 		}
 		jlxLaunchApp(config, app)
@@ -224,7 +224,7 @@ func jlxFilesOpenEntry(w *jlxWindow, config *Config, i int) {
 	case jlxLooksLikeText(path):
 		jlxOpenEditor(config, path)
 	default:
-		jlxNotice("No JukaLinux app opens "+entry.name+" yet. JukaHub's own Files can.", false)
+		jlxNotice("No "+jlxName()+" app opens "+entry.name+" yet. JukaHub's own Files can.", false)
 	}
 }
 

@@ -518,6 +518,10 @@ const (
 	// mediaRecoverCooldown keeps one page from falling back to a download more
 	// than once in a short while, whatever loop a strange link could make.
 	mediaRecoverCooldown = 2 * time.Minute
+	// mediaStreamRetryCooldown spaces fresh-stream resumes of one page: a URL
+	// that expired mid-play is worth one fresh resolve, but a page that keeps
+	// cutting out goes to the download instead of looping.
+	mediaStreamRetryCooldown = 10 * time.Minute
 	// mediaHealthMaxPages bounds the per-page tables.
 	mediaHealthMaxPages = 64
 )
@@ -529,7 +533,8 @@ var mediaStreamHealth = struct {
 	skipAll    time.Time            // until then every YouTube video downloads first
 	skipPage   map[string]time.Time // per page: until then it downloads first
 	recovered  map[string]time.Time // per page: when its last fallback began
-}{skipPage: map[string]time.Time{}, recovered: map[string]time.Time{}}
+	retried    map[string]time.Time // per page: when its stream last resumed on a fresh URL
+}{skipPage: map[string]time.Time{}, recovered: map[string]time.Time{}, retried: map[string]time.Time{}}
 
 // mediaStreamHealthReset forgets everything above (tests).
 func mediaStreamHealthReset() {
@@ -539,6 +544,7 @@ func mediaStreamHealthReset() {
 	mediaStreamHealth.skipAll = time.Time{}
 	mediaStreamHealth.skipPage = map[string]time.Time{}
 	mediaStreamHealth.recovered = map[string]time.Time{}
+	mediaStreamHealth.retried = map[string]time.Time{}
 	mediaStreamHealth.mu.Unlock()
 }
 
@@ -618,6 +624,22 @@ func mediaNoteStreamOpened(page string) {
 	mediaStreamHealth.mu.Unlock()
 }
 
+// mediaNoteDownloadOpened records that a downloaded YouTube video reached its
+// first frame. The blanket hold that sends every video to the download after
+// two failed streams has done its job: the user is watching, and the next
+// video may try the stream again. The page's own skip stays, so the video that
+// refused still downloads first.
+func mediaNoteDownloadOpened(page string) {
+	if youtubeVideoID(page) == "" {
+		return
+	}
+	mediaStreamHealth.mu.Lock()
+	mediaStreamHealth.skipAll = time.Time{}
+	mediaStreamHealth.failures = 0
+	mediaStreamHealth.lastFailed = ""
+	mediaStreamHealth.mu.Unlock()
+}
+
 // mediaNoteDownloadFailed records that page's download failed as well. The
 // skip above sends a page (or every YouTube video) to the download because
 // the stream just failed; when the download fails too it is no better than
@@ -653,9 +675,31 @@ func mediaClaimRecovery(page string, now time.Time) bool {
 
 // ── Taking over ─────────────────────────────────────────────────────────
 
+// mediaClaimStreamRetry reports whether page's stream may be resumed on a
+// freshly resolved URL now, and records that it was. One fresh stream per
+// cooldown: if that one cuts out too, the download takes over.
+func mediaClaimStreamRetry(page string, now time.Time) bool {
+	page = strings.TrimSpace(page)
+	if page == "" {
+		return false
+	}
+	mediaStreamHealth.mu.Lock()
+	defer mediaStreamHealth.mu.Unlock()
+	if at, ok := mediaStreamHealth.retried[page]; ok && now.Sub(at) < mediaStreamRetryCooldown {
+		return false
+	}
+	if len(mediaStreamHealth.retried) >= mediaHealthMaxPages {
+		mediaStreamHealth.retried = map[string]time.Time{}
+	}
+	mediaStreamHealth.retried[page] = now
+	return true
+}
+
 // mediaRecoverStream runs on the decoder's goroutine after a failed session
-// was closed (finish). A web video falls back to the download; anything else,
-// or a web video that already fell back a moment ago, says why it stopped.
+// was closed (finish). A stream that played and then broke off is resumed on a
+// fresh URL first — a signed link expires mid-play — and a stream that cannot
+// play at all, a second break, or anything else falls back to the download (or
+// says why it stopped).
 func mediaRecoverStream(config *Config, f *mediaStreamFailure) {
 	if f == nil {
 		return
@@ -691,6 +735,18 @@ func mediaRecoverStream(config *Config, f *mediaStreamFailure) {
 	// The resume point was saved as the session closed, so Play carries on.
 	if f.frames > 0 && f.floating {
 		showToast("The stream cut out — play it again to carry on", ToastWarn())
+		return
+	}
+	// A stream that played and then broke off usually lost a URL that expired:
+	// resolve a fresh one and carry on from where it stopped, instead of making
+	// the user wait for the whole file. A stream that never opened is not
+	// retried here: the fresh URL would meet the same refusal. The download
+	// claim below stays free for the retry's own failure.
+	if config != nil && webVideo && f.frames > 0 && !mediaStreamSkipped(page, now) &&
+		mediaClaimStreamRetry(page, now) {
+		showToast("The stream cut out — reconnecting", ToastInfo())
+		mediaRestorePlayOrigin(f.origin)
+		mediaResumeStream(config, page, f.resumeAt())
 		return
 	}
 	if config == nil || !webVideo || !mediaClaimRecovery(page, now) {
@@ -747,7 +803,31 @@ func mediaRestorePlayOrigin(scene string) {
 // as an initializer that is an initialization cycle the compiler refuses.
 var mediaDownloadInstead func(config *Config, page string, resume float64)
 
-func init() { mediaDownloadInstead = mediaDownloadFromCard }
+// mediaResumeStream plays page again on a freshly resolved stream at resume.
+// It is the mid-play recovery before the download, and a variable for the
+// same reason as mediaDownloadInstead.
+var mediaResumeStream func(config *Config, page string, resume float64)
+
+func init() {
+	mediaDownloadInstead = mediaDownloadFromCard
+	mediaResumeStream = mediaResumeFromStream
+}
+
+// mediaResumeFromStream starts a new load for page, as a Play press would: it
+// resolves a fresh URL (the failed one was forgotten), starts the stream at
+// resume, and downloads the file if no stream can be had after all.
+func mediaResumeFromStream(config *Config, page string, resume float64) {
+	// Only when nothing is being loaded: a Play the user pressed in the
+	// meantime owns the player, and a background recovery must not cancel it.
+	prepareSeq, prepareCtx, ok := beginVideoPrepareIfIdle(recentVideoTitle(page))
+	if !ok {
+		return
+	}
+	setPlaybackPageURL(page)
+	go func() {
+		resolveAndStartPlayback(prepareSeq, prepareCtx, config, page, resume, "stream resume")
+	}()
+}
 
 // mediaDownloadFromCard is the load a stream that fails its probe already ends
 // on (playWithTempFile), with the same loading card and B to cancel.
