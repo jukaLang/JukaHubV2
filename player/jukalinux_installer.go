@@ -119,10 +119,47 @@ func jlxInstallerRunnerAvailable(runner string) bool {
 	return err == nil
 }
 
+// jlxEnsureFlatpakSync tries to make flatpak available right now (not in a
+// background goroutine) and reports whether it ended up on PATH. It is used
+// by the installer when flatpak is missing, so an install can proceed instead
+// of failing with "flatpak is not installed".
+func jlxEnsureFlatpakSync() bool {
+	if _, err := jlxLookPath("flatpak"); err == nil {
+		return true
+	}
+	if linuxPkgSupported() && IsOnline() {
+		o := &linuxPkgIO{out: func(string) {}}
+		if err := linuxPkgEnsure(context.Background(), []string{"flatpak"}, true, o); err == nil {
+			if _, err := jlxLookPath("flatpak"); err == nil {
+				return true
+			}
+		}
+	}
+	for _, pm := range [][]string{{"apt-get", "install", "-y", "flatpak"}, {"apt", "install", "-y", "flatpak"}} {
+		cmd := jlxCommand("sudo", append([]string{}, pm...)...)
+		if cmd == nil {
+			continue
+		}
+		if err := cmd.Run(); err == nil {
+			if _, err := jlxLookPath("flatpak"); err == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func jlxInstallItem(item jlxInstallerItem) {
 	url := item.downloadURL
 	if item.resolveURL != nil {
 		url = item.resolveURL()
+	}
+	if item.runner == "flatpak" && !jlxInstallerRunnerAvailable("flatpak") {
+		jlxNotice("Installing flatpak…", false)
+		if !jlxEnsureFlatpakSync() {
+			jlxNotice("flatpak could not be installed on this system.", true)
+			return
+		}
 	}
 	if url != "" {
 		if !jlxInstallerRunnerAvailable(item.runner) {
@@ -212,8 +249,11 @@ func jlxDownloadAndInstall(item jlxInstallerItem) {
 
 func jlxInstallFlatpakFile(path string) {
 	if !jlxInstallerRunnerAvailable("flatpak") {
-		jlxNotice("flatpak is not installed on this system.", true)
-		return
+		jlxNotice("Installing flatpak…", false)
+		if !jlxEnsureFlatpakSync() {
+			jlxNotice("flatpak could not be installed on this system.", true)
+			return
+		}
 	}
 	go func() {
 		// Remember which flatpak apps were installed before this bundle, so

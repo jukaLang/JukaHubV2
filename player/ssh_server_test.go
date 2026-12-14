@@ -89,7 +89,7 @@ func TestSSHAuthCallbacks(t *testing.T) {
 	other := testSSHSigner(t)
 	const password = "abcd-efgh-jkmn-pqrs"
 
-	config := buildSSHServerConfig(signer, password, []ssh.PublicKey{authorized.PublicKey()})
+	config := buildSSHServerConfig(signer, func() string { return password }, []ssh.PublicKey{authorized.PublicKey()})
 
 	if _, err := config.PasswordCallback(testSSHMeta{user: sshUserName}, []byte(password)); err != nil {
 		t.Fatalf("correct password rejected: %v", err)
@@ -113,7 +113,7 @@ func TestSSHAuthCallbacks(t *testing.T) {
 		t.Fatal("authorized key accepted for a different user")
 	}
 
-	passwordOnly := buildSSHServerConfig(signer, password, nil)
+	passwordOnly := buildSSHServerConfig(signer, func() string { return password }, nil)
 	if passwordOnly.PublicKeyCallback != nil {
 		t.Fatal("public key callback set without an authorized keys file")
 	}
@@ -123,7 +123,7 @@ func TestSSHAuthCallbacks(t *testing.T) {
 // sha256(""), so every password attempt used to succeed.
 func TestSSHRejectsEmptyPassword(t *testing.T) {
 	signer := testSSHSigner(t)
-	config := buildSSHServerConfig(signer, "", nil)
+	config := buildSSHServerConfig(signer, func() string { return "" }, nil)
 	if _, err := config.PasswordCallback(testSSHMeta{user: sshUserName}, nil); err == nil {
 		t.Fatal("empty password accepted when none is configured")
 	}

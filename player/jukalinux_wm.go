@@ -792,6 +792,13 @@ func jlxWinEndDrag(x, y int32) {
 	if w == nil || d.resize || !d.moved {
 		return
 	}
+	area := jlxWorkArea()
+	if y >= area.Y+area.H-7 {
+		w.minimized = true
+		PlayToggleSound()
+		frameMarkDirty()
+		return
+	}
 	if place := jlxSnapZone(x, y); place != jlxPlaceNormal {
 		w.place = place
 		PlayToggleSound()

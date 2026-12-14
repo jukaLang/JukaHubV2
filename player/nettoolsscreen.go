@@ -1149,6 +1149,7 @@ func netToolsServerSheet(s *toolsHubSheet, id string) {
 		s.pills = append(s.pills, toolsHubPill{id: "sshport", label: "Port: " + strconv.Itoa(sshPort())})
 		s.pills = append(s.pills, toolsHubPill{id: "sshpass", label: "New password"})
 		s.pills = append(s.pills, toolsHubPill{id: "sshpassset", label: "Set password"})
+		s.pills = append(s.pills, toolsHubPill{id: "sshpasscopy", label: "Copy password"})
 		s.pills = append(s.pills, toolsHubPill{id: "sshidle", label: "Autostop: " + strconv.Itoa(fileServerIdleMinutesConfigured()) + " min"})
 	}
 	s.pills = append(s.pills, toolsHubPill{id: "close", label: "Close"})
@@ -1210,6 +1211,9 @@ func netToolsSheetAction(config *Config, action string) {
 	case "sshpassset":
 		PlayActivateSound()
 		vkOpenNetPrompt(netPromptSSHPass, sshSrv.Password())
+	case "sshpasscopy":
+		PlayActivateSound()
+		netToolsCopy(sshSrv.Password(), "Password copied")
 	case "sshidle":
 		PlayActivateSound()
 		vkOpenNetPrompt(netPromptSSHIdle, strconv.Itoa(fileServerIdleMinutesConfigured()))

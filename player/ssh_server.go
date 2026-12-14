@@ -196,7 +196,7 @@ func sshServePassPath() string { return filepath.Join(sshKeyDir(), sshServePassF
 // (or the file holds something that is not one of ours).
 func sshServeLoadPassword() (string, error) {
 	if b, err := os.ReadFile(sshServePassPath()); err == nil {
-		if pw := strings.TrimSpace(string(b)); len(pw) >= 8 && len(pw) <= 64 {
+		if pw := strings.TrimSpace(string(b)); len(pw) >= 4 && len(pw) <= 64 {
 			return pw, nil
 		}
 	}
@@ -375,7 +375,7 @@ func (s *sshService) startAt(root, addr string) error {
 	if err != nil {
 		return fmt.Errorf("SSH authorized keys: %w", err)
 	}
-	config := buildSSHServerConfig(signer, password, authorized)
+	config := buildSSHServerConfig(signer, func() string { return s.Password() }, authorized)
 
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -623,14 +623,13 @@ func sshPasswordDigest(password string) []byte {
 	return mac.Sum(nil)
 }
 
-func buildSSHServerConfig(hostKey ssh.Signer, password string, authorized []ssh.PublicKey) *ssh.ServerConfig {
+func buildSSHServerConfig(hostKey ssh.Signer, passwordFn func() string, authorized []ssh.PublicKey) *ssh.ServerConfig {
 	authorizedSet := make(map[string]struct{}, len(authorized))
 	for _, key := range authorized {
 		if key != nil {
 			authorizedSet[string(key.Marshal())] = struct{}{}
 		}
 	}
-	passwordHash := sshPasswordDigest(password)
 
 	config := &ssh.ServerConfig{
 		ServerVersion: "SSH-2.0-JukaHub",
@@ -639,13 +638,17 @@ func buildSSHServerConfig(hostKey ssh.Signer, password string, authorized []ssh.
 			if meta.User() != sshUserName {
 				return nil, fmt.Errorf("unknown user")
 			}
+			password := ""
+			if passwordFn != nil {
+				password = passwordFn()
+			}
 			// A server started without a password must not accept an empty
 			// one: every unauthenticated client would match.
 			if password == "" {
 				logWarn("ssh", "password auth refused for %s: no password configured", meta.RemoteAddr())
 				return nil, fmt.Errorf("password auth disabled")
 			}
-			if subtle.ConstantTimeCompare(sshPasswordDigest(string(pass)), passwordHash) != 1 {
+			if subtle.ConstantTimeCompare(sshPasswordDigest(string(pass)), sshPasswordDigest(password)) != 1 {
 				logWarn("ssh", "password rejected for %s from %s", meta.User(), meta.RemoteAddr())
 				return nil, fmt.Errorf("password rejected")
 			}

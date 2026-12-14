@@ -453,7 +453,7 @@ func ytdlpRunUpdate(target string, trigger ytdlpTrigger) {
 		if trigger == ytdlpTriggerFailure || trigger == ytdlpTriggerManual {
 			// The failure's message said a check had started; it says how
 			// that ended, or the user waits for an update that is not coming.
-			ShowToast("yt-dlp is already the newest version — try again later", ToastKindInfo)
+			ShowToast("yt-dlp is already the newest version ("+ytdlpVersionLabel(installed)+")", ToastKindInfo)
 		}
 		return
 	}
@@ -531,6 +531,14 @@ func ytdlpNetworkBack() {
 func ytdlpBootCheck() {
 	if appConfig == nil || !IsOnline() {
 		return
+	}
+	// Make sure the QuickJS-NG runtime is beside yt-dlp even when no update is
+	// due: without it yt-dlp cannot run YouTube's JS challenges and the full
+	// format list stays out of reach, so videos fall through to a download.
+	if target, managed := ytdlpManagedPath(appConfig); managed && target != "" {
+		if ytDlpJSRuntimePath(target) == "" {
+			_ = ytdlpJSRuntimeEnsure(context.Background(), filepath.Dir(target))
+		}
 	}
 	requestYtDlpUpdate(appConfig, ytdlpTriggerRoutine, nil)
 }

@@ -330,7 +330,7 @@ func streamAttempts(maxHeight int, jsRuntime bool) []streamAttempt {
 	// each (videoplayer.go), so this is the first and best attempt.
 	pair := streamAttempt{
 		name: "separate picture and sound",
-		args: []string{"-f", fmt.Sprintf("bv*[height<=%d]+ba/b[height<=%d]", maxHeight, maxHeight)},
+		args: []string{"-f", ytdlJoinedFormat(maxHeight, "")},
 	}
 	// android alone. It used to share this call with android_vr, but since
 	// 2026-08-17 the CDN refuses every android_vr format (yt-dlp issue 17456)

@@ -315,8 +315,8 @@ func TestStreamAttemptsOrder(t *testing.T) {
 		t.Fatalf("%d attempts, want the pair and the muxed ones", len(attempts))
 	}
 	first := strings.Join(attempts[0].args, " ")
-	if !strings.Contains(first, "bv*[height<=720]+ba/b[height<=720]") {
-		t.Errorf("first attempt %q, want separate picture and sound", first)
+	if !strings.Contains(first, "vcodec^=avc1") {
+		t.Errorf("first attempt %q, want separate picture and sound with H.264 first", first)
 	}
 	// The muxed attempts stay behind it, android first without a runtime.
 	if second := strings.Join(attempts[1].args, " "); !strings.Contains(second, "player_client=android") {

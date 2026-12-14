@@ -179,6 +179,16 @@ func systemAppDirs() []string {
 	if isDir("/usr/local/share/applications") {
 		dirs = append(dirs, "/usr/local/share/applications")
 	}
+	// Flatpak exports one .desktop file per installed app here, so apps
+	// installed through flatpak show up in the app list and can be launched.
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if d := filepath.Join(home, ".local", "share", "flatpak", "exports", "share", "applications"); isDir(d) {
+			dirs = append(dirs, d)
+		}
+	}
+	if d := "/var/lib/flatpak/exports/share/applications"; isDir(d) {
+		dirs = append(dirs, d)
+	}
 	return dirs
 }
 

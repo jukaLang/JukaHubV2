@@ -109,6 +109,8 @@ var iconDefs = [...]iconDef{
 		s: M16 9.5 L21 14.5 M21 9.5 L16 14.5`},
 	{"chevron-down", `
 		s: M6 9.5 L12 15.5 L18 9.5`},
+	{"chevron-up", `
+		s: M6 14.5 L12 8.5 L18 14.5`},
 	{"back", `
 		s: M19 12 H5 M11 6 L5 12 L11 18`},
 	{"forward", `
@@ -277,6 +279,8 @@ var iconDefs = [...]iconDef{
 		s: O12 13 3.5`},
 	{"grid", `
 		s: R3 3 7 7 1.5 R14 3 7 7 1.5 R3 14 7 7 1.5 R14 14 7 7 1.5`},
+	{"cascade", `
+		s: R3 6 15 15 2 R6 3 15 15 2`},
 	{"list", `
 		s: M9 6 H21 M9 12 H21 M9 18 H21
 		sw1.25: M4 6 M4 12 M4 18`},

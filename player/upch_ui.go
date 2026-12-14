@@ -233,7 +233,7 @@ func upchConfirmCachedInstall() {
 		Title:    "Install JukaHub " + v.ReadyLabel + " now?",
 		Body:     body,
 		Confirm:  "Install & Restart",
-		HighRisk: true,
+		HighRisk: false,
 	}
 }
 

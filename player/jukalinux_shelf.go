@@ -11,6 +11,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -501,6 +502,12 @@ func jlxOpenDesktopMenu(x, y int32) {
 	items := []jlxMenuItem{
 		{label: "New terminal", icon: "terminal", act: func(c *Config) { jlxOpenTerminal(c, "") }},
 		{label: "Files", icon: "files", act: func(c *Config) { jlxOpenFiles(c, "") }},
+		{label: "Home", icon: "files", act: func(c *Config) { jlxOpenFiles(c, jlxUserHome(jlx.paths, jlxCurrentID())) }},
+		{label: "Documents", icon: "files", act: func(c *Config) { jlxOpenFiles(c, filepath.Join(jlxUserHome(jlx.paths, jlxCurrentID()), "Documents")) }},
+		{label: "Downloads", icon: "files", act: func(c *Config) { jlxOpenFiles(c, filepath.Join(jlxUserHome(jlx.paths, jlxCurrentID()), "Downloads")) }},
+		{label: "Trash", icon: "files", act: func(c *Config) { jlxOpenFiles(c, filepath.Join(jlxUserHome(jlx.paths, jlxCurrentID()), ".local", "share", "Trash", "files")) }},
+		{label: "Empty Trash", icon: "cleanup", act: func(c *Config) { jlxEmptyTrash() }},
+		{label: "Quick play (15 min)", icon: "continue", act: func(c *Config) { jlxQuickPlay() }},
 		{label: "Next theme", icon: "palette", act: func(c *Config) {
 			if jlxFixedSkin() {
 				jlxNotice("Evergreen stays green. Open JukaLinux for other themes.", false)
@@ -510,7 +517,7 @@ func jlxOpenDesktopMenu(x, y int32) {
 		}},
 		{label: "Desktop settings", icon: "settings", act: func(c *Config) { jlxOpenSettings(c) }},
 		{label: "Show desktop", icon: "grid", act: func(*Config) { jlxShowDesktop() }},
-		{label: "Cascade windows", icon: "windows", act: func(*Config) { jlxWinCascade() }},
+		{label: "Cascade windows", icon: "cascade", act: func(*Config) { jlxWinCascade() }},
 		{label: "Tile windows", icon: "grid", act: func(*Config) { jlxWinTile() }},
 		{label: "Lock", icon: "lock", act: func(c *Config) { jlxLock(c) }},
 	}
@@ -690,6 +697,32 @@ func jlxDrawShelf(r *sdl.Renderer, config *Config, L jlxPalette) {
 			x -= m.gap + ww
 			drawStatusSignalBars(r, x, g.bar.Y+(g.bar.H-wh)/2, ww, wh, tray.wifi, L.bad)
 		}
+		// Overflow area (Windows-style): secondary tray icons live behind a
+		// chevron until the user expands them.
+		chevW := m.icon
+		if jlxTrayOverflow {
+			// bluetooth
+			if statusBluetoothAvailable() {
+				iw := m.icon
+				x -= m.gap + iw
+				iconDraw(r, "bluetooth", sdl.Rect{X: x, Y: g.bar.Y + (g.bar.H-iw)/2, W: iw, H: iw}, L.ink)
+			}
+			// weather temperature
+			if wt := jlxTrayWeather(config); wt != "" {
+				tw := jlxTextWidthRaw(config, "caption", wt)
+				x -= m.gap + tw
+				jlxTextRaw(r, config, "caption", wt, L.ink, x, jlxMidY(g.bar.Y, g.bar.H, "caption"))
+			}
+		}
+		// chevron toggle
+		x -= m.gap + chevW
+		chevRect := sdl.Rect{X: x, Y: g.bar.Y + (g.bar.H-chevW)/2, W: chevW, H: chevW}
+		chevName := "chevron-up"
+		if !jlxTrayOverflow {
+			chevName = "chevron-down"
+		}
+		iconDraw(r, chevName, chevRect, L.ink)
+		jlxAddHit("tb:trayoverflow", sdl.Rect{X: chevRect.X - jlxS(2), Y: chevRect.Y - jlxS(2), W: chevW + jlxS(4), H: chevW + jlxS(4)}, true, func(*Config) { jlxTrayOverflow = !jlxTrayOverflow; frameMarkDirty() })
 		// The notification bell: the unread badge, and a click or A opens the
 		// center on every workspace.
 		bellW := jlxNotifyBellSize()
@@ -1073,4 +1106,61 @@ func jlxDesktopAppAt(config *Config, id string) (jlxApp, bool) {
 		return jlxApp{}, false
 	}
 	return apps[n], true
+}
+
+// jlxTrayWeather returns a short temperature string for the tray, or "" when
+// weather is off or not ready.
+func jlxTrayWeather(config *Config) string {
+	desc, temps := ambientWeather(config)
+	if desc == "" && temps == "" {
+		return ""
+	}
+	if temps == "" {
+		return ""
+	}
+	return temps
+}
+
+var jlxTrayOverflow bool
+
+// jlxEmptyTrash empties the user's Trash folder, like MATE's Empty Trash.
+func jlxEmptyTrash() {
+	home := jlxUserHome(jlx.paths, jlxCurrentID())
+	trash := filepath.Join(home, ".local", "share", "Trash", "files")
+	entries, err := os.ReadDir(trash)
+	if err != nil {
+		PlayBackSound()
+		return
+	}
+	for _, e := range entries {
+		_ = os.RemoveAll(filepath.Join(trash, e.Name()))
+	}
+	// also clear info dir
+	info := filepath.Join(home, ".local", "share", "Trash", "info")
+	if infos, err := os.ReadDir(info); err == nil {
+		for _, e := range infos {
+			_ = os.RemoveAll(filepath.Join(info, e.Name()))
+		}
+	}
+	PlayActivateSound()
+	frameMarkDirty()
+}
+
+// jlxQuickPlay suggests a couple of recently played games for a short session.
+func jlxQuickPlay() {
+	recents := recentGames()
+	if len(recents) == 0 {
+		ShowToast("No recent games to suggest", ToastKindInfo)
+		return
+	}
+	n := 3
+	if len(recents) < n {
+		n = len(recents)
+	}
+	names := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		names = append(names, recents[i].Title)
+	}
+	ShowToast("Try: " + strings.Join(names, ", "), ToastKindInfo)
+	PlayActivateSound()
 }
