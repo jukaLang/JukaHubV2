@@ -409,7 +409,10 @@ func (m *netMonitor) update() {
 		go installMissingToolsAfterReconnect()
 		// The startup yt-dlp check is skipped when the device launched
 		// offline; this is that pass, run the moment a connection exists.
-		ytdlpBootCheck()
+		// The pause an offline attempt left behind is cleared first, so the
+		// reconnect is not made to wait ten more minutes for it.
+		ytdlpNetworkBack()
+		go ytdlpBootCheck()
 	case changed && wakeOpen:
 		logDebug("net", "offline after the wake — waiting for the Wi-Fi to come back")
 	}

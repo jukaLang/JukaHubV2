@@ -26,7 +26,11 @@ package main
 //     install quietly downloaded every video and never asked for a newer
 //     extractor, because the download itself succeeded;
 //   - on demand from Patch's "Update yt-dlp now" row. This bypasses the age
-//     and recent-check gates, but still waits for a playing video to finish.
+//     and recent-check gates, but still waits for a playing video to finish;
+//   - at startup, and again the moment a connection comes up after a launch
+//     without one (netmon.go), so a card that never opens Media is still kept
+//     current and a failed attempt made before the radio was ready does not
+//     delay the next check.
 //
 // The download reuses the installer's pieces: the same release lookup through
 // the approved-repo list, the same staged ".part" file in the tools folder, the
@@ -506,6 +510,19 @@ func ytdlpRunUpdate(target string, trigger ytdlpTrigger) {
 		return
 	}
 	ShowToast("yt-dlp updated to "+rel.tag, ToastKindSuccess)
+}
+
+// ytdlpNetworkBack clears the debounce an attempt made before the network was
+// up left behind. IsOnline is optimistic until the first probe, so a launch
+// with the radio still coming up can start a check that fails as offline and
+// then refuse the reconnect pass for ytdlpFailedRetryAfter. A successful
+// check's lastCheck is kept: that is what keeps the interval honest. A check
+// already running is not disturbed.
+func ytdlpNetworkBack() {
+	ytdlpUpdater.mu.Lock()
+	ytdlpUpdater.retryAt = time.Time{}
+	ytdlpUpdater.routineNext = time.Time{}
+	ytdlpUpdater.mu.Unlock()
 }
 
 // ytdlpBootCheck is the deferred startup pass: a device that never opens

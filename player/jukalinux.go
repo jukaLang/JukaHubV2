@@ -166,7 +166,6 @@ const jlxVersion = "0.5"
 var jlxNoticeHook func(string, bool)
 var jlx jlxUI
 
-
 // ── Colours and text ─────────────────────────────────────────────────────
 
 type jlxPalette struct {

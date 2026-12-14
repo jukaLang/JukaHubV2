@@ -283,6 +283,30 @@ func TestYtDlpStreamFailureWantsUpdate(t *testing.T) {
 	}
 }
 
+// A reconnect clears the pause an attempt made while the radio was still
+// coming up left behind, so the boot pass runs now, not ten minutes later.
+func TestYtDlpNetworkBackClearsRetryPause(t *testing.T) {
+	ytdlpUpdater.mu.Lock()
+	prevRetry, prevRoutine := ytdlpUpdater.retryAt, ytdlpUpdater.routineNext
+	ytdlpUpdater.retryAt = time.Now().Add(time.Hour)
+	ytdlpUpdater.routineNext = time.Now().Add(time.Hour)
+	ytdlpUpdater.mu.Unlock()
+	t.Cleanup(func() {
+		ytdlpUpdater.mu.Lock()
+		ytdlpUpdater.retryAt, ytdlpUpdater.routineNext = prevRetry, prevRoutine
+		ytdlpUpdater.mu.Unlock()
+	})
+
+	ytdlpNetworkBack()
+
+	ytdlpUpdater.mu.Lock()
+	defer ytdlpUpdater.mu.Unlock()
+	if !ytdlpUpdater.retryAt.IsZero() || !ytdlpUpdater.routineNext.IsZero() {
+		t.Fatalf("reconnect still waits: retryAt=%v routineNext=%v",
+			ytdlpUpdater.retryAt, ytdlpUpdater.routineNext)
+	}
+}
+
 // android_vr formats are refused by the CDN since 2026-08-17: the first
 // attempt must not ask for that client, and android must be asked first.
 func TestStreamAttemptsOrder(t *testing.T) {
