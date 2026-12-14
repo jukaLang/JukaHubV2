@@ -218,6 +218,10 @@ terminal, JukaLand, desktop keys) are in **[docs/CONTROLS.md](docs/CONTROLS.md)*
 
 ## What it can do
 
+Features marked **(Experimental)** are new and may not work on every device yet;
+features without a mark have been tested on a handheld. Please report results
+so the labels can move.
+
 ### Watch
 
 - **YouTube** — search, trending, Shorts, saved favourites, history, downloads
@@ -253,7 +257,7 @@ terminal, JukaLand, desktop keys) are in **[docs/CONTROLS.md](docs/CONTROLS.md)*
   catalogue, Wine through the firmware's own SDL2 (with Box64), the APK Store
   and AndroidRT for native Android games and Java apps — their own screens,
   lists, dialogs and Back behaviour included — plus itch.io homebrew, CHIP-8,
-  WASM-4 and HTML5 demos. [docs/PORTMASTER.md](docs/PORTMASTER.md) ·
+  WASM-4 and HTML5 demos. *(Android apps and Windows apps: Experimental)* [docs/PORTMASTER.md](docs/PORTMASTER.md) ·
   [docs/WINDOWS_APPS.md](docs/WINDOWS_APPS.md) ·
   [docs/ANDROID.md](docs/ANDROID.md)
 - **RomM server, NAS games and game profiles** — browse and download from your
@@ -291,7 +295,7 @@ terminal, JukaLand, desktop keys) are in **[docs/CONTROLS.md](docs/CONTROLS.md)*
   Home Assistant (Apple Home and Google Home through Matter), plus Pi-hole,
   Tailscale and WireGuard status. [docs/SMART_HOME.md](docs/SMART_HOME.md)
 - **Voice** — press **Menu** and say what you want, through the handheld's
-  microphone or your phone. [docs/VOICE.md](docs/VOICE.md)
+  microphone or your phone. [docs/VOICE.md](docs/VOICE.md) *(Experimental)*
 
 ### Make it yours
 

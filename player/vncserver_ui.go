@@ -256,12 +256,6 @@ func vncTelnetPress(config *Config, id string) bool {
 		return false
 	}
 	PlayActivateSound()
-	if !vncTelnetRunning(id) {
-		vncTelnetToggle(config, id)
-		if !vncTelnetRunning(id) {
-			return true
-		}
-	}
 	netToolsShowSheet(id)
 	return true
 }

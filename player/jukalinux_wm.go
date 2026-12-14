@@ -1456,3 +1456,78 @@ func jlxListWindow(w *jlxWindow, count, visible int) (int, int) {
 	}
 	return int(w.scroll), end
 }
+
+// jlxWinCascade arranges every window on this workspace in a staggered stack,
+// restoring any that were minimized, so they can be reached one at a time.
+func jlxWinCascade() {
+	wins := jlxWinsHere()
+	if len(wins) == 0 {
+		return
+	}
+	area := jlxWorkArea()
+	for _, w := range wins {
+		if w.minimized {
+			w.minimized = false
+		}
+		w.place = jlxPlaceNormal
+	}
+	step := jlxS(28)
+	cw := area.W * 2 / 3
+	ch := area.H * 2 / 3
+	if cw < 320 {
+		cw = 320
+	}
+	if ch < 240 {
+		ch = 240
+	}
+	for i, w := range wins {
+		x := area.X + int32(i)*step
+		y := area.Y + int32(i)*step
+		if x+cw > area.X+area.W {
+			x = area.X
+		}
+		if y+ch > area.Y+area.H {
+			y = area.Y
+		}
+		w.rect = sdl.Rect{X: x, Y: y, W: cw, H: ch}
+	}
+	frameMarkDirty()
+	PlayActivateSound()
+}
+
+// jlxWinTile splits this workspace between every window in a grid, restoring
+// any that were minimized.
+func jlxWinTile() {
+	wins := jlxWinsHere()
+	if len(wins) == 0 {
+		return
+	}
+	area := jlxWorkArea()
+	for _, w := range wins {
+		if w.minimized {
+			w.minimized = false
+		}
+		w.place = jlxPlaceNormal
+	}
+	n := len(wins)
+	cols := 1
+	for cols*cols < n {
+		cols++
+	}
+	rows := (n + cols - 1) / cols
+	cw := area.W / int32(cols)
+	ch := area.H / int32(rows)
+	if cw < 160 {
+		cw = 160
+	}
+	if ch < 120 {
+		ch = 120
+	}
+	for i, w := range wins {
+		c := i % cols
+		r := i / cols
+		w.rect = sdl.Rect{X: area.X + int32(c)*cw, Y: area.Y + int32(r)*ch, W: cw, H: ch}
+	}
+	frameMarkDirty()
+	PlayActivateSound()
+}

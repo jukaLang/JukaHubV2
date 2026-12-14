@@ -427,7 +427,26 @@ func toolsHubDrawSheet(renderer *sdl.Renderer, config *Config, s *toolsHubSheet)
 	}
 	pillRowH := int32(0)
 	if len(s.pills) > 0 {
-		pillRowH = pillH + 14
+		availW := card.W - 24
+		if availW < 1 {
+			availW = 1
+		}
+		rowW := int32(0)
+		rows := 1
+		for i, p := range s.pills {
+			tw, _ := measureText(pillFont, p.label)
+			pw := tw + 40
+			if i > 0 && rowW+12+pw > availW {
+				rows++
+				rowW = pw
+			} else {
+				if i > 0 {
+					rowW += 12
+				}
+				rowW += pw
+			}
+		}
+		pillRowH = int32(rows)*(pillH+8) + 6
 	}
 	body := sdl.Rect{
 		X: card.X + OverlayPadX,
@@ -498,32 +517,61 @@ func toolsHubDrawSheet(renderer *sdl.Renderer, config *Config, s *toolsHubSheet)
 	s.pillRects = s.pillRects[:len(s.pills)]
 	if len(s.pills) > 0 {
 		const gap = int32(12)
-		total := int32(0)
+		availW := card.W - 24
+		if availW < 1 {
+			availW = 1
+		}
+		widths := make([]int32, len(s.pills))
 		for i, p := range s.pills {
 			tw, _ := measureText(pillFont, p.label)
-			s.pillRects[i] = sdl.Rect{W: tw + 40, H: pillH}
-			total += tw + 40
+			widths[i] = tw + 40
+			s.pillRects[i] = sdl.Rect{W: widths[i], H: pillH}
 		}
-		total += gap * int32(len(s.pills)-1)
-		x := card.X + (card.W-total)/2
-		py := card.Y + card.H - hintH - pillH - 4
-		for i, p := range s.pills {
-			r := s.pillRects[i]
-			r.X, r.Y = x, py
-			s.pillRects[i] = r
-			tint := sdl.Color{}
-			switch {
-			case p.danger:
-				tint = WithAlpha(ColorToastError, 60)
-			case p.accent:
-				tint = WithAlpha(glassAccent(), 60)
+		// Group pills into rows that fit the card width.
+		type pillRow struct{ start, end int }
+		var rows []pillRow
+		i := 0
+		for i < len(s.pills) {
+			r := pillRow{start: i}
+			rowW := widths[i]
+			i++
+			for i < len(s.pills) && rowW+gap+widths[i] <= availW {
+				rowW += gap + widths[i]
+				i++
 			}
-			hovered := pointInRect(mouseX, mouseY, r)
-			drawGlassButton(renderer, nil, r, p.label, pillFont, tint, glassState{
-				Focused: i == s.focus,
-				Hovered: hovered && i != s.focus,
-			})
-			x += r.W + gap
+			r.end = i
+			rows = append(rows, r)
+		}
+		py := card.Y + card.H - hintH - pillRowH + 6
+		for ri, r := range rows {
+			rowW := int32(0)
+			for j := r.start; j < r.end; j++ {
+				if j > r.start {
+					rowW += gap
+				}
+				rowW += widths[j]
+			}
+			x := card.X + (card.W-rowW)/2
+			ry := py + int32(ri)*(pillH+8)
+			for j := r.start; j < r.end; j++ {
+				p := s.pills[j]
+				rr := s.pillRects[j]
+				rr.X, rr.Y = x, ry
+				s.pillRects[j] = rr
+				tint := sdl.Color{}
+				switch {
+				case p.danger:
+					tint = WithAlpha(ColorToastError, 60)
+				case p.accent:
+					tint = WithAlpha(glassAccent(), 60)
+				}
+				hovered := pointInRect(mouseX, mouseY, rr)
+				drawGlassButton(renderer, nil, rr, p.label, pillFont, tint, glassState{
+					Focused: j == s.focus,
+					Hovered: hovered && j != s.focus,
+				})
+				x += widths[j] + gap
+			}
 		}
 	}
 

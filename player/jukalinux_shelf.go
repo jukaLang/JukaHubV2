@@ -349,7 +349,8 @@ func jlxLaunchApp(config *Config, app jlxApp) {
 	case "installer":
 		jlxOpenInstaller(config)
 	case "packages":
-		jlxOpenPackages(config)
+		jlxOpenView(config, "")
+		linuxPkgOpenScreen(config)
 	case "search":
 		jlxOpenSearch(config, "")
 	case "settings":
@@ -509,6 +510,8 @@ func jlxOpenDesktopMenu(x, y int32) {
 		}},
 		{label: "Desktop settings", icon: "settings", act: func(c *Config) { jlxOpenSettings(c) }},
 		{label: "Show desktop", icon: "grid", act: func(*Config) { jlxShowDesktop() }},
+		{label: "Cascade windows", icon: "windows", act: func(*Config) { jlxWinCascade() }},
+		{label: "Tile windows", icon: "grid", act: func(*Config) { jlxWinTile() }},
 		{label: "Lock", icon: "lock", act: func(c *Config) { jlxLock(c) }},
 	}
 	// The menu's title is drawn as written, so it is translated here: the rows

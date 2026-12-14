@@ -1319,6 +1319,13 @@ func netToolsServerPress(id string) {
 		netToolsShowSheet(id)
 		return
 	}
+	// FTP, like SFTP, opens its sheet first; the server starts only from the
+	// sheet's "Start server" button, so a tile press never starts it.
+	if !running && id == "ftp" {
+		PlayActivateSound()
+		netToolsShowSheet(id)
+		return
+	}
 	if !running {
 		PlayActivateSound()
 		if id == "ssh" {

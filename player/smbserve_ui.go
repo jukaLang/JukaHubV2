@@ -56,12 +56,6 @@ func smbServePress() {
 		ShowToast(firstLine(err.Error()), ToastKindInfo)
 		return
 	}
-	if !smbSrv.Running() {
-		toggleSMBServer()
-		if !smbSrv.Running() {
-			return
-		}
-	}
 	netToolsShowSheet("smb")
 }
 
