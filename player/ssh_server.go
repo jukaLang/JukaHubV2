@@ -7,8 +7,9 @@ package main
 //   - Only the "sftp" subsystem is served. Shell, exec, pty, agent forwarding,
 //     port forwarding and X11 are refused, so the service cannot be turned into
 //     a remote shell or a tunnel into the LAN.
-//   - Authentication is a per-start random password (shown in Tools) plus any
-//     OpenSSH public keys in <data>/ssh_authorized_keys. Password auth is rate
+//   - Authentication is a password kept in <data>/ssh_password (made on first
+//     use, shown in Tools; "New password" replaces it) plus any OpenSSH
+//     public keys in <data>/ssh_authorized_keys. Password auth is rate
 //     limited by MaxAuthTries and the connection cap.
 //   - The host key is an Ed25519 key persisted in the app data folder, so the
 //     laptop sees the same fingerprint on every launch and can detect a
@@ -57,6 +58,7 @@ const (
 	sshUserName        = "juka"
 	sshHostKeyFileName = "ssh_host_ed25519_key"
 	sshKeysFileName    = "ssh_authorized_keys"
+	sshServePassFile   = "ssh_password"
 )
 
 // sshService is the running SSH server. Use the package-level sshSrv.
@@ -116,16 +118,96 @@ func (s *sshService) Port() int {
 // User is the fixed account name. There is one account, not a system user.
 func (s *sshService) User() string { return sshUserName }
 
-// Password is the random password generated for the current run ("" when the
-// server has never started). It is intentionally not published as a config
-// variable or written to the log.
+// Password is the password for this share. It is made on first use and kept
+// in the app data folder (0600), like the SMB share's, so it stays the same
+// across starts and can be changed with NewPassword. It is shown on the device
+// only: never logged or published.
 func (s *sshService) Password() string {
 	if s == nil {
 		return ""
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.password == "" {
+		pw, err := sshServeLoadPassword()
+		if err != nil {
+			logWarn("ssh", "password: %v", err)
+			return ""
+		}
+		s.password = pw
+	}
 	return s.password
+}
+
+// NewPassword replaces the password and ends every connection, so a client that
+// remembered the old one has to sign in again.
+func (s *sshService) NewPassword() error {
+	pw, err := generateSSHPassword()
+	if err != nil {
+		return err
+	}
+	if err := AtomicWrite(sshServePassPath(), []byte(pw+"\n"), 0o600); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.password = pw
+	conns := make([]net.Conn, 0, len(s.conns))
+	for c := range s.conns {
+		conns = append(conns, c)
+	}
+	s.mu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+	return nil
+}
+
+// SetPassword stores a custom password (at least 4 characters) in place of the
+// generated one, and ends every connection so a client that remembered the
+// old one has to sign in again.
+func (s *sshService) SetPassword(pw string) error {
+	pw = strings.TrimSpace(pw)
+	if len(pw) < 4 {
+		return errors.New("password must be at least 4 characters")
+	}
+	if len(pw) > 64 {
+		return errors.New("password must be at most 64 characters")
+	}
+	if err := AtomicWrite(sshServePassPath(), []byte(pw+"\n"), 0o600); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.password = pw
+	conns := make([]net.Conn, 0, len(s.conns))
+	for c := range s.conns {
+		conns = append(conns, c)
+	}
+	s.mu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+	return nil
+}
+
+// sshServePassPath is where the password lives (next to the host key).
+func sshServePassPath() string { return filepath.Join(sshKeyDir(), sshServePassFile) }
+
+// sshServeLoadPassword reads the kept password, making one when there is none
+// (or the file holds something that is not one of ours).
+func sshServeLoadPassword() (string, error) {
+	if b, err := os.ReadFile(sshServePassPath()); err == nil {
+		if pw := strings.TrimSpace(string(b)); len(pw) >= 8 && len(pw) <= 64 {
+			return pw, nil
+		}
+	}
+	pw, err := generateSSHPassword()
+	if err != nil {
+		return "", err
+	}
+	if err := AtomicWrite(sshServePassPath(), []byte(pw+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	return pw, nil
 }
 
 // Fingerprint is the SHA256 fingerprint of the host key, for the user to
@@ -285,9 +367,9 @@ func (s *sshService) startAt(root, addr string) error {
 	if err != nil {
 		return fmt.Errorf("SSH host key: %w", err)
 	}
-	password, err := generateSSHPassword()
-	if err != nil {
-		return fmt.Errorf("generate SSH password: %w", err)
+	password := s.Password()
+	if password == "" {
+		return fmt.Errorf("generate SSH password: %w", errors.New("could not make or load the password"))
 	}
 	authorized, err := loadSSHAuthorizedKeys(sshAuthorizedKeysPath(keyDir))
 	if err != nil {

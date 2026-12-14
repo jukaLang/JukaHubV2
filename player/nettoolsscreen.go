@@ -1083,8 +1083,8 @@ func netToolsServerSheet(s *toolsHubSheet, id string) {
 		running = sshSrv.Running()
 		whole := false
 		if running {
-			fmt.Fprintf(&b, "Status:   Running\nAddress:  %s\nUser:     %s\nPassword: %s\n",
-				sshSrv.Address(), sshSrv.User(), sshSrv.Password())
+			fmt.Fprintf(&b, "Status:   Running\nAddress:  %s\nUser:     %s\nPassword: %s\nPort:     %d\n",
+				sshSrv.Address(), sshSrv.User(), sshSrv.Password(), sshSrv.Port())
 			if fp := sshSrv.Fingerprint(); fp != "" {
 				fmt.Fprintf(&b, "Host key: %s\n", fp)
 			}
@@ -1092,6 +1092,7 @@ func netToolsServerSheet(s *toolsHubSheet, id string) {
 			whole = sshSrv.WholeSystem()
 		} else {
 			b.WriteString("Status:   Stopped\n")
+			fmt.Fprintf(&b, "Port:     %d\n", sshPort())
 			fmt.Fprintf(&b, "Folder:   %s\n", netToolsSSHFolder())
 			// JUKAHUB_SSH_ROOT wins over the switch: warn only when the
 			// next start really shares "/".
@@ -1105,7 +1106,7 @@ func netToolsServerSheet(s *toolsHubSheet, id string) {
 			b.WriteString("\nAdvanced: the whole file system is shared. Anyone who signs in can change system files — share " +
 				netToolsSSHDefaultFolder() + " again when you are done.\n")
 		}
-		b.WriteString("\nThe password is new every time the server starts and is never saved or logged.")
+		b.WriteString("\nThe password is kept until you make a new one; it is never logged or published.")
 		// The switch is offered while stopped, and only where "/" means one
 		// file system; a config or environment that forces it is not undone
 		// here, and with JUKAHUB_SSH_ROOT set it would change nothing.
@@ -1143,6 +1144,12 @@ func netToolsServerSheet(s *toolsHubSheet, id string) {
 	}
 	if wholeSwitch != "" {
 		s.pills = append(s.pills, toolsHubPill{id: "wholesys", label: wholeSwitch, danger: netToolsWholeSystemArmed()})
+	}
+	if id == "ssh" {
+		s.pills = append(s.pills, toolsHubPill{id: "sshport", label: "Port: " + strconv.Itoa(sshPort())})
+		s.pills = append(s.pills, toolsHubPill{id: "sshpass", label: "New password"})
+		s.pills = append(s.pills, toolsHubPill{id: "sshpassset", label: "Set password"})
+		s.pills = append(s.pills, toolsHubPill{id: "sshidle", label: "Autostop: " + strconv.Itoa(fileServerIdleMinutesConfigured()) + " min"})
 	}
 	s.pills = append(s.pills, toolsHubPill{id: "close", label: "Close"})
 	hints = append(hints, FooterHint{Button: "B", Label: "Close"})
@@ -1188,6 +1195,24 @@ func netToolsSheetAction(config *Config, action string) {
 		netToolsWholeSystemPress()
 		netTools.sheetKey = netToolsSheetKey{}
 		netToolsSyncSheet()
+	case "sshpass":
+		PlayActivateSound()
+		if err := sshSrv.NewPassword(); err != nil {
+			ShowToast("New password failed: "+firstLine(err.Error()), ToastKindError)
+		} else {
+			ShowToast("New SFTP password — connected clients must sign in again", ToastKindSuccess)
+		}
+		netTools.sheetKey = netToolsSheetKey{}
+		netToolsSyncSheet()
+	case "sshport":
+		PlayActivateSound()
+		vkOpenNetPrompt(netPromptSSHPort, strconv.Itoa(sshPort()))
+	case "sshpassset":
+		PlayActivateSound()
+		vkOpenNetPrompt(netPromptSSHPass, sshSrv.Password())
+	case "sshidle":
+		PlayActivateSound()
+		vkOpenNetPrompt(netPromptSSHIdle, strconv.Itoa(fileServerIdleMinutesConfigured()))
 	case "close":
 		netToolsCloseSheet()
 	}

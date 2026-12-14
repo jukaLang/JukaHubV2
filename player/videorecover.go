@@ -507,8 +507,9 @@ func mediaFailureLogLine(f mediaStreamFailure) string {
 const (
 	// mediaSkipStreamFor is how long a page whose stream never opened is
 	// downloaded instead, and how long every YouTube video is once YouTube
-	// streams keep failing.
-	mediaSkipStreamFor = 30 * time.Minute
+	// streams keep failing. Kept short so a transient failure does not lock
+	// downloads for long; a yt-dlp update clears it at once.
+	mediaSkipStreamFor = 10 * time.Minute
 	// mediaSkipAllAfter is how many YouTube streams in a row that never opened
 	// make every YouTube video download first: past that it is the device or
 	// the network (the firmware's ffmpeg, the CDN refusing this client), not a

@@ -1058,6 +1058,7 @@ func jlxDesktopStart(config *Config) {
 		jlxSessionRestore(config)
 	}
 	jlxRefreshApps(config)
+	jlxEnsureFlatpak()
 	jlxSetFocusDefault()
 }
 

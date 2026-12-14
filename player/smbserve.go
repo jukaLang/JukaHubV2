@@ -462,7 +462,7 @@ func smbServeWatch(gen uint64) {
 			}
 		}
 	}()
-	w := &fsWatcher{idleLimit: fileServerIdleLimit}
+	w := &fsWatcher{idleLimit: 0}
 	ticker := time.NewTicker(fileServerWatchInterval)
 	defer ticker.Stop()
 	for range ticker.C {

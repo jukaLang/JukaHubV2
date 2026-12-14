@@ -1494,7 +1494,7 @@ func termSSHCommand(args []string) {
 		termPushLine(fmt.Sprintf("  Clients:  %d connected", n), false)
 	}
 	termPushLine("  Accepts the sftp subsystem only (no shell or tunnels).", false)
-	termPushLine("  Stops by itself after 15 idle minutes or when the network changes.", false)
+	termPushLine("  Stops by itself after "+fsIdleLimitText()+" or when the network changes.", false)
 }
 
 // ── Input ────────────────────────────────────────────────────────────────

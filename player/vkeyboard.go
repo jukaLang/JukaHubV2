@@ -28,6 +28,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -351,7 +352,13 @@ func vkActionLabel() string {
 		return "Join"
 	case vkTargetDNS:
 		return "Look up"
-	case vkTargetToolsURL, vkTargetNetwork:
+	case vkTargetToolsURL:
+		return "Check"
+	case vkTargetNetwork:
+		switch netPrompt {
+		case netPromptSSHPort, netPromptSSHIdle, netPromptSSHPass:
+			return "Save"
+		}
 		return "Check"
 	case vkTargetPSRemote:
 		switch {
@@ -1416,6 +1423,12 @@ func vkTitle() string {
 			return "ENCODE / DECODE"
 		case netPromptHost:
 			return "HOST SCAN"
+		case netPromptSSHPort:
+			return "SFTP PORT"
+		case netPromptSSHIdle:
+			return "AUTOSTOP MINUTES"
+		case netPromptSSHPass:
+			return "SFTP PASSWORD"
 		}
 		return "PORT CHECK"
 	case vkTargetFiles:
@@ -1592,6 +1605,12 @@ func vkPlaceholder() string {
 			return "paste a token, a URL or hex"
 		case netPromptHost:
 			return "192.168.1.7 or a host name"
+		case netPromptSSHPort:
+			return "2222"
+		case netPromptSSHIdle:
+			return "15"
+		case netPromptSSHPass:
+			return "at least 4 characters"
 		}
 		return "192.168.1.7:22"
 	case vkTargetFiles:
@@ -1997,6 +2016,12 @@ func vkOpenNetPrompt(kind netPromptKind, seed string) {
 			seed = netLastCodec
 		case netPromptHost:
 			seed = netLastHost
+		case netPromptSSHPort:
+			seed = strconv.Itoa(sshPort())
+		case netPromptSSHIdle:
+			seed = strconv.Itoa(fileServerIdleMinutesConfigured())
+		case netPromptSSHPass:
+			seed = sshSrv.Password()
 		default:
 			seed = netLastPort
 		}

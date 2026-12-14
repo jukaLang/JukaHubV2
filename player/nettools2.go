@@ -470,6 +470,10 @@ const (
 	// netPromptHost is the clipboard scan's field: when nothing usable was
 	// copied, the tile asks for a host instead of doing nothing.
 	netPromptHost
+	// SFTP settings, typed on the keyboard.
+	netPromptSSHPort
+	netPromptSSHIdle
+	netPromptSSHPass
 )
 
 // netPromptBuffer is the keyboard's working copy; the remembered values below
@@ -525,5 +529,54 @@ func netPromptSubmit(raw string) {
 		}
 		netLastHost = host
 		netToolsSubmit("clipscan", host)
+	case netPromptSSHPort:
+		v := strings.TrimSpace(raw)
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 65535 {
+			ShowToast("the port must be a number from 1 to 65535", ToastKindWarning)
+			vkOpenNetPrompt(netPromptSSHPort, raw)
+			return
+		}
+		if appConfig != nil {
+			if appConfig.Variables.Custom == nil {
+				appConfig.Variables.Custom = map[string]interface{}{}
+			}
+			appConfig.Variables.Custom["ssh_port"] = strconv.Itoa(n)
+			saveUserConfigDebounced(userConfigFromVariables(appConfig))
+		}
+		ShowToast("SFTP port set to "+strconv.Itoa(n)+" (applies on the next start)", ToastKindSuccess)
+	case netPromptSSHIdle:
+		v := strings.TrimSpace(raw)
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 1440 {
+			ShowToast("minutes must be a number from 1 to 1440", ToastKindWarning)
+			vkOpenNetPrompt(netPromptSSHIdle, raw)
+			return
+		}
+		if appConfig != nil {
+			if appConfig.Variables.Custom == nil {
+				appConfig.Variables.Custom = map[string]interface{}{}
+			}
+			appConfig.Variables.Custom["file_server_idle_minutes"] = strconv.Itoa(n)
+			saveUserConfigDebounced(userConfigFromVariables(appConfig))
+		}
+		ShowToast("Autostop set to "+strconv.Itoa(n)+" minutes", ToastKindSuccess)
+	case netPromptSSHPass:
+		v := strings.TrimSpace(raw)
+		if len(v) < 4 {
+			ShowToast("password must be at least 4 characters", ToastKindWarning)
+			vkOpenNetPrompt(netPromptSSHPass, raw)
+			return
+		}
+		if err := sshSrv.SetPassword(v); err != nil {
+			ShowToast("Set password failed: "+firstLine(err.Error()), ToastKindError)
+			vkOpenNetPrompt(netPromptSSHPass, raw)
+			return
+		}
+		ShowToast("SFTP password set — connected clients must sign in again", ToastKindSuccess)
+	}
+	if netTools.sheet.open {
+		netTools.sheetKey = netToolsSheetKey{}
+		netToolsSyncSheet()
 	}
 }

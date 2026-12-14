@@ -796,7 +796,7 @@ func vncWatchRun(name string, gen uint64, target func() fsWatchTarget, stopRun f
 				}
 			}
 		}()
-		w := &fsWatcher{idleLimit: fileServerIdleLimit}
+		w := &fsWatcher{idleLimit: 0}
 		ticker := time.NewTicker(fileServerWatchInterval)
 		defer ticker.Stop()
 		for range ticker.C {

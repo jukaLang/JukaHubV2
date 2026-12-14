@@ -23,6 +23,7 @@ package main
 
 import (
 	"net"
+	"os"
 	"runtime"
 	"sort"
 	"strconv"
@@ -51,9 +52,34 @@ const (
 	fsStopUnwatched = "unwatched"
 )
 
-// fsIdleLimitText is fileServerIdleLimit in words, e.g. "15 minutes".
+// fileServerIdleLimitValue is the idle limit in force: the configured value
+// (file_server_idle_minutes / JUKAHUB_FILE_SERVER_IDLE_MINUTES), or the
+// default fileServerIdleLimit when nothing is set or it is unusable.
+func fileServerIdleLimitValue() time.Duration {
+	if appConfig != nil {
+		if raw, ok := customString(appConfig.Variables.Custom, "file_server_idle_minutes"); ok {
+			if m, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && m > 0 && m <= 240 {
+				return time.Duration(m) * time.Minute
+			}
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("JUKAHUB_FILE_SERVER_IDLE_MINUTES")); raw != "" {
+		if m, err := strconv.Atoi(raw); err == nil && m > 0 && m <= 240 {
+			return time.Duration(m) * time.Minute
+		}
+	}
+	return fileServerIdleLimit
+}
+
+// fileServerIdleMinutesConfigured is fileServerIdleLimitValue in whole minutes.
+func fileServerIdleMinutesConfigured() int {
+	return int(fileServerIdleLimitValue() / time.Minute)
+}
+
+// fsIdleLimitText is the idle limit in words, e.g. "15 minutes".
 func fsIdleLimitText() string {
-	if m := int(fileServerIdleLimit / time.Minute); m != 1 {
+	m := int(fileServerIdleLimitValue() / time.Minute)
+	if m != 1 {
 		return strconv.Itoa(m) + " minutes"
 	}
 	return "1 minute"
@@ -339,6 +365,10 @@ func (w *fsWatcher) decide(now time.Time, cur fsNetIdentity, targets []fsWatchTa
 	for len(w.slots) < len(targets) {
 		w.slots = append(w.slots, fsWatchSlot{})
 	}
+	limit := w.idleLimit
+	if limit <= 0 {
+		limit = fileServerIdleLimitValue()
+	}
 	for i, t := range targets {
 		slot := &w.slots[i]
 		if !t.running {
@@ -362,7 +392,7 @@ func (w *fsWatcher) decide(now time.Time, cur fsNetIdentity, targets []fsWatchTa
 			continue
 		}
 		slot.strikes = 0
-		if !t.lastUsed.IsZero() && now.Sub(t.lastUsed) >= w.idleLimit {
+		if !t.lastUsed.IsZero() && now.Sub(t.lastUsed) >= limit {
 			out[i] = fsStopIdle
 		}
 	}
@@ -436,7 +466,7 @@ func fileServerWatchLoop() {
 			fileServerStopUnwatched()
 		}
 	}()
-	w := &fsWatcher{idleLimit: fileServerIdleLimit}
+	w := &fsWatcher{idleLimit: 0}
 	ticker := time.NewTicker(fileServerWatchInterval)
 	defer ticker.Stop()
 	for range ticker.C {

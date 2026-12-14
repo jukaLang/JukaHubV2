@@ -8,6 +8,7 @@ package main
 // through Wine, which JukaLinux already uses for .exe files.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,6 +72,42 @@ var jlxInstallerCatalog = []jlxInstallerItem{
 		installArgs:  func(path string) []string { return []string{"wine", path, "/S"} },
 		launchArgs:   []string{"wine", `C:\Program Files (x86)\OpenOffice 4\program\soffice.exe`},
 	},
+}
+
+var jlxFlatpakAutoAttempted bool
+
+// jlxEnsureFlatpak makes flatpak available when it is missing. It runs once
+// per desktop session and tries the device's own package manager first, then
+// the host's, so flatpak apps and .flatpak files can be installed and run.
+func jlxEnsureFlatpak() {
+	if jlxFlatpakAutoAttempted {
+		return
+	}
+	jlxFlatpakAutoAttempted = true
+	if _, err := jlxLookPath("flatpak"); err == nil {
+		return
+	}
+	go func() {
+		if linuxPkgSupported() && IsOnline() {
+			o := &linuxPkgIO{out: func(string) {}}
+			if err := linuxPkgEnsure(context.Background(), []string{"flatpak"}, true, o); err == nil {
+				tbxPost(func() { jlxNotice("flatpak is installed.", false) })
+				return
+			}
+		}
+		// Host package manager, best effort.
+		for _, pm := range [][]string{{"apt-get", "install", "-y", "flatpak"}, {"apt", "install", "-y", "flatpak"}} {
+			cmd := jlxCommand("sudo", append([]string{}, pm...)...)
+			if cmd == nil {
+				continue
+			}
+			if err := cmd.Run(); err == nil {
+				tbxPost(func() { jlxNotice("flatpak is installed.", false) })
+				return
+			}
+		}
+		tbxPost(func() { jlxNotice("flatpak could not be installed automatically.", true) })
+	}()
 }
 
 func jlxOpenInstaller(config *Config) {
