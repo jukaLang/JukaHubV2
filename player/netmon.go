@@ -407,6 +407,9 @@ func (m *netMonitor) update() {
 		// Tools that could not be installed while offline are fetched now, so
 		// the user does not have to restart the app after joining WiFi.
 		go installMissingToolsAfterReconnect()
+		// The startup yt-dlp check is skipped when the device launched
+		// offline; this is that pass, run the moment a connection exists.
+		ytdlpBootCheck()
 	case changed && wakeOpen:
 		logDebug("net", "offline after the wake — waiting for the Wi-Fi to come back")
 	}

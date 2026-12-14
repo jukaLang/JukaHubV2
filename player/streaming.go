@@ -181,6 +181,15 @@ func rememberStreamFailure(url string) {
 	streamFailuresMu.Unlock()
 }
 
+// streamForgetFailures drops the prefetch failure memory after the extractor
+// was updated (ytdlp_update.go): those failures were measured with the old one,
+// and a card that was left out of preloading should be tried with the new one.
+func streamForgetFailures() {
+	streamFailuresMu.Lock()
+	streamFailures = map[string]time.Time{}
+	streamFailuresMu.Unlock()
+}
+
 // streamRecentlyFailed reports whether a prefetch of this source failed within
 // streamFailureTTL.
 func streamRecentlyFailed(url string) bool {
@@ -598,6 +607,10 @@ func resolveDirectStreamWithRunner(ctx context.Context, config *Config, ytDlpPat
 		// The download that follows reports the failure; this is what it
 		// reads when its own stderr does not explain it.
 		noteStreamResolveFailure(source, err.Error())
+		// A stale extractor is the usual reason a card resolves no stream and
+		// every play falls through to a download (ytdlp_update.go). Start the
+		// update here, before the download succeeds and the failure is gone.
+		ytdlpNoteStreamFailure(config, source, err.Error())
 		return "", false
 	}
 	return direct, true

@@ -9,6 +9,23 @@ import (
 	"time"
 )
 
+func TestYtDlpUpdateForgetsPrefetchFailures(t *testing.T) {
+	streamForgetFailures()
+	defer streamForgetFailures()
+
+	page := "https://www.youtube.com/watch?v=abc123"
+	rememberStreamFailure(page)
+	if !streamRecentlyFailed(page) {
+		t.Fatal("the prefetch failure was not recorded")
+	}
+
+	streamForgetFailures()
+
+	if streamRecentlyFailed(page) {
+		t.Fatal("the failed card is still left out of preloading after an update")
+	}
+}
+
 func TestYtDlpUpdateForgetsStreamSkips(t *testing.T) {
 	mediaStreamHealthReset()
 	defer mediaStreamHealthReset()

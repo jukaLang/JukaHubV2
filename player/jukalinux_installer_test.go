@@ -6,10 +6,32 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
+
+// jlxTestShell runs a small script with this system's shell, so a stubbed
+// command works on Windows and on Linux.
+func jlxTestShell(script string) *exec.Cmd {
+	if runtime.GOOS == "windows" {
+		return exec.Command("cmd", "/c", script)
+	}
+	return exec.Command("sh", "-c", script)
+}
+
+// jlxTestNoop is a command that succeeds and prints nothing.
+func jlxTestNoop() *exec.Cmd { return jlxTestShell("exit 0") }
+
+// jlxTestCommands joins every recorded command into one text to search.
+func jlxTestCommands(cmds [][]string) string {
+	lines := make([]string, 0, len(cmds))
+	for _, c := range cmds {
+		lines = append(lines, strings.Join(c, " "))
+	}
+	return strings.Join(lines, "\n")
+}
 
 func TestJukaLinuxInstallerCatalogHasCommonApps(t *testing.T) {
 	names := map[string]bool{}
@@ -54,10 +76,10 @@ func TestJukaLinuxInstallerDownloadAndInstall(t *testing.T) {
 	origCommand := jlxCommand
 	origExec := jlxExecCommand
 	jlxLookPath = func(string) (string, error) { return "/usr/bin/fake", nil }
-	var got []string
+	var got [][]string
 	jlxCommand = func(name string, args ...string) *exec.Cmd {
-		got = append([]string{name}, args...)
-		return exec.Command("cmd", "/c", "exit 0")
+		got = append(got, append([]string{name}, args...))
+		return jlxTestNoop()
 	}
 	defer func() {
 		jlxLookPath = origLookPath
@@ -82,7 +104,7 @@ func TestJukaLinuxInstallerDownloadAndInstall(t *testing.T) {
 	if !strings.Contains(jlx.notice, "TestApp is ready.") {
 		t.Fatalf("install did not finish: %q", jlx.notice)
 	}
-	if len(got) == 0 || got[0] != "wine" {
+	if len(got) == 0 || len(got[0]) == 0 || got[0][0] != "wine" {
 		t.Fatalf("install command was not run: %v", got)
 	}
 	app := jlxInstalledByName("TestApp")
@@ -110,7 +132,7 @@ func TestJukaLinuxInstallerDownloadAndInstall(t *testing.T) {
 	var launched []string
 	jlxExecCommand = func(path string, args ...string) *exec.Cmd {
 		launched = append([]string{path}, args...)
-		return exec.Command("cmd", "/c", "exit 0")
+		return jlxTestNoop()
 	}
 	jlxRunPendingApp(nil)
 	if len(launched) == 0 || launched[0] != "wine" || launched[1] != "C:\\Program Files\\TestApp\\test.exe" {
@@ -137,10 +159,10 @@ func TestJukaLinuxFlatpakFileInstall(t *testing.T) {
 	origLookPath := jlxLookPath
 	origCommand := jlxCommand
 	jlxLookPath = func(string) (string, error) { return "/usr/bin/flatpak", nil }
-	var got []string
+	var got [][]string
 	jlxCommand = func(name string, args ...string) *exec.Cmd {
-		got = append([]string{name}, args...)
-		return exec.Command("cmd", "/c", "exit 0")
+		got = append(got, append([]string{name}, args...))
+		return jlxTestNoop()
 	}
 	defer func() {
 		jlxLookPath = origLookPath
@@ -156,7 +178,7 @@ func TestJukaLinuxFlatpakFileInstall(t *testing.T) {
 	if !strings.Contains(jlx.notice, "example.flatpak is ready.") {
 		t.Fatalf("flatpak install did not finish: %q", jlx.notice)
 	}
-	joined := strings.Join(got, " ")
+	joined := jlxTestCommands(got)
 	if !strings.Contains(joined, "flatpak") || !strings.Contains(joined, "--bundle") || !strings.Contains(joined, path) {
 		t.Fatalf("flatpak command was wrong: %v", got)
 	}
@@ -187,7 +209,7 @@ func TestJukaLinuxInstallerNotepadPlusPlusViaWine(t *testing.T) {
 	var commands [][]string
 	jlxCommand = func(name string, args ...string) *exec.Cmd {
 		commands = append(commands, append([]string{name}, args...))
-		return exec.Command("cmd", "/c", "exit 0")
+		return jlxTestNoop()
 	}
 	defer func() {
 		jlxLookPath = origLookPath
@@ -246,7 +268,7 @@ func TestJukaLinuxInstallerNotepadPlusPlusViaWine(t *testing.T) {
 	var launched []string
 	jlxExecCommand = func(path string, args ...string) *exec.Cmd {
 		launched = append([]string{path}, args...)
-		return exec.Command("cmd", "/c", "exit 0")
+		return jlxTestNoop()
 	}
 	jlxRunPendingApp(nil)
 	if len(launched) == 0 || launched[0] != "wine" || launched[1] != `C:\Program Files\Notepad++\notepad++.exe` {
@@ -269,7 +291,7 @@ func TestJukaLinuxInstallerLibreOfficeMenuAndLaunch(t *testing.T) {
 	var commands [][]string
 	jlxCommand = func(name string, args ...string) *exec.Cmd {
 		commands = append(commands, append([]string{name}, args...))
-		return exec.Command("cmd", "/c", "exit 0")
+		return jlxTestNoop()
 	}
 	defer func() {
 		jlxLookPath = origLookPath
@@ -326,7 +348,7 @@ func TestJukaLinuxInstallerLibreOfficeMenuAndLaunch(t *testing.T) {
 	var launched []string
 	jlxExecCommand = func(path string, args ...string) *exec.Cmd {
 		launched = append([]string{path}, args...)
-		return exec.Command("cmd", "/c", "exit 0")
+		return jlxTestNoop()
 	}
 	jlxRunPendingApp(nil)
 	if len(launched) < 3 || launched[0] != "flatpak" || launched[1] != "run" || launched[2] != "org.libreoffice.LibreOffice" {
@@ -398,6 +420,9 @@ exit /b 0
 }
 
 func TestJukaLinuxFlatpakFileInstallWithFakeExecutable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake flatpak is a shell script, and JukaLinux runs on Linux")
+	}
 	tmp := t.TempDir()
 	path := filepath.Join(tmp, "example.flatpak")
 	if err := os.WriteFile(path, []byte("bundle"), 0o644); err != nil {
@@ -408,9 +433,9 @@ func TestJukaLinuxFlatpakFileInstallWithFakeExecutable(t *testing.T) {
 	origLookPath := jlxLookPath
 	origCommand := jlxCommand
 	jlxLookPath = exec.LookPath
-	var got []string
+	var got [][]string
 	jlxCommand = func(name string, args ...string) *exec.Cmd {
-		got = append([]string{name}, args...)
+		got = append(got, append([]string{name}, args...))
 		return exec.Command(name, args...)
 	}
 	defer func() {
@@ -433,7 +458,7 @@ func TestJukaLinuxFlatpakFileInstallWithFakeExecutable(t *testing.T) {
 	if !strings.Contains(jlx.notice, "example.flatpak is ready.") {
 		t.Fatalf("flatpak install did not finish: %q", jlx.notice)
 	}
-	joined := strings.Join(got, " ")
+	joined := jlxTestCommands(got)
 	if !strings.Contains(joined, "flatpak") || !strings.Contains(joined, "install") || !strings.Contains(joined, "--user") || !strings.Contains(joined, "--bundle") || !strings.Contains(joined, path) {
 		t.Fatalf("flatpak command was wrong: %v", got)
 	}
@@ -453,6 +478,9 @@ func TestJukaLinuxFlatpakFileInstallWithFakeExecutable(t *testing.T) {
 }
 
 func TestJukaLinuxFlatpakFileInstallFailureWithFakeExecutable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake flatpak is a shell script, and JukaLinux runs on Linux")
+	}
 	tmp := t.TempDir()
 	path := filepath.Join(tmp, "broken.flatpak")
 	if err := os.WriteFile(path, []byte("bundle"), 0o644); err != nil {
@@ -494,67 +522,6 @@ func TestJukaLinuxFlatpakFileInstallFailureWithFakeExecutable(t *testing.T) {
 	}
 }
 
-// jlxTestFakeFlatpakWithApp is like jlxTestFakeFlatpak, but the fake also
-// reports one newly installed application after a successful bundle install.
-func jlxTestFakeFlatpakWithApp(t *testing.T, mode, appID, appName string) {
-	t.Helper()
-	bin := t.TempDir()
-	state := filepath.Join(t.TempDir(), "flatpak-state")
-	shell := `#!/bin/sh
-case "$*" in
-  *list*)
-    if [ -f "` + state + `" ]; then
-      printf '%s\n' "` + appID + `"
-    fi
-    exit 0
-    ;;
-  *info*)
-    printf 'Name: %s\n' "` + appName + `"
-    exit 0
-    ;;
-esac
-echo "flatpak stdout progress"
-echo "flatpak stderr progress" >&2
-if [ "$FAKE_FLATPAK_MODE" = "fail" ]; then
-  echo "flatpak error: bundle rejected" >&2
-  exit 1
-fi
-: > "` + state + `"
-exit 0
-`
-	batch := `@echo off
-echo %* | findstr /I /C:"list" >/dev/null
-if not errorlevel 1 (
-  if exist "` + state + `" echo ` + appID + `
-  exit /b 0
-)
-echo %* | findstr /I /C:"info" >/dev/null
-if not errorlevel 1 (
-  echo Name: ` + appName + `
-  exit /b 0
-)
-echo flatpak stdout progress
-echo flatpak stderr progress 1>&2
-if "%FAKE_FLATPAK_MODE%"=="fail" (
-  echo flatpak error: bundle rejected 1>&2
-  exit /b 1
-)
-type nul > "` + state + `"
-exit /b 0
-`
-	if err := os.WriteFile(filepath.Join(bin, "flatpak"), []byte(shell), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, "flatpak.cmd"), []byte(batch), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("FAKE_FLATPAK_MODE", mode)
-	t.Setenv("FAKE_FLATPAK_STATE", state)
-	t.Setenv("FAKE_FLATPAK_APP", appID)
-	t.Setenv("FAKE_FLATPAK_NAME", appName)
-}
-
 func TestJukaLinuxFlatpakFileRegistersInstalledApp(t *testing.T) {
 	tmp := t.TempDir()
 	path := filepath.Join(tmp, "demo.flatpak")
@@ -568,11 +535,28 @@ func TestJukaLinuxFlatpakFileRegistersInstalledApp(t *testing.T) {
 	jlx.paths.Home = p.Home
 	jlx.notice = ""
 
-	jlxTestFakeFlatpakWithApp(t, "success", "org.example.Demo", "Demo App")
+	// A flatpak that answers list and info in words and installs without a
+	// real program, so this test runs on every system.
 	origLookPath := jlxLookPath
 	origCommand := jlxCommand
 	origExec := jlxExecCommand
-	jlxLookPath = exec.LookPath
+	jlxLookPath = func(string) (string, error) { return "flatpak", nil }
+	installed := false
+	jlxCommand = func(name string, args ...string) *exec.Cmd {
+		if len(args) > 0 {
+			switch args[0] {
+			case "list":
+				if installed {
+					return jlxTestShell("echo org.example.Demo")
+				}
+				return jlxTestNoop()
+			case "info":
+				return jlxTestShell("echo Name: Demo App")
+			}
+		}
+		installed = true
+		return jlxTestNoop()
+	}
 	defer func() {
 		jlxLookPath = origLookPath
 		jlxCommand = origCommand
@@ -617,7 +601,7 @@ func TestJukaLinuxFlatpakFileRegistersInstalledApp(t *testing.T) {
 	var launched []string
 	jlxExecCommand = func(path string, args ...string) *exec.Cmd {
 		launched = append([]string{path}, args...)
-		return exec.Command("cmd", "/c", "exit 0")
+		return jlxTestNoop()
 	}
 	jlxRunPendingApp(nil)
 	if len(launched) < 3 || launched[0] != "flatpak" || launched[1] != "run" || launched[2] != "org.example.Demo" {

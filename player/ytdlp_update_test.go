@@ -259,6 +259,30 @@ func TestPrependPathEnv(t *testing.T) {
 	}
 }
 
+// A stream resolution that fails the way a retired client or an old extractor
+// fails asks for a newer yt-dlp; a private video or another site's 403 does not.
+func TestYtDlpStreamFailureWantsUpdate(t *testing.T) {
+	const video = "https://www.youtube.com/watch?v=abcdefghijk"
+	cases := []struct {
+		name   string
+		source string
+		detail string
+		want   bool
+	}{
+		{"no muxed format", video, "android client: exit status 1 (ERROR: [youtube] abcdefghijk: Requested format is not available)", true},
+		{"old build's option", video, "default clients: exit status 2 (yt-dlp: error: no such option: --js-runtimes)", true},
+		{"bot check", video, "ERROR: [youtube] abcdefghijk: Sign in to confirm you're not a bot", true},
+		{"private video", video, "ERROR: [youtube] abcdefghijk: Private video", false},
+		{"another site", "https://vimeo.com/123", "ERROR: HTTP Error 403: Forbidden", false},
+		{"empty", video, "", false},
+	}
+	for _, c := range cases {
+		if got := ytdlpStreamFailureWantsUpdate(c.source, c.detail); got != c.want {
+			t.Errorf("%s: wants update = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // android_vr formats are refused by the CDN since 2026-08-17: the first
 // attempt must not ask for that client, and android must be asked first.
 func TestStreamAttemptsOrder(t *testing.T) {

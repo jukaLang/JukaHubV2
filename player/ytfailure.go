@@ -190,7 +190,10 @@ func classifyYouTubeFailureAt(text string, clockWrong bool) ytFailure {
 		"yt-dlp -u", "on the latest version", "please report this issue",
 		"unable to extract", "failed to extract", "nsig extraction failed", "signature extraction failed",
 		"precondition check failed", "failed to parse json", "jsondecodeerror",
-		"no supported javascript runtime") {
+		"no supported javascript runtime",
+		// An older one-file build rejects an option a newer one grew, such as
+		// --js-runtimes: that is the extractor being old, not a broken link.
+		"no such option", "unrecognized arguments", "unknown option") {
 		return ytFailOutdated
 	}
 	if ytContainsAny(lower, "timed out", "timeout", "deadline exceeded") {

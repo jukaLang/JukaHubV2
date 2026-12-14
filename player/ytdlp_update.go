@@ -21,7 +21,10 @@ package main
 //     likely fix for (ytFailure.wantsHelperUpdate: a 403, no playable format,
 //     the bot check, an extractor error), at most once per
 //     ytdlpFailureCheckEvery. A failed search is retried once when the update
-//     lands; a failed play says to try again;
+//     lands; a failed play says to try again. A stream that resolves to
+//     nothing is one of these too (ytdlpNoteStreamFailure): without it an old
+//     install quietly downloaded every video and never asked for a newer
+//     extractor, because the download itself succeeded;
 //   - on demand from Patch's "Update yt-dlp now" row. This bypasses the age
 //     and recent-check gates, but still waits for a playing video to finish.
 //
@@ -357,6 +360,30 @@ func requestYtDlpUpdate(config *Config, trigger ytdlpTrigger, done func(ytdlpUpd
 	return ytUpdateStarted
 }
 
+// ytdlpStreamFailureWantsUpdate reports whether a source that could not be
+// resolved to a stream failed in a shape a newer extractor fixes. It is pure so
+// the rule can be tested without a network, a player or a download.
+func ytdlpStreamFailureWantsUpdate(source, detail string) bool {
+	if youtubeVideoID(source) == "" {
+		return false
+	}
+	return classifyYouTubeFailure(detail).wantsHelperUpdate()
+}
+
+// ytdlpNoteStreamFailure starts a background update when a stream resolution
+// failed in a shape a newer extractor fixes. This is the failure path that used
+// to end in a whole-file download without ever asking for a newer yt-dlp: an
+// old card resolved no muxed stream, every play downloaded instead, and because
+// the download succeeded no later failure was left to trigger the updater. The
+// request is coalesced and gated by ytdlpFailureCheckEvery, so a grid of
+// unstreamable cards asks GitHub once.
+func ytdlpNoteStreamFailure(config *Config, source, detail string) ytUpdateState {
+	if !ytdlpStreamFailureWantsUpdate(source, detail) {
+		return ytUpdateNone
+	}
+	return requestYtDlpUpdate(config, ytdlpTriggerFailure, nil)
+}
+
 // ytdlpRunUpdate is the check and, when needed, the update. It always releases
 // the running flag and tells every waiter how it ended. Only an attempt that
 // ended with the copy current or updated counts as a check for the hours that
@@ -466,6 +493,10 @@ func ytdlpRunUpdate(target string, trigger ytdlpTrigger) {
 	// The stream-first memory was learned with the old extractor: forget it,
 	// so the next video streams instead of being sent straight to a download.
 	mediaStreamHealthForgetSkips()
+	// The prefetch failure table is the other half of that memory: a card
+	// that found no stream with the old extractor stays out of preloading for
+	// a few minutes, and the next focus pass should try the new one.
+	streamForgetFailures()
 	outcome = ytdlpOutcomeUpdated
 	ytdlpNoteChecked()
 	logInfo("tools", "yt-dlp updated to %s at %s", rel.tag, target)
