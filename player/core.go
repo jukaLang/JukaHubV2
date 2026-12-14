@@ -7834,6 +7834,14 @@ func screenPadPress(e *sdl.ControllerButtonEvent, config *Config) bool {
 	if videoMiniBackController(e) {
 		return true
 	}
+	// A confirmation the Patch scene has up is modal: it takes the pad before
+	// a top-bar button that still holds the focus behind it, or A would act
+	// on the bar under the dialog and the hold-to-confirm would never see the
+	// press (patch.go, patchHoldButtonUp).
+	if patchModal != nil && config != nil && currentSceneIndex >= 0 && currentSceneIndex < len(config.Scenes) &&
+		config.Scenes[currentSceneIndex].Name == "Patch" && handlePatchController(e, config) {
+		return true
+	}
 	if handleChromeController(e, config) {
 		return true
 	}

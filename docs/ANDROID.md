@@ -5175,6 +5175,143 @@ key the file kept and deletes one by a greater-than filter. `run-smoke.sh` pins
 * No handheld run and no real APK run this round: the second process above is
   the host loader with the suite's own calls.
 
+## Round thirty-four: a list app's first screen (2026-12-14)
+
+Mission: "work on developing and improving Android... make sure it can run many
+android apps and works well". The rounds above made a Java app's activity, its
+views and its dialog run. The screen most of those apps open on was still
+missing: a **list**. In Android a `ListView` is Java — it asks the app's
+`Adapter` for `getCount()` and, for each item, `getView()` — and this runtime
+had no adapter at all, so `setAdapter` reached a phantom member and an app whose
+first screen is a notes list, a channel list or a settings list drew an empty
+rectangle.
+
+**What now works** (`player/androidrt/src/jnibase.c`, the ListView and adapter
+block):
+
+| Piece | What it does here |
+|---|---|
+| `ListView.setAdapter` / `getAdapter` | Keeps the adapter and marks the rows to build. |
+| `AdapterView` | `setOnItemClickListener`, `setOnItemLongClickListener`, `getCount`, `getItemAtPosition`, `getItemIdAtPosition`, `setSelection`, `getSelectedItemPosition`/`Id`/`Item`, `performItemClick`. |
+| `AbsListView` | `getFirstVisiblePosition`, `getLastVisiblePosition`, `smoothScrollToPosition` (and its `FromTop` form), `setSelectionFromTop`, `setDividerHeight`/`getDividerHeight`. |
+| `BaseAdapter` | `notifyDataSetChanged` (and `notifyDataSetInvalidated`), `getItemId` (the position, as `BaseAdapter` answers), `isEmpty`, the view-type and enabled answers, and the observer setters as no-ops. |
+| `ArrayAdapter` | The four `(Context, layout[, textViewId][, List])` constructors and the two `Object[]` ones, `getCount`, `getItem`, `getPosition`, `getView`/`getDropDownView`, `add`, `addAll`, `insert`, `remove`, `clear`, `isEmpty`, `notifyDataSetChanged`, `setNotifyOnChange`, `getContext`. An app's own row layout is inflated from its `resources.arsc` and its `android.R.id.text1` (or the adapter's text id) gets the item's `toString()`; `android.R.layout.simple_list_item_1` and the other framework row ids become the framework's own 64 dp text row, because they have no file in the APK. |
+| The rows | The list measures each row at its own width with an unspecified height (so a row that says `match_parent` fills the width and is as tall as its content), stacks them with the divider height, scrolls them by its offset, and asks `getView` again whenever `notifyDataSetChanged` says the data changed. |
+| Input | A drag over the list scrolls it; a tap that does not move runs the app's `OnItemClickListener` with that row's position; the D-pad's up and down scroll the list when nothing else handled the key. |
+| An app's own adapter | Its subclass is ordinary interpreted Java, so `getCount`/`getView` run through the DEX interpreter. A row it inflates or builds in code reaches the same tree and draw pass. |
+
+**Measured on the host** (`tests/smoke/listview_test.c`, a new section of
+`run-smoke.sh`, `28` checks): a real `ArrayAdapter` over a `java.util.List`
+inside a `ListView` builds three rows carrying `item0`…`item2`; `getCount` and
+`getItemAtPosition` answer from the adapter; `performItemClick` and a real touch
+(DOWN and UP at 10,10 through `androidrt_activity_dispatchMotion`) both run the
+app's listener with position 1 and 0; a row that holds its own `Button` keeps
+the tap (the list leaves the DOWN and UP alone and runs no item click); `add` +
+`notifyDataSetChanged` makes a fourth row; `insert(object, 0)` puts the object
+at index 0; `setSelection(10)` called before the first layout still lands; a
+DOWN/MOVE/UP drag scrolls the list without pressing a row; an adapter class
+written in C — the shape an app's own subclass has, since the runtime calls it
+the same way and an app's methods are interpreted Java — is asked for its two
+rows and answers `custom 0`/`custom 1`; and a 20-item list scrolled with
+`smoothScrollToPosition(10)` reports its first visible position above zero. The
+runtime compiles with `-Wall -Wextra` at `-O0` and `-O2` with no diagnostic.
+The existing packs still pass: `jniservices_test` `318 passed` and
+`framedelta_test` `21 canvas frame checks, 0 failed`.
+
+**Remaining risk, written down rather than hidden:**
+
+* **No recycling.** Every item's view is built once and kept (at most 1,000
+  rows), so a very long list costs the memory of all its rows. Android builds
+  only the visible ones.
+* **A partly visible row is not drawn.** The native fill path has no clip
+  stack, so a row is drawn whole or not at all; the first and last visible row
+  can be a few pixels shorter than Android's clipped one.
+* **No header or footer rows** (`addHeaderView`/`addFooterView` are phantoms and
+  are reported as unimplemented), no divider line (its height is still
+  honoured), no long-press timer, and no `Filter`.
+* **A `Spinner` and a `GridView` keep the adapter answers but are not laid
+  out**: only `ListView`'s rows are drawn this round.
+* **An activity that overrides `dispatchTouchEvent` sees the touch first**, as
+  Android delivers it; the list's own drag/tap path runs only when the activity
+  leaves the event to the window.
+* **A clickable child in a row keeps the whole gesture.** Its tap works, but a
+  drag that starts on that button does not scroll the list: Android's
+  interception would take the gesture back after the touch slop, and this
+  runtime does not send the child a CANCEL to do the same.
+* **The D-pad scrolls a list only when it is on screen** (inside the window's
+  content view); a list in a closed drawer is not scrolled by it.
+* **A list and its rows live for the run.** The state retains its ListView and
+  rows so a released screen cannot leave a stale pointer, which costs one
+  ListView object per screen that ever showed a list.
+* **Not measured on the handheld**: the rows, the scroll and the tap were
+  checked with this host's own calls, and (round thirty-five) with a real APK
+  the compiler built. The first device trial is still the one that matters.
+
+## Round thirty-five: the list proof moved to a real app (2026-12-14)
+
+Round thirty-four's adapter was exercised by a class written in C, so every
+member the runtime called was spelled the runtime's way. That hid a defect a
+real app cannot: an `AdapterView.OnItemClickListener` in Java declares
+`onItemClick`, and the runtime called `onClick`, so **a Java list app's row tap
+did nothing** while the C test passed. This round puts an ordinary Android app
+in front of the path — `tests/smoke/javac/listapp/`, compiled by javac and dx
+against a real `android.jar`, its resources compiled by aapt2 — and keeps it
+in `run-smoke.sh` (`javac_list_test.c`, section 0b5).
+
+**The fixture.** `MainActivity` inflates `res/layout/main.xml` (a title and a
+`ListView` 160dp tall), makes a `RowAdapter` and sets the item listener.
+`RowAdapter extends BaseAdapter`: `getCount` returns 12 items and `getView`
+returns `res/layout/row.xml` inflated with the ListView as its parent, gives
+its TextView the item's text and its Button a click listener. The manifest's
+activity theme is `@style/AppTheme`, which inherits `android:Theme.Holo.Light`,
+so the row's TextView, which sets no colour, takes the theme's black
+`textColorPrimary` on the theme's page (`0xFFF3F3F3`, the runtime's
+`Theme.Holo.Light` window background). Nothing in the path is a C stand-in.
+
+**Measured on the host (`34` checks, all passing):**
+
+* the launcher resolves out of the binary manifest, `RowAdapter.getCount` and
+  `getView` are the app's methods in `classes.dex`, and the interpreter ran
+  `getView` exactly 12 times for 12 rows;
+* the first two rows read `alpha` and `bravo`, the first row's TextView has the
+  theme's colour `0xFF000000`, the row's `match_parent` width is 320 and its
+  200dp TextView puts the Button at x=200, and the ListView's `160dp` from the
+  XML applied;
+* on the 320x480 surface: the theme's light page colour covers more than a
+  quarter of the pixels, the inflated rows' `#FFF0F0F0` background is present,
+  and black glyph pixels are inside the list's rectangle — the rows are drawn,
+  not only built;
+* a real touch on row 1 runs the app's `onItemClick` with position 1; a real
+  touch on the Button inside row 0 runs the adapter's own `OnClickListener`
+  and does not also press the row;
+* a real DOWN/MOVE/UP drag scrolls the list and does not press a row; a D-pad
+  key (injected as `AINPUT_SOURCE_GAMEPAD`, the handheld's source) scrolls it
+  when the activity does not handle the key;
+* a second frame draws after the interactions.
+
+**Fixed because of it** (`player/androidrt/src/jnibase.c`):
+
+* `ListView` called `onClick` on its `OnItemClickListener`; every Java
+  listener implements `onItemClick`. The call now names the interface's own
+  method. `listview_test.c`'s C listener was renamed to the real spelling, so
+  the C test proves the same path rather than a private one.
+* `View.getLeft()/getTop()/getRight()/getBottom()` answered page coordinates,
+  not Android's parent-relative ones (the layout pass stores page coordinates
+  for the draw pass). The four getters now subtract the parent's origin, so an
+  app that offsets one view from another's `getTop()` lands where Android puts
+  it. The fixture uses Android's maths and asserts the row's internal
+  placement (Button at x=200) directly.
+
+**Still open, measured or seen on this host:**
+
+* The D-pad reaches the list only when the content view's `dispatchKeyEvent`
+  leaves the key unhandled; a root view that consumes D-pad keys keeps the
+  list from scrolling. The fixture's plain `LinearLayout` does not exercise
+  that case.
+* No recycling, no header/footer rows, no divider line, no long-press, and
+  `Spinner`/`GridView` are not laid out yet (round thirty-four).
+* No handheld run: the proof is a real APK on the host, not the device.
+
 ## Related
 
 * [Windows apps](WINDOWS_APPS.md) — the same integration pattern for Wine.

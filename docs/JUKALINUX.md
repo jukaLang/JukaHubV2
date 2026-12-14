@@ -43,18 +43,21 @@ available from Start → Tools even when auto-start is off.
 | --- | --- |
 | D-pad | Move the focus: inside the focused window, or on the desktop and shelf. Held, it repeats. |
 | A | Press the focused control |
-| B | Back: close a menu, leave the keyboard, go up a folder in Files. It never closes a window. |
-| X | The menu of what has the focus: a window's, an icon's, the shelf's. In Start, the menu of the highlighted app or window. |
+| B | Back: close a menu, the clock card or the notification center, leave the keyboard, go up a folder in Files. It never closes a window. |
+| X | The menu of what has the focus: a window's, an icon's, the shelf's; on the clock, the month card. In Start, the menu of the highlighted app or window. |
 | Y | Maximize or restore the focused window; with none focused, open Settings |
 | L1 / R1 | The window switcher. With nothing open they turn the shelf's belt; in Start they turn its pages. |
 | L2 / R2 | Page up / down in what the focused window shows: a terminal's output, a list, the editor. With the pointer on screen they are its left and right button instead. |
-| Menu | Start, everywhere, including over the JukaHub window. While the desktop is up, Menu is not the voice orb's button. |
+| Menu | Start, everywhere, including over the JukaHub window. While the desktop is up, Menu is not the voice orb's button. In the notification center it closes the center. |
 | Start | Also opens Start (not while the JukaHub window has the focus). On the keyboard it is Enter. |
 | Left stick | Brings the pointer out and moves it |
 | Right stick | Scrolls the window under the pointer, or the focused one; turns Start's pages |
 | Mouse | Point, click, right-click for menus, wheel to scroll, drag title bars and any edge or corner |
 | Keyboard | Text into the focused window, arrows/Tab to move, Enter to press, Esc to go back |
 | Super | Start; with an arrow or D: window shortcuts (below) |
+| Super+Tab | The Task view: every workspace and its windows |
+| Super+N | The notification center: open or close it |
+| Ctrl+Alt+Left / Right | Previous or next workspace |
 | Ctrl+Alt+T | A new terminal |
 | F2 | Quick switch dark/light |
 
@@ -103,6 +106,7 @@ gives it back.
 | Minimize | Window menu → **Minimize** | The **–** button, or its shelf icon | **Super+Down** |
 | Close | Window menu → **Close**, or **X** in the switcher | The **×** button | **Alt+F4** |
 | Show the desktop | The switcher's **Desktop** card, or Start → **Show desktop** | Same | **Super+D** |
+| To another workspace | Window menu → **Move to next workspace** | — | — |
 
 **The window switcher.** L1 or R1 opens it: one large card per window, the one
 used last first, and a card for the desktop. L1/R1 and the D-pad move the
@@ -119,7 +123,13 @@ smaller than its app allows, and never leaves the screen.
 
 With a pointer, dropping a window on the top edge maximizes it and an outline
 shows where it will land; pulling a maximized or snapped window off its edge
-gives it its own size back.
+gives it its own size back. Every edge and corner takes a drag 12 pixels wide
+(26 at a corner), so a pointer moved by a stick can grab one.
+
+**A file dragged onto the window** is the desktop's: a folder opens **Files** at
+that folder, a text file opens the **Text Editor**, and a song, video or picture
+opens in the **JukaHub** window, which comes forward to show it. A file nothing
+here opens shows the folder that holds it.
 
 The shelf shows what is open. An app with a window has a mark under its icon,
 a longer one while its window is in front. Pressing the icon brings the window
@@ -132,8 +142,81 @@ desktop knows — its own windows, the `.jlx` apps the Store installed, JukaHub'
 screens, and the programs JukaHub's app scanner found on the device. Type in
 the field to narrow the list, **A** on a row opens that app, **Enter** opens the
 first match, and **Refresh** scans again. A program found on the device starts
-detached and is listed in Tasks. The window is one per desktop: pressing the
-entry again brings it forward.
+detached and is listed in Tasks. The window is one per desktop: pressing the entry again brings it forward.
+
+## Workspaces and the Task view
+
+The desktop has four workspaces. A window belongs to the workspace it was
+opened on, and keeps running when another workspace is on screen: a terminal
+goes on printing, the JukaHub window goes on playing. The shelf, Start's open
+windows and the window switcher show the workspace on screen; the Task view
+shows all four.
+
+The four dots in the tray are the workspace switch. The filled dot
+is the workspace on screen; **A** on them, a click or **X** opens the **Task
+view**. It has a card for each workspace with its windows. **A** on a card goes
+to that workspace; **A** on a window goes there and brings it forward; **X**
+closes the window; **B** (or Esc) closes the view. **Super+Tab** opens it too.
+**Ctrl+Alt+Left/Right** (or **Super+Ctrl+Left/Right**) switch workspace
+directly, and round the two ends; **Super+1…4** goes straight to a
+workspace. The window menu's **Move to next workspace**
+sends a window to the next one; it stays open there.
+
+The workspace and each window's workspace are saved with the session, so a
+restart comes back to the same workspace with every window where its owner
+left it. A hidden shelf has no tray dots: **A** on its handle brings the shelf
+back, and the shelf menu's **Task view** row is there too. Super+Tab always
+works.
+
+## Notifications and quick settings
+
+The bell in the tray, beside the workspace dots, is the notification indicator:
+it shows how many notifications are unread. **A** on it — with the desktop
+focused, so the D-pad can reach the shelf — or **Super+N** anywhere opens the
+**notification center** at the right edge. A click on the bell opens it too.
+With a window open, **Menu** still opens Start, and its **Notifications** row
+opens the center without leaving the pad. The center belongs to the shell, not
+to a window, so it is the same on every workspace and survives a workspace
+switch.
+
+**Quick settings** at the top are real shell toggles, not a picture of them:
+
+| Toggle | What it changes | Where it is saved |
+| --- | --- | --- |
+| **Do not disturb** | Stops new popups. Events are still recorded, counted and listed. | The session (`dnd`) |
+| **Dark theme** | Switches between the Dark and Light themes. | The signed-in account |
+| **Show shelf** | Shows or hides the shelf. | The shell's state file |
+
+Each row shows **On** or **Off**, and the state survives a workspace switch
+and a session save and reload. Do not disturb can be turned on before a game
+and is still on after a restart. Evergreen owns its fixed green palette, so
+it shows the two settings it can change and leaves the theme row out.
+
+Below the toggles is the history, newest first, up to 50 entries. A row names
+its source, title and time, with the body, icon and an urgency stripe; an
+unread row has a brighter card and an accent source. **A** marks the focused
+row read, **X** dismisses it, **Clear all** empties the list, **L1** / **R1**
+page the list and **B** (or Esc) closes the center. The unread count falls as
+rows are read or dismissed.
+
+A notification that arrives pops up as a **banner** above the shelf at the
+right edge for six seconds. A click on it marks it read and opens the center.
+Do not disturb suppresses the banner; the row and the unread count stay. The
+banners are drawn above the Task view, the shelf and the on-screen keyboard,
+and are kept away from JukaHub's own top-right toasts. A hub notification also
+stops drawing its old JukaHub toast while the desktop is up, so the same event
+is not announced twice — and under Do not disturb it is not announced at all.
+
+The center reads one store. The same store is fed by real events: a shell
+failure, a session that was restored, an install that finished, and every
+notification JukaHub itself files — downloads, updates and its other messages
+— through its single notification writer, and the shell keeps that row's own
+source and timestamp. There is no sample list.
+
+The center does not take the keyboard from the front window. While it is open,
+typing and the window shortcuts still reach that window; only **Super+N** and
+**Esc** belong to the center. The pad drives the center while it is open, and
+the front window keeps its own focus for when it closes.
 
 ## Typing
 
@@ -257,7 +340,9 @@ was walked to that button with the D-pad or the arrow keys.
 
 Files starts in your own folder, `data/jukalinux/home/<user>/`, which has a
 `Documents` folder. **Up** (or **B**) goes to the parent, **Device** to the SD
-card or drive. Copying, moving and deleting, the multi-select and the rename
+card or drive. **New folder** (in the toolbar or the window menu) makes a
+folder — `New folder 2` when the first name is taken — lists it and puts the
+focus on it. Copying, moving and deleting, the multi-select and the rename
 stay in JukaHub's own Files, which also has a trash with undo and progress
 for large files; the **Open with JukaHub** toolbar button and a file's
 default action open it. A folder with more than 3 000 entries shows the first
@@ -306,8 +391,17 @@ is let go, and the pointer is where it was.
 
 The shelf holds the Start button, the pinned apps, anything else that is open,
 and the tray: the Wi-Fi meter (on a handheld), the battery, the clock and the
-date, in the clock format and language JukaHub uses. The battery turns red
-when it is low and green on the charger.
+date, in the clock format and language JukaHub uses, and the four workspace
+dots at its left. The battery turns red when it is low and green on the
+charger.
+
+**The clock.** The clock and the date are one control: **A** on them, a click
+or **X** opens the month card. It shows the month and year, today's full date
+and a grid with today marked; the two arrows turn the months, **Today** comes
+back to this one, and **B**, its **Close** button or a press outside the card
+puts it away. The card reads the calendar, in the interface language's own
+weekday initials and month name; the synced events stay in JukaHub's own
+clock.
 
 **X** on an icon (or a right-click) opens **Open** / **New window**,
 **Close**, and **Pin to the shelf** / **Unpin**. The pins are saved per device
@@ -317,6 +411,13 @@ in `state.txt`. The shelf's own menu has **Bottom**, **Top**, **Left**,
 A hidden shelf leaves a small tab on its edge; press the tab to bring the
 shelf back. Menu shows it for as long as Start is open. Windows use the room
 the shelf leaves.
+
+**The desktop's menu.** A right click on the bare desktop (not on an icon or
+the shelf) opens the desktop's own menu: **New terminal**, **Files**, **Next
+theme**, **Desktop settings**, **Show desktop** and **Lock**. The shelf's strip
+keeps the shelf's menu, and a right click on the clock opens the clock card.
+The menu is the pointer's: everything it does is also reachable without one,
+through Start or the app the row opens (Next theme is in Themes).
 
 Up to eight icons sit side by side. More than that become a rotating belt:
 the centre icon is largest and the ones beside it step back, and it wraps.
@@ -497,7 +598,9 @@ so dense that a role would be less than 0.7 of its size on the reference
 panel, the next role up is drawn instead. A PC window, a TV and a panel
 nobody has measured are density 1.
 
-**Tests.** `player/jukalinux_test.go`. `TestJukaLinuxWholeShellWithAPadOnly`
+**Tests.** `player/jukalinux_test.go`, with the desktop's own surfaces — the
+tray clock's month card, the desktop menu and New folder — in
+`player/jukalinux_desktop_test.go`. `TestJukaLinuxWholeShellWithAPadOnly`
 drives the desktop from first run to an empty desktop with pad buttons only,
 on a Brick's and a Smart Pro's layout. `TestJukaLinuxEveryScreenFitsEveryPanel`
 draws every screen at 1280×720 and 1024×768, at the default and the largest

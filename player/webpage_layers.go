@@ -2123,7 +2123,7 @@ func (l *webLayouter) layoutLayers(blocks []webBlock, padX, contentW int32) {
 		}
 		bottom, parked := int32(0), pageH
 		for _, g := range l.nestLayerGroups(groups, index) {
-			bottom = max(bottom, l.layoutLayer(g, padX, contentW, pageH, &parked))
+			bottom = max(bottom, l.layoutLayer(g, padX, contentW, pageH, &parked, nil))
 		}
 
 		// The page grows by two screens at most: a dropdown or caption that
@@ -2358,7 +2358,11 @@ func (l *webLayouter) nestLayerGroups(groups []webLayerGroup, index map[int]int)
 
 // the last line, one below the other, so a cookie bar covers no text.
 
-func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, parked *int32) int32 {
+// contain is the box of the layer that holds this one when it is a group's
+// nested layer, and nil otherwise: a position:fixed layer inside a transformed,
+// filtered or contained ancestor is held by that ancestor, and the ancestor may
+// hold no text, so no run measures a rect for it.
+func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, parked *int32, contain *sdl.Rect) int32 {
 	if len(g.blocks) == 0 {
 		// A layer whose box emitted no paint blocks of its own (an isolating
 		// ancestor whose only paint is its own background or border): build
@@ -2452,7 +2456,7 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 
 	}
 
-	anchor, onPage, clip, hasClip, contained := l.layerAnchor(first, info, padX, contentW, pageH)
+	anchor, onPage, clip, hasClip, contained := l.layerAnchor(first, info, padX, contentW, pageH, contain)
 
 	if layered && info.parent != 0 {
 
@@ -2653,9 +2657,12 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 	// (it used to hang at the top) — and its surface fills the room below.
 
 	roomH := int32(0)
-
-	if layered && st.Position == webPositionAbsolute && st.HasTop && st.HasBottom && st.Height <= 0 &&
-
+	// A fixed box held by a containment ancestor is sized by that ancestor,
+	// exactly as an absolute box is by its containing block. A screen-fixed
+	// box's insets measure the viewport, which roomH does not model.
+	heldByContainingBlock := st.Position == webPositionAbsolute ||
+		(st.Position == webPositionFixed && contained)
+	if layered && heldByContainingBlock && st.HasTop && st.HasBottom && st.Height <= 0 &&
 		!(st.MarginTopAuto && st.MarginBotAuto) {
 
 		roomH = anchor.H - webInsetPx(st.Top, st.InsetPct[0], anchor.H, scale) - webInsetPx(st.Bottom, st.InsetPct[2], anchor.H, scale)
@@ -2803,7 +2810,19 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 
 	if info.rootBox != 0 && l.doc != nil {
 		if b, ok := l.doc.Boxes[info.rootBox]; ok && (!webPaintHasBoxBackgrounds(sub, info.rootBox) || !webPaintHasBoxEdges(sub, info.rootBox)) {
-			webLayerOwnPaint(l.doc, b.style, l.layout, sub, info.rootBox)
+			// A box stretched between opposite insets takes its size from the
+			// containing block: `inset: 0` over a hero card, a scrim, an overlay
+			// with no width or height of its own. The layout already resolved
+			// that size (w, roomH) — pass it, or the surface had nothing to
+			// paint and the whole overlay vanished.
+			ownW, ownH := int32(0), int32(0)
+			if stretch {
+				ownW = w
+			}
+			if roomH > 0 && st.Height <= 0 {
+				ownH = roomH
+			}
+			webLayerOwnPaint(l.doc, b.style, l.layout, sub, info.rootBox, ownW, ownH)
 		}
 	}
 	if len(sub.Rows) == 0 && len(sub.Rects) == 0 && len(sub.Images) == 0 && len(sub.Backgrounds) == 0 && len(sub.Videos) == 0 &&
@@ -2839,9 +2858,37 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 
 		parkedIn := h
 
+		// A transformed, filtered or contained ancestor is the containing
+		// block of the fixed layers inside it; an opacity or isolation group
+		// is not, so only a group with ContainsBlock hands its box over. The
+		// ancestor's text may measure no rect (a wrapper that holds only a
+		// covering overlay), and the child starts at the padding edge of the
+		// box, not its border edge.
+		var contain *sdl.Rect
+		if st.ContainsBlock {
+			padL := int32(math.Round(st.Indent * scale))
+			padR := int32(math.Round(st.IndentRight * scale))
+			padT := int32(math.Round(st.PadTop * scale))
+			padB := int32(math.Round(st.PadBot * scale))
+			boxH := h
+			if st.Height > 0 {
+				boxH = int32(math.Round(st.Height * scale))
+			} else if st.MinHeight > 0 {
+				boxH = int32(math.Round(st.MinHeight * scale))
+			}
+			box := sdl.Rect{X: padL, Y: padT, W: w - padL - padR, H: boxH - padT - padB}
+			if box.W < 1 {
+				box.W = w
+			}
+			if box.H < 1 {
+				box.H = boxH
+			}
+			contain = &box
+		}
+
 		for _, child := range g.nested {
 
-			sl.layoutLayer(child, 0, w, h, &parkedIn)
+			sl.layoutLayer(child, 0, w, h, &parkedIn, contain)
 
 		}
 
@@ -3194,7 +3241,7 @@ func webViewHeightPx(scale float64, fallback int32) int32 {
 
 // cut to, when hasClip (layerClip).
 
-func (l *webLayouter) layerAnchor(first webBlock, info webLayerInfo, padX, contentW, pageH int32) (anchor sdl.Rect, onPage bool, clip sdl.Rect, hasClip, contained bool) {
+func (l *webLayouter) layerAnchor(first webBlock, info webLayerInfo, padX, contentW, pageH int32, contain *sdl.Rect) (anchor sdl.Rect, onPage bool, clip sdl.Rect, hasClip, contained bool) {
 
 	if info.style.Position == webPositionFixed {
 
@@ -3209,6 +3256,18 @@ func (l *webLayouter) layerAnchor(first webBlock, info webLayerInfo, padX, conte
 			clip, hasClip := l.layerClip(first.Boxes[:min(info.outerBoxes, len(first.Boxes))], id, rect)
 
 			return rect, false, clip, hasClip, true
+
+		}
+
+		if contain != nil {
+
+			// A fixed layer inside a containment ancestor: that ancestor's box
+
+			// holds it. It can be measured no other way when the ancestor has
+
+			// no text (containmentAnchor finds no rect for it).
+
+			return *contain, false, sdl.Rect{}, false, true
 
 		}
 
@@ -5983,7 +6042,12 @@ func drawWebFloatLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout
 // the flow pass emits, from the same style fields, so colours, radii, gradients,
 // background images and border widths/styles match what a non-isolating box
 // paints.
-func webLayerOwnPaint(doc *webDocument, st webStyle, layout *webLayout, sub *webLayout, boxID int) {
+// usedW and usedH are the layer's used border-box size in layout pixels when
+// the layout resolved them from the containing block (an inset-stretched box),
+// or 0 to read the size from the style. A box with no width or height of its own
+// is sized only by its insets — `position:absolute; inset:0` over a hero card, a
+// scrim, an overlay — and the surface had no size to paint, so it vanished.
+func webLayerOwnPaint(doc *webDocument, st webStyle, layout *webLayout, sub *webLayout, boxID int, usedW, usedH int32) {
 	if sub == nil || st.Invisible {
 		return
 	}
@@ -5991,12 +6055,12 @@ func webLayerOwnPaint(doc *webDocument, st webStyle, layout *webLayout, sub *web
 	if scale <= 0 {
 		scale = 1
 	}
-	w := int32(0)
-	if st.Width > 0 {
+	w := usedW
+	if w <= 0 && st.Width > 0 {
 		w = int32(math.Round(st.Width * scale))
 	}
-	h := int32(0)
-	if st.Height > 0 {
+	h := usedH
+	if h <= 0 && st.Height > 0 {
 		h = int32(math.Round(webHeightContentTarget(st, st.Height) * scale))
 	}
 	if w <= 0 || h <= 0 {
@@ -7685,7 +7749,11 @@ func webPaintHasBoxEdges(layout *webLayout, boxID int) bool {
 		return false
 	}
 	for _, r := range layout.Rects {
-		if r.BoxID == boxID && !r.Inner && !r.Shadow {
+		// The box's background fill carries the same BoxID but it is not an
+		// edge. Counting it left a layer whose paint came only from
+		// webLayerOwnPaint with a surface and no border: the fill is appended
+		// first, so the edge check always found it and skipped the edges.
+		if r.BoxID == boxID && !r.Inner && !r.Shadow && !r.BackgroundFill {
 			return true
 		}
 	}

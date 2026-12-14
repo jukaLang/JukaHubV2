@@ -138,6 +138,32 @@ func TestDownloadFileRejectsTinyBody(t *testing.T) {
 	}
 }
 
+// The staged download's name must not exist yet. downloadFileWithProgressCtx
+// writes <name>.part and renames it onto <name>, and Windows refuses that
+// rename while <name> is open — the yt-dlp installer used to hand it a file it
+// had just created and kept open, so every Windows install failed with
+// "Access is denied" and yt-dlp was never installed or updated.
+func TestHelperStagePathLeavesNoFile(t *testing.T) {
+	dir := t.TempDir()
+	first, err := helperStagePath(dir, ".yt-dlp-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(first); !os.IsNotExist(err) {
+		t.Fatalf("the staging name %s exists (%v); the rename onto it fails on Windows", first, err)
+	}
+	if filepath.Dir(first) != dir {
+		t.Fatalf("staged in %s, want %s", filepath.Dir(first), dir)
+	}
+	second, err := helperStagePath(dir, ".yt-dlp-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second {
+		t.Fatal("two staged downloads got the same name")
+	}
+}
+
 func TestGetToolPathNeverReturnsDirectory(t *testing.T) {
 	// A configured tools_path that exists but does not contain the tool must
 	// fall through, not return the directory itself (exec would fail with

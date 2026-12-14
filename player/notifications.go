@@ -292,6 +292,10 @@ func notifFile(n notification) {
 	notifInsertLocked(n)
 	notifAdded++
 	notifHistoryMu.Unlock()
+	// The desktop's own store is the shell's copy of the same event: one
+	// writer, so its bell, banners and center are not a demo list. The live
+	// flag is checked inside, because the hub runs when the desktop is down.
+	jlxNotifyFromHub(n)
 	if !n.Read {
 		noteAwayEvent(awayKindAlert, "")
 	}
@@ -352,10 +356,17 @@ func notifBadgeLabel(unread int) string {
 	return fmt.Sprintf("%d", unread)
 }
 
-// notifPush files a notification and shows its toast. It records directly
-// (not through ShowToast) so the message is stored exactly once.
+// notifPush files a notification and, with the desktop down, shows its toast.
+// It records directly (not through ShowToast) so the message is stored exactly
+// once; with the desktop up the shell banner is the popup instead.
 func notifPush(msg string, p notifPriority) {
 	notifRecord(msg, p)
+	if jlxNotifyLive.Load() {
+		// The shell banner is this event's popup now. A hub toast as well
+		// would show the same event twice, and a hub toast under Do not
+		// disturb would defeat the suppression.
+		return
+	}
 	showToastPrimitive(msg, priorityToastKind(p))
 }
 

@@ -338,7 +338,8 @@ func jlxDrawLibrary(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow,
 	}
 
 	sumY := field.Y + field.H + m.gap
-	count := fmt.Sprintf(uiT("%d apps"), len(apps))
+	// One app is "1 app", not "1 apps": a count is read, not skimmed.
+	count := pluralizeCount(len(apps), "app", "apps")
 	if strings.TrimSpace(w.library.query) != "" {
 		count = fmt.Sprintf(uiT("%d of %d apps"), len(apps), len(jlxAllApps(config)))
 	}

@@ -1,0 +1,64 @@
+package main
+
+// streaming_pair_test.go — YouTube's separate picture and sound.
+
+import (
+	"strings"
+	"testing"
+)
+
+// TestStreamURLsFromOutput reads what `yt-dlp -g` prints: one URL for a file
+// that carries both, two for a DASH stream, and an error that names the count
+// for anything else.
+func TestStreamURLsFromOutput(t *testing.T) {
+	video, audio, err := streamURLsFromOutput("https://rr1.googlevideo.com/videoplayback?v=1\n", "")
+	if err != nil || video != "https://rr1.googlevideo.com/videoplayback?v=1" || audio != video {
+		t.Fatalf("one URL: %q, %q, %v", video, audio, err)
+	}
+	video, audio, err = streamURLsFromOutput(
+		"https://rr1.googlevideo.com/videoplayback?v=1\nhttps://rr2.googlevideo.com/videoplayback?a=2\n", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(video, "?v=1") || !strings.Contains(audio, "?a=2") {
+		t.Fatalf("two URLs: video %q, audio %q", video, audio)
+	}
+	if _, _, err = streamURLsFromOutput("", "ERROR: [youtube] x: Requested format is not available"); err == nil || !strings.Contains(err.Error(), "0 media URLs") {
+		t.Fatalf("no URL: %v", err)
+	}
+	if _, _, err = streamURLsFromOutput("https://a/1\nhttps://a/2\nhttps://a/3\n", ""); err == nil {
+		t.Fatal("three URLs were accepted")
+	}
+}
+
+// TestStreamAudioForFollowsThePair checks that the sound URL is remembered for
+// the picture and the page, is dropped with the picture, and is not invented for
+// a stream that carries both.
+func TestStreamAudioForFollowsThePair(t *testing.T) {
+	page := "https://www.youtube.com/watch?v=pairtest"
+	picture := "https://rr1.googlevideo.com/videoplayback?v=1"
+	sound := "https://rr1.googlevideo.com/videoplayback?a=1"
+	defer forgetStreamAudio(page, picture)
+
+	if got := streamAudioFor(picture); got != "" {
+		t.Fatalf("a sound URL before any resolve: %q", got)
+	}
+	rememberStreamAudio(page, picture, sound)
+	if got := streamAudioFor(picture); got != sound {
+		t.Fatalf("sound for the picture = %q, want %q", got, sound)
+	}
+	if got := streamAudioFor(page); got != sound {
+		t.Fatalf("sound for the page = %q, want %q", got, sound)
+	}
+	// A muxed stream is one URL for both, so an older pair must not survive
+	// it: the sound would be read from a file the picture no longer uses.
+	rememberStreamAudio(page, picture, picture)
+	if got := streamAudioFor(picture); got != "" {
+		t.Fatalf("a muxed resolve kept the old sound: %q", got)
+	}
+	rememberStreamAudio(page, picture, sound)
+	forgetStreamAudio(page, picture)
+	if got := streamAudioFor(picture); got != "" {
+		t.Fatalf("the sound survived the forget: %q", got)
+	}
+}

@@ -3658,6 +3658,14 @@ func main() {
 				if !jlx.active && vcursorButton(e, config) {
 					continue
 				}
+				// Letting go of A ends or completes a Patch hold-to-confirm: the
+				// button says "Release A to confirm", and the release is the only
+				// input a control profile can deliver after it held the press
+				// back. It comes before the profile's own release handling, which
+				// may take the release for itself (patch.go).
+				if e.Type == sdl.CONTROLLERBUTTONUP && patchHoldButtonUp(e) {
+					continue
+				}
 				// Control profiles see every release here, before anything below
 				// can drop one: a press they rewrote is released as what it
 				// became, and one they held back for a hold, a double tap or the

@@ -183,7 +183,7 @@ func classifyYouTubeFailureAt(text string, clockWrong bool) ytFailure {
 	}
 	if ytContainsAny(lower,
 		"requested format is not available", "no video formats found", "no muxed format",
-		"media urls, want one muxed stream") {
+		"media urls, want one muxed stream", "media urls, want one stream or a picture and its sound") {
 		return ytFailNoFormat
 	}
 	if ytContainsAny(lower,

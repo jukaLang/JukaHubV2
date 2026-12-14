@@ -279,26 +279,32 @@ func TestYtDlpJSRuntimePathBesideHelper(t *testing.T) {
 }
 
 // TestStreamAttemptsPreferDefaultsWithRuntime is the behaviour MED-19 exists
-// for: with a runtime the upstream default clients lead, because they serve the
-// best formats; without one android is the only client that still hands back a
-// muxed file.
+// for: the pair leads either way, and behind it a runtime puts the upstream
+// default clients before android, which is the only one that hands back a
+// muxed file without a runtime.
 func TestStreamAttemptsPreferDefaultsWithRuntime(t *testing.T) {
 	with := streamAttempts(720, true)
-	if len(with) == 0 {
-		t.Fatal("with a runtime, no attempts")
+	if len(with) < 3 {
+		t.Fatalf("with a runtime, %d attempts", len(with))
 	}
-	if with[0].name != "default clients" {
+	if with[0].name != "separate picture and sound" {
 		t.Fatalf("with a runtime, first attempt = %q", with[0].name)
 	}
-	if len(with) < 2 || with[1].name != "android client" {
+	if with[1].name != "default clients" {
 		t.Fatalf("with a runtime, second attempt = %q", with[1].name)
 	}
+	if with[2].name != "android client" {
+		t.Fatalf("with a runtime, third attempt = %q", with[2].name)
+	}
 	without := streamAttempts(720, false)
-	if without[0].name != "android client" {
+	if without[0].name != "separate picture and sound" {
 		t.Fatalf("without a runtime, first attempt = %q", without[0].name)
 	}
-	if without[1].name != "default clients" {
+	if without[1].name != "android client" {
 		t.Fatalf("without a runtime, second attempt = %q", without[1].name)
+	}
+	if without[2].name != "default clients" {
+		t.Fatalf("without a runtime, third attempt = %q", without[2].name)
 	}
 	for _, attempt := range with {
 		if strings.Contains(strings.Join(attempt.args, " "), "android_vr") {

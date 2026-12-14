@@ -30,13 +30,22 @@ import (
 // jlxModalOpen reports whether one of the shell's own menus or cards is in
 // front of the windows.
 func jlxModalOpen() bool {
-	return jlx.startOpen || jlx.taskbarMenu || jlx.menu.open || jlx.pendingApp != nil || jlx.switcher.open || jlx.adjust.win != 0
+	return jlx.startOpen || jlx.taskbarMenu || jlx.menu.open || jlx.clockOpen || jlx.taskView || jlx.notifyPanel || jlx.pendingApp != nil || jlx.switcher.open || jlx.adjust.win != 0
 }
 
 // jlxInputWindow is the window that takes keys and pad buttons right now:
 // the focused one, unless a menu is in front of it.
 func jlxInputWindow() *jlxWindow {
-	if jlx.screen != jlxScreenDesktop || jlxModalOpen() {
+	if jlx.screen != jlxScreenDesktop {
+		return nil
+	}
+	// The notification center is a sheet over the desktop, not a field: the
+	// front window keeps the keyboard, so typing and its shortcuts still
+	// reach it while the center is open. Its own pad block runs first.
+	if jlx.notifyPanel {
+		return jlxActiveWindow()
+	}
+	if jlxModalOpen() {
 		return nil
 	}
 	return jlxActiveWindow()
@@ -98,6 +107,46 @@ func jlxKey(e *sdl.KeyboardEvent, config *Config) bool {
 			}
 			return true
 		}
+		// The notification center closes on Super+N or Esc. Every other key
+		// falls through to the front window: the panel never takes typing or
+		// a shortcut from the window behind it.
+		if jlx.notifyPanel {
+			switch {
+			case gui && sym == sdl.K_n:
+				jlxNotifyPanelClose()
+				return true
+			case sym == sdl.K_ESCAPE:
+				jlxNotifyPanelClose()
+				return true
+			}
+		}
+		// The Task view is modal: its cards take the D-pad, Enter and Delete,
+		// and the window shortcuts wait until it closes.
+		if jlx.taskView {
+			switch sym {
+			case sdl.K_ESCAPE:
+				jlxTaskViewClose()
+			case sdl.K_UP:
+				jlxMoveFocusIn(0, -1, jlxNavScope())
+			case sdl.K_DOWN:
+				jlxMoveFocusIn(0, 1, jlxNavScope())
+			case sdl.K_LEFT:
+				jlxMoveFocusIn(-1, 0, jlxNavScope())
+			case sdl.K_RIGHT:
+				jlxMoveFocusIn(1, 0, jlxNavScope())
+			case sdl.K_TAB:
+				if shift {
+					jlxMoveFocusIn(0, -1, jlxNavScope())
+				} else {
+					jlxMoveFocusIn(0, 1, jlxNavScope())
+				}
+			case sdl.K_RETURN, sdl.K_KP_ENTER:
+				jlxActivateFocused(config)
+			case sdl.K_DELETE:
+				jlxTaskViewMenu(config)
+			}
+			return true
+		}
 		// Window shortcuts work whatever has the focus, the JukaHub window
 		// included.
 		w := jlxInputWindow()
@@ -130,6 +179,21 @@ func jlxKey(e *sdl.KeyboardEvent, config *Config) bool {
 				jlxWinMinimize(w)
 			}
 			return true
+		// A number after Super goes straight to that workspace; the chords
+		// come before the snap shortcuts so a Super+Ctrl arrow switches
+		// workspace, not the window.
+		case gui && sym >= sdl.K_1 && sym <= sdl.K_4:
+			jlxWorkspaceGo(int(sym - sdl.K_1))
+			return true
+		case gui && sym >= sdl.K_KP_1 && sym <= sdl.K_KP_4:
+			jlxWorkspaceGo(int(sym - sdl.K_KP_1))
+			return true
+		case gui && ctrl && sym == sdl.K_LEFT:
+			jlxWorkspaceStep(-1)
+			return true
+		case gui && ctrl && sym == sdl.K_RIGHT:
+			jlxWorkspaceStep(1)
+			return true
 		case gui && sym == sdl.K_LEFT:
 			if w != nil {
 				jlxWinSetPlace(w, jlxPlaceLeft)
@@ -143,10 +207,26 @@ func jlxKey(e *sdl.KeyboardEvent, config *Config) bool {
 		case ctrl && alt && sym == sdl.K_t:
 			jlxOpenTerminal(config, "")
 			return true
+		case ctrl && alt && sym == sdl.K_LEFT:
+			jlxWorkspaceStep(-1)
+			return true
+		case ctrl && alt && sym == sdl.K_RIGHT:
+			jlxWorkspaceStep(1)
+			return true
+		case gui && sym == sdl.K_TAB:
+			jlxTaskViewOpen()
+			return true
+		case gui && sym == sdl.K_n:
+			if jlx.notifyPanel {
+				jlxNotifyPanelClose()
+			} else {
+				jlxNotifyPanelOpen()
+			}
+			return true
 		}
 		// The window switcher's keys: the arrows, Enter, Del and Esc.
 		if jlx.switcher.open {
-			cols := jlxSwitcherCols(len(jlx.wins)+1, screenWidth-4*jlxM().pad)
+			cols := jlxSwitcherCols(len(jlxSwitcherWindows())+1, screenWidth-4*jlxM().pad)
 			switch sym {
 			case sdl.K_LEFT:
 				jlxSwitcherStep(-1)
@@ -360,6 +440,11 @@ func jlxPad(e *sdl.ControllerButtonEvent, config *Config) bool {
 // jlxPadMenu is the Menu button: Start, everywhere on the desktop. With a
 // question on screen it is "no", and it ends a move or the switcher first.
 func jlxPadMenu(config *Config) {
+	if jlx.notifyPanel {
+		jlxNotifyPanelClose()
+		PlayBackSound()
+		return
+	}
 	switch {
 	case jlx.pendingApp != nil:
 		jlx.pendingApp = nil
@@ -438,9 +523,36 @@ func jlxPadDown(e *sdl.ControllerButtonEvent, config *Config) {
 		}
 		return
 	}
+	// The notification center takes the pad while it is up, before the
+	// on-screen keyboard, so its rows stay reachable when a field's keyboard
+	// was open when the panel was opened.
+	if jlx.notifyPanel {
+		switch button {
+		case sdl.CONTROLLER_BUTTON_DPAD_UP:
+			jlxMoveFocusIn(0, -1, jlxNavScope())
+		case sdl.CONTROLLER_BUTTON_DPAD_DOWN:
+			jlxMoveFocusIn(0, 1, jlxNavScope())
+		case sdl.CONTROLLER_BUTTON_DPAD_LEFT:
+			jlxMoveFocusIn(-1, 0, jlxNavScope())
+		case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
+			jlxMoveFocusIn(1, 0, jlxNavScope())
+		case sdl.CONTROLLER_BUTTON_A:
+			jlxActivateFocused(config)
+		case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_BACK:
+			jlxNotifyPanelClose()
+		case sdl.CONTROLLER_BUTTON_X:
+			jlxNotifyDismissFocused(config)
+		case sdl.CONTROLLER_BUTTON_LEFTSHOULDER:
+			jlxNotifyScrollPage(-1)
+		case sdl.CONTROLLER_BUTTON_RIGHTSHOULDER:
+			jlxNotifyScrollPage(1)
+		}
+		frameMarkDirty()
+		return
+	}
 	// The window switcher.
 	if desktop && jlx.switcher.open {
-		cols := jlxSwitcherCols(len(jlx.wins)+1, screenWidth-4*jlxM().pad)
+		cols := jlxSwitcherCols(len(jlxSwitcherWindows())+1, screenWidth-4*jlxM().pad)
 		switch button {
 		case sdl.CONTROLLER_BUTTON_LEFTSHOULDER, sdl.CONTROLLER_BUTTON_DPAD_LEFT:
 			jlxSwitcherStep(-1)
@@ -537,7 +649,18 @@ func jlxPadDown(e *sdl.ControllerButtonEvent, config *Config) {
 // highlight is on, which is how a pad closes, moves or pins something without
 // leaving Start.
 func jlxPadMenuButton(config *Config, w *jlxWindow) {
-	if jlx.screen != jlxScreenDesktop {
+	if jlx.screen != jlxScreenDesktop || jlx.clockOpen {
+		// The clock card has no menu of its own; X does nothing there.
+		return
+	}
+	if jlx.notifyPanel {
+		// X dismisses the notification the center's focus is on.
+		jlxNotifyDismissFocused(config)
+		return
+	}
+	if jlx.taskView {
+		// X closes the window the overview's focus is on, as in the switcher.
+		jlxTaskViewMenu(config)
 		return
 	}
 	x, y := jlxPointer()
@@ -579,6 +702,20 @@ func jlxPadMenuButton(config *Config, w *jlxWindow) {
 			jlxAppMenu(config, app, x, y)
 		}
 	default:
+		if jlx.focusID == "tb:taskview" {
+			jlxTaskViewOpen()
+			return
+		}
+		if jlx.focusID == "tb:clock" {
+			jlxClockOpen()
+			return
+		}
+		if jlx.focusID == "tb:notify" {
+			jlxNotifyPanelOpen()
+			return
+		}
+		// The desktop's own menu is the pointer's: a repaired focus is always
+		// on an icon or the shelf, so anything else is the shelf's menu.
 		if it, ok := jlxShelfItemAt(config, jlx.focusID); ok {
 			jlxAppMenu(config, it.app, x, y)
 		} else {
@@ -839,7 +976,25 @@ func jlxRightClick(x, y int32, h *jlxHit, config *Config) {
 		jlxAppMenu(config, app, x, y)
 		return
 	}
-	jlxOpenTaskbarMenu(x, y)
+	if id == "tb:taskview" {
+		jlxTaskViewOpen()
+		return
+	}
+	if id == "tb:clock" {
+		jlxClockOpen()
+		return
+	}
+	if id == "tb:notify" {
+		jlxNotifyPanelOpen()
+		return
+	}
+	if strings.HasPrefix(id, "tb:") {
+		jlxOpenTaskbarMenu(x, y)
+		return
+	}
+	// The bare desktop has its own menu; only the shelf's own strip has the
+	// shelf's.
+	jlxOpenDesktopMenu(x, y)
 }
 
 // jlxHoverAt moves the focus to the control under the pointer, once per
@@ -874,6 +1029,14 @@ func jlxWheel(dy int32, config *Config) bool {
 		return true
 	}
 	x, y := jlxPointer()
+	if jlx.notifyPanel {
+		step := 1
+		if dy < 0 {
+			step = -1
+		}
+		jlxNotifyScrollBy(step * 3)
+		return true
+	}
 	if jlxPointInView(x, y) {
 		return false
 	}
@@ -1037,6 +1200,12 @@ func jlxBack(config *Config) {
 	case jlx.adjust.win != 0:
 		jlxAdjustEnd(false)
 		PlayBackSound()
+	case jlx.notifyPanel:
+		jlxNotifyPanelClose()
+	case jlx.clockOpen:
+		jlxClockClose()
+	case jlx.taskView:
+		jlxTaskViewClose()
 	case jlx.switcher.open:
 		jlxSwitcherClose()
 		PlayBackSound()

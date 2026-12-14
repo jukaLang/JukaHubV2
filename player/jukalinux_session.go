@@ -53,24 +53,27 @@ const (
 
 // jlxSessWin is one window as the session file holds it.
 type jlxSessWin struct {
-	Kind    string   `json:"kind"`
-	Title   string   `json:"title,omitempty"`
-	X       int32    `json:"x"`
-	Y       int32    `json:"y"`
-	W       int32    `json:"w"`
-	H       int32    `json:"h"`
-	Place   int      `json:"place"`
-	Min     bool     `json:"min,omitempty"`
-	Scroll  int32    `json:"scroll,omitempty"`
-	Dir     string   `json:"dir,omitempty"`
-	Input   string   `json:"input,omitempty"`
-	History []string `json:"history,omitempty"`
-	Path    string   `json:"path,omitempty"`
-	Row     int      `json:"row,omitempty"`
-	Col     int      `json:"col,omitempty"`
-	Top     int      `json:"top,omitempty"`
-	Draft   string   `json:"draft,omitempty"`
-	Display string   `json:"display,omitempty"`
+	Kind string `json:"kind"`
+	// Workspace is where the window lived; an older file has none and the
+	// window comes back on workspace 1, as it was.
+	Workspace int      `json:"workspace,omitempty"`
+	Title     string   `json:"title,omitempty"`
+	X         int32    `json:"x"`
+	Y         int32    `json:"y"`
+	W         int32    `json:"w"`
+	H         int32    `json:"h"`
+	Place     int      `json:"place"`
+	Min       bool     `json:"min,omitempty"`
+	Scroll    int32    `json:"scroll,omitempty"`
+	Dir       string   `json:"dir,omitempty"`
+	Input     string   `json:"input,omitempty"`
+	History   []string `json:"history,omitempty"`
+	Path      string   `json:"path,omitempty"`
+	Row       int      `json:"row,omitempty"`
+	Col       int      `json:"col,omitempty"`
+	Top       int      `json:"top,omitempty"`
+	Draft     string   `json:"draft,omitempty"`
+	Display   string   `json:"display,omitempty"`
 }
 
 // jlxSession is the file: the windows bottom of the stack first, and which
@@ -79,6 +82,11 @@ type jlxSession struct {
 	Version int          `json:"version"`
 	Active  int          `json:"active"`
 	Windows []jlxSessWin `json:"windows"`
+	// Workspace is the one that was on screen; the desktop comes back to it.
+	Workspace int `json:"workspace,omitempty"`
+	// DND is the notification center's Do Not Disturb flag. It is part of the
+	// session so a restart does not start popups the user asked to silence.
+	DND bool `json:"dnd,omitempty"`
 }
 
 // jlxSessionState is the bookkeeping of the saves. Main thread.
@@ -135,13 +143,13 @@ func jlxSessionKind(w *jlxWindow) string {
 
 // jlxSessionSnapshot is the desktop as the file would hold it now.
 func jlxSessionSnapshot() jlxSession {
-	s := jlxSession{Version: jlxSessionVersion, Active: -1, Windows: []jlxSessWin{}}
+	s := jlxSession{Version: jlxSessionVersion, Active: -1, Windows: []jlxSessWin{}, Workspace: jlx.workspace, DND: jlxNc.dndOn()}
 	for _, w := range jlx.wins {
 		kind := jlxSessionKind(w)
 		if kind == "" {
 			continue
 		}
-		sw := jlxSessWin{Kind: kind, X: w.rect.X, Y: w.rect.Y, W: w.rect.W, H: w.rect.H, Place: w.place, Min: w.minimized}
+		sw := jlxSessWin{Kind: kind, Workspace: w.workspace, X: w.rect.X, Y: w.rect.Y, W: w.rect.W, H: w.rect.H, Place: w.place, Min: w.minimized}
 		switch {
 		case w.kind == jlxWinFiles && w.files != nil:
 			sw.Dir, sw.Scroll = w.files.dir, w.scroll
@@ -302,6 +310,13 @@ func jlxSessionRestore(config *Config) {
 		logInfo("jukalinux", "session of %s was not read (%v)", user, err)
 		return
 	}
+	// The quick settings come back with the windows: Do Not Disturb is the
+	// one flag the shell has to restore by itself (the theme is the user's,
+	// and the shelf's place is in the state file).
+	jlxNc.setDND(s.DND)
+	// Come back to the workspace that was on screen. Opening the windows
+	// below starts them here; each one then takes the workspace it was on.
+	jlx.workspace = jlxWorkspaceClamp(s.Workspace)
 	area := jlxWorkArea()
 	focus := 0
 	used := map[string]bool{}
@@ -360,6 +375,7 @@ func jlxSessionRestore(config *Config) {
 		if w == nil {
 			continue
 		}
+		w.workspace = jlxWorkspaceClamp(sw.Workspace)
 		if sw.W > 0 && sw.H > 0 {
 			w.rect = jlxWinClamp(sdl.Rect{X: sw.X, Y: sw.Y, W: sw.W, H: sw.H}, w, area)
 		}
@@ -387,6 +403,9 @@ func jlxSessionRestore(config *Config) {
 	}
 	if len(jlx.wins) > 0 {
 		logInfo("jukalinux", "restored %s of %s", pluralizeCount(len(jlx.wins), "window", "windows"), user)
+		// A quiet, already-read entry so the center says what happened. It
+		// does not pop up over the session it just restored.
+		jlxNotifyRead(jlxName(), uiT("Session restored"), "", "files", jlxUrgencyInfo)
 	}
 }
 
@@ -485,7 +504,7 @@ func jlxQuiet(now time.Time) bool {
 	}
 	for _, w := range jlx.wins {
 		live := w.kind == jlxWinView || w.kind == jlxWinTasks || w.kind == jlxWinCamera
-		if live && !w.minimized && !jlxWinCovered(w) {
+		if live && w.workspace == jlx.workspace && !w.minimized && !jlxWinCovered(w) {
 			return false
 		}
 	}

@@ -137,7 +137,7 @@ func jlxViewBegin(r *sdl.Renderer) bool {
 	}
 	// A JukaHub window nobody can see takes no frame: JukaHub is not drawn
 	// into a picture that is behind a maximized window.
-	if v := jlxViewWindow(); v == nil || v.minimized || jlxWinCovered(v) {
+	if v := jlxViewWindow(); v == nil || v.workspace != jlx.workspace || v.minimized || jlxWinCovered(v) {
 		return false
 	}
 	if !jlxViewEnsureTexture(r) {
@@ -237,7 +237,7 @@ func jlxViewLive() bool {
 		return false
 	}
 	v := jlxViewWindow()
-	return v != nil && !v.minimized
+	return v != nil && v.workspace == jlx.workspace && !v.minimized
 }
 
 // jlxViewPoint carries a point on the panel into JukaHub's canvas while

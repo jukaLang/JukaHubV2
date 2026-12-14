@@ -67,6 +67,9 @@ type jlxWindow struct {
 	app   string
 	title string
 	icon  string
+	// workspace is where the window lives (jukalinux_workspaces.go). It
+	// keeps running there while another workspace is on screen.
+	workspace int
 	// rect is the frame while the window is placed normally; a maximized or
 	// snapped window keeps it for the way back.
 	rect      sdl.Rect
@@ -218,7 +221,7 @@ func jlxWinFrame(w *jlxWindow) sdl.Rect {
 func jlxHalfSlot(area sdl.Rect) int32 {
 	left, right := 0, 0
 	for _, w := range jlx.wins {
-		if w.minimized {
+		if w.minimized || w.workspace != jlx.workspace {
 			continue
 		}
 		f := jlxWinFrame(w)
@@ -306,16 +309,16 @@ func jlxWinByID(id int) *jlxWindow {
 // the shelf have it.
 func jlxActiveWindow() *jlxWindow {
 	w := jlxWinByID(jlx.activeWin)
-	if w == nil || w.minimized {
+	if w == nil || w.minimized || w.workspace != jlx.workspace {
 		return nil
 	}
 	return w
 }
 
-// jlxWinTop is the topmost window that is not minimized.
+// jlxWinTop is the topmost window on this workspace that is not minimized.
 func jlxWinTop() *jlxWindow {
 	for i := len(jlx.wins) - 1; i >= 0; i-- {
-		if !jlx.wins[i].minimized {
+		if !jlx.wins[i].minimized && jlx.wins[i].workspace == jlx.workspace {
 			return jlx.wins[i]
 		}
 	}
@@ -357,6 +360,11 @@ func jlxWinActivate(id int) {
 		if w.id != id {
 			continue
 		}
+		// A window on another workspace comes with its workspace: picking it
+		// from Start, Tasks or the Task view goes there.
+		if w.workspace != jlx.workspace {
+			jlxWorkspaceGo(w.workspace)
+		}
 		copy(jlx.wins[i:], jlx.wins[i+1:])
 		jlx.wins[len(jlx.wins)-1] = w
 		w.minimized = false
@@ -397,7 +405,7 @@ func jlxWinOpen(kind jlxWinKind, app, title, icon string, width, height, minW, m
 	area := jlxWorkArea()
 	width, height, minW, minH = jlxS(width), jlxS(height), jlxS(minW), jlxS(minH)
 	jlx.nextWinID++
-	w := &jlxWindow{id: jlx.nextWinID, kind: kind, app: app, title: title, icon: icon, minW: minW, minH: minH}
+	w := &jlxWindow{id: jlx.nextWinID, kind: kind, app: app, title: title, icon: icon, minW: minW, minH: minH, workspace: jlx.workspace}
 	if width > area.W {
 		width = area.W
 	}
@@ -419,6 +427,7 @@ func jlxWinOpen(kind jlxWinKind, app, title, icon string, width, height, minW, m
 	jlx.startOpen = false
 	jlx.taskbarMenu = false
 	jlx.menu.open = false
+	jlx.taskView = false
 	jlx.switcher.open = false
 	jlxAdjustEnd(true)
 	jlxWinActivate(w.id)
@@ -516,6 +525,7 @@ func jlxWinCloseAll() {
 	jlx.adjust = jlxAdjust{}
 	jlx.switcher.open = false
 	jlx.menu.open = false
+	jlx.taskView = false
 	jlx.focusID = ""
 	frameMarkDirty()
 }
@@ -566,12 +576,13 @@ func jlxWinSetPlace(w *jlxWindow, place int) {
 // forward sends the top window to the bottom of the stack, back brings the
 // bottom one up. Minimized windows take their turn and are restored.
 func jlxWinCycle(delta int) {
-	n := len(jlx.wins)
+	wins := jlxWinsHere()
+	n := len(wins)
 	if n == 0 {
 		return
 	}
 	if jlxActiveWindow() == nil {
-		jlxWinActivate(jlx.wins[n-1].id)
+		jlxWinActivate(wins[n-1].id)
 		PlayNavSound()
 		return
 	}
@@ -580,12 +591,22 @@ func jlxWinCycle(delta int) {
 	}
 	if delta > 0 {
 		jlxWinKeepFocus()
-		top := jlx.wins[n-1]
-		copy(jlx.wins[1:], jlx.wins[:n-1])
-		jlx.wins[0] = top
-		jlxWinActivate(jlx.wins[n-1].id)
+		// The window in front goes to the bottom of the whole stack; the next
+		// window here is then the one in front, and the order of the rest is
+		// unchanged.
+		top := jlxWinTop()
+		for i, w := range jlx.wins {
+			if w == top {
+				jlx.wins = append(jlx.wins[:i], jlx.wins[i+1:]...)
+				jlx.wins = append([]*jlxWindow{top}, jlx.wins...)
+				break
+			}
+		}
+		if next := jlxWinTop(); next != nil {
+			jlxWinActivate(next.id)
+		}
 	} else {
-		jlxWinActivate(jlx.wins[0].id)
+		jlxWinActivate(wins[0].id)
 	}
 	PlayNavSound()
 }
@@ -822,6 +843,15 @@ func jlxWinMenu(w *jlxWindow, x, y int32) {
 		}
 	case w.kind == jlxWinEdit && w.edit != nil:
 		items = append(items, jlxMenuItem{label: "Save", icon: "check", act: func(*Config) { jlxEditSave(w) }})
+	case w.kind == jlxWinFiles && w.files != nil:
+		// The file manager's own actions: making things and listing the
+		// folder again, which was keyboard only (F5) before.
+		dir := w.files.dir
+		items = append(items,
+			jlxMenuItem{label: "New folder", icon: "folder", act: func(*Config) { jlxFilesNewFolder(w) }},
+			jlxMenuItem{label: "New file", icon: "edit", act: func(c *Config) { jlxOpenEditorIn(c, dir) }},
+			jlxMenuItem{label: "Refresh the list", icon: "refresh", act: func(*Config) { jlxFilesGo(w, dir) }},
+		)
 	case w.kind == jlxWinLibrary && w.library != nil:
 		items = append(items, jlxMenuItem{label: "Refresh the list", icon: "refresh", act: func(c *Config) {
 			jlxRefreshApps(c)
@@ -862,6 +892,7 @@ func jlxWinMenu(w *jlxWindow, x, y int32) {
 		jlxMenuItem{label: "Minimize", icon: "minus", act: func(*Config) { jlxWinMinimize(w) }},
 		jlxMenuItem{label: "Snap left", icon: "back", act: func(*Config) { jlxWinSetPlace(w, jlxPlaceLeft) }},
 		jlxMenuItem{label: "Snap right", icon: "forward", act: func(*Config) { jlxWinSetPlace(w, jlxPlaceRight) }},
+		jlxMenuItem{label: "Move to next workspace", icon: "monitor", act: func(*Config) { jlxWinMoveWorkspace(w) }},
 	)
 	if w.kind == jlxWinView {
 		items = append(items, jlxMenuItem{label: "Full screen", icon: "tv", act: func(c *Config) { jlxViewFullScreen(c) }})
@@ -945,13 +976,13 @@ func jlxDrawMenu(r *sdl.Renderer, config *Config, L jlxPalette) {
 func jlxDrawWindows(r *sdl.Renderer, config *Config, L jlxPalette) {
 	first := 0
 	for i := len(jlx.wins) - 1; i >= 0; i-- {
-		if w := jlx.wins[i]; !w.minimized && w.place == jlxPlaceMax {
+		if w := jlx.wins[i]; !w.minimized && w.workspace == jlx.workspace && w.place == jlxPlaceMax {
 			first = i
 			break
 		}
 	}
 	for i := first; i < len(jlx.wins); i++ {
-		if w := jlx.wins[i]; !w.minimized {
+		if w := jlx.wins[i]; !w.minimized && w.workspace == jlx.workspace {
 			jlxDrawWindow(r, config, L, w)
 		}
 	}
@@ -976,6 +1007,9 @@ func jlxWinCovered(w *jlxWindow) bool {
 	for _, other := range jlx.wins {
 		if other == w {
 			seen = true
+			continue
+		}
+		if other.workspace != w.workspace {
 			continue
 		}
 		if seen && !other.minimized && other.place == jlxPlaceMax {
@@ -1099,8 +1133,10 @@ func jlxDrawWindow(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow) 
 		}
 		// Every edge and corner pulls its side. They come after the title bar
 		// and the body, so the rim resizes over them; the title buttons and
-		// the grip are added after the rim and keep their own area.
-		edge, corner := jlxS(9), jlxS(22)
+		// the grip are added after the rim and keep their own area. The rim is
+		// wide enough to take with a pointer a stick moves, which no 9 pixels
+		// were.
+		edge, corner := jlxS(12), jlxS(26)
 		resize := func(name string, rect sdl.Rect) {
 			jlxAddHit(jlxWinID(w, name), rect, false, nil)
 		}

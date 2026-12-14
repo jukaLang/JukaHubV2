@@ -1,4 +1,9 @@
 {
+ "Move to next workspace": "Mover para a próxima área de trabalho",
+ "Moved to %s": "Movida para %s",
+ "No windows here.": "Nenhuma janela aqui.",
+ "Task view": "Visão de tarefas",
+ "Workspace %d": "Área de trabalho %d",
  "language": "pt-BR",
  "name": "Português (Brasil)",
  "strings": {
@@ -8,8 +13,16 @@
   "%d MHz in the menus": "%d MHz nos menus",
   "%d driver(s) loaded": "%d driver(s) carregado(s)",
   "%d file(s) replaced": "%d arquivo(s) substituído(s)",
-  "%d headphones": {"one": "%d fone", "many": "%d fones", "other": "%d fones"},
-  "%d match": {"one": "%d resultado", "many": "%d resultados", "other": "%d resultados"},
+  "%d headphones": {
+   "one": "%d fone",
+   "many": "%d fones",
+   "other": "%d fones"
+  },
+  "%d match": {
+   "one": "%d resultado",
+   "many": "%d resultados",
+   "other": "%d resultados"
+  },
   "%d layer(s)": "%d camada(s)",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s": "%d camada(s) · %d arquivo(s) substituído(s) · %d driver(s) carregado(s) · kernel %s",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s · %d part(s) skipped": "%d camada(s) · %d arquivo(s) substituído(s) · %d driver(s) carregado(s) · kernel %s · %d parte(s) ignorada(s)",
@@ -448,6 +461,7 @@
   "Deleted the download · freed %s": "Download excluído · %s liberados",
   "Deletes a downloaded font; the one in use goes back to Inter": "Apaga uma fonte baixada; a que estiver em uso volta para Inter",
   "Design waiting for approval": "Design aguardando aprovação",
+  "Desktop": "Área de trabalho",
   "Desktop settings": "Configurações da área de trabalho",
   "Details": "Detalhes",
   "Device": "Dispositivo",
@@ -1006,10 +1020,12 @@
   "Never played": "Nunca jogados",
   "New collection": "Nova coleção",
   "New collection…": "Nova coleção…",
+  "New file": "Novo arquivo",
   "New folder": "Nova pasta",
   "New pairing code": "Novo código de pareamento",
   "New password": "Nova senha",
   "New target": "Novo destino",
+  "New terminal": "Novo terminal",
   "New window": "Nova janela",
   "New windows": "Novas janelas",
   "Newest": "Mais recentes",
@@ -1358,6 +1374,7 @@
   "Reduced Motion": "Movimento reduzido",
   "Refresh": "Atualizar",
   "Refresh online": "Atualizar online",
+  "Refresh the list": "Atualizar a lista",
   "Refreshing RetroAchievements…": "Atualizando o RetroAchievements…",
   "Registrar, dates and name servers": "Registrador, datas e servidores de nomes",
   "Remember last tab": "Lembrar a última aba",
@@ -1830,6 +1847,7 @@
   "Timing…": "Medindo…",
   "Title": "Título",
   "Toast duration": "Duração das notificações",
+  "Today": "Hoje",
   "Today's date, or the whole month": "A data de hoje ou o mês inteiro",
   "Today's forecast and the days after": "A previsão de hoje e dos próximos dias",
   "Toggle": "Alternar",
@@ -2124,6 +2142,12 @@
   "Errors": "Erros",
   "SSH failed: %s": "Falha no SSH: %s",
   "start SSH server on %s: %s": "iniciar o servidor SSH em %s: %s",
-  "listen tcp %s: bind: address already in use": "escutar TCP %s: vincular: endereço já está em uso"
+  "listen tcp %s: bind: address already in use": "escutar TCP %s: vincular: endereço já está em uso",
+  "Do not disturb": "Não perturbe",
+  "Dark theme": "Tema escuro",
+  "Show shelf": "Mostrar barra",
+  "Read": "Ler",
+  "Session restored": "Sessão restaurada",
+  "Finished": "Concluído"
  }
 }

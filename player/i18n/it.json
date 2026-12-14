@@ -1,4 +1,9 @@
 {
+ "Move to next workspace": "Sposta nello spazio di lavoro successivo",
+ "Moved to %s": "Spostata in %s",
+ "No windows here.": "Nessuna finestra qui.",
+ "Task view": "Vista attività",
+ "Workspace %d": "Spazio di lavoro %d",
  "language": "it",
  "name": "Italiano",
  "strings": {
@@ -10,13 +15,21 @@
   "%d driver(s) loaded": "%d driver caricati",
   "%d file(s) replaced": "%d file sostituiti",
   "%d gems · %d crashes": "%d gemme · %d crash",
-  "%d headphones": {"one": "%d cuffia", "many": "%d cuffie", "other": "%d cuffie"},
+  "%d headphones": {
+   "one": "%d cuffia",
+   "many": "%d cuffie",
+   "other": "%d cuffie"
+  },
   "%d headphones (kept list; the update failed)": "%d cuffie (elenco conservato; aggiornamento non riuscito)",
   "%d layer(s)": "%d livelli",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s": "%d livelli · %d file sostituiti · %d driver caricati · kernel %s",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s · %d part(s) skipped": "%d livelli · %d file sostituiti · %d driver caricati · kernel %s · %d parti saltate",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s · file layers off: %s": "%d livelli · %d file sostituiti · %d driver caricati · kernel %s · livelli file disattivati: %s",
-  "%d match": {"one": "%d risultato", "many": "%d risultati", "other": "%d risultati"},
+  "%d match": {
+   "one": "%d risultato",
+   "many": "%d risultati",
+   "other": "%d risultati"
+  },
   "%d more": "ancora %d",
   "%d more tries before a wait": "Ancora %d tentativi prima di un'attesa",
   "%d new notifications in the bell": "%d nuove notifiche nella campanella",
@@ -550,6 +563,7 @@
   "Deleted the download · freed %s": "Download eliminato · liberati %s",
   "Deletes a downloaded font; the one in use goes back to Inter": "Elimina un carattere scaricato; quello in uso torna a Inter",
   "Design waiting for approval": "Design in attesa di approvazione",
+  "Desktop": "Scrivania",
   "Desktop settings": "Impostazioni scrivania",
   "Details": "Dettagli",
   "Deuteranopia": "Deuteranopia",
@@ -1207,12 +1221,14 @@
   "Never played": "Mai giocati",
   "New collection": "Nuova raccolta",
   "New collection…": "Nuova raccolta…",
+  "New file": "Nuovo file",
   "New folder": "Nuova cartella",
   "New name": "Nuovo nome",
   "New note": "Nuova nota",
   "New pairing code": "Nuovo codice di associazione",
   "New password": "Nuova password",
   "New target": "Nuova destinazione",
+  "New terminal": "Nuovo terminale",
   "New window": "Nuova finestra",
   "New windows": "Nuove finestre",
   "Newest": "Più recenti",
@@ -1662,6 +1678,7 @@
   "Refresh": "Aggiorna",
   "Refresh Library": "Aggiorna libreria",
   "Refresh online": "Aggiorna online",
+  "Refresh the list": "Aggiorna l’elenco",
   "Refreshing RetroAchievements…": "Aggiornamento di RetroAchievements…",
   "Registrar, dates and name servers": "Registrar, date e server dei nomi",
   "Remember last tab": "Ricorda l'ultima scheda",
@@ -2226,6 +2243,7 @@
   "Title": "Titolo",
   "Toast duration": "Durata notifiche",
   "Toasts show whenever they come": "Gli avvisi compaiono quando arrivano",
+  "Today": "Oggi",
   "Today's date, or the whole month": "La data di oggi o il mese intero",
   "Today's forecast and the days after": "Le previsioni di oggi e dei giorni seguenti",
   "Toggle": "Attiva/disattiva",
@@ -2567,6 +2585,12 @@
   "Errors": "Errori",
   "SSH failed: %s": "SSH non riuscito: %s",
   "start SSH server on %s: %s": "avviare il server SSH su %s: %s",
-  "listen tcp %s: bind: address already in use": "ascolto TCP %s: associazione: indirizzo già in uso"
+  "listen tcp %s: bind: address already in use": "ascolto TCP %s: associazione: indirizzo già in uso",
+  "Do not disturb": "Non disturbare",
+  "Dark theme": "Tema scuro",
+  "Show shelf": "Mostra barra",
+  "Read": "Leggi",
+  "Session restored": "Sessione ripristinata",
+  "Finished": "Completato"
  }
 }

@@ -1,4 +1,9 @@
 {
+ "Move to next workspace": "Zur nächsten Arbeitsfläche verschieben",
+ "Moved to %s": "Verschoben nach %s",
+ "No windows here.": "Keine Fenster hier.",
+ "Task view": "Taskansicht",
+ "Workspace %d": "Arbeitsfläche %d",
  "language": "de",
  "name": "Deutsch",
  "strings": {
@@ -16,7 +21,10 @@
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s": "%d Schicht(en) · %d Datei(en) ersetzt · %d Treiber geladen · Kernel %s",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s · %d part(s) skipped": "%d Schicht(en) · %d Datei(en) ersetzt · %d Treiber geladen · Kernel %s · %d Teil(e) übersprungen",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s · file layers off: %s": "%d Schicht(en) · %d Datei(en) ersetzt · %d Treiber geladen · Kernel %s · Dateischichten aus: %s",
-  "%d match": {"one": "%d Treffer", "other": "%d Treffer"},
+  "%d match": {
+   "one": "%d Treffer",
+   "other": "%d Treffer"
+  },
   "%d more": "noch %d",
   "%d more tries before a wait": "Noch %d Versuche vor einer Wartezeit",
   "%d new notifications in the bell": "%d neue Benachrichtigungen in der Glocke",
@@ -550,6 +558,7 @@
   "Deleted the download · freed %s": "Download gelöscht · %s frei",
   "Deletes a downloaded font; the one in use goes back to Inter": "Löscht eine geladene Schrift; ist sie aktiv, gilt wieder Inter",
   "Design waiting for approval": "Design wartet auf Freigabe",
+  "Desktop": "Desktop",
   "Desktop settings": "Desktop-Einstellungen",
   "Details": "Details",
   "Deuteranopia": "Deuteranopie",
@@ -1204,12 +1213,14 @@
   "Never played": "Nie gespielt",
   "New collection": "Neue Sammlung",
   "New collection…": "Neue Sammlung…",
+  "New file": "Neue Datei",
   "New folder": "Neuer Ordner",
   "New name": "Neuer Name",
   "New note": "Neue Notiz",
   "New pairing code": "Neuer Kopplungscode",
   "New password": "Neues Passwort",
   "New target": "Neues Ziel",
+  "New terminal": "Neues Terminal",
   "New window": "Neues Fenster",
   "New windows": "Neue Fenster",
   "Newest": "Neueste",
@@ -1659,6 +1670,7 @@
   "Refresh": "Aktualisieren",
   "Refresh Library": "Bibliothek aktualisieren",
   "Refresh online": "Online aktualisieren",
+  "Refresh the list": "Liste aktualisieren",
   "Refreshing RetroAchievements…": "Aktualisiere RetroAchievements…",
   "Registrar, dates and name servers": "Registrar, Daten und Namensserver",
   "Remember last tab": "Letzten Reiter merken",
@@ -2223,6 +2235,7 @@
   "Title": "Titel",
   "Toast duration": "Meldungsdauer",
   "Toasts show whenever they come": "Hinweise erscheinen, sobald sie kommen",
+  "Today": "Heute",
   "Today's date, or the whole month": "Das heutige Datum oder der ganze Monat",
   "Today's forecast and the days after": "Heutige Vorhersage und die nächsten Tage",
   "Toggle": "Umschalten",
@@ -2562,6 +2575,12 @@
   "Errors": "Fehler",
   "SSH failed: %s": "SSH fehlgeschlagen: %s",
   "start SSH server on %s: %s": "SSH-Server auf %s starten: %s",
-  "listen tcp %s: bind: address already in use": "TCP %s abhören: Bindung: Adresse wird bereits verwendet"
+  "listen tcp %s: bind: address already in use": "TCP %s abhören: Bindung: Adresse wird bereits verwendet",
+  "Do not disturb": "Nicht stören",
+  "Dark theme": "Dunkles Design",
+  "Show shelf": "Leiste anzeigen",
+  "Read": "Gelesen",
+  "Session restored": "Sitzung wiederhergestellt",
+  "Finished": "Fertig"
  }
 }

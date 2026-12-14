@@ -491,8 +491,18 @@ static int jview_stacksChildren(const RtView *v) {
     return 1;
 }
 static int rtv_textCellH(const RtView *v) { return v->textSizePx > 0 ? v->textSizePx : 8; }
+/* ListView, whose rows come from the app's adapter: the measure and layout
+ * passes are above the widget code, so its three hooks are declared here and
+ * implemented with the widget. Each answers 0 for a view that is not a list
+ * with an adapter, so the ordinary layout rules stay in charge of everything
+ * else. A list stacks its rows, scrolls them and draws only those that fit. */
+static int lvrtMeasure(RtView *v, int availW, int availH, int *outW, int *outH);
+static int lvrtLayout(RtView *v, int boxL, int boxT, int boxR, int boxB);
+static int lvrtSkipsChild(const RtView *parent, const RtView *child);
+static int lvrtTouch(ApakJObject *ev);
+static int lvrtKey(const ApakKeyEventData *d);
 static void rtv_measure(RtView *v, int availW, int availH) {
-    int i, contentW = 0, contentH = 0;
+    int i, contentW = 0, contentH = 0, listW = 0, listH = 0;
     RtViewGroup *g = (RtViewGroup *)v;
     if (!v) return;
     if (v->visible == 8) { v->measuredW = 0; v->measuredH = 0; return; }
@@ -507,6 +517,13 @@ static void rtv_measure(RtView *v, int availW, int availH) {
         contentH = rtv_textCellH(v);
     } else if (v->kind == APAK_KIND_UNAVAILABLE) {
         contentW = 120; contentH = 20;
+    } else if (lvrtMeasure(v, availW - v->padL - v->padR, availH - v->padT - v->padB, &listW, &listH)) {
+        v->measuredW = listW;
+        v->measuredH = listH;
+        if (v->measuredW > availW && v->wSpec == -1) v->measuredW = availW;
+        if (v->measuredH > availH && v->hSpec == -1) v->measuredH = availH;
+        v->needsLayout = 0;
+        return;
     } else if (g->childCount > 0 && g->children) {
         int boxW = availW - v->padL - v->padR;
         int boxH = availH - v->padT - v->padB;
@@ -765,6 +782,7 @@ static void rtv_layout_children(RtView *v, int boxL, int boxT, int boxR, int box
     int i, cursorX = boxL, cursorY = boxT, totalWeight = 0, used = 0;
     int boxW = boxR - boxL, boxH = boxB - boxT;
     if (boxW < 0 || boxH < 0) return;
+    if (lvrtLayout(v, boxL, boxT, boxR, boxB)) return;
     if (jview_stacksChildren(v)) {
         /* every child gets the same box: a FrameLayout stacks them */
         int shown = jview_childrenToShow(v);
@@ -4494,7 +4512,10 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
         g_cvs = saved;
         g_cvsTop = savedTop;
         if (painted) {
-            for (int i=0;i<jview_childrenToShow(v);i++) jview_draw_tree((RtViewGroup*)g->children[i], depth+1);
+            for (int i=0;i<jview_childrenToShow(v);i++) {
+                if (lvrtSkipsChild(v, g->children[i])) continue;
+                jview_draw_tree((RtViewGroup*)g->children[i], depth+1);
+            }
             g_viewAlpha = savedAlpha;
             g_viewAlpha255 = savedAlpha255;
             return;
@@ -4563,7 +4584,10 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
             }
         }
     }
-    for (int i=0;i<jview_childrenToShow(v);i++) jview_draw_tree((RtViewGroup*)g->children[i], depth+1);
+    for (int i=0;i<jview_childrenToShow(v);i++) {
+        if (lvrtSkipsChild(v, g->children[i])) continue;
+        jview_draw_tree((RtViewGroup*)g->children[i], depth+1);
+    }
     /* A container that has nothing to draw still shows that it is there, the
      * way this draw pass has always shown a plain View — an app that builds
      * an empty layout sees a window, not a black screen. */
@@ -7647,6 +7671,10 @@ ANDROIDRT_EXPORT int androidrt_activity_dispatchMotion(ApakJObject *ev) {
     if (act && hasDexOverride(act, "dispatchTouchEvent", "(Landroid/view/MotionEvent;)Z"))
         return dispatchMotionToViews(ev, "dispatchTouchEvent", "dispatchTouchEvent",
                                      "(Landroid/view/MotionEvent;)Z", 1, NULL);
+    /* A ListView takes the gesture over its own rectangle: it scrolls by a drag
+     * and runs the app's OnItemClickListener on a tap. An app that overrides
+     * dispatchTouchEvent still sees the event first, above. */
+    if (d && lvrtTouch(ev)) return 1;
     action = d ? d->action : AMOTION_EVENT_ACTION_DOWN;
     if (action == AMOTION_EVENT_ACTION_DOWN) {
         handled = dispatchMotionToViews(ev, "dispatchTouchEvent", "dispatchTouchEvent",
@@ -7746,6 +7774,7 @@ ANDROIDRT_EXPORT int androidrt_activity_dispatchKey(ApakJObject *ev) {
             if (callViewBool(act, name, "(ILandroid/view/KeyEvent;)Z", ka)) return 1;
         }
     }
+    if (!back && lvrtKey(d)) return 1;
     if (back) {
         /* The DOWN is the press; its UP is part of the same press, not a
          * second Back. Both are reported handled, as the window does. */
@@ -8617,22 +8646,41 @@ IMPL(view_height) {
     RETI(g && g->base.bottom > g->base.top ? g->base.bottom - g->base.top : 0);
 }
 /* View.getLeft()/getTop()/getRight()/getBottom(): where the layout pass put
- * the view inside its parent (0 until it has run, as on Android). */
+ * the view inside its parent (0 until it has run, as on Android). The layout
+ * pass stores page coordinates because the draw pass paints from them, so the
+ * parent's origin is subtracted here. An app that positions one view from
+ * another's getTop() read the window's offset instead of the parent's until
+ * the Java list app measured it. */
+static ApakJObject *viewParentFor(ApakJObject *self);   /* with the view extras below */
+static void viewOriginOf(ApakJObject *self, int *ox, int *oy) {
+    ApakJObject *po = viewParentFor(self);
+    RtViewGroup *p = po ? jview_get(po) : NULL;
+    *ox = p ? p->base.left : 0;
+    *oy = p ? p->base.top : 0;
+}
 IMPL(view_left) {
     RtViewGroup *g = jview_get(c->self);
-    RETI(g ? g->base.left : 0);
+    int ox, oy;
+    viewOriginOf(c->self, &ox, &oy);
+    RETI(g ? g->base.left - ox : 0);
 }
 IMPL(view_top) {
     RtViewGroup *g = jview_get(c->self);
-    RETI(g ? g->base.top : 0);
+    int ox, oy;
+    viewOriginOf(c->self, &ox, &oy);
+    RETI(g ? g->base.top - oy : 0);
 }
 IMPL(view_right) {
     RtViewGroup *g = jview_get(c->self);
-    RETI(g ? g->base.right : 0);
+    int ox, oy;
+    viewOriginOf(c->self, &ox, &oy);
+    RETI(g ? g->base.right - ox : 0);
 }
 IMPL(view_bottom) {
     RtViewGroup *g = jview_get(c->self);
-    RETI(g ? g->base.bottom : 0);
+    int ox, oy;
+    viewOriginOf(c->self, &ox, &oy);
+    RETI(g ? g->base.bottom - oy : 0);
 }
 IMPL(view_self) { RETO(c->self); }
 IMPL(view_context) { RETO(apak_jniActivity()); }
@@ -21193,6 +21241,11 @@ static void viewSetParent(ApakJObject *child, ApakJObject *parent) {
     int slot = viewExtraSlot(child);
     if (slot >= 0) viewSetObj(child, &g_viewExtra[slot].parent, parent);
 }
+/* The parent a view was added to, for the position getters above. */
+static ApakJObject *viewParentFor(ApakJObject *self) {
+    int slot = viewExtraSlot(self);
+    return slot >= 0 ? g_viewExtra[slot].parent : NULL;
+}
 #define VIEW_SLOT(field) (viewExtraSlot(c->self) >= 0 ? g_viewExtra[viewExtraSlot(c->self)].field : NULL)
 IMPL(view_setBackgroundDrawable) {
     int i = viewExtraSlot(c->self);
@@ -29280,6 +29333,829 @@ static const ApakJMethodDef kAbstractListListIter[] = {
     M("remove", "()V", absiter_remove), M("set", "(Ljava/lang/Object;)V", absiter_set),
     M("add", "(Ljava/lang/Object;)V", absiter_add), END,
 };
+/* ── ListView and the adapter behind it ───────────────────────────────
+ * In Android a list is Java: ListView asks the app's Adapter how many items
+ * there are (`getCount`) and for each one's view (`getView`), then places
+ * those views itself. This runtime has no framework Java, so before this
+ * block a ListView was a plain View: an app whose first screen is a list — a
+ * notes list, a settings list, a feed — drew an empty rectangle, and its
+ * `setAdapter` call reached a phantom member. The classes here are the
+ * framework's side of that contract:
+ *
+ *   - ArrayAdapter, a real adapter over a java.util.List (its rows are the
+ *     app's own layout when one is given, else the framework's simple row);
+ *   - BaseAdapter's shared members (notifyDataSetChanged and the ids);
+ *   - AdapterView/AbsListView/ListView: setAdapter, the item listener, the
+ *     scroll position and setSelection;
+ *   - the layout pass, which measures each returned row, stacks it, scrolls
+ *     it by the list's offset and draws only the rows that fit.
+ *
+ * An app's own adapter subclass is ordinary interpreted Java, so
+ * getCount/getView run through the DEX interpreter and the rows it builds —
+ * inflated from its own resources or created in code — reach the same tree.
+ */
+typedef struct {
+    ApakJObject *list;             /* the ListView object, owned by its tree */
+    ApakJObject *adapter;          /* retained while set                  */
+    ApakJObject *onItemClick;      /* retained                            */
+    ApakJObject *onItemLong;       /* retained                            */
+    ApakJObject **rows;            /* retained row views, one per item    */
+    int rowN, rowCap;
+    int scroll;                    /* pixels scrolled down                */
+    int pendingPos;                /* setSelection before the first layout */
+    int dividerH;
+    int selection;
+    int dirty;                     /* rows must be built again            */
+} LvState;
+typedef struct {
+    ApakJObject *items;            /* java.util.List, retained            */
+    int layoutId;                  /* the app's row layout, 0 = simple    */
+    int textId;                    /* its TextView id, 0 = text1/first    */
+    int dropLayoutId;              /* the spinner's own row, kept for it  */
+    int notify;                    /* setNotifyOnChange                   */
+} AaState;
+static LvState *g_lvState;
+static int g_lvN, g_lvCap;
+
+static LvState *lvFor(void *owner, int create) {
+    int i;
+    if (!owner) return NULL;
+    for (i = 0; i < g_lvN; i++)
+        if ((void *)g_lvState[i].list == owner) return &g_lvState[i];
+    if (!create) return NULL;
+    if (g_lvN == g_lvCap) {
+        int cap = g_lvCap ? g_lvCap * 2 : 8;
+        LvState *grown = realloc(g_lvState, (size_t)cap * sizeof *grown);
+        if (!grown) return NULL;
+        g_lvState = grown;
+        g_lvCap = cap;
+    }
+    memset(&g_lvState[g_lvN], 0, sizeof g_lvState[0]);
+    /* The state holds the list for the whole run. The tree owns it too, but a
+     * tree is released when the app changes screen, and a state whose list was
+     * freed would answer a reused address; one retained object per ListView is
+     * the cheap side of that trade. */
+    g_lvState[g_lvN].list = apak_jniRetain((ApakJObject *)owner);
+    g_lvState[g_lvN].pendingPos = -1;
+    return &g_lvState[g_lvN++];
+}
+static int lvAdapterCall(ApakJObject *a, const char *name, const char *sig,
+                         const ApakJValue *args, ApakJValue *ret) {
+    ApakJValue r;
+    if (!a) return -1;
+    memset(&r, 0, sizeof r);
+    if (apak_jniCallMethod(NULL, a, name, sig, args, &r) != 0) return -1;
+    if (ret) *ret = r;
+    return 0;
+}
+static int lvAdapterCount(ApakJObject *a) {
+    ApakJValue r;
+    if (lvAdapterCall(a, "getCount", "()I", NULL, &r) != 0) return 0;
+    return r.i > 0 ? r.i : 0;
+}
+static void lvRelayout(LvState *s) {
+    RtViewGroup *g;
+    if (!s || !s->list) return;
+    g = jview_get(s->list);
+    if (g) g->base.needsLayout = 1;
+    requestWindowLayout();
+}
+/* The rows are children of the list, so the list's child count is the row
+ * count. Rebuilding drops the old rows from the tree and releases them. */
+static void lvRowsDrop(RtViewGroup *g, LvState *s) {
+    int i, w = 0;
+    if (g && s) {
+        for (i = 0; i < g->childCount; i++) {
+            RtView *c = g->children[i];
+            int k, drop = 0;
+            for (k = 0; k < s->rowN; k++)
+                if (s->rows[k] && (void *)jview_get(s->rows[k]) == (void *)c) { drop = 1; break; }
+            if (!drop) g->children[w++] = c;
+        }
+        g->childCount = w;
+    }
+    if (s) {
+        for (i = 0; i < s->rowN; i++)
+            if (s->rows[i]) apak_jniRelease(s->rows[i]);
+        free(s->rows);
+        s->rows = NULL;
+        s->rowN = s->rowCap = 0;
+    }
+}
+static void lvBuild(LvState *s) {
+    RtViewGroup *g;
+    int n, i;
+    if (!s || !s->list) return;
+    g = jview_get(s->list);
+    if (!g) return;
+    lvRowsDrop(g, s);
+    s->dirty = 0;
+    n = lvAdapterCount(s->adapter);
+    if (n > 1000) n = 1000;   /* a list a handheld cannot hold is not a screen */
+    for (i = 0; i < n; i++) {
+        ApakJValue a[3], r;
+        ApakJObject *row;
+        memset(&a, 0, sizeof a);
+        memset(&r, 0, sizeof r);
+        a[0].i = i;
+        a[1].l = NULL;
+        a[2].l = s->list;
+        if (lvAdapterCall(s->adapter, "getView",
+                          "(ILandroid/view/View;Landroid/view/ViewGroup;)Landroid/view/View;", a, &r) != 0)
+            continue;
+        row = (ApakJObject *)r.l;
+        if (!row) continue;
+        if (!apak_jniIsInstance(row, "android/view/View")) {
+            apak_jniRelease(row);
+            continue;
+        }
+        apak_jniRetain(row);
+        if (s->rowN == s->rowCap) {
+            int cap = s->rowCap ? s->rowCap * 2 : 8;
+            ApakJObject **grown = realloc(s->rows, (size_t)cap * sizeof *grown);
+            if (!grown) {
+                apak_jniRelease(row);
+                break;
+            }
+            s->rows = grown;
+            s->rowCap = cap;
+        }
+        s->rows[s->rowN++] = row;
+        addChildView(s->list, row);
+    }
+}
+static int lvMaxScroll(LvState *s, int boxH) {
+    RtViewGroup *g = s && s->list ? jview_get(s->list) : NULL;
+    int i, total = 0;
+    if (!g) return 0;
+    for (i = 0; i < g->childCount; i++) {
+        total += g->children[i]->measuredH;
+        if (i + 1 < g->childCount) total += s->dividerH;
+    }
+    return total - boxH > 0 ? total - boxH : 0;
+}
+static void lvScrollTo(LvState *s, int pos) {
+    RtViewGroup *g = s && s->list ? jview_get(s->list) : NULL;
+    int i, y = 0, boxH, max, measured = 0;
+    if (!s || !g) return;
+    for (i = 0; i < g->childCount; i++) if (g->children[i]->measuredH > 0) { measured = 1; break; }
+    /* An app selects a row in onCreate, before the first measure: the rows have
+     * no height yet, so the position waits for the pass that gives them one
+     * (Android's AbsListView does the same with its pending position). */
+    if (!measured) {
+        s->pendingPos = pos;
+        lvRelayout(s);
+        return;
+    }
+    for (i = 0; i < g->childCount && i < pos; i++) y += g->children[i]->measuredH + s->dividerH;
+    boxH = g->base.bottom - g->base.top;
+    max = lvMaxScroll(s, boxH);
+    s->scroll = y > max ? max : y;
+    if (s->scroll < 0) s->scroll = 0;
+    lvRelayout(s);
+}
+static void lvAdapterChanged(ApakJObject *a) {
+    int i;
+    if (!a) return;
+    for (i = 0; i < g_lvN; i++)
+        if (g_lvState[i].adapter == a) {
+            g_lvState[i].dirty = 1;
+            lvRelayout(&g_lvState[i]);
+        }
+}
+/* The hooks the measure/layout/draw passes call. */
+static int lvrtMeasure(RtView *v, int availW, int availH, int *outW, int *outH) {
+    RtViewGroup *g = (RtViewGroup *)v;
+    LvState *s = g ? lvFor(g->owner, 0) : NULL;
+    int i, total = 0, widest = 0;
+    if (!s || !s->adapter) return 0;
+    if (availW < 0) availW = 0;
+    if (availH < 0) availH = 0;
+    if (s->dirty) lvBuild(s);
+    for (i = 0; i < g->childCount; i++) {
+        RtView *c = g->children[i];
+        int savedW = c->wSpec, savedH = c->hSpec;
+        /* AbsListView measures a row at the list's width and with an
+         * unspecified height, so a row that says match_parent fills the width
+         * but is as tall as its content instead of the whole list. */
+        if (c->wSpec < 0) c->wSpec = -1;
+        if (c->hSpec <= 0) c->hSpec = -2;
+        rtv_measure(c, availW, availH > 0 ? availH : 1);
+        c->wSpec = savedW;
+        c->hSpec = savedH;
+        total += c->measuredH;
+        if (i + 1 < g->childCount) total += s->dividerH;
+        if (c->measuredW > widest) widest = c->measuredW;
+    }
+    total += v->padT + v->padB;
+    widest += v->padL + v->padR;
+    *outW = v->wSpec > 0 ? v->wSpec : (v->wSpec == -1 ? availW : widest);
+    *outH = v->hSpec > 0 ? v->hSpec : (v->hSpec == -1 ? availH : total);
+    /* A selection made before this pass had no heights to sum: apply it now. */
+    if (s->pendingPos >= 0 && total > 0) {
+        int y = 0, max = total - availH;
+        for (i = 0; i < g->childCount && i < s->pendingPos; i++)
+            y += g->children[i]->measuredH + s->dividerH;
+        if (max < 0) max = 0;
+        if (y > max) y = max;
+        s->scroll = y < 0 ? 0 : y;
+        s->pendingPos = -1;
+    }
+    return 1;
+}
+static int lvrtLayout(RtView *v, int boxL, int boxT, int boxR, int boxB) {
+    RtViewGroup *g = (RtViewGroup *)v;
+    LvState *s = g ? lvFor(g->owner, 0) : NULL;
+    int i, y, total = 0, boxH = boxB - boxT, max;
+    if (!s || !s->adapter) return 0;
+    for (i = 0; i < g->childCount; i++) {
+        total += g->children[i]->measuredH;
+        if (i + 1 < g->childCount) total += s->dividerH;
+    }
+    max = total - boxH;
+    if (max < 0) max = 0;
+    if (s->scroll > max) s->scroll = max;
+    if (s->scroll < 0) s->scroll = 0;
+    y = boxT - s->scroll;
+    for (i = 0; i < g->childCount; i++) {
+        RtView *c = g->children[i];
+        int h = c->measuredH;
+        rtv_layout(c, boxL, y, boxR, y + h);
+        y += h + s->dividerH;
+    }
+    return 1;
+}
+/* The draw pass skips a row that is not wholly inside the list: this runtime
+ * has no clip stack for native fills, so a partly visible row would paint over
+ * whatever sits above or below the list. A whole row is shown or not. */
+static int lvrtSkipsChild(const RtView *parent, const RtView *child) {
+    LvState *s;
+    if (!parent || !child) return 0;
+    s = lvFor(((const RtViewGroup *)parent)->owner, 0);
+    if (!s) return 0;
+    return child->top < parent->top || child->bottom > parent->bottom;
+}
+/* The list whose rectangle holds the point, or NULL. */
+static LvState *lvAt(float x, float y) {
+    LvState *best = NULL;
+    int i;
+    for (i = 0; i < g_lvN; i++) {
+        LvState *s = &g_lvState[i];
+        RtViewGroup *g = s->list ? jview_get(s->list) : NULL;
+        if (!g || !s->adapter || g->base.visible == 8) continue;
+        if (x >= g->base.left && x < g->base.right && y >= g->base.top && y < g->base.bottom) best = s;
+    }
+    return best;
+}
+static int lvRowAt(LvState *s, int y) {
+    RtViewGroup *g = s && s->list ? jview_get(s->list) : NULL;
+    int i, k;
+    if (!g) return -1;
+    for (i = 0; i < g->childCount; i++) {
+        RtView *c = g->children[i];
+        if (y < c->top || y >= c->bottom) continue;
+        for (k = 0; k < s->rowN; k++)
+            if (s->rows[k] && (void *)jview_get(s->rows[k]) == (void *)c) return k;
+        return -1;   /* a view the app itself added to the list */
+    }
+    return -1;
+}
+static int lvPerformClick(LvState *s, ApakJObject *row, int pos) {
+    ApakJValue a[4];
+    if (!s || !s->onItemClick || pos < 0) return 0;
+    if (!row && s->rows && pos < s->rowN) row = s->rows[pos];
+    s->selection = pos;
+    memset(a, 0, sizeof a);
+    a[0].l = s->list;
+    a[1].l = row ? row : s->list;
+    a[2].i = pos;
+    a[3].j = pos;
+    /* The interface's method is onItemClick. A listener class built in C that
+     * spells it onClick is not an Android listener: the first Java listener
+     * this ran with was passed over in silence. */
+    apak_jniCallMethod(NULL, s->onItemClick, "onItemClick",
+                       "(Landroid/widget/AdapterView;Landroid/view/View;IJ)V", a, NULL);
+    return 1;
+}
+/* A row's own clickable child takes the DOWN, exactly as a ViewGroup's child
+ * does on Android: the list must not swallow the tap aimed at its Button. */
+static int lvChildTakesTouch(LvState *s, float x, float y) {
+    ApakJObject *hit;
+    RtView *rv;
+    if (!s || !s->list) return 0;
+    hit = viewHitOwner(jview_get(s->list), x, y);
+    if (!hit || hit == s->list) return 0;
+    rv = &jview_get(hit)->base;
+    return viewConsumesDown(hit, rv);
+}
+/* One gesture over a list: a drag scrolls it, a tap without a drag runs the
+ * app's OnItemClickListener for the row under the finger. The list object is
+ * kept rather than its state pointer, because a setAdapter during the gesture
+ * can move the state array. */
+static struct {
+    ApakJObject *list;
+    int startY, startScroll, row, moved;
+} g_lvTouch;
+static int lvrtTouch(ApakJObject *ev) {
+    const ApakMotionEventData *d = (const ApakMotionEventData *)apak_jniPayload(ev);
+    int action;
+    if (!d) return 0;
+    action = d->action;
+    if (action == AMOTION_EVENT_ACTION_DOWN) {
+        LvState *s = lvAt(d->axes[0], d->axes[1]);
+        RtViewGroup *g;
+        int boxH;
+        /* The DOWN is the list's only when the list will act on the gesture:
+         * a tap to report or a drag to make. A row's own clickable child — a
+         * star, a checkbox, a delete button — gets the gesture instead, as
+         * AbsListView leaves a DOWN to a child that will consume it. */
+        g_lvTouch.list = NULL;
+        if (!s) return 0;
+        if (lvChildTakesTouch(s, d->axes[0], d->axes[1])) return 0;
+        g = jview_get(s->list);
+        boxH = g ? g->base.bottom - g->base.top : 0;
+        if (!s->onItemClick && lvMaxScroll(s, boxH) <= 0) return 0;
+        g_lvTouch.list = s->list;
+        g_lvTouch.startY = (int)d->axes[1];
+        g_lvTouch.startScroll = s->scroll;
+        g_lvTouch.row = lvRowAt(s, (int)d->axes[1]);
+        g_lvTouch.moved = 0;
+        return 1;
+    }
+    if (!g_lvTouch.list) return 0;
+    if (action == AMOTION_EVENT_ACTION_MOVE) {
+        int dy = (int)d->axes[1] - g_lvTouch.startY;
+        LvState *s = lvFor(g_lvTouch.list, 0);
+        RtViewGroup *g = s ? jview_get(s->list) : NULL;
+        int boxH = g ? g->base.bottom - g->base.top : 0;
+        int max = s ? lvMaxScroll(s, boxH) : 0;
+        if (!s) {
+            g_lvTouch.list = NULL;
+            return 0;
+        }
+        if (dy <= 6 && dy >= -6) return 1;
+        g_lvTouch.moved = 1;
+        s->scroll = g_lvTouch.startScroll - dy;
+        if (s->scroll > max) s->scroll = max;
+        if (s->scroll < 0) s->scroll = 0;
+        lvRelayout(s);
+        return 1;
+    }
+    if (action == AMOTION_EVENT_ACTION_UP) {
+        LvState *s = lvFor(g_lvTouch.list, 0);
+        int row = g_lvTouch.row, moved = g_lvTouch.moved;
+        g_lvTouch.list = NULL;
+        if (s && !moved && row >= 0) return lvPerformClick(s, NULL, row);
+        return 1;
+    }
+    if (action == AMOTION_EVENT_ACTION_CANCEL) {
+        g_lvTouch.list = NULL;
+        return 1;
+    }
+    return 0;
+}
+/* A list the player can see: on screen and inside the window's content view,
+ * so a list in a closed drawer or on a screen the app left does not take the
+ * D-pad away from the one in front. */
+static int lvOnScreen(LvState *s) {
+    RtViewGroup *g = s && s->list ? jview_get(s->list) : NULL;
+    RtViewGroup *c = g_contentView ? jview_get(g_contentView) : NULL;
+    if (!g || !s->adapter || g->base.visible == 8) return 0;
+    if (g->base.right <= g->base.left || g->base.bottom <= g->base.top) return 0;
+    if (c && (g->base.right <= c->base.left || g->base.left >= c->base.right ||
+              g->base.bottom <= c->base.top || g->base.top >= c->base.bottom)) return 0;
+    return 1;
+}
+/* The D-pad scrolls the list a player can see when no view or activity
+ * handled the key, which is what a list app on a handheld expects. */
+static int lvrtKey(const ApakKeyEventData *d) {
+    int i;
+    if (!d || d->action == AKEY_EVENT_ACTION_UP) return 0;
+    if (d->keyCode != AKEYCODE_DPAD_DOWN && d->keyCode != AKEYCODE_DPAD_UP) return 0;
+    for (i = g_lvN - 1; i >= 0; i--) {
+        LvState *s = &g_lvState[i];
+        RtViewGroup *g = s->list ? jview_get(s->list) : NULL;
+        int boxH, max, step, before;
+        if (!lvOnScreen(s) || !g) continue;
+        boxH = g->base.bottom - g->base.top;
+        max = lvMaxScroll(s, boxH);
+        if (max <= 0) continue;
+        step = g->childCount > 0 && g->children[0]->measuredH > 0 ? g->children[0]->measuredH
+                                                                : s->dividerH + 24;
+        before = s->scroll;
+        s->scroll += d->keyCode == AKEYCODE_DPAD_DOWN ? step : -step;
+        if (s->scroll > max) s->scroll = max;
+        if (s->scroll < 0) s->scroll = 0;
+        if (s->scroll == before) return 0;
+        lvRelayout(s);
+        return 1;
+    }
+    return 0;
+}
+/* A view's text, from an inflated row's TextView: the row's own text id when
+ * the adapter names one, else android.R.id.text1, else the first TextView. */
+static ApakJObject *lvFirstText(ApakJObject *o) {
+    RtViewGroup *g = o ? jview_get(o) : NULL;
+    int i;
+    if (!g) return NULL;
+    if (g->base.kind == APAK_KIND_TEXT) return o;
+    for (i = 0; i < g->childCount; i++) {
+        ApakJObject *hit = lvFirstText((ApakJObject *)((RtViewGroup *)g->children[i])->owner);
+        if (hit) return hit;
+    }
+    return NULL;
+}
+static void lvRowText(ApakJObject *row, int textId, const char *text) {
+    ApakJObject *tv;
+    RtView *v;
+    if (!row) return;
+    tv = textId ? findViewIn(row, textId) : NULL;
+    if (!tv) tv = findViewIn(row, 0x01020001);   /* android.R.id.text1 */
+    if (!tv) tv = lvFirstText(row);
+    if (!tv) return;
+    v = &jview_get(tv)->base;
+    snprintf(v->text, sizeof v->text, "%s", text ? text : "");
+    v->kind = APAK_KIND_TEXT;
+}
+static void lvItemText(ApakJObject *item, char *out, size_t cap) {
+    const char *s;
+    ApakJValue r;
+    if (!out || !cap) return;
+    out[0] = 0;
+    if (!item) return;
+    s = apak_jniStringUtf(item);
+    if (!s) {
+        memset(&r, 0, sizeof r);
+        if (apak_jniCallMethod(NULL, item, "toString", "()Ljava/lang/String;", NULL, &r) == 0 && r.l)
+            s = apak_jniStringUtf((ApakJObject *)r.l);
+    }
+    snprintf(out, cap, "%s", s ? s : "");
+}
+/* The theme's android:textColorPrimary, which is the colour the framework's own
+ * rows use: black on a light theme, white on a dark one. Without it a simple
+ * row on Theme.Material.Light was white text on a white page. */
+static uint32_t lvThemeTextColor(uint32_t def) {
+    ApakResValue tv;
+    memset(&tv, 0, sizeof tv);
+    if (themeItem(0x01010036, &tv, 0) != 0) return def;
+    if (tv.type == 0x1c) return tv.data;
+    if (tv.type == 0x1d) return tv.data | 0xff000000u;
+    if (tv.type == 0x1e) return ((tv.data & 0xf000u) << 16) | ((tv.data & 0x0f00u) << 12) |
+                                ((tv.data & 0x00f0u) << 8) | ((tv.data & 0x000fu) << 4);
+    if (tv.type == 0x1f) return ((tv.data & 0x0f00u) << 16) | ((tv.data & 0x00f0u) << 8) |
+                                ((tv.data & 0x000fu) << 4) | 0xff000000u;
+    return def;
+}
+/* The framework's simple_list_item_1: a TextView 64dp tall with 16dp of side
+ * padding, which is what an ArrayAdapter's row is when the app asks for it. */
+static ApakJObject *lvSimpleRow(const char *text) {
+    ApakJObject *o = apak_jniNewInstance("android/widget/TextView");
+    RtView *v;
+    int dpi;
+    if (!o) return NULL;
+    v = &jview_get(o)->base;
+    dpi = (int)cfg()->dpi;
+    if (dpi <= 0) dpi = 160;
+    v->kind = APAK_KIND_TEXT;
+    snprintf(v->text, sizeof v->text, "%s", text ? text : "");
+    v->wSpec = -1;
+    v->hSpec = -2;
+    v->textSizePx = (14 * dpi + 80) / 160;
+    v->textColor = lvThemeTextColor(0xFFFFFFFFu);
+    v->padL = v->padR = (16 * dpi + 80) / 160;
+    v->padT = v->padB = (25 * dpi + 80) / 160;   /* 50dp row including the glyph */
+    return o;
+}
+/* ── ArrayAdapter ──────────────────────────────────────────────────── */
+static void aaFree(void *p) {
+    AaState *st = (AaState *)p;
+    if (!st) return;
+    if (st->items) apak_jniRelease(st->items);
+    free(st);
+}
+static AaState *aaFor(ApakJObject *o, int create) {
+    AaState *st = o ? (AaState *)apak_jniPayload(o) : NULL;
+    if (!st && create && o) {
+        st = calloc(1, sizeof *st);
+        if (!st) return NULL;
+        st->notify = 1;
+        apak_jniSetPayload(o, st, aaFree);
+    }
+    return st;
+}
+static void aaSetup(ApakJObject *self, int layoutId, int textId, ApakJObject *items) {
+    AaState *st = aaFor(self, 1);
+    if (!st) return;
+    if (st->items) apak_jniRelease(st->items);
+    st->items = items ? apak_jniRetain(items) : apak_jniRetain(apak_jniNewInstance("java/util/ArrayList"));
+    st->layoutId = layoutId;
+    st->textId = textId;
+}
+static void aaAddAllArray(ApakJObject *self, ApakJObject *array) {
+    AaState *st = aaFor(self, 0);
+    int32_t n = apak_jniArrayCount(array), i;
+    ApakJValue a[1];
+    if (!st || !st->items) return;
+    for (i = 0; i < n; i++) {
+        ApakJObject *item = apak_jniArrayGet(array, i);
+        if (!item) continue;
+        memset(a, 0, sizeof a);
+        a[0].l = item;
+        apak_jniCallMethod(NULL, st->items, "add", "(Ljava/lang/Object;)Z", a, NULL);
+    }
+}
+IMPL(aa_init_layout) { aaSetup(c->self, (int)c->args[1].i, 0, NULL); }
+IMPL(aa_init_layout_text) { aaSetup(c->self, (int)c->args[1].i, (int)c->args[2].i, NULL); }
+IMPL(aa_init_layout_list) { aaSetup(c->self, (int)c->args[1].i, 0, ARG(2)); }
+IMPL(aa_init_layout_text_list) { aaSetup(c->self, (int)c->args[1].i, (int)c->args[2].i, ARG(3)); }
+IMPL(aa_init_layout_array) { aaSetup(c->self, (int)c->args[1].i, 0, NULL); aaAddAllArray(c->self, ARG(2)); }
+IMPL(aa_init_layout_text_array) { aaSetup(c->self, (int)c->args[1].i, (int)c->args[2].i, NULL); aaAddAllArray(c->self, ARG(3)); }
+IMPL(aa_getCount) {
+    AaState *st = aaFor(c->self, 0);
+    ApakJValue r;
+    if (!st || !st->items || lvAdapterCall(st->items, "size", "()I", NULL, &r) != 0) {
+        RETI(0);
+        return;
+    }
+    RETI(r.i);
+}
+IMPL(aa_getItem) {
+    AaState *st = aaFor(c->self, 0);
+    ApakJValue r;
+    if (!st || !st->items || lvAdapterCall(st->items, "get", "(I)Ljava/lang/Object;", c->args, &r) != 0) {
+        RETO(NULL);
+        return;
+    }
+    RETO((ApakJObject *)r.l);
+}
+IMPL(aa_getPosition) {
+    AaState *st = aaFor(c->self, 0);
+    ApakJValue r;
+    if (!st || !st->items || lvAdapterCall(st->items, "indexOf", "(Ljava/lang/Object;)I", c->args, &r) != 0) {
+        RETI(-1);
+        return;
+    }
+    RETI(r.i);
+}
+IMPL(aa_getView) {
+    AaState *st = aaFor(c->self, 0);
+    ApakJObject *row = NULL, *item = NULL;
+    ApakJValue r;
+    char text[192];
+    memset(&r, 0, sizeof r);
+    if (!st) {
+        RETO(NULL);
+        return;
+    }
+    if (st->items) (void)lvAdapterCall(st->items, "get", "(I)Ljava/lang/Object;", c->args, &r);
+    item = (ApakJObject *)r.l;
+    lvItemText(item, text, sizeof text);
+    /* A framework layout id (android.R.layout.*, the 0x0109 range) has no
+     * file in the APK: the runtime draws its own simple row for it. */
+    if (st->layoutId && !(st->layoutId >= 0x01090000 && st->layoutId < 0x010A0000)) {
+        row = inflateLayoutId(st->layoutId, NULL);
+        if (row) lvRowText(row, st->textId, text);
+    }
+    if (!row) row = lvSimpleRow(text);
+    RETO(row);
+}
+IMPL(aa_add) {
+    AaState *st = aaFor(c->self, 0);
+    if (st && st->items) apak_jniCallMethod(NULL, st->items, "add", "(Ljava/lang/Object;)Z", c->args, NULL);
+    lvAdapterChanged(c->self);
+}
+IMPL(aa_addAll) {
+    AaState *st = aaFor(c->self, 0);
+    if (st && st->items) apak_jniCallMethod(NULL, st->items, "addAll", "(Ljava/util/Collection;)Z", c->args, NULL);
+    lvAdapterChanged(c->self);
+}
+IMPL(aa_insert) {
+    AaState *st = aaFor(c->self, 0);
+    ApakJValue a[2];
+    if (st && st->items) {
+        /* ArrayAdapter.insert(object, index) — the object first, the index
+         * second; java.util.List.add takes them the other way round. */
+        memset(a, 0, sizeof a);
+        a[0].i = c->nargs > 1 ? c->args[1].i : 0;
+        a[1].l = c->args[0].l;
+        apak_jniCallMethod(NULL, st->items, "add", "(ILjava/lang/Object;)V", a, NULL);
+    }
+    lvAdapterChanged(c->self);
+}
+IMPL(aa_remove) {
+    AaState *st = aaFor(c->self, 0);
+    if (st && st->items) apak_jniCallMethod(NULL, st->items, "remove", "(Ljava/lang/Object;)Z", c->args, NULL);
+    lvAdapterChanged(c->self);
+}
+IMPL(aa_clear) {
+    AaState *st = aaFor(c->self, 0);
+    if (st && st->items) apak_jniCallMethod(NULL, st->items, "clear", "()V", NULL, NULL);
+    lvAdapterChanged(c->self);
+}
+IMPL(aa_isEmpty) {
+    ApakJValue r;
+    memset(&r, 0, sizeof r);
+    if (lvAdapterCall(c->self, "getCount", "()I", NULL, &r) != 0) {
+        RETZ(1);
+        return;
+    }
+    RETZ(r.i == 0);
+}
+IMPL(aa_notify) { lvAdapterChanged(c->self); }
+IMPL(aa_setNotify) { AaState *st = aaFor(c->self, 0); if (st) st->notify = c->args[0].z != 0; }
+IMPL(aa_setDropDown) { AaState *st = aaFor(c->self, 0); if (st && c->nargs > 0) st->dropLayoutId = (int)c->args[0].i; }
+IMPL(aa_getContext) { RETO(apak_jniNewInstance("android/content/Context")); }
+IMPL(ba_getItemId) { RETJ(c->nargs > 0 ? c->args[0].i : 0); }
+IMPL(ba_isEmpty) {
+    ApakJValue r;
+    memset(&r, 0, sizeof r);
+    if (lvAdapterCall(c->self, "getCount", "()I", NULL, &r) != 0) {
+        RETZ(1);
+        return;
+    }
+    RETZ(r.i == 0);
+}
+IMPL(ba_getViewTypeCount) { RETI(1); }
+IMPL(ba_getItemViewType) { RETI(0); }
+IMPL(ba_areAllItemsEnabled) { RETZ(1); }
+IMPL(ba_isEnabled) { RETZ(1); }
+IMPL(ba_hasStableIds) { RETZ(0); }
+IMPL(ba_notify) { lvAdapterChanged(c->self); }
+IMPL(ba_getView) { RETO(NULL); }
+/* ── AdapterView / AbsListView / ListView ──────────────────────────── */
+IMPL(av_setOnItemClick) {
+    LvState *s = lvFor(c->self, 1);
+    ApakJObject *l = ARG(0);
+    if (!s) return;
+    if (l) apak_jniRetain(l);
+    if (s->onItemClick) apak_jniRelease(s->onItemClick);
+    s->onItemClick = l;
+}
+IMPL(av_setOnItemLongClick) {
+    LvState *s = lvFor(c->self, 1);
+    ApakJObject *l = ARG(0);
+    if (!s) return;
+    if (l) apak_jniRetain(l);
+    if (s->onItemLong) apak_jniRelease(s->onItemLong);
+    s->onItemLong = l;
+}
+IMPL(av_getOnItemClick) { LvState *s = lvFor(c->self, 0); RETO(s ? s->onItemClick : NULL); }
+IMPL(av_getCount) { LvState *s = lvFor(c->self, 0); RETI(s ? lvAdapterCount(s->adapter) : 0); }
+IMPL(av_getItemAt) {
+    LvState *s = lvFor(c->self, 0);
+    ApakJValue r;
+    memset(&r, 0, sizeof r);
+    if (!s || !s->adapter || lvAdapterCall(s->adapter, "getItem", "(I)Ljava/lang/Object;", c->args, &r) != 0) {
+        RETO(NULL);
+        return;
+    }
+    RETO((ApakJObject *)r.l);
+}
+IMPL(av_getItemIdAt) {
+    LvState *s = lvFor(c->self, 0);
+    ApakJValue r;
+    memset(&r, 0, sizeof r);
+    if (!s || !s->adapter || lvAdapterCall(s->adapter, "getItemId", "(I)J", c->args, &r) != 0) {
+        RETJ(c->args[0].i);
+        return;
+    }
+    RETJ(r.j);
+}
+IMPL(av_setSelection) {
+    LvState *s = lvFor(c->self, 1);
+    int pos = (int)c->args[0].i;
+    if (!s) return;
+    s->selection = pos;
+    lvScrollTo(s, pos);
+}
+IMPL(av_getSelectedPos) { LvState *s = lvFor(c->self, 0); RETI(s ? s->selection : -1); }
+IMPL(av_getSelectedId) { LvState *s = lvFor(c->self, 0); RETJ(s ? s->selection : -1); }
+IMPL(av_getSelectedItem) {
+    LvState *s = lvFor(c->self, 0);
+    ApakJValue a[1], r;
+    memset(&a, 0, sizeof a);
+    memset(&r, 0, sizeof r);
+    if (!s || !s->adapter) {
+        RETO(NULL);
+        return;
+    }
+    a[0].i = s->selection;
+    if (lvAdapterCall(s->adapter, "getItem", "(I)Ljava/lang/Object;", a, &r) != 0) {
+        RETO(NULL);
+        return;
+    }
+    RETO((ApakJObject *)r.l);
+}
+IMPL(av_performItemClick) {
+    LvState *s = lvFor(c->self, 0);
+    RETZ(lvPerformClick(s, ARG(0), (int)c->args[1].i));
+}
+IMPL(al_getFirstVisible) {
+    LvState *s = lvFor(c->self, 0);
+    RtViewGroup *g = s && s->list ? jview_get(s->list) : NULL;
+    int i;
+    if (!g) {
+        RETI(0);
+        return;
+    }
+    for (i = 0; i < g->childCount; i++)
+        if (g->children[i]->bottom > g->base.top) {
+            RETI(i);
+            return;
+        }
+    RETI(g->childCount);
+}
+IMPL(al_getLastVisible) {
+    LvState *s = lvFor(c->self, 0);
+    RtViewGroup *g = s && s->list ? jview_get(s->list) : NULL;
+    int i, last = -1;
+    if (!g) {
+        RETI(-1);
+        return;
+    }
+    for (i = 0; i < g->childCount; i++)
+        if (g->children[i]->top < g->base.bottom) last = i;
+    RETI(last);
+}
+IMPL(al_smoothScrollTo) { LvState *s = lvFor(c->self, 1); if (s) lvScrollTo(s, (int)c->args[0].i); }
+IMPL(al_smoothScrollFromTop) { LvState *s = lvFor(c->self, 1); if (s) lvScrollTo(s, (int)c->args[0].i); }
+IMPL(al_setDividerHeight) {
+    LvState *s = lvFor(c->self, 1);
+    if (!s) return;
+    s->dividerH = (int)c->args[0].i > 0 ? (int)c->args[0].i : 0;
+    lvRelayout(s);
+}
+IMPL(al_getDividerHeight) { LvState *s = lvFor(c->self, 0); RETI(s ? s->dividerH : 0); }
+IMPL(lv_setAdapter) {
+    LvState *s = lvFor(c->self, 1);
+    ApakJObject *a = ARG(0);
+    if (!s) return;
+    if (a) apak_jniRetain(a);
+    if (s->adapter) apak_jniRelease(s->adapter);
+    s->adapter = a;
+    s->scroll = 0;
+    s->selection = 0;
+    s->dirty = 1;
+    lvRelayout(s);
+}
+IMPL(lv_getAdapter) { LvState *s = lvFor(c->self, 0); RETO(s ? s->adapter : NULL); }
+static const ApakJMethodDef kArrayAdapter[] = {
+    M("<init>", "(Landroid/content/Context;I)V", aa_init_layout),
+    M("<init>", "(Landroid/content/Context;II)V", aa_init_layout_text),
+    M("<init>", "(Landroid/content/Context;ILjava/util/List;)V", aa_init_layout_list),
+    M("<init>", "(Landroid/content/Context;IILjava/util/List;)V", aa_init_layout_text_list),
+    M("<init>", "(Landroid/content/Context;I[Ljava/lang/Object;)V", aa_init_layout_array),
+    M("<init>", "(Landroid/content/Context;II[Ljava/lang/Object;)V", aa_init_layout_text_array),
+    M("getCount", "()I", aa_getCount), M("getItem", "(I)Ljava/lang/Object;", aa_getItem),
+    M("getPosition", "(Ljava/lang/Object;)I", aa_getPosition),
+    M("getView", "(ILandroid/view/View;Landroid/view/ViewGroup;)Landroid/view/View;", aa_getView),
+    M("getDropDownView", "(ILandroid/view/View;Landroid/view/ViewGroup;)Landroid/view/View;", aa_getView),
+    M("add", "(Ljava/lang/Object;)V", aa_add), M("addAll", "(Ljava/util/Collection;)V", aa_addAll),
+    M("insert", "(Ljava/lang/Object;I)V", aa_insert), M("remove", "(Ljava/lang/Object;)V", aa_remove),
+    M("clear", "()V", aa_clear), M("isEmpty", "()Z", aa_isEmpty),
+    M("notifyDataSetChanged", "()V", aa_notify), M("setNotifyOnChange", "(Z)V", aa_setNotify),
+    M("setDropDownViewResource", "(I)V", aa_setDropDown),
+    M("getContext", "()Landroid/content/Context;", aa_getContext), END,
+};
+static const ApakJMethodDef kBaseAdapter[] = {
+    M("<init>", "()V", obj_noop),
+    M("notifyDataSetChanged", "()V", ba_notify), M("notifyDataSetInvalidated", "()V", ba_notify),
+    M("getItemId", "(I)J", ba_getItemId), M("isEmpty", "()Z", ba_isEmpty),
+    M("getViewTypeCount", "()I", ba_getViewTypeCount), M("getItemViewType", "(I)I", ba_getItemViewType),
+    M("areAllItemsEnabled", "()Z", ba_areAllItemsEnabled), M("isEnabled", "(I)Z", ba_isEnabled),
+    M("hasStableIds", "()Z", ba_hasStableIds), M("getView", "(ILandroid/view/View;Landroid/view/ViewGroup;)Landroid/view/View;", ba_getView),
+    M("registerDataSetObserver", "(Landroid/database/DataSetObserver;)V", obj_noop),
+    M("unregisterDataSetObserver", "(Landroid/database/DataSetObserver;)V", obj_noop), END,
+};
+static const ApakJMethodDef kAdapterView[] = {
+    M("setOnItemClickListener", "(Landroid/widget/AdapterView$OnItemClickListener;)V", av_setOnItemClick),
+    M("setOnItemLongClickListener", "(Landroid/widget/AdapterView$OnItemLongClickListener;)V", av_setOnItemLongClick),
+    M("getOnItemClickListener", "()Landroid/widget/AdapterView$OnItemClickListener;", av_getOnItemClick),
+    M("getCount", "()I", av_getCount),
+    M("getItemAtPosition", "(I)Ljava/lang/Object;", av_getItemAt),
+    M("getItemIdAtPosition", "(I)J", av_getItemIdAt),
+    M("setSelection", "(I)V", av_setSelection),
+    M("getSelectedItemPosition", "()I", av_getSelectedPos),
+    M("getSelectedItemId", "()J", av_getSelectedId),
+    M("getSelectedItem", "()Ljava/lang/Object;", av_getSelectedItem),
+    M("performItemClick", "(Landroid/view/View;IJ)Z", av_performItemClick), END,
+};
+static const ApakJMethodDef kAbsListView[] = {
+    M("getFirstVisiblePosition", "()I", al_getFirstVisible),
+    M("getLastVisiblePosition", "()I", al_getLastVisible),
+    M("smoothScrollToPosition", "(I)V", al_smoothScrollTo),
+    M("smoothScrollToPositionFromTop", "(II)V", al_smoothScrollFromTop),
+    M("setSelectionFromTop", "(II)V", al_smoothScrollFromTop),
+    M("setDividerHeight", "(I)V", al_setDividerHeight),
+    M("getDividerHeight", "()I", al_getDividerHeight),
+    M("setFastScrollEnabled", "(Z)V", obj_noop),
+    M("setTextFilterEnabled", "(Z)V", obj_noop),
+    M("setSmoothScrollbarEnabled", "(Z)V", obj_noop), END,
+};
+static const ApakJMethodDef kListView[] = {
+    M("setAdapter", "(Landroid/widget/ListAdapter;)V", lv_setAdapter),
+    M("getAdapter", "()Landroid/widget/ListAdapter;", lv_getAdapter), END,
+};
 static const ApakJClassDef kBase[] = {
     { "java/lang/Object", NULL, kObject, NULL },
     { "java/lang/Class", "java/lang/Object", kClass, NULL },
@@ -29468,9 +30344,9 @@ static const ApakJClassDef kBase[] = {
     { "android/app/ProgressDialog", "android/app/AlertDialog", kProgressDialog, NULL },
     { "android/widget/Toast", "java/lang/Object", kObject, NULL },
     { "android/widget/PopupWindow", "java/lang/Object", kObject, NULL },
-    { "android/widget/ListView", "android/widget/AbsListView", kObject, NULL },
-    { "android/widget/AbsListView", "android/widget/AdapterView", kObject, NULL },
-    { "android/widget/AdapterView", "android/view/ViewGroup", kObject, NULL },
+    { "android/widget/ListView", "android/widget/AbsListView", kListView, NULL },
+    { "android/widget/AbsListView", "android/widget/AdapterView", kAbsListView, NULL },
+    { "android/widget/AdapterView", "android/view/ViewGroup", kAdapterView, NULL },
     { "android/widget/GridView", "android/widget/AbsListView", kObject, NULL },
     { "android/widget/Spinner", "android/widget/AbsSpinner", kObject, NULL },
     { "android/widget/AbsSpinner", "android/widget/AdapterView", kObject, NULL },
@@ -29758,7 +30634,7 @@ static const ApakJClassDef kBase[] = {
     { "android/widget/ConstraintLayout", "android/view/ViewGroup", kObject, NULL },
     { "android/widget/ScrollView", "android/widget/FrameLayout", kObject, NULL },
     { "android/widget/HorizontalScrollView", "android/widget/FrameLayout", kObject, NULL },
-    { "android/widget/ListView", "android/widget/AbsListView", kObject, NULL },
+    { "android/widget/ListView", "android/widget/AbsListView", kListView, NULL },
     { "android/widget/GridView", "android/widget/AbsListView", kObject, NULL },
     { "android/widget/Spinner", "android/widget/AbsSpinner", kObject, NULL },
     { "android/widget/EditText", "android/widget/TextView", kObject, NULL },
@@ -30076,6 +30952,9 @@ static const ApakJClassDef kBase[] = {
     { "android/content/DialogInterface$OnDismissListener", "java/lang/Object", kObject, NULL },
     { "android/content/DialogInterface$OnShowListener", "java/lang/Object", kObject, NULL },
     { "android/content/DialogInterface$OnMultiChoiceClickListener", "java/lang/Object", kObject, NULL },
+    { "android/widget/AdapterView$OnItemClickListener", "java/lang/Object", kObject, NULL },
+    { "android/widget/AdapterView$OnItemLongClickListener", "java/lang/Object", kObject, NULL },
+    { "android/widget/AdapterView$AdapterContextMenuInfo", "java/lang/Object", kObject, NULL },
     { "android/database/DataSetObserver", "java/lang/Object", kObject, NULL },
     { "android/widget/Filter", "java/lang/Object", kObject, NULL },
     { "android/widget/Filterable", "java/lang/Object", kObject, NULL },
@@ -30084,8 +30963,8 @@ static const ApakJClassDef kBase[] = {
     { "android/widget/Adapter", "java/lang/Object", kObject, NULL },
     { "android/widget/WrapperListAdapter", "android/widget/ListAdapter", kObject, NULL },
     { "android/widget/HeaderViewListAdapter", "android/widget/WrapperListAdapter", kObject, NULL },
-    { "android/widget/BaseAdapter", "java/lang/Object", kObject, NULL },
-    { "android/widget/ArrayAdapter", "android/widget/BaseAdapter", kObject, NULL },
+    { "android/widget/BaseAdapter", "java/lang/Object", kBaseAdapter, NULL },
+    { "android/widget/ArrayAdapter", "android/widget/BaseAdapter", kArrayAdapter, NULL },
     { "android/widget/SimpleAdapter", "android/widget/BaseAdapter", kObject, NULL },
     { "android/widget/SimpleCursorAdapter", "android/widget/ResourceCursorAdapter", kObject, NULL },
     { "android/widget/ResourceCursorAdapter", "android/widget/CursorAdapter", kObject, NULL },
@@ -30401,7 +31280,7 @@ static const ApakJClassDef kBase[] = {
     { "android/widget/RelativeLayout", "android/view/ViewGroup", kObject, NULL },
     { "android/widget/ScrollView", "android/widget/FrameLayout", kObject, NULL },
     { "android/widget/HorizontalScrollView", "android/widget/FrameLayout", kObject, NULL },
-    { "android/widget/ListView", "android/widget/AbsListView", kObject, NULL },
+    { "android/widget/ListView", "android/widget/AbsListView", kListView, NULL },
     { "android/widget/GridView", "android/widget/AbsListView", kObject, NULL },
     { "android/widget/Spinner", "android/widget/AbsSpinner", kObject, NULL },
     { "android/widget/EditText", "android/widget/TextView", kObject, NULL },

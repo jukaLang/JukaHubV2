@@ -59,7 +59,9 @@ func jlxRunInstallCommand(name string, cmd *exec.Cmd) error {
 		jlxNotice(msg, true)
 		return err
 	}
-	jlxNotice(name + " installed.", false)
+	// A finished install is a background job completing: it belongs in the
+	// notification center, not only in a strip that vanishes in four seconds.
+	jlxNotify(jlxName(), uiT("Finished"), name, "store", jlxUrgencySuccess)
 	return nil
 }
 

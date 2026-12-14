@@ -251,8 +251,9 @@ terminal, JukaLand, desktop keys) are in **[docs/CONTROLS.md](docs/CONTROLS.md)*
   [docs/REMOTE_PLAY.md](docs/REMOTE_PLAY.md)
 - **PortMaster ports, Windows apps, Android apps and homebrew** — PortMaster's
   catalogue, Wine through the firmware's own SDL2 (with Box64), the APK Store
-  and AndroidRT for native Android games, itch.io homebrew, CHIP-8, WASM-4 and
-  HTML5 demos. [docs/PORTMASTER.md](docs/PORTMASTER.md) ·
+  and AndroidRT for native Android games and Java apps — their own screens,
+  lists, dialogs and Back behaviour included — plus itch.io homebrew, CHIP-8,
+  WASM-4 and HTML5 demos. [docs/PORTMASTER.md](docs/PORTMASTER.md) ·
   [docs/WINDOWS_APPS.md](docs/WINDOWS_APPS.md) ·
   [docs/ANDROID.md](docs/ANDROID.md)
 - **RomM server, NAS games and game profiles** — browse and download from your

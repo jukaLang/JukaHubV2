@@ -779,8 +779,14 @@ func handlePatchController(e *sdl.ControllerButtonEvent, config *Config) bool {
 			return true
 		case sdl.CONTROLLER_BUTTON_A:
 			if patchModal.HighRisk {
-				patchHoldActive = true
-				patchHoldStart = sdl.GetTicks64()
+				// One press starts one hold; a press that arrives while it
+				// runs (a queued one, a repeat) must not restart the clock and
+				// leave the bar climbing for ever.
+				if !patchHoldActive {
+					patchHoldActive = true
+					patchHoldStart = sdl.GetTicks64()
+					logPatch("patch: A down on %q, holding to confirm", patchModal.ID)
+				}
 			} else {
 				patchConfirmModal()
 			}
@@ -818,9 +824,36 @@ func handlePatchHoldUpdate() {
 		return
 	}
 	if sdl.GetTicks64()-patchHoldStart >= patchHoldDuration {
+		logPatch("patch: hold confirmed %q after %d ms", patchModal.ID, sdl.GetTicks64()-patchHoldStart)
 		patchHoldActive = false
 		patchConfirmModal()
 	}
+}
+
+// patchHoldButtonUp completes or ends the hold on the release of A. The button
+// says "Release A to confirm", so letting go must be what confirms it: the
+// frame that sees the full bar can be the very frame the finger leaves, and a
+// press a control profile delivers on the release would otherwise never reach
+// handlePatchHoldUpdate at all. It reports whether it took the release.
+func patchHoldButtonUp(e *sdl.ControllerButtonEvent) bool {
+	if e == nil || e.Button != sdl.CONTROLLER_BUTTON_A {
+		return false
+	}
+	if patchModal == nil || !patchModal.HighRisk || !patchHoldActive {
+		return false
+	}
+	patchHoldActive = false
+	elapsed := sdl.GetTicks64() - patchHoldStart
+	if elapsed >= patchHoldDuration {
+		logPatch("patch: hold confirmed %q on release after %d ms", patchModal.ID, elapsed)
+		patchConfirmModal()
+		return true
+	}
+	// Let go too soon: nothing is installed, and the person is told why
+	// instead of being left with a button that seemed dead.
+	logPatch("patch: A let go after %d ms of the %d ms hold; nothing confirmed", elapsed, patchHoldDuration)
+	ShowToast("Hold A for a full second to confirm", ToastKindInfo)
+	return true
 }
 
 // openInstallUpdateModal asks for confirmation before anything is downloaded.

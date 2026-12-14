@@ -192,7 +192,9 @@ func jlxPage(config *Config, dir int) {
 func jlxSwitcherWindows() []*jlxWindow {
 	out := make([]*jlxWindow, 0, len(jlx.wins))
 	for i := len(jlx.wins) - 1; i >= 0; i-- {
-		out = append(out, jlx.wins[i])
+		if jlx.wins[i].workspace == jlx.workspace {
+			out = append(out, jlx.wins[i])
+		}
 	}
 	return out
 }
@@ -201,13 +203,14 @@ func jlxSwitcherWindows() []*jlxWindow {
 // last card (step -1) highlighted; step 0 highlights the window in front. It
 // reports false when there is nothing to switch between.
 func jlxSwitcherOpen(step int) bool {
-	n := len(jlx.wins)
-	if n == 0 || jlx.screen != jlxScreenDesktop {
+	n := len(jlxSwitcherWindows())
+	if n == 0 || jlx.screen != jlxScreenDesktop || jlx.taskView {
 		return false
 	}
 	jlx.startOpen = false
 	jlx.taskbarMenu = false
 	jlx.menu.open = false
+	jlx.notifyPanel = false
 	jlxAdjustEnd(false)
 	jlxWinKeepFocus()
 	jlxWinDropKeyboard()
@@ -238,7 +241,7 @@ func jlxSwitcherClose() {
 
 // jlxSwitcherStep moves the highlight; it wraps round both ends.
 func jlxSwitcherStep(delta int) {
-	n := len(jlx.wins) + 1
+	n := len(jlxSwitcherWindows()) + 1
 	jlx.switcher.sel = jlxWrapIndex(jlx.switcher.sel+delta, n)
 	jlx.focusID = fmt.Sprintf("sw:%d", jlx.switcher.sel)
 	jlx.navFocus = true
@@ -270,13 +273,14 @@ func jlxSwitcherCloseWindow(config *Config) {
 		return
 	}
 	jlxWinClose(wins[sel], config)
-	if len(jlx.wins) == 0 {
+	n := len(jlxSwitcherWindows())
+	if n == 0 {
 		jlx.switcher.open = false
 		jlx.focusID = ""
 		return
 	}
-	if jlx.switcher.sel > len(jlx.wins) {
-		jlx.switcher.sel = len(jlx.wins)
+	if jlx.switcher.sel > n {
+		jlx.switcher.sel = n
 	}
 	jlx.focusID = fmt.Sprintf("sw:%d", jlx.switcher.sel)
 }

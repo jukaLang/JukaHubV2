@@ -1,4 +1,9 @@
 {
+ "Move to next workspace": "移到下一个工作区",
+ "Moved to %s": "已移到 %s",
+ "No windows here.": "这里没有窗口。",
+ "Task view": "任务视图",
+ "Workspace %d": "工作区 %d",
  "language": "zh-CN",
  "name": "简体中文",
  "strings": {
@@ -292,6 +297,7 @@
   "Delete collection…": "删除合集…",
   "Deleted %d, %d failed": "已删除 %d 个，%d 个失败",
   "Deleted the download · freed %s": "已删除下载 · 释放 %s",
+  "Desktop": "桌面",
   "Desktop settings": "桌面设置",
   "Device": "设备",
   "Device and design": "设备与设计",
@@ -680,11 +686,13 @@
   "Never played": "从未玩过",
   "New collection": "新建合集",
   "New collection…": "新建合集…",
+  "New file": "新建文件",
   "New folder": "新建文件夹",
   "New note": "新建笔记",
   "New pairing code": "新配对码",
   "New password": "新密码",
   "New target": "新目标",
+  "New terminal": "新建终端",
   "New window": "新建窗口",
   "New windows": "新窗口",
   "Newest": "最新",
@@ -921,6 +929,7 @@
   "Reduced Motion": "减弱动态效果",
   "Refresh": "刷新",
   "Refresh online": "在线刷新",
+  "Refresh the list": "刷新列表",
   "Registrar, dates and name servers": "注册商、日期和名称服务器",
   "Remember last tab": "记住上次的标签页",
   "Reminders": "提醒",
@@ -1194,6 +1203,7 @@
   "Title": "标题",
   "Toast duration": "提示显示时长",
   "Toasts show whenever they come": "提示随时显示",
+  "Today": "今天",
   "Toggle": "切换",
   "Toggle calendar": "切换日历",
   "Too long: use %d words or fewer": "太长了：请不超过 %d 个词",
@@ -1382,6 +1392,12 @@
   "Errors": "错误",
   "SSH failed: %s": "SSH 失败：%s",
   "start SSH server on %s: %s": "在 %s 上启动 SSH 服务器失败：%s",
-  "listen tcp %s: bind: address already in use": "监听 TCP %s：绑定：地址已在使用中"
+  "listen tcp %s: bind: address already in use": "监听 TCP %s：绑定：地址已在使用中",
+  "Do not disturb": "勿扰模式",
+  "Dark theme": "深色主题",
+  "Show shelf": "显示任务栏",
+  "Read": "标记已读",
+  "Session restored": "会话已恢复",
+  "Finished": "已完成"
  }
 }

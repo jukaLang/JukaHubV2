@@ -67,7 +67,7 @@ func jlxBuiltinApps(config *Config) []jlxApp {
 		{Name: "Tasks", Icon: "cpu", Internal: "tasks", Builtin: true, Description: "What is open and running"},
 		{Name: "Store", Icon: "store", Internal: "store", Builtin: true, Description: "Install local apps"},
 		{Name: "App Installer", Icon: "apps", Internal: "installer", Builtin: true, Description: "Install common software"},
-		{Name: "Search", Icon: "search", Internal: "search", Builtin: true, Description: "Find apps, files and settings"},
+		{Name: "Search", Icon: "search", Internal: "search", Builtin: true, Description: "Find every app on the device"},
 		{Name: "Settings", Icon: "settings", Internal: "settings", Builtin: true, Description: "Desktop settings"},
 	}
 	// Evergreen is a fixed green skin: a theme picker there could only
@@ -114,7 +114,7 @@ func jlxAppInView(app jlxApp) bool {
 func jlxAppState(config *Config, app jlxApp) (running, active bool) {
 	if jlxAppInView(app) {
 		v := jlxViewWindow()
-		if v == nil {
+		if v == nil || v.workspace != jlx.workspace {
 			return false, false
 		}
 		if app.Scene != "" && sceneIndexExact(config, app.Scene) != currentSceneIndex {
@@ -125,7 +125,7 @@ func jlxAppState(config *Config, app jlxApp) (running, active bool) {
 	key := jlxAppKey(app)
 	focused := jlxActiveWindow()
 	for _, w := range jlx.wins {
-		if w.app != key {
+		if w.app != key || w.workspace != jlx.workspace {
 			continue
 		}
 		running = true
@@ -221,14 +221,14 @@ func jlxShelfItems(config *Config) []jlxShelfItem {
 	for _, key := range jlxPins() {
 		add(key, true)
 	}
-	for _, w := range jlx.wins {
+	for _, w := range jlxWinsHere() {
 		if w.kind != jlxWinView {
 			add(w.app, false)
 		}
 	}
 	// The JukaHub window is marked on the pinned app whose screen it shows,
 	// or it gets JukaHub's own icon.
-	if jlxViewWindow() != nil && !viewShown {
+	if v := jlxViewWindow(); v != nil && v.workspace == jlx.workspace && !viewShown {
 		add("juka", false)
 	}
 	for _, p := range jlx.procs {
@@ -476,6 +476,7 @@ func jlxOpenTaskbarMenu(x, y int32) {
 	}
 	jlx.taskbarMenu = true
 	jlx.menu.open = false
+	jlx.notifyPanel = false
 	jlx.switcher.open = false
 	jlx.menuX, jlx.menuY = x, y
 	jlxWinKeepFocus()
@@ -484,6 +485,32 @@ func jlxOpenTaskbarMenu(x, y int32) {
 	jlx.navFocus = true
 	PlayToggleSound()
 	frameMarkDirty()
+}
+
+// jlxOpenDesktopMenu is the bare desktop's own menu: a right click on the
+// desktop, not on the shelf. It is the pointer's menu; the pad reaches the
+// same actions through Start and the apps themselves.
+func jlxOpenDesktopMenu(x, y int32) {
+	if jlx.screen != jlxScreenDesktop {
+		return
+	}
+	items := []jlxMenuItem{
+		{label: "New terminal", icon: "terminal", act: func(c *Config) { jlxOpenTerminal(c, "") }},
+		{label: "Files", icon: "files", act: func(c *Config) { jlxOpenFiles(c, "") }},
+		{label: "Next theme", icon: "palette", act: func(c *Config) {
+			if jlxFixedSkin() {
+				jlxNotice("Evergreen stays green. Open JukaLinux for other themes.", false)
+				return
+			}
+			jlxThemeCycle(c)
+		}},
+		{label: "Desktop settings", icon: "settings", act: func(c *Config) { jlxOpenSettings(c) }},
+		{label: "Show desktop", icon: "grid", act: func(*Config) { jlxShowDesktop() }},
+		{label: "Lock", icon: "lock", act: func(c *Config) { jlxLock(c) }},
+	}
+	// The menu's title is drawn as written, so it is translated here: the rows
+	// below it go through the usual interface text path.
+	jlxMenuOpen(uiT("Desktop"), x, y, items)
 }
 
 func jlxRotateBelt(config *Config, delta int) {
@@ -562,6 +589,11 @@ func jlxTrayWidth(config *Config, t jlxTray) int32 {
 	if t.wifiOn {
 		w += m.gap + m.icon*3/2
 	}
+	// The notification bell shows the unread count and opens the center; the
+	// workspace dots sit at the left of the tray: the current place is one
+	// press from the overview.
+	w += m.gap + jlxNotifyBellSize()
+	w += m.gap + jlxWorkspaceDotsW()
 	return w
 }
 
@@ -621,12 +653,27 @@ func jlxDrawShelf(r *sdl.Renderer, config *Config, L jlxPalette) {
 		top := g.bar.Y + (g.bar.H-lhLabel-lhCap)/2
 		cw := jlxTextWidthRaw(config, "label", tray.clock)
 		dw := jlxTextWidthRaw(config, "caption", tray.date)
+		left := right - cw
+		if dw > cw {
+			left = right - dw
+		}
+		// The clock and the date are one control: pressing them opens the
+		// month card (jukalinux_clock.go).
+		clockHit := sdl.Rect{X: left - m.pad/2, Y: top - m.pad/2, W: right - left + m.pad, H: lhLabel + lhCap + m.pad}
+		if clockHit.Y < g.bar.Y {
+			clockHit.H -= g.bar.Y - clockHit.Y
+			clockHit.Y = g.bar.Y
+		}
+		if bottom := g.bar.Y + g.bar.H; clockHit.Y+clockHit.H > bottom {
+			clockHit.H = bottom - clockHit.Y
+		}
+		if jlx.focusID == "tb:clock" {
+			jlxPanel(r, clockHit, jlxS(8), L.raised, L.accent)
+		}
 		jlxTextRaw(r, config, "label", tray.clock, L.ink, right-cw, top)
 		jlxTextRaw(r, config, "caption", tray.date, L.muted, right-dw, top+lhLabel)
-		x := right - cw
-		if dw > cw {
-			x = right - dw
-		}
+		jlxAddHit("tb:clock", clockHit, true, func(*Config) { jlxClockOpen() })
+		x := left
 		if tray.battery != "" {
 			bw := jlxTextWidthRaw(config, "label", tray.battery)
 			x -= m.gap + bw
@@ -637,11 +684,42 @@ func jlxDrawShelf(r *sdl.Renderer, config *Config, L jlxPalette) {
 			x -= m.gap + ww
 			drawStatusSignalBars(r, x, g.bar.Y+(g.bar.H-wh)/2, ww, wh, tray.wifi, L.bad)
 		}
+		// The notification bell: the unread badge, and a click or A opens the
+		// center on every workspace.
+		bellW := jlxNotifyBellSize()
+		x -= m.gap + bellW
+		bell := sdl.Rect{X: x, Y: g.bar.Y + (g.bar.H-bellW)/2, W: bellW, H: bellW}
+		bellHit := sdl.Rect{X: bell.X - jlxS(2), Y: bell.Y - jlxS(2), W: bellW + jlxS(4), H: bellW + jlxS(4)}
+		jlxDrawNotifyBell(r, config, L, bell)
+		jlxAddHit("tb:notify", bellHit, true, func(*Config) { jlxNotifyPanelToggle() })
+		// The workspace dots: four places, the one on screen filled.
+		dotsW := jlxWorkspaceDotsW()
+		x -= m.gap + dotsW
+		hit := sdl.Rect{X: x - m.pad/2, Y: g.bar.Y + jlxS(2), W: dotsW + m.pad/2, H: g.bar.H - jlxS(4)}
+		if jlx.focusID == "tb:taskview" {
+			jlxPanel(r, hit, jlxS(8), L.raised, L.accent)
+		}
+		jlxDrawWorkspaceDots(r, L, sdl.Rect{X: x, Y: g.bar.Y, W: dotsW, H: g.bar.H})
+		jlxAddHit("tb:taskview", hit, true, func(*Config) { jlxTaskViewOpen() })
 	} else {
-		// A shelf on a side has room for the clock and, under it, the battery.
-		trayRoom = lhLabel + lhCap + m.gap
+		// A shelf on a side has room for the clock, the battery, the
+		// notification bell and the workspace dots above the menu.
+		dotsH := jlxS(7) + jlxS(4)
+		bellW := jlxNotifyBellSize()
+		trayRoom = lhLabel + lhCap + m.gap + dotsH + m.gap + bellW + m.gap
 		cx := g.bar.X + g.bar.W/2
 		top := g.menu.Y - m.gap - trayRoom
+		clockHit := sdl.Rect{X: g.bar.X + 2, Y: top - jlxS(4), W: g.bar.W - 4, H: lhLabel + lhCap + jlxS(4)}
+		if clockHit.Y < g.bar.Y {
+			clockHit.H -= g.bar.Y - clockHit.Y
+			clockHit.Y = g.bar.Y
+		}
+		if bottom := g.menu.Y - m.gap; clockHit.Y+clockHit.H > bottom {
+			clockHit.H = bottom - clockHit.Y
+		}
+		if jlx.focusID == "tb:clock" {
+			jlxPanel(r, clockHit, jlxS(8), L.raised, L.accent)
+		}
 		// A 12-hour clock is wider than the bar: a size smaller, then cut.
 		font := "label"
 		if jlxTextWidthRaw(config, font, tray.clock) > g.bar.W-4 {
@@ -654,6 +732,28 @@ func jlxDrawShelf(r *sdl.Renderer, config *Config, L jlxPalette) {
 			bw := jlxTextWidthRaw(config, "caption", tray.battery)
 			jlxTextRaw(r, config, "caption", tray.battery, battInk, cx-bw/2, top+lhLabel)
 		}
+		jlxAddHit("tb:clock", clockHit, true, func(*Config) { jlxClockOpen() })
+		// The bell sits above the tray menu; the dots sit above the bell.
+		bellY := g.menu.Y - m.gap - bellW
+		bell := sdl.Rect{X: cx - bellW/2, Y: bellY, W: bellW, H: bellW}
+		bellHit := sdl.Rect{X: bell.X - jlxS(2), Y: bell.Y - jlxS(2), W: bellW + jlxS(4), H: bellW + jlxS(4)}
+		jlxDrawNotifyBell(r, config, L, bell)
+		jlxAddHit("tb:notify", bellHit, true, func(*Config) { jlxNotifyPanelToggle() })
+		dotsW := jlxWorkspaceDotsW()
+		dotsY := top + lhLabel + lhCap + m.gap
+		// The hit takes the whole room between the battery and the bell, so it
+		// is a control a pad can press, not a 15-pixel sliver.
+		hitY := top + lhLabel + lhCap
+		hitH := bellY - m.gap - hitY
+		if hitH < jlxS(16) {
+			hitH = jlxS(16)
+		}
+		hit := sdl.Rect{X: cx - dotsW/2 - m.pad/2, Y: hitY, W: dotsW + m.pad, H: hitH}
+		if jlx.focusID == "tb:taskview" {
+			jlxPanel(r, hit, jlxS(8), L.raised, L.accent)
+		}
+		jlxDrawWorkspaceDots(r, L, sdl.Rect{X: cx - dotsW/2, Y: dotsY, W: dotsW, H: dotsH})
+		jlxAddHit("tb:taskview", hit, true, func(*Config) { jlxTaskViewOpen() })
 	}
 
 	jlxDrawShelfItems(r, config, L, g, jlxShelfItems(config), trayRoom)
@@ -843,7 +943,7 @@ func jlxDrawShelfItem(r *sdl.Renderer, L jlxPalette, it jlxShelfItem, id string,
 // only where there is a stick.
 func jlxDesktopHints() []FooterHint {
 	hints := []FooterHint{{"A", "Open"}, {"X / Right-click", "Menu"}, {"Menu / Super", "Start"}}
-	if len(jlx.wins) > 0 {
+	if len(jlxWinsHere()) > 0 {
 		hints = append(hints, FooterHint{"L1/R1 / Alt+Tab", "Windows"})
 	}
 	return append(hints, jlxPointerHints()...)
@@ -858,7 +958,7 @@ func jlxDrawDesktop(r *sdl.Renderer, config *Config, L jlxPalette) {
 	// Under a maximized window nothing of the desktop shows: its icons are
 	// not drawn, and not offered to a click.
 	for _, w := range jlx.wins {
-		if !w.minimized && w.place == jlxPlaceMax {
+		if !w.minimized && w.workspace == jlx.workspace && w.place == jlxPlaceMax {
 			return
 		}
 	}
@@ -896,9 +996,9 @@ func jlxDrawDesktop(r *sdl.Renderer, config *Config, L jlxPalette) {
 	// Surface the Home now-playing widget on the desktop, so what is playing
 	// is visible without opening JukaHub.
 	if title, pos, dur, playing, paused := ambientNowPlaying(); playing && strings.TrimSpace(title) != "" {
-		status := "Playing"
+		status := uiT("Playing")
 		if paused {
-			status = "Paused"
+			status = uiT("Paused")
 		}
 		panelH := m.rowH + jlxS(10)
 		panelW := area.W / 3
@@ -934,7 +1034,7 @@ func jlxDrawDesktop(r *sdl.Renderer, config *Config, L jlxPalette) {
 			}
 		}
 	}
-	if jlxWinTop() == nil && !jlx.startOpen && !jlx.taskbarMenu && !jlx.menu.open && !jlx.switcher.open {
+	if jlxWinTop() == nil && !jlx.startOpen && !jlx.taskbarMenu && !jlx.menu.open && !jlx.clockOpen && !jlx.switcher.open {
 		jlxDrawHint(r, config, L, sdl.Rect{X: area.X, Y: area.Y + area.H - hintH - m.gap, W: area.W, H: hintH}, jlxDesktopHints()...)
 	}
 }

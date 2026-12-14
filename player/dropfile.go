@@ -98,5 +98,10 @@ func pollDropEvent(config *Config, e *sdl.DropEvent) {
 	if e.Type != sdl.DROPFILE {
 		return
 	}
+	// The JukaLinux desktop covers JukaHub's own screens, so while it is up the
+	// drop is the desktop's (jukalinux_drop.go).
+	if jlxDropFile(config, e.File) {
+		return
+	}
 	handleFileDrop(config, e.File)
 }

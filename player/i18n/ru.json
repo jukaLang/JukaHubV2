@@ -1,4 +1,9 @@
 {
+ "Move to next workspace": "Переместить на следующее рабочее пространство",
+ "Moved to %s": "Перемещено в %s",
+ "No windows here.": "Здесь нет окон.",
+ "Task view": "Обзор задач",
+ "Workspace %d": "Рабочее пространство %d",
  "language": "ru",
  "name": "Русский",
  "strings": {
@@ -10,13 +15,21 @@
   "%d driver(s) loaded": "загружено драйверов: %d",
   "%d file(s) replaced": "заменено файлов: %d",
   "%d gems · %d crashes": "%d самоцветов · %d аварий",
-  "%d headphones": {"one": "%d наушник", "few": "%d наушника", "many": "%d наушников"},
+  "%d headphones": {
+   "one": "%d наушник",
+   "few": "%d наушника",
+   "many": "%d наушников"
+  },
   "%d headphones (kept list; the update failed)": "%d наушников (список сохранён, обновление не удалось)",
   "%d layer(s)": "слоёв: %d",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s": "слоёв: %d · заменено файлов: %d · загружено драйверов: %d · ядро %s",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s · %d part(s) skipped": "слоёв: %d · заменено файлов: %d · загружено драйверов: %d · ядро %s · пропущено частей: %d",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s · file layers off: %s": "слоёв: %d · заменено файлов: %d · загружено драйверов: %d · ядро %s · файловые слои выключены: %s",
-  "%d match": {"one": "%d совпадение", "few": "%d совпадения", "many": "%d совпадений"},
+  "%d match": {
+   "one": "%d совпадение",
+   "few": "%d совпадения",
+   "many": "%d совпадений"
+  },
   "%d more": "ещё %d",
   "%d more tries before a wait": "Ещё %d попытки до паузы",
   "%d new notifications in the bell": "%d новых уведомлений в колокольчике",
@@ -550,6 +563,7 @@
   "Deleted the download · freed %s": "Загрузка удалена · освобождено %s",
   "Deletes a downloaded font; the one in use goes back to Inter": "Удаляет скачанный шрифт; если он используется, вернётся Inter",
   "Design waiting for approval": "Дизайн ожидает одобрения",
+  "Desktop": "Рабочий стол",
   "Desktop settings": "Настройки рабочего стола",
   "Details": "Подробнее",
   "Deuteranopia": "Дейтеранопия",
@@ -1207,12 +1221,14 @@
   "Never played": "Не запускались",
   "New collection": "Новая коллекция",
   "New collection…": "Новая коллекция…",
+  "New file": "Новый файл",
   "New folder": "Новая папка",
   "New name": "Новое имя",
   "New note": "Новая заметка",
   "New pairing code": "Новый код сопряжения",
   "New password": "Новый пароль",
   "New target": "Новая цель",
+  "New terminal": "Новый терминал",
   "New window": "Новое окно",
   "New windows": "Новые окна",
   "Newest": "Новые",
@@ -1662,6 +1678,7 @@
   "Refresh": "Обновить",
   "Refresh Library": "Обновить библиотеку",
   "Refresh online": "Обновить онлайн",
+  "Refresh the list": "Обновить список",
   "Refreshing RetroAchievements…": "Обновление RetroAchievements…",
   "Registrar, dates and name servers": "Регистратор, даты и серверы имён",
   "Remember last tab": "Запоминать последнюю вкладку",
@@ -2227,6 +2244,7 @@
   "Title": "Название",
   "Toast duration": "Длительность уведомлений",
   "Toasts show whenever they come": "Уведомления показываются сразу",
+  "Today": "Сегодня",
   "Today's date, or the whole month": "Сегодняшняя дата или весь месяц",
   "Today's forecast and the days after": "Прогноз на сегодня и следующие дни",
   "Toggle": "Переключить",
@@ -2569,6 +2587,12 @@
   "Errors": "Ошибки",
   "SSH failed: %s": "Ошибка SSH: %s",
   "start SSH server on %s: %s": "не удалось запустить SSH-сервер на %s: %s",
-  "listen tcp %s: bind: address already in use": "прослушивание TCP %s: привязка: адрес уже используется"
+  "listen tcp %s: bind: address already in use": "прослушивание TCP %s: привязка: адрес уже используется",
+  "Do not disturb": "Не беспокоить",
+  "Dark theme": "Тёмная тема",
+  "Show shelf": "Показать панель",
+  "Read": "Прочитать",
+  "Session restored": "Сеанс восстановлен",
+  "Finished": "Готово"
  }
 }

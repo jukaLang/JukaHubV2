@@ -999,6 +999,25 @@ func helperFileUsable(path string) bool {
 	return err == nil && info.Mode().IsRegular() && info.Size() > 0
 }
 
+// helperStagePath returns an unused name in dir for a staged download. The name
+// comes from os.CreateTemp, but the file itself is removed at once:
+// downloadFileWithProgressCtx writes <name>.part and renames it onto <name>, and
+// on Windows that rename is refused ("Access is denied") while <name> is open.
+// downloadYtDlpCtx kept the handle open for the whole transfer, so every
+// Windows yt-dlp install failed and the YouTube helper was never installed.
+func helperStagePath(dir, pattern string) (string, error) {
+	f, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		return "", err
+	}
+	name := f.Name()
+	f.Close()
+	if err := os.Remove(name); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
 // firstLine shortens an error for the install card.
 func firstLine(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
@@ -1471,20 +1490,15 @@ func downloadYtDlpCtx(ctx context.Context, target string, config *Config) error 
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create tools directory %s: %w", dir, err)
 	}
-	tmp, err := os.CreateTemp(dir, ".yt-dlp-*.part")
+	tmpPath, err := helperStagePath(dir, ".yt-dlp-*")
 	if err != nil {
 		return fmt.Errorf("create temp file in %s: %w", dir, err)
 	}
-	tmpPath := tmp.Name()
 	defer os.Remove(tmpPath)
-	defer tmp.Close()
 	logPatch("[TOOLS] downloading %s from %s", asset, url)
 	installBarPhase(installPhaseDownload)
 	if err := downloadFileWithProgressCtx(ctx, url, tmpPath, installBarProgress); err != nil {
 		return fmt.Errorf("download yt-dlp from %s: %w", url, err)
-	}
-	if err := tmp.Close(); err != nil {
-		return err
 	}
 	if err := os.Chmod(tmpPath, PermExec); err != nil {
 		logPatch("[TOOLS] warn: cannot chmod staged yt-dlp: %v", err)

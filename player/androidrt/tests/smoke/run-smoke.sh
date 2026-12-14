@@ -504,6 +504,23 @@ rm -rf "$WORK/jnisvc"
 run_to "$WORK/jniservices.log" env JNISERVICES_ROOT="$WORK/jnisvc" "$WORK/jniservices"
 expect_rc "the services an app asks for answer" 0
 expect "every service check passed" "$WORK/jniservices.log" "SUCCESS: every service check passed"
+
+# ── a list's rows come from the app's adapter ─────────────────────────
+# In Android a ListView is Java: it asks the adapter getCount()/getView() and
+# places the views it returns. The runtime now does the same (ArrayAdapter, a
+# custom adapter class, the item listener, notifyDataSetChanged and the
+# scroll), and this check drives that path with no runner and no device.
+echo "== ListView: rows from the app's adapter =="
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/listview_test.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
+    "$SRC/logshim.c" \
+    -o "$WORK/listview" $JNILIBS -pthread -lm
+rm -rf "$WORK/listview-data"
+run_to "$WORK/listview.log" env JNISERVICES_ROOT="$WORK/listview-data" "$WORK/listview"
+expect_rc "the ListView path runs" 0
+expect "every ListView check passed" "$WORK/listview.log" "SUCCESS: every ListView check passed"
+if grep -q '^FAIL: ' "$WORK/listview.log"; then grep '^FAIL: ' "$WORK/listview.log"; fi
     expect "Locale.forLanguageTag builds a Locale from a tag" "$WORK/jniservices.log" \
         "PASS: Locale.forLanguageTag builds a Locale from a tag"
     expect "LocaleList(Locale[]) answers the locale it was built from" "$WORK/jniservices.log" \
@@ -1452,6 +1469,96 @@ PY
         "PASS: com.example.app.CounterView.draws = 2, want 2"
     expect "every compiled-app check passed" "$WORK/javac-app.log" \
         "SUCCESS: the compiled app's XML screen launched, laid out, drew and took a click"
+fi
+
+# ── 0b5. a Java list app: its DEX adapter and XML rows, end to end ───
+# The list proof with nothing built in C. tests/smoke/javac/listapp/ is an
+# ordinary app: a ListView in its screen XML, a BaseAdapter subclass whose
+# getCount/getView the interpreter runs from classes.dex, every row inflated
+# from res/layout/row.xml with the ListView as its parent, a light theme from
+# the manifest and a Button of its own inside each row. The harness launches
+# it, lays it out, reads the surface's pixels (the page colour, the row
+# background, the black glyphs), taps a row, taps the Button inside a row,
+# drags and presses the D-pad. This is the section that caught the runtime
+# calling onClick on a real OnItemClickListener instead of onItemClick: the
+# C-only test could not, because its listener spoke the runtime's name.
+echo "== a Java list app: DEX adapter, XML rows, tap, child tap, drag, D-pad =="
+JAVAC=${JAVAC:-$(command -v javac 2>/dev/null || true)}
+AAPT2="${ANDROIDRT_AAPT2:-${AAPT2:-}}"
+ANDROIDJAR="${ANDROIDRT_ANDROID_JAR:-${ANDROIDJAR:-}}"
+if [ -z "$JAVAC" ] || [ -z "$DXJAR" ] || [ -z "$ANDROIDJAR" ] || [ -z "$AAPT2" ]; then
+    optional_skip "no javac + dx + android.jar + aapt2 for the Java list app (set ANDROIDRT_ANDROID_JAR and ANDROIDRT_AAPT2)"
+else
+    rm -rf "$WORK/javac-list"
+    mkdir -p "$WORK/javac-list/classes" "$WORK/javac-list/gen"
+    "$AAPT2" compile --dir "$HERE/javac/listapp/res" -o "$WORK/javac-list/res.zip" \
+        > "$WORK/javac-list-build.log" 2>&1
+    "$AAPT2" link -o "$WORK/javac-list/base.apk" -I "$ANDROIDJAR" \
+        --manifest "$HERE/javac/listapp/AndroidManifest.xml" --java "$WORK/javac-list/gen" \
+        "$WORK/javac-list/res.zip" >> "$WORK/javac-list-build.log" 2>&1
+    "$JAVAC" -classpath "$ANDROIDJAR" --release 8 -d "$WORK/javac-list/classes" \
+        "$WORK/javac-list/gen/com/example/listapp/R.java" \
+        "$HERE/javac/listapp/MainActivity.java" "$HERE/javac/listapp/RowAdapter.java" \
+        >> "$WORK/javac-list-build.log" 2>&1
+    java -cp "$DXJAR" com.android.dx.command.Main --dex \
+        --output="$WORK/javac-list/classes.dex" "$WORK/javac-list/classes" >> "$WORK/javac-list-build.log" 2>&1
+    PYTHONPATH="$HERE" python3 - "$WORK/javac-list/base.apk" "$WORK/javac-list/classes.dex" \
+        "$WORK/javac-list/app.apk" >> "$WORK/javac-list-build.log" 2>&1 <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as zin, zipfile.ZipFile(sys.argv[3], "w") as zout:
+    for item in zin.infolist():
+        zout.writestr(item.filename, zin.read(item.filename),
+                      zipfile.ZIP_STORED if item.filename == "resources.arsc" else zipfile.ZIP_DEFLATED)
+    zout.write(sys.argv[2], "classes.dex", zipfile.ZIP_STORED)
+PY
+    $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/javac_list_test.c" \
+        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
+        "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
+        -o "$WORK/javaclist" $JNILIBS -pthread -lm
+    run_to "$WORK/javac-list.log" env JNISERVICES_ROOT="$WORK/javac-list-roots" \
+        "$WORK/javaclist" "$WORK/javac-list/app.apk"
+    expect_rc "the Java list app runs to the end" 0
+    expect "the manifest's launcher resolves the list app" "$WORK/javac-list.log" \
+        "PASS: the launcher resolves to com.example.listapp.MainActivity"
+    expect "the app's own getCount is in the DEX" "$WORK/javac-list.log" \
+        "PASS: RowAdapter.getCount is the app's method in the DEX"
+    expect "the interpreter ran the app's getView once per item" "$WORK/javac-list.log" \
+        "PASS: the interpreter ran the app's getView once per item"
+    expect "the row's match_parent width applied" "$WORK/javac-list.log" \
+        "PASS: the row's match_parent width applied"
+    expect "the 200dp TextView put the Button at x=200" "$WORK/javac-list.log" \
+        "PASS: the 200dp TextView put the Button at x=200"
+    expect "the first row's text is the adapter's item 0" "$WORK/javac-list.log" \
+        "PASS: the first row's text is the adapter's item 0"
+    expect "the second row's text is the adapter's item 1" "$WORK/javac-list.log" \
+        "PASS: the second row's text is the adapter's item 1"
+    expect "a row's text takes the light theme's colour" "$WORK/javac-list.log" \
+        "PASS: a row's text takes the light theme's textColorPrimary"
+    expect "the rows' 160dp ListView came from the XML" "$WORK/javac-list.log" \
+        "PASS: the ListView's 160dp from main.xml applied under the title"
+    expect "the theme's light page is on the surface" "$WORK/javac-list.log" \
+        "PASS: the page is the light theme's colour, not black"
+    expect "the inflated rows' background is on the surface" "$WORK/javac-list.log" \
+        "PASS: the inflated rows' own background is on the surface"
+    expect "the rows' black text is drawn inside the list" "$WORK/javac-list.log" \
+        "PASS: the rows' black text is drawn inside the list"
+    expect "a tap on a row ran the app's item listener" "$WORK/javac-list.log" \
+        "PASS: a tap on a row ran the app's item listener"
+    expect "the listener got the row's position" "$WORK/javac-list.log" \
+        "PASS: the listener got the row's position"
+    expect "a tap on the Button inside a row ran its listener" "$WORK/javac-list.log" \
+        "PASS: a tap on the Button inside a row ran its listener"
+    expect "the Button's tap did not also press the row" "$WORK/javac-list.log" \
+        "PASS: the Button's tap did not also press the row"
+    expect "a drag scrolls the list" "$WORK/javac-list.log" \
+        "PASS: a drag scrolls the list"
+    expect "the drag did not also press a row" "$WORK/javac-list.log" \
+        "PASS: the drag did not also press a row"
+    expect "the D-pad scrolls the list" "$WORK/javac-list.log" \
+        "PASS: the D-pad scrolls the list"
+    expect "every Java list app check passed" "$WORK/javac-list.log" \
+        "SUCCESS: the Java list app's DEX adapter, XML rows, theme colours, tap, child tap, drag and D-pad all ran"
+    if grep -q '^FAIL: ' "$WORK/javac-list.log"; then grep '^FAIL: ' "$WORK/javac-list.log"; fi
 fi
 
 # ── 0c. the null GLES a real title draws against ────────────

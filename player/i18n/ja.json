@@ -1,4 +1,9 @@
 {
+ "Move to next workspace": "次のワークスペースへ移動",
+ "Moved to %s": "%s へ移動しました",
+ "No windows here.": "ここにウィンドウはありません。",
+ "Task view": "タスク ビュー",
+ "Workspace %d": "ワークスペース %d",
  "language": "ja",
  "name": "日本語",
  "strings": {
@@ -292,6 +297,7 @@
   "Delete collection…": "コレクションを削除…",
   "Deleted %d, %d failed": "%d 個削除、%d 個失敗",
   "Deleted the download · freed %s": "ダウンロードを削除 · %s を解放",
+  "Desktop": "デスクトップ",
   "Desktop settings": "デスクトップ設定",
   "Device": "デバイス",
   "Device and design": "デバイスとデザイン",
@@ -680,11 +686,13 @@
   "Never played": "未プレイ",
   "New collection": "新しいコレクション",
   "New collection…": "新しいコレクション…",
+  "New file": "新しいファイル",
   "New folder": "新しいフォルダー",
   "New note": "新しいメモ",
   "New pairing code": "新しいペアリングコード",
   "New password": "新しいパスワード",
   "New target": "新しいターゲット",
+  "New terminal": "新しいターミナル",
   "New window": "新しいウィンドウ",
   "New windows": "新しいウィンドウ",
   "Newest": "新しい順",
@@ -921,6 +929,7 @@
   "Reduced Motion": "視差効果を減らす",
   "Refresh": "更新",
   "Refresh online": "オンラインで更新",
+  "Refresh the list": "リストを更新",
   "Registrar, dates and name servers": "登録者、日付、ネームサーバー",
   "Remember last tab": "最後のタブを記憶",
   "Reminders": "リマインダー",
@@ -1194,6 +1203,7 @@
   "Title": "タイトル",
   "Toast duration": "通知の表示時間",
   "Toasts show whenever they come": "通知はいつでも表示",
+  "Today": "今日",
   "Toggle": "切り替え",
   "Toggle calendar": "カレンダーの切り替え",
   "Too long: use %d words or fewer": "長すぎます: %d 語以内にしてください",
@@ -1382,6 +1392,12 @@
   "Errors": "エラー",
   "SSH failed: %s": "SSH に失敗しました: %s",
   "start SSH server on %s: %s": "%s で SSH サーバーを開始できません: %s",
-  "listen tcp %s: bind: address already in use": "TCP %s を待ち受け: バインド: アドレスは既に使用中です"
+  "listen tcp %s: bind: address already in use": "TCP %s を待ち受け: バインド: アドレスは既に使用中です",
+  "Do not disturb": "通知しない",
+  "Dark theme": "ダークテーマ",
+  "Show shelf": "バーを表示",
+  "Read": "既読",
+  "Session restored": "セッションを復元しました",
+  "Finished": "完了"
  }
 }

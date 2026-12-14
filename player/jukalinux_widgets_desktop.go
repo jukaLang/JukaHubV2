@@ -15,6 +15,11 @@ func jlxDrawDesktopWidgets(r *sdl.Renderer, config *Config, L jlxPalette, area s
 	if r == nil {
 		return
 	}
+	// The tray clock's month card is modal and, on a small screen at a large
+	// text size, it reaches this corner: the strip steps aside while it is up.
+	if jlx.clockOpen {
+		return
+	}
 	m := jlxM()
 
 	type row struct {
@@ -31,7 +36,9 @@ func jlxDrawDesktopWidgets(r *sdl.Renderer, config *Config, L jlxPalette, area s
 	if pct, charging := jlxBatteryNow(); pct >= 0 {
 		text := fmt.Sprintf("%d%%", pct)
 		if charging {
-			text += "  charging"
+			// The whole line is drawn as written, so the word is translated
+			// here rather than by the draw call.
+			text += "  " + uiT("charging")
 		}
 		rows = append(rows, row{icon: "battery", text: text})
 	}
@@ -68,4 +75,3 @@ func jlxDrawDesktopWidgets(r *sdl.Renderer, config *Config, L jlxPalette, area s
 		y += m.lineH[jlxRoleLabel] + m.gap
 	}
 }
-

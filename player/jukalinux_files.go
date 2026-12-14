@@ -242,6 +242,54 @@ func jlxFilesOpenEntry(w *jlxWindow, config *Config, i int) {
 	}
 }
 
+// jlxFilesNewFolder makes a folder in the window's folder and puts the focus
+// on it. The first is "New folder"; the next is "New folder 2", so a press
+// never fails only because the obvious name is taken. Renaming stays in
+// JukaHub's own Files, as it always was.
+func jlxFilesNewFolder(w *jlxWindow) {
+	f := w.files
+	if f == nil || f.dir == "" {
+		return
+	}
+	base := uiT("New folder")
+	name := ""
+	for n := 1; n <= 999; n++ {
+		candidate := base
+		if n > 1 {
+			candidate = base + " " + strconv.Itoa(n)
+		}
+		path := filepath.Join(f.dir, candidate)
+		if _, err := os.Stat(path); err == nil {
+			continue
+		} else if !os.IsNotExist(err) {
+			jlxNotice("Cannot make a folder here: "+err.Error(), true)
+			return
+		}
+		if err := os.Mkdir(path, 0o755); err != nil {
+			jlxNotice("Cannot make a folder here: "+err.Error(), true)
+			return
+		}
+		name = candidate
+		break
+	}
+	if name == "" {
+		jlxNotice("Could not find a free folder name.", true)
+		return
+	}
+	_ = jlxFilesGo(w, f.dir)
+	for i, entry := range f.entries {
+		if entry.name == name {
+			w.scroll = int32(i)
+			if jlx.activeWin == w.id {
+				jlx.focusID = jlxWinID(w, "row:"+strconv.Itoa(i))
+			}
+			break
+		}
+	}
+	jlxNotice("Created "+name, false)
+	PlaySuccessSound()
+}
+
 func jlxFileIcon(entry jlxFileEntry) string {
 	if entry.dir {
 		return "folder"
@@ -326,6 +374,7 @@ func jlxDrawFiles(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 	button("home", "Home", func(*Config) { jlxFilesGo(w, jlxUserHome(jlx.paths, jlxCurrentID())) })
 	button("root", "Device", func(*Config) { jlxFilesGo(w, jlxFilesRoot(f.dir)) })
 	button("term", "Terminal here", func(c *Config) { jlxOpenTerminal(c, f.dir) })
+	button("folder", "New folder", func(c *Config) { jlxFilesNewFolder(w) })
 	button("new", "New file", func(c *Config) { jlxOpenEditorIn(c, f.dir) })
 	button("full", "Open with JukaHub", func(c *Config) { jlxOpenView(c, "FileExplorer") })
 

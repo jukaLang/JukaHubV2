@@ -74,7 +74,73 @@ var (
 
 	streamFailuresMu sync.Mutex
 	streamFailures   = map[string]time.Time{}
+
+	// streamAudios is the sound URL of a stream yt-dlp resolved as separate
+	// picture and sound (streamURLsFromOutput): YouTube serves its picture and
+	// its sound as two files now. The player's picture decoder reads the video
+	// URL and its sound decoder reads this one. It is stored under both the
+	// page URL and the video URL, which are the keys the player has.
+	streamAudiosMu sync.Mutex
+	streamAudios   = map[string]streamAudioURL{}
 )
+
+// streamAudioURL is one remembered sound URL and when it was resolved.
+type streamAudioURL struct {
+	url string
+	at  time.Time
+}
+
+// rememberStreamAudio notes the sound URL of a stream resolved as separate
+// picture and sound. pageURL may be empty (a resolution that did not know its
+// page); videoURL is always the key the player looks the sound up with.
+func rememberStreamAudio(pageURL, videoURL, audioURL string) {
+	videoURL = strings.TrimSpace(videoURL)
+	audioURL = strings.TrimSpace(audioURL)
+	if videoURL == "" || audioURL == "" {
+		return
+	}
+	if videoURL == audioURL {
+		// One URL carries both: an older pair no longer describes this
+		// picture, so it goes.
+		forgetStreamAudio(pageURL, videoURL)
+		return
+	}
+	entry := streamAudioURL{url: audioURL, at: time.Now()}
+	streamAudiosMu.Lock()
+	streamAudios[videoURL] = entry
+	if page := strings.TrimSpace(pageURL); page != "" && page != videoURL {
+		streamAudios[page] = entry
+	}
+	streamAudiosMu.Unlock()
+}
+
+// streamAudioFor is the sound URL of a stream whose picture is videoURL, or ""
+// when one URL carries both (a muxed file, a local file, a typed site).
+func streamAudioFor(videoURL string) string {
+	key := strings.TrimSpace(videoURL)
+	if key == "" {
+		return ""
+	}
+	streamAudiosMu.Lock()
+	defer streamAudiosMu.Unlock()
+	entry, ok := streamAudios[key]
+	if !ok || entry.url == "" {
+		return ""
+	}
+	if time.Since(entry.at) > streamResolutionTTL {
+		delete(streamAudios, key)
+		return ""
+	}
+	return entry.url
+}
+
+// forgetStreamAudio drops the remembered sound of one page and its picture.
+func forgetStreamAudio(pageURL, videoURL string) {
+	streamAudiosMu.Lock()
+	delete(streamAudios, strings.TrimSpace(pageURL))
+	delete(streamAudios, strings.TrimSpace(videoURL))
+	streamAudiosMu.Unlock()
+}
 
 // isDirectStreamURL reports whether ffmpeg can open a URL without yt-dlp.
 func isDirectStreamURL(raw string) bool {
@@ -164,9 +230,13 @@ func rememberDirectStream(url, direct string, height int) {
 
 // forgetDirectStream drops a cached URL (e.g. after the CDN rejected it).
 func forgetDirectStream(url string) {
+	key := streamResolutionKey(url)
 	resolvedStreamsMu.Lock()
-	delete(resolvedStreams, streamResolutionKey(url))
+	direct := resolvedStreams[key].direct
+	delete(resolvedStreams, key)
 	resolvedStreamsMu.Unlock()
+	// The sound URL goes with its picture: a fresh resolve hands back both.
+	forgetStreamAudio(key, direct)
 }
 
 // rememberStreamFailure notes that a source could not be resolved, so prefetch
@@ -245,11 +315,23 @@ type streamAttempt struct {
 }
 
 func streamAttempts(maxHeight int, jsRuntime bool) []streamAttempt {
+	if maxHeight <= 0 {
+		maxHeight = 720
+	}
 	muxed := streamFormatSelector(maxHeight)
-	// 18 is the 360p muxed MP4 the android and embedded clients still serve;
-	// asking for it first is the last chance before the caller downloads the
-	// whole file.
+	// 18 is the 360p muxed MP4 some clients still serve; asking for it is the
+	// last chance before the caller downloads the whole file.
 	anyMuxed := "18/" + muxed
+	// YouTube serves its picture and its sound as two files now: most clients
+	// offer no muxed format at all, and a selector that asks for one answers
+	// "Requested format is not available" although the video plays fine —
+	// every stream fell through to a download (Juka, 2026-12-14). yt-dlp
+	// prints both URLs for bv*+ba, and the player's two decoders take one
+	// each (videoplayer.go), so this is the first and best attempt.
+	pair := streamAttempt{
+		name: "separate picture and sound",
+		args: []string{"-f", fmt.Sprintf("bv*[height<=%d]+ba/b[height<=%d]", maxHeight, maxHeight)},
+	}
 	// android alone. It used to share this call with android_vr, but since
 	// 2026-08-17 the CDN refuses every android_vr format (yt-dlp issue 17456)
 	// while its player call still answers, so yt-dlp could hand back an
@@ -285,14 +367,14 @@ func streamAttempts(maxHeight int, jsRuntime bool) []streamAttempt {
 			"-f", anyMuxed,
 		},
 	}
-	// With a QuickJS runtime beside the helper the default clients work and
-	// serve the best formats, so they lead; without one android is the only
-	// client that still hands back a muxed file. The legacy pair stays last
-	// either way.
+	// The pair leads whatever the runtime: it is the only attempt that works
+	// on today's YouTube. Behind it the muxed attempts stand as they were —
+	// another client, or a video that still has format 18, then plays through
+	// one URL. The legacy pair stays last either way.
 	if jsRuntime {
-		return []streamAttempt{defaults, android, legacy}
+		return []streamAttempt{pair, defaults, android, legacy}
 	}
-	return []streamAttempt{android, defaults, legacy}
+	return []streamAttempt{pair, android, defaults, legacy}
 }
 
 // siteStreamFormatSelector is the yt-dlp selector for a typed site. It ranks
@@ -524,7 +606,31 @@ func streamFailureFatal(reason string) bool {
 	return false
 }
 
-// ytDlpGetURL runs one `yt-dlp -g` attempt and returns the single media URL.
+// streamURLsFromOutput reads the URLs a `yt-dlp -g` call printed. One URL is a
+// file that carries picture and sound together; two are the separate picture
+// and sound a DASH stream offers, in yt-dlp's order (video first). Pure, so
+// the parse can be tested without a helper.
+func streamURLsFromOutput(stdout, stderr string) (video, audio string, err error) {
+	var urls []string
+	for _, line := range strings.Split(stdout, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "http://") || strings.HasPrefix(line, "https://") {
+			urls = append(urls, line)
+		}
+	}
+	switch len(urls) {
+	case 1:
+		return urls[0], urls[0], nil
+	case 2:
+		return urls[0], urls[1], nil
+	}
+	return "", "", fmt.Errorf("got %d media URLs, want one stream or a picture and its sound (%s)",
+		len(urls), streamFailureReason(stderr))
+}
+
+// ytDlpGetURL runs one `yt-dlp -g` attempt and returns the media URL of its
+// picture. When the attempt printed two URLs, the sound one is remembered for
+// the player (rememberStreamAudio).
 // Stderr is captured rather than inherited: yt-dlp's errors are the only way to
 // tell "no such format" from "network down", and the old code logged neither.
 func ytDlpGetURL(ctx context.Context, ytDlpPath string, args []string) (string, error) {
@@ -547,18 +653,12 @@ func ytDlpGetURL(ctx context.Context, ytDlpPath string, args []string) (string, 
 	if runErr != nil {
 		return "", streamExtractorRunError(ctx, runErr, stderr.String())
 	}
-	var urls []string
-	for _, line := range strings.Split(stdout.String(), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "http://") || strings.HasPrefix(line, "https://") {
-			urls = append(urls, line)
-		}
+	video, audio, err := streamURLsFromOutput(stdout.String(), stderr.String())
+	if err != nil {
+		return "", err
 	}
-	if len(urls) != 1 {
-		return "", fmt.Errorf("got %d media URLs, want one muxed stream (%s)",
-			len(urls), streamFailureReason(stderr.String()))
-	}
-	return urls[0], nil
+	rememberStreamAudio("", video, audio)
+	return video, nil
 }
 
 // streamExtractorRunError reports the context when JukaHub killed the helper
@@ -579,7 +679,8 @@ type ytDlpURLRunner func(ctx context.Context, args []string) (string, error)
 var ytNativeStreamFor = youtubeNativeStream
 
 // resolveDirectStream asks yt-dlp for a direct media URL, trying the client
-// strategies in order until one yields a single muxed stream.
+// strategies in order: the first that answers gives the picture's URL, and the
+// sound's when it came as a second one (streamAudios).
 func resolveDirectStream(ctx context.Context, config *Config, ytDlpPath, source string, maxHeight int) (string, bool) {
 	return resolveDirectStreamWithRunner(ctx, config, ytDlpPath, source, maxHeight,
 		func(ctx context.Context, args []string) (string, error) { return ytDlpGetURL(ctx, ytDlpPath, args) })
@@ -599,6 +700,11 @@ func resolveDirectStreamWithRunner(ctx context.Context, config *Config, ytDlpPat
 	// the user's own arguments still come last and win.
 	extra := append(ytDlpJSRuntimeArgs(ytDlpPath), ytDlpExtraArgsSlice(config)...)
 	direct, err := resolveWithRunner(ctx, source, maxHeight, extra, ytDlpJSRuntimePath(ytDlpPath) != "", run)
+	if err == nil {
+		// Remember the pair under the page too, so a forget of the page drops
+		// its sound as well (forgetDirectStream).
+		rememberStreamAudio(source, direct, streamAudioFor(direct))
+	}
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return "", false // Play or navigation cancelled this helper

@@ -700,12 +700,10 @@ func ytdlpInstallRelease(ctx context.Context, rel ytdlpRelease, target string) e
 	if !strings.HasPrefix(strings.ToLower(file.URL), "https://github.com/") {
 		return fmt.Errorf("refusing a yt-dlp download from outside github.com")
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(target), ".yt-dlp-*.part")
+	tmpPath, err := helperStagePath(filepath.Dir(target), ".yt-dlp-*")
 	if err != nil {
 		return fmt.Errorf("stage the download: %w", err)
 	}
-	tmpPath := tmp.Name()
-	tmp.Close()
 	// After a successful swap the staged name no longer exists and this is a
 	// no-op; on every failure it removes the partial file.
 	defer os.Remove(tmpPath)

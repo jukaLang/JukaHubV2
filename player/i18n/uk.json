@@ -2,6 +2,12 @@
   "language": "uk",
   "name": "Українська",
   "strings": {
+    "Do not disturb": "Не турбувати",
+    "Dark theme": "Темна тема",
+    "Show shelf": "Показати панель",
+    "Read": "Прочитати",
+    "Session restored": "Сеанс відновлено",
+    "Finished": "Готово",
     "%d MB free now": "Вільно %d МБ",
     "%d MHz": "%d МГц",
     "%d MHz in games and apps": "%d МГц в іграх і застосунках",

@@ -16,6 +16,7 @@ package main
 //	jukalinux_pad.go      what only a pad needs: the window switcher, Move and
 //	                      Resize, when the pointer shows
 //	jukalinux_shelf.go    the shelf (taskbar), the desktop icons, the app list
+//	jukalinux_clock.go    the tray clock's month card
 //	jukalinux_input.go    pad, keyboard, mouse and stick routing
 //	jukalinux_apps.go     Settings, Store, Camera, Calculator, Tasks
 //	jukalinux_files.go    Files and the Text Editor
@@ -95,6 +96,22 @@ type jlxUI struct {
 	taskbarMenu bool
 	menuX       int32
 	menuY       int32
+
+	// The tray clock's card (jukalinux_clock.go): whether it is up, and the
+	// month it shows. The month is not saved: the card opens on this one.
+	clockOpen  bool
+	clockYear  int
+	clockMonth time.Month
+
+	// The workspace on screen (0..jlxWorkspaces-1) and the Task view that
+	// shows all of them (jukalinux_workspaces.go). Windows carry their own
+	// workspace, so a window stays open while another workspace is shown.
+	workspace int
+	taskView  bool
+	// The notification center and quick settings (jukalinux_notifications.go):
+	// whether the panel is up and the first notification row it shows.
+	notifyPanel  bool
+	notifyScroll int
 
 	installed []jlxApp
 	store     []jlxApp
@@ -691,6 +708,12 @@ func jlxNavScope() func(string) bool {
 		return func(string) bool { return true }
 	case jlx.pendingApp != nil:
 		prefix = "confirm:"
+	case jlx.clockOpen:
+		prefix = "clock:"
+	case jlx.notifyPanel:
+		prefix = "nc:"
+	case jlx.taskView:
+		prefix = "tv:"
 	case jlx.switcher.open:
 		prefix = "sw:"
 	case jlx.menu.open:
@@ -911,6 +934,7 @@ func jlxOpenMode(config *Config, mode string, boot bool) {
 	jlx.startOpen = false
 	jlx.taskbarMenu = false
 	jlx.menu.open = false
+	jlx.clockOpen = false
 	jlx.pendingApp = nil
 	jlx.notice = ""
 	jlxInputReset()
@@ -962,6 +986,8 @@ func jlxClose(config *Config) {
 	if !jlx.active {
 		return
 	}
+	jlx.notifyPanel = false
+	jlxNotifyLive.Store(false)
 	// What is open is written now: the next thing that happens may be a game,
 	// or a battery that runs flat inside one.
 	jlxSessionSave(true)
@@ -969,6 +995,7 @@ func jlxClose(config *Config) {
 	jlx.startOpen = false
 	jlx.taskbarMenu = false
 	jlx.menu.open = false
+	jlx.clockOpen = false
 	jlx.pendingApp = nil
 	jlx.kb.active = false
 	jlxInputReset()
@@ -991,10 +1018,16 @@ func jlxSwitchToJukaHub(config *Config) {
 }
 
 func jlxDesktopStart(config *Config) {
+	jlxNotifyLive.Store(true)
+	jlx.notifyPanel = false
+	jlx.notifyScroll = 0
 	jlx.screen = jlxScreenDesktop
 	jlx.startOpen = false
 	jlx.taskbarMenu = false
 	jlx.menu.open = false
+	jlx.clockOpen = false
+	jlx.taskView = false
+	jlx.workspace = 0
 	jlx.kb.active = false
 	jlx.pendingApp = nil
 	jlx.switcher.open = false
@@ -1017,6 +1050,10 @@ func jlxDesktopStart(config *Config) {
 			jlxSessionPark()
 		}
 		jlxWinCloseAll()
+		// A different person's events must not show in their center; their
+		// own session restore puts back their Do Not Disturb. The same user
+		// signing in again keeps the history that has not been dismissed.
+		jlxNotifyReset()
 		jlx.winUser = id
 		jlxSessionRestore(config)
 	}
@@ -1038,7 +1075,10 @@ func jlxSetFocusDefault() {
 }
 
 func jlxOpenAgain(config *Config) {
+	jlxNotifyLive.Store(true)
 	jlx.startOpen = false
+	jlx.taskView = false
+	jlx.notifyPanel = false
 	jlx.screen = jlxScreenDesktop
 	jlxRefreshApps(config)
 	jlxSetFocusDefault()
@@ -1056,6 +1096,14 @@ func jlxNotice(text string, bad bool) {
 	jlx.notice = text
 	jlx.noticeBad = bad
 	jlx.noticeUntil = time.Now().Add(4 * time.Second)
+	// A failure is a real event, not a status line: it goes into the one
+	// store, where the bell, the banner and the notification center can act
+	// on it. The banner takes over from the old strip, which would show the
+	// same failure twice.
+	if bad && jlxNotifyLive.Load() {
+		jlxNc.add(jlxName(), text, "", "alert", jlxUrgencyError, false, true, time.Now())
+		jlx.noticeUntil = time.Time{}
+	}
 	if jlxNoticeHook != nil {
 		jlxNoticeHook(text, bad)
 	}
@@ -1102,6 +1150,9 @@ func jlxSignOut(config *Config) {
 	jlx.screen = jlxScreenLogin
 	jlx.startOpen = false
 	jlx.taskbarMenu = false
+	jlx.clockOpen = false
+	jlx.taskView = false
+	jlx.workspace = 0
 	jlx.kb.active = false
 	jlx.switcher.open = false
 	jlx.adjust = jlxAdjust{}
@@ -1194,7 +1245,10 @@ func jlxToggleStart(config *Config) {
 	}
 	jlx.taskbarMenu = false
 	jlx.startOpen = true
+	jlx.notifyPanel = false
 	jlx.menu.open = false
+	jlx.clockOpen = false
+	jlx.taskView = false
 	jlx.switcher.open = false
 	jlxAdjustEnd(false)
 	jlx.startPage = 0
@@ -1350,11 +1404,15 @@ func jlxDrawStart(r *sdl.Renderer, config *Config, L jlxPalette) {
 		jlx.startOpen = false
 		jlxLock(c)
 	})
+	railRow("start:notify", "Notifications", bottom-4*rowH, func(*Config) {
+		jlxNotifyPanelOpen()
+		PlayActivateSound()
+	})
 	railRow("start:desktop", "Show desktop", bottom-3*rowH, func(*Config) {
 		jlx.startOpen = false
 		jlxShowDesktop()
 	})
-	if ry+rowH <= bottom-3*rowH {
+	if ry+rowH <= bottom-4*rowH {
 		railRow("start:adduser", "+ Add user", ry, func(c *Config) { jlxSetupStart(c, true) })
 	}
 	footY := rail.Y + rail.H - inset - lhCap
@@ -1431,20 +1489,22 @@ func jlxDrawStart(r *sdl.Renderer, config *Config, L jlxPalette) {
 	winY := ty + rows*tileH + (rows-1)*m.gap + m.gap
 	jlxText(r, config, "caption", "OPEN WINDOWS", L.muted, gridX, winY)
 	chipY := winY + lhCap + jlxS(4)
-	if len(jlx.wins) == 0 {
+	// Only the windows on this workspace: the others are a Task view away.
+	here := jlxWinsHereTopFirst()
+	if len(here) == 0 {
 		jlxText(r, config, "label", jlxTruncate(config, "label", "Nothing is open. Pick an app above.", gridW), L.muted, gridX, jlxMidY(chipY, chipH, "label"))
 	}
 	shown := 0
-	for i := len(jlx.wins) - 1; i >= 0 && shown < 4; i-- {
-		win := jlx.wins[i]
+	for i := 0; i < len(here) && shown < 4; i++ {
+		win := here[i]
 		rect := sdl.Rect{X: gridX + int32(shown)*(tileW+m.gap), Y: chipY, W: tileW, H: chipH}
 		id := fmt.Sprintf("start:win:%d", shown)
-		if shown == 3 && len(jlx.wins) > 4 {
+		if shown == 3 && len(here) > 4 {
 			// The last chip stands for the rest: the switcher shows them all.
 			// Its words are dropped before they are cut short.
-			more := fmt.Sprintf(uiT("+%d more"), len(jlx.wins)-3)
+			more := jlxMoreLabel(len(here) - 3)
 			if jlxTextWidthRaw(config, "label", more) > tileW-2*m.pad-m.icon-m.gap {
-				more = fmt.Sprintf("+%d", len(jlx.wins)-3)
+				more = fmt.Sprintf("+%d", len(here)-3)
 			}
 			jlxStartChip(r, config, L, id, rect, "list", more, func(*Config) {
 				jlx.startOpen = false
@@ -1475,11 +1535,11 @@ func jlxStartWindowAt(id string) *jlxWindow {
 	if _, err := fmt.Sscanf(strings.TrimPrefix(id, "start:win:"), "%d", &n); err != nil || !strings.HasPrefix(id, "start:win:") {
 		return nil
 	}
-	i := len(jlx.wins) - 1 - n
-	if i < 0 || i >= len(jlx.wins) || (n == 3 && len(jlx.wins) > 4) {
+	here := jlxWinsHereTopFirst()
+	if n < 0 || n >= len(here) || (n == 3 && len(here) > 4) {
 		return nil
 	}
-	return jlx.wins[i]
+	return here[n]
 }
 
 // jlxStartRailRow draws one of the Start rail's text rows, with a frame
@@ -1575,7 +1635,7 @@ func jlxDrawTaskbarMenu(r *sdl.Renderer, config *Config, L jlxPalette) {
 	})
 	rowH := m.menuRowH
 	w := jlxS(292)
-	h := 2*m.pad + m.lineH[jlxRoleHeading] + m.gap + 6*rowH
+	h := 2*m.pad + m.lineH[jlxRoleHeading] + m.gap + 7*rowH
 	x := jlx.menuX - w/2
 	y := jlx.menuY - h - m.pad
 	inset := jlxTaskbarInset() + m.pad
@@ -1610,6 +1670,8 @@ func jlxDrawTaskbarMenu(r *sdl.Renderer, config *Config, L jlxPalette) {
 	}
 	jlxTaskbarMenuRow(r, config, L, "tbm:hide", hide, false, sdl.Rect{X: x + m.pad, Y: rowY, W: w - 2*m.pad, H: rowH})
 	rowY += rowH
+	jlxTaskbarMenuRow(r, config, L, "tbm:taskview", "Task view", false, sdl.Rect{X: x + m.pad, Y: rowY, W: w - 2*m.pad, H: rowH})
+	rowY += rowH
 	jlxTaskbarMenuRow(r, config, L, "tbm:settings", "Taskbar settings…", false, sdl.Rect{X: x + m.pad, Y: rowY, W: w - 2*m.pad, H: rowH})
 }
 
@@ -1641,6 +1703,9 @@ func jlxTaskbarMenuRow(r *sdl.Renderer, config *Config, L jlxPalette, id, label 
 			jlxSaveState()
 			jlx.taskbarMenu = false
 			PlayToggleSound()
+		case id == "tbm:taskview":
+			jlx.taskbarMenu = false
+			jlxTaskViewOpen()
 		case id == "tbm:settings":
 			jlx.taskbarMenu = false
 			jlxOpenSettings(c)
@@ -1967,8 +2032,21 @@ func jlxRender(r *sdl.Renderer, config *Config) {
 		if jlx.taskbarMenu {
 			jlxDrawTaskbarMenu(r, config, L)
 		}
+		if jlx.clockOpen {
+			jlxDrawClock(r, config, L)
+		}
 		if jlx.switcher.open {
 			jlxDrawSwitcher(r, config, L)
+		}
+		if jlx.taskView {
+			jlxDrawTaskView(r, config, L)
+		}
+		// Banners are above the Task view so a job that finishes while the
+		// overview is up is still seen; the center is above both, and its
+		// backdrop covers the shelf, so no sliver of shelf shows through.
+		jlxNotifyDrawBanners(r, config, L)
+		if jlx.notifyPanel {
+			jlxNotifyDrawPanel(r, config, L)
 		}
 		if jlx.menu.open {
 			jlxDrawMenu(r, config, L)
@@ -1986,10 +2064,13 @@ func jlxRender(r *sdl.Renderer, config *Config) {
 			jlxCenterText(r, config, "label", "Screen sharing is on", L.muted, screenWidth/2, screenHeight/2+jlxS(12))
 		}
 	}
-	jlxDrawNotice(r, config, L)
+	if !jlx.notifyPanel {
+		jlxDrawNotice(r, config, L)
+		// JukaHub's own toasts — the battery, a finished download, a keyboard
+		// plugged in — were drawn with its frame, which is under the desktop.
+		// They are drawn again here, where they can be read. The notification
+		// center is above them while it is open: a toast must not land on it.
+		renderToast(r, config)
+	}
 	jlxFocusRepair()
-	// JukaHub's own toasts — the battery, a finished download, a keyboard
-	// plugged in — were drawn with its frame, which is under the desktop.
-	// They are drawn again here, where they can be read.
-	renderToast(r, config)
 }

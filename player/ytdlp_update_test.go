@@ -307,16 +307,20 @@ func TestYtDlpNetworkBackClearsRetryPause(t *testing.T) {
 	}
 }
 
-// android_vr formats are refused by the CDN since 2026-08-17: the first
-// attempt must not ask for that client, and android must be asked first.
+// The picture and the sound come as two files on today's YouTube, so that pair
+// is the first attempt; android_vr is refused by the CDN and is never asked.
 func TestStreamAttemptsOrder(t *testing.T) {
 	attempts := streamAttempts(720, false)
-	if len(attempts) == 0 {
-		t.Fatal("no attempts")
+	if len(attempts) < 3 {
+		t.Fatalf("%d attempts, want the pair and the muxed ones", len(attempts))
 	}
 	first := strings.Join(attempts[0].args, " ")
-	if !strings.Contains(first, "player_client=android") || strings.Contains(first, "android_vr") {
-		t.Errorf("first attempt %q", first)
+	if !strings.Contains(first, "bv*[height<=720]+ba/b[height<=720]") {
+		t.Errorf("first attempt %q, want separate picture and sound", first)
+	}
+	// The muxed attempts stay behind it, android first without a runtime.
+	if second := strings.Join(attempts[1].args, " "); !strings.Contains(second, "player_client=android") {
+		t.Errorf("second attempt %q, want the android client", second)
 	}
 	// No attempt may ask for android_vr: yt-dlp would print its format 18
 	// without fetching it, and the refused URL then failed the probe.

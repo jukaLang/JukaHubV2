@@ -658,6 +658,13 @@ func androidRuntimeProblem(dir string) string {
 		return androidLoaderProblem(loader)
 	}
 	if regularFile(filepath.Join(dir, "launch.sh")) {
+		if runtime.GOOS == "windows" {
+			// The source tree's own launch.sh is next to JukaHub.exe in a
+			// development build: without this, that folder counted as an
+			// installed runtime and a launch ran a shell script that Windows
+			// has no sh for.
+			return "it has only a launch.sh, and Windows cannot run it"
+		}
 		return ""
 	}
 	return "it has no loader or launch.sh"
@@ -711,7 +718,7 @@ func findAndroidRuntime(lookPath func(string) (string, error)) (androidRuntimeFo
 			return found, nil
 		}
 	}
-	hint := " — it runs on the handheld (arm64 Linux)"
+	hint := " — Android apps run on the handheld (arm64 Linux); this machine reads APKs but cannot run them"
 	if androidRTSupported() {
 		hint = " — the APK Store's Runtime tab installs it"
 	}

@@ -449,6 +449,11 @@ type playbackSession struct {
 	source   string
 	pageURL  string
 	tempFile bool
+	// audioSource is where the sound decoder reads. It is the same file as
+	// source unless the stream resolved as separate picture and sound
+	// (streaming.go, streamAudioFor): then it is the audio-only URL and
+	// source is the video-only one.
+	audioSource string
 	// local is true when the page itself is a file on the card (a video opened
 	// from Files or the Downloads library) rather than a stream link. Leaving
 	// the player ends a local session; a stream floats into the mini window.
@@ -546,6 +551,16 @@ func beginPlaybackSessionAfter(after *playbackSession, source, pageURL string, t
 	}
 	playbackSeq++
 	s := &playbackSession{id: playbackSeq, source: source, pageURL: pageURL, tempFile: tempFile, local: local, speed: avSpeedFactor(speed)}
+	// YouTube's picture and sound are two files now (streaming.go). A restart
+	// of the same stream keeps the pair: a seek or a speed change must not
+	// lose the sound, and the resolution cache still has both URLs.
+	s.audioSource = streamAudioFor(source)
+	if s.audioSource == "" && after != nil && after.source == source && after.audioSource != "" {
+		s.audioSource = after.audioSource
+	}
+	if s.audioSource == "" {
+		s.audioSource = source
+	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	playbackCurrent = s
 	playbackMu.Unlock()
@@ -1434,6 +1449,11 @@ func startFFmpegAudio(sess *playbackSession, ffmpegPath, path string, startSec f
 // the end or a stop. It returns the end of ffmpeg's stderr and whether any
 // sound was queued.
 func runFFmpegAudio(sess *playbackSession, ffmpegPath, path string, startSec float64) (string, bool) {
+	// The sound of a stream resolved as separate picture and sound is its own
+	// URL; everything else reads the same file as the picture.
+	if sess.audioSource != "" {
+		path = sess.audioSource
+	}
 	rate := GetVideoAudioRate()
 	args := []string{"-hide_banner", "-nostdin", "-loglevel", "error"}
 	if startSec > 0 {

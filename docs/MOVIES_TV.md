@@ -152,13 +152,16 @@ or the Android Translation Layer on a Linux machine with Wayland or X11.
 YouTube's full format list comes from the JavaScript runtime yt-dlp runs. JukaHub
 installs the pinned QuickJS-NG next to its own yt-dlp: before the first YouTube
 play after an update (a one-time 2.5 MB download), when a yt-dlp check finds the
-player idle, and from **Patch → Install JavaScript runtime**. Without it the
-android client is tried first for its 360p muxed file — the default clients
-cannot offer the full list — and YouTube no longer serves a matching format
-there for every video. A card that sets file modes from its mount options (vfat)
+player idle, and from **Patch → Install JavaScript runtime**. A card that sets file modes from its mount options (vfat)
 runs the runtime like it runs yt-dlp; on another filesystem the install marks it
 executable. The Linux binary is static (musl), so it does not depend on the
 firmware's glibc.
+
+YouTube now serves the picture and the sound as **two files**, and most clients
+offer no file with both. A stream is therefore resolved as that pair: the
+player's picture decoder reads the video URL and its sound decoder the audio
+URL — the two decoders it already runs. Only when no pair is offered does it
+fall back to a muxed file, then to a download.
 
 ## Streaming from the Browser
 

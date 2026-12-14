@@ -244,6 +244,33 @@ they were, and Select still opens the menu. The choice is the
   empty element with no size of its own is still left alone: the old clearfix
   `<div style="clear:both"></div>` opens no line.
 
+  A positioned box that is *sized by its insets* and holds only paint — a hero's
+  scrim (`position:absolute; inset:0` with a colour or a gradient), a colour
+  wash over a photo, a border-only frame — takes its width and height from its
+  containing block, not from its own CSS. The layer engine measured that size, but its
+  own-paint pass (`webLayerOwnPaint`) asked the style for a width and a height,
+  found zeros, and returned: the overlay never painted, so a caption sat on an
+  undarkened picture. The resolved size is passed in for a box stretched
+  between opposite insets, and a background fill no longer answers
+  `webPaintHasBoxEdges`, which had hidden the same box's border. Measured on the
+  headless render (`player/webpage_layers_inset_test.go`): the red `inset:0`
+  overlay now fills its 300 px hero (pixels at its top, middle and foot), keeps
+  its blue 6 px border on all four edges, and stays inside a card 100 px from
+  the left instead of painting across the page. With the size change off the
+  tests find no overlay surface at all; with the edge change off the fill
+  paints and its border does not.
+
+  A `position:fixed; inset:0` overlay whose ancestor is a transformed, filtered
+  or contained box belongs to that box, not to the screen (CSS makes the
+  ancestor its containing block). It had the same empty surface, one branch
+  over, and the ancestor often holds no text, so no run measured a rectangle to
+  anchor it to. The layout now hands a containment ancestor's box to the fixed
+  layers nested in it, and the overlay fills that box. Measured by
+  `TestBrowserHeadlessContainedFixedInsetOverlayPaints`: with   the fallback off the overlay paints no surface and the test fails; with it on
+  the overlay sits below its ancestor's 120 px band, is as tall as that
+  ancestor, and the paragraph after the ancestor stays below it.
+
+
   `aspect-ratio` on a block now sizes its box and the flow under it. A box with
   the ratio and no height of its own is as tall as its width over the ratio —
   its declared `width` (capped by `max-width`), else its column, with the

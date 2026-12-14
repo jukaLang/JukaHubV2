@@ -1,4 +1,9 @@
 {
+ "Move to next workspace": "다음 작업 공간으로 이동",
+ "Moved to %s": "%s(으)로 이동했습니다",
+ "No windows here.": "여기에 창이 없습니다.",
+ "Task view": "작업 보기",
+ "Workspace %d": "작업 공간 %d",
  "language": "ko",
  "name": "한국어",
  "strings": {
@@ -292,6 +297,7 @@
   "Delete collection…": "컬렉션 삭제…",
   "Deleted %d, %d failed": "%d개 삭제, %d개 실패",
   "Deleted the download · freed %s": "다운로드 삭제 · %s 확보",
+  "Desktop": "데스크톱",
   "Desktop settings": "바탕 화면 설정",
   "Device": "기기",
   "Device and design": "기기와 디자인",
@@ -680,11 +686,13 @@
   "Never played": "플레이한 적 없음",
   "New collection": "새 컬렉션",
   "New collection…": "새 컬렉션…",
+  "New file": "새 파일",
   "New folder": "새 폴더",
   "New note": "새 메모",
   "New pairing code": "새 페어링 코드",
   "New password": "새 비밀번호",
   "New target": "새 대상",
+  "New terminal": "새 터미널",
   "New window": "새 창",
   "New windows": "새 창",
   "Newest": "최신순",
@@ -921,6 +929,7 @@
   "Reduced Motion": "동작 줄이기",
   "Refresh": "새로 고침",
   "Refresh online": "온라인 새로 고침",
+  "Refresh the list": "목록 새로 고침",
   "Registrar, dates and name servers": "등록 기관, 날짜, 네임 서버",
   "Remember last tab": "마지막 탭 기억",
   "Reminders": "알림 목록",
@@ -1194,6 +1203,7 @@
   "Title": "제목",
   "Toast duration": "알림 표시 시간",
   "Toasts show whenever they come": "알림을 항상 표시",
+  "Today": "오늘",
   "Toggle": "전환",
   "Toggle calendar": "캘린더 전환",
   "Too long: use %d words or fewer": "너무 깁니다: %d단어 이하로",
@@ -1382,6 +1392,12 @@
   "Errors": "오류",
   "SSH failed: %s": "SSH 실패: %s",
   "start SSH server on %s: %s": "%s에서 SSH 서버를 시작할 수 없습니다: %s",
-  "listen tcp %s: bind: address already in use": "TCP %s 수신: 바인딩: 주소가 이미 사용 중입니다"
+  "listen tcp %s: bind: address already in use": "TCP %s 수신: 바인딩: 주소가 이미 사용 중입니다",
+  "Do not disturb": "방해 금지",
+  "Dark theme": "어두운 테마",
+  "Show shelf": "바 표시",
+  "Read": "읽음",
+  "Session restored": "세션 복원됨",
+  "Finished": "완료"
  }
 }

@@ -53,8 +53,12 @@ func jlxTestDesktop(t *testing.T) {
 	jlxTestPanel(t, 1280, 720, 0, false, true)
 	oldUI, oldCursor := jlx, vcursor
 	jlx = jlxUI{active: true, screen: jlxScreenDesktop, state: jlxState{Taskbar: "bottom"}, paths: jlxPathsFor(t.TempDir())}
+	jlxNc.reset()
+	jlxNotifyLive.Store(true)
 	t.Cleanup(func() {
 		jlxWinCloseAll()
+		jlxNotifyLive.Store(false)
+		jlxNc.reset()
 		jlx, vcursor = oldUI, oldCursor
 	})
 }
@@ -126,9 +130,13 @@ func newJlxTestRig(t *testing.T, w, h int32, inch float64, handheld, sticks bool
 	if err := jlx.paths.ensure(); err != nil {
 		t.Fatal(err)
 	}
+	jlxNc.reset()
+	jlxNotifyLive.Store(true)
 	jlxPointerHide()
 	t.Cleanup(func() {
 		jlxWinCloseAll()
+		jlxNotifyLive.Store(false)
+		jlxNc.reset()
 		appConfig, jlx, vcursor = oldApp, oldUI, oldCursor
 	})
 	g := &jlxTestRig{t: t, r: surf.renderer, cfg: appConfig}
@@ -2813,6 +2821,27 @@ func jlxTestScreens(g *jlxTestRig, shot func(name string)) {
 	jlx.users[0].Theme = "highcontrast"
 	shot("desktop-highcontrast")
 	jlx.users[0].Theme = "dark"
+	// The tray clock's month card, on this month and the next one.
+	jlx.focusID = "tb:clock"
+	jlxClockOpen()
+	shot("clock")
+	jlxClockStep(1)
+	shot("clock-next-month")
+	jlxClockClose()
+	// The same card under a top shelf (it opens below it) and on a vertical
+	// shelf, where the clock has its own control.
+	for _, edge := range []string{"top", "left"} {
+		jlx.state.Taskbar = edge
+		jlx.focusID = "tb:clock"
+		jlxClockOpen()
+		shot("clock-shelf-" + edge)
+		jlxClockClose()
+	}
+	jlx.state.Taskbar = "bottom"
+	// The bare desktop's own menu.
+	jlxOpenDesktopMenu(screenWidth/2, screenHeight/2)
+	shot("desktop-menu")
+	jlx.menu.open = false
 	jlx.startOpen = true
 	jlx.focusID = "start:app:0"
 	shot("start")
@@ -2827,6 +2856,9 @@ func jlxTestScreens(g *jlxTestRig, shot func(name string)) {
 	}
 	jlxOpenFiles(cfg, home)
 	shot("files")
+	jlxWinMenu(jlxWinTop(), 40, 60)
+	shot("files-menu")
+	jlx.menu.open = false
 	jlxOpenTerminal(cfg, home)
 	term := jlxWinTop()
 	for i := 0; i < 40; i++ {
@@ -2912,6 +2944,32 @@ func jlxTestScreens(g *jlxTestRig, shot func(name string)) {
 	jlx.focusID = "confirm:run"
 	shot("confirm")
 	jlx.pendingApp = nil
+	// The Task view: four cards, with windows on three workspaces.
+	if len(jlx.wins) > 2 {
+		jlx.wins[0].workspace = 1
+		jlx.wins[1].workspace = 2
+		jlx.wins[2].workspace = 3
+	}
+	jlx.workspace = 0
+	jlxTaskViewOpen()
+	shot("taskview")
+	jlxTaskViewClose()
+	for _, w := range jlx.wins {
+		w.workspace = 0
+	}
+	jlx.workspace = 0
+	// The notification center, its rows and quick settings, and one banner.
+	jlxNc.reset()
+	jlxNotify("JukaLinux", "Update ready", "Version 2.0 is ready to install.", "juka", jlxUrgencyInfo)
+	jlxNotify("JukaHub", "Download finished", "A new update is ready to install.", "juka", jlxUrgencySuccess)
+	jlxNotify("JukaLinux", "Battery 14%. Plug in now.", "", "alert", jlxUrgencyWarning)
+	jlxNotifyPanelOpen()
+	shot("notifications")
+	jlxNotifyPanelClose()
+	jlxNc.reset()
+	jlxNotify("JukaLinux", "Update ready", "Version 2.0 is ready to install.", "juka", jlxUrgencyInfo)
+	shot("notification-banner")
+	jlxNc.reset()
 	jlxNotice("Battery 14%. What is open is saved as you go.", false)
 	shot("notice")
 	jlx.notice = ""
@@ -2985,6 +3043,28 @@ func TestJukaLinuxEveryScreenFitsEveryPanel(t *testing.T) {
 					for _, h := range jlx.hits {
 						if h.rect.X < 0 || h.rect.Y < 0 || h.rect.X+h.rect.W > screenWidth || h.rect.Y+h.rect.H > screenHeight {
 							t.Errorf("%s: %q is off the panel at %+v", name, h.id, h.rect)
+						}
+					}
+					// The clock card's controls belong inside its card, not only
+					// inside the panel: a footer that slipped out would still
+					// pass the panel check above.
+					if strings.HasPrefix(name, "clock") {
+						var card sdl.Rect
+						for _, h := range jlx.hits {
+							if h.id == "clock:card" {
+								card = h.rect
+							}
+						}
+						if card.W < 1 || card.H < 1 {
+							t.Errorf("%s: the clock card has no bounds", name)
+						}
+						for _, h := range jlx.hits {
+							if !strings.HasPrefix(h.id, "clock:") || h.id == "clock:bg" || h.id == "clock:card" {
+								continue
+							}
+							if h.rect.X < card.X || h.rect.Y < card.Y || h.rect.X+h.rect.W > card.X+card.W || h.rect.Y+h.rect.H > card.Y+card.H {
+								t.Errorf("%s: %q %+v is outside the clock card %+v", name, h.id, h.rect, card)
+							}
 						}
 					}
 					for i, a := range jlx.nav {

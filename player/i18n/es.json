@@ -1,4 +1,9 @@
 {
+ "Move to next workspace": "Mover al siguiente espacio de trabajo",
+ "Moved to %s": "Movida a %s",
+ "No windows here.": "No hay ventanas aquí.",
+ "Task view": "Vista de tareas",
+ "Workspace %d": "Espacio de trabajo %d",
  "language": "es",
  "name": "Español",
  "strings": {
@@ -10,13 +15,21 @@
   "%d driver(s) loaded": "%d controlador(es) cargado(s)",
   "%d file(s) replaced": "%d archivo(s) reemplazado(s)",
   "%d gems · %d crashes": "%d gemas · %d choques",
-  "%d headphones": {"one": "%d auricular", "many": "%d auriculares", "other": "%d auriculares"},
+  "%d headphones": {
+   "one": "%d auricular",
+   "many": "%d auriculares",
+   "other": "%d auriculares"
+  },
   "%d headphones (kept list; the update failed)": "%d auriculares (lista guardada; la actualización falló)",
   "%d layer(s)": "%d capa(s)",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s": "%d capa(s) · %d archivo(s) reemplazado(s) · %d controlador(es) cargado(s) · kernel %s",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s · %d part(s) skipped": "%d capa(s) · %d archivo(s) reemplazado(s) · %d controlador(es) cargado(s) · kernel %s · %d parte(s) omitida(s)",
   "%d layer(s) · %d file(s) replaced · %d driver(s) loaded · kernel %s · file layers off: %s": "%d capa(s) · %d archivo(s) reemplazado(s) · %d controlador(es) cargado(s) · kernel %s · capas de archivos desactivadas: %s",
-  "%d match": {"one": "%d coincidencia", "many": "%d coincidencias", "other": "%d coincidencias"},
+  "%d match": {
+   "one": "%d coincidencia",
+   "many": "%d coincidencias",
+   "other": "%d coincidencias"
+  },
   "%d more": "%d más",
   "%d more tries before a wait": "%d intentos más antes de una espera",
   "%d new notifications in the bell": "%d notificaciones nuevas en la campana",
@@ -550,6 +563,7 @@
   "Deleted the download · freed %s": "Descarga eliminada · %s liberados",
   "Deletes a downloaded font; the one in use goes back to Inter": "Borra una fuente descargada; si está en uso, se vuelve a Inter",
   "Design waiting for approval": "Diseño pendiente de aprobación",
+  "Desktop": "Escritorio",
   "Desktop settings": "Ajustes del escritorio",
   "Details": "Detalles",
   "Deuteranopia": "Deuteranopía",
@@ -1207,12 +1221,14 @@
   "Never played": "Nunca jugados",
   "New collection": "Nueva colección",
   "New collection…": "Nueva colección…",
+  "New file": "Nuevo archivo",
   "New folder": "Nueva carpeta",
   "New name": "Nombre nuevo",
   "New note": "Nota nueva",
   "New pairing code": "Nuevo código de vinculación",
   "New password": "Nueva contraseña",
   "New target": "Nuevo objetivo",
+  "New terminal": "Nueva terminal",
   "New window": "Ventana nueva",
   "New windows": "Ventanas nuevas",
   "Newest": "Más recientes",
@@ -1662,6 +1678,7 @@
   "Refresh": "Recargar",
   "Refresh Library": "Actualizar biblioteca",
   "Refresh online": "Actualizar en línea",
+  "Refresh the list": "Actualizar la lista",
   "Refreshing RetroAchievements…": "Actualizando RetroAchievements…",
   "Registrar, dates and name servers": "Registrador, fechas y servidores de nombres",
   "Remember last tab": "Recordar la última pestaña",
@@ -2227,6 +2244,7 @@
   "Title": "Título",
   "Toast duration": "Duración de los avisos",
   "Toasts show whenever they come": "Los avisos se muestran cuando llegan",
+  "Today": "Hoy",
   "Today's date, or the whole month": "La fecha de hoy o el mes completo",
   "Today's forecast and the days after": "La previsión de hoy y de los próximos días",
   "Toggle": "Alternar",
@@ -2567,6 +2585,12 @@
   "Errors": "Errores",
   "SSH failed: %s": "Error de SSH: %s",
   "start SSH server on %s: %s": "iniciar el servidor SSH en %s: %s",
-  "listen tcp %s: bind: address already in use": "escuchar TCP %s: enlazar: la dirección ya está en uso"
+  "listen tcp %s: bind: address already in use": "escuchar TCP %s: enlazar: la dirección ya está en uso",
+  "Do not disturb": "No molestar",
+  "Dark theme": "Tema oscuro",
+  "Show shelf": "Mostrar barra",
+  "Read": "Leído",
+  "Session restored": "Sesión restaurada",
+  "Finished": "Terminado"
  }
 }
