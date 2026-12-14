@@ -66,11 +66,43 @@ const (
 	devCheckTriggerEdge = 0.5 * 32767
 )
 
+// devCheckStickEdgeShare is devCheckStickEdge as a share of full travel, which
+// is the form the evidence line and the calibrated readings use.
+const devCheckStickEdgeShare = devCheckStickEdge / 32767
+
+// devCheckStickTravel reads one axis's travel away from where its calibration
+// says the stick rests. A stick resting off centre reports its raw values off
+// centre too, so the extremes are measured from the calibrated centre (0 for an
+// uncalibrated stick); otherwise a good push on one side counted and the same
+// push on the other did not. It reports whether the axis was seen at all.
+func devCheckStickTravel(config *Config, axis int) (lo, hi float64, seen bool) {
+	if axis < 0 || axis >= len(ctrldiag.axes) {
+		return 0, 0, false
+	}
+	a := ctrldiag.axes[axis]
+	if !a.Seen {
+		return 0, 0, false
+	}
+	centre := stickAxisCentre(config, axis)
+	return ctrldiagNorm(a.Min) - centre, ctrldiagNorm(a.Max) - centre, true
+}
+
+// devCheckTravelText prints one axis's measured travel, "+x.xx..+x.xx", or
+// "not moved" when the controller test saw no value for it.
+func devCheckTravelText(lo, hi float64, seen bool) string {
+	if !seen {
+		return "not moved"
+	}
+	return fmt.Sprintf("%+.2f..%+.2f", lo, hi)
+}
+
 // devCheckButtonsResult reads what the controller test (ctrldiag.go) saw:
 // the lines for the step, whether everything this model has was seen, and
 // whether anything was pressed or moved at all. trimui asks for L2 and R2,
-// sticks for both sticks. Main thread: the test's state is the main loop's.
-func devCheckButtonsResult(trimui, sticks bool) (lines []string, complete, touched bool) {
+// sticks for both sticks. config supplies the sticks' calibration, so a stick
+// resting off centre is judged from where it really rests. Main thread: the
+// test's state is the main loop's.
+func devCheckButtonsResult(config *Config, trimui, sticks bool) (lines []string, complete, touched bool) {
 	seen := 0
 	var missing []string
 	for _, b := range devCheckButtonsRequired {
@@ -89,10 +121,13 @@ func devCheckButtonsResult(trimui, sticks bool) (lines []string, complete, touch
 	complete = len(missing) == 0
 
 	// A stick reaches its edges when both of its axes travelled past
-	// devCheckStickEdge each way.
+	// devCheckStickEdge each way, measured from where its calibration says it
+	// rests. The evidence carries the measured travel, so a short stick says
+	// which axis and which direction it fell short in instead of only that it
+	// did.
 	edges := func(axis int) bool {
-		a := ctrldiag.axes[axis]
-		return a.Seen && float64(a.Min) <= -devCheckStickEdge && float64(a.Max) >= devCheckStickEdge
+		lo, hi, seen := devCheckStickTravel(config, axis)
+		return seen && lo <= -devCheckStickEdgeShare && hi >= devCheckStickEdgeShare
 	}
 	moved := func(axes ...int) bool {
 		for _, ax := range axes {
@@ -103,13 +138,16 @@ func devCheckButtonsResult(trimui, sticks bool) (lines []string, complete, touch
 		return false
 	}
 	stick := func(name string, ax, ay int) (bool, string) {
-		switch {
-		case edges(ax) && edges(ay):
+		if edges(ax) && edges(ay) {
 			return true, name + " reached its edges"
-		case moved(ax, ay):
-			return false, name + " did not reach every edge"
 		}
-		return false, name + " not moved"
+		if !moved(ax, ay) {
+			return false, name + " not moved"
+		}
+		lx, hx, sx := devCheckStickTravel(config, ax)
+		ly, hy, sy := devCheckStickTravel(config, ay)
+		return false, fmt.Sprintf("%s did not reach every edge (x %s, y %s; %.2f each way)",
+			name, devCheckTravelText(lx, hx, sx), devCheckTravelText(ly, hy, sy), devCheckStickEdgeShare)
 	}
 	leftOK, leftLine := stick("left stick", 0, 1)
 	rightOK, rightLine := stick("right stick", 2, 3)
@@ -120,7 +158,14 @@ func devCheckButtonsResult(trimui, sticks bool) (lines []string, complete, touch
 	case leftOK && rightOK:
 		lines = append(lines, "Both sticks reached their edges")
 	case sticks || moved(0, 1, 2, 3):
-		lines = append(lines, devCheckUpperFirst(leftLine)+", "+rightLine)
+		// The measured travel is in brackets, so a semicolon separates the
+		// two sticks when one carries numbers and a comma is enough when both
+		// are simple.
+		sep := ", "
+		if strings.Contains(leftLine, "(") || strings.Contains(rightLine, "(") {
+			sep = "; "
+		}
+		lines = append(lines, devCheckUpperFirst(leftLine)+sep+rightLine)
 	}
 	if sticks && !(leftOK && rightOK) {
 		complete = false

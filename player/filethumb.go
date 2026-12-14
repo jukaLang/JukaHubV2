@@ -209,6 +209,9 @@ func feThumbRecentlyFailed(cacheKey string) bool {
 // drops the request: the row asks again on the next frame, which is cheaper
 // than blocking the render thread behind a folder's worth of work.
 func feThumbnailRequest(cacheKey, path string) {
+	if cardWritersStopped() {
+		return // a nearly full card takes no new thumbnails (cardspace.go)
+	}
 	feThumbOnce.Do(startFeThumbWorkers)
 	if _, busy := feThumbInFlight.LoadOrStore(cacheKey, struct{}{}); busy {
 		return
@@ -276,6 +279,9 @@ func feThumbDiskGet(key string) []byte {
 }
 
 func feThumbDiskPut(key string, data []byte) {
+	if cardWritersStopped() {
+		return // the thumbnail is shown from memory; the disk copy waits
+	}
 	db, err := openSharedCache("jukahub.cache")
 	if err != nil {
 		return

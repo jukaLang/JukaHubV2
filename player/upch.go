@@ -1191,6 +1191,11 @@ func upchPrefetch(ctx context.Context, rel *githubRelease) error {
 	if rel == nil || strings.TrimSpace(rel.TagName) == "" {
 		return errors.New("missing release metadata")
 	}
+	// A nearly full card takes no prefetch: an update archive is the largest
+	// background write there is (cardspace.go). The next check tries again.
+	if cardWritersStopped() {
+		return errors.New("the card is nearly full — the update waits for space")
+	}
 	target, err := jukaHubUpdateTargetFor(DetectDevice(), runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		return err

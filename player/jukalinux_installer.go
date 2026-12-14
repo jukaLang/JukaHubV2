@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"unicode"
 	"strconv"
 	"time"
 
@@ -60,6 +61,15 @@ var jlxInstallerCatalog = []jlxInstallerItem{
 		resolveURL:   resolveNotepadPlusPlusInstallerURL,
 		installArgs:  func(path string) []string { return []string{"wine", path, "/S"} },
 		launchArgs:   []string{"wine", `C:\Program Files\Notepad++\notepad++.exe`},
+	},
+	{
+		name:         "OpenOffice",
+		description:  "Office suite (Apache OpenOffice, Windows program run with Wine)",
+		runner:       "wine",
+		downloadURL:  "https://sourceforge.net/projects/openofficeorg.mirror/files/latest/download",
+		downloadName: "openoffice-installer.exe",
+		installArgs:  func(path string) []string { return []string{"wine", path, "/S"} },
+		launchArgs:   []string{"wine", `C:\Program Files (x86)\OpenOffice 4\program\soffice.exe`},
 	},
 }
 
@@ -169,12 +179,97 @@ func jlxInstallFlatpakFile(path string) {
 		return
 	}
 	go func() {
+		// Remember which flatpak apps were installed before this bundle, so
+		// the one the bundle adds can be registered as a desktop app.
+		before := jlxFlatpakInstalledAppIDs()
 		cmd := jlxCommand("flatpak", "install", "-y", "--user", "--bundle", path)
 		if err := jlxRunInstallCommand(filepath.Base(path), cmd); err != nil {
 			return
 		}
+		for id := range jlxFlatpakInstalledAppIDs() {
+			if !before[id] {
+				jlxRegisterInstalledFlatpakApp(id, jlxFlatpakAppName(id))
+			}
+		}
 		jlxNotice(filepath.Base(path) + " is ready.", false)
 	}()
+}
+
+// jlxFlatpakInstalledAppIDs asks flatpak which applications are installed. It
+// returns an empty set when flatpak cannot answer, so a failed query never
+// blocks an otherwise successful install.
+func jlxFlatpakInstalledAppIDs() map[string]bool {
+	ids := map[string]bool{}
+	cmd := jlxCommand("flatpak", "list", "--app", "--columns=application")
+	out, err := cmd.Output()
+	if err != nil {
+		return ids
+	}
+	for _, line := range strings.Split(string(out), "
+") {
+		id := strings.TrimSpace(line)
+		if id == "" || strings.EqualFold(id, "application") {
+			continue
+		}
+		ids[id] = true
+	}
+	return ids
+}
+
+// jlxFlatpakAppName asks flatpak for an application's display name. It falls
+// back to the last part of the application ID when flatpak does not answer.
+func jlxFlatpakAppName(appID string) string {
+	cmd := jlxCommand("flatpak", "info", appID)
+	out, err := cmd.Output()
+	if err == nil {
+		for _, line := range strings.Split(string(out), "
+") {
+			key, value, ok := strings.Cut(line, ":")
+			if ok && strings.EqualFold(strings.TrimSpace(key), "name") {
+				if name := strings.TrimSpace(value); name != "" {
+					return name
+				}
+			}
+		}
+	}
+	parts := strings.Split(appID, ".")
+	if len(parts) > 0 {
+		name := parts[len(parts)-1]
+		if name != "" {
+			r := []rune(name)
+			r[0] = unicode.ToUpper(r[0])
+			return string(r)
+		}
+	}
+	return appID
+}
+
+// jlxRegisterInstalledFlatpakApp records one application installed from a
+// .flatpak file as a .jlx app, so it shows up in All apps and Start.
+func jlxRegisterInstalledFlatpakApp(appID, name string) {
+	if strings.TrimSpace(appID) == "" {
+		return
+	}
+	if strings.TrimSpace(name) == "" {
+		name = appID
+	}
+	p := jlx.paths
+	if p.Apps == "" {
+		return
+	}
+	for _, app := range jlxInstalledApps(p) {
+		if app.Exec == "flatpak" && len(app.Args) >= 2 && app.Args[0] == "run" && app.Args[1] == appID {
+			jlxRefreshApps(nil)
+			return
+		}
+	}
+	item := jlxInstallerItem{
+		name:        name,
+		description: "Installed from a flatpak file",
+		runner:      "flatpak",
+		launchArgs:  []string{"flatpak", "run", appID},
+	}
+	jlxRegisterInstalledApp(item)
 }
 
 func jlxRunWine(path string) {

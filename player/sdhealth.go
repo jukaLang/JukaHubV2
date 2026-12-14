@@ -282,6 +282,18 @@ func sdHealthCached() sdHealthReport {
 	return report
 }
 
+// sdHealthKnown returns the last report without measuring anything. A Home row
+// or the Problems panel must not write a probe file just by being built; only
+// an explicit check (sdHealthCached, sdGuardrailForce) does that.
+func sdHealthKnown() (sdHealthReport, bool) {
+	sdHealthCache.mu.Lock()
+	defer sdHealthCache.mu.Unlock()
+	if sdHealthCache.report == nil {
+		return sdHealthReport{}, false
+	}
+	return *sdHealthCache.report, true
+}
+
 // sdHealthLine is the compact Diagnostics form: no paths, no serial numbers.
 func sdHealthLine(r sdHealthReport) string {
 	parts := []string{}

@@ -70,9 +70,11 @@ func fetchThumbnailBytesCtx(ctx context.Context, url string) ([]byte, error) {
 		return nil, err
 	}
 
-	// Persist to both caches.
+	// Persist to both caches. The disk half is skipped on a nearly full card:
+	// the picture is still shown, and the next request fetches it again
+	// (cardspace.go).
 	thumbnailDataSet(url, data)
-	if db, err := openSharedCache("jukahub.cache"); err == nil {
+	if db, err := openSharedCache("jukahub.cache"); err == nil && !cardWritersStopped() {
 		_ = cacheSet(db, thumbnailDiskPrefix+url, data, thumbnailTTL)
 	}
 	return data, nil
@@ -212,7 +214,9 @@ func clearThumbnailDataKeys(keys map[string]struct{}) {
 // PrefetchThumbnail enqueues a URL for background download so the disk cache
 // warms up before the user scrolls to it. Non-blocking; drops when full.
 func PrefetchThumbnail(url string) {
-	if url == "" {
+	if url == "" || cardWritersStopped() {
+		// A nearly full card takes no background pictures; the render path
+		// still fetches one it needs (cardspace.go).
 		return
 	}
 	url = normalizeThumbnailURL(url)

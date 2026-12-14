@@ -29,6 +29,82 @@ func TestAiLiteWantedWithoutKeyIgnoresDeviceTools(t *testing.T) {
 	}
 }
 
+// A change sentence offline names the setting and the value without a model,
+// and the settings tool asks before it changes anything (aitools_settings.go).
+func TestAiLiteChangeArgsReadsTheValue(t *testing.T) {
+	switch q, v, ok := aiLiteChangeArgs("turn off wifi"); {
+	case !ok || v != "off" || !strings.Contains(q, "wifi"):
+		t.Fatalf("turn off wifi = %q %q %v", q, v, ok)
+	}
+	if q, v, ok := aiLiteChangeArgs("disable bluetooth"); !ok || v != "off" || !strings.Contains(q, "bluetooth") {
+		t.Fatalf("disable bluetooth = %q %q %v", q, v, ok)
+	}
+	if q, v, ok := aiLiteChangeArgs("enable dark mode"); !ok || v != "on" || !strings.Contains(q, "dark") {
+		t.Fatalf("enable dark mode = %q %q %v", q, v, ok)
+	}
+	for _, q := range []string{"is the volume on?", "what is the volume", "turn it up", "why is my game slow?"} {
+		if _, _, ok := aiLiteChangeArgs(q); ok {
+			t.Fatalf("%q was read as a change", q)
+		}
+	}
+	route := aiLiteRoute("turn off wifi")
+	found := false
+	for _, p := range route {
+		if p.name == "change_setting" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the change route is missing: %+v", route)
+	}
+}
+
+// Offline Juka can open a screen and start a game: the command is read on the
+// device, and the tool asks on the card before it runs (aitools_settings.go,
+// aitools_games.go).
+func TestOfflineOpenAndLaunchCommands(t *testing.T) {
+	for _, tc := range []struct {
+		q, open, launch string
+	}{
+		{"open wifi", "wifi", ""},
+		{"please open the Settings", "settings", ""},
+		{"go to files", "files", ""},
+		{"start Dino Game", "", "dino game"},
+		{"can you play Tetris", "", "tetris"},
+	} {
+		if got, ok := aiLiteOpenArgs(tc.q); got != tc.open || ok != (tc.open != "") {
+			t.Errorf("aiLiteOpenArgs(%q) = %q %v, want %q", tc.q, got, ok, tc.open)
+		}
+		if got, ok := aiLiteLaunchArgs(tc.q); got != tc.launch || ok != (tc.launch != "") {
+			t.Errorf("aiLiteLaunchArgs(%q) = %q %v, want %q", tc.q, got, ok, tc.launch)
+		}
+	}
+	routes := aiLiteRoute("open wifi")
+	if len(routes) == 0 || routes[0].name != "open_now" {
+		t.Fatalf("an open command did not route to open_now: %+v", routes)
+	}
+	routes = aiLiteRoute("start Dino Game")
+	if len(routes) == 0 || routes[0].name != "launch_game" {
+		t.Fatalf("a start command did not route to launch_game: %+v", routes)
+	}
+}
+
+// A question is not a command: asking about a screen must never open or start
+// anything.
+func TestOfflineQuestionsAreNotCommands(t *testing.T) {
+	for _, q := range []string{"how do I open wifi", "why won't my game start", "what can open this file", "where is my game"} {
+		if name, ok := aiLiteOpenArgs(q); ok {
+			t.Errorf("%q opened %q", q, name)
+		}
+		if title, ok := aiLiteLaunchArgs(q); ok {
+			t.Errorf("%q started %q", q, title)
+		}
+	}
+	if aiAllowed(aiDeny) || !aiAllowed(aiAllow) || !aiAllowed(aiAllowConversation) {
+		t.Fatal("the card's answers no longer gate a launch")
+	}
+}
+
 // A provider that says the model itself is gone is recognised, so the chat can
 // answer on the device instead of printing a dead end: Gemini 2.0 Flash was
 // shut down on 1 June 2026 and answered 404 for every question.

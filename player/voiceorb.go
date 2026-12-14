@@ -80,7 +80,17 @@ const (
 	orbOfferPhone                  // the Voice command page's phone QR code
 	orbOfferSearch                 // the Home search sheet with the words typed in
 	orbOfferFreeMemory             // close apps, then ask voiceOrb.words again (closeall.go)
+	orbOfferDoIt                   // run the change the offline answer proposed (orbAIPlan)
 )
+
+// orbAIPlan is a change an offline answer asked for: it runs only when the
+// user presses A on the answer, and only for the answer it came with
+// (voicesettings_ai.go voiceOrbSettingsReply).
+var orbAIPlan struct {
+	gen  int
+	desc string
+	run  func(*Config)
+}
 
 // orbSource is where a press of the voice button came from.
 type orbSource int
@@ -1570,6 +1580,16 @@ func voiceOrbRunOffer(config *Config) {
 	case orbOfferFreeMemory:
 		PlayActivateSound()
 		closeAllOrbRetry(words)
+	case orbOfferDoIt:
+		PlayActivateSound()
+		plan := orbAIPlan
+		orbAIPlan.gen, orbAIPlan.desc, orbAIPlan.run = 0, "", nil
+		if plan.run == nil {
+			return
+		}
+		plan.run(config)
+		ShowToast("Done: "+plan.desc, ToastKindInfo)
+		PlaySuccessSound()
 	}
 }
 
@@ -1683,11 +1703,17 @@ func voiceOrbAsk(question string, unmatchedAction bool) {
 	orbAIText.gen, orbAIText.text = gen, ""
 	orbAIText.mu.Unlock()
 	// The settings Juka may change, when the question asks for a change
-	// (voicesettings_ai.go). Groq only: the offline model never gets the list.
+	// (voicesettings_ai.go).
 	settings := ""
+	localActions := ""
 	if cloud {
 		settings = voiceSettingsAIPrompt(appConfig, question)
+	} else {
+		// The small model gets its own short catalogue; whatever it proposes
+		// waits for the user's A (voicesettings_ai.go).
+		localActions = voiceSettingsAILocalPrompt(appConfig, question)
 	}
+	orbAIPlan.gen, orbAIPlan.desc, orbAIPlan.run = 0, "", nil
 	system := jukaSystemPrompt() + " " + orbJukaVoicePrompt + settings
 	if unmatchedAction {
 		system += " " + orbJukaUnmatchedPrompt
@@ -1744,7 +1770,7 @@ func voiceOrbAsk(question string, unmatchedAction bool) {
 					voiceOrb.title = title
 				}
 			})
-			reply, err = offlineAIAnswer(ctx, shot.offlineQuestion(question), unmatchedAction, func(partial string) {
+			reply, err = offlineAIAnswerWithActions(ctx, shot.offlineQuestion(question), unmatchedAction, localActions, func(partial string) {
 				orbAIText.mu.Lock()
 				if orbAIText.gen == gen {
 					orbAIText.text = partial
@@ -1818,7 +1844,12 @@ func voiceOrbAnswered(gen int, question, reply string, err error, local, unmatch
 	if unmatchedAction {
 		sub = "Command wasn't run · " + sub
 	}
-	voiceOrbSay(reply, sub, tbxToneNeutral, orbOfferNone)
+	offer := orbOfferNone
+	if local && orbAIPlan.run != nil && orbAIPlan.gen == gen {
+		offer = orbOfferDoIt
+		sub = "Press " + orbKeyName("A") + " to do it · " + orbQuote(question)
+	}
+	voiceOrbSay(reply, sub, tbxToneNeutral, offer)
 	trophyEvent(tkAIAsk)
 	voiceOrb.hideAt = voiceOrb.phaseAt + orbReadMs(reply, false, true)
 	PlayNavSound()
@@ -2151,6 +2182,8 @@ func orbOfferLabel(o orbOffer) string {
 		return "Search for it"
 	case orbOfferFreeMemory:
 		return "Close apps and try again"
+	case orbOfferDoIt:
+		return "Do it"
 	}
 	return ""
 }

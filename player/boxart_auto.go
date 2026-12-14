@@ -710,6 +710,12 @@ func (s *boxArtScheduler) tick(now time.Time) {
 			logError("art", "automatic box art: %v", r)
 		}
 	}()
+	// A nearly full card stops the automatic pass too: the pictures it fetches
+	// are a background write, and there is no room for them (cardspace.go).
+	if cardWritersStopped() {
+		s.wait("the card is nearly full")
+		return
+	}
 	c := boxArtConditionsAt(now)
 	s.noteGame(&c, now)
 	if ok, why := boxArtMomentOK(c, true); !ok {

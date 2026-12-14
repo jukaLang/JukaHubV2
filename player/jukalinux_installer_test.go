@@ -22,6 +22,9 @@ func TestJukaLinuxInstallerCatalogHasCommonApps(t *testing.T) {
 	if !names["Notepad++"] {
 		t.Fatal("Notepad++ is missing from the installer catalog")
 	}
+	if !names["OpenOffice"] {
+		t.Fatal("OpenOffice is missing from the installer catalog")
+	}
 	found := false
 	for _, app := range jlxBuiltinApps(nil) {
 		if app.Internal == "installer" {
@@ -328,5 +331,165 @@ func TestJukaLinuxInstallerLibreOfficeMenuAndLaunch(t *testing.T) {
 	jlxRunPendingApp(nil)
 	if len(launched) < 3 || launched[0] != "flatpak" || launched[1] != "run" || launched[2] != "org.libreoffice.LibreOffice" {
 		t.Fatalf("LibreOffice launched the wrong target: %v", launched)
+	}
+}
+
+func TestJukaLinuxInstallerNotepadPlusPlusMissingWine(t *testing.T) {
+	tmp := t.TempDir()
+	p := jlxPathsFor(tmp)
+	jlx = jlxUI{}
+	jlx.paths = p
+	jlx.paths.Home = p.Home
+	jlx.notice = ""
+
+	origLookPath := jlxLookPath
+	origResolve := resolveNotepadPlusPlusInstallerURL
+	jlxLookPath = func(string) (string, error) { return "", os.ErrNotExist }
+	resolveNotepadPlusPlusInstallerURL = func() string { return "http://example.invalid/npp.exe" }
+	defer func() {
+		jlxLookPath = origLookPath
+		resolveNotepadPlusPlusInstallerURL = origResolve
+	}()
+
+	item := jlxInstallerItem{
+		name:         "Notepad++",
+		description:  "Text editor (Windows program run with Wine)",
+		runner:       "wine",
+		downloadName: "npp-installer.exe",
+		resolveURL:   resolveNotepadPlusPlusInstallerURL,
+		installArgs:  func(path string) []string { return []string{"wine", path, "/S"} },
+		launchArgs:   []string{"wine", `C:\Program Files\Notepad++\notepad++.exe`},
+	}
+	jlxInstallItem(item)
+	if jlx.notice != "wine is not installed on this system." {
+		t.Fatalf("missing Wine was not reported: %q", jlx.notice)
+	}
+}
+
+// jlxTestFakeFlatpak puts a fake "flatpak" executable on PATH. The fake prints
+// progress to stdout and stderr and succeeds or fails according to mode.
+func jlxTestFakeFlatpak(t *testing.T, mode string) {
+	t.Helper()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "flatpak"), []byte(`#!/bin/sh
+echo "flatpak stdout progress"
+echo "flatpak stderr progress" >&2
+if [ "$FAKE_FLATPAK_MODE" = "fail" ]; then
+	echo "flatpak error: bundle rejected" >&2
+	exit 1
+fi
+exit 0
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "flatpak.cmd"), []byte(`@echo off
+echo flatpak stdout progress
+echo flatpak stderr progress 1>&2
+if "%FAKE_FLATPAK_MODE%"=="fail" (
+	echo flatpak error: bundle rejected 1>&2
+	exit /b 1
+)
+exit /b 0
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAKE_FLATPAK_MODE", mode)
+}
+
+func TestJukaLinuxFlatpakFileInstallWithFakeExecutable(t *testing.T) {
+	tmp := t.TempDir()
+	path := filepath.Join(tmp, "example.flatpak")
+	if err := os.WriteFile(path, []byte("bundle"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	jlxTestFakeFlatpak(t, "success")
+	origLookPath := jlxLookPath
+	origCommand := jlxCommand
+	jlxLookPath = exec.LookPath
+	var got []string
+	jlxCommand = func(name string, args ...string) *exec.Cmd {
+		got = append([]string{name}, args...)
+		return exec.Command(name, args...)
+	}
+	defer func() {
+		jlxLookPath = origLookPath
+		jlxCommand = origCommand
+	}()
+
+	jlx.notice = ""
+	var notices []string
+	origHook := jlxNoticeHook
+	jlxNoticeHook = func(text string, bad bool) { notices = append(notices, text) }
+	defer func() { jlxNoticeHook = origHook }()
+
+	jlxInstallFlatpakFile(path)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && !strings.Contains(jlx.notice, "example.flatpak is ready.") {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !strings.Contains(jlx.notice, "example.flatpak is ready.") {
+		t.Fatalf("flatpak install did not finish: %q", jlx.notice)
+	}
+	joined := strings.Join(got, " ")
+	if !strings.Contains(joined, "flatpak") || !strings.Contains(joined, "install") || !strings.Contains(joined, "--user") || !strings.Contains(joined, "--bundle") || !strings.Contains(joined, path) {
+		t.Fatalf("flatpak command was wrong: %v", got)
+	}
+	foundStdout := false
+	foundStderr := false
+	for _, notice := range notices {
+		if strings.Contains(notice, "flatpak stdout progress") {
+			foundStdout = true
+		}
+		if strings.Contains(notice, "flatpak stderr progress") {
+			foundStderr = true
+		}
+	}
+	if !foundStdout || !foundStderr {
+		t.Fatalf("streamed flatpak progress was missing: stdout=%v stderr=%v notices=%v", foundStdout, foundStderr, notices)
+	}
+}
+
+func TestJukaLinuxFlatpakFileInstallFailureWithFakeExecutable(t *testing.T) {
+	tmp := t.TempDir()
+	path := filepath.Join(tmp, "broken.flatpak")
+	if err := os.WriteFile(path, []byte("bundle"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	jlxTestFakeFlatpak(t, "fail")
+	origLookPath := jlxLookPath
+	origCommand := jlxCommand
+	jlxLookPath = exec.LookPath
+	jlxCommand = func(name string, args ...string) *exec.Cmd {
+		return exec.Command(name, args...)
+	}
+	defer func() {
+		jlxLookPath = origLookPath
+		jlxCommand = origCommand
+	}()
+
+	jlx.notice = ""
+	var notices []string
+	origHook := jlxNoticeHook
+	jlxNoticeHook = func(text string, bad bool) { notices = append(notices, text) }
+	defer func() { jlxNoticeHook = origHook }()
+
+	jlxInstallFlatpakFile(path)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && !strings.Contains(jlx.notice, "Install failed") {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !strings.Contains(jlx.notice, "Install failed") {
+		t.Fatalf("flatpak failure was not reported: %q", jlx.notice)
+	}
+	if !strings.Contains(jlx.notice, "flatpak error: bundle rejected") {
+		t.Fatalf("flatpak error output was swallowed: %q notices=%v", jlx.notice, notices)
+	}
+	if strings.Contains(jlx.notice, "broken.flatpak is ready.") {
+		t.Fatalf("failed flatpak install was reported as ready: %q", jlx.notice)
 	}
 }

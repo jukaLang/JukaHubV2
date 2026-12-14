@@ -5385,10 +5385,54 @@ func padFaceButton(config *Config, button uint8) uint8 {
 	return button
 }
 
+// selectStartButton swaps SDL's BACK and START when swapped: some firmwares
+// report the physical Select button as START and the physical Start button as
+// BACK. It is its own inverse and leaves every other button alone.
+func selectStartButton(b uint8, swapped bool) uint8 {
+	if !swapped {
+		return b
+	}
+	switch b {
+	case sdl.CONTROLLER_BUTTON_BACK:
+		return sdl.CONTROLLER_BUTTON_START
+	case sdl.CONTROLLER_BUTTON_START:
+		return sdl.CONTROLLER_BUTTON_BACK
+	}
+	return b
+}
+
+// stockTrimuiSwapsSelectStart reports whether this system is one whose pad
+// reports Select and Start the other way round. The stock TrimUI firmware on
+// the Smart Pro does: a guided device check (JH-RNATE8) found the tester's
+// "sel and start are swapped", while the same model on CrossMix, whose own
+// input daemon names the pair, and JukaHub OS, which ships its own, do not.
+// Read once: the event loop asks on every press.
+var stockTrimuiSwapsSelectStart = sync.OnceValue(func() bool {
+	if !IsTrimuiDevice() || DetectDevice() != DeviceTrimuiSmartPro || jukaosNativeActive() {
+		return false
+	}
+	return jukaosFirmwareName() == "TrimUI"
+})
+
+// selectStartSwapped reports whether Select and Start must be exchanged for
+// this pad. "swapSelectStart" overrides the firmware default, so a user on a
+// build that already names the pair right (or one whose unit differs) can turn
+// it off, and an Accessibility "Select button: Swapped" remap on top of it
+// would swap them a second time and is not needed.
+func selectStartSwapped(config *Config) bool {
+	if config != nil {
+		if v, ok := customValue(config.Variables.Custom, "swapSelectStart"); ok {
+			return coerceBool(v)
+		}
+	}
+	return stockTrimuiSwapsSelectStart()
+}
+
 // applyButtonSwap normalizes face-button events against the "swapABButtons"
-// and "swapXYButtons" settings (padFaceButton) so every scene and overlay sees
-// one consistent mapping. All controller input flows through the PollEvent
-// loops, so swapping here covers the whole app.
+// and "swapXYButtons" settings (padFaceButton) and the firmware's Select/Start
+// pair (selectStartSwapped) so every scene and overlay sees one consistent
+// mapping. All controller input flows through the PollEvent loops, so swapping
+// here covers the whole app.
 //
 // It also folds the auxiliary buttons some handheld firmwares use for the B
 // face button (GUIDE / MISC1) into BACK, and logs each press while running on
@@ -5404,6 +5448,9 @@ func applyButtonSwap(config *Config, event sdl.Event) {
 	// into BACK (voiceorb.go reads it for this event).
 	padEventRaw = raw
 	handheld := P().IsHandheld()
+	// Select/Start first: the GUIDE fold below must still turn GUIDE into BACK
+	// rather than into START, and the physical Menu is not part of this pair.
+	ce.Button = selectStartButton(ce.Button, selectStartSwapped(config))
 	ce.Button = normalizeHandheldBackButton(ce.Button, handheld)
 	ce.Button = padFaceButton(config, ce.Button)
 	if ce.Type == sdl.CONTROLLERBUTTONDOWN && handheld && controllerInputLogs < controllerInputLogLimit {

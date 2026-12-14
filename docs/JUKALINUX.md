@@ -175,7 +175,7 @@ its label and a Brick's controls are the same physical size as a Smart Pro's.
 | **Calculator** | Four operations, percent, sign. Types from the keyboard too. |
 | **Tasks** | Every open window, every command running in a terminal and every program started from the desktop, each with a button to close or stop it. |
 | **Store** | Installs local `.jlx` apps (below). |
-| **App Installer** | Installs common software: LibreOffice through flatpak, Notepad++ through Wine. Opens `.flatpak`, `.exe` and `.msi` files. |
+| **App Installer** | Installs common software: LibreOffice through flatpak, Notepad++ and OpenOffice through Wine. Opens `.flatpak`, `.exe` and `.msi` files. |
 | **Settings** | Theme and Accent (JukaLinux only), how new windows open, shelf edge, boot, account, lock. **About** shows what the desktop cost the last time it was left alone for a minute. |
 | **Themes** | The look of the desktop, its shelf and every window. Seven palettes, each with a live miniature; **A** applies one at once. JukaLinux only: Evergreen is a fixed green skin. |
 | **Camera** | Lists camera devices. Live preview is not connected. |
@@ -465,9 +465,9 @@ a program:
 JukaLinux opens a `.flatpak` file by running `flatpak install` for it. A
 `.exe` or `.msi` file runs through Wine when Wine is on the device. The
 **App Installer** app lists common software and installs it the same way:
-LibreOffice through flatpak, Notepad++ by downloading its installer and
-running it with Wine, then launching it. Installs report their progress and
-result in the desktop notice.
+LibreOffice through flatpak, Notepad++ and OpenOffice by downloading their
+installers and running them with Wine, then launching them. Installs report
+their progress and result in the desktop notice.
 
 ## For developers
 

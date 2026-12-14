@@ -61,6 +61,15 @@ func aiGameTools() []aiTool {
 			Run:  aiRetroArchSet,
 		},
 		{
+			Name: "launch_game",
+			Desc: "Start a game from the library, after the user agrees. Give its title, or part of it (list_games finds titles).",
+			Params: aiObj(map[string]any{
+				"title": aiStrP("The game's title (or part of it)"),
+			}),
+			Risk: aiRiskChange,
+			Run:  aiLaunchGame,
+		},
+		{
 			Name:   "performance_get",
 			Desc:   "The performance settings now: power mode and its choices, automatic CPU speed, the CPU frequency set by hand and its choices, the CPU clock and temperature.",
 			Params: aiObj(nil),
@@ -77,6 +86,47 @@ func aiGameTools() []aiTool {
 			}),
 			Risk: aiRiskChange,
 			Run:  aiPerformanceSet,
+		},
+	}
+}
+
+// aiLaunchGame starts a game after the user allowed it. It uses the same path
+// the library does: chooseGameLauncher picks (or asks for) the emulator, then
+// launchLibraryGame starts it.
+func aiLaunchGame(ctx context.Context, a aiArgs) aiStep {
+	title := a.str("title")
+	if title == "" {
+		return aiFail("give the game's title (list_games finds it)")
+	}
+	game, ok := aiFindGame(title, "")
+	if !ok {
+		return aiFail("no game called %q in the library (list_games finds titles)", title)
+	}
+	if _, err := os.Stat(game.Path); err != nil {
+		return aiFail("%s is not on the card any more", game.Label())
+	}
+	if game.System == androidLibrarySystem {
+		return aiFail("%s is an Android game: start it from its game profile", game.Label())
+	}
+	game = libraryGame{Path: game.Path, System: game.System, Title: game.Label()}
+	return aiStep{
+		Confirm: "Start “" + game.Title + "”?",
+		Apply: func(ctx context.Context) string {
+			err := aiOnMain(ctx, func() {
+				chooseGameLauncher(game, func(launcher string) {
+					if strings.TrimSpace(launcher) == "" {
+						ShowToast("No emulator for "+game.System+" yet — add one on the Emulators screen", ToastKindWarning)
+						return
+					}
+					if err := launchLibraryGame(game, launcher); err != nil {
+						gameLaunchErrorToast(game.Title, err)
+					}
+				})
+			})
+			if err != nil {
+				return "Error: " + err.Error()
+			}
+			return "Started " + game.Title + "."
 		},
 	}
 }

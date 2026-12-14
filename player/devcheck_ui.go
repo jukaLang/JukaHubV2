@@ -700,7 +700,7 @@ func (devCheckScene) handleControllerTestButton(e *sdl.ControllerButtonEvent, co
 // close and the B exit use it, so the two cannot disagree.
 func devCheckRecordButtons(run *devCheckRun) (complete, touched bool) {
 	devCheckRememberButtons(run)
-	lines, complete, touched := devCheckButtonsResult(devCheck.facts.trimui, deviceHardwareCurrent().HasSticks)
+	lines, complete, touched := devCheckButtonsResult(appConfig, devCheck.facts.trimui, deviceHardwareCurrent().HasSticks)
 	if !touched {
 		return complete, touched
 	}

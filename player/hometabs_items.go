@@ -318,6 +318,9 @@ func homeTabsMainItems(c *Config) []homeTabItem {
 	// A card that is low follows the fixed five with the way out
 	// (cardspace.go); the five above keep their places.
 	add(homeTabsCardSpaceRow())
+	// Everything else JukaHub knows is wrong, in one row that opens the
+	// Problems panel (problems.go). It is here only while a problem lasts.
+	add(homeTabsProblemsRow())
 	// Pinned games stay on Main, just below the fixed five.
 	out = append(out, gamePinTabItems(c)...)
 	add(m.app(homeTileActionPrefix+"RetroAchievements", "", "RetroArch achievements", "trophy"))

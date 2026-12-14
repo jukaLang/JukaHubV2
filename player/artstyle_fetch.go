@@ -441,6 +441,12 @@ func artworkFetchWasStopped() bool {
 // ends the whole queue: the user asked for the fetching to stop.
 func artQueuePump() {
 	for {
+		if cardWritersStopped() {
+			// A nearly full card holds the queue: the jobs stay, and they start
+			// by themselves once there is room again (cardspace.go).
+			time.Sleep(artQueuePoll * 4)
+			continue
+		}
 		waited := false
 		for artworkFetchRunning() {
 			waited = true

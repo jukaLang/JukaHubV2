@@ -218,6 +218,11 @@ func aiConfirmAsk(ctx context.Context, text string, destructive bool) aiDecision
 	return d
 }
 
+// aiAllowed is an explicit yes on the card: Allow, or Allow for this
+// conversation. B and a card nobody answers are both a no, so nothing a tool
+// asked for runs without the user's word.
+func aiAllowed(d aiDecision) bool { return d == aiAllow || d == aiAllowConversation }
+
 // aiConfirmPending is the card on screen, if any. Any thread.
 func aiConfirmPending() (text string, destructive, ok bool) {
 	aiConfirm.mu.Lock()
@@ -582,6 +587,14 @@ func aiLiteRoute(question string) []struct {
 		}
 		return false
 	}
+	// "Open Wi-Fi", "start Dino Game": the two things JukaHub can actually
+	// start. Both tools ask on the card before they run (aitools_*).
+	if name, ok := aiLiteOpenArgs(question); ok {
+		add("open_now", aiArgs{"screen": name})
+	}
+	if title, ok := aiLiteLaunchArgs(question); ok {
+		add("launch_game", aiArgs{"title": title})
+	}
 	if has("duplicate", "copies", "twice") {
 		add("find_files", aiArgs{"duplicates": true})
 	}
@@ -604,6 +617,11 @@ func aiLiteRoute(question string) []struct {
 	if has(" log", "error", "warning", "what went wrong") {
 		add("read_logs", aiArgs{"source": "errors", "lines": float64(25)})
 	}
+	// A change sentence ("turn off Wi-Fi", "set the theme to ocean") is run
+	// through the settings tool, which asks before it changes anything.
+	if q, v, ok := aiLiteChangeArgs(question); ok {
+		add("change_setting", aiArgs{"query": q, "value": v})
+	}
 	if has("game", "rom") && len(out) == 0 {
 		add("list_games", aiArgs{})
 	}
@@ -617,6 +635,145 @@ func aiLiteRoute(question string) []struct {
 		out = out[:3]
 	}
 	return out
+}
+
+// aiLiteCommandWords folds a sentence to the words a command starts with,
+// dropping the polite part in front ("please", "can you"). Pure.
+func aiLiteCommandWords(question string) []string {
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(question)))
+	polite := map[string]bool{"please": true, "juka": true, "can": true, "could": true, "would": true, "you": true, "me": true}
+	for len(fields) > 0 && polite[fields[0]] {
+		fields = fields[1:]
+	}
+	return fields
+}
+
+// aiLiteQuestionStarts are the words that make a sentence a question, not a
+// command: "how do I open Wi-Fi" must not open it.
+var aiLiteQuestionStarts = map[string]bool{
+	"how": true, "what": true, "why": true, "where": true, "when": true, "who": true,
+	"which": true, "is": true, "are": true, "do": true, "does": true, "did": true,
+	"should": true, "explain": true,
+}
+
+// aiLiteTrimName drops the small words around a name ("the", "a", "screen").
+func aiLiteTrimName(words []string) string {
+	skip := map[string]bool{"the": true, "a": true, "an": true, "my": true, "screen": true, "page": true,
+		"please": true, "now": true, "for": true, "to": true}
+	kept := make([]string, 0, len(words))
+	for _, w := range words {
+		if skip[w] {
+			continue
+		}
+		kept = append(kept, w)
+	}
+	return strings.Join(kept, " ")
+}
+
+// aiLiteOpenArgs reads an open command offline: "open wifi", "go to settings",
+// "show me files". ok is false for a question and for a name that is missing.
+func aiLiteOpenArgs(question string) (name string, ok bool) {
+	fields := aiLiteCommandWords(question)
+	if len(fields) < 2 || aiLiteQuestionStarts[fields[0]] {
+		return "", false
+	}
+	switch fields[0] {
+	case "open", "show", "display", "close":
+		fields = fields[1:]
+	case "go":
+		if len(fields) < 3 || fields[1] != "to" {
+			return "", false
+		}
+		fields = fields[2:]
+	default:
+		return "", false
+	}
+	name = aiLiteTrimName(fields)
+	if name == "" {
+		return "", false
+	}
+	return name, true
+}
+
+// aiLiteLaunchArgs reads a start command offline: "start Dino Game", "play
+// Tetris". ok is false for a question, a missing name and the media verbs that
+// are not games.
+func aiLiteLaunchArgs(question string) (title string, ok bool) {
+	fields := aiLiteCommandWords(question)
+	if len(fields) < 2 || aiLiteQuestionStarts[fields[0]] {
+		return "", false
+	}
+	switch fields[0] {
+	case "start", "play", "launch", "run", "boot":
+		fields = fields[1:]
+	default:
+		return "", false
+	}
+	title = aiLiteTrimName(fields)
+	if title == "" {
+		return "", false
+	}
+	switch strings.ToLower(title) {
+	case "music", "the music", "radio", "video", "a video", "videos", "youtube":
+		return "", false
+	}
+	return title, true
+}
+
+// aiLiteChangeArgs reads a change sentence offline: the words that name the
+// setting and the value. ok is false for a question and for the steps ("turn
+// it up") that need the current value.
+func aiLiteChangeArgs(question string) (query, value string, ok bool) {
+	ask, parsed := voiceSettingParse(voiceNormalize(question))
+	if !parsed || ask.op.reads() {
+		return "", "", false
+	}
+	value = ask.value
+	switch ask.op {
+	case voiceSetOpOn:
+		value = "on"
+	case voiceSetOpOff:
+		value = "off"
+	case voiceSetOpValue:
+		// taken as said
+	default:
+		return "", "", false
+	}
+	if strings.TrimSpace(ask.name) == "" || strings.TrimSpace(value) == "" {
+		return "", "", false
+	}
+	return ask.name, value, true
+}
+
+// aiOfflineModelAnswer asks the installed model with the settings it may offer
+// to change, and runs a change only after the user allows it on the card. The
+// device model is never trusted: every marker is checked against the settings
+// catalogue first (voicesettings_ai.go voiceSettingsAIPlan).
+func aiOfflineModelAnswer(ctx context.Context, question string) string {
+	actions := ""
+	if err := aiOnMain(ctx, func() { actions = voiceSettingsAILocalPrompt(appConfig, question) }); err != nil {
+		return ""
+	}
+	reply, err := offlineAIAnswerWithActions(ctx, question, false, actions, nil)
+	if err != nil || strings.TrimSpace(reply) == "" {
+		return ""
+	}
+	var clean, desc string
+	var plan func(*Config)
+	if err := aiOnMain(ctx, func() { clean, desc, plan = voiceSettingsAIPlan(appConfig, reply) }); err != nil {
+		return ""
+	}
+	if plan == nil {
+		return clean
+	}
+	if !aiAllowed(aiConfirmAsk(ctx, "Change "+desc+"?", false)) {
+		return clean + "\n\nNot changed: you did not allow it."
+	}
+	done := "Changed: " + desc + "."
+	if err := aiOnMain(ctx, func() { plan(appConfig) }); err != nil {
+		return clean + "\n\n" + done
+	}
+	return clean + "\n\n" + done
 }
 
 // aiLiteSettingWords keeps the words of a question that may name a setting.
@@ -644,14 +801,31 @@ func aiLiteAnswer(ctx context.Context, run *aiRun, question string, perTool int)
 	var b strings.Builder
 	for _, p := range picks {
 		tool, ok := aiToolByName(p.name)
-		if !ok || tool.Risk != aiRiskRead {
-			continue // lite mode only looks
+		if !ok {
+			continue
+		}
+		// A change waits for the user's OK on the same card the online agent
+		// uses; a spoken answer (run.voice) still only looks, because the
+		// card is in Chat and the user is not there.
+		if tool.Risk != aiRiskRead && (run.voice || !aiChangesOn()) {
+			continue
 		}
 		tctx, cancel := context.WithTimeout(ctx, aiToolTimeout)
 		step := tool.Run(context.WithValue(tctx, aiRunKey{}, run), p.args)
 		cancel()
 		if step.Status != "" {
 			run.note(step.Status)
+		}
+		if step.Confirm != "" && step.Apply != nil {
+			if !aiAllowed(aiConfirmAsk(ctx, step.Confirm, step.Destructive)) {
+				b.WriteString("Not changed: you did not allow it.\n\n")
+				run.note("A change waited for your OK")
+				continue
+			}
+			out := aiFinish(step.Apply(ctx))
+			run.note(aiFirstLine(step.Confirm, "Changed it"))
+			b.WriteString(strings.TrimSpace(step.Confirm) + "\n" + out + "\n\n")
+			continue
 		}
 		res := aiFinish(step.Result)
 		if len(res) > perTool {
@@ -727,9 +901,7 @@ func aiLiteRunChat(prompt ChatMessage) {
 		body = ""
 		if offlineAIReady() {
 			run.note("Thinking offline")
-			if reply, err := offlineAIAnswer(ctx, question, false, nil); err == nil {
-				body = reply
-			}
+			body = aiOfflineModelAnswer(ctx, question)
 		}
 		if body == "" {
 			body = aiOfflineNothingText()
@@ -776,7 +948,7 @@ func aiOfflineChatReply(promptID, question string) (string, bool) {
 		return body, true
 	}
 	if offlineAIReady() {
-		if reply, err := offlineAIAnswer(ctx, question, false, nil); err == nil && strings.TrimSpace(reply) != "" {
+		if reply := aiOfflineModelAnswer(ctx, question); strings.TrimSpace(reply) != "" {
 			return reply, true
 		}
 	}

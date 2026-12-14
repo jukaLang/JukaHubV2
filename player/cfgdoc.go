@@ -443,7 +443,7 @@ func cfgdocIsSecret(key string, value interface{}) bool {
 func cfgdocSectionOf(key string) string {
 	k := strings.ToLower(key)
 	switch {
-	case k == "swapabbuttons", k == "swapxybuttons", k == strings.ToLower(xpackInputKey), strings.HasPrefix(k, "inmap"),
+	case k == "swapabbuttons", k == "swapxybuttons", k == "swapselectstart", k == strings.ToLower(xpackInputKey), strings.HasPrefix(k, "inmap"),
 		strings.Contains(k, "keymap"), strings.Contains(k, "remap"), strings.Contains(k, "inputprofile"),
 		strings.Contains(k, "controller"), strings.Contains(k, "gamepad"),
 		k == a11yKeySwapAB, k == a11yKeySwapXY, k == a11yKeyOneHanded, k == a11yKeyChordBtn,
@@ -1096,7 +1096,7 @@ type cfgdocImportPlan struct {
 // cfgdocDeviceSpecific are settings that belong to one kind of device: fine to
 // import from the same platform, off by default from another.
 var cfgdocDeviceSpecific = map[string]bool{
-	"fullscreen": true, "swapABButtons": true, "swapXYButtons": true, "tools_path": true,
+	"fullscreen": true, "swapABButtons": true, "swapXYButtons": true, "swapSelectStart": true, "tools_path": true,
 	"fileExplorerRoot": true, "powerMode": true, "lowPower": true, "reducedMotion": true,
 	"ledSync": true,
 }

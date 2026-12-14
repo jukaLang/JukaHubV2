@@ -3,12 +3,13 @@ package main
 // exit_chord.go adds the handheld's system quit chord: Select + Start held
 // together.
 //
-// On the TrimUI every other launcher quits an app with that pair, and the
-// stock firmware maps the physical Select button to SDL's CONTROLLER_BUTTON_BACK
-// and Start to CONTROLLER_BUTTON_START. JukaHub checked those buttons only as
-// separate actions (leave the scene, open the app menu), so there was no way
-// to leave the app from the pad at all — the Exit button on Home was the only
-// route, and it needs the mouse on a smaller screen.
+// On the TrimUI every other launcher quits an app with that pair. JukaHub
+// checked those buttons only as separate actions (leave the scene, open the app
+// menu), so there was no way to leave the app from the pad at all — the Exit
+// button on Home was the only route, and it needs the mouse on a smaller
+// screen. The pair arrives as BACK and START after applyButtonSwap has put the
+// stock Smart Pro's swapped Select/Start back the right way round; the chord
+// itself is symmetric, so it works either way.
 //
 // The chord is edge-based: it fires when the second of the two buttons goes
 // down while the first is still held, and the two presses have to land within

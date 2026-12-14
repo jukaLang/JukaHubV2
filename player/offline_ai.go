@@ -156,8 +156,15 @@ const offlineAIContext = "You are Juka, the assistant built into JukaHub on a Tr
 	"Answer about JukaHub, this handheld and its games; answer anything else only briefly."
 
 func offlineAIPrompt(question string, unmatchedAction bool) string {
+	return offlineAIPromptWithActions(question, unmatchedAction, "")
+}
+
+// offlineAIPromptWithActions is offlineAIPrompt with the settings the small
+// model may offer to change (voiceSettingsAILocalPrompt); JukaHub asks the user
+// before it runs one, so the model only proposes.
+func offlineAIPromptWithActions(question string, unmatchedAction bool, actions string) string {
 	system := offlineAIContext + " Answer in one short factual sentence, in plain words. " +
-		"Say if you are unsure. You cannot change settings or start anything yourself."
+		"Say if you are unsure. You may offer to change a setting; the user confirms first." + actions
 	if unmatchedAction {
 		system = offlineAIContext + " You were unable to perform the user's request. " +
 			"Reply in one short sentence: name the failed action and give one manual step. " +
@@ -301,6 +308,12 @@ func offlineAIEndsInSpace(raw []byte) bool {
 
 func offlineAIAnswer(ctx context.Context, question string, unmatchedAction bool, onPartial func(string)) (string, error) {
 	return offlineAIAnswerPrompt(ctx, offlineAIPrompt(question, unmatchedAction), onPartial)
+}
+
+// offlineAIAnswerWithActions is offlineAIAnswer with the settings the model may
+// propose changing; whatever it proposes still waits for the user.
+func offlineAIAnswerWithActions(ctx context.Context, question string, unmatchedAction bool, actions string, onPartial func(string)) (string, error) {
+	return offlineAIAnswerPrompt(ctx, offlineAIPromptWithActions(question, unmatchedAction, actions), onPartial)
 }
 
 func offlineAIGameAnswer(ctx context.Context, game, platform, question string, onPartial func(string)) (string, error) {

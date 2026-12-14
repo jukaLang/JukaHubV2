@@ -233,6 +233,57 @@ func TestApplyButtonSwapFlipsXYOnHandheld(t *testing.T) {
 	}
 }
 
+// The stock Smart Pro firmware reports the physical Select button as START and
+// Start as BACK. The correction is a setting first (so a unit or build that
+// differs can turn it off) and the firmware default second, and it must not
+// touch GUIDE: the fold after it turns GUIDE into BACK, and a physical Menu is
+// neither of the pair.
+func TestSelectStartSwap(t *testing.T) {
+	for b := uint8(0); b < uint8(sdl.CONTROLLER_BUTTON_MAX); b++ {
+		if got := selectStartButton(selectStartButton(b, true), true); got != b {
+			t.Errorf("selectStartButton twice on %d = %d, want %d", b, got, b)
+		}
+	}
+	if got := selectStartButton(sdl.CONTROLLER_BUTTON_BACK, true); got != sdl.CONTROLLER_BUTTON_START {
+		t.Fatalf("BACK with the swap = %d, want START", got)
+	}
+	if got := selectStartButton(sdl.CONTROLLER_BUTTON_START, true); got != sdl.CONTROLLER_BUTTON_BACK {
+		t.Fatalf("START with the swap = %d, want BACK", got)
+	}
+	if got := selectStartButton(sdl.CONTROLLER_BUTTON_GUIDE, true); got != sdl.CONTROLLER_BUTTON_GUIDE {
+		t.Fatalf("GUIDE must not join the pair, got %d", got)
+	}
+	if got := selectStartButton(sdl.CONTROLLER_BUTTON_BACK, false); got != sdl.CONTROLLER_BUTTON_BACK {
+		t.Fatalf("the swap off must leave BACK alone, got %d", got)
+	}
+
+	// Pin the platform: the A/B and X/Y defaults follow it, and the pair must
+	// still flip on a desktop when the setting asks.
+	prev := platform
+	defer func() { platform = prev }()
+	platform = &windowsPlatform{}
+
+	press := func(config *Config, button uint8) uint8 {
+		e := &sdl.ControllerButtonEvent{Type: sdl.CONTROLLERBUTTONDOWN, Button: button}
+		applyButtonSwap(config, e)
+		return e.Button
+	}
+	on := &Config{Variables: Variables{Custom: map[string]interface{}{"swapSelectStart": true}}}
+	if got := press(on, sdl.CONTROLLER_BUTTON_BACK); got != sdl.CONTROLLER_BUTTON_START {
+		t.Fatalf("swapSelectStart=true: BACK = %d, want START", got)
+	}
+	if got := press(on, sdl.CONTROLLER_BUTTON_START); got != sdl.CONTROLLER_BUTTON_BACK {
+		t.Fatalf("swapSelectStart=true: START = %d, want BACK", got)
+	}
+	if got := press(on, sdl.CONTROLLER_BUTTON_A); got != sdl.CONTROLLER_BUTTON_A {
+		t.Fatalf("swapSelectStart must leave A alone, got %d", got)
+	}
+	off := &Config{Variables: Variables{Custom: map[string]interface{}{"swapSelectStart": false}}}
+	if got := press(off, sdl.CONTROLLER_BUTTON_BACK); got != sdl.CONTROLLER_BUTTON_BACK {
+		t.Fatalf("swapSelectStart=false: BACK = %d, want BACK", got)
+	}
+}
+
 // padFaceButton is its own inverse. That is what lets the phone remote and the
 // control profiles pre-flip a press with the same call the main loop uses to
 // flip it back, and lets a pad poll turn a logical button into the raw one.

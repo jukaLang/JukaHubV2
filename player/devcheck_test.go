@@ -44,6 +44,61 @@ func TestDevCheckScreenResult(t *testing.T) {
 	}
 }
 
+// A stick that moved but stopped short says how far it got on each axis, so the
+// report explains the failure instead of only naming it.
+func TestDevCheckButtonsResultPrintsTheStickTravel(t *testing.T) {
+	old := ctrldiag
+	defer func() { ctrldiag = old }()
+	ctrldiag.buttons = map[uint8]*diagButtonState{}
+	for _, b := range devCheckButtonsRequired {
+		ctrldiag.buttons[b] = &diagButtonState{Presses: 1}
+	}
+	ctrldiag.axes = [diagAxisCount]diagAxisState{}
+	ctrldiag.axes[0] = diagAxisState{Seen: true, Min: -32000, Max: 32000}
+	ctrldiag.axes[1] = diagAxisState{Seen: true, Min: -19660, Max: 19660} // ±0.60: short
+	ctrldiag.axes[2] = diagAxisState{Seen: true, Min: -32000, Max: 32000}
+	ctrldiag.axes[3] = diagAxisState{Seen: true, Min: -32000, Max: 32000}
+	ctrldiag.axes[4] = diagAxisState{Seen: true, Min: 0, Max: 32000}
+	ctrldiag.axes[5] = diagAxisState{Seen: true, Min: 0, Max: 32000}
+
+	lines, complete, touched := devCheckButtonsResult(nil, true, true)
+	joined := strings.Join(lines, " ")
+	if !touched {
+		t.Fatal("the presses and sticks did not count as touched")
+	}
+	if complete {
+		t.Fatal("a short stick must not complete the step")
+	}
+	if !strings.Contains(joined, "Left stick did not reach every edge (x -0.98..+0.98, y -0.60..+0.60; 0.70 each way)") {
+		t.Fatalf("the short stick's travel is not in the evidence: %q", joined)
+	}
+	if !strings.Contains(joined, "right stick reached its edges") {
+		t.Fatalf("the good stick is not reported as reached: %q", joined)
+	}
+}
+
+// The travel is measured from where the calibration says the stick rests: a
+// stick that sits at +0.30 and pushes 0.60 to the left has reached 0.90 that
+// way, not 0.60.
+func TestDevCheckStickTravelUsesTheCalibratedCentre(t *testing.T) {
+	old := ctrldiag
+	defer func() { ctrldiag = old }()
+	ctrldiag.axes[0] = diagAxisState{Seen: true, Min: -19660, Max: 30000}
+	cfg := &Config{Variables: Variables{Custom: map[string]interface{}{
+		"stickCalLeft": "0.150,0.300,0.200,1.000",
+	}}}
+	lo, hi, seen := devCheckStickTravel(cfg, 0)
+	if !seen {
+		t.Fatal("a seen axis reported as unseen")
+	}
+	if lo > -0.89 || lo < -0.91 {
+		t.Fatalf("low travel = %+.3f, want about -0.90", lo)
+	}
+	if hi < 0.60 || hi > 0.63 {
+		t.Fatalf("high travel = %+.3f, want about +0.62", hi)
+	}
+}
+
 func TestDevCheckTimeoutIsAFail(t *testing.T) {
 	run := devCheckRun{ID: 2, Step: devCheckStepIndex(dcStepSpeaker), StepStarted: time.Now().Add(-2 * time.Minute), Steps: map[string]devCheckResult{}}
 	run.Steps[dcStepSpeaker] = devCheckResult{}

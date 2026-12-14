@@ -38,9 +38,25 @@ func TestCardSpaceWarnsOnceOnACrossing(t *testing.T) {
 
 func TestCardSpaceNoticeNamesSpaceAndTheWayOut(t *testing.T) {
 	got := cardSpaceNotice(96 << 20)
-	for _, want := range []string{"96.0 MB", "downloads paused", "Files"} {
+	for _, want := range []string{"96.0 MB", "downloads paused", "box art", "thumbnails", "update prefetch", "Files"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("notice %q lacks %q", got, want)
 		}
+	}
+}
+
+// The guard stops the background writers with the download queue, and lets
+// them run again only after the card has room (cardspace.go).
+func TestCardSpaceStopsAndResumesTheBackgroundWriters(t *testing.T) {
+	cardSpaceWritersStopped.Store(false)
+	t.Cleanup(func() { cardSpaceWritersStopped.Store(false) })
+	if cardSpaceWritersSwitch(true, false) != true || !cardWritersStopped() {
+		t.Fatal("a low card did not stop the background writers")
+	}
+	if cardSpaceWritersSwitch(false, false) != true || !cardWritersStopped() {
+		t.Fatal("a repeated warning resumed the writers")
+	}
+	if cardSpaceWritersSwitch(false, true) != false || cardWritersStopped() {
+		t.Fatal("room on the card did not resume the background writers")
 	}
 }

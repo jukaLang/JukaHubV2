@@ -1611,6 +1611,10 @@ func hwpCardSpaceStat() hwpStat {
 	value, unit := hwpSplitSize(formatBytes(uint64(free)))
 	s.nums[0], s.units[0], s.n = value, unit, 1
 	s.caption = "free — empty the trash"
+	if cardWritersStopped() {
+		// The warning said it once; the tile keeps saying it (cardspace.go).
+		s.caption = "free — background work paused"
+	}
 	return s
 }
 

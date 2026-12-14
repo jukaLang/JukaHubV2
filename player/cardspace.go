@@ -11,9 +11,11 @@ package main
 // cardSpaceTick runs once a second from widgetsTick (the same place as the SD
 // health guardrail). A reading is taken at most every 30 seconds, off the main
 // thread, because a stalled card must not stall a frame. Below the floor the
-// download queue is paused — the one big writer JukaHub can stop by itself —
-// and a warning names the free space and what to do. It warns once per
-// crossing, and arms again only after the card has real room back.
+// download queue is paused and the background writers JukaHub owns are stopped
+// too — automatic box art, the thumbnail caches and the update prefetch, each
+// of which checks cardWritersStopped — and a warning names the free space,
+// what stopped and what to do. It warns once per crossing, and arms again only
+// after the card has real room back; the writers then resume by themselves.
 //
 // A stalled main loop is stallwatch.go's job, not this file's: it stamps every
 // pass through the loop, the parked game loop included.
@@ -51,9 +53,34 @@ var cardSpace struct {
 // been told about this crossing.
 var cardSpaceWarned atomic.Bool
 
+// cardSpaceWritersStopped is true while the card is under the floor: every
+// background writer asks cardWritersStopped before it writes. It is cleared
+// when the card has room again, and the writers resume on their own.
+var cardSpaceWritersStopped atomic.Bool
+
+// cardWritersStopped reports whether a background writer must not write now.
+// Cheap and safe from any goroutine.
+func cardWritersStopped() bool { return cardSpaceWritersStopped.Load() }
+
+// cardSpaceWritersSwitch applies the guard's decision to those writers and
+// says in the log that they stopped or started again. Returns the new state.
+func cardSpaceWritersSwitch(warn, clear bool) bool {
+	if warn && !cardSpaceWritersStopped.Swap(true) {
+		logInfo("card", "card space low: box art, thumbnails and update prefetch stopped")
+	}
+	if clear && cardSpaceWritersStopped.Swap(false) {
+		logInfo("card", "card space is back: box art, thumbnails and update prefetch resume")
+	}
+	return cardSpaceWritersStopped.Load()
+}
+
 // cardSpaceHomeWasLow is the last Home tile state, so a change can rebuild the
 // Tabs Home's page.
 var cardSpaceHomeWasLow atomic.Bool
+
+// cardSpaceWritersShown is the writers' state the Tabs Home was last built
+// with: the pause it shows must follow the guard, not only the free space.
+var cardSpaceWritersShown atomic.Bool
 
 // cardSpaceAction is the rule cardSpaceTick applies, kept pure for the test:
 // warn once on a crossing, and arm again only once the card has room back.
@@ -74,7 +101,8 @@ func cardSpaceAction(free int64, known, warned bool) (warn, clear bool) {
 // the user can do about it.
 func cardSpaceNotice(free int64) string {
 	return "The card has only " + formatBytes(uint64(free)) +
-		" free — downloads paused. Free space in Files, then start them again."
+		" free — downloads paused, box art, thumbnails and update prefetch stopped. " +
+		"Free space in Files, then start the downloads again."
 }
 
 // cardSpaceSample asks for a fresh reading when the last one is old. The read
@@ -117,6 +145,12 @@ func cardSpaceTick() {
 		homeTabsTouch()
 	}
 	warn, clear := cardSpaceAction(free, known, cardSpaceWarned.Load())
+	cardSpaceWritersSwitch(warn, clear)
+	// The pause is shown on Home (the card space row and tile) and in Problems:
+	// a crossing rebuilds the page, so it does not wait for another change.
+	if stopped := cardWritersStopped(); cardSpaceWritersShown.Swap(stopped) != stopped {
+		homeTabsTouch()
+	}
 	if clear {
 		cardSpaceWarned.Store(false)
 	}
@@ -132,7 +166,7 @@ func cardSpaceTick() {
 	if !downloadsPaused() {
 		downloadSetPaused(true)
 	}
-	logInfo("card", "card space: %s free; the download queue is paused", formatBytes(uint64(free)))
+	logInfo("card", "card space: %s free; the download queue is paused and the background writers are stopped", formatBytes(uint64(free)))
 	showToast(cardSpaceNotice(free), ToastWarn())
 }
 
@@ -195,10 +229,21 @@ func homeTabsCardSpaceRow() (homeTabItem, bool) {
 	}
 	return homeTabItem{
 		Key: "x:cardspace", Title: "Card space",
-		Sub:      formatBytes(uint64(free)) + " free · empty the trash",
+		Sub:      cardSpaceRowSub(free, cardWritersStopped()),
 		Glyph:    "disk",
 		Activate: func(c *Config) { cardSpaceAskEmptyTrash(c) },
 	}, true
+}
+
+// cardSpaceRowSub is the row's subtitle: the free space, and — while the guard
+// has stopped them — that the background writers are paused, so the pause stays
+// visible after the one-time warning.
+func cardSpaceRowSub(free int64, writersStopped bool) string {
+	sub := formatBytes(uint64(free)) + " free"
+	if writersStopped {
+		sub += " · background work paused"
+	}
+	return sub + " · empty the trash"
 }
 
 // cardSpaceTrashUse counts the trash's items and the bytes inside them. The

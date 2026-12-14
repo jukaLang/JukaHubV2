@@ -42,6 +42,27 @@ func aiSettingTools() []aiTool {
 			Run:  aiSetSetting,
 		},
 		{
+			Name: "open_now",
+			Desc: "Open a screen, a Settings section or a Settings row straight away, after the user agrees. Use open_screen when the user should press a button themselves.",
+			Params: aiObj(map[string]any{
+				"section": aiStrP("A Settings section id"),
+				"row":     aiStrP("A setting id inside it"),
+				"screen":  aiStrP("Instead: a screen's name (e.g. Wifi, DiskSpace, Emulators, Files)"),
+			}),
+			Risk: aiRiskChange,
+			Run:  aiOpenNow,
+		},
+		{
+			Name: "change_setting",
+			Desc: "Change a setting when you do not know its exact id: give the words that name it (e.g. \"wifi\", \"brightness\", \"screensaver\") and the value. Switches take on/off; a choice takes a value or a name. The user is asked first.",
+			Params: aiObj(map[string]any{
+				"query": aiStrP("Words that name the setting"),
+				"value": aiStrP("on/off for a switch, or a choice's value or name"),
+			}, "query", "value"),
+			Risk: aiRiskChange,
+			Run:  aiChangeSettingTool,
+		},
+		{
 			Name: "open_screen",
 			Desc: "Offer the user a button under your answer that opens a Settings section (and row) or a screen, so they can see or finish the fix themselves. section/row ids come from search_settings.",
 			Params: aiObj(map[string]any{
@@ -367,59 +388,154 @@ func aiSetSetting(ctx context.Context, a aiArgs) aiStep {
 	}
 }
 
+// aiChangeSettingByWords finds the one row a query names and plans its change
+// through the same setters. Words that match more than one row are refused with what
+// matched, so the answer asks for a more exact name instead of changing the
+// wrong setting.
+func aiChangeSettingTool(ctx context.Context, a aiArgs) aiStep {
+	words := strings.Fields(strings.ToLower(a.str("query")))
+	if len(words) == 0 || a.str("value") == "" {
+		return aiFail("give the setting's words and the value")
+	}
+	var id, label string
+	var others []string
+	best, ties := 0, 0
+	err := aiOnMain(ctx, func() {
+		c := appConfig
+		for _, s := range setSections() {
+			for _, r := range setSectionRows(c, s) {
+				if r.Visible != nil && !r.Visible(c) {
+					continue
+				}
+				hay := strings.ToLower(aiRowKey(r) + " " + r.Label)
+				score, named := 0, true
+				for _, w := range words {
+					if strings.Contains(hay, w) {
+						score++
+					} else {
+						named = false
+					}
+				}
+				if score == 0 {
+					continue
+				}
+				if named {
+					score += len(words) // every word named counts most
+				}
+				switch {
+				case score > best:
+					id, label, best, ties, others = aiRowKey(r), r.Label, score, 0, nil
+				case score == best && id != "":
+					ties++
+					if len(others) < 2 {
+						others = append(others, r.Label)
+					}
+				}
+			}
+		}
+	})
+	if err != nil {
+		return aiFail("%v", err)
+	}
+	if id == "" {
+		return aiFail("no setting matches %q", a.str("query"))
+	}
+	if ties > 0 {
+		return aiFail("%q matches more than one setting (%s and %s): give more of its name",
+			a.str("query"), label, strings.Join(others, " and "))
+	}
+	return aiSetSetting(ctx, aiArgs{"id": id, "value": a.str("value")})
+}
+
+// aiOpenTarget resolves a screen, a Settings section or a Settings row into
+// what opens it. Main thread.
+func aiOpenTarget(a aiArgs) (label string, open func(c *Config), problem string) {
+	section, row, screen := a.str("section"), a.str("row"), a.str("screen")
+	c := appConfig
+	switch {
+	case screen != "":
+		name := screen
+		if strings.EqualFold(name, "wifi") || strings.EqualFold(name, "wi-fi") {
+			return "Open Wi-Fi", wifiScrOpen, ""
+		}
+		idx := sceneIndexExact(c, name)
+		if idx < 0 && c != nil {
+			// A spoken or typed name is not the scene's exact case ("wifi",
+			// "settings"): match it folded before saying it is unknown.
+			for i, s := range c.Scenes {
+				if strings.EqualFold(s.Name, name) {
+					idx, name = i, s.Name
+					break
+				}
+			}
+		}
+		if idx < 0 {
+			return "", nil, "no screen called " + strconvQuote(name)
+		}
+		return "Open " + name, setOpenScene(name), ""
+	case section != "" || row != "":
+		sid, rid := section, row
+		title := ""
+		if rid != "" {
+			if r, s, ok := aiFindRow(c, rid); ok {
+				sid, rid, title = s.ID, aiRowKey(r), s.Title+" › "+r.Label
+			}
+		}
+		idx := setSectionIndex(sid)
+		if idx < 0 {
+			for i, s := range setSections() {
+				if strings.EqualFold(s.Title, sid) {
+					idx, sid = i, s.ID
+					break
+				}
+			}
+		}
+		if idx < 0 {
+			return "", nil, "no Settings section " + strconvQuote(section)
+		}
+		if title == "" {
+			title = setSections()[idx].Title
+		}
+		return "Open " + title, func(c *Config) { setOpenSettingRow(c, sid, rid, "") }, ""
+	}
+	return "", nil, "give a section, a row or a screen"
+}
+
+// aiOpenNow opens what the arguments name, after the user allowed it. The
+// name is resolved first, so a screen that does not exist asks nothing.
+func aiOpenNow(ctx context.Context, a aiArgs) aiStep {
+	var label string
+	var open func(c *Config)
+	var problem string
+	if err := aiOnMain(ctx, func() { label, open, problem = aiOpenTarget(a) }); err != nil {
+		return aiFail("%v", err)
+	}
+	if problem != "" {
+		return aiFail("%s", problem)
+	}
+	if open == nil {
+		return aiFail("nothing to open")
+	}
+	return aiStep{
+		Confirm: label + "?",
+		Apply: func(ctx context.Context) string {
+			if err := aiOnMain(ctx, func() { open(appConfig) }); err != nil {
+				return "Error: " + err.Error()
+			}
+			return "Done: " + label + "."
+		},
+	}
+}
+
 func aiOpenScreen(ctx context.Context, a aiArgs) aiStep {
 	run := aiRunFrom(ctx)
 	if run == nil {
 		return aiFail("no conversation to add a button to")
 	}
-	section, row, screen := a.str("section"), a.str("row"), a.str("screen")
 	var label string
 	var open func(c *Config)
 	var problem string
-	err := aiOnMain(ctx, func() {
-		c := appConfig
-		switch {
-		case screen != "":
-			name := screen
-			if strings.EqualFold(name, "wifi") || strings.EqualFold(name, "wi-fi") {
-				label, open = "Open Wi-Fi", wifiScrOpen
-				return
-			}
-			if sceneIndexExact(c, name) < 0 {
-				problem = "no screen called " + name
-				return
-			}
-			label, open = "Open "+name, setOpenScene(name)
-		case section != "" || row != "":
-			sid, rid := section, row
-			title := ""
-			if rid != "" {
-				if r, s, ok := aiFindRow(c, rid); ok {
-					sid, rid, title = s.ID, aiRowKey(r), s.Title+" › "+r.Label
-				}
-			}
-			idx := setSectionIndex(sid)
-			if idx < 0 {
-				for i, s := range setSections() {
-					if strings.EqualFold(s.Title, sid) {
-						idx, sid = i, s.ID
-						break
-					}
-				}
-			}
-			if idx < 0 {
-				problem = "no Settings section " + strconvQuote(section)
-				return
-			}
-			if title == "" {
-				title = setSections()[idx].Title
-			}
-			label = "Open " + title
-			open = func(c *Config) { setOpenSettingRow(c, sid, rid, "") }
-		default:
-			problem = "give a section, a row or a screen"
-		}
-	})
+	err := aiOnMain(ctx, func() { label, open, problem = aiOpenTarget(a) })
 	if err != nil {
 		return aiFail("%v", err)
 	}
@@ -454,7 +570,7 @@ func aiToolsSettingsRows() []setRow {
 		},
 		{
 			ID: aiChangeSetting, Label: "Let Juka change settings and files", Kind: setKindToggle,
-			Detail:  setStatic("Juka asks first, every time: A allows, B says no. Off = Juka only looks"),
+			Detail:  setStatic("Juka asks first, every time, online and offline: A allows, B says no. Off = Juka only looks"),
 			Visible: func(*Config) bool { return aiToolsOn() },
 			Get:     func(*Config) bool { return aiChangesOn() },
 			Set: func(c *Config, on bool) {

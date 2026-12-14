@@ -161,7 +161,11 @@ type jlxUI struct {
 const jlxVersion = "0.5"
 
 // jlx is the shell's main-thread state, like tb for the JukaHub Start menu.
+// jlxNoticeHook, when set, observes every desktop notice. It is a test seam
+// for code paths that report progress from background goroutines.
+var jlxNoticeHook func(string, bool)
 var jlx jlxUI
+
 
 // ── Colours and text ─────────────────────────────────────────────────────
 
@@ -1053,6 +1057,9 @@ func jlxNotice(text string, bad bool) {
 	jlx.notice = text
 	jlx.noticeBad = bad
 	jlx.noticeUntil = time.Now().Add(4 * time.Second)
+	if jlxNoticeHook != nil {
+		jlxNoticeHook(text, bad)
+	}
 	frameMarkDirty()
 }
 

@@ -141,6 +141,110 @@ func voiceSettingsAIPrompt(c *Config, question string) string {
 		strings.Join(lines, "; ") + "."
 }
 
+// voiceSettingsAILocalRows is how many settings the small on-device model is
+// shown: its whole context is 384 tokens, so the full catalogue would leave no
+// room for the question.
+const voiceSettingsAILocalRows = 6
+
+// voiceSettingsAILocalPrompt is the small model's version of
+// voiceSettingsAIPrompt: the marker rule and only the settings the question
+// names, a few at most. "" when the question asks for no change. Main thread.
+func voiceSettingsAILocalPrompt(c *Config, question string) string {
+	if c == nil || !voiceSettingsAIRelevant(question) {
+		return ""
+	}
+	folded := voiceNormalize(question)
+	seen := map[string]bool{}
+	var lines []string
+	for _, cand := range voiceSettingCatalog() {
+		if len(lines) >= voiceSettingsAILocalRows || cand.Row.ID == "" || seen[cand.Row.ID] || !voiceSettingsAIEligible(c, cand) {
+			continue
+		}
+		seen[cand.Row.ID] = true
+		name := strings.ToLower(cand.Name)
+		hit := strings.Contains(folded, name)
+		if !hit {
+			for _, w := range strings.Fields(name) {
+				if len(w) >= 5 && strings.Contains(folded, w) {
+					hit = true
+					break
+				}
+			}
+		}
+		if !hit {
+			continue
+		}
+		values := "on/off"
+		if cand.Row.Kind == setKindChoice && cand.Row.Options != nil {
+			var names []string
+			for i, o := range cand.Row.Options(c) {
+				if i >= voiceSettingsAIOptions {
+					break
+				}
+				names = append(names, setOr(o.Value, o.Label))
+			}
+			values = strings.Join(names, "|")
+		}
+		lines = append(lines, cand.Row.ID+": "+values)
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return " To change a setting, end the reply with [[set ID=VALUE]]; VALUE is on, off or one listed. " +
+		"Settings (ID: values): " + strings.Join(lines, "; ") + "."
+}
+
+// voiceSettingsAIPlan validates the changes an answer asks for without running
+// them: the text without markers, a short list of what it would do, and the
+// func that does it. A plan is nil when no marker names an offered setting.
+// Main thread.
+func voiceSettingsAIPlan(c *Config, reply string) (clean, desc string, run func(*Config)) {
+	text := chatStripThink(reply)
+	clean = strings.TrimSpace(voiceSettingsHideMarks(text))
+	marks := voiceSettingsMarkRe.FindAllStringSubmatch(text, voiceSettingsAIMax)
+	if len(marks) == 0 {
+		return clean, "", nil
+	}
+	byID := map[string]voiceSettingCand{}
+	for _, cand := range voiceSettingCatalog() {
+		id := strings.ToLower(cand.Row.ID)
+		if _, dup := byID[id]; !dup && voiceSettingsAIEligible(c, cand) {
+			byID[id] = cand
+		}
+	}
+	type change struct {
+		cand  voiceSettingCand
+		op    voiceSettingOp
+		value string
+	}
+	var todo []change
+	var names []string
+	for _, m := range marks {
+		cand, ok := byID[strings.ToLower(strings.TrimSpace(m[1]))]
+		if !ok {
+			continue
+		}
+		op, value := voiceSettingsAIOp(m[2])
+		todo = append(todo, change{cand: cand, op: op, value: value})
+		names = append(names, cand.Name)
+	}
+	if len(todo) == 0 {
+		return clean, "", nil
+	}
+	desc = strings.Join(names, ", ")
+	run = func(c *Config) {
+		if c == nil {
+			c = appConfig
+		}
+		for _, ch := range todo {
+			out := voiceSettingRun(c, ch.cand, ch.op, ch.value)
+			logInfo("voice", "the user allowed Juka's change to %s: %s", ch.cand.Row.ID, out.Say)
+		}
+		trophyEvent(tkVoiceCmd)
+	}
+	return clean, desc, run
+}
+
 // voiceSettingsMarkRe is one change: [[set ID=VALUE]].
 var voiceSettingsMarkRe = regexp.MustCompile(`(?i)\[\[\s*set\s*:?\s*([A-Za-z0-9_.\-]+)\s*=\s*([^\]\n]{1,60})\]\]`)
 
@@ -246,16 +350,31 @@ func voiceSettingsAIApply(c *Config, reply string) (string, bool) {
 }
 
 // voiceOrbSettingsReply is the orb's answer with Juka's setting changes run —
-// only for a cloud answer still waited for; anything else just loses its
-// markers.
+// for a cloud answer at once, and for an offline one only after the user
+// presses A on the answer (voiceorb.go, orbOfferDoIt). Anything else just
+// loses its markers.
 func voiceOrbSettingsReply(gen int, reply string, err error, local bool) (string, bool) {
 	if err != nil || reply == "" {
 		return reply, false
 	}
-	if local || gen != voiceOrb.gen || voiceOrb.phase != orbThinking || !voiceOrb.ai || !voiceOrbActive() {
+	if gen != voiceOrb.gen || voiceOrb.phase != orbThinking || !voiceOrb.ai || !voiceOrbActive() {
 		return voiceSettingsHideMarks(reply), false
 	}
+	if local {
+		// The on-device model is asked and confirmed, never trusted: its
+		// change waits for A (orbAIPlan).
+		clean, desc, run := voiceSettingsAIPlan(appConfig, reply)
+		orbAIPlan.gen, orbAIPlan.desc, orbAIPlan.run = gen, desc, run
+		return clean, false
+	}
 	return voiceSettingsAIApply(appConfig, reply)
+}
+
+// aiLiteIsChange reports whether a question is itself a change command ("turn
+// off Wi-Fi", "set the volume to 40") rather than a question about one. Pure.
+func aiLiteIsChange(question string) bool {
+	ask, ok := voiceSettingParse(voiceNormalize(question))
+	return ok && !ask.op.reads()
 }
 
 // voiceSettingsGameCommand runs what was said over a paused game when it is

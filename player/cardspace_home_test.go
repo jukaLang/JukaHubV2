@@ -59,6 +59,21 @@ func TestHomeTabsCardSpaceRowOnlyWhenLow(t *testing.T) {
 	}
 }
 
+// The background writers' pause is said on the row too, not only in the toast
+// that named it once (cardspace.go).
+func TestCardSpaceRowSubNamesTheStoppedWriters(t *testing.T) {
+	if got := cardSpaceRowSub(20<<20, false); strings.Contains(got, "background") {
+		t.Fatalf("subtitle = %q, want no pause while the writers run", got)
+	}
+	got := cardSpaceRowSub(20<<20, true)
+	if !strings.Contains(got, "20.0 MB") || !strings.Contains(got, "background work paused") {
+		t.Fatalf("subtitle = %q, want the free space and the pause", got)
+	}
+	if !strings.Contains(got, "empty the trash") {
+		t.Fatalf("subtitle = %q, want the press", got)
+	}
+}
+
 func TestCardSpaceTrashUseCountsNestedFiles(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "folder"), 0o755); err != nil {

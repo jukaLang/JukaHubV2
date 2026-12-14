@@ -661,6 +661,9 @@ func widgetsTick(config *Config) {
 	sdGuardrailTick()
 	// Nearly full card: pause the queue and say so (cardspace.go).
 	cardSpaceTick()
+	// The Problems row on Home appears and leaves with what is wrong
+	// (problems.go).
+	problemsTick()
 	// A start from the TrimUI boot hook counts as working once the loop has
 	// run a little while (autostart.go).
 	autoStartBootSettleTick()
