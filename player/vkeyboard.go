@@ -1414,6 +1414,8 @@ func vkTitle() string {
 			return "SECURITY HEADERS"
 		case netPromptCodec:
 			return "ENCODE / DECODE"
+		case netPromptHost:
+			return "HOST SCAN"
 		}
 		return "PORT CHECK"
 	case vkTargetFiles:
@@ -1588,6 +1590,8 @@ func vkPlaceholder() string {
 			return "example.com or https://…"
 		case netPromptCodec:
 			return "paste a token, a URL or hex"
+		case netPromptHost:
+			return "192.168.1.7 or a host name"
 		}
 		return "192.168.1.7:22"
 	case vkTargetFiles:
@@ -1991,6 +1995,8 @@ func vkOpenNetPrompt(kind netPromptKind, seed string) {
 			seed = netLastHeaders
 		case netPromptCodec:
 			seed = netLastCodec
+		case netPromptHost:
+			seed = netLastHost
 		default:
 			seed = netLastPort
 		}

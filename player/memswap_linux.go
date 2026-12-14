@@ -59,7 +59,7 @@ func memSwapRun(on bool) {
 		}
 		text := memSwapOnText(swaps, len(ours) == len(swaps))
 		memSwapSetStatus(text)
-		logInfo("mem", "swap: %s (%d area(s) in /proc/swaps)", text, len(swaps))
+		logInfo("mem", "swap: %s (%s in /proc/swaps)", text, pluralizeCount(len(swaps), "area", "areas"))
 		return
 	}
 	totalKB := readProcMeminfo().MemTotal

@@ -58,7 +58,7 @@ func TestJlxStartEntryOpensTheAllAppsWindow(t *testing.T) {
 	jlxSetFocus("start:library")
 	jlxActivateFocused(config)
 	if n := len(jlx.wins); n != 1 || jlxActiveWindow() != w {
-		t.Fatalf("a second press left %d window(s) and focus on %v, want the same one", n, jlxActiveWindow())
+		t.Fatalf("a second press left %s and focus on %v, want the same one", pluralizeCount(n, "window", "windows"), jlxActiveWindow())
 	}
 
 	// The window is usable: it draws its search field and Refresh, and a pad

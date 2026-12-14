@@ -100,6 +100,8 @@ func stopCompanionServer() {
 		companion.srv.Stop()
 		companion.srv = nil
 	}
+	// The public funnel points at that server; nothing would answer on it.
+	castInternetShareOff()
 	companion.pin = ""
 	companion.url = ""
 	companion.browserURL = ""

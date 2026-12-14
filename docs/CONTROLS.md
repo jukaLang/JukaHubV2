@@ -2985,13 +2985,20 @@ describes what viewers get.
 
 | Input | Action |
 |-------|--------|
-| Up / Down | Move between the code, **Share**, **Quality**, **Games too** (handheld only), **Sound** and **Controllers**, wrapping |
+| Up / Down | Move between the code, **Share**, **Internet**, **Quality**, **Games too** (handheld only), **Sound** and **Controllers**, wrapping |
 | Left / Right | On **Quality**: the previous / next preset. On the other rows, Left selects the code and Right comes back |
-| A / Enter | Code: enlarge it · Share / Games too / Sound / Controllers: switch · Quality: next preset · Controllers while a viewer asks to play: let them play |
+| A / Enter | Code: enlarge it · Share / Internet / Games too / Sound / Controllers: switch · Quality: next preset · Controllers while a viewer asks to play: let them play |
 | X | No to the viewer who asks to play · take control back from the viewer who plays |
 | Y | New link: the old one stops working at once, and a viewer who plays stops; the Phone Companion's PIN is not changed |
 | B / Esc | Close |
 | Click / tap | Runs the row (on **Quality** the left half steps down, the right half up); a click outside the card closes it |
+
+**Internet** puts the same watch link on a public address through Tailscale
+Funnel, so a viewer on another network can open it. It needs Tailscale
+switched on and signed in (Tools → Network tools → Tailscale). The first use
+also needs Funnel allowed for the tailnet: the app shows the admin page's
+address when Tailscale refuses it. The public address closes when **Share** is
+switched off, when the Phone Companion's server stops and when JukaHub exits.
 
 A viewer's request to play turns the **Controllers** row into the request (the
 viewer's browser and address); with the panel closed, a toast and a buzz say a

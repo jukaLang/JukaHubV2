@@ -108,6 +108,9 @@ type homeDynSig struct {
 	sw uint64
 	// recent changes when a console app was opened.
 	recent uint64
+	// low changes when the card crosses the low-space line: Home's card space
+	// tile comes and goes with it (cardspace.go).
+	low bool
 }
 
 // homeDyn is the dynamic body's state.
@@ -200,6 +203,7 @@ func (h *HomeLayout) dynSync(config *Config) {
 	tiles, gen := homeLayoutTiles(config)
 	sig := homeDynSig{
 		gen: gen, editing: homeEdit.open, empty: len(tiles) == 0,
+		low: cardSpaceLowNow(),
 		arr: h.Arrangement, w: h.Width, h: h.Height,
 		style: homeConsoleLook.carousel, sw: h.switchRowSig(),
 	}
@@ -300,6 +304,12 @@ func (h *HomeLayout) dynRebuild(config *Config, tiles []homeTile) {
 		n++
 	}
 	out := make([]homeDynTile, 0, n)
+	// A card that is low gets a tile at the front, never stored: it leaves on
+	// the rebuild after the card has room again (cardspace.go).
+	free, known := cardSpaceReading()
+	if tile, ok := cardSpaceHomeTile(free, known, homeEdit.open); ok {
+		out = append(out, tile)
+	}
 	for _, t := range list {
 		kind := homeTileKindOf(t.Ref)
 		if kind == homeTileUnknown || kind == homeTileAdd {

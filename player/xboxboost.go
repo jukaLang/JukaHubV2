@@ -846,7 +846,7 @@ func xboxBoostRecover() {
 		n := saverRestoreWrites(writes)
 		xboxBoostWiFiOn(m.WiFi)
 		if n > 0 || len(m.WiFi) > 0 {
-			logInfo("xbox", "put back %d value(s) and %d radio(s) an interrupted Xbox boost left changed", n, len(m.WiFi))
+			logInfo("xbox", "put back %s and %s an interrupted Xbox boost left changed", pluralizeCount(n, "value", "values"), pluralizeCount(len(m.WiFi), "radio", "radios"))
 		}
 	}
 	xboxBoostRemoveMarker()

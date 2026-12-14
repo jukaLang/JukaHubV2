@@ -216,6 +216,8 @@ func castSetEnabled(on bool) {
 		return
 	}
 	castEnabled.Store(false)
+	// The public funnel serves this share; sharing off closes it too.
+	castInternetShareOff()
 	castSupervisorStop()
 	castLive.source.Store(castSourceOff)
 	castAudioRefresh()
@@ -410,10 +412,12 @@ func (s *companionServer) handleWatch(w http.ResponseWriter, r *http.Request, cr
 	castNoStore(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// The /play socket is this host's too; older browsers do not count ws:
-	// as 'self', so it is named.
+	// as 'self', so it is named. Both schemes are named: a Tailscale Funnel
+	// request arrives here over plain HTTP while the browser is on HTTPS, so
+	// the page must be allowed the wss:// socket it builds there.
 	connect := "'self'"
 	if castHostHeaderOK(r.Host) {
-		connect += " ws://" + r.Host
+		connect += " ws://" + r.Host + " wss://" + r.Host
 	}
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self' blob: data:; "+
 		"style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src "+connect+"; "+

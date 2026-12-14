@@ -1,0 +1,301 @@
+package main
+
+// jukalinux_installer.go — an App Installer for the desktop.
+//
+// It lists common software that can be installed and run on JukaLinux and
+// starts the install for the one the user picks. Flatpak apps are installed
+// with flatpak when it is available; Windows programs are downloaded and run
+// through Wine, which JukaLinux already uses for .exe files.
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"strconv"
+	"time"
+
+	"github.com/veandco/go-sdl2/sdl"
+)
+
+type jlxInstallerItem struct {
+	name        string
+	description string
+	// runner is "flatpak" or "wine".
+	runner string
+	// command is the program and its arguments, without the runner.
+	command []string
+	// downloadURL is set for software that must be downloaded first.
+	downloadURL string
+	downloadName string
+	// installArgs builds the install command from the downloaded file path.
+	installArgs func(string) []string
+	// launchArgs runs the program after a successful install.
+	launchArgs []string
+	// resolveURL, when set, returns the download URL at install time.
+	resolveURL func() string
+}
+
+// Test seams for process lookup and process creation.
+var (
+	jlxLookPath = exec.LookPath
+	jlxCommand  = exec.Command
+)
+
+var jlxInstallerCatalog = []jlxInstallerItem{
+	{name: "LibreOffice", description: "Office suite (documents, sheets, slides)", runner: "flatpak", command: []string{"install", "-y", "flathub", "org.libreoffice.LibreOffice"}, launchArgs: []string{"flatpak", "run", "org.libreoffice.LibreOffice"}},
+	{name: "Firefox", description: "Web browser", runner: "flatpak", command: []string{"install", "-y", "flathub", "org.mozilla.firefox"}, launchArgs: []string{"flatpak", "run", "org.mozilla.firefox"}},
+	{name: "GIMP", description: "Image editor", runner: "flatpak", command: []string{"install", "-y", "flathub", "org.gimp.GIMP"}, launchArgs: []string{"flatpak", "run", "org.gimp.GIMP"}},
+	{name: "VLC", description: "Media player", runner: "flatpak", command: []string{"install", "-y", "flathub", "org.videolan.VLC"}, launchArgs: []string{"flatpak", "run", "org.videolan.VLC"}},
+	{
+		name:         "Notepad++",
+		description:  "Text editor (Windows program run with Wine)",
+		runner:       "wine",
+		downloadName: "npp-installer.exe",
+		resolveURL:   resolveNotepadPlusPlusInstallerURL,
+		installArgs:  func(path string) []string { return []string{"wine", path, "/S"} },
+		launchArgs:   []string{"wine", `C:\Program Files\Notepad++\notepad++.exe`},
+	},
+}
+
+func jlxOpenInstaller(config *Config) {
+	jlxWinOpenSingle(jlxWinInstaller, "installer", "App Installer", "store", 720, 460, 460, 240)
+}
+
+func jlxInstallerRunnerAvailable(runner string) bool {
+	_, err := jlxLookPath(runner)
+	return err == nil
+}
+
+func jlxInstallItem(item jlxInstallerItem) {
+	url := item.downloadURL
+	if item.resolveURL != nil {
+		url = item.resolveURL()
+	}
+	if url != "" {
+		if !jlxInstallerRunnerAvailable(item.runner) {
+			jlxNotice(item.runner + " is not installed on this system.", true)
+			return
+		}
+		item.downloadURL = url
+		go jlxDownloadAndInstall(item)
+		return
+	}
+	if !jlxInstallerRunnerAvailable(item.runner) {
+		jlxNotice(item.runner + " is not installed on this system.", true)
+		return
+	}
+	args := append([]string{item.runner}, item.command...)
+	cmd := jlxCommand(args[0], args[1:]...)
+	go func() {
+		if err := jlxRunInstallCommand(item.name, cmd); err == nil && len(item.launchArgs) > 0 {
+			_ = jlxCommand(item.launchArgs[0], item.launchArgs[1:]...).Start()
+			jlxRegisterInstalledApp(item)
+			jlxNotice(item.name + " is ready.", false)
+		}
+	}()
+}
+
+func jlxDownloadAndInstall(item jlxInstallerItem) {
+	jlxNotice("Downloading " + item.name + "...", false)
+	dir := filepath.Join(jlx.paths.Home, "jukalinux-downloads")
+	_ = os.MkdirAll(dir, 0o755)
+	path := filepath.Join(dir, item.downloadName)
+
+	resp, err := http.Get(item.downloadURL)
+	if err != nil {
+		jlxNotice("Download failed: " + err.Error(), true)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		jlxNotice("Download failed: " + resp.Status, true)
+		return
+	}
+	out, err := os.Create(path)
+	if err != nil {
+		jlxNotice("Could not save the download: " + err.Error(), true)
+		return
+	}
+	buf := make([]byte, 32*1024)
+	var downloaded int64
+	lastNotice := time.Now()
+	for {
+		n, err := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := out.Write(buf[:n]); werr != nil {
+				out.Close()
+				jlxNotice("Could not save the download: " + werr.Error(), true)
+				return
+			}
+			downloaded += int64(n)
+			if time.Since(lastNotice) >= 500*time.Millisecond {
+				jlxNotice(fmt.Sprintf("Downloading %s... %s", item.name, formatBytes(uint64(downloaded))), false)
+				lastNotice = time.Now()
+				frameMarkDirty()
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			out.Close()
+			jlxNotice("Download failed: " + err.Error(), true)
+			return
+		}
+	}
+	out.Close()
+
+	args := item.installArgs(path)
+	cmd := jlxCommand(args[0], args[1:]...)
+	if err := jlxRunInstallCommand(item.name, cmd); err != nil {
+		return
+	}
+	if len(item.launchArgs) > 0 {
+		_ = jlxCommand(item.launchArgs[0], item.launchArgs[1:]...).Start()
+		jlxRegisterInstalledApp(item)
+		jlxNotice(item.name + " is ready.", false)
+	}
+}
+
+func jlxInstallFlatpakFile(path string) {
+	if !jlxInstallerRunnerAvailable("flatpak") {
+		jlxNotice("flatpak is not installed on this system.", true)
+		return
+	}
+	go func() {
+		cmd := jlxCommand("flatpak", "install", "-y", "--user", "--bundle", path)
+		if err := jlxRunInstallCommand(filepath.Base(path), cmd); err != nil {
+			return
+		}
+		jlxNotice(filepath.Base(path) + " is ready.", false)
+	}()
+}
+
+func jlxRunWine(path string) {
+	if !jlxInstallerRunnerAvailable("wine") {
+		jlxNotice("Wine is not installed on this system.", true)
+		return
+	}
+	cmd := jlxCommand("wine", path)
+	if err := cmd.Start(); err != nil {
+		jlxNotice("Could not start with Wine: " + err.Error(), true)
+		return
+	}
+	jlxNotice("Running " + filepath.Base(path) + " with Wine.", false)
+}
+
+func jlxRunWineMSI(path string) {
+	if !jlxInstallerRunnerAvailable("wine") {
+		jlxNotice("Wine is not installed on this system.", true)
+		return
+	}
+	cmd := jlxCommand("wine", "msiexec", "/i", path)
+	if err := cmd.Start(); err != nil {
+		jlxNotice("Could not start the installer: " + err.Error(), true)
+		return
+	}
+	jlxNotice("Installing " + filepath.Base(path) + " with Wine.", false)
+}
+
+// jlxRegisterInstalledApp records a just-installed common program as a .jlx
+// app, so it shows up in the desktop's app list and Start menu and can be
+// launched like any other installed program.
+func jlxRegisterInstalledApp(item jlxInstallerItem) {
+	if len(item.launchArgs) == 0 {
+		return
+	}
+	p := jlx.paths
+	if p.Apps == "" {
+		return
+	}
+	if err := p.ensure(); err != nil {
+		jlxNotice("Could not add the app to the desktop: "+err.Error(), true)
+		return
+	}
+	// Do not register the same program twice.
+	for _, app := range jlxInstalledApps(p) {
+		if strings.EqualFold(app.Name, item.name) {
+			jlxRefreshApps(nil)
+			return
+		}
+	}
+	base := jlxSafeFileStem(item.name)
+	if base == "" {
+		base = "app"
+	}
+	dest := filepath.Join(p.Apps, base+jlxAppExt)
+	for n := 2; ; n++ {
+		_, err := os.Stat(dest)
+		if errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			jlxNotice("Could not add the app to the desktop: "+err.Error(), true)
+			return
+		}
+		dest = filepath.Join(p.Apps, fmt.Sprintf("%s-%d%s", base, n, jlxAppExt))
+	}
+	app := jlxApp{
+		Name:        item.name,
+		Description: item.description,
+		Icon:        "apps",
+		Exec:        item.launchArgs[0],
+		Args:        append([]string{}, item.launchArgs[1:]...),
+	}
+	data, err := json.MarshalIndent(app, "", "  ")
+	if err != nil {
+		jlxNotice("Could not add the app to the desktop: "+err.Error(), true)
+		return
+	}
+	if err := os.WriteFile(dest, data, 0o600); err != nil {
+		jlxNotice("Could not add the app to the desktop: "+err.Error(), true)
+		return
+	}
+	paths := jlxReadInstalledPaths(p)
+	paths = append(paths, dest)
+	if err := jlxWriteInstalledPaths(p, paths); err != nil {
+		_ = os.Remove(dest)
+		jlxNotice("Could not add the app to the desktop: "+err.Error(), true)
+		return
+	}
+	jlxRefreshApps(nil)
+}
+
+func jlxDrawInstaller(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, body sdl.Rect) {
+	m := jlxM()
+	header := "Install common software. Flatpak apps need flatpak; Windows programs need Wine."
+	jlxText(r, config, "caption", jlxTruncate(config, "caption", header, body.W-2*m.pad), L.muted, body.X+m.pad, body.Y+m.pad)
+
+	top := body.Y + 2*m.pad + m.lineH[jlxRoleCaption]
+	list := sdl.Rect{X: body.X + m.pad, Y: top, W: body.W - 2*m.pad, H: body.Y + body.H - m.pad - top}
+	rowH := m.row2H + m.gap
+	first, last := jlxListWindow(w, len(jlxInstallerCatalog), int(list.H/rowH))
+
+	for i := first; i < last; i++ {
+		item := jlxInstallerCatalog[i]
+		rect := sdl.Rect{X: list.X, Y: list.Y + int32(i-first)*rowH, W: list.W - m.pad, H: m.row2H}
+		jlxPanel(r, rect, m.radius, L.raised, L.border)
+
+		tx := rect.X + 2*m.pad
+		btnW := jlxWinButtonW(config, "Install")
+		room := rect.X + rect.W - 2*m.pad - btnW - tx
+		ty := rect.Y + (rect.H-m.lineH[jlxRoleBody]-m.lineH[jlxRoleCaption])/2
+		jlxTextRaw(r, config, "body", jlxTruncateRaw(config, "body", item.name, room), L.ink, tx, ty)
+		jlxTextRaw(r, config, "caption", jlxTruncateRaw(config, "caption", item.description+"  ("+item.runner+")", room), L.muted, tx, ty+m.lineH[jlxRoleBody])
+
+		btn := sdl.Rect{X: rect.X + rect.W - m.pad - btnW, Y: rect.Y + (rect.H-m.btnH)/2, W: btnW, H: m.btnH}
+		jlxWinButton(r, config, L, jlxWinID(w, "row:"+strconv.Itoa(i)), btn, "Install", true, func(*Config) {
+			jlxInstallItem(item)
+		})
+	}
+	jlxScrollMark(r, L, list, first, last-first, len(jlxInstallerCatalog))
+
+	noteY := body.Y + body.H - m.pad - m.lineH[jlxRoleCaption]
+	jlxText(r, config, "caption", jlxTruncate(config, "caption", "Wine runs Windows programs (.exe) that are already on this device.", list.W), L.muted, body.X+m.pad, noteY)
+}

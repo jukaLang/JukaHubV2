@@ -90,6 +90,12 @@ const (
 // stuck supplicant) without waiting out the real seconds.
 var wifiAssociateTimeout = 25 * time.Second
 
+// wifiAssociateScanWait is the second wait after a join that timed out while
+// the supplicant was still SCANNING. The scan is ended and the association
+// asked for again first (wifiClearStuckScan); this is how long that second try
+// gets. A variable for the same reason as wifiAssociateTimeout.
+var wifiAssociateScanWait = 15 * time.Second
+
 // The supplicant probe's cached answer. Discovery runs on the render thread (the
 // status bar asks for the interface), so the probe behind it is remembered: a
 // per-frame caller must never fork wpa_cli once a frame.
@@ -1752,6 +1758,12 @@ func wifiWaitForAssociation(ssid string, timeout time.Duration) (wifiStatus, err
 	// handheld radio that is a join about to finish, not a wrong password.
 	handshakeFails := 0
 	extended := false
+	// scanRetried: a join that ends in SCANNING is not a refusal — the
+	// supplicant is busy with a scan (this page's, the keeper's, or one a
+	// previous attempt queued) and never got to the association. Ending the
+	// scan and asking again is worth one more wait; without it a saved network
+	// with excellent signal failed with "could not join … (scanning)".
+	scanRetried := false
 	for {
 		st, err := wifiReadStatus()
 		if err == nil {
@@ -1769,6 +1781,13 @@ func wifiWaitForAssociation(ssid string, timeout time.Duration) (wifiStatus, err
 			lastErr = err
 		}
 		if time.Now().After(deadline) {
+			if !scanRetried && last.State == "SCANNING" {
+				scanRetried = true
+				logInfo("wifi", "join of %s is stuck scanning; ending the scan and asking again", ssid)
+				wifiClearStuckScan()
+				deadline = time.Now().Add(wifiAssociateScanWait)
+				continue
+			}
 			if !extended && handshakeFails == 0 && (wifiInHandshake(last.State) || last.State == "ASSOCIATING" || last.State == "ASSOCIATED" || last.State == "AUTHENTICATING") {
 				extended = true
 				deadline = time.Now().Add(8 * time.Second)
@@ -1779,7 +1798,7 @@ func wifiWaitForAssociation(ssid string, timeout time.Duration) (wifiStatus, err
 		}
 		time.Sleep(wifiAssociatePoll)
 	}
-	logInfo("wifi", "join of %s failed: last state %q, %d failed handshake(s)", ssid, last.State, handshakeFails)
+	logInfo("wifi", "join of %s failed: last state %q, %s", ssid, last.State, pluralizeCount(handshakeFails, "failed handshake", "failed handshakes"))
 	if handshakeFails >= 2 || wifiInHandshake(last.State) {
 		return last, fmt.Errorf("could not join %s: the password was rejected", ssid)
 	}
@@ -1790,7 +1809,25 @@ func wifiWaitForAssociation(ssid string, timeout time.Duration) (wifiStatus, err
 	if state == "" {
 		state = "no association"
 	}
+	if state == "SCANNING" {
+		// Even the second wait ended in a scan: the supplicant is not moving on
+		// by itself, and the page's Reset is what clears it.
+		return last, fmt.Errorf("could not join %s: the radio kept scanning — press Reset on the Wi-Fi page, or turn Wi-Fi off and on again", ssid)
+	}
 	return last, fmt.Errorf("could not join %s (%s)", ssid, strings.ToLower(state))
+}
+
+// wifiClearStuckScan ends a scan that is holding the radio past the join
+// timeout and asks the supplicant to associate with the network it was told to
+// join. Both are best-effort: an image whose supplicant has no abort_scan
+// answers FAIL, and the join's second wait then reports the truth.
+func wifiClearStuckScan() {
+	if _, err := wifiWPA("abort_scan"); err != nil {
+		logInfo("wifi", "abort_scan: %v", err)
+	}
+	if out, err := wifiWPA("reassociate"); err != nil || wifiCommandFailed(out) {
+		logWarn("wifi", "reassociate after a stuck scan failed: %v %s", err, firstLine(out))
+	}
 }
 
 // wifiInHandshake reports whether a supplicant state is the WPA key exchange.

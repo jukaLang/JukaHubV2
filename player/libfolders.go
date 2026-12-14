@@ -266,7 +266,7 @@ func libFoldersShareBIOS() libFoldersShareResult {
 		}
 	}
 	if res.Copied > 0 {
-		logInfo("library", "library folders: shared %d BIOS file(s), %s", res.Copied, humanBytes(res.Bytes))
+		logInfo("library", "library folders: shared %s, %s", pluralizeCount(res.Copied, "BIOS file", "BIOS files"), humanBytes(res.Bytes))
 	}
 	return res
 }

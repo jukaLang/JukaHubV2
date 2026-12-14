@@ -394,7 +394,7 @@ func gpuBoostRecover() {
 		n := saverRestoreWrites(writes)
 		xboxBoostOps.Unlock()
 		if n > 0 {
-			logInfo("gpu", "put back %d GPU value(s) an interrupted GPU boost left raised", n)
+			logInfo("gpu", "put back %s an interrupted GPU boost left raised", pluralizeCount(n, "GPU value", "GPU values"))
 		}
 	}
 	gpuBoostRemoveMarker()

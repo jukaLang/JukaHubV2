@@ -263,6 +263,10 @@ func (s *davService) startShares(shares []ftpShare, addrs []string) error {
 		}
 	}
 	if ln == nil {
+		// The whole range near the default is taken: any free port beats off.
+		ln, err = fsListenNext("tcp", "0.0.0.0:0")
+	}
+	if ln == nil {
 		set.close()
 		if err == nil {
 			err = errors.New("no address to listen on")

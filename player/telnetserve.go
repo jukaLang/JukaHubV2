@@ -200,7 +200,7 @@ func (s *telnetService) Start(config *Config) error {
 		return fmt.Errorf("make a Telnet password: %w", err)
 	}
 	addr := fmt.Sprintf("0.0.0.0:%d", telnetPort(config))
-	ln, err := net.Listen("tcp", addr)
+	ln, err := fsListenNext("tcp", addr)
 	if err != nil {
 		s.mu.Lock()
 		s.lastErr = err.Error()

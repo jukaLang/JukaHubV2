@@ -208,6 +208,11 @@ func wifiScrBuildCtrls() []wifiScrCtrl {
 	}
 	if wifiPanel.available {
 		ctrls = append(ctrls, wifiScrCtrl{id: "scan", label: scan})
+		// Reset restarts the supplicant and the link (wifi_reset.go). Only the
+		// handheld owns its supplicant; Windows and desktops keep theirs.
+		if IsTrimuiDevice() {
+			ctrls = append(ctrls, wifiScrCtrl{id: "reset", label: "Reset"})
+		}
 	}
 	ctrls = append(ctrls, wifiScrCtrl{id: "diag", label: "Diagnostics"})
 	if wifiPanel.radioOK {
@@ -1064,6 +1069,9 @@ func wifiScrCtrlActivate(id string) {
 	case "scan":
 		PlayActivateSound()
 		wifiRefreshAsync(true)
+	case "reset":
+		PlayActivateSound()
+		wifiResetAsync()
 	case "diag":
 		wifiScrOpenDiag()
 	case "radio":

@@ -756,6 +756,59 @@ func aiLiteRunChat(prompt ChatMessage) {
 	chatWakeSync()
 }
 
+// aiNoModelError reports whether err is the provider saying the model itself
+// is gone: retired by the provider, or not open to this key. The catalogue's
+// default model can be one it has shut down (Gemini 2.0 Flash, 1 June 2026),
+// and a saved model can be one a provider retired later.
+func aiNoModelError(err error) bool {
+	var apiErr *groqError
+	return errors.As(err, &apiErr) && apiErr.model
+}
+
+// aiOfflineChatReply answers on the device when no cloud model would take the
+// question: the read-only tools first, then the installed offline model. ok is
+// false when neither could answer, and the caller keeps its own sentence.
+func aiOfflineChatReply(promptID, question string) (string, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	run := &aiRun{promptID: promptID, readOnly: true}
+	if body, ok := aiLiteAnswer(ctx, run, question, 1400); ok {
+		return body, true
+	}
+	if offlineAIReady() {
+		if reply, err := offlineAIAnswer(ctx, question, false, nil); err == nil && strings.TrimSpace(reply) != "" {
+			return reply, true
+		}
+	}
+	return "", false
+}
+
+// chatFileAnswerUnder files an answer under promptID and marks the question
+// done: chatRunAI's way in when the answer came from the device (its usual
+// path files a streamed answer itself).
+func chatFileAnswerUnder(promptID, text string) {
+	chatStreamEnd()
+	aiSetChips(promptID, nil, "", nil)
+	now := time.Now()
+	answer := ChatMessage{ID: newChatMessageID(), Sender: chatAISender, Text: text, Timestamp: now}
+	chatMutex.Lock()
+	chatUpdateLocked(chatTabAI, promptID, func(m *ChatMessage) {
+		m.Pending = false
+		m.Error = ""
+	})
+	chatInsertAfterLocked(chatTabAI, promptID, answer)
+	if chatLiveTab.Load() == int32(chatTabAI) {
+		chatMarkSeenLocked(chatTabAI)
+	} else {
+		chatTabs[chatTabAI].unread++
+	}
+	chatMutex.Unlock()
+	chatDirty.Store(true)
+	noteScreensaverChat(chatAISender, text)
+	ttsSpeakChatReply(text)
+	chatWakeSync()
+}
+
 // ── Other ways in ────────────────────────────────────────────────────────
 
 // aiAgentAskFromDeck opens Chat on the Juka AI tab and asks prompt through

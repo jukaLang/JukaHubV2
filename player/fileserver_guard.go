@@ -260,17 +260,25 @@ func fsClientLines(b *strings.Builder, clients []fsClient) {
 
 // ── Network identity ──────────────────────────────────────────────────────
 
-// fsNetIdentity is a network as the watchdog tells them apart.
+// fsNetIdentity is a network as the watchdog tells them apart. tunnel says ip
+// is a VPN's own address, not the LAN's: a server that keeps running while the
+// VPN comes up or goes down must not be stopped for "another network" — it
+// listens on every interface, and the sheet reads the address it should show.
 type fsNetIdentity struct {
-	ip   string
-	ssid string
+	ip     string
+	ssid   string
+	tunnel bool
 }
 
 // fsReadNetIdentity reads the LAN address and, when Wi-Fi is up, its name. It
 // runs wpa_cli (netsh on Windows), so only the watchdog calls it.
 func fsReadNetIdentity() fsNetIdentity {
-	id := fsNetIdentity{ip: localIPv4()}
+	lan := localLANIPv4()
+	id := fsNetIdentity{ip: lan}
 	if id.ip == "" {
+		if id.ip = localTunnelIPv4(); id.ip != "" {
+			id.tunnel = true
+		}
 		return id
 	}
 	if st, err := wifiReadStatus(); err == nil && st.Connected {
@@ -287,6 +295,10 @@ func fsNetChange(base, cur fsNetIdentity) string {
 	switch {
 	case cur.ip == "":
 		return fsStopOffline
+	case cur.ip != base.ip && cur.tunnel != base.tunnel:
+		// The VPN took the address over, or let it go: the same servers, now
+		// reachable at another address, which their sheet reads live.
+		return ""
 	case cur.ip != base.ip:
 		return fsStopNetwork
 	case base.ssid != "" && cur.ssid != "" && base.ssid != cur.ssid:

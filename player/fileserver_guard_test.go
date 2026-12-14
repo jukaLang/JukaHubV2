@@ -154,6 +154,26 @@ func TestFsNetChange(t *testing.T) {
 	}
 }
 
+// A server running while the VPN comes up, or while it lets go, keeps running:
+// it listens on every interface and its sheet reads the address live. A real
+// change of network still stops it.
+func TestFsNetChangeOnTheVPNAddress(t *testing.T) {
+	lan := fsNetIdentity{ip: "192.168.1.20", ssid: "Home"}
+	tunnel := fsNetIdentity{ip: "10.6.0.2", tunnel: true}
+	if got := fsNetChange(lan, tunnel); got != "" {
+		t.Errorf("the VPN taking the address stopped the server: %q", got)
+	}
+	if got := fsNetChange(tunnel, lan); got != "" {
+		t.Errorf("the VPN letting go stopped the server: %q", got)
+	}
+	if got := fsNetChange(lan, fsNetIdentity{ip: "192.168.1.21", ssid: "Home"}); got != fsStopNetwork {
+		t.Errorf("another Wi-Fi network: %q, want %q", got, fsStopNetwork)
+	}
+	if got := fsNetChange(tunnel, fsNetIdentity{ip: "10.6.0.9", tunnel: true}); got != fsStopNetwork {
+		t.Errorf("another VPN address with no LAN: %q, want %q", got, fsStopNetwork)
+	}
+}
+
 func TestFsStopMessage(t *testing.T) {
 	if got := fsStopMessage([]string{"FTP"}, fsStopIdle); got != "FTP server stopped — nobody used it for 15 minutes" {
 		t.Errorf("idle FTP = %q", got)

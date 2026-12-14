@@ -127,6 +127,8 @@ func jlxSessionKind(w *jlxWindow) string {
 		return "library"
 	case jlxWinThemes:
 		return "themes"
+	case jlxWinInstaller:
+		return "installer"
 	}
 	return ""
 }
@@ -351,6 +353,8 @@ func jlxSessionRestore(config *Config) {
 			jlxOpenLibrary(config)
 		case "themes":
 			jlxOpenThemes(config)
+		case "installer":
+			jlxOpenInstaller(config)
 		}
 		w := jlxSessionOpened(before)
 		if w == nil {
@@ -382,7 +386,7 @@ func jlxSessionRestore(config *Config) {
 		jlxWinActivate(top.id)
 	}
 	if len(jlx.wins) > 0 {
-		logInfo("jukalinux", "restored %d window(s) of %s", len(jlx.wins), user)
+		logInfo("jukalinux", "restored %s of %s", pluralizeCount(len(jlx.wins), "window", "windows"), user)
 	}
 }
 

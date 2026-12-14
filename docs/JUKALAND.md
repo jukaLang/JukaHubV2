@@ -150,7 +150,25 @@ handler, and the answer is carried back. The relay never reads a world or a
 message: it moves a method, a path and a body, and it forgets a room thirty
 minutes after the host stops calling.
 
-**Set it up once, on both devices:** *Session sheet → **Play over the
+**Nothing to set up: the host runs the relay.** Where Tailscale is signed in,
+the session sheet offers **Host over the internet**. The hosting device then
+runs the relay itself, on loopback, and publishes it with the Tailscale Funnel
+that Screen Share's internet link already uses; the invite carries its address
+as well as the code:
+
+```
+https://my-deck.tailnet-name.ts.net H7KQ2
+```
+
+The friend types that into **Join with a code** and needs no relay setting, no
+account and no server of their own. The funnel is a public door, so it closes
+when the session ends or hosting stops. Its first use needs Tailscale signed in
+and Funnel allowed in the Tailscale admin console, the same two switches Screen
+Share's internet link asks for; when Tailscale refuses, the app shows the admin
+link it printed. The funnel serves one address on port 443, so a session and
+Screen Share's public link do not run at the same time.
+
+**Your own relay, if you run one:** *Session sheet → **Play over the
 internet***, and type the relay's address (`https://relay.example.com`). The
 address is stored in `jukauser.json` as `variables.custom.jlandRelay`, and
 `JUKAHUB_JLAND_RELAY` works too (the setting wins). With a relay set, **Host on
@@ -172,9 +190,7 @@ loopback or LAN address, because a session over the internet carries where
 everyone is and what they say. The relay needs no storage: rooms live in memory
 and expire.
 
-What this does not do yet: the relay must be reachable at one address by both
-players, so it is something you run (nothing is hosted for you), and a session
-still needs the host online — there is no server-side world.
+A session still needs the host online — there is no server-side world.
 
 | Variable | Effect |
 |---|---|

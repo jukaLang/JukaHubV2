@@ -659,6 +659,8 @@ func widgetsTick(config *Config) {
 	thermalSchedTick(config)
 	// SD-card health guardrail.
 	sdGuardrailTick()
+	// Nearly full card: pause the queue and say so (cardspace.go).
+	cardSpaceTick()
 	// A start from the TrimUI boot hook counts as working once the loop has
 	// run a little while (autostart.go).
 	autoStartBootSettleTick()

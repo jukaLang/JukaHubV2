@@ -315,6 +315,9 @@ func homeTabsMainItems(c *Config) []homeTabItem {
 	// opens the chat scene; the old Discord tile opened it too and is gone.
 	add(homeTabsCard(c, HomeFocusChat, "", ""))
 	add(m.app(homeTileScenePrefix+playtimeSceneName, "Trophies", "JukaHub achievements", "trophy"))
+	// A card that is low follows the fixed five with the way out
+	// (cardspace.go); the five above keep their places.
+	add(homeTabsCardSpaceRow())
 	// Pinned games stay on Main, just below the fixed five.
 	out = append(out, gamePinTabItems(c)...)
 	add(m.app(homeTileActionPrefix+"RetroAchievements", "", "RetroArch achievements", "trophy"))

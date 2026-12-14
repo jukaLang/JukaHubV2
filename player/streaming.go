@@ -1572,7 +1572,7 @@ dispatch:
 	cancel()
 
 	if n := atomic.LoadInt32(&resolved); n > 0 {
-		logDebug("stream", "preloaded %d/%d card(s)", n, len(sources))
+		logDebug("stream", "preloaded %d/%s", n, pluralizeCount(len(sources), "card", "cards"))
 	}
 }
 

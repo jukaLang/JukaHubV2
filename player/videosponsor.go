@@ -280,7 +280,7 @@ func videoSponsorAsk(page, id string) {
 		videoSponsor.mu.Unlock()
 		videoSponsorRemember(page, segments)
 		if len(segments) > 0 {
-			logInfo("video", "sponsor list for %s: %d segment(s)", id, len(segments))
+			logInfo("video", "sponsor list for %s: %s", id, pluralizeCount(len(segments), "segment", "segments"))
 		}
 	}()
 }

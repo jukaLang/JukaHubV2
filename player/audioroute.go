@@ -43,6 +43,7 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,6 +70,16 @@ const (
 	outQuickRetries = 5
 	// outLostHold is how long a headset whose stream died is left alone.
 	outLostHold = 30 * time.Second
+	// outStallAfter is how long the headset's queue may stay full while
+	// sound waits before the stream is taken for dead. A headset that drops
+	// its A2DP profile after a reconnect leaves SDL with a device that
+	// accepts every byte and plays none, and nothing reports an error, so the
+	// queue itself is the only sign (see outMixStepLocked).
+	outStallAfter = 6 * time.Second
+	// outStallHold is how long a headset that was not taking sound is left
+	// alone; shorter than outLostHold because asking for its audio profile
+	// again usually brings it back at once.
+	outStallHold = 10 * time.Second
 	// outBluealsaRestartAfter spaces attempts to start a missing bluealsa
 	// (audioroute_bluealsa.go).
 	outBluealsaRestartAfter = time.Minute
@@ -116,6 +127,9 @@ var outAudio struct {
 	failedPCM   string
 	holdUntil   time.Time
 	failedTries int
+	// mixStall counts the ticks the headset's queue stayed full while a
+	// caller had sound waiting (outStallAfter of them is a stalled stream).
+	mixStall int
 	// gameMix is the shared (dmix) PCM the music keeps playing on while a
 	// game runs (musicgame.go), "" otherwise. While it is set, mixDev is open
 	// on it and the mixer plays only gameKeep (the music's virtual device),
@@ -478,16 +492,18 @@ func outMixLoop(stop chan struct{}) {
 			outAudio.mu.Unlock()
 			return
 		}
-		lost, drained := outMixStepLocked()
+		why, drained := outMixStepLocked()
 		outAudio.mu.Unlock()
 		for _, id := range drained {
 			sdl.CloseAudioDevice(id)
 		}
-		if lost {
-			// The headset went away under SDL (out of range, switched off):
-			// back to the speaker at once instead of waiting for the monitor,
-			// and no new attempt for a while, so a headset at the edge of range
-			// does not make every output hop back and forth.
+		if why != "" {
+			// The headset went away under SDL (out of range, switched off), or
+			// it accepts the stream and never plays it (a reconnect that left
+			// it without its A2DP profile): back to the speaker at once
+			// instead of waiting for the monitor, and no new attempt for a
+			// while, so a headset at the edge of range does not make every
+			// output hop back and forth.
 			outRouteMu.Lock()
 			outAudio.mu.Lock()
 			still := outAudio.mixStop == stop
@@ -507,15 +523,35 @@ func outMixLoop(stop chan struct{}) {
 				go musicGamePause("the shared output stopped")
 				return
 			}
+			pcm := ""
 			if still {
-				outAudio.failedPCM, outAudio.failedTries = outAudio.pcm, outQuickRetries
-				outAudio.holdUntil = time.Now().Add(outLostHold)
+				pcm = outAudio.pcm
+				hold := outLostHold
+				if why == "stalled" {
+					hold = outStallHold
+				}
+				outAudio.failedPCM, outAudio.failedTries = pcm, outQuickRetries
+				outAudio.holdUntil = time.Now().Add(hold)
 			}
 			outAudio.mu.Unlock()
 			if still {
-				logInfo("audio", "headset output stopped; back to the speaker")
-				outToSpeaker()
-				audioDiagRoute("speaker", "headset stream stopped")
+				switch why {
+				case "stalled":
+					// The queue says BlueALSA took the bytes and the headset played
+					// none of them. Asking BlueZ for the A2DP sink again is what
+					// revives it after a reconnect; until then the speaker plays.
+					logInfo("audio", "the headset took sound and played none; back to the speaker and asking for its audio profile again")
+					outToSpeaker()
+					audioDiagRoute("speaker", "headset stopped taking sound")
+					if addr := bluealsaPCMAddr(pcm); addr != "" {
+						go a2dpConnect(addr, "the headset stopped taking sound")
+					}
+				default:
+					logInfo("audio", "headset output stopped; back to the speaker")
+					outToSpeaker()
+					audioDiagRoute("speaker", "headset stream stopped")
+				}
+				audioRouteKick()
 			}
 			outRouteMu.Unlock()
 			return
@@ -523,17 +559,18 @@ func outMixLoop(stop chan struct{}) {
 	}
 }
 
-// outMixStepLocked mixes one top-up. lost is true when the headset device has
-// stopped (SDL closes a device whose ALSA stream failed for good); drained are
-// speaker devices that finished playing, for the caller to close once the lock
-// is released.
-func outMixStepLocked() (lost bool, drained []sdl.AudioDeviceID) {
+// outMixStepLocked mixes one top-up. stop is "died" when the headset device
+// has stopped (SDL closes a device whose ALSA stream failed for good), "stalled"
+// when it has taken nothing for outStallAfter while sound waited, and ""
+// otherwise; drained are speaker devices that finished playing, for the caller
+// to close once the lock is released.
+func outMixStepLocked() (stop string, drained []sdl.AudioDeviceID) {
 	dev, rate := outAudio.mixDev, outAudio.mixRate
 	if dev == 0 || rate <= 0 {
-		return false, nil
+		return "", nil
 	}
 	if sdl.GetAudioDeviceStatus(dev) == sdl.AUDIO_STOPPED {
-		return true, nil
+		return "died", nil
 	}
 	for _, d := range outAudio.devs {
 		if d.draining != 0 && !d.paused && sdl.GetQueuedAudioSize(d.draining) == 0 {
@@ -544,8 +581,22 @@ func outMixStepLocked() (lost bool, drained []sdl.AudioDeviceID) {
 	target := uint32(float64(rate)*outMixLead.Seconds()) * 4
 	queued := sdl.GetQueuedAudioSize(dev)
 	if queued >= target {
-		return false, drained
+		// The lead is full and nothing was mixed this tick. Healthy, that
+		// lasts one tick: the next one finds the queue drained. A queue that
+		// stays full while a caller has sound waiting is a stream the headset
+		// is not playing (the reconnect case), and it would stay silent for
+		// ever: SDL reports no error for it.
+		if outMixPendingLocked() {
+			outAudio.mixStall++
+			if time.Duration(outAudio.mixStall)*outMixTick >= outStallAfter {
+				return "stalled", drained
+			}
+		} else {
+			outAudio.mixStall = 0
+		}
+		return "", drained
 	}
+	outAudio.mixStall = 0
 	frames := int(target-queued) / 4
 	if cap(outAudio.acc) < frames*2 {
 		outAudio.acc = make([]int32, frames*2)
@@ -570,7 +621,7 @@ func outMixStepLocked() (lost bool, drained []sdl.AudioDeviceID) {
 	}
 	if mixed == 0 {
 		// Nothing to play: SDL plays silence by itself, no need to queue it.
-		return false, drained
+		return "", drained
 	}
 	acc = acc[:mixed*2]
 	gain := outAudio.gain
@@ -591,7 +642,44 @@ func outMixStepLocked() (lost bool, drained []sdl.AudioDeviceID) {
 		out[2*i+1] = byte(uint16(s) >> 8)
 	}
 	_ = sdl.QueueAudio(dev, out)
-	return false, drained
+	return "", drained
+}
+
+// outMixPendingLocked reports whether any virtual output has sound waiting to
+// play (so a stalled headset queue is silence, not a quiet moment).
+func outMixPendingLocked() bool {
+	for id, d := range outAudio.devs {
+		if !d.paused && d.draining == 0 && d.real == 0 && len(d.fifo) > d.head && outPlaysLocked(id) {
+			return true
+		}
+	}
+	return false
+}
+
+// bluealsaPCMAddr is the device address in a BlueALSA PCM ("DEV=AA:BB:…"),
+// "" when the string is not one.
+func bluealsaPCMAddr(pcm string) string {
+	_, rest, ok := strings.Cut(pcm, "DEV=")
+	if !ok {
+		return ""
+	}
+	addr, _, _ := strings.Cut(rest, ",")
+	if !looksLikeBluetoothAddress(strings.TrimSpace(addr)) {
+		return ""
+	}
+	return strings.TrimSpace(addr)
+}
+
+// audioRouteLinkChanged is the output monitor's note that the kernel's
+// Bluetooth link list changed: a headset connected, dropped or came back. A
+// reconnect is a fresh stream, so any hold left from the last one is dropped
+// and the headset is tried at once instead of waiting it out (the report of a
+// headset that reconnects and stays silent).
+func audioRouteLinkChanged() {
+	outAudio.mu.Lock()
+	outAudio.failedPCM, outAudio.failedTries, outAudio.holdUntil = "", 0, time.Time{}
+	outAudio.mu.Unlock()
+	audioRouteKick()
 }
 
 // outHandBackLocked queues d's unplayed backlog on its speaker device d.real
@@ -621,7 +709,7 @@ func outToSpeaker() {
 		outAudio.mixStop = nil
 	}
 	mixDev := outAudio.mixDev
-	outAudio.mixDev, outAudio.pcm = 0, ""
+	outAudio.mixDev, outAudio.pcm, outAudio.mixStall = 0, "", 0
 	// Neither the music's shared PCM nor the bit-perfect DAC device outlives
 	// the route it was on.
 	outAudio.gameMix, outAudio.gameKeep = "", 0
@@ -696,6 +784,7 @@ func outToHeadsetLocked(pcm string, id sdl.AudioDeviceID, rate int32) {
 	}
 	sdl.PauseAudioDevice(id, false)
 	outAudio.mixDev, outAudio.mixRate, outAudio.pcm = id, rate, pcm
+	outAudio.mixStall = 0
 	for _, d := range outAudio.devs {
 		// The mixer needs no device of its own: one without a speaker is
 		// heard again.
@@ -987,7 +1076,7 @@ func outDetachForChildLocked() []sdl.AudioDeviceID {
 	if outAudio.mixDev != 0 {
 		ids = append(ids, outAudio.mixDev)
 	}
-	outAudio.mixDev, outAudio.pcm = 0, ""
+	outAudio.mixDev, outAudio.pcm, outAudio.mixStall = 0, "", 0
 	for _, d := range outAudio.devs {
 		if d.real != 0 {
 			ids = append(ids, d.real)

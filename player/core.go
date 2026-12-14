@@ -6831,7 +6831,7 @@ func handleTrigger(renderer *sdl.Renderer, config *Config, element Element) {
 	case "offline_cache_scan":
 		added := offlineCacheIndexLibrary()
 		ensureOfflineCacheScene(config)
-		showToast(fmt.Sprintf("Indexed %d artwork file(s)", added), ToastSuccess())
+		showToast(fmt.Sprintf("Indexed %s", pluralizeCount(added, "artwork file", "artwork files")), ToastSuccess())
 	case "a11y_toggle_one_handed":
 		a11yPack.OneHanded = !a11yPack.OneHanded
 		a11yPackApply()

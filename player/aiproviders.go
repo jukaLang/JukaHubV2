@@ -118,9 +118,14 @@ var aiProviderList = []aiProvider{
 		KeyNote: "A free key from aistudio.google.com",
 		// Gemini's OpenAI-compatible endpoint: the same request shape, a
 		// Google AI Studio key.
-		Endpoint:     "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-		DefaultModel: "gemini-2.0-flash",
-		VisionModel:  "gemini-2.0-flash",
+		Endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+		// Google shut gemini-2.0-flash down on 1 June 2026: every call to it
+		// answers 404 "no longer available", which read as "No Google Gemini
+		// model is available right now" (Juka 2026-12-13). 3.8 Flash is the
+		// stable Flash model Google routes the retired 2.5 Pro to, and it
+		// reads text, pictures, audio and video.
+		DefaultModel: "gemini-3.8-flash",
+		VisionModel:  "gemini-3.8-flash",
 		Family:       aiFamilyOpenAI,
 	},
 	{
@@ -233,12 +238,37 @@ func aiModelSetting(p aiProvider) string {
 	return "ai_model_" + p.ID
 }
 
+// googleRetiredModels are Gemini ids Google has shut down, each with the model
+// that answers in its place. A config saved before a shutdown keeps working
+// without the user editing JSON (Groq's retired ids work the same way,
+// normalizeGroqModel).
+var googleRetiredModels = map[string]string{
+	"gemini-2.0-flash":          "gemini-3.8-flash",
+	"gemini-2.0-flash-001":      "gemini-3.8-flash",
+	"gemini-2.0-flash-lite":     "gemini-3.5-flash-lite",
+	"gemini-2.0-flash-lite-001": "gemini-3.5-flash-lite",
+	"gemini-2.5-pro":            "gemini-3.8-flash",
+}
+
+// aiModelCurrent maps a retired model id onto the one that answers in its
+// place for that provider.
+func aiModelCurrent(p aiProvider, model string) string {
+	if p.ID != "google" || model == "" {
+		return model
+	}
+	if replacement, ok := googleRetiredModels[strings.ToLower(model)]; ok {
+		logDebug("ai", "model %q was retired; using %q", model, replacement)
+		return replacement
+	}
+	return model
+}
+
 // aiModelFrom is a provider's configured model, or its default.
 func aiModelFrom(c *Config, p aiProvider) string {
 	if c != nil && c.Variables.Custom != nil {
 		if v, ok := c.Variables.Custom[aiModelSetting(p)].(string); ok {
 			if m := strings.TrimSpace(v); m != "" {
-				return m
+				return aiModelCurrent(p, m)
 			}
 		}
 	}

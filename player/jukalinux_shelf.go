@@ -66,6 +66,8 @@ func jlxBuiltinApps(config *Config) []jlxApp {
 		{Name: "Calculator", Icon: "calculator", Internal: "calc", Builtin: true, Description: "Quick sums"},
 		{Name: "Tasks", Icon: "cpu", Internal: "tasks", Builtin: true, Description: "What is open and running"},
 		{Name: "Store", Icon: "store", Internal: "store", Builtin: true, Description: "Install local apps"},
+		{Name: "App Installer", Icon: "apps", Internal: "installer", Builtin: true, Description: "Install common software"},
+		{Name: "Search", Icon: "search", Internal: "search", Builtin: true, Description: "Find apps, files and settings"},
 		{Name: "Settings", Icon: "settings", Internal: "settings", Builtin: true, Description: "Desktop settings"},
 	}
 	// Evergreen is a fixed green skin: a theme picker there could only
@@ -83,14 +85,7 @@ func jlxBuiltinApps(config *Config) []jlxApp {
 	addScene("Notes", "text", "Notes", "Write on this device")
 	addScene("Music", "music", "MusicPlayer", "Play your music")
 	addScene("Games", "games", "Games", "Your game library")
-	addScene("Alarm", "alarm", "Alarm", "Alarms and timers")
-	addScene("Podcasts", "podcasts", "Podcasts", "Listen to podcasts")
-	addScene("Live TV", "livetv", "LiveTV", "Watch live TV")
-	addScene("Shorts", "youtube", "Shorts", "Short videos")
-	addScene("Tube", "youtube", "Tube", "Videos")
-	addScene("Packages", "packages", "Packages", "Installed packages")
 	apps = append(apps, jlxApp{Name: "JukaHub", Icon: "juka", Internal: "juka", Builtin: true, Description: "JukaHub in a window"})
-	apps = append(apps, jlxApp{Name: "Search", Icon: "search", Internal: "search", Builtin: true, Description: "Search apps, files, chats and games"})
 	return apps
 }
 
@@ -350,6 +345,10 @@ func jlxLaunchApp(config *Config, app jlxApp) {
 		jlxOpenTasks(config)
 	case "store":
 		jlxOpenStore(config)
+	case "installer":
+		jlxOpenInstaller(config)
+	case "search":
+		jlxOpenSearch(config, "")
 	case "settings":
 		jlxOpenSettings(config)
 	case "themes":
@@ -358,11 +357,6 @@ func jlxLaunchApp(config *Config, app jlxApp) {
 		jlxOpenCamera(config)
 	case "juka":
 		jlxOpenView(config, "")
-	case "search":
-		jlxOpenView(config, "")
-		if config != nil {
-			homeSearchBegin(config)
-		}
 	case "library":
 		jlxOpenLibrary(config)
 	}
@@ -396,7 +390,15 @@ func jlxRunPendingApp(config *Config) {
 		return
 	}
 	if app.Console {
+		if _, err := jlxLookPath(app.Exec); err != nil {
+			jlxNotice(app.Name+" needs "+app.Exec+" on this device.", true)
+			return
+		}
 		jlxOpenTerminalFor(config, *app)
+		return
+	}
+	if _, err := jlxLookPath(app.Exec); err != nil {
+		jlxNotice(app.Name+" needs "+app.Exec+" on this device.", true)
 		return
 	}
 	cmd := jlxExecCommand(app.Exec, app.Args...)
@@ -425,7 +427,7 @@ func jlxProcStop(p *jlxProc) {
 
 // jlxExecCommand is a small seam: tests can inspect the command line
 // without starting a process.
-func jlxExecCommand(path string, args ...string) *exec.Cmd {
+var jlxExecCommand = func(path string, args ...string) *exec.Cmd {
 	return exec.Command(path, args...)
 }
 
@@ -885,6 +887,52 @@ func jlxDrawDesktop(r *sdl.Renderer, config *Config, L jlxPalette) {
 		}
 		rect := sdl.Rect{X: area.X + m.pad + int32(col)*cellW, Y: area.Y + m.pad + int32(row)*cellH, W: cellW - m.gap, H: cellH - m.gap}
 		jlxDrawDesktopApp(r, config, L, app, fmt.Sprintf("dapp:%d", i), rect)
+	}
+	// Surface a small set of Home widgets on the desktop: the clock, the
+	// battery and, when weather is on, today's forecast. They mirror the
+	// Home info widgets without opening JukaHub.
+	jlxDrawDesktopWidgets(r, config, L, area, hintH)
+
+	// Surface the Home now-playing widget on the desktop, so what is playing
+	// is visible without opening JukaHub.
+	if title, pos, dur, playing, paused := ambientNowPlaying(); playing && strings.TrimSpace(title) != "" {
+		status := "Playing"
+		if paused {
+			status = "Paused"
+		}
+		panelH := m.rowH + jlxS(10)
+		panelW := area.W / 3
+		if panelW < jlxS(240) {
+			panelW = jlxS(240)
+		}
+		if panelW > jlxS(380) {
+			panelW = jlxS(380)
+		}
+		panel := sdl.Rect{X: area.X + m.pad, Y: area.Y + area.H - hintH - m.pad - panelH - m.gap, W: panelW, H: panelH}
+		jlxPanel(r, panel, m.radius, L.surface, L.border)
+		iconDraw(r, "music", sdl.Rect{X: panel.X + m.pad, Y: panel.Y + jlxS(6), W: m.icon, H: m.icon}, L.accent)
+		textX := panel.X + m.pad + m.icon + m.gap
+		statusW := jlxTextWidthRaw(config, "caption", status)
+		jlxTextRaw(r, config, "caption", status, L.muted, panel.X+panel.W-m.pad-statusW, panel.Y+jlxS(8))
+		titleY := panel.Y + jlxS(8) + m.lineH[jlxRoleCaption] + jlxS(2)
+		room := panel.X + panel.W - m.pad - textX
+		jlxTextRaw(r, config, "label", jlxTruncateRaw(config, "label", title, room), L.ink, textX, titleY)
+		if dur > 0 {
+			barY := titleY + m.lineH[jlxRoleLabel] + jlxS(4)
+			bar := sdl.Rect{X: textX, Y: barY, W: room, H: jlxS(4)}
+			jlxPanel(r, bar, jlxS(2), L.surface2, sdl.Color{})
+			frac := pos / dur
+			if frac < 0 {
+				frac = 0
+			}
+			if frac > 1 {
+				frac = 1
+			}
+			fillW := int32(float64(bar.W) * frac)
+			if fillW > 0 {
+				jlxPanel(r, sdl.Rect{X: bar.X, Y: bar.Y, W: fillW, H: bar.H}, jlxS(2), L.accent, sdl.Color{})
+			}
+		}
 	}
 	if jlxWinTop() == nil && !jlx.startOpen && !jlx.taskbarMenu && !jlx.menu.open && !jlx.switcher.open {
 		jlxDrawHint(r, config, L, sdl.Rect{X: area.X, Y: area.Y + area.H - hintH - m.gap, W: area.W, H: hintH}, jlxDesktopHints()...)

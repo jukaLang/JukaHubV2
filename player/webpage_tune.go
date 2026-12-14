@@ -160,7 +160,7 @@ func webTuneNow() webTune {
 		webTuneState.tune = webTuneTiles(webTuneFor(trimui, soc, runtime.NumCPU(), os.Getenv("JUKAHUB_WEB_DECODE")),
 			os.Getenv("JUKAHUB_WEB_TILES"))
 		t := webTuneState.tune
-		logInfo("browser", "reader tune: %s, %d decode thread(s), %.1f screen(s) ahead, %d downloads at once, %d page tiles",
+		logInfo("browser", "reader tune: %s, %d decode threads, %.1f screens ahead, %d downloads at once, %d page tiles",
 			t.Name, t.DecodeWorkers, t.AheadScreens, t.FetchWorkers, t.Tiles)
 	})
 	return webTuneState.tune

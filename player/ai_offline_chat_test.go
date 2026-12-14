@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -25,6 +26,40 @@ func TestAiLiteWantedWithoutKeyIgnoresDeviceTools(t *testing.T) {
 	appConfig.Variables.Custom[aiToolsSetting] = true
 	if !aiLiteWanted("", "what is a comet?") {
 		t.Error("a question with no key did not go to the offline path with tools on")
+	}
+}
+
+// A provider that says the model itself is gone is recognised, so the chat can
+// answer on the device instead of printing a dead end: Gemini 2.0 Flash was
+// shut down on 1 June 2026 and answered 404 for every question.
+func TestAiNoModelError(t *testing.T) {
+	if !aiNoModelError(&groqError{status: 404, msg: "model not found", model: true}) {
+		t.Error("a model-specific failure was not recognised")
+	}
+	if aiNoModelError(&groqError{status: 401, msg: "invalid key"}) {
+		t.Error("a key failure was taken for a missing model")
+	}
+	if aiNoModelError(errors.New("network down")) {
+		t.Error("a plain error was taken for a missing model")
+	}
+}
+
+// A saved Gemini model that Google has shut down is swapped for the one that
+// answers now, and a current id is left alone.
+func TestAiModelCurrentReplacesRetiredGemini(t *testing.T) {
+	p, _ := aiProviderFor("google")
+	if p.DefaultModel != "gemini-3.8-flash" {
+		t.Fatalf("Google's default model is %q, want a model Google still serves", p.DefaultModel)
+	}
+	if got := aiModelCurrent(p, "gemini-2.0-flash"); got != "gemini-3.8-flash" {
+		t.Errorf("retired id: got %q", got)
+	}
+	if got := aiModelCurrent(p, "gemini-3.8-flash"); got != "gemini-3.8-flash" {
+		t.Errorf("current id changed: got %q", got)
+	}
+	other, _ := aiProviderFor("openai")
+	if got := aiModelCurrent(other, "gemini-2.0-flash"); got != "gemini-2.0-flash" {
+		t.Errorf("another provider's model was rewritten: got %q", got)
 	}
 }
 

@@ -648,7 +648,7 @@ func coreFixScan() {
 	for _, b := range broken {
 		names = append(names, b.core+" ("+b.problem+")")
 	}
-	logWarn("emulators", "core fix: %d core(s) cannot load on this firmware: %s", len(broken), strings.Join(names, "; "))
+	logWarn("emulators", "core fix: %s cannot load on this firmware: %s", pluralizeCount(len(broken), "core", "cores"), strings.Join(names, "; "))
 	if !coreRepairLock() {
 		logWarn("emulators", "core fix: the device stayed busy; the cores are looked at again at the next start")
 		return

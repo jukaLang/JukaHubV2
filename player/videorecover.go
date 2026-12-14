@@ -555,6 +555,19 @@ func mediaSkippablePage(page string) bool {
 	return page != "" && isHTTPMediaURL(page) && !isDirectStreamURL(page)
 }
 
+// mediaStreamHealthForgetSkips clears the stream-first memory after yt-dlp was
+// updated. Two failed streams used to send every YouTube video to a download
+// for a while; if the old extractor was the cause, that lesson is wrong now,
+// and keeping it would hide the fix.
+func mediaStreamHealthForgetSkips() {
+	mediaStreamHealth.mu.Lock()
+	mediaStreamHealth.failures = 0
+	mediaStreamHealth.lastFailed = ""
+	mediaStreamHealth.skipAll = time.Time{}
+	mediaStreamHealth.skipPage = map[string]time.Time{}
+	mediaStreamHealth.mu.Unlock()
+}
+
 // mediaStreamSkipped reports whether page should be downloaded rather than
 // streamed, because streaming it — or, for a YouTube video, streaming YouTube
 // here — failed a moment ago.

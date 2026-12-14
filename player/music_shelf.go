@@ -4,6 +4,7 @@ package main
 // Media and a file opened here have the same album and artwork.
 
 import (
+	"fmt"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -242,7 +243,7 @@ func musicShelfFolders(m *mlibModel, search string) []musicShelfRow {
 	rows := make([]musicShelfRow, 0, len(counts))
 	for dir, n := range counts {
 		rows = append(rows, musicShelfRow{kind: "folder", key: dir, title: musicShelfFolderName(dir),
-			sub: strconv.Itoa(n) + " track(s)", path: dir})
+			sub: fmt.Sprintf("%d track(s)", n), path: dir})
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		if rows[i].title != rows[j].title {
@@ -315,7 +316,7 @@ func musicShelfBuildRows(m *mlibModel, tab int, artist, album, folder, search st
 					count = len(ch)
 				}
 			}
-			sub := g.sub + " · " + strconv.Itoa(count) + " chapter(s)"
+			sub := g.sub + " · " + pluralizeCount(count, "chapter", "chapters")
 			if progress.Finished {
 				sub += " · Finished"
 			} else if progress.Path != "" {
@@ -345,7 +346,9 @@ func musicShelfBuildRows(m *mlibModel, tab int, artist, album, folder, search st
 		}
 		rows := make([]musicShelfRow, 0, len(byArtist))
 		for _, row := range byArtist {
-			row.sub += " album(s)"
+			if nn, err := strconv.Atoi(row.sub); err == nil {
+				row.sub = pluralizeCount(nn, "album", "albums")
+			}
 			rows = append(rows, row)
 		}
 		sort.Slice(rows, func(i, j int) bool { return rows[i].key < rows[j].key })
@@ -360,7 +363,7 @@ func musicShelfBuildRows(m *mlibModel, tab int, artist, album, folder, search st
 			continue
 		}
 		rows = append(rows, musicShelfRow{kind: "album", key: g.key, title: g.title,
-			sub: g.sub + " · " + strconv.Itoa(len(g.items)) + " track(s)", art: g.art})
+			sub: g.sub + " · " + fmt.Sprintf("%d track(s)", len(g.items)), art: g.art})
 	}
 	return rows
 }

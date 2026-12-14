@@ -725,16 +725,10 @@ var netToolsHeaderGlyph = func(r *sdl.Renderer, box sdl.Rect, _ sdl.Color) {
 	DrawHomeIcon(r, "network", box, false)
 }
 
-// netToolsHeader is the page bar; its subtitle says what the network allows.
-func netToolsHeader(net toolsHubNet) UIPageHeader {
-	sub := "File servers, probes and lookups for this network"
-	subInk := sdl.Color{}
-	switch {
-	case net.ip == "":
-		sub, subInk = "Offline — connect to Wi-Fi to use most of these tools", ColorToastWarn
-	case !net.online:
-		sub, subInk = "No internet on this Wi-Fi — local tools still work", ColorToastWarn
-	}
+// netToolsHeader is the page bar; its subtitle says what the network allows
+// and, when it is fine, what the page is doing right now.
+func netToolsHeader(net toolsHubNet, tiles []toolsHubTile) UIPageHeader {
+	sub, subInk := netToolsHeaderLine(net, tiles)
 	return UIPageHeader{
 		Title:         "Network tools",
 		Subtitle:      sub,
@@ -742,6 +736,52 @@ func netToolsHeader(net toolsHubNet) UIPageHeader {
 		TitleSize:     menuTitleSize,
 		Glyph:         netToolsHeaderGlyph,
 	}
+}
+
+// netToolsHeaderLine is the header's live line. A missing network comes first,
+// then a probe that is running, then one that failed, then the servers that
+// are on. Only a page with none of those keeps the plain description.
+func netToolsHeaderLine(net toolsHubNet, tiles []toolsHubTile) (string, sdl.Color) {
+	switch {
+	case net.ip == "":
+		return "Offline — connect to Wi-Fi to use most of these tools", ColorToastWarn
+	case !net.online:
+		return "No internet on this Wi-Fi — local tools still work", ColorToastWarn
+	}
+	running, failed, servers := 0, 0, 0
+	runningLabel := ""
+	for _, t := range tiles {
+		if res, ok := netToolsResultOf(t.id); ok {
+			switch {
+			case res.running:
+				running++
+				runningLabel = t.label
+			case res.failed:
+				failed++
+			}
+		}
+		// A running server is good or a warning (Telnet is not encrypted),
+		// and neither is a failure.
+		if spec, ok := netToolsSpecFor(t.id); ok && spec.mode == netToolsModeServer &&
+			(t.tone == toolsHubToneGood || t.tone == toolsHubToneWarn) {
+			servers++
+		}
+	}
+	switch {
+	case running == 1:
+		return "Checking " + runningLabel + "…", ColorTextAccent()
+	case running > 1:
+		return "Checking " + netToolsCount(running, "tool", "tools") + "…", ColorTextAccent()
+	case failed == 1:
+		return "One tool needs a look — open it for the answer", ColorToastWarn
+	case failed > 1:
+		return netToolsCount(failed, "tool needs", "tools need") + " a look — open one for the answer", ColorToastWarn
+	case servers == 1:
+		return "One server is running — open it for the address", ToastSuccessInk()
+	case servers > 1:
+		return netToolsCount(servers, "server is", "servers are") + " running", ToastSuccessInk()
+	}
+	return "File servers, probes and lookups for this network", sdl.Color{}
 }
 
 // renderNetTools draws the page, the shared bars and, on top, the sheet.
@@ -755,7 +795,7 @@ func renderNetTools(renderer *sdl.Renderer, config *Config) {
 	if netTools.tiles == nil || netToolsVersion() != netTools.builtVersion || time.Since(netTools.builtAt) > time.Second {
 		netToolsRebuild(net)
 	}
-	toolsHubDrawPage(renderer, config, &netTools.page, netToolsHeader(net), netTools.tiles, net.ip,
+	toolsHubDrawPage(renderer, config, &netTools.page, netToolsHeader(net, netTools.tiles), netTools.tiles, net.ip,
 		toolsHubRingVisible() && !netTools.sheet.open)
 	renderStatusBar(renderer, config)
 	renderFooter(renderer, config)
@@ -780,6 +820,24 @@ func netToolsShowSheet(id string) {
 	netTools.sheetKey = netToolsSheetKey{}
 	netTools.sheet.open = true
 	netToolsSyncSheet()
+	netTools.sheet.focus = netToolsSafePillIndex(netTools.sheet.pills, netTools.sheet.focus)
+}
+
+// netToolsSafePillIndex is the pill a sheet opens on: focus itself, unless it
+// is a dangerous action, in which case the first other pill. The tile's A
+// press starts a server and opens its sheet in one go; with "Stop server"
+// focused the next press switched the server off again, which looked like a
+// server that stops by itself (Telnet, 2026-12-13). Pure.
+func netToolsSafePillIndex(pills []toolsHubPill, focus int) int {
+	if focus < 0 || focus >= len(pills) || !pills[focus].danger {
+		return focus
+	}
+	for i, p := range pills {
+		if !p.danger {
+			return i
+		}
+	}
+	return focus
 }
 
 // netToolsCloseSheet closes the sheet.
@@ -1256,6 +1314,22 @@ func netToolsServerPress(id string) {
 	netToolsShowSheet(id)
 }
 
+// netToolsClipScanTarget reads the host the clipboard scan should run on.
+// text is what the clipboard held. An empty or unusable clipboard answers an
+// empty host, and the tile opens the keyboard instead of doing nothing.
+func netToolsClipScanTarget() (text, host string) {
+	text, _ = powerClipboardText()
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "", ""
+	}
+	host, err := powerCleanHost(text)
+	if err != nil {
+		return text, ""
+	}
+	return text, host
+}
+
 // netToolsRerun runs a tool again with what it ran on last, and shows it.
 func netToolsRerun(config *Config, id string) {
 	spec, ok := netToolsSpecFor(id)
@@ -1276,14 +1350,12 @@ func netToolsRerun(config *Config, id string) {
 			return
 		}
 	case "clipscan":
-		text, err := powerClipboardText()
-		if err != nil || text == "" {
-			ShowToast("Copy a host name or IP address first, then scan it", ToastKindWarning)
-			return
-		}
-		host, err := powerCleanHost(text)
-		if err != nil {
-			ShowToast(err.Error(), ToastKindWarning)
+		// Nothing usable on the clipboard: the keyboard asks for a host,
+		// seeded with what was copied so a mistake is an edit (Juka
+		// 2026-12-13: an empty clipboard left the tile doing nothing).
+		text, host := netToolsClipScanTarget()
+		if host == "" {
+			vkOpenNetPrompt(netPromptHost, text)
 			return
 		}
 		target = host
@@ -1316,6 +1388,9 @@ func netToolsPrompt(id string) {
 		vkOpenNetPrompt(netPromptWhois, res.target)
 	case "codec":
 		vkOpenNetPrompt(netPromptCodec, res.target)
+	case "clipscan":
+		// The host the scan asks for: the last one, or what was copied.
+		vkOpenNetPrompt(netPromptHost, res.target)
 	}
 }
 

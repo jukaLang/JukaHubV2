@@ -270,7 +270,7 @@ func shutdownDrawSeeYou(renderer *sdl.Renderer, config *Config, name string) {
 // shutdownDrawBatteryCard is the built-in clock-and-battery card: the time,
 // the battery's charge as a bar and a number, and what is happening.
 func shutdownDrawBatteryCard(renderer *sdl.Renderer, config *Config, title, clock string, battery int) {
-	big := getFontSized(config, "big", 72)
+	big := FontForRole(config, TypeTitle)
 	small := FontForRole(config, TypeBody)
 	if big == nil || small == nil {
 		return

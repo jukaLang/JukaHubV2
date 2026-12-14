@@ -558,6 +558,15 @@ larger screens; corner radii match the same scale (`RadiusSM` … `RadiusXXL`).
 
 ### Typography
 
+One type scale, used everywhere through `FontForRole` in `player/design.go`:
+Caption 14, Label 16, Body 18, Heading 22, Title 28 px. Raw
+`getFontSized(...)` calls are not allowed; page titles come from one pattern
+(`statusBarCaption`, which ignores the scene name) so every screen agrees.
+User-facing copy never uses `(s)` or `N/A` readouts — pluralise with
+`pluralizeCount` (see `player/favorites.go`) and leave `sched_model.go`'s
+`N/A` handling as data parsing. Icons are drawn with outlined, even strokes
+(see `player/iconstroke_test.go`).
+
 Bundled Inter (`Inter-Regular.ttf`). Text is drawn through the caching text
 renderer, which reads the font's `cmap` and substitutes characters the font
 cannot draw (full-width forms, `【】`, circled digits, emoji) so a title never

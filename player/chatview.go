@@ -433,7 +433,12 @@ type chatItem struct {
 	bubbleW int32
 	bubbleH int32
 	status  string
-	lay     *chatBubbleLayout
+	statusY int32
+	// react is the like/dislike counts line under the bubble, "" when the
+	// message has neither.
+	react  string
+	reactY int32
+	lay    *chatBubbleLayout
 }
 
 const chatItemTyping = -1
@@ -1034,6 +1039,15 @@ func chatItemFor(msgs []ChatMessage, i int, fonts chatFonts, m chatMetrics, view
 	it.bubbleW, it.bubbleH = chatBubbleSize(msg, it.lay, fonts, m)
 	it.bubbleY = h
 	h += it.bubbleH
+	it.statusY = it.bubbleY + it.bubbleH + chatPx(3)
+	// The counts sit under the bubble, and the status line under them, so a
+	// message with likes keeps saying whether it was sent.
+	it.react = chatReactionLine(*msg)
+	if it.react != "" {
+		it.reactY = it.statusY
+		h += m.metaH + chatPx(3)
+		it.statusY += m.metaH + chatPx(3)
+	}
 	if chatIsOwn(*msg) {
 		it.status = chatStatusFor(msg, tab)
 	} else if msg.Error != "" {
@@ -1664,6 +1678,19 @@ func chatDrawMessage(renderer *sdl.Renderer, config *Config, fonts chatFonts, m 
 			}
 		}
 	}
+	if it.react != "" {
+		col := ColorTextTertiary()
+		if msg.Liked || msg.Disliked {
+			// The vote is this device's own: the line says it in the accent.
+			col = glassAccent()
+		}
+		rx := bubble.X
+		if own {
+			rw, _ := measureText(fonts.meta, it.react)
+			rx = bubble.X + bubble.W - rw
+		}
+		chatText(renderer, config, fonts.meta, ellipsize(fonts.meta, it.react, bubble.W), col, rx, it.top+it.reactY)
+	}
 	if it.status != "" {
 		col := ColorTextTertiary()
 		if msg.Error != "" {
@@ -1674,7 +1701,7 @@ func chatDrawMessage(renderer *sdl.Renderer, config *Config, fonts chatFonts, m 
 		if own {
 			sx = bubble.X + bubble.W - sw
 		}
-		chatText(renderer, config, fonts.meta, it.status, col, sx, bubble.Y+bubble.H+chatPx(3))
+		chatText(renderer, config, fonts.meta, it.status, col, sx, it.top+it.statusY)
 	}
 	if body := chatClipRect(bubble, list); body.W > 0 && body.H > 0 {
 		chatMessageHits = append(chatMessageHits, chatMessageHit{

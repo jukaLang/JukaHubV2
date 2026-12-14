@@ -215,21 +215,34 @@ func cardCheckReadEstimate(vol *cardCheckVolume) string {
 	return fmt.Sprintf("about %d minutes or more", mins)
 }
 
-func cardCheckRenderScreen(renderer *sdl.Renderer, config *Config) {
-	snap := cardCheckSnapshot()
-	status, statusColor := "", ColorTextMuted()
+// cardCheckHeaderStatus is the header's line: the run under way, the last
+// verdict, or a card the screen could not find. The plain question shows only
+// when there is nothing else to say.
+func cardCheckHeaderStatus(snap cardCheckSnap, vol *cardCheckVolume, volErr string) (string, sdl.Color) {
 	switch {
 	case snap.running:
-		status, statusColor = "Checking…", ToastWarnInk()
+		return "Checking…", ToastWarnInk()
 	case len(snap.steps) > 0:
-		status = "Last check: " + cardCheckVerdict(snap.steps)
+		status := "Last check: " + cardCheckVerdict(snap.steps)
+		ink := ColorTextSecondary()
 		switch cardCheckWorst(snap.steps) {
 		case ccOK:
-			statusColor = ToastSuccessInk()
+			ink = ToastSuccessInk()
 		case ccWarn, ccBad:
-			statusColor = ToastWarnInk()
+			ink = ToastWarnInk()
 		}
+		return status, ink
+	case snap.vol == nil && vol == nil && volErr != "":
+		return "No games card found", ToastWarnInk()
+	case snap.vol == nil && vol == nil:
+		return "Looking for the games card…", ColorTextMuted()
 	}
+	return "Is the SD card with your games healthy?", ColorTextMuted()
+}
+
+func cardCheckRenderScreen(renderer *sdl.Renderer, config *Config) {
+	snap := cardCheckSnapshot()
+	status, statusColor := cardCheckHeaderStatus(snap, cardCheckScreen.vol, cardCheckScreen.volErr)
 	header := tbxHeader("Card check", "Is the SD card with your games healthy?", "disk", status, statusColor)
 	fonts, ok := tbxLoadFonts(config)
 	if !ok {

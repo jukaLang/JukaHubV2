@@ -2277,13 +2277,7 @@ func diagnosePort(name, script string, started time.Time) (gameDiagReport, bool)
 	// The port's own log names a file it needs and its folder does not have
 	// ("ERROR: ua_host64 is missing"): a certain cause, not a silent end.
 	if missing := gameDiagPortLogMissingFile(script, dir, output); missing != "" {
-		report.Issues = append(report.Issues, launchIssue{
-			Level:  int(gameDiagSure),
-			Title:  "The port is missing a file it needs",
-			Files:  []string{missing},
-			Where:  dir,
-			Detail: "The port's own log says " + missing + " is missing from this folder. Reinstall the port from PortMaster. If " + missing + " is one of the original game's files, copy it into this folder.",
-		})
+		report.Issues = append(report.Issues, gameDiagPortMissingFileIssue(missing, dir, script))
 	}
 	return finish(dir)
 }
@@ -2376,6 +2370,59 @@ func gameDiagPortLogMissingFile(script, dir string, lines []string) string {
 		return name
 	}
 	return ""
+}
+
+// gameDiagPortFileCopies lists the other folders of the same port on the card
+// that hold name: the same folder beside the script and in the card's other
+// ports folders, PortMaster's Data/ports among them. Empty when the file is
+// nowhere JukaHub can see.
+func gameDiagPortFileCopies(name, dir, script string) []string {
+	var out []string
+	for _, cand := range portDataDirCandidates(script) {
+		if cand == "" || (dir != "" && strings.EqualFold(filepath.Clean(cand), filepath.Clean(dir))) {
+			continue
+		}
+		found, ok := gameDiagFileIn(cand, name)
+		if !ok {
+			continue
+		}
+		if info, err := os.Stat(found); err == nil && !info.IsDir() {
+			out = append(out, found)
+		}
+	}
+	return out
+}
+
+// gameDiagPortMissingFileIssue is the finding for a file the port's own log
+// names and its folder does not have. The card draws the file, the copy on the
+// card when there is one (From) and the folder it goes in (Where) as their own
+// lines, so the detail says only what to do, in short sentences: a paragraph
+// that named both folders again was the longest text on the card.
+func gameDiagPortMissingFileIssue(name, dir, script string) launchIssue {
+	return launchIssue{
+		Level:  int(gameDiagSure),
+		Title:  "The port is missing a file it needs",
+		Files:  []string{name},
+		From:   gameDiagPortFileCopies(name, dir, script),
+		Where:  dir,
+		Detail: gameDiagPortMissingFileDetail(name, dir, script),
+	}
+}
+
+// gameDiagPortMissingFileDetail says what to do about a file the port's own
+// log names and its folder does not have. A copy elsewhere on the card is
+// named first: copying it needs no Wi-Fi, and the port's script stops in the
+// first folder its search finds — a copy left in Data/ports while Roms/Ports
+// holds the empty folder is a usual reason (JH-N3AB2E was told only to
+// reinstall, though the file was on the card). With no copy the port has to be
+// installed again, which PortMaster downloads.
+func gameDiagPortMissingFileDetail(name, dir, script string) string {
+	if copies := gameDiagPortFileCopies(name, dir, script); len(copies) > 0 {
+		return "Copy the file from the first folder into the second with Files, then start the port again. " +
+			"A copy in another folder does not help, because the port's script stops only in its own folder."
+	}
+	return "Press Update on this port's row in the Ports panel to install the port again. PortMaster downloads it, " +
+		"so Wi-Fi must be on. Or copy " + name + " in with Files, from a backup of the port."
 }
 
 // gameDiagPortDataTitle is the finding about game files that are not there

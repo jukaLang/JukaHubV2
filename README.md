@@ -395,6 +395,9 @@ install.
 - **Controllers** ask first: **Play** on the viewer page requests control, and
   **A** on the handheld's panel allows it. A phone paired with the companion PIN
   plays without asking. One viewer plays at a time; **X** takes control back.
+- **Internet** puts the same link on a public address through Tailscale Funnel
+  (Tools → Network tools → Tailscale must be on and signed in), so a viewer on
+  another network can open it. The public address closes when sharing stops.
 - **Games too** streams the framebuffer while a game runs (through ffmpeg at
   about 12 fps, or JukaHub's own reader at up to 8 fps and 640 px).
 - On the viewer, **F** or a double-click toggles full screen and **M** cycles
@@ -676,6 +679,9 @@ sheet are drawn diagrams, not captures of a device.
 
 - **NiNjaMAN1210** — for his extensive work in testing and helping develop new
   features.
+- **Max** — contributions.
+- **Oduna** — contributions.
+- **Navion** — contributions.
 
 ## License and thanks
 

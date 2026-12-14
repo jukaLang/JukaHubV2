@@ -370,6 +370,9 @@ func startAudioOutputMonitor() {
 			links := btLinkCount()
 			if links != lastLinks {
 				linkChangedAt = time.Now()
+				// A reconnect is a new stream: retry now, without the wait a
+				// stream that died left behind (audioroute.go).
+				audioRouteLinkChanged()
 			}
 			// A USB DAC plugged in or pulled out (usbdac.go: one small proc
 			// read) moves the sound at once, under the saver too: music plays

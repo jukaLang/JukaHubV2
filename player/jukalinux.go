@@ -618,7 +618,16 @@ func (h jlxHit) center() (int32, int32) {
 	return h.rect.X + h.rect.W/2, h.rect.Y + h.rect.H/2
 }
 
+// jlxPrivacyCurtainActive reports whether the privacy curtain is currently
+// covering the desktop.
+func jlxPrivacyCurtainActive() bool {
+	return jlx.active && jlx.state.PrivacyCurtain && castIsEnabled()
+}
+
 func jlxHitAt(x, y int32) *jlxHit {
+	if jlxPrivacyCurtainActive() {
+		return nil
+	}
 	for i := len(jlx.hits) - 1; i >= 0; i-- {
 		if pointInRect(x, y, jlx.hits[i].rect) {
 			return &jlx.hits[i]
@@ -775,6 +784,9 @@ func jlxFocusRepair() {
 }
 
 func jlxActivateFocused(config *Config) bool {
+	if jlxPrivacyCurtainActive() {
+		return false
+	}
 	h, ok := jlxNavByID(jlx.focusID)
 	if !ok || h.act == nil {
 		return false
@@ -785,6 +797,9 @@ func jlxActivateFocused(config *Config) bool {
 }
 
 func jlxActivateHit(h *jlxHit, config *Config) bool {
+	if jlxPrivacyCurtainActive() {
+		return false
+	}
 	if h == nil || h.act == nil {
 		return false
 	}
@@ -881,6 +896,12 @@ func jlxOpenMode(config *Config, mode string, boot bool) {
 	jlx.store = jlxStoreApps(p)
 
 	jlx.active = true
+	// A sound file in data/jukalinux/sounds plays as JukaLinux's own startup
+	// sound when the desktop opens at boot; otherwise the JukaHub chime is all
+	// there is, as before.
+	if boot && jlxCustomBootSoundPath(jlx.paths) != "" {
+		go jlxPlayCustomBootSound()
+	}
 	if jlxNormalizeMode(savedMode) != mode {
 		jlxSaveState()
 	}
@@ -1047,6 +1068,28 @@ func jlxCurrentID() string {
 		return u.ID
 	}
 	return ""
+}
+
+// jlxResetLogin clears the signed-in user's login secret and returns to the
+// sign-in screen, so a forgotten PIN, pattern, combo or password can be set
+// again by signing in with no secret and using Add user or setup.
+func jlxResetLogin(config *Config) {
+	u := jlxCurrentUser(config)
+	if u == nil {
+		jlxNotice("No user is signed in.", true)
+		return
+	}
+	u.LoginKind = "none"
+	u.LoginSalt = ""
+	u.LoginHash = ""
+	u.LoginIter = 0
+	jlx.users[jlx.current] = *u
+	if err := jlxWriteUsers(jlx.paths, jlx.users); err != nil {
+		jlxNotice("Could not reset sign-in: "+err.Error(), true)
+		return
+	}
+	jlxNotice("Sign-in reset to none. Sign in to set a new one.", false)
+	jlxSignOut(config)
 }
 
 func jlxSignOut(config *Config) {
@@ -1781,21 +1824,6 @@ func jlxDrawAvatar(r *sdl.Renderer, config *Config, L jlxPalette, rect sdl.Rect,
 // ── Wallpaper and notice ─────────────────────────────────────────────────
 
 func jlxDrawWallpaper(r *sdl.Renderer, config *Config, L jlxPalette) {
-	// Honour a wallpaper chosen in the main app (or via the new Background
-	// row in Settings): draw it instead of the theme gradient.
-	ensureBackgroundTexture(r, config)
-	path := ""
-	if config != nil && jlx.state.SyncWallpaper {
-		path = config.Variables.BackgroundImage
-	}
-	if path != "" && !appWallpaperIsShippedDefault(path) && !gifWallpaperPath(path) && bgTexture != nil {
-		_ = r.Copy(bgTexture, nil, &sdl.Rect{X: 0, Y: 0, W: screenWidth, H: screenHeight})
-		jlxBrandRule(r, sdl.Rect{X: 0, Y: 0, W: screenWidth, H: 2}, L)
-		if jlx.state.Droplets {
-			jlxDrawDroplets(r, L)
-		}
-		return
-	}
 	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	for i := int32(0); i < 24; i++ {
 		f := float64(i) / 23.0
@@ -1834,29 +1862,6 @@ func jlxDrawWallpaper(r *sdl.Renderer, config *Config, L jlxPalette) {
 	// A brand rule the width of the panel at the very top, the same one the
 	// shelf and an active window wear.
 	jlxBrandRule(r, sdl.Rect{X: 0, Y: 0, W: screenWidth, H: 2}, L)
-	if jlx.state.Droplets {
-		jlxDrawDroplets(r, L)
-	}
-}
-
-// jlxDrawDroplets paints a few translucent water droplets on the desktop.
-func jlxDrawDroplets(r *sdl.Renderer, L jlxPalette) {
-	if r == nil {
-		return
-	}
-	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-	for i := 0; i < 18; i++ {
-		x := int32((i*137 + 41) % int(screenWidth))
-		y := int32((i*211 + 97) % int(screenHeight))
-		rad := jlxS(6 + int32(i%5))
-		c := L.accent
-		c.A = 34
-		jlxPanel(r, sdl.Rect{X: x, Y: y, W: rad, H: rad}, rad/2, c, sdl.Color{})
-		hi := c
-		hi.A = 80
-		jlxSetColor(r, hi)
-		_ = r.FillRect(&sdl.Rect{X: x + rad/3, Y: y + rad/3, W: rad/3, H: rad/3})
-	}
 }
 
 func jlxDrawNotice(r *sdl.Renderer, config *Config, L jlxPalette) {
@@ -1964,6 +1969,15 @@ func jlxRender(r *sdl.Renderer, config *Config) {
 		}
 		if jlx.pendingApp != nil {
 			jlxDrawConfirm(r, config, L)
+		}
+		// Privacy curtain: while screen sharing/streaming is on and the user
+		// asked for it, cover the desktop so the shared screen shows nothing
+		// private, with the streaming status on top.
+		if jlx.state.PrivacyCurtain && castIsEnabled() {
+			curtain := sdl.Rect{X: 0, Y: 0, W: screenWidth, H: screenHeight}
+			jlxPanel(r, curtain, 0, sdl.Color{R: 0, G: 0, B: 0, A: 200}, sdl.Color{})
+			jlxCenterText(r, config, "heading", "Privacy curtain", L.ink, screenWidth/2, screenHeight/2-jlxS(18))
+			jlxCenterText(r, config, "label", "Screen sharing is on", L.muted, screenWidth/2, screenHeight/2+jlxS(12))
 		}
 	}
 	jlxDrawNotice(r, config, L)

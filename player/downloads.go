@@ -90,6 +90,10 @@ type downloadItem struct {
 	Title  string // empty until yt-dlp reports the real title
 	Source string // uploader / channel, may stay empty
 	Status downloadStatus
+	// Paused holds one row back while the rest of the queue keeps working
+	// (the panel's Cancel on a running row, A on a paused one). It is the
+	// row's own pause; downloads.paused stops every row at once.
+	Paused bool
 
 	Done  int64   // bytes written so far
 	Total int64   // bytes expected, 0 while unknown
@@ -606,6 +610,78 @@ func downloadSetPaused(paused bool) {
 	}
 }
 
+// downloadPauseRow holds one row back (paused) or lets it go again. Pausing a
+// running row cancels its transfer: the worker puts the row back in the queue
+// and its partial file stays, so a later start continues where it stopped.
+// The other rows are not touched. False when the row cannot be paused or was
+// already in that state.
+func downloadPauseRow(id int64, paused bool) bool {
+	downloads.mu.Lock()
+	it := downloads.findLocked(id)
+	if it == nil || (it.Status != downloadQueued && it.Status != downloadActive) || it.Paused == paused {
+		downloads.mu.Unlock()
+		return false
+	}
+	it.Paused = paused
+	var cancel context.CancelFunc
+	if paused && it.Status == downloadActive {
+		cancel = downloads.cancels[id]
+	}
+	downloads.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if !paused {
+		downloadsKick()
+	}
+	return true
+}
+
+// downloadRequeueLocked puts a row back in the queue with no message and no
+// numbers from its last attempt. The caller holds downloads.mu. Restart and
+// retry both start here, so the two cannot reset a row differently.
+func downloadRequeueLocked(it *downloadItem) {
+	it.Status = downloadQueued
+	it.Paused = false
+	it.Err = ""
+	it.Done, it.Total, it.Speed = 0, 0, 0
+	it.partBase, it.partDone, it.partTotal = 0, 0, 0
+}
+
+// downloadRestartRow starts a row again from the beginning of its work. A
+// running row is cancelled — its partial file stays, and yt-dlp continues it —
+// and a failed or finished-with-error row drops its message and its old
+// numbers. It is the panel's answer to a row that looks stuck.
+func downloadRestartRow(id int64) bool {
+	downloads.mu.Lock()
+	it := downloads.findLocked(id)
+	if it == nil {
+		downloads.mu.Unlock()
+		return false
+	}
+	it.Paused = false
+	switch it.Status {
+	case downloadActive:
+		cancel := downloads.cancels[id]
+		downloads.mu.Unlock()
+		if cancel == nil {
+			return false
+		}
+		// The worker reads the cancel as a pause, puts the row back in the
+		// queue, and picks it up again: this row is not paused.
+		cancel()
+		downloadsKick()
+		return true
+	case downloadQueued, downloadFailed:
+		downloadRequeueLocked(it)
+		downloads.mu.Unlock()
+		downloadsKick()
+		return true
+	}
+	downloads.mu.Unlock()
+	return false
+}
+
 // downloadRetry puts a failed row back at the end of the queue.
 func downloadRetry(id int64) bool {
 	downloads.mu.Lock()
@@ -620,12 +696,7 @@ func downloadRetry(id int64) bool {
 		downloads.mu.Unlock()
 		return false
 	}
-	it.Status = downloadQueued
-	it.Err = ""
-	it.Done = 0
-	it.Total = 0
-	it.Speed = 0
-	it.partBase, it.partDone, it.partTotal = 0, 0, 0
+	downloadRequeueLocked(it)
 	yield := downloads.yieldSidecarLocked()
 	downloads.mu.Unlock()
 	if yield != nil {
@@ -1047,10 +1118,11 @@ func downloadsSaveSubtitles(ctx context.Context, it downloadItem) error {
 	return nil
 }
 
-// nextQueuedLocked returns the first waiting row, or nil when the queue is dry.
+// nextQueuedLocked returns the first waiting row that is not held back, or nil
+// when the queue is dry.
 func (d *downloadQueue) nextQueuedLocked() *downloadItem {
 	for _, it := range d.items {
-		if it.Status == downloadQueued {
+		if it.Status == downloadQueued && !it.Paused {
 			return it
 		}
 	}

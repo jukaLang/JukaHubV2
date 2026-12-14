@@ -440,7 +440,7 @@ func main() {
 	}
 
 	if len(r.problems) > 0 {
-		fmt.Printf("i18n-gaps: %d problem(s) in the catalogues\n", len(r.problems))
+		fmt.Printf("i18n-gaps: %d problems in the catalogues\n", len(r.problems))
 		for _, problem := range r.problems {
 			fmt.Println("  " + problem)
 		}

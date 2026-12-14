@@ -1416,7 +1416,7 @@ func autoPerfRecover() {
 		}
 	}
 	if n := autoPerfRestoreWrites(safe); n > 0 {
-		logInfo("power", "auto performance: restored %d CPU setting(s) an interrupted run left changed", n)
+		logInfo("power", "auto performance: restored %s an interrupted run left changed", pluralizeCount(n, "CPU setting", "CPU settings"))
 	}
 }
 

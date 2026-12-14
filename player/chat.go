@@ -65,8 +65,12 @@ type ChatMessage struct {
 	// Likes is how many times this message has been liked. Liked records
 	// whether this device has liked it, so the count and the heart stay in
 	// step.
-	Likes int `json:"likes,omitempty"`
+	Likes int  `json:"likes,omitempty"`
 	Liked bool `json:"liked,omitempty"`
+	// Dislikes and Disliked are the same for the other way: a message can be
+	// liked or disliked, never both at once (chatactions.go).
+	Dislikes int  `json:"dislikes,omitempty"`
+	Disliked bool `json:"disliked,omitempty"`
 }
 
 // chatImageTexture is one decoded chat image with the footprint it occupies.

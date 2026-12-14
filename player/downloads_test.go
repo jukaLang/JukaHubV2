@@ -638,6 +638,62 @@ func TestDownloadTrimmedRowKeepsItsSubtitleStep(t *testing.T) {
 	}
 }
 
+// A row of the panel has its own Pause, Cancel and Restart (downloadsui.go):
+// a stuck transfer is held back without touching the rest of the queue, and a
+// paused row is never picked up while it is held. Restart puts a row back in
+// the queue with no old error or numbers, so it starts again.
+func TestDownloadRowPauseAndRestart(t *testing.T) {
+	downloadsTestReset(t)
+	downloads.mu.Lock()
+	downloads.paused = true // keep the pool off: this test reads the queue only
+	downloads.nextID = 2
+	downloads.items = []*downloadItem{
+		{ID: 1, URL: "https://example.com/a", Status: downloadQueued},
+		{ID: 2, URL: "https://example.com/b", Status: downloadFailed, Err: "no data for 60 s", Done: 900, Total: 1000},
+	}
+	downloads.mu.Unlock()
+
+	if !downloadPauseRow(1, true) {
+		t.Fatal("a waiting row could not be paused")
+	}
+	if downloadPauseRow(1, true) {
+		t.Fatal("a row that is already paused reported a change")
+	}
+	if it, _ := downloadFocused(1); !it.Paused {
+		t.Fatalf("row 1 = %+v, want Paused", it)
+	}
+	if status, _ := downloadRowStatus(mustDownloadRow(t, 1)); status != "Paused" {
+		t.Fatalf("paused row's status = %q, want Paused", status)
+	}
+	downloads.mu.Lock()
+	next := downloads.nextQueuedLocked()
+	downloads.mu.Unlock()
+	if next != nil {
+		t.Fatalf("a held row was picked up: %+v", next)
+	}
+
+	if !downloadRestartRow(2) {
+		t.Fatal("a failed row could not be restarted")
+	}
+	it, _ := downloadFocused(2)
+	if it.Status != downloadQueued || it.Err != "" || it.Done != 0 || it.Total != 0 {
+		t.Fatalf("restarted row = %+v, want a clean queued row", it)
+	}
+	if downloadRestartRow(99) {
+		t.Fatal("a row that is not there was restarted")
+	}
+}
+
+// mustDownloadRow reads one row's copy, for the status helpers.
+func mustDownloadRow(t *testing.T, id int64) downloadItem {
+	t.Helper()
+	it, ok := downloadFocused(id)
+	if !ok {
+		t.Fatalf("no row %d", id)
+	}
+	return it
+}
+
 func TestDownloadRetryDoesNotFetchAPageTwice(t *testing.T) {
 	downloadsTestReset(t)
 	downloadSetPaused(true)
@@ -891,5 +947,28 @@ func TestForgetQueuePathDropsAWaitingStepOfATrimmedRow(t *testing.T) {
 	downloads.mu.Unlock()
 	if len(left) != 1 || left[0].ID != 8 {
 		t.Fatalf("waiting steps after the delete = %+v, want only the other video's", left)
+	}
+}
+
+// The panel's header names a problem before it explains the panel
+// (downloadsui.go): while a row waits or failed the aside is the queue's
+// counts, and the one-line explanation is left for the state where every row
+// is saved. A short window always gets the counts, which fit its width.
+func TestDownloadPanelHeaderNamesAProblemFirst(t *testing.T) {
+	saved := downloadItem{ID: 1, Kind: downloadKindAudio, URL: "https://example.com/a", Title: "Saved track", Status: downloadDone, Done: 900, Total: 900}
+	failed := downloadItem{ID: 2, Kind: downloadKindAudio, URL: "https://example.com/b", Title: "Broken track", Status: downloadFailed, Err: "no data for 60 s"}
+	waiting := downloadItem{ID: 3, Kind: downloadKindAudio, URL: "https://example.com/c", Title: "Waiting track", Status: downloadQueued}
+
+	if got := downloadPanelHeaderStatus([]downloadItem{saved, failed}, false); !strings.Contains(got, "1 failed") {
+		t.Fatalf("header with a failed row = %q, want its count", got)
+	}
+	if got := downloadPanelHeaderStatus([]downloadItem{saved, waiting}, false); !strings.Contains(got, "1 queued") {
+		t.Fatalf("header with a waiting row = %q, want its count", got)
+	}
+	if got := downloadPanelHeaderStatus([]downloadItem{saved}, false); !strings.Contains(got, "stay in Downloads") {
+		t.Fatalf("header with only saved rows = %q, want the panel's explanation", got)
+	}
+	if got := downloadPanelHeaderStatus([]downloadItem{saved}, true); !strings.Contains(got, "1 saved") {
+		t.Fatalf("short window's header = %q, want the count", got)
 	}
 }

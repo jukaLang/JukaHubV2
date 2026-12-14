@@ -1065,19 +1065,40 @@ func defaultGateway() string {
 	if err != nil {
 		return ""
 	}
-	for _, line := range strings.Split(string(data), "\n")[1:] {
+	return gatewayFromRoutes(string(data))
+}
+
+// gatewayFromRoutes picks the home router out of /proc/net/route. A VPN that
+// routes everything adds a default route over its tunnel, often before the
+// Wi-Fi one: taking the first default route then made the gateway port scan
+// scan the VPN server and the connection check say "the router did not
+// answer" while the Wi-Fi was fine. Tunnel interfaces are skipped, and of the
+// router's own routes the lowest metric wins. "" when no non-tunnel default
+// route is there. Pure.
+func gatewayFromRoutes(data string) string {
+	best, bestMetric := "", -1
+	for _, line := range strings.Split(data, "\n")[1:] {
 		fields := strings.Fields(line)
-		if len(fields) < 3 || fields[1] != "00000000" {
+		if len(fields) < 3 || fields[1] != "00000000" || netIfaceIsTunnel(fields[0]) {
 			continue
 		}
 		// The gateway is little-endian hex, e.g. 0102A8C0 -> 192.168.2.1.
 		v, err := strconv.ParseUint(fields[2], 16, 32)
-		if err != nil {
+		if err != nil || v == 0 {
 			continue
 		}
-		return fmt.Sprintf("%d.%d.%d.%d", byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
+		metric := 0
+		if len(fields) > 6 {
+			if n, err := strconv.Atoi(fields[6]); err == nil {
+				metric = n
+			}
+		}
+		if bestMetric >= 0 && metric >= bestMetric {
+			continue
+		}
+		best, bestMetric = fmt.Sprintf("%d.%d.%d.%d", byte(v), byte(v>>8), byte(v>>16), byte(v>>24)), metric
 	}
-	return ""
+	return best
 }
 
 // probeRouter measures a TCP handshake to the gateway's web port. It is a

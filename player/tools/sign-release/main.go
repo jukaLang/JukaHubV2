@@ -119,7 +119,7 @@ func run(args []string, privHex string) error {
 	if err := os.WriteFile(*out, append(data, '\n'), 0o644); err != nil {
 		return err
 	}
-	fmt.Printf("Wrote %s for %s with %d signed archive(s)\n", *out, *tag, len(assets))
+	fmt.Printf("Wrote %s for %s with %d signed archives\n", *out, *tag, len(assets))
 	for _, t := range assets {
 		fmt.Printf("  %-24s %s  %d bytes\n", t.Asset, t.SHA256, t.Size)
 	}

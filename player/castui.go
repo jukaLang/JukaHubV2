@@ -24,6 +24,7 @@ import (
 const (
 	castFocusQR = iota
 	castFocusShare
+	castFocusInternet
 	castFocusQuality
 	castFocusGames
 	castFocusSound
@@ -70,6 +71,11 @@ var castPanelInfoRect sdl.Rect
 func castShareURL() string {
 	if companion.srv == nil || !companion.srv.Running() {
 		return ""
+	}
+	// While the internet funnel is up its link is the one to hand out: it
+	// works from anywhere, and from this Wi-Fi too.
+	if link := castInternetLink(castLinkToken()); link != "" {
+		return link
 	}
 	ip := localIPv4()
 	if shotModeOn() {
@@ -169,9 +175,9 @@ func castPanelRefresh() {
 // castPanelControls lists the controls this device offers, in focus order.
 func castPanelControls() []int {
 	if castGamesSupported() {
-		return []int{castFocusQR, castFocusShare, castFocusQuality, castFocusGames, castFocusSound, castFocusControl}
+		return []int{castFocusQR, castFocusShare, castFocusInternet, castFocusQuality, castFocusGames, castFocusSound, castFocusControl}
 	}
-	return []int{castFocusQR, castFocusShare, castFocusQuality, castFocusSound, castFocusControl}
+	return []int{castFocusQR, castFocusShare, castFocusInternet, castFocusQuality, castFocusSound, castFocusControl}
 }
 
 // castPanelMoveFocus selects the previous or next control, wrapping.
@@ -219,6 +225,8 @@ func castPanelActivate(config *Config) {
 		}
 	case castFocusShare:
 		castPanelToggle()
+	case castFocusInternet:
+		castPanelToggleInternet()
 	case castFocusQuality:
 		castPanelStepQuality(config, 1, true)
 	case castFocusGames:
@@ -304,6 +312,39 @@ func castPanelToggle() bool {
 	}
 	PlayNavSound()
 	return on
+}
+
+// castPanelToggleInternet switches the public link on or off. It is the same
+// watch link on a Tailscale Funnel address, so a viewer anywhere can open it;
+// the Tailscale command runs in the background (cast_internet.go) and the row
+// says "Opening…" until it answers.
+func castPanelToggleInternet() {
+	on, busy, _, _ := castInternetStatus()
+	if busy {
+		ShowToast("The internet link is still opening…", ToastKindInfo)
+		return
+	}
+	if on {
+		castInternetSet(false)
+		castPanel.url = ""
+		castPanel.refreshAt = time.Time{}
+		ShowToast("Internet link off — the Wi-Fi link still works", ToastKindInfo)
+		PlayNavSound()
+		return
+	}
+	if why := castShareBlocked(); why != "" {
+		ShowToast(why, ToastKindWarning)
+		PlayErrorSound()
+		return
+	}
+	if !castIsEnabled() {
+		ShowToast("Turn on Share this screen first, then the internet link", ToastKindWarning)
+		PlayErrorSound()
+		return
+	}
+	castInternetSet(true)
+	ShowToast("Opening the internet link — Tailscale is setting it up", ToastKindInfo)
+	PlayNavSound()
 }
 
 // castPanelStepQuality moves the Quality setting by delta stops; wrap lets A
@@ -509,6 +550,11 @@ func castPanelLayoutFor(w, h int32, controls []int, titleH, lineH int32) castPan
 	rx := l.qr.X + q + 28
 	rw := max32(120, card.X+card.W-pad-rx)
 	rowH, gap := int32(54), int32(8)
+	if len(controls) > 6 {
+		// The internet row makes seven: the rows give the link and the
+		// note under them their room.
+		rowH, gap = 50, 6
+	}
 	if cardH < 600 {
 		// A short window: the rows give the link and the note their room.
 		rowH, gap = 46, 6
@@ -599,6 +645,20 @@ func renderCastPanel(renderer *sdl.Renderer, config *Config) {
 	}
 	castDrawToggleRow(renderer, l.rows[castFocusShare], rowTitle, small, "Share this screen", shareSub, on, castPanel.focus == castFocusShare)
 
+	// Internet: the same link on a public address through Tailscale Funnel.
+	netOn, netBusy, _, netErr := castInternetStatus()
+	netSub := "Off — this Wi-Fi only"
+	if netBusy {
+		netSub = "Opening the internet link…"
+	} else if netOn {
+		netSub = "On — anyone anywhere with the link"
+	} else if netErr != "" {
+		netSub = "Off — " + netErr
+	} else if tailscaledSnapshotNow().DNSName == "" {
+		netSub = "Off — turn Tailscale on first"
+	}
+	castDrawToggleRow(renderer, l.rows[castFocusInternet], rowTitle, small, "Internet", netSub, netOn || netBusy, castPanel.focus == castFocusInternet)
+
 	p := castPresetFor(config)
 	castDrawQualityRow(renderer, l.rows[castFocusQuality], rowTitle, small, p, castPanel.focus == castFocusQuality)
 
@@ -645,7 +705,11 @@ func renderCastPanel(renderer *sdl.Renderer, config *Config) {
 				drawCompanionParagraph(r, body, castPanel.err, l.info.X, y, l.info.W, ColorDanger, companionFontLine(body), bottom)
 				return
 			}
-			drawText(r, small, "WATCH LINK", l.info.X, y, muted, textAlignLeft)
+			label := "WATCH LINK"
+			if netOn {
+				label = "WATCH LINK · ANYWHERE"
+			}
+			drawText(r, small, label, l.info.X, y, muted, textAlignLeft)
 			y += line + 2
 			for _, part := range castPanelWrappedURL(body, l.info.W) {
 				if y+companionFontLine(body) > bottom {
@@ -661,6 +725,10 @@ func renderCastPanel(renderer *sdl.Renderer, config *Config) {
 			}
 			note := "Anyone with this link can watch and listen while sharing is on; playing needs your yes here. " +
 				"Everything on screen is shown except the phone pairing code. Y makes a new link."
+			if netOn {
+				note = "This link works from any network through Tailscale. Anyone who has it can watch and listen while sharing is on; " +
+					"playing needs your yes here. Y makes a new link."
+			}
 			drawCompanionParagraph(r, small, note, l.info.X, y, l.info.W, muted, line, bottom)
 		})
 	}

@@ -1279,7 +1279,7 @@ func stagedInstallFiles(installRoot, exeDir string) ([]stagedInstallFile, error)
 		return nil, err
 	}
 	if keptTools > 0 {
-		logPatch("update: preserving %d installed tool file(s) in %s/", keptTools, preservedInstallDir)
+		logPatch("update: preserving %s in %s/", pluralizeCount(keptTools, "installed tool file", "installed tool files"), preservedInstallDir)
 	}
 	if len(files) == 0 {
 		return nil, errors.New("staged release is empty")

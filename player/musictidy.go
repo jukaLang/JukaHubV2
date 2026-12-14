@@ -162,7 +162,7 @@ func musicTidyAfterScan(ctx context.Context) {
 	if len(moves) == 0 {
 		return
 	}
-	logInfo("musictidy", "tidied the Music folder: %d file(s) moved", len(moves))
+	logInfo("musictidy", "tidied the Music folder: %s moved", pluralizeCount(len(moves), "file", "files"))
 	musicTidyFollow(moves)
 }
 

@@ -382,8 +382,8 @@ func (t *fastStartTaken) restore(why string) {
 	if t.stepped > 0 {
 		fastStartStepForward()
 	}
-	logDebug("library", "faster game start for %s over after %s (%s): %d of %d read-ahead value(s) put back",
-		strconv.Quote(t.label), time.Since(t.since).Round(100*time.Millisecond), why, n, len(t.writes))
+	logDebug("library", "faster game start for %s over after %s (%s): %d of %s put back",
+		strconv.Quote(t.label), time.Since(t.since).Round(100*time.Millisecond), why, n, pluralizeCount(len(t.writes), "read-ahead value", "read-ahead values"))
 }
 
 // fastStartClose closes the window of generation gen (its timer).

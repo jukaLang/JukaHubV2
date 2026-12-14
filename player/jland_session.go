@@ -36,6 +36,10 @@ type jlandNetSession struct {
 	// through, for the sheet's hint.
 	relay    *jlandRelayHost
 	relayURL string
+	// ownRelay is true when that relay runs on this device, published by its
+	// Tailscale funnel (jland_internet.go): the invite then carries its
+	// address, and leaving the world closes it.
+	ownRelay bool
 	hostID   string
 	memberID string
 	name     string
@@ -109,7 +113,11 @@ func (s *jlandNetSession) otherPlayers() []jlandNetPlayer {
 
 // jlandNetHost makes this device the world's host. The host's own world is the
 // session's world, so friends build in the same world the device saves.
-func jlandNetHost(config *Config) error {
+func jlandNetHost(config *Config) error { return jlandNetHostWith(config, "") }
+
+// jlandNetHostWith hosts the world on relayOverride, or on the relay this
+// device has set when it is empty.
+func jlandNetHostWith(config *Config, relayOverride string) error {
 	jlandNetLeave()
 	g := jlandSession()
 	if g == nil || g.World == nil {
@@ -120,6 +128,10 @@ func jlandNetHost(config *Config) error {
 	srv := newJlandServer(room)
 	var beacon *jlandBeacon
 	relayURL := jlandRelayConfigured(config)
+	own := false
+	if relayOverride != "" {
+		relayURL, own = relayOverride, true
+	}
 	var relay *jlandRelayHost
 	if relayURL != "" {
 		// Internet: both devices reach a relay, so neither needs a public
@@ -150,14 +162,19 @@ func jlandNetHost(config *Config) error {
 	}
 	jlandNet.server, jlandNet.room, jlandNet.beacon = srv, room, beacon
 	jlandNet.relay, jlandNet.relayURL = relay, relayURL
+	jlandNet.ownRelay = own
 	jlandNet.hosting = true
 	jlandNet.hostID, jlandNet.memberID, jlandNet.name = hostID, hostID, name
 	jlandNet.code, jlandNet.roomName = code, roomName
 	jlandNet.invite = srv.Invite()
 	if relay != nil {
-		// A friend needs the code; their own relay setting is where they
-		// reach the room from.
+		// A friend needs the code, and their own relay setting is where they
+		// reach the room from — unless this device runs the relay, and then
+		// the invite carries the address too (jland_internet.go).
 		jlandNet.invite = code
+		if own {
+			jlandNet.invite = relayURL + " " + code
+		}
 	}
 	jlandNet.hostAddr = jlandNet.invite
 	jlandNet.err = ""
@@ -175,6 +192,16 @@ func jlandNetHost(config *Config) error {
 // looked up among the sessions on this Wi-Fi) and replaces the screen's world
 // with the host's.
 func jlandNetJoin(config *Config, invite string) error {
+	// A relay is a third way to know where a code lives: with one set, a bare
+	// code is looked up there (jland_relay.go) rather than on the LAN.
+	relayURL := jlandRelayConfigured(config)
+	// A host that runs its own relay hands out its address as well as the code
+	// (jland_internet.go): that address is the relay for this join, with no
+	// setting to enter here.
+	if relay, rcode, ok := jlandRelayInvite(invite); ok {
+		relayURL = relay
+		invite = rcode
+	}
 	baseURL, code, err := jlandParseInvite(invite)
 	if err != nil {
 		return err
@@ -182,9 +209,6 @@ func jlandNetJoin(config *Config, invite string) error {
 	if code == "" {
 		return errors.New("the invite is missing its code")
 	}
-	// A relay is a third way to know where a code lives: with one set, a bare
-	// code is looked up there (jland_relay.go) rather than on the LAN.
-	relayURL := jlandRelayConfigured(config)
 	if baseURL == "" && relayURL == "" {
 		near, ok := jlandNearbyByCode(code)
 		if !ok {
@@ -224,6 +248,10 @@ func jlandNetJoin(config *Config, invite string) error {
 	jlandNet.code, jlandNet.roomName = code, reply.State.Room
 	jlandNet.hostAddr = reply.State.HostAddr
 	jlandNet.invite = strings.TrimSpace(baseURL + " " + code)
+	if baseURL == "" && relayURL != "" {
+		// Join again needs the relay as well as the code.
+		jlandNet.invite = relayURL + " " + code
+	}
 	jlandNet.relayURL = relayURL
 	jlandNet.rev = reply.World.Rev
 	jlandNet.chatSeen = reply.State.NextChat - 1
@@ -299,8 +327,9 @@ func jlandNetLeave() {
 	client, srv, beacon := jlandNet.client, jlandNet.server, jlandNet.beacon
 	relay := jlandNet.relay
 	local := jlandNet.localWorld
+	own := jlandNet.ownRelay
 	jlandNet.client, jlandNet.server, jlandNet.beacon, jlandNet.room = nil, nil, nil, nil
-	jlandNet.relay, jlandNet.relayURL = nil, ""
+	jlandNet.relay, jlandNet.relayURL, jlandNet.ownRelay = nil, "", false
 	jlandNet.hosting = false
 	jlandNet.hostID, jlandNet.memberID, jlandNet.code, jlandNet.roomName = "", "", "", ""
 	jlandNet.invite, jlandNet.hostAddr = "", ""
@@ -321,6 +350,10 @@ func jlandNetLeave() {
 	}
 	if relay != nil {
 		relay.Stop()
+	}
+	if own {
+		// The funnel this device opened for its own relay closes with it.
+		jlandInternetStop()
 	}
 	if local != nil {
 		if g := jlandFromState(local); g != nil {

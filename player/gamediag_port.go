@@ -558,8 +558,16 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 			if lib == "" {
 				lib = line
 			}
-		case strings.Contains(lower, "private-glibc") && strings.Contains(lower, "bash") &&
+		case !goodBash && !strings.Contains(lower, "is a real bash") &&
+			strings.Contains(lower, "private-glibc") && strings.Contains(lower, "bash") &&
 			gameDiagHasAny(lower, gameDiagPortOwnBashWords):
+			// Only while the launch has no bash it could run: a note saying
+			// JukaHub's (or the firmware's) bash was given, or JukaHub's own
+			// "is a real bash" line, proves the bash started, so a line that
+			// names its path is another program's failure (JH-4P3SMV:
+			// Grimvalor's card blamed the bash on a launch that printed
+			// "/bin/bash is a real bash", while the game printed a
+			// Segmentation fault).
 			if ownBash == "" {
 				ownBash = line
 			}

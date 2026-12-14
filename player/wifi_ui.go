@@ -537,6 +537,33 @@ func wifiJoinAsync(ssid, pass string, secured bool) {
 	})
 }
 
+// wifiResetAsync is the page's Reset: restart the Wi-Fi supplicant and the
+// link, then join the strongest saved network in range (wifi_reset.go).
+func wifiResetAsync() {
+	if wifiPanel.busy {
+		return
+	}
+	if !wifiPanel.available {
+		ShowToast(wifiPanel.detail, ToastKindWarning)
+		return
+	}
+	wifiStartNetworkWork("Resetting Wi-Fi…", func() wifiUpdate {
+		res, joined, err := wifiResetAndRejoin()
+		if err != nil {
+			return wifiUpdate{kind: wifiUpdateJoin, err: "Wi-Fi reset: " + firstLine(err.Error())}
+		}
+		msg := "Wi-Fi reset — no saved network is in range"
+		if joined {
+			msg = wifiJoinMessage(res)
+		}
+		u := wifiUpdate{kind: wifiUpdateJoin, msg: msg}
+		if snap, snapErr := wifiReadSnapshot(); snapErr == nil {
+			u.snap = &snap
+		}
+		return u
+	})
+}
+
 func wifiSelectSavedAsync(id int) {
 	if wifiPanel.busy {
 		return

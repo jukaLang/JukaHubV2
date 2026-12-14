@@ -342,7 +342,7 @@ func acLaunch(in acInstalled, file string) bool {
 		ShowToast("Could not start "+name, ToastKindError)
 		return false
 	}
-	logInfo("appcenter", "started %s (%s) with %d argument(s)", name, clean, len(args))
+	logInfo("appcenter", "started %s (%s) with %s", name, clean, pluralizeCount(len(args), "argument", "arguments"))
 	trophyEvent(tkAppLaunch)
 	noteGameChildStarted(cmd)
 	stopWatch := make(chan struct{})

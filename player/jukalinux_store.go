@@ -138,14 +138,13 @@ type jlxState struct {
 	// "on" maximized, "off" floating, empty for the device's own default
 	// (half on a handheld's panel, floating on a PC or a TV).
 	Maximize string
-	// Droplets adds a water-droplet effect to the desktop background.
-	Droplets bool
-	// SyncWallpaper makes the desktop follow JukaHub's wallpaper.
-	SyncWallpaper bool
+	// PrivacyCurtain hides the desktop behind a curtain while screen sharing
+	// or streaming is on, so a shared screen does not show private content.
+	PrivacyCurtain bool
 }
 
 func jlxDefaultState() jlxState {
-	return jlxState{Taskbar: "bottom", SyncWallpaper: true}
+	return jlxState{Taskbar: "bottom"}
 }
 
 func jlxLoadState(p jlxPaths) (jlxState, error) {
@@ -192,10 +191,8 @@ func jlxLoadState(p jlxPaths) (jlxState, error) {
 			case "half", "on", "off":
 				st.Maximize = value
 			}
-		case "droplets":
-			st.Droplets = value == "1" || strings.EqualFold(value, "true")
-		case "sync_wallpaper":
-			st.SyncWallpaper = value == "1" || strings.EqualFold(value, "true")
+		case "privacy_curtain":
+			st.PrivacyCurtain = value == "1" || strings.EqualFold(value, "true")
 		}
 	}
 	return st, nil
@@ -220,12 +217,7 @@ func jlxWriteState(p jlxPaths, st jlxState) error {
 	if st.Maximize == "half" || st.Maximize == "on" || st.Maximize == "off" {
 		b.WriteString("maximize=" + st.Maximize + "\n")
 	}
-	if st.Droplets {
-		b.WriteString("droplets=1\n")
-	}
-	if st.SyncWallpaper {
-		b.WriteString("sync_wallpaper=1\n")
-	}
+	b.WriteString("privacy_curtain=" + jlxBoolValue(st.PrivacyCurtain) + "\n")
 	return AtomicWrite(p.State, []byte(b.String()), 0o600)
 }
 
@@ -292,7 +284,7 @@ func jlxLoadUsers(p jlxPaths) ([]jlxUser, error) {
 		return users, err
 	}
 	if bad > 0 {
-		return users, fmt.Errorf("%d unreadable user record(s) in %s", bad, p.Users)
+		return users, fmt.Errorf("%s in %s", pluralizeCount(bad, "unreadable user record", "unreadable user records"), p.Users)
 	}
 	return users, nil
 }
@@ -626,8 +618,21 @@ func jlxValidateApp(app *jlxApp) error {
 			if clean == "." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) || clean == ".." {
 				return errors.New("a relative executable must stay beside its app file")
 			}
-			app.RelativeExec = true
-			app.Exec = filepath.Join(filepath.Dir(app.Path), clean)
+			// A bare command name (flatpak, wine) is looked up on PATH, so an
+			// installed app can wrap a program that is not a file beside it. A
+			// name that looks like a file beside the app (run.sh, or an existing
+			// file) stays relative instead.
+			bare := !strings.ContainsRune(clean, os.PathSeparator) && !strings.ContainsRune(clean, '/') && !strings.ContainsRune(clean, '\\')
+			if _, err := os.Stat(filepath.Join(filepath.Dir(app.Path), clean)); err == nil {
+				bare = false
+			}
+			if bare && !strings.ContainsRune(clean, '.') {
+				app.Exec = clean
+				app.RelativeExec = false
+			} else {
+				app.RelativeExec = true
+				app.Exec = filepath.Join(filepath.Dir(app.Path), clean)
+			}
 		}
 	}
 	if len(app.Args) > 16 {
@@ -879,6 +884,51 @@ shown there; without it the program starts on its own and Tasks can stop
 	it. JukaLinux asks before it starts a program. Keep the file under 128 KB.
 `
 	_ = os.WriteFile(p.StoreReadme, []byte(text), 0o600)
+}
+
+// jlxCustomBootSoundPath returns the sound file in the sounds folder that JukaLinux
+// plays as its own startup sound, or "" when the folder holds none. A file
+// whose name starts with "untitled" is preferred (the documented shape,
+// untitled*.wav/.ogg); otherwise the first audio file in the folder is used,
+// so a file dropped there with any name still plays. Only the usual audio
+// extensions are considered.
+func jlxCustomBootSoundPath(p jlxPaths) string {
+	entries, err := os.ReadDir(p.Sounds)
+	if err != nil {
+		return ""
+	}
+	type candidate struct {
+		path     string
+		untitled bool
+	}
+	var candidates []candidate
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		ext := strings.ToLower(filepath.Ext(name))
+		switch ext {
+		case ".wav", ".ogg", ".mp3", ".flac", ".m4a":
+		default:
+			continue
+		}
+		candidates = append(candidates, candidate{
+			path:     filepath.Join(p.Sounds, name),
+			untitled: strings.HasPrefix(strings.ToLower(name), "untitled"),
+		})
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		// Untitled files first, then alphabetical by name.
+		if candidates[i].untitled != candidates[j].untitled {
+			return candidates[i].untitled
+		}
+		return candidates[i].path < candidates[j].path
+	})
+	if len(candidates) == 0 {
+		return ""
+	}
+	return candidates[0].path
 }
 
 // jlxFirstExisting returns the first path that exists, or "".

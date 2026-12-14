@@ -122,6 +122,9 @@ var homeWidgetSpecs = []homeWidgetSpec{
 	{Name: "nowplaying", Title: "Now playing", Note: "What is playing, one press from the player", Glyph: "music", Size: homeTileSize{2, 1}},
 	{Name: "battery", Title: "Battery", Note: "Charge level and whether it is charging", Glyph: "battery", Size: homeTileSize{1, 1}},
 	{Name: "storage", Title: "Storage", Note: "Free space where JukaHub is installed", Glyph: "disk", Size: homeTileSize{1, 1}},
+	// Home adds this one by itself, and only while the card is low
+	// (cardspace.go): the add sheet never offers it.
+	{Name: "cardspace", Title: "Card space", Note: "The card is low on room; press to empty the trash", Glyph: "disk", Size: homeTileSize{2, 1}},
 	{Name: "playtime", Title: "Playtime", Note: "Time played today and trophies earned", Glyph: "trophy", Size: homeTileSize{1, 1}},
 	// The dashboard pair (home_dashboard.go).
 	{Name: homeDashMostPlayed, Title: "Most played", Note: "Your most played game and its hours; A plays it", Glyph: "trophy", Size: homeTileSize{2, 1}},

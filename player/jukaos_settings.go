@@ -217,7 +217,7 @@ func jukaosShutdownStep() (string, error) {
 	if len(report) == 0 {
 		return "nothing to undo", nil
 	}
-	return fmt.Sprintf("%d change(s) undone", len(report)), nil
+	return pluralizeCount(len(report), "change undone", "changes undone"), nil
 }
 
 // ── Settings ───────────────────────────────────────────────────────────────
@@ -409,7 +409,7 @@ func jukaosStatusDetail() string {
 		}
 		return prefix + " · kernel " + kernel
 	}
-	driverPart := fmt.Sprintf("%d of %d driver(s) loaded", modules, drivers)
+	driverPart := fmt.Sprintf("%d of %s loaded", modules, pluralizeCount(drivers, "driver", "drivers"))
 	switch {
 	case !applied:
 		driverPart = "drivers and values being applied…"
@@ -418,7 +418,7 @@ func jukaosStatusDetail() string {
 		// by the layer (and any modules it brings for this kernel).
 		driverPart = "Drivers: " + jukaosDriverSummary(driverLayers, driverValues)
 		if drivers > 0 {
-			driverPart += fmt.Sprintf(", %d of %d module(s) loaded", modules, drivers)
+			driverPart += fmt.Sprintf(", %d of %s loaded", modules, pluralizeCount(drivers, "module", "modules"))
 		}
 	case drivers == 0:
 		// No layer brings a driver: nothing newer than the firmware's is
@@ -426,9 +426,9 @@ func jukaosStatusDetail() string {
 		driverPart = "no driver layer (the firmware's own drivers)"
 	}
 	parts := []string{
-		fmt.Sprintf("%d layer(s)", layers),
-		fmt.Sprintf("%d file(s) replaced", info.Binds),
-		fmt.Sprintf("%d value(s) set", values),
+		pluralizeCount(layers, "layer", "layers"),
+		pluralizeCount(info.Binds, "file replaced", "files replaced"),
+		pluralizeCount(values, "value set", "values set"),
 		driverPart,
 		"kernel " + kernel,
 	}
@@ -439,7 +439,7 @@ func jukaosStatusDetail() string {
 	case info.NamespaceErr != "":
 		line += " · file layers off: " + info.NamespaceErr
 	case len(info.Skipped) > 0:
-		line += fmt.Sprintf(" · %d part(s) skipped", len(info.Skipped))
+		line += " · " + pluralizeCount(len(info.Skipped), "part skipped", "parts skipped")
 	}
 	return line
 }
@@ -447,7 +447,7 @@ func jukaosStatusDetail() string {
 // jukaosDriverSummary is "A523 driver layer (3 values)": the applied driver
 // layers by name and the values they have in force.
 func jukaosDriverSummary(layers []string, values int) string {
-	return fmt.Sprintf("%s (%d value(s))", strings.Join(layers, ", "), values)
+	return fmt.Sprintf("%s (%s)", strings.Join(layers, ", "), pluralizeCount(values, "value", "values"))
 }
 
 // jukaosDriverStatus is the session's driver line for other screens (the

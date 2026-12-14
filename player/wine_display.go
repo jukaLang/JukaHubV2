@@ -930,7 +930,7 @@ func westonEnvOverrides(path string, log wineLog) (map[string]string, map[string
 		log.printf("display: %s: ignored %q\n", westonEnvFileName, line)
 	}
 	if len(env) > 0 || len(modes) > 0 {
-		log.printf("display: %s sets %d value(s) and %d mode(s)\n", westonEnvFileName, len(env), len(modes))
+		log.printf("display: %s sets %s and %s\n", westonEnvFileName, pluralizeCount(len(env), "value", "values"), pluralizeCount(len(modes), "mode", "modes"))
 	}
 	return env, modes
 }

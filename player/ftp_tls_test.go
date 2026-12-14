@@ -185,6 +185,51 @@ func TestFTPProtPNeedsAuthTLS(t *testing.T) {
 	c2.login(srv)
 }
 
+// FileZilla and Python's ftplib start TLS on the data socket only after they
+// read the 150 reply; the server used to handshake first, so both waited for
+// each other and the upload never began. The reply must come first.
+func TestFTPDataReplyComesBeforeTheDataHandshake(t *testing.T) {
+	srv, root := startTestFTPWithCert(t)
+	c := newFTPTestClient(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(srv.Port())))
+	defer c.close()
+	c.tlsUpgrade()
+	c.login(srv)
+	if resp := c.cmd("PBSZ 0"); !strings.HasPrefix(resp, "200") {
+		t.Fatalf("PBSZ = %q", resp)
+	}
+	if resp := c.cmd("PROT P"); !strings.HasPrefix(resp, "200") {
+		t.Fatalf("PROT P = %q", resp)
+	}
+	if resp := c.cmd("CWD Roms"); !strings.HasPrefix(resp, "250") {
+		t.Fatalf("CWD Roms = %q", resp)
+	}
+
+	raw, err := net.Dial("tcp", c.pasvAddr())
+	if err != nil {
+		t.Fatalf("connect data socket: %v", err)
+	}
+	c.send("STOR later.txt")
+	if resp := c.read(); !strings.HasPrefix(resp, "150") {
+		t.Fatalf("STOR before the data handshake = %q, want 150", resp)
+	}
+	dc := tls.Client(raw, &tls.Config{InsecureSkipVerify: true})
+	if err := dc.Handshake(); err != nil {
+		t.Fatalf("data handshake after the reply: %v", err)
+	}
+	if _, err := io.WriteString(dc, "late handshake"); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := dc.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if resp := c.read(); !strings.HasPrefix(resp, "226") {
+		t.Fatalf("STOR completion = %q", resp)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "later.txt")); err != nil || string(got) != "late handshake" {
+		t.Fatalf("stored file = %q (err %v)", got, err)
+	}
+}
+
 func TestFTPTLSCertificateIsPersisted(t *testing.T) {
 	prev := bkupDataDirOverride
 	bkupDataDirOverride = t.TempDir()

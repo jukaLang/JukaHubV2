@@ -80,7 +80,7 @@ func btDiagnosticsText() string {
 		line("Adapters", "%s unreadable (no Bluetooth in this kernel?)", btSysfsRoot)
 	} else {
 		adapters, links := btSysfsCount(sysfs)
-		line("Adapters", "%d adapter(s), %d live link(s) [%s]", adapters, links, strings.Join(sysfs, " "))
+		line("Adapters", "%s, %s [%s]", pluralizeCount(adapters, "adapter", "adapters"), pluralizeCount(links, "live link", "live links"), strings.Join(sysfs, " "))
 	}
 	if up, ok := btHCIUp(); ok {
 		line("HCI_UP", "%v", up)
@@ -279,7 +279,7 @@ func btDiagPairings(root string) string {
 				}
 			}
 		}
-		out = append(out, fmt.Sprintf("adapter …%s with %d device(s)", btDiagShortAddr(e.Name()), devs))
+		out = append(out, fmt.Sprintf("adapter …%s with %s", btDiagShortAddr(e.Name()), pluralizeCount(devs, "device", "devices")))
 	}
 	if len(out) == 0 {
 		return "empty"

@@ -1870,7 +1870,7 @@ func applyBoost(assessment gameAssessment) (boostResult, error) {
 		return result, err
 	}
 	result.Recipe = boostRecipePath(recipe.Key)
-	logDebug("compat", "boost applied for %s (%s): %d override(s)", recipe.Title, recipe.Key, len(result.Targets))
+	logDebug("compat", "boost applied for %s (%s): %s", recipe.Title, recipe.Key, pluralizeCount(len(result.Targets), "override", "overrides"))
 	return result, nil
 }
 

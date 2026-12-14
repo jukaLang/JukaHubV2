@@ -467,6 +467,9 @@ const (
 	netPromptBanner
 	netPromptHeaders
 	netPromptCodec
+	// netPromptHost is the clipboard scan's field: when nothing usable was
+	// copied, the tile asks for a host instead of doing nothing.
+	netPromptHost
 )
 
 // netPromptBuffer is the keyboard's working copy; the remembered values below
@@ -480,6 +483,7 @@ var (
 	netLastBanner   string
 	netLastHeaders  string
 	netLastCodec    string
+	netLastHost     string
 )
 
 // netPromptSubmit validates what the keyboard submitted for the tool that
@@ -512,5 +516,14 @@ func netPromptSubmit(raw string) {
 		}
 		netLastCodec = value
 		netToolsSubmit("codec", value)
+	case netPromptHost:
+		host, err := powerCleanHost(raw)
+		if err != nil {
+			ShowToast(err.Error(), ToastKindWarning)
+			vkOpenNetPrompt(netPromptHost, raw)
+			return
+		}
+		netLastHost = host
+		netToolsSubmit("clipscan", host)
 	}
 }

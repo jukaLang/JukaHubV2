@@ -59,12 +59,12 @@ import (
 )
 
 const (
-	// ytdlpStaleAfter is how old an installed release may be before a routine
-	// check asks GitHub for a newer one. yt-dlp releases every few weeks, and
-	// YouTube breakage is usually fixed in the next release.
+	// ytdlpStaleAfter is how old a release reads as stale in words. A routine
+	// check no longer waits for it: the newest extractor is what makes YouTube
+	// stream, so every check asks GitHub and installs whatever is newer.
 	ytdlpStaleAfter = 10 * 24 * time.Hour
 	// ytdlpRoutineCheckEvery bounds routine checks, across restarts too.
-	ytdlpRoutineCheckEvery = 12 * time.Hour
+	ytdlpRoutineCheckEvery = 6 * time.Hour
 	// ytdlpFailureCheckEvery bounds checks started by failures: a network
 	// where every video fails must not ask GitHub on every press.
 	ytdlpFailureCheckEvery = 90 * time.Minute
@@ -332,7 +332,10 @@ func requestYtDlpUpdate(config *Config, trigger ytdlpTrigger, done func(ytdlpUpd
 		if playerPhase() != "idle" || videoPrepareActive() {
 			return ytUpdateNone
 		}
-		if !ytdlpAgeDue(ytdlpCachedVersion(), ytdlpFileTime(target), now) || ytdlpCheckedRecently() {
+		// No age gate: a release from last week is what fixes a YouTube change
+		// from last week. The persisted check and the 6-hour interval above
+		// keep this from asking GitHub more than a few times a day.
+		if ytdlpCheckedRecently() {
 			return ytUpdateNone
 		}
 	}
@@ -460,6 +463,9 @@ func ytdlpRunUpdate(target string, trigger ytdlpTrigger) {
 		return
 	}
 	invalidateToolVersionCache()
+	// The stream-first memory was learned with the old extractor: forget it,
+	// so the next video streams instead of being sent straight to a download.
+	mediaStreamHealthForgetSkips()
 	outcome = ytdlpOutcomeUpdated
 	ytdlpNoteChecked()
 	logInfo("tools", "yt-dlp updated to %s at %s", rel.tag, target)
@@ -469,6 +475,16 @@ func ytdlpRunUpdate(target string, trigger ytdlpTrigger) {
 		return
 	}
 	ShowToast("yt-dlp updated to "+rel.tag, ToastKindSuccess)
+}
+
+// ytdlpBootCheck is the deferred startup pass: a device that never opens
+// Media still gets the newest extractor. Silent, and gated like any routine
+// check (online, managed copy, once per ytdlpRoutineCheckEvery).
+func ytdlpBootCheck() {
+	if appConfig == nil || !IsOnline() {
+		return
+	}
+	requestYtDlpUpdate(appConfig, ytdlpTriggerRoutine, nil)
 }
 
 // ytdlpEnsureJSRuntimeAfterCheck installs the pinned runtime beside the

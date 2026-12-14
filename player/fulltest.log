@@ -1,0 +1,652 @@
+16:48:57 WARN  audio: no UI sound device: Audio subsystem is not initialized
+16:48:57 WARN  haptic: no controller open and no handheld motor — vibration unavailable
+16:48:57 WARN  crypto: Failed to decrypt perchance_api_key: [redacted] failed: value was encrypted on another device (key "device-unknown"); this device uses "device-ce99b165", so enter the secret again here
+16:48:57 WARN  crypto: Failed to decrypt perchance_api_key: [redacted] failed: value was encrypted on another device (key "device-unknown"); this device uses "device-ce99b165", so enter the secret again here
+JukaHub: WebView: the request is not an AndroidRT WebView request
+16:49:42 WARN  timelapse: not recording: framebuffer capture needs the handheld build
+16:49:43 WARN  timelapse: not recording: framebuffer capture needs the handheld build
+16:49:45 WARN  timelapse: not recording: framebuffer capture needs the handheld build
+1	42	Ada	2026-12-13 16:49
+16:49:46 WARN  config: jukauser.json is unusable (parse jukauser.json: unexpected end of JSON input); recovered settings from jukauser.json.bak
+16:49:46 WARN  config: jukauser.json not found; starting with defaults
+[patch] autostart: replaced the boot hook written by another build
+[patch] autostart: the boot hook did not run at this boot (C:\Users\Stepan\AppData\Local\Temp\TestReconcileRefreshesAStaleTrimuiHook3110260145\001\usr\trimui\bin\runtrimui.sh cannot be read)
+[patch] autostart: JukaHub OS package: kept its boot hook and switched Start JukaHub at login on (it was off in this card's settings)
+[patch] autostart: the boot hook did not run at this boot (C:\Users\Stepan\AppData\Local\Temp\TestReconcileKeepsTheOSPackageHook333348194\001\usr\trimui\bin\runtrimui.sh cannot be read)
+[patch] autostart: JukaHub got going, so the next boot starts it again
+[patch] autostart: JukaHub got going, so the next boot starts it again
+[patch] update: preserving 2 installed tool files in required/
+16:49:48 WARN  safe mode enabled: the last starts did not finish failedInARow=3
+16:49:48 WARN  boot guard: this build failed its first starts; the previous version will be restored failedStarts=3 crashed=3 bootsOfThisBuild=4 wallClockSinceInstall=3m0s
+16:49:49 WARN  safe mode enabled: the last starts did not finish failedInARow=3
+16:49:49 WARN  boot guard: this build failed its first starts; the previous version will be restored failedStarts=3 crashed=3 bootsOfThisBuild=4 wallClockSinceInstall=0s
+16:49:49 WARN  safe mode enabled: the last starts did not finish failedInARow=3
+16:49:49 WARN  boot guard: this build failed its first starts; the previous version will be restored failedStarts=3 crashed=3 bootsOfThisBuild=4 wallClockSinceInstall=131496h0m0s
+16:49:49 WARN  safe mode enabled: the last starts did not finish failedInARow=3
+16:49:49 WARN  boot guard: this build failed its first starts; the previous version will be restored failedStarts=3 crashed=3 bootsOfThisBuild=4 wallClockSinceInstall=-78888h0m0s
+16:49:50 WARN  safe mode enabled: the last starts did not finish failedInARow=3
+16:49:50 WARN  safe mode enabled: the last starts did not finish failedInARow=4
+16:49:50 WARN  safe mode enabled: the last starts did not finish failedInARow=3
+16:49:50 WARN  boot guard: this build failed its first starts; safe mode was asked for, so it is not rolled back reason=safe-mode.flag
+16:49:50 WARN  boot guard: this build failed its first starts; the recovery chord is held, so the card offers the previous version failedStarts=4 bootsOfThisBuild=5
+16:49:50 WARN  safe mode enabled: the last starts did not finish failedInARow=3
+16:49:50 WARN  boot guard: this build failed its first starts; the previous version will be restored failedStarts=3 crashed=3 bootsOfThisBuild=4 wallClockSinceInstall=0s
+16:49:50 WARN  safe mode enabled: the last starts did not finish failedInARow=3
+16:49:50 WARN  safe mode enabled: the last starts did not finish failedInARow=3
+16:49:50 WARN  safe mode enabled: the last starts did not finish failedInARow=4
+16:49:50 WARN  boot guard: this build failed its first starts; the previous version will be restored failedStarts=4 crashed=1 bootsOfThisBuild=5 wallClockSinceInstall=0s
+16:49:51 WARN  safe mode enabled: the last starts did not finish failedInARow=3
+16:49:51 WARN  boot guard: this build failed its first starts; the previous version will be restored failedStarts=3 crashed=3 bootsOfThisBuild=4 wallClockSinceInstall=0s
+16:49:51 WARN  safe mode enabled: the last starts did not finish failedInARow=3
+16:49:51 WARN  boot guard: restoring the previous JukaHub set=v1_20261109T120000Z version=v1 restarts=false
+16:49:51 WARN  safe mode enabled: requested by the previous session reason="chosen after a crash"
+16:49:52 WARN  bootlogo: write on boot-resource (/dev/fake0p1) /bootlogo.bmp failed: it did not read back as written; putting back what was there
+16:49:52 WARN  store is unreadable and has no usable backup; starting empty path=C:\Users\Stepan\AppData\Local\Temp\TestBootLogoStrictStateStopsWrites2363531341\001\data\bootlogo\state.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestBootLogoStrictStateStopsWrites2363531341\\001\\data\\bootlogo\\state.json: invalid character 'n' looking for beginning of object key string"
+16:49:52 WARN  store is unreadable and has no usable backup; starting empty path=C:\Users\Stepan\AppData\Local\Temp\TestBootLogoStrictStateStopsWrites2363531341\001\data\bootlogo\state.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestBootLogoStrictStateStopsWrites2363531341\\001\\data\\bootlogo\\state.json: invalid character 'n' looking for beginning of object key string"
+16:49:52 WARN  store is unreadable and has no usable backup; starting empty path=C:\Users\Stepan\AppData\Local\Temp\TestBootLogoStrictStateStopsWrites2363531341\001\data\bootlogo\state.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestBootLogoStrictStateStopsWrites2363531341\\001\\data\\bootlogo\\state.json: invalid character 'n' looking for beginning of object key string"
+16:49:52 WARN  store is unreadable and has no usable backup; starting empty path=C:\Users\Stepan\AppData\Local\Temp\TestBootLogoStrictStateStopsWrites2363531341\001\data\bootlogo\state.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestBootLogoStrictStateStopsWrites2363531341\\001\\data\\bootlogo\\state.json: invalid character '\\x00' looking for beginning of value"
+16:49:52 WARN  store is unreadable and has no usable backup; starting empty path=C:\Users\Stepan\AppData\Local\Temp\TestBootLogoStrictStateStopsWrites2363531341\001\data\bootlogo\state.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestBootLogoStrictStateStopsWrites2363531341\\001\\data\\bootlogo\\state.json: invalid character '\\x00' looking for beginning of value"
+16:49:52 WARN  store is unreadable and has no usable backup; starting empty path=C:\Users\Stepan\AppData\Local\Temp\TestBootLogoStrictStateStopsWrites2363531341\001\data\bootlogo\state.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestBootLogoStrictStateStopsWrites2363531341\\001\\data\\bootlogo\\state.json: invalid character '\\x00' looking for beginning of value"
+16:49:52 ERROR bootlogo: install panicked: fake read
+16:49:52 ERROR bootlogo: the boot logo check panicked: fake read
+16:49:52 WARN  bootlogo: install: it stopped unexpectedly (fake read); details are in the log
+16:49:52 WARN  bootlogo: quitting while the boot logo is still being written
+[patch] [bugreport] the report service is not available (HTTP 404); queued reports wait for the next start
+[patch] [bugreport] sent 1 queued report
+[patch] [bugreport] sent 1 queued report
+[patch] [bugreport] sent 1 queued report
+[patch] [bugreport] JH-CCCCCC retired (it could not be sent for a month); bugreport-JH-CCCCCC.txt in the Patch reports folder
+[patch] [bugreport] JH-DDDDDD retired (the report service refused it: HTTP 422); bugreport-JH-DDDDDD.txt in the Patch reports folder
+[patch] [bugreport] JH-FFFFFF was sent but its queued file could not be removed: read-only file system
+[patch] [bugreport] sent 1 queued report
+[patch] [bugreport] JH-GGGGGG not retired (it could not be sent for a month): no readable copy could be saved (no space left on device); it stays queued for the next start
+JukaHub: clock face: parsing time "not a time" as "15:04": cannot parse "not a time" as "15"
+battery	Battery	60000 ms
+clock	Clock	30000 ms
+notes	Notes	0 ms
+now_playing	Now playing	1000 ms
+recent	Recently played	0 ms
+weather	Weather	900000 ms
+battery	false
+clock	false
+notes	false
+now_playing	false
+recent	false
+weather	false
+JukaHub: widget: unknown widget "bogus"
+JukaHub: widget: unknown command nonsense
+16:49:57 WARN  emulators: no readable retroarch.cfg in any of /mnt/SDCARD/RetroArch/retroarch.cfg, /mnt/SDCARD/RetroArch/.retroarch/retroarch.cfg, /mnt/sdcard/RetroArch/retroarch.cfg, /mnt/sdcard/RetroArch/.retroarch/retroarch.cfg, \mnt\SDCARD\RetroArch\retroarch.cfg, \mnt\SDCARD\retroarch\retroarch.cfg, \mnt\SDCARD\Emus\RetroArch\retroarch.cfg, \mnt\sdcard\RetroArch\retroarch.cfg, \mnt\sdcard\retroarch\retroarch.cfg, \mnt\sdcard\Emus\RetroArch\retroarch.cfg, C:\Users\Stepan\.config\retroarch\retroarch.cfg, C:\Users\Stepan\.retroarch\retroarch.cfg, C:\Users\Stepan\AppData\Roaming\RetroArch\retroarch.cfg
+16:49:57 WARN  primary config failed, trying backup path=C:\Users\Stepan\AppData\Local\Temp\TestLoadLastKnownGoodRecoversCorruptPrimary410463253\001\jukaconfig.json err="config file C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestLoadLastKnownGoodRecoversCorruptPrimary410463253\\001\\jukaconfig.json is not valid JSON: unexpected EOF"
+16:49:57 WARN  config recovered from backup damaged=C:\Users\Stepan\AppData\Local\Temp\TestLoadLastKnownGoodRecoversCorruptPrimary410463253\001\jukaconfig.json kept=C:\Users\Stepan\AppData\Local\Temp\TestLoadLastKnownGoodRecoversCorruptPrimary410463253\001\jukaconfig.json.corrupt-20261213-164957.404517400
+16:49:58 WARN  crypto: Failed to decrypt discord_token: [redacted] failed: value was encrypted on another device (key "device-other"); this device uses "device-ce99b165", so enter the secret again here
+16:49:58 WARN  discord: Failed to decrypt token: [redacted] decryption failed: value was encrypted on another device (key "device-other"); this device uses "device-ce99b165", so enter the secret again here
+16:49:58 WARN  crypto: Failed to decrypt discord_token: [redacted] failed: value was encrypted on another device (key "device-other"); this device uses "device-ce99b165", so enter the secret again here
+16:49:58 WARN  discord: Failed to decrypt token: [redacted] decryption failed: value was encrypted on another device (key "device-other"); this device uses "device-ce99b165", so enter the secret again here
+16:49:59 WARN  downloads: could not save the library index: rename failed: rename C:\Users\Stepan\AppData\Local\Temp\TestDownloadLibrarySurvivesARestart730472550\001\library.json.tmp C:\Users\Stepan\AppData\Local\Temp\TestDownloadLibrarySurvivesARestart730472550\001\library.json: Access is denied.
+16:50:02 WARN  crash: emulator failed: saved emulator-crash-20261213-165002.txt
+[patch] emulator updates: new build of Newemu v3 (Notify me: nothing installed)
+[patch] emulator updates: Oldemu v2 was rolled back (or installed before and put back by hand); it is not installed again
+[patch] emulator updates: new build of Newemu v3 (Notify me: nothing installed)
+[patch] emulator updates: Oldemu v2 was rolled back (or installed before and put back by hand); it is not installed again
+[patch] emulator updates: new build of Pack v1.2 (1a2b3c4d) (Notify me: nothing installed)
+[patch] emulator updates: new build of Pack v1.2 (99aa88bb) (Notify me: nothing installed)
+16:50:03 WARN  emulators: core mgba 2026-11-17 (crc 0524ec54) could not start its first game: test
+16:50:03 WARN  emulators: core mgba: rolled back from 2026-11-17 (crc 0524ec54) to mgba_libretro.so.jukahub-20261213-165003.bak
+16:50:04 WARN  emulators: no RetroArch binary anywhere; looked in \mnt\SDCARD\RetroArch, \mnt\SDCARD (searched), at running programs, and walked the card 3 folders deep
+16:50:04 WARN  emulators: no RetroArch binary (retroarch, ra64.trimui, ra32.trimui, retroarch64) in any of \mnt\SDCARD\RetroArch, \mnt\SDCARD\RetroArch, \mnt\SDCARD\Apps\RetroArch, \mnt\sdcard\RetroArch, \mnt\sdcard\Apps\RetroArch, \usr\trimui\RetroArch
+16:50:04 WARN  emulators: parallel download of archive.zip failed (the server ignored the Range request); fetching it in one stream
+16:50:04 WARN  emulators: parallel download of archive.zip failed (the download ended before the length the server stated: archive.zip answered a 1179648 byte range with 589824 bytes); fetching it in one stream
+16:50:08 WARN  stream: could not ask C:\Users\Stepan\AppData\Local\Temp\TestFFmpegToolSupportsHTTPSProbeFailureMeansRelay538112947\001\ffmpeg which protocols it opens (exec format error); https inputs go through the local relay
+16:50:08 WARN  stream: ffmpeg could not check a server certificate on this device; https streams go through JukaHub's own TLS (local relay) from now on
+[patch] version history: forced install of 2026-10-17 21:15; 2026-11-30 00:00 is not offered again
+[patch] version history: kept 2026-11-30 00:00 (341 B)
+[patch] version history: forced install of 2026-11-20 00:00
+[patch] version history: kept 2026-11-20 00:00 (341 B)
+[patch] version history: forced install of 2026-11-20 00:00
+[patch] version history: kept 2026-10-17 00:00 (341 B)
+[patch] version history: forced install of 2026-10-17 00:00; 2026-11-30 00:00 is not offered again
+[patch] version history: forced install of 2026-12-01 00:00
+16:50:47 WARN  ftp: wrong password from 127.0.0.1
+16:50:48 WARN  ftp: STOR "big.bin" failed: read tcp 127.0.0.1:61170->127.0.0.1:61171: use of closed network connection
+16:50:49 WARN  store is unreadable and has no usable backup; starting empty path=C:\Users\Stepan\AppData\Local\Temp\TestRecordGameLaunchSurvivesUnwritableFile811959378\001 err="read C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestRecordGameLaunchSurvivesUnwritableFile811959378\\001: Incorrect function."
+16:50:49 WARN  library: ignoring C:\Users\Stepan\AppData\Local\Temp\TestRecordGameLaunchSurvivesUnwritableFile811959378\001: read C:\Users\Stepan\AppData\Local\Temp\TestRecordGameLaunchSurvivesUnwritableFile811959378\001: Incorrect function.
+16:50:49 WARN  library: cannot save recents: rename failed: rename C:\Users\Stepan\AppData\Local\Temp\TestRecordGameLaunchSurvivesUnwritableFile811959378\002.tmp C:\Users\Stepan\AppData\Local\Temp\TestRecordGameLaunchSurvivesUnwritableFile811959378\002: Access is denied.
+16:50:49 WARN  art: ignoring C:\Users\Stepan\AppData\Local\Temp\TestArtworkUserAliases3268095805\001\artwork-aliases.json: invalid character 'n' looking for beginning of object key string
+16:50:49 WARN  gamediag: The launch script could not find RetroArch: /mnt/SDCARD/Emus/GBA/launch.sh: line 9: /ra64.trimui: not found
+16:50:49 WARN  gamediag: The launch script could not find cpufreq.sh: /mnt/SDCARD/Emus/GBA/launch.sh: line 4: cpufreq.sh: not found
+16:50:49 WARN  gamediag: A library the game needs is missing: libEGL.so: ./ra64.trimui: error while loading shared libraries: libEGL.so: cannot open shared object file: No such file or directory
+16:50:49 WARN  gamediag: The launch script gave the emulator an empty game: File not found:
+16:50:49 WARN  gamediag: The emulator could not find the game it was given: File not found: /mnt/SDCARD/Roms/PSP/a.iso
+16:50:49 WARN  gamediag: The launch script gave RetroArch no game: [ERROR] [Content]: Libretro core requires content, but nothing was provided.
+16:50:49 WARN  gamediag: A program the emulator starts cannot be run: C:/Users/Stepan/AppData/Local/Temp/TestFirmwareROMArgAndLauncherOutput556600740/001/launch.sh: line 9: ./mgba: Permission denied
+16:50:49 WARN  gamediag: A program the emulator starts cannot be run: sh: ./mgba: Permission denied
+16:50:49 WARN  gamediag: The emulator's program cannot run on this device: ./mgba: cannot execute binary file: Exec format error
+16:50:50 WARN  gamediag: A program the emulator starts cannot be run: C:/Users/Stepan/AppData/Local/Temp/TestRefusedProgramFindingsReachTheLaunchCard139682152/001/launch.sh: line 9: ./mgba: Permission denied
+16:50:50 WARN  gamediag: The emulator's program cannot run on this device: C:/Users/Stepan/AppData/Local/Temp/TestRefusedProgramFindingsReachTheLaunchCard139682152/002/ra64.trimui: cannot execute binary file: Exec format error
+16:50:50 WARN  gamediag: A program the emulator starts cannot be run: C:/Users/Stepan/AppData/Local/Temp/TestRefusedProgramFindingsReachTheLaunchCard139682152/001/launch.sh: line 9: ./mgba: Permission denied
+16:50:50 WARN  gamediag: The emulator's program cannot run on this device: C:/Users/Stepan/AppData/Local/Temp/TestRefusedProgramFindingsReachTheLaunchCard139682152/002/ra64.trimui: cannot execute binary file: Exec format error
+--- FAIL: TestHomeIdleFrameAllocations (14.33s)
+    homeidleframe_check_test.go:34: building player into C:\Users\Stepan\AppData\Local\Temp\jukahub-run-1209156184\JukaHub-alloc-check.exe with C:\Users\Stepan\AppData\Local\Temp\player-gopath\pkg\mod\golang.org\toolchain@v0.0.1-go1.27.4.windows-amd64\bin\go.exe
+    homeidleframe_check_test.go:38: build finished
+    homeidleframe_check_test.go:83: running allocation check in C:\Users\Stepan\AppData\Local\Temp\jukahub-run-1209156184
+    homeidleframe_check_test.go:85: allocation check exited err=exit status 2 out=4749 bytes
+    homeidleframe_check_test.go:97: headless idle-frame check failed: exit status 2
+        16:51:07 INFO  setup: Created missing folders: JukaHub, required
+        16:51:07 DEBUG features: Set buttonColor = 46,64,97
+        16:51:07 DEBUG features: Set labelColor = 248,250,252
+        16:51:07 DEBUG features: Set inputColor = 28,40,57
+        16:51:07 INFO  config loaded scene=init path=jukaconfig.json loadErrors=0
+        16:51:07 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\jukahub-run-1209156184\JukaHub\secret.key, key ID: device-9de8a583)
+        16:51:07 DEBUG config.health: lastLoad=jukaconfig.json lastSave= source=jukaconfig.json loadErrs=0 saveErrs=0 restores=0 loadOK=true saveOK=false
+        16:51:07 WARN  config: jukauser.json not found; starting with defaults
+        16:51:07 DEBUG perf: GC: stock settings (no memory constraint detected)
+        16:51:08 DEBUG ui: panel 1024x768 (device not identified): 1024x768 panel, compact canvas 1024x768
+        16:51:08 INFO  creating window scene=Main op=init platform=windows width=1024 height=768 fullscreen=false resizable=true
+        16:51:08 INFO  render pipeline video_driver=dummy renderer=software acceleration=software max_texture=0x0 target_textures=true
+        16:51:08 INFO  startup: boot animation off (bootStyle none): straight to the first screen
+        16:51:08 INFO  emulators: core updates: storing the setting as "install"
+        16:51:08 INFO  gamepad: controller database: 2291 mappings loaded
+        16:51:08 DEBUG gamepad: No joysticks/gamepads detected
+        16:51:08 INFO  startup: boot step gamepad took 71ms
+        16:51:08 WARN  haptic: no controller open and no handheld motor — vibration unavailable
+        16:51:08 DEBUG hotreload: watching jukaconfig.json, jukaconfig.xml for changes
+        16:51:08 DEBUG no input devices readable; hardware volume hold is unavailable scene=music
+        16:51:08 INFO  livebuilder: listening on http://localhost:8422
+        16:51:08 INFO  device: Platform: windows | Arch: amd64 | CPUs: 8
+        16:51:08 INFO  device: Heap: 11 MB | Sys: 26 MB | NumGC: 2
+        16:51:08 INFO  device: Non-TrimUI mode: text cache 2048 entries, standard FPS
+        16:51:08 INFO  tex: startup: total=0 MB (text=0, labels=0, thumbs=0, video-overlay=0, frame=0, ui-layer=0)
+        16:51:08 INFO  tex: thumbnail texture budget: 192 MB
+        16:51:08 DEBUG features: Set buttonColor = 46,64,97
+        16:51:08 DEBUG features: Set labelColor = 248,250,252
+        16:51:08 DEBUG features: Set inputColor = 28,40,57
+        16:51:08 DEBUG features: Set buttonColor = 46,64,97
+        16:51:08 DEBUG features: Set labelColor = 248,250,252
+        16:51:08 DEBUG features: Set inputColor = 28,40,57
+        16:51:08 DEBUG features: Set buttonColor = 46,64,97
+        16:51:08 DEBUG features: Set labelColor = 248,250,252
+        16:51:08 DEBUG features: Set inputColor = 28,40,57
+        16:51:08 DEBUG library: library index: 0 games, 0 of 0 folders read from the card in 13ms
+        16:51:08 DEBUG daily: no game to pick for 2026-12-13
+        16:51:08 DEBUG library: library index: 0 games, 0 of 0 folders read from the card in 1ms
+        16:51:09 INFO  collections: recently added: 13 games on the card are the baseline
+        16:51:09 INFO  screenshot: mode on: pad hints, clock 9:41, no weather, LAN 192.168.1.42, Wi-Fi "HomeNet"; F12 saves PNGs to C:\Users\Stepan\AppData\Local\Temp\jukahub-run-1209156184\screenshots
+        16:51:09 INFO  startup: pre-sdl=7ms sdl=+32ms bootguard=+23ms config=+1ms secrets=+11ms modules=+292ms window=+676ms splash=+3ms boot-work=+73ms first-frame=+471ms total=1608ms target=2000ms labels=0/48 icons=0/14
+        16:51:09 DEBUG tools: health: Missing: yt-dlp, ffmpeg, ffprobe
+        [patch] [TOOLS] yt-dlp missing from C:\Users\Stepan\AppData\Local\Temp\jukahub-run-1209156184\required\yt-dlp.exe; attempting automatic download into C:\Users\Stepan\AppData\Local\Temp\jukahub-run-1209156184\required
+        16:51:09 DEBUG chime: no audio device: Audio device already open
+        16:51:09 INFO  startup: moonlight-self-test after first frame took 32ms
+        panic: runtime error: argument of cgo function has Go pointer to unpinned Go pointer
+        
+        goroutine 28 [running]:
+        github.com/veandco/go-sdl2/sdl.OpenAudioDevice.func2(...)
+        	C:/Users/Stepan/Desktop/JukaHubV2/player/vendor/github.com/veandco/go-sdl2/sdl/audio.go:393
+        github.com/veandco/go-sdl2/sdl.OpenAudioDevice({0x0?, 0x0}, 0x0, 0x11399bea0198, 0x11399c6ba160, 0x1)
+        	C:/Users/Stepan/Desktop/JukaHubV2/player/vendor/github.com/veandco/go-sdl2/sdl/audio.go:393 +0xd7
+        main.outOpenRealConf(0x11399bea0198, 0x11399c6ba160, 0x1, {0x0, 0x0}, {0x0, 0x0})
+        	C:/Users/Stepan/Desktop/JukaHubV2/player/audioroute.go:210 +0x3ca
+        main.outOpenReal(...)
+        	C:/Users/Stepan/Desktop/JukaHubV2/player/audioroute.go:170
+        main.audioFollowSystemDefault()
+        	C:/Users/Stepan/Desktop/JukaHubV2/player/audiohotplug.go:126 +0x49f
+        main.audioHotplugFollowSoon.func1()
+        	C:/Users/Stepan/Desktop/JukaHubV2/player/audiohotplug.go:73 +0x98
+        created by main.audioHotplugFollowSoon in goroutine 1
+        	C:/Users/Stepan/Desktop/JukaHubV2/player/audiohotplug.go:65 +0xa5
+16:51:12 WARN  chat: discord send refused: discord upload: HTTP 403 (code 50013) Missing Permissions
+16:51:12 WARN  chat: discord send gave up after 5 busy answers: discord upload: HTTP 429 (code 0) You are being rate limited.
+16:51:12 WARN  chat: discord send gave up after 5 busy answers: discord upload: HTTP 500 (code 0) Internal Server Error
+16:51:12 WARN  chat: discord send refused: discord upload: HTTP 403 (code 50013) Missing Permissions
+desktop
+laptop
+F11	fullscreen		fullscreen
+F	search		search
+P	screenshot		screenshot
+S	quick_settings		quick_settings
+F9	recent_screens		recent_screens
+apt here is the TrimUI handheld's package manager (Ubuntu's arm64 programs on its SD card). This system is not one: use its own package manager.
+apt here is the TrimUI handheld's package manager (Ubuntu's arm64 programs on its SD card). This system is not one: use its own package manager.
+16:52:08 DEBUG livebuilder: design pushed: 1 scenes, 1 elements, 491 bytes
+16:52:09 DEBUG livebuilder: design pushed: 1 scenes, 1 elements, 412 bytes
+16:52:09 DEBUG livebuilder: design pushed: 1 scenes, 1 elements, 428 bytes
+16:52:09 DEBUG livebuilder: design pushed: 1 scenes, 1 elements, 580 bytes
+16:52:09 INFO  livebuilder: a design from 192.0.2.1 waits for approval on the device (1 reasons)
+16:52:09 WARN  livebuilder: 5 wrong pairing codes from 192.168.1.66: locked out for 5m0s
+16:52:09 WARN  livebuilder: 5 wrong pairing codes from 2001:db8::/64: locked out for 5m0s
+16:52:09 WARN  livebuilder: 20 wrong pairing codes within a minute: pairing paused for 1m0s and the code replaced
+16:52:09 INFO  livebuilder: a design from 192.0.2.1 waits for approval on the device (1 reasons)
+16:52:09 INFO  livebuilder: the waiting design was accepted on the device: 1 scenes
+16:52:09 DEBUG livebuilder: design pushed: 1 scenes, 1 elements, 500 bytes
+16:52:09 INFO  livebuilder: a design from 192.0.2.1 waits for approval on the device (1 reasons)
+16:52:09 INFO  livebuilder: a design from 192.0.2.1 waits for approval on the device (1 reasons)
+16:52:09 INFO  livebuilder: the waiting design was accepted on the device: 1 scenes
+16:52:09 INFO  livebuilder: a design from 192.0.2.1 waits for approval on the device (1 reasons)
+16:52:09 INFO  livebuilder: the waiting design was dropped: a value kept on the device changed after it was pushed
+16:52:09 INFO  livebuilder: a design from 192.0.2.1 waits for approval on the device (1 reasons)
+16:52:09 INFO  livebuilder: the waiting design was dropped: rejected on the device
+16:52:09 INFO  livebuilder: a design from 192.0.2.1 waits for approval on the device (1 reasons)
+16:52:09 INFO  livebuilder: the waiting design was dropped: rejected on the device
+16:52:09 DEBUG livebuilder: design pushed: 1 scenes, 1 elements, 442 bytes
+16:52:09 INFO  livebuilder: a design from 192.0.2.1 waits for approval on the device (1 reasons)
+16:52:09 INFO  livebuilder: the waiting design was dropped: rejected on the device
+16:52:09 DEBUG livebuilder: design pushed: 1 scenes, 1 elements, 411 bytes
+16:52:09 INFO  livebuilder: a design from 192.0.2.1 waits for approval on the device (1 reasons)
+16:52:09 INFO  livebuilder: the waiting design was dropped: its file changed after it was checked
+16:52:09 INFO  livebuilder: a design from 192.0.2.1 waits for approval on the device (1 reasons)
+16:52:09 INFO  livebuilder: the waiting design was dropped: rejected on the device
+16:52:09 INFO  livebuilder: a design from 192.0.2.1 waits for approval on the device (1 reasons)
+16:52:09 INFO  livebuilder: the waiting design was dropped: rejected on the device
+16:52:09 INFO  livebuilder: a design from 192.0.2.1 waits for approval on the device (1 reasons)
+16:52:09 INFO  livebuilder: the waiting design was dropped: rejected on the device
+16:52:09 DEBUG livebuilder: design pushed: 1 scenes, 1 elements, 573 bytes
+16:52:10 INFO  video: http://127.0.0.1:61350: context canceled
+16:52:10 DEBUG mail: me@example.com: the server does not offer IDLE, polling covers it
+16:52:14 DEBUG features: Set buttonColor = 46,64,97
+16:52:14 DEBUG features: Set labelColor = 248,250,252
+16:52:14 DEBUG features: Set inputColor = 28,40,57
+16:52:14 DEBUG features: Set buttonColor = 46,64,97
+16:52:14 DEBUG features: Set labelColor = 248,250,252
+16:52:14 DEBUG features: Set inputColor = 28,40,57
+16:52:14 DEBUG features: Set buttonColor = 46,64,97
+16:52:14 DEBUG features: Set labelColor = 248,250,252
+16:52:14 DEBUG features: Set inputColor = 28,40,57
+16:52:14 DEBUG features: Set buttonColor = 46,64,97
+16:52:14 DEBUG features: Set labelColor = 248,250,252
+16:52:14 DEBUG features: Set inputColor = 28,40,57
+16:52:14 DEBUG features: Set buttonColor = 46,64,97
+16:52:14 DEBUG features: Set labelColor = 248,250,252
+16:52:14 DEBUG features: Set inputColor = 28,40,57
+16:52:14 DEBUG features: Set buttonColor = 46,64,97
+16:52:14 DEBUG features: Set labelColor = 248,250,252
+16:52:14 DEBUG features: Set inputColor = 28,40,57
+16:52:14 DEBUG features: Set buttonColor = 46,64,97
+16:52:14 DEBUG features: Set labelColor = 248,250,252
+16:52:14 DEBUG features: Set inputColor = 28,40,57
+16:52:14 DEBUG features: Set buttonColor = 46,64,97
+16:52:14 DEBUG features: Set labelColor = 248,250,252
+16:52:14 DEBUG features: Set inputColor = 28,40,57
+--- FAIL: TestMusicShelfTracksAndFolders (0.00s)
+    music_shelf_test.go:80: first folder = {kind:folder key:music\Album 2 title:Album 2 sub:2 tracks art: path:music\Album 2 dur:0}, want Album 2 with two tracks
+--- FAIL: TestMusicShelfSearchOnLargeLibrary (0.00s)
+    music_shelf_test.go:134: folders matching album 199 = [{kind:folder key:music\Album 199 title:Album 199 sub:10 tracks art: path:music\Album 199 dur:0}], want Album 199 with ten tracks
+16:52:31 DEBUG http: TLS handshake error from 127.0.0.1:61378: remote error: tls: bad certificate
+16:52:31 INFO  sleep: parking the panel before the suspend (test sleep)
+16:52:31 INFO  sleep: the panel draws again (test wake)
+16:52:31 INFO  sleep: parking the panel before the suspend (test sleep)
+16:52:31 WARN  sleep: the panel was still drawing after 20ms (test sleep); suspending anyway (a Present is wedged)
+16:52:31 INFO  sleep: the panel draws again (test wake)
+16:52:31 INFO  sleep: parking the panel before the suspend (test sleep)
+16:52:31 INFO  sleep: the panel draws again (the power key woke it)
+16:52:31 INFO  sleep: parking the panel before the suspend (the power key)
+16:52:31 INFO  sleep: the panel draws again (the power press did not sleep)
+16:52:31 INFO  sleep: parking the panel before the suspend (the power key)
+16:52:31 INFO  sleep: the panel draws again (stock keymon restored the panel)
+16:52:31 INFO  sleep: parking the panel before the suspend (test firmware sleep)
+16:52:31 INFO  sleep: the panel draws again (the power key woke it)
+16:52:31 INFO  sleep: parking the panel before the suspend (test sleep)
+16:52:31 INFO  sleep: the panel draws again (the device woke)
+16:52:31 INFO  sleep: parking the panel before the suspend (test sleep)
+16:52:31 INFO  sleep: the panel draws again (test wake)
+16:52:31 INFO  sleep: parking the panel before the suspend (new stock press)
+16:52:31 INFO  sleep: the panel draws again (stock keymon restored the panel)
+16:52:31 INFO  sleep: parking the panel before the suspend (earlier stock sleep)
+16:52:31 INFO  sleep: the panel draws again (new stock press restored)
+16:52:31 INFO  sleep: parking the panel before the suspend (test sleep)
+16:52:31 INFO  sleep: the panel draws again (test wake)
+16:52:31 INFO  sleep: parking the panel before the suspend (test sleep)
+16:52:31 WARN  sleep: the panel was still drawing after 50ms (test sleep); suspending anyway (a Present is wedged)
+16:52:31 WARN  sleep: the panel was still drawing at the resume after 50ms (test sleep); opening anyway (a Present is wedged)
+16:52:31 INFO  sleep: the panel draws again (test wake)
+16:52:31 INFO  sleep: parking the panel before the suspend (first sleep)
+16:52:31 WARN  sleep: the panel was still drawing after 20ms (first sleep); suspending anyway (a Present is wedged)
+[patch] recovered 1 interrupted update transaction(s); files restored
+16:52:32 WARN  patch: package database not read, so it is not saved this session: C:\Users\Stepan\AppData\Local\Temp\TestPatchDBSaveLoad2753934068\001\db\db.json has schema 2; this JukaHub reads schema 1
+16:52:32 WARN  apps: security: C:\Users\Stepan\AppData\Local\Temp\TestScanAppSubdirRejectsEscapingLaunch462955720\001\Evil\config.json has an unsafe launch path: path "../evil.sh" escapes "C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestScanAppSubdirRejectsEscapingLaunch462955720\\001\\Evil"
+16:52:32 DEBUG http: TLS handshake error from 127.0.0.1:61397: remote error: tls: bad certificate
+16:52:32 WARN  store is unreadable and has no usable backup; starting empty path=C:\Users\Stepan\AppData\Local\Temp\TestPeerIdentityPersistsAndIsReplacedWhenUnreadable1424144991\001\identity.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestPeerIdentityPersistsAndIsReplacedWhenUnreadable1424144991\\001\\identity.json: invalid character 'n' looking for beginning of object key string"
+16:52:32 WARN  peer: identity unreadable, making a new one: parse C:\Users\Stepan\AppData\Local\Temp\TestPeerIdentityPersistsAndIsReplacedWhenUnreadable1424144991\001\identity.json: invalid character 'n' looking for beginning of object key string
+16:52:33 INFO  packages: Alpha: finished an install that was interrupted
+16:52:33 INFO  packages: Beta: put the installed version back after an interrupted swap
+16:52:33 INFO  packages: Demo: finished an install that was interrupted
+16:52:33 WARN  packages: Demo: the installed version's marker cannot be read, so the previous version may still hold your files; it is kept whole in C:\Users\Stepan\AppData\Local\Temp\TestPkgUnreadableMarkerKeepsTheRollbackCopy865530386\001\.jukahub-rollback\.kept-Demo-dnjxsdmisyls
+16:52:33 WARN  packages: Demo: 1 of your file(s) clash with the new version and stay in the rollback copy
+16:52:33 WARN  packages: Demo: carrying your files into the new version: notes.txt could not be moved: in use
+16:52:33 WARN  packages: Demo: carrying your files into the installed version: notes.txt could not be moved: in use
+16:52:33 WARN  packages: Demo: carrying your files into the installed version: notes.txt could not be moved: in use
+16:52:33 WARN  packages: Demo: carrying your files into the installed version: notes.txt could not be moved: in use
+16:52:33 WARN  packages: Demo: after 3 attempts some of your files still would not move out of the previous version (notes.txt could not be moved: in use); that copy is kept whole in C:\Users\Stepan\AppData\Local\Temp\TestPkgStuckUserFilesAreKeptAside2058038922\001\.jukahub-rollback\.kept-Demo-dnjxsdq8kgbk
+16:52:34 WARN  apps: security: C:\Users\Stepan\AppData\Local\Temp\TestAppCenterArchiveLayoutGuard3800385634\003\Evil\config.json has an unsafe launch path: path "../../launch.sh" escapes "C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestAppCenterArchiveLayoutGuard3800385634\\003\\Evil"
+16:52:34 WARN  store is damaged; recovered the last backup path=C:\Users\Stepan\AppData\Local\Temp\TestPlaytimePeriodsPersistReloadAndPrune3908288284\001\playtime-days.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestPlaytimePeriodsPersistReloadAndPrune3908288284\\001\\playtime-days.json: invalid character 'n' looking for beginning of object key string"
+Created plugins\cli-made
+usage: JukaHub --new-plugin <name> [--plugins-dir <folder>]
+16:52:35 INFO  greenovercast: set aside the saved sign-in its last start could not read: tokens.bin in C:\Users\Stepan\AppData\Local\Temp\TestGreenOvercastSettingsStore1828636117\001\udisk\config\greenovercast
+[patch] power profile: 1.5 GHz ceiling, balanced for the running game
+[patch] power profile: ondemand restored
+[patch] power profile: 2.0 GHz ceiling, performance for the running game
+[patch] power profile: schedutil restored
+[patch] power profile: performance for the running game
+[patch] power profile: ondemand restored
+[patch] power profile: performance for the running game
+[patch] power profile: battery restored
+[patch] power profile: 2 CPUs on schedutil · ceiling restored
+[patch] power profile: restored 2 CPU setting(s) an interrupted launch left raised
+16:52:35 INFO  sleep: the startup lock is up: what the wake paused stays paused until it is unlocked
+16:52:35 INFO  stick lights: lit by something else while the screen is off; dark again scene=led node="max_scale_lr=60"
+16:52:35 INFO  stick lights: put out again during the sleep scene=led times=1 first="max_scale_lr=60"
+16:52:35 INFO  sleep: parking the panel before the suspend (first stock press)
+16:52:35 INFO  sleep: the panel draws again (current stock wake)
+16:52:35 WARN  sleep: the input daemon's pause flag was still up after the wake; lowered it so the pad works
+16:52:35 WARN  sleep: the wake could not resume the game (pid 2): boom
+16:52:35 WARN  sleep: the wake could not a step that panics: boom
+16:52:36 WARN  ppsspp: PPSSPP 1.20.3 did not start (PPSSPP 1.20.3 exited with status 139 after 2s); PSP games use PPSSPP 1.20.2 again
+16:52:36 WARN  ppsspp: PPSSPP 1.20.2 did not start (PPSSPP 1.20.2 exited with status 1 after 1s); PSP games use PPSSPP 1.18.1 again
+16:52:36 INFO  ppsspp: opaque picture: ppsspp.ini ends its shader chain with JukaHubOpaque
+16:52:36 INFO  ppsspp: opaque picture: ULUS10041_ppsspp.ini ends its shader chain with JukaHubOpaque
+16:52:36 INFO  ppsspp: installed PPSSPP 1.20.3 (minui-psp 6.2.0, tg5040) in C:\Users\Stepan\AppData\Local\Temp\TestPPSSPPInstallFromRelease345056812\001\data\emulators\ppsspp\builds\6.2.0
+16:52:36 INFO  ppsspp: opaque picture: ppsspp.ini ends its shader chain with JukaHubOpaque
+16:52:36 INFO  ppsspp: installed PPSSPP 1.20.4 (minui-psp 6.3.0, tg5040) in C:\Users\Stepan\AppData\Local\Temp\TestPPSSPPInstallFromRelease345056812\001\data\emulators\ppsspp\builds\6.3.0
+16:52:36 INFO  ppsspp: removed old build 6.2.0
+16:52:36 INFO  ppsspp: installed PPSSPP 1.20.5 (minui-psp 6.4.0, tg5040) in C:\Users\Stepan\AppData\Local\Temp\TestPPSSPPInstallFromRelease345056812\001\data\emulators\ppsspp\builds\6.4.0
+16:52:36 INFO  ppsspp: PPSSPP signed in to RetroAchievements with JukaHub's account (hardcore off)
+16:52:36 INFO  ppsspp: PPSSPP signed in to RetroAchievements with JukaHub's account (hardcore off)
+16:52:36 INFO  ppsspp: cleared PPSSPP's memory of a failed graphics back end (OPENGL) in ppsspp.ini: a run that died left it
+16:52:36 INFO  ppsspp: cleared PPSSPP's memory of a failed graphics back end (OPENGL): a run that died left C:\Users\Stepan\AppData\Local\Temp\TestPPSSPPTrimuiHomeRepairsKeyboardAndGraphics2657767041\001\FailedGraphicsBackends.txt
+16:52:36 INFO  ppsspp: opaque picture: ppsspp.ini ends its shader chain with JukaHubOpaque
+16:52:36 INFO  ppsspp: no firmware PPSSPP found: PPSSPP 1.20.3 keeps its saves in C:\Users\Stepan\AppData\Local\Temp\TestPPSSPPFirstManagedLaunchRepairsExistingHome3093274333\001\data\emulators\ppsspp\home\.config\ppsspp\PSP
+16:52:36 INFO  ppsspp: rewrote the launcher of PPSSPP 1.20.3 before a launch
+16:52:36 INFO  ppsspp: opaque picture: ppsspp.ini ends its shader chain with JukaHubOpaque
+16:52:36 INFO  ppsspp: opaque picture: ULUS10041_ppsspp.ini ends its shader chain with JukaHubOpaque
+16:52:37 INFO  game diagnosis title="MTV Music Generator didn't start" issues="The core file this emulator loads is not on the card"
+16:52:37 WARN  library: pcsx.sh loads the core /mnt/SDCARD/RetroArch/.retroarch/cores/pcsx_rearmed_libretro.so, which is not on the card; starting duckstation.sh instead
+16:52:37 INFO  spatial: spatial audio: default.sh starts RetroArch, whose own filter carries it; the SDL-only ALSA override is not handed to it
+16:52:37 INFO  psremote: PSN sign-in from the phone produced an Account-ID
+16:52:37 WARN  psremote: PSN sign-in from the phone failed: That sign-in code has expired — sign in again
+16:52:37 WARN  psremote: installing the Remote Play helpers failed after 0s: the Remote Play helpers won't run on this firmware: chiaki-stream: needs GLIBC_2.34; this firmware's libc.so.6 has up to GLIBC_2.33
+16:52:37 WARN  psremote: installing the Remote Play helpers failed after 0s: the Remote Play helpers won't run on this firmware: chiaki-stream: needs GLIBC_2.34; this firmware's libc.so.6 has up to GLIBC_2.33
+16:52:37 WARN  psremote: installing the Remote Play helpers failed after 0s: the Remote Play helpers won't run on this firmware: chiaki-stream: needs GLIBC_2.34; this firmware's libc.so.6 has up to GLIBC_2.33
+16:52:37 INFO  psremote: Remote Play helpers installed from JukaHub-20261110120000 into C:\Users\Stepan\AppData\Local\Temp\TestPSHelpersRememberARefusalAcrossStarts230454268\001\Apps\JukaHub\bin in 0s
+16:52:37 INFO  psremote: Remote Play helpers installed from JukaHub-20261110120000 into C:\Users\Stepan\AppData\Local\Temp\TestPSHelpersHoldPlayUntilInstalled644526254\001\Apps\JukaHub\bin in 0s
+16:52:38 INFO  psremote: Remote Play helpers installed from JukaHub-20261110120000 into C:\Users\Stepan\AppData\Local\Temp\TestPSHelpersLetGoOfAHeldPressOnB1493388875\001\Apps\JukaHub\bin in 0s
+16:52:38 INFO  psremote: Remote Play helpers installed from JukaHub-20261110120000 into C:\Users\Stepan\AppData\Local\Temp\TestPSHelpersAPressReplacesAnotherAndSaysSo589146026\001\Apps\JukaHub\bin in 0s
+16:52:38 WARN  psremote: installing the Remote Play helpers failed after 0s: no recent JukaHub release has the Remote Play helpers
+16:52:38 WARN  psremote: installing the Remote Play helpers failed after 0s: no recent JukaHub release has the Remote Play helpers
+16:52:38 WARN  psremote: installing the Remote Play helpers failed after 0s: no recent JukaHub release has the Remote Play helpers
+16:52:38 WARN  psremote: installing the Remote Play helpers failed after 0s: no recent JukaHub release has the Remote Play helpers
+16:52:38 WARN  psremote: installing the Remote Play helpers failed after 0s: no recent JukaHub release has the Remote Play helpers
+16:52:38 WARN  psremote: moonlight-stream left out of the install from JukaHub-20261110120000: the Remote Play download did not verify: moonlight-stream does not match the package's SHA256SUMS
+16:52:38 INFO  psremote: the Remote Play download was stopped after 0s
+16:52:39 DEBUG achievements: game achievements cache unreadable: unexpected end of JSON input
+16:52:39 INFO  retroarch: 2 RetroArch setting(s) an unfinished launch left were put back
+16:52:39 INFO  retroarch: launch did not start; 2 RetroArch setting(s) put back
+16:52:39 DEBUG retroarch: 2 RetroArch setting(s) put back after the game
+16:52:39 INFO  RetroArch settings an older JukaHub left behind were put back config=C:\Users\Stepan\AppData\Local\Temp\TestRaScopeMigrationRunsOnce3166390039\001\RetroArch\retroarch.cfg
+16:52:39 DEBUG retroarch: launch settings: 3 edits in 1 file synced once at the start in 13ms (batch open 16ms)
+16:52:39 DEBUG features: Set buttonColor = 46,64,97
+16:52:39 DEBUG features: Set labelColor = 248,250,252
+16:52:39 DEBUG features: Set inputColor = 28,40,57
+16:52:39 DEBUG features: Set buttonColor = 46,64,97
+16:52:39 DEBUG features: Set labelColor = 248,250,252
+16:52:39 DEBUG features: Set inputColor = 28,40,57
+16:52:40 WARN  saves: ignoring a damaged save ledger (save-ledger.json): unexpected end of JSON input
+16:52:40 WARN  saves: the save ledger was damaged; its backup was used
+16:52:40 WARN  saves: ignoring a damaged save ledger (save-ledger.json): unexpected end of JSON input
+16:52:40 WARN  saves: ignoring a damaged save ledger (save-ledger.json): save ledger version 99
+16:52:40 DEBUG saves: skipped TEKKEN6.BIN: 256.0 MB is larger than a save
+16:52:41 INFO  saves: time machine: Zelda restored to 000001-play (1 files)
+16:52:41 INFO  save-state resume enabled for this launch config=C:\Users\Stepan\AppData\Local\Temp\TestPrepareSavestateResumeWritesTheDiscoveredConfig2394788800\002\retroarch.cfg
+16:52:41 INFO  resume: PS2: RetroArch's auto save-state is off for ARMSX2 — a PCSX2 state is tied to its build, renderer and settings; memory-card saves and the in-game menu's slots stay
+16:52:41 INFO  save-state resume enabled for this launch config=C:\Users\Stepan\AppData\Local\Temp\TestPrepareSavestateResumeKeepsPS2StatesOff450319271\002\retroarch.cfg
+16:52:41 DEBUG crypto: Encrypted discord_token
+16:52:41 DEBUG crypto: Encrypted discord_token
+16:52:41 WARN  crypto: Failed to decrypt channel_profile.token: [redacted] failed: value was encrypted with key "env-deadbeef" but this build uses "device-ce99b165"; start the app with the JUKAHUB_CRYPTO_KEY (and salt) that created it
+16:52:41 DEBUG crypto: Encrypted discord_token
+16:52:41 DEBUG crypto: Encrypted discord_token
+konami
+circle
+night
+Unlocked circle
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestDeviceSecretKeyRoundTrip2190059947\001\secret.key, key ID: device-959240cb)
+16:52:42 WARN  crypto: A device key from another device or user was moved aside; a new key will be created
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestUnreadableKeyFileIsReplaced4223716323\001\secret.key, key ID: device-8f70295f)
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestCopiedSecretDoesNotOpenOnAnotherDevice2848835598\001\secret.key, key ID: device-d2914195)
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestCopiedSecretDoesNotOpenOnAnotherDevice2848835598\002\other.key, key ID: device-c1fb743e)
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestMigrateConfigSealsPlaintextAndReencryptsLegacy2350098114\001\secret.key, key ID: device-184a7d4f)
+16:52:42 DEBUG crypto: Encrypted channel_profile.token
+16:52:42 DEBUG crypto: Encrypted groq_api_key
+16:52:42 DEBUG crypto: Encrypted ha_token
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestUnreadableConfigSecretIsClearedAndReported2309048114\002\other.key, key ID: device-6bf81013)
+16:52:42 WARN  crypto: Cannot open saved secret channel_profile.token; it needs entering again
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestStartupMigrationRewritesTheConfigFile608781267\001\secret.key, key ID: device-3cd45685)
+16:52:42 DEBUG crypto: Encrypted channel_profile.token
+16:52:42 DEBUG crypto: Encrypted groq_api_key
+16:52:42 INFO  crypto: Existing secrets were re-encrypted with this device's key
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestJSONStoreMigrationReencryptsLegacyValues141221334\001\secret.key, key ID: device-453f854f)
+16:52:42 DEBUG crypto: Encrypted mailcal.json.accounts.password
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestJSONStoreMigrationLeavesAConcurrentSaveAlone1123909754\001\secret.key, key ID: device-7bedd39e)
+16:52:42 DEBUG crypto: Encrypted mailcal.json.password
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestSecretStoreSweepSkipsRuntimesCachesAndSaveSnapshots3903610819\001\secret.key, key ID: device-fad996ac)
+16:52:42 DEBUG crypto: Encrypted mailcal.json.token
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestSecretStoreMigrationDirectOnly1060658405\001\secret.key, key ID: device-70c750af)
+16:52:42 DEBUG crypto: Encrypted jukauser.json.token
+16:52:42 WARN  crypto: Could not migrate secrets in huge.json: store is 4194305 bytes, over the 4194304-byte migration limit
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestStartupSecretMigrationIsOneTimeAndStillChecksConfig1481676852\001\secret.key, key ID: device-cac19fad)
+16:52:42 DEBUG crypto: Encrypted jukauser.json.password
+16:52:42 DEBUG crypto: Encrypted mail.json.password
+16:52:42 INFO  crypto: Re-encrypted secrets in 2 stored JSON files
+16:52:42 DEBUG crypto: Encrypted channel_profile.token
+16:52:42 INFO  crypto: Existing secrets were re-encrypted with this device's key
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestQueuedSecretStoreSweepKeepsTheFrameFree2065209250\001\secret.key, key ID: device-13aad1c5)
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestSecretStoreMigrationIncompleteStateIsTerminalfile_limit2621745808\001\secret.key, key ID: device-bbf41a1e)
+16:52:42 WARN  crypto: Secret-store sweep stopped: file limit (400); recorded so it is not retried every start
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestSecretStoreMigrationIncompleteStateIsTerminaloversized_stor1868628040\001\secret.key, key ID: device-00f19477)
+16:52:42 WARN  crypto: Could not migrate secrets in huge.json: store is 4194305 bytes, over the 4194304-byte migration limit
+16:52:42 WARN  crypto: Secret-store sweep stopped: huge.json: store is 4194305 bytes, over the 4194304-byte migration limit; recorded so it is not retried every start
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestSecretStoreMigrationIncompleteStateIsTerminalunreadable_fil2503611979\001\secret.key, key ID: device-c78f06ec)
+16:52:42 WARN  crypto: Could not migrate secrets in mail.json: permission denied
+16:52:42 WARN  crypto: Secret-store sweep stopped: mail.json: permission denied; recorded so it is not retried every start
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestSecretStoreMigrationIncompleteStateIsTerminaldamaged_JSON898769275\001\secret.key, key ID: device-413b59cb)
+16:52:42 WARN  crypto: Could not migrate secrets in mail.json: damaged JSON: unexpected end of JSON input
+16:52:42 WARN  crypto: Secret-store sweep stopped: mail.json: damaged JSON: unexpected end of JSON input; recorded so it is not retried every start
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestStartupPartialMarkerDoesNotQueueSweep1894158779\001\secret.key, key ID: device-b5cbf177)
+16:52:42 WARN  crypto: Secret-store sweep previously stopped: file limit (400); not retrying every start
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestRetroAchievementsKeyIsSealedAtRest1385960413\001\secret.key, key ID: device-1419b979)
+16:52:42 DEBUG crypto: Encrypted retroachievements.apiKey
+16:52:42 DEBUG crypto: Using device-bound encryption key (created C:\Users\Stepan\AppData\Local\Temp\TestRetroAchievementsPlaintextKeyMigratesOnLoad3407029700\001\secret.key, key ID: device-76acc531)
+16:52:42 DEBUG crypto: Encrypted retroachievements.apiKey
+Saved a settings bundle (182 bytes)
+Settings restored
+JukaHub: bundle: unknown command nope
+16:52:44 INFO  GameCube speed for this launch game="A GameCube game" level=Aggressive settings="run_ahead_enabled = false, preemptive_frames_enable = false, rewind_enable = false, video_vsync = false, audio_sync = false, dolphin_cpu_core = 4, dolphin_renderer = Hardware, dolphin_main_cpu_thread = enabled, dolphin_main_accurate_cpu_cache = disabled, dolphin_fastmem = enabled, dolphin_main_mmu = disabled, dolphin_dsp_jit = enabled, dolphin_wait_for_shaders = disabled, dolphin_shader_compilation_mode = 3, dolphin_efb_scale = 1, dolphin_skip_dupe_frames = enabled, dolphin_defer_efb_copies = enabled, dolphin_efb_scaled_copy = disabled, dolphin_texture_cache_accuracy = 128, dolphin_precision_frame_timing = disabled, dolphin_efb_access_enable = disabled, dolphin_gpu_texture_decoding = enabled, dolphin_immediate_xfb = enabled, dolphin_efb_to_vram = enabled, dolphin_fast_disc_speed = enabled, dolphin_rush_presentation = enabled, dolphin_force_texture_filtering_mode = 1, dolphin_anti_aliasing = 0, dolphin_max_anisotropy = 0, dolphin_efb_access_defer_invalidation = enabled, dolphin_call_back_audio_method = 2, dolphin_disable_fog = enabled, dolphin_efb_emulate_format_changes = disabled, dolphin_early_presentation = enabled, dolphin_sync_gpu = disabled, dolphin_dsp_hle = enabled, dolphin_vi_skip = enabled, dolphin_cpu_clock_rate = 0.50, dolphin_osd_enabled = disabled"
+16:52:44 INFO  emulator speed for this launch game="A PS2 game" core=armsx2 level=Fastest settings="run_ahead_enabled = false, preemptive_frames_enable = false, rewind_enable = false, video_threaded = true, armsx2_mipmapping = disabled, armsx2_texture_filtering = Nearest, armsx2_trilinear_filtering = Off, armsx2_dithering = Off, armsx2_blending_accuracy = Minimum, armsx2_hw_download_mode = Disabled, armsx2_deinterlacing = Off, armsx2_mtvu = enabled, armsx2_instant_vu1 = enabled, armsx2_no_interlacing_patches = enabled, armsx2_sw_threads = 4"
+16:52:44 INFO  emulation: PS2 CPU trades: PS2 speed's Fastest level runs the emulated EE at 75% for this launch
+16:52:44 INFO  PS2 CPU trades for this launch game="A PS2 game" settings="armsx2_ee_cycle_rate = 75%"
+16:52:44 INFO  library: PS2: ARMSX2's core info written beside the core (C:\Users\Stepan\AppData\Local\Temp\TestSmartProFramerateLaunchHandsPS2FastestToARMSX22264466141\002\RetroArch\.retroarch\cores\armsx2_libretro.info)
+16:52:44 INFO  emulators: PS2: ARMSX2 draws with OpenGL this launch (automatic: the firmware has no Vulkan driver); C:\Users\Stepan\AppData\Local\Temp\TestSmartProFramerateLaunchHandsPS2FastestToARMSX22264466141\002\RetroArch\config\ARMSX2\ARMSX2.opt now says so
+16:52:44 INFO  emulators: PS2: ARMSX2's Show FPS is on this launch; C:\Users\Stepan\AppData\Local\Temp\TestSmartProFramerateLaunchHandsPS2FastestToARMSX22264466141\002\RetroArch\config\ARMSX2\ARMSX2.opt now says so
+16:52:45 INFO  emulator speed for this launch game="A 3DS game" core=azahar level=Fastest settings="run_ahead_enabled = false, preemptive_frames_enable = false, rewind_enable = false, video_threaded = true, citra_use_cpu_jit = enabled, citra_use_shader_jit = enabled, citra_use_hw_shader = enabled, citra_cpu_clock_percentage = 75, citra_shaders_accurate_mul = disabled, citra_texture_sampling = NearestNeighbor"
+16:52:45 INFO  emulation: emulator speed: made C:\Users\Stepan\AppData\Local\Temp\TestSmartProFramerateLaunchWritesFastinterpOnAFreshCard2347528267\002\RetroArch\config\Azahar\Azahar.opt for this launch (RetroArch had not written one yet)
+16:52:45 INFO  emulator speed for this launch game="A 3DS game" core=azahar level=Fastest settings="run_ahead_enabled = false, preemptive_frames_enable = false, rewind_enable = false, video_threaded = true, citra_use_cpu_jit = enabled, citra_use_fastinterp = enabled, citra_use_shader_jit = enabled, citra_use_hw_shader = enabled, citra_cpu_clock_percentage = 75, citra_shaders_accurate_mul = disabled, citra_texture_sampling = NearestNeighbor"
+16:52:45 WARN  sound: music sound cached-test-track.wav: GetFileAttributesEx Music\cached-test-track.wav: The system cannot find the path specified.
+alarm
+alarm-soft
+blossom
+blossom-soft
+cancel
+cancel-soft
+chime
+chime-soft
+confirm
+confirm-soft
+trophy
+trophy-soft
+16:52:45 INFO  spatial: spatial audio skips games outside RetroArch: the output a launch ends in (the system default) did not open through the plugin: ALSA lib pcm.c: cannot open slave
+Pong: 499221:52:47.566, 0 splits; best 00:00.000
+16:52:47 DEBUG ssh: SFTP serving "C:\\Users\\Stepan" on [::]:61502 (user juka, host key SHA256:OS388JBMbeBEF/XvctLMbS22YhqkWiFws5AXOQWRG7c, keys 0)
+16:52:47 WARN  ssh: port 61501 is busy; SFTP listens on port 61502 instead
+16:52:47 DEBUG ssh: stopped
+16:52:47 WARN  ssh: password rejected for juka from 127.0.0.1:4242
+16:52:47 WARN  ssh: password auth refused for 127.0.0.1:4242: no password configured
+16:52:47 WARN  ssh: password auth refused for 127.0.0.1:4242: no password configured
+16:52:47 DEBUG ssh: SFTP serving "C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestToggleSSHServerStops1305359155\\002" on 127.0.0.1:61502 (user juka, host key SHA256:jfbrevrkSnRIyIT540hS5iUD0+nLxsAZc1C7XU289/8, keys 0)
+16:52:47 DEBUG ssh: stopped
+16:52:47 DEBUG ssh: SFTP serving "C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestSSHServerEndToEnd3727171674\\001" on 127.0.0.1:61503 (user juka, host key SHA256:FPW+nEkoD+Nb4ml0fg5GNOktHbW1u8HEPqHgxCpWo38, keys 0)
+16:52:47 WARN  ssh: password rejected for juka from 127.0.0.1:61504
+16:52:47 DEBUG ssh: juka connected from 127.0.0.1:61505
+16:52:47 DEBUG ssh: stopped
+16:52:47 DEBUG ssh: SFTP serving "C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestSSHServerEndToEnd3727171674\\001" on 127.0.0.1:61506 (user juka, host key SHA256:FPW+nEkoD+Nb4ml0fg5GNOktHbW1u8HEPqHgxCpWo38, keys 0)
+16:52:47 DEBUG ssh: stopped
+16:52:47 DEBUG ssh: SFTP serving "C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestPublishSSHStateOmitsPassword1630809902\\002" on 127.0.0.1:61507 (user juka, host key SHA256:Cq63PLcLNJiDbljH1cVMakjRHI1Henz87FWB6405Wss, keys 0)
+16:52:47 DEBUG ssh: stopped
+16:52:48 WARN  webdav: the manifest on the server is not readable; its checksums are learned again
+16:52:49 INFO  launch: Flycast saves on exit for this launch (C:\Users\Stepan\AppData\Local\Temp\TestStandaloneSaveOnExitScopesAndRestores2787819654\002\emu.cfg)
+16:52:49 INFO  launch: Flycast saves on exit for this launch (C:\Users\Stepan\AppData\Local\Temp\TestStandaloneSaveOnExitKeepsAPlayerChange1526848893\002\emu.cfg)
+16:52:49 INFO  launch: Flycast saves on exit for this launch (C:\Users\Stepan\AppData\Local\Temp\TestStandaloneSaveOnExitJournalRestoresAtTheNextStart4209385356\002\emu.cfg)
+16:52:49 INFO  launch: DraStic saves on exit for this launch (C:\Users\Stepan\AppData\Local\Temp\TestStandaloneSaveOnExitSyntaxes1881958758\002\drastic\config\drastic.cfg)
+16:52:49 INFO  launch: Mednafen saves on exit for this launch (C:\Users\Stepan\AppData\Local\Temp\TestStandaloneSaveOnExitSyntaxes1881958758\002\mednafen\.mednafen\mednafen.cfg)
+16:52:49 WARN  store is damaged; recovered the last backup path=C:\Users\Stepan\AppData\Local\Temp\TestLibraryDurFavoritesRecoverFromBackup132404358\001\favorites.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestLibraryDurFavoritesRecoverFromBackup132404358\\001\\favorites.json: unexpected end of JSON input"
+16:52:49 WARN  store is damaged; recovered the last backup path=C:\Users\Stepan\AppData\Local\Temp\TestLibraryDurGameOptionsRecoverFromBackup1710512369\001\game-options.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestLibraryDurGameOptionsRecoverFromBackup1710512369\\001\\game-options.json: unexpected end of JSON input"
+16:52:49 WARN  store is damaged; recovered the last backup path=C:\Users\Stepan\AppData\Local\Temp\TestLibraryDurRecentsRecoverFromBackup4131009163\001\game-recents.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestLibraryDurRecentsRecoverFromBackup4131009163\\001\\game-recents.json: unexpected end of JSON input"
+16:52:49 WARN  store is damaged; recovered the last backup path=C:\Users\Stepan\AppData\Local\Temp\TestLibraryDurSaveSyncManifestRecoverFromBackup435775994\001\save-manager\sync\folders.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestLibraryDurSaveSyncManifestRecoverFromBackup435775994\\001\\save-manager\\sync\\folders.json: unexpected end of JSON input"
+16:52:49 WARN  store is damaged; recovered the last backup path=C:\Users\Stepan\AppData\Local\Temp\TestLibraryDurCollectionsRecoverFromBackup1377316396\001\collections.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestLibraryDurCollectionsRecoverFromBackup1377316396\\001\\collections.json: unexpected end of JSON input"
+16:52:49 WARN  collections: collections were damaged; restored the last good copy
+16:52:49 WARN  store is unreadable and has no usable backup; starting empty path=C:\Users\Stepan\AppData\Local\Temp\TestLibraryDurCollectionsRecoverFromBackup1377316396\001\collections.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestLibraryDurCollectionsRecoverFromBackup1377316396\\001\\collections.json: invalid character 'o' in literal null (expecting 'u')"
+16:52:49 WARN  collections: ignoring damaged collections (kept as collections.json.corrupt): parse C:\Users\Stepan\AppData\Local\Temp\TestLibraryDurCollectionsRecoverFromBackup1377316396\001\collections.json: invalid character 'o' in literal null (expecting 'u')
+16:52:49 WARN  store is unreadable and has no usable backup; starting empty path=C:\Users\Stepan\AppData\Local\Temp\TestLibraryDurAutoCollectionsStore1974192375\001\game-seen.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestLibraryDurAutoCollectionsStore1974192375\\001\\game-seen.json: unexpected end of JSON input"
+16:52:49 WARN  collections: ignoring a damaged game-seen.json: parse C:\Users\Stepan\AppData\Local\Temp\TestLibraryDurAutoCollectionsStore1974192375\001\game-seen.json: unexpected end of JSON input
+16:52:49 WARN  store is damaged; recovered the last backup path=C:\Users\Stepan\AppData\Local\Temp\TestMediaFavoritesStoreRecoversThePreviousList1644248284\001\musicfavorites.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestMediaFavoritesStoreRecoversThePreviousList1644248284\\001\\musicfavorites.json: unexpected end of JSON input"
+16:52:49 WARN  store is damaged; recovered the last backup path=C:\Users\Stepan\AppData\Local\Temp\TestMediaAudioResumeStoreRecoversSavedPositions1520273974\001\audioresume.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestMediaAudioResumeStoreRecoversSavedPositions1520273974\\001\\audioresume.json: unexpected end of JSON input"
+16:52:49 WARN  store is damaged; recovered the last backup path=C:\Users\Stepan\AppData\Local\Temp\TestMediaTVFavoritesStoreRecoversStarredChannels936907392\001\tvfavorites.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestMediaTVFavoritesStoreRecoversStarredChannels936907392\\001\\tvfavorites.json: unexpected end of JSON input"
+16:52:50 WARN  store is damaged; recovered the last backup path=C:\Users\Stepan\AppData\Local\Temp\TestMediaIPStreamStoreRecoversTheLibrary3979197782\001\ipstreams.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestMediaIPStreamStoreRecoversTheLibrary3979197782\\001\\ipstreams.json: unexpected end of JSON input"
+16:52:50 WARN  store is damaged; recovered the last backup path=C:\Users\Stepan\AppData\Local\Temp\TestMediaPowerScriptsStoreRecoversTheSnippets2351330207\001\power-scripts.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestMediaPowerScriptsStoreRecoversTheSnippets2351330207\\001\\power-scripts.json: unexpected end of JSON input"
+16:52:50 WARN  store is damaged; recovered the last backup path=C:\Users\Stepan\AppData\Local\Temp\TestBrowserBookmarksSurviveADamagedFile2523502121\001\browser-bookmarks.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestBrowserBookmarksSurviveADamagedFile2523502121\\001\\browser-bookmarks.json: unexpected end of JSON input"
+16:52:50 WARN  store is damaged; recovered the last backup path=C:\Users\Stepan\AppData\Local\Temp\TestBrowserAdBlockSitesSurviveADamagedFile3971781533\001\browser-block.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestBrowserAdBlockSitesSurviveADamagedFile3971781533\\001\\browser-block.json: unexpected end of JSON input"
+16:52:50 WARN  store is damaged; recovered the last backup path=C:\Users\Stepan\AppData\Local\Temp\TestPartyFriendsSurviveADamagedFile2473428398\001\partyfriends.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestPartyFriendsSurviveADamagedFile2473428398\\001\\partyfriends.json: unexpected end of JSON input"
+16:52:50 WARN  store is damaged; recovered the last backup path=C:\Users\Stepan\AppData\Local\Temp\TestPartyHistorySurvivesADamagedFile3438447224\001\partyhistory.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestPartyHistorySurvivesADamagedFile3438447224\\001\\partyhistory.json: unexpected end of JSON input"
+16:52:50 WARN  store is damaged; recovered the last backup path=C:\Users\Stepan\AppData\Local\Temp\TestPSRemotePairingSurvivesADamagedFile2055823663\001\psremote.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestPSRemotePairingSurvivesADamagedFile2055823663\\001\\psremote.json: unexpected end of JSON input"
+16:52:50 WARN  store is damaged; recovered the last backup path=C:\Users\Stepan\AppData\Local\Temp\TestStartupStateSurvivesADamagedFile4196975720\001\startup-state.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestStartupStateSurvivesADamagedFile4196975720\\001\\startup-state.json: unexpected end of JSON input"
+16:52:50 WARN  store is damaged; recovered the last backup path=C:\Users\Stepan\AppData\Local\Temp\TestNotesLoadRecoversFromBackup588759474\001\notes.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestNotesLoadRecoversFromBackup588759474\\001\\notes.json: unexpected end of JSON input"
+16:52:50 WARN  store is unreadable and has no usable backup; starting empty path=C:\Users\Stepan\AppData\Local\Temp\TestNotesLoadWithoutAnyFileStartsEmpty3615801763\001\notes.json err="parse C:\\Users\\Stepan\\AppData\\Local\\Temp\\TestNotesLoadWithoutAnyFileStartsEmpty3615801763\\001\\notes.json: invalid character 'g' looking for beginning of value"
+16:52:50 WARN  store is damaged; recovered the last backup path=jukaalarm.json err="parse jukaalarm.json: unexpected end of JSON input"
+16:52:50 DEBUG stream: resolved https://www.redgifs.com/watch/AbCdEf with site extractor
+16:52:50 WARN  stream: android client failed for https://www.youtube.com/watch?v=dQw4w9WgXcQ: temporary failure
+16:52:50 WARN  stream: default clients failed for https://www.youtube.com/watch?v=dQw4w9WgXcQ: temporary failure
+16:52:50 WARN  stream: legacy clients failed for https://www.youtube.com/watch?v=dQw4w9WgXcQ: temporary failure
+16:52:50 WARN  voice: Groq transcription failed; trying offline recognition: Groq unavailable
+L	2.4142
+R	2.4142
+JukaHub: surround: unknown speaker layout "9.1"
+JukaHub: surround: strconv.ParseFloat: parsing "x": invalid syntax
+16:52:50 WARN  telemetry: informational diagnostics issue not sent: offline
+16:53:16 DEBUG features: Set buttonColor = 46,64,97
+16:53:16 DEBUG features: Set labelColor = 248,250,252
+16:53:16 DEBUG features: Set inputColor = 28,40,57
+16:53:16 DEBUG features: Set buttonColor = 46,64,97
+16:53:16 DEBUG features: Set labelColor = 248,250,252
+16:53:16 DEBUG features: Set inputColor = 28,40,57
+Sealed as 84c09c53f8
+84c09c53f8	sealed	Later until 2026-12-15
+JukaHub: time capsule: unknown or still sealed
+16:53:16 DEBUG crypto: Using device-bound encryption key (C:\Users\Stepan\AppData\Roaming\JukaHub\secret.key, key ID: device-ce99b165)
+[patch] [TOOLS] toolbox yq v4.55.1 -> https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_windows_amd64.exe
+[patch] [TOOLS] toolbox yq v4.55.1 installed at C:\Users\Stepan\AppData\Local\Temp\TestToolboxYQInstallsAndRuns2986275176\001\yq.exe (verified=true)
+[patch] [TOOLS] toolbox croc v11.7.2 -> https://github.com/schollz/croc/releases/download/v11.7.2/croc_v11.7.2_Linux-ARM64.tar.gz
+[patch] [TOOLS] toolbox croc v11.7.2 installed at C:\Users\Stepan\AppData\Local\Temp\TestToolboxTransferToolsInstallAndRuncroclinux-arm64429875801\001\croc (verified=true)
+[patch] [TOOLS] toolbox croc v11.7.2 -> https://github.com/schollz/croc/releases/download/v11.7.2/croc_v11.7.2_Windows-64bit.zip
+[patch] [TOOLS] toolbox croc v11.7.2 installed at C:\Users\Stepan\AppData\Local\Temp\TestToolboxTransferToolsInstallAndRuncrochost3744881855\001\croc.exe (verified=true)
+[patch] [TOOLS] toolbox qrcp v0.12.0 -> https://github.com/claudiodangelis/qrcp/releases/download/v0.12.0/qrcp_0.12.0_linux_arm64.tar.gz
+[patch] [TOOLS] toolbox qrcp v0.12.0 installed at C:\Users\Stepan\AppData\Local\Temp\TestToolboxTransferToolsInstallAndRunqrcplinux-arm642203546426\001\qrcp (verified=true)
+[patch] [TOOLS] toolbox qrcp v0.12.0 -> https://github.com/claudiodangelis/qrcp/releases/download/v0.12.0/qrcp_0.12.0_windows_amd64.zip
+[patch] [TOOLS] toolbox qrcp v0.12.0 installed at C:\Users\Stepan\AppData\Local\Temp\TestToolboxTransferToolsInstallAndRunqrcphost2971790624\001\qrcp.exe (verified=true)
+[patch] [TOOLS] toolbox kopia v0.23.1 -> https://github.com/kopia/kopia/releases/download/v0.23.1/kopia-0.23.1-linux-arm64.tar.gz
+[patch] [TOOLS] toolbox kopia v0.23.1 installed at C:\Users\Stepan\AppData\Local\Temp\TestToolboxTransferToolsInstallAndRunkopialinux-arm643660269842\001\kopia (verified=true)
+[patch] [TOOLS] toolbox kopia v0.23.1 -> https://github.com/kopia/kopia/releases/download/v0.23.1/kopia-0.23.1-windows-x64.zip
+[patch] [TOOLS] toolbox kopia v0.23.1 installed at C:\Users\Stepan\AppData\Local\Temp\TestToolboxTransferToolsInstallAndRunkopiahost4021374643\001\kopia.exe (verified=true)
+[patch] [TOOLS] removed leftover .ffmpeg-download-222.tar.xz from an interrupted install
+[patch] [TOOLS] removed leftover .tool-stage-111 from an interrupted install
+[patch] [TOOLS] removed leftover .yt-dlp-333.part from an interrupted install
+16:53:45 INFO  library: play record deleted for a game (1 launches, 660 s)
+JukaHub: TV guide: the playlist has no url-tvg guide
+usage: JukaHub --tvguide-url <playlist.m3u> [channel]
+16:53:47 DEBUG features: Set buttonColor = 46,64,97
+16:53:47 DEBUG features: Set labelColor = 248,250,252
+16:53:47 DEBUG features: Set inputColor = 28,40,57
+16:53:47 DEBUG features: Set buttonColor = 46,64,97
+16:53:47 DEBUG features: Set labelColor = 248,250,252
+16:53:47 DEBUG features: Set inputColor = 28,40,57
+[patch] version history: kept v0.4.0 (275 B)
+[patch] version history: rolled back to 2026-10-20 12:00
+16:53:47 DEBUG ui: test: 1024x768 panel, compact canvas 1024x768
+16:53:47 DEBUG ui: test: 1024x768 panel, compact canvas 1024x768
+16:53:47 DEBUG ui: test: 1024x768 panel, compact canvas 1024x768
+--- FAIL: TestUnifiedSearchMixedResults (0.00s)
+    unifiedsearch_test.go:24: JukaLinux has no Search app
+[patch] update: preserving 1 installed tool file in required/
+[patch] update: preserving 1 installed tool file in required/
+[patch] update: the swap helper for JukaHub-20261111002100 stopped: cp: can't create 'bin/chiaki-regist.new': No such file or directory
+[patch] update: finished installing JukaHub-20261111002100, which the swap helper had left half done
+[patch] update: preserving 1 installed tool file in required/
+[patch] update: preserving 1 installed tool file in required/
+[patch] update: finished installing JukaHub-20261111002100, which the swap helper had left half done
+[patch] version history: kept v0.4.0 (50 B)
+[patch] update: the staged copy of JukaHub-20261017211513 is no longer on this device; the release can be downloaded again
+[patch] update: preserving 1 installed tool file in required/
+[patch] reusing staged release JukaHub-20261019120000
+16:53:48 WARN  video: decoder for https://www.youtube.com/watch?v=dQw4w9WgXcQ stopped after 900 frames (45 s in): HTTP error 403
+16:53:48 WARN  video: decoder for https://www.youtube.com/watch?v=dQw4w9WgXcQ stopped after 900 frames (45 s in): HTTP error 403
+16:53:48 WARN  video: decoder for https://www.youtube.com/watch?v=dQw4w9WgXcQ stopped before its first frame: HTTP error 403
+16:53:48 INFO  video: continue watching: https://www.youtube.com/watch?v=abc12345678 forgotten
+16:53:48 INFO  volume: TrimUI mixer: "DAC Volume" (gain 0..255, 100% = 160, 0 dB)
+16:53:48 INFO  volume: TrimUI mixer: tg5040 codec: "digital volume" (attenuation 0..63) + "DAC Volume" for a silent mute
+16:53:48 INFO  volume: TrimUI mixer: tg5040 codec: "digital volume" (attenuation 0..63) + "DAC Volume" for a silent mute
+16:53:48 DEBUG volume: the firmware's keys raised the level; DAC restored
+16:53:48 INFO  volume: TrimUI mixer: tg5040 codec: "digital volume" (attenuation 0..63) + "DAC Volume" for a silent mute
+16:53:49 WARN  wake: JukaHub was stopped for 17s (the system kept running)
+16:53:49 INFO  wake: slept 15m0s
+16:53:49 DEBUG browser: page scripts: CORS: http://127.0.0.1:60719/none is not shared with http://127.0.0.1:60718
+16:53:49 DEBUG browser: page scripts: CORS: http://127.0.0.1:60719/other is not shared with http://127.0.0.1:60718
+16:53:49 DEBUG browser: page scripts: CORS: http://127.0.0.1:60719/star is not shared with http://127.0.0.1:60718
+16:53:49 DEBUG browser: page scripts: document.cookie limit of 64 reached
+16:53:49 INFO  browser: merged 2 saved cookie record(s) the jar holds as one
+16:53:49 DEBUG browser: page scripts: filtered https://doubleclick.net./x
+16:53:49 DEBUG browser: page scripts: filtered https://ads.DOUBLECLICK.net.:443/x
+16:53:49 DEBUG browser: page scripts: refused http content on an https page: http://www.example.com/api
+16:53:49 DEBUG browser: page scripts: refused http content on an https page: http://cdn.example.com/lib.js
+16:53:49 DEBUG browser: page scripts: byte budget of 24 MiB spent
+16:53:49 DEBUG browser: page scripts: CORS: http://127.0.0.1:60726/plain is not shared with http://127.0.0.1:60727
+16:53:49 DEBUG browser: page scripts: filtered https://doubleclick.net/x
+16:53:49 DEBUG browser: page scripts: filtered https://doubleclick.net/x
+16:53:49 DEBUG browser: page scripts: refused private address http://127.0.0.1:1/
+16:53:49 DEBUG browser: page scripts: refused private address http://localhost/
+16:53:49 DEBUG browser: page scripts: refused private address http://[::1]/
+16:53:49 DEBUG browser: page scripts: refused private address http://192.168.1.1/
+16:53:49 DEBUG browser: page scripts: refused private address http://10.0.0.1:8080/api
+16:53:49 DEBUG browser: page scripts: refused private address http://169.254.169.254/latest/meta-data/
+16:53:49 DEBUG browser: page scripts: refused private address http://router.lan/
+16:53:49 DEBUG browser: page scripts: refused private address http://nas/
+16:53:49 DEBUG browser: page scripts: refused private address http://2130706433/
+16:53:49 DEBUG browser: page scripts: refused private address http://0x7f.1/
+16:53:49 DEBUG browser: page scripts: refused private address http://127.0.0.1:1/
+16:53:49 DEBUG browser: page scripts: request limit of 160 reached
+16:53:49 DEBUG browser: page scripts: request limit of 160 reached
+16:53:49 DEBUG browser: page scripts: CORS: module http://127.0.0.1:60740/lib.js is not shared with http://127.0.0.1:60739
+<toast tag="tag"><visual><binding template="ToastGeneric"><text>Hello</text><text>World</text></binding></visual></toast>
+usage: JukaHub --toast <title> <message> [tag]
+16:54:34 INFO  xbox: boost off after 2562047h47m16.854775807s of : 2 of 3 values put back
+16:54:34 INFO  xbox: put back 3 values and 0 radios an interrupted Xbox boost left changed
+16:54:34 INFO  xbox: boost on for test: video link prefetch stopped (2 link(s)); media library scan stopped; speech recognizer stopped; page cache dropped; JukaHub's threads are not readable (/proc/self/task: open /proc/self/task: The system cannot find the path specified.); 0 MB available (0 MB before the boost)
+16:54:34 INFO  xbox: boost on for test: no video link prefetch to stop; media library not scanning; speech recognizer not running (nothing to stop); page cache not dropped (JukaHub is not root here, or the firmware keeps it); JukaHub's threads are not readable (/proc/self/task: open /proc/self/task: The system cannot find the path specified.); 0 MB available (0 MB before the boost)
+16:54:34 INFO  xbox: boost on for test: no video link prefetch to stop; media library not scanning; Wi-Fi power saving off (iw:wlan0); speech recognizer not running (nothing to stop); page cache not dropped (JukaHub is not root here, or the firmware keeps it); JukaHub's threads are not readable (/proc/self/task: open /proc/self/task: The system cannot find the path specified.); 0 MB available (0 MB before the boost)
+16:54:34 INFO  xbox: boost off after 1h0m0s of test: 0 of 0 values put back, Wi-Fi power saving back on
+16:54:34 INFO  xbox: boost on for test: no video link prefetch to stop; media library not scanning; Wi-Fi power saving already off on wlan0; speech recognizer not running (nothing to stop); page cache not dropped (JukaHub is not root here, or the firmware keeps it); JukaHub's threads are not readable (/proc/self/task: open /proc/self/task: The system cannot find the path specified.); 0 MB available (0 MB before the boost)
+16:54:34 INFO  xbox: boost on for test: no video link prefetch to stop; media library not scanning; no wireless interface to unpause (looked in C:\Users\Stepan\AppData\Local\Temp\TestBackgroundWiFiSaysWhenThereIsNothingToSwitch2109706904\003\net); speech recognizer not running (nothing to stop); page cache not dropped (JukaHub is not root here, or the firmware keeps it); JukaHub's threads are not readable (/proc/self/task: open /proc/self/task: The system cannot find the path specified.); 0 MB available (0 MB before the boost)
+16:54:34 INFO  xbox: boost on for test: no video link prefetch to stop; media library not scanning; no iw or iwconfig to switch Wi-Fi power saving off (looked for both on PATH); speech recognizer not running (nothing to stop); page cache not dropped (JukaHub is not root here, or the firmware keeps it); JukaHub's threads are not readable (/proc/self/task: open /proc/self/task: The system cannot find the path specified.); 0 MB available (0 MB before the boost)
+16:54:34 INFO  xbox: JukaHub's thread 12 left in I/O class 3: it was there before the game
+16:54:35 WARN  stream: android client failed for https://www.youtube.com/watch?v=dQw4w9WgXcQ: stop after the first attempt
+16:54:35 WARN  stream: default clients failed for https://www.youtube.com/watch?v=dQw4w9WgXcQ: stop after the first attempt
+16:54:35 WARN  stream: legacy clients failed for https://www.youtube.com/watch?v=dQw4w9WgXcQ: stop after the first attempt
+16:54:35 DEBUG tools: removed the leftover .yt-dlp-111.part
+16:54:35 DEBUG tools: removed the leftover yt-dlp.exe.old
+16:54:35 DEBUG tools: removed the leftover yt-dlp.exe.old-123
+FAIL
+FAIL	jukahub/JukaHub	338.403s
+FAIL

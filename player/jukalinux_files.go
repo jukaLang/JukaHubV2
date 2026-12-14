@@ -211,6 +211,9 @@ func jlxFilesOpenEntry(w *jlxWindow, config *Config, i int) {
 	}
 	entry := f.entries[i]
 	path := filepath.Join(f.dir, entry.name)
+	// File associations: folders open in place, .jlx apps start, text opens
+	// in the editor, and .flatpak/.exe/.msi files are handed to the installer
+	// (flatpak or Wine). Anything else goes to JukaHub's Files manager.
 	switch {
 	case entry.dir:
 		jlxFilesGo(w, path)
@@ -221,6 +224,12 @@ func jlxFilesOpenEntry(w *jlxWindow, config *Config, i int) {
 			return
 		}
 		jlxLaunchApp(config, app)
+	case strings.EqualFold(filepath.Ext(entry.name), ".flatpak"):
+		jlxInstallFlatpakFile(path)
+	case strings.EqualFold(filepath.Ext(entry.name), ".exe"):
+		jlxRunWine(path)
+	case strings.EqualFold(filepath.Ext(entry.name), ".msi"):
+		jlxRunWineMSI(path)
 	case entry.size > jlxEditMaxBytes:
 		jlxNotice(entry.name+" is "+formatBytes(uint64(entry.size))+", too large for the Text Editor.", true)
 	case jlxLooksLikeText(path):
@@ -251,6 +260,10 @@ func jlxFileIcon(entry jlxFileEntry) string {
 		return "pdf"
 	case ".zip", ".7z", ".tar", ".gz", ".xz", ".rar":
 		return "packages"
+	case ".flatpak":
+		return "packages"
+	case ".exe", ".msi":
+		return "apps"
 	}
 	return "text"
 }

@@ -1121,9 +1121,9 @@ func hakuxRollback(root *os.Root, p hakuxPaths) (hakuxBackupInfo, error) {
 	}
 	_ = root.RemoveAll(hakuxOS(p.backup()))
 	if missing > 0 {
-		logWarn("emulators", "hakuX rollback: %d kept file(s) were no longer in %s", missing, p.backup())
+		logWarn("emulators", "hakuX rollback: %s were no longer in %s", pluralizeCount(missing, "kept file", "kept files"), p.backup())
 	}
-	logInfo("emulators", "rolled hakuX back to %q (%d file(s) restored, %d removed)", info.Tag, len(restore)-missing, len(info.Added))
+	logInfo("emulators", "rolled hakuX back to %q (%s restored, %d removed)", info.Tag, pluralizeCount(len(restore)-missing, "file", "files"), len(info.Added))
 	return info, nil
 }
 
@@ -1381,7 +1381,7 @@ func hakuxInstall(ctx context.Context, client *http.Client, p hakuxPaths, device
 			}
 		}
 		result.EditedDir = filepath.Join(p.SDRoot, hakuxOS(editedDir))
-		logInfo("emulators", "hakuX: %d file(s) the user changed are kept in %s", result.Edited, result.EditedDir)
+		logInfo("emulators", "hakuX: %s the user changed are kept in %s", pluralizeCount(result.Edited, "file", "files"), result.EditedDir)
 	}
 
 	// Files the installed version shipped and this package no longer does go

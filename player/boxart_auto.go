@@ -777,7 +777,7 @@ func (s *boxArtScheduler) pass(why string) {
 	if reused {
 		scan = "the library's scan"
 	}
-	logInfo("art", "automatic box art (%s): %d game(s) on the card (%s), %d to look up", why, len(games), scan, len(todo))
+	logInfo("art", "automatic box art (%s): %s on the card (%s), %d to look up", why, pluralizeCount(len(games), "game", "games"), scan, len(todo))
 	if len(todo) == 0 {
 		s.finish(library, len(games), 0)
 		return

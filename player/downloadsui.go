@@ -344,12 +344,26 @@ func downloadPanelActivate(config *Config) {
 		}
 		openAudioPlayer(config, it.Path)
 	case downloadQueued:
+		if it.Paused {
+			if downloadPauseRow(it.ID, false) {
+				ShowToast("Resumed "+it.displayTitle(), ToastKindInfo)
+			}
+			return
+		}
 		if downloadsPaused() {
 			downloadSetPaused(false)
 			ShowToast("Resumed the queue", ToastKindInfo)
 			return
 		}
 		ShowToast("Waiting for the downloads in progress", ToastKindInfo)
+	case downloadActive:
+		// A row that looks stuck is started again from here: its partial
+		// file stays, so the new run continues instead of starting over.
+		if downloadRestartRow(it.ID) {
+			ShowToast("Restarting "+it.displayTitle(), ToastKindInfo)
+			return
+		}
+		ShowToast("Still downloading", ToastKindInfo)
 	default:
 		ShowToast("Still downloading", ToastKindInfo)
 	}
@@ -393,6 +407,16 @@ func downloadPanelRemove() {
 		}
 		return
 	}
+	// A running row is cancelled, not deleted: it pauses where it is, so A
+	// starts it again and the bytes already on the card are kept.
+	if row.item.Status == downloadActive {
+		if downloadPauseRow(row.item.ID, true) {
+			PlayBackSound()
+			ShowToast("Download canceled — A starts it again", ToastKindInfo)
+			downloadCursorRows()
+		}
+		return
+	}
 	if downloadRemove(row.item.ID) {
 		PlayBackSound()
 		ShowToast("Removed from downloads", ToastKindInfo)
@@ -412,14 +436,38 @@ func downloadPanelTogglePause() {
 	PlayNavSound()
 }
 
+// downloadPanelHeaderStatus is the header's aside line. While files arrive it
+// is the live read-out (how many, how fast, when they are done). While any row
+// waits or failed it is the queue's counts, because "1 failed" is the reason to
+// open this panel; the panel's own explanation is left for the state where
+// every row is saved, so it never hides a problem. A short window always gets
+// the counts: it has no room for the sentence.
+func downloadPanelHeaderStatus(items []downloadItem, compact bool) string {
+	active, queued, failed, _ := downloadCounts(items)
+	if !compact {
+		if live := downloadPanelLiveSummary(items); live != "" {
+			return live
+		}
+	}
+	if compact || active+queued+failed > 0 {
+		return downloadPanelStatusForItems(items)
+	}
+	return "Saved audio, video and files stay in Downloads"
+}
+
 // downloadPanelStatusForItems summarises the queue for the compact header.
 func downloadPanelStatusForItems(items []downloadItem) string {
 	active, queued, failed, done := downloadCounts(items)
 	mediaPending := false
+	// A row held back on its own says so at the top too: the queue is not
+	// paused as a whole, but one file is waiting for the player.
+	rowPaused := false
 	for _, it := range items {
+		if it.Kind != downloadKindFile && it.Paused && it.Status == downloadQueued {
+			rowPaused = true
+		}
 		if it.Kind != downloadKindFile && (it.Status == downloadActive || it.Status == downloadQueued) {
 			mediaPending = true
-			break
 		}
 	}
 	var parts []string
@@ -439,7 +487,7 @@ func downloadPanelStatusForItems(items []downloadItem) string {
 		return hintSentence("Nothing queued — press %s on “Add a link” to save a track or file", "A", "Add")
 	}
 	status := strings.Join(parts, " · ")
-	if downloadsPaused() && mediaPending {
+	if (downloadsPaused() || rowPaused) && mediaPending {
 		status = "Paused · " + status
 	}
 	return status
@@ -599,17 +647,17 @@ func renderDownloadsPanel(renderer *sdl.Renderer, config *Config) {
 	// The title band is the shared page header: the aside that only fits a full
 	// window becomes the status read-out opposite the title, so it moves up and
 	// down with the same geometry every other page uses.
-	status := "Saved audio, video and files stay in Downloads"
-	if compact {
-		status = downloadPanelStatusForItems(items)
-	} else if live := downloadPanelLiveSummary(items); live != "" {
-		// Files arriving: how many, how fast together, when they are done.
-		status = live
-	}
+	status := downloadPanelHeaderStatus(items, compact)
 	header := UIPanelHeader("Downloads", status, "media")
 	header.SubtitleColor = ColorTextSecondary()
 	if !compact {
 		header.StatusColor = ColorTextTertiary()
+	}
+	// A failed row is the one thing in this panel that needs the eye first:
+	// while nothing downloads, the aside turns to the warning ink so the
+	// header repeats what the row says instead of staying quiet.
+	if active, _, failed, _ := downloadCounts(items); failed > 0 && active == 0 {
+		header.StatusColor = ColorToastWarn
 	}
 	header = overlayHeaderOnCard(header, sdl.Rect{X: panelX, Y: panelY, W: panelW, H: panelH})
 	UIPageHeaderDraw(renderer, config, header)
@@ -707,13 +755,26 @@ func renderDownloadsPanel(renderer *sdl.Renderer, config *Config) {
 		pauseLabel = "Resume"
 	}
 	removeLabel := "Remove"
+	openLabel := "Open"
 	if dlPanel.cursor >= 0 && dlPanel.cursor < len(rows) {
 		row := rows[dlPanel.cursor]
 		if row.browser && (row.item.Status == downloadActive || row.item.Status == downloadQueued) {
 			removeLabel = "Cancel"
 		}
+		// The action line names what A does to this row, so Restart, Resume
+		// and Cancel are found without a manual.
+		if !row.browser {
+			switch {
+			case row.item.Status == downloadActive:
+				openLabel, removeLabel = "Restart", "Cancel"
+			case row.item.Status == downloadQueued && row.item.Paused:
+				openLabel = "Resume"
+			case row.item.Status == downloadFailed:
+				openLabel = "Retry"
+			}
+		}
 	}
-	footer := hintLine(FooterHint{"A", "Open"}, FooterHint{"X", removeLabel},
+	footer := hintLine(FooterHint{"A", openLabel}, FooterHint{"X", removeLabel},
 		FooterHint{"Y", pauseLabel}, FooterHint{"L1/R1", "Tabs"}, FooterHint{"B", "Close"})
 	// The five hints do not fit a narrow window at a large text scale; the
 	// footer ellipsizes rather than running off both edges of the panel.
@@ -1145,7 +1206,7 @@ func downloadRowStatus(it downloadItem) (string, sdl.Color) {
 		}
 		return "Starting…", ColorTextSecondary()
 	case downloadQueued:
-		if downloadsPaused() {
+		if it.Paused || downloadsPaused() {
 			return "Paused", ColorToastWarn
 		}
 		return "Queued", ColorTextTertiary()
@@ -1182,6 +1243,9 @@ func downloadRowDetail(it downloadItem) string {
 		return detail + " · A plays it"
 	case downloadQueued:
 		detail := "Waiting for its turn"
+		if it.Paused {
+			detail = "Paused · A starts it again"
+		}
 		if site := videoSiteForURL(it.URL); site != "" {
 			detail += " · " + site
 		}

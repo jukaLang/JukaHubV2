@@ -178,6 +178,35 @@ func jlxGlyphForName(name string) string {
 		return "calculator"
 	case strings.Contains(lower, "mail"), strings.Contains(lower, "outlook"):
 		return "mail"
+	case strings.Contains(lower, "chat"), strings.Contains(lower, "message"),
+		strings.Contains(lower, "discord"), strings.Contains(lower, "mumble"):
+		return "chat"
+	case strings.Contains(lower, "download"):
+		return "download"
+	case strings.Contains(lower, "wifi"), strings.Contains(lower, "network"),
+		strings.Contains(lower, "internet"):
+		return "wifi"
+	case strings.Contains(lower, "bluetooth"):
+		return "bluetooth"
+	case strings.Contains(lower, "lock"), strings.Contains(lower, "password"),
+		strings.Contains(lower, "security"), strings.Contains(lower, "secret"):
+		return "lock"
+	case strings.Contains(lower, "clock"), strings.Contains(lower, "time"),
+		strings.Contains(lower, "timer"), strings.Contains(lower, "alarm"):
+		return "clock"
+	case strings.Contains(lower, "weather"):
+		return "weather"
+	case strings.Contains(lower, "map"), strings.Contains(lower, "location"),
+		strings.Contains(lower, "globe"):
+		return "globe"
+	case strings.Contains(lower, "book"), strings.Contains(lower, "reader"),
+		strings.Contains(lower, "pdf"), strings.Contains(lower, "ebook"):
+		return "document"
+	case strings.Contains(lower, "archive"), strings.Contains(lower, "zip"),
+		strings.Contains(lower, "compress"):
+		return "box"
+	case strings.Contains(lower, "audio"), strings.Contains(lower, "sound"):
+		return "audio"
 	}
 	return "apps"
 }

@@ -27,19 +27,20 @@ const (
 type jlandSheetAction int
 
 const (
-	jlandActHost     jlandSheetAction = iota
-	jlandActJoin                      // a listed session, its address in invite
-	jlandActJoinCode                  // type an address and code
-	jlandActStop                      // stop hosting
-	jlandActLeave                     // leave the session
-	jlandActChat                      // open the chat sheet
-	jlandActDiscord                   // switch the Discord mirror
-	jlandActRelay                     // set the internet relay
-	jlandActRefresh                   // scan again
-	jlandActSay                       // type a message
-	jlandActQuick                     // send the quick phrase on screen
-	jlandActRetry                     // post the last unsent line again
-	jlandActClose                     // close the sheet
+	jlandActHost         jlandSheetAction = iota
+	jlandActJoin                          // a listed session, its address in invite
+	jlandActJoinCode                      // type an address and code
+	jlandActStop                          // stop hosting
+	jlandActLeave                         // leave the session
+	jlandActChat                          // open the chat sheet
+	jlandActDiscord                       // switch the Discord mirror
+	jlandActRelay                         // set the internet relay
+	jlandActRefresh                       // scan again
+	jlandActSay                           // type a message
+	jlandActQuick                         // send the quick phrase on screen
+	jlandActRetry                         // post the last unsent line again
+	jlandActClose                         // close the sheet
+	jlandActHostInternet                  // host through a relay this device runs
 )
 
 type jlandSheetRow struct {
@@ -287,6 +288,9 @@ func jlandSessionRows() []jlandSheetRow {
 		host = jlandSheetRow{label: "Host on the internet", detail: "Through " + relay, action: jlandActHost}
 	}
 	settings := jlandSheetRow{label: jlandRelayRowLabel(relay), detail: jlandRelayRowDetail(relay), action: jlandActRelay}
+	// With no relay set, this device can publish one itself, so a friend in
+	// another home needs nothing but the invite (jland_internet.go).
+	internetHost := relay == "" && jlandInternetPossible()
 
 	// One press to get back into the session joined last time, and one press
 	// to try what just failed, so a filtered Wi-Fi never means retyping an
@@ -305,6 +309,9 @@ func jlandSessionRows() []jlandSheetRow {
 	}
 	capRows := jlandSheetRowCap(appConfig, jlandUI.view)
 	head := []jlandSheetRow{host}
+	if internetHost && capRows >= len(head)+2+tail {
+		head = append(head, jlandSheetRow{label: "Host over the internet", detail: "Friends type the invite — no server to run", action: jlandActHostInternet})
+	}
 	if capRows >= len(head)+1+tail {
 		// The relay address is a setting, set once and rarely looked at again,
 		// so it is the first row to give way when the panel cannot hold it:
@@ -571,6 +578,12 @@ func jlandSheetActivate(config *Config, i int) {
 		} else {
 			ShowToast("Hosting on this Wi-Fi — "+jlandNet.invite, ToastKindSuccess)
 		}
+	case jlandActHostInternet:
+		if err := jlandNetHostInternet(config); err != nil {
+			ShowToast(jlandInternetErrorWords(err), ToastKindWarning)
+			return
+		}
+		ShowToast("Hosting over the internet — invite "+jlandNet.invite, ToastKindSuccess)
 	case jlandActJoin:
 		if err := jlandNetJoin(config, row.invite); err != nil {
 			jlandNoteJoinFailure(row.invite)

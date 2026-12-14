@@ -1,0 +1,71 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/veandco/go-sdl2/sdl"
+)
+
+// jlxDrawDesktopWidgets paints a compact strip of Home-style info widgets on
+// the desktop: the clock, the battery and, when weather is on, today's
+// forecast. It is a read-only surface; the full widgets live on Home.
+func jlxDrawDesktopWidgets(r *sdl.Renderer, config *Config, L jlxPalette, area sdl.Rect, hintH int32) {
+	if r == nil {
+		return
+	}
+	m := jlxM()
+
+	type row struct {
+		icon string
+		text string
+	}
+	var rows []row
+
+	tray := jlxTrayNow(config)
+	rows = append(rows, row{icon: "clock", text: tray.clock})
+	if tray.date != "" {
+		rows = append(rows, row{icon: "calendar", text: tray.date})
+	}
+	if pct, charging := jlxBatteryNow(); pct >= 0 {
+		text := fmt.Sprintf("%d%%", pct)
+		if charging {
+			text += "  charging"
+		}
+		rows = append(rows, row{icon: "battery", text: text})
+	}
+	if weatherEnabledFor(config) {
+		desc, temps := ambientWeather(config)
+		if strings.TrimSpace(desc) != "" {
+			text := desc
+			if strings.TrimSpace(temps) != "" {
+				text += "  " + temps
+			}
+			rows = append(rows, row{icon: saverDockWeatherIcon(time.Now()), text: text})
+		}
+	}
+
+	if len(rows) == 0 {
+		return
+	}
+
+	panelW := jlxS(220)
+	panelH := m.pad*2 + int32(len(rows))*(m.lineH[jlxRoleLabel]+m.gap) - m.gap
+	if panelH < m.rowH {
+		panelH = m.rowH
+	}
+	panel := sdl.Rect{X: area.X + area.W - m.pad - panelW, Y: area.Y + m.pad, W: panelW, H: panelH}
+	jlxPanel(r, panel, m.radius, L.surface, L.border)
+
+	y := panel.Y + m.pad
+	for _, rw := range rows {
+		iconRect := sdl.Rect{X: panel.X + m.pad, Y: y + (m.lineH[jlxRoleLabel]-m.icon)/2, W: m.icon, H: m.icon}
+		iconDraw(r, rw.icon, iconRect, L.accent)
+		textX := panel.X + m.pad + m.icon + m.gap
+		room := panel.X + panel.W - m.pad - textX
+		jlxTextRaw(r, config, "label", jlxTruncateRaw(config, "label", rw.text, room), L.ink, textX, y)
+		y += m.lineH[jlxRoleLabel] + m.gap
+	}
+}
+

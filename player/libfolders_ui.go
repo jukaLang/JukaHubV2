@@ -84,9 +84,45 @@ func libFoldersRefresh() {
 	}()
 }
 
+// libFoldersHeaderStatus is the header's line: the read under way, a kind of
+// folder the card does not have, or BIOS files one folder lacks. The plain
+// sentence shows only when the map has nothing to report.
+func libFoldersHeaderStatus(s *libFoldersScreenState) (string, sdl.Color) {
+	if !s.loaded {
+		return "Reading the card…", ColorTextMuted()
+	}
+	games := 0
+	for _, f := range s.folders {
+		if f.Kind == "games" {
+			games++
+		}
+	}
+	if games == 0 {
+		return "No games folder found", ToastWarnInk()
+	}
+	gaps, folders := 0, 0
+	for _, n := range s.gaps {
+		if n > 0 {
+			gaps += n
+			folders++
+		}
+	}
+	switch {
+	case gaps > 0 && folders == 1:
+		return "One BIOS folder lacks " + pluralizeCount(gaps, "file", "files"), ToastWarnInk()
+	case gaps > 0:
+		return pluralizeCount(folders, "BIOS folder lacks", "BIOS folders lack") + " " +
+			pluralizeCount(gaps, "file", "files"), ToastWarnInk()
+	case s.layerOn && s.layer.Problem != "":
+		return "The one BIOS folder layer is not ready", ToastWarnInk()
+	}
+	return "Where your games, BIOS files and saves live, whichever emulator reads them", ColorTextMuted()
+}
+
 func libFoldersRender(renderer *sdl.Renderer, config *Config) {
 	s := &libFoldersScreen
-	header := tbxHeader("Library folders", "Where your games, BIOS files and saves live, whichever emulator reads them", "folder", "", ColorTextMuted())
+	status, statusColor := libFoldersHeaderStatus(s)
+	header := tbxHeader("Library folders", "Where your games, BIOS files and saves live, whichever emulator reads them", "folder", status, statusColor)
 	fonts, ok := tbxLoadFonts(config)
 	if !ok {
 		return

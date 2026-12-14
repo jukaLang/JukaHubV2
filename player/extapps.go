@@ -262,7 +262,7 @@ func extAppLaunchWith(app extApp, exe string, env []string, args ...string) bool
 		ShowToast("Could not launch "+app.Name, ToastKindError)
 		return false
 	}
-	logInfo("apps", "launched %s (%s) with %d argument(s)", app.Name, app.Kind, len(args))
+	logInfo("apps", "launched %s (%s) with %s", app.Name, app.Kind, pluralizeCount(len(args), "argument", "arguments"))
 	trophyEvent(tkAppLaunch)
 	noteGameChildStarted(cmd)
 	go func() {

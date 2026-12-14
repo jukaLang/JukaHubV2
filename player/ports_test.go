@@ -527,6 +527,41 @@ func TestPortQuickExitLogFindings(t *testing.T) {
 	}
 }
 
+// JH-4P3SMV: Grimvalor's card blamed JukaHub's bash on a launch whose note
+// said JukaHub's bash was given and whose output said "/bin/bash is a real
+// bash", while the game itself printed a Segmentation fault. A line naming
+// the private glibc is the bash failing only when no working bash was given.
+func TestPortBashFindingNeedsNoWorkingBash(t *testing.T) {
+	notes := []string{"bash: JukaHub's (Ubuntu's bash on the private glibc 2.39) — /bin/bash cannot run bash arrays (BusyBox's sh); it is /bin/busybox"}
+	lines := []string{
+		"jukahub: /bin/bash is a real bash (/mnt/SDCARD/Apps/JukaHub/data/private-glibc/bin/bash) for this launch (its own mount namespace)",
+		"MALI_CreateWindow:0x55916bd9a0 done.",
+		"Segmentation fault",
+	}
+	issues, _, _ := gameDiagPortLogFindings(notes, lines, "/mnt/SDCARD/Roms/Ports/Grimvalor.sh")
+	for _, is := range issues {
+		if is.Title == "JukaHub's full bash did not start" {
+			t.Fatalf("the card blamed the bash on a launch that proved it ran: %+v", is)
+		}
+	}
+	if len(issues) != 1 || issues[0].Title != "The game crashed" {
+		t.Fatalf("findings = %+v, want the game's own crash", issues)
+	}
+	// Without a working bash the same kind of line is the bash's own failure
+	// and stays on the card.
+	failing := []string{"/mnt/SDCARD/Apps/JukaHub/data/private-glibc/bin/bash: libtinfo.so.6: cannot open shared object file: No such file or directory"}
+	issues, _, _ = gameDiagPortLogFindings(nil, failing, "/mnt/SDCARD/Roms/Ports/Grimvalor.sh")
+	bash := false
+	for _, is := range issues {
+		if is.Title == "JukaHub's full bash did not start" {
+			bash = true
+		}
+	}
+	if !bash {
+		t.Fatalf("a bash that did not load went unreported: %+v", issues)
+	}
+}
+
 // A port whose log holds an error JukaHub knows nothing specific about still
 // gets a cause, so its card never says JukaHub found nothing (JH-AN6U7W).
 // What another finding owns and what changes nothing stay out.
@@ -810,6 +845,72 @@ done
 	}
 	if log := strings.Join(report.LogLines, "\n"); !strings.Contains(log, "ua_host64 is missing") {
 		t.Fatalf("the card's log lines do not name the cause: %q", log)
+	}
+}
+
+// JH-N3AB2E: the port's own log named ua_host64 and the card said only
+// "Reinstall the port from PortMaster", though a copy of the port sat in
+// PortMaster's Data/ports while the folder the script stops in was the one
+// without the file. The card now names the copy; with no copy anywhere it says
+// how to install the port again.
+func TestPortMissingFileNamesACopyOnTheCard(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	card := portMasterSDRoot
+	ports := filepath.Join(card, "Roms", "Ports")
+	gameDir := filepath.Join(ports, "grimvalor")
+	if err := os.MkdirAll(gameDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(ports, "Grimvalor.sh")
+	body := "#!/bin/bash\nSELF_DIR=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd -P) || exit 1\nGAMEDIR=\"\"\n" +
+		"for p in \"$SELF_DIR/grimvalor\"; do\n  if [ -d \"$p\" ] && [ -f \"$p/ua_host64\" ]; then GAMEDIR=$p; break; fi\ndone\n" +
+		"[ -z \"$GAMEDIR\" ] && GAMEDIR=\"$SELF_DIR/grimvalor\"\n" +
+		"[ -f \"$GAMEDIR/ua_host64\" ] || { echo 'ERROR: ua_host64 is missing'; exit 1; }\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := gameDiagPortLogMissingFile(script, gameDir, []string{"ERROR: ua_host64 is missing"}); got != "ua_host64" {
+		t.Fatalf("missing file = %q, want ua_host64", got)
+	}
+
+	// No copy anywhere: the card says to install the port again, and the
+	// folder is the finding's own Where line, not a path inside the detail.
+	issue := gameDiagPortMissingFileIssue("ua_host64", gameDir, script)
+	if len(issue.From) != 0 {
+		t.Fatalf("a copy is named where there is none: %+v", issue.From)
+	}
+	if !strings.Contains(issue.Detail, "Press Update on this port's row") || !strings.Contains(issue.Detail, "Wi-Fi") {
+		t.Fatalf("detail does not say how to install the port again: %q", issue.Detail)
+	}
+	if !strings.Contains(issue.Detail, "ua_host64") {
+		t.Fatalf("detail does not name the file it is about: %q", issue.Detail)
+	}
+	if issue.Where != gameDir {
+		t.Fatalf("finding's folder = %q, want %q", issue.Where, gameDir)
+	}
+
+	// A copy in PortMaster's Data/ports is named instead, as its own line: the
+	// card draws "Copy from" before "Copy to", so the detail stays short.
+	copyDir := filepath.Join(card, "Data", "ports", "grimvalor")
+	if err := os.MkdirAll(copyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(copyDir, "ua_host64"), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	issue = gameDiagPortMissingFileIssue("ua_host64", gameDir, script)
+	// The card is case-insensitive about a card folder's spelling here: FAT
+	// ignores case, and a port's Data/ports folder is named after its script.
+	if len(issue.From) != 1 || !strings.Contains(filepath.ToSlash(strings.ToLower(issue.From[0])), "data/ports/grimvalor") {
+		t.Fatalf("finding does not name the copy on the card: %+v", issue.From)
+	}
+	if !strings.Contains(issue.Detail, "Files") {
+		t.Fatalf("detail does not say how to copy it: %q", issue.Detail)
+	}
+	if strings.Contains(issue.Detail, "Press Update") || strings.Contains(issue.Detail, "Wi-Fi") {
+		t.Fatalf("detail sends the player to a download with a copy on the card: %q", issue.Detail)
 	}
 }
 

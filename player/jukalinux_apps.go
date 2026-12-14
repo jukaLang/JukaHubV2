@@ -146,6 +146,9 @@ func jlxSettingsRows(config *Config) []jlxSettingsRow {
 			jlxSettingsRow{label: "Sign-in method", value: jlxLoginKindLabel(u.LoginKind), act: func(*Config) {
 				jlxNotice("Add another user to choose a different method in this build.", false)
 			}},
+			jlxSettingsRow{label: "Reset sign-in", value: "Clear the secret", act: func(c *Config) {
+				jlxResetLogin(c)
+			}},
 		)
 	}
 	return append(rows,
@@ -154,46 +157,39 @@ func jlxSettingsRows(config *Config) []jlxSettingsRow {
 			jlxSetBlossomCursor(c)
 			jlxNotice("Blossom is the "+jlxName()+" cursor.", false)
 		}},
-		jlxSettingsRow{label: "Startup sound", value: "JukaHub chime", act: func(*Config) {
-			jlxNotice("Put your own sound in data/jukalinux/sounds; playback comes next.", false)
-		}},
-		jlxSettingsRow{label: "Background", value: jlxWallpaperValue(config), act: func(c *Config) {
-			paths := jlxWallpaperPaths(c)
-			current := ""
-			if c != nil {
-				current = c.Variables.BackgroundImage
-			}
-			idx := -1
-			for i, p := range paths {
-				if sameWallpaperPath(p, current) {
-					idx = i
-					break
-				}
-			}
-			next := ""
-			if len(paths) > 0 {
-				if idx < 0 {
-					next = paths[0]
-				} else if idx+1 < len(paths) {
-					next = paths[idx+1]
-				} else {
-					next = ""
-				}
-			}
-			wallpaperApply(c, next)
-			PlayToggleSound()
-		}},
-		jlxSettingsRow{label: "Sync wallpaper", value: jlxBoolWord(jlx.state.SyncWallpaper), act: func(*Config) {
-			jlx.state.SyncWallpaper = !jlx.state.SyncWallpaper
+		jlxSettingsRow{label: "Privacy curtain", value: jlxBoolWord(jlx.state.PrivacyCurtain), act: func(*Config) {
+			jlx.state.PrivacyCurtain = !jlx.state.PrivacyCurtain
 			jlxSaveState()
 			PlayToggleSound()
+			if jlx.state.PrivacyCurtain {
+				jlxNotice("Privacy curtain on while streaming.", false)
+			} else {
+				jlxNotice("Privacy curtain off.", false)
+			}
 		}},
-		jlxSettingsRow{label: "Water droplets", value: jlxBoolWord(jlx.state.Droplets), act: func(*Config) {
-			jlx.state.Droplets = !jlx.state.Droplets
-			jlxSaveState()
-			PlayToggleSound()
+		jlxSettingsRow{label: "Streaming status", value: jlxBoolWord(castIsEnabled()), act: func(*Config) {
+			if castIsEnabled() {
+				jlxNotice("Streaming is on.", false)
+			} else {
+				jlxNotice("Streaming is off.", false)
+			}
+		}},
+		jlxSettingsRow{label: "Startup sound", value: jlxStartupSoundValue(), act: func(c *Config) {
+			if path := jlxCustomBootSoundPath(jlxDefaultPaths()); path != "" {
+				jlxPlayCustomBootSound()
+				jlxNotice("Playing "+filepath.Base(path)+".", false)
+			} else {
+				jlxNotice("Put your own sound in data/jukalinux/sounds (untitled*.wav or .ogg).", false)
+			}
 		}},
 		jlxSettingsRow{label: "Lock", value: "Sign-in screen", act: func(c *Config) { jlxLock(c) }},
+		jlxSettingsRow{label: "Mode", value: jlxName(), act: func(c *Config) {
+			target := jlxModeJukaLinux
+			if jlxMode() == jlxModeJukaLinux {
+				target = jlxModeEvergreen
+			}
+			jlxSwitchMode(c, target)
+		}},
 		jlxSettingsRow{label: "Switch to JukaHub", value: "Hide the desktop", act: func(c *Config) { jlxSwitchToJukaHub(c) }},
 		jlxSettingsRow{label: "About", value: jlxName() + " " + jlxVersion, act: func(*Config) {
 			// The last minute the desktop was left alone, when one has been
@@ -389,13 +385,13 @@ func jlxDrawCamera(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, 
 		jlxCenterText(r, config, "body", jlxTruncate(config, "body", "No camera found", room), pale, cx, top+big+m.gap)
 		jlxCenterText(r, config, "caption", jlxTruncate(config, "caption", "Connect a USB camera or pair a Bluetooth one, then Rescan.", room), pale, cx, top+big+m.gap+lhBody)
 	} else {
-		jlxCenterText(r, config, "body", jlxTruncate(config, "body", fmt.Sprintf("%d camera device(s) found", len(devices)), room), pale, cx, top+big+m.gap)
+		jlxCenterText(r, config, "body", jlxTruncate(config, "body", pluralizeCount(len(devices), "camera device", "camera devices")+" found", room), pale, cx, top+big+m.gap)
 		list := jlxTruncateRaw(config, "caption", strings.Join(devices, "  ·  "), room)
 		jlxTextRaw(r, config, "caption", list, pale, cx-jlxTextWidthRaw(config, "caption", list)/2, top+big+m.gap+lhBody)
 	}
 	by := body.Y + body.H - m.pad - m.btnH
 	jlxWinButton(r, config, L, jlxWinID(w, "rescan"), sdl.Rect{X: body.X + m.pad, Y: by, W: scanW, H: m.btnH}, "Rescan", true, func(*Config) {
-		jlxNotice(fmt.Sprintf("%d camera device(s) found", len(jlxCameraDevices())), false)
+		jlxNotice(pluralizeCount(len(jlxCameraDevices()), "camera device", "camera devices")+" found", false)
 	})
 	if stackNote {
 		// Above the button, on the two lines it has room for.
@@ -750,38 +746,4 @@ func jlxDrawTasks(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 		jlxWinButton(r, config, L, jlxWinID(w, "row:"+strconv.Itoa(i)), btn, row.button, false, row.act)
 	}
 	jlxScrollMark(r, L, list, first, last-first, len(rows))
-}
-
-// jlxWallpaperPaths collects the image files the Background row cycles
-// through, from the first wallpaper folder that has any.
-func jlxWallpaperPaths(config *Config) []string {
-	for _, dir := range wallpaperStartDirs(config) {
-		entries, err := listPickerEntries(dir, wallpaperExts)
-		if err != nil {
-			continue
-		}
-		var out []string
-		for _, e := range entries {
-			if e.folder || e.clear {
-				continue
-			}
-			out = append(out, e.path)
-		}
-		if len(out) > 0 {
-			return out
-		}
-	}
-	return nil
-}
-
-// jlxWallpaperValue is the label shown for the Background row.
-func jlxWallpaperValue(config *Config) string {
-	if config == nil {
-		return "Theme gradient"
-	}
-	p := config.Variables.BackgroundImage
-	if p == "" || appWallpaperIsShippedDefault(p) {
-		return "Theme gradient"
-	}
-	return filepath.Base(p)
 }

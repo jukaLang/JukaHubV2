@@ -590,6 +590,9 @@ func main() {
 	// install during the splash; this pass then stands down (bootchecks.go).
 	if safeModeAllows(SafeFeatureToolInstall) {
 		deferStartupTask("tool-health", bootDeferredToolHealth)
+		// The newest yt-dlp is what makes YouTube stream; a device that never
+		// opens Media still gets it (ytdlp_update.go).
+		deferStartupTask("ytdlp-update", ytdlpBootCheck)
 	}
 
 	// Patch module: load persisted state and roll back any interrupted update
@@ -980,7 +983,7 @@ func main() {
 
 		// Initialize gamepad support
 		if sdl.NumJoysticks() > 0 {
-			logDebug("gamepad", "Found %d joystick(s)", sdl.NumJoysticks())
+			logDebug("gamepad", "Found %s", pluralizeCount(sdl.NumJoysticks(), "joystick", "joysticks"))
 			for i := 0; i < sdl.NumJoysticks(); i++ {
 				if sdl.IsGameController(i) {
 					// go-sdl2 has no GameControllerFromIndex: the name/ID are
@@ -1205,8 +1208,12 @@ func main() {
 		// costs up to Present, not just the draw calls. Iterations that park
 		// (a game owns the screen) present nothing and record nothing.
 		frameStart := time.Now()
-		// The stall watchdog's heartbeat: no beat for 1.5 s logs where the
-		// UI thread is stuck (stallwatch.go).
+		// The stall watchdog's heartbeat: no beat for 1.5 s while a frame is
+		// expected logs where the UI thread is stuck (stallwatch.go). A parked
+		// loop (a game in front, the screen off, the panel parked for a sleep)
+		// is published too, so a normal sleep is never written as a freeze.
+		stallWatchParked(gameScreenSuspended() || screensaverAsleep() ||
+			musicScreenOffActive() || panelPaintParked())
 		stallWatchBeat()
 		homeFrameCheckTimeoutCheck()
 		if startupGreetingPending && (gameScreenSuspended() || voiceOrbActive()) {

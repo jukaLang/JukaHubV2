@@ -220,7 +220,7 @@ func idleWatchRun(s *idleWatchSession) {
 		logWarn("idle", "no input device to watch: idle in games is off for this game")
 		return
 	}
-	logInfo("idle", "watching %d input device(s) for %s (dim after %s)", len(in.devs), idleGameName(s.game), s.dim)
+	logInfo("idle", "watching %s for %s (dim after %s)", pluralizeCount(len(in.devs), "input device", "input devices"), idleGameName(s.game), s.dim)
 	last := time.Now()
 	stage := idleStageActive
 	blockedWhy := ""

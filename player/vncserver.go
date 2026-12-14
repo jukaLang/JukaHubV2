@@ -149,7 +149,7 @@ func (s *vncService) Start(config *Config) error {
 	vncLive.canvasH.Store(screenHeight)
 	vncLive.rotate.Store(int32(castRotateFor(config)))
 	addr := fmt.Sprintf("0.0.0.0:%d", vncPort(config))
-	ln, err := net.Listen("tcp", addr)
+	ln, err := fsListenNext("tcp", addr)
 	if err != nil {
 		s.mu.Lock()
 		s.lastErr = err.Error()
@@ -710,7 +710,7 @@ func vncNewPassword(config *Config) error {
 		c.close()
 	}
 	vncSheetSeq.Add(1)
-	logInfo("vnc", "new password; %d viewer(s) disconnected", len(conns))
+	logInfo("vnc", "new password; %s disconnected", pluralizeCount(len(conns), "viewer", "viewers"))
 	return nil
 }
 

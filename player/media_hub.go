@@ -882,15 +882,15 @@ func mediaHubWantsTrending(t mediaTab) bool {
 	return t == mediaTabForYou || t == mediaTabTrending
 }
 
-// mediaHubCheckYtDlp leaves local tabs to the SD card. Online feeds check the
-// helper once per Media visit, in the background and at most twice a day.
+// mediaHubCheckYtDlp checks the helper once per online Media visit, in the
+// background; the updater itself bounds the checks to a few a day.
 func mediaHubCheckYtDlp(config *Config) {
 	if mediaHub.ytdlpChecked || config == nil || !IsOnline() {
 		return
 	}
-	if !mediaHubWantsTrending(mediaHub.tab) && mediaHub.tab != mediaTabShorts && mediaHub.tab != mediaTabSearch {
-		return
-	}
+	// Any Media visit asks: the helper is checked at most a few times a day
+	// anyway (ytdlpRoutineCheckEvery), and a user who only opens their own
+	// links must still get the newest extractor.
 	mediaHub.ytdlpChecked = true
 	go requestYtDlpUpdate(config, ytdlpTriggerRoutine, nil)
 }

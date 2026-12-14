@@ -474,7 +474,7 @@ func ctlUIDrawPrompt(renderer *sdl.Renderer, config *Config, fonts tbxFonts, p *
 	if len(lines) > 6 {
 		lines = lines[:6]
 	}
-	codeFont := getFontSized(config, "big", 52)
+	codeFont := FontForRole(config, TypeHeading)
 	if codeFont == nil {
 		codeFont = fonts.title
 	}

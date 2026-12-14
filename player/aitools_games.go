@@ -228,7 +228,7 @@ func aiDiagnoseGame(ctx context.Context, a aiArgs) aiStep {
 	if len(report.Issues) == 0 {
 		b.WriteString("Checks: nothing missing (game file, core and BIOS were checked).\n")
 	} else {
-		fmt.Fprintf(&b, "Found %d problem(s):\n", len(report.Issues))
+		fmt.Fprintf(&b, "Found %s:\n", pluralizeCount(len(report.Issues), "problem", "problems"))
 		for _, is := range report.Issues {
 			fmt.Fprintf(&b, "- %s", is.Title)
 			if is.Detail != "" {

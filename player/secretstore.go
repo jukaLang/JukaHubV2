@@ -860,7 +860,7 @@ func runSecretStoreMigration(configPath, keyID string, treeRoots, directRoots []
 	}
 	changed, complete, reason := migrateSecretStores(nil, configPath, treeRoots, directRoots)
 	if changed > 0 {
-		logInfo("crypto", "Re-encrypted secrets in %d stored JSON file(s)", changed)
+		logInfo("crypto", "Re-encrypted secrets in %s", pluralizeCount(changed, "stored JSON file", "stored JSON files"))
 	}
 	if !complete {
 		if reason == "" {
@@ -878,7 +878,7 @@ func runSecretStoreMigration(configPath, keyID string, treeRoots, directRoots []
 func migrateStoredSecretsAt(config *Config, configPath string, roots []string) {
 	changed, _, _ := migrateSecretStores(config, configPath, roots, nil)
 	if changed > 0 {
-		logInfo("crypto", "Re-encrypted secrets in %d stored JSON file(s)", changed)
+		logInfo("crypto", "Re-encrypted secrets in %s", pluralizeCount(changed, "stored JSON file", "stored JSON files"))
 	}
 }
 

@@ -284,7 +284,7 @@ func ytDownloadAndPlay(parent context.Context, config *Config, ytDlpPath, page s
 	ytdlBegin(prepareSeq, youTube, total, page, startSec, cancel)
 	defer ytdlEnd(prepareSeq)
 	phase("downloading", 0, "")
-	logInfo("youtube", "downloading %s to play it (resume %.0f s, %d way(s) to try)", sanitizeLogURL(page), startSec, total)
+	logInfo("youtube", "downloading %s to play it (resume %.0f s, %s to try)", sanitizeLogURL(page), startSec, pluralizeCount(total, "way", "ways"))
 
 	var fails []ytdlFailure
 	path := ""

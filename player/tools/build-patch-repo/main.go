@@ -134,7 +134,7 @@ func main() {
 	if err := os.WriteFile(filepath.Join(*out, "repository", "index.json"), data, 0o644); err != nil {
 		fatal(err.Error())
 	}
-	fmt.Printf("Wrote signed repository index with %d package(s) to %s/repository/index.json\n", len(entries), *out)
+	fmt.Printf("Wrote signed repository index with %d packages to %s/repository/index.json\n", len(entries), *out)
 	for _, e := range entries {
 		fmt.Printf("  %-28s %s  (%s, %d bytes)\n", e.Name, e.Version, e.Risk, e.Compressed)
 	}

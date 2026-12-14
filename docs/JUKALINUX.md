@@ -175,6 +175,7 @@ its label and a Brick's controls are the same physical size as a Smart Pro's.
 | **Calculator** | Four operations, percent, sign. Types from the keyboard too. |
 | **Tasks** | Every open window, every command running in a terminal and every program started from the desktop, each with a button to close or stop it. |
 | **Store** | Installs local `.jlx` apps (below). |
+| **App Installer** | Installs common software: LibreOffice through flatpak, Notepad++ through Wine. Opens `.flatpak`, `.exe` and `.msi` files. |
 | **Settings** | Theme and Accent (JukaLinux only), how new windows open, shelf edge, boot, account, lock. **About** shows what the desktop cost the last time it was left alone for a minute. |
 | **Themes** | The look of the desktop, its shelf and every window. Seven palettes, each with a live miniature; **A** applies one at once. JukaLinux only: Evergreen is a fixed green skin. |
 | **Camera** | Lists camera devices. Live preview is not connected. |
@@ -367,6 +368,12 @@ Setup is a short wizard:
    looks and the miniature shows each one; the choice can be changed later in
    Themes. Evergreen's setup skips this step: its green skin is the mode.
 
+The Welcome step also has a **Quick start** button. It starts the Quick start
+variant: the account email is the generated `you@<mode domain>` (so the email
+and password still work), the name comes from the email, the sign-in is a
+4-digit PIN, and the **Your name** and **Look** steps are skipped. The full
+flow is Custom.
+
 **Start** goes on from the PIN, the pattern and the combo.
 
 The account password and the sign-in secret are separate. The account password
@@ -453,6 +460,15 @@ a program:
   from Files.
 - The Store is local in this build; it does not download from a catalogue.
 
+## Flatpak and Windows programs
+
+JukaLinux opens a `.flatpak` file by running `flatpak install` for it. A
+`.exe` or `.msi` file runs through Wine when Wine is on the device. The
+**App Installer** app lists common software and installs it the same way:
+LibreOffice through flatpak, Notepad++ by downloading its installer and
+running it with Wine, then launching it. Installs report their progress and
+result in the desktop notice.
+
 ## For developers
 
 The desktop is `player/jukalinux*.go`:
@@ -467,7 +483,7 @@ The desktop is `player/jukalinux*.go`:
 | `jukalinux_keys.go` | The on-screen keyboard |
 | `jukalinux_session.go` | Sessions and drafts, the still-frame answer, the idle meter, the battery notice |
 | `jukalinux_shelf.go` | The shelf, the tray, desktop icons, the app list |
-| `jukalinux_term.go`, `_files.go`, `_apps.go`, `_view.go` | The apps |
+| `jukalinux_term.go`, `_files.go`, `_apps.go`, `_view.go`, `_installer*.go` | The apps, including the App Installer |
 | `jukalinux_setup.go`, `_store.go` | Setup and sign-in; users, state and app files on disk |
 
 **Sizes.** No screen draws at a fixed pixel. A size is written for the
@@ -511,9 +527,15 @@ would be the test machine's.
   it moves the JukaLinux pointer.
 - The JukaHub window needs a renderer that can draw to a texture. Where it
   cannot, the window says so and the full screen button still works.
-- Camera has no live preview; the custom boot sound is not connected.
+- Camera has no live preview.
+- A sound file in `data/jukalinux/sounds/` now plays as JukaLinux's startup sound; otherwise the JukaHub chime plays.
 - The Terminal has no tty: full-screen programs do not work in it.
 - First-run setup is five steps on every device. A shorter flow for handhelds
   has been proposed and is not built.
-- JukaLinux's own words are not in the translation catalogues yet; they go
-  through the translation layer and show in English until they are.
+- JukaLinux's own words go through the translation layer like every other
+  label: the interface language (Settings → General → Language) translates
+  the Start menu, the window menus, setup and sign-in, Settings and the app
+  titles. Fifty of them are in all ten catalogues. A word the catalogues do
+  not hold shows in English: add the exact literal from `player/jukalinux*.go`
+  as a key to `player/i18n/<code>.json`. A terminal's commands and their
+  output are content and stay as written.

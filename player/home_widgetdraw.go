@@ -89,6 +89,9 @@ func (h *HomeLayout) drawHomeWidget(renderer *sdl.Renderer, fonts HomeFonts, nam
 	case "storage":
 		s := hwpStorageStat(now)
 		h.hwpDrawStat(renderer, f, b, &s, focused)
+	case cardSpaceWidget:
+		s := hwpCardSpaceStat()
+		h.hwpDrawStat(renderer, f, b, &s, focused)
 	case "nowplaying":
 		h.hwpDrawNowPlaying(renderer, f, b, focused)
 	case "calendar":
@@ -259,6 +262,8 @@ func homeWidgetActivate(config *Config, name string) {
 		setOpenSettingRow(config, "general", "weather", "Weather")
 	case "battery":
 		qsToggleOpen()
+	case cardSpaceWidget:
+		cardSpaceAskEmptyTrash(config)
 	case "storage":
 		// The Storage screen when this config has it, else the file manager.
 		for _, scene := range [...]string{"DiskSpace", "FileExplorer"} {
@@ -291,6 +296,11 @@ func homeWidgetActivate(config *Config, name string) {
 func homeWidgetAvailable(name string) bool {
 	if name == "battery" {
 		return getBatteryPercent() >= 0
+	}
+	if name == cardSpaceWidget {
+		// Home adds this tile by itself while the card is low, and takes it
+		// away when the card has room: it is never put in the add sheet.
+		return false
 	}
 	if hqIsQuick(name) {
 		return hqAvailable(name)
@@ -1585,6 +1595,22 @@ func hwpStorageStat(now time.Time) hwpStat {
 		s.bar, s.frac, s.barInk = true, r.used, hwpStorageInk(r.used)
 		s.caption = r.of
 	}
+	return s
+}
+
+// hwpCardSpaceStat is the Home tile for a card that is low: the free space,
+// in the warning ink, and one line that says what pressing it does.
+func hwpCardSpaceStat() hwpStat {
+	s := hwpStat{glyph: "disk", glyphInk: ColorWarning, lit: true, name: "Card space"}
+	free, known := cardSpaceReading()
+	if !known {
+		cardSpaceSample()
+		s.plain = "Reading the card…"
+		return s
+	}
+	value, unit := hwpSplitSize(formatBytes(uint64(free)))
+	s.nums[0], s.units[0], s.n = value, unit, 1
+	s.caption = "free — empty the trash"
 	return s
 }
 

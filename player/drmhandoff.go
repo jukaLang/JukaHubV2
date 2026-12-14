@@ -67,7 +67,7 @@ func drmHandoffRelease() {
 	if drmHandoff.released == nil {
 		drmHandoff.released = []int{}
 	}
-	logInfo("handover", "DRM master dropped on %d descriptor(s) for the game", len(fds))
+	logInfo("handover", "DRM master dropped on %s for the game", pluralizeCount(len(fds), "descriptor", "descriptors"))
 }
 
 // drmHandoffReacquire takes master back once no screen-taking child is left,

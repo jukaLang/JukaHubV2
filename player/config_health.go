@@ -148,7 +148,7 @@ func (cv *ConfigValidator) SecurityCheck(config *Config) []string {
 		warnings = append(warnings, "Security: Using the built-in encryption key because this device's key store is unavailable. Saved secrets are not device-bound.")
 	}
 	if names := secretReentryNamesSnapshot(); len(names) > 0 {
-		warnings = append(warnings, fmt.Sprintf("Security: %d saved secret(s) could not be opened on this device and need entering again.", len(names)))
+		warnings = append(warnings, fmt.Sprintf("Security: %s could not be opened on this device and need entering again.", pluralizeCount(len(names), "saved secret", "saved secrets")))
 	}
 
 	return warnings

@@ -446,7 +446,7 @@ func wineComponentsSummaryNow() string {
 		}
 	}
 	if missing == 0 {
-		return itoa(len(list)) + " optional WINE component(s) installed"
+		return pluralizeCount(len(list), "optional WINE component", "optional WINE components") + " installed"
 	}
 	return pluralizeCount(missing, "optional WINE component", "optional WINE components") +
 		" not installed — Community → WINE components"

@@ -250,7 +250,7 @@ func usbDACPoll() bool {
 		usbDAC.card = card
 		usbDAC.mu.Unlock()
 		if ok {
-			logInfo("audio", "USB DAC: card %d %q (%s, usb %s), %d playback format(s)", card.index, card.id, card.name, card.usbid, len(card.alts))
+			logInfo("audio", "USB DAC: card %d %q (%s, usb %s), %s", card.index, card.id, card.name, card.usbid, pluralizeCount(len(card.alts), "playback format", "playback formats"))
 		} else if had != "" {
 			logInfo("audio", "USB DAC %q is gone", had)
 		}

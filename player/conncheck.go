@@ -429,6 +429,12 @@ func connProbeNetwork() (connStep, string) {
 			}
 		}
 	}
+	// A VPN tunnel has an address of its own; a phone or PC on that VPN
+	// reaches the servers at it, and the LAN one may be the only address the
+	// router's network uses. Both are named, so neither is a surprise.
+	if vip := localTunnelIPv4(); vip != "" && vip != ip {
+		st.facts = append(st.facts, "Over the VPN: "+vip)
+	}
 	st.summary = strings.Join(parts, " · ")
 	return st, ip
 }

@@ -432,6 +432,9 @@ func launchReportCompose(rec *launchRecord, summary string, issues []launchIssue
 		if len(is.Files) > 0 {
 			b.WriteString("   Missing : " + strings.Join(is.Files, ", ") + "\n")
 		}
+		if len(is.From) > 0 {
+			b.WriteString("   Copy    : " + strings.Join(is.From, ", ") + "\n")
+		}
 		if is.Where != "" {
 			b.WriteString("   Where   : " + is.Where + "\n")
 		}

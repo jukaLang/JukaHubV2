@@ -7,6 +7,11 @@ package main
 // main goroutine's stack, so a device report shows where the UI hung. When
 // the loop moves again a second line says how long it was stuck. Cheap: a
 // clock read per frame and a 250 ms ticker; no UI.
+//
+// Only the time the app should be drawing counts. While it is parked on
+// purpose — a game in front, the screen off, the panel parked for a sleep —
+// no frame is expected, so that time is never a freeze and no line is
+// written.
 
 import (
 	"bytes"
@@ -18,9 +23,14 @@ import (
 	"time"
 )
 
-const (
+var (
+	// stallWatchLimit and stallWatchTick are variables so a test can run the
+	// same watcher on a shorter clock. Nothing changes them in the app.
 	stallWatchLimit = 1500 * time.Millisecond
 	stallWatchTick  = 250 * time.Millisecond
+)
+
+const (
 	// stallWatchStackMax caps the main goroutine's stack in the log line; the
 	// frames that matter are at the top.
 	stallWatchStackMax = 6 << 10
@@ -35,11 +45,26 @@ var stallWatchEpoch = time.Now()
 
 var stallWatchOnce sync.Once
 
+// stallParked is published by the main loop every pass: true when the app is
+// parked on purpose and no frame is expected.
+var stallParked atomic.Bool
+
+// stallWatchParked tells the watchdog whether this pass should draw. Parked
+// time is dropped from the measurement; it can never be a freeze.
+func stallWatchParked(parked bool) { stallParked.Store(parked) }
+
+// stallWatchStamp records one loop iteration. Every path through the loop
+// calls it, the parked game loop included, so a game that owns the screen is
+// never reported as a stall.
+func stallWatchStamp() {
+	stallBeatNanos.Store(int64(time.Since(stallWatchEpoch)) | 1)
+}
+
 // stallWatchBeat is called by the main loop once per iteration. The first
 // call starts the watcher.
 func stallWatchBeat() {
-	stallBeatNanos.Store(int64(time.Since(stallWatchEpoch)) | 1)
-	stallWatchOnce.Do(func() { go stallWatchRun() })
+	stallWatchStamp()
+	stallWatchOnce.Do(func() { go stallWatchRun(nil) })
 }
 
 // stallWatchStop disarms the watchdog: the loop has ended and the teardown,
@@ -48,7 +73,9 @@ func stallWatchStop() {
 	stallBeatNanos.Store(0)
 }
 
-func stallWatchRun() {
+// stallWatchRun is the watcher. stop ends it (a test's own run); the app's
+// run passes nil, so only the ticker ever fires.
+func stallWatchRun(stop <-chan struct{}) {
 	t := time.NewTicker(stallWatchTick)
 	defer t.Stop()
 	var reported int64 // the beat a warning was already written for
@@ -58,18 +85,38 @@ func stallWatchRun() {
 	// clock keeps counting; a debugger), and the wait is measured from then.
 	lastTick := time.Since(stallWatchEpoch)
 	var resumed time.Duration
-	for range t.C {
+	// parkedFrom is the last tick the app was parked: after a game hands the
+	// screen back or the panel wakes, the measurement starts here, not at a
+	// beat that came before the park.
+	var parkedFrom time.Duration
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+		}
 		now := time.Since(stallWatchEpoch)
 		if now-lastTick > stallWatchLimit {
 			resumed = now
 		}
 		lastTick = now
+		if stallParked.Load() {
+			// No frame is expected right now: a game owns the screen, the
+			// screen is off, or a sleep parked the panel. Drop any stall that
+			// began before the park, and start the clock again from here.
+			reported = 0
+			parkedFrom = now
+			continue
+		}
 		beat := stallBeatNanos.Load()
 		if beat == 0 {
 			reported = 0
 			continue
 		}
 		from := time.Duration(beat)
+		if parkedFrom > from {
+			from = parkedFrom
+		}
 		if resumed > from {
 			from = resumed
 		}
@@ -84,8 +131,14 @@ func stallWatchRun() {
 			continue
 		}
 		reported = beat
-		logWarn("stall", "UI thread has not finished a frame for %s; main goroutine:\n%s",
-			since.Round(10*time.Millisecond), stallWatchMainStack())
+		// The card's free space rides along: a full card is one of the few
+		// things that can stop a write long enough to freeze the screen.
+		space := ""
+		if free, known := cardSpaceReading(); known {
+			space = formatBytes(uint64(free)) + " free on the card; "
+		}
+		logWarn("stall", "UI thread has not finished a frame for %s; %smain goroutine:\n%s",
+			since.Round(10*time.Millisecond), space, stallWatchMainStack())
 	}
 }
 

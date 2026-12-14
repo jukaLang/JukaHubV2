@@ -44,6 +44,9 @@ const (
 	// jlxWinThemes is the Themes window (jukalinux_themes.go): every look the
 	// shell knows, each with a miniature of its palette.
 	jlxWinThemes
+	// jlxWinInstaller is the App Installer window: common software that can be
+	// installed and run on this desktop.
+	jlxWinInstaller
 )
 
 // Where a window sits: where the user put it, over the whole work area, or
@@ -1140,6 +1143,8 @@ func jlxDrawWinContent(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWind
 		jlxDrawLibrary(r, config, L, w, body)
 	case jlxWinThemes:
 		jlxDrawThemes(r, config, L, w, body)
+	case jlxWinInstaller:
+		jlxDrawInstaller(r, config, L, w, body)
 	}
 }
 
@@ -1160,7 +1165,7 @@ func jlxWinKey(w *jlxWindow, e *sdl.KeyboardEvent, config *Config) bool {
 		return jlxCalcKey(w, e)
 	case jlxWinLibrary:
 		return jlxLibraryKey(w, e, config)
-	case jlxWinSettings, jlxWinStore, jlxWinTasks, jlxWinThemes:
+	case jlxWinSettings, jlxWinStore, jlxWinTasks, jlxWinThemes, jlxWinInstaller:
 		switch e.Keysym.Sym {
 		case sdl.K_UP:
 			return jlxListStep(w, -1)
@@ -1184,7 +1189,7 @@ func jlxWinPad(w *jlxWindow, button uint8, config *Config) bool {
 		return jlxEditPad(w, button)
 	case jlxWinTerm:
 		return jlxTermPad(w, button)
-	case jlxWinFiles, jlxWinSettings, jlxWinStore, jlxWinTasks, jlxWinLibrary, jlxWinThemes:
+	case jlxWinFiles, jlxWinSettings, jlxWinStore, jlxWinTasks, jlxWinLibrary, jlxWinThemes, jlxWinInstaller:
 		switch button {
 		case sdl.CONTROLLER_BUTTON_DPAD_UP:
 			return jlxListStep(w, -1)
@@ -1207,7 +1212,7 @@ func jlxWinPage(w *jlxWindow, dir int) {
 			page = 1
 		}
 		jlxEditMove(w, 0, dir*page)
-	case jlxWinFiles, jlxWinSettings, jlxWinStore, jlxWinTasks, jlxWinLibrary, jlxWinThemes:
+	case jlxWinFiles, jlxWinSettings, jlxWinStore, jlxWinTasks, jlxWinLibrary, jlxWinThemes, jlxWinInstaller:
 		jlxListPage(w, dir)
 	}
 	frameMarkDirty()

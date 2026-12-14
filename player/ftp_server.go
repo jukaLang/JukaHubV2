@@ -322,7 +322,7 @@ func (s *ftpService) startShares(base string, shares []ftpShare, addr string) er
 		tlsConf = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 		tlsFingerprint = fp
 	}
-	ln, err := net.Listen("tcp", addr)
+	ln, err := fsListenNext("tcp", addr)
 	if err != nil {
 		set.close()
 		s.mu.Lock()
@@ -930,12 +930,63 @@ func openFTPShares(shares []ftpShare) (*ftpShareSet, error) {
 	return set, nil
 }
 
-// localIPv4 returns the device's LAN IPv4 address, preferring wireless
-// interfaces and ignoring loopback/link-local addresses. In screenshot mode it
+// netIfaceIsTunnel reports whether an interface is one a VPN, a mesh VPN
+// (Tailscale, ZeroTier) or a dial-up link brings up. Those carry the device's
+// traffic when the VPN is on, but they are not the network the router and the
+// LAN neighbours are on, and their addresses are not the ones a phone on the
+// same Wi-Fi types. Pure.
+func netIfaceIsTunnel(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	for _, prefix := range []string{"tun", "tap", "wg", "utun", "tailscale", "ppp", "ipsec",
+		"nordlynx", "proton", "amnezia", "zt"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// localTunnelIPv4 is the address a VPN gave this device (the tunnel's own
+// IPv4), or "" while no tunnel is up. A phone on the same VPN reaches the file
+// servers and the companion page at it when no LAN address is there.
+func localTunnelIPv4() string {
+	if shotModeOn() {
+		return ""
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || !netIfaceIsTunnel(iface.Name) {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipnet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip4 := ipnet.IP.To4()
+			if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() {
+				continue
+			}
+			return ip4.String()
+		}
+	}
+	return ""
+}
+
+// localLANIPv4 returns the device's LAN IPv4 address, preferring wireless
+// interfaces and ignoring loopback/link-local addresses. Tunnel interfaces are
+// not LAN: a VPN's address is localTunnelIPv4's. In screenshot mode it
 // is a stand-in (192.168.1.42) so no capture shows the real one. The servers
 // still listen on every interface, but what they advertise for that session
 // (pairing, Remote Cast, Watch Party, netplay) points at the stand-in.
-func localIPv4() string {
+func localLANIPv4() string {
 	if shotModeOn() {
 		return shotLANAddress
 	}
@@ -978,6 +1029,16 @@ func localIPv4() string {
 		}
 	}
 	return best
+}
+
+// localIPv4 is the address to advertise: the LAN one while it is there, and
+// the VPN's own when it is not (a tunnel-only start, or a Wi-Fi that dropped
+// with the tunnel still up).
+func localIPv4() string {
+	if ip := localLANIPv4(); ip != "" {
+		return ip
+	}
+	return localTunnelIPv4()
 }
 
 // localUSBIPv4 is the optional USB-network address for browser transfers.
@@ -1032,6 +1093,11 @@ type ftpSession struct {
 	loginBy time.Time
 
 	dataLn net.Listener
+	// dataCh carries the passive connection the accept goroutine took after
+	// PASV/EPSV (ftpDataResult). Accepting before the client's command lets a
+	// client that starts TLS on the data socket first and one that waits for
+	// the 150 first both work: neither can deadlock the other's order.
+	dataCh chan ftpDataResult
 	rest   int64
 	rnfr   *ftpPath
 
@@ -1162,6 +1228,7 @@ func (s *ftpSession) closeData() {
 		_ = s.dataLn.Close()
 		s.dataLn = nil
 	}
+	s.dataCh = nil
 }
 
 // trackData hands a passive listener or data connection to the server, so a
@@ -1191,50 +1258,31 @@ func (c ftpTrackedConn) Close() error {
 	return c.Conn.Close()
 }
 
-// openData accepts the passive data connection the client opened after
-// PASV/EPSV. The listener is single-use, as the RFC intends, and it only takes
-// a connection from the control connection's address: another device on the
-// network that raced the client to the port would otherwise receive the file
-// (or write the upload).
-func (s *ftpSession) openData() (net.Conn, error) {
-	if s.dataLn == nil {
-		return nil, errors.New("use PASV or EPSV first")
-	}
-	ln := s.dataLn
-	s.dataLn = nil
-	defer func() {
-		s.untrackData(ln)
-		_ = ln.Close()
-	}()
+// ftpDataResult is what the passive accept goroutine found: the client's data
+// connection, or why there is none.
+type ftpDataResult struct {
+	conn net.Conn
+	err  error
+}
+
+// acceptData takes the passive connection as soon as the client opens it,
+// without waiting for the transfer command. The listener is single-use, as the
+// RFC intends, and it only takes a connection from the control connection's
+// address: another device on the network that raced the client to the port
+// would otherwise receive the file (or write the upload).
+func (s *ftpSession) acceptData(ln net.Listener, ch chan ftpDataResult) {
 	if tl, ok := ln.(*net.TCPListener); ok {
 		_ = tl.SetDeadline(time.Now().Add(ftpAcceptWait))
 	}
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
-			return nil, err
+			ch <- ftpDataResult{err: err}
+			return
 		}
 		if s.remoteIP == "" || ftpRemoteIP(conn) == s.remoteIP {
-			if s.protP {
-				if s.tlsConf == nil {
-					_ = conn.Close()
-					return nil, errors.New("TLS is not available on this device")
-				}
-				// The server is the TLS server on data connections too, in
-				// both the passive and (unsupported) active cases.
-				tlsConn := tls.Server(conn, s.tlsConf)
-				_ = tlsConn.SetDeadline(time.Now().Add(ftpAcceptWait))
-				if err := tlsConn.Handshake(); err != nil {
-					_ = conn.Close()
-					return nil, fmt.Errorf("TLS data handshake: %w", err)
-				}
-				_ = tlsConn.SetDeadline(time.Time{})
-				conn = tlsConn
-			}
-			if !s.trackData(conn) {
-				return nil, errors.New("the server is stopping")
-			}
-			return ftpTrackedConn{Conn: conn, sess: s}, nil
+			ch <- ftpDataResult{conn: conn}
+			return
 		}
 		// Debug, not a warning: anyone on the network could fill the log
 		// by knocking on the port.
@@ -1242,6 +1290,87 @@ func (s *ftpSession) openData() (net.Conn, error) {
 		_ = conn.Close()
 	}
 }
+
+// openData hands over the passive data connection the client opened after
+// PASV/EPSV. With PROT P the TLS handshake is deferred to the first read or
+// write (ftpLazyTLS): clients disagree on whether they start it before the
+// transfer command or after the 150 reply, and a server that handshakes before
+// answering 150 deadlocks the ones that wait for the reply (FileZilla, Python's
+// ftplib). Deferring it means the reply always goes out first, whatever the
+// client does.
+func (s *ftpSession) openData() (net.Conn, error) {
+	ch := s.dataCh
+	if ch == nil || s.dataLn == nil {
+		return nil, errors.New("use PASV or EPSV first")
+	}
+	ln := s.dataLn
+	s.dataLn = nil
+	s.dataCh = nil
+	defer func() {
+		s.untrackData(ln)
+		_ = ln.Close()
+	}()
+	var res ftpDataResult
+	select {
+	case res = <-ch:
+	case <-time.After(ftpAcceptWait):
+		return nil, errors.New("the data connection did not arrive")
+	}
+	if res.err != nil {
+		return nil, res.err
+	}
+	conn := res.conn
+	if s.protP {
+		if s.tlsConf == nil {
+			_ = conn.Close()
+			return nil, errors.New("TLS is not available on this device")
+		}
+		conn = &ftpLazyTLS{Conn: conn, tlsConn: tls.Server(conn, s.tlsConf)}
+	}
+	if !s.trackData(conn) {
+		_ = conn.Close()
+		return nil, errors.New("the server is stopping")
+	}
+	return ftpTrackedConn{Conn: conn, sess: s}, nil
+}
+
+// ftpLazyTLS runs the data connection's TLS handshake on its first read or
+// write, so the server can answer the transfer command before it handshakes.
+// The handshake has the same deadline as a passive accept, and one that fails
+// fails the transfer rather than hanging it.
+type ftpLazyTLS struct {
+	net.Conn
+	tlsConn *tls.Conn
+	once    sync.Once
+	err     error
+}
+
+func (c *ftpLazyTLS) start() error {
+	c.once.Do(func() {
+		_ = c.tlsConn.SetDeadline(time.Now().Add(ftpAcceptWait))
+		c.err = c.tlsConn.Handshake()
+		if c.err == nil {
+			_ = c.tlsConn.SetDeadline(time.Time{})
+		}
+	})
+	return c.err
+}
+
+func (c *ftpLazyTLS) Read(p []byte) (int, error) {
+	if err := c.start(); err != nil {
+		return 0, err
+	}
+	return c.tlsConn.Read(p)
+}
+
+func (c *ftpLazyTLS) Write(p []byte) (int, error) {
+	if err := c.start(); err != nil {
+		return 0, err
+	}
+	return c.tlsConn.Write(p)
+}
+
+func (c *ftpLazyTLS) Close() error { return c.tlsConn.Close() }
 
 // dataConn wraps a data connection so every buffer extends its deadline and
 // counts as use of the server.
@@ -1549,6 +1678,8 @@ func (s *ftpSession) enterPassive(extended bool) {
 		return
 	}
 	s.dataLn = ln
+	s.dataCh = make(chan ftpDataResult, 1)
+	go s.acceptData(ln, s.dataCh)
 	port := ln.Addr().(*net.TCPAddr).Port
 	if extended {
 		s.reply("229 Entering Extended Passive Mode (|||%d|)", port)

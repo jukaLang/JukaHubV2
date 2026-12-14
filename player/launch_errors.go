@@ -44,12 +44,16 @@ import (
 )
 
 // launchIssue is one finding on the card: what is wrong, the files that are
-// missing, the folder they go in and a sentence of explanation. Level orders
-// the list (gameDiagLevel: 0 certain, 1 likely, 2 maybe).
+// missing, a copy of them on the card when there is one, the folder they go in
+// and a sentence of explanation. Level orders the list (gameDiagLevel: 0
+// certain, 1 likely, 2 maybe). A copy is drawn before the folder: the source is
+// what the player has to find, and Files, From and Where are paths, so the
+// detail can stay a short instruction.
 type launchIssue struct {
 	Level  int
 	Title  string
 	Files  []string
+	From   []string
 	Where  string
 	Detail string
 }
@@ -787,6 +791,12 @@ func launchFailureParagraphs(st *launchFailureState) []launchFailureLine {
 				add(launchLinePath, "• "+f)
 			}
 		}
+		if len(issue.From) > 0 {
+			add(launchLineDim, "Copy from:")
+			for _, f := range issue.From {
+				add(launchLinePath, "• "+f)
+			}
+		}
 		if issue.Where != "" {
 			// The folder the missing files go in. A finding about one file
 			// (a core that cannot load, a game file) names that file, and
@@ -798,7 +808,7 @@ func launchFailureParagraphs(st *launchFailureState) []launchFailureLine {
 			} else {
 				add(launchLineDim, "Copy to:")
 			}
-			add(launchLinePath, issue.Where)
+			add(launchLinePath, launchIssueWhereShown(issue.Where))
 		}
 		add(launchLineBody, issue.Detail)
 		add(launchLineGap, "")
@@ -822,6 +832,17 @@ func launchFailureParagraphs(st *launchFailureState) []launchFailureLine {
 	}
 	launchFailureReportParagraphs(st, add)
 	return p
+}
+
+// launchIssueWhereShown is a finding's folder as the card shows it: relative to
+// the card's root when the folder is on the card ("Roms/Ports/grimvalor"), so
+// the player reads a folder they can find and the full "/mnt/SDCARD/…" path
+// stays in the bug report. Pure.
+func launchIssueWhereShown(where string) string {
+	if p := gameDiagPortCardPath(where); p != "" {
+		return p
+	}
+	return where
 }
 
 // launchFailureReportParagraphs adds the bug report to the card's body: what
@@ -1077,8 +1098,12 @@ func renderLaunchFailure(renderer *sdl.Renderer, config *Config) {
 		tbxDrawButton(renderer, config, f.head, st.fixRect, fixLabel, true, st.focus == fixFocus, false)
 	}
 	if st.report != nil {
+		// One primary per card: the fix is the card's way forward and opens
+		// focused, so Submit report is drawn as the secondary action beside
+		// it. With no fix, Submit is the only thing to press and takes the
+		// primary style.
 		tbxDrawButton(renderer, config, f.head, st.cancelRect, "Cancel", false, st.focus == launchFocusCancel, false)
-		tbxDrawButton(renderer, config, f.head, st.submitRect, label, true, st.focus == launchFocusSubmit, collecting)
+		tbxDrawButton(renderer, config, f.head, st.submitRect, label, fixLabel == "", st.focus == launchFocusSubmit, collecting)
 	}
 	var hints []FooterHint
 	if st.report != nil {

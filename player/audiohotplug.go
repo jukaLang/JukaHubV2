@@ -58,6 +58,9 @@ var audioHotplugFollow struct {
 }
 
 func audioHotplugFollowSoon() {
+	if shotModeOn() {
+		return
+	}
 	audioHotplugFollow.mu.Lock()
 	audioHotplugFollow.gen++
 	gen := audioHotplugFollow.gen

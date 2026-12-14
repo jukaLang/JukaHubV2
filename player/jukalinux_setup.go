@@ -1730,7 +1730,7 @@ func jlxDrawLogin(r *sdl.Renderer, config *Config, L jlxPalette) {
 	if jlx.login.pick {
 		jlxText(r, config, "title", jlxTruncate(config, "title", "Who's signing in?", cw), L.ink, cx, cy)
 		cy += lhTitle + jlxS(4)
-		cy = jlxWrappedText(r, config, "body", "Choose a user, then enter their login secret.", L.muted, cx, cy, cw, 2) + m.pad
+		cy = jlxWrappedText(r, config, "body", jlxName()+" · Choose a user, then enter their login secret.", L.muted, cx, cy, cw, 2) + m.pad
 		avatar := jlxS(46)
 		tileH := 2*m.pad + avatar
 		if min := 2*m.pad + lhBody + lhCap; tileH < min {
@@ -1778,7 +1778,7 @@ func jlxDrawLogin(r *sdl.Renderer, config *Config, L jlxPalette) {
 	room := cx + cw - tx
 	ty := cy + (headH-lhTitle-lhCap)/2
 	jlxTextRaw(r, config, "title", jlxTruncateRaw(config, "title", u.Name, room), L.ink, tx, ty)
-	jlxText(r, config, "caption", jlxTruncate(config, "caption", "Login method: "+jlxLoginKindLabel(u.LoginKind), room), L.muted, tx, ty+lhTitle)
+	jlxText(r, config, "caption", jlxTruncate(config, "caption", jlxName()+" · Login method: "+jlxLoginKindLabel(u.LoginKind), room), L.muted, tx, ty+lhTitle)
 	cy += headH + 2*m.pad
 	jlxDrawLoginMethod(r, config, L, u, cx, cy, cw, limit-cy)
 }

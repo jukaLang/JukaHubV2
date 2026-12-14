@@ -809,6 +809,17 @@ func chatRunAI(key string, models []string, prompt ChatMessage) {
 			chatAIRetryLater(now)
 			return
 		}
+		// The provider has no model for this question (a retired model id, or
+		// one the key cannot open): answer on the device when the device can,
+		// so a shutdown at the provider does not leave the chat dead.
+		if aiNoModelError(err) {
+			if body, ok := aiOfflineChatReply(prompt.ID, question); ok {
+				logInfo("groq", "no %s model available: answered on the device", aiProviderName())
+				groqStatus = aiProviderName() + ": no model, on-device answer"
+				chatFileAnswerUnder(prompt.ID, body)
+				return
+			}
+		}
 		groqStatus = aiProviderName() + ": error"
 		chatUpdateMessage(chatTabAI, prompt.ID, func(m *ChatMessage) {
 			m.Pending = false

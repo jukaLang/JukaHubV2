@@ -98,6 +98,19 @@ func jlxIconInk(L jlxPalette) sdl.Color {
 	return L.ink
 }
 
+// jlxSwitchMode closes the desktop and reopens it in the other mode, without
+// leaving JukaHub: the windows, session and pins are kept.
+func jlxSwitchMode(config *Config, mode string) {
+	mode = jlxNormalizeMode(mode)
+	if mode == jlxMode() {
+		jlxNotice("Already in "+jlxName(), false)
+		return
+	}
+	jlxClose(config)
+	jlxOpenMode(config, mode, false)
+	jlxNotice("Switched to "+jlxName(), false)
+}
+
 // jlxEmailDomainForMode is the domain a new account in this mode ends in.
 func jlxEmailDomainForMode() string {
 	if jlxIsEvergreen() {

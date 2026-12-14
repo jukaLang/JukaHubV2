@@ -940,7 +940,7 @@ func materializeArchiveLinks(root *os.Root, dest string, links []archiveLink) er
 				names = append(names, filepath.ToSlash(rel))
 			}
 		}
-		logWarn("windowsapps", "%d archive link(s) skipped: this file system cannot hold them, and they could not be copied (%s)", len(links), strings.Join(names, ", "))
+		logWarn("windowsapps", "%s skipped: this file system cannot hold them, and they could not be copied (%s)", pluralizeCount(len(links), "archive link", "archive links"), strings.Join(names, ", "))
 	}
 	return nil
 }

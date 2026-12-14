@@ -1198,7 +1198,7 @@ func bugrepFlush(endpoint string, done func(sent int)) {
 		}
 		bugrepOutbox.mu.Unlock()
 		if sent > 0 {
-			logPatch("[bugreport] sent %d queued report(s)", sent)
+			logPatch("[bugreport] sent %s", pluralizeCount(sent, "queued report", "queued reports"))
 			tbxPost(func() {
 				if done != nil {
 					done(sent)

@@ -66,7 +66,7 @@ func sleepHooksRunBefore(source string) {
 	start := time.Now()
 	for i, fn := range hooks {
 		if time.Since(start) >= sleepHookBeforeBudget {
-			logWarn("sleep", "skipped %d before-sleep step(s): the %s budget was spent", len(hooks)-i, sleepHookBeforeBudget)
+			logWarn("sleep", "skipped %s: the %s budget was spent", pluralizeCount(len(hooks)-i, "before-sleep step", "before-sleep steps"), sleepHookBeforeBudget)
 			return
 		}
 		sleepHookCall(func() { fn(source) })

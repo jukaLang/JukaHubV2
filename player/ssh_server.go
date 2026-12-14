@@ -69,6 +69,7 @@ type sshService struct {
 	fingerprint string
 	readOnly    bool
 	lastErr     string
+	startNote   string
 	conns       map[net.Conn]struct{}
 	gen         uint64
 	netBase     fsNetIdentity
@@ -197,13 +198,67 @@ func (s *sshService) stopRun(gen uint64) bool {
 	return true
 }
 
+// StartNote explains a start that had to take another port ("" normally).
+func (s *sshService) StartNote() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.startNote
+}
+
+func (s *sshService) setStartNote(note string) {
+	s.mu.Lock()
+	s.startNote = note
+	s.mu.Unlock()
+}
+
 // Start serves the configured root on all interfaces. The watchdog that
 // stops it again starts with it.
+//
+// When the port is already held — the firmware's SFTPGo or SSH, or a JukaHub
+// left running from an update — the server takes the next free port instead of
+// staying off, and StartNote says which port was busy and who held it.
 func (s *sshService) Start() error {
 	if s.Running() {
 		return nil
 	}
-	if err := s.startAt(sshRootDir(), fmt.Sprintf("0.0.0.0:%d", sshPort())); err != nil {
+	s.setStartNote("")
+	port := sshPort()
+	err := s.startAt(sshRootDir(), fmt.Sprintf("0.0.0.0:%d", port))
+	if err != nil && sshAddrInUse(err) {
+		for _, next := range sshNextPorts(port) {
+			if retry := s.startAt(sshRootDir(), fmt.Sprintf("0.0.0.0:%d", next)); retry != nil {
+				if !sshAddrInUse(retry) {
+					break
+				}
+				continue
+			}
+			note := fmt.Sprintf("port %d is busy", port)
+			if holder := sshPortHolder(port); holder != "" {
+				note += " (" + holder + ")"
+			}
+			s.setStartNote(note)
+			logWarn("ssh", "%s; SFTP listens on port %d instead", note, next)
+			err = nil
+			break
+		}
+	}
+	if err != nil && sshAddrInUse(err) {
+		// Every port near the usual one is taken too: take whatever the
+		// kernel offers, so SFTP is on rather than off.
+		if retry := s.startAt(sshRootDir(), "0.0.0.0:0"); retry == nil {
+			note := fmt.Sprintf("port %d is busy", port)
+			if holder := sshPortHolder(port); holder != "" {
+				note += " (" + holder + ")"
+			}
+			s.setStartNote(note)
+			logWarn("ssh", "%s; SFTP listens on port %d instead", note, s.Port())
+			err = nil
+		}
+	}
+	if err != nil {
 		return err
 	}
 	if s == sshSrv {
@@ -795,5 +850,9 @@ func toggleSSHServer() {
 		return
 	}
 	PlaySuccessSound()
+	if note := sshSrv.StartNote(); note != "" {
+		ShowToast("SFTP on "+sshSrv.Address()+" — "+note, ToastKindWarning)
+		return
+	}
 	ShowToast("SFTP on "+sshSrv.Address(), ToastKindSuccess)
 }

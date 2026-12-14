@@ -131,7 +131,7 @@ func bootCheckStorage(note func(string)) error {
 		note(noun + " is writable")
 	case free < bootLowSpaceBytes:
 		note("only " + bootFormatBytes(free) + " free")
-		ShowToast(fmt.Sprintf("The %s is almost full (%s free) — downloads and saves may fail", noun, bootFormatBytes(free)), ToastKindWarning)
+		ShowToast(fmt.Sprintf("The %s is almost full (%s free) — free space in Files: saves fail and the device can freeze", noun, bootFormatBytes(free)), ToastKindWarning)
 	default:
 		note(bootFormatBytes(free) + " free")
 	}

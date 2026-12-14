@@ -224,11 +224,16 @@ func chatSelectionActions(index int) []chatProfileAction {
 	if tab == chatTabCommunity && !own {
 		actions = append(actions, chatProfileAction{label: "Profile", kind: "profile"})
 	}
-	// Liking is available on every message in every tab.
+	// Liking and disliking are available on every message in every tab.
 	if msg.Liked {
 		actions = append(actions, chatProfileAction{label: "Unlike", kind: "unlike"})
 	} else {
 		actions = append(actions, chatProfileAction{label: "Like", kind: "like"})
+	}
+	if msg.Disliked {
+		actions = append(actions, chatProfileAction{label: "Undo dislike", kind: "undislike"})
+	} else {
+		actions = append(actions, chatProfileAction{label: "Dislike", kind: "dislike"})
 	}
 	// The community channel is shared: only this device's own messages can be
 	// removed (from this device). The other tabs are this device's alone.
@@ -543,6 +548,18 @@ func activateChatSelectionAction(kind string, config *Config) {
 			PlayBackSound()
 			showToast("Like removed", ToastInfo())
 		}
+	case "dislike":
+		clearChatSelection()
+		if chatToggleDislike(tab, msg.ID) {
+			PlayActivateSound()
+			showToast("Disliked", ToastInfo())
+		}
+	case "undislike":
+		clearChatSelection()
+		if chatToggleDislike(tab, msg.ID) {
+			PlayBackSound()
+			showToast("Dislike removed", ToastInfo())
+		}
 	case "delete":
 		deleteChatMessage(msg.ID)
 	}
@@ -643,12 +660,67 @@ func chatToggleLike(args ...any) bool {
 			if m.Likes > 0 {
 				m.Likes--
 			}
-		} else {
-			m.Liked = true
-			m.Likes++
+			return
 		}
+		// One vote per message: liking takes the dislike back first.
+		if m.Disliked {
+			m.Disliked = false
+			if m.Dislikes > 0 {
+				m.Dislikes--
+			}
+		}
+		m.Liked = true
+		m.Likes++
 	})
 	return updated
+}
+
+// chatDislikeCount returns how many dislikes a message has.
+func chatDislikeCount(msg ChatMessage) int {
+	if msg.Dislikes < 0 {
+		return 0
+	}
+	return msg.Dislikes
+}
+
+// chatToggleDislike flips this device's dislike on a message, taking its like
+// back first. It accepts the same arguments as chatToggleLike.
+func chatToggleDislike(args ...any) bool {
+	tab, id, ok := chatLikeResolve(args...)
+	if !ok {
+		return false
+	}
+	return chatUpdateMessage(tab, id, func(m *ChatMessage) {
+		if m.Disliked {
+			m.Disliked = false
+			if m.Dislikes > 0 {
+				m.Dislikes--
+			}
+			return
+		}
+		if m.Liked {
+			m.Liked = false
+			if m.Likes > 0 {
+				m.Likes--
+			}
+		}
+		m.Disliked = true
+		m.Dislikes++
+	})
+}
+
+// chatReactionLine is the counts line under a message: "3 likes · 1 dislike".
+// "" when the message has neither, so the history keeps its tight spacing.
+func chatReactionLine(msg ChatMessage) string {
+	likes, dislikes := chatLikeCount(msg), chatDislikeCount(msg)
+	var parts []string
+	if likes > 0 {
+		parts = append(parts, pluralizeCount(likes, "like", "likes"))
+	}
+	if dislikes > 0 {
+		parts = append(parts, pluralizeCount(dislikes, "dislike", "dislikes"))
+	}
+	return strings.Join(parts, " · ")
 }
 
 // chatLikeMessage likes (toggles) a message. Flexible arguments, see
