@@ -279,6 +279,7 @@ func startMenuGroups(config *Config) []startMenuGroup {
 		{name: cloudGamingEntryName, icon: "C", glyph: cloudGamingGlyph, action: func(c *Config) { cloudGamingOpen(c) }},
 		{name: steamEntryName, icon: "S", glyph: "gamepad", action: func(*Config) { openSteamPanel() }},
 		{name: "RetroAchievements", icon: "R", action: func(*Config) { openRetroAchievementsPanel() }},
+		{name: "Closest to mastery", icon: "R", action: func(*Config) { raMasteryOpen() }},
 		{name: "Save Manager", icon: "S", action: func(*Config) { openSaveManagerPanel() }},
 	}...)
 	// Windows Apps: Wine on the handheld, the programs themselves on Windows.

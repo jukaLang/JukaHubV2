@@ -149,6 +149,10 @@ func handleControllerEvent(e *sdl.ControllerButtonEvent, config *Config) bool {
 	if powerTools.open {
 		return ctrlPowerTools(e, config)
 	}
+	// Closest to mastery panel is modal.
+	if raMasteryUI.open {
+		return raMasteryPad(e)
+	}
 	// RetroAchievements is modal; the on-screen keyboard gets the controller
 	// while a credential field is being typed.
 	if raPanel.open && !virtualKeyboardActive {

@@ -1711,6 +1711,9 @@ func main() {
 					if raPanel.open && !virtualKeyboardActive && handleRetroAchievementsKey(e, config) {
 						continue
 					}
+					if raMasteryUI.open && raMasteryKey(e, config) {
+						continue
+					}
 					// Game Profiles is modal and consumes all keys while open.
 					if gpPanel.open && handleGameProfileKey(e, config) {
 						continue
@@ -4733,6 +4736,10 @@ func main() {
 			// RetroAchievements overlay (recent unlocks + game progress).
 			if raPanel.open {
 				renderRetroAchievementsPanel(renderer, config)
+			}
+			// Closest to mastery panel.
+			if raMasteryUI.open {
+				raMasteryRender(renderer, config)
 			}
 
 			// Wallpaper picker overlay.
