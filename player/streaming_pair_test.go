@@ -3,8 +3,11 @@ package main
 // streaming_pair_test.go — YouTube's separate picture and sound.
 
 import (
+	"context"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestStreamURLsFromOutput reads what `yt-dlp -g` prints: one URL for a file
@@ -60,5 +63,24 @@ func TestStreamAudioForFollowsThePair(t *testing.T) {
 	forgetStreamAudio(page, picture)
 	if got := streamAudioFor(picture); got != "" {
 		t.Fatalf("the sound survived the forget: %q", got)
+	}
+}
+
+// TestStreamReadyAt holds a printed URL back until yt-dlp says it may be read.
+func TestStreamReadyAt(t *testing.T) {
+	url := "https://rr1.googlevideo.com/videoplayback?v=ready"
+	rememberStreamReadyAt(url, "available_at=NA\n")
+	if wait := streamReadyWait(url); wait != 0 {
+		t.Fatalf("no time given, wait = %v", wait)
+	}
+	at := time.Now().Add(8 * time.Second).Unix()
+	rememberStreamReadyAt(url, fmt.Sprintf("%s\navailable_at=[%d, %d]\n", url, at-5, at))
+	if wait := streamReadyWait(url); wait < 7*time.Second || wait > 10*time.Second {
+		t.Fatalf("wait = %v, want about 9s", wait)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if waitStreamReady(ctx, url) {
+		t.Fatal("a cancelled wait reported ready")
 	}
 }

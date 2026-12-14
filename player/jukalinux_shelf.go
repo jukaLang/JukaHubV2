@@ -505,7 +505,9 @@ func jlxOpenDesktopMenu(x, y int32) {
 		{label: "Home", icon: "files", act: func(c *Config) { jlxOpenFiles(c, jlxUserHome(jlx.paths, jlxCurrentID())) }},
 		{label: "Documents", icon: "files", act: func(c *Config) { jlxOpenFiles(c, filepath.Join(jlxUserHome(jlx.paths, jlxCurrentID()), "Documents")) }},
 		{label: "Downloads", icon: "files", act: func(c *Config) { jlxOpenFiles(c, filepath.Join(jlxUserHome(jlx.paths, jlxCurrentID()), "Downloads")) }},
-		{label: "Trash", icon: "files", act: func(c *Config) { jlxOpenFiles(c, filepath.Join(jlxUserHome(jlx.paths, jlxCurrentID()), ".local", "share", "Trash", "files")) }},
+		{label: "Trash", icon: "files", act: func(c *Config) {
+			jlxOpenFiles(c, filepath.Join(jlxUserHome(jlx.paths, jlxCurrentID()), ".local", "share", "Trash", "files"))
+		}},
 		{label: "Empty Trash", icon: "cleanup", act: func(c *Config) { jlxEmptyTrash() }},
 		{label: "Quick play (15 min)", icon: "continue", act: func(c *Config) { jlxQuickPlay() }},
 		{label: "Next theme", icon: "palette", act: func(c *Config) {
@@ -1161,6 +1163,6 @@ func jlxQuickPlay() {
 	for i := 0; i < n; i++ {
 		names = append(names, recents[i].Title)
 	}
-	ShowToast("Try: " + strings.Join(names, ", "), ToastKindInfo)
+	ShowToast("Try: "+strings.Join(names, ", "), ToastKindInfo)
 	PlayActivateSound()
 }

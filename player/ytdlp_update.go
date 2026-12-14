@@ -537,7 +537,17 @@ func ytdlpBootCheck() {
 	// format list stays out of reach, so videos fall through to a download.
 	if target, managed := ytdlpManagedPath(appConfig); managed && target != "" {
 		if ytDlpJSRuntimePath(target) == "" {
-			_ = ytdlpJSRuntimeEnsure(context.Background(), filepath.Dir(target))
+			// Off the caller's thread: the startup queue runs on the main
+			// thread, and a download there freezes the screen. TryEnsure
+			// leaves an install already in flight alone.
+			go func(dir string) {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+				defer cancel()
+				if err := ytdlpJSRuntimeTryEnsure(ctx, dir); err != nil &&
+					!errors.Is(err, errToolsOffline) && !errors.Is(err, errYtDlpJSRuntimeBusy) {
+					logWarn("tools", "QuickJS-NG for yt-dlp was not installed: %v", err)
+				}
+			}(filepath.Dir(target))
 		}
 	}
 	requestYtDlpUpdate(appConfig, ytdlpTriggerRoutine, nil)

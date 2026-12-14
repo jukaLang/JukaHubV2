@@ -29,7 +29,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -330,7 +332,7 @@ func streamAttempts(maxHeight int, jsRuntime bool) []streamAttempt {
 	// each (videoplayer.go), so this is the first and best attempt.
 	pair := streamAttempt{
 		name: "separate picture and sound",
-		args: []string{"-f", ytdlJoinedFormat(maxHeight, "")},
+		args: []string{"-f", streamPairSelector(maxHeight)},
 	}
 	// android alone. It used to share this call with android_vr, but since
 	// 2026-08-17 the CDN refuses every android_vr format (yt-dlp issue 17456)
@@ -375,6 +377,86 @@ func streamAttempts(maxHeight int, jsRuntime bool) []streamAttempt {
 		return []streamAttempt{pair, defaults, android, legacy}
 	}
 	return []streamAttempt{pair, android, defaults, legacy}
+}
+
+// streamPairSelector picks what the player reads directly. H.264 over HLS
+// comes first: HLS is fetched in small segments, while a plain https format is
+// one open-ended request, which YouTube slows to a crawl past a few megabytes
+// (yt-dlp's own downloader asks for 10 MiB chunks for that reason). The rest is
+// the download's list, so AV1 is never picked (ytdlJoinedFormat).
+func streamPairSelector(maxHeight int) string {
+	video := fmt.Sprintf("bv[height<=%d][vcodec^=avc1][protocol^=m3u8]", maxHeight)
+	return strings.Join([]string{
+		video + "+ba[protocol^=m3u8]",
+		video + "+ba[ext=m4a]",
+		fmt.Sprintf("b[height<=%d][vcodec^=avc1][protocol^=m3u8]", maxHeight),
+		ytdlJoinedFormat(maxHeight, ""),
+	}, "/")
+}
+
+// yt-dlp reports when a format may first be fetched ("available_at": YouTube
+// counts the pre-roll ad it would have shown). Its downloader sleeps until
+// then; a URL only printed is handed over at once, and the CDN answers 403.
+var (
+	streamReadyMu sync.Mutex
+	streamReady   = map[string]time.Time{}
+)
+
+// streamMaxReadyWait bounds that wait, so a wrong value cannot hang a play.
+const streamMaxReadyWait = 30 * time.Second
+
+var streamEpochPattern = regexp.MustCompile(`\d{9,}`)
+
+// rememberStreamReadyAt reads the "available_at=" line of an extraction.
+func rememberStreamReadyAt(videoURL, stdout string) {
+	var latest int64
+	for _, line := range strings.Split(stdout, "\n") {
+		value, ok := strings.CutPrefix(strings.TrimSpace(line), "available_at=")
+		if !ok {
+			continue
+		}
+		for _, match := range streamEpochPattern.FindAllString(value, -1) {
+			if at, err := strconv.ParseInt(match, 10, 64); err == nil && at > latest {
+				latest = at
+			}
+		}
+	}
+	streamReadyMu.Lock()
+	defer streamReadyMu.Unlock()
+	now := time.Now()
+	for key, at := range streamReady {
+		if now.After(at) {
+			delete(streamReady, key)
+		}
+	}
+	// The value is in whole seconds: one more covers the rounding.
+	if at := time.Unix(latest+1, 0); latest > 0 && at.After(now) {
+		streamReady[videoURL] = at
+	}
+}
+
+// streamReadyWait is how long videoURL must still be left alone.
+func streamReadyWait(videoURL string) time.Duration {
+	streamReadyMu.Lock()
+	defer streamReadyMu.Unlock()
+	return max(0, min(time.Until(streamReady[videoURL]), streamMaxReadyWait))
+}
+
+// waitStreamReady sleeps until videoURL may be fetched; false means ctx ended.
+func waitStreamReady(ctx context.Context, videoURL string) bool {
+	wait := streamReadyWait(videoURL)
+	if wait <= 0 {
+		return true
+	}
+	logDebug("stream", "waiting %s before opening %s, as YouTube asks", wait.Round(time.Second), sanitizeLogURL(videoURL))
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // siteStreamFormatSelector is the yt-dlp selector for a typed site. It ranks
@@ -658,6 +740,7 @@ func ytDlpGetURL(ctx context.Context, ytDlpPath string, args []string) (string, 
 		return "", err
 	}
 	rememberStreamAudio("", video, audio)
+	rememberStreamReadyAt(video, stdout.String())
 	return video, nil
 }
 
@@ -726,7 +809,8 @@ func resolveDirectStreamWithRunner(ctx context.Context, config *Config, ytDlpPat
 // says the video is unplayable, or when the caller's context expires.
 func resolveWithRunner(ctx context.Context, source string, maxHeight int, extraArgs []string, jsRuntime bool, run ytDlpURLRunner) (string, error) {
 	base := []string{
-		"-g",
+		"--print", "urls",
+		"--print", "available_at=%(requested_formats.:.available_at)s %(available_at)s",
 		"--no-warnings",
 		"--no-playlist",
 		"--no-check-certificate",
@@ -837,6 +921,10 @@ func probePlayableStream(ctx context.Context, ffprobePath, url string) bool {
 	// second ffprobe is a second of waiting before the first frame.
 	if streamRecentlyReachable(url) {
 		return true
+	}
+	// Play and preload both come through here before anything opens the URL.
+	if !waitStreamReady(ctx, url) {
+		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()

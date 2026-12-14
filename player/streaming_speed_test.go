@@ -90,8 +90,8 @@ func TestResolveWithRunnerKeepsYouTubeClients(t *testing.T) {
 	if err == nil {
 		t.Fatal("all YouTube attempts succeeded unexpectedly")
 	}
-	if calls != 3 {
-		t.Fatalf("YouTube ran %d calls, want 3", calls)
+	if calls != 4 {
+		t.Fatalf("YouTube ran %d calls, want 4", calls)
 	}
 }
 
