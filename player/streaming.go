@@ -44,11 +44,11 @@ const streamResolutionTTL = 20 * time.Minute
 // streamAttemptTimeout bounds a single extraction attempt. The helper is a
 // frozen Python build, so even a successful run takes several seconds on the
 // handheld; one hung attempt must not eat the whole playback budget.
-const streamAttemptTimeout = 15 * time.Second
+const streamAttemptTimeout = 20 * time.Second
 
 // streamResolveBudget is the total time spent resolving a source before the
 // caller falls back to downloading.
-const streamResolveBudget = 40 * time.Second
+const streamResolveBudget = 60 * time.Second
 
 // streamFailureTTL is how long a failed prefetch is remembered. Only prefetch
 // honours it: pressing Play always tries again, but scrolling a grid of

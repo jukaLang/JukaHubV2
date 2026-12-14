@@ -203,6 +203,21 @@ func jlxOpenTerminal(config *Config, dir string) {
 	w.term.print(jlxName() + " terminal. Type a command and press Enter; help lists what it knows itself.")
 }
 
+// jlxOpenPackages opens a terminal ready to install and run Ubuntu packages
+// through apt, which the handheld's Linux packages put on PATH.
+func jlxOpenPackages(config *Config) {
+	w := jlxWinOpen(jlxWinTerm, "packages", "Packages", "packages", 720, 430, 380, 220)
+	if w == nil {
+		return
+	}
+	w.term = jlxNewTerm("")
+	w.term.print("Ubuntu packages (apt). Examples:")
+	w.term.print("  apt search <name>")
+	w.term.print("  apt install <package>")
+	w.term.print("  apt remove <package>")
+	w.term.print("  apt list --installed")
+}
+
 // jlxOpenTerminalFor runs an installed console app in a terminal window of
 // its own, marked on the shelf as that app.
 func jlxOpenTerminalFor(config *Config, app jlxApp) {

@@ -124,6 +124,7 @@ var uiLanguages = []uiLanguage{
 	{"ja", "日本語", "Japanese"},
 	{"ko", "한국어", "Korean"},
 	{"zh-CN", "简体中文", "Chinese (Simplified)"},
+	{"ar", "العربية", "Arabic"},
 }
 
 // uiCatalogFile is the decoded shape of one i18n/<code>.json. A strings value

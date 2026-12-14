@@ -806,6 +806,7 @@ var iconAliasPairs = [...][2]string{
 	{"launch", "startup"},
 	{"rocket", "startup"},
 	{"monitor", "hardware"},
+	{"evergreen", "hardware"},
 	{"system", "hardware"},
 	{"sysinfo", "hardware"},
 	{"storage", "disk"},

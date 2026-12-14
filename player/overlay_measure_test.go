@@ -55,7 +55,7 @@ func overlayMeasureFonts(t *testing.T) (name, badge *ttf.Font) {
 
 // overlayCatalogueLanguages are the shipped catalogues (i18n/<code>.json):
 // every one of them draws in place of English when it is picked.
-var overlayCatalogueLanguages = []string{"de", "es", "fr", "it", "ja", "ko", "pt-BR", "ru", "uk", "zh-CN"}
+var overlayCatalogueLanguages = []string{"ar", "de", "es", "fr", "it", "ja", "ko", "pt-BR", "ru", "uk", "zh-CN"}
 
 // overlayCatalogueStrings is every shipped catalogue, parsed once: the table
 // asks for hundreds of strings, and re-reading ten JSON files per string made

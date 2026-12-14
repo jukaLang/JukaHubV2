@@ -567,6 +567,7 @@ var uiFontLanguageSamples = map[string]string{
 	"ja":    "あいうえおかきくけこアイウエオ設定言語日本語",
 	"ko":    "가나다라마바사아자차카타파하설정언어한국어",
 	"zh-CN": "设置语言简体中文游戏音乐网络",
+	"ar":    "العربية لغة إعدادات",
 }
 
 // uiFontLanguageGap is the first letter the interface language needs that the

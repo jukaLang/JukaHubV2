@@ -166,7 +166,20 @@ func systemAppDirs() []string {
 	if st, err := os.Stat(sdApps); err == nil && st.IsDir() {
 		return []string{sdApps}
 	}
-	return nil
+	// Linux desktop entry folders (freedesktop).
+	var dirs []string
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if d := filepath.Join(home, ".local", "share", "applications"); isDir(d) {
+			dirs = append(dirs, d)
+		}
+	}
+	if isDir("/usr/share/applications") {
+		dirs = append(dirs, "/usr/share/applications")
+	}
+	if isDir("/usr/local/share/applications") {
+		dirs = append(dirs, "/usr/local/share/applications")
+	}
+	return dirs
 }
 
 // scanInstalledApps rebuilds the Apps list and publishes it for the renderer.
@@ -300,14 +313,90 @@ func sidecarIcon(programPath string) string {
 	return ""
 }
 
+// isDir reports whether path is an existing directory.
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
 // isLauncherFile reports whether a file is something we can offer to launch.
 func isLauncherFile(name string) bool {
 	ext := strings.ToLower(filepath.Ext(name))
 	switch ext {
-	case ".exe", ".lnk", ".bat", ".cmd", ".url", ".sh":
+	case ".exe", ".lnk", ".bat", ".cmd", ".url", ".sh", ".desktop":
 		return true
 	}
 	return false
+}
+
+// parseDesktopEntry reads a freedesktop .desktop file and returns its display
+// name and Exec command (field codes stripped). It returns false when the file
+// is not a launchable application entry (missing Exec, or Hidden/NoDisplay).
+func parseDesktopEntry(path string) (string, string, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", false
+	}
+	name, execCmd := "", ""
+	hidden, noDisplay := false, false
+	inEntry := false
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "[") {
+			inEntry = line == "[Desktop Entry]"
+			continue
+		}
+		if !inEntry {
+			continue
+		}
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		val = strings.TrimSpace(val)
+		switch key {
+		case "Name":
+			if name == "" {
+				name = val
+			}
+		case "Exec":
+			if execCmd == "" {
+				execCmd = val
+			}
+		case "Hidden":
+			hidden = strings.EqualFold(val, "true")
+		case "NoDisplay":
+			noDisplay = strings.EqualFold(val, "true")
+		case "Type":
+			if !strings.EqualFold(val, "Application") {
+				return "", "", false
+			}
+		}
+	}
+	if hidden || noDisplay || execCmd == "" {
+		return "", "", false
+	}
+	// Strip freedesktop field codes (%f, %F, %u, %U, %i, %c, %k, %%).
+	fields := strings.Fields(execCmd)
+	clean := make([]string, 0, len(fields))
+	for _, f := range fields {
+		if strings.HasPrefix(f, "%") {
+			continue
+		}
+		clean = append(clean, f)
+	}
+	execCmd = strings.Join(clean, " ")
+	if execCmd == "" {
+		return "", "", false
+	}
+	if name == "" {
+		name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	}
+	return name, execCmd, true
 }
 
 // skipAppName filters Start Menu noise such as uninstaller shortcuts.
@@ -455,8 +544,16 @@ func scanSystemApps(dir string) []FileEntry {
 		if !isLauncherFile(name) || skipAppName(name) {
 			return nil
 		}
+		entryName := appDisplayName(name)
+		if strings.EqualFold(filepath.Ext(name), ".desktop") {
+			parsedName, _, ok := parseDesktopEntry(path)
+			if !ok {
+				return nil
+			}
+			entryName = parsedName
+		}
 		entries = append(entries, FileEntry{
-			Name:  appDisplayName(name),
+			Name:  entryName,
 			Path:  path,
 			IsDir: false,
 			Icon:  sidecarIcon(path),
@@ -620,6 +717,17 @@ func isLaunchableAppPath(path string) bool {
 			return true
 		}
 	}
+	// freedesktop .desktop entries live in standard application folders.
+	for _, root := range []string{"/usr/share/applications", "/usr/local/share/applications"} {
+		if isPathWithin(path, root) {
+			return true
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if isPathWithin(path, filepath.Join(home, ".local", "share", "applications")) {
+			return true
+		}
+	}
 	return false
 }
 
@@ -652,7 +760,7 @@ func launchInstalledApp(path string) bool {
 	}
 	ext := strings.ToLower(filepath.Ext(clean))
 	switch ext {
-	case ".exe", ".bat", ".cmd", ".lnk", ".url", ".sh":
+	case ".exe", ".bat", ".cmd", ".lnk", ".url", ".sh", ".desktop":
 	default:
 		logWarn("apps", "refusing to launch unsupported file type %q", ext)
 		showToast("Unsupported app type "+ext, ToastError())
@@ -686,6 +794,15 @@ func launchInstalledApp(path string) bool {
 	case ext == ".sh":
 		// sh reads the script file; the absolute path is an operand, not code.
 		cmd = hiddenCommand("sh", "--", clean)
+	case ext == ".desktop":
+		// Run the Exec command from the .desktop entry, with field codes
+		// already stripped by parseDesktopEntry.
+		_, execCmd, ok := parseDesktopEntry(clean)
+		if !ok {
+			showToast("Could not launch "+filepath.Base(clean), ToastError())
+			return false
+		}
+		cmd = hiddenCommand("sh", "-c", execCmd)
 	default:
 		cmd = hiddenCommand(clean)
 	}

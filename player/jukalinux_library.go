@@ -129,6 +129,35 @@ func jlxExternalApps(config *Config) []jlxApp {
 			})
 		}
 	}
+	// Ubuntu programs installed through Linux packages (apt) live as wrappers in
+	// <data>/linux/bin. Expose them as console apps so they run in a terminal
+	// window on the desktop, with their output visible.
+	if linuxPkgSupported() {
+		if lay, err := linuxPkgDirs(); err == nil && dirExists(lay.bin) {
+			if items, err := os.ReadDir(lay.bin); err == nil {
+				for _, it := range items {
+					if it.IsDir() {
+						continue
+					}
+					name := it.Name()
+					if strings.HasPrefix(name, ".") {
+						continue
+					}
+					key := strings.ToLower(name)
+					if knownNames[key] || seen[key] {
+						continue
+					}
+					path := filepath.Join(lay.bin, name)
+					seen[key] = true
+					out = append(out, jlxApp{
+						Name: name, Exec: path, Path: path, External: false,
+						Console: true, Icon: jlxGlyphForName(name),
+						Description: uiT("An Ubuntu program (Linux packages)"),
+					})
+				}
+			}
+		}
+	}
 	sort.Slice(out, func(i, j int) bool {
 		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
 	})

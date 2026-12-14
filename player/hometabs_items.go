@@ -331,6 +331,10 @@ func homeTabsMainItems(c *Config) []homeTabItem {
 		Folder: true, FolderView: "store", Children: homeTabsStoreItems,
 	})
 	add(homeTabsCard(c, HomeFocusTools, "", ""))
+	// JukaLinux and its Evergreen skin, reachable from the Main tab too, not
+	// only from Start → Tools.
+	add(m.app(homeTileActionPrefix+"JukaLinux", "JukaLinux", "Linux desktop", "hardware"))
+	add(m.app(homeTileActionPrefix+"Evergreen", "Evergreen", "Green Linux desktop", "evergreen"))
 	add(homeTabsCard(c, HomeFocusFiles, "", ""))
 	add(m.app(homeTileActionPrefix+"Bluetooth", "", "Headphones and controllers", "bluetooth"))
 	add(m.app(homeTileActionPrefix+"Wi-Fi Networks", "Wi-Fi", "Networks and hotspots", "wifi"))

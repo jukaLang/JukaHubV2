@@ -8,6 +8,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -645,6 +646,68 @@ func jlxElapsed(since time.Time) string {
 	return d.String()
 }
 
+// jlxSystemProcesses lists every running process on the device (Linux: /proc),
+// so the Tasks window shows all of them, not only the ones JukaLinux started.
+func jlxSystemProcesses() []jlxTaskRow {
+	var rows []jlxTaskRow
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return rows
+	}
+	self := os.Getpid()
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		// Read the process name.
+		data, err := os.ReadFile(filepath.Join("/proc", e.Name(), "stat"))
+		if err != nil {
+			continue
+		}
+		// stat format: pid (comm) state ...  comm may contain spaces/parens.
+		stat := string(data)
+		open := strings.Index(stat, "(")
+		close := strings.LastIndex(stat, ")")
+		if open < 0 || close < open {
+			continue
+		}
+		name := stat[open+1 : close]
+		if name == "" {
+			continue
+		}
+		// Skip kernel threads (names in brackets) to keep the list useful.
+		if strings.HasPrefix(name, "[") && strings.HasSuffix(name, "]") {
+			continue
+		}
+		label := name
+		if pid == self {
+			label = name + " (JukaLinux)"
+		}
+		pidStr := strconv.Itoa(pid)
+		rows = append(rows, jlxTaskRow{
+			label:  label,
+			detail: "PID " + pidStr,
+			icon:   "cpu",
+			button: "End",
+			act: func(*Config) {
+				if p, err := os.FindProcess(pid); err == nil {
+					_ = p.Kill()
+				}
+			},
+		})
+	}
+	// Sort by PID for a stable order.
+	sort.Slice(rows, func(i, j int) bool {
+		// detail is "PID n"; compare by parsed pid is cleaner, but sort by label then detail.
+		return rows[i].detail < rows[j].detail
+	})
+	return rows
+}
+
 func jlxTaskRows() []jlxTaskRow {
 	var rows []jlxTaskRow
 	for i := len(jlx.wins) - 1; i >= 0; i-- {
@@ -675,6 +738,9 @@ func jlxTaskRows() []jlxTaskRow {
 			act: func(*Config) { jlxProcStop(p) },
 		})
 	}
+	// Include every running process on the device, not only the ones this
+	// desktop started.
+	rows = append(rows, jlxSystemProcesses()...)
 	return rows
 }
 

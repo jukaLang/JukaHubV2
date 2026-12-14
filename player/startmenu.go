@@ -318,7 +318,7 @@ func startMenuGroups(config *Config) []startMenuGroup {
 		{name: "JukaLinux", icon: "J", glyph: "hardware", action: func(c *Config) { jlxOpenMode(c, jlxModeJukaLinux, false) }},
 		// The same desktop in its green Evergreen skin, with @evergreen.com
 		// accounts and green icons (jukalinux_modes.go).
-		{name: "Evergreen", icon: "E", glyph: "hardware", action: func(c *Config) { jlxOpenMode(c, jlxModeEvergreen, false) }},
+		{name: "Evergreen", icon: "E", glyph: "evergreen", action: func(c *Config) { jlxOpenMode(c, jlxModeEvergreen, false) }},
 		{name: "Network tools", icon: "N", action: func(c *Config) { netToolsOpen(c) }},
 		{name: "Downloads", icon: "D", action: func(*Config) { openDownloadsPanel() }},
 		// Mail, with its unread count, and the page that sets up mail and

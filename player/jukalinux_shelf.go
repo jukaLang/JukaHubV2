@@ -67,6 +67,7 @@ func jlxBuiltinApps(config *Config) []jlxApp {
 		{Name: "Tasks", Icon: "cpu", Internal: "tasks", Builtin: true, Description: "What is open and running"},
 		{Name: "Store", Icon: "store", Internal: "store", Builtin: true, Description: "Install local apps"},
 		{Name: "App Installer", Icon: "apps", Internal: "installer", Builtin: true, Description: "Install common software"},
+		{Name: "Packages", Icon: "packages", Internal: "packages", Builtin: true, Description: "Install Ubuntu packages (apt)"},
 		{Name: "Search", Icon: "search", Internal: "search", Builtin: true, Description: "Find every app on the device"},
 		{Name: "Settings", Icon: "settings", Internal: "settings", Builtin: true, Description: "Desktop settings"},
 	}
@@ -347,6 +348,8 @@ func jlxLaunchApp(config *Config, app jlxApp) {
 		jlxOpenStore(config)
 	case "installer":
 		jlxOpenInstaller(config)
+	case "packages":
+		jlxOpenPackages(config)
 	case "search":
 		jlxOpenSearch(config, "")
 	case "settings":

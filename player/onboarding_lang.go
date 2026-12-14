@@ -55,6 +55,7 @@ var onbLangTitles = map[string]string{
 	"ja":    "言語を選んでください",
 	"ko":    "언어를 선택하세요",
 	"zh-CN": "选择你的语言",
+	"ar":    "اختر لغتك",
 }
 
 // onbLangWord is the one-line "Language" in every offered language, under the
@@ -63,7 +64,7 @@ func onbLangWord() string {
 	words := map[string]string{
 		"en": "Language", "es": "Idioma", "pt-BR": "Idioma", "fr": "Langue",
 		"de": "Sprache", "it": "Lingua", "ru": "Язык", "uk": "Мова",
-		"ja": "言語", "ko": "언어", "zh-CN": "语言",
+		"ja": "言語", "ko": "언어", "zh-CN": "语言", "ar": "اللغة",
 	}
 	seen := map[string]bool{}
 	parts := make([]string, 0, len(uiLanguages))
