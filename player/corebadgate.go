@@ -16,14 +16,14 @@ package main
 // ARMSX2 and the game starts in it once it is in. Every other console gets the
 // card's message: put a build for this device in its place.
 //
-// Only a launcher that is itself a core file is looked at here (the core
-// started directly), and only the first bytes: this runs on the main thread
-// before a game starts, so it must stay a four-byte read.
+// Only a launcher that is itself a core file is looked at here, and only the
+// first bytes: this runs on the main thread before a game starts.
 
 import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -31,53 +31,56 @@ func init() {
 	gameLaunchRegisterGate(coreFileLaunchGate)
 }
 
-// coreFileIsNotProgramQuick reports whether launcher is a core file whose first
-// bytes are not a program this device can run (a Windows DLL saved as .so, an
-// empty copy, a script). The answer is positive evidence, not a guess: the load
-// check (elfNotProgramProblem) only refuses a file that is not an ELF at all.
-func coreFileIsNotProgramQuick(launcher string) bool {
-	launcher = strings.TrimSpace(launcher)
-	if launcher == "" {
-		return false
+// coreHeadsMustBeELF is true where a core file has to be a Linux program: the
+// handheld. A PC's cores are Windows libraries that start with "MZ", so a PC
+// never holds a launch. Tests set it to check both sides on one machine.
+var coreHeadsMustBeELF = runtime.GOOS == "linux"
+
+// coreFileNotProgramProblem is elfNotProgramProblem's words for a launcher that
+// is itself a core file, or "" when the file can be a program here. The answer
+// is positive evidence, not a guess, and comes from the first bytes only.
+func coreFileNotProgramProblem(launcher string) string {
+	if !coreHeadsMustBeELF {
+		return ""
 	}
+	launcher = strings.TrimSpace(launcher)
 	switch strings.ToLower(filepath.Ext(launcher)) {
 	case ".so", ".dll":
 	default:
-		return false
+		return ""
 	}
-	core, _ := parseCoreFile(filepath.Base(launcher))
-	if normalizeCoreName(core) == "" {
-		return false
+	if core, _ := parseCoreFile(filepath.Base(launcher)); normalizeCoreName(core) == "" {
+		return ""
 	}
 	f, err := os.Open(launcher)
 	if err != nil {
-		return false
+		return ""
 	}
 	defer f.Close()
-	return elfNotProgramProblem(f) != ""
+	return elfNotProgramProblem(f)
 }
 
 // coreFileLaunchGate holds a launch whose emulator is that kind of core file.
 // Main thread, before the game starts.
 func coreFileLaunchGate(game libraryGame, launcher string) (bool, error) {
-	if !coreFileIsNotProgramQuick(launcher) {
+	problem := coreFileNotProgramProblem(launcher)
+	if problem == "" {
 		return false, nil
 	}
 	core, _ := parseCoreFile(filepath.Base(launcher))
 	label := coreConfigDisplayName(normalizeCoreName(core))
-	if ps2IsSystem(game.System) && ps2PlaysHere() && ps2FetchSupported() {
-		// JukaHub plays PS2 games in ARMSX2 (ps2.go): set it up and start the
-		// game in it, as a PS2 game with no emulator is started.
-		started := ps2LauncherForGame(game, func(next string) {
-			if err := launchLibraryGame(game, next); err != nil {
-				gameLaunchErrorToast(game.Title, err)
-			}
-		})
-		if started {
-			logInfo("library", "%s: the %s core cannot run here (its file is not a program this device can run); PlayStation 2 games start in ARMSX2 instead",
-				game.Label(), label)
-			return true, nil
+	if ps2IsSystem(game.System) && ps2LauncherForGame(game, func(next string) {
+		// JukaHub plays PS2 games in ARMSX2 (ps2.go): start the game in it
+		// once the setup has the core in, as a PS2 game with no emulator is
+		// started. The pcsx2 file is not touched.
+		if err := launchLibraryGame(game, next); err != nil {
+			gameLaunchErrorToast(game.Title, err)
 		}
+	}) {
+		logInfo("library", "%s: the %s core %s; PlayStation 2 games start in ARMSX2 instead",
+			game.Label(), label, problem)
+		return true, nil
 	}
-	return false, fmt.Errorf("the %s core cannot run on this device: its file is not a program this device can run (it is a Windows program or library). Install a build for this device on the Emulators page, then start the game again", label)
+	return false, fmt.Errorf("the %s core cannot run on this device: %s. Install a build for this device on the Emulators page, then start the game again",
+		label, problem)
 }

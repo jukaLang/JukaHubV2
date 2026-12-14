@@ -11,9 +11,18 @@ import (
 	"testing"
 )
 
+// handheldCoreRule makes the handheld's rule hold on the machine running the
+// test: a core file has to be a Linux program there.
+func handheldCoreRule(t *testing.T) {
+	old := coreHeadsMustBeELF
+	coreHeadsMustBeELF = true
+	t.Cleanup(func() { coreHeadsMustBeELF = old })
+}
+
 // The gate JH-YP38MS needed: a game whose emulator is that file does not start
 // it, and the card says why.
 func TestCoreFileLaunchGateHoldsAWindowsCore(t *testing.T) {
+	handheldCoreRule(t)
 	p := filepath.Join(t.TempDir(), "pcsx2_libretro.so")
 	if err := os.WriteFile(p, append([]byte("MZ"), make([]byte, 64)...), 0o644); err != nil {
 		t.Fatal(err)
@@ -29,7 +38,8 @@ func TestCoreFileLaunchGateHoldsAWindowsCore(t *testing.T) {
 	}
 }
 
-func TestCoreFileIsNotProgramQuick(t *testing.T) {
+func TestCoreFileNotProgramProblem(t *testing.T) {
+	handheldCoreRule(t)
 	dir := t.TempDir()
 	write := func(name string, head []byte) string {
 		p := filepath.Join(dir, name)
@@ -56,8 +66,13 @@ func TestCoreFileIsNotProgramQuick(t *testing.T) {
 		{script, false},
 		{filepath.Join(dir, "missing_libretro.so"), false},
 	} {
-		if got := coreFileIsNotProgramQuick(tc.path); got != tc.want {
-			t.Errorf("coreFileIsNotProgramQuick(%q) = %v, want %v", tc.path, got, tc.want)
+		if got := coreFileNotProgramProblem(tc.path) != ""; got != tc.want {
+			t.Errorf("coreFileNotProgramProblem(%q) = %v, want %v", tc.path, got, tc.want)
 		}
+	}
+	// A PC's cores are Windows libraries: nothing is refused there.
+	coreHeadsMustBeELF = false
+	if got := coreFileNotProgramProblem(windows); got != "" {
+		t.Errorf("a PC held a launch: %q", got)
 	}
 }

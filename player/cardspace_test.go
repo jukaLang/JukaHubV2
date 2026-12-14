@@ -50,13 +50,13 @@ func TestCardSpaceNoticeNamesSpaceAndTheWayOut(t *testing.T) {
 func TestCardSpaceStopsAndResumesTheBackgroundWriters(t *testing.T) {
 	cardSpaceWritersStopped.Store(false)
 	t.Cleanup(func() { cardSpaceWritersStopped.Store(false) })
-	if cardSpaceWritersSwitch(true, false) != true || !cardWritersStopped() {
+	if !cardSpaceWritersSwitch(true, false) || !cardWritersStopped() {
 		t.Fatal("a low card did not stop the background writers")
 	}
-	if cardSpaceWritersSwitch(false, false) != true || !cardWritersStopped() {
-		t.Fatal("a repeated warning resumed the writers")
+	if cardSpaceWritersSwitch(false, false) || !cardWritersStopped() {
+		t.Fatal("a repeated warning changed the writers")
 	}
-	if cardSpaceWritersSwitch(false, true) != false || cardWritersStopped() {
+	if !cardSpaceWritersSwitch(false, true) || cardWritersStopped() {
 		t.Fatal("room on the card did not resume the background writers")
 	}
 }

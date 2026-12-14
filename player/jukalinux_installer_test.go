@@ -493,3 +493,134 @@ func TestJukaLinuxFlatpakFileInstallFailureWithFakeExecutable(t *testing.T) {
 		t.Fatalf("failed flatpak install was reported as ready: %q", jlx.notice)
 	}
 }
+
+// jlxTestFakeFlatpakWithApp is like jlxTestFakeFlatpak, but the fake also
+// reports one newly installed application after a successful bundle install.
+func jlxTestFakeFlatpakWithApp(t *testing.T, mode, appID, appName string) {
+	t.Helper()
+	bin := t.TempDir()
+	state := filepath.Join(t.TempDir(), "flatpak-state")
+	shell := `#!/bin/sh
+case "$*" in
+  *list*)
+    if [ -f "` + state + `" ]; then
+      printf '%s\n' "` + appID + `"
+    fi
+    exit 0
+    ;;
+  *info*)
+    printf 'Name: %s\n' "` + appName + `"
+    exit 0
+    ;;
+esac
+echo "flatpak stdout progress"
+echo "flatpak stderr progress" >&2
+if [ "$FAKE_FLATPAK_MODE" = "fail" ]; then
+  echo "flatpak error: bundle rejected" >&2
+  exit 1
+fi
+: > "` + state + `"
+exit 0
+`
+	batch := `@echo off
+echo %* | findstr /I /C:"list" >/dev/null
+if not errorlevel 1 (
+  if exist "` + state + `" echo ` + appID + `
+  exit /b 0
+)
+echo %* | findstr /I /C:"info" >/dev/null
+if not errorlevel 1 (
+  echo Name: ` + appName + `
+  exit /b 0
+)
+echo flatpak stdout progress
+echo flatpak stderr progress 1>&2
+if "%FAKE_FLATPAK_MODE%"=="fail" (
+  echo flatpak error: bundle rejected 1>&2
+  exit /b 1
+)
+type nul > "` + state + `"
+exit /b 0
+`
+	if err := os.WriteFile(filepath.Join(bin, "flatpak"), []byte(shell), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "flatpak.cmd"), []byte(batch), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAKE_FLATPAK_MODE", mode)
+	t.Setenv("FAKE_FLATPAK_STATE", state)
+	t.Setenv("FAKE_FLATPAK_APP", appID)
+	t.Setenv("FAKE_FLATPAK_NAME", appName)
+}
+
+func TestJukaLinuxFlatpakFileRegistersInstalledApp(t *testing.T) {
+	tmp := t.TempDir()
+	path := filepath.Join(tmp, "demo.flatpak")
+	if err := os.WriteFile(path, []byte("bundle"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	p := jlxPathsFor(tmp)
+	jlx = jlxUI{}
+	jlx.paths = p
+	jlx.paths.Home = p.Home
+	jlx.notice = ""
+
+	jlxTestFakeFlatpakWithApp(t, "success", "org.example.Demo", "Demo App")
+	origLookPath := jlxLookPath
+	origCommand := jlxCommand
+	origExec := jlxExecCommand
+	jlxLookPath = exec.LookPath
+	defer func() {
+		jlxLookPath = origLookPath
+		jlxCommand = origCommand
+		jlxExecCommand = origExec
+	}()
+
+	jlx.notice = ""
+	var notices []string
+	origHook := jlxNoticeHook
+	jlxNoticeHook = func(text string, bad bool) { notices = append(notices, text) }
+	defer func() { jlxNoticeHook = origHook }()
+
+	jlxInstallFlatpakFile(path)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && !strings.Contains(jlx.notice, "demo.flatpak is ready.") {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !strings.Contains(jlx.notice, "demo.flatpak is ready.") {
+		t.Fatalf("flatpak install did not finish: %q notices=%v", jlx.notice, notices)
+	}
+
+	app := jlxInstalledByName("Demo App")
+	if app.Path == "" || app.Exec != "flatpak" || len(app.Args) < 2 || app.Args[1] != "org.example.Demo" {
+		t.Fatalf("installed flatpak app was not registered: %+v", app)
+	}
+	found := false
+	for _, a := range jlxDesktopApps(nil) {
+		if strings.EqualFold(a.Name, "Demo App") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("registered flatpak app is not in the desktop app list")
+	}
+
+	jlxLaunchApp(nil, app)
+	if jlx.pendingApp == nil || !strings.EqualFold(jlx.pendingApp.Name, "Demo App") {
+		t.Fatal("launching the flatpak app did not prepare it to run")
+	}
+	var launched []string
+	jlxExecCommand = func(path string, args ...string) *exec.Cmd {
+		launched = append([]string{path}, args...)
+		return exec.Command("cmd", "/c", "exit 0")
+	}
+	jlxRunPendingApp(nil)
+	if len(launched) < 3 || launched[0] != "flatpak" || launched[1] != "run" || launched[2] != "org.example.Demo" {
+		t.Fatalf("flatpak app launched the wrong target: %v", launched)
+	}
+}

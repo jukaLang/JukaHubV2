@@ -16,10 +16,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
-	"unicode"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/veandco/go-sdl2/sdl"
 )
@@ -32,7 +32,7 @@ type jlxInstallerItem struct {
 	// command is the program and its arguments, without the runner.
 	command []string
 	// downloadURL is set for software that must be downloaded first.
-	downloadURL string
+	downloadURL  string
 	downloadName string
 	// installArgs builds the install command from the downloaded file path.
 	installArgs func(string) []string
@@ -89,7 +89,7 @@ func jlxInstallItem(item jlxInstallerItem) {
 	}
 	if url != "" {
 		if !jlxInstallerRunnerAvailable(item.runner) {
-			jlxNotice(item.runner + " is not installed on this system.", true)
+			jlxNotice(item.runner+" is not installed on this system.", true)
 			return
 		}
 		item.downloadURL = url
@@ -97,7 +97,7 @@ func jlxInstallItem(item jlxInstallerItem) {
 		return
 	}
 	if !jlxInstallerRunnerAvailable(item.runner) {
-		jlxNotice(item.runner + " is not installed on this system.", true)
+		jlxNotice(item.runner+" is not installed on this system.", true)
 		return
 	}
 	args := append([]string{item.runner}, item.command...)
@@ -106,30 +106,30 @@ func jlxInstallItem(item jlxInstallerItem) {
 		if err := jlxRunInstallCommand(item.name, cmd); err == nil && len(item.launchArgs) > 0 {
 			_ = jlxCommand(item.launchArgs[0], item.launchArgs[1:]...).Start()
 			jlxRegisterInstalledApp(item)
-			jlxNotice(item.name + " is ready.", false)
+			jlxNotice(item.name+" is ready.", false)
 		}
 	}()
 }
 
 func jlxDownloadAndInstall(item jlxInstallerItem) {
-	jlxNotice("Downloading " + item.name + "...", false)
+	jlxNotice("Downloading "+item.name+"...", false)
 	dir := filepath.Join(jlx.paths.Home, "jukalinux-downloads")
 	_ = os.MkdirAll(dir, 0o755)
 	path := filepath.Join(dir, item.downloadName)
 
 	resp, err := http.Get(item.downloadURL)
 	if err != nil {
-		jlxNotice("Download failed: " + err.Error(), true)
+		jlxNotice("Download failed: "+err.Error(), true)
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		jlxNotice("Download failed: " + resp.Status, true)
+		jlxNotice("Download failed: "+resp.Status, true)
 		return
 	}
 	out, err := os.Create(path)
 	if err != nil {
-		jlxNotice("Could not save the download: " + err.Error(), true)
+		jlxNotice("Could not save the download: "+err.Error(), true)
 		return
 	}
 	buf := make([]byte, 32*1024)
@@ -140,7 +140,7 @@ func jlxDownloadAndInstall(item jlxInstallerItem) {
 		if n > 0 {
 			if _, werr := out.Write(buf[:n]); werr != nil {
 				out.Close()
-				jlxNotice("Could not save the download: " + werr.Error(), true)
+				jlxNotice("Could not save the download: "+werr.Error(), true)
 				return
 			}
 			downloaded += int64(n)
@@ -155,7 +155,7 @@ func jlxDownloadAndInstall(item jlxInstallerItem) {
 		}
 		if err != nil {
 			out.Close()
-			jlxNotice("Download failed: " + err.Error(), true)
+			jlxNotice("Download failed: "+err.Error(), true)
 			return
 		}
 	}
@@ -169,7 +169,7 @@ func jlxDownloadAndInstall(item jlxInstallerItem) {
 	if len(item.launchArgs) > 0 {
 		_ = jlxCommand(item.launchArgs[0], item.launchArgs[1:]...).Start()
 		jlxRegisterInstalledApp(item)
-		jlxNotice(item.name + " is ready.", false)
+		jlxNotice(item.name+" is ready.", false)
 	}
 }
 
@@ -191,7 +191,7 @@ func jlxInstallFlatpakFile(path string) {
 				jlxRegisterInstalledFlatpakApp(id, jlxFlatpakAppName(id))
 			}
 		}
-		jlxNotice(filepath.Base(path) + " is ready.", false)
+		jlxNotice(filepath.Base(path)+" is ready.", false)
 	}()
 }
 
@@ -205,8 +205,7 @@ func jlxFlatpakInstalledAppIDs() map[string]bool {
 	if err != nil {
 		return ids
 	}
-	for _, line := range strings.Split(string(out), "
-") {
+	for _, line := range strings.Split(string(out), "\n") {
 		id := strings.TrimSpace(line)
 		if id == "" || strings.EqualFold(id, "application") {
 			continue
@@ -222,8 +221,7 @@ func jlxFlatpakAppName(appID string) string {
 	cmd := jlxCommand("flatpak", "info", appID)
 	out, err := cmd.Output()
 	if err == nil {
-		for _, line := range strings.Split(string(out), "
-") {
+		for _, line := range strings.Split(string(out), "\n") {
 			key, value, ok := strings.Cut(line, ":")
 			if ok && strings.EqualFold(strings.TrimSpace(key), "name") {
 				if name := strings.TrimSpace(value); name != "" {
@@ -279,10 +277,10 @@ func jlxRunWine(path string) {
 	}
 	cmd := jlxCommand("wine", path)
 	if err := cmd.Start(); err != nil {
-		jlxNotice("Could not start with Wine: " + err.Error(), true)
+		jlxNotice("Could not start with Wine: "+err.Error(), true)
 		return
 	}
-	jlxNotice("Running " + filepath.Base(path) + " with Wine.", false)
+	jlxNotice("Running "+filepath.Base(path)+" with Wine.", false)
 }
 
 func jlxRunWineMSI(path string) {
@@ -292,10 +290,10 @@ func jlxRunWineMSI(path string) {
 	}
 	cmd := jlxCommand("wine", "msiexec", "/i", path)
 	if err := cmd.Start(); err != nil {
-		jlxNotice("Could not start the installer: " + err.Error(), true)
+		jlxNotice("Could not start the installer: "+err.Error(), true)
 		return
 	}
-	jlxNotice("Installing " + filepath.Base(path) + " with Wine.", false)
+	jlxNotice("Installing "+filepath.Base(path)+" with Wine.", false)
 }
 
 // jlxRegisterInstalledApp records a just-installed common program as a .jlx

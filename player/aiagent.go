@@ -658,7 +658,7 @@ var aiLiteQuestionStarts = map[string]bool{
 
 // aiLiteTrimName drops the small words around a name ("the", "a", "screen").
 func aiLiteTrimName(words []string) string {
-	skip := map[string]bool{"the": true, "a": true, "an": true, "my": true, "screen": true, "page": true,
+	skip := map[string]bool{"the": true, "a": true, "an": true, "my": true, "me": true, "screen": true, "page": true,
 		"please": true, "now": true, "for": true, "to": true}
 	kept := make([]string, 0, len(words))
 	for _, w := range words {
@@ -678,7 +678,7 @@ func aiLiteOpenArgs(question string) (name string, ok bool) {
 		return "", false
 	}
 	switch fields[0] {
-	case "open", "show", "display", "close":
+	case "open", "show":
 		fields = fields[1:]
 	case "go":
 		if len(fields) < 3 || fields[1] != "to" {
@@ -704,7 +704,7 @@ func aiLiteLaunchArgs(question string) (title string, ok bool) {
 		return "", false
 	}
 	switch fields[0] {
-	case "start", "play", "launch", "run", "boot":
+	case "start", "play", "launch", "run":
 		fields = fields[1:]
 	default:
 		return "", false

@@ -63,24 +63,23 @@ var cardSpaceWritersStopped atomic.Bool
 func cardWritersStopped() bool { return cardSpaceWritersStopped.Load() }
 
 // cardSpaceWritersSwitch applies the guard's decision to those writers and
-// says in the log that they stopped or started again. Returns the new state.
-func cardSpaceWritersSwitch(warn, clear bool) bool {
+// says in the log that they stopped or started again. changed reports a
+// crossing, so the page that shows the pause can rebuild at once.
+func cardSpaceWritersSwitch(warn, clear bool) (changed bool) {
 	if warn && !cardSpaceWritersStopped.Swap(true) {
 		logInfo("card", "card space low: box art, thumbnails and update prefetch stopped")
+		return true
 	}
 	if clear && cardSpaceWritersStopped.Swap(false) {
 		logInfo("card", "card space is back: box art, thumbnails and update prefetch resume")
+		return true
 	}
-	return cardSpaceWritersStopped.Load()
+	return false
 }
 
 // cardSpaceHomeWasLow is the last Home tile state, so a change can rebuild the
 // Tabs Home's page.
 var cardSpaceHomeWasLow atomic.Bool
-
-// cardSpaceWritersShown is the writers' state the Tabs Home was last built
-// with: the pause it shows must follow the guard, not only the free space.
-var cardSpaceWritersShown atomic.Bool
 
 // cardSpaceAction is the rule cardSpaceTick applies, kept pure for the test:
 // warn once on a crossing, and arm again only once the card has room back.
@@ -141,14 +140,15 @@ func cardSpaceTick() {
 	free, known := cardSpaceReading()
 	// The Tabs Home only rebuilds when its content generation moves: a card
 	// that crossed the line must not wait for another change to show it.
-	if cardSpaceHomeWasLow.Swap(cardSpaceHomeLow(free, known)) != cardSpaceHomeLow(free, known) {
+	low := cardSpaceHomeLow(free, known)
+	if cardSpaceHomeWasLow.Swap(low) != low {
 		homeTabsTouch()
 	}
 	warn, clear := cardSpaceAction(free, known, cardSpaceWarned.Load())
-	cardSpaceWritersSwitch(warn, clear)
 	// The pause is shown on Home (the card space row and tile) and in Problems:
-	// a crossing rebuilds the page, so it does not wait for another change.
-	if stopped := cardWritersStopped(); cardSpaceWritersShown.Swap(stopped) != stopped {
+	// stopping or resuming the writers rebuilds the page, so it does not wait
+	// for another change.
+	if cardSpaceWritersSwitch(warn, clear) {
 		homeTabsTouch()
 	}
 	if clear {
