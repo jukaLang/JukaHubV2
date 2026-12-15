@@ -79,6 +79,7 @@ const (
 	notifActDownloads     = "downloads.open"
 	notifActDownloadRetry = "download.retry"
 	notifActScene         = "scene.open"
+	notifActChat          = "chat.open"
 )
 
 func init() {
@@ -109,6 +110,20 @@ func init() {
 		// The queue forgets its rows when JukaHub quits: the screen shows
 		// what is left.
 		mediaOpenDownloads(c)
+		return true
+	})
+	// A new chat message's "Open": Chat on the community tab, at the newest
+	// message (chatnotify.go).
+	notifActionRegister(notifActChat, func(c *Config, _ string) bool {
+		if c == nil {
+			return false
+		}
+		if idx := sceneIndexExact(c, chatSceneName); idx >= 0 && idx != currentSceneIndex {
+			changeSceneTo(c, idx)
+		}
+		chatEnsureLoaded()
+		chatSelectTab(chatTabCommunity)
+		chatJumpToLatest()
 		return true
 	})
 	notifActionRegister(notifActScene, func(c *Config, name string) bool {

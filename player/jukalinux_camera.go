@@ -217,6 +217,26 @@ func jlxCameraSaveJPEG(dir string, fr *jlxCameraFrame, now time.Time) (string, e
 // frame before the window shows a failure instead of "Starting the camera…".
 const jlxCameraStall = 5 * time.Second
 
+// jlxCameraRetryMin and jlxCameraRetryMax bound the wait before reopening a
+// camera that stopped or was unplugged while it was live.
+const (
+	jlxCameraRetryMin = time.Second
+	jlxCameraRetryMax = 30 * time.Second
+)
+
+// jlxCameraRetryDelay is the wait before auto-retry attempt attempt+1: one
+// second, then two, four and so on, capped at jlxCameraRetryMax.
+func jlxCameraRetryDelay(attempt int) time.Duration {
+	d := jlxCameraRetryMin
+	for i := 0; i < attempt && d < jlxCameraRetryMax; i++ {
+		d *= 2
+	}
+	if d > jlxCameraRetryMax {
+		d = jlxCameraRetryMax
+	}
+	return d
+}
+
 type jlxCameraCapture struct {
 	name string
 	err  error
@@ -298,7 +318,14 @@ type jlxCamera struct {
 	seq        uint64
 	started    time.Time
 	lastSeen   time.Time
-	saving     bool
+	// retryAt is when a camera that stopped by itself is opened again; zero
+	// when no retry is pending. retries counts the auto-retry attempts so the
+	// wait backs off, and autoRetry marks a failure in that cycle as retryable.
+	// A stopped, hidden, closed, rescanned or switched camera clears all three.
+	retryAt   time.Time
+	retries   int
+	autoRetry bool
+	saving    bool
 	// captureDone carries a finished JPEG save back to the render thread.
 	captureDone chan jlxCameraCapture
 
@@ -398,6 +425,19 @@ func (c *jlxCamera) tickAt(visible bool, now time.Time) {
 		return
 	}
 	c.mu.Lock()
+	// A camera that stopped or was unplugged is reopened here, only while
+	// the window is visible and still wants to run. The render thread reads
+	// the open seam, as it does for a first start.
+	if !c.closed && c.autoRetry && c.wantRunning && c.phase == jlxCameraFailed &&
+		!c.retryAt.IsZero() && !now.Before(c.retryAt) && c.device != "" {
+		c.retryAt = time.Time{}
+		changed := c.startLocked(c.device)
+		c.mu.Unlock()
+		if changed {
+			jlxWakeFrame()
+		}
+		return
+	}
 	if c.src == nil || (c.phase != jlxCameraStarting && c.phase != jlxCameraStreaming) {
 		c.mu.Unlock()
 		return
@@ -415,6 +455,9 @@ func (c *jlxCamera) tickAt(visible bool, now time.Time) {
 	// the failure at once; the source closes on its own goroutine.
 	c.gen++
 	c.wantRunning = false
+	c.retryAt = time.Time{}
+	c.retries = 0
+	c.autoRetry = false
 	c.phase = jlxCameraFailed
 	c.status = "The camera stopped sending pictures."
 	c.frame = nil
@@ -463,6 +506,9 @@ func (c *jlxCamera) stopDevice() {
 	}
 	c.gen++
 	c.wantRunning = false
+	c.retryAt = time.Time{}
+	c.retries = 0
+	c.autoRetry = false
 	if wasScanning {
 		// Cancels the in-flight scan: its result will be discarded. A later
 		// draw starts a fresh scan when the window is visible again.
@@ -490,6 +536,11 @@ func (c *jlxCamera) stopDevice() {
 // other, so a slow close finishes before that file is opened again.
 func (c *jlxCamera) requestStart(path string) {
 	c.mu.Lock()
+	// A camera the user asked for starts a fresh run, with no retry state
+	// left over from an earlier device.
+	c.retryAt = time.Time{}
+	c.retries = 0
+	c.autoRetry = false
 	changed := c.startLocked(path)
 	c.mu.Unlock()
 	if changed {
@@ -640,7 +691,7 @@ func (c *jlxCamera) openSource(gen int, path string, openFn func(string) (jlxCam
 	c.mu.Unlock()
 	jlxWakeFrame()
 
-	src, err := openFn(path)
+			src, err := openFn(path)
 	if err == nil && src == nil {
 		err = errors.New("the device gave no camera")
 	}
@@ -650,7 +701,13 @@ func (c *jlxCamera) openSource(gen int, path string, openFn func(string) (jlxCam
 			c.phase = jlxCameraFailed
 			c.status = "Could not start " + filepath.Base(path) + ": " + err.Error()
 			c.frame = nil
-			c.wantRunning = false
+			if c.autoRetry {
+				// Still wanted: try again later, waiting longer each time.
+				c.retryAt = time.Now().Add(jlxCameraRetryDelay(c.retries))
+				c.retries++
+			} else {
+				c.wantRunning = false
+			}
 		}
 		c.mu.Unlock()
 		c.finishDeviceOp(path, done, false)
@@ -697,6 +754,8 @@ func (c *jlxCamera) readLoop(gen int, path string, src jlxCameraSource) {
 		c.lastSeen = time.Now()
 		c.phase = jlxCameraStreaming
 		c.status = ""
+		c.retries = 0
+		c.autoRetry = false
 		c.mu.Unlock()
 		jlxWakeFrame()
 	}
@@ -708,7 +767,13 @@ func (c *jlxCamera) readLoop(gen int, path string, src jlxCameraSource) {
 	}
 	c.src, c.srcPath = nil, ""
 	c.frame = nil
-	c.wantRunning = false
+	// The camera stopped or was unplugged by itself: keep wanting it and
+	// schedule the first reopen. A stopped, hidden or closed camera has had
+	// its gen changed, so it never reaches this point with the old source.
+	c.wantRunning = true
+	c.autoRetry = true
+	c.retryAt = time.Now().Add(jlxCameraRetryDelay(c.retries))
+	c.retries++
 	c.phase = jlxCameraFailed
 	c.lastSeen = time.Time{}
 	c.started = time.Time{}
@@ -738,6 +803,9 @@ func (c *jlxCamera) beginScan(notify bool) {
 	c.gen++
 	gen := c.gen
 	c.wantRunning = false
+	c.retryAt = time.Time{}
+	c.retries = 0
+	c.autoRetry = false
 	c.phase = jlxCameraScanning
 	c.status = jlxCameraScanningText
 	c.frame = nil
@@ -905,6 +973,9 @@ func (c *jlxCamera) close() {
 	}
 	c.gen++
 	c.wantRunning = false
+	c.retryAt = time.Time{}
+	c.retries = 0
+	c.autoRetry = false
 	c.scanKnown = false
 	c.scanNotice = ""
 	c.frame = nil

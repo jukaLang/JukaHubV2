@@ -297,7 +297,13 @@ func notifFile(n notification) {
 	// flag is checked inside, because the hub runs when the desktop is down.
 	jlxNotifyFromHub(n)
 	if !n.Read {
-		noteAwayEvent(awayKindAlert, "")
+		// A new chat message counts as a chat message in the "While you were
+		// playing" line, not as an unnamed alert (whileaway.go).
+		if n.Source == notifSrcChat {
+			noteAwayEvent(awayKindChat, "")
+		} else {
+			noteAwayEvent(awayKindAlert, "")
+		}
 	}
 	// A confirmation that is not kept on the card does not rewrite the file
 	// (a volume slider files one per step).

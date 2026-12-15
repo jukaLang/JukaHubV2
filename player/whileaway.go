@@ -50,6 +50,10 @@ const (
 	// An unread row filed in the notification centre (notifFile): a warning,
 	// an error or an event nobody saw, waiting in the bell.
 	awayKindAlert = "alert"
+
+	// A new community chat message from someone else (chatnotify.go): filed
+	// in the bell, shown in the in-game indicator when that is on.
+	awayKindChat = "chat"
 )
 
 // awayEventCap bounds the ledger. A hundred-track queue finishing under one
@@ -151,6 +155,11 @@ func awayLabelFor(kind string, n int) (string, bool) {
 			return "1 new notification in the bell", true
 		}
 		return strconv.Itoa(n) + " new notifications in the bell", true
+	case awayKindChat:
+		if n == 1 {
+			return "1 chat message", true
+		}
+		return strconv.Itoa(n) + " chat messages", true
 	}
 	return "", false
 }
@@ -166,7 +175,7 @@ func awaySummaryText(events []awayEvent) string {
 	parts := make([]string, 0, 3)
 	// Fixed order so two runs over the same work produce the same sentence;
 	// map iteration would shuffle the clauses between returns.
-	for _, kind := range []string{awayKindDownload, awayKindTool, awayKindAchievement, awayKindScreenshot, awayKindScreenshotFailed, awayKindCover, awayKindAlert} {
+	for _, kind := range []string{awayKindDownload, awayKindTool, awayKindAchievement, awayKindScreenshot, awayKindScreenshotFailed, awayKindCover, awayKindChat, awayKindAlert} {
 		if n := counts[kind]; n > 0 {
 			if label, ok := awayLabelFor(kind, n); ok {
 				parts = append(parts, label)

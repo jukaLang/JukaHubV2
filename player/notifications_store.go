@@ -58,6 +58,7 @@ const (
 	notifSrcGames      = "games"
 	notifSrcChallenges = "challenges"
 	notifSrcMail       = "mail"
+	notifSrcChat       = "chat"
 	notifSrcNetwork    = "network"
 	notifSrcPower      = "power"
 	notifSrcReminders  = "reminders"
@@ -76,6 +77,8 @@ func notifSourceLabel(src string) string {
 		return "Ghost Challenges"
 	case notifSrcMail:
 		return "Mail"
+	case notifSrcChat:
+		return "Chat"
 	case notifSrcNetwork:
 		return "Network"
 	case notifSrcPower:
