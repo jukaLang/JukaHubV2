@@ -227,6 +227,8 @@ func gameDiagSignalName(sig int) string {
 		return "SIGINT"
 	case 4:
 		return "SIGILL"
+	case 5:
+		return "SIGTRAP"
 	case 6:
 		return "SIGABRT"
 	case 7:
@@ -252,7 +254,7 @@ func gameDiagSignalNote(sig int) string {
 	switch sig {
 	case 9:
 		return "the system stopped it (signal 9, SIGKILL); on a handheld that is almost always memory running out"
-	case 4, 7, 8, 11:
+	case 4, 5, 7, 8, 11:
 		return "it crashed (signal " + n + ", " + gameDiagSignalName(sig) + ")"
 	case 6:
 		return "it gave up on itself (signal 6, SIGABRT)"

@@ -64,6 +64,21 @@ func TestEmulatorSelectionSurvivesCatalogGrowth(t *testing.T) {
 	}
 }
 
+// The old mupen64plus core (the one Mupen64Plus-Next replaced) ranks below
+// Mupen64Plus-Next on a handheld, so the picker puts Next first and recommends
+// it when both are on the card.
+func TestOldMupen64PlusCoreRanksBelowNext(t *testing.T) {
+	old := emuEntry{Name: "Mupen64Plus", Core: "mupen64plus", Launch: "/cores/mupen64plus_libretro.so"}
+	next := emuEntry{Name: "Mupen64Plus-Next", Core: "mupen64plus_next", Launch: "/cores/mupen64plus_next_libretro.so"}
+	order, rec := emuBestOrder("Nintendo 64", []emuEntry{old, next})
+	if !rec {
+		t.Fatal("no emulator recommended for N64")
+	}
+	if len(order) != 2 || normalizeCoreName(order[0].Core) != "mupen64plus_next" {
+		t.Fatalf("order = %+v, want Mupen64Plus-Next first", order)
+	}
+}
+
 func TestEmulatorIdentitySeparatesStandaloneAndCore(t *testing.T) {
 	entries := []emuEntry{
 		{Name: "PPSSPP", Status: emuMissing},

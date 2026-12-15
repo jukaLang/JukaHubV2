@@ -119,9 +119,10 @@ func castGoRelayOpenWith(port int, ready func(base string, wait time.Duration) e
 		if err != nil {
 			return
 		}
-		if err := sess.Shell(); err != nil {
-			return
-		}
+		// The shell request goes out without waiting for its reply: localhost.run
+		// never answers it, and waiting there blocked before a single line was
+		// read (x/crypto's Shell waits; OpenSSH does not wait to print).
+		go func() { _ = sess.Shell() }()
 		scan := func(r io.Reader) {
 			sc := bufio.NewScanner(r)
 			sc.Buffer(make([]byte, 0, 64<<10), 1<<20)

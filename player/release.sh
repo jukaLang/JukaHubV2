@@ -207,7 +207,12 @@ for device in "${TRIMUI_DEVICES[@]}"; do
     echo "Building TrimUI target ${device} (Linux arm64, CGO + SDL2)..."
     TARGET_DIR="$OUT/$device"
     mkdir -p "$TARGET_DIR"
-    GOOS=linux GOARCH=arm64 CGO_ENABLED=1 go build -trimpath -ldflags "$LDFLAGS" -o "$TARGET_DIR/JukaHub" .
+    # GOARM64=v8.0: the Smart Pro's A133 is four Cortex-A53 cores. Link through
+    # the cross gcc (GNU ld) so the Cortex-A53 errata 843419 and 835769 are
+    # fixed in every object; Go's internal linker has no such workaround.
+    GOOS=linux GOARCH=arm64 CGO_ENABLED=1 GOARM64=v8.0 go build -trimpath \
+        -ldflags "$LDFLAGS -linkmode=external -extldflags=-Wl,--fix-cortex-a53-843419,--fix-cortex-a53-835769" \
+        -o "$TARGET_DIR/JukaHub" .
     cp Inter-Regular.ttf background.jpg jukaconfig.json launch.sh config.json JukaPlayer.png "$TARGET_DIR/"
     # The Apps-menu icon config.json names: the logo inside a stock-sized cell
     # (branding/mklogo.py). JukaPlayer.png stays for an older config.json.

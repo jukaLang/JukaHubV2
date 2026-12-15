@@ -32,6 +32,7 @@ func TestEmulatorCrashClassify(t *testing.T) {
 	}{
 		{0, 0, false, ""},
 		{-1, 11, false, "crash"},
+		{-1, 5, false, "crash"},
 		{-1, 6, false, "crash"},
 		{-1, 9, false, "out of memory"},
 		{-1, 15, false, "stopped"},

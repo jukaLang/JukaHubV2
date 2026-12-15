@@ -299,8 +299,12 @@ newer Rescan or device switch is discarded without opening a device. The
 device is stopped while its window is minimized, on another workspace or
 behind a maximized window, so a camera that cannot be seen costs no frames.
 Closing the window or JukaLinux releases the device in the background without
-waiting for a hung scan or stop. On Windows the device list is empty in this
-build.
+waiting for a hung scan or stop. When a live camera stops or is unplugged, the
+Camera reopens it by itself while the window is visible, waiting 1 second at
+first and then longer between attempts, up to 30 seconds, with **Camera not
+available** shown in between. A stopped, hidden or closed camera never retries
+by itself, and a camera that has produced no picture for 5 seconds waits for
+**Rescan**. On Windows the device list is empty in this build.
 
 ### Themes
 

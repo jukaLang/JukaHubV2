@@ -145,3 +145,69 @@ watchOK:
 		t.Fatalf("the tunnel process %d is still recorded after stopping the share", pid)
 	}
 }
+
+// TestLiveCastGoRelayPublishesTheWatchPage is the live proof of the built-in
+// relay (cast_tunnel_go.go), the provider a handheld without ssh uses when the
+// Cloudflare program fails: it starts the real companion server, publishes it
+// through localhost.run with Go's own SSH client, and asks the public address
+// for the watch page and the stream. Skipped unless JUKAHUB_LIVE_TUNNEL=1.
+func TestLiveCastGoRelayPublishesTheWatchPage(t *testing.T) {
+	if os.Getenv("JUKAHUB_LIVE_TUNNEL") != "1" {
+		t.Skip("set JUKAHUB_LIVE_TUNNEL=1 to run the live built-in relay test")
+	}
+	srv := newCompanionServer("123456", "", func(companionEvent) {})
+	if err := srv.Start(); err != nil {
+		t.Fatalf("companion server did not start: %v", err)
+	}
+	companion.srv = srv
+	t.Cleanup(func() {
+		castTunnelClose()
+		companion.srv = nil
+		srv.Stop()
+	})
+	token := castShareToken()
+	castEnabled.Store(true)
+	t.Cleanup(func() { castEnabled.Store(false) })
+
+	began := time.Now()
+	base, err := castGoRelayOpen(srv.Port())
+	if err != nil {
+		t.Fatalf("built-in relay failed after %s: %v", time.Since(began).Round(time.Second), err)
+	}
+	t.Logf("built-in relay link %s opened in %s", base, time.Since(began).Round(time.Second))
+	if !strings.HasSuffix(base, ".lhr.life") {
+		t.Fatalf("built-in relay link %q is not a localhost.run address", base)
+	}
+	link := castWatchURLOn(base, token)
+	client := &http.Client{Timeout: 45 * time.Second}
+	resp, err := client.Get(link)
+	if err != nil {
+		t.Fatalf("public watch page failed: %v", err)
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "<html") {
+		t.Fatalf("public watch page answered %s, %.120q", resp.Status, string(body))
+	}
+	t.Logf("public watch page served: %s, %d bytes", resp.Status, len(body))
+
+	stream, err := (&http.Client{Timeout: 20 * time.Second}).Get(base + "/stream?c=" + token)
+	if err != nil {
+		t.Fatalf("public stream failed: %v", err)
+	}
+	ct := stream.Header.Get("Content-Type")
+	stream.Body.Close()
+	if stream.StatusCode == http.StatusForbidden || stream.StatusCode == http.StatusUnauthorized || stream.StatusCode >= 500 {
+		t.Fatalf("public stream answered %s", stream.Status)
+	}
+	t.Logf("public stream answered %s (%s)", stream.Status, ct)
+
+	castTunnelClose()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && castTunnelOpenURL() != "" {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if url := castTunnelOpenURL(); url != "" {
+		t.Fatalf("the built-in relay still records %q after closing", url)
+	}
+}

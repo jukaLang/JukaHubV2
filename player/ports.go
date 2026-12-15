@@ -1109,7 +1109,7 @@ func startPortScript(name, path string) error {
 	// thread. The reaper waits before handing the screen back, and clean exit
 	// waits too (port_bookkeeping.go).
 	var recordDone <-chan struct{}
-	if !master {
+	if portRecordsGameLaunch(path, master) {
 		recordDone = portBookkeepingAsync(func() {
 			// A first launch is a milestone only while the game is absent from
 			// recents, so keep this order even on the worker.
@@ -1168,6 +1168,14 @@ func startPortScript(name, path string) error {
 		return nil
 	}
 	return nil
+}
+
+// portRecordsGameLaunch reports whether a port start is a game launch that
+// belongs in the recents and the playtime ledger. PortMaster and OldBits Hub
+// are menus, not games: their time is not a game session, and the games
+// OldBits Hub starts have their own sessions (oldbits_playtime.go).
+func portRecordsGameLaunch(path string, master bool) bool {
+	return !master && !oldBitsIsHubScript(path)
 }
 
 // portCompatIgnored is the escape hatch for a port whose manifest is wrong:

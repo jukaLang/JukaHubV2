@@ -1031,7 +1031,7 @@ func gameDiagCoreOutcome(report gameDiagReport, failed bool, code, sig int) (cor
 		return coreRunFailed, coreTitle
 	}
 	switch {
-	case sig == 4 || sig == 6 || sig == 7 || sig == 8 || sig == 11:
+	case sig == 4 || sig == 5 || sig == 6 || sig == 7 || sig == 8 || sig == 11:
 		return coreRunFailed, "it crashed (signal " + strconv.Itoa(sig) + ")"
 	case failed:
 		return coreRunFailed, "RetroArch's log says loading failed"

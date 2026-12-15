@@ -1807,3 +1807,358 @@ func TestJukaLinuxCameraStartFailureAndRescan(t *testing.T) {
 	jlxTestCameraWaitFrame(t, w.camera)
 	jlxTestCameraWaitLive(t, w.camera)
 }
+
+// jlxTestCameraRetry reads the auto-retry state of a camera.
+func jlxTestCameraRetry(cam *jlxCamera) (retryAt time.Time, retries int, auto, want bool) {
+	cam.mu.Lock()
+	defer cam.mu.Unlock()
+	return cam.retryAt, cam.retries, cam.autoRetry, cam.wantRunning
+}
+
+func TestJukaLinuxCameraUnpluggedStreamRecoversByItself(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	jlxTestUser(t, "u1", "Stepan")
+	var mu sync.Mutex
+	var opened []string
+	var sources []*jlxTestCameraSource
+	jlxTestCameraInstall(t, func() []string { return []string{"/dev/video0"} }, func(path string) (jlxCameraSource, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		opened = append(opened, path)
+		src := newJlxTestCameraSource()
+		sources = append(sources, src)
+		return src, nil
+	})
+	opens := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(opened)
+	}
+	srcAt := func(i int) *jlxTestCameraSource {
+		mu.Lock()
+		defer mu.Unlock()
+		if i >= len(sources) {
+			return nil
+		}
+		return sources[i]
+	}
+	jlxOpenCamera(g.cfg)
+	w := jlxWinTop()
+	if w == nil || w.camera == nil {
+		t.Fatal("Camera opened no window")
+	}
+	g.frame()
+	jlxTestCameraWaitPhase(t, w.camera, jlxCameraStarting)
+	src0 := srcAt(0)
+	src0.send(jlxCameraRaw{data: jlxTestCameraRedYUYV(16, 16), format: "yuyv", w: 16, h: 16, stride: 32})
+	jlxTestCameraWaitFrame(t, w.camera)
+	jlxTestCameraWaitLive(t, w.camera)
+	g.frame()
+
+	// The device drops out mid-preview. No Rescan is pressed.
+	src0.unplug(errors.New("device gone"))
+	jlxTestCameraWait(t, "the unplugged camera to fail with a retry due", func() bool {
+		retryAt, _, auto, want := jlxTestCameraRetry(w.camera)
+		return w.camera.phaseOf() == jlxCameraFailed && !retryAt.IsZero() && auto && want
+	})
+	jlxTestCameraWaitClosed(t, src0)
+	if w.camera.live() {
+		t.Fatal("the unplugged camera stayed live")
+	}
+	seen := jlxTestCameraText(t, g)
+	if !jlxTestSawWhole(seen, "Camera not available") || !jlxTestSawWhole(seen, "The camera stopped: device gone") {
+		t.Errorf("the unplugged camera did not show why it stopped: %q", seen)
+	}
+	retryAt, _, _, _ := jlxTestCameraRetry(w.camera)
+
+	// Before the wait has passed, ticks do not reopen the device.
+	jlxTestCameraPrompt(t, "ticking before the retry is due", func() {
+		w.camera.tickAt(true, retryAt.Add(-10*time.Millisecond))
+	})
+	for i := 0; i < 5; i++ {
+		w.camera.tickAt(true, retryAt.Add(-time.Millisecond))
+	}
+	if got := opens(); got != 1 {
+		t.Fatalf("the camera opened %d time(s) before the retry was due, want 1", got)
+	}
+
+	// When the wait has passed, the camera reopens by itself.
+	w.camera.tickAt(true, retryAt.Add(time.Millisecond))
+	jlxTestCameraWait(t, "the camera to reopen on its own", func() bool {
+		return opens() == 2 && w.camera.phaseOf() == jlxCameraStarting
+	})
+	if w.camera.live() {
+		t.Fatal("the reopened camera claimed live before a frame arrived")
+	}
+	src1 := srcAt(1)
+	src1.send(jlxCameraRaw{data: jlxTestCameraRedYUYV(16, 16), format: "yuyv", w: 16, h: 16, stride: 32})
+	jlxTestCameraWaitFrame(t, w.camera)
+	jlxTestCameraWaitLive(t, w.camera)
+	_, device, status, _, _ := w.camera.state()
+	if status != "" {
+		t.Fatalf("the recovered camera still shows status %q", status)
+	}
+	if device != "/dev/video0" {
+		t.Fatalf("the recovered camera device = %q, want /dev/video0", device)
+	}
+	g.frame()
+	preview := jlxTestCameraPreview(w)
+	jlxTestCameraNear(t, g.pixel(preview.X+preview.W/2, preview.Y+preview.H/2), color.RGBA{R: 255, G: 0, B: 0, A: 255}, 3)
+	seen = jlxTestCameraText(t, g)
+	if jlxTestSawWhole(seen, "Camera not available") {
+		t.Errorf("the recovered camera still showed its failure: %q", seen)
+	}
+	label := false
+	for _, s := range seen {
+		if strings.Contains(s, "video0") {
+			label = true
+			break
+		}
+	}
+	if !label {
+		t.Errorf("the recovered preview showed no device label: %q", seen)
+	}
+	if _, retries, auto, _ := jlxTestCameraRetry(w.camera); retries != 0 || auto {
+		t.Fatalf("a live camera kept retry state: retries %d, auto %v", retries, auto)
+	}
+	jlxTestCameraPrompt(t, "closing the recovered camera", func() { jlxWinClose(w, g.cfg) })
+	jlxTestCameraWaitClosed(t, src1)
+}
+
+// jlxTestCameraBank is a fake /dev/video0 device: each open hands out a new
+// source, and failAfterFirst makes every later open fail.
+type jlxTestCameraBank struct {
+	mu             sync.Mutex
+	opens          int
+	sources        []*jlxTestCameraSource
+	failAfterFirst bool
+}
+
+func (b *jlxTestCameraBank) install(t *testing.T) {
+	t.Helper()
+	jlxTestCameraInstall(t, func() []string { return []string{"/dev/video0"} }, func(string) (jlxCameraSource, error) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.opens++
+		if b.failAfterFirst && b.opens > 1 {
+			return nil, errors.New("device busy")
+		}
+		src := newJlxTestCameraSource()
+		b.sources = append(b.sources, src)
+		return src, nil
+	})
+}
+
+func (b *jlxTestCameraBank) count() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.opens
+}
+
+func (b *jlxTestCameraBank) first() *jlxTestCameraSource {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.sources[0]
+}
+
+// jlxTestCameraGoLive opens a Camera window fed by bank, sends one frame and
+// waits until it is live.
+func jlxTestCameraGoLive(t *testing.T, g *jlxTestRig, b *jlxTestCameraBank) (*jlxWindow, *jlxTestCameraSource) {
+	t.Helper()
+	jlxOpenCamera(g.cfg)
+	w := jlxWinTop()
+	if w == nil || w.camera == nil {
+		t.Fatal("Camera opened no window")
+	}
+	g.frame()
+	jlxTestCameraWaitPhase(t, w.camera, jlxCameraStarting)
+	src := b.first()
+	src.send(jlxCameraRaw{data: jlxTestCameraRedYUYV(8, 8), format: "yuyv", w: 8, h: 8, stride: 16})
+	jlxTestCameraWaitFrame(t, w.camera)
+	jlxTestCameraWaitLive(t, w.camera)
+	return w, src
+}
+
+// jlxTestCameraWaitRetry waits for an unplugged camera to be failed with a
+// pending retry, and returns when the retry is due.
+func jlxTestCameraWaitRetry(t *testing.T, cam *jlxCamera) time.Time {
+	t.Helper()
+	jlxTestCameraWait(t, "the unplugged camera to schedule a retry", func() bool {
+		retryAt, _, auto, want := jlxTestCameraRetry(cam)
+		return cam.phaseOf() == jlxCameraFailed && !retryAt.IsZero() && auto && want
+	})
+	retryAt, _, _, _ := jlxTestCameraRetry(cam)
+	return retryAt
+}
+
+func TestJukaLinuxCameraStopClearsPendingRetry(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	bank := &jlxTestCameraBank{}
+	bank.install(t)
+	w, src0 := jlxTestCameraGoLive(t, g, bank)
+	src0.unplug(errors.New("unplugged"))
+	retryAt := jlxTestCameraWaitRetry(t, w.camera)
+
+	// The user stops the camera: the pending retry is cleared at once.
+	jlxTestCameraPrompt(t, "stopping the unplugged camera", func() { w.camera.stopDevice() })
+	jlxTestCameraWaitPhase(t, w.camera, jlxCameraIdle)
+	gotRetry, retries, auto, want := jlxTestCameraRetry(w.camera)
+	if !gotRetry.IsZero() || retries != 0 || auto || want {
+		t.Fatalf("a stopped camera kept retry state: retryAt %v retries %d auto %v want %v", gotRetry, retries, auto, want)
+	}
+
+	// Even long after the old wait, a visible tick does not reopen it.
+	due := retryAt.Add(time.Hour)
+	for i := 0; i < 5; i++ {
+		w.camera.tickAt(true, due.Add(time.Duration(i)*time.Second))
+	}
+	if n := bank.count(); n != 1 {
+		t.Fatalf("a stopped camera reopened %d time(s), want no reopen", n-1)
+	}
+	if w.camera.live() {
+		t.Fatal("a stopped camera became live again")
+	}
+}
+
+func TestJukaLinuxCameraHiddenWindowDoesNotRetry(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	jlxTestUser(t, "u1", "Stepan")
+	bank := &jlxTestCameraBank{}
+	bank.install(t)
+	w, src0 := jlxTestCameraGoLive(t, g, bank)
+	src0.unplug(errors.New("unplugged"))
+	retryAt := jlxTestCameraWaitRetry(t, w.camera)
+
+	// Minimizing the window stops it and drops the retry.
+	jlxWinMinimize(w)
+	jlxTestCameraPrompt(t, "ticking a hidden camera", func() { jlxTick(g.cfg) })
+	jlxTestCameraWait(t, "the hidden camera to stop", func() bool {
+		retryAt, _, auto, want := jlxTestCameraRetry(w.camera)
+		return w.camera.phaseOf() == jlxCameraIdle && retryAt.IsZero() && !auto && !want
+	})
+
+	// Long after the old wait, hidden ticks never reopen the device.
+	due := retryAt.Add(time.Hour)
+	for i := 0; i < 5; i++ {
+		w.camera.tickAt(false, due.Add(time.Duration(i)*time.Second))
+		jlxCameraTick()
+	}
+	if n := bank.count(); n != 1 {
+		t.Fatalf("a hidden camera reopened %d time(s), want no reopen", n-1)
+	}
+	if w.camera.live() {
+		t.Fatal("a hidden camera became live again")
+	}
+	jlx.notice = ""
+	if !jlxQuiet(time.Now()) {
+		t.Fatal("a hidden camera kept the desktop awake")
+	}
+}
+
+func TestJukaLinuxCameraClosedWindowDoesNotRetry(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	bank := &jlxTestCameraBank{}
+	bank.install(t)
+	w, src0 := jlxTestCameraGoLive(t, g, bank)
+	src0.unplug(errors.New("unplugged"))
+	retryAt := jlxTestCameraWaitRetry(t, w.camera)
+
+	jlxTestCameraPrompt(t, "closing the unplugged camera", func() { jlxWinClose(w, g.cfg) })
+	jlxTestCameraWait(t, "the closed camera to drop its retry", func() bool {
+		retryAt, _, auto, want := jlxTestCameraRetry(w.camera)
+		return w.camera.phaseOf() == jlxCameraIdle && retryAt.IsZero() && !auto && !want
+	})
+	due := retryAt.Add(time.Hour)
+	for i := 0; i < 5; i++ {
+		w.camera.tickAt(true, due.Add(time.Duration(i)*time.Second))
+		jlxCameraTick()
+	}
+	if n := bank.count(); n != 1 {
+		t.Fatalf("a closed camera reopened %d time(s), want no reopen", n-1)
+	}
+	if w.camera.live() {
+		t.Fatal("a closed camera became live again")
+	}
+}
+
+func TestJukaLinuxCameraFailedReopenBacksOffWithoutSpinning(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	jlxTestUser(t, "u1", "Stepan")
+	bank := &jlxTestCameraBank{failAfterFirst: true}
+	bank.install(t)
+	w, src0 := jlxTestCameraGoLive(t, g, bank)
+	src0.unplug(errors.New("unplugged"))
+	retryAt1 := jlxTestCameraWaitRetry(t, w.camera)
+	if d := time.Until(retryAt1); d <= 0 || d > jlxCameraRetryDelay(0)+300*time.Millisecond {
+		t.Fatalf("the first retry is due in %v, want about %v", d, jlxCameraRetryDelay(0))
+	}
+	// Between attempts the desktop goes still: a failure is a still message.
+	jlx.notice = ""
+	if !jlxQuiet(time.Now()) {
+		t.Fatal("a camera waiting to retry kept the desktop awake")
+	}
+	// Many ticks before the wait has passed do not spin opens.
+	for i := 0; i < 20; i++ {
+		w.camera.tickAt(true, retryAt1.Add(-time.Millisecond))
+	}
+	if n := bank.count(); n != 1 {
+		t.Fatalf("the camera opened %d time(s) before the first retry was due, want 1", n)
+	}
+
+	// The first retry runs and fails. The next wait is longer.
+	w.camera.tickAt(true, retryAt1.Add(time.Millisecond))
+	jlxTestCameraWait(t, "the failed first retry", func() bool {
+		retryAt, retries, _, _ := jlxTestCameraRetry(w.camera)
+		return bank.count() == 2 && w.camera.phaseOf() == jlxCameraFailed && retries == 2 && retryAt.After(retryAt1)
+	})
+	retryAt2, _, _, _ := jlxTestCameraRetry(w.camera)
+	if d := time.Until(retryAt2); d < 1500*time.Millisecond || d > jlxCameraRetryDelay(1)+300*time.Millisecond {
+		t.Fatalf("the second retry is due in %v, want about %v", d, jlxCameraRetryDelay(1))
+	}
+	_, _, status, fr, _ := w.camera.state()
+	if fr != nil || !strings.Contains(status, "Could not start video0: device busy") {
+		t.Fatalf("the failed retry shows frame %v and status %q", fr != nil, status)
+	}
+	seen := jlxTestCameraText(t, g)
+	if !jlxTestSawWhole(seen, "Camera not available") || !jlxTestSawWhole(seen, "Could not start video0: device busy") {
+		t.Errorf("the failed retry did not keep the not-available message: %q", seen)
+	}
+	jlx.notice = ""
+	if !jlxQuiet(time.Now()) {
+		t.Fatal("a camera between retries kept the desktop awake")
+	}
+	for i := 0; i < 20; i++ {
+		w.camera.tickAt(true, retryAt2.Add(-time.Millisecond))
+	}
+	if n := bank.count(); n != 2 {
+		t.Fatalf("the camera opened %d time(s) before the second retry was due, want 2", n)
+	}
+
+	// The second retry fails too; the wait grows again.
+	w.camera.tickAt(true, retryAt2.Add(time.Millisecond))
+	jlxTestCameraWait(t, "the failed second retry", func() bool {
+		retryAt, retries, _, _ := jlxTestCameraRetry(w.camera)
+		return bank.count() == 3 && w.camera.phaseOf() == jlxCameraFailed && retries == 3 && retryAt.After(retryAt2)
+	})
+	retryAt3, _, _, _ := jlxTestCameraRetry(w.camera)
+	if d := time.Until(retryAt3); d < 3000*time.Millisecond || d > jlxCameraRetryDelay(2)+300*time.Millisecond {
+		t.Fatalf("the third retry is due in %v, want about %v", d, jlxCameraRetryDelay(2))
+	}
+
+	// The wait doubles up to the cap.
+	wantDelays := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second}
+	for i, want := range wantDelays {
+		if got := jlxCameraRetryDelay(i); got != want {
+			t.Errorf("retry delay %d = %v, want %v", i, got, want)
+		}
+	}
+
+	// Closing parks the retry: no more opens.
+	jlxTestCameraPrompt(t, "closing the failing camera", func() { jlxWinClose(w, g.cfg) })
+	for i := 0; i < 5; i++ {
+		w.camera.tickAt(true, retryAt3.Add(time.Hour+time.Duration(i)*time.Second))
+	}
+	if n := bank.count(); n != 3 {
+		t.Fatalf("a closed camera reopened %d time(s), want no more opens", n-3)
+	}
+}

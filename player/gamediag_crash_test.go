@@ -37,7 +37,7 @@ func gameDiagCrashTestLaunch(dir, logPath string) *gameDiagLaunch {
 }
 
 func TestGameDiagFatalSignal(t *testing.T) {
-	for _, sig := range []int{4, 6, 7, 8, 11} {
+	for _, sig := range []int{4, 5, 6, 7, 8, 11} {
 		if !gameDiagFatalSignal(sig) {
 			t.Errorf("signal %d is a crash", sig)
 		}
@@ -50,8 +50,47 @@ func TestGameDiagFatalSignal(t *testing.T) {
 	if got := gameDiagCrashSignalName(4); got != "SIGILL" {
 		t.Errorf("signal 4 = %q, want SIGILL", got)
 	}
+	if got := gameDiagCrashSignalName(5); got != "SIGTRAP" {
+		t.Errorf("signal 5 = %q, want SIGTRAP", got)
+	}
 	if got := gameDiagCrashSignalName(12); got != "signal 12" {
 		t.Errorf("signal 12 = %q, want signal 12", got)
+	}
+	if got := gameDiagSignalNote(5); got != "it crashed (signal 5, SIGTRAP)" {
+		t.Errorf("signal 5 note = %q, want it crashed (signal 5, SIGTRAP)", got)
+	}
+}
+
+// Super Mario 64 in the old mupen64plus core (JH-R9A2DD) died on signal 5 at
+// the same recompiler start as the two SIGILL reports: the card says the
+// recompiler hit a trap, not that something unknown stopped the emulator.
+func TestGameDiagCrashIssueSigTrap(t *testing.T) {
+	dir := t.TempDir()
+	logPath := gameDiagCrashTestWrite(t, dir, "retroarch.log", gameDiagCrashTestLog)
+	d := gameDiagCrashTestLaunch(dir, logPath)
+	issue, ok := d.gameDiagCrashIssue(5)
+	if !ok {
+		t.Fatal("no finding for a SIGTRAP launch")
+	}
+	if issue.Level != int(gameDiagSure) {
+		t.Errorf("level = %d, want gameDiagSure: %+v", issue.Level, issue)
+	}
+	if !strings.Contains(issue.Title, "crashed (signal 5, SIGTRAP)") {
+		t.Errorf("title = %q, want the signal named", issue.Title)
+	}
+	for _, want := range []string{"dynamic recompiler", "breakpoint trap", "Mupen64Plus-Next", "Game options", "Emulators → Core builds"} {
+		if !strings.Contains(issue.Detail, want) {
+			t.Errorf("detail lacks %q: %s", want, issue.Detail)
+		}
+	}
+	if strings.Contains(issue.Detail, "nothing JukaHub checks") {
+		t.Errorf("the trap finding is not the generic one: %s", issue.Detail)
+	}
+	if !gameDiagCoreIssueTitle(issue.Title) {
+		t.Errorf("title %q does not count as a core issue (corebuilds_probation.go)", issue.Title)
+	}
+	if outcome, _ := gameDiagCoreOutcome(gameDiagReport{Issues: []launchIssue{issue}}, false, 133, 5); outcome != coreRunFailed {
+		t.Errorf("outcome = %v, want coreRunFailed", outcome)
 	}
 }
 

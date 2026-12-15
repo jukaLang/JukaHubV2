@@ -287,6 +287,12 @@ func editRetroArchConfigWith(path string, edit func(string) (string, bool), dura
 // still starts. The switches hold for this launch only (racfgscope.go). It
 // reports whether a RetroArch config was found and configured.
 //
+// A start of a libretro core with no .info system id beside it gets the two
+// switches off too: RetroArch 1.20 cannot answer for such a core safely, and
+// auto-loading a state into it (JH-R9A2DD loaded a 16 MB N64 auto state into
+// the old mupen64plus core) takes it down before the game starts. In-game
+// saves stay.
+//
 // A PS2 start gets the two switches off instead: ARMSX2's save states are
 // PCSX2 snapshots, tied to the core build, the GS renderer and the settings
 // they were made with, and auto-loading one at the next start is how a state
@@ -300,12 +306,18 @@ func prepareSavestateResume(launcher, system string) bool {
 	}
 	configured := false
 	values := savestateResumeValues()
-	if ps2LauncherPlays(launcher, system) {
+	ps2 := ps2LauncherPlays(launcher, system)
+	noCoreInfo := !ps2 && coreFileIsCore(launcher) && coreInfoSystemID(launcher) == ""
+	if ps2 || noCoreInfo {
 		values = []raScopeValue{
 			{Key: savestateAutoSaveKey, Value: "false"},
 			{Key: savestateAutoLoadKey, Value: "false"},
 		}
-		logInfo("resume", "PS2: RetroArch's auto save-state is off for ARMSX2 — a PCSX2 state is tied to its build, renderer and settings; memory-card saves and the in-game menu's slots stay")
+		if ps2 {
+			logInfo("resume", "PS2: RetroArch's auto save-state is off for ARMSX2 — a PCSX2 state is tied to its build, renderer and settings; memory-card saves and the in-game menu's slots stay")
+		} else {
+			logWarn("resume", "%s has no .info with a system id beside it: RetroArch cannot manage save states for such a core safely, so its auto save-state stays off for this launch; in-game saves are kept", filepath.Base(launcher))
+		}
 	}
 	if flush, ok := savestateSRAMFlushValue(); ok {
 		values = append(values, flush)

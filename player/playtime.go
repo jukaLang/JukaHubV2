@@ -511,6 +511,9 @@ func playtimeTick(config *Config) {
 	// Network time or a new zone moved the date: re-anchor (clockjump.go).
 	playtimeClockJumpCheck()
 	playtimePeriodsClockCheck() // the days by game follow (playtime_periods.go)
+	// Game sessions OldBits Hub wrote are credited to their games here, on
+	// the render thread that owns the ledger (oldbits_playtime.go).
+	oldBitsSessionsDrain()
 	// What the features reported since the last tick (trophy_events.go). It is
 	// applied before anything below can return, so a download that finishes
 	// under the screensaver still counts, and saved within the interval even

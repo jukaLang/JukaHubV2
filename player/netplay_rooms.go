@@ -94,8 +94,8 @@ type netplayRelay struct {
 var netplayRelays = []netplayRelay{
 	{ID: "nyc", Label: "New York"},
 	{ID: "madrid", Label: "Madrid"},
-	{ID: "montreal", Label: "Montreal"},
 	{ID: "saopaulo", Label: "Sao Paulo"},
+	{ID: "singapore", Label: "Singapore"},
 }
 
 // netplayRelayIndex is the configured relay's position in netplayRelays.

@@ -481,6 +481,11 @@ func libraryAddOldBitsGames(lib *gameLibraryReport, seconds map[string]int64) {
 	}
 	oldBitsRemoveLaunchers()
 	hub := oldBitsPortScript()
+	// Sessions the Hub recorded in an earlier run (also outside JukaHub) are
+	// read off the render thread and credited to their games.
+	if program := oldBitsHubProgramDir(hub); program != "" {
+		oldBitsSessionsKickAt(program)
+	}
 	// The games the Hub installed, read from its folder here, so one installed
 	// while JukaHub was not running is there on the next scan.
 	installed := oldBitsScanInstalled()

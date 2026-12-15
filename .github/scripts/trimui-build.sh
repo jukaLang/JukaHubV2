@@ -252,6 +252,9 @@ inside_go() {
 	out=$1
 	export PATH="$GOROOT/bin:$PATH"
 	export CGO_ENABLED=1 GOOS=linux GOARCH=arm64
+	# The Smart Pro's Allwinner A133 is four Cortex-A53 cores: pin the Go code
+	# to the ARMv8.0 baseline (no LSE atomics, no newer extensions).
+	export GOARM64=v8.0
 	export CGO_CFLAGS="-I$SYSROOT/usr/include -I/usr/aarch64-linux-gnu/include -I/usr/aarch64-linux-gnu/include/SDL2 -I/usr/include/SDL2 -D_REENTRANT"
 	export CGO_LDFLAGS="-L$SYSROOT/usr/lib -L/usr/lib/aarch64-linux-gnu -lSDL2_image -lSDL2_ttf -lSDL2 -ldl -lpthread -lm"
 	# Kept from the job this replaces, which made both links before every
@@ -287,8 +290,14 @@ inside_go() {
 	if [ -n "${JUKAHUB_LASTFM_API_KEY:-}" ]; then
 		google="$google -X main.lastfmAPIKey=$JUKAHUB_LASTFM_API_KEY -X main.lastfmAPISecret=${JUKAHUB_LASTFM_SECRET:-}"
 	fi
+	# Link through the image's aarch64 gcc (GNU ld), not Go's internal linker:
+	# the Cortex-A53 in the Smart Pro has ARM erratum 843419 (an ADRP near the
+	# end of a 4K page can make a load or store use a wrong address). GNU ld
+	# fixes every affected sequence with --fix-cortex-a53-843419, and fixes the
+	# 835769 multiply-accumulate erratum as well; Go's internal linker (used by
+	# default, also with cgo) has no such workaround (golang/go#78577).
 	run_stoppable go build -v -buildvcs=false -tags dynamic \
-		-ldflags "-s -w -X main.buildDate=$BUILD_DATE$google" \
+		-ldflags "-s -w -linkmode=external -extldflags=-Wl,--fix-cortex-a53-843419,--fix-cortex-a53-835769 -X main.buildDate=$BUILD_DATE$google" \
 		-o "$out/JukaHub" .
 	# jukaboot (player/cmd/jukaboot): JukaHub OS's own process 1 on the Smart
 	# Pro image, which os/smartpro/build_image.py takes from the package. Pure

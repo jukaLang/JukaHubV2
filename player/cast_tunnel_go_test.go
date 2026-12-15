@@ -114,7 +114,7 @@ func TestCastGoRelayTunnelsThroughBuiltInSSH(t *testing.T) {
 			Port       uint32
 			OriginAddr string
 			OriginPort uint32
-		}{"localhost", 80, "viewer", 4321})
+		}{"localhost", 80, "203.0.113.9", 4321})
 		ch, creqs, err := sconn.OpenChannel("forwarded-tcpip", payload)
 		if err != nil {
 			viewerDone <- "open: " + err.Error()

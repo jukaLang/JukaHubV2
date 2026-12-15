@@ -44,7 +44,9 @@ type captureCollection struct {
 }
 
 // capturePictureDirs reads JukaHub's screenshots, the card's Screenshot folder,
-// and the older desktop folder. A configured screenshot directory is included.
+// and the older desktop folder. A configured screenshot directory is included,
+// plus RetroArch's own screenshot folders, so shots taken in a game are found
+// too.
 func capturePictureDirs() []string {
 	dirs := []string{screenshotDir(), screenshotAppDir()}
 	if IsTrimuiDevice() {
@@ -52,7 +54,47 @@ func capturePictureDirs() []string {
 	} else {
 		dirs = append(dirs, screenshotPicturesDir())
 	}
-	return dirs
+	dirs = append(dirs, captureRetroArchScreenshotDirs()...)
+	return captureUniqueDirs(dirs)
+}
+
+// captureRetroArchScreenshotDirs collects RetroArch's screenshot folders: the
+// configured screenshot_directory of every RetroArch config JukaHub can find,
+// and the folders RetroArch uses when that setting is left at its default.
+func captureRetroArchScreenshotDirs() []string {
+	var out []string
+	seen := make(map[string]bool)
+	add := func(dir string) {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			return
+		}
+		clean := filepath.Clean(dir)
+		if seen[clean] {
+			return
+		}
+		seen[clean] = true
+		out = append(out, clean)
+	}
+	if IsTrimuiDevice() {
+		add("/mnt/SDCARD/RetroArch/screenshots")
+		add("/mnt/SDCARD/RetroArch/.retroarch/screenshots")
+	}
+	for _, cfg := range raScopeTargets(savestateResumeCandidates()) {
+		text, err := os.ReadFile(cfg)
+		if err != nil {
+			continue
+		}
+		if v, ok := raConfigGet(string(text), "screenshot_directory"); ok {
+			v = strings.TrimSpace(v)
+			if v != "" && !strings.EqualFold(v, "default") {
+				add(gameDiagResolveRADir(v, cfg, ""))
+			}
+		}
+		add(filepath.Join(raInstallDir(cfg), "screenshots"))
+		add(filepath.Join(raInstallDir(cfg), ".retroarch", "screenshots"))
+	}
+	return out
 }
 
 func captureRecordingDirs(config *Config) []string {

@@ -691,7 +691,7 @@ func (c *jlxCamera) openSource(gen int, path string, openFn func(string) (jlxCam
 	c.mu.Unlock()
 	jlxWakeFrame()
 
-			src, err := openFn(path)
+	src, err := openFn(path)
 	if err == nil && src == nil {
 		err = errors.New("the device gave no camera")
 	}

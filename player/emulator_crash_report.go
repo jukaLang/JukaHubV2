@@ -36,7 +36,7 @@ const (
 var emulatorCrashDir = crashLogDir
 
 // emulatorCrashClassify says what a launch's exit meant. A signal is the
-// useful case: SIGSEGV/SIGABRT/SIGILL/SIGBUS/SIGFPE are a crash, SIGKILL on a
+// useful case: SIGSEGV/SIGABRT/SIGILL/SIGTRAP/SIGBUS/SIGFPE are a crash, SIGKILL on a
 // handheld is almost always memory running out, and anything else is a stop
 // from outside. A non-zero status without a signal is reported as a failure,
 // not blamed on the core.
@@ -47,7 +47,7 @@ func emulatorCrashClassify(code, sig int, stopped bool) (kind, reason string) {
 	switch {
 	case sig == 9:
 		return "out of memory", gameDiagSignalNote(sig)
-	case sig == 4 || sig == 6 || sig == 7 || sig == 8 || sig == 11:
+	case sig == 4 || sig == 5 || sig == 6 || sig == 7 || sig == 8 || sig == 11:
 		return "crash", gameDiagSignalNote(sig)
 	case sig > 0:
 		return "stopped", gameDiagSignalNote(sig)

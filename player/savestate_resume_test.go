@@ -233,6 +233,57 @@ func TestPrepareSavestateResumeKeepsPS2StatesOff(t *testing.T) {
 	}
 }
 
+// A core started directly with no .info system id beside it gets no auto
+// save-state (JH-R9A2DD: the old mupen64plus core loaded a 16 MB auto state
+// and died). With the .info in place the switches come back on.
+func TestPrepareSavestateResumeKeepsStatesOffForCoreWithoutInfo(t *testing.T) {
+	raScopeTestSetup(t)
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "retroarch.cfg")
+	if err := os.WriteFile(cfgPath, []byte("video_fullscreen = \"true\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	core := filepath.Join(dir, "mupen64plus_libretro.so")
+	if err := os.WriteFile(core, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prevCandidates := savestateResumeCandidates
+	savestateResumeCandidates = func() []string { return []string{cfgPath} }
+	t.Cleanup(func() { savestateResumeCandidates = prevCandidates })
+
+	if !prepareSavestateResume(core, "Nintendo 64") {
+		t.Fatal("prepareSavestateResume did not find the RetroArch config")
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{savestateAutoSaveKey, savestateAutoLoadKey} {
+		if v, ok := retroArchConfigValue(string(raw), key); !ok || !strings.EqualFold(v, "false") {
+			t.Errorf("%s = %q (found %t), want false\n%s", key, v, ok, raw)
+		}
+	}
+	raScopeRestoreNow(t)
+	if raw, _ = os.ReadFile(cfgPath); string(raw) != "video_fullscreen = \"true\"\n" {
+		t.Errorf("after the game the config is %q, want the user's back", raw)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "mupen64plus_libretro.info"), []byte("systemid = \"nintendo64\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !prepareSavestateResume(core, "Nintendo 64") {
+		t.Fatal("prepareSavestateResume did not find the RetroArch config")
+	}
+	raw, err = os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := retroArchConfigValue(string(raw), savestateAutoLoadKey); !ok || !strings.EqualFold(v, "true") {
+		t.Errorf("with an .info, auto-load = %q (found %t), want true\n%s", v, ok, raw)
+	}
+	raScopeRestoreNow(t)
+}
+
 func TestPrepareSavestateResumeLeavesStandaloneEmulatorsAlone(t *testing.T) {
 	raScopeTestSetup(t)
 	dir := t.TempDir()

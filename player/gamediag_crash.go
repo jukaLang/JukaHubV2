@@ -20,7 +20,15 @@ package main
 // list, and the card fell through to "nothing is missing" — true, and useless
 // to a player staring at a game that will not start.
 //
-// So a library launch JukaHub did not stop, ended by SIGILL, SIGABRT, SIGBUS,
+// A third report from the same card (JH-R9A2DD), Super Mario 64 in the same old
+// mupen64plus_libretro.so core, ended after 5.7 s on signal 5 (SIGTRAP) at the
+// same point — "Init new dynarec" — because that core's ARM64 recompiler keeps
+// `brk 0` stubs where some MIPS instructions belong (a floating-point exception
+// in a delay slot, a break call): the CPU traps on the stub and the process dies
+// with SIGTRAP. Signal 5 was missing from every list here, so the card called it
+// "something other than JukaHub stopped it" and gave no finding.
+//
+// So a library launch JukaHub did not stop, ended by SIGILL, SIGTRAP, SIGABRT, SIGBUS,
 // SIGFPE or SIGSEGV within the quick-exit window, now gets one finding that says
 // the emulator's own program ended, names the signal and, when the log shows a
 // recompiler starting, says that this build cannot run on this device. The
@@ -44,14 +52,15 @@ import (
 // that. SIGTERM is a stop, not a crash.
 func gameDiagFatalSignal(sig int) bool {
 	switch sig {
-	case 4, 6, 7, 8, 11:
+	case 4, 5, 6, 7, 8, 11:
 		return true
 	}
 	return false
 }
 
 // gameDiagCrashSignalName names a signal the way the card's title does:
-// "SIGILL" for 4, "signal 12" for one Linux's list here has no name for.
+// "SIGILL" for 4, "SIGTRAP" for 5, "signal 12" for one Linux's list here has
+// no name for.
 func gameDiagCrashSignalName(sig int) string {
 	if name := gameDiagSignalName(sig); strings.HasPrefix(name, "SIG") {
 		return name
@@ -108,9 +117,9 @@ func gameDiagCrashDynarec(lines []string) bool {
 }
 
 // gameDiagCrashIssue is the finding for a launch a fatal signal ended: what
-// stopped, and — when the log shows a recompiler starting under SIGILL — why
-// nothing on the card makes that build run. ok is false when sig is not one of
-// gameDiagFatalSignal's, so a caller adds nothing.
+// stopped, and — when the log shows a recompiler starting under SIGILL or
+// SIGTRAP — why nothing on the card makes that build run. ok is false when sig
+// is not one of gameDiagFatalSignal's, so a caller adds nothing.
 func (d *gameDiagLaunch) gameDiagCrashIssue(sig int) (launchIssue, bool) {
 	if d == nil || !gameDiagFatalSignal(sig) {
 		return launchIssue{}, false
@@ -125,7 +134,7 @@ func (d *gameDiagLaunch) gameDiagCrashIssue(sig int) (launchIssue, bool) {
 		Level: int(gameDiagSure),
 		Title: what + " crashed (signal " + strconv.Itoa(sig) + ", " + name + ")",
 	}
-	if sig == 4 && gameDiagCrashDynarec(d.gameDiagCrashLines()) {
+	if (sig == 4 || sig == 5) && gameDiagCrashDynarec(d.gameDiagCrashLines()) {
 		// A recompiler that traps on the code it writes: the build is the
 		// fault, and nothing on the card is.
 		console := coreConsoleShort(core)
@@ -135,6 +144,20 @@ func (d *gameDiagLaunch) gameDiagCrashIssue(sig int) (launchIssue, bool) {
 		game := "this game"
 		if console != "" {
 			game = "this " + console + " game"
+		}
+		if sig == 5 {
+			// A trap instruction where a compiled instruction belongs: the
+			// old Mupen64Plus core's ARM64 recompiler keeps a `brk 0`
+			// placeholder (linkage_arm64.S) for the instructions it does not
+			// implement, and hitting one is this signal.
+			issue.Detail = "It started its dynamic recompiler while opening " + game + " — the part that turns the game's " +
+				"code into this device's instructions — and then stopped on a breakpoint trap inside the code it " +
+				"generated. A recompiler leaves a trap like that where an instruction it cannot compile for this CPU " +
+				"belongs (a floating-point exception in a delay slot, or a game's break call), so this build cannot run " +
+				"this game on this device, and the game file is not what stopped it. Start this game in another emulator " +
+				"(Game options → Emulator), such as Mupen64Plus-Next, or put a build of this core made for this device " +
+				"on the card (Emulators → Core builds)."
+			return issue, true
 		}
 		issue.Detail = "It started its dynamic recompiler while opening " + game + " — the part that turns the game's " +
 			"code into this device's instructions — and the CPU then refused one of them. That is what a build made " +

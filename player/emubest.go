@@ -128,6 +128,10 @@ var emuBestTable = []emuBestSystem{
 			emuBestSA("Mupen64Plus", "", "mupen64plus", "m64p"),
 			emuBestRA("Mupen64Plus-Next (RetroArch)", "mupen64plus_next"),
 			emuBestRA("ParaLLEl N64 (RetroArch)", "parallel_n64"),
+			// The old core Mupen64Plus-Next replaced: its ARM64 recompiler
+			// still traps on some games (SIGILL, signal 5), so it is ranked
+			// last and never recommended while another N64 emulator fits.
+			emuBestRA("Mupen64Plus (old core, RetroArch)", "mupen64plus"),
 		},
 		Desktop: []emuBestCandidate{
 			emuBestRA("Mupen64Plus-Next (RetroArch)", "mupen64plus_next"),

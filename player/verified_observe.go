@@ -574,7 +574,7 @@ func (w *vfoWatch) crashed(f vfoEnd) (bool, string) {
 		return false, ""
 	}
 	switch f.sig {
-	case 4, 6, 7, 8, 11:
+	case 4, 5, 6, 7, 8, 11:
 		return true, vfoExitWords(f.code, f.sig)
 	case 9:
 		if !f.stopAsked {

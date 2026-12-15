@@ -884,11 +884,11 @@ func saveLedgerHowEnded(s *saveLedgerSession, waitErr error) (how, trigger strin
 }
 
 // saveLedgerCrashSignal reports a signal an emulator dies of by itself
-// (SIGILL, SIGABRT, SIGBUS, SIGFPE, SIGSEGV); JukaHub's own stops send TERM,
-// INT or KILL. Pure.
+// (SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGSEGV); JukaHub's own stops send
+// TERM, INT or KILL. Pure.
 func saveLedgerCrashSignal(sig int) bool {
 	switch sig {
-	case 4, 6, 7, 8, 11:
+	case 4, 5, 6, 7, 8, 11:
 		return true
 	}
 	return false

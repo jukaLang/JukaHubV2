@@ -324,7 +324,13 @@ var oldBitsCatalogCache struct {
 // installed or has no catalogue, and a game the catalogue does not name falls
 // back to oldBitsGameTitle.
 func oldBitsCatalogTitles() map[string]string {
-	hub := oldBitsHubProgramDir(oldBitsPortScript())
+	return oldBitsCatalogTitlesForHub(oldBitsHubProgramDir(oldBitsPortScript()))
+}
+
+// oldBitsCatalogTitlesForHub is oldBitsCatalogTitles for a hub folder the
+// caller already found, so a worker goroutine never reads the card's layout
+// globals. The file read is safe off the render thread.
+func oldBitsCatalogTitlesForHub(hub string) map[string]string {
 	if hub == "" {
 		return nil
 	}
@@ -753,6 +759,11 @@ func oldBitsHubExit(script string) string {
 	oldBitsHubSession.mu.Unlock()
 	if at.IsZero() {
 		return ""
+	}
+	// The game sessions the Hub wrote while it ran are read off the render
+	// thread and credited to each OldBits game at the next playtime tick.
+	if hub := oldBitsHubProgramDir(script); hub != "" {
+		oldBitsSessionsKickAt(hub)
 	}
 	oldBitsRemoveLaunchers()
 	after := make([]string, 0, len(before)+2)
