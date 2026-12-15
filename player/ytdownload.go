@@ -520,6 +520,10 @@ func ytdlArgs(config *Config, ytDlpPath, page, tempPath string, a ytdlAttempt) [
 		"--no-check-certificate",
 		"--geo-bypass",
 		"--no-continue",
+		// HLS and DASH arrive as many small fragments; fetching four at a
+		// time keeps the link busy where one at a time leaves it idle between
+		// requests. A single-file download is unaffected.
+		"--concurrent-fragments", "4",
 		// A live stream has no file: yt-dlp would download it until the cap.
 		// It is skipped instead, and the message says why (ytdlRunAttempt).
 		"--match-filter", "!is_live",

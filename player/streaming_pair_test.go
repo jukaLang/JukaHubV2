@@ -84,3 +84,19 @@ func TestStreamReadyAt(t *testing.T) {
 		t.Fatal("a cancelled wait reported ready")
 	}
 }
+
+// TestProbeWaitsOnlyAfterARefusal: a URL that opens at once is not held back
+// by the available_at wait; only a refusal inside the window is.
+func TestProbeWaitsOnlyAfterARefusal(t *testing.T) {
+	url := "https://rr1.googlevideo.com/videoplayback?v=lazy"
+	at := time.Now().Add(20 * time.Second).Unix()
+	rememberStreamReadyAt(url, fmt.Sprintf("available_at=%d\n", at))
+	rememberProbe(url, probeFields{width: 1280, height: 720})
+	start := time.Now()
+	if !probePlayableStream(context.Background(), "ffprobe", url) {
+		t.Fatal("a cached good probe was refused")
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("probe waited %v for available_at although the URL opened", took)
+	}
+}
