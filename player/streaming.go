@@ -872,21 +872,23 @@ func resolveWithRunner(ctx context.Context, source string, maxHeight int, extraA
 		args = append(args, "--", source)
 
 		attemptCtx, cancel := context.WithTimeout(ctx, streamAttemptTimeout)
+		started := time.Now()
 		direct, err := run(attemptCtx, args)
+		took := time.Since(started).Round(100 * time.Millisecond)
 		attemptErr := attemptCtx.Err()
 		cancel()
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return "", ctxErr // the caller ended this resolution
 		}
 		if err == nil {
-			logDebug("stream", "resolved %s with %s", sanitizeLogURL(source), attempt.name)
+			logDebug("stream", "resolved %s with %s in %v", sanitizeLogURL(source), attempt.name, took)
 			return direct, nil
 		}
 		if attemptErr != nil {
 			err = attemptErr // deadline's SIGKILL is a timeout, not a crash
 		}
 		lastErr = fmt.Errorf("%s: %w", attempt.name, err)
-		logWarn("stream", "%s failed for %s: %v", attempt.name, sanitizeLogURL(source), err)
+		logWarn("stream", "%s failed for %s after %v: %v", attempt.name, sanitizeLogURL(source), took, err)
 		if streamFailureFatal(err.Error()) {
 			return "", lastErr
 		}
@@ -947,6 +949,20 @@ func probePlayableStream(ctx context.Context, ffprobePath, url string) bool {
 	if ffprobePath == "" {
 		return false
 	}
+	if probePlayableStreamOnce(ctx, ffprobePath, url) {
+		return true
+	}
+	// A refusal inside the window yt-dlp reported (available_at) is the CDN
+	// saying "not yet": wait it out and ask once more. A URL that works at
+	// once never pays the wait, which used to cost up to 30 s of every play
+	// whose format carried one.
+	if ctx.Err() != nil || streamReadyWait(url) <= 0 || !waitStreamReady(ctx, url) {
+		return false
+	}
+	return probePlayableStreamOnce(ctx, ffprobePath, url)
+}
+
+func probePlayableStreamOnce(ctx context.Context, ffprobePath, url string) bool {
 	if snap, ok := cachedProbe(url); ok {
 		return snap.width > 0 && snap.height > 0
 	}
@@ -954,10 +970,6 @@ func probePlayableStream(ctx context.Context, ffprobePath, url string) bool {
 	// second ffprobe is a second of waiting before the first frame.
 	if streamRecentlyReachable(url) {
 		return true
-	}
-	// Play and preload both come through here before anything opens the URL.
-	if !waitStreamReady(ctx, url) {
-		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
