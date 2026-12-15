@@ -238,6 +238,8 @@ func TestJukaLinuxFilesMakesANewFolder(t *testing.T) {
 
 	base := uiT("New folder")
 	jlxFilesNewFolder(w)
+	jlxFilesWait(w.files)
+	g.frame()
 	first := filepath.Join(home, base)
 	if info, err := os.Stat(first); err != nil || !info.IsDir() {
 		t.Fatalf("New folder made no %q: %v", base, err)
@@ -250,6 +252,8 @@ func TestJukaLinuxFilesMakesANewFolder(t *testing.T) {
 
 	second := base + " 2"
 	jlxFilesNewFolder(w)
+	jlxFilesWait(w.files)
+	g.frame()
 	if info, err := os.Stat(filepath.Join(home, second)); err != nil || !info.IsDir() {
 		t.Fatalf("the second New folder made no %q: %v", second, err)
 	}
@@ -275,10 +279,35 @@ func TestJukaLinuxFilesMakesANewFolder(t *testing.T) {
 }
 
 // jlxFilesRowOf is the row a folder has in a Files window, or -1.
+func TestJukaLinuxFilesAsyncStaleResult(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 4.96, true, true)
+	first := t.TempDir()
+	second := t.TempDir()
+	os.WriteFile(filepath.Join(first, "a.txt"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(second, "b.txt"), []byte("y"), 0o644)
+	jlxOpenFiles(g.cfg, first)
+	w := jlxWinTop()
+	if w == nil || w.kind != jlxWinFiles {
+		t.Fatal("no files window")
+	}
+	jlxFilesGo(w, first)
+	jlxFilesGo(w, second)
+	jlxFilesWait(w.files)
+	g.frame()
+	w.files.mu.Lock()
+	dir := w.files.dir
+	w.files.mu.Unlock()
+	if dir != second {
+		t.Fatalf("stale result won: got %s, want %s", dir, second)
+	}
+}
+
 func jlxFilesRowOf(w *jlxWindow, name string) int {
 	if w == nil || w.files == nil {
 		return -1
 	}
+	w.files.mu.Lock()
+	defer w.files.mu.Unlock()
 	for i, entry := range w.files.entries {
 		if entry.name == name {
 			return i

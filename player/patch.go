@@ -852,7 +852,7 @@ func patchHoldButtonUp(e *sdl.ControllerButtonEvent) bool {
 	// Let go too soon: nothing is installed, and the person is told why
 	// instead of being left with a button that seemed dead.
 	logPatch("patch: A let go after %d ms of the %d ms hold; nothing confirmed", elapsed, patchHoldDuration)
-	ShowToast("Hold A for a full second to confirm", ToastKindInfo)
+	ShowToast(hintSentence("Hold %s for a full second to confirm", "A", "Confirm"), ToastKindInfo)
 	return true
 }
 

@@ -18,10 +18,11 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"sync"
+	"time"
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/veandco/go-sdl2/sdl"
@@ -46,10 +47,18 @@ type jlxFileEntry struct {
 }
 
 type jlxFiles struct {
+	mu      sync.Mutex
 	dir     string
 	entries []jlxFileEntry
 	err     string
 	more    bool
+	// gen is bumped on every jlxFilesGo; a stale read must not overwrite.
+	gen     uint64
+	pending bool
+	ready   bool
+	// focusName is the entry to focus once the read completes; "" means the
+	// first row. Set by callers (jlxFilesUp) before the read.
+	focusName string
 }
 
 // ── Files ────────────────────────────────────────────────────────────────
@@ -73,20 +82,53 @@ func jlxOpenFiles(config *Config, dir string) {
 func jlxFilesGo(w *jlxWindow, dir string) bool {
 	f := w.files
 	dir = filepath.Clean(dir)
-	if err := jlxFilesRead(f, dir); err != nil {
-		if f.dir == "" {
-			f.dir = dir
-			f.err = err.Error()
-		}
-		jlxNotice("Cannot open that folder: "+err.Error(), true)
-		return false
-	}
-	w.scroll = 0
+	f.mu.Lock()
+	f.gen++
+	gen := f.gen
+	f.pending = true
+	f.ready = false
+	f.dir = dir
+	f.err = ""
+	f.mu.Unlock()
+	// Title can be set now: the folder name is known without reading it.
 	w.title = "Files · " + jlxFilesName(dir)
-	if jlx.activeWin == w.id && len(f.entries) > 0 {
-		jlx.focusID = jlxWinID(w, "row:0")
-	}
+	w.scroll = 0
 	frameMarkDirty()
+	// The directory read runs on its own goroutine so a slow or huge folder
+	// cannot freeze the desktop's main loop. Stale results (an older gen)
+	// are discarded.
+	go func(w *jlxWindow, f *jlxFiles, dir string, gen uint64) {
+		f.mu.Lock()
+		oldDir := f.dir
+		oldEntries := append([]jlxFileEntry(nil), f.entries...)
+		oldErr := f.err
+		oldMore := f.more
+		f.mu.Unlock()
+		err := jlxFilesRead(f, dir)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if gen != f.gen {
+			// Stale read: discard its result and restore the newer state.
+			f.dir = oldDir
+			f.entries = oldEntries
+			f.err = oldErr
+			f.more = oldMore
+			return
+		}
+		f.pending = false
+		if err != nil {
+			if f.dir == "" {
+				f.dir = dir
+			}
+			f.err = err.Error()
+			f.ready = false
+			frameMarkDirty()
+			return
+		}
+		f.dir = dir
+		f.ready = true
+		frameMarkDirty()
+	}(w, f, dir, gen)
 	return true
 }
 
@@ -104,6 +146,8 @@ func jlxFilesRefresh(dir string) {
 
 // jlxFilesRead lists a folder into f: folders first, then by name.
 func jlxFilesRead(f *jlxFiles, dir string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	list, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -142,6 +186,31 @@ func jlxFilesRead(f *jlxFiles, dir string) error {
 
 // jlxFilesName is a folder's short name for a title: its last part, or the
 // whole of it for a root.
+func jlxFilesDir(f *jlxFiles) string {
+	if f == nil {
+		return ""
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.dir
+}
+
+func jlxFilesWait(f *jlxFiles) {
+	if f == nil {
+		return
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		f.mu.Lock()
+		pending := f.pending
+		f.mu.Unlock()
+		if !pending {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func jlxFilesName(dir string) string {
 	name := filepath.Base(dir)
 	if name == "." || name == string(os.PathSeparator) || name == "" {
@@ -154,27 +223,24 @@ func jlxFilesName(dir string) string {
 // came out of. It reports false at a root.
 func jlxFilesUp(w *jlxWindow) bool {
 	f := w.files
-	if f == nil || f.dir == "" {
+	if f == nil {
 		return false
 	}
-	parent := filepath.Dir(f.dir)
-	if parent == f.dir {
+	f.mu.Lock()
+	dir := f.dir
+	f.mu.Unlock()
+	if dir == "" {
 		return false
 	}
-	was := filepath.Base(f.dir)
-	if !jlxFilesGo(w, parent) {
+	parent := filepath.Dir(dir)
+	if parent == dir {
 		return false
 	}
-	for i, entry := range f.entries {
-		if entry.name == was {
-			w.scroll = int32(i)
-			if jlx.activeWin == w.id {
-				jlx.focusID = jlxWinID(w, "row:"+strconv.Itoa(i))
-			}
-			break
-		}
-	}
-	return true
+	was := filepath.Base(dir)
+	f.mu.Lock()
+	f.focusName = was
+	f.mu.Unlock()
+	return jlxFilesGo(w, parent)
 }
 
 // jlxFilesRoot is the top of the storage a folder is on: the drive on
@@ -276,16 +342,10 @@ func jlxFilesNewFolder(w *jlxWindow) {
 		jlxNotice("Could not find a free folder name.", true)
 		return
 	}
+	f.mu.Lock()
+	f.focusName = name
+	f.mu.Unlock()
 	_ = jlxFilesGo(w, f.dir)
-	for i, entry := range f.entries {
-		if entry.name == name {
-			w.scroll = int32(i)
-			if jlx.activeWin == w.id {
-				jlx.focusID = jlxWinID(w, "row:"+strconv.Itoa(i))
-			}
-			break
-		}
-	}
 	jlxNotice("Created "+name, false)
 	PlaySuccessSound()
 }
@@ -358,6 +418,31 @@ func jlxTailRaw(config *Config, font, text string, maxW int32) string {
 func jlxDrawFiles(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, body sdl.Rect) {
 	m := jlxM()
 	f := w.files
+	// Apply a finished background read on the main thread: set the focus the
+	// caller asked for, then drop the ready flag so it happens once.
+	f.mu.Lock()
+	if f.ready {
+		if f.focusName != "" {
+			for i, e := range f.entries {
+				if e.name == f.focusName {
+					w.scroll = int32(i)
+					if jlx.activeWin == w.id {
+						jlx.focusID = jlxWinID(w, "row:"+strconv.Itoa(i))
+					}
+					break
+				}
+			}
+			f.focusName = ""
+		} else if jlx.activeWin == w.id && len(f.entries) > 0 {
+			jlx.focusID = jlxWinID(w, "row:0")
+		}
+		f.ready = false
+	}
+	dir := f.dir
+	entries := append([]jlxFileEntry(nil), f.entries...)
+	errStr := f.err
+	more := f.more
+	f.mu.Unlock()
 	// Toolbar. Its buttons are as wide as their words, and take a second row
 	// when the window is too narrow for one.
 	bx, by := body.X+m.pad, body.Y+m.pad
@@ -372,8 +457,8 @@ func jlxDrawFiles(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 	}
 	button("up", "Up", func(*Config) { jlxFilesUp(w) })
 	button("home", "Home", func(*Config) { jlxFilesGo(w, jlxUserHome(jlx.paths, jlxCurrentID())) })
-	button("root", "Device", func(*Config) { jlxFilesGo(w, jlxFilesRoot(f.dir)) })
-	button("term", "Terminal here", func(c *Config) { jlxOpenTerminal(c, f.dir) })
+	button("root", "Device", func(*Config) { jlxFilesGo(w, jlxFilesRoot(jlxFilesDir(f))) })
+	button("term", "Terminal here", func(c *Config) { jlxOpenTerminal(c, jlxFilesDir(f)) })
 	button("folder", "New folder", func(c *Config) { jlxFilesNewFolder(w) })
 	button("new", "New file", func(c *Config) { jlxOpenEditorIn(c, f.dir) })
 	button("full", "Open with JukaHub", func(c *Config) { jlxOpenView(c, "FileExplorer") })
@@ -382,8 +467,8 @@ func jlxDrawFiles(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 	lhCap := m.lineH[jlxRoleCaption]
 	bar := sdl.Rect{X: body.X + m.pad, Y: by + m.btnH + m.gap, W: body.W - 2*m.pad, H: lhCap + m.pad}
 	jlxPanel(r, bar, jlxS(7), L.surface2, sdl.Color{})
-	where := f.dir
-	if f.more {
+	where := dir
+	if more {
 		// A cut list says so: a missing file must not look deleted.
 		where += "   (" + uiT("the first") + " " + strconv.Itoa(jlxFilesMaxEntries) + ")"
 	}
@@ -391,20 +476,20 @@ func jlxDrawFiles(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 
 	top := bar.Y + bar.H + m.gap
 	list := sdl.Rect{X: body.X + m.pad, Y: top, W: body.W - 2*m.pad, H: body.Y + body.H - m.pad - top}
-	if f.err != "" || len(f.entries) == 0 {
+	if errStr != "" || len(entries) == 0 {
 		w.rows = 0
-		if f.err != "" {
-			jlxTextRaw(r, config, "label", jlxTruncateRaw(config, "label", f.err, list.W-2*m.pad), L.muted, list.X+m.pad, list.Y+m.pad)
+		if errStr != "" {
+			jlxTextRaw(r, config, "label", jlxTruncateRaw(config, "label", errStr, list.W-2*m.pad), L.muted, list.X+m.pad, list.Y+m.pad)
 		} else {
 			jlxText(r, config, "label", jlxTruncate(config, "label", "This folder is empty.", list.W-2*m.pad), L.muted, list.X+m.pad, list.Y+m.pad)
 		}
 		return
 	}
 	rowH := m.rowH
-	first, last := jlxListWindow(w, len(f.entries), int(list.H/rowH))
+	first, last := jlxListWindow(w, len(entries), int(list.H/rowH))
 	folderWord := uiT("Folder")
 	for i := first; i < last; i++ {
-		entry := f.entries[i]
+		entry := entries[i]
 		rect := sdl.Rect{X: list.X, Y: list.Y + int32(i-first)*rowH, W: list.W - m.pad, H: rowH - jlxS(2)}
 		id := jlxWinID(w, "row:"+strconv.Itoa(i))
 		if jlx.focusID == id {

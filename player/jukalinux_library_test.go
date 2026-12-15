@@ -52,10 +52,13 @@ func TestJukaLinuxLibrarySearchesEveryApp(t *testing.T) {
 	}
 	// What the scanner would have found. It is set after opening, because
 	// opening a library rescans the device on purpose.
+	jlxExtMu().Lock()
+	jlx.externalGen++
 	jlx.external = []jlxApp{
 		{Name: "Chrome", Path: `/apps/Chrome.exe`, Exec: `/apps/Chrome.exe`, External: true, Icon: "browser"},
 		{Name: "Pixel Paint", Scene: paintSceneName, Builtin: true, Icon: "image"},
 	}
+	jlxExtMu().Unlock()
 	g.frame()
 	if !jlxTestLibraryHas(w, g.cfg, "Chrome") {
 		t.Fatal("the scanner's program is not in the library")
@@ -87,10 +90,13 @@ func TestJukaLinuxLibrarySearchesEveryApp(t *testing.T) {
 
 func TestJukaLinuxAllAppsDeduplicatesByName(t *testing.T) {
 	g := newJlxTestRig(t, 1280, 720, 4.96, true, true)
+	jlxExtMu().Lock()
+	jlx.externalGen++
 	jlx.external = []jlxApp{
 		{Name: "Files", Path: `/apps/Files.exe`, Exec: `/apps/Files.exe`, External: true},
 		{Name: "Only Here", Path: `/apps/OnlyHere.exe`, Exec: `/apps/OnlyHere.exe`, External: true},
 	}
+	jlxExtMu().Unlock()
 	seen := 0
 	for _, app := range jlxAllApps(g.cfg) {
 		if app.Name == "Files" {
@@ -355,10 +361,13 @@ func TestJukaLinuxAppTileDrawsItsLogo(t *testing.T) {
 	}
 	// Opening the library rescans the device; this is the app the scanner
 	// would hand back with its TrimUI icon.
+	jlxExtMu().Lock()
+	jlx.externalGen++
 	jlx.external = []jlxApp{{
 		Name: "Logo Test App", Path: "/apps/logo-test", Exec: "/apps/logo-test",
 		External: true, Icon: "apps", Logo: logo,
 	}}
+	jlxExtMu().Unlock()
 	w.library.query = "Logo Test App"
 	g.frame()
 

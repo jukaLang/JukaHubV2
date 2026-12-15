@@ -651,23 +651,43 @@ func androidLoaderProblem(path string) string {
 	return ""
 }
 
-// androidRuntimeProblem says why the folder dir cannot start games ("" when it
-// can).
-func androidRuntimeProblem(dir string) string {
+// androidRuntimeFolderProblem says why the folder dir cannot start games
+// ("" when it can), without the Windows launch.sh rule.
+func androidRuntimeFolderProblem(dir string) string {
 	if loader := filepath.Join(dir, "loader"); regularFile(loader) {
 		return androidLoaderProblem(loader)
 	}
 	if regularFile(filepath.Join(dir, "launch.sh")) {
-		if runtime.GOOS == "windows" {
-			// The source tree's own launch.sh is next to JukaHub.exe in a
-			// development build: without this, that folder counted as an
-			// installed runtime and a launch ran a shell script that Windows
-			// has no sh for.
-			return "it has only a launch.sh, and Windows cannot run it"
-		}
 		return ""
 	}
 	return "it has no loader or launch.sh"
+}
+
+// androidRuntimeProblem says why the folder dir cannot start games ("" when it
+// can).
+func androidRuntimeProblem(dir string) string {
+	if problem := androidRuntimeFolderProblem(dir); problem != "" {
+		return problem
+	}
+	if regularFile(filepath.Join(dir, "launch.sh")) && runtime.GOOS == "windows" {
+		// The source tree's own launch.sh is next to JukaHub.exe in a
+		// development build: without this, that folder counted as an
+		// installed runtime and a launch ran a shell script that Windows
+		// has no sh for.
+		return "it has only a launch.sh, and Windows cannot run it"
+	}
+	return ""
+}
+
+// androidRuntimeDirProblem says why dir cannot start games for the source
+// that found it. A user's own copy is the handheld install the paths name,
+// so the Windows launch.sh refusal (the source tree's copy next to
+// JukaHub.exe) does not apply to it.
+func androidRuntimeDirProblem(source androidRuntimeSource, dir string) string {
+	if source == androidRTSourceUser {
+		return androidRuntimeFolderProblem(dir)
+	}
+	return androidRuntimeProblem(dir)
 }
 
 // findAndroidRuntime finds the copy of AndroidRT a launch uses (see above).
@@ -698,7 +718,7 @@ func findAndroidRuntime(lookPath func(string) (string, error)) (androidRuntimeFo
 		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 			return false
 		}
-		if problem := androidRuntimeProblem(dir); problem != "" {
+		if problem := androidRuntimeDirProblem(source, dir); problem != "" {
 			found.Skipped = append(found.Skipped, dir+": "+problem)
 			return false
 		}

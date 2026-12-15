@@ -40,6 +40,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/veandco/go-sdl2/sdl"
@@ -119,6 +120,13 @@ type jlxUI struct {
 	// Start Menu shortcuts, package apps and JukaHub's applets. It is read
 	// when the desktop starts or the library is refreshed, never per frame.
 	external []jlxApp
+	// externalMu guards external and externalGen.
+	externalMu *sync.Mutex
+	// externalGen is bumped on every refresh request; a stale scan with an
+	// older generation must not overwrite newer state.
+	externalGen uint64
+	// externalPending is true while a background scan is running.
+	externalPending bool
 
 	notice      string
 	noticeBad   bool
@@ -182,6 +190,19 @@ const jlxVersion = "0.5"
 // for code paths that report progress from background goroutines.
 var jlxNoticeHook func(string, bool)
 var jlx jlxUI
+
+func init() {
+	jlx.externalMu = &sync.Mutex{}
+}
+
+// jlxExtMu returns the mutex guarding jlx.external, creating it on demand so
+// a zero-value jlxUI (as tests use) never dereferences a nil mutex.
+func jlxExtMu() *sync.Mutex {
+	if jlx.externalMu == nil {
+		jlx.externalMu = &sync.Mutex{}
+	}
+	return jlx.externalMu
+}
 
 // ── Colours and text ─────────────────────────────────────────────────────
 
@@ -1184,7 +1205,10 @@ func jlxAllApps(config *Config) []jlxApp {
 		seen[jlxAppKey(app)] = true
 		seen["name:"+strings.ToLower(app.Name)] = true
 	}
-	for _, app := range jlx.external {
+	jlxExtMu().Lock()
+	externalSnap := append([]jlxApp(nil), jlx.external...)
+	jlxExtMu().Unlock()
+	for _, app := range externalSnap {
 		key := jlxAppKey(app)
 		name := "name:" + strings.ToLower(app.Name)
 		if seen[key] || seen[name] {
@@ -1229,7 +1253,26 @@ func jlxRefreshApps(config *Config) {
 	// A program's extracted icon may have appeared since the last scan (the
 	// Windows helper runs in the background); resolve the paths again.
 	dropAppIconPathCache()
-	jlx.external = jlxExternalApps(config)
+	// The external scan walks the whole app folder tree and can take a
+	// while: run it on its own goroutine so the desktop keeps drawing, and
+	// stamp it with a generation so a slow scan that finishes after a newer
+	// one cannot overwrite the newer result.
+	jlxExtMu().Lock()
+	jlx.externalGen++
+	gen := jlx.externalGen
+	jlx.externalPending = true
+	jlxExtMu().Unlock()
+	go func(cfg *Config, g uint64) {
+		res := jlxExternalApps(cfg)
+		jlxExtMu().Lock()
+		defer jlxExtMu().Unlock()
+		// Stale result: a newer refresh has started since this one.
+		if g != jlx.externalGen {
+			return
+		}
+		jlx.external = res
+		jlx.externalPending = false
+	}(config, gen)
 }
 
 // ── Frame input ──────────────────────────────────────────────────────────

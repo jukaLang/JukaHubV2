@@ -1422,7 +1422,10 @@ func jlxListCount(w *jlxWindow) int {
 	switch w.kind {
 	case jlxWinFiles:
 		if w.files != nil {
-			return len(w.files.entries)
+			w.files.mu.Lock()
+			n := len(w.files.entries)
+			w.files.mu.Unlock()
+			return n
 		}
 	case jlxWinSettings:
 		return jlxSettingsCount
