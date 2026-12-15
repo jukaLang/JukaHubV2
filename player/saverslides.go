@@ -58,6 +58,8 @@ import (
 const (
 	// saverSlidesKindKey is the Custom key telling the starfield's slot apart.
 	saverSlidesKindKey = "idleScreenKind"
+	// saverImagesKey is the Custom key choosing the slideshow's pictures.
+	saverImagesKey = "idleScreenImages"
 
 	// The idle-screen choices (the Settings row's values).
 	saverKindDock   = "dock"
@@ -113,6 +115,89 @@ func idleScreenKindOf(c *Config) string {
 	return saverKindStars
 }
 
+// The slideshow's picture sources.
+const (
+	saverImagesBoth  = "both"
+	saverImagesBox   = "box"
+	saverImagesShots = "shots"
+)
+
+// idleScreenImagesOf is the slideshow's picture source: Both unless chosen.
+func idleScreenImagesOf(c *Config) string {
+	if c == nil {
+		return saverImagesBoth
+	}
+	switch v := strings.ToLower(strings.TrimSpace(customStringValue(c.Variables.Custom, saverImagesKey))); v {
+	case saverImagesBox, saverImagesShots:
+		return v
+	}
+	return saverImagesBoth
+}
+
+func idleImagesOptions(*Config) []setOption {
+	return []setOption{
+		{Value: saverImagesBoth, Label: "Box art and screenshots"},
+		{Value: saverImagesBox, Label: "Box art"},
+		{Value: saverImagesShots, Label: "Screenshots"},
+	}
+}
+
+func idleImagesIndex(c *Config) int {
+	cur := idleScreenImagesOf(c)
+	for i, o := range idleImagesOptions(c) {
+		if o.Value == cur {
+			return i
+		}
+	}
+	return 0
+}
+
+func idleImagesChoose(c *Config, value string) {
+	if c == nil {
+		return
+	}
+	if c.Variables.Custom == nil {
+		c.Variables.Custom = map[string]interface{}{}
+	}
+	c.Variables.Custom[saverImagesKey] = value
+	saveUserConfigDebounced(userConfigFromVariables(c))
+}
+
+func idleImagesDetail(c *Config) string {
+	switch idleScreenImagesOf(c) {
+	case saverImagesBox:
+		return "Only games with box art; gameplay pictures are left out"
+	case saverImagesShots:
+		return "Only games with a screenshot (snap or gameplay picture)"
+	}
+	return "Box art, and a screenshot too where a game has one"
+}
+
+// saverSlidePictures lists the pictures a game may show for mode: nil for
+// Both (saverSlideDecode keeps its old mix), else only existing files of the
+// chosen kind. Empty means the game has none and is left out of the pool.
+func saverSlidePictures(g libraryGame, artRoot, mode string) []string {
+	if mode == saverImagesBoth {
+		return nil
+	}
+	var out []string
+	if mode == saverImagesBox {
+		if artworkCoverPresent(g.Art) && !playShotIsCover(g.Art) {
+			out = append(out, g.Art)
+		}
+		return out
+	}
+	if rom, ok := gameCoverROM(g); ok && artRoot != "" {
+		if p := artStyleKindPath(rom, artRoot, artTypeSnap); artworkCoverPresent(p) {
+			out = append(out, p)
+		}
+		if p := playShotCoverPath(rom, artRoot); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // idleScreenOptions are the Settings row's stops: Game videos only when the
 // card has snaps (or it is the stored choice, so the row can show it).
 func idleScreenOptions(c *Config) []setOption {
@@ -160,7 +245,7 @@ func idleScreenDetail(c *Config) string {
 	case saverKindStars:
 		return "Stars with the time and what is playing"
 	case saverKindSlides:
-		return "Your games' pictures, a new one every 8 seconds"
+		return "Your games' pictures (" + strings.ToLower(idleImagesOptions(c)[idleImagesIndex(c)].Label) + "), a new one every 8 seconds"
 	case saverKindVideos:
 		if !saverClipsAvailable() {
 			return "No video snaps on the card: the slideshow shows instead"
@@ -271,6 +356,7 @@ func saverClipExt(ext string) bool {
 // pool, its clip), title and console, and its cover.
 type saverSlideGame struct {
 	path, system, title, art string
+	pics                     []string // the chosen source's pictures; nil: Both
 }
 
 // saverSlideShown is a picture on screen (or waiting for its turn).
@@ -393,9 +479,14 @@ func saverSlidesFill(config *Config, tick uint64) {
 	autoCollSync()
 	games := autoCollIdx.games
 	s.games = s.games[:0]
+	mode, artRoot := idleScreenImagesOf(config), libraryArtworkRoot()
 	for _, g := range games {
 		if g.HasArt && strings.TrimSpace(g.Art) != "" && !isBuiltInLibraryGame(g) {
-			s.games = append(s.games, saverSlideGame{path: g.Path, system: g.System, title: g.Label(), art: g.Art})
+			pics := saverSlidePictures(g, artRoot, mode)
+			if mode != saverImagesBoth && len(pics) == 0 {
+				continue
+			}
+			s.games = append(s.games, saverSlideGame{path: g.Path, system: g.System, title: g.Label(), art: g.Art, pics: pics})
 		}
 	}
 	s.order, s.pos = nil, 0
@@ -716,7 +807,9 @@ func saverSlideDecode(g saverSlideGame, artRoot string, aw, ah int) (out *saverS
 		}
 	}()
 	path := g.art
-	if rom, ok := gameCoverROM(libraryGame{Path: g.path, System: g.system}); ok && artRoot != "" {
+	if len(g.pics) > 0 {
+		path = g.pics[rand.Intn(len(g.pics))]
+	} else if rom, ok := gameCoverROM(libraryGame{Path: g.path, System: g.system}); ok && artRoot != "" {
 		if shot := playShotCoverPath(rom, artRoot); shot != "" && shot != path && (path == "" || rand.Intn(2) == 0) {
 			path = shot
 		}
