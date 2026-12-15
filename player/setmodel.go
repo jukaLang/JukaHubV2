@@ -2194,6 +2194,15 @@ func setBuildSections() []setSection {
 					Choose:  idleScreenChoose,
 				},
 				{
+					// The slideshow's pictures ("idleScreenImages", saverslides.go).
+					ID: "idleScreenImages", Label: "Slideshow pictures", Kind: setKindChoice,
+					Visible: func(c *Config) bool { return idleScreenKindOf(c) == saverKindSlides },
+					Detail:  idleImagesDetail,
+					Options: idleImagesOptions,
+					Current: idleImagesIndex,
+					Choose:  idleImagesChoose,
+				},
+				{
 					// The dock's Play (ambient.go): A starts the music folder and,
 					// with none, internet radio. Off, it only pauses or resumes what
 					// is already loaded, so an idle screen never starts audio.
